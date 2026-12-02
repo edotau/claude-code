@@ -72,3 +72,45 @@ func TestDriftLensIsOutsideAll(t *testing.T) {
 		t.Fatalf("drift = %+v (err %v), want one any-file lens", picked, err)
 	}
 }
+
+// A quorum is distinct other families: a failover onto a peer's or the author's family is kept but does not count.
+func TestAwaitQuorumCountsFamilies(t *testing.T) {
+	rs := []Reviewer{{Agent: "codex"}, {Agent: "gemini"}, {Agent: "opencode"}}
+	run := func(agent, status string, same bool) reviewReport {
+		return reviewReport{Run: reviewerRun{Agent: agent, Status: status, SameFamily: same}}
+	}
+	cases := []struct {
+		name    string
+		reports []reviewReport
+		done    []int // completion order; a reviewer left out never finishes
+		want    []string
+	}{
+		{"two families end the round before the third finishes",
+			[]reviewReport{run("codex", "completed", false), run("gemini", "completed", false), {}}, []int{0, 1}, []string{"codex", "gemini"}},
+		{"a failover onto a peer's family waits for a second family",
+			[]reviewReport{run("codex", "completed", false), run("gemini", "completed", false), run("codex", "completed", false)},
+			[]int{0, 2, 1}, []string{"codex", "codex", "gemini"}},
+		{"a failover onto the author's family does not count",
+			[]reviewReport{run("codex", "completed", false), run("gemini", "completed", false), run("claude", "completed", true)},
+			[]int{0, 2, 1}, []string{"codex", "claude", "gemini"}},
+		{"a reviewer that did not run is left out of a met quorum",
+			[]reviewReport{run("codex", "completed", false), run("gemini", "completed", false), run("opencode", "not run", false)},
+			[]int{0, 2, 1}, []string{"codex", "gemini"}},
+		{"short of the quorum every report is returned",
+			[]reviewReport{run("codex", "completed", false), run("gemini", "not run", false), run("opencode", "not run", false)},
+			[]int{0, 1, 2}, []string{"codex", "gemini", "opencode"}},
+	}
+	for _, c := range cases {
+		done := make(chan int, len(c.done))
+		for _, i := range c.done {
+			done <- i
+		}
+		var got []string
+		for _, r := range awaitQuorum(rs, c.reports, done, 2) {
+			got = append(got, r.Run.Agent)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: reports from %v, want %v", c.name, got, c.want)
+		}
+	}
+}

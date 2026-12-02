@@ -435,7 +435,9 @@ func awaitQuorum(rs []Reviewer, reports []reviewReport, done <-chan int, quorum 
 			families[router.ReviewFamily(run.Run.Agent, run.Run.Model)] = true
 		}
 		if len(families) == quorum {
-			fmt.Fprintf(os.Stderr, "review: %d of %d reviewers completed; the round goes on without the rest\n", len(out), len(rs))
+			if len(out) < len(rs) {
+				fmt.Fprintf(os.Stderr, "review: %d of %d reviewers completed; the round goes on without the rest\n", len(out), len(rs))
+			}
 			return out
 		}
 	}
