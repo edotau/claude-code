@@ -93,18 +93,30 @@ func TestParseClaudeStreamTurnsEnvelope(t *testing.T) {
 	}
 }
 
+// Streams that must fail: is_error results classify, no result or truncated JSON error, an error event keeps its text.
 func TestParseClaudeStreamErrors(t *testing.T) {
 	t.Parallel()
-	isErr := `{"type":"result","subtype":"success","is_error":true,"result":"API Error: 429 rate_limit_error"}` + "\n"
-	_, err := parseClaudeStream(newBR(isErr), wire.NewTextSink(&strings.Builder{}))
-	if e := retry.Classify("claude", err, false); e == nil || e.Kind != retry.KindRateLimit {
-		t.Errorf("is_error result = %v", err)
+	cases := []struct {
+		name, stream string
+		check        func(error) bool
+	}{
+		{"is_error result classifies as rate limit", `{"type":"result","subtype":"success","is_error":true,"result":"API Error: 429 rate_limit_error"}` + "\n",
+			func(err error) bool {
+				e := retry.Classify("claude", err, false)
+				return e != nil && e.Kind == retry.KindRateLimit
+			}},
+		{"no result event", `{"type":"system","subtype":"init"}`, func(err error) bool { return err != nil }},
+		{"truncated JSON", `{"type":`, func(err error) bool { return err != nil }},
+		{"error event text", `{"type":"error","message":"fatal: connection reset","session_id":"sess-3"}` + "\n",
+			func(err error) bool { return err != nil && strings.Contains(err.Error(), "fatal: connection reset") }},
 	}
-	if _, err := parseClaudeStream(newBR(`{"type":"system","subtype":"init"}`), wire.NewTextSink(&strings.Builder{})); err == nil {
-		t.Error("a stream without a result event must fail")
-	}
-	if _, err := parseClaudeStream(newBR(`{"type":`), wire.NewTextSink(&strings.Builder{})); err == nil {
-		t.Error("truncated JSON must fail")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := parseClaudeStream(newBR(c.stream), wire.NewTextSink(&strings.Builder{}))
+			if !c.check(err) {
+				t.Errorf("err = %v", err)
+			}
+		})
 	}
 }
 
@@ -169,16 +181,6 @@ func TestParseClaudeStreamNewlineError(t *testing.T) {
 				t.Fatalf("writes = %q, want only first text and rejected newline", w.writes)
 			}
 		})
-	}
-}
-
-// TestParseClaudeStreamErrorEventText surfaces an "error"-type event's string message as the returned error.
-func TestParseClaudeStreamErrorEventText(t *testing.T) {
-	t.Parallel()
-	stream := `{"type":"error","message":"fatal: connection reset","session_id":"sess-3"}` + "\n"
-	_, err := parseClaudeStream(newBR(stream), wire.NewTextSink(&strings.Builder{}))
-	if err == nil || !strings.Contains(err.Error(), "fatal: connection reset") {
-		t.Fatalf("err = %v, want the error event's message text", err)
 	}
 }
 

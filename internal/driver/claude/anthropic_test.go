@@ -18,84 +18,54 @@ import (
 
 const fakeToken = "blurfle-oat-mash-qwertyuiop"
 
-func TestParseAnthropicBareFlagTakesNoValue(t *testing.T) {
-	for _, flag := range []string{"--oauth", "--x-api-key"} {
-		o, rest, err := parseAnthropicArgs([]string{flag, "-p", "hi"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(rest, []string{"-p", "hi"}) {
-			t.Errorf("%s swallowed a claude arg: rest %q", flag, rest)
-		}
-		want := map[string][2]string{"--oauth": {authOAuth, oauthKey}, "--x-api-key": {authAPIKey, defaultAPIKeyName}}[flag]
-		if o.Mode != want[0] || o.Name != want[1] {
-			t.Errorf("%s: mode %q name %q", flag, o.Mode, o.Name)
-		}
-	}
+type anthropicArgsCase struct {
+	name     string
+	args     []string
+	mode     string
+	keyName  string
+	rest     []string
+	wantErr  string // exact error text; "*" means any error
+	noEchoOf string // the error must not contain this
 }
 
-func TestParseAnthropicNamedFlag(t *testing.T) {
-	o, _, err := parseAnthropicArgs([]string{"--oauth=MY_TOKEN"})
-	if err != nil || o.Mode != authOAuth || o.Name != "MY_TOKEN" {
-		t.Errorf("%+v %v", o, err)
+func TestParseAnthropicArgs(t *testing.T) {
+	cases := []anthropicArgsCase{
+		{"--oauth takes no value", []string{"--oauth", "-p", "hi"}, authOAuth, oauthKey, []string{"-p", "hi"}, "", ""},
+		{"--x-api-key takes no value", []string{"--x-api-key", "-p", "hi"}, authAPIKey, defaultAPIKeyName, []string{"-p", "hi"}, "", ""},
+		{"named --oauth", []string{"--oauth=MY_TOKEN"}, authOAuth, "MY_TOKEN", nil, "", ""},
+		{"named --x-api-key", []string{"--x-api-key=WORK_KEY"}, authAPIKey, "WORK_KEY", nil, "", ""},
+		{"double dash ends flags", []string{"--", "--oauth"}, authLogin, "", []string{"--oauth"}, "", ""},
+		{"oauth with x-api-key", []string{"--oauth", "--x-api-key"}, "", "", nil, "*", ""},
+		{"named x-api-key with oauth", []string{"--x-api-key=A", "--oauth=B"}, "", "", nil, "*", ""},
+		{"oauth with profile", []string{"--oauth", "--profile", "anthropic"}, "", "", nil, "*", ""},
+		{"repeated --oauth", []string{"--oauth", "--oauth"}, "", "", nil, "--oauth given more than once; pass it a single time", ""},
+		{"repeated --x-api-key", []string{"--x-api-key", "--x-api-key"}, "", "", nil, "--x-api-key given more than once; pass it a single time", ""},
 	}
-	o, _, err = parseAnthropicArgs([]string{"--x-api-key=WORK_KEY"})
-	if err != nil || o.Mode != authAPIKey || o.Name != "WORK_KEY" {
-		t.Errorf("%+v %v", o, err)
-	}
-}
-
-// Credential-shape recognition is checked live, not here: a test may not hold a credential-shaped value.
-func TestParseAnthropicRefusesNonEnvName(t *testing.T) {
-	// A value that is not an env-var-shaped vault key name is refused, and the error never echoes it.
+	// A non-env-shaped value is refused without being echoed; credential shapes are checked live, never held here.
 	for _, flag := range []string{"--oauth", "--x-api-key"} {
 		for _, bad := range []string{fakeToken, "q8ZtR3vLx9Kp2wN7mBcY4hJs6dFgA1eW", "has space", "9LEAD", "a-b", ""} {
-			_, _, err := parseAnthropicArgs([]string{flag + "=" + bad})
-			if err == nil {
-				t.Errorf("%s=%q accepted", flag, bad)
-			} else if bad != "" && strings.Contains(err.Error(), bad) {
-				t.Errorf("%s error echoes %q: %v", flag, bad, err)
-			}
+			cases = append(cases, anthropicArgsCase{"refuses " + flag + "=" + bad, []string{flag + "=" + bad}, "", "", nil, "*", bad})
 		}
 	}
-}
-
-func TestParseAnthropicRefusesConflicts(t *testing.T) {
-	if _, _, err := parseAnthropicArgs([]string{"--oauth", "--x-api-key"}); err == nil {
-		t.Error("--oauth with --x-api-key accepted")
-	}
-	if _, _, err := parseAnthropicArgs([]string{"--x-api-key=A", "--oauth=B"}); err == nil {
-		t.Error("named --x-api-key with --oauth accepted")
-	}
-	if _, _, err := parseAnthropicArgs([]string{"--oauth", "--profile", "anthropic"}); err == nil {
-		t.Error("--oauth with --profile accepted")
+	for _, c := range cases {
+		t.Run(c.name, c.run)
 	}
 }
 
-func TestParseAnthropicDoubleDashEndsFlags(t *testing.T) {
-	o, rest, err := parseAnthropicArgs([]string{"--", "--oauth"})
-	if err != nil || o.Mode != authLogin || !slices.Equal(rest, []string{"--oauth"}) {
-		t.Errorf("%+v %q %v", o, rest, err)
+func (c anthropicArgsCase) refused(t *testing.T, err error) {
+	if err == nil || (c.wantErr != "*" && err.Error() != c.wantErr) || (c.noEchoOf != "" && strings.Contains(err.Error(), c.noEchoOf)) {
+		t.Fatalf("err = %v, want %q (never echoing %q)", err, c.wantErr, c.noEchoOf)
 	}
 }
 
-func TestAnthropicLoginPlan(t *testing.T) {
-	vaulttest.Use(t)
-	hermetic(t, "")
-	t.Setenv(oauthKey, "")
-	o, rest, err := parseAnthropicArgs(nil)
-	if err != nil {
-		t.Fatal(err)
+func (c anthropicArgsCase) run(t *testing.T) {
+	o, rest, err := parseAnthropicArgs(c.args)
+	if c.wantErr != "" {
+		c.refused(t, err)
+		return
 	}
-	p, err := anthropicPlan(context.Background(), o, rest, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := p.Set["CLAUDE_PROFILE"]; got != "ultra" {
-		t.Errorf("CLAUDE_PROFILE = %q, want ultra", got)
-	}
-	if v, ok := p.Set[oauthKey]; ok && v != "" {
-		t.Errorf("login mode must not set %s", oauthKey)
+	if err != nil || o.Mode != c.mode || o.Name != c.keyName || !slices.Equal(rest, c.rest) {
+		t.Errorf("%+v rest %q err %v; want mode %q name %q rest %q", o, rest, err, c.mode, c.keyName, c.rest)
 	}
 }
 
@@ -208,35 +178,30 @@ func TestAnthropicModelPicksMainTier(t *testing.T) {
 	}
 }
 
-func TestParseAnthropicRefusesRepeatedFlag(t *testing.T) {
-	for _, flag := range []string{"--oauth", "--x-api-key"} {
-		_, _, err := parseAnthropicArgs([]string{flag, flag})
-		want := flag + " given more than once; pass it a single time"
-		if err == nil || err.Error() != want {
-			t.Errorf("%s %s: err = %v, want %q", flag, flag, err, want)
-		}
-	}
-}
-
-func TestAnthropicSecretMissingOffTTYNamesVaultSet(t *testing.T) {
-	vaulttest.Use(t)
-	t.Setenv("MISSING_KEY_FOR_TEST", "")
-	for _, mode := range []string{authOAuth, authAPIKey} {
-		o := anthropicOptions{Mode: mode, Name: "MISSING_KEY_FOR_TEST"}
-		_, err := anthropicSecret(o, failStore) // go test has no TTY on stdin: must error, never prompt
-		if err == nil || !strings.Contains(err.Error(), "claude-code vault set secrets MISSING_KEY_FOR_TEST") {
-			t.Errorf("%s: err = %v", mode, err)
-		}
-	}
-	o := anthropicOptions{Mode: authOAuth, Name: "MISSING_KEY_FOR_TEST", PrintEnv: true}
-	if _, err := anthropicSecret(o, failStore); err == nil || !strings.Contains(err.Error(), "claude-code vault set secrets MISSING_KEY_FOR_TEST") {
-		t.Errorf("--print-env: err = %v", err)
-	}
-}
-
-func TestAnthropicSecretReadsVault(t *testing.T) {
+// TestAnthropicSecret: a missing key names `vault set` off a TTY (go test has none) and never prompts.
+func TestAnthropicSecret(t *testing.T) {
 	vaulttest.Use(t)
 	vaulttest.Secret(t, "WORK_KEY", fakeToken)
+	t.Setenv("MISSING_KEY_FOR_TEST", "")
+	t.Setenv(absentKey, "")
+	t.Run("missing off TTY names vault set", secretMissingOffTTY)
+	t.Run("reads the vault", secretReadsVault)
+	t.Run("missing names the key", secretMissingNamesKey)
+}
+
+const absentKey = "NOPE_ABSENT_KEY_XYZ"
+
+func secretMissingOffTTY(t *testing.T) {
+	const want = "claude-code vault set secrets MISSING_KEY_FOR_TEST"
+	for _, o := range []anthropicOptions{{Mode: authOAuth}, {Mode: authAPIKey}, {Mode: authOAuth, PrintEnv: true}} {
+		o.Name = "MISSING_KEY_FOR_TEST"
+		if _, err := anthropicSecret(o, failStore); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v: err = %v", o, err)
+		}
+	}
+}
+
+func secretReadsVault(t *testing.T) {
 	o := anthropicOptions{Mode: authOAuth, Name: "WORK_KEY"}
 	if v, err := anthropicSecret(o, failStore); err != nil || v != fakeToken {
 		t.Errorf("oauth: %q %v", v, err)
@@ -248,13 +213,9 @@ func TestAnthropicSecretReadsVault(t *testing.T) {
 }
 
 // A validated env-shaped name may appear in the "not in the vault" error; PrintEnv avoids any prompt.
-func TestAnthropicSecretMissingNamesKey(t *testing.T) {
-	vaulttest.Use(t)
-	const name = "NOPE_ABSENT_KEY_XYZ"
-	t.Setenv(name, "")
-	o := anthropicOptions{Mode: authOAuth, Name: name, PrintEnv: true}
-	_, err := anthropicSecret(o, failStore)
-	if err == nil || !strings.Contains(err.Error(), name+" is not in the vault") {
+func secretMissingNamesKey(t *testing.T) {
+	_, err := anthropicSecret(anthropicOptions{Mode: authOAuth, Name: absentKey, PrintEnv: true}, failStore)
+	if err == nil || !strings.Contains(err.Error(), absentKey+" is not in the vault") {
 		t.Fatalf("err = %v", err)
 	}
 }

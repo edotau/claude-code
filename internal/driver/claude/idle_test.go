@@ -109,11 +109,10 @@ func TestClaudeExecStallsWhenSilent(t *testing.T) {
 
 // A stream of only api_retry events is a stall naming the retries; text between them re-arms the window.
 func TestClaudeExecAPIRetryIsNotActivity(t *testing.T) {
-	retryLine := `{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":1,"error_status":401}`
-	text := `{"type":"assistant","session_id":"s","message":{"model":"m","content":[{"type":"text","text":"hi"}]}}`
+	retry401 := retryLine(401)
 	r := runFakeClaudeStall(t, func(limit time.Duration) string {
 		gap := strconv.FormatFloat((limit / 4).Seconds(), 'f', 3, 64)
-		return "echo '" + initLine + "'\nfor i in 1 2; do echo '" + retryLine +
+		return "echo '" + initLine + "'\nfor i in 1 2; do echo '" + retry401 +
 			"'\nsleep " + gap + "\ndone\nexec sleep 30\n"
 	})
 	if !errors.Is(r.err, agent.ErrStalled) || !strings.Contains(r.err.Error(), "no model output") || !strings.Contains(r.err.Error(), "(401)") {
@@ -121,7 +120,7 @@ func TestClaudeExecAPIRetryIsNotActivity(t *testing.T) {
 	}
 	r = runFakeClaudeStall(t, func(limit time.Duration) string {
 		gap := strconv.FormatFloat((limit / 4).Seconds(), 'f', 3, 64)
-		return "echo '" + initLine + "'\nfor i in 1 2 3 4 5 6; do echo '" + retryLine + "'\necho '" + text +
+		return "echo '" + initLine + "'\nfor i in 1 2 3 4 5 6; do echo '" + retry401 + "'\necho '" + textLine +
 			"'\nsleep " + gap + "\ndone\necho '" + resultLine + "'\n"
 	})
 	if r.err != nil || r.res.Answer != "done" {
@@ -129,18 +128,56 @@ func TestClaudeExecAPIRetryIsNotActivity(t *testing.T) {
 	}
 }
 
-// Three consecutive 401 retries end the run at once as an auth failure; fewer, text between them, or 429s do not.
-func TestClaudeExecRejectedLoginEndsEarly(t *testing.T) {
-	rl := func(st int) string {
-		return `echo '{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":1,"error_status":` + strconv.Itoa(st) + `}'` + "\n"
+// watched is a recorded stream fed straight to parseClaudeEvents under an idle watch whose kill is counted.
+type watched struct {
+	res   wire.Result
+	err   error
+	wd    *idleWatch
+	kills int
+}
+
+func parseWatched(lines ...string) watched {
+	w := watched{}
+	w.wd = newIdleWatch(time.Minute, func() { w.kills++ })
+	defer w.wd.Stop()
+	w.res, w.err = parseClaudeEvents(newBR(strings.Join(lines, "\n")+"\n"), false, w.wd, wire.Discard, nil)
+	return w
+}
+
+func retryLine(status int) string {
+	return `{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":1,"error_status":` + strconv.Itoa(status) + `}`
+}
+
+const textLine = `{"type":"assistant","session_id":"s","message":{"model":"m","content":[{"type":"text","text":"hi"}]}}`
+
+// Recorded streams, no claude: three 401 retries kill as an auth failure; text resets the count; 429s never count.
+func TestClaudeExecRejectedLogin(t *testing.T) {
+	cases := []struct {
+		name  string
+		lines []string
+		check func(*testing.T, watched)
+	}{
+		{"three 401s end early", []string{initLine, retryLine(401), retryLine(401), retryLine(401)}, checkRejected},
+		{"text resets the 401 count", []string{initLine, retryLine(401), retryLine(401), textLine, retryLine(401), retryLine(401), resultLine}, checkFinished},
+		{"429 retries are never an auth failure", []string{initLine, retryLine(429), retryLine(429), retryLine(429), retryLine(429), retryLine(429), resultLine}, checkFinished},
 	}
-	const idle = 5 * time.Second // far above start-up, so only the early end can finish the run quickly
-	start := time.Now()
-	_, err := runFakeClaudeIdle(t, idle, "echo '"+initLine+"'\n"+strings.Repeat(rl(401), 3)+"exec sleep 30\n")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) { c.check(t, parseWatched(c.lines...)) })
+	}
+}
+
+func checkFinished(t *testing.T, w watched) {
+	if w.err != nil || w.res.Answer != "done" || w.wd.rejected || w.kills != 0 {
+		t.Fatalf("res = %+v, err = %v, rejected = %v, kills = %d; want a finished run", w.res, w.err, w.wd.rejected, w.kills)
+	}
+}
+
+func checkRejected(t *testing.T, w watched) {
+	err := w.wd.stalledErr(w.err)
 	var re *retry.Error
-	if !errors.As(err, &re) || re.Kind != retry.KindAuth || re.AuthReason == "" || errors.Is(err, agent.ErrStalled) ||
-		!strings.Contains(err.Error(), "login rejected (401)") || strings.Contains(err.Error(), "<profile>") || time.Since(start) > idle/2 {
-		t.Fatalf("took %v, err = %v; want a prompt auth-kind error with a reason", time.Since(start), err)
+	if w.kills != 1 || !errors.As(err, &re) || re.Kind != retry.KindAuth || re.AuthReason == "" || errors.Is(err, agent.ErrStalled) ||
+		!strings.Contains(err.Error(), "login rejected (401)") || strings.Contains(err.Error(), "<profile>") {
+		t.Fatalf("kills = %d, err = %v; want one kill and a prompt auth-kind error with a reason", w.kills, err)
 	}
 	named := (&idleWatch{row: "dev", status: 401, retries: 3}).rejectedErr().Error()
 	if !strings.Contains(named, "--profile dev`") || strings.Contains(named, "<profile>") {
@@ -148,45 +185,59 @@ func TestClaudeExecRejectedLoginEndsEarly(t *testing.T) {
 	}
 }
 
-// Text between 401 retries resets the count, and 429 retries never end the run as an auth failure.
-func TestClaudeExecRejectedLoginCountResets(t *testing.T) {
-	rl := func(st int) string {
-		return `echo '{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":1,"error_status":` + strconv.Itoa(st) + `}'` + "\n"
+func checkStalled(t *testing.T, r fakeRun) {
+	if !errors.Is(r.err, agent.ErrStalled) {
+		t.Fatalf("err = %v, want ErrStalled", r.err)
 	}
-	text := `{"type":"assistant","session_id":"s","message":{"model":"m","content":[{"type":"text","text":"hi"}]}}`
-	const idle = 5 * time.Second
-	two := "echo '" + initLine + "'\n" + strings.Repeat(rl(401), 2) + "echo '" + text + "'\n" + rl(401) + rl(401) + "echo '" + resultLine + "'\n"
-	if res, err := runFakeClaudeIdle(t, idle, two); err != nil || res.Answer != "done" {
-		t.Fatalf("res = %+v, err = %v; text must reset the 401 count", res, err)
+	if r.took > 30*r.limit {
+		t.Errorf("stall took %s, want about the idle limit %s", r.took, r.limit)
 	}
-	if res, err := runFakeClaudeIdle(t, idle, "echo '"+initLine+"'\n"+strings.Repeat(rl(429), 5)+"echo '"+resultLine+"'\n"); err != nil || res.Answer != "done" {
-		t.Fatalf("res = %+v, err = %v; 429 retries are never an auth failure", res, err)
+	if !strings.Contains(r.err.Error(), r.limit.String()) || !strings.Contains(r.err.Error(), "last event: system") {
+		t.Errorf("err = %v, want the idle duration and last event type", r.err)
+	}
+	e := retry.Classify("claude", r.err, false)
+	if e.Kind != retry.KindFatal || agent.StatusOf(e) != wire.StatusStalled {
+		t.Errorf("kind = %v, status = %q", e.Kind, agent.StatusOf(e))
 	}
 }
 
-// A claude that delivers a successful result and then lingers is killed, but the run succeeds with the answer.
-func TestClaudeExecStallsAfterSuccessfulResult(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "pid")
-	r := runFakeClaudeStall(t, fixed("echo $$ > "+pidFile+"\necho '"+resultLine+"'\nexec sleep 30\n"))
+func checkLingered(t *testing.T, r fakeRun) {
 	if r.err != nil || r.res.Answer != "done" {
 		t.Fatalf("res = %+v, err = %v; want the complete answer and a nil error", r.res, r.err)
 	}
 	if r.took > 30*r.limit {
 		t.Errorf("run took %s, want about the idle limit %s", r.took, r.limit)
 	}
-	raw, _ := os.ReadFile(pidFile)
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if pid == 0 || proc.Alive(pid) {
-		t.Errorf("lingering child pid %d still alive", pid)
+}
+
+func checkSilent(t *testing.T, r fakeRun) {
+	if !errors.Is(r.err, agent.ErrSilent) || !strings.Contains(r.err.Error(), "last event: assistant") {
+		t.Fatalf("err = %v, want ErrSilent after the last assistant event", r.err)
 	}
 }
 
-// Given claude speaks, then goes silent before any result, Then the run is still an ErrSilent failure.
-func TestClaudeExecSilenceBeforeResultStillFails(t *testing.T) {
-	text := `{"type":"assistant","session_id":"s","message":{"model":"m","content":[{"type":"text","text":"hi"}]}}`
-	err := runFakeClaudeStall(t, fixed("echo '"+text+"'\nexec sleep 30\n")).err
-	if !errors.Is(err, agent.ErrSilent) || !strings.Contains(err.Error(), "last event: assistant") {
-		t.Fatalf("err = %v, want ErrSilent after the last assistant event", err)
+// Real idle windows on a shell claude: silence stalls, lingering after a result succeeds, speaking then silence fails.
+func TestClaudeExecIdleWindow(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string // %s is the pid file
+		check  func(*testing.T, fakeRun)
+	}{
+		{"silent after init is a stall", "echo $$ > %s\necho '" + initLine + "'\nexec sleep 30\n", checkStalled},
+		{"lingering after a successful result succeeds", "echo $$ > %s\necho '" + resultLine + "'\nexec sleep 30\n", checkLingered},
+		{"silence before a result still fails", "echo $$ > %s\necho '" + textLine + "'\nexec sleep 30\n", checkSilent},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			pidFile := filepath.Join(t.TempDir(), "pid")
+			r := runFakeClaudeStall(t, fixed(strings.Replace(c.script, "%s", pidFile, 1)))
+			c.check(t, r)
+			raw, _ := os.ReadFile(pidFile)
+			pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if pid == 0 || proc.Alive(pid) {
+				t.Errorf("child pid %d still alive after the run", pid)
+			}
+		})
 	}
 }
 

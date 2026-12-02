@@ -96,24 +96,63 @@ func u2mRow(name, url string) *providers.Provider {
 		Auth: providers.Auth{Type: providers.AuthOAuth, TTL: 1800}}
 }
 
-func TestOfferLoginSuccessRetries(t *testing.T) {
-	h := loginSetup(t, true, "\n", nil)
-	var plan agent.Plan
-	offerLogin(context.Background(), agent.LaunchOptions{}, nil, []*providers.Provider{u2mRow("lp-ok", h.server)}, &plan)
-	if h.calls.Load() != 1 || h.mints.Load() != 1 || len(plan.Warnings) != 0 {
-		t.Fatalf("login=%d mints=%d warnings=%v", h.calls.Load(), h.mints.Load(), plan.Warnings)
+// loginWant is one consent flow's outcome; zero warns/mints are checked, -1 skips the check.
+type loginWant struct {
+	calls, mints, warns int
+	warnHas, prompt     string
+}
+
+func (w loginWant) check(t *testing.T, h loginHarness, plan agent.Plan) {
+	t.Helper()
+	got := [3]int{int(h.calls.Load()), int(h.mints.Load()), len(plan.Warnings)}
+	for i, want := range [3]int{w.calls, w.mints, w.warns} {
+		if want >= 0 && got[i] != want {
+			t.Fatalf("login/mints/warnings = %v (%v), want %+v", got, plan.Warnings, w)
+		}
 	}
-	if !strings.Contains(h.out.String(), "Log in now? [Y/n]") {
-		t.Errorf("prompt = %q", h.out.String())
+	if w.warnHas != "" && !strings.Contains(plan.Warnings[0], w.warnHas) {
+		t.Errorf("warning = %q, want it to contain %q", plan.Warnings[0], w.warnHas)
+	}
+	if !strings.Contains(h.out.String(), w.prompt) {
+		t.Errorf("prompt = %q, want it to contain %q", h.out.String(), w.prompt)
 	}
 }
 
-func TestOfferLoginFailureWarns(t *testing.T) {
-	h := loginSetup(t, true, "y\n", errors.New("browser closed"))
-	var plan agent.Plan
-	offerLogin(context.Background(), agent.LaunchOptions{}, nil, []*providers.Provider{u2mRow("lp-fail", h.server)}, &plan)
-	if h.calls.Load() != 1 || len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "browser closed") {
-		t.Fatalf("login=%d warnings=%v", h.calls.Load(), plan.Warnings)
+// One consent flow per row: the typed answer decides whether loginRow runs, what warns and what the prompt printed.
+func TestOfferLogin(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		loginErr error
+		brokenIn bool // the input is a partial "y" then a broken tty
+		rows     []string
+		dup      bool // the first row listed twice, after a nil entry
+		want     loginWant
+	}{
+		{"success retries", "\n", nil, false, []string{"lp-ok"}, false, loginWant{1, 1, 0, "", "Log in now? [Y/n]"}},
+		{"failure warns", "y\n", errors.New("browser closed"), false, []string{"lp-fail"}, false, loginWant{1, -1, 1, "browser closed", ""}},
+		{"declining warns", "n\n", nil, false, []string{"lp-no"}, false, loginWant{0, -1, 1, "login skipped", "Log in now?"}},
+		{"read error with partial yes skips login", "", nil, true, []string{"lp-read-error"}, false, loginWant{0, -1, 1, "login skipped", "Log in now? [Y/n]"}},
+		{"nil and duplicates log in once", "y\n", errors.New("x"), false, []string{"lp-dup"}, true, loginWant{1, -1, -1, "", ""}},
+		{"one reader across providers", "\nn\n", nil, false, []string{"lp-a", "lp-b"}, false, loginWant{1, -1, 1, "lp-b", ""}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := loginSetup(t, true, c.input, c.loginErr)
+			if c.brokenIn {
+				loginIn = io.MultiReader(strings.NewReader("y"), iotest.ErrReader(errors.New("broken tty")))
+			}
+			var ps []*providers.Provider
+			for _, r := range c.rows {
+				ps = append(ps, u2mRow(r, h.server))
+			}
+			if c.dup {
+				ps = []*providers.Provider{nil, ps[0], ps[0]}
+			}
+			var plan agent.Plan
+			offerLogin(context.Background(), agent.LaunchOptions{}, nil, ps, &plan)
+			c.want.check(t, h, plan)
+		})
 	}
 }
 
@@ -136,54 +175,6 @@ func TestOfferLoginSkippedWhenNotInteractive(t *testing.T) {
 				t.Fatalf("login=%d out=%q warnings=%v", h.calls.Load(), h.out.String(), plan.Warnings)
 			}
 		})
-	}
-}
-
-func TestOfferLoginDecliningWarns(t *testing.T) {
-	h := loginSetup(t, true, "n\n", nil)
-	var plan agent.Plan
-	offerLogin(context.Background(), agent.LaunchOptions{}, nil, []*providers.Provider{u2mRow("lp-no", h.server)}, &plan)
-	if h.calls.Load() != 0 || len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "login skipped") {
-		t.Fatalf("login=%d warnings=%v", h.calls.Load(), plan.Warnings)
-	}
-	if !strings.Contains(h.out.String(), "Log in now?") {
-		t.Errorf("expected a prompt, got %q", h.out.String())
-	}
-}
-
-func TestOfferLoginReadErrorWithPartialYesSkipsLogin(t *testing.T) {
-	h := loginSetup(t, true, "", nil)
-	loginIn = io.MultiReader(strings.NewReader("y"), iotest.ErrReader(errors.New("broken tty")))
-	var plan agent.Plan
-	offerLogin(context.Background(), agent.LaunchOptions{}, nil, []*providers.Provider{u2mRow("lp-read-error", h.server)}, &plan)
-	if h.calls.Load() != 0 {
-		t.Fatalf("login=%d, want no login after a read error with partial yes", h.calls.Load())
-	}
-	if len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "login skipped") {
-		t.Fatalf("warnings=%v, want one login skipped warning", plan.Warnings)
-	}
-	if !strings.Contains(h.out.String(), "Log in now? [Y/n]") {
-		t.Fatalf("expected a consent prompt, got %q", h.out.String())
-	}
-}
-
-func TestOfferLoginSkipsNilAndDedupes(t *testing.T) {
-	h := loginSetup(t, true, "y\n", errors.New("x"))
-	var plan agent.Plan
-	dup := u2mRow("lp-dup", h.server)
-	offerLogin(context.Background(), agent.LaunchOptions{}, nil, []*providers.Provider{nil, dup, dup}, &plan)
-	if h.calls.Load() != 1 {
-		t.Errorf("duplicate provider logged in %d times, want 1", h.calls.Load())
-	}
-}
-
-func TestOfferLoginSharesOneReaderAcrossProviders(t *testing.T) {
-	h := loginSetup(t, true, "\nn\n", nil)
-	var plan agent.Plan
-	ps := []*providers.Provider{u2mRow("lp-a", h.server), u2mRow("lp-b", h.server)}
-	offerLogin(context.Background(), agent.LaunchOptions{}, nil, ps, &plan)
-	if h.calls.Load() != 1 || len(plan.Warnings) != 1 || !strings.Contains(plan.Warnings[0], "lp-b") {
-		t.Fatalf("login=%d warnings=%v", h.calls.Load(), plan.Warnings)
 	}
 }
 
