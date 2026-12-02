@@ -145,10 +145,27 @@ func memoryRunDream(cwd string, force, dryRun bool, trigger string) int {
 	default:
 		return helptext.FailUsage("memory update: --trigger must be session-start, schedule or manual")
 	}
-	if err := memory.RunDream(memory.DreamRunOptions{CWD: cwd, Force: force, DryRun: dryRun, Run: ask.MemoryRunner(), Out: os.Stdout, Trigger: trigger}); err != nil {
+	err := memory.RunDream(memory.DreamRunOptions{CWD: cwd, Force: force, DryRun: dryRun, Run: ask.MemoryRunner(), Out: os.Stdout, Trigger: trigger})
+	if !dryRun { // resolving needs no model step, so a failed dream still clears archived conflicts
+		dreamResolve(os.Stdout, os.Stderr)
+	}
+	if err != nil {
 		return helptext.Fail("memory update --dream: %v", err)
 	}
 	return 0
+}
+
+// dreamResolve runs `memory shadow --conflicts --resolve` after a dream, printing only what it dropped; never fails the run.
+func dreamResolve(out, errOut io.Writer) {
+	list, err := shadow.ResolveExportConflicts()
+	for _, line := range list {
+		if strings.HasPrefix(line, "dropped ") {
+			fmt.Fprintln(out, "memory resolve: "+line)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(errOut, "memory resolve: %v\n", err)
+	}
 }
 
 // cmdMemoryUpgrade is gone: the database is the store, so a typed `memory upgrade` exits 2.

@@ -115,7 +115,8 @@ advice). Dream archives overflow; activeContext/progress split by section into m
   Safety refusal with no bank edits retries once, then records blocked without blocking Stop.
 - **memory-compact:** writes a fact-only `handoffs/YYYY-MM-DD-compact-<id8>.md`, one per session/day, rewritten.
   Reload prefers a fresh model handoff, then the generated one.
-- **memory update --dream:** catch up first; log every run, including not-due, to dream-results.jsonl and dream logs.
+- **memory update --dream:** catch up first; after any non-dry run, `shadow --conflicts --resolve` drops deleted docs
+  whose text an `archive/` file holds; log every run, including not-due, to dream-results.jsonl and dream logs.
   Mac launchd schedules every six hours; doctor reports status. Receipts classify auth/budget/quota/failed;
   auth/budget wait for new edits before retry.
 - Dream runs via the memory-job runner (`internal/agent/ask/memory.go`, `MemoryRunner`; see `agent.md` → Memory jobs
