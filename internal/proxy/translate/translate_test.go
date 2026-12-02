@@ -631,6 +631,24 @@ func TestToChatRequestAdvisorAndGeminiAppendRound(t *testing.T) {
 	}
 }
 
+// Gemini rejects arrays without an items schema (bare arrays, prefixItems, or Draft-7 tuple items).
+func TestGeminiSchemaSynthesizesArrayItems(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, in, wantSub string
+	}{
+		{"bare nested array", `{"type":"object","properties":{"where":{"type":"array","items":{"type":"array"}}}}`, `"items":{"type":"string"}`},
+		{"prefixItems tuple", `{"type":"array","items":{"type":"array","prefixItems":[{"type":"string"},{"type":"number"},{}]}}`, `"anyOf":[{"type":"string"},{"type":"number"}]`},
+		{"draft7 tuple items", `{"type":"array","items":[{"type":"string"},{"type":"boolean"}]}`, `"anyOf":[{"type":"string"},{"type":"boolean"}]`},
+	}
+	for _, c := range cases {
+		out, changed := GeminiSchema(json.RawMessage(c.in))
+		if !changed || !strings.Contains(string(out), c.wantSub) || strings.Contains(string(out), "prefixItems") {
+			t.Errorf("%s: changed=%v out=%s, want %s", c.name, changed, out, c.wantSub)
+		}
+	}
+}
+
 const toolReplay = `{"model":"x","max_tokens":8,"messages":[{"role":"user","content":"w?"},` +
 	`{"role":"assistant","content":[{"type":"tool_use","id":"a","name":"f","input":{"c":1}},{"type":"tool_use","id":"b","name":"g","input":{}}]},` +
 	`{"role":"user","content":[{"type":"tool_result","tool_use_id":"a","content":"ok"},{"type":"tool_result","tool_use_id":"b","content":"ok"}]}]}`

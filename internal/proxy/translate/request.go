@@ -605,10 +605,16 @@ func cleanSchema(v any) bool {
 		}
 		changed = cleanChildren(k, sub) || changed
 	}
+	if typ, _ := m["type"].(string); strings.EqualFold(typ, "array") {
+		if sub, ok := m["items"].(map[string]any); !ok || len(sub) == 0 {
+			m["items"] = map[string]any{"type": "string"}
+			changed = true
+		}
+	}
 	return changed
 }
 
-// rewriteKeywords turns const into enum and oneOf into anyOf, reporting whether m had either.
+// rewriteKeywords turns const into enum, oneOf into anyOf, and tuple prefixItems/items into a Gemini items schema.
 func rewriteKeywords(m map[string]any) bool {
 	changed := false
 	if c, ok := m["const"]; ok {
@@ -621,7 +627,34 @@ func rewriteKeywords(m map[string]any) bool {
 		}
 		changed = true
 	}
+	if tuple, ok := m["items"].([]any); ok {
+		m["items"] = tupleItemsSchema(tuple)
+		changed = true
+	} else if tuple, ok := m["prefixItems"].([]any); ok {
+		if _, isObj := m["items"].(map[string]any); !isObj {
+			m["items"] = tupleItemsSchema(tuple)
+			changed = true
+		}
+	}
 	return changed
+}
+
+// tupleItemsSchema folds a JSON-Schema tuple array into one schema object Gemini accepts under items.
+func tupleItemsSchema(tuple []any) map[string]any {
+	var valid []any
+	for _, elem := range tuple {
+		if sub, ok := elem.(map[string]any); ok && len(sub) > 0 {
+			valid = append(valid, sub)
+		}
+	}
+	switch len(valid) {
+	case 0:
+		return map[string]any{"type": "string"}
+	case 1:
+		return valid[0].(map[string]any)
+	default:
+		return map[string]any{"anyOf": valid}
+	}
 }
 
 // cleanChildren cleans the sub-schemas held under keyword k, reporting whether any changed.
