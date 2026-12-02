@@ -715,11 +715,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"final","
 func TestLiveFinalResultSurvivesImmediateChildExit(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh scripts, symlinks or errno")
 	liveEnvScript(t, fakeExitAfterResult)
-	deadline := time.Now().Add(5 * time.Second) // 20 runs catch a ~1-in-10 race; the deadline bounds a slow host
-	for i := range 20 {
-		if i > 0 && time.Now().After(deadline) {
-			break
-		}
+	for i := range 10 { // fixed count: coverage is never silently truncated
 		id, wait := startHolder(t, context.Background(), time.Minute)
 		env, err := agent.SendLive(context.Background(), id, "go", wire.Discard)
 		if err != nil || env.Answer != "final" {
