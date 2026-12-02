@@ -44,7 +44,7 @@ func setPkg(t *testing.T, root, src string) {
 	runGit(t, root, "commit", "-q", "--allow-empty", "-m", "work")
 }
 
-// A failing build or vet is the gate's error and a clean package passes; each case has its own repo and runs in parallel.
+// A failing build or vet is the gate's error, a clean package passes; each case has its own repo, in parallel.
 func TestSimplifyGateRecordsFailureAndClears(t *testing.T) {
 	for _, c := range []struct {
 		name, src string
