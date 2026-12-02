@@ -342,8 +342,9 @@ func v2DrainResolve(ctx context.Context, store *lane.Store, cfg train.Config, re
 	if !requeued {
 		return landed, remaining, queuedOnly, nil
 	}
-	nextLanded, nextEjected, queuedOnly, err := v2Drain(ctx, cfg)
-	return append(landed, nextLanded...), append(remaining, nextEjected...), queuedOnly, err
+	nextLanded, nextEjected, nextQueued, err := v2Drain(ctx, cfg)
+	allEjected := append(remaining, nextEjected...)
+	return append(landed, nextLanded...), allEjected, nextQueued && len(allEjected) == 0, err
 }
 
 func v2RequeueConflicts(ctx context.Context, store *lane.Store, cfg train.Config, resolver string,
