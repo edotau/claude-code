@@ -86,7 +86,7 @@ func TestBatchLineOverlayRoute(t *testing.T) {
 }
 
 // Replaying a failed batch dispatch retains its session and task and leaves siblings alone.
-func TestBatchLegReplay(t *testing.T) {
+func TestBatchDispatchReplay(t *testing.T) {
 	failed := failBatchDispatch(t)
 	code, out, stderr := runCLI(t, "ask", "--retry", failed.ID, "--format", "json")
 	if code != 0 {
