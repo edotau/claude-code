@@ -43,6 +43,9 @@ var piProviders = []piProvider{
 	{"dbx-chat", "openai-completions", providers.ProtocolOpenAI},
 }
 
+// classifierProvider is Pi's built-in provider whose decision model (jev-latest) codemode scripts classify with.
+const classifierProvider = "typesafe"
+
 func (b Bases) forWire(wire string) string {
 	switch wire {
 	case providers.ProtocolAnthropic:
@@ -242,6 +245,9 @@ func render(p *providers.Provider, bases Bases, byWire map[string][]map[string]a
 	}
 	if len(out) == 0 {
 		return nil, nil, nil, fmt.Errorf("pi: provider %s has no model on a routed wire", p.Name)
+	}
+	if bases.Claude != "" { // Pi's built-in decision model then posts to the proxy's <base>/systemone (Jev, else Haiku)
+		out[classifierProvider] = map[string]any{"baseUrl": bases.Claude, "apiKey": KeyRef, "headers": maps.Clone(p.Headers)}
 	}
 	mj, err := json.MarshalIndent(map[string]any{"providers": out}, "", " ")
 	if err != nil {

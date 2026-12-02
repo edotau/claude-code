@@ -219,6 +219,26 @@ func ask(ctx context.Context, state string, qs map[string]json.RawMessage) (Resu
 	return Result{Ms: time.Since(start).Milliseconds()}, body, err
 }
 
+// forwardTimeout bounds Forward: a caller's own questions run longer than the tier question's 3 s.
+const forwardTimeout = 15 * time.Second
+
+// Forward posts a caller's System One request body to Open-Jev unchanged; only a down server seeds the backoff.
+func Forward(ctx context.Context, body []byte) ([]byte, error) {
+	base := strings.TrimRight(proc.Value(ctx, urlEnv), "/")
+	if base == "off" || base == "" && testing.Testing() {
+		return nil, ErrOff
+	}
+	target := cmp.Or(base, defaultURL)
+	if backedOff(target) {
+		return nil, ErrDown
+	}
+	out, err := post(ctx, Budget(forwardTimeout), base, defaultURL, "/v1/systemone", json.RawMessage(body))
+	if errors.Is(err, ErrDown) && ctx.Err() == nil {
+		noteOutcome(target, err, 0)
+	}
+	return out, err
+}
+
 // Backoff marker: a short cross-process TTL so a down or slow Jev costs one timeout, not one per process.
 const backoffTTL = 30 * time.Second
 

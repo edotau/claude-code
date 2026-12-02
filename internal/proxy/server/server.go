@@ -126,6 +126,10 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		r.passthrough(w, req, prov, dialect, rest)
 		return
 	}
+	if session, ok := parseSystemOne(req.URL.Path); ok {
+		r.systemOne(w, req, session)
+		return
+	}
 	session, count, ok := parsePath(req.URL.Path)
 	if !ok || req.Method != http.MethodPost {
 		r.refuse(w, req, http.StatusNotFound,
