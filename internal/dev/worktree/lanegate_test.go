@@ -16,7 +16,7 @@ import (
 
 const headTestGoMod = "module example.com/m\n\ngo 1.22\n"
 
-// stubGoToolchain puts a go on PATH that runs list and env for real, skips build and vet, and reports tested packages ok.
+// stubGoToolchain puts a go on PATH that runs list and env for real, skips build and vet, reports tested packages ok.
 func stubGoToolchain(t *testing.T, failTest bool) {
 	t.Helper()
 	realGo, err := exec.LookPath("go")
