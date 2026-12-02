@@ -316,13 +316,45 @@ func activeIndexCurrent(dir string) bool {
 // dropActiveIndexed removes the sentinel so readers fall back to a full scan instead of a false negative.
 func dropActiveIndexed(dir string) { _ = os.Remove(indexedPath(dir)) }
 
-// refreshActiveIndexed advances a current sentinel, or creates one only for a lone record.
-func refreshActiveIndexed(dir string, wasCurrent bool) {
-	if (wasCurrent && indexedExists(dir)) || activeIndexCurrent(dir) || loneRecord(dir) {
-		touchActiveIndexed(dir)
+// refreshActiveIndexed advances a sentinel current up to the caller's write at mark, or seeds one for a lone record.
+func refreshActiveIndexed(dir string, wasCurrent bool, mark time.Time) {
+	if activeIndexCurrent(dir) {
+		return // already covers dir: nothing to advance
+	}
+	if !wasCurrent || !indexedExists(dir) {
+		mark = dirMtime(dir) // before the listing, so a record landing after it fails the post-touch check
+		if !loneRecord(dir) {
+			dropActiveIndexed(dir)
+			return
+		}
+	}
+	certifyActiveIndexed(dir, mark)
+}
+
+// certifyActiveIndexed touches .indexed, then drops it when dir changed after mark (a write the caller did not index).
+func certifyActiveIndexed(dir string, mark time.Time) {
+	if dirAfter(dir, mark) {
+		dropActiveIndexed(dir)
 		return
 	}
-	dropActiveIndexed(dir)
+	touchActiveIndexed(dir)
+	if dirAfter(dir, mark) { // landed between the check and the touch
+		dropActiveIndexed(dir)
+	}
+}
+
+// dirMtime is dir's mtime, or the zero time (which every later check treats as changed) when stat fails.
+func dirMtime(dir string) time.Time {
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return time.Time{}
+	}
+	return fi.ModTime()
+}
+
+// dirAfter reports dir's mtime moved past mark, or mark is unknown.
+func dirAfter(dir string, mark time.Time) bool {
+	return mark.IsZero() || dirMtime(dir).After(mark)
 }
 
 // loneRecord reports dir lists at most one dispatch record.
