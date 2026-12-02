@@ -95,6 +95,10 @@
     "sub-orchestrator": ["package-contracts", "lane-orchestrator", "dispatch", "subagent-workflows"]
   },
   "overrides": {
+    "rules/documentation.md": { "domain": ["doc", "docs", "readme", "markdown", "plan", "plans", "report", "documentation"] },
+    "rules/network.md": { "domain": ["network", "browser", "ssh", "tailscale", "remote", "host", "wsl", "clipboard", "cert", "pki", "mcp", "web"] },
+    "rules/change-protocol.md": { "domain": ["rule", "rules", "skill", "skills", "agent", "agents", "command", "commands", "hook", "hooks", "prompt", "template", "manifest", "index"] },
+    "rules/overlay.md": { "domain": ["overlay", "overlays"] },
     "rules/principles.md": { "tier": "core", "priority": 100 },
     "rules/quality.md": { "tier": "core", "priority": 100 },
     "rules/rtk.md": { "tier": "core", "priority": 100 },
@@ -109,29 +113,37 @@
       }
     },
     "rules/testing-guidelines.md": {
+      "domain": ["test", "tests", "testing", "flaky", "fixture", "fixtures", "coverage", "regression", "bench", "benchmark"],
       "tier": "path",
       "priority": 100,
       "tags": ["testing", "head-test", "live-check", "fixtures", "repair"]
     },
     "rules/providers.md": {
+      "domain": ["provider", "providers", "model", "models", "profile", "profiles", "route", "routing", "databricks", "alias", "fallback", "catalog"],
       "tags": ["providers", "models", "routing", "fallback", "databricks", "catalog", "aliases"]
     },
     "rules/credentials-proxy.md": {
+      "domain": ["credential", "credentials", "secret", "secrets", "vault", "token", "tokens", "proxy", "oauth", "login", "auth"],
       "tags": ["vault", "secrets", "proxy", "auth", "oauth", "tokens", "databricks"]
     },
     "rules/agent.md": {
+      "domain": ["agent", "agents", "dispatch", "pi", "codex", "copilot", "gemini", "opencode", "coworker", "runner", "subagent"],
       "tags": ["agents", "overlay", "pi", "codemode", "dispatch", "coworker", "relay", "runner"]
     },
     "rules/workflow-tree.md": {
+      "domain": ["land", "landing", "lands", "worktree", "worktrees", "lane", "lanes", "push", "commit", "commits", "branch", "merge", "rebase", "collector", "partition", "git"],
       "tags": ["worktree", "lane", "land", "collapse", "partition", "swarm", "push", "audit"]
     },
     "rules/hooks.md": {
+      "domain": ["hook", "hooks", "safety", "rtk", "guard", "hookspec", "guidance", "recall", "inject", "injection"],
       "tags": ["hooks", "safety-scan", "rtk-rewrite", "dispatch-effort", "hookspec", "guidance"]
     },
     "rules/settings-management.md": {
+      "domain": ["settings", "install", "configure", "config", "setup", "vscode"],
       "tags": ["settings", "install", "configure", "fmt", "restore"]
     },
     "rules/persistent-memory.md": {
+      "domain": ["memory", "bank", "dream", "handoff", "remember"],
       "tags": ["memory", "recall", "bank", "dream", "extract", "shadow", "handoff"]
     },
     "skills/evaluate-code/SKILL.md": {

@@ -71,6 +71,7 @@ type SectionOverride struct {
 	Tags     []string `json:"tags,omitempty"`
 	Paths    []string `json:"paths,omitempty"`
 	Skip     bool     `json:"skip,omitempty"`
+	Domain   []string `json:"domain,omitempty"` // file override: replaces the source's domain terms (see offDomain)
 }
 
 // Override refines one repo-relative markdown file; Sections, keyed by ## heading, scope single sections.
@@ -197,12 +198,15 @@ func (m Manifest) source(rel string) (SourceSpec, bool) {
 
 // offDomain reports whether a prompt names none of rel's source domain terms (whole words, case-insensitive).
 func (m Manifest) offDomain(rel, prompt string) bool {
-	src, ok := m.source(rel)
-	if !ok || len(src.Domain) == 0 {
+	domain := m.Overrides[rel].Domain
+	if src, ok := m.source(rel); ok && len(domain) == 0 {
+		domain = src.Domain
+	}
+	if len(domain) == 0 {
 		return false
 	}
 	words := " " + tokenizeWords(prompt) + " "
-	return !slices.ContainsFunc(src.Domain, func(term string) bool {
+	return !slices.ContainsFunc(domain, func(term string) bool {
 		t := tokenizeWords(term)
 		return t != "" && strings.Contains(words, " "+t+" ")
 	})
