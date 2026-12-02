@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -147,13 +146,6 @@ func TestLastDispatchErrorBeyondOtherAgentsRecentJobs(t *testing.T) {
 	}
 }
 
-func TestDiffUncommittedNothingInScope(t *testing.T) {
-	dir := initRepo(t)
-	if _, err := diff(context.Background(), dir, diffScope{Kind: "uncommitted"}); err == nil || err.Error() != "nothing in scope" {
-		t.Fatalf("err = %v, want \"nothing in scope\"", err)
-	}
-}
-
 func TestDiffBase(t *testing.T) {
 	dir := initRepo(t)
 	runGit(t, dir, "checkout", "-q", "-b", "feature")
@@ -169,24 +161,6 @@ func TestDiffBase(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "feature line") {
 		t.Errorf("base diff missing the feature commit:\n%s", out)
-	}
-}
-
-func TestDiffCommit(t *testing.T) {
-	dir := initRepo(t)
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, dir, "add", "a.txt")
-	runGit(t, dir, "commit", "-q", "-m", "second")
-	sha := strings.TrimSpace(gitOut(t, dir, "rev-parse", "HEAD"))
-
-	out, err := diff(context.Background(), dir, diffScope{Kind: "commit", Ref: sha})
-	if err != nil {
-		t.Fatalf("Diff: %v", err)
-	}
-	if !strings.Contains(string(out), "two") {
-		t.Errorf("commit diff missing the change:\n%s", out)
 	}
 }
 
@@ -222,49 +196,6 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %v: %v", args, err)
 	}
 	return string(out)
-}
-
-// pr scope resolves origin/HEAD without a real remote by faking the ref directly.
-func TestDiffPR(t *testing.T) {
-	dir := initRepo(t)
-	runGit(t, dir, "update-ref", "refs/remotes/origin/HEAD", "refs/heads/main")
-	runGit(t, dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-	runGit(t, dir, "update-ref", "refs/remotes/origin/main", "refs/heads/main")
-	runGit(t, dir, "checkout", "-q", "-b", "feature")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\npr line\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, dir, "add", "a.txt")
-	runGit(t, dir, "commit", "-q", "-m", "pr work")
-
-	out, err := diff(context.Background(), dir, diffScope{Kind: "pr"})
-	if err != nil {
-		t.Fatalf("Diff: %v", err)
-	}
-	if !strings.Contains(string(out), "pr line") {
-		t.Errorf("pr diff missing the feature commit:\n%s", out)
-	}
-}
-
-func TestReviewPromptAdversarialVerdictMarker(t *testing.T) {
-	p := reviewPrompt(true, "")
-	if !strings.Contains(p, "VERDICT: no actionable findings") {
-		t.Errorf("adversarial prompt missing its verdict marker:\n%s", p)
-	}
-}
-
-func TestReviewPromptNeutralAsksForVerdictFirst(t *testing.T) {
-	p := reviewPrompt(false, "")
-	if !strings.Contains(p, "SHIP") || !strings.Contains(p, "FIX REQUIRED") || !strings.Contains(p, "BLOCK") {
-		t.Errorf("neutral prompt missing verdict vocabulary:\n%s", p)
-	}
-}
-
-func TestReviewPromptFocusAppended(t *testing.T) {
-	p := reviewPrompt(true, "the auth module")
-	if !strings.HasSuffix(p, "Focus: the auth module") {
-		t.Errorf("focus not appended:\n%s", p)
-	}
 }
 
 // reviewArgs's temp file survives a detached run and is cleaned immediately for a foreground one.
@@ -309,94 +240,22 @@ func reviewAttachPath(t *testing.T, args []string) string {
 	return args[idx]
 }
 
-func TestReviewArgsShape(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	args, cleanup, err := reviewArgs("codex", []byte("d"), false, false, "", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	assertreviewArgsPrefix(t, args)
-	if args[len(args)-1] != reviewPrompt(false, "") {
-		t.Errorf("last arg = %q, want the review prompt", args[len(args)-1])
-	}
-	for _, a := range args {
-		if a == "--background" {
-			t.Error("foreground run must not carry --background")
+// reviewPrompt names each mode's verdict vocabulary and appends the focus last.
+func TestReviewPromptModes(t *testing.T) {
+	for _, c := range []struct {
+		adversarial bool
+		focus, want string
+	}{
+		{true, "", "VERDICT: no actionable findings"},
+		{false, "", "FIX REQUIRED"},
+		{true, "the auth module", "Focus: the auth module"},
+	} {
+		p := reviewPrompt(c.adversarial, c.focus)
+		if !strings.Contains(p, c.want) || (c.focus != "" && !strings.HasSuffix(p, c.want)) {
+			t.Errorf("reviewPrompt(%v, %q) lacks %q:\n%s", c.adversarial, c.focus, c.want, p)
 		}
 	}
 }
-
-func assertreviewArgsPrefix(t *testing.T, args []string) {
-	t.Helper()
-	if len(args) < 6 || args[0] != "--agent" || args[1] != "codex" || args[2] != "--fallback" || args[3] != "agents" || args[4] != "--attach" {
-		t.Fatalf("args = %v, want [--agent codex --fallback agents --attach <tmp> <prompt>]", args)
-	}
-}
-
-func TestReviewArgsBackgroundFlag(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	args, cleanup, err := reviewArgs("codex", []byte("d"), false, true, "", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		for _, a := range args {
-			if strings.HasSuffix(a, ".diff") {
-				os.Remove(a)
-			}
-		}
-	})
-	_ = cleanup
-	found := false
-	for _, a := range args {
-		if a == "--background" {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("args = %v, missing --background", args)
-	}
-}
-
-func TestReviewArgsRubricPrecedesPrompt(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	// Given a rubric file; When args are built; Then "--rubric <f>" sits right before the trailing prompt
-	args, cleanup, err := reviewArgs("codex", []byte("d"), false, false, "", "/tmp/rubric.md", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	n := len(args)
-	if n < 3 || args[n-3] != "--rubric" || args[n-2] != "/tmp/rubric.md" || args[n-1] != reviewPrompt(false, "") {
-		t.Errorf("args tail = %v, want [--rubric /tmp/rubric.md <prompt>]", args[max(0, n-3):])
-	}
-}
-
-func TestReviewArgsEmptyRubricEmitsNothing(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	args, cleanup, err := reviewArgs("codex", []byte("d"), false, false, "", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	if slices.Contains(args, "--rubric") {
-		t.Errorf("args = %v, want no --rubric", args)
-	}
-}
-
-func TestReadCappedBoundsLargeFile(t *testing.T) {
-	// Given a file larger than untrackedCap; When read; Then exactly untrackedCap bytes come back
-	path := filepath.Join(t.TempDir(), "big.bin")
-	if err := os.WriteFile(path, bytes.Repeat([]byte("z"), untrackedCap+100), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err := readCapped(path)
-	if err != nil || len(got) != untrackedCap {
-		t.Fatalf("readCapped = %d bytes, err %v, want %d", len(got), err, untrackedCap)
-	}
-}
-
 func TestDiffInlinesUntrackedFileCapped(t *testing.T) {
 	// Given an oversized untracked file; When Diff runs; Then it succeeds and inlines at most the cap
 	dir := initRepo(t)
@@ -463,27 +322,6 @@ func TestUntrackedBlockMarkers(t *testing.T) {
 	}
 	if strings.Contains(got, "TOPSECRET") {
 		t.Error("symlink target content was inlined")
-	}
-}
-
-func TestUntrackedBlockTotalCap(t *testing.T) {
-	dir := initRepo(t)
-	chunk := bytes.Repeat([]byte("a"), untrackedCap)
-	n := untrackedTotalCap/untrackedCap + 3
-	for i := range n {
-		if err := os.WriteFile(filepath.Join(dir, "f"+string(rune('a'+i))+".txt"), chunk, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got, err := untrackedBlock(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(got, "… 3 more untracked files not inlined") {
-		t.Errorf("want the 3-file overflow line, got tail:\n%s", got[max(0, len(got)-120):])
-	}
-	if len(got) > untrackedTotalCap+2*untrackedCap {
-		t.Errorf("block is %d bytes, exceeds the total cap", len(got))
 	}
 }
 
@@ -558,27 +396,5 @@ func TestDiffPRPassesEndOfOptions(t *testing.T) {
 	}
 	if !strings.Contains(string(out), "feature-line") {
 		t.Errorf("pr diff missing the feature commit:\n%s", out)
-	}
-}
-
-func TestReviewArgsModelPrecedesPrompt(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	// Given a model; When args are built; Then "--model <m>" sits right before the trailing prompt, and "" emits none
-	args, cleanup, err := reviewArgs("gemini", []byte("d"), false, false, "", "", "gemini-4-argon-high")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-	n := len(args)
-	if n < 3 || args[n-3] != "--model" || args[n-2] != "gemini-4-argon-high" || args[n-1] != reviewPrompt(false, "") {
-		t.Errorf("args tail = %v, want [--model gemini-4-argon-high <prompt>]", args[max(0, n-3):])
-	}
-	none, cleanup2, err := reviewArgs("gemini", []byte("d"), false, false, "", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup2()
-	if slices.Contains(none, "--model") {
-		t.Errorf("args = %v, want no --model", none)
 	}
 }

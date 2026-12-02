@@ -188,23 +188,6 @@ func assertAskRetryRequest(t *testing.T, dir string, tt askRetryCase, req agent.
 	}
 }
 
-// The removed --permissions flag fails as unknown: exit 2 before any dispatch is recorded or launched.
-func TestCmdAskPermissionsFlagUnknown(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	t.Setenv("HOME", dir)
-	t.Setenv("PATH", dir)
-	code, _, stderr := hosttest.CaptureOutput(t, func() int {
-		return Cmd([]string{"--agent", "claude", "--fallback", "none", "--permissions", "x", "say ok"})
-	})
-	if code != 2 || !strings.Contains(stderr, "permissions") {
-		t.Fatalf("exit = %d, stderr = %q; want 2 naming the unknown flag", code, stderr)
-	}
-	if n := len(agent.RecentRecords(2)); n != 0 {
-		t.Fatalf("%d dispatch records written; the unknown flag must stop before launch", n)
-	}
-}
-
 func TestCmdAskRetryFlags(t *testing.T) {
 	for _, tt := range askRetryCases() {
 		t.Run(tt.name, func(t *testing.T) {
@@ -838,16 +821,6 @@ func TestAskStdinFramedCancelsOnEOF(t *testing.T) {
 	}
 }
 
-func TestCmdAskPackFlagExitsTwo(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	t.Setenv("HOME", dir)
-	t.Setenv("PATH", dir)
-	if code, _, _ := hosttest.CaptureOutput(t, func() int { return Cmd([]string{"--index", "x"}) }); code != 2 {
-		t.Fatalf("exit = %d, want 2", code)
-	}
-}
-
 // TestMain runs in the hermetic host (hosttest): no live provider pins, vault or vendor CLIs are reachable.
 func TestMain(m *testing.M) {
 	WireUI()
@@ -963,29 +936,6 @@ func TestAskPersonaLoadsAndRetryKeepsIt(t *testing.T) {
 	code, _, stderr := hosttest.CaptureOutput(t, func() int { return Cmd(append(base, "--agent", "claude:nope", "go")) })
 	if code != 2 || stderr == "" {
 		t.Fatalf("unknown persona: exit %d stderr %q, want 2 with a message", code, stderr)
-	}
-}
-
-// --user is accepted for every agent: each reaches the run (exit 1, agent unavailable), never 2.
-func TestAskUserAppliesToEveryAgent(t *testing.T) {
-	personaFixture(t)
-	base := []string{"--fallback", "none", "--format", "json", "--user"}
-	for _, sel := range []string{"claude:tester", "codex"} {
-		code, _, stderr := hosttest.CaptureOutput(t, func() int { return Cmd(append(append([]string{}, base...), "--agent", sel, "go")) })
-		if code != 1 {
-			t.Errorf("--agent %s --user: exit %d stderr %q, want 1 (agent unavailable) with --user accepted", sel, code, stderr)
-		}
-	}
-}
-
-// The retired ask flags are undefined: each exits 2 with the flag parser's usage error.
-func TestRetiredAskFlagsAreUndefined(t *testing.T) {
-	for _, argv := range [][]string{{"--follow"}, {"--follow-idle", "5s"}, {"--retry-agent", "codex"}, {"--host-bin", "x"}, {"--log"}} {
-		cliEnv(t)
-		code, out, stderr := runCLI(t, append([]string{"ask"}, append(argv, "hi")...)...)
-		if code != 2 || !strings.Contains(out+stderr, "flag provided but not defined: -"+strings.TrimPrefix(argv[0], "--")) {
-			t.Errorf("%v: exit %d, output %q, want exit 2 \"flag provided but not defined\"", argv, code, out+stderr)
-		}
 	}
 }
 

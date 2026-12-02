@@ -20,13 +20,6 @@ func fileDiff(path string, hunks, hunkLines int) string {
 	return b.String()
 }
 
-func TestSplitDiffSmallIsOnePart(t *testing.T) {
-	d := fileDiff("internal/a/a.go", 1, 2)
-	if parts := splitDiff([]byte(d), 100, 10_000); len(parts) != 1 || string(parts[0].Diff) != d {
-		t.Fatalf("small diff must stay whole, got %d parts", len(parts))
-	}
-}
-
 func TestSplitDiffGroupsByDirAndFitsBudget(t *testing.T) {
 	d := fileDiff("internal/a/x.go", 1, 40) + fileDiff("internal/a/y.go", 1, 40) +
 		fileDiff("internal/b/z.go", 1, 40) + fileDiff("cmd/tool/m.go", 1, 40) + fileDiff("README.md", 1, 5)

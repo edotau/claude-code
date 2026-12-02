@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
-	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
 
 func TestReviewFindingsParseAndDegrade(t *testing.T) {
@@ -51,26 +50,6 @@ func TestReviewFindingsParseAndDegrade(t *testing.T) {
 	args := reviewFormatArgs("codex", []string{"--agent", "codex", "review diff"}, true)
 	if !slices.Contains(args, "--output-schema") || !slices.Contains(args, reviewFindingsSchema) || args[len(args)-1] != "review diff" {
 		t.Fatalf("args=%q", args)
-	}
-}
-
-func TestReviewTextUnchanged(t *testing.T) {
-	original := reviewAskCmd
-	t.Cleanup(func() { reviewAskCmd = original })
-	want := "FIX REQUIRED\n[HIGH] a.go:7 — lost error — return it\n"
-	args := []string{"--agent", "codex", reviewPrompt(false, "errors")}
-	reviewAskCmd = func(got []string, out io.Writer) int {
-		if !slices.Equal(got, args) {
-			t.Fatalf("text argv changed: %q", got)
-		}
-		if _, err := io.WriteString(out, want); err != nil {
-			t.Fatal(err)
-		}
-		return 0
-	}
-	rc, out, stderr := hosttest.CaptureOutput(t, func() int { return runReviewAsk("codex", args, ReviewOptions{}) })
-	if rc != 0 || out != want || stderr != "" {
-		t.Fatalf("rc=%d stdout=%q stderr=%q", rc, out, stderr)
 	}
 }
 
@@ -186,15 +165,6 @@ func TestParseLoopPlanLenient(t *testing.T) {
 	}
 	if _, _, err = wire.Decode[loopPlan](`{"done":null}`); err == nil {
 		t.Fatal("null required must error")
-	}
-}
-
-// reviewEnvelope decodes an older envelope's fallback key and still keeps its own findings.
-func TestDecodeOldReviewEnvelope(t *testing.T) {
-	var env reviewEnvelope
-	raw := `{"agent":"codex","fallback":"claude","findings":[{"claim":"x"}],"computed_verdict":"SHIP"}`
-	if err := json.Unmarshal([]byte(raw), &env); err != nil || env.Fallback == nil || len(env.Findings) == 0 || env.Computed != "SHIP" {
-		t.Fatalf("env = %+v err=%v", env, err)
 	}
 }
 

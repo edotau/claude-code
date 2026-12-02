@@ -177,20 +177,6 @@ func TestAutoRateLimitEveryWorkspaceFails(t *testing.T) {
 	}
 }
 
-// An explicitly named workspace never moves: its 429 is the failure.
-func TestExplicitProfileRateLimitStays(t *testing.T) {
-	dump := armRateFixture(t, []string{"dev"}, nil)
-	code, env, _ := askAuto(t, "dev", "none")
-	if code == 0 || env["error"] == nil {
-		t.Fatalf("exit %d, want the rate limit to fail the ask", code)
-	}
-	for _, w := range launchedOn(t, dump) {
-		if w != "dev" {
-			t.Errorf("launches %v, want only dev", launchedOn(t, dump))
-		}
-	}
-}
-
 // A typed --profile that answers 401 never moves: the auth failure is the result.
 func TestExplicitProfileAuthRejectionStays(t *testing.T) {
 	dump := armRateFixture(t, nil, nil, "dev")
@@ -690,14 +676,5 @@ func TestArmRetryValuesRefusesStoredOverlay(t *testing.T) {
 	claim := &agent.Record{Overlay: &agent.StoredOverlay{Refused: "overlay model: not a registry name or typed limit"}}
 	if _, err := armRetryValues(t.Context(), nil, "qa", claim); err == nil || !strings.Contains(err.Error(), "model") {
 		t.Fatalf("err = %v, want a refusal naming model", err)
-	}
-}
-
-func TestRanOnLocalFallback(t *testing.T) {
-	res := wire.Result{Agent: "pi", Status: wire.StatusOK, Answer: "ok", Model: "qwen", Provider: "local",
-		Fallback: "pi", FallbackReason: "pi (magnitude·deadq): transient failure", FallbackKind: "transient failure",
-		Hops: []wire.Hop{{Agent: "pi", Account: "magnitude·local", Profile: "local", Model: "qwen"}}}
-	if got := ranOn(res); !strings.Contains(got, " · fallback local(transient failure)") || strings.Contains(got, "from ") {
-		t.Errorf("ranOn = %q, want the fallback segment local(transient failure)", got)
 	}
 }

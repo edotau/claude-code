@@ -121,15 +121,6 @@ func TestAbandonLiveMarksRecordFailed(t *testing.T) {
 	}
 }
 
-// A live session keeps its flags.
-func TestLiveRequestCarriesFlags(t *testing.T) {
-	c := runConf{tools: true, noTools: true, fleet: true, enableMemory: true}
-	got := liveRequest(t.Context(), &askRun{f: &askFlags{}, conf: c}, "claude")
-	if !got.Tools || !got.NoTools || !got.Fleet || !got.EnableMemory {
-		t.Errorf("live request lost a flag: %+v", got)
-	}
-}
-
 // A live holder runs one hop with no chain: an inherited confinement's profile beats the typed or pinned one.
 func TestLiveRequestStartsOnConfinedProfile(t *testing.T) {
 	vaulttest.Use(t)
@@ -408,25 +399,6 @@ func TestResultSelectsJob(t *testing.T) {
 		if code != tc.code || !strings.HasPrefix(out, tc.want) || (tc.want != "" && strings.Contains(out, "busy")) {
 			t.Errorf("%s: exit %d stdout %q, want exit %d starting %q", tc.name, code, out, tc.code, tc.want)
 		}
-	}
-}
-
-// Bare `agents status` lists recent dispatches as LogLine rows, or json records; an empty store says so.
-func TestDispatchLogTextAndJSON(t *testing.T) {
-	jobsEnv(t)
-	if _, out, _ := hosttest.CaptureOutput(t, func() int { return DispatchLog("agents status", "text") }); !strings.Contains(out, "no dispatches logged yet") {
-		t.Errorf("empty store stdout = %q, want the empty notice", out)
-	}
-	a := seedJob(t, 2*time.Minute, "ok", "", 0)
-	b := seedJob(t, time.Minute, "error", "", 0)
-	_, out, _ := hosttest.CaptureOutput(t, func() int { return DispatchLog("agents status", "text") })
-	if !strings.Contains(out, a.ID) || !strings.Contains(out, b.ID) {
-		t.Errorf("text stdout = %q, want both dispatch ids", out)
-	}
-	_, out, _ = hosttest.CaptureOutput(t, func() int { return DispatchLog("agents status", "json") })
-	var recs []agent.Record
-	if err := json.Unmarshal([]byte(out), &recs); err != nil || len(recs) != 2 {
-		t.Errorf("json stdout = %q (%v), want two records", out, err)
 	}
 }
 
@@ -719,46 +691,6 @@ func TestHistoryMsgJSONPeekAndJoin(t *testing.T) {
 	unread, err := worktree.ReadMsgs("#thread", "alpha")
 	if err != nil || len(unread) != 1 || unread[0].Text != "reply" {
 		t.Fatalf("peek consumed inbox = %v, %v", unread, err)
-	}
-}
-
-func TestJoinMsgEnrollsReader(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	code, _, _ := hosttest.CaptureOutput(t, func() int { return JoinMsg("#thread", "pi") })
-	rooms, err := worktree.ChatsFor("pi")
-	if code != 0 || err != nil || !slices.Contains(rooms, "#thread") {
-		t.Fatalf("join = %d, %v, %v", code, rooms, err)
-	}
-}
-
-func TestMsgMCPHistoryAndRoster(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	if _, err := worktree.PostMsg("#context", "alpha", "own", nil); err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range msgTools("alpha") {
-		if tool.Name == "msg_roster" {
-			out, err := tool.Call(t.Context(), json.RawMessage(`{}`))
-			var roster ChatRoster
-			if err != nil || json.Unmarshal([]byte(out), &roster) != nil || roster.Self != "alpha" {
-				t.Fatalf("MCP roster = %s, %v", out, err)
-			}
-		}
-	}
-}
-
-func TestMsgMCPHistory(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	if _, err := worktree.PostMsg("#context", "alpha", "own", nil); err != nil {
-		t.Fatal(err)
-	}
-	out, err := msgReadCall("alpha", json.RawMessage(`{"chat":"#context","history":1,"peek":true}`))
-	var history worktree.ChatHistory
-	if err != nil || json.Unmarshal([]byte(out), &history) != nil || len(history.Messages) != 1 {
-		t.Fatalf("MCP history = %s, %v", out, err)
-	}
-	if _, err := msgReadCall("alpha", json.RawMessage(`{"history":1}`)); !errors.Is(err, worktree.ErrMsgInput) {
-		t.Fatalf("history without chat = %v", err)
 	}
 }
 

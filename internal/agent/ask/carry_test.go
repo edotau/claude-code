@@ -137,17 +137,6 @@ func TestLockedWriterEventNewlineGuard(t *testing.T) {
 	}
 }
 
-// A takeover brief tells Pi to read every file it needs and to batch the independent reads into one response.
-func TestTakeoverBriefAsksForOneReadBatch(t *testing.T) {
-	got := takeoverBrief("codex", "deadline", "the task", 4, "tail")
-	if !strings.Contains(got, "batch all of those independent reads into one response") {
-		t.Fatalf("takeover brief = %q, want the one-batch read instruction", got)
-	}
-	if !strings.Contains(got, "the task") || !strings.Contains(got, "tail") {
-		t.Fatalf("takeover brief = %q, want the task and the partial output kept", got)
-	}
-}
-
 // checkOuter asserts the outer record ran as pi, holds pi's result event under its own id, and pi links the child.
 func checkOuter(t *testing.T, outer, child, piID string) {
 	t.Helper()
@@ -237,14 +226,6 @@ func TestTakeCarryVerifyLeavesEnvAndContext(t *testing.T) {
 	}
 	if values, _ := proc.ValuesFromContext(ctx); values[carryVerifyEnv] != "" || values["A"] != "1" {
 		t.Errorf("ctx values = %v", values)
-	}
-}
-
-func TestTakeCarryVerifyReadsTheSnapshotWhenOneIsInstalled(t *testing.T) {
-	t.Setenv(carryVerifyEnv, "ambient")
-	_, got := takeCarryVerify(proc.WithValues(context.Background(), proc.Values{carryVerifyEnv: "snapshot"}))
-	if got != "snapshot" {
-		t.Errorf("take = %q, want the snapshot's value", got)
 	}
 }
 

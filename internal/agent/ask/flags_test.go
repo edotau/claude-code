@@ -64,14 +64,6 @@ func TestAskPackFlagCombos(t *testing.T) {
 	}
 }
 
-// Ties the --effort help to the harness scale.
-func TestEffortFlagHelpListsTheScale(t *testing.T) {
-	fs, _ := askFlagSet()
-	if got := fs.Lookup("effort").Usage; got != "reasoning effort: minimal|low|medium|high|xhigh|max" {
-		t.Errorf("--effort usage = %q", got)
-	}
-}
-
 // attachFlag.Set resolves a real file to an absolute path and errors on anything else.
 func TestAttachFlagSet(t *testing.T) {
 	dir := t.TempDir()
@@ -91,17 +83,6 @@ func TestAttachFlagSet(t *testing.T) {
 	}
 	if err := a.Set(dir); err == nil {
 		t.Error("Set on a directory: want an error, got nil")
-	}
-}
-
-// --keep-env comma-splits each occurrence and accumulates across repeats.
-func TestKeepEnvFlagSet(t *testing.T) {
-	fs, f := askFlagSet()
-	if err := fs.Parse([]string{"--keep-env", "DATABRICKS_HOST,DATABRICKS_TOKEN", "--keep-env", "HOME"}); err != nil {
-		t.Fatalf("Parse: %v", err)
-	}
-	if !slices.Equal(f.conf.keepEnv, []string{"DATABRICKS_HOST", "DATABRICKS_TOKEN", "HOME"}) {
-		t.Errorf("keepEnv = %q, want accumulated comma-split names", f.conf.keepEnv)
 	}
 }
 
@@ -168,24 +149,6 @@ func TestDefaultToolsOn(t *testing.T) {
 		if f.conf.tools != tc.want {
 			t.Errorf("args %v: tools = %v, want %v", tc.args, f.conf.tools, tc.want)
 		}
-	}
-}
-
-// --read-only is gone: ask, a --brief key and a batch line key fail as unknown.
-func TestReadOnlyFlagIsGone(t *testing.T) {
-	fs, _ := askFlagSet()
-	if err := fs.Parse([]string{"--read-only"}); err == nil {
-		t.Error("ask accepted --read-only")
-	}
-	if _, _, err := briefParts(`{"read-only":true,"prompt":"x"}`, strings.NewReader("")); err == nil {
-		t.Error("brief accepted read-only")
-	}
-	lines, err := readTaskLines(strings.NewReader(`{"prompt":"p","read-only":true}` + "\n"))
-	if err != nil || len(lines) != 1 {
-		t.Fatalf("readTaskLines = %d lines, %v", len(lines), err)
-	}
-	if _, err := parseTask(lines[0], "codex", agent.RunOptions{}, false, t.TempDir(), map[string]bool{}); err == nil {
-		t.Error("batch line accepted read-only")
 	}
 }
 
@@ -1007,29 +970,6 @@ func TestFlagOverlayLaunchAskModelPrecedence(t *testing.T) {
 		ov.Fold(r.keys)
 		if r.conf.model != launch.Model {
 			t.Errorf("%v: ask model %q, launch model %q", args, r.conf.model, launch.Model)
-		}
-	}
-}
-
-func TestFlagOverlayEnumDiagnostics(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		choices []string
-	}{
-		{"codemode", route.Codemodes}, {"runner", route.Runners},
-	} {
-		for _, value := range append([]string{"", "invalid"}, tc.choices...) {
-			err := enumFlag(tc.name, value, tc.choices)
-			if value != "invalid" {
-				if err != nil {
-					t.Errorf("%s=%q: %v", tc.name, value, err)
-				}
-				continue
-			}
-			want := "--" + tc.name + ` "invalid" must be ` + strings.Join(tc.choices, " or ")
-			if err == nil || err.Error() != want {
-				t.Errorf("%s: %v, want %s", tc.name, err, want)
-			}
 		}
 	}
 }

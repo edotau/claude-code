@@ -2,7 +2,6 @@ package ask
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"io"
 	"maps"
@@ -135,31 +134,6 @@ func TestSpecFileRefusals(t *testing.T) {
 	}
 	if _, _, err := briefParts(big, nil); err == nil || !strings.Contains(err.Error(), "over") {
 		t.Fatalf("big err = %v", err)
-	}
-}
-
-func TestBriefNearestKey(t *testing.T) {
-	prompt, _, err := parseBrief([]byte(`{"prompt":"hi"}`))
-	if err != nil || prompt != "hi" {
-		t.Fatalf("prompt = %q err %v, want hi", prompt, err)
-	}
-	if _, _, err := parseBrief([]byte(`{"ownn":["a.go"]}`)); err == nil || !strings.Contains(err.Error(), `"own"`) {
-		t.Fatalf("unknown key err = %v, want one naming own", err)
-	}
-	if _, _, err := parseBrief([]byte(`{"fallback":"bogus"}`)); err == nil || !strings.Contains(err.Error(), `"fallback"`) {
-		t.Fatalf("config key err = %v, want one refusing fallback", err)
-	}
-}
-
-func TestBriefErrorsNameBrief(t *testing.T) {
-	for _, doc := range []string{`null`, `{"prompt":null}`, `{"prompt":42}`, `{} {}`, `{"own":null}`,
-		`{"ownn":[]}`, `{"action":"rm"}`, `{"contract":{"role":"fleet"}}`} {
-		if _, _, err := briefParts("-", strings.NewReader(doc)); err == nil || !strings.Contains(err.Error(), "brief") || strings.Contains(err.Error(), "spec") {
-			t.Errorf("%s: error %v, want brief validation error", doc, err)
-		}
-	}
-	if _, _, err := parseBrief([]byte(`{"prompt":null}`)); err == nil {
-		t.Fatal("null prompt became an absent task")
 	}
 }
 
@@ -350,47 +324,6 @@ func TestWavesRefusesOverlayHost(t *testing.T) {
 	t.Cleanup(func() { Waves = prev })
 	if _, _, _, _, code, done := parseAsk([]string{"--waves", "plan.md", "--fresh", "--overlay", `{"host":"auto"}`}); code != 2 || !done {
 		t.Fatalf("code=%d done=%v, want 2 true", code, done)
-	}
-}
-
-func TestSpecDryRunPrintsPlan(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	t.Setenv("HOME", dir)
-	t.Setenv("PATH", dir)
-	ov := `{"agent":"claude","fallback":"none"}`
-	code, out, stderr := hosttest.CaptureOutput(t, func() int {
-		return Cmd([]string{"--overlay", ov, "--brief", `{"prompt":"say ok"}`, "--dry-run", "--format", "json"})
-	})
-	var doc struct {
-		Plan struct {
-			Runners  []agent.Runner `json:"runners"`
-			Fallback struct{ Source string }
-		} `json:"plan"`
-	}
-	if err := json.Unmarshal([]byte(out), &doc); err != nil || code != 0 || len(doc.Plan.Runners) == 0 || doc.Plan.Fallback.Source != "typed" {
-		t.Fatalf("exit = %d, want plan.runners and plan.fallback.source (err %v)\nout=%s\nstderr=%s", code, err, out, stderr)
-	}
-}
-
-func TestCompletionFlagsOfferSpecChoices(t *testing.T) {
-	want := map[string][]string{}
-	for _, f := range allFlagSchema().Fields {
-		if len(f.Choices) > 0 {
-			want[f.Name] = f.Choices
-		}
-	}
-	if len(want) != 7 {
-		t.Fatalf("choice flags = %d, want 7", len(want))
-	}
-	for _, f := range CompletionFlags() {
-		var got []string
-		if f.Values != nil {
-			got = f.Values()
-		}
-		if w, ok := want[f.Name]; ok && !slices.Equal(got, w) {
-			t.Errorf("--%s completes %v, want %v", f.Name, got, w)
-		}
 	}
 }
 

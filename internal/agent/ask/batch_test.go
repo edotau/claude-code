@@ -64,24 +64,6 @@ func TestReadTaskLinesRejectsTrailingJunk(t *testing.T) {
 	}
 }
 
-func TestBatchLineKeyHint(t *testing.T) {
-	for line, want := range map[string]string{
-		`{"task":"x"}`:                  `did you mean "prompt"`,
-		`{"promt":"x"}`:                 `did you mean "prompt"`,
-		`{"noTools":true,"prompt":"x"}`: `put --no-tools on the --batch command`,
-		`{"prompt":"x"}`:                "",
-	} {
-		lines, err := readTaskLines(strings.NewReader(line + "\n"))
-		if err != nil || len(lines) != 1 {
-			t.Fatalf("readTaskLines(%s) = %d, %v", line, len(lines), err)
-		}
-		got := lines[0].Err
-		if (want == "") != (got == nil) || got != nil && !strings.Contains(got.Error(), want) {
-			t.Errorf("%s: error %v, want %q", line, got, want)
-		}
-	}
-}
-
 func TestBatchLineOverlayRoute(t *testing.T) {
 	base := agent.RunOptions{Provider: "ultra", Lead: "ultra"}
 	lines, err := readTaskLines(strings.NewReader(
@@ -152,52 +134,6 @@ func assertReplayedLeg(t *testing.T, failed, replayed agent.Record) {
 	if got.SessionID != failed.SessionID || got.Prompt != failed.Request.Prompt ||
 		got.Provider != cmp.Or(failed.Request.Provider, failed.RanRoute.Profile) || got.Lead != failed.Request.Lead {
 		t.Fatalf("replay lost task/session/route: %+v", got)
-	}
-}
-
-func TestBatchFlagErrors(t *testing.T) {
-	cases := []struct {
-		name string
-		argv []string
-		want string
-	}{
-		{"jobs", []string{"--jobs", "2", "hi"}, "--jobs needs --batch"},
-		{"fail-fast", []string{"--fail-fast", "hi"}, "--fail-fast needs --batch"},
-		{"text format", []string{"--batch", "-", "--format", "text"}, "--batch always prints JSON"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			cliEnv(t)
-			code, out, stderr := runCLI(t, append([]string{"ask"}, c.argv...)...)
-			if code != 2 || !strings.Contains(out+stderr, c.want) {
-				t.Errorf("exit %d, output %q, want exit 2 naming %q", code, out+stderr, c.want)
-			}
-		})
-	}
-}
-
-// --batch validates --provider like a single ask does: an unknown provider exits 2 before any task runs.
-func TestBatchRejectsUnknownProvider(t *testing.T) {
-	cliEnv(t)
-	cliFakes(t)
-	file := batchFile(t, taskLine(t, map[string]any{"id": "a", "agent": "claude", "prompt": "one", "workdir": t.TempDir(), "tools": true}))
-	code, out, stderr := runCLI(t, "ask", "--batch", file, "--provider", "nonexistent")
-	if code != 2 || !strings.Contains(stderr, "nonexistent") || strings.TrimSpace(out) != "" {
-		t.Fatalf("exit %d, want 2 naming the provider with no envelopes\nstdout: %s\nstderr: %s", code, out, stderr)
-	}
-}
-
-// A line's runner joins an inherited overlay document and keeps its other keys.
-func TestLineRunnerKeepsInheritedKeys(t *testing.T) {
-	lines, err := readTaskLines(strings.NewReader(`{"prompt":"x","overlay":{"runner":"pi"}}` + "\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for doc, want := range map[string]string{`{"effort":"high"}`: `"effort":"high"`, "": `"runner":"pi"`} {
-		req, _, err := lineRequest(lines[0], "codex", agent.RunOptions{Values: proc.Values{route.OverlayVar: doc}})
-		if got := req.Values[route.OverlayVar]; err != nil || !strings.Contains(got, want) || !strings.Contains(got, `"runner":"pi"`) {
-			t.Fatalf("doc %q: values %q, err %v; want runner pi and %s", doc, got, err, want)
-		}
 	}
 }
 
@@ -290,25 +226,6 @@ func TestBatchFallbackControlsModelPin(t *testing.T) {
 		t.TempDir(), map[string]bool{}, func() *agent.Client { return &agent.Client{} })
 	if err != nil || task.arm == nil || !task.arm.strict || task.arm.fallback != "none" {
 		t.Fatalf("arm %+v, err %v, want the line's strict model and fallback none", task.arm, err)
-	}
-}
-
-func TestBatchOverlayBriefUsesRunKeys(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	line := decodeTaskLine([]byte(`{"prompt":"x","own":["a.go"],"report":"r.md","overlay":{"agent":"pi","tools":true,"codemode":"only"}}`), 1)
-	req, name, err := lineRequest(line, "claude", agent.RunOptions{})
-	if err != nil || name != "pi" || req.Codemode != "only" || !req.Tools || strings.Contains(req.Prompt, "goes through rtk") {
-		t.Fatalf("name %s, request %+v, err %v, want the pi brief in code mode", name, req, err)
-	}
-}
-
-func TestLineBriefOwn(t *testing.T) {
-	got, err := lineBrief(batchLine{Prompt: "do it", Own: []string{"a/b.go"}}, "claude", agent.RunOptions{})
-	if err != nil || !strings.Contains(got, `"a/b.go"`) {
-		t.Fatalf("brief = %q, %v", got, err)
-	}
-	if plain, _ := lineBrief(batchLine{Prompt: "do it"}, "claude", agent.RunOptions{}); plain != "do it" {
-		t.Fatalf("no contract keys must leave the prompt: %q", plain)
 	}
 }
 

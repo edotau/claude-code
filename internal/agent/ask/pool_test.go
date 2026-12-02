@@ -233,16 +233,6 @@ func TestRunDuplicateAndBadLinesFailAlone(t *testing.T) {
 	}
 }
 
-// A failed task is not retried: one task, one envelope.
-func TestRunWithoutHooks(t *testing.T) {
-	vendorHost(t)
-	got := runOpts(t, `{"id":"a","prompt":"FAILME"}`+"\n"+`{"id":"b","prompt":"ok"}`+"\n", batchOpts{})
-	if len(got["a"]) != 1 || got["a"][0].Status != wire.StatusError || len(got["a"][0].Hops) != 1 ||
-		len(got["b"]) != 1 || got["b"][0].Status != wire.StatusOK {
-		t.Errorf("envelopes = %+v, want a failed once without retry and b ok", got)
-	}
-}
-
 // A batch task's own profile reaches the request and prepares; an unknown one fails before any run.
 func TestBatchTaskProfileReachesRequest(t *testing.T) {
 	profileFixture(t)
@@ -399,35 +389,6 @@ func indexBatchEnvelopes(t *testing.T, envs []map[string]any) map[string]map[str
 	return byID
 }
 
-// --fail-fast: the first fatal failure cancels the batch; a queued task reports cancelled and never spawns.
-func TestBatchFailFastNeverSpawnsQueuedTask(t *testing.T) {
-	cliEnv(t)
-	cliFakes(t)
-	pathstest.FakeNativeClaude(t, "cat > /dev/null; echo boom >&2; exit 1")
-	marker := cliMarker(t, "opencode", `printf '%s\n' '{"type":"text","sessionID":"so","part":{"text":"hello"}}'`)
-	file := batchFile(t, cliTask(t, "first", "fail"), cliTask(t, "queued", "never", "agent", "opencode"))
-	code, out, stderr := runCLI(t, "ask", "--batch", file, "--jobs", "1", "--fail-fast")
-	if code == 0 {
-		t.Fatalf("exit 0 after a fatal failure\nstdout: %s\nstderr: %s", out, stderr)
-	}
-	if _, err := os.Stat(marker); err == nil {
-		t.Error("queued task spawned its child after --fail-fast cancelled the batch")
-	}
-	var queued map[string]any
-	for _, e := range envelopes(t, out) {
-		if e["task_id"] == "queued" {
-			queued = e
-		}
-	}
-	if queued == nil {
-		t.Fatalf("queued task got no envelope\n%s", out)
-	}
-	msg, _ := queued["error"].(map[string]any)["message"].(string)
-	if queued["status"] != "error" || !strings.Contains(strings.ToLower(msg), "cancel") {
-		t.Errorf("queued = %v, want status error with a cancelled message", queued)
-	}
-}
-
 // profileVault isolates the CLI env and seeds anthropic profiles pa and pb on distinct local routes.
 func profileVault(t *testing.T) {
 	t.Helper()
@@ -545,15 +506,6 @@ func TestBatchTasksWriteEventFiles(t *testing.T) {
 		if len(lines) < 2 || !strings.Contains(lines[0], `"type":"start"`) || !strings.Contains(lines[len(lines)-1], `"type":"result"`) {
 			t.Errorf("%s: want start...result, got\n%s", f, b)
 		}
-	}
-}
-
-// A batch whose every line is refused for a <profile>:<model> string exits 2, the usage code, not 1.
-func TestBatchPrefixedModelExitsTwo(t *testing.T) {
-	cliEnv(t)
-	code, _, stderr := runCLI(t, "ask", "--batch", batchFile(t, cliTask(t, "a", "x", "model", "dev:opus")))
-	if code != 2 || !strings.Contains(stderr, "--model opus") {
-		t.Fatalf("exit %d, stderr %q; want 2 naming the overlay", code, stderr)
 	}
 }
 

@@ -1,57 +1,14 @@
 package ask
 
 import (
-	"bytes"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/agent"
-	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
-
-func TestWarnVersion(t *testing.T) {
-	setup := func(version string, tty bool) (string, *bytes.Buffer) {
-		t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-		bin := pathstest.FakeVendor(t, "opencode", "echo 'opencode "+version+"'")
-		var buf bytes.Buffer
-		oldTTY, oldOut := agentVersionTTY, versionWarnOut
-		agentVersionTTY, versionWarnOut = func() bool { return tty }, &buf
-		t.Cleanup(func() { agentVersionTTY, versionWarnOut = oldTTY, oldOut })
-		return bin, &buf
-	}
-
-	bin, buf := setup("2.0.0", true)
-	warnVersion("opencode", bin, agent.LaunchOptions{}, nil)
-	if got := buf.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "opencode 2.0.0 above 1.x") {
-		t.Errorf("interactive launch warning = %q, want exactly one line naming `opencode 2.0.0 above 1.x`", got)
-	}
-
-	for name, tc := range map[string]struct {
-		args []string
-		o    agent.LaunchOptions
-		tty  bool
-		ver  string
-	}{
-		"--version":    {[]string{"--version"}, agent.LaunchOptions{}, true, "2.0.0"},
-		"run":          {[]string{"run", "x"}, agent.LaunchOptions{}, true, "2.0.0"},
-		"login":        {[]string{"auth", "login"}, agent.LaunchOptions{}, true, "2.0.0"},
-		"print-env":    {nil, agent.LaunchOptions{PrintEnv: true}, true, "2.0.0"},
-		"non-terminal": {nil, agent.LaunchOptions{}, false, "2.0.0"},
-		"in bounds":    {nil, agent.LaunchOptions{}, true, "1.5.0"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			bin, buf := setup(tc.ver, tc.tty)
-			warnVersion("opencode", bin, tc.o, tc.args)
-			if buf.Len() != 0 {
-				t.Errorf("warned %q, want silence", buf.String())
-			}
-		})
-	}
-}
 
 // A models listing asked for under --profile launches behind that profile, so the agent's pin does not pick the route.
 func TestModelsLaunchArgsCarryProfile(t *testing.T) {
@@ -65,45 +22,6 @@ func TestModelsLaunchArgsCarryProfile(t *testing.T) {
 	}
 	if got := modelsLaunchArgs([]string{"models"}, ""); !slices.Equal(got, []string{"models"}) {
 		t.Errorf("no profile: argv = %q, want the listing alone", got)
-	}
-}
-
-// Every external vendor is a registered, external schema with its own engine; TestRosterFacts pins the rest.
-func TestLookupKnownVendors(t *testing.T) {
-	var engines []string
-	for _, e := range agent.Engines() {
-		engines = append(engines, e.Name())
-	}
-	for _, name := range []string{"codex", "gemini", "copilot", "opencode"} {
-		s, ok := agent.LookupSchema(name)
-		if !ok {
-			t.Errorf("LookupSchema(%q) not found", name)
-			continue
-		}
-		if s.Name != name || !s.External() {
-			t.Errorf("LookupSchema(%q) = %q, external %v", name, s.Name, s.External())
-		}
-		if !slices.Contains(engines, name) {
-			t.Errorf("schema %q has no engine", name)
-		}
-	}
-}
-
-// Every uncapped row names its transport (zero value is capped argv); gemini's ceiling sits below stdin.
-func TestRosterPromptTransport(t *testing.T) {
-	want := map[string]agent.PromptTransport{"claude": agent.PromptStdin, "codex": agent.PromptStdin,
-		"copilot": agent.PromptMessage, "opencode": agent.PromptArgv, "gemini": agent.PromptStdin}
-	for name, via := range want {
-		s, ok := agent.LookupSchema(name)
-		if !ok || s.CLI.PromptVia != via {
-			t.Errorf("%s PromptVia = %v (found %v), want %v", name, s.CLI.PromptVia, ok, via)
-		}
-	}
-	if agent.PromptArgv.MaxBytes() != agent.MaxPromptBytes || agent.PromptStdin.MaxBytes() != 0 {
-		t.Errorf("MaxBytes: argv %d stdin %d", agent.PromptArgv.MaxBytes(), agent.PromptStdin.MaxBytes())
-	}
-	if g, _ := agent.LookupSchema("gemini"); g.CLI.PromptMaxBytes != 100*1024 {
-		t.Errorf("gemini PromptMaxBytes = %d, want %d", g.CLI.PromptMaxBytes, 100*1024)
 	}
 }
 

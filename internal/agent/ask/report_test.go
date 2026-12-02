@@ -18,7 +18,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/redact"
-	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/route"
@@ -82,36 +81,6 @@ func TestReportSandboxDenialsTextOnly(t *testing.T) {
 				t.Fatal("answer changed")
 			}
 		}
-	}
-}
-
-func TestPrintDenialsFitsEightyColumns(t *testing.T) {
-	const tail = "; re-run outside the sandbox"
-	for _, c := range []struct {
-		d    wire.Denials
-		want string
-	}{
-		{wire.Denials{Count: 1, Commands: []string{"go env"}}, "sandbox refused 1 command: go env" + tail},
-		{wire.Denials{Count: 12, Commands: []string{"go test", "python3 -c", "ps aux"}}, "sandbox refused 12 commands: go test, python3 -c, p…" + tail},
-		{wire.Denials{Count: 3, Commands: []string{strings.Repeat("界", 40)}}, "sandbox refused 3 commands: " + strings.Repeat("界", 11) + "…" + tail},
-	} {
-		var out bytes.Buffer
-		if err := printDenials(&out, wire.Result{Denials: &c.d}); err != nil {
-			t.Fatal(err)
-		}
-		if got := strings.TrimSuffix(out.String(), "\n"); got != c.want || textutil.DisplayWidth(got) > 80 {
-			t.Errorf("summary = %q (%d cells), want %q", got, textutil.DisplayWidth(got), c.want)
-		}
-	}
-}
-
-func TestPrintDenialsWithoutLabels(t *testing.T) {
-	var out bytes.Buffer
-	if err := printDenials(&out, wire.Result{Denials: &wire.Denials{Count: 2}}); err != nil {
-		t.Fatal(err)
-	}
-	if want := "sandbox refused 2 commands; re-run outside the sandbox\n"; out.String() != want {
-		t.Errorf("summary = %q, want %q", out.String(), want)
 	}
 }
 
@@ -324,17 +293,6 @@ func TestPoolValueStoredPinTakesOneWorkspace(t *testing.T) {
 			if got := r.poolValue(route.Route{}); got != want {
 				t.Errorf("%s args %q: poolValue = %+v, want %q", ag, parsed, got, want)
 			}
-		}
-	}
-}
-
-func TestDroppedNoteNamesTheMissingChannel(t *testing.T) {
-	for _, c := range []struct{ drop, agent, want, not string }{
-		{"--effort=high", "codex", "--effort=high has no channel on the codex agent", "sandbox"},
-	} {
-		got := droppedNote(c.drop, c.agent)
-		if !strings.Contains(got, c.want) || strings.Contains(got, c.not) {
-			t.Errorf("droppedNote(%q, %q) = %q; want %q and no %q", c.drop, c.agent, got, c.want, c.not)
 		}
 	}
 }

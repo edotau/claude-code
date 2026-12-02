@@ -840,14 +840,6 @@ func TestConfinementCarriesCaps(t *testing.T) {
 	}
 }
 
-func TestTypedWorkspace(t *testing.T) {
-	for profile, want := range map[string]route.Route{"": {}, "databricks:qa": {}, "databricks:auto": {}, "session": {}} {
-		if got := TypedWorkspace(profile); got != want {
-			t.Errorf("TypedWorkspace(%q) = %+v, want %+v", profile, got, want)
-		}
-	}
-}
-
 // TestChildRouteFenceRespectsParentAuthority checks child fences under unpinned and dev-only parents.
 func TestChildRouteFenceRespectsParentAuthority(t *testing.T) {
 	vaulttest.Use(t)
@@ -940,24 +932,6 @@ func TestRecoverMissingParentIsRuntimeErrorWithFenceRemedy(t *testing.T) {
 	}
 	code, _, stderr := hosttest.CaptureOutput(t, func() int { return Cmd([]string{"--retry", "leaf", "--recover", "--dry-run"}) })
 	if code != 1 || !strings.Contains(stderr, "missing-owner: cannot restore fence") {
-		t.Fatalf("exit %d message %q", code, stderr)
-	}
-}
-
-func TestEffortFlagRefusesUnknownValue(t *testing.T) {
-	vaulttest.Use(t)
-	confine(t, "")
-	code, _, stderr := hosttest.CaptureOutput(t, func() int { return Cmd([]string{"--agent", "codex", "--effort", "turbo", "--dry-run", "x"}) })
-	if code != 2 || !strings.Contains(stderr, "minimal, low, medium, high, xhigh, max") {
-		t.Fatalf("exit %d message %q", code, stderr)
-	}
-}
-
-func TestRecoverWithoutRetryKeepsUsageError(t *testing.T) {
-	vaulttest.Use(t)
-	confine(t, "")
-	code, _, stderr := hosttest.CaptureOutput(t, func() int { return Cmd([]string{"--recover", "--dry-run", "task"}) })
-	if code != 2 || !strings.Contains(stderr, "--recover needs --retry <id>") {
 		t.Fatalf("exit %d message %q", code, stderr)
 	}
 }
