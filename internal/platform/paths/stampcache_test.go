@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -163,5 +165,46 @@ func TestStampCacheUnreadableFileInvalidates(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
 	if _, err := cache.Get(path, load); err == nil {
 		t.Error("unreadable file still served the cached value")
+	}
+}
+
+func TestStampCacheCoalescesConcurrentColdMiss(t *testing.T) {
+	advanceStampClock(t)
+	path := stampCacheFixture(t, time.Now().Add(-time.Hour))
+	var cache StampCache[int]
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	load := func() (int, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return 42, nil
+	}
+	var wg sync.WaitGroup
+	results := make([]int, 4)
+	for i := range results {
+		wg.Go(func() {
+			if i > 0 {
+				<-started
+			}
+			v, err := cache.Get(path, load)
+			if err != nil {
+				t.Errorf("Get %d: %v", i, err)
+			}
+			results[i] = v
+		})
+	}
+	<-started
+	time.Sleep(10 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("concurrent cold Get ran load %d times, want 1", got)
+	}
+	for i, v := range results {
+		if v != 42 {
+			t.Fatalf("results[%d] = %d, want 42", i, v)
+		}
 	}
 }

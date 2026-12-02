@@ -31,8 +31,9 @@ type stamp struct {
 
 // StampCache memoizes a file-derived value while its stamp holds; errors and racy reads are never kept.
 type StampCache[T any] struct {
-	mu sync.Mutex
-	m  map[string]stampEntry[T]
+	mu       sync.Mutex
+	m        map[string]stampEntry[T]
+	inflight map[stampKey]*stampCall[T]
 
 	stats *cacheStats
 }
@@ -47,28 +48,89 @@ type stampEntry[T any] struct {
 	val   T
 }
 
+type stampKey struct {
+	path  string
+	stamp stamp
+}
+
+type stampCall[T any] struct {
+	done     chan struct{}
+	val      T
+	err      error
+	panicked bool
+}
+
 // Get returns the value for path, calling load unless the file's stamp matches a settled earlier read.
 func (c *StampCache[T]) Get(path string, load func() (T, error)) (T, error) {
 	now := stampNow()
 	st, statErr := statStamp(path)
-	if statErr == nil {
-		c.mu.Lock()
-		e, ok := c.m[path]
-		c.mu.Unlock()
-		if ok && e.stamp == st {
-			c.stats.hit()
-			return e.val, nil
-		}
-		c.countMiss(ok)
-	} else {
+	if statErr != nil {
 		c.stats.miss()
+		return load()
+	}
+	call, leader, hit, val := c.begin(path, st, settled(st, now))
+	if hit {
+		return val, nil
+	}
+	if !leader {
+		<-call.done
+		if !call.panicked {
+			return call.val, call.err
+		}
+		return load()
+	}
+	return c.runLoad(path, st, now, call, load)
+}
+
+func (c *StampCache[T]) begin(path string, st stamp, coalesce bool) (call *stampCall[T], leader, hit bool, val T) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.m[path]; ok && e.stamp == st {
+		c.stats.hit()
+		return nil, false, true, e.val
+	}
+	key := stampKey{path, st}
+	if coalesce {
+		if existing, ok := c.inflight[key]; ok {
+			c.stats.hit()
+			return existing, false, false, val
+		}
+	}
+	_, replaced := c.m[path]
+	c.countMiss(replaced)
+	if !coalesce {
+		return nil, true, false, val
+	}
+	if c.inflight == nil {
+		c.inflight = map[stampKey]*stampCall[T]{}
+	}
+	call = &stampCall[T]{done: make(chan struct{})}
+	c.inflight[key] = call
+	return call, true, false, val
+}
+
+func (c *StampCache[T]) runLoad(path string, st stamp, now time.Time, call *stampCall[T], load func() (T, error)) (T, error) {
+	finished := false
+	if call != nil {
+		key := stampKey{path, st}
+		defer func() {
+			if !finished {
+				call.panicked = true
+			}
+			c.mu.Lock()
+			delete(c.inflight, key)
+			c.mu.Unlock()
+			close(call.done)
+		}()
 	}
 	val, err := load()
+	if call != nil {
+		call.val, call.err, finished = val, err, true
+	}
 	if err != nil {
 		return val, err
 	}
-	after, afterErr := statStamp(path)
-	if statErr == nil && afterErr == nil && st == after && settled(after, now) {
+	if after, afterErr := statStamp(path); afterErr == nil && st == after && settled(after, now) {
 		c.mu.Lock()
 		if c.m == nil {
 			c.m = map[string]stampEntry[T]{}

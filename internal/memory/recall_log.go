@@ -427,6 +427,7 @@ type recallTally struct {
 }
 
 type recallLearning struct {
+	Weights map[string]float64                   `json:"weights"`
 	Offsets map[string]int64                     `json:"offsets"`
 	Days    map[string]map[string]recallTally    `json:"days"`
 	Pending map[string]map[string]map[string]int `json:"pending"`
@@ -441,13 +442,56 @@ var learnedBoosts = paths.NewStampCache[map[string]float64]("memory.learnedboost
 func recallWeights() map[string]float64 {
 	path := recallLearningPath()
 	weights, _ := learnedBoosts.Get(path, func() (map[string]float64, error) {
-		state, _, err := loadRecallLearning(path)
+		return loadRecallWeights(path)
+	})
+	return weights
+}
+
+// loadRecallWeights reads precomputed weights from path (stopping before days/pending), falling back to days.
+func loadRecallWeights(path string) (map[string]float64, error) {
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return map[string]float64{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	dec := json.NewDecoder(f)
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	if tok != json.Delim('{') {
+		return nil, fmt.Errorf("recall learning: expected object, got %v", tok)
+	}
+	var days map[string]map[string]recallTally
+	for dec.More() {
+		k, err := dec.Token()
 		if err != nil {
 			return nil, err
 		}
-		return state.weights(), nil
-	})
-	return weights
+		switch k {
+		case "weights":
+			var w map[string]float64
+			if err := dec.Decode(&w); err != nil {
+				return nil, err
+			}
+			if w != nil {
+				return w, nil
+			}
+		case "days":
+			if err := dec.Decode(&days); err != nil {
+				return nil, err
+			}
+		default:
+			var skip json.RawMessage
+			if err := dec.Decode(&skip); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return recallLearning{Days: days}.weights(), nil
 }
 
 func (s recallLearning) weights() map[string]float64 {
@@ -468,7 +512,7 @@ func (s recallLearning) weights() map[string]float64 {
 }
 
 func loadRecallLearning(path string) (recallLearning, []byte, error) {
-	s := recallLearning{map[string]int64{}, map[string]map[string]recallTally{}, map[string]map[string]map[string]int{}}
+	s := recallLearning{Offsets: map[string]int64{}, Days: map[string]map[string]recallTally{}, Pending: map[string]map[string]map[string]int{}}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return s, nil, nil
@@ -515,6 +559,7 @@ func learnRecallLocked(log, path string, now time.Time) error {
 	if previous == nil && len(s.Days) == 0 {
 		return nil
 	}
+	s.Weights = s.weights()
 	data, err := json.Marshal(s)
 	if err != nil || bytes.Equal(data, previous) {
 		return err
@@ -924,7 +969,7 @@ func loadSegments(files []corpusFile, persist bool, terms []string) []segView {
 		missing = append(missing, i)
 		infos = append(infos, info)
 	}
-	encodeMissing(files, missing, segs, terms)
+	encodeMissing(files, missing, segs, terms, len(index) == 0)
 	for j, i := range missing {
 		info := infos[j]
 		if segs[i] != nil && persist && time.Since(info.ModTime()) >= paths.RacyWindow {
@@ -958,13 +1003,16 @@ func statCorpus(files []corpusFile) ([]os.FileInfo, []error) {
 	return infos, errs
 }
 
+// rowRecallMinMissing avoids walking the whole shadow store when only a few stale files can be read directly.
+const rowRecallMinMissing = 8
+
 // encodeMissing indexes the missing files; given terms, those RowRecall renders are parsed from its rows, not read.
-func encodeMissing(files []corpusFile, missing []int, segs []segView, terms []string) {
+func encodeMissing(files []corpusFile, missing []int, segs []segView, terms []string, cold bool) {
 	if len(missing) == 0 {
 		return
 	}
 	var docs map[string][]byte // nil when RowRecall is unset, unasked or declines: every file is read
-	if RowRecall != nil && len(terms) > 0 {
+	if RowRecall != nil && len(terms) > 0 && (cold || len(missing) >= rowRecallMinMissing) {
 		if rows, ok := RowRecall(terms); ok {
 			docs = rows
 		}

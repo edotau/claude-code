@@ -548,34 +548,60 @@ func WorktreeName(top string) string {
 	return ""
 }
 
-// Active picks home's tick target and its parsed plan: a dated plan with an open owned task, never a skipped draft.
-func Active(home, worktree string, skip []string) (string, Plan, bool) {
-	entries, err := os.ReadDir(home)
-	if err != nil {
-		return "", Plan{}, false
-	}
-	all := loadPlans(entries, home, skip, mayHaveOpenOwned)
-	best, bestPlan, bestMod, bestClaimed := "", Plan{}, time.Time{}, false
-	for _, d := range all {
-		info, err := os.Stat(d.path)
-		if err != nil || !hasOpenOwnedTask(d.plan) {
-			continue
-		}
-		claimed := worktree != "" && claimsWorktree(d.plan, worktree)
-		if best != "" && !beatsActive(claimed, info.ModTime(), bestClaimed, bestMod) {
-			continue
-		}
-		best, bestPlan, bestMod, bestClaimed = d.path, d.plan, info.ModTime(), claimed
-	}
-	return best, bestPlan, best != ""
+type activeCand struct {
+	path string
+	mod  time.Time
 }
 
-// beatsActive reports whether a candidate outranks the current best: a worktree claim first, then a newer mtime.
-func beatsActive(claimed bool, mod time.Time, bestClaimed bool, bestMod time.Time) bool {
-	if claimed != bestClaimed {
-		return claimed
+// activeCandidates lists dated non-skipped plans in home, newest mtime first (path ascending on ties).
+func activeCandidates(home string, skip []string) []activeCand {
+	entries, err := os.ReadDir(home)
+	if err != nil {
+		return nil
 	}
-	return mod.After(bestMod)
+	cands := make([]activeCand, 0, len(entries))
+	for _, e := range entries {
+		p := filepath.Join(home, e.Name())
+		if !e.Type().IsRegular() || !datedName().MatchString(e.Name()) || slices.Contains(skip, p) {
+			continue
+		}
+		if info, err := e.Info(); err == nil {
+			cands = append(cands, activeCand{p, info.ModTime()})
+		}
+	}
+	slices.SortFunc(cands, func(a, b activeCand) int {
+		if !a.mod.Equal(b.mod) {
+			if a.mod.After(b.mod) {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.path, b.path)
+	})
+	return cands
+}
+
+// Active picks home's tick target and its parsed plan: a dated plan with an open owned task, never a skipped draft.
+func Active(home, worktree string, skip []string) (string, Plan, bool) {
+	wtNeedle := []byte("worktree " + worktree)
+	best, bestPlan := "", Plan{}
+	for _, c := range activeCandidates(home, skip) {
+		b, err := os.ReadFile(c.path)
+		if err != nil || (best != "" && !bytes.Contains(b, wtNeedle)) || !mayHaveOpenOwned(b) {
+			continue
+		}
+		plan := parseBytes(c.path, b)
+		if !hasOpenOwnedTask(plan) {
+			continue
+		}
+		if worktree == "" || claimsWorktree(plan, worktree) {
+			return c.path, plan, true
+		}
+		if best == "" {
+			best, bestPlan = c.path, plan
+		}
+	}
+	return best, bestPlan, best != ""
 }
 
 // claimNamesWorktree matches "worktree <w>" as a whole name, so "fix" does not match "worktree fix-2".

@@ -2,6 +2,7 @@ package memory
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"hash/crc32"
 	"math/rand/v2"
@@ -637,5 +638,103 @@ func TestOffDayNeverSkipsALineOnTheDay(t *testing.T) {
 	}
 	if skipped == 0 {
 		t.Fatal("offDay skipped nothing: the filter is not exercised")
+	}
+}
+
+func benchRecallLearningState() recallLearning {
+	s := recallLearning{
+		Offsets: map[string]int64{"home.log": 4800000},
+		Days:    map[string]map[string]recallTally{},
+		Pending: map[string]map[string]map[string]int{},
+	}
+	for d := range 15 {
+		day := fmt.Sprintf("2026-11-%02d", d+10)
+		s.Days[day], s.Pending[day] = map[string]recallTally{}, map[string]map[string]int{}
+		for i := range 600 {
+			s.Days[day][fmt.Sprintf("%08x", i+1)] = recallTally{Injected: 6, Used: 3}
+		}
+		for sess := range 40 {
+			m := map[string]int{}
+			for i := range 40 {
+				m[fmt.Sprintf("%08x", (sess*40+i)%600+1)] = 2
+			}
+			s.Pending[day][fmt.Sprintf("sess-%02d-%04d", d, sess)] = m
+		}
+	}
+	return s
+}
+
+func BenchmarkRecallWeightsCold(b *testing.B) {
+	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
+	s := benchRecallLearningState()
+	path := recallLearningPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		b.Fatal(err)
+	}
+	orig := learnedBoosts
+	b.Cleanup(func() { learnedBoosts = orig })
+	for _, tc := range []struct {
+		name       string
+		precompute bool
+	}{{"legacy", false}, {"precomputed", true}} {
+		b.Run(tc.name, func(b *testing.B) {
+			cur := s
+			if tc.precompute {
+				cur.Weights = cur.weights()
+			}
+			data, err := json.Marshal(cur)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				b.StopTimer()
+				learnedBoosts = paths.NewStampCache[map[string]float64]("memory.learnedboosts")
+				b.StartTimer()
+				if w := recallWeights(); len(w) != 600 {
+					b.Fatalf("weights len = %d, want 600", len(w))
+				}
+			}
+		})
+	}
+}
+
+func TestRecallWeightsPrecomputedAndFallback(t *testing.T) {
+	tempConfig(t)
+	s := recallLearning{
+		Weights: map[string]float64{"aaaa0001": 1.15},
+		Days:    map[string]map[string]recallTally{"2026-11-28": {"bbbb0002": {Injected: 10, Used: 5}}},
+		Pending: map[string]map[string]map[string]int{"2026-11-28": {"s1": {"aaaa0001": 1}}},
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := recallLearningPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadRecallWeights(path)
+	if err != nil || got["aaaa0001"] != 1.15 || len(got) != 1 {
+		t.Fatalf("precomputed weights = %+v, %v; want only aaaa0001=1.15", got, err)
+	}
+	// Legacy file without "weights" falls back to "days" while ignoring "pending".
+	s.Weights = nil
+	raw, err = json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = loadRecallWeights(path)
+	if err != nil || got["bbbb0002"] != 1.0 || len(got) != 1 {
+		t.Fatalf("legacy fallback weights = %+v, %v; want bbbb0002=1.0", got, err)
 	}
 }

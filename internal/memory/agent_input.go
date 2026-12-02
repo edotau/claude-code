@@ -52,18 +52,29 @@ var opencodeExport = func(sessionID, cwd string) ([]byte, error) {
 			_ = proc.SignalGroup(cmd.Process.Pid, syscall.SIGKILL)
 		}
 	}()
+	maxBytes := exportMaxBytes
+	watchDone := make(chan struct{})
 	go func() { // the size cap a pipe's reader used to enforce: stop the export once the file passes it
-		for ctx.Err() == nil {
-			if info, err := out.Stat(); err == nil && info.Size() > exportMaxBytes {
+		defer close(watchDone)
+		t := time.NewTicker(50 * time.Millisecond)
+		defer t.Stop()
+		for {
+			if info, err := out.Stat(); err == nil && info.Size() > maxBytes {
 				cancel()
+				return
 			}
-			time.Sleep(50 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
 		}
 	}()
+	defer func() { cancel(); <-watchDone }()
 	if err := cmd.Run(); err != nil {
 		return nil, err
 	}
-	if info, err := out.Stat(); err != nil || info.Size() > exportMaxBytes {
+	if info, err := out.Stat(); err != nil || info.Size() > maxBytes {
 		return nil, os.ErrInvalid
 	}
 	return os.ReadFile(out.Name())

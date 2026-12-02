@@ -3,6 +3,7 @@ package plans
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -947,5 +948,39 @@ func TestWritePlanPinsBornOnlyAfterTheWriteLands(t *testing.T) {
 	}
 	if _, ok := recordedBorn(paths.CanonDeep(plan)); !ok {
 		t.Fatal("a landed write pins a born time")
+	}
+}
+
+func BenchmarkPlansActive32(b *testing.B) {
+	home := b.TempDir()
+	base := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	for i := range 32 {
+		name := fmt.Sprintf("2026-11-%02d-plan-%02d.md", (i%28)+1, i)
+		p := filepath.Join(home, name)
+		body := fmt.Sprintf("# Plan %d\n\n## Phase 1\n- [ ] **1.1** Task one — owns: `internal/pkg%d/file.go`\n- [ ] **1.2** Task two — owns: `internal/pkg%d/other.go`\n", i, i, i)
+		if i == 10 {
+			body += "  <!-- working: claude tu-1 · worktree lane-alpha · since 12:00 -->\n"
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			b.Fatal(err)
+		}
+		ts := base.Add(time.Duration(i) * time.Minute)
+		if err := os.Chtimes(p, ts, ts); err != nil {
+			b.Fatal(err)
+		}
+	}
+	for _, wt := range []string{"", "lane-alpha", "lane-none"} {
+		name := wt
+		if name == "" {
+			name = "main"
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if p, _, ok := Active(home, wt, nil); !ok || p == "" {
+					b.Fatal("Active returned none")
+				}
+			}
+		})
 	}
 }

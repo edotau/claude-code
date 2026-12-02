@@ -57,7 +57,7 @@ func Effort(in *core.Input) core.Result {
 	if !core.SpawnTools[in.ToolName] && in.ToolName != "Workflow" {
 		return core.Result{}
 	}
-	ctx := prefetchRecall(context.Background(), in) // the hook entry has no caller context
+	ctx := prefetchGuidance(prefetchRecall(context.Background(), in), in) // both overlap sessionCap and PrefetchPlan
 	defer waitRecall(ctx)
 	owner := inflight.SessionOwner()
 	if owner == 0 {

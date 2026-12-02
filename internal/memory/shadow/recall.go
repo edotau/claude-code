@@ -23,6 +23,9 @@ const recallReadTimeout = 250 * time.Millisecond
 
 // recallRows opens read-only (memory.db is never created; WAL side files may appear beside an existing db).
 func recallRows(terms []string) (map[string][]byte, bool) {
+	if _, err := os.Stat(ShadowDBPath()); err != nil {
+		return nil, false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), recallReadTimeout)
 	defer cancel()
 	stop := memory.RecallStage("current")

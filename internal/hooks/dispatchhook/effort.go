@@ -140,7 +140,7 @@ func effortFor(ctx context.Context, in *core.Input, mode spawnMode) core.Result 
 // finish runs the recall, model pin and label steps and renders the result.
 func (e *effortPlan) finish(ctx context.Context, in *core.Input, promptField, task string) core.Result {
 	st := in.Nested("tool_input", "subagent_type")
-	extraNote := core.JoinContext(e.recall(ctx, in, promptField, task, true), e.guidance(in, promptField, task), e.benchNote(in.CWD, task))
+	extraNote := core.JoinContext(e.recall(ctx, in, promptField, task, true), e.guidance(ctx, in, promptField, task), e.benchNote(in.CWD, task))
 	if e.mode == modeDeferred {
 		return core.Result{Context: extraNote}
 	}
@@ -282,13 +282,13 @@ func (e *effortPlan) recall(ctx context.Context, in *core.Input, promptField, ta
 }
 
 // guidance appends dense <system-guidance> to in-context spawns (or returns a context note in deferred mode).
-func (e *effortPlan) guidance(in *core.Input, promptField, task string) string {
+func (e *effortPlan) guidance(ctx context.Context, in *core.Input, promptField, task string) string {
 	wrapped, _ := e.updated[promptField].(string)
 	if e.mode == modeQuery || externalTypes[in.Nested("tool_input", "subagent_type")] ||
 		strings.HasPrefix(wrapped, assets.RelayPromptMarker) {
 		return "" // relay wrappers get <system-guidance> via agents ask startGuidance
 	}
-	block := boundedGuidance(paths.ConfigDir(), in.CWD, task)
+	block := guidanceLookup(ctx, paths.ConfigDir(), in.CWD, task)
 	if block == "" {
 		return ""
 	}
@@ -302,6 +302,45 @@ func (e *effortPlan) guidance(in *core.Input, promptField, task string) string {
 	e.updated[promptField] = base + block
 	e.changed = true
 	return ""
+}
+
+type guidanceKey struct{}
+
+type guidancePrefetch struct {
+	cfg, cwd, task string
+	ch             chan string
+}
+
+// prefetchGuidance starts the read-only guidance lookup alongside recall so both overlap sessionCap.
+func prefetchGuidance(ctx context.Context, in *core.Input) context.Context {
+	if !core.SpawnTools[in.ToolName] || externalTypes[in.Nested("tool_input", "subagent_type")] {
+		return ctx
+	}
+	_, task := spawnTask(in)
+	if strings.HasPrefix(task, assets.RelayPromptMarker) {
+		return ctx
+	}
+	p := &guidancePrefetch{cfg: paths.ConfigDir(), cwd: in.CWD, task: task, ch: make(chan string, 1)}
+	go func() {
+		b, err := instruction.GuidanceBlock(p.cfg, p.cwd, p.task)
+		if err != nil {
+			b = ""
+		}
+		p.ch <- b
+	}()
+	return context.WithValue(ctx, guidanceKey{}, p)
+}
+
+func guidanceLookup(ctx context.Context, cfg, cwd, task string) string {
+	if p, ok := ctx.Value(guidanceKey{}).(*guidancePrefetch); ok && p.cfg == cfg && p.cwd == cwd && p.task == task {
+		select {
+		case b := <-p.ch:
+			return b
+		case <-time.After(250 * time.Millisecond):
+			return ""
+		}
+	}
+	return boundedGuidance(cfg, cwd, task)
 }
 
 // boundedGuidance builds the guidance block within 250ms so a large directory walk never stalls a spawn.
