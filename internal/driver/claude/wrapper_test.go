@@ -61,6 +61,7 @@ func TestDedupInputs(t *testing.T) {
 }
 
 func TestUltrareviewArgv(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		u       Ultrareview

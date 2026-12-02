@@ -45,10 +45,10 @@ func fixed(script string) func(time.Duration) string {
 	return func(time.Duration) string { return script }
 }
 
-// runFakeClaudeStall retries with a doubled limit (to 4.8 s) while the child was too slow to emit its first event.
+// runFakeClaudeStall retries with a doubled limit (to 3.2 s) while the child was too slow to emit its first event.
 func runFakeClaudeStall(t *testing.T, script func(limit time.Duration) string) fakeRun {
 	t.Helper()
-	limit := 150 * time.Millisecond
+	limit := 100 * time.Millisecond
 	for {
 		start := time.Now()
 		res, err := runFakeClaudeIdle(t, limit, script(limit))
