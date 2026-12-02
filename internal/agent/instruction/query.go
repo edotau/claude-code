@@ -158,8 +158,14 @@ func searchDB(ctx context.Context, db *sql.DB, root string, opts QueryOptions, m
 		}
 	}
 	if !opts.PathOnly {
-		terms := pickTerms(ctx, db, opts.Query, opts.Role, m.RoleTopics)
-		if err := collectLexicalHits(ctx, db, terms, opts, m, allowHarness, hits); err != nil {
+		// One read transaction: the term lookups, the ranked query and the body read see the same index, even mid-rebuild.
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return nil, err
+		}
+		terms := pickTerms(ctx, tx, opts.Query, opts.Role, m.RoleTopics)
+		err = collectLexicalHits(ctx, tx, terms, opts, m, allowHarness, hits)
+		if err = errors.Join(err, tx.Rollback()); err != nil {
 			return nil, err
 		}
 	}
@@ -201,10 +207,16 @@ func globSpecificity(glob string) float64 {
 	return float64(min(lit, 99)) / 100
 }
 
+// queryer is the read surface *sql.DB and *sql.Tx share.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // lexicalFloor drops a lexical hit scoring under this share of the best one: the tail matches words, not the topic.
 const lexicalFloor = 0.5
 
-func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts QueryOptions, m Manifest, allowHarness bool, out map[string]Hit) error {
+func collectLexicalHits(ctx context.Context, db queryer, terms promptTerms, opts QueryOptions, m Manifest, allowHarness bool, out map[string]Hit) error {
 	if terms.match == "" {
 		return nil
 	}
@@ -255,7 +267,7 @@ func collectLexicalHits(ctx context.Context, db *sql.DB, terms promptTerms, opts
 }
 
 // fillBodies reads the bodies of the sections ids names into their hits in one query.
-func fillBodies(ctx context.Context, db *sql.DB, ids []int64, out map[string]Hit) error {
+func fillBodies(ctx context.Context, db queryer, ids []int64, out map[string]Hit) error {
 	if len(ids) == 0 {
 		return nil
 	}

@@ -3,7 +3,6 @@ package instruction
 import (
 	"cmp"
 	"context"
-	"database/sql"
 	"slices"
 	"strings"
 
@@ -39,7 +38,7 @@ type promptTerms struct {
 }
 
 // pickTerms builds the FTS query: the role's topics, then up to maxPromptTerms prompt words, rarest first.
-func pickTerms(ctx context.Context, db *sql.DB, query, role string, topics map[string][]string) promptTerms {
+func pickTerms(ctx context.Context, db queryer, query, role string, topics map[string][]string) promptTerms {
 	var pt promptTerms
 	looked := 0
 	_ = db.QueryRowContext(ctx, `SELECT count(*) FROM sections`).Scan(&pt.total)
@@ -78,7 +77,7 @@ func pickTerms(ctx context.Context, db *sql.DB, query, role string, topics map[s
 func quote(term string) string { return `"` + strings.ReplaceAll(term, `"`, ``) + `"` }
 
 // matchIDs is the ids of the sections whose indexed text holds term; a query error is no match.
-func matchIDs(ctx context.Context, db *sql.DB, term string) map[int64]bool {
+func matchIDs(ctx context.Context, db queryer, term string) map[int64]bool {
 	rows, err := db.QueryContext(ctx, `SELECT rowid FROM sections_fts WHERE sections_fts MATCH ?`, quote(term))
 	if err != nil {
 		return nil
