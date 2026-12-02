@@ -730,9 +730,10 @@ func TestRTKMissWords(t *testing.T) {
 		{"find . -name x\nls rules", "rtk find . -name x\nrtk ls rules", "rtk", "find ls"},
 		{"rtk ls rules", "rtk ls rules", "rtk", ""},
 		{"rtk git status", pin + " git status", pin, ""},
+		{"git status", pin + " git status", pin, "git"},
 	} {
 		if got := strings.Join(missWords(c.orig, c.rewritten, c.word), " "); got != c.want {
-			t.Errorf("missWords(%q, %q) = %q, want %q", c.orig, c.rewritten, got, c.want)
+			t.Errorf("missWords(%q, %q, %q) = %q, want %q", c.orig, c.rewritten, c.word, got, c.want)
 		}
 	}
 }
