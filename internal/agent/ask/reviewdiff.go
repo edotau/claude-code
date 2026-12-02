@@ -33,27 +33,33 @@ import (
 
 // reviewerClaims is a round's shared set of reviewer agents; concurrent failovers reserve successors through it.
 type reviewerClaims struct {
-	mu    sync.Mutex
-	taken map[string]bool
+	mu      sync.Mutex
+	holders map[string]string // agent: reviewerKey of the round reviewer holding it
+	peers   map[string]bool   // the round's initial agents: shared only once no free agent answered
 }
 
 // newReviewerClaims starts a round's claim set with its initial reviewers.
-func newReviewerClaims(agents []string) *reviewerClaims {
-	c := &reviewerClaims{taken: map[string]bool{}}
-	for _, a := range agents {
-		c.taken[a] = true
+func newReviewerClaims(rs []Reviewer) *reviewerClaims {
+	c := &reviewerClaims{holders: map[string]string{}, peers: map[string]bool{}}
+	for _, r := range rs {
+		if !c.peers[r.Agent] {
+			c.holders[r.Agent], c.peers[r.Agent] = reviewerKey(r), true
+		}
 	}
 	return c
 }
 
-// reserve claims agent for one failover attempt; false means another reviewer of the round already holds it.
-func (c *reviewerClaims) reserve(agent string) bool {
+// reserve claims agent for holder's failover: free, already holder's, or with share an initial reviewer's agent.
+func (c *reviewerClaims) reserve(holder, agent string, share bool) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.taken[agent] {
+	h, held := c.holders[agent]
+	switch {
+	case !held:
+		c.holders[agent] = holder
+	case h != holder && !(share && c.peers[agent]):
 		return false
 	}
-	c.taken[agent] = true
 	return true
 }
 
@@ -75,7 +81,7 @@ func runReviewer(ctx context.Context, r Reviewer, diff []byte, o ReviewOptions, 
 	return failoverReviewer(ctx, r, run, a.fs, a.usage, diff, extra, o, in, claims)
 }
 
-// failoverReviewer tries up to two unclaimed other-family successors this round and returns the last outcome.
+// failoverReviewer tries two successors: free agents and r's own routes first, then a peer's agent (one review > none).
 func failoverReviewer(ctx context.Context, r Reviewer, run reviewerRun, fs []quality.Finding, usage wire.Usage, diff []byte, extra int, o ReviewOptions, in roundInput, claims *reviewerClaims) reviewReport {
 	run.Retried, run.Status = true, "not run"
 	cands, listed := o.Fallbacks[reviewerKey(r)]
@@ -83,26 +89,25 @@ func failoverReviewer(ctx context.Context, r Reviewer, run reviewerRun, fs []qua
 		cands = reviewFallbacks(ctx, r)
 	}
 	author := cmp.Or(router.ReviewFamily("", reviewAuthorModel()), agentid.Claude)
-	attempts := 0
-	for _, next := range cands {
-		if attempts == 2 {
-			break
-		}
-		same := router.ReviewFamily(next.Agent, next.Model) == author
-		if !claims.reserve(next.Agent) {
-			continue
-		}
-		attempts++
-		fmt.Fprintf(os.Stderr, "%s review: failed or unjudged; trying %s\n", r.Agent, next.Agent)
-		o.Model = next.Model
-		nextParts := reviewPartsWithSpec(next.Agent, diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
-		b := roundAttempt(next.Agent, nextParts, o, in)
-		usage = sumReviewUsage(usage, b.usage)
-		run.Agent, run.Model, run.SameFamily = next.Agent, cmp.Or(b.model, next.Model), same
-		fs = b.fs
-		if b.ok {
-			run.Status = "completed"
-			return reviewReport{Run: run, Findings: fs, Usage: usage}
+	tried, attempts := map[string]bool{reviewerKey(r): true}, 0 // the failed route itself is never retried
+	for _, share := range []bool{false, true} {
+		for _, next := range cands {
+			if attempts == 2 || tried[reviewerKey(next)] || !claims.reserve(reviewerKey(r), next.Agent, share) {
+				continue
+			}
+			tried[reviewerKey(next)], attempts = true, attempts+1
+			fmt.Fprintf(os.Stderr, "%s review: failed or unjudged; trying %s\n", r.Agent, reviewerLabel(next))
+			o.Model = next.Model
+			nextParts := reviewPartsWithSpec(next.Agent, diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
+			b := roundAttempt(next.Agent, nextParts, o, in)
+			usage = sumReviewUsage(usage, b.usage)
+			run.Agent, run.Model = next.Agent, cmp.Or(b.model, next.Model)
+			run.SameFamily = router.ReviewFamily(next.Agent, next.Model) == author
+			fs = b.fs
+			if b.ok {
+				run.Status = "completed"
+				return reviewReport{Run: run, Findings: fs, Usage: usage}
+			}
 		}
 	}
 	return reviewReport{Run: run, Findings: fs, Usage: usage}

@@ -49,7 +49,9 @@ func recordV2Verdict(ctx context.Context, mainDir, baseOID, tipOID string, d *re
 	var reviewers []string
 	if n := len(d.st.Rounds); n > 0 {
 		for _, r := range d.st.Rounds[n-1].Reviewers {
-			reviewers = append(reviewers, cmp.Or(r.Model, r.Agent))
+			if r.Status != "not run" { // the verdict names who reviewed: empty when nobody did
+				reviewers = append(reviewers, cmp.Or(r.Model, r.Agent))
+			}
 		}
 	}
 	return st.Record(ctx, tipOID, review.Verdict{

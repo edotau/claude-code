@@ -224,7 +224,11 @@ func recordRound(t *testing.T, agents ...string) (reviewFile, wire.Usage) {
 		rs[i] = Reviewer{Agent: a}
 	}
 	diff := []byte("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-a\n+b\n")
-	got, usage, err := recordDiffRound(context.Background(), rs, st, diff, "", nil, ReviewOptions{})
+	none := make(map[string][]Reviewer, len(rs)) // no fallback routes: a failed reviewer must not reach the real roster
+	for _, r := range rs {
+		none[reviewerKey(r)] = []Reviewer{}
+	}
+	got, usage, err := recordDiffRound(context.Background(), rs, st, diff, "", nil, ReviewOptions{Fallbacks: none})
 	if err != nil {
 		t.Fatal(err)
 	}

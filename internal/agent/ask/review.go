@@ -214,7 +214,10 @@ func ReviewerFor(ctx context.Context, authorAgent, authorModel string) (Reviewer
 
 // ReviewHops is agentName's preview ladder under fallback (route.FallbackAgents or FallbackNone) as reviewer hops.
 func ReviewHops(ctx context.Context, agentName, fallback string) ([]Reviewer, error) {
-	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: agentName, Fallback: fallback, Preview: true})
+	// a preview never pins, but the reviewer's ask pins the confined workspace: lead there so each hop's model is served
+	profile, provider := router.ConfineLeadContext(ctx, agentName, router.ArmProfileContext(ctx), "")
+	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: agentName, Profile: profile, Provider: provider,
+		Fallback: fallback, Preview: true})
 	if err != nil {
 		return nil, err
 	}

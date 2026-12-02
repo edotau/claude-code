@@ -323,6 +323,9 @@ func (r reviewRound) notRun() int {
 	return n
 }
 
+// ran is how many reviewers produced a result; 0 means the round's findings are empty because nobody reviewed.
+func (r reviewRound) ran() int { return len(r.Reviewers) - r.notRun() }
+
 func (r reviewRound) clean(bar fixBar) bool {
 	return r.notRun() == 0 && !r.owes(bar)
 }

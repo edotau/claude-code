@@ -486,7 +486,11 @@ func (d *reviewLoop) review(ctx context.Context, stat *loopRoundStat) error {
 	for _, v := range r.Reviewers { // the first model any reviewer reports
 		model = cmp.Or(model, v.Model)
 	}
-	loopLogf("round %d reviewed by %s, model %s", stat.N, reviewerLabels(reviewerList(d)), cmp.Or(model, "unreported"))
+	if r.ran() == 0 { // every dispatch and its fallbacks failed: say so instead of listing reviewers that never ran
+		loopLogf("round %d reviewed by nobody: %d reviewer(s) not run (%s)", stat.N, r.notRun(), reviewerLabels(reviewerList(d)))
+	} else {
+		loopLogf("round %d reviewed by %s, model %s", stat.N, reviewerLabels(reviewerList(d)), cmp.Or(model, "unreported"))
+	}
 	if d.o.Format != helptext.JSON {
 		printRound(&d.st, r, helptext.Text)
 	}
@@ -1115,7 +1119,11 @@ func loopText(st *reviewFile, out reviewLoopOut) string {
 		fmt.Fprintf(&b, "round %d: review %d tokens, fix %d tokens, %s\n", s.N, s.ReviewTokens, s.FixTokens,
 			(time.Duration(s.Ms) * time.Millisecond).Round(time.Second))
 	}
-	fmt.Fprintf(&b, "loop stop: %s\nledger: %s\n", out.Stop, out.Ledger)
+	stop := out.Stop
+	if n := len(st.Rounds); n > 0 && st.Rounds[n-1].ran() == 0 && len(st.Rounds[n-1].Reviewers) > 0 {
+		stop += " (last round reviewed by nobody)"
+	}
+	fmt.Fprintf(&b, "loop stop: %s\nledger: %s\n", stop, out.Ledger)
 	if out.Concept != "" {
 		fmt.Fprintf(&b, "concept: %s\nnext: %s\n", out.Concept, out.Next)
 	} else {
