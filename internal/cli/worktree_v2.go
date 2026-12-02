@@ -229,7 +229,8 @@ func v2Enqueue(ctx context.Context, store *lane.Store, cfg train.Config, name, r
 	if err != nil {
 		return res.Landed, res.Ejected, false, err
 	}
-	if !res.BecameLeader && len(res.Ejected) == 0 {
+	queuedOnly := !res.BecameLeader && len(res.Ejected) == 0
+	if queuedOnly {
 		if resolver != "" {
 			fmt.Printf("queued: %s (leader pid %d lands it; rerun with --resolve-agent %s if ejected)\n",
 				meta.Name, res.LeaderPID, resolver)
@@ -237,7 +238,7 @@ func v2Enqueue(ctx context.Context, store *lane.Store, cfg train.Config, name, r
 			fmt.Printf("queued: %s (leader pid %d lands it)\n", meta.Name, res.LeaderPID)
 		}
 	}
-	return res.Landed, res.Ejected, !res.BecameLeader, nil
+	return res.Landed, res.Ejected, queuedOnly, nil
 }
 
 func v2RunLane(ctx context.Context, cfg train.Config, meta lane.Meta, tip, resolver string) (train.EnqueueResult, error) {
@@ -249,7 +250,7 @@ func v2RunLane(ctx context.Context, cfg train.Config, meta lane.Meta, tip, resol
 		return train.EnqueueResult{}, err
 	}
 	if found && v2CanRecover(ctx, cfg, prev, tip) {
-		return v2RetryConflict(ctx, cfg, meta, resolver, train.EnqueueResult{Ejected: []train.Outcome{prev}}, 0)
+		return v2RetryConflict(ctx, cfg, meta, resolver, train.EnqueueResult{BecameLeader: true, Ejected: []train.Outcome{prev}}, 0)
 	}
 	res, err := train.EnqueueAndRun(ctx, cfg, meta.Name, tip)
 	if err != nil {
