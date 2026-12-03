@@ -171,7 +171,7 @@ func AcceptResolvedFinal(ctx context.Context, laneDir, mainDir, tipOID string) (
 		return 0, nil
 	}
 	last := st.Rounds[len(st.Rounds)-1]
-	if last.Phase != phaseFinal || last.ran() == 0 || !finalCovers(ctx, st, last.ReviewedSHA, laneDir, tipOID) {
+	if !finalCovers(ctx, st, last, laneDir, tipOID) {
 		return 0, nil
 	}
 	resolved := 0
@@ -190,14 +190,16 @@ func AcceptResolvedFinal(ctx context.Context, laneDir, mainDir, tipOID string) (
 	return resolved, recordLaneVerdict(ctx, mainDir, laneBaseOID(ctx, laneDir, mainDir, tipOID), tipOID, &reviewLoop{st: st})
 }
 
-// finalCovers ties a final round to the change being landed: same repo and lane base, and a tip built on what it read.
-func finalCovers(ctx context.Context, st reviewFile, reviewed, laneDir, tipOID string) bool {
-	g := gitx.New(laneDir)
-	base, err := g.RevParse(ctx, refs.WorktreeBaseRef)
-	if err != nil || base != cmp.Or(st.Base, st.Head) || reviewed == "" || st.sameRepo(ctx, laneDir) != nil {
+// finalCovers is a reviewed final round of the change being landed: same repo and lane base, tip built on what it read.
+func finalCovers(ctx context.Context, st reviewFile, last reviewRound, laneDir, tipOID string) bool {
+	if last.Phase != phaseFinal || last.ran() == 0 || last.ReviewedSHA == "" || st.sameRepo(ctx, laneDir) != nil {
 		return false
 	}
-	on, err := g.IsAncestor(ctx, reviewed, tipOID)
+	g := gitx.New(laneDir)
+	if base, err := g.RevParse(ctx, refs.WorktreeBaseRef); err != nil || base != cmp.Or(st.Base, st.Head) {
+		return false
+	}
+	on, err := g.IsAncestor(ctx, last.ReviewedSHA, tipOID)
 	return err == nil && on
 }
 
