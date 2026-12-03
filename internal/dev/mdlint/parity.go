@@ -227,7 +227,7 @@ func checkOverride(ctx context.Context, root, glob string, orule map[string]any,
 
 func missingOverride(root, base string, orule map[string]any) ([]string, error) {
 	if slices.Contains(storeDirs, base) {
-		if _, err := os.Stat(filepath.Join(root, "memory")); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(root, base)); errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		} else if err != nil {
 			return nil, err

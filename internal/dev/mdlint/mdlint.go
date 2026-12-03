@@ -216,6 +216,10 @@ func track(r rune, tick bool, depth int) (bool, int) {
 // StoreRules is the child markdownlint config for generated bank files under base (a dir relative to ConfigDir).
 func StoreRules(base string) []byte {
 	up := strings.Repeat("../", len(strings.FieldsFunc(filepath.ToSlash(filepath.Clean(base)), func(r rune) bool { return r == '/' })))
-	b, _ := json.MarshalIndent(map[string]any{"extends": up + RulesFile, "MD046": false, "MD013": false}, "", "  ")
+	cfg := map[string]any{"extends": up + RulesFile, "MD013": false}
+	if base == "memory" { // plans keep code-block style; the mdsmith plans override disables only line-length
+		cfg["MD046"] = false
+	}
+	b, _ := json.MarshalIndent(cfg, "", "  ")
 	return append(b, '\n')
 }
