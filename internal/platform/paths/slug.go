@@ -88,7 +88,7 @@ func originURLFile(main string) (url string, ok bool) {
 	return configOriginURL(string(raw))
 }
 
-// configOriginURL is the last url of the [remote "origin"] section ("" when none); ok=false when git must parse it.
+// configOriginURL is the last url of the [remote "origin"] section; ok=false when git must parse it.
 func configOriginURL(raw string) (url string, ok bool) {
 	in := false
 	for l := range strings.SplitSeq(raw, "\n") {
@@ -107,7 +107,7 @@ func configOriginURL(raw string) (url string, ok bool) {
 			url = v
 		}
 	}
-	return url, url != "" // no local origin: global config may still set one, so git decides
+	return url, url != ""
 }
 
 // remoteParts splits an https, ssh, scp-style or local-path remote URL into a normalized key, owner and repo name.
