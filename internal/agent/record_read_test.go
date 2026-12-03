@@ -229,7 +229,7 @@ func TestRunningRecentActiveIndexLifecycleAndFallback(t *testing.T) {
 	}
 	r3 := ClaimRecord("gemini", RunOptions{Prompt: "three"}, base.Add(2*time.Minute))
 	wantRunning(t, []string{r3.ID, r2.ID, r1.ID})
-	if !activeIndexValid(dir) {
+	if !indexSynced(dir) {
 		t.Fatal("RunningRecent did not advance active/.indexed after delta scan")
 	}
 	r1.Status = wire.StatusOK
@@ -257,7 +257,7 @@ func TestRunningRecentDeltaCatchesBackdatedAndConcurrentRawWrites(t *testing.T) 
 		t.Fatal(err)
 	}
 	wantRunning(t, []string{raw.ID, r1.ID})
-	if !activeIndexValid(dir) {
+	if !indexSynced(dir) {
 		t.Fatal("delta scan did not advance active/.indexed after quiet catchup")
 	}
 	// Concurrent raw write during delta scan must prevent advancing .indexed past the unseen write.
@@ -310,9 +310,39 @@ func TestRunningRecentUnreadableRecordBlocksCertification(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantRunning(t, []string{raw.ID, r1.ID})
-	if !activeIndexValid(dir) {
+	if !indexSynced(dir) {
 		t.Fatal("RunningRecent did not certify .indexed after record became readable")
 	}
+	// Whole-second coarse mtimes must wait past RacyWindow before fast-path eligibility.
+	recent := time.Now().Truncate(time.Second)
+	if err := os.Chtimes(dir, recent, recent); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(indexedPath(dir), recent, recent); err != nil {
+		t.Fatal(err)
+	}
+	if activeIndexValid(dir) {
+		t.Fatal("activeIndexValid accepted a fresh whole-second mtime inside RacyWindow")
+	}
+	settled := recent.Add(-paths.RacyWindow - time.Second)
+	if err := os.Chtimes(dir, settled, settled); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(indexedPath(dir), settled, settled); err != nil {
+		t.Fatal(err)
+	}
+	if !activeIndexValid(dir) {
+		t.Fatal("activeIndexValid rejected a settled whole-second mtime past RacyWindow")
+	}
+}
+
+func indexSynced(dir string) bool {
+	sfi, err := os.Stat(indexedPath(dir))
+	if err != nil {
+		return false
+	}
+	dfi, err := os.Stat(dir)
+	return err == nil && !dfi.ModTime().After(sfi.ModTime())
 }
 
 func TestReconcileActiveRepairsDrift(t *testing.T) {
