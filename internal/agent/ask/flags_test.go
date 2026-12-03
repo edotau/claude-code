@@ -455,7 +455,7 @@ func TestAskRetryFallbackFromEnv(t *testing.T) {
 			}
 			mode, _ := router.FallbackSetting(t.Context(), "")
 			r := (&askRun{ctx: t.Context(), args: args}).takeFlags(fs, f)
-			r.conf.fallback = router.ParseFallback(mode) // runCtx does this before the phases when --fallback is not typed
+			r.conf.fallback = router.ParseFallback(mode) // runAsk does this before the phases when --fallback is not typed
 			if code, done := loadAskRetry(r); done || code != 0 {
 				t.Fatalf("loadAskRetry = %d, %v", code, done)
 			}

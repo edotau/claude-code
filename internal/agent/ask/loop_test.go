@@ -330,7 +330,7 @@ func TestLoopSaveFailureStops(t *testing.T) {
 func TestLoopRefusedInsideDispatch(t *testing.T) {
 	loopTestEnv(t)
 	t.Setenv("HARNESS_DISPATCH_ID", "20261120T000000.000-codex")
-	if rc := runCtx(context.Background(), []string{"--loop", "--dry-run", "x"}, &bytes.Buffer{}); rc != 2 {
+	if rc := Dispatch(context.Background(), Request{Args: []string{"--loop", "--dry-run", "x"}}, &bytes.Buffer{}); rc != 2 {
 		t.Fatalf("exit %d, want 2", rc)
 	}
 }

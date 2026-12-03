@@ -476,7 +476,7 @@ func (s *loopSink) Write(p []byte) (int, error) {
 	}
 }
 
-// loopAsk is the seam the planner's in-process ask goes through; nil runs runCtx (no init: bin/.hookd links ask).
+// loopAsk is the seam the planner's in-process ask goes through; nil runs Dispatch (no init: bin/.hookd links ask).
 var loopAsk func(ctx context.Context, args []string, out io.Writer) int
 
 // loopMode handles --loop and --loop-resume, which end the run before a single task is built.
@@ -589,7 +589,9 @@ func (r *askRun) loopPlanFn() func(context.Context, string, string) (loopPlan, w
 		var buf bytes.Buffer
 		run := loopAsk
 		if run == nil {
-			run = func(ctx context.Context, args []string, out io.Writer) int { return runCtx(ctx, args, out) }
+			run = func(ctx context.Context, args []string, out io.Writer) int {
+				return Dispatch(ctx, Request{Args: args}, out)
+			}
 		}
 		rc := run(ctx, append(args, "--", prompt), &buf)
 		return parseLoopPlan(buf.Bytes(), rc)

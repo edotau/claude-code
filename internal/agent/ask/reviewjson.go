@@ -248,7 +248,9 @@ func reviewFormatArgsFor(name string, args []string, structured, spec bool) []st
 }
 
 // reviewAskCmd is the one seam through which a review runs its ask (tests swap it); cancelling ctx stops the ask.
-var reviewAskCmd = runCtx
+var reviewAskCmd = func(ctx context.Context, args []string, out io.Writer) int {
+	return Dispatch(ctx, Request{Args: args}, out)
+}
 
 func runReviewAsk(name string, args []string, o ReviewOptions) int {
 	spec := o.Spec != ""

@@ -104,11 +104,6 @@ func envFallback(ctx context.Context) string {
 	return mode
 }
 
-// runCtx is Cmd under ctx, whose run values (a parent dispatch id) the new dispatch inherits.
-func runCtx(ctx context.Context, args []string, out io.Writer) int {
-	return Dispatch(ctx, Request{Args: args}, out)
-}
-
 // runAsk executes a non-pipeline Request through the ask setup phases and execution engine.
 func runAsk(ctx context.Context, req Request, carried string, out io.Writer) (exit int) {
 	fs, f, args, pos, code, done := parseRequest(req, out)
