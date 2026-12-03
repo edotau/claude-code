@@ -62,7 +62,7 @@ type EnqueueResult struct {
 type Config struct {
 	MainDir, LanesRoot, CommonGitDir, TargetBranch string
 	Slots, CPUBudget                               int
-	AllowSlowTests, NoClean, NoVerify              bool
+	NoClean, NoVerify                              bool
 	CustomGate                                     string
 	SkipReviewCheck                                bool
 	Out                                            io.Writer
@@ -79,7 +79,7 @@ type Rung struct {
 }
 
 // RungRunner executes verification for a single rung in an acquired pool slot.
-type RungRunner func(ctx context.Context, slot *pool.Slot, r Rung, contended bool) gate.Result
+type RungRunner func(ctx context.Context, slot *pool.Slot, r Rung) gate.Result
 
 // syncWriter serializes concurrent writes from parallel rungs to cfg.Out.
 type syncWriter struct {

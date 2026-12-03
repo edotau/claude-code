@@ -88,7 +88,7 @@ func TestStageAConflictEjectionAndReviewBlock(t *testing.T) {
 		t.Fatalf("New failed: %v", err)
 	}
 	defer func() { _ = tr.Close() }()
-	tr.SetRunner(func(_ context.Context, _ *pool.Slot, _ Rung, _ bool) gate.Result {
+	tr.SetRunner(func(_ context.Context, _ *pool.Slot, _ Rung) gate.Result {
 		return gate.Result{Passed: true}
 	})
 
@@ -168,7 +168,7 @@ func enqueueFourTestLanes(t *testing.T, ctx context.Context, mainDir, baseOID st
 func makeBisectFakeRunner(canceled *atomic.Bool) RungRunner {
 	rung1Ready := make(chan struct{})
 	var readyOnce sync.Once
-	return func(rCtx context.Context, _ *pool.Slot, r Rung, _ bool) gate.Result {
+	return func(rCtx context.Context, _ *pool.Slot, r Rung) gate.Result {
 		for _, l := range r.Lanes {
 			if l.Lane == "lane-2" {
 				if len(r.Lanes) > 1 {
@@ -343,11 +343,10 @@ func TestDedupKeepsNewestQueueItem(t *testing.T) {
 	}
 }
 
-func TestBisectSoloRightLaneAndCancelAndContendedSlow(t *testing.T) {
+func TestBisectSoloRightLaneAndCancel(t *testing.T) {
 	t.Parallel()
 	t.Run("right-lane-solo-pass-not-blamed", testBisectRightLaneSoloPass)
 	t.Run("cancel-during-bisect-no-blame", testBisectCancelDoesNotBlame)
-	t.Run("contended-r21-slow-solo-reverify", testContendedSlowReverifySolo)
 }
 
 func testBisectRightLaneSoloPass(t *testing.T) {
@@ -359,11 +358,11 @@ func testBisectRightLaneSoloPass(t *testing.T) {
 		MainDir: mainDir, TargetBranch: "main", Slots: 1, CPUBudget: 4, CustomGate: "true", SkipReviewCheck: true, NoClean: true,
 	})
 	var sawSoloRight atomic.Bool
-	tr.SetRunner(func(_ context.Context, slot *pool.Slot, r Rung, contended bool) gate.Result {
+	tr.SetRunner(func(_ context.Context, slot *pool.Slot, r Rung) gate.Result {
 		if len(r.Lanes) == 2 {
 			return gate.Result{Passed: false, Err: errors.New("transient combined failure")}
 		}
-		if isSoloLane(r, "lane-2") && !contended && slot.Budget == 4 {
+		if isSoloLane(r, "lane-2") && slot.Budget == 4 {
 			sawSoloRight.Store(true)
 		}
 		return gate.Result{Passed: true}
@@ -387,7 +386,7 @@ func testBisectCancelDoesNotBlame(t *testing.T) {
 	tr := mustNewTrain(t, Config{
 		MainDir: mainDir, TargetBranch: "main", Slots: 1, CustomGate: "true", SkipReviewCheck: true, NoClean: true,
 	})
-	tr.SetRunner(func(_ context.Context, _ *pool.Slot, r Rung, _ bool) gate.Result {
+	tr.SetRunner(func(_ context.Context, _ *pool.Slot, r Rung) gate.Result {
 		if len(r.Lanes) == 1 {
 			cancel()
 		}
@@ -396,44 +395,6 @@ func testBisectCancelDoesNotBlame(t *testing.T) {
 	_, ejected, err := tr.RunOnce(ctx)
 	if !errors.Is(err, context.Canceled) || len(ejected) != 0 {
 		t.Fatalf("expected context.Canceled with no ejections, got ejected=%+v err=%v", ejected, err)
-	}
-}
-
-func testContendedSlowReverifySolo(t *testing.T) {
-	t.Parallel()
-	mainDir, baseOID := initTrainTestRepo(t)
-	ctx := context.Background()
-	enqueueTwoTestLanes(t, ctx, mainDir, baseOID)
-	tr := mustNewTrain(t, Config{
-		MainDir: mainDir, TargetBranch: "main", Slots: 2, CPUBudget: 4, CustomGate: "true", SkipReviewCheck: true, NoClean: true,
-	})
-	var soloVerified atomic.Bool
-	tr.SetRunner(makeContendedSlowRunner(&soloVerified))
-	landed, ejected, err := tr.RunOnce(ctx)
-	if err != nil || len(ejected) != 0 || !soloVerified.Load() {
-		t.Fatalf("expected solo R21 reverify pass: landed=%+v ejected=%+v solo=%v err=%v", landed, ejected, soloVerified.Load(), err)
-	}
-	if len(landed) != 1 || landed[0].Lane != "lane-1" {
-		t.Fatalf("expected lane-1 landed, got %+v", landed)
-	}
-}
-
-func makeContendedSlowRunner(soloVerified *atomic.Bool) RungRunner {
-	return func(_ context.Context, slot *pool.Slot, r Rung, contended bool) gate.Result {
-		if !isSoloLane(r, "lane-1") {
-			return gate.Result{Passed: true}
-		}
-		if contended {
-			return gate.Result{
-				Passed:       false,
-				SlowPackages: []gate.PackageTiming{{Package: ".", Elapsed: 6 * time.Second}},
-				Err:          errors.New("slow under contention"),
-			}
-		}
-		if slot.Budget == 4 {
-			soloVerified.Store(true)
-		}
-		return gate.Result{Passed: true}
 	}
 }
 
@@ -542,7 +503,7 @@ func testReverifyDeltaUnionAndNoBlindBlame(t *testing.T) {
 		t.Fatalf("restack failed: len=%d err=%v", len(replayed), err)
 	}
 	var gotScope []string
-	tr.SetRunner(func(_ context.Context, _ *pool.Slot, r Rung, _ bool) gate.Result {
+	tr.SetRunner(func(_ context.Context, _ *pool.Slot, r Rung) gate.Result {
 		gotScope = r.Scope.Packages
 		return gate.Result{Passed: false, Err: errors.New("interaction failure")}
 	})
@@ -576,7 +537,7 @@ func testRetryAfterTargetMovedMultiple(t *testing.T) {
 	}
 	defer func() { _ = tr.Close() }()
 	var attempts atomic.Int32
-	tr.SetRunner(func(_ context.Context, _ *pool.Slot, _ Rung, _ bool) gate.Result {
+	tr.SetRunner(func(_ context.Context, _ *pool.Slot, _ Rung) gate.Result {
 		if attempts.Add(1) == 1 {
 			runGitTest(t, mainDir, "merge", "--ff-only", tip2)
 		}

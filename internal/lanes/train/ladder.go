@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/gate"
 	"github.com/edotau/claude-code/internal/lanes/gitx"
@@ -79,14 +80,13 @@ func (t *Train) executeRungsConcurrently(ctx context.Context, rungs []Rung) []ga
 		}
 	}()
 	cpuWeight := max(1, t.pool.CPUBudget()/max(1, n))
-	contended := n > 1
 	var wg sync.WaitGroup
 	for i := range n {
 		r := rungs[i]
 		rCtx := ctxs[i]
 		cancelSelf := cancels[i]
 		wg.Go(func() {
-			res := t.evalOneRung(rCtx, r, cpuWeight, contended)
+			res := t.evalOneRung(rCtx, r, cpuWeight)
 			results[i] = res
 			if !res.Passed {
 				cancelSelf(errAncestorFailed)
@@ -105,7 +105,7 @@ func (t *Train) shouldScopeGo(slotDir string) bool {
 	return err == nil && !st.IsDir()
 }
 
-func (t *Train) evalOneRung(ctx context.Context, r Rung, cpuWeight int, contended bool) gate.Result {
+func (t *Train) evalOneRung(ctx context.Context, r Rung, cpuWeight int) gate.Result {
 	slot, err := t.pool.Acquire(ctx, cpuWeight)
 	if err != nil {
 		return gate.Result{Err: err}
@@ -125,7 +125,7 @@ func (t *Train) evalOneRung(ctx context.Context, r Rung, cpuWeight int, contende
 	if runner == nil {
 		runner = t.defaultRungRunner
 	}
-	return runner(ctx, slot, r, contended)
+	return runner(ctx, slot, r)
 }
 
 // Warm tests commitOID's land-scoped packages in a private worktree; each pass leaves the stamp the land test reuses.
@@ -163,26 +163,28 @@ func Warm(ctx context.Context, cfg Config, name, baseOID, commitOID string) gate
 	if err != nil || sc.Full || len(sc.Packages) == 0 { // a full run writes no per-package stamp: nothing to reuse
 		return gate.Result{Passed: err == nil, Full: sc.Full, Err: err}
 	}
-	return g.Run(ctx, slot, gate.RunOptions{BaseOID: baseOID, CommitOID: commitOID, Scope: sc.Packages, AllowSlow: true})
+	return g.Run(ctx, slot, gate.RunOptions{BaseOID: baseOID, CommitOID: commitOID, Scope: sc.Packages})
 }
 
-func (t *Train) defaultRungRunner(ctx context.Context, slot *pool.Slot, r Rung, contended bool) gate.Result {
+func (t *Train) defaultRungRunner(ctx context.Context, slot *pool.Slot, r Rung) gate.Result {
 	if hookRes := t.runPreMergeHooks(ctx, slot.Dir, r); hookRes != nil {
 		return *hookRes
 	}
 	if r.Scope.Reason != "" && !r.Scope.Full && len(r.Scope.Packages) == 0 {
 		return gate.Result{Passed: true, Packages: []string{}}
 	}
-	return t.gate.Run(ctx, slot, gate.RunOptions{
+	res := t.gate.Run(ctx, slot, gate.RunOptions{
 		BaseOID:   r.BaseOID,
 		CommitOID: r.CommitOID,
 		Scope:     r.Scope.Packages,
 		Changed:   r.Scope.Changed,
 		Full:      r.Scope.Full,
-		AllowSlow: t.cfg.AllowSlowTests,
-		Contended: contended,
 		CustomCmd: t.cfg.CustomGate,
 	})
+	for _, s := range res.SlowPackages { // R21 reports a slow package; it never holds a lane
+		t.warnf("slow: %s tests took %s\n", s.Package, s.Elapsed.Round(time.Millisecond))
+	}
+	return res
 }
 
 func (t *Train) runPreMergeHooks(ctx context.Context, slotDir string, r Rung) *gate.Result {
@@ -216,7 +218,7 @@ func (t *Train) handleFailedRung(ctx context.Context, cands []stackedLane, rungs
 		prefixCount += len(rungs[i].Lanes)
 	}
 	failedGroup := cands[prefixCount : prefixCount+len(rungs[failIdx].Lanes)]
-	extraGreen, badLane, badRes := t.bisectGroup(ctx, rungs[failIdx].BaseOID, failedGroup, failRes, len(rungs) > 1)
+	extraGreen, badLane, badRes := t.bisectGroup(ctx, rungs[failIdx].BaseOID, failedGroup, failRes)
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
 	}
@@ -237,9 +239,9 @@ func (t *Train) handleFailedRung(ctx context.Context, cands []stackedLane, rungs
 	return green, &out, nil
 }
 
-func (t *Train) bisectGroup(ctx context.Context, baseOID string, group []stackedLane, lastRes gate.Result, contended bool) ([]stackedLane, *stackedLane, gate.Result) {
+func (t *Train) bisectGroup(ctx context.Context, baseOID string, group []stackedLane, lastRes gate.Result) ([]stackedLane, *stackedLane, gate.Result) {
 	if len(group) == 1 {
-		return t.verifyContendedSlowSolo(ctx, baseOID, group[0], lastRes, contended)
+		return nil, &group[0], lastRes
 	}
 	var green []stackedLane
 	curBase, curGroup, curRes := baseOID, group, lastRes
@@ -250,7 +252,7 @@ func (t *Train) bisectGroup(ctx context.Context, baseOID string, group []stacked
 		}
 		mid := len(curGroup) / 2
 		left := curGroup[:mid]
-		res := t.evalOneRung(ctx, buildSingleRung(curBase, left), t.pool.CPUBudget(), false)
+		res := t.evalOneRung(ctx, buildSingleRung(curBase, left), t.pool.CPUBudget())
 		if res.Passed {
 			green = append(green, left...)
 			curBase = left[len(left)-1].afterOID
@@ -265,17 +267,6 @@ func (t *Train) bisectGroup(ctx context.Context, baseOID string, group []stacked
 	return t.finishBisectLeaf(ctx, curBase, green, curGroup[0], curRes, needsSolo)
 }
 
-func (t *Train) verifyContendedSlowSolo(ctx context.Context, baseOID string, leaf stackedLane, lastRes gate.Result, contended bool) ([]stackedLane, *stackedLane, gate.Result) {
-	if !contended || len(lastRes.SlowPackages) == 0 {
-		return nil, &leaf, lastRes
-	}
-	res := t.evalOneRung(ctx, buildSingleRung(baseOID, []stackedLane{leaf}), t.pool.CPUBudget(), false)
-	if res.Passed {
-		return []stackedLane{leaf}, nil, res
-	}
-	return nil, &leaf, res
-}
-
 func (t *Train) finishBisectLeaf(ctx context.Context, curBase string, green []stackedLane, leaf stackedLane, curRes gate.Result, needsSolo bool) ([]stackedLane, *stackedLane, gate.Result) {
 	if ctx.Err() != nil {
 		return nil, nil, gate.Result{Err: ctx.Err()}
@@ -283,7 +274,7 @@ func (t *Train) finishBisectLeaf(ctx context.Context, curBase string, green []st
 	if !needsSolo {
 		return green, &leaf, curRes
 	}
-	soloRes := t.evalOneRung(ctx, buildSingleRung(curBase, []stackedLane{leaf}), t.pool.CPUBudget(), false)
+	soloRes := t.evalOneRung(ctx, buildSingleRung(curBase, []stackedLane{leaf}), t.pool.CPUBudget())
 	if ctx.Err() != nil {
 		return nil, nil, gate.Result{Err: ctx.Err()}
 	}

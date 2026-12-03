@@ -143,7 +143,7 @@ func TestScopeTestdataAndFullTriggers(t *testing.T) {
 	}
 }
 
-func TestSlowPackageContendedRetimeAndFallback(t *testing.T) {
+func TestCustomCmdGate(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{"name":"x"}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -153,11 +153,6 @@ func TestSlowPackageContendedRetimeAndFallback(t *testing.T) {
 	res := g.Run(context.Background(), slot, RunOptions{CustomCmd: "echo custom-ok"})
 	if !res.Passed || res.Output != "custom-ok" {
 		t.Fatalf("expected CustomCmd pass, got %+v", res)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, _, err := g.retimeSolo(ctx, dir, nil, "./pkg/a"); err != context.Canceled {
-		t.Fatalf("expected retimeSolo to return Canceled, got %v", err)
 	}
 }
 
@@ -258,8 +253,8 @@ func TestSlowLimitSkipsUnchangedReverseImporter(t *testing.T) {
 		Scope:     []string{"./pkg/a", "./pkg/b"},
 		SlowLimit: 250 * time.Millisecond,
 	})
-	if !res.Passed {
-		t.Fatalf("expected unchanged slow importer ./pkg/b to pass R21, got %+v", res)
+	if !res.Passed || len(res.SlowPackages) != 0 {
+		t.Fatalf("expected unchanged slow importer ./pkg/b unreported, got %+v", res)
 	}
 	resChanged := g.Run(context.Background(), slot, RunOptions{
 		BaseOID:   baseOID,
@@ -268,8 +263,8 @@ func TestSlowLimitSkipsUnchangedReverseImporter(t *testing.T) {
 		Changed:   []string{"./pkg/b"},
 		SlowLimit: 250 * time.Millisecond,
 	})
-	if resChanged.Passed || len(resChanged.SlowPackages) != 1 || resChanged.SlowPackages[0].Package != "./pkg/b" {
-		t.Fatalf("expected explicitly changed slow ./pkg/b to fail R21, got %+v", resChanged)
+	if !resChanged.Passed || len(resChanged.SlowPackages) != 1 || resChanged.SlowPackages[0].Package != "./pkg/b" {
+		t.Fatalf("expected explicitly changed slow ./pkg/b reported and passing, got %+v", resChanged)
 	}
 }
 
@@ -372,7 +367,7 @@ func BenchmarkFilterStamps10Pkgs(b *testing.B) {
 	}
 	rc := goRunCtx{dir: dir, opt: RunOptions{CommitOID: head}, pkgs: pkgs, graph: graph}
 	for b.Loop() {
-		_, _, keys := g.filterStamps(ctx, rc, DefaultSlowPackageLimit)
+		_, _, keys := g.filterStamps(ctx, rc)
 		if len(keys) != len(pkgs) {
 			b.Fatalf("keys = %d, want %d", len(keys), len(pkgs))
 		}

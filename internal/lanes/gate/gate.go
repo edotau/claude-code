@@ -54,9 +54,7 @@ type RunOptions struct {
 	Scope              []string
 	Changed            []string
 	Full               bool
-	AllowSlow          bool
 	SlowLimit          time.Duration
-	Contended          bool
 	CustomCmd          string
 }
 
@@ -235,7 +233,7 @@ func runBuildAndVet(ctx context.Context, dir string, budget int, full bool, pkgs
 
 func (g *Gate) executeGoTests(ctx context.Context, rc goRunCtx) Result {
 	limit := loadScaledLimit(ctx, slowLimitOrDefault(rc.opt.SlowLimit))
-	uncached, cachedTimings, stampKeys := g.filterStamps(ctx, rc, limit)
+	uncached, cachedTimings, stampKeys := g.filterStamps(ctx, rc)
 	timings := slices.Clone(cachedTimings)
 	var testErr error
 	if len(uncached) > 0 {
@@ -256,26 +254,24 @@ func (g *Gate) executeGoTests(ctx context.Context, rc goRunCtx) Result {
 		}
 		return Result{Passed: false, Full: rc.full, Packages: rc.pkgs, Timings: timings, Output: rc.outBuf.String(), Err: testErr}
 	}
-	slow, slowErr := g.checkSlowPackages(ctx, rc, limit, timings)
 	return Result{
-		Passed:       slowErr == nil,
+		Passed:       true,
 		Full:         rc.full,
 		Packages:     rc.pkgs,
 		Timings:      timings,
-		SlowPackages: slow,
+		SlowPackages: slowPackages(rc, limit, timings),
 		Output:       rc.outBuf.String(),
-		Err:          slowErr,
 	}
 }
 
-func (g *Gate) filterStamps(ctx context.Context, rc goRunCtx, limit time.Duration) (uncached []string, cached []PackageTiming, keys map[string]string) {
+func (g *Gate) filterStamps(ctx context.Context, rc goRunCtx) (uncached []string, cached []PackageTiming, keys map[string]string) {
 	if rc.full {
 		return []string{"./..."}, nil, make(map[string]string)
 	}
 	keys = g.packageStampKeys(ctx, rc.dir, rc.opt.CommitOID, rc.graph, rc.pkgs)
 	for _, pkg := range rc.pkgs {
 		if key, ok := keys[pkg]; ok {
-			if st, hit := g.readStamp(key); hit && stampUsable(st, rc, pkg, limit) {
+			if st, hit := g.readStamp(key); hit && st.Passed {
 				cached = append(cached, PackageTiming{Package: pkg, Elapsed: st.Duration, Cached: true, Passed: true})
 				continue
 			}
@@ -283,13 +279,6 @@ func (g *Gate) filterStamps(ctx context.Context, rc goRunCtx, limit time.Duratio
 		uncached = append(uncached, pkg)
 	}
 	return uncached, cached, keys
-}
-
-func stampUsable(st Stamp, rc goRunCtx, pkg string, limit time.Duration) bool {
-	if !st.Passed {
-		return false
-	}
-	return rc.opt.AllowSlow || st.Duration <= limit || !isChangedTiming(pkg, rc.changed, rc.graph)
 }
 
 type goTestEvent struct {
@@ -454,42 +443,15 @@ func mapImportToPkgArg(graph *PkgGraph, importPath string) string {
 	return importPath
 }
 
-func (g *Gate) checkSlowPackages(ctx context.Context, rc goRunCtx, limit time.Duration, timings []PackageTiming) ([]PackageTiming, error) {
+// slowPackages are the changed packages whose tests ran over limit; they are reported, never refused (R21).
+func slowPackages(rc goRunCtx, limit time.Duration, timings []PackageTiming) []PackageTiming {
 	var slow []PackageTiming
-	for i := range timings {
-		isSlow, err := g.evalPackageSlow(ctx, rc, limit, &timings[i])
-		if err != nil {
-			return slow, err
-		}
-		if isSlow {
-			slow = append(slow, timings[i])
+	for _, pt := range timings {
+		if pt.Elapsed > limit && isChangedTiming(pt.Package, rc.changed, rc.graph) {
+			slow = append(slow, pt)
 		}
 	}
-	if len(slow) > 0 && !rc.opt.AllowSlow {
-		return slow, formatSlowErr(slow, limit)
-	}
-	return slow, nil
-}
-
-func (g *Gate) evalPackageSlow(ctx context.Context, rc goRunCtx, limit time.Duration, pt *PackageTiming) (bool, error) {
-	if pt.Cached || pt.Elapsed <= limit || !isChangedTiming(pt.Package, rc.changed, rc.graph) {
-		return false, nil
-	}
-	if !rc.opt.Contended || rc.opt.AllowSlow {
-		return true, nil
-	}
-	reTimed, out, err := g.retimeSolo(ctx, rc.dir, rc.graph, pt.Package)
-	if out != "" {
-		rc.outBuf.WriteString("\n" + out)
-	}
-	if err != nil {
-		if ctx.Err() == nil {
-			pt.Failed = true
-		}
-		return false, fmt.Errorf("gate: solo re-time %s: %w", pt.Package, err)
-	}
-	pt.Elapsed = reTimed.Elapsed
-	return pt.Elapsed > limit, nil
+	return slow
 }
 
 func isChangedTiming(pkg string, changed map[string]bool, graph *PkgGraph) bool {
@@ -505,32 +467,6 @@ func isChangedTiming(pkg string, changed map[string]bool, graph *PkgGraph) bool 
 		}
 	}
 	return false
-}
-
-func (g *Gate) retimeSolo(ctx context.Context, dir string, graph *PkgGraph, pkg string) (PackageTiming, string, error) {
-	if err := ctx.Err(); err != nil {
-		return PackageTiming{Package: pkg}, "", err
-	}
-	soloCPU := max(1, runtime.NumCPU())
-	timings, textOut, err := streamGoTestJSON(ctx, dir, soloCPU, 1, []string{pkg}, graph)
-	if ctxErr := ctx.Err(); ctxErr != nil {
-		return PackageTiming{Package: pkg}, textOut, ctxErr
-	}
-	if err != nil {
-		return PackageTiming{Package: pkg, Failed: true}, textOut, err
-	}
-	if len(timings) == 0 || !timings[0].Passed || timings[0].Failed {
-		return PackageTiming{Package: pkg, Failed: true}, textOut, fmt.Errorf("no pass event for %s", pkg)
-	}
-	return timings[0], textOut, nil
-}
-
-func formatSlowErr(slow []PackageTiming, limit time.Duration) error {
-	names := make([]string, len(slow))
-	for i, s := range slow {
-		names[i] = fmt.Sprintf("%s (%s)", s.Package, s.Elapsed.Round(time.Millisecond))
-	}
-	return fmt.Errorf("gate: packages exceeded slow limit %s (R21): %s", limit, strings.Join(names, ", "))
 }
 
 // maxLoadScaledLimit is R21's 15s ceiling; load scaling never lifts a limit past it.

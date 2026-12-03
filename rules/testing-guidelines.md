@@ -59,7 +59,7 @@ collector are collapsed into it first.
   package whose stamp still matches the rebased tree and runs the rest. A failure there is printed and stops nothing.
 - **Red run:** a failure holds the lane and nothing lands red; the output names the failing package and the lane's
   session fixes it (TEST below triages).
-- **Slow packages (R21):** a changed package whose tests take over 5 s denies landing unless `--allow-slow-tests`;
+- **Slow packages (R21):** a changed package whose tests take over 5 s lands and is reported as a `slow:` line;
   only a package holding a changed file in its own directory counts, importers run without tripping it.
 - **Push:** the landed head passed its land test. `claude-code worktree checks --passed` prints it with its push
   command and the commits still waiting. The full build and `make audit` run before a push.

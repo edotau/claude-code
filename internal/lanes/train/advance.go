@@ -239,7 +239,7 @@ func (t *Train) reverifyDeltaScope(ctx context.Context, oldHeadOID, newHeadOID s
 	if runner == nil {
 		runner = t.defaultRungRunner
 	}
-	res := runner(ctx, slot, r, false)
+	res := runner(ctx, slot, r)
 	if ctx.Err() != nil {
 		return false, nil, ctx.Err()
 	}

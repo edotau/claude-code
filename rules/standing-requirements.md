@@ -34,9 +34,9 @@ dispatch policies.
 - **R20 Databricks arm:** per-dispatch overlay rotating configured Databricks profiles evenly; Pi first, bounded only
   by machine (`dispatch-policy-details.md` → Standing dispatch policies).
 - **R21 Live before tests, and test size:** live-check before writing R15's optional <5s basic test in a follow-up
-  commit; a lane whose changed package's tests take >5s is denied landing unless
-  `--allow-slow-tests` or the owner asks (`dispatch-policy-details.md`) (owner, 2026-12-02; ceiling 10–15s).
-  The 5s limit is multiplied by one-minute load per CPU when that is above 1, up to 15s (owner, 2026-12-03).
+  commit; a lane whose changed package's tests take >5s still lands and is reported as a `slow:` line (owner,
+  2026-12-03: a slow package never stops the line). The 5s limit is multiplied by one-minute load per CPU when that
+  is above 1, up to 15s (`dispatch-policy-details.md`).
 - **R22 Performance:** measure before/after, keep all checks, fix bench/hook-p95 regressions
   (`dispatch-policy-details.md`).
 - **R23 Land commit-ready, test once at land:** edit in worktrees (`WORKTREE_MODE=lanes`), review-loop, land via
@@ -70,5 +70,4 @@ dispatch policies.
   drop.
 - **R40 No new restrictions:** drop any proposed deny/block/refusal/hold/ask/gate/wait/threshold/restored guard even
   inside numbered approvals (`safety-scan` denies for all sessions); removing restrictions/adding allows is
-  auto-approved (`dispatch-policy-details.md` → Standing dispatch policies). Owner-made exception: R21's
-  package test-time land gate (2026-12-02).
+  auto-approved (`dispatch-policy-details.md` → Standing dispatch policies).

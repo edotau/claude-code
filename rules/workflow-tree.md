@@ -57,8 +57,8 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
   (`rules/quality.md` → Completion); collector lanes get one review on their combined diff.
   `claude-code worktree land <lane>` rebases onto the working-branch head when it moved, runs the scoped gate
   (build + `go vet`), runs one uncached `go test` over changed and directly importing packages (a failure holds the
-  lane; a package over 5 s denies landing unless `--allow-slow-tests`; only a package with a changed file in its own
-  directory counts, importers run without tripping it), checks the review ledger and fast-forwards. A land that finds
+  lane; a package over 5 s is reported as a `slow:` line and still lands; only a package with a changed file in its
+  own directory counts), checks the review ledger and fast-forwards. A land that finds
   the land lock held is staged, never left waiting: the drainer (`worktree land --drain`, started on its own) picks
   staged and ready lanes into one batch, reviews it while the lock is held and lands it once the lock frees; a lane
   whose pick conflicts lands alone after the batch through `--resolve-agent pi`. A landed path with uncommitted

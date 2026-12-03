@@ -54,7 +54,7 @@ Operational detail moved from `rules/standing-requirements.md` so always-loaded 
   external agent. R15's basic test per feature (guarding a real break) is optional, runs under 5 s and is written in a
   follow-up commit after suite, build and audit are green; tests beyond it, and any test over 5 s, wait for the
   owner's yes (the land test needs none); a changed package over 5 s (one with a changed file in its own
-  directory; importers never trip it) denies landing unless `--allow-slow-tests`.
+  directory; importers never trip it) lands and is reported as a `slow:` line.
 - **R22 Performance:** make the same work faster without removing checks; profile and measure before/after for every
   feature. Profile/fix leaves on bench regressions, doctor hook p95 over budget or slow dispatch; rerun inconclusive
   loaded benchmarks. Hook changes affect cost only (R27).

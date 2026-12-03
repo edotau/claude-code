@@ -277,7 +277,6 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	verify := fs.String("verify", "", "set the lane gate; failure blocks landing")
 	noVerify := fs.Bool("no-verify", false, "skip the gate and review check")
 	drain := fs.Bool("drain", false, "land queued lanes via the merge train; omit <name>")
-	allowSlow := fs.Bool("allow-slow-tests", false, "land although a changed package's tests take over 5s (R21)")
 	rest, err := helptext.ParseArgs(fs, args) // flags may follow the lane name, as in worktree commit
 	if err != nil {
 		return helptext.ExitCode(err)
@@ -290,7 +289,7 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return laneLandRun(ctx, repo, newLaneLandOpts(rest, *drain, *target, *verify, *resolveAgent, *noClean, *noVerify, *allowSlow))
+	return laneLandRun(ctx, repo, newLaneLandOpts(rest, *drain, *target, *verify, *resolveAgent, *noClean, *noVerify))
 }
 
 // landArgsErr describes a bad --resolve-agent or name count; "" when the arguments are valid.
@@ -336,7 +335,7 @@ func cmdWorktreeCollapse(repo *worktree.Repo, args []string) int {
 		}
 	}
 	if *land && !*dryRun {
-		return laneLandRun(ctx, repo, newLaneLandOpts([]string{rest[0]}, false, "", "", *resolveAgent, *noClean, false, false))
+		return laneLandRun(ctx, repo, newLaneLandOpts([]string{rest[0]}, false, "", "", *resolveAgent, *noClean, false))
 	}
 	return 0
 }
@@ -417,7 +416,7 @@ func worktreeSpec() *helptext.Node {
 		"create": {Flags: []helptext.Flag{helptext.Plain("branch"), helptext.Plain("own")}},
 		"commit": {Flags: []helptext.Flag{helptext.Plain("m"), helptext.Plain("type"), helptext.Plain("task"), helptext.Plain("plan"), helptext.BoolFlag("dry-run"), helptext.BoolFlag("list")}},
 		"land": {Args: []func() []string{names}, Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.Plain("target"),
-			helptext.BoolFlag("no-clean"), {Name: "resolve-agent", Values: agentid.Selectable}, helptext.BoolFlag("drain"), helptext.Plain("verify"), helptext.BoolFlag("no-verify"), helptext.BoolFlag("allow-slow-tests")}},
+			helptext.BoolFlag("no-clean"), {Name: "resolve-agent", Values: agentid.Selectable}, helptext.BoolFlag("drain"), helptext.Plain("verify"), helptext.BoolFlag("no-verify")}},
 		"clean":     {Args: []func() []string{names}, Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("force")}},
 		"clean-all": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("yes"), helptext.BoolFlag("quick")}},
 		"workspace": {Flags: []helptext.Flag{helptext.BoolFlag("open")}},
