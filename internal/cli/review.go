@@ -65,19 +65,21 @@ const benchLoopCandidates = 2
 
 var reviewLoopPage = helptext.Page{
 	Usage: "claude-code review loop [--mode review|bench] [--concept f] [flags]",
-	About: "Review and fix for 1-3 rounds (default 3); stop at the first clean round.\n" +
+	About: "Default: one review round, findings reported, nothing edited.\n" +
+		"--fix: fix and review again, up to --rounds (default 3), stop when clean.\n" +
+		"--land, --compete, --phase self and --rounds above 1 turn --fix on.\n" +
 		"Exit 0 only when clean.\n" +
 		"Other/final default: 2 other-family reviewers in parallel; 3 for 4+ Go packages\n" +
 		"or paths under internal/hooks/safety or internal/platform/settings.\n" +
-		"Other diff: simplify before round 1's review, then review and fix.\n" +
+		"--fix on a diff: simplify before round 1's review, then review and fix.\n" +
 		"Self: the fixer's family reviews, up to 3 rounds, then main resolves.\n" +
 		"Final: merge --base into the lane first, if set; one other-family round,\n" +
 		"with no simplify or fix pass. Self and concept loops also skip simplify.\n" +
 		"Stops: clean, churn, high-repeat, rounds, handover or final;\n" +
 		"fixer or simplify failure also stops the loop.\n" +
 		"CRITICAL/HIGH: fix or contest with a file:line cite.\n" +
-		"MEDIUM: fix, contest or escalate. LOW is optional unless --fix all.\n" +
-		"Landing checks MEDIUM+ even if --fix sets a higher bar.\n" +
+		"MEDIUM: fix, contest or escalate. LOW is optional unless --level all.\n" +
+		"Landing checks MEDIUM+ even if --level sets a higher bar.\n" +
 		"--land lands a clean linked worktree after review; skips the main checkout.\n" +
 		"Bench mode tries 2 candidates by default; --rounds sets that count.",
 }
@@ -149,7 +151,7 @@ func reviewLoop(args []string) int {
 	fs := helptext.NewFlagSet("review loop", reviewLoopPage)
 	o := ask.ReviewLoopOptions{Args: args}
 	fs.StringVar(&o.Mode, "mode", "review", "review|bench")
-	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review: 1-3 (default 3); bench: count (default 2)")
+	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review: 1-3 (default 3 with --fix); bench: count")
 	fs.StringVar(&o.Phase, "phase", "other", "other|self|final (default other); see above")
 	fs.StringVar(&o.Agent, "agent", "", "reviewer override, comma list")
 	fs.IntVar(&o.Reviewers, "reviewers", 0, "reviewers per round, 1-5 (default 2-3 by diff; >=4 shards large diffs)")
@@ -164,8 +166,9 @@ func reviewLoop(args []string) int {
 		return nil
 	})
 	fs.StringVar(&o.Pkg, "pkg", "", "bench: only this package dir's candidates")
-	fs.Func("fix", "CRITICAL|HIGH+|MEDIUM+ (default)|all", func(s string) (err error) {
-		o.Fix, err = severity.ParseBar(s)
+	fs.BoolVar(&o.Fix, "fix", false, "fix findings and review again (default: report)")
+	fs.Func("level", "CRITICAL|HIGH+|MEDIUM+ (default)|all", func(s string) (err error) {
+		o.Level, err = severity.ParseBar(s)
 		return err
 	})
 	fs.StringVar(&o.Job, "job", "", "internal: the job record a detached loop closes")
@@ -179,10 +182,22 @@ func reviewLoop(args []string) int {
 	}
 	roundsSet := false
 	fs.Visit(func(f *flag.Flag) { roundsSet = roundsSet || f.Name == "rounds" })
-	if !roundsSet && o.Mode == "bench" {
-		o.Rounds = benchLoopCandidates
+	return ask.ReviewLoop(loopDefaults(o, roundsSet))
+}
+
+// loopDefaults settles rounds and fixing: bench has its own count; a flag that needs a fix pass turns --fix on.
+func loopDefaults(o ask.ReviewLoopOptions, roundsSet bool) ask.ReviewLoopOptions {
+	if o.Mode == "bench" {
+		if !roundsSet {
+			o.Rounds = benchLoopCandidates
+		}
+		return o
 	}
-	return ask.ReviewLoop(o)
+	o.Fix = o.Fix || o.Land || o.Compete > 0 || o.Phase == "self" || roundsSet && o.Rounds > 1
+	if !o.Fix {
+		o.Rounds = 1 // a report is one round: without a fix pass a second would read the same diff
+	}
+	return o
 }
 
 var reviewResolvePage = helptext.Page{
@@ -305,7 +320,7 @@ func reviewSpec() *helptext.Node {
 	sub["loop"].Flags = []helptext.Flag{
 		helptext.ValuedFlag("mode", func() []string { return []string{"review", "bench"} }),
 		helptext.ValuedFlag("phase", func() []string { return []string{"other", "self", "final"} }),
-		helptext.Plain("reviewers"), helptext.Plain("fix"),
+		helptext.Plain("reviewers"), helptext.BoolFlag("fix"), helptext.Plain("level"),
 		helptext.Plain("rounds"), helptext.Plain("agent"), helptext.Plain("fixer"), helptext.BoolFlag("land"), helptext.Plain("compete"),
 		helptext.Plain("resolve-agent"), helptext.BoolFlag("uncommitted"),
 		helptext.Plain("base"), helptext.Plain("commit"), helptext.Plain("path"), helptext.Plain("pkg"),

@@ -630,6 +630,9 @@ func roundsLine(o ReviewLoopOptions) string {
 	case phaseFinal:
 		return "phase final, 1 round on the current tree, another family than the fixer's, no fix pass"
 	}
+	if !o.Fix {
+		return "1, report only; --fix fixes and reviews again"
+	}
 	return fmt.Sprintf("1..%d, stop at first clean round", o.Rounds)
 }
 
@@ -678,7 +681,7 @@ func roundFamilies(rs []reviewerRun) string {
 
 // simplifiesIn is whether round n runs the simplify stage: round 1 of a diff loop, never a self phase.
 func simplifiesIn(o ReviewLoopOptions, n int) bool {
-	return n == 1 && o.Simplify && o.Concept == "" && o.Phase != phaseSelf
+	return n == 1 && o.Fix && o.Simplify && o.Concept == "" && o.Phase != phaseSelf // a report edits nothing
 }
 
 // capped is whether round n is the last the cap allows.

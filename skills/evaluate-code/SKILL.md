@@ -90,8 +90,13 @@ diff, the spec, the context files (`--context`) and the settled list (never the 
 
 ## Review loop (R28)
 
-Each lane runs `claude-code review loop` (`--mode review`) on its diff in its lane gate before landing. Severity levels
-(`internal/platform/severity`): `rules/quality.md` → Completion.
+Each lane runs `claude-code review loop --fix` (`--mode review`) on its diff in its lane gate before landing. Severity
+levels (`internal/platform/severity`): `rules/quality.md` → Completion.
+
+- **Report by default (owner, 2026-12-02):** a bare `review loop` runs one round, reports the findings and edits
+  nothing (no simplify, no fix pass); a clean round still records the landing verdict. `--fix` fixes and reviews again
+  until clean, up to `--rounds` (default 3). `--land`, `--compete`, `--phase self` and `--rounds` above 1 turn `--fix`
+  on. `--level` picks what is reported and fixed.
 
 - **Who runs it (owner, 2026-12-02):** while the plan has open tasks, a background `claude` subagent runs the loop in
   the lane, fixes or contests every MEDIUM+ finding, commits in-lane and hands back its ledger; main starts the next
@@ -103,9 +108,9 @@ Each lane runs `claude-code review loop` (`--mode review`) on its diff in its la
   fix, resolves any outstanding background review, and reports the plan finished only after a clean review, landing
   and the land test.
 
-- **Fix bar** (`--fix`, header `Fix:`; default `MEDIUM+`, others `CRITICAL`, `HIGH+`, `all`): clean means no open
+- **Fix bar** (`--level`, header `Fix:`; default `MEDIUM+`, others `CRITICAL`, `HIGH+`, `all`): clean means no open
   MEDIUM+. CRITICAL and HIGH are fixed, or contested with a `file:line` cite only when factually wrong (never escalated
-  or filed as techdebt); MEDIUM is fixed, contested or escalated. LOW is optional below the bar (`--fix all` raises it),
+  or filed as techdebt); MEDIUM is fixed, contested or escalated. LOW is optional below the bar (`--level all` raises it),
   listed in the report and optionally filed as techdebt by main; a fixing session may ask once in one line only if the
   owner prompted in the last 10m (never wait). Aliases parse only (`p1`, `important`, `warn`, `nit`); output upper-case.
 - **Rounds:** 1 to 3 (`--rounds`, cap 3), stopping at the first clean round. After a non-clean round the fixer re-reads

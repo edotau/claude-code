@@ -2,7 +2,7 @@
 description: "Run the review loop for N rounds: classic review-and-fix, or the benchmark fix loop"
 argument-hint: >-
   [--mode review|bench] [--concept <file>] [--lens <ids|all>] [--rounds N] [--phase self|final]
-  [--agent <a>] [--fixer <a>] [--fix CRITICAL|HIGH+|MEDIUM+|all] [--base <ref>|--commit <sha>]
+  [--agent <a>] [--fixer <a>] [--fix] [--level CRITICAL|HIGH+|MEDIUM+|all] [--base <ref>|--commit <sha>]
   [--pkg <dir>] [--simplify=false] [--background] [--dry-run]
 disable-model-invocation: true
 allowed-tools: Bash(claude-code review loop *), Bash(claude-code review round *), Bash(claude-code agents result -f *)
@@ -15,13 +15,14 @@ allowed-tools: Bash(claude-code review loop *), Bash(claude-code review round *)
 
   --mode review    each round: 2-3 other-family reviewers at once, a read-only triage, then an edit for findings triaged fix (default)
   --mode bench     each round: one benchmark fix candidate, measured, kept or reverted
-  --rounds N       most rounds to run (review: 1-3, default 3; bench: candidates); a clean round ends it early
+  --fix            review mode: fix findings and review again (default: one round, report only, nothing edited)
+  --rounds N       most rounds to run (review: 1-3, default 3 with --fix; bench: candidates); a clean round ends it early
   --base <ref> | --commit <sha> | --uncommitted   review mode: what to review (default --uncommitted)
   --phase <p>       review mode: other (default), self (the fixer's family, up to 3 rounds, then main resolves) or final
                     (one other-family round, no fix pass)
   --agent <a>      review mode: the reviewers, comma list (default: 2-3 other model families than the fixer)
   --fixer <a>      review mode: the fix leaf (default claude)
-  --fix <bar>      review mode: CRITICAL|HIGH+|MEDIUM+ (default)|all
+  --level <bar>    review mode: least severe level reported and fixed, CRITICAL|HIGH+|MEDIUM+ (default)|all
   --concept <file> review a concept file through lenses instead of a diff (reviewer default: pi)
   --lens <ids|all> concept: which lenses run each round (default all)
   --simplify=false review mode: skip the simplify stage of round 1

@@ -56,7 +56,8 @@ type ReviewLoopOptions struct {
 	Concept, Lens             string // --concept file reviewed through --lens ids|all
 	Paths, Args               []string
 	DryRun, Background        bool
-	Fix                       fixBar // --fix: the least severe level still fixed; zero is the default bar
+	Level                     fixBar // --level: the least severe level reported and fixed; zero is the default bar
+	Fix                       bool   // --fix: fix findings and review again; false reports one round and edits nothing
 	Compete                   int    // --compete N: from round N the fix pass is two fixers, a judge picks one; 0 = off
 	Simplify                  bool   // the simplify stage, run to completion before round 1's review
 	Job                       string // internal: the job record a detached loop closes
@@ -432,11 +433,11 @@ func (d *reviewLoop) dryRun() int {
 	}
 	rs := reviewerList(d)
 	simp := ""
-	if d.o.Simplify && d.o.Concept == "" && d.o.Phase != phaseFinal && d.o.Phase != phaseSelf {
+	if simplifiesIn(d.o, 1) && d.o.Phase != phaseFinal {
 		simp = " + simplify before round 1's review"
 	}
-	fmt.Printf("review loop dry-run: %s\nrounds: %s\nreviewer count: %d%s\nfix: %s\nreviewers: %s\n",
-		what, roundsLine(d.o), len(rs), quorumNote(d.quorum)+simp, d.o.Fix, reviewerLabels(rs))
+	fmt.Printf("review loop dry-run: %s\nrounds: %s\nreviewer count: %d%s\nlevel: %s\nreviewers: %s\n",
+		what, roundsLine(d.o), len(rs), quorumNote(d.quorum)+simp, d.o.Level, reviewerLabels(rs))
 	if d.o.Phase == phaseFinal {
 		fmt.Println("fix pass: none; a non-clean final round returns to self")
 	} else {
@@ -541,7 +542,7 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 		return err
 	}
 	st, err = updateReview(st.ID, func(s *reviewFile) error {
-		s.Bar, s.headSHA = d.o.Fix, st.headSHA // the reload drops the unsaved round pin
+		s.Bar, s.headSHA = d.o.Level, st.headSHA // the reload drops the unsaved round pin
 		s.inheritSettled()
 		return nil
 	})
@@ -599,7 +600,7 @@ func (d *reviewLoop) reviewConcept(ctx context.Context, stat *loopRoundStat) err
 		}
 	}
 	d.st, err = updateReview(d.st.ID, func(s *reviewFile) error {
-		s.Bar = d.o.Fix
+		s.Bar = d.o.Level
 		s.inheritSettled()
 		return nil
 	})
@@ -737,7 +738,7 @@ func (d *reviewLoop) runFixer(root, prompt string, typed bool) ([]fixOutcome, wi
 	if typed && nativeSchema(d.fixer) {
 		schema = fixOutcomesSchema
 	}
-	env, err := askLeaf(d.fixer, root, agent.WithFix(prompt, cmp.Or(d.o.Fix, defaultFixBar)), schema)
+	env, err := askLeaf(d.fixer, root, agent.WithFix(prompt, cmp.Or(d.o.Level, defaultFixBar)), schema)
 	if err != nil {
 		return nil, wire.Usage{}, err
 	}
@@ -879,7 +880,7 @@ func (d *reviewLoop) apply(outs []fixOutcome, open []roundFinding, changed map[s
 		byID[x.ID] = x
 	}
 	st, err := updateReview(d.st.ID, func(s *reviewFile) error {
-		s.Bar = d.o.Fix
+		s.Bar = d.o.Level
 		for _, f := range open {
 			if x, ok := byID[f.ID]; ok {
 				d.applyOne(s, f, x, changed)

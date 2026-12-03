@@ -73,7 +73,7 @@ current docs/links and R28's bar. Fix bugs, diagnostics and dead code now (R25);
 | MEDIUM | Wrong only on an edge case, a missing guard test for risky logic, a quality-cap breach. |
 | LOW | Style, naming, comments, nits. |
 
-- **Fix bar** (`review loop --fix`, default `MEDIUM+`): fix or contest (`file:line`) CRITICAL/HIGH (never escalate/
+- **Fix bar** (`review loop --level`, default `MEDIUM+`): fix or contest (`file:line`) CRITICAL/HIGH (never escalate/
   techdebt); fix, contest or escalate MEDIUM; LOW is optional below the bar.
 - **Review loop (R28):** 1–3 rounds (one clean round is enough) of 2–3 other-family
   reviewers (round 1 runs `skills/simplify/SKILL.md`), open after round 3 → main

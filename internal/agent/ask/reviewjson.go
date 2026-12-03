@@ -131,7 +131,7 @@ func (d *reviewLoop) owesFixes() bool {
 	for _, f := range d.openFindings() {
 		open[f.Severity]++
 	}
-	return d.o.Fix.Owes(severity.Counts(open))
+	return d.o.Level.Owes(severity.Counts(open))
 }
 
 // judged is one report's findings, the verdict they compute and the verdict word the model stated.
