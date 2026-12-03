@@ -131,6 +131,7 @@ func (s *Store) seedAndPostHook(ctx context.Context, meta Meta, opt CreateOption
 			s.writeReadyMarker(bgCtx, meta.Path)
 		}, func(error) {})
 	}
+	_, _, _ = s.SyncWorkspace(ctx)
 	env := toHookEnv(s.MainDir, meta)
 	_, _ = hook.RunAsync(meta.Path, s.MainDir, s.CommonGitDir, hook.PostCreate, env, "")
 }

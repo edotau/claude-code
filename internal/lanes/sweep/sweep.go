@@ -9,8 +9,10 @@ import (
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/lanes/hook"
+	"github.com/edotau/claude-code/internal/lanes/lane"
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/platform/parallel"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // SweepOptions configures one sweep; KeepFresh keeps a lane whose HEAD still equals its lane base ref.
@@ -227,10 +229,14 @@ func finish(ctx context.Context, rw *refs.Writer, opt SweepOptions, moved []tras
 	}
 	for _, t := range moved {
 		c := t.V.Cand
+		if _, err := lane.RehomeSessions(paths.ConfigDir(), c.Path, opt.MainDir); err != nil {
+			res.Errors = append(res.Errors, fmt.Errorf("rehome sessions %s: %w", c.Path, err))
+		}
 		if _, err := hook.RunAsync(opt.MainDir, opt.MainDir, opt.CommonGitDir, hook.PostRemove, hookEnv(opt, c), ""); err != nil {
 			res.Errors = append(res.Errors, err)
 		}
 	}
+	_, _, _ = lane.SyncWorkspaceAt(ctx, opt.MainDir, opt.LanesRoot, true)
 	if opt.DeleteBranches {
 		deleteBranches(ctx, rw, opt, moved, res)
 	}
