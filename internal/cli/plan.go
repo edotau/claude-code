@@ -192,6 +192,7 @@ func cmdPlanPartition(args []string) int {
 	emitDir := fs.String("emit-dir", "", "write plan.json, chunk manifests, ask.jsonl and waves.jsonl here, as --chunks")
 	byDir := fs.Bool("by-dir", false, "split by directory depth instead of codegraph (with --plan: skip codegraph indirect ordering)")
 	groupIndirect := fs.Bool("group-indirect", false, "with --plan: merge indirectly overlapping tasks into shared lanes")
+	viz := fs.String("viz", "", "render dependency graph to stdout: mermaid|dot|html")
 	routeFlags := ask.RegisterRouteFlags(fs)
 	pos, err := helptext.ParseArgs(fs, args)
 	if err != nil {
@@ -205,7 +206,7 @@ func cmdPlanPartition(args []string) int {
 		if *byDir && *groupIndirect {
 			return helptext.FailUsage("plan partition: --by-dir and --group-indirect are mutually exclusive")
 		}
-		return partitionPlanPreview(*planFile, routeFlags, o.JSON, *byDir, *groupIndirect)
+		return partitionPlanPreview(*planFile, routeFlags, o.JSON, *byDir, *groupIndirect, *viz)
 	}
 	if *groupIndirect {
 		return helptext.FailUsage("plan partition: --group-indirect requires --plan <file>")
@@ -216,11 +217,14 @@ func cmdPlanPartition(args []string) int {
 	if o.ReadOnly && o.Contract {
 		return helptext.FailUsage("plan partition: --read-only and --contract are mutually exclusive")
 	}
-	return partitionPaths(pos, o, *chunks, *emitDir, *byDir)
+	if *viz != "" && (o.Task != "" || *chunks || *emitDir != "") {
+		return helptext.FailUsage("plan partition: --viz cannot be combined with --run, --chunks, or --emit-dir")
+	}
+	return partitionPaths(pos, o, *chunks, *emitDir, *byDir, *viz)
 }
 
 // partitionPaths partitions pos under the checkout, then prints or dispatches it, or chunks it for --chunks/--emit-dir.
-func partitionPaths(pos []string, o waves.PartitionRun, chunks bool, emitDir string, byDir bool) int {
+func partitionPaths(pos []string, o waves.PartitionRun, chunks bool, emitDir string, byDir bool, viz string) int {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return helptext.Fail("plan partition: %v", err)
@@ -239,6 +243,14 @@ func partitionPaths(pos []string, o waves.PartitionRun, chunks bool, emitDir str
 			return helptext.Fail("plan partition: %v", err)
 		}
 		return helptext.FailUsage("plan partition: %v", err)
+	}
+	if viz != "" {
+		out, verr := res.RenderViz(strings.Join(pos, ", "), viz)
+		if verr != nil {
+			return helptext.FailUsage("plan partition: %v", verr)
+		}
+		fmt.Print(out)
+		return 0
 	}
 	if !chunks && emitDir == "" {
 		return waves.FinishPartition(res, o)
@@ -697,7 +709,7 @@ func planSpec() *helptext.Node {
 		"status": {Flags: []helptext.Flag{{Name: "all", IsBool: true},
 			helptext.CompletionFormatFlag()}},
 		"ready":       {Flags: []helptext.Flag{helptext.CompletionFormatFlag()}},
-		"partition":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag(), {Name: "plan"}, {Name: "run"}, {Name: "agent"}, helptext.BoolFlag("read-only"), helptext.BoolFlag("contract"), {Name: "target-filename"}, helptext.BoolFlag("chunks"), {Name: "emit-dir"}, helptext.BoolFlag("by-dir"), helptext.BoolFlag("group-indirect"), {Name: "overlay"}, {Name: "fallback"}}},
+		"partition":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag(), {Name: "plan"}, {Name: "run"}, {Name: "agent"}, helptext.BoolFlag("read-only"), helptext.BoolFlag("contract"), {Name: "target-filename"}, helptext.BoolFlag("chunks"), {Name: "emit-dir"}, helptext.BoolFlag("by-dir"), helptext.BoolFlag("group-indirect"), {Name: "viz", Values: func() []string { return []string{"mermaid", "dot", "html"} }}, {Name: "overlay"}, {Name: "fallback"}}},
 		"assumptions": {Flags: []helptext.Flag{helptext.BoolFlag("json")}}, "goals": {Flags: []helptext.Flag{helptext.BoolFlag("json")}},
 		"tick": {Flags: []helptext.Flag{{Name: "range"}, {Name: "plan"}, {Name: "dry-run", IsBool: true}, {Name: "audit", IsBool: true},
 			{Name: "all", IsBool: true}, {Name: "archive", IsBool: true},

@@ -580,3 +580,31 @@ func partitionExternalOwn(own string) bool {
 func partitionManual(t WaveTask) bool {
 	return t.Leaf == "main" || slices.ContainsFunc(t.Owns, partitionExternalOwn)
 }
+
+// RenderViz renders a plan's lanes, tasks, explicit blockers, and indirect codegraph overlaps.
+func (r PlanPartition) RenderViz(format string) (string, error) {
+	laneOf := r.partitionLaneIDs()
+	nodes := make([]codegraph.VizNode, 0, len(r.Tasks))
+	var edges []codegraph.VizEdge
+	for _, t := range r.Tasks {
+		sub := fmt.Sprintf("%d owns", len(t.Owns))
+		if t.Done {
+			sub = "done · " + sub
+		} else if r.Held[t.ID] != "" {
+			sub = "held · " + sub
+		}
+		nodes = append(nodes, codegraph.VizNode{
+			ID: t.ID, Label: t.ID, Group: cmp.Or(laneOf[t.ID], "unassigned"), Subtitle: sub, Details: t.Owns,
+		})
+		for _, dep := range t.BlockedBy {
+			edges = append(edges, codegraph.VizEdge{From: dep, To: t.ID, Label: "blocks", Weight: 2})
+		}
+	}
+	for _, ov := range r.Indirect {
+		edges = append(edges, codegraph.VizEdge{
+			From: ov.FromTask, To: ov.ToTask, Label: fmt.Sprintf("%s (%d)", ov.Reason, len(ov.Files)), Weight: len(ov.Files), Dashed: true,
+		})
+	}
+	summary := fmt.Sprintf("%d tasks · %d lanes · %d waves · %d indirect overlaps", len(r.Tasks), len(r.Lanes), len(r.Waves), len(r.Indirect))
+	return codegraph.RenderViz(codegraph.VizGraph{Title: filepath.Base(r.Path), Summary: summary, Nodes: nodes, Edges: edges}, format)
+}

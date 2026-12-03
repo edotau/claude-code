@@ -390,4 +390,11 @@ func TestCmdPlanPartitionGraphDefaultAndByDir(t *testing.T) {
 	if byDir.Graph != nil {
 		t.Fatalf("--by-dir Graph = %+v, want nil", byDir.Graph)
 	}
+
+	code, mmd, errOut := hosttest.CaptureOutput(t, func() int {
+		return cmdPlanPartition([]string{"--viz", "mermaid", "a", "b"})
+	})
+	if code != 0 || !strings.Contains(mmd, "flowchart LR") {
+		t.Fatalf("--viz mermaid exit=%d err=%s out=%s", code, errOut, mmd)
+	}
 }

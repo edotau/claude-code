@@ -22,22 +22,32 @@ type PartitionOpts struct {
 
 // Part is one disjoint partition of files produced by Graph.Partition.
 type Part struct {
-	Root     string   `json:"root"`
-	Files    []string `json:"files"`
-	Packages int      `json:"packages"`
-	Wave     int      `json:"wave,omitempty"`    // 1 = foundation hub wave, 2 = downstream wave; 0 when single-wave
-	IsHub    bool     `json:"hub,omitempty"`     // true when this partition isolates high-fan-in hubs
-	Callers  []string `json:"callers,omitempty"` // external importing package dirs outside this partition
+	Root       string   `json:"root"`
+	Files      []string `json:"files"`
+	Packages   int      `json:"packages"`
+	IntraEdges int      `json:"intra_edges,omitempty"` // internal import edges staying inside this partition
+	Wave       int      `json:"wave,omitempty"`        // 1 = foundation hub wave, 2 = downstream wave; 0 when single-wave
+	IsHub      bool     `json:"hub,omitempty"`         // true when this partition isolates high-fan-in hubs
+	Callers    []string `json:"callers,omitempty"`     // external importing package dirs outside this partition
+}
+
+// PartEdge summarizes directed import edges between two distinct partitions in CutResult.Parts.
+type PartEdge struct {
+	From  int  `json:"from"`
+	To    int  `json:"to"`
+	Count int  `json:"count"`
+	IsHub bool `json:"hub,omitempty"`
 }
 
 // CutResult is the output of Graph.Partition along with coupling metrics.
 type CutResult struct {
-	Parts            []Part   `json:"parts"`
-	IntraEdges       int      `json:"intra_edges"`
-	CrossEdges       int      `json:"cross_edges"`
-	NonHubIntraEdges int      `json:"non_hub_intra_edges"`
-	NonHubCrossEdges int      `json:"non_hub_cross_edges"`
-	Hubs             []string `json:"hubs,omitempty"`
+	Parts            []Part     `json:"parts"`
+	Edges            []PartEdge `json:"edges,omitempty"`
+	IntraEdges       int        `json:"intra_edges"`
+	CrossEdges       int        `json:"cross_edges"`
+	NonHubIntraEdges int        `json:"non_hub_intra_edges"`
+	NonHubCrossEdges int        `json:"non_hub_cross_edges"`
+	Hubs             []string   `json:"hubs,omitempty"`
 }
 
 // Impact describes one file or package reachable in a BlastRadius query.
@@ -589,25 +599,36 @@ func sharedPrefixDepth(a, b string) int {
 }
 
 func (ug *unitGraph) finalize(clusters []waveCluster) CutResult {
-	owner := make([]int, len(ug.units))
-	parts := make([]Part, 0, len(clusters))
-	for ci, wc := range clusters {
+	type builtPart struct {
+		part  Part
+		units []int
+	}
+	built := make([]builtPart, 0, len(clusters))
+	for _, wc := range clusters {
 		c := slices.Clone(wc.units)
 		slices.Sort(c)
 		var dirs, files []string
 		for _, u := range c {
-			owner[u] = ci
 			dirs = append(dirs, ug.units[u])
 			files = append(files, ug.unitFiles[ug.units[u]]...)
 		}
 		slices.Sort(files)
-		parts = append(parts, Part{
-			Root: clusterLabel(dirs, ug.unitFiles), Files: files, Packages: len(c), Wave: wc.wave, IsHub: wc.isHub,
+		built = append(built, builtPart{
+			part:  Part{Root: clusterLabel(dirs, ug.unitFiles), Files: files, Packages: len(c), Wave: wc.wave, IsHub: wc.isHub},
+			units: c,
 		})
 	}
-	slices.SortFunc(parts, func(a, b Part) int {
-		return cmp.Or(cmp.Compare(a.Wave, b.Wave), strings.Compare(a.Root, b.Root), cmp.Compare(len(b.Files), len(a.Files)))
+	slices.SortFunc(built, func(a, b builtPart) int {
+		return cmp.Or(cmp.Compare(a.part.Wave, b.part.Wave), strings.Compare(a.part.Root, b.part.Root), cmp.Compare(len(b.part.Files), len(a.part.Files)))
 	})
+	owner := make([]int, len(ug.units))
+	parts := make([]Part, len(built))
+	for ci, bp := range built {
+		parts[ci] = bp.part
+		for _, u := range bp.units {
+			owner[u] = ci
+		}
+	}
 	res := CutResult{Parts: parts}
 	for u := range ug.hubs {
 		res.Hubs = append(res.Hubs, ug.units[u])
@@ -618,10 +639,17 @@ func (ug *unitGraph) finalize(clusters []waveCluster) CutResult {
 }
 
 func (ug *unitGraph) tallyCutEdges(res *CutResult, owner []int) {
+	type edgeKey struct {
+		from, to int
+		isHub    bool
+	}
+	counts := map[edgeKey]int{}
 	for _, e := range ug.rawImps {
 		isHub := ug.hubs[e[0]] || ug.hubs[e[1]]
-		if owner[e[0]] == owner[e[1]] {
+		srcP, dstP := owner[e[0]], owner[e[1]]
+		if srcP == dstP {
 			res.IntraEdges++
+			res.Parts[srcP].IntraEdges++
 			if !isHub {
 				res.NonHubIntraEdges++
 			}
@@ -631,7 +659,24 @@ func (ug *unitGraph) tallyCutEdges(res *CutResult, owner []int) {
 		if !isHub {
 			res.NonHubCrossEdges++
 		}
+		counts[edgeKey{from: srcP, to: dstP, isHub: isHub}]++
 	}
+	for k, n := range counts {
+		res.Edges = append(res.Edges, PartEdge{From: k.from, To: k.to, Count: n, IsHub: k.isHub})
+	}
+	slices.SortFunc(res.Edges, func(a, b PartEdge) int {
+		return cmp.Or(boolCmp(a.IsHub, b.IsHub), cmp.Compare(b.Count, a.Count), cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
+	})
+}
+
+func boolCmp(a, b bool) int {
+	if a == b {
+		return 0
+	}
+	if !a {
+		return -1
+	}
+	return 1
 }
 
 func (g *Graph) attachPartCallers(ctx context.Context, parts []Part) error {

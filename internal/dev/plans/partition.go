@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/agent/wire"
@@ -74,23 +75,25 @@ type PartitionCounts struct {
 
 // WorkPartition owns only its listed files; Root is a label, not a directory ownership claim.
 type WorkPartition struct {
-	Root      string   `json:"root"`
-	FileCount int      `json:"file_count"`
-	Owns      []string `json:"owns"`
-	Wave      int      `json:"wave,omitempty"`    // 1 = foundation hub wave, 2 = downstream wave; 0 when single-wave
-	IsHub     bool     `json:"hub,omitempty"`     // true when this partition isolates high-fan-in hubs
-	Callers   []string `json:"callers,omitempty"` // external importing package dirs outside this partition
+	Root       string   `json:"root"`
+	FileCount  int      `json:"file_count"`
+	Owns       []string `json:"owns"`
+	IntraEdges int      `json:"intra_edges,omitempty"` // internal import edges staying inside this partition
+	Wave       int      `json:"wave,omitempty"`        // 1 = foundation hub wave, 2 = downstream wave; 0 when single-wave
+	IsHub      bool     `json:"hub,omitempty"`         // true when this partition isolates high-fan-in hubs
+	Callers    []string `json:"callers,omitempty"`     // external importing package dirs outside this partition
 }
 
-// GraphMetrics summarizes cross-partition coupling when PartitionGraph splits by codegraph edges.
+// GraphMetrics summarizes cross-partition coupling when Partition splits by codegraph edges.
 type GraphMetrics struct {
-	IntraEdges       int      `json:"intra_edges"`
-	CrossEdges       int      `json:"cross_edges"`
-	NonHubIntraEdges int      `json:"non_hub_intra_edges"`
-	NonHubCrossEdges int      `json:"non_hub_cross_edges"`
-	Hubs             []string `json:"hubs,omitempty"`
-	Truncated        bool     `json:"truncated,omitempty"` // the index hit the sync file cap: coupling may be undercounted
-	Warning          string   `json:"warning,omitempty"`
+	IntraEdges       int                  `json:"intra_edges"`
+	CrossEdges       int                  `json:"cross_edges"`
+	NonHubIntraEdges int                  `json:"non_hub_intra_edges"`
+	NonHubCrossEdges int                  `json:"non_hub_cross_edges"`
+	Hubs             []string             `json:"hubs,omitempty"`
+	Edges            []codegraph.PartEdge `json:"edges,omitempty"`
+	Truncated        bool                 `json:"truncated,omitempty"` // the index hit the sync file cap: coupling may be undercounted
+	Warning          string               `json:"warning,omitempty"`
 }
 
 // PartitionResult is deterministic for an unchanged filesystem; Large never blocks partitioning.
@@ -204,7 +207,7 @@ func (r *PartitionResult) assignPartitions(ctx context.Context, g *codegraph.Gra
 		for _, pt := range cut.Parts {
 			parts = append(parts, WorkPartition{
 				Root: pt.Root, FileCount: len(pt.Files), Owns: pt.Files,
-				Wave: pt.Wave, IsHub: pt.IsHub, Callers: pt.Callers,
+				IntraEdges: pt.IntraEdges, Wave: pt.Wave, IsHub: pt.IsHub, Callers: pt.Callers,
 			})
 		}
 		r.Partitions = partitionChunks(parts)
@@ -215,6 +218,9 @@ func (r *PartitionResult) assignPartitions(ctx context.Context, g *codegraph.Gra
 			NonHubCrossEdges: cut.NonHubCrossEdges,
 			Hubs:             cut.Hubs,
 			Truncated:        r.truncated,
+		}
+		if len(r.Partitions) == len(cut.Parts) {
+			r.Graph.Edges = cut.Edges
 		}
 		if r.truncated {
 			r.Graph.Warning = truncatedGraphNote
@@ -690,6 +696,60 @@ func PartitionTaskIDs(parts []WorkPartition) []string {
 func hasHubWaves(parts []WorkPartition) bool {
 	hub := slices.ContainsFunc(parts, func(p WorkPartition) bool { return p.IsHub && p.Wave == 1 })
 	return hub && slices.ContainsFunc(parts, func(p WorkPartition) bool { return p.Wave == 2 })
+}
+
+// RenderViz renders r as a dependency graph in mermaid, dot, or standalone interactive html.
+func (r PartitionResult) RenderViz(title, format string) (string, error) {
+	ids := PartitionTaskIDs(r.Partitions)
+	gated := hasHubWaves(r.Partitions)
+	nodes := make([]codegraph.VizNode, 0, len(r.Partitions))
+	for i, p := range r.Partitions {
+		dirs := uniqueDirs(p.Owns)
+		grp := "Partitions"
+		if gated {
+			if p.IsHub && p.Wave == 1 {
+				grp = "Wave 1 — Foundation Hubs"
+			} else {
+				grp = "Wave 2 — Downstream"
+			}
+		}
+		sub := fmt.Sprintf("%d dirs · %d files", len(dirs), p.FileCount)
+		if p.IntraEdges > 0 {
+			sub += fmt.Sprintf(" · %d intra", p.IntraEdges)
+		}
+		nodes = append(nodes, codegraph.VizNode{
+			ID: ids[i], Label: fmt.Sprintf("%s  %s", ids[i], p.Root), Group: grp,
+			Subtitle: sub, Wave: p.Wave, IsHub: p.IsHub, Details: dirs, Callers: p.Callers,
+		})
+	}
+	var edges []codegraph.VizEdge
+	summary := fmt.Sprintf("%s · %d partitions · %d files · %d packages", r.Mode, len(r.Partitions), r.Counts.Files, r.Counts.Packages)
+	if r.Graph != nil {
+		summary += fmt.Sprintf(" · intra=%d cross=%d (non-hub cross=%d, hubs=%d)",
+			r.Graph.IntraEdges, r.Graph.CrossEdges, r.Graph.NonHubCrossEdges, len(r.Graph.Hubs))
+		for _, e := range r.Graph.Edges {
+			if e.From < len(ids) && e.To < len(ids) {
+				edges = append(edges, codegraph.VizEdge{
+					From: ids[e.From], To: ids[e.To], Label: strconv.Itoa(e.Count), Weight: e.Count, IsHub: e.IsHub,
+				})
+			}
+		}
+	}
+	return codegraph.RenderViz(codegraph.VizGraph{Title: cmp.Or(title, "codegraph partition"), Summary: summary, Nodes: nodes, Edges: edges}, format)
+}
+
+func uniqueDirs(files []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, f := range files {
+		d := path.Dir(f)
+		if !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // hubTaskIDs returns the Wave-1 hub task IDs that gate downstream parts, nil when nothing is gated.

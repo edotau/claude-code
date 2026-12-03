@@ -68,10 +68,18 @@ func loadPlanPartition(file string, byDir, groupIndirect bool) (plans.PlanPartit
 	}
 }
 
-func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, byDir, groupIndirect bool) int {
+func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, byDir, groupIndirect bool, viz string) int {
 	p, code := loadPlanPartition(file, byDir, groupIndirect)
 	if code != 0 {
 		return code
+	}
+	if viz != "" {
+		out, err := p.RenderViz(viz)
+		if err != nil {
+			return helptext.FailUsage("plan partition: %v", err)
+		}
+		fmt.Print(out)
+		return 0
 	}
 	args, err := rf.Args()
 	if err != nil {
