@@ -1,9 +1,14 @@
 package hooks
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -60,5 +65,83 @@ func TestHookMainFallsBackWhenMainCannotExecute(t *testing.T) {
 	t.Cleanup(func() { core.MainSibling = old })
 	if got := Main([]string{paths.HookBinaryName, "PreToolUse", "--phase69-probe"}); got != 1 {
 		t.Fatalf("failed hand-over returned %d, want local unknown-module exit 1", got)
+	}
+}
+
+var hookdBuild struct {
+	once sync.Once
+	path string
+	err  error
+}
+
+// hookdBinary builds cmd/harness-hook once per process into a dir that outlives each sub-benchmark.
+func hookdBinary() (string, error) {
+	hookdBuild.once.Do(func() {
+		dir, err := os.MkdirTemp("", "hookd-bench-")
+		if err != nil {
+			hookdBuild.err = err
+			return
+		}
+		out := filepath.Join(dir, ".hookd")
+		cmd := exec.Command("go", "build", "-trimpath", "-o", out, "./cmd/harness-hook")
+		cmd.Dir = filepath.Join("..", "..")
+		if msg, err := cmd.CombinedOutput(); err != nil {
+			hookdBuild.err = fmt.Errorf("%w: %s", err, msg)
+			return
+		}
+		hookdBuild.path = out
+	})
+	return hookdBuild.path, hookdBuild.err
+}
+
+// hookdEnv isolates config and home, turns hook telemetry off (HARNESS_HOOK_TELEMETRY) and keeps the network out.
+func hookdEnv(b *testing.B) []string {
+	cfg, home := b.TempDir(), b.TempDir()
+	if err := os.WriteFile(filepath.Join(cfg, "settings.json"), []byte("{}\n"), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	return []string{
+		"CLAUDE_CONFIG_DIR=" + cfg, "HOME=" + home, "PATH=" + os.Getenv("PATH"),
+		"HARNESS_HOOK_TELEMETRY=off", "HTTP_PROXY=http://127.0.0.1:1", "HTTPS_PROXY=http://127.0.0.1:1",
+	}
+}
+
+// BenchmarkHookdExec times a full hook process (exec, runtime start, bind, emit) against in-process RunArgs.
+func BenchmarkHookdExec(b *testing.B) {
+	if testing.Short() {
+		b.Skip("builds and execs the hook binary")
+	}
+	bin, err := hookdBinary()
+	if err != nil {
+		b.Skipf("hook binary build failed: %v", err)
+	}
+	env := hookdEnv(b)
+	payloads := []struct{ event, payload string }{
+		{"PreToolUse", `{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}`},
+		{"PostToolUse", `{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":{"stdout":"a\n"}}`},
+		{"UserPromptSubmit", `{"session_id":"s1","hook_event_name":"UserPromptSubmit","prompt":"hello"}`},
+	}
+	for _, p := range payloads {
+		b.Run("exec/"+p.event, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				cmd := exec.Command(bin, p.event)
+				cmd.Env, cmd.Stdin = env, strings.NewReader(p.payload)
+				if err := cmd.Run(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run("inproc/"+p.event, func(b *testing.B) {
+			for _, kv := range env {
+				k, v, _ := strings.Cut(kv, "=")
+				b.Setenv(k, v)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				var errw bytes.Buffer
+				RunArgs(p.event, nil, strings.NewReader(p.payload), io.Discard, &errw)
+			}
+		})
 	}
 }
