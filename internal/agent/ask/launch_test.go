@@ -140,16 +140,27 @@ func TestGatewayEnvIsolation(t *testing.T) {
 
 func TestSameInstanceArgvWithPositionalWorkspace(t *testing.T) {
 	def := "/Users/test/Library/Application Support/Code"
-	if !sameInstanceArgv([]string{"--user-data-dir", "/tmp/profile", "/work/project"}, "/tmp/profile", def) {
+	if !sameInstanceArgv(0, []string{"--user-data-dir", "/tmp/profile", "/work/project"}, "/tmp/profile", def) {
 		t.Fatal("trailing positional workspace path broke --user-data-dir matching")
 	}
-	if !sameInstanceArgv([]string{"--user-data-dir=/tmp/my profile", "/work/project"}, "/tmp/my profile", def) {
+	if !sameInstanceArgv(0, []string{"--user-data-dir=/tmp/my profile", "/work/project"}, "/tmp/my profile", def) {
 		t.Fatal("spaced --user-data-dir= with trailing workspace path failed to match")
 	}
-	if sameInstanceArgv([]string{"--user-data-dir", "/tmp/other", "/work/project"}, "/tmp/profile", def) {
+	if sameInstanceArgv(0, []string{"--user-data-dir", "/tmp/other", "/work/project"}, "/tmp/profile", def) {
 		t.Fatal("mismatched --user-data-dir matched")
 	}
-	if !sameInstanceArgv([]string{"/work/project"}, def, def) {
+	if !sameInstanceArgv(0, []string{"/work/project"}, def, def) {
 		t.Fatal("default instance without --user-data-dir failed to match")
+	}
+	origCWD := procCWD
+	t.Cleanup(func() { procCWD = origCWD })
+	procCWD = func(int) string { return "/work/base" }
+	if !sameInstanceArgv(42, []string{"--user-data-dir", "rel-prof", "/work/project"}, "/work/base/rel-prof", def) {
+		t.Fatal("relative --user-data-dir did not resolve against process cwd")
+	}
+	got := ideBootstrapArgs([]string{"--user-data-dir", "rel", "--extensions-dir", "/ext", "--locale=en", "--disable-gpu", "/repo"}, "rel", "/abs/rel")
+	want := []string{"--user-data-dir", "/abs/rel", "--extensions-dir", "/ext", "--locale=en", "--disable-gpu"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ideBootstrapArgs = %v, want %v", got, want)
 	}
 }

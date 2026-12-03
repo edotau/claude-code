@@ -144,7 +144,7 @@ func vsCodeRouted(app ideApp, name string, here bool, args []string, opts agent.
 	case main == 0 && !here: // detach so bootstrap + window open outlives this terminal
 		return vsCodeDetach(name, args)
 	case main == 0:
-		if main, err = bootstrapCleanIDE(app, dataDir); err != nil {
+		if main, err = bootstrapCleanIDE(app, dataDir, codeArgs); err != nil {
 			return helptext.Fail("%s vscode: %v", name, err)
 		}
 		if err := vsCodeWindow(app, &plan, main, false, codeArgs); err != nil {
@@ -159,15 +159,12 @@ func vsCodeRouted(app ideApp, name string, here bool, args []string, opts agent.
 }
 
 // bootstrapCleanIDE starts dataDir's main process without AGY_LLM_GATEWAY_* so the routed CLI joins, not becomes, main.
-func bootstrapCleanIDE(app ideApp, dataDir string) (int, error) {
+func bootstrapCleanIDE(app ideApp, dataDir string, codeArgs []string) (int, error) {
 	sockDir, err := ideUserDataDir(app, dataDir)
 	if err != nil {
 		return 0, err
 	}
-	var argv []string
-	if dataDir != "" {
-		argv = []string{"--user-data-dir", sockDir}
-	}
+	argv := ideBootstrapArgs(codeArgs, dataDir, sockDir)
 	cmd := exec.CommandContext(context.Background(), app.mainBin(), argv...)
 	cmd.Env = stripGatewayEnv(os.Environ())
 	before := mainSockets(sockDir)
@@ -239,6 +236,50 @@ func ideUserDataDir(app ideApp, dataDir string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, "Library", "Application Support", product.NameShort), nil
+}
+
+// ideStartupValueFlags and ideStartupBoolFlags are startup-scoped Electron/VS Code flags forwarded to clean bootstrap.
+var (
+	ideStartupValueFlags = []string{"--extensions-dir", "--locale", "--log", "--sync", "--enable-proposed-api"}
+	ideStartupBoolFlags  = []string{"--disable-extensions", "--disable-gpu", "--verbose"}
+)
+
+// ideBootstrapArgs keeps startup-scoped IDE flags (with canonical --user-data-dir) and drops workspace/window args.
+func ideBootstrapArgs(codeArgs []string, dataDir, sockDir string) []string {
+	var out []string
+	if dataDir != "" {
+		out = append(out, "--user-data-dir", sockDir)
+	}
+	for i := 0; i < len(codeArgs); i++ {
+		a := codeArgs[i]
+		if a == "--" {
+			break
+		}
+		if slices.Contains(ideStartupBoolFlags, a) {
+			out = append(out, a)
+			continue
+		}
+		flag, val, eq := strings.Cut(a, "=")
+		if !slices.Contains(ideStartupValueFlags, flag) {
+			continue
+		}
+		if eq {
+			out = append(out, flag+"="+bootstrapFlagValue(flag, val))
+		} else if i+1 < len(codeArgs) {
+			i++
+			out = append(out, flag, bootstrapFlagValue(flag, codeArgs[i]))
+		}
+	}
+	return out
+}
+
+func bootstrapFlagValue(flag, val string) string {
+	if flag == "--extensions-dir" && val != "" && !filepath.IsAbs(val) {
+		if abs, err := filepath.Abs(val); err == nil {
+			return abs
+		}
+	}
+	return val
 }
 
 // userDataDirArg is the --user-data-dir value in code args before "--", "" for the default instance.
@@ -339,7 +380,7 @@ func ideMain(app ideApp, dataDir string) int {
 		}
 		n, _ := strconv.Atoi(pid)
 		argv, err := proc.Argv(n)
-		if err != nil || len(argv) == 0 || !sameInstanceArgv(argv[1:], want, def) {
+		if err != nil || len(argv) == 0 || !sameInstanceArgv(n, argv[1:], want, def) {
 			continue
 		}
 		return n
@@ -347,15 +388,39 @@ func ideMain(app ideApp, dataDir string) int {
 	return 0
 }
 
-// sameInstanceArgv reports whether a main process's argv selects user data dir want; no --user-data-dir means def.
-func sameInstanceArgv(argv []string, want, def string) bool {
+// sameInstanceArgv reports whether pid's argv selects user data dir want; resolves relative paths against pid's cwd.
+func sameInstanceArgv(pid int, argv []string, want, def string) bool {
 	got := userDataDirArg(argv)
-	if got == "" {
+	switch {
+	case got == "":
 		got = def
-	} else {
-		got, _ = filepath.Abs(got)
+	case !filepath.IsAbs(got):
+		cwd := procCWD(pid)
+		if cwd == "" {
+			return false
+		}
+		got = filepath.Join(cwd, got)
 	}
-	return filepath.Clean(got) == filepath.Clean(want)
+	return paths.SameFile(paths.CanonDeep(got), paths.CanonDeep(want))
+}
+
+// procCWD returns pid's current working directory on macOS via lsof; "" when unreadable.
+var procCWD = func(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn").Output()
+	if err != nil {
+		return ""
+	}
+	for line := range strings.Lines(string(out)) {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(line), "n"); ok && p != "" {
+			return p
+		}
+	}
+	return ""
 }
 
 // vsCodeDetach reruns `<agent> vscode --here` in its own session, logging to the state dir.
