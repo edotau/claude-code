@@ -24,10 +24,15 @@ func TestRenderVizFormats(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mermaid: %v", err)
 	}
-	for _, want := range []string{"flowchart LR", "subgraph g1", "n_2_2 -->|\"2 imports\"| n_2_1", "class n_1_1 hub"} {
+	edge := safeID("2.2") + ` -->|"2 imports"| ` + safeID("2.1")
+	hubCls := "class " + safeID("1.1") + " hub"
+	for _, want := range []string{"flowchart LR", "subgraph g1", edge, hubCls} {
 		if !strings.Contains(mmd, want) {
 			t.Errorf("mermaid missing %q:\n%s", want, mmd)
 		}
+	}
+	if safeID("a-b") == safeID("a_b") || safeID("end") == "end" {
+		t.Errorf("safeID collision or unescaped keyword: a-b=%q a_b=%q end=%q", safeID("a-b"), safeID("a_b"), safeID("end"))
 	}
 	if strings.Contains(mmd, "4 imports") {
 		t.Errorf("mermaid should omit hub edges when non-hub edges exist:\n%s", mmd)
