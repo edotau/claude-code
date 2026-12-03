@@ -172,13 +172,7 @@ func recallBodyLine(e memoryEntry) string {
 // recallPointerLine shows the body sentence matching most of terms, else the entry's title line.
 func recallPointerLine(e memoryEntry, terms []string) string {
 	if sent := bestSentence(e.body, terms); len(terms) > 0 && sent != "" {
-		if recallTune.sentence {
-			return assets.MemoryRecallLine("", e.id+" · "+sent, false)
-		}
 		return assets.MemoryRecallLine("", capRecallPreview(e.id+" · "+sent, recallTune.pointerRunes), false)
-	}
-	if recallTune.sentence {
-		return assets.MemoryRecallLine("", firstSentence(e.pointer()), false)
 	}
 	return assets.MemoryRecallLine("", capRecallPreview(e.pointer(), recallTune.pointerRunes), false)
 }
@@ -486,10 +480,9 @@ func capRecallLines(lines []string) (string, int) {
 	return "", 0
 }
 
-// recallParams are the tunable recall settings; recallTune holds the live ones, the defaults outside RecallEval.
+// recallParams are the tunable recall settings; recallTune holds the live ones.
 type recallParams struct {
 	pointerRunes int
-	sentence     bool // pointers end at their first full sentence instead of a rune cap
 	capChars     int
 	warmCapChars int
 	floor        float64
