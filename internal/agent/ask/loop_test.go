@@ -355,11 +355,6 @@ func TestExtraKeysDroppedNotFatal(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &p) != nil || !p.Done || !slices.Contains(notes, "dropped answer.notes") {
 		t.Fatalf("plan=%+v notes=%v err=%v", p, notes, err)
 	}
-	row := `{"file":"a.go","line":3,"severity":"HIGH","claim":"c","why":"x"}`
-	env, err := reviewFindingsFor(reviewEnvelope{Structured: json.RawMessage(`{"findings":[` + row + `],"notes":"x"}`)}, io.Discard, false)
-	if err != nil || env.Computed == "unjudged" || !strings.Contains(string(env.Findings), `"claim":"c"`) {
-		t.Fatalf("findings=%s computed=%q err=%v", env.Findings, env.Computed, err)
-	}
 }
 
 func TestParseLoopPlanLenient(t *testing.T) {

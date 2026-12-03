@@ -14,6 +14,14 @@ import (
 	"github.com/edotau/claude-code/internal/agent/wire"
 )
 
+func TestReviewExtraKeysDroppedNotFatal(t *testing.T) {
+	row := `{"file":"a.go","line":3,"severity":"HIGH","claim":"c","why":"x"}`
+	env, err := reviewFindingsFor(reviewEnvelope{Structured: json.RawMessage(`{"findings":[` + row + `],"notes":"x"}`)}, io.Discard, false)
+	if err != nil || env.Computed == "unjudged" || !strings.Contains(string(env.Findings), `"claim":"c"`) {
+		t.Fatalf("findings=%s computed=%q err=%v", env.Findings, env.Computed, err)
+	}
+}
+
 func TestReviewFindingsParseAndDegrade(t *testing.T) {
 	rows := `[{"file":"internal/cli/agents.go","line":742,"severity":"HIGH","claim":"The separator is removed before harness parsing."}]`
 	for _, tc := range []struct {
