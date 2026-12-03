@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/lanes/lane"
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -56,12 +57,12 @@ func checkLock(opt SweepOptions, c Candidate) (string, bool) {
 	if c.LockReason == poolLock {
 		return "pool lock", false
 	}
-	pid, pst, managed := lockHolder(c.LockReason)
-	if !managed {
+	li := lane.ParseLockReason(c.LockReason)
+	if !li.Managed {
 		return "locked", false
 	}
-	if holderAlive(pid, pst) {
-		if opt.Force || (opt.CallerPID > 0 && pid == opt.CallerPID) {
+	if holderAlive(li.PID, li.PST) {
+		if opt.Force || (opt.CallerPID > 0 && li.PID == opt.CallerPID) {
 			return "", true
 		}
 		return "active lock", false
@@ -69,8 +70,7 @@ func checkLock(opt SweepOptions, c Candidate) (string, bool) {
 	return "", true
 }
 
-// holderAlive reports whether pid still is the locker: a live pid whose start token differs from the one the
-// lock recorded is a reused pid. A legacy lock (empty pst) or an unreadable live token stays PID-only protected.
+// holderAlive: a live pid with another start token is a reused pid; no token or an unreadable one keeps the pid probe.
 func holderAlive(pid int, pst string) bool {
 	if pid <= 0 || !proc.Alive(pid) {
 		return false

@@ -9,9 +9,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/lanes/lane"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -220,8 +221,8 @@ func TestSweepSelfLockAndOtherLivePID(t *testing.T) {
 	cleanSelf := addLane(t, dir, root, "self-clean", "lane/self-clean")
 	dirtySelf := addLane(t, dir, root, "self-dirty", "lane/self-dirty")
 	otherLive := addLane(t, dir, root, "other-live", "lane/other-live")
-	selfReason := "lanes:pid=" + strconv.Itoa(os.Getpid()) + ":start=" + strconv.FormatInt(time.Now().Unix(), 10)
-	otherReason := "lanes:pid=" + strconv.Itoa(os.Getppid()) + ":start=" + strconv.FormatInt(time.Now().Unix(), 10)
+	selfReason := "lanes:pid=" + strconv.Itoa(os.Getpid()) + ":start=1"
+	otherReason := "lanes:pid=" + strconv.Itoa(os.Getppid()) + ":start=1"
 	git(t, dir, "worktree", "lock", "--reason", selfReason, cleanSelf)
 	git(t, dir, "worktree", "lock", "--reason", selfReason, dirtySelf)
 	git(t, dir, "worktree", "lock", "--reason", otherReason, otherLive)
@@ -348,5 +349,23 @@ func TestSweepKeepFreshKeepsOnlyLanesAtTheirBase(t *testing.T) {
 	opt.KeepFresh = false
 	if _, err := Sweep(context.Background(), nil, opt); err != nil || exists(fresh) {
 		t.Fatalf("plain sweep: err %v, fresh lane still there %v; want it removed", err, exists(fresh))
+	}
+}
+
+func TestCheckLockReusedPID(t *testing.T) {
+	pid := os.Getppid()
+	live, err := proc.StartTime(pid)
+	if err != nil {
+		t.Skip("no process start time on this OS:", err)
+	}
+	for name, tc := range map[string]struct{ reason, keep string }{
+		"same start":   {lane.FormatLockReason(pid, 1, live, ""), "active lock"},
+		"other start":  {lane.FormatLockReason(pid, 1, live+"x", ""), ""},
+		"no token":     {lane.FormatLockReason(pid, 1, "", ""), "active lock"},
+		"broken token": {"lanes:pid=" + strconv.Itoa(pid) + ":start=1:pst=zz", "active lock"},
+	} {
+		if keep, _ := checkLock(SweepOptions{}, Candidate{Locked: true, LockReason: tc.reason}); keep != tc.keep {
+			t.Errorf("%s: keep = %q, want %q", name, keep, tc.keep)
+		}
 	}
 }

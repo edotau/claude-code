@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/lane"
 )
@@ -130,7 +129,7 @@ func TestHandleRemoveRespectsOtherLivePIDLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	git(t, dir, "worktree", "unlock", other.Path)
-	otherReason := "lanes:pid=" + strconv.Itoa(os.Getppid()) + ":start=" + strconv.FormatInt(time.Now().Unix(), 10)
+	otherReason := "lanes:pid=" + strconv.Itoa(os.Getppid()) + ":start=1"
 	git(t, dir, "worktree", "lock", "--reason", otherReason, other.Path)
 	res, err := HandleRemove(ctx, RemoveInput{WorktreePath: other.Path, CWD: dir})
 	if err != nil {

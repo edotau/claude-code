@@ -17,17 +17,12 @@ type LockInfo struct {
 	Managed   bool
 	PID       int
 	StartUnix int64
+	PST       string // holder's proc.StartTime token; empty on a lock written before the field existed
 	Agent     string
 }
 
-// FormatLockReason formats a lanes-managed worktree lock reason string.
-func FormatLockReason(pid int, startUnix int64, agent string) string {
-	return FormatLockReasonPST(pid, startUnix, "", agent)
-}
-
-// FormatLockReasonPST is FormatLockReason plus the holder's process-start token (proc.StartTime), hex-encoded so
-// it survives the ":"-delimited reason; an empty pst omits the field.
-func FormatLockReasonPST(pid int, startUnix int64, pst, agent string) string {
+// FormatLockReason formats a managed lock reason; pst (proc.StartTime) is hex so its colons survive, empty omits it.
+func FormatLockReason(pid int, startUnix int64, pst, agent string) string {
 	if pst == "" {
 		return fmt.Sprintf("%spid=%d:start=%d:agent=%s", LockPrefix, pid, startUnix, agent)
 	}
@@ -51,20 +46,29 @@ func ParseLockReason(reason string) LockInfo {
 		return info
 	}
 	for part := range strings.SplitSeq(rest, ":") {
-		parseLockField(&info, part)
+		if !parseLockField(&info, part) {
+			info.Managed = false // an unreadable pid names no holder: the lock is kept like a foreign one
+		}
 	}
 	return info
 }
 
-func parseLockField(info *LockInfo, part string) {
+// parseLockField fills one key=value field; false only for a pid that does not parse.
+func parseLockField(info *LockInfo, part string) bool {
 	k, v, ok := strings.Cut(part, "=")
 	if !ok {
-		return
+		return true
 	}
 	switch k {
 	case "pid":
-		if n, err := strconv.Atoi(v); err == nil {
-			info.PID = n
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return false
+		}
+		info.PID = n
+	case "pst":
+		if b, err := hex.DecodeString(v); err == nil {
+			info.PST = string(b)
 		}
 	case "start":
 		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
@@ -73,4 +77,5 @@ func parseLockField(info *LockInfo, part string) {
 	case "agent":
 		info.Agent = v
 	}
+	return true
 }

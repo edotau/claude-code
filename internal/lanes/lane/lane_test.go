@@ -11,12 +11,17 @@ import (
 )
 
 func TestLockReasonRoundTrip(t *testing.T) {
-	reason := FormatLockReason(4242, 1700000000, "agent:alpha")
+	reason := FormatLockReason(4242, 1700000000, "", "agent:alpha")
 	if reason != "lanes:pid=4242:start=1700000000:agent=agent:alpha" {
 		t.Fatalf("unexpected formatted reason: %q", reason)
 	}
 	info := ParseLockReason(reason)
 	assertLockInfo(t, info, true, 4242, 1700000000, "agent:alpha")
+	pst := "Wed Dec  2 17:56:21 2026"
+	if got := ParseLockReason(FormatLockReason(4242, 1700000000, pst, "a")); got.PST != pst || got.PID != 4242 || got.Agent != "a" {
+		t.Fatalf("pst round trip: %+v", got)
+	}
+	assertLockInfo(t, ParseLockReason("lanes:pid=x:start=1"), false, 0, 1, "")
 	assertLockInfo(t, ParseLockReason("do not prune: manual work"), false, 0, 0, "")
 	assertLockInfo(t, ParseLockReason("lanes:pool"), true, 0, 0, "")
 }

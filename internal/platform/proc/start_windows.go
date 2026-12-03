@@ -29,13 +29,3 @@ func StartTime(pid int) (string, error) {
 	}
 	return strconv.FormatUint(uint64(creation.HighDateTime)<<32|uint64(creation.LowDateTime), 10), nil
 }
-
-// StartUnix returns pid's creation time as unix seconds (FILETIME counts 100 ns ticks since 1601).
-func StartUnix(pid int) (int64, error) {
-	s, err := StartTime(pid)
-	if err != nil {
-		return 0, err
-	}
-	ft, err := strconv.ParseUint(s, 10, 64)
-	return int64(ft/10_000_000) - 11_644_473_600, err
-}

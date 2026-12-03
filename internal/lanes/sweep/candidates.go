@@ -2,18 +2,15 @@ package sweep
 
 import (
 	"context"
-	"encoding/hex"
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 )
 
 const (
-	lockPrefix = "lanes:"
 	poolLock   = "lanes:pool"
 	trashDir   = ".trash"
 	resolveDir = ".resolve"
@@ -84,27 +81,4 @@ func listCandidates(ctx context.Context, g *gitx.Runner, opt SweepOptions) ([]Ca
 		return len(out[i].Path) > len(out[j].Path)
 	})
 	return out, nil
-}
-
-// lockHolder extracts the pid and the holder's process-start token (empty when absent, undecodable or legacy)
-// from a "lanes:pid=<pid>:start=<unix>:pst=<hex>:..." lock reason.
-func lockHolder(reason string) (pid int, pst string, managed bool) {
-	rest, ok := strings.CutPrefix(reason, lockPrefix)
-	if !ok {
-		return 0, "", false
-	}
-	for f := range strings.SplitSeq(rest, ":") {
-		if v, found := strings.CutPrefix(f, "pid="); found {
-			n, err := strconv.Atoi(v)
-			if err != nil {
-				return 0, "", false
-			}
-			pid = n
-		} else if v, found := strings.CutPrefix(f, "pst="); found {
-			if b, err := hex.DecodeString(v); err == nil {
-				pst = string(b)
-			}
-		}
-	}
-	return pid, pst, true
 }

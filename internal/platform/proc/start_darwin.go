@@ -47,13 +47,3 @@ func psStartTime(pid int) (string, error) {
 	}
 	return s, nil
 }
-
-// StartUnix returns pid's start as unix seconds, to tell a reused pid from the process a record named.
-func StartUnix(pid int) (int64, error) {
-	s, err := StartTime(pid)
-	if err != nil {
-		return 0, err
-	}
-	t, err := time.ParseInLocation(lstartLayout, s, time.Local)
-	return t.Unix(), err
-}
