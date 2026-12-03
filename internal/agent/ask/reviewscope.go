@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -225,18 +226,54 @@ type errSymlink struct{ path string }
 
 func (e errSymlink) Error() string { return "the tree has a symlink (" + e.path + ")" }
 
-// linksStayInside skips simplify on a tree with any symlink: a link (chained or not) could carry a write to the lane.
+// linksStayInside skips simplify when a symlink could carry a write out of the copy: only in-tree targets pass.
 func linksStayInside(ctx context.Context, root, tree string) error {
 	out, err := gitIn(ctx, root, "", "", "ls-tree", "-r", "-z", tree)
 	if err != nil {
 		return err
 	}
+	links := map[string]bool{}
 	for e := range strings.SplitSeq(strings.TrimRight(out, "\x00"), "\x00") {
 		if meta, path, ok := strings.Cut(e, "\t"); ok && strings.HasPrefix(meta, "120000 ") {
-			return errSymlink{path}
+			links[path] = true
+		}
+	}
+	for _, link := range slices.Sorted(maps.Keys(links)) {
+		target, err := gitIn(ctx, root, "", "", "cat-file", "blob", tree+":"+link)
+		if err != nil {
+			return err
+		}
+		if !linkInside(link, target, links) {
+			return errSymlink{link}
 		}
 	}
 	return nil
+}
+
+// linkInside walks a link's target from the link's directory: relative, never above the root, through no other link.
+func linkInside(link, target string, links map[string]bool) bool {
+	if target == "" || path.IsAbs(target) || strings.ContainsAny(target, `\:`) { // no absolute, drive or backslash path
+		return false
+	}
+	var at []string // the link's directory, as path parts; a top-level link starts at the root
+	if dir := path.Dir(link); dir != "." {
+		at = strings.Split(dir, "/")
+	}
+	for part := range strings.SplitSeq(target, "/") {
+		switch part {
+		case "", ".":
+		case "..":
+			if len(at) == 0 {
+				return false
+			}
+			at = at[:len(at)-1]
+		default:
+			if at = append(at, part); links[strings.Join(at, "/")] { // lexical ".." through a link is not its real parent
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // isolated runs leaf in a throwaway copy of the lane and applies only its in-scope hunks; dropped names files left out.
