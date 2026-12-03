@@ -21,6 +21,9 @@ type cell struct {
 // sepPath is the fixed path→body separator.
 const sepPath = " | "
 
+// bodyLift mixes every tone after the path toward white so the metrics stand off a dark background.
+const bodyLift = 0.35
+
 // easeAt bends a ramp position t∈[0,1] by exp (t^exp); exp ≤ 0 or 1 leaves it linear.
 func easeAt(t, exp float64) float64 {
 	if exp <= 0 || exp == 1 {
@@ -36,7 +39,7 @@ func renderGradient(v values, cfg config, pal theme.Palettes, stops []ansi.RGB, 
 	var out strings.Builder
 	out.Grow(len(b.cells)*24 + 64)
 	col := writeUserHost(&out, v, cfg, pal, mode)
-	col = wrapSegments(&out, b.cells, b.brks, stops, cfg.GradientEase, mode, dim, col, width)
+	col = wrapSegments(&out, b, stops, cfg.GradientEase, mode, dim, col, width)
 	if cfg.seg("velocity") && (v.adds != 0 || v.dels != 0) {
 		writeVelocity(&out, velocityText(v, mode, pal), ansi.Paint(mode, dim, sepPath, false), col, width)
 	}
@@ -85,7 +88,9 @@ func appendPaintedCell(buf []byte, c cell, mode string, dim, rgb ansi.RGB) []byt
 }
 
 // wrapSegments writes cells from col, breaking before a segment that crosses width (0: never); widths are cells.
-func wrapSegments(out *strings.Builder, cells []cell, brks []brk, stops []ansi.RGB, ease float64, mode string, dim ansi.RGB, col, width int) int {
+func wrapSegments(out *strings.Builder, b cellBuf, stops []ansi.RGB, ease float64, mode string, dim ansi.RGB, col, width int) int {
+	cells, brks := b.cells, b.brks
+	bodyDim := ansi.TowardWhite(dim, bodyLift)
 	next := 0
 	total := float64(max(len(cells)-1, 1))
 	var buf [48]byte
@@ -103,8 +108,11 @@ func wrapSegments(out *strings.Builder, cells []cell, brks []brk, stops []ansi.R
 				continue
 			}
 		}
-		rgb := ansi.GradAt(stops, easeAt(float64(i)/total, ease))
-		out.Write(appendPaintedCell(buf[:0], cells[i], mode, dim, rgb))
+		rgb, d := ansi.GradAt(stops, easeAt(float64(i)/total, ease)), dim
+		if i >= b.body {
+			rgb, d = ansi.TowardWhite(rgb, bodyLift), bodyDim
+		}
+		out.Write(appendPaintedCell(buf[:0], cells[i], mode, d, rgb))
 		col += runeCols(cells[i].ch)
 		i++
 	}
@@ -132,6 +140,7 @@ func cellsWidth(cells []cell) int {
 type cellBuf struct {
 	cells []cell
 	brks  []brk // where a row may break: each separator between segments
+	body  int   // first cell after the path and its separator
 }
 
 // brk is a separator of n cells starting at cell at; a row break replaces it.
@@ -173,7 +182,7 @@ func (b *cellBuf) pushContextBlock(v values, sepMajor string, lead bool) bool {
 		b.pushSep(sepMajor)
 	}
 	d := v.two
-	filled, track := twoBar(d.ctxPct, 20)
+	filled, track := twoBar(d.ctxPct, 10)
 	b.push("ctx ", "g")
 	b.push(filled, "filled")
 	b.push(track, "empty")
@@ -196,6 +205,7 @@ func gradientCells(v values, cfg config) cellBuf {
 		b.push(v.path, "g")
 		b.pushSep(sepPath)
 	}
+	b.body = len(b.cells)
 	b.pushMetrics(v, cfg)
 	return b
 }
