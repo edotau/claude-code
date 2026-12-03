@@ -89,7 +89,7 @@ func serverEnvBlock(self, name string, flags []string, log string) string {
 	return serverEnvBegin + "\n" +
 		"# `" + name + " vscode --profile …` wrote this; `" + name + " vscode` with no route removes it.\n" +
 		`if _cc_env="$(` + cmd + " 2>>" + qlog + `)"; then eval "$_cc_env"; unset _cc_env; else unset _cc_env; ` +
-		fail + "; return 1; fi\n" + serverEnvEnd + "\n"
+		fail + "; fi\n" + serverEnvEnd + "\n" // no `return`: lines the user adds after the block must still run
 }
 
 // writeServerEnv replaces (or with block "" removes) the managed block, keeping the user's lines and the mode.
