@@ -78,8 +78,31 @@ func (g *Gate) Scope(ctx context.Context, slotDir, baseOID, commitOID string) (S
 	if full {
 		return ScopeResult{Full: true, Changed: direct, Reason: reason}, nil
 	}
-	pkgs := expandReverseDeps(graph, changed)
+	pkgs := withWritersCheck(graph, expandReverseDeps(graph, changed), names)
 	return ScopeResult{Packages: pkgs, Changed: direct, Reason: "scoped"}, nil
+}
+
+// writersPkgDir holds TestWriters, the file-writer registry check (change-protocol item 5; owner exception, 2026-12-03).
+const writersPkgDir = "internal/platform/schemas"
+
+// withWritersCheck adds the writer-registry package when a non-test Go file changed and the repo has that package.
+func withWritersCheck(graph *PkgGraph, pkgs, names []string) []string {
+	arg := toPkgArg(writersPkgDir)
+	if slices.Contains(pkgs, arg) || !slices.ContainsFunc(names, isNonTestGo) {
+		return pkgs
+	}
+	for _, info := range graph.Packages {
+		if filepath.ToSlash(info.Dir) == writersPkgDir {
+			out := append(slices.Clone(pkgs), arg)
+			slices.Sort(out)
+			return out
+		}
+	}
+	return pkgs
+}
+
+func isNonTestGo(name string) bool {
+	return strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go")
 }
 
 // directChangedPkgs returns the sorted ./<dir> args whose own directory holds a changed file (used for R21).

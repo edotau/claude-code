@@ -35,7 +35,7 @@ Claude Code reads these source files directly; external CLI projections refresh 
 3. **Commit messages carry NO AI-attribution footers** (`Co-Authored-By: Claude`, `Generated with Claude Code`, …).
 4. **Adding a restriction is automatically denied (R40):** no new or restored deny, block, ask, guard, check, gate,
    wait or permission policy, even inside an approved item; drop it and say so. Removing one is auto-approved.
-   Owner exception: R41, land refuses unapproved new tests.
+   Owner exceptions: R41, land refuses unapproved new tests; the land test runs TestWriters (R42).
 5. **Finish at the requested boundary.** A review or edit task stops there. Authorized changes edit in a worktree,
    pass build/vet/lint and R28 review loop, land without asking, and test once at land (R23, R38); pushing to
    `origin main` requires green full build + `make audit` + Mac install/live-check (`rules/workflow-tree.md`,

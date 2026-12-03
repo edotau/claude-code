@@ -53,7 +53,8 @@ collector are collapsed into it first.
 
 - **One run, before the fast-forward:** after the rebase and any conflict fixes, one uncached `go test` runs over the
   changed and directly importing packages on the rebased tree, never per review round. A drain batch gets one such
-  run over its combined tree.
+  run over its combined tree. A lane that changes non-test Go also runs `./internal/platform/schemas` (TestWriters,
+  the writer registry; owner, 2026-12-03).
 - **Early run:** `review loop` starts the same scoped test on the lane's HEAD commit, in its own worktree, beside
   round 1. Each passing package leaves a stamp keyed by its own and its dependencies' trees; the land test skips a
   package whose stamp still matches the rebased tree and runs the rest. A failure there is printed and stops nothing.
