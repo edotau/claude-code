@@ -217,7 +217,7 @@ func cmdPlanPartition(args []string) int {
 	if *viz != "" && (o.Task != "" || *chunks || *emitDir != "") {
 		return helptext.FailUsage("plan partition: --viz cannot be combined with --run, --chunks, or --emit-dir")
 	}
-	if *viz != "" && (o.JSON || vizRouteFlagSet(fs) || o.Agent != "" || o.ReadOnly || o.Contract || o.TargetFile != "") {
+	if *viz != "" && (o.JSON || vizRouteFlagSet(fs) || o.Agent != "" || o.ReadOnly || o.Contract || o.TargetFile != "README.md") {
 		return helptext.FailUsage("plan partition: --viz cannot be combined with --json, route flags, or dispatch flags")
 	}
 	return partitionPaths(pos, o, *chunks, *emitDir, *byDir, *viz)

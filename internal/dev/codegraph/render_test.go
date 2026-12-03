@@ -29,7 +29,7 @@ func TestRenderVizMermaid(t *testing.T) {
 	}
 	edge := safeID("2.2") + ` -->|"2 imports"| ` + safeID("2.1")
 	hubCls := "class " + safeID("1.1") + " hub"
-	for _, want := range []string{"flowchart LR", "subgraph g1", edge, hubCls} {
+	for _, want := range []string{"flowchart LR", "subgraph sg_1", edge, hubCls} {
 		if !strings.Contains(mmd, want) {
 			t.Errorf("mermaid missing %q:\n%s", want, mmd)
 		}
