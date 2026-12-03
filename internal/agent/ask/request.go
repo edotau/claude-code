@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 
 	"github.com/edotau/claude-code/internal/agent/pipeline"
@@ -77,21 +78,13 @@ func (req Request) hasOverlay() bool {
 	return !req.Overlay.Empty() || req.Overlay.Routed()
 }
 
-// isRawArgv reports a plain argv request with no typed request fields set.
-func (req Request) isRawArgv() bool {
-	return req.Brief == nil && req.Prompt == "" && req.Workdir == "" && !req.DryRun && !req.hasOverlay()
-}
-
 // hasTypedOverlay reports an overlay typed via --overlay or Request.Overlay.
 func (r *askRun) hasTypedOverlay() bool {
 	return r.f.overlay != "" || r.hasReqOv
 }
 
-// parseRequest resolves req into parsed flags, argv and positional prompt words.
+// parseRequest resolves req into parsed flags, argv and positional prompt words; raw argv takes the same path.
 func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
-	if req.isRawArgv() {
-		return parseAsk(req.Args)
-	}
 	fs, f := askFlagSet()
 	pos, code, done := parseAskArgs(fs, req.Args)
 	f.cli = typedFlags(fs)
@@ -100,7 +93,7 @@ func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []strin
 		fs, f, args, pos, code, done = applyRequestBrief(fs, f, args, pos, req.Brief, out)
 	}
 	if !done && f.waves != "" && f.action == "" { // an action's own refusal names --waves
-		return fs, f, req.Args, pos, runWaves(f, req.Args), true
+		return fs, f, req.Args, pos, runRequestWaves(f, req, out), true
 	}
 	if done {
 		return fs, f, args, pos, code, true
@@ -113,14 +106,42 @@ func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []strin
 	return fs, f, args, pos, 0, false
 }
 
-// applyRequestOverrides layers typed Request flags over parsed flags.
+// runRequestWaves runs --waves with DryRun as --dry-run argv; it refuses typed Prompt, Workdir and Overlay.
+func runRequestWaves(f *askFlags, req Request, out io.Writer) int {
+	switch {
+	case req.Prompt != "":
+		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed prompt: the plan names each leaf's task"), 2)
+	case req.Workdir != "":
+		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed workdir: each leaf runs in its own lane"), 2)
+	case req.hasOverlay():
+		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed overlay: pass --overlay in the argv"), 2)
+	}
+	applyRequestOverrides(f, req)
+	raw := req.Args
+	if req.DryRun {
+		raw = append([]string{"--dry-run"}, req.Args...) // before any positional or "--", so the wave FlagSet reads it
+	}
+	return runWaves(f, raw)
+}
+
+// applyRequestOverrides layers typed Request flags over parsed flags and records them as typed in f.cli.
 func applyRequestOverrides(f *askFlags, req Request) {
 	if req.DryRun {
 		f.dryRun = true
+		f.cli = appendTyped(f.cli, "dry-run")
 	}
 	if req.Workdir != "" && f.workdir == "" {
 		f.workdir = req.Workdir
+		f.cli = appendTyped(f.cli, "workdir")
 	}
+}
+
+// appendTyped adds name to typed flag names once.
+func appendTyped(cli []string, name string) []string {
+	if slices.Contains(cli, name) {
+		return cli
+	}
+	return append(cli, name)
 }
 
 // applyRequestBrief expands either a typed Brief or --brief onto the parsed flags.
@@ -201,6 +222,7 @@ func (r *askRun) loadRequestOverlays(busy string) (merged, typed, inherited agen
 	if err != nil {
 		return merged, typed, inherited, fmt.Errorf("overlay: %w", err)
 	}
+	typed.Schema = cmp.Or(typed.Schema, reqOv.Schema, flagTyped.Schema)
 	merged.Schema = cmp.Or(merged.Schema, reqOv.Schema, flagTyped.Schema)
 	return localHost(merged), localHost(typed), inherited, nil
 }
