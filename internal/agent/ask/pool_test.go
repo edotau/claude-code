@@ -538,7 +538,7 @@ func TestBatchClosedStdoutCancelsAndReapsChildren(t *testing.T) {
 	hosttest.SkipOnWindows(t, "signals and pipes")
 	cliEnv(t)
 	pidfile := filepath.Join(filepath.Dir(agenttest.LinkNativeClaude(t, `p=$(cat); case "$p" in *SLOW*) echo $$ > `+agenttest.FakeDir+`/child.pid; exec sleep 60;; esac`+"\n"+
-		"for i in $(seq 1 1000); do [ -s "+agenttest.FakeDir+"/child.pid ] && break; sleep 0.005; done\n"+
+		"for i in $(seq 1 "+strconv.Itoa(childPidPolls)+"); do [ -s "+agenttest.FakeDir+"/child.pid ] && break; sleep 0.005; done\n"+
 		`printf '%s\n' '{"type":"result","result":"hello"}'`)), "child.pid")
 	args := []string{"--batch", batchFile(t, cliTask(t, "slow", "SLOW"), cliTask(t, "fast", "quick")), "--jobs", "2"}
 	r, w, err := os.Pipe()
@@ -569,7 +569,7 @@ func checkBatchChildReaped(t *testing.T, pidfile string) {
 		t.Fatalf("the slow child never started: %v", err)
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
-	for range 600 {
+	for range reapPolls {
 		p, _ := os.FindProcess(pid)
 		if err := p.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH) {
 			return
