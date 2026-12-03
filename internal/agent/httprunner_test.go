@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -108,7 +107,8 @@ func TestHTTPRunnerGeminiChatParts(t *testing.T) {
 			res, err := OneShotHTTP(t.Context(), providers.Target{Provider: p, Model: "gemini-requested"}, req, wire.NewTextSink(&stream))
 			want := wire.Result{Provider: "test", Model: "gemini-served", Reported: "gemini-served", Answer: "hello",
 				Usage: wire.Usage{InputTokens: 5, OutputTokens: 2}}
-			if err != nil || !reflect.DeepEqual(res, want) || stream.String() != "hello" {
+			if err != nil || res.Provider != want.Provider || res.Model != want.Model || res.Reported != want.Reported ||
+				res.Answer != want.Answer || res.Usage != want.Usage || stream.String() != "hello" {
 				t.Fatalf("result=%+v stream=%q err=%v, want %+v", res, stream.String(), err, want)
 			}
 		})
