@@ -59,7 +59,7 @@ func renderMermaid(g VizGraph) string {
 	if g.Warning != "" {
 		fmt.Fprintf(&b, "  %%%% warning: %s\n", sanitizeLabel(g.Warning))
 		// vizWarningID cannot collide with safeID output: safeID emits '_' only in "n_" prefixes and "_xHH_" escapes.
-		fmt.Fprintf(&b, "  %s[%q]\n", vizWarningID, "⚠ "+sanitizeLabel(g.Warning))
+		fmt.Fprintf(&b, "  %s[%q]\n", vizWarningID, "⚠ "+mermaidLabel(g.Warning))
 		fmt.Fprintf(&b, "  classDef warn fill:#fee2e2,stroke:#b91c1c,stroke-width:2px,color:#7f1d1d\n  class %s warn\n", vizWarningID)
 	}
 	writeMermaidGroups(&b, g.Nodes)
@@ -73,7 +73,7 @@ func renderMermaid(g VizGraph) string {
 			arrow = "-.->"
 		}
 		if e.Label != "" {
-			fmt.Fprintf(&b, "  %s %s|%q| %s\n", safeID(e.From), arrow, sanitizeLabel(e.Label), safeID(e.To))
+			fmt.Fprintf(&b, "  %s %s|%q| %s\n", safeID(e.From), arrow, mermaidLabel(e.Label), safeID(e.To))
 		} else {
 			fmt.Fprintf(&b, "  %s %s %s\n", safeID(e.From), arrow, safeID(e.To))
 		}
@@ -91,12 +91,12 @@ func writeMermaidGroups(b *strings.Builder, nodes []VizNode) {
 	groups, order := groupVizNodes(nodes)
 	for i, grp := range order {
 		if grp != "" {
-			fmt.Fprintf(b, "  subgraph g%d[%q]\n", i+1, sanitizeLabel(grp))
+			fmt.Fprintf(b, "  subgraph sg_%d[%q]\n", i+1, mermaidLabel(grp))
 		}
 		for _, n := range groups[grp] {
-			lbl := sanitizeLabel(n.Label)
+			lbl := mermaidLabel(n.Label)
 			if n.Subtitle != "" {
-				lbl += "<br/>" + sanitizeLabel(n.Subtitle) // Mermaid does not decode \n in quoted labels
+				lbl += "<br/>" + mermaidLabel(n.Subtitle) // Mermaid does not decode \n in quoted labels
 			}
 			indent := "  "
 			if grp != "" {
@@ -195,9 +195,17 @@ func isASCIIAlnum(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
+var labelReplacer = strings.NewReplacer("\"", "'", "\n", " ", "\r", "")
+
+var mermaidEntities = strings.NewReplacer("#", "#35;", "&", "#amp;", "<", "#lt;", ">", "#gt;")
+
 func sanitizeLabel(s string) string {
-	r := strings.NewReplacer("\"", "'", "\n", " ", "\r", "")
-	return r.Replace(s)
+	return labelReplacer.Replace(s)
+}
+
+// mermaidLabel sanitizes s and escapes characters Mermaid would parse as HTML or entities.
+func mermaidLabel(s string) string {
+	return mermaidEntities.Replace(sanitizeLabel(s))
 }
 
 func renderHTML(g VizGraph) (string, error) {
@@ -335,6 +343,11 @@ function render() {
     }
   }
 
+  renderEdges(L, visEdges);
+  renderNodes(L, q, matched, connected);
+}
+
+function renderEdges(L, visEdges) {
   for (const e of visEdges) {
     const a = L.pos.get(e.from), b = L.pos.get(e.to);
     if (!a || !b) continue;
@@ -358,7 +371,9 @@ function render() {
       svg.appendChild(el('text', { x: mx, y: my, class: 'edge-lbl', 'text-anchor': 'middle' }, e.label));
     }
   }
+}
 
+function renderNodes(L, q, matched, connected) {
   for (const n of G.nodes || []) {
     const p = L.pos.get(n.id);
     const dim = (q && !matched.has(n.id)) || (selected && !connected.has(n.id));
