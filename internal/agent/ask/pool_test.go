@@ -533,6 +533,12 @@ func TestBatchChildDropsOtherProfilesCustomCredentialVar(t *testing.T) {
 	}
 }
 
+// The slow child gets 5 s (1000 x 5 ms) to write its pid, and the reap check 600 polls to see it gone.
+const (
+	childPidPolls = 1000
+	reapPolls     = 600
+)
+
 // A batch whose stdout reader is gone stops spending: it cancels, exits non-zero, and its children die.
 func TestBatchClosedStdoutCancelsAndReapsChildren(t *testing.T) {
 	hosttest.SkipOnWindows(t, "signals and pipes")
