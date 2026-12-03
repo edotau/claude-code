@@ -111,7 +111,7 @@ levels (`internal/platform/severity`): `rules/quality.md` → Completion.
 - **Fix bar** (`--level`, header `level:`; fixing defaults to `MEDIUM+`, the report lists all, others `CRITICAL`, `HIGH+`, `all`): clean means no open
   MEDIUM+. CRITICAL and HIGH are fixed, or contested with a `file:line` cite only when factually wrong (never escalated
   or filed as techdebt); MEDIUM is fixed, contested or escalated. LOW is optional below the bar (`--level all` raises it),
-  listed in the report and optionally filed as techdebt by main; a fixing session may ask once in one line only if the
+  listed by `--level all` and in the ledger, and optionally filed as techdebt by main; a fixing session may ask once in one line only if the
   owner prompted in the last 10m (never wait). Aliases parse only (`p1`, `important`, `warn`, `nit`); output upper-case.
 - **Rounds:** 1 to 3 (`--rounds`, cap 3), stopping at the first clean round. After a non-clean round the fixer re-reads
   every open finding and fixes or contests it (cite) before the next round; in a linked lane the loop commits only that

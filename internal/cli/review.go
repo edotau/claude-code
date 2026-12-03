@@ -195,8 +195,7 @@ func reviewLoop(args []string) int {
 	return ask.ReviewLoop(loopDefaults(o, roundsSet, fixSet))
 }
 
-// loopDefaults settles fixing for a review loop: an unset --fix turns on when another flag needs a fix pass; an
-// explicit --fix wins; phase final never fixes.
+// loopDefaults settles fixing: a flag that needs a fix pass turns an unset --fix on; phase final never fixes.
 func loopDefaults(o ask.ReviewLoopOptions, roundsSet, fixSet bool) ask.ReviewLoopOptions {
 	needsFix := o.Land || o.Compete > 0 || o.Phase == "self" || roundsSet && o.Rounds > 1
 	o.Fix = o.Phase != "final" && (o.Fix || !fixSet && needsFix)
