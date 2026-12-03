@@ -24,14 +24,17 @@ const sepPath = " | "
 // bodyLift mixes the gray track and separators after the path toward white; ramp tones take bodyBright instead.
 const bodyLift = 0.35
 
-// bodyBright scales rgb until its strongest channel is 255: same hue and saturation, full brightness.
+// channelMax is the largest value of one 8-bit rgb channel.
+const channelMax = 255
+
+// bodyBright scales rgb until its strongest channel is channelMax: same hue and saturation, full brightness.
 func bodyBright(rgb ansi.RGB) ansi.RGB {
 	top := max(rgb[0], rgb[1], rgb[2])
 	if top == 0 {
 		return rgb
 	}
 	for i, c := range rgb {
-		rgb[i] = (c*255 + top/2) / top
+		rgb[i] = (c*channelMax + top/2) / top
 	}
 	return rgb
 }
