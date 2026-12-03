@@ -84,6 +84,14 @@ func TestPolicyParseEquivalent(t *testing.T) {
 
 // baselineParsePolicy is the deny rows of the pre-3.21 parser, for output and allocation comparisons.
 func baselineParsePolicy(l settings.PermissionLists) policy {
+	p := baselineRows(l)
+	p.twin = canonTwins(p)
+	p.compileGlobs()
+	return p
+}
+
+// baselineRows classifies the deny rows only: no twin resolution, no glob compile.
+func baselineRows(l settings.PermissionLists) policy {
 	var p policy
 	for _, s := range l.Deny {
 		if r, err := permission.ParseRule(s); err == nil && r.Tool == "Bash" {
@@ -98,8 +106,6 @@ func baselineParsePolicy(l settings.PermissionLists) policy {
 			p.toolDeny = append(p.toolDeny, r)
 		}
 	}
-	p.twin = canonTwins(p)
-	p.compileGlobs()
 	return p
 }
 
@@ -142,6 +148,32 @@ func BenchmarkPolicyRead(b *testing.B) {
 				if _, err := tc.read(); err != nil {
 					b.Fatal(err)
 				}
+			}
+		})
+	}
+	benchPolicyParseStages(b)
+}
+
+// benchPolicyParseStages times each parse stage on the template's rows with no file read.
+func benchPolicyParseStages(b *testing.B) {
+	lists, err := settings.LivePermissions()
+	if err != nil {
+		b.Fatal(err)
+	}
+	rows := baselineRows(lists)
+	rows.twin = canonTwins(rows)
+	for _, tc := range []struct {
+		name string
+		run  func()
+	}{
+		{"parse-no-twins", func() { q := rows; q.twin = nil; q.compileGlobs() }},
+		{"parse-twins", func() { _ = canonTwins(rows) }},
+		{"parse-full", func() { _ = parsePolicy(lists.Deny) }},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				tc.run()
 			}
 		})
 	}
