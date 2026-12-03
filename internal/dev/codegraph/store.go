@@ -25,12 +25,16 @@ import (
 )
 
 const (
-	graphBusyWait = 2 * time.Second
-	edgeImport    = "import"
-	edgeTestImp   = "test_import"
-	edgeSymRef    = "symbol_ref"
-	edgeSideEff   = "side_effect"
+	graphBusyWait       = 2 * time.Second
+	defaultMaxSyncFiles = 20000
+	edgeImport          = "import"
+	edgeTestImp         = "test_import"
+	edgeSymRef          = "symbol_ref"
+	edgeSideEff         = "side_effect"
 )
+
+// ErrRuntime marks infrastructure, SQLite, or filesystem errors from codegraph operations.
+var ErrRuntime = errors.New("codegraph")
 
 // Graph holds an open SQLite-backed code graph for one repository checkout.
 type Graph struct {
@@ -39,6 +43,13 @@ type Graph struct {
 	module     string
 	db         *sql.DB
 	extractors []Extractor
+	truncated  int
+}
+
+// SyncOpts tunes SyncWith; the zero value indexes up to 20,000 files and refreshes git co-change.
+type SyncOpts struct {
+	SkipCochange bool
+	MaxFiles     int
 }
 
 // SyncStats summarizes one incremental Sync pass.
@@ -47,6 +58,7 @@ type SyncStats struct {
 	ParsedFiles     int
 	DeletedFiles    int
 	CochangeUpdated bool
+	Truncated       bool
 }
 
 // DBPath returns the SQLite cache path for repoRoot under StateDir/codegraph.
@@ -65,7 +77,7 @@ func Open(ctx context.Context, repoRoot string) (*Graph, error) {
 	dbPath := DBPath(canon)
 	db, err := sqlite.Open(dbPath, sqlite.Options{Busy: graphBusyWait})
 	if err != nil {
-		return nil, fmt.Errorf("codegraph open: %w", err)
+		return nil, fmt.Errorf("%w open: %w", ErrRuntime, err)
 	}
 	return initGraph(ctx, canon, dbPath, db)
 }
@@ -78,7 +90,7 @@ func OpenMemory(ctx context.Context, repoRoot string) (*Graph, error) {
 	}
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
-		return nil, fmt.Errorf("codegraph open memory: %w", err)
+		return nil, fmt.Errorf("%w open memory: %w", ErrRuntime, err)
 	}
 	db.SetMaxOpenConns(1)
 	return initGraph(ctx, canon, ":memory:", db)
@@ -87,10 +99,10 @@ func OpenMemory(ctx context.Context, repoRoot string) (*Graph, error) {
 func validateRoot(repoRoot string) (string, error) {
 	fi, err := os.Lstat(repoRoot)
 	if err != nil {
-		return "", fmt.Errorf("codegraph root: %w", err)
+		return "", fmt.Errorf("%w root: %w", ErrRuntime, err)
 	}
 	if !fi.IsDir() {
-		return "", fmt.Errorf("codegraph root %q is not a directory", repoRoot)
+		return "", fmt.Errorf("%w root %q is not a directory", ErrRuntime, repoRoot)
 	}
 	return paths.Canon(repoRoot), nil
 }
@@ -98,7 +110,7 @@ func validateRoot(repoRoot string) (string, error) {
 func initGraph(ctx context.Context, canon, dbPath string, db *sql.DB) (*Graph, error) {
 	if _, err := sqlite.Migrate(ctx, db, graphSteps, sqlite.MigrateOptions{Name: "codegraph"}); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("codegraph migrate: %w", err)
+		return nil, fmt.Errorf("%w migrate: %w", ErrRuntime, err)
 	}
 	return &Graph{
 		root:       canon,
@@ -173,10 +185,26 @@ type workFile struct {
 
 // Sync incrementally updates the graph for added, modified, or deleted repository files and git co-change.
 func (g *Graph) Sync(ctx context.Context) (SyncStats, error) {
+	return g.SyncWith(ctx, SyncOpts{})
+}
+
+// SyncWith incrementally updates the graph under opts (bounded file cap and optional co-change skip).
+func (g *Graph) SyncWith(ctx context.Context, opts SyncOpts) (SyncStats, error) {
 	var stats SyncStats
+	g.module = ModulePath(g.root)
 	listed, err := repoFiles(ctx, g.root)
 	if err != nil {
 		return stats, err
+	}
+	limit := opts.MaxFiles
+	if limit <= 0 {
+		limit = defaultMaxSyncFiles
+	}
+	g.truncated = 0
+	if len(listed) > limit {
+		listed = listed[:limit]
+		g.truncated = limit
+		stats.Truncated = true
 	}
 	stats.TotalFiles = len(listed)
 	stored, err := g.storedStamps(ctx)
@@ -184,22 +212,27 @@ func (g *Graph) Sync(ctx context.Context) (SyncStats, error) {
 		return stats, err
 	}
 	forceAll := g.moduleChanged(ctx)
-	changed, deleted := diffFiles(g.root, listed, stored, forceAll)
+	changed, deleted, err := diffFiles(g.root, listed, stored, forceAll)
+	if err != nil {
+		return stats, fmt.Errorf("%w stat: %w", ErrRuntime, err)
+	}
 	stats.ParsedFiles, stats.DeletedFiles = len(changed), len(deleted)
 	facts, err := g.extractBatch(ctx, changed)
 	if err != nil {
-		return stats, err
+		return stats, fmt.Errorf("%w extract: %w", ErrRuntime, err)
 	}
 	if len(changed) > 0 || len(deleted) > 0 || forceAll {
 		if err := g.commitSync(ctx, deleted, facts); err != nil {
-			return stats, err
+			return stats, fmt.Errorf("%w commit: %w", ErrRuntime, err)
 		}
 	}
-	updated, err := g.syncCochange(ctx)
-	if err != nil {
-		return stats, err
+	if !opts.SkipCochange {
+		updated, err := g.syncCochange(ctx)
+		if err != nil {
+			return stats, fmt.Errorf("%w cochange: %w", ErrRuntime, err)
+		}
+		stats.CochangeUpdated = updated
 	}
-	stats.CochangeUpdated = updated
 	return stats, nil
 }
 
@@ -229,15 +262,21 @@ func (g *Graph) storedStamps(ctx context.Context) (map[string]fileStamp, error) 
 	return out, rows.Err()
 }
 
-func diffFiles(root string, listed []string, stored map[string]fileStamp, forceAll bool) ([]workFile, []string) {
+func diffFiles(root string, listed []string, stored map[string]fileStamp, forceAll bool) ([]workFile, []string, error) {
 	present := make(map[string]bool, len(listed))
 	var changed []workFile
 	for _, rel := range listed {
-		present[rel] = true
 		fi, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil || !fi.Mode().IsRegular() {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return nil, nil, err
+		}
+		if !fi.Mode().IsRegular() {
 			continue
 		}
+		present[rel] = true
 		st := fileStamp{mtimeNs: fi.ModTime().UnixNano(), size: fi.Size()}
 		if !forceAll {
 			if prev, ok := stored[rel]; ok && prev == st {
@@ -253,7 +292,7 @@ func diffFiles(root string, listed []string, stored map[string]fileStamp, forceA
 		}
 	}
 	slices.Sort(deleted)
-	return changed, deleted
+	return changed, deleted, nil
 }
 
 func (g *Graph) extractBatch(ctx context.Context, files []workFile) ([]FileFacts, error) {
@@ -270,6 +309,9 @@ func (g *Graph) extractBatch(ctx context.Context, files []workFile) ([]FileFacts
 			}
 			got, err := ex.Extract(ctx, abs, wf.rel, g.module)
 			if err != nil {
+				if ctx.Err() != nil {
+					return base, ctx.Err()
+				}
 				return base, nil // unparseable source stays indexed by path/cochange without failing sync
 			}
 			got.Path, got.Pkg, got.MtimeNs, got.Size = wf.rel, path.Dir(wf.rel), wf.mtimeNs, wf.size
@@ -379,7 +421,16 @@ func (g *Graph) SubtreeContracts(ctx context.Context, files []string) ([]wire.Su
 	if err != nil {
 		return nil, err
 	}
-	return append(out, importers...), nil
+	out = append(out, importers...)
+	if g.truncated > 0 {
+		out = append(out, wire.SubtreeContract{
+			Path:        "(partial)",
+			Summary:     fmt.Sprintf("codegraph sync stopped at %d files; index is incomplete", g.truncated),
+			Interface:   []string{"None"},
+			SideEffects: []string{"None"},
+		})
+	}
+	return out, nil
 }
 
 func (g *Graph) fillContractsFromDB(ctx context.Context, fileSet map[string]bool, byDir map[string]*wire.SubtreeContract) error {
@@ -536,12 +587,16 @@ func walkRepoFiles(root string) ([]string, error) {
 }
 
 func skipDirName(name string) bool {
-	return strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" || name == "testdata"
+	return strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules"
 }
 
 func skipWalkName(rel string) bool {
-	for seg := range strings.SplitSeq(rel, "/") {
-		if seg == "vendor" || seg == "node_modules" {
+	dir := path.Dir(rel)
+	if dir == "." {
+		return false
+	}
+	for seg := range strings.SplitSeq(dir, "/") {
+		if skipDirName(seg) {
 			return true
 		}
 	}

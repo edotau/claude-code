@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -43,6 +44,9 @@ func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, useGraph bool
 		return helptext.Fail("plan partition: %v", err)
 	}
 	top, _ := paths.CheckoutOf(cwd)
+	if useGraph && top == "" {
+		return helptext.FailUsage("plan partition: %s is not in a git checkout", cwd)
+	}
 	file, err = plans.ResolvePlan(top, file)
 	if err != nil {
 		return helptext.FailUsage("plan partition: %v", err)
@@ -54,6 +58,9 @@ func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, useGraph bool
 		p, err = plans.PartitionPlan(file)
 	}
 	if err != nil {
+		if errors.Is(err, codegraph.ErrRuntime) {
+			return helptext.Fail("plan partition: %v", err)
+		}
 		return helptext.FailUsage("plan partition: %v", err)
 	}
 	args, err := rf.Args()

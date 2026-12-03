@@ -71,8 +71,7 @@ func (GoExtractor) Extract(ctx context.Context, absPath, relPath, module string)
 		return FileFacts{}, err
 	}
 	isTest := strings.HasSuffix(relPath, "_test.go")
-	imported := importedPaths(f)
-	edges, internalLocals := extractImportEdges(imported, module, isTest)
+	imported, internalLocals, edges := extractImportSpecs(f, module, isTest)
 	edges = append(edges, extractBodyEdges(f, relPath, imported, internalLocals, isTest)...)
 	return FileFacts{
 		Symbols: extractSymbols(fset, f),
@@ -89,8 +88,9 @@ func ModulePath(repoRoot string) string {
 	defer f.Close()
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
-		if rest, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), "module "); ok {
-			return strings.Trim(strings.TrimSpace(rest), "\"`")
+		line, _, _ := strings.Cut(sc.Text(), "//")
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "module" {
+			return strings.Trim(fields[1], "\"`")
 		}
 	}
 	return ""
@@ -117,17 +117,26 @@ func extractSymbols(fset *token.FileSet, f *ast.File) []Symbol {
 	return out
 }
 
-func importedPaths(f *ast.File) map[string]string {
-	out := map[string]string{}
-	for _, im := range f.Imports {
-		p := strings.Trim(im.Path.Value, "\"`")
-		if im.Name != nil {
-			out[im.Name.Name] = p
-			continue
+func defaultImportName(imp string) string {
+	base := path.Base(imp)
+	if isMajorVersionSeg(base) {
+		if parent := path.Base(path.Dir(imp)); parent != "." && parent != "/" {
+			return parent
 		}
-		out[path.Base(p)] = p
 	}
-	return out
+	return base
+}
+
+func isMajorVersionSeg(seg string) bool {
+	if len(seg) < 2 || seg[0] != 'v' || seg[1] < '2' || seg[1] > '9' {
+		return false
+	}
+	for i := 2; i < len(seg); i++ {
+		if seg[i] < '0' || seg[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func internalImportPkg(imp, module string) (string, bool) {
@@ -143,24 +152,30 @@ func internalImportPkg(imp, module string) (string, bool) {
 	return "", false
 }
 
-func extractImportEdges(imported map[string]string, module string, isTest bool) ([]Edge, map[string]string) {
+// extractImportSpecs emits one edge per internal ImportSpec (including multiple blank imports) and maps local aliases.
+func extractImportSpecs(f *ast.File, module string, isTest bool) (imported, internalLocals map[string]string, edges []Edge) {
 	kind, weight := edgeImport, 3.0
 	if isTest {
 		kind, weight = edgeTestImp, 1.0
 	}
-	var edges []Edge
-	locals := map[string]string{}
-	for local, imp := range imported {
-		dstPkg, ok := internalImportPkg(imp, module)
-		if !ok {
-			continue
+	imported, internalLocals = map[string]string{}, map[string]string{}
+	for _, im := range f.Imports {
+		imp := strings.Trim(im.Path.Value, "\"`")
+		local := defaultImportName(imp)
+		if im.Name != nil {
+			local = im.Name.Name
 		}
-		edges = append(edges, Edge{DstPkg: dstPkg, Kind: kind, Weight: weight})
 		if local != "_" && local != "." {
-			locals[local] = dstPkg
+			imported[local] = imp
+		}
+		if dstPkg, ok := internalImportPkg(imp, module); ok {
+			edges = append(edges, Edge{DstPkg: dstPkg, Kind: kind, Weight: weight})
+			if local != "_" && local != "." {
+				internalLocals[local] = dstPkg
+			}
 		}
 	}
-	return edges, locals
+	return imported, internalLocals, edges
 }
 
 func extractBodyEdges(f *ast.File, relPath string, imported, internalLocals map[string]string, isTest bool) []Edge {

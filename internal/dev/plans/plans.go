@@ -813,18 +813,32 @@ func Status(dirs ...string) ([]Summary, error) {
 	if err != nil {
 		return nil, err
 	}
-	parsed, err := parallel.Map(context.Background(), files, max(1, runtime.GOMAXPROCS(0)),
-		func(_ context.Context, f string) (Plan, error) { return Parse(f) })
-	if err != nil {
-		return nil, err
+	type parseRow struct {
+		plan Plan
+		err  error
 	}
-	var out []Summary
-	for _, plan := range parsed {
-		if len(plan.Tasks) > 0 {
-			out = append(out, summarize(plan))
+	rows, _ := parallel.Map(context.Background(), files, max(1, runtime.GOMAXPROCS(0)),
+		func(_ context.Context, f string) (parseRow, error) {
+			p, perr := Parse(f)
+			return parseRow{plan: p, err: perr}, nil
+		})
+	var (
+		out  []Summary
+		errs []error
+	)
+	for _, r := range rows {
+		if r.err != nil {
+			errs = append(errs, r.err)
+			continue
+		}
+		if len(r.plan.Tasks) > 0 {
+			out = append(out, summarize(r.plan))
 		}
 	}
 	slices.SortFunc(out, func(a, b Summary) int { return strings.Compare(a.Path, b.Path) })
+	if err := errors.Join(errs...); err != nil {
+		return nil, err // as before: any unreadable plan fails the whole status
+	}
 	return out, nil
 }
 

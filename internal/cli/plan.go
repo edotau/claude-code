@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/agent/waves"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/dev/codegraph"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/dev/review/planlint"
 	"github.com/edotau/claude-code/internal/dev/worktree"
@@ -227,6 +228,9 @@ func partitionPaths(pos []string, o waves.PartitionRun, chunks bool, emitDir str
 		res, err = plans.Partition(o.Top, pos)
 	}
 	if err != nil {
+		if errors.Is(err, codegraph.ErrRuntime) {
+			return helptext.Fail("plan partition: %v", err)
+		}
 		return helptext.FailUsage("plan partition: %v", err)
 	}
 	if !chunks && emitDir == "" {

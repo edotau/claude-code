@@ -158,7 +158,7 @@ func maybeOpenGraph(ctx context.Context, repoRoot string, files []string, useGra
 	if !useGraph && !hasProdGo(files) {
 		return nil, nil
 	}
-	g, err := openSyncedGraph(ctx, repoRoot)
+	g, err := openSyncedGraph(ctx, repoRoot, useGraph)
 	if err != nil && !useGraph {
 		return nil, nil
 	}
@@ -215,7 +215,7 @@ func (r *PartitionResult) assignPartitions(ctx context.Context, g *codegraph.Gra
 	return nil
 }
 
-func openSyncedGraph(ctx context.Context, repoRoot string) (*codegraph.Graph, error) {
+func openSyncedGraph(ctx context.Context, repoRoot string, withCochange bool) (*codegraph.Graph, error) {
 	var (
 		g   *codegraph.Graph
 		err error
@@ -228,7 +228,7 @@ func openSyncedGraph(ctx context.Context, repoRoot string) (*codegraph.Graph, er
 	if err != nil {
 		return nil, err
 	}
-	if _, err := g.Sync(ctx); err != nil {
+	if _, err := g.SyncWith(ctx, codegraph.SyncOpts{SkipCochange: !withCochange}); err != nil {
 		_ = g.Close()
 		return nil, err
 	}
@@ -690,7 +690,7 @@ func PartitionPlanGraph(file, repoRoot string) (PlanPartition, error) {
 		return r, err
 	}
 	ctx := context.Background()
-	g, err := openSyncedGraph(ctx, repoRoot)
+	g, err := openSyncedGraph(ctx, repoRoot, true)
 	if err != nil {
 		return r, err
 	}
@@ -709,12 +709,34 @@ func PartitionPlanGraph(file, repoRoot string) (PlanPartition, error) {
 	}
 	laneOf := r.partitionLaneIDs()
 	for _, ov := range overlaps {
-		if laneOf[ov.FromTask] == laneOf[ov.ToTask] || slices.Contains(blocked[ov.ToTask], ov.FromTask) {
+		if laneOf[ov.FromTask] == laneOf[ov.ToTask] || isSerializedByBlocker(blocked, ov.FromTask, ov.ToTask) {
 			continue
 		}
 		r.Indirect = append(r.Indirect, ov)
 	}
 	return r, nil
+}
+
+func isSerializedByBlocker(blocked map[string][]string, a, b string) bool {
+	return hasBlockerPath(blocked, a, b) || hasBlockerPath(blocked, b, a)
+}
+
+func hasBlockerPath(blocked map[string][]string, task, target string) bool {
+	seen := map[string]bool{task: true}
+	queue := slices.Clone(blocked[task])
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		if cur == target {
+			return true
+		}
+		if seen[cur] {
+			continue
+		}
+		seen[cur] = true
+		queue = append(queue, blocked[cur]...)
+	}
+	return false
 }
 
 // reviewSignal reads the open tasks' owns and titles for a risk signal; empty keeps the in-context plan review.

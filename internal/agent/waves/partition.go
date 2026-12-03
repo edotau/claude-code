@@ -167,12 +167,15 @@ func PrintPartition(res plans.PartitionResult) int {
 	if res.PlanReview != "" {
 		fmt.Printf("plan review: %s\n", res.PlanReview)
 	}
-	if res.Large {
-		fmt.Printf("%s\n\n", partitionLargeLine(res))
-	}
 	if res.Graph != nil {
 		fmt.Printf("graph: intra=%d cross=%d (non-hub: intra=%d cross=%d, hubs=%d)\n",
 			res.Graph.IntraEdges, res.Graph.CrossEdges, res.Graph.NonHubIntraEdges, res.Graph.NonHubCrossEdges, len(res.Graph.Hubs))
+		if !res.Large {
+			fmt.Println()
+		}
+	}
+	if res.Large {
+		fmt.Printf("%s\n\n", partitionLargeLine(res))
 	}
 	fmt.Print(text)
 	return 0

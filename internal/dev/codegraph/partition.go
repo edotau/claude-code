@@ -3,6 +3,7 @@ package codegraph
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"maps"
 	"math"
 	"path"
@@ -73,7 +74,7 @@ func (g *Graph) Partition(ctx context.Context, files []string, opts PartitionOpt
 	opts = normalizeOpts(opts)
 	ug, err := g.buildUnitGraph(ctx, files, opts.HubThreshold)
 	if err != nil {
-		return CutResult{}, err
+		return CutResult{}, fmt.Errorf("%w partition: %w", ErrRuntime, err)
 	}
 	if len(ug.units) == 0 {
 		return CutResult{}, nil
@@ -221,8 +222,8 @@ func (ug *unitGraph) applyHubDamping(inDeg []map[int]bool, hubThresh int) {
 		if len(inDeg[u]) >= hubThresh {
 			ug.hubs[u] = true
 		}
-		for _, w := range ug.rawW[u] {
-			deg[u] += w
+		for _, v := range slices.Sorted(maps.Keys(ug.rawW[u])) {
+			deg[u] += ug.rawW[u][v]
 		}
 	}
 	for u := range ug.units {
@@ -297,7 +298,8 @@ func mergeClusterPair(clusters [][]int, alive []bool, adj []map[int]float64, dst
 	clusters[dst] = append(clusters[dst], clusters[src]...)
 	alive[src] = false
 	delete(adj[dst], src)
-	for nb, w := range adj[src] {
+	for _, nb := range slices.Sorted(maps.Keys(adj[src])) {
+		w := adj[src][nb]
 		delete(adj[nb], src)
 		if nb != dst && alive[nb] {
 			adj[dst][nb] += w
@@ -354,8 +356,8 @@ func refinePass(ug *unitGraph, owner, sizes []int, maxPkgs int) bool {
 
 func bestClusterMove(neighbors map[int]float64, owner, sizes []int, cur, maxPkgs int) int {
 	scores := map[int]float64{}
-	for v, w := range neighbors {
-		scores[owner[v]] += w
+	for _, v := range slices.Sorted(maps.Keys(neighbors)) {
+		scores[owner[v]] += neighbors[v]
 	}
 	bestC, bestGain := cur, 1e-9
 	for ci, sz := range sizes {
@@ -482,25 +484,110 @@ func (g *Graph) BlastRadius(ctx context.Context, seeds []string, depth int) ([]I
 	if err != nil {
 		return nil, err
 	}
-	return blastFrom(seeds, depth, revImp, coMap), nil
+	indexed, err := g.loadIndexedFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return blastFrom(parseOwnSpec(seeds, indexed), depth, revImp, coMap), nil
 }
 
-func blastFrom(seeds []string, depth int, revImp, coMap map[string][]string) []Impact {
+type ownSpec struct {
+	exactFiles map[string]bool
+	exactDirs  map[string]bool
+	prefixes   []string
+	seedFiles  map[string]bool
+	seedDirs   map[string]bool
+}
+
+func (s ownSpec) matches(file, dir string) bool {
+	if s.exactFiles[file] || s.exactDirs[dir] {
+		return true
+	}
+	for _, pref := range s.prefixes {
+		if file == pref || strings.HasPrefix(file, pref+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func parseOwnSpec(owns, indexed []string) ownSpec {
+	s := ownSpec{
+		exactFiles: map[string]bool{},
+		exactDirs:  map[string]bool{},
+		seedFiles:  map[string]bool{},
+		seedDirs:   map[string]bool{},
+	}
+	knownFiles, knownDirs := indexedSets(indexed)
+	for _, raw := range owns {
+		isGlob := strings.HasSuffix(raw, "/**") || strings.HasSuffix(raw, "/*")
+		clean := strings.TrimSuffix(path.Clean(strings.TrimSuffix(strings.TrimSuffix(raw, "/**"), "/*")), "/")
+		if clean == "" || clean == "." || strings.EqualFold(clean, "none") {
+			continue
+		}
+		if isGlob || knownDirs[clean] {
+			s.prefixes = append(s.prefixes, clean)
+			s.seedDirs[clean] = true
+			continue
+		}
+		if knownFiles[clean] || path.Ext(clean) != "" {
+			s.exactFiles[clean] = true
+			s.seedFiles[clean] = true
+			if strings.HasSuffix(clean, ".go") {
+				s.seedDirs[path.Dir(clean)] = true
+			}
+			continue
+		}
+		s.exactDirs[clean] = true
+		s.prefixes = append(s.prefixes, clean)
+		s.seedDirs[clean] = true
+	}
+	expandOwnSeeds(&s, indexed)
+	return s
+}
+
+func indexedSets(indexed []string) (files, dirs map[string]bool) {
+	files, dirs = make(map[string]bool, len(indexed)), map[string]bool{}
+	for _, f := range indexed {
+		files[f] = true
+		for d := path.Dir(f); d != "." && d != "/"; d = path.Dir(d) {
+			if dirs[d] {
+				break
+			}
+			dirs[d] = true
+		}
+	}
+	return files, dirs
+}
+
+func expandOwnSeeds(s *ownSpec, indexed []string) {
+	if len(s.prefixes) == 0 && len(s.exactDirs) == 0 {
+		return
+	}
+	for _, f := range indexed {
+		d := path.Dir(f)
+		if s.matches(f, d) {
+			s.seedFiles[f] = true
+			s.seedDirs[d] = true
+		}
+	}
+}
+
+func blastFrom(spec ownSpec, depth int, revImp, coMap map[string][]string) []Impact {
 	if depth <= 0 {
 		depth = 1
 	}
-	seedFiles, seedDirs := seedSets(seeds)
-	if len(seedFiles) == 0 && len(seedDirs) == 0 {
+	if len(spec.seedFiles) == 0 && len(spec.seedDirs) == 0 {
 		return nil
 	}
-	seenDir := maps.Clone(seedDirs)
-	seenFile := maps.Clone(seedFiles)
-	frontierDirs := slices.Sorted(maps.Keys(seedDirs))
-	frontierFiles := slices.Sorted(maps.Keys(seedFiles))
+	seenDir := maps.Clone(spec.seedDirs)
+	seenFile := maps.Clone(spec.seedFiles)
+	frontierDirs := slices.Sorted(maps.Keys(spec.seedDirs))
+	frontierFiles := slices.Sorted(maps.Keys(spec.seedFiles))
 	var out []Impact
 	for hop := 1; hop <= depth; hop++ {
 		var hopOut []Impact
-		frontierDirs, frontierFiles, hopOut = expandBlastHop(hop, frontierDirs, frontierFiles, seedDirs, seenDir, seenFile, revImp, coMap)
+		frontierDirs, frontierFiles, hopOut = expandBlastHop(hop, frontierDirs, frontierFiles, spec, seenDir, seenFile, revImp, coMap)
 		out = append(out, hopOut...)
 		if len(frontierDirs) == 0 && len(frontierFiles) == 0 {
 			break
@@ -512,10 +599,10 @@ func blastFrom(seeds []string, depth int, revImp, coMap map[string][]string) []I
 	return out
 }
 
-func expandBlastHop(hop int, fDirs, fFiles []string, seedDirs, seenDir, seenFile map[string]bool, revImp, coMap map[string][]string) (nextDirs, nextFiles []string, out []Impact) {
+func expandBlastHop(hop int, fDirs, fFiles []string, spec ownSpec, seenDir, seenFile map[string]bool, revImp, coMap map[string][]string) (nextDirs, nextFiles []string, out []Impact) {
 	add := func(file, reason, via string) {
 		dir := path.Dir(file)
-		if seenFile[file] || seedDirs[dir] {
+		if seenFile[file] || spec.matches(file, dir) {
 			return
 		}
 		seenFile[file] = true
@@ -539,21 +626,21 @@ func expandBlastHop(hop int, fDirs, fFiles []string, seedDirs, seenDir, seenFile
 	return nextDirs, nextFiles, out
 }
 
-func seedSets(seeds []string) (files, dirs map[string]bool) {
-	files, dirs = map[string]bool{}, map[string]bool{}
-	for _, s := range seeds {
-		s = strings.TrimSuffix(path.Clean(strings.TrimSuffix(s, "/**")), "/")
-		if s == "" || s == "." || strings.EqualFold(s, "none") {
-			continue
-		}
-		if path.Ext(s) != "" {
-			files[s] = true
-			dirs[path.Dir(s)] = true
-		} else {
-			dirs[s] = true
-		}
+func (g *Graph) loadIndexedFiles(ctx context.Context) ([]string, error) {
+	rows, err := g.db.QueryContext(ctx, `SELECT path FROM files`)
+	if err != nil {
+		return nil, err
 	}
-	return files, dirs
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 func (g *Graph) loadReverseImports(ctx context.Context) (map[string][]string, error) {
@@ -611,13 +698,17 @@ func (g *Graph) IndirectOverlaps(ctx context.Context, tasks []TaskOwns, depth in
 	if err != nil {
 		return nil, err
 	}
-	bSets := make([]struct{ files, dirs map[string]bool }, len(tasks))
+	indexed, err := g.loadIndexedFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	specs := make([]ownSpec, len(tasks))
 	for i, t := range tasks {
-		bSets[i].files, bSets[i].dirs = seedSets(t.Owns)
+		specs[i] = parseOwnSpec(t.Owns, indexed)
 	}
 	var out []IndirectOverlap
 	for i, a := range tasks {
-		impacts := blastFrom(a.Owns, depth, revImp, coMap)
+		impacts := blastFrom(specs[i], depth, revImp, coMap)
 		if len(impacts) == 0 {
 			continue
 		}
@@ -625,7 +716,7 @@ func (g *Graph) IndirectOverlaps(ctx context.Context, tasks []TaskOwns, depth in
 			if i == j {
 				continue
 			}
-			if ov, ok := matchIndirectOverlap(a.ID, b.ID, impacts, bSets[j].files, bSets[j].dirs); ok {
+			if ov, ok := matchIndirectOverlap(a.ID, b.ID, impacts, specs[j]); ok {
 				out = append(out, ov)
 			}
 		}
@@ -633,11 +724,11 @@ func (g *Graph) IndirectOverlaps(ctx context.Context, tasks []TaskOwns, depth in
 	return out, nil
 }
 
-func matchIndirectOverlap(fromID, toID string, impacts []Impact, bFiles, bDirs map[string]bool) (IndirectOverlap, bool) {
+func matchIndirectOverlap(fromID, toID string, impacts []Impact, toSpec ownSpec) (IndirectOverlap, bool) {
 	var hits []string
 	reason := ""
 	for _, imp := range impacts {
-		if bFiles[imp.Path] || bDirs[imp.Dir] {
+		if toSpec.matches(imp.Path, imp.Dir) {
 			hits = append(hits, imp.Path)
 			if reason == "" {
 				reason = imp.Reason
