@@ -184,33 +184,6 @@ const agyDefaultModel = "gemini-4-hydrogen-medium"
 // agyLoginDefaultEffort is the effort embedded when none is specified on agy's login path.
 const agyLoginDefaultEffort = "medium"
 
-// agyGatewayArg is model's Databricks name and --model; a non-Gemini id lacking databricks- runs the pin or default.
-func agyGatewayArg(model string) (base, arg string, err error) {
-	if agyForeign(model) {
-		return model, model, nil
-	}
-	base, effort, ok := agyGatewayBase(model)
-	if !ok {
-		if geminiNamed(model) {
-			return "", "", fmt.Errorf("gemini: %q is not a catalogued Gemini model; pass a catalogued id with --model", model)
-		}
-		rec, err := agentconfig.Settings(agentid.Gemini)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "gemini: agent settings unreadable, pins ignored: %v\n", err)
-		}
-		if base, effort, ok = agyGatewayBase(rec.Model); !ok {
-			if geminiNamed(rec.Model) {
-				return "", "", fmt.Errorf("gemini: the GEMINI_MODEL pin %q is not a catalogued Gemini model; fix or clear the pin", rec.Model)
-			}
-			base, effort, _ = agyGatewayBase(agyDefaultModel) // a non-Gemini pin must not leave base empty
-		}
-	}
-	if effort == "" {
-		return base, base, nil
-	}
-	return base, base + "-" + effort, nil
-}
-
 // agyForeign reports a non-Gemini Databricks endpoint id, which agy runs over the openai chat/completions wire.
 func agyForeign(id string) bool {
 	return strings.HasPrefix(id, models.DatabricksPrefix) && !geminiNamed(id)
@@ -258,7 +231,7 @@ func geminiAPIKey(ctx context.Context, p *providers.Provider, model string, h *a
 
 // geminiGateway runs agy on the router's /p/<profile>/gemini route; agy holds only a profile-scoped session token.
 func geminiGateway(ctx context.Context, p *providers.Provider, model string, h *agent.Headless) ([]string, []string, error) {
-	base, arg, err := agyGatewayArg(model)
+	base, arg, err := agyGatewayArg(p, model)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1001,7 +974,7 @@ func agyModelEffort(req agent.RunOptions, t providers.Target) (model, effort str
 	if !agent.GeminiGatewayRow(t.Provider) {
 		return gt.Model, ""
 	}
-	base, arg, err := agyGatewayArg(gt.Model) // gateway agy lists only the base id; the effort rides --effort
+	base, arg, err := agyGatewayArg(t.Provider, gt.Model) // gateway agy lists only the base id; the effort rides --effort
 	if err != nil {
 		return gt.Model, "" // geminiGateway refuses it before the launch
 	}

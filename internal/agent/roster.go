@@ -459,13 +459,17 @@ func agentModelPinContext(ctx context.Context, agent string) string {
 	return vault.GetAgentRecord(agent).Model
 }
 
-// recordPinElsewhere is true when the pin is the vault record's and the record's route provider is not t's.
+// recordPinElsewhere is true when the vault model pin belongs to a different provider (or implicit first-party) than t.
 func recordPinElsewhere(ctx context.Context, agent string, t providers.Target) bool {
 	if v, _ := providers.EnvModel(ctx, agent); v != "" || t.Provider == nil {
 		return false
 	}
-	rp := vault.GetAgentRecord(agent).Route.Provider
-	return rp != "" && t.Provider.Provider != "" && rp != t.Provider.Provider
+	rec := vault.GetAgentRecord(agent)
+	if rp := rec.Route.Provider; rp != "" && t.Provider.Provider != "" {
+		return rp != t.Provider.Provider
+	}
+	// A vault model stored with no provider/profile is a first-party default, never a Databricks pin.
+	return rec.Route.Provider == "" && rec.Route.Profile == "" && t.Provider.Preset == providers.PresetDatabricks
 }
 
 // PinnedTarget is t with the agent's pin as its model, spelled for t's provider, when it has one and the row serves it.

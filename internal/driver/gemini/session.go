@@ -18,6 +18,8 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/proxy"
+	"github.com/edotau/claude-code/internal/routing/agentconfig"
+	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -228,4 +230,65 @@ func execAgyModels(ctx context.Context, bin string) ([]string, error) {
 		return nil, err
 	}
 	return ParseAgyModels(out), nil
+}
+
+// GatewayEnvKeys lists every AGY_LLM_GATEWAY_* env var a routed Antigravity launch sets.
+var GatewayEnvKeys = []string{
+	"AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_API_KEY", "AGY_LLM_GATEWAY_WIRE_PROTOCOL",
+	"AGY_LLM_GATEWAY_MODELS", "AGY_LLM_GATEWAY_TIER_FLASH", "AGY_LLM_GATEWAY_TIER_PRO",
+	"AGY_LLM_GATEWAY_TIER_FLASH_LITE", "AGY_LLM_GATEWAY_HEADERS",
+	"AGY_LLM_GATEWAY_CA_CERT", "AGY_LLM_GATEWAY_PROXY_URL",
+}
+
+// agyGatewayArg resolves model to a Databricks name and --model, falling back to a served pin or discovered model.
+func agyGatewayArg(p *providers.Provider, model string) (base, arg string, err error) {
+	if agyForeign(model) {
+		return model, model, nil
+	}
+	base, effort, ok := agyGatewayBase(model)
+	if !ok {
+		if geminiNamed(model) {
+			return "", "", fmt.Errorf("gemini: %q is not a catalogued Gemini model; pass a catalogued id with --model", model)
+		}
+		base, effort, err = agyGatewayFallback(p)
+		if err != nil {
+			return "", "", err
+		}
+	}
+	if effort == "" {
+		return base, base, nil
+	}
+	return base, base + "-" + effort, nil
+}
+
+func agyGatewayFallback(p *providers.Provider) (base, effort string, err error) {
+	rec, rerr := agentconfig.Settings(agentid.Gemini)
+	if rerr != nil {
+		fmt.Fprintf(os.Stderr, "gemini: agent settings unreadable, pins ignored: %v\n", rerr)
+	}
+	other := pinFromOtherProvider(rec, p)
+	if b, e, ok := agyGatewayBase(rec.Model); ok {
+		if !other || p == nil || agent.FreshModelFinding("gemini", p, b, time.Now()) == nil {
+			return b, e, nil
+		}
+	} else if geminiNamed(rec.Model) && !other {
+		return "", "", fmt.Errorf("gemini: the GEMINI_MODEL pin %q is not a catalogued Gemini model; fix or clear the pin", rec.Model)
+	}
+	if p != nil {
+		if list := agyServedGemini(p, time.Now()); len(list) > 0 {
+			return list[0], "", nil
+		}
+	}
+	base, effort, _ = agyGatewayBase(agyDefaultModel)
+	return base, effort, nil
+}
+
+func pinFromOtherProvider(rec vault.AgentRecord, p *providers.Provider) bool {
+	if p == nil {
+		return false
+	}
+	if rec.Route.Provider == "" && rec.Route.Profile == "" {
+		return p.Preset == providers.PresetDatabricks
+	}
+	return rec.Route.Provider != "" && p.Provider != "" && rec.Route.Provider != p.Provider
 }

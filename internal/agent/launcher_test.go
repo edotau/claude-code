@@ -158,6 +158,49 @@ func TestAgentModelTargetPin(t *testing.T) {
 	}
 }
 
+func TestGeminiGatewayTargetScrubsFirstPartyPin(t *testing.T) {
+	vaulttest.Use(t)
+	vaulttest.Put(t, vault.Overlay, "providers", pinDbxRow)
+	reg, err := providers.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := reg.Providers["dev"]
+	now := time.Now()
+	if err := served.Save(served.Served{
+		Profile: dev.Name, FetchedAt: now,
+		Models: []served.ServedModel{
+			{ID: "databricks-gemini-3-8-flash", Ready: "READY"},
+			{ID: "databricks-gemini-4-argon", Ready: "READY"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.SetAgentRecord("gemini", vault.AgentRecord{
+		Model: "gemini-4-carbon-high",
+		Route: route.Route{Provider: "google", Profile: "antigravity"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := geminiGatewayTarget(t.Context(), "gemini", providers.Target{Provider: dev, Model: "claude-opus-5-5"})
+	if err != nil {
+		t.Fatalf("first-party pin should be scrubbed on Databricks, got err: %v", err)
+	}
+	if got.Model != "databricks-gemini-4-argon" {
+		t.Fatalf("got model = %q, want databricks-gemini-4-argon", got.Model)
+	}
+	// A broken pin saved explicitly under databricks must still be refused.
+	if err := vault.SetAgentRecord("gemini", vault.AgentRecord{
+		Model: "gemini-4-carbon-high",
+		Route: route.Route{Provider: "databricks", Profile: "dev"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := geminiGatewayTarget(t.Context(), "gemini", providers.Target{Provider: dev, Model: "claude-opus-5-5"}); err == nil {
+		t.Fatal("databricks-routed unserved pin should be refused")
+	}
+}
+
 func TestPlainPlanRefusesWorkspaceModel(t *testing.T) {
 	vaulttest.Use(t)
 	pathstest.FakeVendor(t, "codex", "exit 0")

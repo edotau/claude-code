@@ -22,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
+	"github.com/edotau/claude-code/internal/routing/served"
 )
 
 // IsTerminal is the TTY check, a seam tests swap.
@@ -696,21 +697,47 @@ func cliTarget(ctx context.Context, spec Schema, name string, reg *providers.Reg
 		return target, note, nil
 	}
 	if name == "gemini" {
-		gateway := GeminiGatewayRow(target.Provider)
-		if gateway && models.FamilyKind(target.Model) != models.FamilyGemini { // a non-Gemini session model is replaced silently
-			target.Model = router.DatabricksModel(name, models.Opus, target.Provider)
-		}
-		target = PinnedTarget(ctx, name, target)
-		if gateway && agentModelPinContext(ctx, name) != "" {
-			pin := router.SpellServed(target.Provider, agentModelPinContext(ctx, name), time.Now()) // PinnedTarget skips an unserved pin
-			if _, err := AcceptModel(name, target.Provider, pin, time.Now()); err != nil {
-				return target, note, err
-			}
-		}
-		return target, note, nil
+		target, err := geminiGatewayTarget(ctx, name, target)
+		return target, note, err
 	}
 	target, modelNote, err := spec.routedModel(ctx, RunOptions{}, target, false)
 	return target, joinNotes(note, modelNote), err
+}
+
+// geminiGatewayTarget scrubs a first-party pin that does not fit Databricks and resolves a served Gemini model.
+func geminiGatewayTarget(ctx context.Context, name string, target providers.Target) (providers.Target, error) {
+	gateway := GeminiGatewayRow(target.Provider)
+	now := time.Now()
+	if gateway && (models.FamilyKind(target.Model) != models.FamilyGemini || router.PinMisfit(target.Provider, target.Model, now)) {
+		if m := databricksGeminiModel(target.Provider, now); m != "" {
+			target.Model = m
+		}
+	}
+	target = PinnedTarget(ctx, name, target)
+	if gateway && agentModelPinContext(ctx, name) != "" && !recordPinElsewhere(ctx, name, target) {
+		pin := router.SpellServed(target.Provider, agentModelPinContext(ctx, name), now) // PinnedTarget skips an unserved pin
+		if _, err := AcceptModel(name, target.Provider, pin, now); err != nil {
+			return target, err
+		}
+	}
+	return target, nil
+}
+
+// databricksGeminiModel picks the strongest served Gemini model on p across tiers, else any READY Gemini endpoint.
+func databricksGeminiModel(p *providers.Provider, now time.Time) string {
+	for _, alias := range []string{models.Opus, models.Sonnet, models.Haiku} {
+		if m := router.DatabricksModel("gemini", alias, p); m != "" {
+			return m
+		}
+	}
+	if s, ok := served.Fresh(p.Name, now); ok {
+		for _, m := range s.Models {
+			if m.IsReady() && models.FamilyKind(m.ID) == models.FamilyGemini {
+				return m.ID
+			}
+		}
+	}
+	return ""
 }
 
 // launchProfile resolves the profile: --profile (passed through untouched), else the agent pin.
