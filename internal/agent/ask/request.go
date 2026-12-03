@@ -173,7 +173,7 @@ func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []strin
 	pos, code, done := parseAskArgs(fs, req.Args)
 	f.cli = typedFlags(fs)
 	p := reqParser{req: req, verb: verb, out: out, fs: fs, f: f, args: req.Args, pos: pos}
-	if !done && req.Format != "" {
+	if !done && req.Format != "" && p.f.waves == "" { // runWaves refuses a typed format under the argv format
 		p.f.format = req.Format
 		p.f.cli = appendTyped(p.f.cli, "format")
 	}
@@ -193,13 +193,18 @@ func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []strin
 	return p.fs, p.f, p.args, p.pos, 0, false
 }
 
+// fail prints err under the request's verb and returns code.
+func (p *reqParser) fail(err error, code int) int {
+	return failVerbTo(p.verb, p.out, p.f.format, p.f.conf.name, err, code)
+}
+
 // applyBrief expands either a typed Brief or --brief onto a fresh FlagSet.
 func (p *reqParser) applyBrief() (int, bool) {
 	if p.req.Brief == nil && p.f.brief == "" {
 		return 0, false
 	}
 	if p.req.Brief != nil && p.f.brief != "" {
-		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--brief cannot be combined with a brief file"), 2), true
+		return p.fail(errors.New("--brief cannot be combined with a brief file"), 2), true
 	}
 	var merged []string
 	var err error
@@ -215,7 +220,7 @@ func (p *reqParser) applyBrief() (int, bool) {
 	}
 	if err != nil {
 		p.fs, p.pos = nil, nil
-		return failAskTo(p.out, p.f.format, p.f.conf.name, err, 2), true
+		return p.fail(err, 2), true
 	}
 	return p.reparseBrief(merged)
 }
@@ -234,15 +239,15 @@ func (p *reqParser) reparseBrief(merged []string) (int, bool) {
 func (p *reqParser) runWaves() int {
 	switch {
 	case p.req.Brief != nil:
-		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--waves cannot take a brief file: the plan names each leaf's task"), 2)
+		return p.fail(errors.New("--waves cannot take a brief file: the plan names each leaf's task"), 2)
 	case p.req.Prompt != "":
-		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--waves cannot take a typed prompt: the plan names each leaf's task"), 2)
+		return p.fail(errors.New("--waves cannot take a typed prompt: the plan names each leaf's task"), 2)
 	case p.req.Workdir != "":
-		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--waves cannot take a typed workdir: each leaf runs in its own lane"), 2)
+		return p.fail(errors.New("--waves cannot take a typed workdir: each leaf runs in its own lane"), 2)
 	case p.req.Format != "":
-		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--waves cannot take a typed format: pass --format in the argv"), 2)
+		return p.fail(errors.New("--waves cannot take a typed format: pass --format in the argv"), 2)
 	case p.req.hasOverlay():
-		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--waves cannot take a typed overlay: pass --overlay in the argv"), 2)
+		return p.fail(errors.New("--waves cannot take a typed overlay: pass --overlay in the argv"), 2)
 	}
 	p.applyOverrides()
 	raw := p.req.Args
@@ -308,14 +313,14 @@ func (p *reqParser) applyPrompt() (int, bool) {
 	if p.req.Prompt != "" {
 		if len(p.pos) > 0 {
 			p.pos = nil
-			return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("prompt cannot be combined with positional task words"), 2), true
+			return p.fail(errors.New("prompt cannot be combined with positional task words"), 2), true
 		}
 		p.pos = []string{p.req.Prompt}
 		return 0, false
 	}
 	if err := refuseAgentWord(p.fs, p.args, p.pos); err != nil {
 		p.pos = nil
-		return failAskTo(p.out, p.f.format, p.f.conf.name, err, 2), true
+		return p.fail(err, 2), true
 	}
 	return 0, false
 }

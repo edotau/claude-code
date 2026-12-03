@@ -433,8 +433,13 @@ func verbFail(verb string, code int, format string, args ...any) int {
 
 // failAskTo writes the failure envelope to w (default os.Stdout) and returns code.
 func failAskTo(w io.Writer, format, agentName string, err error, code int) int {
+	return failVerbTo("ask", w, format, agentName, err, code)
+}
+
+// failVerbTo is failAskTo with the stderr line prefixed for verb.
+func failVerbTo(verb string, w io.Writer, format, agentName string, err error, code int) int {
 	printAskFailureTo(w, format, agentName, err)
-	return verbFail("ask", code, "%v", err)
+	return verbFail(verb, code, "%v", err)
 }
 
 // printAskFailureTo prints the typed failure envelope on w (default os.Stdout) when format is json.
