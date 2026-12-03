@@ -280,3 +280,50 @@ func BenchmarkLaneQueueContext(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkLaneQueueContextGit times the steady queue check with the real git tip-time seam over real lanes.
+func BenchmarkLaneQueueContextGit(b *testing.B) {
+	previous := laneTipTime
+	laneTipTime = worktree.HeadCommitTime
+	b.Cleanup(func() { laneTipTime = previous })
+	for _, count := range []int{1, 8} {
+		b.Run(fmt.Sprintf("lanes=%d", count), func(b *testing.B) {
+			hosttest.HermeticEnv(b)
+			main := paths.Canon(b.TempDir())
+			git := func(args ...string) {
+				b.Helper()
+				cmd := exec.Command("git", args...)
+				cmd.Dir = main
+				if out, err := cmd.CombinedOutput(); err != nil {
+					b.Fatalf("git %v: %v: %s", args, err, out)
+				}
+			}
+			git("init", "-q")
+			git("-c", "user.name=bench", "-c", "user.email=bench@example.org", "commit", "--allow-empty", "-qm", "init")
+			git("repack", "-ad")
+			root := paths.Canon(b.TempDir())
+			for index := range count {
+				branch := fmt.Sprintf("lane%d", index)
+				lane := filepath.Join(root, branch)
+				git("worktree", "add", "-q", "-b", branch, lane)
+				tip := laneTipTime(lane)
+				if tip <= 0 {
+					b.Fatalf("no commit time for %s", lane)
+				}
+				queued := worktree.QueuedLane{Lane: lane, Repo: main, Branch: branch, Reason: "uncommitted work", QueuedAt: tip}
+				if err := worktree.EnqueueWithin(10*time.Second, queued); err != nil {
+					b.Fatal(err)
+				}
+			}
+			if got := laneQueueContext(main, "bench"); got == "" {
+				b.Fatal("missing initial queue context")
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if got := laneQueueContext(main, "bench"); got != "" {
+					b.Fatalf("unchanged queue printed again: %q", got)
+				}
+			}
+		})
+	}
+}
