@@ -948,13 +948,7 @@ func fixPlanDraft(in *core.Input) (core.Result, bool) {
 // hookLockWait bounds how long a hook waits on a held lock; paths.WithFileLock's 2 minutes would stall the tool call.
 var hookLockWait = time.Second
 
-// Mirror (PostToolUse Write|Edit) copies each undated-draft write to its dated file; the first dest is recorded.
-func Mirror(in *core.Input, stderr io.Writer) int {
-	_, code := mirror(in, stderr)
-	return code
-}
-
-// MirrorResult is Mirror as a hook Result: a moved draft's new path reaches the model as additionalContext.
+// MirrorResult (PostToolUse Write|Edit) copies an undated draft to its dated file; a moved path reaches the model.
 func MirrorResult(in *core.Input) core.Result {
 	var b bytes.Buffer
 	note, code := mirror(in, &b)

@@ -257,19 +257,6 @@ func rosterHops(author string, cands []rosterHop) []Reviewer {
 	return out
 }
 
-// pickRoster skips pi (a runner), the author and unavailable agents, and labels a pick with the asked agent's name.
-func pickRoster(author, authorModel string, cands []rosterHop, fallback Reviewer) Reviewer {
-	for _, c := range cands {
-		if c.Name == agentid.Pi || c.Name == author || !c.OK {
-			continue
-		}
-		if r := pickReviewer(authorModel, []Reviewer{c.Hop}); !r.SameFamily {
-			return Reviewer{Agent: c.Name, Model: r.Model}
-		}
-	}
-	return fallback
-}
-
 // pickReviewer is the first other-family hop of the ladder in order; router.Aliases runs from the top tier down.
 func pickReviewer(authorModel string, hops []Reviewer) Reviewer {
 	author := router.ReviewFamily("", authorModel)

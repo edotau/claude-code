@@ -273,16 +273,7 @@ func TestAliasTier(t *testing.T) {
 	}
 }
 
-func TestCatalogThinkingAndDatabricksModels(t *testing.T) {
-	for id, want := range map[string]bool{
-		"databricks-gemini-4-argon": true,
-		"kimi-k3-1-pro":             true,
-		"databricks-gemma-3-12b":    false,
-	} {
-		if got := Thinking(id); got != want {
-			t.Errorf("Thinking(%q) = %v, want %v", id, got, want)
-		}
-	}
+func TestCatalogDatabricksModels(t *testing.T) {
 	for _, id := range []string{"databricks-gemma-3-12b", "databricks-meta-llama-3-1-8b-instruct", "databricks-meta-llama-3-3-70b-instruct"} {
 		if !IsKnownSpelling(id) {
 			t.Errorf("IsKnownSpelling(%q) = false, want true", id)

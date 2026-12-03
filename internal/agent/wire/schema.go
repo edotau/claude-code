@@ -596,9 +596,6 @@ type SubtreeIndex struct {
 	SubtreeIndex []SubtreeContract `json:"subtree_index"`
 }
 
-// SubtreeIndexSchema returns the JSON Schema for SubtreeIndex, the index a Handback embeds.
-func SubtreeIndexSchema() string { return SchemaFor[SubtreeIndex]() }
-
 // handbackSchemas is the Handback schema without and with the changes key required.
 var handbackSchemas = sync.OnceValue(func() [2]string {
 	base := SchemaFor[Handback]()

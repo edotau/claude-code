@@ -27,7 +27,7 @@ func TestMirrorConcurrentFirstWriteUsesOneDestination(t *testing.T) {
 	for range 24 {
 		wg.Go(func() {
 			<-start
-			Mirror(in, &bytes.Buffer{})
+			MirrorResult(in)
 		})
 	}
 	close(start)
@@ -46,11 +46,10 @@ func TestMirrorRecordFailureDropsClaim(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := core.ParseInput(strings.NewReader(writePayload(t, "Write", cfg, draft, planTemplate)))
-	var stderr bytes.Buffer
-	Mirror(in, &stderr)
+	res := MirrorResult(in)
 	files, err := filepath.Glob(filepath.Join(plans.Home(cfg), dateStamp()+"-*.md"))
-	if err != nil || len(files) != 0 || !strings.Contains(stderr.String(), "plan-mirror:") {
-		t.Fatalf("failed record left mirrors %v, err %v, stderr %q", files, err, stderr.String())
+	if err != nil || len(files) != 0 || !strings.Contains(res.Stderr, "plan-mirror:") {
+		t.Fatalf("failed record left mirrors %v, err %v, stderr %q", files, err, res.Stderr)
 	}
 }
 
@@ -310,9 +309,8 @@ func TestHooksDegradeWhenLockHeld(t *testing.T) {
 	holdLock(t, filepath.Join(paths.StateDir(), "plan-mirror"))
 	hookLockWait = 20 * time.Millisecond
 
-	var mirror bytes.Buffer
 	in := core.ParseInput(strings.NewReader(writePayload(t, "Write", cfg, draft, planTemplate)))
-	if code := Mirror(in, &mirror); code != core.ExitProceed || !strings.Contains(mirror.String(), "plan-mirror:") {
-		t.Errorf("Mirror = %d, stderr %q, want proceed with a plan-mirror line", code, mirror.String())
+	if res := MirrorResult(in); res.ExitCode != core.ExitProceed || !strings.Contains(res.Stderr, "plan-mirror:") {
+		t.Errorf("MirrorResult = %d, stderr %q, want proceed with a plan-mirror line", res.ExitCode, res.Stderr)
 	}
 }

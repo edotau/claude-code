@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,55 +100,6 @@ func pendingEpochs(body string) (map[string]benchmarkEpoch, error) {
 		}
 	}
 	return epochs, nil
-}
-
-// ApplyPending applies a landed lane's baselines against source in top; repeat calls leave completed rows alone.
-func ApplyPending(top, lane string) error {
-	if !filepath.IsAbs(top) || !paths.SafeName(lane) {
-		return errors.New("apply pending needs an absolute repository root and lane slug")
-	}
-	return paths.WithFileLockWithin(pendingFile(), rollingLock, func() error {
-		return applyLanePending(top, lane)
-	})
-}
-
-func applyLanePending(top, lane string) error {
-	state, err := readPending()
-	if err != nil {
-		return err
-	}
-	for i, row := range state.Rows {
-		if row.Lane != lane || row.Status != "pending" {
-			continue
-		}
-		status, err := applyPendingRow(top, row)
-		if err != nil {
-			return fmt.Errorf("apply pending %s %s: %w", lane, row.Pkg, err)
-		}
-		state.Rows[i].Status = status
-		if err := writePending(state); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func applyPendingRow(top string, row pendingRow) (string, error) {
-	recorded, err := pendingEpochs(row.Body)
-	if err != nil {
-		return "", err
-	}
-	current, err := benchmarkEpochs(top, row.Pkg)
-	if err != nil {
-		return "", err
-	}
-	if !maps.Equal(recorded, current) {
-		return "dropped", nil
-	}
-	if err := writeRolling(filepath.Join(benchRoot(), PkgDirName(row.Pkg)), []byte(row.Body)); err != nil {
-		return "", err
-	}
-	return "applied", nil
 }
 
 func runPending(l loopOpts, asJSON bool, w io.Writer) error {

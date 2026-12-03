@@ -157,7 +157,6 @@ func TestLoginForward(t *testing.T) {
 		flag, spec string
 	}{
 		{withForward(base, 8030), "-L", "8030:localhost:8030"},
-		{withReverseForward(base, 8040, 8030), "-R", "8040:localhost:8030"},
 	} {
 		want := []string{"ssh", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ExitOnForwardFailure=yes",
 			tc.flag, tc.spec, "-o", "ControlMaster=auto", "--", "devhost", "x"}

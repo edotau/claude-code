@@ -108,23 +108,6 @@ func (r Runner) Run(ctx context.Context, p Pipeline) (RunResult, error) {
 	return res, nil
 }
 
-// RunParallel runs independent pipelines concurrently, one goroutine each; results keep input order.
-func (r Runner) RunParallel(ctx context.Context, pipelines []Pipeline) ([]RunResult, error) {
-	results, errs := make([]RunResult, len(pipelines)), make([]error, len(pipelines))
-	var wg sync.WaitGroup
-	for i, p := range pipelines {
-		wg.Go(func() {
-			res, err := r.Run(ctx, p)
-			results[i] = res
-			if err != nil {
-				errs[i] = fmt.Errorf("pipeline %d (%s): %w", i, p.ID, err)
-			}
-		})
-	}
-	wg.Wait()
-	return results, errors.Join(errs...)
-}
-
 // runStage runs st's check rounds, with OnFail.Repair between failed rounds.
 func (r Runner) runStage(ctx context.Context, p Pipeline, st Stage) (StageResult, error) {
 	sr := StageResult{StageID: st.ID}

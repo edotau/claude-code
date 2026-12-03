@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func pendingFixture(t *testing.T, pkg string) (string, string) {
@@ -30,77 +29,6 @@ func pendingFixture(t *testing.T, pkg string) (string, string) {
 		t.Fatal(err)
 	}
 	return top, after
-}
-
-func TestApplyPending(t *testing.T) {
-	for _, stale := range []bool{false, true} {
-		t.Run(map[bool]string{false: "applied", true: "dropped"}[stale], func(t *testing.T) {
-			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-			top, after := pendingFixture(t, "internal/p")
-			for _, lane := range []string{"bench-p", "other"} {
-				if err := recordPending(loopOpts{pkg: "internal/p", lane: lane, sha: "abc", after: after}, time.Now()); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if stale {
-				file := filepath.Join(top, "internal/p/bench_test.go")
-				if err := os.WriteFile(file, []byte("package p\n"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := ApplyPending(top, "bench-p"); err != nil {
-				t.Fatal(err)
-			}
-			checkPendingApplied(t, top, after, stale)
-		})
-	}
-}
-
-func checkPendingApplied(t *testing.T, top, after string, stale bool) {
-	t.Helper()
-	state, err := readPending()
-	want := "applied"
-	if stale {
-		want = "dropped"
-	}
-	if err != nil || len(state.Rows) != 2 {
-		t.Fatalf("state = %+v, %v", state, err)
-	}
-	if got := state.Rows[0].Status + "," + state.Rows[1].Status; got != want+",pending" {
-		t.Fatalf("statuses = %s", got)
-	}
-	checkPendingBaseline(t, after, stale)
-	checkPendingRepeat(t, top)
-}
-
-func checkPendingRepeat(t *testing.T, top string) {
-	t.Helper()
-	before, err := os.Stat(pendingFile())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := ApplyPending(top, "bench-p"); err != nil {
-		t.Fatal(err)
-	}
-	next, err := os.Stat(pendingFile())
-	if err != nil || !os.SameFile(before, next) || before.ModTime() != next.ModTime() {
-		t.Fatalf("repeat rewrote state: %v", err)
-	}
-}
-
-func checkPendingBaseline(t *testing.T, after string, stale bool) {
-	t.Helper()
-	got, err := os.ReadFile(filepath.Join(benchRoot(), "p", "rolling.txt"))
-	if stale {
-		if !os.IsNotExist(err) {
-			t.Fatalf("stale baseline applied: %q, %v", got, err)
-		}
-		return
-	}
-	body, readErr := os.ReadFile(after)
-	if err != nil || readErr != nil || string(body) != string(got) {
-		t.Fatalf("baseline differs: %q, %v, %v", got, err, readErr)
-	}
 }
 
 func TestPendingCLI(t *testing.T) {

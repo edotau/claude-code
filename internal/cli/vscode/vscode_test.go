@@ -642,28 +642,3 @@ func TestForPlatformResolvesKey(t *testing.T) {
 		t.Errorf("forPlatform changed its input: %v", in[0])
 	}
 }
-
-func TestChatKeybindingJSON(t *testing.T) {
-	for goos, wantKey := range map[string]string{
-		"darwin":  "cmd+shift+m",
-		"linux":   "ctrl+shift+m",
-		"windows": "ctrl+shift+m",
-	} {
-		raw, err := ChatKeybindingJSON(goos)
-		if err != nil {
-			t.Fatalf("%s: ChatKeybindingJSON: %v", goos, err)
-		}
-		var entry map[string]any
-		if err := json.Unmarshal(raw, &entry); err != nil {
-			t.Fatalf("%s: unmarshal: %v", goos, err)
-		}
-		if entry["key"] != wantKey || entry["mac"] != nil ||
-			entry["command"] != "workbench.action.terminal.sendSequence" {
-			t.Errorf("%s: entry = %v, want key %q", goos, entry, wantKey)
-		}
-		args, _ := entry["args"].(map[string]any)
-		if args["text"] != "claude-code agents msg --tui\r" {
-			t.Errorf("%s: args = %v", goos, args)
-		}
-	}
-}

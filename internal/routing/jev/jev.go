@@ -168,21 +168,6 @@ func Agent(ctx context.Context, brief string) (Result, error) {
 	return one(ctx, Clip(brief), "agent", json.RawMessage(agentQuestion), Agents...)
 }
 
-// Classify asks tier and agent together in one request.
-func Classify(ctx context.Context, brief string) (tier Result, agent Result, err error) {
-	res, body, err := ask(ctx, Clip(brief), map[string]json.RawMessage{
-		"tier": assets.JevTier(), "agent": json.RawMessage(agentQuestion),
-	})
-	if err != nil {
-		return res, res, err
-	}
-	t, terr := parse(body, "tier", "fast", "standard", "deep")
-	a, aerr := parse(body, "agent", Agents...)
-	tier = Result{Pick: t.Choice, Confidence: topProb(t), Ms: res.Ms, Probs: t.Probabilities}
-	agent = Result{Pick: a.Choice, Confidence: topProb(a), Ms: res.Ms}
-	return tier, agent, errors.Join(terr, aerr)
-}
-
 // Needs asks whether task b needs task a's result first; Pick is "yes" or "no".
 func Needs(ctx context.Context, a, b string) (Result, error) {
 	state := "Task A:\n" + Clip(a) + "\n\nTask B:\n" + Clip(b)

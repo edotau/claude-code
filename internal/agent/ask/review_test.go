@@ -283,24 +283,6 @@ func TestReviewLaneModelFromOverlay(t *testing.T) {
 	}
 }
 
-// The roster fallback skips pi, the author and unavailable agents, judges by model and names the asked agent.
-func TestPickRoster(t *testing.T) {
-	flagged := Reviewer{Agent: "claude", Model: "opus", SameFamily: true}
-	cands := []rosterHop{
-		{Name: "pi", Hop: Reviewer{Agent: "pi", Model: "databricks-gpt-6-astra"}, OK: true},
-		{Name: "claude", Hop: Reviewer{Agent: "claude", Model: "databricks-gpt-6-astra"}, OK: true},
-		{Name: "copilot", Hop: Reviewer{Agent: "copilot", Model: "claude-sonnet-5-5"}, OK: true},
-		{Name: "gemini", OK: false},
-		{Name: "codex", Hop: Reviewer{Agent: "pi", Model: "databricks-gpt-6-astra"}, OK: true},
-	}
-	if got := pickRoster("claude", "claude-opus-5-5", cands, flagged); got != (Reviewer{Agent: "codex", Model: "databricks-gpt-6-astra"}) {
-		t.Errorf("pick = %+v, want codex on astra", got)
-	}
-	if got := pickRoster("claude", "claude-opus-5-5", cands[:4], flagged); got != flagged {
-		t.Errorf("no other family: %+v, want the flagged fallback", got)
-	}
-}
-
 func TestPickReviewer(t *testing.T) {
 	own := Reviewer{Agent: "claude", Model: "claude-sonnet-5-5"}
 	ws := Reviewer{Agent: "agentx", Model: "zeta-9-big"}

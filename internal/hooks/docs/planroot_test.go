@@ -30,8 +30,8 @@ func writeRun(t *testing.T, cwd, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code := Mirror(core.ParseInput(bytes.NewReader(b)), &bytes.Buffer{}); code != core.ExitProceed {
-		t.Fatalf("Mirror = %d", code)
+	if res := MirrorResult(core.ParseInput(bytes.NewReader(b))); res.ExitCode != core.ExitProceed {
+		t.Fatalf("MirrorResult = %d", res.ExitCode)
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -473,17 +472,4 @@ func tightenMode(path string) {
 	if err := os.Chmod(path, 0o600); err != nil {
 		fmt.Fprintf(os.Stderr, "vault: %s is mode %04o and chmod 0600 failed: %v\n", path, fi.Mode().Perm(), err)
 	}
-}
-
-// SnapshotTo copies the vault at path to w in one read txn (R8); its own bbolt.DB, not View, so it never nests.
-func SnapshotTo(path string, w io.Writer) error {
-	db, err := openReadOnly(path)
-	if err != nil {
-		return err
-	}
-	defer db.Close()
-	return db.View(func(tx *bbolt.Tx) error {
-		_, err := tx.WriteTo(w)
-		return err
-	})
 }

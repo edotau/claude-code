@@ -12,18 +12,15 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"go.etcd.io/bbolt"
 	bolterrors "go.etcd.io/bbolt/errors"
 )
 
@@ -590,7 +587,7 @@ var txOpeners = map[string]bool{"View": true, "ViewAt": true, "Update": true, "U
 // the Phase 1/1b review asked for instead).
 var bannedInCallback = map[string]bool{
 	"View": true, "ViewAt": true, "Update": true, "UpdateSealed": true,
-	"MasterKey": true, "EnsureKey": true, "ReadSecret": true, "RotateKey": true, "SnapshotTo": true,
+	"MasterKey": true, "EnsureKey": true, "ReadSecret": true, "RotateKey": true,
 }
 
 // TestNoNestedVaultOpens statically walks every non-test .go file in this package for a func
@@ -683,122 +680,6 @@ func TestNoNestedVaultOpensCatchesIntroducedNesting(t *testing.T) {
 	if violations := findNestedOpens(t, dir); len(violations) == 0 {
 		t.Fatal("injected nested View() inside an Update callback was not detected — the guard has no teeth")
 	}
-}
-
-func TestSnapshotToConsistent(t *testing.T) {
-	synctest.Test(t, checkSnapshotWithWriter)
-}
-
-func checkSnapshotWithWriter(t *testing.T) {
-	phase1bRing(t)
-	const base = 64
-	if err := Update(func(tx *Tx) error {
-		for i := range base {
-			if err := tx.PutRecord(fmt.Sprintf("TOKEN_%03d", i), Record{Prefix: fmt.Sprintf("value-%d", i), Len: i + 1}); err != nil {
-				return err
-			}
-		}
-		return tx.Put(Meta, "record_count", strconv.Itoa(base))
-	}); err != nil {
-		t.Fatal(err)
-	}
-	snapshot := filepath.Join(t.TempDir(), "snapshot.db")
-	f, err := os.OpenFile(snapshot, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	startWriter := sync.OnceFunc(func() {
-		go func() { done <- appendSnapshotRecord(base) }()
-		synctest.Wait()
-		select {
-		case <-done:
-			t.Error("writer returned while the snapshot read transaction was open")
-			done <- nil
-		default:
-		}
-	})
-	err = SnapshotTo(Path(), snapshotOutput(func(p []byte) (int, error) {
-		startWriter()
-		return f.Write(p)
-	}))
-	closeErr := f.Close()
-	if err != nil || closeErr != nil {
-		t.Fatalf("snapshot=%v close=%v", err, closeErr)
-	}
-	writerErr := <-done
-	if writerErr != nil {
-		t.Fatal(writerErr)
-	}
-	checkSnapshotGeneration(t, snapshot, base)
-	checkSnapshotMissingSource(t)
-}
-
-// checkSnapshotMissingSource asserts SnapshotTo from an absent vault fails with fs.ErrNotExist.
-func checkSnapshotMissingSource(t *testing.T) {
-	t.Helper()
-	missing, err := os.CreateTemp(t.TempDir(), "missing-snapshot")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer missing.Close()
-	if err := SnapshotTo(filepath.Join(t.TempDir(), "absent.db"), missing); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing snapshot source = %v, want fs.ErrNotExist", err)
-	}
-}
-
-type snapshotOutput func([]byte) (int, error)
-
-func (w snapshotOutput) Write(p []byte) (int, error) { return w(p) }
-
-func appendSnapshotRecord(n int) error {
-	return Update(func(tx *Tx) error {
-		if err := tx.PutRecord(fmt.Sprintf("TOKEN_%03d", n), Record{Prefix: fmt.Sprintf("value-%d", n), Len: n + 1}); err != nil {
-			return err
-		}
-		return tx.Put(Meta, "record_count", strconv.Itoa(n+1))
-	})
-}
-
-func checkSnapshotGeneration(t *testing.T, snapshot string, base int) {
-	t.Helper()
-	db, err := bbolt.Open(snapshot, 0600, &bbolt.Options{ReadOnly: true, Timeout: time.Second})
-	if err != nil {
-		t.Fatalf("snapshot does not open read-only: %v", err)
-	}
-	defer db.Close()
-	if err := db.View(func(tx *bbolt.Tx) error { return snapshotGenerationErr(tx, base) }); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// snapshotGenerationErr reports a snapshot whose record_count, record count or record contents disagree.
-func snapshotGenerationErr(tx *bbolt.Tx, base int) error {
-	records := tx.Bucket([]byte(Secrets))
-	meta := tx.Bucket([]byte(Meta))
-	if records == nil || meta == nil {
-		return errors.New("snapshot missing records or metadata bucket")
-	}
-	count, err := strconv.Atoi(string(meta.Get([]byte("record_count"))))
-	if err != nil || count != base || records.Stats().KeyN != count {
-		return fmt.Errorf("snapshot is not a committed generation: count=%d records=%d err=%v",
-			count, records.Stats().KeyN, err)
-	}
-	return snapshotRecordsErr(&Tx{tx}, count)
-}
-
-// snapshotRecordsErr reports the first of TOKEN_000..count-1 that is missing or holds the wrong prefix/len.
-func snapshotRecordsErr(tx *Tx, count int) error {
-	for i := range count {
-		r, ok, rerr := tx.Record(fmt.Sprintf("TOKEN_%03d", i))
-		if rerr != nil {
-			return rerr
-		}
-		if !ok || r.Prefix != fmt.Sprintf("value-%d", i) || r.Len != i+1 {
-			return fmt.Errorf("snapshot lost/corrupted record %d: %+v found=%t", i, r, ok)
-		}
-	}
-	return nil
 }
 
 // useLockedVault points at a fresh vault with no env key and a dark keyring that records every lookup.

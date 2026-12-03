@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -64,30 +63,6 @@ func Explicit(fs *flag.FlagSet, name string) bool {
 		}
 	})
 	return explicit
-}
-
-// ExtractBool pulls a `--name[=bool]` out of args before any "--"; stdlib flag needs them before positionals.
-func ExtractBool(args []string, name string) (bool, []string) {
-	flag := "--" + name
-	found := false
-	rest := make([]string, 0, len(args))
-	for i, a := range args {
-		if a == "--" {
-			return found, append(rest, args[i:]...)
-		}
-		if a == flag {
-			found = true
-			continue
-		}
-		if v, ok := strings.CutPrefix(a, flag+"="); ok {
-			if b, err := strconv.ParseBool(v); err == nil {
-				found = b
-				continue
-			}
-		}
-		rest = append(rest, a)
-	}
-	return found, rest
 }
 
 // Fail prints a one-line error and returns exit code 1, or 3 when an argument is an auth failure.

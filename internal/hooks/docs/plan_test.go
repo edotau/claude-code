@@ -364,8 +364,8 @@ func mirrorPayload(t *testing.T, tool, cwd, path string) string {
 // mirrorRun feeds one docs-plan Write PostToolUse for tool/path and requires the hook to fail open.
 func mirrorRun(t *testing.T, label, tool, cwd, path string) {
 	t.Helper()
-	if code := Mirror(core.ParseInput(strings.NewReader(mirrorPayload(t, tool, cwd, path))), &bytes.Buffer{}); code != core.ExitProceed {
-		t.Fatalf("%s = %d", label, code)
+	if res := MirrorResult(core.ParseInput(strings.NewReader(mirrorPayload(t, tool, cwd, path)))); res.ExitCode != core.ExitProceed {
+		t.Fatalf("%s = %d", label, res.ExitCode)
 	}
 }
 
@@ -827,7 +827,7 @@ func BenchmarkMirrorUnchangedDraft(b *testing.B) {
 	payload := mirrorPayloadJSON(draft, repo)
 	b.ReportAllocs()
 	for b.Loop() {
-		Mirror(core.ParseInput(strings.NewReader(payload)), &bytes.Buffer{})
+		MirrorResult(core.ParseInput(strings.NewReader(payload)))
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	_ "github.com/edotau/claude-code/internal/platform/nonet"
 
 	"context"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -201,36 +200,6 @@ func TestJevBackoffIgnoresCallerCancel(t *testing.T) {
 
 const phase11Answers = `{"answers":{"tier":{"choice":"fast","probabilities":{"fast":0.9,"deep":0.1}},"agent":{"choice":"codex","probabilities":{"codex":0.95,"claude":0.05}}}}`
 
-// phase11RequestOK reports whether r is the one combined tier+agent request for "rename x".
-func phase11RequestOK(r *http.Request) bool {
-	var in struct {
-		State     string                     `json:"state"`
-		Questions map[string]json.RawMessage `json:"questions"`
-	}
-	if json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Questions) != 2 {
-		return false
-	}
-	return string(in.Questions["agent"]) == agentQuestion && len(in.Questions["tier"]) != 0 &&
-		in.State == "rename x" && r.URL.Path == "/v1/systemone"
-}
-
-func TestPhase11ClassifyOneRequest(t *testing.T) {
-	isolate(t)
-	var hits atomic.Int32
-	serve(t, func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		if !phase11RequestOK(r) {
-			t.Errorf("unexpected request at %s", r.URL.Path)
-		}
-		reply(phase11Answers)(w, r)
-	})
-	tier, agent, err := Classify(context.Background(), "rename x")
-	if err != nil || hits.Load() != 1 || tier.Pick != "fast" || tier.Confidence != 0.9 ||
-		agent.Pick != "codex" || agent.Confidence != 0.95 || tier.Ms != agent.Ms {
-		t.Fatalf("tier=%+v agent=%+v err=%v hits=%d", tier, agent, err, hits.Load())
-	}
-}
-
 func TestPhase11ProbeAddrIPv6(t *testing.T) {
 	for in, want := range map[string]string{
 		"http://[::1]":         "[::1]:80",
@@ -286,7 +255,7 @@ func TestPhase11SlowBackoffShared(t *testing.T) {
 	})
 	target := os.Getenv(urlEnv)
 	for i := range 2 {
-		if _, _, err := Classify(context.Background(), "rename x"); err != nil {
+		if _, err := Tier(context.Background(), "rename x"); err != nil {
 			t.Fatal(err)
 		}
 		backoffMemory.Lock()
@@ -296,7 +265,7 @@ func TestPhase11SlowBackoffShared(t *testing.T) {
 			t.Fatalf("after call %d: backedOff=%v", i+1, got)
 		}
 	}
-	if _, _, err := Classify(context.Background(), "rename y"); Class(err) != ClassDown || hits.Load() != 2 {
+	if _, err := Tier(context.Background(), "rename y"); Class(err) != ClassDown || hits.Load() != 2 {
 		t.Fatalf("backoff: %v hits=%d", err, hits.Load())
 	}
 	*now = now.Add(backoffTTL + time.Second)

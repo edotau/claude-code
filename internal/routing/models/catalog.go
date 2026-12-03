@@ -187,12 +187,6 @@ func IsKnownSpelling(s string) bool {
 // AliasOf returns the alias a canonical id currently backs, or "" when none.
 func AliasOf(canonical string) string { return load().aliasOf[canonical] }
 
-// Thinking reports whether id's catalog entry declares thinking/reasoning support.
-func Thinking(id string) bool {
-	canonical, _, ok := Resolve(id)
-	return ok && load().byID[canonical].Thinking
-}
-
 // Limits resolves id like Resolve and returns the catalog limits
 func Limits(id string) (TokenLimits, bool) {
 	canonical, _, ok := Resolve(id)
