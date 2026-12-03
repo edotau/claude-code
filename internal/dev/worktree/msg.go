@@ -299,10 +299,8 @@ func readChatTail(logPath string) (tail []byte, truncated bool, err error) {
 		return nil, false, err
 	}
 	start := max(int64(0), fi.Size()-msgTailBytes)
-	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		return nil, false, err
-	}
-	tail, err = io.ReadAll(f)
+	// Section bound keeps appends landing after Stat out of the read (cap holds under concurrent writers).
+	tail, err = io.ReadAll(io.NewSectionReader(f, start, fi.Size()-start))
 	return tail, start > 0, err
 }
 
@@ -314,6 +312,9 @@ func chatLastSeq(logPath string) (int64, bool) {
 	}
 	if len(raw) == 0 {
 		return 0, true // empty log
+	}
+	if raw[len(raw)-1] != '\n' {
+		return 0, false // unterminated final line (append in flight): fall back to full locked scan
 	}
 	tail := bytes.TrimRight(raw, "\r\n ")
 	if len(tail) == 0 {
