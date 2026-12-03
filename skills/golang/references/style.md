@@ -38,8 +38,8 @@ file by a `//go:build go1.N` constraint; the installed toolchain does not count.
 - Both directions are errors: recommending a feature the floor cannot compile, and calling an older idiom obsolete
   in a module whose floor cannot reach the replacement.
 - Never raise the `go` directive to reach a helper: it binds every dependent of the module.
-- `stdversion` reports standard library symbols newer than the floor; `go vet` runs it, and `go test` does by
-  default since Go 1.27. It covers library symbols only: language features and behavior changes are gated by hand.
+- `stdversion` reports standard library symbols newer than the floor; `go vet` runs it, and `go test` has run a high-confidence
+  subset of vet since Go 1.10, and `stdversion` joined that subset in Go 1.27. It covers library symbols only: language features and behavior changes are gated by hand.
 
 | Floor | Feature |
 | --- | --- |
@@ -48,7 +48,7 @@ file by a `//go:build go1.N` constraint; the installed toolchain does not count.
 | 1.24 | `os.Root`, the `tool` directive |
 | 1.25 | `sync.WaitGroup.Go` |
 | 1.26 | `new(expr)` for optional pointer fields (below: `v := expr; &v`), `errors.AsType[T]` (below: `errors.As`) |
-| 1.27 | `goroutineleak` profile, `strings.CutLast`, `stdversion` in `go test` |
+| 1.27 | `goroutineleak` profile, `strings.CutLast`, `stdversion` in `go test`'s vet subset |
 
 ## Naming
 
