@@ -449,7 +449,7 @@ func postMsg(room, text, from string, files []string) (sender, body string, seq 
 	body = text
 	if text != "" || len(files) == 0 { // a file-only post has no text: do not wait on stdin for one
 		var err error
-		if body, err = resolveAskPrompt(text); err != nil {
+		if body, err = ResolveAskPrompt(text); err != nil {
 			return sender, "", 0, helptext.Fail("agents msg: %v", err)
 		}
 	}
@@ -614,7 +614,7 @@ func ServeHarness(from string) int {
 	tools := msgTools(sender)
 	for _, spec := range acts.Table() {
 		tools = append(tools, mcpstdio.Tool{Name: spec.Name, Description: spec.Description, InputSchema: spec.Schema,
-			Call: func(ctx context.Context, raw json.RawMessage) (string, error) { return runTableAction(ctx, spec, raw) }})
+			Call: func(ctx context.Context, raw json.RawMessage) (string, error) { return RunTableAction(ctx, spec, raw) }})
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
@@ -627,7 +627,7 @@ func ServeHarness(from string) int {
 
 // Send is `agents send`: a live turn, or a resume of a finished dispatch; exit 1 unless ok.
 func Send(id, task, format string, timeout time.Duration) int {
-	prompt, err := resolveAskPrompt(task)
+	prompt, err := ResolveAskPrompt(task)
 	if err != nil {
 		return helptext.Fail("agents send: %v", err)
 	}

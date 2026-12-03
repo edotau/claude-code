@@ -176,7 +176,7 @@ func TestResolveAskPromptBoundsStdin(t *testing.T) {
 	readerDone := make(chan struct{})
 	go func() {
 		defer close(readerDone)
-		prompt, err := resolveAskPrompt("-")
+		prompt, err := ResolveAskPrompt("-")
 		results <- result{prompt, err}
 	}()
 	t.Cleanup(func() { _ = r.Close(); <-readerDone })

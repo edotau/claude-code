@@ -544,7 +544,7 @@ func (r *askRun) loopGoal() (string, loopFile, error) {
 		st, err := loadLoop(r.f.loopResume)
 		return st.Goal, st, err
 	}
-	goal, err := resolveAskPrompt(strings.Join(r.pos, " "))
+	goal, err := ResolveAskPrompt(strings.Join(r.pos, " "))
 	if err != nil || strings.TrimSpace(goal) == "" {
 		return "", loopFile{}, cmp.Or(err, errors.New("--loop needs a goal: give it as the task"))
 	}

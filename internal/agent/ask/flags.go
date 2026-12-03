@@ -536,8 +536,8 @@ func readFramedPrompt(in io.Reader) (*bufio.Reader, string, error) {
 	return rd, strings.TrimSuffix(p, "\x00"), nil
 }
 
-// resolveAskPrompt reads stdin when the prompt is empty or the literal "-".
-func resolveAskPrompt(prompt string) (string, error) {
+// ResolveAskPrompt reads stdin when the prompt is empty or the literal "-".
+func ResolveAskPrompt(prompt string) (string, error) {
 	if prompt != "" && prompt != "-" {
 		return prompt, nil
 	}
@@ -753,7 +753,7 @@ func (r *askRun) readPrompt() (*bufio.Reader, string, error) {
 	if r.f.stdinFramed {
 		return readFramedPrompt(os.Stdin)
 	}
-	prompt, err := resolveAskPrompt(r.prompt)
+	prompt, err := ResolveAskPrompt(r.prompt)
 	return nil, agent.WithTier(prompt, r.conf.tier), err
 }
 

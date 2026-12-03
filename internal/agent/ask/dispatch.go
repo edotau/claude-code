@@ -491,7 +491,7 @@ func (r *askRun) guardResubmit() (int, bool) {
 	if f.retry != "" || f.job != "" || f.stdinFramed || f.live || r.persona != nil {
 		return 0, false
 	}
-	prompt, err := resolveAskPrompt(r.prompt)
+	prompt, err := ResolveAskPrompt(r.prompt)
 	if err != nil {
 		return failAsk(f.format, c.name, err), true
 	}

@@ -78,7 +78,7 @@ func (r *askRun) carryMode() (int, bool) {
 	if err := carryCheck(r); err != nil {
 		return r.fail(err, 2)
 	}
-	prompt, err := resolveAskPrompt(strings.Join(r.pos, " ")) // stdin passes through byte-identical, capped
+	prompt, err := ResolveAskPrompt(strings.Join(r.pos, " ")) // stdin passes through byte-identical, capped
 	if err != nil {
 		return r.fail(err, 1)
 	}

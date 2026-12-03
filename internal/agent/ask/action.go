@@ -279,8 +279,8 @@ func finishAction(rec *agent.Record, buf, stderr *capBuffer, runErr error, took 
 // Only one gate per server may run at a time; waiting also consumes the tools timeout.
 var tableGateSlot = make(chan struct{}, 1)
 
-// runTableAction runs a table action in this binary under the dispatch tools timeout; a failure carries the output.
-func runTableAction(ctx context.Context, spec acts.Spec, raw json.RawMessage) (string, error) {
+// RunTableAction runs a table action in this binary under the dispatch tools timeout; a failure carries the output.
+func RunTableAction(ctx context.Context, spec acts.Spec, raw json.RawMessage) (string, error) {
 	argv, err := spec.Argv(raw)
 	if err != nil {
 		return "", err
