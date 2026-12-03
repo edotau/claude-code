@@ -375,7 +375,7 @@ func spawnJob(who, agentName, prompt, progress, format string, argv func(id stri
 		return helptext.Fail("%s: %v", who, err)
 	}
 	ctx := context.Background()
-	rec, err := newClient().Record(ctx, agent.RunOptions{Agent: agentName, Prompt: prompt, WorkDir: cwd, Background: true}, nil)
+	rec, err := NewClient().Record(ctx, agent.RunOptions{Agent: agentName, Prompt: prompt, WorkDir: cwd, Background: true}, nil)
 	if err != nil {
 		return helptext.Fail("%s: %v", who, err)
 	}
@@ -385,12 +385,12 @@ func spawnJob(who, agentName, prompt, progress, format string, argv func(id stri
 	}
 	args, env := argv(rec.ID)
 	if err := agent.SpawnArgvContext(ctx, &rec, args, env); err != nil {
-		return helptext.Fail("%s: %v", who, failSpawn(&rec, err))
+		return helptext.Fail("%s: %v", who, FailSpawn(&rec, err))
 	}
 	if err := rec.Save(); err != nil { // records the child's pid so status can tell running from lost
 		fmt.Fprintf(os.Stderr, "%s: job pid not recorded: %v\n", who, err)
 	}
-	if err := reportBackgroundStart(format, rec); err != nil {
+	if err := ReportBackgroundStart(format, rec); err != nil {
 		return helptext.Fail("%s: job %s started; write job id: %v", who, rec.ID, err)
 	}
 	return 0

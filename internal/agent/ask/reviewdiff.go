@@ -663,7 +663,7 @@ func skippedSpecialNote(rel string, info fs.FileInfo) string {
 
 // readCapped reads at most untrackedCap bytes of path without loading a larger file whole.
 func readCapped(path string) ([]byte, error) {
-	data, err := readPrefix(path, untrackedCap+1)
+	data, err := ReadPrefix(path, untrackedCap+1)
 	if err != nil {
 		return nil, err
 	}

@@ -538,7 +538,7 @@ func startAsk(ctx context.Context, jobRec, rec *agent.Record) error {
 	err := openAsk(ctx, jobRec, rec)
 	if err != nil {
 		rollbackRetry(ctx, rec.ID) // a recover adopted before the contract refused: the holder is resumable again
-		return failSpawn(rec, err) // Prepare already claimed a running record: settle it, never leave it running
+		return FailSpawn(rec, err) // Prepare already claimed a running record: settle it, never leave it running
 	}
 	return nil
 }

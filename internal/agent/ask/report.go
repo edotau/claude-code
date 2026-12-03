@@ -231,7 +231,7 @@ func reportSaved(out io.Writer, format, save string, res wire.Result, runErr err
 	if headErr := printHead(out, res); headErr != nil {
 		return cmp.Or(saveErr, headErr)
 	}
-	return cmp.Or(saveErr, printDenials(out, res))
+	return cmp.Or(saveErr, PrintDenials(out, res))
 }
 
 // askTrailer is the stderr lines after a dispatch; the json envelope already carries ran_on and dispatch_id.
@@ -270,10 +270,10 @@ func reportAskResult(out io.Writer, format string, res wire.Result, err error) e
 			return werr
 		}
 	}
-	return printDenials(out, res)
+	return PrintDenials(out, res)
 }
 
-func printDenials(out io.Writer, res wire.Result) error {
+func PrintDenials(out io.Writer, res wire.Result) error {
 	d := res.Denials
 	if d == nil || d.Count == 0 {
 		return nil

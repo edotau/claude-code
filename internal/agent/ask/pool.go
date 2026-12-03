@@ -62,7 +62,7 @@ type batchOpts struct {
 
 // buildTask validates one line like the ask flags and attaches the routing step; routing waits for Prepare.
 func buildTask(ctx context.Context, l parsedLine, o batchOpts, base agent.RunOptions, cwd string,
-	seen map[string]bool, newClient func() *agent.Client) (batchTask, error) {
+	seen map[string]bool, NewClient func() *agent.Client) (batchTask, error) {
 	base.Fallback, base.Native = o.Fallback, o.Native
 	t, err := parseTask(l, o.Agent, base, o.TimeoutHeld, cwd, seen)
 	if err != nil {
@@ -78,7 +78,7 @@ func buildTask(ctx context.Context, l parsedLine, o batchOpts, base agent.RunOpt
 		return t, err
 	}
 	t.Req = req
-	cl := newClient()
+	cl := NewClient()
 	t.Prepare = func(ctx context.Context) (*agent.Prepared, error) {
 		var p *agent.Prepared
 		var err error
@@ -120,7 +120,7 @@ func linePick(agentName, model string, o batchOpts) (string, error) {
 
 // runBatch runs a task per line on the pool (a bad line fails alone); 0 all ok, 2 every line model-refused, else 1.
 func runBatch(ctx context.Context, lines []parsedLine, o batchOpts, base agent.RunOptions,
-	newClient func() *agent.Client, out io.Writer) (id string, code int) {
+	NewClient func() *agent.Client, out io.Writer) (id string, code int) {
 	ctx = providers.WithIdentity(ctx, o.Identity)
 	cwd, err := os.Getwd() // resolved once here: a pool goroutine must never fall back to the process cwd
 	if err != nil {
@@ -131,7 +131,7 @@ func runBatch(ctx context.Context, lines []parsedLine, o batchOpts, base agent.R
 	tasks := make([]batchTask, 0, len(lines))
 	usage := 0
 	for _, l := range lines {
-		t, err := buildTask(ctx, l, o, base, cwd, seen, newClient)
+		t, err := buildTask(ctx, l, o, base, cwd, seen, NewClient)
 		if err != nil {
 			t.Err = err
 			fmt.Fprintf(os.Stderr, "claude-code: ask: %v\n", err)
@@ -512,7 +512,7 @@ func runAskBatchInput(ctx context.Context, src string, o batchOpts, base agent.R
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE) // a closed stdout cancels
 	defer stop()
-	id, code := runBatch(ctx, lines, o, base, newClient, os.Stdout)
+	id, code := runBatch(ctx, lines, o, base, NewClient, os.Stdout)
 	if code != 0 {
 		fmt.Fprintf(os.Stderr, "ask: %s: not every task was ok\n", id)
 	}

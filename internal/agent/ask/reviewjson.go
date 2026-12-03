@@ -364,7 +364,7 @@ func reviewPartAnswer(ctx context.Context, name string, args []string, o ReviewO
 	}
 	out.Reset()
 	out.WriteString(answer)
-	if err := printDenials(&out, wire.Result{Denials: env.Denials}); err != nil {
+	if err := PrintDenials(&out, wire.Result{Denials: env.Denials}); err != nil {
 		return "", usage, helpReviewError(err)
 	}
 	return out.String(), usage, rc

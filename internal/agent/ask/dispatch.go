@@ -85,8 +85,8 @@ func (r *RouteFlags) Args() ([]string, error) {
 	return []string{"--overlay", ov.Doc()}, nil
 }
 
-// failSpawn finishes a record whose spawn failed so it never shows as running; a failed save joins the returned error.
-func failSpawn(rec *agent.Record, err error) error {
+// FailSpawn finishes a record whose spawn failed so it never shows as running; a failed save joins the returned error.
+func FailSpawn(rec *agent.Record, err error) error {
 	cur, _, uerr := agent.UpdateRunning(rec.ID, func(r agent.Record) agent.Record { // only a still-running record
 		r.Finish(wire.Result{}, err, time.Since(r.Time))
 		return r
@@ -106,8 +106,8 @@ func failSpawn(rec *agent.Record, err error) error {
 // RouteRefresh re-fetches a stale account for a pick; a var so tests stay offline.
 var RouteRefresh = usagepkg.RefreshAccount
 
-// newClient builds the dispatch client; RouteRefresh is the offline-able account refresh.
-func newClient() *agent.Client {
+// NewClient builds the dispatch client; RouteRefresh is the offline-able account refresh.
+func NewClient() *agent.Client {
 	return agent.NewClient(router.RuleClassifier{}.Alias, RouteRefresh,
 		func(s string) { fmt.Fprintln(os.Stderr, "ask:", s) })
 }

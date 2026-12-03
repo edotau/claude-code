@@ -83,7 +83,7 @@ func newLoopFile(goal string) loopFile {
 // loadLoop reads a saved loop by id; the id is a file stem, never a path.
 func loadLoop(id string) (loopFile, error) {
 	var st loopFile
-	if !batchIDRE().MatchString(id) {
+	if !BatchIDRE().MatchString(id) {
 		return st, fmt.Errorf("--loop-resume %q: not a loop id", id)
 	}
 	b, err := os.ReadFile(filepath.Join(loopDir(), id+".json"))

@@ -205,7 +205,7 @@ func TestReportBackgroundStartReturnsWriteError(t *testing.T) {
 	os.Stdout = w
 	t.Cleanup(func() { os.Stdout = orig; w.Close() })
 	for _, format := range []string{helptext.Text, helptext.JSON} {
-		if err := reportBackgroundStart(format, agent.Record{ID: "j1"}); err == nil {
+		if err := ReportBackgroundStart(format, agent.Record{ID: "j1"}); err == nil {
 			t.Errorf("%s: write to a closed pipe returned nil", format)
 		}
 	}

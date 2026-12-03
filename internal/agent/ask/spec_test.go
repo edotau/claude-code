@@ -960,7 +960,7 @@ func TestBatchToolsDefaultKeepsOverlayTimeout(t *testing.T) {
 		o := r.batchOpts()
 		o.Agent, o.Fallback = "opencode", "all"
 		line := parsedLine{N: 1, Task: batchLine{ID: "a", Prompt: "go"}}
-		bt, err := buildTask(t.Context(), line, o, agent.RunOptions{Tools: true, Timeout: 30 * time.Second}, t.TempDir(), map[string]bool{}, newClient)
+		bt, err := buildTask(t.Context(), line, o, agent.RunOptions{Tools: true, Timeout: 30 * time.Second}, t.TempDir(), map[string]bool{}, NewClient)
 		if err != nil || bt.Req.Timeout != tc.want {
 			t.Errorf("%s: line timeout %v (err %v), want %v", tc.name, bt.Req.Timeout, err, tc.want)
 		}

@@ -283,7 +283,7 @@ func TestAutoProbeFailureAppliesFallbackPolicyOnSameWorkspace(t *testing.T) {
 // A --job run that moves workspaces keeps ONE record: the published id ends ok with every attempt as a hop.
 func TestJobRetryKeepsOneRecord(t *testing.T) {
 	armRateFixture(t, []string{"dev"}, nil)
-	cl := newClient()
+	cl := NewClient()
 	a := &armRetry{agentName: "codex", format: helptext.Text, out: &bytes.Buffer{}, job: true,
 		tried: []string{"dev"}}
 	req := agent.RunOptions{Agent: "codex", Prompt: "go", Fallback: route.FallbackNone, AutoArm: true}
@@ -328,7 +328,7 @@ func (w *failFirstWrite) Write(b []byte) (int, error) {
 // A job whose answer cannot be written is recorded as an error, so the process must exit non-zero too.
 func TestJobRetryAnswerWriteFailureExitsWithRecord(t *testing.T) {
 	armRateFixture(t, []string{"dev"}, nil)
-	cl := newClient()
+	cl := NewClient()
 	a := &armRetry{agentName: "codex", format: helptext.Text, out: &failFirstWrite{}, job: true,
 		tried: []string{"dev"}}
 	req := agent.RunOptions{Agent: "codex", Prompt: "go", Fallback: route.FallbackNone, AutoArm: true}
@@ -366,7 +366,7 @@ func TestArmAttemptsOnDifferentWorkspacesRunTogether(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, arm := range []string{"dev", "qa"} {
 		wg.Go(func() {
-			_, _ = (&armRetry{tried: []string{arm}}).prepare(t.Context(), newClient(), agent.RunOptions{}, nil)
+			_, _ = (&armRetry{tried: []string{arm}}).prepare(t.Context(), NewClient(), agent.RunOptions{}, nil)
 		})
 	}
 	var got []string

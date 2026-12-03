@@ -237,7 +237,7 @@ func TestBatchTaskProfileReachesRequest(t *testing.T) {
 	profileFixture(t)
 	build := func(n int, profile string) batchTask {
 		line := parsedLine{N: n, Task: batchLine{Prompt: "p", Profile: profile}}
-		bt, err := buildTask(t.Context(), line, batchOpts{Agent: "opencode", Fallback: "all"}, agent.RunOptions{}, t.TempDir(), map[string]bool{}, newClient)
+		bt, err := buildTask(t.Context(), line, batchOpts{Agent: "opencode", Fallback: "all"}, agent.RunOptions{}, t.TempDir(), map[string]bool{}, NewClient)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1039,7 +1039,7 @@ func TestBatchRateLimitUsesWorkspaceRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		task, err := buildTask(ctx, parsedLine{N: 1, Task: batchLine{ID: "item", Prompt: "go"}},
-			batchOpts{Agent: req.Agent, Fallback: "none", Auto: "dev"}, agent.RunOptions{}, t.TempDir(), map[string]bool{}, newClient)
+			batchOpts{Agent: req.Agent, Fallback: "none", Auto: "dev"}, agent.RunOptions{}, t.TempDir(), map[string]bool{}, NewClient)
 		if err != nil {
 			t.Fatal(err)
 		}

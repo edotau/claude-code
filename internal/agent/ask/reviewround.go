@@ -145,7 +145,7 @@ func newReviewFile(head, base string, dirty []string) reviewFile {
 // loadReview reads a saved review by id; the id is a file stem, never a path.
 func loadReview(id string) (reviewFile, error) {
 	var st reviewFile
-	if !batchIDRE().MatchString(id) {
+	if !BatchIDRE().MatchString(id) {
 		return st, fmt.Errorf("review %q: not a review id", id)
 	}
 	b, err := os.ReadFile(filepath.Join(reviewDir(), id+".json"))
@@ -585,7 +585,7 @@ const reviewedPatchWait = 30 * time.Second
 // updateReview runs fn on ledger id's freshly loaded state under the ledger's file lock and saves the result.
 func updateReview(id string, fn func(*reviewFile) error) (reviewFile, error) {
 	var st reviewFile
-	if !batchIDRE().MatchString(id) {
+	if !BatchIDRE().MatchString(id) {
 		return st, fmt.Errorf("review %q: not a review id", id)
 	}
 	err := paths.WithFileLock(filepath.Join(reviewDir(), id+".json"), func() (err error) {

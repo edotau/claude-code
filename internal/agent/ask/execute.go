@@ -155,7 +155,7 @@ func (r *askRun) execute() int {
 		return startLive(r.ctx, r, c.name, f.identity, f.format)
 	}
 	if r.jobRec != nil && r.jobRec.Live {
-		return agent.RunHolder(r.jobRec, newClient().Launcher)
+		return agent.RunHolder(r.jobRec, NewClient().Launcher)
 	}
 	framed, prompt, err := r.readPrompt()
 	if err != nil {
@@ -228,7 +228,7 @@ func (r *askRun) askPrepare(ctx context.Context, req agent.RunOptions, run *armR
 	if err != nil {
 		return failAskTo(r.out, f.format, c.name, err, 2)
 	}
-	cl := newClient()
+	cl := NewClient()
 	ctx = providers.WithIdentity(ctx, f.identity)                           // unset: a paired row tries its SP first
 	req.Identity = cmp.Or(f.identity, providers.UserIdentity(req.Identity)) // recorded: replay/reboot keeps a typed --user
 	if dry, ok := ctx.Value(dryKey{}).(dryDoc); ok {
@@ -353,9 +353,9 @@ func askSpawn(ctx context.Context, typed []*flag.Flag, prepared *agent.Prepared,
 		ctx = proc.WithValues(ctx, prepared.Opts.Values)
 	}
 	if err := agent.SpawnContext(ctx, &prepared.Record, backgroundExtraFlags(typed, prepared.Opts.Fallback, native)); err != nil {
-		return failAsk(format, name, failSpawn(&prepared.Record, err))
+		return failAsk(format, name, FailSpawn(&prepared.Record, err))
 	}
-	if err := reportBackgroundStart(format, prepared.Record); err != nil {
+	if err := ReportBackgroundStart(format, prepared.Record); err != nil {
 		return helptext.Fail("%s: job %s started; write job id: %v", name, prepared.Record.ID, err)
 	}
 	return 0
@@ -395,8 +395,8 @@ func backgroundExtraFlags(typed []*flag.Flag, fallback string, native bool) []st
 	return extra
 }
 
-// reportBackgroundStart tells the caller how to track a detached job.
-func reportBackgroundStart(format string, rec agent.Record) error {
+// ReportBackgroundStart tells the caller how to track a detached job.
+func ReportBackgroundStart(format string, rec agent.Record) error {
 	if format == helptext.JSON {
 		return json.NewEncoder(os.Stdout).Encode(struct {
 			ID  string `json:"id"`

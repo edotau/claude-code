@@ -154,9 +154,9 @@ func newID() string {
 // batchNow is the clock newID reads; a var so tests can force two batches onto one millisecond.
 var batchNow = time.Now
 
-var batchIDRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`) })
+var BatchIDRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`) })
 
-// planTaskRE is batchIDRE plus the space, so a plan heading such as "Phase 1.1" is a valid plan_task.
+// planTaskRE is BatchIDRE plus the space, so a plan heading such as "Phase 1.1" is a valid plan_task.
 var planTaskRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._ -]{1,64}$`) })
 
 // parseTask validates one line like the ask flags; on error the task keeps its id and agent.
@@ -200,8 +200,8 @@ func parseTask(l parsedLine, agentName string, base agent.RunOptions, timeoutSet
 // checkLineIDs refuses a malformed or already seen id and a malformed plan_task on line n.
 func checkLineIDs(n int, id, planTask string, seen map[string]bool) error {
 	switch {
-	case !batchIDRE().MatchString(id):
-		return fmt.Errorf("line %d: id %q must match %s", n, id, batchIDRE())
+	case !BatchIDRE().MatchString(id):
+		return fmt.Errorf("line %d: id %q must match %s", n, id, BatchIDRE())
 	case seen[id]:
 		return fmt.Errorf("line %d: duplicate id %q", n, id)
 	case planTask != "" && !planTaskRE().MatchString(planTask):

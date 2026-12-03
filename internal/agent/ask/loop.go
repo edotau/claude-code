@@ -195,19 +195,19 @@ func (d *loopDriver) planWith(ctx context.Context, round int) (loopPlan, error) 
 	prompt := plannerPrompt(d.st.Goal, round, d.limit, d.digest())
 	d.logf("round %d: planning on %s", round, d.cfg.Planner)
 	p, u, err := d.cfg.plan(ctx, d.cfg.Planner, prompt)
-	d.st.Tokens += usageTokens(u)
+	d.st.Tokens += UsageTokens(u)
 	if err != nil && d.cfg.Planner != "claude" && d.cfg.NoMove {
 		return p, fmt.Errorf("planner %s failed and --fallback none keeps it there: %w", d.cfg.Planner, err)
 	}
 	if err != nil && d.cfg.Planner != "claude" && ctx.Err() == nil {
 		d.logf("planner %s failed (%v); asking claude once", d.cfg.Planner, err)
 		p, u, err = d.cfg.plan(ctx, "claude", prompt)
-		d.st.Tokens += usageTokens(u)
+		d.st.Tokens += UsageTokens(u)
 	}
 	return p, err
 }
 
-func usageTokens(u wire.Usage) int { return u.InputTokens + u.OutputTokens + u.CacheCreationTokens }
+func UsageTokens(u wire.Usage) int { return u.InputTokens + u.OutputTokens + u.CacheCreationTokens }
 
 func plannerPrompt(goal string, round, limit int, digest string) string {
 	return assets.LoopPlanner(goal, round, limit, loopMaxParts, loopMaxID, loopDigestChars, digest)
@@ -235,8 +235,8 @@ func validateParts(parts []loopPart) error {
 	ids := map[string]bool{}
 	for i, p := range parts {
 		switch {
-		case !batchIDRE().MatchString(p.ID) || len(p.ID) > loopMaxID:
-			return fmt.Errorf("part id %q must match %s and be at most %d characters", p.ID, batchIDRE(), loopMaxID)
+		case !BatchIDRE().MatchString(p.ID) || len(p.ID) > loopMaxID:
+			return fmt.Errorf("part id %q must match %s and be at most %d characters", p.ID, BatchIDRE(), loopMaxID)
 		case ids[p.ID]:
 			return fmt.Errorf("duplicate part id %q", p.ID)
 		case strings.TrimSpace(p.Prompt) == "":
@@ -298,7 +298,7 @@ func (d *loopDriver) runParts(ctx context.Context, round int, parts []loopPart, 
 		defer mu.Unlock()
 		r := resultOf(byID[env.TaskID], env)
 		got[env.TaskID] = r
-		d.st.Tokens += usageTokens(derefUsage(env.Usage))
+		d.st.Tokens += UsageTokens(DerefUsage(env.Usage))
 		d.logf("R%d.%s %s in %s", round, env.TaskID, r.Status, (time.Duration(env.DurationMs) * time.Millisecond).Round(time.Second))
 	}
 	d.cfg.run(ctx, round, parts, retry, emit)
@@ -313,7 +313,7 @@ func (d *loopDriver) runParts(ctx context.Context, round int, parts []loopPart, 
 	return out
 }
 
-func derefUsage(u *wire.Usage) wire.Usage {
+func DerefUsage(u *wire.Usage) wire.Usage {
 	if u == nil {
 		return wire.Usage{}
 	}
@@ -604,7 +604,7 @@ func parseLoopPlan(b []byte, rc int) (loopPlan, wire.Usage, error) {
 	if err := json.Unmarshal(b, &env); err != nil {
 		return p, wire.Usage{}, fmt.Errorf("exit %d, no envelope: %w", rc, err)
 	}
-	u := derefUsage(env.Usage)
+	u := DerefUsage(env.Usage)
 	switch {
 	case env.Error != nil:
 		return p, u, fmt.Errorf("%s: %s", env.Error.Kind, env.Error.Message)
@@ -624,7 +624,7 @@ func loopRunner(o batchOpts, base agent.RunOptions) func(context.Context, int, [
 			bb.Model, bb.ModelTyped, bb.Lead = "", false, ""
 		}
 		sink := &loopSink{emit: emit}
-		runBatch(ctx, loopLines(round, parts, retry), oo, bb, newClient, sink)
+		runBatch(ctx, loopLines(round, parts, retry), oo, bb, NewClient, sink)
 		if sink.err != nil {
 			fmt.Fprintf(os.Stderr, "claude-code: ask: loop: unreadable envelope: %v\n", sink.err)
 		}

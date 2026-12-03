@@ -526,7 +526,7 @@ func startLive(ctx context.Context, r *askRun, name, as, format string) int {
 	if err != nil {
 		return failAsk(format, name, err)
 	}
-	rec, err := newClient().Record(ctx, req, nil)
+	rec, err := NewClient().Record(ctx, req, nil)
 	if err != nil {
 		return failAsk(format, name, err)
 	}

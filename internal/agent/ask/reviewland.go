@@ -518,7 +518,7 @@ func runLaneConflictResolver(ctx context.Context, resDir, agentName string, file
 			"and only these files: %s. Edit each file to its clean resolved content. Do NOT run git add, git commit, or any git command.",
 		resDir, strings.Join(files, ", "),
 	)
-	_, err := newClient().Run(ctx, agent.RunOptions{
+	_, err := NewClient().Run(ctx, agent.RunOptions{
 		Agent: agentName, Prompt: prompt, WorkDir: resDir, Tools: true, Fallback: route.FallbackAgents,
 	}, nil)
 	return err

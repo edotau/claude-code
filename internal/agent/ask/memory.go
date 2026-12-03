@@ -151,7 +151,7 @@ func answerJob(ctx context.Context, opts agent.RunOptions, res wire.Result, reje
 
 // codeModeRun is the one Pi dispatch in code mode on Databricks (default opus) that answers a typed batch.
 func codeModeRun(ctx context.Context, prompt, workdir, schema, model string) (string, string, error) {
-	c := newClient()
+	c := NewClient()
 	c.Refresh = nil
 	model = cmp.Or(model, "opus")
 	ws, err := autoWorkspace(ctx, agentid.Claude, model, route.FallbackNone)
@@ -341,7 +341,7 @@ func RegisterCodeMode() { memory.CodeModeRun = codeModeRun }
 func MemoryRunner() memory.AgentFunc {
 	RegisterCodeMode()
 	return func(ctx context.Context, prompt, workdir string) (string, error) {
-		c := newClient()
+		c := NewClient()
 		if memory.JobCodeFallback(ctx) == nil {
 			ctx = memory.WithCodeFallback(ctx, new(memory.CodeFallback))
 		}

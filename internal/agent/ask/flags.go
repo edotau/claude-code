@@ -388,7 +388,7 @@ func (a *attachFlag) Set(s string) error {
 		return fmt.Errorf("--attach %q: not a regular file", s)
 	}
 	// reject non-image binary up front: it fails the same way on every agent, so it must never reach the fallback chain
-	data, err := readPrefix(abs, sniffBytes)
+	data, err := ReadPrefix(abs, sniffBytes)
 	if err != nil {
 		return fmt.Errorf("--attach %q: %w", s, err)
 	}
@@ -409,8 +409,8 @@ const sniffBytes = 64 << 10
 // maxSchemaBytes caps an --output-schema file.
 const maxSchemaBytes = 1 << 20
 
-// readPrefix reads at most n bytes of path.
-func readPrefix(path string, n int) ([]byte, error) {
+// ReadPrefix reads at most n bytes of path.
+func ReadPrefix(path string, n int) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -558,7 +558,7 @@ func resolveOutputSchema(arg string) (string, error) {
 	}
 	body := strings.TrimSpace(arg)
 	if !strings.HasPrefix(body, "{") {
-		data, err := readPrefix(arg, maxSchemaBytes+1)
+		data, err := ReadPrefix(arg, maxSchemaBytes+1)
 		if err != nil {
 			return "", fmt.Errorf("--output-schema: %w", err)
 		}

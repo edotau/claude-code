@@ -21,7 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/routing/router"
 )
 
-// Given a spawn that failed, Then failSpawn finishes the record with the cause so it never shows as running.
+// Given a spawn that failed, Then FailSpawn finishes the record with the cause so it never shows as running.
 func TestFailSpawnFinishesRecord(t *testing.T) {
 	vaulttest.UseFreshKey(t)
 	rec := agent.NewRecord("claude", agent.RunOptions{Agent: "claude", Prompt: "p"}, time.Now())
@@ -29,8 +29,8 @@ func TestFailSpawnFinishesRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	cause := errors.New("spawn refused")
-	if err := failSpawn(&rec, cause); !errors.Is(err, cause) {
-		t.Fatalf("failSpawn = %v, want the cause", err)
+	if err := FailSpawn(&rec, cause); !errors.Is(err, cause) {
+		t.Fatalf("FailSpawn = %v, want the cause", err)
 	}
 	recs := agent.RecentRecords(5)
 	if len(recs) != 1 || recs[0].Status != "error" || recs[0].Error == "" {
@@ -53,7 +53,7 @@ func TestClientPrepareHubNativeFallback(t *testing.T) {
 	profileFixture(t)
 	t.Setenv("HOME", t.TempDir())
 	linkFake(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"ok"}}'`)
-	client := newClient()
+	client := NewClient()
 	for _, profile := range []string{"acme", "chatgpt"} {
 		p, err := client.Prepare(context.Background(), agent.RunOptions{
 			Agent: "opencode", Provider: profile, Prompt: "p", Fallback: route.FallbackAgents}, nil)
@@ -84,7 +84,7 @@ func TestClientPrepareHonorsCancellation(t *testing.T) {
 	t.Cleanup(func() { RouteRefresh = prev })
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := newClient().Prepare(ctx, agent.RunOptions{Agent: "opencode", Prompt: "p", Fallback: route.FallbackAgents}, nil); !errors.Is(err, context.Canceled) {
+	if _, err := NewClient().Prepare(ctx, agent.RunOptions{Agent: "opencode", Prompt: "p", Fallback: route.FallbackAgents}, nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 	if refreshes != 0 {
@@ -97,7 +97,7 @@ func TestClientPrepareProfileTakesTierSlot(t *testing.T) {
 	profileFixture(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
-	client := newClient()
+	client := NewClient()
 	for _, profile := range []string{"acme"} {
 		p, err := client.Prepare(context.Background(), agent.RunOptions{
 			Agent: "opencode", Provider: profile, Prompt: "pong", Fallback: route.FallbackAgents}, nil)
@@ -119,7 +119,7 @@ func TestClientPrepareProfileIsOneDispatchUnderFallbackAll(t *testing.T) {
 	profileFixture(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", t.TempDir())
-	client := newClient()
+	client := NewClient()
 	for _, name := range []string{"codex", "claude", "opencode", "copilot", "gemini"} {
 		p, err := client.Prepare(context.Background(), agent.RunOptions{
 			Agent: name, Provider: "acme", Prompt: "p", Fallback: route.FallbackAll}, nil)

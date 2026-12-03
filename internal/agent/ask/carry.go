@@ -182,9 +182,9 @@ func foldedArgv(keys *flag.FlagSet, ov agentconfig.Overlay) []string {
 // carrySpawn detaches the carrier as an `ask --job` child that runs runCarry; follow it with `agents result -f`.
 func carrySpawn(ctx context.Context, rec agent.Record, format string) int {
 	if err := agent.SpawnArgvContext(ctx, &rec, []string{"agents", "ask", "--job", rec.ID}, nil); err != nil {
-		return failAsk(format, rec.Agent, failSpawn(&rec, err))
+		return failAsk(format, rec.Agent, FailSpawn(&rec, err))
 	}
-	if err := reportBackgroundStart(format, rec); err != nil {
+	if err := ReportBackgroundStart(format, rec); err != nil {
 		return helptext.Fail("%s: job %s started; write job id: %v", rec.Agent, rec.ID, err)
 	}
 	return 0

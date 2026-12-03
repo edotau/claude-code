@@ -86,8 +86,8 @@ func (s simplifyStage) run(ctx context.Context) (*simplifyOut, error) {
 		if err == nil && env.Error != nil {
 			err = fmt.Errorf("leaf %s: %s: %s", s.fixer, env.Error.Kind, env.Error.Message)
 		}
-		out.usage = derefUsage(env.Usage)
-		out.Changes, out.Tokens = simplifyLines(env), usageTokens(out.usage)
+		out.usage = DerefUsage(env.Usage)
+		out.Changes, out.Tokens = simplifyLines(env), UsageTokens(out.usage)
 		return err
 	})
 	for _, f := range dropped {
