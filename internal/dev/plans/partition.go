@@ -210,7 +210,8 @@ func (r *PartitionResult) assignPartitions(ctx context.Context, g *codegraph.Gra
 				IntraEdges: pt.IntraEdges, Wave: pt.Wave, IsHub: pt.IsHub, Callers: pt.Callers,
 			})
 		}
-		r.Partitions = partitionChunks(parts)
+		var first []int
+		r.Partitions, first = partitionChunksIndexed(parts)
 		r.Graph = &GraphMetrics{
 			IntraEdges:       cut.IntraEdges,
 			CrossEdges:       cut.CrossEdges,
@@ -219,12 +220,16 @@ func (r *PartitionResult) assignPartitions(ctx context.Context, g *codegraph.Gra
 			Hubs:             cut.Hubs,
 			Truncated:        r.truncated,
 		}
-		if len(r.Partitions) == len(cut.Parts) {
-			r.Graph.Edges = cut.Edges
-		}
+		var remapped bool
+		r.Graph.Edges, remapped = remapPartEdges(cut.Edges, first, len(r.Partitions))
+		var notes []string
 		if r.truncated {
-			r.Graph.Warning = truncatedGraphNote
+			notes = append(notes, truncatedGraphNote)
 		}
+		if remapped {
+			notes = append(notes, splitEdgesNote)
+		}
+		r.Graph.Warning = strings.Join(notes, "; ")
 	} else {
 		r.Partitions = partitionChunks(partitionRoots(base, files))
 	}
@@ -321,6 +326,52 @@ func (r PartitionResult) WithWaves(size int) PartitionResult {
 		r.Waves = (r.Chunks + max(size, 1) - 1) / max(size, 1)
 	}
 	return r
+}
+
+// partitionChunksIndexed is partitionChunks plus first[i], parts[i]'s first chunk index (-1: no chunks).
+func partitionChunksIndexed(parts []WorkPartition) (out []WorkPartition, first []int) {
+	first = make([]int, len(parts))
+	for i, p := range parts {
+		cs := partitionSplit(p)
+		first[i] = -1
+		if len(cs) > 0 {
+			first[i] = len(out)
+		}
+		out = append(out, cs...)
+	}
+	return out, first
+}
+
+// splitEdgesNote explains remapped edges: a split partition's cross-edges are counted per parent, not per chunk.
+const splitEdgesNote = "oversized partitions were split into chunks; each one's cross-edges attach to its first chunk"
+
+// remapPartEdges moves edges to each part's first chunk (distinct, so no self-edges); remapped: a split part had one.
+func remapPartEdges(edges []codegraph.PartEdge, first []int, total int) (out []codegraph.PartEdge, remapped bool) {
+	if total == len(first) && !slices.Contains(first, -1) {
+		return edges, false // one chunk per part: indices already match
+	}
+	span := chunkSpans(first, total)
+	for _, e := range edges {
+		if e.From >= len(first) || e.To >= len(first) || first[e.From] < 0 || first[e.To] < 0 {
+			continue
+		}
+		remapped = remapped || span[e.From] > 1 || span[e.To] > 1
+		e.From, e.To = first[e.From], first[e.To]
+		out = append(out, e)
+	}
+	return out, remapped
+}
+
+// chunkSpans counts each part's chunks from its first index over total chunks.
+func chunkSpans(first []int, total int) []int {
+	span := make([]int, len(first))
+	next := total
+	for i := len(first) - 1; i >= 0; i-- {
+		if first[i] >= 0 {
+			span[i], next = next-first[i], first[i]
+		}
+	}
+	return span
 }
 
 // partitionChunks splits each partition over the package limit again at deeper levels, keeping owns disjoint.
@@ -735,7 +786,16 @@ func (r PartitionResult) RenderViz(title, format string) (string, error) {
 			}
 		}
 	}
-	return codegraph.RenderViz(codegraph.VizGraph{Title: cmp.Or(title, "codegraph partition"), Summary: summary, Nodes: nodes, Edges: edges}, format)
+	g := codegraph.VizGraph{Title: cmp.Or(title, "codegraph partition"), Summary: summary, Nodes: nodes, Edges: edges}
+	g.Warning = r.graphWarning()
+	return codegraph.RenderViz(g, format)
+}
+
+func (r PartitionResult) graphWarning() string {
+	if r.Graph == nil {
+		return ""
+	}
+	return r.Graph.Warning
 }
 
 func uniqueDirs(files []string) []string {

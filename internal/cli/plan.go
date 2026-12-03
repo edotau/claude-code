@@ -200,11 +200,8 @@ func cmdPlanPartition(args []string) int {
 	}
 	o.JSON, o.Route, o.Launch = *format == helptext.JSON, routeFlags.Args, partitionLaunch
 	if *planFile != "" {
-		if *chunks || *emitDir != "" || partitionPathFlags(pos, o.Task, o.Agent, o.TargetFile, o.ReadOnly, o.Contract) {
-			return helptext.FailUsage("plan partition: --plan cannot be combined with paths or path-dispatch flags")
-		}
-		if *byDir && *groupIndirect {
-			return helptext.FailUsage("plan partition: --by-dir and --group-indirect are mutually exclusive")
+		if msg := planPreviewConflict(fs, pos, o, *chunks || *emitDir != "", *byDir && *groupIndirect, *viz); msg != "" {
+			return helptext.FailUsage("plan partition: %s", msg)
 		}
 		return partitionPlanPreview(*planFile, routeFlags, o.JSON, *byDir, *groupIndirect, *viz)
 	}
@@ -221,6 +218,26 @@ func cmdPlanPartition(args []string) int {
 		return helptext.FailUsage("plan partition: --viz cannot be combined with --run, --chunks, or --emit-dir")
 	}
 	return partitionPaths(pos, o, *chunks, *emitDir, *byDir, *viz)
+}
+
+// planPreviewConflict names the first flag clash with --plan, or returns "".
+func planPreviewConflict(fs *flag.FlagSet, pos []string, o waves.PartitionRun, chunking, dirAndIndirect bool, viz string) string {
+	switch {
+	case chunking || partitionPathFlags(pos, o.Task, o.Agent, o.TargetFile, o.ReadOnly, o.Contract):
+		return "--plan cannot be combined with paths or path-dispatch flags"
+	case dirAndIndirect:
+		return "--by-dir and --group-indirect are mutually exclusive"
+	case viz != "" && (o.JSON || vizRouteFlagSet(fs)):
+		return "--viz cannot be combined with --json or route flags"
+	}
+	return ""
+}
+
+// vizRouteFlagSet reports whether fs saw an ask route flag, which --viz output ignores.
+func vizRouteFlagSet(fs *flag.FlagSet) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) { set = set || slices.Contains(ask.RouteFlagNames, f.Name) })
+	return set
 }
 
 // partitionPaths partitions pos under the checkout, then prints or dispatches it, or chunks it for --chunks/--emit-dir.

@@ -36,6 +36,7 @@ type VizGraph struct {
 	Summary string    `json:"summary,omitempty"`
 	Nodes   []VizNode `json:"nodes"`
 	Edges   []VizEdge `json:"edges"`
+	Warning string    `json:"warning,omitempty"` // e.g. a truncated index: every renderer shows it visibly
 }
 
 // RenderViz formats g as "mermaid", "dot", or standalone interactive "html".
@@ -55,6 +56,12 @@ func RenderViz(g VizGraph, format string) (string, error) {
 func renderMermaid(g VizGraph) string {
 	var b strings.Builder
 	b.WriteString("flowchart LR\n")
+	if g.Warning != "" {
+		fmt.Fprintf(&b, "  %%%% warning: %s\n", sanitizeLabel(g.Warning))
+		// vizWarningID cannot collide with safeID output: safeID emits '_' only in "n_" prefixes and "_xHH_" escapes.
+		fmt.Fprintf(&b, "  %s[%q]\n", vizWarningID, "⚠ "+sanitizeLabel(g.Warning))
+		fmt.Fprintf(&b, "  classDef warn fill:#fee2e2,stroke:#b91c1c,stroke-width:2px,color:#7f1d1d\n  class %s warn\n", vizWarningID)
+	}
 	writeMermaidGroups(&b, g.Nodes)
 	hasNonHub := slices.ContainsFunc(g.Edges, func(e VizEdge) bool { return !e.IsHub })
 	for _, e := range g.Edges {
@@ -89,7 +96,7 @@ func writeMermaidGroups(b *strings.Builder, nodes []VizNode) {
 		for _, n := range groups[grp] {
 			lbl := sanitizeLabel(n.Label)
 			if n.Subtitle != "" {
-				lbl += "\\n" + sanitizeLabel(n.Subtitle)
+				lbl += "<br/>" + sanitizeLabel(n.Subtitle) // Mermaid does not decode \n in quoted labels
 			}
 			indent := "  "
 			if grp != "" {
@@ -114,7 +121,7 @@ func renderDOT(g VizGraph) string {
 		for _, n := range groups[grp] {
 			lbl := sanitizeLabel(n.Label)
 			if n.Subtitle != "" {
-				lbl += "\\n" + sanitizeLabel(n.Subtitle)
+				lbl += "\n" + sanitizeLabel(n.Subtitle) // %q turns the real newline into DOT's \n line break
 			}
 			extra := ""
 			if n.IsHub {
@@ -133,8 +140,16 @@ func renderDOT(g VizGraph) string {
 		}
 		fmt.Fprintf(&b, "  %q -> %q [label=%q, style=%s];\n", e.From, e.To, sanitizeLabel(e.Label), style)
 	}
+	writeDOTWarning(&b, g.Warning)
 	b.WriteString("}\n")
 	return b.String()
+}
+
+// writeDOTWarning sets the root graph label last, so cluster subgraphs do not inherit it.
+func writeDOTWarning(b *strings.Builder, warning string) {
+	if warning != "" {
+		fmt.Fprintf(b, "  label=%q;\n  labelloc=t;\n  fontcolor=\"#b91c1c\";\n", "⚠ "+sanitizeLabel(warning))
+	}
 }
 
 func groupVizNodes(nodes []VizNode) (map[string][]VizNode, []string) {
@@ -149,20 +164,35 @@ func groupVizNodes(nodes []VizNode) (map[string][]VizNode, []string) {
 	return groups, order
 }
 
+// vizWarningID is the Mermaid node holding VizGraph.Warning.
+const vizWarningID = "viz_warning"
+
+// mermaidReserved are Mermaid keywords that break parsing when used as a bare node ID.
+var mermaidReserved = map[string]bool{
+	"end": true, "subgraph": true, "class": true, "classdef": true, "style": true, "linkstyle": true,
+	"click": true, "call": true, "href": true, "graph": true, "flowchart": true, "direction": true, "default": true,
+}
+
+// safeID maps id injectively to a Mermaid ID: non-alphanumeric bytes (even '_') become _xHH_; "n_" guards keywords.
 func safeID(id string) string {
-	s := strings.Map(func(r rune) rune {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
-			return r
+	var b strings.Builder
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if isASCIIAlnum(c) {
+			b.WriteByte(c)
+			continue
 		}
-		return '_'
-	}, id)
-	if s == "" {
-		return "n"
+		fmt.Fprintf(&b, "_x%02X_", c)
 	}
-	if s[0] >= '0' && s[0] <= '9' {
+	s := b.String()
+	if s == "" || (s[0] >= '0' && s[0] <= '9') || mermaidReserved[strings.ToLower(s)] {
 		return "n_" + s
 	}
 	return s
+}
+
+func isASCIIAlnum(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
 func sanitizeLabel(s string) string {
@@ -177,7 +207,11 @@ func renderHTML(g VizGraph) (string, error) {
 	}
 	title := html.EscapeString(g.Title)
 	summary := html.EscapeString(g.Summary)
-	return fmt.Sprintf(vizHTMLTemplate, title, title, summary, string(data)), nil
+	warn := ""
+	if g.Warning != "" {
+		warn = `<div class="warn" role="alert">⚠ ` + html.EscapeString(g.Warning) + `</div>`
+	}
+	return fmt.Sprintf(vizHTMLTemplate, title, title, summary, warn, string(data)), nil
 }
 
 const vizHTMLTemplate = `<!doctype html>
@@ -215,6 +249,7 @@ aside ul{margin:0;padding-left:16px;line-height:1.5}
 .edge.hi{stroke:var(--accent);stroke-opacity:.95}
 .edge.dim{stroke-opacity:.07}
 .edge-lbl{font-size:10px;fill:var(--muted);pointer-events:none}
+.warn{padding:10px 18px;background:#7f1d1d;color:#fee2e2;border-bottom:2px solid #ef4444;font-size:13px;font-weight:600}
 .group-lbl{font-size:11px;font-weight:600;fill:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 </style>
 </head>
@@ -226,6 +261,7 @@ aside ul{margin:0;padding-left:16px;line-height:1.5}
     <label><input id="showHubs" type="checkbox"> Show hub edges</label>
   </div>
 </header>
+%s
 <main>
   <div id="canvas"><svg id="svg" viewBox="0 0 1120 720"></svg></div>
   <aside id="info"><h2>Click a node</h2><div class="meta">Select any partition or task to inspect owned paths, callers, and cross-edges.</div></aside>
