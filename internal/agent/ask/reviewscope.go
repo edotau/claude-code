@@ -257,14 +257,15 @@ func linkInside(link, target string, links map[string]bool) bool {
 	if target == "" || path.IsAbs(target) || strings.ContainsAny(target, `\:`) { // no absolute, drive or backslash path
 		return false
 	}
+	// Non-ASCII in the link or target: a filesystem may fold Unicode (APFS NFD, ſ = S) in ways ToLower cannot match.
+	if strings.ContainsFunc(link+target, func(r rune) bool { return r >= 0x80 }) {
+		return false
+	}
 	var at []string // the link's directory, as path parts; a top-level link starts at the root
 	if dir := path.Dir(link); dir != "." {
 		at = strings.Split(dir, "/")
 	}
 	for part := range strings.SplitSeq(target, "/") {
-		if strings.ContainsFunc(part, func(r rune) bool { return r >= 0x80 }) { // a filesystem may also fold Unicode forms (APFS NFD) that ToLower cannot match
-			return false
-		}
 		switch part {
 		case "", ".":
 		case "..":
