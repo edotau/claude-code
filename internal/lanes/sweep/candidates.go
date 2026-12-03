@@ -85,17 +85,22 @@ func listCandidates(ctx context.Context, g *gitx.Runner, opt SweepOptions) ([]Ca
 	return out, nil
 }
 
-// lockPID extracts the pid from a "lanes:pid=<pid>:start=..." lock reason.
-func lockPID(reason string) (int, bool) {
+// lockHolder extracts pid and lock time (unix seconds) from a "lanes:pid=<pid>:start=<unix>:..." lock reason.
+func lockHolder(reason string) (pid int, lockedAt int64, managed bool) {
 	rest, ok := strings.CutPrefix(reason, lockPrefix)
 	if !ok {
-		return 0, false
+		return 0, 0, false
 	}
 	for f := range strings.SplitSeq(rest, ":") {
 		if v, found := strings.CutPrefix(f, "pid="); found {
-			pid, err := strconv.Atoi(v)
-			return pid, err == nil
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return 0, 0, false
+			}
+			pid = n
+		} else if v, found := strings.CutPrefix(f, "start="); found {
+			lockedAt, _ = strconv.ParseInt(v, 10, 64)
 		}
 	}
-	return 0, true
+	return pid, lockedAt, true
 }

@@ -56,17 +56,29 @@ func checkLock(opt SweepOptions, c Candidate) (string, bool) {
 	if c.LockReason == poolLock {
 		return "pool lock", false
 	}
-	pid, managed := lockPID(c.LockReason)
+	pid, lockedAt, managed := lockHolder(c.LockReason)
 	if !managed {
 		return "locked", false
 	}
-	if pid > 0 && proc.Alive(pid) {
+	if holderAlive(pid, lockedAt) {
 		if opt.Force || (opt.CallerPID > 0 && pid == opt.CallerPID) {
 			return "", true
 		}
 		return "active lock", false
 	}
 	return "", true
+}
+
+// startSlack covers whole-second rounding between the lock's clock read and the kernel's process start time.
+const startSlack = 2
+
+// holderAlive reports whether pid still is the locker: a process started after the lock was written is a reused pid.
+func holderAlive(pid int, lockedAt int64) bool {
+	if pid <= 0 || !proc.Alive(pid) {
+		return false
+	}
+	started, err := proc.StartUnix(pid)
+	return err != nil || lockedAt <= 0 || started <= lockedAt+startSlack
 }
 
 // markFresh keeps a removable lane with no commits of its own (HEAD equals its create-time base) under KeepFresh.

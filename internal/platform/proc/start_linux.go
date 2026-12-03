@@ -27,3 +27,26 @@ func StartTime(pid int) (string, error) {
 	}
 	return f[19], nil
 }
+
+// StartUnix returns pid's start as unix seconds: boot time plus stat field 22 at the fixed 100 Hz user tick.
+func StartUnix(pid int) (int64, error) {
+	s, err := StartTime(pid)
+	if err != nil {
+		return 0, err
+	}
+	ticks, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	raw, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 0, err
+	}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if v, ok := strings.CutPrefix(line, "btime "); ok {
+			boot, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			return boot + ticks/100, err
+		}
+	}
+	return 0, errors.New("proc: no btime in /proc/stat")
+}

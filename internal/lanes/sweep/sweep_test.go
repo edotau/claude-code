@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 )
@@ -219,8 +220,8 @@ func TestSweepSelfLockAndOtherLivePID(t *testing.T) {
 	cleanSelf := addLane(t, dir, root, "self-clean", "lane/self-clean")
 	dirtySelf := addLane(t, dir, root, "self-dirty", "lane/self-dirty")
 	otherLive := addLane(t, dir, root, "other-live", "lane/other-live")
-	selfReason := "lanes:pid=" + strconv.Itoa(os.Getpid()) + ":start=1"
-	otherReason := "lanes:pid=" + strconv.Itoa(os.Getppid()) + ":start=1"
+	selfReason := "lanes:pid=" + strconv.Itoa(os.Getpid()) + ":start=" + strconv.FormatInt(time.Now().Unix(), 10)
+	otherReason := "lanes:pid=" + strconv.Itoa(os.Getppid()) + ":start=" + strconv.FormatInt(time.Now().Unix(), 10)
 	git(t, dir, "worktree", "lock", "--reason", selfReason, cleanSelf)
 	git(t, dir, "worktree", "lock", "--reason", selfReason, dirtySelf)
 	git(t, dir, "worktree", "lock", "--reason", otherReason, otherLive)
