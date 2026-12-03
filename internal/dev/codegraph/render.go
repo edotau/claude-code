@@ -150,21 +150,19 @@ func groupVizNodes(nodes []VizNode) (map[string][]VizNode, []string) {
 }
 
 func safeID(id string) string {
-	var b strings.Builder
-	for _, r := range id {
+	s := strings.Map(func(r rune) rune {
 		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
+			return r
 		}
-	}
-	if b.Len() == 0 {
+		return '_'
+	}, id)
+	if s == "" {
 		return "n"
 	}
-	if s := b.String(); s[0] >= '0' && s[0] <= '9' {
+	if s[0] >= '0' && s[0] <= '9' {
 		return "n_" + s
 	}
-	return b.String()
+	return s
 }
 
 func sanitizeLabel(s string) string {
