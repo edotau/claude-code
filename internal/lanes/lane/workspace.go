@@ -77,7 +77,10 @@ func renderWorkspace(existing []byte, mainDir, lanesRoot string, metas []Meta) (
 		}
 	}
 	custom := customWorkspaceFolders(doc["folders"], mainDir, lanesRoot)
-	folders := buildWorkspaceFolders(mainDir, lanesRoot, metas, custom)
+	folders, err := buildWorkspaceFolders(mainDir, lanesRoot, metas, custom)
+	if err != nil {
+		return nil, err
+	}
 	encFolders, err := json.Marshal(folders)
 	if err != nil {
 		return nil, err
@@ -90,47 +93,56 @@ func renderWorkspace(existing []byte, mainDir, lanesRoot string, metas []Meta) (
 	return append(out, '\n'), nil
 }
 
-func customWorkspaceFolders(raw json.RawMessage, mainDir, lanesRoot string) []workspaceFolder {
+func customWorkspaceFolders(raw json.RawMessage, mainDir, lanesRoot string) []json.RawMessage {
 	if len(raw) == 0 {
 		return nil
 	}
-	var existing []workspaceFolder
+	var existing []json.RawMessage
 	if err := json.Unmarshal(raw, &existing); err != nil {
 		return nil
 	}
 	rootCanon := paths.CanonDeep(lanesRoot)
-	var keep []workspaceFolder
-	for _, f := range existing {
-		if f.Path == "" {
+	var keep []json.RawMessage
+	for _, entry := range existing {
+		if isManagedWorkspaceFolder(entry, mainDir, lanesRoot, rootCanon) {
 			continue
 		}
-		// VS Code resolves relative folder paths against the workspace file's dir, which is lanesRoot.
-		abs := f.Path
-		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(lanesRoot, abs)
-		}
-		if paths.SamePath(abs, mainDir) {
-			continue
-		}
-		if paths.Within(paths.CanonDeep(abs), rootCanon) {
-			continue
-		}
-		keep = append(keep, f)
+		keep = append(keep, entry)
 	}
 	return keep
 }
 
-func buildWorkspaceFolders(mainDir, lanesRoot string, metas []Meta, custom []workspaceFolder) []workspaceFolder {
+// isManagedWorkspaceFolder classifies main and lane path entries; URI and custom path entries stay untouched.
+func isManagedWorkspaceFolder(entry json.RawMessage, mainDir, lanesRoot, rootCanon string) bool {
+	var f workspaceFolder
+	if err := json.Unmarshal(entry, &f); err != nil || f.Path == "" {
+		return false
+	}
+	abs := f.Path
+	if !filepath.IsAbs(abs) {
+		abs = filepath.Join(lanesRoot, abs)
+	}
+	return paths.SamePath(abs, mainDir) || paths.Within(paths.CanonDeep(abs), rootCanon)
+}
+
+func buildWorkspaceFolders(mainDir, lanesRoot string, metas []Meta, custom []json.RawMessage) ([]json.RawMessage, error) {
 	repoLabel := cmp.Or(filepath.Base(filepath.Clean(lanesRoot)), filepath.Base(filepath.Clean(mainDir)))
-	folders := make([]workspaceFolder, 0, 1+len(metas)+len(custom))
-	folders = append(folders, workspaceFolder{Name: repoLabel + " (main)", Path: mainDir})
+	managed := make([]workspaceFolder, 0, 1+len(metas))
+	managed = append(managed, workspaceFolder{Name: repoLabel + " (main)", Path: mainDir})
 	sorted := slices.Clone(metas)
 	slices.SortFunc(sorted, func(a, b Meta) int { return cmp.Compare(a.Name, b.Name) })
 	for _, m := range sorted {
-		if m.Path == "" {
-			continue
+		if m.Path != "" {
+			managed = append(managed, workspaceFolder{Name: "lane: " + m.Name, Path: m.Path})
 		}
-		folders = append(folders, workspaceFolder{Name: "lane: " + m.Name, Path: m.Path})
 	}
-	return append(folders, custom...)
+	out := make([]json.RawMessage, 0, len(managed)+len(custom))
+	for _, f := range managed {
+		raw, err := json.Marshal(f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, raw)
+	}
+	return append(out, custom...), nil
 }

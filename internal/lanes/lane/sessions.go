@@ -146,20 +146,31 @@ func rehomeDir(srcDir, dstDir string) (int, error) {
 }
 
 func moveSessionFiles(srcDir, dstDir, id string) (bool, error) {
-	moved, err := moveIfAbsent(filepath.Join(srcDir, id+".jsonl"), filepath.Join(dstDir, id+".jsonl"))
-	if err != nil {
-		return false, err
-	}
-	if !moved {
-		// The destination already has this transcript; keep the source's subagent data beside its own transcript.
+	srcFile, dstFile := filepath.Join(srcDir, id+".jsonl"), filepath.Join(dstDir, id+".jsonl")
+	srcSub, dstSub := filepath.Join(srcDir, id), filepath.Join(dstDir, id)
+	hasSub := paths.IsDir(srcSub)
+	if hasPath(dstFile) || (hasSub && hasPath(dstSub)) {
 		return false, nil
 	}
-	if sub := filepath.Join(srcDir, id); paths.IsDir(sub) {
-		if _, serr := moveIfAbsent(sub, filepath.Join(dstDir, id)); serr != nil {
-			return moved, serr
+	if hasSub {
+		movedSub, serr := renameDirIfAbsent(srcSub, dstSub)
+		if serr != nil || !movedSub {
+			return false, serr
 		}
 	}
-	return moved, nil
+	moved, err := moveFileIfAbsent(srcFile, dstFile)
+	if err != nil || !moved {
+		if hasSub {
+			_ = os.Rename(dstSub, srcSub)
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func hasPath(p string) bool {
+	_, err := os.Lstat(p)
+	return err == nil
 }
 
 func readSessionIDs(dir string) ([]string, error) {
@@ -187,17 +198,11 @@ func countSessionFiles(dir string) int {
 	return len(ids)
 }
 
-// moveIfAbsent moves src to dst without replacing an existing dst (link+unlink for files); false when dst exists.
-func moveIfAbsent(src, dst string) (bool, error) {
-	if _, err := os.Lstat(dst); err == nil {
-		return false, nil
-	}
+// moveFileIfAbsent moves regular file src to dst without clobbering an existing dst; false when dst already exists.
+func moveFileIfAbsent(src, dst string) (bool, error) {
 	info, err := os.Lstat(src)
 	if err != nil {
 		return false, err
-	}
-	if info.IsDir() {
-		return renameDirIfAbsent(src, dst)
 	}
 	lerr := os.Link(src, dst)
 	if lerr == nil {
@@ -206,11 +211,33 @@ func moveIfAbsent(src, dst string) (bool, error) {
 	if errors.Is(lerr, fs.ErrExist) {
 		return false, nil
 	}
-	// Filesystem without hard links: fall back to rename after the Lstat check above.
-	if err := os.Rename(src, dst); err != nil {
+	// Filesystem without hard links: copy through an atomic O_EXCL create so dst is never overwritten.
+	return copyFileExclusive(src, dst, info.Mode().Perm())
+}
+
+func copyFileExclusive(src, dst string, perm fs.FileMode) (bool, error) {
+	in, err := os.Open(src)
+	if err != nil {
 		return false, err
 	}
-	return true, nil
+	defer func() { _ = in.Close() }()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return false, err
+	}
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dst)
+		return false, err
+	}
+	return true, os.Remove(src)
 }
 
 // renameDirIfAbsent renames a directory; rename(2) refuses a non-empty or non-dir dst, which counts as skipped.
@@ -266,7 +293,8 @@ func isOrphanLaneProject(dir, rootCanon string, livePaths []string) bool {
 }
 
 func isLivePath(p string, live []string) bool {
-	return slices.ContainsFunc(live, func(lp string) bool { return paths.SamePath(p, lp) })
+	pCanon := paths.CanonDeep(p)
+	return slices.ContainsFunc(live, func(lp string) bool { return paths.Within(pCanon, paths.CanonDeep(lp)) })
 }
 
 func probeDirCWD(dir string) string {

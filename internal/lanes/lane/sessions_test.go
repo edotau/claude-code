@@ -117,3 +117,32 @@ func TestFindSessionResolvesLiveThenOrphan(t *testing.T) {
 		t.Fatalf("orphan lookup = (%q, %q), want (\"\", %q)", wt, orphan, goneProj)
 	}
 }
+
+func TestRehomeSessionsSkipsSubdirCollisionAndLiveSubdir(t *testing.T) {
+	cfg, root := t.TempDir(), t.TempDir()
+	mainDir := filepath.Join(root, "repo")
+	lanesRoot := filepath.Join(root, "worktrees", "repo")
+	laneDir := filepath.Join(lanesRoot, "feat-a")
+
+	laneProj := writeSessionFixture(t, cfg, laneDir, "sess-col", laneDir, true)
+	dstSub := filepath.Join(projectDir(cfg, mainDir), "sess-col")
+	if err := os.MkdirAll(dstSub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := RehomeSessions(cfg, laneDir, mainDir); err != nil || n != 0 {
+		t.Fatalf("collision RehomeSessions = (%d, %v), want (0, nil)", n, err)
+	}
+	requireFile(t, filepath.Join(laneProj, "sess-col.jsonl"), true)
+	requireFile(t, filepath.Join(laneProj, "sess-col", "subagents", "a.jsonl"), true)
+
+	liveLane := filepath.Join(lanesRoot, "live-a")
+	if err := os.MkdirAll(liveLane, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	deletedSub := filepath.Join(liveLane, "removed-subdir")
+	subProj := writeSessionFixture(t, cfg, deletedSub, "sub-1", deletedSub, false)
+	if n, err := RehomeOrphanedSessions(cfg, lanesRoot, mainDir, []string{liveLane}, false); err != nil || n != 0 {
+		t.Fatalf("live subdir RehomeOrphanedSessions = (%d, %v), want (0, nil)", n, err)
+	}
+	requireFile(t, filepath.Join(subProj, "sub-1.jsonl"), true)
+}

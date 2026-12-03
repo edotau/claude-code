@@ -405,7 +405,7 @@ func TestSpecTreeSubwordsMatchDispatch(t *testing.T) {
 			"index", "path", "watch", "fmt", "report", "sandbox", "extract", "shadow", "store", "handoff"},
 		"gateway":  {"proxy", "resolve", "jev"},
 		"agents":   {"sync", "tree", "dashboard", "list", "ask", "dispatch", "label", "codemode", "diff", "format", "find", "send", "msg", "mcp", "status", "result", "cancel", "wait", "brief", "lint", "watch"},
-		"worktree": {"list", "create", "land", "clean", "clean-all", "base", "gate", "commit", "pr", "checks", "comment"},
+		"worktree": {"list", "create", "land", "clean", "clean-all", "workspace", "base", "gate", "commit", "pr", "checks", "comment"},
 		"gemini":   append(vendorSubwords(), "vscode"),
 		"review":   reviewToolNames(),
 	} {

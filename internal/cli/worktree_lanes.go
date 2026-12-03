@@ -541,13 +541,13 @@ func laneClean(repo *worktree.Repo, name string, dryRun, force, apply, quick boo
 		return helptext.Fail("worktree clean: %v", err)
 	}
 	code := printLaneSweep(res, opt.DryRun, name != "")
-	if name == "" && !quick {
-		rehomeOrphanedAfterClean(ctx, store, opt.DryRun)
-	}
-	return code
+	return max(code, rehomeOrphanedAfterClean(ctx, store, name, quick, opt.DryRun))
 }
 
-func rehomeOrphanedAfterClean(ctx context.Context, store *lane.Store, dryRun bool) {
+func rehomeOrphanedAfterClean(ctx context.Context, store *lane.Store, name string, quick, dryRun bool) int {
+	if name != "" || quick {
+		return 0
+	}
 	metas, _ := store.List(ctx)
 	livePaths := make([]string, 0, len(metas))
 	for _, m := range metas {
@@ -556,17 +556,18 @@ func rehomeOrphanedAfterClean(ctx context.Context, store *lane.Store, dryRun boo
 		}
 	}
 	n, err := lane.RehomeOrphanedSessions(paths.ConfigDir(), store.LanesRoot, store.MainDir, livePaths, dryRun)
+	if n > 0 {
+		if dryRun {
+			fmt.Printf("orphaned sessions: %d eligible to re-home into main\n", n)
+		} else {
+			fmt.Printf("re-homed %d orphaned session(s) into main\n", n)
+		}
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "worktree clean-all: re-home orphaned sessions: %v\n", err)
+		return 1
 	}
-	if n == 0 {
-		return
-	}
-	if dryRun {
-		fmt.Printf("orphaned sessions: %d eligible to re-home into main\n", n)
-		return
-	}
-	fmt.Printf("re-homed %d orphaned session(s) into main\n", n)
+	return 0
 }
 
 func laneWorkspace(repo *worktree.Repo, open bool) int {

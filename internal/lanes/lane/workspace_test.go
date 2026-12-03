@@ -78,3 +78,33 @@ func TestSyncWorkspacePreservesSettingsAndCustomFolders(t *testing.T) {
 		t.Fatalf("second SyncWorkspace = (changed=%v, err=%v), want (false, nil)", changed, err)
 	}
 }
+
+func TestRenderWorkspacePreservesJSONCAndURIFolders(t *testing.T) {
+	mainDir := filepath.Join(t.TempDir(), "repo")
+	lanesRoot := filepath.Join(t.TempDir(), "lanes")
+	src := []byte(`{
+		// keep comment-bearing JSONC
+		"folders": [
+			{"name": "stale-rel", "path": "gone-lane"},
+			{"name": "remote", "uri": "vscode-remote://ssh-remote+box/src", "extra": true},
+		],
+		"settings": {"editor.tabSize": 4},
+	}`)
+	out, err := renderWorkspace(src, mainDir, lanesRoot, []Meta{{Name: "alpha", Path: filepath.Join(lanesRoot, "alpha")}})
+	if err != nil {
+		t.Fatalf("renderWorkspace: %v", err)
+	}
+	var doc struct {
+		Folders  []map[string]any `json:"folders"`
+		Settings map[string]any   `json:"settings"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(doc.Folders) != 3 || doc.Folders[2]["uri"] != "vscode-remote://ssh-remote+box/src" || doc.Folders[2]["extra"] != true {
+		t.Fatalf("URI folder not preserved: %+v", doc.Folders)
+	}
+	if _, err := renderWorkspace([]byte("null\n"), mainDir, lanesRoot, nil); err == nil {
+		t.Fatal("expected error for null workspace document")
+	}
+}
