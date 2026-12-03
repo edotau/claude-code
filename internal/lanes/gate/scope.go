@@ -82,7 +82,7 @@ func (g *Gate) Scope(ctx context.Context, slotDir, baseOID, commitOID string) (S
 	return ScopeResult{Packages: pkgs, Changed: direct, Reason: "scoped"}, nil
 }
 
-// writersPkgDir holds TestWriters, the file-writer registry check (change-protocol item 5; owner exception, 2026-12-03).
+// writersPkgDir: TestWriters, the file-writer registry check (change-protocol item 5; owner exception, 2026-12-03).
 const writersPkgDir = "internal/platform/schemas"
 
 // withWritersCheck adds the writer-registry package when a non-test Go file changed and the repo has that package.
