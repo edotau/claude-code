@@ -1,5 +1,4 @@
 internal/agent/ask/action.go:finishAction	unversioned: text: a no-model action's captured output at its record's log path
-internal/agent/ask/launch.go:vsCodeDetach	unversioned: text: gemini vscode helper's log, VS Code's output, in the state dir
 internal/agent/ask/loop_state.go:save	ask-loop
 internal/agent/ask/partition.go:emitPartitionBundle	unversioned: json: plan.json plus task briefs for one partition dispatch bundle
 internal/agent/ask/report.go:saveAnswer	unversioned: text: ask --save answer file, the run's final answer
@@ -13,4 +12,3 @@ internal/agent/ask/reviewround.go:save	ask-review
 internal/agent/ask/reviewround_helpers.go:writeReviewReport	unversioned: text: Markdown review report per ledger in the memory store reports/
 internal/agent/ask/reviewscope.go:treeOf	unversioned: text: a temporary git index used to snapshot the lane tree for the review scope
 internal/agent/ask/reviewtechdebt.go:fileTechdebt	unversioned: text: memory/techdebt/<area>.md note main files with review resolve techdebt
-internal/agent/ask/vscode_server.go:writeServerEnv	unversioned: foreign: managed block in the WSL VS Code server's server-env-setup, user lines kept

@@ -1003,30 +1003,6 @@ func agentProfile(name string, args []string) int {
 	return 0
 }
 
-// geminiVSCodePage is `gemini vscode -h`: the launch flags, which pick the route as a bare launch does.
-func geminiVSCodePage() helptext.Page {
-	fs := launchFlags("gemini")
-	fs.String("app", "vscode", "IDE bundle: vscode (default) or antigravity")
-	return helptext.Page{
-		Usage: "claude-code gemini vscode [--app vscode|antigravity] [--profile P] [--overlay JSON] [--model M] [code args…]",
-		About: "Open a VS Code or Antigravity IDE window whose Antigravity extension uses its Google login, or with " +
-			"--profile or --overlay a Databricks profile's gateway. Other windows keep their route and main stays clean. " +
-			"Other args go to the IDE (a folder). On WSL it writes the route into ~/.vscode-server/server-env-setup " +
-			"for the next server start instead. Exit 0, 1 failed.",
-		Flags: fs,
-	}
-}
-
-// geminiVSCode is `gemini vscode [launch flags] [code args…]`; --here is the detached helper's form.
-func geminiVSCode(args []string) int {
-	if len(args) == 1 && isHelpVerb(args[0]) {
-		geminiVSCodePage().Fprint(os.Stderr)
-		return 0
-	}
-	rest := slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--here" })
-	return ask.VSCode("gemini", len(rest) < len(args), rest)
-}
-
 // printRoster prints agent.Summaries as the JSON array of rows, or one text line each.
 func printRoster(format string) int {
 	rows := agent.Summaries()

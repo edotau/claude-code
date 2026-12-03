@@ -21,6 +21,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/wire"
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
@@ -540,4 +541,9 @@ func (t *tailWriter) Write(p []byte) (int, error) {
 		t.b = slices.Clone(t.b[over:])
 	}
 	return len(p), nil
+}
+
+// takeoverBrief is the fixed Pi takeover brief: agent, cutoff, the original task, the partial output.
+func takeoverBrief(agentName, cut, task string, n int, partial string) string {
+	return assets.TakeoverBrief(agentName, cut, task, n, partial)
 }

@@ -1,2 +1,4 @@
 internal/cli/vscode/extension.go:fillStaged	unversioned: foreign: VS Code extension package.json staged per profile
+internal/cli/vscode/ide.go:vsCodeDetach	unversioned: text: gemini vscode helper's log, VS Code's output, in the state dir
 internal/cli/vscode/vscode.go:writeGuarded	unversioned: foreign: VS Code settings.json, keybindings.json and backup
+internal/cli/vscode/vscode_server.go:writeServerEnv	unversioned: foreign: managed block in the WSL VS Code server's server-env-setup, user lines kept
