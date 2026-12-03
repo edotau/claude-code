@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/seed"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 func isLinkedWorktree(dest string) bool {
@@ -108,7 +109,8 @@ func (s *Store) finalizeMetaAndLock(ctx context.Context, dest string, meta *Meta
 	if err := paths.WriteJSON(metaPath, meta); err != nil {
 		return fmt.Errorf("lane: write lane.json: %w", err)
 	}
-	reason := FormatLockReason(os.Getpid(), time.Now().Unix(), meta.Agent)
+	pst, _ := proc.StartTime(os.Getpid()) // an error leaves pst empty: a PID-only lock
+	reason := FormatLockReasonPST(os.Getpid(), time.Now().Unix(), pst, meta.Agent)
 	if _, err := s.Git.Write(ctx, "worktree", "lock", "--reason", reason, dest); err != nil {
 		if !strings.Contains(err.Error(), "already locked") {
 			return fmt.Errorf("lane: lock worktree: %w", err)

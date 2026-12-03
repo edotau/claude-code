@@ -2,6 +2,7 @@ package sweep
 
 import (
 	"context"
+	"encoding/hex"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -85,22 +86,25 @@ func listCandidates(ctx context.Context, g *gitx.Runner, opt SweepOptions) ([]Ca
 	return out, nil
 }
 
-// lockHolder extracts pid and lock time (unix seconds) from a "lanes:pid=<pid>:start=<unix>:..." lock reason.
-func lockHolder(reason string) (pid int, lockedAt int64, managed bool) {
+// lockHolder extracts the pid and the holder's process-start token (empty when absent, undecodable or legacy)
+// from a "lanes:pid=<pid>:start=<unix>:pst=<hex>:..." lock reason.
+func lockHolder(reason string) (pid int, pst string, managed bool) {
 	rest, ok := strings.CutPrefix(reason, lockPrefix)
 	if !ok {
-		return 0, 0, false
+		return 0, "", false
 	}
 	for f := range strings.SplitSeq(rest, ":") {
 		if v, found := strings.CutPrefix(f, "pid="); found {
 			n, err := strconv.Atoi(v)
 			if err != nil {
-				return 0, 0, false
+				return 0, "", false
 			}
 			pid = n
-		} else if v, found := strings.CutPrefix(f, "start="); found {
-			lockedAt, _ = strconv.ParseInt(v, 10, 64)
+		} else if v, found := strings.CutPrefix(f, "pst="); found {
+			if b, err := hex.DecodeString(v); err == nil {
+				pst = string(b)
+			}
 		}
 	}
-	return pid, lockedAt, true
+	return pid, pst, true
 }

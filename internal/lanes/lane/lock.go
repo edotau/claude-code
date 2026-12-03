@@ -2,6 +2,7 @@
 package lane
 
 import (
+	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -21,7 +22,16 @@ type LockInfo struct {
 
 // FormatLockReason formats a lanes-managed worktree lock reason string.
 func FormatLockReason(pid int, startUnix int64, agent string) string {
-	return fmt.Sprintf("%spid=%d:start=%d:agent=%s", LockPrefix, pid, startUnix, agent)
+	return FormatLockReasonPST(pid, startUnix, "", agent)
+}
+
+// FormatLockReasonPST is FormatLockReason plus the holder's process-start token (proc.StartTime), hex-encoded so
+// it survives the ":"-delimited reason; an empty pst omits the field.
+func FormatLockReasonPST(pid int, startUnix int64, pst, agent string) string {
+	if pst == "" {
+		return fmt.Sprintf("%spid=%d:start=%d:agent=%s", LockPrefix, pid, startUnix, agent)
+	}
+	return fmt.Sprintf("%spid=%d:start=%d:pst=%s:agent=%s", LockPrefix, pid, startUnix, hex.EncodeToString([]byte(pst)), agent)
 }
 
 // ParseLockReason parses a worktree lock reason, setting Managed=true only if it starts with LockPrefix.
