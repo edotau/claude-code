@@ -15,7 +15,9 @@ Verification order: `rules/quality.md` → Verification Order.
 | --- | --- |
 | Goroutine lifetime, cancellation, contention, allocation, GC | [performance.md](references/performance.md) |
 | Error boundaries, cleanup, panics, test traps, benchmarks | [errors-testing.md](references/errors-testing.md) |
-| Strings, embedding, construction, refactoring | [style.md](references/style.md) |
+| Stdlib-first ladder, version gating, strings, embedding, construction, refactoring | [style.md](references/style.md) |
+| File moves, `EXDEV`, name conflicts, paths built from untrusted input | [files.md](references/files.md) |
+| Reviewing a Go design doc or spec before implementation | [spec-review.md](references/spec-review.md) |
 | Flags, signals, module resolution, code lookup, observability | [tools.md](references/tools.md) |
 | HTTP shutdown, SQL transactions, gRPC streams | [services.md](references/services.md) |
 

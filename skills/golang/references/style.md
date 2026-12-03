@@ -4,6 +4,52 @@ Apply to the task's code, not an untouched-code sweep. Harness layout, comments 
 [languages.md → Go](../../../docs/reference/languages.md#go); scope and naming:
 [principles.md](../../../rules/principles.md).
 
+Sections Write less, Version gating, the split signals and the library entry point come from
+[spf13/go-skills go](https://github.com/spf13/go-skills/blob/main/go/SKILL.md).
+
+## Write less
+
+Read the code the change touches first, then stop at the first rung that holds:
+
+1. Does it need to exist? "We'll want it later" is not a need.
+2. Does the codebase already have it? Search a package over before writing.
+3. Does the standard library do it? `net/http` ServeMux over a router, `slog` over a logging module,
+   `slices`/`maps`/`cmp` over loops, `errors.Join` over a multi-error module, `math/rand/v2` over an RNG helper.
+4. Does the toolchain or platform do it? `//go:embed` over an asset loader, `os.Root` over hand-written path
+   confinement ([files.md](files.md)), `sync.OnceValue` over a lazy-init helper, the `tool` directive over a script,
+   build tags over a shell wrapper, a `CHECK` constraint or unique index over application code.
+5. Is it already in `go.mod`? Use the dependency already paid for; add no module for a few lines.
+6. Can it be one line?
+7. Otherwise the minimum that works: no interface with one implementation, factory for one product, or config field
+   for a value that never changes.
+
+- **Never cut:** validation at a trust boundary, error handling that prevents data loss, security, cleanup (the
+  `defer`, the mutex) and anything explicitly requested.
+- **Fix the root cause:** search every caller before touching a function; one guard where all callers route through
+  beats a guard per call site and fixes the callers the report never named.
+- **Name the ceiling:** when the minimal version has a known limit, record it where the limit lives
+  (`// whole-table lock; per-key locks if write throughput matters`).
+
+## Version gating
+
+A version-gated feature needs the module's floor to reach it. The floor is the `go` directive in `go.mod`, raised per
+file by a `//go:build go1.N` constraint; the installed toolchain does not count. Read `go.mod` instead of guessing.
+
+- Both directions are errors: recommending a feature the floor cannot compile, and calling an older idiom obsolete
+  in a module whose floor cannot reach the replacement.
+- Never raise the `go` directive to reach a helper: it binds every dependent of the module.
+- `stdversion` reports standard library symbols newer than the floor; `go vet` runs it, and `go test` does by
+  default since Go 1.27. It covers library symbols only: language features and behavior changes are gated by hand.
+
+| Floor | Feature |
+| --- | --- |
+| 1.21 | `sync.OnceValue`, `slices`, `maps`, `cmp`, `slog` |
+| 1.22 | Per-iteration loop variables (drop `v := v`; still required below), `math/rand/v2` |
+| 1.24 | `os.Root`, the `tool` directive |
+| 1.25 | `sync.WaitGroup.Go` |
+| 1.26 | `new(expr)` for optional pointer fields (below: `v := expr; &v`), `errors.AsType[T]` (below: `errors.As`) |
+| 1.27 | `goroutineleak` profile, `strings.CutLast`, `stdversion` in `go test` |
+
 ## Naming
 
 - Keep receiver names consistent; boolean predicates use `Is`/`Has`/`Can`; enums have an `Unknown` zero or start at 1.
@@ -43,6 +89,18 @@ A file, pipe or socket keeps one write: splitting adds syscalls and permits inte
 For general libraries, public packages live at the module root, private code under `internal/`; `pkg/` enforces
 nothing. Keep domain code independent of transport/storage. Break cycles with a consumer interface, then a shared
 leaf type or nested `internal/` helper; a mediator is the last resort. Moving a concrete type often moves the cycle.
+
+- Name a package after what it does (`jobs`, `billing`), not its layer (`service`, `repository`); no `utils`,
+  `helpers` or `common`. Imports point one way; cycles and upward imports mark a wrong boundary.
+- `//go:embed` reads only files inside its own package directory, so templates and assets live beside their handlers.
+- Split a package when the seam already shows: a struct or one mutex serving two unrelated concerns, a file whose
+  imports divide in two halves, a test that must build the whole program, or I/O beside pure logic. Split by domain,
+  never into layers; two packages that always change together are one package.
+- Splitting a large type: move the state together with the mutex guarding it, then only the methods touching that
+  state. Keep fields unexported behind a constructor; the new package must not know its callers. Tests move with
+  the state.
+- A library wrapping a stateful resource makes that resource the entry point (`v, err := vault.Open(path)`), with
+  domain operations as its methods; no package-level global state, so several instances and tests can coexist.
 
 ## Refactoring safely
 

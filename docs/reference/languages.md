@@ -13,7 +13,7 @@ the guidance hook injects only the section whose globs match the edited file, ne
 These conventions for `github.com/edotau/claude-code` override the general golang skill; the always-on `rules/` files
 still apply.
 Generic Go detail, read when a step needs it: `skills/golang/references/style.md`, `errors-testing.md`,
-`performance.md`, `services.md`, `tools.md`.
+`performance.md`, `services.md`, `tools.md`, `files.md` (file moves, untrusted paths), `spec-review.md` (design review).
 
 ### Layout and placement
 

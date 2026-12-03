@@ -8,6 +8,9 @@ Measurement and test scope: [quality.md](../../../rules/quality.md) and
 
 - Every goroutine has an exit and a waiter. Library constructors expose blocking `Run(ctx)`, not hidden goroutines.
 - A timed-out caller can strand a sender: use a buffer of one for a single result, or a cancellable send.
+- Go 1.27 reports leaks: `pprof.Lookup("goroutineleak")` and `/debug/pprof/goroutineleak` list goroutines blocked on
+  a primitive nothing can reach. A primitive reachable from a global or a runnable goroutine's locals is missed, so
+  a clean profile is evidence, not proof. Go 1.26 needed `GOEXPERIMENT=goroutineleakprofile`.
 - A parent cannot recover a child's panic: [errors-testing.md](errors-testing.md#panics).
 - Prefer `errgroup.SetLimit` to a custom pool unless workers need state, priorities or shutdown draining. Acquire a
   semaphore before spawning; size CPU work to `GOMAXPROCS`, I/O work to the downstream limit.
