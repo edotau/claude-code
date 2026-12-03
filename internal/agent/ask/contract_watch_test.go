@@ -1,13 +1,18 @@
 package ask
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/edotau/claude-code/internal/dev/worktree"
@@ -188,37 +193,38 @@ func TestWatchOnceFailsAfterRepeatedResendErrors(t *testing.T) {
 func TestSettleLeavesWaitsForWorking(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	oldPoll, oldCap := leavesSettlePoll, leavesSettle
-	leavesSettlePoll, leavesSettle = time.Millisecond, followBound // the cap bounds a leaf that never closes
+	leavesSettlePoll, leavesSettle = time.Millisecond, time.Minute
 	t.Cleanup(func() { leavesSettlePoll, leavesSettle = oldPoll, oldCap })
-	if err := startFleet(t, "", "d-1", contract.RoleOwner); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{"d", "e"} {
+		if err := startFleet(t, "", id+"-1", contract.RoleOwner); err != nil {
+			t.Fatal(err)
+		}
+		if err := startFleet(t, id+"-1", id+"-2", contract.RoleFleet); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := startFleet(t, "d-1", "d-2", contract.RoleFleet); err != nil {
-		t.Fatal(err)
-	}
-	closed := make(chan error, 1)
-	go func() {
-		_, err := contract.Update("d-2", func(k contract.Contract) (contract.Contract, error) {
+	synctest.Test(t, func(t *testing.T) { // the poll and the cap run on the bubble's fake clock
+		settled := make(chan []string, 1)
+		go func() { settled <- settleLeaves(context.Background(), []string{"d-2"}) }()
+		synctest.Wait() // blocked on its poll: it has seen d-2 working
+		select {
+		case open := <-settled:
+			t.Fatalf("settleLeaves returned %v while d-2 was working", open)
+		default:
+		}
+		if _, err := contract.Update("d-2", func(k contract.Contract) (contract.Contract, error) {
 			return k.Fail(contract.ReasonOwnerDead)
-		})
-		closed <- err
-	}()
-	if open := settleLeaves(context.Background(), []string{"d-2"}); len(open) != 0 {
-		t.Fatalf("open = %v, want none once the leaf closed", open)
-	}
-	if err := <-closed; err != nil {
-		t.Fatal(err)
-	}
-	if err := startFleet(t, "", "e-1", contract.RoleOwner); err != nil {
-		t.Fatal(err)
-	}
-	if err := startFleet(t, "e-1", "e-2", contract.RoleFleet); err != nil {
-		t.Fatal(err)
-	}
-	leavesSettle = 5 * time.Millisecond
-	if open := settleLeaves(context.Background(), []string{"e-2"}); len(open) != 1 || open[0] != "e-2" {
-		t.Fatalf("open = %v, want e-2 still working", open)
-	}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if open := <-settled; len(open) != 0 {
+			t.Fatalf("open = %v, want none once the leaf closed", open)
+		}
+		leavesSettle = 5 * time.Millisecond
+		if open := settleLeaves(context.Background(), []string{"e-2"}); len(open) != 1 || open[0] != "e-2" {
+			t.Fatalf("open = %v, want e-2 still working", open)
+		}
+	})
 }
 
 // TestCancelledFleetRecoversSameContractOnce exercises one slot, recovery takeover and the retry limit.
@@ -403,4 +409,54 @@ func TestRefusedFleetStartLeavesNoRunningRecord(t *testing.T) {
 	if err != nil || got.Status != wire.StatusError {
 		t.Fatalf("record after refusal: %v, status %q error %q; want error", err, got.Status, got.Error)
 	}
+}
+
+// roundTripFunc is a test-owned http.RoundTripper.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A confident jev.Needs "yes" holds task b until task a finishes, without holding a concurrency slot while waiting.
+func TestRunTasksOrdersConfidentJevNeeds(t *testing.T) {
+	t.Setenv("HARNESS_JEV_URL", "http://jevhost")
+	old := http.DefaultClient // a stub transport, not a loopback server: no network goroutine stays in the bubble
+	http.DefaultClient = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		body := `{"answers":{"needs":{"choice":"yes","probabilities":{"yes":0.95,"no":0.05}}}}`
+		rec := httptest.NewRecorder()
+		_, _ = rec.WriteString(body)
+		return rec.Result(), nil
+	})}
+	t.Cleanup(func() { http.DefaultClient = old })
+	synctest.Test(t, func(t *testing.T) {
+		aStarted, release := make(chan struct{}), make(chan struct{})
+		var aReturned, bStarted, bSawAReturned atomic.Bool
+		tasks := []batchTask{
+			{ID: "a", Agent: "x", Req: agent.RunOptions{Prompt: "step 1"}, Prepare: func(context.Context) (*agent.Prepared, error) {
+				close(aStarted)
+				<-release
+				aReturned.Store(true)
+				return nil, errors.New("done a")
+			}},
+			{ID: "b", Agent: "x", Req: agent.RunOptions{Prompt: "step 2"}, Prepare: func(context.Context) (*agent.Prepared, error) {
+				bSawAReturned.Store(aReturned.Load())
+				bStarted.Store(true)
+				return nil, errors.New("done b")
+			}},
+		}
+		ran := make(chan struct{})
+		go func() {
+			defer close(ran)
+			runTasks(t.Context(), tasks, poolOptions{ID: "batch-jev", Jobs: 2, Out: &bytes.Buffer{}})
+		}()
+		<-aStarted
+		synctest.Wait() // every batch goroutine is blocked: a on release, b on its dependency unless it already ran
+		if bStarted.Load() {
+			t.Fatal("task b started while task a was still running despite confident jev.Needs=yes")
+		}
+		close(release)
+		<-ran
+		if !bStarted.Load() || !bSawAReturned.Load() {
+			t.Fatalf("b started %v, saw a returned %v: want b to start once a finished", bStarted.Load(), bSawAReturned.Load())
+		}
+	})
 }
