@@ -186,7 +186,7 @@ func TestGradientEaseColorsAlongLine(t *testing.T) {
 			t.Fatalf("ease %v: %d painted cells, want 41", ease, len(cells))
 		}
 		for _, i := range []int{10, 20, 30} {
-			want := ansi.GradAt(stops, math.Pow(float64(i)/40, ease))
+			want := ansi.TowardWhite(ansi.GradAt(stops, math.Pow(float64(i)/40, ease)), bodyLift) // the model sits after the path
 			if got := fmt.Sprintf("%s;%s;%s", cells[i][1], cells[i][2], cells[i][3]); got != fmt.Sprintf("%d;%d;%d", want[0], want[1], want[2]) {
 				t.Errorf("ease %v, cell %d/40: rgb %s, want the ramp at %.0f%% (%v)", ease, i, got, 100*math.Pow(float64(i)/40, ease), want)
 			}
