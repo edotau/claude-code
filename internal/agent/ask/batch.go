@@ -126,12 +126,8 @@ func decodeTaskLine(line []byte, n int) parsedLine {
 		pl.Err = fmt.Errorf("line %d: %w", n, err)
 		return pl
 	}
-	dec := json.NewDecoder(bytes.NewReader(line))
-	dec.DisallowUnknownFields()
-	if derr := dec.Decode(&pl.Task); derr != nil {
-		pl.Err = fmt.Errorf("line %d: %w", n, derr)
-	} else if extra := (json.RawMessage)(nil); !errors.Is(dec.Decode(&extra), io.EOF) {
-		pl.Err = fmt.Errorf("line %d: trailing data after the JSON object", n) // More() misses a stray '}'
+	if err := decodeStrictJSON(line, &pl.Task); err != nil {
+		pl.Err = fmt.Errorf("line %d: %w", n, err)
 	}
 	return pl
 }

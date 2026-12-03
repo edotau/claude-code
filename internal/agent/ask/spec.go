@@ -198,16 +198,9 @@ func (t Task) Set() bool {
 var taskKeys = []string{"own", "report", "verify", "contract", "action"}
 
 func decodeDoc(raw []byte) (map[string]json.RawMessage, error) {
-	var doc map[string]json.RawMessage
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if err := dec.Decode(&doc); err != nil {
-		return nil, fmt.Errorf("brief: not a JSON object: %w", err)
-	}
-	if doc == nil {
-		return nil, errors.New("brief: not a JSON object")
-	}
-	if err := dec.Decode(&json.RawMessage{}); err != io.EOF {
-		return nil, errors.New("brief: trailing data after the JSON object")
+	doc, err := decodeJSONObject(raw)
+	if err != nil {
+		return nil, fmt.Errorf("brief: %w", err)
 	}
 	return doc, nil
 }
@@ -247,9 +240,7 @@ func contractOf(v json.RawMessage) (*Contract, error) {
 		return nil, errors.New(want)
 	}
 	var c Contract
-	dec := json.NewDecoder(bytes.NewReader(v))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
+	if err := decodeStrictJSON(v, &c); err != nil {
 		return nil, fmt.Errorf("%s: %v", want, err)
 	}
 	if (c.Role != "" && c.Role != "owner" && c.Role != "fleet") || (c.Role == "fleet") != (c.Parent != "") {
@@ -607,38 +598,9 @@ func runWaves(f *askFlags, raw []string) int {
 	return failAskCode(f.format, c.name, err, 2)
 }
 
-// parseAsk parses args, re-parses them with --brief's prompt when given, then refuses a leading agent word.
+// parseAsk parses raw ask argv through the shared request parser.
 func parseAsk(args []string) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
-	fs, f := askFlagSet()
-	pos, code, done := parseAskArgs(fs, args)
-	f.cli = typedFlags(fs)
-	raw := args
-	if !done && f.brief != "" {
-		fs, f, args, pos, code, done = reparseBrief(f, args, pos)
-	}
-	if !done && f.waves != "" && f.action == "" { // an action's own refusal names --waves
-		return fs, f, raw, pos, runWaves(f, raw), true
-	}
-	if done {
-		return fs, f, args, pos, code, true
-	}
-	if err := refuseAgentWord(fs, args, pos); err != nil {
-		return fs, f, args, pos, failAskCode(f.format, f.conf.name, err, 2), true
-	}
-	return fs, f, args, pos, 0, false
-}
-
-// reparseBrief re-parses args with the brief's prompt appended on a fresh FlagSet; f.brief survives for stdinTaken.
-func reparseBrief(f *askFlags, args, pos []string) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
-	merged, err := withBrief(f, args, pos)
-	if err != nil {
-		return nil, f, args, nil, failAskCode(f.format, f.conf.name, err, 2), true
-	}
-	fs, nf := askFlagSet()
-	pos, code, done := parseAskArgs(fs, merged)
-	nf.brief, nf.verify, nf.contract, nf.cli = f.brief, f.verify, f.contract, f.cli
-	nf.action, nf.actionOwn = f.action, f.actionOwn
-	return fs, nf, merged, pos, code, done
+	return parseRequest(Request{Args: args}, os.Stdout)
 }
 
 // typedFlags are the flags typed on fs's own command line: before any spec, overlay or record sets another.

@@ -87,24 +87,35 @@ func engineNames() []string {
 	return out
 }
 
-// dispatchPage is `dispatch -h`; the positional is a typed JSON pipeline/brief file or "-" for stdin.
-var dispatchPage = helptext.Page{
-	Usage: "claude-code agents dispatch [flags] <file.json | ->",
-	About: "Run a typed JSON pipeline or brief file, or read a plain task from stdin (\"-\"). " +
-		"Pipeline stages run in order along their routes; briefs and stdin tasks run through the ask engine " +
-		"with the flags below.",
-	Hint: "Exit 0 ok/passed, 1 failed, 2 usage or invalid/missing file. Dispatches log: `agents status`.",
+// verbPages maps each ask/dispatch verb to its -h help page.
+var verbPages = map[string]helptext.Page{
+	"ask": {
+		Usage: "claude-code agents ask [flags] <task | ->",
+		About: "Run one task headlessly on an agent and stream its answer; an agent that " +
+			"fails falls back per --fallback. With no task, or \"-\", the task is read from stdin.",
+		Hint: "A task starting with - must follow `--`. Dispatches log: `agents status`.",
+	},
+	"dispatch": {
+		Usage: "claude-code agents dispatch [flags] <file.json | ->",
+		About: "Run a typed JSON pipeline or brief file, or read a plain task from stdin (\"-\"). " +
+			"Pipeline stages run in order along their routes; briefs and stdin tasks run through the ask engine " +
+			"with the flags below.",
+		Hint: "Exit 0 ok/passed, 1 failed, 2 usage or invalid/missing file. Dispatches log: `agents status`.",
+	},
+}
+
+func verbPage(verb string) helptext.Page {
+	if p, ok := verbPages[verb]; ok {
+		return p
+	}
+	return verbPages["ask"]
 }
 
 func askFlagSet() (*flag.FlagSet, *askFlags) { return verbFlagSet("ask") }
 
 // verbFlagSet registers the shared ask/dispatch flags on a FlagSet whose -h renders verb's page.
 func verbFlagSet(verb string) (*flag.FlagSet, *askFlags) {
-	page := askPage
-	if verb == "dispatch" {
-		page = dispatchPage
-	}
-	fs := helptext.NewFlagSet(verb, page)
+	fs := helptext.NewFlagSet(verb, verbPage(verb))
 	f := &askFlags{}
 	registerConfFlags(fs, &f.conf)
 	fs.Var((*userFlag)(&f.identity), "user", "Databricks: your own login, not the paired service principal")

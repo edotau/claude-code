@@ -46,7 +46,7 @@ func DispatchCmd(args []string) int {
 		return code
 	}
 	if len(pos) > 1 {
-		return helptext.FailUsage("agents dispatch: takes one typed JSON file or \"-\" for stdin, got %d arguments", len(pos))
+		return verbFail("dispatch", helptext.ExitUsage, "takes one typed JSON file or \"-\" for stdin, got %d arguments", len(pos))
 	}
 	if len(pos) == 0 || pos[0] == "-" {
 		return Dispatch(context.Background(), Request{Verb: "dispatch", Args: args}, os.Stdout)
@@ -54,14 +54,14 @@ func DispatchCmd(args []string) int {
 	req, err := DecodeFile(pos[0])
 	if err != nil {
 		if _, ok := errors.AsType[*agent.UsageError](err); ok || errors.Is(err, os.ErrNotExist) {
-			return helptext.FailUsage("agents dispatch: %v", err)
+			return verbFail("dispatch", helptext.ExitUsage, "%v", err)
 		}
-		return helptext.Fail("agents dispatch: %v", err)
+		return verbFail("dispatch", helptext.ExitRuntime, "%v", err)
 	}
 	req.Verb = "dispatch"
 	if req.Pipeline != nil {
 		if bad := nonPipelineFlag(fs); bad != "" {
-			return helptext.FailUsage("agents dispatch: pipeline files only accept --dry-run, not --%s", bad)
+			return verbFail("dispatch", helptext.ExitUsage, "pipeline files only accept --dry-run, not --%s", bad)
 		}
 		req.DryRun = f.dryRun
 		return Dispatch(context.Background(), req, os.Stdout)
@@ -121,11 +121,11 @@ func Dispatch(ctx context.Context, req Request, out io.Writer) int {
 // runPipeline validates and runs a typed pipeline request, or prints its route plan under dry.
 func runPipeline(ctx context.Context, p pipeline.Pipeline, dry bool, out io.Writer) int {
 	if err := p.Validate(); err != nil {
-		return helptext.FailUsage("agents dispatch: %v", err)
+		return verbFail("dispatch", helptext.ExitUsage, "%v", err)
 	}
 	in, err := pipelineScope(ctx, p)
 	if err != nil { // a pipeline naming a lane or base must never run in another checkout or on a floating range
-		return helptext.FailUsage("agents dispatch: %v", err)
+		return verbFail("dispatch", helptext.ExitUsage, "%v", err)
 	}
 	if dry {
 		return pipelinePlan(p, out)
@@ -134,10 +134,10 @@ func runPipeline(ctx context.Context, p pipeline.Pipeline, dry bool, out io.Writ
 	defer stop()
 	res, runErr := pipeline.Runner{Skill: in.skillAsk}.Run(ctx, p)
 	if err := helptext.WriteJSON(out, res); err != nil {
-		return helptext.Fail("agents dispatch: %v", err)
+		return verbFail("dispatch", helptext.ExitRuntime, "%v", err)
 	}
 	if runErr != nil {
-		return helptext.Fail("agents dispatch: %v", runErr)
+		return verbFail("dispatch", helptext.ExitRuntime, "%v", runErr)
 	}
 	if res.Status != pipeline.StatusPassed {
 		return 1
@@ -155,54 +155,101 @@ func (r *askRun) hasTypedOverlay() bool {
 	return r.f.overlay != "" || r.hasReqOv
 }
 
+// reqParser holds transient flag-parse state for parseRequest.
+type reqParser struct {
+	req  Request
+	verb string
+	out  io.Writer
+	fs   *flag.FlagSet
+	f    *askFlags
+	args []string
+	pos  []string
+}
+
 // parseRequest resolves req into parsed flags, argv and positional prompt words; raw argv takes the same path.
 func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
 	verb := cmp.Or(req.Verb, "ask")
 	fs, f := verbFlagSet(verb)
 	pos, code, done := parseAskArgs(fs, req.Args)
 	f.cli = typedFlags(fs)
+	p := reqParser{req: req, verb: verb, out: out, fs: fs, f: f, args: req.Args, pos: pos}
 	if !done && req.Format != "" {
-		f.format = req.Format
-		f.cli = appendTyped(f.cli, "format")
+		p.f.format = req.Format
+		p.f.cli = appendTyped(p.f.cli, "format")
 	}
-	args := req.Args
 	if !done {
-		fs, f, args, pos, code, done = applyRequestBrief(verb, fs, f, args, pos, req.Brief, out)
+		code, done = p.applyBrief()
 	}
-	if !done && f.waves != "" && f.action == "" { // an action's own refusal names --waves
-		return fs, f, req.Args, pos, runRequestWaves(f, req, out), true
+	if !done && p.f.waves != "" && p.f.action == "" { // an action's own refusal names --waves
+		return p.fs, p.f, req.Args, p.pos, p.runWaves(), true
 	}
 	if done {
-		return fs, f, args, pos, code, true
+		return p.fs, p.f, p.args, p.pos, code, true
 	}
-	pos, code, done = applyRequestPrompt(fs, f, args, pos, req.Prompt, out)
-	if done {
-		return fs, f, args, pos, code, true
+	if code, done = p.applyPrompt(); done {
+		return p.fs, p.f, p.args, p.pos, code, true
 	}
-	applyRequestOverrides(f, req)
-	return fs, f, args, pos, 0, false
+	p.applyOverrides()
+	return p.fs, p.f, p.args, p.pos, 0, false
 }
 
-// runRequestWaves runs --waves with DryRun as --dry-run argv; refuses typed Brief, Prompt, Workdir, Format or Overlay.
-func runRequestWaves(f *askFlags, req Request, out io.Writer) int {
+// applyBrief expands either a typed Brief or --brief onto a fresh FlagSet.
+func (p *reqParser) applyBrief() (int, bool) {
+	if p.req.Brief == nil && p.f.brief == "" {
+		return 0, false
+	}
+	if p.req.Brief != nil && p.f.brief != "" {
+		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--brief cannot be combined with a brief file"), 2), true
+	}
+	var merged []string
+	var err error
+	if p.req.Brief != nil {
+		b := *p.req.Brief
+		if b.Task.Action != "" {
+			merged, err = p.args, takeAction(p.f, b.Task, b.Prompt, p.pos)
+		} else {
+			merged, err = withPrompt(p.f, p.args, p.args, p.pos, b.Prompt, b.Task)
+		}
+	} else {
+		merged, err = withBrief(p.f, p.args, p.pos)
+	}
+	if err != nil {
+		p.fs, p.pos = nil, nil
+		return failAskTo(p.out, p.f.format, p.f.conf.name, err, 2), true
+	}
+	return p.reparseBrief(merged)
+}
+
+// reparseBrief re-parses merged argv on a fresh FlagSet, preserving brief metadata and typed CLI flags.
+func (p *reqParser) reparseBrief(merged []string) (int, bool) {
+	fs, nf := verbFlagSet(p.verb)
+	pos, code, done := parseAskArgs(fs, merged)
+	nf.brief, nf.verify, nf.contract, nf.cli = p.f.brief, p.f.verify, p.f.contract, p.f.cli
+	nf.action, nf.actionOwn = p.f.action, p.f.actionOwn
+	p.fs, p.f, p.args, p.pos = fs, nf, merged, pos
+	return code, done
+}
+
+// runWaves runs --waves with DryRun as --dry-run argv; refuses typed Brief, Prompt, Workdir, Format or Overlay.
+func (p *reqParser) runWaves() int {
 	switch {
-	case req.Brief != nil:
-		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a brief file: the plan names each leaf's task"), 2)
-	case req.Prompt != "":
-		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed prompt: the plan names each leaf's task"), 2)
-	case req.Workdir != "":
-		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed workdir: each leaf runs in its own lane"), 2)
-	case req.Format != "":
-		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed format: pass --format in the argv"), 2)
-	case req.hasOverlay():
-		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed overlay: pass --overlay in the argv"), 2)
+	case p.req.Brief != nil:
+		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--waves cannot take a brief file: the plan names each leaf's task"), 2)
+	case p.req.Prompt != "":
+		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--waves cannot take a typed prompt: the plan names each leaf's task"), 2)
+	case p.req.Workdir != "":
+		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--waves cannot take a typed workdir: each leaf runs in its own lane"), 2)
+	case p.req.Format != "":
+		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--waves cannot take a typed format: pass --format in the argv"), 2)
+	case p.req.hasOverlay():
+		return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("--waves cannot take a typed overlay: pass --overlay in the argv"), 2)
 	}
-	applyRequestOverrides(f, req)
-	raw := req.Args
-	if req.DryRun {
-		raw = withDryRunArg(req.Args)
+	p.applyOverrides()
+	raw := p.req.Args
+	if p.req.DryRun {
+		raw = withDryRunArg(p.req.Args)
 	}
-	return runWaves(f, raw)
+	return runWaves(p.f, raw)
 }
 
 // withDryRunArg returns args with any prior dry-run flag removed and --dry-run prepended before "--".
@@ -232,19 +279,19 @@ func withDryRunArg(args []string) []string {
 	return out
 }
 
-// applyRequestOverrides layers typed Request flags over parsed flags and records them as typed in f.cli.
-func applyRequestOverrides(f *askFlags, req Request) {
-	if req.DryRun {
-		f.dryRun = true
-		f.cli = appendTyped(f.cli, "dry-run")
+// applyOverrides layers typed Request flags over parsed flags and records them as typed in f.cli.
+func (p *reqParser) applyOverrides() {
+	if p.req.DryRun {
+		p.f.dryRun = true
+		p.f.cli = appendTyped(p.f.cli, "dry-run")
 	}
-	if req.Workdir != "" && f.workdir == "" {
-		f.workdir = req.Workdir
-		f.cli = appendTyped(f.cli, "workdir")
+	if p.req.Workdir != "" && p.f.workdir == "" {
+		p.f.workdir = p.req.Workdir
+		p.f.cli = appendTyped(p.f.cli, "workdir")
 	}
-	if req.Format != "" {
-		f.format = req.Format
-		f.cli = appendTyped(f.cli, "format")
+	if p.req.Format != "" {
+		p.f.format = p.req.Format
+		p.f.cli = appendTyped(p.f.cli, "format")
 	}
 }
 
@@ -256,51 +303,21 @@ func appendTyped(cli []string, name string) []string {
 	return append(cli, name)
 }
 
-// applyRequestBrief expands either a typed Brief or --brief onto the parsed flags.
-func applyRequestBrief(verb string, fs *flag.FlagSet, f *askFlags, args, pos []string, brief *Brief, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
-	if brief == nil {
-		if f.brief != "" {
-			return reparseBrief(f, args, pos)
+// applyPrompt installs a typed Prompt (bypassing bare-agent-word refusal) or checks bare positional words.
+func (p *reqParser) applyPrompt() (int, bool) {
+	if p.req.Prompt != "" {
+		if len(p.pos) > 0 {
+			p.pos = nil
+			return failAskTo(p.out, p.f.format, p.f.conf.name, errors.New("prompt cannot be combined with positional task words"), 2), true
 		}
-		return fs, f, args, pos, 0, false
+		p.pos = []string{p.req.Prompt}
+		return 0, false
 	}
-	if f.brief != "" {
-		return fs, f, args, nil, failAskTo(out, f.format, f.conf.name, errors.New("--brief cannot be combined with a brief file"), 2), true
+	if err := refuseAgentWord(p.fs, p.args, p.pos); err != nil {
+		p.pos = nil
+		return failAskTo(p.out, p.f.format, p.f.conf.name, err, 2), true
 	}
-	return reparseTypedBrief(verb, f, args, pos, *brief, out)
-}
-
-// reparseTypedBrief expands an already decoded Brief onto a fresh FlagSet without re-reading disk or stdin.
-func reparseTypedBrief(verb string, f *askFlags, args, pos []string, b Brief, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
-	var merged []string
-	var err error
-	if b.Task.Action != "" {
-		merged, err = args, takeAction(f, b.Task, b.Prompt, pos)
-	} else {
-		merged, err = withPrompt(f, args, args, pos, b.Prompt, b.Task)
-	}
-	if err != nil {
-		return nil, f, args, nil, failAskTo(out, f.format, f.conf.name, err, 2), true
-	}
-	fs, nf := verbFlagSet(verb)
-	pos, code, done := parseAskArgs(fs, merged)
-	nf.verify, nf.contract, nf.cli = f.verify, f.contract, f.cli
-	nf.action, nf.actionOwn = f.action, f.actionOwn
-	return fs, nf, merged, pos, code, done
-}
-
-// applyRequestPrompt installs a typed Prompt (bypassing bare-agent-word refusal) or checks bare positional words.
-func applyRequestPrompt(fs *flag.FlagSet, f *askFlags, args, pos []string, prompt string, out io.Writer) ([]string, int, bool) {
-	if prompt != "" {
-		if len(pos) > 0 {
-			return nil, failAskTo(out, f.format, f.conf.name, errors.New("prompt cannot be combined with positional task words"), 2), true
-		}
-		return []string{prompt}, 0, false
-	}
-	if err := refuseAgentWord(fs, args, pos); err != nil {
-		return nil, failAskTo(out, f.format, f.conf.name, err, 2), true
-	}
-	return pos, 0, false
+	return 0, false
 }
 
 // loadRequestOverlays loads stored/--overlay layers and derives any typed Request.Overlay into the merged document.

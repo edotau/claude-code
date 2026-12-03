@@ -72,6 +72,19 @@ func fileUsageError(path string, err error) error {
 	return &agent.UsageError{Msg: wrapped.Error(), Err: wrapped}
 }
 
+// decodeStrictJSON decodes exactly one JSON value into dst, rejecting unknown fields and trailing data.
+func decodeStrictJSON(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF { // a stray '}' or second document would be silently ignored
+		return errors.New("trailing data after the JSON object")
+	}
+	return nil
+}
+
 // decodeJSONObject reads exactly one JSON object from raw.
 func decodeJSONObject(raw []byte) (map[string]json.RawMessage, error) {
 	var doc map[string]json.RawMessage
@@ -91,13 +104,8 @@ func decodeJSONObject(raw []byte) (map[string]json.RawMessage, error) {
 // decodePipeline reads exactly one valid pipeline document from raw.
 func decodePipeline(raw []byte) (pipeline.Pipeline, error) {
 	var p pipeline.Pipeline
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields() // a mistyped stage key must not run as a different pipeline
-	if err := dec.Decode(&p); err != nil {
+	if err := decodeStrictJSON(raw, &p); err != nil {
 		return p, err
-	}
-	if _, err := dec.Token(); err != io.EOF { // a second document or trailing text would be silently ignored
-		return p, errors.New("content after the pipeline document")
 	}
 	return p, p.Validate()
 }
@@ -284,12 +292,12 @@ func pipelinePlan(p pipeline.Pipeline, out io.Writer) int {
 			sp.Repair = &rp
 		}
 		if err != nil {
-			return helptext.FailUsage("agents dispatch: %v", err)
+			return verbFail("dispatch", helptext.ExitUsage, "%v", err)
 		}
 		plan = append(plan, sp)
 	}
 	if err := helptext.WriteJSON(out, plan); err != nil {
-		return helptext.Fail("agents dispatch: %v", err)
+		return verbFail("dispatch", helptext.ExitRuntime, "%v", err)
 	}
 	return 0
 }

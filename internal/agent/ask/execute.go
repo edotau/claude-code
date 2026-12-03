@@ -417,11 +417,24 @@ func failAskCode(format, agentName string, err error, code int) int {
 	return failAskTo(os.Stdout, format, agentName, err, code)
 }
 
+// verbFail prints a verb-prefixed error to stderr and returns code.
+func verbFail(verb string, code int, format string, args ...any) int {
+	prefix := "ask"
+	if verb == "dispatch" {
+		prefix = "agents dispatch"
+	}
+	msg := fmt.Sprintf(format, args...)
+	if code == helptext.ExitUsage {
+		return helptext.FailUsage("%s: %s", prefix, msg)
+	}
+	helptext.Fail("%s: %s", prefix, msg)
+	return code
+}
+
 // failAskTo writes the failure envelope to w (default os.Stdout) and returns code.
 func failAskTo(w io.Writer, format, agentName string, err error, code int) int {
 	printAskFailureTo(w, format, agentName, err)
-	helptext.Fail("ask: %v", err)
-	return code
+	return verbFail("ask", code, "%v", err)
 }
 
 // printAskFailureTo prints the typed failure envelope on w (default os.Stdout) when format is json.

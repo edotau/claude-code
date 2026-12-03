@@ -29,14 +29,6 @@ import (
 	_ "github.com/edotau/claude-code/internal/driver/opencode"
 )
 
-// askPage is `ask -h`; the task is the trailing args, or stdin when absent or "-".
-var askPage = helptext.Page{
-	Usage: "claude-code agents ask [flags] <task | ->",
-	About: "Run one task headlessly on an agent and stream its answer; an agent that " +
-		"fails falls back per --fallback. With no task, or \"-\", the task is read from stdin.",
-	Hint: "A task starting with - must follow `--`. Dispatches log: `agents status`.",
-}
-
 // Cmd is `agents ask` with no session id and the `agents ask` page.
 func Cmd(args []string) int { return Dispatch(context.Background(), Request{Args: args}, os.Stdout) }
 
