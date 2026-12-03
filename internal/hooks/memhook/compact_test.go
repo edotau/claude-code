@@ -64,9 +64,14 @@ func TestCompactWritesHandoffWhileUpdateBlocks(t *testing.T) {
 	in, dir := compactSession(t)
 	cancel := cancellable(t)
 	wait := blocked(t)
-	swap(t, &compactUpdate, func(*core.Input, time.Time) { wait() })
+	entered := make(chan struct{})
+	swap(t, &compactUpdate, func(*core.Input, time.Time) {
+		close(entered)
+		wait()
+	})
 	swap(t, &compactHandoff, func(ctx context.Context, in *core.Input, now time.Time) {
 		writeGeneratedHandoff(ctx, in, now)
+		<-entered // let startSteward finish before returning, so it cannot race the next test's StubSpawn
 		cancel()
 	})
 	if r := Compact(in); !reflect.DeepEqual(r, core.Result{}) {

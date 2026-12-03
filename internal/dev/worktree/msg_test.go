@@ -3,6 +3,7 @@ package worktree
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -295,5 +296,60 @@ func seedDiscoverableChats(t *testing.T) {
 	}
 	if err := JoinChat("#empty", "other"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// BenchmarkReadMsgsQuiet200 times steady msg-inbox polling on a caught-up 200-message chat log.
+func BenchmarkReadMsgsQuiet200(b *testing.B) {
+	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
+	const msgCount = 200
+	for i := range msgCount {
+		if _, err := PostMsg("#bench", "alpha", fmt.Sprintf("message %d payload text for realistic jsonl size", i), nil); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if got, err := ReadMsgs("#bench", "beta"); err != nil || len(got) != msgCount {
+		b.Fatalf("warmup ReadMsgs = %d, %v; want %d", len(got), err, msgCount)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if got, err := ReadMsgs("#bench", "beta"); err != nil || len(got) != 0 {
+			b.Fatalf("steady ReadMsgs = %d, %v; want 0", len(got), err)
+		}
+	}
+}
+
+func TestReadMsgsQuietFastPathAndFallback(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	if _, err := PostMsg("#fast", "alpha", "one", nil); err != nil {
+		t.Fatal(err)
+	}
+	if readMsgsQuiet(chatLog("#fast"), chatCursor("#fast", "beta")) {
+		t.Fatal("missing cursor must not take quiet fast path")
+	}
+	if got, err := ReadMsgs("#fast", "beta"); err != nil || len(got) != 1 {
+		t.Fatalf("first ReadMsgs = %+v, %v", got, err)
+	}
+	if !readMsgsQuiet(chatLog("#fast"), chatCursor("#fast", "beta")) {
+		t.Fatal("caught-up reader should take quiet fast path")
+	}
+	if _, err := PostMsg("#fast", "alpha", "two", nil); err != nil {
+		t.Fatal(err)
+	}
+	if readMsgsQuiet(chatLog("#fast"), chatCursor("#fast", "beta")) {
+		t.Fatal("new post must invalidate quiet fast path")
+	}
+	// Corrupt tail must fall back to full locked scan and still deliver "two".
+	f, err := os.OpenFile(chatLog("#fast"), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("{torn\n")
+	_ = f.Close()
+	if _, ok := chatLastSeq(chatLog("#fast")); ok {
+		t.Fatal("corrupt tail must fail chatLastSeq")
+	}
+	if got, err := ReadMsgs("#fast", "beta"); err != nil || len(got) != 1 || got[0].Text != "two" {
+		t.Fatalf("fallback ReadMsgs = %+v, %v; want two", got, err)
 	}
 }

@@ -390,7 +390,7 @@ func writeSessionRoot(sessionID, root string) error {
 		if SessionRoot(sessionID, "") != "" {
 			return nil
 		}
-		return paths.AtomicWrite(path, []byte(root+"\n"), 0o600)
+		return paths.AtomicWriteNoSync(path, []byte(root+"\n"), 0o600)
 	})
 	if err == nil && !ran {
 		err = fmt.Errorf("%w: %s.lock", paths.ErrLockTimeout, path)

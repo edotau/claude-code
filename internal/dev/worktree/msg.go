@@ -243,16 +243,20 @@ func ReadMsgs(chat, reader string) ([]Message, error) {
 	if err := errors.Join(checkChat(chat), checkName("reader", reader)); err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(chatLog(chat)); errors.Is(err, fs.ErrNotExist) {
+	logPath := chatLog(chat)
+	if _, err := os.Stat(logPath); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil // reading a chat nobody wrote to creates nothing, not even its lock
 	}
+	cur := chatCursor(chat, reader)
+	if readMsgsQuiet(logPath, cur) {
+		return nil, nil
+	}
 	var out []Message
-	err := paths.WithFileLock(chatLog(chat), func() error {
-		log, err := readChatLog(chatLog(chat))
+	err := paths.WithFileLock(logPath, func() error {
+		log, err := readChatLog(logPath)
 		if err != nil {
 			return err
 		}
-		cur := chatCursor(chat, reader)
 		seen := readInt(cur)
 		for _, m := range log {
 			if m.Seq > seen && m.From != reader {
@@ -265,6 +269,64 @@ func ReadMsgs(chat, reader string) ([]Message, error) {
 		return paths.AtomicWrite(cur, []byte(strconv.FormatInt(max(seen, lastSeq(log)), 10)), 0o600)
 	})
 	return out, err
+}
+
+const msgTailBytes = 16 << 10
+
+// readMsgsQuiet reports cursor exists and the chat log's final line has seq <= cursor, skipping lock and full decode.
+func readMsgsQuiet(logPath, curPath string) bool {
+	raw, err := os.ReadFile(curPath)
+	if err != nil {
+		return false
+	}
+	seen, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil || seen < 0 {
+		return false
+	}
+	last, ok := chatLastSeq(logPath)
+	return ok && last <= seen
+}
+
+// chatLastSeq parses the seq of the final JSON line in logPath's tail; ok is false on oversized or malformed tails.
+func chatLastSeq(logPath string) (int64, bool) {
+	f, err := os.Open(logPath)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return 0, false
+	}
+	if fi.Size() == 0 {
+		return 0, true
+	}
+	start := max(int64(0), fi.Size()-msgTailBytes)
+	if start > 0 {
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			return 0, false
+		}
+	}
+	tail, err := io.ReadAll(f)
+	if err != nil {
+		return 0, false
+	}
+	tail = bytes.TrimRight(tail, "\r\n ")
+	if len(tail) == 0 {
+		return 0, false
+	}
+	if i := bytes.LastIndexByte(tail, '\n'); i >= 0 {
+		tail = tail[i+1:]
+	} else if start > 0 {
+		return 0, false // line spans past msgTailBytes: fall back to full locked scan
+	}
+	var head struct {
+		Seq int64 `json:"seq"`
+	}
+	if json.Unmarshal(tail, &head) != nil || head.Seq <= 0 {
+		return 0, false
+	}
+	return head.Seq, true
 }
 
 // ChatsFor lists the chats reader is a member of, sorted.

@@ -494,8 +494,7 @@ func recordClaim(id, plan string) error {
 	return os.WriteFile(rec, []byte(plan), 0o600)
 }
 
-// toplevel is dir's checkout root: a stat walk first, git only when GIT_DIR or GIT_WORK_TREE is set.
-// A checkout the walk misses (such as a bare repo) returns "" when neither is set.
+// toplevel returns dir's checkout root via stat walk, or git when GIT_DIR/GIT_WORK_TREE is set ("" for bare repos).
 func toplevel(dir string) string {
 	top, _ := paths.CheckoutOf(dir)
 	if top == "" {

@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -343,5 +344,37 @@ func TestUnifiedSurfaceFallsBackWhenNativeUnlinked(t *testing.T) {
 	}
 	if s := sessionSurface(repo); strings.Contains(s, "native link missing") {
 		t.Errorf("linked surface still carries the fallback:\n%s", s)
+	}
+}
+
+// BenchmarkResetSeen200Files times SessionStart resetSeen over a realistic 200-file memory bank.
+func BenchmarkResetSeen200Files(b *testing.B) {
+	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
+	for _, sub := range []string{"archive", "notes", "feedback", "techdebt", "knowledge"} {
+		if err := os.MkdirAll(paths.MemorySubDir(sub), 0o700); err != nil {
+			b.Fatal(err)
+		}
+	}
+	active := "# Active Context\n\n## Current Focus\n- optimize session start latency\n\n## Next Steps\n- land prompt hooks\n"
+	if err := os.WriteFile(Path("activeContext.md"), []byte(active), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	for i := range 70 {
+		body := fmt.Sprintf("# Archive %d\n- entry %d with details about old work\n", i, i)
+		_ = os.WriteFile(paths.MemorySub("archive", fmt.Sprintf("a%03d.md", i)), []byte(body), 0o600)
+	}
+	for i := range 70 {
+		body := fmt.Sprintf("---\nname: note-%d\ndescription: note %d\n---\n\nbody line %d\n", i, i, i)
+		_ = os.WriteFile(paths.MemorySub("notes", fmt.Sprintf("n%03d.md", i)), []byte(body), 0o600)
+	}
+	for i := range 60 {
+		body := fmt.Sprintf("---\nname: fb-%d\ndescription: feedback %d\n---\n\nrule line %d\n", i, i, i)
+		_ = os.WriteFile(paths.MemorySub("feedback", fmt.Sprintf("f%03d.md", i)), []byte(body), 0o600)
+	}
+	surface := "<!-- surface -->\n## Current Focus\n- optimize session start latency\n"
+	const sid = "11111111-1111-4111-8111-111111111111"
+	b.ReportAllocs()
+	for b.Loop() {
+		resetSeen(sid, surface)
 	}
 }

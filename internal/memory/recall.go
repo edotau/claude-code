@@ -767,7 +767,7 @@ func seenPath(sessionID string) string {
 	return filepath.Join(paths.MemoryStateDir(), "recall-seen", id)
 }
 
-// resetSeen restarts sessionID's seen set with every corpus block the SessionStart surface carried in full.
+// resetSeen restarts sessionID's seen set with every bank block the SessionStart surface carried in full.
 func resetSeen(sessionID, surface string) {
 	if !looksLikeSessionID(sessionID) {
 		return
@@ -776,16 +776,26 @@ func resetSeen(sessionID, surface string) {
 	if p == "" {
 		return
 	}
-	flat := appendFields(nil, surface)
-	keys, err := parallel.Map(context.Background(), loadSegments(corpusOf(), true, nil), corpusReadWorkers,
-		func(_ context.Context, seg segView) (string, error) { return seenKeys(seg, flat), nil })
-	parallel.Rethrow(err)
 	var b strings.Builder
-	for _, k := range keys {
-		b.WriteString(k)
+	if flat := appendFields(nil, surface); len(flat) > 0 { // SessionStart surface only injects bankFiles, never archive/topics
+		keys, err := parallel.Map(context.Background(), loadSegments(bankCorpus(), true, nil), corpusReadWorkers,
+			func(_ context.Context, seg segView) (string, error) { return seenKeys(seg, flat), nil })
+		parallel.Rethrow(err)
+		for _, k := range keys {
+			b.WriteString(k)
+		}
 	}
 	_ = os.MkdirAll(filepath.Dir(p), 0o700)
 	_ = paths.AtomicWriteNoSync(p, []byte(b.String()), 0o600)
+}
+
+// bankCorpus lists the top-level typed bank files that SessionStart can surface.
+func bankCorpus() []corpusFile {
+	out := make([]corpusFile, 0, len(bankFiles))
+	for _, name := range bankFiles {
+		out = append(out, corpusFile{"home", Path(name), segEntries})
+	}
+	return out
 }
 
 // seenKeys is the key line of each of seg's blocks that flat (the normalized surface) carries in full; nil seg is none.
