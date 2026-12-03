@@ -26,8 +26,8 @@ segment, then repeat the fixes below until none applies, because each can undo a
 dot or a bare `CON`):
 
 - strip trailing dots and spaces;
-- rename a reserved device stem (text before the first dot: `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`,
-  `LPT1`-`LPT9`), even with an extension (`CON.txt` → `CON_.txt`);
+- rename a reserved device stem (text before the first dot, any letter case: `CON`, `PRN`, `AUX`, `NUL`, and `COM`
+  or `LPT` followed by `1`-`9`, `¹`, `²` or `³`), even with an extension (`con.txt` → `con_.txt`);
 - cut the segment to 255 bytes on a rune boundary.
 
 Then drop empty, `.` and `..` segments (stripping can create them: `.\x00.` becomes `..`) and check the joined path
