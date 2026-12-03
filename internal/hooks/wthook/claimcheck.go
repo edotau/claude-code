@@ -286,18 +286,19 @@ func checkRest(ctx context.Context, in *core.Input, cmd string, edits []string, 
 	if len(edits) > 0 {
 		res = claimResult(ctx, in, edits)
 	}
-	if !git || (len(edits) == 0 && !laneText(cmd) && !noticesPending(in)) {
+	run := newRun(ctx, in)
+	if !git || (len(edits) == 0 && !laneText(cmd) && !noticesPending(in, run)) {
 		return res
 	}
-	notes, warn := noticeContext(ctx, in, newRun(ctx, in))
+	notes, warn := noticeContext(ctx, in, run)
 	res.Context = core.JoinContext(notes, res.Context)
 	res.Stderr = strings.TrimSpace(warn + "\n" + res.Stderr)
 	return res
 }
 
 // noticesPending reports whether a read-only git command has any notice, failure, or divergence check due.
-func noticesPending(in *core.Input) bool {
-	if worktree.HasNotice(in.SessionID, checkoutTop(in.CWD)) {
+func noticesPending(in *core.Input, run *hookRun) bool {
+	if worktree.HasNotice(in.SessionID, run.top()) {
 		return true
 	}
 	if worktree.FailuresDue(worktree.FailuresDir(), in.SessionID) {

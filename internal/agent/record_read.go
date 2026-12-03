@@ -360,9 +360,25 @@ func touchActiveIndexed(dir string) {
 // certifyAt stamps .indexed with mark (never advancing past a verified dir snapshot mtime).
 func certifyAt(dir string, mark time.Time) {
 	idx := indexedPath(dir)
-	if err := os.WriteFile(idx, nil, 0o600); err != nil || os.Chtimes(idx, mark, mark) != nil {
+	if indexedExists(dir) { // truncating an existing .indexed would expose mtime=now to lock-free readers
+		if os.Chtimes(idx, mark, mark) != nil {
+			_ = os.Remove(idx)
+		}
+		return
+	}
+	tmp := idx + ".tmp" // in active/, not dir: creating it must not advance dir's mtime
+	if err := os.WriteFile(tmp, nil, 0o600); err != nil || os.Chtimes(tmp, mark, mark) != nil || os.Rename(tmp, idx) != nil {
+		_ = os.Remove(tmp)
 		_ = os.Remove(idx)
 	}
+}
+
+// watermarkKept reports .indexed exists beside a readable dir, so a write keeps its old mtime for the ctime-delta scan.
+func watermarkKept(dir string) bool {
+	if _, err := os.Stat(dir); err != nil {
+		return false
+	}
+	return indexedExists(dir)
 }
 
 // readActiveRecent reads up to n running records from activeDir(dir), unlinking stale markers lazily.
@@ -733,9 +749,11 @@ func readInto(path string, buf []byte) ([]byte, []byte, error) {
 		return nil, buf, err
 	}
 	defer f.Close()
-	if fi, serr := f.Stat(); serr != nil || !fi.Mode().IsRegular() {
+	fi, serr := f.Stat()
+	if serr != nil || !fi.Mode().IsRegular() {
 		return nil, buf, errors.Join(errNotRegular, serr)
-	} else if cap(buf) == 0 && fi.Size() > 0 && fi.Size() < 16<<20 {
+	}
+	if cap(buf) == 0 && fi.Size() > 0 && fi.Size() < 16<<20 {
 		buf = make([]byte, 0, fi.Size()+1) // +1 lets the first Read hit io.EOF without regrowing
 	}
 	buf = buf[:0]

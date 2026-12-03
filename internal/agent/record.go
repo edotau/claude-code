@@ -309,7 +309,7 @@ func claimRecord(rec Record) Record {
 	if os.MkdirAll(dir, 0o700) != nil {
 		return rec
 	}
-	keepWatermark := activeIndexCurrent(dir)
+	keepWatermark := watermarkKept(dir)
 	for {
 		body, err := rec.encode()
 		if err != nil {
@@ -515,7 +515,7 @@ func (r Record) Save() error {
 		return err
 	}
 	path := filepath.Join(dir, r.ID+".json")
-	keepWatermark := activeIndexCurrent(dir)
+	keepWatermark := watermarkKept(dir)
 	return paths.WithFileLock(path, func() error {
 		if cur, err := readRecord(path); err == nil {
 			r = carryState(cur, r)
@@ -528,7 +528,7 @@ func (r Record) Save() error {
 
 // saveLocked writes r under the record lock (keeping prompt verbatim for retry) and prunes past dispatchKeep.
 func (r Record) saveLocked() error {
-	return r.saveLockedWith(activeIndexCurrent(paths.DispatchDir()))
+	return r.saveLockedWith(watermarkKept(paths.DispatchDir()))
 }
 
 func (r Record) saveLockedWith(keepWatermark bool) error {
