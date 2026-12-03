@@ -145,6 +145,7 @@ func rehomeDir(srcDir, dstDir string) (int, error) {
 	return moved, errors.Join(errs...)
 }
 
+// moveSessionFiles returns moved=true once dst is published; err with moved=true reports source cleanup failure.
 func moveSessionFiles(srcDir, dstDir, id string) (bool, error) {
 	srcFile, dstFile := filepath.Join(srcDir, id+".jsonl"), filepath.Join(dstDir, id+".jsonl")
 	srcSub, dstSub := filepath.Join(srcDir, id), filepath.Join(dstDir, id)
@@ -162,7 +163,14 @@ func moveSessionFiles(srcDir, dstDir, id string) (bool, error) {
 	if err != nil || !published {
 		return false, rollbackSubdir(hasSub, dstSub, srcSub, err)
 	}
-	return true, os.Remove(srcFile)
+	return true, removeIfPresent(srcFile)
+}
+
+func removeIfPresent(p string) error {
+	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func rollbackSubdir(hasSub bool, dstSub, srcSub string, err error) error {
@@ -205,7 +213,7 @@ func countSessionFiles(dir string) int {
 	return len(ids)
 }
 
-// linkFileIfAbsent atomically links src to dst without clobbering an existing dst; false when dst already exists.
+// linkFileIfAbsent publishes src at dst without replacing an existing dst, falling back to paths.WriteNoReplace.
 func linkFileIfAbsent(src, dst string) (bool, error) {
 	err := os.Link(src, dst)
 	if err == nil {
@@ -214,7 +222,15 @@ func linkFileIfAbsent(src, dst string) (bool, error) {
 	if errors.Is(err, fs.ErrExist) {
 		return false, nil
 	}
-	return false, err
+	info, serr := os.Lstat(src)
+	if serr != nil {
+		return false, serr
+	}
+	data, rerr := os.ReadFile(src)
+	if rerr != nil {
+		return false, rerr
+	}
+	return paths.WriteNoReplace(dst, data, info.Mode().Perm())
 }
 
 // renameDirIfAbsent renames a directory; rename(2) refuses a non-empty or non-dir dst, which counts as skipped.
