@@ -133,7 +133,9 @@ levels (`internal/platform/severity`): `rules/quality.md` → Completion.
 - **After round 3 (owner, 2026-12-02):** at least 1 round, at most 3. A third round that leaves MEDIUM+ open exits to
   the main session (`handover`): main fixes or settles each open finding itself (`review resolve <ledger> <id>
   fix|contest|techdebt`) and finishes with one more round, `--phase final`: other-family reviewers, no fix pass. A
-  finding there (`final`) is again main's to resolve. `--phase self` (the fixer's own family, lower trust) stays a
+  finding there (`final`) is again main's to resolve, and that ends the reviewing: once every MEDIUM+ finding of the
+  final round has a resolution, `worktree land <lane>` accepts them without another round and still runs the land
+  test. `--phase self` (the fixer's own family, lower trust) stays a
   manual option and is no longer a step of this path.
 - **Land bar and leftovers:** `worktree land` requires a clean ledger on the current change with no open MEDIUM+
   (`--no-verify` skips). Collector lanes (`worktree collapse`, `land --drain`, staged batch) get one review on the

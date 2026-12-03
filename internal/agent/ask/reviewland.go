@@ -164,6 +164,49 @@ func recordLaneVerdict(ctx context.Context, mainDir, baseOID, tipOID string, d *
 	})
 }
 
+// AcceptResolvedFinal stamps the lane's verdict once the session resolved every MEDIUM+ finding of its final round.
+func AcceptResolvedFinal(ctx context.Context, laneDir, mainDir, tipOID string) (int, error) {
+	st, ok := newestLedger(laneDir)
+	if !ok || len(st.Rounds) == 0 {
+		return 0, nil
+	}
+	last := st.Rounds[len(st.Rounds)-1]
+	if last.Phase != phaseFinal || last.ran() == 0 {
+		return 0, nil
+	}
+	resolved := 0
+	for _, f := range last.Findings {
+		switch {
+		case !f.serious(defaultFixBar):
+		case f.Resolution == "":
+			return 0, nil // still open: the land bar holds as before
+		default:
+			resolved++
+		}
+	}
+	if resolved == 0 { // a clean final round stamps its own verdict
+		return 0, nil
+	}
+	return resolved, recordLaneVerdict(ctx, mainDir, laneBaseOID(ctx, laneDir, mainDir, tipOID), tipOID, &reviewLoop{st: st})
+}
+
+// newestLedger is the most recently updated ledger opened in checkout dir.
+func newestLedger(dir string) (reviewFile, bool) {
+	var best reviewFile
+	files, _ := filepath.Glob(filepath.Join(reviewDir(), "*.json"))
+	for _, path := range files {
+		b, err := os.ReadFile(path)
+		var st reviewFile
+		if err != nil || decodeTree(b, &st) == "" || paths.CanonDeep(st.Tree) != paths.CanonDeep(dir) {
+			continue
+		}
+		if best.ID == "" || st.Updated.After(best.Updated) {
+			best = st
+		}
+	}
+	return best, best.ID != ""
+}
+
 func laneBaseOID(ctx context.Context, laneDir, mainDir, tipOID string) string {
 	g := gitx.New(laneDir)
 	headOID, err := gitx.New(mainDir).RevParse(ctx, "HEAD")

@@ -259,6 +259,7 @@ func laneEnqueue(ctx context.Context, store *lane.Store, cfg train.Config, name,
 	if err != nil {
 		return nil, nil, false, err
 	}
+	acceptFinal(ctx, cfg, meta.Path, tip)
 	res, err := runLane(ctx, cfg, meta, tip, resolver)
 	if err != nil {
 		return res.Landed, res.Ejected, false, err
@@ -273,6 +274,20 @@ func laneEnqueue(ctx context.Context, store *lane.Store, cfg train.Config, name,
 	}
 	queuedOnly := !res.BecameLeader && len(res.Landed) == 0 && len(res.Ejected) == 0
 	return res.Landed, res.Ejected, queuedOnly, nil
+}
+
+// acceptFinal lets the session's own resolutions after a final round stand in for another review; the land test runs.
+func acceptFinal(ctx context.Context, cfg train.Config, laneDir, tip string) {
+	if cfg.NoVerify {
+		return
+	}
+	n, err := ask.AcceptResolvedFinal(ctx, laneDir, cfg.MainDir, tip)
+	switch {
+	case err != nil:
+		fmt.Fprintf(os.Stderr, "worktree land: final-round resolutions not accepted: %v\n", err)
+	case n > 0:
+		fmt.Fprintf(os.Stderr, "review: %d final-round finding(s) resolved by the session; landing on the land test\n", n)
+	}
 }
 
 func runLane(ctx context.Context, cfg train.Config, meta lane.Meta, tip, resolver string) (train.EnqueueResult, error) {
