@@ -268,3 +268,25 @@ func TestLinkExtensionStagesOneVendorPerProfile(t *testing.T) {
 		t.Fatalf("check after a removed source entry = %+v, %v; want Changed", res, err)
 	}
 }
+
+func TestTargetExtensionsDirsIncludesAntigravityWhenPresent(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dirs, err := targetExtensionsDirs("")
+	if err != nil || len(dirs) != 1 {
+		t.Fatalf("without antigravity dir = (%v, %v), want 1 dir", dirs, err)
+	}
+	agy := filepath.Join(home, ".antigravity-ide", "extensions")
+	if err := os.MkdirAll(agy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dirs, err = targetExtensionsDirs("")
+	if err != nil || len(dirs) != 2 || dirs[1] != agy {
+		t.Fatalf("with antigravity dir = (%v, %v), want [..., %q]", dirs, err, agy)
+	}
+	explicit := t.TempDir()
+	if got, err := targetExtensionsDirs(explicit); err != nil || len(got) != 1 || got[0] != explicit {
+		t.Fatalf("explicit = (%v, %v), want [%q]", got, err, explicit)
+	}
+}

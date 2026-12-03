@@ -83,6 +83,25 @@ func defaultExtensionsDir() (string, error) {
 	return filepath.Join(home, ".vscode", "extensions"), nil
 }
 
+// targetExtensionsDirs returns explicit if set, else VS Code's dir plus Antigravity IDE's when present.
+func targetExtensionsDirs(explicit string) ([]string, error) {
+	if explicit != "" {
+		return []string{explicit}, nil
+	}
+	primary, err := defaultExtensionsDir()
+	if err != nil {
+		return nil, err
+	}
+	dirs := []string{primary}
+	if home, herr := os.UserHomeDir(); herr == nil {
+		agy := filepath.Join(home, ".antigravity-ide", "extensions")
+		if info, serr := os.Stat(agy); serr == nil && info.IsDir() && !paths.SamePath(agy, primary) {
+			dirs = append(dirs, agy)
+		}
+	}
+	return dirs, nil
+}
+
 // linkExtension symlinks the extension folder source into extensionsDir; idempotent, check=true only reports.
 func linkExtension(source, extensionsDir string, check bool) (extensionResult, error) {
 	name, err := extensionDirName(source)

@@ -245,14 +245,21 @@ func syncExtension(out *outcome, o syncOptions) error {
 	if err != nil {
 		return err
 	}
-	dir := o.ExtensionsDir
-	if dir == "" {
-		if dir, err = defaultExtensionsDir(); err != nil {
+	dirs, err := targetExtensionsDirs(o.ExtensionsDir)
+	if err != nil {
+		return err
+	}
+	for _, dir := range dirs {
+		if err := linkSourcesInto(out, sources, dir, o.Check); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+func linkSourcesInto(out *outcome, sources []string, dir string, check bool) error {
 	for _, source := range sources {
-		res, err := linkExtension(source, dir, o.Check)
+		res, err := linkExtension(source, dir, check)
 		if err != nil && runtime.GOOS == "windows" {
 			out.ExtNote = "link failed (Windows symlinks need Developer Mode): " + err.Error()
 			return nil
