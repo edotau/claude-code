@@ -108,7 +108,7 @@ levels (`internal/platform/severity`): `rules/quality.md` → Completion.
   fix, resolves any outstanding background review, and reports the plan finished only after a clean review, landing
   and the land test.
 
-- **Fix bar** (`--level`, header `Fix:`; default `MEDIUM+`, others `CRITICAL`, `HIGH+`, `all`): clean means no open
+- **Fix bar** (`--level`, header `level:`; fixing defaults to `MEDIUM+`, the report lists all, others `CRITICAL`, `HIGH+`, `all`): clean means no open
   MEDIUM+. CRITICAL and HIGH are fixed, or contested with a `file:line` cite only when factually wrong (never escalated
   or filed as techdebt); MEDIUM is fixed, contested or escalated. LOW is optional below the bar (`--level all` raises it),
   listed in the report and optionally filed as techdebt by main; a fixing session may ask once in one line only if the

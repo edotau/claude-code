@@ -22,7 +22,7 @@ allowed-tools: Bash(claude-code review loop *), Bash(claude-code review round *)
                     (one other-family round, no fix pass)
   --agent <a>      review mode: the reviewers, comma list (default: 2-3 other model families than the fixer)
   --fixer <a>      review mode: the fix leaf (default claude)
-  --level <bar>    review mode: least severe level reported and fixed, CRITICAL|HIGH+|MEDIUM+ (default)|all
+  --level <bar>    review mode: least severe level reported and fixed, CRITICAL|HIGH+|MEDIUM+|all (default: report all, fix MEDIUM+)
   --concept <file> review a concept file through lenses instead of a diff (reviewer default: pi)
   --lens <ids|all> concept: which lenses run each round (default all)
   --simplify=false review mode: skip the simplify stage of round 1

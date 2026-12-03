@@ -167,7 +167,7 @@ func reviewLoop(args []string) int {
 	})
 	fs.StringVar(&o.Pkg, "pkg", "", "bench: only this package dir's candidates")
 	fs.BoolVar(&o.Fix, "fix", false, "fix findings and review again (default: report)")
-	fs.Func("level", "CRITICAL|HIGH+|MEDIUM+ (default)|all", func(s string) (err error) {
+	fs.Func("level", "least severe level: CRITICAL|HIGH+|MEDIUM+|all (default: report all, fix MEDIUM+)", func(s string) (err error) {
 		o.Level, err = severity.ParseBar(s)
 		return err
 	})
@@ -181,20 +181,25 @@ func reviewLoop(args []string) int {
 		return helptext.FailUsage("review loop: takes flags only, got %q", pos[0])
 	}
 	roundsSet := false
-	fs.Visit(func(f *flag.Flag) { roundsSet = roundsSet || f.Name == "rounds" })
+	fixSet := false
+	fs.Visit(func(f *flag.Flag) {
+		roundsSet = roundsSet || f.Name == "rounds"
+		fixSet = fixSet || f.Name == "fix"
+	})
 	if o.Mode == "bench" {
 		if !roundsSet {
 			o.Rounds = benchLoopCandidates
 		}
 		return ask.ReviewLoop(o)
 	}
-	return ask.ReviewLoop(loopDefaults(o, roundsSet))
+	return ask.ReviewLoop(loopDefaults(o, roundsSet, fixSet))
 }
 
-// loopDefaults settles fixing for a review loop: a flag that needs a fix pass turns --fix on; phase final never fixes.
-func loopDefaults(o ask.ReviewLoopOptions, roundsSet bool) ask.ReviewLoopOptions {
+// loopDefaults settles fixing for a review loop: an unset --fix turns on when another flag needs a fix pass; an
+// explicit --fix wins; phase final never fixes.
+func loopDefaults(o ask.ReviewLoopOptions, roundsSet, fixSet bool) ask.ReviewLoopOptions {
 	needsFix := o.Land || o.Compete > 0 || o.Phase == "self" || roundsSet && o.Rounds > 1
-	o.Fix = o.Phase != "final" && (o.Fix || needsFix)
+	o.Fix = o.Phase != "final" && (o.Fix || !fixSet && needsFix)
 	if !o.Fix && !roundsSet {
 		o.Rounds = 1 // a report is one round: without a fix pass a second would read the same diff
 	}
