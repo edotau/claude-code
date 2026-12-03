@@ -158,6 +158,9 @@ type gitTopEntry struct {
 
 // GitTop is cwd's `git rev-parse --show-toplevel`, "" when git fails or prints nothing (not a repo).
 func GitTop(ctx context.Context, cwd string) string {
+	if ctx.Err() == nil && NoGitAbove(cwd) {
+		return ""
+	}
 	if cwd == "" || ctx.Err() != nil {
 		return gitTop(ctx, cwd)
 	}
@@ -182,6 +185,22 @@ func GitTop(ctx context.Context, cwd string) string {
 		gitTops.Store(key, gitTopEntry{cwd: fi, top: top})
 	}
 	return top
+}
+
+// NoGitAbove reports that dir has no .git entry at or above it and no env var names a repo: git finds none either.
+func NoGitAbove(dir string) bool {
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+		return false
+	}
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return false
+	}
+	if abs, err = filepath.EvalSymlinks(abs); err != nil {
+		return false
+	}
+	top, _ := CheckoutOf(abs)
+	return top == ""
 }
 
 // gitTopFresh verifies cwd, intermediate dirs, and top's .git (including worktree gitdir target) are intact.

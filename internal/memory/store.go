@@ -156,6 +156,9 @@ var gitOut = func(dir string, args ...string) (string, error) {
 
 // GitToplevel is dir's git work-tree root, "" outside a repo.
 func GitToplevel(dir string) string {
+	if paths.NoGitAbove(dir) {
+		return ""
+	}
 	out, err := gitOut(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return ""
@@ -389,6 +392,9 @@ func (p *revParse) git(dir string, args ...string) (string, error) {
 
 // main is gitMain asking git through p.
 func (p *revParse) main(root string) (top string, definitive bool) {
+	if paths.NoGitAbove(root) {
+		return "", true
+	}
 	definitive = true
 	top = paths.MainCheckout(root, func(dir string, args ...string) (string, error) {
 		out, err := p.git(dir, args...)
