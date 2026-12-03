@@ -533,11 +533,14 @@ func formatSlowErr(slow []PackageTiming, limit time.Duration) error {
 	return fmt.Errorf("gate: packages exceeded slow limit %s (R21): %s", limit, strings.Join(names, ", "))
 }
 
-// loadScaledLimit stretches limit by one-minute load per CPU when that is above 1 (R21); unknown load keeps it.
+// maxLoadScaledLimit is R21's 15s ceiling; load scaling never lifts a limit past it.
+const maxLoadScaledLimit = 15 * time.Second
+
+// loadScaledLimit scales limit by load per CPU above 1, capped at maxLoadScaledLimit; never lowers it.
 func loadScaledLimit(ctx context.Context, limit time.Duration) time.Duration {
 	_, load, err := proc.QuietMachine(ctx, 0)
 	if perCPU := load / float64(runtime.NumCPU()); err == nil && perCPU > 1 {
-		return time.Duration(float64(limit) * perCPU)
+		return max(limit, min(time.Duration(float64(limit)*perCPU), maxLoadScaledLimit))
 	}
 	return limit
 }
