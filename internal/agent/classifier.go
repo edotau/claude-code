@@ -59,11 +59,6 @@ func DefaultTierClassifiers(order []string) []TierClassifier {
 	return out
 }
 
-// ClassifyTierChain walks chain in order on brief and returns the first valid tier decision, else the last miss.
-func ClassifyTierChain(ctx context.Context, brief string, chain []TierClassifier) TierDecision {
-	return classifyTierCleaned(ctx, jevBrief(WithoutReviewLoop(brief)), chain)
-}
-
 func classifyTierCleaned(ctx context.Context, cleaned string, chain []TierClassifier) TierDecision {
 	if cleaned == "" || len(chain) == 0 {
 		return TierDecision{}

@@ -26,9 +26,6 @@ const MsgMCPName = copilot.MsgMCPName
 // WellKnownModel maps a gateway model to Copilot's catalog form.
 func WellKnownModel(id string) string { return copilot.WellKnownModel(id) }
 
-// CatalogOptions selects explicit account authentication or the CLI's own login.
-func CatalogOptions(cliPath, token string) Options { return copilot.CatalogOptions(cliPath, token) }
-
 func init() {
 	copilot.SDKAsk = Ask
 	copilot.SDKListModels = ListModels

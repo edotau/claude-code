@@ -251,7 +251,8 @@ func checkDispatchTierCells(t *testing.T, prompt, model, session string, exclusi
 	if exclusive {
 		modes["anthropic"] = "exclusive"
 	}
-	cells, scope := dispatchCells(context.Background(), reg, modes, prompt, session)
+	alias := tierAlias(context.Background(), prompt)
+	cells, scope := dispatchCellsForAlias(reg, modes, roleForAlias(alias), alias, session)
 	var got []string
 	for _, c := range cells {
 		if c.Model != model {

@@ -598,11 +598,6 @@ func runWaves(verb string, out io.Writer, f *askFlags, raw []string) int {
 	return failVerbTo(verb, out, f.format, c.name, err, 2)
 }
 
-// parseAsk parses raw ask argv through the shared request parser.
-func parseAsk(args []string) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
-	return parseRequest(Request{Args: args}, os.Stdout)
-}
-
 // typedFlags are the flags typed on fs's own command line: before any spec, overlay or record sets another.
 func typedFlags(fs *flag.FlagSet) []string {
 	var names []string

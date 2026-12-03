@@ -38,7 +38,7 @@ func TestClassifyTierChainFailoverAndTaskTierFastFallback(t *testing.T) {
 			return TierDecision{Tier: "deep", Reason: "race condition investigation"}
 		}},
 	}
-	got := ClassifyTierChain(context.Background(), "investigate race condition", chain)
+	got := classifyTierCleaned(context.Background(), jevBrief(WithoutReviewLoop("investigate race condition")), chain)
 	if got.Tier != "deep" || got.Source != "fast" || !slices.Equal(calls, []string{"jev", "fast"}) {
 		t.Fatalf("chain = %+v calls=%v, want deep from fast after jev miss", got, calls)
 	}

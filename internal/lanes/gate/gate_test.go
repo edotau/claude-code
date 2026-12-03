@@ -224,8 +224,8 @@ func TestStampKeyForwardDepsAndGoSum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bBefore, ok1 := g.packageStampKey(ctx, repoDir, baseOID, gBase, "./pkg/b")
-	bAfterA, ok2 := g.packageStampKey(ctx, repoDir, commitOID, gCommit, "./pkg/b")
+	bBefore, ok1 := g.packageStampKeys(ctx, repoDir, baseOID, gBase, []string{"./pkg/b"})["./pkg/b"]
+	bAfterA, ok2 := g.packageStampKeys(ctx, repoDir, commitOID, gCommit, []string{"./pkg/b"})["./pkg/b"]
 	if !ok1 || !ok2 || bBefore == bAfterA {
 		t.Fatalf("expected pkg/b stamp key to change when dep pkg/a changes: %q vs %q", bBefore, bAfterA)
 	}
@@ -236,7 +236,7 @@ func TestStampKeyForwardDepsAndGoSum(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bAfterSum, ok3 := g.packageStampKey(ctx, repoDir, sumCommit, gSum, "./pkg/b")
+	bAfterSum, ok3 := g.packageStampKeys(ctx, repoDir, sumCommit, gSum, []string{"./pkg/b"})["./pkg/b"]
 	if !ok3 || bAfterA == bAfterSum {
 		t.Fatalf("expected pkg/b stamp key to change when go.sum changes: %q vs %q", bAfterA, bAfterSum)
 	}

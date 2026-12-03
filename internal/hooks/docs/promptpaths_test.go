@@ -30,10 +30,23 @@ func TestDescribeRejectsSpecialFiles(t *testing.T) {
 	}
 }
 
+// collectReports runs collectScanned over prompt with res, matching ResolvePaths's foreign-first scan order.
+func collectReports(prompt string, res *paths.Resolver) []pathReport {
+	win := scanWinTokens(prompt)
+	var posix []pathToken
+	if len(win) == 0 {
+		posix = scanPosixTokens(prompt)
+	}
+	return collectScanned(prompt, win, posix, res)
+}
+
 // promptPathFeedback runs the hook core with res injected, so tests do not depend on the host's mounts.
 func promptPathFeedback(r io.Reader, stdout io.Writer, res *paths.Resolver) int {
+	orig := defaultResolver
+	defaultResolver = func() *paths.Resolver { return res }
+	defer func() { defaultResolver = orig }()
 	in := core.ParseInput(r)
-	return core.Emit(in.Agent(), "UserPromptSubmit", pathResolverResult(in, res), stdout, io.Discard)
+	return core.Emit(in.Agent(), "UserPromptSubmit", ResolvePaths(in), stdout, io.Discard)
 }
 
 func TestScanWinPaths(t *testing.T) {

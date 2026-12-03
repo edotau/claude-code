@@ -15,7 +15,7 @@ func TestRTKPreToolUseRewritesBashOutsideCodeMode(t *testing.T) {
 		ToolArgs: map[string]any{"command": "git log --oneline -3", "description": "d"}}
 	for mode, want := range map[string]string{"": textutil.QuoteSH(bin) + " git log --oneline -3", "on": ""} {
 		t.Setenv(rtkwrap.CodemodeEnv, mode)
-		out, err := rtkPreToolUse(in, copilot.HookInvocation{})
+		out, err := rtkPreToolUseFor(nil)(in, copilot.HookInvocation{})
 		if err != nil || out.PermissionDecision != "" {
 			t.Fatalf("code mode %q: out = %+v, err = %v", mode, out, err)
 		}

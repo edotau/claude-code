@@ -376,12 +376,6 @@ func dispatchRole(ctx context.Context, prompt string) router.Role {
 	return roleForAlias(tierAlias(ctx, prompt))
 }
 
-// dispatchCells keeps only the brief's tier model; an empty brief defaults to sonnet.
-func dispatchCells(ctx context.Context, reg *providers.Registry, modes map[string]string, prompt, session string) ([]router.RoleCell, modeScope) {
-	alias := tierAlias(ctx, prompt)
-	return dispatchCellsForAlias(reg, modes, roleForAlias(alias), alias, session)
-}
-
 func dispatchCellsForAlias(reg *providers.Registry, modes map[string]string, role router.Role, alias, session string) ([]router.RoleCell, modeScope) {
 	cells, scope := modeCells(reg, modes, role, session)
 	target := cmp.Or(alias, models.Sonnet)

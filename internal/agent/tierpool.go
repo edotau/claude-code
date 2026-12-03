@@ -176,8 +176,6 @@ func modelMatchesGroup(model, group string) bool {
 	return true
 }
 
-func isHubSlot(s TierSlot) bool { return isHub(s.Source, s.Provider) }
-
 func isFirstPartyModel(model string) bool {
 	switch models.FamilyKind(model) {
 	case models.FamilyClaude, models.FamilyGemini:
@@ -340,15 +338,6 @@ func nativeCanRunSlot(agentName string, p *providers.Provider, wire string) bool
 		return false
 	}
 	return true
-}
-
-// PickTierSlot chooses the least-loaded, least-recently-picked slot in tier's pool and stamps it unless peeking.
-func PickTierSlot(ctx context.Context, reg *providers.Registry, t *router.RouteTable, rows []Option, tier, agentFilter string, now time.Time) (TierSlot, []TierSlot, error) {
-	pool := TierPool(reg, t, rows, tier, agentFilter, now)
-	if len(pool) == 0 {
-		return TierSlot{}, nil, fmt.Errorf("%w: no ready slot serves tier %s", ErrModelRoute, tier)
-	}
-	return pickFromPool(ctx, reg, tier, pool, now)
 }
 
 func pickFromPool(ctx context.Context, reg *providers.Registry, tier string, pool []TierSlot, now time.Time) (TierSlot, []TierSlot, error) {

@@ -9,12 +9,7 @@ import (
 	copilot "github.com/github/copilot-sdk/go"
 )
 
-// rtkPreToolUse puts a bash call's command in its rtk form; no permission decision, so the guards still run.
-func rtkPreToolUse(in copilot.PreToolUseHookInput, inv copilot.HookInvocation) (*copilot.PreToolUseHookOutput, error) {
-	return rtkPreToolUseFor(nil)(in, inv)
-}
-
-// rtkPreToolUseFor is rtkPreToolUse reading CODEMODE from env when set on the dispatch.
+// rtkPreToolUseFor puts a bash call's command in its rtk form, reading CODEMODE from env when set on the dispatch.
 func rtkPreToolUseFor(env []string) copilot.PreToolUseHandler {
 	ctx := context.Background()
 	if len(env) > 0 {

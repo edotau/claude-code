@@ -317,7 +317,7 @@ func TestWavesRefusesHost(t *testing.T) {
 		"host flag":    {"--waves", "plan.md", "--host", "auto"},
 		"overlay host": {"--waves", "plan.md", "--fresh", "--overlay", `{"host":"auto"}`},
 	} {
-		if _, _, _, _, code, done := parseAsk(args); code != 2 || !done {
+		if _, _, _, _, code, done := parseRequest(Request{Args: args}, os.Stdout); code != 2 || !done {
 			t.Errorf("%s: code=%d done=%v, want 2 true", name, code, done)
 		}
 	}
@@ -704,7 +704,7 @@ func TestBriefTaskKeysOnly(t *testing.T) {
 	if _, _, err := briefParts(`{"model":"opus","prompt":"p"}`, nil); err == nil || !strings.Contains(err.Error(), `"model"`) {
 		t.Fatalf("config key in a brief: err %v, want one naming model", err)
 	}
-	if _, _, _, _, code, done := parseAsk([]string{"--spec", `{"prompt":"p"}`}); !done || code != 2 {
+	if _, _, _, _, code, done := parseRequest(Request{Args: []string{"--spec", `{"prompt":"p"}`}}, os.Stdout); !done || code != 2 {
 		t.Fatalf("--spec accepted: code=%d done=%v, want 2 true", code, done)
 	}
 	if got := dropBrief([]string{"--brief", "{}", "--model", "m"}); !slices.Equal(got, []string{"--model", "m"}) {
@@ -852,11 +852,11 @@ func TestProjectedValueKeepsItsOrigin(t *testing.T) {
 func TestBriefBesideOverlayOrigins(t *testing.T) {
 	vaulttest.Use(t)
 	t.Setenv(route.OverlayVar, "")
-	fs, f, _, _, code, done := parseAsk([]string{"--agent", "opencode", "--native",
+	fs, f, _, _, code, done := parseRequest(Request{Args: []string{"--agent", "opencode", "--native",
 		"--overlay", `{"provider":"anthropic","profile":"anthropic","model":"sonnet"}`,
-		"--brief", `{"prompt":"go"}`})
+		"--brief", `{"prompt":"go"}`}}, os.Stdout)
 	if done || code != 0 {
-		t.Fatalf("parseAsk: code=%d done=%v", code, done)
+		t.Fatalf("parseRequest: code=%d done=%v", code, done)
 	}
 	r := (&askRun{ctx: context.Background()}).takeFlags(fs, f)
 	_, cDone := r.config()

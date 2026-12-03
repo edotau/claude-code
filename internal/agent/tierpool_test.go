@@ -77,7 +77,7 @@ func TestTierPoolHybridAndCrossVendorSpread(t *testing.T) {
 	seen := map[string]int{}
 	for i := range len(pool) {
 		// Sequential dispatches outside the burst window rotate through every unique slot by LRU.
-		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", PoolAuto, now.Add(time.Duration(i)*time.Minute))
+		slot, _, err := pickFromPool(context.Background(), reg, "deep", TierPool(reg, table, rows, "deep", PoolAuto, now.Add(time.Duration(i)*time.Minute)), now.Add(time.Duration(i)*time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,9 +122,11 @@ func TestTierPoolGroups(t *testing.T) {
 		want  int
 		check func(TierSlot) bool
 	}{
-		{PoolClaude, 3, func(s TierSlot) bool { return !isHubSlot(s) && models.FamilyKind(s.Model) == models.FamilyClaude }},
-		{PoolNative, 6, func(s TierSlot) bool { return !isHubSlot(s) && isFirstPartyModel(s.Model) }},
-		{PoolHybrid, 2, func(s TierSlot) bool { return isHubSlot(s) && s.Agent != agentid.Pi }},
+		{PoolClaude, 3, func(s TierSlot) bool {
+			return !isHub(s.Source, s.Provider) && models.FamilyKind(s.Model) == models.FamilyClaude
+		}},
+		{PoolNative, 6, func(s TierSlot) bool { return !isHub(s.Source, s.Provider) && isFirstPartyModel(s.Model) }},
+		{PoolHybrid, 2, func(s TierSlot) bool { return isHub(s.Source, s.Provider) && s.Agent != agentid.Pi }},
 		{PoolDatabricks, 6, func(s TierSlot) bool { return s.Provider == providers.GroupDatabricks }},
 		{PoolAuto, 10, func(TierSlot) bool { return true }},
 	}
@@ -164,7 +166,7 @@ func TestTierPoolSubscriptionFirstAndSpillover(t *testing.T) {
 	now := time.Now()
 	seen := map[string]int{}
 	for range 4 {
-		slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", PoolClaude, now)
+		slot, _, err := pickFromPool(context.Background(), reg, "deep", TierPool(reg, table, rows, "deep", PoolClaude, now), now)
 		if err != nil || slot.Profile == "api-row" {
 			t.Fatalf("with primary band ready: got (%+v, %v), must stay off api-row", slot, err)
 		}
@@ -174,7 +176,7 @@ func TestTierPoolSubscriptionFirstAndSpillover(t *testing.T) {
 		t.Fatalf("primary band picks = %v, want sub-row=2 and dbx-row=2", seen)
 	}
 	rows[1].Ready, rows[2].Ready = false, false
-	slot, _, err := PickTierSlot(context.Background(), reg, table, rows, "deep", PoolClaude, now)
+	slot, _, err := pickFromPool(context.Background(), reg, "deep", TierPool(reg, table, rows, "deep", PoolClaude, now), now)
 	if err != nil || slot.Profile != "api-row" {
 		t.Fatalf("after primary band off: got (%+v, %v), want api-row spillover", slot, err)
 	}
@@ -258,7 +260,7 @@ func BenchmarkPickTierSlotPeek(b *testing.B) {
 	ctx := PeekContext(context.Background())
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, _, err := PickTierSlot(ctx, reg, table, rows, "deep", PoolAuto, now); err != nil {
+		if _, _, err := pickFromPool(ctx, reg, "deep", TierPool(reg, table, rows, "deep", PoolAuto, now), now); err != nil {
 			b.Fatal(err)
 		}
 	}

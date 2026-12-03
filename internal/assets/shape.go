@@ -639,11 +639,6 @@ func hasIntermediate(parent, child string, all []SubtreeEntry) bool {
 	return false
 }
 
-// RenderSubtreeContract renders Peanut, Intermediate, or Root Markdown with Correction Policy over existingBytes.
-func RenderSubtreeContract(c SubtreeEntry, children []SubtreeEntry, kind ContractKind, targetFile string, existingBytes []byte) string {
-	return RenderSubtreeContractAt("", c, children, kind, targetFile, existingBytes)
-}
-
 // RenderSubtreeContractAt renders a contract with manifest-detected Verification commands and disk-checked child links.
 func RenderSubtreeContractAt(repoRoot string, c SubtreeEntry, children []SubtreeEntry, kind ContractKind, targetFile string, existingBytes []byte) string {
 	if targetFile == "" {

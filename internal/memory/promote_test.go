@@ -14,6 +14,12 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
+// archiveFile runs archiveFileLocked under the bank lock for direct disk-archiver tests.
+func archiveFile(name string, capLines int, now time.Time) (moved int, err error) {
+	err = withBankLock(BankLockWait, func() (e error) { moved, e = archiveFileLocked(name, capLines, now); return })
+	return moved, err
+}
+
 // seedConventionBlock plants one id-marked conventions.md bullet in the bank and returns its id.
 func seedConventionBlock(t *testing.T) string {
 	t.Helper()

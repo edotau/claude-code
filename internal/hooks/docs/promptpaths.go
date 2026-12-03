@@ -166,17 +166,7 @@ func describe(p string) (detail string, isImage, large, ok bool) {
 	return fmt.Sprintf("%s, %s", kind, size), true, large, true
 }
 
-// collectReports resolves each path token via the mount-table resolver, foreign forms first, in prompt order.
-func collectReports(prompt string, res *paths.Resolver) []pathReport {
-	win := scanWinTokens(prompt)
-	var posix []pathToken
-	if len(win) == 0 {
-		posix = scanPosixTokens(prompt)
-	}
-	return collectScanned(prompt, win, posix, res)
-}
-
-// collectScanned is collectReports over prompt's scans; posix is reused only when no foreign token blanks the prompt.
+// collectScanned resolves path tokens via res, foreign forms first; reuses posix when no foreign token blanks prompt.
 func collectScanned(prompt string, win, posix []pathToken, res *paths.Resolver) []pathReport {
 	c := &reportCollector{res: res, seen: map[string]bool{}}
 	for _, tok := range win {
@@ -303,11 +293,6 @@ func modelContext(reps []pathReport) string {
 		return ""
 	}
 	return assets.HookPathsContext(strings.Join(lines, "\n"), strings.Join(images, ", "))
-}
-
-// pathResolverResult is the native form: user-visible feedback plus model-visible context, empty when no path hits.
-func pathResolverResult(in *core.Input, res *paths.Resolver) core.Result {
-	return reportResult(in.SessionID, collectReports(in.Prompt, res))
 }
 
 // reportResult is the hook result for reps: nothing when no path resolved.

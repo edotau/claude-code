@@ -42,7 +42,7 @@ func TestCorrectionPolicyRender(t *testing.T) {
 		Interface: []string{"[run.go:Run] — starts work"}, Invariants: []string{"None."},
 		SideEffects: []string{"None."}, KeyFiles: []string{"run.go"},
 	}
-	rendered := assets.RenderSubtreeContract(entry, nil, assets.ContractPeanut, "README.md", []byte(existing))
+	rendered := assets.RenderSubtreeContractAt("", entry, nil, assets.ContractPeanut, "README.md", []byte(existing))
 	for _, want := range []string{"Hand-written overview.", "Keep this note.", "[run.go:Run]"} {
 		if !strings.Contains(rendered, want) {
 			t.Fatalf("Correction Policy missing %q:\n%s", want, rendered)
@@ -63,7 +63,7 @@ func TestVerifyContractsValidAndInvalid(t *testing.T) {
 		Path: "pkg/a", Summary: "ok", Interface: []string{"[run.go:Run]"},
 		Invariants: []string{"None."}, SideEffects: []string{"None."}, KeyFiles: []string{"run.go"},
 	}
-	rendered := assets.RenderSubtreeContract(entry, nil, assets.ContractPeanut, "README.md", nil)
+	rendered := assets.RenderSubtreeContractAt("", entry, nil, assets.ContractPeanut, "README.md", nil)
 	_ = os.WriteFile(filepath.Join(pkgDir, "README.md"), []byte(rendered), 0o600)
 	idx := wire.SubtreeIndex{SubtreeIndex: []wire.SubtreeContract{{
 		Path: "pkg/a", Summary: "ok", Interface: []string{"[run.go:Run]"}, Invariants: []string{"None"}, SideEffects: []string{"None"},

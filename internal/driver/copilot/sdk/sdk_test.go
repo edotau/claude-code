@@ -22,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/wire"
 
 	"github.com/edotau/claude-code/internal/agent"
+	copilotdriver "github.com/edotau/claude-code/internal/driver/copilot"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	copilot "github.com/github/copilot-sdk/go"
@@ -245,14 +246,14 @@ func TestSDKListModelsMapsEffortsContextAndEnabled(t *testing.T) {
 
 // CatalogOptions prefers a non-empty GitHubToken over UseLoggedInUser, else the CLI's stored login.
 func TestCatalogOptionsPrefersToken(t *testing.T) {
-	withToken := CatalogOptions("/fake/copilot", "gh-token-123")
+	withToken := copilotdriver.CatalogOptions("/fake/copilot", "gh-token-123")
 	if withToken.GitHubToken != "gh-token-123" {
 		t.Errorf("GitHubToken = %q, want gh-token-123", withToken.GitHubToken)
 	}
 	if withToken.UseLoggedInUser {
 		t.Error("UseLoggedInUser = true with a token present, want false (token wins)")
 	}
-	noToken := CatalogOptions("/fake/copilot", "")
+	noToken := copilotdriver.CatalogOptions("/fake/copilot", "")
 	if noToken.GitHubToken != "" {
 		t.Errorf("GitHubToken = %q, want empty", noToken.GitHubToken)
 	}

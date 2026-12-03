@@ -301,12 +301,6 @@ func docOverflow(d Doc, capLines int) (header string, keep, overflow []string) {
 	return header, keep, overflow
 }
 
-// archiveFile is archiveFileLocked under the bank lock: the disk archiver alone, with no guard pass.
-func archiveFile(name string, capLines int, now time.Time) (moved int, err error) {
-	err = withBankLock(BankLockWait, func() (e error) { moved, e = archiveFileLocked(name, capLines, now); return })
-	return moved, err
-}
-
 // archiveFileLocked prunes the typed file name with the bank lock held, archiving the oldest overflow first.
 func archiveFileLocked(name string, capLines int, now time.Time) (int, error) {
 	path := Path(name)

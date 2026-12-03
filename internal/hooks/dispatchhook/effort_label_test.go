@@ -313,7 +313,7 @@ func TestLabelQueryTypedAliasIsTheAsksModel(t *testing.T) {
 	} {
 		run := newDispatchRun(nil)
 		run.model = tc.model
-		q, _ := labelQuery(run, map[string]any{"model": tc.model}, tc.typ, "do x")
+		q, _ := labelQueryCtx(context.Background(), run, map[string]any{"model": tc.model}, tc.typ, "do x")
 		if q.Model != tc.want {
 			t.Errorf("%s --model %q: query model %q, want %q", tc.typ, tc.model, q.Model, tc.want)
 		}

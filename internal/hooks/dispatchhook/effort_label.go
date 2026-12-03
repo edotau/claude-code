@@ -379,11 +379,6 @@ func googleQuotaNote(ctx context.Context, r agentpkg.ModelRoute) string {
 	return strings.Join(lines, "\n")
 }
 
-// labelQuery is the resolver query for the dispatch: leaf type, model pin and --profile.
-func labelQuery(run *dispatchRun, updated map[string]any, st, task string) (agentpkg.ModelQuery, bool) {
-	return labelQueryCtx(context.Background(), run, updated, st, task)
-}
-
 // pinnedModel is the exact dispatch model an ask would run, "" when the pin is an alias or inherit.
 func pinnedModel(updated map[string]any) string {
 	m, _ := updated["model"].(string)

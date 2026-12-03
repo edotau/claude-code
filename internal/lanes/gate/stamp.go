@@ -98,12 +98,6 @@ func (g *Gate) writeStamp(st Stamp) error {
 	return os.Rename(tmpName, g.stampPath(st.Key))
 }
 
-func (g *Gate) packageStampKey(ctx context.Context, slotDir, commitOID string, graph *PkgGraph, pkgArg string) (string, bool) {
-	keys := g.packageStampKeys(ctx, slotDir, commitOID, graph, []string{pkgArg})
-	k, ok := keys[pkgArg]
-	return k, ok
-}
-
 type pkgStampPlan struct {
 	arg, relDir string
 	deps        []string
