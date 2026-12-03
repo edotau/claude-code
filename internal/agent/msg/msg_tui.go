@@ -160,9 +160,9 @@ func chatEventLoop(ctx context.Context, st *chatState, prev *bytes.Buffer, keys 
 	return nil
 }
 
-// drainChatKeys applies the keys already buffered on keys without blocking.
+// drainChatKeys applies only the keys buffered at entry, so steady input still yields to draws, ticks and ctx.
 func drainChatKeys(s *chatState, keys <-chan chatKey) {
-	for !s.quit {
+	for n := len(keys); n > 0 && !s.quit; n-- {
 		select {
 		case k, ok := <-keys:
 			if !ok {
