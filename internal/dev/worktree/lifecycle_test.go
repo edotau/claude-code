@@ -986,3 +986,91 @@ func BenchmarkCleanFinished(b *testing.B) {
 		}
 	}
 }
+
+// benchLargeMain is benchMain plus a committed tree of files across nested dirs and a real untracked .venv.
+func benchLargeMain(b *testing.B, files int) *Repo {
+	b.Helper()
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		b.Skip("python3 not found; the venv overlay cannot be built")
+	}
+	repo := benchMain(b)
+	for i := range files {
+		dir := filepath.Join(repo.Main, fmt.Sprintf("d%02d", i%30), fmt.Sprintf("s%02d", i/30%10), fmt.Sprintf("p%d", i/300))
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%d.txt", i)), []byte(dir), 0o600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	benchGit(b, repo.Main, "add", "-A")
+	benchGit(b, repo.Main, "commit", "-q", "-m", "tree")
+	if out, err := exec.Command(python, "-S", "-m", "venv", "--without-pip", filepath.Join(repo.Main, ".venv")).CombinedOutput(); err != nil {
+		b.Skipf("cannot build a primary .venv: %v: %s", err, out)
+	}
+	return repo
+}
+
+// BenchmarkCreateLarge creates lanes in a repo with thousands of files and a primary venv the lane overlays.
+func BenchmarkCreateLarge(b *testing.B) {
+	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
+	b.StopTimer()
+	repo := benchLargeMain(b, 3000)
+	b.ReportAllocs()
+	b.StartTimer()
+	i := 0
+	for b.Loop() {
+		i++
+		if _, err := Create(repo, fmt.Sprintf("large%d", i), CreateOptions{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkCleanFinishedRemove removes n finished lanes per pass; the timer is stopped while they are recreated.
+func BenchmarkCleanFinishedRemove(b *testing.B) {
+	for _, n := range []int{1, 4} {
+		b.Run(fmt.Sprintf("lanes=%d", n), func(b *testing.B) {
+			b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
+			repo := benchMain(b)
+			b.ReportAllocs()
+			round := 0
+			for b.Loop() {
+				b.StopTimer()
+				round++
+				for j := range n {
+					name := fmt.Sprintf("r%dl%d", round, j)
+					dest, err := Create(repo, name, CreateOptions{})
+					if err != nil {
+						b.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(dest, name+".txt"), []byte(name), 0o600); err != nil {
+						b.Fatal(err)
+					}
+					benchGit(b, dest, "add", name+".txt")
+					benchGit(b, dest, "commit", "-q", "-m", "work")
+					benchGit(b, repo.Main, "cherry-pick", headOf(dest))
+				}
+				b.StartTimer()
+				res, err := CleanFinished(repo)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if removed := countRemoved(res); removed != n {
+					b.Fatalf("CleanFinished removed %d lanes, want %d: %+v", removed, n, res)
+				}
+			}
+		})
+	}
+}
+
+func countRemoved(res []CleanResult) int {
+	n := 0
+	for _, r := range res {
+		if r.Removed {
+			n++
+		}
+	}
+	return n
+}
