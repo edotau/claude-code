@@ -254,7 +254,7 @@ func (p *reqParser) runWaves() int {
 	if p.req.DryRun {
 		raw = withDryRunArg(p.req.Args)
 	}
-	return runWaves(p.f, raw)
+	return runWaves(p.verb, p.out, p.f, raw)
 }
 
 // withDryRunArg returns args with any prior dry-run flag removed and --dry-run prepended before "--".

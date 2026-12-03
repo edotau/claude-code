@@ -582,12 +582,12 @@ func briefArgv(overlay string, out, pos []string, prompt string, task Task) ([]s
 }
 
 // runWaves runs --waves unless a typed or overlay host is set: the wave runner dispatches leaves on this machine.
-func runWaves(f *askFlags, raw []string) int {
+func runWaves(verb string, out io.Writer, f *askFlags, raw []string) int {
 	c := f.conf // the waves path's one read of the config flags: it runs no ask of its own
 	if c.host == "" && f.overlay != "-" {
 		ov, err := LoadOverlay(context.Background(), f.overlay, "")
 		if err != nil {
-			return failAskCode(f.format, c.name, err, 2)
+			return failVerbTo(verb, out, f.format, c.name, err, 2)
 		}
 		c.host = ov.Host
 	}
@@ -595,7 +595,7 @@ func runWaves(f *askFlags, raw []string) int {
 		return Waves(raw)
 	}
 	err := errors.New("--waves cannot take --host: the wave runner dispatches leaves on this machine (use --remote to run the whole waves on a host)")
-	return failAskCode(f.format, c.name, err, 2)
+	return failVerbTo(verb, out, f.format, c.name, err, 2)
 }
 
 // parseAsk parses raw ask argv through the shared request parser.
