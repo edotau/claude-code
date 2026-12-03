@@ -21,8 +21,20 @@ type cell struct {
 // sepPath is the fixed path→body separator.
 const sepPath = " | "
 
-// bodyLift mixes every tone after the path toward white so the metrics stand off a dark background.
+// bodyLift mixes the gray track and separators after the path toward white; ramp tones take bodyBright instead.
 const bodyLift = 0.35
+
+// bodyBright scales rgb until its strongest channel is 255: same hue and saturation, full brightness.
+func bodyBright(rgb ansi.RGB) ansi.RGB {
+	top := max(rgb[0], rgb[1], rgb[2])
+	if top == 0 {
+		return rgb
+	}
+	for i, c := range rgb {
+		rgb[i] = (c*255 + top/2) / top
+	}
+	return rgb
+}
 
 // easeAt bends a ramp position t∈[0,1] by exp (t^exp); exp ≤ 0 or 1 leaves it linear.
 func easeAt(t, exp float64) float64 {
@@ -110,7 +122,7 @@ func wrapSegments(out *strings.Builder, b cellBuf, stops []ansi.RGB, ease float6
 		}
 		rgb, d := ansi.GradAt(stops, easeAt(float64(i)/total, ease)), dim
 		if i >= b.body {
-			rgb, d = ansi.TowardWhite(rgb, bodyLift), bodyDim
+			rgb, d = bodyBright(rgb), bodyDim
 		}
 		out.Write(appendPaintedCell(buf[:0], cells[i], mode, d, rgb))
 		col += runeCols(cells[i].ch)
