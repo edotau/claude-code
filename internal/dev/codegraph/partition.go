@@ -1,0 +1,648 @@
+package codegraph
+
+import (
+	"cmp"
+	"context"
+	"maps"
+	"math"
+	"path"
+	"slices"
+	"strings"
+)
+
+// PartitionOpts configures graph-based worktree partitioning bounds.
+type PartitionOpts struct {
+	MinParts     int
+	MaxParts     int
+	MaxPackages  int
+	HubThreshold int
+}
+
+// Part is one disjoint partition of files produced by Graph.Partition.
+type Part struct {
+	Root     string   `json:"root"`
+	Files    []string `json:"files"`
+	Packages int      `json:"packages"`
+}
+
+// CutResult is the output of Graph.Partition along with coupling metrics.
+type CutResult struct {
+	Parts            []Part   `json:"parts"`
+	IntraEdges       int      `json:"intra_edges"`
+	CrossEdges       int      `json:"cross_edges"`
+	NonHubIntraEdges int      `json:"non_hub_intra_edges"`
+	NonHubCrossEdges int      `json:"non_hub_cross_edges"`
+	Hubs             []string `json:"hubs,omitempty"`
+}
+
+// Impact describes one file or package reachable in a BlastRadius query.
+type Impact struct {
+	Path   string `json:"path"`
+	Dir    string `json:"dir"`
+	Depth  int    `json:"depth"`
+	Reason string `json:"reason"`
+	Via    string `json:"via"`
+}
+
+// TaskOwns pairs a plan task ID with its declared owned paths for indirect overlap checks.
+type TaskOwns struct {
+	ID   string
+	Owns []string
+}
+
+// IndirectOverlap flags a semantic/dependency link between two tasks whose Owns do not literally intersect.
+type IndirectOverlap struct {
+	FromTask string   `json:"from_task"`
+	ToTask   string   `json:"to_task"`
+	Reason   string   `json:"reason"`
+	Files    []string `json:"files"`
+}
+
+type unitGraph struct {
+	units     []string
+	unitIdx   map[string]int
+	unitFiles map[string][]string
+	rawW      []map[int]float64
+	effW      []map[int]float64
+	rawImps   [][2]int
+	hubs      map[int]bool
+}
+
+// Partition clusters files at directory/package granularity to minimize cross-partition dependency edges.
+func (g *Graph) Partition(ctx context.Context, files []string, opts PartitionOpts) (CutResult, error) {
+	opts = normalizeOpts(opts)
+	ug, err := g.buildUnitGraph(ctx, files, opts.HubThreshold)
+	if err != nil {
+		return CutResult{}, err
+	}
+	if len(ug.units) == 0 {
+		return CutResult{}, nil
+	}
+	if len(ug.units) == 1 {
+		return ug.finalize([][]int{{0}}), nil
+	}
+	minNeeded := (len(ug.units) + opts.MaxPackages - 1) / opts.MaxPackages
+	floorParts := max(minNeeded, min(opts.MinParts, max(2, len(ug.units)/2)))
+	ceilParts := max(opts.MaxParts, minNeeded)
+	clusters := make([][]int, len(ug.units))
+	for i := range ug.units {
+		clusters[i] = []int{i}
+	}
+	clusters = mergeByAffinity(ug, clusters, floorParts, opts.MaxPackages)
+	clusters = refineBoundaries(ug, clusters, opts.MaxPackages)
+	clusters = packStragglers(ug, clusters, ceilParts, opts.MaxPackages)
+	return ug.finalize(clusters), nil
+}
+
+func normalizeOpts(o PartitionOpts) PartitionOpts {
+	if o.MinParts <= 0 {
+		o.MinParts = 3
+	}
+	if o.MaxParts <= 0 {
+		o.MaxParts = 5
+	}
+	if o.MaxPackages <= 0 {
+		o.MaxPackages = 15
+	}
+	return o
+}
+
+func (g *Graph) buildUnitGraph(ctx context.Context, files []string, hubThresh int) (*unitGraph, error) {
+	unitFiles := map[string][]string{}
+	fileSet := make(map[string]bool, len(files))
+	for _, f := range files {
+		f = path.Clean(f)
+		if fileSet[f] {
+			continue
+		}
+		fileSet[f] = true
+		d := path.Dir(f)
+		unitFiles[d] = append(unitFiles[d], f)
+	}
+	units := slices.Sorted(maps.Keys(unitFiles))
+	unitIdx := make(map[string]int, len(units))
+	for i, u := range units {
+		slices.Sort(unitFiles[u])
+		unitIdx[u] = i
+	}
+	ug := &unitGraph{
+		units:     units,
+		unitIdx:   unitIdx,
+		unitFiles: unitFiles,
+		rawW:      make([]map[int]float64, len(units)),
+		effW:      make([]map[int]float64, len(units)),
+		hubs:      map[int]bool{},
+	}
+	for i := range units {
+		ug.rawW[i] = map[int]float64{}
+		ug.effW[i] = map[int]float64{}
+	}
+	inDeg := make([]map[int]bool, len(units))
+	for i := range inDeg {
+		inDeg[i] = map[int]bool{}
+	}
+	if err := g.loadASTEdges(ctx, ug, inDeg); err != nil {
+		return nil, err
+	}
+	if err := g.loadCochangeEdges(ctx, ug); err != nil {
+		return nil, err
+	}
+	ug.applyHubDamping(inDeg, hubThresh)
+	return ug, nil
+}
+
+func (g *Graph) loadASTEdges(ctx context.Context, ug *unitGraph, inDeg []map[int]bool) error {
+	rows, err := g.db.QueryContext(ctx, `SELECT src_file, dst_pkg, kind, weight FROM edges WHERE kind IN (?, ?, ?)`,
+		edgeImport, edgeTestImp, edgeSymRef)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	pairCap := map[[2]int]float64{}
+	for rows.Next() {
+		var srcFile, dstPkg, kind string
+		var w float64
+		if err := rows.Scan(&srcFile, &dstPkg, &kind, &w); err != nil {
+			return err
+		}
+		u, okU := ug.unitIdx[path.Dir(srcFile)]
+		v, okV := ug.unitIdx[dstPkg]
+		if !okU || !okV || u == v {
+			continue
+		}
+		if kind == edgeImport {
+			ug.rawImps = append(ug.rawImps, [2]int{u, v})
+			inDeg[v][u] = true
+		}
+		key := orderedPair(u, v)
+		if pairCap[key] >= 12.0 {
+			continue
+		}
+		add := min(w, 12.0-pairCap[key])
+		pairCap[key] += add
+		ug.addWeight(u, v, add)
+	}
+	return rows.Err()
+}
+
+func (g *Graph) loadCochangeEdges(ctx context.Context, ug *unitGraph) error {
+	rows, err := g.db.QueryContext(ctx, `SELECT file_a, file_b, count FROM cochange`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a, b string
+		var n int
+		if err := rows.Scan(&a, &b, &n); err != nil {
+			return err
+		}
+		u, okU := ug.unitIdx[path.Dir(a)]
+		v, okV := ug.unitIdx[path.Dir(b)]
+		if !okU || !okV || u == v {
+			continue
+		}
+		ug.addWeight(u, v, min(float64(n), 5.0)*0.6)
+	}
+	return rows.Err()
+}
+
+func (ug *unitGraph) addWeight(u, v int, w float64) {
+	ug.rawW[u][v] += w
+	ug.rawW[v][u] += w
+}
+
+func (ug *unitGraph) applyHubDamping(inDeg []map[int]bool, hubThresh int) {
+	if hubThresh <= 0 {
+		hubThresh = max(6, len(ug.units)/6)
+	}
+	deg := make([]float64, len(ug.units))
+	for u := range ug.units {
+		if len(inDeg[u]) >= hubThresh {
+			ug.hubs[u] = true
+		}
+		for _, w := range ug.rawW[u] {
+			deg[u] += w
+		}
+	}
+	for u := range ug.units {
+		for v, w := range ug.rawW[u] {
+			ew := w / math.Sqrt(max(deg[u], 1)*max(deg[v], 1))
+			if ug.hubs[u] || ug.hubs[v] {
+				ew *= 0.15
+			}
+			ug.effW[u][v] = ew
+		}
+	}
+}
+
+func orderedPair(a, b int) [2]int {
+	if a > b {
+		return [2]int{b, a}
+	}
+	return [2]int{a, b}
+}
+
+func mergeByAffinity(ug *unitGraph, clusters [][]int, targetParts, maxPkgs int) [][]int {
+	n := len(clusters)
+	alive := make([]bool, n)
+	adj := make([]map[int]float64, n)
+	for i := range n {
+		alive[i] = true
+		adj[i] = maps.Clone(ug.effW[i])
+	}
+	for remaining := n; remaining > targetParts; remaining-- {
+		bestI, bestJ := bestMergePair(clusters, alive, adj, maxPkgs)
+		if bestI < 0 {
+			break
+		}
+		mergeClusterPair(clusters, alive, adj, bestI, bestJ)
+	}
+	out := make([][]int, 0, targetParts)
+	for i, c := range clusters {
+		if alive[i] {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func betterPair(sc, bestScore float64, i, j, bestI, bestJ int) bool {
+	if sc != bestScore {
+		return sc > bestScore
+	}
+	return bestI >= 0 && (i < bestI || (i == bestI && j < bestJ))
+}
+
+func bestMergePair(clusters [][]int, alive []bool, adj []map[int]float64, maxPkgs int) (int, int) {
+	bestI, bestJ, bestScore := -1, -1, 0.0
+	for i, edges := range adj {
+		if !alive[i] {
+			continue
+		}
+		for j, w := range edges {
+			total := len(clusters[i]) + len(clusters[j])
+			if j <= i || !alive[j] || total > maxPkgs {
+				continue
+			}
+			if sc := w / float64(total); betterPair(sc, bestScore, i, j, bestI, bestJ) {
+				bestI, bestJ, bestScore = i, j, sc
+			}
+		}
+	}
+	return bestI, bestJ
+}
+
+func mergeClusterPair(clusters [][]int, alive []bool, adj []map[int]float64, dst, src int) {
+	clusters[dst] = append(clusters[dst], clusters[src]...)
+	alive[src] = false
+	delete(adj[dst], src)
+	for nb, w := range adj[src] {
+		delete(adj[nb], src)
+		if nb != dst && alive[nb] {
+			adj[dst][nb] += w
+			adj[nb][dst] += w
+		}
+	}
+	adj[src] = nil
+}
+
+func refineBoundaries(ug *unitGraph, clusters [][]int, maxPkgs int) [][]int {
+	if len(clusters) < 2 {
+		return clusters
+	}
+	owner, sizes := clusterMembership(len(ug.units), clusters)
+	for range 4 {
+		if !refinePass(ug, owner, sizes, maxPkgs) {
+			break
+		}
+	}
+	rebuilt := make([][]int, len(clusters))
+	for u, ci := range owner {
+		rebuilt[ci] = append(rebuilt[ci], u)
+	}
+	return slices.DeleteFunc(rebuilt, func(c []int) bool { return len(c) == 0 })
+}
+
+func clusterMembership(numUnits int, clusters [][]int) (owner, sizes []int) {
+	owner, sizes = make([]int, numUnits), make([]int, len(clusters))
+	for ci, c := range clusters {
+		sizes[ci] = len(c)
+		for _, u := range c {
+			owner[u] = ci
+		}
+	}
+	return owner, sizes
+}
+
+func refinePass(ug *unitGraph, owner, sizes []int, maxPkgs int) bool {
+	moved := false
+	for u := range ug.units {
+		cur := owner[u]
+		if sizes[cur] <= 1 {
+			continue
+		}
+		if bestC := bestClusterMove(ug.effW[u], owner, sizes, cur, maxPkgs); bestC != cur {
+			sizes[cur]--
+			sizes[bestC]++
+			owner[u] = bestC
+			moved = true
+		}
+	}
+	return moved
+}
+
+func bestClusterMove(neighbors map[int]float64, owner, sizes []int, cur, maxPkgs int) int {
+	scores := map[int]float64{}
+	for v, w := range neighbors {
+		scores[owner[v]] += w
+	}
+	bestC, bestGain := cur, 1e-9
+	for ci, sz := range sizes {
+		if ci == cur || sz >= maxPkgs {
+			continue
+		}
+		if gain := scores[ci] - scores[cur]; gain > bestGain {
+			bestC, bestGain = ci, gain
+		}
+	}
+	return bestC
+}
+
+func packStragglers(ug *unitGraph, clusters [][]int, targetParts, maxPkgs int) [][]int {
+	for len(clusters) > targetParts {
+		bestI, bestJ, bestKey := -1, -1, -1
+		for i := range clusters {
+			for j := i + 1; j < len(clusters); j++ {
+				total := len(clusters[i]) + len(clusters[j])
+				if total > maxPkgs {
+					continue
+				}
+				// Prefer shared parent directory prefix, then smallest combined cluster.
+				key := sharedPrefixDepth(ug.units[clusters[i][0]], ug.units[clusters[j][0]])*1000 - total
+				if bestI < 0 || key > bestKey {
+					bestI, bestJ, bestKey = i, j, key
+				}
+			}
+		}
+		if bestI < 0 {
+			break
+		}
+		clusters[bestI] = append(clusters[bestI], clusters[bestJ]...)
+		clusters = slices.Delete(clusters, bestJ, bestJ+1)
+	}
+	return clusters
+}
+
+func sharedPrefixDepth(a, b string) int {
+	pa, pb := strings.Split(a, "/"), strings.Split(b, "/")
+	n := 0
+	for n < min(len(pa), len(pb)) && pa[n] == pb[n] {
+		n++
+	}
+	return n
+}
+
+func (ug *unitGraph) finalize(clusters [][]int) CutResult {
+	owner := make([]int, len(ug.units))
+	parts := make([]Part, 0, len(clusters))
+	for ci, c := range clusters {
+		slices.Sort(c)
+		var dirs, files []string
+		for _, u := range c {
+			owner[u] = ci
+			dirs = append(dirs, ug.units[u])
+			files = append(files, ug.unitFiles[ug.units[u]]...)
+		}
+		slices.Sort(files)
+		parts = append(parts, Part{Root: clusterLabel(dirs, ug.unitFiles), Files: files, Packages: len(c)})
+	}
+	slices.SortFunc(parts, func(a, b Part) int {
+		return cmp.Or(strings.Compare(a.Root, b.Root), cmp.Compare(len(b.Files), len(a.Files)))
+	})
+	res := CutResult{Parts: parts}
+	for u := range ug.hubs {
+		res.Hubs = append(res.Hubs, ug.units[u])
+	}
+	slices.Sort(res.Hubs)
+	for _, e := range ug.rawImps {
+		isHub := ug.hubs[e[0]] || ug.hubs[e[1]]
+		if owner[e[0]] == owner[e[1]] {
+			res.IntraEdges++
+			if !isHub {
+				res.NonHubIntraEdges++
+			}
+		} else {
+			res.CrossEdges++
+			if !isHub {
+				res.NonHubCrossEdges++
+			}
+		}
+	}
+	return res
+}
+
+func clusterLabel(dirs []string, unitFiles map[string][]string) string {
+	if len(dirs) == 1 {
+		return dirs[0]
+	}
+	anc := commonDir(dirs)
+	if anc != "." && anc != "internal" {
+		return anc
+	}
+	best, bestN := dirs[0], len(unitFiles[dirs[0]])
+	for _, d := range dirs[1:] {
+		if n := len(unitFiles[d]); n > bestN {
+			best, bestN = d, n
+		}
+	}
+	return best
+}
+
+func commonDir(dirs []string) string {
+	root := dirs[0]
+	for _, d := range dirs[1:] {
+		for root != "." && d != root && !strings.HasPrefix(d, root+"/") {
+			root = path.Dir(root)
+		}
+	}
+	return root
+}
+
+// BlastRadius returns files/packages impacted within depth hops of seeds via reverse imports and co-change.
+func (g *Graph) BlastRadius(ctx context.Context, seeds []string, depth int) ([]Impact, error) {
+	revImp, err := g.loadReverseImports(ctx)
+	if err != nil {
+		return nil, err
+	}
+	coMap, err := g.loadCochangeMap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return blastFrom(seeds, depth, revImp, coMap), nil
+}
+
+func blastFrom(seeds []string, depth int, revImp, coMap map[string][]string) []Impact {
+	if depth <= 0 {
+		depth = 1
+	}
+	seedFiles, seedDirs := seedSets(seeds)
+	if len(seedFiles) == 0 && len(seedDirs) == 0 {
+		return nil
+	}
+	seenDir := maps.Clone(seedDirs)
+	seenFile := maps.Clone(seedFiles)
+	frontierDirs := slices.Sorted(maps.Keys(seedDirs))
+	frontierFiles := slices.Sorted(maps.Keys(seedFiles))
+	var out []Impact
+	for hop := 1; hop <= depth; hop++ {
+		var hopOut []Impact
+		frontierDirs, frontierFiles, hopOut = expandBlastHop(hop, frontierDirs, frontierFiles, seedDirs, seenDir, seenFile, revImp, coMap)
+		out = append(out, hopOut...)
+		if len(frontierDirs) == 0 && len(frontierFiles) == 0 {
+			break
+		}
+	}
+	slices.SortFunc(out, func(a, b Impact) int {
+		return cmp.Or(cmp.Compare(a.Depth, b.Depth), strings.Compare(a.Path, b.Path))
+	})
+	return out
+}
+
+func expandBlastHop(hop int, fDirs, fFiles []string, seedDirs, seenDir, seenFile map[string]bool, revImp, coMap map[string][]string) (nextDirs, nextFiles []string, out []Impact) {
+	add := func(file, reason, via string) {
+		dir := path.Dir(file)
+		if seenFile[file] || seedDirs[dir] {
+			return
+		}
+		seenFile[file] = true
+		out = append(out, Impact{Path: file, Dir: dir, Depth: hop, Reason: reason, Via: via})
+		nextFiles = append(nextFiles, file)
+		if !seenDir[dir] {
+			seenDir[dir] = true
+			nextDirs = append(nextDirs, dir)
+		}
+	}
+	for _, d := range fDirs {
+		for _, src := range revImp[d] {
+			add(src, "imports", d)
+		}
+	}
+	for _, f := range fFiles {
+		for _, nb := range coMap[f] {
+			add(nb, "cochange", f)
+		}
+	}
+	return nextDirs, nextFiles, out
+}
+
+func seedSets(seeds []string) (files, dirs map[string]bool) {
+	files, dirs = map[string]bool{}, map[string]bool{}
+	for _, s := range seeds {
+		s = strings.TrimSuffix(path.Clean(strings.TrimSuffix(s, "/**")), "/")
+		if s == "" || s == "." || strings.EqualFold(s, "none") {
+			continue
+		}
+		if path.Ext(s) != "" {
+			files[s] = true
+			dirs[path.Dir(s)] = true
+		} else {
+			dirs[s] = true
+		}
+	}
+	return files, dirs
+}
+
+func (g *Graph) loadReverseImports(ctx context.Context) (map[string][]string, error) {
+	rows, err := g.db.QueryContext(ctx, `SELECT src_file, dst_pkg FROM edges WHERE kind = ?`, edgeImport)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var src, dst string
+		if err := rows.Scan(&src, &dst); err != nil {
+			return nil, err
+		}
+		out[dst] = append(out[dst], src)
+	}
+	for k := range out {
+		slices.Sort(out[k])
+		out[k] = slices.Compact(out[k])
+	}
+	return out, rows.Err()
+}
+
+func (g *Graph) loadCochangeMap(ctx context.Context) (map[string][]string, error) {
+	rows, err := g.db.QueryContext(ctx, `SELECT file_a, file_b FROM cochange WHERE count >= ?`, cochangeMinCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var a, b string
+		if err := rows.Scan(&a, &b); err != nil {
+			return nil, err
+		}
+		out[a] = append(out[a], b)
+		out[b] = append(out[b], a)
+	}
+	for k := range out {
+		slices.Sort(out[k])
+	}
+	return out, rows.Err()
+}
+
+// IndirectOverlaps reports pairs of tasks whose blast radius hits another task's owned paths.
+func (g *Graph) IndirectOverlaps(ctx context.Context, tasks []TaskOwns, depth int) ([]IndirectOverlap, error) {
+	if len(tasks) < 2 {
+		return nil, nil
+	}
+	revImp, err := g.loadReverseImports(ctx)
+	if err != nil {
+		return nil, err
+	}
+	coMap, err := g.loadCochangeMap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	bSets := make([]struct{ files, dirs map[string]bool }, len(tasks))
+	for i, t := range tasks {
+		bSets[i].files, bSets[i].dirs = seedSets(t.Owns)
+	}
+	var out []IndirectOverlap
+	for i, a := range tasks {
+		impacts := blastFrom(a.Owns, depth, revImp, coMap)
+		if len(impacts) == 0 {
+			continue
+		}
+		for j, b := range tasks {
+			if i == j {
+				continue
+			}
+			if ov, ok := matchIndirectOverlap(a.ID, b.ID, impacts, bSets[j].files, bSets[j].dirs); ok {
+				out = append(out, ov)
+			}
+		}
+	}
+	return out, nil
+}
+
+func matchIndirectOverlap(fromID, toID string, impacts []Impact, bFiles, bDirs map[string]bool) (IndirectOverlap, bool) {
+	var hits []string
+	reason := ""
+	for _, imp := range impacts {
+		if bFiles[imp.Path] || bDirs[imp.Dir] {
+			hits = append(hits, imp.Path)
+			if reason == "" {
+				reason = imp.Reason
+			}
+		}
+	}
+	if len(hits) == 0 {
+		return IndirectOverlap{}, false
+	}
+	return IndirectOverlap{FromTask: fromID, ToTask: toID, Reason: reason, Files: dedupStrings(hits)}, true
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/dev/codegraph"
 	"github.com/edotau/claude-code/internal/dev/plans"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -36,7 +37,7 @@ type planPartitionPreview struct {
 	Dispatch string             `json:"wave_1_dispatch"`
 }
 
-func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON bool) int {
+func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, useGraph bool) int {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return helptext.Fail("plan partition: %v", err)
@@ -46,7 +47,12 @@ func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON bool) int {
 	if err != nil {
 		return helptext.FailUsage("plan partition: %v", err)
 	}
-	p, err := plans.PartitionPlan(file)
+	var p plans.PlanPartition
+	if useGraph {
+		p, err = plans.PartitionPlanGraph(file, top)
+	} else {
+		p, err = plans.PartitionPlan(file)
+	}
 	if err != nil {
 		return helptext.FailUsage("plan partition: %v", err)
 	}
@@ -261,6 +267,7 @@ func printPlanPartition(r planPartitionPreview) {
 	for _, file := range slices.Sorted(maps.Keys(r.Hot)) {
 		fmt.Printf("hot: %s queued %d: %s\n", file, len(r.Hot[file]), strings.Join(r.Hot[file], ", "))
 	}
+	printIndirectOverlaps(r.Indirect)
 	printPartitionTable(r)
 	fmt.Println("spread (read-only preview; effective overlay fence respected; cooling routes skipped, no rotation stamps):")
 	for _, row := range r.Routes {
@@ -303,6 +310,16 @@ func printPartitionTable(r planPartitionPreview) {
 			fmt.Printf("  %s %s | - | %s | main session | -\n", c.Phase, step, prev)
 			prev = c.Phase + " " + step
 		}
+	}
+}
+
+func printIndirectOverlaps(overlaps []codegraph.IndirectOverlap) {
+	if len(overlaps) == 0 {
+		return
+	}
+	fmt.Println("indirect overlaps (1-hop blast radius across lanes; consider Blocked by):")
+	for _, ov := range overlaps {
+		fmt.Printf("  %s -> %s (%s: %s)\n", ov.FromTask, ov.ToTask, ov.Reason, strings.Join(ov.Files, ", "))
 	}
 }
 

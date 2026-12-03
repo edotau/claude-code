@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"io/fs"
 	"maps"
 	"os"
@@ -21,6 +18,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/dev/codegraph"
 	"github.com/edotau/claude-code/internal/dev/review/planlint"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -85,6 +83,15 @@ type WorkPartition struct {
 	Owns      []string `json:"owns"`
 }
 
+// GraphMetrics summarizes cross-partition coupling when PartitionGraph splits by codegraph edges.
+type GraphMetrics struct {
+	IntraEdges       int      `json:"intra_edges"`
+	CrossEdges       int      `json:"cross_edges"`
+	NonHubIntraEdges int      `json:"non_hub_intra_edges"`
+	NonHubCrossEdges int      `json:"non_hub_cross_edges"`
+	Hubs             []string `json:"hubs,omitempty"`
+}
+
 // PartitionResult is deterministic for an unchanged filesystem; Large never blocks partitioning.
 type PartitionResult struct {
 	Mode       string                 `json:"mode"`
@@ -98,21 +105,27 @@ type PartitionResult struct {
 	Partitions []WorkPartition        `json:"partitions"`
 	Strategy   *Strategy              `json:"strategy,omitempty"`      // Go-computed execution strategy; a caller overrides only with a reason
 	SubtreeIdx []wire.SubtreeContract `json:"subtree_index,omitempty"` // per-directory skeleton: Go fills path, interface, side effects, key files
+	Graph      *GraphMetrics          `json:"graph,omitempty"`         // populated by PartitionGraph: coupling metrics and detected hubs
 	dirs       []string               // directories named as inputs: only these may render as a whole-directory own
 }
 
 // Partition treats every regular file as source, including tests and docs, without an extension whitelist.
 func Partition(repoRoot string, inputs []string) (PartitionResult, error) {
+	return partitionCore(repoRoot, inputs, false)
+}
+
+// PartitionGraph splits swarm scopes with the incremental codegraph to minimize cross-partition coupling.
+func PartitionGraph(repoRoot string, inputs []string) (PartitionResult, error) {
+	return partitionCore(repoRoot, inputs, true)
+}
+
+func partitionCore(repoRoot string, inputs []string, useGraph bool) (PartitionResult, error) {
 	result := PartitionResult{Mode: "direct", Partitions: []WorkPartition{}}
 	if len(inputs) == 0 {
 		return result, errors.New("partition: supply at least one repo-relative path")
 	}
-	root, err := os.Lstat(repoRoot)
-	if err != nil {
-		return result, fmt.Errorf("partition root: %w", err)
-	}
-	if !root.IsDir() {
-		return result, fmt.Errorf("partition root %q is not a directory (symlinks are not followed)", repoRoot)
+	if err := validatePartitionRoot(repoRoot); err != nil {
+		return result, err
 	}
 	files, bases, dirs, err := partitionFiles(repoRoot, inputs)
 	if err != nil {
@@ -123,20 +136,103 @@ func Partition(repoRoot string, inputs []string) (PartitionResult, error) {
 	if len(files) == 0 {
 		return result, nil
 	}
-	base := partitionAncestor(bases)
-	result.Partitions = []WorkPartition{{Root: base, FileCount: len(files), Owns: files}}
-	// One directory is one leaf-sized task however many files it holds: parallel writers in a package collide.
-	if result.Counts.Directories > 1 && (result.Counts.Files > partitionDirectLimit || result.Counts.Packages > 1) {
-		result.Mode = "swarm"
-		result.Partitions = partitionRoots(base, files)
-		result.Partitions = partitionChunks(result.Partitions)
-		result.Chunks = len(result.Partitions)
+	ctx := context.Background()
+	g, err := maybeOpenGraph(ctx, repoRoot, files, useGraph)
+	if err != nil {
+		return result, err
 	}
-	result.setStrategy(repoRoot, files)
+	if g != nil {
+		defer g.Close()
+	}
+	if err := result.assignPartitions(ctx, g, partitionAncestor(bases), files, useGraph); err != nil {
+		return result, err
+	}
+	result.setStrategy(ctx, g, files)
 	if err := result.setPhases(); err != nil {
 		return result, err
 	}
 	return result, partitionDisjoint(result.Partitions)
+}
+
+func maybeOpenGraph(ctx context.Context, repoRoot string, files []string, useGraph bool) (*codegraph.Graph, error) {
+	if !useGraph && !hasProdGo(files) {
+		return nil, nil
+	}
+	g, err := openSyncedGraph(ctx, repoRoot)
+	if err != nil && !useGraph {
+		return nil, nil
+	}
+	return g, err
+}
+
+func validatePartitionRoot(repoRoot string) error {
+	root, err := os.Lstat(repoRoot)
+	if err != nil {
+		return fmt.Errorf("partition root: %w", err)
+	}
+	if !root.IsDir() {
+		return fmt.Errorf("partition root %q is not a directory (symlinks are not followed)", repoRoot)
+	}
+	return nil
+}
+
+func hasProdGo(files []string) bool {
+	return slices.ContainsFunc(files, func(f string) bool { return path.Ext(f) == ".go" && isCodeFile(f) })
+}
+
+func (r *PartitionResult) assignPartitions(ctx context.Context, g *codegraph.Graph, base string, files []string, useGraph bool) error {
+	r.Partitions = []WorkPartition{{Root: base, FileCount: len(files), Owns: files}}
+	// One directory is one leaf-sized task however many files it holds: parallel writers in a package collide.
+	if r.Counts.Directories <= 1 || (r.Counts.Files <= partitionDirectLimit && r.Counts.Packages <= 1) {
+		return nil
+	}
+	r.Mode = "swarm"
+	if useGraph && g != nil {
+		cut, err := g.Partition(ctx, files, codegraph.PartitionOpts{
+			MinParts:    partitionMinNodes,
+			MaxParts:    partitionMaxNodes,
+			MaxPackages: partitionLargeLimit,
+		})
+		if err != nil {
+			return err
+		}
+		parts := make([]WorkPartition, 0, len(cut.Parts))
+		for _, pt := range cut.Parts {
+			parts = append(parts, WorkPartition{Root: pt.Root, FileCount: len(pt.Files), Owns: pt.Files})
+		}
+		r.Partitions = partitionChunks(parts)
+		r.Graph = &GraphMetrics{
+			IntraEdges:       cut.IntraEdges,
+			CrossEdges:       cut.CrossEdges,
+			NonHubIntraEdges: cut.NonHubIntraEdges,
+			NonHubCrossEdges: cut.NonHubCrossEdges,
+			Hubs:             cut.Hubs,
+		}
+	} else {
+		r.Partitions = partitionChunks(partitionRoots(base, files))
+	}
+	r.Chunks = len(r.Partitions)
+	return nil
+}
+
+func openSyncedGraph(ctx context.Context, repoRoot string) (*codegraph.Graph, error) {
+	var (
+		g   *codegraph.Graph
+		err error
+	)
+	if top, _ := paths.CheckoutOf(repoRoot); top != "" {
+		g, err = codegraph.Open(ctx, repoRoot)
+	} else {
+		g, err = codegraph.OpenMemory(ctx, repoRoot)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := g.Sync(ctx); err != nil {
+		_ = g.Close()
+		return nil, err
+	}
+	return g, nil
 }
 
 // Strategy is the execution plan Go derives from the counts; the model may override it only with a reason.
@@ -156,7 +252,7 @@ const (
 )
 
 // setStrategy fills Strategy and SubtreeIdx once Partitions are final; it never fails the partition.
-func (r *PartitionResult) setStrategy(repoRoot string, files []string) {
+func (r *PartitionResult) setStrategy(ctx context.Context, g *codegraph.Graph, files []string) {
 	s := Strategy{Class: strategyClass(r.Counts), Partitions: []string{}, Workers: 0, Worktrees: 1}
 	for _, p := range r.Partitions {
 		s.Partitions = append(s.Partitions, p.Root)
@@ -175,7 +271,12 @@ func (r *PartitionResult) setStrategy(repoRoot string, files []string) {
 			s.Waves = (n + swarmMaxWorkers - 1) / swarmMaxWorkers
 		}
 	}
-	r.Strategy, r.SubtreeIdx = &s, subtreeSkeleton(repoRoot, files)
+	r.Strategy = &s
+	if g != nil {
+		if idx, err := g.SubtreeContracts(ctx, files); err == nil {
+			r.SubtreeIdx = idx
+		}
+	}
 }
 
 // strategyClass is Core directives 3's class; Trivial needs line counts, so it is the session's override of Small.
@@ -187,121 +288,6 @@ func strategyClass(c PartitionCounts) string {
 		return "medium"
 	}
 	return "small"
-}
-
-// sideEffectPkgs are the standard import paths whose calls touch the world outside the process.
-var sideEffectPkgs = map[string]bool{"os": true, "os/exec": true, "net/http": true, "net": true, "database/sql": true,
-	"syscall": true, "io/ioutil": true}
-
-// skeletonFileCap bounds how many Go files one partition call parses; past it a "(partial)" entry says so.
-const skeletonFileCap = 400
-
-// subtreeSkeleton parses each directory's Go files: exported declarations and side-effect calls as file:symbol.
-func subtreeSkeleton(repoRoot string, files []string) []wire.SubtreeContract {
-	byDir := map[string]*wire.SubtreeContract{}
-	fset := token.NewFileSet()
-	parsed := 0
-	for _, file := range files {
-		if path.Ext(file) != ".go" || !isCodeFile(file) {
-			continue
-		}
-		parsed++
-		if parsed > skeletonFileCap {
-			break // keep what was parsed; the partial entry below names the cut
-		}
-		f, err := parser.ParseFile(fset, filepath.Join(repoRoot, filepath.FromSlash(file)), nil, parser.SkipObjectResolution)
-		if err != nil {
-			continue
-		}
-		dir := path.Dir(file)
-		c := byDir[dir]
-		if c == nil {
-			c = &wire.SubtreeContract{Path: dir}
-			byDir[dir] = c
-		}
-		c.KeyFiles = append(c.KeyFiles, file)
-		c.Interface = append(c.Interface, exportedDecls(f, file)...)
-		c.SideEffects = append(c.SideEffects, sideEffectCalls(f, file)...)
-	}
-	out := make([]wire.SubtreeContract, 0, len(byDir))
-	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
-		out = append(out, *byDir[dir]) // the model fills summary and invariants
-	}
-	if parsed > skeletonFileCap {
-		out = append(out, partialEntry("skeleton parse stopped at", skeletonFileCap))
-	}
-	return append(out, importerContracts(repoRoot, slices.Sorted(maps.Keys(byDir)), importerFileCap)...)
-}
-
-// exportedDecls cites each exported func and type of f as "[file:Name]".
-func exportedDecls(f *ast.File, file string) []string {
-	var out []string
-	for _, d := range f.Decls {
-		switch d := d.(type) {
-		case *ast.FuncDecl:
-			if d.Name.IsExported() {
-				out = append(out, "["+file+":"+d.Name.Name+"]")
-			}
-		case *ast.GenDecl:
-			for _, s := range d.Specs {
-				if t, ok := s.(*ast.TypeSpec); ok && t.Name.IsExported() {
-					out = append(out, "["+file+":"+t.Name.Name+"]")
-				}
-			}
-		}
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
-// importedPaths maps each local package name f uses (alias or import-path base) to its import path.
-func importedPaths(f *ast.File) map[string]string {
-	out := map[string]string{}
-	for _, im := range f.Imports {
-		p := strings.Trim(im.Path.Value, "\"`")
-		if im.Name != nil {
-			out[im.Name.Name] = p
-			continue
-		}
-		out[path.Base(p)] = p
-	}
-	return out
-}
-
-// sideEffectCalls cites each func of f that calls a sideEffectPkgs package: "[file:Func] calls os.WriteFile".
-func sideEffectCalls(f *ast.File, file string) []string {
-	var out []string
-	imported := importedPaths(f)
-	for _, d := range f.Decls {
-		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Body == nil {
-			continue
-		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if local, name := selectorCall(n); sideEffectPkgs[imported[local]] { // by path, so `fs "os"` counts
-				out = append(out, "["+file+":"+fn.Name.Name+"] calls "+imported[local]+"."+name)
-			}
-			return true
-		})
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
-// selectorCall is the package and name of a call of the form pkg.Name(...), else "", "".
-func selectorCall(n ast.Node) (pkg, name string) {
-	call, ok := n.(*ast.CallExpr)
-	if !ok {
-		return "", ""
-	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok {
-		return "", ""
-	}
-	if id, ok := sel.X.(*ast.Ident); ok {
-		return id.Name, sel.Sel.Name
-	}
-	return "", ""
 }
 
 // WithWaves returns r with Waves set to the rounds its chunks take when size run at once.
@@ -644,19 +630,20 @@ func (r PartitionResult) Render() (string, error) {
 
 // PlanPartition describes dependency Levels and Waves that additionally serialize hot-file lanes.
 type PlanPartition struct {
-	MachineCeiling int                 `json:"machine_ceiling"`
-	Path           string              `json:"path"`
-	Tasks          []WaveTask          `json:"tasks"`
-	Lanes          []PlanLane          `json:"lanes"`
-	Collectors     []PlanCollector     `json:"collectors"`
-	Levels         [][]string          `json:"levels"`
-	Waves          [][]string          `json:"waves"`
-	CriticalPath   []string            `json:"critical_path"`
-	Blockers       map[string][]string `json:"blockers"`
-	Held           map[string]string   `json:"held,omitempty"`
-	Notes          []string            `json:"notes,omitempty"`
-	ReviewSignal   string              `json:"review_signal,omitempty"` // risk signal that raises plan review to cross-family
-	Hot            map[string][]string `json:"hot,omitempty"`           // owned entry -> open task ids sharing it (two or more)
+	MachineCeiling int                         `json:"machine_ceiling"`
+	Path           string                      `json:"path"`
+	Tasks          []WaveTask                  `json:"tasks"`
+	Lanes          []PlanLane                  `json:"lanes"`
+	Collectors     []PlanCollector             `json:"collectors"`
+	Levels         [][]string                  `json:"levels"`
+	Waves          [][]string                  `json:"waves"`
+	CriticalPath   []string                    `json:"critical_path"`
+	Blockers       map[string][]string         `json:"blockers"`
+	Held           map[string]string           `json:"held,omitempty"`
+	Notes          []string                    `json:"notes,omitempty"`
+	ReviewSignal   string                      `json:"review_signal,omitempty"`     // risk signal that raises plan review to cross-family
+	Hot            map[string][]string         `json:"hot,omitempty"`               // owned entry -> open task ids sharing it (two or more)
+	Indirect       []codegraph.IndirectOverlap `json:"indirect_overlaps,omitempty"` // cross-lane 1-hop blast-radius overlaps from codegraph
 }
 
 // PlanLane is a connected component of overlapping owns, including closed tasks for stable lane identity.
@@ -693,6 +680,40 @@ func PartitionPlan(file string) (PlanPartition, error) {
 		return r, err
 	}
 	r.Waves, _ = r.partitionSchedule(r.partitionLaneIDs())
+	return r, nil
+}
+
+// PartitionPlanGraph runs PartitionPlan and annotates unblocked cross-lane 1-hop codegraph overlaps.
+func PartitionPlanGraph(file, repoRoot string) (PlanPartition, error) {
+	r, err := PartitionPlan(file)
+	if err != nil || repoRoot == "" {
+		return r, err
+	}
+	ctx := context.Background()
+	g, err := openSyncedGraph(ctx, repoRoot)
+	if err != nil {
+		return r, err
+	}
+	defer g.Close()
+	var openTasks []codegraph.TaskOwns
+	blocked := map[string][]string{}
+	for _, t := range r.Tasks {
+		if !t.Done {
+			openTasks = append(openTasks, codegraph.TaskOwns{ID: t.ID, Owns: t.Owns})
+			blocked[t.ID] = t.BlockedBy
+		}
+	}
+	overlaps, err := g.IndirectOverlaps(ctx, openTasks, 1)
+	if err != nil {
+		return r, err
+	}
+	laneOf := r.partitionLaneIDs()
+	for _, ov := range overlaps {
+		if laneOf[ov.FromTask] == laneOf[ov.ToTask] || slices.Contains(blocked[ov.ToTask], ov.FromTask) {
+			continue
+		}
+		r.Indirect = append(r.Indirect, ov)
+	}
 	return r, nil
 }
 

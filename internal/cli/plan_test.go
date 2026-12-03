@@ -352,3 +352,28 @@ func TestPrintPartitionLargeLineBeforeTasks(t *testing.T) {
 		t.Errorf("large line must precede the tasks, then a blank line:\n%s", out)
 	}
 }
+
+func TestCmdPlanPartitionGraphFlag(t *testing.T) {
+	cfgDir(t)
+	repo := paths.Real(hosttest.Repo(t))
+	t.Chdir(repo)
+	hosttest.WriteRel(t, repo, "go.mod", "module example.com/demo\n\ngo 1.24\n")
+	hosttest.WriteRel(t, repo, "a/x/x.go", "package x\nfunc X() {}\n")
+	hosttest.WriteRel(t, repo, "b/x/x2.go", "package x2\nimport \"example.com/demo/a/x\"\nfunc X2() { x.X() }\n")
+	hosttest.WriteRel(t, repo, "a/y/y.go", "package y\nfunc Y() {}\n")
+	hosttest.WriteRel(t, repo, "b/y/y2.go", "package y2\nimport \"example.com/demo/a/y\"\nfunc Y2() { y.Y() }\n")
+
+	code, out, errOut := hosttest.CaptureOutput(t, func() int {
+		return cmdPlanPartition([]string{"--graph", "--format", "json", "a", "b"})
+	})
+	if code != 0 {
+		t.Fatalf("cmdPlanPartition --graph exit %d: %s\n%s", code, errOut, out)
+	}
+	var got plans.PartitionResult
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("unmarshal: %v\n%s", err, out)
+	}
+	if got.Graph == nil || got.Graph.CrossEdges != 0 || got.Graph.IntraEdges != 2 {
+		t.Fatalf("Graph = %+v, want intra=2 cross=0", got.Graph)
+	}
+}

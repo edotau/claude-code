@@ -44,6 +44,59 @@ Measurement and test scope: [quality.md](../../../rules/quality.md) and
 - Do not log expected cancellation as failure. CPU loops and blocking sends need cancellation checks; callers of
   context-aware APIs need no redundant polling.
 
+## Concurrency idioms
+
+Bounded fan-out with error propagation (in this repo, use `internal/platform/parallel.Map` for ordered slices):
+
+```go
+g, gctx := errgroup.WithContext(ctx)
+g.SetLimit(runtime.GOMAXPROCS(0)) // or downstream I/O concurrency cap
+for _, item := range items {
+	g.Go(func() error { return process(gctx, item) })
+}
+if err := g.Wait(); err != nil {
+	return err
+}
+```
+
+Cancellable pipeline stage (both receive and send watch `ctx.Done()` so a stopped consumer never leaks the sender):
+
+```go
+func stage(ctx context.Context, in <-chan Item) <-chan Out {
+	out := make(chan Out)
+	go func() {
+		defer close(out)
+		for {
+			select {
+			case v, ok := <-in:
+				if !ok {
+					return
+				}
+				select {
+				case out <- transform(v):
+				case <-ctx.Done():
+					return
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out
+}
+```
+
+Idempotent shutdown (`sync.Once` avoids double-close panics on `done`):
+
+```go
+type Runner struct {
+	once sync.Once
+	done chan struct{}
+}
+
+func (r *Runner) Shutdown() { r.once.Do(func() { close(r.done) }) }
+```
+
 ## Measure first
 
 Rule out upstream waits before tuning CPU or GC. Compare one metric and one change at a time; keep the machine and

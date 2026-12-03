@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -812,29 +813,18 @@ func Status(dirs ...string) ([]Summary, error) {
 	if err != nil {
 		return nil, err
 	}
-	plans, errs := make([]Plan, len(files)), make([]error, len(files))
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, max(1, runtime.GOMAXPROCS(0)))
-	for i, f := range files {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(i int, f string) {
-			defer wg.Done()
-			plans[i], errs[i] = Parse(f)
-			<-sem
-		}(i, f)
+	parsed, err := parallel.Map(context.Background(), files, max(1, runtime.GOMAXPROCS(0)),
+		func(_ context.Context, f string) (Plan, error) { return Parse(f) })
+	if err != nil {
+		return nil, err
 	}
-	wg.Wait()
 	var out []Summary
-	for _, plan := range plans {
+	for _, plan := range parsed {
 		if len(plan.Tasks) > 0 {
 			out = append(out, summarize(plan))
 		}
 	}
 	slices.SortFunc(out, func(a, b Summary) int { return strings.Compare(a.Path, b.Path) })
-	if err := errors.Join(errs...); err != nil {
-		return nil, err // as before: any unreadable plan fails the whole status
-	}
 	return out, nil
 }
 

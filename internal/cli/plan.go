@@ -189,6 +189,7 @@ func cmdPlanPartition(args []string) int {
 	fs.StringVar(&o.TargetFile, "target-filename", "README.md", "with --contract: contract Markdown basename")
 	chunks := fs.Bool("chunks", false, "print each partition's declaration-safe code chunks; dispatches nothing")
 	emitDir := fs.String("emit-dir", "", "write plan.json, chunk manifests, ask.jsonl and waves.jsonl here, as --chunks")
+	useGraph := fs.Bool("graph", false, "use the incremental codegraph for dependency-minimized partitions and blast-radius overlap warnings")
 	routeFlags := ask.RegisterRouteFlags(fs)
 	pos, err := helptext.ParseArgs(fs, args)
 	if err != nil {
@@ -199,7 +200,7 @@ func cmdPlanPartition(args []string) int {
 		if *chunks || *emitDir != "" || partitionPathFlags(pos, o.Task, o.Agent, o.TargetFile, o.ReadOnly, o.Contract) {
 			return helptext.FailUsage("plan partition: --plan cannot be combined with paths or path-dispatch flags")
 		}
-		return partitionPlanPreview(*planFile, routeFlags, o.JSON)
+		return partitionPlanPreview(*planFile, routeFlags, o.JSON, *useGraph)
 	}
 	if len(pos) == 0 {
 		return helptext.FailUsage("plan partition: give paths or --plan <file>")
@@ -207,11 +208,11 @@ func cmdPlanPartition(args []string) int {
 	if o.ReadOnly && o.Contract {
 		return helptext.FailUsage("plan partition: --read-only and --contract are mutually exclusive")
 	}
-	return partitionPaths(pos, o, *chunks, *emitDir)
+	return partitionPaths(pos, o, *chunks, *emitDir, *useGraph)
 }
 
 // partitionPaths partitions pos under the checkout, then prints or dispatches it, or chunks it for --chunks/--emit-dir.
-func partitionPaths(pos []string, o waves.PartitionRun, chunks bool, emitDir string) int {
+func partitionPaths(pos []string, o waves.PartitionRun, chunks bool, emitDir string, useGraph bool) int {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return helptext.Fail("plan partition: %v", err)
@@ -219,7 +220,12 @@ func partitionPaths(pos []string, o waves.PartitionRun, chunks bool, emitDir str
 	if o.Top, _ = paths.CheckoutOf(cwd); o.Top == "" {
 		return helptext.FailUsage("plan partition: %s is not in a git checkout", cwd)
 	}
-	res, err := plans.Partition(o.Top, pos)
+	var res plans.PartitionResult
+	if useGraph {
+		res, err = plans.PartitionGraph(o.Top, pos)
+	} else {
+		res, err = plans.Partition(o.Top, pos)
+	}
 	if err != nil {
 		return helptext.FailUsage("plan partition: %v", err)
 	}
@@ -680,7 +686,7 @@ func planSpec() *helptext.Node {
 		"status": {Flags: []helptext.Flag{{Name: "all", IsBool: true},
 			helptext.CompletionFormatFlag()}},
 		"ready":       {Flags: []helptext.Flag{helptext.CompletionFormatFlag()}},
-		"partition":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag(), {Name: "plan"}, {Name: "run"}, {Name: "agent"}, helptext.BoolFlag("read-only"), helptext.BoolFlag("contract"), {Name: "target-filename"}, helptext.BoolFlag("chunks"), {Name: "emit-dir"}, {Name: "overlay"}, {Name: "fallback"}}},
+		"partition":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag(), {Name: "plan"}, {Name: "run"}, {Name: "agent"}, helptext.BoolFlag("read-only"), helptext.BoolFlag("contract"), {Name: "target-filename"}, helptext.BoolFlag("chunks"), {Name: "emit-dir"}, helptext.BoolFlag("graph"), {Name: "overlay"}, {Name: "fallback"}}},
 		"assumptions": {Flags: []helptext.Flag{helptext.BoolFlag("json")}}, "goals": {Flags: []helptext.Flag{helptext.BoolFlag("json")}},
 		"tick": {Flags: []helptext.Flag{{Name: "range"}, {Name: "plan"}, {Name: "dry-run", IsBool: true}, {Name: "audit", IsBool: true},
 			{Name: "all", IsBool: true}, {Name: "archive", IsBool: true},

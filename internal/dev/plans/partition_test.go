@@ -13,6 +13,7 @@ import (
 // partitionTree writes one Go file per name ("a/x.go") under a fresh root.
 func partitionTree(t *testing.T, files ...string) string {
 	t.Helper()
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	root := t.TempDir()
 	for _, f := range files {
 		p := filepath.Join(root, filepath.FromSlash(f))
@@ -223,4 +224,109 @@ func TestPartitionCountsMultiLanguagePackagesAndSkipsBuildAndTestDirs(t *testing
 			t.Errorf("dist/ file was not skipped: %v", p.Owns)
 		}
 	}
+}
+
+func TestPartitionGraphCutsCoupledCrossDirClusters(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	root := t.TempDir()
+	files := map[string]string{
+		"go.mod":        "module example.com/demo\n\ngo 1.24\n",
+		"d1/a/a.go":     "package a\nfunc A() {}\n",
+		"d2/a/a2.go":    "package a2\nimport \"example.com/demo/d1/a\"\nfunc UseA() { a.A() }\n",
+		"d1/b/b.go":     "package b\nfunc B() {}\n",
+		"d2/b/b2.go":    "package b2\nimport \"example.com/demo/d1/b\"\nfunc UseB() { b.B() }\n",
+		"d1/c/c.go":     "package c\nfunc C() {}\n",
+		"d2/c/c2.go":    "package c2\nimport \"example.com/demo/d1/c\"\nfunc UseC() { c.C() }\n",
+		"d1/d/d.go":     "package d\nfunc D() {}\n",
+		"d2/d/d2.go":    "package d2\nimport \"example.com/demo/d1/d\"\nfunc UseD() { d.D() }\n",
+		"d1/e/e.go":     "package e\nfunc E() {}\n",
+		"d2/e/e2.go":    "package e2\nimport \"example.com/demo/d1/e\"\nfunc UseE() { e.E() }\n",
+		"d1/a/extra.go": "package a\nimport \"os\"\nfunc Write() { _ = os.MkdirAll(\"x\", 0o755) }\n",
+	}
+	for rel, body := range files {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	res, err := PartitionGraph(root, []string{"d1", "d2"})
+	if err != nil {
+		t.Fatalf("PartitionGraph: %v", err)
+	}
+	if res.Mode != "swarm" || res.Graph == nil {
+		t.Fatalf("mode=%q graph=%+v, want swarm with Graph metrics", res.Mode, res.Graph)
+	}
+	if res.Graph.CrossEdges != 0 || res.Graph.IntraEdges != 5 {
+		t.Fatalf("graph=%+v, want 0 cross edges and 5 intra edges; parts=%+v", res.Graph, res.Partitions)
+	}
+	if len(res.SubtreeIdx) == 0 {
+		t.Fatalf("expected codegraph SubtreeIdx entries")
+	}
+}
+
+func TestPartitionPlanGraphDetectsIndirectOverlap(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	root := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("go.mod", "module example.com/demo\n\ngo 1.24\n")
+	write("pkg/a/a.go", "package a\nfunc Do() {}\n")
+	write("pkg/b/b.go", "package b\nimport \"example.com/demo/pkg/a\"\nfunc Run() { a.Do() }\n")
+	planPath := filepath.Join(root, "plan.md")
+	write("plan.md", `# Plan: demo
+
+## Tasks
+
+- [ ] Phase 1.1 — Change pkg/a — owns: pkg/a/a.go
+- [ ] Phase 1.2 — Change pkg/b — owns: pkg/b/b.go
+`)
+	got, err := PartitionPlanGraph(planPath, root)
+	if err != nil {
+		t.Fatalf("PartitionPlanGraph: %v", err)
+	}
+	if len(got.Indirect) != 1 || got.Indirect[0].FromTask != "Phase 1.1" || got.Indirect[0].ToTask != "Phase 1.2" {
+		t.Fatalf("Indirect = %+v, want Phase 1.1 -> Phase 1.2", got.Indirect)
+	}
+}
+
+func BenchmarkPlanPartitionInternal(b *testing.B) {
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
+	b.Run("by-dir-warm", func(b *testing.B) {
+		if _, err := Partition(root, []string{"internal"}); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for range b.N {
+			if _, err := Partition(root, []string{"internal"}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("graph-warm", func(b *testing.B) {
+		if _, err := PartitionGraph(root, []string{"internal"}); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for range b.N {
+			if _, err := PartitionGraph(root, []string{"internal"}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
