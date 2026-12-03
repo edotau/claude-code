@@ -66,7 +66,7 @@ func (GoExtractor) Extract(ctx context.Context, absPath, relPath, module string)
 		return FileFacts{}, err
 	}
 	fset := token.NewFileSet()
-	// Object resolution stays on: selectorCall needs Ident.Obj to tell a shadowing local from an import name.
+	// Object resolution stays on: importSelector needs Ident.Obj to tell a shadowing local from an import name.
 	f, err := parser.ParseFile(fset, absPath, nil, 0)
 	if err != nil {
 		return FileFacts{}, err
@@ -245,16 +245,16 @@ func extractBodyEdges(f *ast.File, relPath string, imported, internalLocals map[
 	for _, sc := range topLevelScopes(f) {
 		for _, node := range sc.nodes {
 			ast.Inspect(node, func(n ast.Node) bool {
-				local, name := selectorCall(n)
-				if local == "" {
-					return true
+				if call, ok := n.(*ast.CallExpr); ok && !isTest {
+					if local, name := importSelector(call.Fun); sideEffectPkgs[imported[local]] {
+						label := "[" + relPath + ":" + sc.owner + "] calls " + imported[local] + "." + name
+						out = append(out, Edge{DstPkg: imported[local], Kind: edgeSideEff, Label: label})
+					}
 				}
-				if !isTest && sideEffectPkgs[imported[local]] {
-					label := "[" + relPath + ":" + sc.owner + "] calls " + imported[local] + "." + name
-					out = append(out, Edge{DstPkg: imported[local], Kind: edgeSideEff, Label: label})
-				}
-				if dstPkg, ok := internalLocals[local]; ok {
-					out = append(out, Edge{DstPkg: dstPkg, Kind: edgeSymRef, Label: name, Weight: 0.5})
+				if local, name := importSelector(n); local != "" {
+					if dstPkg, ok := internalLocals[local]; ok {
+						out = append(out, Edge{DstPkg: dstPkg, Kind: edgeSymRef, Label: name, Weight: 0.5})
+					}
 				}
 				return true
 			})
@@ -263,13 +263,9 @@ func extractBodyEdges(f *ast.File, relPath string, imported, internalLocals map[
 	return out
 }
 
-// selectorCall returns pkg.Name only for an unresolved (Obj == nil) ident: an import, never a shadowing local.
-func selectorCall(n ast.Node) (pkg, name string) {
-	call, ok := n.(*ast.CallExpr)
-	if !ok {
-		return "", ""
-	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
+// importSelector returns pkg.Name only for an unresolved (Obj == nil) ident: an import, never a shadowing local.
+func importSelector(n ast.Node) (pkg, name string) {
+	sel, ok := n.(*ast.SelectorExpr)
 	if !ok {
 		return "", ""
 	}
