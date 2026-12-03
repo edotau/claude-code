@@ -700,7 +700,7 @@ exec "$bin" "$1" "$2" "$snapshot" "$4"
 func primaryTrunkHead(ctx context.Context, top, sha string) string {
 	// one call: commit, gitdir, common dir, HEAD's sha and HEAD's branch ("HEAD" when detached)
 	out, err := proc.RunGit(ctx, top, "rev-parse", sha+"^{commit}", "--git-dir", "--git-common-dir", "HEAD", "--abbrev-ref", "HEAD")
-	rows := strings.Fields(out)
+	rows := strings.Split(strings.TrimSuffix(out, "\n"), "\n") // line-split: git dirs may contain spaces
 	if err != nil || len(rows) != 5 || !strings.HasPrefix(rows[0], sha) || rows[1] != rows[2] || rows[4] != "main" && rows[4] != "master" {
 		return ""
 	}

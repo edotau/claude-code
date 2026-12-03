@@ -107,7 +107,7 @@ func configOriginURL(raw string) (url string, ok bool) {
 			url = v
 		}
 	}
-	return url, true // a plain config without origin answers "" as git would, saving a spawn per RepoName
+	return url, url != "" // no local origin: global config may still set one, so git decides
 }
 
 // remoteParts splits an https, ssh, scp-style or local-path remote URL into a normalized key, owner and repo name.
