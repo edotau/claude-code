@@ -62,7 +62,7 @@ func OpenURL(url string, purpose OpenPurpose) error {
 	if purpose == OpenView {
 		code, sock = vscodeCLI()
 	}
-	switch openRoute(b, purpose, sock != "", sshSession()) {
+	switch openRoute(b, purpose, sock != "", sshSession(), openWSL()) {
 	case "print":
 		return printURL(url)
 	case "browser":
@@ -81,14 +81,14 @@ func OpenFile(path string) error {
 	return printURL(path)
 }
 
-// openRoute picks print, browser (a foreign $BROWSER), vscode (a live VS Code client), desktop or print.
-func openRoute(b string, purpose OpenPurpose, vscode, ssh bool) string {
+// openRoute picks print, browser (foreign $BROWSER), vscode (live client) or desktop; WSL always opens desktop.
+func openRoute(b string, purpose OpenPurpose, vscode, ssh, wsl bool) string {
 	switch {
 	case b == "none":
 		return "print"
 	case b != "" && !isVSCodeHelper(b) && !isOwnBrowser(b):
 		return "browser"
-	case purpose == OpenSignIn:
+	case purpose == OpenSignIn || wsl:
 		return "desktop"
 	case vscode:
 		return "vscode"
