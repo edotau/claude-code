@@ -41,16 +41,28 @@ type VizGraph struct {
 
 // RenderViz formats g as "mermaid", "dot", or standalone interactive "html".
 func RenderViz(g VizGraph, format string) (string, error) {
-	switch strings.ToLower(strings.TrimSpace(format)) {
+	f, err := ValidateVizFormat(format)
+	if err != nil {
+		return "", err
+	}
+	switch f {
 	case "mermaid":
 		return renderMermaid(g), nil
 	case "dot":
 		return renderDOT(g), nil
-	case "html":
-		return renderHTML(g)
 	default:
-		return "", fmt.Errorf("unsupported viz format %q (use mermaid, dot, or html)", format)
+		return renderHTML(g)
 	}
+}
+
+// ValidateVizFormat returns the normalized format, or an error naming the supported ones.
+func ValidateVizFormat(format string) (string, error) {
+	f := strings.ToLower(strings.TrimSpace(format))
+	switch f {
+	case "mermaid", "dot", "html":
+		return f, nil
+	}
+	return "", fmt.Errorf("unsupported viz format %q (use mermaid, dot, or html)", format)
 }
 
 func renderMermaid(g VizGraph) string {
@@ -112,16 +124,16 @@ func writeMermaidGroups(b *strings.Builder, nodes []VizNode) {
 
 func renderDOT(g VizGraph) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "digraph %q {\n  rankdir=LR;\n  node [shape=box, style=\"rounded,filled\", fillcolor=\"#f8fafc\", fontname=\"Helvetica\"];\n", sanitizeLabel(g.Title))
+	fmt.Fprintf(&b, "digraph %q {\n  rankdir=LR;\n  node [shape=box, style=\"rounded,filled\", fillcolor=\"#f8fafc\", fontname=\"Helvetica\"];\n", g.Title)
 	groups, order := groupVizNodes(g.Nodes)
 	for i, grp := range order {
 		if grp != "" {
-			fmt.Fprintf(&b, "  subgraph cluster_%d {\n    label=%q;\n    style=dashed;\n", i+1, sanitizeLabel(grp))
+			fmt.Fprintf(&b, "  subgraph cluster_%d {\n    label=%q;\n    style=dashed;\n", i+1, grp)
 		}
 		for _, n := range groups[grp] {
-			lbl := sanitizeLabel(n.Label)
+			lbl := n.Label
 			if n.Subtitle != "" {
-				lbl += "\n" + sanitizeLabel(n.Subtitle) // %q turns the real newline into DOT's \n line break
+				lbl += "\n" + n.Subtitle // %q turns the real newline into DOT's \n line break
 			}
 			extra := ""
 			if n.IsHub {
@@ -138,7 +150,7 @@ func renderDOT(g VizGraph) string {
 		if e.Dashed || e.IsHub {
 			style = "dashed"
 		}
-		fmt.Fprintf(&b, "  %q -> %q [label=%q, style=%s];\n", e.From, e.To, sanitizeLabel(e.Label), style)
+		fmt.Fprintf(&b, "  %q -> %q [label=%q, style=%s];\n", e.From, e.To, e.Label, style)
 	}
 	writeDOTWarning(&b, g.Warning)
 	b.WriteString("}\n")
@@ -148,7 +160,7 @@ func renderDOT(g VizGraph) string {
 // writeDOTWarning sets the root graph label last, so cluster subgraphs do not inherit it.
 func writeDOTWarning(b *strings.Builder, warning string) {
 	if warning != "" {
-		fmt.Fprintf(b, "  label=%q;\n  labelloc=t;\n  fontcolor=\"#b91c1c\";\n", "⚠ "+sanitizeLabel(warning))
+		fmt.Fprintf(b, "  label=%q;\n  labelloc=t;\n  fontcolor=\"#b91c1c\";\n", "⚠ "+warning)
 	}
 }
 
@@ -318,11 +330,16 @@ function render() {
   const showHubs = hubToggle.checked;
   const L = layout(G.nodes || []);
   svg.setAttribute('viewBox', '0 0 ' + L.w + ' ' + L.h);
+  svg.style.width = L.w + 'px';
+  svg.style.height = L.h + 'px';
   svg.innerHTML = '';
   const defs = el('defs');
   const m = el('marker', { id: 'arr', viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse' });
   m.appendChild(el('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#64748b' }));
   defs.appendChild(m);
+  const clip = el('clipPath', { id: 'nclip' });
+  clip.appendChild(el('rect', { width: 230, height: 52 }));
+  defs.appendChild(clip);
   svg.appendChild(defs);
 
   L.groups.forEach((g, ci) => {
@@ -379,9 +396,10 @@ function renderNodes(L, q, matched, connected) {
     const dim = (q && !matched.has(n.id)) || (selected && !connected.has(n.id));
     const cls = ['node', n.hub ? 'hub' : '', selected === n.id ? 'selected' : '', dim ? 'dim' : ''].filter(Boolean).join(' ');
     const grp = el('g', { class: cls, transform: 'translate(' + p.x + ',' + p.y + ')' });
+    grp.appendChild(el('title', {}, n.label + (n.subtitle ? '\n' + n.subtitle : '')));
     grp.appendChild(el('rect', { width: p.w, height: p.h }));
-    grp.appendChild(el('text', { x: 11, y: 21, fill: '#f8fafc', 'font-size': 12, 'font-weight': 600 }, n.label));
-    if (n.subtitle) grp.appendChild(el('text', { x: 11, y: 39, fill: '#94a3b8', 'font-size': 11 }, n.subtitle));
+    grp.appendChild(el('text', { x: 11, y: 21, 'clip-path': 'url(#nclip)', fill: '#f8fafc', 'font-size': 12, 'font-weight': 600 }, n.label));
+    if (n.subtitle) grp.appendChild(el('text', { x: 11, y: 39, 'clip-path': 'url(#nclip)', fill: '#94a3b8', 'font-size': 11 }, n.subtitle));
     grp.addEventListener('click', () => { selected = selected === n.id ? null : n.id; showInfo(n); render(); });
     svg.appendChild(grp);
   }

@@ -352,7 +352,7 @@ func remapPartEdges(edges []codegraph.PartEdge, first []int, total int) (out []c
 	}
 	span := chunkSpans(first, total)
 	for _, e := range edges {
-		if e.From >= len(first) || e.To >= len(first) || first[e.From] < 0 || first[e.To] < 0 {
+		if e.From < 0 || e.To < 0 || e.From >= len(first) || e.To >= len(first) || first[e.From] < 0 || first[e.To] < 0 {
 			continue
 		}
 		remapped = remapped || span[e.From] > 1 || span[e.To] > 1
@@ -779,7 +779,7 @@ func (r PartitionResult) RenderViz(title, format string) (string, error) {
 		summary += fmt.Sprintf(" · intra=%d cross=%d (non-hub cross=%d, hubs=%d)",
 			r.Graph.IntraEdges, r.Graph.CrossEdges, r.Graph.NonHubCrossEdges, len(r.Graph.Hubs))
 		for _, e := range r.Graph.Edges {
-			if e.From < len(ids) && e.To < len(ids) {
+			if e.From >= 0 && e.To >= 0 && e.From < len(ids) && e.To < len(ids) {
 				edges = append(edges, codegraph.VizEdge{
 					From: ids[e.From], To: ids[e.To], Label: strconv.Itoa(e.Count), Weight: e.Count, IsHub: e.IsHub,
 				})
