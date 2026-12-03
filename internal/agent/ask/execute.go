@@ -143,9 +143,9 @@ func (c *envelopeCapture) WriteEnvelope(env wire.Envelope) error {
 // runOne executes one single-task Request and returns its typed masked wire.Envelope and exit code.
 func runOne(ctx context.Context, req Request) (wire.Envelope, int) {
 	req.Format = helptext.JSON
-	var cap envelopeCapture
-	rc := Dispatch(ctx, req, &cap)
-	return cap.env, rc
+	var sink envelopeCapture
+	rc := Dispatch(ctx, req, &sink)
+	return sink.env, rc
 }
 
 // execute starts a live session or runs the one task.

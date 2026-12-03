@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -252,7 +253,7 @@ func cmdAgentsDispatch(args []string) int {
 	}
 	req, err := ask.DecodeFile(pos[0])
 	if err != nil {
-		if _, ok := err.(*agent.UsageError); ok {
+		if _, ok := errors.AsType[*agent.UsageError](err); ok {
 			return helptext.FailUsage("agents dispatch: %v", err)
 		}
 		return helptext.Fail("agents dispatch: %v", err)
