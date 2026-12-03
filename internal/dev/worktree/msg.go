@@ -287,37 +287,41 @@ func readMsgsQuiet(logPath, curPath string) bool {
 	return ok && last <= seen
 }
 
-// chatLastSeq parses the seq of the final JSON line in logPath's tail; ok is false on oversized or malformed tails.
-func chatLastSeq(logPath string) (int64, bool) {
+// readChatTail returns up to msgTailBytes from the end of logPath; truncated reports bytes were skipped.
+func readChatTail(logPath string) (tail []byte, truncated bool, err error) {
 	f, err := os.Open(logPath)
 	if err != nil {
-		return 0, false
+		return nil, false, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return 0, false
-	}
-	if fi.Size() == 0 {
-		return 0, true
+		return nil, false, err
 	}
 	start := max(int64(0), fi.Size()-msgTailBytes)
-	if start > 0 {
-		if _, err := f.Seek(start, io.SeekStart); err != nil {
-			return 0, false
-		}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return nil, false, err
 	}
-	tail, err := io.ReadAll(f)
+	tail, err = io.ReadAll(f)
+	return tail, start > 0, err
+}
+
+// chatLastSeq parses the seq of the final JSON line in logPath's tail; ok is false on oversized or malformed tails.
+func chatLastSeq(logPath string) (int64, bool) {
+	raw, truncated, err := readChatTail(logPath)
 	if err != nil {
 		return 0, false
 	}
-	tail = bytes.TrimRight(tail, "\r\n ")
+	if len(raw) == 0 {
+		return 0, true // empty log
+	}
+	tail := bytes.TrimRight(raw, "\r\n ")
 	if len(tail) == 0 {
 		return 0, false
 	}
 	if i := bytes.LastIndexByte(tail, '\n'); i >= 0 {
 		tail = tail[i+1:]
-	} else if start > 0 {
+	} else if truncated {
 		return 0, false // line spans past msgTailBytes: fall back to full locked scan
 	}
 	var head struct {

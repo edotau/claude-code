@@ -319,33 +319,42 @@ func BenchmarkReadMsgsQuiet200(b *testing.B) {
 	}
 }
 
-func TestReadMsgsQuietFastPathAndFallback(t *testing.T) {
-	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	if _, err := PostMsg("#fast", "alpha", "one", nil); err != nil {
-		t.Fatal(err)
-	}
-	if readMsgsQuiet(chatLog("#fast"), chatCursor("#fast", "beta")) {
-		t.Fatal("missing cursor must not take quiet fast path")
-	}
-	if got, err := ReadMsgs("#fast", "beta"); err != nil || len(got) != 1 {
-		t.Fatalf("first ReadMsgs = %+v, %v", got, err)
-	}
-	if !readMsgsQuiet(chatLog("#fast"), chatCursor("#fast", "beta")) {
-		t.Fatal("caught-up reader should take quiet fast path")
-	}
-	if _, err := PostMsg("#fast", "alpha", "two", nil); err != nil {
-		t.Fatal(err)
-	}
-	if readMsgsQuiet(chatLog("#fast"), chatCursor("#fast", "beta")) {
-		t.Fatal("new post must invalidate quiet fast path")
-	}
-	// Corrupt tail must fall back to full locked scan and still deliver "two".
-	f, err := os.OpenFile(chatLog("#fast"), os.O_APPEND|os.O_WRONLY, 0o600)
+func appendTorn(t *testing.T, path string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, _ = f.WriteString("{torn\n")
 	_ = f.Close()
+}
+
+func fastPost(t *testing.T, text string) {
+	t.Helper()
+	if _, err := PostMsg("#fast", "alpha", text, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantFastQuiet(t *testing.T, want bool, msg string) {
+	t.Helper()
+	if got := readMsgsQuiet(chatLog("#fast"), chatCursor("#fast", "beta")); got != want {
+		t.Fatalf("readMsgsQuiet = %v; %s", got, msg)
+	}
+}
+
+func TestReadMsgsQuietFastPathAndFallback(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	fastPost(t, "one")
+	wantFastQuiet(t, false, "missing cursor must not take quiet fast path")
+	if got, err := ReadMsgs("#fast", "beta"); err != nil || len(got) != 1 {
+		t.Fatalf("first ReadMsgs = %+v, %v", got, err)
+	}
+	wantFastQuiet(t, true, "caught-up reader should take quiet fast path")
+	fastPost(t, "two")
+	wantFastQuiet(t, false, "new post must invalidate quiet fast path")
+	// Corrupt tail must fall back to full locked scan and still deliver "two".
+	appendTorn(t, chatLog("#fast"))
 	if _, ok := chatLastSeq(chatLog("#fast")); ok {
 		t.Fatal("corrupt tail must fail chatLastSeq")
 	}
