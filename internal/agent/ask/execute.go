@@ -128,6 +128,26 @@ func (r *askRun) askPool() string {
 	return agent.DefaultPool()
 }
 
+// envelopeCapture captures the typed wire.Envelope written by writeEnvelope without JSON encoding.
+type envelopeCapture struct {
+	env wire.Envelope
+}
+
+func (c *envelopeCapture) Write(p []byte) (int, error) { return len(p), nil }
+
+func (c *envelopeCapture) WriteEnvelope(env wire.Envelope) error {
+	c.env = env
+	return nil
+}
+
+// runOne executes one single-task Request and returns its typed masked wire.Envelope and exit code.
+func runOne(ctx context.Context, req Request) (wire.Envelope, int) {
+	req.Format = helptext.JSON
+	var cap envelopeCapture
+	rc := Dispatch(ctx, req, &cap)
+	return cap.env, rc
+}
+
 // execute starts a live session or runs the one task.
 func (r *askRun) execute() int {
 	f, c := r.f, &r.conf

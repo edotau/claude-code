@@ -32,6 +32,7 @@ type Request struct {
 	Overlay  agentconfig.Overlay
 	Prompt   string
 	Workdir  string
+	Format   string
 	DryRun   bool
 }
 
@@ -89,6 +90,10 @@ func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []strin
 	fs, f := askFlagSet()
 	pos, code, done := parseAskArgs(fs, req.Args)
 	f.cli = typedFlags(fs)
+	if !done && req.Format != "" {
+		f.format = req.Format
+		f.cli = appendTyped(f.cli, "format")
+	}
 	args := req.Args
 	if !done {
 		fs, f, args, pos, code, done = applyRequestBrief(fs, f, args, pos, req.Brief, out)
@@ -107,13 +112,15 @@ func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []strin
 	return fs, f, args, pos, 0, false
 }
 
-// runRequestWaves runs --waves with DryRun as --dry-run argv; it refuses typed Prompt, Workdir and Overlay.
+// runRequestWaves runs --waves with DryRun as --dry-run argv; it refuses typed Prompt, Workdir, Format and Overlay.
 func runRequestWaves(f *askFlags, req Request, out io.Writer) int {
 	switch {
 	case req.Prompt != "":
 		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed prompt: the plan names each leaf's task"), 2)
 	case req.Workdir != "":
 		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed workdir: each leaf runs in its own lane"), 2)
+	case req.Format != "":
+		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed format: pass --format in the argv"), 2)
 	case req.hasOverlay():
 		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed overlay: pass --overlay in the argv"), 2)
 	}
@@ -161,6 +168,10 @@ func applyRequestOverrides(f *askFlags, req Request) {
 	if req.Workdir != "" && f.workdir == "" {
 		f.workdir = req.Workdir
 		f.cli = appendTyped(f.cli, "workdir")
+	}
+	if req.Format != "" {
+		f.format = req.Format
+		f.cli = appendTyped(f.cli, "format")
 	}
 }
 

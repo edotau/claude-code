@@ -10,11 +10,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 
+	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/pipeline"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
@@ -34,36 +33,59 @@ type DispatchAnswer struct {
 	Answer   string `json:"answer"`
 }
 
-// RunPipelineFile is `agents dispatch <file>`: run it and print the result; dry prints routes and runs nothing.
-func RunPipelineFile(path string, dry bool, out io.Writer) int {
+// DecodeFile reads a typed JSON file: "stages" decodes a Pipeline, "prompt" or "action" decodes a Brief.
+func DecodeFile(path string) (Request, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return helptext.Fail("agents dispatch: %v", err)
+		return Request{}, err
 	}
-	p, err := decodePipeline(raw)
-	if err != nil { // an invalid file is a usage error in both modes, before any stage runs
-		return helptext.FailUsage("agents dispatch: %s: %v", path, err)
+	doc, err := decodeJSONObject(raw)
+	if err != nil {
+		return Request{}, fileUsageError(path, err)
 	}
-	in, err := pipelineScope(context.Background(), p)
-	if err != nil { // a pipeline naming a lane or base must never run in another checkout or on a floating range
-		return helptext.FailUsage("agents dispatch: %s: %v", path, err)
+	if _, ok := doc["stages"]; ok {
+		p, err := decodePipeline(raw)
+		if err != nil {
+			return Request{}, fileUsageError(path, err)
+		}
+		return Request{Pipeline: &p}, nil
 	}
-	if dry {
-		return pipelinePlan(p, out)
+	if _, hasPrompt := doc[promptKey]; hasPrompt {
+		return decodeBriefFile(path, raw)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	res, runErr := pipeline.Runner{Skill: in.skillAsk}.Run(ctx, p)
-	if err := helptext.WriteJSON(out, res); err != nil {
-		return helptext.Fail("agents dispatch: %v", err)
+	if _, hasAction := doc["action"]; hasAction {
+		return decodeBriefFile(path, raw)
 	}
-	if runErr != nil {
-		return helptext.Fail("agents dispatch: %v", runErr)
+	return Request{}, fileUsageError(path, errors.New(`want a pipeline ("stages") or brief ("prompt"|"action") JSON object`))
+}
+
+func decodeBriefFile(path string, raw []byte) (Request, error) {
+	prompt, task, err := parseBrief(raw)
+	if err != nil {
+		return Request{}, fileUsageError(path, err)
 	}
-	if res.Status != pipeline.StatusPassed {
-		return 1
+	return Request{Brief: &Brief{Prompt: prompt, Task: task}}, nil
+}
+
+func fileUsageError(path string, err error) error {
+	wrapped := fmt.Errorf("%s: %w", path, err)
+	return &agent.UsageError{Msg: wrapped.Error(), Err: wrapped}
+}
+
+// decodeJSONObject reads exactly one JSON object from raw.
+func decodeJSONObject(raw []byte) (map[string]json.RawMessage, error) {
+	var doc map[string]json.RawMessage
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Errorf("not a JSON object: %w", err)
 	}
-	return 0
+	if doc == nil {
+		return nil, errors.New("not a JSON object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("trailing data after the JSON object")
+	}
+	return doc, nil
 }
 
 // decodePipeline reads exactly one valid pipeline document from raw.
@@ -133,30 +155,23 @@ func (in runScope) skillAsk(ctx context.Context, req pipeline.ExecRequest) (pipe
 	dir := in.dir
 	prompt := skillPrompt(req, in.scope, in.owns...)
 	return pipeline.RunWithFallback(ctx, req.Routes, func(ctx context.Context, ov agentconfig.Overlay) (pipeline.StageOutcome, error) {
-		var buf bytes.Buffer
 		var before string
 		if !req.Stage.ReadOnly {
 			before = checkoutState(ctx, dir)
 		}
 		ov.Fallback = route.FallbackNone // the route list is the only fallback: the ask never picks an unlisted agent
-		args := []string{"--overlay", ov.Doc(), "--format", helptext.JSON, "--", prompt}
-		if dir != "" {
-			args = append([]string{"--workdir", dir}, args...)
-		}
-		rc := runCtx(ctx, args, &buf)
+		env, rc := runOne(ctx, Request{Overlay: ov, Prompt: prompt, Workdir: dir})
 		if err := ctx.Err(); err != nil { // cancelled: the next route must not start
 			return pipeline.StageOutcome{}, err
 		}
-		var env wire.Envelope
-		decodeErr := json.Unmarshal(buf.Bytes(), &env)
 		cut := env.Status == wire.StatusPartial || env.Status == wire.StatusStalled
-		if decodeErr == nil && cut && !req.Stage.ReadOnly {
+		if cut && !req.Stage.ReadOnly {
 			// a writer cut off mid-run may have changed files: another route would repeat the task on top of them
 			return pipeline.StageOutcome{}, fmt.Errorf("%s stopped mid-run (status %s) on a writing stage; no other route is tried: %s",
-				routeLabel(ov), env.Status, routeCause(env, nil))
+				routeLabel(ov), env.Status, routeCause(env))
 		}
-		if decodeErr != nil || rc != 0 || env.Status != wire.StatusOK {
-			err := fmt.Errorf("%s exit %d status %q: %s", routeLabel(ov), rc, env.Status, routeCause(env, decodeErr))
+		if rc != 0 || env.Status != wire.StatusOK {
+			err := fmt.Errorf("%s exit %d status %q: %s", routeLabel(ov), rc, env.Status, routeCause(env))
 			return pipeline.StageOutcome{}, nextRoute(ctx, dir, before, req.Stage.ReadOnly, err)
 		}
 		data := DispatchAnswer{Agent: env.Agent, Model: env.Model, Provider: env.Provider, Answer: env.Answer}
@@ -331,13 +346,10 @@ func checkoutState(ctx context.Context, dir string) string {
 	return fmt.Sprintf("%s\x00%s\x00%x", head, st, h.Sum(nil))
 }
 
-// routeCause is why a route did not answer: the envelope's own error, else why its output was not an envelope.
-func routeCause(env wire.Envelope, decodeErr error) string {
-	switch {
-	case env.Error != nil:
+// routeCause is why a route did not answer: the envelope's own error, else a fallback message.
+func routeCause(env wire.Envelope) string {
+	if env.Error != nil {
 		return strings.TrimSpace(env.Error.Kind + " " + env.Error.Message)
-	case decodeErr != nil:
-		return "no envelope: " + decodeErr.Error()
 	}
 	return "no cause reported"
 }

@@ -250,7 +250,15 @@ func cmdAgentsDispatch(args []string) int {
 		fs.Usage()
 		return 2
 	}
-	return ask.RunPipelineFile(pos[0], *dry, os.Stdout)
+	req, err := ask.DecodeFile(pos[0])
+	if err != nil {
+		if _, ok := err.(*agent.UsageError); ok {
+			return helptext.FailUsage("agents dispatch: %v", err)
+		}
+		return helptext.Fail("agents dispatch: %v", err)
+	}
+	req.DryRun = *dry
+	return ask.Dispatch(context.Background(), req, os.Stdout)
 }
 
 // agentsVerbs routes `agents <verb>` to its handler.

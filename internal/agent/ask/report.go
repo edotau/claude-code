@@ -50,9 +50,18 @@ func (s maskedEvents) Emit(ev wire.Event) error {
 	return s.sink.Emit(ev)
 }
 
+// envelopeSink receives a typed, already masked wire.Envelope directly without JSON encoding.
+type envelopeSink interface {
+	WriteEnvelope(wire.Envelope) error
+}
+
 // writeEnvelope is the one way to print an envelope as a JSON line: masked, so no verb can forget it.
 func writeEnvelope(w io.Writer, env wire.Envelope) error {
-	return json.NewEncoder(w).Encode(maskEnvelope(env))
+	masked := maskEnvelope(env)
+	if sink, ok := w.(envelopeSink); ok {
+		return sink.WriteEnvelope(masked)
+	}
+	return json.NewEncoder(w).Encode(masked)
 }
 
 func maskEnvelope(env wire.Envelope) wire.Envelope {
