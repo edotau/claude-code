@@ -232,13 +232,15 @@ func linksStayInside(ctx context.Context, root, tree string) error {
 	if err != nil {
 		return err
 	}
-	links := map[string]bool{}
+	var paths []string
+	links := map[string]bool{} // folded paths: macOS and Windows volumes match names case-insensitively
 	for e := range strings.SplitSeq(strings.TrimRight(out, "\x00"), "\x00") {
 		if meta, path, ok := strings.Cut(e, "\t"); ok && strings.HasPrefix(meta, "120000 ") {
-			links[path] = true
+			paths = append(paths, path)
+			links[strings.ToLower(path)] = true
 		}
 	}
-	for _, link := range slices.Sorted(maps.Keys(links)) {
+	for _, link := range paths {
 		target, err := gitIn(ctx, root, "", "", "cat-file", "blob", tree+":"+link)
 		if err != nil {
 			return err
@@ -260,6 +262,9 @@ func linkInside(link, target string, links map[string]bool) bool {
 		at = strings.Split(dir, "/")
 	}
 	for part := range strings.SplitSeq(target, "/") {
+		if strings.ContainsFunc(part, func(r rune) bool { return r >= 0x80 }) { // a filesystem may also fold Unicode forms (APFS NFD) that ToLower cannot match
+			return false
+		}
 		switch part {
 		case "", ".":
 		case "..":
@@ -268,7 +273,7 @@ func linkInside(link, target string, links map[string]bool) bool {
 			}
 			at = at[:len(at)-1]
 		default:
-			if at = append(at, part); links[strings.Join(at, "/")] { // lexical ".." through a link is not its real parent
+			if at = append(at, part); links[strings.ToLower(strings.Join(at, "/"))] { // lexical ".." through a link is not its real parent
 				return false
 			}
 		}
