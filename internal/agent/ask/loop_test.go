@@ -3,10 +3,13 @@ package ask
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -343,5 +346,41 @@ func TestLoopPlannerPromptAndRuneClip(t *testing.T) {
 	r := resultOf(loopPart{ID: "a"}, wire.Envelope{Answer: strings.Repeat("é", loopDigestChars+5)})
 	if !utf8.ValidString(r.Answer) || utf8.RuneCountInString(r.Answer) > loopDigestChars {
 		t.Fatalf("answer not cut on a rune boundary: %d runes", utf8.RuneCountInString(r.Answer))
+	}
+}
+
+func TestExtraKeysDroppedNotFatal(t *testing.T) {
+	raw, notes, err := wire.Structured(`{"done":true,"summary":"s","parts":[],"notes":"x"}`, loopPlanSchema)
+	var p loopPlan
+	if err != nil || json.Unmarshal(raw, &p) != nil || !p.Done || !slices.Contains(notes, "dropped answer.notes") {
+		t.Fatalf("plan=%+v notes=%v err=%v", p, notes, err)
+	}
+	row := `{"file":"a.go","line":3,"severity":"HIGH","claim":"c","why":"x"}`
+	env, err := reviewFindingsFor(reviewEnvelope{Structured: json.RawMessage(`{"findings":[` + row + `],"notes":"x"}`)}, io.Discard, false)
+	if err != nil || env.Computed == "unjudged" || !strings.Contains(string(env.Findings), `"claim":"c"`) {
+		t.Fatalf("findings=%s computed=%q err=%v", env.Findings, env.Computed, err)
+	}
+}
+
+func TestParseLoopPlanLenient(t *testing.T) {
+	p, _, err := wire.Decode[loopPlan](`{"done":true}`)
+	if err != nil || !p.Done {
+		t.Fatalf("done only: %v %v", p, err)
+	}
+	p, notes, err := wire.Decode[loopPlan](`{"done":false,"parts":[{"id":"a","prompt":"p","agent":null}]}`)
+	if err != nil || len(p.Parts) != 1 || len(notes) != 1 {
+		t.Fatalf("null optional: %v %v %v", p, notes, err)
+	}
+	if _, _, err = wire.Decode[loopPlan](`{"done":null}`); err == nil {
+		t.Fatal("null required must error")
+	}
+}
+
+// The generated loop-plan schema equals the contract's JSON, key order aside.
+func TestLoopPlanSchemaMatchesContract(t *testing.T) {
+	want := `{"type":"object","additionalProperties":false,"required":["done"],"properties":{"done":{"type":"boolean"},"summary":{"type":"string"},"parts":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","prompt"],"properties":{"id":{"type":"string"},"prompt":{"type":"string"},"agent":{"type":"string"},"model":{"type":"string"},"owns":{"type":"array","items":{"type":"string"}},"timeout":{"type":"string"}}}}}}`
+	var a, b any
+	if json.Unmarshal([]byte(loopPlanSchema), &a) != nil || json.Unmarshal([]byte(want), &b) != nil || !reflect.DeepEqual(a, b) {
+		t.Errorf("loop schema differs:\n%s", loopPlanSchema)
 	}
 }

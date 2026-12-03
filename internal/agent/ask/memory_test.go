@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/agenttest"
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/memory"
@@ -208,7 +208,7 @@ func TestMemoryBudgetReceiptCommand(t *testing.T) {
 		reportFailure(memory.WithJobOutput(ctx, &note), &providers.Registry{}, attempt{err: err})
 		return "claude", err
 	}
-	err := memory.UpdateSession(memory.UpdateSessionOptions{CWD: dir, Session: session, Transcript: transcript, Run: run, Out: io.Discard})
+	err := memory.UpdateSession(memory.UpdateSessionOptions{CWD: dir, Session: session, Transcript: transcript, Run: run, Out: &bytes.Buffer{}})
 	if !errors.Is(err, agent.ErrTreeBudget) {
 		t.Fatalf("update error = %v, want tree budget", err)
 	}
@@ -241,7 +241,7 @@ func checkBudgetFixCommand(t *testing.T, dir, fix, session string) {
 			t.Fatal(err)
 		}
 	} else {
-		linkScript(t, filepath.Join(dir, "claude-code"), `printf '%s\n' "$@"`)
+		agenttest.LinkScript(t, filepath.Join(dir, "claude-code"), `printf '%s\n' "$@"`)
 	}
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {

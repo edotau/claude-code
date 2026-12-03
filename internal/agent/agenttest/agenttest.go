@@ -3,16 +3,20 @@ package agenttest
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/providers"
@@ -139,3 +143,80 @@ func StartHolder(t testing.TB, ctx context.Context, name string, idle time.Durat
 	}
 	return id, func() error { return <-done }
 }
+
+// linkedFakes caches one read-only script per distinct fake body for the test binary; LinkFake hard-links it.
+var linkedFakes struct {
+	mu    sync.Mutex
+	dir   string
+	files map[string]string
+}
+
+// LinkFake hard-links a cached read-only fake script: a fresh script's first macOS exec costs 40-400 ms, a link none.
+func LinkFake(t *testing.T, name, body string) string {
+	t.Helper()
+	file, ok := paths.AgentName(name)
+	if !ok {
+		t.Fatalf("unknown vendor %q", name)
+	}
+	if err := os.Remove(filepath.Join(paths.BinDir(), file)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	p := pathstest.FakeVendor(t, name, body) // its guards against the real ~/.claude, then the link replaces it
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	LinkScript(t, p, body)
+	return p
+}
+
+// FakeDir is a linked fake's own directory in sh: per-test files go beside the link, so its cached body stays shared.
+const FakeDir = `"${0%/*}"`
+
+// LinkScript hard-links the cached sh script holding body to dst.
+func LinkScript(t *testing.T, dst, body string) {
+	t.Helper()
+	src, err := LinkedFake("#!/bin/sh\n" + body + "\n")
+	if err == nil {
+		err = os.Link(src, dst)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// LinkNativeClaude is pathstest.FakeNativeClaude on LinkFake's cached script.
+func LinkNativeClaude(t *testing.T, body string) string {
+	t.Helper()
+	p := LinkFake(t, "claude", body)
+	t.Setenv(paths.AgentBinDirEnv, filepath.Dir(p))
+	return p
+}
+
+// LinkedFake returns the cached read-only script holding content, writing it on first use.
+func LinkedFake(content string) (string, error) {
+	linkedFakes.mu.Lock()
+	defer linkedFakes.mu.Unlock()
+	if p, ok := linkedFakes.files[content]; ok {
+		return p, nil
+	}
+	if linkedFakes.dir == "" {
+		dir, err := os.MkdirTemp("", "linked-fakes")
+		if err != nil {
+			return "", err
+		}
+		linkedFakes.dir, linkedFakes.files = dir, map[string]string{}
+	}
+	f, err := os.CreateTemp(linkedFakes.dir, "fake-")
+	if err != nil {
+		return "", err
+	}
+	p := f.Name()
+	if err := errors.Join(f.Close(), os.WriteFile(p, []byte(content), 0o555), os.Chmod(p, 0o555)); err != nil {
+		return "", err
+	}
+	linkedFakes.files[content] = p
+	return p, nil
+}
+
+// CleanupLinkedFakes removes the cached scripts; the test binary's TestMain calls it once after m.Run.
+func CleanupLinkedFakes() { _ = os.RemoveAll(linkedFakes.dir) }

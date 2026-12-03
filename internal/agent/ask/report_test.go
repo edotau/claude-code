@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/agenttest"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
@@ -104,7 +105,7 @@ func fakeAskOutput(t *testing.T, answer string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	linkNativeClaude(t, "cat > /dev/null\n"+
+	agenttest.LinkNativeClaude(t, "cat > /dev/null\n"+
 		`printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":`+string(body)+`}]}}'`+"\n"+
 		`printf '%s\n' '{"type":"result","subtype":"success","result":`+string(body)+`}'`)
 }

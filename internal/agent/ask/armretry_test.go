@@ -1,7 +1,6 @@
 package ask
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/agenttest"
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
@@ -43,12 +43,12 @@ func armRateFixture(t *testing.T, limited, broke []string, denied ...string) str
 	for _, w := range denied {
 		fmt.Fprintf(&cond, `*"/p/%s/"*) echo '401 Unauthorized: invalid token' >&2; exit 1;; `, w)
 	}
-	// the per-test answers live in a sourced file, so every test links the one codex script (see linkFake)
+	// the per-test answers live in a sourced file, so every test links the one codex script (see agenttest.LinkFake)
 	if err := os.WriteFile(filepath.Join(paths.ConfigDir(), "arm-codex-answer"),
 		[]byte(`case "$all" in `+cond.String()+`*) echo hello;; esac`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	linkFake(t, "codex", `case "$1 $2" in login*) echo "Logged in using ChatGPT"; exit 0;; `+
+	agenttest.LinkFake(t, "codex", `case "$1 $2" in login*) echo "Logged in using ChatGPT"; exit 0;; `+
 		`--version*|*--help*|debug*) echo 1.0.0; exit 0;; esac`+"\n"+
 		`IFS= read -r dump < "$CLAUDE_CONFIG_DIR/arm-dump-path" || exit 1`+"\n"+
 		`n=0; for f in "$dump"/*; do [ ! -f "$f" ] || n=$((n+1)); done`+"\n"+ // builtins: no ls|wc|tr spawns per launch
@@ -284,7 +284,7 @@ func TestAutoProbeFailureAppliesFallbackPolicyOnSameWorkspace(t *testing.T) {
 func TestJobRetryKeepsOneRecord(t *testing.T) {
 	armRateFixture(t, []string{"dev"}, nil)
 	cl := NewClient()
-	a := &armRetry{agentName: "codex", format: helptext.Text, out: &bytes.Buffer{}, job: true,
+	a := &armRetry{agentName: "codex", format: helptext.Text, out: &strings.Builder{}, job: true,
 		tried: []string{"dev"}}
 	req := agent.RunOptions{Agent: "codex", Prompt: "go", Fallback: route.FallbackNone, AutoArm: true}
 	p, err := a.prepare(t.Context(), cl, req, nil)
@@ -301,7 +301,7 @@ func TestJobRetryKeepsOneRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := rec.ResultEnvelope(&bytes.Buffer{})
+	env := rec.ResultEnvelope(&strings.Builder{})
 	var hops []string
 	for _, h := range env.Hops {
 		hops = append(hops, h.Profile)
@@ -546,7 +546,7 @@ func TestCheckArmClampsFallbackForTypedModel(t *testing.T) {
 // An auto pick keeps the runner on the picked workspace, not a sibling or another provider.
 func TestAutoPickedDatabricksPiFirst(t *testing.T) {
 	armChildEnvFixture(t)
-	linkFake(t, "pi", "exit 0")
+	agenttest.LinkFake(t, "pi", "exit 0")
 	oldFind := armFindings
 	armFindings = noCredential(nil)
 	t.Cleanup(func() { armFindings = oldFind })
@@ -587,7 +587,7 @@ func TestAutoPickedDatabricksPiFirst(t *testing.T) {
 // A retry retains Pi-first provenance when it replays the picked workspace rather than choosing a new route.
 func TestAutoPickedDatabricksRetryPiFirst(t *testing.T) {
 	armChildEnvFixture(t)
-	linkFake(t, "pi", "exit 0")
+	agenttest.LinkFake(t, "pi", "exit 0")
 	t.Setenv(router.EnvFallback, "")
 	rec := agent.NewRecord("claude", agent.RunOptions{Model: "claude-sonnet-5-5", Fallback: route.FallbackNone,
 		FallbackDefaulted: true, AutoArm: true, Prompt: "reply ok"}, time.Now())

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/agenttest"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -76,7 +77,7 @@ func TestSplitReviewReportsMergedWriteFailure(t *testing.T) {
 	vaulttest.UseFreshKey(t)
 	vaulttest.SetRecord(t, "opencode", "profile", "zen-free")
 	t.Setenv("OPENCODE_API_KEY", "test-key")
-	linkFake(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"SHIP"}}'`)
+	agenttest.LinkFake(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"SHIP"}}'`)
 	parent := agent.NewRecord("opencode", agent.RunOptions{Prompt: "review"}, time.Now())
 	if err := parent.Save(); err != nil {
 		t.Fatal(err)
@@ -132,7 +133,7 @@ func TestAgentReviewBoundsDiffPreparation(t *testing.T) {
 	bin := t.TempDir()
 	git := filepath.Join(bin, "git")
 	// exec keeps the hung git at one PID, so cancellation cannot leave a child holding its output pipes open.
-	linkScript(t, git, `for a in "$@"; do case "$a" in diff) exec sleep 1;; esac; done`)
+	agenttest.LinkScript(t, git, `for a in "$@"; do case "$a" in diff) exec sleep 1;; esac; done`)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Chdir(t.TempDir())
 	orig := reviewDiffTimeout
@@ -236,7 +237,7 @@ func TestSingleReviewChildParentUsageSummed(t *testing.T) {
 // Only overlay cloud on claude reaches ultrareview; every other review takes the local path or is refused.
 func TestReviewLaneCloudGate(t *testing.T) {
 	vaulttest.Use(t)
-	log := filepath.Join(filepath.Dir(linkNativeClaude(t, `echo "$*" >> `+fakeDir+`/argv`)), "argv")
+	log := filepath.Join(filepath.Dir(agenttest.LinkNativeClaude(t, `echo "$*" >> `+agenttest.FakeDir+`/argv`)), "argv")
 	open := `{"cloud":true}`
 	tests := []struct {
 		name, agent, flag, env string
@@ -301,5 +302,14 @@ func TestPickReviewer(t *testing.T) {
 		if got := pickReviewer(c.author, c.hops); got != c.want {
 			t.Errorf("%s: pickReviewer = %+v, want %+v", c.name, got, c.want)
 		}
+	}
+}
+
+// A stored COWORKER_OVERLAY in the env, as a review's children inherit it, loads as stored, not as a typed document.
+func TestReviewLaneLoadsStoredEnvOverlay(t *testing.T) {
+	vaulttest.Use(t)
+	t.Setenv(route.OverlayVar, `{"runner":"pi","origins":{"unit":"flag"}}`) // a typed load refuses the unknown key
+	if rc, done := reviewLane("codex", ReviewOptions{}); done || rc != 0 {
+		t.Errorf("reviewLane on a stored env doc: rc %d done %v, want it loaded as stored", rc, done)
 	}
 }

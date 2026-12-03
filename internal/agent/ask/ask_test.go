@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/agenttest"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/dev/worktree/worktreetest"
@@ -330,7 +331,7 @@ func agyJobFixture(t *testing.T) {
 		"echo 'child-stderr-two' >&2\n" +
 		`printf '%s\n' '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"answer-alpha\nanswer-beta\n"}}'` + "\n" +
 		`printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"answer-alpha\nanswer-beta","num_turns":1}}'` + "\n"
-	linkFake(t, "agy", script)
+	agenttest.LinkFake(t, "agy", script)
 }
 
 // runAskJobIntoLog mirrors agent.Spawn: the job child's own stdout and stderr are the log file, which it returns.
@@ -538,7 +539,7 @@ func recordingRemote(t *testing.T, bin string) string {
 	if err := os.Rename(bin, bin+".inner"); err != nil {
 		t.Fatal(err)
 	}
-	linkScript(t, bin, `echo "$*" >> `+fakeDir+`/calls`+"\n"+`exec "$0.inner" "$@"`)
+	agenttest.LinkScript(t, bin, `echo "$*" >> `+agenttest.FakeDir+`/calls`+"\n"+`exec "$0.inner" "$@"`)
 	return filepath.Join(filepath.Dir(bin), "calls")
 }
 
@@ -712,7 +713,7 @@ func TestAskStreamJSONSpansEventsAndLog(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	secret := "Zorbly-Quexmint-Pafflewod-Gruntle"
 	redact.StubValues(t, []string{secret})
-	linkNativeClaude(t, "cat > /dev/null\n"+
+	agenttest.LinkNativeClaude(t, "cat > /dev/null\n"+
 		`printf '%s\n' '{"type":"assistant","session_id":"s1","message":{"model":"m","content":[{"type":"text","text":"hello "},{"type":"tool_use","id":"tu1","name":"Read"}]}}'`+"\n"+
 		`printf '%s\n' '{"type":"assistant","parent_tool_use_id":"tu1","message":{"model":"m","content":[{"type":"text","text":"SUBAGENT"}]}}'`+"\n"+
 		`printf '%s\n' '{"type":"assistant","session_id":"s1","message":{"model":"m","content":[{"type":"text","text":"token `+secret+`"}]}}'`+"\n"+
@@ -786,7 +787,7 @@ func TestAskStdinFramedCancelsOnEOF(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	ready := filepath.Join(filepath.Dir(linkNativeClaude(t, "cat > /dev/null\n: > "+fakeDir+"/ready\nexec sleep 60")), "ready")
+	ready := filepath.Join(filepath.Dir(agenttest.LinkNativeClaude(t, "cat > /dev/null\n: > "+agenttest.FakeDir+"/ready\nexec sleep 60")), "ready")
 	pr, pw, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -836,7 +837,7 @@ func TestMain(m *testing.M) {
 	cleanup()
 	_ = os.RemoveAll(cwd)
 	_ = os.RemoveAll(armSharedBin.dir)
-	_ = os.RemoveAll(linkedFakes.dir)
+	agenttest.CleanupLinkedFakes()
 	_ = os.RemoveAll(cliSharedBin.dir)
 	_ = os.RemoveAll(laneTplDir)
 	if scopeRepo.dir != "" {
@@ -1014,8 +1015,8 @@ var cliFakeBodies = map[string]string{
 func cliMarker(t *testing.T, vendor, body string) string {
 	t.Helper()
 	skipWithoutSh(t)
-	bin := linkFake(t, vendor, `[ "$1" = login ] && { echo "Logged in using ChatGPT"; exit 0; }`+"\n"+
-		": > "+fakeDir+"/"+vendor+".ran\n"+body)
+	bin := agenttest.LinkFake(t, vendor, `[ "$1" = login ] && { echo "Logged in using ChatGPT"; exit 0; }`+"\n"+
+		": > "+agenttest.FakeDir+"/"+vendor+".ran\n"+body)
 	if vendor == "claude" {
 		t.Setenv(paths.AgentBinDirEnv, filepath.Dir(bin))
 	}

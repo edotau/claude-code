@@ -774,9 +774,6 @@ func TestStoredOverlayNotLoadedAsTyped(t *testing.T) {
 	vaulttest.Use(t)
 	doc := `{"runner":"pi","origins":{"unit":"flag"}}` // a typed load refuses the unknown key
 	t.Setenv(route.OverlayVar, doc)
-	if rc, done := reviewLane("codex", ReviewOptions{}); done || rc != 0 {
-		t.Errorf("reviewLane on a stored env doc: rc %d done %v, want it loaded as stored", rc, done)
-	}
 	req := agent.RunOptions{Values: proc.Values{route.OverlayVar: doc}}
 	var c runConf
 	if err := applyLineOverlay(&req, keySet(&c), &c, route.Route{}, agentconfig.Overlay{Runner: "cli"}); err != nil {

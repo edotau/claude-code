@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/agenttest"
 	"github.com/edotau/claude-code/internal/driver/copilot"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
@@ -266,79 +266,6 @@ func armDumpBody(bin string) string {
 	return "IFS= read -r dump < \"$CLAUDE_CONFIG_DIR/arm-dump-path\" || exit 1\n" + armVendorBody(`"$dump"`, bin)
 }
 
-// linkedFakes caches one read-only script per distinct fake body for the test binary; linkFake hard-links it.
-var linkedFakes struct {
-	mu    sync.Mutex
-	dir   string
-	files map[string]string
-}
-
-// linkFake hard-links a cached read-only fake script: a fresh script's first macOS exec costs 40-400 ms, a link none.
-func linkFake(t *testing.T, name, body string) string {
-	t.Helper()
-	file, ok := paths.AgentName(name)
-	if !ok {
-		t.Fatalf("unknown vendor %q", name)
-	}
-	if err := os.Remove(filepath.Join(paths.BinDir(), file)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
-	p := pathstest.FakeVendor(t, name, body) // its guards against the real ~/.claude, then the link replaces it
-	if err := os.Remove(p); err != nil {
-		t.Fatal(err)
-	}
-	linkScript(t, p, body)
-	return p
-}
-
-// fakeDir is a linked fake's own directory in sh: per-test files go beside the link, so its cached body stays shared.
-const fakeDir = `"${0%/*}"`
-
-// linkScript hard-links the cached sh script holding body to dst.
-func linkScript(t *testing.T, dst, body string) {
-	t.Helper()
-	src, err := linkedFake("#!/bin/sh\n" + body + "\n")
-	if err == nil {
-		err = os.Link(src, dst)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-// linkNativeClaude is pathstest.FakeNativeClaude on linkFake's cached script.
-func linkNativeClaude(t *testing.T, body string) string {
-	t.Helper()
-	p := linkFake(t, "claude", body)
-	t.Setenv(paths.AgentBinDirEnv, filepath.Dir(p))
-	return p
-}
-
-func linkedFake(content string) (string, error) {
-	linkedFakes.mu.Lock()
-	defer linkedFakes.mu.Unlock()
-	if p, ok := linkedFakes.files[content]; ok {
-		return p, nil
-	}
-	if linkedFakes.dir == "" {
-		dir, err := os.MkdirTemp("", "linked-fakes")
-		if err != nil {
-			return "", err
-		}
-		linkedFakes.dir, linkedFakes.files = dir, map[string]string{}
-	}
-	f, err := os.CreateTemp(linkedFakes.dir, "fake-")
-	if err != nil {
-		return "", err
-	}
-	p := f.Name()
-	if err := errors.Join(f.Close(), os.WriteFile(p, []byte(content), 0o555), os.Chmod(p, 0o555)); err != nil {
-		return "", err
-	}
-	linkedFakes.files[content] = p
-	return p, nil
-}
-
 // armSharedFakes writes each fake once per test binary, since a fresh script's first exec costs 60-400 ms on macOS.
 func armSharedFakes(t *testing.T) string {
 	t.Helper()
@@ -379,7 +306,7 @@ func armFixture(t *testing.T, shared bool) string {
 		t.Setenv(paths.AgentBinDirEnv, armSharedFakes(t))
 	} else {
 		for _, h := range armDevHop {
-			linkFake(t, h.bin, armDumpBody(h.bin))
+			agenttest.LinkFake(t, h.bin, armDumpBody(h.bin))
 		}
 	}
 	row := func(name string) string {
@@ -754,7 +681,7 @@ func hostFixture(t *testing.T, banner string, lines []string, exit int) string {
 	if exit == 255 {
 		sshBody = "echo 'ssh: connect to host fakehost port 22: Connection refused' >&2\nexit 255\n"
 	}
-	linkScript(t, filepath.Join(dir, "ssh"), sshBody)
+	agenttest.LinkScript(t, filepath.Join(dir, "ssh"), sshBody)
 	if err := os.WriteFile(filepath.Join(dir, "events.ndjson"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -763,11 +690,11 @@ func hostFixture(t *testing.T, banner string, lines []string, exit int) string {
 	if banner != "" {
 		body += "echo '" + banner + "'\n"
 	}
-	body += "cat " + fakeDir + "/events.ndjson\n"
+	body += "cat " + agenttest.FakeDir + "/events.ndjson\n"
 	if exit != 0 && exit != 255 {
 		body += "exit " + string(rune('0'+exit)) + "\n"
 	}
-	linkScript(t, bin, body)
+	agenttest.LinkScript(t, bin, body)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(remote.BinEnv, bin)
 	return bin

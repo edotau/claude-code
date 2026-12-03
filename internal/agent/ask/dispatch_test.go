@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/agenttest"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
@@ -52,7 +53,7 @@ func profileFixture(t *testing.T) {
 func TestClientPrepareHubNativeFallback(t *testing.T) {
 	profileFixture(t)
 	t.Setenv("HOME", t.TempDir())
-	linkFake(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"ok"}}'`)
+	agenttest.LinkFake(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"ok"}}'`)
 	client := NewClient()
 	for _, profile := range []string{"acme", "chatgpt"} {
 		p, err := client.Prepare(context.Background(), agent.RunOptions{
