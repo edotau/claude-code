@@ -592,7 +592,7 @@ func claimLiveDuringRebuild(t *testing.T, dir, id string) {
 	}
 }
 
-// wantRawSaveLeavesIndexStale adds an unindexed running record, Saves another, and requires .indexed to stay uncertified.
+// wantRawSaveLeavesIndexStale adds an unindexed running record, Saves another: .indexed must stay uncertified.
 func wantRawSaveLeavesIndexStale(t *testing.T, dir string, r Record) {
 	t.Helper()
 	settleCoarseDir(t, dir)
