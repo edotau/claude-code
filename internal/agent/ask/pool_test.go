@@ -431,6 +431,15 @@ func TestBatchConcurrentProfilesKeepEnvsApart(t *testing.T) {
 	if !seen["a"] || !seen["b"] {
 		t.Errorf("children seen = %v, want one per profile", seen)
 	}
+	// Recording assertions share the all-ok run without changing its profile fixture.
+	t.Run("TestBatchTasksWriteEventFiles", func(t *testing.T) {
+		for _, e := range envelopes(t, out) {
+			if e["status"] != "ok" {
+				t.Errorf("envelope %v, want ok", e)
+			}
+		}
+		checkBatchEventFiles(t)
+	})
 }
 
 func recordBatchChildProfile(t *testing.T, seen map[string]bool, env string) {
@@ -481,20 +490,9 @@ func TestBatchHostMismatchFailsAuthBeforeExec(t *testing.T) {
 	}
 }
 
-// An all-ok batch exits 0, and every task goes through runRecorded: an <id>.events.jsonl running start to result.
-func TestBatchTasksWriteEventFiles(t *testing.T) {
-	cliEnv(t)
-	cliFakes(t)
-	file := batchFile(t, cliTask(t, "one", "p1"), cliTask(t, "two", "p2"))
-	code, out, stderr := runCLI(t, "ask", "--batch", file, "--jobs", "2")
-	if code != 0 {
-		t.Fatalf("exit %d\nstdout: %s\nstderr: %s", code, out, stderr)
-	}
-	for _, e := range envelopes(t, out) {
-		if e["status"] != "ok" {
-			t.Errorf("envelope %v, want ok", e)
-		}
-	}
+// checkBatchEventFiles checks the two successful tasks' recorded start and result events.
+func checkBatchEventFiles(t *testing.T) {
+	t.Helper()
 	files, _ := filepath.Glob(filepath.Join(os.Getenv("CLAUDE_CONFIG_DIR"), "state", "harness", "dispatch", "*.events.jsonl"))
 	if len(files) != 2 {
 		t.Fatalf("event files = %v, want 2 (one per task)", files)
@@ -540,7 +538,7 @@ func TestBatchClosedStdoutCancelsAndReapsChildren(t *testing.T) {
 	hosttest.SkipOnWindows(t, "signals and pipes")
 	cliEnv(t)
 	pidfile := filepath.Join(filepath.Dir(agenttest.LinkNativeClaude(t, `p=$(cat); case "$p" in *SLOW*) echo $$ > `+agenttest.FakeDir+`/child.pid; exec sleep 60;; esac`+"\n"+
-		"for i in $(seq 1 100); do [ -s "+agenttest.FakeDir+"/child.pid ] && break; sleep 0.05; done\n"+
+		"for i in $(seq 1 1000); do [ -s "+agenttest.FakeDir+"/child.pid ] && break; sleep 0.005; done\n"+
 		`printf '%s\n' '{"type":"result","result":"hello"}'`)), "child.pid")
 	args := []string{"--batch", batchFile(t, cliTask(t, "slow", "SLOW"), cliTask(t, "fast", "quick")), "--jobs", "2"}
 	r, w, err := os.Pipe()
@@ -571,12 +569,12 @@ func checkBatchChildReaped(t *testing.T, pidfile string) {
 		t.Fatalf("the slow child never started: %v", err)
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
-	for range 60 {
+	for range 600 {
 		p, _ := os.FindProcess(pid)
 		if err := p.Signal(syscall.Signal(0)); errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH) {
 			return
 		}
-		time.Sleep(50 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	t.Errorf("child %d is still running after the batch exited", pid)
 }
@@ -635,6 +633,20 @@ func markRunner(name string, mark func()) agent.Engine {
 		mark()
 		time.Sleep(50 * time.Millisecond)
 		return okResult, nil
+	})
+}
+
+// markSignalRunner waits for the file-locking mark to finish, not a clock, before releasing its pool permit.
+func markSignalRunner(name string, mark func()) agent.Engine {
+	return runner(name, func(ctx context.Context, _ wire.Sink) (wire.Result, error) {
+		done := make(chan struct{})
+		go func() { mark(); close(done) }()
+		select {
+		case <-done:
+			return okResult, nil
+		case <-ctx.Done():
+			return wire.Result{}, ctx.Err()
+		}
 	})
 }
 
@@ -925,9 +937,10 @@ func TestBatchPanickingFallbackDispatchIsReported(t *testing.T) {
 
 // A dispatch whose account another task marked auth-dead while it waited for a permit does not run: it is an auth hop.
 func TestQueuedDispatchSkipsAccountMarkedAuthDead(t *testing.T) {
+	retry.ResetCooldowns()
 	var runs atomic.Int32
 	out, _ := runPool(t, poolOptions{Jobs: 1},
-		acctTask(t, "first", "auth·A", markRunner("first", markAuth("auth·A"))),
+		acctTask(t, "first", "auth·A", markSignalRunner("first", markAuth("auth·A"))),
 		acctTask(t, "second", "auth·A", countRunner("second", &runs)))
 	if runs.Load() != 0 {
 		t.Errorf("the queued dispatch ran %d times on an auth-dead account", runs.Load())
@@ -956,6 +969,7 @@ func TestRetryRechecksAccountAfterBackoff(t *testing.T) {
 
 // A cooldown that idles the dispatch before attempt 1 is followed by a recheck: an auth-dead account is not attempted.
 func TestFirstAttemptRechecksAccountAfterCooldownIdle(t *testing.T) {
+	retry.ResetCooldowns()
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	defer func(d time.Duration) { retry.CooldownPoll = d }(retry.CooldownPoll)
 	retry.CooldownPoll = 5 * time.Millisecond
@@ -963,7 +977,7 @@ func TestFirstAttemptRechecksAccountAfterCooldownIdle(t *testing.T) {
 	var runs atomic.Int32
 	runPool(t, poolOptions{Jobs: 1},
 		acctTask(t, "late", "late·A", countRunner("late", &runs)),
-		acctTask(t, "marker", "free·B", markRunner("marker", func() { markAuth("late·A")(); retry.ResetCooldowns() })))
+		acctTask(t, "marker", "free·B", markSignalRunner("marker", func() { markAuth("late·A")(); retry.ResetCooldowns() })))
 	if runs.Load() != 0 {
 		t.Errorf("the first attempt ran %d times on an account marked auth-dead during its cooldown wait", runs.Load())
 	}
@@ -973,41 +987,49 @@ func TestFirstAttemptRechecksAccountAfterCooldownIdle(t *testing.T) {
 func TestRunBatchMarkersAppearAndClear(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	const account = "shared·acct"
-	var cur, runPeak atomic.Int32
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	started, release := make(chan struct{}, 3), make(chan struct{})
 	var tasks []batchTask
 	for _, name := range []string{"a", "b", "c"} {
-		r := gaugeRunner(name, &cur, &runPeak, 60*time.Millisecond, nil)
+		r := runner(name, func(ctx context.Context, _ wire.Sink) (wire.Result, error) {
+			started <- struct{}{}
+			select {
+			case <-release:
+				return okResult, nil
+			case <-ctx.Done():
+				return wire.Result{}, ctx.Err()
+			}
+		})
 		tasks = append(tasks, chainTask(t, name, name, name, keepCaller(agent.Dispatch{Agent: r, Account: account})))
 	}
-	stop := make(chan struct{})
-	var peak atomic.Int32
-	go samplePeak(inflight.Dir(), account, 2*time.Millisecond, stop, &peak)
-	ok := runTasks(context.Background(), tasks, poolOptions{Jobs: 3})
-	close(stop)
+	observed := make(chan int, 1)
+	dir := inflight.Dir()
+	go func() { observed <- sampleMarkers(ctx, dir, account, started, release) }()
+	ok := runTasks(ctx, tasks, poolOptions{Jobs: 3})
+	peak := recvWithin(t, observed, time.Second, "marker sampler did not finish")
 	if !ok {
 		t.Fatal("batch failed")
 	}
-	if peak.Load() == 0 {
+	if peak == 0 {
 		t.Error("no inflight markers observed while the batch ran")
 	}
-	if n := hosttest.CountFiles(inflight.Dir(), inflight.Prefix, account); n != 0 {
+	if n := hosttest.CountFiles(dir, inflight.Prefix, account); n != 0 {
 		t.Errorf("%d markers remain after runTasks returned, want 0", n)
 	}
 }
 
-// samplePeak counts account markers every interval until stop closes and returns the peak.
-func samplePeak(dir, account string, interval time.Duration, stop <-chan struct{}, peak *atomic.Int32) {
-	for {
+// sampleMarkers observes markers while every runner is blocked, then releases the runners even on timeout.
+func sampleMarkers(ctx context.Context, dir, account string, started <-chan struct{}, release chan<- struct{}) int {
+	defer close(release)
+	for range 3 {
 		select {
-		case <-stop:
-			return
-		default:
+		case <-started:
+		case <-ctx.Done():
+			return 0
 		}
-		n := int32(hosttest.CountFiles(dir, inflight.Prefix, account))
-		for cur := peak.Load(); n > cur && !peak.CompareAndSwap(cur, n); cur = peak.Load() {
-		}
-		time.Sleep(interval)
 	}
+	return hosttest.CountFiles(dir, inflight.Prefix, account)
 }
 
 // authEnv seeds a default provider row in a keyring-backed vault.
@@ -1087,20 +1109,24 @@ func TestLinePickSpreadsABatch(t *testing.T) {
 }
 
 func TestPrewarmTunnelOncePerBatch(t *testing.T) {
-	calls := make(chan string, 4)
-	orig := ensureTunnel
-	ensureTunnel = func(_ context.Context, host string) (string, error) { calls <- host; return "", nil }
-	t.Cleanup(func() { ensureTunnel = orig })
-	ctx := context.Background()
-	prewarmTunnel(ctx, "box", 1)
-	prewarmTunnel(ctx, "", 3)
-	prewarmTunnel(ctx, "box", 3)
-	if got := recvWithin(t, calls, time.Second, "no prewarm for a 2+ task batch"); got != "box" {
-		t.Fatalf("prewarmed %q, want box", got)
-	}
-	select {
-	case h := <-calls:
-		t.Fatalf("extra prewarm for %q", h)
-	case <-time.After(50 * time.Millisecond):
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		orig := ensureTunnel
+		ensureTunnel = func(_ context.Context, host string) (string, error) {
+			calls.Add(1)
+			if host != "box" {
+				t.Errorf("prewarmed %q, want box", host)
+			}
+			return "", nil
+		}
+		t.Cleanup(func() { ensureTunnel = orig })
+		ctx := context.Background()
+		prewarmTunnel(ctx, "box", 1)
+		prewarmTunnel(ctx, "", 3)
+		prewarmTunnel(ctx, "box", 3)
+		synctest.Wait()
+		if n := calls.Load(); n != 1 {
+			t.Fatalf("prewarm calls = %d, want exactly one for a 2+ task batch", n)
+		}
+	})
 }

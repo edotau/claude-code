@@ -14,6 +14,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/agenttest"
+	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
@@ -50,11 +51,17 @@ func profileFixture(t *testing.T) {
 	}
 }
 
-func TestClientPrepareHubNativeFallback(t *testing.T) {
+// profileClient shares the acme vault and isolated home setup across dispatch tests.
+func profileClient(t *testing.T) *agent.Client {
+	t.Helper()
 	profileFixture(t)
 	t.Setenv("HOME", t.TempDir())
+	return NewClient()
+}
+
+func TestClientPrepareHubNativeFallback(t *testing.T) {
+	client := profileClient(t)
 	agenttest.LinkFake(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"ok"}}'`)
-	client := NewClient()
 	for _, profile := range []string{"acme", "chatgpt"} {
 		p, err := client.Prepare(context.Background(), agent.RunOptions{
 			Agent: "opencode", Provider: profile, Prompt: "p", Fallback: route.FallbackAgents}, nil)
@@ -93,37 +100,17 @@ func TestClientPrepareHonorsCancellation(t *testing.T) {
 	}
 }
 
-// An explicit --profile with no --model runs the classifier's alias, as the pinned route does.
-func TestClientPrepareProfileTakesTierSlot(t *testing.T) {
-	profileFixture(t)
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("PATH", t.TempDir())
-	client := NewClient()
-	for _, profile := range []string{"acme"} {
-		p, err := client.Prepare(context.Background(), agent.RunOptions{
-			Agent: "opencode", Provider: profile, Prompt: "pong", Fallback: route.FallbackAgents}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res, _ := client.Exec(context.Background(), p, nil, agent.RunRecordedOpts{})
-		if len(res.Hops) != 1 {
-			t.Fatalf("%s: hops = %+v, want one unavailable dispatch", profile, res.Hops)
-		}
-		if want := (router.RuleClassifier{}).Alias("pong"); res.Hops[0].Model != want {
-			t.Errorf("%s: dispatch model = %q, want alias %q", profile, res.Hops[0].Model, want)
-		}
-	}
-}
-
 // An explicit --profile is one dispatch for every agent even with --fallback all: nothing can silently take over.
 func TestClientPrepareProfileIsOneDispatchUnderFallbackAll(t *testing.T) {
-	profileFixture(t)
-	t.Setenv("HOME", t.TempDir())
+	client := profileClient(t)
 	t.Setenv("PATH", t.TempDir())
-	client := NewClient()
 	for _, name := range []string{"codex", "claude", "opencode", "copilot", "gemini"} {
+		prompt := "p"
+		if name == "opencode" {
+			prompt = "pong"
+		}
 		p, err := client.Prepare(context.Background(), agent.RunOptions{
-			Agent: name, Provider: "acme", Prompt: "p", Fallback: route.FallbackAll}, nil)
+			Agent: name, Provider: "acme", Prompt: prompt, Fallback: route.FallbackAll}, nil)
 		if name == "codex" || name == "gemini" { // acme has no responses route or custom base URL: refused before dispatch
 			if err == nil {
 				t.Errorf("%s: Prepare on acme succeeded, want a refusal", name)
@@ -137,6 +124,22 @@ func TestClientPrepareProfileIsOneDispatchUnderFallbackAll(t *testing.T) {
 		if err == nil || len(res.Hops) != 1 {
 			t.Errorf("%s: %d hops, err %v; want one failed dispatch without fallback", name, len(res.Hops), err)
 		}
+		if name == "opencode" {
+			t.Run("TestClientPrepareProfileTakesTierSlot", func(t *testing.T) {
+				checkProfileTierSlot(t, res)
+			})
+		}
+	}
+}
+
+// checkProfileTierSlot verifies that an explicit profile without a model keeps the classifier's alias.
+func checkProfileTierSlot(t *testing.T, res wire.Result) {
+	t.Helper()
+	if len(res.Hops) != 1 {
+		t.Fatalf("acme: hops = %+v, want one unavailable dispatch", res.Hops)
+	}
+	if want := (router.RuleClassifier{}).Alias("pong"); res.Hops[0].Model != want {
+		t.Errorf("acme: dispatch model = %q, want alias %q", res.Hops[0].Model, want)
 	}
 }
 
