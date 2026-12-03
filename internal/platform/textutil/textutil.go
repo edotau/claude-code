@@ -646,22 +646,27 @@ func ReplaceBlock(content, begin, end, block string) (string, error) {
 		}
 		return content + block, nil
 	}
-	stop := markerLine(content, end, start)
+	after := start + len(begin) // the end marker is searched for after the begin line, even when both are equal
+	if after < len(content) && content[after] == '\r' {
+		after++
+	}
+	stop := markerLine(content, end, min(after+1, len(content)))
 	if stop < 0 {
 		return "", fmt.Errorf("managed block start without its end marker %q", end)
 	}
-	stop += len(end)
-	if stop < len(content) {
-		stop++ // the end marker's newline
+	if nl := strings.IndexByte(content[stop:], '\n'); nl >= 0 {
+		stop += nl + 1 // the end marker line, CR included
+	} else {
+		stop = len(content)
 	}
 	return content[:start] + block + content[stop:], nil
 }
 
-// markerLine is the offset of the first line at or after from that is exactly marker, else -1.
+// markerLine is the offset of the first line at or after from that is exactly marker (CRLF allowed), else -1.
 func markerLine(content, marker string, from int) int {
 	for off := from; off <= len(content); {
 		line, _, _ := strings.Cut(content[off:], "\n")
-		if line == marker {
+		if strings.TrimSuffix(line, "\r") == marker {
 			return off
 		}
 		next := strings.IndexByte(content[off:], '\n')

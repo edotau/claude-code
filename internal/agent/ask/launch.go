@@ -57,11 +57,14 @@ func VSCode(name string, here bool, args []string) int {
 	if !opts.PrintEnv && !here {
 		vsCodeOpenNote(name, codeArgs)
 	}
-	if !opts.ProfileFlag && opts.Overlay == "" { // first party by design: no route, no pin
+	if !typedRoute(opts) { // first party by design: no route, no pin
 		return vsCodeFirstParty(name, codeArgs, opts.PrintEnv)
 	}
 	return vsCodeRouted(name, here, args, opts, codeArgs)
 }
+
+// typedRoute reports a typed --profile or --overlay; without one a vscode window keeps the vendor login.
+func typedRoute(opts agent.LaunchOptions) bool { return opts.ProfileFlag || opts.Overlay != "" }
 
 // vsCodeRouted opens VS Code on the typed route: a new window when it runs, else a detached start that becomes it.
 func vsCodeRouted(name string, here bool, args []string, opts agent.LaunchOptions, codeArgs []string) int {

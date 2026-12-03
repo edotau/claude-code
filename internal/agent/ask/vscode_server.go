@@ -43,7 +43,7 @@ func vsCodeServer(name string, args []string, opts agent.LaunchOptions) int {
 			"rerun", name, filepath.Dir(file))
 	}
 	block := ""
-	if opts.ProfileFlag || opts.Overlay != "" { // the macOS rule: no typed route means the vendor login
+	if typedRoute(opts) { // the macOS rule: no typed route means the vendor login
 		var err error
 		if block, err = routedServerEnv(name, args, opts); err != nil {
 			return helptext.Fail("%s vscode: %v", name, err)
@@ -53,8 +53,13 @@ func vsCodeServer(name string, args []string, opts agent.LaunchOptions) int {
 		fmt.Printf("file     %s\n%s", file, block)
 		return 0
 	}
-	if err := writeServerEnv(file, block); err != nil {
+	changed, err := writeServerEnv(file, block)
+	if err != nil {
 		return helptext.Fail("%s vscode: %v", name, err)
+	}
+	if !changed {
+		fmt.Printf("%s vscode: %s already holds this route; nothing changed\n", name, file)
+		return 0
 	}
 	vsCodeServerNote(name, file, block != "")
 	return 0
@@ -85,7 +90,7 @@ func launchFlagArgs(args []string) []string {
 		}
 		key, _, inline := strings.Cut(a, "=")
 		switch key {
-		case "--profile", "--overlay", "--model", "--provider":
+		case "--profile", "--overlay", "--model":
 			out = append(out, a)
 			if !inline && i+1 < len(args) {
 				i++
@@ -114,7 +119,7 @@ func serverEnvBlock(self, name string, flags []string, log string) string {
 }
 
 // writeServerEnv replaces (or with block "" removes) the managed block, keeping the user's lines and the mode.
-func writeServerEnv(file, block string) error {
+func writeServerEnv(file, block string) (changed bool, err error) {
 	mode := os.FileMode(0o644)
 	data, err := os.ReadFile(file)
 	switch {
@@ -123,16 +128,16 @@ func writeServerEnv(file, block string) error {
 			mode = st.Mode().Perm()
 		}
 	case !os.IsNotExist(err):
-		return err
+		return false, err
 	}
 	next, err := textutil.ReplaceBlock(string(data), serverEnvBegin, serverEnvEnd, block)
 	if err != nil {
-		return fmt.Errorf("%s: %w", file, err)
+		return false, fmt.Errorf("%s: %w", file, err)
 	}
 	if next == string(data) {
-		return nil
+		return false, nil
 	}
-	return paths.AtomicWrite(file, []byte(next), mode)
+	return true, paths.AtomicWrite(file, []byte(next), mode)
 }
 
 // vsCodeServerNote says the route lands when the WSL server next starts; Remote-SSH servers do not read the file.
