@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/edotau/claude-code/internal/agent/pipeline"
@@ -119,9 +120,36 @@ func runRequestWaves(f *askFlags, req Request, out io.Writer) int {
 	applyRequestOverrides(f, req)
 	raw := req.Args
 	if req.DryRun {
-		raw = append([]string{"--dry-run"}, req.Args...) // before any positional or "--", so the wave FlagSet reads it
+		raw = withDryRunArg(req.Args)
 	}
 	return runWaves(f, raw)
+}
+
+// withDryRunArg returns args with any prior dry-run flag removed and --dry-run prepended before "--".
+func withDryRunArg(args []string) []string {
+	fs, _ := askFlagSet()
+	out := make([]string, 0, len(args)+1)
+	out = append(out, "--dry-run")
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return append(out, args[i:]...)
+		}
+		if len(a) < 2 || a[0] != '-' {
+			out = append(out, a)
+			continue
+		}
+		name, _, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if name == "dry-run" {
+			continue
+		}
+		out = append(out, a)
+		if takesValue(fs.Lookup(name)) && !hasVal && i+1 < len(args) {
+			i++
+			out = append(out, args[i])
+		}
+	}
+	return out
 }
 
 // applyRequestOverrides layers typed Request flags over parsed flags and records them as typed in f.cli.
