@@ -151,6 +151,9 @@ func planStampBatch(graph *PkgGraph, rev string, pkgs []string) ([]pkgStampPlan,
 		deps := collectForwardDeps(graph, impPath)
 		plans = append(plans, pkgStampPlan{arg: arg, relDir: relDir, deps: deps})
 		specSet[treeSpec(rev, relDir)] = struct{}{}
+		if relDir == writersPkgDir {
+			specSet[treeSpec(rev, ".")] = struct{}{}
+		}
 		for _, dep := range deps {
 			specSet[treeSpec(rev, graph.Packages[dep].Dir)] = struct{}{}
 		}
@@ -187,6 +190,14 @@ func buildPlanStampKey(rev, relDir string, deps []string, graph *PkgGraph, oids 
 			return "", false
 		}
 		depTrees = append(depTrees, dep+"="+oid)
+	}
+	if relDir == writersPkgDir {
+		// TestWriters scans the whole repo for writers, so any change must invalidate its stamp.
+		repoTree, ok := oids[treeSpec(rev, ".")]
+		if !ok {
+			return "", false
+		}
+		depTrees = append(depTrees, "repo="+repoTree)
 	}
 	depTrees = append(depTrees, "go.mod="+modOID)
 	if hasSum {
