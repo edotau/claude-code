@@ -21,11 +21,17 @@ code too. Harness scratch and state paths: [languages.md → Go](../../../docs/r
 
 With untrusted names on a 1.24+ floor, do both: sanitize the parts, then open under a `*os.Root`.
 
-Lexical cleaning of one part: split on `/` and `\`, strip control characters and `` \ / : * ? " < > | ``, strip
-trailing dots and spaces, cap each at 255 bytes, and rename a reserved device stem (text before the first dot: `CON`,
-`PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`) even with an extension (`CON.txt` → `CON_.txt`). Only then drop
-empty, `.` and `..` segments from the result (stripping can create them: `.\x00.` becomes `..`), and check the joined
-path stays under the root before passing it to another API. The root stays verbatim (drive and UNC prefixes kept).
+Lexical cleaning of one part, in this order:
+
+1. Split on `/` and `\`; strip control characters and `` \ / : * ? " < > | `` from each segment.
+2. Rename a reserved device stem (text before the first dot: `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`,
+   `LPT1`-`LPT9`) even with an extension (`CON.txt` → `CON_.txt`).
+3. Cap the segment at 255 bytes on a rune boundary; renaming first keeps the added `_` inside the cap.
+4. Strip trailing dots and spaces, which the cut can expose.
+5. Drop empty, `.` and `..` segments (stripping can create them: `.\x00.` becomes `..`).
+6. Check the joined path stays under the root before passing it to another API.
+
+The root stays verbatim (drive and UNC prefixes kept).
 `path.Clean` (slash-only paths) and `filepath.Clean` (OS paths) over a whole path make it valid, not safe: a leading
 `..` and an absolute path survive, so use them only on paths you control.
 
@@ -35,9 +41,11 @@ path stays under the root before passing it to another API. The root stays verba
   delete the source.
 - Copy through a synced temp file in the destination directory, then rename it in, so a failure leaves no partial
   destination.
-- When source and destination are the same entry (same path, or `os.SameFile` after aliasing), the move does nothing
-  and deletes nothing. For distinct files: identical content needs no write (a move removes the source); different content takes
-  an incrementing suffix (`photo-1.jpg`) with a bounded number of candidates. Never overwrite silently.
+- When source and destination name the same directory entry (same resolved parent directory and name), the move does
+  nothing and deletes nothing. `os.SameFile` alone does not prove that: two hard links to one file also match, and
+  moving one onto the other still unlinks the source.
+- For distinct entries: identical content needs no write (a move removes the source); different content takes an
+  incrementing suffix (`photo-1.jpg`) with a bounded number of candidates. Never overwrite silently.
 - A pre-check for existence before writing races; the no-replace primitive decides. Link-without-replace needs hard
   links, so on FAT or some network mounts no-overwrite is best-effort.
 
