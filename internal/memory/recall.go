@@ -172,9 +172,9 @@ func recallBodyLine(e memoryEntry) string {
 // recallPointerLine shows the body sentence matching most of terms, else the entry's title line.
 func recallPointerLine(e memoryEntry, terms []string) string {
 	if sent := bestSentence(e.body, terms); len(terms) > 0 && sent != "" {
-		return assets.MemoryRecallLine("", capRecallPreview(e.id+" · "+sent, recallTune.pointerRunes), false)
+		return assets.MemoryRecallLine("", capRecallPreview(e.id+" · "+sent, recallPointerCapRunes), false)
 	}
-	return assets.MemoryRecallLine("", capRecallPreview(e.pointer(), recallTune.pointerRunes), false)
+	return assets.MemoryRecallLine("", capRecallPreview(e.pointer(), recallPointerCapRunes), false)
 }
 
 // bestSentence is the sentence of body (split at line ends and ". ", "! ", "? ") with the most distinct query terms.
@@ -261,11 +261,10 @@ func recallContextFor(picks []recallPick, expand, warm bool, terms []string) (st
 }
 
 func recallBudget(warm bool) (bodies, pointers, capChars int, floor float64) {
-	t := recallTune
 	if warm {
-		return 1, 2, t.warmCapChars, 0.6
+		return 1, 2, recallWarmCapChars, 0.6
 	}
-	return recallBodies, recallPointers, t.capChars, t.floor
+	return recallBodies, recallPointers, recallTotalCapChars, recallScoreFloor
 }
 
 // PromptRecall is the keyword-only UserPromptSubmit recall block (embedding cost ~250ms and precision), "" on no match.
@@ -480,16 +479,6 @@ func capRecallLines(lines []string) (string, int) {
 	return "", 0
 }
 
-// recallParams are the tunable recall settings; recallTune holds the live ones.
-type recallParams struct {
-	pointerRunes int
-	capChars     int
-	warmCapChars int
-	floor        float64
-}
-
-var recallTune = recallParams{pointerRunes: recallPointerCapRunes, capChars: recallTotalCapChars, warmCapChars: recallWarmCapChars, floor: recallScoreFloor}
-
 // Recall caps: under 4 distinct terms BM25 ranks noise; the total bounds the per-turn context cost.
 const (
 	recallMinTerms        = 4
@@ -684,7 +673,7 @@ func scoreRecall(c recallPick, top float64, admitted bool, sem *semanticQuery) (
 func recallPool(cands []SearchHit, top float64, need int, sem *semanticQuery, trace *recallTrace) []recallPick {
 	var pool []recallPick
 	for _, h := range cands {
-		kwOK := h.Matched >= need && h.Score >= top*recallTune.floor
+		kwOK := h.Matched >= need && h.Score >= top*recallScoreFloor
 		c := recallPick{hit: h}
 		c.score, kwOK = scoreRecall(c, top, kwOK, sem)
 		if !kwOK {
