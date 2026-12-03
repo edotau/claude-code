@@ -313,6 +313,11 @@ func TestRunningRecentUnreadableRecordBlocksCertification(t *testing.T) {
 	if !indexSynced(dir) {
 		t.Fatal("RunningRecent did not certify .indexed after record became readable")
 	}
+	checkWholeSecondMtimeRacyWindow(t, dir)
+}
+
+func checkWholeSecondMtimeRacyWindow(t *testing.T, dir string) {
+	t.Helper()
 	// Whole-second coarse mtimes must wait past RacyWindow before fast-path eligibility.
 	// A whole second past now stays inside RacyWindow however fine the filesystem's clock is.
 	recent := time.Now().Add(time.Second).Truncate(time.Second)
