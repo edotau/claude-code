@@ -244,6 +244,9 @@ func seedJob(t *testing.T, age time.Duration, status, body string, pid int) agen
 // followBound caps each signalled wait below, so a follow that never streams fails instead of hanging.
 const followBound = 5 * time.Second
 
+// copyBufSize is the read buffer, in bytes, of firstWrite's pipe copier.
+const copyBufSize = 4096
+
 // firstWrite points *f at a pipe that copies to the old *f and closes wrote at the first write; restore undoes it.
 func firstWrite(t *testing.T, f **os.File) (wrote <-chan struct{}, restore func()) {
 	t.Helper()
@@ -255,7 +258,7 @@ func firstWrite(t *testing.T, f **os.File) (wrote <-chan struct{}, restore func(
 	*f = w
 	go func() {
 		defer close(copied)
-		buf, seen := make([]byte, 4096), false
+		buf, seen := make([]byte, copyBufSize), false
 		for {
 			n, err := r.Read(buf)
 			if n > 0 {
