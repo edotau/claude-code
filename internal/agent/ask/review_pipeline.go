@@ -39,7 +39,7 @@ const (
 func (d *reviewLoop) pipeline(ctx context.Context) pipeline.Pipeline {
 	fixer := []agentconfig.Overlay{{Agent: d.fixer}}
 	review := pipeline.Stage{ID: stageReview, Skill: skillReview, ReadOnly: true, FanOut: reviewerDispatches(ctx, reviewerList(d))}
-	if d.o.Phase != phaseFinal { // the final round only reviews: no fix pass follows it
+	if d.o.Fix && d.o.Phase != phaseFinal { // a report and the final round only review: no fix pass follows
 		review.OnFail = &pipeline.RepairLoop{MaxRounds: d.o.Rounds, Repair: pipeline.Stage{ID: stageFix, Skill: skillFix, Routes: fixer}}
 	}
 	stages := []pipeline.Stage{review, {ID: stageRecheck, Builtin: builtinRecheck}, {ID: stageLand, Builtin: builtinLand}}

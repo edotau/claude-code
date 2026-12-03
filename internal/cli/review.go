@@ -182,19 +182,20 @@ func reviewLoop(args []string) int {
 	}
 	roundsSet := false
 	fs.Visit(func(f *flag.Flag) { roundsSet = roundsSet || f.Name == "rounds" })
-	return ask.ReviewLoop(loopDefaults(o, roundsSet))
-}
-
-// loopDefaults settles rounds and fixing: bench has its own count; a flag that needs a fix pass turns --fix on.
-func loopDefaults(o ask.ReviewLoopOptions, roundsSet bool) ask.ReviewLoopOptions {
 	if o.Mode == "bench" {
 		if !roundsSet {
 			o.Rounds = benchLoopCandidates
 		}
-		return o
+		return ask.ReviewLoop(o)
 	}
-	o.Fix = o.Fix || o.Land || o.Compete > 0 || o.Phase == "self" || roundsSet && o.Rounds > 1
-	if !o.Fix {
+	return ask.ReviewLoop(loopDefaults(o, roundsSet))
+}
+
+// loopDefaults settles fixing for a review loop: a flag that needs a fix pass turns --fix on; phase final never fixes.
+func loopDefaults(o ask.ReviewLoopOptions, roundsSet bool) ask.ReviewLoopOptions {
+	needsFix := o.Land || o.Compete > 0 || o.Phase == "self" || roundsSet && o.Rounds > 1
+	o.Fix = o.Phase != "final" && (o.Fix || needsFix)
+	if !o.Fix && !roundsSet {
 		o.Rounds = 1 // a report is one round: without a fix pass a second would read the same diff
 	}
 	return o
@@ -320,7 +321,8 @@ func reviewSpec() *helptext.Node {
 	sub["loop"].Flags = []helptext.Flag{
 		helptext.ValuedFlag("mode", func() []string { return []string{"review", "bench"} }),
 		helptext.ValuedFlag("phase", func() []string { return []string{"other", "self", "final"} }),
-		helptext.Plain("reviewers"), helptext.BoolFlag("fix"), helptext.Plain("level"),
+		helptext.Plain("reviewers"), helptext.BoolFlag("fix"),
+		helptext.ValuedFlag("level", func() []string { return []string{"CRITICAL", "HIGH+", "MEDIUM+", "all"} }),
 		helptext.Plain("rounds"), helptext.Plain("agent"), helptext.Plain("fixer"), helptext.BoolFlag("land"), helptext.Plain("compete"),
 		helptext.Plain("resolve-agent"), helptext.BoolFlag("uncommitted"),
 		helptext.Plain("base"), helptext.Plain("commit"), helptext.Plain("path"), helptext.Plain("pkg"),

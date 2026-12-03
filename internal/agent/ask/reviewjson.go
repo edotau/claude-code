@@ -102,6 +102,15 @@ const defaultFixBar = severity.DefaultBar
 // serious reports whether the finding must be fixed under bar (zero = the default bar).
 func (f roundFinding) serious(bar severity.Bar) bool { return bar.Serious(severity.Of(f.Severity)) }
 
+// reported is the open findings a typed --level asks for; with none typed every open finding is listed.
+func reported(open []roundFinding, level fixBar) []roundFinding {
+	var unset fixBar
+	if level == unset {
+		return open
+	}
+	return slices.DeleteFunc(slices.Clone(open), func(f roundFinding) bool { return !f.serious(level) })
+}
+
 // countsLine is the round's finding counts per level, most severe first, as the status line prints them.
 func (r reviewRound) countsLine() string {
 	n := map[severity.Level]int{}

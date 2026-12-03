@@ -1,5 +1,5 @@
 ---
-description: "Run the review loop for N rounds: classic review-and-fix, or the benchmark fix loop"
+description: "Run the review loop: one report round, review-and-fix rounds with --fix, or the benchmark fix loop"
 argument-hint: >-
   [--mode review|bench] [--concept <file>] [--lens <ids|all>] [--rounds N] [--phase self|final]
   [--agent <a>] [--fixer <a>] [--fix] [--level CRITICAL|HIGH+|MEDIUM+|all] [--base <ref>|--commit <sha>]
@@ -13,7 +13,7 @@ allowed-tools: Bash(claude-code review loop *), Bash(claude-code review round *)
 ```text
 /review-loop [--mode review|bench] [--rounds N] [scope] [flags]
 
-  --mode review    each round: 2-3 other-family reviewers at once, a read-only triage, then an edit for findings triaged fix (default)
+  --mode review    each round: 2-3 other-family reviewers at once; with --fix also a triage and an edit of findings triaged fix (default)
   --mode bench     each round: one benchmark fix candidate, measured, kept or reverted
   --fix            review mode: fix findings and review again (default: one round, report only, nothing edited)
   --rounds N       most rounds to run (review: 1-3, default 3 with --fix; bench: candidates); a clean round ends it early

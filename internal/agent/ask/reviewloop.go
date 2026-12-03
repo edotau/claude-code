@@ -438,8 +438,8 @@ func (d *reviewLoop) dryRun() int {
 	}
 	fmt.Printf("review loop dry-run: %s\nrounds: %s\nreviewer count: %d%s\nlevel: %s\nreviewers: %s\n",
 		what, roundsLine(d.o), len(rs), quorumNote(d.quorum)+simp, d.o.Level, reviewerLabels(rs))
-	if d.o.Phase == phaseFinal {
-		fmt.Println("fix pass: none; a non-clean final round returns to self")
+	if d.o.Phase == phaseFinal || !d.o.Fix {
+		fmt.Println("fix pass: none; open findings are reported for the session to resolve")
 	} else {
 		fmt.Printf("fixer: %s\nstep 1: read-only triage, outcomes by %s\n"+
 			"step 2: edit only findings marked fix\n", d.fixer, how)
@@ -1083,7 +1083,7 @@ func loopResultCode(d *reviewLoop, stop string) int {
 // finish prints the outcome and returns 0 on a clean stop or a landable final round.
 func (d *reviewLoop) finish(ctx context.Context, stop string) int {
 	rc := loopResultCode(d, stop)
-	out := reviewLoopOut{Ledger: d.st.ID, Rounds: d.stats, Stages: d.st.Stages, Simplify: d.simp, SimpFail: d.simpFailed, Stop: stop, Open: d.lastOpen()}
+	out := reviewLoopOut{Ledger: d.st.ID, Rounds: d.stats, Stages: d.st.Stages, Simplify: d.simp, SimpFail: d.simpFailed, Stop: stop, Open: reported(d.lastOpen(), d.o.Level)}
 	if d.o.Concept != "" {
 		out.Concept = d.lens.concept
 		out.Next = "claude-code " + d.reviewer.Agent + " review --concept " + strconv.Quote(d.lens.concept) +
