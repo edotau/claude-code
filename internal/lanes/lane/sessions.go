@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -87,6 +89,10 @@ func findLiveSession(configDir, mainDir, want string, live []Meta) string {
 			return m.Path
 		}
 	}
+	// Main-checkout sessions, including ones cleanup already re-homed, resume in mainDir.
+	if mainDir != "" && paths.IsDir(mainDir) && paths.IsFile(filepath.Join(projectDir(configDir, mainDir), want)) {
+		return mainDir
+	}
 	return ""
 }
 
@@ -144,6 +150,10 @@ func moveSessionFiles(srcDir, dstDir, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if !moved {
+		// The destination already has this transcript; keep the source's subagent data beside its own transcript.
+		return false, nil
+	}
 	if sub := filepath.Join(srcDir, id); paths.IsDir(sub) {
 		if _, serr := moveIfAbsent(sub, filepath.Join(dstDir, id)); serr != nil {
 			return moved, serr
@@ -177,14 +187,42 @@ func countSessionFiles(dir string) int {
 	return len(ids)
 }
 
+// moveIfAbsent moves src to dst without replacing an existing dst (link+unlink for files); false when dst exists.
 func moveIfAbsent(src, dst string) (bool, error) {
 	if _, err := os.Lstat(dst); err == nil {
 		return false, nil
 	}
+	info, err := os.Lstat(src)
+	if err != nil {
+		return false, err
+	}
+	if info.IsDir() {
+		return renameDirIfAbsent(src, dst)
+	}
+	lerr := os.Link(src, dst)
+	if lerr == nil {
+		return true, os.Remove(src)
+	}
+	if errors.Is(lerr, fs.ErrExist) {
+		return false, nil
+	}
+	// Filesystem without hard links: fall back to rename after the Lstat check above.
 	if err := os.Rename(src, dst); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// renameDirIfAbsent renames a directory; rename(2) refuses a non-empty or non-dir dst, which counts as skipped.
+func renameDirIfAbsent(src, dst string) (bool, error) {
+	err := os.Rename(src, dst)
+	if err == nil {
+		return true, nil
+	}
+	if errors.Is(err, fs.ErrExist) || errors.Is(err, syscall.ENOTDIR) {
+		return false, nil
+	}
+	return false, err
 }
 
 func removeDirIfEmpty(dir string) {

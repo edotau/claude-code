@@ -1,16 +1,19 @@
 package lane
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 type workspaceFolder struct {
@@ -64,10 +67,13 @@ func SyncWorkspaceAt(ctx context.Context, mainDir, lanesRoot string, onlyIfExist
 
 func renderWorkspace(existing []byte, mainDir, lanesRoot string, metas []Meta) ([]byte, error) {
 	doc := map[string]json.RawMessage{}
-	if len(existing) > 0 {
-		if err := json.Unmarshal(existing, &doc); err != nil {
-			// Replace only malformed JSON; valid user settings and extensions stay intact.
-			doc = map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(existing)) > 0 {
+		// VS Code workspaces are JSONC; an unparseable file is left untouched rather than reset.
+		if err := json.Unmarshal(textutil.StripJSONC(existing), &doc); err != nil {
+			return nil, fmt.Errorf("parse workspace file: %w", err)
+		}
+		if doc == nil {
+			return nil, errors.New("parse workspace file: top level is null, want an object")
 		}
 	}
 	custom := customWorkspaceFolders(doc["folders"], mainDir, lanesRoot)
@@ -95,10 +101,18 @@ func customWorkspaceFolders(raw json.RawMessage, mainDir, lanesRoot string) []wo
 	rootCanon := paths.CanonDeep(lanesRoot)
 	var keep []workspaceFolder
 	for _, f := range existing {
-		if f.Path == "" || paths.SamePath(f.Path, mainDir) {
+		if f.Path == "" {
 			continue
 		}
-		if paths.Within(paths.CanonDeep(f.Path), rootCanon) {
+		// VS Code resolves relative folder paths against the workspace file's dir, which is lanesRoot.
+		abs := f.Path
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(lanesRoot, abs)
+		}
+		if paths.SamePath(abs, mainDir) {
+			continue
+		}
+		if paths.Within(paths.CanonDeep(abs), rootCanon) {
 			continue
 		}
 		keep = append(keep, f)
