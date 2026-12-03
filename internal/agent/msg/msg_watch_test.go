@@ -1,4 +1,4 @@
-package ask
+package msg
 
 import (
 	"bytes"

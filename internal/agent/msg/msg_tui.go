@@ -1,6 +1,6 @@
 // msg_tui.go runs the pure-Go full-screen chat TUI (`claude-code agents msg --tui`) directly in-process.
 
-package ask
+package msg
 
 import (
 	"bytes"

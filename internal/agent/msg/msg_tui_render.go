@@ -1,6 +1,6 @@
 // msg_tui_render.go paints the pure-Go chat TUI with the minimal/gemini high-contrast palettes.
 
-package ask
+package msg
 
 import (
 	"bytes"

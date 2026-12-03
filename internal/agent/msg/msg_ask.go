@@ -1,4 +1,4 @@
-package ask
+package msg
 
 import (
 	"cmp"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/agent/pack"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/dev/worktree"
@@ -123,7 +124,7 @@ func RunRoomReplyWorker(room, member string, seq int64, depth int) int {
 }
 
 func defaultRoomReply(ctx context.Context, member, prompt string) (wire.Result, error) {
-	cl := agent.NewClient(router.RuleClassifier{}.Alias, RouteRefresh, nil)
+	cl := agent.NewClient(router.RuleClassifier{}.Alias, ask.RouteRefresh, nil)
 	return cl.Run(ctx, agent.RunOptions{Agent: member, Prompt: prompt, Tools: false, Timeout: roomReplyTimeout}, wire.Discard)
 }
 
