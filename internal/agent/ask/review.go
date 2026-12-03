@@ -200,19 +200,6 @@ type Reviewer struct {
 // reviewerKey names r in ReviewOptions.Fallbacks: two hops of one agent differ by model.
 func reviewerKey(r Reviewer) string { return r.Agent + "\x00" + r.Model }
 
-// ReviewerFor is an other-family hop from the author's ladder, else the roster, else Claude a tier up flagged (R6).
-func ReviewerFor(ctx context.Context, authorAgent, authorModel string) (Reviewer, error) {
-	hops, err := ReviewHops(ctx, authorAgent, route.FallbackAgents)
-	if err != nil {
-		return Reviewer{}, err
-	}
-	r := pickReviewer(authorModel, hops)
-	if r.SameFamily {
-		r = rosterReviewer(ctx, authorAgent, authorModel, r)
-	}
-	return r, nil
-}
-
 // ReviewHops is agentName's preview ladder under fallback (route.FallbackAgents or FallbackNone) as reviewer hops.
 func ReviewHops(ctx context.Context, agentName, fallback string) ([]Reviewer, error) {
 	// a preview never pins, but the reviewer's ask pins the confined workspace: lead there so each hop's model is served
@@ -234,11 +221,6 @@ type rosterHop struct {
 	Name string
 	Hop  Reviewer
 	OK   bool
-}
-
-// rosterReviewer is the first available roster agent whose own first hop's model is another family, else fallback.
-func rosterReviewer(ctx context.Context, author, authorModel string, fallback Reviewer) Reviewer {
-	return pickRoster(author, authorModel, rosterCands(ctx), fallback)
 }
 
 // rosterCands is each selectable roster agent's own resolved route (PreviewRoute first so active confinement wins).
@@ -288,7 +270,7 @@ func pickRoster(author, authorModel string, cands []rosterHop, fallback Reviewer
 	return fallback
 }
 
-// pickReviewer is ReviewerFor over the ladder's hops in order; router.Aliases runs from the top tier down.
+// pickReviewer is the first other-family hop of the ladder in order; router.Aliases runs from the top tier down.
 func pickReviewer(authorModel string, hops []Reviewer) Reviewer {
 	author := router.ReviewFamily("", authorModel)
 	for _, h := range hops {

@@ -252,13 +252,17 @@ func linksStayInside(ctx context.Context, root, tree string) error {
 	return nil
 }
 
-// linkInside walks a link's target from the link's directory: relative, never above the root, through no other link.
-func linkInside(link, target string, links map[string]bool) bool {
+// plainRelative is an ASCII, relative, slash-only target: a filesystem may fold Unicode (APFS NFD) past ToLower.
+func plainRelative(link, target string) bool {
 	if target == "" || path.IsAbs(target) || strings.ContainsAny(target, `\:`) { // no absolute, drive or backslash path
 		return false
 	}
-	// Non-ASCII in the link or target: a filesystem may fold Unicode (APFS NFD, ſ = S) in ways ToLower cannot match.
-	if strings.ContainsFunc(link+target, func(r rune) bool { return r >= 0x80 }) {
+	return !strings.ContainsFunc(link+target, func(r rune) bool { return r >= 0x80 })
+}
+
+// linkInside walks a link's target from the link's directory: relative, never above the root, through no other link.
+func linkInside(link, target string, links map[string]bool) bool {
+	if !plainRelative(link, target) {
 		return false
 	}
 	var at []string // the link's directory, as path parts; a top-level link starts at the root

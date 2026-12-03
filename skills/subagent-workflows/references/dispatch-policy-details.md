@@ -35,7 +35,7 @@ Operational detail moved from `rules/standing-requirements.md` so always-loaded 
 - **R6 Model mix:** Sonnet authors (fast work: R24); waves of 3+ put a third on other families (count resolved model,
   not CLI), spread evenly (R20). Reviewers are 2 to 3 other families with a ready account
   (`skills/evaluate-code/SKILL.md` → Review loop), else Claude one tier above the author, labelled same-family
-  (`ask.ReviewerFor`; R5 applies). Rotate external agents by strength; GPT defaults to `sol` by alias. Job mapping:
+  (`ask.pickReviewers`; R5 applies). Rotate external agents by strength; GPT defaults to `sol` by alias. Job mapping:
   `../SKILL.md` → Leaf types.
 - **R12 Dispatch time:** `timeout` is wall time: **45m** default (`DefaultToolsTimeout`), **90m** automatic for
   frontier models/tiers (`FrontierToolsTimeout`: `fable`, `opus`, `astra`, `argon`, or `Tier: frontier`), no maximum.

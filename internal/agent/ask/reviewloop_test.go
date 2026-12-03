@@ -74,7 +74,7 @@ func TestSimplifyWrote(t *testing.T) {
 }
 
 // An open MEDIUM+ after round 3 stops the loop as a handover; with only a LOW open the round is clean and stops clean.
-func TestRedesignStopNeedsOpenMediumPlus(t *testing.T) {
+func TestHandoverStopNeedsOpenMediumPlus(t *testing.T) {
 	for _, c := range []struct{ sev, want string }{{"MEDIUM", "handover"}, {"LOW", "clean"}} {
 		st := newReviewFile("head", "head", nil)
 		for i, file := range []string{"a/x.go", "b/y.go", "c/z.go"} { // far apart: neither churn nor high-repeat applies

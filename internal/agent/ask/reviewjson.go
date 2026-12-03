@@ -223,8 +223,6 @@ func envJudgedFor(env reviewEnvelope, spec bool) judged {
 }
 
 // withVerdict sets the computed verdict on a successful envelope.
-func withVerdict(env reviewEnvelope) reviewEnvelope { return withVerdictFor(env, false) }
-
 func withVerdictFor(env reviewEnvelope, spec bool) reviewEnvelope {
 	if env.Error == nil {
 		j := envJudgedFor(env, spec)
@@ -235,10 +233,6 @@ func withVerdictFor(env reviewEnvelope, spec bool) reviewEnvelope {
 		}
 	}
 	return env
-}
-
-func reviewFormatArgs(name string, args []string, structured bool) []string {
-	return reviewFormatArgsFor(name, args, structured, false)
 }
 
 func reviewFormatArgsFor(name string, args []string, structured, spec bool) []string {
@@ -286,10 +280,6 @@ func runReviewAsk(name string, args []string, o ReviewOptions) int {
 	return rc
 }
 
-func parseReviewEnvelope(data []byte, rc int, note io.Writer) (reviewEnvelope, int, error) {
-	return parseReviewEnvelopeFor(data, rc, note, false)
-}
-
 func parseReviewEnvelopeFor(data []byte, rc int, note io.Writer, spec bool) (reviewEnvelope, int, error) {
 	var env reviewEnvelope
 	if err := json.Unmarshal(data, &env.Envelope); err != nil {
@@ -308,10 +298,6 @@ func parseReviewEnvelopeFor(data []byte, rc int, note io.Writer, spec bool) (rev
 		env.Status, env.Error, rc = "ok", nil, 0
 	}
 	return env, rc, err
-}
-
-func reviewFindings(env reviewEnvelope, note io.Writer) (reviewEnvelope, error) {
-	return reviewFindingsFor(env, note, false)
 }
 
 func reviewFindingsFor(env reviewEnvelope, note io.Writer, spec bool) (reviewEnvelope, error) {

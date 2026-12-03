@@ -35,7 +35,7 @@ func TestReviewFindingsParseAndDegrade(t *testing.T) {
 				data = bytes.Replace(data, []byte(`"status":"ok"`), []byte(`"error":{"kind":"schema","message":"answer fails schema"},"status":"error"`), 1)
 			}
 			var note bytes.Buffer
-			env, rc, err := parseReviewEnvelope(data, tc.code, &note)
+			env, rc, err := parseReviewEnvelopeFor(data, tc.code, &note, false)
 			if err != nil || rc != 0 || env.Error != nil || env.Answer != tc.answer || env.DispatchID != "review-123" || env.Usage.InputTokens != 23 {
 				t.Fatalf("env=%+v rc=%d err=%v", env, rc, err)
 			}
@@ -47,7 +47,7 @@ func TestReviewFindingsParseAndDegrade(t *testing.T) {
 			}
 		})
 	}
-	args := reviewFormatArgs("codex", []string{"--agent", "codex", "review diff"}, true)
+	args := reviewFormatArgsFor("codex", []string{"--agent", "codex", "review diff"}, true, false)
 	if !slices.Contains(args, "--output-schema") || !slices.Contains(args, reviewFindingsSchema) || args[len(args)-1] != "review diff" {
 		t.Fatalf("args=%q", args)
 	}
@@ -55,7 +55,7 @@ func TestReviewFindingsParseAndDegrade(t *testing.T) {
 
 func TestReviewFindingsCarriedOnce(t *testing.T) {
 	data := []byte(`{"schema":1,"status":"ok","agent":"codex","answer":"{\"findings\":[]}","structured":{"findings":[]}}`)
-	env, _, err := parseReviewEnvelope(data, 0, io.Discard)
+	env, _, err := parseReviewEnvelopeFor(data, 0, io.Discard, false)
 	if err != nil || string(env.Findings) != "[]" || len(env.Structured) != 0 {
 		t.Fatalf("findings=%s structured=%s err=%v", env.Findings, env.Structured, err)
 	}
@@ -95,7 +95,7 @@ func TestJudgeReportComputesVerdict(t *testing.T) {
 
 func TestStructuredPartKeepsSpacedPathAndMergeableLine(t *testing.T) {
 	env := reviewEnvelope{Answer: "SHIP", Findings: json.RawMessage(`[{"file":"my dir/a.go","line":2,"severity":"CRITICAL","claim":"x"}]`)}
-	if j := envJudged(env); j.Computed != "BLOCK" || withVerdict(env).VerdictNote != "stated SHIP, findings compute BLOCK" {
+	if j := envJudged(env); j.Computed != "BLOCK" || withVerdictFor(env, false).VerdictNote != "stated SHIP, findings compute BLOCK" {
 		t.Fatalf("structured: %+v", j.reviewVerdict)
 	}
 	m := mergeJudged([]judged{envJudged(env)}, false)
@@ -116,12 +116,12 @@ func TestPartProseKeepsAnswerForEmptyFindings(t *testing.T) {
 }
 
 func TestSchemaInvalidFindingsAreUnjudged(t *testing.T) {
-	env, err := reviewFindings(reviewEnvelope{Structured: json.RawMessage(`{"findings":"x"}`)}, io.Discard)
+	env, err := reviewFindingsFor(reviewEnvelope{Structured: json.RawMessage(`{"findings":"x"}`)}, io.Discard, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	env.Answer = "SHIP\n"
-	if v := withVerdict(env).Computed; v != "unjudged" {
+	if v := withVerdictFor(env, false).Computed; v != "unjudged" {
 		t.Fatalf("computed = %q", v)
 	}
 }
@@ -148,7 +148,7 @@ func TestExtraKeysDroppedNotFatal(t *testing.T) {
 		t.Fatalf("plan=%+v notes=%v err=%v", p, notes, err)
 	}
 	row := `{"file":"a.go","line":3,"severity":"HIGH","claim":"c","why":"x"}`
-	env, err := reviewFindings(reviewEnvelope{Structured: json.RawMessage(`{"findings":[` + row + `],"notes":"x"}`)}, io.Discard)
+	env, err := reviewFindingsFor(reviewEnvelope{Structured: json.RawMessage(`{"findings":[` + row + `],"notes":"x"}`)}, io.Discard, false)
 	if err != nil || env.Computed == "unjudged" || !strings.Contains(string(env.Findings), `"claim":"c"`) {
 		t.Fatalf("findings=%s computed=%q err=%v", env.Findings, env.Computed, err)
 	}

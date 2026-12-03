@@ -202,9 +202,9 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 func TestReviewArgsCleanupLifecycle(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	for _, background := range []bool{false, true} {
-		args, cleanup, err := reviewArgs("codex", []byte("diff content"), true, background, "", "", "")
+		args, cleanup, err := reviewArgsWithSpec("codex", []byte("diff content"), true, background, "", "", "", "")
 		if err != nil {
-			t.Fatalf("reviewArgs(background=%v): %v", background, err)
+			t.Fatalf("reviewArgsWithSpec(background=%v): %v", background, err)
 		}
 		tmp := reviewAttachPath(t, args)
 		data, err := os.ReadFile(tmp)
