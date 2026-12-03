@@ -664,7 +664,7 @@ func markerWant(dir string, running []Record) (map[string]bool, bool) {
 func dropStaleMarkers(dir string, want map[string]bool) bool {
 	entries, err := os.ReadDir(activeDir(dir))
 	if err != nil {
-		return errors.Is(err, fs.ErrNotExist)
+		return false
 	}
 	for _, e := range entries {
 		name := e.Name()
@@ -766,7 +766,7 @@ func readAllRecent(dir, needle string, since time.Time) ([]Record, error) {
 	return readNames(dir, names, needle), err
 }
 
-// readNames decodes the named records (oldest first; reversed in place) holding needle concurrently, newest first.
+// readNames decodes the named records (oldest first) holding needle concurrently, newest first.
 func readNames(dir string, names []string, needle string) []Record {
 	recs, _ := readNamesComplete(dir, names, needle)
 	return recs
@@ -774,6 +774,7 @@ func readNames(dir string, names []string, needle string) []Record {
 
 // readNamesComplete is readNames plus complete=false when any non-ENOENT read or matching decode failed.
 func readNamesComplete(dir string, names []string, needle string) ([]Record, bool) {
+	names = slices.Clone(names)
 	slices.Reverse(names)
 	probe := []byte(needle)
 	settled := settledScan(dir, needle)
