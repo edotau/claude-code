@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"strconv"
+	"strings"
 )
 
 // tagged returns the pids whose initial env holds tag, from /proc/<pid>/environ; another user's process is unreadable.
@@ -55,4 +56,14 @@ func readEnviron(pid string, buf []byte) []byte {
 			buf = append(buf, make([]byte, len(buf))...)
 		}
 	}
+}
+
+// procArgv returns pid's exact NUL-separated argument vector from /proc/<pid>/cmdline.
+func procArgv(pid int) ([]string, bool) {
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil || len(raw) == 0 {
+		return nil, false
+	}
+	parts := strings.Split(string(bytes.TrimSuffix(raw, []byte{0})), "\x00")
+	return parts, len(parts) > 0
 }

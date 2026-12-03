@@ -65,3 +65,30 @@ func procArgsEnv(raw []byte) []string {
 	}
 	return env
 }
+
+// procArgv returns pid's exact NUL-separated argument vector from kern.procargs2.
+func procArgv(pid int) ([]string, bool) {
+	raw, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil {
+		return nil, false
+	}
+	argv := procArgsArgv(raw)
+	return argv, len(argv) > 0
+}
+
+func procArgsArgv(raw []byte) []string {
+	if len(raw) < 4 {
+		return nil
+	}
+	argc := int(binary.NativeEndian.Uint32(raw))
+	_, rest, ok := strings.Cut(string(raw[4:]), "\x00")
+	if !ok || argc <= 0 {
+		return nil
+	}
+	rest = strings.TrimLeft(rest, "\x00")
+	fields := strings.Split(rest, "\x00")
+	if argc > len(fields) {
+		return nil
+	}
+	return fields[:argc]
+}

@@ -319,10 +319,10 @@ func vsCodeOpenNote(name string, codeArgs []string) {
 	}
 }
 
-// ideMain is the pid of dataDir's main process ("" = default), 0 if none; ps args, as pgrep misses Electron on macOS.
+// ideMain is the pid of dataDir's main process ("" = default), 0 if none; queries exact argv via proc.Argv.
 func ideMain(app ideApp, dataDir string) int {
 	bin := app.mainBin()
-	out, err := exec.CommandContext(context.Background(), "ps", "-axo", "pid=,args=").Output()
+	out, err := exec.CommandContext(context.Background(), "ps", "-axo", "pid=,comm=").Output()
 	if err != nil {
 		return 0
 	}
@@ -333,38 +333,29 @@ func ideMain(app ideApp, dataDir string) int {
 		want, _ = ideUserDataDir(app, dataDir)
 	}
 	for line := range strings.Lines(string(out)) {
-		pid, cmdline, _ := strings.Cut(strings.TrimSpace(line), " ")
-		rest, ok := strings.CutPrefix(strings.TrimSpace(cmdline), bin)
-		if !ok || (rest != "" && rest[0] != ' ') || !sameInstance(rest, want, def) {
+		pid, comm, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if strings.TrimSpace(comm) != bin {
 			continue
 		}
 		n, _ := strconv.Atoi(pid)
+		argv, err := proc.Argv(n)
+		if err != nil || len(argv) == 0 || !sameInstanceArgv(argv[1:], want, def) {
+			continue
+		}
 		return n
 	}
 	return 0
 }
 
-// sameInstance reports whether a main process's args select the user data dir want; no --user-data-dir means def.
-func sameInstance(args, want, def string) bool {
-	got, ok := psUserDataDir(args)
-	switch {
-	case !ok:
+// sameInstanceArgv reports whether a main process's argv selects user data dir want; no --user-data-dir means def.
+func sameInstanceArgv(argv []string, want, def string) bool {
+	got := userDataDirArg(argv)
+	if got == "" {
 		got = def
-	case got != "":
+	} else {
 		got, _ = filepath.Abs(got)
 	}
 	return filepath.Clean(got) == filepath.Clean(want)
-}
-
-// psUserDataDir is the --user-data-dir value in space-joined ps args, running to the next " --" so paths keep spaces.
-func psUserDataDir(args string) (string, bool) {
-	for _, sep := range []string{" --user-data-dir=", " --user-data-dir "} {
-		if _, v, ok := strings.Cut(" "+args, sep); ok {
-			v, _, _ = strings.Cut(v, " --")
-			return strings.TrimSpace(v), true
-		}
-	}
-	return "", false
 }
 
 // vsCodeDetach reruns `<agent> vscode --here` in its own session, logging to the state dir.

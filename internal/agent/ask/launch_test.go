@@ -137,3 +137,19 @@ func TestGatewayEnvIsolation(t *testing.T) {
 		t.Fatalf("clearGatewayEnv = %v", cleared)
 	}
 }
+
+func TestSameInstanceArgvWithPositionalWorkspace(t *testing.T) {
+	def := "/Users/test/Library/Application Support/Code"
+	if !sameInstanceArgv([]string{"--user-data-dir", "/tmp/profile", "/work/project"}, "/tmp/profile", def) {
+		t.Fatal("trailing positional workspace path broke --user-data-dir matching")
+	}
+	if !sameInstanceArgv([]string{"--user-data-dir=/tmp/my profile", "/work/project"}, "/tmp/my profile", def) {
+		t.Fatal("spaced --user-data-dir= with trailing workspace path failed to match")
+	}
+	if sameInstanceArgv([]string{"--user-data-dir", "/tmp/other", "/work/project"}, "/tmp/profile", def) {
+		t.Fatal("mismatched --user-data-dir matched")
+	}
+	if !sameInstanceArgv([]string{"/work/project"}, def, def) {
+		t.Fatal("default instance without --user-data-dir failed to match")
+	}
+}
