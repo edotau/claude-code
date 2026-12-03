@@ -62,7 +62,10 @@ var ideApps = map[string]ideApp{
 	},
 }
 
-const cleanMainWait = 10 * time.Second
+const (
+	cleanMainWait = 10 * time.Second
+	cleanMainPoll = 100 * time.Millisecond
+)
 
 // takeIDEApp strips --app <name> before "--"; default is "vscode".
 func takeIDEApp(args []string) (ideApp, []string, error) {
@@ -162,7 +165,7 @@ func bootstrapCleanIDE(app ideApp) (int, error) {
 		if pid := ideMain(app); pid != 0 {
 			return pid, nil
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(cleanMainPoll)
 	}
 	return 0, fmt.Errorf("%s main process did not become ready within %s", app.label, cleanMainWait)
 }
