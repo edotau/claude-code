@@ -310,7 +310,8 @@ type guidanceKey struct{}
 
 type guidancePrefetch struct {
 	cfg, cwd, task string
-	ch             chan string
+	block          string
+	done           chan struct{} // closed once block is set, so every lookup reads the same value
 }
 
 // prefetchGuidance starts the read-only guidance lookup alongside recall so both overlap sessionCap.
@@ -322,13 +323,12 @@ func prefetchGuidance(ctx context.Context, in *core.Input) context.Context {
 	if strings.HasPrefix(task, assets.RelayPromptMarker) {
 		return ctx
 	}
-	p := &guidancePrefetch{cfg: paths.ConfigDir(), cwd: in.CWD, task: task, ch: make(chan string, 1)}
+	p := &guidancePrefetch{cfg: paths.ConfigDir(), cwd: in.CWD, task: task, done: make(chan struct{})}
 	go func() {
-		b, err := instruction.GuidanceBlock(p.cfg, p.cwd, p.task)
-		if err != nil {
-			b = ""
+		defer close(p.done)
+		if b, err := instruction.GuidanceBlock(p.cfg, p.cwd, p.task); err == nil {
+			p.block = b
 		}
-		p.ch <- b
 	}()
 	return context.WithValue(ctx, guidanceKey{}, p)
 }
@@ -338,8 +338,8 @@ func guidanceLookup(ctx context.Context, cfg, cwd, task string) string {
 		t := time.NewTimer(250 * time.Millisecond)
 		defer t.Stop()
 		select {
-		case b := <-p.ch:
-			return b
+		case <-p.done:
+			return p.block
 		case <-t.C:
 			return ""
 		}
