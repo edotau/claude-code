@@ -634,9 +634,9 @@ func dropTrailingComma(out []byte) []byte {
 	return out
 }
 
-// ReplaceBlock swaps the begin..end block in content for block (empty removes it) or appends it; other text stays.
+// ReplaceBlock swaps the begin..end block (each marker a whole line) for block, empty removes it, else appends.
 func ReplaceBlock(content, begin, end, block string) (string, error) {
-	start := strings.Index(content, begin)
+	start := markerLine(content, begin, 0)
 	if start < 0 {
 		if block == "" {
 			return content, nil
@@ -646,15 +646,29 @@ func ReplaceBlock(content, begin, end, block string) (string, error) {
 		}
 		return content + block, nil
 	}
-	endRel := strings.Index(content[start:], end)
-	if endRel < 0 {
+	stop := markerLine(content, end, start)
+	if stop < 0 {
 		return "", fmt.Errorf("managed block start without its end marker %q", end)
 	}
-	stop := start + endRel + len(end)
-	if nl := strings.IndexByte(content[stop:], '\n'); nl >= 0 {
-		stop += nl + 1
-	} else {
-		stop = len(content)
+	stop += len(end)
+	if stop < len(content) {
+		stop++ // the end marker's newline
 	}
 	return content[:start] + block + content[stop:], nil
+}
+
+// markerLine is the offset of the first line at or after from that is exactly marker, else -1.
+func markerLine(content, marker string, from int) int {
+	for off := from; off <= len(content); {
+		line, _, _ := strings.Cut(content[off:], "\n")
+		if line == marker {
+			return off
+		}
+		next := strings.IndexByte(content[off:], '\n')
+		if next < 0 {
+			return -1
+		}
+		off += next + 1
+	}
+	return -1
 }

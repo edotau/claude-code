@@ -43,12 +43,11 @@ func vsCodeServer(name string, args []string, opts agent.LaunchOptions) int {
 			"rerun", name, filepath.Dir(file))
 	}
 	block := ""
-	if opts.ProfileFlag || opts.Overlay != "" {
-		self, err := os.Executable()
-		if err != nil {
+	if opts.ProfileFlag || opts.Overlay != "" { // the macOS rule: no typed route means the vendor login
+		var err error
+		if block, err = routedServerEnv(name, args, opts); err != nil {
 			return helptext.Fail("%s vscode: %v", name, err)
 		}
-		block = serverEnvBlock(self, name, launchFlagArgs(args), filepath.Join(paths.StateDir(), name+"-vscode.log"))
 	}
 	if opts.PrintEnv {
 		fmt.Printf("file     %s\n%s", file, block)
@@ -59,6 +58,21 @@ func vsCodeServer(name string, args []string, opts agent.LaunchOptions) int {
 	}
 	vsCodeServerNote(name, file, block != "")
 	return 0
+}
+
+// routedServerEnv checks the route resolves now, then is the block that re-resolves it at each server start.
+func routedServerEnv(name string, args []string, opts agent.LaunchOptions) (string, error) {
+	if _, err := agent.LaunchPlan(vsCodeFailover(opts), name, opts, nil); err != nil {
+		return "", err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(paths.StateDir(), 0o700); err != nil { // the block's 2>> fails without its directory
+		return "", err
+	}
+	return serverEnvBlock(self, name, launchFlagArgs(args), filepath.Join(paths.StateDir(), name+"-vscode.log")), nil
 }
 
 // launchFlagArgs keeps the route flags (profile, overlay, model and values) before any `--` for the startup line.

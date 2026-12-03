@@ -11,7 +11,7 @@ const userMode = os.FileMode(0o600) // a user's non-default mode that every rewr
 
 func TestWriteServerEnvKeepsUserLines(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "server-env-setup")
-	user := "# user setup\nexport NODE_EXTRA_CA_CERTS=/opt/bundle.pem\n"
+	user := "# user setup; see " + serverEnvBegin + " below\nexport NODE_EXTRA_CA_CERTS=/opt/bundle.pem\n"
 	if err := os.WriteFile(file, []byte(user), userMode); err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +19,7 @@ func TestWriteServerEnvKeepsUserLines(t *testing.T) {
 		writeOrFail(t, file, serverEnvBlock("/bin/cc", "gemini", []string{"--profile", profile}, "/tmp/log"))
 	}
 	got := readOrFail(t, file)
-	if !strings.HasPrefix(got, user) || strings.Count(got, serverEnvBegin) != 1 ||
+	if !strings.HasPrefix(got, user) || strings.Count(got, "\n"+serverEnvBegin+"\n") != 1 ||
 		!strings.Contains(got, `--server-env "$$" --profile qa 2>>`) {
 		t.Fatalf("after two writes, want the user's lines, one block, the qa route and the sourcing shell's pid:\n%s", got)
 	}
