@@ -12,6 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/driver/gemini"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -28,8 +29,14 @@ var serverEnvFile = func() string {
 	return filepath.Join(home, ".vscode-server", "server-env-setup")
 }
 
+// onWSL gates the server-env path; a var so tests run it off WSL.
+var onWSL = proc.OnWSL
+
 // vsCodeServer is `<agent> vscode` off macOS: route the WSL VS Code server through its startup script.
 func vsCodeServer(name string, args []string, opts agent.LaunchOptions) int {
+	if !onWSL() { // a Remote-SSH host has ~/.vscode-server too, but its server never reads server-env-setup
+		return helptext.Fail("%s vscode: macOS, or WSL with VS Code's WSL extension", name)
+	}
 	file := serverEnvFile()
 	if _, err := os.Stat(filepath.Dir(file)); err != nil {
 		return helptext.Fail("%s vscode: no VS Code server at %s; open a WSL window from VS Code once, then "+
