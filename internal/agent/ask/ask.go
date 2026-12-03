@@ -38,7 +38,7 @@ var askPage = helptext.Page{
 }
 
 // Cmd is `agents ask` with no session id and the `agents ask` page.
-func Cmd(args []string) int { return runCtx(context.Background(), args, os.Stdout) }
+func Cmd(args []string) int { return Dispatch(context.Background(), Request{Args: args}, os.Stdout) }
 
 // askRun is one ask invocation: its flags plus what the setup phases resolve.
 type askRun struct {
@@ -72,7 +72,9 @@ type askRun struct {
 	auto        string // the workspace databricks:auto picked for this run; "" when the confinement was not an auto pick
 	// a --job/--retry record's request, for its rotation and fallback-default marks
 	replayed    agent.RunOptions
-	carryVerify string // the verify a carrying parent passed, taken once at start
+	carryVerify string              // the verify a carrying parent passed, taken once at start
+	reqOv       agentconfig.Overlay // typed Request.Overlay when provided directly instead of --overlay
+	hasReqOv    bool
 }
 
 // parseAskArgs parses flags in any position; an unknown flag-looking word exits 2, and "--" ends the flags.
@@ -103,18 +105,22 @@ func envFallback(ctx context.Context) string {
 }
 
 // runCtx is Cmd under ctx, whose run values (a parent dispatch id) the new dispatch inherits.
-func runCtx(ctx context.Context, args []string, out io.Writer) (exit int) {
-	ctx, carried := takeCarryVerify(ctx) // before anything snapshots the env or spawns, so no descendant inherits it
-	fs, f, args, pos, code, done := parseAsk(args)
+func runCtx(ctx context.Context, args []string, out io.Writer) int {
+	return Dispatch(ctx, Request{Args: args}, out)
+}
+
+// runAsk executes a non-pipeline Request through the ask setup phases and execution engine.
+func runAsk(ctx context.Context, req Request, carried string, out io.Writer) (exit int) {
+	fs, f, args, pos, code, done := parseRequest(req, out)
 	if done {
 		return code
 	}
-	r := (&askRun{args: args, pos: pos, carryVerify: carried}).takeFlags(fs, f)
+	r := (&askRun{args: args, pos: pos, carryVerify: carried, reqOv: req.Overlay, hasReqOv: req.hasOverlay()}).takeFlags(fs, f)
 	c := &r.conf
 	if !r.typed("fallback") {
 		c.fallback = envFallback(ctx)
 		if !router.ValidFallback(c.fallback) {
-			return failAskCode(f.format, c.name, fmt.Errorf("%s=%q unknown (%s)", router.EnvFallback, c.fallback, strings.Join(route.FallbackModes, "|")), 2)
+			return failAskTo(out, f.format, c.name, fmt.Errorf("%s=%q unknown (%s)", router.EnvFallback, c.fallback, strings.Join(route.FallbackModes, "|")), 2)
 		}
 	}
 	if remote.IsSelf(c.host) { // --host naming this machine runs here
@@ -183,7 +189,7 @@ func (r *askRun) config() (int, bool) {
 	if r.stdinTaken() {
 		busy = "stdin is the overlay, so give the task as an argument"
 	}
-	ov, typed, inherited, err := LoadOverlays(r.ctx, r.f.overlay, busy)
+	ov, typed, inherited, err := r.loadRequestOverlays(busy)
 	if err == nil {
 		r.inherited = inherited
 		err = takeConfig(r, ov, typed)
@@ -216,8 +222,8 @@ func takeConfig(r *askRun, ov, typed agentconfig.Overlay) error {
 	f, c := r.f, &r.conf
 	fr := flagRoute(c)
 	r.flagRoute = !fr.IsZero()
-	fence := f.overlay == "" && proc.Value(r.ctx, route.OverlayVar) != "" // inherited from a parent dispatch
-	cmdTyped := f.overlay != ""
+	cmdTyped := r.hasTypedOverlay()
+	fence := !cmdTyped && proc.Value(r.ctx, route.OverlayVar) != "" // inherited from a parent dispatch
 	r.typedOv = typed
 	if cmdTyped {
 		if err := flagConflict(r.keys, c, f.identity, fr, typed); err != nil {

@@ -1,0 +1,206 @@
+package ask
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/edotau/claude-code/internal/agent/pipeline"
+	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/routing/agentconfig"
+)
+
+// Brief is a decoded task brief: its inline prompt and execution contract.
+type Brief struct {
+	Prompt string
+	Task   Task
+}
+
+// Request is one typed dispatch input: a pipeline, a brief, a direct task, or raw argv.
+type Request struct {
+	Args     []string
+	Brief    *Brief
+	Pipeline *pipeline.Pipeline
+	Overlay  agentconfig.Overlay
+	Prompt   string
+	Workdir  string
+	DryRun   bool
+}
+
+// Dispatch runs one typed request (pipeline, brief, direct task, or raw argv) and returns its exit code.
+func Dispatch(ctx context.Context, req Request, out io.Writer) int {
+	if out == nil {
+		out = os.Stdout
+	}
+	ctx, carried := takeCarryVerify(ctx) // before anything snapshots the env or spawns, so no descendant inherits it
+	if req.Pipeline != nil {
+		return runPipeline(ctx, *req.Pipeline, req.DryRun, out)
+	}
+	return runAsk(ctx, req, carried, out)
+}
+
+// runPipeline validates and runs a typed pipeline request, or prints its route plan under dry.
+func runPipeline(ctx context.Context, p pipeline.Pipeline, dry bool, out io.Writer) int {
+	if err := p.Validate(); err != nil {
+		return helptext.FailUsage("agents dispatch: %v", err)
+	}
+	in, err := pipelineScope(ctx, p)
+	if err != nil { // a pipeline naming a lane or base must never run in another checkout or on a floating range
+		return helptext.FailUsage("agents dispatch: %v", err)
+	}
+	if dry {
+		return pipelinePlan(p, out)
+	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	res, runErr := pipeline.Runner{Skill: in.skillAsk}.Run(ctx, p)
+	if err := helptext.WriteJSON(out, res); err != nil {
+		return helptext.Fail("agents dispatch: %v", err)
+	}
+	if runErr != nil {
+		return helptext.Fail("agents dispatch: %v", runErr)
+	}
+	if res.Status != pipeline.StatusPassed {
+		return 1
+	}
+	return 0
+}
+
+// hasOverlay reports whether req carries a non-zero typed overlay.
+func (req Request) hasOverlay() bool {
+	return !req.Overlay.Empty() || req.Overlay.Routed()
+}
+
+// isRawArgv reports a plain argv request with no typed request fields set.
+func (req Request) isRawArgv() bool {
+	return req.Brief == nil && req.Prompt == "" && req.Workdir == "" && !req.DryRun && !req.hasOverlay()
+}
+
+// hasTypedOverlay reports an overlay typed via --overlay or Request.Overlay.
+func (r *askRun) hasTypedOverlay() bool {
+	return r.f.overlay != "" || r.hasReqOv
+}
+
+// parseRequest resolves req into parsed flags, argv and positional prompt words.
+func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
+	if req.isRawArgv() {
+		return parseAsk(req.Args)
+	}
+	fs, f := askFlagSet()
+	pos, code, done := parseAskArgs(fs, req.Args)
+	f.cli = typedFlags(fs)
+	args := req.Args
+	if !done {
+		fs, f, args, pos, code, done = applyRequestBrief(fs, f, args, pos, req.Brief, out)
+	}
+	if !done && f.waves != "" && f.action == "" { // an action's own refusal names --waves
+		return fs, f, req.Args, pos, runWaves(f, req.Args), true
+	}
+	if done {
+		return fs, f, args, pos, code, true
+	}
+	pos, code, done = applyRequestPrompt(fs, f, args, pos, req.Prompt, out)
+	if done {
+		return fs, f, args, pos, code, true
+	}
+	applyRequestOverrides(f, req)
+	return fs, f, args, pos, 0, false
+}
+
+// applyRequestOverrides layers typed Request flags over parsed flags.
+func applyRequestOverrides(f *askFlags, req Request) {
+	if req.DryRun {
+		f.dryRun = true
+	}
+	if req.Workdir != "" && f.workdir == "" {
+		f.workdir = req.Workdir
+	}
+}
+
+// applyRequestBrief expands either a typed Brief or --brief onto the parsed flags.
+func applyRequestBrief(fs *flag.FlagSet, f *askFlags, args, pos []string, brief *Brief, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
+	if brief == nil {
+		if f.brief != "" {
+			return reparseBrief(f, args, pos)
+		}
+		return fs, f, args, pos, 0, false
+	}
+	if f.brief != "" {
+		return fs, f, args, nil, failAskTo(out, f.format, f.conf.name, errors.New("--brief cannot be combined with a brief file"), 2), true
+	}
+	return reparseTypedBrief(f, args, pos, *brief, out)
+}
+
+// reparseTypedBrief expands an already decoded Brief onto a fresh FlagSet without re-reading disk or stdin.
+func reparseTypedBrief(f *askFlags, args, pos []string, b Brief, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
+	var merged []string
+	var err error
+	if b.Task.Action != "" {
+		merged, err = args, takeAction(f, b.Task, b.Prompt, pos)
+	} else {
+		merged, err = withPrompt(f, args, args, pos, b.Prompt, b.Task)
+	}
+	if err != nil {
+		return nil, f, args, nil, failAskTo(out, f.format, f.conf.name, err, 2), true
+	}
+	fs, nf := askFlagSet()
+	pos, code, done := parseAskArgs(fs, merged)
+	nf.verify, nf.contract, nf.cli = f.verify, f.contract, f.cli
+	nf.action, nf.actionOwn = f.action, f.actionOwn
+	return fs, nf, merged, pos, code, done
+}
+
+// applyRequestPrompt installs a typed Prompt (bypassing bare-agent-word refusal) or checks bare positional words.
+func applyRequestPrompt(fs *flag.FlagSet, f *askFlags, args, pos []string, prompt string, out io.Writer) ([]string, int, bool) {
+	if prompt != "" {
+		if len(pos) > 0 {
+			return nil, failAskTo(out, f.format, f.conf.name, errors.New("prompt cannot be combined with positional task words"), 2), true
+		}
+		return []string{prompt}, 0, false
+	}
+	if err := refuseAgentWord(fs, args, pos); err != nil {
+		return nil, failAskTo(out, f.format, f.conf.name, err, 2), true
+	}
+	return pos, 0, false
+}
+
+// loadRequestOverlays loads stored/--overlay layers and derives any typed Request.Overlay into the merged document.
+func (r *askRun) loadRequestOverlays(busy string) (merged, typed, inherited agentconfig.Overlay, err error) {
+	if !r.hasReqOv {
+		return LoadOverlays(r.ctx, r.f.overlay, busy)
+	}
+	base, flagTyped, inherited, err := LoadOverlays(r.ctx, r.f.overlay, busy)
+	if err != nil {
+		return merged, typed, inherited, err
+	}
+	reqOv := localHost(r.reqOv)
+	if r.f.overlay == "" {
+		merged, err = base.Derive(settleTools(reqOv), agentconfig.HopAppend)
+		if err != nil {
+			return merged, reqOv, inherited, fmt.Errorf("overlay: %w", err)
+		}
+		merged.Schema = cmp.Or(merged.Schema, reqOv.Schema)
+		return localHost(merged), reqOv, inherited, nil
+	}
+	// Request overlay sits under CLI --overlay so explicit CLI flags/overlays win.
+	mid, err := inherited.Derive(settleTools(reqOv), agentconfig.HopAppend)
+	if err != nil {
+		return merged, typed, inherited, fmt.Errorf("overlay: %w", err)
+	}
+	merged, err = mid.Derive(settleTools(flagTyped), agentconfig.HopAppend)
+	if err != nil {
+		return merged, typed, inherited, fmt.Errorf("overlay: %w", err)
+	}
+	typed, err = reqOv.Derive(settleTools(flagTyped), agentconfig.HopAppend)
+	if err != nil {
+		return merged, typed, inherited, fmt.Errorf("overlay: %w", err)
+	}
+	merged.Schema = cmp.Or(merged.Schema, reqOv.Schema, flagTyped.Schema)
+	return localHost(merged), localHost(typed), inherited, nil
+}
