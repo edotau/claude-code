@@ -72,5 +72,5 @@ dispatch policies.
   inside numbered approvals (`safety-scan` denies for all sessions); removing restrictions/adding allows is
   auto-approved (`dispatch-policy-details.md` → Standing dispatch policies). Owner-made exception: R41.
 - **R41 New tests need the owner's yes:** `worktree land` refuses a lane that adds a test function (`Test`,
-  `Benchmark`, `Fuzz`, `Example`) until the owner approves it (`--allow-new-tests`); repairs, moved tests and tests
-  already on the branch pass (owner, 2026-12-03; `checkNewTests`).
+  `Benchmark`, `Fuzz`, `Example`) until the owner approves it (`--allow-new-tests`); a moved or rewritten test keeps its
+  name and passes, a new name needs the yes (owner, 2026-12-03; `checkNewTests`).

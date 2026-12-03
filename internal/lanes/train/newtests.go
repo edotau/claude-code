@@ -6,7 +6,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"path"
 	"slices"
 	"strings"
 	"unicode"
@@ -14,9 +13,6 @@ import (
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 )
-
-// testDecl keys one top-level test function by directory, package name (p and p_test differ) and name.
-type testDecl struct{ dir, pkg, name string }
 
 // testPrefixes are the go test function kinds; the name rule matches cmd/go's isTest.
 var testPrefixes = []string{"Test", "Benchmark", "Fuzz", "Example"}
@@ -32,7 +28,7 @@ func isTestName(name string) bool {
 	return false
 }
 
-// addedTests names the test functions base..tip adds in _test.go files; one moved with its body unchanged is not new.
+// addedTests names the test functions base..tip adds; one moved or rewritten keeps its name and is not new (R41).
 func addedTests(ctx context.Context, g *gitx.Runner, base, tip string) ([]string, error) {
 	changed, err := g.DiffNames(ctx, base, tip)
 	if err != nil {
@@ -42,43 +38,32 @@ func addedTests(ctx context.Context, g *gitx.Runner, base, tip string) ([]string
 	if len(changed) == 0 {
 		return nil, nil
 	}
-	before, err := testDeclsAt(ctx, g, base, changed)
+	before, err := testNamesAt(ctx, g, base, changed)
 	if err != nil {
 		return nil, err
 	}
-	after, err := testDeclsAt(ctx, g, tip, changed)
+	after, err := testNamesAt(ctx, g, tip, changed)
 	if err != nil {
 		return nil, err
-	}
-	removed := map[string][]string{} // name -> source of each declaration base had and tip dropped
-	for d, src := range before {
-		if _, ok := after[d]; !ok {
-			removed[d.name] = append(removed[d.name], src)
-		}
 	}
 	var names []string
-	for d, src := range after {
-		if _, ok := before[d]; ok {
-			continue
+	for name, n := range after {
+		if n > before[name] {
+			names = append(names, name)
 		}
-		if i := slices.Index(removed[d.name], src); i >= 0 { // each removal exempts one addition
-			removed[d.name] = slices.Delete(removed[d.name], i, i+1)
-			continue
-		}
-		names = append(names, path.Join(d.dir, d.name))
 	}
 	slices.Sort(names)
 	return names, nil
 }
 
-// testDeclsAt parses the paths that exist at rev and returns each top-level test function with its source text.
-func testDeclsAt(ctx context.Context, g *gitx.Runner, rev string, paths []string) (map[testDecl]string, error) {
+// testNamesAt parses the paths that exist at rev and counts each top-level test function name.
+func testNamesAt(ctx context.Context, g *gitx.Runner, rev string, paths []string) (map[string]int, error) {
 	args := append([]string{"--literal-pathspecs", "ls-tree", "-z", "--name-only", rev, "--"}, paths...)
 	out, err := g.Read(ctx, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list test files at %s: %w", rev, err)
 	}
-	decls := map[testDecl]string{}
+	names := map[string]int{}
 	for p := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
 		if p == "" {
 			continue
@@ -87,21 +72,17 @@ func testDeclsAt(ctx context.Context, g *gitx.Runner, rev string, paths []string
 		if err != nil {
 			return nil, fmt.Errorf("read %s at %s: %w", p, rev, err)
 		}
-		fset := token.NewFileSet()
-		f, err := parser.ParseFile(fset, p, src, parser.SkipObjectResolution)
+		f, err := parser.ParseFile(token.NewFileSet(), p, src, parser.SkipObjectResolution)
 		if err != nil {
 			return nil, fmt.Errorf("parse %s at %s: %w", p, rev, err)
 		}
 		for _, d := range f.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || !isTestName(fn.Name.Name) {
-				continue
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && isTestName(fn.Name.Name) {
+				names[fn.Name.Name]++
 			}
-			text := string(src[fset.Position(fn.Pos()).Offset:fset.Position(fn.End()).Offset])
-			decls[testDecl{dir: path.Dir(p), pkg: f.Name.Name, name: fn.Name.Name}] = text
 		}
 	}
-	return decls, nil
+	return names, nil
 }
 
 // checkNewTests refuses a lane adding unapproved test functions (R41); --no-verify and an unreadable diff do not pass.
