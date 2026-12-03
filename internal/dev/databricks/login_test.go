@@ -701,7 +701,8 @@ func TestBrowserLoginDefaultsToFirstRemoteHostOverSSHButSPMintStaysLocal(t *test
 	w := newRemoteWorld(t)
 	t.Setenv(remote.LoginRemoteEnv, "")
 	t.Setenv(providers.RemoteHostEnv, "box-a.example, box-b.example")
-	t.Setenv("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.1 22")
+	const clientPort = 50000 // the ssh client's ephemeral source port in SSH_CONNECTION
+	t.Setenv("SSH_CONNECTION", fmt.Sprintf("10.0.0.2 %d 10.0.0.1 22", clientPort))
 	if code, _, _ := hosttest.CaptureOutput(t, func() int { return login([]string{"-p", "dbx-rem"}) }); code != 0 ||
 		w.mints.Load() != 1 || len(w.forwards) != 0 || w.opensLocal.Load() != 0 {
 		t.Fatalf("sp mint: code %d mints %d forwards %v local opens %d", code, w.mints.Load(), w.forwards, w.opensLocal.Load())
