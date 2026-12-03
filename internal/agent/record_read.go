@@ -489,6 +489,11 @@ func scanChangedRecord(dir, name string, cutoff int64, probe []byte, settled *in
 	if max(fi.ModTime().UnixNano(), ctime) < cutoff || settled.Skip(name) {
 		return deltaHit{}
 	}
+	return readChangedRecord(p, id, name, fi, probe, settled)
+}
+
+// readChangedRecord reads and classifies one record file that passed the scanChangedRecord time gate.
+func readChangedRecord(p, id, name string, fi os.FileInfo, probe []byte, settled *inflight.Settled) deltaHit {
 	b, _, rerr := readInto(p, nil)
 	if rerr != nil {
 		if errors.Is(rerr, fs.ErrNotExist) {
