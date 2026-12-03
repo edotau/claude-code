@@ -329,7 +329,7 @@ func readQueryVec(model, query string) ([]float32, bool) {
 
 // writeQueryVec stores a complete vector atomically and trims the cache to queryVecMax files.
 func writeQueryVec(model, query string, vec []float32) {
-	if len(vec) == 0 || evalMode {
+	if len(vec) == 0 {
 		return
 	}
 	path := queryVecFile(model, query)
