@@ -87,6 +87,11 @@ type chatState struct {
 	themeName     string
 	width, height int
 	quit          bool
+	pal           chatPalette // built per theme change; renderChatFrame reads it instead of re-decoding palettes.json
+	lines         []chatLine  // wrapped transcript for linesFor at linesW, refreshed by reload and resize
+	linesFor      *worktree.ChatHistory
+	linesW        int
+	panelMark     time.Time // last MarkPanelActive call; PanelActive tolerates 15s, so touch every 5s
 }
 
 // RunMsgTUI runs the pure-Go full-screen chat panel directly against the local message store.
@@ -117,6 +122,7 @@ func runChatLoop(initialChat, reader string) error {
 	defer stop()
 	w, h := chatTermSize()
 	st := chatState{self: reader, chat: initialChat, themeName: "minimal", width: w, height: h}
+	st.pal = chatPaletteFor(st.themeName, true)
 	st.reload()
 	var prev bytes.Buffer
 	if err := chatDraw(&st, &prev, true); err != nil {
@@ -142,6 +148,7 @@ func chatEventLoop(ctx context.Context, st *chatState, prev *bytes.Buffer, keys 
 				return nil
 			}
 			st.handleKey(k)
+			drainChatKeys(st, keys) // a paste buffers many keys; only the last state is drawn
 			if st.quit {
 				return nil
 			}
@@ -153,8 +160,26 @@ func chatEventLoop(ctx context.Context, st *chatState, prev *bytes.Buffer, keys 
 	return nil
 }
 
+// drainChatKeys applies the keys already buffered on keys without blocking.
+func drainChatKeys(s *chatState, keys <-chan chatKey) {
+	for !s.quit {
+		select {
+		case k, ok := <-keys:
+			if !ok {
+				return
+			}
+			s.handleKey(k)
+		default:
+			return
+		}
+	}
+}
+
 func chatDraw(st *chatState, prev *bytes.Buffer, force bool) error {
 	st.width, st.height = chatTermSize()
+	if st.linesW != chatRightWidth(st.width) {
+		st.refreshLines()
+	}
 	frame := renderChatFrame(*st, time.Now(), true)
 	if !force && bytes.Equal(frame, prev.Bytes()) {
 		return nil
@@ -165,8 +190,27 @@ func chatDraw(st *chatState, prev *bytes.Buffer, force bool) error {
 	return err
 }
 
+// refreshLines re-wraps the history; relative ages in the lines depend on now, so reload runs it every tick.
+func (s *chatState) refreshLines() {
+	s.linesW = chatRightWidth(s.width)
+	s.linesFor = s.history
+	s.lines = chatLines(s.history, s.linesW, time.Now())
+}
+
+// wrapped returns the stored lines when they match the history and width, else wraps fresh.
+func (s chatState) wrapped(width int, now time.Time) []chatLine {
+	if s.linesFor == s.history && s.linesW == width {
+		return s.lines
+	}
+	return chatLines(s.history, width, now)
+}
+
 func (s *chatState) reload() {
-	worktree.MarkPanelActive()
+	defer s.refreshLines()
+	if time.Since(s.panelMark) >= 5*time.Second {
+		worktree.MarkPanelActive()
+		s.panelMark = time.Now()
+	}
 	if r, err := Roster(s.self); err == nil {
 		s.roster = r
 	} else {
@@ -298,11 +342,12 @@ func (s *chatState) toggleTheme() {
 	} else {
 		s.themeName = "gemini"
 	}
+	s.pal = chatPaletteFor(s.themeName, true)
 }
 
 func (s *chatState) scroll(delta int) {
 	bodyRows := max(3, s.height-7)
-	maxOff := max(0, len(chatLines(s.history, chatRightWidth(s.width), time.Now()))-bodyRows)
+	maxOff := max(0, len(s.wrapped(chatRightWidth(s.width), time.Now()))-bodyRows)
 	s.offset = min(max(s.offset+delta, 0), maxOff)
 }
 
@@ -504,16 +549,16 @@ var chatCtrlKeys = map[byte]chatKeyKind{
 }
 
 var chatEscSeqs = []struct {
-	seq  string
+	seq  []byte
 	kind chatKeyKind
 }{
-	{"\x1b[5~", ckPageUp}, {"\x1b[6~", ckPageDown},
-	{"\x1b[A", ckUp}, {"\x1bOA", ckUp}, {"\x1b[B", ckDown}, {"\x1bOB", ckDown},
+	{[]byte("\x1b[5~"), ckPageUp}, {[]byte("\x1b[6~"), ckPageDown},
+	{[]byte("\x1b[A"), ckUp}, {[]byte("\x1bOA"), ckUp}, {[]byte("\x1b[B"), ckDown}, {[]byte("\x1bOB"), ckDown},
 }
 
 func decodeChatKey(b []byte) (int, chatKey) {
 	for _, s := range chatEscSeqs {
-		if strings.HasPrefix(string(b), s.seq) {
+		if bytes.HasPrefix(b, s.seq) {
 			return len(s.seq), chatKey{kind: s.kind}
 		}
 	}
@@ -551,8 +596,9 @@ func chatEscLen(b []byte) (n int, whole bool) {
 	return 2 + end, true // not a final byte: the sequence ends before it
 }
 
-// chatWholeKeys is how many leading bytes of b are complete keys; the rest is a sequence or rune still arriving.
-func chatWholeKeys(b []byte) int {
+// chatWholeKeys is how many leading bytes of b are complete keys, plus those keys; the rest is still arriving.
+func chatWholeKeys(b []byte) (int, []chatKey) {
+	var keys []chatKey
 	i := 0
 	for i < len(b) {
 		rest := b[i:]
@@ -560,10 +606,13 @@ func chatWholeKeys(b []byte) int {
 		if _, whole := chatEscLen(rest); !whole || loneEsc || (rest[0] >= utf8.RuneSelf && !utf8.FullRune(rest)) {
 			break
 		}
-		n, _ := decodeChatKey(rest)
+		n, k := decodeChatKey(rest)
+		if k.kind != ckOther {
+			keys = append(keys, k)
+		}
 		i += n
 	}
-	return i
+	return i, keys
 }
 
 // chatEscWait is how long a cut rune or escape sequence (a lone ESC included) waits for its tail.
@@ -579,15 +628,20 @@ func chatPumpKeys(chunks <-chan []byte, ch chan<- chatKey) {
 			wait = time.After(chatEscWait)
 		}
 		whole, open := len(pending), true // on timeout or end of input, decode what is left as is
+		var keys []chatKey
 		select {
 		case b, ok := <-chunks:
-			if open = ok; ok {
+			open = ok
+			if ok {
 				pending = append(pending, b...)
-				whole = chatWholeKeys(pending)
+				whole, keys = chatWholeKeys(pending)
+			} else {
+				keys = decodeChatKeys(pending)
 			}
 		case <-wait:
+			keys = decodeChatKeys(pending)
 		}
-		for _, k := range decodeChatKeys(pending[:whole]) {
+		for _, k := range keys {
 			ch <- k
 		}
 		pending = append(pending[:0], pending[whole:]...)

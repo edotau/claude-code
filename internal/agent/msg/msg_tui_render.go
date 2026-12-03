@@ -123,7 +123,10 @@ func chatRightWidth(total int) int {
 // renderChatFrame builds one full screen frame in memory with cursor-home and per-line clear escapes.
 func renderChatFrame(st chatState, now time.Time, colorOn bool) []byte {
 	w, h := max(st.width, 50), max(st.height, 12)
-	pal := chatPaletteFor(st.themeName, colorOn)
+	pal := st.pal
+	if pal.on != colorOn {
+		pal = chatPaletteFor(st.themeName, colorOn) // state built without a stored palette
+	}
 	sideW := chatSideWidth(w)
 	rightW := max(24, w-sideW-1)
 	left := renderSidebar(st, sideW, h, pal)
@@ -360,7 +363,7 @@ func chatLines(h *worktree.ChatHistory, width int, now time.Time) []chatLine {
 }
 
 func renderTranscript(st chatState, width, rows int, now time.Time, pal chatPalette) []string {
-	lines := chatLines(st.history, width, now)
+	lines := st.wrapped(width, now)
 	end := max(0, len(lines)-st.offset)
 	start := max(0, end-rows)
 	shown := lines[start:end]

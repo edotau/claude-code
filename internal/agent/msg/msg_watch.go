@@ -41,8 +41,12 @@ func WatchMsg(chat, from, format string, limit int, peek bool) int {
 
 func streamMsgWatch(ctx context.Context, w io.Writer, chat, reader, format string, limit int, peek bool, every time.Duration) error {
 	var last []byte
+	var marked time.Time // PanelActive tolerates 15s, so touch the marker every 5s
 	emit := func() error {
-		worktree.MarkPanelActive()
+		if time.Since(marked) >= 5*time.Second {
+			worktree.MarkPanelActive()
+			marked = time.Now()
+		}
 		ev, sig, err := watchSnapshot(chat, reader, limit, peek)
 		if err != nil {
 			return err
