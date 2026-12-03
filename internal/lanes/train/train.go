@@ -65,6 +65,7 @@ type Config struct {
 	NoClean, NoVerify                              bool
 	CustomGate                                     string
 	SkipReviewCheck                                bool
+	AllowNewTests                                  bool // the owner approved the lane's added test functions (R41)
 	Out                                            io.Writer
 }
 

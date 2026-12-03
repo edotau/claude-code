@@ -68,6 +68,10 @@ func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem
 }
 
 func (t *Train) stageOneItem(ctx context.Context, cur string, it QueueItem) (string, *Outcome, error) {
+	if blocked, reason := t.checkNewTests(ctx, it); blocked {
+		out, err := t.ejectQueued(ctx, it, Outcome{Lane: it.Lane, BeforeOID: cur, Reason: reason})
+		return "", &out, err
+	}
 	if blocked, reason := t.checkReviewBlocked(ctx, it); blocked {
 		out, err := t.ejectQueued(ctx, it, Outcome{Lane: it.Lane, BeforeOID: cur, Reason: reason, ReviewBlocked: true})
 		return "", &out, err

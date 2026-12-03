@@ -70,4 +70,7 @@ dispatch policies.
   drop.
 - **R40 No new restrictions:** drop any proposed deny/block/refusal/hold/ask/gate/wait/threshold/restored guard even
   inside numbered approvals (`safety-scan` denies for all sessions); removing restrictions/adding allows is
-  auto-approved (`dispatch-policy-details.md` → Standing dispatch policies).
+  auto-approved (`dispatch-policy-details.md` → Standing dispatch policies). Owner-made exception: R41.
+- **R41 New tests need the owner's yes:** `worktree land` refuses a lane that adds a test function (`Test`,
+  `Benchmark`, `Fuzz`, `Example`) until the owner approves it (`--allow-new-tests`); repairs, moved tests and tests
+  already on the branch pass (owner, 2026-12-03; `checkNewTests`).

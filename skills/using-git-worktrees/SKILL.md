@@ -30,7 +30,7 @@ Check `claude-code worktree <verb> -h`.
 | `pr`, `checks`, `comment` | Origin-host PR and CI operations; use each subcommand's help. |
 
 `commit --type <t>` supplies the Conventional type when `-m` is omitted; the named task supplies the subject.
-`land` flags: `--drain`, `--verify <cmd>`, `--target <branch>`, `--dry-run`,
+`land` flags: `--drain`, `--verify <cmd>`, `--allow-new-tests` (R41), `--target <branch>`, `--dry-run`,
 `--resolve-agent <agent>`, `--no-clean`, `--no-verify` (skips gate, ledger and land test).
 Flags go before the lane name: `worktree land --no-clean <name>`; flags after it are not parsed and the
 command fails with "give exactly one name (--drain takes none)".

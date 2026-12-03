@@ -31,13 +31,13 @@ const exitLaneConflict = 3
 // laneLandOpts carries the parsed `worktree land` flags into the merge train.
 type laneLandOpts struct {
 	Name, Target, Verify, ResolveAgent string
-	Drain, NoClean, NoVerify           bool
+	Drain, NoClean, NoVerify, NewTests bool
 }
 
-func newLaneLandOpts(rest []string, drain bool, target, verify, resolveAgent string, noClean, noVerify bool) laneLandOpts {
+func newLaneLandOpts(rest []string, drain bool, target, verify, resolveAgent string, noClean, noVerify, newTests bool) laneLandOpts {
 	o := laneLandOpts{
 		Target: target, Verify: verify, ResolveAgent: resolveAgent,
-		Drain: drain, NoClean: noClean, NoVerify: noVerify,
+		Drain: drain, NoClean: noClean, NoVerify: noVerify, NewTests: newTests,
 	}
 	if !drain {
 		o.Name = rest[0]
@@ -113,6 +113,7 @@ func laneLandRun(ctx context.Context, repo *worktree.Repo, o laneLandOpts) int {
 		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir,
 		TargetBranch: o.Target, NoClean: o.NoClean, NoVerify: o.NoVerify,
 		CustomGate: o.Verify, SkipReviewCheck: !hasLaneReviewNotes(ctx, store.MainDir), Out: os.Stderr,
+		AllowNewTests: o.NewTests,
 	}
 	var landed, ejected []train.Outcome
 	var queuedOnly bool
