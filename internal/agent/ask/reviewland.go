@@ -171,13 +171,13 @@ func AcceptResolvedFinal(ctx context.Context, laneDir, mainDir, tipOID string) (
 		return 0, nil
 	}
 	last := st.Rounds[len(st.Rounds)-1]
-	if last.Phase != phaseFinal || last.ran() == 0 {
+	if last.Phase != phaseFinal || last.ran() == 0 || !finalCovers(ctx, st, last.ReviewedSHA, laneDir, tipOID) {
 		return 0, nil
 	}
 	resolved := 0
 	for _, f := range last.Findings {
 		switch {
-		case !f.serious(defaultFixBar):
+		case !f.serious(defaultFixBar) && !f.serious(cmp.Or(st.Bar, defaultFixBar)): // below the land bar and the round's own
 		case f.Resolution == "":
 			return 0, nil // still open: the land bar holds as before
 		default:
@@ -190,14 +190,26 @@ func AcceptResolvedFinal(ctx context.Context, laneDir, mainDir, tipOID string) (
 	return resolved, recordLaneVerdict(ctx, mainDir, laneBaseOID(ctx, laneDir, mainDir, tipOID), tipOID, &reviewLoop{st: st})
 }
 
+// finalCovers ties a final round to the change being landed: same repo and lane base, and a tip built on what it read.
+func finalCovers(ctx context.Context, st reviewFile, reviewed, laneDir, tipOID string) bool {
+	g := gitx.New(laneDir)
+	base, err := g.RevParse(ctx, refs.WorktreeBaseRef)
+	if err != nil || base != cmp.Or(st.Base, st.Head) || reviewed == "" || st.sameRepo(ctx, laneDir) != nil {
+		return false
+	}
+	on, err := g.IsAncestor(ctx, reviewed, tipOID)
+	return err == nil && on
+}
+
 // newestLedger is the most recently updated ledger opened in checkout dir.
 func newestLedger(dir string) (reviewFile, bool) {
 	var best reviewFile
+	dir = paths.CanonDeep(dir)
 	files, _ := filepath.Glob(filepath.Join(reviewDir(), "*.json"))
 	for _, path := range files {
 		b, err := os.ReadFile(path)
 		var st reviewFile
-		if err != nil || decodeTree(b, &st) == "" || paths.CanonDeep(st.Tree) != paths.CanonDeep(dir) {
+		if err != nil || decodeTree(b, &st) == "" || paths.CanonDeep(st.Tree) != dir {
 			continue
 		}
 		if best.ID == "" || st.Updated.After(best.Updated) {
