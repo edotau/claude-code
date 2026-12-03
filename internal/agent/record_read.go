@@ -563,14 +563,19 @@ func advanceActiveDelta(dir string, recent []Record, stopped map[string]bool, be
 		if failed || !snapHeld(dir, before, gen) {
 			return nil
 		}
-		for id := range stopped { // a failed unlink stays for readActiveMarkers' lazy removal
-			if id != "" && filepath.Base(id) == id && id != "." && id != ".." {
-				_ = os.Remove(filepath.Join(activeDir(dir), id+".json"))
-			}
-		}
+		removeStoppedMarkers(dir, stopped)
 		certifyAt(dir, before.ModTime())
 		return nil
 	})
+}
+
+// removeStoppedMarkers unlinks markers of stopped ids; a failed unlink stays for readActiveMarkers' lazy removal.
+func removeStoppedMarkers(dir string, stopped map[string]bool) {
+	for id := range stopped {
+		if id != "" && filepath.Base(id) == id && id != "." && id != ".." {
+			_ = os.Remove(filepath.Join(activeDir(dir), id+".json"))
+		}
+	}
 }
 
 // seedActiveIndex reconciles markers from a fresh snapshot taken under the active-index lock.
