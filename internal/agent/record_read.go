@@ -492,7 +492,7 @@ func scanChangedRecord(dir, name string, cutoff int64, probe []byte, settled *in
 		if errors.Is(rerr, fs.ErrNotExist) {
 			return deltaHit{stopped: id}
 		}
-		if !errors.Is(rerr, errNotRegular) && !settledOld(fi) {
+		if !errors.Is(rerr, errNotRegular) {
 			return deltaHit{failed: true}
 		}
 		return deltaHit{}
@@ -747,7 +747,7 @@ func readNamesComplete(dir string, names []string, needle string) ([]Record, boo
 		}
 		b, _, rerr := readInto(filepath.Join(dir, n), nil)
 		if rerr != nil {
-			if !errors.Is(rerr, fs.ErrNotExist) && !errors.Is(rerr, errNotRegular) && !oldAt(dir, n) {
+			if !errors.Is(rerr, fs.ErrNotExist) && !errors.Is(rerr, errNotRegular) {
 				failed.Store(true)
 			}
 			return nil, nil
