@@ -31,9 +31,15 @@ func TestOpenRouteDecisionOrder(t *testing.T) {
 		{"", OpenSignIn, true, true, "desktop"}, {"", OpenView, true, false, "vscode"},
 		{"", OpenView, false, false, "desktop"}, {"", OpenView, false, true, "print"},
 	} {
-		if got := openRoute(tc.b, tc.purpose, tc.vscode, tc.ssh); got != tc.want {
+		if got := openRoute(tc.b, tc.purpose, tc.vscode, tc.ssh, false); got != tc.want {
 			t.Errorf("openRoute(%q, %v, vscode=%v, ssh=%v) = %q, want %q", tc.b, tc.purpose, tc.vscode, tc.ssh, got, tc.want)
 		}
+	}
+}
+
+func TestOpenRouteOnWSLSkipsTheVSCodeClient(t *testing.T) {
+	if got := openRoute("", OpenView, true, true, true); got != "desktop" {
+		t.Errorf("WSL view with a VS Code client over SSH = %q, want desktop", got)
 	}
 }
 
@@ -65,7 +71,7 @@ func TestDeviceHostURL(t *testing.T) {
 			purpose = OpenSignIn
 		}
 		want := map[bool]string{true: "desktop", false: "vscode"}[purpose == OpenSignIn]
-		if got := openRoute("", purpose, true, true); got != want {
+		if got := openRoute("", purpose, true, true, false); got != want {
 			t.Errorf("route %q = %q, want %q", u, got, want)
 		}
 	}
