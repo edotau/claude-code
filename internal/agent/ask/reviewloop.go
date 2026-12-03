@@ -1060,9 +1060,17 @@ func goPackages(ctx context.Context, root, cwd, base string) ([]string, error) {
 	return pkgs, nil
 }
 
+// landRecorded reports whether the ledger holds both the land-test and land stages, so a vanished lane means landed.
+func (d *reviewLoop) landRecorded() bool {
+	has := func(stage string) bool {
+		return slices.ContainsFunc(slices.Concat(d.st.Stages, d.stageTimes), func(t stageTime) bool { return t.Stage == stage })
+	}
+	return has(stageLandTest) && has(stageLand)
+}
+
 // testCommand is the one test run the main session owes: the Go packages the ledger's diff touches.
 func (d *reviewLoop) testCommand(ctx context.Context) string {
-	if _, err := os.Stat(d.cwd); errors.Is(err, os.ErrNotExist) { // --land removed the lane after its land test
+	if _, err := os.Stat(d.cwd); errors.Is(err, os.ErrNotExist) && d.landRecorded() { // --land removed the lane
 		return "none (lane landed; the land test ran)"
 	}
 	pkgs, err := goPackages(ctx, d.root, d.cwd, cmp.Or(d.st.Base, d.st.Head))
