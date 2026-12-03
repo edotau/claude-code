@@ -223,11 +223,16 @@ func TestRunningRecentActiveIndexLifecycleAndFallback(t *testing.T) {
 	dir := paths.DispatchDir()
 	base := time.Date(2026, 11, 27, 10, 0, 0, 0, time.UTC)
 	r1 := saveRunning(t, "codex", "one", base)
+	settleCoarseDir(t, dir)
+	if !indexedExists(dir) {
+		ReconcileActive(dir)
+	}
 	r2 := saveRunning(t, "claude", "two", base.Add(time.Minute))
 	if !indexedExists(dir) {
 		t.Fatal("Save of second record dropped active/.indexed watermark")
 	}
 	r3 := ClaimRecord("gemini", RunOptions{Prompt: "three"}, base.Add(2*time.Minute))
+	settleCoarseDir(t, dir)
 	wantRunning(t, []string{r3.ID, r2.ID, r1.ID})
 	if !indexSynced(dir) {
 		t.Fatal("RunningRecent did not advance active/.indexed after delta scan")
@@ -256,6 +261,7 @@ func TestRunningRecentDeltaCatchesBackdatedAndConcurrentRawWrites(t *testing.T) 
 	if err := os.Chtimes(filepath.Join(dir, raw.ID+".json"), old, old); err != nil {
 		t.Fatal(err)
 	}
+	settleCoarseDir(t, dir)
 	wantRunning(t, []string{raw.ID, r1.ID})
 	if !indexSynced(dir) {
 		t.Fatal("delta scan did not advance active/.indexed after quiet catchup")
@@ -309,6 +315,7 @@ func TestRunningRecentUnreadableRecordBlocksCertification(t *testing.T) {
 	if err := os.Chmod(rawPath, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	settleCoarseDir(t, dir)
 	wantRunning(t, []string{raw.ID, r1.ID})
 	if !indexSynced(dir) {
 		t.Fatal("RunningRecent did not certify .indexed after record became readable")
@@ -345,6 +352,18 @@ func checkWholeSecondMtimeRacyWindow(t *testing.T, dir string) {
 	certifyAt(dir, settled)
 	if !activeIndexValid(dir) {
 		t.Fatal("activeIndexValid rejected a settled whole-second mtime past RacyWindow")
+	}
+}
+
+func settleCoarseDir(t *testing.T, dir string) {
+	t.Helper()
+	dfi, err := os.Stat(dir)
+	if err != nil || dfi.ModTime().Nanosecond() != 0 {
+		return
+	}
+	past := time.Now().Add(-paths.RacyWindow - time.Second).Truncate(time.Second)
+	if err := os.Chtimes(dir, past, past); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -395,6 +414,10 @@ func TestSaveDoesNotCertifyStaleIndex(t *testing.T) {
 	setConfigDir(t)
 	dir := paths.DispatchDir()
 	r := saveRunning(t, "codex", "one", time.Date(2026, 11, 27, 13, 0, 0, 0, time.UTC))
+	settleCoarseDir(t, dir)
+	if !indexedExists(dir) {
+		ReconcileActive(dir)
+	}
 	if _, err := os.Stat(indexedPath(dir)); err != nil {
 		t.Fatalf("first Save did not stamp .indexed: %v", err)
 	}
@@ -572,6 +595,7 @@ func claimLiveDuringRebuild(t *testing.T, dir, id string) {
 // wantRawSaveLeavesIndexStale adds an unindexed running record, Saves another, and requires .indexed to stay uncertified.
 func wantRawSaveLeavesIndexStale(t *testing.T, dir string, r Record) {
 	t.Helper()
+	settleCoarseDir(t, dir)
 	ReconcileActive(dir)
 	if _, err := os.Stat(indexedPath(dir)); err != nil {
 		t.Fatalf("reconcile did not stamp .indexed: %v", err)

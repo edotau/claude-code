@@ -563,19 +563,27 @@ func advanceActiveDelta(dir string, recent []Record, stopped map[string]bool, be
 		if failed || !snapHeld(dir, before, gen) {
 			return nil
 		}
-		removeStoppedMarkers(dir, stopped)
+		if !removeStoppedMarkers(dir, stopped) || !snapHeld(dir, before, gen) {
+			return nil
+		}
 		certifyAt(dir, before.ModTime())
+		if !snapHeld(dir, before, gen) {
+			dropActiveIndexed(dir)
+		}
 		return nil
 	})
 }
 
-// removeStoppedMarkers unlinks markers of stopped ids; a failed unlink stays for readActiveMarkers' lazy removal.
-func removeStoppedMarkers(dir string, stopped map[string]bool) {
+// removeStoppedMarkers unlinks markers of stopped ids; false means an unexpected removal failure occurred.
+func removeStoppedMarkers(dir string, stopped map[string]bool) bool {
 	for id := range stopped {
 		if id != "" && filepath.Base(id) == id && id != "." && id != ".." {
-			_ = os.Remove(filepath.Join(activeDir(dir), id+".json"))
+			if err := os.Remove(filepath.Join(activeDir(dir), id+".json")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return false
+			}
 		}
 	}
+	return true
 }
 
 // seedActiveIndex reconciles markers from a fresh snapshot taken under the active-index lock.
@@ -652,22 +660,19 @@ func markerWant(dir string, running []Record) (map[string]bool, bool) {
 	return want, failed
 }
 
-// dropStaleMarkers removes active markers not in want; false means a removal failed and the index is unsafe.
+// dropStaleMarkers removes active markers not in want and orphaned .indexed-* temp files in one ReadDir pass.
 func dropStaleMarkers(dir string, want map[string]bool) bool {
-	names, err := recordNames(activeDir(dir))
+	entries, err := os.ReadDir(activeDir(dir))
 	if err != nil {
-		return false
+		return errors.Is(err, fs.ErrNotExist)
 	}
-	// Sweep temp files a crashed certifyAt left between CreateTemp and Rename.
-	if ents, derr := os.ReadDir(activeDir(dir)); derr == nil {
-		for _, e := range ents {
-			if strings.HasPrefix(e.Name(), ".indexed-") {
-				_ = os.Remove(filepath.Join(activeDir(dir), e.Name()))
-			}
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".indexed-") {
+			_ = os.Remove(filepath.Join(activeDir(dir), name))
+			continue
 		}
-	}
-	for _, name := range names {
-		if want[name] {
+		if !strings.HasSuffix(name, ".json") || want[name] {
 			continue
 		}
 		if err := os.Remove(filepath.Join(activeDir(dir), name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
