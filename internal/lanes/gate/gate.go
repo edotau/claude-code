@@ -234,7 +234,7 @@ func runBuildAndVet(ctx context.Context, dir string, budget int, full bool, pkgs
 }
 
 func (g *Gate) executeGoTests(ctx context.Context, rc goRunCtx) Result {
-	limit := slowLimitOrDefault(rc.opt.SlowLimit)
+	limit := loadScaledLimit(ctx, slowLimitOrDefault(rc.opt.SlowLimit))
 	uncached, cachedTimings, stampKeys := g.filterStamps(ctx, rc, limit)
 	timings := slices.Clone(cachedTimings)
 	var testErr error
@@ -531,6 +531,15 @@ func formatSlowErr(slow []PackageTiming, limit time.Duration) error {
 		names[i] = fmt.Sprintf("%s (%s)", s.Package, s.Elapsed.Round(time.Millisecond))
 	}
 	return fmt.Errorf("gate: packages exceeded slow limit %s (R21): %s", limit, strings.Join(names, ", "))
+}
+
+// loadScaledLimit stretches limit by one-minute load per CPU when that is above 1 (R21); unknown load keeps it.
+func loadScaledLimit(ctx context.Context, limit time.Duration) time.Duration {
+	_, load, err := proc.QuietMachine(ctx, 0)
+	if perCPU := load / float64(runtime.NumCPU()); err == nil && perCPU > 1 {
+		return time.Duration(float64(limit) * perCPU)
+	}
+	return limit
 }
 
 func slowLimitOrDefault(d time.Duration) time.Duration {
