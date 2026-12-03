@@ -90,7 +90,7 @@ func claudePlan(ctx context.Context, o agent.LaunchOptions, args []string) (agen
 		return agent.Plan{}, err
 	}
 	plan.Argv = append(plan.Argv, args...)
-	setLane(&plan, laneName(ctx, o, args))
+	setLaneOrResume(ctx, &plan, o, args)
 	plan.Keep = o.KeepEnv
 	dropHeadlessEntrypoint(&plan, args)
 	keepShellEndpoint(ctx, &plan, o)
@@ -106,7 +106,7 @@ var laneFlags = []string{"-w", "--worktree", "-p", "--print", "-r", "--resume", 
 
 // laneName names the quick lane an interactive main-checkout session enters; no `--worktree` (needs workspace trust).
 func laneName(ctx context.Context, o agent.LaunchOptions, args []string) string {
-	if o.Dispatch || o.Resumed || !LaneMode(ctx) || typesLaneFlag(args) || !inMainCheckout() {
+	if o.Dispatch || o.Resumed || !QuickLaneMode(ctx) || typesLaneFlag(args) || !inMainCheckout() {
 		return ""
 	}
 	id, err := newSessionID() // its first 6 hex digits are random
@@ -126,14 +126,27 @@ func inMainCheckout() bool {
 	return top != "" && top == main
 }
 
-// LaneMode is WORKTREE_MODE (process env, else vault env) not off, false or 0.
-func LaneMode(ctx context.Context) bool {
+func worktreeModeValue(ctx context.Context) string {
 	v := strings.TrimSpace(proc.Value(ctx, worktreeModeEnv))
 	if v == "" {
 		v = strings.TrimSpace(providers.CustomEnv()[worktreeModeEnv])
 	}
-	switch strings.ToLower(v) {
+	return strings.ToLower(v)
+}
+
+// LaneMode is WORKTREE_MODE (process env, else vault env) not off, false or 0 (true for lanes and agents).
+func LaneMode(ctx context.Context) bool {
+	switch worktreeModeValue(ctx) {
 	case "off", "false", "0":
+		return false
+	}
+	return true
+}
+
+// QuickLaneMode enables interactive quick-* auto-lanes; off, false, 0 and agents keep interactive sessions on main.
+func QuickLaneMode(ctx context.Context) bool {
+	switch worktreeModeValue(ctx) {
+	case "off", "false", "0", "agents":
 		return false
 	}
 	return true

@@ -1237,11 +1237,13 @@ func laneCheckout(t *testing.T, linked bool) {
 func TestLaneModeEnvPrecedence(t *testing.T) {
 	hermetic(t, "")
 	for _, c := range []struct {
-		env, vault string
-		want       bool
+		env, vault      string
+		want, wantQuick bool
 	}{
-		{"", "", true}, {"lanes", "", true}, {"off", "", false}, {"FALSE", "", false}, {"0", "", false},
-		{"", "off", false}, {"lanes", "off", true}, {"off", "lanes", false},
+		{"", "", true, true}, {"lanes", "", true, true}, {"agents", "", true, false}, {"AGENTS", "", true, false},
+		{"off", "", false, false}, {"FALSE", "", false, false}, {"0", "", false, false},
+		{"", "off", false, false}, {"", "agents", true, false}, {"lanes", "agents", true, true},
+		{"lanes", "off", true, true}, {"off", "lanes", false, false},
 	} {
 		vaulttest.Put(t, vault.Env, worktreeModeEnv, "") // no previous case's vault value can leak in
 		if c.vault != "" {
@@ -1250,6 +1252,9 @@ func TestLaneModeEnvPrecedence(t *testing.T) {
 		ctx := proc.WithValues(t.Context(), proc.Values{worktreeModeEnv: c.env})
 		if got := LaneMode(ctx); got != c.want {
 			t.Errorf("env %q vault %q: LaneMode = %v, want %v", c.env, c.vault, got, c.want)
+		}
+		if got := QuickLaneMode(ctx); got != c.wantQuick {
+			t.Errorf("env %q vault %q: QuickLaneMode = %v, want %v", c.env, c.vault, got, c.wantQuick)
 		}
 	}
 }
@@ -1305,6 +1310,10 @@ func TestLaneNameDisabledModeAndLinkedCheckout(t *testing.T) {
 	off := proc.WithValues(t.Context(), proc.Values{worktreeModeEnv: "off"})
 	if got := laneName(off, agent.LaunchOptions{}, nil); got != "" {
 		t.Errorf("WORKTREE_MODE=off: laneName = %q", got)
+	}
+	agentsOnly := proc.WithValues(t.Context(), proc.Values{worktreeModeEnv: "agents"})
+	if got := laneName(agentsOnly, agent.LaunchOptions{}, nil); got != "" {
+		t.Errorf("WORKTREE_MODE=agents: laneName = %q", got)
 	}
 	laneCheckout(t, true)
 	if got := laneName(t.Context(), agent.LaunchOptions{}, nil); got != "" {

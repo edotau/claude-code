@@ -44,11 +44,15 @@ func intoLane(name string) error {
 	}
 	spawnQuickSweep(cwd)
 	dest := out.Path
+	return chdirLane(dest, "entered quick lane "+name)
+}
+
+func chdirLane(dest, label string) error {
 	if err := proc.Chdir(dest); err != nil {
 		return err
 	}
 	if envErr := proc.Setenv("PWD", dest); envErr != nil {
-		fmt.Fprintf(os.Stderr, "claude-code: entered quick lane %s but PWD not updated (%v)\n", name, envErr)
+		fmt.Fprintf(os.Stderr, "claude-code: %s but PWD not updated (%v)\n", label, envErr)
 	}
 	return nil
 }
