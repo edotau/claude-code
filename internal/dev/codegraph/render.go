@@ -338,7 +338,7 @@ function render() {
   m.appendChild(el('path', { d: 'M 0 1 L 10 5 L 0 9 z', fill: '#64748b' }));
   defs.appendChild(m);
   const clip = el('clipPath', { id: 'nclip' });
-  clip.appendChild(el('rect', { width: 230, height: 52 }));
+  clip.appendChild(el('rect', { width: 219, height: 52 }));
   defs.appendChild(clip);
   svg.appendChild(defs);
 
