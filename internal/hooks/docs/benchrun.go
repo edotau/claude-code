@@ -698,17 +698,16 @@ exec "$bin" "$1" "$2" "$snapshot" "$4"
 
 // HEAD may have advanced past sha when the asynchronous commit hook runs.
 func primaryTrunkHead(ctx context.Context, top, sha string) string {
-	out, err := proc.RunGit(ctx, top, "rev-parse", sha+"^{commit}", "--git-dir", "--git-common-dir")
+	// one call: commit, gitdir, common dir, HEAD's sha and HEAD's branch ("HEAD" when detached)
+	out, err := proc.RunGit(ctx, top, "rev-parse", sha+"^{commit}", "--git-dir", "--git-common-dir", "HEAD", "--abbrev-ref", "HEAD")
 	rows := strings.Fields(out)
-	if err != nil || len(rows) != 3 || !strings.HasPrefix(rows[0], sha) || rows[1] != rows[2] {
+	if err != nil || len(rows) != 5 || !strings.HasPrefix(rows[0], sha) || rows[1] != rows[2] || rows[4] != "main" && rows[4] != "master" {
 		return ""
 	}
-	branch, err := proc.RunGit(ctx, top, "symbolic-ref", "--short", "HEAD")
-	if b := strings.TrimSpace(branch); err != nil || b != "main" && b != "master" {
-		return ""
-	}
-	if _, err := proc.RunGit(ctx, top, "merge-base", "--is-ancestor", rows[0], "HEAD"); err != nil {
-		return ""
+	if rows[0] != rows[3] { // a fast-forward's tip is HEAD itself: no history walk
+		if _, err := proc.RunGit(ctx, top, "merge-base", "--is-ancestor", rows[0], "HEAD"); err != nil {
+			return ""
+		}
 	}
 	return rows[0]
 }

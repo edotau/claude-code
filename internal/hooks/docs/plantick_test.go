@@ -572,10 +572,11 @@ func BenchmarkPlanTickAfterFastForward(b *testing.B) {
 	calls := gitShim(b)
 	n := 0
 	b.ReportAllocs()
+	b.ResetTimer() // benchTickRepo's branch setup is not the tick
 	for i := 0; i < b.N; i++ {
 		b.StopTimer()
 		git("checkout", "-q", "lane-000")
-		_ = os.WriteFile(filepath.Join(repo, "a", "one.go"), []byte(fmt.Sprintf("package a\n\nvar X = %d\n", i)), 0o644)
+		_ = os.WriteFile(filepath.Join(repo, "a", "one.go"), fmt.Appendf(nil, "package a\n\nvar X = %d\n", i), 0o644)
 		git("commit", "-q", "-am", "x\n\nTask: "+time.Now().Format(time.DateOnly)+"-widgets 1.1")
 		git("checkout", "-q", "main")
 		git("merge", "-q", "--ff-only", "lane-000")
