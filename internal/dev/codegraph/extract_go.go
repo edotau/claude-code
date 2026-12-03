@@ -66,7 +66,8 @@ func (GoExtractor) Extract(ctx context.Context, absPath, relPath, module string)
 		return FileFacts{}, err
 	}
 	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, absPath, nil, parser.SkipObjectResolution)
+	// Object resolution stays on: selectorCall needs Ident.Obj to tell a shadowing local from an import name.
+	f, err := parser.ParseFile(fset, absPath, nil, 0)
 	if err != nil {
 		return FileFacts{}, err
 	}
@@ -105,12 +106,31 @@ func extractSymbols(fset *token.FileSet, f *ast.File) []Symbol {
 				Name: d.Name.Name, Kind: "func", Exported: d.Name.IsExported(), Line: fset.Position(d.Pos()).Line,
 			})
 		case *ast.GenDecl:
-			for _, s := range d.Specs {
-				if t, ok := s.(*ast.TypeSpec); ok {
-					out = append(out, Symbol{
-						Name: t.Name.Name, Kind: "type", Exported: t.Name.IsExported(), Line: fset.Position(t.Pos()).Line,
-					})
-				}
+			out = append(out, genDeclSymbols(fset, d)...)
+		}
+	}
+	return out
+}
+
+// genDeclSymbols returns the type, const and var names of one top-level declaration, skipping blanks.
+func genDeclSymbols(fset *token.FileSet, d *ast.GenDecl) []Symbol {
+	kind := "var"
+	if d.Tok == token.CONST {
+		kind = "const"
+	}
+	var out []Symbol
+	for _, s := range d.Specs {
+		var names []*ast.Ident
+		specKind := kind
+		switch s := s.(type) {
+		case *ast.TypeSpec:
+			names, specKind = []*ast.Ident{s.Name}, "type"
+		case *ast.ValueSpec:
+			names = s.Names
+		}
+		for _, n := range names {
+			if n.Name != "_" {
+				out = append(out, Symbol{Name: n.Name, Kind: specKind, Exported: n.IsExported(), Line: fset.Position(n.Pos()).Line})
 			}
 		}
 	}
@@ -178,31 +198,72 @@ func extractImportSpecs(f *ast.File, module string, isTest bool) (imported, inte
 	return imported, internalLocals, edges
 }
 
-func extractBodyEdges(f *ast.File, relPath string, imported, internalLocals map[string]string, isTest bool) []Edge {
-	var out []Edge
+// bodyScope is one inspected top-level region: a func body or a package-level var/const initializer list.
+type bodyScope struct {
+	owner string
+	nodes []ast.Node
+}
+
+// topLevelScopes returns func bodies and package-level var/const initializers, labeled by func or first spec name.
+func topLevelScopes(f *ast.File) []bodyScope {
+	var out []bodyScope
 	for _, d := range f.Decls {
-		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Body == nil {
-			continue
+		switch d := d.(type) {
+		case *ast.FuncDecl:
+			if d.Body != nil {
+				out = append(out, bodyScope{owner: d.Name.Name, nodes: []ast.Node{d.Body}})
+			}
+		case *ast.GenDecl:
+			out = append(out, valueScopes(d)...)
 		}
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			local, name := selectorCall(n)
-			if local == "" {
-				return true
-			}
-			if !isTest && sideEffectPkgs[imported[local]] {
-				label := "[" + relPath + ":" + fn.Name.Name + "] calls " + imported[local] + "." + name
-				out = append(out, Edge{DstPkg: imported[local], Kind: edgeSideEff, Label: label})
-			}
-			if dstPkg, ok := internalLocals[local]; ok {
-				out = append(out, Edge{DstPkg: dstPkg, Kind: edgeSymRef, Label: name, Weight: 0.5})
-			}
-			return true
-		})
 	}
 	return out
 }
 
+// valueScopes returns one scope per initialized var/const spec, labeled by the spec's first name.
+func valueScopes(d *ast.GenDecl) []bodyScope {
+	if d.Tok != token.VAR && d.Tok != token.CONST {
+		return nil
+	}
+	var out []bodyScope
+	for _, s := range d.Specs {
+		vs, ok := s.(*ast.ValueSpec)
+		if !ok || len(vs.Values) == 0 || len(vs.Names) == 0 {
+			continue
+		}
+		sc := bodyScope{owner: vs.Names[0].Name}
+		for _, v := range vs.Values {
+			sc.nodes = append(sc.nodes, v)
+		}
+		out = append(out, sc)
+	}
+	return out
+}
+
+func extractBodyEdges(f *ast.File, relPath string, imported, internalLocals map[string]string, isTest bool) []Edge {
+	var out []Edge
+	for _, sc := range topLevelScopes(f) {
+		for _, node := range sc.nodes {
+			ast.Inspect(node, func(n ast.Node) bool {
+				local, name := selectorCall(n)
+				if local == "" {
+					return true
+				}
+				if !isTest && sideEffectPkgs[imported[local]] {
+					label := "[" + relPath + ":" + sc.owner + "] calls " + imported[local] + "." + name
+					out = append(out, Edge{DstPkg: imported[local], Kind: edgeSideEff, Label: label})
+				}
+				if dstPkg, ok := internalLocals[local]; ok {
+					out = append(out, Edge{DstPkg: dstPkg, Kind: edgeSymRef, Label: name, Weight: 0.5})
+				}
+				return true
+			})
+		}
+	}
+	return out
+}
+
+// selectorCall returns pkg.Name only for an unresolved (Obj == nil) ident: an import, never a shadowing local.
 func selectorCall(n ast.Node) (pkg, name string) {
 	call, ok := n.(*ast.CallExpr)
 	if !ok {
@@ -212,7 +273,7 @@ func selectorCall(n ast.Node) (pkg, name string) {
 	if !ok {
 		return "", ""
 	}
-	if id, ok := sel.X.(*ast.Ident); ok {
+	if id, ok := sel.X.(*ast.Ident); ok && id.Obj == nil {
 		return id.Name, sel.Sel.Name
 	}
 	return "", ""

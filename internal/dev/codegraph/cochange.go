@@ -17,6 +17,7 @@ const (
 	cochangeMaxFiles = 30
 	cochangeMinCount = 2
 	cochangeTimeout  = 5 * time.Second
+	cochangeMarker   = "---"
 )
 
 type cochangePair struct {
@@ -35,11 +36,13 @@ func (g *Graph) syncCochange(ctx context.Context) (bool, error) {
 	if head == "" || g.metaValue(ctx, "cochange_head") == head {
 		return false, nil
 	}
-	lines, ok, _ := proc.Git(tctx, g.root, "log", "-n", strconv.Itoa(cochangeLookback), "--no-merges", "--pretty=format:---", "--name-only")
-	if !ok {
+	// -z with quotePath off keeps path bytes verbatim; each commit opens with a NUL-delimited "---" marker field.
+	out, err := proc.RunGitRaw(tctx, g.root, "-c", "core.quotePath=false", "log", "-z", "-n", strconv.Itoa(cochangeLookback),
+		"--no-merges", "--pretty=format:%x00"+cochangeMarker+"%x00", "--name-only")
+	if err != nil {
 		return false, nil
 	}
-	counts := tallyCochange(lines)
+	counts := tallyCochange(cochangeFields(out))
 	if err := g.writeCochange(ctx, head, counts); err != nil {
 		return false, err
 	}
@@ -54,12 +57,23 @@ func (g *Graph) metaValue(ctx context.Context, key string) string {
 	return val
 }
 
-func tallyCochange(lines []string) map[cochangePair]int {
+// cochangeFields splits git log -z output on NUL, dropping only git's newline after each commit marker.
+func cochangeFields(out string) []string {
+	fields := strings.Split(out, "\x00")
+	for i := 1; i < len(fields); i++ {
+		if fields[i-1] == cochangeMarker {
+			fields[i] = strings.TrimPrefix(fields[i], "\n")
+		}
+	}
+	return fields
+}
+
+// tallyCochange counts file pairs per commit; fields hold cochangeMarker between commits and raw paths.
+func tallyCochange(fields []string) map[cochangePair]int {
 	counts := map[cochangePair]int{}
 	var batch []string
-	for _, raw := range lines {
-		s := strings.TrimSpace(raw)
-		if s == "---" {
+	for _, s := range fields {
+		if s == cochangeMarker {
 			addCommitPairs(counts, batch)
 			batch = batch[:0]
 			continue
@@ -84,7 +98,7 @@ func cleanCochangePath(s string) string {
 }
 
 func addCommitPairs(counts map[cochangePair]int, batch []string) {
-	if len(batch) < 2 || len(batch) > cochangeMaxFiles {
+	if len(batch) < 2 {
 		return
 	}
 	unique := dedupStrings(slices.Clone(batch))

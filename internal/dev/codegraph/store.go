@@ -24,13 +24,15 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
+// DefaultMaxSyncFiles is the SyncWith file cap when SyncOpts.MaxFiles is zero.
+const DefaultMaxSyncFiles = 20000
+
 const (
-	graphBusyWait       = 2 * time.Second
-	defaultMaxSyncFiles = 20000
-	edgeImport          = "import"
-	edgeTestImp         = "test_import"
-	edgeSymRef          = "symbol_ref"
-	edgeSideEff         = "side_effect"
+	graphBusyWait = 2 * time.Second
+	edgeImport    = "import"
+	edgeTestImp   = "test_import"
+	edgeSymRef    = "symbol_ref"
+	edgeSideEff   = "side_effect"
 )
 
 // ErrRuntime marks infrastructure, SQLite, or filesystem errors from codegraph operations.
@@ -196,9 +198,10 @@ func (g *Graph) SyncWith(ctx context.Context, opts SyncOpts) (SyncStats, error) 
 	if err != nil {
 		return stats, err
 	}
-	listed, stats.Truncated = g.capFiles(listed, opts.MaxFiles)
-	stats.TotalFiles = len(listed)
-	changed, deleted, forceAll, err := g.pendingFiles(ctx, listed)
+	var capped []string
+	capped, stats.Truncated = g.capFiles(listed, opts.MaxFiles)
+	stats.TotalFiles = len(capped)
+	changed, deleted, forceAll, err := g.pendingFiles(ctx, capped, listed[len(capped):])
 	if err != nil {
 		return stats, err
 	}
@@ -222,24 +225,31 @@ func (g *Graph) SyncWith(ctx context.Context, opts SyncOpts) (SyncStats, error) 
 	return stats, nil
 }
 
-// pendingFiles diffs listed against stored stamps; forceAll is set when the Go module path changed.
-func (g *Graph) pendingFiles(ctx context.Context, listed []string) (changed []workFile, deleted []string, forceAll bool, err error) {
+// pendingFiles diffs listed against stored stamps (forceAll: module changed); beyondCap rows are never purged.
+func (g *Graph) pendingFiles(ctx context.Context, listed, beyondCap []string) (changed []workFile, deleted []string, forceAll bool, err error) {
 	stored, err := g.storedStamps(ctx)
 	if err != nil {
-		return nil, nil, false, err
+		return nil, nil, false, fmt.Errorf("%w stored stamps: %w", ErrRuntime, err)
 	}
 	forceAll = g.moduleChanged(ctx)
 	changed, deleted, err = diffFiles(g.root, listed, stored, forceAll)
 	if err != nil {
 		return nil, nil, false, fmt.Errorf("%w stat: %w", ErrRuntime, err)
 	}
+	if len(beyondCap) > 0 {
+		cut := make(map[string]bool, len(beyondCap))
+		for _, rel := range beyondCap {
+			cut[rel] = true
+		}
+		deleted = slices.DeleteFunc(deleted, func(p string) bool { return cut[p] })
+	}
 	return changed, deleted, forceAll, nil
 }
 
-// capFiles truncates listed to max (default defaultMaxSyncFiles), records g.truncated and reports whether it cut.
+// capFiles truncates listed to max (default DefaultMaxSyncFiles), records g.truncated and reports whether it cut.
 func (g *Graph) capFiles(listed []string, max int) ([]string, bool) {
 	if max <= 0 {
-		max = defaultMaxSyncFiles
+		max = DefaultMaxSyncFiles
 	}
 	g.truncated = 0
 	if len(listed) <= max {

@@ -391,12 +391,60 @@ func packStragglers(ug *unitGraph, clusters [][]int, targetParts, maxPkgs int) [
 			}
 		}
 		if bestI < 0 {
-			break
+			if !canDissolve(clusters, targetParts, maxPkgs) {
+				break
+			}
+			clusters = dissolveSmallest(ug, clusters, maxPkgs)
+			continue
 		}
 		clusters[bestI] = append(clusters[bestI], clusters[bestJ]...)
 		clusters = slices.Delete(clusters, bestJ, bestJ+1)
 	}
 	return clusters
+}
+
+// canDissolve reports whether every unit still fits targetParts clusters of maxPkgs when no pair can merge whole.
+func canDissolve(clusters [][]int, targetParts, maxPkgs int) bool {
+	total := 0
+	for _, c := range clusters {
+		total += len(c)
+	}
+	return len(clusters) > targetParts && total <= targetParts*maxPkgs
+}
+
+// dissolveSmallest moves the smallest cluster's units one at a time into the room-having cluster of best affinity.
+func dissolveSmallest(ug *unitGraph, clusters [][]int, maxPkgs int) [][]int {
+	small := 0
+	for i, c := range clusters {
+		if len(c) < len(clusters[small]) {
+			small = i
+		}
+	}
+	units := slices.Sorted(slices.Values(clusters[small]))
+	clusters = slices.Delete(clusters, small, small+1)
+	for _, u := range units {
+		best := bestRoomCluster(ug, clusters, u, maxPkgs) // canDissolve guarantees some cluster has room
+		clusters[best] = append(clusters[best], u)
+	}
+	return clusters
+}
+
+// bestRoomCluster picks the cluster under maxPkgs with the highest edge weight to u (ties: smaller, then lower index).
+func bestRoomCluster(ug *unitGraph, clusters [][]int, u, maxPkgs int) int {
+	best, bestW := -1, -1.0
+	for ci, c := range clusters {
+		if len(c) >= maxPkgs {
+			continue
+		}
+		w := 0.0
+		for _, v := range c {
+			w += ug.effW[u][v]
+		}
+		if best < 0 || w > bestW || (w == bestW && len(c) < len(clusters[best])) {
+			best, bestW = ci, w
+		}
+	}
+	return best
 }
 
 func sharedPrefixDepth(a, b string) int {
@@ -476,19 +524,25 @@ func commonDir(dirs []string) string {
 
 // BlastRadius returns files/packages impacted within depth hops of seeds via reverse imports and co-change.
 func (g *Graph) BlastRadius(ctx context.Context, seeds []string, depth int) ([]Impact, error) {
-	revImp, err := g.loadReverseImports(ctx)
-	if err != nil {
-		return nil, err
-	}
-	coMap, err := g.loadCochangeMap(ctx)
-	if err != nil {
-		return nil, err
-	}
-	indexed, err := g.loadIndexedFiles(ctx)
+	revImp, coMap, indexed, err := g.loadBlastInputs(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return blastFrom(parseOwnSpec(seeds, indexed), depth, revImp, coMap), nil
+}
+
+// loadBlastInputs reads reverse imports, co-change and indexed files; a database error wraps ErrRuntime.
+func (g *Graph) loadBlastInputs(ctx context.Context) (revImp, coMap map[string][]string, indexed []string, err error) {
+	if revImp, err = g.loadReverseImports(ctx); err != nil {
+		return nil, nil, nil, fmt.Errorf("%w reverse imports: %w", ErrRuntime, err)
+	}
+	if coMap, err = g.loadCochangeMap(ctx); err != nil {
+		return nil, nil, nil, fmt.Errorf("%w cochange: %w", ErrRuntime, err)
+	}
+	if indexed, err = g.loadIndexedFiles(ctx); err != nil {
+		return nil, nil, nil, fmt.Errorf("%w indexed files: %w", ErrRuntime, err)
+	}
+	return revImp, coMap, indexed, nil
 }
 
 type ownSpec struct {
@@ -531,22 +585,22 @@ func parseOwnSpec(owns, indexed []string) ownSpec {
 	return s
 }
 
-// addOwn files clean as a dir prefix (isDir), an exact file (isFile) or, failing both, an exact dir.
+// addOwn files clean as a dir prefix (isDir), an exact file (isFile) or, failing both, an exact non-recursive dir.
 func (s *ownSpec) addOwn(clean string, isDir, isFile bool) {
 	switch {
 	case isDir:
+		s.prefixes = append(s.prefixes, clean)
+		s.seedDirs[clean] = true
 	case isFile:
 		s.exactFiles[clean] = true
 		s.seedFiles[clean] = true
 		if strings.HasSuffix(clean, ".go") {
 			s.seedDirs[path.Dir(clean)] = true
 		}
-		return
 	default:
 		s.exactDirs[clean] = true
+		s.seedDirs[clean] = true
 	}
-	s.prefixes = append(s.prefixes, clean)
-	s.seedDirs[clean] = true
 }
 
 func indexedSets(indexed []string) (files, dirs map[string]bool) {
@@ -647,7 +701,7 @@ func (g *Graph) loadIndexedFiles(ctx context.Context) ([]string, error) {
 }
 
 func (g *Graph) loadReverseImports(ctx context.Context) (map[string][]string, error) {
-	rows, err := g.db.QueryContext(ctx, `SELECT src_file, dst_pkg FROM edges WHERE kind = ?`, edgeImport)
+	rows, err := g.db.QueryContext(ctx, `SELECT src_file, dst_pkg FROM edges WHERE kind IN (?, ?)`, edgeImport, edgeTestImp)
 	if err != nil {
 		return nil, err
 	}
@@ -693,15 +747,7 @@ func (g *Graph) IndirectOverlaps(ctx context.Context, tasks []TaskOwns, depth in
 	if len(tasks) < 2 {
 		return nil, nil
 	}
-	revImp, err := g.loadReverseImports(ctx)
-	if err != nil {
-		return nil, err
-	}
-	coMap, err := g.loadCochangeMap(ctx)
-	if err != nil {
-		return nil, err
-	}
-	indexed, err := g.loadIndexedFiles(ctx)
+	revImp, coMap, indexed, err := g.loadBlastInputs(ctx)
 	if err != nil {
 		return nil, err
 	}

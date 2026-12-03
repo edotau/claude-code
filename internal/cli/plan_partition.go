@@ -38,10 +38,12 @@ type planPartitionPreview struct {
 	Dispatch string             `json:"wave_1_dispatch"`
 }
 
-func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, useGraph bool) int {
+// loadPlanPartition resolves and partitions the plan; a non-zero code is the CLI exit status.
+func loadPlanPartition(file string, useGraph bool) (plans.PlanPartition, int) {
+	var p plans.PlanPartition
 	cwd, err := os.Getwd()
 	if err != nil {
-		return helptext.Fail("plan partition: %v", err)
+		return p, helptext.Fail("plan partition: %v", err)
 	}
 	top, _ := paths.CheckoutOf(cwd)
 	if useGraph && top == "" {
@@ -49,7 +51,7 @@ func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, useGraph bool
 	}
 	file, err = plans.ResolvePlan(top, file)
 	if err != nil {
-		return helptext.FailUsage("plan partition: %v", err)
+		return p, helptext.FailUsage("plan partition: %v", err)
 	}
 	if useGraph {
 		p, err = plans.PartitionPlanGraph(file, top)
@@ -67,12 +69,9 @@ func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, useGraph bool
 }
 
 func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, useGraph bool) int {
-	cwd, err := os.Getwd()
-	if err != nil {
-		if errors.Is(err, codegraph.ErrRuntime) {
-			return helptext.Fail("plan partition: %v", err)
-		}
-		return helptext.FailUsage("plan partition: %v", err)
+	p, code := loadPlanPartition(file, useGraph)
+	if code != 0 {
+		return code
 	}
 	args, err := rf.Args()
 	if err != nil {

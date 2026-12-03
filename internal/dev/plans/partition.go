@@ -90,6 +90,8 @@ type GraphMetrics struct {
 	NonHubIntraEdges int      `json:"non_hub_intra_edges"`
 	NonHubCrossEdges int      `json:"non_hub_cross_edges"`
 	Hubs             []string `json:"hubs,omitempty"`
+	Truncated        bool     `json:"truncated,omitempty"` // the index hit the sync file cap: coupling may be undercounted
+	Warning          string   `json:"warning,omitempty"`
 }
 
 // PartitionResult is deterministic for an unchanged filesystem; Large never blocks partitioning.
@@ -107,6 +109,7 @@ type PartitionResult struct {
 	SubtreeIdx []wire.SubtreeContract `json:"subtree_index,omitempty"` // per-directory skeleton: Go fills path, interface, side effects, key files
 	Graph      *GraphMetrics          `json:"graph,omitempty"`         // populated by PartitionGraph: coupling metrics and detected hubs
 	dirs       []string               // directories named as inputs: only these may render as a whole-directory own
+	truncated  bool                   // the synced graph hit the codegraph file cap
 }
 
 // Partition treats every regular file as source, including tests and docs, without an extension whitelist.
@@ -137,10 +140,11 @@ func partitionCore(repoRoot string, inputs []string, useGraph bool) (PartitionRe
 		return result, nil
 	}
 	ctx := context.Background()
-	g, err := maybeOpenGraph(ctx, repoRoot, files, useGraph)
+	g, stats, err := maybeOpenGraph(ctx, repoRoot, files, useGraph)
 	if err != nil {
 		return result, err
 	}
+	result.truncated = stats.Truncated
 	if g != nil {
 		defer g.Close()
 	}
@@ -154,15 +158,15 @@ func partitionCore(repoRoot string, inputs []string, useGraph bool) (PartitionRe
 	return result, partitionDisjoint(result.Partitions)
 }
 
-func maybeOpenGraph(ctx context.Context, repoRoot string, files []string, useGraph bool) (*codegraph.Graph, error) {
+func maybeOpenGraph(ctx context.Context, repoRoot string, files []string, useGraph bool) (*codegraph.Graph, codegraph.SyncStats, error) {
 	if !useGraph && !hasProdGo(files) {
-		return nil, nil
+		return nil, codegraph.SyncStats{}, nil
 	}
-	g, err := openSyncedGraph(ctx, repoRoot, useGraph)
+	g, stats, err := openSyncedGraph(ctx, repoRoot, useGraph)
 	if err != nil && !useGraph {
-		return nil, nil
+		return nil, codegraph.SyncStats{}, nil
 	}
-	return g, err
+	return g, stats, err
 }
 
 func validatePartitionRoot(repoRoot string) error {
@@ -207,6 +211,10 @@ func (r *PartitionResult) assignPartitions(ctx context.Context, g *codegraph.Gra
 			NonHubIntraEdges: cut.NonHubIntraEdges,
 			NonHubCrossEdges: cut.NonHubCrossEdges,
 			Hubs:             cut.Hubs,
+			Truncated:        r.truncated,
+		}
+		if r.truncated {
+			r.Graph.Warning = truncatedGraphNote
 		}
 	} else {
 		r.Partitions = partitionChunks(partitionRoots(base, files))
@@ -215,24 +223,32 @@ func (r *PartitionResult) assignPartitions(ctx context.Context, g *codegraph.Gra
 	return nil
 }
 
-func openSyncedGraph(ctx context.Context, repoRoot string, withCochange bool) (*codegraph.Graph, error) {
+// truncatedGraphNote warns that graph results cover only the files indexed before the sync cap.
+var truncatedGraphNote = fmt.Sprintf("codegraph index stopped at the %d-file cap; edges and indirect overlaps "+
+	"involving unindexed files are missing", codegraph.DefaultMaxSyncFiles)
+
+// openSyncedGraph returns the synced graph and its SyncStats; Truncated marks an incomplete index.
+func openSyncedGraph(ctx context.Context, repoRoot string, withCochange bool) (*codegraph.Graph, codegraph.SyncStats, error) {
 	var (
-		g   *codegraph.Graph
-		err error
+		g     *codegraph.Graph
+		stats codegraph.SyncStats
+		err   error
 	)
+	// A CheckoutOf error or empty top means a non-git root, which intentionally indexes in memory.
 	if top, _ := paths.CheckoutOf(repoRoot); top != "" {
 		g, err = codegraph.Open(ctx, repoRoot)
 	} else {
 		g, err = codegraph.OpenMemory(ctx, repoRoot)
 	}
 	if err != nil {
-		return nil, err
+		return nil, stats, err
 	}
-	if _, err := g.SyncWith(ctx, codegraph.SyncOpts{SkipCochange: !withCochange}); err != nil {
+	stats, err = g.SyncWith(ctx, codegraph.SyncOpts{SkipCochange: !withCochange})
+	if err != nil {
 		_ = g.Close()
-		return nil, err
+		return nil, stats, err
 	}
-	return g, nil
+	return g, stats, nil
 }
 
 // Strategy is the execution plan Go derives from the counts; the model may override it only with a reason.
@@ -689,23 +705,22 @@ func PartitionPlanGraph(file, repoRoot string) (PlanPartition, error) {
 	if err != nil || repoRoot == "" {
 		return r, err
 	}
+	// Indirect is optional annotation: a graph that cannot sync or answer leaves a note, not a failed partition.
 	ctx := context.Background()
-	g, err := openSyncedGraph(ctx, repoRoot, true)
+	g, stats, err := openSyncedGraph(ctx, repoRoot, true)
 	if err != nil {
-		return r, err
+		r.Notes = append(r.Notes, fmt.Sprintf("codegraph unavailable: %v", err))
+		return r, nil
 	}
 	defer g.Close()
-	var openTasks []codegraph.TaskOwns
-	blocked := map[string][]string{}
-	for _, t := range r.Tasks {
-		if !t.Done {
-			openTasks = append(openTasks, codegraph.TaskOwns{ID: t.ID, Owns: t.Owns})
-			blocked[t.ID] = t.BlockedBy
-		}
+	if stats.Truncated {
+		r.Notes = append(r.Notes, truncatedGraphNote)
 	}
+	openTasks, blocked := r.openTaskOwns()
 	overlaps, err := g.IndirectOverlaps(ctx, openTasks, 1)
 	if err != nil {
-		return r, err
+		r.Notes = append(r.Notes, fmt.Sprintf("codegraph unavailable: %v", err))
+		return r, nil
 	}
 	laneOf := r.partitionLaneIDs()
 	for _, ov := range overlaps {
@@ -715,6 +730,19 @@ func PartitionPlanGraph(file, repoRoot string) (PlanPartition, error) {
 		r.Indirect = append(r.Indirect, ov)
 	}
 	return r, nil
+}
+
+// openTaskOwns returns the open tasks' owns and their Blocked by lists, keyed by task ID.
+func (r PlanPartition) openTaskOwns() ([]codegraph.TaskOwns, map[string][]string) {
+	var openTasks []codegraph.TaskOwns
+	blocked := map[string][]string{}
+	for _, t := range r.Tasks {
+		if !t.Done {
+			openTasks = append(openTasks, codegraph.TaskOwns{ID: t.ID, Owns: t.Owns})
+			blocked[t.ID] = t.BlockedBy
+		}
+	}
+	return openTasks, blocked
 }
 
 func isSerializedByBlocker(blocked map[string][]string, a, b string) bool {
