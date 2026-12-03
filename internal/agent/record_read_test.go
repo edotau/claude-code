@@ -280,6 +280,41 @@ func TestRunningRecentDeltaCatchesBackdatedAndConcurrentRawWrites(t *testing.T) 
 	wantRunning(t, []string{mid.ID, r2.ID, raw.ID, r1.ID})
 }
 
+func TestRunningRecentUnreadableRecordBlocksCertification(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores chmod 000")
+	}
+	setConfigDir(t)
+	dir := paths.DispatchDir()
+	base := time.Date(2026, 11, 27, 15, 0, 0, 0, time.UTC)
+	r1 := saveRunning(t, "codex", "one", base)
+	ReconcileActive(dir)
+	raw := NewRecord("claude", RunOptions{Prompt: "unreadable"}, base.Add(time.Minute))
+	writeEncodedRaw(t, raw, "running")
+	rawPath := filepath.Join(dir, raw.ID+".json")
+	if err := os.Chmod(rawPath, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(rawPath, 0o600) })
+	if _, err := RunningRecent(AllRecords); err != nil {
+		t.Fatal(err)
+	}
+	if activeIndexValid(dir) {
+		t.Fatal("RunningRecent certified .indexed over an unreadable running record")
+	}
+	ReconcileActive(dir)
+	if activeIndexValid(dir) {
+		t.Fatal("ReconcileActive certified .indexed over an unreadable running record")
+	}
+	if err := os.Chmod(rawPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantRunning(t, []string{raw.ID, r1.ID})
+	if !activeIndexValid(dir) {
+		t.Fatal("RunningRecent did not certify .indexed after record became readable")
+	}
+}
+
 func TestReconcileActiveRepairsDrift(t *testing.T) {
 	setConfigDir(t)
 	dir := paths.DispatchDir()
@@ -353,7 +388,7 @@ func BenchmarkRunningRecentActiveIndex(b *testing.B) {
 		if err := os.WriteFile(filepath.Join(dir, rec.ID+".json"), body, 0o600); err != nil {
 			b.Fatal(err)
 		}
-		syncActiveMarker(dir, rec.ID, running[i], true)
+		syncActiveMarker(dir, rec.ID, running[i])
 	}
 	if got, err := RunningRecent(AllRecords); err != nil || len(got) != len(running) {
 		b.Fatalf("RunningRecent = %d records, %v; want %d", len(got), err, len(running))
@@ -492,7 +527,7 @@ func claimLiveDuringRebuild(t *testing.T, dir, id string) {
 	}
 }
 
-// wantRawSaveDropsIndex adds an unindexed running record, Saves another, and requires the index to be dropped.
+// wantRawSaveDropsIndex adds an unindexed running record, Saves another, and requires .indexed to stay uncertified.
 func wantRawSaveDropsIndex(t *testing.T, dir string, r Record) {
 	t.Helper()
 	ReconcileActive(dir)
@@ -508,8 +543,8 @@ func wantRawSaveDropsIndex(t *testing.T, dir string, r Record) {
 	}
 	r.Request.Prompt = "again"
 	fixtureRecord(t, r)
-	if _, err := os.Stat(indexedPath(dir)); !os.IsNotExist(err) {
-		t.Fatalf("Save certified a stale index over raw fixture: %v", err)
+	if activeIndexValid(dir) {
+		t.Fatal("Save certified a stale index over raw fixture")
 	}
 	got, err := RunningRecent(AllRecords)
 	if err != nil || len(got) != 2 {

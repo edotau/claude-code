@@ -309,7 +309,6 @@ func claimRecord(rec Record) Record {
 	if os.MkdirAll(dir, 0o700) != nil {
 		return rec
 	}
-	keepWatermark := watermarkKept(dir)
 	for {
 		body, err := rec.encode()
 		if err != nil {
@@ -327,7 +326,7 @@ func claimRecord(rec Record) Record {
 		_ = os.Remove(tmp.Name())
 		if err == nil {
 			noteActiveGen()
-			syncActiveMarker(dir, rec.ID, rec.Status == "running", keepWatermark)
+			syncActiveMarker(dir, rec.ID, rec.Status == "running")
 			return rec
 		}
 		if !errors.Is(err, os.ErrExist) {
@@ -515,23 +514,18 @@ func (r Record) Save() error {
 		return err
 	}
 	path := filepath.Join(dir, r.ID+".json")
-	keepWatermark := watermarkKept(dir)
 	return paths.WithFileLock(path, func() error {
 		if cur, err := readRecord(path); err == nil {
 			r = carryState(cur, r)
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		return r.saveLockedWith(keepWatermark)
+		return r.saveLocked()
 	})
 }
 
 // saveLocked writes r under the record lock (keeping prompt verbatim for retry) and prunes past dispatchKeep.
 func (r Record) saveLocked() error {
-	return r.saveLockedWith(watermarkKept(paths.DispatchDir()))
-}
-
-func (r Record) saveLockedWith(keepWatermark bool) error {
 	r.stampOwnStart()
 	dir := paths.DispatchDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -557,7 +551,7 @@ func (r Record) saveLockedWith(keepWatermark bool) error {
 		pruneThrottled(dir, r.ID)
 	}
 	noteActiveGen()
-	syncActiveMarker(dir, r.ID, r.Status == "running", keepWatermark)
+	syncActiveMarker(dir, r.ID, r.Status == "running")
 	return nil
 }
 
@@ -595,8 +589,8 @@ func withActiveLock(dir string, fn func() error) {
 	_ = paths.WithFileLock(filepath.Join(dir, "active"), fn)
 }
 
-// syncActiveMarker updates id's marker; it never advances .indexed over dir churn, only preserves its watermark.
-func syncActiveMarker(dir, id string, running, keepWatermark bool) {
+// syncActiveMarker updates id's marker; an existing .indexed keeps its watermark mtime for the ctime-delta scan.
+func syncActiveMarker(dir, id string, running bool) {
 	if id == "" || dir == "" {
 		return
 	}
@@ -605,28 +599,22 @@ func syncActiveMarker(dir, id string, running, keepWatermark bool) {
 			dropActiveIndexed(dir)
 			return nil
 		}
-		if !keepWatermark && !activeIndexCurrent(dir) {
-			dropActiveIndexed(dir) // a raw writer or prior failure: do not keep a stale watermark
-		}
 		marker := filepath.Join(activeDir(dir), id+".json")
-		if !running {
-			return finishMarker(dir, os.Remove(marker), keepWatermark)
+		var err error
+		if running {
+			err = os.WriteFile(marker, nil, 0o600)
+		} else {
+			err = os.Remove(marker)
 		}
-		return finishMarker(dir, os.WriteFile(marker, nil, 0o600), keepWatermark)
-	})
-}
-
-// finishMarker drops .indexed on marker failure; it certifies only a lone record, never advancing over churn.
-func finishMarker(dir string, err error, keepWatermark bool) error {
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		dropActiveIndexed(dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			dropActiveIndexed(dir)
+			return nil
+		}
+		if !indexedExists(dir) {
+			certifyLoneRecord(dir, id, running)
+		}
 		return nil
-	}
-	if keepWatermark && indexedExists(dir) {
-		return nil // preserve .indexed at its old watermark mtime so RunningRecent does a sound ctime-delta scan
-	}
-	refreshActiveIndexed(dir)
-	return nil
+	})
 }
 
 // stampOwnStart records this process's start time when it saves its own pid and none is on file (a --job child).

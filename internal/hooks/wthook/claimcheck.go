@@ -286,8 +286,11 @@ func checkRest(ctx context.Context, in *core.Input, cmd string, edits []string, 
 	if len(edits) > 0 {
 		res = claimResult(ctx, in, edits)
 	}
+	if !git {
+		return res
+	}
 	run := newRun(ctx, in)
-	if !git || (len(edits) == 0 && !laneText(cmd) && !noticesPending(in, run)) {
+	if len(edits) == 0 && !laneText(cmd) && !noticesPending(in, run) {
 		return res
 	}
 	notes, warn := noticeContext(ctx, in, run)

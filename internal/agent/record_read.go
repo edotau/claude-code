@@ -264,17 +264,20 @@ func RunningRecent(n int) ([]Record, error) {
 	if activeDirReady(dir) {
 		before, _ = os.Stat(dir)
 	}
-	recs, err := ReadRecentWith(AllRecords, inflight.RunningToken)
+	names, err := recordNames(dir)
 	if err != nil {
 		return nil, err
 	}
+	recs, complete := readNamesComplete(dir, names, inflight.RunningToken)
 	var out []Record
 	for _, r := range recs {
 		if r.Status == "running" {
 			out = append(out, r)
 		}
 	}
-	seedActive(dir, out, before, gen)
+	if complete {
+		seedActive(dir, out, before, gen)
+	}
 	if len(out) > n {
 		out = out[:n]
 	}
@@ -306,55 +309,25 @@ func activeIndexValid(dir string) bool {
 	return err == nil && !dfi.ModTime().After(sfi.ModTime())
 }
 
-// activeIndexCurrent reports .indexed exists and still covers dir after a second dir stat.
-func activeIndexCurrent(dir string) bool {
-	if _, err := os.Stat(indexedPath(dir)); err != nil {
-		return false
-	}
-	dfi, err := os.Stat(dir)
-	if err != nil {
-		return false
-	}
-	sfi, err := os.Stat(indexedPath(dir)) // after dir: a raw write between the stats must not look current
-	return err == nil && !dfi.ModTime().After(sfi.ModTime())
-}
-
 // dropActiveIndexed removes the sentinel so readers fall back to a full scan instead of a false negative.
 func dropActiveIndexed(dir string) { _ = os.Remove(indexedPath(dir)) }
 
-// refreshActiveIndexed advances a current sentinel, or creates one only for a lone record.
-func refreshActiveIndexed(dir string) {
-	if activeIndexCurrent(dir) || loneRecord(dir) {
-		touchActiveIndexed(dir)
-		return
-	}
-	dropActiveIndexed(dir)
-}
-
-// loneRecord reports dir lists at most one dispatch record.
-func loneRecord(dir string) bool {
-	names, err := recordNames(dir)
-	return err == nil && len(names) <= 1
-}
-
-// touchActiveIndexed stamps .indexed so its mtime matches or follows dir's mtime.
-func touchActiveIndexed(dir string) {
-	idx := indexedPath(dir)
-	dfi, err := os.Stat(dir)
+// certifyLoneRecord creates .indexed only when dir holds at most id itself and stayed still during the check.
+func certifyLoneRecord(dir, id string, running bool) {
+	before, err := os.Stat(dir)
 	if err != nil {
-		_ = os.WriteFile(idx, nil, 0o600)
 		return
 	}
-	now := time.Now()
-	if dfi.ModTime().After(now) {
-		now = dfi.ModTime()
-	}
-	if sfi, serr := os.Stat(idx); serr == nil && !dfi.ModTime().After(sfi.ModTime()) {
+	gen := activeGen.Load()
+	names, err := recordNames(dir)
+	if err != nil {
 		return
 	}
-	if err := os.WriteFile(idx, nil, 0o600); err != nil || os.Chtimes(idx, now, now) != nil {
-		_ = os.Remove(idx)
+	solo := (len(names) == 0 && !running) || (len(names) == 1 && names[0] == id+".json")
+	if !solo || !snapHeld(dir, before, gen) {
+		return
 	}
+	certifyAt(dir, before.ModTime())
 }
 
 // certifyAt stamps .indexed with mark (never advancing past a verified dir snapshot mtime).
@@ -366,19 +339,14 @@ func certifyAt(dir string, mark time.Time) {
 		}
 		return
 	}
-	tmp := idx + ".tmp" // in active/, not dir: creating it must not advance dir's mtime
-	if err := os.WriteFile(tmp, nil, 0o600); err != nil || os.Chtimes(tmp, mark, mark) != nil || os.Rename(tmp, idx) != nil {
-		_ = os.Remove(tmp)
-		_ = os.Remove(idx)
+	tmp, err := os.CreateTemp(activeDir(dir), ".indexed-*") // in active/, not dir: creating it must not advance dir's mtime
+	if err != nil {
+		return
 	}
-}
-
-// watermarkKept reports .indexed exists beside a readable dir, so a write keeps its old mtime for the ctime-delta scan.
-func watermarkKept(dir string) bool {
-	if _, err := os.Stat(dir); err != nil {
-		return false
+	tmpPath := tmp.Name()
+	if err := tmp.Close(); err != nil || os.Chtimes(tmpPath, mark, mark) != nil || os.Rename(tmpPath, idx) != nil {
+		_ = os.Remove(tmpPath)
 	}
-	return indexedExists(dir)
 }
 
 // readActiveRecent reads up to n running records from activeDir(dir), unlinking stale markers lazily.
@@ -437,16 +405,16 @@ func readActiveDelta(dir string, n int) ([]Record, bool) {
 		return nil, false
 	}
 	gen := activeGen.Load()
-	cutoff := sfi.ModTime().Add(-paths.RacyWindow).UnixNano()
-	recent, ok := readChangedRunning(dir, cutoff)
-	if !ok {
-		return nil, false
-	}
 	active, ok := readActiveMarkers(dir, AllRecords)
 	if !ok {
 		return nil, false
 	}
-	merged := mergeRunningRecords(active, recent)
+	cutoff := sfi.ModTime().Add(-paths.RacyWindow).UnixNano()
+	recent, stopped, ok := readChangedRunning(dir, cutoff)
+	if !ok {
+		return nil, false
+	}
+	merged := mergeRunningRecords(active, recent, stopped)
 	advanceActiveDelta(dir, recent, before, gen)
 	if len(merged) > n {
 		merged = merged[:n]
@@ -454,69 +422,94 @@ func readActiveDelta(dir string, n int) ([]Record, bool) {
 	return merged, true
 }
 
+// deltaHit is one record's outcome in readChangedRunning.
+type deltaHit struct {
+	rec     *Record
+	stopped string
+	failed  bool
+}
+
 // readChangedRunning opens only *.json records in dir whose mtime or kernel ctime is at or after cutoff.
-func readChangedRunning(dir string, cutoff int64) ([]Record, bool) {
+func readChangedRunning(dir string, cutoff int64) ([]Record, map[string]bool, bool) {
 	names, err := recordNames(dir)
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	probe := []byte(inflight.RunningToken)
 	settled := settledScan(dir, inflight.RunningToken)
 	defer settled.Done()
-	var failed atomic.Bool
-	got, _ := parallel.Map(context.Background(), names, 8, func(_ context.Context, name string) (*Record, error) {
-		p := filepath.Join(dir, name)
-		fi, serr := os.Lstat(p)
-		if serr != nil {
-			if !errors.Is(serr, fs.ErrNotExist) {
-				failed.Store(true)
-			}
-			return nil, nil
-		}
-		ctime, ok := paths.StatCTime(fi)
-		if !ok {
-			failed.Store(true)
-			return nil, nil
-		}
-		if max(fi.ModTime().UnixNano(), ctime) < cutoff || settled.Skip(name) {
-			return nil, nil
-		}
-		b, _, rerr := readInto(p, nil)
-		if rerr != nil || !bytes.Contains(b, probe) {
-			if rerr == nil {
-				settled.Note(name)
-			}
-			return nil, nil
-		}
-		if r, derr := decodeRecord(b); derr == nil && r.Status == "running" {
-			return &r, nil
-		}
-		return nil, nil
+	hits, _ := parallel.Map(context.Background(), names, 8, func(_ context.Context, name string) (deltaHit, error) {
+		return scanChangedRecord(dir, name, cutoff, probe, settled), nil
 	})
-	if failed.Load() {
-		return nil, false
-	}
 	var out []Record
-	for _, r := range got {
-		if r != nil {
-			out = append(out, *r)
+	var stopped map[string]bool
+	for _, h := range hits {
+		if h.failed {
+			return nil, nil, false
+		}
+		if h.rec != nil {
+			out = append(out, *h.rec)
+		} else if h.stopped != "" {
+			if stopped == nil {
+				stopped = map[string]bool{}
+			}
+			stopped[h.stopped] = true
 		}
 	}
-	return out, true
+	return out, stopped, true
 }
 
-// mergeRunningRecords deduplicates active (fresher) and recent running records, ordered by ID descending.
-func mergeRunningRecords(active, recent []Record) []Record {
+// scanChangedRecord checks one record file when its mtime or kernel ctime is at or after cutoff.
+func scanChangedRecord(dir, name string, cutoff int64, probe []byte, settled *inflight.Settled) deltaHit {
+	p := filepath.Join(dir, name)
+	id := strings.TrimSuffix(name, ".json")
+	fi, serr := os.Lstat(p)
+	if serr != nil {
+		if errors.Is(serr, fs.ErrNotExist) {
+			return deltaHit{stopped: id}
+		}
+		return deltaHit{failed: true}
+	}
+	ctime, ok := paths.StatCTime(fi)
+	if !ok {
+		return deltaHit{failed: true}
+	}
+	if max(fi.ModTime().UnixNano(), ctime) < cutoff || settled.Skip(name) {
+		return deltaHit{}
+	}
+	b, _, rerr := readInto(p, nil)
+	if rerr != nil {
+		if errors.Is(rerr, fs.ErrNotExist) {
+			return deltaHit{stopped: id}
+		}
+		return deltaHit{failed: !errors.Is(rerr, errNotRegular)}
+	}
+	if !bytes.Contains(b, probe) {
+		settled.Note(name)
+		return deltaHit{stopped: id}
+	}
+	r, derr := decodeRecord(b)
+	if derr != nil {
+		return deltaHit{failed: true}
+	}
+	if r.Status == "running" {
+		return deltaHit{rec: &r}
+	}
+	return deltaHit{stopped: id}
+}
+
+// mergeRunningRecords deduplicates recent (fresher) and active running records, excluding stopped, by ID descending.
+func mergeRunningRecords(active, recent []Record, stopped map[string]bool) []Record {
 	seen := make(map[string]bool, len(active)+len(recent))
 	out := make([]Record, 0, len(active)+len(recent))
-	for _, r := range active {
+	for _, r := range recent {
 		if !seen[r.ID] {
 			seen[r.ID] = true
 			out = append(out, r)
 		}
 	}
-	for _, r := range recent {
-		if !seen[r.ID] {
+	for _, r := range active {
+		if !seen[r.ID] && !stopped[r.ID] {
 			seen[r.ID] = true
 			out = append(out, r)
 		}
@@ -560,7 +553,13 @@ func seedActive(dir string, running []Record, before os.FileInfo, gen uint64) {
 				dropActiveIndexed(dir)
 				return nil
 			}
-			gen, running = activeGen.Load(), runningNow(dir)
+			gen = activeGen.Load()
+			var complete bool
+			running, complete = runningNow(dir)
+			if !complete {
+				dropActiveIndexed(dir)
+				return nil
+			}
 		}
 		if !seedActiveLocked(dir, running, before, gen) {
 			dropActiveIndexed(dir) // dir changed under the snapshot: keep markers, do not certify
@@ -628,16 +627,20 @@ func dropStaleMarkers(dir string, want map[string]bool) bool {
 	return true
 }
 
-// runningNow lists dir's running records; it runs under the active-index lock during a rebuild.
-func runningNow(dir string) []Record {
+// runningNow lists dir's running records under the active-index lock; complete is false on any read/decode failure.
+func runningNow(dir string) ([]Record, bool) {
+	names, err := recordNames(dir)
+	if err != nil {
+		return nil, false
+	}
+	recs, complete := readNamesComplete(dir, names, inflight.RunningToken)
 	var running []Record
-	_ = eachRecent(dir, inflight.RunningToken, func(r Record) bool {
+	for _, r := range recs {
 		if r.Status == "running" {
 			running = append(running, r)
 		}
-		return true
-	})
-	return running
+	}
+	return running, complete
 }
 
 // ReconcileActive syncs active markers with dir's running records under one lock.
@@ -710,25 +713,38 @@ func readAllRecent(dir, needle string, since time.Time) ([]Record, error) {
 
 // readNames decodes the named records (oldest first; reversed in place) holding needle concurrently, newest first.
 func readNames(dir string, names []string, needle string) []Record {
+	recs, _ := readNamesComplete(dir, names, needle)
+	return recs
+}
+
+// readNamesComplete is readNames plus complete=false when any non-ENOENT read or matching decode failed.
+func readNamesComplete(dir string, names []string, needle string) ([]Record, bool) {
 	slices.Reverse(names)
 	probe := []byte(needle)
 	settled := settledScan(dir, needle)
 	defer settled.Done()
+	var failed atomic.Bool
 	got, _ := parallel.Map(context.Background(), names, 8, func(_ context.Context, n string) (*Record, error) {
 		if settled.Skip(n) {
 			return nil, nil
 		}
 		b, _, rerr := readInto(filepath.Join(dir, n), nil)
-		if rerr != nil || !bytes.Contains(b, probe) {
-			if rerr == nil {
-				settled.Note(n)
+		if rerr != nil {
+			if !errors.Is(rerr, fs.ErrNotExist) && !errors.Is(rerr, errNotRegular) {
+				failed.Store(true)
 			}
 			return nil, nil
 		}
-		if r, derr := decodeRecord(b); derr == nil {
-			return &r, nil
+		if !bytes.Contains(b, probe) {
+			settled.Note(n)
+			return nil, nil
 		}
-		return nil, nil
+		r, derr := decodeRecord(b)
+		if derr != nil {
+			failed.Store(true)
+			return nil, nil
+		}
+		return &r, nil
 	})
 	out := make([]Record, 0, len(got))
 	for _, r := range got {
@@ -736,7 +752,7 @@ func readNames(dir string, names []string, needle string) []Record {
 			out = append(out, *r)
 		}
 	}
-	return out
+	return out, !failed.Load()
 }
 
 var errNotRegular = errors.New("not a regular file")
@@ -750,8 +766,11 @@ func readInto(path string, buf []byte) ([]byte, []byte, error) {
 	}
 	defer f.Close()
 	fi, serr := f.Stat()
-	if serr != nil || !fi.Mode().IsRegular() {
-		return nil, buf, errors.Join(errNotRegular, serr)
+	if serr != nil {
+		return nil, buf, serr
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, buf, errNotRegular
 	}
 	if cap(buf) == 0 && fi.Size() > 0 && fi.Size() < 16<<20 {
 		buf = make([]byte, 0, fi.Size()+1) // +1 lets the first Read hit io.EOF without regrowing
