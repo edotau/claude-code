@@ -157,7 +157,7 @@ func TestLoopOneFixPassThenFinalReview(t *testing.T) {
 		_ = json.NewEncoder(out).Encode(env)
 		return 0
 	}
-	d := &reviewLoop{o: ReviewLoopOptions{Mode: loopModeReview, Rounds: 2, Uncommitted: true, Format: helptext.JSON},
+	d := &reviewLoop{o: ReviewLoopOptions{Mode: loopModeReview, Rounds: 2, Fix: true, Uncommitted: true, Format: helptext.JSON},
 		root: root, cwd: root, fixer: "claude", reviewer: Reviewer{Agent: "codex"}}
 	stop, err := d.run(context.Background())
 	if err != nil {
