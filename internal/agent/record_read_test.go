@@ -314,7 +314,8 @@ func TestRunningRecentUnreadableRecordBlocksCertification(t *testing.T) {
 		t.Fatal("RunningRecent did not certify .indexed after record became readable")
 	}
 	// Whole-second coarse mtimes must wait past RacyWindow before fast-path eligibility.
-	recent := time.Now().Truncate(time.Second)
+	// A whole second past now stays inside RacyWindow however fine the filesystem's clock is.
+	recent := time.Now().Add(time.Second).Truncate(time.Second)
 	if err := os.Chtimes(dir, recent, recent); err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +325,7 @@ func TestRunningRecentUnreadableRecordBlocksCertification(t *testing.T) {
 	if activeIndexValid(dir) {
 		t.Fatal("activeIndexValid accepted a fresh whole-second mtime inside RacyWindow")
 	}
-	settled := recent.Add(-paths.RacyWindow - time.Second)
+	settled := recent.Add(-paths.RacyWindow - 2*time.Second)
 	if err := os.Chtimes(dir, settled, settled); err != nil {
 		t.Fatal(err)
 	}

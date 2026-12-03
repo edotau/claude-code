@@ -427,7 +427,7 @@ func readActiveDelta(dir string, n int) ([]Record, bool) {
 		return nil, false
 	}
 	merged := mergeRunningRecords(active, recent, stopped)
-	advanceActiveDelta(dir, recent, before, gen)
+	advanceActiveDelta(dir, recent, stopped, before, gen)
 	if len(merged) > n {
 		merged = merged[:n]
 	}
@@ -542,8 +542,8 @@ func mergeRunningRecords(active, recent []Record, stopped map[string]bool) []Rec
 	return out
 }
 
-// advanceActiveDelta records newly seen running markers and advances .indexed to before only if dir stayed still.
-func advanceActiveDelta(dir string, recent []Record, before os.FileInfo, gen uint64) {
+// advanceActiveDelta syncs markers for recent and stopped ids and advances .indexed to before only if dir stayed still.
+func advanceActiveDelta(dir string, recent []Record, stopped map[string]bool, before os.FileInfo, gen uint64) {
 	withActiveLock(dir, func() error {
 		if activeRebuildHook != nil {
 			activeRebuildHook(dir)
@@ -554,6 +554,9 @@ func advanceActiveDelta(dir string, recent []Record, before os.FileInfo, gen uin
 		_, failed := markerWant(dir, recent)
 		if failed || !snapHeld(dir, before, gen) {
 			return nil
+		}
+		for id := range stopped { // a failed unlink stays for readActiveMarkers' lazy removal
+			_ = os.Remove(filepath.Join(activeDir(dir), id+".json"))
 		}
 		certifyAt(dir, before.ModTime())
 		return nil
