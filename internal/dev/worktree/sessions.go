@@ -714,9 +714,12 @@ const noticeSchema = 1
 // drainMax caps how many of the oldest notices one drain delivers; the rest stay queued.
 const drainMax = 5
 
+// inboxSuffix is the file suffix of every session inbox.
+const inboxSuffix = ".jsonl"
+
 var _ = schemas.Register(schemas.Format{
 	Name: "notices", Owner: "internal/dev/worktree", Kind: schemas.Log,
-	Glob:    func() string { return filepath.Join(noticesDir(), "*.jsonl") },
+	Glob:    func() string { return filepath.Join(noticesDir(), "*"+inboxSuffix) },
 	New:     func() any { return &Notice{} },
 	Version: noticeSchema, Keep: "per-session notice inboxes; Drain removes what it delivers",
 })
@@ -726,7 +729,7 @@ func noticesDir() string { return filepath.Join(paths.StateDir(), "notices") }
 
 // inbox is session's inbox file.
 func inbox(session string) string {
-	return filepath.Join(noticesDir(), SessionSlug(session)+".jsonl")
+	return filepath.Join(noticesDir(), SessionSlug(session)+inboxSuffix)
 }
 
 // lanePrefix starts every lane inbox key; no session id has it.
@@ -758,7 +761,7 @@ func DrainFor(session string, laneTop func() string) ([]Notice, error) {
 	notices, err := DrainErr(session)
 	ents, _ := os.ReadDir(noticesDir())
 	if !slices.ContainsFunc(ents, func(e os.DirEntry) bool {
-		return strings.HasPrefix(e.Name(), lanePrefix) && strings.HasSuffix(e.Name(), ".jsonl")
+		return strings.HasPrefix(e.Name(), lanePrefix) && strings.HasSuffix(e.Name(), inboxSuffix)
 	}) {
 		return notices, err
 	}

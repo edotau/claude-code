@@ -653,6 +653,14 @@ func dropStaleMarkers(dir string, want map[string]bool) bool {
 	if err != nil {
 		return false
 	}
+	// Sweep temp files a crashed certifyAt left between CreateTemp and Rename.
+	if ents, derr := os.ReadDir(activeDir(dir)); derr == nil {
+		for _, e := range ents {
+			if strings.HasPrefix(e.Name(), ".indexed-") {
+				_ = os.Remove(filepath.Join(activeDir(dir), e.Name()))
+			}
+		}
+	}
 	for _, name := range names {
 		if want[name] {
 			continue

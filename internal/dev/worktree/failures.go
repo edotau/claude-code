@@ -302,7 +302,7 @@ func parseFailures(raw []byte) []Failure {
 
 // FailuresSinceWithin returns up to limit unseen records and the skipped count; a lock timeout leaves the cursor.
 func FailuresSinceWithin(root, slug string, limit int, wait time.Duration) (lines []Failure, more int, err error) {
-	cursor := filepath.Join(root, "cursors", "s-"+SessionSlug(slug))
+	cursor := sessionCursor(root, slug)
 	if !failuresDue(root, cursor) {
 		return nil, 0, nil
 	}
@@ -343,7 +343,7 @@ func selectNewFailures(cursor string, limit int, recs []Failure) (lines []Failur
 
 // FailuresDue reports whether root has failures newer than slug's cursor.
 func FailuresDue(root, slug string) bool {
-	return failuresDue(root, filepath.Join(root, "cursors", "s-"+SessionSlug(slug)))
+	return failuresDue(root, sessionCursor(root, slug))
 }
 
 func failuresDue(root, cursor string) bool {
@@ -656,4 +656,9 @@ func LastPrompt(root, slug string) time.Time {
 	default:
 		return time.Unix(n, 0)
 	}
+}
+
+// sessionCursor is slug's failure-delivery cursor under root.
+func sessionCursor(root, slug string) string {
+	return filepath.Join(root, "cursors", "s-"+SessionSlug(slug))
 }
