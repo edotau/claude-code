@@ -369,6 +369,9 @@ func bestClusterMove(neighbors map[int]float64, owner, sizes []int, cur, maxPkgs
 	return bestC
 }
 
+// prefixDepthWeight makes shared-prefix depth dominate combined cluster size when packing.
+const prefixDepthWeight = 1000
+
 func packStragglers(ug *unitGraph, clusters [][]int, targetParts, maxPkgs int) [][]int {
 	for len(clusters) > targetParts {
 		bestI, bestJ, bestKey := -1, -1, -1
@@ -379,7 +382,7 @@ func packStragglers(ug *unitGraph, clusters [][]int, targetParts, maxPkgs int) [
 					continue
 				}
 				// Prefer shared parent directory prefix, then smallest combined cluster.
-				key := sharedPrefixDepth(ug.units[clusters[i][0]], ug.units[clusters[j][0]])*1000 - total
+				key := sharedPrefixDepth(ug.units[clusters[i][0]], ug.units[clusters[j][0]])*prefixDepthWeight - total
 				if bestI < 0 || key > bestKey {
 					bestI, bestJ, bestKey = i, j, key
 				}
