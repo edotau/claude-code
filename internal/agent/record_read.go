@@ -299,15 +299,17 @@ func activeDirReady(dir string) bool {
 	return lockErr == nil && dirErr == nil
 }
 
-// activeIndexValid reports whether .indexed exists and is at least as new as dir itself.
+// activeIndexValid reports whether .indexed exists and covers dir (coarse 1s mtimes wait past RacyWindow).
 func activeIndexValid(dir string) bool {
 	sfi, err := os.Stat(indexedPath(dir))
 	if err != nil {
 		return false
 	}
 	dfi, err := os.Stat(dir)
-	// a dir touched within RacyWindow may hide a same-tick create the watermark cannot order
-	return err == nil && !dfi.ModTime().After(sfi.ModTime()) && time.Since(dfi.ModTime()) > paths.RacyWindow
+	if err != nil || dfi.ModTime().After(sfi.ModTime()) {
+		return false
+	}
+	return dfi.ModTime().Nanosecond() != 0 || time.Since(dfi.ModTime()) > paths.RacyWindow
 }
 
 // settledOld reports whether fi's mtime and ctime are both older than now-RacyWindow.
