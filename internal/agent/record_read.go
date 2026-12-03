@@ -306,7 +306,14 @@ func activeIndexValid(dir string) bool {
 		return false
 	}
 	dfi, err := os.Stat(dir)
-	return err == nil && !dfi.ModTime().After(sfi.ModTime())
+	// a dir touched within RacyWindow may hide a same-tick create the watermark cannot order
+	return err == nil && !dfi.ModTime().After(sfi.ModTime()) && time.Since(dfi.ModTime()) > paths.RacyWindow
+}
+
+// settledOld reports whether fi's mtime and ctime are both older than now-RacyWindow.
+func settledOld(fi os.FileInfo) bool {
+	ctime, ok := paths.StatCTime(fi)
+	return ok && max(fi.ModTime().UnixNano(), ctime) < time.Now().Add(-paths.RacyWindow).UnixNano()
 }
 
 // dropActiveIndexed removes the sentinel so readers fall back to a full scan instead of a false negative.
@@ -332,6 +339,9 @@ func certifyLoneRecord(dir, id string, running bool) {
 
 // certifyAt stamps .indexed with mark (never advancing past a verified dir snapshot mtime).
 func certifyAt(dir string, mark time.Time) {
+	if mark.After(time.Now()) { // a future watermark would hide later changes from the delta cutoff
+		return
+	}
 	idx := indexedPath(dir)
 	if indexedExists(dir) { // truncating an existing .indexed would expose mtime=now to lock-free readers
 		if os.Chtimes(idx, mark, mark) != nil {
@@ -409,7 +419,7 @@ func readActiveDelta(dir string, n int) ([]Record, bool) {
 	if !ok {
 		return nil, false
 	}
-	cutoff := sfi.ModTime().Add(-paths.RacyWindow).UnixNano()
+	cutoff := min(sfi.ModTime().UnixNano(), time.Now().UnixNano()) - paths.RacyWindow.Nanoseconds()
 	recent, stopped, ok := readChangedRunning(dir, cutoff)
 	if !ok {
 		return nil, false
@@ -482,7 +492,10 @@ func scanChangedRecord(dir, name string, cutoff int64, probe []byte, settled *in
 		if errors.Is(rerr, fs.ErrNotExist) {
 			return deltaHit{stopped: id}
 		}
-		return deltaHit{failed: !errors.Is(rerr, errNotRegular)}
+		if !errors.Is(rerr, errNotRegular) && !settledOld(fi) {
+			return deltaHit{failed: true}
+		}
+		return deltaHit{}
 	}
 	if !bytes.Contains(b, probe) {
 		settled.Note(name)
@@ -490,6 +503,10 @@ func scanChangedRecord(dir, name string, cutoff int64, probe []byte, settled *in
 	}
 	r, derr := decodeRecord(b)
 	if derr != nil {
+		if settledOld(fi) {
+			settled.Note(name)
+			return deltaHit{}
+		}
 		return deltaHit{failed: true}
 	}
 	if r.Status == "running" {
@@ -730,7 +747,7 @@ func readNamesComplete(dir string, names []string, needle string) ([]Record, boo
 		}
 		b, _, rerr := readInto(filepath.Join(dir, n), nil)
 		if rerr != nil {
-			if !errors.Is(rerr, fs.ErrNotExist) && !errors.Is(rerr, errNotRegular) {
+			if !errors.Is(rerr, fs.ErrNotExist) && !errors.Is(rerr, errNotRegular) && !oldAt(dir, n) {
 				failed.Store(true)
 			}
 			return nil, nil
@@ -741,6 +758,10 @@ func readNamesComplete(dir string, names []string, needle string) ([]Record, boo
 		}
 		r, derr := decodeRecord(b)
 		if derr != nil {
+			if oldAt(dir, n) {
+				settled.Note(n)
+				return nil, nil
+			}
 			failed.Store(true)
 			return nil, nil
 		}
@@ -753,6 +774,12 @@ func readNamesComplete(dir string, names []string, needle string) ([]Record, boo
 		}
 	}
 	return out, !failed.Load()
+}
+
+// oldAt reports whether dir/name exists and is settled older than the racy window.
+func oldAt(dir, name string) bool {
+	fi, err := os.Lstat(filepath.Join(dir, name))
+	return err == nil && settledOld(fi)
 }
 
 var errNotRegular = errors.New("not a regular file")

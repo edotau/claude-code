@@ -365,7 +365,7 @@ func TestSaveDoesNotCertifyStaleIndex(t *testing.T) {
 	if err := os.Remove(markerPath(dir, r.ID)); err != nil {
 		t.Fatal(err)
 	}
-	wantRawSaveDropsIndex(t, dir, r)
+	wantRawSaveLeavesIndexStale(t, dir, r)
 }
 
 func BenchmarkRunningRecentActiveIndex(b *testing.B) {
@@ -527,8 +527,8 @@ func claimLiveDuringRebuild(t *testing.T, dir, id string) {
 	}
 }
 
-// wantRawSaveDropsIndex adds an unindexed running record, Saves another, and requires .indexed to stay uncertified.
-func wantRawSaveDropsIndex(t *testing.T, dir string, r Record) {
+// wantRawSaveLeavesIndexStale adds an unindexed running record, Saves another, and requires .indexed to stay uncertified.
+func wantRawSaveLeavesIndexStale(t *testing.T, dir string, r Record) {
 	t.Helper()
 	ReconcileActive(dir)
 	if _, err := os.Stat(indexedPath(dir)); err != nil {
