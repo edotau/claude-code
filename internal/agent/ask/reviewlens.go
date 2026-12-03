@@ -648,23 +648,6 @@ func (d *reviewLoop) finalRound(ctx context.Context, n int) (string, bool, error
 	return stopFinal, true, nil
 }
 
-// selfRerun is the `review loop --phase self` line for o's scope, printed when the final round finds something.
-func selfRerun(o ReviewLoopOptions) string {
-	cmd := "claude-code review loop --phase self"
-	switch {
-	case o.Commit != "":
-		cmd += " --commit " + strconv.Quote(o.Commit)
-	case o.Base != "":
-		cmd += " --base " + strconv.Quote(o.Base)
-	default:
-		cmd += " --uncommitted"
-	}
-	if o.Fixer != "" {
-		cmd += " --fixer " + o.Fixer
-	}
-	return cmd
-}
-
 // handoverNext tells main to resolve the open findings of ledger itself, then run the final phase on o's scope.
 func handoverNext(o ReviewLoopOptions, ledger string) string {
 	final := "claude-code review loop --phase final"

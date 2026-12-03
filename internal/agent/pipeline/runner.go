@@ -16,7 +16,7 @@ type Status string
 const (
 	StatusPassed  Status = "passed"
 	StatusFailed  Status = "failed"  // findings or failure: triggers OnFail.Repair when rounds remain
-	StatusStopped Status = "stopped" // a clean stop (churn, high-repeat, redesign): no repair, pipeline halts
+	StatusStopped Status = "stopped" // a clean stop (churn, high-repeat, handover): no repair, pipeline halts
 )
 
 // StopRounds is the stop reason of a stage still failing after its last check round.

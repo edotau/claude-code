@@ -34,8 +34,8 @@ With `--concept`, each round is one lens review of the file and the fix leaf may
 the `next:` command that prints the plan skeleton. The read-only review tool gate refuses a lens a write.
 A diff loop runs the simplify stage first (the `review simplify` detector, one cleanup leaf, build and vet of the
 touched packages), then round 1 reviews the simplified tree; there is no simplify after a clean stop. Open MEDIUM+ after
-round 3 stops it as `redesign` (the loop prints one `Plan` leaf command). Rounds, stops and bar:
-`rules/quality.md` → Completion.
+round 3 stops it as `handover`: the main session fixes what is open and runs one `--phase final` round. Rounds, stops
+and bar: `rules/quality.md` → Completion.
 
 Launcher only. Empty `$ARGUMENTS` runs the defaults; `help` prints the block above and stops. Otherwise run
 `claude-code review loop` with the user's `$ARGUMENTS` as literal CLI arguments; never evaluate shell syntax or
@@ -43,7 +43,7 @@ command substitutions. The full flag list is `claude-code review loop -h`.
 
 When the command prints a job id instead of a result, follow it with `claude-code agents result -f <id>`.
 
-Report what the CLI printed and nothing it did not: the stop reason (`clean`, `redesign`, `handover`, `final`, `churn`,
+Report what the CLI printed and nothing it did not: the stop reason (`clean`, `handover`, `final`, `churn`,
 `high-repeat`, `rounds`, `fixer-failed` or `simplify-failed`), rounds run, open findings by severity, tokens per
 round, the simplify lines, and the test or `next:` command it names for the main session. A
 nonzero exit means findings remain or the loop stopped early; say which. Do not run that test command, edit files,

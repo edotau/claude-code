@@ -98,7 +98,7 @@ Each lane runs `claude-code review loop` (`--mode review`) on its diff in its la
   task in its own lane, created from the reviewed lane's head when the dispatch table makes it depend on that lane. A
   stacked lane lands after its parent: `worktree land` rebases it onto the moved head and the land bar reviews its
   current diff, parent fixes included. Main lands the reviewed lane only when the returned ledger is clean for the
-  current diff; a return at `redesign`, `churn`, `high-repeat` or `handover` with open
+  current diff; a return at `handover`, `churn` or `high-repeat` with open
   findings goes to main for the resolution steps below. With no task left, main runs the loop itself, applies every
   fix, resolves any outstanding background review, and reports the plan finished only after a clean review, landing
   and the land test.
@@ -122,13 +122,13 @@ Each lane runs `claude-code review loop` (`--mode review`) on its diff in its la
   worktree of the lane's HEAD: one patches, one rewrites the shared mechanism. A candidate whose fixer or static gate
   fails is dropped; with two left, the round's first reviewer picks one and its patch is applied to the lane. `2` suits
   findings that survived a fix pass; it doubles that pass's fix tokens.
-- **Stops:** `clean`; `redesign` (MEDIUM+ open after round 3); `churn` or `high-repeat` (ledger repeat checks). A
-  finding returning after a fix means rewrite the mechanism, do not re-patch. At `redesign` the loop prints one `Plan`
-  leaf command; the owning session decides from its recommendation and logs `DECISION:`.
-- **Self loop, then final round:** after a redesign, `--phase self` runs up to 3 same-family rounds (one reviewer, lower
-  trust); open MEDIUM+ after round 3 is `handover`, resolved by main via `review resolve <ledger> <id>
-  fix|contest|techdebt`. The last check is one other-family `--phase final` round with no fix pass; a finding (`final`)
-  re-enters self. `worktree land` holds on open MEDIUM+ after self, else runs the final round itself.
+- **Stops:** `clean`; `handover` (MEDIUM+ open after round 3); `churn` or `high-repeat` (ledger repeat checks). A
+  finding returning after a fix means rewrite the mechanism, do not re-patch.
+- **After round 3 (owner, 2026-12-02):** at least 1 round, at most 3. A third round that leaves MEDIUM+ open exits to
+  the main session (`handover`): main fixes or settles each open finding itself (`review resolve <ledger> <id>
+  fix|contest|techdebt`) and finishes with one more round, `--phase final`: other-family reviewers, no fix pass. A
+  finding there (`final`) is again main's to resolve. `--phase self` (the fixer's own family, lower trust) stays a
+  manual option and is no longer a step of this path.
 - **Land bar and leftovers:** `worktree land` requires a clean ledger on the current change with no open MEDIUM+
   (`--no-verify` skips). Collector lanes (`worktree collapse`, `land --drain`, staged batch) get one review on the
   combined diff. Leftovers are fixed, contested (`file:line`), or filed as techdebt by main (never by the loop); test

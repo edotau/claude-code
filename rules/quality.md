@@ -76,8 +76,8 @@ current docs/links and R28's bar. Fix bugs, diagnostics and dead code now (R25);
 - **Fix bar** (`review loop --fix`, default `MEDIUM+`): fix or contest (`file:line`) CRITICAL/HIGH (never escalate/
   techdebt); fix, contest or escalate MEDIUM; LOW is optional below the bar.
 - **Review loop (R28):** 1–3 rounds (one clean round is enough) of 2–3 other-family
-  reviewers (round 1 runs `skills/simplify/SKILL.md`), redesign →
-  `--phase self` → `--phase final`, collector one-review, and Go round ledger rules:
+  reviewers (round 1 runs `skills/simplify/SKILL.md`), open after round 3 → main
+  fixes → one `--phase final` round, collector one-review, and Go round ledger rules:
   `skills/evaluate-code/SKILL.md` → Review loop. Leaves return via host transport (`internal/assets/brief/brief.tmpl`,
   `UNFIXED:`); main acts on findings immediately.
 - **Broken tests (R29):** small wrong-test fixes now, else test-repair leaf (edits tests only, runs none); real

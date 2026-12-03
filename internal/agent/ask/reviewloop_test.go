@@ -73,9 +73,9 @@ func TestSimplifyWrote(t *testing.T) {
 	}
 }
 
-// An open MEDIUM+ after round 3 stops the loop as a redesign; with only a LOW open the round is clean and stops clean.
+// An open MEDIUM+ after round 3 stops the loop as a handover; with only a LOW open the round is clean and stops clean.
 func TestRedesignStopNeedsOpenMediumPlus(t *testing.T) {
-	for _, c := range []struct{ sev, want string }{{"MEDIUM", "redesign"}, {"LOW", "clean"}} {
+	for _, c := range []struct{ sev, want string }{{"MEDIUM", "handover"}, {"LOW", "clean"}} {
 		st := newReviewFile("head", "head", nil)
 		for i, file := range []string{"a/x.go", "b/y.go", "c/z.go"} { // far apart: neither churn nor high-repeat applies
 			st.addRound([]reviewReport{report("codex", finding(c.sev, file, 10*(i+1), "distinct defect number "+file))})
@@ -149,7 +149,7 @@ func TestReviewerCount(t *testing.T) {
 func TestLandReviewLoopSkipsMainCheckout(t *testing.T) {
 	dir := hosttest.Repo(t)
 	d := &reviewLoop{root: dir, cwd: dir, o: ReviewLoopOptions{Land: true}, fixer: "claude"}
-	if !landable(d, "clean") || !landable(d, "final") || landable(d, "redesign") {
+	if !landable(d, "clean") || !landable(d, "final") || landable(d, "handover") {
 		t.Fatal("landable returned unexpected eligibility")
 	}
 	if err := landReviewLoop(context.Background(), d); err != nil {

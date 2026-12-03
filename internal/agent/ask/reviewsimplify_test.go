@@ -91,7 +91,7 @@ func TestRecheckSimplify(t *testing.T) {
 		{name: "fix rounds broke the build after a clean stage", src: pkgNoBuild, simp: &simplifyOut{Files: 1}, rounds: 2,
 			stop: "clean", wantStop: stopFixerFailed, wantGate: true},
 		{name: "fix rounds broke it but the loop already stopped otherwise", src: pkgNoBuild, simp: &simplifyOut{Files: 1}, rounds: 2,
-			stop: "redesign", wantStop: "redesign", wantGate: true},
+			stop: "handover", wantStop: "handover", wantGate: true},
 		{name: "fix rounds left the build green", src: pkgGood, simp: &simplifyOut{Files: 1}, rounds: 2, stop: "clean", wantStop: "clean"},
 		{name: "stage's own failure persists", src: pkgNoBuild, simp: &simplifyOut{Files: 1, gateErr: stageErr}, rounds: 3,
 			stop: "clean", wantStop: "clean", wantFailed: true, wantGate: true},

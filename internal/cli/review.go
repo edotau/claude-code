@@ -73,7 +73,7 @@ var reviewLoopPage = helptext.Page{
 		"Self: the fixer's family reviews, up to 3 rounds, then main resolves.\n" +
 		"Final: merge --base into the lane first, if set; one other-family round,\n" +
 		"with no simplify or fix pass. Self and concept loops also skip simplify.\n" +
-		"Stops: clean, churn, high-repeat, redesign, rounds, handover or final;\n" +
+		"Stops: clean, churn, high-repeat, rounds, handover or final;\n" +
 		"fixer or simplify failure also stops the loop.\n" +
 		"CRITICAL/HIGH: fix or contest with a file:line cite.\n" +
 		"MEDIUM: fix, contest or escalate. LOW is optional unless --fix all.\n" +

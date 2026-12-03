@@ -368,7 +368,7 @@ func (st *reviewFile) highRepeat() bool {
 	return len(common) > 0
 }
 
-// stop says whether the review is over: clean, redesign (MEDIUM+ open after round 3), churn or high-repeat.
+// stop says whether the review is over: clean, handover (MEDIUM+ open after round 3), churn or high-repeat.
 func (st *reviewFile) stop() (reason string, done bool) {
 	if len(st.Rounds) == 0 {
 		return "", false
@@ -384,7 +384,7 @@ func (st *reviewFile) stop() (reason string, done bool) {
 	case st.Rounds[len(st.Rounds)-1].clean(st.Bar):
 		return "clean", true
 	case len(st.Rounds) >= DefaultReviewLoopRounds && st.Rounds[len(st.Rounds)-1].owes(st.Bar):
-		return "redesign", true
+		return stopHandover, true
 	case churned:
 		return "churn", true
 	case st.highRepeat():
