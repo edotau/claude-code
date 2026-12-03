@@ -51,8 +51,8 @@ func readOrFail(t *testing.T, file string) string {
 }
 
 func TestLaunchFlagArgsKeepsRouteFlags(t *testing.T) {
-	got := strings.Join(launchFlagArgs([]string{"--profile", "alpha", "--model=m", "--print-env", "--", "--profile", "x"}), " ")
-	if got != "--profile alpha --model=m" {
+	got := strings.Join(launchFlagArgs([]string{"--profile", "alpha", "--provider=p", "--model", "m", "--print-env", "--", "--profile", "x"}), " ")
+	if got != "--profile alpha --provider=p --model m" {
 		t.Fatalf("launchFlagArgs = %q", got)
 	}
 }

@@ -58,7 +58,11 @@ func vsCodeServer(name string, args []string, opts agent.LaunchOptions) int {
 		return helptext.Fail("%s vscode: %v", name, err)
 	}
 	if !changed {
-		fmt.Printf("%s vscode: %s already holds this route; nothing changed\n", name, file)
+		state := "already holds this route"
+		if block == "" {
+			state = "has no gateway route"
+		}
+		fmt.Printf("%s vscode: %s %s; nothing changed\n", name, file, state)
 		return 0
 	}
 	vsCodeServerNote(name, file, block != "")
@@ -90,7 +94,7 @@ func launchFlagArgs(args []string) []string {
 		}
 		key, _, inline := strings.Cut(a, "=")
 		switch key {
-		case "--profile", "--overlay", "--model":
+		case "--profile", "--overlay", "--model", "--provider": // --provider replays only beside a typed route
 			out = append(out, a)
 			if !inline && i+1 < len(args) {
 				i++
