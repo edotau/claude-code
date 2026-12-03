@@ -1,4 +1,4 @@
-internal/dev/setup/install_mdlint.go:installMdlintConfig	unversioned: text: memory store markdownlint child config, rewritten when stale
+internal/dev/setup/install_mdlint.go:installStoreRules	unversioned: text: memory store markdownlint child config, rewritten when stale
 internal/dev/setup/install_rtk.go:installRTKConfig	rtk-config
 internal/dev/setup/install_steps.go:installBinarySiblings	unversioned: foreign: installed hooks binary and build stamp
 internal/dev/setup/install_steps.go:installBinaryTarget	unversioned: foreign: installed binary
