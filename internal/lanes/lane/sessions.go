@@ -213,24 +213,31 @@ func countSessionFiles(dir string) int {
 	return len(ids)
 }
 
-// linkFileIfAbsent publishes src at dst without replacing an existing dst, falling back to paths.WriteNoReplace.
+// linkFileIfAbsent publishes a regular file to dst without clobbering; copies if link(2) is unsupported.
 func linkFileIfAbsent(src, dst string) (bool, error) {
-	err := os.Link(src, dst)
-	if err == nil {
-		return true, nil
+	info, err := os.Lstat(src)
+	if err != nil {
+		return false, err
 	}
-	if errors.Is(err, fs.ErrExist) {
+	if !info.Mode().IsRegular() {
 		return false, nil
 	}
-	info, serr := os.Lstat(src)
-	if serr != nil {
-		return false, serr
+	if err := os.Link(src, dst); err == nil {
+		return true, nil
+	} else if errors.Is(err, fs.ErrExist) {
+		return false, nil
+	} else if !linkUnsupported(err) {
+		return false, err
 	}
-	data, rerr := os.ReadFile(src)
-	if rerr != nil {
-		return false, rerr
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return false, err
 	}
 	return paths.WriteNoReplace(dst, data, info.Mode().Perm())
+}
+
+func linkUnsupported(err error) bool {
+	return errors.Is(err, syscall.EXDEV) || errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.ENOSYS)
 }
 
 // renameDirIfAbsent renames a directory; rename(2) refuses a non-empty or non-dir dst, which counts as skipped.
