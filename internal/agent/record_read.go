@@ -339,9 +339,9 @@ func certifyLoneRecord(dir, id string, running bool) {
 	certifyAt(dir, before.ModTime())
 }
 
-// certifyAt stamps .indexed with mark (never advancing past a verified dir snapshot mtime).
+// certifyAt stamps .indexed with mark (never advancing past a verified dir snapshot mtime or an unsettled 1s tick).
 func certifyAt(dir string, mark time.Time) {
-	if mark.After(time.Now()) { // a future watermark would hide later changes from the delta cutoff
+	if mark.After(time.Now()) || (mark.Nanosecond() == 0 && time.Since(mark) <= paths.RacyWindow) {
 		return
 	}
 	idx := indexedPath(dir)
@@ -422,7 +422,7 @@ func readActiveDelta(dir string, n int) ([]Record, bool) {
 		return nil, false
 	}
 	cutoff := min(sfi.ModTime().UnixNano(), time.Now().UnixNano()) - paths.RacyWindow.Nanoseconds()
-	recent, stopped, ok := readChangedRunning(dir, cutoff)
+	recent, stopped, ok := readChangedRunning(dir, cutoff, active)
 	if !ok {
 		return nil, false
 	}
@@ -442,7 +442,7 @@ type deltaHit struct {
 }
 
 // readChangedRunning opens only *.json records in dir whose mtime or kernel ctime is at or after cutoff.
-func readChangedRunning(dir string, cutoff int64) ([]Record, map[string]bool, bool) {
+func readChangedRunning(dir string, cutoff int64, active []Record) ([]Record, map[string]bool, bool) {
 	names, err := recordNames(dir)
 	if err != nil {
 		return nil, nil, false
@@ -455,6 +455,12 @@ func readChangedRunning(dir string, cutoff int64) ([]Record, map[string]bool, bo
 	})
 	var out []Record
 	var stopped map[string]bool
+	markStopped := func(id string) {
+		if stopped == nil {
+			stopped = map[string]bool{}
+		}
+		stopped[id] = true
+	}
 	for _, h := range hits {
 		if h.failed {
 			return nil, nil, false
@@ -462,10 +468,12 @@ func readChangedRunning(dir string, cutoff int64) ([]Record, map[string]bool, bo
 		if h.rec != nil {
 			out = append(out, *h.rec)
 		} else if h.stopped != "" {
-			if stopped == nil {
-				stopped = map[string]bool{}
-			}
-			stopped[h.stopped] = true
+			markStopped(h.stopped)
+		}
+	}
+	for _, r := range active { // a record removed between readActiveMarkers and recordNames is no longer running
+		if _, found := slices.BinarySearch(names, r.ID+".json"); !found {
+			markStopped(r.ID)
 		}
 	}
 	return out, stopped, true
@@ -556,7 +564,9 @@ func advanceActiveDelta(dir string, recent []Record, stopped map[string]bool, be
 			return nil
 		}
 		for id := range stopped { // a failed unlink stays for readActiveMarkers' lazy removal
-			_ = os.Remove(filepath.Join(activeDir(dir), id+".json"))
+			if id != "" && filepath.Base(id) == id && id != "." && id != ".." {
+				_ = os.Remove(filepath.Join(activeDir(dir), id+".json"))
+			}
 		}
 		certifyAt(dir, before.ModTime())
 		return nil
@@ -881,7 +891,10 @@ func removeRecord(dir, name string) bool {
 func removeRecordFiles(dir, name string) {
 	id := strings.TrimSuffix(name, ".json")
 	_ = os.Remove(filepath.Join(dir, name))
-	_ = os.Remove(filepath.Join(activeDir(dir), name))
+	withActiveLock(dir, func() error {
+		_ = os.Remove(filepath.Join(activeDir(dir), name))
+		return nil
+	})
 	_ = os.Remove(filepath.Join(dir, id+".log"))
 	_ = os.Remove(filepath.Join(dir, id+paths.DispatchEventsSuffix))
 	_ = os.Remove(AgyLogPath(id))

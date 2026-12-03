@@ -318,10 +318,17 @@ func TestRunningRecentUnreadableRecordBlocksCertification(t *testing.T) {
 
 func checkWholeSecondMtimeRacyWindow(t *testing.T, dir string) {
 	t.Helper()
-	// Whole-second coarse mtimes must wait past RacyWindow before fast-path eligibility.
-	// A whole second past now stays inside RacyWindow however fine the filesystem's clock is.
-	recent := time.Now().Add(time.Second).Truncate(time.Second)
+	// Whole-second coarse mtimes must settle past RacyWindow before certification or fast-path eligibility.
+	recent := time.Now().Truncate(time.Second)
 	if err := os.Chtimes(dir, recent, recent); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(indexedPath(dir))
+	certifyAt(dir, recent)
+	if indexedExists(dir) {
+		t.Fatal("certifyAt certified an unsettled whole-second mtime inside RacyWindow")
+	}
+	if err := os.WriteFile(indexedPath(dir), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chtimes(indexedPath(dir), recent, recent); err != nil {
@@ -330,13 +337,12 @@ func checkWholeSecondMtimeRacyWindow(t *testing.T, dir string) {
 	if activeIndexValid(dir) {
 		t.Fatal("activeIndexValid accepted a fresh whole-second mtime inside RacyWindow")
 	}
-	settled := recent.Add(-paths.RacyWindow - 2*time.Second)
+	settled := recent.Add(-paths.RacyWindow - time.Second)
 	if err := os.Chtimes(dir, settled, settled); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chtimes(indexedPath(dir), settled, settled); err != nil {
-		t.Fatal(err)
-	}
+	_ = os.Remove(indexedPath(dir))
+	certifyAt(dir, settled)
 	if !activeIndexValid(dir) {
 		t.Fatal("activeIndexValid rejected a settled whole-second mtime past RacyWindow")
 	}
