@@ -36,6 +36,7 @@ type Spec struct {
 	Waits                                           string // dry-run only: the siblings it waits on, or its hold
 	Provider                                        string // roster rows: the one provider the leaf runs on (pool pick)
 	Role                                            string // the roles.json row its brief carries, "" for none
+	Wave                                            int    // optional explicit wave order (1 = foundation hub before 2 = downstream)
 }
 
 // The roles.json rows partition leaves carry: the EGM Step 4 worker and its read-only scout.
@@ -58,10 +59,25 @@ func PartitionSpecs(res plans.PartitionResult, task, agentName, workdir string) 
 	owns := res.LeafOwns()
 	specs := make([]Spec, len(res.Partitions))
 	for i, p := range res.Partitions {
-		specs[i] = Spec{ID: fmt.Sprintf("1.%d", i+1), Agent: agentName, Workdir: workdir, Owns: owns[i],
-			Task: task + "\n\nScope: " + p.Root + ", the owned paths only."}
+		prompt := task + "\n\nScope: " + p.Root + ", the owned paths only."
+		if callers := formatCallerContext(p.Callers); callers != "" {
+			prompt += "\nRead-only external callers (keep compatible): " + callers
+		}
+		specs[i] = Spec{ID: fmt.Sprintf("1.%d", i+1), Agent: agentName, Workdir: workdir, Owns: owns[i], Wave: p.Wave, Task: prompt}
 	}
 	return specs, nil
+}
+
+const maxPromptCallers = 12
+
+func formatCallerContext(callers []string) string {
+	if len(callers) == 0 {
+		return ""
+	}
+	if len(callers) <= maxPromptCallers {
+		return strings.Join(callers, ", ")
+	}
+	return fmt.Sprintf("%s (+%d more)", strings.Join(callers[:maxPromptCallers], ", "), len(callers)-maxPromptCallers)
 }
 
 // ContractPath returns the repo-relative contract Markdown path under root for targetFile (default README.md).
@@ -446,24 +462,30 @@ func storedSchemaInherited(options LaunchOptions) bool {
 	return err == nil && stored.OutputSchema != ""
 }
 
-// PostOrderSpecs stratifies specs by directory depth (deepest first) so child contracts finish before parents launch.
+// PostOrderSpecs stratifies specs by Wave ascending (hub foundations first), then directory depth descending.
 func PostOrderSpecs(specs []Spec) [][]Spec {
 	if len(specs) == 0 {
 		return nil
 	}
-	byDepth := map[int][]Spec{}
-	var depths []int
+	type tierKey struct{ wave, depth int }
+	byKey := map[tierKey][]Spec{}
+	var keys []tierKey
 	for _, s := range specs {
-		d := specDepth(s)
-		if _, ok := byDepth[d]; !ok {
-			depths = append(depths, d)
+		k := tierKey{wave: s.Wave, depth: specDepth(s)}
+		if _, ok := byKey[k]; !ok {
+			keys = append(keys, k)
 		}
-		byDepth[d] = append(byDepth[d], s)
+		byKey[k] = append(byKey[k], s)
 	}
-	slices.SortFunc(depths, func(a, b int) int { return b - a })
-	out := make([][]Spec, 0, len(depths))
-	for _, d := range depths {
-		out = append(out, byDepth[d])
+	slices.SortFunc(keys, func(a, b tierKey) int {
+		if a.wave != b.wave {
+			return cmp.Compare(a.wave, b.wave)
+		}
+		return cmp.Compare(b.depth, a.depth)
+	})
+	out := make([][]Spec, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, byKey[k])
 	}
 	return out
 }

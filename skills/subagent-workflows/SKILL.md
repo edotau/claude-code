@@ -100,9 +100,11 @@ silently substitute an agent or manufacture a receipt. Hook gates: `docs/referen
 ### Phase 0: intake and execution mode
 
 Run Core directives 1–2 first (map plus web survey, or "nothing found"). `claude-code plan partition <path>...`
-picks direct or swarm mode (`--run "<task>"` dispatches; `--contract` scopes
-`Owns:` to package `README.md` files: [package-contracts.md](references/package-contracts.md); tiers:
-`rules/workflow-tree.md` → Scope tiers).
+cuts dependency-minimized disjoint partitions via the incremental codegraph (isolating high-fan-in hubs into Wave 1
+and injecting external caller context into leaf briefs; `--by-dir` falls back to directory depth; `--run "<task>"`
+dispatches; `--plan <file>` orders waves across indirect blast-radius overlaps, with `--group-indirect` to merge lanes;
+`--contract` scopes `Owns:` to package `README.md` files: [package-contracts.md](references/package-contracts.md);
+tiers: `rules/workflow-tree.md` → Scope tiers).
 
 | Shape | Do |
 | --- | --- |

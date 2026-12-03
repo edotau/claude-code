@@ -38,8 +38,9 @@ A fleet leaf stays terminal; use the validation and commit rules in `../SKILL.md
 
 Main plans waves, dispatches, decides and integrates:
 
-1. **Partition:** `claude-code plan partition <path>...` (`rules/workflow-tree.md` → Scope tiers); its task
-   lines are the first rows of the dispatch table.
+1. **Partition:** `claude-code plan partition <path>...` (graph-first default with Wave-1 hub isolation; `--by-dir` for
+   directory depth; `--plan <file>` serializes waves on indirect blast-radius overlaps; `rules/workflow-tree.md` →
+   Scope tiers); its task lines are the first rows of the dispatch table.
 2. Dispatch each row when its dependencies and owned files are free; refill after every hand-back. Leaves run only
    `claude-code agents lint` (no test of any shape), returning the typed hand-back (`prompts.md` → Typed return).
 3. Gate, collect, land and test per `rules/workflow-tree.md` → Worktrees and

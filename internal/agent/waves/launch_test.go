@@ -431,6 +431,27 @@ func TestPartitionSpecsOneLeafPerPartition(t *testing.T) {
 	}
 }
 
+func TestPartitionSpecsWaveOrderAndCallers(t *testing.T) {
+	res := plans.PartitionResult{
+		Mode: "swarm",
+		Partitions: []plans.WorkPartition{
+			{Root: "shared/hub", FileCount: 1, Owns: []string{"shared/hub/h.go"}, Wave: 1, IsHub: true, Callers: []string{"svc/a", "svc/b"}},
+			{Root: "svc/a/deep", FileCount: 1, Owns: []string{"svc/a/deep/a.go"}, Wave: 2},
+		},
+	}
+	specs, err := PartitionSpecs(res, "refactor", "", "/repo")
+	if err != nil || len(specs) != 2 {
+		t.Fatalf("PartitionSpecs = %+v, err=%v", specs, err)
+	}
+	if !strings.Contains(specs[0].Task, "Read-only external callers (keep compatible): svc/a, svc/b") {
+		t.Fatalf("hub spec missing caller context: %s", specs[0].Task)
+	}
+	tiers := PostOrderSpecs(specs)
+	if len(tiers) != 2 || tiers[0][0].Wave != 1 || tiers[1][0].Wave != 2 {
+		t.Fatalf("PostOrderSpecs = %+v, want Wave 1 hub tier before deeper Wave 2 tier", tiers)
+	}
+}
+
 func TestContractSpecs(t *testing.T) {
 	res := plans.PartitionResult{Mode: "swarm", Partitions: []plans.WorkPartition{
 		{Root: "a", Owns: []string{"a/x.go"}},

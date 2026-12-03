@@ -17,6 +17,7 @@ type PartitionOpts struct {
 	MaxParts     int
 	MaxPackages  int
 	HubThreshold int
+	IsolateHubs  bool
 }
 
 // Part is one disjoint partition of files produced by Graph.Partition.
@@ -24,6 +25,9 @@ type Part struct {
 	Root     string   `json:"root"`
 	Files    []string `json:"files"`
 	Packages int      `json:"packages"`
+	Wave     int      `json:"wave,omitempty"`    // 1 = foundation hub wave, 2 = downstream wave; 0 when single-wave
+	IsHub    bool     `json:"hub,omitempty"`     // true when this partition isolates high-fan-in hubs
+	Callers  []string `json:"callers,omitempty"` // external importing package dirs outside this partition
 }
 
 // CutResult is the output of Graph.Partition along with coupling metrics.
@@ -62,11 +66,18 @@ type IndirectOverlap struct {
 type unitGraph struct {
 	units     []string
 	unitIdx   map[string]int
+	dirToUnit map[string]int
 	unitFiles map[string][]string
 	rawW      []map[int]float64
 	effW      []map[int]float64
 	rawImps   [][2]int
 	hubs      map[int]bool
+}
+
+type waveCluster struct {
+	units []int
+	wave  int
+	isHub bool
 }
 
 // Partition clusters files at directory/package granularity to minimize cross-partition dependency edges.
@@ -79,20 +90,65 @@ func (g *Graph) Partition(ctx context.Context, files []string, opts PartitionOpt
 	if len(ug.units) == 0 {
 		return CutResult{}, nil
 	}
+	var wcs []waveCluster
 	if len(ug.units) == 1 {
-		return ug.finalize([][]int{{0}}), nil
+		wcs = []waveCluster{{units: []int{0}}}
+	} else if opts.IsolateHubs && len(ug.hubs) > 0 && len(ug.hubs) < len(ug.units) {
+		wcs = partitionWithIsolatedHubs(ug, opts)
+	} else {
+		all := make([]int, len(ug.units))
+		for i := range all {
+			all[i] = i
+		}
+		for _, c := range clusterUnits(ug, all, opts) {
+			wcs = append(wcs, waveCluster{units: c})
+		}
 	}
-	minNeeded := (len(ug.units) + opts.MaxPackages - 1) / opts.MaxPackages
-	floorParts := max(minNeeded, min(opts.MinParts, max(2, len(ug.units)/2)))
-	ceilParts := max(opts.MaxParts, minNeeded)
-	clusters := make([][]int, len(ug.units))
+	res := ug.finalize(wcs)
+	if err := g.attachPartCallers(ctx, res.Parts); err != nil {
+		return CutResult{}, fmt.Errorf("%w partition callers: %w", ErrRuntime, err)
+	}
+	return res, nil
+}
+
+func partitionWithIsolatedHubs(ug *unitGraph, opts PartitionOpts) []waveCluster {
+	var hubUnits, restUnits []int
 	for i := range ug.units {
-		clusters[i] = []int{i}
+		if ug.hubs[i] {
+			hubUnits = append(hubUnits, i)
+		} else {
+			restUnits = append(restUnits, i)
+		}
+	}
+	hubParts := max(1, (len(hubUnits)+opts.MaxPackages-1)/opts.MaxPackages)
+	hubOpts := PartitionOpts{MinParts: hubParts, MaxParts: hubParts, MaxPackages: opts.MaxPackages}
+	var out []waveCluster
+	for _, c := range clusterUnits(ug, hubUnits, hubOpts) {
+		out = append(out, waveCluster{units: c, wave: 1, isHub: true})
+	}
+	for _, c := range clusterUnits(ug, restUnits, opts) {
+		out = append(out, waveCluster{units: c, wave: 2})
+	}
+	return out
+}
+
+func clusterUnits(ug *unitGraph, unitIDs []int, opts PartitionOpts) [][]int {
+	if len(unitIDs) <= 1 {
+		if len(unitIDs) == 0 {
+			return nil
+		}
+		return [][]int{slices.Clone(unitIDs)}
+	}
+	minNeeded := (len(unitIDs) + opts.MaxPackages - 1) / opts.MaxPackages
+	floorParts := max(minNeeded, min(opts.MinParts, max(2, len(unitIDs)/2)))
+	ceilParts := max(opts.MaxParts, minNeeded)
+	clusters := make([][]int, len(unitIDs))
+	for i, u := range unitIDs {
+		clusters[i] = []int{u}
 	}
 	clusters = mergeByAffinity(ug, clusters, floorParts, opts.MaxPackages)
 	clusters = refineBoundaries(ug, clusters, opts.MaxPackages)
-	clusters = packStragglers(ug, clusters, ceilParts, opts.MaxPackages)
-	return ug.finalize(clusters), nil
+	return packStragglers(ug, clusters, ceilParts, opts.MaxPackages)
 }
 
 func normalizeOpts(o PartitionOpts) PartitionOpts {
@@ -109,26 +165,21 @@ func normalizeOpts(o PartitionOpts) PartitionOpts {
 }
 
 func (g *Graph) buildUnitGraph(ctx context.Context, files []string, hubThresh int) (*unitGraph, error) {
-	unitFiles := map[string][]string{}
-	fileSet := make(map[string]bool, len(files))
-	for _, f := range files {
-		f = path.Clean(f)
-		if fileSet[f] {
-			continue
-		}
-		fileSet[f] = true
-		d := path.Dir(f)
-		unitFiles[d] = append(unitFiles[d], f)
-	}
+	unitFiles, dirMap := collapseNonCodeUnits(files)
 	units := slices.Sorted(maps.Keys(unitFiles))
 	unitIdx := make(map[string]int, len(units))
 	for i, u := range units {
 		slices.Sort(unitFiles[u])
 		unitIdx[u] = i
 	}
+	dirToUnit := make(map[string]int, len(dirMap))
+	for rawDir, target := range dirMap {
+		dirToUnit[rawDir] = unitIdx[target]
+	}
 	ug := &unitGraph{
 		units:     units,
 		unitIdx:   unitIdx,
+		dirToUnit: dirToUnit,
 		unitFiles: unitFiles,
 		rawW:      make([]map[int]float64, len(units)),
 		effW:      make([]map[int]float64, len(units)),
@@ -150,6 +201,58 @@ func (g *Graph) buildUnitGraph(ctx context.Context, files []string, hubThresh in
 	}
 	ug.applyHubDamping(inDeg, hubThresh)
 	return ug, nil
+}
+
+// collapseNonCodeUnits folds non-code subdirectories into their highest ancestor directory present in the input.
+func collapseNonCodeUnits(files []string) (unitFiles map[string][]string, dirMap map[string]string) {
+	rawDirs := map[string][]string{}
+	fileSet := make(map[string]bool, len(files))
+	for _, f := range files {
+		f = path.Clean(f)
+		if fileSet[f] {
+			continue
+		}
+		fileSet[f] = true
+		d := path.Dir(f)
+		rawDirs[d] = append(rawDirs[d], f)
+	}
+	hasCode := map[string]bool{}
+	anyCode := false
+	for d, fs := range rawDirs {
+		if slices.ContainsFunc(fs, isCodeExt) {
+			hasCode[d] = true
+			anyCode = true
+		}
+	}
+	unitFiles = map[string][]string{}
+	dirMap = make(map[string]string, len(rawDirs))
+	for d, fs := range rawDirs {
+		target := d
+		if anyCode && !hasCode[d] {
+			target = nonCodeAnchor(d, rawDirs)
+		}
+		dirMap[d] = target
+		unitFiles[target] = append(unitFiles[target], fs...)
+	}
+	return unitFiles, dirMap
+}
+
+func nonCodeAnchor(d string, rawDirs map[string][]string) string {
+	best := d
+	for cur := path.Dir(d); cur != "." && cur != "/"; cur = path.Dir(cur) {
+		if _, ok := rawDirs[cur]; ok {
+			best = cur
+		}
+	}
+	return best
+}
+
+func isCodeExt(rel string) bool {
+	switch strings.ToLower(path.Ext(rel)) {
+	case ".go", ".py", ".ts", ".tsx", ".js", ".jsx", ".rs", ".java", ".kt", ".c", ".cc", ".cpp", ".h", ".proto", ".sh", ".rb", ".swift", ".cs", ".sql":
+		return true
+	}
+	return false
 }
 
 func (g *Graph) loadASTEdges(ctx context.Context, ug *unitGraph, inDeg []map[int]bool) error {
@@ -198,8 +301,8 @@ func (g *Graph) loadCochangeEdges(ctx context.Context, ug *unitGraph) error {
 		if err := rows.Scan(&a, &b, &n); err != nil {
 			return err
 		}
-		u, okU := ug.unitIdx[path.Dir(a)]
-		v, okV := ug.unitIdx[path.Dir(b)]
+		u, okU := ug.dirToUnit[path.Dir(a)]
+		v, okV := ug.dirToUnit[path.Dir(b)]
 		if !okU || !okV || u == v {
 			continue
 		}
@@ -247,10 +350,9 @@ func orderedPair(a, b int) [2]int {
 func mergeByAffinity(ug *unitGraph, clusters [][]int, targetParts, maxPkgs int) [][]int {
 	n := len(clusters)
 	alive := make([]bool, n)
-	adj := make([]map[int]float64, n)
+	adj := initClusterAdj(ug, clusters)
 	for i := range n {
 		alive[i] = true
-		adj[i] = maps.Clone(ug.effW[i])
 	}
 	for remaining := n; remaining > targetParts; remaining-- {
 		bestI, bestJ := bestMergePair(clusters, alive, adj, maxPkgs)
@@ -266,6 +368,27 @@ func mergeByAffinity(ug *unitGraph, clusters [][]int, targetParts, maxPkgs int) 
 		}
 	}
 	return out
+}
+
+func initClusterAdj(ug *unitGraph, clusters [][]int) []map[int]float64 {
+	unitCluster := make(map[int]int, len(clusters))
+	for ci, c := range clusters {
+		for _, u := range c {
+			unitCluster[u] = ci
+		}
+	}
+	adj := make([]map[int]float64, len(clusters))
+	for ci, c := range clusters {
+		adj[ci] = map[int]float64{}
+		for _, u := range c {
+			for _, v := range slices.Sorted(maps.Keys(ug.effW[u])) {
+				if cj, ok := unitCluster[v]; ok && cj != ci {
+					adj[ci][cj] += ug.effW[u][v]
+				}
+			}
+		}
+	}
+	return adj
 }
 
 func betterPair(sc, bestScore float64, i, j, bestI, bestJ int) bool {
@@ -321,13 +444,18 @@ func refineBoundaries(ug *unitGraph, clusters [][]int, maxPkgs int) [][]int {
 	}
 	rebuilt := make([][]int, len(clusters))
 	for u, ci := range owner {
-		rebuilt[ci] = append(rebuilt[ci], u)
+		if ci >= 0 {
+			rebuilt[ci] = append(rebuilt[ci], u)
+		}
 	}
 	return slices.DeleteFunc(rebuilt, func(c []int) bool { return len(c) == 0 })
 }
 
 func clusterMembership(numUnits int, clusters [][]int) (owner, sizes []int) {
 	owner, sizes = make([]int, numUnits), make([]int, len(clusters))
+	for i := range owner {
+		owner[i] = -1
+	}
 	for ci, c := range clusters {
 		sizes[ci] = len(c)
 		for _, u := range c {
@@ -341,7 +469,7 @@ func refinePass(ug *unitGraph, owner, sizes []int, maxPkgs int) bool {
 	moved := false
 	for u := range ug.units {
 		cur := owner[u]
-		if sizes[cur] <= 1 {
+		if cur < 0 || sizes[cur] <= 1 {
 			continue
 		}
 		if bestC := bestClusterMove(ug.effW[u], owner, sizes, cur, maxPkgs); bestC != cur {
@@ -357,7 +485,9 @@ func refinePass(ug *unitGraph, owner, sizes []int, maxPkgs int) bool {
 func bestClusterMove(neighbors map[int]float64, owner, sizes []int, cur, maxPkgs int) int {
 	scores := map[int]float64{}
 	for _, v := range slices.Sorted(maps.Keys(neighbors)) {
-		scores[owner[v]] += neighbors[v]
+		if ci := owner[v]; ci >= 0 {
+			scores[ci] += neighbors[v]
+		}
 	}
 	bestC, bestGain := cur, 1e-9
 	for ci, sz := range sizes {
@@ -456,10 +586,11 @@ func sharedPrefixDepth(a, b string) int {
 	return n
 }
 
-func (ug *unitGraph) finalize(clusters [][]int) CutResult {
+func (ug *unitGraph) finalize(clusters []waveCluster) CutResult {
 	owner := make([]int, len(ug.units))
 	parts := make([]Part, 0, len(clusters))
-	for ci, c := range clusters {
+	for ci, wc := range clusters {
+		c := slices.Clone(wc.units)
 		slices.Sort(c)
 		var dirs, files []string
 		for _, u := range c {
@@ -468,16 +599,24 @@ func (ug *unitGraph) finalize(clusters [][]int) CutResult {
 			files = append(files, ug.unitFiles[ug.units[u]]...)
 		}
 		slices.Sort(files)
-		parts = append(parts, Part{Root: clusterLabel(dirs, ug.unitFiles), Files: files, Packages: len(c)})
+		parts = append(parts, Part{
+			Root: clusterLabel(dirs, ug.unitFiles), Files: files, Packages: len(c), Wave: wc.wave, IsHub: wc.isHub,
+		})
 	}
 	slices.SortFunc(parts, func(a, b Part) int {
-		return cmp.Or(strings.Compare(a.Root, b.Root), cmp.Compare(len(b.Files), len(a.Files)))
+		return cmp.Or(cmp.Compare(a.Wave, b.Wave), strings.Compare(a.Root, b.Root), cmp.Compare(len(b.Files), len(a.Files)))
 	})
+	dedupPartRoots(parts)
 	res := CutResult{Parts: parts}
 	for u := range ug.hubs {
 		res.Hubs = append(res.Hubs, ug.units[u])
 	}
 	slices.Sort(res.Hubs)
+	ug.tallyCutEdges(&res, owner)
+	return res
+}
+
+func (ug *unitGraph) tallyCutEdges(res *CutResult, owner []int) {
 	for _, e := range ug.rawImps {
 		isHub := ug.hubs[e[0]] || ug.hubs[e[1]]
 		if owner[e[0]] == owner[e[1]] {
@@ -485,14 +624,66 @@ func (ug *unitGraph) finalize(clusters [][]int) CutResult {
 			if !isHub {
 				res.NonHubIntraEdges++
 			}
-		} else {
-			res.CrossEdges++
-			if !isHub {
-				res.NonHubCrossEdges++
+			continue
+		}
+		res.CrossEdges++
+		if !isHub {
+			res.NonHubCrossEdges++
+		}
+	}
+}
+
+func dedupPartRoots(parts []Part) {
+	seen := make(map[string]int, len(parts))
+	for i := range parts {
+		root := parts[i].Root
+		seen[root]++
+		if seen[root] > 1 {
+			parts[i].Root = fmt.Sprintf("%s#%d", root, seen[root])
+		}
+	}
+}
+
+func (g *Graph) attachPartCallers(ctx context.Context, parts []Part) error {
+	if len(parts) == 0 {
+		return nil
+	}
+	rows, err := g.db.QueryContext(ctx, `SELECT src_file, dst_pkg FROM edges WHERE kind = ?`, edgeImport)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	rev := map[string][]string{}
+	for rows.Next() {
+		var srcFile, dstPkg string
+		if err := rows.Scan(&srcFile, &dstPkg); err != nil {
+			return err
+		}
+		rev[dstPkg] = append(rev[dstPkg], path.Dir(srcFile))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range parts {
+		parts[i].Callers = externalCallers(parts[i].Files, rev)
+	}
+	return nil
+}
+
+func externalCallers(files []string, rev map[string][]string) []string {
+	owned := map[string]bool{}
+	for _, f := range files {
+		owned[path.Dir(f)] = true
+	}
+	var callers []string
+	for d := range owned {
+		for _, srcDir := range rev[d] {
+			if !owned[srcDir] {
+				callers = append(callers, srcDir)
 			}
 		}
 	}
-	return res
+	return dedupStrings(callers)
 }
 
 func clusterLabel(dirs []string, unitFiles map[string][]string) string {

@@ -253,9 +253,9 @@ func TestPartitionGraphCutsCoupledCrossDirClusters(t *testing.T) {
 		}
 	}
 
-	res, err := PartitionGraph(root, []string{"d1", "d2"})
+	res, err := Partition(root, []string{"d1", "d2"})
 	if err != nil {
-		t.Fatalf("PartitionGraph: %v", err)
+		t.Fatalf("Partition: %v", err)
 	}
 	if res.Mode != "swarm" || res.Graph == nil {
 		t.Fatalf("mode=%q graph=%+v, want swarm with Graph metrics", res.Mode, res.Graph)
@@ -266,9 +266,34 @@ func TestPartitionGraphCutsCoupledCrossDirClusters(t *testing.T) {
 	if len(res.SubtreeIdx) == 0 {
 		t.Fatalf("expected codegraph SubtreeIdx entries")
 	}
+	byDir, err := PartitionByDir(root, []string{"d1", "d2"})
+	if err != nil || byDir.Graph != nil {
+		t.Fatalf("PartitionByDir = %+v, err=%v; want nil Graph", byDir.Graph, err)
+	}
 }
 
-func TestPartitionPlanGraphDetectsIndirectOverlap(t *testing.T) {
+func TestPartitionRenderHubWaves(t *testing.T) {
+	res := PartitionResult{
+		Mode: "swarm",
+		dirs: []string{"."},
+		Partitions: []WorkPartition{
+			{Root: "shared/util", FileCount: 1, Owns: []string{"shared/util/u.go"}, Wave: 1, IsHub: true},
+			{Root: "svc/a", FileCount: 1, Owns: []string{"svc/a/a.go"}, Wave: 2},
+			{Root: "svc/b", FileCount: 1, Owns: []string{"svc/b/b.go"}, Wave: 2},
+		},
+	}
+	text, err := res.Render()
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	for _, want := range []string{"Phase 1.1 — shared/util (foundation hub)", "Phase 2.1 — svc/a", "Blocked by: 1.1", "Phase 2.2 — svc/b"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Render missing %q:\n%s", want, text)
+		}
+	}
+}
+
+func TestPartitionPlanGraphSerializesAndGroupsIndirectOverlap(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	root := t.TempDir()
 	write := func(rel, body string) {
@@ -292,12 +317,22 @@ func TestPartitionPlanGraphDetectsIndirectOverlap(t *testing.T) {
 - [ ] Phase 1.1 — Change pkg/a — owns: pkg/a/a.go
 - [ ] Phase 1.2 — Change pkg/b — owns: pkg/b/b.go
 `)
-	got, err := PartitionPlanGraph(planPath, root)
+	got, err := PartitionPlanGraph(planPath, root, PlanPartitionOpts{})
 	if err != nil {
 		t.Fatalf("PartitionPlanGraph: %v", err)
 	}
 	if len(got.Indirect) != 1 || got.Indirect[0].FromTask != "Phase 1.1" || got.Indirect[0].ToTask != "Phase 1.2" {
 		t.Fatalf("Indirect = %+v, want Phase 1.1 -> Phase 1.2", got.Indirect)
+	}
+	if len(got.Waves) != 2 || !slices.Equal(got.Waves[0], []string{"Phase 1.1"}) || !slices.Equal(got.Waves[1], []string{"Phase 1.2"}) {
+		t.Fatalf("Waves = %v, want [[Phase 1.1] [Phase 1.2]] (serialized by indirect overlap)", got.Waves)
+	}
+	grouped, err := PartitionPlanGraph(planPath, root, PlanPartitionOpts{GroupIndirect: true})
+	if err != nil {
+		t.Fatalf("PartitionPlanGraph(GroupIndirect): %v", err)
+	}
+	if len(grouped.Lanes) != 1 || len(grouped.Lanes[0].Tasks) != 2 {
+		t.Fatalf("GroupIndirect Lanes = %+v, want 1 merged lane with 2 tasks", grouped.Lanes)
 	}
 }
 
@@ -308,23 +343,23 @@ func BenchmarkPlanPartitionInternal(b *testing.B) {
 	}
 	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
 	b.Run("by-dir-warm", func(b *testing.B) {
+		if _, err := PartitionByDir(root, []string{"internal"}); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for range b.N {
+			if _, err := PartitionByDir(root, []string{"internal"}); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("graph-warm", func(b *testing.B) {
 		if _, err := Partition(root, []string{"internal"}); err != nil {
 			b.Fatal(err)
 		}
 		b.ResetTimer()
 		for range b.N {
 			if _, err := Partition(root, []string{"internal"}); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-	b.Run("graph-warm", func(b *testing.B) {
-		if _, err := PartitionGraph(root, []string{"internal"}); err != nil {
-			b.Fatal(err)
-		}
-		b.ResetTimer()
-		for range b.N {
-			if _, err := PartitionGraph(root, []string{"internal"}); err != nil {
 				b.Fatal(err)
 			}
 		}

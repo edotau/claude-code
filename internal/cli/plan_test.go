@@ -353,7 +353,7 @@ func TestPrintPartitionLargeLineBeforeTasks(t *testing.T) {
 	}
 }
 
-func TestCmdPlanPartitionGraphFlag(t *testing.T) {
+func TestCmdPlanPartitionGraphDefaultAndByDir(t *testing.T) {
 	cfgDir(t)
 	repo := paths.Real(hosttest.Repo(t))
 	t.Chdir(repo)
@@ -364,10 +364,10 @@ func TestCmdPlanPartitionGraphFlag(t *testing.T) {
 	hosttest.WriteRel(t, repo, "b/y/y2.go", "package y2\nimport \"example.com/demo/a/y\"\nfunc Y2() { y.Y() }\n")
 
 	code, out, errOut := hosttest.CaptureOutput(t, func() int {
-		return cmdPlanPartition([]string{"--graph", "--format", "json", "a", "b"})
+		return cmdPlanPartition([]string{"--format", "json", "a", "b"})
 	})
 	if code != 0 {
-		t.Fatalf("cmdPlanPartition --graph exit %d: %s\n%s", code, errOut, out)
+		t.Fatalf("cmdPlanPartition default exit %d: %s\n%s", code, errOut, out)
 	}
 	var got plans.PartitionResult
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
@@ -375,5 +375,19 @@ func TestCmdPlanPartitionGraphFlag(t *testing.T) {
 	}
 	if got.Graph == nil || got.Graph.CrossEdges != 0 || got.Graph.IntraEdges != 2 {
 		t.Fatalf("Graph = %+v, want intra=2 cross=0", got.Graph)
+	}
+
+	code, out, errOut = hosttest.CaptureOutput(t, func() int {
+		return cmdPlanPartition([]string{"--by-dir", "--format", "json", "a", "b"})
+	})
+	if code != 0 {
+		t.Fatalf("cmdPlanPartition --by-dir exit %d: %s\n%s", code, errOut, out)
+	}
+	var byDir plans.PartitionResult
+	if err := json.Unmarshal([]byte(out), &byDir); err != nil {
+		t.Fatalf("unmarshal --by-dir: %v\n%s", err, out)
+	}
+	if byDir.Graph != nil {
+		t.Fatalf("--by-dir Graph = %+v, want nil", byDir.Graph)
 	}
 }

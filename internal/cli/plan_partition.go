@@ -39,22 +39,22 @@ type planPartitionPreview struct {
 }
 
 // loadPlanPartition resolves and partitions the plan; a non-zero code is the CLI exit status.
-func loadPlanPartition(file string, useGraph bool) (plans.PlanPartition, int) {
+func loadPlanPartition(file string, byDir, groupIndirect bool) (plans.PlanPartition, int) {
 	var p plans.PlanPartition
 	cwd, err := os.Getwd()
 	if err != nil {
 		return p, helptext.Fail("plan partition: %v", err)
 	}
 	top, _ := paths.CheckoutOf(cwd)
-	if useGraph && top == "" {
+	if groupIndirect && top == "" {
 		return p, helptext.FailUsage("plan partition: %s is not in a git checkout", cwd)
 	}
 	file, err = plans.ResolvePlan(top, file)
 	if err != nil {
 		return p, helptext.FailUsage("plan partition: %v", err)
 	}
-	if useGraph {
-		p, err = plans.PartitionPlanGraph(file, top)
+	if !byDir && top != "" {
+		p, err = plans.PartitionPlanGraph(file, top, plans.PlanPartitionOpts{GroupIndirect: groupIndirect})
 	} else {
 		p, err = plans.PartitionPlan(file)
 	}
@@ -68,8 +68,8 @@ func loadPlanPartition(file string, useGraph bool) (plans.PlanPartition, int) {
 	}
 }
 
-func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, useGraph bool) int {
-	p, code := loadPlanPartition(file, useGraph)
+func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, byDir, groupIndirect bool) int {
+	p, code := loadPlanPartition(file, byDir, groupIndirect)
 	if code != 0 {
 		return code
 	}

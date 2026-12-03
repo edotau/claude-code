@@ -169,8 +169,56 @@ func BenchmarkCodegraphPartition(b *testing.B) {
 	}
 	b.ResetTimer()
 	for range b.N {
-		if _, err := g.Partition(ctx, internal, PartitionOpts{}); err != nil {
+		if _, err := g.Partition(ctx, internal, PartitionOpts{IsolateHubs: true}); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func seedHubAssetRepo(t *testing.T) (string, []string) {
+	t.Helper()
+	root := t.TempDir()
+	writeTestFile(t, root, "go.mod", "module example.com/demo\n\ngo 1.24\n")
+	writeTestFile(t, root, "shared/util/u.go", "package util\nfunc U() {}\n")
+	writeTestFile(t, root, "assets/embed.go", "package assets\n")
+	files := []string{"shared/util/u.go", "assets/embed.go"}
+	for i := range 20 {
+		rel := fmt.Sprintf("assets/t%02d/prompt.tmpl", i)
+		writeTestFile(t, root, rel, "hello\n")
+		files = append(files, rel)
+	}
+	for _, group := range []string{"alpha", "beta", "gamma"} {
+		aRel := fmt.Sprintf("svc/%s/core/a.go", group)
+		bRel := fmt.Sprintf("svc/%s/api/b.go", group)
+		writeTestFile(t, root, aRel, "package core\nimport \"example.com/demo/shared/util\"\nfunc A() { util.U() }\n")
+		writeTestFile(t, root, bRel, fmt.Sprintf("package api\nimport (\n\t\"example.com/demo/shared/util\"\n\t\"example.com/demo/svc/%s/core\"\n)\nfunc B() { util.U(); core.A() }\n", group))
+		files = append(files, aRel, bRel)
+	}
+	return root, files
+}
+
+func TestPartitionCollapseNonCodeDirsAndHubWaves(t *testing.T) {
+	root, files := seedHubAssetRepo(t)
+	g := openTestGraph(t, root)
+	ctx := context.Background()
+	if _, err := g.Sync(ctx); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+	res, err := g.Partition(ctx, files, PartitionOpts{MinParts: 3, MaxParts: 5, MaxPackages: 4, HubThreshold: 6, IsolateHubs: true})
+	if err != nil {
+		t.Fatalf("Partition: %v", err)
+	}
+	if len(res.Parts) < 2 || !res.Parts[0].IsHub || res.Parts[0].Wave != 1 || res.Parts[0].Root != "shared/util" {
+		t.Fatalf("expected Wave-1 hub part for shared/util first, got %+v", res.Parts)
+	}
+	if len(res.Parts[0].Callers) != 6 || res.NonHubCrossEdges != 0 {
+		t.Fatalf("callers=%v nonHubCross=%d, want 6 callers and 0 non-hub cross", res.Parts[0].Callers, res.NonHubCrossEdges)
+	}
+	seenRoots := map[string]bool{}
+	for _, p := range res.Parts {
+		if seenRoots[p.Root] || (!p.IsHub && p.Wave != 2) {
+			t.Fatalf("invalid part %+v (seen=%v)", p, seenRoots[p.Root])
+		}
+		seenRoots[p.Root] = true
 	}
 }

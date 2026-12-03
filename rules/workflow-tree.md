@@ -26,9 +26,11 @@ R18: plan multi-part work. Research new utilities/dependencies/abstractions besi
 - MEDIUM: 2+ directories with `> 5` files, or 2–3 packages; swarm; 1, 2, 4, 6–10; 3 and 5 when applicable.
 - HIGH: cross-module, `4+` packages; as MEDIUM. EPIC: multi-session/architectural; HIGH, one plan wave per session.
 
-`claude-code plan partition <path>...` computes direct/swarm and disjoint ownership; tier judgment can raise scope.
-Direct is inline; both modes use Worktrees below. Partition/chunk/wave mechanics:
-`docs/reference/workflow-tree-details.md` → Scope tiers (Phase 0: classify).
+`claude-code plan partition <path>...` uses the incremental codegraph by default (`--by-dir` falls back to directory
+depth) to compute direct/swarm mode, disjoint ownership, Wave-1 hub isolation, and external caller context; tier
+judgment can raise scope. With `--plan <file>`, codegraph also serializes cross-lane waves on acyclic indirect
+blast-radius overlaps (`--group-indirect` merges them into shared lanes). Direct is inline; both modes use Worktrees
+below. Partition/chunk/wave mechanics: `docs/reference/workflow-tree-details.md` → Scope tiers (Phase 0: classify).
 
 ### Phases
 
