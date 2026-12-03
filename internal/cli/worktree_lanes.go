@@ -2,9 +2,12 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -18,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/review"
 	"github.com/edotau/claude-code/internal/lanes/sweep"
 	"github.com/edotau/claude-code/internal/lanes/train"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
@@ -536,7 +540,65 @@ func laneClean(repo *worktree.Repo, name string, dryRun, force, apply, quick boo
 	if err != nil {
 		return helptext.Fail("worktree clean: %v", err)
 	}
-	return printLaneSweep(res, opt.DryRun, name != "")
+	code := printLaneSweep(res, opt.DryRun, name != "")
+	if name == "" && !quick {
+		rehomeOrphanedAfterClean(ctx, store, opt.DryRun)
+	}
+	return code
+}
+
+func rehomeOrphanedAfterClean(ctx context.Context, store *lane.Store, dryRun bool) {
+	metas, _ := store.List(ctx)
+	livePaths := make([]string, 0, len(metas))
+	for _, m := range metas {
+		if m.Path != "" {
+			livePaths = append(livePaths, m.Path)
+		}
+	}
+	n, err := lane.RehomeOrphanedSessions(paths.ConfigDir(), store.LanesRoot, store.MainDir, livePaths, dryRun)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "worktree clean-all: re-home orphaned sessions: %v\n", err)
+	}
+	if n == 0 {
+		return
+	}
+	if dryRun {
+		fmt.Printf("orphaned sessions: %d eligible to re-home into main\n", n)
+		return
+	}
+	fmt.Printf("re-homed %d orphaned session(s) into main\n", n)
+}
+
+func laneWorkspace(repo *worktree.Repo, open bool) int {
+	ctx := context.Background()
+	store, err := openLaneStore(repo)
+	if err != nil {
+		return helptext.Fail("worktree workspace: %v", err)
+	}
+	wsPath, _, err := store.SyncWorkspace(ctx)
+	if err != nil {
+		return helptext.Fail("worktree workspace: %v", err)
+	}
+	fmt.Println(wsPath)
+	if !open {
+		return 0
+	}
+	if err := openWorkspaceEditor(ctx, wsPath); err != nil {
+		return helptext.Fail("worktree workspace --open: %v", err)
+	}
+	return 0
+}
+
+func openWorkspaceEditor(ctx context.Context, wsPath string) error {
+	for _, bin := range []string{"code", "agy"} {
+		if p, err := exec.LookPath(bin); err == nil {
+			return exec.CommandContext(ctx, p, wsPath).Start()
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		return exec.CommandContext(ctx, "open", wsPath).Start()
+	}
+	return errors.New("no editor found on PATH (tried code, agy)")
 }
 
 // quickLaneNames returns all launcher-made quick-* lane names in store.

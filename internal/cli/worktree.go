@@ -33,6 +33,7 @@ var worktreePage = helptext.Page{
 		{"collapse", "pick lanes into one collector; remove each (--dry-run)"},
 		{"clean", "remove a landed worktree or its kept branch (--force, --dry-run)"},
 		{"clean-all", "remove every eligible worktree (--dry-run|--yes)"},
+		{"workspace", "sync (and optionally --open) the repo's VS Code .code-workspace"},
 		{"base", "pin the status line's diff base to <ref>, or --clear"},
 		{"gate", "print (or --run) the verify gate for --dir (--scope, --lint-check)"},
 		{"commit", "commit named files; main session may omit them (-m, --dry-run)"},
@@ -96,6 +97,7 @@ var worktreeHandlers = map[string]func(*worktree.Repo, []string) int{
 	"collapse":  cmdWorktreeCollapse,
 	"clean":     cmdWorktreeClean,
 	"clean-all": cmdWorktreeCleanAll,
+	"workspace": cmdWorktreeWorkspace,
 	"base":      cmdWorktreeBase,
 }
 
@@ -375,6 +377,19 @@ func cmdWorktreeCleanAll(repo *worktree.Repo, args []string) int {
 	return laneClean(repo, "", *dryRun, false, apply, *quick)
 }
 
+func cmdWorktreeWorkspace(repo *worktree.Repo, args []string) int {
+	fs := helptext.NewFlagSet("worktree workspace", helptext.Page{Usage: "claude-code worktree workspace [--open]",
+		About: "Sync ~/worktrees/<repo>/<repo>.code-workspace with main and active lanes, and print its path."})
+	open := fs.Bool("open", false, "open the workspace file in VS Code / Antigravity")
+	if code, done := helptext.Parse(fs, args); done {
+		return code
+	}
+	if fs.NArg() > 0 {
+		return helptext.FailUsage("worktree workspace: unexpected argument %q", fs.Arg(0))
+	}
+	return laneWorkspace(repo, *open)
+}
+
 func names() []string {
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -405,6 +420,7 @@ func worktreeSpec() *helptext.Node {
 			helptext.BoolFlag("no-clean"), {Name: "resolve-agent", Values: agentid.Selectable}, helptext.BoolFlag("drain"), helptext.Plain("verify"), helptext.BoolFlag("no-verify"), helptext.BoolFlag("allow-slow-tests")}},
 		"clean":     {Args: []func() []string{names}, Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("force")}},
 		"clean-all": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("yes"), helptext.BoolFlag("quick")}},
+		"workspace": {Flags: []helptext.Flag{helptext.BoolFlag("open")}},
 		"base":      {Flags: []helptext.Flag{helptext.BoolFlag("clear")}},
 		"gate":      {Flags: []helptext.Flag{helptext.Plain("dir"), helptext.Plain("scope"), helptext.BoolFlag("lint-check"), helptext.BoolFlag("run"), helptext.CompletionFormatFlag()}},
 	}
