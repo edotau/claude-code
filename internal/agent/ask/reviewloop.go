@@ -1062,6 +1062,9 @@ func goPackages(ctx context.Context, root, cwd, base string) ([]string, error) {
 
 // testCommand is the one test run the main session owes: the Go packages the ledger's diff touches.
 func (d *reviewLoop) testCommand(ctx context.Context) string {
+	if _, err := os.Stat(d.cwd); errors.Is(err, os.ErrNotExist) { // --land removed the lane after its land test
+		return "none (lane landed; the land test ran)"
+	}
 	pkgs, err := goPackages(ctx, d.root, d.cwd, cmp.Or(d.st.Base, d.st.Head))
 	if err != nil {
 		return "none (diff unreadable: " + err.Error() + ")"
