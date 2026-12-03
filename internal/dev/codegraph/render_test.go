@@ -5,8 +5,8 @@ import (
 	"testing"
 )
 
-func TestRenderVizFormats(t *testing.T) {
-	g := VizGraph{
+func vizTestGraph() VizGraph {
+	return VizGraph{
 		Title:   "internal/ partition",
 		Summary: "intra=10 cross=2",
 		Nodes: []VizNode{
@@ -19,7 +19,10 @@ func TestRenderVizFormats(t *testing.T) {
 			{From: "2.2", To: "2.1", Label: "2 imports", Weight: 2},
 		},
 	}
+}
 
+func TestRenderVizMermaid(t *testing.T) {
+	g := vizTestGraph()
 	mmd, err := RenderViz(g, "mermaid")
 	if err != nil {
 		t.Fatalf("mermaid: %v", err)
@@ -38,7 +41,10 @@ func TestRenderVizFormats(t *testing.T) {
 		t.Errorf("mermaid should omit hub edges when non-hub edges exist:\n%s", mmd)
 	}
 
-	dot, err := RenderViz(g, "dot")
+}
+
+func TestRenderVizDot(t *testing.T) {
+	dot, err := RenderViz(vizTestGraph(), "dot")
 	if err != nil {
 		t.Fatalf("dot: %v", err)
 	}
@@ -46,7 +52,10 @@ func TestRenderVizFormats(t *testing.T) {
 		t.Errorf("unexpected dot output:\n%s", dot)
 	}
 
-	doc, err := RenderViz(g, "html")
+}
+
+func TestRenderVizHTML(t *testing.T) {
+	doc, err := RenderViz(vizTestGraph(), "html")
 	if err != nil {
 		t.Fatalf("html: %v", err)
 	}
@@ -54,7 +63,10 @@ func TestRenderVizFormats(t *testing.T) {
 		t.Errorf("unexpected html output")
 	}
 
-	if _, err := RenderViz(g, "png"); err == nil {
+}
+
+func TestRenderVizUnsupportedFormat(t *testing.T) {
+	if _, err := RenderViz(vizTestGraph(), "png"); err == nil {
 		t.Fatalf("expected error for unsupported format png")
 	}
 }
