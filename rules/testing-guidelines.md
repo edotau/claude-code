@@ -84,6 +84,10 @@ collector are collapsed into it first.
 
 ## A test must guard
 
+- **Earns its place** (owner, 2026-12-03; also the first step when a gate blocks a test) — Extend a test that already
+  runs this fixture and call with a row, step or assertion; name what only it covers (per-test `-coverprofile`) or
+  asserts; build read-only setup once per binary or parent, above any loop; drop a vendor launch, vault or record
+  the assertion does not need, and a "healthy" first run the real assertion already proves.
 - **Shapes and edges, not values** — Build the defect's worst case: empty, one element, boundary, malformed,
   concurrent, present-but-empty. Derive expected values from fixtures; feed parsers real bytes.
 - **Equivalence** — Assert the fast path actually ran (call count or cache key) against a deterministic oracle.
@@ -98,8 +102,8 @@ collector are collapsed into it first.
   read-only. Put real-data checks in a verb's preflight or a `doctor` row.
 - **Minimal seams** — Run nonmocked code against a hermetic config dir (`t.TempDir()`, `CLAUDE_CONFIG_DIR`).
   Treat more than two mocks as a missing seam; in Go, use a package var swapped and restored with `t.Cleanup`.
-- **Fast** — Keep each test to milliseconds and added package time to at most 0.5 s. Never sleep, run a daemon or
-  spawn a binary, including the test binary; shrink timeouts through package vars.
+- **Fast** — Keep each test to milliseconds and added package time to at most 0.5 s. Never sleep (wait on the
+  event or `synctest`), run a daemon or spawn a binary, the test binary included; shrink timeouts via package vars.
 - **Every system** — Use no single-OS test or seam; state each system's expectation in one body. Keep runtime skips
   per `go.md` → Tests.
 - **No credential shapes** — Use plain gibberish; never use values starting with vendor prefixes (`dapi`, `dose`,
