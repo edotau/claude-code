@@ -46,7 +46,8 @@ Measurement and test scope: [quality.md](../../../rules/quality.md) and
 
 ## Concurrency idioms
 
-Bounded fan-out with error propagation (in this repo, use `internal/platform/parallel.Map` for ordered slices):
+Bounded fan-out with error propagation (in this repo, use `parallel.Map` from
+`internal/platform/parallel/parallel.go` for ordered slices):
 
 ```go
 g, gctx := errgroup.WithContext(ctx)
