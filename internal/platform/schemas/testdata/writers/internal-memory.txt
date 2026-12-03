@@ -33,6 +33,7 @@ internal/memory/extract_run.go:writeExtractOutput	unversioned: report: extract.j
 internal/memory/handoff_write.go:storeHandoff	unversioned: text: typed session handoff JSON and its rendered markdown in memory/handoffs
 internal/memory/queue.go:queueAdd	unversioned: marker: memory worker job queue file, one JSON job per kind and key
 internal/memory/queue.go:spawnSelf	unversioned: log: detached worker log, humans only
+internal/memory/recall.go:MarkSeenPointers	unversioned: log: seen-ids list, pid lines appended
 internal/memory/recall.go:markSeen	unversioned: log: seen-ids list, text lines
 internal/memory/recall.go:resetSeen	unversioned: log: seen-ids list rewrite
 internal/memory/recall.go:writeQueryVec	unversioned: cache: query embedding per model and query hash, 24h, 200 files
