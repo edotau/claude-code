@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -59,6 +60,9 @@ type Store struct {
 
 // OpenStore resolves MainDir, LanesRoot, and CommonGitDir for the repository at dir.
 func OpenStore(dir string) (*Store, error) {
+	if s, ok := openStoreFast(dir); ok {
+		return s, nil
+	}
 	ctx := context.Background()
 	probe := gitx.New(dir)
 	commonDir, err := probe.CommonDir(ctx)
@@ -75,6 +79,37 @@ func OpenStore(dir string) (*Store, error) {
 		CommonGitDir: commonDir,
 		Git:          gitx.New(mainDir),
 	}, nil
+}
+
+// openStoreFast resolves a standard .git directory or linked worktree without spawning git subprocesses.
+func openStoreFast(dir string) (*Store, bool) {
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+		return nil, false
+	}
+	if _, err := os.Stat(dir); err != nil {
+		return nil, false
+	}
+	_, main := paths.CheckoutOf(dir)
+	if main == "" {
+		return nil, false
+	}
+	mainDir := paths.Canon(main)
+	gitDir := filepath.Join(mainDir, ".git")
+	if st, err := os.Lstat(gitDir); err != nil || !st.IsDir() {
+		return nil, false
+	}
+	if _, err := os.Lstat(filepath.Join(gitDir, "HEAD")); err != nil {
+		return nil, false
+	}
+	if _, err := os.Lstat(filepath.Join(gitDir, "commondir")); !os.IsNotExist(err) {
+		return nil, false
+	}
+	return &Store{
+		MainDir:      mainDir,
+		LanesRoot:    paths.LaneRoot(mainDir),
+		CommonGitDir: gitDir,
+		Git:          gitx.New(mainDir),
+	}, true
 }
 
 func resolveMainDir(ctx context.Context, dir, commonDir string, probe *gitx.Runner) string {

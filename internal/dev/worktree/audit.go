@@ -155,6 +155,58 @@ func AuditSpool() string { return filepath.Join(AuditDir(), "spool.jsonl") }
 
 func auditSnapshot() string { return filepath.Join(AuditDir(), "verdicts.json") }
 
+func auditReportedStamp() string { return filepath.Join(AuditDir(), ".reported.stamp") }
+
+func auditStampToken(fi os.FileInfo) string {
+	return strconv.FormatInt(fi.ModTime().UnixNano(), 10) + ":" + strconv.FormatInt(fi.Size(), 10)
+}
+
+func auditSpoolEmpty() (bool, error) {
+	fi, err := os.Stat(AuditSpool())
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return fi.Size() == 0, nil
+}
+
+// auditQuietMatch reports spool is absent/empty and verdicts.json matches the last quiet-reported stamp.
+func auditQuietMatch() bool {
+	empty, err := auditSpoolEmpty()
+	if err != nil || !empty {
+		return false
+	}
+	vfi, err := os.Stat(auditSnapshot())
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	raw, err := os.ReadFile(auditReportedStamp())
+	return err == nil && strings.TrimSpace(string(raw)) == auditStampToken(vfi)
+}
+
+// syncAuditReportedStamp updates or removes .reported.stamp under the spool lock.
+func syncAuditReportedStamp(pending bool) {
+	if pending {
+		_ = os.Remove(auditReportedStamp())
+		return
+	}
+	empty, err := auditSpoolEmpty()
+	if err != nil || !empty {
+		_ = os.Remove(auditReportedStamp())
+		return
+	}
+	vfi, err := os.Stat(auditSnapshot())
+	if err != nil {
+		return
+	}
+	_ = paths.AtomicWriteNoSync(auditReportedStamp(), []byte(auditStampToken(vfi)+"\n"), 0o600)
+}
+
 // startAudit queues the audit of sha (landed by lane, owned by session) for the one worker; returns the line to print.
 func startAudit(main, sha, lane, session string, force bool) string {
 	if auditCommand == "" {
@@ -206,6 +258,7 @@ func queueAudit(item AuditItem, force bool) (running bool, err error) {
 		if running = auditInFlight(item.SHA, item.Kind, rows) || (!force && item.Kind == "" && PassedHead(rows, item.Repo) == item.SHA); running {
 			return nil
 		}
+		_ = os.Remove(auditReportedStamp())
 		if err = paths.AppendLineRepair(spool, line); err != nil {
 			return err
 		}
@@ -323,6 +376,7 @@ func WriteAuditSnapshot(rows []AuditRow) error {
 	if err != nil {
 		return err
 	}
+	_ = os.Remove(auditReportedStamp())
 	return paths.AtomicWrite(auditSnapshot(), data, 0o600)
 }
 
@@ -346,7 +400,7 @@ func auditVerdict(r AuditRow) (v AuditVerdict, ok bool) {
 
 // AuditReports returns one line per finished or hung audit not yet reported, marking each reported.
 func AuditReports() []string {
-	if !paths.FileExists(AuditDir()) {
+	if !paths.FileExists(AuditDir()) || auditQuietMatch() {
 		return nil
 	}
 	var lines []string
@@ -355,8 +409,10 @@ func AuditReports() []string {
 	_ = paths.WithFileLockWithin(AuditSpool(), reportLockWait, func() error {
 		rows, err := auditRows()
 		if err == nil {
-			lines = reportLines(rows)
+			var complete bool
+			lines, complete = reportLines(rows)
 			pending = slices.ContainsFunc(rows, func(r AuditRow) bool { return r.State != AuditDone })
+			syncAuditReportedStamp(pending || !complete)
 		}
 		return err
 	})
@@ -416,11 +472,21 @@ func ensureWorker() bool {
 // reportLockWait bounds how long a prompt hook waits for the worker's publication.
 const reportLockWait = 250 * time.Millisecond
 
-func reportLines(rows []AuditRow) []string {
+func reportLines(rows []AuditRow) ([]string, bool) {
+	existing := auditMarkers()
+	complete := true
 	var lines []string
 	for _, r := range rows {
 		v, ok := auditVerdict(r)
-		if !ok || nearPrune(r) || !claimAuditReport(v) {
+		if !ok || nearPrune(r) || existing[filepath.Base(AuditMarker(v.Row.AuditItem))+auditMarkerExt(v)] {
+			continue
+		}
+		claimed, err := claimAuditReport(v)
+		if err != nil {
+			complete = false
+			continue
+		}
+		if !claimed {
 			continue
 		}
 		var line string
@@ -440,7 +506,7 @@ func reportLines(rows []AuditRow) []string {
 		}
 		lines = append(lines, line+runWith(r.With))
 	}
-	return lines
+	return lines, complete
 }
 
 // ReportAuditFailure files a failed audit once per sha; a culprit's row names its landing and messages its session.
@@ -488,17 +554,42 @@ func AuditMarker(it AuditItem) string {
 	return filepath.Join(AuditDir(), ShortOID(it.SHA)+"-"+strconv.FormatInt(it.Queued, 10))
 }
 
-// claimAuditReport creates v's marker exclusively; only the first caller across sessions gets true.
-func claimAuditReport(v AuditVerdict) bool {
-	ext := ".reported"
+func auditMarkerExt(v AuditVerdict) string {
 	if v.Hung {
-		ext = ".hung"
+		return ".hung"
 	}
-	f, err := os.OpenFile(AuditMarker(v.Row.AuditItem)+ext, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	return ".reported"
+}
+
+// auditMarkers lists existing .reported and .hung marker basenames in one ReadDir so reportLines skips EEXIST opens.
+func auditMarkers() map[string]bool {
+	entries, err := os.ReadDir(AuditDir())
 	if err != nil {
-		return false
+		return nil
 	}
-	return f.Close() == nil
+	out := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasSuffix(name, ".reported") || strings.HasSuffix(name, ".hung") {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+// claimAuditReport creates v's marker exclusively; only the first caller gets true, non-EEXIST returns an error.
+func claimAuditReport(v AuditVerdict) (bool, error) {
+	f, err := os.OpenFile(AuditMarker(v.Row.AuditItem)+auditMarkerExt(v), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	if err := f.Close(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // runWith is " (run with <short>, ...)" for an audit that covered other shas, else "".

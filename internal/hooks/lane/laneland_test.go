@@ -232,3 +232,24 @@ func BenchmarkLaneQueueContext(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkLaneQueueEmpty times steady prompt-time queue polling when no lanes are queued (the 99% case).
+func BenchmarkLaneQueueEmpty(b *testing.B) {
+	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
+	main := paths.Canon(b.TempDir())
+	git := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", main}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			b.Skipf("git %v: %v %s", args, err, out)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("commit", "--allow-empty", "-q", "-m", "init")
+	b.ReportAllocs()
+	for b.Loop() {
+		if got := laneQueueContext(main, "s-empty"); got != "" {
+			b.Fatalf("queue context = %q, want empty", got)
+		}
+	}
+}

@@ -494,11 +494,14 @@ func recordClaim(id, plan string) error {
 	return os.WriteFile(rec, []byte(plan), 0o600)
 }
 
-// toplevel is dir's checkout root: a stat walk first, git only for layouts it cannot see.
+// toplevel is dir's checkout root: a stat walk first, git only when env overrides the gitdir layout.
 func toplevel(dir string) string {
 	top, _ := paths.CheckoutOf(dir)
 	if top == "" {
-		return memory.GitToplevel(dir) // a bare gitdir layout the stat walk cannot see
+		if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+			return memory.GitToplevel(dir) // env-directed gitdir layout the stat walk cannot see
+		}
+		return ""
 	}
 	return paths.Real(top) // git prints the symlink-resolved toplevel
 }

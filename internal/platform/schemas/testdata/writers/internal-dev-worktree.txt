@@ -2,6 +2,7 @@ internal/dev/worktree/asks.go:appendAsk	asks
 internal/dev/worktree/audit.go:WriteAuditSnapshot	unversioned: json: post-land audit rows the auditq worker publishes from its table for hooks to read
 internal/dev/worktree/audit.go:claimAuditReport	unversioned: empty marker: exclusive create says the audit result was reported
 internal/dev/worktree/audit.go:ensureWorker	unversioned: empty flock file probed for a draining worker, and an empty restart stamp whose mtime spaces respawns
+internal/dev/worktree/audit.go:syncAuditReportedStamp	unversioned: text: verdicts.json mtime+size stamp recording all done rows are reported and spool is empty
 internal/dev/worktree/commit.go:undoAdd	unversioned: git index: saved bytes renamed over it from a held index.lock, git's own protocol
 internal/dev/worktree/failures.go:DoneFailure	unversioned: empty marker: a failure's fix is finished
 internal/dev/worktree/failures.go:NotePrompt	unversioned: text: a session's last user-prompt unix time, the owner-present stamp

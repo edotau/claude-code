@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,6 +53,17 @@ func TestAuditReportsFailure(t *testing.T) {
 	if again := AuditReports(); len(again) != 0 {
 		t.Fatalf("second report = %v", again)
 	}
+	// Publishing a new verdict invalidates the quiet stamp immediately.
+	row2 := AuditRow{Repo: "/r", SHA: "1111111111111111", Queued: 2, State: AuditDone, Ended: time.Now().Unix(), Code: 0, Secs: 3}
+	if err := WriteAuditSnapshot([]AuditRow{row, row2}); err != nil {
+		t.Fatal(err)
+	}
+	if got := AuditReports(); len(got) != 1 || !strings.Contains(got[0], ShortOID(row2.SHA)) {
+		t.Fatalf("report after new snapshot = %v", got)
+	}
+	if again := AuditReports(); len(again) != 0 {
+		t.Fatalf("third report = %v", again)
+	}
 }
 
 // A running row whose log is older than the threshold reports hung once; with no worker alive one spawns, once.
@@ -98,5 +110,35 @@ func TestAuditSkipsAlreadyPassedHead(t *testing.T) {
 	}
 	if items, err := ReadAuditSpool(AuditSpool()); err != nil || len(items) != 0 {
 		t.Fatalf("spool = %+v, %v; want nothing queued", items, err)
+	}
+}
+
+// BenchmarkAuditReports500Done times steady prompt-time AuditReports over 500 already-reported done rows.
+func BenchmarkAuditReports500Done(b *testing.B) {
+	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
+	now := time.Now()
+	rows := make([]AuditRow, 500)
+	for i := range rows {
+		rows[i] = AuditRow{
+			State:   AuditDone,
+			Started: now.Unix() - int64(i)*60,
+			Ended:   now.Unix() - int64(i)*60 + 10,
+			Log:     fmt.Sprintf("/tmp/audit-%03d.log", i),
+			Code:    0,
+			Secs:    10,
+		}
+		rows[i].Repo, rows[i].SHA, rows[i].Queued = "/repo", fmt.Sprintf("%040x", i+1), now.Add(-time.Duration(i)*time.Minute).UnixNano()
+	}
+	if err := WriteAuditSnapshot(rows); err != nil {
+		b.Fatal(err)
+	}
+	if got := AuditReports(); len(got) != 500 {
+		b.Fatalf("warmup AuditReports = %d, want 500", len(got))
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if got := AuditReports(); len(got) != 0 {
+			b.Fatalf("steady AuditReports = %d, want 0", len(got))
+		}
 	}
 }

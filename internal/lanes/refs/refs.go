@@ -7,12 +7,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -195,11 +200,158 @@ func ListPrefix(ctx context.Context, dir, prefix string) ([]Entry, error) {
 	if strings.TrimSpace(prefix) == "" {
 		return nil, errors.New("refs: empty prefix")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if entries, ok := listPrefixFast(dir, prefix); ok {
+		return entries, nil
+	}
 	out, err := execGit(ctx, dir, nil, true, "for-each-ref", "--format=%(refname)%00%(objectname)", prefix)
 	if err != nil {
 		return nil, err
 	}
 	return parseEntries(out), nil
+}
+
+// listPrefixFast reads loose and packed refs under a clean refs/ prefix directly from a standard .git dir.
+func listPrefixFast(dir, prefix string) ([]Entry, bool) {
+	gitDir, ok := fastRefsGitDir(dir, prefix)
+	if !ok {
+		return nil, false
+	}
+	byRef := map[string]string{}
+	if !readPackedPrefix(gitDir, prefix, byRef) || !readLoosePrefix(gitDir, prefix, byRef) {
+		return nil, false
+	}
+	if len(byRef) == 0 {
+		return nil, true
+	}
+	entries := make([]Entry, 0, len(byRef))
+	for ref, oid := range byRef {
+		entries = append(entries, Entry{Ref: ref, OID: oid})
+	}
+	slices.SortFunc(entries, func(a, b Entry) int { return cmp.Compare(a.Ref, b.Ref) })
+	return entries, true
+}
+
+func fastRefsGitDir(dir, prefix string) (string, bool) {
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+		return "", false
+	}
+	if !strings.HasPrefix(prefix, "refs/") || strings.ContainsAny(prefix, "*?[\\") || strings.Contains(prefix, "..") {
+		return "", false
+	}
+	if _, err := os.Stat(dir); err != nil {
+		return "", false
+	}
+	_, main := paths.CheckoutOf(dir)
+	if main == "" {
+		return "", false
+	}
+	gitDir := filepath.Join(paths.Canon(main), ".git")
+	if st, err := os.Lstat(gitDir); err != nil || !st.IsDir() {
+		return "", false
+	}
+	if _, err := os.Lstat(filepath.Join(gitDir, "HEAD")); err != nil {
+		return "", false
+	}
+	for _, guard := range []string{"commondir", "reftable", "packed-refs.lock"} {
+		if _, err := os.Lstat(filepath.Join(gitDir, guard)); !os.IsNotExist(err) {
+			return "", false
+		}
+	}
+	return gitDir, true
+}
+
+func refMatchesPrefix(ref, prefix string) bool {
+	if strings.HasSuffix(prefix, "/") {
+		return strings.HasPrefix(ref, prefix)
+	}
+	return ref == prefix || strings.HasPrefix(ref, prefix+"/")
+}
+
+func isHexOID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func readPackedPrefix(gitDir, prefix string, byRef map[string]string) bool {
+	data, err := os.ReadFile(filepath.Join(gitDir, "packed-refs"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "" || line[0] == '#' || line[0] == '^' {
+			continue
+		}
+		oid, ref, ok := strings.Cut(line, " ")
+		if !ok || !refMatchesPrefix(ref, prefix) {
+			continue
+		}
+		if !isHexOID(oid) {
+			return false
+		}
+		byRef[ref] = oid
+	}
+	return true
+}
+
+var errRefFallback = errors.New("refs: fallback to git")
+
+func readLoosePrefix(gitDir, prefix string, byRef map[string]string) bool {
+	relPrefix := strings.TrimSuffix(prefix, "/")
+	root := filepath.Join(gitDir, filepath.FromSlash(relPrefix))
+	fi, err := os.Lstat(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	if !fi.IsDir() {
+		if strings.HasSuffix(prefix, "/") {
+			return true
+		}
+		return readLooseRefFile(root, relPrefix, byRef)
+	}
+	return filepath.WalkDir(root, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil || d.Type()&os.ModeSymlink != 0 {
+			return errRefFallback
+		}
+		if d.IsDir() || strings.HasSuffix(d.Name(), ".lock") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil || !readLooseRefFile(p, path.Join(relPrefix, filepath.ToSlash(rel)), byRef) {
+			return errRefFallback
+		}
+		return nil
+	}) == nil
+}
+
+func readLooseRefFile(file, ref string, byRef map[string]string) bool {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return false
+	}
+	oid := strings.TrimSpace(string(raw))
+	if !isHexOID(oid) {
+		return false
+	}
+	byRef[ref] = oid
+	return true
 }
 
 func parseEntries(out string) []Entry {

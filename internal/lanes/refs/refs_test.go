@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -180,5 +181,51 @@ func TestTargetSlugAndFormats(t *testing.T) {
 	}
 	if got := LandedRef("a/b"); got != "refs/lanes/a--b/landed" {
 		t.Errorf("LandedRef = %q", got)
+	}
+}
+
+func TestListPrefixFastMatchesGitPackedLooseAndWorktree(t *testing.T) {
+	dir, oids := newRepo(t, 2)
+	r1 := QueueRef("main", "alpha", 10)
+	r2 := QueueRef("main", "beta", 20)
+	r3 := QueueRef("main", "gamma", 30)
+	if err := UpdateDirect(context.Background(), dir,
+		Update{Op: OpCreate, Ref: r1, NewOID: oids[0]},
+		Update{Op: OpCreate, Ref: r2, NewOID: oids[0]},
+	); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "pack-refs", "--all")
+	// Loose update overrides packed r2; r3 is purely loose.
+	if err := UpdateDirect(context.Background(), dir,
+		Update{Op: OpUpdate, Ref: r2, NewOID: oids[1], OldOID: oids[0]},
+		Update{Op: OpCreate, Ref: r3, NewOID: oids[1]},
+	); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(t.TempDir(), "wt")
+	git(t, dir, "worktree", "add", "-q", "-b", "wt-branch", wt)
+	for _, probe := range []string{dir, wt} {
+		fast, ok := listPrefixFast(probe, QueuePrefixFor("main"))
+		if !ok {
+			t.Fatalf("listPrefixFast(%s) fell back", probe)
+		}
+		out, err := execGit(context.Background(), probe, nil, true, "for-each-ref", "--format=%(refname)%00%(objectname)", QueuePrefixFor("main"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := parseEntries(out)
+		if !slices.Equal(fast, want) {
+			t.Fatalf("listPrefixFast(%s) = %+v, want %+v", probe, fast, want)
+		}
+	}
+	// Symbolic ref under prefix must fall back to git and still resolve cleanly.
+	git(t, dir, "symbolic-ref", LanesPrefix+"sym", "refs/heads/main")
+	if _, ok := listPrefixFast(dir, LanesPrefix); ok {
+		t.Fatal("expected symbolic ref under prefix to fall back to git")
+	}
+	got, err := ListPrefix(context.Background(), dir, LanesPrefix)
+	if err != nil || len(got) != 1 || got[0].OID != oids[1] {
+		t.Fatalf("ListPrefix with symref = %+v, %v", got, err)
 	}
 }
