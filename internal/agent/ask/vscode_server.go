@@ -1,0 +1,160 @@
+package ask
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/driver/gemini"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textutil"
+)
+
+// The WSL extension sources server-env-setup in the shell that waits on the VS Code server; nothing secret is written.
+const (
+	serverEnvBegin = "# >>> claude-code gemini vscode >>>"
+	serverEnvEnd   = "# <<< claude-code gemini vscode <<<"
+	serverEnvFlag  = "--server-env" // hidden: `--server-env <pid> [launch flags]` prints the exports bound to pid
+)
+
+// serverEnvFile is the WSL extension's per-server setup script; a var so tests point it at a temp dir.
+var serverEnvFile = func() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".vscode-server", "server-env-setup")
+}
+
+// vsCodeServer is `<agent> vscode` off macOS: route the WSL VS Code server through its startup script.
+func vsCodeServer(name string, args []string, opts agent.LaunchOptions) int {
+	file := serverEnvFile()
+	if _, err := os.Stat(filepath.Dir(file)); err != nil {
+		return helptext.Fail("%s vscode: no VS Code server at %s; open a WSL window from VS Code once, then "+
+			"rerun", name, filepath.Dir(file))
+	}
+	block := ""
+	if opts.ProfileFlag || opts.Overlay != "" {
+		self, err := os.Executable()
+		if err != nil {
+			return helptext.Fail("%s vscode: %v", name, err)
+		}
+		block = serverEnvBlock(self, name, launchFlagArgs(args), filepath.Join(paths.StateDir(), name+"-vscode.log"))
+	}
+	if opts.PrintEnv {
+		fmt.Printf("file     %s\n%s", file, block)
+		return 0
+	}
+	if err := writeServerEnv(file, block); err != nil {
+		return helptext.Fail("%s vscode: %v", name, err)
+	}
+	vsCodeServerNote(name, file, block != "")
+	return 0
+}
+
+// launchFlagArgs keeps the route flags of args (profile, overlay, model and their values) for the startup line.
+func launchFlagArgs(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		key, _, inline := strings.Cut(a, "=")
+		switch key {
+		case "--profile", "--overlay", "--model", "--provider":
+			out = append(out, a)
+			if !inline && i+1 < len(args) {
+				i++
+				out = append(out, args[i])
+			}
+		case "--direct", "--keep-env":
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// serverEnvBlock is the managed lines: one eval of `<self> <agent> vscode --server-env $$ <flags>`, errors to log.
+func serverEnvBlock(self, name string, flags []string, log string) string {
+	words := append([]string{self, name, "vscode", serverEnvFlag}, flags...)
+	cmd := textutil.ShellJoin(words[:4]) + ` "$$"`
+	if len(flags) > 0 {
+		cmd += " " + textutil.ShellJoin(flags)
+	}
+	return serverEnvBegin + "\n" +
+		"# `" + name + " vscode --profile …` wrote this; `" + name + " vscode` with no route removes it.\n" +
+		`eval "$(` + cmd + " 2>>" + textutil.ShellQuote(log) + `)"` + "\n" + serverEnvEnd + "\n"
+}
+
+// writeServerEnv replaces (or with block "" removes) the managed block, keeping the user's lines and the mode.
+func writeServerEnv(file, block string) error {
+	mode := os.FileMode(0o644)
+	data, err := os.ReadFile(file)
+	switch {
+	case err == nil:
+		if st, serr := os.Stat(file); serr == nil {
+			mode = st.Mode().Perm()
+		}
+	case !os.IsNotExist(err):
+		return err
+	}
+	next, err := textutil.ReplaceBlock(string(data), serverEnvBegin, serverEnvEnd, block)
+	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+	if next == string(data) {
+		return nil
+	}
+	return paths.AtomicWrite(file, []byte(next), mode)
+}
+
+// vsCodeServerNote says the route lands when the WSL server next starts; Remote-SSH servers do not read the file.
+func vsCodeServerNote(name, file string, routed bool) {
+	what := "removed the gateway route (Antigravity uses its Google login)"
+	if routed {
+		what = "set the gateway route for Antigravity"
+	}
+	fmt.Printf("%s vscode: %s in %s\n", name, what, file)
+	fmt.Println("  takes effect when the WSL VS Code server restarts: close every WSL window, then in Windows run " +
+		"`wsl --shutdown` (or kill ~/.vscode-server/bin/*/node) and reopen")
+	fmt.Println("  VS Code over Remote-SSH does not read this file")
+}
+
+// vsCodeServerEnv prints `export AGY_…` lines for the route in args, the token bound to the server shell pid.
+func vsCodeServerEnv(name, pidArg string, args []string) int {
+	pid, err := strconv.Atoi(pidArg)
+	if err != nil || pid <= 0 {
+		return helptext.FailUsage("%s vscode %s: want a pid, got %q", name, serverEnvFlag, pidArg)
+	}
+	opts, _, err := agent.ParseLaunchArgs(args, false)
+	if err != nil {
+		return helptext.FailUsage("%v", err)
+	}
+	plan, err := agent.LaunchPlan(vsCodeFailover(opts), name, opts, nil)
+	if err != nil {
+		return helptext.Fail("%s vscode: %v", name, err)
+	}
+	if plan.Set["AGY_LLM_GATEWAY_API_KEY"] != "" {
+		if err := gemini.RebindGatewayToken(plan.Set, pid); err != nil {
+			return helptext.Fail("%s vscode: %v", name, err)
+		}
+	}
+	fmt.Print(gatewayExports(plan.Set))
+	return 0
+}
+
+// gatewayExports is one sorted `export K='v'` line per AGY_LLM_GATEWAY_ key of set.
+func gatewayExports(set map[string]string) string {
+	keys := make([]string, 0, len(set))
+	for k := range set {
+		if strings.HasPrefix(k, "AGY_LLM_GATEWAY_") {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		fmt.Fprintf(&b, "export %s=%s\n", k, textutil.ShellQuote(set[k]))
+	}
+	return b.String()
+}

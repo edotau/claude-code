@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 const (
@@ -118,28 +119,6 @@ func caPairs(bundle string) []kv {
 	return out
 }
 
-// replaceBlock swaps the managed block in content for block, or appends it; text outside the block is untouched.
-func replaceBlock(content, block string) (string, error) {
-	start := strings.Index(content, blockBegin)
-	if start < 0 {
-		if content != "" && !strings.HasSuffix(content, "\n") {
-			content += "\n"
-		}
-		return content + block, nil
-	}
-	endRel := strings.Index(content[start:], blockEnd)
-	if endRel < 0 {
-		return "", fmt.Errorf("managed block start without its end marker %q", blockEnd)
-	}
-	end := start + endRel + len(blockEnd)
-	if nl := strings.IndexByte(content[end:], '\n'); nl >= 0 {
-		end += nl + 1
-	} else {
-		end = len(content)
-	}
-	return content[:start] + block + content[end:], nil
-}
-
 // writeEnvBlock rewrites only the managed block of file, keeping its mode (else 0600).
 func writeEnvBlock(file string, pairs []kv) error {
 	mode := defaultEnvPerms
@@ -157,7 +136,7 @@ func writeEnvBlock(file string, pairs []kv) error {
 		lines = append(lines, exportLine(p))
 	}
 	lines = append(lines, blockEnd)
-	next, err := replaceBlock(string(data), strings.Join(lines, "\n")+"\n")
+	next, err := textutil.ReplaceBlock(string(data), blockBegin, blockEnd, strings.Join(lines, "\n")+"\n")
 	if err != nil {
 		return fmt.Errorf("%s: %w", file, err)
 	}

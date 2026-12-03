@@ -44,12 +44,15 @@ const vsCodeApp = "/Applications/Visual Studio Code.app"
 
 // VSCode is `<agent> vscode [launch flags] [code args…]`: a VS Code window, first party unless a route is typed.
 func VSCode(name string, here bool, args []string) int {
-	if runtime.GOOS != "darwin" {
-		return helptext.Fail("%s vscode: macOS only", name)
+	if runtime.GOOS != "darwin" && len(args) >= 2 && args[0] == serverEnvFlag {
+		return vsCodeServerEnv(name, args[1], args[2:])
 	}
 	opts, codeArgs, err := agent.ParseLaunchArgs(args, false)
 	if err != nil {
 		return helptext.FailUsage("%v", err)
+	}
+	if runtime.GOOS != "darwin" {
+		return vsCodeServer(name, args, opts)
 	}
 	if !opts.PrintEnv && !here {
 		vsCodeOpenNote(name, codeArgs)

@@ -1007,7 +1007,8 @@ func geminiVSCodePage() helptext.Page {
 		Usage: "claude-code gemini vscode [--profile P] [--overlay JSON] [--model M] [code args…]",
 		About: "Open a VS Code window whose Antigravity extension uses its Google login, or with --profile or " +
 			"--overlay a Databricks profile's gateway. Other windows keep their route. Other args go to VS Code " +
-			"(a folder). macOS. Exit 0, 1 failed.",
+			"(a folder). On WSL it writes the route into ~/.vscode-server/server-env-setup for the next server " +
+			"start instead. Exit 0, 1 failed.",
 		Flags: launchFlags("gemini"),
 	}
 	return p

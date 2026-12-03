@@ -633,3 +633,28 @@ func dropTrailingComma(out []byte) []byte {
 	}
 	return out
 }
+
+// ReplaceBlock swaps the begin..end block in content for block (empty removes it) or appends it; other text stays.
+func ReplaceBlock(content, begin, end, block string) (string, error) {
+	start := strings.Index(content, begin)
+	if start < 0 {
+		if block == "" {
+			return content, nil
+		}
+		if content != "" && !strings.HasSuffix(content, "\n") {
+			content += "\n"
+		}
+		return content + block, nil
+	}
+	endRel := strings.Index(content[start:], end)
+	if endRel < 0 {
+		return "", fmt.Errorf("managed block start without its end marker %q", end)
+	}
+	stop := start + endRel + len(end)
+	if nl := strings.IndexByte(content[stop:], '\n'); nl >= 0 {
+		stop += nl + 1
+	} else {
+		stop = len(content)
+	}
+	return content[:start] + block + content[stop:], nil
+}
