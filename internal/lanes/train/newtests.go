@@ -32,8 +32,7 @@ func isTestName(name string) bool {
 	return false
 }
 
-// addedTests names the test functions base..tip adds in _test.go files; a declaration moved within its package,
-// or moved unchanged to another package, does not count.
+// addedTests names the test functions base..tip adds in _test.go files; one moved with its body unchanged is not new.
 func addedTests(ctx context.Context, g *gitx.Runner, base, tip string) ([]string, error) {
 	changed, err := g.DiffNames(ctx, base, tip)
 	if err != nil {
@@ -80,7 +79,7 @@ func testDeclsAt(ctx context.Context, g *gitx.Runner, rev string, paths []string
 		return nil, fmt.Errorf("list test files at %s: %w", rev, err)
 	}
 	decls := map[testDecl]string{}
-	for _, p := range strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00") {
+	for p := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
 		if p == "" {
 			continue
 		}
@@ -105,8 +104,7 @@ func testDeclsAt(ctx context.Context, g *gitx.Runner, rev string, paths []string
 	return decls, nil
 }
 
-// checkNewTests refuses a lane that adds test functions the owner has not approved (R41); --no-verify does not
-// skip it, and a diff it cannot inspect holds the lane with the cause.
+// checkNewTests refuses a lane adding unapproved test functions (R41); --no-verify and an unreadable diff do not pass.
 func (t *Train) checkNewTests(ctx context.Context, it QueueItem) (bool, string) {
 	if t.cfg.AllowNewTests {
 		return false, ""
