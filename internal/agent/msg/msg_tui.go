@@ -337,7 +337,7 @@ func (s *chatState) runSlash(raw string) {
 			s.note = "usage: /attach <path>"
 			return
 		}
-		s.files = append(s.files, expandUserPath(arg))
+		s.files = append(s.files, paths.ExpandHome(arg))
 		s.note = "attached " + filepath.Base(arg)
 	case "/theme":
 		s.toggleTheme()
@@ -368,15 +368,6 @@ func (s *chatState) post(target, text string) {
 	s.files = nil
 	s.offset = 0
 	s.reload()
-}
-
-func expandUserPath(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, strings.TrimPrefix(p, "~"))
-		}
-	}
-	return p
 }
 
 // mentionHints returns sorted @peer matches for a trailing @prefix in the draft.

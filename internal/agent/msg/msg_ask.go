@@ -116,7 +116,8 @@ func RunRoomReplyWorker(room, member string, seq int64, depth int) int {
 		return msgFail(perr)
 	}
 	if depth == 0 && strings.HasPrefix(room, "#") {
-		for _, next := range followUpTargets(answer, member, origSender) {
+		targets := filterReplyable(worktree.Mentions(answer), member)
+		for _, next := range slices.DeleteFunc(targets, func(n string) bool { return n == origSender }) {
 			_ = roomSpawnFn(room, next, posted.Seq, 1)
 		}
 	}
@@ -126,16 +127,6 @@ func RunRoomReplyWorker(room, member string, seq int64, depth int) int {
 func defaultRoomReply(ctx context.Context, member, prompt string) (wire.Result, error) {
 	cl := agent.NewClient(router.RuleClassifier{}.Alias, ask.RouteRefresh, nil)
 	return cl.Run(ctx, agent.RunOptions{Agent: member, Prompt: prompt, Tools: false, Timeout: roomReplyTimeout}, wire.Discard)
-}
-
-func followUpTargets(answer, member, origSender string) []string {
-	var out []string
-	for _, n := range filterReplyable(worktree.Mentions(answer), member) {
-		if n != origSender {
-			out = append(out, n)
-		}
-	}
-	return out
 }
 
 func senderOfSeq(history []worktree.Message, seq int64) string {

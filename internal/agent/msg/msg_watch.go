@@ -53,19 +53,16 @@ func streamMsgWatch(ctx context.Context, w io.Writer, chat, reader, format strin
 		last = sig
 		return writeWatchEvent(w, ev, format)
 	}
-	if err := emit(); err != nil {
-		return err
-	}
 	tick := time.NewTicker(max(every, 50*time.Millisecond))
 	defer tick.Stop()
 	for {
+		if err := emit(); err != nil {
+			return err
+		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-tick.C:
-			if err := emit(); err != nil {
-				return err
-			}
 		}
 	}
 }

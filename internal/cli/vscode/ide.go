@@ -129,14 +129,12 @@ func vsCodeRouted(app ideApp, name string, here bool, args []string, opts agent.
 		plan.Binary, plan.Argv = app.cliBin(), append([]string{"--new-window"}, codeArgs...)
 	case main == 0 && !here: // detach so bootstrap + window open outlives this terminal
 		return vsCodeDetach(name, args)
-	case main == 0:
-		if main, err = bootstrapCleanIDE(app, dataDir, codeArgs); err != nil {
-			return helptext.Fail("%s vscode: %v", name, err)
+	default: // the new window's extension host takes only this CLI's env; no main yet boots one clean first
+		if main == 0 {
+			if main, err = bootstrapCleanIDE(app, dataDir, codeArgs); err != nil {
+				return helptext.Fail("%s vscode: %v", name, err)
+			}
 		}
-		if err := vsCodeWindow(app, &plan, main, false, codeArgs); err != nil {
-			return helptext.Fail("%s vscode: %v", name, err)
-		}
-	default: // running main: new window's extension host takes only this CLI's env
 		if err := vsCodeWindow(app, &plan, main, false, codeArgs); err != nil {
 			return helptext.Fail("%s vscode: %v", name, err)
 		}

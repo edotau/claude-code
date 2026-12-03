@@ -2,9 +2,10 @@ package vscode
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -181,16 +182,11 @@ func vsCodeServerEnv(name, pidArg string, args []string) int {
 
 // gatewayExports is one sorted `export K='v'` line per AGY_LLM_GATEWAY_ key of set.
 func gatewayExports(set map[string]string) string {
-	keys := make([]string, 0, len(set))
-	for k := range set {
-		if strings.HasPrefix(k, "AGY_LLM_GATEWAY_") {
-			keys = append(keys, k)
-		}
-	}
-	sort.Strings(keys)
 	var b strings.Builder
-	for _, k := range keys {
-		fmt.Fprintf(&b, "export %s=%s\n", k, textutil.ShellQuote(set[k]))
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		if strings.HasPrefix(k, "AGY_LLM_GATEWAY_") {
+			fmt.Fprintf(&b, "export %s=%s\n", k, textutil.ShellQuote(set[k]))
+		}
 	}
 	return b.String()
 }

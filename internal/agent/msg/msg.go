@@ -47,15 +47,22 @@ func msgFail(err error) int {
 	return helptext.Fail("agents msg: %v", err)
 }
 
-// msgSender is --from, else the asked agent of the dispatch it runs in, else the calling Claude session's name.
+// msgCaller is --from, else the asked agent of the dispatch it runs in, else the calling Claude session's name.
+func msgCaller(from string) string {
+	if from != "" {
+		return from
+	}
+	if rec, ok := msgDispatch(); ok {
+		if name := cmp.Or(worktree.CallerNameWithin(rec.PID), rec.Agent); name != "" {
+			return name
+		}
+	}
+	return worktree.CallerName()
+}
+
+// msgSender is msgCaller, or a usage failure when nothing names the caller.
 func msgSender(from string) (string, int) {
-	if rec, ok := msgDispatch(); from == "" && ok {
-		from = cmp.Or(worktree.CallerNameWithin(rec.PID), rec.Agent)
-	}
-	if from == "" {
-		from = worktree.CallerName()
-	}
-	if from == "" {
+	if from = msgCaller(from); from == "" {
 		return "", helptext.FailUsage("agents msg: --from <name> is required outside a Claude session")
 	}
 	return from, 0
@@ -386,17 +393,7 @@ func JoinMsg(chat, from string) int {
 }
 
 // msgPanelSender resolves the chat caller for interactive panel/watch commands, defaulting to "owner".
-func msgPanelSender(from string) string {
-	if from != "" {
-		return from
-	}
-	if rec, ok := msgDispatch(); ok {
-		if name := cmp.Or(worktree.CallerNameWithin(rec.PID), rec.Agent); name != "" {
-			return name
-		}
-	}
-	return cmp.Or(worktree.CallerName(), "owner")
-}
+func msgPanelSender(from string) string { return cmp.Or(msgCaller(from), "owner") }
 
 // MsgView holds the optional panel, discovery, watch and history modes of agents msg.
 type MsgView struct {
