@@ -358,6 +358,9 @@ func countRecallIDs(txt string, ca *hookCtxAudit, recallIDs map[string]bool) {
 		if !ok {
 			continue
 		}
+		if file, rest, ok := strings.Cut(ptr, "] "); ok && strings.HasPrefix(file, "[") {
+			ptr = rest // "- [decisionLog.md] <id> · …": the id follows the file tag, not the file name
+		}
 		id, _, _ := strings.Cut(strings.Trim(ptr, "[]"), " ")
 		if id, _, _ = strings.Cut(id, "]"); id != "" {
 			ca.recallIDs++

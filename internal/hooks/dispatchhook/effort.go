@@ -430,7 +430,7 @@ func freshPointers(session, block string) string {
 	}
 	prev, _ := os.ReadFile(core.SeenFile("memory/dispatch-recall-seen", session))
 	seen := strings.Split(string(prev), "\n")
-	var out []string
+	var out, shown []string
 	fresh := false
 	for l := range strings.SplitSeq(block, "\n") {
 		if ptr, ok := strings.CutPrefix(l, "- "); ok {
@@ -441,7 +441,7 @@ func freshPointers(session, block string) string {
 			if first, _ := core.SeenAdd("memory/dispatch-recall-seen", session, key); !first {
 				continue
 			}
-			seen = append(seen, key)
+			seen, shown = append(seen, key), append(shown, key)
 			fresh = true
 		}
 		out = append(out, l)
@@ -449,6 +449,7 @@ func freshPointers(session, block string) string {
 	if !fresh {
 		return ""
 	}
+	memory.MarkSeenPointers(session, shown) // main now holds these pointers; its prompt recall must not repeat them
 	return strings.Join(out, "\n")
 }
 

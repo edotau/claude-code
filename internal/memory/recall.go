@@ -623,7 +623,7 @@ func pickTier(ranked []SearchHit, archived bool, need int, seen map[string]bool,
 	orderRecall(survivors)
 	var out []recallPick
 	for _, c := range survivors {
-		if isSeenPick(seen, c.hit.key(), c.entry.id, len(out) >= bodies) {
+		if isSeenPick(seen, c.hit.key(), c.entry.id) {
 			trace.outcome(c.hit.key(), "seen")
 			continue
 		}
@@ -634,11 +634,9 @@ func pickTier(ranked []SearchHit, archived bool, need int, seen map[string]bool,
 	return out, passed
 }
 
-func isSeenPick(seen map[string]bool, key, id string, pointerSlot bool) bool {
-	if seen[key] || (id != "" && seen["id:"+id]) {
-		return true
-	}
-	return pointerSlot && (seen["p:"+key] || (id != "" && seen["pid:"+id]))
+// isSeenPick: a pointer already shown is seen too; its 160-rune body adds ~60 runes, not worth a repeat.
+func isSeenPick(seen map[string]bool, key, id string) bool {
+	return seen[key] || seen["p:"+key] || id != "" && (seen["id:"+id] || seen["pid:"+id])
 }
 
 func boostFactor(weights map[string]float64, id string) float64 {
@@ -843,6 +841,23 @@ func HasSeenID(sessionID, id string) bool {
 	return seen["id:"+id] || seen["pid:"+id]
 }
 
+// MarkSeenPointers records ids shown to sessionID as pointers elsewhere (a dispatch note), so prompt recall skips them.
+func MarkSeenPointers(sessionID string, ids []string) {
+	p := seenPath(sessionID)
+	if p == "" || len(ids) == 0 {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	for _, id := range ids {
+		_, _ = f.WriteString("pid:" + id + "\n")
+	}
+}
+
 // markSeen appends the injected hits to sessionID's seen set; fail-open.
 func markSeen(sessionID string, hits []SearchHit, expanded bool) {
 	p := seenPath(sessionID)
@@ -860,7 +875,7 @@ func markSeen(sessionID string, hits []SearchHit, expanded bool) {
 	defer f.Close()
 	for i, h := range hits {
 		key, idKey := h.key(), "id:"+h.ID
-		if i >= bodies { // pointers ride after the bodies; "p:" keeps them promotable to a body later
+		if i >= bodies { // pointers ride after the bodies, marked "p:"
 			key, idKey = "p:"+key, "pid:"+h.ID
 		}
 		_, _ = f.WriteString(key + "\n")
