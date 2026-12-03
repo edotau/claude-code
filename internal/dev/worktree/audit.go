@@ -477,8 +477,8 @@ func reportLines(rows []AuditRow) ([]string, bool) {
 	complete := true
 	var lines []string
 	for _, r := range rows {
-		v, ok := auditVerdict(r)
-		if !ok || nearPrune(r) || existing[filepath.Base(AuditMarker(v.Row.AuditItem))+auditMarkerExt(v)] {
+		v, ok := unreportedVerdict(r, existing)
+		if !ok {
 			continue
 		}
 		claimed, err := claimAuditReport(v)

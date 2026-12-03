@@ -83,7 +83,7 @@ func OpenStore(dir string) (*Store, error) {
 
 // openStoreFast resolves a standard .git directory or linked worktree without spawning git subprocesses.
 func openStoreFast(dir string) (*Store, bool) {
-	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" || os.Getenv("GIT_COMMON_DIR") != "" {
 		return nil, false
 	}
 	if _, err := os.Stat(dir); err != nil {

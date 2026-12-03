@@ -220,7 +220,11 @@ func listPrefixFast(dir, prefix string) ([]Entry, bool) {
 		return nil, false
 	}
 	byRef := map[string]string{}
-	if !readPackedPrefix(gitDir, prefix, byRef) || !readLoosePrefix(gitDir, prefix, byRef) {
+	// Loose first: a concurrent pack-refs publishes packed-refs before pruning loose refs, so this order never misses one.
+	if !readLoosePrefix(gitDir, prefix, byRef) || !readPackedPrefix(gitDir, prefix, byRef) {
+		return nil, false
+	}
+	if _, err := os.Lstat(filepath.Join(gitDir, "packed-refs.lock")); !os.IsNotExist(err) {
 		return nil, false
 	}
 	if len(byRef) == 0 {
@@ -235,7 +239,11 @@ func listPrefixFast(dir, prefix string) ([]Entry, bool) {
 }
 
 func fastRefsGitDir(dir, prefix string) (string, bool) {
-	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" || os.Getenv("GIT_COMMON_DIR") != "" {
+		return "", false
+	}
+	trimmed := strings.TrimSuffix(prefix, "/")
+	if path.Clean(trimmed) != trimmed || intersectsPrivateRefs(trimmed) {
 		return "", false
 	}
 	if !strings.HasPrefix(prefix, "refs/") || strings.ContainsAny(prefix, "*?[\\") || strings.Contains(prefix, "..") {
@@ -250,6 +258,16 @@ func fastRefsGitDir(dir, prefix string) (string, bool) {
 	}
 	gitDir := filepath.Join(paths.Canon(main), ".git")
 	return gitDir, plainGitDir(gitDir)
+}
+
+// intersectsPrivateRefs reports whether p is, is under, or contains a worktree-private ref namespace.
+func intersectsPrivateRefs(p string) bool {
+	for _, n := range []string{"refs/bisect", "refs/worktree", "refs/rewritten"} {
+		if p == n || strings.HasPrefix(p, n+"/") || strings.HasPrefix(n, p+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 // plainGitDir reports whether gitDir is a files-backend .git dir (no commondir, reftable or packed-refs lock).
@@ -308,7 +326,9 @@ func readPackedPrefix(gitDir, prefix string, byRef map[string]string) bool {
 		if !isHexOID(oid) {
 			return false
 		}
-		byRef[ref] = oid
+		if _, seen := byRef[ref]; !seen {
+			byRef[ref] = oid
+		}
 	}
 	return true
 }
