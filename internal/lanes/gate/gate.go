@@ -44,6 +44,7 @@ type Result struct {
 	Packages     []string
 	Timings      []PackageTiming
 	SlowPackages []PackageTiming
+	SlowerTests  []string // packages whose edited tests ran longer than at the lane's base (R41), with both times
 	Output       string
 	Err          error
 	BuildVet     time.Duration // wall time of go build + go vet; zero for custom and non-Go gates
@@ -266,6 +267,7 @@ func (g *Gate) executeGoTests(ctx context.Context, rc goRunCtx) Result {
 		Packages:     rc.pkgs,
 		Timings:      timings,
 		SlowPackages: slowPackages(rc, limit, timings),
+		SlowerTests:  g.slowerTests(ctx, rc, timings),
 		Output:       rc.outBuf.String(),
 	}
 }
@@ -473,6 +475,36 @@ func isChangedTiming(pkg string, changed map[string]bool, graph *PkgGraph) bool 
 		}
 	}
 	return false
+}
+
+// A package's edited tests count as longer past both a quarter and a second over its time at the lane's base (R41).
+const (
+	testGrowthRatio = 1.25
+	testGrowthFloor = time.Second
+)
+
+// slowerTests names packages with edited test files that ran longer than their stamp at base; no stamp, no finding.
+func (g *Gate) slowerTests(ctx context.Context, rc goRunCtx, timings []PackageTiming) []string {
+	if rc.graph == nil || rc.opt.BaseOID == "" {
+		return nil
+	}
+	names, err := gitx.New(rc.dir).DiffNames(ctx, rc.opt.BaseOID, cmp.Or(rc.opt.CommitOID, "HEAD"))
+	if err != nil {
+		return nil
+	}
+	names = slices.DeleteFunc(names, func(p string) bool { return !strings.HasSuffix(p, "_test.go") })
+	base := g.packageStampKeys(ctx, rc.dir, rc.opt.BaseOID, rc.graph, directChangedPkgs(rc.graph, names))
+	load := float64(loadScaledLimit(ctx, time.Second)) / float64(time.Second) // the R21 load factor, 1 when idle
+	var out []string
+	for _, pt := range timings {
+		st, hit := g.readStamp(base[pt.Package])
+		allowed := max(time.Duration(float64(st.Duration)*testGrowthRatio), st.Duration+testGrowthFloor)
+		if hit && st.Passed && pt.Elapsed > time.Duration(float64(allowed)*load) {
+			out = append(out, fmt.Sprintf("%s (%s, was %s)", pt.Package,
+				pt.Elapsed.Round(time.Millisecond), st.Duration.Round(time.Millisecond)))
+		}
+	}
+	return out
 }
 
 // maxLoadScaledLimit is R21's 15s ceiling; load scaling never lifts a limit past it.

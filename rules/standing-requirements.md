@@ -75,7 +75,8 @@ dispatch policies.
   auto-approved (`dispatch-policy-details.md` → Standing dispatch policies). Owner-made exceptions: R41, R42.
 - **R41 New tests need the owner's yes:** `worktree land` refuses a lane that adds a test function (`Test`,
   `Benchmark`, `Fuzz`, `Example`) until the owner approves it (`--allow-new-tests`); a moved or rewritten test keeps its
-  name and passes, a new name needs the yes (owner, 2026-12-03; `checkNewTests`).
+  name and passes, a new name needs the yes; so does a package whose edited tests then run over a quarter and over
+  a second longer than at the lane's base (owner, 2026-12-03; `checkNewTests`, `slowerTests`).
 - **R42 Writer registry at land:** a lane that changes non-test Go also runs `./internal/platform/schemas` in its land
   test, so a file writer missing from `testdata/writers/<pkg>.txt` holds the lane (owner, 2026-12-03;
   `withWritersCheck`; `change-protocol.md` item 5).

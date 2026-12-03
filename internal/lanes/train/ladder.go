@@ -185,6 +185,11 @@ func (t *Train) defaultRungRunner(ctx context.Context, slot *pool.Slot, r Rung) 
 		Full:      r.Scope.Full,
 		CustomCmd: t.cfg.CustomGate,
 	})
+	if len(res.SlowerTests) > 0 && !t.cfg.AllowNewTests {
+		res.Passed = false
+		res.Err = fmt.Errorf("edited tests run longer than before (R41): %s; with the owner's yes, land with --allow-new-tests",
+			strings.Join(res.SlowerTests, ", "))
+	}
 	for _, s := range res.SlowPackages { // R21 reports a slow package; it never holds a lane
 		t.warnf("slow: %s tests took %s\n", s.Package, s.Elapsed.Round(time.Millisecond))
 	}
