@@ -126,7 +126,10 @@ func partitionWithIsolatedHubs(ug *unitGraph, opts PartitionOpts) []waveCluster 
 	for _, c := range clusterUnits(ug, hubUnits, hubOpts) {
 		out = append(out, waveCluster{units: c, wave: 1, isHub: true})
 	}
-	for _, c := range clusterUnits(ug, restUnits, opts) {
+	restOpts := opts
+	restOpts.MinParts = max(1, opts.MinParts-len(out))
+	restOpts.MaxParts = max(1, opts.MaxParts-len(out))
+	for _, c := range clusterUnits(ug, restUnits, restOpts) {
 		out = append(out, waveCluster{units: c, wave: 2})
 	}
 	return out
@@ -203,7 +206,7 @@ func (g *Graph) buildUnitGraph(ctx context.Context, files []string, hubThresh in
 	return ug, nil
 }
 
-// collapseNonCodeUnits folds non-code subdirectories into their highest ancestor directory present in the input.
+// collapseNonCodeUnits folds non-code subdirectories into their nearest ancestor directory present in the input.
 func collapseNonCodeUnits(files []string) (unitFiles map[string][]string, dirMap map[string]string) {
 	rawDirs := map[string][]string{}
 	fileSet := make(map[string]bool, len(files))
@@ -238,13 +241,12 @@ func collapseNonCodeUnits(files []string) (unitFiles map[string][]string, dirMap
 }
 
 func nonCodeAnchor(d string, rawDirs map[string][]string) string {
-	best := d
 	for cur := path.Dir(d); cur != "." && cur != "/"; cur = path.Dir(cur) {
 		if _, ok := rawDirs[cur]; ok {
-			best = cur
+			return cur
 		}
 	}
-	return best
+	return d
 }
 
 func isCodeExt(rel string) bool {
@@ -606,7 +608,6 @@ func (ug *unitGraph) finalize(clusters []waveCluster) CutResult {
 	slices.SortFunc(parts, func(a, b Part) int {
 		return cmp.Or(cmp.Compare(a.Wave, b.Wave), strings.Compare(a.Root, b.Root), cmp.Compare(len(b.Files), len(a.Files)))
 	})
-	dedupPartRoots(parts)
 	res := CutResult{Parts: parts}
 	for u := range ug.hubs {
 		res.Hubs = append(res.Hubs, ug.units[u])
@@ -629,17 +630,6 @@ func (ug *unitGraph) tallyCutEdges(res *CutResult, owner []int) {
 		res.CrossEdges++
 		if !isHub {
 			res.NonHubCrossEdges++
-		}
-	}
-}
-
-func dedupPartRoots(parts []Part) {
-	seen := make(map[string]int, len(parts))
-	for i := range parts {
-		root := parts[i].Root
-		seen[root]++
-		if seen[root] > 1 {
-			parts[i].Root = fmt.Sprintf("%s#%d", root, seen[root])
 		}
 	}
 }

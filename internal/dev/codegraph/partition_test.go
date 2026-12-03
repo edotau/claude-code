@@ -219,11 +219,16 @@ func assertHubWaveParts(t *testing.T, res CutResult) {
 	if len(res.Parts[0].Callers) != 6 || res.NonHubCrossEdges != 0 {
 		t.Fatalf("callers=%v nonHubCross=%d, want 6 callers and 0 non-hub cross", res.Parts[0].Callers, res.NonHubCrossEdges)
 	}
-	seenRoots := map[string]bool{}
+	type waveRoot struct {
+		wave int
+		root string
+	}
+	seenRoots := map[waveRoot]bool{}
 	for _, p := range res.Parts {
-		if seenRoots[p.Root] || (!p.IsHub && p.Wave != 2) {
-			t.Fatalf("invalid part %+v (seen=%v)", p, seenRoots[p.Root])
+		key := waveRoot{p.Wave, p.Root}
+		if seenRoots[key] || (!p.IsHub && p.Wave != 2) {
+			t.Fatalf("invalid part %+v (seen=%v)", p, seenRoots[key])
 		}
-		seenRoots[p.Root] = true
+		seenRoots[key] = true
 	}
 }

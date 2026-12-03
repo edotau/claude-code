@@ -212,13 +212,15 @@ func (r *PlanPartition) rebuildMergedLanes(parent []int, find func(int) int) {
 	r.partitionCollectors()
 }
 
-// openTaskOwns returns the open tasks' owns and their Blocked by lists, keyed by task ID.
+// openTaskOwns returns unheld open tasks' owns (a held peer would strand inferred edges) and open Blocked by lists.
 func (r PlanPartition) openTaskOwns() ([]codegraph.TaskOwns, map[string][]string) {
 	var openTasks []codegraph.TaskOwns
 	blocked := map[string][]string{}
 	for _, t := range r.Tasks {
 		if !t.Done {
-			openTasks = append(openTasks, codegraph.TaskOwns{ID: t.ID, Owns: t.Owns})
+			if r.Held[t.ID] == "" {
+				openTasks = append(openTasks, codegraph.TaskOwns{ID: t.ID, Owns: t.Owns})
+			}
 			blocked[t.ID] = t.BlockedBy
 		}
 	}

@@ -57,13 +57,14 @@ func PartitionSpecs(res plans.PartitionResult, task, agentName, workdir string) 
 		return nil, err
 	}
 	owns := res.LeafOwns()
+	ids := plans.PartitionTaskIDs(res.Partitions) // the IDs Render prints, so receipts match plan lines
 	specs := make([]Spec, len(res.Partitions))
 	for i, p := range res.Partitions {
 		prompt := task + "\n\nScope: " + p.Root + ", the owned paths only."
 		if callers := formatCallerContext(p.Callers); callers != "" {
 			prompt += "\nRead-only external callers (keep compatible): " + callers
 		}
-		specs[i] = Spec{ID: fmt.Sprintf("1.%d", i+1), Agent: agentName, Workdir: workdir, Owns: owns[i], Wave: p.Wave, Task: prompt}
+		specs[i] = Spec{ID: ids[i], Agent: agentName, Workdir: workdir, Owns: owns[i], Wave: p.Wave, Task: prompt}
 	}
 	return specs, nil
 }
@@ -99,13 +100,14 @@ func ContractSpecs(res plans.PartitionResult, task, agentName, workdir, targetFi
 		return nil, err
 	}
 	ctxPaths := res.LeafOwns()
+	ids := plans.PartitionTaskIDs(res.Partitions)
 	specs := make([]Spec, len(res.Partitions))
 	for i, p := range res.Partitions {
 		owns, err := partitionContractOwns(res.Partitions, i, targetFile)
 		if err != nil {
 			return nil, err
 		}
-		specs[i] = Spec{ID: fmt.Sprintf("1.%d", i+1), Agent: agentName, Workdir: workdir, Owns: owns, Role: SubOrchestratorRole,
+		specs[i] = Spec{ID: ids[i], Agent: agentName, Workdir: workdir, Owns: owns, Role: SubOrchestratorRole,
 			Task: task + "\n\nMethod: skills/subagent-workflows/references/package-contracts.md\nContext: " +
 				strings.Join(ctxPaths[i], ", ") + "\nScope: " + p.Root + ", write only " + strings.Join(owns, ", ") +
 				".\ntarget_filename: " + cmp.Or(strings.TrimSpace(targetFile), "README.md")}

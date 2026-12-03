@@ -333,9 +333,13 @@ func partitionSplit(p WorkPartition) []WorkPartition {
 	var out []WorkPartition
 	var pack WorkPartition // sibling subtrees packed greedily in path order; labelled by its first member
 	packed := 0
+	inherit := func(c WorkPartition) WorkPartition { // chunks keep the parent's wave and hub role
+		c.Wave, c.IsHub, c.Callers = p.Wave, p.IsHub, p.Callers
+		return c
+	}
 	flush := func() {
 		if pack.FileCount > 0 {
-			out = append(out, pack)
+			out = append(out, inherit(pack))
 		}
 		pack, packed = WorkPartition{}, 0
 	}
@@ -346,7 +350,7 @@ func partitionSplit(p WorkPartition) []WorkPartition {
 		n := partitionCounts(g.Owns).Packages
 		if n > partitionLargeLimit { // too big alone: it keeps descending
 			flush()
-			out = append(out, partitionSplit(g)...)
+			out = append(out, partitionSplit(inherit(g))...)
 			continue
 		}
 		if packed+n > partitionLargeLimit {
@@ -648,37 +652,56 @@ func (r PartitionResult) Render() (string, error) {
 
 func renderPartitionLines(parts []WorkPartition, rendered [][]string) string {
 	var out strings.Builder
-	hubIDs := hubTaskIDs(parts)
-	wave2 := 0
+	ids := PartitionTaskIDs(parts)
+	hubIDs := hubTaskIDs(parts, ids)
 	for i, p := range parts {
 		owns := strings.Join(rendered[i], ", ")
 		if len(hubIDs) > 0 && p.Wave == 2 {
-			wave2++
-			fmt.Fprintf(&out, "- [ ] Phase 2.%d — %s — leaf: claude, Agent: claude — Blocked by: %s — owns: %s\n",
-				wave2, p.Root, strings.Join(hubIDs, ", "), owns)
+			fmt.Fprintf(&out, "- [ ] Phase %s — %s — leaf: claude, Agent: claude — Blocked by: %s — owns: %s\n",
+				ids[i], p.Root, strings.Join(hubIDs, ", "), owns)
 			continue
 		}
 		label := p.Root
 		if p.IsHub {
 			label += " (foundation hub)"
 		}
-		fmt.Fprintf(&out, "- [ ] Phase 1.%d — %s — leaf: claude, Agent: claude — owns: %s\n", i+1, label, owns)
+		fmt.Fprintf(&out, "- [ ] Phase %s — %s — leaf: claude, Agent: claude — owns: %s\n", ids[i], label, owns)
 	}
 	return out.String()
 }
 
-func hubTaskIDs(parts []WorkPartition) []string {
-	var ids []string
-	hasDownstream := false
+// PartitionTaskIDs is each part's task ID for plan and leaves: 2.k for hub-gated downstream, else 1.<index>.
+func PartitionTaskIDs(parts []WorkPartition) []string {
+	gated := hasHubWaves(parts)
+	ids := make([]string, len(parts))
+	wave2 := 0
 	for i, p := range parts {
-		if p.IsHub && p.Wave == 1 {
-			ids = append(ids, fmt.Sprintf("1.%d", i+1))
-		} else if p.Wave == 2 {
-			hasDownstream = true
+		if gated && p.Wave == 2 {
+			wave2++
+			ids[i] = fmt.Sprintf("2.%d", wave2)
+			continue
 		}
-	}
-	if !hasDownstream {
-		return nil
+		ids[i] = fmt.Sprintf("1.%d", i+1)
 	}
 	return ids
+}
+
+// hasHubWaves reports whether parts holds both a Wave-1 hub and a Wave-2 downstream part.
+func hasHubWaves(parts []WorkPartition) bool {
+	hub := slices.ContainsFunc(parts, func(p WorkPartition) bool { return p.IsHub && p.Wave == 1 })
+	return hub && slices.ContainsFunc(parts, func(p WorkPartition) bool { return p.Wave == 2 })
+}
+
+// hubTaskIDs returns the Wave-1 hub task IDs that gate downstream parts, nil when nothing is gated.
+func hubTaskIDs(parts []WorkPartition, ids []string) []string {
+	if !hasHubWaves(parts) {
+		return nil
+	}
+	var out []string
+	for i, p := range parts {
+		if p.IsHub && p.Wave == 1 {
+			out = append(out, ids[i])
+		}
+	}
+	return out
 }
