@@ -184,6 +184,22 @@ func TestTargetSlugAndFormats(t *testing.T) {
 	}
 }
 
+func assertFastMatchesGit(t *testing.T, probe, prefix string) {
+	t.Helper()
+	fast, ok := listPrefixFast(probe, prefix)
+	if !ok {
+		t.Fatalf("listPrefixFast(%s) fell back", probe)
+	}
+	out, err := execGit(context.Background(), probe, nil, true, "for-each-ref", "--format=%(refname)%00%(objectname)", prefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := parseEntries(out)
+	if !slices.Equal(fast, want) {
+		t.Fatalf("listPrefixFast(%s) = %+v, want %+v", probe, fast, want)
+	}
+}
+
 func TestListPrefixFastMatchesGitPackedLooseAndWorktree(t *testing.T) {
 	dir, oids := newRepo(t, 2)
 	r1 := QueueRef("main", "alpha", 10)
@@ -206,18 +222,7 @@ func TestListPrefixFastMatchesGitPackedLooseAndWorktree(t *testing.T) {
 	wt := filepath.Join(t.TempDir(), "wt")
 	git(t, dir, "worktree", "add", "-q", "-b", "wt-branch", wt)
 	for _, probe := range []string{dir, wt} {
-		fast, ok := listPrefixFast(probe, QueuePrefixFor("main"))
-		if !ok {
-			t.Fatalf("listPrefixFast(%s) fell back", probe)
-		}
-		out, err := execGit(context.Background(), probe, nil, true, "for-each-ref", "--format=%(refname)%00%(objectname)", QueuePrefixFor("main"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := parseEntries(out)
-		if !slices.Equal(fast, want) {
-			t.Fatalf("listPrefixFast(%s) = %+v, want %+v", probe, fast, want)
-		}
+		assertFastMatchesGit(t, probe, QueuePrefixFor("main"))
 	}
 	// Symbolic ref under prefix must fall back to git and still resolve cleanly.
 	git(t, dir, "symbolic-ref", LanesPrefix+"sym", "refs/heads/main")

@@ -113,11 +113,13 @@ func TestAuditSkipsAlreadyPassedHead(t *testing.T) {
 	}
 }
 
+const auditBenchRows = 500
+
 // BenchmarkAuditReports500Done times steady prompt-time AuditReports over 500 already-reported done rows.
 func BenchmarkAuditReports500Done(b *testing.B) {
 	b.Setenv("CLAUDE_CONFIG_DIR", b.TempDir())
 	now := time.Now()
-	rows := make([]AuditRow, 500)
+	rows := make([]AuditRow, auditBenchRows)
 	for i := range rows {
 		rows[i] = AuditRow{
 			State:   AuditDone,
@@ -132,8 +134,8 @@ func BenchmarkAuditReports500Done(b *testing.B) {
 	if err := WriteAuditSnapshot(rows); err != nil {
 		b.Fatal(err)
 	}
-	if got := AuditReports(); len(got) != 500 {
-		b.Fatalf("warmup AuditReports = %d, want 500", len(got))
+	if got := AuditReports(); len(got) != auditBenchRows {
+		b.Fatalf("warmup AuditReports = %d, want %d", len(got), auditBenchRows)
 	}
 	b.ReportAllocs()
 	for b.Loop() {

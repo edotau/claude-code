@@ -249,18 +249,23 @@ func fastRefsGitDir(dir, prefix string) (string, bool) {
 		return "", false
 	}
 	gitDir := filepath.Join(paths.Canon(main), ".git")
+	return gitDir, plainGitDir(gitDir)
+}
+
+// plainGitDir reports whether gitDir is a files-backend .git dir (no commondir, reftable or packed-refs lock).
+func plainGitDir(gitDir string) bool {
 	if st, err := os.Lstat(gitDir); err != nil || !st.IsDir() {
-		return "", false
+		return false
 	}
 	if _, err := os.Lstat(filepath.Join(gitDir, "HEAD")); err != nil {
-		return "", false
+		return false
 	}
 	for _, guard := range []string{"commondir", "reftable", "packed-refs.lock"} {
 		if _, err := os.Lstat(filepath.Join(gitDir, guard)); !os.IsNotExist(err) {
-			return "", false
+			return false
 		}
 	}
-	return gitDir, true
+	return true
 }
 
 func refMatchesPrefix(ref, prefix string) bool {
@@ -326,6 +331,11 @@ func readLoosePrefix(gitDir, prefix string, byRef map[string]string) bool {
 		}
 		return readLooseRefFile(root, relPrefix, byRef)
 	}
+	return readLooseTree(root, relPrefix, byRef)
+}
+
+// readLooseTree walks root, reading each loose ref file; any symlink, walk error or bad file means fall back to git.
+func readLooseTree(root, relPrefix string, byRef map[string]string) bool {
 	return filepath.WalkDir(root, func(p string, d fs.DirEntry, werr error) error {
 		if werr != nil || d.Type()&os.ModeSymlink != 0 {
 			return errRefFallback

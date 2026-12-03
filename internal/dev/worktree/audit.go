@@ -554,6 +554,15 @@ func AuditMarker(it AuditItem) string {
 	return filepath.Join(AuditDir(), ShortOID(it.SHA)+"-"+strconv.FormatInt(it.Queued, 10))
 }
 
+// unreportedVerdict is r's verdict when it is final, not near prune and has no marker in existing yet.
+func unreportedVerdict(r AuditRow, existing map[string]bool) (AuditVerdict, bool) {
+	v, ok := auditVerdict(r)
+	if !ok || nearPrune(r) {
+		return v, false
+	}
+	return v, !existing[filepath.Base(AuditMarker(v.Row.AuditItem))+auditMarkerExt(v)]
+}
+
 func auditMarkerExt(v AuditVerdict) string {
 	if v.Hung {
 		return ".hung"
