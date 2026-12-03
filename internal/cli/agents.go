@@ -82,7 +82,9 @@ func agentNode(name string) *helptext.Node {
 		"catalog":  catalogSpec(name),
 	}}
 	if name == "gemini" {
-		n.Sub["vscode"] = &helptext.Node{Flags: []helptext.Flag{flag("profile"), flag("overlay"), flag("model"),
+		n.Sub["vscode"] = &helptext.Node{Flags: []helptext.Flag{
+			helptext.ValuedFlag("app", func() []string { return []string{"vscode", "antigravity"} }),
+			flag("profile"), flag("overlay"), flag("model"),
 			flag("keep-env"), boolFlag("direct"), boolFlag("print-env")}}
 	}
 	if name == "codex" {
@@ -1003,15 +1005,16 @@ func agentProfile(name string, args []string) int {
 
 // geminiVSCodePage is `gemini vscode -h`: the launch flags, which pick the route as a bare launch does.
 func geminiVSCodePage() helptext.Page {
-	p := helptext.Page{
-		Usage: "claude-code gemini vscode [--profile P] [--overlay JSON] [--model M] [code args…]",
-		About: "Open a VS Code window whose Antigravity extension uses its Google login, or with --profile or " +
-			"--overlay a Databricks profile's gateway. Other windows keep their route. Other args go to VS Code " +
-			"(a folder). On WSL it writes the route into ~/.vscode-server/server-env-setup for the next server " +
-			"start instead. Exit 0, 1 failed.",
-		Flags: launchFlags("gemini"),
+	fs := launchFlags("gemini")
+	fs.String("app", "vscode", "IDE bundle: vscode (default) or antigravity")
+	return helptext.Page{
+		Usage: "claude-code gemini vscode [--app vscode|antigravity] [--profile P] [--overlay JSON] [--model M] [code args…]",
+		About: "Open a VS Code or Antigravity IDE window whose Antigravity extension uses its Google login, or with " +
+			"--profile or --overlay a Databricks profile's gateway. Other windows keep their route and main stays clean. " +
+			"Other args go to the IDE (a folder). On WSL it writes the route into ~/.vscode-server/server-env-setup " +
+			"for the next server start instead. Exit 0, 1 failed.",
+		Flags: fs,
 	}
-	return p
 }
 
 // geminiVSCode is `gemini vscode [launch flags] [code args…]`; --here is the detached helper's form.

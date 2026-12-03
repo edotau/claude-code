@@ -3,6 +3,7 @@ package ask
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/tools"
@@ -39,51 +41,130 @@ func Launch(name string, args []string) int {
 	return agent.RunPlan(name, plan, opts, err)
 }
 
-// vsCodeApp is the bundle `gemini vscode` relaunches; its main process holds the gateway token the extension uses.
-const vsCodeApp = "/Applications/Visual Studio Code.app"
+// ideApp describes a macOS Electron IDE bundle that `gemini vscode` can launch with per-window gateway isolation.
+type ideApp struct {
+	name, label, bundle, mainRel, cliRel string
+}
 
-// VSCode is `<agent> vscode [launch flags] [code args…]`: a VS Code window, first party unless a route is typed.
+func (a ideApp) mainBin() string { return filepath.Join(a.bundle, a.mainRel) }
+func (a ideApp) cliBin() string  { return filepath.Join(a.bundle, a.cliRel) }
+
+var ideApps = map[string]ideApp{
+	"vscode": {
+		name: "vscode", label: "VS Code", bundle: "/Applications/Visual Studio Code.app",
+		mainRel: filepath.Join("Contents", "MacOS", "Code"),
+		cliRel:  filepath.Join("Contents", "Resources", "app", "bin", "code"),
+	},
+	"antigravity": {
+		name: "antigravity", label: "Antigravity IDE", bundle: "/Applications/Antigravity IDE.app",
+		mainRel: filepath.Join("Contents", "MacOS", "Electron"),
+		cliRel:  filepath.Join("Contents", "Resources", "app", "bin", "antigravity-ide"),
+	},
+}
+
+const cleanMainWait = 10 * time.Second
+
+// takeIDEApp strips --app <name> before "--"; default is "vscode".
+func takeIDEApp(args []string) (ideApp, []string, error) {
+	appName := "vscode"
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			out = append(out, args[i:]...)
+			break
+		}
+		if v, ok := strings.CutPrefix(a, "--app="); ok {
+			appName = v
+			continue
+		}
+		if a == "--app" {
+			if i+1 >= len(args) {
+				return ideApp{}, nil, errors.New("--app requires a value (vscode|antigravity)")
+			}
+			i++
+			appName = args[i]
+			continue
+		}
+		out = append(out, a)
+	}
+	app, ok := ideApps[strings.ToLower(strings.TrimSpace(appName))]
+	if !ok {
+		return ideApp{}, nil, fmt.Errorf("unknown --app %q (want vscode|antigravity)", appName)
+	}
+	return app, out, nil
+}
+
+// VSCode is `<agent> vscode [--app vscode|antigravity] [launch flags] [code args…]`: first party unless routed.
 func VSCode(name string, here bool, args []string) int {
 	if runtime.GOOS != "darwin" && len(args) >= 2 && args[0] == serverEnvFlag {
 		return vsCodeServerEnv(name, args[1], args[2:])
 	}
-	opts, codeArgs, err := agent.ParseLaunchArgs(args, false)
+	app, restArgs, err := takeIDEApp(args)
+	if err != nil {
+		return helptext.FailUsage("%s vscode: %v", name, err)
+	}
+	opts, codeArgs, err := agent.ParseLaunchArgs(restArgs, false)
 	if err != nil {
 		return helptext.FailUsage("%v", err)
 	}
 	if runtime.GOOS != "darwin" {
-		return vsCodeServer(name, args, opts)
+		return vsCodeServer(name, restArgs, opts)
 	}
 	if !opts.PrintEnv && !here {
 		vsCodeOpenNote(name, codeArgs)
 	}
 	if !typedRoute(opts) { // first party by design: no route, no pin
-		return vsCodeFirstParty(name, codeArgs, opts.PrintEnv)
+		return vsCodeFirstParty(app, name, codeArgs, opts.PrintEnv)
 	}
-	return vsCodeRouted(name, here, args, opts, codeArgs)
+	return vsCodeRouted(app, name, here, args, opts, codeArgs)
 }
 
 // typedRoute reports a typed --profile or --overlay; without one a vscode window keeps the vendor login.
 func typedRoute(opts agent.LaunchOptions) bool { return opts.ProfileFlag || opts.Overlay != "" }
 
-// vsCodeRouted opens VS Code on the typed route: a new window when it runs, else a detached start that becomes it.
-func vsCodeRouted(name string, here bool, args []string, opts agent.LaunchOptions, codeArgs []string) int {
+// vsCodeRouted opens a routed IDE window; when not running, boots main clean first so gateway env never leaks.
+func vsCodeRouted(app ideApp, name string, here bool, args []string, opts agent.LaunchOptions, codeArgs []string) int {
 	plan, err := agent.LaunchPlan(vsCodeFailover(opts), name, opts, nil)
 	if err != nil {
 		return helptext.Fail("%s vscode: %v", name, err)
 	}
-	main := vsCodeMain()
+	main := ideMain(app)
 	switch {
-	case here || (main == 0 && opts.PrintEnv):
-		plan.Binary, plan.Argv = filepath.Join(vsCodeApp, "Contents", "MacOS", "Code"), codeArgs // same PID as the token
-	case main == 0: // not running: a detached copy becomes VS Code, so this terminal may close
+	case opts.PrintEnv:
+		plan.Binary, plan.Argv = app.cliBin(), append([]string{"--new-window"}, codeArgs...)
+	case main == 0 && !here: // detach so bootstrap + window open outlives this terminal
 		return vsCodeDetach(name, args)
-	default: // a new window of the running VS Code; its extension host takes the CLI's env
-		if err := vsCodeWindow(&plan, main, opts.PrintEnv, codeArgs); err != nil {
+	case main == 0:
+		if main, err = bootstrapCleanIDE(app); err != nil {
+			return helptext.Fail("%s vscode: %v", name, err)
+		}
+		if err := vsCodeWindow(app, &plan, main, false, codeArgs); err != nil {
+			return helptext.Fail("%s vscode: %v", name, err)
+		}
+	default: // running main: new window's extension host takes only this CLI's env
+		if err := vsCodeWindow(app, &plan, main, false, codeArgs); err != nil {
 			return helptext.Fail("%s vscode: %v", name, err)
 		}
 	}
 	return agent.RunPlan(name, plan, opts, nil)
+}
+
+// bootstrapCleanIDE starts app's main process without AGY_LLM_GATEWAY_* so later windows never inherit a route.
+func bootstrapCleanIDE(app ideApp) (int, error) {
+	cmd := exec.CommandContext(context.Background(), app.mainBin())
+	cmd.Env = stripGatewayEnv(os.Environ())
+	if err := cmd.Start(); err != nil {
+		return 0, fmt.Errorf("start clean %s: %w", app.label, err)
+	}
+	deadline := time.Now().Add(cleanMainWait)
+	for time.Now().Before(deadline) {
+		if pid := ideMain(app); pid != 0 {
+			return pid, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return 0, fmt.Errorf("%s main process did not become ready within %s", app.label, cleanMainWait)
 }
 
 // vsCodeFailover lets the window's token move to a sibling profile of its provider on a 429: an IDE cannot re-route.
@@ -99,26 +180,39 @@ func vsCodeFailover(opts agent.LaunchOptions) context.Context {
 	return ctx
 }
 
-// vsCodeFirstParty opens `code --new-window` on the vendor login, dropping a gateway env a routed window passed on.
-func vsCodeFirstParty(name string, codeArgs []string, dry bool) int {
-	bin := filepath.Join(vsCodeApp, "Contents", "Resources", "app", "bin", "code")
+// stripGatewayEnv drops every AGY_LLM_GATEWAY_* var from env.
+func stripGatewayEnv(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "AGY_LLM_GATEWAY_") })
+}
+
+// clearGatewayEnv overrides every known AGY_LLM_GATEWAY_* key to empty so a new window never inherits main's route.
+func clearGatewayEnv(env []string) []string {
+	out := stripGatewayEnv(env)
+	for _, k := range gemini.GatewayEnvKeys {
+		out = append(out, k+"=")
+	}
+	return out
+}
+
+// vsCodeFirstParty opens `<cli> --new-window` on the vendor login, clearing gateway vars so nothing inherits from main.
+func vsCodeFirstParty(app ideApp, name string, codeArgs []string, dry bool) int {
+	bin := app.cliBin()
 	argv := append([]string{"--new-window"}, codeArgs...)
 	if dry {
 		fmt.Printf("binary   %s\nargv     %s\n", bin, strings.Join(argv, " "))
 		return 0
 	}
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "AGY_LLM_GATEWAY_") })
-	return helptext.Fail("%s vscode: exec %s: %v", name, bin, proc.Exec(bin, argv, env))
+	return helptext.Fail("%s vscode: exec %s: %v", name, bin, proc.Exec(bin, argv, clearGatewayEnv(os.Environ())))
 }
 
-// vsCodeWindow points plan at `code --new-window`, its gateway token re-signed to VS Code's main process main.
-func vsCodeWindow(plan *agent.Plan, main int, dry bool, codeArgs []string) error {
+// vsCodeWindow points plan at `<cli> --new-window`, its gateway token re-signed to app's main process pid.
+func vsCodeWindow(app ideApp, plan *agent.Plan, main int, dry bool, codeArgs []string) error {
 	if plan.Set["AGY_LLM_GATEWAY_API_KEY"] != "" && !dry {
 		if err := gemini.RebindGatewayToken(plan.Set, main); err != nil {
 			return err
 		}
 	}
-	plan.Binary = filepath.Join(vsCodeApp, "Contents", "Resources", "app", "bin", "code")
+	plan.Binary = app.cliBin()
 	plan.Argv = append([]string{"--new-window"}, codeArgs...)
 	return nil
 }
@@ -131,9 +225,9 @@ func vsCodeOpenNote(name string, codeArgs []string) {
 	}
 }
 
-// vsCodeMain is the running VS Code's main process id, 0 when VS Code is not running (pgrep misses it on macOS).
-func vsCodeMain() int {
-	bin := filepath.Join(vsCodeApp, "Contents", "MacOS", "Code")
+// ideMain is app's running main process id, 0 when not running (pgrep misses Electron bundles on macOS).
+func ideMain(app ideApp) int {
+	bin := app.mainBin()
 	out, err := exec.CommandContext(context.Background(), "ps", "-axo", "pid=,comm=").Output()
 	if err != nil {
 		return 0

@@ -112,3 +112,28 @@ func TestRosterAgreesWithRouteFacts(t *testing.T) {
 		})
 	}
 }
+
+func TestTakeIDEApp(t *testing.T) {
+	app, rest, err := takeIDEApp([]string{"--profile", "dev", "."})
+	if err != nil || app.name != "vscode" || !slices.Equal(rest, []string{"--profile", "dev", "."}) {
+		t.Fatalf("default takeIDEApp = (%+v, %v, %v)", app, rest, err)
+	}
+	app, rest, err = takeIDEApp([]string{"--app", "antigravity", "--profile", "dev", "--", "--app", "keep"})
+	if err != nil || app.name != "antigravity" || !slices.Equal(rest, []string{"--profile", "dev", "--", "--app", "keep"}) {
+		t.Fatalf("antigravity takeIDEApp = (%+v, %v, %v)", app, rest, err)
+	}
+	if _, _, err := takeIDEApp([]string{"--app=unknown"}); err == nil {
+		t.Fatal("expected error for unknown --app")
+	}
+}
+
+func TestGatewayEnvIsolation(t *testing.T) {
+	in := []string{"KEEP=1", "AGY_LLM_GATEWAY_URL=http://127.0.0.1/p/dev/gemini", "AGY_LLM_GATEWAY_EXTRA=x"}
+	if stripped := stripGatewayEnv(in); !slices.Equal(stripped, []string{"KEEP=1"}) {
+		t.Fatalf("stripGatewayEnv = %v, want [KEEP=1]", stripped)
+	}
+	cleared := clearGatewayEnv(in)
+	if !slices.Contains(cleared, "KEEP=1") || !slices.Contains(cleared, "AGY_LLM_GATEWAY_URL=") || slices.Contains(cleared, "AGY_LLM_GATEWAY_EXTRA=x") {
+		t.Fatalf("clearGatewayEnv = %v", cleared)
+	}
+}
