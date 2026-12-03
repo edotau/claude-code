@@ -73,6 +73,8 @@ func appendPaintedCell(buf []byte, c cell, mode string, dim, rgb ansi.RGB) []byt
 	switch c.kind {
 	case "sep", "empty": // empty bar cells take the separator dim: the trough tone all but vanished on them
 		buf = ansi.AppendFgSeq(buf, mode, dim, false)
+	case "filled": // regular weight: a bold ━ draws thicker than the ─ track beside it
+		buf = ansi.AppendFgSeq(buf, mode, rgb, false)
 	case "dot":
 		buf = ansi.AppendFgSeq(buf, mode, ansi.TowardWhite(rgb, 0.45), true)
 	default:
@@ -171,7 +173,7 @@ func (b *cellBuf) pushContextBlock(v values, sepMajor string, lead bool) bool {
 		b.pushSep(sepMajor)
 	}
 	d := v.two
-	filled, track := twoBar(d.ctxPct, 10)
+	filled, track := twoBar(d.ctxPct, 20)
 	b.push("ctx ", "g")
 	b.push(filled, "filled")
 	b.push(track, "empty")

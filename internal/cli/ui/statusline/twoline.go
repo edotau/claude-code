@@ -52,10 +52,10 @@ func (d *twoData) fillContext(in input) {
 	}
 }
 
-// twoBar is w cells of ━ split at pct percent, rounded (p*w+50)/100; one glyph keeps both parts level in any font.
+// twoBar is w cells split at pct percent, rounded (p*w+50)/100: a heavy ━ fill and a light ─ track.
 func twoBar(pct float64, w int) (filled, track string) {
 	n := (clampPct(int(pct+0.5))*w + 50) / 100
-	return strings.Repeat("━", n), strings.Repeat("━", w-n)
+	return strings.Repeat("━", n), strings.Repeat("─", w-n)
 }
 
 // barSegs is "<label> <bar> <pct>%" as cells of key: the fill takes the ramp, the unfilled track the separator gray.
