@@ -1,4 +1,4 @@
-package ask
+package loop
 
 import (
 	"bytes"
@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/hooks/quality"
 	"github.com/edotau/claude-code/internal/platform/severity"
@@ -249,7 +250,7 @@ func reviewFormatArgsFor(name string, args []string, structured, spec bool) []st
 
 // reviewAskCmd is the one seam through which a review runs its ask (tests swap it); cancelling ctx stops the ask.
 var reviewAskCmd = func(ctx context.Context, args []string, out io.Writer) int {
-	return Dispatch(ctx, Request{Args: args}, out)
+	return ask.Dispatch(ctx, ask.Request{Args: args}, out)
 }
 
 func runReviewAsk(name string, args []string, o ReviewOptions) int {
@@ -364,7 +365,7 @@ func reviewPartAnswer(ctx context.Context, name string, args []string, o ReviewO
 	}
 	out.Reset()
 	out.WriteString(answer)
-	if err := PrintDenials(&out, wire.Result{Denials: env.Denials}); err != nil {
+	if err := ask.PrintDenials(&out, wire.Result{Denials: env.Denials}); err != nil {
 		return "", usage, helpReviewError(err)
 	}
 	return out.String(), usage, rc

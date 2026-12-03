@@ -3,12 +3,3 @@ internal/agent/ask/loop_state.go:save	ask-loop
 internal/agent/ask/partition.go:emitPartitionBundle	unversioned: json: plan.json plus task briefs for one partition dispatch bundle
 internal/agent/ask/report.go:saveAnswer	unversioned: text: ask --save answer file, the run's final answer
 internal/agent/ask/resultsave.go:SaveResult	unversioned: export: a dispatch's answer text at the caller's --save path
-internal/agent/ask/reviewcontext.go:contextFile	unversioned: text: review round auto context (plan task, subtree_index, rules, prior findings), temp file removed after the round
-internal/agent/ask/reviewdiff.go:reviewArgsWithSpec	unversioned: foreign: temp diff handed to a vendor CLI
-internal/agent/ask/reviewdiff.go:writeGeneratedInProcess	unversioned: text: stale generated docs rewritten in the reviewed tree after its sources change
-internal/agent/ask/reviewdrift.go:writeDriftReport	unversioned: text: a Markdown drift report over a docs directory, in the memory reports folder
-internal/agent/ask/reviewloop.go:diffHunks	unversioned: foreign: temp before and after copies handed to git diff
-internal/agent/ask/reviewround.go:save	ask-review
-internal/agent/ask/reviewround_helpers.go:writeReviewReport	unversioned: text: Markdown review report per ledger in the memory store reports/
-internal/agent/ask/reviewscope.go:treeOf	unversioned: text: a temporary git index used to snapshot the lane tree for the review scope
-internal/agent/ask/reviewtechdebt.go:fileTechdebt	unversioned: text: memory/techdebt/<area>.md note main files with review resolve techdebt

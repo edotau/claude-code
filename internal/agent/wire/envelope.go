@@ -546,6 +546,17 @@ func (u Usage) Total() int {
 	return u.InputTokens + u.CacheCreationTokens + u.CacheReadTokens + u.OutputTokens
 }
 
+// Spent is input, cache-creation and output tokens: what a run consumed fresh, cache reads aside.
+func (u Usage) Spent() int { return u.InputTokens + u.CacheCreationTokens + u.OutputTokens }
+
+// Value is *u, or zero Usage when u is nil (an envelope with no usage reported).
+func (u *Usage) Value() Usage {
+	if u == nil {
+		return Usage{}
+	}
+	return *u
+}
+
 // Result is one run's outcome; NewEnvelope turns it into the Envelope that `ask --format json` prints.
 type Result struct {
 	DispatchID      string          `json:"-"`

@@ -1,4 +1,4 @@
-package ask
+package loop
 
 import (
 	"bytes"
@@ -21,9 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/hooks/quality"
-
 	"github.com/edotau/claude-code/internal/platform/paths"
-
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/agentid"
@@ -663,7 +661,7 @@ func skippedSpecialNote(rel string, info fs.FileInfo) string {
 
 // readCapped reads at most untrackedCap bytes of path without loading a larger file whole.
 func readCapped(path string) ([]byte, error) {
-	data, err := ReadPrefix(path, untrackedCap+1)
+	data, err := paths.ReadPrefix(path, untrackedCap+1)
 	if err != nil {
 		return nil, err
 	}

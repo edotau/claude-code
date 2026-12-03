@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/dev/plans"
+	"github.com/edotau/claude-code/internal/dev/review/loop"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/lanes/lane"
@@ -193,7 +193,7 @@ func collectReviews(r *stateReport) error {
 		}
 		id := strings.TrimSuffix(e.Name(), ".json")
 		var status bytes.Buffer
-		if err := ask.ReviewRoundStatus(id, "text", &status); err != nil {
+		if err := loop.ReviewRoundStatus(id, "text", &status); err != nil {
 			return err
 		}
 		if strings.HasSuffix(status.String(), "stop: clean\n") {

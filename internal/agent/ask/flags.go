@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -20,6 +19,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/pack"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/driver/pi"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/agentid"
@@ -388,7 +388,7 @@ func (a *attachFlag) Set(s string) error {
 		return fmt.Errorf("--attach %q: not a regular file", s)
 	}
 	// reject non-image binary up front: it fails the same way on every agent, so it must never reach the fallback chain
-	data, err := ReadPrefix(abs, sniffBytes)
+	data, err := paths.ReadPrefix(abs, sniffBytes)
 	if err != nil {
 		return fmt.Errorf("--attach %q: %w", s, err)
 	}
@@ -405,19 +405,6 @@ func (a *attachFlag) Set(s string) error {
 
 // sniffBytes is how much of an --attach file is read to tell text, image and binary apart.
 const sniffBytes = 64 << 10
-
-// maxSchemaBytes caps an --output-schema file.
-const maxSchemaBytes = 1 << 20
-
-// ReadPrefix reads at most n bytes of path.
-func ReadPrefix(path string, n int) ([]byte, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, int64(n)))
-}
 
 // agentsFlag is the --agents value: inline JSON or a file of agent definitions.
 type agentsFlag string
@@ -549,32 +536,6 @@ func ResolveAskPrompt(prompt string) (string, error) {
 		return "", agent.PromptTooLarge(len(raw), agent.MaxStdinPromptBytes)
 	}
 	return string(raw), nil
-}
-
-// resolveOutputSchema reads --output-schema as inline JSON when it starts with "{", else a file, and checks it parses.
-func resolveOutputSchema(arg string) (string, error) {
-	if arg == "" {
-		return "", nil
-	}
-	body := strings.TrimSpace(arg)
-	if !strings.HasPrefix(body, "{") {
-		data, err := ReadPrefix(arg, maxSchemaBytes+1)
-		if err != nil {
-			return "", fmt.Errorf("--output-schema: %w", err)
-		}
-		if len(data) > maxSchemaBytes {
-			return "", fmt.Errorf("--output-schema: %s is over the %d byte limit", arg, maxSchemaBytes)
-		}
-		body = strings.TrimSpace(string(data))
-	}
-	var probe map[string]any
-	if err := json.Unmarshal([]byte(body), &probe); err != nil {
-		return "", fmt.Errorf("--output-schema: not a JSON object: %w", err)
-	}
-	if probe == nil { // "null" decodes into a nil map without error
-		return "", errors.New("--output-schema: not a JSON object: got null")
-	}
-	return body, nil
 }
 
 // askTimeoutFor is the deadline: a fresh --tools run without an explicit timeout gets 45m (90m for frontier).

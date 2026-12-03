@@ -839,10 +839,6 @@ func TestMain(m *testing.M) {
 	_ = os.RemoveAll(armSharedBin.dir)
 	agenttest.CleanupLinkedFakes()
 	_ = os.RemoveAll(cliSharedBin.dir)
-	_ = os.RemoveAll(laneTplDir)
-	if scopeRepo.dir != "" {
-		_ = os.RemoveAll(filepath.Dir(scopeRepo.dir))
-	}
 	os.Exit(code)
 }
 

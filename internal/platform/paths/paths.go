@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math/rand/v2"
 	"os"
@@ -543,6 +544,16 @@ func IsDir(p string) bool { fi, err := os.Stat(p); return err == nil && fi.IsDir
 
 // FileExists reports whether p exists (any type).
 func FileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// ReadPrefix reads at most n bytes of path.
+func ReadPrefix(path string, n int) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, int64(n)))
+}
 
 // MoveLegacy returns cur, first renaming old to it when only old exists; old stays in use if it cannot move.
 func MoveLegacy(old, cur string) string {

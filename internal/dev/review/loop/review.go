@@ -1,4 +1,4 @@
-package ask
+package loop
 
 import (
 	"bytes"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/driver/claude"
@@ -104,7 +105,7 @@ func reviewLane(name string, o ReviewOptions) (rc int, done bool) {
 // reviewOverlay is the review's overlay through ApplyOverlay: the stored one, --overlay, then a typed --model.
 func reviewOverlay(o ReviewOptions) (agentconfig.Overlay, error) {
 	ctx := context.Background()
-	_, typed, inherited, err := LoadOverlays(ctx, o.Overlay, "")
+	_, typed, inherited, err := ask.LoadOverlays(ctx, o.Overlay, "")
 	if err != nil {
 		return agentconfig.Overlay{}, err
 	}
@@ -375,7 +376,7 @@ func spawnJob(who, agentName, prompt, progress, format string, argv func(id stri
 		return helptext.Fail("%s: %v", who, err)
 	}
 	ctx := context.Background()
-	rec, err := NewClient().Record(ctx, agent.RunOptions{Agent: agentName, Prompt: prompt, WorkDir: cwd, Background: true}, nil)
+	rec, err := ask.NewClient().Record(ctx, agent.RunOptions{Agent: agentName, Prompt: prompt, WorkDir: cwd, Background: true}, nil)
 	if err != nil {
 		return helptext.Fail("%s: %v", who, err)
 	}
@@ -385,12 +386,12 @@ func spawnJob(who, agentName, prompt, progress, format string, argv func(id stri
 	}
 	args, env := argv(rec.ID)
 	if err := agent.SpawnArgvContext(ctx, &rec, args, env); err != nil {
-		return helptext.Fail("%s: %v", who, FailSpawn(&rec, err))
+		return helptext.Fail("%s: %v", who, ask.FailSpawn(&rec, err))
 	}
 	if err := rec.Save(); err != nil { // records the child's pid so status can tell running from lost
 		fmt.Fprintf(os.Stderr, "%s: job pid not recorded: %v\n", who, err)
 	}
-	if err := ReportBackgroundStart(format, rec); err != nil {
+	if err := ask.ReportBackgroundStart(format, rec); err != nil {
 		return helptext.Fail("%s: job %s started; write job id: %v", who, rec.ID, err)
 	}
 	return 0

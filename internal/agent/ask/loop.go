@@ -195,19 +195,17 @@ func (d *loopDriver) planWith(ctx context.Context, round int) (loopPlan, error) 
 	prompt := plannerPrompt(d.st.Goal, round, d.limit, d.digest())
 	d.logf("round %d: planning on %s", round, d.cfg.Planner)
 	p, u, err := d.cfg.plan(ctx, d.cfg.Planner, prompt)
-	d.st.Tokens += UsageTokens(u)
+	d.st.Tokens += u.Spent()
 	if err != nil && d.cfg.Planner != "claude" && d.cfg.NoMove {
 		return p, fmt.Errorf("planner %s failed and --fallback none keeps it there: %w", d.cfg.Planner, err)
 	}
 	if err != nil && d.cfg.Planner != "claude" && ctx.Err() == nil {
 		d.logf("planner %s failed (%v); asking claude once", d.cfg.Planner, err)
 		p, u, err = d.cfg.plan(ctx, "claude", prompt)
-		d.st.Tokens += UsageTokens(u)
+		d.st.Tokens += u.Spent()
 	}
 	return p, err
 }
-
-func UsageTokens(u wire.Usage) int { return u.InputTokens + u.OutputTokens + u.CacheCreationTokens }
 
 func plannerPrompt(goal string, round, limit int, digest string) string {
 	return assets.LoopPlanner(goal, round, limit, loopMaxParts, loopMaxID, loopDigestChars, digest)
@@ -298,7 +296,7 @@ func (d *loopDriver) runParts(ctx context.Context, round int, parts []loopPart, 
 		defer mu.Unlock()
 		r := resultOf(byID[env.TaskID], env)
 		got[env.TaskID] = r
-		d.st.Tokens += UsageTokens(DerefUsage(env.Usage))
+		d.st.Tokens += env.Usage.Value().Spent()
 		d.logf("R%d.%s %s in %s", round, env.TaskID, r.Status, (time.Duration(env.DurationMs) * time.Millisecond).Round(time.Second))
 	}
 	d.cfg.run(ctx, round, parts, retry, emit)
@@ -311,13 +309,6 @@ func (d *loopDriver) runParts(ctx context.Context, round int, parts []loopPart, 
 		out = append(out, r)
 	}
 	return out
-}
-
-func DerefUsage(u *wire.Usage) wire.Usage {
-	if u == nil {
-		return wire.Usage{}
-	}
-	return *u
 }
 
 func resultOf(p loopPart, env wire.Envelope) loopResult {
@@ -604,7 +595,7 @@ func parseLoopPlan(b []byte, rc int) (loopPlan, wire.Usage, error) {
 	if err := json.Unmarshal(b, &env); err != nil {
 		return p, wire.Usage{}, fmt.Errorf("exit %d, no envelope: %w", rc, err)
 	}
-	u := DerefUsage(env.Usage)
+	u := env.Usage.Value()
 	switch {
 	case env.Error != nil:
 		return p, u, fmt.Errorf("%s: %s", env.Error.Kind, env.Error.Message)

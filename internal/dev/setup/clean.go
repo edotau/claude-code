@@ -27,13 +27,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/memory"
-
 	"github.com/edotau/claude-code/internal/agent"
-	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/cli/ui/tui"
+	"github.com/edotau/claude-code/internal/dev/review/loop"
 	"github.com/edotau/claude-code/internal/driver/pi"
+	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -879,7 +878,7 @@ func reviewIdle(path string, info os.FileInfo, now time.Time) (reviewGone, bool)
 		}
 		g.id, g.stop = strings.TrimSuffix(filepath.Base(path), ".json.lock"), "orphan lock"
 	case strings.HasSuffix(path, ".json"):
-		u, stop, ok := ask.ReviewLedgerInfo(path)
+		u, stop, ok := loop.ReviewLedgerInfo(path)
 		if ok && !u.IsZero() {
 			updated = u
 		}

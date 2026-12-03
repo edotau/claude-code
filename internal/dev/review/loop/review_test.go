@@ -1,4 +1,4 @@
-package ask
+package loop
 
 import (
 	"context"
@@ -14,10 +14,14 @@ import (
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/agenttest"
+	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/agent/wire"
+	"github.com/edotau/claude-code/internal/dev/worktree"
+	"github.com/edotau/claude-code/internal/dev/worktree/worktreetest"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
+	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/route"
 )
 
@@ -312,4 +316,32 @@ func TestReviewLaneLoadsStoredEnvOverlay(t *testing.T) {
 	if rc, done := reviewLane("codex", ReviewOptions{}); done || rc != 0 {
 		t.Errorf("reviewLane on a stored env doc: rc %d done %v, want it loaded as stored", rc, done)
 	}
+}
+
+// TestMain is ask's hermetic setup for the review-loop tests that moved here, plus their shared repo cleanup.
+func TestMain(m *testing.M) {
+	ask.WireUI()
+	agent.NoticeOut = io.Discard
+	agent.StubProxyForTest("http://127.0.0.1:9999", "rtr-secret-test")
+	agent.StubRefreshListingForTest()
+	agentconfig.SetCatalogWarn(io.Discard)
+	cleanup := hosttest.Setup()
+	scan := worktree.ProcessScan
+	worktreetest.StubProcessScanForTest(scan.In, scan.Up, scan.Procs, scan.Agents)
+	cwd, err := os.MkdirTemp("", "loop-cwd") // an empty non-repo cwd keeps a dispatch's write watch off the live checkout
+	if err == nil {
+		err = os.Chdir(cwd)
+	}
+	if err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	cleanup()
+	_ = os.RemoveAll(cwd)
+	agenttest.CleanupLinkedFakes()
+	_ = os.RemoveAll(laneTplDir)
+	if scopeRepo.dir != "" {
+		_ = os.RemoveAll(filepath.Dir(scopeRepo.dir))
+	}
+	os.Exit(code)
 }

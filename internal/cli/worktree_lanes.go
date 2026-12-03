@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/dev/review/loop"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/lanes/adapter"
 	"github.com/edotau/claude-code/internal/lanes/gitx"
@@ -286,7 +286,7 @@ func acceptFinal(ctx context.Context, cfg train.Config, laneDir, tip string) {
 	if cfg.NoVerify {
 		return
 	}
-	n, err := ask.AcceptResolvedFinal(ctx, laneDir, cfg.MainDir, tip)
+	n, err := loop.AcceptResolvedFinal(ctx, laneDir, cfg.MainDir, tip)
 	switch {
 	case err != nil:
 		fmt.Fprintf(os.Stderr, "worktree land: final-round resolutions not accepted: %v\n", err)
@@ -323,7 +323,7 @@ func runLane(ctx context.Context, cfg train.Config, meta lane.Meta, tip, resolve
 
 // canRecoverLane checks that out has a resolver worktree matching tip and the requested target branch history.
 func canRecoverLane(ctx context.Context, cfg train.Config, out train.Outcome, tip string) bool {
-	if !ask.RecoverableEjection(out, tip) {
+	if !loop.RecoverableEjection(out, tip) {
 		return false
 	}
 	resHead, err := gitx.New(out.ResolverDir).RevParse(ctx, "HEAD")
@@ -350,7 +350,7 @@ func retryLaneConflict(ctx context.Context, cfg train.Config, meta lane.Meta, re
 	res train.EnqueueResult, index int,
 ) (train.EnqueueResult, error) {
 	e := res.Ejected[index]
-	tip, err := ask.ResolveLaneConflict(ctx, cfg.MainDir, meta.Path, e.TipOID, resolver, e)
+	tip, err := loop.ResolveLaneConflict(ctx, cfg.MainDir, meta.Path, e.TipOID, resolver, e)
 	if err != nil {
 		res.Ejected[index].Reason = fmt.Sprintf("conflict resolution: %v", err)
 		return res, nil
@@ -438,7 +438,7 @@ func attemptLaneResolution(ctx context.Context, store *lane.Store, cfg train.Con
 	if prev, tried := attempted[e.Lane]; tried {
 		return prev.tip == e.TipOID, prev.err
 	}
-	if !ask.RecoverableEjection(e, e.TipOID) {
+	if !loop.RecoverableEjection(e, e.TipOID) {
 		return false, nil
 	}
 	err := requeueLaneConflict(ctx, store, cfg, resolver, e)
@@ -454,7 +454,7 @@ func requeueLaneConflict(ctx context.Context, store *lane.Store, cfg train.Confi
 	if curTip != e.TipOID {
 		return fmt.Errorf("lane %s moved (%s != %s)", e.Lane, worktree.ShortOID(curTip), worktree.ShortOID(e.TipOID))
 	}
-	tip, err := ask.ResolveLaneConflict(ctx, cfg.MainDir, meta.Path, e.TipOID, resolver, e)
+	tip, err := loop.ResolveLaneConflict(ctx, cfg.MainDir, meta.Path, e.TipOID, resolver, e)
 	if err != nil {
 		return err
 	}

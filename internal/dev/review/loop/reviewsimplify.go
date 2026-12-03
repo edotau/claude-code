@@ -1,4 +1,4 @@
-package ask
+package loop
 
 import (
 	"bytes"
@@ -86,8 +86,8 @@ func (s simplifyStage) run(ctx context.Context) (*simplifyOut, error) {
 		if err == nil && env.Error != nil {
 			err = fmt.Errorf("leaf %s: %s: %s", s.fixer, env.Error.Kind, env.Error.Message)
 		}
-		out.usage = DerefUsage(env.Usage)
-		out.Changes, out.Tokens = simplifyLines(env), UsageTokens(out.usage)
+		out.usage = env.Usage.Value()
+		out.Changes, out.Tokens = simplifyLines(env), out.usage.Spent()
 		return err
 	})
 	for _, f := range dropped {

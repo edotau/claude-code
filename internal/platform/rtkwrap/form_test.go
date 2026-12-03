@@ -83,9 +83,9 @@ func TestForModelCacheSkipsFailuresAndTracksConfig(t *testing.T) {
 
 // forModelSites are the only files that may call ForModel or ArgvForModel: the reviewed model-read inventory.
 var forModelSites = []string{
-	"internal/agent/ask/reviewloop.go", // the test command the loop prints for the main session
 	"internal/agent/waves/verify.go",
 	"internal/dev/review/bench/driver.go",
+	"internal/dev/review/loop/reviewloop.go", // the test command the loop prints for the main session
 	"internal/driver/copilot/sdk/rtk.go",
 }
 

@@ -1,4 +1,4 @@
-package ask
+package loop
 
 import (
 	"bytes"
@@ -584,7 +584,7 @@ func openDiff(ctx context.Context, root, cwd string, o ReviewOptions, simplified
 }
 
 func addTokens(job *agent.Record, stat *loopRoundStat, u wire.Usage) {
-	stat.ReviewTokens = UsageTokens(u)
+	stat.ReviewTokens = u.Spent()
 	addReviewUsage(job, u)
 }
 
@@ -728,7 +728,7 @@ func editFixes(ctx context.Context, d *reviewLoop, stat *loopRoundStat, open []r
 }
 
 func addFixTokens(job *agent.Record, stat *loopRoundStat, u wire.Usage) {
-	stat.FixTokens += UsageTokens(u)
+	stat.FixTokens += u.Spent()
 	addReviewUsage(job, u)
 }
 
@@ -742,7 +742,7 @@ func (d *reviewLoop) runFixer(root, prompt string, typed bool) ([]fixOutcome, wi
 	if err != nil {
 		return nil, wire.Usage{}, err
 	}
-	u := DerefUsage(env.Usage)
+	u := env.Usage.Value()
 	if env.Error != nil && env.Error.Kind != "schema" { // a schema miss still fixed files: read its lines
 		return nil, u, fmt.Errorf("%s: %s", env.Error.Kind, env.Error.Message)
 	}

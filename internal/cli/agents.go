@@ -18,6 +18,7 @@ import (
 	resolve "github.com/edotau/claude-code/internal/cli/gatewayresolve"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/configure"
+	"github.com/edotau/claude-code/internal/dev/review/loop"
 	"github.com/edotau/claude-code/internal/hooks/dispatchhook"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -825,7 +826,7 @@ func agentSub(name string, args []string) int {
 // agentReview is `<v> review [scope flags] [--adversarial] [--background] [--rubric f] [focus…]`.
 func agentReview(name string, args []string) int {
 	fs := newAgentFlags(name, "review")
-	var o ask.ReviewOptions
+	var o loop.ReviewOptions
 	registerReviewScope(fs, reviewScope{Uncommitted: &o.Uncommitted, Base: &o.Base, Commit: &o.Commit,
 		Concept: &o.Concept, Lens: &o.Lens, Background: &o.Background, Format: &o.Format, DryRun: &o.DryRun}, agentScopeHelp(name))
 	fs.BoolVar(&o.PR, "pr", false, "diff against the remote's default branch")
@@ -845,7 +846,7 @@ func agentReview(name string, args []string) int {
 		return helptext.FailUsage("%s review: --%s given more than once; put flag-like focus text after --", name, *repeated)
 	}
 	o.Focus = strings.Join(pos, " ")
-	return ask.Review(name, args, o)
+	return loop.Review(name, args, o)
 }
 
 func reviewFormats() []string { return []string{helptext.Text, helptext.JSON, "plan"} }

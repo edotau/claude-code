@@ -1,4 +1,4 @@
-package ask
+package loop
 
 import (
 	"bytes"
@@ -332,7 +332,7 @@ func judgeCandidates(d *reviewLoop, stat *loopRoundStat, open []roundFinding, cs
 		schema = judgePickSchema
 	}
 	env, err := askLeaf(judge, d.root, b.String(), schema)
-	addFixTokens(d.job, stat, DerefUsage(env.Usage))
+	addFixTokens(d.job, stat, env.Usage.Value())
 	if err == nil && env.Error != nil {
 		err = errors.New(env.Error.Message)
 	}

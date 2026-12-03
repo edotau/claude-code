@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/agent/inspect"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/review/bench"
 	"github.com/edotau/claude-code/internal/dev/review/diff"
+	"github.com/edotau/claude-code/internal/dev/review/loop"
 	"github.com/edotau/claude-code/internal/dev/review/source"
 	"github.com/edotau/claude-code/internal/platform/severity"
 )
@@ -134,7 +134,7 @@ func scopeString(fs *flag.FlagSet, dst *string, name, usage string) {
 	}
 }
 
-func reviewScopeOf(o *ask.ReviewLoopOptions) reviewScope {
+func reviewScopeOf(o *loop.ReviewLoopOptions) reviewScope {
 	return reviewScope{Uncommitted: &o.Uncommitted, Base: &o.Base, Commit: &o.Commit, Concept: &o.Concept,
 		Lens: &o.Lens, Background: &o.Background, Format: &o.Format, DryRun: &o.DryRun}
 }
@@ -146,12 +146,12 @@ func loopScopeHelp() reviewScopeHelp {
 		format: "output format: text|json", dryRun: "print the plan; no model call", checkFormat: true}
 }
 
-// reviewLoop is `review loop`: parses flags, ask.ReviewLoop runs the rounds or the bench fix loop.
+// reviewLoop is `review loop`: parses flags, loop.ReviewLoop runs the rounds or the bench fix loop.
 func reviewLoop(args []string) int {
 	fs := helptext.NewFlagSet("review loop", reviewLoopPage)
-	o := ask.ReviewLoopOptions{Args: args}
+	o := loop.ReviewLoopOptions{Args: args}
 	fs.StringVar(&o.Mode, "mode", "review", "review|bench")
-	fs.IntVar(&o.Rounds, "rounds", ask.DefaultReviewLoopRounds, "review: 1-3 (default 3 with --fix); bench: count")
+	fs.IntVar(&o.Rounds, "rounds", loop.DefaultReviewLoopRounds, "review: 1-3 (default 3 with --fix); bench: count")
 	fs.StringVar(&o.Phase, "phase", "other", "other|self|final (default other); see above")
 	fs.StringVar(&o.Agent, "agent", "", "reviewer override, comma list")
 	fs.IntVar(&o.Reviewers, "reviewers", 0, "reviewers per round, 1-5 (default 2-3 by diff; >=4 shards large diffs)")
@@ -190,13 +190,13 @@ func reviewLoop(args []string) int {
 		if !roundsSet {
 			o.Rounds = benchLoopCandidates
 		}
-		return ask.ReviewLoop(o)
+		return loop.ReviewLoop(o)
 	}
-	return ask.ReviewLoop(loopDefaults(o, roundsSet, fixSet))
+	return loop.ReviewLoop(loopDefaults(o, roundsSet, fixSet))
 }
 
 // loopDefaults settles fixing: a flag that needs a fix pass turns an unset --fix on; phase final never fixes.
-func loopDefaults(o ask.ReviewLoopOptions, roundsSet, fixSet bool) ask.ReviewLoopOptions {
+func loopDefaults(o loop.ReviewLoopOptions, roundsSet, fixSet bool) loop.ReviewLoopOptions {
 	needsFix := o.Land || o.Compete > 0 || o.Phase == "self" || roundsSet && o.Rounds > 1
 	o.Fix = o.Phase != "final" && (o.Fix || !fixSet && needsFix)
 	if !o.Fix && !roundsSet {
@@ -225,7 +225,7 @@ func reviewResolve(args []string, stdout io.Writer) int {
 	if len(pos) != 3 {
 		return helptext.FailUsage("review resolve: want <ledger> <finding> fix|contest|escalate|techdebt")
 	}
-	if err := ask.ResolveFinding(pos[0], pos[1], pos[2], *cite, *span); err != nil {
+	if err := loop.ResolveFinding(pos[0], pos[1], pos[2], *cite, *span); err != nil {
 		return helptext.Fail("%v", err)
 	}
 	if _, err := fmt.Fprintf(stdout, "%s %s\n", pos[1], pos[2]); err != nil {
@@ -250,7 +250,7 @@ func reviewRound(args []string, stdout io.Writer) int {
 	if len(pos) != 1 {
 		return helptext.FailUsage("review round: want one <ledger> id")
 	}
-	if err := ask.ReviewRoundStatus(pos[0], *format, stdout); err != nil {
+	if err := loop.ReviewRoundStatus(pos[0], *format, stdout); err != nil {
 		return helptext.Fail("%v", err)
 	}
 	return 0
@@ -289,7 +289,7 @@ var reviewPage = helptext.Page{
 // cmdReview dispatches `review <tool>`.
 func cmdReview(args []string) int {
 	if len(args) > 0 && args[0] == "--concept" && helptext.WantsHelp(args[1:]) {
-		ask.ReviewConceptHelp(os.Stdout)
+		loop.ReviewConceptHelp(os.Stdout)
 		return 0
 	}
 	if len(args) == 0 || isHelpVerb(args[0]) {

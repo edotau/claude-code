@@ -3,6 +3,7 @@ package ask
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	usagepkg "github.com/edotau/claude-code/internal/dev/usage"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/remote/network/remote"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
@@ -641,4 +643,33 @@ func (r *askRun) recoverRetry() (int, bool) {
 	r.prompt = p
 	fmt.Fprintf(os.Stderr, "ask: recovering %s on a fresh session\n", rec.ID)
 	return 0, false
+}
+
+// maxSchemaBytes caps an --output-schema file.
+const maxSchemaBytes = 1 << 20
+
+// resolveOutputSchema reads --output-schema as inline JSON when it starts with "{", else a file, and checks it parses.
+func resolveOutputSchema(arg string) (string, error) {
+	if arg == "" {
+		return "", nil
+	}
+	body := strings.TrimSpace(arg)
+	if !strings.HasPrefix(body, "{") {
+		data, err := paths.ReadPrefix(arg, maxSchemaBytes+1)
+		if err != nil {
+			return "", fmt.Errorf("--output-schema: %w", err)
+		}
+		if len(data) > maxSchemaBytes {
+			return "", fmt.Errorf("--output-schema: %s is over the %d byte limit", arg, maxSchemaBytes)
+		}
+		body = strings.TrimSpace(string(data))
+	}
+	var probe map[string]any
+	if err := json.Unmarshal([]byte(body), &probe); err != nil {
+		return "", fmt.Errorf("--output-schema: not a JSON object: %w", err)
+	}
+	if probe == nil { // "null" decodes into a nil map without error
+		return "", errors.New("--output-schema: not a JSON object: got null")
+	}
+	return body, nil
 }

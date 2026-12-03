@@ -1,4 +1,4 @@
-package ask
+package loop
 
 import (
 	"bufio"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/lanes/gate"
@@ -518,7 +519,7 @@ func runLaneConflictResolver(ctx context.Context, resDir, agentName string, file
 			"and only these files: %s. Edit each file to its clean resolved content. Do NOT run git add, git commit, or any git command.",
 		resDir, strings.Join(files, ", "),
 	)
-	_, err := NewClient().Run(ctx, agent.RunOptions{
+	_, err := ask.NewClient().Run(ctx, agent.RunOptions{
 		Agent: agentName, Prompt: prompt, WorkDir: resDir, Tools: true, Fallback: route.FallbackAgents,
 	}, nil)
 	return err
