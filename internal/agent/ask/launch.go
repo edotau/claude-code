@@ -1,12 +1,12 @@
 package ask
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,8 +158,7 @@ func vsCodeRouted(app ideApp, name string, here bool, args []string, opts agent.
 	return agent.RunPlan(name, plan, opts, nil)
 }
 
-// bootstrapCleanIDE starts app's main process for dataDir's instance without AGY_LLM_GATEWAY_* and waits until it
-// owns its main IPC socket, so the routed CLI that follows joins it instead of becoming main with the route.
+// bootstrapCleanIDE starts dataDir's main process without AGY_LLM_GATEWAY_* so the routed CLI joins, not becomes, main.
 func bootstrapCleanIDE(app ideApp, dataDir string) (int, error) {
 	sockDir, err := ideUserDataDir(app, dataDir)
 	if err != nil {
@@ -171,7 +170,7 @@ func bootstrapCleanIDE(app ideApp, dataDir string) (int, error) {
 	}
 	cmd := exec.CommandContext(context.Background(), app.mainBin(), argv...)
 	cmd.Env = stripGatewayEnv(os.Environ())
-	started := time.Now()
+	before := mainSockets(sockDir)
 	if err := cmd.Start(); err != nil {
 		return 0, fmt.Errorf("start clean %s: %w", app.label, err)
 	}
@@ -179,12 +178,13 @@ func bootstrapCleanIDE(app ideApp, dataDir string) (int, error) {
 	go func() { exited <- cmd.Wait() }()
 	deadline := time.Now().Add(cleanMainWait)
 	for time.Now().Before(deadline) {
-		select {
+		ready := newLiveSocket(sockDir, before)
+		select { // checked after the probe so a socket served by a process that already quit never counts
 		case err := <-exited:
 			return 0, fmt.Errorf("clean %s exited before it was ready: %v", app.label, err)
 		default:
 		}
-		if mainSocketSince(sockDir, started) {
+		if ready {
 			return cmd.Process.Pid, nil
 		}
 		time.Sleep(cleanMainPoll)
@@ -192,13 +192,31 @@ func bootstrapCleanIDE(app ideApp, dataDir string) (int, error) {
 	return 0, fmt.Errorf("%s main process did not become ready within %s", app.label, cleanMainWait)
 }
 
-// mainSocketSince reports a `<version>-main.sock` in dir created at or after t: Electron rebinds it on each start.
-func mainSocketSince(dir string, t time.Time) bool {
+// mainSockets maps each `<version>-main.sock` in dir to its file info.
+func mainSockets(dir string) map[string]os.FileInfo {
 	socks, _ := filepath.Glob(filepath.Join(dir, "*-main.sock"))
-	return slices.ContainsFunc(socks, func(p string) bool {
-		st, err := os.Stat(p)
-		return err == nil && !st.ModTime().Before(t.Truncate(time.Second))
-	})
+	out := make(map[string]os.FileInfo, len(socks))
+	for _, p := range socks {
+		if st, err := os.Stat(p); err == nil {
+			out[p] = st
+		}
+	}
+	return out
+}
+
+// newLiveSocket reports a main socket new or rebound since before that accepts a dial (crash leftovers fail both).
+func newLiveSocket(dir string, before map[string]os.FileInfo) bool {
+	for p, st := range mainSockets(dir) {
+		if old, ok := before[p]; ok && os.SameFile(old, st) && old.ModTime().Equal(st.ModTime()) {
+			continue
+		}
+		conn, err := (&net.Dialer{Timeout: cleanMainPoll}).DialContext(context.Background(), "unix", p)
+		if err == nil {
+			_ = conn.Close()
+			return true
+		}
+	}
+	return false
 }
 
 // ideUserDataDir is the instance's user data dir: dataDir made absolute, else Application Support/<product nameShort>.
@@ -246,7 +264,11 @@ func vsCodeFailover(opts agent.LaunchOptions) context.Context {
 	if err != nil {
 		return ctx
 	}
-	if row := reg.Row(cmp.Or(opts.Route.Profile, opts.Provider)); row != nil {
+	key := opts.Route.Profile
+	if key == "" {
+		key = opts.Provider
+	}
+	if row := reg.Row(key); row != nil {
 		ctx = agent.WithAutoFailover(ctx, row.Provider)
 	}
 	return ctx
@@ -297,18 +319,23 @@ func vsCodeOpenNote(name string, codeArgs []string) {
 	}
 }
 
-// ideMain is the pid of app's main process for dataDir's instance ("" = default), 0 when not running.
-// It matches ps args, not comm, so a --user-data-dir instance is told apart (pgrep misses Electron bundles on macOS).
+// ideMain is the pid of dataDir's main process ("" = default), 0 if none; ps args, as pgrep misses Electron on macOS.
 func ideMain(app ideApp, dataDir string) int {
 	bin := app.mainBin()
 	out, err := exec.CommandContext(context.Background(), "ps", "-axo", "pid=,args=").Output()
 	if err != nil {
 		return 0
 	}
+	// An unreadable product.json leaves def "": only a flagless process then matches the default instance.
+	def, _ := ideUserDataDir(app, "")
+	want := def
+	if dataDir != "" {
+		want, _ = ideUserDataDir(app, dataDir)
+	}
 	for line := range strings.Lines(string(out)) {
 		pid, cmdline, _ := strings.Cut(strings.TrimSpace(line), " ")
 		rest, ok := strings.CutPrefix(strings.TrimSpace(cmdline), bin)
-		if !ok || (rest != "" && rest[0] != ' ') || !sameInstance(rest, dataDir) {
+		if !ok || (rest != "" && rest[0] != ' ') || !sameInstance(rest, want, def) {
 			continue
 		}
 		n, _ := strconv.Atoi(pid)
@@ -317,15 +344,27 @@ func ideMain(app ideApp, dataDir string) int {
 	return 0
 }
 
-// sameInstance reports whether a main process's args select dataDir's instance (no --user-data-dir for the default).
-func sameInstance(args, dataDir string) bool {
-	if dataDir == "" {
-		return !strings.Contains(args, "--user-data-dir")
+// sameInstance reports whether a main process's args select the user data dir want; no --user-data-dir means def.
+func sameInstance(args, want, def string) bool {
+	got, ok := psUserDataDir(args)
+	switch {
+	case !ok:
+		got = def
+	case got != "":
+		got, _ = filepath.Abs(got)
 	}
-	abs, _ := filepath.Abs(dataDir)
-	return slices.ContainsFunc([]string{dataDir, abs}, func(d string) bool {
-		return d != "" && (strings.Contains(args, "--user-data-dir="+d) || strings.Contains(args, "--user-data-dir "+d))
-	})
+	return filepath.Clean(got) == filepath.Clean(want)
+}
+
+// psUserDataDir is the --user-data-dir value in space-joined ps args, running to the next " --" so paths keep spaces.
+func psUserDataDir(args string) (string, bool) {
+	for _, sep := range []string{" --user-data-dir=", " --user-data-dir "} {
+		if _, v, ok := strings.Cut(" "+args, sep); ok {
+			v, _, _ = strings.Cut(v, " --")
+			return strings.TrimSpace(v), true
+		}
+	}
+	return "", false
 }
 
 // vsCodeDetach reruns `<agent> vscode --here` in its own session, logging to the state dir.
