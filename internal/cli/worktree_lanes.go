@@ -548,7 +548,11 @@ func rehomeOrphanedAfterClean(ctx context.Context, store *lane.Store, name strin
 	if name != "" || quick {
 		return 0
 	}
-	metas, _ := store.List(ctx)
+	metas, err := store.List(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "worktree clean-all: list live lanes: %v\n", err)
+		return 1
+	}
 	livePaths := make([]string, 0, len(metas))
 	for _, m := range metas {
 		if m.Path != "" {

@@ -158,14 +158,21 @@ func moveSessionFiles(srcDir, dstDir, id string) (bool, error) {
 			return false, serr
 		}
 	}
-	moved, err := moveFileIfAbsent(srcFile, dstFile)
-	if err != nil || !moved {
-		if hasSub {
-			_ = os.Rename(dstSub, srcSub)
-		}
-		return false, err
+	published, err := linkFileIfAbsent(srcFile, dstFile)
+	if err != nil || !published {
+		return false, rollbackSubdir(hasSub, dstSub, srcSub, err)
 	}
-	return true, nil
+	return true, os.Remove(srcFile)
+}
+
+func rollbackSubdir(hasSub bool, dstSub, srcSub string, err error) error {
+	if !hasSub {
+		return err
+	}
+	if rbErr := os.Rename(dstSub, srcSub); rbErr != nil {
+		return errors.Join(err, rbErr)
+	}
+	return err
 }
 
 func hasPath(p string) bool {
@@ -198,46 +205,16 @@ func countSessionFiles(dir string) int {
 	return len(ids)
 }
 
-// moveFileIfAbsent moves regular file src to dst without clobbering an existing dst; false when dst already exists.
-func moveFileIfAbsent(src, dst string) (bool, error) {
-	info, err := os.Lstat(src)
-	if err != nil {
-		return false, err
+// linkFileIfAbsent atomically links src to dst without clobbering an existing dst; false when dst already exists.
+func linkFileIfAbsent(src, dst string) (bool, error) {
+	err := os.Link(src, dst)
+	if err == nil {
+		return true, nil
 	}
-	lerr := os.Link(src, dst)
-	if lerr == nil {
-		return true, os.Remove(src)
-	}
-	if errors.Is(lerr, fs.ErrExist) {
+	if errors.Is(err, fs.ErrExist) {
 		return false, nil
 	}
-	// Filesystem without hard links: copy through an atomic O_EXCL create so dst is never overwritten.
-	return copyFileExclusive(src, dst, info.Mode().Perm())
-}
-
-func copyFileExclusive(src, dst string, perm fs.FileMode) (bool, error) {
-	in, err := os.Open(src)
-	if err != nil {
-		return false, err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
-	if err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return false, nil
-		}
-		return false, err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		_ = os.Remove(dst)
-		return false, err
-	}
-	if err := out.Close(); err != nil {
-		_ = os.Remove(dst)
-		return false, err
-	}
-	return true, os.Remove(src)
+	return false, err
 }
 
 // renameDirIfAbsent renames a directory; rename(2) refuses a non-empty or non-dir dst, which counts as skipped.
