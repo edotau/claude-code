@@ -154,7 +154,8 @@ func partitionWorkerPrompt(task string, p pack.Partition, chunkPath string) stri
 	role, _ := agent.RoleByID(waves.SubOrchestratorRole)
 	fmt.Fprintf(&b, "\n%s flow (%s):", role.Title, role.Method)
 	for _, rule := range role.Rules {
-		b.WriteString("\n- " + rule)
+		b.WriteString("\n- ")
+		b.WriteString(rule)
 	}
 	return b.String()
 }

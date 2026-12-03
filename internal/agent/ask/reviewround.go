@@ -409,7 +409,8 @@ func (st *reviewFile) status() string {
 			r.N, r.countsLine(), open, settled, r.notRun(), len(r.Suppressed))
 	}
 	if line := stagesLine(st.Stages); line != "" {
-		b.WriteString(line + "\n")
+		b.WriteString(line)
+		b.WriteByte('\n')
 	}
 	if reason, done := st.stop(); done {
 		fmt.Fprintf(&b, "stop: %s\n", reason)
