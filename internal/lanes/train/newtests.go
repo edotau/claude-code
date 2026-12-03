@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path"
 	"slices"
 	"strings"
 	"unicode"
@@ -64,25 +65,43 @@ func testNamesAt(ctx context.Context, g *gitx.Runner, rev string, paths []string
 		return nil, fmt.Errorf("list test files at %s: %w", rev, err)
 	}
 	names := map[string]int{}
+	seen := map[[3]string]bool{} // dir, package, name: build-tagged variants of one test count once
 	for p := range strings.SplitSeq(strings.TrimSuffix(string(out), "\x00"), "\x00") {
 		if p == "" {
 			continue
 		}
-		src, err := g.Read(ctx, "cat-file", "blob", rev+":"+p)
+		pkg, fns, err := fileTests(ctx, g, rev, p)
 		if err != nil {
-			return nil, fmt.Errorf("read %s at %s: %w", p, rev, err)
+			return nil, err
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), p, src, parser.SkipObjectResolution)
-		if err != nil {
-			return nil, fmt.Errorf("parse %s at %s: %w", p, rev, err)
-		}
-		for _, d := range f.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && isTestName(fn.Name.Name) {
-				names[fn.Name.Name]++
+		for _, fn := range fns {
+			key := [3]string{path.Dir(p), pkg, fn}
+			if !seen[key] {
+				seen[key] = true
+				names[fn]++
 			}
 		}
 	}
 	return names, nil
+}
+
+// fileTests returns the package name and top-level test function names of p at rev.
+func fileTests(ctx context.Context, g *gitx.Runner, rev, p string) (string, []string, error) {
+	src, err := g.Read(ctx, "cat-file", "blob", rev+":"+p)
+	if err != nil {
+		return "", nil, fmt.Errorf("read %s at %s: %w", p, rev, err)
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), p, src, parser.SkipObjectResolution)
+	if err != nil {
+		return "", nil, fmt.Errorf("parse %s at %s: %w", p, rev, err)
+	}
+	var fns []string
+	for _, d := range f.Decls {
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && isTestName(fn.Name.Name) {
+			fns = append(fns, fn.Name.Name)
+		}
+	}
+	return f.Name.Name, fns, nil
 }
 
 // checkNewTests refuses a lane adding unapproved test functions (R41); --no-verify and an unreadable diff do not pass.
