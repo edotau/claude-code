@@ -139,7 +139,7 @@ func withDryRunArg(args []string) []string {
 			out = append(out, a)
 			continue
 		}
-		name, _, hasVal := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		name, _, hasVal := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-"), "=")
 		if name == "dry-run" {
 			continue
 		}
