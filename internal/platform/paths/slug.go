@@ -190,7 +190,7 @@ func GitTop(ctx context.Context, cwd string) string {
 
 // NoGitAbove reports that no dir at or above dir holds .git or is a bare git dir, and no env var names a repo.
 func NoGitAbove(dir string) bool {
-	if os.Getenv("GIT_DIR") != "" || os.Getenv("GIT_WORK_TREE") != "" {
+	if gitEnvSet() {
 		return false
 	}
 	// filepath.Abs collapses ".." lexically while git resolves it after symlinks; let git decide those paths.
@@ -212,6 +212,16 @@ func NoGitAbove(dir string) bool {
 			return true
 		}
 	}
+}
+
+// gitEnvSet: GIT_OBJECT_DIRECTORY counts because an external objects dir defeats gitDirLayout's local probe.
+func gitEnvSet() bool {
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_OBJECT_DIRECTORY"} {
+		if os.Getenv(k) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // gitDirLayout is git's bare-repo probe: HEAD, objects and refs; its core.worktree can name a work tree elsewhere.
