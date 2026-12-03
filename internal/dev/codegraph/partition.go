@@ -525,25 +525,28 @@ func parseOwnSpec(owns, indexed []string) ownSpec {
 		if clean == "" || clean == "." || strings.EqualFold(clean, "none") {
 			continue
 		}
-		if isGlob || knownDirs[clean] {
-			s.prefixes = append(s.prefixes, clean)
-			s.seedDirs[clean] = true
-			continue
-		}
-		if knownFiles[clean] || path.Ext(clean) != "" {
-			s.exactFiles[clean] = true
-			s.seedFiles[clean] = true
-			if strings.HasSuffix(clean, ".go") {
-				s.seedDirs[path.Dir(clean)] = true
-			}
-			continue
-		}
-		s.exactDirs[clean] = true
-		s.prefixes = append(s.prefixes, clean)
-		s.seedDirs[clean] = true
+		s.addOwn(clean, isGlob || knownDirs[clean], knownFiles[clean] || path.Ext(clean) != "")
 	}
 	expandOwnSeeds(&s, indexed)
 	return s
+}
+
+// addOwn files clean as a dir prefix (isDir), an exact file (isFile) or, failing both, an exact dir.
+func (s *ownSpec) addOwn(clean string, isDir, isFile bool) {
+	switch {
+	case isDir:
+	case isFile:
+		s.exactFiles[clean] = true
+		s.seedFiles[clean] = true
+		if strings.HasSuffix(clean, ".go") {
+			s.seedDirs[path.Dir(clean)] = true
+		}
+		return
+	default:
+		s.exactDirs[clean] = true
+	}
+	s.prefixes = append(s.prefixes, clean)
+	s.seedDirs[clean] = true
 }
 
 func indexedSets(indexed []string) (files, dirs map[string]bool) {
@@ -709,9 +712,6 @@ func (g *Graph) IndirectOverlaps(ctx context.Context, tasks []TaskOwns, depth in
 	var out []IndirectOverlap
 	for i, a := range tasks {
 		impacts := blastFrom(specs[i], depth, revImp, coMap)
-		if len(impacts) == 0 {
-			continue
-		}
 		for j, b := range tasks {
 			if i == j {
 				continue

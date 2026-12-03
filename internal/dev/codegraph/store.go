@@ -196,25 +196,11 @@ func (g *Graph) SyncWith(ctx context.Context, opts SyncOpts) (SyncStats, error) 
 	if err != nil {
 		return stats, err
 	}
-	limit := opts.MaxFiles
-	if limit <= 0 {
-		limit = defaultMaxSyncFiles
-	}
-	g.truncated = 0
-	if len(listed) > limit {
-		listed = listed[:limit]
-		g.truncated = limit
-		stats.Truncated = true
-	}
+	listed, stats.Truncated = g.capFiles(listed, opts.MaxFiles)
 	stats.TotalFiles = len(listed)
-	stored, err := g.storedStamps(ctx)
+	changed, deleted, forceAll, err := g.pendingFiles(ctx, listed)
 	if err != nil {
 		return stats, err
-	}
-	forceAll := g.moduleChanged(ctx)
-	changed, deleted, err := diffFiles(g.root, listed, stored, forceAll)
-	if err != nil {
-		return stats, fmt.Errorf("%w stat: %w", ErrRuntime, err)
 	}
 	stats.ParsedFiles, stats.DeletedFiles = len(changed), len(deleted)
 	facts, err := g.extractBatch(ctx, changed)
@@ -234,6 +220,33 @@ func (g *Graph) SyncWith(ctx context.Context, opts SyncOpts) (SyncStats, error) 
 		stats.CochangeUpdated = updated
 	}
 	return stats, nil
+}
+
+// pendingFiles diffs listed against stored stamps; forceAll is set when the Go module path changed.
+func (g *Graph) pendingFiles(ctx context.Context, listed []string) (changed []workFile, deleted []string, forceAll bool, err error) {
+	stored, err := g.storedStamps(ctx)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	forceAll = g.moduleChanged(ctx)
+	changed, deleted, err = diffFiles(g.root, listed, stored, forceAll)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("%w stat: %w", ErrRuntime, err)
+	}
+	return changed, deleted, forceAll, nil
+}
+
+// capFiles truncates listed to max (default defaultMaxSyncFiles), records g.truncated and reports whether it cut.
+func (g *Graph) capFiles(listed []string, max int) ([]string, bool) {
+	if max <= 0 {
+		max = defaultMaxSyncFiles
+	}
+	g.truncated = 0
+	if len(listed) <= max {
+		return listed, false
+	}
+	g.truncated = max
+	return listed[:max], true
 }
 
 func (g *Graph) moduleChanged(ctx context.Context) bool {

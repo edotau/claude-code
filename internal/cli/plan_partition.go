@@ -45,18 +45,29 @@ func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, useGraph bool
 	}
 	top, _ := paths.CheckoutOf(cwd)
 	if useGraph && top == "" {
-		return helptext.FailUsage("plan partition: %s is not in a git checkout", cwd)
+		return p, helptext.FailUsage("plan partition: %s is not in a git checkout", cwd)
 	}
 	file, err = plans.ResolvePlan(top, file)
 	if err != nil {
 		return helptext.FailUsage("plan partition: %v", err)
 	}
-	var p plans.PlanPartition
 	if useGraph {
 		p, err = plans.PartitionPlanGraph(file, top)
 	} else {
 		p, err = plans.PartitionPlan(file)
 	}
+	switch {
+	case err == nil:
+		return p, 0
+	case errors.Is(err, codegraph.ErrRuntime):
+		return p, helptext.Fail("plan partition: %v", err)
+	default:
+		return p, helptext.FailUsage("plan partition: %v", err)
+	}
+}
+
+func partitionPlanPreview(file string, rf *ask.RouteFlags, asJSON, useGraph bool) int {
+	cwd, err := os.Getwd()
 	if err != nil {
 		if errors.Is(err, codegraph.ErrRuntime) {
 			return helptext.Fail("plan partition: %v", err)
