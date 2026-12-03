@@ -158,9 +158,12 @@ func TestSameInstanceArgvWithPositionalWorkspace(t *testing.T) {
 	if !sameInstanceArgv(42, []string{"--user-data-dir", "rel-prof", "/work/project"}, "/work/base/rel-prof", def) {
 		t.Fatal("relative --user-data-dir did not resolve against process cwd")
 	}
-	got := ideBootstrapArgs([]string{"--user-data-dir", "rel", "--extensions-dir", "/ext", "--locale=en", "--disable-gpu", "/repo"}, "rel", "/abs/rel")
-	want := []string{"--user-data-dir", "/abs/rel", "--extensions-dir", "/ext", "--locale=en", "--disable-gpu"}
+	got := ideBootstrapArgs([]string{"--user-data-dir", "rel", "--enable-proposed-api", "--extensions-dir", "/ext", "--locale=en", "--disable-gpu=true", "/repo"}, "rel", "/abs/rel")
+	want := []string{"--user-data-dir", "/abs/rel", "--enable-proposed-api", "--extensions-dir", "/ext", "--locale=en", "--disable-gpu=true"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("ideBootstrapArgs = %v, want %v", got, want)
+	}
+	if cwd := parseLsofCWD([]byte("p42\nfcwd\nn/work/trailing space \n")); cwd != "/work/trailing space " {
+		t.Fatalf("parseLsofCWD = %q, want trailing space preserved", cwd)
 	}
 }

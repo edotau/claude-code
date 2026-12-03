@@ -240,8 +240,9 @@ func ideUserDataDir(app ideApp, dataDir string) (string, error) {
 
 // ideStartupValueFlags and ideStartupBoolFlags are startup-scoped Electron/VS Code flags forwarded to clean bootstrap.
 var (
-	ideStartupValueFlags = []string{"--extensions-dir", "--locale", "--log", "--sync", "--enable-proposed-api"}
-	ideStartupBoolFlags  = []string{"--disable-extensions", "--disable-gpu", "--verbose"}
+	ideStartupValueFlags    = []string{"--extensions-dir", "--locale", "--log", "--sync"}
+	ideStartupOptionalFlags = []string{"--enable-proposed-api"}
+	ideStartupBoolFlags     = []string{"--disable-extensions", "--disable-gpu", "--verbose"}
 )
 
 // ideBootstrapArgs keeps startup-scoped IDE flags (with canonical --user-data-dir) and drops workspace/window args.
@@ -251,26 +252,50 @@ func ideBootstrapArgs(codeArgs []string, dataDir, sockDir string) []string {
 		out = append(out, "--user-data-dir", sockDir)
 	}
 	for i := 0; i < len(codeArgs); i++ {
-		a := codeArgs[i]
-		if a == "--" {
+		if codeArgs[i] == "--" {
 			break
 		}
-		if slices.Contains(ideStartupBoolFlags, a) {
-			out = append(out, a)
-			continue
-		}
-		flag, val, eq := strings.Cut(a, "=")
-		if !slices.Contains(ideStartupValueFlags, flag) {
-			continue
-		}
-		if eq {
-			out = append(out, flag+"="+bootstrapFlagValue(flag, val))
-		} else if i+1 < len(codeArgs) {
-			i++
-			out = append(out, flag, bootstrapFlagValue(flag, codeArgs[i]))
-		}
+		var step int
+		out, step = appendBootstrapFlag(out, codeArgs, i)
+		i += step
 	}
 	return out
+}
+
+func appendBootstrapFlag(out, codeArgs []string, i int) ([]string, int) {
+	a := codeArgs[i]
+	flag, val, eq := strings.Cut(a, "=")
+	switch {
+	case slices.Contains(ideStartupBoolFlags, flag):
+		if !eq || val == "true" || val == "false" {
+			return append(out, a), 0
+		}
+	case slices.Contains(ideStartupOptionalFlags, flag):
+		return appendOptionalBootstrapFlag(out, codeArgs, i, flag, eq)
+	case slices.Contains(ideStartupValueFlags, flag):
+		return appendValueBootstrapFlag(out, codeArgs, i, flag, val, eq)
+	}
+	return out, 0
+}
+
+func appendOptionalBootstrapFlag(out, codeArgs []string, i int, flag string, eq bool) ([]string, int) {
+	if eq {
+		return append(out, codeArgs[i]), 0
+	}
+	if i+1 < len(codeArgs) && !strings.HasPrefix(codeArgs[i+1], "-") {
+		return append(out, flag, codeArgs[i+1]), 1
+	}
+	return append(out, flag), 0
+}
+
+func appendValueBootstrapFlag(out, codeArgs []string, i int, flag, val string, eq bool) ([]string, int) {
+	if eq {
+		return append(out, flag+"="+bootstrapFlagValue(flag, val)), 0
+	}
+	if i+1 < len(codeArgs) && codeArgs[i+1] != "--" {
+		return append(out, flag, bootstrapFlagValue(flag, codeArgs[i+1])), 1
+	}
+	return out, 0
 }
 
 func bootstrapFlagValue(flag, val string) string {
@@ -415,8 +440,13 @@ var procCWD = func(pid int) string {
 	if err != nil {
 		return ""
 	}
+	return parseLsofCWD(out)
+}
+
+func parseLsofCWD(out []byte) string {
 	for line := range strings.Lines(string(out)) {
-		if p, ok := strings.CutPrefix(strings.TrimSpace(line), "n"); ok && p != "" {
+		trimmed := strings.TrimRight(line, "\r\n")
+		if p, ok := strings.CutPrefix(trimmed, "n"); ok && p != "" {
 			return p
 		}
 	}
