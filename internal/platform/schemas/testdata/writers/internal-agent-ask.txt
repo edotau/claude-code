@@ -13,3 +13,4 @@ internal/agent/ask/reviewround.go:save	ask-review
 internal/agent/ask/reviewround_helpers.go:writeReviewReport	unversioned: text: Markdown review report per ledger in the memory store reports/
 internal/agent/ask/reviewscope.go:treeOf	unversioned: text: a temporary git index used to snapshot the lane tree for the review scope
 internal/agent/ask/reviewtechdebt.go:fileTechdebt	unversioned: text: memory/techdebt/<area>.md note main files with review resolve techdebt
+internal/agent/ask/vscode_server.go:writeServerEnv	unversioned: foreign: managed block in the WSL VS Code server's server-env-setup, user lines kept
