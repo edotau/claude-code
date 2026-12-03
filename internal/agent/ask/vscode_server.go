@@ -54,11 +54,14 @@ func vsCodeServer(name string, args []string, opts agent.LaunchOptions) int {
 	return 0
 }
 
-// launchFlagArgs keeps the route flags of args (profile, overlay, model and their values) for the startup line.
+// launchFlagArgs keeps the route flags (profile, overlay, model and values) before any `--` for the startup line.
 func launchFlagArgs(args []string) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" {
+			break
+		}
 		key, _, inline := strings.Cut(a, "=")
 		switch key {
 		case "--profile", "--overlay", "--model", "--provider":
@@ -74,16 +77,19 @@ func launchFlagArgs(args []string) []string {
 	return out
 }
 
-// serverEnvBlock is the managed lines: one eval of `<self> <agent> vscode --server-env $$ <flags>`, errors to log.
+// serverEnvBlock is the managed lines: eval `<self> <agent> vscode --server-env $$ <flags>` only when it exits 0.
 func serverEnvBlock(self, name string, flags []string, log string) string {
 	words := append([]string{self, name, "vscode", serverEnvFlag}, flags...)
 	cmd := textutil.ShellJoin(words[:4]) + ` "$$"`
 	if len(flags) > 0 {
 		cmd += " " + textutil.ShellJoin(flags)
 	}
+	qlog := textutil.ShellQuote(log)
+	fail := "echo " + textutil.ShellQuote(name+" vscode: gateway route failed; see "+log) + " >&2"
 	return serverEnvBegin + "\n" +
 		"# `" + name + " vscode --profile …` wrote this; `" + name + " vscode` with no route removes it.\n" +
-		`eval "$(` + cmd + " 2>>" + textutil.ShellQuote(log) + `)"` + "\n" + serverEnvEnd + "\n"
+		`if _cc_env="$(` + cmd + " 2>>" + qlog + `)"; then eval "$_cc_env"; unset _cc_env; else unset _cc_env; ` +
+		fail + "; return 1; fi\n" + serverEnvEnd + "\n"
 }
 
 // writeServerEnv replaces (or with block "" removes) the managed block, keeping the user's lines and the mode.
