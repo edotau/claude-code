@@ -346,20 +346,42 @@ func TestRunTasksOrdersConfidentJevNeeds(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("HARNESS_JEV_URL", srv.URL)
-	var aDone, bSawADone atomic.Bool
+	aStarted, release, bStarted := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var aReturned, bSawAReturned atomic.Bool
 	tasks := []batchTask{
 		{ID: "a", Agent: "x", Req: agent.RunOptions{Prompt: "step 1"}, Prepare: func(context.Context) (*agent.Prepared, error) {
-			time.Sleep(25 * time.Millisecond)
-			aDone.Store(true)
+			close(aStarted)
+			select { // b's start closes bStarted only if b ran while a was still running
+			case <-bStarted:
+			case <-release:
+			case <-time.After(followBound):
+			}
+			aReturned.Store(true)
 			return nil, errors.New("done a")
 		}},
 		{ID: "b", Agent: "x", Req: agent.RunOptions{Prompt: "step 2"}, Prepare: func(context.Context) (*agent.Prepared, error) {
-			bSawADone.Store(aDone.Load())
+			bSawAReturned.Store(aReturned.Load())
+			close(bStarted)
 			return nil, errors.New("done b")
 		}},
 	}
-	runTasks(t.Context(), tasks, poolOptions{ID: "batch-jev", Jobs: 2, Out: &bytes.Buffer{}})
-	if !bSawADone.Load() {
+	ran := make(chan struct{})
+	go func() {
+		defer close(ran)
+		runTasks(t.Context(), tasks, poolOptions{ID: "batch-jev", Jobs: 2, Out: &bytes.Buffer{}})
+	}()
+	select {
+	case <-aStarted:
+		close(release)
+	case <-time.After(followBound):
+		t.Fatal("task a never started")
+	}
+	select {
+	case <-ran:
+	case <-time.After(followBound):
+		t.Fatal("runTasks did not return")
+	}
+	if !bSawAReturned.Load() {
 		t.Fatal("task b started before task a finished despite confident jev.Needs=yes")
 	}
 }

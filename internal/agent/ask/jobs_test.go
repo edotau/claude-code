@@ -241,20 +241,80 @@ func seedJob(t *testing.T, age time.Duration, status, body string, pid int) agen
 	return rec
 }
 
-// finishAfter appends more to rec's log, then finishes it with runErr, once d has passed.
-func finishAfter(rec agent.Record, d time.Duration, more string, runErr error) <-chan error {
+// followBound caps each signalled wait below, so a follow that never streams fails instead of hanging.
+const followBound = 5 * time.Second
+
+// firstWrite points *f at a pipe that copies to the old *f and closes wrote at the first write; restore undoes it.
+func firstWrite(t *testing.T, f **os.File) (wrote <-chan struct{}, restore func()) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outer, first, copied := *f, make(chan struct{}), make(chan struct{})
+	*f = w
+	go func() {
+		defer close(copied)
+		buf, seen := make([]byte, 4096), false
+		for {
+			n, err := r.Read(buf)
+			if n > 0 {
+				_, _ = outer.Write(buf[:n])
+				if !seen {
+					seen = true
+					close(first)
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return first, func() { _ = w.Close(); *f = outer; <-copied; _ = r.Close() }
+}
+
+// finishOn appends more to rec's log, then finishes it with runErr, once signal closes (failing after followBound).
+func finishOn(rec agent.Record, signal <-chan struct{}, more string, runErr error) <-chan error {
 	done := make(chan error, 1)
 	go func() {
-		time.Sleep(d)
-		f, err := os.OpenFile(rec.Log, os.O_APPEND|os.O_WRONLY, 0o600)
-		if err == nil {
-			_, err = f.WriteString(more)
-			err = errors.Join(err, f.Close())
+		var late, err error
+		select {
+		case <-signal:
+		case <-time.After(followBound):
+			late = errors.New("the running job's output never reached its follower")
 		}
-		rec.Finish(wire.Result{SessionID: "sess-1"}, runErr, d)
-		done <- errors.Join(err, rec.Save())
+		if more != "" {
+			f, oerr := os.OpenFile(rec.Log, os.O_APPEND|os.O_WRONLY, 0o600)
+			if err = oerr; err == nil {
+				_, err = f.WriteString(more)
+				err = errors.Join(err, f.Close())
+			}
+		}
+		rec.Finish(wire.Result{SessionID: "sess-1"}, runErr, time.Second)
+		done <- errors.Join(late, err, rec.Save())
 	}()
 	return done
+}
+
+// followResult follows rec by ref and finishes it at Result's first stdout write; json streams none, so a wait does.
+func followResult(t *testing.T, rec agent.Record, format, more string, runErr error) (int, string, string) {
+	t.Helper()
+	var done <-chan error
+	code, out, stderr := hosttest.CaptureOutput(t, func() int {
+		wrote, restore := firstWrite(t, &os.Stdout)
+		defer restore()
+		if format == "json" { // no seam shows a json follower is waiting: finish after a short pause
+			timer := make(chan struct{})
+			time.AfterFunc(25*time.Millisecond, func() { close(timer) })
+			wrote = timer
+		}
+		done = finishOn(rec, wrote, more, runErr)
+		return Result(ResultOptions{Agent: "codex", Ref: rec.ID, Follow: true, Format: format})
+	})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	return code, out, stderr
 }
 
 func runResult(t *testing.T, o ResultOptions) (code int, stdout, stderr string) {
@@ -265,34 +325,30 @@ func runResult(t *testing.T, o ResultOptions) (code int, stdout, stderr string) 
 // result -f streams the log as the job writes it, then closes with the ask line and resume hint, not the log again.
 func TestResultFollowStreamsLogThenTrailer(t *testing.T) {
 	jobsEnv(t)
-	rec := seedJob(t, time.Minute, "running", "first\n", os.Getpid())
-	done := finishAfter(rec, 25*time.Millisecond, "second\n", nil)
-	code, out, stderr := runResult(t, ResultOptions{Agent: "codex", Follow: true})
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(agent.SwapTailPoll(time.Millisecond))
+	// Record ids are millisecond stamps: distinct ages keep three seeds made in one millisecond from sharing one record.
+	streamed := seedJob(t, time.Minute, "running", "first\n", os.Getpid())
+	errored := seedJob(t, time.Minute+time.Second, "running", "work\n", os.Getpid())
+	enveloped := seedJob(t, time.Minute+2*time.Second, "running", "first\n", os.Getpid())
+	code, out, stderr := followResult(t, streamed, "", "second\n", nil)
 	if code != 0 || stderr != "" {
 		t.Fatalf("exit %d stderr %q, want 0", code, stderr)
 	}
 	if !strings.HasPrefix(out, "first\nsecond\n") || strings.Count(out, "first") != 1 || !strings.Contains(out, "session: sess-1") {
 		t.Errorf("stdout = %q, want the log once, then the session trailer", out)
 	}
+
+	t.Run("ResultFollowErroredAndLost", func(t *testing.T) { checkFollowErroredAndLost(t, errored) })
+	t.Run("ResultFollowJSONPrintsOnlyEnvelope", func(t *testing.T) { checkFollowJSONOnlyEnvelope(t, enveloped) })
 }
 
 // A followed job that errors exits 1 with its error, and a followed job whose process vanished is reported lost.
-func TestResultFollowErroredAndLost(t *testing.T) {
+func checkFollowErroredAndLost(t *testing.T, errored agent.Record) {
 	hosttest.SkipOnWindows(t, "unix tools")
-	jobsEnv(t)
-	rec := seedJob(t, time.Minute, "running", "work\n", os.Getpid())
-	done := finishAfter(rec, 25*time.Millisecond, "", errors.New("boom"))
-	code, _, stderr := runResult(t, ResultOptions{Agent: "codex", Follow: true})
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	code, _, stderr := followResult(t, errored, "", "", errors.New("boom"))
 	if code != 1 || !strings.Contains(stderr, "boom") {
 		t.Errorf("errored: exit %d stderr %q, want 1 naming boom", code, stderr)
 	}
-
 	gone := exec.Command("true")
 	if err := gone.Run(); err != nil {
 		t.Fatal(err)
@@ -305,14 +361,8 @@ func TestResultFollowErroredAndLost(t *testing.T) {
 }
 
 // With json the envelope is the only output: a followed job waits for the end and streams no log ahead of it.
-func TestResultFollowJSONPrintsOnlyEnvelope(t *testing.T) {
-	jobsEnv(t)
-	rec := seedJob(t, time.Minute, "running", "first\n", os.Getpid())
-	done := finishAfter(rec, 25*time.Millisecond, "second\n", nil)
-	code, out, _ := runResult(t, ResultOptions{Agent: "codex", Follow: true, Format: "json"})
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+func checkFollowJSONOnlyEnvelope(t *testing.T, enveloped agent.Record) {
+	code, out, _ := followResult(t, enveloped, "json", "second\n", nil)
 	if code != 0 || !json.Valid([]byte(out)) {
 		t.Errorf("exit %d stdout %q, want exactly one JSON envelope", code, out)
 	}
@@ -458,13 +508,11 @@ func TestSendQueuesNoteUntilJobEnds(t *testing.T) {
 	if err := rec.Save(); err != nil {
 		t.Fatal(err)
 	}
-	finished := make(chan error, 1)
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		rec.Finish(wire.Result{SessionID: "sess-1"}, errors.New("original job failed"), time.Second)
-		finished <- rec.Save()
-	}()
+	var finished <-chan error
 	code, _, stderr := hosttest.CaptureOutput(t, func() int {
+		queued, restore := firstWrite(t, &os.Stderr) // the job ends once Send has printed its queued notice
+		defer restore()
+		finished = finishOn(rec, queued, "", errors.New("original job failed"))
 		return Send(rec.ID, "queued note", "json", 2*time.Second)
 	})
 	if err := <-finished; err != nil {

@@ -188,7 +188,7 @@ func TestWatchOnceFailsAfterRepeatedResendErrors(t *testing.T) {
 func TestSettleLeavesWaitsForWorking(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	oldPoll, oldCap := leavesSettlePoll, leavesSettle
-	leavesSettlePoll = 10 * time.Millisecond
+	leavesSettlePoll, leavesSettle = time.Millisecond, followBound // the cap bounds a leaf that never closes
 	t.Cleanup(func() { leavesSettlePoll, leavesSettle = oldPoll, oldCap })
 	if err := startFleet(t, "", "d-1", contract.RoleOwner); err != nil {
 		t.Fatal(err)
@@ -196,14 +196,18 @@ func TestSettleLeavesWaitsForWorking(t *testing.T) {
 	if err := startFleet(t, "d-1", "d-2", contract.RoleFleet); err != nil {
 		t.Fatal(err)
 	}
+	closed := make(chan error, 1)
 	go func() {
-		time.Sleep(50 * time.Millisecond)
-		_, _ = contract.Update("d-2", func(k contract.Contract) (contract.Contract, error) {
+		_, err := contract.Update("d-2", func(k contract.Contract) (contract.Contract, error) {
 			return k.Fail(contract.ReasonOwnerDead)
 		})
+		closed <- err
 	}()
 	if open := settleLeaves(context.Background(), []string{"d-2"}); len(open) != 0 {
 		t.Fatalf("open = %v, want none once the leaf closed", open)
+	}
+	if err := <-closed; err != nil {
+		t.Fatal(err)
 	}
 	if err := startFleet(t, "", "e-1", contract.RoleOwner); err != nil {
 		t.Fatal(err)
@@ -211,7 +215,7 @@ func TestSettleLeavesWaitsForWorking(t *testing.T) {
 	if err := startFleet(t, "e-1", "e-2", contract.RoleFleet); err != nil {
 		t.Fatal(err)
 	}
-	leavesSettle = 50 * time.Millisecond
+	leavesSettle = 5 * time.Millisecond
 	if open := settleLeaves(context.Background(), []string{"e-2"}); len(open) != 1 || open[0] != "e-2" {
 		t.Fatalf("open = %v, want e-2 still working", open)
 	}
