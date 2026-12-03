@@ -216,6 +216,6 @@ func track(r rune, tick bool, depth int) (bool, int) {
 // StoreRules is the child markdownlint config for generated bank files under base (a dir relative to ConfigDir).
 func StoreRules(base string) []byte {
 	up := strings.Repeat("../", len(strings.FieldsFunc(filepath.ToSlash(filepath.Clean(base)), func(r rune) bool { return r == '/' })))
-	b, _ := json.MarshalIndent(map[string]any{"extends": up + RulesFile, "MD046": false}, "", "  ")
+	b, _ := json.MarshalIndent(map[string]any{"extends": up + RulesFile, "MD046": false, "MD013": false}, "", "  ")
 	return append(b, '\n')
 }

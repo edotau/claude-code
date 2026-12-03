@@ -161,15 +161,24 @@ func optionDrift(rules map[string]any) []string {
 }
 
 func storeDrift(root string) ([]string, error) {
-	have, err := os.ReadFile(filepath.Join(root, "memory", RulesFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+	var drift []string
+	for _, base := range storeDirs {
+		have, err := os.ReadFile(filepath.Join(root, base, RulesFile))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return drift, err
+		}
+		if string(have) != string(StoreRules(base)) {
+			drift = append(drift, base+"/"+RulesFile+": differs from StoreRules")
+		}
 	}
-	if err == nil && string(have) != string(StoreRules("memory")) {
-		return []string{"memory/" + RulesFile + ": differs from StoreRules"}, nil
-	}
-	return nil, err
+	return drift, nil
 }
+
+// storeDirs are the untracked, generated Markdown homes whose child config install writes (StoreRules).
+var storeDirs = []string{"memory", "plans"}
 
 // checkOverride diffs the child .markdownlint.json mirroring an mdsmith override against its resolved rules.
 func checkOverride(ctx context.Context, root, glob string, orule map[string]any, rules map[string]any) ([]string, error) {
@@ -217,7 +226,7 @@ func checkOverride(ctx context.Context, root, glob string, orule map[string]any,
 }
 
 func missingOverride(root, base string, orule map[string]any) ([]string, error) {
-	if base == "memory" {
+	if slices.Contains(storeDirs, base) {
 		if _, err := os.Stat(filepath.Join(root, "memory")); errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		} else if err != nil {

@@ -21,9 +21,13 @@ overrides:
       blank-line-around-lists: false
       code-block-style: false # index.md records are 4-space indented on purpose
       no-undefined-reference-labels: false # catalog rows end in [<entry id>], not a link label
-  - glob: ["memory/**/*.md"] # the live store is untracked and generated: 4-space records
+  - glob: ["memory/**/*.md"] # the live store is untracked and generated: 4-space records, one-line records
     rules:
       code-block-style: false
+      line-length: false
+  - glob: ["plans/**/*.md"] # untracked; a task line stays one line because the wave runner reads plans line by line
+    rules:
+      line-length: false
 rules:
   # Rules: converted from .markdownlint.json, then the deliberate differences in internal/mdlint/parity.go.
   # Deliberate: list-indent off (MD007 off; MD005 hand-checked), MD010 code_blocks and MD024 siblings_only have no
