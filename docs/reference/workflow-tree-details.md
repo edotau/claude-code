@@ -110,8 +110,8 @@ section decides it from `WORKTREE_MODE` (lanes by default).
 9. **Audit:** `make audit` rows queue after land; no separate test run (`rules/testing-guidelines.md` → Land test).
    Gate: green; a failure is fixed in new commits, never reverted.
 10. **Clean + push:** main session: `worktree clean`; push only per `CLAUDE.md` hard rule 5. Output: clean worktrees,
-    origin updated when authorized. Gate: landed head that passed its land test; full build + `make audit` green before push.
-    The main session owns release checks and push.
+    origin updated when authorized. Gate: landed head that passed its land test; full build + `make audit` green
+    before push. The main session owns release checks and push.
 
 Leaves run no tests. Land runs build, vet, lint and changed-package tests on the rebased tree after review is clean.
 Stop any leaf still running in the lane before landing.

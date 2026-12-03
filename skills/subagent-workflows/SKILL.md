@@ -133,8 +133,8 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 ### Phase 2: dispatch — Concurrency, Dispatch workflow (R32) and Owner layer
 
-- **Concurrency:** machine/account slots (`docs/reference/hook-details-state.md` → Event mechanics) and nested dispatch caps
-  (`rules/agent.md` → Caps) bound fan-out. Dispatch every unblocked task and refill on each hand-back, spread
+- **Concurrency:** machine/account slots (`docs/reference/hook-details-state.md` → Event mechanics) and nested dispatch
+  caps (`rules/agent.md` → Caps) bound fan-out. Dispatch every unblocked task and refill on each hand-back, spread
   evenly across providers, profiles (R20) and vendor CLIs.
 - **Dispatch workflow (R32):** one lane per task; tree selection, lane gate and landing in
   `rules/workflow-tree.md` → Worktrees; validation in `rules/testing-guidelines.md` → Several

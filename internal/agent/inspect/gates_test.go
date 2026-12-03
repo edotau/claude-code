@@ -203,7 +203,7 @@ func TestDocsGateParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	writeRepoFile(t, root, mdlint.RulesFile, `{"MD013":{"line_length":100,"stern":true},"MD010":{"code_blocks":false}}`)
+	writeRepoFile(t, root, mdlint.RulesFile, `{"MD013":{"line_length":100,"stern":false},"MD010":{"code_blocks":false}}`)
 	writeRepoFile(t, root, mdlint.CLI2File, `{"ignores":["internal/**/testdata/**"]}`)
 	writeRepoFile(t, root, mdlint.MdsmithFile, "files:\n  - '**/*.md'\nignore:\n  - 'internal/**/testdata/**'\n")
 	writeRepoFile(t, root, "README.md", "# Parity\n")
@@ -214,7 +214,7 @@ func TestDocsGateParity(t *testing.T) {
 		r.Findings[0].Path != mdlint.RulesFile || !strings.Contains(r.Findings[0].Message, "MD013.line_length: expected 120") {
 		t.Fatalf("docs gate = %+v; want one parity FAIL on MD013.line_length", r)
 	}
-	writeRepoFile(t, root, mdlint.RulesFile, `{"MD013":{"line_length":120,"stern":true},"MD010":{"code_blocks":false}}`)
+	writeRepoFile(t, root, mdlint.RulesFile, `{"MD013":{"line_length":120,"stern":false},"MD010":{"code_blocks":false}}`)
 	rs = runDefaultGates(context.Background(), newGateInput(root, "HEAD", []DiffFile{{Path: "README.md", Status: "M"}, {Path: mdlint.RulesFile, Status: "M"}}))
 	if r = rs[len(rs)-2]; r.Status != "ok" {
 		t.Errorf("clean parity: %+v, want ok", r)

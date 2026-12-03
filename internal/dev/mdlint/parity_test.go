@@ -59,7 +59,7 @@ func TestParityClean(t *testing.T) {
 
 func TestParityDrift(t *testing.T) {
 	root := parityRoot(t)
-	rules := `{"default":true,"MD013":{"line_length":100,"stern":true},"MD010":{"code_blocks":false}}`
+	rules := `{"default":true,"MD013":{"line_length":100,"stern":false},"MD010":{"code_blocks":false}}`
 	ignores := `{"ignores":["internal/**/testdata/**","extra/**"]}`
 	if err := os.WriteFile(filepath.Join(root, RulesFile), []byte(rules), 0o600); err != nil {
 		t.Fatal(err)

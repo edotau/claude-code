@@ -29,7 +29,6 @@ const (
 	limitRoot             = "20000101T000000.000-root"
 	limitParent           = "20000101T000001.000-parent"
 	limitUnrelatedTokens  = 999
-	limitInheritedTokens  = 500000
 	limitBenchmarkRecords = 200
 )
 

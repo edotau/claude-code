@@ -32,6 +32,7 @@ var deliberate = map[string]string{
 	"no-duplicate-headings":              "MD024 siblings_only has no analog; VS Code-only",
 	"list-indent":                        "MD005 stays VS Code-only; mdsmith's rule also covers disabled MD007",
 	"no-multiple-blanks.settings.max":    "explicit 1 equals the MD012 default",
+	"line-length.settings.stern":         "mdsmith stern (a space past the limit) is MD013 with stern off",
 	"recipe-safety.settings.config-path": "a path, never comparable",
 }
 
@@ -145,12 +146,13 @@ func scope(root string) (mdsmithConfig, []string, error) {
 	return cfg, drift, nil
 }
 
+// optionDrift: markdownlint stern also flags a last word crossing the limit, which mdsmith stern skips, so it is off.
 func optionDrift(rules map[string]any) []string {
 	var drift []string
 	for _, w := range []struct {
 		id, key string
 		want    any
-	}{{"MD013", "line_length", float64(Width)}, {"MD013", "stern", true}, {"MD010", "code_blocks", false}} {
+	}{{"MD013", "line_length", float64(Width)}, {"MD013", "stern", false}, {"MD010", "code_blocks", false}} {
 		if obj, _ := rules[w.id].(map[string]any); obj[w.key] != w.want {
 			drift = append(drift, fmt.Sprintf("%s.%s: expected %v", w.id, w.key, w.want))
 		}

@@ -15,8 +15,8 @@ written once in an embedded template and rendered into each file; rules, skills 
   with the fields in `internal/agent/wire/envelope.go`, never restated in a prompt.
 - **Change:** edit the source, run `rtk make generate` (fresh binary, then `claude-code index --write`), read the
   rendered `git diff`, and commit the sources and renders together.
-- **Add:** a relay type is a `relays.json` row plus its `agentid` registration (`rules/agent.md` → Authoring); a prompt that
-  would copy another's text renders from `internal/assets/agent/<stem>.tmpl` through `assets.RenderPrompts`; text
+- **Add:** a relay type is a `relays.json` row plus its `agentid` registration (`rules/agent.md` → Authoring); a prompt
+  that would copy another's text renders from `internal/assets/agent/<stem>.tmpl` through `assets.RenderPrompts`; text
   one prompt uses stays in that prompt; a define needs two callers.
 - **Template syntax:** the embedded subset (`internal/assets/assets.go` → `execTemplate`): text, `{{.Field}}`,
   if/else, range over `[]string`, `{{template "<stem>/<block>"}}`; each file and define opens with a fields comment.
