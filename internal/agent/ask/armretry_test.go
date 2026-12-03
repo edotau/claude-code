@@ -69,6 +69,22 @@ func armRateFixture(t *testing.T, limited, broke []string, denied ...string) str
 	return dump
 }
 
+// armFreshRun readies another ask on a shared arm fixture: new dump dir, no harness state (402/429 marks, records).
+func armFreshRun(t *testing.T, session string) string {
+	t.Helper()
+	if err := os.RemoveAll(paths.StateDir()); err != nil { // test-owned: the fixture's config dir is a t.TempDir
+		t.Fatal(err)
+	}
+	retry.ResetCooldowns()
+	dump := t.TempDir()
+	if err := os.WriteFile(filepath.Join(paths.ConfigDir(), "arm-dump-path"), []byte(dump+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(providers.EnvSessionProfile, session)
+	t.Setenv(route.OverlayVar, "")
+	return dump
+}
+
 // launchedOn is the workspace of each codex launch in the dump dir, in launch order.
 func launchedOn(t *testing.T, dump string) []string {
 	t.Helper()
@@ -95,21 +111,21 @@ func askAuto(t *testing.T, profile, fallback string) (int, map[string]any, strin
 	return code, decodeEnvelope(t, out), stderr
 }
 
-// A 429 or 401 on the auto pick re-runs codex on the next workspace, lists both and cools the failed one; 429 streams.
+// A 429 or 401 on the auto pick moves codex to the next workspace and cools the old one; 429 streams, fallback all.
 func TestAutoRateLimitMovesToNextWorkspace(t *testing.T) {
 	if testing.Short() {
 		t.Skip("pre-ship tier: fake vendor spawns")
 	}
 	for _, tc := range []struct {
-		name, note, format string
-		limited, denied    []string
+		name, note, format, fallback string
+		limited, denied              []string
 	}{
-		{"429", "rate limited, trying qa", "stream-json", []string{"dev"}, nil},
-		{"401", "auth rejected, trying qa", "json", nil, []string{"dev"}},
+		{"429", "rate limited, trying qa", "stream-json", route.FallbackAll, []string{"dev"}, nil},
+		{"401", "auth rejected, trying qa", "json", route.FallbackNone, nil, []string{"dev"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dump := armRateFixture(t, tc.limited, nil, tc.denied...)
-			ov := `{"provider":"databricks","profile":"auto","fallback":"none"}`
+			ov := `{"provider":"databricks","profile":"auto","fallback":"` + tc.fallback + `"}`
 			code, out, stderr := runCLI(t, "ask", "--agent", "codex", "--overlay", ov, "--format", tc.format, "go")
 			env := movedEnvelope(t, tc.format, out, stderr)
 			if code != 0 || env.Status != wire.StatusOK || env.Agent != "codex" || !strings.Contains(stderr, tc.note) {
@@ -120,7 +136,24 @@ func TestAutoRateLimitMovesToNextWorkspace(t *testing.T) {
 			}
 			checkMovedReport(t, env)
 			checkDevCooling(t, tc.name)
+			if tc.fallback == route.FallbackAll {
+				checkNoAgentFallback(t, env, dump)
+			}
 		})
+	}
+}
+
+// checkNoAgentFallback asserts codex answered on qa with no fallback_from and no other agent launched.
+func checkNoAgentFallback(t *testing.T, env wire.Envelope, dump string) {
+	t.Helper()
+	if env.Fallback != nil {
+		t.Errorf("fallback_from %q, want null: codex answering on qa with no fallback", *env.Fallback)
+	}
+	bins, _ := armDumps(t, dump)
+	for _, b := range bins {
+		if b != "codex" {
+			t.Errorf("launches %v, want only codex before any agent fallback", bins)
+		}
 	}
 }
 
@@ -221,24 +254,6 @@ func TestAutoNonRateLimitFailureDoesNotMove(t *testing.T) {
 	}
 }
 
-// With the default fallback the 429 still moves workspaces first: codex answers on qa, no other agent runs.
-func TestAutoRateLimitMovesBeforeAgentFallback(t *testing.T) {
-	if testing.Short() {
-		t.Skip("pre-ship tier: fake vendor spawns")
-	}
-	dump := armRateFixture(t, []string{"dev"}, nil)
-	code, env, stderr := askAuto(t, "auto", "all")
-	bins, _ := armDumps(t, dump)
-	if code != 0 || env["agent"] != "codex" || env["fallback_from"] != nil {
-		t.Fatalf("exit %d agent %v fallback %v, want codex answering on qa with no fallback\n%s", code, env["agent"], env["fallback_from"], stderr)
-	}
-	for _, b := range bins {
-		if b != "codex" {
-			t.Errorf("launches %v, want only codex before any agent fallback", bins)
-		}
-	}
-}
-
 // A --job child on an auto pick retries like a foreground ask; --session, --live and --host never move.
 func TestArmRunServesJobAndKeepsExclusions(t *testing.T) {
 	run := func(mut func(*askRun)) *armRetry {
@@ -280,26 +295,44 @@ func TestAutoProbeFailureAppliesFallbackPolicyOnSameWorkspace(t *testing.T) {
 	}
 }
 
-// A --job run that moves workspaces keeps ONE record: the published id ends ok with every attempt as a hop.
+// A --job run that moves workspaces keeps ONE record; one whose answer cannot be written records an error and exits so.
 func TestJobRetryKeepsOneRecord(t *testing.T) {
 	armRateFixture(t, []string{"dev"}, nil)
-	cl := NewClient()
-	a := &armRetry{agentName: "codex", format: helptext.Text, out: &strings.Builder{}, job: true,
-		tried: []string{"dev"}}
-	req := agent.RunOptions{Agent: "codex", Prompt: "go", Fallback: route.FallbackNone, AutoArm: true}
-	p, err := a.prepare(t.Context(), cl, req, nil)
-	if err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		name  string
+		out   interface{ Write([]byte) (int, error) }
+		check func(*testing.T, agent.Record, int)
+	}{
+		{"KeepsOneRecord", &strings.Builder{}, checkOneOkRecord},
+		{"JobRetryAnswerWriteFailureExitsWithRecord", &failFirstWrite{}, checkWriteFailureRecord},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			armFreshRun(t, "") // the first row's 429 cools dev and leaves its record
+			cl := NewClient()
+			a := &armRetry{agentName: "codex", format: helptext.Text, out: tc.out, job: true, tried: []string{"dev"}}
+			req := agent.RunOptions{Agent: "codex", Prompt: "go", Fallback: route.FallbackNone, AutoArm: true}
+			p, err := a.prepare(t.Context(), cl, req, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := p.Record.Save(); err != nil {
+				t.Fatal(err)
+			}
+			code := a.run(t.Context(), cl, p, req)
+			rec, err := agent.LoadRecord(p.Record.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.check(t, rec, code)
+		})
 	}
-	if err := p.Record.Save(); err != nil {
-		t.Fatal(err)
-	}
-	if code := a.run(t.Context(), cl, p, req); code != 0 {
+}
+
+// checkOneOkRecord: the published id ends ok with every attempt as a hop, and it is the only record.
+func checkOneOkRecord(t *testing.T, rec agent.Record, code int) {
+	t.Helper()
+	if code != 0 {
 		t.Fatalf("run exit %d, want 0", code)
-	}
-	rec, err := agent.LoadRecord(p.Record.ID)
-	if err != nil {
-		t.Fatal(err)
 	}
 	env := rec.ResultEnvelope(&strings.Builder{})
 	var hops []string
@@ -325,25 +358,9 @@ func (w *failFirstWrite) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-// A job whose answer cannot be written is recorded as an error, so the process must exit non-zero too.
-func TestJobRetryAnswerWriteFailureExitsWithRecord(t *testing.T) {
-	armRateFixture(t, []string{"dev"}, nil)
-	cl := NewClient()
-	a := &armRetry{agentName: "codex", format: helptext.Text, out: &failFirstWrite{}, job: true,
-		tried: []string{"dev"}}
-	req := agent.RunOptions{Agent: "codex", Prompt: "go", Fallback: route.FallbackNone, AutoArm: true}
-	p, err := a.prepare(t.Context(), cl, req, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Record.Save(); err != nil {
-		t.Fatal(err)
-	}
-	code := a.run(t.Context(), cl, p, req)
-	rec, err := agent.LoadRecord(p.Record.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+// checkWriteFailureRecord: a job whose answer cannot be written is recorded as an error, so it exits non-zero too.
+func checkWriteFailureRecord(t *testing.T, rec agent.Record, code int) {
+	t.Helper()
 	if rec.Status != "error" || code == 0 {
 		t.Errorf("record status %q, exit %d; want error and a non-zero exit", rec.Status, code)
 	}
@@ -351,7 +368,7 @@ func TestJobRetryAnswerWriteFailureExitsWithRecord(t *testing.T) {
 
 // Two attempts on different workspaces both reach Prepare before either finishes, each on its own run values.
 func TestArmAttemptsOnDifferentWorkspacesRunTogether(t *testing.T) {
-	armRateFixture(t, nil, nil)
+	retryUnitFixture(t) // Prepare is stubbed: no vendor launches, so the dev/qa registry alone
 	entered, release := make(chan string, 2), make(chan struct{})
 	var once sync.Once
 	open := func() { once.Do(func() { close(release) }) }
@@ -421,13 +438,28 @@ func retryUnit(t *testing.T, run func(*testing.T)) {
 	})
 }
 
-// A progressed probe keeps the requested chain and reconciles through its successor without workspace replay.
-func TestArmProbePreservesRequestedFallbackAfterProgress(t *testing.T) {
-	vaulttest.Use(t)
-	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"databricks":{"dev":{"preset":"databricks","host":"https://dev.example.com"},"qa":{"preset":"databricks","host":"https://qa.example.com"}}}}`)
-	orig := armFindings
-	armFindings = noCredential(nil)
-	t.Cleanup(func() { armFindings = orig })
+// Workspace-retry units over one retryUnitFixture; each step starts from noCredential and no harness state.
+func TestArmRetryKeepsTypedModel(t *testing.T) {
+	retryUnitFixture(t)
+	for _, step := range []struct {
+		name string
+		run  func(*testing.T)
+	}{
+		{"ArmProbePreservesRequestedFallbackAfterProgress", checkProbeKeepsFallback},
+		{"ArmProbeYieldsOnlyRetryableWorkspaceFailures", checkProbeYields},
+		{"KeepsTypedModel", func(t *testing.T) { synctest.Test(t, checkRetryKeepsTypedModel) }},
+		{"CheckArmClampsFallbackForTypedModel", func(t *testing.T) { synctest.Test(t, checkArmClampsFallback) }},
+	} {
+		t.Run(step.name, func(t *testing.T) {
+			armFreshRun(t, "") // a typed move cools dev, which a later checkArm would read
+			armFindings = noCredential(nil)
+			step.run(t)
+		})
+	}
+}
+
+// checkProbeKeepsFallback: a progressed probe keeps the requested chain and reconciles through its successor.
+func checkProbeKeepsFallback(t *testing.T) {
 	if !armsLeft("lead-stub", "", false, []string{"dev"}) {
 		t.Fatal("fixture has no spare workspace")
 	}
@@ -468,12 +500,8 @@ func (s *armFallbackStub) Run(_ context.Context, req agent.RunOptions, _ wire.Si
 	return wire.Result{Answer: "partial"}, s.err
 }
 
-func TestArmProbeYieldsOnlyRetryableWorkspaceFailures(t *testing.T) {
-	vaulttest.Use(t)
-	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"databricks":{"qa":{"preset":"databricks","host":"https://qa.example.com"}}}}`)
-	orig := armFindings
-	armFindings = noCredential(nil)
-	t.Cleanup(func() { armFindings = orig })
+// checkProbeYields: only a pre-progress 429 or auth failure with a workspace left yields to the workspace retry.
+func checkProbeYields(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		kind       retry.Kind
@@ -501,46 +529,42 @@ func TestArmProbeYieldsOnlyRetryableWorkspaceFailures(t *testing.T) {
 	}
 }
 
-// A 429 on a typed model's workspace never moves to a workspace that lacks it; an alias still follows the pool.
-func TestArmRetryKeepsTypedModel(t *testing.T) {
-	retryUnit(t, func(t *testing.T) {
-		armFindings = servesOnly("dev")
-		typed := &armRetry{agentName: "codex", model: "kimi-k3-1-pro", strict: true, tried: []string{"dev"}}
-		if armsLeft(typed.agentName, typed.model, typed.strict, typed.tried) {
-			t.Error("armsLeft = true: qa does not serve the typed model")
-		}
-		if typed.move(0) || len(typed.tried) != 1 {
-			t.Errorf("move landed on %v: the retry swapped the typed model's workspace", typed.tried)
-		}
-		armFindings = servesOnly("dev", "qa")
-		typed = &armRetry{agentName: "codex", model: "kimi-k3-1-pro", strict: true, tried: []string{"dev"}}
-		if !typed.move(0) || typed.current() != "qa" {
-			t.Errorf("tried = %v, want a move to qa, which serves the model", typed.tried)
-		}
-	})
+// checkRetryKeepsTypedModel: a 429 on a typed model's workspace never moves to one lacking it; a serving one takes it.
+func checkRetryKeepsTypedModel(t *testing.T) {
+	armFindings = servesOnly("dev")
+	typed := &armRetry{agentName: "codex", model: "kimi-k3-1-pro", strict: true, tried: []string{"dev"}}
+	if armsLeft(typed.agentName, typed.model, typed.strict, typed.tried) {
+		t.Error("armsLeft = true: qa does not serve the typed model")
+	}
+	if typed.move(0) || len(typed.tried) != 1 {
+		t.Errorf("move landed on %v: the retry swapped the typed model's workspace", typed.tried)
+	}
+	armFindings = servesOnly("dev", "qa")
+	typed = &armRetry{agentName: "codex", model: "kimi-k3-1-pro", strict: true, tried: []string{"dev"}}
+	if !typed.move(0) || typed.current() != "qa" {
+		t.Errorf("tried = %v, want a move to qa, which serves the model", typed.tried)
+	}
 }
 
-// An env fallback default never rides a typed model onto the picked workspace; an alias keeps it.
-func TestCheckArmClampsFallbackForTypedModel(t *testing.T) {
-	retryUnit(t, func(t *testing.T) {
-		armFindings = servesOnly("dev", "qa")
-		t.Setenv(router.EnvFallback, route.FallbackAll)
-		for model, want := range map[string]string{"kimi-k3-1-pro": route.FallbackNone, "opus": route.FallbackAll} {
-			fs, f := askFlagSet()
-			if err := fs.Parse([]string{"--provider", "databricks", "--model", model}); err != nil {
-				t.Fatal(err)
-			}
-			mode, _ := router.FallbackSetting(t.Context(), "")
-			r := (&askRun{ctx: t.Context(), ag: "codex"}).takeFlags(fs, f)
-			r.conf.fallback = router.ParseFallback(mode)
-			if code, failed := r.checkArm(); failed {
-				t.Fatalf("%s: checkArm exit %d", model, code)
-			}
-			if r.conf.fallback != want {
-				t.Errorf("%s: fallback = %q, want %q", model, r.conf.fallback, want)
-			}
+// checkArmClampsFallback: an env fallback default never rides a typed model onto the picked workspace; an alias does.
+func checkArmClampsFallback(t *testing.T) {
+	armFindings = servesOnly("dev", "qa")
+	t.Setenv(router.EnvFallback, route.FallbackAll)
+	for model, want := range map[string]string{"kimi-k3-1-pro": route.FallbackNone, "opus": route.FallbackAll} {
+		fs, f := askFlagSet()
+		if err := fs.Parse([]string{"--provider", "databricks", "--model", model}); err != nil {
+			t.Fatal(err)
 		}
-	})
+		mode, _ := router.FallbackSetting(t.Context(), "")
+		r := (&askRun{ctx: t.Context(), ag: "codex"}).takeFlags(fs, f)
+		r.conf.fallback = router.ParseFallback(mode)
+		if code, failed := r.checkArm(); failed {
+			t.Fatalf("%s: checkArm exit %d", model, code)
+		}
+		if r.conf.fallback != want {
+			t.Errorf("%s: fallback = %q, want %q", model, r.conf.fallback, want)
+		}
+	}
 }
 
 // An auto pick keeps the runner on the picked workspace, not a sibling or another provider.
@@ -582,12 +606,16 @@ func TestAutoPickedDatabricksPiFirst(t *testing.T) {
 			}
 		})
 	}
+	t.Run("AutoPickedDatabricksRetryPiFirst", func(t *testing.T) {
+		armFreshRun(t, "qa") // the rows' dry runs may stamp picks: start the retry from fresh state
+		armFindings = oldFind
+		checkRetryPiFirst(t)
+	})
 }
 
-// A retry retains Pi-first provenance when it replays the picked workspace rather than choosing a new route.
-func TestAutoPickedDatabricksRetryPiFirst(t *testing.T) {
-	armChildEnvFixture(t)
-	agenttest.LinkFake(t, "pi", "exit 0")
+// checkRetryPiFirst: a retry retains Pi-first provenance when it replays the picked workspace, not a new route.
+func checkRetryPiFirst(t *testing.T) {
+	t.Helper()
 	t.Setenv(router.EnvFallback, "")
 	rec := agent.NewRecord("claude", agent.RunOptions{Model: "claude-sonnet-5-5", Fallback: route.FallbackNone,
 		FallbackDefaulted: true, AutoArm: true, Prompt: "reply ok"}, time.Now())

@@ -497,23 +497,36 @@ func assertArmOwnLogin(t *testing.T, label string, dump []string) {
 
 // In databricks:dev each dev hop holds only dev's route and session token; after a dev 402 first-party hops hold none.
 func TestArmChildEnvPerAgent(t *testing.T) {
-	if testing.Short() {
-		t.Skip("pre-ship tier: fake vendor spawns")
-	}
+	armFixture(t, true) // built once: each step below gets its own dump dir and harness state
 	for name := range armDevHop {
 		for _, goos := range []string{"linux", "darwin"} { // copilot's hop differs per OS; the rest ignore it
 			if name != "copilot" && goos == "darwin" {
 				continue
 			}
-			t.Run(name+"/"+goos, func(t *testing.T) { checkArmChildEnv(t, name, goos) })
+			t.Run(name+"/"+goos, func(t *testing.T) {
+				if testing.Short() {
+					t.Skip("pre-ship tier: fake vendor spawns")
+				}
+				checkArmChildEnv(t, name, goos)
+			})
 		}
 	}
+	// Under --fallback none a databricks:dev ask is exactly one launch: no own-login hop runs inside the arm env.
+	t.Run("ArmChildEnvFallbackNoneOneHop", func(t *testing.T) {
+		dump := armFreshRun(t, "qa")
+		code, _, stderr := runCLI(t, "ask", "--agent", "codex", "--overlay", `{"provider":"databricks","profile":"dev"}`, "--fallback", "none", "go")
+		bins, envs := armDumps(t, dump)
+		if code == 0 || !slices.Equal(bins, []string{"codex"}) {
+			t.Fatalf("exit %d launches %v, want only codex's dev hop\n%s", code, bins, stderr)
+		}
+		assertArmDevHop(t, "codex", "linux", envs[0])
+	})
 }
 
 // checkArmChildEnv runs one agent's databricks:dev ask with copilot's OS pinned to goos and checks every hop's env.
 func checkArmChildEnv(t *testing.T, name, goos string) {
 	t.Helper()
-	dump := armFixture(t, true)
+	dump := armFreshRun(t, "qa")
 	t.Cleanup(copilot.StubGOOS(goos))
 	t.Cleanup(copilot.StubRegistry("cct_ARM_dev", "databricks-claude-sonnet-5-5", "databricks-gpt-6-1-sol")) // no live discovery
 	code, _, stderr := runCLI(t, "ask", "--agent", name, "--overlay", `{"provider":"databricks","profile":"dev"}`, "--fallback", "all", "go")
@@ -532,17 +545,6 @@ func checkArmChildEnv(t *testing.T, name, goos string) {
 	if !slices.Equal(bins[1:], want) {
 		t.Errorf("launches after the dev hop %v, want the pin then claude %v\n%s", bins[1:], want, stderr)
 	}
-}
-
-// Under --fallback none a databricks:dev ask is exactly one launch: no own-login hop runs inside the arm env.
-func TestArmChildEnvFallbackNoneOneHop(t *testing.T) {
-	dump := armChildEnvFixture(t)
-	code, _, stderr := runCLI(t, "ask", "--agent", "codex", "--overlay", `{"provider":"databricks","profile":"dev"}`, "--fallback", "none", "go")
-	bins, envs := armDumps(t, dump)
-	if code == 0 || !slices.Equal(bins, []string{"codex"}) {
-		t.Fatalf("exit %d launches %v, want only codex's dev hop\n%s", code, bins, stderr)
-	}
-	assertArmDevHop(t, "codex", "linux", envs[0])
 }
 
 // --native is refused under any confinement: opencode's own default login is outside every overlay provider.
