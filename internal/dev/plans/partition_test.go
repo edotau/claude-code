@@ -324,7 +324,7 @@ func TestPartitionPlanGraphSerializesAndGroupsIndirectOverlap(t *testing.T) {
 	if len(got.Indirect) != 1 || got.Indirect[0].FromTask != "Phase 1.1" || got.Indirect[0].ToTask != "Phase 1.2" {
 		t.Fatalf("Indirect = %+v, want Phase 1.1 -> Phase 1.2", got.Indirect)
 	}
-	if len(got.Waves) != 2 || !slices.Equal(got.Waves[0], []string{"Phase 1.1"}) || !slices.Equal(got.Waves[1], []string{"Phase 1.2"}) {
+	if fmt.Sprint(got.Waves) != "[[Phase 1.1] [Phase 1.2]]" {
 		t.Fatalf("Waves = %v, want [[Phase 1.1] [Phase 1.2]] (serialized by indirect overlap)", got.Waves)
 	}
 	grouped, err := PartitionPlanGraph(planPath, root, PlanPartitionOpts{GroupIndirect: true})

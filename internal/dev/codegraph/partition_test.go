@@ -208,6 +208,11 @@ func TestPartitionCollapseNonCodeDirsAndHubWaves(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Partition: %v", err)
 	}
+	assertHubWaveParts(t, res)
+}
+
+func assertHubWaveParts(t *testing.T, res CutResult) {
+	t.Helper()
 	if len(res.Parts) < 2 || !res.Parts[0].IsHub || res.Parts[0].Wave != 1 || res.Parts[0].Root != "shared/util" {
 		t.Fatalf("expected Wave-1 hub part for shared/util first, got %+v", res.Parts)
 	}
