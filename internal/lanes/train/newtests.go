@@ -15,8 +15,8 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 )
 
-// testDecl keys one top-level test function by package directory and name.
-type testDecl struct{ dir, name string }
+// testDecl keys one top-level test function by directory, package name (p and p_test differ) and name.
+type testDecl struct{ dir, pkg, name string }
 
 // testPrefixes are the go test function kinds; the name rule matches cmd/go's isTest.
 var testPrefixes = []string{"Test", "Benchmark", "Fuzz", "Example"}
@@ -59,7 +59,11 @@ func addedTests(ctx context.Context, g *gitx.Runner, base, tip string) ([]string
 	}
 	var names []string
 	for d, src := range after {
-		if _, ok := before[d]; ok || slices.Contains(removed[d.name], src) {
+		if _, ok := before[d]; ok {
+			continue
+		}
+		if i := slices.Index(removed[d.name], src); i >= 0 { // each removal exempts one addition
+			removed[d.name] = slices.Delete(removed[d.name], i, i+1)
 			continue
 		}
 		names = append(names, path.Join(d.dir, d.name))
@@ -95,7 +99,7 @@ func testDeclsAt(ctx context.Context, g *gitx.Runner, rev string, paths []string
 				continue
 			}
 			text := string(src[fset.Position(fn.Pos()).Offset:fset.Position(fn.End()).Offset])
-			decls[testDecl{dir: path.Dir(p), name: fn.Name.Name}] = text
+			decls[testDecl{dir: path.Dir(p), pkg: f.Name.Name, name: fn.Name.Name}] = text
 		}
 	}
 	return decls, nil
