@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -50,7 +49,7 @@ func agentsSpec() *helptext.Node {
 		"lint":     {Flags: []helptext.Flag{formatFlag(), boolFlag("recursive")}},
 		"list":     {Flags: []helptext.Flag{flag("host"), formatFlag()}},
 		"ask":      {Flags: ask.CompletionFlags()},
-		"dispatch": {Flags: []helptext.Flag{boolFlag("dry-run")}},
+		"dispatch": {Flags: ask.CompletionFlags()},
 		"send":     {Flags: []helptext.Flag{flag("format"), flag("timeout")}},
 		"msg": {Flags: []helptext.Flag{flag("from"), flag("file"), flag("format"), boolFlag("ask"), boolFlag("tui"),
 			boolFlag("roster"), boolFlag("watch"), flag("history"), flag("tail"), boolFlag("peek"), boolFlag("join"),
@@ -104,7 +103,7 @@ var agentsPage = helptext.Page{
 	Commands: [][2]string{
 		{"list", "list each agent, its availability and honored fields; --format json"},
 		{"ask", "one-shot task on an agent; --format json = envelope"},
-		{"dispatch", "run a typed pipeline file: dispatch <file.json> [--dry-run]"},
+		{"dispatch", "run a typed pipeline/brief file or stdin task (-); --format json = envelope"},
 		{"sync", "project agents/ + CLAUDE.md into every agent home; link skills"},
 		{"tree", "live tree of sessions, subagents and active dispatches; --jobs"},
 		{"dashboard", "walk the live tree: move, expand, collapse; enter follows a job"},
@@ -146,12 +145,6 @@ var agentsSubPages = map[string][3]string{
 	"codemode": {"codemode on|off|status [flags]", "Turn this Claude session's code mode on (Bash calls are not " +
 		"rewritten to rtk) or off, or print its state. Dispatched children keep their own --codemode.",
 		"Prints codemode: on|off (<source>). Exit 0, 2 usage."},
-	"dispatch": {"dispatch <file.json> [flags]", "Run a typed pipeline file (JSON): stages run in order and each skill " +
-		"dispatch asks along its routes until one answers. An answer passes unless it ends with a JSON object whose " +
-		"status is failed (runs the stage's onFail repair) or stopped; a stage with onFail asks for that object and " +
-		"an answer without it fails the route. Prints the run result as JSON; --dry-run prints each stage's " +
-		"resolved routes and runs nothing.",
-		"Exit 0 passed, 1 the run did not pass or failed, 2 usage or an invalid file."},
 	"label": {"label <type> [flags]", "Print the \"<model>: \" prefix the dispatch-effort hook requires on a dispatch " +
 		"description, for a leaf of <type> with the given model and task.",
 		"Exit 0, 1 the hook refuses <type> or the task is unreadable, 2 usage."},
@@ -239,28 +232,8 @@ func wireAsk() {
 	}
 }
 
-// cmdAgentsDispatch is `agents dispatch <file.json>`: run a typed pipeline file.
-func cmdAgentsDispatch(args []string) int {
-	fs := agentsFlags("dispatch")
-	dry := fs.Bool("dry-run", false, "print each stage's resolved routes; no model call")
-	pos, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	if len(pos) != 1 {
-		fs.Usage()
-		return 2
-	}
-	req, err := ask.DecodeFile(pos[0])
-	if err != nil {
-		if _, ok := errors.AsType[*agent.UsageError](err); ok {
-			return helptext.FailUsage("agents dispatch: %v", err)
-		}
-		return helptext.Fail("agents dispatch: %v", err)
-	}
-	req.DryRun = *dry
-	return ask.Dispatch(context.Background(), req, os.Stdout)
-}
+// cmdAgentsDispatch is `agents dispatch [flags] <file.json | ->`.
+func cmdAgentsDispatch(args []string) int { return ask.DispatchCmd(args) }
 
 // agentsVerbs routes `agents <verb>` to its handler.
 var agentsVerbs = map[string]func([]string) int{

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/pipeline"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
@@ -26,6 +27,7 @@ type Brief struct {
 
 // Request is one typed dispatch input: a pipeline, a brief, a direct task, or raw argv.
 type Request struct {
+	Verb     string
 	Args     []string
 	Brief    *Brief
 	Pipeline *pipeline.Pipeline
@@ -34,6 +36,74 @@ type Request struct {
 	Workdir  string
 	Format   string
 	DryRun   bool
+}
+
+// DispatchCmd is `agents dispatch [flags] <file.json | ->`.
+func DispatchCmd(args []string) int {
+	fs, f := verbFlagSet("dispatch")
+	pos, code, done := parseAskArgs(fs, args)
+	if done {
+		return code
+	}
+	if len(pos) > 1 {
+		return helptext.FailUsage("agents dispatch: takes one typed JSON file or \"-\" for stdin, got %d arguments", len(pos))
+	}
+	if len(pos) == 0 || pos[0] == "-" {
+		return Dispatch(context.Background(), Request{Verb: "dispatch", Args: args}, os.Stdout)
+	}
+	req, err := DecodeFile(pos[0])
+	if err != nil {
+		if _, ok := errors.AsType[*agent.UsageError](err); ok || errors.Is(err, os.ErrNotExist) {
+			return helptext.FailUsage("agents dispatch: %v", err)
+		}
+		return helptext.Fail("agents dispatch: %v", err)
+	}
+	req.Verb = "dispatch"
+	if req.Pipeline != nil {
+		if bad := nonPipelineFlag(fs); bad != "" {
+			return helptext.FailUsage("agents dispatch: pipeline files only accept --dry-run, not --%s", bad)
+		}
+		req.DryRun = f.dryRun
+		return Dispatch(context.Background(), req, os.Stdout)
+	}
+	req.Args = flagOnlyArgs(fs, args)
+	return Dispatch(context.Background(), req, os.Stdout)
+}
+
+// nonPipelineFlag returns the first explicit flag name on fs other than dry-run, or "".
+func nonPipelineFlag(fs *flag.FlagSet) string {
+	bad := ""
+	fs.Visit(func(fl *flag.Flag) {
+		if bad == "" && fl.Name != "dry-run" {
+			bad = fl.Name
+		}
+	})
+	return bad
+}
+
+// flagOnlyArgs returns args with positional words and any trailing "--" section removed.
+func flagOnlyArgs(fs *flag.FlagSet, args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return out
+		}
+		if len(a) < 2 || a[0] != '-' {
+			continue
+		}
+		name, _, hasVal := splitFlagToken(a)
+		out = append(out, a)
+		if takesValue(fs.Lookup(name)) && !hasVal && i+1 < len(args) {
+			i++
+			out = append(out, args[i])
+		}
+	}
+	return out
+}
+
+func splitFlagToken(a string) (name, val string, hasVal bool) {
+	return strings.Cut(strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-"), "=")
 }
 
 // Dispatch runs one typed request (pipeline, brief, direct task, or raw argv) and returns its exit code.
@@ -87,7 +157,8 @@ func (r *askRun) hasTypedOverlay() bool {
 
 // parseRequest resolves req into parsed flags, argv and positional prompt words; raw argv takes the same path.
 func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
-	fs, f := askFlagSet()
+	verb := cmp.Or(req.Verb, "ask")
+	fs, f := verbFlagSet(verb)
 	pos, code, done := parseAskArgs(fs, req.Args)
 	f.cli = typedFlags(fs)
 	if !done && req.Format != "" {
@@ -96,7 +167,7 @@ func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []strin
 	}
 	args := req.Args
 	if !done {
-		fs, f, args, pos, code, done = applyRequestBrief(fs, f, args, pos, req.Brief, out)
+		fs, f, args, pos, code, done = applyRequestBrief(verb, fs, f, args, pos, req.Brief, out)
 	}
 	if !done && f.waves != "" && f.action == "" { // an action's own refusal names --waves
 		return fs, f, req.Args, pos, runRequestWaves(f, req, out), true
@@ -112,9 +183,11 @@ func parseRequest(req Request, out io.Writer) (*flag.FlagSet, *askFlags, []strin
 	return fs, f, args, pos, 0, false
 }
 
-// runRequestWaves runs --waves with DryRun as --dry-run argv; it refuses typed Prompt, Workdir, Format and Overlay.
+// runRequestWaves runs --waves with DryRun as --dry-run argv; refuses typed Brief, Prompt, Workdir, Format or Overlay.
 func runRequestWaves(f *askFlags, req Request, out io.Writer) int {
 	switch {
+	case req.Brief != nil:
+		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a brief file: the plan names each leaf's task"), 2)
 	case req.Prompt != "":
 		return failAskTo(out, f.format, f.conf.name, errors.New("--waves cannot take a typed prompt: the plan names each leaf's task"), 2)
 	case req.Workdir != "":
@@ -146,7 +219,7 @@ func withDryRunArg(args []string) []string {
 			out = append(out, a)
 			continue
 		}
-		name, _, hasVal := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-"), "=")
+		name, _, hasVal := splitFlagToken(a)
 		if name == "dry-run" {
 			continue
 		}
@@ -184,7 +257,7 @@ func appendTyped(cli []string, name string) []string {
 }
 
 // applyRequestBrief expands either a typed Brief or --brief onto the parsed flags.
-func applyRequestBrief(fs *flag.FlagSet, f *askFlags, args, pos []string, brief *Brief, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
+func applyRequestBrief(verb string, fs *flag.FlagSet, f *askFlags, args, pos []string, brief *Brief, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
 	if brief == nil {
 		if f.brief != "" {
 			return reparseBrief(f, args, pos)
@@ -194,11 +267,11 @@ func applyRequestBrief(fs *flag.FlagSet, f *askFlags, args, pos []string, brief 
 	if f.brief != "" {
 		return fs, f, args, nil, failAskTo(out, f.format, f.conf.name, errors.New("--brief cannot be combined with a brief file"), 2), true
 	}
-	return reparseTypedBrief(f, args, pos, *brief, out)
+	return reparseTypedBrief(verb, f, args, pos, *brief, out)
 }
 
 // reparseTypedBrief expands an already decoded Brief onto a fresh FlagSet without re-reading disk or stdin.
-func reparseTypedBrief(f *askFlags, args, pos []string, b Brief, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
+func reparseTypedBrief(verb string, f *askFlags, args, pos []string, b Brief, out io.Writer) (*flag.FlagSet, *askFlags, []string, []string, int, bool) {
 	var merged []string
 	var err error
 	if b.Task.Action != "" {
@@ -209,7 +282,7 @@ func reparseTypedBrief(f *askFlags, args, pos []string, b Brief, out io.Writer) 
 	if err != nil {
 		return nil, f, args, nil, failAskTo(out, f.format, f.conf.name, err, 2), true
 	}
-	fs, nf := askFlagSet()
+	fs, nf := verbFlagSet(verb)
 	pos, code, done := parseAskArgs(fs, merged)
 	nf.verify, nf.contract, nf.cli = f.verify, f.contract, f.cli
 	nf.action, nf.actionOwn = f.action, f.actionOwn
