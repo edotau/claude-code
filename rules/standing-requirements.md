@@ -36,7 +36,7 @@ dispatch policies.
 - **R21 Live before tests, and test size:** live-check before writing R15's optional <5s basic test in a follow-up
   commit; a lane whose changed package's tests take >5s is denied landing unless
   `--allow-slow-tests` or the owner asks (`dispatch-policy-details.md`) (owner, 2026-12-02; ceiling 10–15s).
-  The 5s limit is multiplied by one-minute load per CPU when that is above 1 (owner, 2026-12-03).
+  The 5s limit is multiplied by one-minute load per CPU when that is above 1, up to 15s (owner, 2026-12-03).
 - **R22 Performance:** measure before/after, keep all checks, fix bench/hook-p95 regressions
   (`dispatch-policy-details.md`).
 - **R23 Land commit-ready, test once at land:** edit in worktrees (`WORKTREE_MODE=lanes`), review-loop, land via
