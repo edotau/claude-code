@@ -1,9 +1,8 @@
 ---
 name: simplify
 description: >-
-  Review changed code for reuse, simplification, efficiency and altitude, then apply the fixes you can show are
-  safe. Use for "/simplify", "simplify this", "clean up the diff", "tighten before commit". Not for code review;
-  use evaluate-code for that.
+  Review changed code for reuse, simplicity, and efficiency and apply safe cleanups. Use for "/simplify" or tightening
+  a diff before commit; use evaluate-code for full code review.
 argument-hint: "[focus on <area>] [paths...|--base <ref>]"
 schema: 1
 writes:

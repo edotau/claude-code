@@ -1,11 +1,8 @@
 ---
 name: evaluate-code
 description: >-
-  Audit existing work with a fast single-pass review (pure-Go static pre-pass, parallel other-family LLM review with
-  strict JSON Schema, deduped severity/cap triage, finding settlement, and refs/lanes-review/<patch-id> receipt),
-  review a PR, plan or skill, judge a claimed-done result (VERIFIED/REFUTED), and score complexity and tech debt. Use
-  when reviewing a lane diff or PR, auditing code quality, vetting a plan or SKILL.md, checking a "done" claim, or
-  verifying a branch before landing.
+  Single-pass static+LLM code review, finding settlement, PR/plan/skill audits, and done-claim checks. Use when
+  reviewing a diff or PR, auditing code quality, vetting a plan/SKILL.md, or verifying before landing.
 schema: 1
 inputs:
   base:

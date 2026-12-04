@@ -1,10 +1,8 @@
 ---
 name: using-git-worktrees
 description: >-
-  Run isolated worktree lanes in the rebuilt harness: linked worktrees under ~/worktrees/<repo>/<lane>, reflink cache
-  seeding, stacked parent refs, the build-and-vet readiness gate in pooled slots, the lock-free speculative ladder
-  merge train, terminal receipts in git refs plus the monthly JSONL log, and safe sweep. Use when creating, stacking,
-  gating, landing, inspecting or cleaning a git worktree lane, or working on parallel branches.
+  Run isolated git worktree lanes (~/worktrees/<repo>/<lane>), readiness gates, speculative merge train, receipts,
+  and sweep. Use when creating, stacking, gating, landing, or cleaning worktree lanes and parallel branches.
 schema: 1
 route:
   pool: auto

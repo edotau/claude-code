@@ -1,10 +1,8 @@
 ---
 name: magnitude
 description: >-
-  Operate Magnitude local inference through its headless CLI: check the service, read hardware, pick a model that fits
-  the hardware, watch the download and load progress, and route the loaded model through claude-code gateway (the
-  magnitude provider row, a vault providers overlay and the routing catalog). Use when asked about Magnitude setup,
-  local models, model downloads or loading, or running an agent on a local model.
+  Manage Magnitude local inference via headless CLI and route loaded models through claude-code gateway. Use when
+  setting up Magnitude, downloading/loading local models, or running agents locally.
 schema: 1
 route:
   pool: auto

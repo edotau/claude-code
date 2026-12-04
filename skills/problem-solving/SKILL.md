@@ -1,10 +1,8 @@
 ---
 name: problem-solving
 description: >-
-  Evidence-driven workflow for tasks, bugs, plans, and design checks: classify scope, orient with memory recall and
-  codegraph blast radius, apply the smallest verified change, check layers and live behavior, and report
-  outcome-first. Use for debugging, root-cause analysis, planning changes, resolving check-vs-spec conflicts, acting
-  on review feedback, or stress-testing ideas.
+  Evidence-driven workflow for tasks, bugs, plans, and design checks using memory recall, codegraph impact, and live
+  verification. Use for debugging, planning, check-vs-spec conflicts, review feedback, or brainstorming.
 schema: 1
 inputs:
   task:

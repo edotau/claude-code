@@ -1,9 +1,8 @@
 ---
 name: golang
 description: >-
-  Go gotchas and design decisions for writing, reviewing and debugging Go code: concurrency, errors, performance,
-  tooling and services. Use for Go tasks, including implementing, refactoring or debugging in this repository; not for
-  non-Go code.
+  Go idioms, concurrency, error handling, performance, and tooling for this repo. Use for writing, reviewing, or
+  debugging Go code; not for non-Go code.
 schema: 1
 metadata:
   scope: global

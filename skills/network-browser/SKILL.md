@@ -1,8 +1,8 @@
 ---
 name: network-browser
 description: >-
-  Set up browsers, open URLs on Mac/WSL/SSH/Tailscale, and drive Chrome or the built-in browser. Use for "open this
-  link", "show me the page", "use chrome", "click through this site", "screenshot this page".
+  Open URLs and drive Chrome or the built-in browser across Mac/WSL/SSH/Tailscale. Use for opening links, clicking
+  through web pages, or taking screenshots.
 schema: 1
 metadata:
   scope: global

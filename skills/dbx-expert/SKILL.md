@@ -1,9 +1,8 @@
 ---
 name: dbx-expert
 description: >-
-  Databricks proxy model routing and diagnosis: 401/403/404/429/503, wires, profiles, tokens and cost. Use for any
-  Databricks, profile, workspace, job or table task, including CLI/Python SDK jobs, clusters, tables, bundles, SQL,
-  Unity Catalog and cluster SSH.
+  Databricks proxy routing, auth/quota errors (401/403/404/429/503), profiles, and usage. Use for Databricks CLI/SDK
+  jobs, clusters, tables, bundles, SQL, Unity Catalog, or proxy diagnosis.
 schema: 1
 metadata:
   scope: harness

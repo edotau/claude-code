@@ -1,9 +1,8 @@
 ---
 name: subagent-workflows
 description: >-
-  Run multi-agent work end to end: shape selection (fan-out, lanes, waves, tournament), briefs, dispatch, fan-in
-  and hand-back. Use for "fan this out", "dispatch agents", "write a brief", "which agent", "run the plan", or
-  documenting package contracts and subtree blueprints.
+  Orchestrate multi-agent work (fan-out, lanes, waves, tournament): briefs, dispatch, fan-in, and hand-back. Use for
+  fanning out tasks, dispatching agents, running plans, or choosing agent shapes.
 schema: 1
 metadata:
   scope: harness

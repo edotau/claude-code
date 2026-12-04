@@ -1,10 +1,8 @@
 ---
 name: codegraph
 description: >-
-  Use claude-code graph (sync, check, impact, dependents, callers, split, readme, serve --mcp) to map blast radius,
-  verify downward layer rules, partition scope into wave-ordered parts (intra_wave_edges: 0), and feed parallel
-  worktree lanes and the speculative merge train. Use when inspecting repo structure, checking layers, splitting work
-  into waves, or verifying graph-driven lane readiness.
+  Map blast radius, check downward layers, and split scope into wave-ordered parts with claude-code graph. Use when
+  inspecting repo structure, checking layers, or partitioning parallel worktree lanes.
 schema: 1
 inputs:
   lane:

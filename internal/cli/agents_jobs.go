@@ -339,6 +339,9 @@ func runAgentsSync(ctx context.Context, args []string, streams IO) int {
 	if !*dryRun {
 		steps = install.ApplyLinks(ctx, root, links, *replace)
 	}
+	if step := syncGeminiRules(root, *dryRun); step != nil {
+		steps = append(steps, *step)
+	}
 	exit := ExitOK
 	for _, s := range steps {
 		if s.Status == install.Failed {

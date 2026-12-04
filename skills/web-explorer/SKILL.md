@@ -1,9 +1,8 @@
 ---
 name: web-explorer
 description: >-
-  Search, read and extract public web pages via Tavily and Brave fallback, bounded HTTP fetch, and parallel research.
-  Use for "search online", "latest X", pasted URLs, "read this page", "docs on this site", "research or compare X".
-  Not for repo code, `gh` or login-gated pages.
+  Search and extract public web pages via Tavily/Brave fallback, bounded HTTP fetch, and parallel research. Use for
+  web searches, pasted URLs, or docs lookup; not for repo code, gh, or login-gated pages.
 schema: 1
 inputs:
   query:
