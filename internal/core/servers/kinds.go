@@ -12,15 +12,16 @@ const (
 	KindLive          ServerKind = "live"           // a held agent session's socket
 	KindOpencode      ServerKind = "opencode"       // one opencode serve process: warm slot or cold per-run server
 	KindMCP           ServerKind = "mcp"            // a stdio MCP server the harness serves
+	KindEgress        ServerKind = "egress"         // an ssh SOCKS5 tunnel through another machine
 	KindOAuthCallback ServerKind = "oauth-callback" // a login's loopback callback
 	KindClip          ServerKind = "clip"           // the macOS clipboard bridge socket
 )
 
-// IsValid reports one of the eight values.
+// IsValid reports one of the nine values.
 func (k ServerKind) IsValid() bool {
 	switch k {
 	case KindProxy, KindProxyScope, KindMask, KindLive, KindOpencode,
-		KindMCP, KindOAuthCallback, KindClip:
+		KindMCP, KindEgress, KindOAuthCallback, KindClip:
 		return true
 	}
 	return false
@@ -37,15 +38,18 @@ func (k ServerKind) Instance(instance string) ServerID {
 // LinkKind says how a client reaches a listener.
 type LinkKind string
 
-// Link kinds. Links between machines arrive with pairing; none is reserved here.
+// Link kinds. Another machine is reached by ssh over the tailnet; tailnet listeners arrive with pairing.
 const (
 	LinkLoopback LinkKind = "loopback" // TCP on 127.0.0.1 or ::1
 	LinkUnix     LinkKind = "unix"     // a socket file
 	LinkStdio    LinkKind = "stdio"    // the pipes of a spawned child
+	LinkSSH      LinkKind = "ssh"      // a command's stdio carried by ssh to a tailnet machine
 )
 
-// IsValid reports one of the three values.
-func (k LinkKind) IsValid() bool { return k == LinkLoopback || k == LinkUnix || k == LinkStdio }
+// IsValid reports one of the four values.
+func (k LinkKind) IsValid() bool {
+	return k == LinkLoopback || k == LinkUnix || k == LinkStdio || k == LinkSSH
+}
 
 // Proto is the protocol spoken on a link.
 type Proto string
@@ -56,13 +60,14 @@ const (
 	ProtoHTTPSSE  Proto = "http+sse" // the same plus an event stream
 	ProtoNDJSON   Proto = "ndjson"   // one request line, then event lines
 	ProtoMCP      Proto = "mcp"      // JSON-RPC 2.0 as MCP
+	ProtoSOCKS5   Proto = "socks5"
 	ProtoOpencode Proto = "opencode" // opencode's REST plus its event stream
 )
 
-// IsValid reports one of the five values.
+// IsValid reports one of the six values.
 func (p Proto) IsValid() bool {
 	switch p {
-	case ProtoHTTP, ProtoHTTPSSE, ProtoNDJSON, ProtoMCP, ProtoOpencode:
+	case ProtoHTTP, ProtoHTTPSSE, ProtoNDJSON, ProtoMCP, ProtoSOCKS5, ProtoOpencode:
 		return true
 	}
 	return false
@@ -81,14 +86,15 @@ const (
 	AuthFileMode      AuthMethod = "file_mode"      // a 0600 socket in a 0700 directory
 	AuthBasicPassword AuthMethod = "basic_password" // a per-server random password
 	AuthParent        AuthMethod = "parent"         // whoever spawned the child
+	AuthSSHD          AuthMethod = "sshd"           // the far sshd, or Tailscale SSH, authenticated the user
 	AuthNone          AuthMethod = "none"
 )
 
-// IsValid reports one of the nine values.
+// IsValid reports one of the ten values.
 func (m AuthMethod) IsValid() bool {
 	switch m {
 	case AuthLoopbackHost, AuthRouterSecret, AuthSessionToken, AuthClientToken, AuthPeerUID, AuthFileMode,
-		AuthBasicPassword, AuthParent, AuthNone:
+		AuthBasicPassword, AuthParent, AuthSSHD, AuthNone:
 		return true
 	}
 	return false
@@ -145,4 +151,32 @@ const (
 // IsValid reports one of the four values.
 func (s LeaseStatus) IsValid() bool {
 	return s == LeaseLeased || s == LeaseReleased || s == LeaseDropped || s == LeaseOrphaned
+}
+
+// TargetKind says where a command or dispatch runs.
+type TargetKind string
+
+// Target kinds.
+const (
+	TargetLocal TargetKind = "local"
+	TargetSSH   TargetKind = "ssh" // on a tailnet machine, over ssh
+)
+
+// IsValid reports one of the two values.
+func (k TargetKind) IsValid() bool { return k == TargetLocal || k == TargetSSH }
+
+// EgressPath says how an outbound request leaves this machine.
+type EgressPath string
+
+// Egress paths.
+const (
+	EgressDirect      EgressPath = "direct"
+	EgressEnvProxy    EgressPath = "env_proxy"    // the environment's HTTP(S)_PROXY
+	EgressSSHSocks    EgressPath = "ssh_socks"    // a SOCKS5 tunnel through another machine, for one process
+	EgressTailnetExit EgressPath = "tailnet_exit" // that machine is the active exit node, so direct leaves through it
+)
+
+// IsValid reports one of the four values.
+func (p EgressPath) IsValid() bool {
+	return p == EgressDirect || p == EgressEnvProxy || p == EgressSSHSocks || p == EgressTailnetExit
 }
