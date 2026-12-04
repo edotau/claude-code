@@ -2,6 +2,7 @@ package servers
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 )
@@ -18,11 +19,12 @@ type Lease struct {
 
 // LeaseRequest asks for a guarded server session for one run.
 type LeaseRequest struct {
-	Dispatch ids.DispatchID `json:"dispatch"`
-	Bin      string         `json:"bin"` // the server binary
-	Dir      string         `json:"dir"` // the run's working directory
-	Env      []string       `json:"env"` // the full child environment of the caller
-	Holder   Holder         `json:"holder"`
+	Dispatch ids.DispatchID  `json:"dispatch"`
+	Bin      string          `json:"bin"` // the server binary
+	Dir      string          `json:"dir"` // the run's working directory
+	Env      []string        `json:"env"` // the full child environment of the caller
+	Holder   Holder          `json:"holder"`
+	Session  json.RawMessage `json:"session,omitempty"` // opaque driver session options
 }
 
 // LeaseGrant is a proven session; the caller checks Nonce at ProofPath itself before it attaches a run.

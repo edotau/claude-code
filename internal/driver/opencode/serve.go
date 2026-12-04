@@ -26,7 +26,7 @@ const (
 // serveRun is one prompt on a leased session, followed through the server's event stream.
 type serveRun struct {
 	*run
-	pool     *Pool
+	leases   servers.LeaseManager
 	grant    servers.LeaseGrant
 	srv      *server // client view of the leased server: base and password only
 	ctx      context.Context
@@ -59,20 +59,25 @@ type serveError struct {
 
 func (d *Driver) startServe(ctx context.Context, spec subagents.LaunchSpec, model *modelRef, env []string,
 	notes []string) (*serveRun, error) {
-	pool := d.pool
 	holder, err := selfHolder()
 	if err != nil {
 		return nil, err
 	}
 	opts := sessionOpts{ID: spec.SessionID, Cold: spec.SessionID != "", Model: model,
 		Permissions: toolRules(spec.Tools), Title: "claude-code " + string(spec.Trace.Dispatch)}
-	req := servers.LeaseRequest{Dispatch: spec.Trace.Dispatch, Bin: pool.bin, Dir: spec.Workdir, Env: env, Holder: holder}
-	grant, err := pool.lease(ctx, req, opts)
+	rawOpts, err := json.Marshal(opts)
+	if err != nil {
+		return nil, err
+	}
+	req := servers.LeaseRequest{
+		Dispatch: spec.Trace.Dispatch, Bin: d.bin, Dir: spec.Workdir, Env: env, Holder: holder, Session: rawOpts,
+	}
+	mgr, grant, err := d.acquireLease(ctx, req, opts)
 	if err != nil {
 		return nil, err
 	}
 	runCtx, stop := context.WithCancel(ctx)
-	s := &serveRun{run: newRun(spec), pool: pool, grant: grant, ctx: runCtx, stop: stop, loopDone: make(chan struct{}),
+	s := &serveRun{run: newRun(spec), leases: mgr, grant: grant, ctx: runCtx, stop: stop, loopDone: make(chan struct{}),
 		srv: &server{base: grant.Base, password: grant.Password}}
 	s.sessionID = grant.Lease.ID
 	body, err := s.openStream()
@@ -84,10 +89,22 @@ func (d *Driver) startServe(ctx context.Context, spec subagents.LaunchSpec, mode
 		if body != nil {
 			err = errors.Join(err, body.Close())
 		}
-		return nil, errors.Join(err, pool.Release(context.Background(), grant.Lease.Lease, true))
+		return nil, errors.Join(err, mgr.Release(context.Background(), grant.Lease.Lease, true))
 	}
 	go s.loop(body, notes)
 	return s, nil
+}
+
+func (d *Driver) acquireLease(
+	ctx context.Context, req servers.LeaseRequest, opts sessionOpts,
+) (servers.LeaseManager, servers.LeaseGrant, error) {
+	if d.leases != nil {
+		if grant, err := d.leases.Lease(ctx, req); err == nil {
+			return d.leases, grant, nil
+		}
+	}
+	grant, err := d.pool.lease(ctx, req, opts)
+	return d.pool, grant, err
 }
 
 // ServeLease reports the lease this run holds and whether it sits on a warm server.
@@ -369,7 +386,7 @@ func (s *serveRun) Close() error {
 // release frees the seat once the run has ended; a run that did not end ok drops its session.
 func (s *serveRun) release() {
 	drop := s.comp.Status != status.DispatchOK
-	s.note(s.pool.Release(context.Background(), s.grant.Lease.Lease, drop))
+	s.note(s.leases.Release(context.Background(), s.grant.Lease.Lease, drop))
 }
 
 func firstOf(values ...string) string {

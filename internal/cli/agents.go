@@ -104,7 +104,10 @@ func vendorBin(name string) string {
 
 // newDriverRegistry wires all six drivers explicitly; the closer stops the opencode pool.
 func newDriverRegistry() (*drivers.Registry, func(), error) {
-	oc := opencode.New(vendorBin("opencode"), opencode.Options{Provider: opencodeProvider})
+	oc := opencode.New(vendorBin("opencode"), opencode.Options{
+		Provider: opencodeProvider,
+		Leases:   daemonLeaseClient(context.Background()),
+	})
 	closeReg := func() { _ = oc.Close() }
 	list := []subagents.Driver{
 		claude.New(vendorBin("claude")),

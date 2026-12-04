@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -77,12 +80,24 @@ func NewPool(bin string, size int) *Pool {
 
 // Warm starts filling the pool for env in the background, one server at a time.
 func (p *Pool) Warm(env []string, dir string) {
-	p.fill(specKey(p.bin, env), carried(env), dir)
+	warmEnv := carried(env)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "OPENCODE_CONFIG_CONTENT=") || strings.HasPrefix(kv, "OPENCODE_API_KEY=") {
+			warmEnv = append(warmEnv, kv)
+		}
+	}
+	p.fill(specKey(p.bin, env), warmEnv, dir)
 }
 
 // Lease returns a session on a free warm server, else on a cold per-run server; a warm problem never fails it.
 func (p *Pool) Lease(ctx context.Context, req servers.LeaseRequest) (servers.LeaseGrant, error) {
-	return p.lease(ctx, req, sessionOpts{})
+	var opts sessionOpts
+	if len(req.Session) > 0 {
+		if err := json.Unmarshal(req.Session, &opts); err != nil {
+			return servers.LeaseGrant{}, fmt.Errorf("opencode pool: session options: %w", err)
+		}
+	}
+	return p.lease(ctx, req, opts)
 }
 
 func (p *Pool) lease(ctx context.Context, req servers.LeaseRequest, opts sessionOpts) (servers.LeaseGrant, error) {
@@ -93,7 +108,7 @@ func (p *Pool) lease(ctx context.Context, req servers.LeaseRequest, opts session
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(p.life, cancel)() // Close ends an acquisition still spawning or creating
-	if req.Bin != "" && req.Bin != p.bin {
+	if req.Bin != "" && !sameBin(req.Bin, p.bin) {
 		opts.Cold = true // another binary is never served by this pool's warm servers
 	}
 	var warmErr error
@@ -303,12 +318,35 @@ func specKey(bin string, env []string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
+// sessionOnlyOpencodeVars are per-session env names sent via PUT /api/session/:id/environment, never warm-server spec.
+var sessionOnlyOpencodeVars = []string{
+	passwordEnv, "OPENCODE_API_KEY", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_EXPERIMENTAL_CODE_MODE",
+}
+
+func sameBin(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ra, errA := exec.LookPath(a)
+	rb, errB := exec.LookPath(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	if ea, err := filepath.EvalSymlinks(ra); err == nil {
+		ra = ea
+	}
+	if eb, err := filepath.EvalSymlinks(rb); err == nil {
+		rb = eb
+	}
+	return filepath.Clean(ra) == filepath.Clean(rb)
+}
+
 // carried is the part of env a warm server is started with; credentials outside it reach sessions only.
 func carried(env []string) []string {
 	var out []string
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
-		if name == passwordEnv {
+		if slices.Contains(sessionOnlyOpencodeVars, name) {
 			continue
 		}
 		if slices.Contains(carriedNames, name) || slices.ContainsFunc(carriedPrefixes, func(pre string) bool {

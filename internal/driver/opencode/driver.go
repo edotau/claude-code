@@ -22,6 +22,8 @@ const knownMajor = "2."
 // Options tunes the driver; the zero value is usable.
 type Options struct {
 	PoolSize int // warm `opencode serve` processes; <= 0 means 2
+	// Leases, when non-nil, acquires sessions from a shared daemon pool before falling back to the local pool.
+	Leases servers.LeaseManager
 	// Provider names opencode's provider id for a route; nil means the route's provider name. "" is unmappable.
 	Provider func(route.Resolved) string
 }
@@ -30,6 +32,7 @@ type Options struct {
 type Driver struct {
 	bin      string
 	pool     *Pool
+	leases   servers.LeaseManager
 	provider func(route.Resolved) string
 	mu       sync.Mutex
 	version  string // cached after the first successful probe
@@ -49,7 +52,7 @@ func (e startError) Kind() status.ErrorKind { return e.kind }
 
 // New returns a driver for the opencode binary at bin; Close stops every server it started.
 func New(bin string, opts Options) *Driver {
-	return &Driver{bin: bin, pool: NewPool(bin, opts.PoolSize), provider: opts.Provider}
+	return &Driver{bin: bin, pool: NewPool(bin, opts.PoolSize), leases: opts.Leases, provider: opts.Provider}
 }
 
 // modelRef is opencode's provider/model pair for r; nil (opencode's default) only when r names no model.

@@ -25,7 +25,6 @@ import (
 	"github.com/edotau/claude-code/internal/proxy/dialect"
 	"github.com/edotau/claude-code/internal/proxy/ladder"
 	"github.com/edotau/claude-code/internal/proxy/session"
-	"github.com/edotau/claude-code/internal/proxy/team"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
 	"github.com/edotau/claude-code/internal/store/vault"
 )
@@ -265,19 +264,8 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 		Logf:       func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) },
 	}
 	cfg.ExeHash, _ = daemon.ExeHash()
-	return withProxyExtras(cfg, store, lazy), closeDeps, nil
-}
-
-// withProxyExtras adds the optional team table and mask socket; a failure leaves the daemon without that part.
-func withProxyExtras(cfg daemon.Config, store *vault.Store, lazy *lazyVault) daemon.Config {
-	overlay, _, _ := store.GetOverlay("proxy-teams")
-	if teams, err := team.Load(nil, overlay); err == nil {
-		cfg.Teams = teams
-	}
-	if mask, err := daemon.NewMaskServer(maskSockPath(), lazy); err == nil {
-		cfg.Mask = mask
-	}
-	return cfg
+	cfg, closeExtras := withProxyExtras(cfg, store, lazy, signer)
+	return cfg, func() { closeExtras(); closeDeps() }, nil
 }
 
 func maskSockPath() string { return filepath.Join(paths.StateDir(), "mask.sock") }

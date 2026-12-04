@@ -209,6 +209,10 @@ func (s *Server) Handler() http.Handler {
 			s.serveHealth(w, r)
 			return
 		}
+		if r.URL.Path == leasePathPrefix || strings.HasPrefix(r.URL.Path, leasePathPrefix+"/") {
+			s.serveLeases(w, r)
+			return
+		}
 		profile, dispatch, rest := splitPathTags(r.URL.Path)
 		wire, model, stream, ok := wireOf(rest)
 		if !ok {
