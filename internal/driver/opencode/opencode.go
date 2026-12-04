@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -371,8 +372,12 @@ const opencodePermissionEnv = "OPENCODE_PERMISSION"
 // opencodeNoModelsFetch skips opencode's startup models.dev fetch; set only when the inline config defines the models.
 const opencodeNoModelsFetch = "OPENCODE_DISABLE_MODELS_FETCH"
 
-// opencodeNoExternalSkills stops opencode's own ~/.claude and ~/.agents scan; the overlay's skills.paths replaces it.
-const opencodeNoExternalSkills = "OPENCODE_DISABLE_EXTERNAL_SKILLS"
+// opencodeNoExternalSkills stops V1's ~/.claude and ~/.agents scan; V2 uses OPENCODE_DISABLE_CLAUDE_CODE_SKILLS.
+const (
+	opencodeNoExternalSkills   = "OPENCODE_DISABLE_EXTERNAL_SKILLS"
+	opencodeNoClaudeCodeSkills = "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS"
+	opencodeCLIConfigEnv       = "OPENCODE_CLI_CONFIG_CONTENT"
+)
 
 // modelsDefined adds opencodeNoModelsFetch=1 unless the user's shell already sets it (their value wins).
 func modelsDefined(env []string) []string {
@@ -677,13 +682,33 @@ func (opencodeEngine) LaunchEnv() []string {
 		return env
 	}
 	env = append(env, "OPENCODE_CONFIG="+cfg)
-	if !opencodeIsV2() { // 2.x replaced tui.json with cli.json
+	v2 := opencodeIsV2()
+	if v2 {
+		if raw, rerr := os.ReadFile(tui); rerr == nil {
+			if body := compactJSON(raw); body != "" {
+				env = append(env, opencodeCLIConfigEnv+"="+body)
+			}
+		}
+	} else {
 		env = append(env, "OPENCODE_TUI_CONFIG="+tui)
 	}
 	if len(agentconfig.OpencodeSkillRoots("")) > 0 {
-		env = append(env, opencodeNoExternalSkills+"=1")
+		if v2 {
+			env = append(env, opencodeNoClaudeCodeSkills+"=1")
+		} else {
+			env = append(env, opencodeNoExternalSkills+"=1")
+		}
 	}
 	return env
+}
+
+// compactJSON strips whitespace from raw JSON for a single-line env var without HTML-escaping; "" if invalid.
+func compactJSON(raw []byte) string {
+	var buf bytes.Buffer
+	if json.Compact(&buf, raw) != nil {
+		return ""
+	}
+	return buf.String()
 }
 
 func (opencodeEngine) Presence(_ context.Context, c router.Cell) error {

@@ -1,4 +1,6 @@
 {
-  "$schema": "https://opencode.ai/tui.json",
-  "theme": "gemini-plum"
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "theme": {
+    "name": "gemini-plum"
+  }
 }

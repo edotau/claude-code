@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"reflect"
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -28,37 +29,171 @@ func opencodeOverlayDir() string { return filepath.Join(paths.StateDir(), "openc
 // OpencodeOverlayRendered computes the overlay's two files unwritten: table models in, the applied theme kept.
 func OpencodeOverlayRendered(models func() (string, string, bool)) (cfgPath string, cfgBody []byte, tuiPath string, tuiBody []byte, err error) {
 	dir := opencodeOverlayDir()
-	cfgBody = assets.OpencodeConfigTemplate()
-	cfgBody = applyOpencodeTableModels(cfgBody, models)
+	v2 := OpencodeV2()
+	cfgBody = applyOpencodeTableModels(assets.OpencodeConfigTemplate(), models, v2)
 	tuiTemplate := assets.OpencodeTUITemplate()
 	cfgPath = filepath.Join(dir, "opencode.json")
 	tuiPath = filepath.Join(dir, "tui.json")
+	if v2 {
+		tuiPath = filepath.Join(dir, "cli.json")
+		tuiTemplate = opencodeCLITemplate(tuiTemplate)
+	}
 	if tuiBody, err = preserveAppliedTheme(tuiPath, tuiTemplate); err != nil {
 		return "", nil, "", nil, err
 	}
 	return cfgPath, cfgBody, tuiPath, tuiBody, nil
 }
 
-// applyOpencodeTableModels sets model/small_model from the routing table and skills.paths.
-func applyOpencodeTableModels(cfgBody []byte, models func() (string, string, bool)) []byte {
+// applyOpencodeTableModels sets model/small_model from the routing table and skills roots, native V2 shape on 2.x.
+func applyOpencodeTableModels(cfgBody []byte, models func() (string, string, bool), v2 bool) []byte {
 	var doc map[string]any
 	if json.Unmarshal(cfgBody, &doc) != nil {
 		return cfgBody
 	}
-	if roots := OpencodeSkillRoots(""); len(roots) > 0 {
+	roots := OpencodeSkillRoots("")
+	if len(roots) > 0 {
 		doc["skills"] = map[string]any{"paths": roots}
-		if OpencodeV2() {
-			doc["skills"] = roots // 2.x: a flat list; the {paths} object is deprecated
-		}
 	}
-	if mainModel, smallModel, ok := models(); ok {
+	mainModel, smallModel, hasModels := models()
+	if hasModels {
 		doc["model"], doc["small_model"] = mainModel, smallModel
+	}
+	if v2 {
+		toOpencodeV2Overlay(doc, roots)
 	}
 	out, ok := encodeOverlayJSON(doc)
 	if !ok {
 		return cfgBody
 	}
 	return out
+}
+
+// toOpencodeV2Overlay rewrites the template's V1 keys into OpenCode 2's native config shape.
+func toOpencodeV2Overlay(doc map[string]any, roots []string) {
+	doc["$schema"] = "https://opencode.ai/v2/config.json"
+	if _, ok := doc["autoupdate"]; ok {
+		doc["update"] = "disable"
+		delete(doc, "autoupdate")
+	}
+	if p, ok := doc["permission"].(string); ok {
+		doc["permissions"] = []any{map[string]any{"action": "*", "resource": "*", "effect": p}}
+		delete(doc, "permission")
+	}
+	if sm, ok := doc["small_model"].(string); ok && sm != "" {
+		doc["agents"] = map[string]any{"title": map[string]any{"model": sm}}
+		delete(doc, "small_model")
+	}
+	if len(roots) > 0 {
+		doc["skills"] = roots
+	}
+	if mcp, ok := doc["mcp"].(map[string]any); ok {
+		doc["mcp"] = map[string]any{"servers": v2OverlayMCP(mcp)}
+	}
+	if prov, ok := doc["provider"].(map[string]any); ok {
+		doc["providers"] = v2OverlayProviders(prov)
+		delete(doc, "provider")
+	}
+}
+
+func v2OverlayMCP(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for name, raw := range in {
+		e, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		n := make(map[string]any, len(e))
+		for k, v := range e {
+			if k == "enabled" {
+				n["disabled"] = v == false
+				continue
+			}
+			n[k] = v
+		}
+		out[name] = n
+	}
+	return out
+}
+
+func v2OverlayProviders(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for pid, raw := range in {
+		p, ok := raw.(map[string]any)
+		if !ok {
+			out[pid] = raw
+			continue
+		}
+		np := make(map[string]any, len(p))
+		for k, v := range p {
+			if k == "models" {
+				np[k] = v2OverlayModels(v)
+				continue
+			}
+			np[k] = v
+		}
+		out[pid] = np
+	}
+	return out
+}
+
+func v2OverlayModels(raw any) any {
+	in, ok := raw.(map[string]any)
+	if !ok {
+		return raw
+	}
+	out := make(map[string]any, len(in))
+	for id, mv := range in {
+		m, ok := mv.(map[string]any)
+		if !ok {
+			out[id] = mv
+			continue
+		}
+		nm := make(map[string]any, len(m))
+		for k, v := range m {
+			if k == "options" {
+				nm["settings"] = v
+				continue
+			}
+			nm[k] = v
+		}
+		out[id] = nm
+	}
+	return out
+}
+
+// v2CLIKeybinds maps the embedded V1 tui.json keybind names onto OpenCode 2's cli.json names.
+var v2CLIKeybinds = map[string]string{
+	"command_list":   "command.palette.show",
+	"messages_first": "session.first",
+	"messages_last":  "session.last",
+	"variant_list":   "variant.list",
+}
+
+// opencodeCLITemplate converts the embedded V1 tui.json template into OpenCode 2's cli.json shape.
+func opencodeCLITemplate(tuiTemplate []byte) []byte {
+	var doc map[string]any
+	if json.Unmarshal(tuiTemplate, &doc) != nil {
+		return tuiTemplate
+	}
+	out := map[string]any{"$schema": "https://opencode.ai/v2/cli.json"}
+	if theme, ok := doc["theme"].(string); ok && theme != "" {
+		out["theme"] = map[string]any{"name": theme}
+	}
+	if kb, ok := doc["keybinds"].(map[string]any); ok {
+		v2kb := make(map[string]any, len(kb))
+		for k, v := range kb {
+			if nk, mapped := v2CLIKeybinds[k]; mapped {
+				v2kb[nk] = v
+			} else {
+				v2kb[k] = v
+			}
+		}
+		out["keybinds"] = v2kb
+	}
+	if encoded, ok := encodeOverlayJSON(out); ok {
+		return encoded
+	}
+	return tuiTemplate
 }
 
 // OpencodeSkillRoots lists each skill under one root (opencode loads a doubled skill racily): global, then project.
@@ -137,13 +272,17 @@ func encodeOverlayJSON(doc any) ([]byte, bool) {
 	return append(out, '\n'), err == nil
 }
 
-// WriteOpencodeOverlay writes the opencode.json/tui.json overlay and returns their paths; an applied theme survives.
+// WriteOpencodeOverlay writes opencode.json and cli.json (2.x) or tui.json (1.x); an applied theme survives.
 func WriteOpencodeOverlay(models func() (string, string, bool)) (cfg, tui string, err error) {
 	if err := os.MkdirAll(opencodeOverlayDir(), 0o700); err != nil {
 		return "", "", err
 	}
-	// The lock spans the theme read and the tui.json write, so a concurrent writer's theme isn't reverted.
-	err = paths.WithFileLock(filepath.Join(opencodeOverlayDir(), "tui.json"), func() error {
+	lockName := "tui.json"
+	if OpencodeV2() {
+		lockName = "cli.json"
+	}
+	// The lock spans the theme read and the cli/tui write, so a concurrent writer's theme isn't reverted.
+	err = paths.WithFileLock(filepath.Join(opencodeOverlayDir(), lockName), func() error {
 		cfgPath, cfgBody, tuiPath, tuiBody, err := OpencodeOverlayRendered(models)
 		if err != nil {
 			return err
@@ -161,7 +300,7 @@ func WriteOpencodeOverlay(models func() (string, string, bool)) (cfg, tui string
 	return cfg, tui, nil
 }
 
-// preserveAppliedTheme overrides the template's "theme" with the on-disk tui.json's, so a relaunch keeps the pick.
+// preserveAppliedTheme overrides the template's "theme" with the on-disk cli.json/tui.json's, keeping user picks.
 func preserveAppliedTheme(path string, template []byte) ([]byte, error) {
 	cur, existed, err := ReadExisting(path)
 	if err != nil {
@@ -170,20 +309,13 @@ func preserveAppliedTheme(path string, template []byte) ([]byte, error) {
 	if !existed {
 		return template, nil
 	}
-	var curDoc map[string]any
-	if json.Unmarshal(cur, &curDoc) != nil {
+	var curDoc, next map[string]any
+	if json.Unmarshal(cur, &curDoc) != nil || json.Unmarshal(template, &next) != nil {
 		return template, nil
 	}
-	theme, ok := curDoc["theme"].(string)
-	if !ok {
+	theme, ok := preservedTheme(curDoc["theme"], next["theme"])
+	if !ok || reflect.DeepEqual(next["theme"], theme) {
 		return template, nil
-	}
-	var next map[string]any
-	if json.Unmarshal(template, &next) != nil {
-		return template, nil
-	}
-	if next["theme"] == theme {
-		return template, nil // already matches; skip the marshal round-trip (it would HTML-escape the keybinds)
 	}
 	next["theme"] = theme
 	out, ok := encodeOverlayJSON(next)
@@ -191,4 +323,21 @@ func preserveAppliedTheme(path string, template []byte) ([]byte, error) {
 		return template, nil
 	}
 	return out, nil
+}
+
+// preservedTheme extracts cur in the shape template expects (V2 object or V1 string).
+func preservedTheme(cur, tmpl any) (any, bool) {
+	if _, wantObj := tmpl.(map[string]any); wantObj {
+		if m, ok := cur.(map[string]any); ok {
+			if name, ok := m["name"].(string); ok && name != "" {
+				return m, true
+			}
+		}
+		if s, ok := cur.(string); ok && s != "" {
+			return map[string]any{"name": s}, true
+		}
+		return nil, false
+	}
+	s, ok := cur.(string)
+	return s, ok && s != ""
 }

@@ -83,7 +83,10 @@ func agentConfigs() []historyFile {
 	}
 	// opencode reads $XDG_CONFIG_HOME or ~/.config on every OS; os.UserConfigDir is ~/Library/... on macOS.
 	cfgHome := cmp.Or(os.Getenv("XDG_CONFIG_HOME"), filepath.Join(home, ".config"))
-	out = append(out, historyFile{Label: "opencode.json", Path: filepath.Join(cfgHome, "opencode", "opencode.json")})
+	out = append(out,
+		historyFile{Label: "opencode.json", Path: filepath.Join(cfgHome, "opencode", "opencode.json")},
+		historyFile{Label: "opencode.jsonc", Path: filepath.Join(cfgHome, "opencode", "opencode.jsonc")},
+		historyFile{Label: "opencode-cli.json", Path: filepath.Join(cfgHome, "opencode", "cli.json")})
 	// The renderer writes gemini files under the user home, never GEMINI_CLI_HOME.
 	return append(out,
 		historyFile{Label: "gemini-settings.json", Path: filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")},

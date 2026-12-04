@@ -17,7 +17,7 @@ import (
 
 // --- opencode: a tracked overlay under state/harness/opencode/, never opencode's own ~/.config files. ---
 
-// renderOpenCodeOverlay writes the tracked opencode.json overlay template, plus tui.json on 1.x.
+// renderOpenCodeOverlay writes the tracked opencode.json overlay and cli.json (2.x) or tui.json (1.x).
 func renderOpenCodeOverlay(o agentconfig.RenderOptions, out io.Writer) (bool, error) {
 	cfgPath, cfgBody, tuiPath, tuiBody, err := agentconfig.OpencodeOverlayRendered(opencodeOverlayModels)
 	if err != nil {
@@ -31,14 +31,15 @@ func renderOpenCodeOverlay(o agentconfig.RenderOptions, out io.Writer) (bool, er
 	if err != nil {
 		return false, err
 	}
-	if opencodeIsV2() { // 2.x replaced tui.json with cli.json
-		return cfgChanged, nil
+	label := "opencode-tui"
+	if opencodeIsV2() {
+		label = "opencode-cli"
 	}
 	tuiRaw, _, err := agentconfig.ReadExisting(tuiPath)
 	if err != nil {
 		return false, fmt.Errorf("opencode: %w", err)
 	}
-	tuiChanged, err := agentconfig.CommitOverlayFile(tuiPath, tuiRaw, tuiBody, o, out, "opencode-tui")
+	tuiChanged, err := agentconfig.CommitOverlayFile(tuiPath, tuiRaw, tuiBody, o, out, label)
 	if err != nil {
 		return false, err
 	}

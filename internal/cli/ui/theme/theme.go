@@ -36,7 +36,7 @@ func targets(home string) []target {
 	}
 	return []target{
 		{"statusline", filepath.Join(StatuslineDir(), "config.json"), ""},
-		{"opencode", filepath.Join(paths.StateDir(), "opencode", "tui.json"), ""},
+		{"opencode", filepath.Join(paths.StateDir(), "opencode", "cli.json"), ""},
 		{"opencode-themes/gemini-plum", filepath.Join(cfg, "opencode", "themes", "gemini-plum.json"), ""},
 		{"copilot", filepath.Join(home, ".copilot", "settings.json"), ""},
 		{"gemini", filepath.Join(home, ".gemini", "settings.json"), ""},

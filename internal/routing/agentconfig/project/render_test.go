@@ -111,7 +111,7 @@ func TestRenderCopilotAgentTranslatesTools(t *testing.T) {
 	}
 }
 
-// opencode: read-only tool lists get permission edit/bash deny; writers and inherit-all agents do not.
+// opencode: read-only tool lists get V2 permissions edit/shell deny; writers and inherit-all agents do not.
 func TestRenderOpenCodeAgentPermissions(t *testing.T) {
 	mk := func(tools any) Source {
 		fm := map[string]any{"name": "demo", "description": "d"}
@@ -120,7 +120,7 @@ func TestRenderOpenCodeAgentPermissions(t *testing.T) {
 		}
 		return Source{dirName: "demo", frontmatter: fm, body: "body\n"}
 	}
-	golden := "---\ndescription: \"d\"\nmode: \"subagent\"\npermission:\n  edit: deny\n  bash: deny\n---\n\n" + htmlComment("Synced from .claude/agents/demo.md; do not edit by hand.") + "\n\nbody\n"
+	golden := "---\ndescription: \"d\"\nmode: \"subagent\"\npermissions:\n  - action: edit\n    resource: \"*\"\n    effect: deny\n  - action: shell\n    resource: \"*\"\n    effect: deny\n---\n\n" + htmlComment("Synced from .claude/agents/demo.md; do not edit by hand.") + "\n\nbody\n"
 	if got := renderOpenCodeAgent(mk("Read, Grep, Glob")); got != golden {
 		t.Errorf("read-only render =\n%q\nwant\n%q", got, golden)
 	}

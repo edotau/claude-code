@@ -77,7 +77,7 @@ func TestApplyOpencodeTableModelsKeepsUnparsableTemplate(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	vaulttest.Use(t)
 	bad := []byte("not json")
-	if got := applyOpencodeTableModels(bad, router.OpencodeTableModels); string(got) != string(bad) {
+	if got := applyOpencodeTableModels(bad, router.OpencodeTableModels, false); string(got) != string(bad) {
 		t.Errorf("applyOpencodeTableModels = %s, want the input unchanged", got)
 	}
 }

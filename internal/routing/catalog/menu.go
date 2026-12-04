@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -223,26 +224,33 @@ func parseMenuLine(line string, n int) (providers.OpencodeModel, error) {
 	return m, nil
 }
 
-// parseOpencodeJSON takes every databricks provider (by id or profile name); the provider id sets each model's routing.
+// parseOpencodeJSON takes every databricks provider (V2 `providers` or V1 `provider`) by id or profile name.
 func parseOpencodeJSON(data []byte) ([]providers.OpencodeModel, error) {
+	type ocProv struct {
+		NPM     string `json:"npm"`
+		Package string `json:"package"`
+		Models  map[string]struct {
+			Name string `json:"name"`
+		} `json:"models"`
+	}
 	var doc struct {
-		Provider map[string]struct {
-			NPM    string `json:"npm"`
-			Models map[string]struct {
-				Name string `json:"name"`
-			} `json:"models"`
-		} `json:"provider"`
+		Provider  map[string]ocProv `json:"provider"`
+		Providers map[string]ocProv `json:"providers"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("opencode.json: %w", err)
 	}
+	merged := make(map[string]ocProv, len(doc.Provider)+len(doc.Providers))
+	maps.Copy(merged, doc.Provider)
+	maps.Copy(merged, doc.Providers)
 	var out []providers.OpencodeModel
 	profiles := databricksProfileNames()
-	for _, pid := range slices.Sorted(maps.Keys(doc.Provider)) {
+	for _, pid := range slices.Sorted(maps.Keys(merged)) {
 		if !strings.Contains(pid, "databricks") && !namesProfile(pid, profiles) {
 			continue
 		}
-		prov := doc.Provider[pid]
+		prov := merged[pid]
+		pkg := cmp.Or(strings.TrimPrefix(prov.Package, "aisdk:"), prov.NPM)
 		for _, wire := range slices.Sorted(maps.Keys(prov.Models)) {
 			id := ID(wire)
 			if id == "" {
@@ -252,7 +260,7 @@ func parseOpencodeJSON(data []byte) ([]providers.OpencodeModel, error) {
 			if label == "" {
 				label = defaultMenuLabel(id)
 			}
-			out = append(out, providers.OpencodeModel{ID: id, Label: label, Responses: providerResponses(pid, prov.NPM)})
+			out = append(out, providers.OpencodeModel{ID: id, Label: label, Responses: providerResponses(pid, pkg)})
 		}
 	}
 	if len(out) == 0 {

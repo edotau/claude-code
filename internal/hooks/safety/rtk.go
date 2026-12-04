@@ -88,21 +88,26 @@ func rtkOpencodeEnvHit(in *core.Input) bool {
 	}
 	if raw := os.Getenv("OPENCODE_CONFIG_CONTENT"); raw != "" {
 		var cfg struct {
-			Permission any
-			Agent      map[string]struct{ Permission any }
+			Permission  any
+			Permissions any
+			Agent       map[string]struct{ Permission any }
+			Agents      map[string]struct{ Permissions any }
 		}
 		if json.Unmarshal([]byte(raw), &cfg) != nil {
 			return true
 		}
-		perms = append(perms, cfg.Permission)
+		perms = append(perms, cfg.Permission, cfg.Permissions)
 		for _, a := range cfg.Agent {
 			perms = append(perms, a.Permission)
+		}
+		for _, a := range cfg.Agents {
+			perms = append(perms, a.Permissions)
 		}
 	}
 	return slices.ContainsFunc(perms, func(perm any) bool { return !rtkOpencodeBashAllowsAll(perm) })
 }
 
-// rtkOpencodeBashAllowsAll: one opencode permission value leaves bash unset, "allow" or {"*":"allow"}.
+// rtkOpencodeBashAllowsAll: one V1 or V2 opencode permission value leaves bash/shell unset or allow-all.
 func rtkOpencodeBashAllowsAll(perm any) bool {
 	switch p := perm.(type) {
 	case nil:
@@ -113,8 +118,25 @@ func rtkOpencodeBashAllowsAll(perm any) bool {
 		bash, ok := p["bash"]
 		all, _ := bash.(map[string]any)
 		return !ok || bash == "allow" || len(all) == 1 && all["*"] == "allow"
+	case []any:
+		return rtkOpencodeV2RulesAllowShell(p)
 	}
 	return false
+}
+
+// rtkOpencodeV2RulesAllowShell is true when no V2 permission rule restricts shell/bash.
+func rtkOpencodeV2RulesAllowShell(rules []any) bool {
+	for _, item := range rules {
+		rule, ok := item.(map[string]any)
+		if !ok {
+			return false
+		}
+		act, _ := rule["action"].(string)
+		if (act == "*" || act == "bash" || act == "shell") && rule["effect"] != "allow" {
+			return false
+		}
+	}
+	return true
 }
 
 // rtkGatesAllow: every Bash PreToolUse module the agent runs allows in.

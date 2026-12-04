@@ -58,6 +58,11 @@ func v2Config(cfg map[string]any) {
 		cfg["commands"] = c
 		delete(cfg, "command")
 	}
+	if sm, ok := cfg["small_model"].(string); ok && sm != "" {
+		agents, _ := cfg["agents"].(map[string]any)
+		cfg["agents"] = mergeMaps(map[string]any{"title": map[string]any{"model": sm}}, agents)
+		delete(cfg, "small_model")
+	}
 	if s, ok := cfg["skills"].(map[string]any); ok {
 		if paths, ok := s["paths"]; ok {
 			cfg["skills"] = paths
