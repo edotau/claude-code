@@ -1,0 +1,130 @@
+package bank
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"go.yaml.in/yaml/v4"
+
+	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/platform/fsx"
+)
+
+// Apply writes a batch to the note files, then reindexes and regenerates MEMORY.md, so files and database agree.
+// It handles upsert, append, delete and reindex; prune and distil are jobs that produce such ops, not ops it runs.
+func (s *Store) Apply(ctx context.Context, b memo.Batch, maxIndexRows int) (memo.Batch, error) {
+	b.Status = status.JobFailed
+	for _, op := range b.Ops {
+		if err := s.applyOp(op); err != nil {
+			return b, err
+		}
+	}
+	stats, err := s.Reindex(ctx)
+	if err != nil {
+		return b, err
+	}
+	if _, err := s.WriteIndex(ctx, maxIndexRows); err != nil {
+		return b, err
+	}
+	b.Status, b.Outcome = status.JobPassed, status.OutcomeUnchanged
+	if stats.Changed+stats.Moved+stats.Removed > 0 {
+		b.Outcome = status.OutcomeChanged
+	}
+	return b, nil
+}
+
+// applyOp performs one file change inside the notes directory.
+func (s *Store) applyOp(op memo.Op) error {
+	rel := op.Path
+	if rel == "" && op.Note != nil {
+		rel = op.Note.Path
+	}
+	if rel == "" && op.Entry != nil {
+		rel = op.Entry.Path
+	}
+	if op.Kind == memo.OpReindex {
+		return nil
+	}
+	target := filepath.Join(s.dir, filepath.FromSlash(rel))
+	if in, err := fsx.Within(s.dir, target); rel == "" || err != nil || !in || !strings.HasSuffix(rel, ".md") {
+		return fmt.Errorf("bank: %s %q: the path must be a .md file inside the notes directory", op.Kind, rel)
+	}
+	switch {
+	case op.Kind == memo.OpUpsert && op.Note != nil:
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return fmt.Errorf("bank: %w", err)
+		}
+		return fsx.WriteAtomic(target, []byte(RenderNote(*op.Note)), 0o644)
+	case op.Kind == memo.OpAppend && op.Entry != nil:
+		return appendEntry(target, *op.Entry)
+	case op.Kind == memo.OpDelete:
+		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("bank: delete %s: %w", rel, err)
+		}
+		return nil
+	}
+	return fmt.Errorf("bank: %s on %q is not something Apply runs", op.Kind, rel)
+}
+
+// appendEntry adds an entry to the end of a bank file: a titled entry as a section, an untitled one as a bullet.
+func appendEntry(target string, e memo.Entry) error {
+	have, err := os.ReadFile(target)
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("bank: read %s: %w", target, err)
+	}
+	text := strings.TrimRight(string(have), "\n")
+	if text != "" {
+		text += "\n"
+	}
+	if e.Title != "" {
+		text += "\n## " + e.Title + "\n\n" + strings.TrimSpace(e.Body) + "\n"
+	} else {
+		text += "- " + strings.TrimSpace(e.Body) + "\n"
+	}
+	return fsx.WriteAtomic(target, []byte(text), 0o644)
+}
+
+// RenderNote writes a note in the native layout: name and description on top, everything else under metadata.
+func RenderNote(n memo.Note) string {
+	f := n.Frontmatter
+	meta := map[string]any{"type": string(f.Type)}
+	for k, v := range f.Extra {
+		meta[k] = v
+		if v == "true" || v == "false" {
+			meta[k] = v == "true" // the native loader reads pinned as a boolean
+		}
+	}
+	set := func(key string, vals []string) {
+		if len(vals) > 0 {
+			meta[key] = vals
+		}
+	}
+	if f.Repo != "" {
+		meta["repo"] = f.Repo
+	}
+	if f.Project != "" {
+		meta["project"] = f.Project
+	}
+	set("tags", f.Tags)
+	set("keywords", f.Keywords)
+	var about []string
+	for _, l := range n.CodeLinks {
+		about = append(about, l.String())
+	}
+	sort.Strings(about)
+	set("about", about)
+	head, err := yaml.Marshal(struct {
+		Name        string         `yaml:"name"`
+		Description string         `yaml:"description"`
+		Metadata    map[string]any `yaml:"metadata"`
+	}{f.Name, f.Description, meta})
+	if err != nil {
+		head = []byte("name: " + f.Name + "\n")
+	}
+	return "---\n" + string(head) + "---\n\n" + strings.TrimLeft(n.Body, "\n")
+}

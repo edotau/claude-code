@@ -1,0 +1,299 @@
+package bank
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"sort"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/platform/textx"
+)
+
+// Reciprocal rank fusion: each ranking adds weight/(rrfK+rank). Recency only orders notes another ranking found.
+const (
+	rrfK          = 60.0
+	lexWeight     = 1.0
+	graphWeight   = 1.0
+	scopeWeight   = 0.5
+	recencyWeight = 0.25
+	lexLimit      = 50
+	defaultLimit  = 5
+	maxTerms      = 24
+)
+
+// candidate is one note gathered by any ranking, before fusion.
+type candidate struct {
+	hit   memo.RecallHit
+	modNS int64
+	graph int // summed link weights: sym 3, file 2, pkg 1
+	scope int // summed scope weights: repo 2, project 2, keyword 1
+}
+
+// Recall fuses keyword, code-link, scope and recency rankings; it reads only, so it is safe on the prompt path.
+func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.RecallResult, error) {
+	res := memo.RecallResult{Request: req}
+	terms := queryTerms(req)
+	cands := map[string]*candidate{}
+	lex, err := s.lexical(ctx, terms, cands)
+	if err != nil {
+		return res, err
+	}
+	if err := s.byLinks(ctx, req, cands); err != nil {
+		return res, err
+	}
+	if err := s.byScopes(ctx, req, terms, cands); err != nil {
+		return res, err
+	}
+	dropped, err := s.finish(ctx, req, cands)
+	if err != nil {
+		return res, err
+	}
+	if dropped > 0 {
+		res.Notes = append(res.Notes, fmt.Sprintf("%d notes with stale code citations left out", dropped))
+	}
+	res.Hits = fuse(cands, lex)
+	limit := req.Limit
+	if limit <= 0 {
+		limit = defaultLimit
+	}
+	for i, h := range res.Hits {
+		size := len(h.Name) + len(h.Description) + len(h.Snippet)
+		if i >= limit || (req.MaxBytes > 0 && res.TotalBytes+size > req.MaxBytes) {
+			res.Hits, res.Truncated = res.Hits[:i], true
+			break
+		}
+		res.TotalBytes += size
+	}
+	return res, nil
+}
+
+// queryTerms lowercases and dedupes the query and keyword words, dropping one-letter tokens.
+func queryTerms(req memo.RecallRequest) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, t := range textx.Tokenize(req.Query + " " + strings.Join(req.Keywords, " ")) {
+		if len(t) > 1 && !seen[t] && len(out) < maxTerms {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// lexical runs the BM25 query (name x3, description x2, body x1) and returns the paths in rank order.
+func (s *Store) lexical(ctx context.Context, terms []string, cands map[string]*candidate) ([]string, error) {
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	quoted := make([]string, len(terms))
+	for i, t := range terms {
+		quoted[i] = `"` + t + `"`
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT d.path, snippet(docs_fts, 2, '', '', ' … ', 24)
+		FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid WHERE docs_fts MATCH ? AND d.kind = 'note'
+		ORDER BY bm25(docs_fts, 3.0, 2.0, 1.0) LIMIT ?`, strings.Join(quoted, " OR "), lexLimit)
+	if err != nil {
+		return nil, fmt.Errorf("bank: keyword recall: %w", err)
+	}
+	defer rows.Close()
+	var order []string
+	for rows.Next() {
+		var p, snip string
+		if err := rows.Scan(&p, &snip); err != nil {
+			return nil, err
+		}
+		get(cands, p).hit.Snippet = strings.Join(strings.Fields(snip), " ")
+		order = append(order, p)
+	}
+	return order, rows.Err()
+}
+
+// get returns the candidate for a path, creating it on first use.
+func get(cands map[string]*candidate, p string) *candidate {
+	c := cands[p]
+	if c == nil {
+		c = &candidate{hit: memo.RecallHit{DocID: memo.DocID(p), Path: p}}
+		cands[p] = c
+	}
+	return c
+}
+
+// codeRefs lists the graph ids the request touches: each active file, its package, each symbol and its package.
+func codeRefs(req memo.RecallRequest) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(ref string) {
+		if !seen[ref] {
+			seen[ref] = true
+			out = append(out, ref)
+		}
+	}
+	for _, p := range req.ActivePaths {
+		p = path.Clean(strings.TrimPrefix(p, "./"))
+		add("file:" + p)
+		add("pkg:" + path.Dir(p))
+	}
+	for _, id := range req.ActiveSymbols {
+		add(string(id))
+		if id.Kind() == graph.NodeSymbol {
+			if dot := strings.LastIndex(id.Value(), "."); dot > strings.LastIndex(id.Value(), "/") {
+				add("pkg:" + id.Value()[:dot])
+			}
+		}
+	}
+	return out
+}
+
+// byLinks scores notes that cite the code being touched; a symbol counts more than a file, a file more than a package.
+func (s *Store) byLinks(ctx context.Context, req memo.RecallRequest, cands map[string]*candidate) error {
+	refs := codeRefs(req)
+	if len(refs) == 0 {
+		return nil
+	}
+	args := make([]any, len(refs))
+	for i, r := range refs {
+		args[i] = r
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT doc, kind, target, line FROM links
+		WHERE kind IN ('pkg','file','sym') AND kind || ':' || target IN (`+marks(len(refs))+`)`, args...)
+	if err != nil {
+		return fmt.Errorf("bank: code-link recall: %w", err)
+	}
+	defer rows.Close()
+	weight := map[string]int{"sym": 3, "file": 2, "pkg": 1}
+	for rows.Next() {
+		var doc, kind, target string
+		var line int
+		if err := rows.Scan(&doc, &kind, &target, &line); err != nil {
+			return err
+		}
+		c := get(cands, doc)
+		c.graph += weight[kind]
+		c.hit.MatchedLinks = append(c.hit.MatchedLinks,
+			memo.LinkRef{Kind: memo.LinkKind(kind), Target: target, SourceDoc: memo.DocID(doc), Line: line})
+	}
+	return rows.Err()
+}
+
+// marks returns n comma-separated SQL placeholders.
+func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
+
+// byScopes scores notes scoped to the active repo or project, or tagged with a query term.
+func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []string, cands map[string]*candidate) error {
+	if req.Repo == "" && req.Project == "" && len(terms) == 0 {
+		return nil
+	}
+	args := []any{req.Repo, req.Project}
+	for _, t := range terms {
+		args = append(args, t)
+	}
+	keyword := "0"
+	if len(terms) > 0 {
+		keyword = "scope_val IN (" + marks(len(terms)) + ")"
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT doc, scope_kind FROM doc_scopes WHERE (scope_kind = 'repo' AND scope_val = ?)
+		OR (scope_kind = 'project' AND scope_val = ?) OR (scope_kind = 'keyword' AND `+keyword+`)`, args...)
+	if err != nil {
+		return fmt.Errorf("bank: scope recall: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var doc, kind string
+		if err := rows.Scan(&doc, &kind); err != nil {
+			return err
+		}
+		if kind == "keyword" {
+			get(cands, doc).scope++
+		} else if _, found := cands[doc]; found || len(terms) == 0 {
+			get(cands, doc).scope += 2 // repo or project alone lists a note only when there is no query to rank by
+		}
+	}
+	return rows.Err()
+}
+
+// finish fills each candidate's name, description and age, and drops other repos' notes and, unless asked, stale ones.
+func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[string]*candidate) (stale int, err error) {
+	if len(cands) == 0 {
+		return 0, nil
+	}
+	args := make([]any, 0, len(cands)+1)
+	args = append(args, req.Repo)
+	for p := range cands {
+		args = append(args, p)
+	}
+	var scratch memo.RecallHit
+	var modNS int64
+	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.name, d.description, d.mod_ns,
+		EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
+		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
+		  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?)
+		FROM docs d WHERE d.kind = 'note' AND d.path IN (`+marks(len(cands))+`)`, args...)
+	if err != nil {
+		return 0, fmt.Errorf("bank: read recalled notes: %w", err)
+	}
+	defer rows.Close()
+	kept := map[string]bool{}
+	for rows.Next() {
+		var p string
+		var isStale, otherRepo bool
+		if err := rows.Scan(&p, &scratch.Name, &scratch.Description, &modNS, &isStale, &otherRepo); err != nil {
+			return 0, err
+		}
+		have := cands[p]
+		have.hit.Name, have.hit.Description, have.modNS, have.hit.Stale = scratch.Name, scratch.Description, modNS, isStale
+		kept[p] = true
+		switch {
+		case otherRepo && req.Repo != "":
+			delete(cands, p)
+		case isStale && !req.IncludeStale:
+			delete(cands, p)
+			stale++
+		}
+	}
+	for p := range cands {
+		if !kept[p] {
+			delete(cands, p) // a bank file reached through a link or a scope
+		}
+	}
+	return stale, rows.Err()
+}
+
+// fuse turns the four rankings into one score per note and returns the hits best first.
+func fuse(cands map[string]*candidate, lex []string) []memo.RecallHit {
+	all := make([]*candidate, 0, len(cands))
+	for _, c := range cands {
+		all = append(all, c)
+	}
+	rank := func(less func(a, b *candidate) bool, has func(*candidate) bool, set func(*candidate, float64)) {
+		sort.SliceStable(all, func(i, j int) bool { return less(all[i], all[j]) })
+		n := 0
+		for _, c := range all {
+			if has(c) {
+				n++
+				set(c, 1/(rrfK+float64(n)))
+			}
+		}
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].hit.Path < all[j].hit.Path })
+	for i, p := range lex {
+		if c := cands[p]; c != nil {
+			c.hit.LexScore = lexWeight / (rrfK + float64(i+1))
+		}
+	}
+	rank(func(a, b *candidate) bool { return a.graph > b.graph }, func(c *candidate) bool { return c.graph > 0 },
+		func(c *candidate, v float64) { c.hit.GraphScore = graphWeight * v })
+	rank(func(a, b *candidate) bool { return a.scope > b.scope }, func(c *candidate) bool { return c.scope > 0 },
+		func(c *candidate, v float64) { c.hit.ScopeScore = scopeWeight * v })
+	rank(func(a, b *candidate) bool { return a.modNS > b.modNS }, func(*candidate) bool { return true },
+		func(c *candidate, v float64) { c.hit.Score = recencyWeight * v })
+	hits := make([]memo.RecallHit, 0, len(all))
+	for _, c := range all {
+		c.hit.Score += c.hit.LexScore + c.hit.GraphScore + c.hit.ScopeScore
+		hits = append(hits, c.hit)
+	}
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
+	return hits
+}
