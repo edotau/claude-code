@@ -1,0 +1,270 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	dbx "github.com/edotau/claude-code/internal/ops/databricks"
+	"github.com/edotau/claude-code/internal/platform/ansi"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/inventory"
+	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/store/vault"
+)
+
+// NewDatabricksVerb returns the top-level "databricks" verb for profile listing, checks and sign-in.
+func NewDatabricksVerb() Verb {
+	return Verb{
+		Name:    "databricks",
+		Summary: "list, check and sign in to Databricks workspace profiles",
+		Run:     runDatabricks,
+	}
+}
+
+var dbxValueFlags = []string{"profile", "format", "port", "vault", "config"}
+
+func runDatabricks(ctx context.Context, args []string, streams IO) int {
+	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+		name:       "databricks",
+		valueFlags: dbxValueFlags,
+		subs: map[string]subVerbHandler{
+			"profiles": runDbxProfiles,
+			"check":    runDbxCheck,
+			"login":    runDbxLogin,
+		},
+		usage: printDbxUsage,
+	})
+}
+
+func printDbxUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: claude-code databricks <subcommand> [flags]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Subcommands:")
+	fmt.Fprintln(w, "  profiles  list profiles from ~/.databrickscfg and the registry")
+	fmt.Fprintln(w, "  check     probe credentials and serving endpoints [--profile P | --all]")
+	fmt.Fprintln(w, "  login     user OAuth sign-in or SP credential check [--profile P] [--user]")
+}
+
+// dbxEnv is the vault (nil when unavailable and optional) and provider registry a subcommand needs.
+type dbxEnv struct {
+	store *vault.Store
+	reg   *registry.Registry
+}
+
+func openDbxEnv(ctx context.Context, vaultPath string, needVault bool) (dbxEnv, error) {
+	store, err := openVaultStore(ctx, vaultPath)
+	if err != nil {
+		if needVault {
+			return dbxEnv{}, fmt.Errorf("open vault: %w", err)
+		}
+		store = nil
+	}
+	reg, err := loadProviderRegistry(store)
+	if err != nil {
+		if store != nil {
+			_ = store.Close()
+		}
+		return dbxEnv{}, err
+	}
+	return dbxEnv{store: store, reg: reg}, nil
+}
+
+func (e dbxEnv) close() {
+	if e.store != nil {
+		_ = e.store.Close()
+	}
+}
+
+func dbxServedCache() *inventory.ServedCache {
+	return inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0)
+}
+
+func runDbxProfiles(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("databricks profiles", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	cfgPath := fs.String("config", "", "Databricks config path (default ~/.databrickscfg)")
+	vaultPath := fs.String("vault", "", "vault database path")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, usageLine(
+		"claude-code databricks profiles [--config <path>] [--format text|json]"))
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "databricks profiles", pos, *format); code != -1 {
+		return code
+	}
+	env, err := openDbxEnv(ctx, *vaultPath, false)
+	if err != nil {
+		return failRuntime(streams, "databricks profiles", err)
+	}
+	defer env.close()
+	infos, err := dbx.ProfilesWith(*cfgPath, env.reg)
+	if err != nil {
+		return failRuntime(streams, "databricks profiles", err)
+	}
+	if *format == "json" {
+		return writeJSONExit(streams, map[string]any{"schema": 1, "profiles": nonNilSlice(infos)})
+	}
+	writeLine(streams.Out, formatDbxProfiles(infos))
+	return ExitOK
+}
+
+func formatDbxProfiles(infos []dbx.ProfileInfo) string {
+	if len(infos) == 0 {
+		return "no Databricks profiles (add one to ~/.databrickscfg)"
+	}
+	rows := make([][]string, 0, len(infos))
+	for _, p := range infos {
+		state := "on"
+		if p.Disabled {
+			state = "off"
+		}
+		rows = append(rows, []string{
+			p.Name, dbxOrDash(p.Host), dbxOrDash(string(p.Auth)), dbxOrDash(string(p.Billing)),
+			dbxProfileSource(p), state,
+		})
+	}
+	tbl := ansi.Table{
+		Columns:  []string{"PROFILE", "HOST", "AUTH", "BILLING", "SOURCE", "STATE"},
+		Rows:     rows,
+		MaxWidth: 80,
+	}
+	return tbl.Render()
+}
+
+func dbxProfileSource(p dbx.ProfileInfo) string {
+	switch {
+	case p.InConfig && p.InRegistry:
+		return "both"
+	case p.InRegistry:
+		return "registry"
+	}
+	return "config"
+}
+
+func dbxOrDash(s string) string {
+	s = strings.TrimSpace(strings.TrimPrefix(s, "https://"))
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func runDbxCheck(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("databricks check", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	profile := fs.String("profile", "", "check only this profile")
+	all := fs.Bool("all", false, "check every configured profile (default)")
+	vaultPath := fs.String("vault", "", "vault database path")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, usageLine(
+		"claude-code databricks check [--profile P | --all] [--format text|json]"))
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "databricks check", pos, *format); code != -1 {
+		return code
+	}
+	if *all && *profile != "" {
+		fmt.Fprintln(streams.Err, "claude-code databricks check: --profile and --all are mutually exclusive")
+		return ExitUsage
+	}
+	env, err := openDbxEnv(ctx, *vaultPath, false)
+	if err != nil {
+		return failRuntime(streams, "databricks check", err)
+	}
+	defer env.close()
+	checks, err := execDbxCheck(ctx, env, *profile)
+	if err != nil {
+		return failRuntime(streams, "databricks check", err)
+	}
+	if *format == "json" {
+		data, err := dbx.FormatCheckJSON(checks)
+		if err != nil {
+			return failRuntime(streams, "databricks check", err)
+		}
+		_, _ = streams.Out.Write(data)
+		return ExitOK
+	}
+	writeLine(streams.Out, dbx.FormatCheckTableWithTheme(checks, ansi.ThemeFor(streams.Out)))
+	return ExitOK
+}
+
+func execDbxCheck(ctx context.Context, env dbxEnv, profile string) ([]dbx.ProfileCheck, error) {
+	acq := auth.NewAcquirer(env.store, nil)
+	cache := dbxServedCache()
+	if profile == "" {
+		return dbx.CheckAll(ctx, env.reg, acq, cache)
+	}
+	prov, prof, err := dbx.ResolveProfile(env.reg, route.ProfileID(profile))
+	if err != nil {
+		return nil, err
+	}
+	return []dbx.ProfileCheck{dbx.CheckProfile(ctx, prov, prof, acq, cache)}, nil
+}
+
+func runDbxLogin(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("databricks login", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var opts dbx.LoginOpts
+	fs.StringVar(&opts.Profile, "profile", "", "profile to sign in (required when several exist)")
+	fs.BoolVar(&opts.User, "user", false, "force the user OAuth (PKCE) flow")
+	fs.BoolVar(&opts.NoBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
+	fs.IntVar(&opts.Port, "port", 0, "local OAuth redirect port")
+	vaultPath := fs.String("vault", "", "vault database path")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, usageLine(
+		"claude-code databricks login [--profile P] [--user] [--no-browser] [--port N] [--format text|json]"))
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "databricks login", pos, *format); code != -1 {
+		return code
+	}
+	if opts.Port < 0 || opts.Port > 65535 {
+		fmt.Fprintf(streams.Err, "claude-code databricks login: invalid --port %d\n", opts.Port)
+		return ExitUsage
+	}
+	if opts.NoBrowser {
+		opts.OpenURL = func(authURL string) error {
+			fmt.Fprintf(streams.Err, "Open this URL to sign in:\n  %s\n", authURL)
+			return nil
+		}
+	}
+	env, err := openDbxEnv(ctx, *vaultPath, true)
+	if err != nil {
+		return failRuntime(streams, "databricks login", err)
+	}
+	defer env.close()
+	res, err := dbx.Login(ctx, env.reg, auth.NewAcquirer(env.store, nil), opts)
+	if err != nil {
+		return failRuntime(streams, "databricks login", err)
+	}
+	return renderDbxLogin(streams, res, *format)
+}
+
+func renderDbxLogin(streams IO, res dbx.LoginResult, format string) int {
+	if format == "json" {
+		data, err := dbx.FormatLoginJSON(res)
+		if err != nil {
+			return failRuntime(streams, "databricks login", err)
+		}
+		_, _ = streams.Out.Write(data)
+		return ExitOK
+	}
+	fmt.Fprintf(streams.Out, "signed in: %s (%s)  auth: %s\n", res.Profile, dbxOrDash(res.Host), res.Auth)
+	fmt.Fprintf(streams.Out, "identity: %s  source: %s\n", dbxOrDash(res.Identity), dbxOrDash(res.Source))
+	if !res.ExpiresAt.IsZero() {
+		fmt.Fprintf(streams.Out, "expires: %s\n", res.ExpiresAt.Local().Format("2006-01-02 15:04"))
+	}
+	if res.Fingerprint != "" {
+		fmt.Fprintf(streams.Out, "fingerprint: %s\n", res.Fingerprint)
+	}
+	return ExitOK
+}
