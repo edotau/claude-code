@@ -703,7 +703,7 @@ func (d *reviewLoop) triage(ctx context.Context, stat *loopRoundStat, open []rou
 		changed = append(changed, f)
 	}
 	if slices.Sort(changed); len(changed) > 0 {
-		return nil, fmt.Errorf("the read-only triage changed %s", strings.Join(slices.Compact(changed), ", "))
+		return nil, fmt.Errorf("the read-only triage changed %s", strings.Join(changed, ", "))
 	}
 	return outs, nil
 }
@@ -1158,7 +1158,8 @@ func loopText(st *reviewFile, out reviewLoopOut) string {
 
 // spawnReviewLoop detaches this same loop (minus --background) as one job the caller reads with agents result -f.
 func spawnReviewLoop(o ReviewLoopOptions) int {
-	return spawnJob("review loop", cmp.Or(o.Fixer, agentid.Claude), fmt.Sprintf("review loop --mode %s, %d round(s)", o.Mode, o.Rounds),
+	return spawnJob("review loop", agent.RunOptions{Agent: cmp.Or(o.Fixer, agentid.Claude),
+		Prompt: fmt.Sprintf("review loop --mode %s, %d round(s)", o.Mode, o.Rounds)},
 		fmt.Sprintf("round 0/%d", o.Rounds), o.Format, func(id string) ([]string, []string) {
 			argv := append([]string{"review", "loop"}, slices.DeleteFunc(slices.Clone(o.Args), isBackgroundFlag)...)
 			return append(argv, "--job", id), nil

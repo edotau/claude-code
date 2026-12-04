@@ -175,15 +175,15 @@ func (d *reviewLoop) finalOutcome(stop string) pipeline.StageOutcome {
 
 // dispatchResults reports each reviewer's own open findings; the stage outcome comes from the round (see stageRunner).
 func (d *reviewLoop) dispatchResults(dispatches []pipeline.ResolvedDispatch) []pipeline.DispatchResult {
-	open := d.openFindings()
+	counts := map[string]int{}
+	for _, f := range d.openFindings() {
+		counts[findingReviewer(f.ID)]++
+	}
 	results := make([]pipeline.DispatchResult, len(dispatches))
 	for i, dp := range dispatches {
-		out := pipeline.StageOutcome{Status: pipeline.StatusPassed}
-		for _, f := range open {
-			if findingReviewer(f.ID) == dp.ID {
-				out.FindingsOpen++
-				out.Status = pipeline.StatusFailed
-			}
+		out := pipeline.StageOutcome{Status: pipeline.StatusPassed, FindingsOpen: counts[dp.ID]}
+		if out.FindingsOpen > 0 {
+			out.Status = pipeline.StatusFailed
 		}
 		results[i] = pipeline.DispatchResult{DispatchID: dp.ID, Outcome: out}
 	}
@@ -259,7 +259,7 @@ func competeFix(ctx context.Context, d *reviewLoop, stat *loopRoundStat, open []
 	cands := make([]fixCandidate, len(fixStrategies))
 	var wg sync.WaitGroup
 	for i, s := range fixStrategies {
-		wg.Go(func() { cands[i] = runCandidate(ctx, d, s.name, s.brief, head, open) })
+		wg.Go(func() { cands[i] = d.runCandidate(ctx, s.name, s.brief, head, open) })
 	}
 	wg.Wait()
 	var passed []fixCandidate
@@ -284,7 +284,7 @@ func competeFix(ctx context.Context, d *reviewLoop, stat *loopRoundStat, open []
 }
 
 // runCandidate fixes the findings under one strategy in a fresh worktree; err is set when the fixer or the gate failed.
-func runCandidate(ctx context.Context, d *reviewLoop, name, brief, head string, open []roundFinding) fixCandidate {
+func (d *reviewLoop) runCandidate(ctx context.Context, name, brief, head string, open []roundFinding) fixCandidate {
 	c := fixCandidate{name: name}
 	_, main := paths.CheckoutOf(d.root)
 	parent := filepath.Join(paths.LaneRoot(main), ".compete")

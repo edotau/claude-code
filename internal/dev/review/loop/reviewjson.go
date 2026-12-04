@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/hooks/quality"
@@ -238,7 +237,7 @@ func withVerdictFor(env reviewEnvelope, spec bool) reviewEnvelope {
 
 func reviewFormatArgsFor(name string, args []string, structured, spec bool) []string {
 	flags := []string{"--format", "json"}
-	if structured && agent.SchemaFor(name).Eng().Caps().OutputSchema == agent.Native {
+	if structured && nativeSchema(name) {
 		schema := reviewFindingsSchema
 		if spec {
 			schema = specReviewSchema
@@ -289,7 +288,7 @@ func parseReviewEnvelopeFor(data []byte, rc int, note io.Writer, spec bool) (rev
 		return env, rc, fmt.Errorf("review envelope: %w", err)
 	}
 	schemaError := env.Error != nil && env.Error.Kind == "schema"
-	if !schemaError && agent.SchemaFor(cmp.Or(env.Runner, env.Agent)).Eng().Caps().OutputSchema != agent.Native && len(env.Structured) == 0 {
+	if !schemaError && !nativeSchema(cmp.Or(env.Runner, env.Agent)) && len(env.Structured) == 0 {
 		return env, rc, nil
 	}
 	if env.Error != nil && !schemaError {
@@ -344,10 +343,7 @@ func reviewPartAnswer(ctx context.Context, name string, args []string, o ReviewO
 		}
 		return "", wire.Usage{}, helpReviewError(err)
 	}
-	usage := wire.Usage{}
-	if env.Usage != nil {
-		usage = *env.Usage
-	}
+	usage := env.Usage.Value()
 	if o.Format == "json" {
 		parsed, code, err := parseReviewEnvelopeFor(out.Bytes(), rc, reviewNote(rc), spec)
 		if err != nil {

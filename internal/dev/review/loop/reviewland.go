@@ -342,10 +342,7 @@ func printLoopTrainOutcomes(out io.Writer, res train.EnqueueResult) {
 }
 
 func shortOID(oid string) string {
-	if len(oid) > 8 {
-		return oid[:8]
-	}
-	return oid
+	return oid[:min(8, len(oid))]
 }
 
 func findOutcome(outcomes []train.Outcome, laneName string) (train.Outcome, bool) {
@@ -486,9 +483,6 @@ func hasConflictMarker(path string) bool {
 		if strings.HasPrefix(line, "<<<<<<<") || strings.HasPrefix(line, "=======") || strings.HasPrefix(line, ">>>>>>>") {
 			return true
 		}
-	}
-	if err := sc.Err(); err != nil {
-		return false
 	}
 	return false
 }

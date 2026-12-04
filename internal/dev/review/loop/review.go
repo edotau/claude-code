@@ -390,21 +390,22 @@ func printMerged(adversarial bool, parts []part, answers []string) error {
 
 // spawnSplitReview detaches this same review (minus --background) as one job that runs the parts in order.
 func spawnSplitReview(name string, args []string, n int, format string) int {
-	return spawnJob(name+" review", name, fmt.Sprintf("%s review split into %d parts", name, n), fmt.Sprintf("part 0/%d", n),
-		format, func(id string) ([]string, []string) {
+	return spawnJob(name+" review", agent.RunOptions{Agent: name, Prompt: fmt.Sprintf("%s review split into %d parts", name, n)},
+		fmt.Sprintf("part 0/%d", n), format, func(id string) ([]string, []string) {
 			return append([]string{name, "review"}, slices.DeleteFunc(slices.Clone(args), isBackgroundFlag)...),
 				[]string{reviewJobEnv + "=" + id}
 		})
 }
 
 // spawnJob records a background job, spawns the child argv(id) returns and reports its id; who tags errors.
-func spawnJob(who, agentName, prompt, progress, format string, argv func(id string) ([]string, []string)) int {
+func spawnJob(who string, opts agent.RunOptions, progress, format string, argv func(id string) ([]string, []string)) int {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return helptext.Fail("%s: %v", who, err)
 	}
 	ctx := context.Background()
-	rec, err := ask.NewClient().Record(ctx, agent.RunOptions{Agent: agentName, Prompt: prompt, WorkDir: cwd, Background: true}, nil)
+	opts.WorkDir, opts.Background = cwd, true
+	rec, err := ask.NewClient().Record(ctx, opts, nil)
 	if err != nil {
 		return helptext.Fail("%s: %v", who, err)
 	}
@@ -435,10 +436,7 @@ func isBackgroundFlag(a string) bool {
 func finishSplitReview(parent *agent.Record, err error) int {
 	if parent != nil {
 		parent.Progress = ""
-		result := wire.Result{}
-		if parent.Usage != nil {
-			result.Usage = *parent.Usage
-		}
+		result := wire.Result{Usage: parent.Usage.Value()}
 		parent.Finish(result, err, time.Since(parent.Time))
 		if serr := parent.Save(); serr != nil {
 			fmt.Fprintf(os.Stderr, "review: job record not saved: %v\n", serr)
@@ -505,7 +503,7 @@ func pickReviewers(authorModel string, hops []Reviewer, n int) []Reviewer {
 		}
 		out = append(out, r)
 		fam := router.ReviewFamily(r.Agent, r.Model)
-		pool = slices.DeleteFunc(slices.Clone(pool), func(h Reviewer) bool { return router.ReviewFamily(h.Agent, h.Model) == fam })
+		pool = slices.DeleteFunc(pool, func(h Reviewer) bool { return router.ReviewFamily(h.Agent, h.Model) == fam })
 	}
 	return out
 }
