@@ -1,13 +1,17 @@
 package opencode
 
 import (
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,11 +20,11 @@ import (
 
 // OpencodeConn is one stored opencode connection; it never carries a credential value.
 type OpencodeConn struct {
-	// always "credential" (an auth.json entry)
+	// "credential" for a stored login
 	Kind string
-	// the integration ID
+	// the connection ID (the integration ID on V1)
 	ID string
-	// "OAuth" | "API key"
+	// the connection label ("OAuth" | "API key" on V1)
 	Label string
 	// "oauth" | "key"
 	Method string
@@ -34,19 +38,33 @@ type OpencodeIntegration struct {
 
 var opencodeAuthMemo = paths.NewMemo[string, []OpencodeIntegration]("opencode-auth")
 
-// opencodeAuthRetry is how long a failed auth.json read is reused, so callers in one menu pass read it once.
+// opencodeAuthRetry is how long a failed auth read is reused, so callers in one menu pass read it once.
 const opencodeAuthRetry = 30 * time.Second
 
-// OpencodeAuth caches the sorted logins in auth.json per file state.
+// OpencodeAuth caches sorted logins: V1 by auth.json state, V2 briefly via its secret-free CLI.
 func OpencodeAuth() ([]OpencodeIntegration, error) {
+	bin, major, err := opencodeAuthVersion()
+	if err != nil {
+		return nil, err
+	}
 	file, key := opencodeAuthKeys()
+	if major == 2 {
+		// V2 imports auth.json once; neither it nor its mtime tracks SQLite logins.
+		key = "v2\x00" + bin + "\x00" + fileStamp(bin) + "\x00" + paths.OpencodeDataDir() + "\x00" + os.Getenv("OPENCODE_DB")
+	}
 	keep := func(_ []OpencodeIntegration, err error) time.Duration {
 		if err != nil {
 			return opencodeAuthRetry
 		}
+		if major == 2 {
+			return ownLoginTTL
+		}
 		return 0
 	}
 	ints, err := opencodeAuthMemo.Do(key, keep, func() ([]OpencodeIntegration, error) {
+		if major == 2 {
+			return readOpencodeAuthList(bin)
+		}
 		ints, err := readOpencodeAuthJSON(file)
 		if errors.Is(err, os.ErrNotExist) {
 			err = nil
@@ -54,6 +72,70 @@ func OpencodeAuth() ([]OpencodeIntegration, error) {
 		return ints, err
 	})
 	return cloneOpencodeIntegrations(ints), err
+}
+
+var opencodeAuthVersionMemo = paths.NewMemo[string, int]("opencode-auth-version")
+
+// opencodeAuthVersion probes the installed binary, memoized by executable state.
+func opencodeAuthVersion() (bin string, major int, err error) {
+	bin, err = paths.AgentBin("opencode")
+	if err != nil {
+		// With no installed binary, retain V1's offline auth.json inspection.
+		return "", 1, nil
+	}
+	major, err = opencodeAuthVersionMemo.Do(bin+"\x00"+fileStamp(bin), func(_ int, err error) time.Duration {
+		if err != nil {
+			return opencodeAuthRetry
+		}
+		return 0
+	}, func() (int, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, bin, "--version").Output()
+		if err != nil {
+			return 0, fmt.Errorf("opencode --version: %w", err)
+		}
+		first, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(string(out)), "v"), ".")
+		major, err := strconv.Atoi(first)
+		if err != nil || (major != 1 && major != 2) {
+			return 0, errors.New("opencode --version: expected a 1.x or 2.x version")
+		}
+		return major, nil
+	})
+	return bin, major, err
+}
+
+// readOpencodeAuthList reads V2's connection metadata, never credential values or raw output in errors.
+func readOpencodeAuthList(bin string) ([]OpencodeIntegration, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	data, err := exec.CommandContext(ctx, bin, "auth", "list", "--format", "json").Output()
+	if err != nil {
+		return nil, fmt.Errorf("opencode auth list: %w", err)
+	}
+	var rows []struct {
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		Connections []struct {
+			Type   string `json:"type"`
+			ID     string `json:"id"`
+			Label  string `json:"label"`
+			Method string `json:"method"`
+		} `json:"connections"`
+	}
+	if err := json.Unmarshal(data, &rows); err != nil {
+		return nil, errors.New("opencode auth list: invalid JSON connection list")
+	}
+	var ints []OpencodeIntegration
+	for _, row := range rows {
+		in := OpencodeIntegration{ID: row.ID, Name: row.Name}
+		for _, conn := range row.Connections {
+			in.Conns = append(in.Conns, OpencodeConn{Kind: conn.Type, ID: conn.ID, Label: conn.Label, Method: conn.Method})
+		}
+		ints = append(ints, in)
+	}
+	slices.SortFunc(ints, func(a, b OpencodeIntegration) int { return cmp.Compare(a.ID, b.ID) })
+	return ints, nil
 }
 
 func cloneOpencodeIntegrations(ints []OpencodeIntegration) []OpencodeIntegration {
@@ -73,6 +155,7 @@ func opencodeAuthKeys() (file, key string) {
 // InvalidateOpencodeAuth drops the cached logins; call after a login or logout.
 func InvalidateOpencodeAuth() {
 	opencodeAuthMemo.Drop()
+	opencodeAuthVersionMemo.Drop()
 	ownLogin.Drop()
 }
 
@@ -123,7 +206,7 @@ func listOpencodeLogins() []string {
 	return names
 }
 
-// opencodeLoginsErr is listOpencodeLogins plus the read error, so an unreadable auth.json is not read as logged out.
+// opencodeLoginsErr is listOpencodeLogins plus the read error, so a failed read is not read as logged out.
 func opencodeLoginsErr() ([]string, error) {
 	ints, err := OpencodeAuth()
 	var names []string
@@ -146,3 +229,29 @@ func OpencodeLogoutArgv(id string) ([]string, error) {
 
 // opencodeAuthFile is $XDG_DATA_HOME/opencode/auth.json (default ~/.local/share), opencode 1.x's login store.
 func opencodeAuthFile() string { return filepath.Join(paths.OpencodeDataDir(), "auth.json") }
+
+// OpencodeCopilotToken is the GitHub token behind opencode 1.x's own Copilot sign-in (auth.json), "" when it has none.
+func OpencodeCopilotToken() string {
+	// Token consumers: menu.opencodeAccountLine (GitHub lookup), menu.ocSignInPin (V1 re-login comparison).
+	_, major, err := opencodeAuthVersion()
+	if err != nil || major != 1 {
+		// V2 exposes no tokens; its stale auth.json import must not supply one.
+		return ""
+	}
+	data, err := os.ReadFile(opencodeAuthFile())
+	if err != nil {
+		return ""
+	}
+	var m map[string]struct {
+		Refresh string `json:"refresh"`
+	}
+	if json.Unmarshal(data, &m) != nil {
+		return ""
+	}
+	for k, v := range m {
+		if strings.TrimSuffix(k, "/") == "github-copilot" && v.Refresh != "" {
+			return v.Refresh
+		}
+	}
+	return ""
+}

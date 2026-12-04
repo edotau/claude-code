@@ -255,26 +255,6 @@ func OpencodeCopilotLoginPresent() bool {
 	return slices.Contains(listOpencodeLogins(), "github-copilot")
 }
 
-// OpencodeCopilotToken is the GitHub token behind opencode 1.x's own Copilot sign-in (auth.json), "" when it has none.
-func OpencodeCopilotToken() string {
-	data, err := os.ReadFile(opencodeAuthFile())
-	if err != nil {
-		return ""
-	}
-	var m map[string]struct {
-		Refresh string `json:"refresh"`
-	}
-	if json.Unmarshal(data, &m) != nil {
-		return ""
-	}
-	for k, v := range m {
-		if strings.TrimSuffix(k, "/") == "github-copilot" && v.Refresh != "" {
-			return v.Refresh
-		}
-	}
-	return ""
-}
-
 // opencodeCopilotModelIDs resolves pin-aware sonnet/haiku IDs under github-copilot; false if either alias is missing.
 func opencodeCopilotModelIDs(reg *providers.Registry) (main, small string, ok bool) {
 	p, found := reg.LoginProfile("github", "copilot")
