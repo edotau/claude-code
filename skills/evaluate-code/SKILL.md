@@ -117,9 +117,9 @@ levels (`internal/platform/severity`): `rules/quality.md` → Completion.
 - **Rounds:** 1 by default (`--rounds`, cap 3), stopping at the first clean round; one loop per lane, never re-run to
   chase clean: open findings go to main, which fixes them and runs one `--phase final` round. After a non-clean round
   the fixer re-reads every open finding and fixes or contests it (cite) before the next round; in a linked lane the
-  loop commits only that pass's edits (`fix(review): round N fixes`). Each round runs 2 other-family reviewers at once (3 when the diff spans
-  4+ Go packages or touches safety hooks or settings); Go merges findings. Round 1 runs `skills/simplify/SKILL.md`
-  first. Reviewers see only the diff, `--context` files and the settled list.
+  loop commits only that pass's edits (`fix(review): round N fixes`). Each round runs 2 other-family reviewers at
+  once (3 when the diff spans 4+ Go packages or touches safety hooks or settings); Go merges findings. Round 1 runs
+  `skills/simplify/SKILL.md` first. Reviewers see only the diff, `--context` files and the settled list.
 - **Reviewer routing:** reviewers follow the session pool (overlay `pool`, else `routing.pool`), e.g.
   `COWORKER_OVERLAY='{"pool":"databricks"}'` leads every hop on a Databricks row. Gemini reviewers get a 600s timeout;
   a cut-off reviewer's findings lines are kept and marked partial. A failed reviewer (not a canceled spare) files a
