@@ -92,17 +92,18 @@ func ownerChain(owner int) map[int]bool {
 }
 
 // Claim records the written path (a Bash command's sed -i, redirect or tee targets too) and each path `git add` staged.
-func Claim(in *core.Input) core.Result {
+func Claim(in *core.Input) (res core.Result) {
 	if in.SessionID == "" {
 		return core.Result{}
 	}
 	staged := false
 	if isBash(in) {
-		stopDirectTimer(in)
+		timerErr := stopDirectTimer(in)
 		staged = gitStageCmd.MatchString(in.ToolCommand())
 		if !staged && !core.MayWrite(in.ToolCommand()) {
-			return core.Result{}
+			return core.WithStderr(core.Result{}, timerErr)
 		}
+		defer func() { res = core.WithStderr(res, timerErr) }()
 	} else if in.ToolFailed() {
 		return core.Result{} // a failed edit changed nothing
 	}

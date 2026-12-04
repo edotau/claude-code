@@ -52,14 +52,14 @@ type routeCache struct {
 func routeCacheFile(session string) string { return directTimerFile(session) + ".route" }
 
 // cachedRoute reuses a decided route for unchanged files, lanes and queue for a minute (accepted staleness, R22).
-func cachedRoute(ctx context.Context, session, live string, hits []string) route {
+func cachedRoute(ctx context.Context, session, live string, hits []string) (route, error) {
 	ctx, cancel := context.WithTimeout(ctx, routeBudget)
 	defer cancel()
 	files, unsure := pendingFiles(ctx, live, hits)
 	key, keyOK := routeKey(ctx, live, files)
 	file := routeCacheFile(session)
 	if c, ok := readRouteCache(file, key); ok && keyOK && len(unsure) == 0 {
-		return c
+		return c, nil
 	}
 	metas, queued, laneErr := laneState(ctx, live)
 	r := decideRoute(files, unsure)
@@ -67,11 +67,27 @@ func cachedRoute(ctx context.Context, session, live string, hits []string) route
 	if ctx.Err() != nil {
 		r.Unsure = append(r.Unsure, "the check ran out of time before it finished")
 	}
-	if raw, err := json.Marshal(routeCache{Key: key, At: time.Now().Unix(), Route: r}); err == nil {
-		_ = os.MkdirAll(filepath.Dir(file), 0o700)
-		_ = paths.AtomicWriteNoSync(file, raw, 0o600)
+	raw, err := json.Marshal(routeCache{Key: key, At: time.Now().Unix(), Route: r})
+	if err == nil {
+		err = writeRouteState(file, raw)
 	}
-	return r
+	return r, routeErr("could not cache the route", err)
+}
+
+// writeRouteState writes one direct-or-lane state file, creating its directory.
+func writeRouteState(file string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return paths.AtomicWriteNoSync(file, b, 0o600)
+}
+
+// routeErr is a non-blocking direct-or-lane warning for err; nil for nil.
+func routeErr(what string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("direct-or-lane: WARNING — %s: %w", what, err)
 }
 
 // readRouteCache is the cached route for key when it is fresh and decided (a lane reason, or no unsure reason).
@@ -249,15 +265,10 @@ func liveBranch(ctx context.Context, live string) string {
 }
 
 // routeNote is the direct or ask note, once per session per outcome; "" defers to the lane note.
-func routeNote(ctx context.Context, in *core.Input, live string, r route) string {
-	if len(r.Lane) > 0 || len(r.Unsure) > 0 {
-		_ = os.Remove(directTimerFile(in.SessionID)) // a later direct commit must not absorb lane or idle time
-	}
+func routeNote(ctx context.Context, in *core.Input, live string, r route) (string, error) {
+	errs := syncDirectTimer(in.SessionID, live, r)
 	if len(r.Lane) > 0 {
-		return ""
-	}
-	if len(r.Unsure) == 0 {
-		startDirectTimer(in.SessionID, live, len(r.Files)) // per task, apart from the once-per-session note
+		return "", errs
 	}
 	est, rows, measured := lane.RouteEstimate(lane.RouteLane, lane.LoadFactor(ctx))
 	source := fmt.Sprintf("load-scaled median of %d recorded lanes", rows)
@@ -274,10 +285,12 @@ func routeNote(ctx context.Context, in *core.Input, live string, r route) string
 		note = fmt.Sprintf("direct-or-lane: unsure (%s). Ask the owner with AskUserQuestion: worktree (about %s, %s) "+
 			"or direct on %s.", strings.Join(r.Unsure, "; "), est, source, branch)
 	}
-	if added, err := core.SeenAdd(routeSeenKind, in.SessionID, key); err != nil || !added {
-		return ""
+	added, err := core.SeenAdd(routeSeenKind, in.SessionID, key)
+	errs = errors.Join(errs, routeErr("could not record the note as shown", err))
+	if err != nil || !added {
+		return "", errs
 	}
-	return note
+	return note, errs
 }
 
 // agentsRouteVerdict is agents mode's main-session note: direct or ask as in lanes mode, a lane once per reason set.
@@ -287,12 +300,14 @@ func agentsRouteVerdict(ctx context.Context, in *core.Input, cmd string, edits [
 		return core.Result{}
 	}
 	hits = slices.Compact(slices.Sorted(slices.Values(hits)))
-	r := cachedRoute(ctx, in.SessionID, live, hits)
+	r, cacheErr := cachedRoute(ctx, in.SessionID, live, hits)
 	if len(r.Lane) == 0 {
-		return core.Result{Context: routeNote(ctx, in, live, r)}
+		note, err := routeNote(ctx, in, live, r)
+		return core.WithStderr(core.Result{Context: note}, errors.Join(cacheErr, err))
 	}
-	if added, err := core.SeenAdd(routeSeenKind, in.SessionID, "lane|"+live+"|"+strings.Join(r.Lane, ";")); err != nil || !added {
-		return core.Result{}
+	added, err := core.SeenAdd(routeSeenKind, in.SessionID, "lane|"+live+"|"+strings.Join(r.Lane, ";"))
+	if err != nil || !added {
+		return core.WithStderr(core.Result{}, errors.Join(cacheErr, routeErr("could not record the note as shown", err)))
 	}
 	create, _ := laneTarget(live, hits[0], in.SessionID+"/"+in.AgentID)
 	return core.Result{Context: "direct-or-lane: use a lane because " + strings.Join(r.Lane, "; ") + ": " + create}
@@ -311,49 +326,74 @@ func directTimerFile(session string) string {
 	return filepath.Join(paths.StateDir(), "direct-or-lane", worktree.SessionSlug(session))
 }
 
-func startDirectTimer(session, live string, files int) {
-	file := directTimerFile(session)
-	if raw, err := os.ReadFile(file); err == nil {
-		f := strings.SplitN(string(raw), " ", 3)
-		if len(f) != 3 {
-			return
-		}
-		if n, err := strconv.Atoi(f[1]); err != nil || n >= files {
-			return
-		}
-		_ = paths.AtomicWriteNoSync(file, fmt.Appendf(nil, "%s %d %s", f[0], files, f[2]), 0o600)
-		return
+// syncDirectTimer starts the timer on a direct route, else clears it so a direct commit never absorbs lane time.
+func syncDirectTimer(session, live string, r route) error {
+	if len(r.Lane) == 0 && len(r.Unsure) == 0 {
+		return routeErr("could not start the direct timer", startDirectTimer(session, live, len(r.Files)))
 	}
-	_ = os.MkdirAll(filepath.Dir(file), 0o700)
-	_ = paths.AtomicWriteNoSync(file, fmt.Appendf(nil, "%d %d %s", time.Now().Unix(), files, live), 0o600)
+	if err := os.Remove(directTimerFile(session)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return routeErr("could not clear the direct timer", err)
+	}
+	return nil
 }
 
-// stopDirectTimer, after a successful git commit in the timed checkout, records the direct row and clears the timer.
-func stopDirectTimer(in *core.Input) {
-	if in.ToolFailed() || !core.GitCommitCmd().MatchString(in.ToolCommand()) {
-		return
+func startDirectTimer(session, live string, files int) error {
+	file := directTimerFile(session)
+	raw, err := os.ReadFile(file)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	file := directTimerFile(in.SessionID)
+	if err == nil {
+		f := strings.SplitN(string(raw), " ", 3)
+		if len(f) != 3 {
+			return fmt.Errorf("malformed timer %s", file)
+		}
+		if n, err := strconv.Atoi(f[1]); err != nil || n >= files {
+			return err
+		}
+		return paths.AtomicWriteNoSync(file, fmt.Appendf(nil, "%s %d %s", f[0], files, f[2]), 0o600)
+	}
+	return writeRouteState(file, fmt.Appendf(nil, "%d %d %s", time.Now().Unix(), files, live))
+}
+
+// readDirectTimer parses directTimerFile's "<unix start> <files> <live root>".
+func readDirectTimer(file string) (start int64, files int, root string, err error) {
 	raw, err := os.ReadFile(file)
 	if err != nil {
-		return
+		return 0, 0, "", err
 	}
 	f := strings.SplitN(string(raw), " ", 3)
 	if len(f) != 3 {
-		_ = os.Remove(file)
-		return
+		return 0, 0, "", fmt.Errorf("malformed timer %s", file)
+	}
+	start, err1 := strconv.ParseInt(f[0], 10, 64)
+	files, err2 := strconv.Atoi(f[1])
+	return start, files, f[2], errors.Join(err1, err2)
+}
+
+// stopDirectTimer, after a successful git commit in the timed checkout, records the direct row and clears the timer.
+func stopDirectTimer(in *core.Input) error {
+	if in.ToolFailed() || !core.GitCommitCmd().MatchString(in.ToolCommand()) {
+		return nil
+	}
+	file := directTimerFile(in.SessionID)
+	start, files, root, err := readDirectTimer(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return routeErr("dropped an unreadable direct timer", errors.Join(err, os.Remove(file)))
 	}
 	committed := shell.EachGit(in.ToolCommand(), in.CWD, func(target, verb string, _ []string) bool {
 		top, _ := paths.CheckoutOf(target)
-		return verb == "commit" && paths.SamePath(top, f[2])
+		return verb == "commit" && paths.SamePath(top, root)
 	})
-	start, err1 := strconv.ParseInt(f[0], 10, 64)
-	files, err2 := strconv.Atoi(f[1])
-	if !committed || err1 != nil || err2 != nil {
-		return
+	if !committed {
+		return nil
 	}
+	var errs error
 	if wall := time.Since(time.Unix(start, 0)); wall < routeTimerMax {
-		_ = lane.AppendRouteTime(lane.RouteDirect, files, wall)
+		errs = routeErr("could not record the direct row", lane.AppendRouteTime(lane.RouteDirect, files, wall))
 	}
-	_ = os.Remove(file)
+	return errors.Join(errs, routeErr("could not clear the direct timer", os.Remove(file)))
 }

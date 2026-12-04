@@ -332,7 +332,7 @@ func laneVerdict(ctx context.Context, in *core.Input, cmd string, edits []string
 }
 
 // liveVerdict is laneVerdict's harness-checkout half.
-func liveVerdict(ctx context.Context, in *core.Input, cmd string, edits []string, live string) core.Result {
+func liveVerdict(ctx context.Context, in *core.Input, cmd string, edits []string, live string) (res core.Result) {
 	hits, err := liveTracked(ctx, in, cmd, live, edits)
 	if len(hits) == 0 {
 		if err = cmp.Or(err, ctx.Err()); err != nil {
@@ -343,9 +343,12 @@ func liveVerdict(ctx context.Context, in *core.Input, cmd string, edits []string
 	hits = slices.Compact(slices.Sorted(slices.Values(hits)))
 	var r route // leaves run in parallel, so they always get the lane note
 	if in.AgentID == "" {
-		if r = cachedRoute(ctx, in.SessionID, live, hits); len(r.Lane) == 0 {
-			return core.Result{Context: routeNote(ctx, in, live, r)}
+		var cacheErr error
+		if r, cacheErr = cachedRoute(ctx, in.SessionID, live, hits); len(r.Lane) == 0 {
+			note, err := routeNote(ctx, in, live, r)
+			return core.WithStderr(core.Result{Context: note}, errors.Join(cacheErr, err))
 		}
+		defer func() { res = core.WithStderr(res, cacheErr) }()
 	}
 	names := make([]string, 0, claimShown)
 	for _, p := range hits[:min(len(hits), claimShown)] {
