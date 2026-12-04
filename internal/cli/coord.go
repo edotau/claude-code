@@ -24,7 +24,7 @@ func NewCoordVerb() Verb {
 }
 
 var coordValueFlags = []string{
-	"from", "format", "type", "limit", "kind", "holder", "agent-id", "session", "subject", "log", "actor",
+	"from", "format", "type", "limit", "kind", "holder", "agent-id", "session", "subject", "log", "actor", "to", "text",
 }
 
 func runCoord(ctx context.Context, args []string, streams IO) int {
@@ -57,9 +57,12 @@ func openCoordStore() *coord.Store {
 
 // --- coord msg ---
 
+// coordMsgSchema versions the read/history JSON document; it matches the stored message records' schema.
+const coordMsgSchema = 2
+
 type coordMsgArgs struct {
-	from, format, kind string
-	limit              int
+	from, format, kind, to, text string
+	limit                        int
 }
 
 func runCoordMsg(_ context.Context, args []string, streams IO) int {
@@ -69,9 +72,11 @@ func runCoordMsg(_ context.Context, args []string, streams IO) int {
 	fs.StringVar(&a.from, "from", "", "sender (send) or reader (unread) agent handle")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
 	fs.StringVar(&a.kind, "type", "note", "message type (note|status|done|question|answer|...)")
+	fs.StringVar(&a.to, "to", "", "target (@agent|#room), same as the leading positional")
+	fs.StringVar(&a.text, "text", "", "message text, same as the trailing positionals; may start with a dash")
 	fs.IntVar(&a.limit, "limit", 20, "history size when only a target is given")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code coord msg [@to|#room] [text...|-] --from <agent> [--type T] [--format text|json]"))
+		"claude-code coord msg [@to|#room] [text...|-] [--to T] [--text S] --from <agent> [--type T] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
@@ -80,6 +85,12 @@ func runCoordMsg(_ context.Context, args []string, streams IO) int {
 	}
 	store := openCoordStore()
 	target, text := splitCoordTarget(pos)
+	if a.to != "" {
+		target = a.to
+	}
+	if a.text != "" {
+		text = strings.TrimSpace(a.text)
+	}
 	if text == "-" {
 		raw, err := io.ReadAll(io.LimitReader(streams.In, 1<<20))
 		if err != nil {
@@ -135,7 +146,7 @@ func renderCoordMsgs(streams IO, cmd string, msgs []subagents.Message, err error
 		return failRuntime(streams, cmd, err)
 	}
 	if format == "json" {
-		return writeJSONExit(streams, map[string]any{"messages": nonNilSlice(msgs)})
+		return writeJSONExit(streams, map[string]any{"schema": coordMsgSchema, "messages": nonNilSlice(msgs)})
 	}
 	if len(msgs) == 0 {
 		fmt.Fprintln(streams.Out, "no messages")

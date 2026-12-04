@@ -67,7 +67,9 @@ func validateReport(report wireReview) (status.ReviewVerdict, error) {
 	}
 	switch report.Verdict {
 	case "SHIP":
-		return status.ReviewShip, nil
+		if len(report.Findings) == 0 {
+			return status.ReviewShip, nil
+		}
 	case "NEEDS_FIX":
 		if len(report.Findings) > 0 {
 			// The core vocabulary spells the needs-fix result FIX REQUIRED.

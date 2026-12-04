@@ -1,8 +1,9 @@
 // slash-usage: the `/usage` command, rendered from `claude-code usage --cost --format json`.
 //
-// Expected document (schema 1): `{schema, window?, rows: [{agent, provider, model, usage, spend}], total?}` where
-// `usage` uses meter.Usage field names and `spend` uses meter.Spend (`usd_micros`, `shadow_micros`, `estimated`).
-// Unknown fields are ignored; a missing `total` is summed from the rows.
+// Expected document (schema 1): `{schema, usage, spend, rollups: [{key: {agent, provider, model, ...}, usage, spend}]}`
+// where `usage` uses meter.Usage field names and `spend` uses meter.Spend (`usd_micros`, `shadow_micros`,
+// `estimated`). The older `{rows: [{agent, provider, model, usage, spend}], total?}` shape is still read.
+// Unknown fields are ignored; rollups differing only by day, profile or billing fold into one row.
 
 import {
   arr,
@@ -62,12 +63,13 @@ const costOf = (value: unknown): Cost => {
   return { usdMicros: num(s['usd_micros']), shadowMicros: num(s['shadow_micros']), estimated: bool(s['estimated']) }
 }
 
-const labelOf = (row: JsonObject): string => {
+const labelOf = (r: JsonObject): string => {
+  const row = isObject(r['key']) ? r['key'] : r
   const agent = str(row['agent'])
   const provider = str(row['provider'])
   const model = str(row['model'])
   const route = [agent, provider].filter(p => p !== '').join('@')
-  return [route, model].filter(p => p !== '').join(' ') || str(row['label'], '(unlabelled)')
+  return [route, model].filter(p => p !== '').join(' ') || str(r['label'], '(unlabelled)')
 }
 
 const sum = (rows: readonly UsageRow[]): UsageRow => ({
@@ -86,14 +88,26 @@ const sum = (rows: readonly UsageRow[]): UsageRow => ({
   },
 })
 
+// Rollups are keyed per day, profile and billing too, so several can share one label.
+const foldByLabel = (rows: readonly UsageRow[]): readonly UsageRow[] => {
+  const groups = new Map<string, UsageRow[]>()
+  for (const row of rows) groups.set(row.label, [...(groups.get(row.label) ?? []), row])
+  return [...groups].map(([label, group]) => ({ ...sum(group), label }))
+}
+
+const totalOf = (doc: JsonObject, rows: readonly UsageRow[]): UsageRow => {
+  const total = isObject(doc['total']) ? doc['total'] : isObject(doc['usage']) ? doc : null
+  return total ? { label: 'total', tokens: tokensOf(total['usage']), cost: costOf(total['spend']) } : sum(rows)
+}
+
 export const reportOf = (doc: JsonObject): UsageReport => {
-  const rows = arr(doc['rows'])
-    .filter(isObject)
-    .map(r => ({ label: labelOf(r), tokens: tokensOf(r['usage']), cost: costOf(r['spend']) }))
-  const total = isObject(doc['total'])
-    ? { label: 'total', tokens: tokensOf(doc['total']['usage']), cost: costOf(doc['total']['spend']) }
-    : sum(rows)
-  return { window: str(doc['window']), rows, total }
+  const source = Array.isArray(doc['rollups']) ? doc['rollups'] : doc['rows']
+  const rows = foldByLabel(
+    arr(source)
+      .filter(isObject)
+      .map(r => ({ label: labelOf(r), tokens: tokensOf(r['usage']), cost: costOf(r['spend']) })),
+  )
+  return { window: str(doc['window']), rows, total: totalOf(doc, rows) }
 }
 
 export const formatUSD = (micros: number): string => {

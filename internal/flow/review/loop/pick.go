@@ -87,27 +87,21 @@ func verifyFamily(prompt ReviewPrompt, output ReviewOutput) error {
 	return nil
 }
 
+// judge puts open findings first, so a partial round still demands its fix; an incomplete clean round is unjudged.
 func judge(round subagents.ReviewRound, bar status.Severity) status.ReviewVerdict {
-	judged := 0
-	shards := make(map[string]bool)
-	for _, run := range round.Reviewers {
-		shards[run.Shard] = shards[run.Shard] || run.Status == status.ReviewerJudged
-		if run.Status == status.ReviewerJudged {
-			judged++
-		}
-	}
-	if judged == 0 {
-		return status.ReviewUnjudged
-	}
-	for _, covered := range shards {
-		if !covered {
-			return status.ReviewFixRequired
-		}
-	}
 	for _, finding := range round.Findings {
 		if finding.Resolution == status.ResolutionOpen && finding.Severity.AtLeast(bar) {
 			return status.ReviewFixRequired
 		}
+	}
+	// Every scheduled reviewer must have judged: one not_run leaves its shard or lens unreviewed.
+	for _, run := range round.Reviewers {
+		if run.Status != status.ReviewerJudged {
+			return status.ReviewUnjudged
+		}
+	}
+	if len(round.Reviewers) == 0 {
+		return status.ReviewUnjudged
 	}
 	return status.ReviewShip
 }

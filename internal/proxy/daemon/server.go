@@ -197,7 +197,7 @@ func (s *Server) cleanup() {
 	})
 }
 
-// Handler admits loopback Host headers, then routes /healthz and the wire endpoints, optionally under /d/<dispatch>.
+// Handler admits loopback Host headers, then routes /healthz and the wire endpoints, optionally tagged (splitDispatch).
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !httpx.IsLoopbackHost(r.Host) {
@@ -230,17 +230,29 @@ type callShape struct {
 	dispatch ids.DispatchID
 }
 
-// splitDispatch strips a leading /d/<tag> segment.
+// splitDispatch strips an optional /p/<profile> segment, which the ladder does not read, then a leading /d/<tag>.
 func splitDispatch(path string) (ids.DispatchID, string) {
-	rest, ok := strings.CutPrefix(path, "/d/")
+	if _, tail, ok := cutSegment(path, "/p/"); ok {
+		path = tail
+	}
+	tag, tail, ok := cutSegment(path, "/d/")
 	if !ok {
 		return "", path
 	}
-	tag, tail, found := strings.Cut(rest, "/")
-	if !found || tag == "" {
-		return "", path
+	return ids.DispatchID(tag), tail
+}
+
+// cutSegment splits <prefix><value>/<tail> into value and /<tail>; an empty value or missing tail is no match.
+func cutSegment(path, prefix string) (value, tail string, ok bool) {
+	rest, ok := strings.CutPrefix(path, prefix)
+	if !ok {
+		return "", "", false
 	}
-	return ids.DispatchID(tag), "/" + tail
+	value, tail, found := strings.Cut(rest, "/")
+	if !found || value == "" {
+		return "", "", false
+	}
+	return value, "/" + tail, true
 }
 
 // wireOf maps a path to its wire; Gemini carries model and streaming in the path.

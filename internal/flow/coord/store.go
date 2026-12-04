@@ -16,6 +16,7 @@ const (
 	coordSubdir    = "coord"
 	cursorsSubdir  = "cursors"
 	messagesFile   = "messages.jsonl"
+	lockFile       = ".coord.lock"
 	claimsFile     = "claims.jsonl"
 	asksFile       = "asks.jsonl"
 	failuresFile   = "failures.jsonl"
@@ -62,7 +63,7 @@ func (s *Store) path(parts ...string) string {
 	return filepath.Join(all...)
 }
 
-// withLock serializes in-process state mutations and ensures the store directory exists.
+// withLock serializes mutations in-process and, by flock, across the hook daemon and CLI processes sharing the dir.
 func (s *Store) withLock(fn func() error) error {
 	if err := s.checkReady(); err != nil {
 		return err
@@ -73,7 +74,7 @@ func (s *Store) withLock(fn func() error) error {
 	if err := os.MkdirAll(s.dir, dirPerm); err != nil {
 		return fmt.Errorf("coord: create dir %q: %w", s.dir, err)
 	}
-	return fn()
+	return withFileLock(s.path(lockFile), fn)
 }
 
 func writeJSONAtomic(path string, data []byte) error {

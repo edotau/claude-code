@@ -315,12 +315,42 @@ func orderedShards(ctx context.Context, cfg Config, files []diff.FileDiff, notes
 		return len(order)
 	}
 	slices.SortStableFunc(files, func(a, b diff.FileDiff) int { return rank(a) - rank(b) })
+	return packOrdered(files), nil
+}
+
+// packOrdered fills shards in the given order; Shard sorts directories itself, so it only sizes or splits one file.
+func packOrdered(files []diff.FileDiff) []diff.DiffShard {
 	var shards []diff.DiffShard
-	// Shard sorts directories itself; splitting each ordered file retains the graph's dependency order.
+	var current diff.DiffShard
 	for _, file := range files {
-		shards = append(shards, diff.Shard([]diff.FileDiff{file}, diff.DefaultShardBytes)...)
+		parts := diff.Shard([]diff.FileDiff{file}, diff.DefaultShardBytes)
+		if len(parts) == 0 {
+			continue
+		}
+		if len(parts) == 1 && parts[0].Bytes <= diff.DefaultShardBytes-current.Bytes {
+			current = joinShard(current, parts[0])
+			continue
+		}
+		if len(current.Files) > 0 {
+			shards = append(shards, current)
+		}
+		last := len(parts) - 1
+		shards, current = append(shards, parts[:last]...), parts[last]
 	}
-	return shards, nil
+	if len(current.Files) > 0 {
+		shards = append(shards, current)
+	}
+	return shards
+}
+
+func joinShard(a, b diff.DiffShard) diff.DiffShard {
+	joined := diff.DiffShard{Dirs: slices.Clone(a.Dirs), Files: slices.Concat(a.Files, b.Files), Bytes: a.Bytes + b.Bytes}
+	for _, dir := range b.Dirs {
+		if len(joined.Dirs) == 0 || joined.Dirs[len(joined.Dirs)-1] != dir {
+			joined.Dirs = append(joined.Dirs, dir)
+		}
+	}
+	return joined
 }
 
 func chunkOrder(chunks []graph.Chunk, repo string) map[string]int {
