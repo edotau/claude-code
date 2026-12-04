@@ -168,8 +168,7 @@ type rpcRun struct {
 	turn   piLive
 }
 
-// newRPCRun takes cmd's stdin and makes a cancel send abort (bounded by abortWriteLimit), close stdin, wait
-// abortGrace, then run the tree kill; the close wakes a write blocked on a full pipe.
+// newRPCRun owns cmd's stdin; cancel sends abort, closes stdin (waking a blocked write), waits, then tree-kills.
 func newRPCRun(cmd *exec.Cmd, prompt string) (*rpcRun, error) {
 	cmd.Stdin = nil // childCmd pipes an oversize prompt here; RPC carries it in the prompt command
 	in, err := cmd.StdinPipe()
