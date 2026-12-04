@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -56,8 +57,15 @@ func cachedRoute(ctx context.Context, session, live string, hits []string) route
 	file := routeCacheFile(session)
 	var c routeCache
 	if raw, err := os.ReadFile(file); err == nil && json.Unmarshal(raw, &c) == nil && c.Key == key &&
-		time.Since(time.Unix(c.At, 0)) < routeCacheTTL {
-		return c.Route
+		time.Since(time.Unix(c.At, 0)) < routeCacheTTL && len(c.Route.Lane) == 0 {
+		// lanes and the land queue change independently of the key; recheck them before reusing a direct result
+		ctx, cancel := context.WithTimeout(ctx, routeBudget)
+		defer cancel()
+		fresh := route{Own: c.Route.Own}
+		fresh.checkLanes(ctx, live)
+		if len(fresh.Lane) == 0 && ctx.Err() == nil {
+			return c.Route
+		}
 	}
 	r := decideRoute(ctx, live, hits)
 	if raw, err := json.Marshal(routeCache{Key: key, At: time.Now().Unix(), Route: r}); err == nil {
@@ -95,16 +103,14 @@ func decideRoute(ctx context.Context, live string, hits []string) route {
 	return r
 }
 
-// pendingFiles is the live checkout's changed tracked files plus this edit's, repo-relative and sorted.
+// pendingFiles is the live checkout's changed files (untracked included) plus this edit's, repo-relative and sorted.
 func pendingFiles(ctx context.Context, live string, hits []string) (out, unsure []string) {
 	status, err := gitx.New(live).StatusV2(ctx)
 	if err != nil {
 		unsure = append(unsure, "could not read the live checkout's status")
 	}
 	for _, e := range status {
-		if e.XY != "??" {
-			out = append(out, e.Path)
-		}
+		out = append(out, e.Path)
 	}
 	for _, h := range hits {
 		if rel, ok := paths.RelWithin(live, h); ok {
@@ -178,7 +184,10 @@ func indirectLanes(ctx context.Context, live string, tasks []codegraph.TaskOwns)
 		return nil
 	}
 	if _, err := os.Stat(codegraph.DBPath(live)); err != nil {
-		return nil
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return []string{"could not read the code graph"}
 	}
 	g, err := codegraph.Open(ctx, live)
 	if err != nil {
@@ -211,10 +220,15 @@ func liveBranch(ctx context.Context, live string) string {
 
 // routeNote is the direct or ask note, once per session per outcome; "" defers to the lane note.
 func routeNote(ctx context.Context, in *core.Input, live string, r route) string {
+	if len(r.Lane) > 0 || len(r.Unsure) > 0 {
+		_ = os.Remove(directTimerFile(in.SessionID)) // a later direct commit must not absorb lane or idle time
+	}
 	if len(r.Lane) > 0 {
 		return ""
 	}
-	startDirectTimer(in.SessionID, live, len(r.Files)) // per task, apart from the once-per-session note
+	if len(r.Unsure) == 0 {
+		startDirectTimer(in.SessionID, live, len(r.Files)) // per task, apart from the once-per-session note
+	}
 	est, rows, measured := lane.RouteEstimate(lane.RouteLane)
 	source := fmt.Sprintf("median of %d recorded lanes", rows)
 	if !measured {
@@ -251,7 +265,15 @@ func directTimerFile(session string) string {
 
 func startDirectTimer(session, live string, files int) {
 	file := directTimerFile(session)
-	if _, err := os.Stat(file); err == nil {
+	if raw, err := os.ReadFile(file); err == nil {
+		f := strings.SplitN(string(raw), " ", 3)
+		if len(f) != 3 {
+			return
+		}
+		if n, err := strconv.Atoi(f[1]); err != nil || n >= files {
+			return
+		}
+		_ = paths.AtomicWriteNoSync(file, fmt.Appendf(nil, "%s %d %s", f[0], files, f[2]), 0o600)
 		return
 	}
 	_ = os.MkdirAll(filepath.Dir(file), 0o700)
