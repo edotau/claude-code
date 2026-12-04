@@ -46,6 +46,15 @@ func (s *Store) CheckStale(ctx context.Context, resolver graph.Resolver, root st
 	return stale, s.markStale(ctx, stale)
 }
 
+// StaleCount is how many citations the last CheckStale marked; it only reads, so it works on a read-only store.
+func (s *Store) StaleCount(ctx context.Context) (int, error) {
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM links WHERE stale = 1`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("bank: count stale links: %w", err)
+	}
+	return n, nil
+}
+
 // staleReason returns why a link does not resolve, or "" when it does or cannot be checked.
 func staleReason(ctx context.Context, resolver graph.Resolver, root string, names map[string]bool, l memo.StaleLink) string {
 	switch {

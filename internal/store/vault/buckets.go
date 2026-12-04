@@ -175,6 +175,25 @@ func (s *Store) remove(bucket, name string) error {
 	})
 }
 
+// Counts returns how many entries each data bucket holds, by bucket name; it reads no value.
+func (s *Store) Counts() (map[string]int, error) {
+	out := make(map[string]int, len(allBuckets))
+	err := s.db.View(func(tx *bolt.Tx) error {
+		for _, name := range allBuckets {
+			if name == bucketMeta {
+				continue
+			}
+			b, err := bucketOf(tx, name)
+			if err != nil {
+				return err
+			}
+			out[name] = b.Stats().KeyN
+		}
+		return nil
+	})
+	return out, err
+}
+
 func (s *Store) keys(bucket string) ([]string, error) {
 	var names []string
 	err := s.db.View(func(tx *bolt.Tx) error {

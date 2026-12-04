@@ -154,6 +154,15 @@ func (s *Store) bootstrapKey(ctx context.Context) ([]byte, KeySource, error) {
 
 // Open opens an existing vault read-write; it never creates the file.
 func Open(ctx context.Context, opts Options) (*Store, error) {
+	return open(ctx, opts, false)
+}
+
+// OpenReadOnly takes the shared file lock and changes nothing, so a report can read names and counts.
+func OpenReadOnly(ctx context.Context, opts Options) (*Store, error) {
+	return open(ctx, opts, true)
+}
+
+func open(ctx context.Context, opts Options, readOnly bool) (*Store, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -167,7 +176,7 @@ func Open(ctx context.Context, opts Options) (*Store, error) {
 		}
 		return nil, fmt.Errorf("vault: stat %s: %w", opts.Path, err)
 	}
-	db, err := openDB(opts.Path, opts.Timeout, false)
+	db, err := openDB(opts.Path, opts.Timeout, readOnly)
 	if err != nil {
 		return nil, err
 	}
