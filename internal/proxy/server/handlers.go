@@ -489,23 +489,69 @@ func unserved(resp *http.Response, p *providers.Provider) bool {
 	return strings.Contains(body, "does not exist") || strings.Contains(body, "passthrough is not supported")
 }
 
-// unservedMessage names the requested id, the wire id tried and, from a fresh listing, the served Claude endpoints.
+// unservedMessage names the requested id, the wire id tried, the served Claude endpoints and any serving routes.
 func unservedMessage(p *providers.Provider, requested, wire string, now time.Time) string {
 	msg := fmt.Sprintf("proxy: %s does not serve model %q (tried endpoint %s)", p.Name, requested, wire)
-	s, ok := served.Load(p.Name)
-	if !ok || !s.Fresh(now) {
-		return msg
-	}
-	var claude []string
-	for _, m := range s.Models {
-		if strings.HasPrefix(m.ID, models.DatabricksPrefix+"claude-") {
-			claude = append(claude, m.ID)
+	if s, ok := served.Load(p.Name); ok && s.Fresh(now) {
+		var claude []string
+		for _, m := range s.Models {
+			if strings.HasPrefix(m.ID, models.DatabricksPrefix+"claude-") {
+				claude = append(claude, m.ID)
+			}
+		}
+		if len(claude) > 0 {
+			msg += "; served Claude endpoints: " + strings.Join(claude, ", ")
 		}
 	}
-	if len(claude) == 0 {
-		return msg
+	if routes := servingRoutes(requested); len(routes) > 0 {
+		msg += "; served on " + strings.Join(routes, ", ")
 	}
-	return msg + "; served Claude endpoints: " + strings.Join(claude, ", ")
+	return msg
+}
+
+// servingRoutes lists the <provider>·<profile> registry rows that serve model.
+func servingRoutes(model string) []string {
+	reg, err := providers.Load()
+	if err != nil {
+		return nil
+	}
+	clean := models.Strip1M(strings.TrimSpace(model))
+	if clean == "" {
+		return nil
+	}
+	var out []string
+	for _, name := range reg.Names() {
+		p := reg.Row(name)
+		if p != nil && rowServesModel(p, clean) {
+			out = append(out, p.Account())
+		}
+	}
+	return out
+}
+
+func rowServesModel(p *providers.Provider, model string) bool {
+	wire := p.WireModel(model)
+	if s, ok := served.Load(p.Name); ok {
+		return listingServes(s.Models, model, wire)
+	}
+	if p.Preset == providers.PresetDatabricks {
+		return false
+	}
+	for alias, id := range p.Models {
+		if strings.EqualFold(alias, model) || id == model || id == wire || models.SameModel(id, model) {
+			return true
+		}
+	}
+	return false
+}
+
+func listingServes(list []served.ServedModel, model, wire string) bool {
+	for _, m := range list {
+		if m.IsReady() && (m.ID == model || m.ID == wire || models.SameModel(m.ID, model)) {
+			return true
+		}
+	}
+	return false
 }
 
 // spendCapHit is the 402 text once the session or day USD cap is spent; false when none is or the ledger is unreadable.

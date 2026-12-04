@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/schemas"
@@ -541,15 +542,36 @@ func InboxText(items []InboxItem) string {
 	return b.String()
 }
 
+var dispatchIDRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^\d{8}T\d{6}\.\d{3}-([a-z0-9][a-z0-9._-]{0,63})$`)
+})
+
+// resolveMember maps a dispatch job id to its agent or session name; any other name is returned as is.
+func resolveMember(name string) string {
+	m := dispatchIDRe().FindStringSubmatch(name)
+	if m == nil {
+		return name
+	}
+	if rec, err := agent.LoadRecord(name); err == nil {
+		if target := cmp.Or(CallerNameWithin(rec.PID), rec.Agent); chatNameRe().MatchString(target) {
+			return target
+		}
+	}
+	return m[1]
+}
+
 func broadcastChat(chat string) string {
 	if chat == "@all" {
 		return "#all"
+	}
+	if strings.HasPrefix(chat, "@") {
+		return "@" + resolveMember(chat[1:])
 	}
 	return chat
 }
 
 var mentionRe = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`@([a-z0-9][a-z0-9._-]{0,63})`)
+	return regexp.MustCompile(`@(\d{8}T\d{6}\.\d{3}-[a-z0-9][a-z0-9._-]{0,63}|[a-z0-9][a-z0-9._-]{0,63})`)
 })
 
 func enrollPost(chat, from, text string) error {
@@ -558,8 +580,9 @@ func enrollPost(chat, from, text string) error {
 	}
 	members := []string{from}
 	for _, match := range mentionRe().FindAllStringSubmatch(text, -1) {
-		if match[1] != from {
-			members = append(members, match[1])
+		target := resolveMember(match[1])
+		if target != from {
+			members = append(members, target)
 		}
 	}
 	if chat == "#all" {
@@ -576,7 +599,7 @@ func enrollPost(chat, from, text string) error {
 
 // JoinChat enrolls a member in a room without posting or changing an existing cursor.
 func JoinChat(chat, member string) error {
-	chat = broadcastChat(chat)
+	chat, member = broadcastChat(chat), resolveMember(member)
 	if err := errors.Join(checkChat(chat), checkName("member", member)); err != nil {
 		return err
 	}

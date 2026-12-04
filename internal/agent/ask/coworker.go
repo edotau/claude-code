@@ -369,10 +369,56 @@ func typedModel(model string) bool {
 	return model != "" && !auto && !strings.Contains(model, ":") && !slices.Contains(router.Aliases, models.Strip1M(model))
 }
 
-// errUnserved names model and up to five served ids the workspaces' findings offer instead.
+// errUnserved names model, any registry routes that serve it, and up to five served ids the workspaces offer instead.
 func errUnserved(model string, skipped []agent.Finding) error {
+	detail := "no signed-in Databricks workspace serves it"
+	if routes := servingRoutes(model); len(routes) > 0 {
+		detail += "; served on " + strings.Join(routes, ", ")
+	}
 	return &agent.UnacceptedError{Kind: agent.UnacceptedUnserved, Agent: "this agent", Profile: "databricks·auto", Model: model,
-		Detail: "no signed-in Databricks workspace serves it", Nearest: nearestWorkspaceIDs(skipped)}
+		Detail: detail, Nearest: nearestWorkspaceIDs(skipped)}
+}
+
+// servingRoutes lists the <provider>·<profile> registry rows that serve model.
+func servingRoutes(model string) []string {
+	reg, err := providers.Load()
+	if err != nil {
+		return nil
+	}
+	clean := models.Strip1M(strings.TrimSpace(model))
+	if clean == "" {
+		return nil
+	}
+	var out []string
+	for _, name := range reg.Names() {
+		p := reg.Row(name)
+		if p != nil && rowServesModel(p, clean) {
+			out = append(out, p.Account())
+		}
+	}
+	return out
+}
+
+func rowServesModel(p *providers.Provider, model string) bool {
+	wire := p.WireModel(model)
+	if s, ok := served.Load(p.Name); ok {
+		return listingServes(s.Models, model, wire)
+	}
+	if p.Preset == providers.PresetDatabricks {
+		return false
+	}
+	for alias, id := range p.Models {
+		if strings.EqualFold(alias, model) || id == model || id == wire || models.SameModel(id, model) {
+			return true
+		}
+	}
+	return false
+}
+
+func listingServes(list []served.ServedModel, model, wire string) bool {
+	return slices.ContainsFunc(list, func(m served.ServedModel) bool {
+		return m.IsReady() && (m.ID == model || m.ID == wire || models.SameModel(m.ID, model))
+	})
 }
 
 func nearestWorkspaceIDs(skipped []agent.Finding) []string {
@@ -525,6 +571,9 @@ func CheckArm(ctx context.Context, agentName, profile, provider, model string, d
 		msg := fmt.Sprintf("--model: not served to %s on databricks:%s", agentName, arm)
 		if hint := router.FableHint(model); hint != "" {
 			msg += " (" + hint + ")"
+		}
+		if routes := servingRoutes(model); len(routes) > 0 {
+			msg += "; served on " + strings.Join(routes, ", ")
 		}
 		return errors.New(msg)
 	}
