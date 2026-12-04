@@ -1,0 +1,144 @@
+package inventory
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/reach"
+	"github.com/edotau/claude-code/internal/platform/fsx"
+)
+
+// DefaultServedTTL is how long a served listing stays fresh when the cache is built with no positive TTL.
+const DefaultServedTTL = 24 * time.Hour
+
+// servedSchema is the only served-cache document version this build reads or writes.
+const servedSchema = 1
+
+// ServedEntry is one cached listing; TTL is the freshness window recorded when the listing was written.
+type ServedEntry struct {
+	Host      string              `json:"host,omitempty"`
+	FetchedAt time.Time           `json:"fetched_at"`
+	TTL       time.Duration       `json:"ttl_ns"`
+	Models    []reach.ServedModel `json:"models"`
+}
+
+// Fresh reports whether the listing is still inside its TTL at now; a listing dated in the future is not fresh.
+func (e ServedEntry) Fresh(now time.Time) bool {
+	if e.TTL <= 0 || now.Before(e.FetchedAt) {
+		return false
+	}
+	return now.Before(e.FetchedAt.Add(e.TTL))
+}
+
+// errCorruptCache marks an undecodable cache; a rebuildable cache is replaced on the next Put rather than wedged.
+var errCorruptCache = errors.New("served cache is corrupt")
+
+// servedDoc is the on-disk cache document, keyed by host or login.
+type servedDoc struct {
+	Schema  int                    `json:"schema"`
+	Entries map[string]ServedEntry `json:"entries"`
+}
+
+// ServedCache stores served-model listings keyed by host or login; a stale listing is still returned, flagged.
+type ServedCache struct {
+	path string
+	ttl  time.Duration
+	mu   sync.Mutex
+}
+
+// NewServedCache returns a cache over path; a non-positive ttl selects DefaultServedTTL.
+func NewServedCache(path string, ttl time.Duration) *ServedCache {
+	if ttl <= 0 {
+		ttl = DefaultServedTTL
+	}
+	return &ServedCache{path: path, ttl: ttl}
+}
+
+// TTL returns the freshness window applied to new listings.
+func (c *ServedCache) TTL() time.Duration { return c.ttl }
+
+// Get returns the models stored under key, whether any listing was found, and whether it is fresh at now.
+func (c *ServedCache) Get(key string, now time.Time) ([]reach.ServedModel, bool, bool) {
+	entry, ok := c.Entry(key)
+	if !ok {
+		return nil, false, false
+	}
+	return entry.Models, true, entry.Fresh(now)
+}
+
+// Entry returns the full cached listing under key; an unreadable cache file reads as no listing.
+func (c *ServedCache) Entry(key string) (ServedEntry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	doc, err := c.load()
+	if err != nil {
+		return ServedEntry{}, false
+	}
+	entry, ok := doc.Entries[key]
+	if ok {
+		entry.Models = slices.Clone(entry.Models)
+	}
+	return entry, ok
+}
+
+// Put stores models under key with no recorded host.
+func (c *ServedCache) Put(key string, models []reach.ServedModel, now time.Time) error {
+	return c.PutHost(key, "", models, now)
+}
+
+// PutHost stores models under key, recording the host they were fetched from, and atomically rewrites the file.
+func (c *ServedCache) PutHost(key, host string, models []reach.ServedModel, now time.Time) error {
+	if key == "" {
+		return errors.New("put served listing: empty key")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	doc, err := c.load()
+	if errors.Is(err, errCorruptCache) {
+		doc, err = servedDoc{Schema: servedSchema, Entries: make(map[string]ServedEntry)}, nil
+	}
+	if err != nil {
+		return err
+	}
+	doc.Entries[key] = ServedEntry{Host: host, FetchedAt: now.UTC(), TTL: c.ttl, Models: slices.Clone(models)}
+	return c.save(doc)
+}
+
+func (c *ServedCache) load() (servedDoc, error) {
+	empty := servedDoc{Schema: servedSchema, Entries: make(map[string]ServedEntry)}
+	raw, err := os.ReadFile(c.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return empty, nil
+	}
+	if err != nil {
+		return servedDoc{}, fmt.Errorf("read served cache %q: %w", c.path, err)
+	}
+	var doc servedDoc
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return servedDoc{}, fmt.Errorf("decode served cache %q: %w: %w", c.path, errCorruptCache, err)
+	}
+	if doc.Schema > servedSchema {
+		return servedDoc{}, fmt.Errorf("served cache %q schema %d: %w", c.path, doc.Schema, ErrNewerSchema)
+	}
+	if doc.Entries == nil {
+		doc.Entries = empty.Entries
+	}
+	doc.Schema = servedSchema
+	return doc, nil
+}
+
+func (c *ServedCache) save(doc servedDoc) error {
+	data, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode served cache: %w", err)
+	}
+	if err := fsx.WriteAtomic(c.path, append(data, '\n'), 0o600); err != nil {
+		return fmt.Errorf("write served cache: %w", err)
+	}
+	return nil
+}
