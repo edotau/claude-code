@@ -67,7 +67,7 @@ var memoryPlumbing = map[string][2]string{
 	"sandbox": {"", "create a disposable memory config"},
 	"extract": {"", "classify files (--dry-run) or purge proven-dead files (--purge); no model"},
 	"shadow":  {"--rebuild", "rebuild state/memory.db from the Markdown store and check every render is byte-equal"},
-	"handoff": {"<write|show>", "merge JSON into the session's typed handoff (write) or print it (show); --format json|md|brief"},
+	"handoff": {"<write|show|resume>", "merge JSON into the session's typed handoff (write), print it (show) or print it after drift lines (resume); --format json|md|brief"},
 	"store":   {"[--truth db]", "show the source of truth: the db; files was retired"},
 }
 
@@ -336,7 +336,7 @@ func memorySpec() *helptext.Node {
 		"extract": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("purge"), helptext.BoolFlag("by-class"), helptext.Plain("format"), helptext.Plain("out")}},
 		"shadow":  {Flags: []helptext.Flag{helptext.BoolFlag("rebuild"), helptext.BoolFlag("conflicts"), helptext.BoolFlag("resolve"), helptext.ValuedFlag("clear", nil)}},
 		"store":   {Flags: []helptext.Flag{helptext.ValuedFlag("truth", func() []string { return []string{"db"} })}},
-		"handoff": {Sub: map[string]*helptext.Node{"write": {Flags: handoffFlags()}, "show": {Flags: handoffFlags()}}},
+		"handoff": {Sub: map[string]*helptext.Node{"write": {Flags: handoffFlags()}, "show": {Flags: handoffFlags()}, "resume": {Flags: handoffFlags()}}},
 	}}
 }
 

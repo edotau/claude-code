@@ -24,15 +24,15 @@ func handoffFlags() []helptext.Flag {
 		helptext.Plain("file"), helptext.Plain("commit")}
 }
 
-// cmdMemoryHandoff is `memory handoff write|show`: the typed session handoff, merged and rendered by Go.
+// cmdMemoryHandoff is `memory handoff write|show|resume`: the typed session handoff, merged and rendered by Go.
 func cmdMemoryHandoff(args []string) int {
 	if len(args) == 0 || isHelpVerb(args[0]) {
 		memorySubPage("handoff").Fprint(os.Stderr)
 		return 0
 	}
 	sub := args[0]
-	if sub != "write" && sub != "show" {
-		return helptext.FailUsage("memory handoff: unknown subcommand %q (write|show)", sub)
+	if sub != "write" && sub != "show" && sub != "resume" {
+		return helptext.FailUsage("memory handoff: unknown subcommand %q (write|show|resume)", sub)
 	}
 	fs := memoryFlagSet("handoff")
 	session := fs.String("session", os.Getenv(paths.SessionIDEnv), "session id (default: this session)")
@@ -56,7 +56,17 @@ func cmdMemoryHandoff(args []string) int {
 		return helptext.Fail("memory handoff %s: %v", sub, err)
 	}
 	if h.Session == "" {
-		return helptext.Fail("memory handoff show: no typed handoff stored for session %s", *session)
+		return helptext.Fail("memory handoff %s: no typed handoff stored for session %s", sub, *session)
+	}
+	if sub == "resume" { // drift goes to stderr under json so stdout stays one document
+		cwd, _ := os.Getwd()
+		out := io.Writer(os.Stdout)
+		if *format == "json" {
+			out = os.Stderr
+		}
+		for _, line := range memory.Drift(h, cwd) {
+			_, _ = fmt.Fprintln(out, line)
+		}
 	}
 	return printHandoff(h, *format)
 }

@@ -61,7 +61,7 @@ func agentsSpec() *helptext.Node {
 		"cancel": {Flags: []helptext.Flag{valuedFlag("agent", agent.SelectableRosterNames), boolFlag("lost"), boolFlag("dry-run"), formatFlag()}},
 		"wait":   {Flags: []helptext.Flag{flag("timeout"), boolFlag("progress"), formatFlag()}},
 		"watch":  {Flags: []helptext.Flag{boolFlag("once"), boolFlag("state"), formatFlag()}},
-		"brief":  {Flags: []helptext.Flag{flag("task"), flag("own"), flag("mode"), valuedFlag("role", agent.RoleIDs), flag("objective"), flag("context"), flag("method"), flag("acceptance"), flag("report"), flag("agent"), flag("verify"), flag("plan-task"), flag("shape"), flag("name"), flag("description"), flag("trigger"), flag("non-trigger"), flag("task-case"), flag("not-for"), flag("reference"), flag("from"), boolFlag("synthesis-schema"), boolFlag("write"), valuedFlag("tier", agent.TierNames), valuedFlag("codemode", func() []string { return []string{"true", "false"} }), boolFlag("path")}},
+		"brief":  {Flags: []helptext.Flag{flag("task"), flag("own"), flag("mode"), valuedFlag("role", agent.RoleIDs), flag("objective"), flag("context"), flag("method"), flag("acceptance"), flag("report"), flag("agent"), flag("verify"), flag("plan-task"), flag("handoff"), flag("shape"), flag("name"), flag("description"), flag("trigger"), flag("non-trigger"), flag("task-case"), flag("not-for"), flag("reference"), flag("from"), boolFlag("synthesis-schema"), boolFlag("write"), valuedFlag("tier", agent.TierNames), valuedFlag("codemode", func() []string { return []string{"true", "false"} }), boolFlag("path")}},
 	}}
 }
 
@@ -192,9 +192,10 @@ var agentsSubPages = map[string][3]string{
 			"--dry-run without --lost; none of <id>, --agent and --lost)."},
 	"wait": {"wait <id>... [flags]", "Block until every dispatch has finished and print one row per id: <id> done|error|lost|timeout <elapsed>.",
 		"Exit 0 all done, 1 any error or lost, 2 usage, 4 timed out, still running."},
-	"brief": {"brief [--path|--task <file|->|--shape <id>] [flags]",
+	"brief": {"brief [--path|--task <file|->|--shape <id>] [--handoff <file>] [flags]",
 		"Render a leaf brief, or --path: reserve an empty file and print its path.\n" +
 			"Path mode takes only an optional agent; files expire after seven days.\n" +
+			"--handoff <file>: add a typed handoff JSON's brief view to the task.\n" +
 			"--shape skill: print SKILL.md and evals.md; --write creates skills/<name>/.",
 		"Exit 0, 1 I/O error, 2 usage."},
 }

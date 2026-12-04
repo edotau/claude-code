@@ -87,7 +87,10 @@ func withResume(in *core.Input, res core.Result, cwd string, now time.Time, mark
 	body := ""
 	if in.Source == "compact" {
 		remaining := core.ContextCapChars - len(core.JoinContext(res.Context, note)) - len("\n\n")
-		body = memory.StewardHandoffBodyBudget(in.SessionID, now, remaining)
+		body = memory.TypedHandoffBody(in.SessionID, cwd, remaining)
+		if body == "" {
+			body = memory.StewardHandoffBodyBudget(in.SessionID, now, remaining)
+		}
 	}
 	res.Context = core.JoinContext(res.Context, body, note)
 	return res

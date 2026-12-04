@@ -611,3 +611,49 @@ func commonGitDir(top string) (string, bool) {
 
 // coreLayoutKey matches a config line setting worktree or bare = true (the keys that move the toplevel).
 var coreLayoutKey = regexp.MustCompile(`(?mi)^\s*(worktree\s*=|bare\s*=\s*true\b)`)
+
+// Drift compares h with the live tree at cwd: status revision vs HEAD, missing work commits, dirty files.
+func Drift(h Handoff, cwd string) []string {
+	if _, err := gitOut(cwd, "rev-parse", "--git-dir"); err != nil {
+		return []string{"drift: " + cwd + " is not a git checkout; the handoff cannot be compared"}
+	}
+	var out []string
+	head, _ := gitOut(cwd, "rev-parse", "HEAD")
+	branch, _ := gitOut(cwd, "branch", "--show-current")
+	if rev := h.Status.Rev; rev != "" {
+		if _, err := gitOut(cwd, "rev-parse", "--verify", "--quiet", rev+"^{commit}"); err != nil {
+			out = append(out, "drift: status revision "+rev+" is not in this checkout")
+		} else if n, _ := gitOut(cwd, "rev-list", "--count", rev+"..HEAD"); n != "" && n != "0" {
+			out = append(out, fmt.Sprintf("drift: %s commit(s) on %s since the status revision %s (HEAD %s)", n, branch, rev, head[:min(len(head), 9)]))
+		}
+	}
+	for _, w := range h.WorkDone {
+		if w.Commit == "" {
+			continue
+		}
+		if _, err := gitOut(cwd, "cat-file", "-e", w.Commit+"^{commit}"); err != nil {
+			out = append(out, "drift: work commit "+w.Commit+" is missing ("+w.What+")")
+		}
+	}
+	if st, _ := gitOut(cwd, "status", "--porcelain"); st != "" {
+		lines := strings.Split(st, "\n")
+		out = append(out, fmt.Sprintf("drift: %d dirty file(s): %s", len(lines), strings.Join(lines[:min(len(lines), 5)], ", ")))
+	}
+	return out
+}
+
+// TypedHandoffBody is the session's typed handoff within budget: drift lines, then the brief view; "" when none stored.
+func TypedHandoffBody(sessionID, cwd string, budget int) string {
+	h, p, err := LoadHandoff(sessionID)
+	if err != nil || p == "" {
+		return ""
+	}
+	body := strings.TrimSpace(strings.Join(append(Drift(h, cwd), "Session handoff ("+p+"):", h.Brief(HandoffBriefRows)), "\n"))
+	if notice := "\n[handoff truncated; read " + p + "]"; len(body) > budget {
+		if budget < len(notice) {
+			return ""
+		}
+		body = strings.ToValidUTF8(body[:budget-len(notice)], "") + notice
+	}
+	return body
+}

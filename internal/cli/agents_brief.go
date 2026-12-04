@@ -1,14 +1,17 @@
 package cli
 
 import (
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -19,6 +22,7 @@ func cmdAgentsBrief(args []string) int {
 	fs := agentsFlags("brief")
 	pathMode := fs.Bool("path", false, "reserve a unique empty brief file; optional agent argument")
 	taskFile := fs.String("task", "", "the authored task text file; - reads stdin")
+	handoff := fs.String("handoff", "", "a typed handoff JSON file whose brief view is added to Context")
 	var input agent.BriefInput
 	briefInputFlags(fs, &input)
 	shape := briefShapeFlags(fs)
@@ -39,7 +43,30 @@ func cmdAgentsBrief(args []string) int {
 		}
 		return helptext.FailUsage("agents brief: %v", err)
 	}
-	return renderAgentsBrief(*taskFile, input)
+	extra, err := handoffText(*handoff)
+	if err != nil {
+		return helptext.Fail("agents brief: --handoff: %v", err)
+	}
+	return renderAgentsBrief(*taskFile, input, extra)
+}
+
+// handoffText is the typed handoff file's brief view for the task body; "" without a file.
+func handoffText(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	var h memory.Handoff
+	if err := json.Unmarshal(b, &h); err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	if err := h.Validate(); err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	return "Handoff:\n" + h.Brief(memory.HandoffBriefRows), nil
 }
 
 func briefInputFlags(fs *flag.FlagSet, input *agent.BriefInput) {
@@ -155,7 +182,7 @@ func printOut(out string) int {
 	return 0
 }
 
-func renderAgentsBrief(taskFile string, input agent.BriefInput) int {
+func renderAgentsBrief(taskFile string, input agent.BriefInput, handoff string) int {
 	task := strings.TrimSpace(input.Objective)
 	if taskFile != "" {
 		var err error
@@ -166,7 +193,7 @@ func renderAgentsBrief(taskFile string, input agent.BriefInput) int {
 			return helptext.Fail("agents brief: --task %q is empty", taskFile)
 		}
 	}
-	input.Task = task
+	input.Task = strings.TrimSpace(task + "\n\n" + handoff)
 	out, err := agent.RenderBrief(input)
 	if err != nil {
 		return helptext.Fail("agents brief: %v", err)
