@@ -34,6 +34,9 @@ import (
 // defaultClientName identifies this host in the SDK's User-Agent.
 const defaultClientName = "claude-code"
 
+// runtimePins stop CLI self-update and login-shell env sourcing, which move the child off the SDK protocol.
+var runtimePins = []string{"COPILOT_AUTO_UPDATE=false", "COPILOT_DISABLE_LOGIN_SHELL_ENV=1"}
+
 // buildClientOptions pins stdio at an explicit CLI path; Env on the connection is the child's complete env.
 func buildClientOptions(ctx context.Context, o Options) (*copilot.ClientOptions, error) {
 	if strings.TrimSpace(o.CLIPath) == "" {
@@ -41,7 +44,9 @@ func buildClientOptions(ctx context.Context, o Options) (*copilot.ClientOptions,
 	}
 	// isolation and unset ride ctx
 	base := agent.EnvSpec{Mode: agent.EnvAgent, Keep: o.KeepEnv, Agent: agentid.Copilot}.Environ(ctx)
+	caller := o.Env
 	if o.MultiProvider() {
+		caller = slices.Concat(o.Env, o.ChildEnv)
 		if err := validateRegistryOptions(o); err != nil {
 			return nil, err
 		}
@@ -49,9 +54,12 @@ func buildClientOptions(ctx context.Context, o Options) (*copilot.ClientOptions,
 		o.Env = nil
 	}
 	env := append(registryEnv(base, nil, o.ChildUnset, ""), o.Env...)
-	// Keep the installed CLI on the SDK protocol unless the caller opts into updates.
-	if !slices.ContainsFunc(env, func(kv string) bool { return proc.EnvHasPrefix(kv, "COPILOT_AUTO_UPDATE=") }) {
-		env = append(env, "COPILOT_AUTO_UPDATE=false")
+	// Only the caller's env opts out of a pin; an inherited value loses to the appended pin (last wins).
+	for _, pin := range runtimePins {
+		key := pin[:strings.IndexByte(pin, '=')+1]
+		if !slices.ContainsFunc(caller, func(kv string) bool { return proc.EnvHasPrefix(kv, key) }) {
+			env = append(env, pin)
+		}
 	}
 	recorded := env
 	// the SDK sets it on the child itself (copilot-sdk client.go:2282)
