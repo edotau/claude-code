@@ -1,0 +1,48 @@
+package route
+
+// Resolved is an execution target with no ambient defaults and no credential bytes.
+type Resolved struct {
+	Agent    AgentID    `json:"agent"`
+	Provider ProviderID `json:"provider"`
+	Profile  ProfileID  `json:"profile"`
+	Login    LoginID    `json:"login"`
+	Model    ModelID    `json:"model"`
+	Wire     Wire       `json:"wire"`
+	Runner   Runner     `json:"runner"`
+	Surface  Surface    `json:"surface"`
+	Tier     Tier       `json:"tier,omitempty"`
+	Effort   Effort     `json:"effort,omitempty"`
+	Endpoint string     `json:"endpoint,omitempty"`
+	ViaProxy bool       `json:"via_proxy"`
+	Direct   bool       `json:"direct"`
+	Exposure string     `json:"exposure"` // reach.Exposure spelling; a label, never a new direct-route restriction
+}
+
+// Valid checks structural consistency, not availability; tier and effort may be absent on explicit model routes.
+func (r Resolved) Valid() bool {
+	checks := []bool{
+		r.Agent.Valid(),
+		r.Provider.Valid(),
+		r.Profile.Valid(),
+		r.Login.Valid(),
+		r.Login == r.Provider.Login(r.Profile),
+		r.Model.Valid(),
+		r.Wire.Valid(),
+		r.Runner.Valid(),
+		r.Surface.Valid(),
+		r.Tier == "" || r.Tier.Valid(),
+		r.Effort == "" || r.Effort.Valid(),
+		!r.ViaProxy || !r.Direct,
+	}
+	for _, valid := range checks {
+		if !valid {
+			return false
+		}
+	}
+	return true
+}
+
+// ID derives identity from the route coordinates; wire, runner and effort are not RouteID components.
+func (r Resolved) ID() RouteID {
+	return r.Provider.Login(r.Profile).Route(r.Agent, r.Model)
+}
