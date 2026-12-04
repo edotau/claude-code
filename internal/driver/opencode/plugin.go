@@ -241,18 +241,25 @@ async function watch(ctx, directory, signal) {
   } catch {}
 }
 
-// sessionMeta is a warm pair session's harness metadata (nonce, dispatch env), {} for any other session.
-async function sessionMeta(ctx, sid) {
-  try {
-    return (await ctx.session.get({ sessionID: sid }))?.metadata?.harness ?? {}
-  } catch {
-    return {}
+// sessionMeta reads a session's harness metadata, retrying ctx.session.get once; pair requires it to succeed.
+async function sessionMeta(ctx, sid, pair) {
+  let lastErr
+  for (let i = 0; i < 2; i++) {
+    try {
+      const h = (await ctx.session.get({ sessionID: sid }))?.metadata?.harness
+      if (h) return h
+    } catch (err) {
+      lastErr = err
+    }
   }
+  if (pair) throw new Error("opencode plugin: session " + sid + " metadata unreadable" + (lastErr ? ": " + (lastErr.message ?? lastErr) : ""))
+  return {}
 }
 
-// hookEnv is serve's env with a warm pair session's dispatch identity on top; undefined (inherit) for any other.
-async function hookEnv(ctx, sid) {
-  const env = (await sessionMeta(ctx, sid)).env
+// hookEnv is serve's env with a warm pair session's dispatch identity on top; undefined (inherit) for a cold server.
+async function hookEnv(ctx, sid, pair) {
+  const env = (await sessionMeta(ctx, sid, pair)).env
+  if (pair && !env) throw new Error("opencode plugin: session " + sid + " has no harness dispatch env")
   return env ? { ...process.env, ...env } : undefined
 }
 
@@ -282,12 +289,14 @@ export default {
   id: "claude-code-harness",
   setup: async (ctx) => {
     const directory = ctx.location.directory
+    const proof = ctx.options?.proof
+    const pair = Boolean(proof?.asks)
     await ctx.tool.hook("execute.before", async (ev) => {
       const tool = TOOLS[ev.tool]
       if (!tool) return
       const doc = toolDoc("PreToolUse", tool, ev.input, ev.sessionID, directory)
       const plain = JSON.stringify(doc), tagged = JSON.stringify({ ...doc, harness_agent: "opencode" })
-      const env = await hookEnv(ctx, ev.sessionID)
+      const env = await hookEnv(ctx, ev.sessionID, pair)
       for (const m of MODULES) {
         if (m.rewrite || !applies(m, "PreToolUse", tool)) continue
         const reason = verdict(m, m.asOpencode ? tagged : plain, env)
@@ -305,7 +314,7 @@ export default {
         const tool = TOOLS[ev.tool]
         if (!tool) return
         const payload = JSON.stringify({ ...toolDoc("PostToolUse", tool, ev.input, ev.sessionID, directory), harness_agent: "opencode" })
-        const env = await hookEnv(ctx, ev.sessionID)
+        const env = await hookEnv(ctx, ev.sessionID, pair)
         for (const m of MODULES) {
           if (!applies(m, "PostToolUse", tool)) continue
           const p = execFile(BIN, ["hook", "PostToolUse", "--" + m.name], { env, timeout: m.budgetMs, stdio: "pipe" }, () => {})
@@ -320,7 +329,6 @@ export default {
     })
     const abort = new AbortController()
     if (!HOSTED) watch(ctx, directory, abort.signal) // the headless host fires Stop/SessionEnd itself
-    const proof = ctx.options?.proof
     // a warm pair server answers per-session asks once every hook above is registered; a cold one writes one proof
     const timer = proof?.asks ? answerAsks(ctx, directory, proof.asks) : undefined
     if (!timer && proof?.path && proof?.nonce) writeFileSync(proof.path, String(proof.nonce), { mode: 0o600 })

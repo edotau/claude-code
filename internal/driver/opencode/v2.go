@@ -2,9 +2,11 @@ package opencode
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/cli/ui/theme"
@@ -12,22 +14,51 @@ import (
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 )
 
-// opencodeVersion is the installed binary and its major through the shared version cache: 2 for 2.x, else 1.
-func opencodeVersion() (bin string, major int) {
-	bin, err := paths.AgentBin("opencode")
+var (
+	opencodeMajorMu   sync.Mutex
+	opencodeMajorMemo = map[string]int{}
+)
+
+// opencodeVersion is the installed binary and its major through the shared version cache; an empty probe is an error.
+func opencodeVersion() (bin string, major int, err error) {
+	bin, err = paths.AgentBin("opencode")
 	if err != nil {
-		return "", 1 // no binary keeps V1's offline paths (auth.json inspection)
+		return "", 1, nil // no binary keeps V1's offline paths (auth.json inspection)
 	}
-	if strings.HasPrefix(agent.CLIVersionAt(context.Background(), bin), "2.") {
-		return bin, 2
+	major, err = opencodeVersionAt(bin)
+	return bin, major, err
+}
+
+// opencodeVersionAt is bin's major version (2 for 2.x, else 1), memoized per BinKey; an empty probe is an error.
+func opencodeVersionAt(bin string) (int, error) {
+	key, ok := paths.BinKey(bin)
+	if !ok {
+		key = bin
 	}
-	return bin, 1
+	opencodeMajorMu.Lock()
+	major, hit := opencodeMajorMemo[key]
+	opencodeMajorMu.Unlock()
+	if hit {
+		return major, nil
+	}
+	v := agent.CLIVersionAt(context.Background(), bin)
+	if v == "" {
+		return 0, fmt.Errorf("opencode: version probe of %s gave no answer in 5s", bin)
+	}
+	major = 1
+	if strings.HasPrefix(v, "2.") {
+		major = 2
+	}
+	opencodeMajorMu.Lock()
+	opencodeMajorMemo[key] = major
+	opencodeMajorMu.Unlock()
+	return major, nil
 }
 
 // opencodeIsV2 reports whether the installed opencode is 2.x; a missing or unreadable binary counts as 1.x.
 func opencodeIsV2() bool {
-	_, major := opencodeVersion()
-	return major == 2
+	_, major, err := opencodeVersion()
+	return err == nil && major == 2
 }
 
 func init() {

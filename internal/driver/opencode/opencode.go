@@ -96,18 +96,25 @@ func interactivePlugin(h *agent.Headless) (string, error) {
 	if h != nil {
 		return "", nil
 	}
-	_, major := opencodeVersion()
+	_, major, err := opencodeVersion()
+	if err != nil {
+		return "", err
+	}
 	return writePluginFor(major, true)
 }
 
 // harnessConfig writes the guard plugin and merges the harness config into env; a V2 TUI adds a proof.
 func harnessConfig(env []string, h *agent.Headless) ([]string, error) {
+	_, major, err := opencodeVersion()
+	if err != nil {
+		return nil, err
+	}
 	url, err := interactivePlugin(h)
 	if err != nil {
 		return nil, err
 	}
 	proof := pluginProof{}
-	if _, major := opencodeVersion(); h == nil && major >= 2 {
+	if h == nil && major >= 2 {
 		if proof, err = newPluginProof(); err != nil {
 			return nil, err
 		}
@@ -134,7 +141,7 @@ func opencodeHarnessWith(h *agent.Headless, url string, proof pluginProof) func(
 		}
 		if url != "" {
 			// interactive V2: StartLaunch checks the proof before the TUI runs
-			_, major := opencodeVersion()
+			_, major, _ := opencodeVersion()
 			addPluginFor(major, cfg, url, proof)
 		}
 	}
@@ -577,7 +584,10 @@ func opencodeChild(ctx context.Context, name, bin string, env, argv []string, pr
 	if err := agent.CheckCapabilities(name, req); err != nil {
 		return nil, nil, nil, nil, err
 	}
-	_, major := opencodeVersion()
+	_, major, err := opencodeVersion()
+	if err != nil {
+		return nil, nil, nil, nil, retry.Fatal(name, err)
+	}
 	env, proof, plugged, err := opencodeApplyPluginFor(major, env, req)
 	if err != nil {
 		return nil, nil, nil, nil, retry.Fatal(name, err)
@@ -618,6 +628,9 @@ func (opencodeEngine) Login(_ context.Context, p *providers.Provider, model stri
 	// interactive runs plain on its own login; headless pins -m
 	if h == nil {
 		return nil, nil, agent.ErrOwnLogin
+	}
+	if _, _, err := opencodeVersion(); err != nil {
+		return nil, nil, err
 	}
 	env, argv = opencodeRun("github-copilot/"+opencodeModel(p, model), *h)
 	return env, argv, nil
@@ -725,6 +738,9 @@ func (opencodeEngine) Presence(_ context.Context, c router.Cell) error {
 // OwnLogin uses stored login/config with argv only, adding inline config when tools are off.
 func (opencodeEngine) OwnLogin(_ context.Context, h agent.Headless) (env, argv []string, err error) {
 	if err := agent.CheckPrompt(h); err != nil {
+		return nil, nil, err
+	}
+	if _, _, err := opencodeVersion(); err != nil {
 		return nil, nil, err
 	}
 	env, argv = opencodeRun("", h)

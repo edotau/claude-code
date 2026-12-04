@@ -71,6 +71,10 @@ func specFor(bin string, env []string) (pairSpec, pairModel, error) {
 
 // render is the serve env for one pair server: spec's harness config with the menu routed via base, asks for proof.
 func (s pairSpec) render(base, token, asks string) ([]string, error) {
+	major, err := opencodeVersionAt(s.bin)
+	if err != nil {
+		return nil, err
+	}
 	menu, _, err := pairMenu(base, token)
 	if err != nil {
 		return nil, err
@@ -78,7 +82,7 @@ func (s pairSpec) render(base, token, asks string) ([]string, error) {
 	cfg := maps.Clone(s.harness)
 	cfg["provider"] = menu
 	cfg["plugins"] = withAsks(cfg["plugins"], asks)
-	if opencodeIsV2() {
+	if major >= 2 {
 		v2Config(cfg)
 	}
 	body, err := json.Marshal(cfg)
@@ -86,6 +90,65 @@ func (s pairSpec) render(base, token, asks string) ([]string, error) {
 		return nil, err
 	}
 	return append(slices.Clone(s.carried), opencodeConfigEnv+"="+string(body), openCodeKeyEnv+"="+token), nil
+}
+
+// diffSpec names the top-level config or env keys that differ between old and next when their pair key changes.
+func diffSpec(old, next pairSpec) string {
+	var diffs []string
+	if binStamp(old.bin) != binStamp(next.bin) {
+		diffs = append(diffs, "bin")
+	}
+	diffs = append(diffs, diffHarness(old.harness, next.harness)...)
+	diffs = append(diffs, diffCarried(old.carried, next.carried)...)
+	if len(diffs) == 0 {
+		return "menu"
+	}
+	return strings.Join(diffs, ", ")
+}
+
+func diffHarness(old, next map[string]any) []string {
+	keys := map[string]bool{}
+	for k := range old {
+		keys[k] = true
+	}
+	for k := range next {
+		keys[k] = true
+	}
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		a, _ := json.Marshal(old[k])
+		b, _ := json.Marshal(next[k])
+		if string(a) != string(b) {
+			out = append(out, "config."+k)
+		}
+	}
+	return out
+}
+
+func diffCarried(old, next []string) []string {
+	envMap := func(list []string) map[string]string {
+		m := make(map[string]string, len(list))
+		for _, kv := range list {
+			k, v, _ := strings.Cut(kv, "=")
+			m[k] = v
+		}
+		return m
+	}
+	a, b := envMap(old), envMap(next)
+	keys := map[string]bool{}
+	for k := range a {
+		keys[k] = true
+	}
+	for k := range b {
+		keys[k] = true
+	}
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		if a[k] != b[k] {
+			out = append(out, "env."+k)
+		}
+	}
+	return out
 }
 
 // pairMenu is one provider block set per Databricks registry row, routed via router base; profileOf maps ids back.

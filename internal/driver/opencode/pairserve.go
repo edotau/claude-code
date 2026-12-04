@@ -22,43 +22,52 @@ import (
 	"github.com/edotau/claude-code/internal/proxy"
 )
 
-// supervise keeps slot s's server up: spawn, health-check, replace when stale and idle, respawn after a failure.
+// supervise keeps slot s's server up on demand: spawn, two-strike health check, replace when stale/idle.
 func (p *Pool) supervise(s *slot) {
+	backoff := pairBackoff
 	for {
 		spec, ok := p.awaitTurn(s)
 		if !ok {
 			return
 		}
 		id, err := randHex(12)
-		if err != nil {
-			return
+		var asks string
+		var srv *serveProc
+		if err == nil {
+			asks = filepath.Join(paths.StateDir(), "opencode", "asks-"+id)
+			srv, err = p.spawn(spec, proxy.LeaseTagPrefix+id, asks)
 		}
-		asks := filepath.Join(paths.StateDir(), "opencode", "asks-"+id)
-		srv, err := p.spawn(spec, proxy.LeaseTagPrefix+id, asks)
 		p.mu.Lock()
 		s.spawning = false
 		if err == nil {
 			s.id, s.tag, s.asks, s.srv, s.key = id, proxy.LeaseTagPrefix+id, asks, srv, spec.key
+			s.dirs, s.idleSince, p.spawnErr = map[string]bool{}, time.Now(), nil
+		} else {
+			p.spawnErr = err
 		}
 		p.mu.Unlock()
 		if err != nil {
-			_ = os.RemoveAll(asks)
+			if asks != "" {
+				_ = os.RemoveAll(asks)
+			}
 			fmt.Fprintf(os.Stderr, "proxy: opencode pair: spawn: %v\n", err)
-			if !sleepCtx(p.life, pairBackoff) {
+			if !sleepCtx(p.life, backoff) {
 				return
 			}
+			backoff = min(backoff*2, pairMaxBackoff)
 			continue
 		}
+		backoff = pairBackoff
 		p.watch(s, srv)
 		p.dropSlot(s, asks)
 	}
 }
 
-// awaitTurn waits until s may spawn (a config exists, the other server is not spawning); false when the pool closes.
+// awaitTurn waits until s may spawn (a config is wanted, work exists, the other slot is not spawning); false on Close.
 func (p *Pool) awaitTurn(s *slot) (pairSpec, bool) {
 	for {
 		p.mu.Lock()
-		if p.want != nil && !p.anySpawning() {
+		if p.want != nil && p.needServers() && !p.anySpawning() {
 			s.spawning = true
 			spec := *p.want
 			p.mu.Unlock()
@@ -74,12 +83,20 @@ func (p *Pool) awaitTurn(s *slot) (pairSpec, bool) {
 	}
 }
 
+// needServers reports a waiting lease or an active session/seat; mu held.
+func (p *Pool) needServers() bool {
+	if p.waiting > 0 || len(p.sessions) > 0 {
+		return true
+	}
+	return slices.ContainsFunc(p.slots[:], func(s *slot) bool { return s.seats > 0 })
+}
+
 // anySpawning reports a slot mid-spawn; mu held. One spawn at a time keeps a replacement from taking both servers.
 func (p *Pool) anySpawning() bool {
 	return slices.ContainsFunc(p.slots[:], func(s *slot) bool { return s.spawning })
 }
 
-// watch returns once srv exits, fails its health check, the pool closes, or srv is stale with no sessions left.
+// watch returns once srv exits, fails two health checks, the pool closes, or srv should retire.
 func (p *Pool) watch(s *slot, srv *serveProc) {
 	t := time.NewTicker(pairHealth)
 	defer t.Stop()
@@ -94,25 +111,46 @@ func (p *Pool) watch(s *slot, srv *serveProc) {
 		case <-t.C:
 			check = true
 		case <-s.kick:
-			check = true
 		}
-		if check && serveCall(p.life, http.MethodGet, srv.base+"/api/info", srv.password) != nil && p.life.Err() == nil {
-			fmt.Fprintf(os.Stderr, "proxy: opencode pair %s: health check failed; restarting\n", s.id)
+		if check && !p.healthy(srv) {
+			fmt.Fprintf(os.Stderr, "proxy: opencode pair %s: health check failed twice; restarting\n", s.id)
 			return
 		}
-		p.mu.Lock()
-		retire := p.want != nil && s.key != p.want.key && s.seats <= 0 && !p.anySpawning()
-		p.mu.Unlock()
-		if retire {
+		if p.shouldRetire(s) {
 			return
 		}
 	}
 }
 
+// shouldRetire reports an idle server that is stale, past maxPairLocations, or idle past IdleLimit.
+func (p *Pool) shouldRetire(s *slot) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s.seats > 0 {
+		return false
+	}
+	stale := (p.want != nil && s.key != p.want.key) || len(s.dirs) >= maxPairLocations
+	if stale && !p.anySpawning() {
+		return true
+	}
+	return p.waiting <= 0 && !s.idleSince.IsZero() && time.Since(s.idleSince) >= agent.IdleLimit
+}
+
+// healthy checks GET /api/info and repeats once after pairBackoff before declaring srv unhealthy.
+func (p *Pool) healthy(srv *serveProc) bool {
+	if serveCall(p.life, http.MethodGet, srv.base+"/api/info", srv.password) == nil || p.life.Err() != nil {
+		return true
+	}
+	if !sleepCtx(p.life, pairBackoff) {
+		return true
+	}
+	return serveCall(p.life, http.MethodGet, srv.base+"/api/info", srv.password) == nil || p.life.Err() != nil
+}
+
 // dropSlot marks s down and ends every session it served (their runs fail on their own), then removes its asks dir.
 func (p *Pool) dropSlot(s *slot, asks string) {
 	p.mu.Lock()
-	s.srv, s.key = nil, ""
+	s.srv, s.key, s.dirs, s.idleSince = nil, "", nil, time.Time{}
 	var ids []string
 	for id, sess := range p.sessions {
 		if sess.slot == s {

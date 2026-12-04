@@ -42,7 +42,10 @@ const opencodeAuthRetry = 30 * time.Second
 
 // OpencodeAuth caches sorted logins: V1 by auth.json state, V2 briefly via its secret-free CLI.
 func OpencodeAuth() ([]OpencodeIntegration, error) {
-	bin, major := opencodeVersion()
+	bin, major, err := opencodeVersion()
+	if err != nil {
+		return nil, err
+	}
 	file, key := opencodeAuthKeys()
 	if major == 2 {
 		// V2 imports auth.json once; neither it nor its mtime tracks SQLite logins.
@@ -198,7 +201,7 @@ func opencodeAuthFile() string { return filepath.Join(paths.OpencodeDataDir(), "
 // OpencodeCopilotToken is the GitHub token behind opencode 1.x's own Copilot sign-in (auth.json), "" when it has none.
 func OpencodeCopilotToken() string {
 	// Token consumers: menu.opencodeAccountLine (GitHub lookup), menu.ocSignInPin (V1 re-login comparison).
-	if _, major := opencodeVersion(); major != 1 {
+	if _, major, err := opencodeVersion(); err != nil || major != 1 {
 		// V2 exposes no tokens; its stale auth.json import must not supply one.
 		return ""
 	}

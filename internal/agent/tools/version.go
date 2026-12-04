@@ -140,10 +140,13 @@ func versionLine(path string) string {
 
 func init() { agent.CLIVersionAt = cachedCLIVersion }
 
-// cachedCLIVersion is agent.CLIVersionAt through the shared cache: one --version spawn per binary.
+// cachedCLIVersion is agent.CLIVersionAt through the shared cache: one --version spawn per binary, retried once at 5s.
 func cachedCLIVersion(ctx context.Context, path string) string {
 	return textutil.FirstVersion(ProbedVersionLine(path, func(p string) string {
-		return FirstVersionLine(ctx, p, cliProbeTimeout)
+		if line := FirstVersionLine(ctx, p, cliProbeTimeout); line != "" || ctx.Err() != nil {
+			return line
+		}
+		return FirstVersionLine(ctx, p, versionProbeTimeout)
 	}))
 }
 

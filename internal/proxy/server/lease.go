@@ -72,8 +72,16 @@ func (r *Router) serveLeaseAsk(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadGateway, "proxy: lease: "+err.Error())
 		return
 	}
+	if req.Context().Err() != nil {
+		r.leases.Release(rep.ID, false)
+		return
+	}
 	b, _ := json.Marshal(rep)
-	writeJSON(w, http.StatusOK, b)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(b); err != nil || req.Context().Err() != nil {
+		r.leases.Release(rep.ID, false)
+	}
 }
 
 // sessionTokenRe finds signed route tokens (cct_<claims>.<mac>, base64url) inside env values and inline configs.
