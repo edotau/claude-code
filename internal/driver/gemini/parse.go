@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // agyErrorPrefix marks agy's one structured failure line on stderr: {"short_error","retryable","error_id"}.
@@ -84,7 +84,7 @@ type Parser struct {
 func NewParser() *Parser { return &Parser{} }
 
 // Stdout parses one stream-json line; a line that is not JSON is kept as text so no output is lost.
-func (p *Parser) Stdout(line []byte, now time.Time) []orch.StreamMsg {
+func (p *Parser) Stdout(line []byte, now time.Time) []subagents.StreamMsg {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return nil
@@ -93,19 +93,19 @@ func (p *Parser) Stdout(line []byte, now time.Time) []orch.StreamMsg {
 	if err := json.Unmarshal(line, &ev); err != nil {
 		p.streamed.Write(line)
 		p.streamed.WriteByte('\n')
-		return []orch.StreamMsg{{Timestamp: now, Kind: orch.StreamText, Text: string(line), Raw: line}}
+		return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamText, Text: string(line), Raw: line}}
 	}
-	var out []orch.StreamMsg
+	var out []subagents.StreamMsg
 	switch ev.Event {
 	case "init":
 		p.sessionID = ev.ConversationID
-		out = append(out, orch.StreamMsg{Kind: orch.StreamStatus, Text: "init", SessionID: p.sessionID})
+		out = append(out, subagents.StreamMsg{Kind: subagents.StreamStatus, Text: "init", SessionID: p.sessionID})
 	case "step_update":
 		out = p.step(ev)
 	case "result":
 		out = p.result(ev)
 	default:
-		out = append(out, orch.StreamMsg{Kind: orch.StreamStatus, Text: ev.Event})
+		out = append(out, subagents.StreamMsg{Kind: subagents.StreamStatus, Text: ev.Event})
 	}
 	for i := range out {
 		out[i].Timestamp, out[i].Raw = now, line
@@ -113,19 +113,19 @@ func (p *Parser) Stdout(line []byte, now time.Time) []orch.StreamMsg {
 	return out
 }
 
-func (p *Parser) step(ev agyEvent) []orch.StreamMsg {
+func (p *Parser) step(ev agyEvent) []subagents.StreamMsg {
 	u := ev.StepUpdate
-	var out []orch.StreamMsg
+	var out []subagents.StreamMsg
 	if u.Thinking != "" {
 		p.streamed.WriteString(u.Thinking)
-		out = append(out, orch.StreamMsg{Kind: orch.StreamThinking, Text: u.Thinking})
+		out = append(out, subagents.StreamMsg{Kind: subagents.StreamThinking, Text: u.Thinking})
 	}
 	if u.StepType == "tool" {
 		out = append(out, p.tool(u.ToolName, u.State)...)
 	}
 	if u.StepType == "error_message" && len(u.Error) > 0 {
 		p.noteError(rawErrorText(u.Error), false)
-		out = append(out, orch.StreamMsg{Kind: orch.StreamError, Text: p.errText})
+		out = append(out, subagents.StreamMsg{Kind: subagents.StreamError, Text: p.errText})
 	}
 	if u.StepType == "agent_response" {
 		out = append(out, p.modelStep(u.TextDelta, u.Usage)...)
@@ -133,43 +133,43 @@ func (p *Parser) step(ev agyEvent) []orch.StreamMsg {
 	if u.Usage != nil {
 		p.usage = p.usage.Add(u.Usage.toMeter())
 		usage := p.usage
-		out = append(out, orch.StreamMsg{Kind: orch.StreamUsage, Usage: &usage})
+		out = append(out, subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &usage})
 	}
 	if len(out) == 0 {
-		out = append(out, orch.StreamMsg{Kind: orch.StreamStatus, Text: u.StepType + " " + strings.ToLower(u.State)})
+		out = append(out, subagents.StreamMsg{Kind: subagents.StreamStatus, Text: u.StepType + " " + strings.ToLower(u.State)})
 	}
 	return out
 }
 
 // modelStep treats a model step with no text, or one reporting thinking tokens, as thinking so no watchdog stalls.
-func (p *Parser) modelStep(delta string, usage *agyUsage) []orch.StreamMsg {
+func (p *Parser) modelStep(delta string, usage *agyUsage) []subagents.StreamMsg {
 	if delta != "" {
 		p.text.WriteString(delta)
 		p.streamed.WriteString(delta)
-		return []orch.StreamMsg{{Kind: orch.StreamText, Text: delta}}
+		return []subagents.StreamMsg{{Kind: subagents.StreamText, Text: delta}}
 	}
 	if usage == nil || usage.ThinkingTokens > 0 {
-		return []orch.StreamMsg{{Kind: orch.StreamThinking}}
+		return []subagents.StreamMsg{{Kind: subagents.StreamThinking}}
 	}
 	return nil
 }
 
 // tool emits one tool_use when a tool step opens and one tool_result when it ends, not one per update.
-func (p *Parser) tool(name, state string) []orch.StreamMsg {
+func (p *Parser) tool(name, state string) []subagents.StreamMsg {
 	ended := state == "DONE" || state == "ERROR"
 	wasOpen := p.toolOpen
 	p.toolOpen = !ended
-	var out []orch.StreamMsg
+	var out []subagents.StreamMsg
 	if !wasOpen {
-		out = append(out, orch.StreamMsg{Kind: orch.StreamToolUse, ToolName: name})
+		out = append(out, subagents.StreamMsg{Kind: subagents.StreamToolUse, ToolName: name})
 	}
 	if ended {
-		out = append(out, orch.StreamMsg{Kind: orch.StreamToolResult, ToolName: name, Text: strings.ToLower(state)})
+		out = append(out, subagents.StreamMsg{Kind: subagents.StreamToolResult, ToolName: name, Text: strings.ToLower(state)})
 	}
 	return out
 }
 
-func (p *Parser) result(ev agyEvent) []orch.StreamMsg {
+func (p *Parser) result(ev agyEvent) []subagents.StreamMsg {
 	r := ev.Result
 	p.sawResult, p.response = true, r.Response
 	p.resultOK = r.Status == "SUCCESS"
@@ -180,16 +180,16 @@ func (p *Parser) result(ev agyEvent) []orch.StreamMsg {
 		p.usage = r.Usage.toMeter() // the result's total replaces the per-step sum
 	}
 	usage := p.usage
-	out := []orch.StreamMsg{{Kind: orch.StreamUsage, Usage: &usage}}
+	out := []subagents.StreamMsg{{Kind: subagents.StreamUsage, Usage: &usage}}
 	if !p.resultOK {
 		p.noteError(cmp.Or(r.Error, r.Status), false, r.Status)
-		out = append(out, orch.StreamMsg{Kind: orch.StreamError, Text: p.errText})
+		out = append(out, subagents.StreamMsg{Kind: subagents.StreamError, Text: p.errText})
 	}
-	return append(out, orch.StreamMsg{Kind: orch.StreamDone, Text: strings.ToLower(r.Status), SessionID: p.sessionID})
+	return append(out, subagents.StreamMsg{Kind: subagents.StreamDone, Text: strings.ToLower(r.Status), SessionID: p.sessionID})
 }
 
 // Stderr parses one stderr line; agy's AGY_ERROR JSON wins over any plain "error:" line.
-func (p *Parser) Stderr(line []byte, now time.Time) []orch.StreamMsg {
+func (p *Parser) Stderr(line []byte, now time.Time) []subagents.StreamMsg {
 	s := strings.TrimSpace(string(line))
 	if s == "" {
 		return nil
@@ -202,12 +202,12 @@ func (p *Parser) Stderr(line []byte, now time.Time) []orch.StreamMsg {
 		var e agyError
 		if err := json.Unmarshal([]byte(rest), &e); err == nil && e.ShortError != "" {
 			p.noteError(e.ShortError, e.Retryable, e.Status, e.Reason)
-			return []orch.StreamMsg{{Timestamp: now, Kind: orch.StreamError, Text: e.ShortError, Raw: line}}
+			return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamError, Text: e.ShortError, Raw: line}}
 		}
 	}
 	if rest, ok := strings.CutPrefix(s, "error: "); ok {
 		p.noteError(rest, false)
-		return []orch.StreamMsg{{Timestamp: now, Kind: orch.StreamError, Text: rest, Raw: line}}
+		return []subagents.StreamMsg{{Timestamp: now, Kind: subagents.StreamError, Text: rest, Raw: line}}
 	}
 	return nil
 }
@@ -254,8 +254,8 @@ func (p *Parser) Streamed() string { return p.streamed.String() }
 func (p *Parser) Failure() (status.ErrorKind, string) { return p.errKind, p.errText }
 
 // Outcome is the completion a finished child earns from its stream alone; exit is the child's exit code.
-func (p *Parser) Outcome(exit int) orch.Completion {
-	c := orch.Completion{Usage: p.usage}
+func (p *Parser) Outcome(exit int) subagents.Completion {
+	c := subagents.Completion{Usage: p.usage}
 	if p.sawResult && p.resultOK && exit == 0 {
 		c.Status, c.Answer = status.DispatchOK, p.response
 		if c.Answer == "" {

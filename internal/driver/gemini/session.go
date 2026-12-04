@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // killGrace is how long agy gets after SIGTERM before its group is killed; it also bounds pipe draining.
@@ -23,8 +23,8 @@ var ErrNoFirstEvent = errors.New("gemini: no first event")
 // Session is one running agy child; Ready closes on its first stdout line.
 type Session struct {
 	cmd    *exec.Cmd
-	spec   orch.LaunchSpec
-	events chan orch.StreamMsg
+	spec   subagents.LaunchSpec
+	events chan subagents.StreamMsg
 	ready  chan struct{}
 	done   chan struct{}
 	stop   chan struct{}
@@ -35,16 +35,16 @@ type Session struct {
 	canceled  bool
 	stalled   bool
 	stopOnce  sync.Once
-	comp      orch.Completion
+	comp      subagents.Completion
 	startedAt time.Time
 }
 
-func startSession(ctx context.Context, cmd *exec.Cmd, spec orch.LaunchSpec) (*Session, error) {
+func startSession(ctx context.Context, cmd *exec.Cmd, spec subagents.LaunchSpec) (*Session, error) {
 	cmd.WaitDelay = killGrace
 	ownGroup(cmd)
 	s := &Session{
 		cmd: cmd, spec: spec, parser: NewParser(), startedAt: time.Now(),
-		events: make(chan orch.StreamMsg, 64),
+		events: make(chan subagents.StreamMsg, 64),
 		ready:  make(chan struct{}), done: make(chan struct{}), stop: make(chan struct{}),
 	}
 	stdout, stderr := &lineWriter{emit: s.onStdout}, &lineWriter{emit: s.onStderr}
@@ -61,7 +61,7 @@ func startSession(ctx context.Context, cmd *exec.Cmd, spec orch.LaunchSpec) (*Se
 }
 
 // Events streams normalized messages; it closes after the last one, before Wait returns.
-func (s *Session) Events() <-chan orch.StreamMsg { return s.events }
+func (s *Session) Events() <-chan subagents.StreamMsg { return s.events }
 
 // Ready closes when the first stdout line arrives: agy is up and talking.
 func (s *Session) Ready() <-chan struct{} { return s.ready }
@@ -80,14 +80,14 @@ func (s *Session) Cancel(_ context.Context, phase status.CancelPhase) error {
 }
 
 // Wait returns the completion, or a running completion with the context error when ctx ends first.
-func (s *Session) Wait(ctx context.Context) (orch.Completion, error) {
+func (s *Session) Wait(ctx context.Context) (subagents.Completion, error) {
 	select {
 	case <-s.done:
 		return s.comp, nil
 	case <-ctx.Done():
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return orch.Completion{Trace: s.spec.Trace, Status: status.DispatchRunning,
+		return subagents.Completion{Trace: s.spec.Trace, Status: status.DispatchRunning,
 			PartialOutput: s.parser.Streamed()}, ctx.Err()
 	}
 }
@@ -109,7 +109,7 @@ func (s *Session) watch(ctx context.Context) {
 	select {
 	case <-ctx.Done():
 		if err := s.Cancel(context.Background(), status.CancelCanceling); err != nil {
-			s.send(orch.StreamMsg{Timestamp: time.Now(), Kind: orch.StreamError, Text: "cancel: " + err.Error()})
+			s.send(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamError, Text: "cancel: " + err.Error()})
 		}
 	case <-s.done:
 	}
@@ -124,7 +124,7 @@ func (s *Session) onStall() {
 		return
 	}
 	if err := s.terminate(false); err != nil {
-		s.send(orch.StreamMsg{Timestamp: time.Now(), Kind: orch.StreamError, Text: "stall stop: " + err.Error()})
+		s.send(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamError, Text: "stall stop: " + err.Error()})
 	}
 }
 
@@ -143,7 +143,7 @@ func (s *Session) terminate(force bool) error {
 		case <-s.done:
 		default:
 			if err := signalGroup(s.cmd, true); err != nil {
-				s.send(orch.StreamMsg{Timestamp: time.Now(), Kind: orch.StreamError, Text: "kill: " + err.Error()})
+				s.send(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamError, Text: "kill: " + err.Error()})
 			}
 		}
 	})
@@ -170,7 +170,7 @@ func (s *Session) onStderr(line []byte) {
 }
 
 // send blocks on a slow reader so no event is dropped; Close releases it.
-func (s *Session) send(msgs ...orch.StreamMsg) {
+func (s *Session) send(msgs ...subagents.StreamMsg) {
 	for _, m := range msgs {
 		select {
 		case s.events <- m:
@@ -191,7 +191,7 @@ func (s *Session) supervise(stdout, stderr *lineWriter) {
 	sawResult := s.parser.sawResult
 	s.mu.Unlock()
 	if !sawResult {
-		s.send(orch.StreamMsg{Timestamp: c.At, Kind: orch.StreamDone, Text: string(c.Status)})
+		s.send(subagents.StreamMsg{Timestamp: c.At, Kind: subagents.StreamDone, Text: string(c.Status)})
 	}
 	s.comp = c
 	close(s.events)
@@ -199,7 +199,7 @@ func (s *Session) supervise(stdout, stderr *lineWriter) {
 }
 
 // outcome overrides the stream's own result with what the session knows: cancel, stall, or no first event.
-func (s *Session) outcome(waitErr, reapErr error) orch.Completion {
+func (s *Session) outcome(waitErr, reapErr error) subagents.Completion {
 	c := s.parser.Outcome(s.cmd.ProcessState.ExitCode())
 	c.Trace, c.Route, c.Budget, c.Abilities, c.At = s.spec.Trace, s.spec.Route, s.spec.Budget, s.spec.Abilities, time.Now()
 	partial := s.parser.Streamed()

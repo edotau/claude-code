@@ -9,8 +9,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -32,7 +32,7 @@ func (d *Driver) Agent() route.AgentID { return route.AgentGemini }
 func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerCLI} }
 
 // Abilities is empty: no native gemini ability is recorded.
-func (d *Driver) Abilities() []orch.AbilityRow { return nil }
+func (d *Driver) Abilities() []subagents.AbilityRow { return nil }
 
 // Version runs agy --version and returns its first line.
 func (d *Driver) Version(ctx context.Context) (string, error) {
@@ -48,7 +48,7 @@ func (d *Driver) Version(ctx context.Context) (string, error) {
 }
 
 // Start launches agy in its own process group and returns once the child runs; events stream from Events.
-func (d *Driver) Start(ctx context.Context, spec orch.LaunchSpec) (orch.SessionHandle, error) {
+func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
 	stdin, err := stdinLine(spec)
 	if err != nil {
 		return nil, err
@@ -60,7 +60,7 @@ func (d *Driver) Start(ctx context.Context, spec orch.LaunchSpec) (orch.SessionH
 }
 
 // Argv is agy's headless argv; the prompt rides stdin so argv never holds it and size never hits E2BIG.
-func Argv(spec orch.LaunchSpec) []string {
+func Argv(spec subagents.LaunchSpec) []string {
 	argv := []string{"--input-format", "stream-json", "--output-format", "stream-json"}
 	if spec.Route.Model != "" {
 		argv = append(argv, "--model", string(spec.Route.Model))
@@ -78,7 +78,7 @@ func Argv(spec orch.LaunchSpec) []string {
 }
 
 // stdinLine is the one NDJSON user message agy's stream-json input reads per turn.
-func stdinLine(spec orch.LaunchSpec) ([]byte, error) {
+func stdinLine(spec subagents.LaunchSpec) ([]byte, error) {
 	content := spec.Prompt
 	if spec.SystemPrompt != "" {
 		content = spec.SystemPrompt + "\n\n" + content
