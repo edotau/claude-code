@@ -168,8 +168,9 @@ func (a *App) menuItems(includeBuiltins bool) []menu.Item {
 			seen[cat.Command] = true
 		}
 	}
+	// Uncataloged verbs (vendor launchers, tailscale, completion) stay out of -h and the printed menu; the picker keeps them.
 	for _, v := range a.verbs {
-		if !seen[v.Name] {
+		if !includeBuiltins && !seen[v.Name] {
 			items = append(items, menu.Item{Command: v.Name, Summary: v.Summary})
 		}
 	}
