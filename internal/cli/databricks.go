@@ -234,7 +234,8 @@ func runDbxLogin(ctx context.Context, args []string, streams IO) int {
 	vaultPath := fs.String("vault", "", "vault database path")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code databricks login [--profile P] [--user] [--no-browser] [--paste] [--remote HOST] [--port N] [--format text|json]"))
+		"claude-code databricks login [--profile P] [--user] [--port N] [--format text|json]\n"+
+			"       [--no-browser | --paste | --remote HOST]"))
 	if code != -1 {
 		return code
 	}
