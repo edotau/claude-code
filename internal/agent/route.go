@@ -210,6 +210,9 @@ func ownConnectorRoute(q ModelQuery) ModelRoute {
 	return ModelRoute{Agent: q.Agent, Account: id, Model: q.Model, Dialect: "own-login", Source: "own-login"}
 }
 
+// OwnPlanModel reports model as a "<plan>/<id>" spelling on agent's own opencode plan (own login, no registry row).
+func OwnPlanModel(agent, model string) bool { return ownConnectorModel(agent, model) }
+
 func ownConnectorModel(agent, model string) bool {
 	id, _, ok := strings.Cut(model, "/")
 	return agentid.Routing(agent).SubLadder && ok && hub != nil && hub.OwnPlan(id)

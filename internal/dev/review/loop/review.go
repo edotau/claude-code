@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/agent/wire"
+	resolve "github.com/edotau/claude-code/internal/cli/gatewayresolve"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/driver/claude"
 	"github.com/edotau/claude-code/internal/driver/copilot"
@@ -205,6 +206,10 @@ func reviewerKey(r Reviewer) string { return r.Agent + "\x00" + r.Model }
 func ReviewHops(ctx context.Context, agentName, fallback string) ([]Reviewer, error) {
 	// a preview never pins, but the reviewer's ask pins the confined workspace: lead there so each hop's model is served
 	profile, provider := router.ConfineLeadContext(ctx, agentName, router.ArmProfileContext(ctx), "")
+	return reviewHopsOn(ctx, agentName, fallback, profile, provider)
+}
+
+func reviewHopsOn(ctx context.Context, agentName, fallback, profile, provider string) ([]Reviewer, error) {
 	ch, _, err := agent.PreviewRoute(ctx, agent.RouteReq{Agent: agentName, Profile: profile, Provider: provider,
 		Fallback: fallback, Preview: true})
 	if err != nil {
@@ -215,6 +220,19 @@ func ReviewHops(ctx context.Context, agentName, fallback string) ([]Reviewer, er
 		hops = append(hops, Reviewer{Agent: d.AskedAgent(), Model: d.AskModel()}) // a bare own-plan id would run on the session's route
 	}
 	return hops, nil
+}
+
+// ownFirstHops is agentName's own hops; an own-plan first hop leads on the profile its plain ask runs on instead.
+func ownFirstHops(ctx context.Context, agentName string, reg *providers.Registry, regErr error) ([]Reviewer, error) {
+	hops, err := ReviewHops(ctx, agentName, route.FallbackNone)
+	if err != nil || len(hops) == 0 || !agent.OwnPlanModel(agentName, hops[0].Model) || regErr != nil {
+		return hops, err
+	}
+	r, _, err := resolve.FirstHop(ctx, reg, agent.QueryFor(agent.PeekContext(ctx), agent.ModelQuery{Agent: agentName}), "")
+	if err != nil || r.Profile == "" {
+		return hops, nil // nothing better than the own plan: keep it
+	}
+	return reviewHopsOn(ctx, agentName, route.FallbackNone, r.Profile, "")
 }
 
 // rosterHop is one roster agent's own first hop (no agent fallback); ok is false when it is unavailable.
@@ -231,7 +249,8 @@ func rosterCands(ctx context.Context) []rosterHop {
 	var cands []rosterHop
 	for _, n := range agent.SelectableRosterNames() {
 		c := rosterHop{Name: n}
-		if hops, err := ReviewHops(ctx, n, route.FallbackNone); err == nil && len(hops) > 0 {
+		hops, err := ownFirstHops(ctx, n, reg, regErr)
+		if err == nil && len(hops) > 0 {
 			c.Hop, c.OK = hops[0], true
 			cands = append(cands, c)
 			continue
