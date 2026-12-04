@@ -29,6 +29,9 @@ var wirePath = map[string]string{
 
 // modelEntry is one chat model in the --models JSON.
 type modelEntry struct {
+	Provider          string `json:"provider"`
+	Profile           string `json:"profile"`
+	Auth              string `json:"auth"`
 	ID                string `json:"id"`
 	Name              string `json:"name"`
 	Wire              string `json:"wire"`
@@ -136,7 +139,7 @@ func modelFor(p *providers.Provider, info providers.ModelInfo, wire string) mode
 	if l, ok := models.Limits(info.ID); ok && l.Output > 0 {
 		output = min(output, l.Output)
 	}
-	m := modelEntry{ID: info.ID, Name: info.ID, Wire: wire, Path: wirePath[wire], ContextWindow: providers.Window(p, info.ID),
+	m := modelEntry{Provider: p.Provider, Profile: p.Name, Auth: p.Auth.Method(), ID: info.ID, Name: info.ID, Wire: wire, Path: wirePath[wire], ContextWindow: providers.Window(p, info.ID),
 		MaxOutputTokens: output, ToolCalling: true,
 		Vision: models.FamilyKind(info.ID) == models.FamilyClaude || strings.Contains(info.Capabilities, "vision")}
 	if wire == providers.ProtocolResponses {
