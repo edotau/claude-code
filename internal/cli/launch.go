@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -68,6 +69,9 @@ func NewLaunchVerbs() []Verb {
 }
 
 func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams IO) int {
+	if s.verb == "claude" && len(args) > 0 && args[0] == "--launcher" {
+		return runClaudeLauncher(ctx, args[1:], streams)
+	}
 	lf, help, err := parseLaunchArgs(args)
 	if help {
 		printLaunchUsage(streams.Out, s)
@@ -100,6 +104,9 @@ func runDbxLaunch(ctx context.Context, args []string, streams IO) int {
 		paintUsage(streams.Err, printDbxLaunchUsage)
 		return ExitUsage
 	}
+	if lf.desktop {
+		return runDbxDesktopSession(ctx, string(lf.profile), streams)
+	}
 	if model != "" {
 		lf.model = model
 	}
@@ -114,6 +121,103 @@ func runDbxLaunch(ctx context.Context, args []string, streams IO) int {
 	return runLaunch(ctx, "databricks", route.AgentClaude, lf, streams)
 }
 
+// nativeClaudeSubcommands manage install, auth or IDE probes without calling a model.
+var nativeClaudeSubcommands = []string{
+	"auth", "workspace-trust", "update", "upgrade", "install",
+	"doctor", "setup-token", "mcp", "plugin", "plugins",
+}
+
+// runClaudeLauncher handles bin/claude (`claude --launcher`): VS Code's process wrapper and shell shim.
+func runClaudeLauncher(ctx context.Context, args []string, streams IO) int {
+	native, args := takeNativeClaude(args)
+	if isNativeClaudeSubcommand(args) {
+		return execNativeClaude(native, args, streams)
+	}
+	lf, help, err := parseLaunchArgs(args)
+	if help {
+		return execNativeClaude(native, args, streams)
+	}
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code claude: %v\n", err)
+		return ExitUsage
+	}
+	lf.nativeBin = native
+	lf.usePin = true
+	return runLaunch(ctx, "claude", route.AgentClaude, lf, streams)
+}
+
+// takeNativeClaude peels a leading absolute path to a native claude executable passed by VS Code's wrapper.
+func takeNativeClaude(args []string) (string, []string) {
+	if len(args) == 0 || !filepath.IsAbs(args[0]) {
+		return "", args
+	}
+	if strings.TrimSuffix(filepath.Base(args[0]), ".exe") != "claude" {
+		return "", args
+	}
+	shimDir := filepath.Clean(filepath.Join(paths.ConfigDir(), "bin"))
+	if filepath.Clean(filepath.Dir(args[0])) == shimDir {
+		return "", args
+	}
+	if real, err := filepath.EvalSymlinks(args[0]); err == nil && filepath.Clean(filepath.Dir(real)) == shimDir {
+		return "", args
+	}
+	fi, err := os.Stat(args[0])
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode()&0o111 == 0 {
+		return "", args
+	}
+	return args[0], args[1:]
+}
+
+// isNativeClaudeSubcommand reports whether args invoke a non-model claude subcommand or version/help probe.
+func isNativeClaudeSubcommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "--version", "-v", "--help", "-h":
+		return true
+	}
+	for i := 0; i < len(args); i++ {
+		name, _, hasVal := strings.Cut(args[i], "=")
+		switch name {
+		case "--setting-sources", "--debug-file":
+			if !hasVal {
+				i++
+			}
+		case "--debug", "-d", "--verbose":
+			continue
+		default:
+			return slices.Contains(nativeClaudeSubcommands, args[i])
+		}
+	}
+	return false
+}
+
+func execNativeClaude(native string, args []string, streams IO) int {
+	if native == "" {
+		var err error
+		if native, err = lookVendor("claude"); err != nil {
+			return failRuntime(streams, "claude", fmt.Errorf("vendor CLI %q not found on PATH", "claude"))
+		}
+	}
+	argv := append([]string{native}, args...)
+	return failRuntime(streams, "claude", syscall.Exec(native, argv, os.Environ()))
+}
+
+func hasAgentPin(ctx context.Context, agent route.AgentID, vaultPath string) bool {
+	store, err := openVaultStore(ctx, vaultPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = store.Close() }()
+	rec, err := loadAgentRecords(store)
+	if err != nil {
+		return false
+	}
+	pin, ok := rec.Agents[agent]
+	return ok && (pin.Provider != "" || pin.Profile != "")
+}
+
 // launchFlags are the launcher's own flags; rest goes to the vendor CLI untouched.
 type launchFlags struct {
 	provider  route.ProviderID
@@ -122,6 +226,9 @@ type launchFlags struct {
 	vaultPath string
 	direct    bool
 	dryRun    bool
+	desktop   bool
+	nativeBin string
+	usePin    bool
 	rest      []string
 }
 
@@ -135,17 +242,20 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 			return lf, false, nil
 		case "-h", "--help":
 			return lf, true, nil
-		case "--dry-run", "--direct":
+		case "--dry-run", "--direct", "--desktop":
 			on, err := launchBool(name, value, hasValue)
 			if err != nil {
 				return lf, false, err
 			}
-			if name == "--direct" {
+			switch name {
+			case "--direct":
 				lf.direct = on
-			} else {
+			case "--desktop":
+				lf.desktop = on
+			default:
 				lf.dryRun = on
 			}
-		case "--provider", "--profile", "--model", "--vault":
+		case "--provider", "--profile", "-p", "--model", "--vault":
 			if !hasValue {
 				if i+1 >= len(args) {
 					return lf, false, fmt.Errorf("%s needs a value", name)
@@ -178,7 +288,7 @@ func (lf *launchFlags) set(name, value string) {
 	switch name {
 	case "--provider":
 		lf.provider = route.ProviderID(value)
-	case "--profile":
+	case "--profile", "-p":
 		lf.profile = route.ProfileID(value)
 	case "--model":
 		lf.model = value
@@ -201,7 +311,7 @@ func directForVault(lf launchFlags, errOut io.Writer) launchFlags {
 func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchFlags, streams IO) int {
 	target := launch.Target{Agent: agent, Model: lf.model, Args: lf.rest}
 	lf = directForVault(lf, streams.Err)
-	if lf.provider != "" || lf.profile != "" {
+	if lf.provider != "" || lf.profile != "" || (lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath)) {
 		r, err := resolveLaunchRoute(ctx, agent, lf)
 		if err != nil {
 			return failRuntime(streams, verb, err)
@@ -209,7 +319,10 @@ func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchF
 		target.Route = r
 	}
 	bin := launch.VendorBin(agent)
-	path, lookErr := lookVendor(bin)
+	path, lookErr := lf.nativeBin, error(nil)
+	if path == "" {
+		path, lookErr = lookVendor(bin)
+	}
 	target.Bin = path
 	if lookErr != nil {
 		target.Bin = bin
@@ -423,9 +536,9 @@ func printLaunchUsage(w io.Writer, s launchSpec) {
 }
 
 func printDbxLaunchUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code databricks [MODEL] [--profile P] [--model M] [--dry-run] [--] [args...]")
+	fmt.Fprintln(w, "Usage: claude-code databricks [MODEL] [-p|--profile P] [--model M] [--desktop] [--dry-run] [--] [args...]")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Start Claude Code on a Databricks profile (default: the first registry profile), through the proxy.")
+	fmt.Fprintln(w, "Start Claude Code (or Claude Desktop with --desktop) on a Databricks profile, through the proxy.")
 }
 
 // prepareDispatchHop gives a routed hop the access a launch gets: proxy token or credential, env, and its endpoint.

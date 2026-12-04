@@ -3,6 +3,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type PathSource string
@@ -48,11 +49,25 @@ func resolvePlanPath(root, flag, envName string, vaultEnv map[string]string, fal
 		if candidate.value == "" {
 			continue
 		}
-		value := candidate.value
+		value := expandHome(candidate.value)
 		if root != "" && !filepath.IsAbs(value) {
 			value = filepath.Join(root, value)
 		}
 		return value, candidate.source
 	}
 	return fallback, SourceDefault
+}
+
+func expandHome(path string) string {
+	if path != "~" && !strings.HasPrefix(path, "~/") && !strings.HasPrefix(path, `~\`) {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	if path == "~" {
+		return home
+	}
+	return filepath.Join(home, path[2:])
 }

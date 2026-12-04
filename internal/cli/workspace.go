@@ -22,9 +22,11 @@ const dbxExitAuth = 3
 func runDbxAPI(ctx context.Context, args []string, streams IO) int {
 	fs := flag.NewFlagSet("databricks api", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	profile := fs.String("profile", "", "Databricks profile (default: the only one)")
+	var profile string
+	fs.StringVar(&profile, "profile", "", "Databricks profile (default: the only one)")
+	fs.StringVar(&profile, "p", "", "shorthand for --profile")
 	vaultPath := fs.String("vault", "", "vault database path")
-	pos, code := parseFlags(fs, args, streams, usageLine("claude-code databricks api /api/<path> [--profile P]"))
+	pos, code := parseFlags(fs, args, streams, usageLine("claude-code databricks api /api/<path> [-p|--profile P]"))
 	if code != -1 {
 		return code
 	}
@@ -41,7 +43,7 @@ func runDbxAPI(ctx context.Context, args []string, streams IO) int {
 		return failRuntime(streams, "databricks api", err)
 	}
 	defer env.close()
-	res, err := dbx.APIGet(ctx, env.reg, auth.NewAcquirer(env.store, nil), *profile, pos[0])
+	res, err := dbx.APIGet(ctx, env.reg, auth.NewAcquirer(env.store, nil), profile, pos[0])
 	if err != nil {
 		return failRuntime(streams, "databricks api", err)
 	}
@@ -59,13 +61,15 @@ func runDbxAPI(ctx context.Context, args []string, streams IO) int {
 func runDbxToken(ctx context.Context, args []string, streams IO) int {
 	fs := flag.NewFlagSet("databricks token", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	profile := fs.String("profile", "", "Databricks profile (default: the only one)")
+	var profile string
+	fs.StringVar(&profile, "profile", "", "Databricks profile (default: the only one)")
+	fs.StringVar(&profile, "p", "", "shorthand for --profile")
 	kind := fs.String("auth", "", "credential kind: oauth|m2m|pat (default: the profile's own)")
 	doCopy := fs.Bool("copy", false, "put the token on the clipboard")
 	vaultPath := fs.String("vault", "", "vault database path")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code databricks token [--profile P] [--auth oauth|m2m|pat] [--copy] [--format text|json]"))
+		"claude-code databricks token [-p|--profile P] [--auth oauth|m2m|pat] [--copy] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
@@ -77,7 +81,7 @@ func runDbxToken(ctx context.Context, args []string, streams IO) int {
 		return failRuntime(streams, "databricks token", err)
 	}
 	defer env.close()
-	rep, value, err := dbx.FetchToken(ctx, env.reg, auth.NewAcquirer(env.store, nil), *profile, reach.AuthKind(*kind))
+	rep, value, err := dbx.FetchToken(ctx, env.reg, auth.NewAcquirer(env.store, nil), profile, reach.AuthKind(*kind))
 	if err != nil {
 		return failRuntime(streams, "databricks token", err)
 	}

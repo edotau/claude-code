@@ -47,7 +47,7 @@ func NewGatewayVerb(proxy ProxyController) Verb {
 
 var gatewayValueFlags = []string{
 	"provider", "profile", "model", "runner", "tier", "effort",
-	"pool", "fallback", "task", "format", "addr", "vault", "agent",
+	"pool", "fallback", "task", "format", "addr", "vault", "agent", "client-token",
 }
 
 func runGateway(ctx context.Context, proxy ProxyController, args []string, streams IO) int {
@@ -545,22 +545,28 @@ func formatRouteHopsText(w io.Writer, hops []route.Hop) {
 func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, streams IO) int {
 	fs := flag.NewFlagSet("gateway proxy", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var serve, status, stop, restart, ifChanged bool
-	var addr string
+	var serve, status, stop, restart, ifChanged, secret bool
+	var addr, clientToken, profile string
 	fs.BoolVar(&serve, "serve", false, "run loopback proxy listener")
 	fs.StringVar(&addr, "addr", defaultProxyAddr, "loopback listen address")
 	fs.BoolVar(&status, "status", false, "check proxy daemon status")
 	fs.BoolVar(&stop, "stop", false, "stop running proxy daemon")
 	fs.BoolVar(&restart, "restart", false, "restart running proxy daemon")
 	fs.BoolVar(&ifChanged, "if-changed", false, "only restart when configuration changed")
+	fs.StringVar(&clientToken, "client-token", "", "mint a short-lived proxy token for a named client")
+	fs.StringVar(&profile, "profile", "", "scope --client-token to this profile")
+	fs.BoolVar(&secret, "secret", false, "print the raw token (with --client-token)")
 
 	pos, code := parseFlags(fs, args, streams, printGatewayProxyUsage)
 	if code != -1 {
 		return code
 	}
-	if len(pos) > 0 || countTrue(serve, status, stop, restart) > 1 || (ifChanged && !restart) {
+	if len(pos) > 0 || countTrue(serve, status, stop, restart, clientToken != "") > 1 || (ifChanged && !restart) {
 		paintUsage(streams.Err, printGatewayProxyUsage)
 		return ExitUsage
+	}
+	if clientToken != "" {
+		return runGatewayClientToken(ctx, clientToken, profile, secret, streams)
 	}
 	if proxy == nil {
 		fmt.Fprintln(streams.Err, "claude-code gateway proxy: proxy daemon not wired yet")
@@ -635,4 +641,5 @@ func printGatewayResolveUsage(w io.Writer) {
 
 func printGatewayProxyUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: claude-code gateway proxy [--serve] [--addr 127.0.0.1:18765] [--status] [--stop] [--restart] [--if-changed]")
+	fmt.Fprintln(w, "       claude-code gateway proxy --client-token NAME [--profile P] [--secret]")
 }

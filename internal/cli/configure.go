@@ -34,7 +34,7 @@ func NewConfigureVerb() Verb {
 	}
 }
 
-var configureValueFlags = []string{"path", "out", "format", "picker-key", "vault", "dir", "agent"}
+var configureValueFlags = []string{"path", "out", "format", "picker-key", "vault", "dir", "agent", "profile", "root"}
 
 // configurePage is one guided page: its menu group, argument synopsis, summary and handler.
 type configurePage struct {
@@ -63,7 +63,7 @@ func configurePages() []configurePage {
 			"plan, apply or revert theme files", runConfigureTheme},
 		{groupAppearance, "vscode", "[--picker-key K [--apply]]",
 			"locate VS Code settings; plan or write the picker", runConfigureVSCode},
-		{groupAppearance, "desktop", "", "list Claude Desktop MCP servers (names only)", runConfigureDesktop},
+		{groupAppearance, "desktop", "", "list Claude Desktop MCP servers, or configure/revert its gateway profile", runConfigureDesktop},
 		{groupSettings, "fmt", "[--check] [--path F] [--out F]",
 			"reformat settings.json (whitespace only)", runConfigureFmt},
 		{groupSettings, "history", "[snapshot|log|diff] [--path F]",
@@ -758,12 +758,29 @@ type desktopReport struct {
 	Servers  []desktop.Server `json:"servers"`
 }
 
-func runConfigureDesktop(_ context.Context, args []string, streams IO) int {
-	a, pos, code := parseConfigure("desktop", args, streams)
+func runConfigureDesktop(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("configure desktop", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	format := fs.String("format", "text", "output format (text|json)")
+	profile := fs.String("profile", "", "configure Claude Desktop gateway profile for this profile")
+	root := fs.String("root", "", "Claude Desktop 3P config directory override")
+	revert := fs.Bool("revert", false, "revert the Claude Desktop gateway profile")
+	dryRun := fs.Bool("dry-run", false, "preview gateway profile changes without writing")
+	pos, code := parseFlags(fs, args, streams, usageLine(
+		"claude-code configure desktop [--format text|json]\n"+
+			"       claude-code configure desktop --profile P [--dry-run] [--root DIR]\n"+
+			"       claude-code configure desktop --revert [--dry-run] [--root DIR]"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "configure desktop", pos, a.format); code != -1 {
+	if *profile != "" || *revert || *dryRun || *root != "" {
+		if len(pos) > 0 || (*profile != "" && *revert) {
+			fmt.Fprintln(streams.Err, "claude-code configure desktop: use --profile P or --revert without extra args")
+			return ExitUsage
+		}
+		return runConfigureDesktopGateway(ctx, *profile, *root, *revert, *dryRun, streams)
+	}
+	if code := checkTextJSON(streams, "configure desktop", pos, *format); code != -1 {
 		return code
 	}
 	loc, err := desktop.Locate()
@@ -778,7 +795,7 @@ func runConfigureDesktop(_ context.Context, args []string, streams IO) int {
 		}
 		report.Servers = nonNilSlice(view.Servers)
 	}
-	if a.format == "json" {
+	if *format == "json" {
 		return writeJSONExit(streams, report)
 	}
 	fmt.Fprintln(streams.Out, truncate80(fmt.Sprintf("config: %s  exists: %t", loc.Path, loc.Exists), 80))

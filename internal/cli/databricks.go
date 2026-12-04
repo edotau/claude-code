@@ -27,7 +27,7 @@ func NewDatabricksVerb() Verb {
 	}
 }
 
-var dbxValueFlags = []string{"profile", "format", "port", "vault", "config", "remote", "out", "auth"}
+var dbxValueFlags = []string{"profile", "p", "format", "port", "vault", "config", "remote", "out", "auth"}
 
 func runDatabricks(ctx context.Context, args []string, streams IO) int {
 	spec := subVerbSpec{
@@ -55,10 +55,10 @@ func runDatabricks(ctx context.Context, args []string, streams IO) int {
 }
 
 func printDbxUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code databricks [MODEL] [--profile P] [--dry-run] [-- claude args]")
+	fmt.Fprintln(w, "Usage: claude-code databricks [MODEL] [-p|--profile P] [--desktop] [--dry-run] [-- claude args]")
 	fmt.Fprintln(w, "       claude-code databricks <subcommand> [flags]")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Bare, or with a MODEL, launches Claude Code on a Databricks profile.")
+	fmt.Fprintln(w, "Bare, or with a MODEL, launches Claude Code (or Claude Desktop with --desktop) on a Databricks profile.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  profiles  list profiles from ~/.databrickscfg and the registry")
@@ -182,19 +182,21 @@ func dbxOrDash(s string) string {
 func runDbxCheck(ctx context.Context, args []string, streams IO) int {
 	fs := flag.NewFlagSet("databricks check", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	profile := fs.String("profile", "", "check only this profile")
+	var profile string
+	fs.StringVar(&profile, "profile", "", "check only this profile")
+	fs.StringVar(&profile, "p", "", "shorthand for --profile")
 	all := fs.Bool("all", false, "check every configured profile (default)")
 	vaultPath := fs.String("vault", "", "vault database path")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code databricks check [--profile P | --all] [--format text|json]"))
+		"claude-code databricks check [-p|--profile P | --all] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
 	if code := checkTextJSON(streams, "databricks check", pos, *format); code != -1 {
 		return code
 	}
-	if *all && *profile != "" {
+	if *all && profile != "" {
 		fmt.Fprintln(streams.Err, "claude-code databricks check: --profile and --all are mutually exclusive")
 		return ExitUsage
 	}
@@ -203,7 +205,7 @@ func runDbxCheck(ctx context.Context, args []string, streams IO) int {
 		return failRuntime(streams, "databricks check", err)
 	}
 	defer env.close()
-	checks, err := execDbxCheck(ctx, env, *profile)
+	checks, err := execDbxCheck(ctx, env, profile)
 	if err != nil {
 		return failRuntime(streams, "databricks check", err)
 	}
@@ -237,6 +239,7 @@ func runDbxLogin(ctx context.Context, args []string, streams IO) int {
 	fs.SetOutput(io.Discard)
 	var opts dbx.LoginOpts
 	fs.StringVar(&opts.Profile, "profile", "", "profile to sign in (required when several exist)")
+	fs.StringVar(&opts.Profile, "p", "", "shorthand for --profile")
 	fs.BoolVar(&opts.User, "user", false, "force the user OAuth (PKCE) flow")
 	fs.BoolVar(&opts.NoBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
 	fs.IntVar(&opts.Port, "port", 0, "local OAuth redirect port")
