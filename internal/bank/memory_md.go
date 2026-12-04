@@ -2,6 +2,7 @@ package bank
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -114,7 +115,17 @@ func RenderIndex(idx memo.NoteIndex, maxRows int) string {
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // WriteIndex regenerates MEMORY.md and reports whether its bytes changed; an unchanged file is not rewritten.
+// It takes the bank lock so the file is built from the database as one writer left it; when the context ends
+// while another writer holds the lock it writes nothing and returns false with a nil error.
 func (s *Store) WriteIndex(ctx context.Context, maxRows int) (bool, error) {
+	release, err := lockBank(ctx, s.lockPath)
+	if errors.Is(err, errBusy) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer release()
 	idx, err := s.Index(ctx)
 	if err != nil {
 		return false, err
