@@ -80,14 +80,14 @@ func printOverlaps(ctx context.Context, metas []lane.Meta, only string) {
 }
 
 // laneRow is one `worktree list` entry: the lane meta plus live columns (JSON fields are added, never renamed).
-// Ahead and Dirty are nil (JSON null, text "?") when git could not read them, so a failure never reads as clean.
+// Active (process scan failed), LastActive (no timestamp or one in the future), Ahead and Dirty are nil (JSON null, text "?") when git could not read them, so a failure never reads as clean.
 type laneRow struct {
 	lane.Meta
-	Active     bool      `json:"active"`
-	Agents     []string  `json:"agents,omitempty"`
-	LastActive time.Time `json:"last_active"`
-	Ahead      *int      `json:"ahead"`
-	Dirty      *bool     `json:"dirty"`
+	Active     *bool      `json:"active"`
+	Agents     []string   `json:"agents,omitempty"`
+	LastActive *time.Time `json:"last_active"`
+	Ahead      *int       `json:"ahead"`
+	Dirty      *bool      `json:"dirty"`
 }
 
 // laneRows reads each lane's live state; active lanes sort first, then newest activity.
@@ -96,16 +96,22 @@ func laneRows(ctx context.Context, store *lane.Store, metas []lane.Meta) []laneR
 	for i, m := range metas {
 		dirs[i] = m.Path
 	}
-	procs := worktree.AgentsIn(dirs)
+	procs, scanErr := worktree.AgentsIn(dirs)
 	main := gitx.New(store.MainDir)
 	rows, _ := parallel.Map(ctx, metas, 4, func(ctx context.Context, m lane.Meta) (laneRow, error) {
 		r := laneRow{Meta: m}
 		for _, p := range procs[m.Path] {
 			r.Agents = append(r.Agents, fmt.Sprintf("%s:%d", p.Comm, p.PID))
 		}
-		r.Active = len(r.Agents) > 0
-		set, _ := lane.PathSet(ctx, m)
-		r.LastActive = lane.LastActive(ctx, m, set)
+		if scanErr == nil {
+			active := len(r.Agents) > 0
+			r.Active = &active
+		}
+		if set, ok := lane.PathSet(ctx, m); ok {
+			if t := lane.LastActive(ctx, m, set); !t.IsZero() && !t.After(time.Now()) {
+				r.LastActive = &t
+			}
+		}
 		if out, err := main.Read(ctx, "rev-list", "--count", "HEAD..refs/heads/"+m.Branch); err == nil {
 			if n, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
 				r.Ahead = &n
@@ -118,13 +124,21 @@ func laneRows(ctx context.Context, store *lane.Store, metas []lane.Meta) []laneR
 		return r, nil
 	})
 	slices.SortStableFunc(rows, func(a, b laneRow) int {
-		if a.Active != b.Active {
-			if a.Active {
+		if aa, ba := isActive(a), isActive(b); aa != ba {
+			if aa {
 				return -1
 			}
 			return 1
 		}
-		return b.LastActive.Compare(a.LastActive)
+		switch {
+		case a.LastActive == nil && b.LastActive == nil:
+			return 0
+		case a.LastActive == nil:
+			return 1
+		case b.LastActive == nil:
+			return -1
+		}
+		return b.LastActive.Compare(*a.LastActive)
 	})
 	return rows
 }
@@ -142,7 +156,7 @@ func laneList(repo *worktree.Repo, format string, liveOnly bool) int {
 	}
 	rows := laneRows(ctx, store, metas)
 	if liveOnly {
-		rows = slices.DeleteFunc(rows, func(r laneRow) bool { return !r.Active })
+		rows = slices.DeleteFunc(rows, func(r laneRow) bool { return !isActive(r) })
 	}
 	if format == helptext.JSON {
 		if rows == nil {
@@ -167,15 +181,25 @@ func laneList(repo *worktree.Repo, format string, liveOnly bool) int {
 
 // printLaneRow prints one lane's text-format `worktree list` entry.
 func printLaneRow(r laneRow) {
-	live := "idle"
-	if r.Active {
-		live = "live"
+	live := "?"
+	if r.Active != nil {
+		live = "idle"
+		if *r.Active {
+			live = "live"
+		}
+	}
+	age := "?"
+	if r.LastActive != nil {
+		age = ageShort(time.Since(*r.LastActive))
 	}
 	fmt.Printf("%-24s %-4s age=%-5s ahead=%s dirty=%s branch=%-20s base=%s port=%d\n  reopen:  cd %s\n",
-		r.Name, live, ageShort(time.Since(r.LastActive)), knownOr(r.Ahead), knownOr(r.Dirty), r.Branch,
+		r.Name, live, age, knownOr(r.Ahead), knownOr(r.Dirty), r.Branch,
 		oidSuffix(r.Base), r.Port,
 		textutil.ShellQuote(r.Path))
 }
+
+// isActive reports a known live agent; an unknown scan counts as not active.
+func isActive(r laneRow) bool { return r.Active != nil && *r.Active }
 
 // knownOr prints a live column's value, or "?" when git could not read it.
 func knownOr[T any](v *T) string {
@@ -233,7 +257,10 @@ func deleteLandedBranches(ctx context.Context, mainDir string, metas []lane.Meta
 	var branches []string
 	for _, o := range landed {
 		for _, m := range metas {
-			if _, err := os.Stat(m.Path); m.Name == o.Lane && m.Branch != "" && errors.Is(err, os.ErrNotExist) {
+			if m.Name != o.Lane || m.Branch == "" {
+				continue
+			}
+			if _, err := os.Stat(m.Path); errors.Is(err, os.ErrNotExist) {
 				branches = append(branches, m.Branch)
 			}
 		}
