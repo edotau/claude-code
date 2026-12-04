@@ -60,6 +60,7 @@ type Driver interface {
     Available(ctx context.Context) error      // binary/runtime presence check
     Prepare(ctx context.Context, req LaunchRequest) (LaunchSpec, error)
     Run(ctx context.Context, spec LaunchSpec, sink event.Sink) (RunResult, error)
+    Abilities() []AbilityRow                  // vendor features this driver can turn on (section 6); may be empty
 }
 
 // Optional abilities discovered by type assertion (never fat methods on Driver):
@@ -153,8 +154,89 @@ Today five TypeScript plugins live under `mods/`:
 envelope/tree/usage document) — never by reading internal `state/` files directly. `layers.toml` ignores `mods/**`
 for Go checks; `codegraph` indexes `mods/` under `Lang: typescript`.
 
-## 6. Open decisions
+## 6. Abilities: one entry point for vendor features (fan-out, code mode)
 
+Owner, 2026-12-04: every vendor has its own swarm or fleet feature and its own code mode; "the shared entry point I
+wanted [is a] function of some sort that when called can map to any of the vendor with that feature so in the event
+we need to call it from any agent it could deterministically map to the correct call, same with code-mode."
+Ruling the same day: the default is the harness's own implementation, with a parameter to call another.
+
+**Today (reference only).** The old harness holds this in two unrelated tables: a per-driver support table whose
+fields are `Native`, `Emulated` or `None` (`Caps`, where `Fleet` is `Native` for copilot alone), and a separate
+per-agent code-mode row (`agentid.RouteFacts.CodeMode`). "Fleet" is a flag that reaches only Copilot; code mode is
+three unrelated switches.
+
+### 6.1 Types (`core/driver`, rank 1)
+
+| Type | Values or fields | Meaning |
+| --- | --- | --- |
+| `Ability` | `fan_out` · `code_mode` · `code_only` | One agent runs several workers at once · the agent writes scripts that call its tools · script-only: every tool goes through scripts |
+| `Via` | `harness` (default) · `native` · an `AgentID` | Whose implementation runs: the harness's own · the dispatch's own agent · that named agent's native feature |
+| `Switch` | `kind` (`env`, `settings_env`, `config_key`, `rpc`, `tool`, `extension`), `name`, `value` | How a native ability is turned on for one launch |
+| `AbilityRow` | `ability Ability`, `switch Switch`, `direct_only bool`, `runners []route.Runner`, `verified bool` | One native ability of one driver; `direct_only` = not on a gateway or cloud-provider route; `verified` = a live check has passed in this tree |
+| `AbilityPlan` | `ability`, `asked Via`, `used Via`, `agent AgentID`, `switch *Switch`, `applied bool`, `reason string` | What `Bind` decided for one dispatch; stored on the dispatch record as `abilities []AbilityPlan` |
+
+### 6.2 The function (`driver/registry`, rank 7)
+
+`Bind(ability Ability, via Via, r route.Resolved) AbilityPlan` — pure, table-driven, no I/O.
+
+| `via` | Result |
+| --- | --- |
+| `harness` (or absent) | The harness implementation below. `used: harness` |
+| `native` | The row of `r.Agent` for this ability; its `switch` is applied to the launch. `used: native` |
+| an `AgentID` | That agent's row; the dispatch is routed to that agent (its own pin and route), and its `switch` is applied |
+| any, when no row or no harness implementation fits the route | `applied: false` with `reason` naming who can (`"copilot has native fan_out; harness fan_out needs a fan_out stage"`). The dispatch still runs, without the ability, and its record carries the reason. Nothing is substituted and nothing is refused (R40); this is what the old code-mode path does today |
+
+Harness implementations:
+
+| Ability | Harness implementation | Needs |
+| --- | --- | --- |
+| `fan_out` | The workflow schema's `kind: fan_out` step: the harness dispatches each worker itself, so every worker has its own record, tier, route and budget, on any vendor | nothing |
+| `code_mode`, `code_only` | The harness's code-mode extension from `mods/codemode`, loaded into the runner | `runner: pi` |
+
+### 6.3 Native rows (from the old drivers at `adda8132b`; not from vendor documentation)
+
+| Agent | `fan_out` | `code_mode` |
+| --- | --- | --- |
+| `claude` | `tool`: the vendor's subagent tool allowed for the run. The old harness never turned it on for a dispatched leaf; `verified: false` | `settings_env` `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=on`, `direct_only` |
+| `codex` | `config_key` under `features.multi_agent_v2`. The old harness sets `disable_native_tools`; the enabling keys were not read; `verified: false` | none |
+| `copilot` | `rpc`: the SDK's fleet start call (`runner: sdk`) | none |
+| `gemini` | none recorded | none |
+| `opencode` | `tool`: its `task` subagent tool. No old table entry; `verified: false` | `env` `OPENCODE_EXPERIMENTAL_CODE_MODE=on` |
+| `pi` | none (it runs with extensions off) | none natively; it is the runner of the harness implementation, which also has `code_only` |
+
+A row with `verified: false` is listed so the table is complete; `Bind` uses it only after its live check passes.
+
+### 6.4 Where it is called from
+
+| Caller | Form |
+| --- | --- |
+| A person or any agent's shell | `claude-code agents dispatch --ability fan_out[=<via>] --ability code_mode[=<via>] -- <task>`; `=<via>` omitted means `harness` |
+| A workflow step | `abilities: {fan_out: copilot, code_mode: harness}` in the typed stage block; a `kind: fan_out` step is `fan_out: harness` unless it says otherwise |
+| Any agent through MCP | the harness MCP server's dispatch tool takes the same `abilities` map |
+| Lookup | `claude-code agents abilities [--format json]` prints every agent's rows and the harness implementations |
+
+`--dry-run` prints each `AbilityPlan` before anything runs. The old `--fleet` flag and the `codemode` overlay key
+are not carried: `--ability fan_out=copilot` and `--ability code_mode` (or `code_only`) replace them.
+
+**Why the default is the harness.** A native fan-out runs its workers inside one vendor, on that vendor's models,
+and the harness sees one dispatch: no per-worker record, tier, budget or other-family reviewer. The harness
+implementation keeps all four. Native is one argument away when the vendor's own feature is wanted.
+
+### 6.5 Live checks
+
+- `agents abilities --format json` lists six agents and three abilities, with `verified` per row.
+- `agents dispatch --dry-run --ability fan_out -- <task>` prints `used: harness`; with `=copilot` it prints the
+  copilot `rpc` switch and a route on copilot.
+- `agents dispatch --dry-run --agent claude --provider databricks --ability code_mode=native` prints
+  `applied: false` and the `direct_only` reason.
+- One real run each of `fan_out=copilot` and harness `fan_out`, and of `code_mode` on `pi`; each `verified: false`
+  row gets its own run before it is marked verified.
+
+## 7. Open decisions
+
+- [x] **D4 — Default implementation of an ability.** **Settled (owner, 2026-12-04):** the harness's own; a
+  parameter (`via`) selects the dispatch agent's native feature or another agent's.
 - [ ] **D1 — Where the warm `opencode serve` pool process runs.**
   (a) Injected into the standing `gateway proxy` daemon via `core/servers.LeaseManager` (one daemon process, clean
   downward dependency via interface). (b) Separate on-demand daemon `opencode-pool`. Recommended: (a) — keeps one

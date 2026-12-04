@@ -11,7 +11,7 @@ BIN             := bin/$(BINARY)
 HOOK_BIN        := bin/.hookd
 HOOK_BIN_MAX    := 28311552
 RTKWRAP_BIN     := bin/.rtkwrap
-INSTALL_DIR     ?= $(HOME)/.local/bin
+INSTALL_DIR     ?= $(CURDIR)/bin
 PKGS            := ./...
 
 # =============================================================================

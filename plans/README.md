@@ -24,12 +24,13 @@ File names are `YYYY-MM-DD-<slug>.md`. Drafts do not live here (see the last sec
 | [2026-12-04-schema-rtk-skills-index.md](2026-12-04-schema-rtk-skills-index.md) | Shell-output rules, the exact skill and stage-block schema, scenarios, lifecycle, instruction rows and selection | draft |
 | [2026-12-04-schema-proxy-router.md](2026-12-04-schema-proxy-router.md) | Routing table, model catalog, the explainable route plan, quota and slots, the neutral message model and wire codecs | draft |
 | [2026-12-04-schema-usage-budgets.md](2026-12-04-schema-usage-budgets.md) | One usage value, the ledger, price rows, limits, holds, context accounting | draft |
-| [2026-12-04-schema-drivers-runtime.md](2026-12-04-schema-drivers-runtime.md) | Unified `Driver` interface, per-CLI/runner contracts (`opencode serve`, `pi`, `gemini`, `copilot`), supervision, live sockets, `mods/` | draft |
+| [2026-12-04-schema-drivers-runtime.md](2026-12-04-schema-drivers-runtime.md) | Unified `Driver` interface, per-CLI/runner contracts (`opencode serve`, `pi`, `gemini`, `copilot`), supervision, live sockets, `mods/`; abilities table (`fan_out`, `code_mode`) with one `Bind` entry point | draft |
 | [2026-12-04-schema-lanes-worktrees.md](2026-12-04-schema-lanes-worktrees.md) | Worktree lanes, copy-on-write seeding, lock-free git-ref queue, Speculative Ladder Merge Train, sweep and coordination logs | draft |
 | [2026-12-04-schema-review-quality.md](2026-12-04-schema-review-quality.md) | Multi-round other-family review loop, codegraph diff impact, static analyzers, benchmarks (no safety gate) | draft |
 | [2026-12-04-schema-ops-cli-ui.md](2026-12-04-schema-ops-cli-ui.md) | Thin `cli`, `ops/` (`install`, `configure`, `doctor`, `statusline`, `databricks`, `vscode`, `desktop`, `remote`), `tools/{browser,pki}`, `container/` | draft |
 | [2026-12-04-decisions.md](2026-12-04-decisions.md) | Master catalog merge: cross-catalog conflict resolutions, consolidated owner decisions, and F0–F11 greenfield build order | approved |
 | [2026-12-04-rebuild-orchestration-handoff.md](2026-12-04-rebuild-orchestration-handoff.md) | Fresh-session orchestrator handoff: verified preflight, Databricks/Fable model rotation, zero-overlap parallel worktree & sub-worktree waves W0–W9 | approved |
+| [2026-12-04-gaps-and-cutover.md](2026-12-04-gaps-and-cutover.md) | Second pass: build-time isolation from the old state, cutover and rollback, contradictions between plans, and where a measurement or a smaller first step makes the harness faster and simpler | draft |
 | [2026-12-04-schema-network.md](2026-12-04-schema-network.md) | Servers, devices, pairing, phone | nice to have |
 
 ## Status words
