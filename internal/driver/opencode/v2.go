@@ -194,7 +194,7 @@ func sortedKeys(m map[string]any) []string {
 }
 
 // v2AgentKeys are the agent keys V2's schema accepts (additionalProperties is false there).
-var v2AgentKeys = []string{"model", "request", "system", "description", "mode", "hidden", "color", "steps", "disabled"}
+var v2AgentKeys = []string{"model", "request", "system", "description", "mode", "hidden", "color", "steps", "disabled", "permissions"}
 
 // v2Agents maps V1 agents: prompt→system, permission→permissions, disable→disabled; unknown keys drop.
 func v2Agents(in map[string]any) map[string]any {
@@ -209,7 +209,9 @@ func v2Agents(in map[string]any) map[string]any {
 					n["system"] = v
 				}
 			case k == "permission":
-				n["permissions"] = v2Permissions(v)
+				if _, has := a["permissions"]; !has {
+					n["permissions"] = v2Permissions(v)
+				}
 			case k == "disable":
 				if _, has := a["disabled"]; !has {
 					n["disabled"] = v
