@@ -35,7 +35,7 @@ type Rules struct {
 	Module string    `toml:"module" json:"module,omitempty"`
 	Tests  TestsMode `toml:"tests" json:"tests,omitempty"`
 	Ignore []string  `toml:"ignore" json:"ignore,omitempty"`
-	Layers []Layer   `toml:"layers" json:"layers"`
+	Layers []Layer   `toml:"layer" json:"layers"`
 	Allow  []Waiver  `toml:"allow" json:"allow,omitempty"`
 	Hash   string    `toml:"-" json:"hash,omitempty"`
 }
