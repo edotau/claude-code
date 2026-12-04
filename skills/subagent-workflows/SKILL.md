@@ -79,10 +79,8 @@ Use `claude-code workflow builtins|inspect|run <skill> [--var k=v] [--format str
 | `Reviewer` | Fresh-context review of a diff or plan; `SHIP`, `FIX REQUIRED` or `BLOCK` with cited findings. |
 | `claude`, `codex`, `copilot`, `gemini`, `opencode` | External agents started by `claude-code agents dispatch`. |
 
-`pi` is a runner, never an agent (`--runner pi`). Which agent for which job:
-[agents-and-models.md](references/agents-and-models.md). `claude-code agents dispatch [flags] -- <task>` resolves a
-route, binds abilities, runs the task under the supervisor and writes its record; `--dry-run` runs nothing. Flags:
-[agent-verbs.md](references/agent-verbs.md); records and supervision: [agent-runtime.md](references/agent-runtime.md).
+`pi` is a runner, never an agent (`--runner pi`). [Choose and dispatch an agent](references/agent-verbs.md), then
+use the [runtime reference](references/agent-runtime.md) to interpret its record.
 
 ## Workflow
 
@@ -94,8 +92,8 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 | Shape | Do |
 | --- | --- |
 | Single leaf · parallel fan-out | One dispatch per disjoint part ([prompts.md](references/prompts.md)) |
-| Which agent, model, route | [agents-and-models.md](references/agents-and-models.md) |
-| Same question, many angles · other route | Separate leaves; routes: [cost-routing.md](references/cost-routing.md) |
+| Which agent, model, route | [Agent selection and dispatch flags](references/agent-verbs.md#choose-an-agent) |
+| Same question, many angles · other route | Separate leaves; choose each [route](references/dispatch-policy-details.md#overlay) |
 | Sequential plan · tournament | [patterns.md](references/patterns.md) |
 | A plan's waves | `plan ready` per wave; [lane-orchestrator.md](references/lane-orchestrator.md) |
 | Records, events, messages, live sessions | [agent-runtime.md](references/agent-runtime.md) |

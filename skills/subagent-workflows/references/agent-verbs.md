@@ -1,9 +1,22 @@
-# Agent CLI verbs — shared skeleton
+# Choosing and dispatching an agent
 
-Dispatch choice: `../SKILL.md` → Leaf types. Check `claude-code <verb> <subcommand> -h` for exact arguments; every
-verb below takes `--format text|json`.
+## Choose an agent
+
+Choose a [role](../SKILL.md#leaf-types) for the brief, then choose the agent that runs it:
+
+| Agent | Typical work |
+| --- | --- |
+| `claude` (default) | Authoring and in-repo edits |
+| `codex` | Delegated edits, plan vetting and review |
+| `copilot` | Mechanical edits and repairs |
+| `gemini` | Research and wide codebase sweeps |
+| `opencode` | Code and documentation |
+
+For review, choose a model family other than the author's. For runner support, see [Drivers](agent-runtime.md#drivers).
 
 ## Verbs
+
+Check `claude-code <verb> <subcommand> -h` for exact arguments; the commands below take `--format text|json`.
 
 | Command | Purpose |
 | --- | --- |
@@ -12,7 +25,8 @@ verb below takes `--format text|json`.
 | `agents abilities` | Every agent's native ability rows and the harness implementations, with `verified`. |
 | `agents status [--reap] [--dir D]` | List dispatch records; `--reap` marks dead `running` records `lost`. |
 | `agents tree [--dir D]` | Print the dispatch tree from the records, children under parents. |
-| `gateway resolve <agent> [--task "..."]` | Preview a route plan and every skipped candidate with its reason. |
+| `gateway resolve <agent> [--task "..."]` | Preview the lead hop, why it won and why other candidates were skipped. |
+| `doctor` | Diagnose path, vault, proxy and remote reachability problems when a route fails. |
 | `graph split <path>...` | Partition scope into waves of disjoint parts with `owns` lists. |
 | `graph overlaps --tasks <file\|->` | List cross-task import, call and co-change overlaps (`[{"id","owns"}]` input). |
 | `graph chunks <path>...` | Slice packages into declaration-aligned reading chunks for scouts. |
@@ -25,8 +39,6 @@ verb below takes `--format text|json`.
 | `review loop --base B --head H --author-family F` | Fresh other-family reviewers; prints the ledger. |
 | `coord msg\|claims\|asks\|failures` | Messages, advisory claims, owner asks, shared failures. |
 
-A dispatch id is `<UTC stamp>-<agent>`; the record is `<id>.json` in the state directory's `dispatch/`.
-
 ## Headless `dispatch` flags
 
 ```text
@@ -35,8 +47,10 @@ claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M]
        [--format text|json] -- <task>
 ```
 
-- `--agent` defaults to `claude`. `--runner` is `cli`, `pi`, `serve`, `sdk`, `http` or `auto`; `--tier` is `fast`,
+- `--runner` is `cli`, `pi`, `serve`, `sdk`, `http` or `auto`; `--tier` is `fast`,
   `standard`, `deep` or `frontier`. Route keys: [dispatch-policy-details.md](dispatch-policy-details.md).
+- Route flags apply to one dispatch without changing pins. Pair `--provider` with `--profile`;
+  see [model precedence](agent-runtime.md#model-precedence) for how the planner handles overrides.
 - `--ability K[=V]` asks for `fan_out`, `code_mode` or `code_only`; `V` is `harness` (the default), `native` or an
   agent name. A binding that cannot apply prints `applied: false` with a reason, and the dispatch still runs.
 - `--workdir` sets the run's working directory (default: the current one); `changed` on the record is read there.
@@ -47,8 +61,8 @@ claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M]
 
 ## Procedure
 
-Choose once, run once, then check the return (`prompts.md` → Checking a return). Preview first when the route or an
-ability matters:
+Resolve the current route rather than inferring availability from an old run. Use a representative task to judge
+speed. To preview both the route and the ability bindings without starting a dispatch:
 
 ```bash
 claude-code agents dispatch --dry-run --agent codex --ability fan_out=copilot -- "<task>"
@@ -56,3 +70,5 @@ claude-code agents dispatch --dry-run --agent codex --ability fan_out=copilot --
 
 The preview shows the route, each `ability:` line with `asked`, `used`, `applied` and a `reason`, and a `via route`
 for an ability served by another agent.
+
+Run the dispatch without `--dry-run`, then [check the return](prompts.md#checking-a-return).

@@ -18,8 +18,9 @@ The sections below describe task shapes. Every leaf gets a brief per `../SKILL.m
 scope: find -> merge findings -> re-derive blind -> fix -> cheap checks
 ```
 
-A workflow skill's typed stages run this in one engine (`internal/flow/workflow`): each stage names what it needs,
-what it owns and how its output is checked (`skills/evaluate-code/SKILL.md` is a worked example).
+A workflow skill's typed stages run this in one engine (`internal/flow/workflow`).
+Each stage names what it needs, what it owns, and how its output is checked.
+The worked example is `skills/evaluate-code/SKILL.md`.
 
 ### Fan-out / fan-in
 
@@ -35,7 +36,7 @@ what it owns and how its output is checked (`skills/evaluate-code/SKILL.md` is a
 task -> size -> repair | audit | evaluate | plan
 ```
 
-- Size by `rules/workflow-tree.md` → Scope tiers; route by job ([agents-and-models.md](agents-and-models.md)).
+- Size by `rules/workflow-tree.md` → Scope tiers; [choose the agent by job](agent-verbs.md#choose-an-agent).
 
 ### Producer-reviewer
 

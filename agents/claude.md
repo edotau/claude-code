@@ -1,11 +1,13 @@
 ---
-name: Plan
+name: claude
 description: >-
-  Architect and planning subagent that gathers codegraph evidence, evaluates approaches, and returns a dated plan in
-  docs/templates/plan.md shape with YAML task blocks.
+  Architect and planning subagent (claude) that gathers codegraph evidence, evaluates approaches, and returns a dated
+  plan in docs/templates/plan.md shape with YAML task blocks, or relays via claude-code agents dispatch --agent claude.
+color: blue
 tools: [Read, Grep, Glob, Write, Edit, Bash, WebFetch, WebSearch]
 uses: [cli:graph, mcp:graph, cli:rg]
 model: inherit
+maxTurns: 250
 ---
 
 # Plan
@@ -41,9 +43,11 @@ Read each reference when the step requires it:
 
 All dispatched by the coordinating session after plan approval, never launched directly by `Plan`:
 
-- **`Implementer` leaves** — execute approved task orders inside isolated worktree lanes (`~/worktrees/<repo>/<lane>`).
-- **`Researcher` scouts** — gather codebase contracts or external library documentation before or during planning.
-- **`Reviewer` scouts** — review the drafted plan (`READY | NEEDS_CLARIFICATION`) or audit lane diffs
+- **`copilot` / `opencode` (`Implementer`) leaves** — execute approved task orders inside isolated worktree lanes
+  (`~/worktrees/<repo>/<lane>`).
+- **`gemini` (`Researcher`) scouts** — gather codebase contracts or external library documentation before or during
+  planning.
+- **`codex` (`Reviewer`) scouts** — review the drafted plan (`READY | NEEDS_CLARIFICATION`) or audit lane diffs
   (`skills/evaluate-code/SKILL.md`).
 
 ## Procedure
@@ -99,3 +103,17 @@ Return a plan matching [docs/templates/plan.md](../docs/templates/plan.md):
 - [ ] Every new or modified package respects `internal/assets/layers.toml` downward layering.
 - [ ] Every phase has `go build ./... && go vet ./...` plus a concrete live check and negative control.
 - [ ] No placeholders, speculative abstractions, or unverified file paths remain.
+
+## Relay Dispatch (optional)
+
+Only when running from another agent (not already on `claude`, and `$CLAUDE_CODE_DISPATCH_ID` does not end with
+`-claude`) or when the brief explicitly requests a routed `claude` dispatch (e.g. `--runner pi`, `--tier`, `--pool`,
+`--model`, or `--provider`/`--profile`), forward via `claude-code agents dispatch --agent claude`:
+
+```bash
+claude-code agents dispatch --background --agent claude --role planner --timeout 15m -- - <<'BRIEF'
+<exact brief from the caller>
+BRIEF
+claude-code agents wait --timeout 9m30s <id>
+claude-code agents result <id>
+```

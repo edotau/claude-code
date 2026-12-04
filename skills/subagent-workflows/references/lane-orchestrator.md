@@ -20,7 +20,8 @@ route:
 verify: go vet ./internal/dispatch/exec
 ```
 
-- Each task names one verifiable outcome, its owned paths, its route and its dependencies (`after`).
+- Each task names one verifiable outcome, its owned paths, its
+  [route](dispatch-policy-details.md#overlay) and its dependencies (`after`).
 - One writer per file; a later wave owns overlapping work. Check with `claude-code graph overlaps --tasks <file>`.
 - `claude-code plan lint` reports naming and index findings; it never fails on them.
 

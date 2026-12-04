@@ -1,5 +1,8 @@
 # Dispatch policy details
 
+A dispatch bills the selected profile. Delegate when another route costs less
+or offers a different perspective; the main session integrates and verifies.
+
 ## Overlay
 
 One route request type, `route.Overlay` (`internal/core/route`), is filled from `agents dispatch` and
@@ -14,11 +17,44 @@ One route request type, `route.Overlay` (`internal/core/route`), is filled from 
 | `tier` | `fast`, `standard`, `deep`, `frontier` | Selects tier rotation instead of the pin |
 | `effort` | `minimal`, `low`, `medium`, `high`, `xhigh` | Reasoning effort |
 | `pool` | `auto`, `claude`, `native`, `hybrid`, `databricks` | The model slots the planner considers |
-| `fallback` | `none`, `pin`, `agents`, `all` | Which hops follow the lead ([cost-routing.md](cost-routing.md)) |
+| `fallback` | [Fallback modes](#fallback) | Which hops follow the lead |
 | `direct` | bool | The route goes straight to the vendor, not through a gateway |
 | `env` | name to value | Non-secret values or vault references only, never credential bytes |
 
 A plan task's `agent:` and `tier:` fill the same keys (`internal/flow/plan`). The brief never carries the route.
+
+Use the machine's pins unless the task calls for an override. Read the profile
+from caller input or the resolved route; never hardcode it. Preview one task:
+
+```bash
+claude-code gateway resolve <agent> --task "<representative task>"
+```
+
+The preview shows the lead and fallback hops in order, why each was selected,
+and why others were skipped (mode, model, availability or health). See
+[model precedence](agent-runtime.md#model-precedence) for pin and tier selection
+and [drivers](agent-runtime.md#drivers) for supported runners.
+
+## Fallback
+
+| Mode | Candidates after the lead |
+| --- | --- |
+| `none` (default) | No others. If the lead cannot start, the run fails with the reason. |
+| `pin` | The agent's pin and its recorded fallbacks. |
+| `agents` | Also other agents' pins and candidates in the same pool and tier. |
+| `all` | Every reachable candidate, ending on `claude`. |
+
+`gateway resolve --fallback <mode>` previews these choices. `agents dispatch`
+has no fallback flag and uses the default. A planned fallback is not necessarily
+tried: [supervision](agent-runtime.md#supervision) defines when to advance.
+
+## Verify and compare
+
+- Report the recorded `route` and, when the agent supplies it, `reported_model`.
+  See [records](agent-runtime.md#records) for the outcome of each hop tried.
+- When a leaf was asked to delegate, use `claude-code agents tree` to confirm
+  that a child dispatch exists under it.
+- Tally runs by agent and status with `claude-code agents status --format json`.
 
 ## Code mode and abilities
 

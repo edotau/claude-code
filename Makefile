@@ -291,14 +291,23 @@ WHAT       ?= all
 SKIP       ?=
 C_COMMA    := ,
 LINT_KINDS := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(or $(if $(filter go,$(WHAT)),go quality),$(if $(filter md,$(WHAT)),docs),$(filter $(WHAT),settings),$(LINT_WHAT)))
-FMT_KINDS  := $(filter go settings,$(LINT_KINDS))
+FMT_WHAT   := go settings memory docs index graph skills
+FMT_KINDS  := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(if $(filter all,$(WHAT)),$(FMT_WHAT),$(if $(filter md,$(WHAT)),docs,$(subst $(C_COMMA), ,$(WHAT)))))
 LINT_PRE   := $(if $(AUDIT_INNER),,compile)
 
 .PHONY: format lint vet docs
-format:  ## Auto-fix go and settings; checks nothing
-	@$(CHECK_WHAT)
-	$(GO) fmt $(PKGS) >/dev/null
-	@$(if $(FMT_KINDS),$(MAKE) --no-print-directory -k $(addprefix lint-,$(FMT_KINDS)) CHECK= || :)
+format: BIN := $(LINT_BIN)
+format: compile  ## Refresh go, settings, memory, docs, index, graph, skills (no gate)
+	@for kind in $(FMT_KINDS); do case "$$kind" in \
+	go) $(GO) fmt $(PKGS) >/dev/null && gofmt -w cmd internal || echo -e "$(C_NOTE)format go skipped" ;; \
+	settings) [ ! -f "$(CONFIG_DIR)/settings.json" ] || $(RUN) configure fmt || echo -e "$(C_NOTE)format settings skipped" ;; \
+	memory) $(RUN) memory reindex || echo -e "$(C_NOTE)format memory skipped" ;; \
+	docs) $(RUN) graph readme --write || echo -e "$(C_NOTE)format docs skipped" ;; \
+	index) $(RUN) index build >/dev/null && echo "index: rebuilt" || echo -e "$(C_NOTE)format index skipped" ;; \
+	graph) $(RUN) graph sync || echo -e "$(C_NOTE)format graph skipped" ;; \
+	skills) $(RUN) agents sync || echo -e "$(C_NOTE)format skills skipped" ;; \
+	*) echo -e "$(C_NOTE)unknown format kind '$$kind' (use $(FMT_WHAT))" ;; \
+	esac; done
 	@echo -e "$(C_OK)format applied; make lint shows what is left"
 
 lint:  ## Check only, never writes: go, quality, shell, help, plans

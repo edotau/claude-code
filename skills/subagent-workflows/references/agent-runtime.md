@@ -14,10 +14,8 @@ reasons without running anything.
   the task text.
 - **Typed model:** never substituted. Every other model is skipped with `explicit model ... cannot be substituted`,
   and an unserved model fails with the served ids listed.
-- **Fallback:** the default is `none`, so the plan holds the lead hop only. `gateway resolve --fallback pin|agents|all`
-  previews the wider modes ([cost-routing.md](cost-routing.md) → Fallback).
-- **Records:** the dispatch record keeps `route` (the hop whose outcome it holds), `request` and `plan.hops` (every
-  hop tried, with how it ended).
+- **Fallback:** [fallback policy](dispatch-policy-details.md#fallback) decides
+  which candidates may follow the lead.
 
 ## Drivers
 
@@ -32,6 +30,9 @@ Each agent has one driver behind the `Driver` interface in `internal/core/subage
 | `gemini` | `internal/driver/gemini` | `cli` | The `agy` CLI headless |
 | `opencode` | `internal/driver/opencode` | `serve`, `cli` | A warm `opencode serve` pool, or `opencode run` |
 | any of the five | `internal/driver/pi` | `pi` | The Pi coding agent over RPC; it reports the asked agent, never `pi` |
+
+Harness code mode requires the Pi runner. Check `Runners()` and `Abilities()` for driver support and `agents abilities`
+for live verification: Copilot's native fleet fan-out is listed but not yet verified; Gemini lists no native ability.
 
 A session handle streams normalized events (`text`, `thinking`, `tool_use`, `tool_result`, `usage`, `status`,
 `error`, `done`), accepts a steer message and a cancel, and returns a `Completion` with partial output on failure.
@@ -60,7 +61,7 @@ a successor can run from the files alone.
 
 ## Records
 
-Records live in the state directory's `dispatch/` (`agents status --dir D` and `agents tree --dir D` read another):
+A dispatch id is `<UTC stamp>-<agent>`. Records live in the state directory's `dispatch/`:
 
 - `<dispatch id>.json`: the `Dispatch` record (`schema: 2`), rewritten atomically at start, at each hop start and at
   the end. Environment values never reach it; `launch.env_names` lists names only.
@@ -72,14 +73,14 @@ Records live in the state directory's `dispatch/` (`agents status --dir D` and `
 | `status`, `error_kind`, `error` | How the attempt ended |
 | `fail_kind` | `availability` for a retryable error kind, `canceled` for a cancel |
 | `limit` | Which budget cut it off: `budget`, `limit`, `observed`, `unit`, `reason` |
+| `request`, `route` | The requested route versus the hop whose outcome the record reports; report the latter |
 | `plan.hops` | Every hop tried, in order, with how each ended |
 | `abilities` | Each binding: `asked`, `used`, `applied`, `reason` |
 | `partial_output` | Text and thinking from an attempt that did not end `ok` |
 | `changed` | Paths from `git status` in the workdir at the end |
 | `trace` | `run`, `order`, `stage`, `step`, `dispatch`, `parent`, `lane`, `takeover_of` |
 
-`claude-code agents status` lists records; `--reap` marks a `running` record whose process is gone as `lost`
-(`internal/dispatch/tree`). `claude-code agents tree` prints them grouped by parent.
+For listing, reaping or grouping records by parent, see the [CLI verbs](agent-verbs.md#verbs).
 
 ### Status words
 
