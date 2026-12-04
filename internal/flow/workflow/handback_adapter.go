@@ -1,0 +1,271 @@
+package workflow
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/flow/order"
+	"github.com/edotau/claude-code/internal/tools/skilldoc"
+)
+
+// DecodeHandback reads the final JSON object, not the human UNFIXED footer or a nested object within the payload.
+func DecodeHandback(answer string) (map[string]any, error) {
+	text := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(answer), "```"))
+	scan := objectScan{start: -1}
+	for i := range len(text) {
+		if !scan.advance(text[i], i) {
+			continue
+		}
+		var output map[string]any
+		if err := json.Unmarshal([]byte(text[scan.start:i+1]), &output); err != nil {
+			continue
+		}
+		if strings.TrimSpace(text[i+1:]) == "" {
+			return output, nil
+		}
+	}
+	return nil, errors.New("no trailing JSON hand-back object")
+}
+
+type objectScan struct {
+	start, depth    int
+	quoted, escaped bool
+}
+
+func (s *objectScan) advance(c byte, at int) bool {
+	if s.quoted {
+		if s.escaped {
+			s.escaped = false
+			return false
+		}
+		switch c {
+		case '\\':
+			s.escaped = true
+		case '"':
+			s.quoted = false
+		}
+		return false
+	}
+	switch c {
+	case '"':
+		s.quoted = s.depth > 0
+	case '{':
+		if s.depth == 0 {
+			s.start = at
+		}
+		s.depth++
+	case '}':
+		if s.depth > 0 {
+			s.depth--
+			return s.depth == 0
+		}
+	}
+	return false
+}
+
+func (r *execution) agent(ctx context.Context, st skilldoc.Stage, item *Slice) StageReport {
+	spec, err := r.launchSpec(ctx, st, item)
+	if err != nil {
+		return failedStage(st.Key, err, false)
+	}
+	var result StageReport
+	for attempt := range 2 {
+		spec.Trace.Dispatch = dispatchID(spec.Route.Agent)
+		completion, err := r.exec.RunStep(ctx, spec)
+		result = r.accept(ctx, st, completion, err)
+		if !schemaFailed(result) || attempt == 1 || ctx.Err() != nil {
+			break
+		}
+		spec.Prompt += "\nRepair the JSON hand-back only. Validation errors: " + result.Error
+	}
+	return result
+}
+
+func (r *execution) accept(ctx context.Context, st skilldoc.Stage, c subagents.Completion, err error) StageReport {
+	if err != nil || c.Status != status.DispatchOK || len(c.ChildrenRunning) > 0 {
+		return runnerFailure(st.Key, c, err)
+	}
+	output, decodeErr := completionOutput(c)
+	result := StageReport{Key: st.Key, Status: status.WorkPassed, Completion: &c, Output: output}
+	if decodeErr != nil {
+		result.Status, result.Error = status.WorkFailed, decodeErr.Error()
+		result.Checks = []subagents.Check{check("schema", status.VerdictFail, decodeErr.Error())}
+		return result
+	}
+	c = adaptHandback(c, output)
+	state := judgedStatus(c, st.Output.IsZero())
+	if state != status.WorkPassed {
+		result.Status, result.Error = state, "completion did not carry a passing hand-back and checks"
+		return result
+	}
+	return r.checkOutput(ctx, st, result)
+}
+
+func runnerFailure(key string, c subagents.Completion, err error) StageReport {
+	state := order.CompletionStatus(c, err)
+	if err == nil {
+		err = fmt.Errorf("runner ended %s: %s", c.Status, c.Error)
+	}
+	result := failedStage(key, err, true)
+	result.Status, result.Completion = state, &c
+	return result
+}
+
+func completionOutput(c subagents.Completion) (map[string]any, error) {
+	output, err := DecodeHandback(c.Answer)
+	if err == nil || c.Handback == nil {
+		return output, err
+	}
+	raw, err := json.Marshal(c.Handback)
+	if err != nil {
+		return nil, err
+	}
+	err = json.Unmarshal(raw, &output)
+	return output, err
+}
+
+func adaptHandback(c subagents.Completion, output map[string]any) subagents.Completion {
+	if c.Handback != nil {
+		return c
+	}
+	raw, _ := json.Marshal(output)
+	var hb subagents.Handback
+	if json.Unmarshal(raw, &hb) == nil && hb.Status.IsValid() {
+		c.Handback = &hb
+	}
+	return c
+}
+
+func judgedStatus(c subagents.Completion, requiresHandback bool) status.WorkStatus {
+	if !requiresHandback && c.Handback == nil {
+		c.Handback = &subagents.Handback{Status: status.HandbackDone}
+	}
+	return order.CompletionStatus(c, nil)
+}
+
+func (r *execution) checkOutput(ctx context.Context, st skilldoc.Stage, result StageReport) StageReport {
+	raw, err := json.Marshal(result.Output)
+	if err == nil {
+		err = json.Unmarshal(raw, &result.Output)
+	}
+	if err == nil {
+		err = validateSchema(r.doc.Dir, st.Output, result.Output)
+	}
+	verdict := status.VerdictPass
+	if err != nil {
+		verdict = status.VerdictFail
+		result.Status, result.Error = status.WorkFailed, err.Error()
+	}
+	if !st.Output.IsZero() {
+		result.Checks = append(result.Checks, check("schema", verdict, result.Error))
+	}
+	if err != nil {
+		return result
+	}
+	if needsChecker(st) {
+		return r.extraChecks(ctx, st, result)
+	}
+	return result
+}
+
+func (r *execution) extraChecks(ctx context.Context, st skilldoc.Stage, result StageReport) StageReport {
+	if r.engine.Check == nil {
+		result.Status, result.Error = status.WorkStopped, "stage checks require a registered checker"
+		result.Checks = append(result.Checks, check("stage", status.VerdictNotRun, result.Error))
+		return result
+	}
+	checks, err := r.engine.Check(ctx, st, result.Output)
+	result.Checks = append(result.Checks, checks...)
+	if err != nil {
+		result.Status, result.Error = status.WorkFailed, err.Error()
+	}
+	byName := map[string]subagents.Check{}
+	for _, c := range checks {
+		byName[c.Name] = c
+	}
+	for _, name := range st.Check {
+		if name == "schema" {
+			continue
+		}
+		c, ok := byName[name]
+		if !ok {
+			c = check(name, status.VerdictNotRun, "checker did not report this check")
+			result.Checks = append(result.Checks, c)
+		}
+		if c.Verdict != status.VerdictPass {
+			result.Status, result.Error = status.WorkFailed, c.Name+": "+c.Reason
+		}
+	}
+	return result
+}
+
+func needsChecker(st skilldoc.Stage) bool {
+	for _, name := range st.Check {
+		if name != "schema" {
+			return true
+		}
+	}
+	return false
+}
+
+func schemaFailed(result StageReport) bool {
+	for _, c := range result.Checks {
+		if c.Name == "schema" && c.Verdict == status.VerdictFail {
+			return true
+		}
+	}
+	return false
+}
+
+func check(name string, verdict status.Verdict, reason string) subagents.Check {
+	return subagents.Check{Name: name, Verdict: verdict, Reason: reason, By: subagents.ActorOwner, At: time.Now().UTC()}
+}
+
+func validateSchema(dir string, ref skilldoc.SchemaRef, output any) error {
+	if err := schemaPath(dir, ref); err != nil {
+		return err
+	}
+	schema, err := ref.Compile(dir)
+	if err != nil || schema == nil {
+		return err
+	}
+	resolved, err := schema.Resolve(nil)
+	if err != nil {
+		return err
+	}
+	return resolved.Validate(output)
+}
+
+func schemaPath(dir string, ref skilldoc.SchemaRef) error {
+	if ref.Path == "" {
+		return nil
+	}
+	if err := localPath(ref.Path); err != nil {
+		return err
+	}
+	return contained(dir, filepath.Join(dir, ref.Path))
+}
+
+func stageTrace(t subagents.Trace, key string, item *Slice) subagents.Trace {
+	if t.Run == "" {
+		return t
+	}
+	if t.Order == "" {
+		t.Order = t.Run.Order("workflow")
+	}
+	t.Stage = t.Order.Stage(ids.StageKey(key))
+	step := ids.StepMain
+	if item != nil {
+		step = ids.StepKey(item.Key)
+	}
+	t.Step = t.Stage.Step(1, step)
+	return t
+}
