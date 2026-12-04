@@ -37,10 +37,13 @@ func DefaultItems() []Item {
 		{Group: "MEMORY & INDEX", Command: "index", Summary: "build and search the instruction/skill index"},
 		{Group: "DIAGNOSTICS & USAGE", Command: "doctor", Summary: "read-only health checks (paths, vault, mask)"},
 		{Group: "DIAGNOSTICS & USAGE", Command: "usage", Summary: "token/cost ledger reports and transcript sync"},
+		{Group: "DIAGNOSTICS & USAGE", Command: "failures", Summary: "list, report, claim and close shared failures"},
+		{Group: "DIAGNOSTICS & USAGE", Command: "clean", Summary: "sweep stale temp, socket, pid and cache state"},
 		{Group: "DIAGNOSTICS & USAGE", Command: "statusline", Summary: "render Claude Code statusline from stdin JSON"},
 		{Group: "DIAGNOSTICS & USAGE", Command: "paths", Summary: "resolve repository, plans and drafts paths"},
 		{Group: "SETUP & ENVIRONMENT", Command: "install", Summary: "build binaries, seed settings and create links"},
 		{Group: "SETUP & ENVIRONMENT", Command: "configure", Summary: "settings fmt/backup/restore, theme, editors"},
+		{Group: "SETUP & ENVIRONMENT", Command: "network", Summary: "web search, page fetch and browser open/status"},
 		{Group: "SETUP & ENVIRONMENT", Command: "menu", Summary: "grouped command menu (--menu or --pick prompts)"},
 		{Group: "SETUP & ENVIRONMENT", Command: "version", Summary: "print build version"},
 	}

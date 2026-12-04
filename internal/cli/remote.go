@@ -313,3 +313,72 @@ func runRemoteEgress(ctx context.Context, args []string, streams IO) int {
 	<-sigCtx.Done()
 	return ExitOK
 }
+
+// Leading global flags that route a whole invocation through a tailnet machine.
+const (
+	routeHost   = "host"   // run the far side's claude-code with the remaining args
+	routeRemote = "remote" // run here with outbound traffic leaving through the machine
+)
+
+// peelRoute splits a leading `--host <h>` / `--remote <h>` (or `=<h>`) off args; host is "" when the value is absent.
+func peelRoute(args []string) (route, host string, rest []string, ok bool) {
+	for _, name := range []string{routeHost, routeRemote} {
+		flagName := "--" + name
+		if value, found := strings.CutPrefix(args[0], flagName+"="); found {
+			return name, value, args[1:], true
+		}
+		if args[0] != flagName {
+			continue
+		}
+		if len(args) < 2 {
+			return name, "", nil, true
+		}
+		return name, args[1], args[2:], true
+	}
+	return "", "", nil, false
+}
+
+// runRouted runs rest on host (--host) or locally behind an egress tunnel that lasts only for this run (--remote).
+func (a *App) runRouted(ctx context.Context, route, host string, rest []string, streams IO) int {
+	cmd := "--" + route
+	if host == "" || len(rest) == 0 {
+		fmt.Fprintf(streams.Err, "Usage: claude-code %s <host> <command> [args...]\n", cmd)
+		return ExitUsage
+	}
+	c := remote.New(remote.Options{})
+	m, err := lookupMachine(ctx, c, host)
+	if err != nil {
+		return failRuntime(streams, cmd, err)
+	}
+	if route == routeHost {
+		res, err := c.Harness(ctx, m, remote.Streams{Stdin: streams.In, Stdout: streams.Out, Stderr: streams.Err}, rest...)
+		return remoteExit(streams, cmd, res, err)
+	}
+	tunnel, err := c.Egress(ctx, m)
+	if err != nil {
+		return failRuntime(streams, cmd, err)
+	}
+	// ssh leads its own process group, so an interrupt must close the tunnel or it outlives this run.
+	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer func() { stop(); _ = tunnel.Close() }()
+	go func() { <-sigCtx.Done(); _ = tunnel.Close(); stop() }()
+	if err := proxyThrough(tunnel); err != nil {
+		return failRuntime(streams, cmd, err)
+	}
+	return a.Run(sigCtx, rest, streams)
+}
+
+// proxyThrough points this process and its children at the tunnel; a tailnet exit node opened no endpoint.
+func proxyThrough(tunnel *remote.Tunnel) error {
+	if len(tunnel.Runtime.Endpoints) == 0 {
+		return nil
+	}
+	// socks5h resolves names on the far side, so lookups leave through the machine too.
+	proxy := "socks5h://" + tunnel.Runtime.Endpoints[0].Addr
+	for _, name := range []string{"ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"} {
+		if err := os.Setenv(name, proxy); err != nil {
+			return fmt.Errorf("set %s: %w", name, err)
+		}
+	}
+	return nil
+}

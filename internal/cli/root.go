@@ -91,6 +91,9 @@ func DefaultApp(gb GraphBackend) *App {
 		NewWorktreeVerb(),
 		NewReviewVerb(),
 		NewPairVerb(),
+		NewNetworkVerb(),
+		NewCleanVerb(),
+		NewFailuresVerb(),
 	)
 }
 
@@ -106,6 +109,9 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 	if len(args) == 0 {
 		a.printUsage(streams.Out)
 		return ExitOK
+	}
+	if route, host, rest, ok := peelRoute(args); ok {
+		return a.runRouted(ctx, route, host, rest, streams)
 	}
 	first := args[0]
 	switch first {
@@ -204,7 +210,14 @@ func (a *App) printUsage(w io.Writer) {
 	screen := tui.NewScreen(w)
 	theme := screen.Theme()
 	fmt.Fprintf(w, "%s %s %s\n", theme.Bold("usage:"), theme.Cyan("claude-code"), "[<command>] [subcommand] [flags]")
-	fmt.Fprintf(w, "       %s %s  %s\n", theme.Cyan("claude-code"), "<command> -h", theme.Dim("per-command help"))
-	fmt.Fprintf(w, "       %s %s        %s\n\n", theme.Cyan("claude-code"), "--menu", theme.Dim("interactive command picker"))
+	for _, row := range [][2]string{
+		{"<command> -h", "per-command help"},
+		{"--menu", "interactive command picker"},
+		{"--host <h> <command>", "run on tailnet host <h>"},
+		{"--remote <h> <command>", "run here, egress through <h>"},
+	} {
+		fmt.Fprintf(w, "       %s %-22s  %s\n", theme.Cyan("claude-code"), row[0], theme.Dim(row[1]))
+	}
+	fmt.Fprintln(w)
 	writeLine(w, menu.RenderWithTheme(a.menuItems(true), screen.Width, theme))
 }

@@ -372,18 +372,42 @@ func runCoordAskLs(_ context.Context, args []string, streams IO) int {
 // --- coord failures ---
 
 func runCoordFailures(ctx context.Context, args []string, streams IO) int {
+	return runFailures(ctx, "coord failures", args, streams)
+}
+
+// NewFailuresVerb exposes the shared failure board at top level; `coord failures` stays the same handler.
+func NewFailuresVerb() Verb {
+	return Verb{
+		Name:    "failures",
+		Summary: "list, report, claim and close shared failures",
+		Run: func(ctx context.Context, args []string, streams IO) int {
+			return runFailures(ctx, "failures", args, streams)
+		},
+	}
+}
+
+// runFailures serves both spellings; report/done are the top-level names for record/resolve.
+func runFailures(ctx context.Context, name string, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
-		name:       "coord failures",
+		name:       name,
 		valueFlags: coordValueFlags,
 		subs: map[string]subVerbHandler{
 			"record":  runCoordFailRecord,
+			"report":  runCoordFailRecord,
 			"claim":   runCoordFailClaim,
 			"resolve": runCoordFailResolve,
+			"done":    runCoordFailResolve,
 			"ls":      runCoordFailLs,
 		},
 		fallback: runCoordFailLs,
-		usage: usageLine("claude-code coord failures [record <summary> --kind K --subject S" +
-			" | claim <id> --actor A | resolve <id> [note] | ls [--all]] [--format text|json]"),
+		usage: func(w io.Writer) {
+			fmt.Fprintf(w, "Usage: claude-code %s <subcommand> [--format text|json]\n\n", name)
+			fmt.Fprintln(w, "Subcommands:")
+			fmt.Fprintln(w, "  ls [--all]                        list open (or all) failures; the default")
+			fmt.Fprintln(w, "  report <summary> --kind K --subject S [--log L]  record one (alias: record)")
+			fmt.Fprintln(w, "  claim <id> --actor A              mark a failure as being worked on")
+			fmt.Fprintln(w, "  done <id> [note]                  close a failure (alias: resolve)")
+		},
 	})
 }
 
