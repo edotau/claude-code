@@ -9,18 +9,20 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
-// ThemeKind says how a source reaches its target: its keys are merged, or the whole file is copied.
+// ThemeKind says how a source reaches its target: keys merged, settings lines merged, or the file copied.
 type ThemeKind string
 
 const (
-	ThemeKeys ThemeKind = "keys"
-	ThemeFile ThemeKind = "file"
+	ThemeKeys  ThemeKind = "keys"
+	ThemeFile  ThemeKind = "file"
+	ThemeLines ThemeKind = "lines" // "key = value" settings merged into the owner's file, other lines kept
 )
 
 // Theme edit actions; skip carries a reason and is never written.
@@ -104,7 +106,7 @@ func ThemeTargets(dir string, resolve func(tool string) string) ([]ThemeTarget, 
 		{Source: "opencode.json", Tool: "opencode", Path: resolve("opencode"), Kind: ThemeKeys},
 		{Source: "copilot.json", Tool: "copilot", Path: resolve("copilot"), Kind: ThemeKeys},
 		{Source: "gemini.json", Tool: "gemini", Path: resolve("gemini"), Kind: ThemeKeys},
-		{Source: "ghostty.conf", Tool: "ghostty", Path: resolve("ghostty"), Kind: ThemeFile},
+		{Source: "ghostty.conf", Tool: "ghostty", Path: resolve("ghostty"), Kind: ThemeLines},
 	}
 	files, err := filepath.Glob(filepath.Join(dir, "opencode-themes", "*.json"))
 	if err != nil {
@@ -155,8 +157,18 @@ func planTarget(dir string, t ThemeTarget) ([]ThemeEdit, error) {
 	if err != nil && !missing {
 		return nil, fmt.Errorf("configure: read theme target: %w", err)
 	}
-	if t.Kind == ThemeFile {
-		return []ThemeEdit{planFile(base, src, have, missing)}, nil
+	switch t.Kind {
+	case ThemeFile:
+		// A theme file may add its own folder, but only inside a config directory the tool already made.
+		if _, err := os.Stat(filepath.Dir(filepath.Dir(t.Path))); err != nil {
+			return []ThemeEdit{skipped(base, "target directory missing")}, nil
+		}
+		return []ThemeEdit{planFile(base, src, src, have, missing)}, nil
+	case ThemeLines:
+		if _, err := os.Stat(filepath.Dir(t.Path)); err != nil {
+			return []ThemeEdit{skipped(base, "target directory missing")}, nil
+		}
+		return []ThemeEdit{planFile(base, src, mergeLines(have, src), have, missing)}, nil
 	}
 	return planKeys(base, src, have, missing)
 }
@@ -166,17 +178,67 @@ func skipped(e ThemeEdit, reason string) ThemeEdit {
 	return e
 }
 
-func planFile(e ThemeEdit, src, have []byte, missing bool) ThemeEdit {
+// planFile compares want, the content the target should hold, with what it holds; the edit carries the source.
+func planFile(e ThemeEdit, src, want, have []byte, missing bool) ThemeEdit {
 	e.value = src
 	switch {
 	case missing:
 		e.Action = ThemeAdd
-	case bytes.Equal(src, have):
+	case bytes.Equal(want, have):
 		e.Action = ThemeKeep
 	default:
 		e.Action = ThemeChange
 	}
 	return e
+}
+
+// mergeLines puts src's settings into have: a key's lines replace its old ones in place and new keys append.
+func mergeLines(have, src []byte) []byte {
+	if len(bytes.TrimSpace(have)) == 0 {
+		return src
+	}
+	var order []string
+	lines := map[string][]string{}
+	for _, line := range strings.Split(strings.TrimRight(string(src), "\n"), "\n") {
+		key := lineKey(line)
+		if key == "" {
+			continue
+		}
+		if _, seen := lines[key]; !seen {
+			order = append(order, key)
+		}
+		lines[key] = append(lines[key], line)
+	}
+	var out []string
+	placed := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimRight(string(have), "\n"), "\n") {
+		key := lineKey(line)
+		switch themed, ok := lines[key]; {
+		case !ok:
+			out = append(out, line)
+		case !placed[key]:
+			out, placed[key] = append(out, themed...), true
+		}
+	}
+	for _, key := range order {
+		if !placed[key] {
+			out = append(out, lines[key]...)
+		}
+	}
+	return []byte(strings.Join(out, "\n") + "\n")
+}
+
+// lineKey is the setting a "key = value" line names; "" for a comment, a blank or a line with no "=".
+func lineKey(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return ""
+	}
+	key, _, ok := strings.Cut(trimmed, "=")
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(key)
 }
 
 func planKeys(e ThemeEdit, src, have []byte, missing bool) ([]ThemeEdit, error) {
@@ -250,7 +312,7 @@ func ThemeApply(plan []ThemeEdit, backupsDir string) (ThemeResult, error) {
 func applyTarget(edits []ThemeEdit, backupsDir string, n int) (ThemeBackup, error) {
 	target := edits[0].Target
 	mode := os.FileMode(0o600)
-	if edits[0].Kind == ThemeFile {
+	if edits[0].Kind != ThemeKeys {
 		mode = 0o644
 	}
 	backup := ThemeBackup{Target: target, Mode: mode}
@@ -281,10 +343,13 @@ func applyTarget(edits []ThemeEdit, backupsDir string, n int) (ThemeBackup, erro
 
 // themeBytes is the target's new content: the source file, or the existing document with each key spliced in.
 func themeBytes(edits []ThemeEdit, have []byte) ([]byte, error) {
-	if edits[0].Kind == ThemeFile {
+	if kind := edits[0].Kind; kind == ThemeFile || kind == ThemeLines {
 		src, ok := edits[0].value.([]byte)
 		if !ok {
 			return nil, errors.New("configure: theme edit carries no file bytes")
+		}
+		if kind == ThemeLines {
+			return mergeLines(have, src), nil
 		}
 		return src, nil
 	}
