@@ -70,8 +70,8 @@ Verify every change in this exact order:
    on touched packages.
 4. **Live check:** run every changed CLI verb, MCP tool, proxy route, or workflow on real input and compare against a
    negative control that fails on broken behaviour.
-5. **Review loop:** run the diff review workflow (`skills/review-loop/SKILL.md`) over the lane diff and resolve
-   findings at or above the fix bar before landing.
+5. **Review loop:** run the diff review workflow (`skills/evaluate-code/SKILL.md` → Review loop) over the lane diff
+   and resolve findings at or above the fix bar before landing.
 
 ## Completion
 

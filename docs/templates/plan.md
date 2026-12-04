@@ -105,8 +105,8 @@ wave never import each other, and `depends_on` points only to earlier waves):
 
 ## Notes
 
-- Run the review loop (`skills/review-loop/SKILL.md`) over each lane diff before landing via the speculative merge
-  train (`skills/codegraph/SKILL.md`).
+- Run the review loop (`skills/evaluate-code/SKILL.md` → Review loop) over each lane diff before landing via the
+  speculative merge train (`skills/codegraph/SKILL.md`).
 - Memory upkeep (`hooks/remember` / `claude-code memory reindex`) indexes durable decisions after landing.
 
 ## Decisions
