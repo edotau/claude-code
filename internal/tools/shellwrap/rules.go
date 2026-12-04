@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-//go:generate go run ./rulegen -in ruledata -out wrap_table_gen.go
+//go:generate go run ./rulegen -in ruledata -out table_gen.go
 
 // Tool is a command head such as git or golangci-lint; "any" names rules that apply to every tool.
 type Tool string

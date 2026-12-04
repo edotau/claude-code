@@ -51,7 +51,7 @@ type table struct {
 
 func main() {
 	in := flag.String("in", "ruledata", "directory of <tool>.yaml rule files")
-	out := flag.String("out", "wrap_table_gen.go", "generated Go file")
+	out := flag.String("out", "table_gen.go", "generated Go file")
 	flag.Parse()
 	if err := run(*in, *out); err != nil {
 		fmt.Fprintln(os.Stderr, "rulegen:", err)
