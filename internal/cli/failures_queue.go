@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,6 +38,10 @@ func queueSweep(root string) {
 			continue
 		}
 		rec, err := agent.LoadRecord(f.Job)
+		if errors.Is(err, os.ErrNotExist) { // the job left no record: nothing will ever settle it, so it failed
+			_ = worktree.SetFailureJob(root, f.ID, worktree.JobFailed, f.Job)
+			continue
+		}
 		if err != nil || rec.Alive() {
 			continue
 		}
@@ -55,25 +60,27 @@ func requeueStale(root, id string) {
 		return
 	}
 	// under the launch lock, and only while still running with no job and the same claim: never a newer attempt
-	_ = paths.WithFileLock(filepath.Join(root, "launch-"+id), func() error {
-		recs, err := worktree.ListFailures(root)
-		if err != nil {
-			return err
-		}
-		for _, r := range recs {
-			if r.ID != id || r.State != worktree.JobRunning || r.Job != "" {
-				continue
-			}
-			if now, ok := worktree.FailureClaimTime(root, id); !ok || !now.Equal(at) {
-				return nil
-			}
-			holder, _ := worktree.FailureHolder(root, id)
-			if worktree.SetFailureJob(root, id, worktree.JobQueued, "") == nil {
-				_ = worktree.ReleaseFailure(root, id, holder)
-			}
-		}
+	_ = paths.WithFileLock(filepath.Join(root, "launch-"+id), func() error { return requeueIfUnchanged(root, id, at) })
+}
+
+// requeueIfUnchanged requeues id and releases its claim when it is still running with no job and claimed at at.
+func requeueIfUnchanged(root, id string, at time.Time) error {
+	recs, err := worktree.ListFailures(root)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(recs, func(r worktree.Failure) bool { return r.ID == id })
+	if i < 0 || recs[i].State != worktree.JobRunning || recs[i].Job != "" {
 		return nil
-	})
+	}
+	if now, ok := worktree.FailureClaimTime(root, id); !ok || !now.Equal(at) {
+		return nil
+	}
+	holder, _ := worktree.FailureHolder(root, id)
+	if err := worktree.SetFailureJob(root, id, worktree.JobQueued, ""); err != nil {
+		return err
+	}
+	return worktree.ReleaseFailure(root, id, holder)
 }
 
 // gitTimeout bounds the worktree create the queue runs outside the background job.
