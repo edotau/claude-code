@@ -1,0 +1,203 @@
+package auth
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/provider/registry"
+)
+
+const (
+	tokenPath = "/oidc/v1/token"
+	// maxTokenBody bounds a token endpoint reply; real replies are a few kilobytes.
+	maxTokenBody = 1 << 20
+)
+
+// m2mInputs are the resolved client-credentials inputs of one profile; secret is never logged.
+type m2mInputs struct {
+	host, clientID, secret string
+}
+
+// bind hashes the inputs so a token minted for another host, client or secret is never served.
+func (in m2mInputs) bind() string {
+	sum := sha256.Sum256([]byte(in.host + "\x00" + in.clientID + "\x00" + in.secret))
+	return hex.EncodeToString(sum[:])
+}
+
+// tokenReply is the OAuth2 token endpoint response; the error fields carry no secret.
+type tokenReply struct {
+	AccessToken  string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
+	TokenType    string `json:"token_type"`
+	ExpiresIn    int64  `json:"expires_in"`
+	Error        string `json:"error"`
+	ErrorDesc    string `json:"error_description"`
+}
+
+// m2m mints a service-principal token once per login and serves it until expiry minus skew.
+func (a *Acquirer) m2m(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
+) (Token, error) {
+	in, err := a.m2mInputs(ctx, profile)
+	if err != nil {
+		return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
+	}
+	slot := Slot{Bind: in.bind(), SecretName: registry.SecretName(profile.Provider, profile.ID, "M2M_ACCESS")}
+	return a.cache.Do(ctx, profile.Login(), slot, func(ctx context.Context) (Token, error) {
+		form := url.Values{"grant_type": {"client_credentials"}, "scope": {"all-apis"}}
+		reply, err := a.postToken(ctx, in.host+tokenPath, form, in.clientID, in.secret)
+		if err != nil {
+			return Token{}, fmt.Errorf("auth: %s: m2m mint: %w", profile.Login(), err)
+		}
+		token := newToken(provider, profile, IdentitySP)
+		token.Value, token.Source, token.ExpiresAt = reply.AccessToken, SourceMint, a.expiry(reply)
+		return token, nil
+	})
+}
+
+// m2mInputs reads host, client id and secret from the registry and vault, then from ~/.databrickscfg.
+func (a *Acquirer) m2mInputs(ctx context.Context, profile registry.ProfileSpec) (m2mInputs, error) {
+	in := m2mInputs{host: workspaceHost(profile)}
+	id, _, err := a.vaultFirst(ctx, profile.ClientIDSecret)
+	if err != nil {
+		return m2mInputs{}, err
+	}
+	in.clientID = firstNonEmpty(id, optionString("client_id", profile.Options))
+	secretNames := []string{profile.ClientSecretName, registry.SecretName(profile.Provider, profile.ID, "M2M")}
+	in.secret, _, err = a.vaultFirst(ctx, secretNames...)
+	if err != nil {
+		return m2mInputs{}, err
+	}
+	if in.host != "" && in.clientID != "" && in.secret != "" {
+		return in, nil
+	}
+	section, err := a.cfgSection(firstNonEmpty(optionString("cli_profile", profile.Options), string(profile.ID)))
+	if err != nil {
+		return m2mInputs{}, err
+	}
+	in.secret = firstNonEmpty(in.secret, section.ClientSecret)
+	in.host = firstNonEmpty(in.host, normalizeHost(section.Host))
+	in.clientID = firstNonEmpty(in.clientID, section.ClientID)
+	missing := [][2]string{{"workspace host", in.host}, {"client id", in.clientID}, {"client secret", in.secret}}
+	for _, field := range missing {
+		if field[1] == "" {
+			return m2mInputs{}, fmt.Errorf("no %s in the registry, vault or databricks config: %w", field[0], ErrNoCredential)
+		}
+	}
+	return in, nil
+}
+
+// cfgSection reads one named section; a missing file or section yields an empty section.
+func (a *Acquirer) cfgSection(name string) (DBXSection, error) {
+	path, err := a.cfgPath()
+	if err != nil {
+		return DBXSection{}, err
+	}
+	cfg, err := LoadDatabricksConfig(path)
+	if err != nil {
+		return DBXSection{}, err
+	}
+	section, _ := cfg.Section(name)
+	return section, nil
+}
+
+// postToken sends one form POST to a token endpoint; basic auth is used when clientSecret is non-empty.
+func (a *Acquirer) postToken(
+	ctx context.Context, endpoint string, form url.Values, clientID, clientSecret string,
+) (tokenReply, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
+	if err != nil {
+		return tokenReply{}, fmt.Errorf("build token request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	if clientSecret != "" {
+		req.SetBasicAuth(clientID, clientSecret)
+	}
+	resp, err := a.http.Do(req)
+	if err != nil {
+		return tokenReply{}, fmt.Errorf("token endpoint %s: %w", req.URL.Host, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenBody))
+	if err != nil {
+		return tokenReply{}, fmt.Errorf("token endpoint %s: read reply: %w", req.URL.Host, err)
+	}
+	var reply tokenReply
+	// A non-JSON body is described by its status alone, so an echoed secret never reaches an error.
+	decodeErr := json.Unmarshal(body, &reply)
+	if resp.StatusCode != http.StatusOK || reply.Error != "" {
+		return tokenReply{}, &TokenEndpointError{
+			Host: req.URL.Host, Status: resp.StatusCode, Code: reply.Error, Desc: reply.ErrorDesc,
+		}
+	}
+	if decodeErr != nil || reply.AccessToken == "" {
+		return tokenReply{}, fmt.Errorf("token endpoint %s: reply holds no access_token", req.URL.Host)
+	}
+	return reply, nil
+}
+
+// TokenEndpointError is a refusal from an OAuth2 token endpoint; callers classify it by Status and Code.
+type TokenEndpointError struct {
+	Host   string
+	Status int
+	Code   string
+	Desc   string
+}
+
+func (e *TokenEndpointError) Error() string {
+	text := fmt.Sprintf("token endpoint %s: HTTP %d", e.Host, e.Status)
+	if e.Code != "" {
+		text += " " + e.Code
+	}
+	if e.Desc != "" {
+		text += ": " + e.Desc
+	}
+	return text
+}
+
+// expiry turns expires_in into a time; a reply without one is treated as short-lived, not eternal.
+func (a *Acquirer) expiry(reply tokenReply) time.Time {
+	if reply.ExpiresIn <= 0 {
+		return a.now().Add(commandTTL)
+	}
+	return a.now().Add(time.Duration(reply.ExpiresIn) * time.Second)
+}
+
+// workspaceHost prefers the explicit host, else the scheme and host of the profile's base URL.
+func workspaceHost(profile registry.ProfileSpec) string {
+	return firstNonEmpty(normalizeHost(profile.WorkspaceHost), normalizeHost(profile.BaseURL))
+}
+
+// normalizeHost returns "https://host[:port]" with no path; a bare host gains the https scheme.
+func normalizeHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
