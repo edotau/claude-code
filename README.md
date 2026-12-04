@@ -7,12 +7,13 @@ worktree lanes, and prompt assets.
 
 ## Status
 
-Feature 1 (`codegraph`) built and live-verified (`platform/{fsx,paths,proc}`, `core/graph`, `store/sqlite`,
-`tools/codegraph/{extract,layers,serve}`, `cli`, `cmd/claude-code`). Feature 2 next.
+Features 0–11 built and live-verified across all 14 layers (`0 platform` .. `13 cmd`) and all 3 binaries
+(`bin/claude-code`, `bin/.hookd` 16.5 MiB <= 27 MiB, `bin/.rtkwrap` 2.7 MiB). Zero test files while awaiting owner
+sign-off to begin test suites.
 
 ## Structure
 
-<!-- graph:structure:begin rules=5de6b9bd0e1c tree=6e767645c6df -->
+<!-- graph:structure:begin rules=dd3caf2c2383 tree=a6c4a41e63bf -->
 ```text
 layers.toml (lowest rank first; [x] = holds code)
 ├── platform  rank 0  helpers and embedded data; standard library only; no internal imports
@@ -72,15 +73,17 @@ layers.toml (lowest rank first; [x] = holds code)
 │   └── [x] internal/proxy/**
 │       ├── [x] internal/proxy/msg/  neutral message model
 │       ├── [x] internal/proxy/dialect/  one codec per wire: anthropic, openai, responses, gemini
-│       ├── [ ] internal/proxy/upstream/  caller, error classifier
-│       ├── [ ] internal/proxy/ladder/  tries across hops
-│       ├── [ ] internal/proxy/builtin/  tools the proxy runs itself
-│       ├── [ ] internal/proxy/daemon/  the loopback listener and its lifecycle
+│       ├── [x] internal/proxy/upstream/  caller, error classifier
+│       ├── [x] internal/proxy/ladder/  tries across hops
+│       ├── [x] internal/proxy/builtin/  tools the proxy runs itself
+│       ├── [x] internal/proxy/daemon/  the loopback listener and its lifecycle
 │       ├── [x] internal/proxy/dialect/anthropic/
 │       ├── [x] internal/proxy/dialect/gemini/
 │       ├── [x] internal/proxy/dialect/internal/shared/
 │       ├── [x] internal/proxy/dialect/openai/
-│       └── [x] internal/proxy/dialect/responses/
+│       ├── [x] internal/proxy/dialect/responses/
+│       ├── [x] internal/proxy/session/
+│       └── [x] internal/proxy/team/
 ├── tools  rank 6  what agents and the harness use: codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank
 │   ├── [x] internal/tools/*/**
 │   │   ├── [x] internal/tools/codegraph/  index, sync, queries, split, chunks
@@ -96,6 +99,7 @@ layers.toml (lowest rank first; [x] = holds code)
 │   │   ├── [x] internal/tools/web/  search and fetch
 │   │   ├── [x] internal/tools/browser/  browser detection, setup, device hosts, WSL bridge
 │   │   ├── [x] internal/tools/pki/  corporate CA bundle and egress TLS config
+│   │   ├── [x] internal/tools/analyze/
 │   │   ├── [x] internal/tools/shellwrap/rulegen/
 │   │   └── [x] internal/tools/shellwrap/shim/
 │   └── [x] internal/bank/**
@@ -103,24 +107,71 @@ layers.toml (lowest rank first; [x] = holds code)
 ├── driver  rank 7  unified Driver interface + one per vendor CLI or server
 │   └── [x] internal/driver/*/**
 │       ├── [x] internal/driver/claude/
+│       ├── [x] internal/driver/codex/
+│       ├── [x] internal/driver/copilot/
+│       ├── [x] internal/driver/gemini/
+│       ├── [x] internal/driver/opencode/
+│       ├── [x] internal/driver/pi/
 │       └── [x] internal/driver/registry/
 ├── dispatch  rank 8  one dispatch: child environment, launch, live socket, takeover, envelope, contract, tree
-│   └── [ ] internal/dispatch/**
+│   └── [x] internal/dispatch/**
+│       ├── [x] internal/dispatch/contract/
+│       ├── [x] internal/dispatch/exec/
+│       ├── [x] internal/dispatch/live/
+│       └── [x] internal/dispatch/tree/
 ├── flow  rank 9  orders, stages, gates, plans, lanes, merge train, review loop
-│   └── [ ] internal/flow/**
+│   └── [x] internal/flow/**
+│       ├── [x] internal/flow/coord/
+│       ├── [x] internal/flow/lane/gate/
+│       ├── [x] internal/flow/lane/gitx/
+│       ├── [x] internal/flow/lane/manager/
+│       ├── [x] internal/flow/lane/pool/
+│       ├── [x] internal/flow/lane/refs/
+│       ├── [x] internal/flow/lane/seed/
+│       ├── [x] internal/flow/lane/sweep/
+│       ├── [x] internal/flow/lane/train/
+│       ├── [x] internal/flow/order/
+│       ├── [x] internal/flow/plan/
+│       ├── [x] internal/flow/review/diff/
+│       ├── [x] internal/flow/review/loop/
+│       └── [x] internal/flow/workflow/
 ├── hooks  rank 10  hook core and modules (rewrite, guide, remember, spawn, filing, claims, mask); no safety gate
-│   └── [ ] internal/hooks/**
+│   └── [x] internal/hooks/**
+│       ├── [x] internal/hooks/claims/
+│       ├── [x] internal/hooks/engine/
+│       ├── [x] internal/hooks/filing/
+│       ├── [x] internal/hooks/guide/
+│       ├── [x] internal/hooks/mask/
+│       ├── [x] internal/hooks/remember/
+│       ├── [x] internal/hooks/rewrite/
+│       └── [x] internal/hooks/spawn/
 ├── ops  rank 11  doctor, setup, configure, install, usage reports, statusline, editor sync; pair (nice to have)
-│   ├── [ ] internal/ops/**
-│   └── [ ] internal/pair/**
+│   ├── [x] internal/ops/**
+│   │   ├── [x] internal/ops/configure/
+│   │   ├── [x] internal/ops/databricks/
+│   │   ├── [x] internal/ops/desktop/
+│   │   ├── [x] internal/ops/doctor/
+│   │   ├── [x] internal/ops/install/
+│   │   ├── [x] internal/ops/remote/
+│   │   ├── [x] internal/ops/statusline/
+│   │   ├── [x] internal/ops/usage/
+│   │   └── [x] internal/ops/vscode/
+│   └── [x] internal/pair/**
+│       ├── [x] internal/pair/devices/
+│       ├── [x] internal/pair/proto/
+│       ├── [x] internal/pair/server/
+│       └── [x] internal/pair/web/
 ├── cli  rank 12  verb table, flag parsing, interactive menu and TUI only
 │   └── [x] internal/cli/**
-│       └── [x] internal/cli/
+│       ├── [x] internal/cli/
+│       ├── [x] internal/cli/menu/
+│       └── [x] internal/cli/tui/
 ├── main  rank 13  full CLI func main only
 │   └── [x] cmd/claude-code/**
 │       └── [x] cmd/claude-code/
 └── main-slim  rank 13  slim standalone binaries (.hookd <= 27 MiB, .rtkwrap < 5 ms) that never link cli or vendor SDKs
-    ├── [ ] cmd/harness-hook/**
+    ├── [x] cmd/harness-hook/**
+    │   └── [x] cmd/harness-hook/
     └── [x] cmd/rtkwrap/**
         └── [x] cmd/rtkwrap/
 ```
@@ -130,10 +181,10 @@ flowchart TB
   L_main_slim["13 main-slim ✔<br/>cmd/harness-hook · cmd/rtkwrap"]
   L_main["13 main ✔<br/>cmd/claude-code"]
   L_cli["12 cli ✔<br/>internal/cli"]
-  L_ops["11 ops<br/>internal/ops · internal/pair"]
-  L_hooks["10 hooks<br/>internal/hooks"]
-  L_flow["9 flow<br/>internal/flow"]
-  L_dispatch["8 dispatch<br/>internal/dispatch"]
+  L_ops["11 ops ✔<br/>internal/ops · internal/pair"]
+  L_hooks["10 hooks ✔<br/>internal/hooks"]
+  L_flow["9 flow ✔<br/>internal/flow"]
+  L_dispatch["8 dispatch ✔<br/>internal/dispatch"]
   L_driver["7 driver ✔<br/>internal/driver"]
   L_tools["6 tools ✔<br/>internal/tools · internal/bank"]
   L_proxy["5 proxy ✔<br/>internal/proxy"]
@@ -142,19 +193,54 @@ flowchart TB
   L_store["2 store ✔<br/>internal/store"]
   L_core["1 core ✔<br/>internal/core"]
   L_platform["0 platform ✔<br/>internal/platform · internal/assets"]
+  L_main_slim -->|9| L_hooks
   L_main_slim -->|1| L_tools
+  L_main_slim -->|1| L_observe
+  L_main_slim -->|2| L_core
+  L_main_slim -->|1| L_platform
   L_main -->|1| L_cli
-  L_cli -->|3| L_tools
-  L_cli -->|4| L_core
-  L_cli -->|3| L_platform
-  L_driver -->|11| L_core
+  L_cli -->|13| L_ops
+  L_cli -->|4| L_flow
+  L_cli -->|3| L_dispatch
+  L_cli -->|8| L_driver
+  L_cli -->|8| L_tools
+  L_cli -->|7| L_proxy
+  L_cli -->|17| L_provider
+  L_cli -->|1| L_observe
+  L_cli -->|5| L_store
+  L_cli -->|22| L_core
+  L_cli -->|38| L_platform
+  L_ops -->|8| L_tools
+  L_ops -->|16| L_provider
+  L_ops -->|4| L_observe
+  L_ops -->|5| L_store
+  L_ops -->|30| L_core
+  L_ops -->|24| L_platform
+  L_hooks -->|2| L_flow
+  L_hooks -->|7| L_tools
+  L_hooks -->|1| L_observe
+  L_hooks -->|25| L_core
+  L_hooks -->|19| L_platform
+  L_flow -->|5| L_tools
+  L_flow -->|8| L_store
+  L_flow -->|73| L_core
+  L_flow -->|36| L_platform
+  L_dispatch -->|2| L_proxy
+  L_dispatch -->|1| L_store
+  L_dispatch -->|53| L_core
+  L_dispatch -->|6| L_platform
+  L_driver -->|58| L_core
+  L_driver -->|11| L_platform
   L_tools -->|11| L_store
-  L_tools -->|68| L_core
-  L_tools -->|37| L_platform
-  L_proxy -->|55| L_core
+  L_tools -->|71| L_core
+  L_tools -->|39| L_platform
+  L_proxy -->|5| L_provider
+  L_proxy -->|73| L_core
+  L_proxy -->|7| L_platform
   L_provider -->|5| L_store
   L_provider -->|37| L_core
   L_provider -->|8| L_platform
+  L_observe -->|1| L_store
   L_observe -->|19| L_core
   L_observe -->|9| L_platform
   L_store -->|6| L_core

@@ -10,7 +10,7 @@ Ground-up rebuild of `claude-code`: three Go binaries (`cmd/claude-code`, `cmd/h
 < 5 ms) across 14 strict downward layers (`0 platform` .. `13 cmd`), plus the prompts (`agents/`, `rules/`, `skills/`,
 `commands/`), TypeScript extensions (`mods/`), container assets (`container/`), and shared `memory/` bank.
 
-Current status: Feature 0 (layout record) and Feature 1 (`codegraph`) built and live-verified.
+Current status: Features 0–11 built and live-verified across all 14 layers and all 3 binaries (`claude-code`, `.hookd`, `.rtkwrap`).
 
 ## Vocabulary
 
