@@ -16,7 +16,7 @@ func Proxy(baseURL string, timeout time.Duration) Check {
 		if baseURL == "" {
 			return []Finding{finding(StatusSkip, "no proxy URL given", "", "")}
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/health", nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/healthz", nil)
 		if err != nil {
 			return []Finding{finding(StatusFail, "proxy URL invalid: "+baseURL, err.Error(), "")}
 		}
