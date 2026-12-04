@@ -26,13 +26,12 @@ func TestOpencodeRefusalReportsRemovalFailure(t *testing.T) {
 		t.Skip("requires directory permissions enforced for a non-root Unix user")
 	}
 	setupToolsTestEnv(t)
-	t.Setenv(opencodeAllowMajorEnv, "")
 	dir := t.TempDir()
 	src := filepath.Join(dir, "opencode")
-	writeToolsFixture(t, src, "#!/bin/sh\nprintf 'opencode 2.0.0\\n'\n", 0o755)
-	cause := refuseOpencodeMajor(context.Background(), io.Discard, src, 1)
+	writeToolsFixture(t, src, "#!/bin/sh\nprintf 'opencode 3.0.0\\n'\n", 0o755)
+	cause := refuseOpencodeMajor(context.Background(), io.Discard, src, 2)
 	if cause == nil {
-		t.Fatal("opencode 2.0.0 was not refused")
+		t.Fatal("opencode 3.0.0 was not refused")
 	}
 	makeToolsDirectoryReadOnly(t, dir)
 

@@ -30,14 +30,13 @@ import (
 
 // Install script URLs, verified by downloading and reading each one (callers below pass the env/args each needs).
 var (
-	claudeInstallScriptURL   = "https://claude.ai/install.sh"
-	copilotInstallScriptURL  = "https://gh.io/copilot-install"
-	opencodeInstallScriptURL = "https://opencode.ai/install"
-	codexReleaseURL          = "https://api.github.com/repos/openai/codex/releases/latest"
-	piReleaseBaseURL         = "https://github.com/earendil-works/pi/releases/download"
-	agyInstallScriptURL      = "https://antigravity.google/cli/install.sh"
-	tailscaleInstallScript   = "https://tailscale.com/install.sh"
-	tailscaleStaticURL       = "https://pkgs.tailscale.com/stable/"
+	claudeInstallScriptURL  = "https://claude.ai/install.sh"
+	copilotInstallScriptURL = "https://gh.io/copilot-install"
+	codexReleaseURL         = "https://api.github.com/repos/openai/codex/releases/latest"
+	piReleaseBaseURL        = "https://github.com/earendil-works/pi/releases/download"
+	agyInstallScriptURL     = "https://antigravity.google/cli/install.sh"
+	tailscaleInstallScript  = "https://tailscale.com/install.sh"
+	tailscaleStaticURL      = "https://pkgs.tailscale.com/stable/"
 )
 
 // installCmdTimeout bounds each installer subprocess so a hung prompt or network never blocks the command forever.
@@ -209,7 +208,11 @@ func requirePiNode(ctx context.Context) (string, string, error) {
 	return dir, npmIn(dir), nil
 }
 
-const opencodeAllowMajorEnv = "HARNESS_ALLOW_OPENCODE_2X"
+// OpencodePin is opencode's exact V2 version; it ships on npm as @opencode/cli, installed under ~/.opencode.
+const (
+	opencodeNpmPackage = "@opencode/cli"
+	OpencodePin        = "2.4.4"
+)
 
 func installOpencode(ctx context.Context, w io.Writer, dir string, dryRun bool) error {
 	home, err := os.UserHomeDir()
@@ -241,23 +244,28 @@ func installOpencodeLocked(ctx context.Context, w io.Writer, dir, src string, dr
 		}
 	}
 
-	if err := runInstallScript(ctx, w, dryRun, opencodeInstallScriptURL, []string{"--no-modify-path"}, nil); err != nil {
-		return restoreOpencodeAside(src, aside, err)
-	}
+	prefix := filepath.Dir(filepath.Dir(src))
+	args := []string{"install", "-g", "--prefix", prefix, "--no-fund", "--no-audit", opencodeNpmPackage + "@" + OpencodePin}
+	link := filepath.Join(dir, "opencode")
 	if dryRun {
-		fmt.Fprintln(w, assets.ToolsDryRun(fmt.Sprintf("copy ~/.opencode/bin/opencode into %s, refusing major > %d unless %s is set",
-			dir, maxMajor, opencodeAllowMajorEnv)))
+		fmt.Fprintf(w, "  npm      npm %s; link %s -> %s\n", strings.Join(args, " "), link, src)
 		return nil
+	}
+	npm := npmIn("")
+	if npm == "" {
+		return restoreOpencodeAside(src, aside, errors.New("opencode: npm not on PATH (Node needed)"))
+	}
+	if err := runLogged(ctx, w, nil, npm, args...); err != nil {
+		return restoreOpencodeAside(src, aside, fmt.Errorf("opencode: npm install: %w", err))
 	}
 	if err := refuseOpencodeMajor(ctx, w, src, maxMajor); err != nil {
 		return restoreOpencodeAside(src, aside, err)
 	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return restoreOpencodeAside(src, aside, fmt.Errorf("opencode: installed but %s unreadable: %w", src, err))
-	}
 	defer func() { _ = os.Remove(aside) }() // src now holds an accepted version; the aside copy is no longer needed
-	return installBinaryLocked(w, dir, "opencode", data)
+	return withBinLock(dir, func() error {
+		fmt.Fprintf(w, "  link     %s -> %s\n", link, src)
+		return paths.SwapSymlink(src, link)
+	})
 }
 
 // restoreOpencodeAside undoes a refused/failed install and returns cause, joined with any restore failure.
@@ -275,21 +283,18 @@ func restoreOpencodeAside(src, aside string, cause error) error {
 }
 
 func refuseOpencodeMajor(ctx context.Context, w io.Writer, bin string, maxMajor int) error {
-	if os.Getenv(opencodeAllowMajorEnv) != "" {
-		return nil
-	}
 	version := FirstVersionLine(ctx, bin, versionProbeTimeout)
 	major := textutil.VersionMajor(version)
 	if major == 0 {
 		fmt.Fprintf(w, "  refuse   opencode %q (version unknown)\n", version)
-		return fmt.Errorf("opencode version probe of %s failed or unparsable; refusing (set %s=1 to accept)", bin, opencodeAllowMajorEnv)
+		return fmt.Errorf("opencode version probe of %s failed or unparsable", bin)
 	}
 	if major <= maxMajor {
 		return nil
 	}
 	fmt.Fprintf(w, "  refuse   opencode %s (major %d > %d)\n", version, major, maxMajor)
-	return fmt.Errorf("opencode installer fetched %s; harness supports <%d.0 (set %s=1 to accept)",
-		version, maxMajor+1, opencodeAllowMajorEnv)
+	return fmt.Errorf("opencode installed %s; harness supports <%d.0",
+		version, maxMajor+1)
 }
 
 // runSelfUpdate prints and runs `<bin> update`, skipping the exec on dry-run.

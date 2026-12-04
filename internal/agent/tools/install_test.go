@@ -91,42 +91,24 @@ func TestInstallCopilotUsesDirDirectlyWhenNamedBin(t *testing.T) {
 
 func TestInstallOpencodeCopiesFromHomeInstallDir(t *testing.T) {
 	hosttest.SkipOnWindows(t, "sh script")
-	skipWithoutPOSIXShell(t)
 	setupToolsTestEnv(t)
-	const installed = "#!/bin/sh\nprintf 'opencode 1.0.0\\n'\n"
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`#!/bin/sh
-mkdir -p "$HOME/.opencode/bin"
-cat > "$HOME/.opencode/bin/opencode" <<'EOF'
-#!/bin/sh
-printf 'opencode 1.0.0\n'
-EOF
-chmod 755 "$HOME/.opencode/bin/opencode"
-`))
-	}))
-	defer srv.Close()
-	oldURL := opencodeInstallScriptURL
-	opencodeInstallScriptURL = srv.URL
-	defer func() { opencodeInstallScriptURL = oldURL }()
-
 	dir := t.TempDir()
-	var out bytes.Buffer
-	if err := installOpencode(context.Background(), &out, dir, false); err != nil {
+	if err := installOpencodeFromFakeServer(t, "1.0.0", dir); err != nil {
 		t.Fatalf("installOpencode: %v", err)
 	}
 	got, err := os.ReadFile(filepath.Join(dir, "opencode"))
 	if err != nil {
-		t.Fatalf("read copied binary: %v", err)
+		t.Fatalf("read linked binary: %v", err)
 	}
-	if string(got) != installed {
-		t.Errorf("copied contents = %q, want %q", got, installed)
+	if want := fakeOpencodeBin("1.0.0"); string(got) != want {
+		t.Errorf("linked contents = %q, want %q", got, want)
 	}
 	info, err := os.Stat(filepath.Join(dir, "opencode"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o755 {
-		t.Errorf("copied mode = %o, want 755", info.Mode().Perm())
+	if info.Mode().Perm() != 0o755 {
+		t.Errorf("linked mode = %o, want 755", info.Mode().Perm())
 	}
 }
 
@@ -138,45 +120,45 @@ func skipWithoutPOSIXShell(t *testing.T) {
 	}
 }
 
-// opencodeInstallScript returns a fake install script whose installed binary reports version via --version.
-func opencodeInstallScript(version string) string {
-	return "#!/bin/sh\n" +
-		`mkdir -p "$HOME/.opencode/bin"` + "\n" +
-		`cat > "$HOME/.opencode/bin/opencode" <<'EOF'` + "\n" +
-		"#!/bin/sh\n" +
-		`if [ "$1" = "--version" ]; then printf '` + version + `\n'; else printf 'fake opencode\n'; fi` + "\n" +
-		"EOF\n" +
-		`chmod 755 "$HOME/.opencode/bin/opencode"` + "\n"
+func fakeOpencodeBin(version string) string {
+	return "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf '" + version + "\\n'; else printf 'fake opencode\\n'; fi\n"
 }
 
+// installOpencodeFromFakeServer runs installOpencode with a fake npm on PATH that drops a binary reporting version.
 func installOpencodeFromFakeServer(t *testing.T, version, dir string) error {
 	t.Helper()
-	skipWithoutPOSIXShell(t)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(opencodeInstallScript(version)))
-	}))
-	defer srv.Close()
-	oldURL := opencodeInstallScriptURL
-	opencodeInstallScriptURL = srv.URL
-	defer func() { opencodeInstallScriptURL = oldURL }()
+	npmDir := t.TempDir()
+	fake := "#!/bin/sh\nwhile [ $# -gt 0 ]; do [ \"$1\" = --prefix ] && prefix=$2; shift; done\nmkdir -p \"$prefix/bin\"\n" +
+		"cat > \"$prefix/bin/opencode\" <<'EOF'\n" + fakeOpencodeBin(version) + "EOF\nchmod 755 \"$prefix/bin/opencode\"\n"
+	writeToolsFixture(t, filepath.Join(npmDir, "npm"), fake, 0o755)
+	t.Setenv("PATH", npmDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return installOpencode(context.Background(), &bytes.Buffer{}, dir, false)
 }
 
-// TestInstallOpencodeRefusesMajorV2 pins the guard against opencode 2.x; with no prior binary it leaves none, no aside.
+// TestInstallOpencodeRefusesMajorV2 pins the cap: 1.x and 2.x install, 3.x is refused and leaves nothing behind.
 func TestInstallOpencodeRefusesMajorV2(t *testing.T) {
+	hosttest.SkipOnWindows(t, "sh script")
 	env := setupToolsTestEnv(t)
 	priorPath := filepath.Join(env.home, ".opencode", "bin", "opencode")
-	dir := t.TempDir()
-	err := installOpencodeFromFakeServer(t, "2.0.0", dir)
-	if err == nil {
-		t.Fatal("installOpencode: want refusal for opencode 2.0.0, got nil error")
+	for _, v := range []string{"1.9.0", "2.4.4"} {
+		if err := installOpencodeFromFakeServer(t, v, t.TempDir()); err != nil {
+			t.Fatalf("installOpencode %s: want allowed, got %v", v, err)
+		}
 	}
-	const wantSubstr = "harness supports <2.0"
+	if err := os.Remove(priorPath); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	err := installOpencodeFromFakeServer(t, "3.0.0", dir)
+	if err == nil {
+		t.Fatal("installOpencode: want refusal for opencode 3.0.0, got nil error")
+	}
+	const wantSubstr = "harness supports <3.0"
 	if !strings.Contains(err.Error(), wantSubstr) {
 		t.Errorf("error = %q, want it to contain %q", err, wantSubstr)
 	}
-	if _, statErr := os.Stat(filepath.Join(dir, "opencode")); !os.IsNotExist(statErr) {
-		t.Errorf("opencode 2.0.0 must not be linked into %s", dir)
+	if _, statErr := os.Lstat(filepath.Join(dir, "opencode")); !os.IsNotExist(statErr) {
+		t.Errorf("opencode 3.0.0 must not be linked into %s", dir)
 	}
 	for _, p := range []string{priorPath, priorPath + ".prev"} {
 		if _, statErr := os.Stat(p); !os.IsNotExist(statErr) {
@@ -194,8 +176,8 @@ func TestInstallOpencodeRefusalRestoresPriorBinary(t *testing.T) {
 	writeToolsFixture(t, priorPath, priorContent, 0o755)
 
 	dir := t.TempDir()
-	if err := installOpencodeFromFakeServer(t, "2.0.0", dir); err == nil {
-		t.Fatal("installOpencode: want refusal for opencode 2.0.0, got nil error")
+	if err := installOpencodeFromFakeServer(t, "3.0.0", dir); err == nil {
+		t.Fatal("installOpencode: want refusal for opencode 3.0.0, got nil error")
 	}
 	got, err := os.ReadFile(priorPath)
 	if err != nil {
@@ -208,7 +190,7 @@ func TestInstallOpencodeRefusalRestoresPriorBinary(t *testing.T) {
 		t.Errorf("aside copy %s.prev must not remain after restore", priorPath)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "opencode")); !os.IsNotExist(statErr) {
-		t.Errorf("refused opencode 2.0.0 must not be linked into %s", dir)
+		t.Errorf("refused opencode 3.0.0 must not be linked into %s", dir)
 	}
 }
 
@@ -274,16 +256,14 @@ func TestRestoreOpencodeAsideRenameFailureJoinsCause(t *testing.T) {
 	}
 }
 
-// TestInstallOpencodeAllowMajorEnvOverride confirms the escape hatch lifts the refusal for one install.
+// TestInstallOpencodeAllowMajorEnvOverride confirms the retired HARNESS_ALLOW_OPENCODE_2X knob no longer lifts the cap.
 func TestInstallOpencodeAllowMajorEnvOverride(t *testing.T) {
+	hosttest.SkipOnWindows(t, "sh script")
 	setupToolsTestEnv(t)
-	t.Setenv(opencodeAllowMajorEnv, "1")
+	t.Setenv("HARNESS_ALLOW_OPENCODE_2X", "1")
 	dir := t.TempDir()
-	if err := installOpencodeFromFakeServer(t, "2.0.0", dir); err != nil {
-		t.Fatalf("installOpencode with override: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "opencode")); err != nil {
-		t.Errorf("override must still link opencode into %s: %v", dir, err)
+	if err := installOpencodeFromFakeServer(t, "3.0.0", dir); err == nil {
+		t.Fatal("installOpencode: want refusal for 3.0.0 despite the retired override")
 	}
 }
 
