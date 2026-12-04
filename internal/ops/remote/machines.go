@@ -61,6 +61,7 @@ type Machine struct {
 
 type statusNode struct {
 	DNSName     string   `json:"DNSName"`
+	TailscaleIP []string `json:"TailscaleIPs"`
 	OS          string   `json:"OS"`
 	Online      bool     `json:"Online"`
 	ExitNode    bool     `json:"ExitNode"`
@@ -68,6 +69,7 @@ type statusNode struct {
 }
 
 type status struct {
+	BackendState string `json:"BackendState"`
 	Self *statusNode           `json:"Self"`
 	Peer map[string]statusNode `json:"Peer"`
 }
