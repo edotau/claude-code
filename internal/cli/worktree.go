@@ -43,6 +43,8 @@ func runWorktree(ctx context.Context, args []string, streams IO) int {
 			"land":    runWorktreeLand,
 			"remove":  runWorktreeRemove,
 			"sweep":   runWorktreeSweep,
+			"list":    runWorktreeStatus,
+			"clean":   runWorktreeSweep,
 		},
 		usage: printWorktreeUsage,
 	})
@@ -55,7 +57,7 @@ func printWorktreeUsage(w io.Writer) {
 	fmt.Fprintln(w, "  create <lane> [--base REF] [--parent LANE]... [--root DIR] [--format text|json]")
 	fmt.Fprintln(w, "      add a linked worktree on a new branch and record the lane")
 	fmt.Fprintln(w, "  status [--lane NAME] [--format text|json]")
-	fmt.Fprintln(w, "      list lanes with ahead, behind, dirty and queued state")
+	fmt.Fprintln(w, "      list lanes with ahead, behind, dirty and queued state (alias: list)")
 	fmt.Fprintln(w, "  commit <lane> -m MSG [--author \"Name <email>\"] [--format text|json]")
 	fmt.Fprintln(w, "      commit every change in the lane; AI-attribution footers are rejected")
 	fmt.Fprintln(w, "  enqueue <lane> [--target BRANCH] [--format text|json]")
@@ -65,7 +67,7 @@ func printWorktreeUsage(w io.Writer) {
 	fmt.Fprintln(w, "  remove <lane> [--force]")
 	fmt.Fprintln(w, "      delete the lane's worktree, branch and refs; --force drops dirty or unmerged work")
 	fmt.Fprintln(w, "  sweep [--dry-run] [--format text|json]")
-	fmt.Fprintln(w, "      remove merged worktrees whose recorded owner process is dead")
+	fmt.Fprintln(w, "      remove merged worktrees whose recorded owner process is dead (alias: clean)")
 }
 
 // worktreeArgs is the parsed shape every subcommand shares: positionals, the output format and the checkout.

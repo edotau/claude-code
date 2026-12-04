@@ -46,6 +46,7 @@ func NewAgentsVerb() Verb {
 
 var agentsValueFlags = []string{
 	"agent", "provider", "profile", "model", "runner", "tier", "ability", "format", "dir", "workdir",
+	"timeout", "from", "type", "to", "text", "limit",
 }
 
 func runAgents(ctx context.Context, args []string, streams IO) int {
@@ -57,6 +58,12 @@ func runAgents(ctx context.Context, args []string, streams IO) int {
 			"tree":      runAgentsTree,
 			"status":    runAgentsStatus,
 			"dispatch":  runAgentsDispatch,
+			"wait":      runAgentsWait,
+			"result":    runAgentsResult,
+			"cancel":    runAgentsCancel,
+			"msg":       runCoordMsg,
+			"sync":      runAgentsSync,
+			"codemode":  runAgentsCodemode,
 		},
 		usage: printAgentsUsage,
 	})
@@ -70,6 +77,14 @@ func printAgentsUsage(w io.Writer) {
 	fmt.Fprintln(w, "  tree       print the dispatch tree from the dispatch records")
 	fmt.Fprintln(w, "  status     list dispatch records; --reap marks dead running ones")
 	fmt.Fprintln(w, "  dispatch   resolve a route, bind abilities and run a task")
+	fmt.Fprintln(w, "  wait       wait for dispatches to finish: wait [--timeout D] <id>...")
+	fmt.Fprintln(w, "  result     print a dispatch's record and streamed output: result <id>")
+	fmt.Fprintln(w, "  cancel     signal running dispatches to stop: cancel [--timeout D] <id>...")
+	fmt.Fprintln(w, "  msg        send or read agent messages (same as coord msg)")
+	fmt.Fprintln(w, "  sync       link every skill into ~/.agents/skills: sync [--dry-run] [--replace]")
+	fmt.Fprintln(w, "  codemode   show or pin CODEMODE in the vault: codemode [on|off|only|status]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Flags: [--format text|json]")
 }
 
 func dispatchDir() string { return filepath.Join(paths.StateDir(), "dispatch") }
@@ -374,6 +389,8 @@ type dispatchPreview struct {
 }
 
 func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
+	ctx, stop := cancelOnSignal(ctx)
+	defer stop()
 	var df dispatchFlags
 	pos, code := parseFlags(newDispatchFlagSet(&df), args, streams, usageLine(agentsDispatchLine))
 	if code != -1 {

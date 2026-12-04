@@ -31,6 +31,7 @@ func runPlan(ctx context.Context, args []string, streams IO) int {
 			"ready": runPlanReady,
 			"lint":  runPlanLint,
 			"tick":  runPlanTick,
+			"paths": runPlanPaths,
 		},
 		usage: printPlanUsage,
 	})
@@ -46,6 +47,8 @@ func printPlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "      report plan naming and index findings (never fails on findings)")
 	fmt.Fprintln(w, "  tick <file> <id> [--sha S | --strike WHY]")
 	fmt.Fprintln(w, "      mark a task in progress, done with a commit, or canceled with a reason")
+	fmt.Fprintln(w, "  paths [--plans-dir D] [--root R] [--format text|json]")
+	fmt.Fprintln(w, "      print the resolved plans and drafts directories and where each came from")
 }
 
 // planTaskRow is the JSON projection of a ready task; plan.Task itself carries only YAML tags.
@@ -109,12 +112,7 @@ func runPlanLint(ctx context.Context, args []string, streams IO) int {
 	if err != nil {
 		return failRuntime(streams, "plan lint", err)
 	}
-	var vaultEnv map[string]string
-	if store, err := openVaultStore(ctx, ""); err == nil {
-		vaultEnv, _ = store.AllEnv()
-		_ = store.Close()
-	}
-	resolved := paths.ResolvePlans(repoRoot, *plansDir, "", vaultEnv)
+	resolved := resolvePlanPaths(ctx, repoRoot, *plansDir)
 	findings, err := analyze.CheckPlans(repoRoot, resolved.Plans)
 	if err != nil {
 		return failRuntime(streams, "plan lint", err)
@@ -127,6 +125,42 @@ func runPlanLint(ctx context.Context, args []string, streams IO) int {
 		line := fmt.Sprintf("  %s:%d  %s [%s] %s", f.File, f.Line, f.Rule, f.Severity, f.Message)
 		fmt.Fprintln(streams.Out, truncate80(line, 80))
 	}
+	return ExitOK
+}
+
+// resolvePlanPaths reads the vault env when a vault opens; a missing vault leaves flag, env and default sources.
+func resolvePlanPaths(ctx context.Context, repoRoot, flagPlans string) paths.PlansPaths {
+	var vaultEnv map[string]string
+	if store, err := openVaultStore(ctx, ""); err == nil {
+		vaultEnv, _ = store.AllEnv()
+		_ = store.Close()
+	}
+	return paths.ResolvePlans(repoRoot, flagPlans, "", vaultEnv)
+}
+
+func runPlanPaths(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("plan paths", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	plansDir := fs.String("plans-dir", "", "plans directory override")
+	root := fs.String("root", "", "checkout root (default: the current checkout)")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, printPlanUsage)
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "plan paths", pos, *format); code != -1 {
+		return code
+	}
+	repoRoot, err := planRepoRoot(*root)
+	if err != nil {
+		return failRuntime(streams, "plan paths", err)
+	}
+	resolved := resolvePlanPaths(ctx, repoRoot, *plansDir)
+	if *format == "json" {
+		return writeJSONExit(streams, resolved)
+	}
+	fmt.Fprintf(streams.Out, "plans:  %s (%s)\n", resolved.Plans, resolved.PlansSource)
+	fmt.Fprintf(streams.Out, "drafts: %s (%s)\n", resolved.Drafts, resolved.DraftsSource)
 	return ExitOK
 }
 
