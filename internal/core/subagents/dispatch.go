@@ -74,6 +74,7 @@ type Completion struct {
 	FindingsOpen    *int                  `json:"findings_open"` // nil is unjudged; a pointer to zero is judged clean
 	Changed         []string              `json:"changed,omitempty"`
 	ChildrenRunning []ids.DispatchID      `json:"children_running,omitempty"` // relay exit does not finish its children
+	SessionID       string                `json:"session_id,omitempty"`
 	At              time.Time             `json:"at"`
 }
 
