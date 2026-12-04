@@ -1,0 +1,281 @@
+package opencode
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/servers"
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+const (
+	defaultPoolSize = 2
+	healthEvery     = 30 * time.Second // GET /api/info spacing; two misses in a row replace the server
+	holderEvery     = 2 * time.Second  // how often a lease's holder process is checked for life
+	healthStrikes   = 2
+)
+
+// carriedNames and carriedPrefixes are the environment a warm server runs with; the rest goes to each session.
+var (
+	carriedNames    = []string{"HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"}
+	carriedPrefixes = []string{"OPENCODE_", "XDG_"}
+)
+
+// Pool keeps warm `opencode serve` processes and leases one session per seat; it implements servers.LeaseManager.
+type Pool struct {
+	bin     string
+	size    int
+	mu      sync.Mutex
+	slots   []*slot
+	leases  map[string]*held // by lease tag
+	busy    bool             // a warm server is spawning; one spawns at a time
+	lastErr error            // latest background failure, reported by LastError
+	life    context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+}
+
+// slot is one warm server; it seats one session at a time.
+type slot struct {
+	tag    string
+	key    string // digest of the bin and carried environment it serves
+	spec   warmSpec
+	srv    *server
+	status servers.ServerStatus
+	seated bool
+	misses int
+}
+
+// held is one granted lease and the server it lives on; slot is nil for a cold per-run server.
+type held struct {
+	rec  servers.Lease
+	srv  *server
+	slot *slot
+}
+
+var _ servers.LeaseManager = (*Pool)(nil)
+
+// NewPool returns an idle pool for bin; size <= 0 means the default of two warm servers.
+func NewPool(bin string, size int) *Pool {
+	if size <= 0 {
+		size = defaultPoolSize
+	}
+	life, cancel := context.WithCancel(context.Background())
+	p := &Pool{bin: bin, size: size, leases: map[string]*held{}, life: life, cancel: cancel}
+	p.wg.Go(p.supervise)
+	return p
+}
+
+// Warm starts filling the pool for env in the background, one server at a time.
+func (p *Pool) Warm(env []string, dir string) {
+	p.fill(specKey(p.bin, env), carried(env), dir)
+}
+
+// Lease returns a session on a free warm server, else on a cold per-run server; a warm problem never fails it.
+func (p *Pool) Lease(ctx context.Context, req servers.LeaseRequest) (servers.LeaseGrant, error) {
+	return p.lease(ctx, req, sessionOpts{})
+}
+
+func (p *Pool) lease(ctx context.Context, req servers.LeaseRequest, opts sessionOpts) (servers.LeaseGrant, error) {
+	if req.Bin != "" && req.Bin != p.bin {
+		opts.Cold = true // another binary is never served by this pool's warm servers
+	}
+	var warmErr error
+	if !opts.Cold {
+		grant, err := p.leaseWarm(ctx, req, opts)
+		if err == nil {
+			return grant, nil
+		}
+		warmErr = err
+	}
+	grant, err := p.leaseCold(ctx, req, opts)
+	if err != nil {
+		return servers.LeaseGrant{}, errors.Join(err, warmErr)
+	}
+	return grant, nil
+}
+
+func (p *Pool) leaseWarm(ctx context.Context, req servers.LeaseRequest, opts sessionOpts) (servers.LeaseGrant, error) {
+	key := specKey(p.bin, req.Env)
+	defer p.fill(key, carried(req.Env), req.Dir)
+	s := p.seat(key)
+	if s == nil {
+		return servers.LeaseGrant{}, errors.Join(errors.New("opencode pool: no free warm server"), p.LastError())
+	}
+	sid, err := s.srv.createSession(ctx, req.Dir, req.Env, opts)
+	if err != nil {
+		p.unseat(s)
+		return servers.LeaseGrant{}, err
+	}
+	return p.grant(req, sid, s.srv, s)
+}
+
+func (p *Pool) leaseCold(ctx context.Context, req servers.LeaseRequest, opts sessionOpts) (servers.LeaseGrant, error) {
+	bin := p.bin
+	if req.Bin != "" {
+		bin = req.Bin
+	}
+	srv, err := spawnServer(ctx, bin, req.Dir, req.Env)
+	if err != nil {
+		return servers.LeaseGrant{}, err
+	}
+	sid, err := srv.createSession(ctx, req.Dir, req.Env, opts)
+	if err != nil {
+		return servers.LeaseGrant{}, errors.Join(err, srv.stop())
+	}
+	return p.grant(req, sid, srv, nil)
+}
+
+func (p *Pool) grant(req servers.LeaseRequest, sid string, srv *server, s *slot) (servers.LeaseGrant, error) {
+	tag, err := randHex(6)
+	if err != nil {
+		return servers.LeaseGrant{}, errors.Join(err, p.drop(&held{srv: srv, slot: s, rec: servers.Lease{ID: sid}}))
+	}
+	h := &held{srv: srv, slot: s, rec: servers.Lease{ID: sid, Lease: "lease-" + tag, Dispatch: req.Dispatch,
+		Holder: req.Holder, Status: servers.LeaseLeased}}
+	if s != nil {
+		h.rec.Slot = s.tag
+	}
+	p.mu.Lock()
+	p.leases[h.rec.Lease] = h
+	p.mu.Unlock()
+	return servers.LeaseGrant{Lease: h.rec, Base: srv.base, Password: srv.password, Warm: s != nil}, nil
+}
+
+// seat takes the first free, up warm server for key.
+func (p *Pool) seat(key string) *slot {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range p.slots {
+		if s.key == key && s.status == servers.ServerUp && !s.seated && s.srv.alive() {
+			s.seated = true
+			return s
+		}
+	}
+	return nil
+}
+
+func (p *Pool) unseat(s *slot) {
+	p.mu.Lock()
+	s.seated = false
+	p.mu.Unlock()
+}
+
+// Release ends a lease; drop deletes its session. A cold server is stopped with its lease.
+func (p *Pool) Release(_ context.Context, lease string, drop bool) error {
+	p.mu.Lock()
+	h := p.leases[lease]
+	delete(p.leases, lease)
+	p.mu.Unlock()
+	if h == nil {
+		return fmt.Errorf("opencode pool: no lease %q", lease)
+	}
+	if drop {
+		return p.drop(h)
+	}
+	return p.free(h)
+}
+
+// drop deletes the session, then frees its seat.
+func (p *Pool) drop(h *held) error {
+	var err error
+	if h.srv.alive() {
+		err = h.srv.deleteSession(h.rec.ID)
+	}
+	return errors.Join(err, p.free(h))
+}
+
+// free returns a warm seat to the pool or stops a cold server.
+func (p *Pool) free(h *held) error {
+	if h.slot == nil {
+		return h.srv.stop()
+	}
+	p.unseat(h.slot)
+	return nil
+}
+
+// Leases lists the leases held now.
+func (p *Pool) Leases(context.Context) ([]servers.Lease, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]servers.Lease, 0, len(p.leases))
+	for _, h := range p.leases {
+		out = append(out, h.rec)
+	}
+	slices.SortFunc(out, func(a, b servers.Lease) int { return strings.Compare(a.Lease, b.Lease) })
+	return out, nil
+}
+
+// Servers describes each warm server; a password is never part of it.
+func (p *Pool) Servers() []servers.ServerRuntime {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]servers.ServerRuntime, 0, len(p.slots))
+	for _, s := range p.slots {
+		seats := 0
+		if s.seated {
+			seats = 1
+		}
+		out = append(out, servers.ServerRuntime{ID: servers.KindOpencode.Instance(s.tag), Kind: servers.KindOpencode,
+			PID: s.srv.pid, Start: s.srv.start, Started: s.srv.started, Status: s.status, Seats: seats, SpecKey: s.key,
+			Endpoints: []servers.Endpoint{{Link: servers.LinkLoopback, Addr: strings.TrimPrefix(s.srv.base, "http://")}}})
+	}
+	return out
+}
+
+// Close stops every warm server and every cold server still leased.
+func (p *Pool) Close() error {
+	p.mu.Lock()
+	p.cancel()
+	slots, leases := p.slots, p.leases
+	p.slots, p.leases = nil, map[string]*held{}
+	p.mu.Unlock()
+	p.wg.Wait()
+	var errs []error
+	for _, s := range slots {
+		errs = append(errs, s.srv.stop())
+	}
+	for _, h := range leases {
+		if h.slot == nil {
+			errs = append(errs, h.srv.stop())
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// specKey identifies what a warm server serves: the binary and the carried environment.
+func specKey(bin string, env []string) string {
+	entries := carried(env)
+	slices.Sort(entries)
+	sum := sha256.Sum256([]byte(bin + "\x00" + strings.Join(entries, "\x00")))
+	return hex.EncodeToString(sum[:8])
+}
+
+// carried is the part of env a warm server is started with; credentials outside it reach sessions only.
+func carried(env []string) []string {
+	var out []string
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == passwordEnv {
+			continue
+		}
+		if slices.Contains(carriedNames, name) || slices.ContainsFunc(carriedPrefixes, func(pre string) bool {
+			return strings.HasPrefix(name, pre)
+		}) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// holderAlive reports a live holder; a holder without a pid and start token is never judged dead.
+func holderAlive(h servers.Holder) bool {
+	return h.PID <= 0 || h.Start == "" || proc.Alive(h.PID, h.Start)
+}
