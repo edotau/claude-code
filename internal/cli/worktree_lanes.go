@@ -160,16 +160,21 @@ func laneList(repo *worktree.Repo, format string, liveOnly bool) int {
 	}
 	printOverlaps(ctx, metas, "")
 	for _, r := range rows {
-		live := "idle"
-		if r.Active {
-			live = "live"
-		}
-		fmt.Printf("%-24s %-4s age=%-5s ahead=%s dirty=%s branch=%-20s base=%s port=%d\n  reopen:  cd %s\n",
-			r.Name, live, ageShort(time.Since(r.LastActive)), knownOr(r.Ahead), knownOr(r.Dirty), r.Branch,
-			oidSuffix(r.Base), r.Port,
-			textutil.ShellQuote(r.Path))
+		printLaneRow(r)
 	}
 	return 0
+}
+
+// printLaneRow prints one lane's text-format `worktree list` entry.
+func printLaneRow(r laneRow) {
+	live := "idle"
+	if r.Active {
+		live = "live"
+	}
+	fmt.Printf("%-24s %-4s age=%-5s ahead=%s dirty=%s branch=%-20s base=%s port=%d\n  reopen:  cd %s\n",
+		r.Name, live, ageShort(time.Since(r.LastActive)), knownOr(r.Ahead), knownOr(r.Dirty), r.Branch,
+		oidSuffix(r.Base), r.Port,
+		textutil.ShellQuote(r.Path))
 }
 
 // knownOr prints a live column's value, or "?" when git could not read it.
