@@ -48,7 +48,7 @@ func Default(o Options) []Check {
 		o.Now = time.Now
 	}
 	return []Check{
-		Paths(o.ConfigDir, o.StateDir, o.RepoRoot, o.VaultEnv),
+		configuredPaths(o),
 		Vault(o.VaultPath),
 		Credentials(o.LoginStatePath, o.Now),
 		Codegraph(o.RepoRoot, o.StateDir, o.Now),

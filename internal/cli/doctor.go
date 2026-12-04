@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/cli/tui"
 	"github.com/edotau/claude-code/internal/observe/audit"
 	"github.com/edotau/claude-code/internal/observe/telemetry"
+	"github.com/edotau/claude-code/internal/ops/desktop"
 	"github.com/edotau/claude-code/internal/ops/doctor"
 	"github.com/edotau/claude-code/internal/ops/remote"
 	"github.com/edotau/claude-code/internal/platform/ansi"
@@ -40,7 +41,7 @@ const (
 func NewDoctorVerb() Verb {
 	return Verb{
 		Name:    "doctor",
-		Summary: "run read-only health checks (paths, vault, proxy, mask, remote)",
+		Summary: "run read-only health checks, all the default ones or one area",
 		Run:     runDoctor,
 	}
 }
@@ -48,34 +49,41 @@ func NewDoctorVerb() Verb {
 // doctorValueFlags are the doctor flags that take a value, so subcommand detection skips their argument.
 var doctorValueFlags = []string{"timeout", "format", "limit"}
 
+// doctorAreas are the check groups the help names; each is also the group of at least one check.
+var doctorAreas = []helpRow{
+	{"agent", "agent CLIs on PATH, their versions and vault agent records"},
+	{"git", "current branch, linked worktrees and stale lane branches"},
+	{"hooks", "settings.json hook binaries, build stamps and hook timings"},
+	{"mcp", "Claude Code and Desktop MCP server names and transports"},
+	{"prompts", "skills, rules/manifest.json and agents, commands, rules docs"},
+	{"proxy", "recorded proxy daemon, its /healthz answer and mask.sock"},
+	{"secrets", "vault secret and env names, credential-like file names"},
+}
+
 func printDoctorUsage(w io.Writer) {
 	writeVerbHelp(w, "claude-code doctor", []string{
-		"[<check|group>...] [--timeout 5s] [--format text|json]",
-		"hooks [--format text|json]",
+		"[<area|check|group>...] [--timeout 5s] [--format text|json]",
 		"audit [--limit N] [--format text|json]",
 	}, []helpSection{
+		{"Areas", doctorAreas},
 		{"Subcommands", []helpRow{
-			{"list", "print the check names and their groups"},
-			{"hooks", "per-event hook count, p50/p95 ms and context bytes"},
+			{"list", "print every check, its group and whether bare doctor runs it"},
 			{"audit", "recent typed audit records (default --limit 20)"},
-			{"prompts", "validate SKILL.md frontmatter and rules/manifest.json"},
 		}},
 		{"Flags", []helpRow{
 			{"--timeout", "time limit of each check (default 5s)"},
 			{"--format", "output format: text or json"},
 		}},
 	}, []string{
-		"With no argument every check runs; a name or group runs only those",
-		"(for example: doctor mask, doctor paths vault, doctor network).",
+		"With no argument the default checks run; an area, check or group name runs",
+		"only those (for example: doctor hooks, doctor paths vault, doctor network).",
+		"Every check only reads: nothing is fixed, written or started.",
 	})
 }
 
-// runDoctor routes the report-style subcommands; everything else is a check or group selection.
+// runDoctor routes the report-style subcommand; everything else is an area, check or group selection.
 func runDoctor(ctx context.Context, args []string, streams IO) int {
-	switch sub, rest, _ := extractSubcommand(args, doctorValueFlags); sub {
-	case "hooks":
-		return runDoctorHooks(rest, streams)
-	case "audit":
+	if sub, rest, _ := extractSubcommand(args, doctorValueFlags); sub == "audit" {
 		return runDoctorAudit(rest, streams)
 	}
 	return runDoctorChecks(ctx, args, streams)
@@ -93,47 +101,83 @@ func runDoctorChecks(ctx context.Context, args []string, streams IO) int {
 	if code := checkTextJSON(streams, "doctor", nil, *format); code != -1 {
 		return code
 	}
-	checks := doctorChecks(ctx)
-	if len(pos) == 1 && pos[0] == "list" {
-		return listDoctorChecks(streams, checks, *format)
+	opts := doctorOptions()
+	selected := doctorChecks(opts)
+	if len(pos) > 0 {
+		all := append(slices.Clone(selected), doctorAreaChecks(opts)...)
+		if len(pos) == 1 && pos[0] == "list" {
+			return listDoctorChecks(streams, all, len(selected), *format)
+		}
+		var unknown []string
+		if selected, unknown = selectChecks(all, pos); len(unknown) > 0 {
+			fmt.Fprintf(streams.Err, "claude-code doctor: unknown area or check %q; areas: %s (see 'claude-code doctor list')\n",
+				unknown, doctorAreaNames())
+			return ExitUsage
+		}
 	}
-	selected, unknown := selectChecks(checks, pos)
-	if len(unknown) > 0 {
-		fmt.Fprintf(streams.Err, "claude-code doctor: unknown check or group %q (see 'claude-code doctor list')\n", unknown)
-		return ExitUsage
+	out := doctorOutput{Report: doctor.Run(ctx, selected, *timeout)}
+	if slices.Contains(pos, "hooks") {
+		stats, err := collectHookStats(observeFiles("telemetry"))
+		if err != nil {
+			return failRuntime(streams, "doctor hooks", err)
+		}
+		out.Telemetry = &stats
 	}
-	report := doctor.Run(ctx, selected, *timeout)
+	return writeDoctorOutput(streams, out, *format)
+}
+
+// doctorOutput is the check report; the hooks area adds its timing table, which is not a pass or fail row.
+type doctorOutput struct {
+	doctor.Report
+	Telemetry *hooksReport `json:"telemetry,omitempty"`
+}
+
+func writeDoctorOutput(streams IO, out doctorOutput, format string) int {
 	exit := ExitOK
-	if report.Totals[doctor.StatusFail] > 0 {
+	if out.Totals[doctor.StatusFail] > 0 {
 		exit = ExitRuntime
 	}
-	if *format == "json" {
-		if jsonCode := writeJSONExit(streams, report); jsonCode != ExitOK {
+	if format == "json" {
+		if jsonCode := writeJSONExit(streams, out); jsonCode != ExitOK {
 			return jsonCode
 		}
 		return exit
 	}
-	formatDoctorText(streams.Out, report)
+	formatDoctorText(streams.Out, out.Report)
+	if out.Telemetry != nil {
+		fmt.Fprintln(streams.Out)
+		formatHooksText(streams.Out, *out.Telemetry)
+	}
 	return exit
 }
 
-// doctorChecks is doctor.Default plus the checks that live above the ops layer's reach: mask and remote.
-func doctorChecks(ctx context.Context) []doctor.Check {
+func doctorAreaNames() string {
+	names := make([]string, 0, len(doctorAreas))
+	for _, area := range doctorAreas {
+		names = append(names, area.name)
+	}
+	return strings.Join(names, ", ")
+}
+
+// doctorOptions builds no store handle: each check opens what it reads only when it is selected and run.
+func doctorOptions() doctor.Options {
 	opts := doctor.Options{
 		ConfigDir: paths.ConfigDir(),
 		StateDir:  paths.StateDir(),
 		Binaries:  installedBinaries(),
 	}
+	opts.RepoRoot = opts.ConfigDir
 	if cwd, err := os.Getwd(); err == nil {
 		if repo, err := paths.RepoRoot(cwd); err == nil {
 			opts.RepoRoot = repo
 		}
 	}
-	if store, err := openVaultStore(ctx, ""); err == nil {
-		opts.VaultEnv, _ = store.AllEnv()
-		_ = store.Close()
-	}
-	// ProxyURL stays empty: doctor.Proxy asks /health, the daemon answers /healthz, so checkDaemon reports it.
+	return opts
+}
+
+// doctorChecks is doctor.Default plus the checks that live above the ops layer's reach: mask and remote.
+func doctorChecks(opts doctor.Options) []doctor.Check {
+	// ProxyURL stays empty: the recorded daemon's /healthz is checkDaemon's row, and no default port is guessed.
 	return append(doctor.Default(opts),
 		doctor.NewCheck("daemon", "proxy", checkDaemon),
 		doctor.NewCheck("mask", "proxy", checkMask),
@@ -142,6 +186,47 @@ func doctorChecks(ctx context.Context) []doctor.Check {
 			return checkManifest(filepath.Join(opts.ConfigDir, "rules", "manifest.json"))
 		}),
 	)
+}
+
+// doctorAreaChecks are the checks bare doctor leaves out; naming their area, group or check runs them.
+func doctorAreaChecks(opts doctor.Options) []doctor.Check {
+	vaultPath := defaultVaultPath("")
+	checks := []doctor.Check{
+		doctor.NewCheck("hooks", "hooks", func(ctx context.Context) []doctor.Finding {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return []doctor.Finding{{Status: doctor.StatusWarn, Summary: "home directory unknown", Detail: err.Error()}}
+			}
+			return doctor.Hooks(filepath.Join(opts.ConfigDir, "settings.json"), home, paths.BuildStamp).Run(ctx)
+		}),
+		doctor.MCP(doctorMCPSources(opts), opts.RepoRoot),
+		doctor.Repository(opts.RepoRoot),
+		doctor.Secrets(vaultPath, opts.ConfigDir),
+		doctor.Documents(opts.ConfigDir),
+	}
+	return append(checks, doctor.Agents(vaultPath)...)
+}
+
+// doctorMCPSources lists every file that can declare an MCP server, Claude Desktop's included.
+func doctorMCPSources(opts doctor.Options) []doctor.MCPSource {
+	sources := []doctor.MCPSource{
+		{Name: "Code settings", Path: filepath.Join(opts.ConfigDir, "settings.json")},
+		{Name: "Code config", Path: filepath.Join(opts.ConfigDir, ".claude.json")},
+		{Name: "Code MCP", Path: filepath.Join(opts.ConfigDir, ".mcp.json")},
+	}
+	if opts.RepoRoot != opts.ConfigDir {
+		sources = append(sources, doctor.MCPSource{Name: "Code project", Path: filepath.Join(opts.RepoRoot, ".mcp.json")})
+	}
+	// With an explicit config root Claude Code reads no ~/.claude.json, so neither does this inventory.
+	if os.Getenv("CLAUDE_CONFIG_DIR") == "" {
+		if home, err := os.UserHomeDir(); err == nil {
+			sources = append(sources, doctor.MCPSource{Name: "Code home", Path: filepath.Join(home, ".claude.json")})
+		}
+	}
+	if location, err := desktop.Locate(); err == nil {
+		sources = append(sources, doctor.MCPSource{Name: "Desktop", Path: location.Path})
+	}
+	return sources
 }
 
 // checkManifest reports whether rules/manifest.json decodes and passes the instruction schema; absent is a skip.
@@ -172,33 +257,35 @@ func installedBinaries() []doctor.Binary {
 	}
 }
 
-func listDoctorChecks(streams IO, checks []doctor.Check, format string) int {
+// listDoctorChecks marks the first defaults checks, the ones a bare doctor runs; the rest run when named.
+func listDoctorChecks(streams IO, checks []doctor.Check, defaults int, format string) int {
 	type row struct {
-		Name  string `json:"name"`
-		Group string `json:"group"`
+		Name    string `json:"name"`
+		Group   string `json:"group"`
+		Default bool   `json:"default"`
 	}
 	rows := make([]row, 0, len(checks))
-	for _, c := range checks {
-		rows = append(rows, row{Name: c.Name(), Group: c.Group()})
+	for i, c := range checks {
+		rows = append(rows, row{Name: c.Name(), Group: c.Group(), Default: i < defaults})
 	}
 	if format == "json" {
 		return writeJSONExit(streams, rows)
 	}
 	for _, r := range rows {
-		fmt.Fprintf(streams.Out, "%-14s %s\n", r.Name, r.Group)
+		when := "named"
+		if r.Default {
+			when = "default"
+		}
+		fmt.Fprintf(streams.Out, "%-14s %-12s %s\n", r.Name, r.Group, when)
 	}
 	return ExitOK
 }
 
-// selectChecks keeps checks whose name or group was asked for; no names keeps all.
+// selectChecks keeps the checks whose name or group was asked for and returns the names that matched nothing.
 func selectChecks(checks []doctor.Check, names []string) (selected []doctor.Check, unknown []string) {
-	if len(names) == 0 {
-		return checks, nil
-	}
 	matched := map[string]bool{}
 	for _, c := range checks {
-		byName, byGroup := slices.Contains(names, c.Name()), slices.Contains(names, c.Group())
-		if byName || byGroup {
+		if slices.Contains(names, c.Name()) || slices.Contains(names, c.Group()) {
 			selected = append(selected, c)
 		}
 		matched[c.Name()], matched[c.Group()] = true, true
@@ -383,28 +470,6 @@ type hooksReport struct {
 	Files     []string    `json:"files"`
 	Malformed int         `json:"malformed_lines"`
 	Hooks     []*hookStat `json:"hooks"`
-}
-
-func runDoctorHooks(args []string, streams IO) int {
-	fs := flag.NewFlagSet("doctor hooks", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, printDoctorUsage)
-	if code != -1 {
-		return code
-	}
-	if code := checkTextJSON(streams, "doctor hooks", pos, *format); code != -1 {
-		return code
-	}
-	rep, err := collectHookStats(observeFiles("telemetry"))
-	if err != nil {
-		return failRuntime(streams, "doctor hooks", err)
-	}
-	if *format == "json" {
-		return writeJSONExit(streams, rep)
-	}
-	formatHooksText(streams.Out, rep)
-	return ExitOK
 }
 
 // collectHookStats keeps raw samples across day files so percentiles are exact, not merged per-file estimates.
