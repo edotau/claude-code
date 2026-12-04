@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -79,7 +81,7 @@ func (r *execution) agent(ctx context.Context, st skilldoc.Stage, item *Slice) S
 	var result StageReport
 	for attempt := range 2 {
 		spec.Trace.Dispatch = dispatchID(spec.Route.Agent)
-		completion, err := r.exec.RunStep(ctx, spec)
+		completion, err := r.runAgentStep(ctx, st.Key, spec)
 		result = r.accept(ctx, st, completion, err)
 		if !schemaFailed(result) || attempt == 1 || ctx.Err() != nil {
 			break
@@ -87,6 +89,30 @@ func (r *execution) agent(ctx context.Context, st skilldoc.Stage, item *Slice) S
 		spec.Prompt += "\nRepair the JSON hand-back only. Validation errors: " + result.Error
 	}
 	return result
+}
+
+func (r *execution) runAgentStep(ctx context.Context, stageKey string, spec subagents.LaunchSpec) (subagents.Completion, error) {
+	if r.engine.OnEvent != nil {
+		if sse, ok := r.exec.(subagents.StreamStepExecutor); ok {
+			return sse.RunStepStream(ctx, spec, func(msg subagents.StreamMsg) {
+				r.forwardDriverMsg(stageKey, msg)
+			})
+		}
+	}
+	return r.exec.RunStep(ctx, spec)
+}
+
+func (r *execution) forwardDriverMsg(stageKey string, msg subagents.StreamMsg) {
+	switch msg.Kind {
+	case subagents.StreamText:
+		if msg.Text != "" {
+			r.emit(StreamEvent{Kind: EventStageDelta, Stage: stageKey, Delta: msg.Text, At: msg.Timestamp})
+		}
+	case subagents.StreamToolUse:
+		r.emit(StreamEvent{Kind: EventToolCall, Stage: stageKey, ToolName: msg.ToolName, At: msg.Timestamp})
+	case subagents.StreamToolResult:
+		r.emit(StreamEvent{Kind: EventToolResult, Stage: stageKey, ToolName: msg.ToolName, At: msg.Timestamp})
+	}
 }
 
 func (r *execution) accept(ctx context.Context, st skilldoc.Stage, c subagents.Completion, err error) StageReport {
@@ -152,17 +178,21 @@ func judgedStatus(c subagents.Completion, requiresHandback bool) status.WorkStat
 }
 
 func (r *execution) checkOutput(ctx context.Context, st skilldoc.Stage, result StageReport) StageReport {
-	raw, err := json.Marshal(result.Output)
-	if err == nil {
-		err = json.Unmarshal(raw, &result.Output)
+	var err error
+	if !isJSONNormalized(result.Output) {
+		var raw []byte
+		raw, err = json.Marshal(result.Output)
+		if err == nil {
+			err = json.Unmarshal(raw, &result.Output)
+		}
 	}
 	if err == nil {
-		err = validateSchema(r.doc.Dir, st.Output, result.Output)
+		err = r.validateSchema(r.doc.Dir, st.Output, result.Output)
 	}
 	verdict := status.VerdictPass
 	if err != nil {
 		verdict = status.VerdictFail
-		result.Status, result.Error = status.WorkFailed, err.Error()
+		result.Status, result.Error, result.Cause = status.WorkFailed, err.Error(), err
 	}
 	if !st.Output.IsZero() {
 		result.Checks = append(result.Checks, check("schema", verdict, result.Error))
@@ -174,6 +204,29 @@ func (r *execution) checkOutput(ctx context.Context, st skilldoc.Stage, result S
 		return r.extraChecks(ctx, st, result)
 	}
 	return result
+}
+
+func isJSONNormalized(v any) bool {
+	switch x := v.(type) {
+	case nil, string, bool, float64:
+		return true
+	case map[string]any:
+		for _, val := range x {
+			if !isJSONNormalized(val) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		for _, item := range x {
+			if !isJSONNormalized(item) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }
 
 func (r *execution) extraChecks(ctx context.Context, st skilldoc.Stage, result StageReport) StageReport {
@@ -229,19 +282,87 @@ func check(name string, verdict status.Verdict, reason string) subagents.Check {
 	return subagents.Check{Name: name, Verdict: verdict, Reason: reason, By: subagents.ActorOwner, At: time.Now().UTC()}
 }
 
-func validateSchema(dir string, ref skilldoc.SchemaRef, output any) error {
+type compiledSchema struct {
+	raw      []byte
+	validate func(any) error
+}
+
+type schemaCache struct {
+	mu    sync.RWMutex
+	items map[string]compiledSchema
+}
+
+func newSchemaCache() *schemaCache {
+	return &schemaCache{items: make(map[string]compiledSchema)}
+}
+
+func (r *execution) compileSchema(dir string, ref skilldoc.SchemaRef) (compiledSchema, error) {
+	if ref.IsZero() {
+		return compiledSchema{}, nil
+	}
+	key := schemaCacheKey(dir, ref)
+	if r.schemas != nil {
+		r.schemas.mu.RLock()
+		ent, ok := r.schemas.items[key]
+		r.schemas.mu.RUnlock()
+		if ok {
+			return ent, nil
+		}
+	}
 	if err := schemaPath(dir, ref); err != nil {
-		return err
+		return compiledSchema{}, err
 	}
 	schema, err := ref.Compile(dir)
 	if err != nil || schema == nil {
-		return err
+		return compiledSchema{}, err
 	}
 	resolved, err := schema.Resolve(nil)
 	if err != nil {
+		return compiledSchema{}, err
+	}
+	raw, err := json.Marshal(schema)
+	if err != nil {
+		return compiledSchema{}, err
+	}
+	ent := compiledSchema{raw: raw, validate: resolved.Validate}
+	if r.schemas != nil {
+		r.schemas.mu.Lock()
+		r.schemas.items[key] = ent
+		r.schemas.mu.Unlock()
+	}
+	return ent, nil
+}
+
+func (r *execution) validateSchema(dir string, ref skilldoc.SchemaRef, output any) error {
+	if ref.IsZero() {
+		return nil
+	}
+	ent, err := r.compileSchema(dir, ref)
+	if err != nil || ent.validate == nil {
 		return err
 	}
-	return resolved.Validate(output)
+	return ent.validate(output)
+}
+
+func schemaCacheKey(dir string, ref skilldoc.SchemaRef) string {
+	if ref.Path != "" {
+		return dir + "\x00path:" + ref.Path
+	}
+	keys := make([]string, 0, len(ref.Fields))
+	for k := range ref.Fields {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString(dir)
+	b.WriteString("\x00fields:")
+	for _, k := range keys {
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(ref.Fields[k])
+		b.WriteByte(';')
+	}
+	return b.String()
 }
 
 func schemaPath(dir string, ref skilldoc.SchemaRef) error {

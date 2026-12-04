@@ -2,8 +2,15 @@ package workflow_test
 
 import (
 	"context"
+	"errors"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/edotau/claude-code/internal/core/capability"
+	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -140,4 +147,138 @@ func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
 	if err != nil || rep3.Converged || rep3.Iterations != 2 || rep3.StopReason != "no_progress" {
 		t.Fatalf("RunLoop stall = %+v, %v", rep3, err)
 	}
+	verifyLoopStreamAndWorkingMemory(t)
+	verifyHandlersToolsAndSubWorkflowDepth(t)
+}
+
+type stubWorkingStore struct {
+	mu      sync.Mutex
+	entries map[string][]memo.Entry
+}
+
+func (s *stubWorkingStore) NotesFor(context.Context, []graph.NodeID) ([]memo.IndexRow, error) { return nil, nil }
+func (s *stubWorkingStore) CheckStale(context.Context, graph.Resolver, string) ([]memo.StaleLink, error) {
+	return nil, nil
+}
+func (s *stubWorkingStore) Remember(_ context.Context, sid string, e memo.Entry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.entries == nil {
+		s.entries = map[string][]memo.Entry{}
+	}
+	s.entries[sid] = append(s.entries[sid], e)
+	return nil
+}
+func (s *stubWorkingStore) ClearSession(_ context.Context, sid string) error {
+	s.mu.Lock()
+	delete(s.entries, sid)
+	s.mu.Unlock()
+	return nil
+}
+func (s *stubWorkingStore) Recall(_ context.Context, req memo.RecallRequest) (memo.RecallResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var hits []memo.RecallHit
+	for _, e := range s.entries[req.SessionID] {
+		hits = append(hits, memo.RecallHit{Name: e.Title, Snippet: e.Body, Score: 1})
+	}
+	return memo.RecallResult{Hits: hits}, nil
+}
+
+func verifyLoopStreamAndWorkingMemory(t *testing.T) {
+	t.Helper()
+	ws := &stubWorkingStore{}
+	var seenRound2Memory bool
+	doc, h := workflow.Sequential("stream-mem", workflow.Step{
+		Key: "step1", AutoMemory: true,
+		Handler: func(ctx context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
+			iter := vars["iteration"].(int)
+			if iter == 2 {
+				res, _ := workflow.MemoryFromContext(ctx).Recall(ctx, memo.RecallRequest{SessionID: workflow.SessionFromContext(ctx)})
+				seenRound2Memory = len(res.Hits) > 0
+			}
+			return map[string]any{"note": "round-finding", "converged": iter >= 2}, nil
+		},
+	})
+	eng := &workflow.Engine{Builtins: h, Memory: ws, AutoMemory: true}
+	stream := eng.RunLoopStream(t.Context(), doc, nil, nil, 3, nil, workflow.WithTextOnly(), workflow.WithBufferSize(4))
+	var sawDone, sawIter bool
+	for ev := range stream.Chunks() {
+		if ev.Kind == workflow.EventIterationStart {
+			sawIter = true
+		}
+		if ev.Kind == workflow.EventWorkflowDone {
+			sawDone = true
+		}
+		if ev.Output != nil {
+			t.Fatalf("WithTextOnly leaked Output payload: %+v", ev)
+		}
+	}
+	rep, err := stream.Wait()
+	if err != nil || !rep.Converged || !sawDone || !sawIter || !seenRound2Memory {
+		t.Fatalf("RunLoopStream = (%+v, %v) done=%v iter=%v mem=%v", rep, err, sawDone, sawIter, seenRound2Memory)
+	}
+}
+
+type stubInvoker func(context.Context, string, map[string]any) (map[string]any, error)
+
+func (f stubInvoker) CallTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+	return f(ctx, name, args)
+}
+
+func verifyHandlersToolsAndSubWorkflowDepth(t *testing.T) {
+	t.Helper()
+	reg := workflow.NewRegistry()
+	chain := workflow.ChainHandlers(
+		func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) { return in + "-a", nil },
+		workflow.ParallelHandlers(
+			func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) { return in + "-1", nil },
+			func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) { return in + "-2", nil },
+		),
+	)
+	workflow.RegisterHandler(reg, "combo", "chained+parallel", chain)
+	var fatalCalls int
+	inv := stubInvoker(func(_ context.Context, name string, _ map[string]any) (map[string]any, error) {
+		if name == "bad.tool" {
+			fatalCalls++
+			return nil, &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: name, Message: "bad"}
+		}
+		return map[string]any{"ok": name}, nil
+	})
+	doc, _ := workflow.Sequential("h-test",
+		workflow.Step{Key: "one", Use: "combo"},
+		workflow.Step{Key: "two", Use: "ext.tool"},
+	)
+	eng := &workflow.Engine{Builtins: reg.Handlers(), Tools: inv}
+	rep, err := eng.Run(t.Context(), doc, workflow.Vars{"input": "go"}, nil)
+	if err != nil || rep.Status != status.WorkPassed || !strings.Contains(rep.Outputs["one"].(map[string]any)["output"].(string), "go-a-1") {
+		t.Fatalf("handler+tools run = (%+v, %v)", rep, err)
+	}
+	failDoc := &skilldoc.Doc{Name: "fatal", Stages: []skilldoc.Stage{
+		{Key: "f", Kind: skilldoc.StageBuiltin, Use: "bad.tool", OnFail: skilldoc.OnFail{Retry: 3}},
+	}}
+	if _, err := eng.Run(t.Context(), failDoc, nil, nil); err == nil || fatalCalls != 1 {
+		t.Fatalf("fatal tool retried %d times (want 1), err=%v", fatalCalls, err)
+	}
+	verifySubWorkflowDepth(t)
+}
+
+func verifySubWorkflowDepth(t *testing.T) {
+	t.Helper()
+	eng := &workflow.Engine{
+		MaxDepth: 2,
+		Load: func(_ context.Context, name string) (*skilldoc.Doc, error) {
+			return &skilldoc.Doc{
+				Name:   name,
+				Stages: []skilldoc.Stage{{Key: "next", Include: name + "-child"}},
+			}, nil
+		},
+	}
+	root := &skilldoc.Doc{Name: "root", Stages: []skilldoc.Stage{{Key: "sub", Include: "child-1"}}}
+	_, err := eng.Run(t.Context(), root, nil, nil)
+	var subErr *workflow.SubWorkflowError
+	if !errors.As(err, &subErr) || subErr.Depth != 3 || len(subErr.Path) != 3 {
+		t.Fatalf("expected SubWorkflowError depth=3, got %v (%+v)", err, subErr)
+	}
+	_ = time.Millisecond
 }

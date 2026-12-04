@@ -43,6 +43,9 @@ func (r *execution) fanOut(ctx context.Context, st skilldoc.Stage) StageReport {
 	}
 	cap := st.MaxParallel
 	if cap <= 0 {
+		cap = r.engine.Concurrency
+	}
+	if cap <= 0 {
 		cap = 5
 	}
 	results, _ := parallel.Map(context.WithoutCancel(ctx), cap, items, func(_ context.Context, item Slice) (StageReport, error) {
@@ -179,11 +182,20 @@ func (r *execution) runSlice(ctx context.Context, st skilldoc.Stage, item Slice)
 	child := r.forSlice(item)
 	child.base.Trace = childTrace(r.base.Trace, st.Key+"-"+item.Key)
 	if len(st.Steps) > 0 {
+		nextDepth := r.depth + 1
+		nextPath := append(slices.Clone(r.path), st.Key, item.Key)
+		if nextDepth > r.maxDepth() {
+			return failedStage(item.Key, &SubWorkflowError{
+				Path: nextPath, Stage: st.Key, Depth: nextDepth,
+				Err: fmt.Errorf("max workflow depth %d exceeded", r.maxDepth()),
+			}, false)
+		}
+		child.path, child.depth = nextPath, nextDepth
 		doc := *r.doc
 		doc.Stages = st.Steps
 		child.doc = &doc
 		report, err := child.run(ctx)
-		result := StageReport{Key: item.Key, Status: report.Status, Output: workerOutput(report), Included: &report}
+		result := StageReport{Key: item.Key, Status: report.Status, Output: workerOutput(report), Included: &report, Cause: err}
 		if err != nil {
 			result.Error = err.Error()
 		}

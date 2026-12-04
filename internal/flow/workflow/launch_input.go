@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -44,7 +45,7 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 	if err != nil {
 		return spec, err
 	}
-	if err := validateSchema(r.doc.Dir, st.Input, map[string]any(input)); err != nil {
+	if err := r.validateSchema(r.doc.Dir, st.Input, map[string]any(input)); err != nil {
 		return spec, fmt.Errorf("stage input: %w", err)
 	}
 	owns, err := r.resolveOwns(st)
@@ -65,7 +66,62 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 	if err != nil {
 		return spec, err
 	}
+	if r.autoMemoryEnabled(st) {
+		spec.SystemPrompt = r.injectAutoMemory(ctx, st, owns, spec.SystemPrompt)
+	}
 	return r.outputContract(st, spec, owns)
+}
+
+func (r *execution) autoMemoryEnabled(st skilldoc.Stage) bool {
+	return r.engine.AutoMemory || st.AutoMemory
+}
+
+func (r *execution) injectAutoMemory(ctx context.Context, st skilldoc.Stage, owns []string, sys string) string {
+	store := MemoryFromContext(ctx)
+	if store == nil {
+		return sys
+	}
+	res, err := store.Recall(ctx, memo.RecallRequest{
+		Query:       st.Key + " " + st.Prose,
+		SessionID:   r.sessionID,
+		ActivePaths: owns,
+		Limit:       5,
+		MaxTokens:   800,
+	})
+	if err != nil || len(res.Hits) == 0 {
+		return sys
+	}
+	var b strings.Builder
+	b.WriteString(sys)
+	b.WriteString("\nRecalled memory:\n")
+	for _, h := range res.Hits {
+		fmt.Fprintf(&b, "- [%s] %s\n", h.Name, strings.TrimSpace(h.Snippet))
+	}
+	return b.String()
+}
+
+func (r *execution) recordStageMemory(ctx context.Context, st skilldoc.Stage, result StageReport) {
+	if !r.autoMemoryEnabled(st) {
+		return
+	}
+	ws := WorkingMemoryFromContext(ctx)
+	if ws == nil || result.Output == nil {
+		return
+	}
+	raw, err := json.Marshal(result.Output)
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	body := string(raw)
+	if len(body) > 600 {
+		body = body[:600] + "..."
+	}
+	_ = ws.Remember(ctx, r.sessionID, memo.Entry{
+		Title: fmt.Sprintf("stage:%s", st.Key),
+		Body:  body,
+		Path:  strings.Join(append(r.path, st.Key), "/"),
+		Kind:  memo.EntryNote,
+	})
 }
 
 func (r *execution) outputContract(st skilldoc.Stage, spec subagents.LaunchSpec, owns []string) (subagents.LaunchSpec, error) {
@@ -76,35 +132,57 @@ func (r *execution) outputContract(st skilldoc.Stage, spec subagents.LaunchSpec,
 		return spec, err
 	}
 	spec.SystemPrompt += "\nStage contract: " + string(raw)
-	if err := schemaPath(r.doc.Dir, st.Output); err != nil {
-		return spec, err
-	}
-	schema, err := st.Output.Compile(r.doc.Dir)
+	compiled, err := r.compileSchema(r.doc.Dir, st.Output)
 	if err != nil {
 		return spec, err
 	}
-	if schema != nil {
-		spec.OutputSchema, err = json.Marshal(schema)
-		if err != nil {
-			return spec, err
-		}
+	if len(compiled.raw) > 0 {
+		spec.OutputSchema = compiled.raw
 		spec.Prompt += "\nReturn a JSON object via the typed handback tool, or as the final JSON object. Schema:\n" + string(spec.OutputSchema)
 	}
 	return spec, nil
 }
 
 func mergeOverlay(base, delta route.Overlay) route.Overlay {
-	// Overlay fields are omitempty; absent selectors inherit only the workflow default, never process environment.
-	var merged map[string]any
-	raw, _ := json.Marshal(base)
-	_ = json.Unmarshal(raw, &merged)
-	raw, _ = json.Marshal(delta)
-	var fields map[string]any
-	_ = json.Unmarshal(raw, &fields)
-	maps.Copy(merged, fields)
-	raw, _ = json.Marshal(merged)
-	var out route.Overlay
-	_ = json.Unmarshal(raw, &out)
+	// Absent selectors inherit only the workflow default, never process environment.
+	out := base
+	if delta.Agent != "" {
+		out.Agent = delta.Agent
+	}
+	if delta.Provider != "" {
+		out.Provider = delta.Provider
+	}
+	if delta.Profile != "" {
+		out.Profile = delta.Profile
+	}
+	if delta.Model != "" {
+		out.Model = delta.Model
+	}
+	if delta.Runner != "" {
+		out.Runner = delta.Runner
+	}
+	if delta.Tier != "" {
+		out.Tier = delta.Tier
+	}
+	if delta.Effort != "" {
+		out.Effort = delta.Effort
+	}
+	if delta.Pool != "" {
+		out.Pool = delta.Pool
+	}
+	if delta.Fallback != "" {
+		out.Fallback = delta.Fallback
+	}
+	if delta.Direct {
+		out.Direct = true
+	}
+	if len(delta.Env) > 0 {
+		out.Env = maps.Clone(base.Env)
+		if out.Env == nil {
+			out.Env = make(map[string]string, len(delta.Env))
+		}
+		maps.Copy(out.Env, delta.Env)
+	}
 	return out
 }
 
@@ -130,19 +208,34 @@ func (r *execution) resolveRoute(ctx context.Context, overlay route.Overlay) (ro
 }
 
 func matchRoute(overlay route.Overlay, resolved route.Resolved) error {
-	requested, _ := json.Marshal(overlay)
-	actual, _ := json.Marshal(resolved)
-	var want, got map[string]any
-	_ = json.Unmarshal(requested, &want)
-	_ = json.Unmarshal(actual, &got)
-	for key, value := range want {
-		switch key {
-		case "env", "pool", "fallback":
-			return fmt.Errorf("route %s needs a resolver", key)
+	switch {
+	case len(overlay.Env) > 0:
+		return errors.New("route env needs a resolver")
+	case overlay.Pool != "":
+		return errors.New("route pool needs a resolver")
+	case overlay.Fallback != "":
+		return errors.New("route fallback needs a resolver")
+	}
+	checks := []struct {
+		name string
+		want string
+		got  string
+	}{
+		{"agent", string(overlay.Agent), string(resolved.Agent)},
+		{"provider", string(overlay.Provider), string(resolved.Provider)},
+		{"profile", string(overlay.Profile), string(resolved.Profile)},
+		{"model", string(overlay.Model), string(resolved.Model)},
+		{"runner", string(overlay.Runner), string(resolved.Runner)},
+		{"tier", string(overlay.Tier), string(resolved.Tier)},
+		{"effort", string(overlay.Effort), string(resolved.Effort)},
+	}
+	for _, c := range checks {
+		if c.want != "" && c.got != c.want {
+			return fmt.Errorf("stage route %s differs from launch route; inject a resolver", c.name)
 		}
-		if got[key] != value {
-			return fmt.Errorf("stage route %s differs from launch route; inject a resolver", key)
-		}
+	}
+	if overlay.Direct && !resolved.Direct {
+		return errors.New("stage route direct differs from launch route; inject a resolver")
 	}
 	return nil
 }

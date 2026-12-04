@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
@@ -19,15 +21,32 @@ const (
 	ParallelBestEffort  ParallelPolicy = "best_effort"
 )
 
-// Step describes one Go-authored builtin stage for Sequential, Parallel, or DAG builders.
+// Step describes one Go-authored stage for Sequential, Parallel, or DAG builders.
 type Step struct {
-	Key       string
-	Use       string
-	Handler   Handler
-	Needs     []string
-	When      string
-	InputFrom map[string]string
-	OnFail    skilldoc.OnFail
+	Key        string
+	Kind       skilldoc.StageKind
+	Use        string
+	Include    string
+	Prose      string
+	ReadOnly   bool
+	Route      route.Overlay
+	Timeout    time.Duration
+	AutoMemory bool
+	Handler    Handler
+	Needs      []string
+	When       string
+	InputFrom  map[string]string
+	OnFail     skilldoc.OnFail
+}
+
+// SubWorkflowStep creates a declarative include step referencing another workflow document.
+func SubWorkflowStep(key, includePath string, needs ...string) Step {
+	return Step{Key: key, Include: includePath, Needs: slices.Clone(needs)}
+}
+
+// AgentStep creates a declarative agent stage with an inline prompt.
+func AgentStep(key, prose string, needs ...string) Step {
+	return Step{Key: key, Kind: skilldoc.StageAgent, Prose: prose, ReadOnly: true, Needs: slices.Clone(needs)}
 }
 
 // LoopCondition decides whether another iteration should run given the 1-based iteration count and last report.
@@ -71,17 +90,28 @@ func DAG(name string, steps ...Step) (*skilldoc.Doc, map[string]Handler) {
 	doc := &skilldoc.Doc{Name: name, Stages: make([]skilldoc.Stage, len(steps))}
 	handlers := make(map[string]Handler, len(steps))
 	for i, s := range steps {
+		kind := s.Kind
+		if kind == "" {
+			kind = skilldoc.StageBuiltin
+		}
 		use := s.Use
-		if use == "" {
+		if use == "" && kind == skilldoc.StageBuiltin && s.Include == "" {
 			use = s.Key
 		}
-		if s.Handler != nil {
+		if s.Handler != nil && use != "" {
 			handlers[use] = s.Handler
 		}
-		doc.Stages[i] = skilldoc.Stage{
-			Key: s.Key, Kind: skilldoc.StageBuiltin, Use: use,
+		st := skilldoc.Stage{
+			Key: s.Key, Kind: kind, Use: use, Include: s.Include, Prose: s.Prose,
+			ReadOnly: s.ReadOnly, Route: s.Route, Timeout: s.Timeout, AutoMemory: s.AutoMemory,
 			Needs: slices.Clone(s.Needs), When: s.When, InputFrom: maps.Clone(s.InputFrom), OnFail: s.OnFail,
 		}
+		if s.When != "" {
+			if w, err := skilldoc.ParseWhen(s.When); err == nil {
+				st.Cond = &w
+			}
+		}
+		doc.Stages[i] = st
 	}
 	return doc, handlers
 }
@@ -93,6 +123,7 @@ func (e *Engine) RunLoop(
 	if maxIter <= 0 {
 		return LoopReport{}, errors.New("workflow: maxIter must be positive")
 	}
+	ctx = ensureLoopSession(ctx, vars)
 	var out LoopReport
 	cur := cloneVars(vars)
 	for iter := 1; iter <= maxIter; iter++ {
@@ -100,7 +131,7 @@ func (e *Engine) RunLoop(
 			return out, err
 		}
 		cur["iteration"] = iter
-		rep, err := e.Run(ctx, doc, cur, exec)
+		rep, err := e.runLoopIteration(ctx, doc, cur, exec, iter)
 		out.Iterations, out.Last = iter, rep
 		out.History = append(out.History, rep)
 		if err != nil {
@@ -119,13 +150,52 @@ func (e *Engine) RunLoop(
 		if stop, reason, err := evalLoopCond(ctx, cond, iter, rep); err != nil {
 			return out, err
 		} else if stop {
-			out.Converged = reason != "no_progress"
-			out.StopReason = reason
+			out.Converged, out.StopReason = reason != "no_progress", reason
 			return out, nil
 		}
 	}
 	out.StopReason = "max_iter"
 	return out, nil
+}
+
+func ensureLoopSession(ctx context.Context, vars Vars) context.Context {
+	if SessionFromContext(ctx) != "" {
+		return ctx
+	}
+	sid, _ := vars["session_id"].(string)
+	if sid == "" {
+		sid = fmt.Sprintf("loop-%d", time.Now().UnixNano())
+	}
+	return WithSession(ctx, sid)
+}
+
+func (e *Engine) runLoopIteration(
+	ctx context.Context, doc *skilldoc.Doc, cur Vars, exec Executor, iter int,
+) (RunReport, error) {
+	e.emitLoopEvent(doc, EventIterationStart, iter, "", 0, "")
+	rep, err := e.Run(withIteration(ctx, iter), doc, cur, exec)
+	errText := ""
+	if err != nil {
+		errText = err.Error()
+	}
+	e.emitLoopEvent(doc, EventIterationComplete, iter, rep.Status, rep.DurationMS, errText)
+	return rep, err
+}
+
+func (e *Engine) emitLoopEvent(
+	doc *skilldoc.Doc, kind EventKind, iter int, st status.WorkStatus, elapsed float64, errText string,
+) {
+	if e.OnEvent == nil {
+		return
+	}
+	name := ""
+	if doc != nil {
+		name = doc.Name
+	}
+	e.OnEvent(StreamEvent{
+		Kind: kind, Workflow: name, Iteration: iter, Status: st,
+		ElapsedMS: elapsed, Error: errText, At: time.Now().UTC(),
+	})
 }
 
 func cloneVars(vars Vars) Vars {

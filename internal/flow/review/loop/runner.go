@@ -33,10 +33,12 @@ type Config struct {
 	Rounds         int
 	Bar            status.Severity
 	MaxFindings    int
-	NoLLM          bool
-	FinalPhase     bool
-	Concurrency    int
-	StaticFindings []subagents.Finding
+	NoLLM           bool
+	FinalPhase      bool
+	Concurrency     int
+	ReviewerTimeout time.Duration
+	Limiter         func(context.Context) (func(), error)
+	StaticFindings  []subagents.Finding
 	OnEvent        func(ReviewEvent)
 	StateDir       string
 	Querier        graph.Querier
@@ -216,17 +218,7 @@ func runParallelReviewers(
 		emitMu.Unlock()
 	}
 	results, _ := parallel.Map(context.WithoutCancel(ctx), conc, prompts, func(_ context.Context, p ReviewPrompt) (reviewResult, error) {
-		started := time.Now()
-		emitSafe(ReviewEvent{Kind: "reviewer_start", Family: p.Family, Lens: p.Lens, Shard: p.Shard})
-		res := runReviewer(ctx, cfg.Exec, p, ledger.Trace.Stage)
-		elapsed := float64(time.Since(started)) / float64(time.Millisecond)
-		res.judgment.DurationMS = elapsed
-		emitSafe(ReviewEvent{
-			Kind: "reviewer_done", Family: p.Family, Lens: p.Lens, Shard: p.Shard,
-			Verdict: res.judgment.Verdict, Findings: len(res.findings),
-			ElapsedMS: elapsed, Error: res.judgment.Error,
-		})
-		return res, nil
+		return runOneReviewer(ctx, cfg, ledger.Trace.Stage, p, emitSafe), nil
 	})
 	judgments := make([]Judgment, 0, len(results))
 	for _, result := range results {
@@ -235,6 +227,39 @@ func runParallelReviewers(
 		judgments = append(judgments, result.judgment)
 	}
 	return judgments
+}
+
+func runOneReviewer(
+	ctx context.Context, cfg Config, stage ids.StageID, p ReviewPrompt, emit func(ReviewEvent),
+) reviewResult {
+	started := time.Now()
+	emit(ReviewEvent{Kind: "reviewer_start", Family: p.Family, Lens: p.Lens, Shard: p.Shard})
+	if cfg.Limiter != nil {
+		release, err := cfg.Limiter(ctx)
+		if err != nil {
+			res := reviewResult{judgment: Judgment{
+				Round: p.Round, Family: p.Family, Lens: p.Lens, Verdict: status.ReviewUnjudged, Error: err.Error(),
+				ReviewerRun: subagents.ReviewerRun{Step: p.Step, Shard: p.Shard, Status: status.ReviewerNotRun},
+			}}
+			emit(ReviewEvent{Kind: "reviewer_done", Family: p.Family, Lens: p.Lens, Shard: p.Shard, Verdict: res.judgment.Verdict, Error: res.judgment.Error})
+			return res
+		}
+		defer release()
+	}
+	rctx := ctx
+	if cfg.ReviewerTimeout > 0 {
+		var cancel context.CancelFunc
+		rctx, cancel = context.WithTimeout(ctx, cfg.ReviewerTimeout)
+		defer cancel()
+	}
+	res := runReviewer(rctx, cfg.Exec, p, stage)
+	elapsed := float64(time.Since(started)) / float64(time.Millisecond)
+	res.judgment.DurationMS = elapsed
+	emit(ReviewEvent{
+		Kind: "reviewer_done", Family: p.Family, Lens: p.Lens, Shard: p.Shard,
+		Verdict: res.judgment.Verdict, Findings: len(res.findings), ElapsedMS: elapsed, Error: res.judgment.Error,
+	})
+	return res
 }
 
 func qualifyStatic(items []subagents.Finding, round int, stage ids.StageID) []subagents.Finding {

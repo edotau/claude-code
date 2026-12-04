@@ -6,13 +6,23 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
-type memoryCtxKey struct{}
+type (
+	memoryCtxKey  struct{}
+	toolsCtxKey   struct{}
+	sessionCtxKey struct{}
+	limiterCtxKey struct{}
+	promptCtxKey  struct{}
+	eventCtxKey   struct{}
+	iterCtxKey    struct{}
+)
 
 // WithMemory attaches a shared memo.Store to ctx for workflow stages and builtins.
 func WithMemory(ctx context.Context, store memo.Store) context.Context {
@@ -29,6 +39,192 @@ func MemoryFromContext(ctx context.Context) memo.Store {
 	}
 	store, _ := ctx.Value(memoryCtxKey{}).(memo.Store)
 	return store
+}
+
+// WorkingMemoryFromContext returns the workflow's memo.WorkingStore if the shared store supports working memory.
+func WorkingMemoryFromContext(ctx context.Context) memo.WorkingStore {
+	ws, _ := MemoryFromContext(ctx).(memo.WorkingStore)
+	return ws
+}
+
+// WithTools attaches a shared capability.ToolInvoker to ctx for handlers and builtins.
+func WithTools(ctx context.Context, invoker capability.ToolInvoker) context.Context {
+	if invoker == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, toolsCtxKey{}, invoker)
+}
+
+// ToolsFromContext returns the workflow's shared capability.ToolInvoker, or nil when unset.
+func ToolsFromContext(ctx context.Context) capability.ToolInvoker {
+	if ctx == nil {
+		return nil
+	}
+	inv, _ := ctx.Value(toolsCtxKey{}).(capability.ToolInvoker)
+	return inv
+}
+
+// WithSession attaches a workflow session ID to ctx for working-memory scoping across stages and loop rounds.
+func WithSession(ctx context.Context, sessionID string) context.Context {
+	if strings.TrimSpace(sessionID) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, sessionCtxKey{}, strings.TrimSpace(sessionID))
+}
+
+// SessionFromContext returns the active workflow session ID from ctx, or empty when unset.
+func SessionFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	sid, _ := ctx.Value(sessionCtxKey{}).(string)
+	return sid
+}
+
+// WithLimiter attaches a concurrency slot acquirer (e.g. BoundedExecutor.Acquire) to ctx.
+func WithLimiter(ctx context.Context, fn func(context.Context) (func(), error)) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, limiterCtxKey{}, fn)
+}
+
+// LimiterFromContext returns the workflow's shared concurrency limiter, or nil when unset.
+func LimiterFromContext(ctx context.Context) func(context.Context) (func(), error) {
+	if ctx == nil {
+		return nil
+	}
+	fn, _ := ctx.Value(limiterCtxKey{}).(func(context.Context) (func(), error))
+	return fn
+}
+
+// WithPromptCaller attaches a capability.PromptCaller to ctx for custom handlers.
+func WithPromptCaller(ctx context.Context, pc capability.PromptCaller) context.Context {
+	if pc == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, promptCtxKey{}, pc)
+}
+
+// PromptCallerFromContext returns the workflow's PromptCaller, or nil when unset.
+func PromptCallerFromContext(ctx context.Context) capability.PromptCaller {
+	if ctx == nil {
+		return nil
+	}
+	pc, _ := ctx.Value(promptCtxKey{}).(capability.PromptCaller)
+	return pc
+}
+
+// WithEventEmitter attaches a stream event callback to ctx so builtins (e.g. review/loop) can emit live events.
+func WithEventEmitter(ctx context.Context, fn func(StreamEvent)) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, eventCtxKey{}, fn)
+}
+
+// EmitEvent forwards ev to the active workflow stream emitter attached to ctx, if any.
+func EmitEvent(ctx context.Context, ev StreamEvent) {
+	if ctx == nil {
+		return
+	}
+	if fn, ok := ctx.Value(eventCtxKey{}).(func(StreamEvent)); ok && fn != nil {
+		fn(ev)
+	}
+}
+
+func withIteration(ctx context.Context, iter int) context.Context {
+	if iter <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, iterCtxKey{}, iter)
+}
+
+func iterationFromContext(ctx context.Context) int {
+	if ctx == nil {
+		return 0
+	}
+	n, _ := ctx.Value(iterCtxKey{}).(int)
+	return n
+}
+
+// RegisterHandler adapts a capability.HandlerFunc into a workflow builtin receiving full HandlerCapabilities.
+func RegisterHandler(r *Registry, name, summary string, h capability.HandlerFunc) {
+	if r == nil || h == nil {
+		return
+	}
+	r.Register(name, summary, HandlerFromFunc(h))
+}
+
+// HandlerFromFunc adapts a capability.HandlerFunc to a workflow Handler.
+func HandlerFromFunc(h capability.HandlerFunc) Handler {
+	return func(ctx context.Context, _ skilldoc.Stage, vars Vars) (any, error) {
+		caps := &capability.HandlerCapabilities{
+			LLM:     PromptCallerFromContext(ctx),
+			Tools:   ToolsFromContext(ctx),
+			Memory:  MemoryFromContext(ctx),
+			Working: WorkingMemoryFromContext(ctx),
+		}
+		out, err := h(ctx, handlerInputString(vars), caps)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"output": out}, nil
+	}
+}
+
+func handlerInputString(vars Vars) string {
+	if s, ok := vars["input"].(string); ok {
+		return s
+	}
+	if len(vars) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(vars)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+// ChainHandlers runs handlers sequentially, feeding each handler's output string into the next.
+func ChainHandlers(handlers ...capability.HandlerFunc) capability.HandlerFunc {
+	return func(ctx context.Context, input string, caps *capability.HandlerCapabilities) (string, error) {
+		cur := input
+		for _, h := range handlers {
+			if h == nil {
+				continue
+			}
+			next, err := h(ctx, cur, caps)
+			if err != nil {
+				return cur, err
+			}
+			cur = next
+		}
+		return cur, nil
+	}
+}
+
+// ParallelHandlers executes handlers concurrently on the same input and joins their outputs with newlines.
+func ParallelHandlers(handlers ...capability.HandlerFunc) capability.HandlerFunc {
+	return func(ctx context.Context, input string, caps *capability.HandlerCapabilities) (string, error) {
+		active := make([]capability.HandlerFunc, 0, len(handlers))
+		for _, h := range handlers {
+			if h != nil {
+				active = append(active, h)
+			}
+		}
+		if len(active) == 0 {
+			return "", nil
+		}
+		parts, err := parallel.Map(ctx, len(active), active, func(c context.Context, h capability.HandlerFunc) (string, error) {
+			return h(c, input, caps)
+		})
+		if err != nil {
+			return "", err
+		}
+		return strings.Join(parts, "\n"), nil
+	}
 }
 
 // Typed adapts a typed Go function to a workflow Handler, decoding Vars into In and normalizing Out for scope lookups.

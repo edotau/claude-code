@@ -133,51 +133,80 @@ func validateStage(stage subagents.Stage) error {
 	return nil
 }
 
+type orderDone struct {
+	key   ids.OrderKey
+	state status.WorkStatus
+	err   error
+}
+
 func (r *scheduling) execute(ctx context.Context) error {
 	trace := subagents.Trace{Run: r.run.ID}
 	if err := r.start(trace, "run"); err != nil {
 		return err
 	}
-	var errs []error
-	for {
-		ready := r.readyOrders()
-		if len(ready) == 0 || ctx.Err() != nil {
-			break
-		}
-		results, _ := parallel.Map(context.WithoutCancel(ctx), cap(r.slots), ready, func(_ context.Context, o subagents.Order) (error, error) {
-			return r.runOrder(ctx, o), nil
-		})
-		errs = append(errs, results...)
-		next, err := r.scheduler.Store.Load()
-		if err != nil {
-			return errors.Join(append(errs, err)...)
-		}
-		r.snapshot = next
-		if err := r.skipDependents(); err != nil {
-			return errors.Join(append(errs, err)...)
-		}
-		if errors.Join(results...) != nil {
-			break
-		}
+	errs := r.dispatchReadyQueue(ctx)
+	next, loadErr := r.scheduler.Store.Load()
+	if loadErr != nil {
+		return errors.Join(append(errs, loadErr)...)
+	}
+	r.snapshot = next
+	if err := r.skipDependents(); err != nil {
+		return errors.Join(append(errs, err)...)
 	}
 	final := r.finalState(ctx)
 	err := r.record(trace, "run", final, nil, "")
 	return errors.Join(errors.Join(errs...), ctx.Err(), err)
 }
 
-func (r *scheduling) readyOrders() []subagents.Order {
+func (r *scheduling) dispatchReadyQueue(ctx context.Context) []error {
 	states := r.orderStates()
-	ready := r.graph.ReadyOrders(states, r.scheduler.Gates)
-	selected := map[ids.OrderKey]bool{}
-	for _, o := range ready {
-		selected[o.Key] = true
-	}
-	for _, o := range r.run.Orders {
-		if !selected[o.Key] && (states[o.Key] == status.WorkRunning || r.hasActiveStep(o.Key)) {
-			ready = append(ready, o)
+	inFlight := map[ids.OrderKey]bool{}
+	doneCh := make(chan orderDone, max(1, len(r.run.Orders)))
+	var errs []error
+	failed := false
+	for {
+		if !failed && ctx.Err() == nil {
+			for _, o := range r.readyOrdersFor(states, inFlight) {
+				inFlight[o.Key] = true
+				states[o.Key] = status.WorkRunning
+				go func(ord subagents.Order) {
+					st, err := r.runOrder(ctx, ord)
+					doneCh <- orderDone{key: ord.Key, state: st, err: err}
+				}(o)
+			}
+		}
+		if len(inFlight) == 0 {
+			break
+		}
+		ev := <-doneCh
+		delete(inFlight, ev.key)
+		states[ev.key] = ev.state
+		if ev.err != nil {
+			errs = append(errs, ev.err)
+			failed = true
+		} else if ev.state != status.WorkPassed {
+			failed = true
 		}
 	}
-	return ready
+	return errs
+}
+
+func (r *scheduling) readyOrdersFor(states map[ids.OrderKey]status.WorkStatus, inFlight map[ids.OrderKey]bool) []subagents.Order {
+	ready := r.graph.ReadyOrders(states, r.scheduler.Gates)
+	selected := map[ids.OrderKey]bool{}
+	var out []subagents.Order
+	for _, o := range ready {
+		if !inFlight[o.Key] {
+			selected[o.Key] = true
+			out = append(out, o)
+		}
+	}
+	for _, o := range r.run.Orders {
+		if !selected[o.Key] && !inFlight[o.Key] && (states[o.Key] == status.WorkRunning || r.hasActiveStep(o.Key)) {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 func (r *scheduling) hasActiveStep(key ids.OrderKey) bool {
@@ -246,10 +275,10 @@ func (r *scheduling) finalState(ctx context.Context) status.WorkStatus {
 	return result
 }
 
-func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) error {
+func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.WorkStatus, error) {
 	t := subagents.Trace{Run: r.run.ID, Order: r.run.ID.Order(o.Key), Lane: o.Lane}
 	if err := r.start(t, "order"); err != nil {
-		return err
+		return status.WorkStopped, err
 	}
 	result := status.WorkPassed
 	var runErr error
@@ -270,7 +299,7 @@ func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) error {
 			break
 		}
 	}
-	return errors.Join(runErr, r.record(t, "order", result, nil, ""))
+	return result, errors.Join(runErr, r.record(t, "order", result, nil, ""))
 }
 
 func (r *scheduling) runStage(ctx context.Context, o subagents.Order, stage subagents.Stage, t subagents.Trace) (status.WorkStatus, error) {
@@ -448,16 +477,42 @@ type BoundedExecutor struct {
 	slots       chan struct{}
 }
 
-func (b *BoundedExecutor) RunStep(ctx context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
+// Acquire reserves one concurrency slot, returning a release function or ctx.Err() if canceled while waiting.
+func (b *BoundedExecutor) Acquire(ctx context.Context) (func(), error) {
 	b.once.Do(func() { b.slots = make(chan struct{}, max(1, b.Concurrency)) })
 	select {
 	case b.slots <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			<-b.slots
+			return nil, err
+		}
+		var once sync.Once
+		return func() { once.Do(func() { <-b.slots }) }, nil
 	case <-ctx.Done():
-		return subagents.Completion{}, ctx.Err()
+		return nil, ctx.Err()
 	}
-	defer func() { <-b.slots }()
-	if err := ctx.Err(); err != nil {
+}
+
+func (b *BoundedExecutor) RunStep(ctx context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
+	release, err := b.Acquire(ctx)
+	if err != nil {
 		return subagents.Completion{}, err
+	}
+	defer release()
+	return b.Executor.RunStep(ctx, spec)
+}
+
+// RunStepStream bounds streaming step execution under the shared slot cap when the underlying executor supports it.
+func (b *BoundedExecutor) RunStepStream(
+	ctx context.Context, spec subagents.LaunchSpec, onMsg func(subagents.StreamMsg),
+) (subagents.Completion, error) {
+	release, err := b.Acquire(ctx)
+	if err != nil {
+		return subagents.Completion{}, err
+	}
+	defer release()
+	if sse, ok := b.Executor.(subagents.StreamStepExecutor); ok {
+		return sse.RunStepStream(ctx, spec, onMsg)
 	}
 	return b.Executor.RunStep(ctx, spec)
 }
