@@ -481,6 +481,20 @@ func agyStdin(r agyRequest) (string, error) {
 	return string(line) + "\n", nil
 }
 
+// agyFirstEventLimit caps silence before agy's first real event after system_message (p95=137s on google, n=161).
+var agyFirstEventLimit = 150 * time.Second
+
+// agyFirstEventWindow is the shorter of agyFirstEventLimit and limit; 0 when limit is disabled.
+func agyFirstEventWindow(limit time.Duration) time.Duration {
+	if limit <= 0 {
+		return 0
+	}
+	if agyFirstEventLimit > 0 && agyFirstEventLimit < limit {
+		return agyFirstEventLimit
+	}
+	return limit
+}
+
 func runAgy(ctx context.Context, r agyRequest, sink wire.Sink) (wire.Result, error) {
 	bin, err := paths.AgentBin("agy")
 	if err != nil {
@@ -501,10 +515,11 @@ func runAgy(ctx context.Context, r agyRequest, sink wire.Sink) (wire.Result, err
 	if err := bindAgyChild(cmd); err != nil {
 		return wire.Result{}, err
 	}
-	idle := agent.NewIdleTimeout("gemini", agent.IdleLimitFor("gemini"), nil)
+	limit := agent.IdleLimitFor("gemini")
+	idle := agent.NewIdleTimeout("gemini", agyFirstEventWindow(limit), nil)
 	idle.Follow(ctx)
 	parse := func(br *bufio.Reader, sink wire.Sink, _ func(), logs ...wire.StreamLog) (wire.Result, error) {
-		return parseAgyEvents(bufio.NewReader(&beatReader{r: br, idle: idle}), &idleSink{Sink: sink, idle: idle}, false, wire.PickLog(logs))
+		return parseAgyEvents(bufio.NewReader(&beatReader{r: br, idle: idle}), &idleSink{Sink: sink, idle: idle, limit: limit}, false, wire.PickLog(logs))
 	}
 	start := time.Now()
 	res, err := agent.RunEventStream(ctx, "gemini", cmd, tail, sink, parse, agent.StreamOpts{Idle: idle})
@@ -526,13 +541,21 @@ func (b *beatReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// idleSink holds the idle window off while a tool step runs (agy is silent then) and marks first output.
+// idleSink rearms to the full idle limit on first real output and holds it off while a tool step runs.
 type idleSink struct {
 	wire.Sink
-	idle *agent.IdleTimeout
+	idle    *agent.IdleTimeout
+	limit   time.Duration
+	rearmed bool
 }
 
 func (s *idleSink) Emit(ev wire.Event) error {
+	if !s.rearmed {
+		s.rearmed = true
+		if s.limit > 0 {
+			s.idle.Rearm(s.limit, ev.Type)
+		}
+	}
 	s.idle.Spoke()
 	switch ev.Type {
 	case wire.EventProgress:
@@ -1093,12 +1116,13 @@ func (b *agyLive) WriteTurn(w io.Writer, prompt string) error {
 func (b *agyLive) Parse(dec *bufio.Reader, sink wire.Sink, lg func(kind, text string)) (wire.Result, error) {
 	var wd *agent.IdleTimeout
 	if b.cmd != nil {
-		wd = agent.NewIdleTimeout("gemini", agent.IdleLimitFor("gemini"), func() { _ = b.cmd.Cancel() })
+		limit := agent.IdleLimitFor("gemini")
+		wd = agent.NewIdleTimeout("gemini", agyFirstEventWindow(limit), func() { _ = b.cmd.Cancel() })
 		if b.ctx != nil {
 			wd.Follow(b.ctx)
 		}
 		defer wd.Stop()
-		sink = &idleSink{Sink: sink, idle: wd}
+		sink = &idleSink{Sink: sink, idle: wd, limit: limit}
 	}
 	res, err := parseAgyEvents(dec, sink, true, lg)
 	if serr := wd.Err(); serr != nil {

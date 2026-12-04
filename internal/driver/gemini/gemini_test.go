@@ -882,24 +882,49 @@ func TestAgyArgvFlagsAreDeclared(t *testing.T) {
 	}
 }
 
-// Fails without the idle watch: a silent agy would hold the run to the deadline instead of stalling.
+// Fails without the idle watch: a silent agy (before or after system_message) stalls early instead of holding to deadline.
 func TestRunAgySilentChildStalls(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script stands in for agy")
 	}
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "gemini"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o700); err != nil {
+	bin := filepath.Join(dir, "gemini")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 30\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HARNESS_AGENT_BIN_DIR", dir)
-	old := agent.IdleLimit
+	oldIdle, oldFirst := agent.IdleLimit, agyFirstEventLimit
 	agent.IdleLimit = 200 * time.Millisecond
-	t.Cleanup(func() { agent.IdleLimit = old })
+	t.Cleanup(func() { agent.IdleLimit, agyFirstEventLimit = oldIdle, oldFirst })
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	_, err := runAgy(ctx, agyRequest{Prompt: "hi", Cwd: dir}, wire.Discard)
 	if !errors.Is(err, agent.ErrStalled) {
-		t.Fatalf("err = %v, want ErrStalled", err)
+		t.Fatalf("silent start err = %v, want ErrStalled", err)
+	}
+	// After system_message with no real event, agyFirstEventLimit stalls even when IdleLimit is long.
+	agent.IdleLimit, agyFirstEventLimit = time.Hour, 200*time.Millisecond
+	sysHang := "#!/bin/sh\n" +
+		"printf '{\"event\":\"init\",\"conversation_id\":\"c1\"}\\n'\n" +
+		"printf '{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"system_message\",\"state\":\"DONE\"}}\\n'\n" +
+		"exec sleep 30\n"
+	if err := os.WriteFile(bin, []byte(sysHang), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err = runAgy(ctx, agyRequest{Prompt: "hi", Cwd: dir}, wire.Discard)
+	if !errors.Is(err, agent.ErrStalled) || !retry.MayRedispatch(err) {
+		t.Fatalf("post-system_message hang err = %v (mayRedispatch=%v), want redispatchable ErrStalled", err, retry.MayRedispatch(err))
+	}
+	// Once real output arrives, idleSink rearms to the full IdleLimit so a later pause past agyFirstEventLimit succeeds.
+	rearmOK := "#!/bin/sh\n" +
+		"printf '{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"agent_response\",\"text_delta\":\"ok\"}}\\n'\n" +
+		"sleep 0.35\n" +
+		"printf '{\"event\":\"result\",\"result\":{\"status\":\"SUCCESS\",\"response\":\"ok\"}}\\n'\n"
+	if err := os.WriteFile(bin, []byte(rearmOK), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := runAgy(ctx, agyRequest{Prompt: "hi", Cwd: dir}, wire.Discard); err != nil || res.Answer != "ok" {
+		t.Fatalf("rearmed run = (%q, %v), want (ok, nil)", res.Answer, err)
 	}
 }
 
