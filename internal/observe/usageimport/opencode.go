@@ -105,20 +105,20 @@ func (n *OpencodeNormalizer) parseJSONOrJSONL(ctx context.Context, path string, 
 }
 
 type opencodeRecord struct {
-	ID         string          `json:"id"`
-	Role       string          `json:"role"`
-	SessionID  string          `json:"sessionID"`
-	SessionAlt string          `json:"session_id"`
-	ProviderID string          `json:"providerID"`
-	Provider   string          `json:"provider"`
-	ModelID    string          `json:"modelID"`
-	Model      string          `json:"model"`
-	Cost       float64         `json:"cost"`
-	Timestamp  any             `json:"timestamp"`
-	Time       *opencodeTime   `json:"time"`
-	Tokens     *opencodeTokens `json:"tokens"`
-	Part       *opencodePart   `json:"part"`
-	Data       *opencodeRecord `json:"data"`
+	ID         string           `json:"id"`
+	Role       string           `json:"role"`
+	SessionID  string           `json:"sessionID"`
+	SessionAlt string           `json:"session_id"`
+	ProviderID string           `json:"providerID"`
+	Provider   string           `json:"provider"`
+	ModelID    string           `json:"modelID"`
+	Model      string           `json:"model"`
+	Cost       float64          `json:"cost"`
+	Timestamp  any              `json:"timestamp"`
+	Time       *opencodeTime    `json:"time"`
+	Tokens     *opencodeTokens  `json:"tokens"`
+	Part       *opencodePart    `json:"part"`
+	Data       *opencodeRecord  `json:"data"`
 	Messages   []opencodeRecord `json:"messages"`
 }
 

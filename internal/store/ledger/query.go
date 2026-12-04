@@ -206,10 +206,10 @@ LIMIT ?`
 
 func scanUsageRow(rows *sql.Rows) (meter.UsageRow, error) {
 	var (
-		row                                              meter.UsageRow
-		ts, source, billing, runID, dispatchID           string
-		usdMicros, shadowMicros                          int64
-		triesJSON, lossesJSON                            string
+		row                                    meter.UsageRow
+		ts, source, billing, runID, dispatchID string
+		usdMicros, shadowMicros                int64
+		triesJSON, lossesJSON                  string
 	)
 	err := rows.Scan(
 		&row.ID, &ts, &source, &row.Agent, &row.Provider, &row.Profile,

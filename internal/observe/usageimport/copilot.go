@@ -72,10 +72,10 @@ type copilotMessage struct {
 }
 
 type copilotPayload struct {
-	ID           string `json:"id"`
-	Model        string `json:"model"`
-	SessionID    string `json:"session_id"`
-	SessionIDAlt string `json:"sessionId"`
+	ID           string         `json:"id"`
+	Model        string         `json:"model"`
+	SessionID    string         `json:"session_id"`
+	SessionIDAlt string         `json:"sessionId"`
 	Usage        *copilotTokens `json:"usage"`
 	copilotTokens
 }

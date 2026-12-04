@@ -124,10 +124,10 @@ ORDER BY created_at ASC, id ASC`
 
 func scanHold(rows *sql.Rows) (meter.Hold, error) {
 	var (
-		h                              meter.Hold
-		dispatchID, action             string
-		createdAt, releasedAt          string
-		estMicros                      int64
+		h                     meter.Hold
+		dispatchID, action    string
+		createdAt, releasedAt string
+		estMicros             int64
 	)
 	err := rows.Scan(
 		&h.ID,

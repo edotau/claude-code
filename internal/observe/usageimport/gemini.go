@@ -94,18 +94,18 @@ func (n *GeminiNormalizer) parseJSONOrJSONL(ctx context.Context, path string, fr
 }
 
 type geminiRecord struct {
-	ID              string          `json:"id"`
-	SessionID       string          `json:"sessionId"`
-	SessionIDAlt    string          `json:"session_id"`
-	Model           string          `json:"model"`
-	ModelVersion    string          `json:"modelVersion"`
-	Timestamp       any             `json:"timestamp"`
-	UsageMetadata   *geminiMetadata `json:"usageMetadata"`
-	UsageMetaSnake  *geminiMetadata `json:"usage_metadata"`
-	Tokens          *geminiTokens   `json:"tokens"`
-	Usage           *geminiAgyUsage `json:"usage"`
-	Response        *geminiResponse `json:"response"`
-	Messages        []geminiRecord  `json:"messages"`
+	ID             string          `json:"id"`
+	SessionID      string          `json:"sessionId"`
+	SessionIDAlt   string          `json:"session_id"`
+	Model          string          `json:"model"`
+	ModelVersion   string          `json:"modelVersion"`
+	Timestamp      any             `json:"timestamp"`
+	UsageMetadata  *geminiMetadata `json:"usageMetadata"`
+	UsageMetaSnake *geminiMetadata `json:"usage_metadata"`
+	Tokens         *geminiTokens   `json:"tokens"`
+	Usage          *geminiAgyUsage `json:"usage"`
+	Response       *geminiResponse `json:"response"`
+	Messages       []geminiRecord  `json:"messages"`
 	geminiMetadata
 }
 
