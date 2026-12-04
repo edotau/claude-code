@@ -885,7 +885,10 @@ func reportReviewerDegraded(name string, env reviewEnvelope) {
 	if env.Error != nil {
 		class = cmp.Or(env.Error.Kind, class)
 	}
-	if class == "ok" {
+	switch class {
+	case "canceled": // the round cancels a spare reviewer once enough completed; not a failure
+		return
+	case "ok":
 		class = "error"
 	}
 	f := worktree.Failure{Kind: worktree.FailDispatch, Subject: "dispatch_degraded " + name + " " + class,
