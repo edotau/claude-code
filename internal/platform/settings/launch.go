@@ -92,7 +92,7 @@ const PluginDirsEnv = "CLAUDE_CODE_PLUGIN_DIRS"
 const seededPluginDirs = "~/.claude/mods/slash-usage:~/.claude/mods/dispatch-spawn:~/.claude/mods/codemode"
 
 // launchMods are the mods/ plugins every harness launch loads, in load order.
-var launchMods = []string{"slash-usage", "dispatch-spawn", "codemode", "agents-band"}
+var launchMods = []string{"slash-usage", "dispatch-spawn", "codemode"}
 
 // PluginDirs is launchMods under the config dir with home written as ~: ~/.claude/mods/... unless the dir is moved.
 func PluginDirs() string {
