@@ -502,7 +502,7 @@ func TestServedRepickOnEndpointNotFound(t *testing.T) {
 	if got := retryModel(context.Background(), disp, RunOptions{Model: "m-a"}, "", err); got != "m-b" {
 		t.Fatalf("repick = %q, want m-b", got)
 	}
-	if at := router.LoadState()[router.ProviderAccount("dev")].Unserved["m-a"]; at.IsZero() {
+	if ready, fresh := router.ServedReady(reg.Row("dev"), "m-a", time.Now()); !fresh || ready {
 		t.Error("m-a was not marked unserved")
 	}
 	if got := retryModel(context.Background(), disp, RunOptions{Model: "m-b"}, "", err); got != "" {

@@ -334,7 +334,7 @@ func fillAlsoOn(entries []ModelEntry) []ModelEntry {
 	}
 	for i := range entries {
 		others := byID[ID(entries[i].ModelID)]
-		if len(others) < 2 {
+		if len(others) == 0 {
 			continue
 		}
 		var also []Key
@@ -362,7 +362,7 @@ func View(entries []ModelEntry, agent string, classify func(ModelEntry) (wire, r
 	return out
 }
 
-// Serving returns Keys of fresh READY entries matching model whose Profile is not in exclude (deduped by profile).
+// Serving returns Keys of fresh READY (or static) entries matching model whose Profile is not in exclude.
 func Serving(entries []ModelEntry, model string, exclude []string) []Key {
 	model = models.Strip1M(strings.TrimSpace(model))
 	if model == "" {
@@ -371,7 +371,8 @@ func Serving(entries []ModelEntry, model string, exclude []string) []Key {
 	seen := make(map[string]bool)
 	var out []Key
 	for _, e := range entries {
-		if e.State != StateReady || !e.Fresh || seen[e.Profile] || slices.Contains(exclude, e.Profile) {
+		ready := (e.State == StateReady && e.Fresh) || e.Source == SourceStatic
+		if !ready || seen[e.Profile] || slices.Contains(exclude, e.Profile) {
 			continue
 		}
 		if matchesModel(e.ModelID, model) {
@@ -423,9 +424,13 @@ func WriteEntries(w io.Writer, entries []ModelEntry, format string) error {
 			widths[j] = max(widths[j], len(cell))
 		}
 	}
-	writeRow(w, cols, widths)
+	if err := writeRow(w, cols, widths); err != nil {
+		return err
+	}
 	for _, r := range rows {
-		writeRow(w, r, widths)
+		if err := writeRow(w, r, widths); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -437,9 +442,10 @@ func validCell(v bool) string {
 	return "no"
 }
 
-func writeRow(w io.Writer, r [8]string, widths [8]int) {
+func writeRow(w io.Writer, r [8]string, widths [8]int) error {
 	line := fmt.Sprintf("%-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %-*s  %s",
 		widths[0], r[0], widths[1], r[1], widths[2], r[2], widths[3], r[3],
 		widths[4], r[4], widths[5], r[5], widths[6], r[6], r[7])
-	fmt.Fprintln(w, strings.TrimRight(line, " "))
+	_, err := fmt.Fprintln(w, strings.TrimRight(line, " "))
+	return err
 }
