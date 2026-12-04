@@ -33,7 +33,8 @@ Generic Go detail, read when a step needs it: `skills/golang/references/style.md
   `~/.claude/run/clip.sock`, bin, plans, memory, settings and vendor homes.
 - `docs/templates/` indexes embedded templates. Rootless Linux installs Tailscale static binaries without its daemon.
 - Mods (`CLAUDE.md` → Where things live) build with `tsc -p mods/<name>`; codemode adds `/codemode on|off|status`.
-  `agents-band` (leaf claims/notes) and `agents-chat` (`/chat`, `/room`, `ctrl+x b`) load via `CLAUDE_CODE_PLUGIN_DIRS`.
+  `agents-band` (agent rows above the prompt) loads with every launch (`launchMods`); `agents-chat` (`/chat`, `/room`,
+  `ctrl+x b`) loads via `CLAUDE_CODE_PLUGIN_DIRS`.
 - No DI container, cobra or viper: wire explicitly in `Run`; parse config in the area's package.
 
 ### CLI and TUI text
