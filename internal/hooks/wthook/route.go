@@ -74,7 +74,7 @@ func cachedRoute(ctx context.Context, session, live string, hits []string) (rout
 	return r, routeErr("could not cache the route", err)
 }
 
-// writeRouteState writes one direct-or-lane state file, creating its directory.
+// writeRouteState skips fsync: a route-state file lost in a crash is rebuilt on the next edit.
 func writeRouteState(file string, b []byte) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
@@ -264,12 +264,8 @@ func liveBranch(ctx context.Context, live string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// routeNote is the direct or ask note, once per session per outcome; "" defers to the lane note.
+// routeNote is the direct or ask note for a route with no lane reason, once per session per outcome.
 func routeNote(ctx context.Context, in *core.Input, live string, r route) (string, error) {
-	errs := syncDirectTimer(in.SessionID, live, r)
-	if len(r.Lane) > 0 {
-		return "", errs
-	}
 	est, rows, measured := lane.RouteEstimate(lane.RouteLane, lane.LoadFactor(ctx))
 	source := fmt.Sprintf("load-scaled median of %d recorded lanes", rows)
 	if !measured {
@@ -286,11 +282,10 @@ func routeNote(ctx context.Context, in *core.Input, live string, r route) (strin
 			"or direct on %s.", strings.Join(r.Unsure, "; "), est, source, branch)
 	}
 	added, err := core.SeenAdd(routeSeenKind, in.SessionID, key)
-	errs = errors.Join(errs, routeErr("could not record the note as shown", err))
 	if err != nil || !added {
-		return "", errs
+		return "", routeErr("could not record the note as shown", err)
 	}
-	return note, errs
+	return note, nil
 }
 
 // agentsRouteVerdict is agents mode's main-session note: direct or ask as in lanes mode, a lane once per reason set.
@@ -301,6 +296,7 @@ func agentsRouteVerdict(ctx context.Context, in *core.Input, cmd string, edits [
 	}
 	hits = slices.Compact(slices.Sorted(slices.Values(hits)))
 	r, cacheErr := cachedRoute(ctx, in.SessionID, live, hits)
+	cacheErr = errors.Join(cacheErr, syncDirectTimer(in.SessionID, live, r))
 	if len(r.Lane) == 0 {
 		note, err := routeNote(ctx, in, live, r)
 		return core.WithStderr(core.Result{Context: note}, errors.Join(cacheErr, err))
@@ -310,7 +306,7 @@ func agentsRouteVerdict(ctx context.Context, in *core.Input, cmd string, edits [
 		return core.WithStderr(core.Result{}, errors.Join(cacheErr, routeErr("could not record the note as shown", err)))
 	}
 	create, _ := laneTarget(live, hits[0], in.SessionID+"/"+in.AgentID)
-	return core.Result{Context: "direct-or-lane: use a lane because " + strings.Join(r.Lane, "; ") + ": " + create}
+	return core.WithStderr(core.Result{Context: "direct-or-lane: use a lane because " + strings.Join(r.Lane, "; ") + ": " + create}, cacheErr)
 }
 
 // laneBecause is the lane note's reason suffix; empty for a leaf, which is not judged.
@@ -331,29 +327,31 @@ func syncDirectTimer(session, live string, r route) error {
 	if len(r.Lane) == 0 && len(r.Unsure) == 0 {
 		return routeErr("could not start the direct timer", startDirectTimer(session, live, len(r.Files)))
 	}
-	if err := os.Remove(directTimerFile(session)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return routeErr("could not clear the direct timer", err)
+	return routeErr("could not clear the direct timer", removeDirectTimer(directTimerFile(session)))
+}
+
+// removeDirectTimer deletes file; one already gone (a concurrent hook cleared it) is not an error.
+func removeDirectTimer(file string) error {
+	if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }
 
+// startDirectTimer starts the timer, or grows its file count; an unreadable timer is replaced with a fresh one.
 func startDirectTimer(session, live string, files int) error {
 	file := directTimerFile(session)
-	raw, err := os.ReadFile(file)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err == nil {
-		f := strings.SplitN(string(raw), " ", 3)
-		if len(f) != 3 {
-			return fmt.Errorf("malformed timer %s", file)
+	start, n, root, err := readDirectTimer(file)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			err = nil
 		}
-		if n, err := strconv.Atoi(f[1]); err != nil || n >= files {
-			return err
-		}
-		return paths.AtomicWriteNoSync(file, fmt.Appendf(nil, "%s %d %s", f[0], files, f[2]), 0o600)
+		return errors.Join(err, writeRouteState(file, fmt.Appendf(nil, "%d %d %s", time.Now().Unix(), files, live)))
 	}
-	return writeRouteState(file, fmt.Appendf(nil, "%d %d %s", time.Now().Unix(), files, live))
+	if n >= files {
+		return nil
+	}
+	return writeRouteState(file, fmt.Appendf(nil, "%d %d %s", start, files, root))
 }
 
 // readDirectTimer parses directTimerFile's "<unix start> <files> <live root>".
@@ -382,7 +380,7 @@ func stopDirectTimer(in *core.Input) error {
 		return nil
 	}
 	if err != nil {
-		return routeErr("dropped an unreadable direct timer", errors.Join(err, os.Remove(file)))
+		return routeErr("dropped an unreadable direct timer", errors.Join(err, removeDirectTimer(file)))
 	}
 	committed := shell.EachGit(in.ToolCommand(), in.CWD, func(target, verb string, _ []string) bool {
 		top, _ := paths.CheckoutOf(target)
@@ -395,5 +393,5 @@ func stopDirectTimer(in *core.Input) error {
 	if wall := time.Since(time.Unix(start, 0)); wall < routeTimerMax {
 		errs = routeErr("could not record the direct row", lane.AppendRouteTime(lane.RouteDirect, files, wall))
 	}
-	return errors.Join(errs, routeErr("could not clear the direct timer", os.Remove(file)))
+	return errors.Join(errs, routeErr("could not clear the direct timer", removeDirectTimer(file)))
 }

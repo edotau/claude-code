@@ -344,7 +344,9 @@ func liveVerdict(ctx context.Context, in *core.Input, cmd string, edits []string
 	var r route // leaves run in parallel, so they always get the lane note
 	if in.AgentID == "" {
 		var cacheErr error
-		if r, cacheErr = cachedRoute(ctx, in.SessionID, live, hits); len(r.Lane) == 0 {
+		r, cacheErr = cachedRoute(ctx, in.SessionID, live, hits)
+		cacheErr = errors.Join(cacheErr, syncDirectTimer(in.SessionID, live, r))
+		if len(r.Lane) == 0 {
 			note, err := routeNote(ctx, in, live, r)
 			return core.WithStderr(core.Result{Context: note}, errors.Join(cacheErr, err))
 		}
