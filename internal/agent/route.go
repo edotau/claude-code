@@ -877,7 +877,7 @@ func routedCell(rc routeCtx, cand router.Candidate) (cell router.Cell, skip stri
 	return cell, ""
 }
 
-// typedGatewayGemini reports the wanted gemini on a Databricks gateway row facing a typed concrete id (R8: never swapped).
+// typedGatewayGemini reports the wanted gemini on a Databricks gateway row on a typed concrete id (R8).
 func (rc routeCtx) typedGatewayGemini(cand router.Candidate) bool {
 	id := rc.callerModel
 	if !rc.explicitModel || cand.Agent != rc.want || id == "" || rc.callerAuto() || slices.Contains(models.AliasNames, id) {
