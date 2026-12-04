@@ -851,15 +851,21 @@ func geminiVSCodeWindow(d *dialog) bool {
 		return false
 	}
 	args := []string{"gemini", "vscode"}
-	if app := pickIDEAppName(d); app != "" {
+	app, ok := pickIDEAppName(d)
+	if !ok {
+		return false
+	}
+	if app != "" {
 		args = append(args, "--app", app)
 	}
 	if name != "" {
 		args = append(args, "--profile", name)
 		if p := d.reg.Row(name); p != nil && p.Preset == providers.PresetDatabricks {
-			if wire, ok := pickGeminiWire(d); ok && wire != "" {
-				args = append(args, "--wire", wire)
+			wire, ok := pickGeminiWire(d)
+			if !ok {
+				return false
 			}
+			args = append(args, "--wire", wire)
 		}
 	}
 	if exe, err := os.Executable(); err != nil || !proc.SpawnDetached(exe, args, "", nil) {
@@ -880,9 +886,9 @@ func pickGeminiWire(d *dialog) (string, bool) {
 	return rows[i][0], true
 }
 
-func pickIDEAppName(d *dialog) string {
+func pickIDEAppName(d *dialog) (string, bool) {
 	if _, err := os.Stat("/Applications/Antigravity IDE.app"); err != nil {
-		return ""
+		return "", true
 	}
 	rows := [][2]string{
 		{"vscode", "Visual Studio Code"},
@@ -890,9 +896,9 @@ func pickIDEAppName(d *dialog) string {
 	}
 	i, err := d.shell().Pick("IDE window", rows)
 	if err != nil || i < 0 {
-		return ""
+		return "", false
 	}
-	return rows[i][0]
+	return rows[i][0], true
 }
 
 // setupLogins is each agent's existing sign-in path; an agent absent here has no Set up row.

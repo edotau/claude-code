@@ -381,7 +381,7 @@ func buildMenuRow(p *providers.Provider, m providers.OpencodeModel, menuSrc stri
 			}
 			e.Task = info.Task
 		}
-		e.Valid = e.State == StateReady && e.Wire != "" && e.Reason == ""
+		e.Valid = e.State == StateReady && (e.Task == "" || e.Task == "llm/v1/chat") && e.Wire != "" && e.Reason == ""
 		e.Check = checkCell(cache, m.ID)
 	}
 	return menuRow{ModelEntry: e, Label: m.Label, Responses: m.Responses, MenuSource: menuSrc}
