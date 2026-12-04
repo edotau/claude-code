@@ -329,10 +329,10 @@ func copilotPartial(res wire.Result, out Result, err error, sink wire.Sink) (wir
 	return res, err
 }
 
-// errNoResponse is a turn with no text and no tool run; the auto re-pick keys on this text, a typed model just fails.
+// errNoResponse is a turn with no text and no tool run; the auto re-pick keys on this text.
 var errNoResponse = errors.New(agent.NoResponse)
 
-// noResponse types a run that produced nothing as errNoResponse (fatal); any other outcome passes err through.
+// noResponse tags an empty turn for auto re-pick; SDK failures retain their classification.
 func noResponse(out Result, err error) error {
 	if strings.TrimSpace(out.Text) != "" || out.ToolRan {
 		return err
@@ -341,7 +341,7 @@ func noResponse(out Result, err error) error {
 	case err == nil:
 		return copilotFatal(fmt.Errorf("%w (the CLI exited 0 with an empty answer)", errNoResponse))
 	case strings.Contains(err.Error(), "No response was returned"):
-		return copilotFatal(fmt.Errorf("%w: %w", errNoResponse, err))
+		return retry.Classify("copilot", fmt.Errorf("%w: %w", errNoResponse, err), false)
 	}
 	return err
 }

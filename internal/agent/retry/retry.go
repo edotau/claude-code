@@ -262,7 +262,8 @@ var (
 	})
 	authCodeRE  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b40[13]\b`) })
 	transientRE = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`\b50[0234]\b|\b529\b|overloaded|timed? ?out|deadline exceeded|connection (reset|refused)|no such host|\beof\b|econnreset|etimedout|tls handshake|broken pipe`)
+		return regexp.MustCompile(`\b50[0234]\b|\b529\b|overloaded|timed? ?out|deadline exceeded|connection (reset|refused)|no such host|\beof\b|econnreset|etimedout|tls handshake|broken pipe|` +
+			`json-rpc error -32603: no response was returned`) // Copilot's empty upstream response asks for a retry.
 	})
 	connectRE = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`dial tcp|\btls\b|i/o timeout|connection refused|no such host|egress host`)

@@ -215,26 +215,27 @@ func TestInitialResult(t *testing.T) {
 	}
 }
 
-// A no-response or empty turn with no text or tool is a typed fatal errNoResponse; anything else passes through.
+// An empty turn is a fatal errNoResponse, an RPC no-response a retryable one; anything else passes through.
 func TestNoResponse(t *testing.T) {
 	rpc := errors.New("send prompt: JSON-RPC Error -32603: No response was returned. Send your message again to retry.")
 	outage := errors.New("503 service unavailable")
 	for _, c := range []struct {
-		name string
-		out  Result
-		err  error
-		want bool
+		name  string
+		out   Result
+		err   error
+		want  bool
+		fatal bool
 	}{
-		{"rpc no response", Result{}, rpc, true},
-		{"empty answer", Result{}, nil, true},
-		{"rpc after text", Result{Text: "part"}, rpc, false},
-		{"empty after tool", Result{ToolRan: true}, nil, false},
-		{"other failure", Result{}, outage, false},
-		{"answered", Result{Text: "ok"}, nil, false},
+		{"rpc no response", Result{}, rpc, true, false},
+		{"empty answer", Result{}, nil, true, true},
+		{"rpc after text", Result{Text: "part"}, rpc, false, false},
+		{"empty after tool", Result{ToolRan: true}, nil, false, false},
+		{"other failure", Result{}, outage, false, false},
+		{"answered", Result{Text: "ok"}, nil, false, false},
 	} {
 		got := noResponse(c.out, c.err)
-		if is := errors.Is(got, errNoResponse); is != c.want || is && !isFatal(got) {
-			t.Errorf("%s: err = %v, want no-response %v (typed fatal)", c.name, got, c.want)
+		if is := errors.Is(got, errNoResponse); is != c.want || is && isFatal(got) != c.fatal {
+			t.Errorf("%s: err = %v, want no-response %v (fatal %v)", c.name, got, c.want, c.fatal)
 		}
 		if !c.want && got != c.err {
 			t.Errorf("%s: err = %v, want %v passed through", c.name, got, c.err)
