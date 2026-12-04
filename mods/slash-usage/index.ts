@@ -1,0 +1,159 @@
+// slash-usage: the `/usage` command, rendered from `claude-code usage --cost --format json`.
+//
+// Expected document (schema 1): `{schema, window?, rows: [{agent, provider, model, usage, spend}], total?}` where
+// `usage` uses meter.Usage field names and `spend` uses meter.Spend (`usd_micros`, `shadow_micros`, `estimated`).
+// Unknown fields are ignored; a missing `total` is summed from the rows.
+
+import {
+  arr,
+  bool,
+  disposeAll,
+  isObject,
+  num,
+  runDocument,
+  str,
+  type Host,
+  type JsonObject,
+  type Mod,
+  type Result,
+} from '../shared/host'
+
+const USAGE_SCHEMAS = [1] as const
+
+export type Tokens = {
+  readonly input: number
+  readonly output: number
+  readonly cacheRead: number
+  readonly cacheWrite: number
+  readonly calls: number
+}
+
+export type Cost = {
+  readonly usdMicros: number
+  readonly shadowMicros: number
+  readonly estimated: boolean
+}
+
+export type UsageRow = {
+  readonly label: string
+  readonly tokens: Tokens
+  readonly cost: Cost
+}
+
+export type UsageReport = {
+  readonly window: string
+  readonly rows: readonly UsageRow[]
+  readonly total: UsageRow
+}
+
+const tokensOf = (value: unknown): Tokens => {
+  const u = isObject(value) ? value : {}
+  return {
+    input: num(u['input_tokens']),
+    output: num(u['output_tokens']),
+    cacheRead: num(u['cache_read_tokens']),
+    cacheWrite: num(u['cache_creation_tokens']),
+    calls: num(u['calls']),
+  }
+}
+
+const costOf = (value: unknown): Cost => {
+  const s = isObject(value) ? value : {}
+  return { usdMicros: num(s['usd_micros']), shadowMicros: num(s['shadow_micros']), estimated: bool(s['estimated']) }
+}
+
+const labelOf = (row: JsonObject): string => {
+  const agent = str(row['agent'])
+  const provider = str(row['provider'])
+  const model = str(row['model'])
+  const route = [agent, provider].filter(p => p !== '').join('@')
+  return [route, model].filter(p => p !== '').join(' ') || str(row['label'], '(unlabelled)')
+}
+
+const sum = (rows: readonly UsageRow[]): UsageRow => ({
+  label: 'total',
+  tokens: {
+    input: rows.reduce((n, r) => n + r.tokens.input, 0),
+    output: rows.reduce((n, r) => n + r.tokens.output, 0),
+    cacheRead: rows.reduce((n, r) => n + r.tokens.cacheRead, 0),
+    cacheWrite: rows.reduce((n, r) => n + r.tokens.cacheWrite, 0),
+    calls: rows.reduce((n, r) => n + r.tokens.calls, 0),
+  },
+  cost: {
+    usdMicros: rows.reduce((n, r) => n + r.cost.usdMicros, 0),
+    shadowMicros: rows.reduce((n, r) => n + r.cost.shadowMicros, 0),
+    estimated: rows.some(r => r.cost.estimated),
+  },
+})
+
+export const reportOf = (doc: JsonObject): UsageReport => {
+  const rows = arr(doc['rows'])
+    .filter(isObject)
+    .map(r => ({ label: labelOf(r), tokens: tokensOf(r['usage']), cost: costOf(r['spend']) }))
+  const total = isObject(doc['total'])
+    ? { label: 'total', tokens: tokensOf(doc['total']['usage']), cost: costOf(doc['total']['spend']) }
+    : sum(rows)
+  return { window: str(doc['window']), rows, total }
+}
+
+export const formatUSD = (micros: number): string => {
+  const usd = micros / 1_000_000
+  return usd >= 100 ? `$${usd.toFixed(0)}` : usd >= 1 ? `$${usd.toFixed(2)}` : `$${usd.toFixed(4)}`
+}
+
+const compact = (n: number): string =>
+  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n)
+
+// Billed cost first; a shadow (list-price) cost shows when nothing was billed, e.g. a subscription login.
+const costText = (c: Cost): string => {
+  const mark = c.estimated ? '~' : ''
+  if (c.usdMicros > 0) return `${mark}${formatUSD(c.usdMicros)}`
+  if (c.shadowMicros > 0) return `${mark}${formatUSD(c.shadowMicros)} shadow`
+  return '-'
+}
+
+const cells = (r: UsageRow): readonly string[] => [
+  r.label,
+  compact(r.tokens.input),
+  compact(r.tokens.output),
+  compact(r.tokens.cacheRead),
+  r.tokens.calls > 0 ? String(r.tokens.calls) : '-',
+  costText(r.cost),
+]
+
+const HEADER = ['ROUTE', 'IN', 'OUT', 'CACHE', 'CALLS', 'COST'] as const
+
+export const render = (report: UsageReport): string => {
+  if (report.rows.length === 0) return report.window ? `usage (${report.window}): no usage recorded` : 'usage: no usage recorded'
+  const table = [HEADER as readonly string[], ...report.rows.map(cells), cells(report.total)]
+  const widths = HEADER.map((_, i) => Math.max(...table.map(row => (row[i] ?? '').length)))
+  const line = (row: readonly string[]): string =>
+    row.map((cell, i) => (i === 0 ? cell.padEnd(widths[i] ?? 0) : cell.padStart(widths[i] ?? 0))).join('  ')
+  const out = table.map(line)
+  out.splice(out.length - 1, 0, widths.map(w => '-'.repeat(w)).join('  '))
+  return report.window ? [`usage (${report.window})`, ...out].join('\n') : out.join('\n')
+}
+
+export const readUsage = async (host: Host, extra: readonly string[]): Promise<Result<UsageReport>> => {
+  const doc = await runDocument(host, ['usage', '--cost', ...extra, '--format', 'json'], USAGE_SCHEMAS)
+  return doc.ok ? { ok: true, value: reportOf(doc.value) } : doc
+}
+
+// Only flag-shaped words are forwarded (e.g. `--since 7d`), so free text cannot become a subcommand.
+export const forwardedArgs = (args: string): readonly string[] => {
+  const words = args.trim().split(/\s+/).filter(w => w !== '')
+  return words[0]?.startsWith('--') ? words : []
+}
+
+const slashUsage: Mod = host => {
+  const command = host.commands.register(
+    { name: 'usage', description: 'Token usage and cost by route', argumentHint: '[--since <dur>]' },
+    async args => {
+      const report = await readUsage(host, forwardedArgs(args))
+      return { text: report.ok ? render(report.value) : `usage: ${report.error}` }
+    },
+  )
+  return disposeAll([command])
+}
+
+export default slashUsage

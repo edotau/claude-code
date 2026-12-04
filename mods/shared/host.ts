@@ -1,0 +1,161 @@
+// Host surface every mod is given, plus the one way mods talk to the Go harness: running the
+// `claude-code` CLI and reading its versioned JSON output. Mods never read the harness `state/` files.
+//
+// The host (the editor or agent runtime that loads a mod) provides the process, environment, session,
+// command and UI capabilities below. Nothing here imports a runtime package, so the mods typecheck with
+// no npm dependencies.
+
+export type ProcessResult = {
+  readonly exitCode: number
+  readonly stdout: string
+  readonly stderr: string
+}
+
+export type RunOptions = {
+  readonly stdin?: string
+  readonly timeoutMs?: number
+  readonly cwd?: string
+  readonly env?: Readonly<Record<string, string>>
+}
+
+// A long-running child: stdout arrives one line at a time; `done` settles when the child exits.
+export type StreamHandle = {
+  readonly lines: AsyncIterable<string>
+  readonly done: Promise<ProcessResult>
+  cancel(): void
+}
+
+export type CommandSpec = {
+  readonly name: string
+  readonly description: string
+  readonly argumentHint?: string
+}
+
+export type CommandResult = { readonly text: string }
+
+export type ToolSpec = {
+  readonly name: string
+  readonly description: string
+  readonly inputSchema: Readonly<Record<string, unknown>>
+}
+
+export type ToolCall = {
+  readonly name: string
+  readonly input: unknown
+}
+
+// What a tool-call interceptor decides: let the call through, or refuse it with a reason the model reads.
+export type ToolVerdict = { readonly allow: true } | { readonly allow: false; readonly reason: string }
+
+export type Disposable = { dispose(): void }
+
+export type Host = {
+  readonly process: {
+    run(argv: readonly string[], options?: RunOptions): Promise<ProcessResult>
+    stream(argv: readonly string[], options?: RunOptions): StreamHandle
+  }
+  readonly env: {
+    get(name: string): Promise<string | undefined>
+  }
+  readonly session: {
+    id(): Promise<string>
+  }
+  readonly commands: {
+    register(spec: CommandSpec, run: (args: string) => Promise<CommandResult>): Disposable
+  }
+  readonly tools: {
+    register(spec: ToolSpec, run: (input: unknown) => Promise<CommandResult>): Disposable
+    intercept(decide: (call: ToolCall) => ToolVerdict): Disposable
+  }
+  readonly ui: {
+    // Show (or with null, clear) a named block of status lines; a later call with the same key replaces it.
+    setBand(key: string, lines: readonly string[] | null): void
+    notify(text: string): void
+  }
+  readonly timers: {
+    every(ms: number, tick: () => void): Disposable
+  }
+}
+
+// A mod's single entry point. It returns what to dispose when the host unloads it.
+export type Mod = (host: Host) => Promise<Disposable> | Disposable
+
+export const disposeAll = (items: readonly Disposable[]): Disposable => ({
+  dispose() {
+    for (const item of [...items].reverse()) item.dispose()
+  },
+})
+
+// ---------------------------------------------------------------------------------------------------------
+// CLI
+
+// CLAUDE_CODE_BIN overrides the binary; otherwise `claude-code` is found on PATH. No owner path is assumed.
+export const cliBinary = async (host: Host): Promise<string> => {
+  const override = await host.env.get('CLAUDE_CODE_BIN')
+  return override && override.trim() !== '' ? override.trim() : 'claude-code'
+}
+
+export const DEFAULT_TIMEOUT_MS = 10_000
+
+export type Result<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string }
+
+export const ok = <T>(value: T): Result<T> => ({ ok: true, value })
+export const fail = <T>(error: string): Result<T> => ({ ok: false, error })
+
+export type JsonObject = { readonly [key: string]: unknown }
+
+export const isObject = (value: unknown): value is JsonObject =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+export const str = (value: unknown, fallback = ''): string => (typeof value === 'string' ? value : fallback)
+export const num = (value: unknown, fallback = 0): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : fallback
+export const bool = (value: unknown): boolean => value === true
+export const arr = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : [])
+
+const parseJson = (text: string): Result<unknown> => {
+  try {
+    return ok(JSON.parse(text))
+  } catch (err) {
+    return fail(`invalid JSON (${err instanceof Error ? err.message : String(err)})`)
+  }
+}
+
+// Accept a document only when its `schema` field is one this mod was written against.
+export const checkSchema = (doc: unknown, accepted: readonly number[]): Result<JsonObject> => {
+  if (!isObject(doc)) return fail('output is not a JSON object')
+  const schema = doc['schema']
+  if (typeof schema !== 'number') return fail('output has no numeric schema field')
+  if (!accepted.includes(schema)) return fail(`unsupported schema ${schema} (want ${accepted.join(' or ')})`)
+  return ok(doc)
+}
+
+export const parseDocument = (stdout: string, accepted: readonly number[]): Result<JsonObject> => {
+  const parsed = parseJson(stdout.trim())
+  return parsed.ok ? checkSchema(parsed.value, accepted) : fail(parsed.error)
+}
+
+const firstLine = (text: string): string => text.trim().split('\n')[0] ?? ''
+
+// Run `claude-code <args>` and return its stdout document after the schema check.
+export const runDocument = async (
+  host: Host,
+  args: readonly string[],
+  accepted: readonly number[],
+  options: RunOptions = {},
+): Promise<Result<JsonObject>> => {
+  const argv = [await cliBinary(host), ...args]
+  let ran: ProcessResult
+  try {
+    ran = await host.process.run(argv, { timeoutMs: DEFAULT_TIMEOUT_MS, ...options })
+  } catch (err) {
+    return fail(`could not run ${argv[0]} (${err instanceof Error ? err.message : String(err)})`)
+  }
+  if (ran.exitCode !== 0) {
+    const why = firstLine(ran.stderr) || firstLine(ran.stdout) || `exit ${ran.exitCode}`
+    return fail(`${args.slice(0, 2).join(' ')}: ${why}`)
+  }
+  return parseDocument(ran.stdout, accepted)
+}
+
+export const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
