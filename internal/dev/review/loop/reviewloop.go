@@ -651,6 +651,9 @@ func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool
 		loopLogf("fixer %s: %v", d.fixer, err)
 		return stopFixerFailed, true
 	}
+	if d.conceptDir == "" {
+		outs = d.retryUnchanged(ctx, stat, open, outs, fixRoot, before)
+	}
 	if err := d.apply(outs, open, changedFiles(ctx, fixRoot, before)); err != nil {
 		loopLogf("ledger: %v", err)
 		return stopFixerFailed, true
@@ -660,6 +663,40 @@ func (d *reviewLoop) fix(ctx context.Context, stat *loopRoundStat) (string, bool
 		return stopFixerFailed, true
 	}
 	return "", false
+}
+
+// unchangedNote leads the one retry ask for findings the fixer marked fixed whose files did not change.
+const unchangedNote = "Your last answer marked these findings fixed, but their files did not change: the edit was " +
+	"denied or failed. Apply each fix now with the edit or write tool, one file at a time.\n\n"
+
+// retryUnchanged asks once more for findings marked fixed whose files did not change, before a round re-reviews them.
+func (d *reviewLoop) retryUnchanged(ctx context.Context, stat *loopRoundStat, open []roundFinding, outs []fixOutcome,
+	fixRoot string, before map[string]string) []fixOutcome {
+	changed := changedFiles(ctx, fixRoot, before)
+	var again []roundFinding
+	for _, f := range open {
+		_, touched := changed[f.File]
+		if !touched && slices.ContainsFunc(outs, func(x fixOutcome) bool { return x.ID == f.ID && x.Action == "fix" }) {
+			again = append(again, f)
+		}
+	}
+	if len(again) == 0 {
+		return outs
+	}
+	loopLogf("%d finding(s) marked fixed left their files unchanged; asking %s once more", len(again), d.fixer)
+	retried, usage, err := d.runFixer(d.root, unchangedNote+fixOncePrompt(d.root, d.lens.concept, again, nativeSchema(d.fixer)), true)
+	addFixTokens(d.job, stat, usage)
+	if err != nil {
+		loopLogf("retry: %v; the findings stay open", err)
+		return outs
+	}
+	out := slices.Clone(outs)
+	for _, x := range retried {
+		if i := slices.IndexFunc(out, func(o fixOutcome) bool { return o.ID == x.ID }); i >= 0 {
+			out[i] = x
+		}
+	}
+	return out
 }
 
 func fixFiles(concept string, open []roundFinding) []string {
@@ -800,8 +837,9 @@ func triagePrompt(root, concept string, open []roundFinding, native bool) string
 	return b.String()
 }
 
-// fixerNoTests is the leaf rule every fixer prompt carries.
-const fixerNoTests = "Write no tests, run no test of any shape, run no benchmark; propose no test."
+// fixerNoTests is every fixer prompt's leaf rule; a check chained after an edit script loses the edit on a deny.
+const fixerNoTests = "Write no tests, run no test of any shape, run no benchmark; propose no test. Edit with the edit or " +
+	"write tool, and run each check as its own command, never chained after an edit."
 
 // editPrompt is the writable ask's task: only the findings triaged fix, each with its plan line.
 func editPrompt(root, concept string, fixes []roundFinding, plans []string) string {
