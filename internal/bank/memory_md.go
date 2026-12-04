@@ -1,0 +1,131 @@
+package bank
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/platform/fsx"
+)
+
+// globalTitle heads the notes that belong to no repo or project.
+const globalTitle = "Global"
+
+// Index builds the pointer index: one section for notes with no repo or project, then one per repo or project.
+func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.name, d.description, d.type,
+		COALESCE((SELECT group_concat(scope_val, char(10)) FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo'), ''),
+		COALESCE((SELECT group_concat(scope_val, char(10)) FROM doc_scopes WHERE doc = d.path AND scope_kind = 'project'), '')
+		FROM docs d WHERE d.kind <> 'record' ORDER BY d.pinned DESC, d.mod_ns DESC, d.path`)
+	if err != nil {
+		return memo.NoteIndex{}, fmt.Errorf("bank: read index rows: %w", err)
+	}
+	defer rows.Close()
+	sections := map[string]*memo.IndexSection{}
+	add := func(title string, kind memo.ScopeKind, row memo.IndexRow) {
+		sec := sections[title]
+		if sec == nil {
+			sec = &memo.IndexSection{Title: title, ScopeKind: kind}
+			if kind != memo.ScopeGlobal {
+				sec.ScopeValue = title
+			}
+			sections[title] = sec
+		}
+		sec.Rows = append(sec.Rows, row)
+	}
+	for rows.Next() {
+		var row memo.IndexRow
+		var typ, repos, projects string
+		if err := rows.Scan(&row.Path, &row.Name, &row.Description, &typ, &repos, &projects); err != nil {
+			return memo.NoteIndex{}, err
+		}
+		row.Type = memo.NoteType(typ)
+		switch {
+		case repos != "":
+			for _, r := range strings.Split(repos, "\n") {
+				row.Repo = r
+				add(r, memo.ScopeRepo, row)
+			}
+		case projects != "":
+			for _, p := range strings.Split(projects, "\n") {
+				row.Project = p
+				add(p, memo.ScopeProject, row)
+			}
+		default:
+			add(globalTitle, memo.ScopeGlobal, row)
+		}
+	}
+	return memo.NoteIndex{GeneratedAt: s.now().UTC(), Sections: orderSections(sections)}, rows.Err()
+}
+
+// orderSections puts Global first and the rest by title.
+func orderSections(sections map[string]*memo.IndexSection) []memo.IndexSection {
+	titles := make([]string, 0, len(sections))
+	for t := range sections {
+		titles = append(titles, t)
+	}
+	sort.Slice(titles, func(i, j int) bool {
+		if (titles[i] == globalTitle) != (titles[j] == globalTitle) {
+			return titles[i] == globalTitle
+		}
+		return titles[i] < titles[j]
+	})
+	out := make([]memo.IndexSection, 0, len(titles))
+	for _, t := range titles {
+		out = append(out, *sections[t])
+	}
+	return out
+}
+
+// RenderIndex writes the index as Markdown. maxRows > 0 keeps each section's share of that many rows, pinned and
+// newest first, and ends a cut section with a count of what was left out; 0 keeps every row.
+func RenderIndex(idx memo.NoteIndex, maxRows int) string {
+	total := 0
+	for _, sec := range idx.Sections {
+		total += len(sec.Rows)
+	}
+	var b strings.Builder
+	b.WriteString("# Memory\n")
+	for _, sec := range idx.Sections {
+		keep := len(sec.Rows)
+		if maxRows > 0 && total > maxRows {
+			keep = max(1, len(sec.Rows)*maxRows/total)
+		}
+		fmt.Fprintf(&b, "\n## %s\n\n", sec.Title)
+		for _, row := range sec.Rows[:keep] {
+			fmt.Fprintf(&b, "- [%s](%s)", row.Name, row.Path)
+			if row.Description != "" {
+				fmt.Fprintf(&b, " — %s", oneLine(row.Description))
+			}
+			b.WriteByte('\n')
+		}
+		if left := len(sec.Rows) - keep; left > 0 {
+			fmt.Fprintf(&b, "- %d more: `claude-code memory recall <terms>`\n", left)
+		}
+	}
+	return b.String()
+}
+
+// oneLine folds a description onto one line so a pointer never spans two.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// WriteIndex regenerates MEMORY.md and reports whether its bytes changed; an unchanged file is not rewritten.
+func (s *Store) WriteIndex(ctx context.Context, maxRows int) (bool, error) {
+	idx, err := s.Index(ctx)
+	if err != nil {
+		return false, err
+	}
+	want := RenderIndex(idx, maxRows)
+	target := filepath.Join(s.dir, IndexFile)
+	if have, err := os.ReadFile(target); err == nil && string(have) == want {
+		return false, nil
+	}
+	if err := fsx.WriteAtomic(target, []byte(want), 0o644); err != nil {
+		return false, fmt.Errorf("bank: write %s: %w", target, err)
+	}
+	return true, nil
+}
