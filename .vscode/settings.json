@@ -1,4 +1,5 @@
 {
+  "python.defaultInterpreterPath": "~/.local/bin/python3",
   "python.analysis.ignore": ["${workspaceFolder}/skills/dbx-expert/references/examples"],
   "python.analysis.exclude": [
     "**/backups/**",
@@ -18,6 +19,26 @@
     "**/state/**",
     "**/telemetry/**",
     "**/transcripts/**"
+  ],
+  "ruff.exclude": [
+    "skills/dbx-expert/references/examples",
+    "backups",
+    "bin",
+    "cache",
+    "debug",
+    "file-history",
+    "memory",
+    "paste-cache",
+    "plans",
+    "plugins",
+    "projects",
+    "session-data",
+    "session-env",
+    "shell-snapshots",
+    "skills/synced",
+    "state",
+    "telemetry",
+    "transcripts"
   ],
   "gopls": {
     "build.directoryFilters": [
