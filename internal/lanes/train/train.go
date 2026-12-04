@@ -12,9 +12,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/gate"
 	"github.com/edotau/claude-code/internal/lanes/gitx"
+	"github.com/edotau/claude-code/internal/lanes/lane"
 	"github.com/edotau/claude-code/internal/lanes/pool"
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/lanes/review"
@@ -47,6 +49,7 @@ type Outcome struct {
 	GateFailed    bool
 	ReviewBlocked bool
 	Err           error
+	Timing        *Timing // the pass's phase times, set on landed outcomes
 }
 
 // EnqueueResult reports the outcome of a non-blocking EnqueueAndRun invocation.
@@ -105,6 +108,7 @@ type Train struct {
 	reviews *review.Store
 	sweeper *sweep.Worker
 	runner  RungRunner
+	clock   *phaseClock
 }
 
 // New initializes a Train with its single-writer ref actor, warm slot pool, gate, and async sweeper.
@@ -174,6 +178,16 @@ func (t *Train) Close() error {
 
 // RunOnce executes one full pass of Stage A (preflight), Stage B (ladder), and Stage C (advance).
 func (t *Train) RunOnce(ctx context.Context) (landed []Outcome, ejected []Outcome, err error) {
+	start := time.Now()
+	t.clock = &phaseClock{}
+	landed, ejected, err = t.runPass(ctx)
+	if len(landed) > 0 {
+		t.stampTiming(ctx, landed, t.clock.timing(time.Since(start), lane.LoadFactor(ctx)))
+	}
+	return landed, ejected, err
+}
+
+func (t *Train) runPass(ctx context.Context) (landed []Outcome, ejected []Outcome, err error) {
 	items, headOID, err := t.snapshotQueue(ctx)
 	if err != nil || len(items) == 0 {
 		return nil, nil, err

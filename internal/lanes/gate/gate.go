@@ -46,6 +46,7 @@ type Result struct {
 	SlowPackages []PackageTiming
 	Output       string
 	Err          error
+	BuildVet     time.Duration // wall time of go build + go vet; zero for custom and non-Go gates
 }
 
 // RunOptions configures a single Gate.Run execution.
@@ -130,13 +131,18 @@ func (g *Gate) runGoGate(ctx context.Context, dir string, budget int, opt RunOpt
 		return Result{Passed: true, Packages: []string{}}
 	}
 	var outBuf strings.Builder
-	if out, err := runBuildAndVet(ctx, dir, budget, full, pkgs); err != nil {
-		return Result{Full: full, Packages: pkgs, Output: out, Err: err}
+	bvStart := time.Now()
+	out, err := runBuildAndVet(ctx, dir, budget, full, pkgs)
+	buildVet := time.Since(bvStart)
+	if err != nil {
+		return Result{Full: full, Packages: pkgs, Output: out, Err: err, BuildVet: buildVet}
 	} else if out != "" {
 		outBuf.WriteString(out)
 	}
 	rc := goRunCtx{dir: dir, budget: budget, opt: opt, full: full, pkgs: pkgs, changed: changedDirs, graph: graph, outBuf: &outBuf}
-	return g.executeGoTests(ctx, rc)
+	res := g.executeGoTests(ctx, rc)
+	res.BuildVet = buildVet
+	return res
 }
 
 func (g *Gate) resolveGoRunScope(ctx context.Context, dir string, opt RunOptions) (pkgs []string, full bool, changed map[string]bool, graph *PkgGraph, err error) {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/gate"
 	"github.com/edotau/claude-code/internal/lanes/hook"
@@ -32,6 +33,8 @@ func (t *Train) runStageC(ctx context.Context, headOID string, green []stackedLa
 }
 
 func (t *Train) advanceTarget(ctx context.Context, headOID, targetCommit string, green []stackedLane) (bool, error) {
+	start := time.Now()
+	defer func() { t.clock.add(&t.clock.ff, time.Since(start)) }()
 	wtPath, found, err := live.FindCheckout(ctx, t.git, t.cfg.TargetBranch)
 	if err != nil {
 		return false, err
@@ -135,7 +138,9 @@ func (t *Train) retryTargetMovedOnce(ctx context.Context, oldHeadOID string, gre
 		return step, fmt.Errorf("train: resolve moved target head: %w", err)
 	}
 	step.newHeadOID = newHeadOID
+	restackStart := time.Now()
 	replayed, already, rej, err := t.restackGreenPrefix(ctx, newHeadOID, green)
+	t.clock.add(&t.clock.rebase, time.Since(restackStart))
 	step.landed, step.ejected, step.replayed = already, rej, replayed
 	if err != nil || len(replayed) == 0 {
 		return step, err
@@ -161,7 +166,9 @@ func (t *Train) verifyRestacked(ctx context.Context, oldHeadOID, newHeadOID stri
 	if t.cfg.NoVerify {
 		return true, nil
 	}
+	start := time.Now()
 	ok, badOut, err := t.reverifyDeltaScope(ctx, oldHeadOID, newHeadOID, replayed)
+	t.clock.add(&t.clock.gate, time.Since(start))
 	if badOut != nil {
 		*ejected = append(*ejected, *badOut)
 	}
@@ -305,6 +312,8 @@ func (t *Train) warnf(format string, args ...any) {
 }
 
 func (t *Train) postAdvanceCleanup(landed []stackedLane) {
+	start := time.Now()
+	defer func() { t.clock.add(&t.clock.cl, time.Since(start)) }()
 	names := make([]string, 0, len(landed))
 	for _, sl := range landed {
 		names = append(names, sl.item.Lane)

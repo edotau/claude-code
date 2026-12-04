@@ -24,6 +24,8 @@ func (t *Train) runStageB(ctx context.Context, headOID string, cands []stackedLa
 	if t.cfg.NoVerify {
 		return cands, nil, nil
 	}
+	start := time.Now()
+	defer func() { t.clock.add(&t.clock.gate, time.Since(start)) }()
 	rungs := buildRungs(headOID, cands, t.pool.Size())
 	results := t.executeRungsConcurrently(ctx, rungs)
 	for i := range rungs {
@@ -125,7 +127,9 @@ func (t *Train) evalOneRung(ctx context.Context, r Rung, cpuWeight int) gate.Res
 	if runner == nil {
 		runner = t.defaultRungRunner
 	}
-	return runner(ctx, slot, r)
+	res := runner(ctx, slot, r)
+	t.clock.noteBuildVet(res.BuildVet)
+	return res
 }
 
 // Warm tests commitOID's land-scoped packages in a private worktree; each pass leaves the stamp the land test reuses.
