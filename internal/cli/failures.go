@@ -18,7 +18,7 @@ var failuresPage = helptext.Page{
 	About: "Failures broadcast to every live session: list them, claim one to fix, mark it done.",
 	Commands: [][2]string{
 		{"ls", "list failures, open first; --all adds done, --json"},
-		{"claim", "claim <id>; prints the fix command, or exits 3 naming the holder"},
+		{"claim", "claim <id>; prints the fix command, or exits 3 naming the holder; --run queues a background job"},
 		{"done", "mark <id> fixed; --ask <id|all> closes an open owner ask"},
 		{"report", "record a failure for every live session"},
 	},
@@ -101,6 +101,7 @@ func failuresLs(root string, args []string) int {
 	if fs.NArg() > 0 {
 		return helptext.FailUsage("failures ls: takes no arguments")
 	}
+	queueSweep(root)
 	rows, err := failureRows(root, *all)
 	if err != nil {
 		return helptext.Fail("failures ls: %v", err)
@@ -119,7 +120,11 @@ func failuresLs(root string, args []string) int {
 		case r.Holder != "":
 			state = "claimed by " + r.Holder
 		}
-		fmt.Printf("%s  %-11s %s  [%s]  %s\n", r.ID, r.Kind, r.Subject, state, r.Summary)
+		job := r.State
+		if r.Job != "" {
+			job += " " + r.Job
+		}
+		fmt.Printf("%s  %-11s %s  [%s]  {%s}  %s\n", r.ID, r.Kind, r.Subject, state, job, r.Summary)
 	}
 	return 0
 }
@@ -159,9 +164,26 @@ func failureFix(f worktree.Failure) (cmd, path string, err error) {
 	return "claude-code agents dispatch --agent claude --tools - < " + textutil.QuoteSH(path), path, nil
 }
 
+// openFailure finds id's record for a claim; a nonzero code is the exit to return.
+func openFailure(root, id string) (worktree.Failure, int) {
+	f, ok, err := findFailure(root, id)
+	switch {
+	case err != nil:
+		return f, helptext.Fail("failures claim: %v", err)
+	case !ok:
+		return f, helptext.FailUsage("failures claim: no failure %q (see failures ls)", id)
+	}
+	if _, done := worktree.FailureHolder(root, id); done {
+		return f, helptext.FailUsage("failures claim: %s is already done", id)
+	}
+	return f, 0
+}
+
 func failuresClaim(root string, args []string) int {
-	fs := helptext.NewFlagSet("failures claim", helptext.Page{Usage: "claude-code failures claim <id> [--session <id>]",
-		About: "Claim a failure and print its fix command; a held one exits 3 naming the holder."})
+	fs := helptext.NewFlagSet("failures claim", helptext.Page{Usage: "claude-code failures claim <id> [--session <id>] [--run [--dry-run]]",
+		About: "Claim a failure and print its fix command; a held one exits 3 naming the holder. --run starts a background job in a fresh lane."})
+	run := fs.Bool("run", false, "queue: write a brief from the record and start a background job in a new lane")
+	dry := fs.Bool("dry-run", false, "with --run: print the brief and commands, claim and start nothing")
 	session := fs.String("session", "", "claimant (default: $"+paths.SessionIDEnv+", else this shell)")
 	id, args := leadingID(args)
 	if code, stop := helptext.Parse(fs, args); stop {
@@ -171,15 +193,12 @@ func failuresClaim(root string, args []string) int {
 	if !ok {
 		return helptext.FailUsage("failures claim: give exactly one <id>")
 	}
-	f, ok, err := findFailure(root, id)
-	if err != nil {
-		return helptext.Fail("failures claim: %v", err)
+	f, code := openFailure(root, id)
+	if code != 0 {
+		return code
 	}
-	if !ok {
-		return helptext.FailUsage("failures claim: no failure %q (see failures ls)", id)
-	}
-	if _, done := worktree.FailureHolder(root, id); done {
-		return helptext.FailUsage("failures claim: %s is already done", id)
+	if *run {
+		return runFailureJob(root, f, failureSession(*session), *dry)
 	}
 	fix, brief, err := failureFix(f) // before the claim, so a failed write never leaves one held
 	if err != nil {
@@ -300,7 +319,7 @@ func failuresReport(root string, args []string) int {
 func failuresSpec() *helptext.Node {
 	return &helptext.Node{Sub: map[string]*helptext.Node{
 		"ls":     {Flags: []helptext.Flag{helptext.BoolFlag("all"), helptext.BoolFlag("json")}},
-		"claim":  {Flags: []helptext.Flag{{Name: "session"}}},
+		"claim":  {Flags: []helptext.Flag{{Name: "session"}, helptext.BoolFlag("run"), helptext.BoolFlag("dry-run")}},
 		"done":   {Flags: []helptext.Flag{{Name: "ask"}, {Name: "session"}}},
 		"report": {Flags: []helptext.Flag{helptext.ValuedFlag("kind", func() []string { return strings.Split(failureKindList(), "|") }), {Name: "subject"}, {Name: "summary"}, {Name: "log"}}},
 	}}

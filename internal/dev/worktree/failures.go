@@ -75,6 +75,51 @@ type Failure struct {
 	Time    int64       `json:"time"`
 	Seq     int64       `json:"seq"`
 	Repo    string      `json:"repo,omitempty"`
+	Schema  int         `json:"v,omitempty"`     // 1 adds State and Job; older records migrate on read
+	State   string      `json:"state,omitempty"` // job queue state: queued | running | landed | failed
+	Job     string      `json:"job,omitempty"`   // the background job id working the failure
+}
+
+// Job queue states of a failure record.
+const (
+	JobQueued  = "queued"
+	JobRunning = "running"
+	JobLanded  = "landed"
+	JobFailed  = "failed"
+
+	failureSchema = 1
+)
+
+// migrate lifts a pre-queue record to the current schema: every old record is queued.
+func (f *Failure) migrate() {
+	if f.Schema < failureSchema {
+		f.Schema, f.State = failureSchema, JobQueued
+	}
+}
+
+// SetFailureJob sets the newest record of id to state and job id.
+func SetFailureJob(root, id, state, job string) error {
+	file := failuresLog(root)
+	return paths.WithFileLock(file, func() error {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		lines := bytes.Split(bytes.TrimRight(raw, "\n"), []byte("\n"))
+		for i := len(lines) - 1; i >= 0; i-- {
+			var r Failure
+			if json.Unmarshal(lines[i], &r) != nil || r.ID != id {
+				continue
+			}
+			r.migrate()
+			r.State, r.Job = state, job
+			if lines[i], err = json.Marshal(r); err != nil {
+				return err
+			}
+			return paths.AtomicWrite(file, append(bytes.Join(lines, []byte("\n")), '\n'), 0o600)
+		}
+		return fmt.Errorf("failures: no record %s", id)
+	})
 }
 
 const (
@@ -136,6 +181,7 @@ func reportFailure(root string, f Failure, lock func(string, func() error) error
 		return false, errors.New("failures: no subject")
 	}
 	f.ID = FailureID(f.Kind, f.Subject)
+	f.Schema, f.State = failureSchema, JobQueued
 	if now := time.Now().Unix(); f.Time <= 0 || f.Time > now {
 		f.Time = now
 	}
@@ -294,6 +340,7 @@ func parseFailures(raw []byte) []Failure {
 	for l := range bytes.SplitSeq(raw, []byte("\n")) {
 		var r Failure
 		if json.Unmarshal(l, &r) == nil && r.ID != "" {
+			r.migrate()
 			out = append(out, r)
 		}
 	}
