@@ -1,0 +1,72 @@
+package claims_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/flow/coord"
+	"github.com/edotau/claude-code/internal/hooks/claims"
+)
+
+func TestClaimOverlapAndIsolation(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	repo := t.TempDir()
+	target := filepath.Join(repo, "app.go")
+	if err := os.WriteFile(target, []byte("package main\n"), 0o600); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	h := claims.New(claims.Options{Store: coord.NewStore(t.TempDir()), RepoRoot: repo, OwnerPID: os.Getpid()})
+	if h.Name() != "claims" || len(h.Events()) != 3 {
+		t.Fatalf("handler metadata = (%q, %d events), want (claims, 3)", h.Name(), len(h.Events()))
+	}
+	ctx := context.Background()
+
+	// Non-edit tools and missing session IDs never error; missing session emits an advisory.
+	dec, err := h.Handle(ctx, event.HookInput{Event: event.PreToolUse, ToolName: "Read", ToolInput: map[string]any{"file_path": target}})
+	if err != nil || dec.Action != event.ActionAllow || dec.AdditionalContext != "" {
+		t.Fatalf("Read decision = %+v, %v; want silent allow", dec, err)
+	}
+	dec, err = h.Handle(ctx, event.HookInput{Event: event.PreToolUse, ToolName: "Edit", ToolInput: map[string]any{"file_path": target}})
+	if err != nil || dec.Action != event.ActionContext || dec.AdditionalContext == "" {
+		t.Fatalf("missing session decision = %+v, %v; want context advisory", dec, err)
+	}
+
+	// Same-holder edits allow silently; a second session on the same canonical path triggers an overlap note.
+	editA := event.HookInput{Event: event.PreToolUse, ToolName: "Edit", SessionID: "sess-a", ToolInput: map[string]any{"file_path": "app.go"}}
+	for i := range 2 {
+		dec, err = h.Handle(ctx, editA)
+		if err != nil || dec.Action != event.ActionAllow {
+			t.Fatalf("sess-a edit %d = %+v, %v; want allow", i+1, dec, err)
+		}
+	}
+	editB := event.HookInput{
+		Event: event.PreToolUse, ToolName: "Write", SessionID: "sess-b",
+		ToolInput: map[string]any{"file_path": target}, Raw: []byte(`{"agent_id":"worker-1"}`),
+	}
+	dec, err = h.Handle(ctx, editB)
+	if err != nil || dec.Action != event.ActionContext || !strings.Contains(dec.AdditionalContext, "sess-a") {
+		t.Fatalf("sess-b overlap = %+v, %v; want context mentioning sess-a", dec, err)
+	}
+}
+
+func TestOwnerErrorAndCanceledContext(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	repo := t.TempDir()
+	h := claims.New(claims.Options{Store: coord.NewStore(t.TempDir()), RepoRoot: repo, OwnerPID: 1})
+	in := event.HookInput{Event: event.PreToolUse, ToolName: "Edit", SessionID: "sess-a", ToolInput: map[string]any{"file_path": filepath.Join(repo, "a.go")}}
+
+	dec, err := h.Handle(context.Background(), in)
+	if err != nil || dec.Action != event.ActionContext || dec.AdditionalContext == "" {
+		t.Fatalf("invalid owner PID decision = %+v, %v; want advisory context", dec, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	dec, err = h.Handle(ctx, in)
+	if err != nil || dec.Action != event.ActionAllow || dec.AdditionalContext != "" {
+		t.Fatalf("canceled context decision = %+v, %v; want silent allow", dec, err)
+	}
+}
