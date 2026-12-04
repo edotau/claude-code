@@ -10,7 +10,7 @@ Ground-up rebuild of `claude-code`: three Go binaries (`cmd/claude-code`, `cmd/h
 < 5 ms) across 14 strict downward layers (`0 platform` .. `13 cmd`), plus the prompts (`agents/`, `rules/`, `skills/`,
 `commands/`), TypeScript extensions (`mods/`), container assets (`container/`), and shared `memory/` bank.
 
-Current status: Feature 0 layout record committed; Feature 1 (`codegraph`) is built first.
+Current status: Feature 0 (layout record) and Feature 1 (`codegraph`) built and live-verified.
 
 ## Vocabulary
 
@@ -52,4 +52,6 @@ Current status: Feature 0 layout record committed; Feature 1 (`codegraph`) is bu
 | Regenerate README structure | `make structure` |
 | Check README structure drift | `make structure-check` |
 | Report layer violations | `make graph-check` |
+| Query codegraph (see `rules/codegraph.md`) | `claude-code graph stats\|callers\|impact\|split\|serve` |
+| Resolve plans/drafts dirs | `claude-code paths plans` |
 | Check `plans/` naming & index | `make plans-check` |

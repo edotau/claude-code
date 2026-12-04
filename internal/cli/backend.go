@@ -59,7 +59,7 @@ type GraphBackend interface {
 }
 
 func defaultGraphBackend() GraphBackend {
-	return unwiredGraphBackend{}
+	return newWiredGraphBackend()
 }
 
 type unwiredGraphBackend struct{}
