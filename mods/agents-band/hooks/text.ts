@@ -64,12 +64,18 @@ export const pack = (names: string[]): string[] => {
 export const wrap = (text: string, width: number, max: number): string[] => {
   const out: string[] = []
   let cur = ''
-  for (const word of text.split(' ')) {
+  for (let word of text.split(' ')) {
     if (cur && cur.length + 1 + word.length > width) {
       out.push(cur)
       cur = ''
     }
-    cur = cur ? `${cur} ${word}` : word.slice(0, width)
+    while (word.length > width) {
+      if (cur) out.push(cur)
+      cur = ''
+      out.push(word.slice(0, width))
+      word = word.slice(width)
+    }
+    cur = cur ? `${cur} ${word}` : word
   }
   if (cur) out.push(cur)
   if (out.length <= max) return out

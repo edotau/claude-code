@@ -67,15 +67,15 @@ const what = (leg: Leg | undefined, d: Dispatch | undefined): string => {
 type Raw = Row & { held: string[]; note: string; info: string[] }
 
 // infoOf is what a row opens to beyond its own line: the whole task when the row shows less, then model, route and id.
-const infoOf = (leg: Leg | undefined, d: Dispatch | undefined, shown: string): string[] => {
+const infoOf = (leg: Leg | undefined, d: Dispatch | undefined, text: string): string[] => {
   const whole = plain(d && d.task) || plain(leg && leg.description).replace(/^[a-z0-9.-]+:\s+/i, '')
-  const task = whole !== '' && whole !== shown ? wrap(whole, WIDTH - 8, TASK_LINES) : []
+  const task = whole !== '' && !text.includes(whole) ? wrap(whole, WIDTH - 8, TASK_LINES) : []
   const meta = [plain(d && d.model), routeOf(d), plain(d && d.id)].filter(x => x !== '').join(' · ')
 
   return [...task, ...(meta ? [meta] : [])]
 }
 
-type Tally = { rows: Raw[]; running: number; quiet: number; byRoute: Map<string, number>; seen: Set<string> }
+type Tally = { rows: Raw[]; running: number; quiet: number; byRoute: Map<string, number>; seen: Set<string>; names: Set<string> }
 
 const addLeg = (t: Tally, leg: Leg | undefined, d: Dispatch | undefined, nowMs: number, indent: string): void => {
   const route = routeOf(d) || 'here'
@@ -88,7 +88,9 @@ const addLeg = (t: Tally, leg: Leg | undefined, d: Dispatch | undefined, nowMs: 
   const right = [plain(d && d.duration), life].filter(x => x !== '').join(' · ')
   const id = plain(d && d.id) || plain(leg && leg.id) || String(t.rows.length)
   const shown = what(leg, d)
-  t.rows.push({ key: `leg:${id}`, text: line(`${indent}◯ ${agent.padEnd(7)} ${flags}${shown}`, right), isQuiet, isHead: false, details: [], held, note, info: infoOf(leg, d, shown) })
+  const text = line(`${indent}◯ ${agent.padEnd(7)} ${flags}${shown}`, right)
+  t.rows.push({ key: `leg:${id}`, text, isQuiet, isHead: false, details: [], held, note, info: infoOf(leg, d, text) })
+  if (shown) t.names.add(shown)
   t.running += 1
   if (isQuiet) t.quiet += 1
   t.byRoute.set(route, (t.byRoute.get(route) || 0) + 1)
@@ -119,8 +121,8 @@ const finish = (t: Tally, notes: string[], free: string[]): Row[] => {
 }
 
 // summarize turns the tree into the band's snapshot: leaves, then each workflow's legs, then unattached dispatches.
-const summarize = (tree: Tree, nowMs: number): Snapshot => {
-  const t: Tally = { rows: [], running: 0, quiet: 0, byRoute: new Map(), seen: new Set() }
+const summarize = (tree: Tree, nowMs: number): { snap: Snapshot; names: Set<string> } => {
+  const t: Tally = { rows: [], running: 0, quiet: 0, byRoute: new Map(), seen: new Set(), names: new Set() }
   const notes: string[] = []
   for (const s of Array.isArray(tree.sessions) ? tree.sessions : []) {
     notes.push(...strings(s.notes))
@@ -140,7 +142,7 @@ const summarize = (tree: Tree, nowMs: number): Snapshot => {
   const all = Array.isArray(tree.dispatches) ? tree.dispatches : []
   for (const d of all) if (d.status === 'running' && d.id && !t.seen.has(d.id)) addLeg(t, undefined, d, nowMs, '  ')
 
-  return {
+  const snap: Snapshot = {
     running: t.running,
     quiet: t.quiet,
     lost: all.filter(d => d.status === 'lost').length,
@@ -150,6 +152,8 @@ const summarize = (tree: Tree, nowMs: number): Snapshot => {
     at: nowMs,
     error: '',
   }
+
+  return { snap, names: t.names }
 }
 
 type Local = { id: string; type: string; description: string; status: string }
@@ -157,9 +161,9 @@ type Local = { id: string; type: string; description: string; status: string }
 const LIVE = ['pending', 'running', 'waiting']
 
 // withLocal adds this session's live agents that the tree did not already list.
-const withLocal = (snap: Snapshot, agents: readonly Local[]): Snapshot => {
+const withLocal = (snap: Snapshot, listed: ReadonlySet<string>, agents: readonly Local[]): Snapshot => {
   const names = (a: Local) => plain(a.description).replace(/^[a-z0-9.-]+:\s+/i, '')
-  const extra = agents.filter(a => LIVE.includes(a.status) && !snap.rows.some(r => r.text.includes(names(a))))
+  const extra = agents.filter(a => LIVE.includes(a.status) && !listed.has(names(a)))
   const rows = extra.map(a => ({ key: `local:${plain(a.id)}`, text: line(`  ◯ ${plain(a.type).padEnd(7)} ${names(a)}`, plain(a.status)), isQuiet: false, isHead: false, details: [] }))
 
   return { ...snap, running: snap.running + extra.length, rows: [...rows, ...snap.rows] }
@@ -185,7 +189,9 @@ async function fetch($: EngineInterface, nowMs: number): Promise<Snapshot | null
   const tree = JSON.parse(out.stdout) as Tree
   if (typeof tree !== 'object' || tree === null) throw new Error('agents tree: unexpected output')
 
-  return withLocal(summarize(tree, nowMs), await $.agent.list())
+  const { snap, names } = summarize(tree, nowMs)
+
+  return withLocal(snap, names, await $.agent.list())
 }
 
 // poll reads the tree into the snapshot; a failed call keeps the last good one and marks it stale.
