@@ -4,6 +4,7 @@ Reference docs and templates for the `claude-code` harness.
 
 | Document | Purpose |
 | --- | --- |
+| [Core Concepts](reference/core-concepts.md) | Agents, runners, `FunctionTool`/`Registry`, handlers, workflow exit loops, errors, and performance |
 | [Setup & Agent Reference](reference/setup.md) | One-command bootstrap, all agent config paths, routing groups, proxy, themes, VS Code, and fast fixes |
 | [Layer Architecture](reference/layers.md) | 14-rank downward dependency rules in `internal/assets/layers.toml` and `claude-code graph check` |
 | [Plan Template](templates/plan.md) | Standard shape and YAML task block schema for dated plans in `plans/<repo>/` |
