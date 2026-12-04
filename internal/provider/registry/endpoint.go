@@ -16,9 +16,7 @@ func Endpoint(r route.Resolved, provider ProviderSpec, profile ProfileSpec) (str
 		return "", fmt.Errorf("no workspace host for %s", r.Login)
 	}
 	base := strings.ReplaceAll(template, "{host}", host)
-	u, err := url.Parse(base)
-	if base == "" || strings.Contains(base, "{") || err != nil || u.Host == "" ||
-		(u.Scheme != "https" && u.Scheme != "http") {
+	if !usableURL(base) {
 		return "", fmt.Errorf("no usable base URL for %s", r.Login)
 	}
 	base = strings.TrimRight(base, "/")
@@ -42,6 +40,12 @@ func baseTemplate(r route.Resolved, provider ProviderSpec, profile ProfileSpec) 
 		host = cmp.Or(host, strings.TrimPrefix(strings.TrimRight(profile.BaseURL, "/"), "https://"))
 	}
 	return provider.BaseURL, host
+}
+
+// usableURL is a filled template with an http(s) scheme and a host.
+func usableURL(base string) bool {
+	u, err := url.Parse(base)
+	return err == nil && !strings.Contains(base, "{") && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http")
 }
 
 func bareHost(raw string) bool {
