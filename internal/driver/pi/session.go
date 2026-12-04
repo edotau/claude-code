@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/redact"
 )
 
@@ -28,18 +28,18 @@ type session struct {
 	cmd       *exec.Cmd
 	stdin     io.WriteCloser
 	dir       string
-	spec      orch.LaunchSpec
-	plans     []orch.AbilityPlan
+	spec      subagents.LaunchSpec
+	plans     []subagents.AbilityPlan
 	scrub     *redact.Scrubber
 	stderr    tail
-	events    chan orch.StreamMsg
+	events    chan subagents.StreamMsg
 	done      chan struct{}
 	closed    chan struct{}
 	closeOnce sync.Once
 	mu        sync.Mutex // guards stdin writes and cause
 	stdinDone bool
 	cause     status.ErrorKind // why the run was ended from outside; empty when it ended on its own
-	comp      orch.Completion
+	comp      subagents.Completion
 }
 
 // tail keeps the last stderrKeep bytes written to it.
@@ -65,7 +65,7 @@ func (t *tail) String() string {
 }
 
 // launch starts cmd and the goroutines that feed the prompt, read events and watch ctx.
-func launch(ctx context.Context, cmd *exec.Cmd, dir string, spec orch.LaunchSpec, plans []orch.AbilityPlan) (*session, error) {
+func launch(ctx context.Context, cmd *exec.Cmd, dir string, spec subagents.LaunchSpec, plans []subagents.AbilityPlan) (*session, error) {
 	isolate(cmd)
 	cmd.WaitDelay = exitGrace
 	stdin, err := cmd.StdinPipe()
@@ -77,7 +77,7 @@ func launch(ctx context.Context, cmd *exec.Cmd, dir string, spec orch.LaunchSpec
 		return nil, fmt.Errorf("pi: stdout: %w", err)
 	}
 	s := &session{cmd: cmd, stdin: stdin, dir: dir, spec: spec, plans: plans, scrub: scrubber(spec.Env),
-		events: make(chan orch.StreamMsg, 256), done: make(chan struct{}), closed: make(chan struct{})}
+		events: make(chan subagents.StreamMsg, 256), done: make(chan struct{}), closed: make(chan struct{})}
 	cmd.Stderr = &s.stderr
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("pi: start %s: %w", cmd.Path, err)
@@ -163,7 +163,7 @@ func (s *session) shutdown() {
 }
 
 // emit delivers one message unless the handle was closed; a slow consumer never loses state, only stream copies.
-func (s *session) emit(m orch.StreamMsg) {
+func (s *session) emit(m subagents.StreamMsg) {
 	select {
 	case s.events <- m:
 	case <-s.closed:
@@ -219,13 +219,13 @@ func (s *session) finish(st *state) {
 			msg += ": " + tl
 		}
 	}
-	comp := orch.Completion{Trace: s.spec.Trace, Status: stat, ErrorKind: kind, Error: msg, Route: s.spec.Route,
+	comp := subagents.Completion{Trace: s.spec.Trace, Status: stat, ErrorKind: kind, Error: msg, Route: s.spec.Route,
 		Budget: s.spec.Budget, Usage: st.usage, Abilities: s.plans, At: time.Now()}
 	if stat == status.DispatchOK {
 		comp.Answer = st.text.String()
 	} else {
 		comp.PartialOutput = st.partial()
-		s.emit(orch.StreamMsg{Timestamp: time.Now(), Kind: orch.StreamError, Text: msg})
+		s.emit(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamError, Text: msg})
 	}
 	s.comp = comp
 	close(s.done)
@@ -233,7 +233,7 @@ func (s *session) finish(st *state) {
 }
 
 // Events streams normalized messages; it closes when the run ends.
-func (s *session) Events() <-chan orch.StreamMsg { return s.events }
+func (s *session) Events() <-chan subagents.StreamMsg { return s.events }
 
 // Steer sends a steering message to the running turn.
 func (s *session) Steer(_ context.Context, msg string) error {
@@ -256,12 +256,12 @@ func (s *session) Cancel(_ context.Context, phase status.CancelPhase) error {
 }
 
 // Wait returns the Completion once the run ends; a ctx expiry returns the error and leaves the run going.
-func (s *session) Wait(ctx context.Context) (orch.Completion, error) {
+func (s *session) Wait(ctx context.Context) (subagents.Completion, error) {
 	select {
 	case <-s.done:
 		return s.comp, nil
 	case <-ctx.Done():
-		return orch.Completion{Trace: s.spec.Trace, Status: status.DispatchRunning, Route: s.spec.Route}, ctx.Err()
+		return subagents.Completion{Trace: s.spec.Trace, Status: status.DispatchRunning, Route: s.spec.Route}, ctx.Err()
 	}
 }
 

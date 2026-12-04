@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -32,7 +32,7 @@ type Driver struct {
 	opts  Options
 }
 
-var _ orch.Driver = (*Driver)(nil)
+var _ subagents.Driver = (*Driver)(nil)
 
 // New builds a driver for agent that runs the Pi binary at bin.
 func New(agent route.AgentID, bin string, opts Options) (*Driver, error) {
@@ -52,7 +52,7 @@ func (d *Driver) Agent() route.AgentID { return d.agent }
 func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerPi} }
 
 // Abilities is empty: Pi is the runner of the harness's code-mode implementation, with no native feature.
-func (d *Driver) Abilities() []orch.AbilityRow { return nil }
+func (d *Driver) Abilities() []subagents.AbilityRow { return nil }
 
 // Version runs `pi --version` and returns its trimmed first line.
 func (d *Driver) Version(ctx context.Context) (string, error) {
@@ -70,7 +70,7 @@ func (d *Driver) Version(ctx context.Context) (string, error) {
 
 // Start waits for the endpoint, writes the private agent dir and launches Pi; setup faults are errors, run faults
 // arrive in the Completion.
-func (d *Driver) Start(ctx context.Context, spec orch.LaunchSpec) (orch.SessionHandle, error) {
+func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
 	keyEnv := keyEnvName(d.opts.KeyEnv, spec.Env)
 	models, err := modelsJSON(spec.Route, keyEnv)
 	if err != nil {
@@ -95,9 +95,9 @@ func (d *Driver) Start(ctx context.Context, spec orch.LaunchSpec) (orch.SessionH
 }
 
 // failed is a session that is already over, for a fault found before Pi started.
-func (d *Driver) failed(spec orch.LaunchSpec, kind status.ErrorKind, msg string) *session {
-	s := &session{events: make(chan orch.StreamMsg), done: make(chan struct{}), closed: make(chan struct{})}
-	s.comp = orch.Completion{Trace: spec.Trace, Status: status.DispatchFailed, ErrorKind: kind, Error: msg,
+func (d *Driver) failed(spec subagents.LaunchSpec, kind status.ErrorKind, msg string) *session {
+	s := &session{events: make(chan subagents.StreamMsg), done: make(chan struct{}), closed: make(chan struct{})}
+	s.comp = subagents.Completion{Trace: spec.Trace, Status: status.DispatchFailed, ErrorKind: kind, Error: msg,
 		Route: spec.Route, Budget: spec.Budget, Abilities: resolveAbilities(spec.Abilities, d.opts.CodeModeExt), At: time.Now()}
 	close(s.events)
 	close(s.done)

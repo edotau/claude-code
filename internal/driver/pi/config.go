@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
@@ -81,26 +81,26 @@ var isolation = []string{"--no-context-files", "--no-mcp", "--no-approve", "--no
 	"--no-prompt-templates", "--no-themes"}
 
 // codeAbility returns the harness code-mode plan, if one is bound, as the strongest ask (code_only over code_mode).
-func codeAbility(plans []orch.AbilityPlan) (orch.Ability, bool) {
-	found, which := false, orch.AbilityCodeMode
+func codeAbility(plans []subagents.AbilityPlan) (subagents.Ability, bool) {
+	found, which := false, subagents.AbilityCodeMode
 	for _, p := range plans {
-		if (p.Ability != orch.AbilityCodeMode && p.Ability != orch.AbilityCodeOnly) || (p.Used != orch.ViaHarness && p.Used != "") {
+		if (p.Ability != subagents.AbilityCodeMode && p.Ability != subagents.AbilityCodeOnly) || (p.Used != subagents.ViaHarness && p.Used != "") {
 			continue
 		}
 		found = true
-		if p.Ability == orch.AbilityCodeOnly {
-			which = orch.AbilityCodeOnly
+		if p.Ability == subagents.AbilityCodeOnly {
+			which = subagents.AbilityCodeOnly
 		}
 	}
 	return which, found
 }
 
 // resolveAbilities marks each harness code-mode plan applied or explains why not; others pass through unchanged.
-func resolveAbilities(plans []orch.AbilityPlan, ext string) []orch.AbilityPlan {
-	out := make([]orch.AbilityPlan, len(plans))
+func resolveAbilities(plans []subagents.AbilityPlan, ext string) []subagents.AbilityPlan {
+	out := make([]subagents.AbilityPlan, len(plans))
 	for i, p := range plans {
 		out[i] = p
-		if (p.Ability == orch.AbilityCodeMode || p.Ability == orch.AbilityCodeOnly) && (p.Used == orch.ViaHarness || p.Used == "") {
+		if (p.Ability == subagents.AbilityCodeMode || p.Ability == subagents.AbilityCodeOnly) && (p.Used == subagents.ViaHarness || p.Used == "") {
 			out[i].Applied, out[i].Reason = ext != "", ""
 			if ext == "" {
 				out[i].Reason = "code-mode extension path not configured for the pi driver"
@@ -111,7 +111,7 @@ func resolveAbilities(plans []orch.AbilityPlan, ext string) []orch.AbilityPlan {
 }
 
 // buildArgv is the whole Pi command line; the prompt goes over RPC stdin, never argv.
-func (d *Driver) buildArgv(spec orch.LaunchSpec) []string {
+func (d *Driver) buildArgv(spec subagents.LaunchSpec) []string {
 	argv := append([]string{"--mode", "rpc"}, isolation...)
 	argv = append(argv, "--provider", providerName, "--model", string(spec.Route.Model))
 	if spec.Route.Effort != "" {
@@ -129,7 +129,7 @@ func (d *Driver) buildArgv(spec orch.LaunchSpec) []string {
 	switch {
 	case bound && d.opts.CodeModeExt != "":
 		argv = append(argv, "-e", d.opts.CodeModeExt)
-		if code == orch.AbilityCodeOnly {
+		if code == subagents.AbilityCodeOnly {
 			argv = append(argv, "--no-builtin-tools")
 		}
 	case !spec.Tools:

@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // event is one JSONL record of `pi --mode rpc`; only the fields the parser reads are decoded.
@@ -61,7 +61,7 @@ type state struct {
 func newState() *state { return &state{open: map[string]bool{}} }
 
 // handle folds one raw line and returns the normalized messages it produced.
-func (s *state) handle(line []byte, now time.Time) []orch.StreamMsg {
+func (s *state) handle(line []byte, now time.Time) []subagents.StreamMsg {
 	var ev event
 	if err := json.Unmarshal(line, &ev); err != nil {
 		return nil // a non-JSON line is diagnostics, not protocol
@@ -80,28 +80,28 @@ func (s *state) handle(line []byte, now time.Time) []orch.StreamMsg {
 	return msgs
 }
 
-func (s *state) apply(ev event) []orch.StreamMsg {
+func (s *state) apply(ev event) []subagents.StreamMsg {
 	switch ev.Type {
 	case "session":
 		s.session = ev.ID
-		return []orch.StreamMsg{{Kind: orch.StreamStatus, Text: "session started"}}
+		return []subagents.StreamMsg{{Kind: subagents.StreamStatus, Text: "session started"}}
 	case "message_update":
 		return s.update(ev)
 	case "message_end":
 		return s.messageEnd(ev)
 	case "tool_execution_start":
 		s.open[ev.ToolCallID] = true
-		return []orch.StreamMsg{{Kind: orch.StreamToolUse, ToolName: ev.ToolName, Text: clip(string(ev.Args), 200)}}
+		return []subagents.StreamMsg{{Kind: subagents.StreamToolUse, ToolName: ev.ToolName, Text: clip(string(ev.Args), 200)}}
 	case "tool_execution_end":
 		delete(s.open, ev.ToolCallID)
-		return []orch.StreamMsg{{Kind: orch.StreamToolResult, ToolName: ev.ToolName, Text: toolOutcome(ev.IsError)}}
+		return []subagents.StreamMsg{{Kind: subagents.StreamToolResult, ToolName: ev.ToolName, Text: toolOutcome(ev.IsError)}}
 	case "auto_retry_start", "compaction_start", "compaction_end", "auto_retry_end":
-		return []orch.StreamMsg{{Kind: orch.StreamStatus, Text: strings.TrimSpace(ev.Type + " " + ev.Reason + ev.ErrorMessage + ev.FinalError)}}
+		return []subagents.StreamMsg{{Kind: subagents.StreamStatus, Text: strings.TrimSpace(ev.Type + " " + ev.Reason + ev.ErrorMessage + ev.FinalError)}}
 	case "response":
 		return s.response(ev)
 	case "agent_settled":
 		s.settled, s.aborted = true, ev.Aborted
-		return []orch.StreamMsg{{Kind: orch.StreamDone, Text: "settled"}}
+		return []subagents.StreamMsg{{Kind: subagents.StreamDone, Text: "settled"}}
 	}
 	return nil
 }
@@ -114,7 +114,7 @@ func toolOutcome(isErr bool) string {
 }
 
 // response handles the prompt acknowledgement; a rejected prompt never settles.
-func (s *state) response(ev event) []orch.StreamMsg {
+func (s *state) response(ev event) []subagents.StreamMsg {
 	if ev.Command != "prompt" || ev.Success == nil || *ev.Success {
 		return nil
 	}
@@ -122,10 +122,10 @@ func (s *state) response(ev event) []orch.StreamMsg {
 	if s.rejected == "" {
 		s.rejected = "pi rpc prompt rejected"
 	}
-	return []orch.StreamMsg{{Kind: orch.StreamError, Text: s.rejected}}
+	return []subagents.StreamMsg{{Kind: subagents.StreamError, Text: s.rejected}}
 }
 
-func (s *state) update(ev event) []orch.StreamMsg {
+func (s *state) update(ev event) []subagents.StreamMsg {
 	if ev.Update == nil {
 		return nil
 	}
@@ -137,26 +137,26 @@ func (s *state) update(ev event) []orch.StreamMsg {
 		}
 		s.msgDeltas = s.msgDeltas || d != ""
 		s.text.WriteString(d)
-		return []orch.StreamMsg{{Kind: orch.StreamText, Text: d}}
+		return []subagents.StreamMsg{{Kind: subagents.StreamText, Text: d}}
 	case "thinking_delta":
 		d := deltaText(ev.Update.Delta)
 		s.thinking.WriteString(d)
-		return []orch.StreamMsg{{Kind: orch.StreamThinking, Text: d}}
+		return []subagents.StreamMsg{{Kind: subagents.StreamThinking, Text: d}}
 	}
 	return nil
 }
 
-func (s *state) messageEnd(ev event) []orch.StreamMsg {
+func (s *state) messageEnd(ev event) []subagents.StreamMsg {
 	m := ev.Message
 	if m == nil || m.Role != "assistant" {
 		return nil
 	}
-	var out []orch.StreamMsg
+	var out []subagents.StreamMsg
 	if !s.msgDeltas { // some providers send the text only on message_end
 		if t := deltaText(m.Content); t != "" {
 			s.sep()
 			s.text.WriteString(t)
-			out = append(out, orch.StreamMsg{Kind: orch.StreamText, Text: t})
+			out = append(out, subagents.StreamMsg{Kind: subagents.StreamText, Text: t})
 		}
 	}
 	s.msgDeltas, s.sawAssistant = false, true
@@ -164,7 +164,7 @@ func (s *state) messageEnd(ev event) []orch.StreamMsg {
 	u := meter.Usage{InputTokens: m.Usage.Input, OutputTokens: m.Usage.Output, CacheReadTokens: m.Usage.CacheRead,
 		CacheWriteTokens: m.Usage.CacheWrite, ReasoningTokens: m.Usage.Reasoning, Requests: 1}
 	s.usage = s.usage.Add(u)
-	return append(out, orch.StreamMsg{Kind: orch.StreamUsage, Usage: &u})
+	return append(out, subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &u})
 }
 
 // sep separates one assistant message's text from the previous message's.
