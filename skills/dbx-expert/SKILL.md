@@ -98,8 +98,8 @@ comparing a gateway preview. A listed endpoint, even one marked ready, has not y
 `claude-code databricks profiles` lists profiles from `~/.databrickscfg` and the registry,
 `claude-code databricks check --profile <profile>` (or `--all`) probes one, and
 `claude-code databricks login --profile <profile> [--user]` signs in.
-The check (`internal/ops/databricks/check.go:CheckProfile`) probes SP/user OAuth and lists serving endpoints; it does not send a
-tiny streamed inference request. It can return cached models after a failed check, flagged by `cached: true` and a
+The check (`internal/ops/databricks/check.go:CheckProfile`) probes SP/user OAuth and lists serving endpoints;
+it does not send a tiny streamed inference request. It can return cached models after a failed check, flagged by `cached: true` and a
 `*` on the ready count. The listing's default TTL is 24 hours; the gateway currently ignores that freshness flag.
 
 The listing fetcher omits embeddings and marks only `READY` endpoints ready. Gateway cells currently use the
