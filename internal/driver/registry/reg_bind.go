@@ -46,6 +46,9 @@ func (g *Registry) bindNative(p *subagents.AbilityPlan, agent route.AgentID, r r
 			continue
 		}
 		why := rowMisfit(row, r)
+		if agent != r.Agent && row.Verified {
+			why = "" // another agent runs on its own route, so this route's runner and directness do not apply
+		}
 		if why == "" {
 			sw := row.Switch
 			p.Used, p.Switch, p.Applied = subagents.ViaNative, &sw, true
