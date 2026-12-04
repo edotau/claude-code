@@ -65,8 +65,10 @@ func fileLostDispatches(root string, recs []worktree.Failure) {
 		if r.Status != "lost" || r.Repo == "" || known[worktree.FailureID(worktree.FailDispatch, subject)] {
 			continue
 		}
-		_, _ = worktree.ReportFailure(root, worktree.Failure{Kind: worktree.FailDispatch, Subject: subject,
-			Summary: r.Error, Repo: r.Repo, Log: filepath.Join(paths.DispatchDir(), r.ID+".json")})
+		if _, err := worktree.ReportFailure(root, worktree.Failure{Kind: worktree.FailDispatch, Subject: subject,
+			Summary: r.Error, Repo: r.Repo, Log: filepath.Join(paths.DispatchDir(), r.ID+".json")}); err != nil {
+			return // keep the old cursor so the next scan retries; known IDs dedupe the ones already filed
+		}
 	}
 	_ = paths.AtomicWrite(cursor, []byte(strconv.FormatInt(start.UnixNano(), 10)), 0o600)
 }
