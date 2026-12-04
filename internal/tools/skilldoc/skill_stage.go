@@ -9,7 +9,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
-// StageKind is what runs a stage. These stage types live here until core/orch exists.
+// StageKind is what runs a stage. These stage types live here until they move to core/subagents.
 type StageKind string
 
 // Stage kinds.

@@ -12,7 +12,7 @@ Feature 1 (`codegraph`) built and live-verified (`platform/{fsx,paths,proc}`, `c
 
 ## Structure
 
-<!-- graph:structure:begin rules=d4804a2af7ab tree=00d50aed83ff -->
+<!-- graph:structure:begin rules=5de6b9bd0e1c tree=f94a45b711be -->
 ```text
 layers.toml (lowest rank first; [x] = holds code)
 ├── platform  rank 0  helpers and embedded data; standard library only; no internal imports
@@ -20,42 +20,42 @@ layers.toml (lowest rank first; [x] = holds code)
 │   │   ├── [x] internal/platform/fsx/  atomic write, canonical path, tree walk
 │   │   ├── [x] internal/platform/paths/  config/state/repo paths, single PLANS_DIR and PLAN_DRAFTS_DIR resolver
 │   │   ├── [x] internal/platform/proc/  processes, process groups, peer uid, start time, env scrub
-│   │   ├── [ ] internal/platform/textx/  text, frontmatter, tokenising, wrapping, secret-safe print
-│   │   ├── [ ] internal/platform/ansi/  ANSI codes, tables, themes (rank 0 so lower layers never import cli)
-│   │   ├── [ ] internal/platform/parallel/  bounded worker pool
-│   │   ├── [ ] internal/platform/httpx/  shared HTTP client helpers and timeouts
-│   │   ├── [ ] internal/platform/redact/  secret masking and redaction writers
-│   │   ├── [ ] internal/platform/shell/  command lexer and word sets
-│   │   └── [ ] internal/platform/host/  clipboard, launchd plist helpers (OS-specific, stdlib only)
+│   │   ├── [x] internal/platform/textx/  text, frontmatter, tokenising, wrapping, secret-safe print
+│   │   ├── [x] internal/platform/ansi/  ANSI codes, tables, themes (rank 0 so lower layers never import cli)
+│   │   ├── [x] internal/platform/parallel/  bounded worker pool
+│   │   ├── [x] internal/platform/httpx/  shared HTTP client helpers and timeouts
+│   │   ├── [x] internal/platform/redact/  secret masking and redaction writers
+│   │   ├── [x] internal/platform/shell/  command lexer and word sets
+│   │   └── [x] internal/platform/host/  clipboard, launchd plist helpers (OS-specific, stdlib only)
 │   └── [ ] internal/assets/**
 │       └── [ ] internal/assets/  embedded data (defaults, templates, rule files)
 ├── core  rank 1  types and interfaces only; standard library only
 │   └── [x] internal/core/**
 │       ├── [x] internal/core/graph/  node, edge, layer, violation, query types
-│       ├── [ ] internal/core/ids/  every named id type and its format
-│       ├── [ ] internal/core/status/  one status vocabulary per kind
-│       ├── [ ] internal/core/route/  Resolved route, wire, runner, tier, pool, fallback
-│       ├── [ ] internal/core/meter/  Usage, Spend, Limit, Budget, Context
-│       ├── [ ] internal/core/orch/  Run, Order, Stage, Step, Trace, Handback, Gate, Check
-│       ├── [ ] internal/core/reach/  Reach, LoginState, RouteState, Inventory, Exposure
-│       ├── [ ] internal/core/capability/  Capability, Kind, Access, ToolSpec
-│       ├── [ ] internal/core/memo/  Entry, Note, LinkRef, Op, Batch, recall request and result
-│       ├── [ ] internal/core/event/  stream event, envelope, hook input and decision types
-│       ├── [ ] internal/core/servers/  ServerSpec, ServerRuntime, Endpoint, Lease
-│       └── [ ] internal/core/loss/  what a translation or a codec could not carry
+│       ├── [x] internal/core/ids/  every named id type and its format
+│       ├── [x] internal/core/status/  one status vocabulary per kind
+│       ├── [x] internal/core/route/  Resolved route, wire, runner, tier, pool, fallback
+│       ├── [x] internal/core/meter/  Usage, Spend, Limit, Budget, Context
+│       ├── [x] internal/core/subagents/  Run, Order, Stage, Step, Trace, Handback, Gate, Check
+│       ├── [x] internal/core/reach/  Reach, LoginState, RouteState, Inventory, Exposure
+│       ├── [x] internal/core/capability/  Capability, Kind, Access, ToolSpec
+│       ├── [x] internal/core/memo/  Entry, Note, LinkRef, Op, Batch, recall request and result
+│       ├── [x] internal/core/event/  stream event, envelope, hook input and decision types
+│       ├── [x] internal/core/servers/  ServerSpec, ServerRuntime, Endpoint, Lease
+│       └── [x] internal/core/loss/  what a translation or a codec could not carry
 ├── store  rank 2  persistence primitives: sqlite, statefile, vault, ledger
 │   └── [x] internal/store/**
 │       ├── [x] internal/store/sqlite/  the one database helper
-│       ├── [ ] internal/store/statefile/  versioned JSON and JSONL state files, schema registry
-│       ├── [ ] internal/store/vault/  sealed secrets, overlays, agent records
-│       └── [ ] internal/store/ledger/  usage rows, holds, import cursors
+│       ├── [x] internal/store/statefile/  versioned JSON and JSONL state files, schema registry
+│       ├── [x] internal/store/vault/  sealed secrets, overlays, agent records
+│       └── [x] internal/store/ledger/  usage rows, holds, import cursors
 ├── observe  rank 3  measuring, never deciding: telemetry, price, budget, usageimport, audit
-│   └── [ ] internal/observe/**
-│       ├── [ ] internal/observe/telemetry/  hook and dispatch timings
-│       ├── [ ] internal/observe/price/  price rows, lookup, cost
-│       ├── [ ] internal/observe/budget/  reads limits from their homes and evaluates them
-│       ├── [ ] internal/observe/usageimport/  one normaliser per vendor transcript, plus the wire one
-│       └── [ ] internal/observe/audit/  append-only audit log
+│   └── [x] internal/observe/**
+│       ├── [x] internal/observe/telemetry/  hook and dispatch timings
+│       ├── [x] internal/observe/price/  price rows, lookup, cost
+│       ├── [x] internal/observe/budget/  reads limits from their homes and evaluates them
+│       ├── [x] internal/observe/usageimport/  one normaliser per vendor transcript, plus the wire one
+│       └── [x] internal/observe/audit/  append-only audit log
 ├── provider  rank 4  who can be reached, and how: registry, auth, inventory, routing
 │   └── [ ] internal/provider/**
 │       ├── [ ] internal/provider/registry/  providers, profiles, auth types (defaults plus overlay)
@@ -63,13 +63,18 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [ ] internal/provider/inventory/  login state, served models, what is reachable now
 │       └── [ ] internal/provider/routing/  models, table, quota, slots, classify, pick
 ├── proxy  rank 5  the model router: msg, dialect, upstream, ladder, builtin, team, session, daemon
-│   └── [ ] internal/proxy/**
-│       ├── [ ] internal/proxy/msg/  neutral message model
-│       ├── [ ] internal/proxy/dialect/  one codec per wire: anthropic, openai, responses, gemini
+│   └── [x] internal/proxy/**
+│       ├── [x] internal/proxy/msg/  neutral message model
+│       ├── [x] internal/proxy/dialect/  one codec per wire: anthropic, openai, responses, gemini
 │       ├── [ ] internal/proxy/upstream/  caller, error classifier
 │       ├── [ ] internal/proxy/ladder/  tries across hops
 │       ├── [ ] internal/proxy/builtin/  tools the proxy runs itself
-│       └── [ ] internal/proxy/daemon/  the loopback listener and its lifecycle
+│       ├── [ ] internal/proxy/daemon/  the loopback listener and its lifecycle
+│       ├── [x] internal/proxy/dialect/anthropic/
+│       ├── [x] internal/proxy/dialect/gemini/
+│       ├── [x] internal/proxy/dialect/internal/shared/
+│       ├── [x] internal/proxy/dialect/openai/
+│       └── [x] internal/proxy/dialect/responses/
 ├── tools  rank 6  what agents and the harness use: codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank
 │   ├── [x] internal/tools/*/**
 │   │   ├── [x] internal/tools/codegraph/  index, sync, queries, split, chunks
@@ -78,15 +83,17 @@ layers.toml (lowest rank first; [x] = holds code)
 │   │   ├── [x] internal/tools/codegraph/serve/  MCP server over the query type
 │   │   ├── [ ] internal/tools/toolset/  the capability list: defaults plus overlay, replace by id
 │   │   ├── [ ] internal/tools/vendorcfg/  neutral Config, one codec per vendor, TOML/JSON/YAML
-│   │   ├── [ ] internal/tools/shellwrap/  rewrite rules, decisions, the PATH shim
-│   │   ├── [ ] internal/tools/skilldoc/  parse and validate SKILL.md, stage blocks, scenarios, lifecycle
-│   │   ├── [ ] internal/tools/instruction/  rows, sections, selection, per-vendor bundle
-│   │   ├── [ ] internal/tools/mcp/  MCP servers and clients
-│   │   ├── [ ] internal/tools/web/  search and fetch
-│   │   ├── [ ] internal/tools/browser/  browser detection, setup, device hosts, WSL bridge
-│   │   └── [ ] internal/tools/pki/  corporate CA bundle and egress TLS config
-│   └── [ ] internal/bank/**
-│       └── [ ] internal/bank/  the code behind top-level memory/: notes, index, recall, jobs
+│   │   ├── [x] internal/tools/shellwrap/  rewrite rules, decisions, the PATH shim
+│   │   ├── [x] internal/tools/skilldoc/  parse and validate SKILL.md, stage blocks, scenarios, lifecycle
+│   │   ├── [x] internal/tools/instruction/  rows, sections, selection, per-vendor bundle
+│   │   ├── [x] internal/tools/mcp/  MCP servers and clients
+│   │   ├── [x] internal/tools/web/  search and fetch
+│   │   ├── [x] internal/tools/browser/  browser detection, setup, device hosts, WSL bridge
+│   │   ├── [x] internal/tools/pki/  corporate CA bundle and egress TLS config
+│   │   ├── [x] internal/tools/shellwrap/rulegen/
+│   │   └── [x] internal/tools/shellwrap/shim/
+│   └── [x] internal/bank/**
+│       └── [x] internal/bank/  the code behind top-level memory/: notes, index, recall, jobs
 ├── driver  rank 7  unified Driver interface + one per vendor CLI or server
 │   └── [ ] internal/driver/*/**
 ├── dispatch  rank 8  one dispatch: child environment, launch, live socket, takeover, envelope, contract, tree
@@ -106,12 +113,13 @@ layers.toml (lowest rank first; [x] = holds code)
 │       └── [x] cmd/claude-code/
 └── main-slim  rank 13  slim standalone binaries (.hookd <= 27 MiB, .rtkwrap < 5 ms) that never link cli or vendor SDKs
     ├── [ ] cmd/harness-hook/**
-    └── [ ] cmd/rtkwrap/**
+    └── [x] cmd/rtkwrap/**
+        └── [x] cmd/rtkwrap/
 ```
 
 ```mermaid
 flowchart TB
-  L_main_slim["13 main-slim<br/>cmd/harness-hook · cmd/rtkwrap"]
+  L_main_slim["13 main-slim ✔<br/>cmd/harness-hook · cmd/rtkwrap"]
   L_main["13 main ✔<br/>cmd/claude-code"]
   L_cli["12 cli ✔<br/>internal/cli"]
   L_ops["11 ops<br/>internal/ops · internal/pair"]
@@ -120,19 +128,25 @@ flowchart TB
   L_dispatch["8 dispatch<br/>internal/dispatch"]
   L_driver["7 driver<br/>internal/driver"]
   L_tools["6 tools ✔<br/>internal/tools · internal/bank"]
-  L_proxy["5 proxy<br/>internal/proxy"]
+  L_proxy["5 proxy ✔<br/>internal/proxy"]
   L_provider["4 provider<br/>internal/provider"]
-  L_observe["3 observe<br/>internal/observe"]
+  L_observe["3 observe ✔<br/>internal/observe"]
   L_store["2 store ✔<br/>internal/store"]
   L_core["1 core ✔<br/>internal/core"]
   L_platform["0 platform ✔<br/>internal/platform · internal/assets"]
+  L_main_slim -->|1| L_tools
   L_main -->|1| L_cli
   L_cli -->|3| L_tools
   L_cli -->|4| L_core
   L_cli -->|3| L_platform
-  L_tools -->|5| L_store
-  L_tools -->|30| L_core
-  L_tools -->|14| L_platform
+  L_tools -->|11| L_store
+  L_tools -->|47| L_core
+  L_tools -->|37| L_platform
+  L_proxy -->|55| L_core
+  L_observe -->|19| L_core
+  L_observe -->|9| L_platform
+  L_store -->|6| L_core
+  L_store -->|3| L_platform
 ```
 <!-- graph:structure:end -->
 

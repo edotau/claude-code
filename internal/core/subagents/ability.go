@@ -1,4 +1,4 @@
-package orch
+package subagents
 
 import "github.com/edotau/claude-code/internal/core/route"
 

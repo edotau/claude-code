@@ -70,7 +70,7 @@ declares = ["type", "interface", "const", "method"]
   dir   = "internal/core/meter"
   about = "Usage, Spend, Limit, Budget, Context"
   [[layer.sub]]
-  dir   = "internal/core/orch"
+  dir   = "internal/core/subagents"
   about = "Run, Order, Stage, Step, Trace, Handback, Gate, Check"
   [[layer.sub]]
   dir   = "internal/core/reach"

@@ -150,7 +150,7 @@ its neighbour.
 | Catalog | Its packages | Placed at |
 | --- | --- | --- |
 | Codegraph | `core/graph`, `tools/codegraph` | as named |
-| Orchestration | `orch` types; runner, plans, lanes, review | `core/orch`; `dispatch/`, `flow/` |
+| Orchestration | `orch` types; runner, plans, lanes, review | `core/subagents`; `dispatch/`, `flow/` |
 | Workflows | skill document, stage block, scenarios, lifecycle | `tools/skilldoc`; executed by `flow/` |
 | Access | reach, inventory, credentials, capability, vendor config | `core/reach`, `core/capability`; `provider/{registry,auth,inventory}`, `store/vault`; `tools/{toolset,vendorcfg}` |
 | Proxy and router | `route`, `routing/*`, `proxy/*`, `loss` | `core/route`, `core/loss`; `provider/routing`; `proxy/*` |

@@ -1,5 +1,5 @@
-// Package orch defines orchestration records and runtime contracts without I/O or global state.
-package orch
+// Package subagents defines orchestration records and runtime contracts without I/O or global state.
+package subagents
 
 import (
 	"time"
