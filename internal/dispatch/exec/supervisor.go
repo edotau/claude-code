@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/redact"
 )
 
 // RecordSchema is the dispatch record version written to <dir>/<DispatchID>.json.
@@ -34,6 +35,7 @@ type Supervisor struct {
 	drivers Drivers
 	sink    Sink
 	grace   time.Duration
+	scrub   *redact.Scrubber // caller-supplied secrets beyond the launch environment; nil adds none
 }
 
 // New returns a supervisor writing records under dir; sink may be nil.
@@ -76,6 +78,7 @@ type dispatchRun struct {
 	spec     subagents.LaunchSpec
 	rec      subagents.Dispatch
 	log      *os.File
+	scrub    *redact.Scrubber // nil when the dispatch has nothing to mask
 	deadline time.Time
 	ioErrs   []error
 }
@@ -95,7 +98,7 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 	}
 	start := time.Now()
 	rec, err := baseRecord(spec, hops[0], start)
-	r := &dispatchRun{sup: s, spec: spec, log: log, rec: rec}
+	r := &dispatchRun{sup: s, spec: spec, log: log, rec: rec, scrub: scrubberFor(spec.Env, s.scrub)}
 	if err != nil {
 		r.collect(fmt.Errorf("exec: start token: %w", err))
 	}
