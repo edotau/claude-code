@@ -47,7 +47,7 @@ covers opencode's models too.
 claude-code agents dispatch --background --overlay '{"agent":"opencode","provider":"databricks","profile":"auto","codemode":"on","timeout":"60m","tools":true}' - < PATH
 ```
 
-It sets `CODEMODE=on` and opencode's `OPENCODE_EXPERIMENTAL_CODE_MODE`, so rtk is off inside the run. Overlay
+It sets `CODEMODE=on` (OpenCode v2.4.4 has no `OPENCODE_EXPERIMENTAL_CODE_MODE`), so rtk is off inside the run. Overlay
 `"codemode":"only"` is not offered for opencode (it runs off with a note). Its effect on opencode's tool list is
 unverified.
 

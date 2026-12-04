@@ -141,8 +141,8 @@ generate: compile  ## Regenerate committed files: README menu image, overlay sch
 	CLAUDE_CONFIG_DIR="$(CURDIR)" $(BIN) index --write
 	@echo -e "$(C_OK)generated files refreshed; review git diff"
 
-build: install  # (dev) install + fmt + audit; SKIP_AUDIT=1 skips the audit
-	@$(MAKE) --no-print-directory fmt
+build: install  # (dev) install + format + audit; SKIP_AUDIT=1 skips the audit
+	@$(MAKE) --no-print-directory format
 	@$(if $(SKIP_AUDIT),echo -e "$(C_NOTE)audit skipped (SKIP_AUDIT)")
 	@$(if $(SKIP_AUDIT),,$(MAKE) audit)
 
