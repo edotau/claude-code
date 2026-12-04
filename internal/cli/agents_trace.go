@@ -34,10 +34,10 @@ func runAgentsTrace(_ context.Context, args []string, streams IO) int {
 		filterID = strings.TrimSpace(pos[0])
 	}
 	built := tree.Build(tree.NewReader(*dir).Read())
-	if *format == "json" {
-		return writeJSONExit(streams, built)
-	}
 	roots := buildDispatchTraceSpans(built, filterID, *limit, time.Now())
+	if *format == "json" {
+		return writeJSONExit(streams, nonNilSlice(roots))
+	}
 	if len(roots) == 0 {
 		fmt.Fprintln(streams.Out, "no matching dispatches recorded")
 		return ExitOK

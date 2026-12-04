@@ -140,10 +140,12 @@ func executeEvalDocs(
 			d := workflow.CompareEval(prev, rep)
 			item.Diff = &d
 		}
-		if save {
-			if saved, err := workflow.SaveEvalReport(stateDir, rep); err == nil {
-				item.Saved = saved
+		if save && rep.Total > 0 {
+			saved, err := workflow.SaveEvalReport(stateDir, rep)
+			if err != nil {
+				return nil, false, fmt.Errorf("save eval baseline for %s: %w", doc.Name, err)
 			}
+			item.Saved = saved
 		}
 		if rep.Failed > 0 || rep.NotRun > 0 {
 			allPassed = false

@@ -84,6 +84,9 @@ func (e *Engine) RunEval(ctx context.Context, doc *skilldoc.Doc, mode string, ex
 	if mode == "" {
 		mode = "replay"
 	}
+	if mode != "replay" && mode != "live" && mode != "all" {
+		return EvalSuiteReport{}, fmt.Errorf("eval: unsupported mode %q (want replay|live|all)", mode)
+	}
 	started := time.Now()
 	rep := EvalSuiteReport{
 		Schema: 1, Skill: doc.Name, Mode: mode, Timestamp: started.UTC(), Results: []EvalCaseReport{},
@@ -146,8 +149,11 @@ func (e *Engine) executeScenarioTarget(
 		return e.runSingleStageScenario(ctx, doc, sc)
 	}
 	rep, err := e.Run(ctx, doc, Vars(sc.Input), exec)
-	if err != nil && len(rep.Stages) == 0 {
-		return skilldoc.StepResult{}, nil, err
+	if err != nil {
+		return skilldoc.StepResult{}, rep.Stages, err
+	}
+	if rep.Status != status.WorkPassed {
+		return skilldoc.StepResult{}, rep.Stages, fmt.Errorf("workflow %s finished with status %s", rep.Name, rep.Status)
 	}
 	notRun := map[string]bool{}
 	for _, st := range rep.Stages {
