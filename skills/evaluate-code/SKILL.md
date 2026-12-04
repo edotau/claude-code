@@ -95,8 +95,8 @@ levels (`internal/platform/severity`): `rules/quality.md` → Completion.
 
 - **Report by default (owner, 2026-12-02):** a bare `review loop` runs one round, reports the findings and edits
   nothing (no simplify, no fix pass); a clean round still records the landing verdict. `--fix` fixes and reviews again
-  until clean, up to `--rounds` (default 1, owner 2026-12-04; cap 3). `--land`, `--compete`, `--phase self` and `--rounds` above 1 turn `--fix`
-  on. `--level` picks what is reported and fixed.
+  until clean, up to `--rounds` (default 1, owner 2026-12-04; cap 3). `--land`, `--compete`, `--phase self` and
+  `--rounds` above 1 turn `--fix` on. `--level` picks what is reported and fixed.
 
 - **Who runs it (owner, 2026-12-02):** while the plan has open tasks, a background `claude` subagent runs the loop in
   the lane, fixes or contests every MEDIUM+ finding, commits in-lane and hands back its ledger; main starts the next
