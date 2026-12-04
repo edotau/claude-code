@@ -94,10 +94,7 @@ func TestSecretsWithEnvKey(t *testing.T) {
 	}
 
 	// Reopening resolves the same env key and reads what was sealed.
-	s, err = vault.Open(t.Context(), vault.Options{Path: path})
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
+	s = openVault(t, vault.Options{Path: path})
 	if got, err := s.GetSecret(t.Context(), "alpha"); err != nil || got != secretValue+"alpha" {
 		t.Fatalf("GetSecret = %q, %v", got, err)
 	}

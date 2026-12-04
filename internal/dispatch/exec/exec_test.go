@@ -142,6 +142,18 @@ func TestRunRedactsEventsAndCompletion(t *testing.T) {
 	if res.Record.Status != status.DispatchFailed || res.Completion.Status != status.DispatchFailed {
 		t.Fatalf("status = %s/%s, want failed", res.Record.Status, res.Completion.Status)
 	}
+	assertMaskedResult(t, res, sup)
+	if len(sunk) != 2 || sunk[0].Text != "token is [REDACTED] ok" || string(sunk[0].Raw) != `{"text":"[REDACTED]"}` ||
+		sunk[1].Text != "echo [REDACTED]" {
+		t.Errorf("sink events not masked cleanly: %+v", sunk)
+	}
+	if names := res.Record.Launch; names == nil || strings.Join(names.EnvNames, ",") != "FIXTURE_OPAQUE,HOME" {
+		t.Errorf("launch receipt = %+v, want env names only", names)
+	}
+}
+
+func assertMaskedResult(t *testing.T, res Result, sup *Supervisor) {
+	t.Helper()
 	for name, s := range map[string]string{
 		"record error": res.Record.Error, "record partial": res.Record.PartialOutput,
 		"completion error": res.Completion.Error, "completion partial": res.Completion.PartialOutput,
@@ -158,21 +170,6 @@ func TestRunRedactsEventsAndCompletion(t *testing.T) {
 		if strings.Contains(string(data), envSecret) || strings.Contains(string(data), extraSecret) {
 			t.Errorf("%s leaks a secret:\n%s", path, data)
 		}
-	}
-	if len(sunk) != 2 {
-		t.Fatalf("sink got %d events, want 2", len(sunk))
-	}
-	if got := sunk[0].Text; got != "token is [REDACTED] ok" {
-		t.Errorf("sink text = %q", got)
-	}
-	if got := string(sunk[0].Raw); got != `{"text":"[REDACTED]"}` {
-		t.Errorf("sink raw = %s, want the masked raw still valid JSON", got)
-	}
-	if got := sunk[1].Text; got != "echo [REDACTED]" {
-		t.Errorf("sink tool text = %q", got)
-	}
-	if names := res.Record.Launch; names == nil || strings.Join(names.EnvNames, ",") != "FIXTURE_OPAQUE,HOME" {
-		t.Errorf("launch receipt = %+v, want env names only", names)
 	}
 }
 
