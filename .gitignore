@@ -8,3 +8,39 @@ settings.json
 
 # Plans stay local: their own git repo in plans/ (like memory/), never pushed
 /plans/
+
+# Claude Code runtime state when this checkout is ~/.claude (never committed)
+/.env
+/.last-cleanup
+/.last-update-result.json
+/backups/
+/cache/
+/chrome/
+/claude-code
+/daemon.log
+/daemon/
+/debug/
+/dev-mods/
+/feedback/
+/file-history/
+/history.jsonl
+/ide/
+/internal/hooks/wthook/
+/jobs/
+/mcp-needs-auth-cache.json
+/paste-cache/
+/plugins/
+/policy-limits.json*
+/projects/
+/remote-settings.json*
+/scripts/
+/session-data/
+/sessions/
+/settings.json.bak
+/settings.json.lock
+/shell-snapshots/
+/skills/dbx-expert/references/local/
+/skills/synced/
+/stats-cache.json
+/tasks/
+/telemetry/
