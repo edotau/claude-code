@@ -52,7 +52,8 @@ func fileLostDispatches(root string, recs []worktree.Failure) {
 	}
 	for _, r := range agent.RecordsSince(time.Now().Add(-24 * time.Hour)) {
 		subject := "dispatch_lost " + r.Agent + " " + r.ID
-		if r.Status != "lost" || known[worktree.FailureID(worktree.FailDispatch, subject)] {
+		// an unattributed record has no repo to fix it in, so it is never queued
+		if r.Status != "lost" || r.Repo == "" || known[worktree.FailureID(worktree.FailDispatch, subject)] {
 			continue
 		}
 		_, _ = worktree.ReportFailure(root, worktree.Failure{Kind: worktree.FailDispatch, Subject: subject,
@@ -92,12 +93,20 @@ func startLane(repo, lane, brief string, argv []string) (dir, job string, preLau
 	return dir, job, false, nil
 }
 
-// keptLane names a lane left behind by a failed launch, or "".
-func keptLane(dir string) string {
-	if dir == "" {
-		return ""
+// dropLane removes a lane whose worker never started, so the next attempt can reuse its fail-<id> name.
+func dropLane(repo, lane string) string {
+	self, err := os.Executable()
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, self, "worktree", "clean", "--force", lane)
+		cmd.Dir = repo
+		err = cmd.Run()
 	}
-	return "; lane " + dir + " kept"
+	if err != nil {
+		return "; lane " + lane + " kept (clean failed: " + err.Error() + ")"
+	}
+	return ""
 }
 
 // queueBrief is the narrow task brief of f's job.
@@ -107,11 +116,16 @@ func queueBrief(f worktree.Failure) string {
 }
 
 // launchFailed settles a failed startLane: requeue and release only when no worker can have started.
-func launchFailed(root, id, me, dir string, preLaunch bool, err error) int {
-	if preLaunch { // no worker started: requeue and release; a created lane stays for inspection
+func launchFailed(root string, f worktree.Failure, me, lane, dir string, preLaunch bool, err error) int {
+	id := f.ID
+	if preLaunch { // no worker started: drop the lane, requeue and release
+		note := ""
+		if dir != "" {
+			note = dropLane(f.Repo, lane)
+		}
 		_ = worktree.SetFailureJob(root, id, worktree.JobQueued, "")
 		_ = worktree.ReleaseFailure(root, id, me)
-		return helptext.Fail("failures claim --run: %v%s", err, keptLane(dir))
+		return helptext.Fail("failures claim --run: %v%s", err, note)
 	}
 	// a worker may be live: keep the lane, the claim and a running state so nothing relaunches it
 	_ = worktree.SetFailureJob(root, id, worktree.JobRunning, "")
@@ -120,7 +134,7 @@ func launchFailed(root, id, me, dir string, preLaunch bool, err error) int {
 
 // runFailureJob claims f, makes a lane for it and starts the background job there, recording the job id.
 func runFailureJob(root string, f worktree.Failure, session string, dry bool) int {
-	brief, lane := queueBrief(f), fmt.Sprintf("fail-%s-%d", f.ID, time.Now().Unix())
+	brief, lane := queueBrief(f), "fail-"+f.ID
 	argv := []string{"agents", "ask", "--background", "--overlay", queueOverlay, "-"}
 	if dry {
 		fmt.Printf("lane: claude-code worktree create %s\ncommand: claude-code %s  (cwd: the lane)\nbrief:\n%s", lane, strings.Join(argv, " "), brief)
@@ -139,7 +153,7 @@ func runFailureJob(root string, f worktree.Failure, session string, dry bool) in
 	}
 	dir, job, preLaunch, err := startLane(f.Repo, lane, brief, argv)
 	if err != nil {
-		return launchFailed(root, f.ID, me, dir, preLaunch, err)
+		return launchFailed(root, f, me, lane, dir, preLaunch, err)
 	}
 	if err := worktree.SetFailureJob(root, f.ID, worktree.JobRunning, job); err != nil {
 		// the worker is live: keep the claim and state so no one else takes the failure, and name the job
