@@ -3,6 +3,6 @@ export type Snapshot = { running: number; quiet: number; lost: number; routes: s
 
 declare module 'claude-code' {
   interface PluginState {
-    'agents-band': { snapshot: Snapshot | null; isOpen: boolean; expanded: string[]; polledAt: number; hasFiles: boolean }
+    'agents-band': { snapshot: Snapshot | null; isHidden: boolean; expanded: string[]; polledAt: number; hasFiles: boolean }
   }
 }

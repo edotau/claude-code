@@ -30,11 +30,8 @@ function world(on: On, reply: (n: number) => Reply | Promise<Reply>) {
 
 const start = ($: any) => $.session.start({ cwd: '/r', surface: 'terminal', isInteractive: true })
 const texts = async (ui: any) => (await ui.findAll({ type: 'Text' })).map((t: any) => t.text as string)
-const open = async ($: any) => {
-  await $.command.run({ command: 'agents-band' })
-
-  return $.ui.mount({ plugin: 'agents-band', surface: 'terminal', component: 'AbovePrompt', props: PROPS })
-}
+// open mounts the rows, which show by default while anything runs.
+const open = async ($: any) => $.ui.mount({ plugin: 'agents-band', surface: 'terminal', component: 'AbovePrompt', props: PROPS })
 
 describe('agents-band', () => {
   test('renders held files and a note once a leaf row is expanded', async ($, on) => {

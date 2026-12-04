@@ -18,6 +18,15 @@ export const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(x => 
 
 export const clip = (s: string): string => (s.length > WIDTH ? `${s.slice(0, WIDTH - 1)}…` : s)
 
+// line puts right at the band's right edge after left, clipping left so both fit (the native task-row shape).
+export const line = (left: string, right: string): string => {
+  const room = WIDTH - right.length - 1
+  if (room < 8) return clip(`${left} ${right}`)
+  const l = left.length > room ? `${left.slice(0, room - 1)}…` : left
+
+  return `${l.padEnd(room)} ${right}`
+}
+
 export const age = (ms: number): string => {
   const s = Math.max(0, Math.round(ms / 1000))
 

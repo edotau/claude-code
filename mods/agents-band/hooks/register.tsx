@@ -2,10 +2,10 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Row, Snapshot } from '../types'
-import { age, clip, pack, plain, shorten, strings } from './text'
+import { age, clip, line, pack, plain, shorten, strings } from './text'
 
 const snapshot = atom({ plugin: 'agents-band', key: 'snapshot' } as const, null)
-const isOpen = atom({ plugin: 'agents-band', key: 'isOpen' } as const, false)
+const isHidden = atom({ plugin: 'agents-band', key: 'isHidden' } as const, false)
 const expanded = atom({ plugin: 'agents-band', key: 'expanded' } as const, [] as string[])
 const polledAt = atom({ plugin: 'agents-band', key: 'polledAt' } as const, 0)
 const hasFiles = atom({ plugin: 'agents-band', key: 'hasFiles' } as const, true)
@@ -13,11 +13,11 @@ const hasFiles = atom({ plugin: 'agents-band', key: 'hasFiles' } as const, true)
 const TICK_MS = 5000
 const IDLE_MS = 30000
 const SLACK_MS = 500
-const MAX_ROWS = 12
+const MAX_ROWS = 8
 const HELD_SHOWN = 5
 const FREE_SHOWN = 20
 
-type Dispatch = { id?: string; agent?: string; route?: string; duration?: string; lastSignal?: string; status?: string; task?: string; quiet?: boolean; files?: unknown; note?: unknown }
+type Dispatch = { id?: string; agent?: string; route?: string; duration?: string; lastSignal?: string; live?: string; status?: string; task?: string; quiet?: boolean; files?: unknown; note?: unknown }
 type Leg = { id?: string; type?: string; description?: string; status?: string; dispatches?: Dispatch[]; activity?: { tool?: string }; files?: unknown }
 type Phase = { name?: string; agents?: Leg[] }
 type Flow = { name?: string; id?: string; status?: string; phases?: Phase[] }
@@ -30,17 +30,17 @@ const isIdle = (snap: Snapshot): boolean => snap.running === 0 && snap.lost === 
 
 const alert = (snap: Snapshot): string => (snap.error !== '' ? '?' : snap.quiet + snap.lost > 0 ? '!' : '')
 
-const footerLabel = (snap: Snapshot, open: boolean): string => `agents ${snap.running}${alert(snap)} ${open ? '▾' : '▸'}`
+const footerLabel = (snap: Snapshot, shown: boolean): string => `agents ${snap.running}${alert(snap)} ${shown ? '▾' : '▸'}`
 
-const bandLabel = (snap: Snapshot, open: boolean): string => (open ? 'hide agents' : `agents ${snap.running}${alert(snap)} ▸`)
+const bandLabel = (snap: Snapshot, shown: boolean): string => (shown ? 'hide agents' : `agents ${snap.running}${alert(snap)} ▸`)
 
 const hasFooterOn = (surface: string): boolean => surface === 'terminal' || surface === 'desktop'
 
-// isHidden: collapsed, and either the footer button stands in for the band or there is nothing to show.
-const isHidden = (snap: Snapshot, open: boolean, hasFooter: boolean): boolean => !open && (hasFooter || isIdle(snap))
+// isCollapsed: nothing runs, or the person hid the rows and the footer button stands in for them.
+const isCollapsed = (snap: Snapshot, shown: boolean, hasFooter: boolean): boolean => isIdle(snap) || (!shown && hasFooter)
 
 const headLine = (snap: Snapshot, nowMs: number): string =>
-  `agents: ${snap.running} running` + (snap.routes ? ` (${snap.routes})` : '') +
+  `⏺ harness · ${snap.running} running` + (snap.routes ? ` (${snap.routes})` : '') +
   (snap.quiet ? ` · ${snap.quiet} quiet` : '') + (snap.lost ? ` · ${snap.lost} lost` : '') +
   (snap.error !== '' ? ` · stale ${age(nowMs - snap.at)}` : '')
 
@@ -70,14 +70,14 @@ type Tally = { rows: Raw[]; running: number; quiet: number; byRoute: Map<string,
 const addLeg = (t: Tally, leg: Leg | undefined, d: Dispatch | undefined, nowMs: number, indent: string): void => {
   const route = routeOf(d) || 'here'
   const isQuiet = d !== undefined && d.quiet === true
-  const life = d ? (isQuiet ? `quiet ${sinceIso(d.lastSignal, nowMs)}` : `last=${sinceIso(d.lastSignal, nowMs)}`) : plain(leg && leg.activity && leg.activity.tool)
+  const life = d ? (isQuiet ? `quiet ${sinceIso(d.lastSignal, nowMs)}` : plain(d.live) || `last event ${sinceIso(d.lastSignal, nowMs)} ago`) : plain(leg && leg.activity && leg.activity.tool)
   const agent = plain(d && d.agent) || plain(leg && leg.type) || '?'
   const held = [...new Set([...strings(leg && leg.files), ...strings(d && d.files)])]
   const note = plain(d && d.note)
   const flags = (held.length ? `${held.length}f ` : '') + (note ? '✎ ' : '')
-  const text = `${agent.padEnd(8)}${route.padEnd(6)}${plain(d && d.duration).padEnd(7)}${life.padEnd(11)}${flags}${what(leg, d)}`
+  const right = [plain(d && d.duration), life].filter(x => x !== '').join(' · ')
   const id = plain(d && d.id) || plain(leg && leg.id) || String(t.rows.length)
-  t.rows.push({ key: `leg:${id}`, text: `${indent}${text}`, isQuiet, isHead: false, details: [], held, note })
+  t.rows.push({ key: `leg:${id}`, text: line(`${indent}◯ ${agent.padEnd(7)} ${flags}${what(leg, d)}`, right), isQuiet, isHead: false, details: [], held, note })
   t.running += 1
   if (isQuiet) t.quiet += 1
   t.byRoute.set(route, (t.byRoute.get(route) || 0) + 1)
@@ -148,7 +148,7 @@ const LIVE = ['pending', 'running', 'waiting']
 const withLocal = (snap: Snapshot, agents: readonly Local[]): Snapshot => {
   const names = (a: Local) => plain(a.description).replace(/^[a-z0-9.-]+:\s+/i, '')
   const extra = agents.filter(a => LIVE.includes(a.status) && !snap.rows.some(r => r.text.includes(names(a))))
-  const rows = extra.map(a => ({ key: `local:${plain(a.id)}`, text: `  ${plain(a.type).padEnd(8)}${'here'.padEnd(6)}${''.padEnd(7)}${plain(a.status).padEnd(11)}${names(a)}`, isQuiet: false, isHead: false, details: [] }))
+  const rows = extra.map(a => ({ key: `local:${plain(a.id)}`, text: line(`  ◯ ${plain(a.type).padEnd(7)} ${names(a)}`, plain(a.status)), isQuiet: false, isHead: false, details: [] }))
 
   return { ...snap, running: snap.running + extra.length, rows: [...rows, ...snap.rows] }
 }
@@ -198,7 +198,7 @@ async function tick($: EngineInterface, force: boolean): Promise<void> {
   inFlight = true
   try {
     const snap = await read($, snapshot)
-    const live = (snap !== null && !isIdle(snap)) || (await read($, isOpen)) || (await $.agent.list()).some(a => LIVE.includes(a.status))
+    const live = (snap !== null && !isIdle(snap)) || (await $.agent.list()).some(a => LIVE.includes(a.status))
     const wait = live ? TICK_MS : IDLE_MS
     if (force || (await $.clock.now()) - (await read($, polledAt)) >= wait - SLACK_MS) await poll($)
   } catch {
@@ -248,10 +248,10 @@ async function list($: EngineInterface, ui: Ui, snap: Snapshot, tail: RenderChil
 
 const flip = async ($: EngineInterface): Promise<boolean> => {
   try {
-    const open = await update($, isOpen, v => !v)
-    if (open) void tick($, true)
+    const shown = !(await update($, isHidden, v => !v))
+    if (shown) void tick($, true)
 
-    return open
+    return shown
   } catch {
     return false
   }
@@ -261,7 +261,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     inFlight = false
     try {
-      await $.command.register({ name: 'agents-band', description: 'Expand or collapse the running-agents list' })
+      await $.command.register({ name: 'agents-band', description: 'Show or hide the running-agents rows' })
     } catch {
       // without the command the band still works from its button
     }
@@ -274,7 +274,7 @@ export const register: Register = on => {
   on('command.run', { command: 'agents-band' }, async $ => {
     const open = await flip($)
 
-    return { text: open ? 'agents list expanded' : 'agents list collapsed' }
+    return { text: open ? 'agents rows shown' : 'agents rows hidden' }
   })
 
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
@@ -282,7 +282,7 @@ export const register: Register = on => {
     const rest = await next(e)
     if (snap === null || isIdle(snap)) return rest
     const { Box, Button, Text } = $.ui.resolve(e)
-    const label = footerLabel(snap, await read($, isOpen))
+    const label = footerLabel(snap, !(await read($, isHidden)))
 
     return <Box><Button key="agents" label={label} onPress={() => flip($)} /><Text> </Text>{rest}</Box>
   })
@@ -290,12 +290,12 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const snap = await read($, snapshot)
     if (e.props.hasSurvey || snap === null) return next(e)
-    const open = await read($, isOpen)
+    const shown = !(await read($, isHidden))
     const hasFooter = hasFooterOn(e.surface)
-    if (isHidden(snap, open, hasFooter)) return next(e)
+    if (isCollapsed(snap, shown, hasFooter)) return next(e)
     const ui = $.ui.resolve(e)
-    const btn = <ui.Button key="agents" label={bandLabel(snap, open)} onPress={() => flip($)} />
+    const btn = <ui.Button key="agents" label={bandLabel(snap, shown)} onPress={() => flip($)} />
 
-    return open ? list($, ui, snap, hasFooter ? null : btn) : <ui.Box>{btn}</ui.Box>
+    return shown ? list($, ui, snap, hasFooter ? null : btn) : <ui.Box>{btn}</ui.Box>
   })
 }
