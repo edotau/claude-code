@@ -259,13 +259,14 @@ func (c *CachedSearcher) Search(ctx context.Context, req SearchRequest) (SearchR
 	if err != nil {
 		return resp, err
 	}
+	storedAt := time.Now()
 	c.mu.Lock()
 	for k, e := range c.entries {
-		if !now.Before(e.expires) {
+		if !storedAt.Before(e.expires) {
 			delete(c.entries, k)
 		}
 	}
-	c.entries[key] = cacheEntry{resp: cloneSearchResponse(resp), expires: now.Add(c.ttl)}
+	c.entries[key] = cacheEntry{resp: cloneSearchResponse(resp), expires: storedAt.Add(c.ttl)}
 	c.mu.Unlock()
 	return resp, nil
 }
