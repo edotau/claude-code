@@ -30,7 +30,7 @@ func NewDatabricksVerb() Verb {
 var dbxValueFlags = []string{"profile", "format", "port", "vault", "config", "remote", "out", "auth"}
 
 func runDatabricks(ctx context.Context, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+	spec := subVerbSpec{
 		name:       "databricks",
 		valueFlags: dbxValueFlags,
 		subs: map[string]subVerbHandler{
@@ -43,12 +43,22 @@ func runDatabricks(ctx context.Context, args []string, streams IO) int {
 			"export":   runDbxExport,
 			"import":   runDbxImport,
 		},
-		usage: printDbxUsage,
-	})
+		usage:    printDbxUsage,
+		fallback: runDbxLaunch,
+	}
+	// A first word that is no subcommand is the model of a launch: `databricks claude-opus-5-5`.
+	sub, _, help := extractSubcommand(args, dbxValueFlags)
+	if sub != "" && sub != "help" && !help && spec.subs[sub] == nil {
+		return runDbxLaunch(ctx, args, streams)
+	}
+	return dispatchSubVerb(ctx, args, streams, spec)
 }
 
 func printDbxUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code databricks <subcommand> [flags]")
+	fmt.Fprintln(w, "Usage: claude-code databricks [MODEL] [--profile P] [--dry-run] [-- claude args]")
+	fmt.Fprintln(w, "       claude-code databricks <subcommand> [flags]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Bare, or with a MODEL, launches Claude Code on a Databricks profile.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  profiles  list profiles from ~/.databrickscfg and the registry")

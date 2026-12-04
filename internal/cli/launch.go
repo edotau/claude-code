@@ -231,7 +231,9 @@ func firstDbxProfile(ctx context.Context, vaultPath string) (route.ProfileID, er
 	}
 	profiles := reg.DatabricksProfiles()
 	if len(profiles) == 0 {
-		return "", errors.New("no Databricks profile in the provider registry; pass --profile")
+		// Routing reads registry profiles only; a ~/.databrickscfg section becomes one through import.
+		return "", errors.New("no Databricks profile in the provider registry; add yours with " +
+			"`claude-code databricks import ~/.databrickscfg --apply`")
 	}
 	return profiles[0].ID, nil
 }

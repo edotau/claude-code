@@ -13,7 +13,7 @@ sign-off to begin test suites.
 
 ## Structure
 
-<!-- graph:structure:begin rules=dd3caf2c2383 tree=a6c4a41e63bf -->
+<!-- graph:structure:begin rules=dd3caf2c2383 tree=c69498cb440a -->
 ```text
 layers.toml (lowest rank first; [x] = holds code)
 ├── platform  rank 0  helpers and embedded data; standard library only; no internal imports
@@ -117,6 +117,7 @@ layers.toml (lowest rank first; [x] = holds code)
 │   └── [x] internal/dispatch/**
 │       ├── [x] internal/dispatch/contract/
 │       ├── [x] internal/dispatch/exec/
+│       ├── [x] internal/dispatch/launch/
 │       ├── [x] internal/dispatch/live/
 │       └── [x] internal/dispatch/tree/
 ├── flow  rank 9  orders, stages, gates, plans, lanes, merge train, review loop
@@ -201,14 +202,14 @@ flowchart TB
   L_main -->|1| L_cli
   L_cli -->|19| L_ops
   L_cli -->|10| L_flow
-  L_cli -->|5| L_dispatch
+  L_cli -->|6| L_dispatch
   L_cli -->|8| L_driver
   L_cli -->|15| L_tools
   L_cli -->|7| L_proxy
-  L_cli -->|24| L_provider
+  L_cli -->|27| L_provider
   L_cli -->|3| L_observe
-  L_cli -->|7| L_store
-  L_cli -->|29| L_core
+  L_cli -->|8| L_store
+  L_cli -->|30| L_core
   L_cli -->|49| L_platform
   L_ops -->|9| L_tools
   L_ops -->|22| L_provider
@@ -226,9 +227,10 @@ flowchart TB
   L_flow -->|73| L_core
   L_flow -->|36| L_platform
   L_dispatch -->|2| L_proxy
+  L_dispatch -->|2| L_provider
   L_dispatch -->|1| L_store
-  L_dispatch -->|54| L_core
-  L_dispatch -->|8| L_platform
+  L_dispatch -->|56| L_core
+  L_dispatch -->|9| L_platform
   L_driver -->|61| L_core
   L_driver -->|11| L_platform
   L_tools -->|11| L_store
