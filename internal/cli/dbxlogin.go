@@ -55,7 +55,9 @@ func printDbxSignInURL(w io.Writer, authURL string, port int) {
 // The ssh session stays up until ctx ends so the forward outlives the browser launch.
 func startRemoteOpen(ctx context.Context, streams IO, host string, port int, authURL string) {
 	fmt.Fprintf(streams.Err, "Opening the sign-in URL in %s's browser (forwarding port %d back here)...\n", host, port)
-	far := []string{"sh", "-c", `claude-code databricks open-url "$1"; exec sleep 900`, "sh", authURL}
+	// ssh runs a non-login shell, so the install dirs that login profiles add to PATH are added here.
+	far := []string{"sh", "-c", `PATH="$HOME/.local/bin:$HOME/.claude/bin:$PATH" claude-code databricks open-url "$1"; exec sleep 900`,
+		"sh", authURL}
 	go func() {
 		client := remote.New(remote.Options{})
 		res, err := client.RunForward(ctx, remote.Machine{DNSName: host, Name: host}, port, far,
