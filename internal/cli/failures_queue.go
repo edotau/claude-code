@@ -29,14 +29,26 @@ func queueSweep(root string) {
 		if f.State != worktree.JobRunning || f.Job == "" {
 			continue
 		}
-		if rec, err := agent.LoadRecord(f.Job); err == nil && !rec.Alive() {
-			state := worktree.JobFailed
-			if rec.Status == "ok" {
-				state = worktree.JobLanded
-			}
-			_ = worktree.SetFailureJob(root, f.ID, state, f.Job)
+		rec, err := agent.LoadRecord(f.Job)
+		if err != nil || rec.Alive() {
+			continue
 		}
+		switch {
+		case rec.Status != "ok":
+			_ = worktree.SetFailureJob(root, f.ID, worktree.JobFailed, f.Job)
+		case laneLanded(rec.Repo, "fail-"+f.ID):
+			_ = worktree.SetFailureJob(root, f.ID, worktree.JobLanded, f.Job)
+		} // an ok job whose lane is not yet merged stays running until it lands
 	}
+}
+
+// laneLanded reports whether branch worktree-<lane> is an ancestor of HEAD in repo (merged, not just dispatched).
+func laneLanded(repo, lane string) bool {
+	if repo == "" {
+		return false
+	}
+	cmd := exec.CommandContext(context.Background(), "git", "-C", repo, "merge-base", "--is-ancestor", "worktree-"+lane, "HEAD")
+	return cmd.Run() == nil
 }
 
 // fileLostDispatches files each lost dispatch record of the last day once, unless recs already hold it.
@@ -75,7 +87,19 @@ func startLane(lane, brief string, argv []string) (dir, job string, err error) {
 	if err != nil || m == nil {
 		return dir, "", fmt.Errorf("agents ask --background: %v %s", err, out)
 	}
+	if job = string(m[1]); job == "" {
+		return dir, "", fmt.Errorf("agents ask --background: no job id in %q", out)
+	}
 	return dir, job, nil
+}
+
+// removeLane removes lane via worktree clean; without --force it refuses a lane holding unmerged work.
+func removeLane(lane string) {
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	_ = exec.CommandContext(context.Background(), self, "worktree", "clean", lane).Run()
 }
 
 // queueBrief is the narrow task brief of f's job.
@@ -103,17 +127,18 @@ func runFailureJob(root string, f worktree.Failure, session string, dry bool) in
 		fmt.Fprintf(os.Stderr, "held by %s\n", holder)
 		return helptext.ExitAuth
 	}
-	fail := func(err error) int {
-		_ = worktree.SetFailureJob(root, f.ID, worktree.JobFailed, "")
+	dir, job, err := startLane(lane, brief, argv)
+	if err != nil { // no job started: drop the new lane and requeue so the next claim --run can retry
+		if dir != "" {
+			removeLane(lane)
+		}
+		_ = worktree.SetFailureJob(root, f.ID, worktree.JobQueued, "")
 		_ = worktree.ReleaseFailure(root, f.ID, me)
 		return helptext.Fail("failures claim --run: %v", err)
 	}
-	dir, job, err := startLane(lane, brief, argv)
-	if err != nil {
-		return fail(err)
-	}
 	if err := worktree.SetFailureJob(root, f.ID, worktree.JobRunning, job); err != nil {
-		return fail(err)
+		// the worker is live: keep the claim and state so no one else takes the failure, and name the job
+		return helptext.Fail("failures claim --run: job %s started in %s but recording it failed: %v", job, dir, err)
 	}
 	fmt.Printf("job %s started in %s\n", job, dir)
 	return 0

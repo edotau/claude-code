@@ -183,7 +183,7 @@ func failuresClaim(root string, args []string) int {
 	fs := helptext.NewFlagSet("failures claim", helptext.Page{Usage: "claude-code failures claim <id> [--session <id>] [--run [--dry-run]]",
 		About: "Claim a failure and print its fix command; a held one exits 3 naming the holder. --run starts a background job in a fresh lane."})
 	run := fs.Bool("run", false, "queue: write a brief from the record and start a background job in a new lane")
-	dry := fs.Bool("dry-run", false, "with --run: print the brief and commands, claim and start nothing")
+	dry := fs.Bool("dry-run", false, "implies --run: print the brief and commands, claim and start nothing")
 	session := fs.String("session", "", "claimant (default: $"+paths.SessionIDEnv+", else this shell)")
 	id, args := leadingID(args)
 	if code, stop := helptext.Parse(fs, args); stop {
@@ -197,14 +197,20 @@ func failuresClaim(root string, args []string) int {
 	if code != 0 {
 		return code
 	}
-	if *run {
+	if *run || *dry { // --dry-run implies --run, so a dry run never writes a brief or takes a claim
 		return runFailureJob(root, f, failureSession(*session), *dry)
 	}
+	return claimAndPrintFix(root, f, failureSession(*session))
+}
+
+// claimAndPrintFix writes f's brief, claims f for session and prints its fix command, or exits 3 naming the holder.
+func claimAndPrintFix(root string, f worktree.Failure, session string) int {
+	id := f.ID
 	fix, brief, err := failureFix(f) // before the claim, so a failed write never leaves one held
 	if err != nil {
 		return helptext.Fail("failures claim: %v", err)
 	}
-	me := worktree.SessionSlug(failureSession(*session))
+	me := worktree.SessionSlug(session)
 	holder, err := worktree.ClaimFailure(root, id, me)
 	if err != nil || holder != me {
 		if brief != "" {
