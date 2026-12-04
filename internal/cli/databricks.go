@@ -246,7 +246,7 @@ func runDbxLogin(ctx context.Context, args []string, streams IO) int {
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
 		"claude-code databricks login [--profile P] [--user] [--port N] [--format text|json]\n"+
-			"       [--no-browser | --paste | --remote HOST]"))
+			"       [--no-browser | --paste | --remote HOST]   (REMOTE_HOST sets the default --remote)"))
 	if code != -1 {
 		return code
 	}
@@ -259,7 +259,8 @@ func runDbxLogin(ctx context.Context, args []string, streams IO) int {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	mode := dbxLoginMode{noBrowser: opts.NoBrowser, paste: *paste, remote: strings.TrimSpace(*remote), port: dbxLoginPort(opts.Port)}
+	host := loginRemote(ctx, *remote, opts.NoBrowser || *paste, *vaultPath)
+	mode := dbxLoginMode{noBrowser: opts.NoBrowser, paste: *paste, remote: host, port: dbxLoginPort(opts.Port)}
 	if opts.OpenURL = mode.opener(ctx, streams); opts.OpenURL != nil {
 		opts.Port = mode.port
 	}

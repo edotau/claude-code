@@ -51,6 +51,26 @@ func printDbxSignInURL(w io.Writer, authURL string, port int) {
 	fmt.Fprintf(w, "From another machine, forward the callback first: ssh -L %d:127.0.0.1:%d %s\n", port, port, host)
 }
 
+// loginRemoteVar names the ssh host whose browser sign-ins open on by default (env, else vault env).
+const loginRemoteVar = "REMOTE_HOST"
+
+// loginRemote is --remote, else REMOTE_HOST (env, then vault env) unless --no-browser or --paste; "" opens locally.
+func loginRemote(ctx context.Context, flagHost string, otherFlow bool, vaultPath string) string {
+	if host := strings.TrimSpace(flagHost); host != "" || otherFlow {
+		return host
+	}
+	if host := strings.TrimSpace(os.Getenv(loginRemoteVar)); host != "" {
+		return host
+	}
+	store, err := openVaultStore(ctx, vaultPath)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = store.Close() }()
+	host, _, _ := store.GetEnv(loginRemoteVar) // a vault read error leaves the local browser, the old default
+	return strings.TrimSpace(host)
+}
+
 // startRemoteOpen opens authURL in host's browser while a reverse forward carries the callback port back here.
 // The ssh session stays up until ctx ends so the forward outlives the browser launch.
 func startRemoteOpen(ctx context.Context, streams IO, host string, port int, authURL string) {

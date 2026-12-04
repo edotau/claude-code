@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
@@ -77,37 +78,57 @@ func (a *Acquirer) m2mInputs(ctx context.Context, profile registry.ProfileSpec) 
 	if err != nil {
 		return m2mInputs{}, err
 	}
-	if in.host != "" && in.clientID != "" && in.secret != "" {
+	if in.complete() == nil {
 		return in, nil
 	}
-	section, err := a.cfgSection(firstNonEmpty(optionString("cli_profile", profile.Options), string(profile.ID)))
+	cfg, err := a.databricksConfig()
 	if err != nil {
 		return m2mInputs{}, err
 	}
+	section, _ := cfg.Section(firstNonEmpty(optionString("cli_profile", profile.Options), string(profile.ID)))
 	in.secret = firstNonEmpty(in.secret, section.ClientSecret)
 	in.host = firstNonEmpty(in.host, normalizeHost(section.Host))
 	in.clientID = firstNonEmpty(in.clientID, section.ClientID)
+	if in.clientID == "" && in.host != "" {
+		if in, err = a.siblingClient(ctx, profile, cfg, in); err != nil {
+			return m2mInputs{}, err
+		}
+	}
+	return in, in.complete()
+}
+
+// complete names the first input no source supplied.
+func (in m2mInputs) complete() error {
 	missing := [][2]string{{"workspace host", in.host}, {"client id", in.clientID}, {"client secret", in.secret}}
 	for _, field := range missing {
 		if field[1] == "" {
-			return m2mInputs{}, fmt.Errorf("no %s in the registry, vault or databricks config: %w", field[0], ErrNoCredential)
+			return fmt.Errorf("no %s in the registry, vault or databricks config: %w", field[0], ErrNoCredential)
 		}
 	}
-	return in, nil
+	return nil
 }
 
-// cfgSection reads one named section; a missing file or section yields an empty section.
-func (a *Acquirer) cfgSection(name string) (DBXSection, error) {
+// siblingClient borrows the service principal another profile on the same workspace names, with its secret.
+func (a *Acquirer) siblingClient(
+	ctx context.Context, profile registry.ProfileSpec, cfg DBXConfig, in m2mInputs,
+) (m2mInputs, error) {
+	sibling, ok := cfg.ClientOnHost(in.host)
+	if !ok {
+		return in, nil
+	}
+	in.clientID = sibling.ClientID
+	secret, _, err := a.vaultFirst(ctx, registry.SecretName(profile.Provider, route.ProfileID(sibling.Name), "M2M"))
+	in.secret = firstNonEmpty(in.secret, secret, sibling.ClientSecret)
+	return in, err
+}
+
+// databricksConfig reads the config file; a missing file is an empty config.
+func (a *Acquirer) databricksConfig() (DBXConfig, error) {
 	path, err := a.cfgPath()
 	if err != nil {
-		return DBXSection{}, err
+		return DBXConfig{}, err
 	}
-	cfg, err := LoadDatabricksConfig(path)
-	if err != nil {
-		return DBXSection{}, err
-	}
-	section, _ := cfg.Section(name)
-	return section, nil
+	return LoadDatabricksConfig(path)
 }
 
 // postToken sends one form POST to a token endpoint; basic auth is used when clientSecret is non-empty.

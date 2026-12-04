@@ -124,11 +124,25 @@ func (a *Acquirer) Acquire(
 	case reach.AuthM2M:
 		return a.m2m(ctx, provider, profile)
 	case reach.AuthOAuth:
-		return a.oauth(ctx, provider, profile)
+		return a.oauthOrM2M(ctx, provider, profile)
 	case reach.AuthCLI:
 		return a.cli(ctx, provider, profile)
 	}
 	return Token{}, fmt.Errorf("auth: %s: unknown auth kind %q", profile.Login(), profile.Auth)
+}
+
+// oauthOrM2M falls back to the workspace's service principal when the user login cannot refresh (off VPN, lapsed).
+func (a *Acquirer) oauthOrM2M(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
+) (Token, error) {
+	token, err := a.oauth(ctx, provider, profile)
+	if err == nil || ctx.Err() != nil {
+		return token, err
+	}
+	if sp, spErr := a.m2m(ctx, provider, profile); spErr == nil {
+		return sp, nil
+	}
+	return token, err
 }
 
 // withParent fills the fields a hand-built profile may lack; registry lookups already carry them.
