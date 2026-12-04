@@ -1,0 +1,177 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/observe/price"
+	"github.com/edotau/claude-code/internal/ops/usage"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/store/ledger"
+)
+
+// NewUsageVerb returns the top-level "usage" verb for token and cost reports over the usage ledger.
+func NewUsageVerb() Verb {
+	return Verb{
+		Name:    "usage",
+		Summary: "token and cost reports from the usage ledger; sync imports",
+		Run:     runUsage,
+	}
+}
+
+var usageValueFlags = []string{"since", "agent", "provider", "format"}
+
+const usageReportLine = "claude-code usage [--since 7d|30d|YYYY-MM-DD] [--cost] [--agent A]" +
+	" [--provider P] [--format text|json]"
+
+func runUsage(ctx context.Context, args []string, streams IO) int {
+	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+		name:       "usage",
+		valueFlags: usageValueFlags,
+		subs:       map[string]subVerbHandler{"sync": runUsageSync},
+		fallback:   runUsageReport,
+		usage:      printUsageVerbUsage,
+	})
+}
+
+func printUsageVerbUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: "+usageReportLine)
+	fmt.Fprintln(w, "       claude-code usage sync [--format text|json]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "  (default)  report tokens by agent; --cost shows the per-day cost table")
+	fmt.Fprintln(w, "  sync       index the ledger log and import agent session usage")
+}
+
+// openUsageLedger opens (or creates) the usage ledger under <StateDir>/usage/.
+func openUsageLedger(ctx context.Context) (*ledger.Store, error) {
+	dir := filepath.Join(paths.StateDir(), "usage")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, fmt.Errorf("create usage directory %q: %w", dir, err)
+	}
+	return ledger.Open(ctx, filepath.Join(dir, "ledger.db"), filepath.Join(dir, "ledger.jsonl"))
+}
+
+type usageReportArgs struct {
+	since, agent, provider, format string
+	cost                           bool
+}
+
+func runUsageReport(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("usage", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var a usageReportArgs
+	fs.StringVar(&a.since, "since", "7d", "window start: Nd (days back) or YYYY-MM-DD")
+	fs.BoolVar(&a.cost, "cost", false, "show the per-day billed/shadow cost table")
+	fs.StringVar(&a.agent, "agent", "", "filter by agent")
+	fs.StringVar(&a.provider, "provider", "", "filter by provider")
+	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, printUsageVerbUsage)
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "usage", pos, a.format); code != -1 {
+		return code
+	}
+	since, err := parseUsageSince(a.since, time.Now())
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code usage: %v\n", err)
+		return ExitUsage
+	}
+	store, err := openUsageLedger(ctx)
+	if err != nil {
+		return failRuntime(streams, "usage", err)
+	}
+	defer func() { _ = store.Close() }()
+	filter := ledger.Filter{Since: since, Agent: a.agent, Provider: a.provider}
+	report, err := usage.Report(ctx, store, filter)
+	if err != nil {
+		return failRuntime(streams, "usage", err)
+	}
+	return renderUsageReport(streams, report, a)
+}
+
+func renderUsageReport(streams IO, report usage.CostReport, a usageReportArgs) int {
+	if a.format == "json" {
+		data, err := usage.FormatReportJSON(report)
+		if err != nil {
+			return failRuntime(streams, "usage", err)
+		}
+		_, _ = streams.Out.Write(data)
+		return ExitOK
+	}
+	fmt.Fprintf(streams.Out, "since %s  calls: %d  billed: %s  shadow: %s\n",
+		report.Since.Local().Format("2006-01-02"), report.Usage.Requests,
+		report.BilledMicros.FormatUSD(), report.ShadowMicros.FormatUSD())
+	if len(report.Rollups) == 0 {
+		fmt.Fprintln(streams.Out, "no usage recorded (run 'claude-code usage sync')")
+		return ExitOK
+	}
+	if a.cost {
+		writeLine(streams.Out, usage.FormatReportTable(report))
+		return ExitOK
+	}
+	writeLine(streams.Out, usage.FormatGroupTable(report.ByAgent, "agent", 80))
+	return ExitOK
+}
+
+// parseUsageSince accepts "Nd" (N days before now, at local midnight) or an ISO date "YYYY-MM-DD".
+func parseUsageSince(raw string, now time.Time) (time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	if days, ok := strings.CutSuffix(raw, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n <= 0 {
+			return time.Time{}, fmt.Errorf("invalid --since %q (want Nd or YYYY-MM-DD)", raw)
+		}
+		y, m, d := now.AddDate(0, 0, -n).Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, now.Location()).UTC(), nil
+	}
+	t, err := time.ParseInLocation("2006-01-02", raw, now.Location())
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalid --since %q (want Nd or YYYY-MM-DD)", raw)
+	}
+	return t.UTC(), nil
+}
+
+func runUsageSync(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("usage sync", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, usageLine("claude-code usage sync [--format text|json]"))
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "usage sync", pos, *format); code != -1 {
+		return code
+	}
+	store, err := openUsageLedger(ctx)
+	if err != nil {
+		return failRuntime(streams, "usage sync", err)
+	}
+	defer func() { _ = store.Close() }()
+	table, err := price.LoadJSON(assets.PriceDefaults())
+	if err != nil {
+		table = nil // usage.Sync falls back to price.DefaultTable
+	}
+	summary, err := usage.Sync(ctx, store, table, nil)
+	if err != nil {
+		return failRuntime(streams, "usage sync", err)
+	}
+	if *format == "json" {
+		data, err := usage.FormatSyncJSON(summary)
+		if err != nil {
+			return failRuntime(streams, "usage sync", err)
+		}
+		_, _ = streams.Out.Write(data)
+		return ExitOK
+	}
+	writeLine(streams.Out, usage.FormatSyncTable(summary))
+	return ExitOK
+}
