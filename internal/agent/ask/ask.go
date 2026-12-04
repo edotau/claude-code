@@ -210,7 +210,6 @@ func takeConfig(r *askRun, ov, typed agentconfig.Overlay) error {
 	fr := flagRoute(c)
 	r.flagRoute = !fr.IsZero()
 	cmdTyped := r.hasTypedOverlay()
-	fence := !cmdTyped && proc.Value(r.ctx, route.OverlayVar) != "" // inherited from a parent dispatch
 	r.typedOv = typed
 	if cmdTyped {
 		if err := flagConflict(r.keys, c, f.identity, fr, typed); err != nil {
@@ -219,12 +218,25 @@ func takeConfig(r *askRun, ov, typed agentconfig.Overlay) error {
 		r.ovTyped = true
 		r.projected = typeOverlay(r.keys, typed, nil, true)
 	}
-	if r.flagRoute && !fence && (!cmdTyped || typed.Provider == "") { // a stored unit yields; a typed one agreed
+	if (r.flagRoute || c.native) && (!cmdTyped || typed.Provider == "") { // typed route flags or --native override a stored unit
 		r.ov, r.inherited = r.ov.WithoutRoute(), r.inherited.WithoutRoute()
+		r.ctx = dropStoredRoute(r.ctx)
 	}
 	r.projected = append(r.projected, typeInherited(r.keys, r.ov, nil)...)
 	r.ov.Fold(r.keys) // what is left untyped: the stored layer's settings
 	return nil
+}
+
+// dropStoredRoute clears any route unit in ctx's $COWORKER_OVERLAY while keeping its non-route keys.
+func dropStoredRoute(ctx context.Context) context.Context {
+	if proc.Value(ctx, route.OverlayVar) == "" {
+		return ctx
+	}
+	ov, err := agentconfig.LoadOverlayContext(ctx, "", nil)
+	if err != nil || !ov.Routed() {
+		return ctx
+	}
+	return withValues(ctx, proc.Values{route.OverlayVar: ov.WithoutRoute().Doc()})
 }
 
 // typeInherited types ov's run keys none typed holds (retype: keys a --retry re-sets over the record).
@@ -429,8 +441,6 @@ func (r *askRun) checkArm() (int, bool) {
 		fallback, c.fallback = route.FallbackNone, route.FallbackNone
 	}
 	moves := r.typedStart(value, fallback)
-	before := r.ctx
-	ownUnit := r.origins().Of("unit") == agentconfig.OriginFlag
 	// applied here, not in export: CheckArm, ConfineLead and resolveLead read the confinement from the run's values
 	ctx, err := ApplyRouteOverlay(r.ctx, value, c.profile, agentName, c.model, fallback)
 	if err != nil {
@@ -441,21 +451,13 @@ func (r *askRun) checkArm() (int, bool) {
 	if r.ctx, err = withEndpoint(r.ctx, r.ov.Route()); err != nil {
 		return r.fail(err, 2)
 	}
-	if err := cmp.Or(checkNative(r.nativeFenceCtx(ownUnit, before), c.native), CheckArm(r.ctx, r.ag, c.profile, c.provider, c.model, c.direct)); err != nil {
+	if err := CheckArm(r.ctx, r.ag, c.profile, c.provider, c.model, c.direct); err != nil {
 		return r.fail(err, 2)
 	}
 	if !batchLines {
 		r.confined = confineLead(r.ctx, r.ag, c) || r.confined
 	}
 	return 0, false
-}
-
-// nativeFenceCtx is the context --native checks against: the inherited fence alone when a flag typed the run's unit.
-func (r *askRun) nativeFenceCtx(ownUnit bool, before context.Context) context.Context {
-	if ownUnit {
-		return withValues(before, proc.Values{route.OverlayVar: r.inherited.Doc()})
-	}
-	return r.ctx
 }
 
 // markAuto records an auto-picked workspace, including a replay that keeps the recorded route rather than a new fence.

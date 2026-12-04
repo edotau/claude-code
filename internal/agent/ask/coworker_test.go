@@ -58,13 +58,12 @@ func TestConfineLeadFillsNonDatabricksLead(t *testing.T) {
 	}
 }
 
-// confineLine is a batch line's only fence: an off-route profile or an agent with no account is refused.
+// confineLine checks agent eligibility and model serving, while allowing a batch line's own profile.
 func TestConfineLineRefusesOffRouteBatchLine(t *testing.T) {
 	vaulttest.Use(t)
 	confine(t, "databricks:dev")
-	if _, err := confineLine(t.Context(), "claude", agent.RunOptions{Provider: "qa"}); err == nil ||
-		!strings.Contains(err.Error(), "--profile qa: outside overlay databricks·dev") {
-		t.Errorf("off-workspace line: err = %v, want --profile qa: outside overlay databricks·dev", err)
+	if _, err := confineLine(t.Context(), "claude", agent.RunOptions{Provider: "qa"}); err != nil {
+		t.Errorf("other-workspace line: err = %v, want nil (no flag fence)", err)
 	}
 	confine(t, "openai")
 	if _, err := confineLine(t.Context(), "copilot", agent.RunOptions{}); err == nil || !strings.Contains(err.Error(), "copilot has no openai account") {
@@ -78,15 +77,12 @@ func TestConfineLineRefusesOffRouteBatchLine(t *testing.T) {
 	}
 }
 
-// The fences read the run's values, not the process env: a snapshot's confinement binds and an empty one frees.
+// Overlay readers use the run's values snapshot, not the process env.
 func TestConfinementFencesReadTheRunSnapshot(t *testing.T) {
 	vaulttest.Use(t)
 	bound := proc.WithValues(t.Context(), proc.Values{route.OverlayVar: agentconfig.Overlay{Provider: "openai"}.Doc()})
 	free := proc.WithValues(t.Context(), proc.Values{route.OverlayVar: ""})
 	t.Setenv(route.OverlayVar, "")
-	if err := checkNative(bound, true); err == nil || !strings.Contains(err.Error(), "--native: outside overlay openai") {
-		t.Errorf("--native under a snapshot confinement: err = %v, want refusal though the env is free", err)
-	}
 	if _, err := confineLine(bound, "copilot", agent.RunOptions{}); err == nil || !strings.Contains(err.Error(), "copilot has no openai account") {
 		t.Errorf("copilot line under a snapshot confinement: err = %v, want no openai account", err)
 	}
@@ -95,9 +91,6 @@ func TestConfinementFencesReadTheRunSnapshot(t *testing.T) {
 		t.Errorf("live holder under a snapshot workspace: Provider = %q, want qa", got)
 	}
 	confine(t, "openai")
-	if err := checkNative(free, true); err != nil {
-		t.Errorf("--native under an empty snapshot: err = %v, want none though the env is confined", err)
-	}
 	if _, err := confineLine(free, "copilot", agent.RunOptions{}); err != nil {
 		t.Errorf("copilot line under an empty snapshot: err = %v, want none though the env is confined", err)
 	}
@@ -195,16 +188,11 @@ func TestArmFlagRefusals(t *testing.T) {
 		{"", "profile: required with provider", []string{"--overlay", `{"provider":"databricks"}`}},
 		{"", "--profile chatgpt conflicts with overlay provider databricks", []string{"--overlay", `{"provider":"databricks","profile":"dev"}`, "--profile", "chatgpt"}},
 		{"", "--provider openai conflicts with overlay provider databricks", []string{"--overlay", `{"provider":"databricks","profile":"dev"}`, "--provider", "openai"}},
-		{"", "--direct: refused", []string{"--overlay", `{"provider":"databricks","profile":"dev"}`, "--direct"}},
 		{"", "--model: not served to claude", // external agents' models are the chain's preflight
 			[]string{"--overlay", `{"provider":"databricks","profile":"dev"}`, "--agent", "claude", "--model", "gpt-nonexistent-9"}},
-		{"databricks:dev", "cannot leave databricks·dev", []string{"--overlay", `{"provider":"openai","profile":"chatgpt"}`}},
-		{"openai:chatgpt", "cannot leave openai", []string{"--overlay", `{"provider":"databricks","profile":"dev"}`}},
-		{"openai:chatgpt", "--profile dev: outside overlay openai", []string{"--profile", "dev"}},
 		{"anthropic:ultra", "codex may not use the Anthropic account", nil},
 		{"", "overlay profile: not a profile of openai", []string{"--overlay", `{"provider":"openai","profile":"dev"}`}},
 		{"", "provider: unknown (anthropic|databricks|github|google|magnitude|openai)", []string{"--overlay", `{"provider":"first-party"}`}},
-		{"databricks:dev", "--profile chatgpt: outside", []string{"--profile", "chatgpt"}},
 	}
 	for _, tc := range cases {
 		confine(t, tc.inherited) // ApplyRouteOverlay exports into this process: restore after each case
@@ -548,36 +536,35 @@ func checkArmChildEnv(t *testing.T, name, goos string) {
 	}
 }
 
-// --native is refused under any confinement: opencode's own default login is outside every overlay provider.
+// --native overrides a stored $COWORKER_OVERLAY route and runs on the agent's own login.
 func TestCheckNativeRefusedUnderConfinement(t *testing.T) {
-	dump := armChildEnvFixture(t)
-	for _, c := range []struct{ agent, overlay, want string }{
-		{"opencode", `{"provider":"databricks","profile":"dev"}`, "--native: outside overlay databricks·dev"},
-		{"codex", `{"provider":"openai","profile":"chatgpt"}`, "--native: outside overlay openai"}, // opencode has no openai account to pass canUse
+	armChildEnvFixture(t)
+	for _, c := range []struct{ agent, overlay string }{
+		{"opencode", `{"provider":"databricks","profile":"dev"}`},
+		{"codex", `{"provider":"openai","profile":"chatgpt"}`},
 	} {
-		t.Setenv(route.OverlayVar, "")
+		t.Setenv(route.OverlayVar, c.overlay)
 		t.Setenv(providers.EnvSessionProfile, "qa")
-		code, _, stderr := runCLI(t, "ask", "--agent", c.agent, "--native", "--overlay", c.overlay, "go")
-		if code != 2 || !strings.Contains(stderr, c.want) {
-			t.Errorf("%s: exit %d stderr %q, want 2 with %q", c.overlay, code, stderr, c.want)
+		code, _, stderr := runCLI(t, "ask", "--agent", c.agent, "--native", "--dry-run", "go")
+		if code != 0 {
+			t.Errorf("%s: exit %d stderr %q, want 0 (typed --native overrides stored route)", c.overlay, code, stderr)
 		}
-	}
-	if bins, _ := armDumps(t, dump); len(bins) != 0 || len(agent.RecentRecords(1)) != 0 {
-		t.Fatalf("refused --native launched %v or saved a record", bins)
 	}
 }
 
-// armFlags passes every spelling of the armed workspace and the shared pool, and refuses another workspace.
+// CheckArm keeps model validation and never refuses a typed route flag against a stored overlay route.
 func TestArmFlags(t *testing.T) {
-	for _, profile := range []string{"dev", "databricks:dev", "databricks·dev", "databricks:", "auto", "databricks:auto"} {
-		if err := armFlags("dev", profile, "", false); err != nil {
-			t.Errorf("armFlags(dev, %q) = %v, want nil", profile, err)
+	vaulttest.Use(t)
+	ctx := proc.WithValues(t.Context(), proc.Values{route.OverlayVar: agentconfig.Overlay{Provider: "databricks", Profile: "dev"}.Doc()})
+	for _, tc := range []struct{ profile, provider string }{
+		{"qa", ""}, {"ultra", "anthropic"}, {"chatgpt", "openai"}, {"dev", "databricks"},
+	} {
+		if err := CheckArm(ctx, "claude", tc.profile, tc.provider, "", true); err != nil {
+			t.Errorf("CheckArm(dev, %q, %q) = %v, want nil", tc.profile, tc.provider, err)
 		}
 	}
-	for _, profile := range []string{"qa", "databricks·qa", "github·dev"} {
-		if err := armFlags("dev", profile, "", false); err == nil {
-			t.Errorf("armFlags(dev, %q) = nil, want refusal", profile)
-		}
+	if err := CheckArm(ctx, "claude", "", "", "databricks:sonnet", false); err == nil {
+		t.Errorf("CheckArm with prefixed model = nil, want CheckModelShared refusal")
 	}
 }
 
@@ -756,8 +743,8 @@ func TestTypedArmExportsFence(t *testing.T) {
 	}
 	r.conf.fallback, r.auto = route.FallbackAll, ""
 	r.ctx = proc.WithValues(t.Context(), proc.Values{route.OverlayVar: agentconfig.Overlay{Provider: "databricks", Profile: "dev"}.Doc()})
-	if code, done := r.checkArm(); !done || code != 2 {
-		t.Errorf("inherited dev fence: checkArm = %d, %v; want refusal", code, done)
+	if code, done := r.checkArm(); done || code != 0 || router.ArmProfileContext(r.ctx) != "qa" {
+		t.Errorf("typed qa over stored dev: checkArm = %d, %v, arm = %q; want 0, false, qa", code, done, router.ArmProfileContext(r.ctx))
 	}
 }
 
@@ -773,7 +760,7 @@ func TestConfinementCarriesCaps(t *testing.T) {
 	}
 }
 
-// TestChildRouteFenceRespectsParentAuthority checks child fences under unpinned and dev-only parents.
+// TestChildRouteFenceRespectsParentAuthority checks ApplyRoute lets a dispatch pick any valid workspace.
 func TestChildRouteFenceRespectsParentAuthority(t *testing.T) {
 	vaulttest.Use(t)
 	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"databricks":{
@@ -785,12 +772,6 @@ func TestChildRouteFenceRespectsParentAuthority(t *testing.T) {
 		confine(t, parent)
 		for _, profile := range []string{"dev", "qa", "prod"} {
 			ctx, err := ApplyRoute(t.Context(), route.Route{Provider: "databricks", Profile: profile}, "", "claude", "", route.FallbackAgents)
-			if parent == "databricks:dev" && profile != "dev" {
-				if err == nil || !strings.Contains(err.Error(), "cannot leave databricks·dev; drop --provider/--profile (parent fence)") {
-					t.Fatalf("fenced dev -> %s: %v", profile, err)
-				}
-				continue
-			}
 			if err != nil {
 				t.Fatalf("%s -> %s: %v", parent, profile, err)
 			}
@@ -812,7 +793,8 @@ func assertChildFence(t *testing.T, ctx context.Context, profile string) {
 func TestRecoverRestoresRecordedParentFenceBeforeOverlayFlags(t *testing.T) {
 	vaulttest.Use(t)
 	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"databricks":{
-		"dev":{"preset":"databricks","host":"https://dev.cloud.databricks.com","auth":{"type":"pat"}}
+		"dev":{"preset":"databricks","host":"https://dev.cloud.databricks.com","auth":{"type":"pat"}},
+		"qa":{"preset":"databricks","host":"https://qa.cloud.databricks.com","auth":{"type":"pat"}}
 	}}}`)
 	confine(t, "")
 	for _, rec := range []agent.Record{
@@ -828,12 +810,14 @@ func TestRecoverRestoresRecordedParentFenceBeforeOverlayFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertChildFence(t, ctx, "dev")
-	if _, err := ApplyRoute(ctx, route.Route{Provider: "databricks", Profile: "qa"}, "", "claude", "", route.FallbackAll); err == nil {
-		t.Fatal("recovery widened the recorded parent's dev fence")
+	if next, err := ApplyRoute(ctx, route.Route{Provider: "databricks", Profile: "qa"}, "", "claude", "", route.FallbackAll); err != nil {
+		t.Fatalf("explicit route override after recovery: %v", err)
+	} else if got := router.ArmProfileContext(next); got != "qa" {
+		t.Fatalf("overridden arm = %q, want qa", got)
 	}
 	confine(t, "databricks:qa")
-	if _, err := recoveryFence(t.Context(), "leaf"); err == nil {
-		t.Fatal("recovery replaced a different ambient fence")
+	if next, err := recoveryFence(t.Context(), "leaf"); err != nil || router.ArmProfileContext(next) != "dev" {
+		t.Fatalf("recovery over ambient qa: arm = %q, err = %v; want dev, nil", router.ArmProfileContext(next), err)
 	}
 }
 

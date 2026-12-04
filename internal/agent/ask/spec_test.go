@@ -869,7 +869,7 @@ func TestBriefBesideOverlayOrigins(t *testing.T) {
 	}
 }
 
-// An inherited file-sourced fence reaches --native as its resolved document, not as a path the router cannot read.
+// An inherited file-sourced overlay loads its route into r.inherited and is overridden by a typed route flag.
 func TestInheritedFenceIsTheResolvedDocument(t *testing.T) {
 	vaulttest.Use(t)
 	file := filepath.Join(t.TempDir(), "parent.json")
@@ -883,12 +883,12 @@ func TestInheritedFenceIsTheResolvedDocument(t *testing.T) {
 	if code, done := r.config(); done {
 		t.Fatalf("config exit %d", code)
 	}
-	if err := checkNative(r.ctx, true); err != nil {
-		t.Fatalf("the raw path was read as a fence (%v): the test needs it unreadable", err)
+	if r.inherited.Route() != (route.Route{Provider: "openai", Profile: "chatgpt"}) {
+		t.Fatalf("inherited route = %+v, want openai·chatgpt", r.inherited.Route())
 	}
-	fence := withValues(r.ctx, proc.Values{route.OverlayVar: r.inherited.Doc()})
-	if err := checkNative(fence, true); err == nil || !strings.Contains(err.Error(), "outside overlay openai") {
-		t.Errorf("--native against the resolved inherited fence: %v, want a refusal", err)
+	dropped := dropStoredRoute(r.ctx)
+	if ov, err := agentconfig.LoadOverlayContext(dropped, "", nil); err != nil || ov.Routed() {
+		t.Errorf("dropStoredRoute = (%+v, %v), want empty route", ov.Route(), err)
 	}
 }
 
@@ -920,7 +920,7 @@ func relaunchPhases(t *testing.T, carried string, req agent.RunOptions, at time.
 	return code, stderr
 }
 
-// A --job relaunch recomputes its origins from the record: --native meets the recorded fence, never its carried route.
+// A --job relaunch with --native passes the route check without a flag-fence refusal.
 func TestRelaunchOriginsFromRecord(t *testing.T) {
 	armFixture(t, true) // one fixture: the phases stop at the route check and launch no vendor
 	dev := `{"provider":"databricks","profile":"dev"}`
@@ -928,17 +928,15 @@ func TestRelaunchOriginsFromRecord(t *testing.T) {
 	for i, tc := range []struct {
 		name, carried string
 		req           agent.RunOptions
-		refused       string // "" = --native passes the route check
 	}{
-		{"a flag unit meets the recorded fence", qa, agent.RunOptions{TypedFlags: []string{"profile"}, InheritedOverlay: dev}, "outside overlay databricks·dev"},
-		{"a flag unit with no fence", dev, agent.RunOptions{TypedFlags: []string{"profile"}}, ""},
-		{"an inherited unit meets its carried route", dev, agent.RunOptions{}, "outside overlay databricks·dev"},
+		{"a flag unit with recorded inherited overlay", qa, agent.RunOptions{TypedFlags: []string{"profile"}, InheritedOverlay: dev}},
+		{"a flag unit with no inherited overlay", dev, agent.RunOptions{TypedFlags: []string{"profile"}}},
+		{"an inherited unit with carried route", dev, agent.RunOptions{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) { // each case's env resets at its end; the ms offset keeps record ids apart
 			code, stderr := relaunchPhases(t, tc.carried, tc.req, time.Now().Add(time.Duration(i)*time.Millisecond))
-			refused := strings.Contains(stderr, "--native: outside overlay")
-			if want := tc.refused != ""; refused != want || want && (code != 2 || !strings.Contains(stderr, tc.refused)) {
-				t.Errorf("exit %d stderr %q, want a native refusal naming %q (none when empty)", code, stderr, tc.refused)
+			if code != 0 || strings.Contains(stderr, "--native: outside overlay") {
+				t.Errorf("exit %d stderr %q, want 0 with no native refusal", code, stderr)
 			}
 		})
 	}

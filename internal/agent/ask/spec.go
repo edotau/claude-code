@@ -396,9 +396,6 @@ func (r *askRun) flagUnit(fo agentconfig.Overlay) (agentconfig.Overlay, error) {
 	if c.provider != "" && c.provider != fr.Provider {
 		return fo, fmt.Errorf("--profile %s is a %s profile, not %s: %s", c.profile, fr.Provider, c.provider, routeForms)
 	}
-	if err := flagFence(r.ctx, c.profile, c.provider, false); err != nil { // name the flag before it becomes the unit
-		return fo, err
-	}
 	u := agent.UnitOf(r.ov, fr.Provider, fr.Profile) // the overlay's endpoint, identity and account on the same provider
 	fo.Endpoint, fo.Provider, fo.Profile, fo.Identity, fo.Account = u.Endpoint, u.Provider, u.Profile, u.Identity, u.Account
 	c.profile, c.provider = "", ""

@@ -460,8 +460,8 @@ func ConfineLeadContext(ctx context.Context, agentName, profile, provider string
 	switch {
 	case cp == "" || profile != "":
 		return profile, provider
-	// a typed --provider (confineFlags: the confinement's own) means its pinned profile, like databricks
-	case cprof != "":
+	// a typed --provider of the same provider means its pinned profile, like databricks
+	case cprof != "" && (provider == "" || provider == cp):
 		return cprof, ""
 	case provider != "":
 		return profile, provider

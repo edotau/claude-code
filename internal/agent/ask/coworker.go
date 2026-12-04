@@ -40,24 +40,24 @@ func ApplyRouteOverlay(ctx context.Context, value route.Route, profile, agentNam
 	return ApplyRoute(ctx, value, profile, agentName, model, fallback)
 }
 
-// ApplyRoute sets want as a minimal $COWORKER_OVERLAY (+CLAUDE_PROFILE); want must fit, never inherit, a parent fence.
+// ApplyRoute sets want as a minimal $COWORKER_OVERLAY (+CLAUDE_PROFILE) on ctx.
 func ApplyRoute(ctx context.Context, want route.Route, profile, agentName, model, fallback string) (context.Context, error) {
 	ip, iprof, err := router.OverlayRoute(ctx)
 	if err != nil {
 		return ctx, err
 	}
 	provider, p := want.Provider, want.Profile
-	if provider == "" { // an inherited non-Databricks confinement is re-checked for agentName; a workspace was applied
+	if provider == "" { // an existing non-Databricks overlay route is re-checked for agentName; a workspace was applied
 		if ip == "" || ip == router.RouteDatabricks {
 			return ctx, nil
 		}
 		return applyProvider(ctx, ip, iprof, agentName, model)
 	}
-	if err := checkLeave(ip, iprof, provider, p); err != nil {
-		return ctx, err
-	}
 	if provider != router.RouteDatabricks {
-		return applyProvider(ctx, provider, cmp.Or(p, iprof), agentName, model)
+		if p == "" && provider == ip {
+			p = iprof
+		}
+		return applyProvider(ctx, provider, p, agentName, model)
 	}
 	return applyArm(ctx, p, profile, agentName, model, fallback)
 }
@@ -98,16 +98,6 @@ func withValues(ctx context.Context, set proc.Values) context.Context {
 // confinement is $COWORKER_OVERLAY as provider[:p] plus what a child inherits (D5), read by the router and nested asks.
 func confinement(ctx context.Context, provider, p string) proc.Values {
 	return proc.Values{route.OverlayVar: agent.ChildDoc(ctx, provider, p)}
-}
-
-// checkLeave refuses a provider or pinned profile other than the inherited confinement's; applyArm compares workspaces.
-func checkLeave(ip, iprof, provider, p string) error {
-	switch {
-	case ip == router.RouteDatabricks && provider != router.RouteDatabricks,
-		ip != "" && ip != router.RouteDatabricks && (provider != ip || (iprof != "" && p != "" && p != iprof)):
-		return errLeave(ip, iprof)
-	}
-	return nil
 }
 
 // applyProvider checks profile p and agentName against a non-Databricks provider, then sets the confinement on ctx.
@@ -236,7 +226,7 @@ func confinedAgent(ctx context.Context, agentName string) error {
 
 // confineLine fills a batch line's untyped lead for its own agent, as checkArm and resolveLead do for a single ask.
 func confineLine(ctx context.Context, agentName string, req agent.RunOptions) (agent.RunOptions, error) {
-	err := cmp.Or(checkNative(ctx, req.Native), confinedAgent(ctx, agentName), CheckArm(ctx, agentName, req.Provider, "", req.Model, false))
+	err := cmp.Or(confinedAgent(ctx, agentName), CheckArm(ctx, agentName, req.Provider, "", req.Model, false))
 	if err != nil {
 		return req, err // the line's own profile and model, checked like the typed flags
 	}
@@ -304,16 +294,12 @@ func armWorkspace(ctx context.Context, p, profile, agentName, model, fallback st
 	return p, false, err
 }
 
-// checkArmRow refuses leaving the inherited workspace, a non-serving row, and an explicit one failing its preflight.
+// checkArmRow refuses a non-serving row, and an explicit workspace failing its preflight under --fallback none.
 func checkArmRow(ctx context.Context, p string, explicit bool, fallback string) error {
-	inherited := router.ArmProfileContext(ctx)
-	if inherited != "" && p != inherited {
-		return errLeave(router.RouteDatabricks, inherited)
-	}
 	if err := providers.ServingRow(p); err != nil {
 		return err
 	}
-	if explicit && inherited == "" && fallback == route.FallbackNone {
+	if explicit && p != router.ArmProfileContext(ctx) && fallback == route.FallbackNone {
 		return workspaceRefusal(p)
 	}
 	return nil
@@ -471,11 +457,6 @@ func pickWith(reg *providers.Registry, q armQuery, now time.Time) (string, int, 
 	return router.PickWorkspaceAndStamp(reg, workspaceQuery(q), now)
 }
 
-// errLeave refuses an overlay provider/profile that differs from the inherited confinement provider[:profile].
-func errLeave(provider, profile string) error {
-	return fmt.Errorf("overlay: cannot leave %s; drop --provider/--profile (parent fence)", route.Route{Provider: provider, Profile: profile}.Label())
-}
-
 // bareArm is the first of profile and the session's profile that names a Databricks row, else "".
 func bareArm(ctx context.Context, profile string) string {
 	for _, name := range []string{profile, providers.SessionLeadContext(ctx, nil, false)} { // no session lead inside a dispatch
@@ -486,31 +467,29 @@ func bareArm(ctx context.Context, profile string) string {
 	return ""
 }
 
-// flagFence refuses a --profile, --provider or --direct that leaves the inherited overlay, naming the flag.
-func flagFence(ctx context.Context, profile, provider string, direct bool) error {
-	if arm := router.ArmProfileContext(ctx); arm != "" {
-		return armFlags(arm, profile, provider, direct)
+// activeArm is ctx's Databricks workspace when no typed flag targets another provider or profile.
+func activeArm(ctx context.Context, profile, provider string) string {
+	arm := router.ArmProfileContext(ctx)
+	if arm == "" || (provider != "" && provider != router.RouteDatabricks) || (profile != "" && profile != arm) {
+		return ""
 	}
-	return confineFlags(ctx, profile, provider)
+	return arm
 }
 
-// CheckArm refuses a prefixed model, and a flag taking the dispatch out of an overlay's provider[:profile].
+// CheckArm refuses a prefixed model, and a model not served to claude on the active Databricks workspace.
 func CheckArm(ctx context.Context, agentName, profile, provider, model string, direct bool) error {
 	if err := providers.CheckModelShared(model); err != nil { // every typed, spec, batch-line and --retry model meets it
 		return err
 	}
-	if err := flagFence(ctx, profile, provider, direct); err != nil {
-		return err
-	}
-	arm := router.ArmProfileContext(ctx)
-	if arm == "" {
+	arm := activeArm(ctx, profile, provider)
+	if arm == "" || !agent.VaultAgentIsClaude(agentName) { // claude has no own-cell hop; the chain's preflight validates every other agent
 		return nil
 	}
 	reg, err := providers.Load()
 	if err != nil {
 		return fmt.Errorf("overlay databricks·%s: %w", arm, err)
 	}
-	if !agent.VaultAgentIsClaude(agentName) { // claude has no own-cell hop; the chain's preflight validates every other agent
+	if reg.Providers[arm] == nil {
 		return nil
 	}
 	if _, failed := agent.CheckModelNoted(agentName, reg.Providers[arm], model, time.Now(), nil); failed != nil {
@@ -521,75 +500,6 @@ func CheckArm(ctx context.Context, agentName, profile, provider, model string, d
 		return errors.New(msg)
 	}
 	return nil
-}
-
-// checkNative refuses --native under any confinement: opencode's own default login is outside every overlay provider.
-func checkNative(ctx context.Context, native bool) error {
-	if !native {
-		return nil
-	}
-	switch p, prof, err := router.OverlayRoute(ctx); {
-	case err != nil:
-		return err
-	case p != "":
-		return fmt.Errorf("--native: outside overlay %s", route.Route{Provider: p, Profile: prof}.Label())
-	}
-	return nil
-}
-
-// isArm reports whether profile names the armed workspace in any spelling, or the shared pool (databricks:, auto).
-func isArm(profile, arm string) bool {
-	row := profile
-	for _, sep := range []string{":", "·"} {
-		if rest, found := strings.CutPrefix(profile, router.RouteDatabricks+sep); found {
-			row = rest
-		}
-	}
-	return row == arm || row == "" || row == "auto"
-}
-
-// armFlags refuses --direct, a --profile other than the workspace and a --provider other than databricks.
-func armFlags(arm, profile, provider string, direct bool) error {
-	switch {
-	case direct:
-		return fmt.Errorf("--direct: refused inside overlay databricks·%s", arm)
-	case profile != "" && !isArm(profile, arm) && profile != agent.LeadSession:
-		return fmt.Errorf("--profile %s: outside overlay databricks·%s", profile, arm)
-	case provider != "" && provider != router.RouteDatabricks:
-		return fmt.Errorf("--provider %s: outside overlay databricks·%s", provider, arm)
-	}
-	return nil
-}
-
-// confineFlags refuses a typed lead outside a non-Databricks confinement: another provider's or pinned profile's row.
-func confineFlags(ctx context.Context, profile, provider string) error {
-	cp, cprof := router.ConfinedContext(ctx)
-	label := "overlay " + route.Route{Provider: cp, Profile: cprof}.Label()
-	switch {
-	case cp == "":
-		return nil
-	case provider != "" && provider != cp:
-		return fmt.Errorf("--provider %s: outside %s", provider, label)
-	case profile == "":
-		return nil
-	}
-	reg, err := providers.Load()
-	if err != nil {
-		return fmt.Errorf("%s: %w", label, err)
-	}
-	if outsideRow(ctx, reg, profile, cp, cprof) {
-		return fmt.Errorf("--profile %s: outside %s", profile, label)
-	}
-	return nil
-}
-
-// outsideRow reports name (or the session's profile for "session") as a registry row outside provider cp[:cprof].
-func outsideRow(ctx context.Context, reg *providers.Registry, name, cp, cprof string) bool {
-	if name == agent.LeadSession {
-		name = providers.SessionLeadContext(ctx, reg, true)
-	}
-	p := reg.Row(name)
-	return p != nil && (p.Provider != cp || (cprof != "" && name != cprof))
 }
 
 // overlayEgress is ctx with an overlay's remote as the egress host (like --remote); one already set must agree.
