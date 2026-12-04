@@ -39,6 +39,9 @@ var vaultSubcommands = map[string]vaultSubHandler{
 	"overlay":    runVaultOverlay,
 	"rotate-key": runVaultRotateKey,
 	"import":     runVaultImport,
+	"export":     runVaultExport,
+
+	"rotate-secret": runVaultRotateSecret,
 }
 
 func runVault(ctx context.Context, args []string, streams IO) int {
@@ -652,6 +655,99 @@ func inspectImportSource(ctx context.Context, srcPath string, discoverNames bool
 	return srcKey, names, nil
 }
 
+func runVaultExport(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("vault export", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath, outPath, namesRaw, format string
+	fs.StringVar(&dbPath, "path", "", "source vault database path")
+	fs.StringVar(&outPath, "out", "", "new vault database file to write")
+	fs.StringVar(&namesRaw, "names", "", "comma-separated entry names to export")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code vault export --out <new-vault.db> [--names a,b] [--path <db>] [--format text|json]")
+	})
+	if code != -1 {
+		return code
+	}
+	if outPath == "" || len(pos) > 0 || (format != "text" && format != "json") {
+		fmt.Fprintln(streams.Err, "claude-code vault export: require --out <new-vault.db>")
+		return ExitUsage
+	}
+	src, err := vault.OpenReadOnly(ctx, vault.Options{Path: defaultVaultPath(dbPath)})
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault export: %v\n", err)
+		return ExitRuntime
+	}
+	defer func() { _ = src.Close() }()
+	names, err := exportNames(src, namesRaw)
+	var rep vault.ImportReport
+	if err == nil {
+		rep, err = vault.ExportTo(src, outPath, names)
+	}
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault export: %v\n", err)
+		return ExitRuntime
+	}
+	if format == "json" {
+		return writeJSONExit(streams, rep)
+	}
+	fmt.Fprintf(streams.Out, "secrets: %d  overlays: %d  env: %d  skipped: %d\n",
+		len(rep.Secrets), len(rep.Overlays), len(rep.Env), len(rep.Skipped))
+	return ExitOK
+}
+
+// exportNames returns the --names list, or every secret, overlay and env name when none is given.
+func exportNames(src *vault.Store, namesRaw string) ([]string, error) {
+	if names := splitCSV(namesRaw); len(names) > 0 {
+		return names, nil
+	}
+	listing, err := collectVaultListing(src, "")
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(listing.Secrets, listing.Overlay, sortedMapKeys(listing.Env)), nil
+}
+
+func runVaultRotateSecret(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("vault rotate-secret", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath string
+	fs.StringVar(&dbPath, "path", "", "vault database path")
+
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code vault rotate-secret <NAME> [VALUE] [--path <db>]")
+	})
+	if code != -1 {
+		return code
+	}
+	if len(pos) < 1 || len(pos) > 2 {
+		fmt.Fprintln(streams.Err, "claude-code vault rotate-secret: require <NAME> [VALUE]")
+		return ExitUsage
+	}
+	val, err := resolveValueArg(pos, streams.In)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: %v\n", err)
+		return ExitRuntime
+	}
+	store, err := openVaultStore(ctx, dbPath)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: %v\n", err)
+		return ExitRuntime
+	}
+	defer func() { _ = store.Close() }()
+	if names, err := store.ListSecrets(); err != nil || !slices.Contains(names, pos[0]) {
+		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: secret %q: %v\n", pos[0], vault.ErrNotFound)
+		return ExitRuntime
+	}
+	if err := store.SetSecret(ctx, pos[0], val); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: %v\n", err)
+		return ExitRuntime
+	}
+	fmt.Fprintf(streams.Out, "rotated %s  bytes: %d  generation: %s\n", pos[0], len(val), store.Meta().KID)
+	return ExitOK
+}
+
 func splitCSV(raw string) []string {
 	var out []string
 	for part := range strings.SplitSeq(raw, ",") {
@@ -674,6 +770,8 @@ func printVaultUsage(w io.Writer) {
 	fmt.Fprintln(w, "  overlay      get, set, or rm a named JSON overlay")
 	fmt.Fprintln(w, "  rotate-key   mint a new key generation and re-seal all secrets")
 	fmt.Fprintln(w, "  import       copy entries from another vault database")
+	fmt.Fprintln(w, "  export       write entries to a new vault database that import accepts")
+	fmt.Fprintln(w, "  rotate-secret replace one secret's value")
 }
 
 func printVaultOverlayUsage(w io.Writer) {
