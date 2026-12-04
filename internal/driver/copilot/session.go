@@ -13,8 +13,8 @@ import (
 	"github.com/github/copilot-sdk/go/rpc"
 
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // eventBuffer bounds the public stream; overflow drops stream events but never the accumulated answer.
@@ -24,14 +24,14 @@ const eventBuffer = 1024
 type handle struct {
 	client  *sdk.Client
 	session *sdk.Session
-	spec    orch.LaunchSpec
-	events  chan orch.StreamMsg
+	spec    subagents.LaunchSpec
+	events  chan subagents.StreamMsg
 	done    chan struct{}
 	closeMu sync.Once
 
 	mu        sync.Mutex
 	finished  bool
-	comp      orch.Completion
+	comp      subagents.Completion
 	usage     meter.Usage
 	msgs      []string // finished assistant messages; the last is the answer
 	pending   strings.Builder
@@ -41,10 +41,10 @@ type handle struct {
 	started   time.Time
 }
 
-func newHandle(client *sdk.Client, spec orch.LaunchSpec) *handle {
+func newHandle(client *sdk.Client, spec subagents.LaunchSpec) *handle {
 	return &handle{
 		client: client, spec: spec, started: time.Now(),
-		events: make(chan orch.StreamMsg, eventBuffer), done: make(chan struct{}),
+		events: make(chan subagents.StreamMsg, eventBuffer), done: make(chan struct{}),
 		streamed: map[string]bool{}, toolNames: map[string]string{},
 	}
 }
@@ -58,7 +58,7 @@ func (h *handle) attach(s *sdk.Session) {
 }
 
 // send starts a turn, or fleet orchestration when a bound fan_out plan applies the rpc switch.
-func (h *handle) send(ctx context.Context, spec orch.LaunchSpec) error {
+func (h *handle) send(ctx context.Context, spec subagents.LaunchSpec) error {
 	if fleetBound(spec.Abilities) {
 		prompt := spec.Prompt
 		res, err := h.session.RPC.Fleet.Start(ctx, &rpc.FleetStartRequest{Prompt: &prompt})
@@ -83,9 +83,9 @@ func (h *handle) send(ctx context.Context, spec orch.LaunchSpec) error {
 }
 
 // fleetBound reports a bound fan_out plan whose switch is the SDK fleet call.
-func fleetBound(plans []orch.AbilityPlan) bool {
+func fleetBound(plans []subagents.AbilityPlan) bool {
 	for _, p := range plans {
-		if p.Ability == orch.AbilityFanOut && p.Applied && p.Switch != nil && p.Switch.Name == fleetMethod {
+		if p.Ability == subagents.AbilityFanOut && p.Applied && p.Switch != nil && p.Switch.Name == fleetMethod {
 			return true
 		}
 	}
@@ -93,7 +93,7 @@ func fleetBound(plans []orch.AbilityPlan) bool {
 }
 
 // Events is the normalized stream; it closes after the done message.
-func (h *handle) Events() <-chan orch.StreamMsg { return h.events }
+func (h *handle) Events() <-chan subagents.StreamMsg { return h.events }
 
 // Steer queues a message into the running turn.
 func (h *handle) Steer(ctx context.Context, msg string) error {
@@ -117,7 +117,7 @@ func (h *handle) Cancel(ctx context.Context, phase status.CancelPhase) error {
 }
 
 // Wait blocks for the terminal completion; a ctx end returns a partial snapshot, never a success.
-func (h *handle) Wait(ctx context.Context) (orch.Completion, error) {
+func (h *handle) Wait(ctx context.Context) (subagents.Completion, error) {
 	select {
 	case <-h.done:
 		return h.snapshot(), nil

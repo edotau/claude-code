@@ -8,8 +8,8 @@ import (
 	sdk "github.com/github/copilot-sdk/go"
 
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // creditNano converts the runtime's AI credits to the nano unit the limit hit records.
@@ -54,7 +54,7 @@ func (h *handle) delta(id, s string) {
 	h.streamed[id] = true
 	h.pending.WriteString(s)
 	h.mu.Unlock()
-	h.emit(orch.StreamMsg{Kind: orch.StreamText, Text: s})
+	h.emit(subagents.StreamMsg{Kind: subagents.StreamText, Text: s})
 }
 
 // message finishes one assistant message; text already streamed as deltas is not emitted twice.
@@ -67,7 +67,7 @@ func (h *handle) message(d *sdk.AssistantMessageData) {
 	}
 	h.mu.Unlock()
 	if !seen && d.Content != "" {
-		h.emit(orch.StreamMsg{Kind: orch.StreamText, Text: d.Content})
+		h.emit(subagents.StreamMsg{Kind: subagents.StreamText, Text: d.Content})
 	}
 }
 
@@ -82,7 +82,7 @@ func (h *handle) reasoning(id, s string, delta bool) {
 	}
 	h.thinking.WriteString(s)
 	h.mu.Unlock()
-	h.emit(orch.StreamMsg{Kind: orch.StreamThinking, Text: s})
+	h.emit(subagents.StreamMsg{Kind: subagents.StreamThinking, Text: s})
 }
 
 func (h *handle) toolStart(d *sdk.ToolExecutionStartData) {
@@ -90,7 +90,7 @@ func (h *handle) toolStart(d *sdk.ToolExecutionStartData) {
 	h.toolNames[d.ToolCallID] = d.ToolName
 	h.mu.Unlock()
 	args, _ := json.Marshal(d.Arguments) // display text only; an unencodable argument shows as empty
-	h.emit(orch.StreamMsg{Kind: orch.StreamToolUse, ToolName: d.ToolName, Text: string(args)})
+	h.emit(subagents.StreamMsg{Kind: subagents.StreamToolUse, ToolName: d.ToolName, Text: string(args)})
 }
 
 func (h *handle) toolDone(d *sdk.ToolExecutionCompleteData) {
@@ -104,7 +104,7 @@ func (h *handle) toolDone(d *sdk.ToolExecutionCompleteData) {
 	case d.Error != nil:
 		out = d.Error.Message
 	}
-	h.emit(orch.StreamMsg{Kind: orch.StreamToolResult, ToolName: name, Text: out})
+	h.emit(subagents.StreamMsg{Kind: subagents.StreamToolResult, ToolName: name, Text: out})
 }
 
 // addUsage sums one model call; input counts are taken to include cache reads, so those are split out.
@@ -128,7 +128,7 @@ func (h *handle) addUsage(d *sdk.AssistantUsageData) {
 	h.mu.Lock()
 	h.usage = h.usage.Add(u)
 	h.mu.Unlock()
-	h.emit(orch.StreamMsg{Kind: orch.StreamUsage, Usage: &u})
+	h.emit(subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &u})
 }
 
 // sessionError ends the run; the SDK error type picks the dispatch error kind.
@@ -144,7 +144,7 @@ func (h *handle) sessionError(d *sdk.SessionErrorData) {
 	case "context_limit":
 		kind = status.ErrContext
 	}
-	h.emit(orch.StreamMsg{Kind: orch.StreamError, Text: d.Message})
+	h.emit(subagents.StreamMsg{Kind: subagents.StreamError, Text: d.Message})
 	h.finish(status.DispatchFailed, kind, d.Message, nil)
 }
 
@@ -155,7 +155,7 @@ func (h *handle) limitsExhausted(d *sdk.SessionLimitsExhaustedRequestedData) {
 		Budget: meter.BudgetCost, Limit: int64(d.MaxAiCredits * creditNano),
 		Observed: int64(d.UsedAiCredits * creditNano), Unit: "credits_nano", Reason: msg, At: time.Now(),
 	}
-	h.emit(orch.StreamMsg{Kind: orch.StreamError, Text: msg})
+	h.emit(subagents.StreamMsg{Kind: subagents.StreamError, Text: msg})
 	h.finish(status.DispatchFailed, status.ErrQuota, msg, hit)
 }
 
@@ -168,7 +168,7 @@ func (h *handle) idle(d *sdk.SessionIdleData) {
 }
 
 // emit never blocks the SDK read loop; a full buffer drops the stream message only.
-func (h *handle) emit(m orch.StreamMsg) {
+func (h *handle) emit(m subagents.StreamMsg) {
 	m.Timestamp = time.Now()
 	h.mu.Lock()
 	closed := h.finished
@@ -200,13 +200,13 @@ func (h *handle) finish(st status.DispatchStatus, kind status.ErrorKind, msg str
 	}
 	u := h.usage
 	h.mu.Unlock()
-	h.sendDone(orch.StreamMsg{Timestamp: time.Now(), Kind: orch.StreamDone, SessionID: sid, Usage: &u, Text: string(st)})
+	h.sendDone(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamDone, SessionID: sid, Usage: &u, Text: string(st)})
 	close(h.events)
 	close(h.done)
 }
 
 // sendDone drops the oldest message to make room so the terminal message always arrives.
-func (h *handle) sendDone(m orch.StreamMsg) {
+func (h *handle) sendDone(m subagents.StreamMsg) {
 	for {
 		select {
 		case h.events <- m:
@@ -221,8 +221,8 @@ func (h *handle) sendDone(m orch.StreamMsg) {
 }
 
 // build assembles the completion; partial output is kept for every non-ok end. Caller holds mu.
-func (h *handle) build(st status.DispatchStatus, kind status.ErrorKind, msg string, hit *meter.LimitHit) orch.Completion {
-	c := orch.Completion{
+func (h *handle) build(st status.DispatchStatus, kind status.ErrorKind, msg string, hit *meter.LimitHit) subagents.Completion {
+	c := subagents.Completion{
 		Trace: h.spec.Trace, Status: st, ErrorKind: kind, Error: msg, Route: h.spec.Route,
 		Budget: h.spec.Budget, Limit: hit, Usage: h.usage, Abilities: h.spec.Abilities, At: time.Now(),
 	}
@@ -245,7 +245,7 @@ func (h *handle) partial() string {
 }
 
 // snapshot returns the completion, or a running partial before the end.
-func (h *handle) snapshot() orch.Completion {
+func (h *handle) snapshot() subagents.Completion {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.finished {

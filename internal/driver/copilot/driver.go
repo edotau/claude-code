@@ -9,8 +9,8 @@ import (
 
 	sdk "github.com/github/copilot-sdk/go"
 
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -32,10 +32,10 @@ func (d *Driver) Agent() route.AgentID { return route.AgentCopilot }
 func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerSDK} }
 
 // Abilities declares the native fan_out switch; Verified is flipped only after a live fleet prompt ran.
-func (d *Driver) Abilities() []orch.AbilityRow {
-	return []orch.AbilityRow{{
-		Ability:  orch.AbilityFanOut,
-		Switch:   orch.Switch{Kind: orch.SwitchRPC, Name: fleetMethod, Value: "start"},
+func (d *Driver) Abilities() []subagents.AbilityRow {
+	return []subagents.AbilityRow{{
+		Ability:  subagents.AbilityFanOut,
+		Switch:   subagents.Switch{Kind: subagents.SwitchRPC, Name: fleetMethod, Value: "start"},
 		Runners:  []route.Runner{route.RunnerSDK},
 		Verified: false,
 	}}
@@ -52,13 +52,10 @@ func (d *Driver) Version(ctx context.Context) (string, error) {
 }
 
 // Start opens an SDK session on exactly spec.Env, sends the prompt and returns the live handle.
-func (d *Driver) Start(ctx context.Context, spec orch.LaunchSpec) (orch.SessionHandle, error) {
-	client, err := d.newClient(spec)
+func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
+	client, err := d.startClient(ctx, spec)
 	if err != nil {
 		return nil, err
-	}
-	if err := client.Start(ctx); err != nil {
-		return nil, fmt.Errorf("copilot start: %w", err)
 	}
 	h := newHandle(client, spec)
 	session, err := client.CreateSession(ctx, sessionConfig(spec))
@@ -75,7 +72,7 @@ func (d *Driver) Start(ctx context.Context, spec orch.LaunchSpec) (orch.SessionH
 }
 
 // newClient builds the SDK client; the SDK panics on a bad option set, so that becomes an error.
-func (d *Driver) newClient(spec orch.LaunchSpec) (c *sdk.Client, err error) {
+func (d *Driver) newClient(spec subagents.LaunchSpec, args ...string) (c *sdk.Client, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			c, err = nil, fmt.Errorf("copilot client: %v", r)
@@ -87,14 +84,14 @@ func (d *Driver) newClient(spec orch.LaunchSpec) (c *sdk.Client, err error) {
 	// A non-nil empty slice keeps the SDK from falling back to the process environment.
 	env := append([]string{}, spec.Env...)
 	return sdk.NewClient(&sdk.ClientOptions{
-		Connection:       sdk.StdioConnection{Path: d.cliPath},
+		Connection:       sdk.StdioConnection{Path: d.cliPath, Args: args},
 		WorkingDirectory: spec.Workdir,
 		Env:              env,
 	}), nil
 }
 
 // sessionConfig maps the launch spec onto an SDK session; tools off means an empty allow-list.
-func sessionConfig(spec orch.LaunchSpec) *sdk.SessionConfig {
+func sessionConfig(spec subagents.LaunchSpec) *sdk.SessionConfig {
 	stream := true
 	cfg := &sdk.SessionConfig{
 		Model:                 string(spec.Route.Model),
