@@ -49,6 +49,10 @@ func buildClientOptions(ctx context.Context, o Options) (*copilot.ClientOptions,
 		o.Env = nil
 	}
 	env := append(registryEnv(base, nil, o.ChildUnset, ""), o.Env...)
+	// Keep the installed CLI on the SDK protocol unless the caller opts into updates.
+	if !slices.ContainsFunc(env, func(kv string) bool { return proc.EnvHasPrefix(kv, "COPILOT_AUTO_UPDATE=") }) {
+		env = append(env, "COPILOT_AUTO_UPDATE=false")
+	}
 	recorded := env
 	// the SDK sets it on the child itself (copilot-sdk client.go:2282)
 	if o.GitHubToken != "" {
