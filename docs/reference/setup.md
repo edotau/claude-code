@@ -1,0 +1,96 @@
+# Setup & Agent Reference
+
+Concise setup, configuration map, and troubleshooting reference covering every agent, runner, editor, and daemon
+managed by `claude-code`.
+
+## Quickstart
+
+Run one idempotent command to configure a fresh machine or repair an existing one:
+
+```bash
+make bootstrap
+```
+
+`make bootstrap` runs these steps in order (each is safe to re-run):
+
+1. `make toolchain` — installs pinned Go and `tsc` under `~/.local` when missing.
+2. `make setup-env` — appends `~/.claude/bin`, `~/.local/bin`, `~/.local/go/bin`, and `~/go/bin` to the login shell rc.
+3. `make codesign-cert` — creates the macOS `claude-code-local` signing identity once per Mac (no-op elsewhere).
+4. `make install` — compiles and installs `claude-code`, `.hookd`, `.rtkwrap`, and `rtk`; seeds `settings.json` when
+   absent; syncs `~/.gemini/config/hooks.json`; rebuilds the instruction index; restarts the proxy if the binary
+   changed.
+5. `claude-code agents sync --replace` — links all harness skills into `~/.agents/skills/` and generates compact
+   `~/.gemini/GEMINI.md` from [CLAUDE.md](../../CLAUDE.md).
+6. `claude-code configure theme --apply` — applies [theme/](../../theme/README.md) across OpenCode, Copilot, Gemini,
+   and Ghostty (with automatic backups for `configure theme revert`).
+7. `make setup-vscode` — links [vscode/databricks-models](../../vscode/databricks-models/package.json) into existing VS
+   Code extensions directories and prunes stale version symlinks.
+8. `make setup-codex` — installs `~/.codex/packages/app-server-daemon/current/bin/codex` via OpenAI's daemon-only
+   installer when `codex` is on `PATH` and starts the daemon.
+9. `claude-code gateway proxy` — starts the loopback proxy daemon on `127.0.0.1:18765` if not already running.
+10. `claude-code doctor` and `claude-code configure models --check` — reports overall health, accounts, and routing.
+
+For fast day-to-day rebuilds without re-running editor/daemon setup, use `make install` or `make build`.
+
+## Agent & Runner Map
+
+`agent` means one of the five vendor CLIs; `pi` is a runner, never an agent.
+
+- **Group 1 (family-locked):** `claude`, `codex`, `gemini` validate models in their own family on Databricks and widen
+  unserved native models (for example `claude-fable-5-2` or `gemini-4-carbon-high`) back to their native provider.
+- **Group 2 (open catalog):** `opencode`, `copilot`, and `pi` discover all validated `READY` chat endpoints and spread
+  their preferred Databricks profile across distinct workspace hosts (`dev`, `prod`, `qa`) while keeping all profiles
+  in the failover pool.
+
+| Surface | Group | Config / Theme File | Launch Wire (Routed) | Notes |
+| --- | --- | --- | --- | --- |
+| `claude` | 1 | `~/.claude/settings.json` | `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_DEFAULT_*_MODEL` | Native Anthropic widening for unserved models |
+| `codex` | 1 | `~/.codex/config.toml` | `-c model_provider=claude-code ...`, `OPENAI_API_KEY` | Requires app-server daemon (`make setup-codex`) |
+| `gemini` | 1 | `~/.gemini/GEMINI.md`, `~/.gemini/config/hooks.json`, `~/.gemini/settings.json` | `AGY_LLM_GATEWAY_URL`, `AGY_LLM_GATEWAY_WIRE_PROTOCOL`, `AGY_LLM_GATEWAY_MODELS`, `AGY_LLM_GATEWAY_API_KEY` | Runs `agy`; rules synced by `agents sync`, hooks by `make install` |
+| `copilot` | 2 | `~/.copilot/settings.json` | `COPILOT_PROVIDER_*`, `COPILOT_MODEL` | Open Databricks catalog; distinct workspace slot |
+| `opencode` | 2 | `~/.config/opencode/cli.json`, `~/.config/opencode/themes/gemini-plum.json` | `OPENCODE_CONFIG_CONTENT`, `OPENCODE_API_KEY` | `OPENCODE_CLI_CONFIG_CONTENT` fallback seeds theme only if `cli.json` omits it, keeping `/theme` editable |
+| `pi` (runner) | 2 | `bin/pi` (standalone symlink) | RPC runner via `internal/driver/pi` | Reports the requested agent, never `pi` |
+
+## Providers, Proxy & Vault
+
+- **Secrets:** live only in `state/vault-v1.db` (`claude-code vault`) or a provider's `auth.command`, never in plain
+  files, `settings.json`, commits, or logs.
+- **Account binding:** every Databricks credential carries an atomic `{provider, profile, host_url, auth}` binding
+  (`reach.AccountBinding`) verified before upstream calls so profiles and tokens cannot mix across workspaces.
+- **Loopback proxy:** runs on `127.0.0.1:18765` and routes `/p/<profile>/...` using short-lived session tokens.
+
+```bash
+claude-code gateway proxy --status
+claude-code gateway proxy --restart --if-changed
+claude-code configure databricks
+claude-code configure models --check
+claude-code gateway resolve opencode --provider databricks
+```
+
+## Editor & Workspace Configs
+
+- **VS Code extension:** [vscode/databricks-models](../../vscode/databricks-models/package.json) exposes validated
+  Databricks serving endpoints in VS Code's chat model picker through the local proxy (`make setup-vscode`).
+- **Workspace settings:** [.vscode/settings.json](../../.vscode/settings.json) pins Python to ruff's `uv` interpreter
+  (`~/.local/bin/python3`) and excludes runtime/state directories (`state/`, `projects/`, `session-env/`, `bin/`,
+  `backups/`, etc.) from `gopls`, Pylance, Ruff, file watchers, and search.
+- **Markdown linters:** [.mdsmith.yml](../../.mdsmith.yml), [.markdownlint.json](../../.markdownlint.json), and
+  [.markdownlint-cli2.jsonc](../../.markdownlint-cli2.jsonc) enforce the shared 120-char rule for both VS Code
+  extensions and `internal/tools/analyze/mdlint.go`.
+- **Avoiding duplicate VS Code skills:** VS Code's built-in defaults read both `~/.agents/skills` and
+  `~/.claude/skills`. Because `agents sync` links `~/.claude/skills/*` into `~/.agents/skills`, set
+  `"chat.agentSkillsLocations": {"~/.claude/skills": false}` in VS Code User settings to load skills once.
+
+## Verification & Quick Fixes
+
+| Check / Symptom | Command |
+| --- | --- |
+| Full health check (paths, vault, proxy, hooks, prompts, remotes) | `claude-code doctor` |
+| Verify Databricks accounts and Group 1/2 model discovery | `claude-code configure models --check` |
+| Preview exact resolved route and profile without launching | `claude-code gateway resolve <agent> [--provider P] [--profile P]` |
+| Repair missing Codex app-server daemon | `make setup-codex` |
+| Repair broken VS Code `databricks-models` symlink | `make setup-vscode` |
+| Re-apply OpenCode (`cli.json`), Copilot, Gemini, Ghostty themes | `claude-code configure theme --apply` |
+| Resync skills and compact `~/.gemini/GEMINI.md` | `claude-code agents sync --replace` |
+| Check Markdown against repo rules | `bin/mdsmith check <path>` |
+| Pre-push lint and audit gate | `make lint` · `make audit` |
