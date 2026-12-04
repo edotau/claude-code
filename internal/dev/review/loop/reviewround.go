@@ -815,8 +815,8 @@ func attemptReport(name, label, who string, try func() askTry) reviewReport {
 		usage = sumReviewUsage(usage, a.usage)
 	}
 	if !a.ok {
-		run.Status = "not run"
-		return reviewReport{Run: run, Usage: usage}
+		run.Status, run.Partial = "not run", a.partial
+		return reviewReport{Run: run, Findings: a.fs, Usage: usage}
 	}
 	run.Model, run.Partial = a.model, a.partial
 	return reviewReport{Run: run, Findings: a.fs, Usage: usage}
@@ -834,14 +834,14 @@ func roundAttempt(ctx context.Context, name string, parts []part, o ReviewOption
 		env, usage, ok := roundPart(ctx, name, p.Diff, focus, o, in)
 		a.usage = sumReviewUsage(a.usage, usage)
 		if !ok {
-			fs := quality.ParseFindings(env.Answer) // a cut-off reviewer keeps the findings lines it wrote
-			if len(fs) == 0 {
-				return askTry{usage: a.usage}
+			// A cut-off reviewer keeps the findings it wrote but stays incomplete: not ok, so it retries or fails over.
+			fs := quality.ParseFindings(env.Answer)
+			if len(fs) > 0 {
+				js = append(js, judged{Findings: fs, reviewVerdict: reduceFindingsFor(fs, true, o.Spec != "")})
+				a.model, a.partial = cmp.Or(env.Model, a.model), true
 			}
-			a.partial = true
-			js = append(js, judged{Findings: fs, reviewVerdict: reduceFindingsFor(fs, true, o.Spec != "")})
-			a.model = cmp.Or(env.Model, a.model)
-			continue
+			a.fs = mergeJudgedFor(js, false, o.Spec != "").Findings
+			return a
 		}
 		j := envJudgedFor(env, o.Spec != "")
 		if j.Unjudged {
