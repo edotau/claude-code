@@ -80,6 +80,11 @@ func queueBrief(f worktree.Failure) string {
 func printClaimRecipe(f worktree.Failure) {
 	lane := "fail-" + f.ID
 	argv := []string{"agents", "dispatch", "--background", "--overlay", queueOverlay, "-"}
+	if f.Repo != "" {
+		fmt.Printf("0. cd %s\n", textutil.QuoteSH(f.Repo))
+	} else {
+		fmt.Println("0. the record names no repo, so run these from the repo the failure belongs to")
+	}
 	fmt.Printf("1. claude-code worktree create %s\n2. in that lane: claude-code %s  (brief on stdin, below)\n"+
 		"3. claude-code failures claim %s --job <job-id>\nbrief:\n%s", lane, textutil.ShellJoin(argv), f.ID, queueBrief(f))
 }

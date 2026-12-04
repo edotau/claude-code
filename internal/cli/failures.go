@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -230,9 +231,10 @@ func claimAndPrintFix(root string, f worktree.Failure, session string) int {
 	return 0
 }
 
-// claimWithJob claims f for session and records it running under job; a held failure exits 3 naming the holder.
+// claimWithJob claims f for session and records job running; exits 3 naming a holder; a failed record drops new claims.
 func claimWithJob(root string, f worktree.Failure, session, job string) int {
 	me := worktree.SessionSlug(session)
+	prior, _ := worktree.FailureHolder(root, f.ID)
 	holder, err := worktree.ClaimFailure(root, f.ID, me)
 	if err != nil {
 		return helptext.Fail("failures claim: %v", err)
@@ -242,6 +244,9 @@ func claimWithJob(root string, f worktree.Failure, session, job string) int {
 		return helptext.ExitAuth
 	}
 	if err := worktree.SetFailureJob(root, f.ID, worktree.JobRunning, job); err != nil {
+		if prior != me {
+			err = errors.Join(err, worktree.ReleaseFailure(root, f.ID, me))
+		}
 		return helptext.Fail("failures claim: %v", err)
 	}
 	fmt.Printf("%s running as job %s\n", f.ID, job)
