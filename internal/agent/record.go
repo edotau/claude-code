@@ -672,12 +672,12 @@ func (r *Record) Finish(res wire.Result, err error, took time.Duration) {
 		r.Usage = &u
 	}
 	r.RanRoute = ranRoute(res)
-	refreshFinishedOverlay(r)
 	r.RanIdentity = proxy.ReadRanIdentity(r.ID)
 	r.Attempts = nil
 	if len(res.Hops) > 1 {
 		r.Attempts = slices.Clone(res.Hops) // hop errors are redacted where hopOf builds them
 	}
+	refreshFinishedOverlay(r)
 	r.Fallback, r.FallbackReason, r.FallbackKind = res.Fallback, textutil.RedactSecrets(res.FallbackReason), res.FallbackKind
 	r.Type, r.Runner = res.Type, res.Runner
 	if res.Fallback != "" || res.Agent != "" && res.Agent != r.Agent { // a fallback, or a runner executed the ask

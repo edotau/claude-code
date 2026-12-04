@@ -364,7 +364,34 @@ func (s *StoredOverlay) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// ResolvedAccountRoute maps a dispatch account label ("provider·profile" or "provider·login") to its registry route.
+func concreteRoute(r route.Route) bool {
+	return r.Provider != "" && r.Profile != "" && r.Profile != route.AutoArm
+}
+
+func resolvedRowRoute(name string, row *providers.Provider) route.Route {
+	u := route.Route{Provider: row.Provider, Profile: name}
+	if row.Provider == "github" && row.Login != "" {
+		u.Account = row.Login
+	}
+	return u
+}
+
+func matchAccountLogin(reg *providers.Registry, account string) route.Route {
+	var match route.Route
+	for _, name := range reg.Names() {
+		row := reg.Row(name)
+		if row == nil || row.Login == "" || row.Provider+"·"+row.Login != account {
+			continue
+		}
+		if !match.IsZero() {
+			return route.Route{} // ambiguous login across multiple rows
+		}
+		match = resolvedRowRoute(name, row)
+	}
+	return match
+}
+
+// ResolvedAccountRoute maps a dispatch account ("provider·profile" or unique "provider·login") to its registry route.
 func ResolvedAccountRoute(account string) route.Route {
 	if account == "" {
 		return route.Route{}
@@ -374,18 +401,11 @@ func ResolvedAccountRoute(account string) route.Route {
 		return route.Route{}
 	}
 	for _, name := range reg.Names() {
-		row := reg.Row(name)
-		if row == nil {
-			continue
-		}
-		if row.Account() == account {
-			return route.Route{Provider: row.Provider, Profile: name}
-		}
-		if row.Login != "" && row.Provider+"·"+row.Login == account {
-			return route.Route{Provider: row.Provider, Profile: name, Account: row.Login}
+		if row := reg.Row(name); row != nil && (row.Provider+"·"+name == account || row.Account() == account) {
+			return resolvedRowRoute(name, row)
 		}
 	}
-	return route.Route{}
+	return matchAccountLogin(reg, account)
 }
 
 // ResolvedRoute is the registry provider and profile of ch's first admitted hop, else the zero route.
@@ -398,24 +418,30 @@ func ResolvedRoute(ch Chain) route.Route {
 
 // stampResolvedRoute fills rec's route and stored overlay from ch's first hop when still untyped or auto.
 func stampResolvedRoute(rec *Record, ch Chain, o RunOptions) {
-	if rec.Route.Provider != "" && rec.Route.Profile != "" && rec.Route.Profile != route.AutoArm {
+	base := cmp.Or(o.EffectiveRoute(), rec.Route)
+	if concreteRoute(base) {
 		return
 	}
 	resolved := ResolvedRoute(ch)
 	if resolved.IsZero() {
 		return
 	}
-	rec.Route = inheritReplayUnit(resolved, cmp.Or(rec.Route, o.EffectiveRoute()))
+	rec.Route = inheritReplayUnit(resolved, base)
 	rec.Overlay = storeOverlay(*rec)
 }
 
-// refreshFinishedOverlay fills rec's stored overlay from RanRoute when still untyped or auto.
+// refreshFinishedOverlay updates rec's route and overlay from RanRoute when the requested route was untyped or auto.
 func refreshFinishedOverlay(rec *Record) {
-	if rec.RanRoute.IsZero() {
+	if rec.RanRoute.IsZero() || (rec.Overlay != nil && rec.Overlay.Refused != "") {
 		return
 	}
-	if rec.Overlay != nil && (rec.Overlay.Refused != "" || rec.Overlay.Provider != "" && rec.Overlay.Profile != "" && rec.Overlay.Profile != route.AutoArm) {
+	req := rec.Request.EffectiveRoute()
+	hasConcreteOverlay := rec.Overlay != nil && concreteRoute(route.Route{Provider: rec.Overlay.Provider, Profile: rec.Overlay.Profile})
+	if concreteRoute(req) && hasConcreteOverlay {
 		return
+	}
+	if concreteRoute(rec.RanRoute) {
+		rec.Route = inheritReplayUnit(rec.RanRoute, cmp.Or(req, rec.Route))
 	}
 	rec.Overlay = storeOverlay(*rec)
 }
@@ -423,7 +449,7 @@ func refreshFinishedOverlay(rec *Record) {
 // fields builds StoredOverlay from a record's loose fields for writing and old-record replay.
 func (r Record) fields() StoredOverlay {
 	stored := cmp.Or(r.Request.EffectiveRoute(), r.Route)
-	if r.Route.Provider != "" && r.Route.Profile != "" && r.Route.Profile != route.AutoArm {
+	if !concreteRoute(stored) && concreteRoute(r.Route) {
 		stored = inheritReplayUnit(r.Route, stored)
 	}
 	u, req := r.replayUnit(stored), r.Request
