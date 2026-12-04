@@ -1,72 +1,42 @@
 # Verify before claiming done
 
-The gate chain behind Step 5: the observation rule, the ordered gates, the bounded loop.
-
-## The rule
-
-Run the verification command in this message, read its output, then claim. A result from earlier in the session does
-not count.
+Run the check in the current turn, read its output, then claim. Earlier results in the session do not count.
 
 ```text
-IDENTIFY -> RUN -> READ output -> VERIFY success -> CLAIM
+IDENTIFY -> RUN -> READ output -> VERIFY exit code -> CLAIM
 ```
 
 ## Gate sequence
 
-Order follows `rules/quality.md` → Verification Order. The rebuild has no tests yet, so the live check carries the
-behavior proof.
+Order follows `rules/quality.md` -> Verification Order:
 
-1. **BUILD:** `go build ./...` compiles every package.
-2. **VET:** `go vet ./...` passes; name the package you touched when you scope it.
-3. **GRAPH CHECK:** `claude-code graph check` reports no unwaived layer or quality-cap violation on the touched
-   packages. It reports and exits 0 unless you add `--exit-code`.
-4. **LIVE CHECK:** run each changed CLI verb, flow or route on real input. Add a negative control, an input that must
-   fail, when the change guards something. Say "not applicable" for a docs-only change.
-5. **REVIEW LOOP:** `skills/evaluate-code/SKILL.md` over the lane diff (`claude-code review diff <base>..<head>`
-   assembles it); resolve findings at or above the fix bar in `rules/quality.md` → Completion.
+1. **BUILD & VET:** `rtk go build ./...` and `rtk go vet ./...` (or `rtk make compile`).
+2. **GRAPH & QUALITY CHECK:** `claude-code graph check` and `claude-code review simplify` (or `rtk make lint`) report
+   zero unwaived layer or quality-cap violations on touched files.
+3. **LIVE CHECK:** run each changed CLI verb, endpoint, or flow on real input. Include a negative control (an input
+   that must fail) when guarding an invariant. State "not applicable" for docs-only changes.
+4. **TESTS (main / land only):** follow R15/R16/R41 — leaves run no tests and add none; main runs scoped or head
+   tests (`rtk go test -count=1 <pkgs>`) and repairs existing tests broken by the change.
+5. **SINGLE-PASS REVIEW:** `claude-code review run --format stream` (`skills/evaluate-code/SKILL.md`), settling open
+   findings via `claude-code review settle`.
 
-## Gate loop
+## Static checks and guard rules
 
-Repeat gates 1 to 4 while you fix failures with the smallest change. Per gate:
-
-- **Build or vet:** fix the reported line and re-run the same command.
-- **Graph check:** read the rule name in the finding (`upward`, `func_lines`, ...); fix the import or extract a
-  helper. Do not add a waiver to pass.
-- **Live check:** trace the observed failure to its first wrong value before you edit.
-- **Review:** resolve each finding once, or contest it with `file:line`.
-
-A leaf reports the gates it ran and hands the rest to the caller; it never claims a gate it did not run.
-
-## Static checks
-
-- `claude-code graph check --format json` gives rows for scripts; `--waived` lists the waivers in force.
-- Never silence a checker with a waiver, a suppression comment or a wrapper; refactor to pass.
-- Judge a command by its own exit code. A pipe into `tail` or `head` hides it; keep the status or use
-  `set -o pipefail`.
-- When your editor exposes diagnostics, they are an independent check; do not claim one from a CLI run alone, and
-  identify findings that existed before your change.
-
-## Report format
-
-State the outcome, the commands actually run with their exit status, and concrete limits, in plain prose or a short
-check and result table. Leave gate numbers and iteration counts out of the user-facing text.
-
-## Escalation
-
-Never skip a failing gate without saying why. A change that needs a data migration or an action outside the repo
-stops there: describe it and ask the user to run it.
+- `claude-code graph check --format json` outputs structured violations; `--waived` lists active waivers.
+- Never silence a checker with a waiver, suppression comment, or thin wrapper; refactor to pass.
+- Check the command's own exit code. Piping into `head` or `tail` masks failures unless `set -o pipefail` is active.
+- When IDE diagnostics are exposed, treat them as an independent signal and separate pre-existing issues from new ones.
+- Never skip a failing gate silently; if a step requires credentials, external state, or owner action, stop and state
+  exactly what could not be verified.
 
 ## Claim discipline
 
-You cannot claim a pass you did not run in *this* message. "Should work now", "I am confident", "the build passed
-earlier" and an agent's own success report are not evidence; check a subagent's work from the diff
-(`git diff <base>..<head>`) and re-run one of its claims.
+"Should work", "confident", "passed earlier", and an unverified subagent reply are not evidence.
 
-| Claim | Requires |
+| Claim | Required proof |
 | --- | --- |
-| Bug fixed | The original symptom re-run and gone, not "code changed, assumed fixed" |
-| Agent completed | The diff showing the changes |
-| Requirements met | A line-by-line checklist against the request, not a green build |
+| Bug fixed | Original failure re-run and observed gone, plus twin-site search result |
+| Subagent done | Diff inspected (`rtk git diff <base>..<head>`) and at least one claim re-run |
+| Requirements met | Each requested item checked against observed output, not just a green build |
 
-Stop on "should", "probably" or "seems to", and on satisfaction voiced before the check ("Done!"): run the check
-first.
+Keep gate numbers and retry counts out of user-facing prose; report the outcome, commands run, and any limits plainly.

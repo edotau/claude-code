@@ -1,25 +1,23 @@
 # Review feedback
 
-Use it when a reviewer, a `claude-code review loop` ledger or a user comment asks for changes ("act on review
-feedback").
+Use when `claude-code review run`, a PR comment, or the owner asks for changes.
 
-## Receive feedback
+## Handling findings
 
-1. **Verify before implementing.** Reproduce the issue, or read the cited `file:line`, before you change code.
-2. **Ask whether it is needed.** Does the suggestion solve a real problem or a hypothetical one? Skip the
-   hypothetical one and say why.
-3. **Push back when justified.** If a change makes the code worse or the claim is factually wrong, say so with
-   evidence (file, line, pattern) and propose an alternative.
-4. **Order the work.** Findings at or above the fix bar (`rules/quality.md` → Completion) first, fixed in the same
-   round without asking; then simple fixes (typos, naming); complex changes last. Only owner judgments go to the report
-   as open decisions.
-5. **Check the blast radius.** Before a rename or signature change, list callers with
-   `claude-code graph callers <symbol>`.
+1. **Verify before editing.** Read the cited `file:line` or reproduce the issue first.
+2. **Filter real defects from speculation.** Fix concrete issues at or above the bar (`rules/quality.md` -> Completion)
+   together in one batch without asking; skip hypothetical suggestions and state why.
+3. **Contest wrong claims with proof.** If a finding is factually wrong or degrades the code, contest it with a
+   repo-relative `file:line` citation and clear reasoning.
+4. **Check blast radius first.** Before renaming or changing a signature, inspect `claude-code graph callers <symbol>`.
+5. **Record settlements.** For review-ledger findings, record each resolution once via:
+   `claude-code review settle <patch-id> <finding-id> --resolution fix|contest|escalate|techdebt [--cite file:line] --reason "<why>"`.
 
 ## Replying
 
-State the fix, not thanks: "Fixed. Extracted the interval constant." When a finding was wrong and you checked:
-"I checked X and it does Y, so I left it; the proof is at `file:line`." Factual, no apology.
+Be factual with no apology or thanks:
+- Fixed: "Fixed: guarded nil receiver in `foo.go:42`."
+- Contested: "Checked `foo.go:42`; `bar` is validated at `baz.go:18`, so left unchanged."
 
-Reply where the comment was made: inside the same thread for a hosted review, in the ledger for a review loop.
-End the hand-back with `UNFIXED: none` or `UNFIXED: <item>; <item>`.
+Reply in the review thread for hosted reviews or settle in the ledger for local runs. Close hand-backs with
+`UNFIXED: none` or `UNFIXED: <item>; <item>`.

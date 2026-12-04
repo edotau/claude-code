@@ -40,12 +40,12 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 }
 
 type graphSplitIn struct {
-	Root     string   `json:"root"`
-	Paths    []string `json:"paths"`
-	Targets  []string `json:"targets"`
-	By       string   `json:"by"`
-	MaxParts int      `json:"max_parts"`
-	MaxWaves int      `json:"max_waves"`
+	Root     string     `json:"root"`
+	Paths    stringList `json:"paths"`
+	Targets  stringList `json:"targets"`
+	By       string     `json:"by"`
+	MaxParts int        `json:"max_parts"`
+	MaxWaves int        `json:"max_waves"`
 }
 
 type graphSplitOut struct {
@@ -56,10 +56,10 @@ type graphSplitOut struct {
 }
 
 type graphImpactIn struct {
-	Root    string   `json:"root"`
-	Targets []string `json:"targets"`
-	Depth   int      `json:"depth"`
-	Tests   bool     `json:"tests"`
+	Root    string     `json:"root"`
+	Targets stringList `json:"targets"`
+	Depth   int        `json:"depth"`
+	Tests   bool       `json:"tests"`
 }
 
 type graphImpactOut struct {
@@ -91,9 +91,9 @@ type graphCheckOut struct {
 }
 
 type graphChunksIn struct {
-	Root        string   `json:"root"`
-	Targets     []string `json:"targets"`
-	TargetLines int      `json:"target_lines"`
+	Root        string     `json:"root"`
+	Targets     stringList `json:"targets"`
+	TargetLines int        `json:"target_lines"`
 }
 
 type graphChunksOut struct {
