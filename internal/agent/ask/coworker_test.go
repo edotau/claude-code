@@ -58,7 +58,7 @@ func TestConfineLeadFillsNonDatabricksLead(t *testing.T) {
 	}
 }
 
-// confineLine checks agent eligibility and model serving, while allowing a batch line's own profile.
+// confineLine checks agent eligibility against the line's effective route, allowing cross-provider overrides.
 func TestConfineLineRefusesOffRouteBatchLine(t *testing.T) {
 	vaulttest.Use(t)
 	confine(t, "databricks:dev")
@@ -69,11 +69,19 @@ func TestConfineLineRefusesOffRouteBatchLine(t *testing.T) {
 	if _, err := confineLine(t.Context(), "copilot", agent.RunOptions{}); err == nil || !strings.Contains(err.Error(), "copilot has no openai account") {
 		t.Errorf("copilot line under openai: err = %v, want copilot has no openai account", err)
 	}
-	got, err := confineLine(t.Context(), "codex", agent.RunOptions{Prompt: "p"})
 	reg, lerr := providers.Load()
-	if err != nil || lerr != nil || got.Provider != "" || !slices.Contains(router.OwnProfiles(reg, "codex", "openai"), got.Lead) {
-		t.Errorf("clean codex line under openai = lead %q provider %q, %v (%v); want codex's openai row as lead",
-			got.Lead, got.Provider, err, lerr)
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	if gh := router.OwnProfiles(reg, "copilot", "github"); len(gh) > 0 {
+		if _, err := confineLine(t.Context(), "copilot", agent.RunOptions{Provider: gh[0]}); err != nil {
+			t.Errorf("copilot line with github profile %q under openai overlay: err = %v, want nil", gh[0], err)
+		}
+	}
+	got, err := confineLine(t.Context(), "codex", agent.RunOptions{Prompt: "p"})
+	if err != nil || got.Provider != "" || !slices.Contains(router.OwnProfiles(reg, "codex", "openai"), got.Lead) {
+		t.Errorf("clean codex line under openai = lead %q provider %q, %v; want codex's openai row as lead",
+			got.Lead, got.Provider, err)
 	}
 }
 
@@ -552,13 +560,20 @@ func TestCheckNativeRefusedUnderConfinement(t *testing.T) {
 	}
 }
 
-// CheckArm keeps model validation and never refuses a typed route flag against a stored overlay route.
+// CheckArm keeps model validation on the effective workspace and never refuses a typed route flag.
 func TestArmFlags(t *testing.T) {
 	vaulttest.Use(t)
+	vaulttest.Put(t, vault.Overlay, "providers", `{"providers":{"databricks":{`+
+		`"dev":{"preset":"databricks","host":"https://dev.example.com","auth":{"type":"none"}},`+
+		`"qa":{"preset":"databricks","host":"https://qa.example.com","auth":{"type":"none"}}}}}`)
 	ctx := proc.WithValues(t.Context(), proc.Values{route.OverlayVar: agentconfig.Overlay{Provider: "databricks", Profile: "dev"}.Doc()})
-	for _, tc := range []struct{ profile, provider string }{
-		{"qa", ""}, {"ultra", "anthropic"}, {"chatgpt", "openai"}, {"dev", "databricks"},
+	for _, tc := range []struct{ profile, provider, wantArm string }{
+		{"qa", "", "qa"}, {"databricks:dev", "", "dev"}, {"databricks·dev", "", "dev"},
+		{"ultra", "anthropic", ""}, {"chatgpt", "openai", ""}, {"dev", "databricks", "dev"},
 	} {
+		if got := activeArm(ctx, tc.profile, tc.provider); got != tc.wantArm {
+			t.Errorf("activeArm(dev, %q, %q) = %q, want %q", tc.profile, tc.provider, got, tc.wantArm)
+		}
 		if err := CheckArm(ctx, "claude", tc.profile, tc.provider, "", true); err != nil {
 			t.Errorf("CheckArm(dev, %q, %q) = %v, want nil", tc.profile, tc.provider, err)
 		}

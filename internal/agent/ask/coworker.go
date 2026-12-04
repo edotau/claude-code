@@ -224,9 +224,30 @@ func confinedAgent(ctx context.Context, agentName string) error {
 	return canUse(reg, agentName, cp)
 }
 
+// lineAgentEligible checks agentName against the line's own profile provider when set, else ctx's overlay provider.
+func lineAgentEligible(ctx context.Context, agentName, lineProfile string) error {
+	cp, _ := router.ConfinedContext(ctx)
+	if cp == "" {
+		return nil
+	}
+	if lineProfile != "" {
+		if fr := flagRoute(&runConf{profile: lineProfile}); fr.Provider != "" && fr.Provider != cp {
+			if fr.Provider == router.RouteDatabricks {
+				return nil
+			}
+			reg, err := providers.Load()
+			if err != nil {
+				return fmt.Errorf("overlay provider %s: %w", fr.Provider, err)
+			}
+			return canUse(reg, agentName, fr.Provider)
+		}
+	}
+	return confinedAgent(ctx, agentName)
+}
+
 // confineLine fills a batch line's untyped lead for its own agent, as checkArm and resolveLead do for a single ask.
 func confineLine(ctx context.Context, agentName string, req agent.RunOptions) (agent.RunOptions, error) {
-	err := cmp.Or(confinedAgent(ctx, agentName), CheckArm(ctx, agentName, req.Provider, "", req.Model, false))
+	err := cmp.Or(lineAgentEligible(ctx, agentName, req.Provider), CheckArm(ctx, agentName, req.Provider, "", req.Model, false))
 	if err != nil {
 		return req, err // the line's own profile and model, checked like the typed flags
 	}
@@ -467,13 +488,21 @@ func bareArm(ctx context.Context, profile string) string {
 	return ""
 }
 
-// activeArm is ctx's Databricks workspace when no typed flag targets another provider or profile.
+// activeArm is the effective Databricks workspace: a typed profile's workspace when set, else ctx's overlay workspace.
 func activeArm(ctx context.Context, profile, provider string) string {
-	arm := router.ArmProfileContext(ctx)
-	if arm == "" || (provider != "" && provider != router.RouteDatabricks) || (profile != "" && profile != arm) {
+	if provider != "" && provider != router.RouteDatabricks {
 		return ""
 	}
-	return arm
+	if profile != "" {
+		row := profile
+		for _, sep := range []string{":", "·"} {
+			if rest, ok := strings.CutPrefix(profile, router.RouteDatabricks+sep); ok {
+				row = rest
+			}
+		}
+		return TypedWorkspace(row).Profile
+	}
+	return router.ArmProfileContext(ctx)
 }
 
 // CheckArm refuses a prefixed model, and a model not served to claude on the active Databricks workspace.

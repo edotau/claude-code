@@ -191,8 +191,11 @@ func (r *askRun) config() (int, bool) {
 	return 0, false
 }
 
-// confinementValue is the fence: overlay's provider[:profile], else a replayed record's; typed route flags drop that.
+// confinementValue is the overlay or replayed route; typed route flags or --native drop it.
 func confinementValue(r *askRun) (route.Route, error) {
+	if r.conf.native {
+		return route.Route{}, nil
+	}
 	rec := r.recCoworker
 	if r.flagRoute {
 		rec = route.Route{}
@@ -429,6 +432,9 @@ func (r *askRun) checkArm() (int, bool) {
 	f, c := r.f, &r.conf
 	r.ctx = providers.WithIdentity(r.ctx, f.identity)
 	agent.SetWorkspaceCacheContext(r.ctx)
+	if c.native {
+		r.ctx = dropStoredRoute(r.ctx)
+	}
 	value, err := confinementValue(r)
 	if err != nil {
 		return r.fail(err, 2)
