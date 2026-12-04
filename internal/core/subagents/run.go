@@ -48,6 +48,7 @@ type Trace struct {
 func (t Trace) Child(dispatch ids.DispatchID) Trace {
 	t.Parent = t.Dispatch
 	t.Dispatch = dispatch
+	t.TakeoverOf = ""
 	return t
 }
 
