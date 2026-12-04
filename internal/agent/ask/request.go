@@ -38,15 +38,21 @@ type Request struct {
 	DryRun   bool
 }
 
-// DispatchCmd is `agents dispatch [flags] <file.json | ->`.
+// DispatchCmd is `agents dispatch [flags] <file.json | - | -- task>`.
 func DispatchCmd(args []string) int {
 	fs, f := verbFlagSet("dispatch")
 	pos, code, done := parseAskArgs(fs, args)
 	if done {
 		return code
 	}
+	if _, term := walkArgs(args, nil); term >= 0 && term+1 < len(args) {
+		if len(pos) != len(args)-term-1 {
+			return verbFail("dispatch", helptext.ExitUsage, "cannot combine a positional file or stdin with a task after --")
+		}
+		return Dispatch(context.Background(), Request{Verb: "dispatch", Args: args}, os.Stdout)
+	}
 	if len(pos) > 1 {
-		return verbFail("dispatch", helptext.ExitUsage, "takes one typed JSON file or \"-\" for stdin, got %d arguments", len(pos))
+		return verbFail("dispatch", helptext.ExitUsage, "takes one typed JSON file or \"-\" for stdin; put a plain task after --")
 	}
 	if len(pos) == 0 || pos[0] == "-" {
 		return Dispatch(context.Background(), Request{Verb: "dispatch", Args: args}, os.Stdout)

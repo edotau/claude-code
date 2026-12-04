@@ -104,8 +104,8 @@ var agentsPage = helptext.Page{
 		"and sync the roster into their homes.",
 	Commands: [][2]string{
 		{"list", "list each agent, its availability and honored fields; --format json"},
-		{"ask", "one-shot task on an agent; --format json = envelope"},
-		{"dispatch", "run a typed pipeline/brief file or stdin task (-); --format json = envelope"},
+		{"ask", "deprecated: use dispatch; still accepts one-shot tasks and flags"},
+		{"dispatch", "run a typed pipeline/brief file, -- task or stdin (-); --format json = envelope"},
 		{"sync", "project agents/ + CLAUDE.md into every agent home; link skills"},
 		{"tree", "live tree of sessions, subagents and active dispatches; --jobs"},
 		{"dashboard", "walk the live tree: move, expand, collapse; enter follows a job"},
@@ -219,8 +219,11 @@ func cmdAgents(args []string) int {
 // reapLost is the silent reap before an ask (tests swap it).
 var reapLost = func() { tree.Reap(false, io.Discard, io.Discard) }
 
-// cmdAgentsAsk is `agents ask`; ask calls the reap hook for a real run and joins it at exit.
-func cmdAgentsAsk(args []string) int { return ask.Cmd(args) }
+// cmdAgentsAsk keeps the old task syntax working; only stderr carries the deprecation note.
+func cmdAgentsAsk(args []string) int {
+	fmt.Fprintln(os.Stderr, "claude-code: agents ask is deprecated; use agents dispatch [flags] -- <task> instead")
+	return ask.Cmd(args)
+}
 
 func wireAsk() {
 	ask.Waves = cmdAgentsWaves
@@ -234,7 +237,7 @@ func wireAsk() {
 	}
 }
 
-// cmdAgentsDispatch is `agents dispatch [flags] <file.json | ->`.
+// cmdAgentsDispatch is `agents dispatch [flags] <file.json | - | -- task>`.
 func cmdAgentsDispatch(args []string) int { return ask.DispatchCmd(args) }
 
 // agentsVerbs routes `agents <verb>` to its handler.

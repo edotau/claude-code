@@ -96,10 +96,9 @@ var verbPages = map[string]helptext.Page{
 		Hint: "A task starting with - must follow `--`. Dispatches log: `agents status`.",
 	},
 	"dispatch": {
-		Usage: "claude-code agents dispatch [flags] <file.json | ->",
-		About: "Run a typed JSON pipeline or brief file, or read a plain task from stdin (\"-\"). " +
-			"Pipeline stages run in order along their routes; briefs and stdin tasks run through the ask engine " +
-			"with the flags below.",
+		Usage: "claude-code agents dispatch [flags] <file.json | - | -- task>",
+		About: "Run a typed JSON pipeline or brief file, a plain task after --, or a task from stdin (\"-\"). " +
+			"Pipeline stages run in order along their routes; briefs and plain tasks use the shared flags below.",
 		Hint: "Exit 0 ok/passed, 1 failed, 2 usage or invalid/missing file. Dispatches log: `agents status`.",
 	},
 }
