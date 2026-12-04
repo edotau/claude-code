@@ -133,9 +133,9 @@ func queueBrief(f worktree.Failure) string {
 func launchFailed(root string, f worktree.Failure, me, lane, dir string, preLaunch bool, err error) int {
 	id := f.ID
 	if preLaunch { // no worker started: drop the lane, requeue and release
-		note := dropLane(f.Repo, lane) // a failed create may still have made the lane; fail-<id> is queue-owned
-		if dir == "" {
-			note = ""
+		note := ""
+		if dir != "" { // create succeeded, so this attempt owns the lane; a failed create may hit a pre-existing one, so keep it
+			note = dropLane(f.Repo, lane)
 		}
 		_ = worktree.SetFailureJob(root, id, worktree.JobQueued, "")
 		_ = worktree.ReleaseFailure(root, id, me)
