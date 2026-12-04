@@ -81,17 +81,13 @@ func startLane(repo, lane, brief string, argv []string) (dir, job string, preLau
 	if err != nil {
 		return "", "", true, err
 	}
-	existed := laneDir(repo, lane) != ""
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	create := exec.CommandContext(ctx, self, "worktree", "create", lane)
 	create.Dir = repo // "" keeps the caller's cwd
 	out, err := create.Output()
 	cancel()
 	if err != nil {
-		if !existed { // this attempt may have made the lane before failing: return it so the caller drops it
-			dir = laneDir(repo, lane)
-		}
-		return dir, "", true, fmt.Errorf("worktree create: %w", err)
+		return "", "", true, fmt.Errorf("worktree create: %w", err)
 	}
 	text := strings.TrimSpace(string(out))
 	dir = text[strings.LastIndexByte(text, '\n')+1:]
@@ -109,24 +105,6 @@ func startLane(repo, lane, brief string, argv []string) (dir, job string, preLau
 		return dir, "", false, fmt.Errorf("agents ask --background: no job id in %q", out)
 	}
 	return dir, job, false, nil
-}
-
-// laneDir is the path of the git worktree named lane in repo, or "" when none exists.
-func laneDir(repo, lane string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "worktree", "list", "--porcelain")
-	cmd.Dir = repo
-	out, err := cmd.Output()
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(out), "\n") {
-		if p, ok := strings.CutPrefix(line, "worktree "); ok && filepath.Base(p) == lane {
-			return p
-		}
-	}
-	return ""
 }
 
 // dropLane removes a lane whose worker never started, so the next attempt can reuse its fail-<id> name.
@@ -155,9 +133,9 @@ func queueBrief(f worktree.Failure) string {
 func launchFailed(root string, f worktree.Failure, me, lane, dir string, preLaunch bool, err error) int {
 	id := f.ID
 	if preLaunch { // no worker started: drop the lane, requeue and release
-		note := ""
-		if dir != "" {
-			note = dropLane(f.Repo, lane)
+		note := dropLane(f.Repo, lane) // a failed create may still have made the lane; fail-<id> is queue-owned
+		if dir == "" {
+			note = ""
 		}
 		_ = worktree.SetFailureJob(root, id, worktree.JobQueued, "")
 		_ = worktree.ReleaseFailure(root, id, me)
