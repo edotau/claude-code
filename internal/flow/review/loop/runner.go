@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -19,20 +18,28 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/flow/lane/gitx"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
 // Config reviews committed Base..Head; zero Rounds and Bar mean one round and MEDIUM respectively.
 type Config struct {
-	Repo         string
-	Base         string
-	Head         string
-	AuthorFamily string
-	Rounds       int
-	Bar          status.Severity
-	FinalPhase   bool
-	StateDir     string
-	Querier      graph.Querier
-	Exec         ReviewerExec
+	Repo           string
+	Base           string
+	Head           string
+	AuthorFamily   string
+	Families       []string
+	Focus          []string
+	Rounds         int
+	Bar            status.Severity
+	MaxFindings    int
+	NoLLM          bool
+	FinalPhase     bool
+	Concurrency    int
+	StaticFindings []subagents.Finding
+	OnEvent        func(ReviewEvent)
+	StateDir       string
+	Querier        graph.Querier
+	Exec           ReviewerExec
 }
 
 // ReviewerExec must support concurrent calls, obey cancellation, and use only a fresh read-only requested family.
@@ -155,46 +162,97 @@ func validateConfig(cfg Config) error {
 	if cfg.Repo == "" || cfg.Base == "" || cfg.Head == "" || cfg.AuthorFamily == "" {
 		return errors.New("review: repository, base, head and a known author family are required")
 	}
-	if cfg.Querier == nil || cfg.Exec == nil {
+	if cfg.Querier == nil || (!cfg.NoLLM && cfg.Exec == nil) {
 		return errors.New("review: graph querier and reviewer executor are required")
 	}
 	return nil
 }
 
+type reviewTask struct {
+	prompt ReviewPrompt
+}
+
 func runRound(ctx context.Context, cfg Config, ledger Ledger, ordinal int, contents []string) (
 	subagents.ReviewRound, []Judgment) {
 	n := len(ledger.Rounds) + 1
-	selected := pick(cfg.AuthorFamily, ordinal)
-	results := make([][]reviewResult, len(selected))
-	var workers sync.WaitGroup
-	for i, reviewer := range selected {
-		workers.Go(func() {
-			for shard, content := range contents {
-				prompt := reviewer.prompt(cfg, n, shard+1, ledger.PatchID, content)
-				result := runReviewer(ctx, cfg.Exec, prompt, ledger.Trace.Stage)
-				results[i] = append(results[i], result)
-			}
-		})
-	}
-	workers.Wait()
 	round := subagents.ReviewRound{N: n, Phase: subagents.ReviewOther, ReviewedSHA: cfg.Head,
 		ReviewedPatchID: ledger.PatchID, Findings: []subagents.Finding{}}
 	if cfg.FinalPhase {
 		round.Phase = subagents.ReviewFinal
 	}
-	var judgments []Judgment
-	for _, group := range results {
-		for _, result := range group {
-			round.Reviewers = append(round.Reviewers, result.judgment.ReviewerRun)
-			round.Findings = append(round.Findings, result.findings...)
-			judgments = append(judgments, result.judgment)
-		}
+	if len(cfg.StaticFindings) > 0 {
+		round.Findings = append(round.Findings, qualifyStatic(cfg.StaticFindings, n, ledger.Trace.Stage)...)
 	}
+	var judgments []Judgment
+	if cfg.NoLLM {
+		round.Reviewers = []subagents.ReviewerRun{{Step: "static", Shard: "all", Status: status.ReviewerJudged}}
+	} else {
+		judgments = runParallelReviewers(ctx, cfg, ledger, ordinal, n, contents, &round)
+	}
+	round.Findings = Triage(round.Findings, "", cfg.MaxFindings)
 	round.Verdict = judge(round, cfg.Bar)
 	if round.Verdict == status.ReviewShip && priorOpen(ledger) {
 		round.Verdict = status.ReviewFixRequired
 	}
+	emitReviewEvent(cfg, ReviewEvent{Kind: "round_done", Stage: fmt.Sprintf("round-%d", n), Verdict: round.Verdict, Findings: len(round.Findings)})
 	return round, judgments
+}
+
+func runParallelReviewers(
+	ctx context.Context, cfg Config, ledger Ledger, ordinal, n int, contents []string, round *subagents.ReviewRound,
+) []Judgment {
+	selected := pick(cfg.AuthorFamily, ordinal, cfg.Families, cfg.Focus)
+	var tasks []reviewTask
+	for _, r := range selected {
+		for shard, content := range contents {
+			tasks = append(tasks, reviewTask{prompt: r.prompt(cfg, n, shard+1, ledger.PatchID, content)})
+		}
+	}
+	conc := cfg.Concurrency
+	if conc <= 0 {
+		conc = 6
+	}
+	results, _ := parallel.Map(context.WithoutCancel(ctx), conc, tasks, func(_ context.Context, t reviewTask) (reviewResult, error) {
+		started := time.Now()
+		emitReviewEvent(cfg, ReviewEvent{Kind: "reviewer_start", Family: t.prompt.Family, Lens: t.prompt.Lens, Shard: t.prompt.Shard})
+		res := runReviewer(ctx, cfg.Exec, t.prompt, ledger.Trace.Stage)
+		emitReviewEvent(cfg, ReviewEvent{
+			Kind: "reviewer_done", Family: t.prompt.Family, Lens: t.prompt.Lens, Shard: t.prompt.Shard,
+			Verdict: res.judgment.Verdict, Findings: len(res.findings),
+			ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond), Error: res.judgment.Error,
+		})
+		return res, nil
+	})
+	judgments := make([]Judgment, 0, len(results))
+	for _, result := range results {
+		round.Reviewers = append(round.Reviewers, result.judgment.ReviewerRun)
+		round.Findings = append(round.Findings, result.findings...)
+		judgments = append(judgments, result.judgment)
+	}
+	return judgments
+}
+
+func qualifyStatic(items []subagents.Finding, round int, stage ids.StageID) []subagents.Finding {
+	out := make([]subagents.Finding, len(items))
+	for i, f := range items {
+		key := ids.FindingKey(fmt.Sprintf("static-%d-%d", round, i+1))
+		f.Key, f.ID = key, ids.FindingID(string(stage)+"#"+string(key))
+		if f.Resolution == "" {
+			f.Resolution = status.ResolutionOpen
+		}
+		out[i] = f
+	}
+	return out
+}
+
+func emitReviewEvent(cfg Config, ev ReviewEvent) {
+	if cfg.OnEvent == nil {
+		return
+	}
+	if ev.At.IsZero() {
+		ev.At = time.Now().UTC()
+	}
+	cfg.OnEvent(ev)
 }
 
 func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, stage ids.StageID) reviewResult {

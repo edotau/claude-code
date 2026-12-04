@@ -35,6 +35,7 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	registerWebBuiltins(reg)
 	registerMemoryBuiltins(reg)
 	registerPlanBuiltins(reg)
+	registerReviewBuiltins(reg, gb)
 	return reg
 }
 

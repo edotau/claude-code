@@ -26,16 +26,17 @@ const (
 
 // dispatchRun is one supervised task: the plan's hops in order, in workdir, with this process's environment.
 type dispatchRun struct {
-	plan       route.RoutePlan
-	abilities  []subagents.AbilityPlan
-	workdir    string
-	prompt     string
-	role       subagents.BriefRole
-	parent     ids.DispatchID
-	sessionID  string
-	dispatchID ids.DispatchID
-	timeout    time.Duration
-	tools      bool
+	plan         route.RoutePlan
+	abilities    []subagents.AbilityPlan
+	workdir      string
+	prompt       string
+	role         subagents.BriefRole
+	parent       ids.DispatchID
+	sessionID    string
+	dispatchID   ids.DispatchID
+	timeout      time.Duration
+	tools        bool
+	outputSchema []byte
 }
 
 func runDispatch(ctx context.Context, reg *drivers.Registry, run dispatchRun) (dispatchexec.Result, error) {
@@ -59,7 +60,8 @@ func runDispatch(ctx context.Context, reg *drivers.Registry, run dispatchRun) (d
 		Trace: subagents.Trace{Dispatch: id, Parent: parent}, Route: hops[0],
 		Prompt: run.prompt, Workdir: run.workdir, Env: env, Tools: run.tools,
 		Abilities: run.abilities, Role: run.role, SessionID: run.sessionID,
-		Budget: meter.BudgetSpec{Deadline: run.timeout},
+		OutputSchema: run.outputSchema,
+		Budget:       meter.BudgetSpec{Deadline: run.timeout},
 	}
 	return dispatchexec.New(dispatchDir(), reg, nil).WithPrepare(prepareDispatchHop).Run(ctx, spec, hops)
 }

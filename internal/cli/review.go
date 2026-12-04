@@ -16,27 +16,27 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/flow/lane/gitx"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
-	"github.com/edotau/claude-code/internal/flow/review/loop"
-	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/codegraph/extract"
 )
 
-// NewReviewVerb returns the top-level "review" verb: patch assembly and the other-family review loop.
+// NewReviewVerb returns the top-level "review" verb: patch assembly, single-pass review, and finding settlement.
 func NewReviewVerb() Verb {
 	return Verb{
 		Name:    "review",
-		Summary: "assemble a review diff; run the other-family review loop",
+		Summary: "assemble a review diff; run single-pass static+LLM review; settle findings",
 		Run:     runReview,
 	}
 }
 
-var reviewValueFlags = []string{"base", "head", "author-family", "rounds", "bar", "repo", "format", "shard-bytes"}
+var reviewValueFlags = []string{
+	"base", "head", "author-family", "rounds", "bar", "level", "max-findings",
+	"reviewers", "families", "focus", "repo", "format", "shard-bytes",
+	"resolution", "cite", "reason",
+}
 
 func runReview(ctx context.Context, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
@@ -45,7 +45,9 @@ func runReview(ctx context.Context, args []string, streams IO) int {
 		subs: map[string]subVerbHandler{
 			"diff":     runReviewDiff,
 			"loop":     runReviewLoop,
+			"run":      runReviewLoop,
 			"simplify": runReviewSimplify,
+			"settle":   runReviewSettle,
 		},
 		usage: printReviewUsage,
 	})
@@ -55,16 +57,20 @@ func printReviewUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: claude-code review <subcommand> [flags]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Subcommands:")
+	fmt.Fprintln(w, "  run|loop [--base B] [--head H] [--level CRITICAL|HIGH+|MEDIUM+|all]")
+	fmt.Fprintln(w, "           [--max-findings N] [--reviewers N] [--families F,...] [--focus L,...]")
+	fmt.Fprintln(w, "           [--no-llm] [--rounds N] [--final] [--author-family F] [--repo R]")
+	fmt.Fprintln(w, "      run static pre-pass + parallel other-family reviewers and print the ledger")
+	fmt.Fprintln(w, "  settle <patch-id> <finding-id> --resolution fix|contest|escalate|techdebt")
+	fmt.Fprintln(w, "         [--cite file:line] --reason <text>")
+	fmt.Fprintln(w, "      record a resolution for one open finding in the review ledger")
 	fmt.Fprintln(w, "  diff <base>..<head> [--context] [--shard-bytes N] [--repo R]")
 	fmt.Fprintln(w, "      list the committed file diffs, patch id and reviewer shards;")
 	fmt.Fprintln(w, "      --context adds graph callers, implementers and layer findings")
-	fmt.Fprintln(w, "  loop --base B --head H --author-family F [--rounds N] [--bar SEV]")
-	fmt.Fprintln(w, "       [--final] [--repo R]")
-	fmt.Fprintln(w, "      run fresh reviewers of the other families and print the ledger")
 	fmt.Fprintln(w, "  simplify [<paths>...] [--base REF] [--repo R]")
 	fmt.Fprintln(w, "      report size, nesting, comment and Markdown findings on named or changed files")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Flags: [--format text|json]")
+	fmt.Fprintln(w, "Flags: [--format text|json|stream]")
 }
 
 type reviewDiffReport struct {
@@ -152,82 +158,6 @@ func formatReviewDiffText(w io.Writer, r reviewDiffReport) {
 	}
 }
 
-type reviewLoopArgs struct {
-	cfg    loop.Config
-	bar    string
-	format string
-}
-
-func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
-	fs := flag.NewFlagSet("review loop", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	fs.StringVar(&a.cfg.Base, "base", "", "base commit")
-	fs.StringVar(&a.cfg.Head, "head", "", "head commit")
-	fs.StringVar(&a.cfg.AuthorFamily, "author-family", "", "model family that wrote the change (claude|gpt|gemini)")
-	fs.IntVar(&a.cfg.Rounds, "rounds", 0, "review rounds (default 1)")
-	fs.StringVar(&a.bar, "bar", "", "fix bar severity (default MEDIUM)")
-	fs.BoolVar(&a.cfg.FinalPhase, "final", false, "run the one final verification round")
-	fs.StringVar(&a.cfg.Repo, "repo", "", "repository (default: the current checkout)")
-	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
-	return fs
-}
-
-// valid reports that base, head and author family are set and that the bar and format are known values.
-func (a reviewLoopArgs) valid() bool {
-	if a.cfg.Base == "" || a.cfg.Head == "" || a.cfg.AuthorFamily == "" {
-		return false
-	}
-	if a.bar != "" && !a.cfg.Bar.IsValid() {
-		return false
-	}
-	return a.format == "text" || a.format == "json"
-}
-
-func runReviewLoop(ctx context.Context, args []string, streams IO) int {
-	var a reviewLoopArgs
-	pos, code := parseFlags(newReviewLoopFlagSet(&a), args, streams, printReviewUsage)
-	if code != -1 {
-		return code
-	}
-	a.cfg.Bar = status.Severity(strings.ToUpper(a.bar))
-	if len(pos) > 0 || !a.valid() {
-		paintUsage(streams.Err, printReviewUsage)
-		return ExitUsage
-	}
-	review, err := execReviewLoop(ctx, a.cfg)
-	if err != nil {
-		return failRuntime(streams, "review loop", err)
-	}
-	if a.format == "json" {
-		if jsonCode := writeJSONExit(streams, review); jsonCode != ExitOK {
-			return jsonCode
-		}
-	} else {
-		formatReviewText(streams.Out, review)
-	}
-	// Only a judged SHIP on the last round exits 0, so a caller can branch on the verdict.
-	if n := len(review.Rounds); n == 0 || review.Rounds[n-1].Verdict != status.ReviewShip {
-		return ExitRuntime
-	}
-	return ExitOK
-}
-
-func execReviewLoop(ctx context.Context, cfg loop.Config) (subagents.Review, error) {
-	repo, err := planRepoRoot(cfg.Repo)
-	if err != nil {
-		return subagents.Review{}, err
-	}
-	reg, closeReg, err := newDriverRegistry()
-	if err != nil {
-		return subagents.Review{}, err
-	}
-	defer closeReg()
-	cfg.Repo, cfg.StateDir = repo, paths.StateDir()
-	cfg.Querier = defaultGraphBackend()
-	cfg.Exec = reviewDispatcher{reg: reg}
-	return loop.Run(ctx, cfg)
-}
-
 func formatReviewText(w io.Writer, review subagents.Review) {
 	head := fmt.Sprintf("review %s  %s..%s  bar: %s", review.ID, review.Base, review.Head, review.Bar)
 	fmt.Fprintln(w, truncate80(head, 80))
@@ -250,43 +180,6 @@ var reviewFamilyAgents = map[string]route.AgentID{
 	"claude": route.AgentClaude,
 	"gpt":    route.AgentCodex,
 	"gemini": route.AgentGemini,
-}
-
-// reviewDispatcher runs one fresh tool-less dispatch per review prompt; safe for concurrent calls.
-type reviewDispatcher struct {
-	reg *drivers.Registry
-}
-
-func (d reviewDispatcher) RunReview(ctx context.Context, p loop.ReviewPrompt) (loop.ReviewOutput, error) {
-	agent, ok := reviewFamilyAgents[p.Family]
-	if !ok {
-		return loop.ReviewOutput{}, fmt.Errorf("no agent serves reviewer family %q", p.Family)
-	}
-	prompt := p.Instructions + "\n\n" + p.Context
-	in, err := loadPickInput(ctx, string(agent), resolveFlags{task: p.Instructions})
-	if err != nil {
-		return loop.ReviewOutput{}, err
-	}
-	plan, err := pick.Plan(in)
-	if err != nil {
-		return loop.ReviewOutput{}, err
-	}
-	res, err := runDispatch(ctx, d.reg, dispatchRun{plan: plan, workdir: p.Repo, prompt: prompt})
-	if err != nil {
-		return loop.ReviewOutput{}, err
-	}
-	out := loop.ReviewOutput{
-		Text: res.Completion.Answer, Route: res.Completion.Route, Dispatch: res.Record.ID,
-		Partial: res.Completion.Status != status.DispatchOK,
-	}
-	// The family comes from the model that actually served, so a fallback cannot pass as the asked family.
-	if meta, ok := in.Catalog.Lookup(out.Route.Model); ok {
-		out.Family = meta.Family
-	}
-	if out.Partial && res.Completion.Error != "" {
-		return out, fmt.Errorf("review dispatch %s: %s", res.Record.ID, res.Completion.Error)
-	}
-	return out, nil
 }
 
 const reviewSimplifyLine = "claude-code review simplify [<paths>...] [--base REF] [--repo R] [--format text|json]"
