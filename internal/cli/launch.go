@@ -25,14 +25,14 @@ import (
 func lookVendor(name string) (string, error) {
 	shimDir := filepath.Join(paths.ConfigDir(), "bin")
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if dir == "" || filepath.Clean(dir) == shimDir {
+		if !filepath.IsAbs(dir) || filepath.Clean(dir) == shimDir { // relative dirs keep exec.LookPath's ErrDot refusal
 			continue
 		}
 		if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
 			return path, nil
 		}
 	}
-	return exec.LookPath(name)
+	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
 }
 
 // launchSpec is one launcher verb: the agent it starts and the provider it is fixed to, if any.

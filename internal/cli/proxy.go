@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/provider/routing/quota"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
@@ -307,7 +308,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 // planOrWiden re-plans a model the launch profile does not serve (/model fable on Databricks) on any provider.
 func planOrWiden(ctx context.Context, agent route.AgentID, rf resolveFlags) (route.RoutePlan, error) {
 	plan, err := planCall(ctx, agent, rf)
-	if (err == nil && len(plan.Hops) > 0) || rf.model == "" || rf.profile == "" {
+	if !errors.Is(err, models.ErrUnserved) || rf.model == "" || rf.profile == "" {
 		return plan, err
 	}
 	// The agent pin may name the launch provider too, so only the all-providers fallback reaches the model's own.

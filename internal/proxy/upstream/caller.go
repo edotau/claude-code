@@ -214,7 +214,7 @@ func Endpoint(t route.Resolved, provider registry.ProviderSpec, profile registry
 
 // servingBase adds the /serving-endpoints root an imported workspace-host base lacks, then Anthropic's /anthropic.
 func servingBase(provider registry.ProviderSpec, base string, wire route.Wire) string {
-	if provider.ID != route.ProviderDatabricks {
+	if provider.ID != route.ProviderDatabricks || strings.HasSuffix(base, "/serving-endpoints/anthropic") {
 		return base
 	}
 	if !strings.HasSuffix(base, "/serving-endpoints") {
