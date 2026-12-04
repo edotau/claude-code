@@ -439,11 +439,8 @@ func SessionProfileContext(ctx context.Context) string {
 	return strings.TrimSpace(proc.Value(ctx, EnvSessionProfile))
 }
 
-// SessionLeadContext is the session's profile, else claude's record (withRecord); "" inside a dispatch: children pick.
-func SessionLeadContext(ctx context.Context, reg *Registry, withRecord bool) string {
-	if proc.Value(ctx, proc.DispatchIDEnv) != "" || os.Getenv(proc.DispatchIDEnv) != "" { // run values may omit the id
-		return ""
-	}
+// ActiveSessionProfile is the interactive session's profile (else claude's record) for launch, statusline and hooks.
+func ActiveSessionProfile(ctx context.Context, reg *Registry, withRecord bool) string {
 	name := SessionProfileContext(ctx)
 	if name == "" && withRecord {
 		name = recordProfile(storedRecord("claude"))
@@ -454,6 +451,11 @@ func SessionLeadContext(ctx context.Context, reg *Registry, withRecord bool) str
 	return name
 }
 
+// SessionLeadContext returns "" for all untyped dispatches: children pick from the pool, never the session profile.
+func SessionLeadContext(_ context.Context, _ *Registry, _ bool) string {
+	return ""
+}
+
 // SessionName is the /p/<name> proxy base of a routed launch, else the session profile (env, pin), else the default.
 func SessionName() (name string, routed bool) {
 	if u, err := url.Parse(os.Getenv("ANTHROPIC_BASE_URL")); err == nil {
@@ -462,7 +464,7 @@ func SessionName() (name string, routed bool) {
 			return name, true
 		}
 	}
-	if p := SessionLeadContext(context.Background(), nil, true); p != "" {
+	if p := ActiveSessionProfile(context.Background(), nil, true); p != "" {
 		return p, false
 	}
 	return StoredSessionProfile(nil), false

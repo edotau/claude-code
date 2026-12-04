@@ -386,7 +386,7 @@ func sharedMagnitudeLead(ctx context.Context, reg *providers.Registry) (route.Ro
 		p := reg.Providers[name]
 		return p != nil && p.Provider == "magnitude" && !p.Options.LastResort
 	}
-	if !shared(providers.SessionLeadContext(ctx, reg, true)) {
+	if !shared(providers.ActiveSessionProfile(ctx, reg, true)) {
 		return route.Route{}, false
 	}
 	for _, name := range []string{providers.RecordProfile("claude"), reg.Default} {

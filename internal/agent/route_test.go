@@ -334,7 +334,7 @@ func TestLeadFor(t *testing.T) {
 		err      string
 		overlay  string // an overlay route names a row and beats the (here absent) session lead
 	}{
-		{RouteReq{Agent: "codex", Fallback: all}, "dev", false, "", ""}, // D3: the session leads an untyped ask
+		{RouteReq{Agent: "codex", Fallback: all}, "", false, "", ""}, // H1: untyped asks pick from the pool, not the session
 		{RouteReq{Agent: "codex", Profile: "dev", Fallback: all}, "dev", false, "", ""},
 		{RouteReq{Agent: "codex", Profile: "dev", Fallback: none}, "", true, "", ""},
 		{RouteReq{Agent: "codex", Profile: "dev", Fallback: all, Pinned: true}, "", true, "", ""},

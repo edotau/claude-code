@@ -383,8 +383,9 @@ func routePickOpts(ctx context.Context, o router.PickOpts, mode string) (router.
 			return o, nil, err
 		}
 	}
-	if _, ok := proc.ValuesFromContext(ctx); ok && o.Account == nil {
-		o.Account = func(name string, cell router.Cell) (string, string) { return resolveAccountContext(ctx, name, cell) }
+	if _, ok := proc.ValuesFromContext(ctx); (ok || o.Lead != "") && o.Account == nil {
+		lead := o.Lead
+		o.Account = func(name string, cell router.Cell) (string, string) { return resolveAccountLead(ctx, lead, name, cell) }
 	}
 	if o.Account == nil {
 		o.Account = ResolveAccount
@@ -697,25 +698,12 @@ func canLead(name string, p *providers.Provider) bool {
 	return VaultAgentIsClaude(name) || CanServe(name, p)
 }
 
-func accountOrSessionLead(ctx context.Context, agent string) string {
+func accountOrSessionLead(ctx context.Context, _ string) string {
 	if account := overlayAccount(ctx); account != "" {
 		if reg, err := providers.Load(); err == nil {
 			if p := accountRow(reg, account); p != nil {
 				return p.Name
 			}
-		}
-	}
-	return sessionLead(ctx, agent)
-}
-
-func sessionLead(ctx context.Context, agent string) string {
-	reg, err := providers.Load()
-	if err != nil {
-		return ""
-	}
-	if p := sessionRow(reg, QueryFor(ctx, ModelQuery{Agent: agent})); p != nil {
-		if ok, _ := rowServes(agent, p); ok {
-			return p.Name
 		}
 	}
 	return ""

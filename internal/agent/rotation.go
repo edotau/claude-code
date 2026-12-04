@@ -267,7 +267,7 @@ func rotateRole(ctx context.Context, o RunOptions) (context.Context, RunOptions,
 		return ctx, o, roleNote{}, nil
 	}
 	now := time.Now()
-	alias := tierAlias(ctx, o.Prompt)
+	alias := roleAlias(ctx, o)
 	role := roleForAlias(alias)
 	// where today's untyped route starts (session, record profile, default): no ready cell keeps it, never an excluded one
 	session := cmp.Or(providers.SessionLeadContext(ctx, reg, true), reg.Default)
@@ -329,15 +329,32 @@ func noReadyCell(reg *providers.Registry, o RunOptions, session string, scope mo
 	return o, nil
 }
 
-// untypedClaude reports a Claude dispatch nothing routes: no model, profile, lead, model pin, host or session.
+// roleAlias is o.Model when it is a bare tier alias, else the prompt-classified tier alias.
+func roleAlias(ctx context.Context, o RunOptions) string {
+	if a := strings.ToLower(strings.TrimSpace(o.Model)); slices.Contains(models.AliasNames, a) {
+		return a
+	}
+	return tierAlias(ctx, o.Prompt)
+}
+
+// untypedClaude reports a Claude dispatch with no explicit route (empty or bare tier-alias model only).
 func untypedClaude(ctx context.Context, o RunOptions) (bool, error) {
-	if !VaultAgentIsClaude(o.Agent) || hasTypedTarget(o) {
+	if !VaultAgentIsClaude(o.Agent) || hasTypedRouteTarget(o) {
 		return false, nil
 	}
 	if f, err := fenced(ctx, o); f || err != nil {
 		return false, err
 	}
 	return agentModelPinContext(ctx, o.Agent) == "", nil // claude's record profile is its default lead, not a typed route
+}
+
+// hasTypedRouteTarget reports a typed route or concrete (non-alias) model on o.
+func hasTypedRouteTarget(o RunOptions) bool {
+	if o.Model != "" && !slices.Contains(models.AliasNames, strings.ToLower(strings.TrimSpace(o.Model))) {
+		return true
+	}
+	named := []string{o.Provider, o.Lead, o.Account, o.Host, o.SessionID}
+	return slices.ContainsFunc(named, func(s string) bool { return s != "" }) || o.AutoModel || o.Direct || !o.Route.IsZero()
 }
 
 // fenced reports a run held to one route: an inherited arm or provider fence, a typed --fallback none or --user.
@@ -357,10 +374,11 @@ func confinedRoute(ctx context.Context) bool {
 	return router.ArmProfileContext(ctx) != "" || confined != ""
 }
 
-// overlayRoutes reports an overlay that names where the dispatch runs; providerMode, effort and runner do not.
+// overlayRoutes reports an overlay naming where the dispatch runs; providerMode, effort, runner and tier alias do not.
 func overlayRoutes(ov agentconfig.Overlay) bool {
 	identity := ov.Identity == providers.IdentityUser
-	return ov.Provider != "" || ov.Profile != "" || ov.Model != "" || ov.Account != "" || ov.Host != "" ||
+	concreteModel := ov.Model != "" && !slices.Contains(models.AliasNames, strings.ToLower(strings.TrimSpace(ov.Model)))
+	return ov.Provider != "" || ov.Profile != "" || concreteModel || ov.Account != "" || ov.Host != "" ||
 		ov.Remote != "" || identity || ov.Fallback == route.FallbackNone
 }
 

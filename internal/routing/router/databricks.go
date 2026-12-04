@@ -369,7 +369,7 @@ func (pg *pickGate) sessionDatabricks(ctx context.Context, agent string, canServ
 		return "", nil, false
 	}
 	if !pg.sessionRead {
-		pg.session = providers.SessionLeadContext(ctx, nil, true)
+		pg.session = providers.ActiveSessionProfile(ctx, nil, true)
 		pg.sessionRead = true
 	}
 	profile = pg.session

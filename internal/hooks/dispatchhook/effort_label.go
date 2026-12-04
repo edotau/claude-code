@@ -130,7 +130,7 @@ func ownModel(ctx context.Context, run *dispatchRun, updated map[string]any, st 
 	}
 	if !slices.Contains(models.AliasNames, m) {
 		if reg, err := run.registry(); err == nil {
-			if p := reg.Row(providers.SessionLeadContext(ctx, reg, true)); p != nil {
+			if p := reg.Row(providers.ActiveSessionProfile(ctx, reg, true)); p != nil {
 				return p.WireModel(m)
 			}
 		}

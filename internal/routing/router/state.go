@@ -721,7 +721,7 @@ func CurrentLimits() inflight.Limits {
 
 // SessionAccountContext is the account this session bills: the loopback /p/<name>/ profile, else pin, else the default.
 func SessionAccountContext(ctx context.Context) string {
-	name := providers.SessionLeadContext(ctx, nil, true)
+	name := providers.ActiveSessionProfile(ctx, nil, true)
 	if u, err := url.Parse(proc.Value(ctx, "ANTHROPIC_BASE_URL")); err == nil && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost") {
 		if rest, ok := strings.CutPrefix(u.Path, "/p/"); ok {
 			name, _, _ = strings.Cut(rest, "/")

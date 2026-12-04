@@ -195,7 +195,7 @@ func resolveLead(ctx context.Context, reg *providers.Registry, agent string, l L
 	profile := l.Profile
 	fromSession := profile == vaultSession
 	if fromSession {
-		profile = providers.SessionLeadContext(ctx, nil, true)
+		profile = providers.ActiveSessionProfile(ctx, nil, true)
 		if keepsGeminiPin(reg, agent, profile, l.Provider) {
 			return "", nil
 		}

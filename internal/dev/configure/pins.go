@@ -196,7 +196,7 @@ func ApplyModelPins(reg *providers.Registry, provider string, unpin bool, pins [
 
 // validateClaudePins judges each pinned id on the profile its alias resolves on: --profile, else the session's, else the default.
 func validateClaudePins(reg *providers.Registry, provider string, set map[string]string) error {
-	profile := cmp.Or(provider, providers.SessionLeadContext(context.Background(), reg, true), reg.Default)
+	profile := cmp.Or(provider, providers.ActiveSessionProfile(context.Background(), reg, true), reg.Default)
 	for _, alias := range slices.Sorted(maps.Keys(set)) {
 		if err := ValidateAgentModel("claude", profile, set[alias]); err != nil {
 			return fmt.Errorf("--pin %s (judged on profile %s): %w", alias, profile, err)
