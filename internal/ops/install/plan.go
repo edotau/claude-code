@@ -47,6 +47,12 @@ type Step struct {
 	Duration time.Duration
 }
 
+// Binary maps one cmd directory to the file name it is installed under.
+type Binary struct {
+	Cmd  string
+	Name string
+}
+
 // Link is one symlink to create; the caller decides which links exist.
 type Link struct {
 	Path   string
@@ -59,32 +65,33 @@ type Options struct {
 	BinDir      string   // receives one executable per binary
 	ConfigDir   string   // receives a starter settings.json when none exists
 	CodesignID  string   // macOS only; empty skips signing
-	Binaries    []string // cmd directory names; default claude-code and rtkwrap
+	Binaries    []Binary // default is the three harness binaries under their installed names
 	Links       []Link
 	Replace     bool // replace targets that belong to another install
 	GoCommand   string
 	SeedContent []byte // default is an empty JSON object
 }
 
-func (o Options) binaries() []string {
+func (o Options) binaries() []Binary {
 	if len(o.Binaries) > 0 {
 		return o.Binaries
 	}
-	return []string{"claude-code", "rtkwrap"}
+	// The hook and wrapper install as dot files so they stay out of shell completion beside claude-code.
+	return []Binary{{"claude-code", "claude-code"}, {"harness-hook", ".hookd"}, {"rtkwrap", ".rtkwrap"}}
 }
 
 // Plan returns the ordered steps Apply would take, without changing anything.
 func Plan(o Options) []Step {
 	var steps []Step
-	for _, name := range o.binaries() {
-		steps = append(steps, planBuild(o, name)...)
+	for _, b := range o.binaries() {
+		steps = append(steps, planBuild(o, b)...)
 	}
 	steps = append(steps, planSettings(o))
 	return append(steps, PlanLinks(o.Root, o.Links, o.Replace)...)
 }
 
-func planBuild(o Options, name string) []Step {
-	path := filepath.Join(o.BinDir, name)
+func planBuild(o Options, b Binary) []Step {
+	name, path := b.Cmd, filepath.Join(o.BinDir, b.Name)
 	if info, err := os.Stat(filepath.Join(o.Root, "cmd", name)); err != nil || !info.IsDir() {
 		return []Step{{Kind: KindBuild, Name: name, Path: path, Status: Absent, Reason: "no cmd/" + name + " directory"}}
 	}
