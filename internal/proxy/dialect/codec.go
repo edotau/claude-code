@@ -1,0 +1,53 @@
+// Package dialect translates model APIs through the neutral msg model.
+package dialect
+
+import (
+	"io"
+
+	"github.com/edotau/claude-code/internal/core/loss"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/proxy/dialect/internal/shared"
+	"github.com/edotau/claude-code/internal/proxy/msg"
+)
+
+// Stream interfaces are aliases so codec packages need not import the registry that constructs them.
+type StreamDecoder = shared.StreamDecoder
+type StreamEncoder = shared.StreamEncoder
+type LossReporter = shared.LossReporter
+
+// Codec implements one complete wire, with no registration or network side effects.
+type Codec interface {
+	Wire() route.Wire
+	DecodeRequest([]byte) (msg.Request, loss.Report, error)
+	EncodeRequest(msg.Request) ([]byte, loss.Report, error)
+	DecodeResponse([]byte) (msg.Response, loss.Report, error)
+	EncodeResponse(msg.Response) ([]byte, loss.Report, error)
+	NewStreamDecoder(io.Reader) StreamDecoder
+	NewStreamEncoder(io.Writer) StreamEncoder
+}
+
+// TranslateRequest does not parse or copy same-wire bytes, including unknown or malformed JSON.
+func TranslateRequest(src, dst Codec, raw []byte) ([]byte, loss.Report, error) {
+	if src.Wire() == dst.Wire() {
+		return raw, loss.Report{}, nil
+	}
+	req, rep, err := src.DecodeRequest(raw)
+	if err != nil {
+		return nil, rep, err
+	}
+	out, enc, err := dst.EncodeRequest(req)
+	return out, rep.With(enc.Items...), err
+}
+
+// TranslateResponse preserves same-wire responses byte-for-byte, before any decoding.
+func TranslateResponse(src, dst Codec, raw []byte) ([]byte, loss.Report, error) {
+	if src.Wire() == dst.Wire() {
+		return raw, loss.Report{}, nil
+	}
+	resp, rep, err := src.DecodeResponse(raw)
+	if err != nil {
+		return nil, rep, err
+	}
+	out, enc, err := dst.EncodeResponse(resp)
+	return out, rep.With(enc.Items...), err
+}
