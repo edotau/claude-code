@@ -34,24 +34,24 @@ func ToolNames() []string {
 type symbolArgs struct {
 	Names []string `json:"names" jsonschema:"symbol names or node ids (sym:...) to look up"`
 	Kind  string   `json:"kind,omitempty" jsonschema:"kind filter: func, method, type, interface, const, var, heading"`
-	Limit int      `json:"limit,omitempty" jsonschema:"maximum rows returned; default 200"`
+	Limit int      `json:"limit,omitempty" jsonschema:"maximum rows returned; default 200, -1 means no limit"`
 }
 
 type callersArgs struct {
 	Symbols []string `json:"symbols" jsonschema:"symbol names or node ids whose callers are wanted"`
-	Depth   int      `json:"depth,omitempty" jsonschema:"hops to follow; default 1, 0 means unbounded"`
+	Depth   int      `json:"depth,omitempty" jsonschema:"hops to follow; default 1, -1 means unbounded"`
 	MinTier string   `json:"min_tier,omitempty" jsonschema:"weakest tier kept: exact, extracted, inferred, ambiguous"`
 	Tests   bool     `json:"tests,omitempty" jsonschema:"include test files and test edges"`
-	Limit   int      `json:"limit,omitempty" jsonschema:"maximum rows returned; default 200"`
+	Limit   int      `json:"limit,omitempty" jsonschema:"maximum rows returned; default 200, -1 means no limit"`
 }
 
 type calleesArgs struct {
 	Symbols     []string `json:"symbols" jsonschema:"symbol names or node ids whose callees are wanted"`
-	Depth       int      `json:"depth,omitempty" jsonschema:"hops to follow; default 1, 0 means unbounded"`
+	Depth       int      `json:"depth,omitempty" jsonschema:"hops to follow; default 1, -1 means unbounded"`
 	MinTier     string   `json:"min_tier,omitempty" jsonschema:"weakest tier kept: exact, extracted, inferred, ambiguous"`
 	Tests       bool     `json:"tests,omitempty" jsonschema:"include test files and test edges"`
 	SideEffects bool     `json:"side_effects,omitempty" jsonschema:"only callees with external side effects"`
-	Limit       int      `json:"limit,omitempty" jsonschema:"maximum rows returned; default 200"`
+	Limit       int      `json:"limit,omitempty" jsonschema:"maximum rows returned; default 200, -1 means no limit"`
 }
 
 type implementersArgs struct {
@@ -60,14 +60,14 @@ type implementersArgs struct {
 
 type dependentsArgs struct {
 	Targets []string `json:"targets" jsonschema:"repo-relative paths, globs or import paths of packages"`
-	Depth   int      `json:"depth,omitempty" jsonschema:"hops to follow; default 1, 0 means unbounded"`
-	Limit   int      `json:"limit,omitempty" jsonschema:"maximum rows returned; default 200"`
+	Depth   int      `json:"depth,omitempty" jsonschema:"hops to follow; default 1, -1 means unbounded"`
+	Limit   int      `json:"limit,omitempty" jsonschema:"maximum rows returned; default 200, -1 means no limit"`
 }
 
 type impactArgs struct {
 	Targets []string `json:"targets,omitempty" jsonschema:"paths, globs or symbols whose blast radius is wanted"`
 	Diff    string   `json:"diff,omitempty" jsonschema:"git revision range whose changed files and symbols become targets"`
-	Depth   int      `json:"depth,omitempty" jsonschema:"hops to follow; default 2, 0 means unbounded"`
+	Depth   int      `json:"depth,omitempty" jsonschema:"hops to follow; default 2, -1 means unbounded"`
 	History *bool    `json:"history,omitempty" jsonschema:"include co-change history edges; default true"`
 }
 
@@ -87,7 +87,7 @@ type viewArgs struct {
 type splitArgs struct {
 	Paths    []string `json:"paths" jsonschema:"repo-relative paths or globs to split into parts"`
 	By       string   `json:"by,omitempty" jsonschema:"how waves are cut: layer, level or dir"`
-	MaxParts int      `json:"max_parts,omitempty" jsonschema:"maximum parts per wave; default 5"`
+	MaxParts int      `json:"max_parts,omitempty" jsonschema:"maximum parts per wave; default 5, -1 means no cap"`
 }
 
 type chunksArgs struct {

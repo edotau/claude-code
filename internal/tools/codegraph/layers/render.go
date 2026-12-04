@@ -270,4 +270,8 @@ func writeQuality(sb *strings.Builder, findings []graph.QualityFinding) {
 	for _, k := range keys {
 		sb.WriteString(clip(fmt.Sprintf("  %5d  %s", counts[k], k), textWidth) + "\n")
 	}
+	for _, f := range findings {
+		row := fmt.Sprintf("  %s %s  %s:%d  %s", f.Severity, f.Rule, f.File, f.Line, f.Message)
+		sb.WriteString(clip(row, textWidth) + "\n")
+	}
 }

@@ -113,6 +113,9 @@ func effectiveRank(layer *graph.Layer, index, prevRank int) (int, error) {
 		if *layer.RankOverride < 0 {
 			return 0, fmt.Errorf("rank must be >= 0, got %d", *layer.RankOverride)
 		}
+		if index > 0 && *layer.RankOverride < prevRank {
+			return 0, fmt.Errorf("rank %d is below the preceding layer's rank %d", *layer.RankOverride, prevRank)
+		}
 		return *layer.RankOverride, nil
 	}
 	if index == 0 {

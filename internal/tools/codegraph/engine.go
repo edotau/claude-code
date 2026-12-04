@@ -89,7 +89,7 @@ func (idx *Index) snapshot(ctx context.Context) (graph.Snapshot, error) {
 	snap.DroppedCalls, _ = strconv.Atoi(meta[metaDroppedCalls])
 	err = idx.db.QueryRowContext(ctx, `SELECT
 		(SELECT COUNT(*) FROM files),
-		(SELECT COUNT(*) FROM nodes WHERE kind = 'package' AND origin = 'local'),
+		(SELECT COUNT(*) FROM nodes WHERE kind = 'package' AND origin = 'local' AND lang <> 'markdown'),
 		(SELECT COUNT(*) FROM nodes WHERE kind = 'symbol'),
 		(SELECT COUNT(*) FROM edges),
 		(SELECT COUNT(*) FROM packages WHERE typed = 1),
@@ -222,10 +222,16 @@ func (idx *Index) nodesByID(ctx context.Context, ids []int64) (map[int64]nodeRow
 	return result, nil
 }
 
+func (idx *Index) fileCount(ctx context.Context) (int, error) {
+	var files int
+	err := idx.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM files").Scan(&files)
+	return files, err
+}
+
 // pkgEdges is the package roll-up of imports in the host build context; it must equal `go list` for Go packages.
 func (idx *Index) pkgEdges(ctx context.Context, tests, external bool) ([]graph.PkgEdge, error) {
-	var files int
-	if err := idx.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM files").Scan(&files); err != nil {
+	files, err := idx.fileCount(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if files == 0 {
@@ -236,7 +242,7 @@ func (idx *Index) pkgEdges(ctx context.Context, tests, external bool) ([]graph.P
 		return scan.PkgEdges, ctx.Err()
 	}
 	var edges []graph.PkgEdge
-	err := queryRows(ctx, idx.db, `SELECT sp.key, d.key, COUNT(DISTINCT e.src), SUM(e.count), e.is_test
+	err = queryRows(ctx, idx.db, `SELECT sp.key, d.key, COUNT(DISTINCT e.src), SUM(e.count), e.is_test
 		FROM edges e JOIN nodes f ON f.id = e.src JOIN files fl ON fl.node = f.id
 		JOIN nodes sp ON sp.id = f.pkg JOIN nodes d ON d.id = e.dst
 		WHERE e.kind = 'imports' AND fl.state <> 'excluded' AND sp.id <> d.id AND d.kind = 'package'
@@ -302,6 +308,7 @@ func basisRank(b graph.Basis) int {
 	return 2
 }
 
+// walkDepth maps graph.Unbounded (any depth below 1) and oversize depths to the cap.
 func walkDepth(depth int) int {
 	if depth <= 0 || depth > maxWalkDepth {
 		return maxWalkDepth
@@ -349,6 +356,7 @@ func (idx *Index) buildHits(ctx context.Context, raw []rawHit, q graph.Query, re
 	return nil
 }
 
+// limitRows treats graph.Unbounded (any limit below 1) as no limit.
 func limitRows[T any](rows []T, limit, more int) ([]T, int) {
 	if limit > 0 && len(rows) > limit {
 		return rows[:limit], more + len(rows) - limit
@@ -499,8 +507,18 @@ func (idx *Index) scopedPkgEdges(ctx context.Context, q graph.Query, scope map[i
 	if err != nil {
 		return err
 	}
+	files, err := idx.fileCount(ctx)
+	if err != nil {
+		return err
+	}
 	for _, edge := range edges {
-		if (reverse && keys[edge.To]) || (!reverse && keys[edge.From]) {
+		side := edge.From
+		if reverse {
+			side = edge.To
+		}
+		// A never-synced index has no node rows to scope by, so the scanned edges are matched to the targets directly.
+		unsynced := files == 0 && (len(q.Targets) == 0 || layers.MatchesTarget(q.Targets, side.Value()))
+		if keys[side] || unsynced {
 			res.PkgEdges = append(res.PkgEdges, edge)
 		}
 	}

@@ -27,22 +27,25 @@ type fileRow struct {
 	lines  int
 	isTest bool
 	hash   string
+	state  string
 }
 
-// packageFiles lists every indexed file under its package directory, files in path order.
-func (idx *Index) packageFiles(ctx context.Context) (map[string][]fileRow, error) {
+// packageFiles lists indexed files by package directory in path order; codeOnly drops Markdown-only directories.
+func (idx *Index) packageFiles(ctx context.Context, codeOnly bool) (map[string][]fileRow, error) {
 	files := make(map[string][]fileRow)
-	err := queryRows(ctx, idx.db, `SELECT p.path, f.id, f.path, f.lang, fl.lines, f.is_test, fl.hash
+	err := queryRows(ctx, idx.db, `SELECT p.path, f.id, f.path, f.lang, fl.lines, f.is_test, fl.hash, fl.state
 		FROM nodes f JOIN files fl ON fl.node = f.id JOIN nodes p ON p.id = f.pkg
-		WHERE f.kind = 'file' ORDER BY f.path`, nil, func(rows *sql.Rows) error {
-		var dir string
-		var row fileRow
-		if err := rows.Scan(&dir, &row.id, &row.path, &row.lang, &row.lines, &row.isTest, &row.hash); err != nil {
-			return err
-		}
-		files[dir] = append(files[dir], row)
-		return nil
-	})
+		WHERE f.kind = 'file' AND (NOT ? OR p.lang <> 'markdown') ORDER BY f.path`, []any{boolInt(codeOnly)},
+		func(rows *sql.Rows) error {
+			var dir string
+			var row fileRow
+			err := rows.Scan(&dir, &row.id, &row.path, &row.lang, &row.lines, &row.isTest, &row.hash, &row.state)
+			if err != nil {
+				return err
+			}
+			files[dir] = append(files[dir], row)
+			return nil
+		})
 	return files, err
 }
 
@@ -118,7 +121,7 @@ type splitter struct {
 func (idx *Index) newSplitter(ctx context.Context, q graph.Query) (*splitter, []string, error) {
 	s := &splitter{q: q, by: q.By, inScope: make(map[string]bool)}
 	var err error
-	if s.files, err = idx.packageFiles(ctx); err != nil {
+	if s.files, err = idx.packageFiles(ctx, true); err != nil {
 		return nil, nil, err
 	}
 	if s.deps, err = idx.importGraph(ctx, false); err != nil {
@@ -623,7 +626,7 @@ func (o *overlapSet) linked(a, b string) bool {
 
 // opOverlaps finds indirect dependencies between tasks that own disjoint paths.
 func (idx *Index) opOverlaps(ctx context.Context, q graph.Query, res *graph.Result) error {
-	files, err := idx.packageFiles(ctx)
+	files, err := idx.packageFiles(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -720,7 +723,11 @@ func (idx *Index) importOverlaps(ctx context.Context, q graph.Query, scopes []ta
 	if err != nil {
 		return err
 	}
-	hops := min(max(1, q.Depth), maxWalkDepth) - 1
+	// Depth 0 is the unset default of one hop; graph.Unbounded walks to the cap.
+	hops := 0
+	if q.Depth != 0 {
+		hops = walkDepth(q.Depth) - 1
+	}
 	reach := make(map[string]map[string]string)
 	for _, s := range sites {
 		for _, from := range scopes {

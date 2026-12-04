@@ -166,6 +166,10 @@ func globPath(pattern, name string) bool {
 		return tail && globPath(pattern, ns)
 	}
 	match, _ := path.Match(p, n)
+	if match && more && !tail {
+		// A trailing ** also matches zero segments, so "state/**" covers the directory "state" itself.
+		return ps == "**"
+	}
 	if !match || more != tail {
 		return false
 	}
