@@ -1,0 +1,37 @@
+# Rules for every tool. Keep rules here run before each tool's own keep rules; first match wins.
+# Wrap rules here must name their tools in match.command; they stand for tools that need no file of their own.
+schema: 1
+tool: any
+rules:
+  - id: any.bypass
+    description: The caller asked rtk to step aside for this command.
+    match: {command: [rtk], subcommand: [bypass]}
+    action: keep
+    reason: the caller asked for the exact bytes; the log counts each bypass
+
+  - id: any.already-wrapped
+    description: The command already runs behind rtk.
+    match: {command: [rtk]}
+    action: keep
+    reason: rtk is already in front
+
+  - id: any.machine-flag
+    description: Flags that ask for output another program parses.
+    match:
+      any_flags: [--porcelain, --json, -json, --format, --pretty, --name-only, --name-status, --numstat,
+                  --shortstat, --raw, -z, --null, --format-version, --parseable, --parse, --show-current]
+    action: keep
+    reason: rtk would summarize output a program parses
+
+  # Wrap rules: last match wins (rtk's table order). Pipe safety follows `rtk rewrite` 1.1.0 on each tool.
+  - id: any.compact-producer
+    description: Tools rtk compacts, also as the first command of a pipeline.
+    match: {command: [wc, tree, du, df, ps, diff, golangci-lint]}
+    action: wrap
+    pipe: producer
+
+  - id: any.compact-alone
+    description: Tools rtk compacts only when they stand outside a pipeline.
+    match: {command: [make, jq, stat, docker, kubectl, gh, ssh]}
+    action: wrap
+    pipe: none

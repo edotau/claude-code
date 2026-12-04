@@ -1,0 +1,50 @@
+schema: 1
+tool: git
+rules:
+  # Keep rules first: first match wins.
+  - id: git.commit
+    description: A commit is never wrapped.
+    match: {subcommand: [commit]}
+    action: keep
+    reason: the harness reads commit output and hook messages verbatim
+
+  - id: git.value-subcommand
+    description: Subcommands whose stdout is a value another program parses.
+    match:
+      subcommand: [rev-parse, rev-list, config, describe, symbolic-ref, hash-object, cat-file, ls-files, ls-tree,
+                   ls-remote, show-ref, for-each-ref, merge-base, name-rev, var, check-ignore, check-attr,
+                   count-objects]
+    action: keep
+    reason: rtk would summarize a value (git rev-parse HEAD)
+
+  - id: git.caller-pattern
+    description: git grep selects lines by a pattern the caller wrote.
+    match: {subcommand: [grep]}
+    action: keep
+    reason: the caller chose the lines; cutting them loses matches
+
+  - id: git.unclassified
+    description: An option the parser does not know hides the subcommand.
+    match: {unclassified: true}
+    action: keep
+    reason: never wrap what cannot be classified
+
+  - id: git.branch-mutate
+    description: Delete, move or copy a branch.
+    match: {subcommand: [branch], any_flags: [-d, -D, -m, -M, -c, -C, --delete, --move, --copy]}
+    action: keep
+    reason: rtk prints only "ok"
+
+  - id: git.file-output
+    description: Output written to a file.
+    match: {any_flags: [--output]}
+    action: keep
+    reason: rtk drops the flag, so the file is never written
+
+  # Wrap rules: last match wins.
+  - id: git.read
+    description: Compact status, log, diff, show and the other subcommands rtk summarizes.
+    match:
+      subcommand: [status, log, diff, show, add, checkout, push, pull, branch, fetch, stash, worktree]
+    action: wrap
+    pipe: producer

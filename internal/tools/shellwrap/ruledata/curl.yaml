@@ -1,0 +1,14 @@
+schema: 1
+tool: curl
+rules:
+  - id: curl.file-output
+    description: The response is written to a file.
+    match: {any_flags: [-o, -O, --output, --remote-name, --remote-name-all]}
+    action: keep
+    reason: rtk drops the flag, so the file is never written
+
+  - id: curl.compact
+    description: Compact curl output.
+    match: {}
+    action: wrap
+    pipe: none

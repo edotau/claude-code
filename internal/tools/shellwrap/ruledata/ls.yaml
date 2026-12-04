@@ -1,0 +1,14 @@
+schema: 1
+tool: ls
+rules:
+  - id: ls.all
+    description: A listing that includes dot entries.
+    match: {any_flags: [-a, -A, --all, --almost-all]}
+    action: keep
+    reason: rtk drops the . and .. rows, so a count over the listing is wrong
+
+  - id: ls.compact
+    description: Compact directory listings.
+    match: {}
+    action: wrap
+    pipe: producer
