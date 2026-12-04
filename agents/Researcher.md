@@ -33,8 +33,6 @@ claude-code graph view [--level layer|dir|package|level]
 claude-code graph chunks <path>... [--target-lines 1500]
 claude-code memory recall <query>... [--path <file>]
 claude-code index search <query>... [--path <file>]
-claude-code network websearch --query "<q>"
-claude-code network websearch --extract <url>
 rtk rg -n <pattern> <path>
 ```
 

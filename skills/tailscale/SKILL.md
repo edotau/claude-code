@@ -24,10 +24,16 @@ API fields, error pages) fetch the docs URL the reference names, through `skills
 
 Package `internal/ops/remote` makes Tailscale the engine for remote access. It has two capabilities.
 
-| Capability | API | What it does |
+| Capability | Command | What it does |
 | --- | --- | --- |
-| Run on a machine | `Client.Run`, `Client.Harness`, `Client.Attach` | Runs an argv on a machine, streams stdio back |
-| Leave through a machine | `Client.Egress` | Opens a SOCKS5 tunnel through a machine for one process |
+| Run on a machine | `claude-code remote run <host> -- <cmd...>` | Runs an argv there, streams stdio back |
+| Run the far harness | `claude-code remote harness <host> -- <args>` | The same verb on the far side |
+| Attach to a session | `claude-code remote attach <host> <session>` | Attaches to a remote tmux session |
+| Leave through a machine | `claude-code remote egress <host>` | SOCKS5 tunnel out for one process |
+
+`claude-code remote machines` lists this node and its peers; `claude-code remote probe [<host>...]` checks ssh on
+them. Each command calls the function of the same name in the package (`Client.Run`, `Client.Harness`,
+`Client.Attach`, `Client.Egress`, `Client.Machines`, `Client.Probe`).
 
 - `Run` quotes each word for the far shell and ends with `Result{ExitCode, SSHFailed}`. A non-zero remote exit is a
   result, not an error; `SSHFailed` (ssh status 255) means the command may never have run.
@@ -45,8 +51,7 @@ Package `internal/ops/remote` makes Tailscale the engine for remote access. It h
 `Client.Machines` runs `tailscale status --json` (binary: `Options.Tailscale`, else `tailscale` on PATH, else the macOS
 app's bundled CLI) and returns this node first, then peers sorted by name. Each `Machine` has the MagicDNS name
 (`DNSName`, the ssh destination), first label (`Name`), `OS`, `Online`, `Self`, `ExitNode` and `TailscaleSSH`.
-There is no host registry and no ssh-config discovery: a machine exists if the tailnet lists it. The package is
-called from Go; the binary has no `remote` verb, `--host` or `--remote` flag.
+There is no host registry and no ssh-config discovery: a machine exists if the tailnet lists it.
 
 Transport is plain `ssh <MagicDNS name>`: Tailscale SSH where the target has it on, the ordinary `sshd` over the
 tailnet otherwise. The harness keeps no keys or connection sharing of its own.

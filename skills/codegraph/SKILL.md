@@ -45,7 +45,8 @@ metadata:
 # Codegraph and Wave-Ordered Lanes
 
 Isolate edits inside linked worktrees under `~/worktrees/<repo>/<lane>`, verify readiness with `go build` and `go vet`,
-and land lock-free through `internal/flow/lane` using atomic git-ref compare-and-swap (`refs/lanes/<lane>/{landed,ejected}`)
+and land lock-free through `internal/flow/lane` using atomic git-ref compare-and-swap
+(`refs/lanes/<lane>/{landed,ejected}`)
 and the monthly receipt log (`<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl`).
 
 ## When to use
@@ -169,7 +170,8 @@ output:
 
 ## Gotchas
 
-- Never write per-lane Markdown receipts into `memory/` — terminal receipts live only in `refs/lanes/<lane>/{landed,ejected}`
+- Never write per-lane Markdown receipts into `memory/` — terminal receipts live only in
+  `refs/lanes/<lane>/{landed,ejected}`
   and `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl` because git-ref CAS is lock-free and avoids dirtying the memory
   bank.
 - `sweep` never removes a worktree with uncommitted changes or a live owner (`proc.Alive(pid, start)`), even with
