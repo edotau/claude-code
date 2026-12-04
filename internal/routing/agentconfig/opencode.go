@@ -19,6 +19,9 @@ var _ = schemas.Register(schemas.Format{
 	Version: 1, Keep: "re-rendered from the template on every launch; opencode reads it, so no schema field",
 })
 
+// OpencodeV2 reports whether the installed opencode is 2.x; the opencode driver sets it (agentconfig cannot import it).
+var OpencodeV2 = func() bool { return false }
+
 // opencodeOverlayDir is state/harness/opencode: the only place the harness writes for opencode.
 func opencodeOverlayDir() string { return filepath.Join(paths.StateDir(), "opencode") }
 
@@ -44,6 +47,9 @@ func applyOpencodeTableModels(cfgBody []byte, models func() (string, string, boo
 	}
 	if roots := OpencodeSkillRoots(""); len(roots) > 0 {
 		doc["skills"] = map[string]any{"paths": roots}
+		if OpencodeV2() {
+			doc["skills"] = roots // 2.x: a flat list; the {paths} object is deprecated
+		}
 	}
 	if mainModel, smallModel, ok := models(); ok {
 		doc["model"], doc["small_model"] = mainModel, smallModel
