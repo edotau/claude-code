@@ -382,9 +382,10 @@ type dispatchFlags struct {
 }
 
 const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M]\n" +
-	"       [--runner R] [--tier T] [--effort E] [--fallback M] [--role R] [--parent ID]\n" +
-	"       [--timeout D] [--background] [--direct] [--tools=true|false] [--workdir D]\n" +
-	"       [--ability K[=V]]... [--dry-run] [--format text|json] -- <task|->"
+	"       [--runner R] [--tier T] [--effort E] [--pool P] [--fallback M] [--role R]\n" +
+	"       [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
+	"       [--tools=true|false] [--workdir D] [--ability K[=V]]... [--dry-run]\n" +
+	"       [--format text|json] -- <task|->"
 
 func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs := flag.NewFlagSet("agents dispatch", flag.ContinueOnError)

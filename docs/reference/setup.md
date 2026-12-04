@@ -57,6 +57,8 @@ For fast day-to-day rebuilds without re-running editor/daemon setup, use `make i
   files, `settings.json`, commits, or logs.
 - **Account binding:** every Databricks credential carries an atomic `{provider, profile, host_url, auth}` binding
   (`reach.AccountBinding`) verified before upstream calls so profiles and tokens cannot mix across workspaces.
+- **Pools (`--pool`):** `auto` (all ready slots in tier), `native` (`anthropic`/`openai`/`google`), `hybrid`
+  (`opencode`/`copilot`), `databricks` (`databricks` provider), and `claude` (Claude family on Anthropic/Databricks).
 - **Loopback proxy:** runs on `127.0.0.1:18765` and routes `/p/<profile>/...` using short-lived session tokens.
 
 ```bash
@@ -64,7 +66,7 @@ claude-code gateway proxy --status
 claude-code gateway proxy --restart --if-changed
 claude-code configure databricks
 claude-code configure models --check
-claude-code gateway resolve opencode --provider databricks
+claude-code gateway resolve opencode --pool databricks
 ```
 
 ## Editor & Workspace Configs
