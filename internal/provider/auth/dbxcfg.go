@@ -14,6 +14,9 @@ import (
 // dbxDefaultSection is the vendor's name for keys every section inherits.
 const dbxDefaultSection = "DEFAULT"
 
+// dbxSettingsSection holds the vendor CLI's own settings, never a workspace profile.
+const dbxSettingsSection = "__settings__"
+
 // DBXSection is one profile section of ~/.databrickscfg; ClientSecret and Token are secret.
 type DBXSection struct {
 	Name         string
@@ -94,11 +97,11 @@ func (c DBXConfig) withSection(name string) DBXConfig {
 	return c
 }
 
-// Names lists the profile sections in file order, without the inherited DEFAULT section.
+// Names lists the profile sections in file order, without the inherited DEFAULT and the CLI settings sections.
 func (c DBXConfig) Names() []string {
 	names := make([]string, 0, len(c.order))
 	for _, name := range c.order {
-		if name != dbxDefaultSection {
+		if name != dbxDefaultSection && name != dbxSettingsSection {
 			names = append(names, name)
 		}
 	}
@@ -108,7 +111,7 @@ func (c DBXConfig) Names() []string {
 // Section returns one profile section with DEFAULT keys filled in where it has none.
 func (c DBXConfig) Section(name string) (DBXSection, bool) {
 	keys, ok := c.sections[name]
-	if !ok {
+	if !ok || name == dbxSettingsSection {
 		return DBXSection{}, false
 	}
 	get := func(key string) string {

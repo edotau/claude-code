@@ -2,6 +2,7 @@ package ansi
 
 import (
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -18,6 +19,8 @@ type Table struct {
 	Columns  []string
 	Rows     [][]string
 	MaxWidth int
+	// Keep lists columns trimmed only after every other column is at its minimum width.
+	Keep []int
 }
 
 // Render returns the table: header, dash rule, then rows, each line newline-terminated without trailing spaces.
@@ -27,7 +30,7 @@ func (t Table) Render() string {
 		return ""
 	}
 	rows := t.normalised(n)
-	widths := fitWidths(measure(rows, n), t.maxWidth())
+	widths := fitWidths(measure(rows, n), t.maxWidth(), t.Keep)
 	var b strings.Builder
 	for i, row := range rows {
 		writeRow(&b, row, widths)
@@ -91,34 +94,40 @@ func measure(rows [][]string, n int) []int {
 	return widths
 }
 
-// fitWidths trims the widest column (lowest index wins ties) until the table fits or all hit minColumnWidth.
-func fitWidths(widths []int, limit int) []int {
+// fitWidths trims the widest column (lowest index wins ties) until the table fits or all hit minColumnWidth;
+// kept columns are only trimmed once the others are at the minimum.
+func fitWidths(widths []int, limit int, keep []int) []int {
 	avail := limit - len(columnGap)*(len(widths)-1)
 	total := 0
 	for _, w := range widths {
 		total += w
 	}
-	for total > avail {
-		idx := widest(widths)
-		if widths[idx] <= minColumnWidth {
-			break
+	for _, protect := range []bool{true, false} {
+		for total > avail {
+			idx := widest(widths, keep, protect)
+			if idx < 0 || widths[idx] <= minColumnWidth {
+				break
+			}
+			widths[idx]--
+			total--
 		}
-		widths[idx]--
-		total--
 	}
 	return widths
 }
 
-func widest(widths []int) int {
-	idx := 0
+// widest returns the widest column, skipping kept columns while protect is set; -1 when none qualifies.
+func widest(widths []int, keep []int, protect bool) int {
+	idx := -1
 	for i, w := range widths {
-		if w > widths[idx] {
+		if protect && slices.Contains(keep, i) {
+			continue
+		}
+		if idx < 0 || w > widths[idx] {
 			idx = i
 		}
 	}
 	return idx
 }
-
 func writeRow(b *strings.Builder, row []string, widths []int) {
 	var line strings.Builder
 	for i, cell := range row {
