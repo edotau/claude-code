@@ -35,7 +35,8 @@ Validation scope: `rules/testing-guidelines.md` → Several worktrees.
 
 Use `claude-code agents dispatch [--pool claude|native|hybrid|databricks|auto] [--agent <agent>] -- <task>` (or
 `--overlay '{"pool":"…"}'`); omitting both uses `routing.pool` (default `claude`, rotating Claude models across
-Anthropic and Databricks via `pi`/CLI), and stdin uses `-`. A bare positional is read as a JSON file, so plain task text follows `--`.
+Anthropic and Databricks via `pi`/CLI), and stdin uses `-`. A bare positional is read as a JSON file, so plain task
+text follows `--`.
 Overlay keys, defaults and inheritance: `rules/overlay.md`.
 Flags and lifecycle: [cost-routing.md](cost-routing.md) → Dispatch flags and lifecycle.
 
