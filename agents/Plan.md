@@ -21,8 +21,8 @@ The single definition of plan writing in this harness: an architect that inspect
 - **Plan structure and template:** `docs/templates/plan.md` (`YYYY-MM-DD-<slug>.md` with YAML frontmatter, `D<n>`
   decision blocks, and per-task YAML blocks).
 - **Plans directory resolution:** `claude-code paths plans` (`internal/platform/paths.ResolvePlans` using `PLANS_DIR`
-  and `PLAN_DRAFTS_DIR`; drafts live under `state/drafts/` and enter `plans/` only under their dated final name after
-  an edit pass).
+  and `PLAN_DRAFTS_DIR`; drafts live under `state/drafts/<repo name>/` and enter `plans/<repo name>/` only under
+  their dated final name after an edit pass).
 - **Evidence-first wave splitting:** `claude-code graph impact`, `claude-code graph dependents`, and
   `claude-code graph split` for blast-radius analysis, downward layer verification (`internal/assets/layers.toml`), and
   disjoint wave ownership (`intra_wave_edges: 0`).

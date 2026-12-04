@@ -18,8 +18,8 @@ gate: go build ./... && go vet ./...
 Suggested slug: `<slug>`
 
 Date: `YYYY-MM-DD`. Snapshot: `<git-sha>` (line numbers are from this commit; symbol names are the contract).
-Resolved via `claude-code paths plans` (`PLANS_DIR` for finished plans in `plans/YYYY-MM-DD-<slug>.md`,
-`PLAN_DRAFTS_DIR` for drafts in `state/drafts/`).
+Resolved via `claude-code paths plans` (`PLANS_DIR` for finished plans in `plans/<repo name>/YYYY-MM-DD-<slug>.md`,
+`PLAN_DRAFTS_DIR` for drafts in `state/drafts/<repo name>/`).
 
 ## Context
 
