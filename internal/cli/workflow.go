@@ -34,7 +34,7 @@ func NewWorkflowVerb(gb GraphBackend) Verb {
 	}
 }
 
-var workflowValueFlags = []string{"format", "var", "workdir", "concurrency"}
+var workflowValueFlags = []string{"format", "var", "workdir", "concurrency", "mode", "compare"}
 
 func runWorkflow(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
@@ -44,6 +44,7 @@ func runWorkflow(ctx context.Context, gb GraphBackend, args []string, streams IO
 			"builtins": func(ctx context.Context, a []string, s IO) int { return runWorkflowBuiltins(gb, a, s) },
 			"inspect":  func(ctx context.Context, a []string, s IO) int { return runWorkflowInspect(gb, a, s) },
 			"run":      func(ctx context.Context, a []string, s IO) int { return runWorkflowRun(ctx, gb, a, s) },
+			"eval":     func(ctx context.Context, a []string, s IO) int { return runWorkflowEval(ctx, gb, a, s) },
 		},
 		usage: printWorkflowUsage,
 	})
@@ -55,8 +56,10 @@ func printWorkflowUsage(w io.Writer) {
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  builtins [--format text|json]                 list registered typed workflow builtins")
 	fmt.Fprintln(w, "  inspect <skill|path> [--format text|json]     parse a workflow skill and check builtin bindings")
-	fmt.Fprintln(w, "  run <skill|path> [--var k=v]... [--format text|json|stream]")
+	fmt.Fprintln(w, "  run <skill|path> [--var k=v]... [--format text|tree|json|stream]")
 	fmt.Fprintln(w, "                                                execute a typed skill workflow with shared memory")
+	fmt.Fprintln(w, "  eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
+	fmt.Fprintln(w, "                                                run scenarios.yaml evals and compare metrics against baseline")
 }
 
 func runWorkflowBuiltins(gb GraphBackend, args []string, streams IO) int {
@@ -150,7 +153,7 @@ func inspectWorkflowDoc(doc *skilldoc.Doc, builtins map[string]workflow.Handler)
 func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
 	fs := flag.NewFlagSet("workflow run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	format := fs.String("format", "text", "output format (text|json|stream)")
+	format := fs.String("format", "text", "output format (text|tree|json|stream)")
 	workdir := fs.String("workdir", "", "working directory (default: repo root or cwd)")
 	concurrency := fs.Int("concurrency", 5, "max concurrent stages")
 	var rawVars multiStringFlag
@@ -163,8 +166,8 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 		fmt.Fprintln(streams.Err, "Usage: claude-code workflow run <skill|path> [--var k=v]... [--format text|json|stream]")
 		return ExitUsage
 	}
-	if *format != "text" && *format != "json" && *format != "stream" {
-		fmt.Fprintf(streams.Err, "claude-code workflow run: unsupported --format %q (want text|json|stream)\n", *format)
+	if *format != "text" && *format != "tree" && *format != "json" && *format != "stream" {
+		fmt.Fprintf(streams.Err, "claude-code workflow run: unsupported --format %q (want text|tree|json|stream)\n", *format)
 		return ExitUsage
 	}
 	doc, err := loadWorkflowDoc(pos[0])
@@ -207,9 +210,12 @@ func executeWorkflowDoc(
 		return streamWorkflowRun(ctx, eng, doc, vars, streams)
 	}
 	rep, err := eng.Run(ctx, doc, vars, nil)
-	if format == "json" {
+	switch format {
+	case "json":
 		_ = writeJSON(streams.Out, rep)
-	} else {
+	case "tree":
+		renderWorkflowTree(streams.Out, rep)
+	default:
 		printWorkflowReport(streams.Out, rep)
 	}
 	if err != nil || rep.Status != status.WorkPassed {

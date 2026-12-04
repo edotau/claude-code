@@ -1,0 +1,323 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/flow/workflow"
+	"github.com/edotau/claude-code/internal/platform/ansi"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/skilldoc"
+)
+
+type evalRunOutput struct {
+	Report workflow.EvalSuiteReport `json:"report"`
+	Diff   *workflow.EvalDiff       `json:"diff,omitempty"`
+	Saved  string                   `json:"saved,omitempty"`
+}
+
+func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+	fs := flag.NewFlagSet("workflow eval", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	mode := fs.String("mode", "replay", "scenario mode (replay|live|all)")
+	compare := fs.String("compare", "last", "compare against baseline (last|none)")
+	save := fs.Bool("save", true, "persist eval metrics under <StateDir>/evals/<skill>/")
+	workdir := fs.String("workdir", "", "working directory (default: repo root)")
+	format := fs.String("format", "tree", "output format (tree|text|json|md)")
+	pos, code := parseFlags(fs, args, streams, printWorkflowUsage)
+	if code != -1 {
+		return code
+	}
+	if len(pos) != 1 || !validEvalFormat(*format) {
+		fmt.Fprintln(streams.Err, "Usage: claude-code workflow eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
+		return ExitUsage
+	}
+	docs, err := resolveEvalDocs(pos[0])
+	if err != nil {
+		return failRuntime(streams, "workflow eval", err)
+	}
+	eng, closeMem := newWorkflowEvalEngine(gb, *workdir)
+	defer closeMem()
+	outputs, allPassed, err := executeEvalDocs(ctx, eng, docs, *mode, *compare, *save)
+	if err != nil {
+		return failRuntime(streams, "workflow eval", err)
+	}
+	if code := writeEvalOutputs(streams, *format, outputs); code != ExitOK {
+		return code
+	}
+	if !allPassed {
+		return ExitRuntime
+	}
+	return ExitOK
+}
+
+func validEvalFormat(f string) bool {
+	return f == "tree" || f == "text" || f == "json" || f == "md"
+}
+
+func resolveEvalDocs(target string) ([]*skilldoc.Doc, error) {
+	if strings.EqualFold(strings.TrimSpace(target), "all") {
+		return discoverEvalDocs()
+	}
+	doc, err := loadWorkflowDoc(target)
+	if err != nil {
+		return nil, err
+	}
+	return []*skilldoc.Doc{doc}, nil
+}
+
+func discoverEvalDocs() ([]*skilldoc.Doc, error) {
+	root := filepath.Join(paths.ConfigDir(), "skills")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var docs []*skilldoc.Doc
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		dir := filepath.Join(root, e.Name())
+		if _, err := os.Stat(filepath.Join(dir, "scenarios.yaml")); err != nil {
+			continue
+		}
+		doc, err := skilldoc.ParseDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, doc)
+	}
+	sort.Slice(docs, func(i, j int) bool { return docs[i].Name < docs[j].Name })
+	if len(docs) == 0 {
+		return nil, fmt.Errorf("no skills with scenarios.yaml found under %s", root)
+	}
+	return docs, nil
+}
+
+func newWorkflowEvalEngine(gb GraphBackend, workdir string) (*workflow.Engine, func()) {
+	if strings.TrimSpace(workdir) == "" {
+		if repo, err := paths.RepoRoot(""); err == nil {
+			workdir = repo
+		} else {
+			workdir, _ = os.Getwd()
+		}
+	}
+	eng := &workflow.Engine{
+		Base:        subagents.LaunchSpec{Workdir: workdir},
+		Concurrency: 5,
+		Builtins:    defaultWorkflowBuiltins(gb).Handlers(),
+		Load:        func(_ context.Context, name string) (*skilldoc.Doc, error) { return loadWorkflowDoc(name) },
+	}
+	return eng, func() {}
+}
+
+func executeEvalDocs(
+	ctx context.Context, eng *workflow.Engine, docs []*skilldoc.Doc, mode, compare string, save bool,
+) ([]evalRunOutput, bool, error) {
+	stateDir := paths.StateDir()
+	outputs := make([]evalRunOutput, 0, len(docs))
+	allPassed := true
+	for _, doc := range docs {
+		var prev workflow.EvalSuiteReport
+		var hasPrev bool
+		if compare == "last" {
+			prev, hasPrev, _ = workflow.LoadLatestEval(stateDir, doc.Name)
+		}
+		rep, err := eng.RunEval(ctx, doc, mode, nil)
+		if err != nil {
+			return nil, false, err
+		}
+		item := evalRunOutput{Report: rep}
+		if hasPrev {
+			d := workflow.CompareEval(prev, rep)
+			item.Diff = &d
+		}
+		if save {
+			if saved, err := workflow.SaveEvalReport(stateDir, rep); err == nil {
+				item.Saved = saved
+			}
+		}
+		if rep.Failed > 0 || rep.NotRun > 0 {
+			allPassed = false
+		}
+		outputs = append(outputs, item)
+	}
+	return outputs, allPassed, nil
+}
+
+func writeEvalOutputs(streams IO, format string, outputs []evalRunOutput) int {
+	switch format {
+	case "json":
+		if len(outputs) == 1 {
+			return writeJSONExit(streams, outputs[0])
+		}
+		return writeJSONExit(streams, outputs)
+	case "md":
+		for i, o := range outputs {
+			if i > 0 {
+				fmt.Fprintln(streams.Out)
+			}
+			workflow.FormatEvalMarkdown(streams.Out, o.Report, o.Diff)
+		}
+		return ExitOK
+	default:
+		renderEvalTrees(streams.Out, outputs)
+		return ExitOK
+	}
+}
+
+func renderEvalTrees(w io.Writer, outputs []evalRunOutput) {
+	theme := ansi.ThemeFor(w)
+	totalCases, totalPassed := 0, 0
+	var totalMS float64
+	for i, o := range outputs {
+		if i > 0 {
+			fmt.Fprintln(w)
+		}
+		totalCases += o.Report.Total
+		totalPassed += o.Report.Passed
+		totalMS += o.Report.DurationMS
+		root := evalSuiteSpan(theme, o.Report, o.Diff)
+		ansi.RenderSpanTree(w, theme, []*ansi.SpanNode{root})
+	}
+	if len(outputs) > 1 && totalCases > 0 {
+		pct := float64(totalPassed) / float64(totalCases) * 100
+		fmt.Fprintf(w, "\n%s  %s  (%d/%d across %d skills, %s)\n",
+			theme.Bold("OVERALL"), theme.OK(ansi.ProgressBar(pct, 20)),
+			totalPassed, totalCases, len(outputs), ansi.FormatDurationMS(totalMS))
+	}
+}
+
+func evalSuiteSpan(t ansi.Theme, rep workflow.EvalSuiteReport, diff *workflow.EvalDiff) *ansi.SpanNode {
+	st := "ok"
+	if rep.Failed > 0 {
+		st = "fail"
+	} else if rep.NotRun > 0 {
+		st = "warn"
+	}
+	bar := ansi.ProgressBar(rep.PassRate, 16)
+	detail := fmt.Sprintf("%s (%d/%d)", bar, rep.Passed, rep.Total)
+	if diff != nil {
+		detail += fmt.Sprintf("  delta:%+.0f%% %+.0fms", diff.PassRateDelta, diff.DurationDeltaMS)
+	}
+	root := &ansi.SpanNode{
+		Label: rep.Skill, Kind: "eval:" + rep.Mode, Status: st, DurationMS: rep.DurationMS, Detail: detail,
+	}
+	for _, c := range rep.Results {
+		root.Children = append(root.Children, evalCaseSpan(t, c))
+	}
+	return root
+}
+
+func evalCaseSpan(t ansi.Theme, c workflow.EvalCaseReport) *ansi.SpanNode {
+	detail := fmt.Sprintf("%d assertions", len(c.Assertions))
+	if c.Error != "" {
+		detail = t.Err(c.Error)
+	} else {
+		for _, a := range c.Assertions {
+			if a.Verdict != status.VerdictPass {
+				detail = t.Err(fmt.Sprintf("%s: %s", a.Type, a.Message))
+				break
+			}
+		}
+	}
+	node := &ansi.SpanNode{
+		Label: c.ScenarioID, Kind: c.EvalType, Status: string(c.Verdict), DurationMS: c.DurationMS, Detail: detail,
+	}
+	for _, st := range c.Stages {
+		node.Children = append(node.Children, stageReportSpan(st))
+	}
+	return node
+}
+
+// renderWorkflowTree displays a workflow.RunReport as a timed visual span tree.
+func renderWorkflowTree(w io.Writer, rep workflow.RunReport) {
+	theme := ansi.ThemeFor(w)
+	root := &ansi.SpanNode{
+		Label: rep.Name, Kind: "workflow", Status: string(rep.Status), DurationMS: rep.DurationMS,
+		Detail: fmt.Sprintf("%d stages", len(rep.Stages)),
+	}
+	for _, st := range rep.Stages {
+		root.Children = append(root.Children, stageReportSpan(st))
+	}
+	ansi.RenderSpanTree(w, theme, []*ansi.SpanNode{root})
+}
+
+func stageReportSpan(st workflow.StageReport) *ansi.SpanNode {
+	detail := string(st.Status)
+	if st.Error != "" {
+		detail = st.Error
+	} else if st.Placeholder != "" {
+		detail = st.Placeholder
+	}
+	node := &ansi.SpanNode{
+		Label: st.Key, Kind: "stage", Status: string(st.Status), DurationMS: st.DurationMS, Detail: detail,
+	}
+	for _, w := range st.Workers {
+		node.Children = append(node.Children, stageReportSpan(w))
+	}
+	if st.Included != nil {
+		for _, sub := range st.Included.Stages {
+			node.Children = append(node.Children, stageReportSpan(sub))
+		}
+	}
+	return node
+}
+
+// renderReviewTree displays a subagents.Review as a visual span tree of rounds, reviewers, and findings.
+func renderReviewTree(w io.Writer, review subagents.Review) {
+	theme := ansi.ThemeFor(w)
+	verdict := status.ReviewUnjudged
+	if n := len(review.Rounds); n > 0 {
+		verdict = review.Rounds[n-1].Verdict
+	}
+	root := &ansi.SpanNode{
+		Label: string(review.ID), Kind: "review", Status: string(verdict),
+		Detail: fmt.Sprintf("bar:%s  verdict:%s", review.Bar, verdict),
+	}
+	for _, rd := range review.Rounds {
+		rNode := &ansi.SpanNode{
+			Label: fmt.Sprintf("round-%d", rd.N), Kind: string(rd.Phase), Status: string(rd.Verdict),
+			Detail: fmt.Sprintf("%d reviewers, %d findings", len(rd.Reviewers), len(rd.Findings)),
+		}
+		for _, rr := range rd.Reviewers {
+			rNode.Children = append(rNode.Children, &ansi.SpanNode{
+				Label: string(rr.Step), Kind: rr.Shard, Status: reviewerSpanStatus(rr.Status),
+				Detail: firstNonEmpty(string(rr.Route.Model), "static"),
+			})
+		}
+		for _, f := range rd.Findings {
+			rNode.Children = append(rNode.Children, &ansi.SpanNode{
+				Label: fmt.Sprintf("%s:%d", f.File, f.Line), Kind: string(f.Severity),
+				Status: findingSpanStatus(f.Severity, review.Bar), Detail: truncate80(f.Claim, 64),
+			})
+		}
+		root.Children = append(root.Children, rNode)
+	}
+	ansi.RenderSpanTree(w, theme, []*ansi.SpanNode{root})
+}
+
+func findingSpanStatus(sev, bar status.Severity) string {
+	if !sev.AtLeast(bar) {
+		return "skip"
+	}
+	if sev == status.SeverityCritical {
+		return "fail"
+	}
+	return "warn"
+}
+
+func reviewerSpanStatus(s status.ReviewerStatus) string {
+	if s == status.ReviewerJudged {
+		return "ok"
+	}
+	return "warn"
+}

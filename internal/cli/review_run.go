@@ -53,7 +53,7 @@ func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
 	fs.BoolVar(&a.cfg.NoLLM, "no-llm", false, "run pure-Go static pre-pass only without LLM reviewers")
 	fs.BoolVar(&a.cfg.FinalPhase, "final", false, "run the one final verification round")
 	fs.StringVar(&a.cfg.Repo, "repo", "", "repository (default: the current checkout)")
-	fs.StringVar(&a.format, "format", "text", "output format (text|json|stream)")
+	fs.StringVar(&a.format, "format", "text", "output format (text|tree|json|stream)")
 	return fs
 }
 
@@ -83,7 +83,7 @@ func runReviewLoop(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	sev, err := parseSeverityBar(a.bar, a.level)
-	if err != nil || len(pos) > 0 || (a.format != "text" && a.format != "json" && a.format != "stream") {
+	if err != nil || len(pos) > 0 || (a.format != "text" && a.format != "tree" && a.format != "json" && a.format != "stream") {
 		paintUsage(streams.Err, printReviewUsage)
 		return ExitUsage
 	}
@@ -108,6 +108,8 @@ func finishReviewOutput(streams IO, format string, review subagents.Review) int 
 		}
 	case "stream":
 		writeReviewStreamFinal(streams.Out, review)
+	case "tree":
+		renderReviewTree(streams.Out, review)
 	default:
 		formatReviewText(streams.Out, review)
 	}

@@ -1,0 +1,102 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/dispatch/tree"
+	"github.com/edotau/claude-code/internal/platform/ansi"
+)
+
+const agentsTraceUsage = "claude-code agents trace [<dispatch-id>] [--dir D] [--limit N] [--format tree|json]"
+
+func runAgentsTrace(_ context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("agents trace", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dir := fs.String("dir", dispatchDir(), "dispatch record directory")
+	limit := fs.Int("limit", 10, "max root trace groups to show (0 = all)")
+	format := fs.String("format", "tree", "output format (tree|json)")
+	pos, code := parseFlags(fs, args, streams, usageLine(agentsTraceUsage))
+	if code != -1 {
+		return code
+	}
+	if len(pos) > 1 || (*format != "tree" && *format != "json") {
+		paintUsage(streams.Err, usageLine(agentsTraceUsage))
+		return ExitUsage
+	}
+	filterID := ""
+	if len(pos) == 1 {
+		filterID = strings.TrimSpace(pos[0])
+	}
+	built := tree.Build(tree.NewReader(*dir).Read())
+	if *format == "json" {
+		return writeJSONExit(streams, built)
+	}
+	roots := buildDispatchTraceSpans(built, filterID, *limit, time.Now())
+	if len(roots) == 0 {
+		fmt.Fprintln(streams.Out, "no matching dispatches recorded")
+		return ExitOK
+	}
+	ansi.RenderSpanTree(streams.Out, ansi.ThemeFor(streams.Out), roots)
+	return ExitOK
+}
+
+func buildDispatchTraceSpans(built tree.Tree, filterID string, limit int, now time.Time) []*ansi.SpanNode {
+	var roots []*ansi.SpanNode
+	for _, group := range built.Groups {
+		for _, r := range group.Roots {
+			if filterID != "" && !dispatchTreeHasID(r, filterID) {
+				continue
+			}
+			roots = append(roots, dispatchNodeSpan(r, now))
+		}
+	}
+	if limit > 0 && len(roots) > limit {
+		roots = roots[len(roots)-limit:]
+	}
+	return roots
+}
+
+func dispatchTreeHasID(n *tree.Node, id string) bool {
+	if n == nil || n.Dispatch == nil {
+		return false
+	}
+	if string(n.Dispatch.ID) == id || string(n.Dispatch.Trace.Run) == id {
+		return true
+	}
+	for _, c := range n.Children {
+		if dispatchTreeHasID(c, id) {
+			return true
+		}
+	}
+	return false
+}
+
+func dispatchNodeSpan(n *tree.Node, now time.Time) *ansi.SpanNode {
+	d := n.Dispatch
+	durMS := float64(d.DurationMS)
+	if d.Status == status.DispatchRunning && !d.Time.IsZero() {
+		durMS = float64(max(time.Duration(0), now.Sub(d.Time))) / float64(time.Millisecond)
+	}
+	kind := firstNonEmpty(string(d.Route.Agent), "agent")
+	if d.Route.Model != "" {
+		kind += "[" + string(d.Route.Model) + "]"
+	}
+	detail := fmt.Sprintf("in:%d out:%d", d.Usage.InputTokens, d.Usage.OutputTokens)
+	if d.Route.Runner != "" {
+		detail = string(d.Route.Runner) + "  " + detail
+	}
+	span := &ansi.SpanNode{
+		ID: string(d.ID), Label: string(d.ID), Kind: kind,
+		Status: string(d.Status), DurationMS: durMS, Detail: detail,
+	}
+	for _, child := range n.Children {
+		span.Children = append(span.Children, dispatchNodeSpan(child, now))
+	}
+	return span
+}

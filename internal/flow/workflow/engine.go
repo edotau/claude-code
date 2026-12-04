@@ -49,6 +49,7 @@ type Engine struct {
 type StageReport struct {
 	Key         string                `json:"key"`
 	Status      status.WorkStatus     `json:"status"`
+	DurationMS  float64               `json:"duration_ms,omitempty"`
 	Output      any                   `json:"output,omitempty"`
 	Completion  *subagents.Completion `json:"completion,omitempty"`
 	Checks      []subagents.Check     `json:"checks,omitempty"`
@@ -61,10 +62,11 @@ type StageReport struct {
 
 // RunReport distinguishes a completed workflow with placeholders from a fully judged success.
 type RunReport struct {
-	Name    string            `json:"name"`
-	Status  status.WorkStatus `json:"status"`
-	Stages  []StageReport     `json:"stages"`
-	Outputs map[string]any    `json:"outputs"`
+	Name       string            `json:"name"`
+	Status     status.WorkStatus `json:"status"`
+	DurationMS float64           `json:"duration_ms,omitempty"`
+	Stages     []StageReport     `json:"stages"`
+	Outputs    map[string]any    `json:"outputs"`
 }
 
 type execution struct {
@@ -159,6 +161,7 @@ func workflowInputs(doc *skilldoc.Doc, vars Vars) (Vars, error) {
 }
 
 func (r *execution) run(ctx context.Context) (RunReport, error) {
+	started := time.Now()
 	out := RunReport{Name: r.doc.Name, Status: status.WorkPassed, Outputs: map[string]any{}, Stages: make([]StageReport, len(r.doc.Stages))}
 	deps, err := stageDependencies(r.doc.Stages)
 	if err != nil {
@@ -187,6 +190,7 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 	if ctx.Err() != nil {
 		out.Status, err = status.WorkCanceled, errors.Join(err, ctx.Err())
 	}
+	out.DurationMS = float64(time.Since(started)) / float64(time.Millisecond)
 	return out, err
 }
 
@@ -227,11 +231,13 @@ func (r *execution) runStage(ctx context.Context, st skilldoc.Stage) StageReport
 		}
 	}
 	result = applyPlaceholder(st, result, ctx)
+	elapsed := float64(time.Since(started)) / float64(time.Millisecond)
+	result.DurationMS = elapsed
 	r.emit(StreamEvent{
 		Kind:      EventStageComplete,
 		Stage:     st.Key,
 		Status:    result.Status,
-		ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond),
+		ElapsedMS: elapsed,
 		Output:    result.Output,
 		Error:     result.Error,
 	})

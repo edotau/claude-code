@@ -1,0 +1,43 @@
+schema: 1
+skill: evaluate-code
+description: Replay evals for single-pass static review, scope assembly, and receipt stamping
+scenarios:
+  - scenario_id: static-review-ship
+    description: Single-pass static review on HEAD passes, skips fix-pass, and stamps refs/lanes-review
+    eval_type: replay
+    input:
+      no_llm: true
+      fix: false
+    assertions:
+      - type: field
+        path: review.verdict
+        equals: SHIP
+        message: static pre-pass should return SHIP on clean HEAD
+      - type: field
+        path: review.open_count
+        equals: 0
+      - type: field
+        path: stamp.verdict
+        equals: SHIP
+      - type: field
+        path: stamp.ref
+        matches: "^refs/lanes-review/[0-9a-f]{40}$"
+      - type: not_run
+        step: fix-pass
+        message: fix-pass must not run when fix=false
+
+  - scenario_id: scope-collects-diff
+    description: review.scope returns valid patch_id, files, and at least one other-family reviewer
+    eval_type: replay
+    step: scope
+    input:
+      head: HEAD
+      reviewers: 1
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: patch_id
+        matches: "^[0-9a-f]{40}$"
+      - type: field
+        path: reviewers
+        min_items: 1

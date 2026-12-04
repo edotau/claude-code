@@ -70,7 +70,7 @@ func printReviewUsage(w io.Writer) {
 	fmt.Fprintln(w, "  simplify [<paths>...] [--base REF] [--repo R]")
 	fmt.Fprintln(w, "      report size, nesting, comment and Markdown findings on named or changed files")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Flags: [--format text|json|stream]")
+	fmt.Fprintln(w, "Flags: [--format text|tree|json|stream]")
 }
 
 type reviewDiffReport struct {

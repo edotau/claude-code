@@ -1,0 +1,21 @@
+schema: 1
+skill: codegraph
+description: Replay evals for wave-ordered graph partitioning with zero intra-wave edges
+scenarios:
+  - scenario_id: split-zero-intra-wave-edges
+    description: graph.split partitions disjoint packages with intra_wave_edges == 0
+    eval_type: replay
+    step: split
+    input:
+      paths:
+        - internal/flow/review/loop
+        - internal/platform/ansi
+      max_parts: 2
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: intra_wave_edges
+        equals: 0
+      - type: field
+        path: parts
+        min_items: 1

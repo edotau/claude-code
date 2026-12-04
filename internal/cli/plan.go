@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/flow/plan"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/analyze"
@@ -103,6 +104,7 @@ func runPlanLint(ctx context.Context, args []string, streams IO) int {
 	fs.SetOutput(io.Discard)
 	plansDir := fs.String("plans-dir", "", "plans directory override")
 	root := fs.String("root", "", "checkout root (default: the current checkout)")
+	verbose := fs.Bool("verbose", false, "list every finding instead of a compact status summary")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, printPlanUsage)
 	if code != -1 {
@@ -123,12 +125,39 @@ func runPlanLint(ctx context.Context, args []string, streams IO) int {
 	if *format == "json" {
 		return writeJSONExit(streams, nonNilSlice(findings))
 	}
-	fmt.Fprintln(streams.Out, truncate80(fmt.Sprintf("%s: %d findings", resolved.Plans, len(findings)), 80))
-	for _, f := range findings {
-		line := fmt.Sprintf("  %s:%d  %s [%s] %s", f.File, f.Line, f.Rule, f.Severity, f.Message)
-		fmt.Fprintln(streams.Out, truncate80(line, 80))
-	}
+	printPlanLintText(streams.Out, resolved.Plans, findings, *verbose)
 	return ExitOK
+}
+
+func printPlanLintText(w io.Writer, plansPath string, findings []analyze.Finding, verbose bool) {
+	if len(findings) == 0 {
+		fmt.Fprintf(w, "plans: ok (0 findings)  %s\n", plansPath)
+		return
+	}
+	var crit, high, med, low int
+	for _, f := range findings {
+		switch f.Severity {
+		case status.SeverityCritical:
+			crit++
+		case status.SeverityHigh:
+			high++
+		case status.SeverityMedium:
+			med++
+		default:
+			low++
+		}
+	}
+	fmt.Fprintf(w, "plans: %d findings (critical=%d high=%d medium=%d low=%d)\n", len(findings), crit, high, med, low)
+	for _, f := range findings {
+		if !verbose && f.Severity != status.SeverityCritical && f.Severity != status.SeverityHigh {
+			continue
+		}
+		line := fmt.Sprintf("  %s:%d  %s [%s] %s", f.File, f.Line, f.Rule, f.Severity, f.Message)
+		fmt.Fprintln(w, truncate80(line, 80))
+	}
+	if !verbose && (med > 0 || low > 0) {
+		fmt.Fprintln(w, "  (pass --verbose to list medium/low findings)")
+	}
 }
 
 // resolvePlanPaths reads the vault env when a vault opens; a missing vault leaves flag, env and default sources.

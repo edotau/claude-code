@@ -58,6 +58,7 @@ func runAgents(ctx context.Context, args []string, streams IO) int {
 		subs: map[string]subVerbHandler{
 			"abilities": runAgentsAbilities,
 			"tree":      runAgentsTree,
+			"trace":     runAgentsTrace,
 			"status":    runAgentsStatus,
 			"dashboard": runAgentsDashboard,
 			"dispatch":  runAgentsDispatch,
@@ -80,6 +81,7 @@ func printAgentsUsage(w io.Writer) {
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  abilities  list every agent's abilities and the harness implementations")
 	fmt.Fprintln(w, "  tree       print the dispatch tree from the dispatch records")
+	fmt.Fprintln(w, "  trace      render a visual span tree with durations and token totals: trace [<id>]")
 	fmt.Fprintln(w, "  status     list dispatch records; --reap marks dead running ones")
 	fmt.Fprintln(w, "  dashboard  live panels: dispatches, lanes and land queue, proxy, vault, usage")
 	fmt.Fprintln(w, "  dispatch   resolve a route, bind abilities and run a task (alias: ask)")

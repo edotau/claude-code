@@ -1,0 +1,35 @@
+schema: 1
+skill: problem-solving
+description: Replay evals for read-only diagnose routing, memory recall, codegraph impact, and layer checks
+scenarios:
+  - scenario_id: diagnose-mode-read-only
+    description: Diagnose mode runs recall and impact while skipping solve, check, and review
+    eval_type: replay
+    input:
+      task: "review loop"
+      mode: diagnose
+      targets:
+        - internal/flow/review/loop/runner.go
+    assertions:
+      - type: field
+        path: impact.hits
+        min_items: 1
+        message: impact should find callers/importers for runner.go
+      - type: not_run
+        step: solve
+        message: diagnose mode must never invoke solve
+      - type: not_run
+        step: check
+      - type: not_run
+        step: review
+
+  - scenario_id: layer-check-clean
+    description: graph.check passes with zero unwaived layer violations
+    eval_type: replay
+    step: check
+    input: {}
+    assertions:
+      - type: schema_valid
+      - type: field
+        path: passed
+        equals: true
