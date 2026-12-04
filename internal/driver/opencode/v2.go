@@ -215,11 +215,14 @@ func v2Agents(in map[string]any) map[string]any {
 // v2MCP moves V1 top-level server entries under `servers`, turning `enabled:false` into `disabled:true`.
 func v2MCP(m map[string]any) map[string]any {
 	servers, _ := m["servers"].(map[string]any)
+	if !allObjects(servers) {
+		servers = nil // a V1 server definition named "servers", not the V2 container
+	}
 	out := map[string]any{}
 	for name, raw := range m {
 		e, ok := raw.(map[string]any)
-		if name == "servers" || name == "timeout" || !ok {
-			out[name] = raw
+		if !ok || (name == "servers" && servers != nil) {
+			out[name] = raw // scalars (timeout) are settings; the container is rebuilt below
 			continue
 		}
 		if servers == nil {
@@ -238,4 +241,14 @@ func v2MCP(m map[string]any) map[string]any {
 		out["servers"] = servers
 	}
 	return out
+}
+
+// allObjects is true when every value in m is an object (a V2 servers container; a V1 server holds scalars).
+func allObjects(m map[string]any) bool {
+	for _, v := range m {
+		if _, ok := v.(map[string]any); !ok {
+			return false
+		}
+	}
+	return true
 }
