@@ -61,7 +61,7 @@ func profileClient(t *testing.T) *agent.Client {
 
 func TestClientPrepareHubNativeFallback(t *testing.T) {
 	client := profileClient(t)
-	agenttest.LinkFake(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"ok"}}'`)
+	agenttest.LinkFake(t, "opencode", `[ "$1" = --version ] && { echo 1.19.6; exit 0; }`+"\n"+`printf '%s\n' '{"type":"text","part":{"text":"ok"}}'`)
 	for _, profile := range []string{"acme", "chatgpt"} {
 		p, err := client.Prepare(context.Background(), agent.RunOptions{
 			Agent: "opencode", Provider: profile, Prompt: "p", Fallback: route.FallbackAgents}, nil)

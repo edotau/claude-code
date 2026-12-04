@@ -81,7 +81,7 @@ func TestSplitReviewReportsMergedWriteFailure(t *testing.T) {
 	vaulttest.UseFreshKey(t)
 	vaulttest.SetRecord(t, "opencode", "profile", "zen-free")
 	t.Setenv("OPENCODE_API_KEY", "test-key")
-	agenttest.LinkFake(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"SHIP"}}'`)
+	agenttest.LinkFake(t, "opencode", `[ "$1" = --version ] && { echo 1.19.6; exit 0; }`+"\n"+`printf '%s\n' '{"type":"text","part":{"text":"SHIP"}}'`)
 	parent := agent.NewRecord("opencode", agent.RunOptions{Prompt: "review"}, time.Now())
 	if err := parent.Save(); err != nil {
 		t.Fatal(err)

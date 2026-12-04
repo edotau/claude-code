@@ -1002,7 +1002,7 @@ var cliFakeBodies = map[string]string{
 	"gemini": "cat > /dev/null\n" +
 		`printf '%s\n' '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"hello"}}'` + "\n" +
 		`printf '%s\n' '{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"hello","num_turns":1,"usage":{"input_tokens":3,"output_tokens":2}}}'`,
-	"opencode": "true\n" +
+	"opencode": `[ "$1" = --version ] && { echo 1.19.6; exit 0; }` + "\n" +
 		`printf '%s\n' '{"type":"text","sessionID":"so","part":{"text":"hello"}}'` + "\n" +
 		`printf '%s\n' '{"type":"step_finish","sessionID":"so","part":{"tokens":{"Input":3,"Output":2}}}'`,
 }

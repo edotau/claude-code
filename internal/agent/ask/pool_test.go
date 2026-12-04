@@ -49,7 +49,8 @@ func vendorHost(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	doc := `{"providers":{"openai":{"acme":{"protocol":"openai","base_url":"https://acme.example/v1","auth":{"type":"none"},"models":{"opus":"acme-large"}}}}}`
 	vaulttest.Put(t, vault.Overlay, "providers", doc)
-	agenttest.LinkFake(t, "opencode", "p=$(cat); case \"$p $*\" in *FAILME*) echo boom >&2; exit 1;; esac\n"+
+	agenttest.LinkFake(t, "opencode", `[ "$1" = --version ] && { echo 1.19.6; exit 0; }`+"\n"+
+		"p=$(cat); case \"$p $*\" in *FAILME*) echo boom >&2; exit 1;; esac\n"+
 		`printf '%s\n' '{"type":"text","sessionID":"s","part":{"text":"hi"}}'`+"\n")
 }
 
