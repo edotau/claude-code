@@ -1,0 +1,235 @@
+package claude
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/orch"
+	"github.com/edotau/claude-code/internal/core/status"
+)
+
+const (
+	eventBuffer = 1024
+	killGrace   = 2 * time.Second
+	maxLine     = 16 << 20
+)
+
+// Session is one running headless claude process; it implements orch.SessionHandle.
+type Session struct {
+	spec   orch.LaunchSpec
+	cmd    *exec.Cmd
+	stderr *tailBuffer
+	events chan orch.StreamMsg
+	done   chan struct{}
+
+	mu       sync.Mutex
+	text     strings.Builder
+	thinking strings.Builder
+	sid      string
+	sawDone  bool
+	final    line
+	parseErr error
+	stopWhy  error // set when we ended the process: context.Canceled or context.DeadlineExceeded
+	comp     orch.Completion
+}
+
+var _ orch.SessionHandle = (*Session)(nil)
+
+func newSession(ctx context.Context, spec orch.LaunchSpec, cmd *exec.Cmd, out io.Reader, errBuf *tailBuffer) *Session {
+	s := &Session{spec: spec, cmd: cmd, stderr: errBuf, events: make(chan orch.StreamMsg, eventBuffer), done: make(chan struct{})}
+	go s.watch(ctx)
+	go s.run(out)
+	return s
+}
+
+// watch ends the process group when the start context ends before the process does.
+func (s *Session) watch(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		s.stop(ctx.Err())
+	case <-s.done:
+	}
+}
+
+// stop records why we ended the run, then terminates the group and kills it after a grace period.
+func (s *Session) stop(why error) {
+	s.mu.Lock()
+	if s.stopWhy == nil {
+		s.stopWhy = why
+	}
+	s.mu.Unlock()
+	_ = signalGroup(s.cmd, false)
+	select {
+	case <-s.done:
+	case <-time.After(killGrace):
+	}
+	_ = signalGroup(s.cmd, true) // reaches descendants that outlive the leader
+}
+
+// run reads stdout to EOF, waits for the process and publishes the completion.
+func (s *Session) run(out io.Reader) {
+	sc := bufio.NewScanner(out)
+	sc.Buffer(make([]byte, 0, 64<<10), maxLine)
+	for sc.Scan() {
+		s.handle(sc.Bytes())
+	}
+	scanErr := sc.Err()
+	if scanErr != nil {
+		_, _ = io.Copy(io.Discard, out) // keep the child from blocking on a full pipe
+	}
+	waitErr := s.cmd.Wait()
+	_ = signalGroup(s.cmd, true) // descendants may still hold the group after the leader exits
+	s.mu.Lock()
+	s.comp = s.complete(waitErr, scanErr)
+	s.mu.Unlock()
+	close(s.done)
+	close(s.events)
+}
+
+func (s *Session) handle(raw []byte) {
+	msgs, l, err := normalize(raw, time.Now())
+	s.mu.Lock()
+	if err != nil {
+		s.parseErr = fmt.Errorf("parse stream line: %w", err)
+	}
+	for _, m := range msgs {
+		switch m.Kind {
+		case orch.StreamText:
+			s.text.WriteString(m.Text)
+		case orch.StreamThinking:
+			s.thinking.WriteString(m.Text)
+		}
+	}
+	if l.SessionID != "" {
+		s.sid = l.SessionID
+	}
+	if l.Type == "result" {
+		s.sawDone, s.final = true, l
+	}
+	s.mu.Unlock()
+	for _, m := range msgs {
+		select {
+		case s.events <- m:
+		default: // a consumer that does not drain loses events, never blocks the process
+		}
+	}
+}
+
+// complete builds the terminal record; the caller holds mu.
+func (s *Session) complete(waitErr, scanErr error) orch.Completion {
+	c := orch.Completion{
+		Trace: s.spec.Trace, Route: s.spec.Route, Budget: s.spec.Budget, Abilities: s.spec.Abilities,
+		At: time.Now().UTC(),
+	}
+	if s.sawDone && s.final.Usage != nil {
+		c.Usage = s.final.Usage.meter()
+	}
+	switch {
+	case s.stopWhy != nil:
+		c.Status, c.ErrorKind, c.Error = status.DispatchCanceled, status.ErrCanceled, "canceled"
+		if errors.Is(s.stopWhy, context.DeadlineExceeded) {
+			c.Status, c.ErrorKind, c.Error = status.DispatchFailed, status.ErrTimeout, "deadline exceeded"
+		}
+	case s.sawDone && !s.final.IsError && waitErr == nil:
+		c.Status, c.Answer = status.DispatchOK, s.final.Result
+		return c
+	case s.sawDone && s.final.IsError:
+		c.Status, c.ErrorKind, c.Error = status.DispatchFailed, kindFor(s.final.APIStatus), s.final.Result
+	default:
+		c.Status, c.ErrorKind, c.Error = status.DispatchFailed, status.ErrFatal, s.exitReason(waitErr, scanErr)
+	}
+	c.PartialOutput = s.partial()
+	return c
+}
+
+func (s *Session) exitReason(waitErr, scanErr error) string {
+	reason := "claude ended without a result"
+	switch {
+	case scanErr != nil:
+		reason = "read stream: " + scanErr.Error()
+	case s.parseErr != nil:
+		reason = s.parseErr.Error()
+	case waitErr != nil:
+		reason = waitErr.Error()
+	}
+	if tail := s.stderr.String(); tail != "" {
+		reason += ": " + tail
+	}
+	return reason
+}
+
+// partial is the reasoning then the text streamed so far.
+func (s *Session) partial() string {
+	if s.thinking.Len() == 0 {
+		return s.text.String()
+	}
+	return s.thinking.String() + "\n\n" + s.text.String()
+}
+
+// kindFor maps the vendor's HTTP status to an error kind.
+func kindFor(code int) status.ErrorKind {
+	switch {
+	case code == 401 || code == 403:
+		return status.ErrAuth
+	case code == 429:
+		return status.ErrRateLimit
+	case code >= 500:
+		return status.ErrTransient
+	}
+	return status.ErrFatal
+}
+
+// Events is the normalized stream; it closes when the process has ended.
+func (s *Session) Events() <-chan orch.StreamMsg { return s.events }
+
+// SessionID is the vendor session id seen on the stream, empty before the first event.
+func (s *Session) SessionID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sid
+}
+
+// Steer is not supported: a one-shot run reads no further input.
+func (s *Session) Steer(context.Context, string) error {
+	return errors.New("steer not supported in one-shot mode")
+}
+
+// Cancel ends the process group; the completion reports canceled with the partial output.
+func (s *Session) Cancel(_ context.Context, _ status.CancelPhase) error {
+	go s.stop(context.Canceled)
+	return nil
+}
+
+// Wait blocks until the process has ended; a ctx end returns a timeout snapshot and leaves the run going.
+func (s *Session) Wait(ctx context.Context) (orch.Completion, error) {
+	select {
+	case <-s.done:
+		return s.comp, nil
+	case <-ctx.Done():
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return orch.Completion{
+			Trace: s.spec.Trace, Route: s.spec.Route, Status: status.DispatchFailed, ErrorKind: status.ErrTimeout,
+			Error: "wait ended before the run did", PartialOutput: s.partial(), Usage: meter.Usage{}, At: time.Now().UTC(),
+		}, ctx.Err()
+	}
+}
+
+// Close ends a run that is still going and waits for its completion.
+func (s *Session) Close() error {
+	select {
+	case <-s.done:
+	default:
+		s.stop(context.Canceled)
+		<-s.done
+	}
+	return nil
+}
