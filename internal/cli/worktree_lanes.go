@@ -509,6 +509,13 @@ func printLandOutcomes(landed, ejected []train.Outcome, queuedOnly bool) int {
 	for _, o := range landed {
 		fmt.Printf("landed:  %s%s\n", o.Lane, oidSuffix(o.AfterOID))
 	}
+	var shown *train.Timing
+	for _, o := range landed {
+		if o.Timing != nil && o.Timing != shown { // lanes landed by one pass share one Timing
+			fmt.Println(o.Timing)
+			shown = o.Timing
+		}
+	}
 	for _, o := range ejected {
 		kind := "ejected"
 		switch {
