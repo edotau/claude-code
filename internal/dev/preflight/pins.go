@@ -68,7 +68,7 @@ func Check(ctx context.Context, reg *providers.Registry, now time.Time) []Pin {
 	if err != nil {
 		return []Pin{{Agent: "vault", Status: StatusError, Served: "no", Detail: err.Error()}}
 	}
-	session := pins["claude"].Profile
+	session := cmp.Or(providers.SessionProfileContext(ctx), pins["claude"].Profile)
 	var out []Pin
 	if session != "" { // claude's session profile is always warmed
 		row := checkClaude(reg, recs["claude"], session, now)

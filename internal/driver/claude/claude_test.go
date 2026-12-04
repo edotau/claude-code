@@ -313,13 +313,16 @@ func TestClaudeCmdRendersRecord(t *testing.T) {
 	}
 }
 
-// TestLaunchProviderReadsCtxSnapshot: a run whose ctx carries the snapshot launches on its session profile.
+// TestLaunchProviderReadsCtxSnapshot: an untyped claude dispatch does not inherit CLAUDE_PROFILE; explicit route wins.
 func TestLaunchProviderReadsCtxSnapshot(t *testing.T) {
 	hermetic(t, `{"providers":{"databricks":{"qa":{"preset":"databricks","host":"https://qa.cloud.databricks.com","auth":{"type":"pat"}}}}}`)
 	t.Setenv(providers.EnvSessionProfile, "ultra")
 	ctx := proc.WithValues(context.Background(), proc.Values{providers.EnvSessionProfile: "qa"})
-	if got := launchProvider(ctx, agent.RunOptions{}); got != "qa" {
-		t.Errorf("launchProvider = %q, want the ctx snapshot's qa", got)
+	if got := launchProvider(ctx, agent.RunOptions{}); got != "" {
+		t.Errorf("launchProvider = %q, want empty (no session inheritance)", got)
+	}
+	if got := launchProvider(ctx, agent.RunOptions{Provider: "qa"}); got != "qa" {
+		t.Errorf("launchProvider(Provider: qa) = %q, want qa", got)
 	}
 }
 

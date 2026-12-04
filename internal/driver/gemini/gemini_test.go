@@ -503,7 +503,7 @@ func resolveGemini(t *testing.T, req agent.RunOptions) (providers.Target, bool, 
 	return agent.SchemaFor("gemini").TargetCtx(context.Background(), req)
 }
 
-// D3: the session profile leads; the record pin is read only when its row is the session row or --provider names it.
+// Without session inheritance, gemini's record pin decides directly; unpinned runs stay on the Google own login.
 func TestGeminiSessionFirstPinOnlyWhenConsulted(t *testing.T) {
 	for _, c := range []struct {
 		name, session, profile, model string
@@ -511,13 +511,13 @@ func TestGeminiSessionFirstPinOnlyWhenConsulted(t *testing.T) {
 		wantProv, wantModel, wantErr  string
 	}{
 		{"A model pin on the Google login", "dev", "", "gemini-4-hydrogen", agent.RunOptions{}, "antigravity", "gemini-4-hydrogen", ""},
-		{"B a session row gemini cannot serve leaves the pin unconsulted", "dev", "gw", "gemini-4-carbon", agent.RunOptions{}, "antigravity", "gemini-4-carbon", ""},
-		{"C a gateway session with another row pinned stays on the Google login", "gw", "dev", "", agent.RunOptions{}, "antigravity", "", ""},
+		{"B record pin consulted directly regardless of CLAUDE_PROFILE", "dev", "gw", "gemini-4-carbon", agent.RunOptions{}, "gw", "databricks-gemini-4-carbon", ""},
+		{"C another row pinned is consulted regardless of CLAUDE_PROFILE", "gw", "dev", "", agent.RunOptions{}, "dev", "", ""},
 		{"C gateway session without a pin stays on the Google login", "gw", "", "", agent.RunOptions{}, "antigravity", "", ""},
-		{"D --model beats the record model", "dev", "gw", "gemini-4-carbon", agent.RunOptions{Model: "gemini-4-hydrogen"}, "antigravity", "gemini-4-hydrogen", ""},
+		{"D --model beats the record model", "dev", "gw", "gemini-4-carbon", agent.RunOptions{Model: "gemini-4-hydrogen"}, "gw", "databricks-gemini-4-hydrogen", ""},
 		{"D --provider beats the record profile", "dev", "gw", "", agent.RunOptions{Provider: "dev"}, "dev", "", ""},
 		{"E own-login label is a valid pin", "dev", "antigravity", "", agent.RunOptions{}, "antigravity", "", ""},
-		{"E a pin naming no row is refused only when consulted", "dev", "nosuch", "", agent.RunOptions{}, "antigravity", "", ""},
+		{"E a pin naming no row is refused when consulted", "dev", "nosuch", "", agent.RunOptions{}, "", "", "nosuch"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			pinFixture(t, c.session)
@@ -531,7 +531,7 @@ func TestGeminiSessionFirstPinOnlyWhenConsulted(t *testing.T) {
 				return
 			}
 			if err != nil || tg.Provider == nil || tg.Provider.Name != c.wantProv {
-				t.Fatalf("target = %v/%s err = %v, want provider %s", tg.Provider.Name, tg.Model, err, c.wantProv)
+				t.Fatalf("target = %+v/%s err = %v, want provider %s", tg.Provider, tg.Model, err, c.wantProv)
 			}
 			if c.wantModel != "" && tg.Model != c.wantModel {
 				t.Errorf("model = %q, want %q", tg.Model, c.wantModel)
@@ -540,9 +540,11 @@ func TestGeminiSessionFirstPinOnlyWhenConsulted(t *testing.T) {
 	}
 }
 
-// A gateway session row that no record names is refused when agy has no Google login to fall back on.
+// An unpinned gateway default row is refused when agy has no Google login to fall back on.
 func TestGeminiGatewaySessionWithoutPinOrLoginIsRefused(t *testing.T) {
 	pinFixture(t, "gw")
+	row := `{"preset":"databricks","host":"https://gw.example.com","auth":{"type":"pat"},"models":{"opus":"databricks-claude-opus"}}`
+	vaulttest.Put(t, vault.Overlay, "providers", `{"default":"gw","providers":{"databricks":{"gw":`+row+`}}}`)
 	if err := os.RemoveAll(filepath.Join(os.Getenv("HOME"), ".gemini")); err != nil {
 		t.Fatal(err)
 	}
