@@ -206,7 +206,16 @@ func reviewerKey(r Reviewer) string { return r.Agent + "\x00" + r.Model }
 func ReviewHops(ctx context.Context, agentName, fallback string) ([]Reviewer, error) {
 	// a preview never pins, but the reviewer's ask pins the confined workspace: lead there so each hop's model is served
 	profile, provider := router.ConfineLeadContext(ctx, agentName, router.ArmProfileContext(ctx), "")
+	if profile == "" && provider == "" && databricksPool(ctx) {
+		provider = router.RouteDatabricks // pool databricks: every hop leads on a Databricks row, never an own login
+	}
 	return reviewHopsOn(ctx, agentName, fallback, profile, provider)
+}
+
+// databricksPool reports the run's pool (the overlay's pool, else routing.pool) as databricks.
+func databricksPool(ctx context.Context) bool {
+	ov, err := agentconfig.LoadOverlayContext(ctx, "", nil)
+	return err == nil && cmp.Or(ov.Pool, agent.DefaultPool()) == agent.PoolDatabricks
 }
 
 func reviewHopsOn(ctx context.Context, agentName, fallback, profile, provider string) ([]Reviewer, error) {
