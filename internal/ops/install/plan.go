@@ -69,7 +69,7 @@ type Options struct {
 	Links       []Link
 	Replace     bool // replace targets that belong to another install
 	GoCommand   string
-	SeedContent []byte // default is an empty JSON object
+	SeedContent []byte // default is generated: hook bindings from the hook binary plus the status line
 }
 
 func (o Options) binaries() []Binary {
@@ -78,6 +78,16 @@ func (o Options) binaries() []Binary {
 	}
 	// The hook and wrapper install as dot files so they stay out of shell completion beside claude-code.
 	return []Binary{{"claude-code", "claude-code"}, {"harness-hook", ".hookd"}, {"rtkwrap", ".rtkwrap"}}
+}
+
+// installedPath is where the binary built from cmd/<cmd> is installed.
+func (o Options) installedPath(cmd string) string {
+	for _, b := range o.binaries() {
+		if b.Cmd == cmd {
+			return filepath.Join(o.BinDir, b.Name)
+		}
+	}
+	return filepath.Join(o.BinDir, cmd)
 }
 
 // Plan returns the ordered steps Apply would take, without changing anything.
