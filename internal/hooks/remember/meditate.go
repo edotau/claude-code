@@ -115,7 +115,7 @@ func (h *handler) meditatePass(ctx context.Context, root string) (rep meditateRe
 	if rep.wrote, err = store.WriteIndex(ctx, h.opts.IndexRows); err != nil {
 		return rep, err
 	}
-	stale, err := store.CheckStale(ctx, h.opts.Resolver, root)
+	stale, err := store.MarkStale(ctx, h.opts.Resolver, root)
 	rep.stale = len(stale)
 	return rep, err
 }

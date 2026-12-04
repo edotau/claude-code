@@ -223,9 +223,9 @@ func TestRecallFusesTextScopeAndCodeLinks(t *testing.T) {
 	putNote(t, s, "stale.md", recallNote("alpha", "`sym:internal/cache.Missing`"))
 	reindexBank(t, s, 4, 4, 0, 0)
 	resolver := memoryResolver{"file:internal/cache/cache.go": true, "pkg:internal/cache": true, "sym:internal/cache.Load": true}
-	stale, err := s.CheckStale(t.Context(), resolver, s.Dir())
+	stale, err := s.MarkStale(t.Context(), resolver, s.Dir())
 	if err != nil || len(stale) != 1 || stale[0].Path != "stale.md" {
-		t.Fatalf("CheckStale = %+v, %v", stale, err)
+		t.Fatalf("MarkStale = %+v, %v", stale, err)
 	}
 	req := memo.RecallRequest{Query: "cache", Repo: "alpha", ActivePaths: []string{"internal/cache/cache.go"},
 		ActiveSymbols: []graph.NodeID{"sym:internal/cache.Load"}, Limit: 10}
@@ -255,9 +255,9 @@ func TestCheckStaleAndNotesFor(t *testing.T) {
 	putNote(t, s, "cites.md", recallNote("alpha", "[[Design]] `file:internal/cache/cache.go` `sym:internal/cache.Load`"))
 	reindexBank(t, s, 1, 1, 0, 0)
 	resolver := memoryResolver{"file:internal/cache/cache.go": true}
-	stale, err := s.CheckStale(t.Context(), resolver, s.Dir())
+	stale, err := s.MarkStale(t.Context(), resolver, s.Dir())
 	if err != nil || len(stale) != 2 {
-		t.Fatalf("CheckStale = %+v, %v", stale, err)
+		t.Fatalf("MarkStale = %+v, %v", stale, err)
 	}
 	missing := map[string]string{}
 	for _, link := range stale {
@@ -280,11 +280,44 @@ func TestCheckStaleAndNotesFor(t *testing.T) {
 	resolver["sym:internal/cache.Load"] = true
 	putNote(t, s, "design.md", "---\nname: Design\n---\nRestored target.\n")
 	reindexBank(t, s, 2, 1, 0, 0)
-	if stale, err := s.CheckStale(t.Context(), resolver, s.Dir()); err != nil || len(stale) != 0 {
+	if stale, err := s.MarkStale(t.Context(), resolver, s.Dir()); err != nil || len(stale) != 0 {
 		t.Fatalf("repaired links still stale: %+v, %v", stale, err)
 	}
 	if count, err := s.StaleCount(t.Context()); err != nil || count != 0 {
 		t.Fatalf("stale marks were not cleared: %d, %v", count, err)
+	}
+	verifyReadOnlyCheckStaleAndWorkingMemory(t, s)
+}
+
+func verifyReadOnlyCheckStaleAndWorkingMemory(t *testing.T, rw *Store) {
+	t.Helper()
+	ro, err := OpenReadOnly(rw.Dir(), filepath.Join(filepath.Dir(rw.Dir()), "state", "memory", "memory.db"))
+	if err != nil {
+		t.Fatalf("OpenReadOnly: %v", err)
+	}
+	defer func() { _ = ro.Close() }()
+	if _, err := ro.CheckStale(t.Context(), memoryResolver{}, ro.Dir()); err != nil {
+		t.Fatalf("read-only CheckStale failed: %v", err)
+	}
+	sessionDir := filepath.Join(t.TempDir(), "sessions")
+	wm := NewWorkingMemory(ro, sessionDir)
+	entry := memo.Entry{Title: "Round 1 Finding", Body: "Fixed deadlock in scheduler.go", Path: "internal/flow/order/scheduler.go"}
+	if err := wm.Remember(t.Context(), "run-1", entry); err != nil {
+		t.Fatalf("Remember: %v", err)
+	}
+	wmReloaded := NewWorkingMemory(ro, sessionDir)
+	res, err := wmReloaded.Recall(t.Context(), memo.RecallRequest{
+		Query: "deadlock scheduler", SessionID: "run-1", MaxTokens: 50, Limit: 5,
+	})
+	if err != nil || len(res.Hits) == 0 || res.Hits[0].Name != "Round 1 Finding" || res.EstimatedTokens == 0 {
+		t.Fatalf("WorkingMemory Recall = (%+v, %v)", res, err)
+	}
+	if err := wmReloaded.ClearSession(t.Context(), "run-1"); err != nil {
+		t.Fatalf("ClearSession: %v", err)
+	}
+	after, err := wmReloaded.Recall(t.Context(), memo.RecallRequest{Query: "deadlock scheduler", SessionID: "run-1"})
+	if err != nil || len(after.Hits) != 0 {
+		t.Fatalf("after ClearSession hits = %+v, err=%v", after.Hits, err)
 	}
 }
 

@@ -138,6 +138,11 @@ func (s *Store) WriteIndex(ctx context.Context, maxRows int) (bool, error) {
 		return false, err
 	}
 	defer release()
+	return s.writeIndexHeld(ctx, maxRows)
+}
+
+// writeIndexHeld regenerates MEMORY.md while the caller holds the bank lock.
+func (s *Store) writeIndexHeld(ctx context.Context, maxRows int) (bool, error) {
 	idx, err := s.Index(ctx)
 	if err != nil {
 		return false, err

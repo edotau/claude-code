@@ -3,6 +3,7 @@ package bank
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/memo"
@@ -15,10 +16,15 @@ const (
 	ToolNameReindex = "memory.reindex"
 	// ToolNameStale reports memory notes carrying stale code citations.
 	ToolNameStale = "memory.stale"
+	// ToolNameRemember records a session-scoped working memory entry.
+	ToolNameRemember = "memory.remember"
 )
 
 // StoreResolver optionally supplies an already-open memo.Store from context (for example a workflow's shared store).
 type StoreResolver func(context.Context) memo.Store
+
+// WorkingStoreResolver optionally supplies a session-scoped memo.WorkingStore from context.
+type WorkingStoreResolver func(context.Context) memo.WorkingStore
 
 // RecallTool adapts memory bank recall to capability.FunctionTool.
 type RecallTool struct {
@@ -39,40 +45,52 @@ func (RecallTool) Spec() capability.ToolSpec {
 	}
 }
 
+func (RecallTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"query":         map[string]any{"type": "string"},
+			"repo":          map[string]any{"type": "string"},
+			"project":       map[string]any{"type": "string"},
+			"session_id":    map[string]any{"type": "string"},
+			"active_paths":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"keywords":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+			"limit":         map[string]any{"type": "integer"},
+			"max_bytes":     map[string]any{"type": "integer"},
+			"max_tokens":    map[string]any{"type": "integer"},
+			"include_stale": map[string]any{"type": "boolean"},
+		},
+	}
+}
+
 func (t RecallTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
 	var in struct {
-		Query       string   `json:"query"`
-		Repo        string   `json:"repo"`
-		ActivePaths []string `json:"active_paths"`
-		Limit       int      `json:"limit"`
-		MaxBytes    int      `json:"max_bytes"`
+		Query        string   `json:"query"`
+		Repo         string   `json:"repo"`
+		Project      string   `json:"project"`
+		SessionID    string   `json:"session_id"`
+		ActivePaths  []string `json:"active_paths"`
+		Keywords     []string `json:"keywords"`
+		Limit        int      `json:"limit"`
+		MaxBytes     int      `json:"max_bytes"`
+		MaxTokens    int      `json:"max_tokens"`
+		IncludeStale bool     `json:"include_stale"`
 	}
 	if err := decodeBankArgs(ToolNameRecall, args, &in); err != nil {
 		return nil, err
 	}
 	req := memo.RecallRequest{
-		Query: in.Query, Repo: in.Repo, ActivePaths: in.ActivePaths, Limit: in.Limit, MaxBytes: in.MaxBytes,
+		Query: in.Query, Repo: in.Repo, Project: in.Project, SessionID: in.SessionID,
+		ActivePaths: in.ActivePaths, Keywords: in.Keywords, Limit: in.Limit,
+		MaxBytes: in.MaxBytes, MaxTokens: in.MaxTokens, IncludeStale: in.IncludeStale,
 	}
-	if t.resolve != nil {
-		if shared := t.resolve(ctx); shared != nil {
-			res, err := shared.Recall(ctx, req)
-			if err != nil {
-				return nil, bankToolErr(ToolNameRecall, err)
-			}
-			return encodeBankResult(ToolNameRecall, res)
+	return callWithStore(ctx, ToolNameRecall, t.resolve, func(s memo.Store) (map[string]any, error) {
+		res, err := s.Recall(ctx, req)
+		if err != nil {
+			return nil, bankToolErr(ToolNameRecall, err)
 		}
-	}
-	memDir, dbPath := DefaultPaths()
-	store, err := OpenReadOnly(memDir, dbPath)
-	if err != nil {
-		return nil, bankToolErr(ToolNameRecall, err)
-	}
-	defer func() { _ = store.Close() }()
-	res, err := store.Recall(ctx, req)
-	if err != nil {
-		return nil, bankToolErr(ToolNameRecall, err)
-	}
-	return encodeBankResult(ToolNameRecall, res)
+		return encodeBankResult(ToolNameRecall, res)
+	})
 }
 
 // ReindexTool adapts bank reindexing and MEMORY.md regeneration to capability.FunctionTool.
@@ -90,6 +108,10 @@ func (ReindexTool) Spec() capability.ToolSpec {
 		Access:      capability.AccessWrite,
 		Idempotent:  true,
 	}
+}
+
+func (ReindexTool) InputSchema() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{}}
 }
 
 func (ReindexTool) Call(ctx context.Context, _ map[string]any) (map[string]any, error) {
@@ -113,10 +135,18 @@ func (ReindexTool) Call(ctx context.Context, _ map[string]any) (map[string]any, 
 }
 
 // StaleTool adapts stale citation scanning to capability.FunctionTool.
-type StaleTool struct{}
+type StaleTool struct {
+	resolve StoreResolver
+}
 
-// NewStaleTool constructs the memory.stale FunctionTool.
-func NewStaleTool() StaleTool { return StaleTool{} }
+// NewStaleTool constructs the memory.stale FunctionTool with an optional context StoreResolver.
+func NewStaleTool(resolve ...StoreResolver) StaleTool {
+	var fn StoreResolver
+	if len(resolve) > 0 {
+		fn = resolve[0]
+	}
+	return StaleTool{resolve: fn}
+}
 
 func (StaleTool) Name() string { return ToolNameStale }
 
@@ -129,30 +159,126 @@ func (StaleTool) Spec() capability.ToolSpec {
 	}
 }
 
-func (StaleTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
+func (StaleTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"repo": map[string]any{"type": "string"}},
+	}
+}
+
+func (t StaleTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
 	var in struct {
 		Repo string `json:"repo"`
 	}
 	if err := decodeBankArgs(ToolNameStale, args, &in); err != nil {
 		return nil, err
 	}
+	return callWithStore(ctx, ToolNameStale, t.resolve, func(s memo.Store) (map[string]any, error) {
+		res, err := s.Recall(ctx, memo.RecallRequest{Repo: in.Repo, IncludeStale: true, Limit: 500})
+		if err != nil {
+			return nil, bankToolErr(ToolNameStale, err)
+		}
+		notes := []string{}
+		for _, h := range res.Hits {
+			if h.Stale {
+				notes = append(notes, h.Path)
+			}
+		}
+		return map[string]any{"stale_count": len(notes), "notes": notes}, nil
+	})
+}
+
+// RememberTool records a session-scoped note into the active memo.WorkingStore.
+type RememberTool struct {
+	resolve WorkingStoreResolver
+}
+
+// NewRememberTool constructs the memory.remember FunctionTool backed by resolve.
+func NewRememberTool(resolve WorkingStoreResolver) RememberTool {
+	return RememberTool{resolve: resolve}
+}
+
+func (RememberTool) Name() string { return ToolNameRemember }
+
+func (RememberTool) Spec() capability.ToolSpec {
+	return capability.ToolSpec{
+		Name:        ToolNameRemember,
+		Description: "record a working-memory note for the active workflow session",
+		Access:      capability.AccessWrite,
+		Idempotent:  false,
+	}
+}
+
+func (RememberTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"body"},
+		"properties": map[string]any{
+			"session_id": map[string]any{"type": "string"},
+			"title":      map[string]any{"type": "string"},
+			"body":       map[string]any{"type": "string"},
+			"kind":       map[string]any{"type": "string"},
+			"path":       map[string]any{"type": "string"},
+			"tags":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		},
+	}
+}
+
+func (t RememberTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
+	var in struct {
+		SessionID string   `json:"session_id"`
+		Title     string   `json:"title"`
+		Body      string   `json:"body"`
+		Kind      string   `json:"kind"`
+		Path      string   `json:"path"`
+		Tags      []string `json:"tags"`
+	}
+	if err := decodeBankArgs(ToolNameRemember, args, &in); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.Body) == "" {
+		return nil, &capability.ToolError{
+			Code: capability.ErrInvalidArgs, Tool: ToolNameRemember, Message: "missing required argument 'body'",
+		}
+	}
+	if t.resolve == nil {
+		return nil, &capability.ToolError{
+			Code: capability.ErrUnavailable, Tool: ToolNameRemember, Message: "working memory store not configured",
+		}
+	}
+	ws := t.resolve(ctx)
+	if ws == nil {
+		return nil, &capability.ToolError{
+			Code: capability.ErrUnavailable, Tool: ToolNameRemember, Message: "no working memory store in context",
+		}
+	}
+	entry := memo.Entry{
+		Title: in.Title, Body: in.Body, Path: in.Path, Tags: in.Tags, Kind: memo.EntryKind(in.Kind),
+	}
+	if err := ws.Remember(ctx, in.SessionID, entry); err != nil {
+		return nil, bankToolErr(ToolNameRemember, err)
+	}
+	return map[string]any{"remembered": true, "session_id": normalizeSessionID(in.SessionID)}, nil
+}
+
+func callWithStore(
+	ctx context.Context,
+	toolName string,
+	resolve StoreResolver,
+	fn func(memo.Store) (map[string]any, error),
+) (map[string]any, error) {
+	if resolve != nil {
+		if shared := resolve(ctx); shared != nil {
+			return fn(shared)
+		}
+	}
 	memDir, dbPath := DefaultPaths()
 	store, err := OpenReadOnly(memDir, dbPath)
 	if err != nil {
-		return nil, bankToolErr(ToolNameStale, err)
+		return nil, bankToolErr(toolName, err)
 	}
 	defer func() { _ = store.Close() }()
-	res, err := store.Recall(ctx, memo.RecallRequest{Repo: in.Repo, IncludeStale: true, Limit: 500})
-	if err != nil {
-		return nil, bankToolErr(ToolNameStale, err)
-	}
-	notes := []string{}
-	for _, h := range res.Hits {
-		if h.Stale {
-			notes = append(notes, h.Path)
-		}
-	}
-	return map[string]any{"stale_count": len(notes), "notes": notes}, nil
+	return fn(store)
 }
 
 func decodeBankArgs(tool string, args map[string]any, dst any) error {

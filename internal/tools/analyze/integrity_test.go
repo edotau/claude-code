@@ -50,6 +50,10 @@ func TestCheckMarkdown(t *testing.T) {
 	if _, err := analyze.CheckMarkdown(context.Background(), root, []string{"missing.md"}, ""); err == nil {
 		t.Error("expected error for nonexistent Markdown path")
 	}
+	tool := analyze.NewCheckMarkdownTool()
+	if out, err := tool.Call(context.Background(), map[string]any{"root": root}); err != nil || out["count"].(float64) < 2 {
+		t.Fatalf("CheckMarkdownTool = (%v, %v)", out, err)
+	}
 }
 
 func TestCheckPlans(t *testing.T) {
@@ -88,5 +92,9 @@ func TestCheckPlans(t *testing.T) {
 	}
 	if _, err := analyze.CheckPlans(badRoot, "no-such-dir"); err == nil {
 		t.Error("expected error for missing plans directory")
+	}
+	tool := analyze.NewCheckPlansTool()
+	if out, err := tool.Call(context.Background(), map[string]any{"root": cleanRoot, "plans_dir": "plans"}); err != nil || out["count"].(float64) != 0 {
+		t.Fatalf("CheckPlansTool = (%v, %v)", out, err)
 	}
 }

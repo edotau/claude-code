@@ -3,6 +3,8 @@ package toolset
 import (
 	"context"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -138,23 +140,80 @@ func TestRegistryCallRetryAndErrors(t *testing.T) {
 
 func TestRegistryLazyLoader(t *testing.T) {
 	reg := NewRegistry()
-	loads := 0
-	if err := reg.RegisterLazy(capability.ToolSpec{Name: "demo.lazy", Access: capability.AccessRead}, func() (capability.FunctionTool, error) {
-		loads++
-		return NewFuncTool(capability.ToolSpec{Name: "demo.lazy", Access: capability.AccessRead},
-			func(_ context.Context, _ struct{}) (map[string]any, error) { return map[string]any{"ok": true}, nil }), nil
-	}); err != nil {
+	var loads atomic.Int32
+	if err := reg.RegisterLazy(capability.ToolSpec{Name: "demo.lazy", Access: capability.AccessRead, Idempotent: true},
+		func() (capability.FunctionTool, error) {
+			loads.Add(1)
+			time.Sleep(5 * time.Millisecond)
+			return NewFuncTool(capability.ToolSpec{Name: "demo.lazy", Access: capability.AccessRead, Idempotent: true},
+				func(_ context.Context, _ struct{}) (map[string]any, error) { return map[string]any{"ok": true}, nil }), nil
+		}); err != nil {
 		t.Fatalf("RegisterLazy: %v", err)
 	}
-	if len(reg.List()) != 1 || loads != 0 {
-		t.Fatalf("List triggered lazy loader: len=%d loads=%d", len(reg.List()), loads)
+	if spec, ok := reg.Spec("demo.lazy"); !ok || spec.Name != "demo.lazy" || len(reg.List()) != 1 || loads.Load() != 0 {
+		t.Fatalf("Spec/List triggered lazy loader: ok=%v loads=%d", ok, loads.Load())
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if out, err := reg.CallTool(context.Background(), "demo.lazy", nil); err != nil || out["ok"] != true {
+				t.Errorf("CallTool(demo.lazy) = (%v, %v)", out, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if loads.Load() != 1 {
+		t.Fatalf("concurrent lazy loads = %d, want 1", loads.Load())
+	}
+	verifyRegistryCacheAndConcurrency(t)
+}
+
+func verifyRegistryCacheAndConcurrency(t *testing.T) {
+	t.Helper()
+	var readCalls, writeCalls, inFlight, peak atomic.Int32
+	readTool := NewFuncTool(
+		capability.ToolSpec{Name: "demo.read", Access: capability.AccessRead, Idempotent: true},
+		func(_ context.Context, in struct{ Q string `json:"q"` }) (map[string]any, error) {
+			if cur := inFlight.Add(1); cur > peak.Load() {
+				peak.Store(cur)
+			}
+			time.Sleep(5 * time.Millisecond)
+			inFlight.Add(-1)
+			readCalls.Add(1)
+			return map[string]any{"q": in.Q, "nested": map[string]any{"v": 1}}, nil
+		},
+	)
+	writeTool := NewFuncTool(
+		capability.ToolSpec{Name: "demo.write", Access: capability.AccessExec, Idempotent: false},
+		func(_ context.Context, _ struct{}) (map[string]any, error) {
+			return map[string]any{"n": writeCalls.Add(1)}, nil
+		},
+	)
+	reg := NewRegistry(WithMaxConcurrentTools(1), WithToolCaching(time.Minute, 8), WithTools(readTool))
+	if err := reg.RegisterAll(writeTool); err != nil {
+		t.Fatalf("RegisterAll: %v", err)
+	}
+	out1, err := reg.CallTool(context.Background(), "demo.read", map[string]any{"q": "a"})
+	if err != nil {
+		t.Fatalf("first read: %v", err)
+	}
+	out1["nested"].(map[string]any)["v"] = 999
+	out2, err := reg.CallTool(context.Background(), "demo.read", map[string]any{"q": "a"})
+	if err != nil || readCalls.Load() != 1 || out2["nested"].(map[string]any)["v"] != 1 {
+		t.Fatalf("cache miss or aliasing: calls=%d out2=%v err=%v", readCalls.Load(), out2, err)
 	}
 	for range 2 {
-		if out, err := reg.CallTool(context.Background(), "demo.lazy", nil); err != nil || out["ok"] != true {
-			t.Fatalf("CallTool(demo.lazy) = (%v, %v)", out, err)
+		if _, err := reg.CallTool(context.Background(), "demo.write", nil); err != nil {
+			t.Fatalf("write: %v", err)
 		}
 	}
-	if loads != 1 {
-		t.Fatalf("lazy loads = %d, want 1", loads)
+	if writeCalls.Load() != 2 || peak.Load() > 1 {
+		t.Fatalf("writeCalls=%d (want 2) peak=%d (want <=1)", writeCalls.Load(), peak.Load())
+	}
+	reg.ClearCache()
+	if _, err := reg.CallTool(context.Background(), "demo.read", map[string]any{"q": "a"}); err != nil || readCalls.Load() != 2 {
+		t.Fatalf("after ClearCache calls=%d err=%v", readCalls.Load(), err)
 	}
 }

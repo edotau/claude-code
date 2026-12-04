@@ -3,6 +3,7 @@ package skilldoc
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v4"
 
@@ -62,6 +63,8 @@ type Stage struct {
 	Recommended *int              `yaml:"recommended"`
 	Multi       bool              `yaml:"multi"`
 	Holds       []string          `yaml:"holds"`
+	Timeout     time.Duration     `yaml:"timeout"`
+	AutoMemory  bool              `yaml:"auto_memory"`
 
 	Cond  *When  `yaml:"-"` // parsed When; nil when absent
 	Prose string `yaml:"-"` // the performer's prompt: section text outside fenced blocks

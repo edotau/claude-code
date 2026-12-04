@@ -15,20 +15,25 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
-// Apply writes a batch to the note files, then reindexes and regenerates MEMORY.md, so files and database agree.
+// Apply holds the bank lock while writing a batch to note files, reindexing, and regenerating MEMORY.md.
 // It handles upsert, append, delete and reindex; prune and distil are jobs that produce such ops, not ops it runs.
 func (s *Store) Apply(ctx context.Context, b memo.Batch, maxIndexRows int) (memo.Batch, error) {
 	b.Status = status.JobFailed
+	release, err := lockBank(ctx, s.lockPath)
+	if err != nil {
+		return b, err
+	}
+	defer release()
 	for _, op := range b.Ops {
 		if err := s.applyOp(op); err != nil {
 			return b, err
 		}
 	}
-	stats, err := s.Reindex(ctx)
+	stats, err := s.reindexHeld(ctx)
 	if err != nil {
 		return b, err
 	}
-	if _, err := s.WriteIndex(ctx, maxIndexRows); err != nil {
+	if _, err := s.writeIndexHeld(ctx, maxIndexRows); err != nil {
 		return b, err
 	}
 	b.Status, b.Outcome = status.JobPassed, status.OutcomeUnchanged

@@ -12,8 +12,8 @@ import (
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
-// CheckStale reports every citation that no longer resolves: code refs against the graph, note links against the
-// bank. It reports and marks; it removes nothing. A nil resolver checks note links only.
+// CheckStale reports every citation that no longer resolves without mutating database state.
+// Safe on read-only stores; call MarkStale on a read-write store to persist staleness flags.
 func (s *Store) CheckStale(ctx context.Context, resolver graph.Resolver, root string) ([]memo.StaleLink, error) {
 	names, err := s.noteNames(ctx)
 	if err != nil {
@@ -42,6 +42,15 @@ func (s *Store) CheckStale(ctx context.Context, resolver graph.Resolver, root st
 			l.Ref.Stale, l.Ref.Reason = true, l.Reason
 			stale = append(stale, l)
 		}
+	}
+	return stale, nil
+}
+
+// MarkStale checks every citation and persists stale flags onto link rows; requires a read-write store.
+func (s *Store) MarkStale(ctx context.Context, resolver graph.Resolver, root string) ([]memo.StaleLink, error) {
+	stale, err := s.CheckStale(ctx, resolver, root)
+	if err != nil {
+		return nil, err
 	}
 	return stale, s.markStale(ctx, stale)
 }

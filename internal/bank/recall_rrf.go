@@ -14,14 +14,10 @@ import (
 
 // Reciprocal rank fusion: each ranking adds weight/(rrfK+rank). Recency only orders notes another ranking found.
 const (
-	rrfK          = 60.0
-	lexWeight     = 1.0
-	graphWeight   = 1.0
-	scopeWeight   = 0.5
-	recencyWeight = 0.25
-	lexLimit      = 50
-	defaultLimit  = 5
-	maxTerms      = 24
+	rrfK         = 60.0
+	lexLimit     = 50
+	defaultLimit = 5
+	maxTerms     = 24
 )
 
 // candidate is one note gathered by any ranking, before fusion.
@@ -54,20 +50,30 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 	if dropped > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d notes with stale code citations left out", dropped))
 	}
-	res.Hits = fuse(cands, lex)
+	res.Hits = fuse(cands, lex, req.Weights.Effective())
+	applyRecallBudget(&res, req)
+	return res, nil
+}
+
+// applyRecallBudget enforces Limit, MaxBytes, and MaxTokens (~4 chars/token) on res.Hits.
+func applyRecallBudget(res *memo.RecallResult, req memo.RecallRequest) {
 	limit := req.Limit
 	if limit <= 0 {
 		limit = defaultLimit
 	}
+	res.TotalBytes = 0
+	res.EstimatedTokens = 0
 	for i, h := range res.Hits {
 		size := len(h.Name) + len(h.Description) + len(h.Snippet)
-		if i >= limit || (req.MaxBytes > 0 && res.TotalBytes+size > req.MaxBytes) {
+		tok := (size + 3) / 4
+		if i >= limit || (req.MaxBytes > 0 && res.TotalBytes+size > req.MaxBytes) ||
+			(req.MaxTokens > 0 && res.EstimatedTokens+tok > req.MaxTokens) {
 			res.Hits, res.Truncated = res.Hits[:i], true
 			break
 		}
 		res.TotalBytes += size
+		res.EstimatedTokens += tok
 	}
-	return res, nil
 }
 
 // queryTerms lowercases and dedupes the query and keyword words, dropping one-letter tokens.
@@ -278,8 +284,8 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 	return stale, rows.Err()
 }
 
-// fuse turns the four rankings into one score per note and returns the hits best first.
-func fuse(cands map[string]*candidate, lex []string) []memo.RecallHit {
+// fuse turns the four rankings into one weighted RRF score per note and returns the hits best first.
+func fuse(cands map[string]*candidate, lex []string, w memo.RecallWeights) []memo.RecallHit {
 	all := make([]*candidate, 0, len(cands))
 	for _, c := range cands {
 		all = append(all, c)
@@ -297,18 +303,18 @@ func fuse(cands map[string]*candidate, lex []string) []memo.RecallHit {
 	sort.Slice(all, func(i, j int) bool { return all[i].hit.Path < all[j].hit.Path })
 	for i, p := range lex {
 		if c := cands[p]; c != nil {
-			c.hit.LexScore = lexWeight / (rrfK + float64(i+1))
+			c.hit.LexScore = w.Lex / (rrfK + float64(i+1))
 		}
 	}
 	rank(func(a, b *candidate) bool { return a.graph > b.graph }, func(c *candidate) bool { return c.graph > 0 },
-		func(c *candidate, v float64) { c.hit.GraphScore = graphWeight * v })
+		func(c *candidate, v float64) { c.hit.GraphScore = w.Graph * v })
 	rank(func(a, b *candidate) bool { return a.scope > b.scope }, func(c *candidate) bool { return c.scope > 0 },
-		func(c *candidate, v float64) { c.hit.ScopeScore = scopeWeight * v })
+		func(c *candidate, v float64) { c.hit.ScopeScore = w.Scope * v })
 	rank(func(a, b *candidate) bool { return a.modNS > b.modNS }, func(*candidate) bool { return true },
-		func(c *candidate, v float64) { c.hit.Score = recencyWeight * v })
+		func(c *candidate, v float64) { c.hit.RecencyScore = w.Recency * v })
 	hits := make([]memo.RecallHit, 0, len(all))
 	for _, c := range all {
-		c.hit.Score += c.hit.LexScore + c.hit.GraphScore + c.hit.ScopeScore
+		c.hit.Score = c.hit.LexScore + c.hit.GraphScore + c.hit.ScopeScore + c.hit.RecencyScore
 		hits = append(hits, c.hit)
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })

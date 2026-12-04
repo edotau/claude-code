@@ -26,25 +26,60 @@ func WithMiddleware(mw ...capability.Middleware) RegistryOption {
 	return func(r *Registry) { r.middleware = append(r.middleware, mw...) }
 }
 
+// WithMaxConcurrentTools caps concurrent tool invocations across the registry while respecting context cancellation.
+func WithMaxConcurrentTools(n int) RegistryOption {
+	return func(r *Registry) {
+		if n > 0 {
+			r.sem = make(chan struct{}, n)
+		}
+	}
+}
+
+// WithToolCaching enables bounded TTL result caching for read-only, idempotent tools.
+func WithToolCaching(ttl time.Duration, maxEntries int) RegistryOption {
+	return func(r *Registry) {
+		if ttl <= 0 {
+			return
+		}
+		if maxEntries <= 0 {
+			maxEntries = 128
+		}
+		r.cache = newToolCache(ttl, maxEntries)
+	}
+}
+
+// WithTools pre-registers one or more FunctionTools when constructing a Registry.
+func WithTools(tools ...capability.FunctionTool) RegistryOption {
+	return func(r *Registry) {
+		for _, tool := range tools {
+			_ = r.Register(tool)
+		}
+	}
+}
+
 // Registry is a thread-safe catalog of callable FunctionTools implementing capability.ToolInvoker.
 type Registry struct {
 	mu         sync.RWMutex
 	tools      map[string]capability.FunctionTool
-	loaders    map[string]lazyToolEntry
+	loaders    map[string]*lazyToolEntry
 	timeout    time.Duration
+	sem        chan struct{}
+	cache      *toolCache
 	middleware []capability.Middleware
 }
 
 type lazyToolEntry struct {
 	spec   capability.ToolSpec
 	loader func() (capability.FunctionTool, error)
+	mu     sync.Mutex
+	tool   capability.FunctionTool
 }
 
-// NewRegistry builds an empty tool registry with optional timeout and middleware.
+// NewRegistry builds an empty tool registry with optional timeout, concurrency cap, caching, and middleware.
 func NewRegistry(opts ...RegistryOption) *Registry {
 	r := &Registry{
 		tools:   make(map[string]capability.FunctionTool),
-		loaders: make(map[string]lazyToolEntry),
+		loaders: make(map[string]*lazyToolEntry),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -84,8 +119,43 @@ func (r *Registry) RegisterLazy(spec capability.ToolSpec, loader func() (capabil
 	if r.hasLocked(name) {
 		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: name, Message: "tool already registered"}
 	}
-	r.loaders[name] = lazyToolEntry{spec: spec, loader: loader}
+	r.loaders[name] = &lazyToolEntry{spec: spec, loader: loader}
 	return nil
+}
+
+// RegisterAll registers every provided tool in order, stopping at the first error.
+func (r *Registry) RegisterAll(tools ...capability.FunctionTool) error {
+	for _, tool := range tools {
+		if err := r.Register(tool); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Spec returns the registered ToolSpec by name without triggering lazy loaders.
+func (r *Registry) Spec(name string) (capability.ToolSpec, bool) {
+	name = strings.TrimSpace(name)
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if tool, ok := r.tools[name]; ok {
+		spec := tool.Spec()
+		if spec.Name == "" {
+			spec.Name = name
+		}
+		return spec, true
+	}
+	if entry, ok := r.loaders[name]; ok {
+		return entry.spec, true
+	}
+	return capability.ToolSpec{}, false
+}
+
+// ClearCache drops all cached tool results if result caching is enabled.
+func (r *Registry) ClearCache() {
+	if r.cache != nil {
+		r.cache.clear()
+	}
 }
 
 func (r *Registry) hasLocked(name string) bool {
@@ -113,6 +183,11 @@ func (r *Registry) resolveTool(name string) (capability.FunctionTool, error) {
 	if !lazy {
 		return nil, nil
 	}
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if entry.tool != nil {
+		return entry.tool, nil
+	}
 	tool, err := entry.loader()
 	if err != nil {
 		return nil, wrapToolError(name, err)
@@ -120,11 +195,8 @@ func (r *Registry) resolveTool(name string) (capability.FunctionTool, error) {
 	if tool == nil {
 		return nil, &capability.ToolError{Code: capability.ErrUnavailable, Tool: name, Message: "lazy loader returned nil tool"}
 	}
+	entry.tool = tool
 	r.mu.Lock()
-	if existing, ok := r.tools[name]; ok {
-		r.mu.Unlock()
-		return existing, nil
-	}
 	r.tools[name] = tool
 	delete(r.loaders, name)
 	r.mu.Unlock()
@@ -177,16 +249,33 @@ func (r *Registry) CallTool(ctx context.Context, name string, args map[string]an
 }
 
 func (r *Registry) invoke(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
-	tool, err := r.resolveTool(strings.TrimSpace(name))
+	trimmed := strings.TrimSpace(name)
+	spec, hasSpec := r.Spec(trimmed)
+	cacheable := r.cache != nil && hasSpec && spec.Access == capability.AccessRead && spec.Idempotent
+	var cacheKey string
+	if cacheable {
+		if k, ok := buildCacheKey(trimmed, args); ok {
+			cacheKey = k
+			if hit, found := r.cache.get(cacheKey); found {
+				return hit, nil
+			}
+		} else {
+			cacheable = false
+		}
+	}
+	tool, err := r.resolveTool(trimmed)
 	if err != nil {
 		return nil, err
 	}
 	if tool == nil {
-		return nil, &capability.ToolError{
-			Code:       capability.ErrNotFound,
-			Tool:       name,
-			Message:    fmt.Sprintf("tool %q not found in registry", name),
-			Suggestion: "check registered tools via Registry.List()",
+		return nil, notFoundError(name)
+	}
+	if r.sem != nil {
+		select {
+		case r.sem <- struct{}{}:
+			defer func() { <-r.sem }()
+		case <-ctx.Done():
+			return nil, wrapToolError(name, ctx.Err())
 		}
 	}
 	if r.timeout > 0 {
@@ -198,7 +287,138 @@ func (r *Registry) invoke(ctx context.Context, name string, args map[string]any)
 	if err != nil {
 		return nil, wrapToolError(name, err)
 	}
+	if cacheable {
+		r.cache.put(cacheKey, out)
+	}
 	return out, nil
+}
+
+func notFoundError(name string) error {
+	return &capability.ToolError{
+		Code:       capability.ErrNotFound,
+		Tool:       name,
+		Message:    fmt.Sprintf("tool %q not found in registry", name),
+		Suggestion: "check registered tools via Registry.List()",
+	}
+}
+
+// WithConcurrencyLimit returns middleware capping concurrent calls across wrapped invocations.
+func WithConcurrencyLimit(n int) capability.Middleware {
+	if n <= 0 {
+		return func(next capability.CallFunc) capability.CallFunc { return next }
+	}
+	sem := make(chan struct{}, n)
+	return func(next capability.CallFunc) capability.CallFunc {
+		return func(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return nil, wrapToolError(name, ctx.Err())
+			}
+			return next(ctx, name, args)
+		}
+	}
+}
+
+type cachedToolResult struct {
+	value     map[string]any
+	expiresAt time.Time
+}
+
+type toolCache struct {
+	mu      sync.Mutex
+	ttl     time.Duration
+	maxSize int
+	entries map[string]cachedToolResult
+}
+
+func newToolCache(ttl time.Duration, maxSize int) *toolCache {
+	return &toolCache{ttl: ttl, maxSize: maxSize, entries: make(map[string]cachedToolResult)}
+}
+
+func (c *toolCache) get(key string) (map[string]any, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ent, ok := c.entries[key]
+	if !ok {
+		return nil, false
+	}
+	if time.Now().After(ent.expiresAt) {
+		delete(c.entries, key)
+		return nil, false
+	}
+	return cloneMap(ent.value), true
+}
+
+func (c *toolCache) put(key string, val map[string]any) {
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= c.maxSize {
+		c.evictOneLocked(now)
+	}
+	c.entries[key] = cachedToolResult{value: cloneMap(val), expiresAt: now.Add(c.ttl)}
+}
+
+func (c *toolCache) evictOneLocked(now time.Time) {
+	var oldestKey string
+	var oldestExp time.Time
+	for k, ent := range c.entries {
+		if now.After(ent.expiresAt) {
+			delete(c.entries, k)
+			return
+		}
+		if oldestKey == "" || ent.expiresAt.Before(oldestExp) {
+			oldestKey, oldestExp = k, ent.expiresAt
+		}
+	}
+	if oldestKey != "" {
+		delete(c.entries, oldestKey)
+	}
+}
+
+func (c *toolCache) clear() {
+	c.mu.Lock()
+	clear(c.entries)
+	c.mu.Unlock()
+}
+
+func buildCacheKey(name string, args map[string]any) (string, bool) {
+	if len(args) == 0 {
+		return name + "\x00{}", true
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return "", false
+	}
+	return name + "\x00" + string(raw), true
+}
+
+func cloneMap(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = cloneValue(v)
+	}
+	return dst
+}
+
+func cloneValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		return cloneMap(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = cloneValue(item)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 // WithRetry retries calls that return a retryable ToolError using exponential backoff while respecting ctx.

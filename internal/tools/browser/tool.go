@@ -34,6 +34,10 @@ func (StatusTool) Spec() capability.ToolSpec {
 	}
 }
 
+func (StatusTool) InputSchema() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{}}
+}
+
 func (StatusTool) Call(ctx context.Context, _ map[string]any) (map[string]any, error) {
 	items := Detect(ctx)
 	if items == nil {
@@ -56,6 +60,15 @@ func (ProbeTool) Spec() capability.ToolSpec {
 		Description: "probe the local browser DevTools CDP endpoint",
 		Access:      capability.AccessRead,
 		Idempotent:  true,
+	}
+}
+
+func (ProbeTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"port": map[string]any{"type": "integer", "description": "DevTools CDP port (defaults to env or 9222)"},
+		},
 	}
 }
 
@@ -88,6 +101,17 @@ func (OpenTool) Spec() capability.ToolSpec {
 		Description: "open a URL in an installed browser",
 		Access:      capability.AccessExec,
 		Idempotent:  false,
+	}
+}
+
+func (OpenTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type":     "object",
+		"required": []string{"url"},
+		"properties": map[string]any{
+			"url":     map[string]any{"type": "string", "description": "URL to open"},
+			"browser": map[string]any{"type": "string", "description": "optional browser executable or name"},
+		},
 	}
 }
 
