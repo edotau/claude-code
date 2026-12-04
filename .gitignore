@@ -1,6 +1,7 @@
 # Build outputs and untracked local state
 bin/
 state/
+/memory/
 .DS_Store
 # The owner's settings; install seeds it only when absent
 settings.json
