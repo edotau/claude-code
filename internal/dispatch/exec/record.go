@@ -1,0 +1,268 @@
+package exec
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// gitWait bounds the end-of-dispatch git status so a canceled caller still gets its changed list.
+const gitWait = 10 * time.Second
+
+func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time) (subagents.Dispatch, error) {
+	rec := subagents.Dispatch{
+		Schema: RecordSchema, ID: spec.Trace.Dispatch, Trace: spec.Trace, Time: start,
+		Status: status.DispatchRunning, Route: first, Budget: spec.Budget, Abilities: spec.Abilities,
+		SessionID: spec.SessionID, CWD: spec.Workdir, Live: spec.Live,
+	}
+	if names := envNames(spec.Env); len(names) > 0 {
+		rec.Launch = &subagents.LaunchReceipt{EnvNames: names}
+	}
+	// The record names this supervisor, its only writer: once it is dead no terminal write can race the reaper.
+	rec.PID = os.Getpid()
+	token, err := proc.StartTime(rec.PID)
+	rec.PIDStart = token
+	return rec, err
+}
+
+// envNames keeps only the names of KEY=VALUE pairs; values never reach a record.
+func envNames(env []string) []string {
+	names := make([]string, 0, len(env))
+	for _, kv := range env {
+		if name, _, ok := strings.Cut(kv, "="); ok && name != "" {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// save writes the record atomically so readers never see a torn file.
+func (r *dispatchRun) save() {
+	data, err := json.MarshalIndent(r.rec, "", "  ")
+	if err != nil {
+		r.collect(fmt.Errorf("exec: encode record: %w", err))
+		return
+	}
+	r.collect(fsx.WriteAtomic(r.sup.RecordPath(r.rec.ID), data, 0o600))
+}
+
+// markStarted rewrites the running record with the hop that started.
+func (r *dispatchRun) markStarted(hop route.Resolved) {
+	r.rec.Route = hop
+	r.save()
+}
+
+// appendEvent writes one envelope line as it arrives, then hands it to the sink.
+func (r *dispatchRun) appendEvent(m subagents.StreamMsg) {
+	env := event.StreamEnvelope{Schema: event.StreamSchema, Trace: r.spec.Trace, StreamMsg: m}
+	line, err := json.Marshal(env)
+	if err != nil {
+		r.collect(fmt.Errorf("exec: encode event: %w", err))
+		return
+	}
+	if _, err := r.log.Write(append(line, '\n')); err != nil {
+		r.collect(fmt.Errorf("exec: append event: %w", err))
+	}
+	if r.sup.sink != nil {
+		r.sup.sink(env)
+	}
+}
+
+// classify settles a hop's status; a cutoff or cancel overrides whatever the driver reported.
+func (r *dispatchRun) classify(out *hopOutcome, st *stream, comp subagents.Completion, waitErr error, end stopCause) {
+	out.comp, out.usage, out.session, out.limit = comp, comp.Usage, st.session, comp.Limit
+	if out.usage.IsZero() {
+		out.usage = st.usage
+	}
+	t := &out.try
+	switch {
+	case end.canceled:
+		t.Status, t.ErrorKind, t.Error = status.DispatchCanceled, status.ErrCanceled, "canceled by the caller"
+	case end.budget != "":
+		hit := limitHit(r.spec.Budget, r.rec.Time, end.budget, st.lastAt)
+		out.limit = &hit
+		t.Status, t.ErrorKind, t.Error = status.DispatchFailed, status.ErrTimeout, hit.Reason
+	case waitErr != nil && !comp.Status.Terminal():
+		t.Status, t.ErrorKind, t.Error = status.DispatchFailed, kindOf(waitErr, orFatal(comp.ErrorKind)), waitErr.Error()
+	default:
+		t.Status, t.ErrorKind, t.Error = driverStatus(comp), comp.ErrorKind, comp.Error
+	}
+	if waitErr != nil && end.stopped() {
+		t.Error += "; wait: " + waitErr.Error()
+	}
+	r.salvage(out, st)
+}
+
+// driverStatus trusts a terminal status from the driver and otherwise derives one from its error kind.
+func driverStatus(comp subagents.Completion) status.DispatchStatus {
+	switch {
+	case comp.Status.Terminal():
+		return comp.Status
+	case comp.ErrorKind != "":
+		return status.DispatchFailed
+	}
+	return status.DispatchOK
+}
+
+// salvage sets the answer on success and keeps streamed text and thinking as partial output otherwise.
+func (r *dispatchRun) salvage(out *hopOutcome, st *stream) {
+	comp := out.comp
+	out.answer = comp.Answer
+	if out.answer == "" {
+		out.answer = st.text.String()
+	}
+	if out.try.Status != status.DispatchOK {
+		out.answer, out.partial = "", st.all.String()
+		if out.partial == "" {
+			out.partial = comp.PartialOutput
+		}
+	}
+}
+
+func orFatal(k status.ErrorKind) status.ErrorKind {
+	if k == "" {
+		return status.ErrFatal
+	}
+	return k
+}
+
+// limitHit measures in milliseconds because sub-second stall and idle budgets would read as zero seconds.
+func limitHit(spec meter.BudgetSpec, start time.Time, b meter.Budget, last time.Time) meter.LimitHit {
+	now := time.Now()
+	limit, since, reason := spec.Deadline, start, "wall-clock deadline reached"
+	switch b {
+	case meter.BudgetStall:
+		limit, since, reason = spec.Stall, last, "no output before the stall budget"
+	case meter.BudgetIdle:
+		limit, since, reason = spec.Idle, last, "silent after output for the idle budget"
+	}
+	return meter.LimitHit{
+		Budget: b, Limit: limit.Milliseconds(), Observed: now.Sub(since).Milliseconds(),
+		Unit: "milliseconds", Reason: reason, At: now,
+	}
+}
+
+// finish writes the terminal record and builds the completion, including children still running.
+func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry, start time.Time) Result {
+	rec := r.rec
+	t := out.try
+	rec.Route, rec.Status, rec.ErrorKind, rec.Error = t.Route, t.Status, t.ErrorKind, t.Error
+	rec.FailKind, rec.Limit, rec.Usage = failKind(t.Status, t.ErrorKind), out.limit, out.usage
+	rec.PartialOutput, rec.DurationMS = out.partial, time.Since(start).Milliseconds()
+	if out.session != "" {
+		rec.SessionID = out.session
+	}
+	rec.Plan = hopPlan(tries, start)
+	rec.Changed = r.changed(ctx)
+	r.rec = rec
+	r.save()
+	c := out.comp
+	c.Trace, c.Status, c.ErrorKind, c.Error, c.Route = rec.Trace, rec.Status, rec.ErrorKind, rec.Error, rec.Route
+	c.Budget, c.Limit, c.Usage, c.Abilities = rec.Budget, rec.Limit, rec.Usage, rec.Abilities
+	c.PartialOutput, c.Answer, c.Changed, c.At = rec.PartialOutput, out.answer, rec.Changed, time.Now()
+	c.SessionID, c.ChildrenRunning = rec.SessionID, r.childrenRunning()
+	return Result{Record: rec, Completion: c, Hop: t.N, Tries: tries}
+}
+
+func failKind(s status.DispatchStatus, k status.ErrorKind) status.FailKind {
+	switch {
+	case s == status.DispatchCanceled:
+		return status.FailCanceled
+	case s == status.DispatchFailed && retryable(k):
+		return status.FailAvailability
+	}
+	return ""
+}
+
+// hopPlan records every hop tried, in order, with how it ended; untried hops are not listed.
+func hopPlan(tries []HopTry, at time.Time) *route.RoutePlan {
+	hops := make([]route.Hop, len(tries))
+	for i, t := range tries {
+		reason := string(t.Status)
+		if !t.Started {
+			reason = "not started"
+		}
+		if t.ErrorKind != "" {
+			reason += ": " + string(t.ErrorKind)
+		}
+		hops[i] = route.Hop{N: t.N, Route: t.Route, Reason: reason}
+	}
+	return &route.RoutePlan{Schema: 1, Hops: hops, DecidedAt: at}
+}
+
+// changed lists paths from git status in the workdir; a workdir outside a git tree has no list.
+func (r *dispatchRun) changed(ctx context.Context) []string {
+	if r.spec.Workdir == "" {
+		return nil
+	}
+	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitWait)
+	defer cancel()
+	if _, err := proc.Git(gctx, r.spec.Workdir, "rev-parse", "--is-inside-work-tree"); err != nil {
+		return nil // not a git tree is a normal workdir, not a record error
+	}
+	entries, err := proc.GitNUL(gctx, r.spec.Workdir, "status", "--porcelain", "-z")
+	if err != nil {
+		r.collect(fmt.Errorf("exec: changed files: %w", err))
+		return nil
+	}
+	var files []string
+	for i := 0; i < len(entries); i++ {
+		e := entries[i]
+		if len(e) < 4 {
+			continue
+		}
+		files = append(files, e[3:])
+		if e[0] == 'R' || e[0] == 'C' {
+			i++ // -z puts a rename's source path in the next entry
+		}
+	}
+	return files
+}
+
+// childrenRunning lists records in the directory whose trace names this dispatch as parent and that still run.
+func (r *dispatchRun) childrenRunning() []ids.DispatchID {
+	entries, err := os.ReadDir(r.sup.dir)
+	if err != nil {
+		r.collect(fmt.Errorf("exec: scan children: %w", err))
+		return nil
+	}
+	var kids []ids.DispatchID
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		var d struct {
+			ID     ids.DispatchID        `json:"id"`
+			Trace  subagents.Trace       `json:"trace"`
+			Status status.DispatchStatus `json:"status"`
+		}
+		data, err := os.ReadFile(filepath.Join(r.sup.dir, name))
+		if err == nil {
+			err = json.Unmarshal(data, &d)
+		}
+		if err != nil {
+			r.collect(fmt.Errorf("exec: read child record %s: %w", name, err))
+			continue
+		}
+		if d.Trace.Parent == r.rec.ID && d.Status == status.DispatchRunning {
+			kids = append(kids, d.ID)
+		}
+	}
+	return kids
+}
