@@ -89,7 +89,7 @@ func (a *Acquirer) m2mInputs(ctx context.Context, profile registry.ProfileSpec) 
 	in.secret = firstNonEmpty(in.secret, section.ClientSecret)
 	in.host = firstNonEmpty(in.host, normalizeHost(section.Host))
 	in.clientID = firstNonEmpty(in.clientID, section.ClientID)
-	if in.clientID == "" && in.host != "" {
+	if (in.clientID == "" || in.secret == "") && in.host != "" {
 		if in, err = a.siblingClient(ctx, profile, cfg, in); err != nil {
 			return m2mInputs{}, err
 		}
@@ -108,18 +108,21 @@ func (in m2mInputs) complete() error {
 	return nil
 }
 
-// siblingClient borrows the service principal another profile on the same workspace names, with its secret.
+// siblingClient borrows the first service principal on the same workspace whose secret resolves, as a pair.
 func (a *Acquirer) siblingClient(
 	ctx context.Context, profile registry.ProfileSpec, cfg DBXConfig, in m2mInputs,
 ) (m2mInputs, error) {
-	sibling, ok := cfg.ClientOnHost(in.host)
-	if !ok {
-		return in, nil
+	for _, sibling := range cfg.ClientsOnHost(in.host) {
+		secret, _, err := a.vaultFirst(ctx, registry.SecretName(profile.Provider, route.ProfileID(sibling.Name), "M2M"))
+		if err != nil {
+			return in, err
+		}
+		if secret = firstNonEmpty(secret, sibling.ClientSecret); secret != "" {
+			in.clientID, in.secret = sibling.ClientID, secret
+			return in, nil
+		}
 	}
-	in.clientID = sibling.ClientID
-	secret, _, err := a.vaultFirst(ctx, registry.SecretName(profile.Provider, route.ProfileID(sibling.Name), "M2M"))
-	in.secret = firstNonEmpty(in.secret, secret, sibling.ClientSecret)
-	return in, err
+	return in, nil
 }
 
 // databricksConfig reads the config file; a missing file is an empty config.
