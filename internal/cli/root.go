@@ -71,6 +71,10 @@ func DefaultApp(gb GraphBackend) *App {
 	return NewApp(
 		NewPathsVerb(),
 		NewGraphVerb(gb),
+		NewVaultVerb(),
+		NewGatewayVerb(nil),
+		NewMemoryVerb(),
+		NewIndexVerb(),
 	)
 }
 

@@ -637,7 +637,7 @@ func inspectImportSource(ctx context.Context, srcPath string, discoverNames bool
 	defer func() { _ = src.Close() }()
 
 	meta := src.Meta()
-	srcKey, _, _ := vault.DefaultKeyProvider("").Get(ctx, meta.VaultID)
+	srcKey, _, _ := vault.DefaultKeyProvider("").Get(ctx, meta.VaultID, meta.KID)
 	if !discoverNames {
 		return srcKey, nil, nil
 	}
