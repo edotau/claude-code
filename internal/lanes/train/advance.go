@@ -168,7 +168,7 @@ func (t *Train) verifyRestacked(ctx context.Context, oldHeadOID, newHeadOID stri
 	}
 	start := time.Now()
 	ok, badOut, err := t.reverifyDeltaScope(ctx, oldHeadOID, newHeadOID, replayed)
-	t.clock.addGate( time.Since(start))
+	t.clock.addGate(time.Since(start))
 	if badOut != nil {
 		*ejected = append(*ejected, *badOut)
 	}
