@@ -147,9 +147,15 @@ func DeleteLandedBranches(ctx context.Context, mainDir string, branches []string
 		if checkedOut(ctx, g, b) {
 			continue
 		}
-		if _, err := g.Write(ctx, "update-ref", "-d", "refs/heads/"+b, oid); err == nil {
-			deleted = append(deleted, b)
+		if _, err := g.Write(ctx, "update-ref", "-d", "refs/heads/"+b, oid); err != nil {
+			continue
 		}
+		// Git has no lock against checkout: a worktree that switched to b during the delete gets its ref back.
+		if checkedOut(ctx, g, b) {
+			_, _ = g.Write(ctx, "update-ref", "refs/heads/"+b, oid, strings.Repeat("0", len(oid)))
+			continue
+		}
+		deleted = append(deleted, b)
 	}
 	return deleted
 }
