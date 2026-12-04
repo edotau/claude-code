@@ -36,7 +36,10 @@ func TestWireArgvAndEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"--mode", "json", "--no-mcp", "--no-context-files", "--no-approve", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--model", "dbx-claude/databricks-claude-sonnet-5-5", "--thinking", "high", "--session-dir", sessionDir()}
+	want := []string{"--mode", "json", "--no-mcp", "--no-context-files", "--no-approve", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes", "--model", "dbx-claude/databricks-claude-sonnet-5-5", "--thinking", "high", "--session-id", "", "--session-dir", sessionDir()}
+	if i := slices.Index(argv, "--session-id"); i >= 0 && i+1 < len(argv) {
+		want[slices.Index(want, "--session-id")+1] = argv[i+1] // a fresh uuid per run
+	}
 	if !slices.Equal(argv, want) {
 		t.Errorf("argv = %v, want %v", argv, want)
 	}
