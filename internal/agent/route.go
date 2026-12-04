@@ -877,6 +877,26 @@ func routedCell(rc routeCtx, cand router.Candidate) (cell router.Cell, skip stri
 	return cell, ""
 }
 
+// typedGatewayGemini reports the wanted gemini on a Databricks gateway row facing a typed concrete id (R8: never swapped).
+func (rc routeCtx) typedGatewayGemini(cand router.Candidate) bool {
+	id := rc.callerModel
+	if !rc.explicitModel || cand.Agent != rc.want || id == "" || rc.callerAuto() || slices.Contains(models.AliasNames, id) {
+		return false
+	}
+	return agentid.Routing(cand.Agent).GoogleOrDatabricks && GeminiGatewayRow(rc.reg.Row(cand.Profile))
+}
+
+// gatewayGeminiCell runs the typed id on cand's gateway row, or skips the row naming AgyGatewayDialect's reason.
+func (rc routeCtx) gatewayGeminiCell(cand router.Candidate, cell router.Cell) (router.Cell, string) {
+	p, now := rc.reg.Row(cand.Profile), time.Now()
+	id := router.SpellServed(p, rc.callerModel, now)
+	if _, err := AgyGatewayDialect(p, id, now); err != nil {
+		return cell, cand.Agent + " (" + cmp.Or(cand.Account, cand.Profile) + "): " + err.Error()
+	}
+	cell.Model = id
+	return cell, ""
+}
+
 // pinnedOnOwnLogin reports a hop on the agent's own login row, not its pin row, while the pin names a model.
 func (rc routeCtx) pinnedOnOwnLogin(cand router.Candidate) bool {
 	pin := rc.pins[cand.Agent]
@@ -924,6 +944,9 @@ func (rc routeCtx) pinnedCell(cand router.Candidate, cell *router.Cell) {
 
 // callerOnProfile reports the wanted agent on a registry row asked for a concrete id, or any exact id on Databricks.
 func (rc routeCtx) callerOnProfile(cand router.Candidate) bool {
+	if rc.typedGatewayGemini(cand) {
+		return true
+	}
 	concrete := rc.explicitModel && cmp.Or(rc.exact, rc.row) != "" && !slices.Contains(models.AliasNames, rc.callerModel)
 	p := rc.reg.Row(cand.Profile)
 	if !concrete || p == nil || cand.Agent != rc.want {
@@ -939,6 +962,9 @@ func (rc routeCtx) onWire(agent string) bool {
 
 // callerProfileCell runs the caller's model as cand's profile serves it, or skips the row naming why it cannot.
 func (rc routeCtx) callerProfileCell(cand router.Candidate, cell router.Cell) (router.Cell, string) {
+	if rc.typedGatewayGemini(cand) {
+		return rc.gatewayGeminiCell(cand, cell)
+	}
 	p := rc.reg.Providers[cand.Profile]
 	wire, failed := CheckModelNoted(cand.Agent, p, routedWire(RouteReq{Agent: cand.Agent, Model: rc.callerModel}, p, time.Now()), time.Now(), rc.pf)
 	if failed != nil {

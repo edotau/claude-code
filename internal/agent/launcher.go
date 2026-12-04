@@ -708,7 +708,7 @@ func cliTarget(ctx context.Context, spec Schema, name string, reg *providers.Reg
 func geminiGatewayTarget(ctx context.Context, name string, target providers.Target) (providers.Target, error) {
 	gateway := GeminiGatewayRow(target.Provider)
 	now := time.Now()
-	if gateway && (models.FamilyKind(target.Model) != models.FamilyGemini || router.PinMisfit(target.Provider, target.Model, now)) {
+	if gateway && !agyServes(target, now) {
 		if m := databricksGeminiModel(target.Provider, now); m != "" {
 			target.Model = m
 		}
@@ -721,6 +721,15 @@ func geminiGatewayTarget(ctx context.Context, name string, target providers.Targ
 		}
 	}
 	return target, nil
+}
+
+// agyServes: the target's model is a Gemini id that fits, or any id agy's gateway check accepts (genai or openai wire).
+func agyServes(target providers.Target, now time.Time) bool {
+	if models.FamilyKind(target.Model) == models.FamilyGemini && !router.PinMisfit(target.Provider, target.Model, now) {
+		return true
+	}
+	_, err := AgyGatewayDialect(target.Provider, target.Model, now)
+	return err == nil
 }
 
 // databricksGeminiModel picks the strongest served Gemini model on p across tiers, else any READY Gemini endpoint.
