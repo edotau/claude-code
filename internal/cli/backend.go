@@ -5,6 +5,7 @@ import (
 	"io"
 
 	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/core/memo"
 )
 
 // SyncOpts configures an incremental or full codegraph sync.
@@ -44,8 +45,9 @@ type ReadmeResult struct {
 	Rendered     string   `json:"rendered,omitempty"`
 }
 
-// GraphBackend decouples the CLI shell from internal/tools/codegraph.
+// GraphBackend keeps graph and memory I/O behind the CLI's concrete wiring.
 type GraphBackend interface {
+	memo.NoteLookup
 	Query(ctx context.Context, q graph.Query) (graph.Result, error)
 	Sync(ctx context.Context, opts SyncOpts) (SyncResult, error)
 	Readme(ctx context.Context, opts ReadmeOpts) (ReadmeResult, error)
