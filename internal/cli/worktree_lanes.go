@@ -200,10 +200,28 @@ func laneLandRun(ctx context.Context, repo *worktree.Repo, o laneLandOpts) int {
 		landed, ejected, queuedOnly, err = laneEnqueue(ctx, store, cfg, o.Name, o.ResolveAgent)
 	}
 	recordLaneTimes(ctx, store.MainDir, metas, landed)
+	if !o.NoClean {
+		deleteLandedBranches(ctx, store.MainDir, metas, landed)
+	}
 	if err != nil {
 		return helptext.Fail("worktree land: %v", err)
 	}
 	return printLandOutcomes(landed, ejected, queuedOnly)
+}
+
+// deleteLandedBranches deletes the branch of each landed lane whose directory is gone and whose tip is on HEAD (D1).
+func deleteLandedBranches(ctx context.Context, mainDir string, metas []lane.Meta, landed []train.Outcome) {
+	var branches []string
+	for _, o := range landed {
+		for _, m := range metas {
+			if _, err := os.Stat(m.Path); m.Name == o.Lane && m.Branch != "" && errors.Is(err, os.ErrNotExist) {
+				branches = append(branches, m.Branch)
+			}
+		}
+	}
+	for _, b := range adapter.DeleteLandedBranches(ctx, mainDir, branches) {
+		fmt.Printf("deleted: branch %s (on HEAD)\n", b)
+	}
 }
 
 // laneLandPreview replays the named lane (every lane when none is named) onto the target in memory; nothing changes.

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/lanes/lane"
 	"github.com/edotau/claude-code/internal/lanes/refs"
 	"github.com/edotau/claude-code/internal/lanes/sweep"
@@ -127,4 +128,23 @@ func mainRef(ctx context.Context, s *lane.Store) string {
 		}
 	}
 	return "HEAD"
+}
+
+// DeleteLandedBranches deletes (CAS on tip) each branch that is an ancestor of HEAD and returns the deleted names.
+func DeleteLandedBranches(ctx context.Context, mainDir string, branches []string) []string {
+	g := gitx.New(mainDir)
+	var deleted []string
+	for _, b := range branches {
+		oid, err := g.RevParse(ctx, "refs/heads/"+b)
+		if err != nil || oid == "" {
+			continue
+		}
+		if ok, err := g.IsAncestor(ctx, oid, "HEAD"); err != nil || !ok {
+			continue
+		}
+		if _, err := g.Write(ctx, "update-ref", "-d", "refs/heads/"+b, oid); err == nil {
+			deleted = append(deleted, b)
+		}
+	}
+	return deleted
 }

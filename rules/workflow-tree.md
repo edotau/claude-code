@@ -77,8 +77,8 @@ only in `agents`). Leaves always use lanes.
 - **Your land, your conflicts (owner, 2026-12-04):** the agent whose land, rebase or collapse hits a merge conflict
   resolves every conflicted file itself, keeping both sides' intent, then rebuilds, vets, re-runs the lane's review
   loop on the new range and lands; it never leaves markers, aborts to hand the conflict on, or reports it as done.
-- **Cleanup:** land removes the lane directory by default (`--no-clean` keeps it), but keeps its branch.
-  Once the landed diff is verified on `HEAD`, `worktree clean <name>` deletes the kept branch.
+- **Cleanup:** land removes the lane directory by default (`--no-clean` keeps it) and deletes the lane branch once its
+  tip is an ancestor of `HEAD`; a branch with commits not on `HEAD` stays, and `worktree clean <name>` removes it later.
 - **Overlaps never refuse (R38):** another session's lane, claim or edits in your way is reported with its holder; a
   live holder is coordinated with over `agents msg` (R33), an inactive holder's work is inherited, finished, reviewed
   and committed by the session that met it.
