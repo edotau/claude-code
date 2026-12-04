@@ -29,6 +29,9 @@ const (
 	replyMax    = 32 << 20                   // largest reply body read from the server
 )
 
+// errTeardown marks a session whose deletion was not confirmed, so its server may still be running it.
+var errTeardown = errors.New("opencode: session teardown not confirmed")
+
 // loopback never consults a proxy from the environment, which must never see a server password.
 var loopback = httpx.NewLoopbackClient(0)
 
@@ -271,7 +274,10 @@ func (s *server) createSession(ctx context.Context, dir string, env []string, op
 	vars := map[string]any{"variables": sessionVars(env)}
 	path := "/api/session/" + url.PathEscape(created.Data.ID) + "/environment"
 	if err := s.call(ctx, http.MethodPut, path, vars, nil); err != nil {
-		return "", errors.Join(err, s.deleteSession(created.Data.ID))
+		if delErr := s.deleteSession(created.Data.ID); delErr != nil {
+			return "", errors.Join(err, fmt.Errorf("%w: %w", errTeardown, delErr))
+		}
+		return "", err
 	}
 	return created.Data.ID, nil
 }
@@ -291,7 +297,21 @@ func sessionVars(env []string) map[string]string {
 func (s *server) deleteSession(id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return s.call(ctx, http.MethodDelete, "/api/session/"+url.PathEscape(id), nil, nil)
+	path := "/api/session/" + url.PathEscape(id)
+	req, err := s.request(ctx, http.MethodDelete, path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := loopback.Do(req)
+	if err != nil {
+		return fmt.Errorf("opencode DELETE %s: %w", path, err)
+	}
+	defer resp.Body.Close()
+	// a 404 confirms the session is already gone, so the server need not be retired
+	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotFound {
+		return nil
+	}
+	return fmt.Errorf("opencode DELETE %s: HTTP %d", path, resp.StatusCode)
 }
 
 // withoutNames drops every entry named in names, keeping order.

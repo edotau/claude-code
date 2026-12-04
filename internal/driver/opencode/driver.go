@@ -11,6 +11,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/servers"
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -21,21 +22,50 @@ const knownMajor = "2."
 // Options tunes the driver; the zero value is usable.
 type Options struct {
 	PoolSize int // warm `opencode serve` processes; <= 0 means 2
+	// Provider names opencode's provider id for a route; nil means the route's provider name. "" is unmappable.
+	Provider func(route.Resolved) string
 }
 
 // Driver runs opencode on the serve runner (a leased session) or the cli runner (`opencode run`).
 type Driver struct {
-	bin     string
-	pool    *Pool
-	mu      sync.Mutex
-	version string // cached after the first successful probe
+	bin      string
+	pool     *Pool
+	provider func(route.Resolved) string
+	mu       sync.Mutex
+	version  string // cached after the first successful probe
 }
 
 var _ subagents.Driver = (*Driver)(nil)
 
+// startError is a Start failure carrying its error kind, read by the dispatcher through Kind.
+type startError struct {
+	kind status.ErrorKind
+	msg  string
+}
+
+func (e startError) Error() string { return e.msg }
+
+func (e startError) Kind() status.ErrorKind { return e.kind }
+
 // New returns a driver for the opencode binary at bin; Close stops every server it started.
 func New(bin string, opts Options) *Driver {
-	return &Driver{bin: bin, pool: NewPool(bin, opts.PoolSize)}
+	return &Driver{bin: bin, pool: NewPool(bin, opts.PoolSize), provider: opts.Provider}
+}
+
+// modelRef is opencode's provider/model pair for r; nil (opencode's default) only when r names no model.
+func (d *Driver) modelRef(r route.Resolved) (*modelRef, error) {
+	if r.Model == "" {
+		return nil, nil
+	}
+	provider := string(r.Provider)
+	if d.provider != nil {
+		provider = d.provider(r)
+	}
+	if provider == "" || strings.Contains(provider, "/") {
+		return nil, startError{kind: status.ErrUsage,
+			msg: fmt.Sprintf("opencode: no opencode provider id for model %q on provider %q", r.Model, r.Provider)}
+	}
+	return &modelRef{ProviderID: provider, ID: string(r.Model)}, nil
 }
 
 // Pool is the driver's lease manager, for a daemon that serves leases to other processes.
@@ -86,13 +116,17 @@ func (d *Driver) Version(ctx context.Context) (string, error) {
 
 // Start runs spec on its route's runner: serve leases a session, cli starts a standalone run.
 func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
+	model, err := d.modelRef(spec.Route)
+	if err != nil {
+		return nil, err
+	}
 	notes := d.versionNotes(ctx)
 	env := withAbilityEnv(spec.Env, spec.Abilities)
 	switch spec.Route.Runner {
 	case route.RunnerServe:
-		return startServe(ctx, d.pool, spec, env, notes)
+		return d.startServe(ctx, spec, model, env, notes)
 	case route.RunnerCLI:
-		return startCLI(ctx, d.bin, spec, env, notes)
+		return d.startCLI(ctx, spec, model, env, notes)
 	}
 	return nil, fmt.Errorf("opencode: runner %q is not one of serve, cli", spec.Route.Runner)
 }

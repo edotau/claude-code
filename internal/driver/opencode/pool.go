@@ -62,6 +62,8 @@ type held struct {
 
 var _ servers.LeaseManager = (*Pool)(nil)
 
+var errClosed = errors.New("opencode pool: closed")
+
 // NewPool returns an idle pool for bin; size <= 0 means the default of two warm servers.
 func NewPool(bin string, size int) *Pool {
 	if size <= 0 {
@@ -84,6 +86,13 @@ func (p *Pool) Lease(ctx context.Context, req servers.LeaseRequest) (servers.Lea
 }
 
 func (p *Pool) lease(ctx context.Context, req servers.LeaseRequest, opts sessionOpts) (servers.LeaseGrant, error) {
+	if err := p.enter(); err != nil {
+		return servers.LeaseGrant{}, err
+	}
+	defer p.wg.Done()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(p.life, cancel)() // Close ends an acquisition still spawning or creating
 	if req.Bin != "" && req.Bin != p.bin {
 		opts.Cold = true // another binary is never served by this pool's warm servers
 	}
@@ -102,6 +111,17 @@ func (p *Pool) lease(ctx context.Context, req servers.LeaseRequest, opts session
 	return grant, nil
 }
 
+// enter counts an acquisition in the pool's wait group, so Close waits for it; a closed pool grants nothing.
+func (p *Pool) enter() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.life.Err() != nil {
+		return errClosed
+	}
+	p.wg.Add(1)
+	return nil
+}
+
 func (p *Pool) leaseWarm(ctx context.Context, req servers.LeaseRequest, opts sessionOpts) (servers.LeaseGrant, error) {
 	key := specKey(p.bin, req.Env)
 	defer p.fill(key, carried(req.Env), req.Dir)
@@ -110,6 +130,9 @@ func (p *Pool) leaseWarm(ctx context.Context, req servers.LeaseRequest, opts ses
 		return servers.LeaseGrant{}, errors.Join(errors.New("opencode pool: no free warm server"), p.LastError())
 	}
 	sid, err := s.srv.createSession(ctx, req.Dir, req.Env, opts)
+	if errors.Is(err, errTeardown) {
+		return servers.LeaseGrant{}, errors.Join(err, p.retire(s))
+	}
 	if err != nil {
 		p.unseat(s)
 		return servers.LeaseGrant{}, err
@@ -118,6 +141,9 @@ func (p *Pool) leaseWarm(ctx context.Context, req servers.LeaseRequest, opts ses
 }
 
 func (p *Pool) leaseCold(ctx context.Context, req servers.LeaseRequest, opts sessionOpts) (servers.LeaseGrant, error) {
+	if err := ctx.Err(); err != nil {
+		return servers.LeaseGrant{}, err // a lease cut short by Close never spawns a cold server
+	}
 	bin := p.bin
 	if req.Bin != "" {
 		bin = req.Bin
@@ -144,6 +170,10 @@ func (p *Pool) grant(req servers.LeaseRequest, sid string, srv *server, s *slot)
 		h.rec.Slot = s.tag
 	}
 	p.mu.Lock()
+	if p.life.Err() != nil {
+		p.mu.Unlock() // Close already took the leases; this one would outlive the pool
+		return servers.LeaseGrant{}, errors.Join(errClosed, p.free(h))
+	}
 	p.leases[h.rec.Lease] = h
 	p.mu.Unlock()
 	return servers.LeaseGrant{Lease: h.rec, Base: srv.base, Password: srv.password, Warm: s != nil}, nil
@@ -183,13 +213,28 @@ func (p *Pool) Release(_ context.Context, lease string, drop bool) error {
 	return p.free(h)
 }
 
-// drop deletes the session, then frees its seat.
+// drop deletes the session, then frees its seat; a warm server whose deletion failed is retired, never reseated.
 func (p *Pool) drop(h *held) error {
 	var err error
 	if h.srv.alive() {
 		err = h.srv.deleteSession(h.rec.ID)
 	}
+	if err != nil && h.slot != nil {
+		return errors.Join(fmt.Errorf("%w: %w", errTeardown, err), p.retire(h.slot))
+	}
 	return errors.Join(err, p.free(h))
+}
+
+// retire takes a seated warm server out of the pool, stops its process group, then refills the pool.
+func (p *Pool) retire(s *slot) error {
+	p.mu.Lock()
+	s.status = servers.ServerRetiring
+	p.slots = slices.DeleteFunc(p.slots, func(x *slot) bool { return x == s })
+	p.mu.Unlock()
+	err := s.srv.stop()
+	p.note(errors.Join(fmt.Errorf("opencode pool: retired %s after a failed session teardown", s.tag), err))
+	p.fill(s.spec.key, s.spec.env, s.spec.dir)
+	return err
 }
 
 // free returns a warm seat to the pool or stops a cold server.
