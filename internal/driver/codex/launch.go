@@ -1,0 +1,128 @@
+// Package codex runs the vendor CLI without selecting routes or resolving credentials.
+package codex
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// Driver keeps vendor configuration explicit rather than consulting harness state.
+type Driver struct {
+	binary string
+	config []string
+}
+
+var _ subagents.Driver = (*Driver)(nil)
+
+// New accepts non-secret TOML key=value overrides in the order Codex should apply them.
+func New(binary string, config ...string) *Driver {
+	return &Driver{binary: binary, config: append([]string(nil), config...)}
+}
+
+func (d *Driver) Agent() route.AgentID    { return "codex" }
+func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerCLI} }
+
+// The binary lists multi_agent_v2, but its complete fan-out enabling configuration is not live-verified.
+func (d *Driver) Abilities() []subagents.AbilityRow {
+	return []subagents.AbilityRow{{Ability: subagents.AbilityFanOut,
+		Switch:  subagents.Switch{Kind: subagents.SwitchConfigKey, Name: "features.multi_agent_v2", Value: "true"},
+		Runners: d.Runners(), Verified: false}}
+}
+
+func (d *Driver) Version(ctx context.Context) (string, error) {
+	result, err := proc.Run(ctx, proc.Spec{Name: d.binary, Args: []string{"--version"}})
+	if err != nil {
+		return "", fmt.Errorf("codex version: %w", err)
+	}
+	return strings.TrimSpace(string(result.Stdout)), nil
+}
+
+func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	args, stdin := d.arguments(spec)
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), d.binary, args...)
+	cmd.Dir, cmd.Stdin = spec.Workdir, stdin
+	// A non-nil empty slice prevents exec from inheriting the parent environment when Env is nil.
+	cmd.Env = append([]string{}, spec.Env...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 2 * time.Second
+	h := newSession(cmd, spec)
+	cmd.Stdout, cmd.Stderr = &lineWriter{session: h}, io.Discard
+	h.notes()
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start codex: %w", err)
+	}
+	go h.watch(ctx)
+	go h.run()
+	return h, nil
+}
+
+func (d *Driver) arguments(spec subagents.LaunchSpec) ([]string, io.Reader) {
+	args := []string{"exec", "--json", "--skip-git-repo-check"}
+	if spec.Workdir != "" {
+		args = append(args, "-C", spec.Workdir)
+	}
+	args = append(args, d.settings(spec)...)
+	if spec.SessionID != "" {
+		args = append(args, "resume")
+	}
+	for _, image := range spec.Attach {
+		args = append(args, "--image", image)
+	}
+	args = append(args, "--")
+	if spec.SessionID != "" {
+		args = append(args, spec.SessionID)
+	}
+	prompt := spec.Prompt
+	// Inline instructions avoid silently dropping SystemPrompt and keep large prompts off argv.
+	if spec.SystemPrompt != "" {
+		prompt = spec.SystemPrompt + "\n\n" + prompt
+	}
+	if len(prompt) > 100*1024 {
+		return append(args, "-"), strings.NewReader(prompt)
+	}
+	return append(args, prompt), nil
+}
+
+func (d *Driver) settings(spec subagents.LaunchSpec) []string {
+	var args []string
+	for _, override := range d.config {
+		args = append(args, "-c", override)
+	}
+	if spec.Route.Model != "" {
+		args = append(args, "-m", string(spec.Route.Model))
+	}
+	if spec.Route.Effort != "" {
+		args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(string(spec.Route.Effort)))
+	}
+	if !spec.Tools {
+		args = append(args, "--sandbox", "read-only")
+	}
+	for _, plan := range spec.Abilities {
+		if plan.Applied && plan.Switch != nil && plan.Switch.Kind == subagents.SwitchConfigKey {
+			args = append(args, "-c", plan.Switch.Name+"="+plan.Switch.Value)
+		}
+	}
+	return args
+}
+
+func (h *session) notes() {
+	if h.spec.Live {
+		h.emit(subagents.StreamMsg{Kind: subagents.StreamStatus, Text: "codex exec is one-shot; Live does not enable steering"})
+	}
+	if len(h.spec.OutputSchema) != 0 {
+		h.emit(subagents.StreamMsg{Kind: subagents.StreamStatus, Text: "codex driver does not apply OutputSchema"})
+	}
+}
