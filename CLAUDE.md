@@ -2,7 +2,7 @@
 
 Short index of the rebuilt `claude-code` harness (`github.com/edotau/claude-code`). It starts small and grows as each
 feature lands with its own edit-passed prompts. Architecture and the approved 14-layer layout live in
-[README.md](README.md) and [layers.toml](layers.toml); design records live in [plans/README.md](plans/README.md).
+[README.md](README.md) and [internal/assets/layers.toml](internal/assets/layers.toml); design records live in [plans/README.md](plans/README.md).
 
 ## What this repo is
 
@@ -24,7 +24,7 @@ Current status: Feature 0 (layout record) and Feature 1 (`codegraph`) built and 
 ## Hard rules
 
 1. **Greenfield code only:** never copy or port Go code from `/Users/edotau/.claude`; treat it as reference only.
-2. **Strict downward layers:** follow [layers.toml](layers.toml) (`0 platform` .. `13 cmd`), no duplicate directory or
+2. **Strict downward layers:** follow [internal/assets/layers.toml](internal/assets/layers.toml) (`0 platform` .. `13 cmd`), no duplicate directory or
    file names, no stdlib-colliding package names, clean one-word file names (or `a_b.go` only when needed — never
    redundant package prefixes like `hooks/hooks_setup.go`), explicit constructor wiring only (no blank-import
    registration).
@@ -41,7 +41,7 @@ Current status: Feature 0 (layout record) and Feature 1 (`codegraph`) built and 
 - Lead with the result; no filler, praise, or hyperbole. State exact file paths, commands, and observations.
 - Keep functions <= 50 lines, files <= 1200 lines, imports <= 25, nesting <= 4; one-line comments <= 120 chars
   explaining why, invariants, or gotchas.
-- Edit in disjoint worktrees when running parallel lanes; root-shared files (`go.mod`, `go.sum`, `layers.toml`,
+- Edit in disjoint worktrees when running parallel lanes; root-shared files (`go.mod`, `go.sum`, `internal/assets/layers.toml`,
   `README.md`, `Makefile`, `CLAUDE.md`, `internal/cli/root.go`) are owned by the root coordinator.
 - Every plan file in `plans/` uses `YYYY-MM-DD-<slug>.md` (drafts go under `state/drafts/`).
 

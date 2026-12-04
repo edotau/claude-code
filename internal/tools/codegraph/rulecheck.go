@@ -14,9 +14,11 @@ import (
 	"github.com/edotau/claude-code/internal/tools/codegraph/layers"
 )
 
-const defaultRulesFile = "layers.toml"
+const defaultRulesFile = "internal/assets/layers.toml"
 
-// loadRules resolves the rule file: supplied bytes for "-", an explicit path, else <root>/layers.toml when present.
+var defaultRulesCandidates = []string{"layers.toml", "internal/assets/layers.toml"}
+
+// loadRules resolves the rule file: supplied bytes for "-", an explicit path, else default candidates when present.
 func loadRules(root, rulesPath string, data []byte) (graph.Rules, bool, error) {
 	if rulesPath == "-" || (rulesPath == "" && data != nil) {
 		if data == nil {
@@ -25,15 +27,18 @@ func loadRules(root, rulesPath string, data []byte) (graph.Rules, bool, error) {
 		rules, err := layers.Decode(data)
 		return rules, err == nil, err
 	}
-	explicit := rulesPath != ""
-	if !explicit {
-		rulesPath = defaultRulesFile
+	if rulesPath == "" {
+		for _, cand := range defaultRulesCandidates {
+			p := filepath.Join(root, cand)
+			if _, err := os.Stat(p); err == nil {
+				rules, err := layers.LoadFile(p)
+				return rules, err == nil, err
+			}
+		}
+		return graph.Rules{}, false, nil
 	}
 	if !filepath.IsAbs(rulesPath) {
 		rulesPath = filepath.Join(root, rulesPath)
-	}
-	if _, err := os.Stat(rulesPath); errors.Is(err, os.ErrNotExist) && !explicit {
-		return graph.Rules{}, false, nil
 	}
 	rules, err := layers.LoadFile(rulesPath)
 	return rules, err == nil, err

@@ -12,7 +12,7 @@ Feature 1 (`codegraph`) built and live-verified (`platform/{fsx,paths,proc}`, `c
 
 ## Structure
 
-<!-- graph:structure:begin rules=5de6b9bd0e1c tree=f94a45b711be -->
+<!-- graph:structure:begin rules=5de6b9bd0e1c tree=6e767645c6df -->
 ```text
 layers.toml (lowest rank first; [x] = holds code)
 ├── platform  rank 0  helpers and embedded data; standard library only; no internal imports
@@ -27,8 +27,8 @@ layers.toml (lowest rank first; [x] = holds code)
 │   │   ├── [x] internal/platform/redact/  secret masking and redaction writers
 │   │   ├── [x] internal/platform/shell/  command lexer and word sets
 │   │   └── [x] internal/platform/host/  clipboard, launchd plist helpers (OS-specific, stdlib only)
-│   └── [ ] internal/assets/**
-│       └── [ ] internal/assets/  embedded data (defaults, templates, rule files)
+│   └── [x] internal/assets/**
+│       └── [x] internal/assets/  embedded data (defaults, templates, rule files)
 ├── core  rank 1  types and interfaces only; standard library only
 │   └── [x] internal/core/**
 │       ├── [x] internal/core/graph/  node, edge, layer, violation, query types
@@ -57,11 +57,17 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/observe/usageimport/  one normaliser per vendor transcript, plus the wire one
 │       └── [x] internal/observe/audit/  append-only audit log
 ├── provider  rank 4  who can be reached, and how: registry, auth, inventory, routing
-│   └── [ ] internal/provider/**
-│       ├── [ ] internal/provider/registry/  providers, profiles, auth types (defaults plus overlay)
-│       ├── [ ] internal/provider/auth/  credential acquisition, token cache, session tokens
-│       ├── [ ] internal/provider/inventory/  login state, served models, what is reachable now
-│       └── [ ] internal/provider/routing/  models, table, quota, slots, classify, pick
+│   └── [x] internal/provider/**
+│       ├── [x] internal/provider/registry/  providers, profiles, auth types (defaults plus overlay)
+│       ├── [x] internal/provider/auth/  credential acquisition, token cache, session tokens
+│       ├── [x] internal/provider/inventory/  login state, served models, what is reachable now
+│       ├── [x] internal/provider/routing/  models, table, quota, slots, classify, pick
+│       ├── [x] internal/provider/routing/classify/
+│       ├── [x] internal/provider/routing/models/
+│       ├── [x] internal/provider/routing/pick/
+│       ├── [x] internal/provider/routing/quota/
+│       ├── [x] internal/provider/routing/slots/
+│       └── [x] internal/provider/routing/table/
 ├── proxy  rank 5  the model router: msg, dialect, upstream, ladder, builtin, team, session, daemon
 │   └── [x] internal/proxy/**
 │       ├── [x] internal/proxy/msg/  neutral message model
@@ -81,8 +87,8 @@ layers.toml (lowest rank first; [x] = holds code)
 │   │   ├── [x] internal/tools/codegraph/extract/  one extractor per language
 │   │   ├── [x] internal/tools/codegraph/layers/  rule file, check, tree and Mermaid rendering
 │   │   ├── [x] internal/tools/codegraph/serve/  MCP server over the query type
-│   │   ├── [ ] internal/tools/toolset/  the capability list: defaults plus overlay, replace by id
-│   │   ├── [ ] internal/tools/vendorcfg/  neutral Config, one codec per vendor, TOML/JSON/YAML
+│   │   ├── [x] internal/tools/toolset/  the capability list: defaults plus overlay, replace by id
+│   │   ├── [x] internal/tools/vendorcfg/  neutral Config, one codec per vendor, TOML/JSON/YAML
 │   │   ├── [x] internal/tools/shellwrap/  rewrite rules, decisions, the PATH shim
 │   │   ├── [x] internal/tools/skilldoc/  parse and validate SKILL.md, stage blocks, scenarios, lifecycle
 │   │   ├── [x] internal/tools/instruction/  rows, sections, selection, per-vendor bundle
@@ -95,7 +101,9 @@ layers.toml (lowest rank first; [x] = holds code)
 │   └── [x] internal/bank/**
 │       └── [x] internal/bank/  the code behind top-level memory/: notes, index, recall, jobs
 ├── driver  rank 7  unified Driver interface + one per vendor CLI or server
-│   └── [ ] internal/driver/*/**
+│   └── [x] internal/driver/*/**
+│       ├── [x] internal/driver/claude/
+│       └── [x] internal/driver/registry/
 ├── dispatch  rank 8  one dispatch: child environment, launch, live socket, takeover, envelope, contract, tree
 │   └── [ ] internal/dispatch/**
 ├── flow  rank 9  orders, stages, gates, plans, lanes, merge train, review loop
@@ -126,10 +134,10 @@ flowchart TB
   L_hooks["10 hooks<br/>internal/hooks"]
   L_flow["9 flow<br/>internal/flow"]
   L_dispatch["8 dispatch<br/>internal/dispatch"]
-  L_driver["7 driver<br/>internal/driver"]
+  L_driver["7 driver ✔<br/>internal/driver"]
   L_tools["6 tools ✔<br/>internal/tools · internal/bank"]
   L_proxy["5 proxy ✔<br/>internal/proxy"]
-  L_provider["4 provider<br/>internal/provider"]
+  L_provider["4 provider ✔<br/>internal/provider"]
   L_observe["3 observe ✔<br/>internal/observe"]
   L_store["2 store ✔<br/>internal/store"]
   L_core["1 core ✔<br/>internal/core"]
@@ -139,10 +147,14 @@ flowchart TB
   L_cli -->|3| L_tools
   L_cli -->|4| L_core
   L_cli -->|3| L_platform
+  L_driver -->|11| L_core
   L_tools -->|11| L_store
-  L_tools -->|47| L_core
+  L_tools -->|68| L_core
   L_tools -->|37| L_platform
   L_proxy -->|55| L_core
+  L_provider -->|5| L_store
+  L_provider -->|37| L_core
+  L_provider -->|8| L_platform
   L_observe -->|19| L_core
   L_observe -->|9| L_platform
   L_store -->|6| L_core
@@ -152,7 +164,7 @@ flowchart TB
 
 ## Layer rules
 
-Machine-readable rules live in [layers.toml](layers.toml) and match
+Machine-readable rules live in [internal/assets/layers.toml](internal/assets/layers.toml) and match
 [plans/2026-12-04-directory-structure.md](plans/2026-12-04-directory-structure.md):
 
 - Imports go strictly downward (`higher rank -> lower rank`); same-rank directories are isolated unless `within = "free"` (`core`).
