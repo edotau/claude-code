@@ -17,7 +17,7 @@ const authRetryLimit = 3
 // claudeIdleLimit is how long a claude child may emit nothing while a model response is expected; tests shorten it.
 var claudeIdleLimit = agent.IdleLimitFor("claude")
 
-// idleLimitFor is profile's idle window: the last-resort local row stalls at the first-output deadline, not the attempt's.
+// idleLimitFor is profile's idle window; the last-resort local row stalls at the first-output deadline.
 func idleLimitFor(profile string) time.Duration {
 	if reg, err := providers.LoadShared(); err == nil && profile != "" {
 		if lr := providers.LastResort(reg); lr != nil && lr.Name == profile {
