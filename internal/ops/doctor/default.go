@@ -30,7 +30,7 @@ func Default(o Options) []Check {
 		o.RepoRoot = o.ConfigDir
 	}
 	if o.VaultPath == "" {
-		o.VaultPath = filepath.Join(o.StateDir, "vault.db")
+		o.VaultPath = filepath.Join(o.StateDir, "vault-v1.db") // same file name as paths.VaultPath
 	}
 	if o.LoginStatePath == "" {
 		o.LoginStatePath = filepath.Join(o.StateDir, "providers", "login-state.json")

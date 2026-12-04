@@ -55,6 +55,11 @@ func StateDir() string {
 	return filepath.Join(ConfigDir(), "state")
 }
 
+// VaultPath is the rebuild's vault; the legacy harness keeps state/vault.db (schema 8), which this layout cannot read.
+func VaultPath() string {
+	return filepath.Join(StateDir(), "vault-v1.db")
+}
+
 func CacheDir() string {
 	return filepath.Join(StateDir(), "cache")
 }

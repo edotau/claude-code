@@ -7,7 +7,6 @@ import (
 	"io"
 	iofs "io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -74,7 +73,7 @@ func dashboardSnapshot(ctx context.Context, dir string) tui.Snapshot {
 	state := statusline.Read(ctx, "")
 	snap.Health.ProxyStatus, snap.Health.ProxyAddress = state.Proxy.Status, state.Proxy.Addr
 	snap.Health.VaultStatus = "present"
-	if _, err := os.Stat(filepath.Join(paths.StateDir(), "vault.db")); errors.Is(err, iofs.ErrNotExist) {
+	if _, err := os.Stat(paths.VaultPath()); errors.Is(err, iofs.ErrNotExist) {
 		snap.Health.VaultStatus = "missing"
 	} else if err != nil {
 		snap.Health.VaultStatus = "error"

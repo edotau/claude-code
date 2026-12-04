@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -70,7 +69,7 @@ func defaultVaultPath(flagPath string) string {
 	if flagPath != "" {
 		return flagPath
 	}
-	return filepath.Join(paths.StateDir(), "vault.db")
+	return paths.VaultPath()
 }
 
 func openVaultStore(ctx context.Context, flagPath string) (*vault.Store, error) {
