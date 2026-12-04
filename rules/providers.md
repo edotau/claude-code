@@ -51,7 +51,7 @@ cannot change provider. `state/vault.db` stores custom launch env, provider/agen
 secrets; env can name `@secret`. Agent records hold route (`provider`, `profile`), model, effort and alias pins.
 
 A listing proves neither inference access, tool support nor availability; prove routes with real
-`claude-code agents ask`, never `curl`. CLI discovery previews; `/discover-models` applies by default.
+`claude-code agents dispatch`, never `curl`. CLI discovery previews; `/discover-models` applies by default.
 Apply preserves aliases, pins, legacy menu and missing saved entries; Codex needs Responses entries;
 Copilot requires explicit profile login, saves history only and uses its live catalog.
 

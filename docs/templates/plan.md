@@ -80,7 +80,7 @@ One message dispatches a whole wave; owned files are disjoint within it; a verif
 
 ## Leaf rules
 
-- The brief's own leaf rules (`internal/assets/brief/brief.tmpl`) ride every `agents ask --waves` brief; list only
+- The brief's own leaf rules (`internal/assets/brief/brief.tmpl`) ride every `agents dispatch --waves` brief; list only
   this plan's extra rules here.
 - Reproduce before fixing; the live before/after run is the evidence; a regression test is an owner-approved proposal.
 - Write the full report to `<store>/reports/`; return a verdict of at most 8 lines.
@@ -135,7 +135,7 @@ Start with a repo path; later entries may abbreviate against the previous one: a
 directory, `<dir>/<file>` drops the shared leading part (`internal/configure/a.go, b.go, ui/c.go`). E.g.:
 `- [ ] Phase 2.1 — Add --attach — leaf: opencode, Agent: opencode — owns: internal/agent/cli.go`
 
-`claude-code agents ask --waves <plan>` reads the same lines: `Phase W.k` is wave W, package k;
+`claude-code agents dispatch --waves <plan>` reads the same lines: `Phase W.k` is wave W, package k;
 `W.V` is the wave's manual verifier (never launched). Optional attributes go **before** `owns:`, which takes
 everything after the last `owns:`:
 `... Agent: codex — verify: claude-code agents lint internal/claude/gate.go — owns: internal/claude/gate.go`.

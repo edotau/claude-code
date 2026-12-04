@@ -23,12 +23,12 @@ wave owns overlapping work.
 - Collection, landing and commit authority: `rules/workflow-tree.md` → Worktrees.
   Record checked results without a hash when commits are held; add the resulting hash only after an authorized commit.
 
-Explicitly requested batch scripts use `claude-code agents ask --batch` per its help. They do not bypass ownership,
+Explicitly requested batch scripts use `claude-code agents dispatch --batch` per its help. They do not bypass ownership,
 permission or per-account concurrency limits, and are not a hidden fallback for unavailable Agent-tool dispatch.
 
 ## Owner layer (the contract)
 
-The `contract` key of `agents ask --brief` describes a unit, its budget and owner/fleet role:
+The `contract` key of `agents dispatch --brief` describes a unit, its budget and owner/fleet role:
 `unit`, `kind: function|test-repair|file|task`, `limits: {tokens, leaves}`, `role: owner|fleet`, `parent`.
 `--dry-run` prints its terms. Go records observed gates, tests, hand-back and reports, plus lane and plan events;
 scoped-proxy terms are not wired. The owner judges the evidence; an eyeball check does not replace executed checks.

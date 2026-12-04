@@ -91,7 +91,7 @@ claude-code gateway resolve <agent> --model <id> --profile dev   # does it route
 - The proxy also drops a model by itself when real traffic gets "This endpoint <id> is deprecated" (no extra call;
   the auto pool honours it). Lift it with `--undrop <id> --apply`.
   Still finish with a real call:
-  `claude-code agents ask --overlay '{"agent":"<a>","provider":"databricks","profile":"dev","model":"<id>"}'
+  `claude-code agents dispatch --overlay '{"agent":"<a>","provider":"databricks","profile":"dev","model":"<id>"}'
   -- "say pong"`.
 
 ## Prompt caching
@@ -115,7 +115,7 @@ Pricing keys, clearing values, estimate semantics and billing limitations:
 
 - Model traffic uses serving-endpoints routes only; the rule:
   `rules/credentials-proxy.md` → Databricks routes (key rule).
-- Never call a workspace directly from an agent or with `curl`; probe with `agents ask` and read metadata with
+- Never call a workspace directly from an agent or with `curl`; probe with `agents dispatch` and read metadata with
   `claude-code databricks api <path> --profile <p>`, whose serving-endpoints output lists creator addresses — keep
   it on the machine.
 - Never print, paste or store a token, nor put a secret in a file, brief, commit or log; the rule:

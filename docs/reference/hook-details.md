@@ -135,7 +135,7 @@ Gates type (a stale `pi` is rewritten to `coworker`, any brief); for a type with
 line (built-ins such as `Explore`, `general-purpose`) and no explicit model, pins model and effort from the task's tier
 (effort only when neither the call nor the agent file sets one); claims
 slots, recalls context and labels the row, for Codex-spawned children too. Recall rides `additionalContext`
-as a context note so the brief prompt stays unchanged. A dispatched `agents ask` carries the same block for every agent
+as a context note so the brief prompt stays unchanged. A dispatched `agents dispatch` carries the same block for every agent
 (`internal/agent/ask/memory.go`), except on `--retry`, `--job` or `--host`. The label is
 the model the run resolves: a typed `--model`/`--profile` resolves as typed (a vendor CLI with no `--model` runs its
 pin, else the model of the brief's task tier: a `Tier:` line, else the classifier, opus when the brief has no text;
@@ -156,14 +156,14 @@ Retire the spawn's slots. `dispatch-stop` never holds a leaf's stop: a stop whil
 transcript printed is still running passes with a visible note naming that dispatch. An external-type leaf
 (reachable through the type gate's fallback) whose tool results carry no `ask: ran on <agent> ·` line or `ran_on`
 field is checked for a receipt.
-Its job is an id its own `agents ask|result` call printed, else a record of that agent started
+Its job is an id its own `agents dispatch|result` call printed, else a record of that agent started
 within 2 minutes after one of its ask calls. (1) Job running: a hand-back polls it every 25 ms for up to 13 s; one
 still running then passes with a note naming `agents result <id>`, never a hold. Ended jobs pass with a
 top-line note quoting the record's `ran on` line (fallback included), every finished job attached in dispatch order,
 and, on a hand-back, the job's result appended to `message`: one summary line and its last message in full; an answer
 the report already quotes is replaced by `(final answer already in the report above)`.
 (2) No job: `SubagentStop` passes with `RELAY: status=self asked=<agent> ran=none` as context.
-`SubagentHandback` refuses twice (`RELAY-BLOCK:`), asking the relay to run its baked `claude-code agents ask` line;
+`SubagentHandback` refuses twice (`RELAY-BLOCK:`), asking the relay to run its baked `claude-code agents dispatch` line;
 the third attempt delivers `RELAY: status=self` and `BLOCKED: asked agent <x> did not run`.
 Unreadable transcripts fail open. A stop kills the leaf's leftover background shells (own task ids).
 
@@ -181,7 +181,7 @@ for the main session, on top of the message; it never holds or runs Go itself. F
 
 `dispatch-handback` prepends the note and receipt and appends the job result to the hand-back `message`. When a leaf
 started several jobs, every finished job's answer is attached in dispatch order, each under its own receipt line,
-including jobs that finished before the wait. Attribution: only ids the leaf's own `agents ask|result` call
+including jobs that finished before the wait. Attribution: only ids the leaf's own `agents dispatch|result` call
 printed count, never ids from listings, logs, files or the answer body, except one its own successful `agents
 result|wait <id>` named whose record is this session's, started within 2 min after the leaf's ask, with that ask's
 agent and a prompt holding its brief. With no such id it binds a record only when exactly one of this session's

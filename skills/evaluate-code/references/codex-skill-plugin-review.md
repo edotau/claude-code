@@ -1,7 +1,7 @@
 # Skill and Plugin Review Procedures
 
 Any reviewer may run these; Codex dispatch:
-`claude-code agents ask --overlay '{"agent":"codex"}' "<mode below + artifact path>"`.
+`claude-code agents dispatch --overlay '{"agent":"codex"}' "<mode below + artifact path>"`.
 Routing: `skills/subagent-workflows/references/agents-and-models.md` → Codex task guidance.
 
 ## SKILL mode

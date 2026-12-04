@@ -57,11 +57,12 @@ Every request that reaches dispatch runs these four in order; Go fills what it c
 | Shape | The plan lives in | Use when |
 | --- | --- | --- |
 | Subagent / skill | Claude, turn by turn | the next step depends on what the last one found |
-| Plan waves (`agents ask --waves`) | the plan file | the steps are known up front and run in waves |
+| Plan waves (`agents dispatch --waves`) | the plan file | the steps are known up front and run in waves |
+| Typed pipeline (`agents dispatch <pipeline.json>`) | the pipeline JSON file | typed stages run sequentially in one lane, with read-only fan-out |
 
 ## Leaf types
 
-Shell `agents ask` belongs in a carried dispatch, dependency wave (`agents ask --waves`) or requested script
+Shell `agents dispatch` belongs in a carried dispatch, dependency wave (`agents dispatch --waves`) or requested script
 (`rules/agent.md`). Saved JS workflows are not supported.
 
 | Leaf | Role |
@@ -112,7 +113,7 @@ tiers: `rules/workflow-tree.md` → Scope tiers).
 | Which agent, model, workspace | [agents-and-models.md](references/agents-and-models.md) |
 | Same question, many angles · fallback | Separate leaves; routes: [cost-routing.md](references/cost-routing.md) |
 | Sequential plan · tournament | [patterns.md](references/patterns.md) |
-| A plan's waves, observed | `agents ask --waves`; lifecycle: [agent-verbs.md](references/agent-verbs.md) |
+| A plan's waves, observed | `agents dispatch --waves`; lifecycle: [agent-verbs.md](references/agent-verbs.md) |
 | Many leaf-sized tasks · wave table | [lane-orchestrator.md](references/lane-orchestrator.md) |
 | Model precedence, messages, proxy routes, config parity, Pi packages | [agent-runtime.md](references/agent-runtime.md) |
 | Overlay env, relaunch and replay policy | [dispatch-policy-details.md](references/dispatch-policy-details.md) |
@@ -140,7 +141,7 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
   `rules/workflow-tree.md` → Worktrees; validation in `rules/testing-guidelines.md` → Several
   worktrees. Pi/external agents implement and fix; Claude verifies cheap checks; main integrates. Reviewer family
   differs from author's (R6); review loop: `rules/quality.md` → Completion.
-- **Owner layer (the contract):** `contract` on `agents ask --brief` defines `unit`, `kind`, `limits`,
+- **Owner layer (the contract):** `contract` on `agents dispatch --brief` defines `unit`, `kind`, `limits`,
   `role: owner|fleet` and `parent`. Wave loop, dispatch table and hot-file splitting:
   [lane-orchestrator.md](references/lane-orchestrator.md).
 - **Tests:** `rules/testing-guidelines.md`. Use implementer for small repairs or carried `copilot` ask with

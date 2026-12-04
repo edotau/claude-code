@@ -29,9 +29,9 @@ Role selection and dispatch: `../SKILL.md` → Leaf types. Shell flags and lifec
   `SHIP | FIX REQUIRED | BLOCK` first, then each issue with file, line and fix; adversarial lists CRITICAL→LOW or
   `VERDICT: no actionable findings`. Hunt what a same-family review waves through (a plausible rationale over
   a wrong assumption, convention drift, scope creep) and the frauds in `skills/evaluate-code/references/judge.md`.
-- Plan or brief vetting: `claude-code agents ask --overlay '{"agent":"codex"}'` with
+- Plan or brief vetting: `claude-code agents dispatch --overlay '{"agent":"codex"}'` with
   `skills/evaluate-code/references/task-review.md`.
-  Skill or plugin audit: `claude-code agents ask --overlay '{"agent":"codex"}'` with
+  Skill or plugin audit: `claude-code agents dispatch --overlay '{"agent":"codex"}'` with
   `skills/evaluate-code/references/codex-skill-plugin-review.md`. Gate scope:
   `rules/testing-guidelines.md` → Several worktrees.
   Handing a session over: `claude-code codex transfer`.
@@ -50,7 +50,7 @@ Role selection and dispatch: `../SKILL.md` → Leaf types. Shell flags and lifec
 
 - Test repair briefs name `rules/testing-guidelines.md` → TEST; run carried with overlay `"tools":true`.
 - overlay `"fleet":true` uses Copilot's experimental SDK subagents for requested scans; verify the diff.
-- `ask --session <id>` resumes a session; the native CLI uses `copilot --resume <id>`. Both system-prompt keys and
+- `dispatch --session <id>` resumes a session; the native CLI uses `copilot --resume <id>`. Both system-prompt keys and
   overlay `set` are native; no `cost_usd`. `copilot --docs` prints vendor help;
   `copilot -- <native args>` forces passthrough.
 - Account and pin: `claude-code configure agents --agent copilot` picks the account, `configure github` signs in;

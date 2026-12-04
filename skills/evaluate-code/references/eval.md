@@ -22,7 +22,7 @@ done
 ```
 
 This works in macOS Bash 3.2. Copy pristine fixtures to fresh run directories per scenario/condition/seed and run
-`claude-code agents ask` against each; for a skill, copy the full skill directory so relative references resolve.
+`claude-code agents dispatch` against each; for a skill, copy the full skill directory so relative references resolve.
 
 ## Scenarios
 

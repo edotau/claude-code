@@ -56,8 +56,8 @@ included; `make` and live checks stay with the main session).
 
 ### Carried asks
 
-`agents ask --carry --overlay '{"agent":"<a>"}' [ask flags] -- "<task>"` runs the inner ask with identical task bytes
-and streams its output, with no model call of its own on success.
+`agents dispatch --carry --overlay '{"agent":"<a>"}' [dispatch flags] -- "<task>"` runs the inner ask with identical task
+bytes and streams its output, with no model call of its own on success.
 
 - Only `codex`, `copilot`, `gemini` and `opencode` carry. Refused: `pi`, `claude`, personas, `--live`, `--batch`,
   `--loop`, `--loop-resume`, `--waves`, `--retry`, overlay `host`, `--dry-run`, `--env`, `--overlay -`.
@@ -70,7 +70,7 @@ and streams its output, with no model call of its own on success.
 ## Dispatch behavior
 
 Commands and flags: `skills/subagent-workflows/references/agent-verbs.md` (`agents sync|list|tree|dashboard|watch|label|
-ask|dispatch`, `<agent> models|catalog`). Reviews: diffs go through ledgered `claude-code review loop` (other family;
+dispatch`, `<agent> models|catalog`). Reviews: diffs go through ledgered `claude-code review loop` (other family;
 `/code-review` is the in-session fresh-context pass; `<agent> review` is the unledgered primitive the loop calls).
 Cloud execution (`claude review` ultrareview, `codex cloud exec`) needs outermost overlay `{"cloud":true}` and the
 vendor login; status/list/diff/apply need no opt-in.
@@ -78,9 +78,9 @@ vendor login; status/list/diff/apply need no opt-in.
 - **Tools (R30):** default on, unprompted (`bypassPermissions` on Claude); `--workdir` is not a write boundary.
   Overlay `tools: false` disables them for claude, opencode and pi; copilot's SDK rejects calls, gemini gets an
   instruction only, codex keeps a read-only shell (`noTools` is Claude-only). An allow rule never reopens a deny.
-- **Envelope & cutoffs:** `ask --format json` returns `agent`, `status` (`ok|error|partial|quota|stalled`), `model`,
+- **Envelope & cutoffs:** `dispatch --format json` returns `agent`, `status` (`ok|error|partial|quota|stalled`), `model`,
   `invoked_model`, `answer`, `usage`, `duration_ms`, `fallback*`, `handoff`, `transport`, `route`/`requested_route`.
-  Isolation: `noPersist` (claude, codex), `debugFile` (claude, gemini). `ask --retry <id>` (or plain resubmit of the
+  Isolation: `noPersist` (claude, codex), `debugFile` (claude, gemini). `dispatch --retry <id>` (or plain resubmit of the
   same agent, model and task within 60 min; `state/harness/agent/cutoffs.json`) moves a cut-off run to claude unless
   an explicit `model`, `agent` or `fallback: none` pins it or claude itself was cut off.
 - **Caps (nested dispatches only; refuse terminally):** nesting depth 5, live children per parent 8, root tree tokens

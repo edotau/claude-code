@@ -78,7 +78,7 @@ Control; API keys pay per token. For headless Max, configure mints `claude setup
   Saved choices feed configure/agent pickers and routed OpenCode catalogs; Codex takes Responses entries only.
   Copilot needs explicit profile login and saves additions as history only (picker uses live catalog).
 - **Proof:** a listing proves neither inference access, tool support nor current availability.
-  Verify with a real `claude-code agents ask`, never `curl`.
+  Verify with a real `claude-code agents dispatch`, never `curl`.
 - **Dropped ids:** `models discover --drop <id>[,<id>] --apply` removes and blocks re-adding; `--undrop` reverses.
   Only explicit 400 `This endpoint <id> is deprecated` drops automatically (`--apply`/`--verify` probes or proxy
   on real response). Pickers, auto and `opencode catalog sync` skip dropped ids; `catalog add` refuses them.

@@ -51,7 +51,7 @@ main -> explore -> plan -> parallel leaves -> collector -> sign-off
 ```
 
 - Ownership: `../SKILL.md` → Handoff contract. Run-state: `claude-code agents tree`; proof an external agent ran:
-  `ask: ran on` line (carried asks via `claude-code agents ask --carry`).
+  `ask: ran on` line (carried asks via `claude-code agents dispatch --carry`).
 
 ### Sequential plan and tournament
 

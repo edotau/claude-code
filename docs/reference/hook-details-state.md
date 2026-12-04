@@ -93,7 +93,7 @@ at a time (`state/harness/hooks/secrets-end.lock`), and counts are logged to `se
 
 The age limit scales by the job's `Tier:` (`fast` 0.5x, `deep` 2x). Runs `agents watch`'s classifier over this
 session's jobs and adds each line once per job and reason. "Uncollected"
-means no Bash call has read the finished job (`dispatch-workflow` marks it). The resume is `agents ask --session <id>
+means no Bash call has read the finished job (`dispatch-workflow` marks it). The resume is `agents dispatch --session <id>
 --background` with a fixed continuation prompt; a silent live job is only reported. Markers live in
 `state/harness/watch/`
 
@@ -276,7 +276,7 @@ These list every event's hooks and expand `rules/hooks.md` → Event → hook ma
   WORKTREE_MODE=lanes also notes tracked live-checkout edits; infra failures allow with warning.
 - **lane-land / lane-land-queue — leaf stop / background job end (carried too) / prompt:** a detached worker
   judges lane once leaf/job finishes and queues it: ready (finished, `UNFIXED: none`, no safety/hookspec/settings
-  path) or held with reason (cut-off job names `agents ask --retry <id> --recover --runner pi|cli`).
+  path) or held with reason (cut-off job names `agents dispatch --retry <id> --recover --runner pi|cli`).
   A lane finishing while land lock is held queues `staged` and starts drainer. Never touches live checkout;
   every prompt lists queued lanes with `worktree land --resolve-agent pi <lane>`; main lands them.
   See `rules/workflow-tree.md` → Worktrees.

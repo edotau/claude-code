@@ -1,6 +1,6 @@
 # Cost Routing and Cross-Model Dispatches
 
-Serves `../SKILL.md` Phase 0 (shape) and Phase 2 (dispatch). `ask`/`dispatch` bill the agent's profile: delegate when
+Serves `../SKILL.md` Phase 0 (shape) and Phase 2 (dispatch). `dispatch` bills the agent's profile: delegate when
 cheaper or wider; integration and final checks stay Claude's.
 
 ## Dispatch and routing
@@ -14,11 +14,12 @@ measurements. Aliases come from `internal/assets/providers/defaults.json` and th
 A dispatch runs one task. `gemini` needs tools for file reads or search; use it for research. An
 OpenCode run may write outside its intended workdir: verify the actual tree and owned files.
 
-## Ask flags and lifecycle
+## Dispatch flags and lifecycle
 
-`ask` takes flags before or after the task; a task starting with `-` must follow `--` (`ask [flags] -- "<task>"`), as
-must any task text built from variable data. A flag an agent can't honor is named in the envelope's `dropped`, never
-silent. `ask --format stream-json` emits NDJSON events (`result` holds the envelope; each dispatch also writes
+`dispatch` takes flags before or after the task; a task starting with `-` must follow `--`
+(`dispatch [flags] -- "<task>"`), as must any task text built from variable data. A flag an agent can't honor is named
+in the envelope's `dropped`, never silent. `dispatch --format stream-json` emits NDJSON events (`result` holds the
+envelope; each dispatch also writes
 `state/harness/dispatch/<id>.events.jsonl`); `--overlay '{"set":{"NAME":"VALUE"}}'` reaches every agent
 (credential-looking names refused unless using an allowed vault reference). Both `set` and the legacy `--env` flag
 refuse route endpoints, proxies, TLS and agent-config locations. `--overlay '{"host":"<h>"}'` runs the ask over ssh

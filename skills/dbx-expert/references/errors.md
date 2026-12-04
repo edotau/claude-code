@@ -28,4 +28,4 @@ Run `claude-code databricks check <id> --profile <p>`, or
 `claude-code models discover --profile <p> --apply --verify`; if `broken`, drop the id with
 `claude-code models discover --drop <id> --apply`.
 
-After any fix, confirm with a streamed `claude-code agents ask`, not `curl`.
+After any fix, confirm with a streamed `claude-code agents dispatch`, not `curl`.

@@ -4,7 +4,7 @@ from databricks.sdk import WorkspaceClient
 
 w = WorkspaceClient(profile="dev")
 
-# Serving endpoints: list only; agent model probes use `claude-code agents ask`, never `serving_endpoints.query`.
+# Serving endpoints: list only; agent model probes use `claude-code agents dispatch`, never `serving_endpoints.query`.
 for ep in w.serving_endpoints.list():
     print(ep.name, ep.state.ready if ep.state else None)
 

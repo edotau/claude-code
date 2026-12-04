@@ -79,7 +79,7 @@ func buildCommands() []command {
 		// AGENTS — launch an agent CLI; `ask` runs one task headlessly.
 		{name: "copilot", group: groupAgents, summary: "Copilot CLI on its own login, or your Databricks profile", run: func(a []string) int { return cmdAgentVerb("copilot", a) }, spec: agentSpec("copilot")},
 		{name: "codex", group: groupAgents, summary: "Codex on your ChatGPT login; reviews", run: func(a []string) int { return cmdAgentVerb("codex", a) }, spec: agentSpec("codex")},
-		{name: "gemini", group: groupAgents, summary: "Gemini CLI; 1M-context sweeps (agents ask --dirs)", run: func(a []string) int { return cmdAgentVerb("gemini", a) }, spec: agentSpec("gemini")},
+		{name: "gemini", group: groupAgents, summary: "Gemini CLI; 1M-context sweeps (agents dispatch --dirs)", run: func(a []string) int { return cmdAgentVerb("gemini", a) }, spec: agentSpec("gemini")},
 		{name: "opencode", group: groupAgents, summary: "OpenCode on its own login, or your Databricks profile; docs", run: func(a []string) int { return cmdAgentVerb("opencode", a) }, spec: agentSpec("opencode")},
 		{name: "pi", group: groupAgents, hidden: true, summary: "Pi on your Databricks profile, guarded", run: func(a []string) int { return cmdAgentVerb("pi", a) }, spec: agentSpec("pi")},
 		// AUTH

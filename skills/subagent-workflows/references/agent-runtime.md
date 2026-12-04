@@ -28,8 +28,8 @@ order and fallback values: `rules/providers.md` → Routing precedence.
   Own-login `<login>/auto` is refused before launch.
 - **Auto profile** (overlay profile `auto`) picks a locally eligible Databricks row (credential, no auth mark, model
   served) with no token probe, so a revoked login fails on request; it skips rows in a 429 cooldown and orders by
-  fewest dispatches, least recently picked, then name. An `ask` with no typed provider or profile whose first hop is a
-  Databricks row (not an own login) takes this pick by default, except under `fallback:none` with a typed model and
+  fewest dispatches, least recently picked, then name. A `dispatch` with no typed provider or profile whose first hop is
+  a Databricks row (not an own login) takes this pick by default, except under `fallback:none` with a typed model and
   in session, live, background, retry and job launches. Never name a profile `auto`. A batch picks per line, counting
   prior picks as load. An unserved typed model fails with up to five served ids unless an explicit fallback
   `pin`/`agents`/`all` permits a swap.
@@ -41,7 +41,7 @@ order and fallback values: `rules/providers.md` → Routing precedence.
   An auto-picked workspace may move on a 429 unless fallback none; named profiles, explicit batch-line
   profiles, session/live/background launches and host asks stay pinned; unpinned batch lines and background job
   children may move.
-- **Peeking:** labels, `gateway resolve`, `dispatch-effort` and `ask --dry-run` agree with execution and move no
+- **Peeking:** labels, `gateway resolve`, `dispatch-effort` and `dispatch --dry-run` agree with execution and move no
   rotation history. A label is always `<id>: task`.
 - **Records:** agent records store `route`/`fallbackRoute` objects (`configure agents <a> profile=qa` is sugar).
   Dispatch records write `route`/`ran_route` (the final launched hop) and `attempts` only for multiple hops.
@@ -59,7 +59,7 @@ Per agent:
   login-free `COPILOT_HOME`; an unregistered model fails closed, `--direct` keeps the single-model route, macOS
   skips the registry. Prompt cap = window − 32k − 10% (`models.PromptTokens`).
 - **gemini** runs on `agy`: its Google sign-in, or a Databricks profile through the proxy
-  (`docs/reference/proxy-and-databricks.md` → Gemini routes). `ask --dirs/--files/--diff` inline tracked files only,
+  (`docs/reference/proxy-and-databricks.md` → Gemini routes). `dispatch --dirs/--files/--diff` inline tracked files only,
   never `.env*`, `state/` or keys. Overlay `googleTools` `search|url|code` (gemini only; other agents exit 2) turns on
   Gemini built-ins on a Databricks row; probe and refusal rules: `docs/reference/proxy-and-databricks.md` → Databricks
   read-only API and cost (Gemini built-in tools); agy's Google login refuses every tool.

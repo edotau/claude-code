@@ -8,7 +8,7 @@ Activity-bar container "Agents" with two webview views.
 first; idle sessions older than 24 h sit behind "Show older").
 
 - Subagents: status, model, elapsed, tokens; expand for steps and the final result.
-- Dispatches (`agents ask`): task, route, usage, log tail; Show result and Cancel actions.
+- Dispatches (`agents dispatch`): task, route, usage, log tail; Show result and Cancel actions.
 - Background shells: command and the last 40 lines of output.
 
 Data comes from `claude-code agents tree --format json`, polled only while the view is visible.

@@ -60,7 +60,7 @@ package. The first split is 3 to 5 partitions at most 3 levels below their commo
 again until every chunk covers at most 15; the `large: N packages; queued as C chunks in W waves` line under `mode:` is
 informational, and JSON carries `chunks` and `waves`. `--run "<task>"` dispatches one leaf per chunk, a wave at a time
 sized by the in-flight cap (`wave i/n: k chunks` on stderr; a failed chunk is reported and later waves still run)
-and waits (`--agent`, `--overlay` as on `agents ask`: `skills/subagent-workflows/references/agent-verbs.md`,
+and waits (`--agent`, `--overlay` as on `agents dispatch`: `skills/subagent-workflows/references/agent-verbs.md`,
 overlay keys `rules/overlay.md`). When the computed mode is `direct`, `--run` dispatches nothing.
 Whether edits go in git worktrees is a third, separate choice, made the same way for both modes: the rule's Worktrees
 section decides it from `WORKTREE_MODE` (lanes by default).
@@ -93,7 +93,7 @@ section decides it from `WORKTREE_MODE` (lanes by default).
 6. **Dispatch:** `skills/subagent-workflows/SKILL.md`; `claude-code worktree create` per Topology when Worktrees
    allows lanes. Output: completed sub-tasks; gate: each leaf has handed back. Databricks arm: R20;
    shapes: `skills/subagent-workflows/references/patterns.md`. Plan task ids (`Phase W.k`, Terms above) run in waves
-   with `claude-code agents ask --waves <plan>` (the verb makes no commit of its own; lane commits follow Worktrees;
+   with `claude-code agents dispatch --waves <plan>` (the verb makes no commit of its own; lane commits follow Worktrees;
    `skills/subagent-workflows/references/agent-verbs.md`).
 7. **Lane gate:** in each lane, build, vet, lint, then the review loop on the lane diff; simplify in round 1
    (`rules/quality.md` → Completion). Output: review-clean lane; gate: clean ledger.

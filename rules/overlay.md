@@ -9,12 +9,12 @@ paths:
 
 The one overlay key catalogue (R36) for launch and dispatch. Runner, dispatch and authoring rules: `rules/agent.md`.
 
-`agents ask --overlay`, `gateway --overlay` or vault `COWORKER_OVERLAY` take one flat schema-2 JSON document (private
+`agents dispatch --overlay`, `gateway --overlay` or vault `COWORKER_OVERLAY` take one flat schema-2 JSON document (private
 regular file ≤64 KiB, inline JSON or `-`). Typed unknown keys stop with a named-key error; stored unknown keys warn
 and drop; invalid values stop except malformed optional caps, which use defaults. Source precedence (never merged):
 `--overlay` > run `COWORKER_OVERLAY` > vault default (top level only); typed flags override inherited/stored keys, and
 a typed flag differing from an explicit `--overlay` value conflicts (exit 2). Route unit: explicit `provider` and
-`profile` travel together with `endpoint` (pool pick is overlay `profile: auto`; `ask --profile auto` and `label`
+`profile` travel together with `endpoint` (pool pick is overlay `profile: auto`; `dispatch --profile auto` and `label`
 refuse it; a provider without profiles may be selected alone by flag). `providers` vault overlay `routing.modelRoutes`
 (replaces the whole map) + `routing.pool` (`claude`, `native`, `hybrid`, `databricks`, `auto`) drive `agent.TierPool` /
 `PickTierSlot` / `ResolveTier` (`providers.md` → Tier classifier order). Children derive by copy (`Overlay.Derive`),
