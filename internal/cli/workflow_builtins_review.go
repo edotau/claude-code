@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -320,6 +321,18 @@ func runReviewRunBuiltin(
 		Repo: in.Repo, Base: in.Base, Head: in.Head, AuthorFamily: in.AuthorFamily,
 		Bar: bar, MaxFindings: maxF, Families: in.Families, Focus: in.Focus,
 		Rounds: in.Rounds, NoLLM: in.NoLLM, FinalPhase: in.Final,
+		ReviewerTimeout: 3 * time.Minute,
+		Limiter:         workflow.LimiterFromContext(ctx),
+		OnEvent: func(ev loop.ReviewEvent) {
+			workflow.EmitEvent(ctx, workflow.StreamEvent{
+				Kind:      workflow.EventStageDelta,
+				Stage:     firstNonEmpty(ev.Stage, "review"),
+				Delta:     formatReviewEventDelta(ev),
+				ElapsedMS: ev.ElapsedMS,
+				Error:     ev.Error,
+				At:        ev.At,
+			})
+		},
 	}
 	var pre *reviewPreflight
 	if repo, repoErr := resolveRepoOrErr(in.Repo); repoErr == nil && in.Base != "" {
@@ -351,4 +364,14 @@ func buildReviewRunOut(review subagents.Review) reviewRunOut {
 		out.Converged = out.Verdict == string(status.ReviewShip) && out.OpenCount == 0
 	}
 	return out
+}
+
+func formatReviewEventDelta(ev loop.ReviewEvent) string {
+	if ev.Family != "" {
+		return ev.Kind + " " + ev.Family + "/" + ev.Lens + " (" + string(ev.Verdict) + ")"
+	}
+	if ev.Verdict != "" {
+		return ev.Kind + " (" + string(ev.Verdict) + ")"
+	}
+	return ev.Kind
 }

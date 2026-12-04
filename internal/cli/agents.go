@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -422,6 +423,18 @@ type dispatchPreview struct {
 	ViaPlans  []route.RoutePlan       `json:"via_plans,omitempty"`
 }
 
+// warnSelfRelay emits a report-only warning when an active dispatch relays back to its own agent (R40: never blocks).
+func warnSelfRelay(w io.Writer, agent string) {
+	id := strings.TrimSpace(os.Getenv(dispatchIDEnv))
+	target := strings.ToLower(strings.TrimSpace(agent))
+	if id == "" || target == "" {
+		return
+	}
+	if strings.HasSuffix(strings.ToLower(id), "-"+target) {
+		fmt.Fprintf(w, "warning: self-relay detected (%s=%s matches --agent %s)\n", dispatchIDEnv, id, target)
+	}
+}
+
 func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
 	ctx, stop := cancelOnSignal(ctx)
 	defer stop()
@@ -439,6 +452,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
 		usageLine(agentsDispatchLine)(streams.Err)
 		return ExitUsage
 	}
+	warnSelfRelay(streams.Err, df.agent)
 	in, err := loadPickInput(ctx, df.agent, withProfileProvider(ctx, df.rf))
 	if err != nil {
 		return failRuntime(streams, "agents dispatch", err)

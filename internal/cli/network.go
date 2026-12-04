@@ -7,9 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
-	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/tools/browser"
 	"github.com/edotau/claude-code/internal/tools/toolset"
 	"github.com/edotau/claude-code/internal/tools/web"
@@ -74,13 +72,9 @@ func networkFlags(name string) (*flag.FlagSet, *string) {
 	return fs, fs.String("format", "text", "output format (text|json)")
 }
 
-// callWebTool invokes any web FunctionTool through a toolset.Registry with retry on transient/429/timeout failures.
-func callWebTool(ctx context.Context, tool capability.FunctionTool, args map[string]any) (map[string]any, error) {
-	reg := toolset.NewRegistry(toolset.WithMiddleware(toolset.WithRetry(2, 200*time.Millisecond)))
-	if err := reg.Register(tool); err != nil {
-		return nil, err
-	}
-	return reg.CallTool(ctx, tool.Name(), args)
+// callWebTool invokes a registered web tool through the shared toolset.Registry (bounded, cached, retried).
+func callWebTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+	return sharedToolRegistry().CallTool(ctx, name, args)
 }
 
 func failWebError(streams IO, verb string, err error) int {

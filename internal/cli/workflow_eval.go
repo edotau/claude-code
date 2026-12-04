@@ -45,8 +45,9 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	if err != nil {
 		return failRuntime(streams, "workflow eval", err)
 	}
-	eng := newWorkflowEvalEngine(gb, *workdir)
-	outputs, allPassed, err := executeEvalDocs(ctx, eng, docs, *mode, *compare, *save)
+	eng, stepExec, closeEval := newWorkflowEvalEngine(gb, *workdir)
+	defer closeEval()
+	outputs, allPassed, err := executeEvalDocs(ctx, eng, stepExec, docs, *mode, *compare, *save)
 	if err != nil {
 		return failRuntime(streams, "workflow eval", err)
 	}
@@ -102,24 +103,25 @@ func discoverEvalDocs() ([]*skilldoc.Doc, error) {
 	return docs, nil
 }
 
-func newWorkflowEvalEngine(gb GraphBackend, workdir string) *workflow.Engine {
-	if strings.TrimSpace(workdir) == "" {
-		if repo, err := paths.RepoRoot(""); err == nil {
-			workdir = repo
-		} else {
-			workdir, _ = os.Getwd()
-		}
-	}
-	return &workflow.Engine{
+func newWorkflowEvalEngine(gb GraphBackend, workdir string) (*workflow.Engine, workflow.Executor, func()) {
+	workdir = resolveWorkflowWorkdir(workdir)
+	sharedMem, closeMem := openWorkflowMemory("")
+	stepExec := &cliStepExecutor{}
+	eng := &workflow.Engine{
 		Base:        subagents.LaunchSpec{Workdir: workdir},
 		Concurrency: 5,
+		Memory:      sharedMem,
+		Tools:       sharedToolRegistry(),
+		Resolve:     cliRouteResolver,
 		Builtins:    defaultWorkflowBuiltins(gb).Handlers(),
 		Load:        func(_ context.Context, name string) (*skilldoc.Doc, error) { return loadWorkflowDoc(name) },
 	}
+	return eng, stepExec, func() { stepExec.Close(); closeMem() }
 }
 
 func executeEvalDocs(
-	ctx context.Context, eng *workflow.Engine, docs []*skilldoc.Doc, mode, compare string, save bool,
+	ctx context.Context, eng *workflow.Engine, exec workflow.Executor,
+	docs []*skilldoc.Doc, mode, compare string, save bool,
 ) ([]evalRunOutput, bool, error) {
 	stateDir := paths.StateDir()
 	outputs := make([]evalRunOutput, 0, len(docs))
@@ -130,7 +132,7 @@ func executeEvalDocs(
 		if compare == "last" {
 			prev, hasPrev, _ = workflow.LoadLatestEval(stateDir, doc.Name)
 		}
-		rep, err := eng.RunEval(ctx, doc, mode, nil)
+		rep, err := eng.RunEval(ctx, doc, mode, exec)
 		if err != nil {
 			return nil, false, err
 		}

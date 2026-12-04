@@ -274,7 +274,7 @@ func runMemoryStale(ctx context.Context, args []string, streams IO) int {
 	defer func() { _ = store.Close() }()
 
 	svc := codegraph.NewService(paths.StateDir())
-	stale, err := store.CheckStale(ctx, svc, resolveRepoRoot(rootFlag))
+	stale, err := store.MarkStale(ctx, svc, resolveRepoRoot(rootFlag))
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code memory stale: %v\n", err)
 		return ExitRuntime
@@ -583,7 +583,7 @@ func runMemoryUpdate(ctx context.Context, args []string, streams IO) int {
 		return failRuntime(streams, "memory update", err)
 	}
 	svc := codegraph.NewService(paths.StateDir())
-	if report.Stale, err = store.CheckStale(ctx, svc, resolveRepoRoot(firstNonEmpty(*rootFlag, *cwdFlag))); err != nil {
+	if report.Stale, err = store.MarkStale(ctx, svc, resolveRepoRoot(firstNonEmpty(*rootFlag, *cwdFlag))); err != nil {
 		return failRuntime(streams, "memory update", err)
 	}
 	report.Stale = nonNilSlice(report.Stale)
@@ -654,7 +654,7 @@ func buildMeditateReport(ctx context.Context, store *bank.Store, dryRun bool, ro
 	if dryRun {
 		report.StaleCount, err = store.StaleCount(ctx)
 	} else if _, err = store.Reindex(ctx); err == nil {
-		report.Stale, err = store.CheckStale(ctx, codegraph.NewService(paths.StateDir()), root)
+		report.Stale, err = store.MarkStale(ctx, codegraph.NewService(paths.StateDir()), root)
 		report.StaleCount = len(report.Stale)
 	}
 	if err != nil {

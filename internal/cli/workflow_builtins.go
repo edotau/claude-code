@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/flow/lane/gate"
@@ -18,13 +19,119 @@ import (
 	"github.com/edotau/claude-code/internal/flow/plan"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/browser"
+	"github.com/edotau/claude-code/internal/tools/skilldoc"
+	"github.com/edotau/claude-code/internal/tools/toolset"
 	"github.com/edotau/claude-code/internal/tools/web"
 )
 
-const webCacheTTL = 5 * time.Minute
+const (
+	webCacheTTL       = 5 * time.Minute
+	sharedToolTimeout = 30 * time.Second
+	sharedToolMaxConc = 8
+	sharedToolCacheN  = 128
+)
 
-// defaultWorkflowBuiltins binds typed graph, lane, web, and memory builtins onto one shared Registry.
+var (
+	sharedToolsOnce sync.Once
+	sharedToolsReg  *toolset.Registry
+)
+
+// sharedToolRegistry returns the singleton lazy-loaded toolset.Registry shared across CLI and workflows.
+func sharedToolRegistry() *toolset.Registry {
+	sharedToolsOnce.Do(func() {
+		reg := toolset.NewRegistry(
+			toolset.WithTimeout(sharedToolTimeout),
+			toolset.WithMaxConcurrentTools(sharedToolMaxConc),
+			toolset.WithToolCaching(webCacheTTL, sharedToolCacheN),
+			toolset.WithMiddleware(toolset.WithRetry(2, 200*time.Millisecond)),
+		)
+		registerSharedTools(reg)
+		sharedToolsReg = reg
+	})
+	return sharedToolsReg
+}
+
+func registerSharedTools(reg *toolset.Registry) {
+	pool := &webCachePool{entries: map[string]*web.CachedSearcher{}}
+	registerLazyFuncTool(reg, web.NewSearchTool(nil).Spec(), func() (capability.FunctionTool, error) {
+		return providerWebSearchTool{pool: pool}, nil
+	})
+	registerLazyFuncTool(reg, web.NewResearchTool(nil, nil).Spec(), func() (capability.FunctionTool, error) {
+		return providerWebResearchTool{pool: pool}, nil
+	})
+	registerLazyFuncTool(reg, web.NewFetchTool(nil).Spec(), func() (capability.FunctionTool, error) {
+		return web.NewFetchTool(nil), nil
+	})
+	registerLazyFuncTool(reg, browser.NewStatusTool().Spec(), func() (capability.FunctionTool, error) {
+		return browser.NewStatusTool(), nil
+	})
+	registerLazyFuncTool(reg, browser.NewProbeTool().Spec(), func() (capability.FunctionTool, error) {
+		return browser.NewProbeTool(), nil
+	})
+	registerLazyFuncTool(reg, browser.NewOpenTool().Spec(), func() (capability.FunctionTool, error) {
+		return browser.NewOpenTool(), nil
+	})
+	registerSharedMemoryAndAnalyzeTools(reg)
+}
+
+func registerSharedMemoryAndAnalyzeTools(reg *toolset.Registry) {
+	registerLazyFuncTool(reg, bank.NewRecallTool(nil).Spec(), func() (capability.FunctionTool, error) {
+		return bank.NewRecallTool(workflow.MemoryFromContext), nil
+	})
+	registerLazyFuncTool(reg, bank.NewReindexTool().Spec(), func() (capability.FunctionTool, error) {
+		return bank.NewReindexTool(), nil
+	})
+	registerLazyFuncTool(reg, bank.NewStaleTool().Spec(), func() (capability.FunctionTool, error) {
+		return bank.NewStaleTool(workflow.MemoryFromContext), nil
+	})
+	registerLazyFuncTool(reg, bank.NewRememberTool(nil).Spec(), func() (capability.FunctionTool, error) {
+		return bank.NewRememberTool(workflow.WorkingMemoryFromContext), nil
+	})
+	registerLazyFuncTool(reg, analyze.NewCheckMarkdownTool().Spec(), func() (capability.FunctionTool, error) {
+		return analyze.NewCheckMarkdownTool(), nil
+	})
+	registerLazyFuncTool(reg, analyze.NewCheckPlansTool().Spec(), func() (capability.FunctionTool, error) {
+		return analyze.NewCheckPlansTool(), nil
+	})
+}
+
+func registerLazyFuncTool(
+	reg *toolset.Registry, spec capability.ToolSpec, loader func() (capability.FunctionTool, error),
+) {
+	_ = reg.RegisterLazy(spec, loader)
+}
+
+type providerWebSearchTool struct{ pool *webCachePool }
+
+func (providerWebSearchTool) Name() string                  { return web.ToolNameSearch }
+func (providerWebSearchTool) Spec() capability.ToolSpec     { return web.NewSearchTool(nil).Spec() }
+func (providerWebSearchTool) InputSchema() map[string]any   { return web.NewSearchTool(nil).InputSchema() }
+func (t providerWebSearchTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
+	provider, _ := args["provider"].(string)
+	searcher, err := t.pool.get(ctx, provider)
+	if err != nil {
+		return nil, err
+	}
+	return web.NewSearchTool(searcher).Call(ctx, args)
+}
+
+type providerWebResearchTool struct{ pool *webCachePool }
+
+func (providerWebResearchTool) Name() string                  { return web.ToolNameResearch }
+func (providerWebResearchTool) Spec() capability.ToolSpec     { return web.NewResearchTool(nil, nil).Spec() }
+func (providerWebResearchTool) InputSchema() map[string]any   { return web.NewResearchTool(nil, nil).InputSchema() }
+func (t providerWebResearchTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
+	provider, _ := args["provider"].(string)
+	searcher, err := t.pool.get(ctx, provider)
+	if err != nil {
+		return nil, err
+	}
+	return web.NewResearchTool(searcher, nil).Call(ctx, args)
+}
+
+// defaultWorkflowBuiltins binds typed graph, lane, plan, review, and shared FunctionTool builtins onto one Registry.
 func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	if gb == nil {
 		gb = defaultGraphBackend()
@@ -32,12 +139,19 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	reg := workflow.NewRegistry()
 	registerGraphBuiltins(reg, gb)
 	registerLaneBuiltins(reg)
-	registerWebBuiltins(reg)
-	registerBrowserBuiltins(reg)
-	registerMemoryBuiltins(reg)
+	registerSharedToolsetBuiltins(reg, sharedToolRegistry())
 	registerPlanBuiltins(reg)
 	registerReviewBuiltins(reg, gb)
 	return reg
+}
+
+func registerSharedToolsetBuiltins(reg *workflow.Registry, tools *toolset.Registry) {
+	for _, spec := range tools.List() {
+		name := spec.Name
+		reg.Register(name, spec.Description, func(ctx context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
+			return tools.CallTool(ctx, name, map[string]any(vars))
+		})
+	}
 }
 
 type graphSplitIn struct {
@@ -357,24 +471,6 @@ func buildTrainOut(res train.Result, lane string) laneTrainOut {
 	return out
 }
 
-type webSearchIn struct {
-	Query          string   `json:"query"`
-	MaxResults     int      `json:"max_results"`
-	Topic          string   `json:"topic"`
-	Depth          string   `json:"depth"`
-	IncludeDomains []string `json:"include_domains"`
-	ExcludeDomains []string `json:"exclude_domains"`
-	IncludeAnswer  bool     `json:"include_answer"`
-	Provider       string   `json:"provider"`
-}
-
-type webResearchIn struct {
-	webSearchIn
-	FetchTop      int `json:"fetch_top"`
-	MaxPageBytes  int `json:"max_page_bytes"`
-	MaxTotalBytes int `json:"max_total_bytes"`
-}
-
 type webCachePool struct {
 	mu      sync.Mutex
 	entries map[string]*web.CachedSearcher
@@ -404,50 +500,6 @@ func (p *webCachePool) get(ctx context.Context, provider string) (web.Searcher, 
 	p.entries[key] = created
 	p.mu.Unlock()
 	return created, nil
-}
-
-func registerWebBuiltins(reg *workflow.Registry) {
-	pool := &webCachePool{entries: map[string]*web.CachedSearcher{}}
-	workflow.RegisterTool(reg, web.NewFetchTool(nil))
-	workflow.RegisterTyped(reg, web.ToolNameSearch, web.NewSearchTool(nil).Spec().Description,
-		func(ctx context.Context, in webSearchIn) (map[string]any, error) {
-			searcher, err := pool.get(ctx, in.Provider)
-			if err != nil {
-				return nil, err
-			}
-			return callWebTool(ctx, web.NewSearchTool(searcher), in.toSearchArgs())
-		})
-	workflow.RegisterTyped(reg, web.ToolNameResearch, web.NewResearchTool(nil, nil).Spec().Description,
-		func(ctx context.Context, in webResearchIn) (map[string]any, error) {
-			searcher, err := pool.get(ctx, in.Provider)
-			if err != nil {
-				return nil, err
-			}
-			args := in.toSearchArgs()
-			args["fetch_top"] = in.FetchTop
-			args["max_page_bytes"] = in.MaxPageBytes
-			args["max_total_bytes"] = in.MaxTotalBytes
-			return callWebTool(ctx, web.NewResearchTool(searcher, nil), args)
-		})
-}
-
-func (in webSearchIn) toSearchArgs() map[string]any {
-	return map[string]any{
-		"query": in.Query, "max_results": in.MaxResults, "topic": in.Topic, "search_depth": in.Depth,
-		"include_domains": in.IncludeDomains, "exclude_domains": in.ExcludeDomains, "include_answer": in.IncludeAnswer,
-	}
-}
-
-func registerBrowserBuiltins(reg *workflow.Registry) {
-	workflow.RegisterTool(reg, browser.NewStatusTool())
-	workflow.RegisterTool(reg, browser.NewProbeTool())
-	workflow.RegisterTool(reg, browser.NewOpenTool())
-}
-
-func registerMemoryBuiltins(reg *workflow.Registry) {
-	workflow.RegisterTool(reg, bank.NewRecallTool(workflow.MemoryFromContext))
-	workflow.RegisterTool(reg, bank.NewReindexTool())
-	workflow.RegisterTool(reg, bank.NewStaleTool())
 }
 
 type planArchiveIn struct {

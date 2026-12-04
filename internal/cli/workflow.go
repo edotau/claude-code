@@ -10,13 +10,20 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
+	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
@@ -34,7 +41,10 @@ func NewWorkflowVerb(gb GraphBackend) Verb {
 	}
 }
 
-var workflowValueFlags = []string{"format", "var", "workdir", "concurrency", "mode", "compare", "max-iter", "until"}
+var workflowValueFlags = []string{
+	"format", "var", "workdir", "concurrency", "mode", "compare", "max-iter", "until",
+	"timeout", "buffer-size", "session",
+}
 
 func runWorkflow(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
@@ -137,9 +147,11 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams IO) int {
 }
 
 func inspectWorkflowDoc(doc *skilldoc.Doc, builtins map[string]workflow.Handler) workflowInspectReport {
+	tools := sharedToolRegistry()
 	rep := workflowInspectReport{Name: doc.Name, Dir: doc.Dir, Stages: make([]workflowStageInspect, 0, len(doc.Stages))}
 	for _, st := range doc.Stages {
-		registered := st.Kind != skilldoc.StageBuiltin || builtins[st.Use] != nil
+		_, inTools := tools.Spec(st.Use)
+		registered := st.Kind != skilldoc.StageBuiltin || builtins[st.Use] != nil || inTools
 		if !registered {
 			rep.Missing = append(rep.Missing, st.Use)
 		}
@@ -156,6 +168,10 @@ type workflowRunOpts struct {
 	maxIter     int
 	until       string
 	format      string
+	timeout     time.Duration
+	textOnly    bool
+	bufferSize  int
+	session     string
 }
 
 func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
@@ -167,6 +183,10 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.IntVar(&opts.concurrency, "concurrency", 5, "max concurrent stages")
 	fs.IntVar(&opts.maxIter, "max-iter", 1, "max loop iterations (>1 loops until converged, --until, or no progress)")
 	fs.StringVar(&opts.until, "until", "", "exit-loop condition (e.g. 'review.verdict == \"SHIP\"')")
+	fs.DurationVar(&opts.timeout, "timeout", 0, "wall-clock timeout for workflow execution")
+	fs.BoolVar(&opts.textOnly, "text-only", false, "omit verbose payloads and tool events in --format stream")
+	fs.IntVar(&opts.bufferSize, "buffer-size", 64, "stream event channel buffer size")
+	fs.StringVar(&opts.session, "session", "", "optional persistent working-memory session ID")
 	var rawVars multiStringFlag
 	fs.Var(&rawVars, "var", "input variable as key=value (repeatable; JSON literals parsed)")
 	pos, code := parseFlags(fs, args, streams, printWorkflowUsage)
@@ -200,23 +220,117 @@ func executeWorkflowDoc(
 	opts workflowRunOpts, streams IO,
 ) int {
 	workdir := resolveWorkflowWorkdir(opts.workdir)
-	sharedMem, closeMem := openWorkflowMemory()
+	sharedMem, closeMem := openWorkflowMemory(opts.session)
 	defer closeMem()
+	stepExec := &cliStepExecutor{}
+	defer stepExec.Close()
+	if strings.TrimSpace(opts.session) != "" {
+		ctx = workflow.WithSession(ctx, opts.session)
+	}
 	eng := &workflow.Engine{
 		Base:        subagents.LaunchSpec{Workdir: workdir},
 		Concurrency: opts.concurrency,
+		Timeout:     opts.timeout,
 		Memory:      sharedMem,
+		Tools:       sharedToolRegistry(),
+		Resolve:     cliRouteResolver,
 		Builtins:    defaultWorkflowBuiltins(gb).Handlers(),
 		Load:        func(_ context.Context, name string) (*skilldoc.Doc, error) { return loadWorkflowDoc(name) },
 	}
 	if opts.maxIter > 1 {
-		return executeWorkflowLoop(ctx, eng, doc, vars, opts, streams)
+		return executeWorkflowLoop(ctx, eng, doc, vars, stepExec, opts, streams)
 	}
 	if opts.format == "stream" {
-		return streamWorkflowRun(ctx, eng, doc, vars, streams)
+		return streamWorkflowRun(ctx, eng, doc, vars, stepExec, opts, streams)
 	}
-	rep, err := eng.Run(ctx, doc, vars, nil)
+	rep, err := eng.Run(ctx, doc, vars, stepExec)
 	return renderSingleWorkflowExit(rep, err, opts.format, streams)
+}
+
+// cliStepExecutor lazily creates a driver registry on first agent stage and bridges live driver events.
+type cliStepExecutor struct {
+	mu       sync.Mutex
+	reg      *drivers.Registry
+	closeReg func()
+}
+
+func (e *cliStepExecutor) drivers() (*drivers.Registry, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.reg != nil {
+		return e.reg, nil
+	}
+	reg, closeReg, err := newDriverRegistry()
+	if err != nil {
+		return nil, err
+	}
+	e.reg, e.closeReg = reg, closeReg
+	return reg, nil
+}
+
+func (e *cliStepExecutor) Close() {
+	e.mu.Lock()
+	fn := e.closeReg
+	e.reg, e.closeReg = nil, nil
+	e.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+func (e *cliStepExecutor) RunStep(ctx context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
+	return e.RunStepStream(ctx, spec, nil)
+}
+
+func (e *cliStepExecutor) RunStepStream(
+	ctx context.Context, spec subagents.LaunchSpec, onMsg func(subagents.StreamMsg),
+) (subagents.Completion, error) {
+	reg, err := e.drivers()
+	if err != nil {
+		return subagents.Completion{}, err
+	}
+	if spec.Trace.Dispatch == "" {
+		spec.Trace.Dispatch = newDispatchID(spec.Route.Agent, time.Now())
+	}
+	if len(spec.Env) == 0 {
+		spec.Env = append(os.Environ(), dispatchIDEnv+"="+string(spec.Trace.Dispatch))
+	}
+	var sink dispatchexec.Sink
+	if onMsg != nil {
+		sink = func(env event.StreamEnvelope) { onMsg(env.StreamMsg) }
+	}
+	res, err := dispatchexec.New(dispatchDir(), reg, sink).WithPrepare(prepareDispatchHop).Run(
+		ctx, spec, []route.Resolved{spec.Route},
+	)
+	return res.Completion, err
+}
+
+func cliRouteResolver(ctx context.Context, overlay route.Overlay) (route.Resolved, error) {
+	agent := string(overlay.Agent)
+	if agent == "" {
+		agent = string(route.AgentClaude)
+	}
+	rf := resolveFlags{
+		provider: string(overlay.Provider),
+		profile:  string(overlay.Profile),
+		model:    string(overlay.Model),
+		runner:   string(overlay.Runner),
+		tier:     string(overlay.Tier),
+		effort:   string(overlay.Effort),
+		pool:     string(overlay.Pool),
+		fallback: string(overlay.Fallback),
+		direct:   overlay.Direct,
+		task:     "workflow stage",
+	}
+	in, err := loadPickInput(ctx, agent, withProfileProvider(ctx, rf))
+	if err != nil {
+		return route.Resolved{}, err
+	}
+	plan, err := pick.Plan(in)
+	if err != nil || len(plan.Hops) == 0 {
+		return route.Resolved{}, fmt.Errorf("no route: %s", firstNonEmpty(plan.Reason, "no hop"))
+	}
+	return plan.Hops[0].Route, nil
 }
 
 func resolveWorkflowWorkdir(workdir string) string {
@@ -230,13 +344,34 @@ func resolveWorkflowWorkdir(workdir string) string {
 	return cwd
 }
 
-func openWorkflowMemory() (memo.Store, func()) {
+func openWorkflowMemory(sessionID string) (memo.Store, func()) {
+	var base memo.Store
+	closeBase := func() {}
 	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {
 		if store, err := bank.OpenReadOnly(memDir, dbPath); err == nil {
-			return store, func() { _ = store.Close() }
+			base = store
+			closeBase = func() { _ = store.Close() }
 		}
 	}
-	return nil, func() {}
+	sessionDir := ""
+	if strings.TrimSpace(sessionID) != "" {
+		sessionDir = filepath.Join(paths.StateDir(), "memory", "sessions")
+	}
+	return bank.NewWorkingMemory(base, sessionDir), closeBase
+}
+
+func buildWorkflowStreamOpts(opts workflowRunOpts) []workflow.StreamOption {
+	var out []workflow.StreamOption
+	if opts.bufferSize > 0 {
+		out = append(out, workflow.WithBufferSize(opts.bufferSize))
+	}
+	if opts.textOnly {
+		out = append(out, workflow.WithTextOnly())
+	}
+	if opts.timeout > 0 {
+		out = append(out, workflow.WithStreamTimeout(opts.timeout))
+	}
+	return out
 }
 
 func renderSingleWorkflowExit(rep workflow.RunReport, err error, format string, streams IO) int {
@@ -261,7 +396,7 @@ func renderSingleWorkflowExit(rep workflow.RunReport, err error, format string, 
 
 func executeWorkflowLoop(
 	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, vars workflow.Vars,
-	opts workflowRunOpts, streams IO,
+	exec workflow.Executor, opts workflowRunOpts, streams IO,
 ) int {
 	var conds []workflow.LoopCondition
 	if strings.TrimSpace(opts.until) != "" {
@@ -272,7 +407,36 @@ func executeWorkflowLoop(
 		conds = append(conds, u)
 	}
 	conds = append(conds, workflow.StopOnSamePatch())
-	loopRep, err := eng.RunLoop(ctx, doc, vars, nil, opts.maxIter, workflow.CombineConditions(conds...))
+	combined := workflow.CombineConditions(conds...)
+	if opts.format == "stream" {
+		return streamWorkflowLoop(ctx, eng, doc, vars, exec, opts, combined, streams)
+	}
+	loopRep, err := eng.RunLoop(ctx, doc, vars, exec, opts.maxIter, combined)
+	return renderLoopWorkflowExit(doc.Name, loopRep, err, opts, streams)
+}
+
+func streamWorkflowLoop(
+	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, vars workflow.Vars,
+	exec workflow.Executor, opts workflowRunOpts, cond workflow.LoopCondition, streams IO,
+) int {
+	stream := eng.RunLoopStream(ctx, doc, vars, exec, opts.maxIter, cond, buildWorkflowStreamOpts(opts)...)
+	enc := json.NewEncoder(streams.Out)
+	for ev := range stream.Chunks() {
+		_ = enc.Encode(ev)
+	}
+	rep, err := stream.Wait()
+	if err != nil {
+		return failRuntime(streams, "workflow run", err)
+	}
+	if rep.Last.Status != status.WorkPassed {
+		return ExitRuntime
+	}
+	return ExitOK
+}
+
+func renderLoopWorkflowExit(
+	name string, loopRep workflow.LoopReport, err error, opts workflowRunOpts, streams IO,
+) int {
 	switch opts.format {
 	case "json":
 		if code := writeJSONExit(streams, loopRep); code != ExitOK {
@@ -284,7 +448,7 @@ func executeWorkflowLoop(
 			loopRep.Iterations, opts.maxIter, loopRep.Converged, loopRep.StopReason)
 	default:
 		fmt.Fprintf(streams.Out, "workflow loop %s: %d/%d iterations (converged=%t, reason=%s)\n",
-			doc.Name, loopRep.Iterations, opts.maxIter, loopRep.Converged, loopRep.StopReason)
+			name, loopRep.Iterations, opts.maxIter, loopRep.Converged, loopRep.StopReason)
 		printWorkflowReport(streams.Out, loopRep.Last)
 	}
 	if err != nil {
@@ -296,8 +460,11 @@ func executeWorkflowLoop(
 	return ExitOK
 }
 
-func streamWorkflowRun(ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, vars workflow.Vars, streams IO) int {
-	stream := eng.RunStream(ctx, doc, vars, nil)
+func streamWorkflowRun(
+	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, vars workflow.Vars,
+	exec workflow.Executor, opts workflowRunOpts, streams IO,
+) int {
+	stream := eng.RunStream(ctx, doc, vars, exec, buildWorkflowStreamOpts(opts)...)
 	enc := json.NewEncoder(streams.Out)
 	for ev := range stream.Chunks() {
 		_ = enc.Encode(ev)
