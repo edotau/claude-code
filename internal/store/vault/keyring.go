@@ -37,9 +37,9 @@ const (
 	securityNotFound = 44
 )
 
-// A vault_id is exactly what newMeta mints and a kid is k<n>; both end up in keyring account names.
+// A vault_id is lowercase hex (newMeta mints 32 digits) and a kid is k<n>; both end up in keyring account names.
 var (
-	vaultIDPattern = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	vaultIDPattern = regexp.MustCompile(`^[0-9a-f]{16,64}$`)
 	kidPattern     = regexp.MustCompile(`^k[1-9][0-9]{0,8}$`)
 )
 
@@ -55,7 +55,7 @@ func KeyringAccount(vaultID, kid string) string {
 	return keyringPrefix + vaultID + "-" + kid
 }
 
-// legacyAccount is where a k1 key was stored before accounts carried the kid; it is read, never written.
+// legacyAccount is where the key was stored before accounts carried the kid; it is read, never written.
 func legacyAccount(vaultID string) string {
 	return keyringPrefix + vaultID
 }
@@ -81,7 +81,8 @@ func (p *defaultKeyProvider) Get(ctx context.Context, vaultID, kid string) ([]by
 		return key, KeyEnv, nil
 	}
 	key, err := keyringLookup(ctx, KeyringAccount(vaultID, kid))
-	if errors.Is(err, ErrKeyNotFound) && kid == FirstKID {
+	// Any kid may sit under the legacy name: rotation used to overwrite that one item in place.
+	if errors.Is(err, ErrKeyNotFound) {
 		key, err = keyringLookup(ctx, legacyAccount(vaultID))
 	}
 	if err == nil {
@@ -117,10 +118,10 @@ func (p *defaultKeyProvider) Put(ctx context.Context, vaultID, kid string, key [
 	}
 }
 
-// checkKeyID guards every keyring boundary: anything but 32 lowercase hex and k<n> could reshape a keyring command.
+// checkKeyID guards every keyring boundary: anything but lowercase hex and k<n> could reshape a keyring command.
 func checkKeyID(vaultID, kid string) error {
 	if !vaultIDPattern.MatchString(vaultID) {
-		return fmt.Errorf("vault: vault_id %q is not 32 lowercase hex characters", vaultID)
+		return fmt.Errorf("vault: vault_id %q is not 16 to 64 lowercase hex characters", vaultID)
 	}
 	if !kidPattern.MatchString(kid) {
 		return fmt.Errorf("vault: kid %q is not k<n>", kid)

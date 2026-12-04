@@ -9,7 +9,7 @@ import (
 )
 
 // sqliteSchemaVersion numbers the index layout; it moves independently of the UsageRow SchemaVersion.
-const sqliteSchemaVersion = 1
+const sqliteSchemaVersion = 2
 
 const schemaV1 = `
 CREATE TABLE IF NOT EXISTS usage_rows (
@@ -35,9 +35,7 @@ CREATE TABLE IF NOT EXISTS usage_rows (
 	session_id TEXT,
 	duration_ms INTEGER,
 	tries_json TEXT,
-	losses_json TEXT,
-	price_ref TEXT,
-	estimated INTEGER
+	losses_json TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_usage_rows_day ON usage_rows(day);
 CREATE INDEX IF NOT EXISTS idx_usage_rows_provider_profile_day ON usage_rows(provider, profile, day);
@@ -66,9 +64,15 @@ CREATE INDEX IF NOT EXISTS idx_holds_active ON holds(provider, profile, released
 
 var schemaSteps = []sqlite.Step{
 	{
-		Version: sqliteSchemaVersion,
+		Version: 1,
 		Name:    "init_ledger",
 		SQL:     schemaV1,
+	},
+	{
+		// Added as a step, not in schemaV1: an index already at version 1 never re-runs its CREATE TABLE.
+		Version: sqliteSchemaVersion,
+		Name:    "usage_rows_price_ref_estimated",
+		SQL:     "ALTER TABLE usage_rows ADD COLUMN price_ref TEXT;\nALTER TABLE usage_rows ADD COLUMN estimated INTEGER;",
 	},
 }
 

@@ -22,12 +22,8 @@ func PrintSecrets(w io.Writer, label, value string) error {
 	return nil
 }
 
-// interactive duplicates ansi.IsTTY on purpose: rank-0 packages import nothing internal, siblings included.
+// interactive asks the kernel for terminal attributes: /dev/null and other character devices are not terminals.
 func interactive(w io.Writer) bool {
 	f, ok := w.(*os.File)
-	if !ok || f == nil {
-		return false
-	}
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return ok && f != nil && isTerminal(f.Fd())
 }
