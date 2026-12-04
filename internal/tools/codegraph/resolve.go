@@ -79,16 +79,7 @@ func (idx *Index) symbolsNamed(ctx context.Context, ref string) []nodeRow {
 	return rows
 }
 
-// ResolveTargets resolves each target, expanding globs and directory prefixes; misses come back with nearest ids.
-func (idx *Index) ResolveTargets(ctx context.Context, targets []string, includeTests bool) ([]graph.Node, []string) {
-	rows, unresolved := idx.resolveTargets(ctx, targets, includeTests)
-	nodes := make([]graph.Node, 0, len(rows))
-	for _, row := range rows {
-		nodes = append(nodes, row.node)
-	}
-	return nodes, unresolved
-}
-
+// resolveTargets resolves each target, expanding globs and directory prefixes; misses come back with nearest ids.
 func (idx *Index) resolveTargets(ctx context.Context, targets []string, includeTests bool) ([]nodeRow, []string) {
 	var result []nodeRow
 	var unresolved []string

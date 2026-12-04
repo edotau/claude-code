@@ -28,7 +28,7 @@ func (idx *Index) syncHistory(ctx context.Context, opts SyncOptions, report *Syn
 		head = ""
 	}
 	dirty := false
-	if status, err := proc.Git(ctx, idx.root, "status", "--porcelain"); err == nil {
+	if status, err := proc.Git(ctx, idx.root, "--no-optional-locks", "status", "--porcelain"); err == nil {
 		dirty = status != ""
 	}
 	values := map[string]string{metaHead: head, metaDirty: strconv.Itoa(boolInt(dirty))}

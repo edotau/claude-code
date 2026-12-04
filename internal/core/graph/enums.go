@@ -147,8 +147,6 @@ const (
 	ViolCycle       ViolationKind = "cycle"
 	ViolStaleWaiver ViolationKind = "stale_waiver"
 	ViolBlankImport ViolationKind = "blank_import"
-	ViolComplexity  ViolationKind = "complexity"
-	ViolComment     ViolationKind = "comment"
 )
 
 // ViewLevel is the grouping of a roll-up view.

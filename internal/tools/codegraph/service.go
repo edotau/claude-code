@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -123,7 +124,14 @@ func (s *Service) Readme(ctx context.Context, root, readmeFile, rulesPath string
 	switch {
 	case check:
 		diff, err := layers.CheckReadme(readmeFile, rules, built, view)
+		if err == nil && !scanned.scan.Complete {
+			// A partly read tree cannot prove the block current, so the check never reports equal.
+			diff.Equal = false
+			diff.Changed = append(slices.Clone(diff.Changed), scanned.incomplete())
+		}
 		return diff, rendered, false, err
+	case !scanned.scan.Complete:
+		return layers.ReadmeDiff{}, "", false, fmt.Errorf("structure not rendered: %s", scanned.incomplete())
 	case write:
 		changed, err := layers.WriteReadme(readmeFile, rendered)
 		return layers.ReadmeDiff{Equal: !changed}, rendered, changed, err

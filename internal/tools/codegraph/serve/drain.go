@@ -22,24 +22,24 @@ type wireMsg struct {
 	} `json:"params"`
 }
 
-// pending is the set of client request ids that have not been answered yet.
+// pending is the set of client request ids that have not been answered yet; keys are decoded string or number ids.
 type pending struct {
 	mu      sync.Mutex
-	ids     map[string]struct{}
+	ids     map[any]struct{}
 	changed chan struct{}
 }
 
 func newPending() *pending {
-	return &pending{ids: map[string]struct{}{}, changed: make(chan struct{}, 1)}
+	return &pending{ids: map[any]struct{}{}, changed: make(chan struct{}, 1)}
 }
 
-func (p *pending) add(id string) {
+func (p *pending) add(id any) {
 	p.mu.Lock()
 	p.ids[id] = struct{}{}
 	p.mu.Unlock()
 }
 
-func (p *pending) done(id string) {
+func (p *pending) done(id any) {
 	p.mu.Lock()
 	delete(p.ids, id)
 	p.mu.Unlock()
@@ -86,24 +86,34 @@ func decodeLine(line []byte) []wireMsg {
 	return []wireMsg{m}
 }
 
-func idKey(raw json.RawMessage) string {
-	return string(bytes.TrimSpace(raw))
-}
-
-// isSet reports a present, non-null id.
-func isSet(raw json.RawMessage) bool {
-	k := idKey(raw)
-	return k != "" && k != "null"
+// idKey decodes an id the way the SDK does, so "\u0061" and "a" (or 1 and 1.0) name one request; ok is false for none.
+func idKey(raw json.RawMessage) (any, bool) {
+	var value any
+	if len(raw) == 0 || json.Unmarshal(raw, &value) != nil {
+		return nil, false
+	}
+	switch v := value.(type) {
+	case string:
+		return v, true
+	case float64:
+		if v == float64(int64(v)) {
+			return int64(v), true
+		}
+		return v, true
+	}
+	return nil, false
 }
 
 // noteInbound records requests as pending and clears requests the client cancelled, which get no reply.
 func (p *pending) noteInbound(line []byte) {
 	for _, m := range decodeLine(line) {
-		switch {
-		case m.Method == "notifications/cancelled" && isSet(m.Params.RequestID):
-			p.done(idKey(m.Params.RequestID))
-		case m.Method != "" && isSet(m.ID):
-			p.add(idKey(m.ID))
+		if m.Method == "" {
+			continue
+		}
+		if id, ok := idKey(m.Params.RequestID); ok && m.Method == "notifications/cancelled" {
+			p.done(id)
+		} else if id, ok := idKey(m.ID); ok {
+			p.add(id)
 		}
 	}
 }
@@ -111,8 +121,8 @@ func (p *pending) noteInbound(line []byte) {
 // noteOutbound clears requests answered by a response line; server-initiated requests carry a method and are skipped.
 func (p *pending) noteOutbound(line []byte) {
 	for _, m := range decodeLine(line) {
-		if m.Method == "" && isSet(m.ID) {
-			p.done(idKey(m.ID))
+		if id, ok := idKey(m.ID); ok && m.Method == "" {
+			p.done(id)
 		}
 	}
 }

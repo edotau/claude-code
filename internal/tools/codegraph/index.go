@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -159,14 +158,11 @@ func seedDB(ctx context.Context, repoDir, dbPath string) {
 		if !validDB(ctx, candidate) {
 			continue
 		}
-		if err := copyFile(candidate, dbPath); err != nil {
-			_ = os.Remove(dbPath)
+		if err := copyDB(ctx, candidate, dbPath); err != nil {
 			continue
 		}
-		if validDB(ctx, dbPath) {
-			return
-		}
-		_ = os.Remove(dbPath)
+		// A database published first by another process is that process's to judge, so it is never removed here.
+		return
 	}
 }
 
@@ -229,32 +225,25 @@ func dbRoot(ctx context.Context, path string) (string, bool) {
 	return root, true
 }
 
-func copyFile(src, dst string) (err error) {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
+// copyDB publishes a consistent snapshot of src at dst; a dst that already exists is kept and reported as an error.
+func copyDB(ctx context.Context, src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
-	temp, err := os.CreateTemp(filepath.Dir(dst), ".seed-*")
+	dir, err := os.MkdirTemp(filepath.Dir(dst), ".seed-*")
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil {
-			_ = os.Remove(temp.Name())
-		}
-	}()
-	if _, err = io.Copy(temp, in); err != nil {
-		_ = temp.Close()
+	defer os.RemoveAll(dir)
+	temp := filepath.Join(dir, "seed.db")
+	if err := sqlite.Snapshot(ctx, src, temp); err != nil {
 		return err
 	}
-	if err = temp.Close(); err != nil {
-		return err
+	if !validDB(ctx, temp) {
+		return fmt.Errorf("seed from %s is not a current index", src)
 	}
-	return os.Rename(temp.Name(), dst)
+	// Link fails when dst exists, so a database another process created meanwhile is never replaced.
+	return os.Link(temp, dst)
 }
 
 // PruneStaleDBs removes sibling databases whose checkout no longer exists; unreadable or busy files are left alone.
