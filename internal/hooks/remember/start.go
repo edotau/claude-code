@@ -1,0 +1,100 @@
+package remember
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/memo"
+)
+
+// staleScanLimit caps the repo notes SessionStart inspects for stale citations.
+const staleScanLimit = 500
+
+// onStart injects the repo-scoped MEMORY.md excerpt and a report-only stale count; it writes nothing.
+func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.HookDecision, err error) {
+	_, repo := repoOf(in.CWD)
+	var b strings.Builder
+	if raw, readErr := os.ReadFile(filepath.Join(h.opts.MemoryDir, bank.IndexFile)); readErr == nil {
+		if excerpt := strings.TrimRight(indexExcerpt(string(raw), repo, h.opts.IndexBytes), "\n"); excerpt != "" {
+			b.WriteString(excerpt + "\n")
+		}
+	}
+	store, err := h.openRead()
+	if err != nil {
+		return allow(), err
+	}
+	defer closeStore(store, &err)
+	if store != nil {
+		if n, staleErr := repoStale(ctx, store, repo); staleErr == nil && n > 0 {
+			fmt.Fprintf(&b, "\n%d %s notes cite links that no longer resolve (report only): "+
+				"`claude-code memory stale`\n", n, repo)
+		}
+	}
+	b.WriteString(h.meditateStatus())
+	if b.Len() == 0 {
+		return allow(), nil
+	}
+	return withContext("<memory-index>\n" + strings.TrimRight(b.String(), "\n") + "\n</memory-index>"), nil
+}
+
+// indexExcerpt keeps the MEMORY.md header, the Global section and the repo's section, cut on a line within budget.
+func indexExcerpt(raw, repo string, budget int) string {
+	var kept []string
+	keep := true
+	for line := range strings.SplitSeq(raw, "\n") {
+		if title, ok := strings.CutPrefix(line, "## "); ok {
+			title = strings.TrimSpace(title)
+			keep = title == "Global" || (repo != "" && title == repo)
+		}
+		if keep {
+			kept = append(kept, line)
+		}
+	}
+	var b strings.Builder
+	for i, line := range kept {
+		if b.Len()+len(line)+1 > budget {
+			fmt.Fprintf(&b, "- %d more index lines: read MEMORY.md or `claude-code memory recall <terms>`\n", len(kept)-i)
+			break
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// repoStale counts the repo's notes whose links are marked stale; with no repo it counts nothing.
+func repoStale(ctx context.Context, store *bank.Store, repo string) (int, error) {
+	if repo == "" {
+		return 0, nil
+	}
+	res, err := store.Recall(ctx, memo.RecallRequest{Repo: repo, IncludeStale: true, Limit: staleScanLimit})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, hit := range res.Hits {
+		if hit.Stale {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// meditateStatus reports the last meditate pass's stale-link count and whether a pass is due at the next Stop.
+func (h *handler) meditateStatus() string {
+	st, ok := h.readMeditate()
+	var b strings.Builder
+	if ok && st.StaleLinks > 0 {
+		fmt.Fprintf(&b, "\nLast meditate (%s) found %d stale links across the bank (report only).\n",
+			st.LastRun.Format("2006-01-02"), st.StaleLinks)
+	}
+	if h.meditateDue(st, ok) {
+		b.WriteString("Memory meditate is due; it runs at the end of the next turn.\n")
+	}
+	return b.String()
+}
