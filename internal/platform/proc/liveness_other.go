@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -14,7 +15,15 @@ func StartTime(pid int) (string, error) {
 	return "", fmt.Errorf("process start tokens unsupported on %s", runtime.GOOS)
 }
 
+func StartTimeContext(_ context.Context, pid int) (string, error) {
+	return StartTime(pid)
+}
+
 func Alive(pid int, start string) bool {
+	return false
+}
+
+func AliveContext(_ context.Context, pid int, start string) bool {
 	return false
 }
 
