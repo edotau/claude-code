@@ -17,6 +17,8 @@ type Surface string
 
 const SurfaceShim Surface = "shim"
 
+const longChars = "abcdefghijklmnopqrstuvwxyz0123456789-" // characters a logged long option may hold
+
 const (
 	decisionSchema = 2
 	logFlagMax     = 12 // flag names kept per line
@@ -61,23 +63,36 @@ func AppendDecision(path string, d Decision) error {
 	return fsx.AppendLine(path, line, 0o600)
 }
 
-// logFlags keeps flag names only: a value may carry a secret or a path the log must not hold.
+// logFlags keeps option names only: a long name up to "=" in strict shape, a short option cut to its letter.
 func logFlags(args []string) []string {
 	flags := []string{}
 	for _, a := range args {
 		if a == "--" || len(flags) == logFlagMax {
 			break
 		}
-		if !strings.HasPrefix(a, "-") || a == "-" {
-			continue
+		if name := optionName(a); name != "" {
+			flags = append(flags, name)
 		}
-		name, _, _ := strings.Cut(a, "=")
-		if len(name) > logFlagLen {
-			name = name[:logFlagLen]
-		}
-		flags = append(flags, name)
 	}
 	return flags
+}
+
+// optionName is the loggable name of arg, or "" when arg is no recognized option; attached values never survive.
+func optionName(arg string) string {
+	if len(arg) < 2 || arg[0] != '-' {
+		return ""
+	}
+	if arg[1] != '-' {
+		if c := arg[1] | 0x20; c >= 'a' && c <= 'z' {
+			return arg[:2]
+		}
+		return ""
+	}
+	name, _, _ := strings.Cut(arg, "=")
+	if len(name) <= 2 || len(name) > logFlagLen || strings.TrimLeft(name[2:], longChars) != "" {
+		return ""
+	}
+	return name
 }
 
 // shortCWD is the working directory with the home prefix written as ~.
