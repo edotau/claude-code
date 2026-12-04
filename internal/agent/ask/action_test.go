@@ -25,15 +25,29 @@ func TestActionCheckRefusals(t *testing.T) {
 }
 
 func TestWholeDeadlineCapsAttemptsAndSettle(t *testing.T) {
-	sctx, rctx, cancel := wholeDeadline(context.Background(), agent.RunOptions{Timeout: 10 * time.Minute})
+	sctx, rctx, cancel := wholeDeadline(context.Background(), agent.RunOptions{Timeout: 10 * time.Minute}, true)
 	defer cancel()
 	s, _ := sctx.Deadline()
 	r, _ := rctx.Deadline()
-	if left := time.Until(s); left > 10*time.Minute || left < 10*time.Minute-time.Second {
-		t.Errorf("whole deadline in %v, want the 10m timeout", left)
+	if left := time.Until(r); left > 10*time.Minute || left < 10*time.Minute-time.Second {
+		t.Errorf("typed attempts deadline in %v, want full 10m timeout", left)
 	}
 	if gap := s.Sub(r); gap != settleGateTimeout {
-		t.Errorf("attempts end %v before the settle ends, want %v", gap, settleGateTimeout)
+		t.Errorf("typed attempts end %v before settle, want %v", gap, settleGateTimeout)
+	}
+	ns, nr, ncancel := wholeDeadline(context.Background(), agent.RunOptions{Timeout: 3 * time.Minute}, false)
+	defer ncancel()
+	nsd, _ := ns.Deadline()
+	nrd, _ := nr.Deadline()
+	if left := time.Until(nrd); left > 3*time.Minute || left < 3*time.Minute-time.Second || !nsd.Equal(nrd) {
+		t.Errorf("contract-free deadline r=%v s=%v, want full 3m with no settle deduction", left, time.Until(nsd))
+	}
+	ds, dr, dcancel := wholeDeadline(context.Background(), agent.RunOptions{}, true)
+	defer dcancel()
+	dsd, _ := ds.Deadline()
+	drd, _ := dr.Deadline()
+	if gap := dsd.Sub(drd); gap != settleGateTimeout {
+		t.Errorf("default attempts end %v before settle, want %v", gap, settleGateTimeout)
 	}
 }
 

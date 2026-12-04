@@ -782,7 +782,7 @@ func runHeld(ctx context.Context, cl *agent.Client, p *agent.Prepared, isJob boo
 	attempt := opts
 	attempt.Hold = true
 	held := &resultHold{Sink: sinkTo(sinkOut(out, format, save), format, p.Record.ID)}
-	sctx, rctx, cancel := wholeDeadline(ctx, p.Opts) // the settle wait and gate come out of the ask's own timeout
+	sctx, rctx, cancel := wholeDeadline(ctx, p.Opts, heldID(p.Record) != "") // typed timeouts get full run time
 	defer cancel()
 	res, err := cl.Exec(rctx, p, held, attempt)
 	if rctx.Err() == nil || err == nil {
@@ -928,7 +928,7 @@ func deadUses(c contract.Contract) []contract.Use {
 	return wire.DispatchUses(c.Holders[0])
 }
 
-// The settle gate gets 60 s (a cold lane gate takes ~25 s); wholeDeadline reserves it inside the ask's own timeout.
+// The settle gate gets 60 s (a cold lane gate takes ~25 s); wholeDeadline adds it after typed timeouts.
 const settleGateTimeout = 60 * time.Second
 
 // gateOf is the static gate (build and vet, never tests: those run once at land) of own; nil when nothing is checkable.
