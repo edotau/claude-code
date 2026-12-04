@@ -185,6 +185,10 @@ func (r *Router) serveGate(w http.ResponseWriter, req *http.Request) bool {
 		r.serveSecretRoute(w, req)
 		return true
 	}
+	if req.URL.Path == proxy.RetryPath {
+		r.serveRetry(w, req)
+		return true
+	}
 	if r.scoped && req.URL.Path == proxy.DrainPath {
 		serveDrain(r, w, req)
 		return true

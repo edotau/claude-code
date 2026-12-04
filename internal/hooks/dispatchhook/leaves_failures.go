@@ -2,6 +2,7 @@ package dispatchhook
 
 import (
 	"cmp"
+	"context"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/core"
 	"github.com/edotau/claude-code/internal/platform/contract"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/proxy"
 )
 
 // reportFailedJobs broadcasts each failed job and contract the result names; it returns one note per failed dispatch.
@@ -49,7 +51,7 @@ func reportFailedJob(id string) (note string) {
 			Kind: worktree.FailDispatch, Subject: id, Summary: cmp.Or(rec.Error, rec.Cutoff, rec.Outcome()),
 			Log: filepath.Join(paths.DispatchDir(), id+".json"), Repo: rec.Repo,
 		})
-		note = "dispatch " + id + " failed: " + agent.ResumeHint(rec) // record id and what it left; the session sends a narrower task
+		note = "dispatch " + id + " failed: " + agent.ResumeHint(rec) + "; " + retryFailedJob(id, rec.Repo)
 	}
 	if c, err := contract.Load(id); err == nil && c.Failed != "" && c.Failed != contract.ReasonCancelled {
 		log, _ := contract.Path(id)
@@ -58,4 +60,17 @@ func reportFailedJob(id string) (note string) {
 		})
 	}
 	return note
+}
+
+func retryFailedJob(id, repo string) string {
+	rep, err := proxy.RetryDispatch(context.Background(), proxy.RetryRequest{ID: id, Repo: repo})
+	if err == nil && rep.Row != "" {
+		return "retry on databricks·" + rep.Row + " (opencode pair)"
+	}
+	fid := worktree.FailureID(worktree.FailDispatch, id)
+	_ = worktree.SetFailureJob(worktree.FailuresDir(), fid, "failure", "")
+	if err != nil {
+		return "no retry: " + err.Error()
+	}
+	return "no retry: no healthy row"
 }
