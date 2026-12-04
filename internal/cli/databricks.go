@@ -27,7 +27,7 @@ func NewDatabricksVerb() Verb {
 	}
 }
 
-var dbxValueFlags = []string{"profile", "format", "port", "vault", "config", "remote"}
+var dbxValueFlags = []string{"profile", "format", "port", "vault", "config", "remote", "out", "auth"}
 
 func runDatabricks(ctx context.Context, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
@@ -38,6 +38,10 @@ func runDatabricks(ctx context.Context, args []string, streams IO) int {
 			"check":    runDbxCheck,
 			"login":    runDbxLogin,
 			"open-url": runDbxOpenURL,
+			"api":      runDbxAPI,
+			"token":    runDbxToken,
+			"export":   runDbxExport,
+			"import":   runDbxImport,
 		},
 		usage: printDbxUsage,
 	})
@@ -49,8 +53,13 @@ func printDbxUsage(w io.Writer) {
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  profiles  list profiles from ~/.databrickscfg and the registry")
 	fmt.Fprintln(w, "  check     probe credentials and serving endpoints [--profile P | --all]")
-	fmt.Fprintln(w, "  login     user OAuth sign-in or SP credential check [--profile P] [--user] [--no-browser|--paste|--remote HOST]")
-	fmt.Fprintln(w, "  open-url  open an https sign-in URL in this machine's browser <https-url>")
+	fmt.Fprintln(w, "  login     sign in: user OAuth or SP check [--profile P] [--user]")
+	fmt.Fprintln(w, "            from a box with no browser: --no-browser | --paste | --remote HOST")
+	fmt.Fprintln(w, "  open-url  open an https sign-in URL in this machine's browser")
+	fmt.Fprintln(w, "  api       GET a workspace /api/ path as JSON: api /api/<path> [--profile P]")
+	fmt.Fprintln(w, "  token     fetch a token, print fingerprint and expiry [--auth K] [--copy]")
+	fmt.Fprintln(w, "  export    write known profiles as .databrickscfg text [--out FILE]")
+	fmt.Fprintln(w, "  import    add the profiles of a .databrickscfg file: import <file> [--apply]")
 }
 
 // dbxEnv is the vault (nil when unavailable and optional) and provider registry a subcommand needs.
