@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"testing"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -376,6 +377,9 @@ const logStampLayout = "20060102-150405.000"
 
 // spawnDetached is the process-launch seam under spawnSelf; tests replace it.
 var spawnDetached = func(bin string, args []string, dir string, out *os.File, env ...string) bool {
+	if testing.Testing() { // a test binary re-exec'd as the CLI reruns its suite, which spawns again (1551 leaked, 2026-12-04)
+		return false
+	}
 	return proc.SpawnDetachedWithReceiptUnset(bin, args, dir, out, paths.MemoryStateDir(), routeEnv, env...)
 }
 
