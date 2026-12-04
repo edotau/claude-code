@@ -192,11 +192,13 @@ func RefreshStaleEmbeddings(cwd string) {
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
-	if IsUpdateChild() || !bankExists() {
+	now := time.Now()
+	// RefreshDue is lock-free; endpoint discovery (registry, router, vault) runs only when a mint is due.
+	if IsUpdateChild() || !bankExists() || !vectorStore().RefreshDue(now) {
 		return
 	}
 	if profile, err := embedEndpoint(context.Background()); err == nil {
-		refreshEmbeddings(cwd, profile, time.Now())
+		refreshEmbeddings(cwd, profile, now)
 	}
 }
 
