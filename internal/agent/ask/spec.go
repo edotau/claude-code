@@ -674,7 +674,7 @@ func dropBrief(args []string) []string {
 
 // canonicalArgv is the typed flags in name order plus the task: the command a re-run types.
 func canonicalArgv(typed []*flag.Flag, lists map[string][]string, prompt string, fromStdin bool, overlayArg *string, skip ...string) []string {
-	argv := []string{"claude-code", "agents", "ask"}
+	argv := []string{"claude-code", "agents", "dispatch"}
 	for _, f := range typed {
 		if canonicalArgvSkip(f.Name) || slices.Contains(skip, f.Name) {
 			continue

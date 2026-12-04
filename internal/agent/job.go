@@ -1,4 +1,4 @@
-// job.go is background-job control on top of the dispatch log (claude-code agents ask --job).
+// job.go is background-job control on top of the dispatch log (claude-code agents dispatch --job).
 
 package agent
 
@@ -207,7 +207,7 @@ func stubSpawn(rec *Record, argv, env []string, logPath string) error {
 
 // SpawnContext re-execs claude-code detached on rec; it never saves, as a post-Start save could clobber a fast child.
 func SpawnContext(ctx context.Context, rec *Record, extra []string) error {
-	return SpawnArgvContext(ctx, rec, append([]string{"agents", "ask", "--job", rec.ID}, extra...), nil)
+	return SpawnArgvContext(ctx, rec, append([]string{"agents", "dispatch", "--job", rec.ID}, extra...), nil)
 }
 
 // SpawnArgvContext preserves run values while detaching the child lifetime.
@@ -320,14 +320,15 @@ func jobArgvSettled(rec *Record) ([]string, error) {
 	return argv, nil
 }
 
-// isOwnArgv reports whether argv is rec's detached job: an `ask --job <id>` child or a split review child.
+// isOwnArgv reports whether argv is rec's detached job: a `dispatch|ask --job <id>` child or a split review child.
 func isOwnArgv(argv []string, rec *Record) bool {
 	return isJobArgv(argv, rec.ID) || isReviewArgv(argv, rec)
 }
 
-// isJobArgv reports whether argv carries the whole arguments `ask` (with or without `--waves`), `--job` and id.
+// isJobArgv accepts both dispatch and legacy ask jobs until Phase 4.1; --job and id must be whole arguments.
 func isJobArgv(argv []string, id string) bool {
-	return slices.Contains(argv, "ask") && slices.Contains(argv, "--job") && slices.Contains(argv, id)
+	verb := slices.Contains(argv, "dispatch") || slices.Contains(argv, "ask")
+	return verb && slices.Contains(argv, "--job") && slices.Contains(argv, id)
 }
 
 // isReviewArgv reports whether argv is rec's split review: `<agent> review` at argv[1], or [2] under an interpreter.
@@ -456,7 +457,8 @@ func checkJobPID(rec *Record) error {
 		return fmt.Errorf("dispatch %q: cannot read pid %d command line: %w", rec.ID, rec.PID, err)
 	}
 	if !isOwnArgv(argv, rec) {
-		if rec.Log == "" || (slices.Contains(argv, "ask") && !slices.Contains(argv, "--job")) { // a foreground ask
+		foreground := (slices.Contains(argv, "dispatch") || slices.Contains(argv, "ask")) && !slices.Contains(argv, "--job")
+		if rec.Log == "" || foreground {
 			return fmt.Errorf("dispatch %q is a foreground run; interrupt it in its own terminal", rec.ID)
 		}
 		return fmt.Errorf("dispatch %q: pid %d is a different program (pid reused); not signalling it", rec.ID, rec.PID)

@@ -179,9 +179,9 @@ func foldedArgv(keys *flag.FlagSet, ov agentconfig.Overlay) []string {
 	return out
 }
 
-// carrySpawn detaches the carrier as an `ask --job` child that runs runCarry; follow it with `agents result -f`.
+// carrySpawn detaches the carrier as a `dispatch --job` child running runCarry; follow it with `agents result -f`.
 func carrySpawn(ctx context.Context, rec agent.Record, format string) int {
-	if err := agent.SpawnArgvContext(ctx, &rec, []string{"agents", "ask", "--job", rec.ID}, nil); err != nil {
+	if err := agent.SpawnArgvContext(ctx, &rec, []string{"agents", "dispatch", "--job", rec.ID}, nil); err != nil {
 		return failAsk(format, rec.Agent, FailSpawn(&rec, err))
 	}
 	if err := ReportBackgroundStart(format, rec); err != nil {
@@ -407,7 +407,7 @@ func takeoverArgv(ctx context.Context, inner []string) ([]string, error) {
 	if agentName == agentid.Pi {
 		agentName = agentid.Claude
 	}
-	argv := []string{"claude-code", "agents", "ask", "--agent", agentName, "--runner", route.RunnerPi, "--format", f.format}
+	argv := []string{"claude-code", "agents", "dispatch", "--agent", agentName, "--runner", route.RunnerPi, "--format", f.format}
 	line := f.conf // this parse's one read of the config flags
 	defaultTools(fs, &line)
 	if line.tools {

@@ -359,21 +359,22 @@ func classifyRunning(r Record, now time.Time, lim WatchLimits, rel relayState) (
 	return s, false
 }
 
-// recoverable reports whether r's event log holds text or tool events, so `ask --retry --recover` has a log to resume.
+// recoverable reports whether r has text or tool events for `dispatch --retry --recover` to resume.
 func recoverable(r Record) bool {
 	_, err := recoveryLog(r.EventsPath())
 	return err == nil && r.BudgetKind == "" // a budget end is taken over, never recovered
 }
 
-// recoverArgs is the suggested (never auto-run) `ask --retry --recover` argv for r.
+// recoverArgs is the suggested (never auto-run) `dispatch --retry --recover` argv for r.
 func recoverArgs(r Record) []string {
-	return []string{"claude-code", "agents", "ask", "--retry", r.ID, "--recover"}
+	return []string{"claude-code", "agents", "dispatch", "--retry", r.ID, "--recover"}
 }
 
-// ResumeArgs is the `agents ask --session` argv that continues r's session in the background.
+// ResumeArgs is the `agents dispatch --session` argv that continues r's session in the background.
 func ResumeArgs(r Record, session string) []string {
-	doc := agentconfig.Overlay{Agent: cmp.Or(r.RanAs, r.Agent), Tools: new(r.Request.Tools)}.Doc() // ask defaults tools on
-	args := []string{"claude-code", "agents", "ask", "--session", session, "--background", "--overlay", doc}
+	// Dispatch defaults tools on, so preserve the original choice.
+	doc := agentconfig.Overlay{Agent: cmp.Or(r.RanAs, r.Agent), Tools: new(r.Request.Tools)}.Doc()
+	args := []string{"claude-code", "agents", "dispatch", "--session", session, "--background", "--overlay", doc}
 	if r.Request.WorkDir != "" {
 		args = append(args, "--workdir", r.Request.WorkDir)
 	}

@@ -35,7 +35,7 @@ type idleTimer interface {
 // newIdleTimer is the watchdog seam; tests swap in a timer they drive by hand.
 var newIdleTimer = func(d time.Duration, f func()) idleTimer { return time.AfterFunc(d, f) }
 
-// remoteEngine runs the agent through `claude-code agents ask` on another host over ssh; the remote applies the caps.
+// remoteEngine runs `claude-code agents dispatch` over ssh on another host; the remote applies the caps.
 type remoteEngine struct{ agent, host, bin, fallback string }
 
 // newRemoteEngine wraps agentName for host; bin is the remote claude-code path, fallback the remote's policy.
@@ -87,7 +87,7 @@ func remoteScript(bin, agentName, fallback string, req RunOptions) (string, erro
 	if err != nil {
 		return "", fmt.Errorf("remote ask: %w", err)
 	}
-	w := []string{execBin, "agents", "ask", "--format", "stream-json", "--stdin-framed"}
+	w := []string{execBin, "agents", "dispatch", "--format", "stream-json", "--stdin-framed"}
 	if unit.IsZero() { // a profile the local registry cannot place has no provider to travel with
 		w = appendOpt(w, "--profile", req.Provider)
 	}

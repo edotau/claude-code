@@ -733,7 +733,7 @@ func (r *runner) staleKeeps(w plans.Wave, leaves []DecideLeaf) []DecideLeaf {
 }
 
 func (r *runner) rerun(n int) string {
-	args := []string{"claude-code", "agents", "ask", "--waves", r.o.Plan, "--wave", strconv.Itoa(n)}
+	args := []string{"claude-code", "agents", "dispatch", "--waves", r.o.Plan, "--wave", strconv.Itoa(n)}
 	for _, pair := range [][2]string{{"--gate", r.o.Gate}, {"--provider", r.o.Provider}, {"--profiles", strings.Join(r.o.Profiles, ",")}} {
 		if pair[1] != "" {
 			args = append(args, pair[:]...)

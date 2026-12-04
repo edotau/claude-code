@@ -245,7 +245,7 @@ func containPanic(res batchResult, specs []Spec) error {
 	return fmt.Errorf("leaves %s: launcher panicked (stack on stderr)", strings.Join(ids, ","))
 }
 
-// launchBatchRun runs one `agents ask --batch` over specs, saving each leaf's result.
+// launchBatchRun runs one `agents dispatch --batch` over specs, saving each leaf's result.
 func launchBatchRun(ctx context.Context, executable string, specs []Spec, options LaunchOptions) ([]Envelope, error) {
 	lines, err := launchLines(specs, options)
 	if err != nil {
@@ -264,9 +264,9 @@ func launchBatchRun(ctx context.Context, executable string, specs []Spec, option
 	return envelopes, errors.Join(runErr, parseErr, launchSave(ctx, executable, envelopes))
 }
 
-// askArgs is the `agents ask` batch command line (without the executable) for n leaves, route flags last.
+// askArgs is the `agents dispatch` batch command line (without the executable) for n leaves, route flags last.
 func askArgs(n int, options LaunchOptions) ([]string, error) {
-	args := []string{"agents", "ask", "--batch", "-", "--jobs", strconv.Itoa(min(n, 24)), "--format", "json"}
+	args := []string{"agents", "dispatch", "--batch", "-", "--jobs", strconv.Itoa(min(n, 24)), "--format", "json"}
 	if options.Provider == "" && options.OutputSchema == "" { // each line's own overlay carries its default schema
 		return append(args, options.Route...), nil
 	}

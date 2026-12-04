@@ -58,7 +58,7 @@ func TestLaunchHelper(t *testing.T) {
 		launchHelperSave(args)
 	}
 
-	want := []string{"agents", "ask", "--batch", "-", "--jobs", os.Getenv("WAVES_LAUNCH_JOBS"), "--format", "json"}
+	want := []string{"agents", "dispatch", "--batch", "-", "--jobs", os.Getenv("WAVES_LAUNCH_JOBS"), "--format", "json"}
 	if route := os.Getenv("WAVES_LAUNCH_ROUTE"); route != "" {
 		want = append(want, strings.Split(route, "\x1f")...)
 	}

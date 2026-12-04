@@ -219,7 +219,7 @@ func RollbackResend(holder, successor string) error {
 	})
 }
 
-// Resend runs `agents ask --retry <holder> --recover` under the holder's parent and returns the new dispatch id.
+// Resend runs `agents dispatch --retry <holder> --recover` under the holder's parent and returns the new dispatch id.
 func Resend(ctx context.Context, holder string) (string, error) {
 	rec, err := ResendGate(holder)
 	if err != nil {
@@ -232,7 +232,7 @@ func Resend(ctx context.Context, holder string) (string, error) {
 	// Not cancelled with the caller: a retry cut off after its job spawned would leave a child nobody settles.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resendTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, self, "agents", "ask", "--retry", holder, "--recover", "--background", "--format", "json")
+	cmd := exec.CommandContext(ctx, self, "agents", "dispatch", "--retry", holder, "--recover", "--background", "--format", "json")
 	cmd.Env = append(os.Environ(), proc.DispatchIDEnv+"="+rec.Parent)
 	out, err := resendOutput(cmd)
 	var got struct {

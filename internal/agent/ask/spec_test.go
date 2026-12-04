@@ -74,7 +74,7 @@ func TestBriefDryRunTypedProfileOverlayReRun(t *testing.T) {
 	if !strings.Contains(argv, "--profile dev") {
 		t.Fatalf("argv = %s, want typed profile dev", argv)
 	}
-	args := appendDryRun(strings.Fields(strings.TrimPrefix(argv, "claude-code agents ask ")))
+	args := appendDryRun(strings.Fields(strings.TrimPrefix(argv, "claude-code agents dispatch ")))
 	code, out, stderr = hosttest.CaptureOutput(t, func() int { return Cmd(args) })
 	if code != 0 || !strings.Contains(out, "databricks·dev") {
 		t.Fatalf("re-run exit = %d, want route dev\nout=%s\nstderr=%s", code, out, stderr)

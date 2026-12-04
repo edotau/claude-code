@@ -49,7 +49,7 @@ func TestRemoteArgvSurvivesHostileValues(t *testing.T) {
 	}
 	wantOverlay := `{"schema":2,"agent":"codex","tools":true,"systemPrompt":"x; touch ` + marker +
 		`","appendSystemPrompt":"l1\nl2 'q' \\","outputSchema":"-oProxyCommand=x","timeout":"1m0s","model":"a'b","effort":"high","fallback":"none","maxChildren":8,"maxTreeTokens":20000000,"maxDepth":5}`
-	want := []string{"agents", "ask", "--format", "stream-json", "--stdin-framed", "--profile", hostile[1],
+	want := []string{"agents", "dispatch", "--format", "stream-json", "--stdin-framed", "--profile", hostile[1],
 		"--overlay", wantOverlay, "--session", hostile[3], "--workdir", "/w/" + hostile[7], "--env", "K=" + hostile[0] + hostile[5]}
 	if got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"); !slices.Equal(got, want) {
 		t.Fatalf("argv mangled:\n got %q\nwant %q", got, want)
@@ -57,7 +57,7 @@ func TestRemoteArgvSurvivesHostileValues(t *testing.T) {
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("a hostile value executed on the remote")
 	}
-	if strings.Contains(strings.Join(argv, " "), "ask") {
+	if strings.Contains(strings.Join(argv, " "), "dispatch") {
 		t.Fatal("the ssh argv leaks the plain command line instead of the encoded one")
 	}
 }
