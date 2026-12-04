@@ -73,7 +73,7 @@ func DefaultApp(gb GraphBackend) *App {
 	if gb == nil {
 		gb = defaultGraphBackend()
 	}
-	return NewApp(
+	return NewApp(append(NewLaunchVerbs(),
 		NewPathsVerb(),
 		NewGraphVerb(gb),
 		NewVaultVerb(),
@@ -96,7 +96,7 @@ func DefaultApp(gb GraphBackend) *App {
 		NewNetworkVerb(),
 		NewCleanVerb(),
 		NewFailuresVerb(),
-	)
+	)...)
 }
 
 // Main runs the default CLI application with the given streams.
