@@ -143,11 +143,13 @@ func (l hubDispatch) runStream(ctx context.Context, bin string, p agent.CLIPrep,
 	if err != nil {
 		return p.Result, err
 	}
-	defer stop()
+	var runErr error
+	defer func() { stop(runErr != nil) }()
 	w, opts, parse := l.idleWatch(cmd, host)
 	w.Follow(ctx)
 	defer w.Stop()
-	res, runErr := agent.RunStreamWith(ctx, l.agent, cmd, tail, p.Result, sink, parse, opts)
+	var res wire.Result
+	res, runErr = agent.RunStreamWith(ctx, l.agent, cmd, tail, p.Result, sink, parse, opts)
 	runErr = accountRefusal(l.agent, runErr)
 	defer func() { host.after(res, runErr) }()
 	if runErr != nil {

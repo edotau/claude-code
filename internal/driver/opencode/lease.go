@@ -371,8 +371,8 @@ func randHex(n int) (string, error) {
 	return hex.EncodeToString(b), nil
 }
 
-// leaseGate leases a warm gated server from the daemon and verifies this lease's proof; stop releases it.
-func leaseGate(ctx context.Context, bin string, env []string, req agent.RunOptions) (base, password string, stop func(), err error) {
+// leaseGate leases a warm gated server and verifies its proof; stop(failed) releases it, dropping it on failure.
+func leaseGate(ctx context.Context, bin string, env []string, req agent.RunOptions) (base, password string, stop func(failed bool), err error) {
 	dir, err := gateDir(req.WorkDir)
 	if err != nil {
 		return "", "", nil, err
@@ -395,15 +395,16 @@ func leaseGate(ctx context.Context, bin string, env []string, req agent.RunOptio
 		how = "leased"
 	}
 	fmt.Fprintf(agent.NoticeOut, "opencode: serve: %s (%s)\n", how, rep.ID)
-	return rep.Base, rep.Password, func() { release(ctx.Err() != nil) }, nil
+	return rep.Base, rep.Password, func(failed bool) { release(failed || ctx.Err() != nil) }, nil
 }
 
 // gatedServe is a proven server for a tools-on V2 run: a daemon lease, else on any lease error today's cold gate.
-func gatedServe(ctx context.Context, bin string, env []string, req agent.RunOptions, proof pluginProof) (string, string, func(), error) {
+func gatedServe(ctx context.Context, bin string, env []string, req agent.RunOptions, proof pluginProof) (string, string, func(failed bool), error) {
 	base, password, stop, err := leaseGate(ctx, bin, env, req)
 	if err == nil {
 		return base, password, stop, nil
 	}
 	fmt.Fprintf(agent.NoticeOut, "opencode: serve: cold (%v)\n", err)
-	return servePluginGate(ctx, bin, env, req, proof)
+	base, password, kill, err := servePluginGate(ctx, bin, env, req, proof)
+	return base, password, func(bool) { kill() }, err
 }

@@ -568,7 +568,7 @@ func existingDir(p string) string {
 }
 
 // opencodeChild loads the plugin and hook host over env/argv and builds the child; stop ends a V2 gate's server.
-func opencodeChild(ctx context.Context, name, bin string, env, argv []string, prompt string, req agent.RunOptions) (*exec.Cmd, *retry.TailBuffer, *hookHost, func(), error) {
+func opencodeChild(ctx context.Context, name, bin string, env, argv []string, prompt string, req agent.RunOptions) (*exec.Cmd, *retry.TailBuffer, *hookHost, func(failed bool), error) {
 	if err := agent.CheckCapabilities(name, req); err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -587,7 +587,7 @@ func opencodeChild(ctx context.Context, name, bin string, env, argv []string, pr
 	if err != nil {
 		return nil, nil, nil, nil, retry.Fatal(name, err)
 	}
-	stop := func() {}
+	stop := func(bool) {}
 	if proof.path != "" {
 		// V2 only warns on a failed plugin load, so the run attaches to a server whose guard proved itself first
 		var url, password string
