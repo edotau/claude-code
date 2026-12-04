@@ -65,6 +65,15 @@ func (s *Scrubber) String(in string) string {
 	return replaceSpans(in, s.spans(in, false))
 }
 
+// Scrub masks in and returns the replacement text with its match count in one scan.
+func (s *Scrubber) Scrub(in string) (string, int) {
+	spans := s.spans(in, false)
+	if len(spans) == 0 {
+		return in, 0
+	}
+	return replaceSpans(in, spans), len(spans)
+}
+
 func (s *Scrubber) Bytes(in []byte) []byte {
 	return []byte(s.String(string(in)))
 }
@@ -75,16 +84,33 @@ func (s *Scrubber) MatchCount(in string) int {
 }
 
 func (s *Scrubber) spans(in string, includeOpenPEM bool) []matchSpan {
-	spans := pemSpans(in, includeOpenPEM)
-	for _, pair := range tokenPattern.FindAllStringIndex(in, -1) {
-		spans = append(spans, matchSpan{pair[0], pair[1]})
+	var spans []matchSpan
+	if strings.Contains(in, pemBeginMarker) {
+		spans = pemSpans(in, includeOpenPEM)
+	}
+	if hasAnyTokenPrefix(in) {
+		for _, pair := range tokenPattern.FindAllStringIndex(in, -1) {
+			spans = append(spans, matchSpan{pair[0], pair[1]})
+		}
 	}
 	if s != nil {
 		for _, value := range s.values {
 			spans = appendLiteralSpans(spans, in, value)
 		}
 	}
+	if len(spans) <= 1 {
+		return spans
+	}
 	return mergeSpans(spans)
+}
+
+func hasAnyTokenPrefix(in string) bool {
+	for _, prefix := range tokenPrefixes {
+		if strings.Contains(in, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func appendLiteralSpans(spans []matchSpan, in, value string) []matchSpan {

@@ -153,12 +153,21 @@ func (s *Store) byLinks(ctx context.Context, req memo.RecallRequest, cands map[s
 	if len(refs) == 0 {
 		return nil
 	}
-	args := make([]any, len(refs))
-	for i, r := range refs {
-		args[i] = r
+	var clauses []string
+	args := make([]any, 0, len(refs)*2)
+	for _, r := range refs {
+		kind, target, ok := strings.Cut(r, ":")
+		if !ok || (kind != "pkg" && kind != "file" && kind != "sym") {
+			continue
+		}
+		clauses = append(clauses, "(kind = ? AND target = ?)")
+		args = append(args, kind, target)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT doc, kind, target, line FROM links
-		WHERE kind IN ('pkg','file','sym') AND kind || ':' || target IN (`+marks(len(refs))+`)`, args...)
+	if len(clauses) == 0 {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT doc, kind, target, line FROM links WHERE `+
+		strings.Join(clauses, " OR "), args...)
 	if err != nil {
 		return fmt.Errorf("bank: code-link recall: %w", err)
 	}
@@ -183,19 +192,27 @@ func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",
 
 // byScopes scores notes scoped to the active repo or project, or tagged with a query term.
 func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []string, cands map[string]*candidate) error {
-	if req.Repo == "" && req.Project == "" && len(terms) == 0 {
+	var clauses []string
+	var args []any
+	if req.Repo != "" {
+		clauses = append(clauses, "(scope_kind = 'repo' AND scope_val = ?)")
+		args = append(args, req.Repo)
+	}
+	if req.Project != "" {
+		clauses = append(clauses, "(scope_kind = 'project' AND scope_val = ?)")
+		args = append(args, req.Project)
+	}
+	if len(terms) > 0 {
+		clauses = append(clauses, "(scope_kind = 'keyword' AND scope_val IN ("+marks(len(terms))+"))")
+		for _, t := range terms {
+			args = append(args, t)
+		}
+	}
+	if len(clauses) == 0 {
 		return nil
 	}
-	args := []any{req.Repo, req.Project}
-	for _, t := range terms {
-		args = append(args, t)
-	}
-	keyword := "0"
-	if len(terms) > 0 {
-		keyword = "scope_val IN (" + marks(len(terms)) + ")"
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT doc, scope_kind FROM doc_scopes WHERE (scope_kind = 'repo' AND scope_val = ?)
-		OR (scope_kind = 'project' AND scope_val = ?) OR (scope_kind = 'keyword' AND `+keyword+`)`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT doc, scope_kind FROM doc_scopes WHERE `+
+		strings.Join(clauses, " OR "), args...)
 	if err != nil {
 		return fmt.Errorf("bank: scope recall: %w", err)
 	}

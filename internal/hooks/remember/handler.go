@@ -101,6 +101,9 @@ func withDefaults(o Options) Options {
 // Name returns the module name.
 func (h *handler) Name() string { return moduleName }
 
+// Concurrent reports that remember never rewrites ToolInput and may run in parallel with siblings.
+func (h *handler) Concurrent() bool { return true }
+
 // Events lists every event the module handles.
 func (h *handler) Events() []event.HookEvent {
 	return []event.HookEvent{
@@ -206,17 +209,14 @@ func relUnder(root, target string) (string, bool) {
 
 // toolPath reads the file a tool call names, resolving a relative path against cwd.
 func toolPath(in event.HookInput) string {
-	for _, key := range []string{"file_path", "filePath", "path", "notebook_path"} {
-		p, ok := in.ToolInput[key].(string)
-		if !ok || p == "" {
-			continue
-		}
-		if !filepath.IsAbs(p) && in.CWD != "" {
-			p = filepath.Join(in.CWD, p)
-		}
-		return filepath.Clean(p)
+	p := in.ToolPath()
+	if p == "" {
+		return ""
 	}
-	return ""
+	if !filepath.IsAbs(p) && in.CWD != "" {
+		p = filepath.Join(in.CWD, p)
+	}
+	return filepath.Clean(p)
 }
 
 // closeStore closes a store and joins its error onto err.

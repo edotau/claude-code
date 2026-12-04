@@ -9,12 +9,9 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 )
 
-// writeTools are the tool calls that change a file on disk.
-var writeTools = map[string]bool{"Edit": true, "Write": true, "MultiEdit": true}
-
 // onWrite reindexes the bank and regenerates MEMORY.md after a tool edits a note under memory/; notes are never split.
 func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
-	if !writeTools[in.ToolName] {
+	if !in.IsWrite() {
 		return allow(), nil
 	}
 	rel, ok := relUnder(h.opts.MemoryDir, toolPath(in))

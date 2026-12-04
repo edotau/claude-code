@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -21,7 +19,7 @@ func StartTime(pid int) (string, error) {
 	return StartTimeContext(ctx, pid)
 }
 
-// StartTimeContext reads the start token with ps bounded by ctx; ps has no children, so killing it suffices.
+// StartTimeContext reads the process start token bounded by ctx, using direct OS queries when available.
 func StartTimeContext(ctx context.Context, pid int) (string, error) {
 	if pid <= 0 {
 		return "", fmt.Errorf("invalid process ID %d", pid)
@@ -29,18 +27,7 @@ func StartTimeContext(ctx context.Context, pid int) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, "ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
-	// Bound pipe draining after cancellation so the caller's deadline holds.
-	cmd.WaitDelay = 5 * time.Millisecond
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("read start time of PID %d: %w", pid, errors.Join(ctx.Err(), err))
-	}
-	token := strings.TrimSpace(string(out))
-	if token == "" {
-		return "", fmt.Errorf("no start time for PID %d", pid)
-	}
-	return token, nil
+	return startTimeOS(ctx, pid)
 }
 
 // Alive requires both liveness and the original start token, including when kill(0) reports EPERM.

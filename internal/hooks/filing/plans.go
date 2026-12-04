@@ -13,23 +13,20 @@ import (
 const findingLimit = 6
 
 func editedPath(in event.HookInput, root string) string {
-	for _, key := range []string{"file_path", "filePath", "path", "Path"} {
-		file, ok := in.ToolInput[key].(string)
-		if !ok || strings.TrimSpace(file) == "" {
-			continue
-		}
-		if filepath.IsAbs(file) {
-			return filepath.Clean(file)
-		}
-		cwd := in.CWD
-		if cwd == "" {
-			cwd = root
-		} else if !filepath.IsAbs(cwd) {
-			cwd = filepath.Join(root, cwd)
-		}
-		return filepath.Join(cwd, file)
+	file := in.ToolPath()
+	if file == "" {
+		return ""
 	}
-	return ""
+	if filepath.IsAbs(file) {
+		return filepath.Clean(file)
+	}
+	cwd := in.CWD
+	if cwd == "" {
+		cwd = root
+	} else if !filepath.IsAbs(cwd) {
+		cwd = filepath.Join(root, cwd)
+	}
+	return filepath.Join(cwd, file)
 }
 
 func (h *handler) check(file string) string {

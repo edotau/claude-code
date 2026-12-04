@@ -31,7 +31,7 @@ func (in *HookInput) UnmarshalJSON(data []byte) error {
 		Prompt:         fields.text("prompt"),
 		ToolName:       fields.text("tool_name", "toolName"),
 		ToolInput:      fields.object("tool_input", "toolArgs"),
-		ToolResponse:   fields.value("tool_response", "toolResult"),
+		ToolResponse:   fields.value("tool_response", "toolResult", "tool_output", "toolOutput"),
 		AgentName:      fields.text("agent_name", "agentName", "agent_type", "agentType"),
 		Model:          fields.text("model"),
 		Raw:            append([]byte(nil), data...),

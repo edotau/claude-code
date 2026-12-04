@@ -30,9 +30,6 @@ var stopwords = map[string]bool{
 // safeID matches session ids usable as file names unchanged.
 var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// codeTools are the tool calls whose file path scopes a code recall.
-var codeTools = map[string]bool{"Read": true, "Edit": true, "Write": true, "MultiEdit": true}
-
 // onPrompt recalls notes ranked by the prompt's keywords and the current repo, within the shared byte budget.
 func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	words := keywords(in.Prompt)
@@ -50,7 +47,7 @@ func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookD
 
 // onTool injects the notes linked to a repo file the tool reads or edits, each note once per session.
 func (h *handler) onTool(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
-	if !codeTools[in.ToolName] {
+	if !in.IsRead() && !in.IsWrite() {
 		return allow(), nil
 	}
 	root, repo := repoOf(in.CWD)
@@ -202,18 +199,17 @@ func (h *handler) unseen(session string, hits []memo.RecallHit) []memo.RecallHit
 	return out
 }
 
-// markSeen records injected note paths for this session.
+// markSeen records injected note paths for this session in one locked append.
 func (h *handler) markSeen(session string, hits []memo.RecallHit) error {
-	if session == "" {
+	if session == "" || len(hits) == 0 {
 		return nil
 	}
-	file := h.seenFile(session)
+	var b strings.Builder
 	for _, hit := range hits {
-		if err := fsx.AppendLine(file, []byte(hit.Path), 0o644); err != nil {
-			return err
-		}
+		b.WriteString(hit.Path)
+		b.WriteByte('\n')
 	}
-	return nil
+	return fsx.AppendLine(h.seenFile(session), []byte(b.String()), 0o644)
 }
 
 // safeName maps a session id to a file name; ids with other characters, or overlong ones, fall back to a hash.

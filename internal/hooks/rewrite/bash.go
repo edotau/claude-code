@@ -56,10 +56,10 @@ func (h *handler) Handle(_ context.Context, in event.HookInput) (event.HookDecis
 	if in.Event != "" && in.Event != event.PreToolUse {
 		return allow, nil
 	}
-	if !isBashTool(in.ToolName) {
+	if !in.IsBash() {
 		return allow, nil
 	}
-	cmd := extractCommand(in.ToolInput)
+	cmd, key := in.ToolCommand()
 	if strings.TrimSpace(cmd) == "" {
 		return allow, nil
 	}
@@ -69,7 +69,7 @@ func (h *handler) Handle(_ context.Context, in event.HookInput) (event.HookDecis
 	}
 	return event.HookDecision{
 		Action:        event.ActionRewrite,
-		UpdatedInput:  map[string]any{"command": rewritten},
+		UpdatedInput:  map[string]any{key: rewritten},
 		SystemMessage: note,
 		Module:        ModuleName,
 	}, nil
@@ -106,28 +106,6 @@ func formatWrapNote(out shellwrap.Outcome) string {
 		}
 	}
 	return "rewrite: wrapped command with rtk"
-}
-
-func isBashTool(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "bash", "run_command":
-		return true
-	default:
-		return false
-	}
-}
-
-func extractCommand(input map[string]any) string {
-	if len(input) == 0 {
-		return ""
-	}
-	if cmd, ok := input["command"].(string); ok {
-		return cmd
-	}
-	if cmd, ok := input["cmd"].(string); ok {
-		return cmd
-	}
-	return ""
 }
 
 func (h *handler) isCodeMode(sessionID string) bool {

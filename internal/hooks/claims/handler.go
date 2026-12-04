@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/flow/coord"
@@ -24,6 +25,7 @@ type handler struct {
 	store      *coord.Store
 	root       string
 	ownerPID   int
+	ownerOnce  sync.Once
 	ownerStart string
 	ownerErr   error
 }
@@ -42,14 +44,23 @@ func New(opts Options) event.HookHandler {
 	if pid <= 0 {
 		pid = os.Getppid()
 	}
-	start, err := proc.StartTime(pid)
-	if pid <= 1 {
-		err = errors.New("no session owner PID; supply OwnerPID for this runtime")
-	}
-	return &handler{store: store, root: opts.RepoRoot, ownerPID: pid, ownerStart: start, ownerErr: err}
+	return &handler{store: store, root: opts.RepoRoot, ownerPID: pid}
+}
+
+func (h *handler) ensureOwner() (string, error) {
+	h.ownerOnce.Do(func() {
+		if h.ownerPID <= 1 {
+			h.ownerErr = errors.New("no session owner PID; supply OwnerPID for this runtime")
+			return
+		}
+		h.ownerStart, h.ownerErr = proc.StartTime(h.ownerPID)
+	})
+	return h.ownerStart, h.ownerErr
 }
 
 func (h *handler) Name() string { return "claims" }
+
+func (h *handler) Concurrent() bool { return true }
 
 func (h *handler) Events() []event.HookEvent {
 	return []event.HookEvent{event.PreToolUse, event.PostToolUse, event.UserPromptSubmit}
@@ -63,11 +74,11 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	var note string
 	switch in.Event {
 	case event.PreToolUse:
-		if in.ToolName == "Edit" || in.ToolName == "Write" {
+		if in.IsWrite() {
 			note = h.claim(in)
 		}
 	case event.PostToolUse:
-		if in.ToolName == "Bash" {
+		if in.IsBash() {
 			note = h.queue(ctx, in)
 		}
 	case event.UserPromptSubmit:

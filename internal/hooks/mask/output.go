@@ -221,8 +221,8 @@ func (m *masker) maskText(text string) (string, int) {
 	}
 	current, masked := text, 0
 	if s := m.h.scrubber; s != nil {
-		if hits := s.MatchCount(current); hits > 0 {
-			current, masked = s.String(current), hits
+		if scrubbed, hits := s.Scrub(current); hits > 0 {
+			current, masked = scrubbed, hits
 		}
 	}
 	if remote, hits := m.remoteMask(current); hits > 0 {

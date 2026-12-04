@@ -3,10 +3,11 @@ package instruction
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
@@ -105,11 +106,42 @@ func copyManifest(m Manifest) (Manifest, error) {
 	if err := validateManifest(m); err != nil {
 		return Manifest{}, err
 	}
-	raw, err := json.Marshal(m)
-	if err != nil {
-		return Manifest{}, err
+	out := Manifest{
+		Schema:  m.Schema,
+		Enabled: m.Enabled,
+		Budgets: maps.Clone(m.Budgets),
 	}
-	var copy Manifest
-	err = json.Unmarshal(raw, &copy)
-	return copy, err
+	if len(m.Sources) > 0 {
+		out.Sources = make([]SourceSpec, len(m.Sources))
+		for i, s := range m.Sources {
+			out.Sources[i] = SourceSpec{
+				Glob: s.Glob, Tier: s.Tier, Scope: s.Scope,
+				Priority: cloneIntPtr(s.Priority), Exclude: slices.Clone(s.Exclude),
+			}
+		}
+	}
+	if len(m.Overrides) > 0 {
+		out.Overrides = make(map[SourcePath]Override, len(m.Overrides))
+		for k, o := range m.Overrides {
+			out.Overrides[k] = Override{
+				Tier: o.Tier, Scope: o.Scope, Priority: cloneIntPtr(o.Priority),
+				Paths: slices.Clone(o.Paths), Skip: o.Skip,
+			}
+		}
+	}
+	if len(m.Triggers) > 0 {
+		out.Triggers = make([]Trigger, len(m.Triggers))
+		for i, t := range m.Triggers {
+			out.Triggers[i] = Trigger{Commands: slices.Clone(t.Commands), Sections: slices.Clone(t.Sections)}
+		}
+	}
+	return out, nil
+}
+
+func cloneIntPtr(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }

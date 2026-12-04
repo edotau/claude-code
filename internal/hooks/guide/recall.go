@@ -91,6 +91,10 @@ func (h *handler) Name() string {
 	return ModuleName
 }
 
+func (h *handler) Concurrent() bool {
+	return true
+}
+
 func (h *handler) Events() []event.HookEvent {
 	return []event.HookEvent{event.UserPromptSubmit, event.PreToolUse}
 }
@@ -141,11 +145,11 @@ func (h *handler) buildRequest(in event.HookInput) (instruction.Request, bool) {
 	case event.UserPromptSubmit:
 		req.For = instruction.ForPrompt
 		req.Text = strings.TrimSpace(in.Prompt)
-		req.Paths = extractToolPaths(in.ToolInput)
-		req.Command = extractToolCommand(in.ToolName, in.ToolInput)
+		req.Paths = extractToolPaths(in)
+		req.Command = extractToolCommand(in)
 	case event.PreToolUse, "":
-		req.Paths = extractToolPaths(in.ToolInput)
-		req.Command = extractToolCommand(in.ToolName, in.ToolInput)
+		req.Paths = extractToolPaths(in)
+		req.Command = extractToolCommand(in)
 		req.Text = strings.TrimSpace(in.Prompt)
 		req.For = classifyToolRequest(&req)
 	default:
@@ -170,20 +174,15 @@ func classifyToolRequest(req *instruction.Request) instruction.SelectFor {
 	return instruction.ForPrompt
 }
 
-func extractToolPaths(input map[string]any) []string {
-	if len(input) == 0 {
+func extractToolPaths(in event.HookInput) []string {
+	if len(in.ToolInput) == 0 {
 		return nil
 	}
-	var out []string
-	for _, key := range []string{"file_path", "path", "notebook_path", "target_file"} {
-		if val, ok := input[key].(string); ok && strings.TrimSpace(val) != "" {
-			out = append(out, strings.TrimSpace(val))
-		}
-	}
+	out := in.ToolPaths()
 	for _, key := range []string{"paths", "files"} {
-		out = append(out, extractStringSlice(input[key])...)
+		out = append(out, extractStringSlice(in.ToolInput[key])...)
 	}
-	out = append(out, extractEditPaths(input["edits"])...)
+	out = append(out, extractEditPaths(in.ToolInput["edits"])...)
 	slices.Sort(out)
 	return slices.Compact(out)
 }
@@ -235,19 +234,15 @@ func extractEditPaths(raw any) []string {
 	return out
 }
 
-func extractToolCommand(toolName string, input map[string]any) string {
-	if len(input) == 0 {
+func extractToolCommand(in event.HookInput) string {
+	cmd, key := in.ToolCommand()
+	if cmd == "" {
 		return ""
 	}
-	if cmd, ok := input["command"].(string); ok && strings.TrimSpace(cmd) != "" {
-		return strings.TrimSpace(cmd)
+	if key == "cmd" && !in.IsBash() {
+		return ""
 	}
-	if strings.EqualFold(strings.TrimSpace(toolName), "bash") {
-		if cmd, ok := input["cmd"].(string); ok {
-			return strings.TrimSpace(cmd)
-		}
-	}
-	return ""
+	return strings.TrimSpace(cmd)
 }
 
 func (h *handler) resolveDBPath() string {

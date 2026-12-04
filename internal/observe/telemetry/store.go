@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,19 +23,34 @@ func NewRecorder(path string) *Recorder { return &Recorder{path: path} }
 
 // Record appends schema-1 JSONL at mode 0600; zero time becomes now, supplied event times are converted to UTC.
 func (r *Recorder) Record(e Event) error {
-	if err := validateEvent(e); err != nil {
-		return err
+	return r.RecordBatch([]Event{e})
+}
+
+// RecordBatch validates and appends one or more schema-1 JSONL rows under a single open and lock.
+func (r *Recorder) RecordBatch(events []Event) error {
+	if len(events) == 0 {
+		return nil
 	}
-	e.Schema = 1
-	if e.Timestamp.IsZero() {
-		e.Timestamp = time.Now()
+	now := time.Now().UTC()
+	var buf bytes.Buffer
+	for _, e := range events {
+		if err := validateEvent(e); err != nil {
+			return err
+		}
+		e.Schema = 1
+		if e.Timestamp.IsZero() {
+			e.Timestamp = now
+		} else {
+			e.Timestamp = e.Timestamp.UTC()
+		}
+		data, err := json.Marshal(e)
+		if err != nil {
+			return errors.New("telemetry: cannot encode event")
+		}
+		buf.Write(data)
+		buf.WriteByte('\n')
 	}
-	e.Timestamp = e.Timestamp.UTC()
-	data, err := json.Marshal(e)
-	if err != nil {
-		return errors.New("telemetry: cannot encode event")
-	}
-	return fsx.AppendLine(r.path, data, 0o600)
+	return fsx.AppendLine(r.path, buf.Bytes(), 0o600)
 }
 
 func (r *Recorder) walk(since time.Time, visit func(Event)) (err error) {

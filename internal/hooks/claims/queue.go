@@ -21,14 +21,11 @@ func (h *handler) queue(ctx context.Context, in event.HookInput) string {
 	if err != nil {
 		return fmt.Sprintf("Lane queue advisory: repository lookup unavailable: %v; work may continue.", err)
 	}
-	count := 0
-	for _, prefix := range queuePrefixes {
-		queued, err := refs.ListRefs(ctx, root, prefix)
-		if err != nil {
-			return fmt.Sprintf("Lane queue advisory: count unavailable: %v; work may continue.", err)
-		}
-		count += len(queued)
+	queued, err := refs.ListRefsAny(ctx, root, queuePrefixes...)
+	if err != nil {
+		return fmt.Sprintf("Lane queue advisory: count unavailable: %v; work may continue.", err)
 	}
+	count := len(queued)
 	if count == 0 {
 		return ""
 	}

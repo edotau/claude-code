@@ -51,7 +51,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 	if err != nil {
 		warn(stderr, "%v", err)
 	}
-	res := wireRunner(paths.StateDir()).Run(context.Background(), in)
+	res := wireRunnerForEvent(paths.StateDir(), in.Event).Run(context.Background(), in)
 	for _, warning := range res.Warnings {
 		warn(stderr, "%s", warning)
 	}

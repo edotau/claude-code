@@ -4,6 +4,8 @@ package filing
 import (
 	"context"
 	"fmt"
+	"maps"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -19,30 +21,42 @@ type Options struct {
 }
 
 type handler struct {
+	opts  Options
+	once  sync.Once
 	root  string
 	plans paths.PlansPaths
 	err   error
 }
 
-// New snapshots plan configuration for this session; an empty RepoRoot uses the current checkout.
+// New captures plan options lazily; repository and plans resolution run only on file edits.
 func New(opts Options) event.HookHandler {
-	root, err := fsx.Canonical(opts.RepoRoot)
-	if opts.RepoRoot == "" {
-		root, err = paths.RepoRoot("")
-	}
-	return &handler{root: root, err: err,
-		plans: paths.ResolvePlans(root, opts.PlansDir, opts.DraftsDir, opts.VaultEnv)}
+	opts.VaultEnv = maps.Clone(opts.VaultEnv)
+	return &handler{opts: opts}
+}
+
+func (h *handler) ensureConfig() {
+	h.once.Do(func() {
+		if h.opts.RepoRoot == "" {
+			h.root, h.err = paths.RepoRoot("")
+		} else {
+			h.root, h.err = fsx.Canonical(h.opts.RepoRoot)
+		}
+		h.plans = paths.ResolvePlans(h.root, h.opts.PlansDir, h.opts.DraftsDir, h.opts.VaultEnv)
+	})
 }
 
 func (h *handler) Name() string { return "filing" }
+
+func (h *handler) Concurrent() bool { return true }
 
 func (h *handler) Events() []event.HookEvent { return []event.HookEvent{event.PostToolUse} }
 
 func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	decision := event.HookDecision{Action: event.ActionAllow, Module: h.Name()}
-	if in.Event != event.PostToolUse || (in.ToolName != "Write" && in.ToolName != "Edit") {
+	if in.Event != event.PostToolUse || !in.IsWrite() {
 		return decision, nil
 	}
+	h.ensureConfig()
 	file := editedPath(in, h.root)
 	if file == "" {
 		return decision, nil

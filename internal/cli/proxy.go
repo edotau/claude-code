@@ -206,6 +206,38 @@ func (v *lazyVault) GetSecret(ctx context.Context, name string) (value string, e
 	return value, err
 }
 
+// SnapshotSecrets skips reopening the vault when vault-v1.db is unchanged, and reads all secrets under one open.
+func (v *lazyVault) SnapshotSecrets(ctx context.Context, prevStamp string) ([]string, string, bool, error) {
+	info, err := os.Stat(paths.VaultPath())
+	if err != nil {
+		return nil, "", false, err
+	}
+	stamp := fmt.Sprintf("%d:%d", info.ModTime().UnixNano(), info.Size())
+	if prevStamp != "" && stamp == prevStamp {
+		return nil, stamp, false, nil
+	}
+	var values []string
+	err = v.with(ctx, func(store *vault.Store) error {
+		names, err := store.ListSecrets()
+		if err != nil {
+			return err
+		}
+		values = make([]string, 0, len(names))
+		for _, name := range names {
+			val, err := store.GetSecret(ctx, name)
+			if err != nil {
+				return err
+			}
+			values = append(values, val)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", false, err
+	}
+	return values, stamp, true, nil
+}
+
 // loadProxyConfig reads the startup facts under one vault open and releases the file before serving.
 func loadProxyConfig(ctx context.Context, addr string) (cfg daemon.Config, closeDeps func(), err error) {
 	lazy := &lazyVault{}

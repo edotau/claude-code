@@ -134,18 +134,7 @@ func ReadRef(ctx context.Context, repo, ref string) (string, bool, error) {
 
 // ListRefs returns literal prefix matches, not git's glob interpretation of caller input.
 func ListRefs(ctx context.Context, repo, prefix string) (map[string]string, error) {
-	result, err := command(ctx, repo, true, "", "for-each-ref", "--format=%(refname)%00%(objectname)", "refs/")
-	if err != nil {
-		return nil, err
-	}
-	values := make(map[string]string)
-	for line := range strings.SplitSeq(strings.TrimSuffix(string(result.Stdout), "\n"), "\n") {
-		name, oid, ok := strings.Cut(line, "\x00")
-		if ok && strings.HasPrefix(name, prefix) {
-			values[name] = oid
-		}
-	}
-	return values, nil
+	return ListRefsAny(ctx, repo, prefix)
 }
 
 // WriteJSON writes a JSON blob and CAS-points ref at it; payload may be a typed value or raw JSON bytes.

@@ -51,10 +51,26 @@ type DispatchTiming struct {
 
 // RecordHook preserves the module/event pair for per-hook p95 and byte-contribution reports.
 func (r *Recorder) RecordHook(h HookTiming) error {
-	return r.Record(Event{
+	return r.Record(hookEvent(h))
+}
+
+// RecordHooks appends a batch of hook timings under a single file open and flock.
+func (r *Recorder) RecordHooks(hooks []HookTiming) error {
+	if len(hooks) == 0 {
+		return nil
+	}
+	events := make([]Event, len(hooks))
+	for i, h := range hooks {
+		events[i] = hookEvent(h)
+	}
+	return r.RecordBatch(events)
+}
+
+func hookEvent(h HookTiming) Event {
+	return Event{
 		Kind: "hook", Name: h.Module, SubKind: h.Event, ElapsedMS: h.ElapsedMS,
 		Bytes: h.BytesAdded, Overrun: h.Overrun, Error: h.Error,
-	})
+	}
 }
 
 // RecordDispatch retains the model and runner so reports do not mix different execution routes.

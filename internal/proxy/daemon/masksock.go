@@ -28,15 +28,22 @@ type SecretSource interface {
 	GetSecret(ctx context.Context, name string) (string, error)
 }
 
+// SecretSnapshotter is an optional fast path that returns all secrets in one open when a stamp changes.
+type SecretSnapshotter interface {
+	SnapshotSecrets(ctx context.Context, prevStamp string) (values []string, stamp string, changed bool, err error)
+}
+
 // MaskServer serves POST /mask on a 0600 unix socket, admitting only peers with this process's uid.
 type MaskServer struct {
-	path     string
-	secrets  SecretSource
-	uid      int
-	scrubber atomic.Pointer[redact.Scrubber]
-	ln       net.Listener
-	http     *http.Server
-	mu       sync.Mutex
+	path      string
+	secrets   SecretSource
+	uid       int
+	scrubber  atomic.Pointer[redact.Scrubber]
+	ln        net.Listener
+	http      *http.Server
+	mu        sync.Mutex
+	reloadMu  sync.Mutex
+	lastStamp string
 }
 
 // NewMaskServer prepares the socket at path; secrets may be nil, leaving only the built-in patterns.
@@ -57,6 +64,9 @@ func (m *MaskServer) Reload(ctx context.Context) error {
 	if m.secrets == nil {
 		return nil
 	}
+	if snap, ok := m.secrets.(SecretSnapshotter); ok {
+		return m.reloadSnapshot(ctx, snap)
+	}
 	names, err := m.secrets.ListSecrets()
 	if err != nil {
 		return fmt.Errorf("daemon: list secrets: %w", err)
@@ -69,10 +79,34 @@ func (m *MaskServer) Reload(ctx context.Context) error {
 		}
 		values = append(values, auth.CredentialLiterals(value)...)
 	}
+	m.mergeScrubberValues(values)
+	return nil
+}
+
+func (m *MaskServer) reloadSnapshot(ctx context.Context, snap SecretSnapshotter) error {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+	rawValues, stamp, changed, err := snap.SnapshotSecrets(ctx, m.lastStamp)
+	if err != nil {
+		return fmt.Errorf("daemon: snapshot secrets: %w", err)
+	}
+	if !changed {
+		return nil
+	}
+	values := make([]string, 0, len(rawValues))
+	for _, value := range rawValues {
+		values = append(values, auth.CredentialLiterals(value)...)
+	}
+	m.mergeScrubberValues(values)
+	m.lastStamp = stamp
+	return nil
+}
+
+func (m *MaskServer) mergeScrubberValues(values []string) {
 	for {
 		previous := m.scrubber.Load()
 		if m.scrubber.CompareAndSwap(previous, previous.WithValues(values)) {
-			return nil
+			return
 		}
 	}
 }
@@ -178,8 +212,7 @@ func (m *MaskServer) mask(ctx context.Context, text string) (string, int) {
 	if err := m.Reload(ctx); err != nil {
 		return "[REDACTED]", 1
 	}
-	s := m.scrubber.Load()
-	return s.String(text), s.MatchCount(text)
+	return m.scrubber.Load().Scrub(text)
 }
 
 // peerListener drops every connection whose peer uid differs from the daemon's.

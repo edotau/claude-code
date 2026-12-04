@@ -5,11 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/observe/telemetry"
 )
+
+// ConcurrentHandler marks a handler that never mutates ToolInput, so it may run in parallel with siblings.
+type ConcurrentHandler interface {
+	Concurrent() bool
+}
 
 // Defaults: a per-handler deadline and the one context byte budget every module on an event shares (S2).
 const (
@@ -77,23 +83,129 @@ func NewRunner(opts Options, handlers ...event.HookHandler) *Runner {
 	return r
 }
 
+type matchedHandler struct {
+	h          event.HookHandler
+	name       string
+	concurrent bool
+}
+
+type stepResult struct {
+	run    Run
+	out    outcome
+	module string
+}
+
 // Run executes every handler registered for in.Event; a failed, panicking or late handler is skipped, never fatal.
 func (r *Runner) Run(ctx context.Context, in event.HookInput) Result {
 	res := Result{Event: in.Event}
+	matched, warnings := r.matchHandlers(in.Event)
+	res.Warnings = append(res.Warnings, warnings...)
+	var timings []telemetry.HookTiming
+	for i := 0; i < len(matched); {
+		if !canBatch(in.Event, matched, i) {
+			sr := r.execOne(ctx, matched[i], composeInput(in, res))
+			res, timings = r.fold(in, res, sr, timings)
+			i++
+			continue
+		}
+		end := batchEnd(in.Event, matched, i)
+		results := r.execBatch(ctx, matched[i:end], composeInput(in, res))
+		for _, sr := range results {
+			res, timings = r.fold(in, res, sr, timings)
+		}
+		i = end
+	}
+	if err := r.recordBatch(timings); err != nil {
+		res.Warnings = append(slices.Clone(res.Warnings), fmt.Sprintf("hook telemetry: %v", err))
+	}
+	return res
+}
+
+func (r *Runner) matchHandlers(ev event.HookEvent) ([]matchedHandler, []string) {
+	var matched []matchedHandler
+	var warnings []string
 	for _, h := range r.handlers {
 		if h == nil {
 			continue
 		}
 		name, events, err := describe(h)
 		if err != nil {
-			res.Warnings = append(res.Warnings, err.Error())
+			warnings = append(warnings, err.Error())
 			continue
 		}
-		if slices.Contains(events, in.Event) {
-			res = r.step(ctx, h, name, in, res)
+		if slices.Contains(events, ev) {
+			ch, ok := h.(ConcurrentHandler)
+			matched = append(matched, matchedHandler{h: h, name: name, concurrent: ok && ch.Concurrent()})
 		}
 	}
-	return res
+	return matched, warnings
+}
+
+func canBatch(ev event.HookEvent, matched []matchedHandler, start int) bool {
+	return batchEnd(ev, matched, start)-start > 1
+}
+
+// batchEnd returns the end of a parallelizable run; non-PreToolUse events never mutate ToolInput.
+func batchEnd(ev event.HookEvent, matched []matchedHandler, start int) int {
+	if ev != event.PreToolUse {
+		return len(matched)
+	}
+	end := start
+	for end < len(matched) && matched[end].concurrent {
+		end++
+	}
+	return end
+}
+
+func (r *Runner) execBatch(ctx context.Context, batch []matchedHandler, base event.HookInput) []stepResult {
+	results := make([]stepResult, len(batch))
+	var wg sync.WaitGroup
+	for i, m := range batch {
+		wg.Add(1)
+		inCopy := composeInput(base, Result{})
+		go func(idx int, mh matchedHandler, in event.HookInput) {
+			defer wg.Done()
+			results[idx] = r.execOne(ctx, mh, in)
+		}(i, m, inCopy)
+	}
+	wg.Wait()
+	return results
+}
+
+func (r *Runner) execOne(ctx context.Context, m matchedHandler, in event.HookInput) stepResult {
+	started := time.Now()
+	out := r.invoke(ctx, m.h, in)
+	return stepResult{
+		module: m.name,
+		out:    out,
+		run: Run{
+			Module:    m.name,
+			ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond),
+			Overrun:   out.overrun,
+			Panicked:  out.panicked,
+			Error:     out.err,
+		},
+	}
+}
+
+func (r *Runner) fold(
+	in event.HookInput, res Result, sr stepResult, timings []telemetry.HookTiming,
+) (Result, []telemetry.HookTiming) {
+	if sr.out.health == "" {
+		res, sr.run.Bytes = mergeDecision(res, sr.out.decision, in.ToolInput, r.promptBudgetBytes)
+	}
+	res.Runs = append(slices.Clone(res.Runs), sr.run)
+	if r.telemetry != nil {
+		timings = append(timings, telemetry.HookTiming{
+			Module:     sr.run.Module,
+			Event:      string(in.Event),
+			ElapsedMS:  sr.run.ElapsedMS,
+			BytesAdded: sr.run.Bytes,
+			Overrun:    sr.run.Overrun,
+			Error:      sr.out.health,
+		})
+	}
+	return res, timings
 }
 
 // describe guards Name and Events because a panic in handler metadata must not stop the remaining handlers.
@@ -104,27 +216,6 @@ func describe(h event.HookHandler) (name string, events []event.HookEvent, err e
 		}
 	}()
 	return h.Name(), h.Events(), nil
-}
-
-// step runs one handler on the input composed so far and folds its decision in only when it finished cleanly.
-func (r *Runner) step(ctx context.Context, h event.HookHandler, name string, in event.HookInput, res Result) Result {
-	started := time.Now()
-	out := r.invoke(ctx, h, composeInput(in, res))
-	run := Run{
-		Module:    name,
-		ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond),
-		Overrun:   out.overrun,
-		Panicked:  out.panicked,
-		Error:     out.err,
-	}
-	if out.health == "" {
-		res, run.Bytes = mergeDecision(res, out.decision, in.ToolInput, r.promptBudgetBytes)
-	}
-	res.Runs = append(slices.Clone(res.Runs), run)
-	if err := r.record(run, in.Event, out.health); err != nil {
-		res.Warnings = append(slices.Clone(res.Warnings), fmt.Sprintf("hook %s: telemetry: %v", name, err))
-	}
-	return res
 }
 
 // outcome is what one handler call produced; health is empty when its decision may be used.
@@ -169,17 +260,10 @@ func handled(decision event.HookDecision, err error) outcome {
 	return outcome{health: healthError, err: err.Error()}
 }
 
-// record writes the S1 timing and S2 byte row for one module; without a recorder it is a no-op.
-func (r *Runner) record(run Run, ev event.HookEvent, health string) error {
-	if r.telemetry == nil {
+// recordBatch writes S1 timing and S2 byte rows for all modules in one file lock; nil recorder is a no-op.
+func (r *Runner) recordBatch(timings []telemetry.HookTiming) error {
+	if r.telemetry == nil || len(timings) == 0 {
 		return nil
 	}
-	return r.telemetry.RecordHook(telemetry.HookTiming{
-		Module:     run.Module,
-		Event:      string(ev),
-		ElapsedMS:  run.ElapsedMS,
-		BytesAdded: run.Bytes,
-		Overrun:    run.Overrun,
-		Error:      health,
-	})
+	return r.telemetry.RecordHooks(timings)
 }

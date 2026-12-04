@@ -15,15 +15,16 @@ import (
 const peerLimit = 5
 
 func (h *handler) claim(in event.HookInput) string {
-	file := toolPath(in.ToolInput)
+	file := in.ToolPath()
 	if file == "" {
 		return ""
 	}
 	if strings.TrimSpace(in.SessionID) == "" {
 		return "File claim advisory: no session_id supplied; claim not recorded and edit is unaffected."
 	}
-	if h.ownerErr != nil {
-		return fmt.Sprintf("File claim advisory: owner identity unavailable: %v; edit is unaffected.", h.ownerErr)
+	ownerStart, ownerErr := h.ensureOwner()
+	if ownerErr != nil {
+		return fmt.Sprintf("File claim advisory: owner identity unavailable: %v; edit is unaffected.", ownerErr)
 	}
 	subject, err := h.subject(in.CWD, file)
 	if err != nil {
@@ -31,7 +32,7 @@ func (h *handler) claim(in event.HookInput) string {
 	}
 	claim := subagents.Claim{
 		Kind: subagents.ClaimFile, Subject: subject,
-		Holder: fmt.Sprintf("%d:%s", h.ownerPID, in.SessionID), AgentID: agentID(in.Raw), OwnerStart: h.ownerStart,
+		Holder: fmt.Sprintf("%d:%s", h.ownerPID, in.SessionID), AgentID: agentID(in.Raw), OwnerStart: ownerStart,
 	}
 	peers, err := h.store.Claim(claim)
 	if err != nil {
@@ -51,15 +52,6 @@ func (h *handler) subject(cwd, file string) (string, error) {
 		file = filepath.Join(cwd, file)
 	}
 	return fsx.Canonical(file)
-}
-
-func toolPath(input map[string]any) string {
-	for _, key := range []string{"file_path", "filePath", "path", "Path"} {
-		if value, ok := input[key].(string); ok && strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func agentID(raw []byte) string {
