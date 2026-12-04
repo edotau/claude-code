@@ -218,10 +218,11 @@ func v2MCP(m map[string]any) map[string]any {
 	if !allObjects(servers) {
 		servers = nil // a V1 server definition named "servers", not the V2 container
 	}
+	native := servers != nil // fixed before the loop: map order must not decide what "servers" is
 	out := map[string]any{}
 	for name, raw := range m {
 		e, ok := raw.(map[string]any)
-		if !ok || (name == "servers" && servers != nil) {
+		if !ok || (name == "servers" && native) {
 			out[name] = raw // scalars (timeout) are settings; the container is rebuilt below
 			continue
 		}
