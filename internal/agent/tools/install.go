@@ -259,14 +259,14 @@ func installOpencodeLocked(ctx context.Context, w io.Writer, dir, src string, dr
 	}
 	stagedBin := filepath.Join(staged, "bin", "opencode")
 	if err := refuseOpencodeMajor(ctx, w, stagedBin, maxMajor); err != nil {
-		_ = os.RemoveAll(staged)
-		return err
+		return discardStaged(staged, err)
 	}
+	prev := versionPrefix(versions, src) // the prefix src points at before the switch; kept for in-flight launches
 	if err := paths.SwapSymlink(stagedBin, src); err != nil {
 		_ = os.RemoveAll(staged)
 		return fmt.Errorf("opencode: switch launcher: %w", err)
 	}
-	pruneOpencodeVersions(versions, staged)
+	pruneOpencodeVersions(versions, staged, prev)
 	if filepath.Clean(link) == filepath.Clean(src) {
 		return nil // dir is the install's own bin dir: src is already the launcher
 	}
@@ -277,16 +277,38 @@ func installOpencodeLocked(ctx context.Context, w io.Writer, dir, src string, dr
 }
 
 // pruneOpencodeVersions removes every staged prefix under versions except keep, best effort.
-func pruneOpencodeVersions(versions, keep string) {
+func pruneOpencodeVersions(versions string, keep ...string) {
 	entries, err := os.ReadDir(versions)
 	if err != nil {
 		return
 	}
 	for _, e := range entries {
-		if p := filepath.Join(versions, e.Name()); p != keep {
+		if p := filepath.Join(versions, e.Name()); !slices.Contains(keep, p) {
 			_ = os.RemoveAll(p)
 		}
 	}
+}
+
+// discardStaged removes a refused staged prefix; a failed removal joins cause, naming the binary left behind.
+func discardStaged(staged string, cause error) error {
+	if err := os.RemoveAll(staged); err != nil {
+		return errors.Join(cause, fmt.Errorf("remove refused binary %s: %w", filepath.Join(staged, "bin", "opencode"), err))
+	}
+	return cause
+}
+
+// versionPrefix is the versions/<prefix> dir launcher resolves into, or "" when it is not a versioned install.
+func versionPrefix(versions, launcher string) string {
+	target, err := filepath.EvalSymlinks(launcher)
+	if err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(versions, target)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	first, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return filepath.Join(versions, first)
 }
 
 func refuseOpencodeMajor(ctx context.Context, w io.Writer, bin string, maxMajor int) error {

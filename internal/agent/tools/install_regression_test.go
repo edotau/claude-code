@@ -26,16 +26,16 @@ func TestOpencodeRefusalReportsRemovalFailure(t *testing.T) {
 		t.Skip("requires directory permissions enforced for a non-root Unix user")
 	}
 	setupToolsTestEnv(t)
-	dir := t.TempDir()
-	src := filepath.Join(dir, "opencode")
+	staged := t.TempDir()
+	src := filepath.Join(staged, "bin", "opencode")
 	writeToolsFixture(t, src, "#!/bin/sh\nprintf 'opencode 3.0.0\\n'\n", 0o755)
 	cause := refuseOpencodeMajor(context.Background(), io.Discard, src, 2)
 	if cause == nil {
 		t.Fatal("opencode 3.0.0 was not refused")
 	}
-	makeToolsDirectoryReadOnly(t, dir)
+	makeToolsDirectoryReadOnly(t, filepath.Dir(src))
 
-	err := restoreOpencodeAside(src, src+".prev", cause)
+	err := discardStaged(staged, cause)
 	if !errors.Is(err, cause) || !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("rollback error = %v; want refusal and removal permission failure", err)
 	}

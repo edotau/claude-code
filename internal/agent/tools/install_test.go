@@ -213,46 +213,39 @@ func TestInstallOpencodeSuccessLeavesNoAsideCopy(t *testing.T) {
 	}
 }
 
-// With no aside copy to restore, the cause error passes through unchanged (not wrapped or joined).
+// A staged prefix that removes cleanly returns the cause error unchanged (not wrapped or joined); name predates staging.
 func TestRestoreOpencodeAsideNoAsideReturnsCauseUnchanged(t *testing.T) {
-	dir := t.TempDir()
-	src := filepath.Join(dir, "opencode")
-	aside := src + ".prev" // never created
+	staged := filepath.Join(t.TempDir(), "never-created")
 	cause := errors.New("install refused")
-	got := restoreOpencodeAside(src, aside, cause)
-	if got != cause {
-		t.Errorf("restoreOpencodeAside with no aside = %v, want the cause error unchanged (%v)", got, cause)
+	if got := discardStaged(staged, cause); got != cause {
+		t.Errorf("discardStaged with nothing to remove = %v, want the cause error unchanged (%v)", got, cause)
 	}
 }
 
-// A failed restore-rename is joined with cause, not swallowed, so a lost prior binary is never just a dropped warning.
+// A failed removal is joined with cause, not swallowed, so a refused binary left behind is never a dropped warning.
 func TestRestoreOpencodeAsideRenameFailureJoinsCause(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("permission bits don't block rename the same way on windows")
+		t.Skip("permission bits don't block removal the same way on windows")
 	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses directory permission checks")
 	}
-	dir := t.TempDir()
-	src := filepath.Join(dir, "opencode")
-	aside := src + ".prev"
-	if err := os.WriteFile(aside, []byte("prior"), 0o644); err != nil {
+	staged := t.TempDir()
+	bin := filepath.Join(staged, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o500); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "opencode"), []byte("refused"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // let t.TempDir() clean up afterward
+	if err := os.Chmod(bin, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(bin, 0o700) }) // let t.TempDir() clean up afterward
 	cause := errors.New("install refused")
-	got := restoreOpencodeAside(src, aside, cause)
-	if got == nil {
-		t.Fatal("restoreOpencodeAside: want a joined error when the restore rename fails, got nil")
-	}
-	if !errors.Is(got, cause) {
-		t.Errorf("error = %v, want it to join (and preserve) the cause", got)
-	}
-	if !strings.Contains(got.Error(), "restore previous binary") {
-		t.Errorf("error = %q, want it to also name the restore-rename failure", got)
+	got := discardStaged(staged, cause)
+	if !errors.Is(got, cause) || !errors.Is(got, os.ErrPermission) {
+		t.Fatalf("discardStaged = %v; want cause joined with the removal permission failure", got)
 	}
 }
 
