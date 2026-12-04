@@ -89,8 +89,8 @@
         "internal/bank/**",
         "internal/core/memo/**",
         "internal/cli/memory.go",
-        "memory/**",
-        "skills/memory-upkeep/**"
+        "internal/hooks/remember/**",
+        "memory/**"
       ]
     },
     "rules/workflow-tree.md": {
