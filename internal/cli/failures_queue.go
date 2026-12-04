@@ -126,36 +126,19 @@ func startLane(repo, lane, brief string, argv []string) (dir, job string, preLau
 	return dir, job, false, nil
 }
 
-// dropLane removes a lane whose worker never started, so the next attempt can reuse its fail-<id> name.
-func dropLane(repo, lane string) string {
-	self, err := os.Executable()
-	if err == nil {
-		ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, self, "worktree", "clean", "--force", lane)
-		cmd.Dir = repo
-		err = cmd.Run()
-	}
-	if err != nil {
-		return "; lane " + lane + " kept (clean failed: " + err.Error() + ")"
-	}
-	return ""
-}
-
 // queueBrief is the narrow task brief of f's job.
 func queueBrief(f worktree.Failure) string {
 	return fmt.Sprintf("Fix the %s failure %s.\n\nSummary: %s\nEvidence: %s\nRead the evidence first; change only what the failure needs.\n",
 		f.Kind, f.Subject, f.Summary, cmp.Or(f.Log, "none recorded"))
 }
 
-// launchFailed settles a failed startLane: requeue and release only when no worker can have started.
-func launchFailed(root string, f worktree.Failure, me, lane, dir string, preLaunch bool, err error) int {
-	id := f.ID
-	if preLaunch { // no worker started: drop the lane, requeue and release
-		note := ""
-		if dir != "" { // create succeeded, so this attempt owns the lane; a failed create may hit a pre-existing one, so keep it
-			note = dropLane(f.Repo, lane)
-		}
+// launchFailed settles a failed startLane; the queue never deletes a lane, each attempt has its own name.
+func launchFailed(root string, f worktree.Failure, me, dir string, preLaunch bool, err error) int {
+	id, note := f.ID, ""
+	if dir != "" {
+		note = "; lane " + dir + " kept (worktree clean removes it once idle)"
+	}
+	if preLaunch { // no worker started: requeue and release
 		if serr := worktree.SetFailureJob(root, id, worktree.JobQueued, ""); serr != nil { // keep the claim: still running
 			return helptext.Fail("failures claim --run: %v%s; requeue failed, claim held: %v", err, note, serr)
 		}
@@ -164,9 +147,9 @@ func launchFailed(root string, f worktree.Failure, me, lane, dir string, preLaun
 		}
 		return helptext.Fail("failures claim --run: %v%s", err, note)
 	}
-	// a worker may be live: keep the lane, the claim and a running state so nothing relaunches it
+	// a worker may be live: keep the claim and a running state so nothing relaunches it before the stale window
 	_ = worktree.SetFailureJob(root, id, worktree.JobRunning, "")
-	return helptext.Fail("failures claim --run: launch outcome unknown, lane %s kept and claim held: %v", dir, err)
+	return helptext.Fail("failures claim --run: launch outcome unknown, claim held: %v%s", err, note)
 }
 
 // errNotQueued reports that another launch already took the failure, so it owns the claim.
@@ -196,7 +179,7 @@ func reserveFailure(root, id string) error {
 
 // runFailureJob claims f, makes a lane for it and starts the background job there, recording the job id.
 func runFailureJob(root string, f worktree.Failure, session string, dry bool) int {
-	brief, lane := queueBrief(f), "fail-"+f.ID
+	brief, lane := queueBrief(f), "fail-"+f.ID+"-"+strconv.FormatInt(time.Now().UnixNano(), 36) // one lane per attempt
 	argv := []string{"agents", "dispatch", "--background", "--overlay", queueOverlay, "-"}
 	if dry {
 		fmt.Printf("lane: claude-code worktree create %s\ncommand: claude-code %s  (cwd: the lane)\nbrief:\n%s", lane, textutil.ShellJoin(argv), brief)
@@ -224,7 +207,7 @@ func runFailureJob(root string, f worktree.Failure, session string, dry bool) in
 	}
 	dir, job, preLaunch, err := startLane(f.Repo, lane, brief, argv)
 	if err != nil {
-		return launchFailed(root, f, me, lane, dir, preLaunch, err)
+		return launchFailed(root, f, me, dir, preLaunch, err)
 	}
 	if err := worktree.SetFailureJob(root, f.ID, worktree.JobRunning, job); err != nil {
 		// the worker is live: keep the claim and state so no one else takes the failure, and name the job
