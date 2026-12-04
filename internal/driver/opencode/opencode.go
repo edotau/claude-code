@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,7 +162,7 @@ func opencodeToolsOff(cfg map[string]any) {
 	}
 }
 
-// opencodeMCPOff disables each MCP server named in the rendered overlay; nil when it cannot be rendered.
+// opencodeMCPOff disables each overlay MCP server; 2.x gets {servers: {name: def+disabled:true}}; nil if unrenderable.
 func opencodeMCPOff() map[string]any {
 	_, body, _, _, err := agentconfig.OpencodeOverlayRendered(opencodeOverlayModels)
 	if err != nil {
@@ -173,18 +174,43 @@ func opencodeMCPOff() map[string]any {
 	if json.Unmarshal(body, &doc) != nil {
 		return nil
 	}
+	servers := mcpServers(doc.MCP)
+	if len(servers) == 0 {
+		return nil
+	}
 	v2 := opencodeIsV2()
-	off := make(map[string]any, len(doc.MCP))
-	for name, raw := range doc.MCP {
-		entry := map[string]any{"enabled": false}
-		if v2 {
-			// V2 drops a server entry without type and command, so the disabled entry carries the whole definition
-			_ = json.Unmarshal(raw, &entry)
-			entry["enabled"] = false
+	off := make(map[string]any, len(servers))
+	for name, raw := range servers {
+		if !v2 {
+			off[name] = map[string]any{"enabled": false}
+			continue
 		}
+		// V2 drops a server entry without type and command, so the disabled entry carries the whole definition
+		entry := map[string]any{}
+		_ = json.Unmarshal(raw, &entry)
+		delete(entry, "enabled")
+		entry["disabled"] = true
 		off[name] = entry
 	}
+	if v2 {
+		return map[string]any{"servers": off}
+	}
 	return off
+}
+
+// mcpServers is each server definition in an mcp block: V1 top-level entries plus native `servers` (which win).
+func mcpServers(mcp map[string]json.RawMessage) map[string]json.RawMessage {
+	servers := make(map[string]json.RawMessage, len(mcp))
+	for name, raw := range mcp {
+		if name != "servers" && name != "timeout" {
+			servers[name] = raw
+		}
+	}
+	var native map[string]json.RawMessage
+	if json.Unmarshal(mcp["servers"], &native) == nil {
+		maps.Copy(servers, native)
+	}
+	return servers
 }
 
 // opencodeRun is `opencode run --format json` for h; a non-empty model adds -m (opencode's provider/model form).
@@ -213,6 +239,10 @@ func opencodeHead(model string, h agent.Headless, v2 bool) []string {
 	argv := []string{"run", "--format", "json", "--print-logs", "--log-level", "ERROR"}
 	if v2 {
 		argv = []string{"run", "--standalone", "--format", "json", "--print-logs", "--log-level", "error"}
+		if model == "" && h.Effort != "" {
+			// 2.x carries effort only inside -m, so name the model opencode would pick
+			model = opencodeConfiguredModel(nil)
+		}
 		model = withVariant(model, h.Effort)
 	}
 	if model != "" {
@@ -418,7 +448,7 @@ func (e opencodeEngine) RenderSettings(ctx context.Context, s agent.Settings, en
 	if err != nil {
 		return env, argv, emulated, cleanup, err
 	}
-	return env, effortArgv(argv, s.Effort), emulated, cleanup, nil
+	return env, effortArgv(argv, s.Effort, env), emulated, cleanup, nil
 }
 
 // opencodeChild loads the plugin and hook host over env/argv and builds the child; its errors are Fatal for name.
@@ -800,20 +830,56 @@ func withVariant(model, effort string) string {
 	return model + "#" + effort
 }
 
-// effortArgv adds the run effort: the -m model's #variant on 2.x, --variant on 1.x (unless argv already has one).
-func effortArgv(argv []string, effort string) []string {
+// opencodeConfiguredModel is the model opencode picks without -m: env's inline config, else the overlay's cell.
+func opencodeConfiguredModel(env []string) string {
+	for _, kv := range slices.Backward(env) {
+		body, ok := strings.CutPrefix(kv, opencodeConfigEnv+"=")
+		if !ok {
+			continue
+		}
+		var cfg struct {
+			Model string `json:"model"`
+		}
+		if json.Unmarshal([]byte(body), &cfg) == nil && cfg.Model != "" {
+			return cfg.Model
+		}
+	}
+	if m, _, ok := opencodeOverlayModels(); ok {
+		return m
+	}
+	return ""
+}
+
+// effortArgv adds the run effort: the model's #variant on 2.x, --variant on 1.x (unless argv already has one).
+func effortArgv(argv []string, effort string, env []string) []string {
 	if effort == "" || len(argv) == 0 || argv[0] != "run" {
 		return argv
 	}
 	if opencodeIsV2() {
-		if i := slices.Index(argv, "-m"); i >= 0 && i+1 < len(argv) {
-			argv = slices.Clone(argv)
-			argv[i+1] = withVariant(argv[i+1], effort)
-		}
-		return argv
+		return v2EffortArgv(argv, effort, env)
 	}
 	if slices.Contains(flagsOnly(argv), "--variant") {
 		return argv
 	}
 	return slices.Insert(slices.Clone(argv), 1, "--variant", effort)
+}
+
+// v2EffortArgv suffixes #effort onto -m, --model or --model=; with none, -m names the configured model.
+func v2EffortArgv(argv []string, effort string, env []string) []string {
+	for i, a := range flagsOnly(argv) {
+		if m, ok := strings.CutPrefix(a, "--model="); ok {
+			argv = slices.Clone(argv)
+			argv[i] = "--model=" + withVariant(m, effort)
+			return argv
+		}
+		if (a == "-m" || a == "--model") && i+1 < len(argv) {
+			argv = slices.Clone(argv)
+			argv[i+1] = withVariant(argv[i+1], effort)
+			return argv
+		}
+	}
+	if m := withVariant(opencodeConfiguredModel(env), effort); m != "" {
+		return slices.Insert(slices.Clone(argv), 1, "-m", m)
+	}
+	return argv
 }

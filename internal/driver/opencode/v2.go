@@ -2,7 +2,6 @@ package opencode
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -59,11 +58,20 @@ func v2Config(cfg map[string]any) {
 	}
 }
 
+// mergeMaps merges src into dst recursively: a field src supplies wins, a nested map merges, a dst-only field stays.
 func mergeMaps(dst, src map[string]any) map[string]any {
 	if dst == nil {
 		return src
 	}
-	maps.Copy(dst, src)
+	for k, v := range src {
+		if sm, ok := v.(map[string]any); ok {
+			if dm, ok := dst[k].(map[string]any); ok {
+				dst[k] = mergeMaps(dm, sm)
+				continue
+			}
+		}
+		dst[k] = v
+	}
 	return dst
 }
 
@@ -179,7 +187,7 @@ func sortedKeys(m map[string]any) []string {
 // v2AgentKeys are the agent keys V2's schema accepts (additionalProperties is false there).
 var v2AgentKeys = []string{"model", "request", "system", "description", "mode", "hidden", "color", "steps", "disabled"}
 
-// v2Agents maps V1 agents: `prompt` becomes `system`, `permission` becomes `permissions`, unknown keys drop.
+// v2Agents maps V1 agents: prompt→system, permission→permissions, disable→disabled; unknown keys drop.
 func v2Agents(in map[string]any) map[string]any {
 	out := make(map[string]any, len(in))
 	for name, raw := range in {
@@ -191,6 +199,10 @@ func v2Agents(in map[string]any) map[string]any {
 				n["system"] = v
 			case k == "permission":
 				n["permissions"] = v2Permissions(v)
+			case k == "disable":
+				if _, has := a["disabled"]; !has {
+					n["disabled"] = v
+				}
 			case slices.Contains(v2AgentKeys, k):
 				n[k] = v
 			}
