@@ -20,6 +20,7 @@ const (
 	Skipped   Status = "skipped"
 	Installed Status = "installed"
 	Replaced  Status = "replaced"
+	Unchanged Status = "unchanged" // the fresh build is byte-identical to the installed file, which stays
 	Kept      Status = "kept"
 	Failed    Status = "failed"
 )
@@ -67,7 +68,9 @@ type Options struct {
 	CodesignID  string   // macOS only; empty skips signing
 	Binaries    []Binary // default is the three harness binaries under their installed names
 	Links       []Link
-	Replace     bool // replace targets that belong to another install
+	Replace     bool   // replace targets that belong to another install
+	Force       bool   // rewrite every target this install owns, settings.json included (backed up first)
+	BackupDir   string // receives the previous settings.json before Force rewrites it
 	GoCommand   string
 	SeedContent []byte // default is generated: hook bindings from the hook binary plus the status line
 }
@@ -105,14 +108,8 @@ func planBuild(o Options, b Binary) []Step {
 	if info, err := os.Stat(filepath.Join(o.Root, "cmd", name)); err != nil || !info.IsDir() {
 		return []Step{{Kind: KindBuild, Name: name, Path: path, Status: Absent, Reason: "no cmd/" + name + " directory"}}
 	}
-	own := classify(o.Root, path)
-	build := Step{Kind: KindBuild, Name: name, Path: path, Status: Install}
-	switch {
-	case own.exists && !own.ours && !o.Replace:
-		build.Status, build.Reason = Keep, own.reason
-	case own.exists:
-		build.Status, build.Reason = Replace, own.reason
-	}
+	build := Step{Kind: KindBuild, Name: name, Path: path}
+	build.Status, build.Reason = buildAction(classify(o.Root, path), o.Replace)
 	steps := []Step{build}
 	if o.CodesignID != "" {
 		sign := Step{Kind: KindCodesign, Name: name, Path: path, Status: Install}
@@ -126,11 +123,30 @@ func planBuild(o Options, b Binary) []Step {
 	return steps
 }
 
+// buildAction decides a binary's step; replacing this install's own file needs no note, a foreign target gets one.
+func buildAction(own owner, replace bool) (Status, string) {
+	switch {
+	case !own.exists:
+		return Install, ""
+	case own.ours:
+		return Replace, ""
+	case replace:
+		return Replace, own.reason
+	}
+	return Keep, own.reason
+}
+
+// ownerFile is why an existing settings.json stays: only Force rewrites it.
+const ownerFile = "owner's file"
+
 func planSettings(o Options) Step {
 	path := filepath.Join(o.ConfigDir, "settings.json")
 	step := Step{Kind: KindSettings, Path: path, Status: Install}
 	if _, err := os.Lstat(path); err == nil {
-		step.Status, step.Reason = Keep, "settings.json exists; owner-edited, never rewritten"
+		step.Status, step.Reason = Keep, ownerFile
+		if o.Force {
+			step.Status, step.Reason = Replace, "previous file is backed up first"
+		}
 	}
 	return step
 }
