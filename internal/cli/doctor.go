@@ -1,22 +1,31 @@
 package cli
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/cli/tui"
+	"github.com/edotau/claude-code/internal/observe/audit"
+	"github.com/edotau/claude-code/internal/observe/telemetry"
 	"github.com/edotau/claude-code/internal/ops/doctor"
 	"github.com/edotau/claude-code/internal/ops/remote"
+	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
+	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
 const (
@@ -36,15 +45,43 @@ func NewDoctorVerb() Verb {
 	}
 }
 
+// doctorValueFlags are the doctor flags that take a value, so subcommand detection skips their argument.
+var doctorValueFlags = []string{"timeout", "format", "limit"}
+
 func printDoctorUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code doctor [<check|group>...] [--timeout 5s] [--format text|json]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "  With no argument every check runs; a name or group runs only those")
-	fmt.Fprintln(w, "  (for example: doctor mask, doctor paths vault, doctor network).")
-	fmt.Fprintln(w, "  'doctor list' prints the check names and groups.")
+	writeVerbHelp(w, "claude-code doctor", []string{
+		"[<check|group>...] [--timeout 5s] [--format text|json]",
+		"hooks [--format text|json]",
+		"audit [--limit N] [--format text|json]",
+	}, []helpSection{
+		{"Subcommands", []helpRow{
+			{"list", "print the check names and their groups"},
+			{"hooks", "per-event hook count, p50/p95 ms and context bytes"},
+			{"audit", "recent typed audit records (default --limit 20)"},
+			{"prompts", "validate SKILL.md frontmatter and rules/manifest.json"},
+		}},
+		{"Flags", []helpRow{
+			{"--timeout", "time limit of each check (default 5s)"},
+			{"--format", "output format: text or json"},
+		}},
+	}, []string{
+		"With no argument every check runs; a name or group runs only those",
+		"(for example: doctor mask, doctor paths vault, doctor network).",
+	})
 }
 
+// runDoctor routes the report-style subcommands; everything else is a check or group selection.
 func runDoctor(ctx context.Context, args []string, streams IO) int {
+	switch sub, rest, _ := extractSubcommand(args, doctorValueFlags); sub {
+	case "hooks":
+		return runDoctorHooks(rest, streams)
+	case "audit":
+		return runDoctorAudit(rest, streams)
+	}
+	return runDoctorChecks(ctx, args, streams)
+}
+
+func runDoctorChecks(ctx context.Context, args []string, streams IO) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	timeout := fs.Duration("timeout", 5*time.Second, "time limit of each check")
@@ -101,7 +138,24 @@ func doctorChecks(ctx context.Context) []doctor.Check {
 		doctor.NewCheck("daemon", "proxy", checkDaemon),
 		doctor.NewCheck("mask", "proxy", checkMask),
 		doctor.NewCheck("remote", "network", checkRemote),
+		doctor.NewCheck("manifest", "prompts", func(context.Context) []doctor.Finding {
+			return checkManifest(filepath.Join(opts.ConfigDir, "rules", "manifest.json"))
+		}),
 	)
+}
+
+// checkManifest reports whether rules/manifest.json decodes and passes the instruction schema; absent is a skip.
+func checkManifest(path string) []doctor.Finding {
+	m, err := instruction.LoadManifest(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return []doctor.Finding{{Status: doctor.StatusSkip, Summary: "rules/manifest.json is absent", Detail: path}}
+	case err != nil:
+		return []doctor.Finding{{Status: doctor.StatusFail, Summary: "rules/manifest.json does not parse",
+			Detail: err.Error()}}
+	}
+	return []doctor.Finding{{Status: doctor.StatusOK,
+		Summary: fmt.Sprintf("rules/manifest.json parses (schema %d, %d sources)", m.Schema, len(m.Sources))}}
 }
 
 // installedBinaries lists the three binaries under their installed names; only .hookd has a size budget.
@@ -229,9 +283,25 @@ func checkRemote(ctx context.Context) []doctor.Finding {
 	return out
 }
 
+// doctorBadge pads the status to four columns before painting so colored and plain output align the same.
+func doctorBadge(theme ansi.Theme, st doctor.Status) string {
+	padded := fmt.Sprintf("%-4s", st)
+	switch st {
+	case doctor.StatusOK:
+		return theme.OK(padded)
+	case doctor.StatusWarn:
+		return theme.Warn(padded)
+	case doctor.StatusFail:
+		return theme.Err(padded)
+	default:
+		return theme.Dim(padded)
+	}
+}
+
 func formatDoctorText(w io.Writer, report doctor.Report) {
+	theme := tui.NewScreen(w).Theme()
 	for _, f := range report.Findings {
-		fmt.Fprintln(w, truncate80(fmt.Sprintf("%-4s %-11s %s", f.Status, f.Check, f.Summary), 80))
+		fmt.Fprintf(w, "%s %s\n", doctorBadge(theme, f.Status), truncate80(fmt.Sprintf("%-11s %s", f.Check, f.Summary), 75))
 		if f.Detail != "" {
 			writeLine(w, textx.WrapIndent(f.Detail, 80, 17))
 		}
@@ -240,7 +310,273 @@ func formatDoctorText(w io.Writer, report doctor.Report) {
 		}
 	}
 	t := report.Totals
-	fmt.Fprintf(w, "ok: %d  warn: %d  fail: %d  skip: %d  (%d checks, %s)\n",
-		t[doctor.StatusOK], t[doctor.StatusWarn], t[doctor.StatusFail], t[doctor.StatusSkip],
-		len(report.Runs), report.Elapsed.Round(time.Millisecond))
+	fmt.Fprintf(w, "%s %d  %s %d  %s %d  %s %d  %s\n",
+		theme.OK("ok:"), t[doctor.StatusOK], theme.Warn("warn:"), t[doctor.StatusWarn],
+		theme.Err("fail:"), t[doctor.StatusFail], theme.Dim("skip:"), t[doctor.StatusSkip],
+		theme.Dim(fmt.Sprintf("(%d checks, %s)", len(report.Runs), report.Elapsed.Round(time.Millisecond))))
+}
+
+// helpRow is one command or flag line of a colored verb help screen.
+type helpRow struct{ name, summary string }
+
+// helpSection is a heading over its rows.
+type helpSection struct {
+	title string
+	rows  []helpRow
+}
+
+const (
+	helpWidth   = 80
+	helpNameCol = 12
+)
+
+// writeVerbHelp themes help by w's TTY/NO_COLOR policy; text is cut before painting so no line passes 80 columns.
+func writeVerbHelp(w io.Writer, prog string, usages []string, sections []helpSection, notes []string) {
+	theme := tui.NewScreen(w).Theme()
+	room := helpWidth - len("usage: ") - len(prog) - 1
+	for i, u := range usages {
+		label := "usage:"
+		if i > 0 {
+			label = "      "
+		}
+		fmt.Fprintf(w, "%s %s %s\n", theme.Bold(label), theme.Cyan(prog), truncate80(u, room))
+	}
+	for _, sec := range sections {
+		fmt.Fprintf(w, "\n%s\n", theme.Heading(sec.title+":"))
+		for _, r := range sec.rows {
+			name := fmt.Sprintf("%-*s", helpNameCol, r.name)
+			fmt.Fprintf(w, "  %s %s\n", theme.Cyan(name), truncate80(r.summary, helpWidth-3-len(name)))
+		}
+	}
+	if len(notes) > 0 {
+		fmt.Fprintln(w)
+	}
+	for _, n := range notes {
+		fmt.Fprintln(w, theme.Dim("  "+truncate80(n, helpWidth-2)))
+	}
+}
+
+// observeFiles lists <state>/<kind>/*.jsonl and <state>/observe/<kind>/*.jsonl, the day-file layouts writers use.
+func observeFiles(kind string) []string {
+	var out []string
+	for _, dir := range []string{filepath.Join(paths.StateDir(), kind), filepath.Join(paths.StateDir(), "observe", kind)} {
+		matches, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+		out = append(out, matches...)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// hookStat is one hook module's timings for one event; Bytes is the total context it added.
+type hookStat struct {
+	Event  string  `json:"event"`
+	Module string  `json:"module"`
+	Count  int     `json:"count"`
+	P50MS  float64 `json:"p50_ms"`
+	P95MS  float64 `json:"p95_ms"`
+	Bytes  int     `json:"context_bytes"`
+	Errors int     `json:"errors"`
+	ms     []float64
+}
+
+type hooksReport struct {
+	Files     []string    `json:"files"`
+	Malformed int         `json:"malformed_lines"`
+	Hooks     []*hookStat `json:"hooks"`
+}
+
+func runDoctorHooks(args []string, streams IO) int {
+	fs := flag.NewFlagSet("doctor hooks", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, printDoctorUsage)
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "doctor hooks", pos, *format); code != -1 {
+		return code
+	}
+	rep, err := collectHookStats(observeFiles("telemetry"))
+	if err != nil {
+		return failRuntime(streams, "doctor hooks", err)
+	}
+	if *format == "json" {
+		return writeJSONExit(streams, rep)
+	}
+	formatHooksText(streams.Out, rep)
+	return ExitOK
+}
+
+// collectHookStats keeps raw samples across day files so percentiles are exact, not merged per-file estimates.
+func collectHookStats(files []string) (hooksReport, error) {
+	rep := hooksReport{Files: nonNilStrings(files), Hooks: []*hookStat{}}
+	groups := map[[2]string]*hookStat{}
+	for _, path := range files {
+		bad, err := scanJSONL(path, func(raw []byte) bool {
+			var e telemetry.Event
+			if json.Unmarshal(raw, &e) != nil {
+				return false
+			}
+			if e.Kind == "hook" {
+				addHookSample(groups, e)
+			}
+			return true
+		})
+		if err != nil {
+			return rep, err
+		}
+		rep.Malformed += bad
+	}
+	for _, st := range groups {
+		slices.Sort(st.ms)
+		st.Count, st.P50MS, st.P95MS = len(st.ms), nearestRank(st.ms, 50), nearestRank(st.ms, 95)
+		rep.Hooks = append(rep.Hooks, st)
+	}
+	slices.SortFunc(rep.Hooks, func(a, b *hookStat) int {
+		if a.Event != b.Event {
+			return strings.Compare(a.Event, b.Event)
+		}
+		return strings.Compare(a.Module, b.Module)
+	})
+	return rep, nil
+}
+
+func addHookSample(groups map[[2]string]*hookStat, e telemetry.Event) {
+	key := [2]string{e.SubKind, e.Name}
+	st := groups[key]
+	if st == nil {
+		st = &hookStat{Event: e.SubKind, Module: e.Name}
+		groups[key] = st
+	}
+	st.ms = append(st.ms, e.ElapsedMS)
+	st.Bytes += e.Bytes
+	if e.Error != "" {
+		st.Errors++
+	}
+}
+
+// nearestRank picks the ceil(n*p/100)-th sorted sample, matching telemetry.Summarize.
+func nearestRank(sorted []float64, p int) float64 {
+	if len(sorted) == 0 {
+		return 0
+	}
+	return sorted[(len(sorted)*p+99)/100-1]
+}
+
+// scanJSONL visits each non-empty line; visit returns false for a malformed line, which is counted, not fatal.
+func scanJSONL(path string, visit func([]byte) bool) (malformed int, err error) {
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for sc.Scan() {
+		if line := strings.TrimSpace(sc.Text()); line != "" && !visit([]byte(line)) {
+			malformed++
+		}
+	}
+	return malformed, sc.Err()
+}
+
+func formatHooksText(w io.Writer, rep hooksReport) {
+	theme := tui.NewScreen(w).Theme()
+	if len(rep.Hooks) == 0 {
+		fmt.Fprintln(w, theme.Dim("no hook telemetry under "+filepath.Join(paths.StateDir(), "telemetry")))
+		return
+	}
+	t := ansi.Table{Columns: []string{"EVENT", "MODULE", "COUNT", "P50 MS", "P95 MS", "BYTES", "ERRORS"}}
+	for _, h := range rep.Hooks {
+		t.Rows = append(t.Rows, []string{h.Event, h.Module, strconv.Itoa(h.Count),
+			strconv.FormatFloat(h.P50MS, 'f', 3, 64), strconv.FormatFloat(h.P95MS, 'f', 3, 64),
+			strconv.Itoa(h.Bytes), strconv.Itoa(h.Errors)})
+	}
+	writeLine(w, t.Render())
+	fmt.Fprintln(w, theme.Dim(fmt.Sprintf("%d files, %d malformed lines skipped", len(rep.Files), rep.Malformed)))
+}
+
+type auditReport struct {
+	Files     []string      `json:"files"`
+	Malformed int           `json:"malformed_lines"`
+	Records   []audit.Entry `json:"records"`
+}
+
+func runDoctorAudit(args []string, streams IO) int {
+	fs := flag.NewFlagSet("doctor audit", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	format := fs.String("format", "text", "output format (text|json)")
+	limit := fs.Int("limit", 20, "most recent records to show (0 = all)")
+	pos, code := parseFlags(fs, args, streams, printDoctorUsage)
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "doctor audit", pos, *format); code != -1 {
+		return code
+	}
+	if *limit < 0 {
+		fmt.Fprintln(streams.Err, "claude-code doctor audit: --limit must be >= 0")
+		return ExitUsage
+	}
+	rep, err := collectAudit(observeFiles("audit"), *limit)
+	if err != nil {
+		return failRuntime(streams, "doctor audit", err)
+	}
+	if *format == "json" {
+		return writeJSONExit(streams, rep)
+	}
+	formatAuditText(streams.Out, rep)
+	return ExitOK
+}
+
+// collectAudit merges day files by timestamp and keeps the newest limit records in chronological order.
+func collectAudit(files []string, limit int) (auditReport, error) {
+	rep := auditReport{Files: nonNilStrings(files), Records: []audit.Entry{}}
+	for _, path := range files {
+		bad, err := scanJSONL(path, func(raw []byte) bool {
+			var e audit.Entry
+			if json.Unmarshal(raw, &e) != nil || e.Timestamp.IsZero() {
+				return false
+			}
+			rep.Records = append(rep.Records, e)
+			return true
+		})
+		if err != nil {
+			return rep, err
+		}
+		rep.Malformed += bad
+	}
+	slices.SortStableFunc(rep.Records, func(a, b audit.Entry) int { return a.Timestamp.Compare(b.Timestamp) })
+	if limit > 0 && len(rep.Records) > limit {
+		rep.Records = rep.Records[len(rep.Records)-limit:]
+	}
+	return rep, nil
+}
+
+func formatAuditText(w io.Writer, rep auditReport) {
+	theme := tui.NewScreen(w).Theme()
+	if len(rep.Records) == 0 {
+		fmt.Fprintln(w, theme.Dim("no audit records under "+filepath.Join(paths.StateDir(), "audit")))
+		return
+	}
+	t := ansi.Table{Columns: []string{"AT", "ACTION", "ACTOR", "SUBJECT", "DETAIL"}}
+	for _, e := range rep.Records {
+		t.Rows = append(t.Rows, []string{e.Timestamp.UTC().Format(time.DateTime), string(e.Action), e.Actor,
+			e.Subject, auditDetail(e.Detail)})
+	}
+	writeLine(w, t.Render())
+	fmt.Fprintln(w, theme.Dim(fmt.Sprintf("%d records, %d malformed lines skipped", len(rep.Records), rep.Malformed)))
+}
+
+// auditDetail renders detail keys in sorted order so the same record always prints the same line.
+func auditDetail(d map[string]string) string {
+	keys := sortedMapKeys(d)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+d[k])
+	}
+	return strings.Join(parts, " ")
 }

@@ -38,9 +38,8 @@ var vaultSubcommands = map[string]vaultSubHandler{
 	"ls":         runVaultLS,
 	"overlay":    runVaultOverlay,
 	"rotate-key": runVaultRotateKey,
-	"import":     runVaultImport,
-	"export":     runVaultExport,
-
+	"import":        runVaultImport,
+	"export":        runVaultExport,
 	"rotate-secret": runVaultRotateSecret,
 }
 
@@ -51,8 +50,8 @@ func runVault(ctx context.Context, args []string, streams IO) int {
 			printVaultUsage(streams.Out)
 			return ExitOK
 		}
-		printVaultUsage(streams.Err)
-		return ExitUsage
+		// Bare vault (or flags only, e.g. --format json) lists every bucket, as the old harness did.
+		return runVaultLS(ctx, rest, streams)
 	}
 	if sub == "help" {
 		printVaultUsage(streams.Out)
@@ -759,19 +758,22 @@ func splitCSV(raw string) []string {
 }
 
 func printVaultUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code vault <subcommand> [flags] [args]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  init         initialize vault database and root key")
-	fmt.Fprintln(w, "  set          seal a secret or set an --env value")
-	fmt.Fprintln(w, "  get          read a secret or --env value")
-	fmt.Fprintln(w, "  rm           remove a secret or --env value")
-	fmt.Fprintln(w, "  ls           list names in secrets, env, overlay, or backups")
-	fmt.Fprintln(w, "  overlay      get, set, or rm a named JSON overlay")
-	fmt.Fprintln(w, "  rotate-key   mint a new key generation and re-seal all secrets")
-	fmt.Fprintln(w, "  import       copy entries from another vault database")
-	fmt.Fprintln(w, "  export       write entries to a new vault database that import accepts")
-	fmt.Fprintln(w, "  rotate-secret replace one secret's value")
+	writeVerbHelp(w, "claude-code vault", []string{
+		"[<subcommand>] [flags] [args]",
+	}, []helpSection{{"Subcommands", []helpRow{
+		{"ls", "list secrets, env, overlay, backups (default with no subcommand)"},
+		{"init", "initialize vault database and root key"},
+		{"set", "seal a secret or set an --env value"},
+		{"get", "read a secret or --env value"},
+		{"rm", "remove a secret or --env value"},
+		{"overlay", "get, set, or rm a named JSON overlay"},
+		{"rotate-key", "mint a new key generation and re-seal all secrets"},
+		{"rotate-secret", "replace one secret's value"},
+		{"import", "copy entries from another vault database"},
+		{"export", "write entries to a new vault database that import accepts"},
+	}}}, []string{
+		"Run 'claude-code vault <subcommand> -h' for subcommand flags.",
+	})
 }
 
 func printVaultOverlayUsage(w io.Writer) {
