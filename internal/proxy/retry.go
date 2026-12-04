@@ -22,9 +22,13 @@ type RetryRequest struct {
 	Repo string `json:"repo,omitempty"`
 }
 
-// RetryReply names the healthy Databricks row the retry started on.
+// ErrRetryConflict reports that a retry is already running or the dispatch is itself a retry.
+var ErrRetryConflict = errors.New("retry conflict")
+
+// RetryReply reports acceptance and (when known synchronously) the Databricks row started on.
 type RetryReply struct {
-	Row string `json:"row,omitempty"`
+	Accepted bool   `json:"accepted,omitempty"`
+	Row      string `json:"row,omitempty"`
 }
 
 // retryAskTimeout bounds the hook's POST to the daemon so dispatch-failure stays fast.
@@ -67,10 +71,14 @@ func sendRetry(ctx context.Context, url, secret string, in RetryRequest) (RetryR
 				Message string `json:"message"`
 			} `json:"error"`
 		}
+		msg := fmt.Sprintf("proxy %s: %s", RetryPath, resp.Status)
 		if json.NewDecoder(resp.Body).Decode(&body) == nil && body.Error.Message != "" {
-			return RetryReply{}, errors.New(strings.TrimPrefix(body.Error.Message, "proxy: retry: "))
+			msg = strings.TrimPrefix(body.Error.Message, "proxy: retry: ")
 		}
-		return RetryReply{}, fmt.Errorf("proxy %s: %s", RetryPath, resp.Status)
+		if resp.StatusCode == http.StatusConflict {
+			return RetryReply{}, fmt.Errorf("%w: %s", ErrRetryConflict, msg)
+		}
+		return RetryReply{}, errors.New(msg)
 	}
 	var out RetryReply
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {

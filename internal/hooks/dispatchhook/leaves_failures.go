@@ -3,6 +3,7 @@ package dispatchhook
 import (
 	"cmp"
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -66,6 +67,12 @@ func retryFailedJob(id, repo string) string {
 	rep, err := proxy.RetryDispatch(context.Background(), proxy.RetryRequest{ID: id, Repo: repo})
 	if err == nil && rep.Row != "" {
 		return "retry on databricks·" + rep.Row + " (opencode pair)"
+	}
+	if err == nil && rep.Accepted {
+		return "retry accepted (opencode pair)"
+	}
+	if errors.Is(err, proxy.ErrRetryConflict) || errors.Is(err, context.DeadlineExceeded) {
+		return "retry pending: " + err.Error()
 	}
 	fid := worktree.FailureID(worktree.FailDispatch, id)
 	_ = worktree.SetFailureJob(worktree.FailuresDir(), fid, "failure", "")

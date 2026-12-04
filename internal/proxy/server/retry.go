@@ -52,22 +52,27 @@ func (r *Router) handleRetry(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusConflict, "proxy: retry: "+conflict)
 		return
 	}
-	fid := worktree.FailureID(worktree.FailDispatch, rec.ID)
-	rows, skipped := agent.HealthyRows(retryModel(rec), r.now())
-	if len(rows) == 0 {
-		_ = worktree.SetFailureJob(worktree.FailuresDir(), fid, "failure", "")
-		writeError(w, http.StatusServiceUnavailable, "proxy: retry: "+skippedReason(skipped))
-		return
-	}
 	if !beginRetry(rec.ID) {
 		writeError(w, http.StatusConflict, "proxy: retry: a retry of "+rec.ID+" is already running")
 		return
 	}
-	row := rows[0]
+	fid := worktree.FailureID(worktree.FailDispatch, rec.ID)
 	_ = worktree.SetFailureJob(worktree.FailuresDir(), fid, "running", "")
-	b, _ := json.Marshal(proxy.RetryReply{Row: row})
+	b, _ := json.Marshal(proxy.RetryReply{Accepted: true})
 	writeJSON(w, http.StatusAccepted, b)
-	go runDispatchRetry(rec, in.Repo, row, fid)
+	go r.runAcceptedRetry(rec, in.Repo, fid)
+}
+
+// runAcceptedRetry resolves the first healthy Databricks row off the request path so the hook ack stays fast.
+func (r *Router) runAcceptedRetry(rec agent.Record, repo, fid string) {
+	rows, skipped := agent.HealthyRows(retryModel(rec), r.now())
+	if len(rows) == 0 {
+		endRetry(rec.ID)
+		fmt.Fprintf(r.log, "proxy: retry %s: %s\n", rec.ID, skippedReason(skipped))
+		_ = worktree.SetFailureJob(worktree.FailuresDir(), fid, "failure", "")
+		return
+	}
+	runDispatchRetry(rec, repo, rows[0], fid)
 }
 
 func retryConflict(rec agent.Record) string {
@@ -159,7 +164,7 @@ func runDispatchRetry(rec agent.Record, repo, row, fid string) {
 		defer func() { _ = os.RemoveAll(tmp) }()
 		claim = filepath.Join(tmp, "claim")
 	}
-	overlay := fmt.Sprintf(`{"agent":"opencode","pool":"databricks","profile":%q}`, row)
+	overlay := fmt.Sprintf(`{"agent":"opencode","provider":"databricks","profile":%q}`, row)
 	cmd := exec.CommandContext(context.Background(), bin, "agents", "dispatch", "--retry", rec.ID, "--overlay", overlay, "--fallback", "none")
 	proc.OwnGroup(cmd)
 	cmd.Dir = cmp.Or(repo, rec.Repo, rec.Cwd)
