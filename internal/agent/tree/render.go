@@ -189,9 +189,9 @@ func statusGlyph(status string) string {
 	case statusRunning:
 		return "●"
 	case statusFinished:
-		return "✓"
+		return "✔"
 	case statusError:
-		return "✗"
+		return "✘"
 	case statusStale:
 		return "·"
 	default:

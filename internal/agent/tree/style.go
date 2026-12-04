@@ -22,9 +22,10 @@ type tuiPalette struct {
 	model    string // warm peach: model ids
 	provider string // warm gold: providers and git branches
 	muted    string // readable muted slate: metadata, tokens, times (never dim SGR)
-	ok       string // bold bright green: running ●, ✓, live status
+	ok       string // bold bright green: running ●, passed ✔, live status
 	warn     string // bold warm gold: quiet warnings and status notices
-	err      string // bold soft rose: lost, errors, ✗
+	err      string // bold soft rose: lost and error text
+	fail     string // bold saturated red: the ✘ marker of a failed or lost dispatch
 	lostPill string // rose alert bg + bold rose fg: unreaped lost badge
 	tag      string // sage green: [repo]/[wt] tags and footer keycaps
 	text     string // crisp off-white: task, activity and event body text
@@ -69,6 +70,7 @@ func paletteFor(paint string) tuiPalette {
 		ok:       fg(green, true),
 		warn:     fg(gold, true),
 		err:      fg(rose, true),
+		fail:     fg("#FF5F5F", true),
 		lostPill: bg(roseBg) + fg(rose, true),
 		tag:      fg(sage, false),
 		text:     fg("#E6ECF8", false),
@@ -183,10 +185,10 @@ func (p tuiPalette) jobCellSeq(c int, text string) string {
 // glyphSeq maps a cell's status glyph to its high-contrast semantic color.
 func (p tuiPalette) glyphSeq(cell string) string {
 	switch {
-	case strings.Contains(cell, "●"):
+	case strings.Contains(cell, "●"), strings.Contains(cell, "✔"):
 		return p.ok
-	case strings.Contains(cell, "✗"):
-		return p.err
+	case strings.Contains(cell, "✘"):
+		return p.fail
 	default:
 		return p.muted
 	}

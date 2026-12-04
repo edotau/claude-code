@@ -649,16 +649,16 @@ func TestJobMarkerColourOnOff(t *testing.T) {
 		t.Errorf("plain row has escapes: %q", got)
 	}
 	l = layout{active: true}
-	addJobRow(&l, levelJob, append([]string{"✗"}, jobCells(Dispatch{Agent: "pi", Status: statusError}, time.Now())...), Dispatch{Status: statusError}, false)
-	if got := l.lines(0, "\x1b[36m")[0]; !strings.Contains(got, paletteFor("\x1b[36m").err+"✗"+ansi.Reset) {
+	addJobRow(&l, levelJob, append([]string{"✘"}, jobCells(Dispatch{Agent: "pi", Status: statusError}, time.Now())...), Dispatch{Status: statusError}, false)
+	if got := l.lines(0, "\x1b[36m")[0]; !strings.Contains(got, paletteFor("\x1b[36m").fail+"✘"+ansi.Reset) {
 		t.Errorf("painted row = %q, want high-contrast error marker", got)
 	}
 }
 
 func TestOkDispatchMarkerAndTint(t *testing.T) {
 	d := Dispatch{Status: "ok"}
-	if got := jobMarker(d); got != "✓" {
-		t.Errorf("jobMarker(ok) = %q, want ✓", got)
+	if got := jobMarker(d); got != "✔" {
+		t.Errorf("jobMarker(ok) = %q, want ✔", got)
 	}
 	if got := markerTint(d); got != ansi.Dim {
 		t.Errorf("markerTint(ok) = %q, want ansi.Dim", got)
