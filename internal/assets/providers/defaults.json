@@ -43,6 +43,7 @@
       "auth": "oauth",
       "billing": "api",
       "options": {
+        "wire_paths": {"anthropic": "/anthropic"},
         "auth_types": ["oauth", "m2m", "pat"],
         "agents": ["claude", "codex", "copilot", "gemini", "opencode"],
         "runners": ["cli", "pi"]

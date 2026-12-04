@@ -54,9 +54,8 @@ func routeWiring(t Target, a Access) (wiring, error) {
 
 // routeEnv are the endpoint and credential names a routed launch sets for each agent.
 var routeEnv = map[route.AgentID][]string{
-	route.AgentClaude: {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
-		"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL"},
-	route.AgentCodex: {"OPENAI_API_KEY"},
+	route.AgentClaude: {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"},
+	route.AgentCodex:  {"OPENAI_API_KEY"},
 	route.AgentCopilot: {"COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_TYPE", "COPILOT_PROVIDER_WIRE_API",
 		"COPILOT_PROVIDER_MODEL_ID", "COPILOT_PROVIDER_BEARER_TOKEN"},
 	route.AgentGemini: {"AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_WIRE_PROTOCOL", "AGY_LLM_GATEWAY_MODELS",

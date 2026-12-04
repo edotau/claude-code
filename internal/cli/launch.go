@@ -28,9 +28,14 @@ func lookVendor(name string) (string, error) {
 		if !filepath.IsAbs(dir) || filepath.Clean(dir) == shimDir { // relative dirs keep exec.LookPath's ErrDot refusal
 			continue
 		}
-		if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
-			return path, nil
+		path, err := exec.LookPath(filepath.Join(dir, name))
+		if err != nil {
+			continue
 		}
+		if real, err := filepath.EvalSymlinks(path); err == nil && filepath.Dir(real) == shimDir {
+			continue // a link elsewhere that resolves to the shim
+		}
+		return path, nil
 	}
 	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
 }

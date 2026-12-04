@@ -19,6 +19,7 @@ func mergeProviders(defaults, overlay []ProviderSpec) map[route.ProviderID]Provi
 		row := spec.Clone()
 		if base, ok := merged[spec.ID]; ok {
 			row.Profiles = mergeProfiles(base.Profiles, row.Profiles)
+			row.Options = mergeOptions(base.Options, row.Options)
 		}
 		merged[spec.ID] = row
 	}
@@ -30,6 +31,16 @@ func mergeProviders(defaults, overlay []ProviderSpec) map[route.ProviderID]Provi
 
 // mergeProfiles replaces profiles by ID; an overlay removes a default profile by marking it disabled.
 func mergeProfiles(base, over map[route.ProfileID]ProfileSpec) map[route.ProfileID]ProfileSpec {
+	if len(base) == 0 {
+		return over
+	}
+	out := maps.Clone(base)
+	maps.Copy(out, over)
+	return out
+}
+
+// mergeOptions keeps default option keys the overlay row omits (an import's row predates wire_paths, say).
+func mergeOptions(base, over map[string]any) map[string]any {
 	if len(base) == 0 {
 		return over
 	}
