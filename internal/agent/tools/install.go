@@ -234,52 +234,59 @@ func installOpencodeLocked(ctx context.Context, w io.Writer, dir, src string, dr
 	if !wild || err != nil || maxMajor < 1 {
 		return fmt.Errorf("opencode: invalid roster major cap %q", row.CLI.MaxVersion)
 	}
-	aside := src + ".prev"
-
-	if !dryRun {
-		if _, statErr := os.Stat(src); statErr == nil {
-			if err := os.Rename(src, aside); err != nil {
-				return fmt.Errorf("opencode: aside existing binary: %w", err)
-			}
-		}
-	}
-
-	prefix := filepath.Dir(filepath.Dir(src))
-	args := []string{"install", "-g", "--prefix", prefix, "--no-fund", "--no-audit", opencodeNpmPackage + "@" + OpencodePin}
+	// Each install gets its own prefix, so the running version stays intact until the launcher switches.
+	versions := filepath.Join(filepath.Dir(filepath.Dir(src)), "versions")
 	link := filepath.Join(dir, "opencode")
 	if dryRun {
-		fmt.Fprintf(w, "  npm      npm %s; link %s -> %s\n", strings.Join(args, " "), link, src)
+		fmt.Fprintf(w, "  npm      npm install -g --prefix %s/<new> %s@%s; link %s -> %s\n", versions, opencodeNpmPackage, OpencodePin, link, src)
 		return nil
 	}
 	npm := npmIn("")
 	if npm == "" {
-		return restoreOpencodeAside(src, aside, errors.New("opencode: npm not on PATH (Node needed)"))
+		return errors.New("opencode: npm not on PATH (Node needed)")
 	}
+	if err := os.MkdirAll(versions, 0o755); err != nil {
+		return fmt.Errorf("opencode: %w", err)
+	}
+	staged, err := os.MkdirTemp(versions, OpencodePin+"-")
+	if err != nil {
+		return fmt.Errorf("opencode: %w", err)
+	}
+	args := []string{"install", "-g", "--prefix", staged, "--no-fund", "--no-audit", opencodeNpmPackage + "@" + OpencodePin}
 	if err := runLogged(ctx, w, nil, npm, args...); err != nil {
-		return restoreOpencodeAside(src, aside, fmt.Errorf("opencode: npm install: %w", err))
+		_ = os.RemoveAll(staged)
+		return fmt.Errorf("opencode: npm install: %w", err)
 	}
-	if err := refuseOpencodeMajor(ctx, w, src, maxMajor); err != nil {
-		return restoreOpencodeAside(src, aside, err)
+	stagedBin := filepath.Join(staged, "bin", "opencode")
+	if err := refuseOpencodeMajor(ctx, w, stagedBin, maxMajor); err != nil {
+		_ = os.RemoveAll(staged)
+		return err
 	}
-	defer func() { _ = os.Remove(aside) }() // src now holds an accepted version; the aside copy is no longer needed
+	if err := paths.SwapSymlink(stagedBin, src); err != nil {
+		_ = os.RemoveAll(staged)
+		return fmt.Errorf("opencode: switch launcher: %w", err)
+	}
+	pruneOpencodeVersions(versions, staged)
+	if filepath.Clean(link) == filepath.Clean(src) {
+		return nil // dir is the install's own bin dir: src is already the launcher
+	}
 	return withBinLock(dir, func() error {
 		fmt.Fprintf(w, "  link     %s -> %s\n", link, src)
 		return paths.SwapSymlink(src, link)
 	})
 }
 
-// restoreOpencodeAside undoes a refused/failed install and returns cause, joined with any restore failure.
-func restoreOpencodeAside(src, aside string, cause error) error {
-	if err := os.Remove(src); err != nil && !os.IsNotExist(err) {
-		cause = errors.Join(cause, fmt.Errorf("opencode: remove refused binary %s: %w", src, err))
+// pruneOpencodeVersions removes every staged prefix under versions except keep, best effort.
+func pruneOpencodeVersions(versions, keep string) {
+	entries, err := os.ReadDir(versions)
+	if err != nil {
+		return
 	}
-	if _, err := os.Stat(aside); err != nil {
-		return cause
+	for _, e := range entries {
+		if p := filepath.Join(versions, e.Name()); p != keep {
+			_ = os.RemoveAll(p)
+		}
 	}
-	if err := os.Rename(aside, src); err != nil {
-		return errors.Join(cause, fmt.Errorf("opencode: restore previous binary %s: %w", aside, err))
-	}
-	return cause
 }
 
 func refuseOpencodeMajor(ctx context.Context, w io.Writer, bin string, maxMajor int) error {
