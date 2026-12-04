@@ -63,14 +63,19 @@ func requeueStale(root, id string) {
 	_ = paths.WithFileLock(filepath.Join(root, "launch-"+id), func() error { return requeueIfUnchanged(root, id, at) })
 }
 
-// liveWorker reports a live dispatch started in one of id's fail-<id>-* lanes since at, whose job id went unrecorded.
-func liveWorker(id string, at time.Time) bool {
-	return slices.ContainsFunc(agent.RecordsSince(at), func(r agent.Record) bool {
-		return strings.Contains(filepath.Base(r.Cwd), "fail-"+id+"-") && r.Alive()
-	})
+// laneWorker is the newest dispatch started since at in one of id's fail-<id>-* lanes, whose job id went unrecorded.
+func laneWorker(id string, at time.Time) (agent.Record, bool) {
+	var found agent.Record
+	ok := false
+	for _, r := range agent.RecordsSince(at) {
+		if strings.HasPrefix(filepath.Base(r.Cwd), "fail-"+id+"-") && (!ok || r.ID > found.ID) {
+			found, ok = r, true
+		}
+	}
+	return found, ok
 }
 
-// requeueIfUnchanged requeues id and releases its claim when it is still running with no job and claimed at at.
+// requeueIfUnchanged adopts an unrecorded worker, else requeues id and releases its claim, while still unchanged.
 func requeueIfUnchanged(root, id string, at time.Time) error {
 	recs, err := worktree.ListFailures(root)
 	if err != nil {
@@ -80,8 +85,11 @@ func requeueIfUnchanged(root, id string, at time.Time) error {
 	if i < 0 || recs[i].State != worktree.JobRunning || recs[i].Job != "" {
 		return nil
 	}
-	if now, ok := worktree.FailureClaimTime(root, id); !ok || !now.Equal(at) || liveWorker(id, at) {
+	if now, ok := worktree.FailureClaimTime(root, id); !ok || !now.Equal(at) {
 		return nil
+	}
+	if w, ok := laneWorker(id, at); ok { // the launch did start a worker: adopt its id so the sweep settles its outcome
+		return worktree.SetFailureJob(root, id, worktree.JobRunning, w.ID)
 	}
 	holder, _ := worktree.FailureHolder(root, id)
 	if err := worktree.SetFailureJob(root, id, worktree.JobQueued, ""); err != nil {
