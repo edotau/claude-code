@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/flow/lane/refs"
 	"github.com/edotau/claude-code/internal/flow/lane/sweep"
 	"github.com/edotau/claude-code/internal/flow/lane/train"
+	"github.com/edotau/claude-code/internal/flow/plan"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/web"
@@ -33,6 +34,7 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	registerLaneBuiltins(reg)
 	registerWebBuiltins(reg)
 	registerMemoryBuiltins(reg)
+	registerPlanBuiltins(reg)
 	return reg
 }
 
@@ -517,4 +519,32 @@ func runMemoryStaleBuiltin(ctx context.Context, in memoryStaleIn) (memoryStaleOu
 		}
 	}
 	return memoryStaleOut{StaleCount: len(notes), Notes: notes}, nil
+}
+
+type planArchiveIn struct {
+	Root     string `json:"root"`
+	PlansDir string `json:"plans_dir"`
+	Path     string `json:"path"`
+	DryRun   bool   `json:"dry_run"`
+}
+
+type planArchiveOut struct {
+	Archived []plan.ArchiveEntry `json:"archived"`
+	Count    int                 `json:"count"`
+}
+
+func registerPlanBuiltins(reg *workflow.Registry) {
+	workflow.RegisterTyped(reg, "plan.archive", "archive completely ticked-off plans into <plans-dir>/archive/",
+		func(ctx context.Context, in planArchiveIn) (planArchiveOut, error) {
+			var pos []string
+			if strings.TrimSpace(in.Path) != "" {
+				pos = []string{in.Path}
+			}
+			entries, err := archivePlanTargets(ctx, pos, in.Root, in.PlansDir, in.DryRun)
+			if err != nil {
+				return planArchiveOut{}, err
+			}
+			entries = nonNilSlice(entries)
+			return planArchiveOut{Archived: entries, Count: len(entries)}, nil
+		})
 }

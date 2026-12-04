@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/flow/plan"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 )
@@ -38,15 +39,29 @@ func (h *handler) check(file string) string {
 		return fmt.Sprintf("Plan draft saved under %q. For final filing, use YYYY-MM-DD-<slug>.md under %q "+
 			"and add its README.md row (advisory only).", h.plans.Drafts, h.plans.Plans)
 	}
-	plan, err := fsx.Within(h.plans.Plans, file)
+	inPlans, err := fsx.Within(h.plans.Plans, file)
 	if err != nil {
 		return fmt.Sprintf("Plan filing advisory: cannot locate plans directory: %v; edit is unaffected.", err)
 	}
-	if !plan {
+	if !inPlans {
 		return ""
 	}
+	if filepath.Base(filepath.Dir(file)) == plan.ArchiveDirName {
+		return ""
+	}
+	var notes []string
+	if filepath.Base(file) != "README.md" && filepath.Ext(file) == ".md" {
+		if dest, archived, archErr := plan.ArchiveIfComplete(file); archErr != nil {
+			notes = append(notes, fmt.Sprintf("Plan archive incomplete: %v", archErr))
+		} else if archived {
+			notes = append(notes, fmt.Sprintf("Plan archived (all tasks complete): %s", dest))
+		}
+	}
 	findings, err := analyze.CheckPlans(h.root, h.plans.Plans)
-	return planNote(findings, err)
+	if lint := planNote(findings, err); lint != "" {
+		notes = append(notes, lint)
+	}
+	return strings.Join(notes, "\n")
 }
 
 func planNote(findings []analyze.Finding, checkErr error) string {

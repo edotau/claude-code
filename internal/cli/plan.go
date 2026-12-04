@@ -28,10 +28,11 @@ func runPlan(ctx context.Context, args []string, streams IO) int {
 		name:       "plan",
 		valueFlags: planValueFlags,
 		subs: map[string]subVerbHandler{
-			"ready": runPlanReady,
-			"lint":  runPlanLint,
-			"tick":  runPlanTick,
-			"paths": runPlanPaths,
+			"ready":   runPlanReady,
+			"lint":    runPlanLint,
+			"tick":    runPlanTick,
+			"archive": runPlanArchive,
+			"paths":   runPlanPaths,
 		},
 		usage: printPlanUsage,
 	})
@@ -45,8 +46,10 @@ func printPlanUsage(w io.Writer) {
 	fmt.Fprintln(w, "      list tasks whose dependencies are done, in declaration order")
 	fmt.Fprintln(w, "  lint [--plans-dir D] [--root R] [--format text|json]")
 	fmt.Fprintln(w, "      report plan naming and index findings (never fails on findings)")
-	fmt.Fprintln(w, "  tick <file> <id> [--sha S | --strike WHY]")
-	fmt.Fprintln(w, "      mark a task in progress, done with a commit, or canceled with a reason")
+	fmt.Fprintln(w, "  tick <file> <id> [--sha S | --strike WHY] [--no-archive]")
+	fmt.Fprintln(w, "      mark a task in progress, done with a commit, or canceled; auto-archives when complete")
+	fmt.Fprintln(w, "  archive [<file>] [--plans-dir D] [--root R] [--dry-run] [--format text|json]")
+	fmt.Fprintln(w, "      move completely ticked-off plans into <plans-dir>/archive/")
 	fmt.Fprintln(w, "  paths [--plans-dir D] [--root R] [--format text|json]")
 	fmt.Fprintln(w, "      print the resolved plans and drafts directories and where each came from")
 }
@@ -183,6 +186,7 @@ func runPlanTick(_ context.Context, args []string, streams IO) int {
 	fs.SetOutput(io.Discard)
 	sha := fs.String("sha", "", "commit that completed the task (marks it done)")
 	strike := fs.String("strike", "", "why the task is canceled")
+	noArchive := fs.Bool("no-archive", false, "keep the plan in place even if all tasks are ticked")
 	pos, code := parseFlags(fs, args, streams, printPlanUsage)
 	if code != -1 {
 		return code
@@ -202,5 +206,72 @@ func runPlanTick(_ context.Context, args []string, streams IO) int {
 		state = "done (" + *sha + ")"
 	}
 	fmt.Fprintf(streams.Out, "%s: task %s marked %s\n", pos[0], pos[1], state)
+	if !*noArchive && (*sha != "" || *strike != "") {
+		if dest, archived, err := plan.ArchiveIfComplete(pos[0]); err != nil {
+			return failRuntime(streams, "plan tick", err)
+		} else if archived {
+			fmt.Fprintf(streams.Out, "archived -> %s\n", dest)
+		}
+	}
 	return ExitOK
+}
+
+func runPlanArchive(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("plan archive", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	plansDir := fs.String("plans-dir", "", "plans directory override")
+	root := fs.String("root", "", "checkout root (default: the current checkout)")
+	dryRun := fs.Bool("dry-run", false, "report completed plans without moving them")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, printPlanUsage)
+	if code != -1 {
+		return code
+	}
+	if len(pos) > 1 || (*format != "text" && *format != "json") {
+		paintUsage(streams.Err, printPlanUsage)
+		return ExitUsage
+	}
+	entries, err := archivePlanTargets(ctx, pos, *root, *plansDir, *dryRun)
+	if err != nil {
+		return failRuntime(streams, "plan archive", err)
+	}
+	if *format == "json" {
+		return writeJSONExit(streams, nonNilSlice(entries))
+	}
+	verb := "archived"
+	if *dryRun {
+		verb = "would archive"
+	}
+	fmt.Fprintf(streams.Out, "%s %d completed plan(s)\n", verb, len(entries))
+	for _, e := range entries {
+		fmt.Fprintf(streams.Out, "  %s -> %s (%d done)\n", e.From, e.To, e.Done)
+	}
+	return ExitOK
+}
+
+func archivePlanTargets(ctx context.Context, pos []string, root, plansDir string, dryRun bool) ([]plan.ArchiveEntry, error) {
+	if len(pos) == 1 {
+		raw, err := os.ReadFile(pos[0])
+		if err != nil {
+			return nil, err
+		}
+		done, complete := plan.IsCompletelyTicked(raw)
+		if !complete {
+			return nil, nil
+		}
+		dest := pos[0]
+		if !dryRun {
+			dest, err = plan.ArchiveFile(pos[0])
+			if err != nil {
+				return nil, err
+			}
+		}
+		return []plan.ArchiveEntry{{From: pos[0], To: dest, Done: done, Archived: !dryRun}}, nil
+	}
+	repoRoot, err := planRepoRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	resolved := resolvePlanPaths(ctx, repoRoot, plansDir)
+	return plan.ArchiveCompleted(resolved.Plans, dryRun)
 }

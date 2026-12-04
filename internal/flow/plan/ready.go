@@ -49,6 +49,9 @@ func discoverRoot(root string, found map[string]bool) error {
 			return err
 		}
 		if entry.IsDir() {
+			if entry.Name() == ArchiveDirName {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if strings.HasSuffix(entry.Name(), ".md") && entry.Name() != "README.md" {
