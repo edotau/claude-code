@@ -1,0 +1,66 @@
+---
+scope: harness
+paths:
+  - "docs/**"
+  - "plans/**"
+  - "CLAUDE.md"
+  - "AGENTS.md"
+  - "README.md"
+  - "internal/hooks/filing/**"
+---
+
+# Documentation Placement
+
+Where each kind of document goes. How to write it: `rules/quality.md` → Writing (one source; not repeated here).
+
+## Homes
+
+| Kind | Home | Notes |
+| --- | --- | --- |
+| Plan | Plans directory (`claude-code paths plans`), `YYYY-MM-DD-<slug>.md` | Listed in its `README.md` |
+| Plan draft | Drafts directory (`claude-code paths plans`) | Plan-mode and design-leaf drafts |
+| Report | `memory/reports/YYYY-MM-DD-<name>.md` | Review, audit or research output |
+| Handoff | `memory/handoffs/YYYY-MM-DD-<topic>.md` | Session or compaction handoff |
+| Topic note | `memory/<type>/<name>.md` with frontmatter | Layout and format: `rules/persistent-memory.md` |
+| Reference | `docs/reference/<topic>.md` | Stable facts a reader looks up (`docs/reference/layers.md`) |
+| Template | `docs/templates/<kind>.md` | Shapes to copy (`docs/templates/plan.md`) |
+| Root anchor | `README.md`, `CLAUDE.md`, `AGENTS.md` | Repository root only |
+
+## Plans and drafts are filed by repository
+
+- One resolver (`internal/platform/paths.ResolvePlans`) answers for every consumer: CLI verbs, hooks and launchers.
+- Defaults are per repository name: `<config dir>/plans/<repo name>/` and `<config dir>/state/drafts/<repo name>/`.
+  The name is origin's repository name, else the main checkout's folder (`paths.RepoName`), so every linked worktree
+  of one repository files into the same folder.
+- Order: `--plans-dir` / `--drafts-dir` flag, then `PLANS_DIR` / `PLAN_DRAFTS_DIR` in the process environment, then
+  the same names in the vault environment, then the defaults. A relative override resolves against the repository root.
+- A session resolves both once at launch; a changed variable applies to sessions started afterwards.
+- A file enters the plans directory only under its final dated name. Design leaves write drafts, never plans.
+- `claude-code plan lint` and `make plans-check` list misnamed files and index rows with no file; both print and exit
+  0. The `filing` hook module reports the same after a Write or Edit (`rules/hooks.md`).
+
+```bash
+claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]
+claude-code plan lint [--plans-dir D] [--root R] [--format text|json]
+```
+
+## Memory bank documents
+
+Reports, handoffs and notes live in the one shared `memory/` bank under the config directory (`internal/bank`), not
+in a project repository, so they never enter a project's commits. `MEMORY.md` is generated
+(`claude-code memory index --write`); never hand-edit it.
+
+## Root anchors
+
+- `CLAUDE.md` is a short index: vocabulary, hard rules, commands. It points at `rules/`, skills and plans and never
+  copies a rule body. `AGENTS.md` sends other agents to `CLAUDE.md`.
+- `README.md` holds the architecture and the approved directory tree; `make structure` regenerates its structure
+  section and `make structure-check` reports drift.
+- Change a root anchor in the same commit as the behaviour it describes.
+
+## Naming and links
+
+- Lowercase words joined by hyphens; one topic per file. Exceptions: root anchors, `SKILL.md`, agent files under
+  `agents/`, and the memory bank's fixed file names.
+- Use relative links inside the repository. A moved or renamed file means fixing every link to it in the same commit.
+- A new rule under `rules/` gets one entry in `rules/manifest.json`; `claude-code index build` rebuilds the index.

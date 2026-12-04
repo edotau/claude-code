@@ -106,6 +106,76 @@
         "skills/codegraph/**"
       ]
     },
+    "rules/providers.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/provider/**",
+        "internal/core/route/**",
+        "internal/core/reach/**",
+        "internal/assets/providers/**",
+        "internal/assets/routing/**",
+        "internal/assets/capabilities/**",
+        "internal/assets/prices/**",
+        "internal/cli/gateway.go",
+        "internal/ops/databricks/**"
+      ]
+    },
+    "rules/hooks.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "cmd/harness-hook/**",
+        "internal/hooks/**",
+        "internal/core/event/**"
+      ]
+    },
+    "rules/settings-management.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/ops/install/**",
+        "internal/ops/configure/**",
+        "internal/ops/vscode/**",
+        "internal/ops/desktop/**",
+        "internal/cli/install.go",
+        "internal/cli/configure.go",
+        "Makefile"
+      ]
+    },
+    "rules/agent.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/core/subagents/**",
+        "internal/driver/**",
+        "internal/dispatch/**",
+        "mods/**",
+        "internal/cli/agents.go"
+      ]
+    },
+    "rules/documentation.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "docs/**",
+        "plans/**",
+        "CLAUDE.md",
+        "AGENTS.md",
+        "README.md",
+        "internal/hooks/filing/**"
+      ]
+    },
+    "rules/standing-requirements.md": {
+      "tier": "core",
+      "scope": "global",
+      "priority": 95
+    },
     "skills/review-loop/SKILL.md": {
       "tier": "recall",
       "scope": "global",

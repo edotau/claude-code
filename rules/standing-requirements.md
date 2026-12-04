@@ -1,0 +1,34 @@
+---
+scope: global
+---
+
+# Standing Requirements
+
+The owner's standing rulings for the rebuild, one line each. The cited section holds the full wording; a change is
+made there first. Sources: `plans/claude-code/2026-12-04-rulings.md` (R),
+`plans/claude-code/2026-12-04-decisions.md` (D) and `CLAUDE.md` (C).
+
+1. **Greenfield:** write every file from an empty directory; old Go code is reference only (R §Scope and method; C 1).
+2. **Edit pass:** every prompt or file brought over is rewritten against the new design first (R §Scope and method).
+3. **No tests until a feature is finished:** verify with build, vet and live checks (R §Scope and method; D M10).
+4. **Build verification:** `go build ./...`, `go vet ./...`, `claude-code graph check`, live checks (C 6; D §3).
+5. **No safety gate:** no `safety` hook module, rule or skill, by copy or rewrite (R §Scope and method; C 3).
+6. **No new restrictions (R40):** checks report and never block, deny, ask or wait (R §Design rulings; D M3, M4).
+7. **Strict downward layers:** imports follow `internal/assets/layers.toml`, ranks `0 platform`..`13 cmd` (C 2; D M1).
+8. **Three binaries:** `claude-code`, `.hookd`, `.rtkwrap`; quality checks fold into `graph check` (D M2).
+9. **Explicit constructors:** no blank-import registration of drivers, codecs, hooks or checks (D C15; C 2).
+10. **One-word file names:** no redundant package prefixes, no duplicate or stdlib-colliding names (C 2).
+11. **Stdlib first for low-level code only:** API clients and vendor SDKs are judged on fit (R §Design rulings).
+12. **Vocabulary:** agent, runner, provider, profile, plain model id; `pi` is a runner (R §Design rulings).
+13. **`coworker` retired; `opencode serve` is first-class** (R §Design rulings).
+14. **One name, `vault`:** secrets live only in `state/vault.db` or `auth.command` (R §Scope and method; C 4).
+15. **No AI attribution** in commit messages (C 5).
+16. **Plans by repository:** one resolver, `PLANS_DIR` / `PLAN_DRAFTS_DIR` (R §Where plans live; D C16).
+17. **Plan names:** `YYYY-MM-DD-<slug>.md`; drafts never in the plans directory (R §Plans in this folder).
+18. **Availability is a closed list** from valid credentials and served models (R §Design rulings).
+19. **Tailscale is the remote engine:** remote runs and Databricks reach ride ssh over the tailnet (R §Design rulings).
+20. **Pairing, devices and network are nice to have,** outside the core (R §Design rulings; D F11).
+21. **Abilities default to the harness's own** (`plans/claude-code/2026-12-04-schema-drivers-runtime.md` §6).
+22. **Memory upkeep is automated by hooks;** notes are never split by length (R §Scope and method).
+23. **Old state is not migrated by default;** decided per feature (R §Scope and method).
+24. **When unclear and the owner is idle:** keep the old behaviour in the new types (R §Default when unclear).
