@@ -24,8 +24,7 @@ type Report struct {
 	Elapsed  time.Duration  `json:"elapsed"`
 }
 
-// Run executes every check in parallel, each under its own timeout; a check that times out or panics yields one fail
-// finding and never delays the others.
+// Run gives each check its own timeout; one that times out or panics yields one fail finding and delays no other.
 func Run(ctx context.Context, checks []Check, timeout time.Duration) Report {
 	start := time.Now()
 	type outcome struct {
@@ -50,8 +49,7 @@ func Run(ctx context.Context, checks []Check, timeout time.Duration) Report {
 	return report
 }
 
-// runOne returns when the check does or when its deadline passes, whichever is first; an abandoned check keeps
-// running in its goroutine until it notices the canceled context.
+// runOne stops waiting at the deadline; an abandoned check runs on until it notices its canceled context.
 func runOne(parent context.Context, c Check, timeout time.Duration) []Finding {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()

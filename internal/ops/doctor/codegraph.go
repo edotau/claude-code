@@ -11,8 +11,7 @@ import (
 	"github.com/edotau/claude-code/internal/tools/codegraph"
 )
 
-// Codegraph reports whether the checkout's graph database exists, how old its last sync is and its rule violations.
-// It queries with SyncSkip, which opens the database read-only.
+// Codegraph reports the graph database, its last sync age and rule violations; SyncSkip opens it read-only.
 func Codegraph(repoRoot, stateDir string, now func() time.Time) Check {
 	return NewCheck("codegraph", "code", func(ctx context.Context) []Finding {
 		db, _, _, err := paths.GraphDBPath(stateDir, repoRoot)

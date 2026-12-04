@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// Memory reports that the memory index exists and its age; stale-citation counts are skipped because
-// bank.CheckStale writes marks back and cannot run on a read-only handle.
+// Memory reports the index file and its age; the stale count is skipped because bank.CheckStale writes marks back.
 func Memory(dbPath string, now func() time.Time) Check {
 	return NewCheck("memory", "store", func(context.Context) []Finding {
 		info, err := os.Stat(dbPath)

@@ -6,8 +6,7 @@ import (
 	"os"
 )
 
-// Vault reports that the vault file exists with owner-only permissions. Bucket counts are skipped: the vault package
-// opens read-write (file lock, chmod) and has no read-only entry point.
+// Vault reports the file and its mode; bucket counts are skipped because store/vault has no read-only open.
 func Vault(path string) Check {
 	return NewCheck("vault", "store", func(context.Context) []Finding {
 		info, err := os.Stat(path)
