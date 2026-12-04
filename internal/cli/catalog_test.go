@@ -119,11 +119,11 @@ func mustCatalog(t *testing.T, line string) string {
 	return out
 }
 
-// gemini has no Databricks route: its catalog verbs print one note and probe nothing.
+// gemini's check and sync print one note and probe nothing: agy reads the shared served listing.
 func TestCatalogGeminiHasNoDatabricksRoute(t *testing.T) {
 	seen := catalogEnv(t)
 	code, out, _ := runCatalog(t, "gemini catalog check --all --profile dev")
-	if code != 0 || out != "gemini catalog check: gemini has no Databricks route (it runs on its own login); nothing to check\n" {
+	if code != 0 || out != "gemini catalog check: agy reads the shared served listing; nothing to check (list: --profile <name|all>)\n" {
 		t.Errorf("gemini check: code=%d out=%q", code, out)
 	}
 	if n := len(seen()); n != 0 {

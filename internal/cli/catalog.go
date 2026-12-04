@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/cli/ui/table"
 	"github.com/edotau/claude-code/internal/dev/configure"
+	"github.com/edotau/claude-code/internal/driver/gemini"
 	"github.com/edotau/claude-code/internal/routing/agentid"
 	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/databricks/serving"
@@ -78,6 +79,13 @@ func catalogPage(name string) helptext.Page {
 			{"reset", "fall back to the built-in menu"},
 			{"check", "probe the menu; --all: every chat endpoint; or name ids"},
 			{"sync", "discover endpoints; --apply seals, adds to the menu"}}
+	case name == agentid.Gemini:
+		page.Usage = "claude-code gemini catalog|models [list] [--profile <name|all>] [flags]"
+		page.About = "--profile <name|all> on Databricks lists one row per provider, profile and id agy can be asked " +
+			"for: wire (genai|openai), the row's auth mode, ALSO_ON (other profiles serving it), refused ids last " +
+			"with their reason. Without --profile, or off Databricks: agy's own `agy models` list."
+		page.Commands = [][2]string{{"list", "same as bare"}, {"check", "print a note: agy reads the served listing"},
+			{"sync", "print a note: agy reads the served listing"}}
 	case len(s.CLI.Dialects) == 0 && name != agentid.Claude:
 		page.About = name + " has no Databricks route: bare catalog is " + name + "'s own list; list, check and " +
 			"sync only print a note."
@@ -126,6 +134,9 @@ func agentCatalog(name string, args []string) int {
 	}
 	if len(pos) > 0 && verb != "check" {
 		return helptext.FailUsage("%s catalog: unexpected argument %q", name, pos[0])
+	}
+	if name == agentid.Gemini {
+		return o.agyCatalog(context.Background())
 	}
 	return o.run(context.Background(), pos, args)
 }
@@ -191,6 +202,139 @@ func (o *catalogOpts) ownCatalog() int {
 		args = append(args, "--profile", o.profile)
 	}
 	return cmdModels(args)
+}
+
+// agyCatalog is gemini's catalog: --profile <name|all> on Databricks lists agy's rows, else agy's own list.
+func (o *catalogOpts) agyCatalog(ctx context.Context) int {
+	if o.verb == "check" || o.verb == "sync" {
+		fmt.Printf("%s catalog %s: agy reads the shared served listing; nothing to %s (list: --profile <name|all>)\n",
+			o.name, o.verb, o.verb)
+		return 0
+	}
+	if o.profile == "" {
+		return o.ownCatalog()
+	}
+	reg, err := providers.Load()
+	if err != nil {
+		return helptext.Fail("%s catalog: %v", o.name, err)
+	}
+	ps, err := agyProfiles(reg, o.profile)
+	if err != nil {
+		return helptext.Fail("%s catalog: %v", o.name, err)
+	}
+	if len(ps) == 0 {
+		return o.ownCatalog()
+	}
+	return o.done(writeAgyRows(os.Stdout, agyCatalogRows(ctx, reg, ps), o.format))
+}
+
+// agyRow is one (provider, profile, id) agy can be asked for; Reason set means refused and Wire is empty.
+type agyRow struct {
+	Provider string   `json:"provider"`
+	Profile  string   `json:"profile"`
+	ID       string   `json:"id"`
+	Wire     string   `json:"wire,omitempty"`
+	Auth     string   `json:"auth"`
+	AlsoOn   []string `json:"also_on,omitempty"`
+	Reason   string   `json:"reason,omitempty"`
+}
+
+// agyProfiles is the Databricks rows profile names: every one for "all", else that one; none = not Databricks.
+func agyProfiles(reg *providers.Registry, profile string) ([]*providers.Provider, error) {
+	if profile != "all" {
+		p, err := reg.Get(profile)
+		if err != nil || p.Preset != providers.PresetDatabricks {
+			return nil, err
+		}
+		return []*providers.Provider{p}, nil
+	}
+	var out []*providers.Provider
+	for _, n := range reg.ProfilesOf(providers.GroupDatabricks) {
+		if p := reg.Row(n); p != nil && p.Preset == providers.PresetDatabricks {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no Databricks profiles in the registry")
+	}
+	return out, nil
+}
+
+// agyCatalogRows lists ps' agy rows, refused last; ALSO_ON reads every Databricks profile's served cache.
+func agyCatalogRows(ctx context.Context, reg *providers.Registry, ps []*providers.Provider) []agyRow {
+	all, _ := agyProfiles(reg, "all")
+	for _, p := range ps {
+		if !slices.Contains(all, p) {
+			all = append(all, p)
+		}
+	}
+	listed := map[string][]string{} // id -> profiles listing it READY
+	lists := map[string][]gemini.AgyModel{}
+	for _, p := range all {
+		lists[p.Name] = agyListing(ctx, p, slices.Contains(ps, p))
+		for _, m := range lists[p.Name] {
+			listed[m.ID] = append(listed[m.ID], p.Name)
+		}
+	}
+	var rows []agyRow
+	for _, p := range ps {
+		for _, m := range lists[p.Name] {
+			others := slices.DeleteFunc(slices.Clone(listed[m.ID]), func(n string) bool { return n == p.Name })
+			rows = append(rows, agyRow{Provider: p.Provider, Profile: p.Name, ID: m.ID, Wire: m.Wire,
+				Auth: p.Auth.Type, AlsoOn: others, Reason: m.Reason})
+		}
+	}
+	slices.SortStableFunc(rows, func(a, b agyRow) int { return cmp.Compare(min(len(a.Reason), 1), min(len(b.Reason), 1)) })
+	return rows
+}
+
+// agyListing is p's agy models from the served cache; a selected profile with a cold cache is listed live first.
+func agyListing(ctx context.Context, p *providers.Provider, warm bool) []gemini.AgyModel {
+	list, _ := gemini.AgyModels(ctx, p, false)
+	if len(list) > 0 || !warm {
+		return list
+	}
+	lctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	infos, err := providers.ListModels(lctx, p)
+	if err == nil {
+		err = serving.WarmServed(p.Name, infos, time.Now())
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "gemini catalog: %s: %v\n", p.Name, err)
+		return nil
+	}
+	list, _ = gemini.AgyModels(ctx, p, false)
+	return list
+}
+
+// writeAgyRows prints rows as JSON, else a table (refused rows marked in WIRE) and a per-profile count.
+func writeAgyRows(w io.Writer, rows []agyRow, format string) error {
+	if format == helptext.JSON {
+		return helptext.WriteJSON(w, rows)
+	}
+	cells := [][]string{{"PROVIDER", "PROFILE", "ID", "WIRE", "AUTH", "ALSO_ON", "REASON"}}
+	var order []string
+	valid, refused := map[string]int{}, map[string]int{}
+	for _, r := range rows {
+		if !slices.Contains(order, r.Profile) {
+			order = append(order, r.Profile)
+		}
+		wire := r.Wire
+		if r.Reason != "" {
+			wire, refused[r.Profile] = "refused", refused[r.Profile]+1
+		} else {
+			valid[r.Profile]++
+		}
+		cells = append(cells, []string{r.Provider, r.Profile, r.ID, wire, r.Auth, strings.Join(r.AlsoOn, ","), r.Reason})
+	}
+	for _, line := range table.Justify(cells, helptext.TermWidth(w), nil) {
+		fmt.Fprintln(w, line)
+	}
+	for _, n := range order {
+		fmt.Fprintf(w, "%s: %d valid, %d refused\n", n, valid[n], refused[n])
+	}
+	return nil
 }
 
 // catalogDialects is the row's wires; claude's row leaves them empty but it speaks the Anthropic wire.

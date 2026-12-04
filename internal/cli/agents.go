@@ -82,6 +82,7 @@ func agentNode(name string) *helptext.Node {
 		"catalog":  catalogSpec(name),
 	}}
 	if name == "gemini" {
+		n.Sub["models"] = &helptext.Node{Flags: catalogFlags(name, "")}
 		n.Sub["vscode"] = &helptext.Node{Flags: []helptext.Flag{
 			helptext.ValuedFlag("app", func() []string { return []string{"vscode", "antigravity"} }),
 			flag("profile"), flag("overlay"), flag("model"),
@@ -650,6 +651,8 @@ func agentPage(name string) helptext.Page {
 	switch {
 	case s.CLI.CatalogUsage != "":
 		rows[catalogRow][1] = s.CLI.CatalogUsage
+	case name == "gemini":
+		rows[catalogRow][1] = "model catalog; --profile <name|all>: every Databricks id agy can run"
 	case len(s.CLI.Dialects) == 0:
 		rows[catalogRow][1] = "own model list; no Databricks route"
 	}
@@ -787,7 +790,8 @@ func agentProviderArgs(name string, args []string) ([]string, error) {
 var agentLaunch = ask.Launch
 
 // agentOwnVerbs are one agent's own subcommands (not shared pages), keyed by agent and verb.
-var agentOwnVerbs = map[[2]string]func([]string) int{{"codex", "cloud"}: codexCloud, {"gemini", "vscode"}: geminiVSCode}
+var agentOwnVerbs = map[[2]string]func([]string) int{{"codex", "cloud"}: codexCloud, {"gemini", "vscode"}: geminiVSCode,
+	{"gemini", "models"}: func(args []string) int { return agentCatalog("gemini", args) }}
 
 // cmdAgentVerb is `<agent>`: bare or `--` launches, a sub-verb runs it, else launch.
 func cmdAgentVerb(name string, args []string) int {
