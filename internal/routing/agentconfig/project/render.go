@@ -107,7 +107,7 @@ func renderCopilotAgent(agent Source) string {
 	return buildFrontmatterFile(fields, agentBanner(agent, htmlComment)+"\n\n"+note+agentBody(agent))
 }
 
-// renderOpenCodeAgent: ~/.config/opencode/agents/<name>.md — mode: subagent, read-only agents deny edit and shell.
+// renderOpenCodeAgent: ~/.config/opencode/agents/<name>.md — mode: subagent, read-only agents deny edit and shell/bash.
 func renderOpenCodeAgent(agent Source) string {
 	fields := []orderedField{{"description", skillDescription(agent)}, {"mode", "subagent"}}
 	if m := concreteModel(agent); m != "" {
@@ -117,9 +117,12 @@ func renderOpenCodeAgent(agent Source) string {
 	if !readOnlyTools(agent) {
 		return out
 	}
-	// The field writer emits only scalars and flat lists, so the V2 permissions ruleset is spliced in here.
-	const denyRO = "\npermissions:\n  - action: edit\n    resource: \"*\"\n    effect: deny\n  - action: shell\n    resource: \"*\"\n    effect: deny\n---\n\n"
-	return strings.Replace(out, "\n---\n\n", denyRO, 1)
+	// The field writer emits only scalars and flat lists, so the permission block is spliced in here.
+	deny := "\npermission:\n  edit: deny\n  bash: deny\n---\n\n"
+	if agentconfig.OpencodeV2() {
+		deny = "\npermissions:\n  - action: edit\n    resource: \"*\"\n    effect: deny\n  - action: shell\n    resource: \"*\"\n    effect: deny\n---\n\n"
+	}
+	return strings.Replace(out, "\n---\n\n", deny, 1)
 }
 
 // renderCodexAgent: ~/.codex/agents/<name>.toml — name, description, developer_instructions, reasoning effort.

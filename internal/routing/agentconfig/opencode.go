@@ -34,11 +34,13 @@ func OpencodeOverlayRendered(models func() (string, string, bool)) (cfgPath stri
 	tuiTemplate := assets.OpencodeTUITemplate()
 	cfgPath = filepath.Join(dir, "opencode.json")
 	tuiPath = filepath.Join(dir, "tui.json")
+	fallbackPath := ""
 	if v2 {
+		fallbackPath = tuiPath
 		tuiPath = filepath.Join(dir, "cli.json")
 		tuiTemplate = opencodeCLITemplate(tuiTemplate)
 	}
-	if tuiBody, err = preserveAppliedTheme(tuiPath, tuiTemplate); err != nil {
+	if tuiBody, err = preserveAppliedTheme(tuiPath, fallbackPath, tuiTemplate); err != nil {
 		return "", nil, "", nil, err
 	}
 	return cfgPath, cfgBody, tuiPath, tuiBody, nil
@@ -300,14 +302,11 @@ func WriteOpencodeOverlay(models func() (string, string, bool)) (cfg, tui string
 	return cfg, tui, nil
 }
 
-// preserveAppliedTheme overrides the template's "theme" with the on-disk cli.json/tui.json's, keeping user picks.
-func preserveAppliedTheme(path string, template []byte) ([]byte, error) {
-	cur, existed, err := ReadExisting(path)
-	if err != nil {
-		return nil, err // never overwrite a theme the owner picked because the read failed
-	}
-	if !existed {
-		return template, nil
+// preserveAppliedTheme overrides the template's "theme" with path's (or fallbackPath's when path is absent).
+func preserveAppliedTheme(path, fallbackPath string, template []byte) ([]byte, error) {
+	cur, existed, err := readThemeSource(path, fallbackPath)
+	if err != nil || !existed {
+		return template, err
 	}
 	var curDoc, next map[string]any
 	if json.Unmarshal(cur, &curDoc) != nil || json.Unmarshal(template, &next) != nil {
@@ -318,11 +317,19 @@ func preserveAppliedTheme(path string, template []byte) ([]byte, error) {
 		return template, nil
 	}
 	next["theme"] = theme
-	out, ok := encodeOverlayJSON(next)
-	if !ok {
-		return template, nil
+	if out, ok := encodeOverlayJSON(next); ok {
+		return out, nil
 	}
-	return out, nil
+	return template, nil
+}
+
+// readThemeSource reads path, falling back to fallbackPath when path does not exist yet.
+func readThemeSource(path, fallbackPath string) ([]byte, bool, error) {
+	cur, existed, err := ReadExisting(path)
+	if err != nil || existed || fallbackPath == "" {
+		return cur, existed, err
+	}
+	return ReadExisting(fallbackPath)
 }
 
 // preservedTheme extracts cur in the shape template expects (V2 object or V1 string).

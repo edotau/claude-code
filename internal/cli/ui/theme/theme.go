@@ -16,6 +16,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
+// OpencodeV2 reports whether installed opencode is 2.x; internal/driver/opencode wires it in init.
+var OpencodeV2 = func() bool { return false }
+
 var beforeWrite func(dest string)
 
 // Dir is the tracked theme directory.
@@ -34,9 +37,13 @@ func targets(home string) []target {
 	if cfg == "" {
 		cfg = filepath.Join(home, ".config")
 	}
+	opencodeDest := filepath.Join(paths.StateDir(), "opencode", "tui.json")
+	if OpencodeV2() {
+		opencodeDest = filepath.Join(paths.StateDir(), "opencode", "cli.json")
+	}
 	return []target{
 		{"statusline", filepath.Join(StatuslineDir(), "config.json"), ""},
-		{"opencode", filepath.Join(paths.StateDir(), "opencode", "cli.json"), ""},
+		{"opencode", opencodeDest, ""},
 		{"opencode-themes/gemini-plum", filepath.Join(cfg, "opencode", "themes", "gemini-plum.json"), ""},
 		{"copilot", filepath.Join(home, ".copilot", "settings.json"), ""},
 		{"gemini", filepath.Join(home, ".gemini", "settings.json"), ""},
@@ -62,7 +69,7 @@ func Apply(dir, home string, only []string, dryRun bool) ([]Outcome, error) {
 	for _, t := range targets {
 		o := Outcome{Name: t.Name, Dest: t.Dest}
 		srcPath := filepath.Join(dir, cmp.Or(t.Src, t.Name+".json"))
-		merge, err := loadOverlay(srcPath)
+		merge, err := loadOverlay(srcPath, t.Name == "opencode" && !OpencodeV2())
 		switch {
 		case os.IsNotExist(err):
 			o.Skipped = "no " + filepath.Base(srcPath)
@@ -111,7 +118,7 @@ func selectTargets(all []target, only []string) ([]target, error) {
 type mergeFunc func(dest string, dryRun bool) (changed bool, backup string, err error)
 
 // loadOverlay reads one theme file and returns the merge that applies it: line-wise for .conf, JSON otherwise.
-func loadOverlay(path string) (mergeFunc, error) {
+func loadOverlay(path string, opencodeV1 bool) (mergeFunc, error) {
 	if filepath.Ext(path) == ".conf" {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -123,7 +130,25 @@ func loadOverlay(path string) (mergeFunc, error) {
 	if err != nil {
 		return nil, err
 	}
+	if opencodeV1 {
+		overlay = opencodeThemeV1(overlay)
+	}
 	return func(dest string, dryRun bool) (bool, string, error) { return mergeFile(dest, overlay, dryRun) }, nil
+}
+
+// opencodeThemeV1 converts a V2 cli.json theme overlay to V1 tui.json shape (string theme + tui schema).
+func opencodeThemeV1(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	maps.Copy(out, in)
+	if s, ok := out["$schema"].(string); ok && strings.HasSuffix(s, "/v2/cli.json") {
+		out["$schema"] = "https://opencode.ai/tui.json"
+	}
+	if m, ok := out["theme"].(map[string]any); ok {
+		if name, ok := m["name"].(string); ok && name != "" {
+			out["theme"] = name
+		}
+	}
+	return out
 }
 
 func readJSON(path string) (map[string]any, error) {

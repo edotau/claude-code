@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/edotau/claude-code/internal/platform/textutil"
+	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/agentid"
 )
 
@@ -111,7 +112,7 @@ func TestRenderCopilotAgentTranslatesTools(t *testing.T) {
 	}
 }
 
-// opencode: read-only tool lists get V2 permissions edit/shell deny; writers and inherit-all agents do not.
+// opencode: read-only tool lists get V1 permission edit/bash deny or V2 permissions edit/shell deny.
 func TestRenderOpenCodeAgentPermissions(t *testing.T) {
 	mk := func(tools any) Source {
 		fm := map[string]any{"name": "demo", "description": "d"}
@@ -120,9 +121,17 @@ func TestRenderOpenCodeAgentPermissions(t *testing.T) {
 		}
 		return Source{dirName: "demo", frontmatter: fm, body: "body\n"}
 	}
-	golden := "---\ndescription: \"d\"\nmode: \"subagent\"\npermissions:\n  - action: edit\n    resource: \"*\"\n    effect: deny\n  - action: shell\n    resource: \"*\"\n    effect: deny\n---\n\n" + htmlComment("Synced from .claude/agents/demo.md; do not edit by hand.") + "\n\nbody\n"
-	if got := renderOpenCodeAgent(mk("Read, Grep, Glob")); got != golden {
-		t.Errorf("read-only render =\n%q\nwant\n%q", got, golden)
+	orig := agentconfig.OpencodeV2
+	t.Cleanup(func() { agentconfig.OpencodeV2 = orig })
+	agentconfig.OpencodeV2 = func() bool { return false }
+	goldenV1 := "---\ndescription: \"d\"\nmode: \"subagent\"\npermission:\n  edit: deny\n  bash: deny\n---\n\n" + htmlComment("Synced from .claude/agents/demo.md; do not edit by hand.") + "\n\nbody\n"
+	if got := renderOpenCodeAgent(mk("Read, Grep, Glob")); got != goldenV1 {
+		t.Errorf("V1 read-only render =\n%q\nwant\n%q", got, goldenV1)
+	}
+	agentconfig.OpencodeV2 = func() bool { return true }
+	goldenV2 := "---\ndescription: \"d\"\nmode: \"subagent\"\npermissions:\n  - action: edit\n    resource: \"*\"\n    effect: deny\n  - action: shell\n    resource: \"*\"\n    effect: deny\n---\n\n" + htmlComment("Synced from .claude/agents/demo.md; do not edit by hand.") + "\n\nbody\n"
+	if got := renderOpenCodeAgent(mk("Read, Grep, Glob")); got != goldenV2 {
+		t.Errorf("V2 read-only render =\n%q\nwant\n%q", got, goldenV2)
 	}
 	for _, tools := range []any{"Read, Bash", "Read, Edit", "Write", nil} {
 		if got := renderOpenCodeAgent(mk(tools)); strings.Contains(got, "permission") {

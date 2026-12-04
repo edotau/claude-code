@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/cli/ui/theme"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 )
@@ -29,7 +30,10 @@ func opencodeIsV2() bool {
 	return major == 2
 }
 
-func init() { agentconfig.OpencodeV2 = opencodeIsV2 }
+func init() {
+	agentconfig.OpencodeV2 = opencodeIsV2
+	theme.OpencodeV2 = opencodeIsV2
+}
 
 // v2Actions renames V1 permission tools to the V2 action names; others keep their name.
 var v2Actions = map[string]string{"bash": "shell", "task": "subagent"}
