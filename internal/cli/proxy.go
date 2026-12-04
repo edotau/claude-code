@@ -293,12 +293,8 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 		rf.profile = string(in.Claims.Profiles[0])
 	}
 	p.vault.mu.Lock() // loadPickInput opens the vault itself; the lock keeps it off a concurrent Acquire's open
-	input, err := loadPickInput(ctx, string(agent), rf)
+	plan, err := planOrWiden(ctx, agent, rf)
 	p.vault.mu.Unlock()
-	if err != nil {
-		return route.RoutePlan{}, err
-	}
-	plan, err := pick.Plan(input)
 	if err != nil {
 		return plan, err
 	}
@@ -306,6 +302,28 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 		return plan, errors.New(firstNonEmpty(plan.Reason, "no admitted hop"))
 	}
 	return plan, nil
+}
+
+// planOrWiden re-plans a model the launch profile does not serve (/model fable on Databricks) on any provider.
+func planOrWiden(ctx context.Context, agent route.AgentID, rf resolveFlags) (route.RoutePlan, error) {
+	plan, err := planCall(ctx, agent, rf)
+	if (err == nil && len(plan.Hops) > 0) || rf.model == "" || rf.profile == "" {
+		return plan, err
+	}
+	// The agent pin may name the launch provider too, so only the all-providers fallback reaches the model's own.
+	rf.provider, rf.profile, rf.fallback = "", "", string(route.FallbackAll)
+	if wider, werr := planCall(ctx, agent, rf); werr == nil && len(wider.Hops) > 0 {
+		return wider, nil
+	}
+	return plan, err
+}
+
+func planCall(ctx context.Context, agent route.AgentID, rf resolveFlags) (route.RoutePlan, error) {
+	input, err := loadPickInput(ctx, string(agent), rf)
+	if err != nil {
+		return route.RoutePlan{}, err
+	}
+	return pick.Plan(input)
 }
 
 // agentForWire names the agent whose native wire an unattributed call arrived on.

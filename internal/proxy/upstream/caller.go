@@ -106,6 +106,9 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 			Message: "invalid request endpoint"}
 	}
 	copyForwardable(hreq.Header, req.Header)
+	if provider.ID == route.ProviderDatabricks {
+		dropRejectedBetas(hreq.Header)
+	}
 	hreq.Header.Set("Content-Type", "application/json")
 	if req.Stream {
 		hreq.Header.Set("Accept", "text/event-stream")
@@ -159,6 +162,24 @@ func (c *Caller) send(hreq *http.Request, t route.Resolved) (*Response, error) {
 // forwardHeaders are client headers that change upstream behaviour without carrying a credential.
 var forwardHeaders = []string{"anthropic-version", "anthropic-beta", "openai-beta", "user-agent"}
 
+// databricksRejectedBetas are anthropic-beta values Databricks's Anthropic endpoint answers with a 400.
+var databricksRejectedBetas = map[string]bool{"advanced-tool-use-2025-11-20": true, "advisor-tool-2026-03-01": true}
+
+func dropRejectedBetas(h http.Header) {
+	var kept []string
+	for _, v := range h.Values("anthropic-beta") {
+		for _, b := range strings.Split(v, ",") {
+			if b = strings.TrimSpace(b); b != "" && !databricksRejectedBetas[b] {
+				kept = append(kept, b)
+			}
+		}
+	}
+	h.Del("anthropic-beta")
+	if len(kept) > 0 {
+		h.Set("anthropic-beta", strings.Join(kept, ","))
+	}
+}
+
 func copyForwardable(dst, src http.Header) {
 	for _, name := range forwardHeaders {
 		for _, v := range src.Values(name) {
@@ -188,7 +209,21 @@ func Endpoint(t route.Resolved, provider registry.ProviderSpec, profile registry
 	if _, err := url.Parse(base); err != nil {
 		return "", fmt.Errorf("invalid base URL for %s", t.Login)
 	}
-	return strings.TrimRight(base, "/") + WirePath(t.Wire, t.Model, stream), nil
+	return servingBase(provider, strings.TrimRight(base, "/"), t.Wire) + WirePath(t.Wire, t.Model, stream), nil
+}
+
+// servingBase adds the /serving-endpoints root an imported workspace-host base lacks, then Anthropic's /anthropic.
+func servingBase(provider registry.ProviderSpec, base string, wire route.Wire) string {
+	if provider.ID != route.ProviderDatabricks {
+		return base
+	}
+	if !strings.HasSuffix(base, "/serving-endpoints") {
+		base += "/serving-endpoints"
+	}
+	if wire == route.WireAnthropic {
+		base += "/anthropic"
+	}
+	return base
 }
 
 // WirePath is the path appended to a base URL; OpenAI-style bases already carry their version segment.

@@ -54,8 +54,9 @@ func routeWiring(t Target, a Access) (wiring, error) {
 
 // routeEnv are the endpoint and credential names a routed launch sets for each agent.
 var routeEnv = map[route.AgentID][]string{
-	route.AgentClaude: {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"},
-	route.AgentCodex:  {"OPENAI_API_KEY"},
+	route.AgentClaude: {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS",
+		"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL"},
+	route.AgentCodex: {"OPENAI_API_KEY"},
 	route.AgentCopilot: {"COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_TYPE", "COPILOT_PROVIDER_WIRE_API",
 		"COPILOT_PROVIDER_MODEL_ID", "COPILOT_PROVIDER_BEARER_TOKEN"},
 	route.AgentGemini: {"AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_WIRE_PROTOCOL", "AGY_LLM_GATEWAY_MODELS",
@@ -67,13 +68,25 @@ var routeEnv = map[route.AgentID][]string{
 func claudeWiring(r route.Resolved, a Access) wiring {
 	w := wiring{flags: []string{"--model", string(r.Model)}}
 	if r.ViaProxy || r.Provider != route.ProviderAnthropic {
-		w.vars = []envVar{{"ANTHROPIC_BASE_URL", a.BaseURL}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}
+		w.vars = append([]envVar{{"ANTHROPIC_BASE_URL", a.BaseURL}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}, databricksAliases(r)...)
 		w.unset = []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
 		return w
 	}
 	w.vars = []envVar{{"ANTHROPIC_BASE_URL", a.BaseURL}, {"ANTHROPIC_API_KEY", a.Token}}
 	w.unset = []string{"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
 	return w
+}
+
+// databricksAliases pins haiku/sonnet/opus to Databricks ids and drops betas it rejects; fable widens to Anthropic.
+func databricksAliases(r route.Resolved) []envVar {
+	if r.Provider != route.ProviderDatabricks {
+		return nil
+	}
+	vars := []envVar{{"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1"}}
+	for _, alias := range []string{"haiku", "sonnet", "opus"} {
+		vars = append(vars, envVar{"ANTHROPIC_DEFAULT_" + strings.ToUpper(alias) + "_MODEL", "databricks-claude-" + alias + "-5-5"})
+	}
+	return vars
 }
 
 // openAIBase adds the /v1 the proxy serves OpenAI-shaped wires under; a direct base URL is used as the registry has it.

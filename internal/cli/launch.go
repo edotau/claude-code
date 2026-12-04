@@ -7,17 +7,33 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/store/vault"
 )
+
+// lookVendor skips <config dir>/bin on PATH: the legacy install's claude shim there re-enters the legacy launcher.
+func lookVendor(name string) (string, error) {
+	shimDir := filepath.Join(paths.ConfigDir(), "bin")
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if dir == "" || filepath.Clean(dir) == shimDir {
+			continue
+		}
+		if path, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return path, nil
+		}
+	}
+	return exec.LookPath(name)
+}
 
 // launchSpec is one launcher verb: the agent it starts and the provider it is fixed to, if any.
 type launchSpec struct {
@@ -187,7 +203,7 @@ func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchF
 		target.Route = r
 	}
 	bin := launch.VendorBin(agent)
-	path, lookErr := exec.LookPath(bin)
+	path, lookErr := lookVendor(bin)
 	target.Bin = path
 	if lookErr != nil {
 		target.Bin = bin
@@ -273,6 +289,15 @@ func launchAccess(ctx context.Context, r route.Resolved, vaultPath string) (laun
 	if r.Provider == "" {
 		return launch.Access{}, nil
 	}
+	var proxyAddr string
+	if r.ViaProxy {
+		// The daemon opens the vault as it starts; start it before this process holds the vault's file lock.
+		addr, err := ensureProxy(ctx)
+		if err != nil {
+			return launch.Access{}, fmt.Errorf("proxy: %w", err)
+		}
+		proxyAddr = addr
+	}
 	store, err := openVaultStore(ctx, vaultPath)
 	if err != nil {
 		return launch.Access{}, fmt.Errorf("open vault: %w", err)
@@ -284,28 +309,21 @@ func launchAccess(ctx context.Context, r route.Resolved, vaultPath string) (laun
 	}
 	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil)}
 	if r.ViaProxy {
-		if src.ProxyRoot, src.Minter, err = proxyMinter(ctx, store); err != nil {
+		if src.Minter, err = proxyMinter(ctx, store); err != nil {
 			return launch.Access{}, err
 		}
+		src.ProxyRoot = proxyAddr
 	}
 	return launch.Resolve(ctx, r, src)
 }
 
-// proxyMinter reuses a healthy daemon or starts one, and signs with the same router secret the daemon verifies with.
-func proxyMinter(ctx context.Context, store *vault.Store) (string, launch.Minter, error) {
-	addr, err := ensureProxy(ctx)
-	if err != nil {
-		return "", nil, fmt.Errorf("proxy: %w", err)
-	}
+// proxyMinter signs with the same router secret the daemon verifies with.
+func proxyMinter(ctx context.Context, store *vault.Store) (launch.Minter, error) {
 	secret, err := auth.LoadRouterSecret(ctx, store)
 	if err != nil {
-		return "", nil, fmt.Errorf("router secret: %w", err)
+		return nil, fmt.Errorf("router secret: %w", err)
 	}
-	signer, err := auth.NewSessionSigner(secret)
-	if err != nil {
-		return "", nil, err
-	}
-	return addr, signer, nil
+	return auth.NewSessionSigner(secret)
 }
 
 func ensureProxy(ctx context.Context) (string, error) {
