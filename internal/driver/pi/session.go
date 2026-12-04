@@ -99,3 +99,13 @@ func sameDir(a, b string) bool {
 	}
 	return a == b
 }
+
+// argvSession is the session id Wire put on argv, "" when the run keeps none.
+func argvSession(argv []string) string {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == "--session-id" || argv[i] == "--session" {
+			return argv[i+1]
+		}
+	}
+	return ""
+}

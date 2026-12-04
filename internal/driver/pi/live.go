@@ -9,6 +9,7 @@ import (
 	"io"
 	"os/exec"
 	"slices"
+	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/retry"
@@ -99,6 +100,11 @@ func (b *piLive) WriteTurn(w io.Writer, prompt string) error {
 	})
 }
 
+// WriteAbort asks Pi to abort the running turn; the response arrives as an event the parser ignores.
+func (b *piLive) WriteAbort(w io.Writer) error {
+	return json.NewEncoder(w).Encode(map[string]any{"type": "abort"})
+}
+
 func (b *piLive) WriteSteer(w io.Writer, prompt string) error {
 	return json.NewEncoder(w).Encode(map[string]any{
 		"type":    "steer",
@@ -148,3 +154,39 @@ var (
 	_ agent.LiveBackend = (*piLive)(nil)
 	_ agent.LiveSteerer = (*piLive)(nil)
 )
+
+// abortGrace is how long Pi gets to exit after abort and stdin EOF before the process-tree kill.
+const abortGrace = 3 * time.Second
+
+// rpcRun drives a one-shot leaf over `pi --mode rpc`: one prompt turn in, stdin EOF once the run settles or fails.
+type rpcRun struct {
+	in     io.WriteCloser
+	prompt string
+	turn   piLive
+}
+
+// newRPCRun takes cmd's stdin and makes a cancel send abort, close stdin, wait abortGrace, then run the tree kill.
+func newRPCRun(cmd *exec.Cmd, prompt string) (*rpcRun, error) {
+	cmd.Stdin = nil // childCmd pipes an oversize prompt here; RPC carries it in the prompt command
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	r := &rpcRun{in: in, prompt: prompt}
+	kill := cmd.Cancel
+	cmd.Cancel = func() error {
+		_ = r.turn.WriteAbort(in)
+		r.finish()
+		for end := time.Now().Add(abortGrace); time.Now().Before(end) && proc.Alive(cmd.Process.Pid); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		return kill()
+	}
+	return r, nil
+}
+
+// send writes the prompt turn off the parser's goroutine: Pi reads stdin while the parser reads its stdout.
+func (r *rpcRun) send() { go func() { _ = r.turn.WriteTurn(r.in, r.prompt) }() }
+
+// finish closes stdin, Pi's request for an orderly shutdown; a second close is harmless.
+func (r *rpcRun) finish() { _ = r.in.Close() }

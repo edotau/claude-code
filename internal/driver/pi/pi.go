@@ -414,27 +414,59 @@ func (e piEngine) Exec(ctx context.Context, p agent.CLIPrep, req agent.RunOption
 	if err != nil {
 		return p.Result, err
 	}
-	if req.WorkDir, err = resumeDir(sessionDir(), req.SessionID, req.WorkDir); err != nil {
+	if req.WorkDir, err = resumeRun(req); err != nil {
 		return p.Result, retry.Fatal(e.Name(), err)
 	}
-	if req.SessionID != "" {
-		fmt.Fprintf(os.Stderr, "pi: resuming session %s in %s\n", req.SessionID, cmp.Or(req.WorkDir, "the current directory"))
+	p.Result.SessionID = cmp.Or(p.Result.SessionID, argvSession(p.Argv))
+	cmd, tail, rpc, err := launchCmd(ctx, bin, p, req)
+	if err != nil {
+		return p.Result, err
 	}
-	cmd, tail := childCmd(ctx, bin, p, req)
 	idle := agent.NewIdleTimeout(e.Name(), agent.IdleLimitFor(e.Name()), nil)
 	idle.Follow(ctx)
 	w := newGuardWatch(e.Name(), req.Tools, p.Env, cmd)
 	ti := newToolIdle(idle)
 	defer ti.stop() // a panic in the stream run must not leave the hold timers armed
-	parse := func(br *bufio.Reader, s wire.Sink, onMeaningful func(), logs ...wire.StreamLog) (wire.Result, error) {
-		return parseEvents(br, s, onMeaningful, func(ev piEvent) error { ti.beat(ev); return w.check() }, logs...)
-	}
+	parse := eventParser(rpc, func(ev piEvent) error { ti.beat(ev); return w.check() })
 	res, err := agent.RunStreamWith(ctx, e.Name(), cmd, tail, p.Result, sink, parse, agent.StreamOpts{Idle: idle, Cause: w.cause})
 	err = withPiOutput(ctx, e.Name(), err, tail)
 	if cmd.Process != nil {
 		_ = proc.ReapGroup(cmd.Process.Pid, time.Second) // a fork in flight at cancel escapes the group kill
 	}
 	return res, err
+}
+
+// eventParser reads the run's events: over RPC it sends the prompt turn first and closes stdin when the stream ends.
+func eventParser(rpc *rpcRun, onEvent func(piEvent) error) func(*bufio.Reader, wire.Sink, func(), ...wire.StreamLog) (wire.Result, error) {
+	return func(br *bufio.Reader, s wire.Sink, onMeaningful func(), logs ...wire.StreamLog) (wire.Result, error) {
+		if rpc == nil {
+			return parseEvents(br, s, onMeaningful, onEvent, logs...)
+		}
+		defer rpc.finish() // settled or failed, stdin EOF is Pi's orderly exit
+		rpc.send()
+		return parseEventsMode(br, s, onMeaningful, onEvent, true, logs...)
+	}
+}
+
+// resumeRun is the directory the run starts in; a resume must run where its session began, and says so.
+func resumeRun(req agent.RunOptions) (string, error) {
+	dir, err := resumeDir(sessionDir(), req.SessionID, req.WorkDir)
+	if err == nil && req.SessionID != "" {
+		fmt.Fprintf(os.Stderr, "pi: resuming session %s in %s\n", req.SessionID, cmp.Or(dir, "the current directory"))
+	}
+	return dir, err
+}
+
+// launchCmd builds the child: over RPC unless attachments need json mode, which reads them as @path on argv.
+func launchCmd(ctx context.Context, bin string, p agent.CLIPrep, req agent.RunOptions) (*exec.Cmd, *retry.TailBuffer, *rpcRun, error) {
+	if len(req.Attach) > 0 {
+		cmd, tail := childCmd(ctx, bin, p, req)
+		return cmd, tail, nil, nil
+	}
+	p.Argv = rpcArgv(p.Argv)
+	cmd, tail := childCmd(ctx, bin, p, req)
+	rpc, err := newRPCRun(cmd, p.Prompt)
+	return cmd, tail, rpc, err
 }
 
 // childCmd strips HARNESS_HOOK_* switches from every source, including inherited env, vault, overlay and --env.
