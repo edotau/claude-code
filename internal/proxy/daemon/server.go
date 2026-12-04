@@ -67,6 +67,7 @@ type Config struct {
 	Sessions   Sessions
 	Teams      *team.Teams
 	Leases     servers.LeaseManager // C13: the opencode pool, injected; nil when none
+	Workers    WorkerRunner         // persistent RPC worker pool (pi), injected; nil when none
 	Mask       *MaskServer
 	ExeHash    string
 	BuildStamp string
@@ -211,6 +212,10 @@ func (s *Server) Handler() http.Handler {
 		}
 		if r.URL.Path == leasePathPrefix || strings.HasPrefix(r.URL.Path, leasePathPrefix+"/") {
 			s.serveLeases(w, r)
+			return
+		}
+		if r.URL.Path == workerPathPrefix || strings.HasPrefix(r.URL.Path, workerPathPrefix+"/") {
+			s.serveWorkers(w, r)
 			return
 		}
 		profile, dispatch, rest := splitPathTags(r.URL.Path)

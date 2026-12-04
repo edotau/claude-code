@@ -31,12 +31,20 @@ func withProxyExtras(
 	if mask, err := daemon.NewMaskServer(maskSockPath(), lazy); err == nil {
 		cfg.Mask = mask
 	}
-	closer := func() {}
+	var closers []func()
 	if pool := startDaemonOpencodePool(cfg.Addr, store, signer); pool != nil {
 		cfg.Leases = pool
-		closer = func() { _ = pool.Close() }
+		closers = append(closers, func() { _ = pool.Close() })
 	}
-	return cfg, closer
+	if workers, closeWorkers := startDaemonPiPool(cfg.Addr, store, signer); workers != nil {
+		cfg.Workers = workers
+		closers = append(closers, closeWorkers)
+	}
+	return cfg, func() {
+		for _, fn := range closers {
+			fn()
+		}
+	}
 }
 
 func startDaemonOpencodePool(addr string, store *vault.Store, signer *auth.SessionSigner) *opencode.Pool {

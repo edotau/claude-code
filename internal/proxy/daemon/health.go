@@ -24,6 +24,7 @@ type Health struct {
 	Teams      int                  `json:"teams"`
 	Addr       string               `json:"addr"`
 	Leases     int                  `json:"leases"`
+	Workers    int                  `json:"workers,omitempty"`
 	Status     servers.ServerStatus `json:"status"`
 	Inflight   int64                `json:"inflight"`
 	MaskSock   string               `json:"mask_sock,omitempty"`
@@ -46,6 +47,9 @@ func (s *Server) Health(ctx context.Context) Health {
 		h.MaskSock = s.cfg.Mask.Path()
 	}
 	h.Leases = s.leaseCount(ctx)
+	if s.cfg.Workers != nil {
+		h.Workers = s.cfg.Workers.Stats().Workers
+	}
 	return h
 }
 

@@ -1,0 +1,151 @@
+package daemon
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+
+	"github.com/edotau/claude-code/internal/platform/httpx"
+)
+
+const workerPathPrefix = "/_workers"
+
+// WorkerStats summarizes a persistent RPC worker pool hosted by the proxy daemon.
+type WorkerStats struct {
+	Workers int   `json:"workers"`
+	Busy    int   `json:"busy"`
+	Hits    int64 `json:"hits"`
+	Misses  int64 `json:"misses"`
+}
+
+// WorkerRunner runs one pooled RPC job and streams raw JSONL records to onLine.
+type WorkerRunner interface {
+	RunStream(ctx context.Context, req json.RawMessage, onLine func(line []byte) error) (warm bool, err error)
+	Stats() WorkerStats
+}
+
+func (s *Server) serveWorkers(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Workers == nil {
+		http.Error(w, "no worker pool configured", http.StatusNotFound)
+		return
+	}
+	if _, err := s.cfg.Sessions.Validate(clientToken(r)); err != nil {
+		http.Error(w, "invalid or missing session token", http.StatusUnauthorized)
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, workerPathPrefix)
+	switch {
+	case rest == "" && r.Method == http.MethodGet:
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(s.cfg.Workers.Stats())
+	case rest == "/run" && r.Method == http.MethodPost:
+		s.handleWorkerRun(w, r)
+	default:
+		http.Error(w, "method or path not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handleWorkerRun(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil || !json.Valid(body) {
+		http.Error(w, "invalid worker request", http.StatusBadRequest)
+		return
+	}
+	flusher, _ := w.(http.Flusher)
+	var headerOnce sync.Once
+	startStream := func() {
+		headerOnce.Do(func() {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+		})
+	}
+	started := false
+	_, err = s.cfg.Workers.RunStream(r.Context(), body, func(line []byte) error {
+		started = true
+		startStream()
+		if _, werr := w.Write(line); werr != nil {
+			return werr
+		}
+		if len(line) == 0 || line[len(line)-1] != '\n' {
+			if _, werr := w.Write([]byte{'\n'}); werr != nil {
+				return werr
+			}
+		}
+		if flusher != nil {
+			flusher.Flush()
+		}
+		return nil
+	})
+	if err != nil && !started {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	}
+}
+
+// WorkerClient invokes the daemon's /_workers/run NDJSON stream over loopback HTTP.
+type WorkerClient struct {
+	base  string
+	token string
+	http  *http.Client
+}
+
+// NewWorkerClient returns a loopback WorkerClient authenticated with token.
+func NewWorkerClient(baseURL, token string) *WorkerClient {
+	base := strings.TrimRight(baseURL, "/")
+	if !strings.Contains(base, "://") {
+		base = "http://" + base
+	}
+	return &WorkerClient{base: base, token: token, http: httpx.NewLoopbackClient(0)}
+}
+
+// RunStream posts req to /_workers/run and delivers each streamed JSONL line to onLine.
+func (c *WorkerClient) RunStream(ctx context.Context, req any, onLine func(line []byte) error) error {
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+workerPathPrefix+"/run", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	hreq.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		hreq.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(hreq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return errors.New("daemon workers: " + strings.TrimSpace(string(msg)))
+	}
+	return readNDJSON(resp.Body, onLine)
+}
+
+func readNDJSON(r io.Reader, onLine func(line []byte) error) error {
+	br := bufio.NewReader(r)
+	for {
+		line, err := br.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 {
+			if cerr := onLine(trimmed); cerr != nil {
+				return cerr
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}

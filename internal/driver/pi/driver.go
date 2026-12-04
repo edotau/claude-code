@@ -23,6 +23,7 @@ type Options struct {
 	KeyEnv      string        // name of the credential variable in LaunchSpec.Env; empty picks the first key-like name
 	RunRoot     string        // parent of the private per-run directories; empty uses the system temp dir
 	SessionDir  string        // where a named session persists; empty runs every session ephemeral
+	PoolRun     PoolRunFunc   // optional warm Pi RPC worker pool client hosted by the proxy daemon
 }
 
 // Driver launches Pi for one agent.
@@ -71,6 +72,9 @@ func (d *Driver) Version(ctx context.Context) (string, error) {
 // Start waits for the endpoint, writes the private agent dir and launches Pi; setup faults are errors, run faults
 // arrive in the Completion.
 func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
+	if canUsePool(d, spec) {
+		return startPooled(ctx, spec, d.opts.PoolRun, resolveAbilities(spec.Abilities, d.opts.CodeModeExt)), nil
+	}
 	keyEnv := keyEnvName(d.opts.KeyEnv, spec.Env)
 	models, err := modelsJSON(spec.Route, keyEnv)
 	if err != nil {
