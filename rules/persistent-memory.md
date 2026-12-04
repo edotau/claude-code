@@ -1,0 +1,109 @@
+---
+scope: harness
+paths:
+  - "internal/bank/**"
+  - "internal/core/memo/**"
+  - "internal/cli/memory.go"
+  - "memory/**"
+---
+
+# Persistent Memory Bank (`memory/` + `state/memory/memory.db`)
+
+One shared `memory/` directory in native Claude Code memory layout paired with a co-primary SQLite store at
+`state/memory/memory.db` (`internal/bank`), linked with the codegraph (`internal/core/graph`) and kept current
+automatically by `hooks/remember`.
+
+## Layout and Format
+
+All notes across workspaces live in one shared `memory/` bank (`internal/platform/paths.ConfigDir()/memory`):
+
+```text
+memory/
+├── MEMORY.md                  # generated pointer index grouped by ## Global and ## <repo>
+├── principles/                # standing engineering principles
+├── codebase/                  # package and symbol gotchas linked via pkg:, file:, sym:
+├── feedback/                  # owner corrections and preferences
+├── notes/                     # general reference and architecture notes
+├── techdebt/                  # non-blocking cleanup items by area
+├── handoffs/                  # session and compaction handoffs
+├── reports/                   # dated review, research, and audit reports
+├── archive/                   # rotated history records
+├── activeContext.md           # rolling session focus, open questions, next steps
+├── progress.md                # rolling feature status
+├── decisionLog.md             # dated decisions
+├── conventions.md             # learned repository conventions
+└── sessionHistory.md          # recent session summaries
+```
+
+### Note frontmatter and `[[wikilinks]]`
+
+Every topic note in `memory/{principles,codebase,feedback,notes,techdebt}/` carries YAML frontmatter read natively by
+Claude Code and indexed by `internal/bank`:
+
+```markdown
+---
+name: codegraph-layer-isolation
+description: Sibling packages at rank 6 communicate via core/graph interfaces, never sideways imports
+metadata:
+  schema: 1
+  type: codebase
+  id: 3f9a1c04
+  pinned: false
+  repo: claude-code
+  about:
+    - pkg:internal/tools/codegraph
+    - pkg:internal/bank
+    - sym:internal/core/graph.Resolver
+---
+
+# Codegraph and memory layer isolation
+
+- Both `internal/tools/codegraph` and `internal/bank` sit at rank 6 (`tools`) with `within = "isolated"`.
+- Compose them at rank 10/11 (`hooks`, `ops`, `cli`) through `core/graph.Resolver` and `core/memo.Store`.
+- Related notes: [[layer-rules]] and [[memory-schema]].
+```
+
+- **No splitting by length (owner ruling, 2026-12-04):** one topic per file and bullets over prose stand, but notes are
+  never split because of line count or length. No hook, job, skill, or check splits a note or asks for it to be split.
+- **Links:** notes use `[[note-name]]` wikilinks, standard Markdown links, and `pkg:<dir>`, `file:<path>`, and
+  `sym:<pkg>.<Name>` code references (byte-equal to `internal/core/graph.NodeID`).
+
+## Co-Primary SQLite Store (`state/memory/memory.db`)
+
+`state/memory/memory.db` (`PRAGMA user_version = 1`) is co-primary with the Markdown files on disk:
+
+- `docs`: tracks `path`, `name`, `description`, `type`, `pinned`, `kind` (`note`, `bank`, `record`), content `hash`,
+  `size`, `mod_ns`, and `indexed_at`. `record` files (`reports/`, `archive/`, `handoffs/`) get a fingerprint row only so
+  they add zero noise to prompt recall.
+- `docs_fts`: FTS5 virtual table (`name, description, body`, `porter unicode61`) for BM25 lexical search.
+- `links`: typed edges (`pkg`, `file`, `sym`, `note`, `run`, `plan`) with `line`, `stale`, and `reason`.
+- `doc_scopes`: maps `(doc, scope_kind, scope_val)` where `scope_kind` is `repo`, `project`, or `keyword` and `source`
+  is `frontmatter`, `cwd`, `codegraph`, `manual`, or `reflect`.
+
+`doc_scopes` drives both the repo-sectioned `memory/MEMORY.md` index (`## Global`, `## claude-code`, `## <repo>`) and
+Reciprocal Rank Fusion (`internal/bank/recall_rrf.go`) combining lexical BM25, active `file:`/`pkg:`/`sym:` code links,
+and repo/project scope boosts.
+
+## Hook-Automated Upkeep (`hooks/remember`)
+
+Memory upkeep is automated by `internal/hooks` (`remember` module) so nothing depends on a person or agent remembering
+to invoke a command:
+
+1. **SessionStart:** loads `memory/MEMORY.md` and `activeContext.md`, and reports stale citation counts.
+2. **UserPromptSubmit & SubagentStart:** runs read-only RRF recall (`OpenReadOnly`) scoped by prompt terms, repo, and
+   touched or owned paths.
+3. **PostToolUse (`Edit|Write` on `memory/**`):** incrementally reindexes changed notes into `state/memory/memory.db`
+   and atomically rewrites `memory/MEMORY.md`.
+4. **Stop / PreCompact / SessionEnd (`reflect`):** extracts durable decisions, codebase gotchas, and feedback into
+   `memory/` with verified `pkg:`/`file:`/`sym:` links.
+5. **Periodic consolidation (`meditate`):** checks stale citations against `codegraph`, merges exact duplicates, and
+   rotates `sessionHistory.md` overflow to `archive/` without ever splitting notes by length.
+
+## CLI Verbs (`claude-code memory`)
+
+```bash
+claude-code memory reindex [--bank <dir>] [--db <path>] [--write-index] [--format text|json]
+claude-code memory recall [query...] [--repo R] [--project P] [--path P]... [--limit N] [--max-bytes N] [--include-stale] [--format text|json]
+claude-code memory stale [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
+claude-code memory index [--write] [--bank <dir>] [--db <path>] [--max-rows N] [--format text|json]
+```

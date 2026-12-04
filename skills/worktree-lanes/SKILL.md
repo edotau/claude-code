@@ -1,0 +1,173 @@
+---
+name: worktree-lanes
+description: >-
+  Partition scope into wave-ordered parts with claude-code graph split, create isolated git worktree lanes with
+  reflink-seeded caches, run the lane readiness gate, and land via the lock-free speculative merge train. Use when
+  dispatching parallel worktrees, isolating task edits in a lane, or landing lane commits.
+schema: 1
+inputs:
+  lane:
+    type: string
+    required: true
+    description: Worktree lane name (e.g. w1-core-graph)
+  target:
+    type: string
+    default: main
+    description: Target branch for the speculative merge train
+  paths:
+    type: list
+    description: Repository-relative paths or packages to split and own
+  clean:
+    type: bool
+    default: true
+    description: Sweep merged dead-owner worktree after landing
+route:
+  pool: auto
+  tier: standard
+  runner: cli
+writes:
+  - "**"
+uses:
+  - cli:graph
+  - cli:rg
+metadata:
+  scope: global
+  paths:
+    - "internal/flow/lane/**"
+    - "internal/flow/coord/**"
+    - "skills/worktree-lanes/**"
+  version: "1.0.0"
+---
+
+# Worktree Lanes and Speculative Merge Train
+
+Isolate edits inside linked worktrees under `~/worktrees/<repo>/<lane>`, verify readiness with `go build` and `go vet`,
+and land lock-free through `internal/flow/lane` using atomic git-ref compare-and-swap (`refs/lanes/<lane>/{landed,ejected}`)
+and the monthly receipt log (`<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl`).
+
+## When to use
+
+- Executing a plan task or parallel wave in an isolated checkout (`~/worktrees/<repo>/<lane>`).
+- Landing verified lane commits onto the target branch through the speculative ladder merge train.
+- **Not for:** read-only codegraph or memory queries that modify no files.
+
+## Workflow
+
+### Step split: Compute wave-ordered parts from the codegraph
+
+Run `claude-code graph split` over the target paths so waves correspond to import levels (`intra_wave_edges: 0`) and
+every part has a disjoint `owns` list.
+
+```yaml
+key: split
+kind: builtin
+use: graph.split
+output:
+  waves: int
+  intra_wave_edges: int
+  parts: "[]Part"
+```
+
+### Step create: Create worktree lane and seed caches
+
+Create the linked worktree at `~/worktrees/<repo>/<lane>`, record any stacked parent lanes in
+`refs/lanes/<lane>/parent` (`schema: 1`), and seed untracked build caches via copy-on-write reflinks
+(`internal/flow/lane/seed`).
+
+```yaml
+key: create
+kind: builtin
+use: lane.create
+needs: [split]
+output:
+  worktree_dir: path
+  branch: string
+  parent_ref: string
+```
+
+### Step execute: Implement owned changes in the lane
+
+Edit only the files in `owns`, verify downward layering (`claude-code graph check`), and commit named files inside the
+lane without AI-attribution footers.
+
+```yaml
+key: execute
+kind: agent
+performer: worker
+context: fresh
+needs: [create]
+input_from:
+  worktree_dir: create.worktree_dir
+owns: ["**"]
+output:
+  commit_oid: string
+  files: "[]path"
+check: [schema, cites, owns, command]
+```
+
+### Step lane-gate: Run scoped build and vet readiness gate
+
+Run `internal/flow/lane/gate` (`go build ./... && go vet ./...`) across changed packages and their direct `codegraph`
+importers inside a pooled verification slot (`internal/flow/lane/pool`).
+
+```yaml
+key: lane-gate
+kind: builtin
+use: lane.gate
+needs: [execute]
+output:
+  passed: bool
+  exit_code: int
+check: [command]
+```
+
+### Step enqueue: Enqueue lane in the speculative merge train
+
+Write `refs/land-queue/<target>/<20-digit-ns>-<lane>`, stack queued lanes in memory via `git merge-tree --write-tree`,
+verify prefix rungs in parallel, fast-forward `<target>`, and write the terminal receipt to
+`refs/lanes/<lane>/landed` (or `refs/lanes/<lane>/ejected`) plus `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl`.
+
+```yaml
+key: enqueue
+kind: builtin
+use: lane.train
+needs: [lane-gate]
+when: lane-gate.passed == true
+output:
+  result: "landed | ejected"
+  receipt_ref: string
+  ledger_path: path
+```
+
+### Step sweep: Clean merged dead-owner worktrees
+
+Run `internal/flow/lane/sweep` to remove merged worktrees whose owning process (`PID` + `Start`) is no longer alive.
+
+```yaml
+key: sweep
+kind: builtin
+use: lane.sweep
+needs: [enqueue]
+when: inputs.clean == true && enqueue.result == "landed"
+output:
+  removed: "[]path"
+  branches: "[]string"
+```
+
+## Verify
+
+- `go build ./... && go vet ./...` exits 0 in the lane worktree before enqueueing.
+- `git show-ref refs/lanes/<lane>/landed` resolves to the receipt blob after landing.
+
+## Report
+
+- State the lane name, worktree path, commit SHA, gate status, and terminal receipt ref (`refs/lanes/<lane>/landed` or
+  `refs/lanes/<lane>/ejected`) plus the monthly JSONL ledger path.
+
+## Gotchas
+
+- Never write per-lane Markdown receipts into `memory/` — terminal receipts live only in `refs/lanes/<lane>/{landed,ejected}`
+  and `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl` because git-ref CAS is lock-free and avoids dirtying the memory
+  bank.
+- `sweep` never removes a worktree with uncommitted changes or a live owner (`proc.Alive(pid, start)`), even with
+  `--force`.

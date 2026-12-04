@@ -1,0 +1,218 @@
+{
+  "schema": 2,
+  "enabled": true,
+  "budgets": {
+    "prompt": { "bytes": 4000 },
+    "brief": { "bytes": 4000 },
+    "path": { "bytes": 9000 },
+    "command": { "bytes": 9000 },
+    "search": { "bytes": 9000 }
+  },
+  "sources": [
+    {
+      "glob": "CLAUDE.md",
+      "tier": "core",
+      "scope": "global",
+      "priority": 100
+    },
+    {
+      "glob": "rules/*.md",
+      "tier": "path",
+      "scope": "global",
+      "priority": 85
+    },
+    {
+      "glob": "skills/*/SKILL.md",
+      "tier": "recall",
+      "scope": "global",
+      "priority": 75,
+      "exclude": ["skills/synced/**"]
+    }
+  ],
+  "overrides": {
+    "rules/principles.md": {
+      "tier": "core",
+      "scope": "global",
+      "priority": 100
+    },
+    "rules/quality.md": {
+      "tier": "core",
+      "scope": "global",
+      "priority": 100
+    },
+    "rules/rtk.md": {
+      "tier": "core",
+      "scope": "global",
+      "priority": 95,
+      "paths": [
+        "internal/tools/shellwrap/**",
+        "internal/platform/shell/**",
+        "internal/assets/shell/**",
+        "cmd/rtkwrap/**"
+      ]
+    },
+    "rules/codegraph.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/assets/layers.toml",
+        "layers.toml",
+        "internal/core/graph/**",
+        "internal/tools/codegraph/**",
+        "internal/cli/graph.go",
+        "internal/cli/wire.go",
+        "docs/reference/layers.md"
+      ]
+    },
+    "rules/credentials-proxy.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/store/vault/**",
+        "internal/provider/**",
+        "internal/proxy/**",
+        "internal/hooks/**",
+        "internal/ops/**",
+        "internal/platform/redact/**",
+        "internal/core/reach/**",
+        "internal/cli/vault.go",
+        "internal/cli/gateway.go"
+      ]
+    },
+    "rules/persistent-memory.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/bank/**",
+        "internal/core/memo/**",
+        "internal/cli/memory.go",
+        "memory/**",
+        "skills/memory-upkeep/**"
+      ]
+    },
+    "rules/workflow-tree.md": {
+      "tier": "path",
+      "scope": "global",
+      "priority": 90,
+      "paths": [
+        "internal/flow/**",
+        "internal/platform/paths/**",
+        "internal/cli/paths.go",
+        "plans/**",
+        "docs/templates/plan.md",
+        "skills/worktree-lanes/**"
+      ]
+    },
+    "skills/review-loop/SKILL.md": {
+      "tier": "recall",
+      "scope": "global",
+      "priority": 80,
+      "paths": [
+        "internal/flow/review/**",
+        "skills/review-loop/**",
+        "commands/review.md"
+      ]
+    },
+    "skills/worktree-lanes/SKILL.md": {
+      "tier": "recall",
+      "scope": "global",
+      "priority": 80,
+      "paths": [
+        "internal/flow/lane/**",
+        "internal/flow/coord/**",
+        "skills/worktree-lanes/**"
+      ]
+    },
+    "skills/memory-upkeep/SKILL.md": {
+      "tier": "recall",
+      "scope": "global",
+      "priority": 80,
+      "paths": [
+        "memory/**",
+        "internal/bank/**",
+        "skills/memory-upkeep/**",
+        "commands/memory.md"
+      ]
+    }
+  },
+  "triggers": [
+    {
+      "commands": [
+        "git commit",
+        "git push",
+        "git worktree",
+        "claude-code paths plans"
+      ],
+      "sections": [
+        "rules/workflow-tree.md#LAST-MILE",
+        "rules/workflow-tree.md#Worktree Lanes & Speculative Merge Train (`internal/flow/lane`)"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code graph",
+        "make structure",
+        "make structure-check",
+        "make graph-check"
+      ],
+      "sections": [
+        "rules/codegraph.md#Commands",
+        "rules/codegraph.md#Tiers and rules"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code vault",
+        "claude-code gateway",
+        "claude-code doctor mask"
+      ],
+      "sections": [
+        "rules/credentials-proxy.md#Vault (`store/vault` and `claude-code vault`)",
+        "rules/credentials-proxy.md#Masking (`hooks/mask` and `doctor mask`)",
+        "rules/credentials-proxy.md#Loopback Proxy (`claude-code gateway`)"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code memory"
+      ],
+      "sections": [
+        "rules/persistent-memory.md#Co-Primary SQLite Store (`state/memory/memory.db`)",
+        "rules/persistent-memory.md#CLI Verbs (`claude-code memory`)"
+      ]
+    },
+    {
+      "commands": [
+        "go build",
+        "go vet",
+        "make build",
+        "make vet"
+      ],
+      "sections": [
+        "rules/quality.md#Code Quality Checklist",
+        "rules/quality.md#Verification Order"
+      ]
+    },
+    {
+      "commands": [
+        "rtk",
+        "git grep"
+      ],
+      "sections": [
+        "rules/rtk.md#Prefixed Commands and S3 Uncut Output",
+        "rules/rtk.md#Code Search"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code index"
+      ],
+      "sections": [
+        "rules/principles.md#Code changes"
+      ]
+    }
+  ]
+}
