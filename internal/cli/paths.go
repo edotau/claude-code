@@ -25,15 +25,15 @@ func runPaths(_ context.Context, args []string, streams IO) int {
 	sub, rest, help := extractSubcommand(args, []string{"plans-dir", "drafts-dir", "root", "format"})
 	if sub == "" {
 		if help {
-			printPathsUsage(streams.Out)
+			paintUsage(streams.Out, printPathsUsage)
 			return ExitOK
 		}
-		printPathsUsage(streams.Err)
+		paintUsage(streams.Err, printPathsUsage)
 		return ExitUsage
 	}
 	if sub != "plans" {
 		fmt.Fprintf(streams.Err, "claude-code paths: unknown subcommand %q\n\n", sub)
-		printPathsUsage(streams.Err)
+		paintUsage(streams.Err, printPathsUsage)
 		return ExitUsage
 	}
 	return runPathsPlans(rest, streams)
@@ -96,11 +96,11 @@ func parseFlags(fs *flag.FlagSet, args []string, streams IO, usage func(io.Write
 	reordered := reorderFlags(fs, args)
 	if err := fs.Parse(reordered); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			usage(streams.Out)
+			paintUsage(streams.Out, usage)
 			return nil, ExitOK
 		}
 		fmt.Fprintf(streams.Err, "claude-code %s: %v\n\n", fs.Name(), err)
-		usage(streams.Err)
+		paintUsage(streams.Err, usage)
 		return nil, ExitUsage
 	}
 	return fs.Args(), -1

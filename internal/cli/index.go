@@ -29,15 +29,15 @@ func runIndex(ctx context.Context, args []string, streams IO) int {
 	sub, rest, help := extractSubcommand(args, indexValueFlags)
 	if sub == "" {
 		if help {
-			printIndexUsage(streams.Out)
+			paintUsage(streams.Out, printIndexUsage)
 			return ExitOK
 		}
-		printIndexUsage(streams.Err)
+		paintUsage(streams.Err, printIndexUsage)
 		return ExitUsage
 	}
 	switch sub {
 	case "help":
-		printIndexUsage(streams.Out)
+		paintUsage(streams.Out, printIndexUsage)
 		return ExitOK
 	case "build":
 		return runIndexBuild(ctx, rest, streams)
@@ -45,7 +45,7 @@ func runIndex(ctx context.Context, args []string, streams IO) int {
 		return runIndexSearch(ctx, rest, streams)
 	default:
 		fmt.Fprintf(streams.Err, "claude-code index: unknown subcommand %q\n\n", sub)
-		printIndexUsage(streams.Err)
+		paintUsage(streams.Err, printIndexUsage)
 		return ExitUsage
 	}
 }
@@ -163,7 +163,7 @@ func runIndexSearch(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if (sf.format != "text" && sf.format != "json") || sf.maxBytes < 0 {
-		printIndexSearchUsage(streams.Err)
+		paintUsage(streams.Err, printIndexSearchUsage)
 		return ExitUsage
 	}
 	if len(pos) == 0 && len(sf.paths) == 0 && sf.command == "" {

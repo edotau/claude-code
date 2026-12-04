@@ -95,7 +95,7 @@ func runConfigure(ctx context.Context, args []string, streams IO) int {
 // runConfigureGuided opens the page menu on a terminal; without one (or with stray flags) it prints the help.
 func runConfigureGuided(ctx context.Context, args []string, streams IO) int {
 	if len(args) > 0 || !ansi.IsTTY(streams.Out) {
-		printConfigureUsage(streams.Out)
+		paintUsage(streams.Out, printConfigureUsage)
 		return ExitOK
 	}
 	pages := configurePages()
@@ -105,7 +105,7 @@ func runConfigureGuided(ctx context.Context, args []string, streams IO) int {
 	}
 	chosen, err := menu.Choose(streams.In, streams.Out, "Configure", items)
 	if errors.Is(err, menu.ErrNoInput) {
-		printConfigureUsage(streams.Out)
+		paintUsage(streams.Out, printConfigureUsage)
 		return ExitOK
 	}
 	if err != nil {
@@ -319,7 +319,7 @@ func runConfigureRestore(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) > 1 {
-		printConfigureUsage(streams.Err)
+		paintUsage(streams.Err, printConfigureUsage)
 		return ExitUsage
 	}
 	if len(pos) == 0 {

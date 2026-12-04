@@ -54,14 +54,14 @@ func runGateway(ctx context.Context, proxy ProxyController, args []string, strea
 	sub, rest, help := extractSubcommand(args, gatewayValueFlags)
 	if sub == "" {
 		if help {
-			printGatewayUsage(streams.Out)
+			paintUsage(streams.Out, printGatewayUsage)
 			return ExitOK
 		}
 		return runGatewayDefault(ctx, proxy, rest, streams)
 	}
 	switch sub {
 	case "help":
-		printGatewayUsage(streams.Out)
+		paintUsage(streams.Out, printGatewayUsage)
 		return ExitOK
 	case "resolve":
 		return runGatewayResolve(ctx, rest, streams)
@@ -69,7 +69,7 @@ func runGateway(ctx context.Context, proxy ProxyController, args []string, strea
 		return runGatewayProxy(ctx, proxy, rest, streams)
 	default:
 		fmt.Fprintf(streams.Err, "claude-code gateway: unknown subcommand %q\n\n", sub)
-		printGatewayUsage(streams.Err)
+		paintUsage(streams.Err, printGatewayUsage)
 		return ExitUsage
 	}
 }
@@ -97,7 +97,7 @@ func runGatewayResolve(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) != 1 || (rf.format != "text" && rf.format != "json") {
-		printGatewayResolveUsage(streams.Err)
+		paintUsage(streams.Err, printGatewayResolveUsage)
 		return ExitUsage
 	}
 	in, err := loadPickInput(ctx, pos[0], rf)
@@ -505,7 +505,7 @@ func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, 
 		return code
 	}
 	if len(pos) > 0 || countTrue(serve, status, stop, restart) > 1 || (ifChanged && !restart) {
-		printGatewayProxyUsage(streams.Err)
+		paintUsage(streams.Err, printGatewayProxyUsage)
 		return ExitUsage
 	}
 	if proxy == nil {

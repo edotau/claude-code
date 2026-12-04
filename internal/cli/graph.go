@@ -44,14 +44,14 @@ func runGraph(ctx context.Context, gb GraphBackend, args []string, streams IO) i
 	sub, rest, help := extractSubcommand(args, graphGlobalValueFlags)
 	if sub == "" {
 		if help {
-			printGraphUsage(streams.Out)
+			paintUsage(streams.Out, printGraphUsage)
 			return ExitOK
 		}
-		printGraphUsage(streams.Err)
+		paintUsage(streams.Err, printGraphUsage)
 		return ExitUsage
 	}
 	if sub == "help" {
-		printGraphUsage(streams.Out)
+		paintUsage(streams.Out, printGraphUsage)
 		return ExitOK
 	}
 	return dispatchGraphSubcommand(ctx, gb, sub, rest, streams)
@@ -85,7 +85,7 @@ func dispatchGraphSubcommand(ctx context.Context, gb GraphBackend, sub string, a
 	fn, ok := graphSubcommands[sub]
 	if !ok {
 		fmt.Fprintf(streams.Err, "claude-code graph: unknown subcommand %q\n\n", sub)
-		printGraphUsage(streams.Err)
+		paintUsage(streams.Err, printGraphUsage)
 		return ExitUsage
 	}
 	return fn(ctx, gb, args, streams)

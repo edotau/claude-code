@@ -38,11 +38,20 @@ func (t Theme) helpLine(l string) string {
 	case isHelpHead(l):
 		return t.Heading(l)
 	case isUsageLine(l):
-		return t.Bold(l[:len("usage:")]) + l[len("usage:"):]
+		return t.Bold(l[:len("usage:")]) + t.usageCommand(l[len("usage:"):])
 	case leadingSpaces(l) >= descIndent && !strings.HasPrefix(strings.TrimSpace(l), "claude-code"):
 		return t.Dim(l)
 	}
 	return l
+}
+
+// usageCommand sweeps the command words of a usage line and leaves its arguments, from the first [ or <, plain.
+func (t Theme) usageCommand(rest string) string {
+	cut := strings.IndexAny(rest, "[<")
+	if cut < 0 {
+		cut = len(rest)
+	}
+	return t.Sweep(rest[:cut]) + rest[cut:]
 }
 
 func leadingSpaces(l string) int { return len(l) - len(strings.TrimLeft(l, " ")) }

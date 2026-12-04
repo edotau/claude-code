@@ -48,20 +48,20 @@ func runMemory(ctx context.Context, args []string, streams IO) int {
 	sub, rest, help := extractSubcommand(args, memoryValueFlags)
 	if sub == "" {
 		if help {
-			printMemoryUsage(streams.Out)
+			paintUsage(streams.Out, printMemoryUsage)
 			return ExitOK
 		}
-		printMemoryUsage(streams.Err)
+		paintUsage(streams.Err, printMemoryUsage)
 		return ExitUsage
 	}
 	if sub == "help" {
-		printMemoryUsage(streams.Out)
+		paintUsage(streams.Out, printMemoryUsage)
 		return ExitOK
 	}
 	fn, ok := memorySubcommands[sub]
 	if !ok {
 		fmt.Fprintf(streams.Err, "claude-code memory: unknown subcommand %q\n\n", sub)
-		printMemoryUsage(streams.Err)
+		paintUsage(streams.Err, printMemoryUsage)
 		return ExitUsage
 	}
 	return fn(ctx, rest, streams)
@@ -178,7 +178,7 @@ func runMemoryRecall(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if (rf.format != "text" && rf.format != "json") || rf.limit < 0 || rf.maxBytes < 0 {
-		printMemoryRecallUsage(streams.Err)
+		paintUsage(streams.Err, printMemoryRecallUsage)
 		return ExitUsage
 	}
 	store, err := openBank(ctx, rf.bankDir, rf.dbPath)

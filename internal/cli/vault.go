@@ -47,20 +47,20 @@ func runVault(ctx context.Context, args []string, streams IO) int {
 	sub, rest, help := extractSubcommand(args, vaultValueFlags)
 	if sub == "" {
 		if help {
-			printVaultUsage(streams.Out)
+			paintUsage(streams.Out, printVaultUsage)
 			return ExitOK
 		}
 		// Bare vault (or flags only, e.g. --format json) lists every bucket, as the old harness did.
 		return runVaultLS(ctx, rest, streams)
 	}
 	if sub == "help" {
-		printVaultUsage(streams.Out)
+		paintUsage(streams.Out, printVaultUsage)
 		return ExitOK
 	}
 	fn, ok := vaultSubcommands[sub]
 	if !ok {
 		fmt.Fprintf(streams.Err, "claude-code vault: unknown subcommand %q\n\n", sub)
-		printVaultUsage(streams.Err)
+		paintUsage(streams.Err, printVaultUsage)
 		return ExitUsage
 	}
 	return fn(ctx, rest, streams)
@@ -450,10 +450,10 @@ func runVaultOverlay(ctx context.Context, args []string, streams IO) int {
 	action, rest, help := extractSubcommand(args, []string{"path", "format"})
 	if action == "" {
 		if help {
-			printVaultOverlayUsage(streams.Out)
+			paintUsage(streams.Out, printVaultOverlayUsage)
 			return ExitOK
 		}
-		printVaultOverlayUsage(streams.Err)
+		paintUsage(streams.Err, printVaultOverlayUsage)
 		return ExitUsage
 	}
 	fs := flag.NewFlagSet("vault overlay "+action, flag.ContinueOnError)
@@ -470,7 +470,7 @@ func runVaultOverlay(ctx context.Context, args []string, streams IO) int {
 
 func dispatchVaultOverlay(ctx context.Context, action, dbPath string, pos []string, streams IO) int {
 	if len(pos) < 1 || (action != "set" && len(pos) > 1) || len(pos) > 2 {
-		printVaultOverlayUsage(streams.Err)
+		paintUsage(streams.Err, printVaultOverlayUsage)
 		return ExitUsage
 	}
 	store, err := openVaultStore(ctx, dbPath)

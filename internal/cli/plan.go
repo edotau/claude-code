@@ -70,7 +70,7 @@ func runPlanReady(_ context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) != 1 || (*format != "text" && *format != "json") {
-		printPlanUsage(streams.Err)
+		paintUsage(streams.Err, printPlanUsage)
 		return ExitUsage
 	}
 	doc, err := plan.Read(pos[0])
@@ -188,7 +188,7 @@ func runPlanTick(_ context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) != 2 || (*sha != "" && *strike != "") {
-		printPlanUsage(streams.Err)
+		paintUsage(streams.Err, printPlanUsage)
 		return ExitUsage
 	}
 	if err := plan.Tick(pos[0], pos[1], *sha, *strike); err != nil {

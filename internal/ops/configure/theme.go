@@ -36,7 +36,7 @@ const (
 const noStatuslineConfig = "no statusline style config in the rebuild yet"
 
 // statuslineReadInPlace: platform/ansi reads the gradient key from the theme directory itself, so nothing is copied.
-const statuslineReadInPlace = "read in place: its gradient key colours claude-code output"
+const statuslineReadInPlace = "read in place from the config directory's theme/: its gradient key colours claude-code output"
 
 // ThemeTarget is one theme source and the tool file it belongs in; Path is empty when the tool has no known file.
 type ThemeTarget struct {

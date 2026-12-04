@@ -565,20 +565,20 @@ type subVerbSpec struct {
 func dispatchSubVerb(ctx context.Context, args []string, streams IO, spec subVerbSpec) int {
 	sub, rest, help := extractSubcommand(args, spec.valueFlags)
 	if sub == "help" || (sub == "" && help) {
-		spec.usage(streams.Out)
+		paintUsage(streams.Out, spec.usage)
 		return ExitOK
 	}
 	if sub == "" {
 		if spec.fallback != nil {
 			return spec.fallback(ctx, rest, streams)
 		}
-		spec.usage(streams.Err)
+		paintUsage(streams.Err, spec.usage)
 		return ExitUsage
 	}
 	fn, ok := spec.subs[sub]
 	if !ok {
 		fmt.Fprintf(streams.Err, "claude-code %s: unknown subcommand %q\n\n", spec.name, sub)
-		spec.usage(streams.Err)
+		paintUsage(streams.Err, spec.usage)
 		return ExitUsage
 	}
 	return fn(ctx, rest, streams)

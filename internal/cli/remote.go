@@ -90,7 +90,7 @@ func runRemoteMachines(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) > 0 {
-		printRemoteUsage(streams.Err)
+		paintUsage(streams.Err, printRemoteUsage)
 		return ExitUsage
 	}
 	machines, err := a.client().Machines(ctx)

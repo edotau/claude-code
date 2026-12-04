@@ -90,7 +90,7 @@ func runReviewDiff(ctx context.Context, args []string, streams IO) int {
 	}
 	base, head, ok := strings.Cut(strings.Join(pos, ""), "..")
 	if len(pos) != 1 || !ok || base == "" || head == "" || (*format != "text" && *format != "json") {
-		printReviewUsage(streams.Err)
+		paintUsage(streams.Err, printReviewUsage)
 		return ExitUsage
 	}
 	seed := reviewDiffReport{Repo: *repo, Base: base, Head: head}
@@ -191,7 +191,7 @@ func runReviewLoop(ctx context.Context, args []string, streams IO) int {
 	}
 	a.cfg.Bar = status.Severity(strings.ToUpper(a.bar))
 	if len(pos) > 0 || !a.valid() {
-		printReviewUsage(streams.Err)
+		paintUsage(streams.Err, printReviewUsage)
 		return ExitUsage
 	}
 	review, err := execReviewLoop(ctx, a.cfg)

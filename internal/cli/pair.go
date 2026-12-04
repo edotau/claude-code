@@ -61,7 +61,7 @@ func runPairServe(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) > 0 {
-		printPairUsage(streams.Err)
+		paintUsage(streams.Err, printPairUsage)
 		return ExitUsage
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -181,7 +181,7 @@ func runPairRevoke(_ context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) != 1 {
-		printPairUsage(streams.Err)
+		paintUsage(streams.Err, printPairUsage)
 		return ExitUsage
 	}
 	id, err := proto.ParseDeviceID(pos[0])

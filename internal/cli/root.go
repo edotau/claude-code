@@ -120,7 +120,7 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 	case "-h", "--help", "help":
 		if first == "help" && len(args) > 1 {
 			if v, ok := a.byName[args[1]]; ok {
-				return runHelp(ctx, v, []string{"-h"}, streams)
+				return v.Run(ctx, []string{"-h"}, streams)
 			}
 		}
 		a.printUsage(streams.Out)
@@ -135,46 +135,20 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 		fmt.Fprintf(streams.Out, "claude-code %s\n", stamp)
 		return ExitOK
 	}
-	return a.runVerb(ctx, first, args[1:], streams)
-}
-
-// runVerb runs one registered verb; a help request goes through runHelp so every verb's help is painted alike.
-func (a *App) runVerb(ctx context.Context, name string, args []string, streams IO) int {
-	verb, ok := a.byName[name]
+	verb, ok := a.byName[first]
 	if !ok {
-		fmt.Fprintf(streams.Err, "claude-code: unknown command %q\n\n", name)
+		fmt.Fprintf(streams.Err, "claude-code: unknown command %q\n\n", first)
 		a.printUsage(streams.Err)
 		return ExitUsage
 	}
-	if wantsHelp(args) {
-		return runHelp(ctx, verb, args, streams)
-	}
-	return verb.Run(ctx, args, streams)
+	return verb.Run(ctx, args[1:], streams)
 }
 
-// wantsHelp reports a -h or --help before any "--", the point after which arguments belong to another program.
-func wantsHelp(args []string) bool {
-	for _, arg := range args {
-		switch arg {
-		case "--":
-			return false
-		case "-h", "--help":
-			return true
-		}
-	}
-	return false
-}
-
-// runHelp runs a help request with stdout captured, then writes it painted in the theme of the real stdout.
-func runHelp(ctx context.Context, verb Verb, args []string, streams IO) int {
-	out := streams.Out
+// paintUsage writes one usage page to w in w's theme; every verb's help and usage error goes through it.
+func paintUsage(w io.Writer, usage func(io.Writer)) {
 	var page bytes.Buffer
-	streams.Out = &page
-	code := verb.Run(ctx, args, streams)
-	if _, err := io.WriteString(out, ansi.ThemeFor(out).Help(page.String())); err != nil {
-		return failRuntime(streams, verb.Name, err)
-	}
-	return code
+	usage(&page)
+	_, _ = io.WriteString(w, ansi.ThemeFor(w).Help(page.String())) // help output has no fallback channel
 }
 
 // menuItems orders registered verbs by the menu catalog; includeBuiltins appends menu/version for help.

@@ -90,7 +90,7 @@ func parseWorktree(fs *flag.FlagSet, args []string, streams IO, n int, withForma
 	}
 	if n >= 0 && len(pos) != n {
 		fmt.Fprintf(streams.Err, "claude-code %s: want %d argument(s), got %q\n\n", fs.Name(), n, pos)
-		printWorktreeUsage(streams.Err)
+		paintUsage(streams.Err, printWorktreeUsage)
 		return parsed, ExitUsage
 	}
 	if code := checkTextJSON(streams, fs.Name(), nil, parsed.format); code != -1 {
@@ -266,7 +266,7 @@ func runWorktreeLand(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(parsed.pos) > 1 {
-		printWorktreeUsage(streams.Err)
+		paintUsage(streams.Err, printWorktreeUsage)
 		return ExitUsage
 	}
 	opts := train.Options{Repo: parsed.repo, Target: strings.TrimPrefix(*target, "refs/heads/"), Gate: *gateCmd}
