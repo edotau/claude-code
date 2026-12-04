@@ -37,8 +37,8 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		s.Status = Kept
 		return
 	}
-	if s.Kind == KindCodesign && prior[len(prior)-1].Status == Failed {
-		s.Status, s.Reason = Skipped, "build failed"
+	if s.Kind == KindCodesign && prior[len(prior)-1].Status != Installed && prior[len(prior)-1].Status != Replaced {
+		s.Status, s.Reason = Skipped, "binary "+string(prior[len(prior)-1].Status)
 		return
 	}
 	var err error
@@ -79,6 +79,12 @@ func build(ctx context.Context, o Options, s *Step) error {
 	}
 	staging := filepath.Join(o.BinDir, "."+s.Name+".staging")
 	defer os.Remove(staging)
+	// Seeded with the installed binary, go finds the output up to date and skips the link, most of the build time.
+	if s.Status == Replace {
+		if err := copyFile(s.Path, staging); err != nil {
+			return err
+		}
+	}
 	cmd := exec.CommandContext(ctx, goCmd, "build", "-trimpath", "-o", staging, "./cmd/"+s.Name)
 	cmd.Dir = o.Root
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -89,6 +95,17 @@ func build(ctx context.Context, o Options, s *Step) error {
 		return err
 	}
 	s.Bytes = info.Size()
+	if s.Status == Replace {
+		same, err := sameContent(staging, s.Path)
+		if err != nil {
+			return err
+		}
+		if same {
+			// Leaving the file in place keeps its inode and signature, so macOS does not re-notify.
+			s.Status, s.Reason = Keep, "unchanged"
+			return nil
+		}
+	}
 	return os.Rename(staging, s.Path)
 }
 
