@@ -108,11 +108,14 @@ func (in m2mInputs) complete() error {
 	return nil
 }
 
-// siblingClient borrows the first service principal on the same workspace whose secret resolves, as a pair.
+// siblingClient borrows a same-workspace service principal whose secret resolves; a configured client id must match.
 func (a *Acquirer) siblingClient(
 	ctx context.Context, profile registry.ProfileSpec, cfg DBXConfig, in m2mInputs,
 ) (m2mInputs, error) {
 	for _, sibling := range cfg.ClientsOnHost(in.host) {
+		if in.clientID != "" && sibling.ClientID != in.clientID {
+			continue
+		}
 		secret, _, err := a.vaultFirst(ctx, registry.SecretName(profile.Provider, route.ProfileID(sibling.Name), "M2M"))
 		if err != nil {
 			return in, err
