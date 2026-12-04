@@ -61,7 +61,7 @@ func sendRetry(ctx context.Context, url, secret string, in RetryRequest) (RetryR
 		return RetryReply{}, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
+	if resp.StatusCode >= http.StatusMultipleChoices {
 		var body struct {
 			Error struct {
 				Message string `json:"message"`
