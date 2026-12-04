@@ -1,7 +1,9 @@
 package wthook
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -28,48 +30,80 @@ const (
 	routeStale    = time.Hour           // between routeActive and this the owner decides
 	routeBudget   = 3 * time.Second / 2 // whole check; a timeout leaves what was found so far
 	routeTimerMax = 4 * time.Hour       // an older direct timer is a forgotten one, not a task's wall time
+	routeCacheTTL = time.Minute         // a session's decision for one file set is reused this long (hook p95, R22)
 	routeSeenKind = "direct-or-lane"
 	routeEditTask = "\x00edit" // codegraph task id for the pending edit; no lane can carry the NUL
 )
 
 // route is laneVerdict's direct-or-lane decision: any lane reason picks a lane, else any unsure reason asks the owner.
 type route struct {
-	files, own   []string // pending repo-relative files; their overlap keys (Go package dir, else the file)
-	lane, unsure []string
+	Files, Own   []string // pending repo-relative files; their overlap keys (Go package dir, else the file)
+	Lane, Unsure []string
+}
+
+// routeCache is one session's last decision, keyed by checkout and edited files.
+type routeCache struct {
+	Key   string
+	At    int64
+	Route route
+}
+
+func routeCacheFile(session string) string { return directTimerFile(session) + ".route" }
+
+// cachedRoute reuses the session's decision for the same files within routeCacheTTL, else decides and stores it.
+func cachedRoute(ctx context.Context, session, live string, hits []string) route {
+	key := live + "\x00" + strings.Join(hits, "\x00")
+	file := routeCacheFile(session)
+	var c routeCache
+	if raw, err := os.ReadFile(file); err == nil && json.Unmarshal(raw, &c) == nil && c.Key == key &&
+		time.Since(time.Unix(c.At, 0)) < routeCacheTTL {
+		return c.Route
+	}
+	r := decideRoute(ctx, live, hits)
+	if raw, err := json.Marshal(routeCache{Key: key, At: time.Now().Unix(), Route: r}); err == nil {
+		_ = os.MkdirAll(filepath.Dir(file), 0o700)
+		_ = paths.AtomicWriteNoSync(file, raw, 0o600)
+	}
+	return r
 }
 
 func decideRoute(ctx context.Context, live string, hits []string) route {
 	ctx, cancel := context.WithTimeout(ctx, routeBudget)
 	defer cancel()
-	r := route{files: pendingFiles(ctx, live, hits)}
+	var r route
+	r.Files, r.Unsure = pendingFiles(ctx, live, hits)
 	pkgs := 0
-	for _, f := range r.files {
+	for _, f := range r.Files {
 		key := f
 		if strings.HasSuffix(f, ".go") {
 			key = path.Dir(f)
-			if !slices.Contains(r.own, key) {
+			if !slices.Contains(r.Own, key) {
 				pkgs++
 			}
 		}
-		if !slices.Contains(r.own, key) {
-			r.own = append(r.own, key)
+		if !slices.Contains(r.Own, key) {
+			r.Own = append(r.Own, key)
 		}
 	}
-	if len(r.files) > routeMaxFiles || pkgs > 1 {
-		r.lane = append(r.lane, fmt.Sprintf("%d files in %d Go packages is past tier LOW", len(r.files), pkgs))
+	if len(r.Files) > routeMaxFiles || pkgs > 1 {
+		r.Lane = append(r.Lane, fmt.Sprintf("%d files in %d Go packages is past tier LOW", len(r.Files), pkgs))
 	}
 	r.checkLanes(ctx, live)
+	if ctx.Err() != nil {
+		r.Unsure = append(r.Unsure, "the check ran out of time before it finished")
+	}
 	return r
 }
 
 // pendingFiles is the live checkout's changed tracked files plus this edit's, repo-relative and sorted.
-func pendingFiles(ctx context.Context, live string, hits []string) []string {
-	var out []string
-	if status, err := gitx.New(live).StatusV2(ctx); err == nil {
-		for _, e := range status {
-			if e.XY != "??" {
-				out = append(out, e.Path)
-			}
+func pendingFiles(ctx context.Context, live string, hits []string) (out, unsure []string) {
+	status, err := gitx.New(live).StatusV2(ctx)
+	if err != nil {
+		unsure = append(unsure, "could not read the live checkout's status")
+	}
+	for _, e := range status {
+		if e.XY != "??" {
+			out = append(out, e.Path)
 		}
 	}
 	for _, h := range hits {
@@ -78,25 +112,31 @@ func pendingFiles(ctx context.Context, live string, hits []string) []string {
 		}
 	}
 	slices.Sort(out)
-	return slices.Compact(out)
+	return slices.Compact(out), unsure
 }
 
 func (r *route) checkLanes(ctx context.Context, live string) {
 	store, err := lane.OpenStore(live)
+	var metas []lane.Meta
+	if err == nil {
+		metas, err = store.List(ctx)
+	}
 	if err != nil {
+		r.Unsure = append(r.Unsure, "could not list lanes")
 		return
 	}
-	metas, err := store.List(ctx)
-	if err != nil || len(metas) == 0 {
+	if len(metas) == 0 {
 		return
 	}
 	queued := map[string]bool{}
-	if items, err := train.ListQueue(ctx, store.MainDir, liveBranch(ctx, live)); err == nil {
-		for _, it := range items {
-			queued[it.Lane] = true
-		}
+	items, err := train.ListQueue(ctx, store.MainDir, liveBranch(ctx, live))
+	if err != nil {
+		r.Unsure = append(r.Unsure, "could not read the land queue")
 	}
-	tasks := []codegraph.TaskOwns{{ID: routeEditTask, Owns: r.own}}
+	for _, it := range items {
+		queued[it.Lane] = true
+	}
+	tasks := []codegraph.TaskOwns{{ID: routeEditTask, Owns: r.Own}}
 	for _, m := range metas {
 		if !paths.SamePath(m.Path, live) {
 			if set := r.judgeLane(ctx, m, queued[m.Name]); set != nil {
@@ -104,29 +144,30 @@ func (r *route) checkLanes(ctx context.Context, live string) {
 			}
 		}
 	}
-	r.unsure = append(r.unsure, indirectLanes(ctx, live, tasks)...)
+	r.Unsure = append(r.Unsure, indirectLanes(ctx, live, tasks)...)
 }
 
 // judgeLane adds m's lane or unsure reason; it returns m's paths for the importer check when m decided nothing.
 func (r *route) judgeLane(ctx context.Context, m lane.Meta, queued bool) []string {
 	if queued {
-		r.lane = append(r.lane, "lane "+m.Name+" is queued to land")
+		r.Lane = append(r.Lane, "lane "+m.Name+" is queued to land")
 		return nil
 	}
 	set, ok := lane.PathSet(ctx, m)
 	if !ok {
+		r.Unsure = append(r.Unsure, "could not read lane "+m.Name)
 		return nil
 	}
-	if shared := lane.SharedPaths(r.own, set); len(shared) > 0 {
-		r.lane = append(r.lane, fmt.Sprintf("lane %s touches %s", m.Name, shared[0]))
+	if shared := lane.SharedPaths(r.Own, set); len(shared) > 0 {
+		r.Lane = append(r.Lane, fmt.Sprintf("lane %s touches %s", m.Name, shared[0]))
 		return nil
 	}
-	switch age := time.Since(lane.LastActive(ctx, m, set)).Round(time.Minute); {
+	switch age := time.Since(lane.LastActive(ctx, m, set)); {
 	case age < routeActive:
-		r.lane = append(r.lane, fmt.Sprintf("lane %s was active %s ago", m.Name, age))
+		r.Lane = append(r.Lane, fmt.Sprintf("lane %s was active %s ago", m.Name, age.Round(time.Minute)))
 		return nil
 	case age < routeStale:
-		r.unsure = append(r.unsure, fmt.Sprintf("lane %s was last active %s ago", m.Name, age))
+		r.Unsure = append(r.Unsure, fmt.Sprintf("lane %s was last active %s ago", m.Name, age.Round(time.Minute)))
 	}
 	return set
 }
@@ -141,10 +182,13 @@ func indirectLanes(ctx context.Context, live string, tasks []codegraph.TaskOwns)
 	}
 	g, err := codegraph.Open(ctx, live)
 	if err != nil {
-		return nil
+		return []string{"could not open the code graph"}
 	}
 	defer g.Close()
-	ovs, _ := g.IndirectOverlaps(ctx, tasks, 1)
+	ovs, err := g.IndirectOverlaps(ctx, tasks, 1)
+	if err != nil {
+		return []string{"could not read importers from the code graph"}
+	}
 	var out []string
 	for _, ov := range ovs {
 		other := ov.ToTask
@@ -167,27 +211,28 @@ func liveBranch(ctx context.Context, live string) string {
 
 // routeNote is the direct or ask note, once per session per outcome; "" defers to the lane note.
 func routeNote(ctx context.Context, in *core.Input, live string, r route) string {
-	if len(r.lane) > 0 {
+	if len(r.Lane) > 0 {
 		return ""
 	}
+	startDirectTimer(in.SessionID, live, len(r.Files)) // per task, apart from the once-per-session note
 	est, rows, measured := lane.RouteEstimate(lane.RouteLane)
 	source := fmt.Sprintf("median of %d recorded lanes", rows)
 	if !measured {
 		source = fmt.Sprintf("2026-12-03 measurement; %d of 5 rows recorded", rows)
 	}
+	branch := cmp.Or(liveBranch(ctx, live), "the working branch")
 	key := "direct|" + live
 	note := fmt.Sprintf("direct-or-lane: work directly on %s: %d file(s), no lane overlaps or active lanes; a lane "+
 		"would add about %s (%s). Check with build, vet and the package tests; audit before push.",
-		cmpBranch(liveBranch(ctx, live)), len(r.files), est, source)
-	if len(r.unsure) > 0 {
-		key = "unsure|" + live + "|" + strings.Join(r.unsure, ";")
+		branch, len(r.Files), est, source)
+	if len(r.Unsure) > 0 {
+		key = "unsure|" + live + "|" + strings.Join(r.Unsure, ";")
 		note = fmt.Sprintf("direct-or-lane: unsure (%s). Ask the owner with AskUserQuestion: worktree (about %s, %s) "+
-			"or direct on %s.", strings.Join(r.unsure, "; "), est, source, cmpBranch(liveBranch(ctx, live)))
+			"or direct on %s.", strings.Join(r.Unsure, "; "), est, source, branch)
 	}
 	if added, err := core.SeenAdd(routeSeenKind, in.SessionID, key); err != nil || !added {
 		return ""
 	}
-	startDirectTimer(in.SessionID, live, len(r.files))
 	return note
 }
 
@@ -197,13 +242,6 @@ func laneBecause(reasons []string) string {
 		return ""
 	}
 	return " (lane because " + strings.Join(reasons, "; ") + ")"
-}
-
-func cmpBranch(b string) string {
-	if b == "" {
-		return "the working branch"
-	}
-	return b
 }
 
 // directTimerFile holds "<unix start> <files> <live root>" from the first direct or ask note until the next commit.

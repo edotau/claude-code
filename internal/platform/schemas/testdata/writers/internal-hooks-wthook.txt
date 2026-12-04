@@ -1,4 +1,5 @@
 internal/hooks/wthook/claims.go:appendClaims	claims
+internal/hooks/wthook/route.go:cachedRoute	unversioned: cache: per-session direct-or-lane decision for one file set, reused for a minute; a lost one only costs a recheck
 internal/hooks/wthook/route.go:startDirectTimer	unversioned: marker: per-session direct-or-lane start time, file count and checkout; removed at the next commit
 internal/hooks/wthook/worktree.go:aheadBehind	unversioned: cache: per-key rev-list ahead/behind counts; a lost one only costs a spawn
 internal/hooks/wthook/worktree.go:divergedCheckDue	unversioned: marker: empty per-session stamp, its mtime gates the divergence check

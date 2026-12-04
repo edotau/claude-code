@@ -118,11 +118,13 @@ func laneLandRun(ctx context.Context, repo *worktree.Repo, o laneLandOpts) int {
 	}
 	var landed, ejected []train.Outcome
 	var queuedOnly bool
+	metas, _ := store.List(ctx) // read before land: a cleaning land removes each lane's meta
 	if o.Drain {
 		landed, ejected, queuedOnly, err = drainResolveLanes(ctx, store, cfg, o.ResolveAgent)
 	} else {
 		landed, ejected, queuedOnly, err = laneEnqueue(ctx, store, cfg, o.Name, o.ResolveAgent)
 	}
+	recordLaneTimes(ctx, store.MainDir, metas, landed)
 	if err != nil {
 		return helptext.Fail("worktree land: %v", err)
 	}
@@ -278,19 +280,21 @@ func laneEnqueue(ctx context.Context, store *lane.Store, cfg train.Config, name,
 			fmt.Printf("queued: %s (leader pid %d lands it)\n", meta.Name, res.LeaderPID)
 		}
 	}
-	recordLaneTime(ctx, store.MainDir, meta, tip, res.Landed)
 	queuedOnly := !res.BecameLeader && len(res.Landed) == 0 && len(res.Ejected) == 0
 	return res.Landed, res.Ejected, queuedOnly, nil
 }
 
-// recordLaneTime appends the landed lane's create-to-land wall time to the direct-or-lane rows (owner, 2026-12-03).
-func recordLaneTime(ctx context.Context, mainDir string, meta lane.Meta, tip string, landed []train.Outcome) {
-	if meta.CreatedAt.IsZero() || !slices.ContainsFunc(landed, func(o train.Outcome) bool { return o.Lane == meta.Name }) {
-		return
-	}
-	files, _ := gitx.New(mainDir).DiffNames(ctx, meta.Base, tip) // a cleaning land removed the lane dir
-	if err := lane.AppendRouteTime(lane.RouteLane, len(files), time.Since(meta.CreatedAt)); err != nil {
-		fmt.Fprintf(os.Stderr, "worktree land: direct-or-lane time not recorded: %v\n", err)
+// recordLaneTimes appends each landed lane's create-to-land wall time to the direct-or-lane rows (owner, 2026-12-03).
+func recordLaneTimes(ctx context.Context, mainDir string, metas []lane.Meta, landed []train.Outcome) {
+	for _, o := range landed {
+		i := slices.IndexFunc(metas, func(m lane.Meta) bool { return m.Name == o.Lane })
+		if i < 0 || metas[i].CreatedAt.IsZero() {
+			continue
+		}
+		files, _ := gitx.New(mainDir).DiffNames(ctx, metas[i].Base, o.TipOID)
+		if err := lane.AppendRouteTime(lane.RouteLane, len(files), time.Since(metas[i].CreatedAt)); err != nil {
+			fmt.Fprintf(os.Stderr, "worktree land: direct-or-lane time not recorded: %v\n", err)
+		}
 	}
 }
 
