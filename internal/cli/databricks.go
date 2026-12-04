@@ -27,7 +27,7 @@ func NewDatabricksVerb() Verb {
 	}
 }
 
-var dbxValueFlags = []string{"profile", "format", "port", "vault", "config"}
+var dbxValueFlags = []string{"profile", "format", "port", "vault", "config", "remote"}
 
 func runDatabricks(ctx context.Context, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
@@ -37,6 +37,7 @@ func runDatabricks(ctx context.Context, args []string, streams IO) int {
 			"profiles": runDbxProfiles,
 			"check":    runDbxCheck,
 			"login":    runDbxLogin,
+			"open-url": runDbxOpenURL,
 		},
 		usage: printDbxUsage,
 	})
@@ -48,7 +49,8 @@ func printDbxUsage(w io.Writer) {
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  profiles  list profiles from ~/.databrickscfg and the registry")
 	fmt.Fprintln(w, "  check     probe credentials and serving endpoints [--profile P | --all]")
-	fmt.Fprintln(w, "  login     user OAuth sign-in or SP credential check [--profile P] [--user]")
+	fmt.Fprintln(w, "  login     user OAuth sign-in or SP credential check [--profile P] [--user] [--no-browser|--paste|--remote HOST]")
+	fmt.Fprintln(w, "  open-url  open an https sign-in URL in this machine's browser <https-url>")
 }
 
 // dbxEnv is the vault (nil when unavailable and optional) and provider registry a subcommand needs.
@@ -134,6 +136,7 @@ func formatDbxProfiles(infos []dbx.ProfileInfo) string {
 		Columns:  []string{"PROFILE", "HOST", "AUTH", "BILLING", "SOURCE", "STATE"},
 		Rows:     rows,
 		MaxWidth: 80,
+		Keep:     []int{0},
 	}
 	return tbl.Render()
 }
@@ -217,10 +220,12 @@ func runDbxLogin(ctx context.Context, args []string, streams IO) int {
 	fs.BoolVar(&opts.User, "user", false, "force the user OAuth (PKCE) flow")
 	fs.BoolVar(&opts.NoBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
 	fs.IntVar(&opts.Port, "port", 0, "local OAuth redirect port")
+	paste := fs.Bool("paste", false, "also accept the redirected URL or code pasted on stdin")
+	remote := fs.String("remote", "", "open the sign-in URL in this ssh host's browser, forwarding the callback back here")
 	vaultPath := fs.String("vault", "", "vault database path")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code databricks login [--profile P] [--user] [--no-browser] [--port N] [--format text|json]"))
+		"claude-code databricks login [--profile P] [--user] [--no-browser] [--paste] [--remote HOST] [--port N] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
@@ -231,11 +236,14 @@ func runDbxLogin(ctx context.Context, args []string, streams IO) int {
 		fmt.Fprintf(streams.Err, "claude-code databricks login: invalid --port %d\n", opts.Port)
 		return ExitUsage
 	}
-	if opts.NoBrowser {
-		opts.OpenURL = func(authURL string) error {
-			fmt.Fprintf(streams.Err, "Open this URL to sign in:\n  %s\n", authURL)
-			return nil
-		}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	mode := dbxLoginMode{noBrowser: opts.NoBrowser, paste: *paste, remote: strings.TrimSpace(*remote), port: dbxLoginPort(opts.Port)}
+	if opts.OpenURL = mode.opener(ctx, streams); opts.OpenURL != nil {
+		opts.Port = mode.port
+	}
+	if *paste {
+		opts.Paste = streams.In
 	}
 	env, err := openDbxEnv(ctx, *vaultPath, true)
 	if err != nil {

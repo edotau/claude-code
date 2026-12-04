@@ -32,11 +32,22 @@ type Result struct {
 
 // Run executes argv on m with each word quoted for the far shell; a non-zero exit is a Result, not an error.
 func (c *Client) Run(ctx context.Context, m Machine, argv []string, s Streams) (Result, error) {
+	return c.run(ctx, m, nil, argv, s)
+}
+
+// RunForward is Run with a reverse forward: m's 127.0.0.1:port reaches this machine's 127.0.0.1:port while it runs.
+// The forward ends with the command, and ssh fails at once when m cannot bind the port.
+func (c *Client) RunForward(ctx context.Context, m Machine, port int, argv []string, s Streams) (Result, error) {
+	spec := strconv.Itoa(port) + ":127.0.0.1:" + strconv.Itoa(port)
+	return c.run(ctx, m, []string{"-o", "ExitOnForwardFailure=yes", "-R", spec}, argv, s)
+}
+
+func (c *Client) run(ctx context.Context, m Machine, extra, argv []string, s Streams) (Result, error) {
 	if len(argv) == 0 {
 		return Result{Machine: m.DNSName, ExitCode: -1}, errors.New("remote run: empty argv")
 	}
 	far := append([]string{"sh", "-c", orphanGuard, "sh"}, argv...)
-	args := append(c.batchArgs(), "--", m.DNSName, shell.Join(far))
+	args := append(append(c.batchArgs(), extra...), "--", m.DNSName, shell.Join(far))
 	return c.runSSH(ctx, m, args, s)
 }
 

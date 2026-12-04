@@ -171,7 +171,8 @@ func inferSectionAuth(sec auth.DBXSection) reach.AuthKind {
 	case sec.Token != "" || strings.Contains(authType, "pat"):
 		return reach.AuthPAT
 	default:
-		return reach.AuthM2M
+		// A section with no service-principal or token keys is the vendor CLI's user sign-in.
+		return reach.AuthOAuth
 	}
 }
 

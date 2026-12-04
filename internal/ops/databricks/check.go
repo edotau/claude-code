@@ -99,6 +99,10 @@ func CheckProfile(
 	}
 	spTok, spStatus := probeAuthKind(ctx, acq, prov, prof, reach.AuthM2M)
 	oauthTok, oauthStatus := probeAuthKind(ctx, acq, prov, prof, reach.AuthOAuth)
+	if prof.Auth == reach.AuthOAuth && host != "" && oauthStatus.Health == reach.HealthUnconfigured {
+		// An oauth profile with a host and no stored sign-in needs a sign-in, not configuration.
+		oauthStatus = AuthStatus{Configured: true, Health: reach.HealthNeedsLogin, Error: auth.ErrNeedsLogin.Error()}
+	}
 	res.SP = spStatus
 	res.UserOAuth = oauthStatus
 
@@ -278,8 +282,20 @@ func FormatCheckTableWithTheme(checks []ProfileCheck, theme ansi.Theme) string {
 		Columns:  []string{"PROFILE", "HOST", "SP", "OAUTH", "READY", "STATUS"},
 		Rows:     rows,
 		MaxWidth: 80,
+		Keep:     []int{0},
 	}
-	return tbl.Render()
+	return tbl.Render() + signInHints(checks)
+}
+
+// signInHints prints one sign-in command per profile whose active login needs one.
+func signInHints(checks []ProfileCheck) string {
+	var b strings.Builder
+	for _, c := range checks {
+		if c.Health == reach.HealthNeedsLogin {
+			fmt.Fprintf(&b, "sign in: claude-code databricks login --profile %s\n", c.Profile)
+		}
+	}
+	return b.String()
 }
 
 // FormatCheckJSON encodes checks in a versioned JSON document (schema: 1).
@@ -340,7 +356,9 @@ func formatHealthCell(h reach.LoginHealth, theme ansi.Theme) string {
 	switch h {
 	case reach.HealthOK:
 		return theme.OK(string(h))
-	case reach.HealthNeedsLogin, reach.HealthExpired, reach.HealthUnconfigured:
+	case reach.HealthNeedsLogin:
+		return theme.Warn("sign in")
+	case reach.HealthExpired, reach.HealthUnconfigured:
 		return theme.Warn(string(h))
 	case reach.HealthError:
 		return theme.Err(string(h))

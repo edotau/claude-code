@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +26,9 @@ type LoginOpts struct {
 	User      bool
 	NoBrowser bool
 	Port      int
-	OpenURL   func(authURL string) error
+	// Paste, when set, is read for the redirected URL or code beside the callback listener.
+	Paste   io.Reader
+	OpenURL func(authURL string) error
 }
 
 // LoginResult reports the outcome of a Databricks login without exposing any secret values.
@@ -101,7 +104,7 @@ func runOAuthLogin(
 		}
 		return browser.OpenURL(ctx, authURL, "")
 	}
-	tok, err := acq.Login(ctx, prov, target, openFn)
+	tok, err := acq.LoginPaste(ctx, prov, target, openFn, opts.Paste)
 	if err != nil {
 		return LoginResult{}, err
 	}

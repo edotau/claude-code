@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,8 +26,9 @@ import (
 const (
 	// databricksCLIClient is the vendor's public OAuth client id and its registered loopback port.
 	databricksCLIClient = "databricks-cli"
-	databricksCLIPort   = 8020
-	callbackGrace       = 2 * time.Second
+	// DatabricksCLIPort is the loopback port the vendor client's redirect URL registers.
+	DatabricksCLIPort = 8020
+	callbackGrace     = 2 * time.Second
 )
 
 // PKCE is one proof-key pair (RFC 7636, S256); Verifier is secret until the code exchange.
@@ -69,12 +72,20 @@ type SealedOAuth struct {
 func (a *Acquirer) Login(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec, open func(authURL string) error,
 ) (Token, error) {
+	return a.LoginPaste(ctx, provider, profile, open, nil)
+}
+
+// LoginPaste is Login that also reads the redirected URL (or bare code) from paste; the first reply wins.
+func (a *Acquirer) LoginPaste(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
+	open func(authURL string) error, paste io.Reader,
+) (Token, error) {
 	profile = withParent(provider, profile)
 	cfg, err := oauthConfig(provider, profile)
 	if err != nil {
 		return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
 	}
-	reply, err := a.authorize(ctx, cfg, open)
+	reply, err := a.authorize(ctx, cfg, open, paste)
 	if err != nil {
 		return Token{}, fmt.Errorf("auth: %s: oauth login: %w", profile.Login(), err)
 	}
@@ -217,14 +228,16 @@ func databricksOAuthDefaults(cfg OAuthConfig, host string) OAuthConfig {
 	if cfg.ClientID == "" {
 		cfg.ClientID = databricksCLIClient
 		if cfg.RedirectPort == 0 && cfg.RedirectURL == "" {
-			cfg.RedirectPort, cfg.RedirectURL = databricksCLIPort, "http://localhost:"+strconv.Itoa(databricksCLIPort)
+			cfg.RedirectPort, cfg.RedirectURL = DatabricksCLIPort, "http://localhost:"+strconv.Itoa(DatabricksCLIPort)
 		}
 	}
 	return cfg
 }
 
 // authorize listens on loopback, hands the authorization URL to open, and exchanges the returned code.
-func (a *Acquirer) authorize(ctx context.Context, cfg OAuthConfig, open func(string) error) (tokenReply, error) {
+func (a *Acquirer) authorize(
+	ctx context.Context, cfg OAuthConfig, open func(string) error, paste io.Reader,
+) (tokenReply, error) {
 	pkce, err := GeneratePKCE()
 	if err != nil {
 		return tokenReply{}, err
@@ -243,6 +256,9 @@ func (a *Acquirer) authorize(ctx context.Context, cfg OAuthConfig, open func(str
 	}
 	codes := serveCallback(listener, state)
 	defer codes.stop()
+	if paste != nil {
+		go codes.readPasted(paste, state)
+	}
 	query := url.Values{
 		"response_type": {"code"}, "client_id": {cfg.ClientID}, "redirect_uri": {redirect}, "state": {state},
 		"code_challenge": {pkce.Challenge}, "code_challenge_method": {pkce.Method}, "scope": {strings.Join(cfg.Scopes, " ")},
@@ -281,15 +297,10 @@ type callbackServer struct {
 func serveCallback(listener net.Listener, state string) *callbackServer {
 	results := make(chan callbackResult, 1)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		if subtle.ConstantTimeCompare([]byte(query.Get("state")), []byte(state)) != 1 {
+		result, ok := resultFromQuery(r.URL.Query(), state)
+		if !ok {
 			http.Error(w, "unexpected state", http.StatusBadRequest)
 			return
-		}
-		result := callbackResult{code: query.Get("code")}
-		if result.code == "" {
-			code := firstNonEmpty(oauthErrorCode(query.Get("error")), "no code returned")
-			result.err = fmt.Errorf("authorization refused: %s", code)
 		}
 		select {
 		case results <- result:
@@ -301,6 +312,44 @@ func serveCallback(listener net.Listener, state string) *callbackServer {
 	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = server.Serve(listener) }()
 	return &callbackServer{server: server, results: results}
+}
+
+// resultFromQuery turns a redirect query into a result; ok is false when its state is not the login's.
+func resultFromQuery(query url.Values, state string) (callbackResult, bool) {
+	if subtle.ConstantTimeCompare([]byte(query.Get("state")), []byte(state)) != 1 {
+		return callbackResult{}, false
+	}
+	result := callbackResult{code: query.Get("code")}
+	if result.code == "" {
+		code := firstNonEmpty(oauthErrorCode(query.Get("error")), "no code returned")
+		result.err = fmt.Errorf("authorization refused: %s", code)
+	}
+	return result, true
+}
+
+// readPasted reads one pasted redirect URL or bare code; a bare code has no state to check, a URL must match it.
+func (s *callbackServer) readPasted(r io.Reader, state string) {
+	line, err := bufio.NewReader(r).ReadString('\n')
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return // closed or empty stdin leaves the listener as the only path
+	}
+	_ = err
+	result := callbackResult{code: line}
+	if strings.ContainsAny(line, "?&=") {
+		query := url.Values{}
+		if parsed, perr := url.Parse(line); perr == nil && parsed.RawQuery != "" {
+			query = parsed.Query()
+		}
+		var ok bool
+		if result, ok = resultFromQuery(query, state); !ok {
+			result = callbackResult{err: errors.New("pasted url has an unexpected or missing state")}
+		}
+	}
+	select {
+	case s.results <- result:
+	default:
+	}
 }
 
 // stop closes the listener; the Serve goroutine then returns http.ErrServerClosed.
