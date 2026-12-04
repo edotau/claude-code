@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -11,7 +10,6 @@ import (
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/ids"
-	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/flow/lane/gate"
 	"github.com/edotau/claude-code/internal/flow/lane/manager"
 	"github.com/edotau/claude-code/internal/flow/lane/refs"
@@ -20,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/flow/plan"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/browser"
 	"github.com/edotau/claude-code/internal/tools/web"
 )
 
@@ -34,6 +33,7 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	registerGraphBuiltins(reg, gb)
 	registerLaneBuiltins(reg)
 	registerWebBuiltins(reg)
+	registerBrowserBuiltins(reg)
 	registerMemoryBuiltins(reg)
 	registerPlanBuiltins(reg)
 	registerReviewBuiltins(reg, gb)
@@ -438,91 +438,16 @@ func (in webSearchIn) toSearchArgs() map[string]any {
 	}
 }
 
-type memoryRecallIn struct {
-	Query       string   `json:"query"`
-	Repo        string   `json:"repo"`
-	ActivePaths []string `json:"active_paths"`
-	Limit       int      `json:"limit"`
-	MaxBytes    int      `json:"max_bytes"`
-}
-
-type memoryReindexOut struct {
-	Changed      int  `json:"changed"`
-	Moved        int  `json:"moved"`
-	Removed      int  `json:"removed"`
-	IndexWritten bool `json:"index_written"`
-}
-
-type memoryStaleIn struct {
-	Repo string `json:"repo"`
-}
-
-type memoryStaleOut struct {
-	StaleCount int      `json:"stale_count"`
-	Notes      []string `json:"notes"`
+func registerBrowserBuiltins(reg *workflow.Registry) {
+	workflow.RegisterTool(reg, browser.NewStatusTool())
+	workflow.RegisterTool(reg, browser.NewProbeTool())
+	workflow.RegisterTool(reg, browser.NewOpenTool())
 }
 
 func registerMemoryBuiltins(reg *workflow.Registry) {
-	workflow.RegisterTyped(reg, "memory.recall", "recall ranked memory notes using workflow shared memory or bank DB",
-		runMemoryRecallBuiltin)
-	workflow.RegisterTyped(reg, "memory.reindex", "reindex memory/ notes into memory.db and refresh MEMORY.md",
-		runMemoryReindexBuiltin)
-	workflow.RegisterTyped(reg, "memory.stale", "report stale code citations in the memory bank",
-		runMemoryStaleBuiltin)
-}
-
-func runMemoryRecallBuiltin(ctx context.Context, in memoryRecallIn) (memo.RecallResult, error) {
-	req := memo.RecallRequest{
-		Query: in.Query, Repo: in.Repo, ActivePaths: in.ActivePaths, Limit: in.Limit, MaxBytes: in.MaxBytes,
-	}
-	if shared := workflow.MemoryFromContext(ctx); shared != nil {
-		return shared.Recall(ctx, req)
-	}
-	memDir, dbPath := bank.DefaultPaths()
-	store, err := bank.OpenReadOnly(memDir, dbPath)
-	if err != nil {
-		return memo.RecallResult{}, fmt.Errorf("memory.recall: %w", err)
-	}
-	defer func() { _ = store.Close() }()
-	return store.Recall(ctx, req)
-}
-
-func runMemoryReindexBuiltin(ctx context.Context, _ struct{}) (memoryReindexOut, error) {
-	memDir, dbPath := bank.DefaultPaths()
-	store, err := bank.Open(ctx, memDir, dbPath)
-	if err != nil {
-		return memoryReindexOut{}, err
-	}
-	defer func() { _ = store.Close() }()
-	stats, err := store.Reindex(ctx)
-	if err != nil {
-		return memoryReindexOut{}, err
-	}
-	wrote, err := store.WriteIndex(ctx, 180)
-	if err != nil {
-		return memoryReindexOut{}, err
-	}
-	return memoryReindexOut{Changed: stats.Changed, Moved: stats.Moved, Removed: stats.Removed, IndexWritten: wrote}, nil
-}
-
-func runMemoryStaleBuiltin(ctx context.Context, in memoryStaleIn) (memoryStaleOut, error) {
-	memDir, dbPath := bank.DefaultPaths()
-	store, err := bank.OpenReadOnly(memDir, dbPath)
-	if err != nil {
-		return memoryStaleOut{}, err
-	}
-	defer func() { _ = store.Close() }()
-	res, err := store.Recall(ctx, memo.RecallRequest{Repo: in.Repo, IncludeStale: true, Limit: 500})
-	if err != nil {
-		return memoryStaleOut{}, err
-	}
-	notes := []string{}
-	for _, h := range res.Hits {
-		if h.Stale {
-			notes = append(notes, h.Path)
-		}
-	}
-	return memoryStaleOut{StaleCount: len(notes), Notes: notes}, nil
+	workflow.RegisterTool(reg, bank.NewRecallTool(workflow.MemoryFromContext))
+	workflow.RegisterTool(reg, bank.NewReindexTool())
+	workflow.RegisterTool(reg, bank.NewStaleTool())
 }
 
 type planArchiveIn struct {
