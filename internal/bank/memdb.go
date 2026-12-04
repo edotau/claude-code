@@ -61,9 +61,10 @@ var _ memo.Store = (*Store)(nil)
 
 // Store reads and writes one memory bank: the note files in dir and their index in db.
 type Store struct {
-	db  *sql.DB
-	dir string
-	now func() time.Time
+	db       *sql.DB
+	dir      string
+	lockPath string // advisory lock file beside the database; empty for a read-only store
+	now      func() time.Time
 }
 
 // DefaultPaths returns the bank's notes directory and database path under the harness config and state roots.
@@ -82,7 +83,7 @@ func Open(ctx context.Context, memoryDir, dbPath string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("bank: migrate %s: %w", dbPath, err)
 	}
-	return &Store{db: db, dir: memoryDir, now: time.Now}, nil
+	return &Store{db: db, dir: memoryDir, lockPath: dbPath + ".lock", now: time.Now}, nil
 }
 
 // OpenReadOnly opens an existing bank for recall on the prompt path; it never writes or migrates.

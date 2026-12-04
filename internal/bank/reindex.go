@@ -3,6 +3,7 @@ package bank
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -21,6 +22,7 @@ type ReindexStats struct {
 	Changed int           `json:"changed"`
 	Moved   int           `json:"moved"`
 	Removed int           `json:"removed"`
+	Busy    bool          `json:"busy,omitempty"` // another writer held the bank until the context ended; nothing changed
 	Elapsed time.Duration `json:"elapsed"`
 }
 
@@ -36,8 +38,26 @@ type docStat struct {
 	hash        string
 }
 
+// errBusy says the bank lock stayed held until the caller's context ended.
+var errBusy = errors.New("bank: another writer holds the bank")
+
 // Reindex brings the database in line with the files: only files whose size or mtime changed are re-read.
+// It holds the bank lock from before the scan to after the write; if the context ends while another writer holds
+// it, Reindex returns Busy stats and a nil error without touching anything.
 func (s *Store) Reindex(ctx context.Context) (ReindexStats, error) {
+	release, err := lockBank(ctx, s.lockPath)
+	if errors.Is(err, errBusy) {
+		return ReindexStats{Busy: true}, nil
+	}
+	if err != nil {
+		return ReindexStats{}, err
+	}
+	defer release()
+	return s.reindexHeld(ctx)
+}
+
+// reindexHeld is one scan and write pass; the caller holds the bank lock.
+func (s *Store) reindexHeld(ctx context.Context) (ReindexStats, error) {
 	start := s.now()
 	have, err := s.loadStats(ctx)
 	if err != nil {
@@ -104,28 +124,31 @@ func (s *Store) loadStats(ctx context.Context) (map[string]docStat, error) {
 // applyIndex renames moved files (same bytes, new path), drops vanished ones and upserts the changed ones.
 func (s *Store) applyIndex(ctx context.Context, tx *sql.Tx, have map[string]docStat, seen map[string]bool,
 	changed []indexed, stats *ReindexStats) error {
-	gone := map[string]string{} // hash -> old path of a file no longer on disk
+	gone := map[string][]string{} // hash -> old paths of files no longer on disk
 	for p, st := range have {
 		if !seen[p] {
-			gone[st.hash] = p
+			gone[st.hash] = append(gone[st.hash], p)
 		}
 	}
 	for _, n := range changed {
-		old, moved := gone[n.Hash]
-		if _, known := have[n.Path]; known || !moved {
+		olds := gone[n.Hash]
+		if _, known := have[n.Path]; known || len(olds) == 0 {
 			continue
 		}
+		old := olds[0]
 		if _, err := tx.ExecContext(ctx, `UPDATE docs SET path = ? WHERE path = ?`, n.Path, old); err != nil {
 			return fmt.Errorf("bank: move %s: %w", old, err)
 		}
-		delete(gone, n.Hash)
+		gone[n.Hash] = olds[1:]
 		stats.Moved++
 	}
-	for _, p := range gone {
-		if err := deleteDoc(ctx, tx, p); err != nil {
-			return err
+	for _, olds := range gone {
+		for _, p := range olds {
+			if err := deleteDoc(ctx, tx, p); err != nil {
+				return err
+			}
+			stats.Removed++
 		}
-		stats.Removed++
 	}
 	for _, n := range changed {
 		if err := s.upsertDoc(ctx, tx, n); err != nil {
