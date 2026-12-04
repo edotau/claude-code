@@ -1,20 +1,30 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
+	"github.com/edotau/claude-code/internal/flow/lane/gitx"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
 	"github.com/edotau/claude-code/internal/flow/review/loop"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
+	"github.com/edotau/claude-code/internal/tools/analyze"
+	"github.com/edotau/claude-code/internal/tools/codegraph/extract"
 )
 
 // NewReviewVerb returns the top-level "review" verb: patch assembly and the other-family review loop.
@@ -33,8 +43,9 @@ func runReview(ctx context.Context, args []string, streams IO) int {
 		name:       "review",
 		valueFlags: reviewValueFlags,
 		subs: map[string]subVerbHandler{
-			"diff": runReviewDiff,
-			"loop": runReviewLoop,
+			"diff":     runReviewDiff,
+			"loop":     runReviewLoop,
+			"simplify": runReviewSimplify,
 		},
 		usage: printReviewUsage,
 	})
@@ -50,6 +61,8 @@ func printReviewUsage(w io.Writer) {
 	fmt.Fprintln(w, "  loop --base B --head H --author-family F [--rounds N] [--bar SEV]")
 	fmt.Fprintln(w, "       [--final] [--repo R]")
 	fmt.Fprintln(w, "      run fresh reviewers of the other families and print the ledger")
+	fmt.Fprintln(w, "  simplify [<paths>...] [--base REF] [--repo R]")
+	fmt.Fprintln(w, "      report size, nesting, comment and Markdown findings on named or changed files")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Flags: [--format text|json]")
 }
@@ -272,6 +285,124 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p loop.ReviewPrompt) (l
 	}
 	if out.Partial && res.Completion.Error != "" {
 		return out, fmt.Errorf("review dispatch %s: %s", res.Record.ID, res.Completion.Error)
+	}
+	return out, nil
+}
+
+const reviewSimplifyLine = "claude-code review simplify [<paths>...] [--base REF] [--repo R] [--format text|json]"
+
+// simplifyReport is report-only: the files checked and every cap, nesting, comment and Markdown finding.
+type simplifyReport struct {
+	Repo     string            `json:"repo"`
+	Base     string            `json:"base,omitempty"`
+	Files    []string          `json:"files"`
+	Findings []analyze.Finding `json:"findings"`
+}
+
+// runReviewSimplify checks named paths, or every file changed since the merge base with --base (tree included).
+func runReviewSimplify(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("review simplify", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	base := fs.String("base", "main", "compare the working tree with the merge base of this ref and HEAD")
+	repo := fs.String("repo", "", "repository (default: the current checkout)")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, usageLine(reviewSimplifyLine))
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "review simplify", nil, *format); code != -1 {
+		return code
+	}
+	root, err := planRepoRoot(*repo)
+	if err != nil {
+		return failRuntime(streams, "review simplify", err)
+	}
+	report := simplifyReport{Repo: root, Files: pos}
+	if len(pos) == 0 {
+		report.Base = *base
+		if report.Files, err = changedSinceBase(ctx, root, *base); err != nil {
+			return failRuntime(streams, "review simplify", err)
+		}
+	}
+	report.Files = nonNilSlice(report.Files)
+	if report.Findings, err = simplifyFindings(ctx, root, report.Files); err != nil {
+		return failRuntime(streams, "review simplify", err)
+	}
+	report.Findings = nonNilSlice(report.Findings)
+	if *format == "json" {
+		return writeJSONExit(streams, report)
+	}
+	fmt.Fprintf(streams.Out, "files: %d  findings: %d\n", len(report.Files), len(report.Findings))
+	for _, f := range report.Findings {
+		line := fmt.Sprintf("  %s:%d  %s [%s] %s", f.File, f.Line, f.Rule, f.Severity, f.Message)
+		fmt.Fprintln(streams.Out, truncate80(line, 80))
+	}
+	return ExitOK
+}
+
+// changedSinceBase lists tracked files that differ between the merge base and the working tree.
+func changedSinceBase(ctx context.Context, repo, base string) ([]string, error) {
+	mb, err := gitx.MergeBase(ctx, repo, base, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	return proc.GitNUL(ctx, repo, "--no-optional-locks", "diff", "--name-only", "-z",
+		"--no-ext-diff", "--no-textconv", mb, "--")
+}
+
+// simplifyFindings runs the codegraph Go quality caps per Go file and the Markdown checks over the .md files.
+func simplifyFindings(ctx context.Context, repo string, files []string) ([]analyze.Finding, error) {
+	var findings []analyze.Finding
+	var markdown []string
+	for _, file := range files {
+		abs := file
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(repo, file)
+		}
+		switch {
+		case strings.HasSuffix(file, ".go"):
+			found, err := goQualityFindings(repo, abs)
+			if err != nil {
+				return findings, err
+			}
+			findings = append(findings, found...)
+		case strings.HasSuffix(file, ".md"):
+			if _, err := os.Stat(abs); err == nil {
+				markdown = append(markdown, abs)
+			}
+		}
+	}
+	if len(markdown) == 0 {
+		return findings, nil
+	}
+	md, err := analyze.CheckMarkdown(ctx, repo, markdown, "")
+	return append(findings, md...), err
+}
+
+// goQualityFindings skips a deleted file; a parse error still reports what the partial syntax tree shows.
+func goQualityFindings(repo, abs string) ([]analyze.Finding, error) {
+	src, err := os.ReadFile(abs)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(repo, abs)
+	if err != nil {
+		rel = abs
+	}
+	rel = filepath.ToSlash(rel)
+	fset := token.NewFileSet()
+	f, _ := parser.ParseFile(fset, rel, src, parser.ParseComments)
+	lines := bytes.Count(src, []byte("\n"))
+	if len(src) > 0 && !bytes.HasSuffix(src, []byte("\n")) {
+		lines++
+	}
+	var out []analyze.Finding
+	for _, q := range extract.AnalyzeGoQuality(rel, fset, f, lines, strings.HasSuffix(rel, "_test.go")) {
+		out = append(out, analyze.Finding{File: q.File, Line: q.Line, EndLine: q.EndLine, Rule: q.Rule,
+			Severity: status.Severity(q.Severity), Message: q.Message})
 	}
 	return out, nil
 }
