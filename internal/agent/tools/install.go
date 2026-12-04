@@ -303,7 +303,11 @@ func versionPrefix(versions, launcher string) string {
 	if err != nil {
 		return ""
 	}
-	rel, err := filepath.Rel(versions, target)
+	canon, err := filepath.EvalSymlinks(versions)
+	if err != nil {
+		canon = versions
+	}
+	rel, err := filepath.Rel(canon, target)
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 		return ""
 	}
