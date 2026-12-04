@@ -135,3 +135,26 @@ func TestRegistryCallRetryAndErrors(t *testing.T) {
 		t.Fatalf("Names = %v", got)
 	}
 }
+
+func TestRegistryLazyLoader(t *testing.T) {
+	reg := NewRegistry()
+	loads := 0
+	if err := reg.RegisterLazy(capability.ToolSpec{Name: "demo.lazy", Access: capability.AccessRead}, func() (capability.FunctionTool, error) {
+		loads++
+		return NewFuncTool(capability.ToolSpec{Name: "demo.lazy", Access: capability.AccessRead},
+			func(_ context.Context, _ struct{}) (map[string]any, error) { return map[string]any{"ok": true}, nil }), nil
+	}); err != nil {
+		t.Fatalf("RegisterLazy: %v", err)
+	}
+	if len(reg.List()) != 1 || loads != 0 {
+		t.Fatalf("List triggered lazy loader: len=%d loads=%d", len(reg.List()), loads)
+	}
+	for range 2 {
+		if out, err := reg.CallTool(context.Background(), "demo.lazy", nil); err != nil || out["ok"] != true {
+			t.Fatalf("CallTool(demo.lazy) = (%v, %v)", out, err)
+		}
+	}
+	if loads != 1 {
+		t.Fatalf("lazy loads = %d, want 1", loads)
+	}
+}

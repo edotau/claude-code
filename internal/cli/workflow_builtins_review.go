@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/flow/lane/gitx"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
 	"github.com/edotau/claude-code/internal/flow/review/loop"
 	"github.com/edotau/claude-code/internal/flow/workflow"
@@ -101,20 +104,74 @@ type reviewRunOut struct {
 	Review    subagents.Review    `json:"review"`
 }
 
+// reviewPreflightCache shares diff and static pre-pass results between review.scope and review.run for the same commit.
+type reviewPreflightCache struct {
+	mu      sync.RWMutex
+	entries map[string]*reviewPreflight
+}
+
+func newReviewPreflightCache() *reviewPreflightCache {
+	return &reviewPreflightCache{entries: map[string]*reviewPreflight{}}
+}
+
+func (c *reviewPreflightCache) get(key string) *reviewPreflight {
+	if c == nil || key == "" {
+		return nil
+	}
+	c.mu.RLock()
+	pre := c.entries[key]
+	c.mu.RUnlock()
+	if pre == nil {
+		return nil
+	}
+	cp := *pre
+	cp.files = slices.Clone(pre.files)
+	cp.staticFindings = slices.Clone(pre.staticFindings)
+	return &cp
+}
+
+func (c *reviewPreflightCache) put(key string, pre *reviewPreflight) {
+	if c == nil || key == "" || pre == nil {
+		return
+	}
+	cp := *pre
+	cp.files = slices.Clone(pre.files)
+	cp.staticFindings = slices.Clone(pre.staticFindings)
+	c.mu.Lock()
+	c.entries[key] = &cp
+	c.mu.Unlock()
+}
+
+func preflightCacheKey(ctx context.Context, repo, base, head string) (string, string) {
+	if head == "" {
+		head = "HEAD"
+	}
+	sha, err := gitx.RevParse(ctx, repo, head+"^{commit}")
+	if err != nil || sha == "" {
+		return "", ""
+	}
+	return repo + "|" + base + "|" + sha, sha
+}
+
 func registerReviewBuiltins(reg *workflow.Registry, gb GraphBackend) {
+	cache := newReviewPreflightCache()
 	workflow.RegisterTyped(reg, "review.scope", "compute patch id, changed files, static pre-pass findings, and reviewers",
 		func(ctx context.Context, in reviewScopeIn) (reviewScopeOut, error) {
-			return runReviewScopeBuiltin(ctx, in, gb)
+			return runReviewScopeBuiltin(ctx, in, gb, cache)
 		})
 	workflow.RegisterTyped(reg, "review.triage", "deduplicate, severity-filter, and cap review findings into one verdict",
 		runReviewTriageBuiltin)
 	workflow.RegisterTyped(reg, "review.stamp", "write advisory refs/lanes-review/<patch-id> receipt for a SHIP ledger",
 		runReviewStampBuiltin)
 	workflow.RegisterTyped(reg, "review.run", "run single-pass static pre-pass + parallel other-family review",
-		runReviewRunBuiltin)
+		func(ctx context.Context, in reviewRunIn) (reviewRunOut, error) {
+			return runReviewRunBuiltin(ctx, in, gb, cache)
+		})
 }
 
-func runReviewScopeBuiltin(ctx context.Context, in reviewScopeIn, gb GraphBackend) (reviewScopeOut, error) {
+func runReviewScopeBuiltin(
+	ctx context.Context, in reviewScopeIn, gb GraphBackend, cache *reviewPreflightCache,
+) (reviewScopeOut, error) {
 	repo, err := resolveRepoOrErr(in.Repo)
 	if err != nil {
 		return reviewScopeOut{}, err
@@ -125,17 +182,44 @@ func runReviewScopeBuiltin(ctx context.Context, in reviewScopeIn, gb GraphBacken
 	if err != nil {
 		return reviewScopeOut{}, err
 	}
-	patchID, err := diff.PatchID(ctx, repo, cfg.Base, cfg.Head)
-	if err != nil {
-		return reviewScopeOut{}, err
+	key, headSHA := preflightCacheKey(ctx, repo, cfg.Base, cfg.Head)
+	if cached := cache.get(key); cached != nil {
+		return scopeOutFromPreflight(cached, in, cfg.AuthorFamily), nil
 	}
-	static := nonNilSlice(collectStaticReviewFindings(ctx, repo, files, gb, nil))
-	want := resolveReviewerCount(in.Reviewers, in.Families, files)
-	reviewers := nonNilSlice(selectScopeReviewers(in.Families, cfg.AuthorFamily, want))
+	var (
+		wg      sync.WaitGroup
+		patchID string
+		patchEr error
+		static  []subagents.Finding
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		patchID, patchEr = diff.PatchID(ctx, repo, cfg.Base, cfg.Head)
+	}()
+	go func() {
+		defer wg.Done()
+		static = nonNilSlice(collectStaticReviewFindings(ctx, repo, files, gb, nil))
+	}()
+	wg.Wait()
+	if patchEr != nil {
+		return reviewScopeOut{}, patchEr
+	}
+	pre := &reviewPreflight{
+		repo: repo, base: cfg.Base, head: cfg.Head, headSHA: headSHA,
+		patchID: patchID, files: nonNilSlice(files), staticFindings: static,
+	}
+	cache.put(key, pre)
+	return scopeOutFromPreflight(pre, in, cfg.AuthorFamily), nil
+}
+
+func scopeOutFromPreflight(pre *reviewPreflight, in reviewScopeIn, author string) reviewScopeOut {
+	want := resolveReviewerCount(in.Reviewers, in.Families, pre.files)
+	reviewers := nonNilSlice(selectScopeReviewers(in.Families, author, want))
 	return reviewScopeOut{
-		PatchID: patchID, Base: cfg.Base, Head: cfg.Head,
-		Files: nonNilSlice(files), Reviewers: reviewers, StaticFindings: static,
-	}, nil
+		PatchID: pre.patchID, Base: pre.base, Head: pre.head,
+		Files: pre.files, Reviewers: reviewers, StaticFindings: pre.staticFindings,
+	}
 }
 
 func selectScopeReviewers(explicit []string, author string, want int) []string {
@@ -221,7 +305,9 @@ func runReviewStampBuiltin(ctx context.Context, in reviewStampIn) (reviewStampOu
 	return reviewStampOut{Ref: ref, PatchID: in.PatchID, Verdict: string(status.ReviewShip)}, nil
 }
 
-func runReviewRunBuiltin(ctx context.Context, in reviewRunIn) (reviewRunOut, error) {
+func runReviewRunBuiltin(
+	ctx context.Context, in reviewRunIn, gb GraphBackend, cache *reviewPreflightCache,
+) (reviewRunOut, error) {
 	bar, err := parseSeverityBar(in.Bar, in.Level)
 	if err != nil {
 		return reviewRunOut{}, err
@@ -235,7 +321,12 @@ func runReviewRunBuiltin(ctx context.Context, in reviewRunIn) (reviewRunOut, err
 		Bar: bar, MaxFindings: maxF, Families: in.Families, Focus: in.Focus,
 		Rounds: in.Rounds, NoLLM: in.NoLLM, FinalPhase: in.Final,
 	}
-	review, err := execReviewLoop(ctx, cfg, in.Reviewers)
+	var pre *reviewPreflight
+	if repo, repoErr := resolveRepoOrErr(in.Repo); repoErr == nil && in.Base != "" {
+		key, _ := preflightCacheKey(ctx, repo, in.Base, in.Head)
+		pre = cache.get(key)
+	}
+	review, err := execReviewLoopWith(ctx, cfg, in.Reviewers, gb, pre)
 	if err != nil {
 		return reviewRunOut{}, err
 	}

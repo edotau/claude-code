@@ -145,18 +145,46 @@ func writeReviewStreamFinal(w io.Writer, review subagents.Review) {
 	}{Kind: "review_complete", Verdict: verdict, Findings: count, Review: review, At: time.Now().UTC()})
 }
 
+// reviewPreflight carries pre-resolved diff and static findings from review.scope into review.run.
+type reviewPreflight struct {
+	repo           string
+	base           string
+	head           string
+	headSHA        string
+	patchID        string
+	files          []string
+	staticFindings []subagents.Finding
+}
+
 func execReviewLoop(ctx context.Context, cfg loop.Config, wantReviewers int) (subagents.Review, error) {
+	return execReviewLoopWith(ctx, cfg, wantReviewers, nil, nil)
+}
+
+func execReviewLoopWith(
+	ctx context.Context, cfg loop.Config, wantReviewers int, gb GraphBackend, pre *reviewPreflight,
+) (subagents.Review, error) {
 	repo, err := planRepoRoot(cfg.Repo)
 	if err != nil {
 		return subagents.Review{}, err
 	}
-	cfg, files, err := resolveReviewDefaults(ctx, repo, cfg)
-	if err != nil {
-		return subagents.Review{}, err
+	if gb == nil {
+		gb = defaultGraphBackend()
 	}
-	gb := defaultGraphBackend()
+	var files []string
+	if pre != nil && pre.repo == repo && pre.base == cfg.Base && pre.head == cfg.Head {
+		files = pre.files
+		cfg.StaticFindings = pre.staticFindings
+		if cfg.AuthorFamily == "" {
+			cfg.AuthorFamily = firstNonEmpty(os.Getenv("HARNESS_AUTHOR_FAMILY"), "claude")
+		}
+	} else {
+		cfg, files, err = resolveReviewDefaults(ctx, repo, cfg)
+		if err != nil {
+			return subagents.Review{}, err
+		}
+		cfg.StaticFindings = collectStaticReviewFindings(ctx, repo, files, gb, cfg.OnEvent)
+	}
 	cfg.Repo, cfg.StateDir, cfg.Querier = repo, paths.StateDir(), gb
-	cfg.StaticFindings = collectStaticReviewFindings(ctx, repo, files, gb, cfg.OnEvent)
 	if cfg.NoLLM {
 		return loop.Run(ctx, cfg)
 	}
@@ -234,22 +262,37 @@ func resolveReviewerCount(requested int, explicitFamilies, files []string) int {
 	return 1
 }
 
-// collectStaticReviewFindings runs pure-Go quality caps, Markdown lint, and layer checks on changed files.
+// collectStaticReviewFindings runs quality caps, Markdown lint, and layer checks concurrently on changed files.
 func collectStaticReviewFindings(
 	ctx context.Context, repo string, files []string, gb GraphBackend, emit func(loop.ReviewEvent),
 ) []subagents.Finding {
 	started := time.Now()
-	var out []subagents.Finding
-	if raw, err := simplifyFindings(ctx, repo, files); err == nil {
+	var (
+		wg       sync.WaitGroup
+		simpOut  []subagents.Finding
+		layerOut []subagents.Finding
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		raw, err := simplifyFindings(ctx, repo, files)
+		if err != nil {
+			return
+		}
 		for _, f := range raw {
-			out = append(out, subagents.Finding{
+			simpOut = append(simpOut, subagents.Finding{
 				Severity: normalizeStaticSeverity(f.Severity),
 				File:     f.File, Line: max(f.Line, 1),
 				Claim: fmt.Sprintf("[%s] %s", f.Rule, f.Message),
 			})
 		}
-	}
-	out = append(out, collectLayerViolations(ctx, repo, files, gb)...)
+	}()
+	go func() {
+		defer wg.Done()
+		layerOut = collectLayerViolations(ctx, repo, files, gb)
+	}()
+	wg.Wait()
+	out := append(simpOut, layerOut...)
 	if emit != nil {
 		emit(loop.ReviewEvent{
 			Kind: "static_done", Stage: "static", Findings: len(out),

@@ -30,13 +30,22 @@ func WithMiddleware(mw ...capability.Middleware) RegistryOption {
 type Registry struct {
 	mu         sync.RWMutex
 	tools      map[string]capability.FunctionTool
+	loaders    map[string]lazyToolEntry
 	timeout    time.Duration
 	middleware []capability.Middleware
 }
 
+type lazyToolEntry struct {
+	spec   capability.ToolSpec
+	loader func() (capability.FunctionTool, error)
+}
+
 // NewRegistry builds an empty tool registry with optional timeout and middleware.
 func NewRegistry(opts ...RegistryOption) *Registry {
-	r := &Registry{tools: make(map[string]capability.FunctionTool)}
+	r := &Registry{
+		tools:   make(map[string]capability.FunctionTool),
+		loaders: make(map[string]lazyToolEntry),
+	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(r)
@@ -56,50 +65,103 @@ func (r *Registry) Register(tool capability.FunctionTool) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, exists := r.tools[name]; exists {
+	if r.hasLocked(name) {
 		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: name, Message: "tool already registered"}
 	}
 	r.tools[name] = tool
 	return nil
 }
 
-// Get returns the registered tool by name.
-func (r *Registry) Get(name string) (capability.FunctionTool, bool) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	tool, ok := r.tools[strings.TrimSpace(name)]
-	return tool, ok
+// RegisterLazy registers a tool spec whose concrete FunctionTool is constructed on first Get/CallTool and cached.
+func (r *Registry) RegisterLazy(spec capability.ToolSpec, loader func() (capability.FunctionTool, error)) error {
+	name := strings.TrimSpace(spec.Name)
+	if name == "" || loader == nil {
+		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: name, Message: "lazy tool requires name and loader"}
+	}
+	spec.Name = name
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.hasLocked(name) {
+		return &capability.ToolError{Code: capability.ErrInvalidArgs, Tool: name, Message: "tool already registered"}
+	}
+	r.loaders[name] = lazyToolEntry{spec: spec, loader: loader}
+	return nil
 }
 
-// Names returns all registered tool names sorted lexicographically.
+func (r *Registry) hasLocked(name string) bool {
+	if _, ok := r.tools[name]; ok {
+		return true
+	}
+	_, ok := r.loaders[name]
+	return ok
+}
+
+// Get returns the registered tool by name, materializing a lazy tool on first access.
+func (r *Registry) Get(name string) (capability.FunctionTool, bool) {
+	tool, err := r.resolveTool(strings.TrimSpace(name))
+	return tool, err == nil && tool != nil
+}
+
+func (r *Registry) resolveTool(name string) (capability.FunctionTool, error) {
+	r.mu.RLock()
+	if tool, ok := r.tools[name]; ok {
+		r.mu.RUnlock()
+		return tool, nil
+	}
+	entry, lazy := r.loaders[name]
+	r.mu.RUnlock()
+	if !lazy {
+		return nil, nil
+	}
+	tool, err := entry.loader()
+	if err != nil {
+		return nil, wrapToolError(name, err)
+	}
+	if tool == nil {
+		return nil, &capability.ToolError{Code: capability.ErrUnavailable, Tool: name, Message: "lazy loader returned nil tool"}
+	}
+	r.mu.Lock()
+	if existing, ok := r.tools[name]; ok {
+		r.mu.Unlock()
+		return existing, nil
+	}
+	r.tools[name] = tool
+	delete(r.loaders, name)
+	r.mu.Unlock()
+	return tool, nil
+}
+
+// Names returns all registered tool names (eager and lazy) sorted lexicographically.
 func (r *Registry) Names() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	names := make([]string, 0, len(r.tools))
+	names := make([]string, 0, len(r.tools)+len(r.loaders))
 	for name := range r.tools {
+		names = append(names, name)
+	}
+	for name := range r.loaders {
 		names = append(names, name)
 	}
 	slices.Sort(names)
 	return names
 }
 
-// List returns ToolSpecs for every registered tool sorted by name.
+// List returns ToolSpecs for every registered tool (without triggering lazy loaders) sorted by name.
 func (r *Registry) List() []capability.ToolSpec {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	names := make([]string, 0, len(r.tools))
-	for name := range r.tools {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	specs := make([]capability.ToolSpec, 0, len(names))
-	for _, name := range names {
-		spec := r.tools[name].Spec()
+	specs := make([]capability.ToolSpec, 0, len(r.tools)+len(r.loaders))
+	for name, tool := range r.tools {
+		spec := tool.Spec()
 		if spec.Name == "" {
 			spec.Name = name
 		}
 		specs = append(specs, spec)
 	}
+	for _, entry := range r.loaders {
+		specs = append(specs, entry.spec)
+	}
+	slices.SortFunc(specs, func(a, b capability.ToolSpec) int { return strings.Compare(a.Name, b.Name) })
 	return specs
 }
 
@@ -115,8 +177,11 @@ func (r *Registry) CallTool(ctx context.Context, name string, args map[string]an
 }
 
 func (r *Registry) invoke(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
-	tool, ok := r.Get(name)
-	if !ok {
+	tool, err := r.resolveTool(strings.TrimSpace(name))
+	if err != nil {
+		return nil, err
+	}
+	if tool == nil {
 		return nil, &capability.ToolError{
 			Code:       capability.ErrNotFound,
 			Tool:       name,
