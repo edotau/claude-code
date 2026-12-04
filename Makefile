@@ -11,7 +11,7 @@ BIN             := bin/$(BINARY)
 HOOK_BIN        := bin/.hookd
 HOOK_BIN_MAX    := 28311552
 RTKWRAP_BIN     := bin/.rtkwrap
-STAMP_FILE      := bin/.build-stamp
+INSTALL_DIR     ?= $(HOME)/.local/bin
 PKGS            := ./...
 
 # =============================================================================
@@ -34,7 +34,7 @@ list:  ## List all targets, one per line
 # =============================================================================
 # BUILD & CHECK
 # =============================================================================
-.PHONY: build vet structure structure-check graph-check plans-check clean
+.PHONY: build install vet structure structure-check graph-check plans-check clean
 
 build:  ## Build present binaries under bin/ (claude-code, .hookd <= 27 MiB, .rtkwrap)
 	@mkdir -p bin
@@ -54,8 +54,17 @@ build:  ## Build present binaries under bin/ (claude-code, .hookd <= 27 MiB, .rt
 		$(GO) build -trimpath -ldflags="-s -w" -o "$(RTKWRAP_BIN)" ./cmd/rtkwrap; \
 	fi
 
+install: build  ## Install built binaries to INSTALL_DIR (default ~/.local/bin)
+	@mkdir -p "$(INSTALL_DIR)"
+	@if [ -f "$(BIN)" ]; then install -m 0755 "$(BIN)" "$(INSTALL_DIR)/$(BINARY)"; fi
+	@if [ -f "$(HOOK_BIN)" ]; then install -m 0755 "$(HOOK_BIN)" "$(INSTALL_DIR)/.hookd"; fi
+	@if [ -f "$(RTKWRAP_BIN)" ]; then install -m 0755 "$(RTKWRAP_BIN)" "$(INSTALL_DIR)/.rtkwrap"; fi
+
 vet:  ## Run go vet across all packages
-	@if find cmd internal -name '*.go' 2>/dev/null | grep -q .; then \
+	@dirs=(); \
+	[ -d cmd ] && dirs+=(cmd); \
+	[ -d internal ] && dirs+=(internal); \
+	if [ $${#dirs[@]} -gt 0 ] && [ -n "$$(find "$${dirs[@]}" -name '*.go')" ]; then \
 		$(GO) vet $(PKGS); \
 	else \
 		echo "note: no .go files yet"; \
@@ -71,12 +80,11 @@ graph-check: build  ## Report layer, complexity, comment, and blank-import findi
 	@$(BIN) graph check
 
 plans-check:  ## Report plans/ naming or index mismatches (report only, exits 0)
-	@bad=0; \
-	for f in plans/*.md; do \
+	@for f in plans/*.md; do \
 		b=$$(basename "$$f"); \
 		[ "$$b" = "README.md" ] && continue; \
 		if ! [[ "$$b" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+\.md$$ ]]; then \
-			echo "non-matching plan name: $$f"; bad=1; \
+			echo "non-matching plan name: $$f"; \
 		fi; \
 	done; \
 	if [ -f plans/README.md ]; then \
@@ -87,4 +95,4 @@ plans-check:  ## Report plans/ naming or index mismatches (report only, exits 0)
 	exit 0
 
 clean:  ## Remove built binaries under bin/
-	@rm -f "$(BIN)" "$(HOOK_BIN)" "$(RTKWRAP_BIN)" "$(STAMP_FILE)"
+	@rm -f "$(BIN)" "$(HOOK_BIN)" "$(RTKWRAP_BIN)"
