@@ -595,11 +595,14 @@ func opencodeChild(ctx context.Context, name, bin string, env, argv []string, pr
 	stop := func(bool) {}
 	if proof.path != "" {
 		// V2 only warns on a failed plugin load, so the run attaches to a server whose guard proved itself first
-		var url, password string
-		if url, password, stop, err = gatedServe(ctx, bin, env, req, proof); err != nil {
+		var url, password, sid string
+		if url, password, sid, stop, err = gatedServe(ctx, bin, env, req, proof); err != nil {
 			return nil, nil, nil, nil, retry.Fatal(name, err)
 		}
 		argv, env = serverArgv(argv, url), append(slices.Clone(env), opencodeServerPasswordEnv+"="+password)
+		if sid != "" { // a warm pair session: the run continues it on the session's model, location and env
+			argv = sessionArgv(argv, sid)
+		}
 	}
 	cmd, tail := agent.ChildCmd(ctx, bin, argv, env, req.WorkDir, "", req.KeepEnv, true)
 	return cmd, tail, host, stop, nil

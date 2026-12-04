@@ -48,8 +48,11 @@ func Serve(ctx context.Context, port int) error {
 	defer proxy.StartMask(st)()
 
 	r := newRouter(secret)
-	r.leases = opencode.NewPool()
-	defer r.leases.Close()    // after the drain: every warm opencode server dies with the daemon (stop and restart)
+	r.leases = opencode.NewPool(opencode.PoolDeps{Base: func() string { return proxy.Base(st.Port) },
+		Mint: func(profiles []string) (string, error) {
+			return r.sessions.mintFenced(profiles, os.Getpid(), "", nil, false) // bound to this daemon, every profile
+		}})
+	defer r.leases.Close()    // after the drain: both warm opencode servers and their goroutines end with the daemon
 	defer drainStateWrites(r) // in-flight state writes finish before the process exits, within a short bound
 	stopRefresh, err := acquireRefresh(ctx)
 	if err != nil {

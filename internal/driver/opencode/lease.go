@@ -1,6 +1,9 @@
 package opencode
 
 import (
+	"bufio"
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -8,359 +11,393 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
-	"strconv"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
-	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/proxy"
 )
 
-// LeaseInput is one lease ask as the daemon resolved it: Env carries the daemon's route token, KeyEnv a stand-in.
+// LeaseInput is one session ask: the caller's env is the session's shell env; Allows is its route tokens' fence.
 type LeaseInput struct {
 	Bin, Dir string
-	Env      []string // the full serve env (caller's, route token re-minted by the daemon)
-	KeyEnv   []string // Env with every route token replaced by its binding, so the key is stable across callers
-	Holder   int      // the leasing process; a busy server whose holder exited is reaped
+	Env      []string
+	Holder   int                       // the leasing process; its exit ends the session
+	Allows   func(profile string) bool // the profile is in every caller token's set and fence
 }
 
-// warm is one daemon-owned gated serve; busy while leased, its proof path fixed and its nonce fresh per lease.
-type warm struct {
-	key, id, tag string
-	srv          *serveProc
-	proof, lease string // the proof the plugin writes and the lease file it reads on every (re)load
-	dir          string
-	busy         bool
-	holder       int
-	holderStart  string
-	dispatch     string
-	last         time.Time
+// PoolDeps is what the daemon lends its pair: its router base and one token minted for every Databricks profile.
+type PoolDeps struct {
+	Base func() string
+	Mint func(profiles []string) (string, error)
 }
 
-// Pool is the daemon's warm opencode servers, one lease at a time per server; all memory, killed on Close.
+// pairSize is the warm servers the daemon keeps; each serves every Databricks profile.
+const pairSize = 2
+
+// pairHealth is how often a supervisor checks its server's GET /api/info; pairBackoff spaces respawns after a failure.
+const (
+	pairHealth  = 30 * time.Second
+	pairBackoff = 2 * time.Second
+)
+
+// holderPoll is how often a session's follower checks the leasing process is still alive.
+const holderPoll = 2 * time.Second
+
+// slot is one of the pair: its supervisor owns srv (nil while down); seats are its live sessions.
+type slot struct {
+	id, tag, asks, key string
+	srv                *serveProc
+	seats              int
+	spawning           bool
+	kick               chan struct{}
+}
+
+// session is one leased opencode session; its follower ends it on release, holder exit or deletion.
+type session struct {
+	id, dispatch, proof string
+	slot                *slot
+	srv                 *serveProc
+	tag, asks           string // the slot's tag and asks dir when the session opened (a respawn moves the slot's)
+	holder              int
+	holderStart         string
+	cancel              context.CancelFunc
+}
+
+// Pool is the daemon's pair of warm opencode servers, started on the first lease; all memory, ended on Close.
 type Pool struct {
-	mu       sync.Mutex
+	deps     PoolDeps
 	life     context.Context
 	cancel   context.CancelFunc
-	servers  []*warm
-	spawning int
-	reaper   sync.Once
+	wg       sync.WaitGroup
+	start    sync.Once
+	mu       sync.Mutex
+	want     *pairSpec
+	slots    [pairSize]*slot
+	next     int
+	sessions map[string]*session
 }
 
-// maxWarm bounds the warm servers, as the live-session cap bounds idle node processes (agent maxLiveSessions).
-const maxWarm = 4
-
-// warmReap is how often the pool drops idle-past-IdleLimit servers and busy ones whose holder exited.
-const warmReap = time.Minute
-
-// NewPool is an empty pool whose servers live until Close.
-func NewPool() *Pool {
+// NewPool is an idle pair; its supervisors start on the first lease and stop on Close.
+func NewPool(deps PoolDeps) *Pool {
 	life, cancel := context.WithCancel(context.Background())
-	return &Pool{life: life, cancel: cancel}
+	p := &Pool{deps: deps, life: life, cancel: cancel, sessions: map[string]*session{}}
+	for i := range p.slots {
+		p.slots[i] = &slot{kick: make(chan struct{}, 1)}
+	}
+	return p
 }
 
-// Lease hands out an idle server for in's key, re-proved with a fresh nonce, or spawns one; Warm reports reuse.
+// Lease opens a proven session for in on a warm server; any error sends the caller to its cold gate.
 func (p *Pool) Lease(ctx context.Context, in LeaseInput) (proxy.LeaseReply, error) {
-	p.reaper.Do(func() { go p.reap() })
-	key := leaseKey(in)
-	env := leaseEnv(in.Env)
+	if !filepath.IsAbs(in.Bin) || !filepath.IsAbs(in.Dir) {
+		return proxy.LeaseReply{}, errors.New("opencode lease: bin and dir must be absolute")
+	}
 	start, err := proc.StartTime(in.Holder)
 	if err != nil {
 		return proxy.LeaseReply{}, fmt.Errorf("opencode lease: holder %d: %w", in.Holder, err)
 	}
-	if w := p.take(key, in.Holder, start, env); w != nil {
-		if rep, err := p.prove(ctx, w, env, true); err == nil {
-			return rep, nil
+	spec, model, err := specFor(in.Bin, in.Env)
+	if err != nil {
+		return proxy.LeaseReply{}, err
+	}
+	if in.Allows == nil || model.profile == "" || !in.Allows(model.profile) {
+		return proxy.LeaseReply{}, fmt.Errorf("opencode lease: profile %q is outside the dispatch's route fence", model.profile)
+	}
+	p.setWant(spec)
+	p.start.Do(func() {
+		for _, s := range p.slots {
+			p.goLive(func() { p.supervise(s) })
 		}
-		p.Release(w.id, true) // a dead or unproven server is dropped, never handed out
-	}
-	if err := p.reserve(); err != nil {
-		return proxy.LeaseReply{}, err
-	}
-	w, err := p.spawn(ctx, in, key, env)
-	p.mu.Lock()
-	p.spawning--
-	if err == nil {
-		w.busy, w.holder, w.holderStart = true, in.Holder, start
-		p.servers = append(p.servers, w)
-	}
-	p.mu.Unlock()
+	})
+	sess, err := p.seat(ctx, spec.key)
 	if err != nil {
 		return proxy.LeaseReply{}, err
 	}
-	rep, err := p.prove(ctx, w, env, false)
+	sess.holder, sess.holderStart, sess.dispatch = in.Holder, start, envValue(in.Env, proc.DispatchIDEnv)
+	nonce, err := p.open(ctx, sess, in, model)
 	if err != nil {
-		p.Release(w.id, true)
+		p.unseat(sess.slot)
+		return proxy.LeaseReply{}, agent.ChildErr(ctx, "opencode lease", err, sess.srv.tail)
 	}
-	return rep, err
+	p.follow(sess)
+	srv := sess.srv
+	return proxy.LeaseReply{ID: sess.id, Session: sess.id, Base: srv.base, Password: srv.password, ProofPath: sess.proof,
+		Nonce: nonce, Warm: true}, nil
 }
 
-// take marks the first idle live server for key busy for holder; nil when none.
-func (p *Pool) take(key string, holder int, start string, env map[string]string) *warm {
+// setWant makes spec the pair's config; a new key marks both servers stale, each replaced once its sessions end.
+func (p *Pool) setWant(spec pairSpec) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, w := range p.servers {
-		if w.key == key && !w.busy && !exited(w) {
-			w.busy, w.holder, w.holderStart, w.dispatch = true, holder, start, env[proc.DispatchIDEnv]
-			return w
+	if p.want != nil && p.want.key == spec.key {
+		return
+	}
+	p.want = &spec
+	for _, s := range p.slots {
+		poke(s)
+	}
+}
+
+// seat takes a session seat on the next current server round-robin, waiting up to pluginGateTimeout for one.
+func (p *Pool) seat(ctx context.Context, key string) (*session, error) {
+	deadline := time.Now().Add(pluginGateTimeout)
+	for {
+		if sess := p.trySeat(key); sess != nil {
+			return sess, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, errors.New("opencode lease: no warm server ready")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-p.life.Done():
+			return nil, errors.New("opencode lease: daemon stopping")
+		case <-time.After(pluginProofPoll):
+		}
+	}
+}
+
+// trySeat seats a session on the first server after the last pick that runs key and has a free seat; nil when none.
+func (p *Pool) trySeat(key string) *session {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for i := range pairSize {
+		s := p.slots[(p.next+i)%pairSize]
+		if s.srv != nil && s.key == key && s.seats < agent.DefaultMaxDispatchChildren {
+			s.seats++
+			p.next = (p.next + i + 1) % pairSize
+			return &session{slot: s, srv: s.srv, tag: s.tag, asks: s.asks}
 		}
 	}
 	return nil
 }
 
-// reserve claims a spawn slot, first evicting the longest-idle server at maxWarm; all busy is an error.
-func (p *Pool) reserve() error {
+// unseat frees one of s's seats and wakes its supervisor (a stale idle server is replaced).
+func (p *Pool) unseat(s *slot) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.servers)+p.spawning >= maxWarm {
-		var oldest *warm
-		for _, w := range p.servers {
-			if !w.busy && (oldest == nil || w.last.Before(oldest.last)) {
-				oldest = w
-			}
-		}
-		if oldest == nil {
-			return fmt.Errorf("opencode lease: all %d warm servers are leased", maxWarm)
-		}
-		p.dropLocked(oldest)
-	}
-	p.spawning++
-	return nil
+	s.seats--
+	poke(s)
 }
 
-// spawn starts a gated serve for in on the pool's life; its plugin entry reads the lease file instead of a nonce.
-func (p *Pool) spawn(ctx context.Context, in LeaseInput, key string, env map[string]string) (*warm, error) {
-	if !filepath.IsAbs(in.Bin) || !filepath.IsAbs(in.Dir) {
-		return nil, errors.New("opencode lease: bin and dir must be absolute")
+func poke(s *slot) {
+	select {
+	case s.kick <- struct{}{}:
+	default:
 	}
-	id, err := randHex(12)
-	if err != nil {
-		return nil, err
-	}
-	state := filepath.Join(paths.StateDir(), "opencode")
-	w := &warm{key: key, id: id, tag: proxy.LeaseTagPrefix + id, dir: in.Dir, dispatch: env[proc.DispatchIDEnv],
-		proof: filepath.Join(state, "proof-lease-"+id), lease: filepath.Join(state, "lease-"+id+".json")}
-	spawnEnv, err := w.serveEnv(in.Env, env[proc.DispatchIDEnv])
-	if err != nil {
-		return nil, err
-	}
-	srv, err := startServe(ctx, p.life, spawnEnv, func(sctx context.Context, argv, env []string) (*exec.Cmd, *retry.TailBuffer) {
-		cmd := exec.CommandContext(sctx, in.Bin, argv...)
-		proc.OwnGroup(cmd)
-		cmd.Env, cmd.Dir, cmd.WaitDelay = env, in.Dir, 5*time.Second
-		tail := &retry.TailBuffer{}
-		cmd.Stderr = tail
-		return cmd, tail
-	})
-	if err != nil {
-		return nil, err
-	}
-	w.srv = srv
-	return w, nil
 }
 
-// serveEnv is env with the proof entry swapped for the lease form and the /d/<dispatch> tag for this server's tag.
-func (w *warm) serveEnv(env []string, dispatch string) ([]string, error) {
-	if dispatch != "" {
-		env = replaceAll(env, proxy.DispatchPrefix+dispatch+"/", proxy.DispatchPrefix+w.tag+"/")
-	}
-	return mutateOpencodeConfigEnv(env, false, func(cfg map[string]any) {
-		eachProof(cfg, func(opts map[string]any) {
-			opts["proof"] = map[string]any{"path": w.proof, "lease": w.lease}
-		})
-	})
-}
-
-// prove writes a fresh lease file, (re)loads the location and waits for the plugin's proof; the caller verifies it.
-func (p *Pool) prove(ctx context.Context, w *warm, env map[string]string, reuse bool) (proxy.LeaseReply, error) {
-	s := w.srv
-	if reuse {
-		if err := serveCall(ctx, http.MethodGet, s.base+"/api/info", s.password); err != nil {
-			return proxy.LeaseReply{}, err
-		}
+// open loads sess's location, creates the session with its nonce and dispatch env, sets its shell env and proves it.
+func (p *Pool) open(ctx context.Context, sess *session, in LeaseInput, model pairModel) (string, error) {
+	srv := sess.srv
+	if err := loadLocation(ctx, srv.base, srv.password, in.Dir); err != nil {
+		return "", err
 	}
 	nonce, err := randHex(16)
 	if err != nil {
-		return proxy.LeaseReply{}, err
+		return "", err
 	}
-	_ = os.Remove(w.proof)
-	if err := writeLeaseFile(w.lease, nonce, env); err != nil {
-		return proxy.LeaseReply{}, err
+	body := map[string]any{"model": map[string]any{"providerID": model.provider, "id": model.id},
+		"location": map[string]any{"directory": in.Dir}, "title": "opencode: " + cmp.Or(sess.dispatch, "leased session"),
+		"metadata": map[string]any{"harness": map[string]any{"nonce": nonce, "env": dispatchEnv(in.Env)}}}
+	var created struct {
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
 	}
-	if reuse { // rebuilds the loaded location, so plugin setup re-runs and re-reads the lease file
-		err = serveCall(ctx, http.MethodPost, s.base+"/api/location/reload", s.password)
+	if err := serveJSON(ctx, http.MethodPost, srv.base+"/api/session", srv.password, body, &created); err != nil {
+		return "", err
 	}
+	if sess.id = created.Data.ID; !sessionIDRe.MatchString(sess.id) {
+		return "", fmt.Errorf("opencode lease: unexpected session id %q", sess.id)
+	}
+	vars := map[string]string{}
+	for _, kv := range in.Env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			vars[k] = v
+		}
+	}
+	err = serveJSON(ctx, http.MethodPut, srv.base+"/api/session/"+sess.id+"/environment", srv.password,
+		map[string]any{"variables": vars}, nil)
 	if err == nil {
-		err = loadLocation(ctx, s.base, s.password, w.dir) // a location opencode disposed of loads afresh
-	}
-	if err == nil {
-		err = pollProof(ctx, w.proof, s.loadFail)
+		err = prove(ctx, sess)
 	}
 	if err != nil {
-		return proxy.LeaseReply{}, agent.ChildErr(ctx, "opencode lease", err, s.tail)
+		deleteSession(srv, sess.id)
+		_ = os.Remove(filepath.Join(sess.asks, sess.id+".ask"))
+		_ = os.Remove(filepath.Join(sess.asks, sess.id+".proof"))
 	}
-	return proxy.LeaseReply{ID: w.id, Base: s.base, Password: s.password, ProofPath: w.proof, Nonce: nonce, Warm: reuse}, nil
+	return nonce, err
 }
 
-// leaseFile is what the V2 plugin's setup reads on a warm server: this lease's nonce and dispatch env.
-type leaseFile struct {
-	Nonce string            `json:"nonce"`
-	Env   map[string]string `json:"env"`
-}
+// sessionIDRe is the shape of an opencode session id; anything else never names an asks file.
+var sessionIDRe = regexp.MustCompile(`^ses_[A-Za-z0-9]+$`)
 
-// writeLeaseFile writes one lease's challenge (0600); prove removes it once the proof is in or the lease failed.
-func writeLeaseFile(path, nonce string, env map[string]string) error {
-	b, err := json.Marshal(leaseFile{Nonce: nonce, Env: env})
-	if err != nil {
+// prove drops sess's proof ask where its location's plugin answers with the session's nonce; the caller verifies it.
+func prove(ctx context.Context, sess *session) error {
+	sess.proof = filepath.Join(sess.asks, sess.id+".proof")
+	if err := askProof(filepath.Join(sess.asks, sess.id+".ask")); err != nil {
 		return err
 	}
-	return paths.AtomicWrite(path, b, 0o600)
+	if err := pollProof(ctx, sess.proof, sess.srv.loadFail); err != nil {
+		return err
+	}
+	if _, err := os.Stat(sess.proof); err != nil {
+		return errors.New("opencode lease: the guard plugin did not answer the session's proof ask")
+	}
+	return nil
 }
 
-// Release ends lease id; drop (or a dead server) kills it, else it idles for the next lease of its key.
-func (p *Pool) Release(id string, drop bool) bool {
+// askProof writes one session's empty proof ask (0600); the plugin answering it removes it.
+func askProof(path string) error {
+	return paths.AtomicWrite(path, nil, 0o600)
+}
+
+// follow runs sess's goroutine: it ends the session on holder exit, deletion, release or daemon stop.
+func (p *Pool) follow(sess *session) {
+	ctx, cancel := context.WithCancel(p.life)
+	sess.cancel = cancel
+	p.mu.Lock()
+	p.sessions[sess.id] = sess
+	p.mu.Unlock()
+	events := make(chan string, 8)
+	p.goLive(func() { followEvents(ctx, sess.srv, sess.id, events) })
+	p.goLive(func() {
+		t := time.NewTicker(holderPoll)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev := <-events:
+				if ev == "session.deleted" {
+					p.end(sess.id, false)
+					return
+				}
+			case <-t.C:
+			}
+			if !holderLive(sess.holder, sess.holderStart) {
+				p.end(sess.id, true)
+				return
+			}
+		}
+	})
+}
+
+// goLive runs fn on its own goroutine counted by Close's wait; after Close it does not run.
+func (p *Pool) goLive(fn func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, w := range p.servers {
-		if w.id != id {
+	if p.life.Err() != nil {
+		return
+	}
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		fn()
+	}()
+}
+
+// followEvents sends session sid's event types from serve's /api/event stream until ctx ends or the stream closes.
+func followEvents(ctx context.Context, srv *serveProc, sid string, out chan<- string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.base+"/api/event", nil)
+	if err != nil {
+		return
+	}
+	req.SetBasicAuth("opencode", srv.password)
+	resp, err := loopbackClient.Do(req)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	for sc.Scan() {
+		data, ok := bytes.CutPrefix(sc.Bytes(), []byte("data: "))
+		if !ok {
 			continue
 		}
-		if drop || exited(w) {
-			p.dropLocked(w)
-		} else {
-			w.busy, w.dispatch, w.last = false, "", time.Now()
-			_ = os.Remove(w.lease)
+		var ev struct {
+			Type string `json:"type"`
+			Data struct {
+				SessionID string `json:"sessionID"`
+			} `json:"data"`
 		}
-		return true
+		if json.Unmarshal(data, &ev) != nil || ev.Data.SessionID != sid {
+			continue
+		}
+		select {
+		case out <- ev.Type:
+		case <-ctx.Done():
+			return
+		}
 	}
-	return false
 }
 
-// DispatchOf is the dispatch id leased server tag currently serves, "" when tag is no busy lease.
-func (p *Pool) DispatchOf(tag string) string {
+// Release ends lease id, its session; drop (a failed run) also has the supervisor health-check its server now.
+func (p *Pool) Release(id string, drop bool) bool {
+	p.mu.Lock()
+	sess := p.sessions[id]
+	p.mu.Unlock()
+	if sess != nil && drop {
+		defer poke(sess.slot)
+	}
+	return p.end(id, true)
+}
+
+// end forgets session id, frees its seat and stops its follower; remove also deletes it on its server.
+func (p *Pool) end(id string, remove bool) bool {
+	p.mu.Lock()
+	sess := p.sessions[id]
+	if sess == nil {
+		p.mu.Unlock()
+		return false
+	}
+	delete(p.sessions, id)
+	sess.slot.seats--
+	poke(sess.slot)
+	p.mu.Unlock()
+	sess.cancel()
+	_ = os.Remove(sess.proof)
+	_ = os.Remove(filepath.Join(sess.asks, id+".ask"))
+	if remove && p.life.Err() == nil {
+		deleteSession(sess.srv, id)
+	}
+	return true
+}
+
+// deleteSession removes a session from serve, best effort within a short bound.
+func deleteSession(srv *serveProc, id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = serveCall(ctx, http.MethodDelete, srv.base+"/api/session/"+url.PathEscape(id), srv.password)
+}
+
+// DispatchOf is the dispatch session sid serves on the pair server tagged tag, "" when none.
+func (p *Pool) DispatchOf(tag, sid string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, w := range p.servers {
-		if w.tag == tag && w.busy {
-			return w.dispatch
-		}
+	if sess := p.sessions[sid]; sess != nil && sess.tag == tag {
+		return sess.dispatch
 	}
 	return ""
 }
 
-// Close kills every server; the daemon calls it on stop and restart.
+// Close cancels the pair's root context and waits for every supervisor and follower; both servers die with it.
 func (p *Pool) Close() {
+	p.mu.Lock() // goLive adds under mu, so no Add races the Wait below
 	p.cancel()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, w := range slices.Clone(p.servers) {
-		p.dropLocked(w)
-	}
-}
-
-// dropLocked kills w and forgets it; mu held (the kill waits for serve's exit, bounded by WaitDelay).
-func (p *Pool) dropLocked(w *warm) {
-	p.servers = slices.DeleteFunc(p.servers, func(x *warm) bool { return x == w })
-	w.srv.stop()
-	_ = os.Remove(w.proof)
-	_ = os.Remove(w.lease)
-}
-
-// reap drops servers idle past agent.IdleLimit, exited ones and busy ones whose holder process is gone.
-func (p *Pool) reap() {
-	t := time.NewTicker(warmReap)
-	defer t.Stop()
-	for {
-		select {
-		case <-p.life.Done():
-			return
-		case <-t.C:
-		}
-		p.mu.Lock()
-		for _, w := range slices.Clone(p.servers) {
-			if exited(w) || (!w.busy && time.Since(w.last) > agent.IdleLimit) || (w.busy && !holderLive(w)) {
-				p.dropLocked(w)
-			}
-		}
-		p.mu.Unlock()
-	}
-}
-
-func holderLive(w *warm) bool {
-	start, err := proc.StartTime(w.holder)
-	return !errors.Is(err, proc.ErrNoProcess) && (err != nil || start == w.holderStart)
-}
-
-func exited(w *warm) bool {
-	select {
-	case <-w.srv.exited:
-		return true
-	default:
-		return false
-	}
-}
-
-// leaseKey is sha256 of the binary (path, size, mtime), the dir and KeyEnv minus the proof, dispatch env and tag.
-func leaseKey(in LeaseInput) string {
-	stamp := ""
-	if fi, err := os.Stat(in.Bin); err == nil {
-		stamp = strconv.FormatInt(fi.Size(), 10) + "@" + strconv.FormatInt(fi.ModTime().UnixNano(), 10)
-	}
-	env := leaseEnv(in.KeyEnv)
-	keyEnv := slices.DeleteFunc(slices.Clone(in.KeyEnv), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		_, perLease := env[name]
-		return perLease || name == "PWD"
-	})
-	if d := env[proc.DispatchIDEnv]; d != "" {
-		keyEnv = replaceAll(keyEnv, proxy.DispatchPrefix+d+"/", proxy.DispatchPrefix+"-/")
-	}
-	keyEnv, _ = mutateOpencodeConfigEnv(keyEnv, true, func(cfg map[string]any) {
-		eachProof(cfg, func(opts map[string]any) { delete(opts, "proof") })
-	})
-	slices.Sort(keyEnv)
-	return textutil.SHA256Hex([]byte(strings.Join(append([]string{in.Bin, stamp, in.Dir}, keyEnv...), "\x00")))
-}
-
-// leaseEnv is env's per-lease dispatch identity: a warm server's plugin sets it on serve's env every lease.
-func leaseEnv(env []string) map[string]string {
-	out := map[string]string{proc.DispatchIDEnv: "", proc.DispatchDepthEnv: ""}
-	for _, kv := range env {
-		if name, v, ok := strings.Cut(kv, "="); ok {
-			if _, want := out[name]; want {
-				out[name] = v
-			}
-		}
-	}
-	return out
-}
-
-// eachProof calls fn with the options of every plugin entry that carries a proof.
-func eachProof(cfg map[string]any, fn func(opts map[string]any)) {
-	list, _ := cfg["plugins"].([]any)
-	for _, it := range list {
-		entry, _ := it.(map[string]any)
-		if opts, _ := entry["options"].(map[string]any); opts != nil && opts["proof"] != nil {
-			fn(opts)
-		}
-	}
-}
-
-func replaceAll(env []string, old, repl string) []string {
-	out := slices.Clone(env)
-	for i, kv := range out {
-		out[i] = strings.ReplaceAll(kv, old, repl)
-	}
-	return out
+	p.mu.Unlock()
+	p.wg.Wait()
 }
 
 func randHex(n int) (string, error) {
@@ -369,42 +406,4 @@ func randHex(n int) (string, error) {
 		return "", fmt.Errorf("opencode lease: %w", err)
 	}
 	return hex.EncodeToString(b), nil
-}
-
-// leaseGate leases a warm gated server and verifies its proof; stop(failed) releases it, dropping it on failure.
-func leaseGate(ctx context.Context, bin string, env []string, req agent.RunOptions) (base, password string, stop func(failed bool), err error) {
-	dir, err := gateDir(req.WorkDir)
-	if err != nil {
-		return "", "", nil, err
-	}
-	if bin, err = filepath.Abs(bin); err != nil {
-		return "", "", nil, err
-	}
-	full := agent.EnvSpec{Mode: agent.EnvAgent, Keep: req.KeepEnv, Set: env, PWD: dir}.Environ(ctx)
-	rep, err := proxy.LeaseOpencode(ctx, proxy.LeaseRequest{Bin: bin, Dir: dir, Env: full, PID: os.Getpid()})
-	if err != nil {
-		return "", "", nil, err
-	}
-	release := func(drop bool) { _ = proxy.ReleaseOpencode(context.WithoutCancel(ctx), rep.ID, drop) }
-	if err := (pluginProof{path: rep.ProofPath, nonce: rep.Nonce}).verify(); err != nil {
-		release(true)
-		return "", "", nil, err
-	}
-	how := "spawned"
-	if rep.Warm {
-		how = "leased"
-	}
-	fmt.Fprintf(agent.NoticeOut, "opencode: serve: %s (%s)\n", how, rep.ID)
-	return rep.Base, rep.Password, func(failed bool) { release(failed || ctx.Err() != nil) }, nil
-}
-
-// gatedServe is a proven server for a tools-on V2 run: a daemon lease, else on any lease error today's cold gate.
-func gatedServe(ctx context.Context, bin string, env []string, req agent.RunOptions, proof pluginProof) (string, string, func(failed bool), error) {
-	base, password, stop, err := leaseGate(ctx, bin, env, req)
-	if err == nil {
-		return base, password, stop, nil
-	}
-	fmt.Fprintf(agent.NoticeOut, "opencode: serve: cold (%v)\n", err)
-	base, password, kill, err := servePluginGate(ctx, bin, env, req, proof)
-	return base, password, func(bool) { kill() }, err
 }

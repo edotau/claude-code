@@ -81,11 +81,11 @@ function incomplete(m, why) {
   return ""
 }
 
-// verdict is the block reason for one module, or "" to let the call run.
-function verdict(m, payload) {
+// verdict is the block reason for one module, or "" to let the call run; env (unset: serve's) is the hook's.
+function verdict(m, payload, env) {
   try {
     const reason = denied(execFileSync(BIN, ["hook", "PreToolUse", "--" + m.name],
-      { input: payload, timeout: m.budgetMs, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }))
+      { input: payload, env, timeout: m.budgetMs, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }))
     return reason ?? incomplete(m, "malformed output")
   } catch (err) {
     if (err.status === 2) return String(err.stderr ?? "").trim() || m.name + " blocked the call"
@@ -95,10 +95,10 @@ function verdict(m, payload) {
 }
 
 // rewritten is the command a rewrite module substitutes, or "" to run it as typed; it never throws or denies.
-function rewritten(m, payload) {
+function rewritten(m, payload, env) {
   try {
     const out = JSON.parse(execFileSync(BIN, ["hook", "PreToolUse", "--" + m.name],
-      { input: payload, timeout: m.budgetMs, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }))
+      { input: payload, env, timeout: m.budgetMs, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }))
     const cmd = out.hookSpecificOutput?.updatedInput?.command
     return typeof cmd === "string" ? cmd : ""
   } catch {
@@ -198,7 +198,7 @@ const pluginHooksV1 = `export const ClaudeCodeHarness = async ({ directory }) =>
 `
 
 // pluginHooksV2 is the V2 directory plugin; setup writes the driver's proof only after every hook is registered.
-const pluginHooksV2 = `import { readFileSync, writeFileSync } from "node:fs"
+const pluginHooksV2 = `import { readdirSync, rmSync, writeFileSync } from "node:fs"
 
 function inbox(directory) {
   return new Promise((done) => {
@@ -241,6 +241,43 @@ async function watch(ctx, directory, signal) {
   } catch {}
 }
 
+// sessionMeta is a warm pair session's harness metadata (nonce, dispatch env), {} for any other session.
+async function sessionMeta(ctx, sid) {
+  try {
+    return (await ctx.session.get({ sessionID: sid }))?.metadata?.harness ?? {}
+  } catch {
+    return {}
+  }
+}
+
+// hookEnv is serve's env with a warm pair session's dispatch identity on top; undefined (inherit) for any other.
+async function hookEnv(ctx, sid) {
+  const env = (await sessionMeta(ctx, sid)).env
+  return env ? { ...process.env, ...env } : undefined
+}
+
+const SID = /^ses_[A-Za-z0-9]+$/
+
+// answerAsks proves this location's guard per pair session: <sid>.ask gets <sid>.proof holding the session's nonce.
+function answerAsks(ctx, directory, asks) {
+  let busy = false
+  return setInterval(async () => {
+    if (busy) return
+    busy = true
+    try {
+      for (const name of readdirSync(asks)) {
+        const sid = name.endsWith(".ask") ? name.slice(0, -4) : ""
+        if (!SID.test(sid)) continue
+        let s
+        try { s = await ctx.session.get({ sessionID: sid }) } catch { continue }
+        if (s?.location?.directory !== directory || !s?.metadata?.harness?.nonce) continue // another location's
+        writeFileSync(asks + "/" + sid + ".proof", String(s.metadata.harness.nonce), { mode: 0o600 })
+        rmSync(asks + "/" + name, { force: true })
+      }
+    } catch {} finally { busy = false }
+  }, 50)
+}
+
 export default {
   id: "claude-code-harness",
   setup: async (ctx) => {
@@ -250,14 +287,15 @@ export default {
       if (!tool) return
       const doc = toolDoc("PreToolUse", tool, ev.input, ev.sessionID, directory)
       const plain = JSON.stringify(doc), tagged = JSON.stringify({ ...doc, harness_agent: "opencode" })
+      const env = await hookEnv(ctx, ev.sessionID)
       for (const m of MODULES) {
         if (m.rewrite || !applies(m, "PreToolUse", tool)) continue
-        const reason = verdict(m, m.asOpencode ? tagged : plain)
+        const reason = verdict(m, m.asOpencode ? tagged : plain, env)
         if (reason) throw new Error(reason)
       }
       for (const m of MODULES) {
         if (!m.rewrite || !applies(m, "PreToolUse", tool)) continue
-        const cmd = rewritten(m, tagged)
+        const cmd = rewritten(m, tagged, env)
         if (cmd) ev.input = { ...ev.input, command: cmd }
       }
     })
@@ -267,9 +305,10 @@ export default {
         const tool = TOOLS[ev.tool]
         if (!tool) return
         const payload = JSON.stringify({ ...toolDoc("PostToolUse", tool, ev.input, ev.sessionID, directory), harness_agent: "opencode" })
+        const env = await hookEnv(ctx, ev.sessionID)
         for (const m of MODULES) {
           if (!applies(m, "PostToolUse", tool)) continue
-          const p = execFile(BIN, ["hook", "PostToolUse", "--" + m.name], { timeout: m.budgetMs, stdio: "pipe" }, () => {})
+          const p = execFile(BIN, ["hook", "PostToolUse", "--" + m.name], { env, timeout: m.budgetMs, stdio: "pipe" }, () => {})
           p.stdin?.on("error", () => {})
           p.stdin?.end(payload)
         }
@@ -282,13 +321,11 @@ export default {
     const abort = new AbortController()
     if (!HOSTED) watch(ctx, directory, abort.signal) // the headless host fires Stop/SessionEnd itself
     const proof = ctx.options?.proof
-    if (proof?.path && proof?.lease) { // a warm server: every lease's reload re-reads its nonce and dispatch env
-      const lease = JSON.parse(readFileSync(proof.lease, "utf8"))
-      // one lease at a time: hooks and the run's own tools inherit this dispatch's identity, not the first lease's
-      for (const [k, v] of Object.entries(lease.env ?? {})) if (v) process.env[k] = v; else delete process.env[k]
-      writeFileSync(proof.path, String(lease.nonce), { mode: 0o600 })
-    } else if (proof?.path && proof?.nonce) writeFileSync(proof.path, String(proof.nonce), { mode: 0o600 })
+    // a warm pair server answers per-session asks once every hook above is registered; a cold one writes one proof
+    const timer = proof?.asks ? answerAsks(ctx, directory, proof.asks) : undefined
+    if (!timer && proof?.path && proof?.nonce) writeFileSync(proof.path, String(proof.nonce), { mode: 0o600 })
     return () => {
+      if (timer) clearInterval(timer)
       abort.abort()
       if (!HOSTED && last) sessionEnd(last, directory)
       last = ""

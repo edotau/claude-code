@@ -29,7 +29,8 @@ type LeaseReply struct {
 	Password  string `json:"password"`
 	ProofPath string `json:"proof_path"`
 	Nonce     string `json:"nonce"`
-	Warm      bool   `json:"warm"` // an existing server was re-proved, not spawned
+	Warm      bool   `json:"warm"`              // an existing server was re-proved, not spawned
+	Session   string `json:"session,omitempty"` // the proven session on a warm pair server the run continues
 }
 
 // ReleaseRequest ends lease ID; Drop kills its server instead of keeping it warm.

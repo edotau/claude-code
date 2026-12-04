@@ -5,9 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"regexp"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/driver/opencode"
@@ -55,20 +54,20 @@ func (r *Router) serveLease(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// serveLeaseAsk leases a warm server for the request's env, its route tokens re-minted for this daemon.
+// serveLeaseAsk leases a warm pair session for the request, fenced to the caller's route tokens.
 func (r *Router) serveLeaseAsk(w http.ResponseWriter, req *http.Request) {
 	var in proxy.LeaseRequest
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, maxLeaseBody)).Decode(&in) != nil {
 		writeError(w, http.StatusBadRequest, "proxy: want POST with a JSON body")
 		return
 	}
-	env, keyEnv, err := r.daemonTokens(in.Env)
+	allows, err := r.tokenFence(in.Env)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "proxy: lease: "+err.Error())
 		return
 	}
-	rep, err := r.leases.Lease(req.Context(), opencode.LeaseInput{Bin: in.Bin, Dir: in.Dir, Env: env, KeyEnv: keyEnv,
-		Holder: in.PID})
+	rep, err := r.leases.Lease(req.Context(), opencode.LeaseInput{Bin: in.Bin, Dir: in.Dir, Env: in.Env, Holder: in.PID,
+		Allows: allows})
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "proxy: lease: "+err.Error())
 		return
@@ -80,46 +79,46 @@ func (r *Router) serveLeaseAsk(w http.ResponseWriter, req *http.Request) {
 // sessionTokenRe finds signed route tokens (cct_<claims>.<mac>, base64url) inside env values and inline configs.
 var sessionTokenRe = regexp.MustCompile(proxy.SessionTokenPrefix + `[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
 
-// daemonTokens re-mints env's live route tokens bound to this daemon; key holds their bindings (one route, one key).
-func (r *Router) daemonTokens(env []string) (spawn, key []string, err error) {
-	minted, bound := map[string]string{}, map[string]string{}
+// tokenFence verifies env's live route tokens; allows holds a profile every one of them serves within its fence.
+func (r *Router) tokenFence(env []string) (allows func(string) bool, err error) {
+	var claims []proxy.SessionClaims
+	seen := map[string]bool{}
 	for _, kv := range env {
 		for _, tok := range sessionTokenRe.FindAllString(kv, -1) {
-			if _, ok := minted[tok]; ok {
+			if seen[tok] {
 				continue
 			}
+			seen[tok] = true
 			c, why := r.sessions.verify(tok)
 			if why == "" {
 				why = r.sessions.probe(c.PID, c.Start)
 			}
 			if why != "" {
-				return nil, nil, errors.New("route token: " + why)
+				return nil, errors.New("route token: " + why)
 			}
-			if minted[tok], err = r.sessions.mintFenced(c.Profiles, os.Getpid(), c.Failover, c.Fence, c.Open); err != nil {
-				return nil, nil, err
-			}
-			bound[tok] = strings.Join([]string{"cct:" + strings.Join(c.Profiles, ","), c.Failover,
-				strings.Join(c.Fence, ","), strconv.FormatBool(c.Open)}, "|")
+			claims = append(claims, c)
 		}
 	}
-	return swapTokens(env, minted), swapTokens(env, bound), nil
-}
-
-func swapTokens(env []string, to map[string]string) []string {
-	out := make([]string, len(env))
-	for i, kv := range env {
-		out[i] = sessionTokenRe.ReplaceAllStringFunc(kv, func(tok string) string { return to[tok] })
+	if len(claims) == 0 {
+		return nil, errors.New("no route token: only a routed dispatch leases a warm session")
 	}
-	return out
+	return func(profile string) bool {
+		return !slices.ContainsFunc(claims, func(c proxy.SessionClaims) bool {
+			return !slices.Contains(c.Profiles, profile) || !c.FenceAllows(profile)
+		})
+	}, nil
 }
 
-// leaseDispatch swaps a warm server's /d/<lease tag> for the dispatch its current lease serves, for logs and usage.
+// opencodeSessionHeader is the session id opencode sends on every provider request.
+const opencodeSessionHeader = "X-Opencode-Session"
+
+// leaseDispatch swaps a pair server's /d/<tag> for the dispatch its requesting session serves, for logs and usage.
 func (r *Router) leaseDispatch(req *http.Request) *http.Request {
 	tag, _ := req.Context().Value(dispatchKey{}).(string)
 	if r.leases == nil || !strings.HasPrefix(tag, proxy.LeaseTagPrefix) {
 		return req
 	}
-	id := r.leases.DispatchOf(tag)
+	id := r.leases.DispatchOf(tag, req.Header.Get(opencodeSessionHeader))
 	if id == "" {
 		return req
 	}

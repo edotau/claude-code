@@ -14,6 +14,21 @@ import (
 
 // opencodeDatabricks splits the menu over chat, Responses (GPT-6 rejects chat tools) and Claude; def is the default.
 func opencodeDatabricks(p *providers.Provider, id, dialect, base, model, cred string, routed bool, env []string) (out []string, def string, err error) {
+	prov, defID, err := databricksProviders(p, id, dialect, base, model, cred, routed, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	def = defID + "/" + model
+	body, err := json.Marshal(map[string]any{"$schema": "https://opencode.ai/config.json", "model": def, "provider": prov,
+		"permission": nativeWebOff()})
+	if err != nil {
+		return nil, "", err
+	}
+	return append(modelsDefined(env), opencodeConfigEnv+"="+string(body)), def, nil
+}
+
+// databricksProviders is p's provider blocks with model on them (defID serves it); extra models join when servable.
+func databricksProviders(p *providers.Provider, id, dialect, base, model, cred string, routed bool, extra []string) (map[string]any, string, error) {
 	chatBase, respBase, claudeBase, err := databricksRoutes(p, dialect, base, routed)
 	if err != nil {
 		return nil, "", err
@@ -31,6 +46,9 @@ func opencodeDatabricks(p *providers.Provider, id, dialect, base, model, cred st
 	if err != nil {
 		return nil, "", err
 	}
+	for _, m := range extra { // an extra model no wire serves stays off the menu
+		_, _ = defaultProviderID(p, id, m, claudeBase != "", chat, resp, claude, allowed)
+	}
 	prov := map[string]any{
 		id + "-gpt": map[string]any{"npm": "@ai-sdk/openai", "name": "GPT (claude-code)", "options": providerOptions(p, cred, respBase, false), "models": resp},
 	}
@@ -40,13 +58,7 @@ func opencodeDatabricks(p *providers.Provider, id, dialect, base, model, cred st
 	if claudeBase != "" {
 		prov[id+"-claude"] = map[string]any{"npm": "@ai-sdk/anthropic", "name": "Claude (claude-code)", "options": providerOptions(p, cred, claudeBase, true), "models": claude}
 	}
-	def = defID + "/" + model
-	body, err := json.Marshal(map[string]any{"$schema": "https://opencode.ai/config.json", "model": def, "provider": prov,
-		"permission": nativeWebOff()})
-	if err != nil {
-		return nil, "", err
-	}
-	return append(modelsDefined(env), opencodeConfigEnv+"="+string(body)), def, nil
+	return prov, defID, nil
 }
 
 // databricksRoutes is p's chat, Responses and Claude base URLs (the last "" when p has no Anthropic route).
