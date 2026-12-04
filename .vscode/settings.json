@@ -1,17 +1,24 @@
 {
   "python.analysis.ignore": ["${workspaceFolder}/skills/dbx-expert/references/examples"],
-  "chat.agentFilesLocations": {
-    "agents": true
-  },
-  "chat.agentSkillsLocations": {
-    "skills": true
-  },
-  "chat.instructionsFilesLocations": {
-    "rules": true
-  },
-  "chat.promptFilesLocations": {
-    "commands": true
-  },
+  "python.analysis.exclude": [
+    "**/backups/**",
+    "**/bin/**",
+    "**/cache/**",
+    "**/debug/**",
+    "**/file-history/**",
+    "**/memory/**",
+    "**/paste-cache/**",
+    "**/plans/**",
+    "**/plugins/**",
+    "**/projects/**",
+    "**/session-data/**",
+    "**/session-env/**",
+    "**/shell-snapshots/**",
+    "**/skills/synced/**",
+    "**/state/**",
+    "**/telemetry/**",
+    "**/transcripts/**"
+  ],
   "gopls": {
     "build.directoryFilters": [
       "-backups",
@@ -22,6 +29,7 @@
       "-memory",
       "-paste-cache",
       "-plans",
+      "-plugins",
       "-projects",
       "-session-data",
       "-session-env",
@@ -38,10 +46,12 @@
     "**/debug/**": true,
     "**/file-history/**": true,
     "**/paste-cache/**": true,
+    "**/plugins/**": true,
     "**/projects/**": true,
     "**/session-data/**": true,
     "**/session-env/**": true,
     "**/shell-snapshots/**": true,
+    "**/skills/synced/**": true,
     "**/state/**": true,
     "**/telemetry/**": true,
     "**/transcripts/**": true
@@ -53,10 +63,12 @@
     "**/debug/**": true,
     "**/file-history/**": true,
     "**/paste-cache/**": true,
+    "**/plugins/**": true,
     "**/projects/**": true,
     "**/session-data/**": true,
     "**/session-env/**": true,
     "**/shell-snapshots/**": true,
+    "**/skills/synced/**": true,
     "**/state/**": true,
     "**/telemetry/**": true,
     "**/transcripts/**": true

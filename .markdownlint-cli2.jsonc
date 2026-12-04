@@ -1,0 +1,24 @@
+// Ignores for VS Code markdownlint and markdownlint-cli2; rules live in .markdownlint.json.
+// Keep in sync with .mdsmith.yml's ignore list.
+{
+  "ignores": [
+    ".git/**",
+    "internal/**/testdata/**",
+    "backups/**",
+    "bin/**",
+    "cache/**",
+    "debug/**",
+    "file-history/**",
+    "node_modules/**",
+    "paste-cache/**",
+    "plugins/**",
+    "projects/**",
+    "session-data/**",
+    "session-env/**",
+    "shell-snapshots/**",
+    "skills/synced/**",
+    "state/**",
+    "telemetry/**",
+    "transcripts/**"
+  ]
+}

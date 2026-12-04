@@ -1,0 +1,88 @@
+# mdsmith config — paired with .markdownlint.json and .markdownlint-cli2.jsonc.
+front-matter: true
+files:
+  - "**/*.md"
+ignore:
+  - ".git/**"
+  - "internal/**/testdata/**"
+  - "backups/**"
+  - "bin/**"
+  - "cache/**"
+  - "debug/**"
+  - "file-history/**"
+  - "node_modules/**"
+  - "paste-cache/**"
+  - "plugins/**"
+  - "projects/**"
+  - "session-data/**"
+  - "session-env/**"
+  - "shell-snapshots/**"
+  - "skills/synced/**"
+  - "state/**"
+  - "telemetry/**"
+  - "transcripts/**"
+overrides:
+  - glob: [".github/**/*.md"] # GitHub forms: title is front matter, sections hold only HTML-comment prompts
+    rules:
+      empty-section-body: false
+      heading-increment: false
+  - glob: ["docs/templates/examples/memory/*.md"] # generated verbatim: MEMORY.md/index.md have no H1 and no blanks
+    rules:
+      line-length: false
+      heading-increment: false
+      blank-line-around-headings: false
+      blank-line-around-lists: false
+      code-block-style: false
+      no-undefined-reference-labels: false
+  - glob: ["memory/**/*.md"] # live memory store is generated: 4-space records, one-line entries
+    rules:
+      code-block-style: false
+      line-length: false
+  - glob: ["plans/**/*.md"] # task lines stay one line for plan runners
+    rules:
+      line-length: false
+rules:
+  code-block-style:
+    style: fenced
+  commands-show-output: false
+  emphasis-style:
+    bold: asterisk
+    italic: asterisk
+  fenced-code-style:
+    style: backtick
+  heading-style:
+    style: atx
+  horizontal-rule-style:
+    length: 3
+    style: dash
+  list-marker-style:
+    style: dash
+  required-structure: false
+  single-h1: true
+  ambiguous-emphasis: true
+  no-space-in-code-spans: true
+  no-space-in-link-text: true
+  table-format: false # compact tables; never pad prose tables to wide columns
+  line-length:
+    max: 120
+    stern: true
+    exclude: [code-blocks, tables, urls]
+  heading-increment: true
+  fenced-code-language: true
+  cross-file-reference-integrity: true
+  no-trailing-spaces: true
+  no-multiple-blanks:
+    max: 1
+  single-trailing-newline: true
+  blank-line-around-headings: true
+  blank-line-around-lists: true
+  blank-line-around-fenced-code: true
+  # Style choices the harness docs intentionally skip.
+  paragraph-readability: false
+  no-duplicate-headings: false
+  table-readability: false
+  list-indent: false
+  no-emphasis-as-heading: false
+  first-line-heading: false
+  max-file-length: false
+  token-budget: false
