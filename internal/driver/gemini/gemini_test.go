@@ -882,7 +882,8 @@ func TestAgyArgvFlagsAreDeclared(t *testing.T) {
 	}
 }
 
-// Fails without the idle watch: a silent agy (before or after system_message) stalls early instead of holding to deadline.
+// Fails without the idle watch: a silent agy (before or after system_message)
+// stalls early instead of holding to deadline.
 func TestRunAgySilentChildStalls(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script stands in for agy")
@@ -893,6 +894,7 @@ func TestRunAgySilentChildStalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HARNESS_AGENT_BIN_DIR", dir)
+	const shortLimit = 200 * time.Millisecond
 	oldIdle, oldFirst := agent.IdleLimit, agyFirstEventLimit
 	agent.IdleLimit = 200 * time.Millisecond
 	t.Cleanup(func() { agent.IdleLimit, agyFirstEventLimit = oldIdle, oldFirst })
@@ -903,7 +905,7 @@ func TestRunAgySilentChildStalls(t *testing.T) {
 		t.Fatalf("silent start err = %v, want ErrStalled", err)
 	}
 	// After system_message with no real event, agyFirstEventLimit stalls even when IdleLimit is long.
-	agent.IdleLimit, agyFirstEventLimit = time.Hour, 200*time.Millisecond
+	agent.IdleLimit, agyFirstEventLimit = time.Hour, shortLimit
 	sysHang := "#!/bin/sh\n" +
 		"printf '{\"event\":\"init\",\"conversation_id\":\"c1\"}\\n'\n" +
 		"printf '{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"system_message\",\"state\":\"DONE\"}}\\n'\n" +
