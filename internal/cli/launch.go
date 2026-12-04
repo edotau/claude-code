@@ -168,6 +168,11 @@ func (lf *launchFlags) set(name, value string) {
 // runLaunch resolves the target, builds the plan and either prints it (--dry-run) or execs the vendor CLI.
 func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchFlags, streams IO) int {
 	target := launch.Target{Agent: agent, Model: lf.model, Args: lf.rest}
+	if lf.vaultPath != "" && defaultVaultPath(lf.vaultPath) != defaultVaultPath("") && !lf.direct {
+		// The proxy daemon reads profiles and credentials from the default vault only, so --vault goes direct.
+		fmt.Fprintln(streams.Err, "note: --vault routes direct; the proxy daemon reads only the default vault")
+		lf.direct = true
+	}
 	if lf.provider != "" || lf.profile != "" {
 		r, err := resolveLaunchRoute(ctx, agent, lf)
 		if err != nil {
@@ -273,26 +278,18 @@ func launchAccess(ctx context.Context, r route.Resolved, vaultPath string) (laun
 	}
 	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil)}
 	if r.ViaProxy {
-		if src.ProxyRoot, src.Minter, err = proxyMinter(ctx, store, vaultPath); err != nil {
+		if src.ProxyRoot, src.Minter, err = proxyMinter(ctx, store); err != nil {
 			return launch.Access{}, err
 		}
 	}
 	return launch.Resolve(ctx, r, src)
 }
 
-// proxyMinter signs with the default vault's router secret even under --vault: the daemon runs on the default vault.
-func proxyMinter(ctx context.Context, store *vault.Store, vaultPath string) (string, launch.Minter, error) {
+// proxyMinter reuses a healthy daemon or starts one, and signs with the same router secret the daemon verifies with.
+func proxyMinter(ctx context.Context, store *vault.Store) (string, launch.Minter, error) {
 	addr, err := ensureProxy(ctx)
 	if err != nil {
 		return "", nil, fmt.Errorf("proxy: %w", err)
-	}
-	if defaultVaultPath(vaultPath) != defaultVaultPath("") {
-		daemonStore, err := openVaultStore(ctx, "")
-		if err != nil {
-			return "", nil, fmt.Errorf("open the proxy daemon's vault: %w", err)
-		}
-		defer func() { _ = daemonStore.Close() }()
-		store = daemonStore
 	}
 	secret, err := auth.LoadRouterSecret(ctx, store)
 	if err != nil {
