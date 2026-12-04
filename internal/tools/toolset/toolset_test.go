@@ -175,7 +175,9 @@ func verifyRegistryCacheAndConcurrency(t *testing.T) {
 	var readCalls, writeCalls, inFlight, peak atomic.Int32
 	readTool := NewFuncTool(
 		capability.ToolSpec{Name: "demo.read", Access: capability.AccessRead, Idempotent: true},
-		func(_ context.Context, in struct{ Q string `json:"q"` }) (map[string]any, error) {
+		func(_ context.Context, in struct {
+			Q string `json:"q"`
+		}) (map[string]any, error) {
 			if cur := inFlight.Add(1); cur > peak.Load() {
 				peak.Store(cur)
 			}

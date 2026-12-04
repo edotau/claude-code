@@ -156,7 +156,9 @@ type stubWorkingStore struct {
 	entries map[string][]memo.Entry
 }
 
-func (s *stubWorkingStore) NotesFor(context.Context, []graph.NodeID) ([]memo.IndexRow, error) { return nil, nil }
+func (s *stubWorkingStore) NotesFor(context.Context, []graph.NodeID) ([]memo.IndexRow, error) {
+	return nil, nil
+}
 func (s *stubWorkingStore) CheckStale(context.Context, graph.Resolver, string) ([]memo.StaleLink, error) {
 	return nil, nil
 }
@@ -230,10 +232,16 @@ func verifyHandlersToolsAndSubWorkflowDepth(t *testing.T) {
 	t.Helper()
 	reg := workflow.NewRegistry()
 	chain := workflow.ChainHandlers(
-		func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) { return in + "-a", nil },
+		func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) {
+			return in + "-a", nil
+		},
 		workflow.ParallelHandlers(
-			func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) { return in + "-1", nil },
-			func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) { return in + "-2", nil },
+			func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) {
+				return in + "-1", nil
+			},
+			func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) {
+				return in + "-2", nil
+			},
 		),
 	)
 	workflow.RegisterHandler(reg, "combo", "chained+parallel", chain)

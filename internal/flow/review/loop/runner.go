@@ -24,25 +24,25 @@ import (
 
 // Config reviews committed Base..Head; zero Rounds and Bar mean one round and MEDIUM respectively.
 type Config struct {
-	Repo           string
-	Base           string
-	Head           string
-	AuthorFamily   string
-	Families       []string
-	Focus          []string
-	Rounds         int
-	Bar            status.Severity
-	MaxFindings    int
+	Repo            string
+	Base            string
+	Head            string
+	AuthorFamily    string
+	Families        []string
+	Focus           []string
+	Rounds          int
+	Bar             status.Severity
+	MaxFindings     int
 	NoLLM           bool
 	FinalPhase      bool
 	Concurrency     int
 	ReviewerTimeout time.Duration
 	Limiter         func(context.Context) (func(), error)
 	StaticFindings  []subagents.Finding
-	OnEvent        func(ReviewEvent)
-	StateDir       string
-	Querier        graph.Querier
-	Exec           ReviewerExec
+	OnEvent         func(ReviewEvent)
+	StateDir        string
+	Querier         graph.Querier
+	Exec            ReviewerExec
 }
 
 // ReviewerExec must support concurrent calls, obey cancellation, and use only a fresh read-only requested family.

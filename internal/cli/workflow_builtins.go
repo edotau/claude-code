@@ -105,9 +105,11 @@ func registerLazyFuncTool(
 
 type providerWebSearchTool struct{ pool *webCachePool }
 
-func (providerWebSearchTool) Name() string                  { return web.ToolNameSearch }
-func (providerWebSearchTool) Spec() capability.ToolSpec     { return web.NewSearchTool(nil).Spec() }
-func (providerWebSearchTool) InputSchema() map[string]any   { return web.NewSearchTool(nil).InputSchema() }
+func (providerWebSearchTool) Name() string              { return web.ToolNameSearch }
+func (providerWebSearchTool) Spec() capability.ToolSpec { return web.NewSearchTool(nil).Spec() }
+func (providerWebSearchTool) InputSchema() map[string]any {
+	return web.NewSearchTool(nil).InputSchema()
+}
 func (t providerWebSearchTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
 	provider, _ := args["provider"].(string)
 	searcher, err := t.pool.get(ctx, provider)
@@ -119,9 +121,13 @@ func (t providerWebSearchTool) Call(ctx context.Context, args map[string]any) (m
 
 type providerWebResearchTool struct{ pool *webCachePool }
 
-func (providerWebResearchTool) Name() string                  { return web.ToolNameResearch }
-func (providerWebResearchTool) Spec() capability.ToolSpec     { return web.NewResearchTool(nil, nil).Spec() }
-func (providerWebResearchTool) InputSchema() map[string]any   { return web.NewResearchTool(nil, nil).InputSchema() }
+func (providerWebResearchTool) Name() string { return web.ToolNameResearch }
+func (providerWebResearchTool) Spec() capability.ToolSpec {
+	return web.NewResearchTool(nil, nil).Spec()
+}
+func (providerWebResearchTool) InputSchema() map[string]any {
+	return web.NewResearchTool(nil, nil).InputSchema()
+}
 func (t providerWebResearchTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
 	provider, _ := args["provider"].(string)
 	searcher, err := t.pool.get(ctx, provider)
