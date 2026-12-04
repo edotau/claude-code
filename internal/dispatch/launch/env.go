@@ -24,7 +24,8 @@ type wiring struct {
 // routeWiring maps a route onto the agent's own endpoint knobs; an own-login launch only picks the model.
 func routeWiring(t Target, a Access) (wiring, error) {
 	if !t.Routed() {
-		return wiring{flags: ownLoginFlags(t.Agent, t.Model)}, nil
+		// A shell left over from a routed session must not steer an own-login launch onto that route.
+		return wiring{flags: ownLoginFlags(t.Agent, t.Model), unset: routeEnv[t.Agent]}, nil
 	}
 	r := t.Route
 	model := string(r.Model)
@@ -51,10 +52,21 @@ func routeWiring(t Target, a Access) (wiring, error) {
 	return wiring{}, fmt.Errorf("launch: unknown agent %q", t.Agent)
 }
 
-// claudeWiring sends the proxy token as a bearer and a direct key as x-api-key, dropping the other credential name.
+// routeEnv are the endpoint and credential names a routed launch sets for each agent.
+var routeEnv = map[route.AgentID][]string{
+	route.AgentClaude: {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"},
+	route.AgentCodex:  {"OPENAI_API_KEY"},
+	route.AgentCopilot: {"COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_TYPE", "COPILOT_PROVIDER_WIRE_API",
+		"COPILOT_PROVIDER_MODEL_ID", "COPILOT_PROVIDER_BEARER_TOKEN"},
+	route.AgentGemini: {"AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_WIRE_PROTOCOL", "AGY_LLM_GATEWAY_MODELS",
+		"AGY_LLM_GATEWAY_API_KEY"},
+	route.AgentOpencode: {"OPENCODE_CONFIG_CONTENT", "OPENCODE_API_KEY"},
+}
+
+// claudeWiring sends x-api-key only to Anthropic's own API; the proxy and Databricks serving take a bearer token.
 func claudeWiring(r route.Resolved, a Access) wiring {
 	w := wiring{flags: []string{"--model", string(r.Model)}}
-	if r.ViaProxy {
+	if r.ViaProxy || r.Provider != route.ProviderAnthropic {
 		w.vars = []envVar{{"ANTHROPIC_BASE_URL", a.BaseURL}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}
 		w.unset = []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
 		return w

@@ -156,17 +156,44 @@ func ProxyBase(addr string, profile route.ProfileID) string {
 	return root + "/p/" + string(profile)
 }
 
-// FindProfile locates a registry profile by name, under provider when one is given.
+func joinIDs(ids []route.ProviderID) string {
+	parts := make([]string, len(ids))
+	for i, id := range ids {
+		parts[i] = string(id)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// FindProfile locates a registry profile by name, under provider when one is given; a name under two providers errs.
 func FindProfile(
 	reg *registry.Registry, provider route.ProviderID, profile route.ProfileID,
 ) (route.ProviderID, error) {
-	var names []string
+	matches, names := profileMatches(reg, provider, profile)
+	switch len(matches) {
+	case 1:
+		return matches[0], nil
+	case 0:
+		known := "none"
+		if len(names) > 0 {
+			known = strings.Join(names, ", ")
+		}
+		return "", fmt.Errorf("unknown profile %q (registry profiles: %s)", profile, known)
+	}
+	return "", fmt.Errorf("profile %q is under %d providers (%s); name one with --provider",
+		profile, len(matches), joinIDs(matches))
+}
+
+// profileMatches lists the enabled providers holding profile, and every provider·profile name for the error text.
+func profileMatches(
+	reg *registry.Registry, provider route.ProviderID, profile route.ProfileID,
+) (matches []route.ProviderID, names []string) {
 	for _, spec := range reg.AllProviders() {
 		if spec.Disabled || (provider != "" && spec.ID != provider) {
 			continue
 		}
 		if _, _, ok := reg.Profile(spec.ID, profile); ok {
-			return spec.ID, nil
+			matches = append(matches, spec.ID)
+			continue
 		}
 		profiles := reg.AllProfiles(spec.ID)
 		if len(profiles) == 0 {
@@ -176,9 +203,5 @@ func FindProfile(
 			names = append(names, string(spec.ID)+"·"+string(p.ID))
 		}
 	}
-	known := "none"
-	if len(names) > 0 {
-		known = strings.Join(names, ", ")
-	}
-	return "", fmt.Errorf("unknown profile %q (registry profiles: %s)", profile, known)
+	return matches, names
 }

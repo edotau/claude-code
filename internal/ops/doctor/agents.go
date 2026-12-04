@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/store/vault"
 )
@@ -33,7 +34,7 @@ func Agents(vaultPath string) []Check {
 	for _, id := range agentNames {
 		name := string(id)
 		checks = append(checks, NewCheck(name, "agent", func(ctx context.Context) []Finding {
-			return []Finding{agentBinary(ctx, name)}
+			return []Finding{agentBinary(ctx, launch.VendorBin(id))}
 		}))
 	}
 	return checks

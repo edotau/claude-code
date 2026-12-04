@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -112,10 +113,16 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 			return lf, false, nil
 		case "-h", "--help":
 			return lf, true, nil
-		case "--dry-run":
-			lf.dryRun = true
-		case "--direct":
-			lf.direct = true
+		case "--dry-run", "--direct":
+			on, err := launchBool(name, value, hasValue)
+			if err != nil {
+				return lf, false, err
+			}
+			if name == "--direct" {
+				lf.direct = on
+			} else {
+				lf.dryRun = on
+			}
 		case "--provider", "--profile", "--model", "--vault":
 			if !hasValue {
 				if i+1 >= len(args) {
@@ -131,6 +138,18 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 		}
 	}
 	return lf, false, nil
+}
+
+// launchBool reads a bare boolean flag as true and --flag=<bool> as written.
+func launchBool(name, value string, hasValue bool) (bool, error) {
+	if !hasValue {
+		return true, nil
+	}
+	on, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s=%q: want true or false", name, value)
+	}
+	return on, nil
 }
 
 func (lf *launchFlags) set(name, value string) {
@@ -254,18 +273,26 @@ func launchAccess(ctx context.Context, r route.Resolved, vaultPath string) (laun
 	}
 	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil)}
 	if r.ViaProxy {
-		if src.ProxyRoot, src.Minter, err = proxyMinter(ctx, store); err != nil {
+		if src.ProxyRoot, src.Minter, err = proxyMinter(ctx, store, vaultPath); err != nil {
 			return launch.Access{}, err
 		}
 	}
 	return launch.Resolve(ctx, r, src)
 }
 
-// proxyMinter reuses a healthy daemon or starts one, and signs with the same router secret the daemon verifies with.
-func proxyMinter(ctx context.Context, store *vault.Store) (string, launch.Minter, error) {
+// proxyMinter signs with the default vault's router secret even under --vault: the daemon runs on the default vault.
+func proxyMinter(ctx context.Context, store *vault.Store, vaultPath string) (string, launch.Minter, error) {
 	addr, err := ensureProxy(ctx)
 	if err != nil {
 		return "", nil, fmt.Errorf("proxy: %w", err)
+	}
+	if defaultVaultPath(vaultPath) != defaultVaultPath("") {
+		daemonStore, err := openVaultStore(ctx, "")
+		if err != nil {
+			return "", nil, fmt.Errorf("open the proxy daemon's vault: %w", err)
+		}
+		defer func() { _ = daemonStore.Close() }()
+		store = daemonStore
 	}
 	secret, err := auth.LoadRouterSecret(ctx, store)
 	if err != nil {

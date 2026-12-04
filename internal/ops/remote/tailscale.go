@@ -97,6 +97,9 @@ func (c *Client) tailscale(ctx context.Context, args ...string) (proc.Result, er
 
 // Apply runs a state-changing tailscale command on the caller's stdio: `up` prints a login URL, then waits.
 func (c *Client) Apply(ctx context.Context, args []string, s Streams) error {
+	if len(args) == 0 {
+		return errors.New("tailscale: no subcommand to run")
+	}
 	bin, err := c.tailscaleBinary()
 	if err != nil {
 		return err

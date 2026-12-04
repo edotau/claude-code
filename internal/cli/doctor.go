@@ -159,12 +159,16 @@ func doctorAreaNames() string {
 	return strings.Join(names, ", ")
 }
 
-// doctorOptions builds no store handle: each check opens what it reads only when it is selected and run.
+// doctorOptions holds no store handle; it copies the vault's env names so the paths check sees PLANS_DIR overrides.
 func doctorOptions() doctor.Options {
 	opts := doctor.Options{
 		ConfigDir: paths.ConfigDir(),
 		StateDir:  paths.StateDir(),
 		Binaries:  installedBinaries(),
+	}
+	if store, err := openVaultStore(context.Background(), ""); err == nil {
+		opts.VaultEnv, _ = store.AllEnv() // missing env only drops vault overrides from the paths rows
+		_ = store.Close()
 	}
 	opts.RepoRoot = opts.ConfigDir
 	if cwd, err := os.Getwd(); err == nil {
