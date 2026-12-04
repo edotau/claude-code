@@ -59,3 +59,22 @@ export const pack = (names: string[]): string[] => {
   return lines
 }
 
+
+// wrap breaks text into at most max lines of width columns, ending the last with … when text runs past it.
+export const wrap = (text: string, width: number, max: number): string[] => {
+  const out: string[] = []
+  let cur = ''
+  for (const word of text.split(' ')) {
+    if (cur && cur.length + 1 + word.length > width) {
+      out.push(cur)
+      cur = ''
+    }
+    cur = cur ? `${cur} ${word}` : word.slice(0, width)
+  }
+  if (cur) out.push(cur)
+  if (out.length <= max) return out
+  const kept = out.slice(0, max)
+  kept[max - 1] = `${kept[max - 1]!.slice(0, width - 1)}…`
+
+  return kept
+}

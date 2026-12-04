@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Row, Snapshot } from '../types'
-import { age, clip, line, pack, plain, shorten, strings } from './text'
+import { WIDTH, age, clip, line, pack, plain, shorten, strings, wrap } from './text'
 
 const snapshot = atom({ plugin: 'agents-band', key: 'snapshot' } as const, null)
 const isHidden = atom({ plugin: 'agents-band', key: 'isHidden' } as const, false)
@@ -16,8 +16,9 @@ const SLACK_MS = 500
 const MAX_ROWS = 8
 const HELD_SHOWN = 5
 const FREE_SHOWN = 20
+const TASK_LINES = 3
 
-type Dispatch = { id?: string; agent?: string; route?: string; duration?: string; lastSignal?: string; live?: string; status?: string; task?: string; quiet?: boolean; files?: unknown; note?: unknown }
+type Dispatch = { id?: string; agent?: string; model?: string; route?: string; duration?: string; lastSignal?: string; live?: string; status?: string; task?: string; quiet?: boolean; files?: unknown; note?: unknown }
 type Leg = { id?: string; type?: string; description?: string; status?: string; dispatches?: Dispatch[]; activity?: { tool?: string }; files?: unknown }
 type Phase = { name?: string; agents?: Leg[] }
 type Flow = { name?: string; id?: string; status?: string; phases?: Phase[] }
@@ -62,8 +63,17 @@ const what = (leg: Leg | undefined, d: Dispatch | undefined): string => {
   return task.slice(0, 60)
 }
 
-// Raw rows carry full paths in `held`; finish() turns them into details once every path is known.
-type Raw = Row & { held: string[]; note: string }
+// Raw rows carry full paths in `held` and the job's own lines in `info`; finish() turns them into details.
+type Raw = Row & { held: string[]; note: string; info: string[] }
+
+// infoOf is what a row opens to beyond its own line: the whole task when the row shows less, then model, route and id.
+const infoOf = (leg: Leg | undefined, d: Dispatch | undefined, shown: string): string[] => {
+  const whole = plain(d && d.task) || plain(leg && leg.description).replace(/^[a-z0-9.-]+:\s+/i, '')
+  const task = whole !== '' && whole !== shown ? wrap(whole, WIDTH - 8, TASK_LINES) : []
+  const meta = [plain(d && d.model), routeOf(d), plain(d && d.id)].filter(x => x !== '').join(' · ')
+
+  return [...task, ...(meta ? [meta] : [])]
+}
 
 type Tally = { rows: Raw[]; running: number; quiet: number; byRoute: Map<string, number>; seen: Set<string> }
 
@@ -77,7 +87,8 @@ const addLeg = (t: Tally, leg: Leg | undefined, d: Dispatch | undefined, nowMs: 
   const flags = (held.length ? `${held.length}f ` : '') + (note ? '✎ ' : '')
   const right = [plain(d && d.duration), life].filter(x => x !== '').join(' · ')
   const id = plain(d && d.id) || plain(leg && leg.id) || String(t.rows.length)
-  t.rows.push({ key: `leg:${id}`, text: line(`${indent}◯ ${agent.padEnd(7)} ${flags}${what(leg, d)}`, right), isQuiet, isHead: false, details: [], held, note })
+  const shown = what(leg, d)
+  t.rows.push({ key: `leg:${id}`, text: line(`${indent}◯ ${agent.padEnd(7)} ${flags}${shown}`, right), isQuiet, isHead: false, details: [], held, note, info: infoOf(leg, d, shown) })
   t.running += 1
   if (isQuiet) t.quiet += 1
   t.byRoute.set(route, (t.byRoute.get(route) || 0) + 1)
@@ -90,9 +101,10 @@ const liveDispatch = (leg: Leg): Dispatch | undefined => (leg.dispatches || []).
 const finish = (t: Tally, notes: string[], free: string[]): Row[] => {
   const short = shorten([...t.rows.flatMap(r => r.held), ...free])
   const name = (p: string): string => short.get(p) || p
-  const rows: Row[] = t.rows.map(({ held, note, ...r }) => ({
+  const rows: Row[] = t.rows.map(({ held, note, info, ...r }) => ({
     ...r,
     details: [
+      ...info,
       ...(held.length ? [`files: ${held.slice(0, HELD_SHOWN).map(name).join(' ')}${held.length > HELD_SHOWN ? ` (+${held.length - HELD_SHOWN})` : ''}`] : []),
       ...(note ? [`note: ${note}`] : []),
     ],
@@ -121,7 +133,7 @@ const summarize = (tree: Tree, nowMs: number): Snapshot => {
       const legs = (w.phases || []).flatMap(p => (p.agents || []).map(a => ({ a, phase: plain(p.name).replace(/^\W+/, '') })))
       const live = legs.filter(l => l.a.status === 'running')
       const done = legs.length - live.length
-      t.rows.push({ key: `flow:${plain(w.id) || plain(w.name)}`, text: `  workflow ${plain(w.name) || plain(w.id)}: ${live[0] ? live[0].phase : 'between phases'} (${done}/${legs.length} legs done)`, isQuiet: false, isHead: true, details: [], held: [], note: '' })
+      t.rows.push({ key: `flow:${plain(w.id) || plain(w.name)}`, text: `  workflow ${plain(w.name) || plain(w.id)}: ${live[0] ? live[0].phase : 'between phases'} (${done}/${legs.length} legs done)`, isQuiet: false, isHead: true, details: [], held: [], note: '', info: [] })
       for (const l of live) addLeg(t, l.a, liveDispatch(l.a), nowMs, '    ')
     }
   }
