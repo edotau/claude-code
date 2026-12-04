@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,7 +13,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/driver/claude"
@@ -48,8 +46,9 @@ func NewAgentsVerb() Verb {
 }
 
 var agentsValueFlags = []string{
-	"agent", "provider", "profile", "model", "runner", "tier", "ability", "format", "dir", "workdir",
-	"timeout", "from", "type", "to", "text", "limit",
+	"agent", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
+	"ability", "format", "dir", "workdir", "timeout", "role", "parent", "session", "vault",
+	"dispatch-id", "from", "type", "to", "text", "limit",
 }
 
 func runAgents(ctx context.Context, args []string, streams IO) int {
@@ -360,16 +359,24 @@ func (f *abilityFlag) Set(raw string) error {
 }
 
 type dispatchFlags struct {
-	rf        resolveFlags
-	agent     string
-	workdir   string
-	dryRun    bool
-	abilities abilityFlag
+	rf         resolveFlags
+	agent      string
+	workdir    string
+	role       string
+	parent     string
+	session    string
+	dispatchID string
+	timeout    time.Duration
+	tools      bool
+	background bool
+	dryRun     bool
+	abilities  abilityFlag
 }
 
 const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M]\n" +
-	"       [--runner R] [--tier T] [--ability K[=V]]... [--workdir D] [--dry-run]\n" +
-	"       [--format text|json] -- <task>"
+	"       [--runner R] [--tier T] [--effort E] [--fallback M] [--role R] [--parent ID]\n" +
+	"       [--timeout D] [--background] [--direct] [--tools=true|false] [--workdir D]\n" +
+	"       [--ability K[=V]]... [--dry-run] [--format text|json] -- <task|->"
 
 func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs := flag.NewFlagSet("agents dispatch", flag.ContinueOnError)
@@ -380,6 +387,18 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.rf.model, "model", "", "plain model ID or alias")
 	fs.StringVar(&df.rf.runner, "runner", "", "execution runner (cli|pi|serve|sdk|http|auto)")
 	fs.StringVar(&df.rf.tier, "tier", "", "routing tier (fast|standard|deep|frontier)")
+	fs.StringVar(&df.rf.effort, "effort", "", "reasoning effort (minimal|low|medium|high|xhigh)")
+	fs.StringVar(&df.rf.pool, "pool", "", "routing pool (auto|claude|native|hybrid|databricks)")
+	fs.StringVar(&df.rf.fallback, "fallback", "", "fallback mode (none|pin|agents|all)")
+	fs.StringVar(&df.rf.vaultPath, "vault", "", "vault database path")
+	fs.BoolVar(&df.rf.direct, "direct", false, "require direct credential exposure")
+	fs.StringVar(&df.role, "role", "", "dispatch role label")
+	fs.StringVar(&df.parent, "parent", "", "parent dispatch ID (default: CLAUDE_CODE_DISPATCH_ID)")
+	fs.StringVar(&df.session, "session", "", "resume an existing vendor session ID")
+	fs.StringVar(&df.dispatchID, "dispatch-id", "", "internal: pre-assigned dispatch ID")
+	fs.DurationVar(&df.timeout, "timeout", 0, "wall-clock deadline for the dispatch")
+	fs.BoolVar(&df.tools, "tools", true, "allow the agent to call tools")
+	fs.BoolVar(&df.background, "background", false, "start detached and return the dispatch ID")
 	fs.Var(&df.abilities, "ability", "ability K[=via]; via is harness (default), native or an agent")
 	fs.StringVar(&df.workdir, "workdir", "", "working directory of the run (default: current directory)")
 	fs.BoolVar(&df.dryRun, "dry-run", false, "print the RoutePlan and every AbilityPlan, run nothing")
@@ -402,7 +421,11 @@ func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
 	if code != -1 {
 		return code
 	}
-	df.rf.task = strings.TrimSpace(strings.Join(pos, " "))
+	task, err := readDispatchTask(pos, streams.In)
+	if err != nil {
+		return failRuntime(streams, "agents dispatch", err)
+	}
+	df.rf.task = task
 	if df.rf.task == "" || (df.rf.format != "text" && df.rf.format != "json") {
 		usageLine(agentsDispatchLine)(streams.Err)
 		return ExitUsage
@@ -423,6 +446,9 @@ func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
 	}
 	if planErr != nil || len(plan.Hops) == 0 {
 		return failRuntime(streams, "agents dispatch", fmt.Errorf("no route: %s", firstNonEmpty(plan.Reason, "no hop")))
+	}
+	if df.background {
+		return launchBackgroundDispatch(streams, preview, df)
 	}
 	return execDispatch(ctx, streams, reg, preview, df)
 }
@@ -508,44 +534,18 @@ func newDispatchID(agent route.AgentID, now time.Time) ids.DispatchID {
 	return ids.DispatchID(now.UTC().Format(dispatchStampLayout) + "-" + string(agent))
 }
 
-// dispatchRun is one supervised task: the plan's hops in order, in workdir, with this process's environment.
-type dispatchRun struct {
-	plan      route.RoutePlan
-	abilities []subagents.AbilityPlan
-	workdir   string
-	prompt    string
-	tools     bool
-}
-
-func runDispatch(ctx context.Context, reg *drivers.Registry, run dispatchRun) (dispatchexec.Result, error) {
-	hops := make([]route.Resolved, 0, len(run.plan.Hops))
-	for _, hop := range run.plan.Hops {
-		hops = append(hops, hop.Route)
-	}
-	if len(hops) == 0 {
-		return dispatchexec.Result{}, fmt.Errorf("no route: %s", firstNonEmpty(run.plan.Reason, "no hop"))
-	}
-	spec := subagents.LaunchSpec{
-		Trace:  subagents.Trace{Dispatch: newDispatchID(hops[0].Agent, time.Now())},
-		Route:  hops[0],
-		Prompt: run.prompt, Workdir: run.workdir, Env: os.Environ(), Tools: run.tools, Abilities: run.abilities,
-	}
-	return dispatchexec.New(dispatchDir(), reg, nil).WithPrepare(prepareDispatchHop).Run(ctx, spec, hops)
-}
-
 func execDispatch(
 	ctx context.Context, streams IO, reg *drivers.Registry, preview dispatchPreview, df dispatchFlags,
 ) int {
-	workdir := df.workdir
-	if workdir == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return failRuntime(streams, "agents dispatch", err)
-		}
-		workdir = cwd
+	workdir, err := resolveDispatchWorkdir(df.workdir)
+	if err != nil {
+		return failRuntime(streams, "agents dispatch", err)
 	}
 	res, runErr := runDispatch(ctx, reg, dispatchRun{
-		plan: preview.Plan, abilities: preview.Abilities, workdir: workdir, prompt: df.rf.task, tools: true,
+		plan: preview.Plan, abilities: preview.Abilities, workdir: workdir, prompt: df.rf.task,
+		role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
+		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID),
+		timeout: df.timeout, tools: df.tools,
 	})
 	if runErr != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", runErr)

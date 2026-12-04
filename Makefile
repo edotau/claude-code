@@ -131,7 +131,8 @@ build: install  # (dev) install + format + audit; SKIP_AUDIT=1 skips the audit
 # Optional steps after `claude-code install` only warn: install itself has already succeeded.
 install:  ## Build, install, seed settings if absent (INSTALL_DIR, CONFIG_DIR); FORCE=1 wipes and reinstalls all, settings too (backup kept)
 	@$(MAKE) --no-print-directory $(if $(FORCE_ON),clean) compile rtk
-	@$(RUN) install $(if $(FORCE_ON),--force) --root "$(CURDIR)" --bin-dir "$(INSTALL_DIR)" --config-dir "$(CONFIG_DIR)"
+	@$(RUN) install $(if $(FORCE_ON),--force) --root "$(CURDIR)" --bin-dir "$(INSTALL_DIR)" --config-dir "$(CONFIG_DIR)" \
+		$$( [ "$$(uname)" = Darwin ] && security find-identity -p codesigning 2>/dev/null | grep -q '"$(CODESIGN_ID)"' && printf '%s %s' --codesign "$(CODESIGN_ID)" || true )
 	@$(if $(DEV_TOOLS_ON),install_dev_tool() { \
 		local tool="$$1" pkg="$$2" version="$$3" installed; \
 		if [ -z "$(FORCE_ON)" ] && installed="$$(command -v "$$tool")" && $(GO) version -m "$$installed" 2>/dev/null | \

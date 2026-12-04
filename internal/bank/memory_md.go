@@ -114,6 +114,18 @@ func RenderIndex(idx memo.NoteIndex, maxRows int) string {
 // oneLine folds a description onto one line so a pointer never spans two.
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+// manualTailMarker separates the generated pointer index from owner-maintained text below it.
+const manualTailMarker = "<!-- end of generated text -->"
+
+// preserveManualTail keeps owner-maintained text from manualTailMarker onward when rewriting MEMORY.md.
+func preserveManualTail(want, existing string) string {
+	idx := strings.Index(existing, manualTailMarker)
+	if idx < 0 {
+		return want
+	}
+	return strings.TrimRight(want, "\n") + "\n\n" + existing[idx:]
+}
+
 // WriteIndex regenerates MEMORY.md and reports whether its bytes changed; an unchanged file is not rewritten.
 // It takes the bank lock so the file is built from the database as one writer left it; when the context ends
 // while another writer holds the lock it writes nothing and returns false with a nil error.
@@ -132,8 +144,11 @@ func (s *Store) WriteIndex(ctx context.Context, maxRows int) (bool, error) {
 	}
 	want := RenderIndex(idx, maxRows)
 	target := filepath.Join(s.dir, IndexFile)
-	if have, err := os.ReadFile(target); err == nil && string(have) == want {
-		return false, nil
+	if have, err := os.ReadFile(target); err == nil {
+		want = preserveManualTail(want, string(have))
+		if string(have) == want {
+			return false, nil
+		}
 	}
 	if err := fsx.WriteAtomic(target, []byte(want), 0o644); err != nil {
 		return false, fmt.Errorf("bank: write %s: %w", target, err)

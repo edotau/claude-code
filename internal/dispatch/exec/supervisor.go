@@ -85,13 +85,14 @@ type Result struct {
 
 // dispatchRun holds the state of one Run call.
 type dispatchRun struct {
-	sup      *Supervisor
-	spec     subagents.LaunchSpec
-	rec      subagents.Dispatch
-	log      *os.File
-	scrub    *redact.Scrubber // nil when the dispatch has nothing to mask
-	deadline time.Time
-	ioErrs   []error
+	sup       *Supervisor
+	spec      subagents.LaunchSpec
+	rec       subagents.Dispatch
+	log       *os.File
+	scrub     *redact.Scrubber // nil when the dispatch has nothing to mask
+	deadline  time.Time
+	lastSaved time.Time
+	ioErrs    []error
 }
 
 // Run supervises spec over hops in order; its error reports record I/O only, and Result is valid either way.

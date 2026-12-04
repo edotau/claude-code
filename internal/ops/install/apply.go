@@ -49,6 +49,8 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		err = codesign(ctx, o.CodesignID, s)
 	case KindSettings:
 		err = seedSettings(ctx, o, s)
+	case KindHooks:
+		err = syncGeminiHooks(o, s)
 	case KindLink:
 		err = link(s)
 	}

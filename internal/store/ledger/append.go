@@ -4,13 +4,17 @@ package ledger
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
@@ -93,8 +97,8 @@ func readLinesFrom(r *bufio.Reader, cur int64, fn func(meter.UsageRow, int64) er
 			cur = next
 			continue
 		}
-		var row meter.UsageRow
-		if err := json.Unmarshal(trimmed, &row); err != nil {
+		row, err := decodeLine(trimmed)
+		if err != nil {
 			return cur, fmt.Errorf("ledger: decode row at %d: %w", cur, err)
 		}
 		if fn != nil {
@@ -104,6 +108,66 @@ func readLinesFrom(r *bufio.Reader, cur int64, fn func(meter.UsageRow, int64) er
 		}
 		cur = next
 	}
+}
+
+// legacyRow matches pre-cutover flat ledger.jsonl entries that lacked id, at, and nested usage.
+type legacyRow struct {
+	Schema       int       `json:"schema"`
+	TS           time.Time `json:"ts"`
+	Provider     string    `json:"provider"`
+	Profile      string    `json:"profile"`
+	Agent        string    `json:"agent"`
+	Model        string    `json:"model"`
+	Session      string    `json:"session"`
+	Dispatch     string    `json:"dispatch"`
+	Input        int64     `json:"input"`
+	Output       int64     `json:"output"`
+	CacheRead    int64     `json:"cache_read"`
+	CacheWrite   int64     `json:"cache_write"`
+	CacheWrite1h int64     `json:"cache_write_1h"`
+	TotalMS      int64     `json:"total_ms"`
+	CostUSD      float64   `json:"cost_usd"`
+}
+
+func decodeLine(trimmed []byte) (meter.UsageRow, error) {
+	var row meter.UsageRow
+	if err := json.Unmarshal(trimmed, &row); err != nil {
+		return meter.UsageRow{}, err
+	}
+	if row.ID != "" || !row.Timestamp.IsZero() {
+		return row, nil
+	}
+	return decodeLegacyRow(trimmed, row)
+}
+
+func decodeLegacyRow(trimmed []byte, fallback meter.UsageRow) (meter.UsageRow, error) {
+	var leg legacyRow
+	if err := json.Unmarshal(trimmed, &leg); err != nil || leg.TS.IsZero() {
+		return fallback, nil
+	}
+	sum := sha256.Sum256(trimmed)
+	billing := meter.BillingUnknown
+	var spend meter.Spend
+	if leg.CostUSD > 0 {
+		billing = meter.BillingAPI
+		spend = meter.Spend{Billing: billing, USDMicros: meter.MicroUSD(math.Round(leg.CostUSD * 1e6))}
+	}
+	return meter.UsageRow{
+		Schema:     max(leg.Schema, SchemaVersion),
+		ID:         "legacy:" + hex.EncodeToString(sum[:8]),
+		Timestamp:  leg.TS.UTC(),
+		Source:     meter.SourceProxy,
+		Agent:      leg.Agent,
+		Provider:   leg.Provider,
+		Profile:    leg.Profile,
+		Model:      leg.Model,
+		Billing:    billing,
+		Usage:      meter.Usage{InputTokens: leg.Input, OutputTokens: leg.Output, CacheReadTokens: leg.CacheRead, CacheWriteTokens: leg.CacheWrite + leg.CacheWrite1h, Requests: 1},
+		Spend:      spend,
+		Dispatch:   ids.DispatchID(leg.Dispatch),
+		SessionID:  leg.Session,
+		DurationMS: leg.TotalMS,
+	}, nil
 }
 
 func normalizeRow(row meter.UsageRow) meter.UsageRow {

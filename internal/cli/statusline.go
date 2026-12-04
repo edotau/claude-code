@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"io"
+	"os"
 
 	"github.com/edotau/claude-code/internal/ops/statusline"
 	"github.com/edotau/claude-code/internal/platform/ansi"
@@ -22,8 +23,9 @@ func NewStatuslineVerb() Verb {
 func runStatusline(ctx context.Context, args []string, streams IO) int {
 	fs := flag.NewFlagSet("statusline", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	cols := fs.Int("cols", 0, "column budget (default: $COLUMNS, else 120)")
-	pos, code := parseFlags(fs, args, streams, usageLine("claude-code statusline [--cols N] < input.json"))
+	cols := fs.Int("cols", 0, "column budget for --compact (default: $COLUMNS, else 120)")
+	compact := fs.Bool("compact", false, "the one-line model, context, spend and proxy layout")
+	pos, code := parseFlags(fs, args, streams, usageLine("claude-code statusline [--compact [--cols N]] < input.json"))
 	if code != -1 {
 		return code
 	}
@@ -35,8 +37,12 @@ func runStatusline(ctx context.Context, args []string, streams IO) int {
 	if err != nil {
 		in = statusline.Input{}
 	}
-	state := statusline.Read(ctx, paths.StateDir())
-	line := statusline.RenderWithTheme(in, state, statusline.ResolveColumns(*cols), ansi.ThemeFor(streams.Out))
+	// Claude Code reads the statusline through a pipe, so colour stays on unless NO_COLOR is set.
+	line := statusline.RenderGradient(in, os.Getenv("NO_COLOR") == "")
+	if *compact {
+		state := statusline.Read(ctx, paths.StateDir())
+		line = statusline.RenderWithTheme(in, state, statusline.ResolveColumns(*cols), ansi.ThemeFor(streams.Out))
+	}
 	if _, err := io.WriteString(streams.Out, line); err != nil {
 		return ExitRuntime
 	}

@@ -3,8 +3,11 @@ package install
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/edotau/claude-code/internal/assets"
 )
 
 type hookCommand struct {
@@ -22,20 +25,21 @@ type statusLine struct {
 	Padding int    `json:"padding"`
 }
 
-type seedDoc struct {
-	Hooks      map[string][]hookGroup `json:"hooks,omitempty"`
-	StatusLine statusLine             `json:"statusLine"`
-}
-
-// SeedDocument builds the starter settings.json; a path under home is written as "$HOME/..." so no user name is in it.
+// SeedDocument builds the starter settings.json from the embedded template, then sets hooks and the statusline to
+// the installed binaries; a path under home is written as "$HOME/..." so no user name is in it.
 func SeedDocument(hookBin, harnessBin, home string, events []string) ([]byte, error) {
-	doc := seedDoc{StatusLine: statusLine{Type: "command", Command: shellPath(harnessBin, home) + " statusline"}}
-	if len(events) > 0 {
-		doc.Hooks = make(map[string][]hookGroup, len(events))
+	doc := map[string]any{}
+	if err := json.Unmarshal(assets.SettingsTemplate(), &doc); err != nil {
+		return nil, fmt.Errorf("settings template: %w", err)
 	}
-	for _, ev := range events {
-		cmd := hookCommand{Type: "command", Command: shellPath(hookBin, home) + " " + ev}
-		doc.Hooks[ev] = []hookGroup{{Hooks: []hookCommand{cmd}}}
+	doc["statusLine"] = statusLine{Type: "command", Command: shellPath(harnessBin, home) + " statusline"}
+	if len(events) > 0 {
+		hooks := make(map[string][]hookGroup, len(events))
+		for _, ev := range events {
+			cmd := hookCommand{Type: "command", Command: shellPath(hookBin, home) + " " + ev}
+			hooks[ev] = []hookGroup{{Hooks: []hookCommand{cmd}}}
+		}
+		doc["hooks"] = hooks
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

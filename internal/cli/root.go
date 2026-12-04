@@ -128,6 +128,12 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 		return ExitOK
 	case "menu", "--menu":
 		return a.runMenu(ctx, first == "--menu", args[1:], streams)
+	case "theme":
+		if len(args) > 1 && args[1] == "statusline" {
+			if v, ok := a.byName["statusline"]; ok {
+				return v.Run(ctx, args[2:], streams)
+			}
+		}
 	case "version", "--version", "-v":
 		stamp := paths.BuildStamp
 		if stamp == "" {
@@ -168,7 +174,7 @@ func (a *App) menuItems(includeBuiltins bool) []menu.Item {
 			seen[cat.Command] = true
 		}
 	}
-	// Uncataloged verbs (vendor launchers, tailscale, completion) stay out of -h and the printed menu; the picker keeps them.
+	// Uncataloged verbs stay out of -h and the printed menu; the picker keeps them.
 	for _, v := range a.verbs {
 		if !includeBuiltins && !seen[v.Name] {
 			items = append(items, menu.Item{Command: v.Name, Summary: v.Summary})

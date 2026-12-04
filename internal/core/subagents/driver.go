@@ -21,6 +21,7 @@ type LaunchSpec struct {
 	Live         bool             `json:"live"`
 	Budget       meter.BudgetSpec `json:"budget,omitzero"`
 	Abilities    []AbilityPlan    `json:"abilities,omitempty"`
+	Role         BriefRole        `json:"role,omitempty"`
 	SessionID    string           `json:"session_id,omitempty"`
 	OutputSchema []byte           `json:"output_schema,omitempty"`
 	Attach       []string         `json:"attach,omitempty"`

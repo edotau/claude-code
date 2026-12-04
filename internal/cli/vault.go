@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"sort"
 	"strings"
@@ -586,18 +587,62 @@ func runVaultImport(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&fromPath, "from", "", "source vault database path")
 	fs.StringVar(&namesRaw, "names", "", "comma-separated entry names to import")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
+	var envFile string
+	fs.StringVar(&envFile, "env-file", "", "seal every NAME=value line of a .env file as a secret")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
 		fmt.Fprintln(w, "Usage: claude-code vault import --from <src-vault.db> [--names a,b] [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "       claude-code vault import --env-file <.env> [--path <db>]")
 	})
 	if code != -1 {
 		return code
+	}
+	if envFile != "" && fromPath == "" && len(pos) == 0 {
+		return execVaultImportEnv(ctx, defaultVaultPath(dbPath), envFile, streams)
 	}
 	if fromPath == "" || len(pos) > 0 || (format != "text" && format != "json") {
 		fmt.Fprintln(streams.Err, "claude-code vault import: require --from <src-vault.db>")
 		return ExitUsage
 	}
 	return execVaultImport(ctx, defaultVaultPath(dbPath), fromPath, splitCSV(namesRaw), format, streams)
+}
+
+// execVaultImportEnv seals each NAME=value line of a .env file (the old harness's `vault export` output) as a secret;
+// blank lines, # comments and an "export " prefix are skipped, and one pair of surrounding quotes is removed.
+func execVaultImportEnv(ctx context.Context, dstPath, envFile string, streams IO) int {
+	raw, err := os.ReadFile(envFile)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault import: %v\n", err)
+		return ExitRuntime
+	}
+	store, err := openVaultStore(ctx, dstPath)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault import: %v\n", err)
+		return ExitRuntime
+	}
+	defer func() { _ = store.Close() }()
+	n := 0
+	for i, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimPrefix(strings.TrimSpace(line), "export ")
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		name, val, ok := strings.Cut(line, "=")
+		if name = strings.TrimSpace(name); !ok || name == "" {
+			fmt.Fprintf(streams.Err, "claude-code vault import: %s:%d: not NAME=value, skipped\n", envFile, i+1)
+			continue
+		}
+		if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+			val = val[1 : len(val)-1]
+		}
+		if err := store.SetSecret(ctx, name, val); err != nil {
+			fmt.Fprintf(streams.Err, "claude-code vault import: %s: %v\n", name, err)
+			return ExitRuntime
+		}
+		n++
+	}
+	fmt.Fprintf(streams.Out, "imported %d secret(s) from %s\n", n, envFile)
+	return ExitOK
 }
 
 func execVaultImport(ctx context.Context, dstPath, srcPath string, names []string, format string, streams IO) int {

@@ -170,6 +170,7 @@ func (r *dispatchRun) take(m subagents.StreamMsg, st *stream) {
 	}
 	if m.Usage != nil {
 		st.usage = st.usage.Add(*m.Usage)
+		r.saveUsage(st.usage, m.Timestamp)
 	}
 	if m.SessionID != "" {
 		st.session = m.SessionID

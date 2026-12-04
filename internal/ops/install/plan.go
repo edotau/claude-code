@@ -33,6 +33,7 @@ const (
 	KindBuild    Kind = "build"
 	KindCodesign Kind = "codesign"
 	KindSettings Kind = "settings"
+	KindHooks    Kind = "hooks"
 	KindLink     Kind = "link"
 )
 
@@ -62,17 +63,18 @@ type Link struct {
 
 // Options points the install at any directories.
 type Options struct {
-	Root        string   // repository being installed
-	BinDir      string   // receives one executable per binary
-	ConfigDir   string   // receives a starter settings.json when none exists
-	CodesignID  string   // macOS only; empty skips signing
-	Binaries    []Binary // default is the three harness binaries under their installed names
-	Links       []Link
-	Replace     bool   // replace targets that belong to another install
-	Force       bool   // rewrite every target this install owns, settings.json included (backed up first)
-	BackupDir   string // receives the previous settings.json before Force rewrites it
-	GoCommand   string
-	SeedContent []byte // default is generated: hook bindings from the hook binary plus the status line
+	Root            string   // repository being installed
+	BinDir          string   // receives one executable per binary
+	ConfigDir       string   // receives a starter settings.json when none exists
+	CodesignID      string   // macOS only; empty skips signing
+	Binaries        []Binary // default is the three harness binaries under their installed names
+	Links           []Link
+	Replace         bool   // replace targets that belong to another install
+	Force           bool   // rewrite every target this install owns, settings.json included (backed up first)
+	BackupDir       string // receives the previous settings.json before Force rewrites it
+	GoCommand       string
+	SeedContent     []byte // default is generated: hook bindings from the hook binary plus the status line
+	GeminiHooksPath string // optional Antigravity hooks.json; synced when its parent directory exists
 }
 
 func (o Options) binaries() []Binary {
@@ -100,6 +102,9 @@ func Plan(o Options) []Step {
 		steps = append(steps, planBuild(o, b)...)
 	}
 	steps = append(steps, planSettings(o))
+	if hs, ok := planGeminiHooks(o); ok {
+		steps = append(steps, hs)
+	}
 	return append(steps, PlanLinks(o.Root, o.Links, o.Replace)...)
 }
 

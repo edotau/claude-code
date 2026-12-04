@@ -79,17 +79,20 @@ func fillInstallDefaults(a *installArgs) error {
 		}
 		a.opts.Root = root
 	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
 	if a.opts.BinDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
 		a.opts.BinDir = filepath.Join(home, ".local", "bin")
 	}
 	if a.opts.ConfigDir == "" {
 		a.opts.ConfigDir = paths.ConfigDir()
 	}
 	a.opts.BackupDir = filepath.Join(a.opts.ConfigDir, "state", "backups", "settings")
+	if a.opts.ConfigDir == filepath.Join(home, ".claude") {
+		a.opts.GeminiHooksPath = filepath.Join(home, ".gemini", "config", "hooks.json")
+	}
 	return nil
 }
 

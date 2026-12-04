@@ -21,19 +21,64 @@ type specificOutput struct {
 	UpdatedToolOutput string          `json:"updatedToolOutput,omitempty"`
 }
 
-// Render returns one JSON line; a result with no effect renders as "{}", which every agent reads as "continue".
+// RenderFor formats res for the calling agent dialect (HARNESS_HOOK_AGENT); empty/claude uses Claude Code JSON.
+func RenderFor(agent string, res Result) ([]byte, error) {
+	switch agent {
+	case "gemini":
+		return renderGemini(res)
+	case "copilot":
+		return renderCopilot(res)
+	default:
+		return Render(res)
+	}
+}
+
+// renderGemini matches Antigravity's hook dialect: silent PreToolUse allow, {} PostToolUse, injectSteps on start.
+func renderGemini(res Result) ([]byte, error) {
+	switch res.Event {
+	case event.PreToolUse:
+		return nil, nil // silent so Antigravity's own gate decides; "{}" is treated as an empty deny decision
+	case event.PostToolUse:
+		return []byte("{}\n"), nil
+	case event.SessionStart:
+		msg := res.AdditionalContext
+		if msg == "" {
+			msg = res.SystemMessage
+		}
+		if msg == "" {
+			return nil, nil
+		}
+		doc := map[string]any{"injectSteps": []any{map[string]any{"systemMessage": map[string]any{"systemMessage": msg}}}}
+		return encodeLine(doc, res.Event)
+	default:
+		return nil, nil
+	}
+}
+
+func renderCopilot(res Result) ([]byte, error) {
+	if res.AdditionalContext == "" {
+		return nil, nil
+	}
+	return encodeLine(map[string]any{"additionalContext": res.AdditionalContext}, res.Event)
+}
+
+func encodeLine(doc any, ev event.HookEvent) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(doc); err != nil {
+		return nil, fmt.Errorf("render %s hook reply: %w", ev, err)
+	}
+	return buf.Bytes(), nil
+}
+
+// Render returns one JSON line; a result with no effect renders as "{}", which Claude Code reads as "continue".
 func Render(res Result) ([]byte, error) {
 	doc := reply{SystemMessage: res.SystemMessage}
 	if specific, ok := specificFor(res); ok {
 		doc.HookSpecificOutput = &specific
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false) // keep rewritten shell commands readable: && and < stay literal
-	if err := enc.Encode(doc); err != nil {
-		return nil, fmt.Errorf("render %s hook reply: %w", res.Event, err)
-	}
-	return buf.Bytes(), nil
+	return encodeLine(doc, res.Event)
 }
 
 // specificFor emits hookSpecificOutput only for events whose schema has it; elsewhere it fails vendor validation.

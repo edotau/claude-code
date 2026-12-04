@@ -42,14 +42,27 @@ type CostInput struct {
 	TotalDurationMS int64   `json:"total_duration_ms,omitempty"`
 }
 
+// RateWindowInput is one rate-limit window; ResetsAt is a Unix time in seconds.
+type RateWindowInput struct {
+	UsedPercentage *float64 `json:"used_percentage"`
+	ResetsAt       int64    `json:"resets_at"`
+}
+
+// RateLimitsInput carries the subscription rate-limit windows Claude Code reports.
+type RateLimitsInput struct {
+	SevenDay *RateWindowInput `json:"seven_day"`
+}
+
 // Input represents the decoded Claude Code statusline JSON read from standard input.
 type Input struct {
 	SessionID      string             `json:"session_id,omitempty"`
+	CWD            string             `json:"cwd,omitempty"`
 	TranscriptPath string             `json:"transcript_path,omitempty"`
 	Model          ModelInput         `json:"model"`
 	Workspace      WorkspaceInput     `json:"workspace"`
 	ContextWindow  ContextWindowInput `json:"context_window"`
 	Cost           CostInput          `json:"cost,omitempty"`
+	RateLimits     RateLimitsInput    `json:"rate_limits"`
 }
 
 // DecodeInput reads and unmarshals a Claude Code statusline JSON payload from r.

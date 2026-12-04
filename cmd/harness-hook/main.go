@@ -21,19 +21,27 @@ func main() {
 
 // run writes stdout exactly once, at the end, so the recover path can never follow a partial document.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
-	defer func() {
-		if p := recover(); p != nil {
-			warn(stderr, "panic: %v", p)
-			emit(stdout, stderr, []byte(emptyReply))
-		}
-	}()
+	agent := os.Getenv("HARNESS_HOOK_AGENT")
 	eventName := ""
 	if len(args) > 0 {
 		eventName = args[0]
 	}
+	defer func() {
+		if p := recover(); p != nil {
+			warn(stderr, "panic: %v", p)
+			emit(stdout, stderr, emptyFor(agent, eventName))
+		}
+	}()
 	if eventName == "--events" {
 		printEvents(stdout, defaultHandlers(paths.StateDir()))
 		return
+	}
+	// Legacy settings/hooks invoke --safety-scan or --async beside the primary event; no-op avoids double runs.
+	for _, flag := range args[1:] {
+		if flag == "--safety-scan" || flag == "--async" {
+			emit(stdout, stderr, emptyFor(agent, eventName))
+			return
+		}
 	}
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
@@ -52,15 +60,29 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 			warn(stderr, "hook %s: %s", r.Module, r.Error)
 		}
 	}
-	doc, err := engine.Render(res)
+	doc, err := engine.RenderFor(agent, res)
 	if err != nil {
 		warn(stderr, "%v", err)
-		doc = []byte(emptyReply)
+		doc = emptyFor(agent, eventName)
 	}
 	emit(stdout, stderr, doc)
 }
 
+// emptyFor returns a dialect-safe no-op reply; Gemini PreToolUse requires empty stdout (not "{}").
+func emptyFor(agent, eventName string) []byte {
+	if agent == "gemini" && eventName != string(event.PostToolUse) {
+		return nil
+	}
+	if agent == "copilot" {
+		return nil
+	}
+	return []byte(emptyReply)
+}
+
 func emit(stdout, stderr io.Writer, doc []byte) {
+	if len(doc) == 0 {
+		return
+	}
 	if _, err := stdout.Write(doc); err != nil {
 		warn(stderr, "write stdout: %v", err)
 	}

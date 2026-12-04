@@ -28,11 +28,26 @@ type FetchFunc func(ctx context.Context) (Snapshot, error)
 // DispatchRow summarizes one active or recent subagent dispatch for the TUI.
 type DispatchRow struct {
 	ID       string `json:"id"`
+	Agent    string `json:"agent,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Profile  string `json:"profile,omitempty"`
+	Runner   string `json:"runner,omitempty"`
 	Role     string `json:"role,omitempty"`
 	Model    string `json:"model,omitempty"`
 	Status   string `json:"status"`
 	Tokens   int64  `json:"tokens,omitempty"`
 	Duration string `json:"duration,omitempty"`
+	Depth    int    `json:"depth,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+// SessionRow summarizes one live host Claude Code session for the TUI.
+type SessionRow struct {
+	ID         string `json:"id"`
+	PID        int    `json:"pid"`
+	CWD        string `json:"cwd,omitempty"`
+	Entrypoint string `json:"entrypoint,omitempty"`
+	Age        string `json:"age,omitempty"`
 }
 
 // LaneRow summarizes one worktree lane for the TUI.
@@ -64,6 +79,7 @@ type UsageState struct {
 type Snapshot struct {
 	Title      string        `json:"title,omitempty"`
 	UpdatedAt  time.Time     `json:"updated_at,omitempty"`
+	Sessions   []SessionRow  `json:"sessions,omitempty"`
 	Dispatches []DispatchRow `json:"dispatches,omitempty"`
 	Lanes      []LaneRow     `json:"lanes,omitempty"`
 	Health     HealthState   `json:"health,omitempty"`
@@ -171,12 +187,15 @@ func (d *Dashboard) resolvePanels(snap Snapshot) []Panel {
 	if !snap.hasDomainData() && len(d.Panels) > 0 {
 		return d.Panels
 	}
-	out := []Panel{
-		DispatchesPanel(snap.Dispatches),
+	out := []Panel{DispatchesPanel(snap.Dispatches)}
+	if len(snap.Sessions) > 0 {
+		out = append(out, SessionsPanel(snap.Sessions))
+	}
+	out = append(out,
 		LanesPanel(snap.Lanes),
 		HealthPanel(snap.Health),
 		UsagePanel(snap.Usage),
-	}
+	)
 	return append(out, snap.Panels...)
 }
 
@@ -225,7 +244,7 @@ func (d *Dashboard) width() int {
 }
 
 func (s Snapshot) hasDomainData() bool {
-	return len(s.Dispatches) > 0 || len(s.Lanes) > 0 || !s.Health.isEmpty() || !s.Usage.isEmpty()
+	return len(s.Sessions) > 0 || len(s.Dispatches) > 0 || len(s.Lanes) > 0 || !s.Health.isEmpty() || !s.Usage.isEmpty()
 }
 
 func (h HealthState) isEmpty() bool {
@@ -257,29 +276,78 @@ func writeDashboardHeader(b *strings.Builder, title string, updatedAt time.Time,
 	b.WriteString("\n\n")
 }
 
-// DispatchesPanel builds the Active Dispatches panel from dispatch rows.
+// DispatchesPanel builds the Dispatches panel from dispatch rows, highlighting selected when >= 0.
 func DispatchesPanel(rows []DispatchRow) Panel {
+	return dispatchesPanelSelected(rows, -1)
+}
+
+func dispatchesPanelSelected(rows []DispatchRow, selected int) Panel {
+	running := 0
+	for _, r := range rows {
+		if r.Status == "running" {
+			running++
+		}
+	}
 	status := "idle"
+	switch {
+	case running > 0 && len(rows) > running:
+		status = fmt.Sprintf("%d running · %d recent", running, len(rows)-running)
+	case running > 0:
+		status = fmt.Sprintf("%d running", running)
+	case len(rows) > 0:
+		status = fmt.Sprintf("%d recent", len(rows))
+	}
+	lines := make([]string, 0, len(rows))
+	for i, r := range rows {
+		prefix := "  "
+		if selected >= 0 && i == selected {
+			prefix = "▸ "
+		}
+		if selected < 0 {
+			prefix = ""
+		}
+		lines = append(lines, prefix+formatDispatchRow(r))
+	}
+	return Panel{Title: "Dispatches", Rows: lines, Status: status}
+}
+
+// SessionsPanel builds the Live Sessions panel from host Claude Code session rows.
+func SessionsPanel(rows []SessionRow) Panel {
+	status := "none"
 	if len(rows) > 0 {
-		status = fmt.Sprintf("%d active", len(rows))
+		status = fmt.Sprintf("%d live", len(rows))
 	}
 	lines := make([]string, 0, len(rows))
 	for _, r := range rows {
-		lines = append(lines, formatDispatchRow(r))
+		parts := []string{nonEmpty(r.ID, "session"), fmt.Sprintf("pid %d", r.PID)}
+		if r.Entrypoint != "" {
+			parts = append(parts, r.Entrypoint)
+		}
+		if r.CWD != "" {
+			parts = append(parts, r.CWD)
+		}
+		if r.Age != "" {
+			parts = append(parts, r.Age)
+		}
+		lines = append(lines, strings.Join(parts, "  "))
 	}
-	return Panel{Title: "Active Dispatches", Rows: lines, Status: status}
+	return Panel{Title: "Sessions", Rows: lines, Status: status}
 }
 
 func formatDispatchRow(r DispatchRow) string {
-	parts := []string{nonEmpty(r.ID, "dispatch")}
+	indent := ""
+	if r.Depth > 0 {
+		indent = strings.Repeat("  ", min(r.Depth, 4)) + "↳ "
+	}
+	parts := []string{indent + dispatchGlyph(r.Status) + " " + nonEmpty(r.ID, "dispatch")}
+	if target := dispatchTarget(r); target != "" {
+		parts = append(parts, target)
+	}
 	if r.Role != "" {
 		parts = append(parts, r.Role)
 	}
 	if r.Model != "" {
 		parts = append(parts, r.Model)
-	}
-	if r.Status != "" {
-		parts = append(parts, "["+r.Status+"]")
 	}
 	if r.Tokens > 0 {
 		parts = append(parts, fmt.Sprintf("%d tok", r.Tokens))
@@ -288,6 +356,39 @@ func formatDispatchRow(r DispatchRow) string {
 		parts = append(parts, r.Duration)
 	}
 	return strings.Join(parts, "  ")
+}
+
+func dispatchTarget(r DispatchRow) string {
+	agent := r.Agent
+	if agent != "" && r.Runner != "" && r.Runner != "cli" {
+		agent += "/" + r.Runner
+	}
+	routeLabel := r.Provider
+	if r.Profile != "" && r.Profile != r.Provider {
+		routeLabel += "·" + r.Profile
+	}
+	if agent != "" && routeLabel != "" {
+		return agent + " (" + routeLabel + ")"
+	}
+	if agent != "" {
+		return agent
+	}
+	return routeLabel
+}
+
+func dispatchGlyph(status string) string {
+	switch status {
+	case "running":
+		return "●"
+	case "ok":
+		return "✔"
+	case "failed", "lost":
+		return "✘"
+	case "canceled":
+		return "−"
+	default:
+		return "?"
+	}
 }
 
 // LanesPanel builds the Lanes panel from worktree lane rows.

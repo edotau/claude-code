@@ -26,8 +26,11 @@ func NewMemoryVerb() Verb {
 	}
 }
 
+// defaultIndexMaxRows keeps MEMORY.md under Claude Code's 200-line session context cap.
+const defaultIndexMaxRows = 180
+
 var memoryValueFlags = []string{
-	"bank", "db", "format", "repo", "project", "path", "limit", "max-bytes", "root", "max-rows",
+	"bank", "db", "format", "repo", "project", "path", "limit", "max-bytes", "root", "cwd", "trigger", "max-rows",
 	"name", "type", "about", "description",
 }
 
@@ -123,7 +126,7 @@ func execMemoryReindex(ctx context.Context, store *bank.Store, writeIndex bool, 
 	}
 	var indexChanged bool
 	if writeIndex {
-		if indexChanged, err = store.WriteIndex(ctx, 0); err != nil {
+		if indexChanged, err = store.WriteIndex(ctx, defaultIndexMaxRows); err != nil {
 			fmt.Fprintf(streams.Err, "claude-code memory reindex: %v\n", err)
 			return ExitRuntime
 		}
@@ -549,12 +552,15 @@ type memoryUpdateReport struct {
 	Stale        []memo.StaleLink `json:"stale"`
 }
 
-const memoryUpdateLine = "claude-code memory update [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]"
+const memoryUpdateLine = "claude-code memory update [--root <repo>] [--cwd <dir>] [--dream] [--trigger <name>] [--bank <dir>] [--db <path>] [--format text|json]"
 
 func runMemoryUpdate(ctx context.Context, args []string, streams IO) int {
 	var bf bankFlags
 	fs := newBankFlagSet("memory update", &bf)
 	rootFlag := fs.String("root", "", "repository root directory")
+	cwdFlag := fs.String("cwd", "", "alias for --root (LaunchAgent compatibility)")
+	_ = fs.Bool("dream", false, "scheduled dream pass flag (compatibility)")
+	_ = fs.String("trigger", "", "trigger source label (compatibility)")
 	pos, code := parseFlags(fs, args, streams, usageLine(memoryUpdateLine))
 	if code != -1 {
 		return code
@@ -573,11 +579,11 @@ func runMemoryUpdate(ctx context.Context, args []string, streams IO) int {
 	}
 	report := memoryUpdateReport{Indexed: stats.Changed, Unchanged: max(0, stats.Scanned-stats.Changed),
 		Moved: stats.Moved, Removed: stats.Removed}
-	if report.IndexWritten, err = store.WriteIndex(ctx, 0); err != nil {
+	if report.IndexWritten, err = store.WriteIndex(ctx, defaultIndexMaxRows); err != nil {
 		return failRuntime(streams, "memory update", err)
 	}
 	svc := codegraph.NewService(paths.StateDir())
-	if report.Stale, err = store.CheckStale(ctx, svc, resolveRepoRoot(*rootFlag)); err != nil {
+	if report.Stale, err = store.CheckStale(ctx, svc, resolveRepoRoot(firstNonEmpty(*rootFlag, *cwdFlag))); err != nil {
 		return failRuntime(streams, "memory update", err)
 	}
 	report.Stale = nonNilSlice(report.Stale)

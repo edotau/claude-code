@@ -1,26 +1,37 @@
 package cli
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	iofs "io/fs"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/cli/tui"
+	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/flow/lane/manager"
 	"github.com/edotau/claude-code/internal/ops/statusline"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
-// dashboardRecent is how many finished dispatches follow the running ones.
-const dashboardRecent = 8
+const (
+	dashboardRecent   = 8
+	followTailLines   = 16
+	maxSessionEntries = 10
+)
 
 func runAgentsDashboard(ctx context.Context, args []string, streams IO) int {
 	fs := flag.NewFlagSet("agents dashboard", flag.ContinueOnError)
@@ -43,13 +54,13 @@ func runAgentsDashboard(ctx context.Context, args []string, streams IO) int {
 	}
 	board := tui.NewDashboard(streams.Out)
 	var err error
-	if !ansi.IsTTY(streams.Out) { // a pipe gets one snapshot: the refresh loop needs a screen to clear
+	if !ansi.IsTTY(streams.Out) {
 		snap, _ := fetch(ctx)
 		err = board.RenderOnce(snap)
 	} else {
 		ctx, stop := cancelOnSignal(ctx)
 		defer stop()
-		err = board.Run(ctx, *interval, fetch)
+		err = board.RunInteractive(ctx, streams.In, *interval, fetch, followDispatchOutput(*dir))
 	}
 	if err != nil {
 		return failRuntime(streams, "agents dashboard", err)
@@ -57,14 +68,16 @@ func runAgentsDashboard(ctx context.Context, args []string, streams IO) int {
 	return ExitOK
 }
 
-// dashboardSnapshot reads dispatch records, this repository's lanes, proxy and vault state and today's usage.
+// dashboardSnapshot reads dispatch trees, live sessions, lanes, proxy/vault health, and today's usage.
 func dashboardSnapshot(ctx context.Context, dir string) tui.Snapshot {
-	snap := tui.Snapshot{UpdatedAt: time.Now()}
+	now := time.Now()
+	snap := tui.Snapshot{UpdatedAt: now}
 	read := tree.NewReader(dir).Read()
-	snap.Dispatches = dashboardDispatches(read.Records)
+	snap.Dispatches = dashboardDispatches(read, now)
 	for _, issue := range read.Issues {
 		snap.Health.Notes = append(snap.Health.Notes, "dispatch records: "+issue.Reason)
 	}
+	snap.Sessions = liveHostSessions(now)
 	lanes, note := dashboardLanes(ctx)
 	snap.Lanes = lanes
 	if note != "" {
@@ -72,37 +85,106 @@ func dashboardSnapshot(ctx context.Context, dir string) tui.Snapshot {
 	}
 	state := statusline.Read(ctx, "")
 	snap.Health.ProxyStatus, snap.Health.ProxyAddress = state.Proxy.Status, state.Proxy.Addr
-	snap.Health.VaultStatus = "present"
-	if _, err := os.Stat(paths.VaultPath()); errors.Is(err, iofs.ErrNotExist) {
-		snap.Health.VaultStatus = "missing"
-	} else if err != nil {
-		snap.Health.VaultStatus = "error"
-		snap.Health.Notes = append(snap.Health.Notes, "vault: "+err.Error())
+	snap.Health.VaultStatus = dashboardVaultStatus(&snap.Health)
+	snap.Usage = tui.UsageState{
+		Usage: state.TodayUsage, Spend: state.TodaySpend, ActiveCount: countRunning(snap.Dispatches),
 	}
-	snap.Usage = tui.UsageState{Usage: state.TodayUsage, Spend: state.TodaySpend, ActiveCount: countRunning(snap.Dispatches)}
 	return snap
 }
 
-// dashboardDispatches lists every running dispatch, then the newest finished ones up to dashboardRecent.
-func dashboardDispatches(records []tree.Record) []tui.DispatchRow {
-	var running, done []tui.DispatchRow
-	for _, rec := range records {
-		if rec.Dispatch == nil {
-			continue
-		}
-		d := rec.Dispatch
-		row := tui.DispatchRow{ID: string(d.ID), Role: string(d.Role), Model: string(d.Route.Model),
-			Status: string(d.Status), Tokens: d.Usage.TotalTokens()}
-		if d.Status == status.DispatchRunning {
-			running = append(running, row)
-		} else {
-			done = append(done, row)
+func dashboardVaultStatus(health *tui.HealthState) string {
+	_, err := os.Stat(paths.VaultPath())
+	if errors.Is(err, iofs.ErrNotExist) {
+		return "missing"
+	}
+	if err != nil {
+		health.Notes = append(health.Notes, "vault: "+err.Error())
+		return "error"
+	}
+	return "present"
+}
+
+// dashboardDispatches flattens the parent/child tree: every running tree first, then newest finished roots.
+func dashboardDispatches(read tree.ReadResult, now time.Time) []tui.DispatchRow {
+	built := tree.Build(read)
+	var running, done []*tree.Node
+	for _, g := range built.Groups {
+		for _, root := range g.Roots {
+			if treeHasRunning(root) {
+				running = append(running, root)
+			} else {
+				done = append(done, root)
+			}
 		}
 	}
+	slices.SortFunc(done, func(a, b *tree.Node) int {
+		return compareNodeNewest(a, b)
+	})
 	if len(done) > dashboardRecent {
-		done = done[len(done)-dashboardRecent:]
+		done = done[:dashboardRecent]
 	}
-	return append(running, done...)
+	var out []tui.DispatchRow
+	for _, root := range append(running, done...) {
+		out = appendTreeRows(out, root, now)
+	}
+	return out
+}
+
+func compareNodeNewest(a, b *tree.Node) int {
+	var ta, tb time.Time
+	var ida, idb string
+	if a.Dispatch != nil {
+		ta, ida = a.Dispatch.Time, string(a.Dispatch.ID)
+	}
+	if b.Dispatch != nil {
+		tb, idb = b.Dispatch.Time, string(b.Dispatch.ID)
+	}
+	if !ta.Equal(tb) {
+		if ta.After(tb) {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(idb, ida)
+}
+
+func treeHasRunning(n *tree.Node) bool {
+	if n.Dispatch != nil && n.Dispatch.Status == status.DispatchRunning {
+		return true
+	}
+	for _, child := range n.Children {
+		if treeHasRunning(child) {
+			return true
+		}
+	}
+	return false
+}
+
+func appendTreeRows(out []tui.DispatchRow, n *tree.Node, now time.Time) []tui.DispatchRow {
+	if d := n.Dispatch; d != nil {
+		out = append(out, dispatchRowOf(d, n.Depth, now))
+	}
+	for _, child := range n.Children {
+		out = appendTreeRows(out, child, now)
+	}
+	return out
+}
+
+func dispatchRowOf(d *subagents.Dispatch, depth int, now time.Time) tui.DispatchRow {
+	dur := (time.Duration(d.DurationMS) * time.Millisecond).Round(time.Millisecond)
+	if d.Status == status.DispatchRunning && !d.Time.IsZero() {
+		dur = max(time.Duration(0), now.Sub(d.Time)).Round(time.Second)
+	}
+	st := string(d.Status)
+	if d.Status == status.DispatchRunning && d.PID > 0 && !proc.Alive(d.PID, d.PIDStart) {
+		st = string(status.DispatchLost)
+	}
+	return tui.DispatchRow{
+		ID: string(d.ID), Agent: string(d.Route.Agent), Provider: string(d.Route.Provider),
+		Profile: string(d.Route.Profile), Runner: string(d.Route.Runner), Role: string(d.Role),
+		Model: string(d.Route.Model), Status: st, Tokens: d.Usage.TotalTokens(),
+		Duration: dur.String(), Depth: depth, Error: d.Error,
+	}
 }
 
 func countRunning(rows []tui.DispatchRow) int {
@@ -113,6 +195,118 @@ func countRunning(rows []tui.DispatchRow) int {
 		}
 	}
 	return n
+}
+
+type hostSessionFile struct {
+	PID        int    `json:"pid"`
+	SessionID  string `json:"sessionId"`
+	CWD        string `json:"cwd"`
+	StartedAt  int64  `json:"startedAt"`
+	Entrypoint string `json:"entrypoint"`
+}
+
+// liveHostSessions scans <ConfigDir>/sessions/*.json for running Claude Code sessions.
+func liveHostSessions(now time.Time) []tui.SessionRow {
+	dir := filepath.Join(paths.ConfigDir(), "sessions")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var rows []tui.SessionRow
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var sf hostSessionFile
+		if json.Unmarshal(raw, &sf) != nil || sf.PID <= 0 || !proc.Alive(sf.PID, "") {
+			continue
+		}
+		rows = append(rows, formatSessionRow(sf, now))
+	}
+	slices.SortFunc(rows, func(a, b tui.SessionRow) int { return strings.Compare(a.ID, b.ID) })
+	if len(rows) > maxSessionEntries {
+		rows = rows[:maxSessionEntries]
+	}
+	return rows
+}
+
+func formatSessionRow(sf hostSessionFile, now time.Time) tui.SessionRow {
+	id := sf.SessionID
+	if len(id) > 8 {
+		id = id[:8]
+	}
+	age := ""
+	if sf.StartedAt > 0 {
+		started := time.UnixMilli(sf.StartedAt)
+		age = max(time.Duration(0), now.Sub(started)).Round(time.Minute).String()
+	}
+	return tui.SessionRow{
+		ID: id, PID: sf.PID, CWD: filepath.Base(sf.CWD), Entrypoint: sf.Entrypoint, Age: age,
+	}
+}
+
+// followDispatchOutput tails streamed text, tool calls, and errors from a dispatch's events file.
+func followDispatchOutput(dir string) tui.DetailFunc {
+	return func(id string) string {
+		lines := tailDispatchEvents(filepath.Join(dir, id+".events.jsonl"))
+		if len(lines) > 0 {
+			return strings.Join(lines, "\n")
+		}
+		row := lookupDispatches(tree.NewReader(dir).Read(), []string{id})[0]
+		if row.Dispatch == nil {
+			return ""
+		}
+		if row.Dispatch.Error != "" {
+			return fmt.Sprintf("error (%s): %s", row.Dispatch.ErrorKind, row.Dispatch.Error)
+		}
+		return row.Dispatch.PartialOutput
+	}
+}
+
+func tailDispatchEvents(path string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	var text strings.Builder
+	var lines []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for sc.Scan() {
+		var env event.StreamEnvelope
+		if json.Unmarshal(sc.Bytes(), &env) != nil {
+			continue
+		}
+		lines = appendStreamPreview(lines, &text, env)
+	}
+	if s := strings.TrimSpace(text.String()); s != "" {
+		lines = append(lines, strings.Split(s, "\n")...)
+	}
+	if len(lines) > followTailLines {
+		lines = lines[len(lines)-followTailLines:]
+	}
+	return lines
+}
+
+func appendStreamPreview(lines []string, text *strings.Builder, env event.StreamEnvelope) []string {
+	switch env.Kind {
+	case subagents.StreamText:
+		text.WriteString(env.Text)
+	case subagents.StreamToolUse:
+		if s := strings.TrimSpace(text.String()); s != "" {
+			lines = append(lines, strings.Split(s, "\n")...)
+			text.Reset()
+		}
+		lines = append(lines, "[tool] "+env.ToolName)
+	case subagents.StreamStatus, subagents.StreamError:
+		lines = append(lines, "["+string(env.Kind)+"] "+strings.TrimSpace(env.Text))
+	}
+	return lines
 }
 
 // dashboardLanes lists the lanes of the repository holding the working directory; outside one it returns a note.

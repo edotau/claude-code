@@ -21,6 +21,9 @@ var routingDefaults []byte
 //go:embed prices/defaults.json
 var priceDefaults []byte
 
+//go:embed settings/template.json
+var settingsTemplate []byte
+
 // files holds the same documents as a tree for callers that walk by path.
 //
 //go:embed providers capabilities routing prices
@@ -37,6 +40,9 @@ func RoutingDefaults() []byte { return clone(routingDefaults) }
 
 // PriceDefaults returns a copy of the built-in effective-dated price rows (prices/defaults.json).
 func PriceDefaults() []byte { return clone(priceDefaults) }
+
+// SettingsTemplate returns a copy of the starter settings.json (settings/template.json); it has no "schema" key.
+func SettingsTemplate() []byte { return clone(settingsTemplate) }
 
 // FS returns a read-only view of every embedded document, rooted at this package directory.
 func FS() fs.FS { return files }

@@ -27,7 +27,7 @@ func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time
 	rec := subagents.Dispatch{
 		Schema: RecordSchema, ID: spec.Trace.Dispatch, Trace: spec.Trace, Time: start,
 		Status: status.DispatchRunning, Route: first, Budget: spec.Budget, Abilities: spec.Abilities,
-		SessionID: spec.SessionID, CWD: spec.Workdir, Live: spec.Live,
+		Role: spec.Role, SessionID: spec.SessionID, CWD: spec.Workdir, Live: spec.Live,
 	}
 	if names := envNames(spec.Env); len(names) > 0 {
 		rec.Launch = &subagents.LaunchReceipt{EnvNames: names}
@@ -64,6 +64,16 @@ func (r *dispatchRun) save() {
 // markStarted rewrites the running record with the hop that started.
 func (r *dispatchRun) markStarted(hop route.Resolved) {
 	r.rec.Route = hop
+	r.save()
+}
+
+// saveUsage flushes live running token totals at most once per second so dashboards see progress in flight.
+func (r *dispatchRun) saveUsage(u meter.Usage, now time.Time) {
+	r.rec.Usage = u
+	if now.Sub(r.lastSaved) < time.Second {
+		return
+	}
+	r.lastSaved = now
 	r.save()
 }
 
