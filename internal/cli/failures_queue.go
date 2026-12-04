@@ -137,8 +137,12 @@ func launchFailed(root string, f worktree.Failure, me, lane, dir string, preLaun
 		if dir != "" { // create succeeded, so this attempt owns the lane; a failed create may hit a pre-existing one, so keep it
 			note = dropLane(f.Repo, lane)
 		}
-		_ = worktree.SetFailureJob(root, id, worktree.JobQueued, "")
-		_ = worktree.ReleaseFailure(root, id, me)
+		if serr := worktree.SetFailureJob(root, id, worktree.JobQueued, ""); serr != nil { // keep the claim: still running
+			return helptext.Fail("failures claim --run: %v%s; requeue failed, claim held: %v", err, note, serr)
+		}
+		if rerr := worktree.ReleaseFailure(root, id, me); rerr != nil {
+			note += "; release failed: " + rerr.Error()
+		}
 		return helptext.Fail("failures claim --run: %v%s", err, note)
 	}
 	// a worker may be live: keep the lane, the claim and a running state so nothing relaunches it
