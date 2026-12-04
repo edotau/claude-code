@@ -67,14 +67,14 @@ func errorText(raw json.RawMessage) string {
 }
 
 // cliArgv is the standalone run argv: a private server per run, so cancel ends the whole tree.
-func cliArgv(spec subagents.LaunchSpec) []string {
+func cliArgv(spec subagents.LaunchSpec, model *modelRef) []string {
 	// --print-logs sends the run's own errors to stderr, where a failed run's reason is read from
 	argv := []string{"run", "--standalone", "--format", "json", "--thinking", "--print-logs", "--log-level", "error"}
 	if spec.Tools {
 		argv = append(argv, "--auto") // headless runs cannot answer permission asks
 	}
-	if m := modelOf(spec); m != nil {
-		argv = append(argv, "-m", m.ProviderID+"/"+m.ID)
+	if model != nil {
+		argv = append(argv, "-m", model.ProviderID+"/"+model.ID) // opencode splits at the first slash only
 	}
 	if spec.SessionID != "" {
 		argv = append(argv, "--session", spec.SessionID)
@@ -103,12 +103,13 @@ func cliEnv(env []string, tools bool) ([]string, error) {
 	return append(withoutNames(env, configEnv), configEnv+"="+string(b)), nil
 }
 
-func startCLI(ctx context.Context, bin string, spec subagents.LaunchSpec, env []string, notes []string) (*cliRun, error) {
+func (d *Driver) startCLI(ctx context.Context, spec subagents.LaunchSpec, model *modelRef, env []string,
+	notes []string) (*cliRun, error) {
 	childEnv, err := cliEnv(env, spec.Tools)
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(bin, cliArgv(spec)...)
+	cmd := exec.Command(d.bin, cliArgv(spec, model)...)
 	cmd.Dir, cmd.Env = spec.Workdir, childEnv
 	ownGroup(cmd)
 	stdout, err := cmd.StdoutPipe()

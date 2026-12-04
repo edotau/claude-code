@@ -57,12 +57,14 @@ type serveError struct {
 	Status  int    `json:"status"`
 }
 
-func startServe(ctx context.Context, pool *Pool, spec subagents.LaunchSpec, env []string, notes []string) (*serveRun, error) {
+func (d *Driver) startServe(ctx context.Context, spec subagents.LaunchSpec, model *modelRef, env []string,
+	notes []string) (*serveRun, error) {
+	pool := d.pool
 	holder, err := selfHolder()
 	if err != nil {
 		return nil, err
 	}
-	opts := sessionOpts{ID: spec.SessionID, Cold: spec.SessionID != "", Model: modelOf(spec),
+	opts := sessionOpts{ID: spec.SessionID, Cold: spec.SessionID != "", Model: model,
 		Permissions: toolRules(spec.Tools), Title: "claude-code " + string(spec.Trace.Dispatch)}
 	req := servers.LeaseRequest{Dispatch: spec.Trace.Dispatch, Bin: pool.bin, Dir: spec.Workdir, Env: env, Holder: holder}
 	grant, err := pool.lease(ctx, req, opts)
@@ -386,15 +388,6 @@ func toolRules(tools bool) []permissionRule {
 		effect = "allow"
 	}
 	return []permissionRule{{Action: "*", Resource: "*", Effect: effect}}
-}
-
-// modelOf reads a "provider/model" route model as opencode's model ref; anything else leaves the server default.
-func modelOf(spec subagents.LaunchSpec) *modelRef {
-	provider, id, ok := strings.Cut(string(spec.Route.Model), "/")
-	if !ok || provider == "" || id == "" {
-		return nil
-	}
-	return &modelRef{ProviderID: provider, ID: id}
 }
 
 // promptText puts a system prompt ahead of the task; the session API has no separate system field.
