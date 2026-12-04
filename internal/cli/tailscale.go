@@ -55,8 +55,9 @@ func runTailscale(ctx context.Context, args []string, streams IO) int {
 	if code != -1 {
 		return code
 	}
+	// A bool flag counts only when true: `--connect=false` must not pick the connect action.
 	set := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = !isBoolFlag(f) || f.Value.String() == "true" })
 	if msg := tailscaleConflict(set, len(pos)); msg != "" {
 		return tailscaleUsageErr(streams, msg)
 	}
@@ -66,7 +67,7 @@ func runTailscale(ctx context.Context, args []string, streams IO) int {
 	c := remote.New(remote.Options{})
 	switch {
 	case set["machines"]:
-		return tailscaleMachines(ctx, c, a, streams)
+		return writeMachines(ctx, c, "tailscale", a.format, streams)
 	case len(modeFlags(set)) == 0:
 		return tailscaleStatus(ctx, c, a, streams)
 	}
@@ -135,24 +136,8 @@ func orNone(s string) string {
 	return s
 }
 
-func tailscaleMachines(ctx context.Context, c *remote.Client, a tailscaleArgs, streams IO) int {
-	machines, err := c.Machines(ctx)
-	if err != nil {
-		return failRuntime(streams, "tailscale", err)
-	}
-	if a.format == "json" {
-		return writeJSONExit(streams, nonNilSlice(machines))
-	}
-	fmt.Fprintf(streams.Out, "%-20s %-8s %-7s %-5s %s\n", "NAME", "OS", "ONLINE", "SSH", "NOTES")
-	for _, m := range machines {
-		line := fmt.Sprintf("%-20s %-8s %-7t %-5t %s", m.Name, m.OS, m.Online, m.TailscaleSSH, machineNotes(m))
-		fmt.Fprintln(streams.Out, truncate80(strings.TrimRight(line, " "), 80))
-	}
-	return ExitOK
-}
-
-// tailscaleArgv builds the tailscale arguments for the one action flag given, validating its value.
-func tailscaleArgv(ctx context.Context, c *remote.Client, a tailscaleArgs, set map[string]bool) ([]string, error) {
+// tailscaleArgv builds the tailscale arguments for the one action flag given; every error is a bad flag value.
+func tailscaleArgv(a tailscaleArgs, set map[string]bool, machines []remote.Machine) ([]string, error) {
 	switch {
 	case set["connect"]:
 		return remote.ConnectArgs(a.advertiseExit), nil
@@ -165,7 +150,7 @@ func tailscaleArgv(ctx context.Context, c *remote.Client, a tailscaleArgs, set m
 		}
 		return nil, fmt.Errorf("invalid --exit-node %q (want on|off)", a.exitNode)
 	case set["route"]:
-		return tailscaleRouteArgv(ctx, c, a.route)
+		return tailscaleRouteArgv(a.route, machines)
 	}
 	switch a.subnet {
 	case "off":
@@ -180,11 +165,15 @@ func tailscaleArgv(ctx context.Context, c *remote.Client, a tailscaleArgs, set m
 	return remote.SubnetArgs(cidrs), nil
 }
 
-func tailscaleRouteArgv(ctx context.Context, c *remote.Client, peer string) ([]string, error) {
-	if peer == "off" {
+func tailscaleRouteArgv(peer string, machines []remote.Machine) ([]string, error) {
+	switch peer {
+	case "off":
 		return remote.RouteArgs(""), nil
+	case "":
+		// An empty value (an unset shell variable) must not match a nameless node or read as "off".
+		return nil, fmt.Errorf("--route needs a peer name or off")
 	}
-	m, err := lookupMachine(ctx, c, peer)
+	m, err := findMachine(machines, peer)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +184,14 @@ func tailscaleRouteArgv(ctx context.Context, c *remote.Client, peer string) ([]s
 }
 
 func tailscaleAction(ctx context.Context, c *remote.Client, a tailscaleArgs, set map[string]bool, streams IO) int {
-	args, err := tailscaleArgv(ctx, c, a, set)
+	var machines []remote.Machine
+	if set["route"] && a.route != "off" && a.route != "" {
+		var err error
+		if machines, err = c.Machines(ctx); err != nil {
+			return failRuntime(streams, "tailscale", err)
+		}
+	}
+	args, err := tailscaleArgv(a, set, machines)
 	if err != nil {
 		return tailscaleUsageErr(streams, err.Error())
 	}
@@ -207,10 +203,7 @@ func tailscaleAction(ctx context.Context, c *remote.Client, a tailscaleArgs, set
 	if a.dryRun {
 		return ExitOK
 	}
-	res, err := c.Tailscale(ctx, args...)
-	_, _ = streams.Out.Write(res.Stdout)
-	_, _ = streams.Err.Write(res.Stderr)
-	if err != nil {
+	if err := c.Apply(ctx, args, remote.Streams{Stdout: streams.Out, Stderr: streams.Err}); err != nil {
 		return failRuntime(streams, "tailscale", err)
 	}
 	return ExitOK

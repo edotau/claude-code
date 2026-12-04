@@ -96,6 +96,7 @@ func DefaultApp(gb GraphBackend) *App {
 		NewNetworkVerb(),
 		NewCleanVerb(),
 		NewFailuresVerb(),
+		NewTailscaleVerb(),
 	)...)
 }
 

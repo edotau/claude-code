@@ -93,11 +93,16 @@ func runRemoteMachines(ctx context.Context, args []string, streams IO) int {
 		paintUsage(streams.Err, printRemoteUsage)
 		return ExitUsage
 	}
-	machines, err := a.client().Machines(ctx)
+	return writeMachines(ctx, a.client(), "remote machines", a.format, streams)
+}
+
+// writeMachines renders the machine list for both `remote machines` and `tailscale --machines`.
+func writeMachines(ctx context.Context, c *remote.Client, cmd, format string, streams IO) int {
+	machines, err := c.Machines(ctx)
 	if err != nil {
-		return failRuntime(streams, "remote machines", err)
+		return failRuntime(streams, cmd, err)
 	}
-	if a.format == "json" {
+	if format == "json" {
 		return writeJSONExit(streams, nonNilSlice(machines))
 	}
 	fmt.Fprintf(streams.Out, "%-20s %-8s %-7s %-5s %s\n", "NAME", "OS", "ONLINE", "SSH", "NOTES")

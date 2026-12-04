@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os/exec"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -25,13 +26,9 @@ type NodeStatus struct {
 
 // Status reads this node's state; routes come from the local prefs, which may need operator rights.
 func (c *Client) Status(ctx context.Context) (NodeStatus, error) {
-	res, err := c.Tailscale(ctx, "status", "--json")
+	st, err := c.readStatus(ctx)
 	if err != nil {
 		return NodeStatus{}, err
-	}
-	var st status
-	if err := json.Unmarshal(res.Stdout, &st); err != nil {
-		return NodeStatus{}, fmt.Errorf("parse tailscale status: %w", err)
 	}
 	if st.Self == nil {
 		return NodeStatus{}, errors.New("tailscale status has no Self node")
@@ -39,23 +36,37 @@ func (c *Client) Status(ctx context.Context) (NodeStatus, error) {
 	self := toMachine(*st.Self, true)
 	out := NodeStatus{
 		Name: self.Name, DNSName: self.DNSName, Backend: st.BackendState,
-		Addresses: st.Self.TailscaleIP, Online: self.Online, AdvertisedRoutes: []string{},
+		Addresses: st.Self.TailscaleIP, Online: self.Online,
+	}
+	if out.Addresses == nil {
+		out.Addresses = []string{}
 	}
 	for _, n := range st.Peer {
 		if n.ExitNode {
 			out.ExitNode = toMachine(n, false).Name
 		}
 	}
-	routes, err := c.advertisedRoutes(ctx)
-	if err != nil {
+	if out.AdvertisedRoutes, err = c.advertisedRoutes(ctx); err != nil {
 		out.Warning = "advertised routes unavailable: " + err.Error()
 	}
-	out.AdvertisedRoutes = routes
 	return out, nil
 }
 
+// readStatus is the one `tailscale status --json` read behind both the machine list and this node's state.
+func (c *Client) readStatus(ctx context.Context) (status, error) {
+	res, err := c.tailscale(ctx, "status", "--json")
+	if err != nil {
+		return status{}, err
+	}
+	var st status
+	if err := json.Unmarshal(res.Stdout, &st); err != nil {
+		return status{}, fmt.Errorf("parse tailscale status: %w", err)
+	}
+	return st, nil
+}
+
 func (c *Client) advertisedRoutes(ctx context.Context) ([]string, error) {
-	res, err := c.Tailscale(ctx, "debug", "prefs")
+	res, err := c.tailscale(ctx, "debug", "prefs")
 	if err != nil {
 		return []string{}, err
 	}
@@ -71,8 +82,8 @@ func (c *Client) advertisedRoutes(ctx context.Context) ([]string, error) {
 	return prefs.AdvertiseRoutes, nil
 }
 
-// Tailscale runs the tailscale binary with args and captures its output.
-func (c *Client) Tailscale(ctx context.Context, args ...string) (proc.Result, error) {
+// tailscale runs a read-only tailscale command and captures its output.
+func (c *Client) tailscale(ctx context.Context, args ...string) (proc.Result, error) {
 	bin, err := c.tailscaleBinary()
 	if err != nil {
 		return proc.Result{}, err
@@ -84,7 +95,24 @@ func (c *Client) Tailscale(ctx context.Context, args ...string) (proc.Result, er
 	return res, nil
 }
 
-// Command returns the full argv, binary first, that Tailscale would run for args.
+// Apply runs a state-changing tailscale command on the caller's stdio: `up` prints a login URL, then waits.
+func (c *Client) Apply(ctx context.Context, args []string, s Streams) error {
+	bin, err := c.tailscaleBinary()
+	if err != nil {
+		return err
+	}
+	// No own process group, unlike ssh: Ctrl-C at the terminal must reach a waiting `tailscale up` directly.
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = s.Stdin, s.Stdout, s.Stderr
+	// Bounds pipe copying when the PATH wrapper script leaves a descendant holding a descriptor.
+	cmd.WaitDelay = c.opts.Grace
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("tailscale %s: %w", args[0], err)
+	}
+	return nil
+}
+
+// Command returns the full argv, binary first, that Apply would run for args.
 func (c *Client) Command(args []string) ([]string, error) {
 	bin, err := c.tailscaleBinary()
 	if err != nil {
@@ -115,13 +143,16 @@ func ConnectArgs(advertiseExit bool) []string {
 	return args
 }
 
-// ParseCIDRs splits a comma list and returns each prefix in canonical form.
+// ParseCIDRs splits a comma list; like tailscale it refuses host bits, so a mistyped mask is not advertised.
 func ParseCIDRs(list string) ([]string, error) {
 	var out []string
 	for _, raw := range strings.Split(list, ",") {
 		p, err := netip.ParsePrefix(strings.TrimSpace(raw))
 		if err != nil {
 			return nil, fmt.Errorf("invalid CIDR %q (want e.g. 192.168.1.0/24)", raw)
+		}
+		if p != p.Masked() {
+			return nil, fmt.Errorf("invalid CIDR %q: host bits set (its network is %s)", raw, p.Masked())
 		}
 		out = append(out, p.String())
 	}

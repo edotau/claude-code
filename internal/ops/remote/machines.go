@@ -3,7 +3,6 @@ package remote
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,8 +11,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // macAppCLI is the CLI bundled inside the macOS app, used when no tailscale is on PATH.
@@ -69,24 +66,16 @@ type statusNode struct {
 }
 
 type status struct {
-	BackendState string `json:"BackendState"`
-	Self *statusNode           `json:"Self"`
-	Peer map[string]statusNode `json:"Peer"`
+	BackendState string                `json:"BackendState"`
+	Self         *statusNode           `json:"Self"`
+	Peer         map[string]statusNode `json:"Peer"`
 }
 
 // Machines lists this node first, then peers by name.
 func (c *Client) Machines(ctx context.Context) ([]Machine, error) {
-	bin, err := c.tailscaleBinary()
+	st, err := c.readStatus(ctx)
 	if err != nil {
 		return nil, err
-	}
-	res, err := proc.Run(ctx, proc.Spec{Name: bin, Args: []string{"status", "--json"}, Grace: c.opts.Grace})
-	if err != nil {
-		return nil, fmt.Errorf("tailscale status: %w: %s", err, strings.TrimSpace(string(res.Stderr)))
-	}
-	var st status
-	if err := json.Unmarshal(res.Stdout, &st); err != nil {
-		return nil, fmt.Errorf("parse tailscale status: %w", err)
 	}
 	out := make([]Machine, 0, len(st.Peer)+1)
 	if st.Self != nil {
