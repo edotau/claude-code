@@ -3,10 +3,13 @@ package cli
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/cli/menu"
+	"github.com/edotau/claude-code/internal/cli/tui"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -72,9 +75,21 @@ func DefaultApp(gb GraphBackend) *App {
 		NewPathsVerb(),
 		NewGraphVerb(gb),
 		NewVaultVerb(),
-		NewGatewayVerb(nil),
+		NewGatewayVerb(newProxyController()),
 		NewMemoryVerb(),
 		NewIndexVerb(),
+		NewDatabricksVerb(),
+		NewUsageVerb(),
+		NewStatuslineVerb(),
+		NewCoordVerb(),
+		NewDoctorVerb(),
+		NewInstallVerb(),
+		NewConfigureVerb(),
+		NewRemoteVerb(),
+		NewAgentsVerb(),
+		NewPlanVerb(),
+		NewReviewVerb(),
+		NewPairVerb(),
 	)
 }
 
@@ -101,6 +116,8 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 		}
 		a.printUsage(streams.Out)
 		return ExitOK
+	case "menu", "--menu":
+		return a.runMenu(ctx, first == "--menu", args[1:], streams)
 	case "version", "--version", "-v":
 		stamp := paths.BuildStamp
 		if stamp == "" {
@@ -118,6 +135,60 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 	return verb.Run(ctx, args[1:], streams)
 }
 
+// menuItems lists the registered verbs under the groups of the menu catalog; uncatalogued verbs use its default.
+func (a *App) menuItems() []menu.Item {
+	catalog := menu.DefaultItems()
+	items := make([]menu.Item, 0, len(a.verbs))
+	for _, v := range a.verbs {
+		item := menu.Item{Command: v.Name, Summary: v.Summary}
+		if listed, ok := menu.Find(catalog, v.Name); ok {
+			item.Group = listed.Group
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
+// runMenu prints the grouped command menu; `--menu` (prompt true) or --pick prompts for one and runs it.
+func (a *App) runMenu(ctx context.Context, prompt bool, args []string, streams IO) int {
+	if prompt {
+		return a.pickFromMenu(ctx, args, streams)
+	}
+	fs := flag.NewFlagSet("menu", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	pick := fs.Bool("pick", false, "prompt for a command and run it")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, usageLine("claude-code menu [--pick] [--format text|json]"))
+	if code != -1 {
+		return code
+	}
+	if *pick {
+		return a.pickFromMenu(ctx, pos, streams)
+	}
+	if code := checkTextJSON(streams, "menu", pos, *format); code != -1 {
+		return code
+	}
+	items := a.menuItems()
+	if *format == "json" {
+		return writeJSONExit(streams, menu.ByGroup(items))
+	}
+	screen := tui.NewScreen(streams.Out)
+	writeLine(streams.Out, menu.RenderWithTheme(items, screen.Width, screen.Theme()))
+	return ExitOK
+}
+
+// pickFromMenu is the --menu fallback: a numbered prompt, then the chosen verb runs with the remaining args.
+func (a *App) pickFromMenu(ctx context.Context, rest []string, streams IO) int {
+	chosen, err := menu.Choose(streams.In, streams.Out, "Command", a.menuItems())
+	if err != nil {
+		return failRuntime(streams, "menu", err)
+	}
+	if len(rest) == 0 {
+		rest = []string{"-h"}
+	}
+	return a.byName[chosen.Command].Run(ctx, rest, streams)
+}
+
 func (a *App) printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: claude-code <command> [flags] [args]")
 	fmt.Fprintln(w)
@@ -125,6 +196,7 @@ func (a *App) printUsage(w io.Writer) {
 	for _, v := range a.verbs {
 		fmt.Fprintf(w, "  %-12s %s\n", v.Name, v.Summary)
 	}
+	fmt.Fprintf(w, "  %-12s %s\n", "menu", "grouped command menu; --menu (or menu --pick) prompts")
 	fmt.Fprintf(w, "  %-12s %s\n", "version", "print build version")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Run 'claude-code <command> -h' for command help.")

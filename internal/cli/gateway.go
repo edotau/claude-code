@@ -402,15 +402,7 @@ func formatRoutePlanText(w io.Writer, plan route.RoutePlan) {
 	if plan.Reason != "" {
 		fmt.Fprintf(w, "reason: %s\n", truncate80(plan.Reason, 70))
 	}
-	for _, hop := range plan.Hops {
-		r := hop.Route
-		line := fmt.Sprintf("  %d. [%s] %s  wire=%s runner=%s surface=%s",
-			hop.N, hop.Role, r.ID(), r.Wire, r.Runner, r.Surface)
-		fmt.Fprintln(w, truncate80(line, 80))
-		if hop.Reason != "" {
-			fmt.Fprintf(w, "     reason: %s\n", truncate80(hop.Reason, 64))
-		}
-	}
+	formatRouteHopsText(w, plan.Hops)
 	for _, skip := range plan.Skipped {
 		target := string(skip.Route)
 		if target == "" {
@@ -418,6 +410,18 @@ func formatRoutePlanText(w io.Writer, plan route.RoutePlan) {
 		}
 		line := fmt.Sprintf("  skip [%s] %s: %s", skip.Gate, target, skip.Reason)
 		fmt.Fprintln(w, truncate80(line, 80))
+	}
+}
+
+func formatRouteHopsText(w io.Writer, hops []route.Hop) {
+	for _, hop := range hops {
+		r := hop.Route
+		line := fmt.Sprintf("  %d. [%s] %s  wire=%s runner=%s surface=%s",
+			hop.N, hop.Role, r.ID(), r.Wire, r.Runner, r.Surface)
+		fmt.Fprintln(w, truncate80(line, 80))
+		if hop.Reason != "" {
+			fmt.Fprintf(w, "     reason: %s\n", truncate80(hop.Reason, 64))
+		}
 	}
 }
 
