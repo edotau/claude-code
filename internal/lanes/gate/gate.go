@@ -488,8 +488,7 @@ const (
 	testGrowthFloor = time.Second
 )
 
-// slowerTests names packages with edited test files that ran longer than their stamp at base; no stamp, no finding.
-// The time is the whole package's, so a slower non-test file in the same package counts too.
+// slowerTests names edited-test packages slower than their base stamp; time is whole-package, no stamp no finding.
 func (g *Gate) slowerTests(ctx context.Context, rc goRunCtx, timings []PackageTiming) ([]string, error) {
 	if rc.graph == nil || rc.opt.BaseOID == "" {
 		return nil, nil

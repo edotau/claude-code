@@ -390,8 +390,7 @@ func envValue(dump []string, name string) (string, bool) {
 	return "", false
 }
 
-// armDevDocOK reports the one-hop $COWORKER_OVERLAY a databricks:dev hop's child inherits:
-// no route, fence or env layer.
+// armDevDocOK reports the one-hop $COWORKER_OVERLAY a databricks:dev child inherits: no route, fence or env layer.
 func armDevDocOK(doc string) bool {
 	o, err := agentconfig.LoadOverlayContext(context.Background(), doc, nil)
 	return err == nil && o.Provider == "" && o.Profile == "" && o.Fence == nil && o.Model == "" && len(o.Set)+len(o.Unset)+len(o.Keep) == 0
