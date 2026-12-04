@@ -5,11 +5,38 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 )
 
-// BuildStamp is injected by the binary build through -ldflags -X.
-var BuildStamp string
+// BuildStamp is the revision the binary was built from, "-dirty" for a modified tree, "" when go recorded none.
+var BuildStamp = vcsStamp()
+
+// vcsStamp reads what go build embeds, so every build recipe yields the same bytes and needs no -X flag.
+func vcsStamp() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	var rev, dirty string
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = s.Value
+		case "vcs.modified":
+			if s.Value == "true" {
+				dirty = "-dirty"
+			}
+		}
+	}
+	if rev == "" {
+		return ""
+	}
+	if len(rev) > 12 {
+		rev = rev[:12]
+	}
+	return rev + dirty
+}
 
 // ConfigDir resolves existing symlinks but does not require configuration to have been created yet.
 func ConfigDir() string {
