@@ -180,7 +180,7 @@ func openFailure(root, id string) (worktree.Failure, int) {
 }
 
 func failuresClaim(root string, args []string) int {
-	fs := helptext.NewFlagSet("failures claim", helptext.Page{Usage: "claude-code failures claim <id> [--session <id>] [--run [--dry-run]]",
+	fs := helptext.NewFlagSet("failures claim", helptext.Page{Usage: "claude-code failures claim <id> [--session <id>] [--run] [--dry-run]",
 		About: "Claim a failure and print its fix command; a held one exits 3 naming the holder. --run starts a background job in a fresh lane."})
 	run := fs.Bool("run", false, "queue: write a brief from the record and start a background job in a new lane")
 	dry := fs.Bool("dry-run", false, "implies --run: print the brief and commands, claim and start nothing")
