@@ -55,8 +55,8 @@ const (
 func relayNotRun(in *core.Input, lr *leafRead, st string) core.Result {
 	if len(lr.scan.blocked) < relayBlockMax {
 		return core.Result{Decision: core.Block, Rule: "relay-not-run", Verdict: core.VerdictBlock, Reason: fmt.Sprintf(
-			"%s asked agent %s has not run: run the baked `claude-code agents ask` line from your agent definition now "+
-				"(the one ask with its overlay and the brief file) and hand back that result, not your own work (attempt %d of %d).",
+			"%s asked agent %s has not run: run the baked `claude-code agents dispatch` line from your agent definition now "+
+				"(the one dispatch with its overlay and the brief file) and hand back that result, not your own work (attempt %d of %d).",
 			relayBlockMark, st, len(lr.scan.blocked)+1, relayBlockMax)}
 	}
 	res := attach(in, relayLine(in, relaySelfRan, relayRun{}), jobOut{})
@@ -176,8 +176,8 @@ func prependNote(in *core.Input, res core.Result, line string) core.Result {
 	return res
 }
 
-// unattributedNote tops a report whose ask no dispatch record could be tied to.
-const unattributedNote = "NOTE: the relay's ask could not be attributed to a dispatch record, so the work may have been done by the relay model."
+// unattributedNote tops a report whose dispatch call could not be tied to a record.
+const unattributedNote = "NOTE: the relay's dispatch could not be attributed to a dispatch record, so the work may have been done by the relay model."
 
 // Only proven matches are attached; other candidates may belong to siblings.
 func missingIDReceipt(in *core.Input, lr *leafRead, st string) core.Result {
@@ -416,7 +416,7 @@ func attach(in *core.Input, note string, bodies ...jobOut) core.Result {
 	return res
 }
 
-// AskWords is an ask command line parsed by helptext.ParseArgs, the parser `agents ask` itself runs.
+// AskWords holds dispatch or legacy ask arguments parsed by the CLI's helptext.ParseArgs.
 type AskWords struct {
 	fs        *flag.FlagSet
 	Pos       []string // the task words
@@ -428,9 +428,9 @@ type AskWords struct {
 var askBoolFlags = strings.Fields("native tools read-only no-tools no-persist direct autonomous fleet " +
 	"enable-memory user stdin-framed live background fail-fast diff index dry-run partition-plan loop status fresh recover carry")
 
-// ParseAskWords parses words as ask does (flags anywhere, none after "--"); ok is false where ask would exit 2.
+// ParseAskWords parses dispatch or legacy ask flags anywhere before "--"; ok is false on a usage error.
 func ParseAskWords(words []string) (AskWords, bool) {
-	fs := helptext.NewFlagSet("ask", helptext.Page{})
+	fs := helptext.NewFlagSet("dispatch", helptext.Page{})
 	fs.SetOutput(io.Discard)
 	for _, n := range askBoolFlags {
 		fs.Bool(n, false, "")
@@ -517,7 +517,7 @@ const (
 	bashDefault    = 2 * time.Minute
 )
 
-// BashTimeoutMs is the Bash ms a foreground `agents ask|dispatch|wait|result -f` needs: --timeout + margin, capped.
+// BashTimeoutMs is the capped Bash ms for foreground `agents dispatch|ask|wait|result -f`: --timeout plus margin.
 func BashTimeoutMs(cmd string) (ms int, ok bool) {
 	var total time.Duration
 	for _, seg := range shell.Segments(cmd) {
@@ -538,7 +538,7 @@ func BashTimeoutMs(cmd string) (ms int, ok bool) {
 	return int(total / time.Millisecond), ok
 }
 
-// BashTimeout raises a foreground ask, wait or result -f Bash call's timeout to what it needs; it never blocks.
+// BashTimeout raises foreground dispatch, legacy ask, wait or result -f timeouts to what they need; it never blocks.
 func BashTimeout(in *core.Input) core.Result {
 	ms, ok := BashTimeoutMs(in.ToolCommand())
 	updated := in.CloneToolInput()
@@ -559,10 +559,10 @@ func BashTimeout(in *core.Input) core.Result {
 	return core.Result{UpdatedInput: updated}
 }
 
-// foregroundTimeout: words (after `agents`) are a `wait`, `result -f`, dispatch or foreground ask; t is its --timeout.
+// foregroundTimeout reads --timeout from dispatch, legacy ask, wait or result -f words (after `agents`).
 func foregroundTimeout(words []string) (t time.Duration, fg bool) {
 	switch words[0] {
-	case "ask":
+	case "dispatch", "ask":
 		a, ok := ParseAskWords(words[1:])
 		bg, _ := strconv.ParseBool(a.Value("background"))
 		live, _ := strconv.ParseBool(a.Value("live"))
@@ -571,8 +571,6 @@ func foregroundTimeout(words []string) (t time.Duration, fg bool) {
 		}
 		t, _ = time.ParseDuration(a.Value("timeout"))
 		return t, true
-	case "dispatch": // a pipeline file runs several asks in sequence and has no --timeout: it gets the ceiling
-		return 0, true
 	case "wait", "result":
 		if i := slices.Index(words, "--"); i >= 0 {
 			words = words[:i]

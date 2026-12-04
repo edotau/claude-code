@@ -45,8 +45,8 @@ type dispatchRun struct {
 	roster   map[string]string
 	efforts  map[string]string // frontmatter effort by agent name, filled by the same read as roster
 	registry func() (*providers.Registry, error)
-	profile  string // `agents label --profile`: the ask --profile
-	model    string // `agents label --model`: the ask --model, so an alias is not read as the leaf's own model
+	profile  string // `agents label --profile`: the dispatch --profile
+	model    string // `agents label --model`: the dispatch --model, so an alias is not read as the leaf's own model
 	hops     map[hopKey]hopResult
 }
 
@@ -167,7 +167,7 @@ func (e *effortPlan) finish(ctx context.Context, in *core.Input, promptField, ta
 	return e.result()
 }
 
-// workdirRe reads a brief header's `Workdir:` line (the rest of the line, spaces allowed) for the ask's --workdir.
+// workdirRe reads a brief header's `Workdir:` line (the rest of the line, spaces allowed) for dispatch's --workdir.
 var workdirRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^[ \t]*Workdir:[ \t]*(.+?)[ \t\r]*$`) })
 
 // verifyRe reads a brief header's one-line `Verify:` command, which the relay cannot read from the brief file.
@@ -200,7 +200,7 @@ func (e *effortPlan) relayPrompt(promptField, session string) string {
 	if !ok {
 		var err error
 		if path, err = agentpkg.WriteBrief(agentpkg.SessionBriefName(st, session), brief); err != nil {
-			return "dispatch-effort: relay brief file not written (" + err.Error() + "); the Bash-only " + st + " relay has no ask to run"
+			return "dispatch-effort: relay brief file not written (" + err.Error() + "); the Bash-only " + st + " relay has no agents dispatch command to run"
 		}
 	}
 	if wrapped, ok := assets.RelayPrompt(st, path, workdir, relayOverrides(e.run, codemode), verify, agentpkg.ParseOwned(header)); ok && wrapped != prompt {
@@ -288,7 +288,7 @@ func (e *effortPlan) guidance(ctx context.Context, in *core.Input, promptField, 
 	wrapped, _ := e.updated[promptField].(string)
 	if e.mode == modeQuery || externalTypes[in.Nested("tool_input", "subagent_type")] ||
 		strings.HasPrefix(wrapped, assets.RelayPromptMarker) {
-		return "" // relay wrappers get <system-guidance> via agents ask startGuidance
+		return "" // relay wrappers get <system-guidance> via agents dispatch startGuidance
 	}
 	block := guidanceLookup(ctx, paths.ConfigDir(), in.CWD, task)
 	if block == "" {

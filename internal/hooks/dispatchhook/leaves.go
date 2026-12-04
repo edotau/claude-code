@@ -846,7 +846,7 @@ func (lr *leafRead) relayRan() bool {
 
 // askFailedNote notes an ask that ran no agent; before the hand-back, the relay line names the relay as what ran.
 func askFailedNote(in *core.Input, lr *leafRead, agentID string) core.Result {
-	note := fmt.Sprintf("leaf %s: its ask did not run an agent", agentID)
+	note := fmt.Sprintf("leaf %s: its dispatch did not run an agent", agentID)
 	if lr.scan.handedBack {
 		return core.Result{SystemMessage: note}
 	}

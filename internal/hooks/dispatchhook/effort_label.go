@@ -373,7 +373,7 @@ func googleQuotaNote(ctx context.Context, r agentpkg.ModelRoute) string {
 		lines = append(lines, "dispatch-effort: "+w)
 	}
 	if q.HeldUntil.After(now) {
-		lines = append(lines, fmt.Sprintf("dispatch-effort: %s is held until %s (local); the ask will refuse it.",
+		lines = append(lines, fmt.Sprintf("dispatch-effort: %s is held until %s (local); agents dispatch will refuse it.",
 			r.Model, q.HeldUntil.Local().Format("2006-01-02 15:04")))
 	}
 	return strings.Join(lines, "\n")
@@ -448,7 +448,7 @@ func relayAskLine(st string) (askLine, bool) {
 		return askLine{}, false
 	}
 	for line := range strings.SplitSeq(prompt, "\n") {
-		if w := quotedFields(line); len(w) > 3 && w[0] == "claude-code" && w[1] == "agents" && w[2] == "ask" {
+		if w := quotedFields(line); len(w) > 3 && w[0] == "claude-code" && w[1] == "agents" && isDispatchVerb(w[2]) {
 			return readAskLine(w[3:])
 		}
 	}
@@ -463,7 +463,7 @@ func askRoute(agent, profile string) (provider, prof string) {
 	return bakedRoute(agent)
 }
 
-// bakedRoute is the route of the agent's own `agents ask` line in its type's file; the launch repo's dir is read first.
+// bakedRoute reads the agent's own dispatch route from its type's file, checking the launch repo's dir first.
 func bakedRoute(agent string) (provider, profile string) {
 	name := agentid.SubagentType(agent)
 	if _, ok := agentFile(name); !ok {
@@ -486,12 +486,12 @@ func bakedRoute(agent string) (provider, profile string) {
 // askLine keeps the same flag precedence as the run it predicts.
 type askLine struct{ Agent, Provider, Profile, Model, Tier string }
 
-// askLineRoute is the route of the first `agents ask --agent <agent>` line in text, continuations joined.
+// askLineRoute reads the first `agents dispatch --agent <agent>` (or legacy ask) route, joining continuations.
 func askLineRoute(text, agent string) (provider, profile string) {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\\\r\n", " "), "\\\n", " ")
 	for line := range strings.SplitSeq(text, "\n") {
 		words := quotedFields(line)
-		if len(words) < 4 || words[0] != "claude-code" || words[1] != "agents" || words[2] != "ask" {
+		if len(words) < 4 || words[0] != "claude-code" || words[1] != "agents" || !isDispatchVerb(words[2]) {
 			continue
 		}
 		if l, ok := readAskLine(words[3:]); ok && l.Agent == agent {

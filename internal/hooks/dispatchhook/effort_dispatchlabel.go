@@ -47,10 +47,10 @@ func briefHeader(task string) string {
 	return task
 }
 
-// LabelInput is one dispatch to label: leaf type, model pin ("" = unset), ask --profile, brief and session model id.
+// LabelInput holds a dispatch's leaf type, model pin ("" = unset), --profile, brief and session model id.
 type LabelInput struct {
 	Type, Model, Profile, Brief, SessionModel string
-	askModel                                  bool // Model is the ask's --model (the verb), not the Agent call's own
+	askModel                                  bool // Model is dispatch's --model, not the Agent call's own
 }
 
 // dispatchLabel runs the hook's type gate, pin and label on a synthetic spawn; blocked is the type gate's deny.
@@ -202,7 +202,7 @@ func dispatchLabelsLine(in *core.Input) string {
 }
 
 // labelRuleLine is the one extra session-start line: how a Run line's flags change the label.
-const labelRuleLine = "A Run line's --model/--profile sets the label to that ask's model; an auto leaf's label is its picked id."
+const labelRuleLine = "A Run line's --model/--profile sets the label to that dispatch's model; an auto leaf's label is its picked id."
 
 // dispatchLabelEntry is the type's accepted prefixes: its pin's label, else one per tier; "" when blocked.
 func dispatchLabelEntry(run *dispatchRun, t, model string) string {

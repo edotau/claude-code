@@ -404,7 +404,7 @@ func resumeOnce(s agent.StaleJob, mode string) string {
 
 var jobStartedRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?m)^job (\S+) started`) })
 
-// launchResume runs the resume argv through this binary with the claim's nonce; `ask --background` detaches the job.
+// launchResume runs resume argv through this binary with the claim's nonce; `dispatch --background` detaches the job.
 func launchResume(argv []string, nonce string) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {

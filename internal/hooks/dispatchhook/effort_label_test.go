@@ -172,7 +172,7 @@ func TestLabelModelGoogleQuotaNote(t *testing.T) {
 	}{
 		{"low pool", "gemini", "google·antigravity", gemini.ModelQuota{Low: &low}, nil, 1, []string{"google quota low", "12% left"}},
 		{"held model", "gemini", "google·antigravity", gemini.ModelQuota{HeldUntil: reset}, nil, 1,
-			[]string{"is held until " + reset.Local().Format("2006-01-02 15:04"), "ask will refuse"}},
+			[]string{"is held until " + reset.Local().Format("2006-01-02 15:04"), "agents dispatch will refuse"}},
 		{"read failed", "gemini", "google·antigravity", gemini.ModelQuota{}, errors.New("agy usage unavailable"), 1, nil},
 		{"non-gemini dispatch", "codex", "google·antigravity", gemini.ModelQuota{Low: &low}, nil, 0, nil},
 		{"non-Google route", "gemini", "databricks·dev", gemini.ModelQuota{Low: &low}, nil, 0, nil},

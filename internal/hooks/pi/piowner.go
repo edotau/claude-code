@@ -35,7 +35,7 @@ func piOwner() (contract.Contract, error) {
 	return c, nil
 }
 
-// piDispatchArgv builds `agents ask --background --format json --overlay <run keys> --brief <task>`; Go writes both.
+// piDispatchArgv builds `agents dispatch --background --format json` with Go-derived overlay and brief arguments.
 func piDispatchArgv(input map[string]any, cwd string) ([]string, error) {
 	c, err := piOwner()
 	if err != nil {
@@ -64,7 +64,7 @@ func piDispatchArgv(input map[string]any, cwd string) ([]string, error) {
 	return piBriefArgv(tier, brief, unit)
 }
 
-// piBriefArgv adds a Go-derived report path to the task brief and builds the ask argv.
+// piBriefArgv adds a Go-derived report path to the task brief and builds the dispatch argv.
 func piBriefArgv(tier string, brief map[string]any, unit string) ([]string, error) {
 	report, err := piReportPath(unit)
 	if err != nil {
@@ -75,7 +75,7 @@ func piBriefArgv(tier string, brief map[string]any, unit string) ([]string, erro
 	if err != nil {
 		return nil, fmt.Errorf("dispatch: %w", err)
 	}
-	argv := []string{"agents", "ask", "--background", "--format", "json"}
+	argv := []string{"agents", "dispatch", "--background", "--format", "json"}
 	if agentconfig.DispatchOverlayContext(context.Background(), "") != "" {
 		argv = append(argv, "--agent", "claude", "--tier", tier)
 	} else {

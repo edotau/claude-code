@@ -248,7 +248,7 @@ func laneState(ctx context.Context, mainDir, lanePath, target string) (empty, di
 func holdReason(j laneJob, mainDir, target string, dirty bool) string {
 	switch {
 	case j.job != "" && j.verdict == laneUnfinished:
-		return "job cut off before it finished (retry with claude-code agents ask --retry " + j.job + " --recover)"
+		return "job cut off before it finished (retry with claude-code agents dispatch --retry " + j.job + " --recover)"
 	case j.verdict == laneUnfinished || j.done != nil && !j.done():
 		return "leaf or job not finished"
 	case j.verdict == "missing":

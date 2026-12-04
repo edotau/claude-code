@@ -47,18 +47,21 @@ func agentCommand(words []string) []string {
 	return words
 }
 
+// isDispatchVerb accepts the legacy spelling until Phase 4.1 retires it.
+func isDispatchVerb(verb string) bool { return verb == "dispatch" || verb == "ask" }
+
 func askVerb(words []string) string {
 	words = agentCommand(words)
 	if len(words) < 2 {
 		return ""
 	}
-	if words[0] == "agents" && slices.Contains([]string{"ask", "result"}, words[1]) {
+	if words[0] == "agents" && (isDispatchVerb(words[1]) || words[1] == "result") {
 		return words[1]
 	}
 	if words[0] == "plan" && words[1] == "partition" && slices.ContainsFunc(beforeTerminator(words[2:]), func(w string) bool {
 		return w == "--run" || strings.HasPrefix(w, "--run=")
-	}) { // `plan partition --run "<task>"` dispatches the swarm: its leaves are asks
-		return "ask"
+	}) { // `plan partition --run "<task>"` dispatches the swarm
+		return "dispatch"
 	}
 	return ""
 }

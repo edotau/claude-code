@@ -884,7 +884,7 @@ func TestRelayBriefWriteFailureDenies(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	res := effortResult(relaySpawnDoc("codex", "review the diff", ""))
-	if res.Decision != core.Block || !strings.Contains(res.Reason, "no ask to run") {
+	if res.Decision != core.Block || !strings.Contains(res.Reason, "no agents dispatch command to run") {
 		t.Fatalf("result = %+v, want a block naming the missing ask", res)
 	}
 }
@@ -949,7 +949,7 @@ func TestSpawnAnswerRefusesWhenRelayBriefNotWritten(t *testing.T) {
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	res := spawnAnswer(core.ParseInput(strings.NewReader(relaySpawnDoc("codex", "review the diff", ""))))
 	var out map[string]string
-	if err := json.Unmarshal([]byte(res.Stdout), &out); err != nil || !strings.Contains(out["prompt"], "no ask to run") || strings.Contains(out["prompt"], "review the diff") {
+	if err := json.Unmarshal([]byte(res.Stdout), &out); err != nil || !strings.Contains(out["prompt"], "no agents dispatch command to run") || strings.Contains(out["prompt"], "review the diff") {
 		t.Fatalf("answer %q (%v), want a prompt that refuses with the reason and drops the brief", res.Stdout, err)
 	}
 }
