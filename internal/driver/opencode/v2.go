@@ -80,21 +80,26 @@ func v2Providers(in map[string]any) map[string]any {
 	out := make(map[string]any, len(in))
 	for id, raw := range in {
 		p, _ := raw.(map[string]any)
-		n := map[string]any{}
+		n, legacy := map[string]any{}, map[string]any{}
 		for k, v := range p {
 			switch k {
 			case "npm":
 				npm, _ := v.(string)
-				n["package"] = "aisdk:" + npm
+				legacy["package"] = "aisdk:" + npm
 			case "options":
 				settings, headers := splitOptions(v)
-				n["settings"] = settings
+				legacy["settings"] = settings
 				if headers != nil {
-					n["headers"] = headers
+					legacy["headers"] = headers
 				}
 			case "models":
 				n[k] = v2Models(v)
 			default:
+				n[k] = v
+			}
+		}
+		for k, v := range legacy { // converted V1 keys fill only what no native key set
+			if _, native := n[k]; !native {
 				n[k] = v
 			}
 		}
@@ -132,10 +137,14 @@ func v2Models(v any) any {
 		}
 		n := make(map[string]any, len(m))
 		for k, val := range m {
-			if k == "options" {
-				k = "settings"
+			if k != "options" {
+				n[k] = val
 			}
-			n[k] = val
+		}
+		if opts, has := m["options"]; has {
+			if _, native := m["settings"]; !native { // native settings win over V1 options
+				n["settings"] = opts
+			}
 		}
 		out[id] = n
 	}
@@ -196,7 +205,9 @@ func v2Agents(in map[string]any) map[string]any {
 		for k, v := range a {
 			switch {
 			case k == "prompt":
-				n["system"] = v
+				if _, has := a["system"]; !has {
+					n["system"] = v
+				}
 			case k == "permission":
 				n["permissions"] = v2Permissions(v)
 			case k == "disable":
@@ -229,19 +240,27 @@ func v2MCP(m map[string]any) map[string]any {
 		if servers == nil {
 			servers = map[string]any{}
 		}
-		n := make(map[string]any, len(e))
-		for k, v := range e {
-			if k == "enabled" {
-				k, v = "disabled", v == false
-			}
-			n[k] = v
-		}
-		servers[name] = n
+		servers[name] = v2Server(e)
 	}
 	if servers != nil {
 		out["servers"] = servers
 	}
 	return out
+}
+
+// v2Server copies a server entry, turning V1 `enabled` into `disabled` unless a native `disabled` is set.
+func v2Server(e map[string]any) map[string]any {
+	n := make(map[string]any, len(e))
+	for k, v := range e {
+		if k == "enabled" {
+			if _, has := e["disabled"]; has {
+				continue
+			}
+			k, v = "disabled", v == false
+		}
+		n[k] = v
+	}
+	return n
 }
 
 // allObjects is true when every value in m is an object (a V2 servers container; a V1 server holds scalars).
