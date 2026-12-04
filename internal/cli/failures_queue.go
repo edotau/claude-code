@@ -56,18 +56,20 @@ func fileLostDispatches(root string, recs []worktree.Failure) {
 			continue
 		}
 		_, _ = worktree.ReportFailure(root, worktree.Failure{Kind: worktree.FailDispatch, Subject: subject,
-			Summary: r.Error, Log: filepath.Join(paths.DispatchDir(), r.ID+".json")})
+			Summary: r.Error, Repo: r.Repo, Log: filepath.Join(paths.DispatchDir(), r.ID+".json")})
 	}
 }
 
 // startLane makes lane and starts its background job; preLaunch means no worker started.
-func startLane(lane, brief string, argv []string) (dir, job string, preLaunch bool, err error) {
+func startLane(repo, lane, brief string, argv []string) (dir, job string, preLaunch bool, err error) {
 	self, err := os.Executable()
 	if err != nil {
 		return "", "", true, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
-	out, err := exec.CommandContext(ctx, self, "worktree", "create", lane).Output()
+	create := exec.CommandContext(ctx, self, "worktree", "create", lane)
+	create.Dir = repo // "" keeps the caller's cwd
+	out, err := create.Output()
 	cancel()
 	if err != nil {
 		return "", "", true, fmt.Errorf("worktree create: %w", err)
@@ -118,7 +120,7 @@ func launchFailed(root, id, me, dir string, preLaunch bool, err error) int {
 
 // runFailureJob claims f, makes a lane for it and starts the background job there, recording the job id.
 func runFailureJob(root string, f worktree.Failure, session string, dry bool) int {
-	brief, lane := queueBrief(f), "fail-"+f.ID
+	brief, lane := queueBrief(f), fmt.Sprintf("fail-%s-%d", f.ID, time.Now().Unix())
 	argv := []string{"agents", "ask", "--background", "--overlay", queueOverlay, "-"}
 	if dry {
 		fmt.Printf("lane: claude-code worktree create %s\ncommand: claude-code %s  (cwd: the lane)\nbrief:\n%s", lane, strings.Join(argv, " "), brief)
@@ -135,7 +137,7 @@ func runFailureJob(root string, f worktree.Failure, session string, dry bool) in
 		fmt.Fprintf(os.Stderr, "held by %s\n", holder)
 		return helptext.ExitAuth
 	}
-	dir, job, preLaunch, err := startLane(lane, brief, argv)
+	dir, job, preLaunch, err := startLane(f.Repo, lane, brief, argv)
 	if err != nil {
 		return launchFailed(root, f.ID, me, dir, preLaunch, err)
 	}
