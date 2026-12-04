@@ -73,18 +73,15 @@ func camelBoundary(r []rune, i int) bool {
 
 func appendNamingAdvice(out []namingAdvisory, line int, surface, name string) []namingAdvisory {
 	v := retiredWords()
-	start := len(out)
 	for s := range nameSegments(name) {
 		word := strings.ToLower(s)
 		rule, ok := v.Words[word]
 		if !ok {
-			rule, ok = v.Words[strings.TrimSuffix(word, "s")]
-		}
-		if !ok {
 			continue
 		}
+		// Whole-slice check also drops a name repeated on one changed line.
 		a := namingAdvisory{line: line, surface: surface, name: name, word: word, use: rule.Use, why: rule.Why}
-		if !slices.Contains(out[start:], a) {
+		if !slices.Contains(out, a) {
 			out = append(out, a)
 		}
 	}
