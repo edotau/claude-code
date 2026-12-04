@@ -1,0 +1,31 @@
+package reach
+
+import (
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/route"
+)
+
+// RouteState is one model-wide or agent-specific observation; zero Healthy is not proof of a dead credential.
+type RouteState struct {
+	Healthy       bool      `json:"healthy"`
+	Reason        string    `json:"reason,omitempty"`
+	StatusCode    int       `json:"status_code,omitempty"`
+	CooldownUntil time.Time `json:"cooldown_until,omitzero"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+// LoginState carries metadata only; model holds apply to every agent while route observations remain agent-specific.
+type LoginState struct {
+	Login     route.LoginID                `json:"login"`
+	Provider  route.ProviderID             `json:"provider"`
+	Profile   route.ProfileID              `json:"profile"`
+	Auth      AuthKind                     `json:"auth"`
+	Health    LoginHealth                  `json:"health"`
+	Identity  string                       `json:"identity,omitempty"`
+	Source    string                       `json:"source,omitempty"`
+	ExpiresAt time.Time                    `json:"expires_at,omitzero"`
+	Models    map[route.ModelID]RouteState `json:"models,omitempty"`
+	Routes    map[route.RouteID]RouteState `json:"routes,omitempty"`
+	UpdatedAt time.Time                    `json:"updated_at"`
+}
