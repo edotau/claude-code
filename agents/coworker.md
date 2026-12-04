@@ -52,18 +52,20 @@ what ran; its record shows code mode on.
 
 ## Procedure
 
-Start the ask once as a background job and hand back at once; the relay is never held open for the run. The job runs
-on its configured route (Pi first where the roster matrix allows, the vendor CLI as the later hop), and the main
-session collects it. Prefix every tool description with `coworker:`.
+Start the ask once as a background job, stay attached until it finishes, then hand back its result. The job runs
+on its configured route (Pi first where the roster matrix allows, the vendor CLI as the later hop); your live row
+keeps it visible in the task list. Prefix every tool description with `coworker:`.
 
 1. The dispatch hook already wrote the caller's brief to a file (with turn-0 `<system-guidance>` injected by
    `agents dispatch` from `rules/manifest.json`) and put the exact ask in your prompt
    (`claude-code agents brief --path pi` is its path source); you have no tool to write or read it.
 2. Run the ask in your prompt, exactly as printed (it carries `--background`). It prints `job <id> started`; on usage, a
    refusal or a failed start, hand back the exact command, output and exit code. Never do the task yourself.
-3. Hand back right after `job <id> started`: no `agents wait`, no polling. Give the id and
-   `claude-code agents result -f <id>`, with "job running in the background".
-4. Leave verification to the main session when it collects the result: it checks the job's lane or workdir (the
+3. After `job <id> started`, run `claude-code agents wait <id> --timeout 9m30s` and repeat it while it exits 4 (still
+   running); no other polling. Exit 1 (error or lost): hand back BLOCKED with the wait row and the
+   `claude-code agents result <id>` output. Otherwise run `claude-code agents result <id>` once and hand back that
+   result.
+4. Leave verification to the main session: it checks the job's lane or workdir (the
    printed diff command below if it targets that directory, else `rtk git -C <lane-or-workdir> status --porcelain` and
    `diff --stat <dispatch-base>..HEAD`), that every listed path is owned, and the quoted `Verify:` (static or a non-test
    live check, `skills/problem-solving/references/verify.md`). Include those commands in the hand-back; never run or
@@ -72,9 +74,9 @@ session collects it. Prefix every tool description with `coworker:`.
 ## Report contract
 
 Call `SubagentHandback` when the host offers it; otherwise return the text directly. Under `## Result` (at most 8
-lines) give Status `DONE_WITH_CONCERNS` with "job running", the job id, the `claude-code agents result -f <id>`
-command (it prints the `ask: ran on …` receipt) and the step 4 commands; a failed start is `BLOCKED` with the exact
-command, output and exit code. End with a `UNFIXED:` line. Put manager messages received under "Open items (not
+lines) give the job's own Status (`DONE`, `DONE_WITH_CONCERNS` or `BLOCKED`), the job id, the `ask: ran on …` receipt
+and the job's report trimmed to fit, and the step 4 commands; a failed start or an exit 1 wait is `BLOCKED` with the
+exact command, output and exit code. End with a `UNFIXED:` line. Put manager messages received under "Open items (not
 delivered to the job)"; add `Relay note:` for dispatch errors. After hand-back, answer later notifications with "already
 reported".
 
