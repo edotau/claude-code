@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 type key struct {
@@ -16,20 +16,20 @@ type key struct {
 
 // Registry is immutable after New; it imports no driver package, so callers pass built drivers.
 type Registry struct {
-	byKey  map[key]orch.Driver
+	byKey  map[key]subagents.Driver
 	agents []route.AgentID
-	rows   map[route.AgentID][]orch.AbilityRow
+	rows   map[route.AgentID][]subagents.AbilityRow
 }
 
 // AgentRows is one agent's native ability rows, the data behind an abilities listing.
 type AgentRows struct {
-	Agent route.AgentID     `json:"agent"`
-	Rows  []orch.AbilityRow `json:"rows"`
+	Agent route.AgentID          `json:"agent"`
+	Rows  []subagents.AbilityRow `json:"rows"`
 }
 
 // New indexes drivers by agent and runner; two drivers for one agent and runner are an error.
-func New(drivers ...orch.Driver) (*Registry, error) {
-	g := &Registry{byKey: map[key]orch.Driver{}, rows: map[route.AgentID][]orch.AbilityRow{}}
+func New(drivers ...subagents.Driver) (*Registry, error) {
+	g := &Registry{byKey: map[key]subagents.Driver{}, rows: map[route.AgentID][]subagents.AbilityRow{}}
 	for _, d := range drivers {
 		if d == nil {
 			return nil, fmt.Errorf("registry: nil driver")
@@ -52,7 +52,7 @@ func New(drivers ...orch.Driver) (*Registry, error) {
 }
 
 // Lookup returns the driver registered for the agent and runner.
-func (g *Registry) Lookup(agent route.AgentID, runner route.Runner) (orch.Driver, bool) {
+func (g *Registry) Lookup(agent route.AgentID, runner route.Runner) (subagents.Driver, bool) {
 	d, ok := g.byKey[key{agent, runner}]
 	return d, ok
 }
@@ -66,7 +66,7 @@ func (g *Registry) Agents() []route.AgentID {
 func (g *Registry) Abilities() []AgentRows {
 	out := make([]AgentRows, 0, len(g.agents))
 	for _, a := range g.agents {
-		out = append(out, AgentRows{Agent: a, Rows: append([]orch.AbilityRow(nil), g.rows[a]...)})
+		out = append(out, AgentRows{Agent: a, Rows: append([]subagents.AbilityRow(nil), g.rows[a]...)})
 	}
 	return out
 }

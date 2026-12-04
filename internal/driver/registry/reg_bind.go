@@ -5,22 +5,22 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // Bind decides how one ability runs on one route; pure, and an unusable choice is reported, never substituted.
-func (g *Registry) Bind(ability orch.Ability, via orch.Via, r route.Resolved) orch.AbilityPlan {
+func (g *Registry) Bind(ability subagents.Ability, via subagents.Via, r route.Resolved) subagents.AbilityPlan {
 	if via == "" {
-		via = orch.ViaHarness
+		via = subagents.ViaHarness
 	}
-	plan := orch.AbilityPlan{Ability: ability, Asked: via}
+	plan := subagents.AbilityPlan{Ability: ability, Asked: via}
 	switch {
 	case !ability.IsValid():
 		plan.Reason = fmt.Sprintf("unknown ability %q", ability)
-	case via == orch.ViaHarness:
+	case via == subagents.ViaHarness:
 		g.bindHarness(&plan, r)
-	case via == orch.ViaNative:
+	case via == subagents.ViaNative:
 		g.bindNative(&plan, r.Agent, r)
 	case route.AgentID(via).Valid():
 		g.bindNative(&plan, route.AgentID(via), r)
@@ -30,15 +30,15 @@ func (g *Registry) Bind(ability orch.Ability, via orch.Via, r route.Resolved) or
 	return plan
 }
 
-func (g *Registry) bindHarness(p *orch.AbilityPlan, r route.Resolved) {
+func (g *Registry) bindHarness(p *subagents.AbilityPlan, r route.Resolved) {
 	if harnessCan(p.Ability, r) {
-		p.Used, p.Applied = orch.ViaHarness, true
+		p.Used, p.Applied = subagents.ViaHarness, true
 		return
 	}
 	p.Reason = fmt.Sprintf("harness %s needs runner pi, route runner is %q; %s", p.Ability, r.Runner, g.whoCan(p.Ability, r))
 }
 
-func (g *Registry) bindNative(p *orch.AbilityPlan, agent route.AgentID, r route.Resolved) {
+func (g *Registry) bindNative(p *subagents.AbilityPlan, agent route.AgentID, r route.Resolved) {
 	p.Agent = agent
 	var first string
 	for _, row := range g.rows[agent] {
@@ -48,7 +48,7 @@ func (g *Registry) bindNative(p *orch.AbilityPlan, agent route.AgentID, r route.
 		why := rowMisfit(row, r)
 		if why == "" {
 			sw := row.Switch
-			p.Used, p.Switch, p.Applied = orch.ViaNative, &sw, true
+			p.Used, p.Switch, p.Applied = subagents.ViaNative, &sw, true
 			return
 		}
 		if first == "" {
@@ -62,18 +62,18 @@ func (g *Registry) bindNative(p *orch.AbilityPlan, agent route.AgentID, r route.
 }
 
 // harnessCan reports whether the harness implementation fits the route.
-func harnessCan(a orch.Ability, r route.Resolved) bool {
+func harnessCan(a subagents.Ability, r route.Resolved) bool {
 	switch a {
-	case orch.AbilityFanOut:
+	case subagents.AbilityFanOut:
 		return true
-	case orch.AbilityCodeMode, orch.AbilityCodeOnly:
+	case subagents.AbilityCodeMode, subagents.AbilityCodeOnly:
 		return r.Runner == route.RunnerPi
 	}
 	return false
 }
 
 // rowMisfit returns why a native row cannot bind on the route, or "" when it can.
-func rowMisfit(row orch.AbilityRow, r route.Resolved) string {
+func rowMisfit(row subagents.AbilityRow, r route.Resolved) string {
 	switch {
 	case !row.Verified:
 		return "native " + string(row.Ability) + " is unverified"
@@ -86,7 +86,7 @@ func rowMisfit(row orch.AbilityRow, r route.Resolved) string {
 }
 
 // whoCan names every implementation that would bind this ability on the route.
-func (g *Registry) whoCan(a orch.Ability, r route.Resolved) string {
+func (g *Registry) whoCan(a subagents.Ability, r route.Resolved) string {
 	var names []string
 	if harnessCan(a, r) {
 		names = append(names, "harness")
