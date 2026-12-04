@@ -42,7 +42,7 @@ type route struct {
 	Lane, Unsure []string
 }
 
-// routeCache is one session's last decision, keyed by checkout and edited files.
+// routeCache is one session's last decision, keyed by its cheap inputs (routeKey).
 type routeCache struct {
 	Key   string
 	At    int64
@@ -51,23 +51,23 @@ type routeCache struct {
 
 func routeCacheFile(session string) string { return directTimerFile(session) + ".route" }
 
-// cachedRoute reuses the session's decision for the same files within routeCacheTTL, else decides and stores it.
+// cachedRoute reuses a lane or direct decision (never an ask) for unchanged files, lanes and queue within
+// routeCacheTTL; lane activity and overlap inside that minute are the accepted staleness (hook p95, R22).
 func cachedRoute(ctx context.Context, session, live string, hits []string) route {
-	key := live + "\x00" + strings.Join(hits, "\x00")
+	ctx, cancel := context.WithTimeout(ctx, routeBudget)
+	defer cancel()
+	files, unsure := pendingFiles(ctx, live, hits)
+	key, keyOK := routeKey(ctx, live, files)
 	file := routeCacheFile(session)
-	var c routeCache
-	if raw, err := os.ReadFile(file); err == nil && json.Unmarshal(raw, &c) == nil && c.Key == key &&
-		time.Since(time.Unix(c.At, 0)) < routeCacheTTL && len(c.Route.Lane) == 0 {
-		// lanes and the land queue change independently of the key; recheck them before reusing a direct result
-		ctx, cancel := context.WithTimeout(ctx, routeBudget)
-		defer cancel()
-		fresh := route{Own: c.Route.Own}
-		fresh.checkLanes(ctx, live)
-		if len(fresh.Lane) == 0 && ctx.Err() == nil {
-			return c.Route
-		}
+	if c, ok := readRouteCache(file, key); ok && keyOK && len(unsure) == 0 {
+		return c
 	}
-	r := decideRoute(ctx, live, hits)
+	metas, queued, laneErr := laneState(ctx, live)
+	r := decideRoute(files, unsure)
+	r.checkLanes(ctx, live, metas, queued, laneErr)
+	if ctx.Err() != nil {
+		r.Unsure = append(r.Unsure, "the check ran out of time before it finished")
+	}
 	if raw, err := json.Marshal(routeCache{Key: key, At: time.Now().Unix(), Route: r}); err == nil {
 		_ = os.MkdirAll(filepath.Dir(file), 0o700)
 		_ = paths.AtomicWriteNoSync(file, raw, 0o600)
@@ -75,11 +75,40 @@ func cachedRoute(ctx context.Context, session, live string, hits []string) route
 	return r
 }
 
-func decideRoute(ctx context.Context, live string, hits []string) route {
-	ctx, cancel := context.WithTimeout(ctx, routeBudget)
-	defer cancel()
-	var r route
-	r.Files, r.Unsure = pendingFiles(ctx, live, hits)
+// readRouteCache is the cached route for key when it is fresh and decided (a lane reason, or no unsure reason).
+func readRouteCache(file, key string) (route, bool) {
+	var c routeCache
+	raw, err := os.ReadFile(file)
+	if err != nil || json.Unmarshal(raw, &c) != nil || c.Key != key || time.Since(time.Unix(c.At, 0)) >= routeCacheTTL {
+		return route{}, false
+	}
+	return c.Route, len(c.Route.Lane) > 0 || len(c.Route.Unsure) == 0
+}
+
+// routeKey joins the decision's cheap inputs: checkout, pending files, worktrees and queued lanes (two git calls).
+func routeKey(ctx context.Context, live string, files []string) (string, bool) {
+	trees, err := gitx.New(live).WorktreeList(ctx)
+	if err != nil {
+		return "", false
+	}
+	items, err := train.ListQueue(ctx, live, liveBranch(ctx, live))
+	if err != nil {
+		return "", false
+	}
+	parts := slices.Clone(files)
+	for _, t := range trees {
+		parts = append(parts, "tree:"+t.Path)
+	}
+	for _, it := range items {
+		parts = append(parts, "queued:"+it.Lane)
+	}
+	slices.Sort(parts)
+	return live + "\x00" + strings.Join(parts, "\x00"), true
+}
+
+// decideRoute applies the size limit to the pending files; checkLanes adds the lane reasons.
+func decideRoute(files, unsure []string) route {
+	r := route{Files: files, Unsure: unsure}
 	pkgs := 0
 	for _, f := range r.Files {
 		key := f
@@ -95,10 +124,6 @@ func decideRoute(ctx context.Context, live string, hits []string) route {
 	}
 	if len(r.Files) > routeMaxFiles || pkgs > 1 {
 		r.Lane = append(r.Lane, fmt.Sprintf("%d files in %d Go packages is past tier LOW", len(r.Files), pkgs))
-	}
-	r.checkLanes(ctx, live)
-	if ctx.Err() != nil {
-		r.Unsure = append(r.Unsure, "the check ran out of time before it finished")
 	}
 	return r
 }
@@ -121,26 +146,32 @@ func pendingFiles(ctx context.Context, live string, hits []string) (out, unsure 
 	return slices.Compact(out), unsure
 }
 
-func (r *route) checkLanes(ctx context.Context, live string) {
+// laneState lists the lanes and the queued lane names; laneErr names the read that failed.
+func laneState(ctx context.Context, live string) (metas []lane.Meta, queued map[string]bool, laneErr string) {
 	store, err := lane.OpenStore(live)
-	var metas []lane.Meta
 	if err == nil {
 		metas, err = store.List(ctx)
 	}
 	if err != nil {
-		r.Unsure = append(r.Unsure, "could not list lanes")
-		return
+		return nil, nil, "could not list lanes"
 	}
+	queued = map[string]bool{}
 	if len(metas) == 0 {
-		return
+		return metas, queued, ""
 	}
-	queued := map[string]bool{}
 	items, err := train.ListQueue(ctx, store.MainDir, liveBranch(ctx, live))
 	if err != nil {
-		r.Unsure = append(r.Unsure, "could not read the land queue")
+		laneErr = "could not read the land queue"
 	}
 	for _, it := range items {
 		queued[it.Lane] = true
+	}
+	return metas, queued, laneErr
+}
+
+func (r *route) checkLanes(ctx context.Context, live string, metas []lane.Meta, queued map[string]bool, laneErr string) {
+	if laneErr != "" {
+		r.Unsure = append(r.Unsure, laneErr)
 	}
 	tasks := []codegraph.TaskOwns{{ID: routeEditTask, Owns: r.Own}}
 	for _, m := range metas {
