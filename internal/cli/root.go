@@ -104,8 +104,8 @@ func Main(ctx context.Context, args []string, in io.Reader, out, errOut io.Write
 func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 	streams = streams.normalized()
 	if len(args) == 0 {
-		a.printUsage(streams.Err)
-		return ExitUsage
+		a.printUsage(streams.Out)
+		return ExitOK
 	}
 	first := args[0]
 	switch first {
@@ -136,16 +136,26 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 	return verb.Run(ctx, args[1:], streams)
 }
 
-// menuItems lists the registered verbs under the groups of the menu catalog; uncatalogued verbs use its default.
-func (a *App) menuItems() []menu.Item {
+// menuItems orders registered verbs by the menu catalog; includeBuiltins appends menu/version for help.
+func (a *App) menuItems(includeBuiltins bool) []menu.Item {
 	catalog := menu.DefaultItems()
-	items := make([]menu.Item, 0, len(a.verbs))
-	for _, v := range a.verbs {
-		item := menu.Item{Command: v.Name, Summary: v.Summary}
-		if listed, ok := menu.Find(catalog, v.Name); ok {
-			item.Group = listed.Group
+	seen := make(map[string]bool, len(a.verbs)+2)
+	items := make([]menu.Item, 0, len(a.verbs)+2)
+	for _, cat := range catalog {
+		if v, ok := a.byName[cat.Command]; ok {
+			items = append(items, menu.Item{Group: cat.Group, Command: v.Name, Summary: v.Summary})
+			seen[v.Name] = true
+			continue
 		}
-		items = append(items, item)
+		if includeBuiltins && (cat.Command == "menu" || cat.Command == "version") {
+			items = append(items, cat)
+			seen[cat.Command] = true
+		}
+	}
+	for _, v := range a.verbs {
+		if !seen[v.Name] {
+			items = append(items, menu.Item{Command: v.Name, Summary: v.Summary})
+		}
 	}
 	return items
 }
@@ -169,7 +179,7 @@ func (a *App) runMenu(ctx context.Context, prompt bool, args []string, streams I
 	if code := checkTextJSON(streams, "menu", pos, *format); code != -1 {
 		return code
 	}
-	items := a.menuItems()
+	items := a.menuItems(false)
 	if *format == "json" {
 		return writeJSONExit(streams, menu.ByGroup(items))
 	}
@@ -180,7 +190,7 @@ func (a *App) runMenu(ctx context.Context, prompt bool, args []string, streams I
 
 // pickFromMenu is the --menu fallback: a numbered prompt, then the chosen verb runs with the remaining args.
 func (a *App) pickFromMenu(ctx context.Context, rest []string, streams IO) int {
-	chosen, err := menu.Choose(streams.In, streams.Out, "Command", a.menuItems())
+	chosen, err := menu.Choose(streams.In, streams.Out, "Command", a.menuItems(false))
 	if err != nil {
 		return failRuntime(streams, "menu", err)
 	}
@@ -191,14 +201,10 @@ func (a *App) pickFromMenu(ctx context.Context, rest []string, streams IO) int {
 }
 
 func (a *App) printUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code <command> [flags] [args]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Commands:")
-	for _, v := range a.verbs {
-		fmt.Fprintf(w, "  %-12s %s\n", v.Name, v.Summary)
-	}
-	fmt.Fprintf(w, "  %-12s %s\n", "menu", "grouped command menu; --menu (or menu --pick) prompts")
-	fmt.Fprintf(w, "  %-12s %s\n", "version", "print build version")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Run 'claude-code <command> -h' for command help.")
+	screen := tui.NewScreen(w)
+	theme := screen.Theme()
+	fmt.Fprintf(w, "%s %s %s\n", theme.Bold("usage:"), theme.Cyan("claude-code"), "[<command>] [subcommand] [flags]")
+	fmt.Fprintf(w, "       %s %s  %s\n", theme.Cyan("claude-code"), "<command> -h", theme.Dim("per-command help"))
+	fmt.Fprintf(w, "       %s %s        %s\n\n", theme.Cyan("claude-code"), "--menu", theme.Dim("interactive command picker"))
+	writeLine(w, menu.RenderWithTheme(a.menuItems(true), screen.Width, theme))
 }

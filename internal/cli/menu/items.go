@@ -19,35 +19,30 @@ type GroupSection struct {
 	Items []Item `json:"items"`
 }
 
-// DefaultItems returns the canonical grouped CLI command catalog.
+// DefaultItems returns the canonical grouped CLI command catalog in display order.
 func DefaultItems() []Item {
 	return []Item{
-		{Group: "Codegraph", Command: "graph", Summary: "sync, query, impact, cycles, and layer checks"},
-		{Group: "Providers & Auth", Command: "anthropic", Summary: "launch interactive Anthropic session"},
-		{Group: "Providers & Auth", Command: "databricks", Summary: "Databricks login, profiles, and model checks"},
-		{Group: "Providers & Auth", Command: "vault", Summary: "manage sealed secrets and configuration overlays"},
-		{Group: "Agents & Routing", Command: "claude", Summary: "launch Claude Code interactive agent"},
-		{Group: "Agents & Routing", Command: "codex", Summary: "launch OpenAI Codex interactive agent"},
-		{Group: "Agents & Routing", Command: "copilot", Summary: "launch GitHub Copilot interactive agent"},
-		{Group: "Agents & Routing", Command: "gemini", Summary: "launch Google Gemini interactive agent"},
-		{Group: "Agents & Routing", Command: "opencode", Summary: "launch OpenCode interactive agent"},
-		{Group: "Agents & Routing", Command: "gateway", Summary: "resolve routes and manage local model proxy"},
-		{Group: "Agents & Routing", Command: "agents", Summary: "dispatch, monitor, message, and sync subagents"},
-		{Group: "Plans, Workflows & Lanes", Command: "plan", Summary: "inspect plan readiness, tasks, lint, and paths"},
-		{Group: "Plans, Workflows & Lanes", Command: "worktree", Summary: "create, commit, land, and clean worktree lanes"},
-		{Group: "Plans, Workflows & Lanes", Command: "review", Summary: "run multi-family review loops and simplify pass"},
-		{Group: "Memory & Index", Command: "memory", Summary: "search, recall, remember, and maintain notes"},
-		{Group: "Memory & Index", Command: "index", Summary: "build and search instruction and skill indexes"},
-		{Group: "Diagnostics & Usage", Command: "doctor", Summary: "run read-only health and configuration checks"},
-		{Group: "Diagnostics & Usage", Command: "usage", Summary: "inspect token, cost, and quota usage reports"},
-		{Group: "Diagnostics & Usage", Command: "failures", Summary: "view and manage open failure board entries"},
-		{Group: "Diagnostics & Usage", Command: "clean", Summary: "prune stale runtime state and temporary artifacts"},
-		{Group: "Setup & Environment", Command: "install", Summary: "build binaries, links, tools, and LaunchAgents"},
-		{Group: "Setup & Environment", Command: "configure", Summary: "guided setup and settings backup or restore"},
-		{Group: "Setup & Environment", Command: "network", Summary: "web search, browser bridge, and remote attach"},
-		{Group: "Setup & Environment", Command: "tailscale", Summary: "inspect or pair Tailscale mesh endpoints"},
-		{Group: "Setup & Environment", Command: "vscode", Summary: "sync VS Code settings, keybindings, and models"},
-		{Group: "Setup & Environment", Command: "desktop", Summary: "sync Claude Desktop MCP and model configuration"},
+		{Group: "PROVIDERS & AUTH", Command: "databricks", Summary: "Databricks profiles, check and login"},
+		{Group: "PROVIDERS & AUTH", Command: "vault", Summary: "sealed secrets, env pins and overlays"},
+		{Group: "PROVIDERS & AUTH", Command: "gateway", Summary: "resolve model routes and loopback proxy"},
+		{Group: "AGENTS & COORDINATION", Command: "agents", Summary: "abilities, dispatch tree and task dispatch"},
+		{Group: "AGENTS & COORDINATION", Command: "coord", Summary: "agent messages, claims, asks and failures"},
+		{Group: "AGENTS & COORDINATION", Command: "remote", Summary: "list, probe and run commands over tailnet ssh"},
+		{Group: "AGENTS & COORDINATION", Command: "pair", Summary: "serve status to paired tailnet devices"},
+		{Group: "CODEGRAPH & WORKFLOWS", Command: "graph", Summary: "code graph sync, impact, callers, split, check"},
+		{Group: "CODEGRAPH & WORKFLOWS", Command: "plan", Summary: "list ready plan tasks, lint plans, tick a task"},
+		{Group: "CODEGRAPH & WORKFLOWS", Command: "worktree", Summary: "create, commit, land and sweep worktree lanes"},
+		{Group: "CODEGRAPH & WORKFLOWS", Command: "review", Summary: "assemble review diffs and run review loops"},
+		{Group: "MEMORY & INDEX", Command: "memory", Summary: "reindex, recall and audit the memory bank"},
+		{Group: "MEMORY & INDEX", Command: "index", Summary: "build and search the instruction/skill index"},
+		{Group: "DIAGNOSTICS & USAGE", Command: "doctor", Summary: "read-only health checks (paths, vault, mask)"},
+		{Group: "DIAGNOSTICS & USAGE", Command: "usage", Summary: "token/cost ledger reports and transcript sync"},
+		{Group: "DIAGNOSTICS & USAGE", Command: "statusline", Summary: "render Claude Code statusline from stdin JSON"},
+		{Group: "DIAGNOSTICS & USAGE", Command: "paths", Summary: "resolve repository, plans and drafts paths"},
+		{Group: "SETUP & ENVIRONMENT", Command: "install", Summary: "build binaries, seed settings and create links"},
+		{Group: "SETUP & ENVIRONMENT", Command: "configure", Summary: "settings fmt/backup/restore, theme, editors"},
+		{Group: "SETUP & ENVIRONMENT", Command: "menu", Summary: "grouped command menu (--menu or --pick prompts)"},
+		{Group: "SETUP & ENVIRONMENT", Command: "version", Summary: "print build version"},
 	}
 }
 
