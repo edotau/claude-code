@@ -80,7 +80,7 @@ func classifyTierCleaned(ctx context.Context, cleaned string, chain []TierClassi
 	return last
 }
 
-// classifyTier resolves brief through the configured Routing.Classifier chain, memoized once per clipped brief.
+// classifyTier runs the Routing.Classifier chain within tierChainBudget; memoized per process, decided tiers per day.
 func classifyTier(ctx context.Context, brief string) TierDecision {
 	cleaned := jev.Clip(jevBrief(WithoutReviewLoop(brief)))
 	if cleaned == "" {
@@ -90,9 +90,18 @@ func classifyTier(ctx context.Context, brief string) TierDecision {
 	if len(chain) == 0 {
 		return TierDecision{}
 	}
-	return jevOnceCtx(ctx, "tier-chain:"+chainKey(chain), cleaned, func() TierDecision {
+	names := chainKey(chain)
+	key := tierMemoKey(names, cleaned)
+	if d, ok := memoTier(key); ok {
+		return d
+	}
+	ctx, cancel := context.WithTimeout(ctx, tierChainBudget)
+	defer cancel()
+	d := jevOnceCtx(ctx, "tier-chain:"+names, cleaned, func() TierDecision {
 		return classifyTierCleaned(ctx, cleaned, chain)
 	})
+	rememberTier(key, d)
+	return d
 }
 
 func chainKey(chain []TierClassifier) string {

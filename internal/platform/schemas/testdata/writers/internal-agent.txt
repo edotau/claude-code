@@ -1,19 +1,20 @@
 internal/agent/ancestry.go:indexedAncestors	unversioned: cache: .children.idx ancestry index, rebuilt when missing or bad
-internal/agent/brief.go:ScaffoldContract	unversioned: contract: new package contract file from agents brief --shape contract --write, exclusive create, never overwrites
 internal/agent/brief.go:reserveBrief	unversioned: marker: empty relay brief file reserved by exclusive create; the relay fills it
+internal/agent/brief.go:ScaffoldContract	unversioned: contract: new package contract file from agents brief --shape contract --write, exclusive create, never overwrites
 internal/agent/brief.go:writeSkillFiles	unversioned: skill: new skills/<stem>/ tree from agents brief --shape --write, never overwrites
 internal/agent/cutoffs.go:updateCutoffs	dispatch-cutoffs
 internal/agent/job.go:openJobLog	unversioned: log: vendor job log, humans only
 internal/agent/launch.go:WriteFiles	unversioned: per-launch 0600 files: settings-overlay row; copilot's foreign registry
 internal/agent/live.go:acquireLiveSlot	unversioned: lock: live-session slot file, flock only, no content
+internal/agent/record_read.go:certifyAt	unversioned: marker: active-index .indexed mtime stamp
+internal/agent/record_read.go:liveDispatchChildren	unversioned: cache: .children.idx admission index, rebuilt when missing or bad
+internal/agent/record_read.go:markerWant	unversioned: marker: active-index sidecar rebuilt for each running record
 internal/agent/record.go:ClaimDispatchID	unversioned: marker: exclusive hook-launch claim containing the dispatch ID
 internal/agent/record.go:claimRecord	unversioned: claim: the running record, linked in whole
 internal/agent/record.go:pruneThrottled	unversioned: marker: .prune.stamp, the last dispatch-record prune time
 internal/agent/record.go:saveLocked	dispatch-record
 internal/agent/record.go:syncActiveMarker	unversioned: marker: a running dispatch's active-index sidecar
-internal/agent/record_read.go:certifyAt	unversioned: marker: active-index .indexed mtime stamp
-internal/agent/record_read.go:liveDispatchChildren	unversioned: cache: .children.idx admission index, rebuilt when missing or bad
-internal/agent/record_read.go:markerWant	unversioned: marker: active-index sidecar rebuilt for each running record
 internal/agent/resend.go:writeResumedMarker	unversioned: marker: the resumed job id a holder's adopted claim names, written atomically
 internal/agent/run.go:write	unversioned: foreign: the packed context file an agy run reads, removed after the run
+internal/agent/tiermemo.go:rememberTier	unversioned: cache: cross-process tier decisions by brief hash, entries dropped after a day; a lost one only costs a classifier call
 internal/agent/watch.go:ownerRecords	unversioned: cache: owner-<pid> watchdog bound, owner start token and its first record id
