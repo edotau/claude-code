@@ -235,7 +235,7 @@ func TestInteractiveConfigCarriesPlugin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opencodeHarnessWith(nil, url)(cfg)
+	opencodeHarnessWith(nil, url, pluginProof{})(cfg)
 	list, _ := cfg["plugin"].([]any)
 	if len(list) != 2 || list[0] != "mine" || !strings.Contains(list[1].(string), "harness-hooks-") {
 		t.Fatalf("interactive plugin list = %v, want the user's plugin kept and ours appended", list)
@@ -247,12 +247,12 @@ func TestInteractiveConfigCarriesPlugin(t *testing.T) {
 		t.Errorf("skills = %v with no skill root, want unset (opencode's own discovery)", cfg["skills"])
 	}
 	pinned := map[string]any{"model": "harness-dev-claude/databricks-claude-opus-5-5"}
-	opencodeHarnessWith(nil, "")(pinned)
+	opencodeHarnessWith(nil, "", pluginProof{})(pinned)
 	if pinned["small_model"] != pinned["model"] {
 		t.Errorf("small_model = %v, want the profile's model %v (the overlay file's would leave the profile)", pinned["small_model"], pinned["model"])
 	}
 	headless := map[string]any{}
-	opencodeHarnessWith(&agent.Headless{Tools: true}, "")(headless)
+	opencodeHarnessWith(&agent.Headless{Tools: true}, "", pluginProof{})(headless)
 	if _, ok := headless["plugin"]; ok {
 		t.Error("a headless config must not carry the plugin here: Exec injects it after the permissions")
 	}

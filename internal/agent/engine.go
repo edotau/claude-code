@@ -92,6 +92,11 @@ type LaunchDriver interface {
 	RegistryLaunch(ctx context.Context, reg *providers.Registry, t providers.Target, args []string, dry bool) (RegistryLaunch, error)
 }
 
+// LaunchStarter is a driver that gates an interactive launch before the child runs (Plan.Start).
+type LaunchStarter interface {
+	StartLaunch(ctx context.Context, env, argv []string) (outEnv, outArgv []string, stop func(), err error)
+}
+
 // ConfigDriver writes and reverts the CLI's config and applies launch settings.
 type ConfigDriver interface {
 	Render(ctx context.Context, reg *providers.Registry, sel providers.Selection, home string, o agentconfig.RenderOptions, out io.Writer) (bool, error)

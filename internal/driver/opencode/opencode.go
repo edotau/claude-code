@@ -55,11 +55,7 @@ func opencode(p *providers.Provider, dialect, base, model, cred string, routed b
 		}
 		env = append(modelsDefined(env), opencodeConfigEnv+"="+string(body))
 	}
-	url, err := interactivePlugin(h)
-	if err != nil {
-		return nil, nil, err
-	}
-	if env, err = mutateOpencodeConfigEnv(env, false, opencodeHarnessWith(h, url)); err != nil {
+	if env, err = harnessConfig(env, h); err != nil {
 		return nil, nil, err
 	}
 	if h == nil {
@@ -103,8 +99,23 @@ func interactivePlugin(h *agent.Headless) (string, error) {
 	return writePluginFor(major, true)
 }
 
+// harnessConfig writes the guard plugin and merges the harness config into env; a V2 TUI adds a proof.
+func harnessConfig(env []string, h *agent.Headless) ([]string, error) {
+	url, err := interactivePlugin(h)
+	if err != nil {
+		return nil, err
+	}
+	proof := pluginProof{}
+	if _, major := opencodeVersion(); h == nil && major >= 2 {
+		if proof, err = newPluginProof(); err != nil {
+			return nil, err
+		}
+	}
+	return mutateOpencodeConfigEnv(env, false, opencodeHarnessWith(h, url, proof))
+}
+
 // opencodeHarnessWith builds per-launch instructions, commands, tools-off policy and the guard plugin URL.
-func opencodeHarnessWith(h *agent.Headless, url string) func(map[string]any) {
+func opencodeHarnessWith(h *agent.Headless, url string, proof pluginProof) func(map[string]any) {
 	return func(cfg map[string]any) {
 		if m, _ := cfg["model"].(string); m != "" {
 			// else the overlay file's table cell (title calls) leaves this profile
@@ -121,9 +132,9 @@ func opencodeHarnessWith(h *agent.Headless, url string) func(map[string]any) {
 			opencodeToolsOff(cfg)
 		}
 		if url != "" {
-			// interactive: no proof gate, so a failed V2 load shows only opencode's own WARN
+			// interactive V2: StartLaunch checks the proof before the TUI runs
 			_, major := opencodeVersion()
-			addPluginFor(major, cfg, url, pluginProof{})
+			addPluginFor(major, cfg, url, proof)
 		}
 	}
 }
@@ -467,6 +478,55 @@ func (e opencodeEngine) RenderSettings(ctx context.Context, s agent.Settings, en
 		return env, argv, emulated, cleanup, err
 	}
 	return env, effortArgv(argv, s.Effort, env), emulated, cleanup, nil
+}
+
+var _ agent.LaunchStarter = opencodeEngine{}
+
+// StartLaunch proves an interactive V2 launch's plugin first and attaches the TUI (--server); no proof keeps exec.
+func (e opencodeEngine) StartLaunch(ctx context.Context, env, argv []string) ([]string, []string, func(), error) {
+	proof := proofFromEnv(env)
+	if proof.path == "" {
+		return nil, nil, nil, nil
+	}
+	bin, err := e.Bin()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	req := agent.RunOptions{WorkDir: launchDir(argv)}
+	base, password, stop, err := servePluginGate(ctx, bin, env, req, proof)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("opencode: launch refused: %w", err)
+	}
+	return append(slices.Clone(env), opencodeServerPasswordEnv+"="+password), append([]string{"--server", base}, argv...), stop, nil
+}
+
+// proofFromEnv is the V2 plugin proof the launch config carries; zero when it has none.
+func proofFromEnv(env []string) pluginProof {
+	var found pluginProof
+	_, _ = mutateOpencodeConfigEnv(env, true, func(cfg map[string]any) {
+		list, _ := cfg["plugins"].([]any)
+		for _, it := range list {
+			entry, _ := it.(map[string]any)
+			opts, _ := entry["options"].(map[string]any)
+			pr, _ := opts["proof"].(map[string]any)
+			path, _ := pr["path"].(string)
+			nonce, _ := pr["nonce"].(string)
+			if path != "" && nonce != "" {
+				found = pluginProof{path: path, nonce: nonce}
+			}
+		}
+	})
+	return found
+}
+
+// launchDir is the TUI's directory argument (a trailing existing directory), else "" for the working directory.
+func launchDir(argv []string) string {
+	if n := len(argv); n > 0 && !strings.HasPrefix(argv[n-1], "-") {
+		if st, err := os.Stat(argv[n-1]); err == nil && st.IsDir() {
+			return argv[n-1]
+		}
+	}
+	return ""
 }
 
 // opencodeChild loads the plugin and hook host over env/argv and builds the child; stop ends a V2 gate's server.

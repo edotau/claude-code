@@ -694,11 +694,13 @@ type Plan struct {
 	CLI         bool         // true for an agent CLI child: HARNESS_VAULT_KEY is scrubbed too (never for Claude itself)
 	Files       []LaunchFile // written 0600 by WriteFiles before the child starts
 	Warnings    []string
-	ForeignBase bool        // the shell's ANTHROPIC_BASE_URL differs from the profile's: no harness credential may go there
-	Profile     string      // the profile an agent CLI launch resolved
-	Lane        string      // quick lane Before creates and enters (interactive claude from a main checkout)
-	Before      func()      `json:"-"` // runs just before the exec
-	Unit        route.Route // the launch's own unit; the child's overlay carries it whole, so /clear and a fork keep it
+	ForeignBase bool   // the shell's ANTHROPIC_BASE_URL differs from the profile's: no harness credential may go there
+	Profile     string // the profile an agent CLI launch resolved
+	Lane        string // quick lane Before creates and enters (interactive claude from a main checkout)
+	Before      func() `json:"-"` // runs just before the exec
+	// Start gates the launch: a non-nil stop runs the child attached, then stop(); nil keeps exec. Not set by --print-env.
+	Start func(ctx context.Context, env, argv []string) (outEnv, outArgv []string, stop func(), err error) `json:"-"`
+	Unit  route.Route                                                                                      // the launch's own unit; the child's overlay carries it whole, so /clear and a fork keep it
 }
 
 // Env applies the plan to base (KEY=VALUE list).
@@ -854,7 +856,25 @@ func (p Plan) Exec() error {
 	}
 	// exec ends this process: a refresh token already sent must reach the vault first
 	providers.FinishExchanges()
-	return proc.Exec(p.Binary, p.Argv, p.recordEnv())
+	env, argv := p.recordEnv(), p.Argv
+	if p.Start != nil {
+		outEnv, outArgv, stop, err := p.Start(context.Background(), env, argv)
+		if err != nil {
+			return err
+		}
+		if stop != nil {
+			code, err := proc.RunForwarding(p.Binary, outArgv, outEnv, os.Stdin, os.Stdout, os.Stderr)
+			stop()
+			if err != nil {
+				return err
+			}
+			if code < 0 { // a signal killed the child
+				code = 1
+			}
+			os.Exit(code)
+		}
+	}
+	return proc.Exec(p.Binary, argv, env)
 }
 
 // quotedRE is one double-quoted string; codex -c TOML and opencode JSON carry static provider headers in them.

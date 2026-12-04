@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
@@ -477,6 +478,8 @@ func servePluginGate(ctx context.Context, bin string, env []string, req agent.Ru
 	cmd, tail := agent.ChildCmd(sctx, bin, argv, append(slices.Clone(env), opencodeServerPasswordEnv+"="+password), dir, "", req.KeepEnv, true)
 	lw := &listenWriter{url: make(chan string, 1)}
 	cmd.Stdout = lw
+	loadFail := &loadFailWatch{}
+	cmd.Stderr = io.MultiWriter(cmd.Stderr, loadFail)
 	if err := cmd.Start(); err != nil {
 		cancel()
 		return "", "", nil, fmt.Errorf("opencode plugin gate: %w", err)
@@ -493,7 +496,7 @@ func servePluginGate(ctx context.Context, bin string, env []string, req agent.Ru
 	}
 	if base, err = awaitListen(sctx, lw.url, exited); err == nil {
 		if err = loadLocation(sctx, base, password, dir); err == nil {
-			err = awaitProof(sctx, proof)
+			err = awaitProof(sctx, proof, loadFail)
 		}
 	}
 	if err != nil {
@@ -596,11 +599,40 @@ func loadLocation(ctx context.Context, base, password, dir string) error {
 // pluginProofPoll is how often the gate looks for the proof setup writes after the location load.
 const pluginProofPoll = 50 * time.Millisecond
 
-// awaitProof polls for the proof file up to pluginGateTimeout, then verifies it (a missing file fails closed).
-func awaitProof(ctx context.Context, proof pluginProof) error {
+// loadFailMarker is the WARN V2 logs when a plugin fails to load.
+const loadFailMarker = "failed to load plugin"
+
+// loadFailWatch records whether serve's stderr carried loadFailMarker (safe to read while the child writes).
+type loadFailWatch struct {
+	mu   sync.Mutex
+	tail []byte
+	hit  bool
+}
+
+func (w *loadFailWatch) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.hit {
+		w.tail = append(w.tail, p...)
+		w.hit = bytes.Contains(w.tail, []byte(loadFailMarker))
+		if keep := len(loadFailMarker) - 1; len(w.tail) > keep {
+			w.tail = slices.Clone(w.tail[len(w.tail)-keep:])
+		}
+	}
+	return len(p), nil
+}
+
+func (w *loadFailWatch) failed() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.hit
+}
+
+// awaitProof polls for the proof up to pluginGateTimeout (a logged load failure ends it early), then verifies it.
+func awaitProof(ctx context.Context, proof pluginProof, watch *loadFailWatch) error {
 	deadline := time.Now().Add(pluginGateTimeout)
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(proof.path); err == nil {
+		if _, err := os.Stat(proof.path); err == nil || watch.failed() {
 			break
 		}
 		select {

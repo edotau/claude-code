@@ -251,6 +251,9 @@ func RunPlan(name string, plan Plan, opts LaunchOptions, err error) int {
 		}
 		return 0
 	}
+	if s, ok := SchemaFor(name).Eng().(LaunchStarter); ok {
+		plan.Start = s.StartLaunch
+	}
 	return helptext.Fail("exec %s: %v", plan.Binary, plan.Exec())
 }
 
