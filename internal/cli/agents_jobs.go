@@ -350,7 +350,7 @@ func runAgentsSync(ctx context.Context, args []string, streams IO) int {
 		}
 		return exit
 	}
-	formatInstallText(streams.Out, steps, *dryRun)
+	formatInstallText(streams.Out, steps, installArgs{dryRun: *dryRun})
 	return exit
 }
 

@@ -199,17 +199,17 @@ flowchart TB
   L_main_slim -->|2| L_core
   L_main_slim -->|1| L_platform
   L_main -->|1| L_cli
-  L_cli -->|15| L_ops
-  L_cli -->|9| L_flow
-  L_cli -->|3| L_dispatch
+  L_cli -->|19| L_ops
+  L_cli -->|10| L_flow
+  L_cli -->|5| L_dispatch
   L_cli -->|8| L_driver
-  L_cli -->|11| L_tools
+  L_cli -->|15| L_tools
   L_cli -->|7| L_proxy
-  L_cli -->|20| L_provider
-  L_cli -->|1| L_observe
-  L_cli -->|5| L_store
-  L_cli -->|25| L_core
-  L_cli -->|41| L_platform
+  L_cli -->|24| L_provider
+  L_cli -->|3| L_observe
+  L_cli -->|7| L_store
+  L_cli -->|29| L_core
+  L_cli -->|49| L_platform
   L_ops -->|9| L_tools
   L_ops -->|22| L_provider
   L_ops -->|4| L_observe
