@@ -1,3 +1,0 @@
-
-Load one with: claude-code memory search --id <id>
-</memory-recall>

@@ -1,9 +1,0 @@
-model_provider = "databricks"
-model = "databricks-gpt-6-1-sol"
-
-[model_providers.databricks]
-name = "Databricks serving"
-base_url = "https://example.cloud.databricks.com/serving-endpoints"
-wire_api = "responses"
-
-[model_providers.databricks.auth]

@@ -1,0 +1,228 @@
+package bank
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/store/sqlite"
+)
+
+// ReindexStats says what one pass over the notes directory did.
+type ReindexStats struct {
+	Scanned int           `json:"scanned"`
+	Changed int           `json:"changed"`
+	Moved   int           `json:"moved"`
+	Removed int           `json:"removed"`
+	Busy    bool          `json:"busy,omitempty"` // another writer held the bank until the context ended; nothing changed
+	Elapsed time.Duration `json:"elapsed"`
+}
+
+// stmt is one statement of a note's index write.
+type stmt struct {
+	q    string
+	args []any
+}
+
+// docStat is the stored fingerprint of one indexed file.
+type docStat struct {
+	size, modNS int64
+	hash        string
+}
+
+// errBusy says the bank lock stayed held until the caller's context ended.
+var errBusy = errors.New("bank: another writer holds the bank")
+
+// Reindex brings the database in line with the files: only files whose size or mtime changed are re-read.
+// It holds the bank lock from before the scan to after the write; if the context ends while another writer holds
+// it, Reindex returns Busy stats and a nil error without touching anything.
+func (s *Store) Reindex(ctx context.Context) (ReindexStats, error) {
+	release, err := lockBank(ctx, s.lockPath)
+	if errors.Is(err, errBusy) {
+		return ReindexStats{Busy: true}, nil
+	}
+	if err != nil {
+		return ReindexStats{}, err
+	}
+	defer release()
+	return s.reindexHeld(ctx)
+}
+
+// reindexHeld is one scan and write pass; the caller holds the bank lock.
+func (s *Store) reindexHeld(ctx context.Context) (ReindexStats, error) {
+	start := s.now()
+	have, err := s.loadStats(ctx)
+	if err != nil {
+		return ReindexStats{}, err
+	}
+	var changed []indexed
+	seen := map[string]bool{}
+	err = fsx.Walk(s.dir, nil, func(rel string, d fs.DirEntry) error {
+		if d.IsDir() || !strings.HasSuffix(rel, ".md") || rel == IndexFile {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		seen[rel] = true
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if old, ok := have[rel]; ok && old.size == info.Size() && old.modNS == info.ModTime().UnixNano() {
+			return nil
+		}
+		raw, err := os.ReadFile(filepath.Join(s.dir, rel))
+		if err != nil {
+			return err
+		}
+		changed = append(changed, parseNote(rel, raw, info))
+		return nil
+	})
+	if err != nil {
+		return ReindexStats{}, fmt.Errorf("bank: walk %s: %w", s.dir, err)
+	}
+	stats := ReindexStats{Scanned: len(seen), Changed: len(changed)}
+	err = sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
+		return s.applyIndex(ctx, tx, have, seen, changed, &stats)
+	})
+	if err == nil && stats.Changed+stats.Moved+stats.Removed > checkpointAfter {
+		_, err = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`) // a bulk pass leaves a log as large as the data
+	}
+	stats.Elapsed = s.now().Sub(start)
+	return stats, err
+}
+
+// checkpointAfter is how many changed files make a pass fold its write-ahead log back into the database.
+const checkpointAfter = 100
+
+// loadStats reads every indexed file's fingerprint.
+func (s *Store) loadStats(ctx context.Context) (map[string]docStat, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT path, size, mod_ns, hash FROM docs`)
+	if err != nil {
+		return nil, fmt.Errorf("bank: read docs: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]docStat{}
+	for rows.Next() {
+		var p string
+		var st docStat
+		if err := rows.Scan(&p, &st.size, &st.modNS, &st.hash); err != nil {
+			return nil, err
+		}
+		out[p] = st
+	}
+	return out, rows.Err()
+}
+
+// applyIndex renames moved files (same bytes, new path), drops vanished ones and upserts the changed ones.
+func (s *Store) applyIndex(ctx context.Context, tx *sql.Tx, have map[string]docStat, seen map[string]bool,
+	changed []indexed, stats *ReindexStats) error {
+	gone := map[string][]string{} // hash -> old paths of files no longer on disk
+	for p, st := range have {
+		if !seen[p] {
+			gone[st.hash] = append(gone[st.hash], p)
+		}
+	}
+	for _, n := range changed {
+		olds := gone[n.Hash]
+		if _, known := have[n.Path]; known || len(olds) == 0 {
+			continue
+		}
+		old := olds[0]
+		if _, err := tx.ExecContext(ctx, `UPDATE docs SET path = ? WHERE path = ?`, n.Path, old); err != nil {
+			return fmt.Errorf("bank: move %s: %w", old, err)
+		}
+		gone[n.Hash] = olds[1:]
+		stats.Moved++
+	}
+	for _, olds := range gone {
+		for _, p := range olds {
+			if err := deleteDoc(ctx, tx, p); err != nil {
+				return err
+			}
+			stats.Removed++
+		}
+	}
+	for _, n := range changed {
+		if err := s.upsertDoc(ctx, tx, n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// deleteDoc removes a note's rows; links and scopes follow by cascade.
+func deleteDoc(ctx context.Context, tx *sql.Tx, p string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM docs_fts WHERE rowid = (SELECT id FROM docs WHERE path = ?)`, p); err != nil {
+		return fmt.Errorf("bank: drop text of %s: %w", p, err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM docs WHERE path = ?`, p); err != nil {
+		return fmt.Errorf("bank: drop %s: %w", p, err)
+	}
+	return nil
+}
+
+// upsertDoc writes one file's row and, unless it is a record, its search text, links and frontmatter scopes;
+// scopes from other sources stay.
+func (s *Store) upsertDoc(ctx context.Context, tx *sql.Tx, n indexed) error {
+	f := n.Frontmatter
+	pinned := f.Extra[pinnedKey] == "true"
+	_, err := tx.ExecContext(ctx, `INSERT INTO docs(path, name, description, type, pinned, kind, hash, size, mod_ns, indexed_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET name=excluded.name, description=excluded.description,
+		type=excluded.type, pinned=excluded.pinned, kind=excluded.kind, hash=excluded.hash, size=excluded.size, mod_ns=excluded.mod_ns,
+		indexed_at=excluded.indexed_at`,
+		n.Path, f.Name, f.Description, string(f.Type), pinned, n.kind, n.Hash, n.Size, n.ModTime.UnixNano(), s.stamp())
+	if err != nil {
+		return fmt.Errorf("bank: index %s: %w", n.Path, err)
+	}
+	stmts := []stmt{
+		{`DELETE FROM docs_fts WHERE rowid = (SELECT id FROM docs WHERE path = ?)`, []any{n.Path}},
+		{`DELETE FROM links WHERE doc = ?`, []any{n.Path}},
+		{`DELETE FROM doc_scopes WHERE doc = ? AND source = 'frontmatter'`, []any{n.Path}},
+	}
+	if n.kind != kindRecord {
+		stmts = append(stmts, stmt{
+			`INSERT INTO docs_fts(rowid, name, description, body) SELECT id, ?, ?, ? FROM docs WHERE path = ?`,
+			[]any{f.Name, f.Description, n.Body, n.Path}})
+	}
+	for _, l := range n.CodeLinks {
+		stmts = append(stmts, stmt{`INSERT OR IGNORE INTO links(doc, kind, target, line) VALUES(?,?,?,?)`,
+			[]any{n.Path, string(l.Kind), l.Target, l.Line}})
+	}
+	for _, w := range n.WikiLinks {
+		stmts = append(stmts, stmt{`INSERT OR IGNORE INTO links(doc, kind, target) VALUES(?, 'note', ?)`,
+			[]any{n.Path, w}})
+	}
+	for _, sc := range n.Scopes {
+		stmts = append(stmts, stmt{
+			`INSERT OR IGNORE INTO doc_scopes(doc, scope_kind, scope_val, source, at) VALUES(?,?,?,?,?)`,
+			[]any{n.Path, string(sc.Kind), sc.Value, sc.Source, s.stamp()}})
+	}
+	for _, st := range stmts {
+		if _, err := tx.ExecContext(ctx, st.q, st.args...); err != nil {
+			return fmt.Errorf("bank: index %s: %w", n.Path, err)
+		}
+	}
+	return nil
+}
+
+// SetScope records a repo, project or keyword for a note from a source other than its frontmatter.
+func (s *Store) SetScope(ctx context.Context, sc memo.DocScope) error {
+	if !sc.IsValid() || sc.Kind == memo.ScopeGlobal {
+		return fmt.Errorf("bank: scope needs a doc, a kind of repo, project or keyword, and a value")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO doc_scopes(doc, scope_kind, scope_val, source, at) VALUES(?,?,?,?,?)
+		ON CONFLICT(doc, scope_kind, scope_val) DO UPDATE SET source = excluded.source, at = excluded.at`,
+		string(sc.DocID), string(sc.Kind), sc.Value, sc.Source, s.stamp())
+	if err != nil {
+		return fmt.Errorf("bank: set scope on %s: %w", sc.DocID, err)
+	}
+	return nil
+}

@@ -1,304 +1,267 @@
 package gemini
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
-	"strings"
+	"sync"
 	"time"
 
-	"github.com/edotau/claude-code/internal/agent"
-	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/platform/vault"
-	"github.com/edotau/claude-code/internal/proxy"
-	"github.com/edotau/claude-code/internal/routing/agentconfig"
-	"github.com/edotau/claude-code/internal/routing/agentid"
-	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
-// agyExecArg rebinds headless/live children; interactive launches already exec in the minting process.
-const agyExecArg = "--harness-agy-exec"
+// killGrace is how long agy gets after SIGTERM before its group is killed; it also bounds pipe draining.
+const killGrace = 2 * time.Second
 
-// init follows the private worker entry pattern (hooks/docs, hooks/lane); no CLI initialization is needed here.
-func init() {
-	if len(os.Args) < 3 || os.Args[1] != agyExecArg {
+// ErrNoFirstEvent prefixes a completion whose child exited or went silent before its first stream line.
+var ErrNoFirstEvent = errors.New("gemini: no first event")
+
+// Session is one running agy child; Ready closes on its first stdout line.
+type Session struct {
+	cmd    *exec.Cmd
+	spec   subagents.LaunchSpec
+	events chan subagents.StreamMsg
+	ready  chan struct{}
+	done   chan struct{}
+	stop   chan struct{}
+
+	mu        sync.Mutex
+	parser    *Parser
+	isReady   bool
+	canceled  bool
+	stalled   bool
+	stopOnce  sync.Once
+	comp      subagents.Completion
+	startedAt time.Time
+}
+
+func startSession(ctx context.Context, cmd *exec.Cmd, spec subagents.LaunchSpec) (*Session, error) {
+	cmd.WaitDelay = killGrace
+	ownGroup(cmd)
+	s := &Session{
+		cmd: cmd, spec: spec, parser: NewParser(), startedAt: time.Now(),
+		events: make(chan subagents.StreamMsg, 64),
+		ready:  make(chan struct{}), done: make(chan struct{}), stop: make(chan struct{}),
+	}
+	stdout, stderr := &lineWriter{emit: s.onStdout}, &lineWriter{emit: s.onStderr}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("gemini: start %s: %w", cmd.Path, err)
+	}
+	if spec.Budget.Stall > 0 {
+		time.AfterFunc(spec.Budget.Stall, s.onStall)
+	}
+	go s.watch(ctx)
+	go s.supervise(stdout, stderr)
+	return s, nil
+}
+
+// Events streams normalized messages; it closes after the last one, before Wait returns.
+func (s *Session) Events() <-chan subagents.StreamMsg { return s.events }
+
+// Ready closes when the first stdout line arrives: agy is up and talking.
+func (s *Session) Ready() <-chan struct{} { return s.ready }
+
+// Steer is unsupported: a one-shot agy turn reads stdin once and has no mid-turn input.
+func (s *Session) Steer(context.Context, string) error {
+	return fmt.Errorf("gemini: steer: %w", errors.ErrUnsupported)
+}
+
+// Cancel ends the whole process group; the canceled phase kills at once, earlier phases allow killGrace.
+func (s *Session) Cancel(_ context.Context, phase status.CancelPhase) error {
+	s.mu.Lock()
+	s.canceled = true
+	s.mu.Unlock()
+	return s.terminate(phase == status.CancelCanceled)
+}
+
+// Wait returns the completion, or a running completion with the context error when ctx ends first.
+func (s *Session) Wait(ctx context.Context) (subagents.Completion, error) {
+	select {
+	case <-s.done:
+		return s.comp, nil
+	case <-ctx.Done():
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return subagents.Completion{Trace: s.spec.Trace, Status: status.DispatchRunning,
+			PartialOutput: s.parser.Streamed()}, ctx.Err()
+	}
+}
+
+// Close cancels a running child, stops event delivery and waits for the child to be reaped.
+func (s *Session) Close() error {
+	var err error
+	select {
+	case <-s.done:
+	default:
+		err = s.Cancel(context.Background(), status.CancelCanceled)
+	}
+	s.stopOnce.Do(func() { close(s.stop) })
+	<-s.done
+	return err
+}
+
+func (s *Session) watch(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		if err := s.Cancel(context.Background(), status.CancelCanceling); err != nil {
+			s.send(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamError, Text: "cancel: " + err.Error()})
+		}
+	case <-s.done:
+	}
+}
+
+func (s *Session) onStall() {
+	s.mu.Lock()
+	hit := !s.isReady && !s.canceled
+	s.stalled = s.stalled || hit
+	s.mu.Unlock()
+	if !hit {
 		return
 	}
-	if err := execAgy(os.Args[2], os.Args[3:]); err != nil {
-		fmt.Fprintf(os.Stderr, "gemini: gateway session: %v\n", err)
-		os.Exit(70)
+	if err := s.terminate(false); err != nil {
+		s.send(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamError, Text: "stall stop: " + err.Error()})
 	}
 }
 
-var errNoSamePIDExec = errors.New("gateway sessions require same-PID exec (unsupported on native Windows)")
-
-// execAgyImage is the exec seam for checking the final vendor environment without replacing the test process.
-var execAgyImage = proc.Exec
-
-// agyEnvKey is the adopted-key lookup seam; a launcher must not rely on the scrubbed process environment.
-var agyEnvKey = vault.EnvKey
-
-func execAgy(bin string, argv []string) error {
-	if runtime.GOOS == "windows" {
-		return errNoSamePIDExec
+// terminate signals the group, then kills it after killGrace unless the child is already reaped.
+func (s *Session) terminate(force bool) error {
+	select {
+	case <-s.done:
+		return nil
+	default:
 	}
-	secret, err := proxy.ClientSecret()
-	if err != nil {
-		return err
+	if force {
+		return signalGroup(s.cmd, true)
 	}
-	tok, err := rebindAgyToken(secret, os.Getenv("AGY_LLM_GATEWAY_API_KEY"), os.Getpid(), time.Now())
-	if err != nil {
-		return err
-	}
-	env := proc.ValuesFromEnv(os.Environ())
-	env["AGY_LLM_GATEWAY_API_KEY"] = tok
-	delete(env, "HARNESS_VAULT_KEY") // only the harness trampoline may unlock the vault
-	return execAgyImage(bin, argv, env.Env())
-}
-
-// RebindGatewayToken re-signs env's agy gateway token to pid, a process that outlives this one.
-func RebindGatewayToken(env map[string]string, pid int) error {
-	secret, err := proxy.ClientSecret()
-	if err != nil {
-		return err
-	}
-	tok, err := rebindAgyToken(secret, env["AGY_LLM_GATEWAY_API_KEY"], pid, time.Now())
-	if err != nil {
-		return err
-	}
-	env["AGY_LLM_GATEWAY_API_KEY"] = tok
-	return nil
-}
-
-// rebindAgyToken copies signed scope/fence/failover only; the standard signer renews TTL, still bounded by agy's PID.
-func rebindAgyToken(secret, tok string, pid int, now time.Time) (string, error) {
-	if err := proxy.CheckSessionToken(secret, tok, "", now, proc.StartTime); err != nil {
-		return "", fmt.Errorf("launch token: %w", err)
-	}
-	claims, err := proxy.ParseSessionToken(secret, tok)
-	if err != nil {
-		return "", err
-	}
-	claims.PID = pid
-	if claims.Start, err = proc.StartTime(pid); err != nil {
-		return "", err
-	}
-	return proxy.SignSessionToken(secret, claims, now)
-}
-
-// signedShape reports tok has the signed-token shape; the empty secret reaches only the secret-free shape check.
-func signedShape(tok string) bool {
-	_, err := proxy.ParseSessionToken("", tok)
-	return !errors.Is(err, proxy.ErrSessionMalformed)
-}
-
-// bindAgyChild leaves login launches alone and keeps the gateway token out of argv and files.
-func bindAgyChild(cmd *exec.Cmd) error {
-	if cmd.Err != nil {
-		return cmd.Err
-	}
-	cur := proc.ValuesFromEnv(cmd.Env)
-	if cur["AGY_LLM_GATEWAY_URL"] == "" || !signedShape(cur["AGY_LLM_GATEWAY_API_KEY"]) {
-		return nil // no route, or a plain key: nothing to rebind
-	}
-	if runtime.GOOS == "windows" {
-		return errNoSamePIDExec
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	cmd.Args = append([]string{self, agyExecArg, cmd.Path}, cmd.Args[1:]...)
-	cmd.Path = self
-	if key := agyEnvKey(); key != "" {
-		env := proc.ValuesFromEnv(cmd.Env)
-		env["HARNESS_VAULT_KEY"] = key // restored only until execAgy strips it before the vendor exec
-		cmd.Env = env.Env()
-	}
-	return nil
-}
-
-// geminiLogin runs agy on its own cached Google sign-in (AgyLoginMarker); without one it errors with the sign-in hint.
-func geminiLogin(model string, h *agent.Headless) ([]string, []string, error) {
-	present, perr := geminiLoginProbe()
-	if perr != nil {
-		return nil, nil, fmt.Errorf("gemini: agy login marker unreadable: %w", perr)
-	}
-	if !present {
-		s, _ := agent.LookupSchema("gemini")
-		return nil, nil, errors.New("gemini: agy is not signed in; " + s.CLI.ConfigureHint)
-	}
-	if h != nil {
-		return nil, nil, nil // headless argv is runAgy's (prompt over stdin stream-json)
-	}
-	return nil, []string{"--model", model}, nil
-}
-
-// geminiLoginProbe reports whether agy's cached Google login is on disk, plus the first real read failure.
-func geminiLoginProbe() (bool, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return false, err
-	}
-	for _, p := range AgyLoginMarkers(home) {
-		fi, serr := os.Stat(p)
-		if serr == nil && fi.Size() > 0 {
-			return true, nil
+	time.AfterFunc(killGrace, func() {
+		select {
+		case <-s.done:
+		default:
+			if err := signalGroup(s.cmd, true); err != nil {
+				s.send(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamError, Text: "kill: " + err.Error()})
+			}
 		}
-		if serr != nil && !errors.Is(serr, fs.ErrNotExist) && err == nil {
-			err = serr
+	})
+	return signalGroup(s.cmd, false)
+}
+
+func (s *Session) onStdout(line []byte) {
+	now := time.Now()
+	s.mu.Lock()
+	msgs := s.parser.Stdout(line, now)
+	if !s.isReady {
+		s.isReady = true
+		close(s.ready)
+	}
+	s.mu.Unlock()
+	s.send(msgs...)
+}
+
+func (s *Session) onStderr(line []byte) {
+	s.mu.Lock()
+	msgs := s.parser.Stderr(line, time.Now())
+	s.mu.Unlock()
+	s.send(msgs...)
+}
+
+// send blocks on a slow reader so no event is dropped; Close releases it.
+func (s *Session) send(msgs ...subagents.StreamMsg) {
+	for _, m := range msgs {
+		select {
+		case s.events <- m:
+		case <-s.stop:
+			return
 		}
 	}
-	return false, err
 }
 
-// AgyLoginMarker is agy's cached Google OAuth token path under home, the marker a login run leaves behind.
-func AgyLoginMarker(home string) string {
-	return AgyLoginMarkers(home)[0]
-}
-
-// AgyLoginMarkers lists every path agy has used for its cached Google OAuth token, newest first.
-func AgyLoginMarkers(home string) []string {
-	return []string{
-		filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
-		filepath.Join(home, ".gemini", "jetski-standalone-oauth-token"),
+func (s *Session) supervise(stdout, stderr *lineWriter) {
+	waitErr := s.cmd.Wait()
+	stdout.flush()
+	stderr.flush()
+	// The run is over: anything left in the group (agy's language server) is reaped with it.
+	reapErr := signalGroup(s.cmd, true)
+	s.mu.Lock()
+	c := s.outcome(waitErr, reapErr)
+	sawResult := s.parser.sawResult
+	s.mu.Unlock()
+	if !sawResult {
+		s.send(subagents.StreamMsg{Timestamp: c.At, Kind: subagents.StreamDone, Text: string(c.Status)})
 	}
+	s.comp = c
+	close(s.events)
+	close(s.done)
 }
 
-// agyModelsTTL is how long one `agy models` read is reused; a refresh ignores it.
-const agyModelsTTL = 24 * time.Hour
-
-// ParseAgyModels is the ids in `agy models` output: a header line, then one "<id>\t<label>" row per model.
-func ParseAgyModels(out []byte) []string {
-	var ids []string
-	for line := range strings.SplitSeq(string(out), "\n") {
-		id, _, tab := strings.Cut(line, "\t")
-		if id = strings.TrimSpace(id); tab && id != "" {
-			ids = append(ids, id)
+// outcome overrides the stream's own result with what the session knows: cancel, stall, or no first event.
+func (s *Session) outcome(waitErr, reapErr error) subagents.Completion {
+	c := s.parser.Outcome(s.cmd.ProcessState.ExitCode())
+	c.Trace, c.Route, c.Budget, c.Abilities, c.At = s.spec.Trace, s.spec.Route, s.spec.Budget, s.spec.Abilities, time.Now()
+	partial := s.parser.Streamed()
+	switch {
+	case s.canceled:
+		c.Status, c.ErrorKind, c.Answer, c.PartialOutput = status.DispatchCanceled, status.ErrCanceled, "", partial
+		c.Error = "gemini: canceled"
+		if !s.isReady {
+			c.Error = ErrNoFirstEvent.Error() + ": canceled before the first event"
+		}
+	case s.stalled:
+		c.Status, c.ErrorKind, c.Answer, c.PartialOutput = status.DispatchFailed, status.ErrTimeout, "", partial
+		c.Error = fmt.Sprintf("%s within %s", ErrNoFirstEvent, s.spec.Budget.Stall)
+		c.Limit = &meter.LimitHit{Budget: meter.BudgetStall, Limit: int64(s.spec.Budget.Stall.Seconds()),
+			Observed: int64(c.At.Sub(s.startedAt).Seconds()), Unit: meter.BudgetStall.Unit(), At: c.At}
+	case !s.isReady:
+		c.Error = fmt.Sprintf("%s: agy exited %d before its first stream line: %s", ErrNoFirstEvent,
+			s.cmd.ProcessState.ExitCode(), c.Error)
+	}
+	var exitErr *exec.ExitError
+	// ErrWaitDelay only means a descendant held the pipe after agy exited; the stream is already complete.
+	if waitErr != nil && !errors.As(waitErr, &exitErr) && !errors.Is(waitErr, exec.ErrWaitDelay) {
+		c.Error = joinText(c.Error, "wait: "+waitErr.Error())
+		if c.Status == status.DispatchOK {
+			c.Status, c.ErrorKind, c.PartialOutput, c.Answer = status.DispatchFailed, status.ErrTransient, partial, ""
 		}
 	}
-	return ids
+	if reapErr != nil {
+		c.Error = joinText(c.Error, "reap group: "+reapErr.Error())
+	}
+	return c
 }
 
-// AgyModels is every READY Databricks id with its agy wire or refusal reason, else `agy models` (IDs only).
-func AgyModels(ctx context.Context, p *providers.Provider, refresh bool) ([]AgyModel, error) {
-	if p != nil && p.Preset == providers.PresetDatabricks {
-		return agyServed(p, time.Now()), nil
+func joinText(a, b string) string {
+	if a == "" {
+		return b
 	}
-	ids, err := agyLoginModels(ctx, refresh)
-	out := make([]AgyModel, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, AgyModel{ID: id})
-	}
-	return out, err
+	return a + "; " + b
 }
 
-// agyLoginModels is `agy models` on agy's own sign-in, cached for agyModelsTTL unless refresh.
-func agyLoginModels(ctx context.Context, refresh bool) ([]string, error) {
-	ttl := agyModelsTTL
-	if refresh {
-		ttl = 0
-	}
-	valid := func(ids []string) ([]byte, error) { return json.Marshal(ids) }
-	cache := paths.DiskTTL[[]string]{
-		Name: "agy-models", Path: filepath.Join(paths.StateDir(), "agy-models.json"), TTL: ttl,
-		Decode: func(b []byte) (ids []string, err error) { return ids, json.Unmarshal(b, &ids) }, Encode: valid,
-	}
-	return cache.Get(ctx, runAgyModels)
+// lineWriter splits a child's output into lines for the parser; exec's copy goroutine is its only writer.
+type lineWriter struct {
+	buf  []byte
+	emit func([]byte)
 }
 
-// agyModelsTimeout bounds one `agy models` run; a var so a test can shrink it.
-var agyModelsTimeout = 15 * time.Second
-
-func runAgyModels(ctx context.Context) ([]string, error) {
-	bin, err := paths.AgentBin("agy")
-	if err != nil {
-		return nil, err
-	}
-	return execAgyModels(ctx, bin)
-}
-
-// execAgyModels runs `bin models` under agyModelsTimeout in its own process group, so a hung child tree dies too.
-func execAgyModels(ctx context.Context, bin string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, agyModelsTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "models")
-	proc.OwnGroup(cmd)
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, errors.New("agy models timed out")
-	}
-	if err != nil {
-		return nil, err
-	}
-	return ParseAgyModels(out), nil
-}
-
-// GatewayEnvKeys lists every AGY_LLM_GATEWAY_* env var a routed Antigravity launch sets.
-var GatewayEnvKeys = []string{
-	"AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_API_KEY", "AGY_LLM_GATEWAY_WIRE_PROTOCOL",
-	"AGY_LLM_GATEWAY_MODELS", "AGY_LLM_GATEWAY_TIER_FLASH", "AGY_LLM_GATEWAY_TIER_PRO",
-	"AGY_LLM_GATEWAY_TIER_FLASH_LITE", "AGY_LLM_GATEWAY_HEADERS",
-	"AGY_LLM_GATEWAY_CA_CERT", "AGY_LLM_GATEWAY_PROXY_URL",
-}
-
-// agyGatewayArg resolves model to a Databricks name and --model, falling back to a served pin or discovered model.
-func agyGatewayArg(p *providers.Provider, model string) (base, arg string, err error) {
-	if agyForeign(model) {
-		return model, model, nil
-	}
-	base, effort, ok := agyGatewayBase(model)
-	if !ok {
-		if geminiNamed(model) {
-			return "", "", fmt.Errorf("gemini: %q is not a catalogued Gemini model; pass a catalogued id with --model", model)
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.buf = append(w.buf, p...)
+	for {
+		i := bytes.IndexByte(w.buf, '\n')
+		if i < 0 {
+			return len(p), nil
 		}
-		base, effort, err = agyGatewayFallback(p)
-		if err != nil {
-			return "", "", err
-		}
+		w.emit(bytes.Clone(w.buf[:i]))
+		w.buf = w.buf[i+1:]
 	}
-	if effort == "" {
-		return base, base, nil
-	}
-	return base, base + "-" + effort, nil
 }
 
-func agyGatewayFallback(p *providers.Provider) (base, effort string, err error) {
-	rec, rerr := agentconfig.Settings(agentid.Gemini)
-	if rerr != nil {
-		fmt.Fprintf(os.Stderr, "gemini: agent settings unreadable, pins ignored: %v\n", rerr)
+// flush delivers a final unterminated line, so a child killed mid-line still leaves its bytes.
+func (w *lineWriter) flush() {
+	if len(w.buf) > 0 {
+		w.emit(w.buf)
+		w.buf = nil
 	}
-	other := pinFromOtherProvider(rec, p)
-	if b, e, ok := agyGatewayBase(rec.Model); ok {
-		if !other || p == nil || agent.FreshModelFinding("gemini", p, b, time.Now()) == nil {
-			return b, e, nil
-		}
-	} else if geminiNamed(rec.Model) && !other {
-		return "", "", fmt.Errorf("gemini: the GEMINI_MODEL pin %q is not a catalogued Gemini model; fix or clear the pin", rec.Model)
-	}
-	if p != nil {
-		if list := agyServedGemini(p, time.Now()); len(list) > 0 {
-			return list[0], "", nil
-		}
-	}
-	base, effort, _ = agyGatewayBase(agyDefaultModel)
-	return base, effort, nil
-}
-
-func pinFromOtherProvider(rec vault.AgentRecord, p *providers.Provider) bool {
-	if p == nil {
-		return false
-	}
-	if rec.Route.Provider == "" && rec.Route.Profile == "" {
-		return p.Preset == providers.PresetDatabricks
-	}
-	return rec.Route.Provider != "" && p.Provider != "" && rec.Route.Provider != p.Provider
 }

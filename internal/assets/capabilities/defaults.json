@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "capabilities": {
+    "cli:graph": {
+      "id": "cli:graph",
+      "kind": "cli",
+      "summary": "Code graph queries over the repository",
+      "command": "claude-code",
+      "args": ["graph"],
+      "check": ["claude-code", "graph", "stats", "--sync", "skip"],
+      "access": "read",
+      "enabled": true
+    },
+    "mcp:graph": {
+      "id": "mcp:graph",
+      "kind": "mcp",
+      "summary": "Code graph queries as MCP tools",
+      "transport": "stdio",
+      "command": "claude-code",
+      "args": ["graph", "serve", "--mcp"],
+      "runners": ["cli"],
+      "access": "read",
+      "enabled": true
+    },
+    "cli:websearch": {
+      "id": "cli:websearch",
+      "kind": "cli",
+      "summary": "Web search and page extraction",
+      "command": "claude-code",
+      "args": ["network", "websearch"],
+      "check": ["claude-code", "network", "websearch", "--help"],
+      "access": "read",
+      "enabled": true
+    },
+    "cli:browser": {
+      "id": "cli:browser",
+      "kind": "cli",
+      "summary": "Open a page in the host browser",
+      "command": "claude-code",
+      "args": ["network", "browser"],
+      "check": ["claude-code", "network", "browser", "--help"],
+      "access": "write",
+      "enabled": true
+    }
+  }
+}

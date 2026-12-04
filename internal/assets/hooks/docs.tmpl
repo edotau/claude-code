@@ -1,9 +1,0 @@
-{{define "placement"}}{{/* fields: Base Dest Handoffs Home Reports Where */}}docs-placement: BLOCKED — {{.Base}} would land in {{.Where}}.
-{{if .Dest}}Re-issue the write to {{.Dest}}.{{else}}Plans belong in {{.Home}}, reports in {{.Reports}}, handoffs in {{.Handoffs}}; re-issue the write there.{{end}} A genuine repo doc the user
-asked for: `touch <file> && git add -N <file>` (`-f` if ignored), then re-issue the write.
--> rules/documentation.md
-{{end}}
-
-{{define "retired"}}{{/* fields: . */}}{{.}} (retired: handoffs and reports live in the memory store){{end}}
-
-{{define "where"}}{{/* fields: Dir Docs */}}{{if .Docs}}{{.Dir}}, which this repo gitignores — it vanishes on a fresh clone{{else}}the repo root ({{.Dir}}){{end}}{{end}}

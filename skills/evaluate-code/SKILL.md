@@ -1,166 +1,230 @@
 ---
 name: evaluate-code
 description: >-
-  Audit existing work (/code-review variant): diff/PR review, transcript audit, claimed-done judge
-  (VERIFIED/REFUTED), tech debt, skill review and `claude-code review` detectors. Use for "review my
-  code/PR/diff/skill", "audit/judge this", "vet this plan", "check complexity", "tech debt".
+  Audit existing work: run the multi-family diff review loop (simplify, parallel other-family reviewers, triage, fix
+  pass, refs/lanes-review/<patch-id> receipt), review a PR, plan or skill, judge a claimed-done result
+  (VERIFIED/REFUTED), and score complexity and tech debt. Use when reviewing a lane diff or PR, auditing code quality,
+  vetting a plan or SKILL.md, checking a "done" claim, or verifying a branch before landing.
+schema: 1
+inputs:
+  base:
+    type: string
+    default: HEAD
+    description: Base git ref or revision range to diff against
+  level:
+    type: string
+    default: MEDIUM+
+    enum: ["CRITICAL", "HIGH+", "MEDIUM+", "all"]
+    description: Minimum severity level reported and fixed
+  fix:
+    type: bool
+    default: false
+    description: Run simplify and fix passes on open findings at or above the fix bar
+  rounds:
+    type: int
+    default: 1
+    description: Maximum review-and-fix rounds (1 to 3)
+route:
+  pool: auto
+  tier: standard
+  runner: cli
+writes:
+  - "**"
+uses:
+  - cli:graph
+  - cli:memory
+  - cli:rg
 metadata:
-  version: 4.0.0
+  scope: global
+  paths:
+    - "internal/flow/review/**"
+    - "internal/flow/lane/**"
+    - "internal/tools/skilldoc/**"
+    - "skills/evaluate-code/**"
+  version: "2.0.0"
 ---
 
 # Evaluate Code
 
-Review existing work: findings and a verdict, read-only unless the lane review permits fixes
-(`rules/quality.md` → Completion). Judge and task-review modes remain read-only.
+Review existing work and return cited findings plus one verdict. Read-only unless `inputs.fix` is set; judge, plan
+and skill audits never edit. Severity levels and the fix bar: `rules/quality.md` → Completion.
+
+## When to use
+
+- A lane or branch diff before it lands through the merge train (`skills/using-git-worktrees/SKILL.md`).
+- A PR, a plan in the plans directory (`claude-code paths plans`), a `SKILL.md`, or a claimed-done result.
+- A complexity or tech-debt pass over a package.
+- **Not for:** a one-line typo where `go build ./... && go vet ./...` and a live check suffice.
 
 ## Pick your path
 
-- Diff/PR → **Review a diff**; transcript → **Audit a transcript**; debt → **Tech debt**.
-- Claimed-done → `references/judge.md`; task brief/plan → `references/task-review.md`.
-- Skill/plugin → `references/codex-skill-plugin-review.md` (carried `codex` ask).
-- A/B skill-rule eval → `references/eval.md`.
+| Input | Path | Verdict vocabulary |
+| --- | --- | --- |
+| Lane diff, branch, PR | **Review loop** (stages below) | `SHIP`, `FIX REQUIRED`, `BLOCK` |
+| Plan or task brief | [Plan audit](references/audits.md#plan-audit) | `READY`, `NEEDS CLARIFICATION` |
+| `SKILL.md` | [Skill audit](references/audits.md#skill-audit) | `SHIP`, `FIX REQUIRED`, `BLOCK` |
+| Done claim | [Judge](references/audits.md#claimed-done-judge) | `VERIFIED`, `VERIFIED WITH CAVEATS`, `REFUTED` |
+| Package or repo | [Tech debt](references/audits.md#complexity-and-tech-debt) | ranked table, no verdict |
 
-## Audit a transcript
+## Review loop
 
-Grade each step against the brief's `Method:`: **followed**, **skipped**, **faked** (claimed without observation).
-Run **Detectors** first; name each skip/fake's risk from `references/failure-modes.md`, score with
-`references/judge.md`, then give a short table and the highest-value fix. Apply only if asked.
+`internal/flow/review/loop` runs it over committed `base..HEAD`. Findings go to the ledger
+`<StateDir>/reviews/<patch-id>.json`. A `SHIP` also writes an advisory receipt on `refs/lanes-review/<patch-id>`.
 
-## Tech debt
+- **Scope first.** Pick one explicit range: uncommitted (`rtk git diff HEAD` plus untracked files), one commit, or
+  `<base>...<head>`; never assume `main`. Map blast radius with `claude-code graph impact --diff <base>..HEAD`.
+- **Reviewers.** Each round runs the two families of `claude`, `gpt`, `gemini` other than the author's, in fresh
+  context: diff shard, touched files and graph callers, never the author's report. Round 1's first reviewer takes
+  the `simplify` lens and the last takes `robustness`. A fallback that changes a reviewer's family fails the run.
+- **not_run.** A reviewer that fails or returns unparsable output is retried once, then marked `not_run`, never zero
+  findings. If no reviewer judged, the verdict is `unjudged`, never `SHIP`. A shard no reviewer judged makes the
+  round `FIX REQUIRED`.
+- **Rounds.** 1 by default and 3 at most. The runner returns at the first round that is not `SHIP`
+  (`internal/flow/review/loop/runner.go:78`). The main session then fixes the open findings and runs one round in
+  the final phase, with no fix pass. A clean round does not settle findings that an earlier round of the same patch
+  left open.
+- **Stops.** Triage reports `clean`, `handover` (MEDIUM+ still open after the last round), `churn` or
+  `high-repeat`. If a finding comes back after a fix, rewrite the mechanism instead of patching the same spot again.
+- **Landing.** The lane gate and train do not read review refs (`internal/flow/lane/gate/runner.go:1`). A clean
+  review is a process requirement before you enqueue the lane.
 
-Scope a module or repo. Inspect files changed in the last ten commits (fallback: tracked files) and search
-`TODO|FIXME|HACK|XXX|NOQA` with `git grep -n -E`; read files with the most markers.
-Score each item 1–5 on Impact, Risk, Effort: `Priority = (Impact + Risk) × (6 − Effort)` (max 50).
-Give the top three fixes, highest first: `| Score | Category | File(s) | Description | Impact | Risk | Effort |`.
-A missing test is no item (R39). When asked to fix, apply the top item, rerun the search, continue;
-stop at a design decision.
-Adapted from anthropics/knowledge-work-plugins (engineering), Apache-2.0.
+### Resolving findings
+
+Resolve each finding once (`internal/flow/review/loop/settle.go:16`); its severity never changes.
+
+| Level | Allowed resolutions |
+| --- | --- |
+| `CRITICAL`, `HIGH` | `fix`, or `contest` with a repository-relative `file:line` when factually wrong; never escalate |
+| `MEDIUM` | `fix`, `contest` (cite), `escalate` |
+| `LOW` | optional below the bar; the ledger keeps it; main may file it as `techdebt` |
+
+Every resolution needs a reason. Missing tests are never techdebt (R39); proposed restrictions are dropped (R40).
+
+### Step scope: Collect diff and blast radius
+
+```yaml
+key: scope
+kind: builtin
+use: review.scope
+output:
+  patch_id: string
+  files: "[]path"
+  reviewers: "[]string"
+```
+
+### Step simplify: Tighten changed code and comments
+
+With `inputs.fix`: fold duplicate logic, hold the complexity caps, then run `go build ./... && go vet ./...`.
+
+```yaml
+key: simplify
+kind: agent
+performer: worker
+needs: [scope]
+when: inputs.fix == true
+input_from:
+  files: scope.files
+owns: ["**"]
+output:
+  changed_files: "[]path"
+  net_lines: int
+check: [schema, owns, command]
+```
+
+### Step reviewers: Run parallel other-family reviewers
+
+```yaml
+key: reviewers
+kind: fan_out
+performer: scout
+context: fresh
+read_only: true
+over: scope.reviewers
+max_parallel: 3
+needs: [scope, simplify]
+input_from:
+  files: scope.files
+output:
+  verdict: "SHIP | FIX_REQUIRED | BLOCK"
+  findings: "[]string"
+check: [schema, cites]
+on_fail:
+  retry: 1
+  then: placeholder
+  text: "(Reviewer timed out / recorded as not_run)"
+```
+
+### Step triage: Merge findings and apply fix bar
+
+```yaml
+key: triage
+kind: builtin
+use: review.triage
+needs: [reviewers]
+output:
+  verdict: "SHIP | FIX_REQUIRED | BLOCK"
+  open_count: int
+  stop: string
+```
+
+### Step fix-pass: Resolve open findings at or above the fix bar
+
+```yaml
+key: fix-pass
+kind: agent
+performer: worker
+needs: [triage]
+when: inputs.fix == true && triage.open_count > 0
+owns: ["**"]
+output:
+  resolved: "[]string"
+  contested: "[]string"
+  unfixed: "[]string"
+check: [schema, cites, owns, command]
+```
+
+### Step stamp: Write content-addressed review ref
+
+Write the ledger every round. When the last round is `SHIP`, also CAS the `ReviewVerdict` (`schema: 1`) onto
+`refs/lanes-review/<patch-id>`. The verdict survives a rebase that leaves the patch-id unchanged. If the receipt
+write fails, a note is added to the ledger and the verdict is unchanged.
+
+```yaml
+key: stamp
+kind: builtin
+use: review.stamp
+needs: [triage, fix-pass]
+output:
+  ref: string
+  patch_id: string
+  verdict: string
+```
 
 ## Lenses
 
-Report changed-code findings at >80% confidence. Verify in code, consolidate similar findings and list all at once,
-including style; fixing LOW is optional (`rules/quality.md` → Completion). Check matching language rules
-(`docs/reference/languages.md`) alongside `rules/quality.md`.
+Report changed-code findings at more than 80% confidence, verified in code, merged and listed all at once.
 
-### Discipline — the four principles
+- **Correctness:** nil and bounds checks, cleanup, races, input checks at boundaries, error propagation.
+- **Layering:** imports go downward only, per `internal/assets/layers.toml`; confirm with `claude-code graph check`.
+- **Cross-boundary:** for a changed signature, flag, file format or state schema, read the producer and every caller
+  from `graph callers` together.
+- **Complexity caps:** `func_lines <= 50`, `file_lines <= 1200`, `max_imports <= 25`, `max_nesting <= 4` and
+  `comment_len <= 120`, as reported by `claude-code graph check`.
+- **Surgical scope:** every line traces to the task; flag unrelated reformatting, unused knobs and single-use
+  abstractions (`rules/principles.md`).
+- **Performance:** a finding without a measured number is a hypothesis until it is timed.
 
-For >20 changed lines or unfamiliar code, apply `rules/principles.md`:
-**1 Clarify** (silent interpretation of ambiguity: ask, don't decide), **2 Simplicity** (flag; simplify pass fixes),
-**4 Goal-Driven** (criteria concrete and verified) are should-fix. **3 Surgical** (unrelated formatting, comments,
-refactors) is a nit, should-fix when it hides the change. Detectors: `references/detectors.md`;
-examples: `references/anti-patterns.md`.
+## Report
 
-### Performance
-
-For queries, data loops, hot paths or speed/memory reviews, measure first.
-Use `references/performance.md`.
-
-### Cross-boundary
-
-For signatures, argv/env builders, flags, formats and shared APIs, read producer and every consumer together.
-
-### PR / API contract
-
-Over ~200 lines, or touching shared modules, serializers/schemas, migrations or shared tables:
-run both passes in `references/pr-and-api-review.md`.
-
-## Detectors
-
-`claude-code review <sub>` is advisory by default; `simplify --fail` gates `rtk make lint`.
-Verbs, flags and enforcement: `references/detectors.md`.
-
-## Review a diff
-
-The lane gate for a diff is `claude-code review loop`; the steps below are the reviewer's own procedure.
-
-The built-in `/code-review` quality reviewer loads this skill. Act as a fresh-context reviewer: read only the
-diff, the spec, the context files (`--context`) and the settled list (never the author's implementation report).
-
-1. Establish one explicit scope from the caller: uncommitted changes, one commit, or base-to-head. For uncommitted
-   work, inspect `rtk git diff HEAD` and untracked files; for a committed range, use its requested base/head, not
-   hard-coded `main` (`rtk git diff <base>...<head> --stat`). To check a historical commit, use an isolated checkout.
-2. Mechanical static gate: pass the same base and changed paths, and state which tree was checked:
-   `claude-code agents diff --base <base> --path <changed-paths> --check --gates lint,complexity` (`quality.md` →
-   Verification Order; tests run once, at land, `testing-guidelines.md` → Land test).
-3. Run detectors on changed files unless the brief already carries their output.
-4. Apply lenses to diff/files, not session history. Checklist: `rules/quality.md` → Code Quality Checklist;
-   severity and fix bar: `quality.md` → Completion; record each finding with `claude-code review resolve <ledger>
-   <finding> fix|contest|escalate` (contest needs `--cite path:line`); `claude-code review round <ledger>` shows rounds,
-   not-run reviewers and the stop.
-
-## Review loop (R28)
-
-Each lane runs `claude-code review loop --fix` (`--mode review`) on its diff in its lane gate before landing. Severity
-levels (`internal/platform/severity`): `rules/quality.md` → Completion.
-
-- **Report by default (owner, 2026-12-02):** a bare `review loop` runs one round, reports the findings and edits
-  nothing (no simplify, no fix pass); a clean round still records the landing verdict. `--fix` fixes and reviews again
-  until clean, up to `--rounds` (default 1, owner 2026-12-04; cap 3). `--land`, `--compete`, `--phase self` and
-  `--rounds` above 1 turn `--fix` on. `--level` picks what is reported and fixed.
-
-- **Who runs it (owner, 2026-12-02):** while the plan has open tasks, a background `claude` subagent runs the loop in
-  the lane, fixes or contests every MEDIUM+ finding, commits in-lane and hands back its ledger; main starts the next
-  task in its own lane, created from the reviewed lane's head when the dispatch table makes it depend on that lane. A
-  stacked lane lands after its parent: `worktree land` rebases it onto the moved head and the land bar reviews its
-  current diff, parent fixes included. Main lands the reviewed lane only when the returned ledger is clean for the
-  current diff; a return at `handover`, `churn` or `high-repeat` with open
-  findings goes to main for the resolution steps below. With no task left, main runs the loop itself, applies every
-  fix, resolves any outstanding background review, and reports the plan finished only after a clean review, landing
-  and the land test.
-
-- **Fix bar** (`--level`, brief header `Fix:`; default `MEDIUM+`, others `CRITICAL`, `HIGH+`, `all`): the level is
-  what is reported and fixed, and clean means no open MEDIUM+. CRITICAL and HIGH are fixed, or contested with a
-  `file:line` cite only when factually wrong (never escalated or filed as techdebt); MEDIUM is fixed, contested or
-  escalated. LOW is optional below the bar: `--level all` reports and fixes it, the ledger always keeps it, and main
-  may file it as techdebt; a fixing session may ask once in one line only if the owner prompted in the last 10m
-  (never wait). Aliases parse only (`p1`, `important`, `warn`, `nit`); output upper-case.
-- **Rounds:** 1 by default (`--rounds`, cap 3), stopping at the first clean round; one loop per lane, never re-run to
-  chase clean: open findings go to main, which fixes them and runs one `--phase final` round. After a non-clean round
-  the fixer re-reads every open finding and fixes or contests it (cite) before the next round; in a linked lane the
-  loop commits only that pass's edits (`fix(review): round N fixes`). Each round runs 2 other-family reviewers at
-  once (3 when the diff spans 4+ Go packages or touches safety hooks or settings); Go merges findings. Round 1 runs
-  `skills/simplify/SKILL.md` first. Reviewers see only the diff, `--context` files and the settled list.
-- **Reviewer routing:** reviewers follow the session pool (overlay `pool`, else `routing.pool`), e.g.
-  `COWORKER_OVERLAY='{"pool":"databricks"}'` leads every hop on a Databricks row. Gemini reviewers get a 600s timeout;
-  a cut-off reviewer's findings lines are kept and marked partial. A failed reviewer (not a canceled spare) files a
-  `dispatch_degraded <agent> <class>` failure.
-- **Spare reviewer:** when the count is automatic and one more other-family reviewer is ready, the round dispatches it
-  too and goes on once the required count has completed; the rest are cancelled and left out of the round (`--dry-run`
-  prints "a round goes on once N completed"). A typed `--reviewers`, a sharded round and `--phase final` wait for all.
-- **Stage times:** the ledger's `stages` lists each stage's wall time in run order (`simplify`, `review N`, `fix N`,
-  `land-test`, `recheck`, `land`); `claude-code review round <ledger>` prints them as one `stages:` line.
-- **Compete (`--compete N`, default off):** from round N the fix pass runs two fixers at once, each in its own
-  worktree of the lane's HEAD: one patches, one rewrites the shared mechanism. A candidate whose fixer or static gate
-  fails is dropped; with two left, the round's first reviewer picks one and its patch is applied to the lane. `2` suits
-  findings that survived a fix pass; it doubles that pass's fix tokens.
-- **Stops:** `clean`; `handover` (MEDIUM+ open after round 3); `churn` or `high-repeat` (ledger repeat checks). A
-  finding returning after a fix means rewrite the mechanism, do not re-patch.
-- **After round 3 (owner, 2026-12-02):** at least 1 round, at most 3. A third round that leaves MEDIUM+ open exits to
-  the main session (`handover`): main fixes or settles each open finding itself (`review resolve <ledger> <id>
-  fix|contest|techdebt`) and finishes with one more round, `--phase final`: other-family reviewers, no fix pass. A
-  finding there (`final`) is again main's to resolve, and that ends the reviewing: once every MEDIUM+ finding of the
-  final round has a resolution, `worktree land <lane>` accepts them without another round and still runs the land
-  test. `--phase self` (the fixer's own family, lower trust) stays a
-  manual option and is no longer a step of this path.
-- **Land bar and leftovers:** `worktree land` requires a clean ledger on the current change with no open MEDIUM+
-  (`--no-verify` skips). Collector lanes (`worktree collapse`, `land --drain`, staged batch) get one review on the
-  combined diff. Leftovers are fixed, contested (`file:line`), or filed as techdebt by main (never by the loop); test
-  gaps (R39) and proposed restrictions (R40) are dropped. The Go round ledger (`claude-code review round <ledger>`,
-  `review resolve`) tracks rounds, retry-once-then-`not run`, settle/cite rules, churn and stops.
-
-## Verdicts
-
-Put the verdict alone on the first line, evidence after.
-
-- **Review:** **SHIP** = nothing open at or above the fix bar; **FIX REQUIRED** = HIGH or MEDIUM open, no CRITICAL;
-  **BLOCK** = any CRITICAL (levels and bar: `quality.md` → Completion; `claude-code <agent> review` uses these too).
-- **Judge:** `VERIFIED | VERIFIED WITH CAVEATS | REFUTED` (`references/judge.md`).
-- **Task brief / plan:** `READY | NEEDS CLARIFICATION` (`references/task-review.md`).
+- Verdict alone on the first line; for a review add the stop reason, rounds and `refs/lanes-review/<patch-id>`.
+- Order findings `CRITICAL` → `LOW`, each with an exact `file:line`, the failure mode and the minimal fix.
+- Diff verdicts: `SHIP` means nothing is open at or above the bar. `FIX REQUIRED` means a HIGH or MEDIUM finding is
+  open and nothing is CRITICAL. `BLOCK` means any CRITICAL finding is open.
+- End with `UNFIXED: none` or `UNFIXED: <item>; <item>`.
 
 ## Gotchas
 
-- A performance finding with no measured number is a hypothesis; label it so until it is timed.
-- Exercise every consumer path before calling a cross-boundary seam verified; the producer alone proves nothing.
-- Do not re-open `Settled` items unless new edits voided their cited `file:line` proof; they were already decided.
-- An unreproducible claim is **UNVERIFIABLE**; that is a claim status, not a verdict.
-- Never soften a failure or inflate a caveat; the verdict vocabulary is closed so readers can act on it.
+- A `not_run` reviewer is a gap, not a clean result. Rerun the reviewer or report the gap.
+- Do not reopen `Settled` items unless a new edit invalidated the `file:line` proof they cite.
+- A producer passing alone proves nothing about a cross-boundary change; run every consumer path.
+- Never soften a failure or inflate a caveat. Readers act on the verdict words, so the set is closed.

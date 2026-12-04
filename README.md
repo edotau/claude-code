@@ -1,169 +1,291 @@
 # claude-code
 
-A harness for [Claude Code](https://docs.anthropic.com/en/docs/claude-code). This repository **is** `~/.claude`: one
-Go binary, `claude-code`, plus the agents, commands, rules, skills and Workflow scripts every Claude Code session
-loads.
+Ground-up rebuild of the `claude-code` multi-agent harness (`github.com/edotau/claude-code`): three Go binaries
+(`claude-code`, `.hookd` <= 27 MiB, `.rtkwrap` < 5 ms) across 14 strict downward layers (`0 platform` .. `13 cmd`),
+a unified codegraph and shared `memory/` bank, provider routing and loopback proxy, multi-CLI drivers, parallel
+worktree lanes, and prompt assets.
 
-What you get on top of a stock install:
+## Status
 
-- **Providers and a model proxy**: Anthropic, Databricks, OpenAI, GitHub Copilot, Google or a custom endpoint, with
-  model aliases per profile and a loopback proxy that translates dialects and fails over on 429/5xx.
-- **Agents**: run one-shot tasks on Claude, Codex, Gemini, OpenCode, Copilot or Pi (`claude-code agents dispatch`), or
-  start their interactive CLIs through the same registry (`claude-code codex`). External work agents run carried,
-  Pi as a plain ask; the one worker subagent is `claude`, and workflow stages run on `claude`.
-- **Guards**: hooks that stop or ask about destructive commands, leaked secrets and staging files another agent
-  holds (see [Safety](#safety)).
-- **Memory and status line**: one memory bank shared by every workspace, and a status line showing provider, model,
-  context use and git state.
+Features 0–11 built and live-verified across all 14 layers (`0 platform` .. `13 cmd`) and all 3 binaries
+(`bin/claude-code`, `bin/.hookd` 16.5 MiB <= 27 MiB, `bin/.rtkwrap` 2.7 MiB). Zero test files while awaiting owner
+sign-off to begin test suites.
 
-![claude-code help menu](docs/images/cli-menu.svg)
+## Structure
 
-## Install
-
-Requires macOS or Linux (Windows through WSL), git, make, curl and Go (`make bootstrap` installs Go on a fresh box).
-
-```bash
-git clone https://github.com/edotau/claude-code ~/.claude
-cd ~/.claude
-make install        # builds bin/claude-code, links agent CLIs into bin/ (bin/claude is the harness launcher), seeds settings.json if it is missing
-claude-code doctor  # checks binaries, providers, credentials and the proxy
+<!-- graph:structure:begin rules=dd3caf2c2383 tree=c69498cb440a -->
+```text
+layers.toml (lowest rank first; [x] = holds code)
+├── platform  rank 0  helpers and embedded data; standard library only; no internal imports
+│   ├── [x] internal/platform/**
+│   │   ├── [x] internal/platform/fsx/  atomic write, canonical path, tree walk
+│   │   ├── [x] internal/platform/paths/  config/state/repo paths, single PLANS_DIR and PLAN_DRAFTS_DIR resolver
+│   │   ├── [x] internal/platform/proc/  processes, process groups, peer uid, start time, env scrub
+│   │   ├── [x] internal/platform/textx/  text, frontmatter, tokenising, wrapping, secret-safe print
+│   │   ├── [x] internal/platform/ansi/  ANSI codes, tables, themes (rank 0 so lower layers never import cli)
+│   │   ├── [x] internal/platform/parallel/  bounded worker pool
+│   │   ├── [x] internal/platform/httpx/  shared HTTP client helpers and timeouts
+│   │   ├── [x] internal/platform/redact/  secret masking and redaction writers
+│   │   ├── [x] internal/platform/shell/  command lexer and word sets
+│   │   └── [x] internal/platform/host/  clipboard, launchd plist helpers (OS-specific, stdlib only)
+│   └── [x] internal/assets/**
+│       └── [x] internal/assets/  embedded data (defaults, templates, rule files)
+├── core  rank 1  types and interfaces only; standard library only
+│   └── [x] internal/core/**
+│       ├── [x] internal/core/graph/  node, edge, layer, violation, query types
+│       ├── [x] internal/core/ids/  every named id type and its format
+│       ├── [x] internal/core/status/  one status vocabulary per kind
+│       ├── [x] internal/core/route/  Resolved route, wire, runner, tier, pool, fallback
+│       ├── [x] internal/core/meter/  Usage, Spend, Limit, Budget, Context
+│       ├── [x] internal/core/subagents/  Run, Order, Stage, Step, Trace, Handback, Gate, Check
+│       ├── [x] internal/core/reach/  Reach, LoginState, RouteState, Inventory, Exposure
+│       ├── [x] internal/core/capability/  Capability, Kind, Access, ToolSpec
+│       ├── [x] internal/core/memo/  Entry, Note, LinkRef, Op, Batch, recall request and result
+│       ├── [x] internal/core/event/  stream event, envelope, hook input and decision types
+│       ├── [x] internal/core/servers/  ServerSpec, ServerRuntime, Endpoint, Lease
+│       └── [x] internal/core/loss/  what a translation or a codec could not carry
+├── store  rank 2  persistence primitives: sqlite, statefile, vault, ledger
+│   └── [x] internal/store/**
+│       ├── [x] internal/store/sqlite/  the one database helper
+│       ├── [x] internal/store/statefile/  versioned JSON and JSONL state files, schema registry
+│       ├── [x] internal/store/vault/  sealed secrets, overlays, agent records
+│       └── [x] internal/store/ledger/  usage rows, holds, import cursors
+├── observe  rank 3  measuring, never deciding: telemetry, price, budget, usageimport, audit
+│   └── [x] internal/observe/**
+│       ├── [x] internal/observe/telemetry/  hook and dispatch timings
+│       ├── [x] internal/observe/price/  price rows, lookup, cost
+│       ├── [x] internal/observe/budget/  reads limits from their homes and evaluates them
+│       ├── [x] internal/observe/usageimport/  one normaliser per vendor transcript, plus the wire one
+│       └── [x] internal/observe/audit/  append-only audit log
+├── provider  rank 4  who can be reached, and how: registry, auth, inventory, routing
+│   └── [x] internal/provider/**
+│       ├── [x] internal/provider/registry/  providers, profiles, auth types (defaults plus overlay)
+│       ├── [x] internal/provider/auth/  credential acquisition, token cache, session tokens
+│       ├── [x] internal/provider/inventory/  login state, served models, what is reachable now
+│       ├── [x] internal/provider/routing/  models, table, quota, slots, classify, pick
+│       ├── [x] internal/provider/routing/classify/
+│       ├── [x] internal/provider/routing/models/
+│       ├── [x] internal/provider/routing/pick/
+│       ├── [x] internal/provider/routing/quota/
+│       ├── [x] internal/provider/routing/slots/
+│       └── [x] internal/provider/routing/table/
+├── proxy  rank 5  the model router: msg, dialect, upstream, ladder, builtin, team, session, daemon
+│   └── [x] internal/proxy/**
+│       ├── [x] internal/proxy/msg/  neutral message model
+│       ├── [x] internal/proxy/dialect/  one codec per wire: anthropic, openai, responses, gemini
+│       ├── [x] internal/proxy/upstream/  caller, error classifier
+│       ├── [x] internal/proxy/ladder/  tries across hops
+│       ├── [x] internal/proxy/builtin/  tools the proxy runs itself
+│       ├── [x] internal/proxy/daemon/  the loopback listener and its lifecycle
+│       ├── [x] internal/proxy/dialect/anthropic/
+│       ├── [x] internal/proxy/dialect/gemini/
+│       ├── [x] internal/proxy/dialect/internal/shared/
+│       ├── [x] internal/proxy/dialect/openai/
+│       ├── [x] internal/proxy/dialect/responses/
+│       ├── [x] internal/proxy/session/
+│       └── [x] internal/proxy/team/
+├── tools  rank 6  what agents and the harness use: codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank
+│   ├── [x] internal/tools/*/**
+│   │   ├── [x] internal/tools/codegraph/  index, sync, queries, split, chunks
+│   │   ├── [x] internal/tools/codegraph/extract/  one extractor per language
+│   │   ├── [x] internal/tools/codegraph/layers/  rule file, check, tree and Mermaid rendering
+│   │   ├── [x] internal/tools/codegraph/serve/  MCP server over the query type
+│   │   ├── [x] internal/tools/toolset/  the capability list: defaults plus overlay, replace by id
+│   │   ├── [x] internal/tools/vendorcfg/  neutral Config, one codec per vendor, TOML/JSON/YAML
+│   │   ├── [x] internal/tools/shellwrap/  rewrite rules, decisions, the PATH shim
+│   │   ├── [x] internal/tools/skilldoc/  parse and validate SKILL.md, stage blocks, scenarios, lifecycle
+│   │   ├── [x] internal/tools/instruction/  rows, sections, selection, per-vendor bundle
+│   │   ├── [x] internal/tools/mcp/  MCP servers and clients
+│   │   ├── [x] internal/tools/web/  search and fetch
+│   │   ├── [x] internal/tools/browser/  browser detection, setup, device hosts, WSL bridge
+│   │   ├── [x] internal/tools/pki/  corporate CA bundle and egress TLS config
+│   │   ├── [x] internal/tools/analyze/
+│   │   ├── [x] internal/tools/shellwrap/rulegen/
+│   │   └── [x] internal/tools/shellwrap/shim/
+│   └── [x] internal/bank/**
+│       └── [x] internal/bank/  the code behind top-level memory/: notes, index, recall, jobs
+├── driver  rank 7  unified Driver interface + one per vendor CLI or server
+│   └── [x] internal/driver/*/**
+│       ├── [x] internal/driver/claude/
+│       ├── [x] internal/driver/codex/
+│       ├── [x] internal/driver/copilot/
+│       ├── [x] internal/driver/gemini/
+│       ├── [x] internal/driver/opencode/
+│       ├── [x] internal/driver/pi/
+│       └── [x] internal/driver/registry/
+├── dispatch  rank 8  one dispatch: child environment, launch, live socket, takeover, envelope, contract, tree
+│   └── [x] internal/dispatch/**
+│       ├── [x] internal/dispatch/contract/
+│       ├── [x] internal/dispatch/exec/
+│       ├── [x] internal/dispatch/launch/
+│       ├── [x] internal/dispatch/live/
+│       └── [x] internal/dispatch/tree/
+├── flow  rank 9  orders, stages, gates, plans, lanes, merge train, review loop
+│   └── [x] internal/flow/**
+│       ├── [x] internal/flow/coord/
+│       ├── [x] internal/flow/lane/gate/
+│       ├── [x] internal/flow/lane/gitx/
+│       ├── [x] internal/flow/lane/manager/
+│       ├── [x] internal/flow/lane/pool/
+│       ├── [x] internal/flow/lane/refs/
+│       ├── [x] internal/flow/lane/seed/
+│       ├── [x] internal/flow/lane/sweep/
+│       ├── [x] internal/flow/lane/train/
+│       ├── [x] internal/flow/order/
+│       ├── [x] internal/flow/plan/
+│       ├── [x] internal/flow/review/diff/
+│       ├── [x] internal/flow/review/loop/
+│       └── [x] internal/flow/workflow/
+├── hooks  rank 10  hook core and modules (rewrite, guide, remember, spawn, filing, claims, mask); no safety gate
+│   └── [x] internal/hooks/**
+│       ├── [x] internal/hooks/claims/
+│       ├── [x] internal/hooks/engine/
+│       ├── [x] internal/hooks/filing/
+│       ├── [x] internal/hooks/guide/
+│       ├── [x] internal/hooks/mask/
+│       ├── [x] internal/hooks/remember/
+│       ├── [x] internal/hooks/rewrite/
+│       └── [x] internal/hooks/spawn/
+├── ops  rank 11  doctor, setup, configure, install, usage reports, statusline, editor sync; pair (nice to have)
+│   ├── [x] internal/ops/**
+│   │   ├── [x] internal/ops/configure/
+│   │   ├── [x] internal/ops/databricks/
+│   │   ├── [x] internal/ops/desktop/
+│   │   ├── [x] internal/ops/doctor/
+│   │   ├── [x] internal/ops/install/
+│   │   ├── [x] internal/ops/remote/
+│   │   ├── [x] internal/ops/statusline/
+│   │   ├── [x] internal/ops/usage/
+│   │   └── [x] internal/ops/vscode/
+│   └── [x] internal/pair/**
+│       ├── [x] internal/pair/devices/
+│       ├── [x] internal/pair/proto/
+│       ├── [x] internal/pair/server/
+│       └── [x] internal/pair/web/
+├── cli  rank 12  verb table, flag parsing, interactive menu and TUI only
+│   └── [x] internal/cli/**
+│       ├── [x] internal/cli/
+│       ├── [x] internal/cli/menu/
+│       └── [x] internal/cli/tui/
+├── main  rank 13  full CLI func main only
+│   └── [x] cmd/claude-code/**
+│       └── [x] cmd/claude-code/
+└── main-slim  rank 13  slim standalone binaries (.hookd <= 27 MiB, .rtkwrap < 5 ms) that never link cli or vendor SDKs
+    ├── [x] cmd/harness-hook/**
+    │   └── [x] cmd/harness-hook/
+    └── [x] cmd/rtkwrap/**
+        └── [x] cmd/rtkwrap/
 ```
 
-`make install` never overwrites an existing `settings.json`; it only checks it is valid. It installs agent CLIs and
-host tools that are missing (`FORCE=1` also updates present ones) and three pinned linters (`DEV_TOOLS=0` skips them),
-plus the pinned `typos` spell checker for changed Markdown; it runs no root command, and it builds from the tree as it
-is, uncommitted edits included. `claude-code install --dry-run` previews all of it. `claude-code configure restore`
-resets `settings.json` to the template (a backup is written first). Deleting the clone leaves behind the agent CLIs
-and host tools it installed, the files `agents sync` wrote into each agent CLI's home, the vault key in the OS
-keyring and, on a Mac, the clipboard launch agent. Fresh machine and install options:
-[`rules/settings-management.md`](rules/settings-management.md).
+```mermaid
+flowchart TB
+  L_main_slim["13 main-slim ✔<br/>cmd/harness-hook · cmd/rtkwrap"]
+  L_main["13 main ✔<br/>cmd/claude-code"]
+  L_cli["12 cli ✔<br/>internal/cli"]
+  L_ops["11 ops ✔<br/>internal/ops · internal/pair"]
+  L_hooks["10 hooks ✔<br/>internal/hooks"]
+  L_flow["9 flow ✔<br/>internal/flow"]
+  L_dispatch["8 dispatch ✔<br/>internal/dispatch"]
+  L_driver["7 driver ✔<br/>internal/driver"]
+  L_tools["6 tools ✔<br/>internal/tools · internal/bank"]
+  L_proxy["5 proxy ✔<br/>internal/proxy"]
+  L_provider["4 provider ✔<br/>internal/provider"]
+  L_observe["3 observe ✔<br/>internal/observe"]
+  L_store["2 store ✔<br/>internal/store"]
+  L_core["1 core ✔<br/>internal/core"]
+  L_platform["0 platform ✔<br/>internal/platform · internal/assets"]
+  L_main_slim -->|9| L_hooks
+  L_main_slim -->|1| L_tools
+  L_main_slim -->|1| L_observe
+  L_main_slim -->|2| L_core
+  L_main_slim -->|1| L_platform
+  L_main -->|1| L_cli
+  L_cli -->|19| L_ops
+  L_cli -->|10| L_flow
+  L_cli -->|6| L_dispatch
+  L_cli -->|8| L_driver
+  L_cli -->|15| L_tools
+  L_cli -->|7| L_proxy
+  L_cli -->|27| L_provider
+  L_cli -->|3| L_observe
+  L_cli -->|8| L_store
+  L_cli -->|30| L_core
+  L_cli -->|49| L_platform
+  L_ops -->|9| L_tools
+  L_ops -->|22| L_provider
+  L_ops -->|4| L_observe
+  L_ops -->|5| L_store
+  L_ops -->|36| L_core
+  L_ops -->|28| L_platform
+  L_hooks -->|2| L_flow
+  L_hooks -->|7| L_tools
+  L_hooks -->|1| L_observe
+  L_hooks -->|25| L_core
+  L_hooks -->|20| L_platform
+  L_flow -->|5| L_tools
+  L_flow -->|8| L_store
+  L_flow -->|73| L_core
+  L_flow -->|36| L_platform
+  L_dispatch -->|2| L_proxy
+  L_dispatch -->|2| L_provider
+  L_dispatch -->|1| L_store
+  L_dispatch -->|56| L_core
+  L_dispatch -->|9| L_platform
+  L_driver -->|61| L_core
+  L_driver -->|11| L_platform
+  L_tools -->|11| L_store
+  L_tools -->|71| L_core
+  L_tools -->|39| L_platform
+  L_proxy -->|6| L_provider
+  L_proxy -->|73| L_core
+  L_proxy -->|7| L_platform
+  L_provider -->|5| L_store
+  L_provider -->|37| L_core
+  L_provider -->|10| L_platform
+  L_observe -->|1| L_store
+  L_observe -->|19| L_core
+  L_observe -->|9| L_platform
+  L_store -->|6| L_core
+  L_store -->|3| L_platform
+```
+<!-- graph:structure:end -->
 
-## Five-minute tour
+## Layer rules
+
+Machine-readable rules live in [internal/assets/layers.toml](internal/assets/layers.toml) and match
+[plans/claude-code/2026-12-04-directory-structure.md](plans/claude-code/2026-12-04-directory-structure.md):
+
+- Imports go strictly downward (`higher rank -> lower rank`); same-rank directories are isolated unless `within = "free"` (`core`).
+- `platform` (rank 0) and `core` (rank 1) use the Go standard library only; `core` holds types and interfaces only.
+- Third-party modules are allowed from rank 2 (`store`) upward.
+- Three binaries share rank 13: `cmd/claude-code` (`reach = "next-lower"` -> `cli`), `cmd/harness-hook` (<= 27 MiB), and `cmd/rtkwrap` (< 5 ms).
+- No duplicate directory or file names; no stdlib-colliding package names; explicit constructor wiring only (no blank imports).
+- `claude-code graph check` reports violations, folded Go complexity/comment checks, and local blank imports without blocking builds (R40).
+
+## Build and run
 
 ```bash
-claude-code configure                 # guided setup; reuses existing logins and prompts only for what is missing
-claude-code vault set                 # store a credential in the encrypted vault (guided on a terminal)
-claude-code anthropic --model opus    # Claude Code on Anthropic; also sonnet, haiku, fable
-claude-code agents list               # which agent CLIs are installed
-claude-code agents dispatch -- "Review this branch."  # spreads across ready tier slots (tools on)
-claude-code agents dispatch --pool native -- "Design the migration."  # Claude, GPT and Gemini only (hybrid pi/CLI)
-claude-code agents dispatch --pool auto -- "Triage the logs."  # every ready slot in the tier
-claude-code agents dispatch --agent gemini --google-tools search -- "Latest Go API"  # pin one agent manually
-claude-code memory search <terms>     # search the memory bank
+make compile          # build the three binaries under bin/ (no install)
+make install          # compile, install into INSTALL_DIR, seed settings.json if absent
+make lint             # check only: gofmt, vet, graph check, shell, help width, plans
+make audit            # lint plus vulnerability and prompt checks
+make vet              # go vet ./...
+make docs             # reports generated in Go: README structure, plan index, graph findings
+make docs WHAT=plan,graph             # only those kinds (structure, plan, graph)
+make docs WHAT=structure FIX=1        # rewrite the Structure section from layers.toml and the tree
 ```
 
-Every verb takes `-h`; `claude-code -h` lists the menu.
+## Verification
 
-## How the pieces fit
+No test files, test functions, fixtures, or test helpers are written while building a feature. Each feature is
+verified with `go build ./...`, `go vet ./...`, `claude-code graph check`, and live checks on real input; tests are
+considered only after the whole feature finishes and the owner approves adding them.
 
-| Path | Holds |
-| --- | --- |
-| `cmd/claude-code/`, `internal/` | The binary; `internal/cli` is the command table, logic lives in each package |
-| `internal/platform/settings/hookspec.go`, `internal/hooks/` | Hook declarations and their handlers |
-| `agents/`, `commands/`, `workflows/` | Subagents, slash commands, Workflow scripts |
-| `rules/`, `skills/` | Standards and gotchas Claude loads; on-demand how-to references |
-| `state/vault.db` | The encrypted vault (untracked): secrets, pins, provider and agent overlays |
-| `memory/` | The memory bank, a local-only git repo that is never pushed |
-| `settings.json` | Yours: hand-edited, gitignored, one per machine |
+## What was brought over
 
-The full map is `CLAUDE.md` → Where things live. State formats, backups, `container/` and `mods/`:
-[`docs/reference/languages.md`](docs/reference/languages.md) → Go → Layout and placement.
-
-## Agents and dispatch
-
-`claude-code agents dispatch -- "<task>"` classifies the brief's tier (`fast` / `standard` / `deep`, via `routing.classifier`
-default `["jev","fast"]`, keywords last) and rotates across every ready `(profile, model)` slot for that tier by
-lowest live load then least-recently-picked (`pi` for proxy-routed profiles, native CLI for Anthropic and OAuth logins).
-Pass `--pool <set>` (or `--overlay '{"pool":"..."}'`, default from `routing.pool` in `claude-code configure`, else
-`claude`) to choose the model set: `claude` (Claude across Anthropic and Databricks) · `native` (Claude, GPT, Gemini) ·
-`hybrid` (OpenCode, Copilot) · `auto` (every ready slot), or pass `--agent <name>` (`claude`, `codex`, `gemini`,
-`opencode`, `copilot`, `pi`) to pin one agent while still rotating across its ready profiles. Tools
-are on by default; `"tools":false` turns them off (enforcement differs per agent, see Safety). Batches, retries, remote
-hosts and reviews: `claude-code agents dispatch -h` and [`rules/agent.md`](rules/agent.md). Examples:
-[`skills/subagent-workflows/references/agent-verbs.md`](skills/subagent-workflows/references/agent-verbs.md).
-In-session fan-out:
-[`rules/workflow-tree.md`](rules/workflow-tree.md) → Workflow.
-
-## Providers and credentials
-
-A **provider** hosts an endpoint, a **profile** is an account on it, and a model alias (`opus`, `sonnet`) maps to a
-model id per profile. Built-ins are in `internal/assets/providers/defaults.json`; `claude-code --profile <profile>`
-selects a launch's profile and `claude-code vault ls providers` shows credential state. **The harness itself stores
-secrets only in the encrypted vault (`claude-code vault set`)**, never in a plain file or `settings.json`; a provider
-may read a credential you supply through `auth.command`, `auth.file` or the environment.
-The vault key comes from the OS keyring, `HARNESS_VAULT_KEY` or `key_command`. Commands, file shape, naming and
-routing: [`rules/providers.md`](rules/providers.md). Credential order and the Databricks menu sync:
-[`rules/credentials-proxy.md`](rules/credentials-proxy.md).
-
-## Safety
-
-The guards are Claude Code hooks (`internal/hooks/safety/`, `internal/hooks/wthook/`) and a permission layer for the
-other agent CLIs (`internal/agent/`). "Main" is the interactive session you drive; a "leaf" is a dispatched agent or
-subagent. Per-hook matrix: [`rules/hooks.md`](rules/hooks.md).
-For Git and commit-message rules, see [`rules/workflow-tree.md`](rules/workflow-tree.md).
-
-| Situation | What happens | Applies to |
+| File | Edit-pass date | Notes |
 | --- | --- | --- |
-| Force push to `main` or `master` | Blocked; push a branch and open a PR | main and leaves |
-| `git add` or `commit` of a file another live session or agent has uncommitted edits in | Ask, or block for a leaf under `~/.claude` | main and leaves |
-| `claude-code worktree commit` | Commits only the files you name (none: your own claimed files) and rolls the index back on failure; a leaf must name its files | main and leaves |
-| A command that prints a token (`claude-code … --secret`, `gh auth token`) piped to `curl`, `nc` or `wget` | Blocked | main and leaves |
-| `claude-code` verbs that print a credential (`vault get`, `resolve`, `gateway proxy --client-token`, `tailscale --token`) | Redacted (`<redacted: N bytes>`; to a pipe also exit 1) unless `--secret`; `--secret` runs in the main session only, leaves get credentials at launch | main, leaves |
-| `claude-code vault get --key --secret` (the vault master key) | Ask in main; blocked in a leaf | main, leaves |
-| `kubectl` or `oc` `exec`, `delete`, `oc rsh` on a production or unknown context | Ask in main; blocked in a leaf | main, leaves |
-| `make audit`, `make install`, `make format` inside this repository | Blocked for a leaf; `make lint` stays open to all | leaves |
-| `agents dispatch` overlay `"tools":false` or `"noTools":true` | Tools off: claude and opencode launch none, copilot rejects every request, codex keeps a read-only sandbox shell; gemini is only told not to use tools | dispatched agents |
-| Unsetting or overriding the `HARNESS_DISPATCH_*` variables | Blocked, so a nested dispatch keeps its limits | leaves |
-| Writing `settings.json` from Bash or a leaf | Blocked | main (Bash) and leaves |
-
-Codex, Copilot, Gemini and OpenCode launched through `claude-code <agent>` also lose inherited `*_KEY`, `*_TOKEN`,
-`*_SECRET` and `*_PASSWORD` variables.
-`claude-code doctor scan`, `git` and `secrets` audit configs and history for leaked credentials.
-
-**What the guards are not.** They read command text, so they catch mistakes and obvious misuse, not a determined
-program that hides what it runs. For real isolation use the container image (`container/`) and the vendor sandboxes.
-Codex, Copilot and Gemini have no "ask", so there an ask becomes a block; each agent's enforcement is in `hooks.md`.
-
-## Design decisions
-
-- **One Go binary, standard library first, no CLI framework**: a framework or per-tool scripts would add install
-  steps and dependencies; the command table in `internal/cli` is small enough to read.
-- **Hooks declared once in `internal/platform/settings/hookspec.go`**: each agent CLI would otherwise get its own
-  hand-kept hook set; one table is rendered per agent; what each agent enforces is in `hooks.md`.
-- **Guard logic is compiled in**: only the hook wiring and the protected-path list sit in `settings.json`, which a
-  dispatched agent may not write, so it cannot edit its own limits away.
-- **One shared checkout with file claims**: a worktree per agent would split state and merges; claims warn on an edit
-  and stop staging of a file a peer holds, and worktrees stay opt-in.
-- **`worktree commit` takes named files and restores the index on failure**: `git add -A` and a bare commit sweep up
-  peers' edits and can leave a half-staged index.
-- **The harness stores secrets only in the encrypted vault, injected into the environment at launch**: dotenv files and
-  `settings.json` env are plain text that leaks into git and logs.
-- **One memory store for every workspace**: a bank per repository fragments what you learned. At session start hooks
-  inject the catalog pointer and the active context; on each prompt, matching notes.
-- **Models by alias, plus GPT family names**: ids go stale. `opus` follows the table, a family name such as `sol`
-  resolves to the newest version in the list the harness keeps for that row, else a built-in default, and a concrete
-  id pins one.
-- **`make format` fixes and `make lint` only checks**: a checker that edits files races with parallel agents, so only
-  the main session fixes and any agent can lint.
-- **Gates fix what is deterministic where a fix cannot stall the run, and block only when code cannot decide**: a
-  rewrite stalls auto mode, so there the rtk hook blocks with the form to run instead.
-- **Tests check behavior through seams and do no DNS lookups** (`internal/platform/nonet`): live calls make tests slow,
-  flaky and dependent on credentials.
-- **CI is off; `make audit` is the gate before a push**: it runs the same checks locally at no cost.
-
-## Development
-
-```bash
-go test ./internal/<pkg>   # while developing: only the package you touched
-make lint                  # checks only, edits no tracked file; any agent may run it
-make format                # fixes go, yaml, markdown, settings and memory banks; main session only
-make test                  # fast tier (go test -short)
-make audit                 # everything, including the pre-ship tests; run before every push (main session)
-```
-
-`git push` runs no gate and CI is off. `settings.json` is yours; see
-[`rules/settings-management.md`](rules/settings-management.md). `make help` lists the main targets.
-
-## License
-
-MIT, see [`LICENSE`](LICENSE).
+| `AGENTS.md` | 2026-12-04 | Brought over after edit pass matching greenfield `CLAUDE.md` |
+| `CLAUDE.md` | 2026-12-04 | Rewritten as short greenfield index; removed test rules, safety gate, retired names, old paths |
+| `Makefile` | 2026-12-04 | Rewritten for 3 binaries (dropped `goanalyze`), no test target yet, added `structure` and `plans-check` |
+| `plans/claude-code/` | 2026-12-04 | Approved design records and handoff plan, filed by repository name |

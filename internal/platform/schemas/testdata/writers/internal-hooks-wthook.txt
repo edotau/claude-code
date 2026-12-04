@@ -1,7 +1,0 @@
-internal/hooks/wthook/claims.go:appendClaims	claims
-internal/hooks/wthook/route.go:writeRouteState	unversioned: cache and marker: per-session direct-or-lane decision (reused a minute) and start time; a lost one only costs a recheck
-internal/hooks/wthook/worktree.go:aheadBehind	unversioned: cache: per-key rev-list ahead/behind counts; a lost one only costs a spawn
-internal/hooks/wthook/worktree.go:divergedCheckDue	unversioned: marker: empty per-session stamp, its mtime gates the divergence check
-internal/hooks/wthook/worktree.go:rewrittenAt	unversioned: cache: the same per-key file plus its rewrite flag line; a lost one only costs a spawn
-internal/hooks/wthook/worktree.go:runBusyRefresh	unversioned: cache: per-session undelivered divergence line (JSON top/key/text); a lost one only delays the notice
-internal/hooks/wthook/worktree.go:spawnLogged	unversioned: log: a detached worker's append-only output log, humans only

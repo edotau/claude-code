@@ -1,75 +1,66 @@
 ---
 scope: harness
-when: writing or placing harness Markdown docs, plans, or README files
 paths:
   - "docs/**"
   - "plans/**"
   - "CLAUDE.md"
+  - "AGENTS.md"
   - "README.md"
-  - "internal/hooks/docs/**"
+  - "internal/hooks/filing/**"
 ---
-# Documentation Standards
 
-How harness Markdown is written and where it lands. Placement is enforced by `docs-placement`
-(`internal/hooks/docs/docsplacement.go`, `plan.go`).
+# Documentation Placement
 
-## Writing
+Where each kind of document goes. How to write it: `rules/quality.md` → Writing (one source; not repeated here).
 
-- **Living docs** — README, CLAUDE.md and AGENTS.md change in the same commit as the behavior they describe. Write for
-  a reader without your context: outcome first, detail after; one concern per file.
-- **CLAUDE.md is an index, ≤ 120 lines (doctor prompts H1)** — it enters every session's prompt; point at `rules/`,
-  skills and references, never copy a rule body into it. AGENTS.md is the cross-agent equivalent; if generated from
-  `CLAUDE.md`, edit the source.
-- **Formatting** — `.markdownlint.json` is the rule set (VS Code's markdownlint), `.markdownlint-cli2.jsonc` the
-  ignores, `.mdsmith.yml` its gate twin (`mdlint.Parity` fails `make lint-docs` on drift); width `mdlint.Width` (120).
-  `format-stop` runs `mdsmith fix` on session-edited `.md` (plans, memory too); `review-simplicity` reports (advisory).
-  Gate: `claude-code agents diff --check --gates docs --path <files>` (`make lint-docs CHECK=1`, part of `make audit`;
-  mdsmith, mdlint parity when a lint config changes or with --all, and memory fmt --check on bank files the diff
-  names). Fix: `claude-code agents format --path <files>`;
-  `rtk make format` is main session only.
-- **Naming and links** — lowercase-with-hyphens files, except the root anchors (the set under What passes),
-  `SKILL.md`, `agents/Plan.md` and the memory bank file names (`activeContext.md`); relative intra-repo links. A moved
-  or renamed file means fixing every doc that points at it in the same commit.
+## Homes
 
-## Placement
+| Kind | Home | Notes |
+| --- | --- | --- |
+| Plan | Plans directory (`claude-code paths plans`), `YYYY-MM-DD-<slug>.md` | Listed in its `README.md` |
+| Plan draft | Drafts directory (`claude-code paths plans`) | Plan-mode and design-leaf drafts |
+| Report | `memory/reports/YYYY-MM-DD-<name>.md` | Review, audit or research output |
+| Handoff | `memory/handoffs/YYYY-MM-DD-<topic>.md` | Session or compaction handoff |
+| Topic note | `memory/<type>/<name>.md` with frontmatter | Layout and format: `rules/persistent-memory.md` |
+| Reference | `docs/reference/<topic>.md` | Stable facts a reader looks up (`docs/reference/layers.md`) |
+| Template | `docs/templates/<kind>.md` | Shapes to copy (`docs/templates/plan.md`) |
+| Root anchor | `README.md`, `CLAUDE.md`, `AGENTS.md` | Repository root only |
 
-Harness Markdown goes to the homes below, never a repo root or gitignored `docs/`.
+## Plans and drafts are filed by repository
 
-- **Plan:** `$CLAUDE_CONFIG_DIR/plans/<repo name, or the directory's basename outside a repo>/YYYY-MM-DD-<slug>.md`
-  (gitignored), the only home; `home` for `~`, an empty root, a basename a repo claimed, or `archive`; non-git
-  folders with one basename share one home. The repo name is the origin remote's, else the main
-  checkout folder (`<owner>-<repo>` on a remote-name collision). `docs-plan` dates the first write and files
-  approval; a plans-root draft moves to the dated home and the hook deletes it (a Stop sweep reports leftovers); a
-  new plan file under another `plans/<x>/` is redirected there, except `archive/`, `home`, registered repo folders and
-  folders already holding a dated plan. The launcher sets `plansDirectory` to the
-  same folder for the launch's work dir. The `Plan` subagent's non-markdown writes pass only under `~/.claude/plans/`
-  (a lone new markdown is redirected there); the leaf allow-and-note exception never lifts this.
-- **Session handoff:** `~/.claude/memory/handoffs/YYYY-MM-DD-<topic>.md`, only when activeContext cannot hold it;
-  link it from there.
-- **Report:** `~/.claude/memory/reports/YYYY-MM-DD-<name>.md` (review, audit, research or debt scan).
-- **Techdebt:** `~/.claude/memory/techdebt/<area>.md`, one per area; plans/reports may list it.
-- **Promoted knowledge:** `~/.claude/memory/knowledge/<topic>.md`.
+- One resolver (`internal/platform/paths.ResolvePlans`) answers for every consumer: CLI verbs, hooks and launchers.
+- Defaults are per repository name: `<config dir>/plans/<repo name>/` and `<config dir>/state/drafts/<repo name>/`.
+  The name is origin's repository name, else the main checkout's folder (`paths.RepoName`), so every linked worktree
+  of one repository files into the same folder.
+- Order: `--plans-dir` / `--drafts-dir` flag, then `PLANS_DIR` / `PLAN_DRAFTS_DIR` in the process environment, then
+  the same names in the vault environment, then the defaults. A relative override resolves against the repository root.
+- A session resolves both once at launch; a changed variable applies to sessions started afterwards.
+- A file enters the plans directory only under its final dated name. Design leaves write drafts, never plans.
+- `claude-code plan lint` and `make docs WHAT=plan` list misnamed files and index rows with no file; both print and exit
+  0. The `filing` hook module reports the same after a Write or Edit (`rules/hooks.md`).
 
-One local-only bank serves every workspace; reports and handoffs never enter project commits.
-`claude-code memory path reports <name>` prints the exact path.
+```bash
+claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]
+claude-code plan lint [--plans-dir D] [--root R] [--format text|json]
+```
 
-### What passes
+## Memory bank documents
 
-- Root anchors: `README.md`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `LICENSE.md`, `NOTICE.md`, `CHANGELOG.md`,
-  `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CLAUDE.local.md`, `AGENTS.override.md`;
-  `.markdown` equivalents too. This repo keeps no root AGENTS/GEMINI file; `agents sync` renders to agent homes.
-- Tracked docs and new pages in a trackable `docs/`; this repo's `docs/` holds only `images/`, `templates/`,
-  `reference/` and `INDEX.md` (generated by `claude-code index --write`; `--check` reports a stale render; never
-  hand-edit).
-- Any tracked or existing file, other subdirectory or non-repo path. A new untracked/ignored root name is redirected.
+Reports, handoffs and notes live in the one shared `memory/` bank under the config directory (`internal/bank`), not
+in a project repository, so they never enter a project's commits. `MEMORY.md` is generated
+(`claude-code memory index --write`); never hand-edit it.
 
-Exception: a new root/docs `.md` with whole-word `plan`/`plans` in its name redirects to the dated plan home,
-whether tracked or ignored.
+## Root anchors
 
-### When the gate blocks
+- `CLAUDE.md` is a short index: vocabulary, hard rules, commands. It points at `rules/`, skills and plans and never
+  copies a rule body. `AGENTS.md` sends other agents to `CLAUDE.md`.
+- `README.md` holds the architecture and the approved directory tree; `make docs WHAT=structure FIX=1` regenerates its
+  structure section and `make docs WHAT=structure` reports drift.
+- Change a root anchor in the same commit as the behaviour it describes.
 
-A native Write of a new stray markdown is redirected (updatedInput, noted) to its dated plan or report home; other
-tools and agents proceed with a note naming the exact dated path, a free-form plan draft with the template as a note.
-The `Plan` subagent may write only to the plans home and to markdown anywhere in the memory store; a write elsewhere
-is redirected only when it is a single native Write of a new markdown file, otherwise it proceeds with a note.
-For a genuine repo doc the user requested, `touch <file> && git add -N <file>` (`-f` if ignored), then retry.
+## Naming and links
+
+- Lowercase words joined by hyphens; one topic per file. Exceptions: root anchors, `SKILL.md`, agent files under
+  `agents/`, and the memory bank's fixed file names.
+- Use relative links inside the repository. A moved or renamed file means fixing every link to it in the same commit.
+- A new rule under `rules/` gets one entry in `rules/manifest.json`; `claude-code index build` rebuilds the index.

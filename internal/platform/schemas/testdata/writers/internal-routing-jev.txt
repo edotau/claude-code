@@ -1,7 +1,0 @@
-internal/routing/jev/jev.go:writeBackoffAtomic	unversioned: ephemeral 30s backoff expiry stamp, safe to delete
-internal/routing/jev/job.go:Resolve	unversioned: remembered trainer and out directories, safe to delete
-internal/routing/jev/job.go:keepPass	unversioned: a kept round's copy of the trainer's report in the owner's output dir, read by --serve
-internal/routing/jev/job.go:openLog	unversioned: the training job's append-only log in the owner's output dir
-internal/routing/jev/job.go:writeFile	unversioned: plain job files shared with the shell script (pid, jury, started, tasks, args)
-internal/routing/jev/serve.go:putBack	unversioned: restores the macOS launchd login item plist from its pre-switch bytes
-internal/routing/jev/serve.go:repoint	unversioned: timestamped backup of the macOS launchd login item plist before repointing

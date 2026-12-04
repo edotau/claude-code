@@ -1,0 +1,82 @@
+// Package toolset builds the capability list: built-in defaults plus a JSON overlay that replaces rows by id.
+package toolset
+
+import (
+	"slices"
+
+	"github.com/edotau/claude-code/internal/core/capability"
+	"github.com/edotau/claude-code/internal/core/route"
+)
+
+// Schema is the capability document version this package reads and writes.
+const Schema = 1
+
+// harnessBinary is the command the graph capabilities run; the launcher resolves it on PATH.
+const harnessBinary = "claude-code"
+
+// DefaultCapabilities returns the built-in rows in a fixed order; each call returns fresh slices the caller may edit.
+func DefaultCapabilities() []capability.Capability {
+	return []capability.Capability{
+		{
+			ID:      "cli:graph",
+			Kind:    capability.KindCLI,
+			Summary: "code graph queries over the indexed repository (callers, impact, layers)",
+			Command: harnessBinary,
+			Args:    []string{"graph"},
+			Check:   []string{harnessBinary, "graph", "stats", "--sync", "skip"},
+			Access:  capability.AccessRead,
+			Enabled: true,
+		},
+		{
+			ID:        "mcp:graph",
+			Kind:      capability.KindMCP,
+			Summary:   "code graph queries served over MCP",
+			Command:   harnessBinary,
+			Args:      []string{"graph", "serve", "--mcp"},
+			Transport: capability.TransportStdio,
+			Tools:     graphTools(),
+			Access:    capability.AccessRead,
+			Enabled:   true,
+		},
+		{
+			ID:      "builtin:read",
+			Kind:    capability.KindBuiltin,
+			Summary: "the agent's own file read, list and search tools",
+			Tools:   []capability.ToolSpec{{Name: "read", Access: capability.AccessRead, Idempotent: true}},
+			Access:  capability.AccessRead,
+			Enabled: true,
+		},
+		placeholder("mcp:web_search", "web search; the overlay supplies the server command or URL"),
+		placeholder("mcp:browser", "browser automation; the overlay supplies the server command or URL"),
+	}
+}
+
+// graphTools names the read-only tools the graph MCP server exposes, in its registration order.
+func graphTools() []capability.ToolSpec {
+	names := []string{
+		"graph_symbol", "graph_callers", "graph_callees", "graph_implementers", "graph_dependents", "graph_impact",
+		"graph_cycles", "graph_check", "graph_view", "graph_split", "graph_chunks",
+	}
+	tools := make([]capability.ToolSpec, 0, len(names))
+	for _, name := range names {
+		tools = append(tools, capability.ToolSpec{Name: name, Access: capability.AccessRead, Idempotent: true})
+	}
+	return tools
+}
+
+// placeholder declares a network MCP row that stays disabled until an overlay replaces it with a real server.
+func placeholder(id, summary string) capability.Capability {
+	return capability.Capability{
+		ID:        id,
+		Kind:      capability.KindMCP,
+		Summary:   summary,
+		Transport: capability.TransportStdio,
+		Access:    capability.AccessNetwork,
+		Enabled:   false,
+	}
+}
+
+// Filter returns the enabled capabilities that apply to the agent and runner, in declaration order.
+func Filter(set capability.Set, agent route.AgentID, runner route.Runner) []capability.Capability {
+	return slices.Clip(set.For(agent, runner))
+}

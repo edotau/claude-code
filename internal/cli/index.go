@@ -1,354 +1,273 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
-	"reflect"
-	"runtime"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/agent/instruction"
-	"github.com/edotau/claude-code/internal/assets"
-	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
-func cmdInstructionIndex(args []string) int {
-	if code, handled := dispatchIndexSub(args); handled {
-		return code
+// NewIndexVerb returns the top-level "index" verb backed by internal/tools/instruction.
+func NewIndexVerb() Verb {
+	return Verb{
+		Name:    "index",
+		Summary: "build and search the section-level instruction index",
+		Run:     runIndex,
 	}
-	fs := helptext.NewFlagSet("index", helptext.Page{
-		Usage: "claude-code index [--format text|json] [--write|--check] [--migrate]\n" +
-			"       claude-code index --write --db-only [--sync]\n" +
-			"       claude-code index search [flags] <query>\n" +
-			"       claude-code index migrate [--dry-run] [--sync]",
-		About: "Manage rules/manifest.json, rebuild guidance.db, render docs/INDEX.md and prompts, or search dense guidance."})
-	format := helptext.FormatFlag(fs)
-	write := fs.Bool("write", false, "rebuild guidance.db, docs/INDEX.md and generated prompts from rules/manifest.json")
-	check := fs.Bool("check", false, "exit 1 when generated files or guidance.db differ from sources")
-	migrate := fs.Bool("migrate", false, "apply declared migrations from rules/manifest.json before rebuilding")
-	dryRun := fs.Bool("dry-run", false, "preview declared migrations without writing")
-	sync := fs.Bool("sync", false, "also run agents sync after --write")
-	dbOnly := fs.Bool("db-only", false, "with --write, rebuild only guidance.db without rewriting tracked files")
-	if code, done := helptext.Parse(fs, args); done {
-		return code
-	}
-	if fs.NArg() != 0 {
-		return helptext.FailUsage("index: unexpected arguments (use `index search <query>` or `index migrate`)")
-	}
-	if *migrate || *dryRun {
-		return runIndexMigrate(*dryRun, *write || !*dryRun, *sync)
-	}
-	if *write || *check {
-		return indexOrDB(*write, *dbOnly, *sync)
-	}
-	return printIndexRows(*format)
 }
 
-func dispatchIndexSub(args []string) (int, bool) {
-	if len(args) == 0 {
-		return 0, false
+var indexValueFlags = []string{"root", "db", "manifest", "format", "path", "command", "max-bytes"}
+
+func runIndex(ctx context.Context, args []string, streams IO) int {
+	sub, rest, help := extractSubcommand(args, indexValueFlags)
+	if sub == "" {
+		if help {
+			paintUsage(streams.Out, printIndexUsage)
+			return ExitOK
+		}
+		paintUsage(streams.Err, printIndexUsage)
+		return ExitUsage
 	}
-	switch args[0] {
+	switch sub {
+	case "help":
+		paintUsage(streams.Out, printIndexUsage)
+		return ExitOK
+	case "build":
+		return runIndexBuild(ctx, rest, streams)
 	case "search":
-		return cmdIndexSearch(args[1:]), true
-	case "migrate":
-		return cmdIndexMigrate(args[1:]), true
-	}
-	return 0, false
-}
-
-// indexRoot is the harness checkout enclosing cwd (a worktree gets its own), else the config dir.
-func indexRoot() string {
-	cfg := paths.ConfigDir()
-	cwd, err := os.Getwd()
-	if err != nil {
-		return cfg
-	}
-	root, ok := instruction.HarnessRoot(cwd)
-	if !ok {
-		return cfg
-	}
-	if realRoot, err := filepath.EvalSymlinks(root); err == nil {
-		if realCfg, err := filepath.EvalSymlinks(cfg); err == nil && realRoot == realCfg {
-			return cfg
-		}
-	}
-	return root
-}
-
-func printIndexRows(format string) int {
-	rows, err := instruction.Build(indexRoot())
-	if err != nil {
-		return helptext.Fail("index: %v", err)
-	}
-	if format == helptext.JSON {
-		return helptext.WriteJSONOrFail("index", rows)
-	}
-	for _, row := range rows {
-		fmt.Println(instruction.Line(row))
-	}
-	return 0
-}
-
-func init() { instruction.VerbRows = commandIndexRows }
-
-// indexFile writes stale generated files and rebuilds guidance.db, or checks staleness when write is false.
-func indexFile(write, sync bool) int {
-	root := indexRoot()
-	stale, err := instruction.Stale(root)
-	if err != nil {
-		return helptext.Fail("index: %v", err)
-	}
-	dbStale, err := instruction.DBStale(root)
-	if err != nil {
-		return helptext.Fail("index: %v", err)
-	}
-	if !write {
-		return reportIndexStale(stale, dbStale)
-	}
-	if code := writeStaleFiles(root, stale); code != 0 {
-		return code
-	}
-	return rebuildGuidanceDB(sync)
-}
-
-// indexOrDB runs the full index, or only the guidance.db rebuild for --write --db-only.
-func indexOrDB(write, dbOnly, sync bool) int {
-	if write && dbOnly {
-		return rebuildGuidanceDB(sync)
-	}
-	return indexFile(write, sync)
-}
-
-// rebuildGuidanceDB rebuilds only guidance.db, never rewriting tracked files.
-func rebuildGuidanceDB(sync bool) int {
-	stats, err := instruction.RebuildDB(indexRoot(), false)
-	if err != nil {
-		return helptext.Fail("index: %v", err)
-	}
-	status := "current"
-	if stats.Rebuilt {
-		status = "rebuilt"
-	}
-	fmt.Printf("guidance %s %s (%d files, %d sections, %d B)\n", status, stats.Path, stats.Files, stats.Sections, stats.Bytes)
-	if sync {
-		return cmdAgentsSync(nil)
-	}
-	return 0
-}
-
-func reportIndexStale(stale []assets.SkillFile, dbStale bool) int {
-	var names []string
-	for _, f := range stale {
-		names = append(names, f.Path)
-	}
-	if dbStale {
-		names = append(names, "state/harness/instruction/guidance.db")
-	}
-	if len(names) > 0 {
-		return helptext.Fail("index: stale: %s; run claude-code index --write", strings.Join(names, ", "))
-	}
-	return 0
-}
-
-func writeStaleFiles(root string, stale []assets.SkillFile) int {
-	for _, f := range stale {
-		path := filepath.Join(root, filepath.FromSlash(f.Path))
-		if err := paths.AtomicWrite(path, []byte(f.Body), 0o644); err != nil {
-			return helptext.Fail("index: %v", err)
-		}
-		fmt.Println("wrote", path)
-		if f.Path == instruction.HandbackSchemaFile {
-			fmt.Println("index: the prompts embed this schema at build: rebuild claude-code, then run index --write again")
-		}
-	}
-	return 0
-}
-
-func cmdIndexMigrate(args []string) int {
-	fs := helptext.NewFlagSet("index migrate", helptext.Page{
-		Usage: "claude-code index migrate [--dry-run] [--sync]",
-		About: "Apply or preview declared file moves and reference rewrites from rules/manifest.json, then rebuild."})
-	dryRun := fs.Bool("dry-run", false, "preview planned moves and rewrites without modifying files")
-	sync := fs.Bool("sync", false, "also run agents sync after rebuilding")
-	if code, done := helptext.Parse(fs, args); done {
-		return code
-	}
-	if fs.NArg() != 0 {
-		return helptext.FailUsage("index migrate: takes flags only")
-	}
-	return runIndexMigrate(*dryRun, !*dryRun, *sync)
-}
-
-func runIndexMigrate(dryRun, rebuild, sync bool) int {
-	root := indexRoot()
-	actions, err := instruction.Migrate(root, dryRun)
-	if err != nil {
-		return helptext.Fail("index migrate: %v", err)
-	}
-	if len(actions) == 0 {
-		fmt.Println("index migrate: no pending migrations in rules/manifest.json")
-	}
-	for _, a := range actions {
-		prefix := ""
-		if a.DryRun {
-			prefix = "[dry-run] "
-		}
-		printMigrationAction(prefix, a)
-	}
-	if dryRun || !rebuild {
-		return 0
-	}
-	return indexFile(true, sync)
-}
-
-func printMigrationAction(prefix string, a instruction.MigrationAction) {
-	switch a.Kind {
-	case "move":
-		fmt.Printf("%smove %s -> %s\n", prefix, a.From, a.To)
-	case "conflict":
-		fmt.Printf("%sconflict %s -> %s (%s)\n", prefix, a.From, a.To, a.Note)
+		return runIndexSearch(ctx, rest, streams)
 	default:
-		fmt.Printf("%srewrite %s (%d refs: %s -> %s)\n", prefix, a.File, a.Count, a.From, a.To)
+		fmt.Fprintf(streams.Err, "claude-code index: unknown subcommand %q\n\n", sub)
+		paintUsage(streams.Err, printIndexUsage)
+		return ExitUsage
 	}
 }
 
-type stringListFlag []string
-
-func (s *stringListFlag) String() string { return strings.Join(*s, ",") }
-func (s *stringListFlag) Set(v string) error {
-	for part := range strings.SplitSeq(v, ",") {
-		if p := strings.TrimSpace(part); p != "" {
-			*s = append(*s, p)
+func resolveIndexDefaults(rootFlag, dbFlag, manifestFlag string) (string, string, instruction.Manifest, error) {
+	root := resolveRepoRoot(rootFlag)
+	if rootFlag == "" {
+		if _, err := os.Stat(filepath.Join(root, "CLAUDE.md")); err != nil {
+			if cfg := paths.ConfigDir(); cfg != "" {
+				if _, cfgErr := os.Stat(filepath.Join(cfg, "CLAUDE.md")); cfgErr == nil {
+					root = cfg
+				}
+			}
 		}
 	}
-	return nil
+	dbPath := dbFlag
+	if dbPath == "" {
+		dbPath = filepath.Join(paths.StateDir(), "instruction", "guidance.db")
+	}
+	manifest, err := loadInstructionManifest(root, manifestFlag)
+	return root, dbPath, manifest, err
 }
 
-func cmdIndexSearch(args []string) int {
-	fs := helptext.NewFlagSet("index search", helptext.Page{
-		Usage: "claude-code index search [--path <p>] [--role <r>] [--budget N] [query]",
-		About: "Query dense pre-indexed rules and skills from guidance.db."})
-	format := helptext.FormatFlag(fs)
-	var filePaths stringListFlag
-	fs.Var(&filePaths, "path", "target file path(s) to match against rules/skills paths globs (repeatable)")
-	role := fs.String("role", "", "boost sections relevant to a brief role (e.g. implementer, researcher)")
-	budget := fs.Int("budget", 0, "character budget override (default from rules/manifest.json)")
-	maxSec := fs.Int("max", 0, "maximum sections to return (default from rules/manifest.json)")
-	includeCore := fs.Bool("all", false, "include always-loaded core sections in results")
-	replay := fs.Bool("replay", false, "replay the injection log: sections injected, later used, used rate")
-	orphans := fs.Bool("orphans", false, "list rules, references and skills no other indexed file links to")
-	if code, done := helptext.Parse(fs, args); done {
+func loadInstructionManifest(root, manifestFlag string) (instruction.Manifest, error) {
+	if manifestFlag != "" {
+		return instruction.LoadManifest(manifestFlag)
+	}
+	candidate := filepath.Join(root, "rules", "manifest.json")
+	m, err := instruction.LoadManifest(candidate)
+	if err == nil {
+		return m, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return instruction.DefaultManifest(), nil
+	}
+	return instruction.DefaultManifest(), nil
+}
+
+func runIndexBuild(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("index build", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var rootFlag, dbFlag, manifestFlag, format string
+	fs.StringVar(&rootFlag, "root", "", "instruction corpus root directory")
+	fs.StringVar(&dbFlag, "db", "", "instruction sqlite database path")
+	fs.StringVar(&manifestFlag, "manifest", "", "instruction manifest.json path")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code index build [--root <dir>] [--db <path>] [--manifest <path>] [--format text|json]")
+	})
+	if code != -1 {
 		return code
 	}
-	switch {
-	case *replay:
-		return printReplay(*format == helptext.JSON)
-	case *orphans:
-		return printOrphans(*format == helptext.JSON)
+	if len(pos) > 0 || (format != "text" && format != "json") {
+		fmt.Fprintln(streams.Err, "claude-code index build: unexpected arguments or invalid --format")
+		return ExitUsage
 	}
-	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
-	if query == "" && len(filePaths) == 0 {
-		return helptext.FailUsage("index search: pass a query or --path <file>")
-	}
-	cwd, _ := os.Getwd()
-	hits, err := instruction.Search(instruction.QueryOptions{
-		Root: indexRoot(), WorkDir: cwd, Query: query, Paths: filePaths,
-		Role: *role, SkipCore: !*includeCore, BudgetChars: *budget, MaxSections: *maxSec,
-	})
+	root, dbPath, manifest, err := resolveIndexDefaults(rootFlag, dbFlag, manifestFlag)
 	if err != nil {
-		return helptext.Fail("index search: %v", err)
+		fmt.Fprintf(streams.Err, "claude-code index build: %v\n", err)
+		return ExitRuntime
 	}
-	if *format == helptext.JSON {
-		return helptext.WriteJSONOrFail("index search", hits)
-	}
-	if len(hits) == 0 {
-		fmt.Println("index search: no matching sections (run `claude-code index --write` if guidance.db is absent)")
-		return 0
-	}
-	fmt.Print(strings.TrimLeft(instruction.FormatGuidance(hits), "\n"))
-	return 0
+	return execIndexBuild(ctx, root, dbPath, manifest, format, streams)
 }
 
-// printReplay is `index search --replay`: the injection log's injected and later-used section counts.
-func printReplay(asJSON bool) int {
-	st, err := instruction.ReplayEval()
+func execIndexBuild(
+	ctx context.Context,
+	root, dbPath string,
+	manifest instruction.Manifest,
+	format string,
+	streams IO,
+) int {
+	idx, err := instruction.Open(ctx, root, dbPath, manifest)
 	if err != nil {
-		return helptext.Fail("index search --replay: %v", err)
+		fmt.Fprintf(streams.Err, "claude-code index build: %v\n", err)
+		return ExitRuntime
 	}
-	if asJSON {
-		return helptext.WriteJSONOrFail("index search", st)
-	}
-	fmt.Printf("injected %d, used %d (%.1f%%), deepest used rank %d\n", st.Injected, st.Used, 100*st.UsedRate, st.MaxUsedRank)
-	return 0
-}
+	defer func() { _ = idx.Close() }()
 
-// printOrphans is `index search --orphans`: the indexed docs no other indexed file links to, one path per line.
-func printOrphans(asJSON bool) int {
-	root := indexRoot()
-	rows, err := instruction.Build(root)
+	stats, err := idx.Build(ctx)
 	if err != nil {
-		return helptext.Fail("index search --orphans: %v", err)
+		fmt.Fprintf(streams.Err, "claude-code index build: %v\n", err)
+		return ExitRuntime
 	}
-	files := []string{}
-	seen := map[string]bool{}
-	for _, r := range instruction.Orphans(root, rows) {
-		p := filepath.ToSlash(r.File)
-		if filepath.IsAbs(r.File) {
-			if rel, err := filepath.Rel(root, r.File); err == nil {
-				p = filepath.ToSlash(rel)
-			}
-		}
-		if !seen[p] {
-			seen[p] = true
-			files = append(files, p)
-		}
+	if format == "json" {
+		return writeJSONExit(streams, map[string]any{
+			"files":      stats.Files,
+			"sections":   stats.Sections,
+			"read":       stats.Read,
+			"unchanged":  stats.Unchanged,
+			"removed":    stats.Removed,
+			"elapsed_ns": stats.Elapsed,
+		})
 	}
-	if asJSON {
-		return helptext.WriteJSONOrFail("index search", files)
-	}
-	for _, f := range files {
-		fmt.Println(f)
-	}
-	return 0
+	fmt.Fprintf(streams.Out, "files: %d  sections: %d  read: %d  unchanged: %d  removed: %d\n",
+		stats.Files, stats.Sections, stats.Read, stats.Unchanged, stats.Removed)
+	return ExitOK
 }
 
-// commandIndexRows roots each entry file under root at its last internal/ or cmd/ element: no build path, no cwd.
-func commandIndexRows(root string) []instruction.Row {
-	var rows []instruction.Row
-	for _, cmd := range commands() {
-		if cmd.run == nil {
-			continue
-		}
-		row := instruction.Row{Kind: instruction.KindVerb, Need: cmd.name + ": " + strings.Split(cmd.summary, "\n")[0]}
-		if fn := runtime.FuncForPC(reflect.ValueOf(cmd.run).Pointer()); fn != nil {
-			file, _ := fn.FileLine(fn.Entry())
-			file = filepath.ToSlash(file)
-			if i := max(strings.LastIndex(file, "/internal/"), strings.LastIndex(file, "/cmd/")); i >= 0 {
-				row.File = filepath.Join(root, file[i+1:])
-			}
-		}
-		rows = append(rows, row)
-	}
-	return rows
+type indexSearchFlags struct {
+	rootFlag     string
+	dbFlag       string
+	manifestFlag string
+	paths        multiStringFlag
+	command      string
+	maxBytes     int
+	format       string
 }
 
-func instructionIndexSpec() *helptext.Node {
-	return &helptext.Node{
-		Flags: []helptext.Flag{
-			helptext.BoolFlag("check"), helptext.BoolFlag("db-only"), helptext.BoolFlag("dry-run"), helptext.CompletionFormatFlag(),
-			helptext.BoolFlag("migrate"), helptext.BoolFlag("sync"), helptext.BoolFlag("write"),
-		},
-		Sub: map[string]*helptext.Node{
-			"search": {Flags: []helptext.Flag{
-				helptext.BoolFlag("all"), helptext.ValuedFlag("budget", nil), helptext.CompletionFormatFlag(),
-				helptext.ValuedFlag("max", nil), helptext.BoolFlag("orphans"), helptext.ValuedFlag("path", nil),
-				helptext.BoolFlag("replay"),
-				helptext.ValuedFlag("role", nil),
-			}},
-			"migrate": {Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.BoolFlag("sync")}},
-		},
+func runIndexSearch(ctx context.Context, args []string, streams IO) int {
+	var sf indexSearchFlags
+	fs := newIndexSearchFlagSet(&sf)
+	pos, code := parseFlags(fs, args, streams, printIndexSearchUsage)
+	if code != -1 {
+		return code
 	}
+	if (sf.format != "text" && sf.format != "json") || sf.maxBytes < 0 {
+		paintUsage(streams.Err, printIndexSearchUsage)
+		return ExitUsage
+	}
+	if len(pos) == 0 && len(sf.paths) == 0 && sf.command == "" {
+		fmt.Fprintln(streams.Err, "claude-code index search: require <query...>, --path, or --command")
+		return ExitUsage
+	}
+	root, dbPath, manifest, err := resolveIndexDefaults(sf.rootFlag, sf.dbFlag, sf.manifestFlag)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code index search: %v\n", err)
+		return ExitRuntime
+	}
+	return execIndexSearch(ctx, root, dbPath, manifest, pos, sf, streams)
+}
+
+func newIndexSearchFlagSet(sf *indexSearchFlags) *flag.FlagSet {
+	fs := flag.NewFlagSet("index search", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&sf.rootFlag, "root", "", "instruction corpus root directory")
+	fs.StringVar(&sf.dbFlag, "db", "", "instruction sqlite database path")
+	fs.StringVar(&sf.manifestFlag, "manifest", "", "instruction manifest.json path")
+	fs.Var(&sf.paths, "path", "active file path for path-scoped matching (repeatable)")
+	fs.StringVar(&sf.command, "command", "", "shell command for trigger matching")
+	fs.IntVar(&sf.maxBytes, "max-bytes", 0, "maximum byte budget (0 = manifest default)")
+	fs.StringVar(&sf.format, "format", "text", "output format (text|json)")
+	return fs
+}
+
+func execIndexSearch(
+	ctx context.Context,
+	root, dbPath string,
+	manifest instruction.Manifest,
+	pos []string,
+	sf indexSearchFlags,
+	streams IO,
+) int {
+	idx, err := openSearchIndex(ctx, root, dbPath, manifest)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code index search: %v\n", err)
+		return ExitRuntime
+	}
+	defer func() { _ = idx.Close() }()
+
+	req := instruction.Request{
+		For:     instruction.ForSearch,
+		Text:    strings.Join(pos, " "),
+		Paths:   sf.paths,
+		Command: sf.command,
+		Workdir: root,
+	}
+	if sf.maxBytes > 0 {
+		req.Budget = &instruction.Budget{Bytes: sf.maxBytes}
+	}
+	res, err := idx.Select(ctx, req)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code index search: %v\n", err)
+		return ExitRuntime
+	}
+	if sf.format == "json" {
+		return writeJSONExit(streams, res)
+	}
+	formatIndexSearchText(streams.Out, res)
+	return ExitOK
+}
+
+func openSearchIndex(ctx context.Context, root, dbPath string, manifest instruction.Manifest) (*instruction.Index, error) {
+	if idx, err := instruction.OpenReadOnly(ctx, dbPath, manifest); err == nil {
+		return idx, nil
+	}
+	idx, err := instruction.Open(ctx, root, dbPath, manifest)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := idx.Build(ctx); err != nil {
+		_ = idx.Close()
+		return nil, err
+	}
+	return idx, nil
+}
+
+func formatIndexSearchText(w io.Writer, res instruction.Result) {
+	fmt.Fprintf(w, "hits: %d  used_bytes: %d / %d\n", len(res.Hits), res.UsedBytes, res.Budget.Bytes)
+	if len(res.Hits) == 0 {
+		fmt.Fprintln(w, "none")
+		return
+	}
+	for _, h := range res.Hits {
+		cut := ""
+		if h.Cut {
+			cut = " [cut]"
+		}
+		line := fmt.Sprintf("  %d. [%.2f] %s (%s)%s", h.Rank, h.Score, h.Section.ID, h.Reason, cut)
+		fmt.Fprintln(w, truncate80(line, 80))
+	}
+}
+
+func printIndexUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: claude-code index <subcommand> [flags] [args]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Subcommands:")
+	fmt.Fprintln(w, "  build        parse and index CLAUDE.md, rules/*.md, and skills/*/SKILL.md")
+	fmt.Fprintln(w, "  search       select and rank instruction sections within a byte budget")
+}
+
+func printIndexSearchUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: claude-code index search <query...> [--path <file>] [--command <cmd>]")
+	fmt.Fprintln(w, "       [--max-bytes N] [--root <dir>] [--db <path>] [--manifest <path>] [--format text|json]")
 }

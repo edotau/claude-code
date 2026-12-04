@@ -1,0 +1,299 @@
+// Package auth acquires upstream credentials, caches minted tokens and signs proxy session tokens.
+package auth
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/reach"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/httpx"
+	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/store/vault"
+)
+
+// Token kinds: how the value is sent on a request.
+const (
+	KindBearer = "Bearer"
+	KindAPIKey = "x-api-key"
+	KindHeader = "header"
+)
+
+// Credential sources and identities recorded on a Token.
+const (
+	SourceVault   = "vault"
+	SourceEnv     = "env"
+	SourceCommand = "command"
+	SourceCLI     = "cli"
+	SourceMint    = "mint"
+	SourceNone    = "none"
+
+	IdentityUser = "user"
+	IdentitySP   = "sp"
+)
+
+const (
+	// DefaultSkew is how long before expiry a cached token stops being served.
+	DefaultSkew = time.Minute
+	// commandTTL is the cache life of an auth command's output.
+	commandTTL     = 5 * time.Minute
+	commandTimeout = 30 * time.Second
+)
+
+var (
+	// ErrNoCredential means no source holds a value for the login.
+	ErrNoCredential = errors.New("no credential stored")
+	// ErrNeedsLogin means only an interactive sign-in can restore the login.
+	ErrNeedsLogin = errors.New("interactive login required")
+)
+
+// Token is one usable credential; Value is secret and must never be logged (use Fingerprint).
+type Token struct {
+	Value      string
+	Kind       string
+	HeaderName string
+	ExpiresAt  time.Time
+	Source     string
+	Identity   string
+	Exposure   reach.Exposure
+}
+
+// Valid reports whether the token outlives now by more than skew; a zero ExpiresAt never expires.
+func (t Token) Valid(now time.Time, skew time.Duration) bool {
+	return t.ExpiresAt.IsZero() || now.Add(skew).Before(t.ExpiresAt)
+}
+
+// Apply sets the credential header on req; an empty Value sets nothing.
+func (t Token) Apply(req *http.Request) {
+	if t.Value == "" {
+		return
+	}
+	switch t.Kind {
+	case KindAPIKey:
+		req.Header.Set("x-api-key", t.Value)
+	case KindHeader:
+		req.Header.Set(t.HeaderName, t.Value)
+	default:
+		req.Header.Set("Authorization", "Bearer "+t.Value)
+	}
+}
+
+// Acquirer resolves a profile's credential for all six auth kinds; it never refuses a profile by scope.
+type Acquirer struct {
+	vault   *vault.Store
+	http    *http.Client
+	cache   *Cache
+	now     func() time.Time
+	getenv  func(string) string
+	cfgPath func() (string, error)
+}
+
+// NewAcquirer wires the credential sources; a nil vault limits them to env, commands and ~/.databrickscfg.
+func NewAcquirer(v *vault.Store, httpClient *http.Client) *Acquirer {
+	if httpClient == nil {
+		httpClient = httpx.NewClient(httpx.Options{Timeout: 30 * time.Second})
+	}
+	return &Acquirer{
+		vault: v, http: httpx.WithSameOriginRedirects(httpClient), cache: NewCache(v, DefaultSkew),
+		now: time.Now, getenv: os.Getenv,
+		cfgPath: DatabricksConfigPath,
+	}
+}
+
+// Cache exposes the token cache so a caller can drop a login after an upstream rejection.
+func (a *Acquirer) Cache() *Cache { return a.cache }
+
+// Acquire returns the credential for one profile; the profile's auth kind wins over the provider's.
+func (a *Acquirer) Acquire(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
+) (Token, error) {
+	profile = withParent(provider, profile)
+	switch profile.Auth {
+	case reach.AuthNone:
+		return Token{Source: SourceNone, Exposure: reach.ExposureNone}, nil
+	case reach.AuthKey, reach.AuthPAT:
+		return a.static(ctx, provider, profile)
+	case reach.AuthM2M:
+		return a.m2m(ctx, provider, profile)
+	case reach.AuthOAuth:
+		return a.oauth(ctx, provider, profile)
+	case reach.AuthCLI:
+		return a.cli(ctx, provider, profile)
+	}
+	return Token{}, fmt.Errorf("auth: %s: unknown auth kind %q", profile.Login(), profile.Auth)
+}
+
+// withParent fills the fields a hand-built profile may lack; registry lookups already carry them.
+func withParent(provider registry.ProviderSpec, profile registry.ProfileSpec) registry.ProfileSpec {
+	if profile.Provider == "" {
+		profile.Provider = provider.ID
+	}
+	if profile.ID == "" {
+		profile.ID = route.ProfileID(provider.ID)
+	}
+	if profile.Auth == "" {
+		profile.Auth = provider.Auth
+	}
+	if profile.BaseURL == "" {
+		profile.BaseURL = provider.BaseURL
+	}
+	return profile
+}
+
+// static resolves a key or PAT in source order: env, vault, then the provider's auth command.
+func (a *Acquirer) static(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
+) (Token, error) {
+	token := newToken(provider, profile, IdentityUser)
+	names := staticNames(provider, profile)
+	for _, name := range names {
+		if value := a.getenv(name); value != "" {
+			token.Value, token.Source = value, SourceEnv
+			return token, nil
+		}
+	}
+	value, found, err := a.vaultFirst(ctx, names...)
+	if err != nil {
+		return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
+	}
+	if found {
+		token.Value, token.Source = value, SourceVault
+		return token, nil
+	}
+	if len(provider.AuthCommand) == 0 {
+		looked := strings.Join(names, ", ")
+		return Token{}, fmt.Errorf("auth: %s: %w (looked for %s)", profile.Login(), ErrNoCredential, looked)
+	}
+	return a.cache.Do(ctx, profile.Login(), Slot{Bind: "command"}, func(ctx context.Context) (Token, error) {
+		out, err := runAuthCommand(ctx, provider.AuthCommand)
+		if err != nil {
+			return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
+		}
+		if out == "" {
+			return Token{}, fmt.Errorf("auth: %s: auth command printed nothing: %w", profile.Login(), ErrNoCredential)
+		}
+		token.Value, token.Source, token.ExpiresAt = out, SourceCommand, a.now().Add(commandTTL)
+		return token, nil
+	})
+}
+
+// staticNames lists the env and vault names of a key or PAT: explicit name, vendor env key, canonical name.
+func staticNames(provider registry.ProviderSpec, profile registry.ProfileSpec) []string {
+	var names []string
+	add := func(name string) {
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	add(profile.SecretName)
+	add(provider.EnvKey)
+	add(registry.SecretName(profile.Provider, profile.ID, strings.ToUpper(string(profile.Auth))))
+	return names
+}
+
+// cli reports the agent's own sign-in: a stored headless token when one exists, else the status command's verdict.
+func (a *Acquirer) cli(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
+) (Token, error) {
+	token := newToken(provider, profile, IdentityUser)
+	var names []string
+	for _, name := range []string{profile.SecretName, provider.EnvKey} {
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		if value := a.getenv(name); value != "" {
+			token.Value, token.Source = value, SourceEnv
+			return token, nil
+		}
+	}
+	value, found, err := a.vaultFirst(ctx, names...)
+	if err != nil {
+		return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
+	}
+	if found {
+		token.Value, token.Source = value, SourceVault
+		return token, nil
+	}
+	token.Source, token.Exposure = SourceCLI, reach.ExposureNone
+	if len(provider.AuthCommand) == 0 {
+		return token, nil
+	}
+	// The status command's output is discarded: it may contain account details or tokens.
+	if _, err := runAuthCommand(ctx, provider.AuthCommand); err != nil {
+		return Token{}, fmt.Errorf("auth: %s: cli sign-in check: %w: %w", profile.Login(), err, ErrNeedsLogin)
+	}
+	return token, nil
+}
+
+// vaultFirst returns the first stored secret among names; absence is not an error, a locked vault is.
+func (a *Acquirer) vaultFirst(ctx context.Context, names ...string) (string, bool, error) {
+	if a.vault == nil {
+		return "", false, nil
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		value, err := a.vault.GetSecret(ctx, name)
+		if errors.Is(err, vault.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return "", false, fmt.Errorf("read vault secret %q: %w", name, err)
+		}
+		if value != "" {
+			return value, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// newToken sets the header style: an explicit "header" option, else x-api-key for Anthropic keys, else Bearer.
+func newToken(provider registry.ProviderSpec, profile registry.ProfileSpec, identity string) Token {
+	token := Token{Kind: KindBearer, Identity: identity, Exposure: reach.ExposureRealCredential}
+	header := optionString("header", profile.Options, provider.Options)
+	switch {
+	case strings.EqualFold(header, KindAPIKey):
+		token.Kind = KindAPIKey
+	case header != "" && !strings.EqualFold(header, KindBearer):
+		token.Kind, token.HeaderName = KindHeader, header
+	case header == "" && provider.Wire == route.WireAnthropic && profile.Auth == reach.AuthKey:
+		token.Kind = KindAPIKey
+	}
+	return token
+}
+
+// optionString returns the first non-empty string option under key, profile options before provider options.
+func optionString(key string, options ...map[string]any) string {
+	for _, set := range options {
+		if value, ok := set[key].(string); ok && value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+// runAuthCommand returns the first stdout line; stderr and stdout never enter the error text.
+func runAuthCommand(ctx context.Context, command []string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	result, err := proc.Run(ctx, proc.Spec{Name: command[0], Args: command[1:]})
+	if err != nil {
+		return "", fmt.Errorf("auth command %q: %w", command[0], err)
+	}
+	if result.ExitCode != 0 {
+		return "", fmt.Errorf("auth command %q exited %d", command[0], result.ExitCode)
+	}
+	line, _, _ := bytes.Cut(bytes.TrimSpace(result.Stdout), []byte("\n"))
+	return strings.TrimSpace(string(line)), nil
+}

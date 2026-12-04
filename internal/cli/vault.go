@@ -1,643 +1,781 @@
 package cli
 
 import (
-	"bufio"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
-	"os"
+	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/agent"
-	"github.com/edotau/claude-code/internal/cli/menu"
-	"github.com/edotau/claude-code/internal/cli/ui/helptext"
-	"github.com/edotau/claude-code/internal/cli/ui/tui"
-	"github.com/edotau/claude-code/internal/dev/configure"
-	"github.com/edotau/claude-code/internal/dev/vaultdoc"
-	"github.com/edotau/claude-code/internal/platform/audit"
-	"github.com/edotau/claude-code/internal/platform/textutil"
-	"github.com/edotau/claude-code/internal/platform/vault"
-	"github.com/edotau/claude-code/internal/remote/tailscale"
-	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/store/vault"
 )
 
-// vaultWriteSections are the sections `vault set` and `vault rm` take.
-var vaultWriteSections = []string{"secrets", "env", "overlay"}
-
-func vaultSections() []string { return append(slices.Clone(vaultdoc.Sections), "all", "overlays") }
-
-// vaultSpec is the completion node for the vault verb.
-func vaultSpec() *helptext.Node {
-	flag, boolFlag, formatFlag := helptext.Plain, helptext.BoolFlag, helptext.CompletionFormatFlag
-	secretNames := providers.SecretNames
-	writeSections := func() []string { return vaultWriteSections }
-	return &helptext.Node{Sub: map[string]*helptext.Node{
-		"ls": {Args: []func() []string{vaultSections}, Flags: []helptext.Flag{boolFlag("tailscale"), formatFlag()}},
-		"set": {Args: []func() []string{writeSections, secretNames}, Flags: []helptext.Flag{boolFlag("tailscale"), boolFlag("api-key"),
-			boolFlag("dry-run"), boolFlag("yes"), {Name: "file"}}},
-		"get":           {Args: []func() []string{secretNames}, Flags: []helptext.Flag{boolFlag("export"), boolFlag("key"), boolFlag("secret")}},
-		"rm":            {Args: []func() []string{writeSections, secretNames}, Flags: []helptext.Flag{boolFlag("dry-run"), boolFlag("yes")}},
-		"import":        {Flags: []helptext.Flag{boolFlag("yes")}},
-		"export":        {Args: []func() []string{secretNames}, Flags: []helptext.Flag{flag("out")}},
-		"rotate-secret": {Flags: []helptext.Flag{boolFlag("force")}},
-	}}
-}
-
-var vaultPage = helptext.Page{
-	Usage: "claude-code vault [<command>] [flags]",
-	About: "The encrypted store (state/vault.db): sealed secrets, pins, env, and the\n" +
-		"profile and agent overlays. Values print only through get.\n" +
-		"Interactive editor: claude-code configure.",
-	Commands: [][2]string{
-		{"ls", "everything stored (masked); bare vault runs it; ls overlays"},
-		{"set", "<secrets|env|overlay> NAME: store; --tailscale; bare: dialog"},
-		{"get", "print secrets redacted; --secret for values, --key for master"},
-		{"rm", "<secrets|env|overlay> NAME: remove one entry"},
-		{"import", "seal every NAME=value line of a .env file"},
-		{"export", "append secrets to ./.env (0600); --out for another path"},
-		{"rotate-secret", "re-seal every secret under a new master key"},
-	},
-	Hint: "claude-code vault <command> -h lists that command's arguments and flags.",
-}
-
-// vaultVerbs is the vault subcommand table.
-var vaultVerbs = map[string]func(args []string) int{
-	"ls": vaultList, "set": cmdVaultSet, "get": cmdVaultGet, "rm": cmdVaultRm,
-	"import": cmdVaultImport, "export": cmdVaultExport, "rotate-secret": cmdVaultRotateSecret,
-}
-
-// vaultRemoved names the form that replaced each folded verb (a hint, not an alias).
-var vaultRemoved = map[string]string{
-	"delete":  "claude-code vault rm secrets NAME",
-	"env":     "claude-code vault set env NAME VALUE, or vault rm env NAME",
-	"overlay": "claude-code vault set overlay KEY --file PATH|-, vault rm overlay KEY, or vault ls overlays",
-}
-
-// cmdVault dispatches the vault subcommands; bare `vault` lists.
-func cmdVault(args []string) int {
-	if len(args) == 0 || (strings.HasPrefix(args[0], "-") && !helptext.WantsHelp(args[:1])) {
-		return vaultList(args)
+// NewVaultVerb returns the top-level "vault" verb for managing sealed secrets, env, and JSON overlays.
+func NewVaultVerb() Verb {
+	return Verb{
+		Name:    "vault",
+		Summary: "manage sealed secrets, environment values, and JSON overlays",
+		Run:     runVault,
 	}
-	sub, args := args[0], args[1:]
-	if isHelpVerb(sub) {
-		vaultPage.Fprint(os.Stdout)
-		return 0
-	}
-	if run, ok := vaultVerbs[sub]; ok {
-		return run(args)
-	}
-	if use, gone := vaultRemoved[sub]; gone {
-		fmt.Fprintf(os.Stderr, "vault %s is gone; use %s\n", sub, use)
-		return 2
-	}
-	return unknownSub("vault", sub, vaultPage)
 }
 
-// vaultUsageErr reports a stray argument to a vault subcommand; a -h there prints the page and exits 0.
-func vaultUsageErr(sub string, args []string) int {
-	if helptext.WantsHelp(args[:1]) {
-		vaultPage.Fprint(os.Stdout)
-		return 0
-	}
-	fmt.Fprintf(os.Stderr, "vault %s: unexpected argument %q\n", sub, args[0])
-	vaultPage.Fprint(os.Stderr)
-	return 2
+var vaultValueFlags = []string{"path", "format", "from", "names"}
+
+type vaultSubHandler func(ctx context.Context, args []string, streams IO) int
+
+var vaultSubcommands = map[string]vaultSubHandler{
+	"init":          runVaultInit,
+	"set":           runVaultSet,
+	"get":           runVaultGet,
+	"rm":            runVaultRM,
+	"ls":            runVaultLS,
+	"overlay":       runVaultOverlay,
+	"rotate-key":    runVaultRotateKey,
+	"import":        runVaultImport,
+	"export":        runVaultExport,
+	"rotate-secret": runVaultRotateSecret,
 }
 
-// cmdVaultSet stores a secret (default section), an env value or an overlay document; --tailscale adds a credential.
-func cmdVaultSet(args []string) int {
-	fs := helptext.NewFlagSet("vault set", helptext.Page{
-		Usage: "claude-code vault set [<secrets|env|overlay> NAME [VALUE]] [flags]",
-		About: "secrets NAME: sealed; value from a hidden prompt or stdin (bare: dialog).\n" +
-			"env NAME VALUE: plain value injected into launches.\n" +
-			"overlay KEY --file PATH|-: validated document. " + overlaySetAbout(),
+func runVault(ctx context.Context, args []string, streams IO) int {
+	sub, rest, help := extractSubcommand(args, vaultValueFlags)
+	if sub == "" {
+		if help {
+			paintUsage(streams.Out, printVaultUsage)
+			return ExitOK
+		}
+		// Bare vault (or flags only, e.g. --format json) lists every bucket, as the old harness did.
+		return runVaultLS(ctx, rest, streams)
+	}
+	if sub == "help" {
+		paintUsage(streams.Out, printVaultUsage)
+		return ExitOK
+	}
+	fn, ok := vaultSubcommands[sub]
+	if !ok {
+		fmt.Fprintf(streams.Err, "claude-code vault: unknown subcommand %q\n\n", sub)
+		paintUsage(streams.Err, printVaultUsage)
+		return ExitUsage
+	}
+	return fn(ctx, rest, streams)
+}
+
+func defaultVaultPath(flagPath string) string {
+	if flagPath != "" {
+		return flagPath
+	}
+	return filepath.Join(paths.StateDir(), "vault.db")
+}
+
+func openVaultStore(ctx context.Context, flagPath string) (*vault.Store, error) {
+	return vault.Open(ctx, vault.Options{Path: defaultVaultPath(flagPath)})
+}
+
+func runVaultInit(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("vault init", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath, format string
+	fs.StringVar(&dbPath, "path", "", "vault database path")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code vault init [--path <db>] [--format text|json]")
 	})
-	ts := fs.Bool("tailscale", false, "add a Tailscale credential (OAuth or API key) instead of NAME")
-	apiKey := fs.Bool("api-key", false, "with --tailscale: piped stdin is one TAILSCALE_API_KEY value")
-	dryRun := fs.Bool("dry-run", false, "report what would be written; change nothing")
-	yes := fs.Bool("yes", false, "env: overwrite an existing value without asking; required off a terminal")
-	fs.BoolVar(yes, "y", false, "same as --yes")
-	file := fs.String("file", "", "overlay: document to store, a path or - for stdin")
-	words, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	section := "secrets" // bare `vault set` (dialog) and --tailscale name no section
-	if len(words) > 0 {
-		if !slices.Contains(vaultWriteSections, words[0]) {
-			fmt.Fprintln(os.Stderr, "vault set NAME is gone; use claude-code vault set secrets NAME")
-			return 2
-		}
-		section, words = words[0], words[1:]
-	}
-	switch {
-	case section == "env" && len(words) == 2:
-		return vaultEnvSet(words[0], words[1], *dryRun, *yes)
-	case section == "overlay" && len(words) == 1:
-		return vaultOverlaySet(words[0], *file, *dryRun)
-	case section != "secrets":
-		fs.Usage()
-		return 2
-	}
-	return vaultSetSecrets(words, *ts, *apiKey, *dryRun)
-}
-
-// vaultSetSecrets is `vault set secrets NAME`, the bare dialog and the --tailscale credentials.
-func vaultSetSecrets(names []string, ts, apiKey, dryRun bool) int {
-	if ts {
-		if len(names) > 0 {
-			return vaultUsageErr("set", names)
-		}
-		if tui.StdinIsTerminal() {
-			return vaultSetTailscaleInteractive(dryRun)
-		}
-		return vaultSetTailscalePiped(apiKey, dryRun)
-	}
-	if apiKey {
-		return helptext.FailUsage("vault set: --api-key needs --tailscale")
-	}
-	if len(names) == 0 && !dryRun && tui.StdinIsTerminal() {
-		return menu.Secrets(menu.Options{In: os.Stdin, Out: os.Stdout, Interactive: true})
-	}
-	if len(names) != 1 {
-		return helptext.FailUsage("vault set: usage: claude-code vault set secrets NAME")
-	}
-	return vaultSetSecret(names[0], dryRun)
-}
-
-// vaultSetTailscaleInteractive asks which credential kind, then reads each value hidden.
-func vaultSetTailscaleInteractive(dryRun bool) int {
-	fmt.Fprint(os.Stdout, "OAuth client (o) or API key (a)? ")
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && (err != io.EOF || line == "") {
-		return helptext.Fail("vault set: read credential kind: %v", err)
-	}
-	return readTailscaleCreds(tailscale.SetNames(strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "a")),
-		readSecretValue, dryRun)
-}
-
-// vaultSetTailscalePiped reads one line per expected value: --api-key wants one, otherwise id then secret.
-func vaultSetTailscalePiped(apiKeyOnly, dryRun bool) int {
-	r := bufio.NewReader(os.Stdin)
-	readLine := func(string) (string, error) {
-		line, err := r.ReadString('\n')
-		if err != nil && err != io.EOF {
-			return "", err
-		}
-		return strings.TrimSpace(line), nil
-	}
-	return readTailscaleCreds(tailscale.SetNames(apiKeyOnly), readLine, dryRun)
-}
-
-// readTailscaleCreds reads each named value with read, then validates and stores them.
-func readTailscaleCreds(names []string, read func(name string) (string, error), dryRun bool) int {
-	pairs := make([]tailscale.Cred, len(names))
-	for i, name := range names {
-		v, err := read(name)
-		if err != nil {
-			return helptext.Fail("vault set: %v", err)
-		}
-		pairs[i] = tailscale.Cred{Name: name, Value: v}
-	}
-	return vaultStoreTailscale(dryRun, pairs)
-}
-
-// vaultStoreTailscale validates every value, then stores all or none (StoreCreds rolls back); dry-run reports.
-func vaultStoreTailscale(dryRun bool, creds []tailscale.Cred) int {
-	if err := tailscale.CheckCreds(creds); err != nil {
-		fmt.Fprintf(os.Stderr, "vault set: %v; nothing written\n", err)
-		return 1
-	}
-	if dryRun {
-		for _, c := range creds {
-			fmt.Printf("would %s %s (%d chars); nothing written\n", tailscale.DryVerb(c), c.Name, len(c.Value))
-		}
-		return 0
-	}
-	if err := tailscale.StoreCreds(creds); err != nil {
-		return helptext.Fail("vault set: %v", err)
-	}
-	for _, c := range creds {
-		fmt.Fprintf(os.Stderr, "wrote %s to the vault (%s)\n", c.Name, vault.Redact(c.Value))
-	}
-	return 0
-}
-
-func cmdVaultRotateSecret(args []string) int {
-	fs := helptext.NewFlagSet("vault rotate-secret", helptext.Page{
-		Usage: "claude-code vault rotate-secret [flags]",
-		About: "Re-seal every secret under a new master key; values unchanged.",
-	})
-	force := fs.Bool("force", false, "rotate even if HARNESS_VAULT_KEY or key_command is set")
-	if code, done := helptext.Parse(fs, args); done {
+	if code != -1 {
 		return code
 	}
-	if fs.NArg() > 0 {
-		return vaultUsageErr("rotate-secret", fs.Args())
+	if len(pos) > 0 || (format != "text" && format != "json") {
+		fmt.Fprintln(streams.Err, "claude-code vault init: unexpected arguments or invalid --format")
+		return ExitUsage
 	}
-	if err := vaultdoc.RotateKey(os.Stdout, *force); err != nil {
-		return helptext.Fail("vault rotate-secret: %v", err)
+	store, minted, source, err := vault.Init(ctx, vault.Options{Path: defaultVaultPath(dbPath)})
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault init: %v\n", err)
+		return ExitRuntime
 	}
-	return 0
+	defer func() { _ = store.Close() }()
+	defer clear(minted)
+	return renderVaultInit(streams, store.Meta(), source, minted, format)
 }
 
-// vaultList prints the selected sections (default all): secrets masked, then the vault's non-secret config.
-func vaultList(args []string) int {
-	fs := helptext.NewFlagSet("vault ls", helptext.Page{
-		Usage: "claude-code vault ls [<section>...|all|overlays]\nclaude-code vault ls providers [<name>] [--format text|json]\n[--tailscale]",
-		About: "Print what the vault stores, secrets masked. Sections: " +
-			strings.Join(vaultdoc.Sections, ", ") + "; bare or all prints every one.\n" +
-			"providers alone lists the merged profiles with credential state (present or absent, never a value).",
+func renderVaultInit(streams IO, meta vault.Meta, source vault.KeySource, minted []byte, format string) int {
+	if format == "json" {
+		out := map[string]any{
+			"vault_id":   meta.VaultID,
+			"kid":        meta.KID,
+			"key_source": string(source),
+		}
+		return writeJSONExit(streams, out)
+	}
+	fmt.Fprintf(streams.Out, "vault_id:   %s\n", meta.VaultID)
+	fmt.Fprintf(streams.Out, "kid:        %s\n", meta.KID)
+	fmt.Fprintf(streams.Out, "key_source: %s\n", source)
+	if source == vault.KeyGenerated && len(minted) > 0 {
+		encoded := base64.StdEncoding.EncodeToString(minted)
+		if err := textx.PrintSecrets(streams.Out, "key", encoded); err != nil {
+			fmt.Fprintf(streams.Err, "claude-code vault init: %v\n", err)
+			return ExitRuntime
+		}
+	}
+	return ExitOK
+}
+
+func runVaultSet(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("vault set", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath string
+	var envBucket bool
+	fs.StringVar(&dbPath, "path", "", "vault database path")
+	fs.BoolVar(&envBucket, "env", false, "store in non-secret env bucket")
+
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code vault set <NAME> [VALUE] [--env] [--path <db>]")
 	})
-	ts := fs.Bool("tailscale", false, "show Tailscale credential presence, not JSON")
-	format := fs.String("format", "", "text or json (default: text on a terminal, json otherwise)")
-	names, err := helptext.ParseArgs(fs, args)
+	if code != -1 {
+		return code
+	}
+	if len(pos) < 1 || len(pos) > 2 {
+		fmt.Fprintln(streams.Err, "claude-code vault set: require <NAME> [VALUE]")
+		return ExitUsage
+	}
+	val, err := resolveValueArg(pos, streams.In)
 	if err != nil {
-		return helptext.ExitCode(err)
+		fmt.Fprintf(streams.Err, "claude-code vault set: %v\n", err)
+		return ExitRuntime
 	}
-	if slices.Contains(names, "overlays") {
-		return vaultListOverlays(len(names) == 1 && !*ts && *format == "")
-	}
-	if *ts {
-		return vaultListTailscale(names, *format)
-	}
-	f := listFormat(*format)
-	if name, ok := providerListName(names); ok {
-		return providerList(name, f)
-	}
-	sel, err := vaultdoc.Select(names)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "vault ls:", err)
-		return 2
-	}
-	if err := helptext.CheckFormat(f); err != nil {
-		return helptext.FailUsage("vault ls: %v", err)
-	}
-	if err := vaultdoc.List(os.Stdout, f, sel); err != nil {
-		return helptext.Fail("vault ls: %v", err)
-	}
-	return 0
+	return execVaultSet(ctx, dbPath, pos[0], val, envBucket, streams)
 }
 
-// providerList prints every provider's credential state, or one provider's detail, from the shared vaultdoc rows.
-func providerList(name, format string) int {
-	if err := helptext.CheckFormat(format); err != nil {
-		return helptext.BadFormat("vault ls providers", err)
+func resolveValueArg(pos []string, in io.Reader) (string, error) {
+	if len(pos) == 2 {
+		return pos[1], nil
 	}
-	reg, err := providers.Load()
-	if err != nil {
-		return helptext.Fail("%v", err)
-	}
-	if format == helptext.JSON {
-		v, err := vaultdoc.ProviderJSON(reg, name)
-		if err != nil {
-			return helptext.Fail("%v", err)
-		}
-		return helptext.WriteJSONOrFail("vault ls providers", v)
-	}
-	lines, err := vaultdoc.ProviderLines(reg, name)
-	if err != nil {
-		return helptext.Fail("%v", err)
-	}
-	if err := printLines(lines); err != nil {
-		return helptext.Fail("vault ls providers: %v", err)
-	}
-	return 0
-}
-
-// providerListName reports `providers [<name>]`, where a second word that is no section is a provider name.
-func providerListName(names []string) (name string, ok bool) {
-	if len(names) == 0 || len(names) > 2 || !strings.EqualFold(names[0], "providers") {
-		return "", false
-	}
-	if len(names) == 1 {
-		return "", true
-	}
-	if _, err := vaultdoc.Select(names[1:]); err == nil {
-		return "", false
-	}
-	return names[1], true
-}
-
-// vaultListTailscale is `vault ls --tailscale`: credential presence, no sections and no --format.
-func vaultListTailscale(names []string, format string) int {
-	if len(names) > 0 {
-		return vaultUsageErr("ls", names)
-	}
-	if format != "" {
-		return helptext.FailUsage("vault ls: --format does not apply with --tailscale")
-	}
-	vaultdoc.Tailscale(os.Stdout)
-	return 0
-}
-
-// vaultListOverlays is `vault ls overlays`, valid only alone and without flags.
-func vaultListOverlays(alone bool) int {
-	if !alone {
-		return helptext.FailUsage("vault ls: overlays takes no other section or flag")
-	}
-	return vaultOverlayList()
-}
-
-// listFormat is format, or text on a terminal and json otherwise.
-func listFormat(format string) string {
-	if format != "" {
-		return format
-	}
-	if tui.StdoutIsTerminal() {
-		return helptext.Text
-	}
-	return helptext.JSON
-}
-
-// vaultSetSecret stores one NAME whose value comes from a hidden prompt or stdin.
-func vaultSetSecret(name string, dryRun bool) int {
-	value, err := readSecretValue(name)
-	if err != nil {
-		return helptext.Fail("vault set: %v", err)
-	}
-	if value == "" {
-		return helptext.Fail("vault set: empty value")
-	}
-	if err := agent.ValidateVaultSecret(name, value); err != nil {
-		return helptext.Fail("vault set: %v", err)
-	}
-	login := providers.LoginSecretProvider(name)
-	if login != nil {
-		if err := providers.CheckLoginRecord(name, value); err != nil {
-			return helptext.Fail("vault set: %v", err)
-		}
-	}
-	if dryRun {
-		return vaultSetPreview(name, len(value), login)
-	}
-	if err := configure.StoreSecret(name, value); err != nil {
-		return helptext.Fail("vault set: %v", err)
-	}
-	fmt.Fprintf(os.Stderr, "wrote %s to the vault (%s); `claude-code vault get --secret %s` prints it\n", name, vault.Redact(value), name)
-	if login != nil {
-		printLoginVerdict(login)
-	}
-	return 0
-}
-
-// vaultSetPreview prints what `vault set` would do for name without writing.
-func vaultSetPreview(name string, chars int, login *providers.Provider) int {
-	names, err := vault.NamesErr()
-	if err != nil {
-		return helptext.Fail("vault set: %v", err)
-	}
-	verb := "add"
-	if slices.Contains(names, name) {
-		verb = "replace"
-	}
-	fmt.Printf("would %s %s in the vault (%d chars)%s; nothing written\n", verb, name, chars, verifyNote(login))
-	return 0
-}
-
-// verifyNote is the dry-run clause for a login secret: it would be verified and sealed once the write happens.
-func verifyNote(login *providers.Provider) string {
-	if login == nil {
-		return ""
-	}
-	return ", would verify and seal"
-}
-
-// readSecretValue prompts with hidden input on a terminal; a pipe still supplies the value on stdin.
-func readSecretValue(name string) (string, error) {
-	if tui.StdinIsTerminal() {
-		v, err := agent.PromptSecret(name)
-		return strings.TrimSpace(v), err
-	}
-	raw, err := io.ReadAll(os.Stdin)
+	raw, err := io.ReadAll(in)
 	if err != nil {
 		return "", fmt.Errorf("read stdin: %w", err)
 	}
-	return strings.TrimSpace(string(raw)), nil
+	return strings.TrimRight(string(raw), "\r\n"), nil
 }
 
-// cmdVaultGet prints NAME=<redacted: N bytes> per name, the value with --secret; --key selects the master key.
-func cmdVaultGet(args []string) int {
-	fs := helptext.NewFlagSet("vault get", helptext.Page{
-		Usage: "claude-code vault get NAME... [flags]",
-		About: "Print each secret as NAME=<redacted: N bytes>; --secret prints NAME=value (vault, then env).",
-	})
-	export := fs.Bool("export", false, "with --secret: print export NAME='value' lines for a shell")
-	secret := helptext.SecretFlag(fs)
-	key := fs.Bool("key", false, "select the master key (base64); with --secret refused on a terminal")
-	names, err := helptext.ParseArgs(fs, args)
+func execVaultSet(ctx context.Context, dbPath, name, val string, envBucket bool, streams IO) int {
+	store, err := openVaultStore(ctx, dbPath)
 	if err != nil {
-		return helptext.ExitCode(err)
+		fmt.Fprintf(streams.Err, "claude-code vault set: %v\n", err)
+		return ExitRuntime
 	}
-	if *key {
-		if len(names) > 0 || *export {
-			return helptext.FailUsage("vault get: --key takes no NAME and no --export")
+	defer func() { _ = store.Close() }()
+
+	if envBucket {
+		if err := store.SetEnv(name, val); err != nil {
+			fmt.Fprintf(streams.Err, "claude-code vault set: %v\n", err)
+			return ExitRuntime
 		}
-		return vaultGetKey(*secret)
+		fmt.Fprintf(streams.Out, "set env %s\n", name)
+		return ExitOK
 	}
-	if len(names) == 0 {
-		fs.Usage()
-		return 2
+	if err := store.SetSecret(ctx, name, val); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault set: %v\n", err)
+		return ExitRuntime
 	}
-	if *export && !*secret {
-		return helptext.FailUsage("vault get: --export needs --secret")
+	fmt.Fprintf(streams.Out, "set secret %s\n", name)
+	return ExitOK
+}
+
+func runVaultGet(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("vault get", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath string
+	var envBucket bool
+	fs.StringVar(&dbPath, "path", "", "vault database path")
+	fs.BoolVar(&envBucket, "env", false, "read from non-secret env bucket")
+
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code vault get <NAME> [--env] [--path <db>]")
+	})
+	if code != -1 {
+		return code
 	}
-	if slices.Contains(names, "HARNESS_VAULT_KEY") {
-		return helptext.Fail("vault get: HARNESS_VAULT_KEY is the master key; use vault get --key")
+	if len(pos) != 1 {
+		fmt.Fprintln(streams.Err, "claude-code vault get: require <NAME>")
+		return ExitUsage
 	}
-	values, err := vault.LookupAll(names)
+	return execVaultGet(ctx, dbPath, pos[0], envBucket, streams)
+}
+
+func execVaultGet(ctx context.Context, dbPath, name string, envBucket bool, streams IO) int {
+	store, err := openVaultStore(ctx, dbPath)
 	if err != nil {
-		return helptext.Fail("vault get: %v", err)
+		fmt.Fprintf(streams.Err, "claude-code vault get: %v\n", err)
+		return ExitRuntime
 	}
-	lines := make([]helptext.Secret, len(names))
-	for i, name := range names {
-		lines[i] = helptext.Secret{Prefix: name + "=", Value: values[i]}
-		if *export {
-			lines[i] = helptext.Secret{Prefix: "export " + name + "=", Value: textutil.ShellQuote(values[i])}
+	defer func() { _ = store.Close() }()
+
+	if envBucket {
+		val, ok, err := store.GetEnv(name)
+		if err != nil {
+			fmt.Fprintf(streams.Err, "claude-code vault get: %v\n", err)
+			return ExitRuntime
+		}
+		if !ok {
+			fmt.Fprintf(streams.Err, "claude-code vault get: env %q: %v\n", name, vault.ErrNotFound)
+			return ExitRuntime
+		}
+		fmt.Fprintln(streams.Out, val)
+		return ExitOK
+	}
+	val, err := store.GetSecret(ctx, name)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault get: %v\n", err)
+		return ExitRuntime
+	}
+	if err := textx.PrintSecrets(streams.Out, "", val); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault get: %v\n", err)
+		return ExitRuntime
+	}
+	return ExitOK
+}
+
+func runVaultRM(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("vault rm", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath string
+	var envBucket bool
+	fs.StringVar(&dbPath, "path", "", "vault database path")
+	fs.BoolVar(&envBucket, "env", false, "remove from non-secret env bucket")
+
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code vault rm <NAME> [--env] [--path <db>]")
+	})
+	if code != -1 {
+		return code
+	}
+	if len(pos) != 1 {
+		fmt.Fprintln(streams.Err, "claude-code vault rm: require <NAME>")
+		return ExitUsage
+	}
+	store, err := openVaultStore(ctx, dbPath)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault rm: %v\n", err)
+		return ExitRuntime
+	}
+	defer func() { _ = store.Close() }()
+
+	if envBucket {
+		err = store.DeleteEnv(pos[0])
+	} else {
+		err = store.DeleteSecret(ctx, pos[0])
+	}
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault rm: %v\n", err)
+		return ExitRuntime
+	}
+	fmt.Fprintf(streams.Out, "removed %s\n", pos[0])
+	return ExitOK
+}
+
+func runVaultLS(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("vault ls", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath, format string
+	fs.StringVar(&dbPath, "path", "", "vault database path")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code vault ls [secrets|env|overlay|backups] [--path <db>] [--format text|json]")
+	})
+	if code != -1 {
+		return code
+	}
+	bucket := ""
+	if len(pos) == 1 {
+		bucket = pos[0]
+	}
+	if len(pos) > 1 || (format != "text" && format != "json") || !validVaultBucket(bucket) {
+		fmt.Fprintln(streams.Err, "claude-code vault ls: invalid bucket or --format (want secrets|env|overlay|backups)")
+		return ExitUsage
+	}
+	store, err := openVaultStore(ctx, dbPath)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault ls: %v\n", err)
+		return ExitRuntime
+	}
+	defer func() { _ = store.Close() }()
+	return renderVaultLS(store, bucket, format, streams)
+}
+
+func validVaultBucket(b string) bool {
+	return slices.Contains([]string{"", "secrets", "env", "overlay", "backups"}, b)
+}
+
+type vaultListing struct {
+	Secrets []string          `json:"secrets,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Overlay []string          `json:"overlay,omitempty"`
+	Backups []string          `json:"backups,omitempty"`
+}
+
+func renderVaultLS(store *vault.Store, bucket, format string, streams IO) int {
+	listing, err := collectVaultListing(store, bucket)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault ls: %v\n", err)
+		return ExitRuntime
+	}
+	if format == "json" {
+		return writeVaultLSJSON(streams, listing, bucket)
+	}
+	formatVaultLSText(streams.Out, listing, bucket)
+	return ExitOK
+}
+
+func collectVaultListing(store *vault.Store, bucket string) (vaultListing, error) {
+	var out vaultListing
+	var err error
+	if bucket == "" || bucket == "secrets" {
+		if out.Secrets, err = store.ListSecrets(); err != nil {
+			return out, err
 		}
 	}
-	return helptext.PrintSecrets("vault get", *secret, lines...)
+	if bucket == "" || bucket == "env" {
+		if out.Env, err = store.AllEnv(); err != nil {
+			return out, err
+		}
+	}
+	if bucket == "" || bucket == "overlay" {
+		if out.Overlay, err = store.ListOverlays(); err != nil {
+			return out, err
+		}
+	}
+	if bucket == "" || bucket == "backups" {
+		if out.Backups, err = store.ListSettingsBackups(); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
 }
 
-// vaultGetKey prints the master key redacted; with --secret only to a pipe, so it never lands in scrollback.
-func vaultGetKey(secret bool) int {
-	if secret && tui.StdoutIsTerminal() {
-		return helptext.FailUsage("vault get --key --secret: refusing to print the master key to a terminal; pipe it")
-	}
-	k, _, err := vault.MasterKey()
-	if err != nil {
-		return helptext.Fail("vault get --key: %v", err)
-	}
-	if secret {
-		audit.Log(audit.KeyReveal, k.Kid, "")
-	}
-	return helptext.PrintSecrets("vault get --key", secret, helptext.Secret{Value: k.Raw()})
-}
-
-// cmdVaultRm removes one NAME from a section: a sealed secret, an env value or an overlay document.
-func cmdVaultRm(args []string) int {
-	fs := helptext.NewFlagSet("vault rm", helptext.Page{
-		Usage: "claude-code vault rm <secrets|env|overlay> [flags] NAME",
-		About: "Remove a sealed secret, an env value or an overlay document.",
-	})
-	dryRun := fs.Bool("dry-run", false, "report what would be removed; write nothing")
-	yes := fs.Bool("yes", false, "env, overlay: remove without asking; required off a terminal")
-	fs.BoolVar(yes, "y", false, "same as --yes")
-	words, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	if len(words) != 2 || !slices.Contains(vaultWriteSections, words[0]) {
-		fs.Usage()
-		return 2
-	}
-	name := words[1]
-	switch words[0] {
+func writeVaultLSJSON(streams IO, l vaultListing, bucket string) int {
+	switch bucket {
+	case "secrets":
+		return writeJSONExit(streams, nonNilStrings(l.Secrets))
 	case "env":
-		return vaultEnvUnset(name, *dryRun, *yes)
+		return writeJSONExit(streams, l.Env)
 	case "overlay":
-		return vaultOverlayUnset(name, *dryRun, *yes)
+		return writeJSONExit(streams, nonNilStrings(l.Overlay))
+	case "backups":
+		return writeJSONExit(streams, nonNilStrings(l.Backups))
+	default:
+		return writeJSONExit(streams, l)
 	}
-	return vaultRmSecret(name, *dryRun)
 }
 
-// vaultRmSecret removes one sealed secret; --dry-run only checks it is stored.
-func vaultRmSecret(name string, dryRun bool) int {
-	if dryRun {
-		names, err := vault.NamesErr()
-		if err != nil {
-			return helptext.Fail("vault rm: %v", err)
-		}
-		verb := "removed"
-		if !slices.Contains(names, name) {
-			verb = "left (not stored)"
-		}
-		fmt.Printf("dry run: %s would be %s; nothing written\n", name, verb)
-		return 0
+func formatVaultLSText(w io.Writer, l vaultListing, bucket string) {
+	if bucket != "" {
+		formatSingleBucketText(w, l, bucket)
+		return
 	}
-	if err := vault.Remove(name); err != nil {
-		return helptext.Fail("vault rm: %v", err)
-	}
-	fmt.Fprintf(os.Stderr, "deleted %s\n", name)
-	return 0
+	printNamedList(w, "secrets", l.Secrets)
+	printEnvMap(w, l.Env)
+	printNamedList(w, "overlay", l.Overlay)
+	printNamedList(w, "backups", l.Backups)
 }
 
-// cmdVaultImport stores a .env's valid NAME=value lines, warning per bad one; "-" (stdin) needs --yes, no terminal.
-func cmdVaultImport(args []string) int {
-	fs := helptext.NewFlagSet("vault import", helptext.Page{
-		Usage: "claude-code vault import FILE|- [flags]",
-		About: "Store each NAME=value line of a .env (# lines skipped); - reads stdin.",
-	})
-	yes := fs.Bool("yes", false, "skip the confirm; required for - (stdin)")
-	rest, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
+func formatSingleBucketText(w io.Writer, l vaultListing, bucket string) {
+	switch bucket {
+	case "secrets":
+		printBareLines(w, l.Secrets)
+	case "overlay":
+		printBareLines(w, l.Overlay)
+	case "backups":
+		printBareLines(w, l.Backups)
+	case "env":
+		keys := sortedMapKeys(l.Env)
+		if len(keys) == 0 {
+			fmt.Fprintln(w, "none")
+			return
+		}
+		for _, k := range keys {
+			fmt.Fprintf(w, "%s=%s\n", k, l.Env[k])
+		}
 	}
-	if len(rest) != 1 {
-		fs.Usage()
-		return 2
+}
+
+func printBareLines(w io.Writer, items []string) {
+	if len(items) == 0 {
+		fmt.Fprintln(w, "none")
+		return
 	}
-	name := rest[0]
-	r, code := openImport(name, *yes)
-	if r == nil {
+	for _, item := range items {
+		fmt.Fprintln(w, item)
+	}
+}
+
+func printNamedList(w io.Writer, title string, items []string) {
+	fmt.Fprintf(w, "%s (%d):\n", title, len(items))
+	for _, item := range items {
+		fmt.Fprintf(w, "  %s\n", item)
+	}
+}
+
+func printEnvMap(w io.Writer, env map[string]string) {
+	keys := sortedMapKeys(env)
+	fmt.Fprintf(w, "env (%d):\n", len(keys))
+	for _, k := range keys {
+		fmt.Fprintf(w, "  %s=%s\n", k, env[k])
+	}
+}
+
+func sortedMapKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func nonNilStrings(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func runVaultOverlay(ctx context.Context, args []string, streams IO) int {
+	action, rest, help := extractSubcommand(args, []string{"path", "format"})
+	if action == "" {
+		if help {
+			paintUsage(streams.Out, printVaultOverlayUsage)
+			return ExitOK
+		}
+		paintUsage(streams.Err, printVaultOverlayUsage)
+		return ExitUsage
+	}
+	fs := flag.NewFlagSet("vault overlay "+action, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath string
+	fs.StringVar(&dbPath, "path", "", "vault database path")
+
+	pos, code := parseFlags(fs, rest, streams, printVaultOverlayUsage)
+	if code != -1 {
 		return code
 	}
-	defer r.Close()
-	pairs, code := importPairs(name, r)
-	if pairs == nil {
+	return dispatchVaultOverlay(ctx, action, dbPath, pos, streams)
+}
+
+func dispatchVaultOverlay(ctx context.Context, action, dbPath string, pos []string, streams IO) int {
+	if len(pos) < 1 || (action != "set" && len(pos) > 1) || len(pos) > 2 {
+		paintUsage(streams.Err, printVaultOverlayUsage)
+		return ExitUsage
+	}
+	store, err := openVaultStore(ctx, dbPath)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault overlay: %v\n", err)
+		return ExitRuntime
+	}
+	defer func() { _ = store.Close() }()
+
+	switch action {
+	case "get":
+		return execOverlayGet(store, pos[0], streams)
+	case "set":
+		return execOverlaySet(store, pos, streams)
+	case "rm":
+		if err := store.DeleteOverlay(pos[0]); err != nil {
+			fmt.Fprintf(streams.Err, "claude-code vault overlay rm: %v\n", err)
+			return ExitRuntime
+		}
+		fmt.Fprintf(streams.Out, "removed overlay %s\n", pos[0])
+		return ExitOK
+	default:
+		fmt.Fprintf(streams.Err, "claude-code vault overlay: unknown action %q\n", action)
+		return ExitUsage
+	}
+}
+
+func execOverlayGet(store *vault.Store, name string, streams IO) int {
+	raw, ok, err := store.GetOverlay(name)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault overlay get: %v\n", err)
+		return ExitRuntime
+	}
+	if !ok {
+		fmt.Fprintf(streams.Err, "claude-code vault overlay get: %q: %v\n", name, vault.ErrNotFound)
+		return ExitRuntime
+	}
+	writeLine(streams.Out, string(raw))
+	return ExitOK
+}
+
+func execOverlaySet(store *vault.Store, pos []string, streams IO) int {
+	val, err := resolveValueArg(pos, streams.In)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault overlay set: %v\n", err)
+		return ExitRuntime
+	}
+	raw := []byte(strings.TrimSpace(val))
+	if !json.Valid(raw) {
+		fmt.Fprintf(streams.Err, "claude-code vault overlay set: overlay %q is not valid JSON\n", pos[0])
+		return ExitUsage
+	}
+	if err := store.SetOverlay(pos[0], raw); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault overlay set: %v\n", err)
+		return ExitRuntime
+	}
+	fmt.Fprintf(streams.Out, "set overlay %s\n", pos[0])
+	return ExitOK
+}
+
+func runVaultRotateKey(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("vault rotate-key", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath, format string
+	fs.StringVar(&dbPath, "path", "", "vault database path")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code vault rotate-key [--path <db>] [--format text|json]")
+	})
+	if code != -1 {
 		return code
 	}
-	if pairs = loginPairsOnly(pairs); len(pairs) == 0 {
-		return helptext.Fail("vault import: %s: nothing written", name)
+	if len(pos) > 0 || (format != "text" && format != "json") {
+		fmt.Fprintln(streams.Err, "claude-code vault rotate-key: unexpected arguments or invalid --format")
+		return ExitUsage
 	}
-	if !confirmImport(pairs, *yes) {
-		return 1
-	}
-	err = configure.StoreImport(pairs, func(n string) {
-		fmt.Fprintf(os.Stderr, "stored %s in the vault\n", n)
-		verifyIfLogin(n)
-	})
+	store, err := openVaultStore(ctx, dbPath)
 	if err != nil {
-		return helptext.Fail("vault import: %v", err)
+		fmt.Fprintf(streams.Err, "claude-code vault rotate-key: %v\n", err)
+		return ExitRuntime
 	}
-	return 0
+	defer func() { _ = store.Close() }()
+	return execVaultRotate(ctx, store, format, streams)
 }
 
-// importPairs parses r and warns about each line or pair it skips; nil pairs carry the exit code (nothing importable).
-func importPairs(name string, r io.Reader) ([]vault.Pair, int) {
-	pairs, problems := configure.ImportablePairs(vault.ParseDotenv(r))
-	switch {
-	case len(pairs) == 0 && len(problems) > 0:
-		return nil, helptext.Fail("vault import: %s: nothing written\n  unable to parse %s", name,
-			strings.Join(problems, "\n  unable to parse "))
-	case len(pairs) == 0:
-		return nil, helptext.Fail("vault import: %s has no NAME=value lines", name)
+func execVaultRotate(ctx context.Context, store *vault.Store, format string, streams IO) int {
+	newKID, rotated, newKey, err := store.RotateKey(ctx)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault rotate-key: %v\n", err)
+		return ExitRuntime
 	}
-	for _, p := range problems {
-		fmt.Fprintf(os.Stderr, "vault import: warning: unable to parse %s; skipped\n", p)
+	defer clear(newKey)
+	if format == "json" {
+		return writeJSONExit(streams, map[string]any{"kid": newKID, "rotated": rotated})
 	}
-	return pairs, 0
-}
-
-// openImport opens FILE, or piped stdin for "-" after the terminal and --yes checks; nil carries the exit code.
-func openImport(name string, yes bool) (io.ReadCloser, int) {
-	if name != "-" {
-		f, err := os.Open(name)
-		if err != nil {
-			return nil, helptext.Fail("vault import: %v", err)
+	fmt.Fprintf(streams.Out, "kid:     %s\n", newKID)
+	fmt.Fprintf(streams.Out, "rotated: %d\n", rotated)
+	if len(newKey) > 0 {
+		encoded := base64.StdEncoding.EncodeToString(newKey)
+		if err := textx.PrintSecrets(streams.Out, "key", encoded); err != nil {
+			fmt.Fprintf(streams.Err, "claude-code vault rotate-key: %v\n", err)
+			return ExitRuntime
 		}
-		return f, 0
 	}
-	if tui.StdinIsTerminal() {
-		return nil, helptext.Fail("vault import -: refusing, stdin is a terminal (pipe data in)")
-	}
-	if !yes {
-		return nil, helptext.Fail("vault import -: needs --yes (no confirm prompt possible on piped stdin)")
-	}
-	return io.NopCloser(os.Stdin), 0
+	return ExitOK
 }
 
-// confirmImport previews each pair (masked) and, on a terminal without --yes, asks first; false = nothing written.
-func confirmImport(pairs []vault.Pair, yes bool) bool {
-	for _, p := range pairs {
-		fmt.Fprintf(os.Stderr, "  %-28s %s\n", p.Name, vault.Preview(p.Value))
-	}
-	if !yes && tui.StdinIsTerminal() && !tui.ConfirmKey(fmt.Sprintf("Store %d secret(s)?", len(pairs)), true) {
-		fmt.Fprintln(os.Stderr, "vault import: nothing written")
-		return false
-	}
-	return true
-}
+func runVaultImport(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("vault import", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath, fromPath, namesRaw, format string
+	fs.StringVar(&dbPath, "path", "", "destination vault database path")
+	fs.StringVar(&fromPath, "from", "", "source vault database path")
+	fs.StringVar(&namesRaw, "names", "", "comma-separated entry names to import")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
-// cmdVaultExport appends secrets to --out (default ./.env), skipping names it defines; the file ends 0600.
-func cmdVaultExport(args []string) int {
-	fs := helptext.NewFlagSet("vault export", helptext.Page{
-		Usage: "claude-code vault export [NAME...] [flags]",
-		About: "Append stored secrets to a .env file (0600); names already there are kept.",
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code vault import --from <src-vault.db> [--names a,b] [--path <db>] [--format text|json]")
 	})
-	out := fs.String("out", ".env", "file to append to; vault get prints to stdout instead")
-	names, err := helptext.ParseArgs(fs, args)
+	if code != -1 {
+		return code
+	}
+	if fromPath == "" || len(pos) > 0 || (format != "text" && format != "json") {
+		fmt.Fprintln(streams.Err, "claude-code vault import: require --from <src-vault.db>")
+		return ExitUsage
+	}
+	return execVaultImport(ctx, defaultVaultPath(dbPath), fromPath, splitCSV(namesRaw), format, streams)
+}
+
+func execVaultImport(ctx context.Context, dstPath, srcPath string, names []string, format string, streams IO) int {
+	srcKey, discovered, err := inspectImportSource(ctx, srcPath, len(names) == 0)
 	if err != nil {
-		return helptext.ExitCode(err)
+		fmt.Fprintf(streams.Err, "claude-code vault import: %v\n", err)
+		return ExitRuntime
 	}
-	if *out == "-" {
-		fmt.Fprintln(os.Stderr, "vault export: --out - is gone; use claude-code vault get NAME... to print")
-		return 2
+	defer clear(srcKey)
+	if len(names) == 0 {
+		names = discovered
 	}
-	pairs, err := vault.ExportPairs(names)
-	if err != nil { // ExportPairs prefixes only its per-name failures with "export: "
-		return helptext.Fail("vault export: %s", strings.TrimPrefix(err.Error(), "export: "))
-	}
-	if len(pairs) == 0 {
-		return helptext.Fail("vault export: no stored secrets to export")
-	}
-	added, skipped, err := vault.AppendDotenv(*out, pairs)
+	dst, _, _, err := vault.Init(ctx, vault.Options{Path: dstPath})
 	if err != nil {
-		return helptext.Fail("vault export: %v", err)
+		fmt.Fprintf(streams.Err, "claude-code vault import: %v\n", err)
+		return ExitRuntime
 	}
-	if len(skipped) > 0 {
-		fmt.Fprintf(os.Stderr, "kept %s (already in %s)\n", strings.Join(skipped, ", "), *out)
+	defer func() { _ = dst.Close() }()
+
+	rep, err := vault.ImportFrom(ctx, dst, srcPath, srcKey, names)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault import: %v\n", err)
+		return ExitRuntime
 	}
-	fmt.Fprintf(os.Stderr, "wrote %d secret(s) to %s (0600, plaintext — keep it out of git)\n", added, *out)
-	return 0
+	if format == "json" {
+		return writeJSONExit(streams, rep)
+	}
+	fmt.Fprintf(streams.Out, "secrets: %d  overlays: %d  env: %d  skipped: %d\n",
+		len(rep.Secrets), len(rep.Overlays), len(rep.Env), len(rep.Skipped))
+	return ExitOK
+}
+
+func inspectImportSource(ctx context.Context, srcPath string, discoverNames bool) ([]byte, []string, error) {
+	src, err := vault.Open(ctx, vault.Options{Path: srcPath})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = src.Close() }()
+
+	meta := src.Meta()
+	srcKey, _, _ := vault.DefaultKeyProvider("").Get(ctx, meta.VaultID, meta.KID)
+	if !discoverNames {
+		return srcKey, nil, nil
+	}
+	listing, err := collectVaultListing(src, "")
+	if err != nil {
+		clear(srcKey)
+		return nil, nil, err
+	}
+	names := append([]string{}, listing.Secrets...)
+	names = append(names, listing.Overlay...)
+	names = append(names, sortedMapKeys(listing.Env)...)
+	return srcKey, names, nil
+}
+
+func runVaultExport(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("vault export", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath, outPath, namesRaw, format string
+	fs.StringVar(&dbPath, "path", "", "source vault database path")
+	fs.StringVar(&outPath, "out", "", "new vault database file to write")
+	fs.StringVar(&namesRaw, "names", "", "comma-separated entry names to export")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code vault export --out <new-vault.db> [--names a,b] [--path <db>] [--format text|json]")
+	})
+	if code != -1 {
+		return code
+	}
+	if outPath == "" || len(pos) > 0 || (format != "text" && format != "json") {
+		fmt.Fprintln(streams.Err, "claude-code vault export: require --out <new-vault.db>")
+		return ExitUsage
+	}
+	src, err := vault.OpenReadOnly(ctx, vault.Options{Path: defaultVaultPath(dbPath)})
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault export: %v\n", err)
+		return ExitRuntime
+	}
+	defer func() { _ = src.Close() }()
+	names, err := exportNames(src, namesRaw)
+	var rep vault.ImportReport
+	if err == nil {
+		rep, err = vault.ExportTo(src, outPath, names)
+	}
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault export: %v\n", err)
+		return ExitRuntime
+	}
+	if format == "json" {
+		return writeJSONExit(streams, rep)
+	}
+	fmt.Fprintf(streams.Out, "secrets: %d  overlays: %d  env: %d  skipped: %d\n",
+		len(rep.Secrets), len(rep.Overlays), len(rep.Env), len(rep.Skipped))
+	return ExitOK
+}
+
+// exportNames returns the --names list, or every secret, overlay and env name when none is given.
+func exportNames(src *vault.Store, namesRaw string) ([]string, error) {
+	if names := splitCSV(namesRaw); len(names) > 0 {
+		return names, nil
+	}
+	listing, err := collectVaultListing(src, "")
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(listing.Secrets, listing.Overlay, sortedMapKeys(listing.Env)), nil
+}
+
+func runVaultRotateSecret(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("vault rotate-secret", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dbPath string
+	fs.StringVar(&dbPath, "path", "", "vault database path")
+
+	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+		fmt.Fprintln(w, "Usage: claude-code vault rotate-secret <NAME> [VALUE] [--path <db>]")
+	})
+	if code != -1 {
+		return code
+	}
+	if len(pos) < 1 || len(pos) > 2 {
+		fmt.Fprintln(streams.Err, "claude-code vault rotate-secret: require <NAME> [VALUE]")
+		return ExitUsage
+	}
+	val, err := resolveValueArg(pos, streams.In)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: %v\n", err)
+		return ExitRuntime
+	}
+	store, err := openVaultStore(ctx, dbPath)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: %v\n", err)
+		return ExitRuntime
+	}
+	defer func() { _ = store.Close() }()
+	if names, err := store.ListSecrets(); err != nil || !slices.Contains(names, pos[0]) {
+		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: secret %q: %v\n", pos[0], vault.ErrNotFound)
+		return ExitRuntime
+	}
+	if err := store.SetSecret(ctx, pos[0], val); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code vault rotate-secret: %v\n", err)
+		return ExitRuntime
+	}
+	fmt.Fprintf(streams.Out, "rotated %s  bytes: %d  generation: %s\n", pos[0], len(val), store.Meta().KID)
+	return ExitOK
+}
+
+func splitCSV(raw string) []string {
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
+func printVaultUsage(w io.Writer) {
+	writeVerbHelp(w, "claude-code vault", []string{
+		"[<subcommand>] [flags] [args]",
+	}, []helpSection{{"Subcommands", []helpRow{
+		{"ls", "list secrets, env, overlay, backups (default with no subcommand)"},
+		{"init", "initialize vault database and root key"},
+		{"set", "seal a secret or set an --env value"},
+		{"get", "read a secret or --env value"},
+		{"rm", "remove a secret or --env value"},
+		{"overlay", "get, set, or rm a named JSON overlay"},
+		{"rotate-key", "mint a new key generation and re-seal all secrets"},
+		{"rotate-secret", "replace one secret's value"},
+		{"import", "copy entries from another vault database"},
+		{"export", "write entries to a new vault database that import accepts"},
+	}}}, []string{
+		"Run 'claude-code vault <subcommand> -h' for subcommand flags.",
+	})
+}
+
+func printVaultOverlayUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: claude-code vault overlay <get|set|rm> <NAME> [JSON] [--path <db>]")
 }

@@ -1,0 +1,46 @@
+// Package assets holds the embedded built-in defaults: providers, capabilities, routing and prices.
+//
+// Every document is JSON with a top-level "schema" key. Accessors return copies, so a caller can never change
+// the bytes another caller reads.
+package assets
+
+import (
+	"embed"
+	"io/fs"
+)
+
+//go:embed providers/defaults.json
+var providerDefaults []byte
+
+//go:embed capabilities/defaults.json
+var capabilityDefaults []byte
+
+//go:embed routing/defaults.json
+var routingDefaults []byte
+
+//go:embed prices/defaults.json
+var priceDefaults []byte
+
+// files holds the same documents as a tree for callers that walk by path.
+//
+//go:embed providers capabilities routing prices
+var files embed.FS
+
+// ProviderDefaults returns a copy of the built-in provider registry (providers/defaults.json).
+func ProviderDefaults() []byte { return clone(providerDefaults) }
+
+// CapabilityDefaults returns a copy of the built-in capability set (capabilities/defaults.json).
+func CapabilityDefaults() []byte { return clone(capabilityDefaults) }
+
+// RoutingDefaults returns a copy of the built-in routing table and model catalog (routing/defaults.json).
+func RoutingDefaults() []byte { return clone(routingDefaults) }
+
+// PriceDefaults returns a copy of the built-in effective-dated price rows (prices/defaults.json).
+func PriceDefaults() []byte { return clone(priceDefaults) }
+
+// FS returns a read-only view of every embedded document, rooted at this package directory.
+func FS() fs.FS { return files }
+
+func clone(b []byte) []byte {
+	return append([]byte(nil), b...)
+}

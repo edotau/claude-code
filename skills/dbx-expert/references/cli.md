@@ -1,46 +1,79 @@
-# Databricks CLI in this harness
+# Databricks vendor CLI
 
-The `databricks` CLI is for workspace work (jobs, clusters, tables, bundles). Model traffic never uses it: that goes
-through the harness proxy (`SKILL.md`). Full command reference: <https://docs.databricks.com/aws/en/dev-tools/cli/>.
+Use `databricks`, not `claude-code databricks`, for the commands below. Replace every angle-bracket placeholder;
+quote substituted values when needed. These commands use the vendor's authentication, not the harness vault.
+Install the current vendor CLI using its platform instructions: <https://docs.databricks.com/aws/en/dev-tools/cli/>.
+Use `databricks -h` and a subcommand's `-h` to check the installed version's available operations.
 
-## Install and sign in
-
-- Needs v1.0.0 or later: `databricks -v`. Install or upgrade with `brew install databricks/tap/databricks` (macOS) or
-  `curl -fsSL https://raw.githubusercontent.com/databricks/setup-cli/main/install.sh | sh` (Linux, WSL).
-- The workspaces are the profiles `dev`, `qa` and `prod` in `~/.databrickscfg`: `databricks auth profiles` lists them.
-- Sign in through the harness, which keeps the credential in the vault: `claude-code databricks login --profile <p>`
-  (remote box: `claude-code --host <box> databricks login …`, see the `network-browser` skill). Check with
-  `databricks current-user me --profile <p>`.
-- Never pick a profile for the person when the task does not name one: list them and ask.
-
-## Every command names its profile
-
-Each Bash call is a fresh shell, so an `export` in one call is gone in the next. Pass `--profile <p>` on every
-command, or chain: `export DATABRICKS_CONFIG_PROFILE=dev && databricks jobs list`.
+## Profiles, login and serving metadata
 
 ```bash
-databricks clusters list --profile dev
-databricks jobs list --profile dev
-databricks jobs get <id> --profile dev
-databricks warehouses list --profile dev
-databricks serving-endpoints list --profile dev
-databricks catalogs list --profile dev
-databricks schemas list <catalog> --profile dev            # positional, not --catalog-name
-databricks tables list <catalog> <schema> --profile dev    # positional
-databricks tables get <catalog>.<schema>.<table> --profile dev
-databricks bundle validate|deploy|run <job> -t <target>    # from the bundle's folder
+databricks auth profiles --skip-validate
+databricks auth login --host '<workspace host>' --profile <profile>
+databricks current-user me --profile <profile>
+databricks serving-endpoints list --profile <profile> -o json
 ```
 
-When a flag fails, `databricks <group> <command> --help` shows whether it takes positional arguments.
+The first command lists local profiles without validating them against a workspace. Login opens an OAuth flow and
+creates or updates the vendor profile in `~/.databrickscfg`; it does not populate the harness vault. The last two
+commands contact the workspace. Identity and listing output may contain private details; summarize with placeholders.
+A listed endpoint is not proof of successful inference. Vendor login does not prove a harness SP credential works.
 
-## Look at data
+## Jobs and clusters
 
 ```bash
-databricks experimental aitools tools discover-schema <catalog>.<schema>.<table> --profile dev
-databricks experimental aitools tools query "SELECT * FROM <catalog>.<schema>.<table> LIMIT 10" --profile dev
-databricks experimental aitools tools get-default-warehouse --profile dev
+databricks jobs list --profile <profile>
+databricks jobs get <job-id> --profile <profile>
+databricks jobs run-now <job-id> --profile <profile>
+databricks clusters list --profile <profile>
+databricks clusters get <cluster-id> --profile <profile>
 ```
 
-- Use names exactly as given; backtick-quote a part with a hyphen or space: `` `my-catalog`.schema.table ``.
-- There is no `databricks sql execute` or `execute-statement`: use `aitools tools query`.
-- Production is read-only from a session: query it, never change it.
+`run-now` starts a workload and incurs its compute cost. Use the job id, not a run id, for `jobs get` and `run-now`.
+Cluster lookup does not start the cluster.
+
+## Unity Catalog
+
+```bash
+databricks catalogs list --profile <profile>
+databricks schemas list <catalog> --profile <profile>
+databricks tables list <catalog> <schema> --profile <profile>
+databricks tables get <catalog>.<schema>.<table> --profile <profile>
+```
+
+Catalog and schema are positional arguments. Use the exact three-part name when referring to a table in SQL;
+backtick-quote identifier components containing spaces or hyphens.
+
+## Bundles
+
+Run from the bundle directory. The target selects bundle configuration; the profile selects authentication.
+
+```bash
+databricks bundle validate --target <target> --profile <profile>
+databricks bundle deploy --target <target> --profile <profile>
+databricks bundle run <resource-key> --target <target> --profile <profile>
+```
+
+`deploy` changes workspace resources; `run` starts the named resource. A resource key is not a numeric job id.
+
+## SQL
+
+```bash
+databricks warehouses list --profile <profile>
+databricks api post /api/2.0/sql/statements --profile <profile> \
+  --json '{"warehouse_id":"<warehouse-id>","statement":"SELECT 1","wait_timeout":"10s"}'
+```
+
+Statement submission uses warehouse compute. Read `status` and `statement_id`; a pending statement is not a result.
+This is the SQL Statement Execution API through the vendor CLI, not an invented `sql execute` subcommand.
+
+The installed CLI also provides these higher-level SQL helpers:
+
+```bash
+databricks experimental aitools tools get-default-warehouse --profile <profile>
+databricks experimental aitools tools discover-schema <catalog>.<schema>.<table> --profile <profile>
+databricks experimental aitools tools query "SELECT 1" --warehouse <warehouse-id> --profile <profile>
+```
+
+Schema discovery includes sample data and SQL counts, not just metadata. Queries can select a warehouse explicitly;
+the helper otherwise uses its configured/default warehouse. Keep workspace output local and summarize the result.

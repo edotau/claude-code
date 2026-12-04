@@ -1,9 +1,0 @@
-internal/dev/review/loop/reviewcontext.go:contextFile	unversioned: text: review round auto context (plan task, subtree_index, rules, prior findings), temp file removed after the round
-internal/dev/review/loop/reviewdiff.go:reviewArgsWithSpec	unversioned: foreign: temp diff handed to a vendor CLI
-internal/dev/review/loop/reviewdiff.go:writeGeneratedInProcess	unversioned: text: stale generated docs rewritten in the reviewed tree after its sources change
-internal/dev/review/loop/reviewdrift.go:writeDriftReport	unversioned: text: a Markdown drift report over a docs directory, in the memory reports folder
-internal/dev/review/loop/reviewloop.go:diffHunks	unversioned: foreign: temp before and after copies handed to git diff
-internal/dev/review/loop/reviewround.go:save	ask-review
-internal/dev/review/loop/reviewround_helpers.go:writeReviewReport	unversioned: text: Markdown review report per ledger in the memory store reports/
-internal/dev/review/loop/reviewscope.go:treeOf	unversioned: text: a temporary git index used to snapshot the lane tree for the review scope
-internal/dev/review/loop/reviewtechdebt.go:fileTechdebt	unversioned: text: memory/techdebt/<area>.md note main files with review resolve techdebt

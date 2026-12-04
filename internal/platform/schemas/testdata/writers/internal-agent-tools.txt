@@ -1,5 +1,0 @@
-internal/agent/tools/install.go:runInstallScript	unversioned: foreign: temp installer script
-internal/agent/tools/pinode.go:writeArchiveFile	unversioned: foreign: extracted standalone pi archive file
-internal/agent/tools/science.go:installScienceApp	unversioned: downloaded DMG temp file
-internal/agent/tools/tools.go:installBinary	unversioned: installed binary
-internal/agent/tools/version.go:writeVersionCache	agentversion

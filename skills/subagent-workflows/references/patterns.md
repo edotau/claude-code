@@ -1,29 +1,33 @@
 # Agent Design Patterns (this harness)
 
-Every row maps to code this repo runs. Serves `../SKILL.md` Phase 0: pick the shape here and fill each node with a leaf
-type.
+Each pattern maps to something the rebuild runs today. Serves `../SKILL.md` Phase 0: pick the shape here and fill
+each node with a leaf type.
 
 ## Execution mode: subagents and plan waves
 
-Agent teams (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`) are not used; the harness keeps leaves terminal. Plan
-ownership: `../SKILL.md` → Who holds the plan.
-
-Concurrency: `../SKILL.md` → Concurrency.
+Leaves stay terminal; the main session holds the plan (`../SKILL.md` → Who holds the plan). Concurrency:
+`../SKILL.md` → Phase 2.
 
 ## Patterns we run
 
-The sections below describe task shapes. Dispatch uses `../SKILL.md` → Handoff contract.
+The sections below describe task shapes. Every leaf gets a brief per `../SKILL.md` → Handoff contract.
 
 ### Pipeline
 
 ```text
-scope: find -> merge findings -> rederive blind -> fix -> repair affected tests -> cheap checks
+scope: find -> merge findings -> re-derive blind -> fix -> cheap checks
 ```
+
+A workflow skill's typed stages run this in one engine (`internal/flow/workflow`): each stage names what it needs,
+what it owns and how its output is checked (`skills/evaluate-code/SKILL.md` is a worked example).
 
 ### Fan-out / fan-in
 
-- Manual form: `Agent` calls in one message with `Owns:` files; fan-in reads every diff and the seam between leaves
-  (`../SKILL.md` Phase 3).
+- Manual form: one `claude-code agents dispatch` (or host subagent call) per disjoint part, all started together;
+  fan-in reads every diff and the seams between leaves (`../SKILL.md` Phase 3).
+- Typed form: a workflow `kind: fan_out` step over a list of slices, up to `max_parallel` (default 5) at once; each
+  writing worker declares `owns`, and overlapping `owns` or workdirs fail the step before any worker starts. A
+  worker that ends on its `on_fail` placeholder is recorded `not_run`, never as clean.
 
 ### Expert pool
 
@@ -31,53 +35,48 @@ scope: find -> merge findings -> rederive blind -> fix -> repair affected tests 
 task -> size -> repair | audit | evaluate | plan
 ```
 
-- Tiers follow `rules/workflow-tree.md` → Workflow.
-- Models by job: `../SKILL.md` → Leaf types.
+- Size by `rules/workflow-tree.md` → Scope tiers; route by job ([agents-and-models.md](agents-and-models.md)).
 
 ### Producer-reviewer
 
 ```text
-fix -> test repair -> cheap checks
+fix -> cheap checks -> other-family review -> fix the findings
 finder claim -> blind re-derivation from file:line + symptom -> reproduced | dropped | unverified
 ```
 
-- A re-deriver never sees the finder's reasoning. Guard test: `rules/testing-guidelines.md`.
-- Owner mid-turn messages reaching workflow agents is an open defect.
+- A re-deriver never sees the finder's reasoning. `claude-code review loop` runs reviewers with fresh context, from
+  families other than the author's; a round with no judged reviewer is `unjudged`, never clean.
 
 ### Supervisor
 
 ```text
-main -> explore -> plan -> parallel leaves -> collector -> sign-off
+main -> explore -> plan -> parallel leaves -> review -> land
 ```
 
-- Ownership: `../SKILL.md` → Handoff contract. Run-state: `claude-code agents tree`; proof an external agent ran:
-  `ask: ran on` line (carried asks via `claude-code agents dispatch --carry`).
+- Ownership: `../SKILL.md` → Handoff contract. Run state: `claude-code agents tree` and `agents status`; proof an
+  agent ran is its dispatch record (`route`, `plan.hops`, `status`).
 
 ### Sequential plan and tournament
 
-- Sequential plan: dispatch each dependent task when its input is ready. Review and validation:
-  `rules/testing-guidelines.md` → Several worktrees.
-- Tournament: baseline the evaluation, send the same brief to each candidate, then re-measure the results.
-  A tie is not a win. Preserve losing work for the owner's decision; land the winner's lane.
-  Tree selection and cleanup: `rules/workflow-tree.md` → Worktrees.
+- Sequential plan: dispatch each dependent task when `claude-code plan ready <plan>` lists it.
+- Tournament: measure a baseline, send the same brief to each candidate route in its own lane, then measure the
+  results. A tie is not a win. Keep the losing lanes for the owner's decision; land the winner's lane.
 
 ### Not used
 
-Agent teams / `TeamCreate` (experimental, one per session, no nesting); loop-until-dry and the modal sweep (retired or
-pre-pass only); peer-to-peer agent debate (refute/rederive is one-way and blind); saved JS workflow scripts (removed).
+Peer-to-peer agent debate (refute and re-derive are one-way and blind); loops that run until a reviewer finds nothing
+(the review loop runs one round by default and up to `--rounds`); saved script workflows outside the typed stages.
 
 ## Split vs merge; skill vs agent vs brief
 
-`rules/agent.md` → Authoring (when to split or merge a role), Agent and command files
-(skeleton, frontmatter) and Prose instructs, hooks guarantee (CLI registry, workflow receipt gates).
+- An agent file (`agents/*.md`) is a role that recurs; a skill is a method several roles follow; a brief is one task.
+- Split a role when two jobs need different tools or read-only versus writing access; merge two roles whose briefs
+  read the same.
 
-## Lessons from the trial
+## Lessons
 
-- Stream discovery into fixes; review belongs to each lane's gate.
-- Record in-run, not in a hook: PostToolUse(Workflow) fires at launch.
+- Stream discovery into fixes; review belongs to each lane before it lands.
 - Re-derive blind, and treat a failed re-derivation as unverified, never refuted.
-- A fixer that is not `done` is red even when the gate passes.
+- A fixer whose hand-back is not `DONE` is unfinished even when the checks pass.
 - Route findings to the package that owns the file.
-- Final sign-off: `rules/testing-guidelines.md` → Several worktrees.
 - Revert a leaf's out-of-scope hunk; a leaf never "fixes" files outside its list.
-- Findings: fix bar and what goes to a report: `quality.md` → Completion.

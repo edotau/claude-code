@@ -1,2 +1,0 @@
-internal/dev/usage/claude.go:writeClaudeOwnerSidecar	unversioned: text: claude login owner fingerprint
-internal/dev/usage/claude.go:writeClaudeUsageCache	oauth-usage-cache

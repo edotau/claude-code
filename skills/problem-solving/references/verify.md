@@ -1,77 +1,72 @@
 # Verify before claiming done
 
-problem-solving Step 5's gate chain: the iron law, the ordered gates, the bounded loop.
+The gate chain behind Step 5: the observation rule, the ordered gates, the bounded loop.
 
-## Iron Law
+## The rule
 
-Before claiming completion, run the verification command, read the output, then claim. Stale results from earlier in
-the session don't count.
+Run the verification command in this message, read its output, then claim. A result from earlier in the session does
+not count.
 
 ```text
-IDENTIFY → RUN → READ output → VERIFY success → CLAIM
+IDENTIFY -> RUN -> READ output -> VERIFY success -> CLAIM
 ```
 
-## Gate Sequence
+## Gate sequence
 
-Order and owners: `rules/quality.md` → Verification Order. These report labels follow that order.
+Order follows `rules/quality.md` → Verification Order. The rebuild has no tests yet, so the live check carries the
+behavior proof.
 
-1. **FORMAT/LINT:** `claude-code agents lint <files>`; fix yours with `claude-code agents format --path <files>`.
-2. **LIVE CHECK:** exercise the changed runnable flow on real input; say when not applicable.
-3. **REVIEW LOOP:** the lane or collector review, including simplify in round 1.
-4. **LAND / SCOPED TESTS:** the one run at `worktree land`, before the fast-forward; leaves run no tests.
-5. **FINAL PASS:** main's pre-push build, suite, security/auth checks and diff review.
+1. **BUILD:** `go build ./...` compiles every package.
+2. **VET:** `go vet ./...` passes; name the package you touched when you scope it.
+3. **GRAPH CHECK:** `claude-code graph check` reports no unwaived layer or quality-cap violation on the touched
+   packages. It reports and exits 0 unless you add `--exit-code`.
+4. **LIVE CHECK:** run each changed CLI verb, flow or route on real input. Add a negative control, an input that must
+   fail, when the change guards something. Say "not applicable" for a docs-only change.
+5. **REVIEW LOOP:** `skills/evaluate-code/SKILL.md` over the lane diff (`claude-code review diff <base>..<head>`
+   assembles it); resolve findings at or above the fix bar in `rules/quality.md` → Completion.
 
-## Gate Loop
+## Gate loop
 
-Iterate Gate 1 and the relevant live check while fixing failures minimally. Gate 3 precedes landing and Gate 4;
-Gate 5 belongs before a push. Retry bounds and redesign: `../SKILL.md` → Step 5; review stops belong to
-`quality.md` → Completion. A leaf reports its checks and hands off the remaining gates, never claims them passed.
+Repeat gates 1 to 4 while you fix failures with the smallest change. Per gate:
 
-Per-gate fixes:
+- **Build or vet:** fix the reported line and re-run the same command.
+- **Graph check:** read the rule name in the finding (`upward`, `func_lines`, ...); fix the import or extract a
+  helper. Do not add a waiver to pass.
+- **Live check:** trace the observed failure to its first wrong value before you edit.
+- **Review:** resolve each finding once, or contest it with `file:line`.
 
-- **Format/lint:** fix the flagged lines and re-run.
-- **Live check:** trace the observed failure before changing code.
-- **Review:** resolve findings under the caller's fix bar.
-- **Scoped tests:** trace failures under `rules/testing-guidelines.md` → TEST.
-- **Final pass:** trace the failure to its package, fix minimally, then repeat the relevant gates.
+A leaf reports the gates it ran and hands the rest to the caller; it never claims a gate it did not run.
 
-## Static checks and guard rules
+## Static checks
 
-- **Static vs test calls:** `rtk make lint` and `agents diff --check` only check. A leaf checks its owned files in one
-  static call (`--gates lint,complexity`), then fixes them with `claude-code agents format --path <files>`; unflagged
-  `agents diff --check` runs `go build ./...` and package tests (land test run only).
-- **Main-session targets:** `make format`, `audit` and `install` belong to the main session (`safety-scan` denies agents
-  `audit`). Audits run automatically after land on the lane's rebased HEAD plus landed diff, and at session end on main.
-- **No suppression:** never silence a checker (`noqa`, `type: ignore`, `pylint: disable`, wrappers); refactor to pass
-  (`safety-scan` asks in main, denies agents). Only main may ask the owner for a rare exception.
-- **Independent IDE checks:** `mcp__ide__getDiagnostics` is independent when exposed; never claim an IDE check from CLI
-  lint alone, and identify pre-existing findings. Keep development checks to touched packages.
-- **Enforcement split:** steps 1, 2 and 4 are prose-enforced. `safety-scan` rewrites supported Claude leaf test commands
-  to `claude-code agents lint`, denies other leaf test commands, adds static gates to gate-less `agents diff --check`
-  or blocks it, and blocks `agents lint --recursive`; other hooks format at Stop and advise on review.
-- **Exit codes:** report steps run and skipped; judge the command's own exit code (`set -o pipefail`), never `| tail`.
+- `claude-code graph check --format json` gives rows for scripts; `--waived` lists the waivers in force.
+- Never silence a checker with a waiver, a suppression comment or a wrapper; refactor to pass.
+- Judge a command by its own exit code. A pipe into `tail` or `head` hides it; keep the status or use
+  `set -o pipefail`.
+- When your editor exposes diagnostics, they are an independent check; do not claim one from a CLI run alone, and
+  identify findings that existed before your change.
 
-## Report Format
+## Report format
 
-Report the outcome, commands/checks actually run, their exit status, and concrete limitations in plain prose or a
-concise check/result table (`notes.md`). Omit gate numbers and iteration counters from the user-facing
-report.
+State the outcome, the commands actually run with their exit status, and concrete limits, in plain prose or a short
+check and result table. Leave gate numbers and iteration counts out of the user-facing text.
 
 ## Escalation
 
-Never skip a failing gate without documenting why. Migration needed → stop and ask the user to run it manually.
+Never skip a failing gate without saying why. A change that needs a data migration or an action outside the repo
+stops there: describe it and ask the user to run it.
 
-## Claim Discipline
+## Claim discipline
 
-**If you haven't run the verification command in *this* message, you cannot claim it passes.** Stale output, "should
-work now", "I'm confident", "the linter passed" and an agent's own success report are non-evidence; verify a
-subagent's work from the VCS diff.
+You cannot claim a pass you did not run in *this* message. "Should work now", "I am confident", "the build passed
+earlier" and an agent's own success report are not evidence; check a subagent's work from the diff
+(`git diff <base>..<head>`) and re-run one of its claims.
 
 | Claim | Requires |
 | --- | --- |
-| Bug fixed | The original symptom re-tested — not "code changed, assumed fixed" |
-| Agent completed | VCS diff showing the changes |
-| Requirements met | Line-by-line checklist — tests passing is not it |
+| Bug fixed | The original symptom re-run and gone, not "code changed, assumed fixed" |
+| Agent completed | The diff showing the changes |
+| Requirements met | A line-by-line checklist against the request, not a green build |
 
-**STOP** on "should"/"probably"/"seems to", or satisfaction voiced before verification ("Done!", "Perfect!"),
-including paraphrases.
+Stop on "should", "probably" or "seems to", and on satisfaction voiced before the check ("Done!"): run the check
+first.

@@ -1,19 +1,17 @@
-"""Model serving and vector search: https://databricks-sdk-py.readthedocs.io/en/latest/workspace/serving/index.html"""
+"""List model-serving readiness separately from querying a vector index."""
 
 from databricks.sdk import WorkspaceClient
 
-w = WorkspaceClient(profile="dev")
-
-# Serving endpoints: list only; agent model probes use `claude-code agents dispatch`, never `serving_endpoints.query`.
-for ep in w.serving_endpoints.list():
-    print(ep.name, ep.state.ready if ep.state else None)
-
-# Vector search: query an index by text and print the hits.
-hits = w.vector_search_indexes.query_index(
-    index_name="main.default.docs_index",
-    columns=["id", "text"],
-    query_text="refund policy",
+workspace = WorkspaceClient(profile="<profile>")
+endpoints = [
+    (endpoint.name, endpoint.state.ready if endpoint.state else None)
+    for endpoint in workspace.serving_endpoints.list()
+]
+response = workspace.vector_search_indexes.query_index(
+    index_name="<catalog>.<schema>.<index>",
+    columns=["<id column>", "<text column>"],
+    query_text="<search text>",
     num_results=5,
 )
-for row in hits.result.data_array:
-    print(row)
+rows = response.result.data_array if response.result else []
+# Neither operation runs a model request through the harness proxy.

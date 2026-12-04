@@ -1,19 +1,20 @@
 # Installation
 
-Standard installs: <https://tailscale.com/download>, the platform app store, or on Linux
-`curl -fsSL https://tailscale.com/install.sh | sh` then `sudo tailscale up` and open the printed auth URL. The script
-covers Ubuntu, Debian, RHEL, CentOS, Fedora, Raspberry Pi OS, Amazon Linux, openSUSE, Oracle Linux and VMware Photon OS.
+Pick the install that matches the platform: the download page <https://tailscale.com/download>, the platform app
+store, or on Linux the install script (`curl -fsSL https://tailscale.com/install.sh | sh`), then `sudo tailscale up`
+and open the printed login URL. The script handles Ubuntu, Debian, RHEL, CentOS, Fedora, Raspberry Pi OS, Amazon
+Linux, openSUSE, Oracle Linux and VMware Photon OS.
 
-## Linux outside the script
+## Linux without the script
 
-- **Arch Linux / NixOS**: install `tailscale` via `pacman` or the NixOS configuration.
-- **Static binaries** (unsupported distributions; systemd unit in the archive's `systemd/`):
+- **Arch Linux and NixOS**: install the `tailscale` package with `pacman` or the NixOS configuration.
+- **Static binaries** for unsupported distributions (the archive's `systemd/` directory has a unit file):
 
 ```bash
-# Download from https://pkgs.tailscale.com/stable/
+# Download the archive for your architecture from https://pkgs.tailscale.com/stable/
 tar xvf tailscale_<version>_<architecture>.tgz
-sudo tailscaled --state=tailscaled.state   # Start the daemon
-sudo tailscale up
+sudo tailscaled --state=tailscaled.state   # run the daemon
+sudo tailscale up                          # in another shell
 ```
 
 ## macOS variants
@@ -22,16 +23,18 @@ sudo tailscale up
 | --- | --- |
 | Mac App Store | GUI, sandboxed |
 | Standalone (GUI) | <https://tailscale.com/download/mac>; same GUI, not sandboxed |
-| Open-source CLI (`tailscaled`) | CLI only; **required for the Tailscale SSH server**; Serve/Funnel limits: [sharing-and-publishing.md](sharing-and-publishing.md) |
+| Open-source CLI (`tailscaled`) | CLI only; the only variant that runs the Tailscale SSH server |
 
-GUI variants reach the CLI via CLI integration or `/Applications/Tailscale.app/Contents/MacOS/Tailscale <command>`
-([cli.md](cli.md)).
+The GUI variants expose the CLI through the app's CLI integration setting, or directly as
+`/Applications/Tailscale.app/Contents/MacOS/Tailscale <command>` ([cli.md](cli.md)).
 
 ## Windows
 
-<https://tailscale.com/download/windows>, or MSI for enterprise. WSL 2 is supported; see the Tailscale docs.
+<https://tailscale.com/download/windows>; enterprises can deploy the MSI. WSL 2 is supported: install Tailscale on
+Windows or inside the distribution, and see the Tailscale docs for which fits.
 
-## Updating and uninstalling
+## Update and uninstall
 
-- Update: `tailscale update` (CLI) or the app/app store; auto-update via the admin console or MDM.
-- Uninstall: platform docs; on Linux `apt remove tailscale` / `yum remove tailscale`.
+- Update with `tailscale update` (`--dry-run` previews, `--yes` skips prompts), the app, or the app store. Auto-update
+  is set per device (`tailscale set --auto-update`), in the admin console, or by MDM.
+- Uninstall following the platform's own steps; on Linux `apt remove tailscale` or `yum remove tailscale`.

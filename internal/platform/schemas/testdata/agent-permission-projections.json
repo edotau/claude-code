@@ -1,1 +1,0 @@
-{"schema":1,"agents":{"gemini":{"/home/user/.gemini/antigravity-cli/settings.json":{"allow":["command(echo ok)"],"ask":[],"deny":["command(sudo)"]}}}}

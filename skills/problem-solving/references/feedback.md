@@ -1,22 +1,25 @@
 # Review feedback
 
+Use it when a reviewer, a `claude-code review loop` ledger or a user comment asks for changes ("act on review
+feedback").
+
 ## Receive feedback
 
-Iron rules:
-
-1. **Verify before implementing** — reproduce the issue before changing code.
-2. **YAGNI** — does the suggestion solve a real problem or a hypothetical one?
-3. **Push back when justified** — if a change makes the code worse, say so with evidence
-   (file, line, pattern) and propose an alternative.
-4. **Order**: blocking issues (at or above the fix bar, `rules/quality.md` → Completion, fixed in the same
-   round without asking; only owner-judgment items go to a report) → simple fixes (typos, naming) → complex changes
-   last.
+1. **Verify before implementing.** Reproduce the issue, or read the cited `file:line`, before you change code.
+2. **Ask whether it is needed.** Does the suggestion solve a real problem or a hypothetical one? Skip the
+   hypothetical one and say why.
+3. **Push back when justified.** If a change makes the code worse or the claim is factually wrong, say so with
+   evidence (file, line, pattern) and propose an alternative.
+4. **Order the work.** Findings at or above the fix bar (`rules/quality.md` → Completion) first, fixed in the same
+   round without asking; then simple fixes (typos, naming); complex changes last. Only owner judgments go to the report
+   as open decisions.
+5. **Check the blast radius.** Before a rename or signature change, list callers with
+   `claude-code graph callers <symbol>`.
 
 ## Replying
 
-No performative agreement — `rules/principles.md` is canonical: state the fix, not
-thanks ("Fixed. Extracted PROGRESS_INTERVAL constant."). Wrong after pushing back: `"You were
-right — I checked X and it does Y. Fixing now."` — factual, no apology.
+State the fix, not thanks: "Fixed. Extracted the interval constant." When a finding was wrong and you checked:
+"I checked X and it does Y, so I left it; the proof is at `file:line`." Factual, no apology.
 
-Reply in the GitHub comment **thread**
-(`claude-code worktree comment <pr> --body-file F --reply-to <id>`), not as a top-level PR comment.
+Reply where the comment was made: inside the same thread for a hosted review, in the ledger for a review loop.
+End the hand-back with `UNFIXED: none` or `UNFIXED: <item>; <item>`.

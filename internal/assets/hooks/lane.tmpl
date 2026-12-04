@@ -1,3 +1,0 @@
-{{define "queue-line"}}{{/* fields: Branch Detail Lane Next Reason */}}land queue: {{.Lane}}{{if .Branch}} ({{.Branch}}){{end}} {{.Reason}}{{if .Detail}}: {{.Detail}}{{end}}; next: {{.Next}}{{end}}
-
-{{define "queue-more"}}{{/* fields: Count */}}land queue: {{.Count}} more lanes; claude-code worktree list shows each{{end}}

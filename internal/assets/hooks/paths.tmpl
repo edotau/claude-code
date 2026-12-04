@@ -1,9 +1,0 @@
-{{define "context"}}{{/* fields: Images Lines */}}Paths:
-{{.Lines}}{{if .Images}}
-Image path(s) referenced but NOT attached — Read the path to view the image: {{.Images}}{{end}}{{end}}
-
-{{define "detail"}}{{/* fields: Detail Path */}}  {{.Path}} ({{.Detail}}){{end}}
-
-{{define "failed"}}{{/* fields: Err Path */}}  {{.Path}} (client-only path, fetch failed: {{.Err}}){{end}}
-
-{{define "mapped"}}{{/* fields: Detail Path Win */}}  {{.Win}} -> {{.Path}} ({{.Detail}}){{end}}

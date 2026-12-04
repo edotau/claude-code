@@ -1,24 +1,21 @@
-"""SQL warehouses and statements: https://databricks-sdk-py.readthedocs.io/en/latest/workspace/sql/index.html"""
+"""Start a selected warehouse and submit a small parameterized SQL query."""
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service.sql import StatementParameterListItem, StatementState
 
-w = WorkspaceClient(profile="dev")
-
-# Warehouses: list, start one and wait until it is RUNNING.
-for wh in w.warehouses.list():
-    print(wh.id, wh.name, wh.state)
-warehouse_id = next(iter(w.warehouses.list())).id
-w.warehouses.start(id=warehouse_id).result()
-
-# Run a parameterized statement synchronously (wait up to 30s) and read the rows.
-resp = w.statement_execution.execute_statement(
+workspace = WorkspaceClient(profile="<profile>")
+warehouses = list(workspace.warehouses.list())
+warehouse_id = "<warehouse-id>"
+workspace.warehouses.start(id=warehouse_id).result()
+response = workspace.statement_execution.execute_statement(
     warehouse_id=warehouse_id,
-    statement="SELECT * FROM main.default.trips WHERE fare > :min LIMIT 10",
-    parameters=[StatementParameterListItem(name="min", value="20", type="DOUBLE")],
+    statement="SELECT * FROM <catalog>.<schema>.<table> WHERE amount > :minimum LIMIT 10",
+    parameters=[StatementParameterListItem(name="minimum", value="10", type="DOUBLE")],
     wait_timeout="30s",
 )
-if resp.status.state == StatementState.SUCCEEDED:
-    cols = [c.name for c in resp.manifest.schema.columns]
-    rows = [dict(zip(cols, r)) for r in resp.result.data_array or []]
-    print(rows)
+statement_id = response.statement_id
+rows = None
+if response.status and response.status.state == StatementState.SUCCEEDED:
+    columns = [column.name for column in response.manifest.schema.columns]
+    rows = [dict(zip(columns, values)) for values in response.result.data_array or []]
+# Other states need inspection; statement_id identifies a pending statement for later retrieval.

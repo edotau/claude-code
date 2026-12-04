@@ -1,2 +1,0 @@
-internal/driver/claude/sessionfacts.go:pruneFacts	unversioned: marker: daily sweep stamp for the session launch records
-internal/driver/claude/sessionfacts.go:saveLaunchOverlay	unversioned: per-session launch overlay (unit, model, caps, fence) a resume replays

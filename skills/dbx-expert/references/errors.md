@@ -1,31 +1,66 @@
-# Databricks errors: symptom to command
+# Databricks request errors
 
-Find the symptom, run the command, read the cause. All `claude-code` verbs: `claude-code <verb> -h`.
+Find the origin before changing a credential: local listener, credential mint, serving listing, or upstream inference.
+Record status, model, wire, time and retry metadata. Use profile/host placeholders and omit response bodies and tokens.
+The classifier and daemon below exist in source; the current CLI does not wire a usable proxy controller.
 
-| Symptom | Likely cause | Run |
+| Symptom | Likely distinction | Next action |
 | --- | --- | --- |
-| 401 or 403 on every call | Token expired, user login dead, or the wrong identity | `claude-code doctor`, then `claude-code databricks check --profile <p>` |
-| 401 and the status line shows `login:<profile>` | The user login is dead; a paired service principal still covers headless runs | `claude-code databricks login --profile <p>`; over SSH `claude-code --remote <host> databricks login --profile <p>` |
-| 401 "Invalid API key" with a `req_011…` request id | The session sent its proxy token straight to api.anthropic.com: its base URL is no longer the proxy | Relaunch with `claude-code --profile <p>`; `resolve --proxy` now refuses such a caller and names the host |
-| 401 only in headless runs | Service-principal secret missing or rejected | `claude-code doctor` (`source=` on the row), then `claude-code vault set` |
-| 401 and doctor shows `source=env <NAME>` | An env var shadows the vault entry | Unset the variable, or fix its value |
-| 403 on one endpoint only | The identity lacks permission on that endpoint | Ask the workspace owner; not a harness fault |
-| 404 or `ENDPOINT_NOT_FOUND` | Model dropped or renamed in that workspace | `claude-code models discover --profile <p> --apply --verify`, then pick a served id |
-| 400 "This endpoint <id> is deprecated" | The endpoint is retired | The proxy drops it from menus and the auto pool at the first such reply; `models discover --profile <p> --apply --verify` sweeps the rest; `--undrop <id> --apply` lifts it (a model Databricks re-enables stays dropped until then) |
-| 429 | Rate limit or quota on the workspace | The proxy cools that provider for `Retry-After` (30 s default, 5 min cap) and moves on; `claude-code gateway proxy --status` |
-| 503 or 502 | Endpoint scaling or workspace outage | Token mint and listing try 3 times: backoff from 500 ms with full jitter, capped at 4 s, `Retry-After` honoured up to 8 s; model traffic fails over through the proxy |
-| 400 "context length", "maximum context length", `context_length_exceeded` | Prompt over the model's window | The proxy rewrites it into the form agents compact on; if the agent cannot compact, pick a larger window (see wires.md) |
-| 400 on `anthropic-beta` | Rejected beta flag | See [wires.md](wires.md#known-gotchas) |
-| 400 on `store` | GPT chat-wire incompatibility | See [wires.md](wires.md#known-gotchas) |
-| "stream disconnected" | Endpoint failed mid-stream (`broken`) | Run the streamed probe below |
-| Model prints raw tool-call markup as text | Known for one open-weights model on the chat wire | `claude-code models discover --drop <id> --apply` so no pool picks it; `--undrop` later |
-| Slow first token | Cold or scaled-to-zero endpoint, long prompt, or a busy pool | Retry once; `claude-code gateway resolve all --model auto --all-profiles` shows the pool and held rows |
-| "model not served" at launch | Fresh listing lacks the name | `claude-code gateway resolve <agent> --model <m> --profile <p>`; `--fallback pin\|agents\|all` to fall back |
+| 401 from upstream | Expired or rejected credential, wrong identity | Compare auth kind and credential source. |
+| 401 from loopback | Missing or invalid session credential | Check the client base URL and launch context. |
+| 403 from one endpoint | Identity lacks endpoint access | Compare workspace and endpoint permissions. |
+| 403 from loopback | Non-loopback Host header | Correct the client's destination/Host pairing. |
+| 404 from upstream | Endpoint id absent in that workspace | Compare the serving listing and requested id. |
+| 404 from loopback | Unrecognized proxy path | Compare the paths in [wires](wires.md). |
+| 429 | Rate limit or quota exhaustion | Read the classified kind and `Retry-After`. |
+| 503/502 from upstream | Overload, scaling or transient service failure | Compare other endpoints and retry metadata. |
+| 503 from loopback | Draining listener or planner has no route | Inspect origin and route-plan reason. |
+| 400 naming context length | Input exceeds the model window | Reduce the prompt or choose a larger known window. |
+| 400 naming a request field | Payload/wire mismatch | Compare native and translated request capabilities. |
+| Stream ends early | Transport failure or upstream ended incompletely | Preserve partial-result status and origin. |
+| Slow first token | Cold endpoint, large prompt or contention | Separate startup delay from generation throughput. |
+| Raw tool markup in text | Model/wire did not yield structured tool calls | Inspect the wire and model capability. |
 
-## Streamed probe
+## Authentication
 
-Run `claude-code databricks check <id> --profile <p>`, or
-`claude-code models discover --profile <p> --apply --verify`; if `broken`, drop the id with
-`claude-code models discover --drop <id> --apply`.
+`internal/provider/inventory/errors.go` normally classifies 401 and 403 as `auth`. The proxy's classifier refines
+403 containing `ai gateway` into `fatal/gateway_only`; renewing the same login does not fix that access mismatch.
+A 400 naming an invalid token can also classify as auth. Credential acquisition errors occur before inference.
 
-After any fix, confirm with a streamed `claude-code agents dispatch`, not `curl`.
+The walker can discard a cached credential and retry once when its sender supplies a refresh callback. That is not
+a general promise that every credential can refresh, or that a user browser login can run headlessly. Static key/PAT
+source order is environment, vault, command; M2M uses registry/vault with INI fallback.
+
+Use the vendor identity command in [cli](cli.md) to examine the vendor login. Its success is not a harness SP check.
+A harness route preview is also not a login check:
+
+```bash
+claude-code gateway resolve <agent> --provider databricks --profile <profile> --model <model> --format json
+```
+
+## Missing or deprecated endpoints
+
+The shared classifier maps 404/410 to `unserved`, and recognizes not-found/not-ready wording on relevant 400/404
+responses. The proxy also maps a 400 containing `is deprecated` to `unserved/deprecated`.
+The walker records a 24-hour model cooldown when that failure reaches its state recorder. It does not maintain an
+operator-editable discovery drop list. An unserved response is not among the ordinary move-on failure kinds.
+
+Refresh the vendor endpoint metadata and compare exact ids, readiness and workspace. The harness check implementation
+lists endpoints and probes credentials, not model output. Its cached fallback is not fresh success.
+
+## Rate limits and transient service failures
+
+A plain rate-limit 429 is login-wide in the walker. `tokens per minute` makes it model-specific. Body text about
+quota or billing can instead classify as `quota`; this is not the same as a temporary requests-per-minute limit.
+A 503/529 carrying `Retry-After` classifies as `rate_limit`; other 5xx are transient. HTTP 504 classifies as timeout.
+Use the actual response's retry information rather than an old fixed-delay recipe.
+
+The walker tries another planned target for auth, rate limit, quota, transient failure or timeout when possible.
+`x-should-retry: false` suppresses ordinary move-on behavior. Once response bytes have been written, the walker
+stops retrying: combining a second answer with a partial first answer would not produce a valid stream.
+
+## Confirm the diagnosis
+
+Separate route planning, credential acquisition, endpoint listing, completed inference and recorded usage.
+The CLI has a route preview but no runnable model dispatch. State which evidence is still absent rather than
+claiming a listing or a preview proved end-to-end recovery. Preserve the observed failure kind in the handback.

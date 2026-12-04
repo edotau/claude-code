@@ -1,28 +1,27 @@
 # Aperture by Tailscale
 
-Aperture is a centralized AI gateway between LLM clients (coding agents, apps, scripts) and upstream providers
-(OpenAI, Anthropic, Google, Bedrock, Vertex, OpenRouter, others): one control point for API keys, access control,
-spending limits, telemetry and audit.
+Aperture is an AI gateway that sits between LLM clients (coding agents, apps, scripts) and upstream providers
+(OpenAI, Anthropic, Google, Bedrock, Vertex, OpenRouter and others). One place holds the API keys, access rules,
+spending limits, telemetry and audit trail.
 
-> **Beta; docs change frequently.** The snippets below are orientation only. For provider settings, env vars, config
-> keys, supported features or model names, **fetch the matching page** below; don't answer specifics from memory.
+> Beta, and the docs change often. The snippets here only orient you. For provider settings, environment variables,
+> config keys, supported features or model names, fetch the matching page below and do not answer from memory.
 
-## Mental model (stable)
+## Model (stable)
 
-1. **Identity** — connections are identified by Tailscale identity (user email or device tag); no per-user API keys.
-2. **Routing** — clients name a model (`claude-sonnet-5-5`); Aperture finds the provider, injects upstream
-   credentials, forwards.
-3. **Telemetry** — request/response, token counts, duration, tool use and session captured asynchronously.
-4. **Session tracking** — related requests grouped; client session IDs (Claude Code, Codex) auto-detected.
+1. **Identity**: a connection is identified by its Tailscale identity (user email or device tag), so there are no
+   per-user API keys.
+2. **Routing**: a client names a model; Aperture finds the provider, injects the upstream credential and forwards.
+3. **Telemetry**: request and response, token counts, duration, tool use and session are captured asynchronously.
+4. **Sessions**: related requests are grouped; client session ids (Claude Code, Codex) are detected automatically.
 
-**Deny-by-default**: without a matching grant, nothing is allowed.
+Everything is denied unless a grant matches.
 
-## Canonical shapes (verify fields against live docs)
+## Shapes to verify against the live docs
 
-**A grant.** Grants live in *either* the Aperture configuration *or* the tailnet policy file, both with the
-`tailscale.com/cap/aperture` capability. The only difference is `dst`: Aperture configuration grants **omit** it
-(destination is the Aperture instance); policy-file grants **require** `dst` targeting the Aperture device (e.g.
-`["tag:aperture"]`). Aperture configuration form:
+**A grant** can live in the Aperture configuration or in the tailnet policy file, both with the capability
+`tailscale.com/cap/aperture`. The one difference is `dst`: configuration grants omit it (the destination is the
+Aperture instance); policy-file grants require it, naming the Aperture device (for example `["tag:aperture"]`).
 
 ```json
 {
@@ -33,31 +32,31 @@ spending limits, telemetry and audit.
 }
 ```
 
-- `role` and `models` are **separate objects** in the capability array.
-- `models` is a **single glob string**, not an array (`**`, `anthropic/**`, `*/claude-sonnet*`); for several
-  patterns add more `{"models": "..."}` entries.
+- `role` and `models` are separate objects in the capability array.
+- `models` is one glob string, not an array (`**`, `anthropic/**`, `*/some-model*`); add another `{"models": "..."}`
+  entry per pattern.
 - `role` (`user` or `admin`) is required: without it requests get HTTP 403 even when `models` matches.
-- A `connectors` entry (array of FQN globs) grants MCP tools and HTTP connector proxies.
+- A `connectors` entry (an array of fully qualified name globs) grants MCP tools and HTTP connector proxies.
 - `group:` sources need visible groups enabled for the Aperture device.
 
-**A spending quota** (token bucket; capacity is the cap, rate refills it):
+**A spending quota** is a token bucket: `capacity` is the cap and `rate` refills it.
 
 ```json
 { "quotas": { "daily:<user>": { "capacity": "$10.00", "rate": "$5.00/day", "on_exceed": "reject" } } }
 ```
 
-`<user>` expands to the Tailscale login (per person), `<node>` to node ID (per device). `on_exceed: "reject"` returns
-HTTP 429.
+`<user>` expands to the Tailscale login (one bucket per person), `<node>` to the node id (one per device).
+`on_exceed: "reject"` answers HTTP 429.
 
-**A provider** (Anthropic; others differ in `authorization` and `compatibility`):
+**A provider** (Anthropic shown; others differ in `authorization` and `compatibility`):
 
 ```json
 {
   "providers": {
     "anthropic": {
       "baseurl": "https://api.anthropic.com",
-      "apikey": "YOUR_ANTHROPIC_API_KEY",
-      "models": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"],
+      "apikey": "<upstream key>",
+      "models": ["<model id>", "<model id>"],
       "authorization": "x-api-key",
       "compatibility": {"anthropic_messages": true}
     }
@@ -65,87 +64,51 @@ HTTP 429.
 }
 ```
 
-## Quickstart shape
+The upstream key sits in Aperture's configuration, not in clients. Do not paste a real key into a prompt or a file in
+a repository.
+
+## First request
 
 ```bash
-open https://aperture.tailscale.com   # Create an instance
-open http://ai/ui/                    # Dashboard from a tailnet device
+open https://aperture.tailscale.com   # create an instance
+open http://ai/ui/                    # dashboard, from a tailnet device
 curl -s http://ai/v1/messages -H "Content-Type: application/json" \
-  -d '{"model":"claude-haiku-5-5","max_tokens":25,"messages":[{"role":"user","content":"hello"}]}'
+  -d '{"model":"<model id>","max_tokens":25,"messages":[{"role":"user","content":"hello"}]}'
 ```
 
-`ai` resolves via MagicDNS (if not, MagicDNS is off). Use `http://`, not `https://`.
+`ai` is the instance's MagicDNS name; if it does not resolve, MagicDNS is off. Use `http://`, not `https://`.
 
-## Where to find current information — fetch these
+## Current information
 
-| Topic | Fetch |
-| --- | --- |
-| What it is | <https://tailscale.com/docs/aperture/what-is-aperture> |
-| Architecture | <https://tailscale.com/docs/aperture/how-aperture-works> |
-| Setup | <https://tailscale.com/docs/aperture/get-started> |
-| Config reference, JSON schema | <https://tailscale.com/docs/aperture/configuration> |
-| Providers (any) | <https://tailscale.com/docs/aperture/set-up-providers> |
-| Supported providers/models | <https://tailscale.com/docs/aperture/provider-compatibility> |
-| Specific provider — Anthropic | <https://tailscale.com/docs/aperture/how-to/use-anthropic> |
-| Specific provider — OpenAI | <https://tailscale.com/docs/aperture/how-to/use-openai> |
-| Specific provider — Bedrock | <https://tailscale.com/docs/aperture/how-to/use-amazon-bedrock> |
-| Specific provider — Vertex AI | <https://tailscale.com/docs/aperture/how-to/use-vertex-ai> |
-| Specific provider — Vertex AI Express | <https://tailscale.com/docs/aperture/how-to/use-vertex-ai-express> |
-| Specific provider — Gemini | <https://tailscale.com/docs/aperture/how-to/use-google-gemini> |
-| Provider: Microsoft Foundry | <https://tailscale.com/docs/aperture/how-to/use-microsoft-foundry> |
-| Specific provider — OpenRouter | <https://tailscale.com/docs/aperture/how-to/use-openrouter> |
-| Specific provider — Vercel AI Gateway | <https://tailscale.com/docs/aperture/how-to/use-vercel> |
-| Specific provider — OpenAI-compatible | <https://tailscale.com/docs/aperture/how-to/use-openai-compatible-tools> |
-| Provider: self-hosted | <https://tailscale.com/docs/aperture/how-to/use-self-hosted> |
-| Coding agents — overview | <https://tailscale.com/docs/aperture/use-your-tools> |
-| Coding agents — Claude Code | <https://tailscale.com/docs/aperture/how-to/use-claude-code> |
-| Coding agents — Claude Code GitHub Action | <https://tailscale.com/docs/aperture/how-to/use-claude-code-action> |
-| Coding agents — Codex | <https://tailscale.com/docs/aperture/how-to/use-codex> |
-| Coding agents — OpenCode | <https://tailscale.com/docs/aperture/how-to/use-opencode> |
-| Aperture CLI (agents, bridges, Gemini CLI, Copilot, Claude Cowork) | <https://tailscale.com/docs/aperture/cli> |
-| Devices not on the tailnet (ts-unplug) | <https://tailscale.com/docs/aperture/connect-outside-tailnet> |
-| Access control concepts | <https://tailscale.com/docs/aperture/control-access> |
-| Config grants vs. policy-file grants (`dst`) | <https://tailscale.com/docs/aperture/reference/aperture-vs-tailnet-grants> |
-| Grant model access | <https://tailscale.com/docs/aperture/how-to/grant-model-access> |
-| Grant admin role | <https://tailscale.com/docs/aperture/how-to/set-up-admin-access> |
-| `group:` in grants (visible groups) | <https://tailscale.com/docs/aperture/visible-groups> |
-| Quotas concepts | <https://tailscale.com/docs/aperture/manage-spending> |
-| Per-user spending limits | <https://tailscale.com/docs/aperture/how-to/set-per-user-spending-limits> |
-| Team-wide budget pool | <https://tailscale.com/docs/aperture/how-to/set-team-budget> |
-| Checking & refilling budgets | <https://tailscale.com/docs/aperture/how-to/check-and-refill-budgets> |
-| Guardrails concepts | <https://tailscale.com/docs/aperture/guardrails> |
-| Setting up guardrails | <https://tailscale.com/docs/aperture/how-to/set-up-guardrails> |
-| Webhooks/integrations | <https://tailscale.com/docs/aperture/integrate> |
-| Building a custom webhook | <https://tailscale.com/docs/aperture/how-to/build-custom-webhook> |
-| Integration — Oso | <https://tailscale.com/docs/aperture/integrate/oso> |
-| Integration — Cerbos | <https://tailscale.com/docs/aperture/integrate/cerbos> |
-| Integration — Cribl | <https://tailscale.com/docs/aperture/integrate/cribl> |
-| Integration — Highflame | <https://tailscale.com/docs/aperture/integrate/highflame> |
-| Observability, exports | <https://tailscale.com/docs/aperture/observe-and-export> |
-| S3 export | <https://tailscale.com/docs/aperture/how-to/export-usage-data-to-s3> |
-| MCP server proxying | <https://tailscale.com/docs/aperture/mcp-server> |
-| Granting MCP tool access | <https://tailscale.com/docs/aperture/how-to/grant-mcp-tool-access> |
-| Connectors overview | <https://tailscale.com/docs/aperture/connectors> |
-| Connectors: get started | <https://tailscale.com/docs/aperture/connectors/get-started> |
-| Connectors reference | <https://tailscale.com/docs/aperture/connectors/reference> |
-| Connectors: client use | <https://tailscale.com/docs/aperture/connectors/use-a-connector> |
-| Connectors: authenticated MCP | <https://tailscale.com/docs/aperture/connectors/set-up-authenticated-mcp-connector> |
-| Connectors: HTTP API connector | <https://tailscale.com/docs/aperture/how-to/set-up-http-api-connector> |
-| Connectors: per-user OAuth 2.0 | <https://tailscale.com/docs/aperture/how-to/set-up-per-user-oauth2-connector> |
-| Chat UI (`chat_models`, `enable_chat_ui`) | <https://tailscale.com/docs/aperture/how-to/set-up-chat-ui> |
-| Chat sandbox overview | <https://tailscale.com/docs/aperture/chat-sandbox> |
-| Chat sandbox — enable | <https://tailscale.com/docs/aperture/how-to/enable-sandbox> |
-| Chat sandbox — manage | <https://tailscale.com/docs/aperture/how-to/manage-sandbox> |
-| Dashboard UI | <https://tailscale.com/docs/aperture/reference/dashboard> |
-| Admin dashboard | <https://tailscale.com/docs/aperture/reference/dashboard-admin> |
-| Reference index | <https://tailscale.com/docs/aperture/reference> |
-| How-to index | <https://tailscale.com/docs/aperture/how-to> |
-| Troubleshooting | <https://tailscale.com/docs/aperture/troubleshooting> |
-| **Anything else** | <https://tailscale.com/docs/aperture> |
-| Centralize their team's LLM API keys and track cost and usage per person | <https://tailscale.com/docs/use-cases/ai-infrastructure-access/centralize-llm-access-and-spending> |
-| Route AI code reviews through a governed gateway | <https://tailscale.com/docs/solutions/route-ai-code-reviews-through-aperture> |
+Base `https://tailscale.com/docs/aperture/`; append:
+
+- Concepts: `what-is-aperture`, `how-aperture-works`, `get-started`, `configuration` (JSON schema)
+- Providers: `set-up-providers`, `provider-compatibility`, and `how-to/use-` plus `anthropic`, `openai`,
+  `amazon-bedrock`, `vertex-ai`, `vertex-ai-express`, `google-gemini`, `microsoft-foundry`, `openrouter`, `vercel`,
+  `openai-compatible-tools`, `self-hosted`
+- Coding agents: `use-your-tools`, `how-to/use-claude-code`, `how-to/use-claude-code-action`, `how-to/use-codex`,
+  `how-to/use-opencode`, `cli` (agents, bridges, Gemini CLI, Copilot, Claude Cowork)
+- Devices outside the tailnet: `connect-outside-tailnet`
+- Access: `control-access`, `reference/aperture-vs-tailnet-grants`, `how-to/grant-model-access`,
+  `how-to/set-up-admin-access`, `visible-groups`
+- Spending: `manage-spending`, `how-to/set-per-user-spending-limits`, `how-to/set-team-budget`,
+  `how-to/check-and-refill-budgets`
+- Guardrails: `guardrails`, `how-to/set-up-guardrails`
+- Integrations: `integrate`, `how-to/build-custom-webhook`, `integrate/oso`, `integrate/cerbos`, `integrate/cribl`,
+  `integrate/highflame`
+- Observability: `observe-and-export`, `how-to/export-usage-data-to-s3`
+- MCP and connectors: `mcp-server`, `how-to/grant-mcp-tool-access`, `connectors`, `connectors/get-started`,
+  `connectors/reference`, `connectors/use-a-connector`, `connectors/set-up-authenticated-mcp-connector`,
+  `how-to/set-up-http-api-connector`, `how-to/set-up-per-user-oauth2-connector`
+- Chat: `how-to/set-up-chat-ui` (`chat_models`, `enable_chat_ui`), `chat-sandbox`, `how-to/enable-sandbox`,
+  `how-to/manage-sandbox`
+- Dashboards and indexes: `reference/dashboard`, `reference/dashboard-admin`, `reference`, `how-to`,
+  `troubleshooting`; anything else starts at `https://tailscale.com/docs/aperture`
+- Use cases: `https://tailscale.com/docs/use-cases/ai-infrastructure-access/centralize-llm-access-and-spending`
+  (central keys, cost per person) and
+  `https://tailscale.com/docs/solutions/route-ai-code-reviews-through-aperture`
 
 ## Answering pattern
 
-Match the question to a row (or the Aperture index), fetch it, and quote config keys, env vars, model names and
-prices verbatim. If a value isn't on the fetched page, say so rather than inventing it.
+Match the question to a page (or the index), fetch it, and quote config keys, environment variables, model names and
+prices exactly. If a value is not on the fetched page, say so rather than invent it.

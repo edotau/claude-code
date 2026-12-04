@@ -1,15 +1,13 @@
-"""Databricks SDK authentication: https://databricks-sdk-py.readthedocs.io/en/latest/authentication.html"""
+"""Read workspace identity and account workspaces with separate vendor profiles."""
 
 from databricks.sdk import AccountClient, WorkspaceClient
 
-# Named profile from ~/.databrickscfg; sign in via `claude-code databricks login --profile <p>`.
-w = WorkspaceClient(profile="dev")
-print(f"Authenticated as: {w.current_user.me().user_name}")
+workspace = WorkspaceClient(profile="<profile>")
+identity = workspace.current_user.me()
 
-# No arguments: DATABRICKS_HOST/TOKEN or DATABRICKS_CONFIG_PROFILE from the env, or a notebook's own credentials.
-w = WorkspaceClient()
+# Unified auth can also select credentials from the environment or supported runtime.
+runtime_client = WorkspaceClient()
 
-# Account-level operations (users, workspaces, billing) need the account console host and account id.
-a = AccountClient(profile="account")
-for workspace in a.workspaces.list():
-    print(f"Workspace: {workspace.workspace_name}")
+account = AccountClient(profile="<account profile>")
+workspaces = list(account.workspaces.list())
+# Identity and workspace details remain local variables, not diagnostic log output.

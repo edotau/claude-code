@@ -1,3 +1,0 @@
-internal/dev/doctor/mcphealth.go:mcpList	unversioned: foreign: temp output of claude mcp list
-internal/dev/doctor/probe.go:saveProbe	doctor-review-probe
-internal/dev/doctor/upstream.go:upstreamLatest	upstream-latest

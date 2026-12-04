@@ -1,7 +1,7 @@
 # Repository Guidelines
 
-Read and follow [CLAUDE.md](CLAUDE.md) in this directory for repository instructions, structure, and workflows.
-Follow the relevant rules and skills linked from that file.
+Read and follow [CLAUDE.md](CLAUDE.md) in this directory for repository instructions, structure, and rules.
+Follow the rules and skills linked from that file as features land.
 
 This file is the entry point for agents that read `AGENTS.md`. Maintain shared guidance in `CLAUDE.md` and its
 referenced files so the instructions stay in one place.

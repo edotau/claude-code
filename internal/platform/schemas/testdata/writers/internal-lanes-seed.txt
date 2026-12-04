@@ -1,4 +1,0 @@
-internal/lanes/seed/clone.go:copyFileData	unversioned: working-tree file: a seeded file's bytes copied into a new lane
-internal/lanes/seed/clone_linux.go:cloneLinuxFile	unversioned: working-tree file: a seeded file cloned with FICLONE or copied into a new lane
-internal/lanes/seed/venv.go:fixBinFile	unversioned: working-tree file: a copied venv bin script with its shebang paths rewritten to the lane
-internal/lanes/seed/venv.go:fixPyvenvCfg	unversioned: text: a copied venv's pyvenv.cfg with its home path rewritten to the lane

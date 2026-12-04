@@ -1,3 +1,0 @@
-internal/memory/shadow/export.go:dropDoc	unversioned: backup: render of an empty deleted-outside doc before its row is dropped
-internal/memory/shadow/export.go:foldCopy	unversioned: backup: a folded held conflict copy, moved under state/harness/backups/
-internal/memory/shadow/vectors.go:writeMintedStamp	unversioned: marker: stamp of the last embedding-vector mint

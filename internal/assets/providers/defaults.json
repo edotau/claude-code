@@ -1,167 +1,104 @@
 {
-  "default": "ultra",
-  "fallback": [],
-  "agentPlans": {
-    "gemini": [{"id": "*", "tier": "AI Pro"}],
-    "opencode": [{"id": "opencode-go", "tier": "Go"}]
-  },
-  "routing": {
-    "weights": {
-      "price": 0.4,
-      "headroom": 0.4,
-      "latency": 0.2
-    },
-    "claudeAnywhere": true,
-    "ladders": {
-      "default": [
-        {"agent": "copilot", "provider": "databricks", "models": ["sol", "astra"]},
-        {"agent": "copilot", "provider": "github", "models": ["sol", "astra"]},
-        {"provider": "databricks"},
-        {"agent": "codex", "provider": "openai"},
-        {"agent": "opencode"}
-      ],
-      "databricks": [
-        {"provider": "databricks"},
-        {"agent": "copilot", "provider": "github"},
-        {"agent": "codex", "provider": "openai"},
-        {"agent": "gemini", "provider": "google"},
-        {"agent": "opencode", "models": ["opencode-go"]},
-        {"agent": "claude", "provider": "anthropic"}
-      ]
-    },
-    "opencode": {
-      "ladder": [
-        "opencode-go",
-        "github-copilot",
-        "openai"
-      ],
-      "workRepoMarkers": [],
-      "freeTiers": [
-        "sonnet",
-        "haiku"
-      ],
-      "freeFirstOutput": "90s"
-    }
-  },
+  "schema": 1,
   "providers": {
     "anthropic": {
-      "ultra": {
-        "protocol": "anthropic",
-        "base_url": "https://api.anthropic.com",
-        "auth": {
-          "type": "cli"
-        }
-      },
-      "anthropic": {
-        "protocol": "anthropic",
-        "base_url": "https://api.anthropic.com",
-        "auth": {
-          "type": "key",
-          "env": "ANTHROPIC_API_KEY"
-        }
-      }
-    },
-    "github": {
-      "copilot": {
-        "protocol": "openai",
-        "base_url": "https://api.githubcopilot.com",
-        "auth": {
-          "type": "cli",
-          "login": "copilot"
-        },
-        "models": {
-          "opus": "auto",
-          "sonnet": "auto",
-          "haiku": "auto"
-        },
-        "opencode_fallback": "claude-opus-5.5",
-        "opencodeID": "github-copilot"
-      }
+      "id": "anthropic",
+      "name": "Anthropic Messages API, API key",
+      "wire": "anthropic",
+      "surface": "direct",
+      "base_url": "https://api.anthropic.com",
+      "auth": "key",
+      "env_key": "ANTHROPIC_API_KEY",
+      "billing": "api",
+      "options": {"header": "x-api-key", "agents": ["claude", "opencode"], "runners": ["cli", "pi"]}
     },
     "openai": {
-      "chatgpt": {
-        "protocol": "responses",
-        "base_url": "https://chatgpt.com/backend-api/codex",
-        "auth": {
-          "type": "cli",
-          "login": "codex"
-        },
-        "models": {
-          "opus": "gpt-6.1-sol",
-          "sonnet": "gpt-6.1-terra",
-          "haiku": "gpt-6-luna",
-          "fable": "gpt-6.2-astra"
-        },
-        "opencodeID": "openai"
-      },
-      "openai": {
-        "protocol": "openai",
-        "base_url": "https://api.openai.com/v1",
-        "routes": {
-          "responses": "https://api.openai.com/v1"
-        },
-        "auth": {
-          "type": "key",
-          "env": "OPENAI_API_KEY"
-        },
-        "models": {
-          "opus": "gpt-5",
-          "sonnet": "gpt-5-mini",
-          "haiku": "gpt-5-nano"
-        }
+      "id": "openai",
+      "name": "OpenAI Platform API, API key",
+      "wire": "responses",
+      "surface": "direct",
+      "base_url": "https://api.openai.com/v1",
+      "auth": "key",
+      "env_key": "OPENAI_API_KEY",
+      "billing": "api",
+      "options": {"header": "bearer", "agents": ["codex", "opencode"], "runners": ["cli", "pi"]}
+    },
+    "gemini-api": {
+      "id": "gemini-api",
+      "name": "Google Gemini API, API key",
+      "wire": "gemini",
+      "surface": "direct",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "auth": "key",
+      "env_key": "GEMINI_API_KEY",
+      "billing": "api",
+      "options": {"header": "bearer", "agents": ["gemini", "opencode"], "runners": ["cli", "pi"]}
+    },
+    "databricks": {
+      "id": "databricks",
+      "name": "Databricks serving endpoints; every auth type is billed per use",
+      "wire": "anthropic",
+      "surface": "serving",
+      "base_url": "https://{host}/serving-endpoints",
+      "auth": "oauth",
+      "billing": "api",
+      "options": {
+        "auth_types": ["oauth", "m2m", "pat"],
+        "agents": ["claude", "codex", "copilot", "gemini", "opencode"],
+        "runners": ["cli", "pi"]
       }
     },
-    "google": {
-      "antigravity": {
-        "protocol": "openai",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "auth": {
-          "type": "cli",
-          "login": "gemini"
-        },
-        "models": {
-          "opus": "gemini-4-neon",
-          "sonnet": "gemini-4-carbon",
-          "haiku": "gemini-4-hydrogen-low",
-          "fable": "gemini-4-neon"
-        }
-      },
-      "gemini-api": {
-        "protocol": "openai",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "auth": {
-          "type": "key",
-          "env": "GEMINI_API_KEY"
-        },
-        "models": {
-          "opus": "gemini-4-neon",
-          "sonnet": "gemini-4-carbon",
-          "haiku": "gemini-4-hydrogen-low",
-          "fable": "gemini-4-neon"
-        }
-      }
+    "copilot": {
+      "id": "copilot",
+      "name": "GitHub Copilot, the copilot CLI's own sign-in",
+      "wire": "openai",
+      "surface": "cli",
+      "base_url": "https://api.githubcopilot.com",
+      "auth": "cli",
+      "billing": "subscription",
+      "options": {"agents": ["copilot", "opencode"], "runners": ["sdk", "cli"]}
     },
-    "magnitude": {
-      "local": {
-        "protocol": "openai",
-        "base_url": "http://127.0.0.1:10100/inference/v1",
-        "routes": {
-          "anthropic": "http://127.0.0.1:10100/inference/anthropic"
-        },
-        "concurrency": 1,
-        "options": {
-          "last_resort": true
-        },
-        "auth": {
-          "type": "key",
-          "command": "echo local"
-        },
-        "models": {
-          "opus": "qwen3.8-27b:gguf:q6",
-          "sonnet": "qwen3.8-27b:gguf:q6",
-          "haiku": "qwen3.8-27b:gguf:q6"
-        }
-      }
+    "opencode-go": {
+      "id": "opencode-go",
+      "name": "OpenCode Go subscription",
+      "wire": "openai",
+      "surface": "direct",
+      "base_url": "https://opencode.ai/zen/go/v1",
+      "auth": "key",
+      "env_key": "OPENCODE_API_KEY",
+      "billing": "subscription",
+      "options": {"agents": ["opencode"], "runners": ["serve", "cli"]}
+    },
+    "antigravity": {
+      "id": "antigravity",
+      "name": "Google Antigravity, the agy sign-in",
+      "wire": "gemini",
+      "surface": "cli",
+      "base_url": "https://cloudcode-pa.googleapis.com",
+      "auth": "cli",
+      "billing": "subscription",
+      "options": {"agents": ["gemini"], "runners": ["cli"]}
+    },
+    "chatgpt": {
+      "id": "chatgpt",
+      "name": "ChatGPT plan, the codex CLI's own sign-in",
+      "wire": "responses",
+      "surface": "cli",
+      "base_url": "https://chatgpt.com/backend-api/codex",
+      "auth": "cli",
+      "billing": "subscription",
+      "options": {"agents": ["codex"], "runners": ["cli"]}
+    },
+    "local": {
+      "id": "local",
+      "name": "Local OpenAI-compatible server, the last-resort hop",
+      "wire": "openai",
+      "surface": "direct",
+      "base_url": "http://127.0.0.1:{port}/v1",
+      "auth": "none",
+      "billing": "free",
+      "last_resort": true,
+      "options": {"agents": ["claude", "codex", "copilot", "gemini", "opencode"], "runners": ["pi"]}
     }
   }
 }

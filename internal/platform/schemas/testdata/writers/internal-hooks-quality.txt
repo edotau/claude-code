@@ -1,4 +1,0 @@
-internal/hooks/quality/format.go:cachedGofmtMatchesRuntime	unversioned: cache: gofmt-runtime verdict keyed by gofmt path, size, mtime and Go version
-internal/hooks/quality/format.go:formatGoInProcess	unversioned: foreign: gofmt rewrite of the user's Go source
-internal/hooks/quality/format.go:wrapBankMarkdown	unversioned: foreign: memory-bank Markdown rewrap, the same bytes as memory fmt
-internal/hooks/quality/stop_format.go:StopFormat	stop-format

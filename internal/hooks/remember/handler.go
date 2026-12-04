@@ -1,0 +1,223 @@
+// Package remember is the memory hook module: index and recall injection, automatic reindex, capture and meditate.
+// Every action is advisory; the module never denies, blocks or asks.
+package remember
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/redact"
+)
+
+// Defaults for the zero fields of Options.
+const (
+	moduleName             = "remember"
+	defaultMaxBytes        = 3000 // shared per-prompt budget (gaps-and-cutover S2)
+	defaultIndexBytes      = 4000
+	defaultLimit           = 5
+	defaultMeditateEvery   = 24 * time.Hour
+	defaultMeditateTimeout = 3 * time.Second
+	subagentBytes          = 1024
+	subagentLimit          = 3
+)
+
+// Options configures the module; zero fields take the defaults and the harness memory and state paths.
+type Options struct {
+	MemoryDir       string           // notes directory; default <ConfigDir>/memory
+	DBPath          string           // bank database; default <StateDir>/memory/memory.db
+	StateDir        string           // harness state root; candidates.jsonl and meditate.json live under memory/
+	MaxBytes        int              // byte budget for one injected recall block; default 3000
+	IndexBytes      int              // byte budget for the SessionStart MEMORY.md excerpt; default 4000
+	IndexRows       int              // MEMORY.md row cap passed to WriteIndex; 0 keeps every row
+	Limit           int              // most hits per prompt recall; default 5
+	MeditateEvery   time.Duration    // meditate interval; default 24h
+	MeditateTimeout time.Duration    // upper bound on one meditate pass; default 3s
+	Resolver        graph.Resolver   // optional codegraph resolver for stale code citations; nil checks note links only
+	Scrubber        *redact.Scrubber // optional vault-aware scrubber for captured text; default masks built-in tokens
+	Now             func() time.Time
+}
+
+// handler is the remember module; it holds only resolved options, so one value serves every event.
+type handler struct {
+	opts Options
+}
+
+// New returns the remember hook module with defaults filled in.
+func New(opts Options) event.HookHandler {
+	o := withDefaults(opts)
+	if o.Scrubber == nil {
+		o.Scrubber = redact.NewScrubber()
+	}
+	return &handler{opts: o}
+}
+
+// withDefaults fills zero option fields.
+func withDefaults(o Options) Options {
+	memDir, dbPath := bank.DefaultPaths()
+	if o.MemoryDir == "" {
+		o.MemoryDir = memDir
+	}
+	if o.DBPath == "" {
+		o.DBPath = dbPath
+	}
+	if o.StateDir == "" {
+		o.StateDir = paths.StateDir()
+	}
+	if o.MaxBytes <= 0 {
+		o.MaxBytes = defaultMaxBytes
+	}
+	if o.IndexBytes <= 0 {
+		o.IndexBytes = defaultIndexBytes
+	}
+	if o.Limit <= 0 {
+		o.Limit = defaultLimit
+	}
+	if o.MeditateEvery <= 0 {
+		o.MeditateEvery = defaultMeditateEvery
+	}
+	if o.MeditateTimeout <= 0 {
+		o.MeditateTimeout = defaultMeditateTimeout
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return o
+}
+
+// Name returns the module name.
+func (h *handler) Name() string { return moduleName }
+
+// Events lists every event the module handles.
+func (h *handler) Events() []event.HookEvent {
+	return []event.HookEvent{
+		event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse,
+		event.SubagentStart, event.Stop, event.PreCompact,
+	}
+}
+
+// Handle routes one event; a failure still returns an allow decision so the runtime can log it and continue.
+func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
+	start := time.Now()
+	dec, err := h.dispatch(ctx, in)
+	if !dec.Action.IsValid() {
+		dec.Action = event.ActionAllow
+	}
+	dec.Module = moduleName
+	dec.ElapsedMS = float64(time.Since(start).Microseconds()) / 1000
+	return dec, err
+}
+
+// dispatch picks the handler for the event.
+func (h *handler) dispatch(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
+	switch in.Event {
+	case event.SessionStart:
+		return h.onStart(ctx, in)
+	case event.UserPromptSubmit:
+		return h.onPrompt(ctx, in)
+	case event.PreToolUse:
+		return h.onTool(ctx, in)
+	case event.PostToolUse:
+		return h.onWrite(ctx, in)
+	case event.SubagentStart:
+		return h.onSubagent(ctx, in)
+	case event.Stop, event.PreCompact:
+		return h.onCapture(ctx, in)
+	}
+	return allow(), nil
+}
+
+// allow is the no-op decision.
+func allow() event.HookDecision { return event.HookDecision{Action: event.ActionAllow} }
+
+// withContext injects text into the model context, or allows when there is nothing to say.
+func withContext(text string) event.HookDecision {
+	if strings.TrimSpace(text) == "" {
+		return allow()
+	}
+	return event.HookDecision{Action: event.ActionContext, AdditionalContext: text}
+}
+
+// notify shows a one-line advisory to the user, or allows when there is nothing to say.
+func notify(text string) event.HookDecision {
+	if strings.TrimSpace(text) == "" {
+		return allow()
+	}
+	return event.HookDecision{Action: event.ActionNotify, SystemMessage: text}
+}
+
+// openRead opens the bank read-only; a missing database returns nil, nil so callers skip quietly.
+func (h *handler) openRead() (*bank.Store, error) {
+	if _, err := os.Stat(h.opts.DBPath); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return bank.OpenReadOnly(h.opts.MemoryDir, h.opts.DBPath)
+}
+
+// memState is <StateDir>/memory, where the module's own files live beside memory.db.
+func (h *handler) memState(name string) string {
+	return filepath.Join(h.opts.StateDir, "memory", name)
+}
+
+// repoOf returns the checkout root and its directory name, or empty strings outside a git checkout.
+func repoOf(cwd string) (root, name string) {
+	if cwd == "" {
+		return "", ""
+	}
+	root, err := paths.RepoRoot(cwd)
+	if err != nil {
+		return "", ""
+	}
+	return root, filepath.Base(root)
+}
+
+// relUnder returns target relative to root in slash form when target lies inside root.
+func relUnder(root, target string) (string, bool) {
+	if root == "" || target == "" {
+		return "", false
+	}
+	croot, err := fsx.Canonical(root)
+	if err != nil {
+		return "", false
+	}
+	ctarget, err := fsx.Canonical(target)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(croot, ctarget)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+// toolPath reads the file a tool call names, resolving a relative path against cwd.
+func toolPath(in event.HookInput) string {
+	for _, key := range []string{"file_path", "filePath", "path", "notebook_path"} {
+		p, ok := in.ToolInput[key].(string)
+		if !ok || p == "" {
+			continue
+		}
+		if !filepath.IsAbs(p) && in.CWD != "" {
+			p = filepath.Join(in.CWD, p)
+		}
+		return filepath.Clean(p)
+	}
+	return ""
+}
+
+// closeStore closes a store and joins its error onto err.
+func closeStore(s *bank.Store, err *error) {
+	if s != nil {
+		*err = errors.Join(*err, s.Close())
+	}
+}

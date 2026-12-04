@@ -1,0 +1,16 @@
+schema: 1
+tool: find
+# find predicates are whole single-dash words (-name, -print0), never letter clusters.
+long_single_dash: true
+rules:
+  - id: find.machine-output
+    description: NUL-separated or formatted output another program parses.
+    match: {any_flags: [-print0, -printf, -fprint, -fprint0, -fprintf]}
+    action: keep
+    reason: rtk would summarize output a program parses
+
+  - id: find.compact
+    description: Compact find output.
+    match: {}
+    action: wrap
+    pipe: producer

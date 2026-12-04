@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>claude-code status</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><h1>claude-code</h1><p>Read-only status · Tailscale</p></header>
+    <p id="notice" role="status" aria-live="polite">Open a fresh pairing link from your host.</p>
+    <form id="pairing" hidden>
+      <label for="name">Device name</label>
+      <input id="name" name="name" value="Phone" maxlength="80" autocomplete="off" required>
+      <button id="connect" type="submit">Pair this device</button>
+      <p class="hint">The link expires after five minutes and works only once.</p>
+    </form>
+    <section id="status" hidden aria-label="Session status">
+      <p id="device"></p>
+      <button id="refresh" type="button">Refresh status</button>
+      <h2>Sessions</h2>
+      <p id="empty">No sessions reported.</p>
+      <ul id="sessions"></ul>
+    </section>
+    <footer>
+      <p>This page cannot start work or send commands.</p>
+      <p>Credentials stay in this tab's memory. Reloading or closing it requires a new pairing link.</p>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,371 @@
+package auth
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/store/vault"
+)
+
+const (
+	// databricksCLIClient is the vendor's public OAuth client id and its registered loopback port.
+	databricksCLIClient = "databricks-cli"
+	// DatabricksCLIPort is the loopback port the vendor client's redirect URL registers.
+	DatabricksCLIPort = 8020
+	callbackGrace     = 2 * time.Second
+)
+
+// PKCE is one proof-key pair (RFC 7636, S256); Verifier is secret until the code exchange.
+type PKCE struct {
+	Verifier  string
+	Challenge string
+	Method    string
+}
+
+// GeneratePKCE draws a 32-byte verifier from crypto/rand and derives its S256 challenge.
+func GeneratePKCE() (PKCE, error) {
+	verifier, err := randomText(32)
+	if err != nil {
+		return PKCE{}, fmt.Errorf("auth: generate pkce verifier: %w", err)
+	}
+	sum := sha256.Sum256([]byte(verifier))
+	return PKCE{Verifier: verifier, Challenge: base64.RawURLEncoding.EncodeToString(sum[:]), Method: "S256"}, nil
+}
+
+// OAuthConfig describes one authorization-code endpoint pair for a public client.
+type OAuthConfig struct {
+	AuthURL  string
+	TokenURL string
+	ClientID string
+	Scopes   []string
+	// RedirectPort is the loopback port to listen on; 0 picks a free one.
+	RedirectPort int
+	// RedirectURL overrides the default "http://127.0.0.1:<port>/callback" for clients with a fixed one.
+	RedirectURL string
+}
+
+// SealedOAuth is the vault payload of an oauth login; Exp is the access token's unix expiry.
+type SealedOAuth struct {
+	Refresh string `json:"refresh,omitempty"`
+	Access  string `json:"access,omitempty"`
+	Sealed  int64  `json:"sealed,omitempty"`
+	Exp     int64  `json:"exp,omitempty"`
+}
+
+// Login runs the interactive PKCE flow and seals the result; open receives the URL the user must visit.
+func (a *Acquirer) Login(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec, open func(authURL string) error,
+) (Token, error) {
+	return a.LoginPaste(ctx, provider, profile, open, nil)
+}
+
+// LoginPaste is Login that also reads the redirected URL (or bare code) from paste; the first reply wins.
+func (a *Acquirer) LoginPaste(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
+	open func(authURL string) error, paste io.Reader,
+) (Token, error) {
+	profile = withParent(provider, profile)
+	cfg, err := oauthConfig(provider, profile)
+	if err != nil {
+		return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
+	}
+	reply, err := a.authorize(ctx, cfg, open, paste)
+	if err != nil {
+		return Token{}, fmt.Errorf("auth: %s: oauth login: %w", profile.Login(), err)
+	}
+	sealed := a.sealedFrom(reply, "")
+	if err := a.sealOAuth(ctx, profile, sealed); err != nil {
+		return Token{}, err
+	}
+	if err := a.cache.Forget(ctx, profile.Login(), Slot{}); err != nil {
+		return Token{}, err
+	}
+	return oauthToken(provider, profile, sealed), nil
+}
+
+// oauth serves the sealed access token while it is valid, else rotates it with the refresh token.
+func (a *Acquirer) oauth(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
+) (Token, error) {
+	login := profile.Login()
+	return a.cache.Do(ctx, login, Slot{Bind: "oauth"}, func(ctx context.Context) (Token, error) {
+		sealed, err := a.readOAuth(ctx, profile)
+		if err != nil {
+			return Token{}, err
+		}
+		token := oauthToken(provider, profile, sealed)
+		if sealed.Access != "" && sealed.Exp != 0 && token.Valid(a.now(), DefaultSkew) {
+			return token, nil
+		}
+		if sealed.Refresh == "" {
+			return Token{}, fmt.Errorf("auth: %s: no refresh token: %w", login, ErrNeedsLogin)
+		}
+		cfg, err := oauthConfig(provider, profile)
+		if err != nil {
+			return Token{}, fmt.Errorf("auth: %s: %w", login, err)
+		}
+		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {sealed.Refresh}, "client_id": {cfg.ClientID}}
+		reply, err := a.postToken(ctx, cfg.TokenURL, form, "", "")
+		if err != nil {
+			return Token{}, fmt.Errorf("auth: %s: oauth refresh: %w", login, refreshError(err))
+		}
+		next := a.sealedFrom(reply, sealed.Refresh)
+		// The rotated refresh token must be sealed before use: the old one may already be spent.
+		if err := a.sealOAuth(ctx, profile, next); err != nil {
+			return Token{}, err
+		}
+		return oauthToken(provider, profile, next), nil
+	})
+}
+
+// refreshError marks a refused refresh grant as needing a new sign-in; transport failures stay as they are.
+func refreshError(err error) error {
+	var refused *TokenEndpointError
+	if errors.As(err, &refused) && refused.Status/100 == http.StatusBadRequest/100 {
+		return fmt.Errorf("%w: %w", err, ErrNeedsLogin)
+	}
+	return err
+}
+
+func oauthToken(provider registry.ProviderSpec, profile registry.ProfileSpec, sealed SealedOAuth) Token {
+	token := newToken(provider, profile, IdentityUser)
+	token.Value, token.Source = sealed.Access, SourceVault
+	if sealed.Exp != 0 {
+		token.ExpiresAt = time.Unix(sealed.Exp, 0)
+	}
+	return token
+}
+
+// sealedFrom keeps the previous refresh token when the endpoint does not rotate it.
+func (a *Acquirer) sealedFrom(reply tokenReply, previousRefresh string) SealedOAuth {
+	return SealedOAuth{
+		Refresh: firstNonEmpty(reply.RefreshToken, previousRefresh), Access: reply.AccessToken,
+		Sealed: a.now().UnixNano(), Exp: a.expiry(reply).Unix(),
+	}
+}
+
+func oauthSecretName(profile registry.ProfileSpec) string {
+	return firstNonEmpty(profile.SecretName, registry.SecretName(profile.Provider, profile.ID, "OAUTH"))
+}
+
+func (a *Acquirer) readOAuth(ctx context.Context, profile registry.ProfileSpec) (SealedOAuth, error) {
+	if a.vault == nil {
+		return SealedOAuth{}, fmt.Errorf("auth: %s: oauth needs the vault: %w", profile.Login(), ErrNeedsLogin)
+	}
+	raw, err := a.vault.GetSecret(ctx, oauthSecretName(profile))
+	if errors.Is(err, vault.ErrNotFound) {
+		return SealedOAuth{}, fmt.Errorf("auth: %s: %w: %w", profile.Login(), ErrNoCredential, ErrNeedsLogin)
+	}
+	if err != nil {
+		return SealedOAuth{}, fmt.Errorf("auth: %s: read oauth secret: %w", profile.Login(), err)
+	}
+	var sealed SealedOAuth
+	if err := json.Unmarshal([]byte(raw), &sealed); err != nil {
+		return SealedOAuth{}, fmt.Errorf("auth: %s: oauth secret is not sealed JSON: %w", profile.Login(), ErrNeedsLogin)
+	}
+	return sealed, nil
+}
+
+func (a *Acquirer) sealOAuth(ctx context.Context, profile registry.ProfileSpec, sealed SealedOAuth) error {
+	if a.vault == nil {
+		return fmt.Errorf("auth: %s: oauth needs the vault to store its refresh token", profile.Login())
+	}
+	raw, err := json.Marshal(sealed)
+	if err != nil {
+		return fmt.Errorf("auth: %s: encode oauth secret", profile.Login())
+	}
+	if err := a.vault.SetSecret(ctx, oauthSecretName(profile), string(raw)); err != nil {
+		return fmt.Errorf("auth: %s: seal oauth secret: %w", profile.Login(), err)
+	}
+	return nil
+}
+
+// oauthConfig reads endpoints from options; Databricks rows default to the workspace OIDC endpoints.
+func oauthConfig(provider registry.ProviderSpec, profile registry.ProfileSpec) (OAuthConfig, error) {
+	option := func(key string) string { return optionString(key, profile.Options, provider.Options) }
+	cfg := OAuthConfig{
+		AuthURL: option("auth_url"), TokenURL: option("token_url"), ClientID: option("client_id"),
+		Scopes: strings.Fields(option("scopes")), RedirectURL: option("redirect_url"),
+	}
+	if port := option("redirect_port"); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil {
+			return OAuthConfig{}, fmt.Errorf("oauth option redirect_port %q is not a number", port)
+		}
+		cfg.RedirectPort = n
+	}
+	if host := workspaceHost(profile); profile.Provider == route.ProviderDatabricks && host != "" {
+		cfg = databricksOAuthDefaults(cfg, host)
+	}
+	if cfg.AuthURL == "" || cfg.TokenURL == "" || cfg.ClientID == "" {
+		return OAuthConfig{}, errors.New("oauth needs options auth_url, token_url and client_id")
+	}
+	return cfg, nil
+}
+
+func databricksOAuthDefaults(cfg OAuthConfig, host string) OAuthConfig {
+	cfg.AuthURL = firstNonEmpty(cfg.AuthURL, host+"/oidc/v1/authorize")
+	cfg.TokenURL = firstNonEmpty(cfg.TokenURL, host+tokenPath)
+	if len(cfg.Scopes) == 0 {
+		cfg.Scopes = []string{"all-apis", "offline_access"}
+	}
+	if cfg.ClientID == "" {
+		cfg.ClientID = databricksCLIClient
+		if cfg.RedirectPort == 0 && cfg.RedirectURL == "" {
+			cfg.RedirectPort, cfg.RedirectURL = DatabricksCLIPort, "http://localhost:"+strconv.Itoa(DatabricksCLIPort)
+		}
+	}
+	return cfg
+}
+
+// authorize listens on loopback, hands the authorization URL to open, and exchanges the returned code.
+func (a *Acquirer) authorize(
+	ctx context.Context, cfg OAuthConfig, open func(string) error, paste io.Reader,
+) (tokenReply, error) {
+	pkce, err := GeneratePKCE()
+	if err != nil {
+		return tokenReply{}, err
+	}
+	state, err := randomText(16)
+	if err != nil {
+		return tokenReply{}, fmt.Errorf("generate oauth state: %w", err)
+	}
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.RedirectPort)))
+	if err != nil {
+		return tokenReply{}, fmt.Errorf("listen for oauth callback: %w", err)
+	}
+	redirect := cfg.RedirectURL
+	if redirect == "" {
+		redirect = fmt.Sprintf("http://127.0.0.1:%d/callback", listener.Addr().(*net.TCPAddr).Port)
+	}
+	codes := serveCallback(listener, state)
+	defer codes.stop()
+	if paste != nil {
+		go codes.readPasted(paste, state)
+	}
+	query := url.Values{
+		"response_type": {"code"}, "client_id": {cfg.ClientID}, "redirect_uri": {redirect}, "state": {state},
+		"code_challenge": {pkce.Challenge}, "code_challenge_method": {pkce.Method}, "scope": {strings.Join(cfg.Scopes, " ")},
+	}
+	if err := open(cfg.AuthURL + "?" + query.Encode()); err != nil {
+		return tokenReply{}, fmt.Errorf("open authorization url: %w", err)
+	}
+	var result callbackResult
+	select {
+	case result = <-codes.results:
+	case <-ctx.Done():
+		return tokenReply{}, ctx.Err()
+	}
+	if result.err != nil {
+		return tokenReply{}, result.err
+	}
+	form := url.Values{
+		"grant_type": {"authorization_code"}, "code": {result.code}, "redirect_uri": {redirect},
+		"client_id": {cfg.ClientID}, "code_verifier": {pkce.Verifier},
+	}
+	return a.postToken(ctx, cfg.TokenURL, form, "", "")
+}
+
+type callbackResult struct {
+	code string
+	err  error
+}
+
+// callbackServer is the one-shot loopback listener of a PKCE login.
+type callbackServer struct {
+	server  *http.Server
+	results chan callbackResult
+}
+
+// serveCallback answers the first request carrying the expected state; other requests get a 400 and are ignored.
+func serveCallback(listener net.Listener, state string) *callbackServer {
+	results := make(chan callbackResult, 1)
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		result, ok := resultFromQuery(r.URL.Query(), state)
+		if !ok {
+			http.Error(w, "unexpected state", http.StatusBadRequest)
+			return
+		}
+		select {
+		case results <- result:
+			fmt.Fprintln(w, "Sign-in received. You can close this tab.")
+		default:
+			http.Error(w, "sign-in already received", http.StatusConflict)
+		}
+	})
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = server.Serve(listener) }()
+	return &callbackServer{server: server, results: results}
+}
+
+// resultFromQuery turns a redirect query into a result; ok is false when its state is not the login's.
+func resultFromQuery(query url.Values, state string) (callbackResult, bool) {
+	if subtle.ConstantTimeCompare([]byte(query.Get("state")), []byte(state)) != 1 {
+		return callbackResult{}, false
+	}
+	result := callbackResult{code: query.Get("code")}
+	if result.code == "" {
+		code := firstNonEmpty(oauthErrorCode(query.Get("error")), "no code returned")
+		result.err = fmt.Errorf("authorization refused: %s", code)
+	}
+	return result, true
+}
+
+// readPasted reads one pasted redirect URL or bare code; a bare code has no state to check, a URL must match it.
+func (s *callbackServer) readPasted(r io.Reader, state string) {
+	line, err := bufio.NewReader(r).ReadString('\n')
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return // closed or empty stdin leaves the listener as the only path
+	}
+	_ = err
+	result := callbackResult{code: line}
+	if strings.ContainsAny(line, "?&=") {
+		query := url.Values{}
+		if parsed, perr := url.Parse(line); perr == nil && parsed.RawQuery != "" {
+			query = parsed.Query()
+		}
+		var ok bool
+		if result, ok = resultFromQuery(query, state); !ok {
+			result = callbackResult{err: errors.New("pasted url has an unexpected or missing state")}
+		}
+	}
+	select {
+	case s.results <- result:
+	default:
+	}
+}
+
+// stop closes the listener; the Serve goroutine then returns http.ErrServerClosed.
+func (s *callbackServer) stop() {
+	ctx, cancel := context.WithTimeout(context.Background(), callbackGrace)
+	defer cancel()
+	if err := s.server.Shutdown(ctx); err != nil {
+		_ = s.server.Close()
+	}
+}
+
+// randomText returns n crypto/rand bytes as unpadded base64url.
+func randomText(n int) (string, error) {
+	buf := make([]byte, n)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}

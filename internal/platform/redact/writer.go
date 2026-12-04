@@ -1,127 +1,256 @@
 package redact
 
-import "io"
+import (
+	"bytes"
+	"io"
+	"strings"
+	"sync"
+)
 
-// Writer masks vault values in what is written to w, even one split across writes; Close flushes the held tail.
-func Writer(w io.Writer) io.WriteCloser { return &streamWriter{w: w} }
+const writerWindow = 32 * 1024
+const pemBeginMarker = "-----BEGIN "
 
-type streamWriter struct {
-	w    io.Writer
-	pend []byte // from the first byte whose masking a later write could still change
-	err  error  // the first failed write to w, returned by every later Write and by Close
+// pemEndKeep covers the longest END delimiter, so one split across writes is still found.
+const pemEndKeep = len("-----END ") + maxPEMLabel + len(" PRIVATE KEY-----")
+
+type maskState int
+
+const (
+	maskNone  maskState = iota
+	maskToken           // inside a token whose replacement is already written; its tail is dropped as it arrives
+	maskPEM             // inside a private-key block whose replacement is already written
+)
+
+// MaskingWriter holds at most writerWindow plus one write: an open token or PEM body is dropped, never buffered.
+type MaskingWriter struct {
+	mu       sync.Mutex
+	dst      io.Writer
+	scrubber *Scrubber
+	pending  []byte
+	state    maskState
+	sigOpen  bool // the open token is a session token that has not reached its ".<hmac>" part yet
+	err      error
 }
 
-func (s *streamWriter) Write(p []byte) (int, error) {
-	if s.err != nil {
-		return 0, s.err
+func NewMaskingWriter(dst io.Writer, scrubber *Scrubber) *MaskingWriter {
+	if scrubber == nil {
+		scrubber = NewScrubber()
 	}
-	m := Shared()
-	s.pend = append(s.pend, p...) // a copy: an io.Writer must not modify p
-	done := len(s.pend)
-	if m.longest > 0 {
-		_, done = m.scan(s.pend, false, nil, nil)
-	}
-	if err := s.emit(done); err != nil {
-		return 0, err
-	}
-	return len(p), nil
+	return &MaskingWriter{dst: dst, scrubber: scrubber}
 }
 
-func (s *streamWriter) emit(n int) error {
-	if n == 0 {
-		return nil
+func (w *MaskingWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err != nil {
+		return 0, w.err
 	}
-	written, err := s.w.Write(s.pend[:n])
-	if err == nil && written != n {
-		err = io.ErrShortWrite
-	}
-	if err != nil {
-		s.err = err
-		return err
-	}
-	s.pend = append(s.pend[:0], s.pend[n:]...)
-	return nil
-}
-
-// Close masks and writes the held tail; it returns the first write error to w, including one an earlier Write hit.
-func (s *streamWriter) Close() error {
-	if s.err != nil {
-		return s.err
-	}
-	Shared().scan(s.pend, true, nil, nil)
-	err := s.emit(len(s.pend))
-	s.pend = nil
-	return err
-}
-
-// jsonLexer tracks string state across bytes; esc is -1 just after a backslash, else the \u hex digits left.
-type jsonLexer struct {
-	inString bool
-	esc      int
-}
-
-func (l *jsonLexer) advance(c byte) {
-	switch {
-	case !l.inString:
-		l.inString = c == '"'
-	case l.esc == -1:
-		l.esc = 0
-		if c == 'u' {
-			l.esc = 4
+	w.pending = append(w.pending, p...)
+	for w.err == nil && len(w.pending) > 0 {
+		done := true
+		switch w.state {
+		case maskToken:
+			done = !w.skipToken()
+		case maskPEM:
+			done = !w.skipPEM()
+		default:
+			w.release()
 		}
-	case l.esc > 0:
-		l.esc--
-	case c == '\\':
-		l.esc = -1
-	case c == '"':
-		l.inString = false
+		if done {
+			break
+		}
+	}
+	return len(p), w.err
+}
+
+// Flush ends a logical stream; callers must not split a secret across an explicit Flush boundary.
+func (w *MaskingWriter) Flush() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err != nil {
+		return w.err
+	}
+	in := string(w.pending)
+	switch w.state {
+	case maskPEM:
+		in = ""
+	case maskToken:
+		// Only a "." that never got its signature can be pending here; it was not part of the token.
+	default:
+		// A truncated private-key block is still sensitive, even without its closing delimiter.
+		in = replaceSpans(in, w.scrubber.spans(in, true))
+	}
+	w.emit(in, len(w.pending))
+	w.state, w.sigOpen = maskNone, false
+	return w.err
+}
+
+// release writes the decided part of pending; a secret still open at the tail is replaced now and then suppressed.
+func (w *MaskingWriter) release() {
+	in := string(w.pending)
+	if start := openPEMStart(in); start < len(in) {
+		// The tail stays pending for skipPEM: it may hold the first bytes of the END delimiter.
+		w.suppress(in, start, max(start, len(in)-pemEndKeep), maskPEM)
+		return
+	}
+	if start, end, ok := openTokenTail(in); ok {
+		w.sigOpen = strings.HasPrefix(in[start:], signedPrefix) && !strings.Contains(in[start:end], ".")
+		w.suppress(in, start, end, maskToken)
+		return
+	}
+	cut := bytes.LastIndexByte(w.pending, '\n') + 1
+	if len(w.pending) >= writerWindow {
+		cut = len(w.pending)
+	}
+	if cut = w.scrubber.safeCut(in, cut); cut > 0 {
+		w.emit(w.scrubber.String(in[:cut]), cut)
 	}
 }
 
-func (l *jsonLexer) skip(b []byte) {
-	for _, c := range b {
-		l.advance(c)
+// suppress masks in[:end] with the open secret at in[start:end] as one more span, then enters state.
+func (w *MaskingWriter) suppress(in string, start, end int, state maskState) {
+	spans := mergeSpans(append(w.scrubber.spans(in[:end], false), matchSpan{start, end}))
+	w.emit(replaceSpans(in[:end], spans), end)
+	if w.err == nil {
+		w.state = state
 	}
 }
 
-// mask hides the string characters and escapes wholly inside b and turns number digits to 1; quotes and structure stay.
-func (l *jsonLexer) mask(b []byte) {
-	run := 0 // start of the pending run of string bytes to hide
-	for i := 0; i < len(b); {
-		n := l.unit(b[i:])
-		switch {
-		case n > 0:
-			l.skip(b[i : i+n])
-			i += n
+// skipToken drops token bytes and reports whether the token ended with input left to release.
+func (w *MaskingWriter) skipToken() bool {
+	i := 0
+	for ; i < len(w.pending); i++ {
+		c := w.pending[i]
+		if isTokenByte(c) {
 			continue
-		case !l.inString && b[i] >= '0' && b[i] <= '9':
-			b[i] = '1' // a 1 is valid at any digit position, so the number stays a number
 		}
-		fill(b[run:i])
-		l.advance(b[i])
-		i++
-		run = i
+		if c != '.' || !w.sigOpen {
+			break
+		}
+		if i+1 == len(w.pending) {
+			// The next write decides whether this "." starts the signature or ends a sentence.
+			w.emit("", i)
+			return false
+		}
+		if !isTokenByte(w.pending[i+1]) {
+			break
+		}
+		w.sigOpen = false
 	}
-	fill(b[run:])
+	ended := i < len(w.pending)
+	w.emit("", i)
+	if ended {
+		w.state, w.sigOpen = maskNone, false
+	}
+	return ended
 }
 
-// unit is the width of the string character or whole escape at b[0] when it lies inside b, else 0.
-func (l *jsonLexer) unit(b []byte) int {
-	if !l.inString || l.esc != 0 || b[0] == '"' {
-		return 0
+// skipPEM drops the key body up to its END delimiter and reports whether the block ended.
+func (w *MaskingWriter) skipPEM() bool {
+	if end := pemEndPattern.FindIndex(w.pending); end != nil {
+		w.emit("", end[1])
+		w.state = maskNone
+		return true
 	}
-	if b[0] != '\\' {
-		return 1
+	w.emit("", max(0, len(w.pending)-pemEndKeep))
+	return false
+}
+
+func isTokenByte(c byte) bool {
+	return c == '_' || c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// openTokenTail finds a token that reaches the end of in, or a session token stopped at a trailing ".".
+func openTokenTail(in string) (start, end int, ok bool) {
+	pairs := tokenPattern.FindAllStringIndex(in, -1)
+	if len(pairs) == 0 {
+		return 0, 0, false
 	}
-	if len(b) < 2 {
-		return 0
+	start, end = pairs[len(pairs)-1][0], pairs[len(pairs)-1][1]
+	if end == len(in) {
+		return start, end, true
 	}
-	n := 2
-	if b[1] == 'u' {
-		n = 6
+	undecided := end == len(in)-1 && in[end] == '.' && strings.HasPrefix(in[start:], signedPrefix)
+	return start, end, undecided && !strings.Contains(in[start:end], ".")
+}
+
+func (w *MaskingWriter) emit(out string, consumed int) {
+	if len(out) > 0 {
+		n, err := io.WriteString(w.dst, out)
+		if err == nil && n != len(out) {
+			err = io.ErrShortWrite
+		}
+		if err != nil {
+			// A sticky error prevents retrying a partially emitted replacement and duplicating output.
+			w.err = err
+			return
+		}
 	}
-	if n > len(b) {
-		return 0
+	remaining := copy(w.pending, w.pending[consumed:])
+	clear(w.pending[remaining:])
+	w.pending = w.pending[:remaining]
+}
+
+// safeCut pulls cut back before anything that the next write could still turn into a secret.
+func (s *Scrubber) safeCut(in string, cut int) int {
+	cut = min(cut, suffixPrefixStart(in, pemBeginMarker))
+	for _, prefix := range tokenPrefixes {
+		cut = min(cut, suffixPrefixStart(in, prefix))
 	}
-	return n
+	for _, value := range s.values {
+		cut = min(cut, suffixPrefixStart(in, value))
+	}
+	cut = min(cut, unfinishedHeaderStart(in))
+	for _, span := range s.spans(in, false) {
+		if span.start < cut && span.end > cut {
+			cut = span.start
+		}
+	}
+	return cut
+}
+
+func suffixPrefixStart(in, secret string) int {
+	for offset := max(0, len(in)-len(secret)+1); offset < len(in); {
+		index := strings.IndexByte(in[offset:], secret[0])
+		if index < 0 {
+			break
+		}
+		start := offset + index
+		if strings.HasPrefix(secret, in[start:]) {
+			return start
+		}
+		offset = start + 1
+	}
+	return len(in)
+}
+
+func unfinishedHeaderStart(in string) int {
+	start := strings.LastIndex(in, pemBeginMarker)
+	if start < 0 {
+		return len(in)
+	}
+	tail := in[start+len(pemBeginMarker):]
+	if len(tail) > maxPEMLabel+len(" PRIVATE KEY-----") {
+		return len(in)
+	}
+	if !strings.ContainsAny(tail, "\r\n") && !strings.Contains(tail, "-----") {
+		return start
+	}
+	return len(in)
+}
+
+func openPEMStart(in string) int {
+	for offset := 0; offset < len(in); {
+		begin := pemBeginPattern.FindStringIndex(in[offset:])
+		if begin == nil {
+			break
+		}
+		body := offset + begin[1]
+		end := pemEndPattern.FindStringIndex(in[body:])
+		if end == nil {
+			return offset + begin[0]
+		}
+		offset = body + end[1]
+	}
+	return len(in)
 }

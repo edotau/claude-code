@@ -1,54 +1,73 @@
 # Databricks wires and limits
 
-Each model rides one wire. The harness picks it from the cached workspace listing, not from a call.
-Listing: `GET /api/2.0/serving-endpoints` (one endpoint: `/<name>`). Per endpoint it keeps `id`, `task`, `ready`,
-`api_types`, `model_class`, `context` and `output` (`~/.claude/internal/routing/served/cache.go`).
+Compare three things separately: the client's wire, the route plan's wire, and the endpoint URL assembled upstream.
+`claude-code gateway resolve` previews a route and `claude-code gateway proxy --status` reports the daemon;
+the paths below describe the daemon's implementation.
 
-| Wire | Proxy path under `http://127.0.0.1:18765/p/<profile>/` | Upstream under `<workspace-host>/serving-endpoints` | Models | Decided by |
-| --- | --- | --- | --- | --- |
-| anthropic | `v1/messages` (the root) | `/anthropic/v1/messages` | Claude | Claude family and an anthropic route |
-| responses | `responses/...` | `/responses` | Listed Responses models | Both API types below |
-| openai (chat) | `openai/...` | `/chat/completions` | open-weights, Grok, GPT with no Responses | the fallback when neither above applies |
-| gemini | `gemini/...` | `/gemini` | Gemini | agy only, native Gemini ids |
+## Paths
 
-- Listed Responses requires both `openai/v1/responses` and `codex/v1/responses` in `api_types` (`ListedResponses`).
-- Without `api_types` the rule falls back to the family: GPT that is not chat-only counts as Responses
-  (`ResponsesServable`, `~/.claude/internal/routing/providers/resolve.go`). Codex also refuses Grok.
-- Pi sends Grok to chat: Databricks does not stream it on Responses.
+The daemon accepts these client paths, optionally prefixed by `/d/<dispatch>`:
 
-## Who speaks what to the proxy
+| Wire | Client path | Suffix appended by the upstream caller |
+| --- | --- | --- |
+| Anthropic | `/v1/messages` | `/v1/messages` |
+| OpenAI chat | `/v1/chat/completions` | `/chat/completions` |
+| Responses | `/v1/responses` | `/responses` |
+| Gemini | `/v1beta/models/<model>:generateContent` | `/models/<model>:generateContent` |
+| Gemini streaming | `/v1beta/models/<model>:streamGenerateContent` | `/models/<model>:streamGenerateContent?alt=sse` |
 
-- claude: anthropic wire (`/v1/messages`). A Responses-only model is refused (no translation).
-- codex: responses only (`wire_api = "responses"`).
-- copilot: BYOK to the proxy; the Responses wire (`wire_api`) only when the model's wire is Responses.
-- gemini (agy): `gemini/` for Gemini ids; every other family goes to `openai/`; Responses-only is refused.
-  agy takes one wire per process (`AGY_LLM_GATEWAY_WIRE_PROTOCOL`), so a non-Gemini launch (openai wire) lists only
-  that id; Gemini ids over `openai/` fail (spike 2026-12-03, `databricks-gemini-4-argon`: 400 INVALID_ARGUMENT,
-  unknown `reasoning_effort` in `generation_config`), so no mixed menu. A Gemini launch lists the served Gemini ids.
-  `gemini models|catalog --profile <name|all>` prints typed rows (wire, auth, also_on, refusals); a typed id runs as
-  typed (R8).
-- opencode: its menu splits Responses, native Claude and chat; each entry gets its own base.
-- pi: three providers, `dbx-claude` (anthropic), `dbx-gpt` (responses), `dbx-chat` (openai).
+`internal/proxy/upstream/caller.go:Endpoint` takes the hop endpoint, then profile base URL, then provider base URL.
+It appends the wire suffix; it does not automatically add a Databricks serving prefix. Compare the configured base
+with the desired `<workspace host>` serving API. OpenAI-style bases already carry their version/path prefix.
+A profile's workspace host can substitute a `{host}` placeholder; it does not repair an otherwise missing base.
 
-## Limits
+The caller also knows `/<model>/invocations`, but the default conversational codec registry has no invocations
+codec and the daemon has no corresponding client endpoint. The old `/p/<profile>/` client path is not recognized.
 
-- `LimitsFor` prefers catalog context, else listed context; fresh listed output beats catalog output.
-  The listing's numbers are parsed from the endpoint description (`internal/routing/providers/resolve.go`).
-- Pi always writes `contextWindow` via `ContextTokens` (listed context, catalog, family/row caps; unknown non-Claude:
-  128,000). It writes known output as `maxTokens`; unknown chat output gets 8192, other unknown output is omitted
-  (`internal/driver/pi/config.go`).
-- Nothing known: Codex assumes 128,000 (`models.ContextWindowUnknown`) and warns; OpenCode writes no `limit`
-  block (it needs both numbers); Copilot uses the catalog window with its own output cap, not the listing.
-- No verb prints them. `claude-code models --live --profile <p>` lists what a profile serves; read the numbers in
-  `~/.claude/state/harness/preflight/served-<profile>.json` (refresh: `claude-code doctor --refresh`).
+## What the listing says
 
-## Known gotchas
+The serving fetcher reads `/api/2.0/serving-endpoints`, follows pagination and excludes embedding tasks.
+It marks only a `READY` state as ready, rather than assuming an empty state is usable. Its current wire inference is:
 
-- GPT models on the chat wire reject `store` (HTTP 400); Pi sets `supportsStore: false` on `dbx-chat`.
-- The 1-hour prompt cache is `ttl: "1h"` in `cache_control`, with no beta header.
-  The proxy strips `advanced-tool-use-2025-11-20`; Databricks rejects some beta flags.
+- Claude family in the endpoint name → Anthropic.
+- A task containing `responses` → Responses.
+- Other known model families or an `llm/` task → OpenAI chat.
+- Anything else → invocations.
 
-## Print one wire decision
+This implementation does not read `api_types`, context limits or output limits from endpoint descriptions.
+In particular, it does not automatically label a Gemini-named endpoint as native Gemini wire.
 
-`claude-code gateway resolve <agent> --model <id> --profile <p>` prints the overlay and wire id and sends nothing.
-`--format json` for scripts; exit 2 means the agent cannot run that model.
+The served cache records fetched time, TTL, model rows and workspace host in `state/providers/served-cache.json`.
+Its default TTL is 24 hours. The gateway currently reads found entries without checking freshness, builds cells
+with the provider's wire rather than the listed wire, and leaves served-readiness enforcement unset.
+Consequently a preview can be stale or unproven; compare its actual output rather than inferring the wire from a name.
+
+## Who speaks what
+
+The agent id, runner and wire are separate route coordinates. Do not select a wire solely from the agent name.
+The proxy has codecs for Anthropic, OpenAI chat, Responses and Gemini. Different-wire traffic passes through the
+neutral message representation in `internal/proxy/msg`; same-wire requests avoid that conversion.
+Translation can carry tool calls and reasoning while still losing unsupported features. The walker records those
+losses and individual tries with usage. It cannot change upstreams after response bytes have been written.
+
+## Limits and caching
+
+Treat a model's context window and maximum output as separate limits. The listing parser does not populate them;
+look for known values in the model catalog and route result rather than treating an absent number as unlimited.
+A context error calls for a smaller prompt or a model with a known larger window, not a credential rotation.
+
+Cache reads and cache creation are separate usage counts. Some encoders report cache-control or reasoning losses;
+Responses/Gemini usage conversion can fold cache creation into input. Review reported losses before comparing a
+translated run's caching behavior to a native one.
+
+The upstream caller forwards `anthropic-beta` as supplied. The old harness's beta-filter and chat-field-rewrite
+claims are not a basis for this build. For a rejected `store`, beta or generation field, inspect the endpoint's
+accepted wire and payload. Same-wire forwarding does not itself fix an invalid request field.
+
+## Print one decision
+
+```bash
+claude-code gateway resolve <agent> --provider databricks --profile <profile> --model <model> --format json
+```
+
+Read `hops`, route wire/runner, `skipped` and `reason`. This is a local plan, not an inference probe.

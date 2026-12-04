@@ -1,337 +1,408 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
-	"slices"
+	"path/filepath"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/agent/inspect"
-	"github.com/edotau/claude-code/internal/cli/ui/helptext"
-	"github.com/edotau/claude-code/internal/dev/review/bench"
-	"github.com/edotau/claude-code/internal/dev/review/diff"
-	"github.com/edotau/claude-code/internal/dev/review/loop"
-	"github.com/edotau/claude-code/internal/dev/review/source"
-	"github.com/edotau/claude-code/internal/platform/severity"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	drivers "github.com/edotau/claude-code/internal/driver/registry"
+	"github.com/edotau/claude-code/internal/flow/lane/gitx"
+	"github.com/edotau/claude-code/internal/flow/review/diff"
+	"github.com/edotau/claude-code/internal/flow/review/loop"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/provider/routing/pick"
+	"github.com/edotau/claude-code/internal/tools/analyze"
+	"github.com/edotau/claude-code/internal/tools/codegraph/extract"
 )
 
-// reviewTools are the evaluate-code/simplify detectors, each keeping its former Python CLI.
-var reviewTools = map[string]func(args []string, stdin io.Reader, stdout, stderr io.Writer) int{
-	"lint":     func(a []string, _ io.Reader, o, e io.Writer) int { return reviewLint(a, o, e) },
-	"simplify": func(a []string, _ io.Reader, o, e io.Writer) int { return source.RunSimplify(a, o, e) },
-	"diff":     func(a []string, _ io.Reader, o, e io.Writer) int { return diff.RunDiff(a, o, e) },
-	"pr":       func(a []string, _ io.Reader, o, e io.Writer) int { return diff.RunPR(a, o, e) },
-	"report":   func(a []string, _ io.Reader, o, e io.Writer) int { return diff.RunReport(a, o, e) },
-	"gate":     func(a []string, _ io.Reader, o, e io.Writer) int { return diff.RunGate(a, o, e) },
-	"scope":    func(a []string, _ io.Reader, o, e io.Writer) int { return diff.RunScope(a, o, e) },
-	"bench":    func(a []string, _ io.Reader, o, e io.Writer) int { return bench.RunBench(normalizeBenchArgs(a), o, e) },
-	"resolve":  func(a []string, _ io.Reader, o, _ io.Writer) int { return reviewResolve(a, o) },
-	"round":    func(a []string, _ io.Reader, o, _ io.Writer) int { return reviewRound(a, o) },
-	"loop":     func(a []string, _ io.Reader, _, _ io.Writer) int { return reviewLoop(a) },
+// NewReviewVerb returns the top-level "review" verb: patch assembly and the other-family review loop.
+func NewReviewVerb() Verb {
+	return Verb{
+		Name:    "review",
+		Summary: "assemble a review diff; run the other-family review loop",
+		Run:     runReview,
+	}
 }
 
-var reviewLintPage = helptext.Page{
-	Usage: "claude-code review lint [--base <rev>] [--format text|json] <pkg>...",
-	About: "Run goanalyze on Go packages (golangci-lint, new issues since the base revision, when the repo has its own config).",
+var reviewValueFlags = []string{"base", "head", "author-family", "rounds", "bar", "repo", "format", "shard-bytes"}
+
+func runReview(ctx context.Context, args []string, streams IO) int {
+	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+		name:       "review",
+		valueFlags: reviewValueFlags,
+		subs: map[string]subVerbHandler{
+			"diff":     runReviewDiff,
+			"loop":     runReviewLoop,
+			"simplify": runReviewSimplify,
+		},
+		usage: printReviewUsage,
+	})
 }
 
-func reviewLint(args []string, stdout, stderr io.Writer) int {
-	fs := helptext.NewFlagSet("review lint", reviewLintPage)
-	fs.SetOutput(stderr)
-	base := fs.String("base", "main", "report only issues new since this revision")
-	format := helptext.FormatFlag(fs)
-	pkgs, err := helptext.ParseArgs(fs, args)
+func printReviewUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: claude-code review <subcommand> [flags]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Subcommands:")
+	fmt.Fprintln(w, "  diff <base>..<head> [--context] [--shard-bytes N] [--repo R]")
+	fmt.Fprintln(w, "      list the committed file diffs, patch id and reviewer shards;")
+	fmt.Fprintln(w, "      --context adds graph callers, implementers and layer findings")
+	fmt.Fprintln(w, "  loop --base B --head H --author-family F [--rounds N] [--bar SEV]")
+	fmt.Fprintln(w, "       [--final] [--repo R]")
+	fmt.Fprintln(w, "      run fresh reviewers of the other families and print the ledger")
+	fmt.Fprintln(w, "  simplify [<paths>...] [--base REF] [--repo R]")
+	fmt.Fprintln(w, "      report size, nesting, comment and Markdown findings on named or changed files")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Flags: [--format text|json]")
+}
+
+type reviewDiffReport struct {
+	Repo    string              `json:"repo"`
+	Base    string              `json:"base"`
+	Head    string              `json:"head"`
+	PatchID string              `json:"patch_id"`
+	Files   []diff.FileDiff     `json:"files"`
+	Shards  []diff.DiffShard    `json:"shards"`
+	Context *diff.ReviewContext `json:"context,omitempty"`
+}
+
+func runReviewDiff(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("review diff", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	repo := fs.String("repo", "", "repository (default: the current checkout)")
+	withContext := fs.Bool("context", false, "add graph context per file")
+	shardBytes := fs.Int("shard-bytes", diff.DefaultShardBytes, "patch bytes per reviewer shard")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, printReviewUsage)
+	if code != -1 {
+		return code
+	}
+	base, head, ok := strings.Cut(strings.Join(pos, ""), "..")
+	if len(pos) != 1 || !ok || base == "" || head == "" || (*format != "text" && *format != "json") {
+		paintUsage(streams.Err, printReviewUsage)
+		return ExitUsage
+	}
+	seed := reviewDiffReport{Repo: *repo, Base: base, Head: head}
+	report, err := buildReviewDiff(ctx, seed, *withContext, *shardBytes)
 	if err != nil {
-		return helptext.ExitCode(err)
+		return failRuntime(streams, "review diff", err)
 	}
-	if len(pkgs) == 0 {
-		fmt.Fprintln(stderr, "review lint: want at least one Go package pattern (./path or ./path/...)")
-		return inspect.CheckExitUsage
+	if *format == "json" {
+		return writeJSONExit(streams, report)
 	}
-	dir, err := os.Getwd()
+	formatReviewDiffText(streams.Out, report)
+	return ExitOK
+}
+
+func buildReviewDiff(
+	ctx context.Context, r reviewDiffReport, withContext bool, shardBytes int,
+) (reviewDiffReport, error) {
+	repo, err := planRepoRoot(r.Repo)
 	if err != nil {
-		fmt.Fprintf(stderr, "review lint: %v\n", err)
-		return inspect.CheckExitUsage
+		return r, err
 	}
-	return inspect.LintPackages(inspect.PackageLintOptions{
-		Dir: dir, Base: *base, Format: *format, Pkgs: pkgs, Out: stdout, Err: stderr,
-	})
-}
-
-// benchLoopCandidates is the bench loop's candidate count when --rounds is unset.
-const benchLoopCandidates = 2
-
-var reviewLoopPage = helptext.Page{
-	Usage: "claude-code review loop [--mode review|bench] [--concept f] [flags]",
-	About: "Default: one review round, findings reported, nothing edited.\n" +
-		"--fix: fix and review again, up to --rounds (default 3), stop when clean.\n" +
-		"--land, --compete, --phase self and --rounds above 1 turn --fix on.\n" +
-		"Exit 0 only when clean.\n" +
-		"Other/final default: 2 other-family reviewers in parallel; 3 for 4+ Go packages\n" +
-		"or paths under internal/hooks/safety or internal/platform/settings.\n" +
-		"--fix on a diff: simplify before round 1's review, then review and fix.\n" +
-		"Self: the fixer's family reviews, up to 3 rounds, then main resolves.\n" +
-		"Final: merge --base into the lane first, if set; one other-family round,\n" +
-		"with no simplify or fix pass. Self and concept loops also skip simplify.\n" +
-		"Stops: clean, churn, high-repeat, rounds, handover or final;\n" +
-		"fixer or simplify failure also stops the loop.\n" +
-		"CRITICAL/HIGH: fix or contest with a file:line cite.\n" +
-		"MEDIUM: fix, contest or escalate. LOW is optional unless --level all.\n" +
-		"Landing checks MEDIUM+ even if --level sets a higher bar.\n" +
-		"--land lands a clean linked worktree after review; skips the main checkout.\n" +
-		"Bench mode tries 2 candidates by default; --rounds sets that count.",
-}
-
-// reviewScope is the scope flags review loop and <agent> review both take.
-type reviewScope struct {
-	Uncommitted, Background, DryRun *bool
-	Base, Commit, Concept, Lens     *string
-	Format                          *string
-}
-
-// reviewScopeHelp is each verb's own usage; an empty one keeps the flag unregistered for that verb.
-type reviewScopeHelp struct {
-	uncommitted, base, commit, concept, lens, background, format, dryRun string
-	checkFormat                                                          bool
-}
-
-// registerReviewScope registers the scope flags the two review verbs share, each with its own help.
-func registerReviewScope(fs *flag.FlagSet, s reviewScope, h reviewScopeHelp) {
-	scopeBool(fs, s.Uncommitted, "uncommitted", h.uncommitted)
-	scopeString(fs, s.Base, "base", h.base)
-	scopeString(fs, s.Commit, "commit", h.commit)
-	scopeString(fs, s.Concept, "concept", h.concept)
-	scopeString(fs, s.Lens, "lens", h.lens)
-	scopeBool(fs, s.Background, "background", h.background)
-	registerReviewFormat(fs, s.Format, h)
-	scopeBool(fs, s.DryRun, "dry-run", h.dryRun)
-}
-
-// registerReviewFormat binds --format: review loop checks text|json, agent review keeps its plan value.
-func registerReviewFormat(fs *flag.FlagSet, dst *string, h reviewScopeHelp) {
-	if h.format == "" {
-		return
+	r.Repo = repo
+	if r.PatchID, err = diff.PatchID(ctx, repo, r.Base, r.Head); err != nil {
+		return r, err
 	}
-	*dst = helptext.Text
-	if h.checkFormat {
-		fs.Var(helptext.NewFormatValue(dst), "format", h.format+` (default "text")`)
-		return
-	}
-	fs.StringVar(dst, "format", helptext.Text, h.format)
-}
-
-func scopeBool(fs *flag.FlagSet, dst *bool, name, usage string) {
-	if usage != "" {
-		fs.BoolVar(dst, name, false, usage)
-	}
-}
-
-func scopeString(fs *flag.FlagSet, dst *string, name, usage string) {
-	if usage != "" {
-		fs.StringVar(dst, name, "", usage)
-	}
-}
-
-func reviewScopeOf(o *loop.ReviewLoopOptions) reviewScope {
-	return reviewScope{Uncommitted: &o.Uncommitted, Base: &o.Base, Commit: &o.Commit, Concept: &o.Concept,
-		Lens: &o.Lens, Background: &o.Background, Format: &o.Format, DryRun: &o.DryRun}
-}
-
-func loopScopeHelp() reviewScopeHelp {
-	return reviewScopeHelp{uncommitted: "review: scope the working tree (default)", base: "review: scope the branch since this ref",
-		commit: "review: scope this one commit", concept: "review this concept file through lenses (reviewer: pi)",
-		lens: "concept: lens ids, comma list, or all (default all)", background: "detach: log a job, print its id, exit",
-		format: "output format: text|json", dryRun: "print the plan; no model call", checkFormat: true}
-}
-
-// reviewLoop is `review loop`: parses flags, loop.ReviewLoop runs the rounds or the bench fix loop.
-func reviewLoop(args []string) int {
-	fs := helptext.NewFlagSet("review loop", reviewLoopPage)
-	o := loop.ReviewLoopOptions{Args: args}
-	fs.StringVar(&o.Mode, "mode", "review", "review|bench")
-	fs.IntVar(&o.Rounds, "rounds", loop.DefaultReviewLoopRounds, "review: 1-3 (default 1; not clean after it goes to main); bench: count")
-	fs.StringVar(&o.Phase, "phase", "other", "other|self|final (default other); see above")
-	fs.StringVar(&o.Agent, "agent", "", "reviewer override, comma list")
-	fs.IntVar(&o.Reviewers, "reviewers", 0, "reviewers per round, 1-5 (default 2-3 by diff; >=4 shards large diffs)")
-	fs.StringVar(&o.Fixer, "fixer", "", "fix leaf agent (default claude)")
-	fs.BoolVar(&o.Land, "land", false, "land a clean reviewed linked worktree")
-	fs.IntVar(&o.Compete, "compete", 0, "fix pass: two fixers compete from round N (0 off)")
-	fs.StringVar(&o.ResolveAgent, "resolve-agent", "", "land: conflict resolver (default fixer)")
-	registerReviewScope(fs, reviewScopeOf(&o), loopScopeHelp())
-	fs.BoolVar(&o.Simplify, "simplify", true, "other diff: before round 1 (default true)")
-	fs.Func("path", "bench: file or dir passed to review bench, repeatable", func(s string) error {
-		o.Paths = append(o.Paths, s)
-		return nil
-	})
-	fs.StringVar(&o.Pkg, "pkg", "", "bench: only this package dir's candidates")
-	fs.BoolVar(&o.Fix, "fix", false, "fix findings and review again (default: report)")
-	fs.Func("level", "least severe level: CRITICAL|HIGH+|MEDIUM+|all (default: report all, fix MEDIUM+)", func(s string) (err error) {
-		o.Level, err = severity.ParseBar(s)
-		return err
-	})
-	fs.StringVar(&o.Job, "job", "", "internal: the job record a detached loop closes")
-	fs.StringVar(&o.Reserved, "reserved", "", "internal: bench commit with a reserved slot")
-	pos, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	if len(pos) != 0 {
-		return helptext.FailUsage("review loop: takes flags only, got %q", pos[0])
-	}
-	roundsSet := false
-	fixSet := false
-	fs.Visit(func(f *flag.Flag) {
-		roundsSet = roundsSet || f.Name == "rounds"
-		fixSet = fixSet || f.Name == "fix"
-	})
-	if o.Mode == "bench" {
-		if !roundsSet {
-			o.Rounds = benchLoopCandidates
+	if withContext {
+		rc, err := diff.BuildContext(ctx, defaultGraphBackend(), repo, r.Base, r.Head)
+		if err != nil {
+			return r, err
 		}
-		return loop.ReviewLoop(o)
+		r.Context = &rc
+		for _, fc := range rc.Files {
+			r.Files = append(r.Files, fc.Diff)
+		}
+	} else if r.Files, err = diff.Collect(ctx, repo, r.Base, r.Head); err != nil {
+		return r, err
 	}
-	return loop.ReviewLoop(loopDefaults(o, roundsSet, fixSet))
+	r.Files = nonNilSlice(r.Files)
+	r.Shards = nonNilSlice(diff.Shard(r.Files, shardBytes))
+	return r, nil
 }
 
-// loopDefaults settles fixing: a flag that needs a fix pass turns an unset --fix on; phase final never fixes.
-func loopDefaults(o loop.ReviewLoopOptions, roundsSet, fixSet bool) loop.ReviewLoopOptions {
-	needsFix := o.Land || o.Compete > 0 || o.Phase == "self" || roundsSet && o.Rounds > 1
-	o.Fix = o.Phase != "final" && (o.Fix || !fixSet && needsFix)
-	if !o.Fix && !roundsSet {
-		o.Rounds = 1 // a report is one round: without a fix pass a second would read the same diff
+func formatReviewDiffText(w io.Writer, r reviewDiffReport) {
+	fmt.Fprintln(w, truncate80(fmt.Sprintf("%s..%s  patch: %s", r.Base, r.Head, r.PatchID), 80))
+	added, removed := 0, 0
+	for i, f := range r.Files {
+		added, removed = added+f.Added, removed+f.Removed
+		path := firstNonEmpty(f.NewPath, f.OldPath)
+		line := fmt.Sprintf("  %s %-44s +%d -%d", f.Status, path, f.Added, f.Removed)
+		if r.Context != nil {
+			fc := r.Context.Files[i]
+			line += fmt.Sprintf("  callers=%d impl=%d", len(fc.Callers), len(fc.Implementers))
+		}
+		fmt.Fprintln(w, truncate80(line, 80))
 	}
-	return o
+	fmt.Fprintf(w, "files: %d  +%d -%d  shards: %d\n", len(r.Files), added, removed, len(r.Shards))
+	if r.Context != nil {
+		formatNotes(w, r.Context.Notes)
+	}
 }
 
-var reviewResolvePage = helptext.Page{
-	Usage: "claude-code review resolve <ledger> <finding> <how> [flags]",
-	About: "Record fix, contest, escalate or techdebt; exit 1 on a bad id, cite or ledger.\n" +
-		"CRITICAL/HIGH: fix or contest with a file:line cite.\n" +
-		"MEDIUM: fix, contest or escalate. LOW cleanup is optional.\n" +
-		"MEDIUM/LOW may also use techdebt, filed to memory/techdebt.",
+type reviewLoopArgs struct {
+	cfg    loop.Config
+	bar    string
+	format string
 }
 
-// reviewResolve is `review resolve <ledger> <finding> fix|contest|escalate|techdebt [--cite p:l] [--span p:a-b]`.
-func reviewResolve(args []string, stdout io.Writer) int {
-	fs := helptext.NewFlagSet("review resolve", reviewResolvePage)
-	cite := fs.String("cite", "", "contest: path:line showing the finding is wrong")
-	span := fs.String("span", "", "fix: path:start-end lines the fix changed")
-	pos, err := helptext.ParseArgs(fs, args)
+func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet("review loop", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.cfg.Base, "base", "", "base commit")
+	fs.StringVar(&a.cfg.Head, "head", "", "head commit")
+	fs.StringVar(&a.cfg.AuthorFamily, "author-family", "", "model family that wrote the change (claude|gpt|gemini)")
+	fs.IntVar(&a.cfg.Rounds, "rounds", 0, "review rounds (default 1)")
+	fs.StringVar(&a.bar, "bar", "", "fix bar severity (default MEDIUM)")
+	fs.BoolVar(&a.cfg.FinalPhase, "final", false, "run the one final verification round")
+	fs.StringVar(&a.cfg.Repo, "repo", "", "repository (default: the current checkout)")
+	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
+	return fs
+}
+
+// valid reports that base, head and author family are set and that the bar and format are known values.
+func (a reviewLoopArgs) valid() bool {
+	if a.cfg.Base == "" || a.cfg.Head == "" || a.cfg.AuthorFamily == "" {
+		return false
+	}
+	if a.bar != "" && !a.cfg.Bar.IsValid() {
+		return false
+	}
+	return a.format == "text" || a.format == "json"
+}
+
+func runReviewLoop(ctx context.Context, args []string, streams IO) int {
+	var a reviewLoopArgs
+	pos, code := parseFlags(newReviewLoopFlagSet(&a), args, streams, printReviewUsage)
+	if code != -1 {
+		return code
+	}
+	a.cfg.Bar = status.Severity(strings.ToUpper(a.bar))
+	if len(pos) > 0 || !a.valid() {
+		paintUsage(streams.Err, printReviewUsage)
+		return ExitUsage
+	}
+	review, err := execReviewLoop(ctx, a.cfg)
 	if err != nil {
-		return helptext.ExitCode(err)
+		return failRuntime(streams, "review loop", err)
 	}
-	if len(pos) != 3 {
-		return helptext.FailUsage("review resolve: want <ledger> <finding> fix|contest|escalate|techdebt")
+	if a.format == "json" {
+		if jsonCode := writeJSONExit(streams, review); jsonCode != ExitOK {
+			return jsonCode
+		}
+	} else {
+		formatReviewText(streams.Out, review)
 	}
-	if err := loop.ResolveFinding(pos[0], pos[1], pos[2], *cite, *span); err != nil {
-		return helptext.Fail("%v", err)
+	// Only a judged SHIP on the last round exits 0, so a caller can branch on the verdict.
+	if n := len(review.Rounds); n == 0 || review.Rounds[n-1].Verdict != status.ReviewShip {
+		return ExitRuntime
 	}
-	if _, err := fmt.Fprintf(stdout, "%s %s\n", pos[1], pos[2]); err != nil {
-		return helptext.Fail("review resolve: %v", err)
-	}
-	return 0
+	return ExitOK
 }
 
-var reviewRoundPage = helptext.Page{
-	Usage: "claude-code review round <ledger> [--format text|json|md]",
-	About: "Rounds, open and settled counts, not-run reviewers and the stop reason.",
-}
-
-// reviewRound is `review round <ledger>`: the ledger's status, or the whole ledger as JSON.
-func reviewRound(args []string, stdout io.Writer) int {
-	fs := helptext.NewFlagSet("review round", reviewRoundPage)
-	format := fs.String("format", helptext.Text, "output format: text|json|md (md writes the report file and prints its path)")
-	pos, err := helptext.ParseArgs(fs, args)
+func execReviewLoop(ctx context.Context, cfg loop.Config) (subagents.Review, error) {
+	repo, err := planRepoRoot(cfg.Repo)
 	if err != nil {
-		return helptext.ExitCode(err)
+		return subagents.Review{}, err
 	}
-	if len(pos) != 1 {
-		return helptext.FailUsage("review round: want one <ledger> id")
+	reg, closeReg, err := newDriverRegistry()
+	if err != nil {
+		return subagents.Review{}, err
 	}
-	if err := loop.ReviewRoundStatus(pos[0], *format, stdout); err != nil {
-		return helptext.Fail("%v", err)
-	}
-	return 0
+	defer closeReg()
+	cfg.Repo, cfg.StateDir = repo, paths.StateDir()
+	cfg.Querier = defaultGraphBackend()
+	cfg.Exec = reviewDispatcher{reg: reg}
+	return loop.Run(ctx, cfg)
 }
 
-func normalizeBenchArgs(args []string) []string {
-	out := make([]string, 0, len(args)+1)
-	for i, arg := range args {
-		out = append(out, arg)
-		if (arg == "--audit" || arg == "-audit") && (i+1 >= len(args) || strings.HasPrefix(args[i+1], "-")) {
-			out = append(out, "status")
+func formatReviewText(w io.Writer, review subagents.Review) {
+	head := fmt.Sprintf("review %s  %s..%s  bar: %s", review.ID, review.Base, review.Head, review.Bar)
+	fmt.Fprintln(w, truncate80(head, 80))
+	for _, round := range review.Rounds {
+		fmt.Fprintf(w, "round %d: %s  reviewers: %d  findings: %d\n",
+			round.N, round.Verdict, len(round.Reviewers), len(round.Findings))
+		for _, rr := range round.Reviewers {
+			line := fmt.Sprintf("  reviewer %-12s %-8s %s", rr.Step, rr.Status, rr.Route.Model)
+			fmt.Fprintln(w, truncate80(line, 80))
+		}
+		for _, f := range round.Findings {
+			line := fmt.Sprintf("  %-8s %s:%d  %s", f.Severity, f.File, f.Line, f.Claim)
+			fmt.Fprintln(w, truncate80(line, 80))
 		}
 	}
-	return out
 }
 
-var reviewPage = helptext.Page{
-	Usage: "claude-code review <tool> [args...]",
-	About: "Review detectors and the review-round ledger; each tool has its own flags.",
-	Commands: [][2]string{
-		{"lint", "goanalyze on packages; golangci-lint if the repo has its config"},
-		{"simplify", "complexity + quality pass (--complexity, --comments)"},
-		{"diff", "diff lines that don't trace to the task"},
-		{"pr", "a branch's changes by category, risk and review order"},
-		{"report", "pr + quality findings as one review report"},
-		{"gate", "advisory pre-commit summary of the staged change"},
-		{"scope", "files a change or path set touches, sized in bytes"},
-		{"bench", "run changed packages' benchmarks, compare with the baseline"},
-		{"resolve", "record fix, cited contest, escalate or techdebt; see -h"},
-		{"round", "a review ledger's rounds and stop reason"},
-		{"loop", "review → fix → review rounds, or the bench fix loop"},
-	},
-	Hint: "claude-code review <tool> -h lists that tool's flags.",
+// reviewFamilyAgents maps a reviewer family to the agent whose default route serves that family.
+var reviewFamilyAgents = map[string]route.AgentID{
+	"claude": route.AgentClaude,
+	"gpt":    route.AgentCodex,
+	"gemini": route.AgentGemini,
 }
 
-// cmdReview dispatches `review <tool>`.
-func cmdReview(args []string) int {
-	if len(args) > 0 && args[0] == "--concept" && helptext.WantsHelp(args[1:]) {
-		loop.ReviewConceptHelp(os.Stdout)
-		return 0
-	}
-	if len(args) == 0 || isHelpVerb(args[0]) {
-		reviewPage.Fprint(os.Stdout)
-		return 0
-	}
-	run := reviewTools[args[0]]
-	if run == nil {
-		return unknownSub("review", args[0], reviewPage)
-	}
-	return run(args[1:], os.Stdin, os.Stdout, os.Stderr)
+// reviewDispatcher runs one fresh tool-less dispatch per review prompt; safe for concurrent calls.
+type reviewDispatcher struct {
+	reg *drivers.Registry
 }
 
-// reviewToolNames lists the review detectors, derived from reviewTools so a new one is completable for free.
-func reviewToolNames() []string {
-	out := make([]string, 0, len(reviewTools))
-	for n := range reviewTools {
-		out = append(out, n)
+func (d reviewDispatcher) RunReview(ctx context.Context, p loop.ReviewPrompt) (loop.ReviewOutput, error) {
+	agent, ok := reviewFamilyAgents[p.Family]
+	if !ok {
+		return loop.ReviewOutput{}, fmt.Errorf("no agent serves reviewer family %q", p.Family)
 	}
-	slices.Sort(out)
-	return out
+	prompt := p.Instructions + "\n\n" + p.Context
+	in, err := loadPickInput(ctx, string(agent), resolveFlags{task: p.Instructions})
+	if err != nil {
+		return loop.ReviewOutput{}, err
+	}
+	plan, err := pick.Plan(in)
+	if err != nil {
+		return loop.ReviewOutput{}, err
+	}
+	res, err := runDispatch(ctx, d.reg, dispatchRun{plan: plan, workdir: p.Repo, prompt: prompt})
+	if err != nil {
+		return loop.ReviewOutput{}, err
+	}
+	out := loop.ReviewOutput{
+		Text: res.Completion.Answer, Route: res.Completion.Route, Dispatch: res.Record.ID,
+		Partial: res.Completion.Status != status.DispatchOK,
+	}
+	// The family comes from the model that actually served, so a fallback cannot pass as the asked family.
+	if meta, ok := in.Catalog.Lookup(out.Route.Model); ok {
+		out.Family = meta.Family
+	}
+	if out.Partial && res.Completion.Error != "" {
+		return out, fmt.Errorf("review dispatch %s: %s", res.Record.ID, res.Completion.Error)
+	}
+	return out, nil
 }
 
-// reviewSpec is the completion node for `review`: the detectors offer no flags, the ledger actions theirs.
-func reviewSpec() *helptext.Node {
-	sub := map[string]*helptext.Node{}
-	for _, n := range reviewToolNames() {
-		sub[n] = &helptext.Node{}
+const reviewSimplifyLine = "claude-code review simplify [<paths>...] [--base REF] [--repo R] [--format text|json]"
+
+// simplifyReport is report-only: the files checked and every cap, nesting, comment and Markdown finding.
+type simplifyReport struct {
+	Repo     string            `json:"repo"`
+	Base     string            `json:"base,omitempty"`
+	Files    []string          `json:"files"`
+	Findings []analyze.Finding `json:"findings"`
+}
+
+// runReviewSimplify checks named paths, or every file changed since the merge base with --base (tree included).
+func runReviewSimplify(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("review simplify", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	base := fs.String("base", "main", "compare the working tree with the merge base of this ref and HEAD")
+	repo := fs.String("repo", "", "repository (default: the current checkout)")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, usageLine(reviewSimplifyLine))
+	if code != -1 {
+		return code
 	}
-	sub["lint"].Flags = []helptext.Flag{helptext.Plain("base"), helptext.CompletionFormatFlag()}
-	sub["resolve"].Flags = []helptext.Flag{helptext.Plain("cite"), helptext.Plain("span")}
-	sub["round"].Flags = []helptext.Flag{helptext.ValuedFlag("format", func() []string { return []string{helptext.Text, helptext.JSON, "md"} })}
-	sub["loop"].Flags = []helptext.Flag{
-		helptext.ValuedFlag("mode", func() []string { return []string{"review", "bench"} }),
-		helptext.ValuedFlag("phase", func() []string { return []string{"other", "self", "final"} }),
-		helptext.Plain("reviewers"), helptext.BoolFlag("fix"),
-		helptext.ValuedFlag("level", func() []string { return []string{"CRITICAL", "HIGH+", "MEDIUM+", "all"} }),
-		helptext.Plain("rounds"), helptext.Plain("agent"), helptext.Plain("fixer"), helptext.BoolFlag("land"), helptext.Plain("compete"),
-		helptext.Plain("resolve-agent"), helptext.BoolFlag("uncommitted"),
-		helptext.Plain("base"), helptext.Plain("commit"), helptext.Plain("path"), helptext.Plain("pkg"),
-		helptext.Plain("concept"), helptext.Plain("lens"), helptext.BoolFlag("simplify"),
-		helptext.BoolFlag("background"), helptext.BoolFlag("dry-run"), helptext.CompletionFormatFlag(),
+	if code := checkTextJSON(streams, "review simplify", nil, *format); code != -1 {
+		return code
 	}
-	return &helptext.Node{Sub: sub}
+	root, err := planRepoRoot(*repo)
+	if err != nil {
+		return failRuntime(streams, "review simplify", err)
+	}
+	report := simplifyReport{Repo: root, Files: pos}
+	if len(pos) == 0 {
+		report.Base = *base
+		if report.Files, err = changedSinceBase(ctx, root, *base); err != nil {
+			return failRuntime(streams, "review simplify", err)
+		}
+	}
+	report.Files = nonNilSlice(report.Files)
+	if report.Findings, err = simplifyFindings(ctx, root, report.Files); err != nil {
+		return failRuntime(streams, "review simplify", err)
+	}
+	report.Findings = nonNilSlice(report.Findings)
+	if *format == "json" {
+		return writeJSONExit(streams, report)
+	}
+	fmt.Fprintf(streams.Out, "files: %d  findings: %d\n", len(report.Files), len(report.Findings))
+	for _, f := range report.Findings {
+		line := fmt.Sprintf("  %s:%d  %s [%s] %s", f.File, f.Line, f.Rule, f.Severity, f.Message)
+		fmt.Fprintln(streams.Out, truncate80(line, 80))
+	}
+	return ExitOK
+}
+
+// changedSinceBase lists tracked files that differ between the merge base and the working tree.
+func changedSinceBase(ctx context.Context, repo, base string) ([]string, error) {
+	mb, err := gitx.MergeBase(ctx, repo, base, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	return proc.GitNUL(ctx, repo, "--no-optional-locks", "diff", "--name-only", "-z",
+		"--no-ext-diff", "--no-textconv", mb, "--")
+}
+
+// simplifyFindings runs the codegraph Go quality caps per Go file and the Markdown checks over the .md files.
+func simplifyFindings(ctx context.Context, repo string, files []string) ([]analyze.Finding, error) {
+	var findings []analyze.Finding
+	var markdown []string
+	for _, file := range files {
+		abs := file
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(repo, file)
+		}
+		switch {
+		case strings.HasSuffix(file, ".go"):
+			found, err := goQualityFindings(repo, abs)
+			if err != nil {
+				return findings, err
+			}
+			findings = append(findings, found...)
+		case strings.HasSuffix(file, ".md"):
+			if _, err := os.Stat(abs); err == nil {
+				markdown = append(markdown, abs)
+			}
+		}
+	}
+	if len(markdown) == 0 {
+		return findings, nil
+	}
+	md, err := analyze.CheckMarkdown(ctx, repo, markdown, "")
+	return append(findings, md...), err
+}
+
+// goQualityFindings skips a deleted file; a parse error still reports what the partial syntax tree shows.
+func goQualityFindings(repo, abs string) ([]analyze.Finding, error) {
+	src, err := os.ReadFile(abs)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(repo, abs)
+	if err != nil {
+		rel = abs
+	}
+	rel = filepath.ToSlash(rel)
+	fset := token.NewFileSet()
+	f, _ := parser.ParseFile(fset, rel, src, parser.ParseComments)
+	lines := bytes.Count(src, []byte("\n"))
+	if len(src) > 0 && !bytes.HasSuffix(src, []byte("\n")) {
+		lines++
+	}
+	var out []analyze.Finding
+	for _, q := range extract.AnalyzeGoQuality(rel, fset, f, lines, strings.HasSuffix(rel, "_test.go")) {
+		out = append(out, analyze.Finding{File: q.File, Line: q.Line, EndLine: q.EndLine, Rule: q.Rule,
+			Severity: status.Severity(q.Severity), Message: q.Message})
+	}
+	return out, nil
 }

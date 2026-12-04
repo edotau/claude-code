@@ -1,80 +1,70 @@
 ---
 scope: harness
-when: editing hook specs, hook handlers, or safety-scan rules
 paths:
+  - "cmd/harness-hook/**"
   - "internal/hooks/**"
-  - "internal/platform/settings/hookspec.go"
+  - "internal/core/event/**"
 ---
-# Hooks System
 
-`$HOME/.claude/bin/.hookd <Event> [--<module>|--all|--async]` runs hooks; `claude-code hook <Event>` also works.
-`make compile` builds both with `bin/.build-stamp`; non-hook verbs or stamp mismatch hand over to claude-code.
-Safety treats both binaries alike.
+# Hooks (`.hookd`)
 
-Declare hooks only in `internal/platform/settings/hookspec.go` (one Spec per invocation); handlers live in
-internal/hooks. Change both, install projections, hand-edit existing Claude settings (`settings-management.md`).
-`claude-code agents sync` renders native hooks/configs; `agents sync --check` detects a stale render.
+One hook binary, `.hookd` (`cmd/harness-hook`), runs every hook module for one agent hook event. Design:
+`plans/claude-code/2026-12-04-schema-memory-hooks.md`.
 
-## Groups and the dispatcher
+## Contract
 
-`settings.Registry` defines run order; safety-edit, safety-claude-edit, web and codex are agent-only.
+- **Invocation:** `.hookd <Event>` with the agent's hook payload as JSON on stdin.
+- **Listing:** `.hookd --events` prints every event some module declares, one per line: today `SessionStart`,
+  `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SubagentStart`, `SubagentStop`, `PreCompact`, `Stop`.
+- **Registration:** `claude-code install` seeds a new `settings.json` with one `.hookd <Event>` entry per listed
+  event; an existing `settings.json` is never rewritten, so add new events there by hand
+  (`rules/settings-management.md`).
+- **Always exits 0.** A malformed payload, a module error, a panic or a module past its deadline (500 ms each,
+  `engine.DefaultTimeout`) is skipped, written to stderr as `.hookd: hook <module>: <error>` and recorded in
+  telemetry; the remaining modules still run.
+- **One JSON document on stdout**, written once at the end. A run with no effect prints `{}`.
+- **Hooks never block.** There is no `safety` module, and the reply has no `permissionDecision` field. A module
+  returns one of four actions: `allow`, `rewrite`, `context`, `notify` (`internal/core/event`).
+- **Telemetry:** one row per module run (elapsed ms, context bytes added, overrun, health word) in
+  `state/telemetry/telemetry-YYYYMMDD.jsonl`; raw error text is not stored.
 
-Group catalog and agent coverage: `docs/reference/hook-details-state.md` → Dispatcher groups and agent applicability.
+## Modules and events
 
-- One synchronous event entry reads once, budgets groups, recovers panics and merges results.
-  Module flags select one; all selects non-agent-only groups with applicability.
-- Safety runs separately so other groups cannot delay a block.
-- Async PostToolUse runs Bash plan ticks/claims after tool return; notes arrive later.
-  Keep the sync Bash matcher for dispatch hooks; install the async entry per settings-management.
-- No per-group switch or skip: declared groups run; fix a misbehaving module narrowly or delete its spec and handler.
+Run order is registration order in `cmd/harness-hook/wire.go`; a module runs only for the events it declares.
 
-Telemetry: `docs/reference/hook-details-state.md` → Dispatcher telemetry; never log command/path/brief/secrets.
+| # | Module | Events | Effect |
+| --- | --- | --- | --- |
+| 1 | `rewrite` | PreToolUse | Rewrites Bash commands through `tools/shellwrap` (`rules/rtk.md`) |
+| 2 | `guide` | UserPromptSubmit, PreToolUse | Adds matched instruction sections from `tools/instruction` |
+| 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact | Memory |
+| 4 | `spawn` | SubagentStart, SubagentStop, Stop | Adds dispatch context; reports hand-back format |
+| 5 | `filing` | PostToolUse | Reports plan naming and index findings after Write or Edit |
+| 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps and queued lanes |
+| 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output through `platform/redact` |
 
-## Applicability by agent
+`remember` injects the memory index and recall, reindexes, captures and meditates (`rules/persistent-memory.md`).
 
-`settings.SpecsFor(agent, surface)` is authoritative: native hook files, hosted headless runs, in-process plugins.
-Codex/Copilot/agy lack ask, so ask becomes deny; other hooks are advisory unless marked blocking.
+## How results combine (`internal/hooks/engine`)
 
-Native pretools block; Gemini has no rtk rewrite, Stop block means continue, post notes do not reach model.
-OpenCode hosted hooks are advisory except plugin safety; pure mode refuses bound pretool gates,
-and Stop/SessionEnd require observed tool calls. Plugin safety, placement and claim-check run before rtk;
-Claims detach; per-agent coverage is in the group reference above.
+- Each module sees the tool input as rewritten by the modules before it; on a shared key the later module wins.
+- Context text from all modules shares one 8192-byte budget (`DefaultPromptBudgetBytes`); earlier modules keep their
+  bytes and later text is cut on a rune boundary.
+- `updatedInput` is emitted only on PreToolUse, `updatedToolOutput` only on PostToolUse, and `hookSpecificOutput` only
+  for SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and SubagentStart.
 
-**Pi · plugin:** only safety-scan, through the guard's seven tools and `hook PreToolUse --pi-guard`.
-It ignores `HARNESS_HOOK_*`, normalizes Pi paths and uses canonical payload fields with agent pi.
-Only an allow response with its path runs; ask, malformed replies or errors block.
-No permission prompts/sandbox; no built-in tools. Guard load failure leaves no tools, pinned Pi version and per-dispatch
-load nonce are required, and package-added tools block; realpath matching handles symlinked run dirs.
-Bash alone reaches safety-scan; docs-placement and claim-check are not Pi modules.
+## Authoring a module
 
-| Pi | bash | edit | write | read | grep | find | ls |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Hook | Bash | Edit | Write | Read | Grep | Glob | Read |
+1. Create one package `internal/hooks/<name>` with `New(Options) event.HookHandler`; implement `Name()`, `Events()`
+   and `Handle(ctx, in) (event.HookDecision, error)`.
+2. Return `event.ActionAllow` with no effect when the event does not concern the module; honour `ctx` cancellation.
+3. Register it explicitly in `defaultHandlers` in `cmd/harness-hook/wire.go` at the position it must run; no
+   blank-import registration.
+4. Report problems as context or `systemMessage`; never add a deny, ask, block or wait (`rules/principles.md`).
+5. Verify with `go build ./...`, `go vet ./...`, `.hookd --events` and a live run:
 
-Normalize leading @, tilde and Unicode spaces; refuse file URLs/unreproducible forms.
-Judge typed and on-disk spellings. Details: `rules/agent.md` → Pi.
-
-## Event → hook matrix
-
-Budgets/thresholds/controls: `docs/reference/hook-details-state.md` → Event mechanics.
-Safety/rtk/dispatch: `docs/reference/hook-details.md`.
-`safety-scan` applies to every agent, leaves included. Full matching/exceptions:
-`docs/reference/hook-details.md` → safety-scan. Per-event hook list and spawn mod:
-`docs/reference/hook-details-state.md` → Event → hook matrix.
-
-## Authoring a gate
-
-1. Trigger on checkable transcript/file facts, never self-report.
-2. Name instructions and the evidence artifact in the block.
-3. Release only on evidence (mtime, receipt, exit).
-4. Cap Stop gates with visible fail-open. Input gates reject and allow retries.
-   Infra fails open; Blocks hooks fail closed on panic, timeout or bad payload.
-
-Test block, evidence-release and cap paths. Live probes read payloads from data files, not quoted command text;
-tally allow/ask/block. Permission rules live in settings; ask beats allow.
-
-## Hook performance and contract
-
-Automated hook work changes cost only (R27); new Blocks hooks need owner approval (R13).
-Measurement commands and implementation checklist:
-`docs/reference/hook-details-state.md` → Hook performance and contract.
+```bash
+go build -o bin/.hookd ./cmd/harness-hook
+bin/.hookd --events
+printf '%s' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}' \
+  | bin/.hookd PreToolUse
+```

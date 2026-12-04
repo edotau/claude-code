@@ -1,40 +1,36 @@
-"""Clusters and jobs: https://databricks-sdk-py.readthedocs.io/en/latest/workspace/compute/clusters.html"""
+"""Create compute and a notebook job, run it, collect task output, then terminate compute."""
 
 from databricks.sdk import WorkspaceClient
 from databricks.sdk.service import jobs
 
-w = WorkspaceClient(profile="dev")
-
-# Clusters: list, pick a runtime and node type, create and wait, start/stop.
-for c in w.clusters.list():
-    print(c.cluster_id, c.cluster_name, c.state)
-cluster = w.clusters.create_and_wait(
-    cluster_name="scratch",
-    spark_version=w.clusters.select_spark_version(latest=True, long_term_support=True),
-    node_type_id=w.clusters.select_node_type(local_disk=True, min_memory_gb=16),
+workspace = WorkspaceClient(profile="<profile>")
+clusters = list(workspace.clusters.list())
+created = workspace.clusters.create_and_wait(
+    cluster_name="<cluster name>",
+    spark_version=workspace.clusters.select_spark_version(latest=True, long_term_support=True),
+    node_type_id=workspace.clusters.select_node_type(local_disk=True, min_memory_gb=16),
     num_workers=1,
     autotermination_minutes=30,
 )
-w.clusters.ensure_cluster_is_running(cluster.cluster_id)
-w.clusters.delete(
-    cluster_id=cluster.cluster_id
-)  # terminates; permanent_delete removes it
+cluster_id = created.cluster_id
+workspace.clusters.ensure_cluster_is_running(cluster_id)
 
-# Jobs: create a notebook task on an existing cluster, run it and wait, read its output.
-job = w.jobs.create(
-    name="nightly",
+job = workspace.jobs.create(
+    name="<job name>",
     tasks=[
         jobs.Task(
-            task_key="main",
-            existing_cluster_id=cluster.cluster_id,
-            notebook_task=jobs.NotebookTask(
-                notebook_path="/Workspace/Users/me/nightly"
-            ),
+            task_key="notebook",
+            existing_cluster_id=cluster_id,
+            notebook_task=jobs.NotebookTask(notebook_path="/Workspace/<notebook path>"),
         )
     ],
 )
-run = w.jobs.run_now_and_wait(job_id=job.job_id)
-print(
-    run.state.result_state,
-    w.jobs.get_run_output(run_id=run.tasks[0].run_id).notebook_output,
-)
+completed = workspace.jobs.run_now_and_wait(job_id=job.job_id)
+result_state = completed.state.result_state if completed.state else None
+outputs = {
+    task.task_key: workspace.jobs.get_run_output(run_id=task.run_id)
+    for task in completed.tasks or []
+    if task.run_id is not None
+}
+workspace.clusters.delete(cluster_id=cluster_id)
+# Termination is not permanent deletion. The job definition remains in the workspace.

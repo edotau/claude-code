@@ -1,2 +1,0 @@
-internal/lanes/train/queue.go:writeLeaderPID	unversioned: text: the train leader pid beside its lock file, read by queuers that lose the election
-internal/lanes/train/timing.go:appendLandTiming	unversioned: jsonl: one row per landed lane with per-phase milliseconds, total and load

@@ -1,0 +1,359 @@
+// Package daemon is the loopback proxy listener: wire endpoints, /healthz, mask.sock and the proxy.json lifecycle.
+package daemon
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/servers"
+	"github.com/edotau/claude-code/internal/platform/httpx"
+	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/proxy/ladder"
+	"github.com/edotau/claude-code/internal/proxy/team"
+)
+
+const (
+	// DefaultAddr is the shared daemon's loopback address; a busy port falls back to a free loopback port.
+	DefaultAddr    = "127.0.0.1:18765"
+	defaultMaxBody = 32 << 20
+	drainTimeout   = 2 * time.Minute
+)
+
+// PlanInput is what the planner sees of one call; the body is not passed.
+type PlanInput struct {
+	Wire     route.Wire
+	Model    route.ModelID
+	Claims   auth.SessionClaims
+	Dispatch ids.DispatchID
+	Team     team.Team
+}
+
+// Planner turns a call into its try ladder; the CLI injects one built on routing/pick.
+type Planner interface {
+	Plan(ctx context.Context, in PlanInput) (route.RoutePlan, error)
+}
+
+// Walker serves one call; *ladder.Walker satisfies it.
+type Walker interface {
+	Serve(ctx context.Context, call ladder.Call, rw http.ResponseWriter) ladder.Result
+}
+
+// Sessions validates client tokens; *session.Store satisfies it.
+type Sessions interface {
+	Validate(token string) (auth.SessionClaims, error)
+	Count() int
+}
+
+// Config wires a Server; Walker, Planner and Sessions are required.
+type Config struct {
+	Addr       string
+	StateDir   string
+	Walker     Walker
+	Planner    Planner
+	Sessions   Sessions
+	Teams      *team.Teams
+	Leases     servers.LeaseManager // C13: the opencode pool, injected; nil when none
+	Mask       *MaskServer
+	ExeHash    string
+	BuildStamp string
+	MaxBody    int64
+	Logf       func(format string, args ...any)
+}
+
+// Server is one running daemon.
+type Server struct {
+	cfg      Config
+	started  time.Time
+	ln       net.Listener
+	http     *http.Server
+	inflight atomic.Int64
+	status   atomic.Value // servers.ServerStatus
+	once     sync.Once
+}
+
+// New validates cfg; it binds nothing until Listen.
+func New(cfg Config) (*Server, error) {
+	if cfg.Walker == nil || cfg.Planner == nil || cfg.Sessions == nil {
+		return nil, errors.New("daemon: server needs a walker, a planner and sessions")
+	}
+	if cfg.Addr == "" {
+		cfg.Addr = DefaultAddr
+	}
+	if cfg.MaxBody <= 0 {
+		cfg.MaxBody = defaultMaxBody
+	}
+	if cfg.Logf == nil {
+		cfg.Logf = func(string, ...any) {}
+	}
+	s := &Server{cfg: cfg}
+	s.status.Store(servers.ServerSpawning)
+	return s, nil
+}
+
+// Listen binds the configured loopback address, falling back to a free loopback port when it is busy.
+func (s *Server) Listen(ctx context.Context) error {
+	host, _, err := net.SplitHostPort(s.cfg.Addr)
+	if err != nil || (host != "127.0.0.1" && host != "::1" && host != "localhost") {
+		return fmt.Errorf("daemon: %q is not a loopback address", s.cfg.Addr)
+	}
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", s.cfg.Addr)
+	if err != nil {
+		s.cfg.Logf("proxy: %s busy (%v); using a free loopback port", s.cfg.Addr, err)
+		ln, err = lc.Listen(ctx, "tcp", net.JoinHostPort(host, "0"))
+	}
+	if err != nil {
+		return fmt.Errorf("daemon: listen: %w", err)
+	}
+	s.ln = ln
+	return nil
+}
+
+// Addr is the bound host:port; empty before Listen.
+func (s *Server) Addr() string {
+	if s.ln == nil {
+		return ""
+	}
+	return s.ln.Addr().String()
+}
+
+// Serve writes proxy.json, serves until ctx ends, lets active streams finish, then removes the record.
+func (s *Server) Serve(ctx context.Context) error {
+	if s.ln == nil {
+		if err := s.Listen(ctx); err != nil {
+			return err
+		}
+	}
+	s.started = time.Now().UTC()
+	s.http = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 30 * time.Second}
+	errc := make(chan error, 1)
+	go func() { errc <- s.http.Serve(s.ln) }()
+	if err := s.startMask(ctx); err != nil {
+		_ = s.http.Close()
+		return err
+	}
+	s.status.Store(servers.ServerUp)
+	if err := s.writeState(); err != nil {
+		s.cfg.Logf("proxy: write state: %v", err)
+	}
+	select {
+	case <-ctx.Done():
+	case err := <-errc:
+		s.cleanup()
+		return err
+	}
+	return s.shutdown()
+}
+
+func (s *Server) startMask(ctx context.Context) error {
+	if s.cfg.Mask == nil {
+		return nil
+	}
+	if err := s.cfg.Mask.Listen(ctx); err != nil {
+		return fmt.Errorf("daemon: mask.sock: %w", err)
+	}
+	go func() {
+		if err := s.cfg.Mask.Serve(); err != nil {
+			s.cfg.Logf("proxy: mask.sock stopped: %v", err)
+		}
+	}()
+	return nil
+}
+
+func (s *Server) shutdown() error {
+	s.status.Store(servers.ServerRetiring)
+	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+	defer cancel()
+	err := s.http.Shutdown(ctx)
+	s.cleanup()
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
+}
+
+func (s *Server) cleanup() {
+	s.once.Do(func() {
+		s.status.Store(servers.ServerDown)
+		if s.cfg.Mask != nil {
+			_ = s.cfg.Mask.Close()
+		}
+		if s.cfg.StateDir != "" {
+			removeState(s.cfg.StateDir)
+		}
+	})
+}
+
+// Handler admits loopback Host headers, then routes /healthz and the wire endpoints, optionally tagged (splitDispatch).
+func (s *Server) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !httpx.IsLoopbackHost(r.Host) {
+			http.Error(w, "loopback host required", http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
+			s.serveHealth(w, r)
+			return
+		}
+		dispatch, rest := splitDispatch(r.URL.Path)
+		wire, model, stream, ok := wireOf(rest)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.serveCall(w, r, callShape{wire: wire, model: model, stream: stream, dispatch: dispatch})
+	})
+}
+
+type callShape struct {
+	wire     route.Wire
+	model    route.ModelID
+	stream   bool
+	dispatch ids.DispatchID
+}
+
+// splitDispatch strips an optional /p/<profile> segment, which the ladder does not read, then a leading /d/<tag>.
+func splitDispatch(path string) (ids.DispatchID, string) {
+	if _, tail, ok := cutSegment(path, "/p/"); ok {
+		path = tail
+	}
+	tag, tail, ok := cutSegment(path, "/d/")
+	if !ok {
+		return "", path
+	}
+	return ids.DispatchID(tag), tail
+}
+
+// cutSegment splits <prefix><value>/<tail> into value and /<tail>; an empty value or missing tail is no match.
+func cutSegment(path, prefix string) (value, tail string, ok bool) {
+	rest, ok := strings.CutPrefix(path, prefix)
+	if !ok {
+		return "", "", false
+	}
+	value, tail, found := strings.Cut(rest, "/")
+	if !found || value == "" {
+		return "", "", false
+	}
+	return value, "/" + tail, true
+}
+
+// wireOf maps a path to its wire; Gemini carries model and streaming in the path.
+func wireOf(path string) (route.Wire, route.ModelID, bool, bool) {
+	switch path {
+	case "/v1/messages":
+		return route.WireAnthropic, "", false, true
+	case "/v1/chat/completions":
+		return route.WireOpenAI, "", false, true
+	case "/v1/responses":
+		return route.WireResponses, "", false, true
+	}
+	rest, ok := strings.CutPrefix(path, "/v1beta/models/")
+	if !ok {
+		return "", "", false, false
+	}
+	model, method, found := strings.Cut(rest, ":")
+	if !found || model == "" {
+		return "", "", false, false
+	}
+	switch method {
+	case "generateContent":
+		return route.WireGemini, route.ModelID(model), false, true
+	case "streamGenerateContent":
+		return route.WireGemini, route.ModelID(model), true, true
+	}
+	return "", "", false, false
+}
+
+func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callShape) {
+	if s.status.Load() != servers.ServerUp {
+		http.Error(w, "proxy is draining", http.StatusServiceUnavailable)
+		return
+	}
+	s.inflight.Add(1)
+	defer s.inflight.Add(-1)
+	claims, err := s.cfg.Sessions.Validate(clientToken(r))
+	if err != nil {
+		http.Error(w, "invalid or missing session token", http.StatusUnauthorized)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, s.cfg.MaxBody+1))
+	if err != nil || int64(len(body)) > s.cfg.MaxBody {
+		http.Error(w, "request body unreadable or too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	call, in := s.callOf(r, shape, claims, body)
+	plan, err := s.cfg.Planner.Plan(r.Context(), in)
+	if err != nil {
+		http.Error(w, "no route: "+err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	call.Plan = plan
+	res := s.cfg.Walker.Serve(r.Context(), call, w)
+	if s.cfg.Teams != nil {
+		s.cfg.Teams.Charge(in.Team.Name, res.Usage.TotalTokens())
+	}
+}
+
+func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionClaims, body []byte) (ladder.Call, PlanInput) {
+	var peek struct {
+		Model  string `json:"model"`
+		Stream bool   `json:"stream"`
+	}
+	_ = json.Unmarshal(body, &peek)
+	model, stream := shape.model, shape.stream
+	if shape.wire != route.WireGemini {
+		model, stream = route.ModelID(peek.Model), peek.Stream
+	}
+	dispatch := shape.dispatch
+	if dispatch == "" {
+		dispatch = ids.DispatchID(claims.Dispatch)
+	}
+	in := PlanInput{Wire: shape.wire, Model: model, Claims: claims, Dispatch: dispatch}
+	if s.cfg.Teams != nil {
+		kind := team.Of(team.Facts{Interactive: dispatch == ""})
+		in.Team = s.cfg.Teams.For(kind)
+	}
+	call := ladder.Call{
+		ID: newCallID(), Wire: shape.wire, Body: body, Header: r.Header.Clone(), Stream: stream,
+		Agent: claims.Agent, Dispatch: dispatch, Session: claims.Nonce,
+	}
+	return call, in
+}
+
+// clientToken reads the cct_ token from Authorization, x-api-key, x-goog-api-key or Gemini's key query.
+func clientToken(r *http.Request) string {
+	if v, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		return strings.TrimSpace(v)
+	}
+	for _, name := range []string{"x-api-key", "x-goog-api-key"} {
+		if v := r.Header.Get(name); v != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return r.URL.Query().Get("key")
+}
+
+// newCallID is call-<stamp>-<6hex>, sortable by time like DispatchID.
+func newCallID() string {
+	buf := make([]byte, 3)
+	_, _ = rand.Read(buf)
+	return "call-" + time.Now().UTC().Format("20060102T150405.000") + "-" + hex.EncodeToString(buf)
+}

@@ -1,40 +1,44 @@
-# Brainstorm: lens review of an idea
+# Brainstorm: stress-test an idea
 
-Use it for an idea with no plan yet ("brainstorm", "half-baked idea", "stress-test this idea"). Go runs the default
-concept lenses (`--lens all`) as parallel asks and files the findings in the review ledger; the model only writes
-findings.
+Use it for an idea with no plan yet ("brainstorm", "half-baked idea", "stress-test this idea"). The output is a
+concept file and a list of settled findings that the `Plan` agent (`agents/Plan.md`) turns into a plan.
 
 ## Ask the owner first
 
 1. What is the problem, and who feels it?
-2. Who or what consumes the result (a person, a hook, an agent, another verb)?
+2. Who or what consumes the result (a person, a hook, an agent, another command)?
 3. What are the hard constraints?
 4. What is out of scope?
 5. How is it handled today, and why does that fail?
 6. How will success be measured?
 
+Answers the code or the memory bank can give are not questions: read them first (`claude-code graph symbol <name>`,
+`claude-code memory recall <terms>`) and ask only about intent.
+
 ## The concept file
 
-Write the answers to a file in the plan home (`rules/documentation.md` → Placement) with these six headings
-(any level, any case):
-Problem, Consumer, Constraints, Out of scope, Today, Success. For default concept lenses, Go refuses a file missing
-one before any model call (exit 2, naming them).
+Write the answers to a draft in the drafts directory (`claude-code paths plans` prints it) with six headings:
+Problem, Consumer, Constraints, Out of scope, Today, Success. Name it `YYYY-MM-DD-<slug>.md`. A missing heading means
+the idea is not ready for a review.
 
-## Run
+## Lenses
 
-```bash
-claude-code gemini review --concept <file> --lens all --round new --format plan
-```
+Review the concept once per lens, as a fresh reader who has only the file. Run them as separate passes, or hand each
+to a reviewer with `claude-code agents dispatch`; every lens ends with findings, not edits.
 
-`claude-code review loop --concept <file>` manages the multi-round concept loop (reviewer: Pi).
-`--lens` takes ids from `internal/assets/brief/lenses.json` as a comma list
-or `all` (the default concept lenses). Lenses marked `any_file` run only by name, on any Markdown file, without
-the heading check.
-A lens that fails twice is recorded `not run`; the round is not clean. Finding ids read `gemini/contrarian-1-2`.
-The read-only review tool gate refuses a lens a write.
+| Lens | Question it asks |
+| --- | --- |
+| Contrarian | What if the problem is mis-stated or not worth solving? |
+| Simplifier | What is the smallest thing that meets Success? Which part can be dropped? |
+| Existing | What in the code graph, the memory bank or a vendor tool already does this? |
+| Failure | How does it fail, and who finds out first? |
+| Cost | What does it add to run, maintain and explain? |
+
+Check the Existing lens with evidence: `claude-code graph symbol`, `claude-code graph dependents` and
+`claude-code memory recall`. A lens that finds nothing says so in one line.
 
 ## Triage and hand-off
 
-Settle each finding with `claude-code review resolve` (`fix`, `contest --cite path:line` or `escalate`), then run
-`--round <ledger id>` again; settled findings are not raised twice. `--format plan` prints the Context, Approaches
-stubs and open Decisions of `docs/templates/plan.md`: give it to the `Plan` agent, who completes each `[STUB]`.
+Settle each finding as fix (change the concept), contest (cite `file:line` or a source) or escalate (an owner
+decision with your recommendation). Do not raise a settled finding again. Then give the concept file and the settled
+findings to the `Plan` agent, which files the dated plan in `docs/templates/plan.md` shape.

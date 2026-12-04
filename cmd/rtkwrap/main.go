@@ -1,10 +1,12 @@
-// Command rtkwrap is Pi's rtk shim: each internal/rtkwrap Dir entry links here and argv[0] names the command.
+// Command .rtkwrap is the PATH shim that puts rtk in front of agent tool-shell commands when the rule table says so.
 package main
 
 import (
 	"os"
 
-	"github.com/edotau/claude-code/internal/platform/rtkwrap"
+	"github.com/edotau/claude-code/internal/tools/shellwrap/shim"
 )
 
-func main() { os.Exit(rtkwrap.Main(os.Args)) }
+func main() {
+	os.Exit(shim.Main(os.Args))
+}

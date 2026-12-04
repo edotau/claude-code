@@ -1,8 +1,13 @@
-//go:build !linux && !darwin
+//go:build !darwin && !linux
 
 package proc
 
-import "net"
+import (
+	"fmt"
+	"net"
+	"runtime"
+)
 
-// PeerUID has no portable form here; the socket's 0600 mode in the 0700 dispatch dir is the only guard.
-func PeerUID(*net.UnixConn) (uint32, error) { return 0, ErrPeerUnsupported }
+func PeerUID(conn *net.UnixConn) (int, error) {
+	return -1, fmt.Errorf("peer credentials unsupported on %s", runtime.GOOS)
+}

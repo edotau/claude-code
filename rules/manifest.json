@@ -1,269 +1,291 @@
 {
-  "version": 1,
+  "schema": 2,
   "enabled": true,
   "budgets": {
-    "main_chars": 4000,
-    "brief_chars": 4000,
-    "path_chars": 9000,
-    "max_sections": 6
+    "prompt": { "bytes": 4000 },
+    "brief": { "bytes": 4000 },
+    "path": { "bytes": 9000 },
+    "command": { "bytes": 9000 },
+    "search": { "bytes": 9000 }
   },
   "sources": [
     {
-      "glob": "docs/reference/languages.md",
-      "tier": "path-only",
+      "glob": "CLAUDE.md",
+      "tier": "core",
       "scope": "global",
-      "priority": 90
-    },
-    {
-      "glob": "docs/reference/network.md",
-      "tier": "path-only",
-      "scope": "global",
-      "priority": 85
-    },
-    {
-      "glob": "docs/reference/prompt-sources.md",
-      "tier": "path-only",
-      "scope": "global",
-      "priority": 80
-    },
-    {
-      "glob": "docs/reference/memory-details.md",
-      "tier": "path-only",
-      "scope": "global",
-      "priority": 85
-    },
-    {
-      "glob": "docs/reference/settings-details.md",
-      "tier": "path-only",
-      "scope": "global",
-      "priority": 85
-    },
-    {
-      "glob": "docs/reference/proxy-and-databricks.md",
-      "tier": "path-only",
-      "scope": "global",
-      "priority": 85
+      "priority": 100
     },
     {
       "glob": "rules/*.md",
       "tier": "path",
       "scope": "global",
-      "priority": 80,
-      "native": true
-    },
-    {
-      "glob": "skills/tailscale/**/*.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 60,
-      "domain": ["tailscale", "tailnet", "tsnet", "magicdns", "derp", "funnel", "headscale", "aperture", "wireguard", "exit node", "subnet router", "taildrop"]
-    },
-    {
-      "glob": "skills/dbx-expert/**/*.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 60,
-      "domain": ["databricks", "dbx", "unity catalog", "warehouse", "cluster", "serving endpoint", "service principal", "spark", "delta", "bundle", "m2m", "u2m"]
-    },
-    {
-      "glob": "skills/web-explorer/**/*.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 60,
-      "domain": ["web", "online", "search online", "tavily", "url", "website", "webpage", "crawl", "research", "latest", "docs site"]
-    },
-    {
-      "glob": "skills/network-browser/**/*.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 60,
-      "domain": ["browser", "chrome", "screenshot", "open link", "open url", "tab", "click"]
-    },
-    {
-      "glob": "skills/magnitude/**/*.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 60,
-      "domain": ["magnitude", "local model", "local inference", "gguf", "llama"]
-    },
-    {
-      "glob": "skills/evaluate-code/SKILL.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 70,
-      "domain": ["review", "reviews", "reviewer", "audit", "judge", "diff", "pr", "verdict", "techdebt", "tech debt", "lint", "complexity", "findings", "ledger", "ship"]
-    },
-    {
-      "glob": "skills/subagent-workflows/SKILL.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 70,
-      "domain": ["dispatch", "agent", "agents", "subagent", "subagents", "fan out", "fan-out", "lane", "lanes", "brief", "wave", "waves", "leaf", "leaves", "swarm", "delegate", "parallel", "workflow", "handback", "hand back"]
-    },
-    {
-      "glob": "skills/problem-solving/SKILL.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 70,
-      "domain": ["fix", "bug", "bugs", "debug", "plan", "loop", "brainstorm", "verify", "task", "issue", "broken", "failing", "investigate", "root cause", "spec"]
-    },
-    {
-      "glob": "skills/simplify/SKILL.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 70,
-      "domain": ["simplify", "simplification", "clean up", "cleanup", "tighten", "refactor", "dead code", "duplicate", "duplication"]
-    },
-    {
-      "glob": "skills/golang/SKILL.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 70,
-      "domain": ["go", "golang", "goroutine", "goroutines", "gofmt", "vet", "channel", "context", "module", "benchmark"]
-    },
-    {
-      "glob": "skills/using-git-worktrees/**/*.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 60,
-      "domain": ["worktree", "worktrees", "lane", "lanes", "branch", "branches", "land", "landing", "collapse", "git", "checkout"]
+      "priority": 85
     },
     {
       "glob": "skills/*/SKILL.md",
       "tier": "recall",
       "scope": "global",
-      "priority": 70,
+      "priority": 75,
       "exclude": ["skills/synced/**"]
-    },
-    {
-      "glob": "skills/*/references/*.md",
-      "tier": "recall",
-      "scope": "global",
-      "priority": 60,
-      "exclude": ["skills/synced/**", "skills/golang/references/**", "skills/evaluate-code/references/**",
-        "skills/subagent-workflows/references/**",
-        "skills/problem-solving/references/**"]
     }
   ],
-  "role_topics": {
-    "implementer": ["verify", "simplify", "coding-style", "go", "quality"],
-    "researcher": ["package-contracts", "explore", "architecture", "index"],
-    "plan-reviewer": ["task-review", "evaluate-code", "plan", "verdicts"],
-    "lane-leaf": ["worktrees", "verify", "lane-orchestrator", "coding-style"],
-    "sub-orchestrator": ["package-contracts", "lane-orchestrator", "dispatch", "subagent-workflows"]
-  },
   "overrides": {
-    "rules/documentation.md": { "domain": ["doc", "docs", "readme", "markdown", "plan", "plans", "report", "documentation"] },
-    "docs/reference/network.md": {
-      "scope": "harness",
-      "paths": ["internal/remote/network/**", "internal/platform/clipboard/**", "internal/dev/setup/**"],
-      "domain": ["network", "browser", "ssh", "tailscale", "remote", "host", "wsl", "clipboard", "cert", "pki", "mcp", "web"]
+    "rules/principles.md": {
+      "tier": "core",
+      "scope": "global",
+      "priority": 100
     },
-    "docs/reference/prompt-sources.md": {
-      "scope": "harness",
-      "paths": ["agents/**", "commands/**", "internal/assets/agent/**", "internal/assets/brief/**"],
-      "domain": ["prompt", "template", "render", "relay"]
+    "rules/quality.md": {
+      "tier": "core",
+      "scope": "global",
+      "priority": 100
     },
-    "docs/reference/memory-details.md": {
-      "scope": "harness",
-      "paths": ["internal/memory/**"],
-      "domain": ["memory", "bank", "dream", "handoff", "shadow", "compact"]
+    "rules/rtk.md": {
+      "tier": "core",
+      "scope": "global",
+      "priority": 95,
+      "paths": [
+        "internal/tools/shellwrap/**",
+        "internal/platform/shell/**",
+        "internal/assets/shell/**",
+        "cmd/rtkwrap/**"
+      ]
     },
-    "docs/reference/settings-details.md": {
-      "scope": "harness",
-      "paths": ["internal/platform/settings/**", "internal/routing/agentconfig/*.go", "**/settings.json"],
-      "domain": ["fullscreen", "mouse", "scroll", "selection", "statusline"]
-    },
-    "docs/reference/proxy-and-databricks.md": {
-      "scope": "harness",
-      "domain": ["proxy", "databricks", "gemini", "advisor", "jev", "session token", "spend cap", "catalog"]
-    },
-    "rules/change-protocol.md": { "domain": ["rule", "rules", "skill", "skills", "agent", "agents", "command", "commands", "hook", "hooks", "prompt", "template", "manifest", "index"] },
-    "rules/overlay.md": { "domain": ["overlay", "overlays"] },
-    "rules/principles.md": { "tier": "core", "priority": 100 },
-    "rules/quality.md": { "tier": "core", "priority": 100 },
-    "rules/rtk.md": { "tier": "core", "priority": 100 },
-    "rules/standing-requirements.md": { "tier": "core", "priority": 100 },
-    "docs/reference/languages.md": {
-      "sections": {
-        "Go": { "paths": ["internal/**/*.go", "cmd/claude-code/**"], "scope": "harness" },
-        "Python": { "paths": ["**/*.py", "**/*.pyi"] },
-        "TypeScript": {
-          "paths": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/package.json", "**/vitest.config.*"]
-        }
-      }
-    },
-    "rules/testing-guidelines.md": {
-      "domain": ["test", "tests", "testing", "flaky", "fixture", "fixtures", "coverage", "regression", "bench", "benchmark"],
+    "rules/codegraph.md": {
       "tier": "path",
-      "priority": 100,
-      "tags": ["testing", "head-test", "live-check", "fixtures", "repair"]
-    },
-    "rules/providers.md": {
-      "domain": ["provider", "providers", "model", "models", "profile", "profiles", "route", "routing", "databricks", "alias", "fallback", "catalog"],
-      "tags": ["providers", "models", "routing", "fallback", "databricks", "catalog", "aliases"]
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/assets/layers.toml",
+        "layers.toml",
+        "internal/core/graph/**",
+        "internal/tools/codegraph/**",
+        "internal/cli/graph.go",
+        "internal/cli/wire.go",
+        "docs/reference/layers.md"
+      ]
     },
     "rules/credentials-proxy.md": {
-      "domain": ["credential", "credentials", "secret", "secrets", "vault", "token", "tokens", "proxy", "oauth", "login", "auth"],
-      "tags": ["vault", "secrets", "proxy", "auth", "oauth", "tokens", "databricks"]
-    },
-    "rules/agent.md": {
-      "domain": ["agent", "agents", "dispatch", "pi", "codex", "copilot", "gemini", "opencode", "coworker", "runner", "subagent"],
-      "tags": ["agents", "overlay", "pi", "codemode", "dispatch", "coworker", "relay", "runner"]
-    },
-    "rules/workflow-tree.md": {
-      "domain": ["land", "landing", "lands", "worktree", "worktrees", "lane", "lanes", "push", "commit", "commits", "branch", "merge", "rebase", "collector", "partition", "git"],
-      "tags": ["worktree", "lane", "land", "collapse", "partition", "swarm", "push", "audit"]
-    },
-    "rules/hooks.md": {
-      "domain": ["hook", "hooks", "safety", "rtk", "guard", "hookspec", "guidance", "recall", "inject", "injection"],
-      "tags": ["hooks", "safety-scan", "rtk-rewrite", "dispatch-effort", "hookspec", "guidance"]
-    },
-    "rules/settings-management.md": {
-      "domain": ["settings", "install", "configure", "config", "setup", "vscode"],
-      "tags": ["settings", "install", "configure", "fmt", "restore"]
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/store/vault/**",
+        "internal/provider/**",
+        "internal/proxy/**",
+        "internal/hooks/**",
+        "internal/ops/**",
+        "internal/platform/redact/**",
+        "internal/core/reach/**",
+        "internal/cli/vault.go",
+        "internal/cli/gateway.go"
+      ]
     },
     "rules/persistent-memory.md": {
-      "domain": ["memory", "bank", "dream", "handoff", "remember"],
-      "tags": ["memory", "recall", "bank", "dream", "extract", "shadow", "handoff"]
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/bank/**",
+        "internal/core/memo/**",
+        "internal/cli/memory.go",
+        "internal/hooks/remember/**",
+        "memory/**"
+      ]
+    },
+    "rules/workflow-tree.md": {
+      "tier": "path",
+      "scope": "global",
+      "priority": 90,
+      "paths": [
+        "internal/flow/**",
+        "internal/platform/paths/**",
+        "internal/cli/paths.go",
+        "plans/**",
+        "docs/templates/plan.md",
+        "skills/codegraph/**"
+      ]
+    },
+    "rules/testing-guidelines.md": {
+      "tier": "path",
+      "scope": "global",
+      "priority": 90,
+      "paths": [
+        "**/*_test.go",
+        "**/test_*.py",
+        "**/*_test.py",
+        "**/*.test.ts",
+        "**/*.spec.ts",
+        "**/tests/**",
+        "**/testdata/**"
+      ]
+    },
+    "rules/providers.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/provider/**",
+        "internal/core/route/**",
+        "internal/core/reach/**",
+        "internal/assets/providers/**",
+        "internal/assets/routing/**",
+        "internal/assets/capabilities/**",
+        "internal/assets/prices/**",
+        "internal/cli/gateway.go",
+        "internal/ops/databricks/**"
+      ]
+    },
+    "rules/hooks.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "cmd/harness-hook/**",
+        "internal/hooks/**",
+        "internal/core/event/**"
+      ]
+    },
+    "rules/settings-management.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/ops/install/**",
+        "internal/ops/configure/**",
+        "internal/ops/vscode/**",
+        "internal/ops/desktop/**",
+        "internal/cli/install.go",
+        "internal/cli/configure.go",
+        "Makefile"
+      ]
+    },
+    "rules/agent.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "internal/core/subagents/**",
+        "internal/driver/**",
+        "internal/dispatch/**",
+        "mods/**",
+        "internal/cli/agents.go"
+      ]
+    },
+    "rules/documentation.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 90,
+      "paths": [
+        "docs/**",
+        "plans/**",
+        "CLAUDE.md",
+        "AGENTS.md",
+        "README.md",
+        "internal/hooks/filing/**"
+      ]
+    },
+    "rules/standing-requirements.md": {
+      "tier": "core",
+      "scope": "global",
+      "priority": 95
     },
     "skills/evaluate-code/SKILL.md": {
-      "tags": ["review", "review-loop", "r28", "fix-bar", "verdict", "diff", "audit", "techdebt"]
+      "tier": "recall",
+      "scope": "global",
+      "priority": 80,
+      "paths": [
+        "internal/flow/review/**",
+        "skills/evaluate-code/**",
+        "commands/review.md"
+      ]
     },
-    "skills/problem-solving/references/verify.md": {
-      "tags": ["verify", "lint", "static-checks", "gates", "ide-diagnostics", "suppression"]
-    },
-    "skills/subagent-workflows/references/dispatch-policy-details.md": {
-      "tags": ["dispatch", "overlay", "codemode", "rtk", "r20", "r23", "r34", "r38", "r40"]
-    },
-    "skills/subagent-workflows/references/lane-orchestrator.md": {
-      "tags": ["lanes", "waves", "dispatch-table", "hot-file", "unit-files", "broken-tests", "r29"]
+    "skills/codegraph/SKILL.md": {
+      "tier": "recall",
+      "scope": "global",
+      "priority": 80,
+      "paths": [
+        "internal/tools/codegraph/**",
+        "internal/core/graph/**",
+        "internal/flow/lane/**",
+        "internal/flow/coord/**",
+        "skills/codegraph/**"
+      ]
     }
   },
   "triggers": [
-    { "commands": ["git commit", "git push", "claude-code worktree land", "claude-code worktree commit"],
-      "sections": ["rules/workflow-tree.md#LAST-MILE"] },
-    { "commands": ["go test"],
-      "sections": ["rules/testing-guidelines.md#Live first, then tests"] },
-    { "commands": ["claude-code index --write", "claude-code agents sync"],
-      "sections": ["rules/change-protocol.md#Impact Checklist"] }
-  ],
-  "migrations": [
-    {"from": "rules/harness/agent.md", "to": "rules/agent.md", "note": "flatten rules/"},
-    {"from": "rules/harness/change-protocol.md", "to": "rules/change-protocol.md", "note": "flatten rules/"},
-    {"from": "rules/harness/credentials-proxy.md", "to": "rules/credentials-proxy.md", "note": "flatten rules/"},
-    {"from": "rules/harness/documentation.md", "to": "rules/documentation.md", "note": "flatten rules/"},
-    {"from": "rules/harness/hooks.md", "to": "rules/hooks.md", "note": "flatten rules/"},
-    {"from": "rules/harness/network.md", "to": "rules/network.md", "note": "flatten rules/"},
-    {"from": "rules/harness/persistent-memory.md", "to": "rules/persistent-memory.md", "note": "flatten rules/"},
-    {"from": "rules/harness/providers.md", "to": "rules/providers.md", "note": "flatten rules/"},
-    {"from": "rules/harness/settings-management.md", "to": "rules/settings-management.md", "note": "flatten rules/"},
-    {"from": "rules/harness/workflow-tree.md", "to": "rules/workflow-tree.md", "note": "flatten rules/"},
-    {"from": "rules/standards/principles.md", "to": "rules/principles.md", "note": "flatten rules/"},
-    {"from": "rules/standards/quality.md", "to": "rules/quality.md", "note": "flatten rules/"},
-    {"from": "rules/standards/rtk.md", "to": "rules/rtk.md", "note": "flatten rules/"},
-    {"from": "rules/standards/standing-requirements.md", "to": "rules/standing-requirements.md", "note": "flatten rules/"},
-    {"from": "rules/standards/testing-guidelines.md", "to": "rules/testing-guidelines.md", "note": "flatten rules/"},
-    {"from": "rules/network.md", "to": "docs/reference/network.md", "note": "network guidance moved to docs/reference"}
+    {
+      "commands": [
+        "git commit",
+        "git push",
+        "git worktree",
+        "claude-code paths plans"
+      ],
+      "sections": [
+        "rules/workflow-tree.md#LAST-MILE",
+        "rules/workflow-tree.md#Worktree Lanes & Speculative Merge Train (`internal/flow/lane`)"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code graph",
+        "make docs"
+      ],
+      "sections": [
+        "rules/codegraph.md#Commands",
+        "rules/codegraph.md#Tiers and rules"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code vault",
+        "claude-code gateway",
+        "claude-code doctor mask"
+      ],
+      "sections": [
+        "rules/credentials-proxy.md#Vault (`store/vault` and `claude-code vault`)",
+        "rules/credentials-proxy.md#Masking (`hooks/mask` and `doctor mask`)",
+        "rules/credentials-proxy.md#Loopback Proxy (`claude-code gateway`)"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code memory"
+      ],
+      "sections": [
+        "rules/persistent-memory.md#Co-Primary SQLite Store (`state/memory/memory.db`)",
+        "rules/persistent-memory.md#CLI Verbs (`claude-code memory`)"
+      ]
+    },
+    {
+      "commands": [
+        "go build",
+        "go vet",
+        "make compile",
+        "make vet"
+      ],
+      "sections": [
+        "rules/quality.md#Code Quality Checklist",
+        "rules/quality.md#Verification Order"
+      ]
+    },
+    {
+      "commands": [
+        "rtk",
+        "git grep"
+      ],
+      "sections": [
+        "rules/rtk.md#Prefixed Commands and S3 Uncut Output",
+        "rules/rtk.md#Code Search"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code index"
+      ],
+      "sections": [
+        "rules/principles.md#Code changes"
+      ]
+    }
   ]
 }

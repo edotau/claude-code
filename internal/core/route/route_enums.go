@@ -1,0 +1,160 @@
+package route
+
+// Runner identifies the execution mechanism, independently of the agent and wire dialect.
+type Runner string
+
+// Concrete runners, plus the request-only auto selector.
+const (
+	RunnerCLI   Runner = "cli"
+	RunnerPi    Runner = "pi"
+	RunnerServe Runner = "serve"
+	RunnerSDK   Runner = "sdk"
+	RunnerHTTP  Runner = "http"
+	RunnerAuto  Runner = "auto"
+)
+
+// Valid reports a concrete runner; auto is accepted only by request validation.
+func (r Runner) Valid() bool {
+	switch r {
+	case RunnerCLI, RunnerPi, RunnerServe, RunnerSDK, RunnerHTTP:
+		return true
+	}
+	return false
+}
+
+// Wire names a model API dialect; serving is a Surface, not a wire.
+type Wire string
+
+// Supported wire dialects.
+const (
+	WireAnthropic   Wire = "anthropic"
+	WireOpenAI      Wire = "openai"
+	WireResponses   Wire = "responses"
+	WireGemini      Wire = "gemini"
+	WireInvocations Wire = "invocations"
+)
+
+// Valid reports one of the five dialects.
+func (w Wire) Valid() bool {
+	switch w {
+	case WireAnthropic, WireOpenAI, WireResponses, WireGemini, WireInvocations:
+		return true
+	}
+	return false
+}
+
+// Surface identifies the endpoint surface rather than its message encoding.
+type Surface string
+
+// Endpoint surfaces.
+const (
+	SurfaceServing Surface = "serving"
+	SurfaceDirect  Surface = "direct"
+	SurfaceProxy   Surface = "proxy"
+	SurfaceCLI     Surface = "cli"
+)
+
+// Valid reports a known surface.
+func (s Surface) Valid() bool {
+	switch s {
+	case SurfaceServing, SurfaceDirect, SurfaceProxy, SurfaceCLI:
+		return true
+	}
+	return false
+}
+
+// Tier describes the requested reasoning class, not a model alias.
+type Tier string
+
+// Routing tiers, from fast work to the strongest served model.
+const (
+	TierFast     Tier = "fast"
+	TierStandard Tier = "standard"
+	TierDeep     Tier = "deep"
+	TierFrontier Tier = "frontier"
+)
+
+// Valid reports one of the four tiers.
+func (t Tier) Valid() bool {
+	return t == TierFast || t == TierStandard || t == TierDeep || t == TierFrontier
+}
+
+// Effort is the harness reasoning scale; vendor-specific clamping happens outside core.
+type Effort string
+
+// Reasoning efforts.
+const (
+	EffortMinimal Effort = "minimal"
+	EffortLow     Effort = "low"
+	EffortMedium  Effort = "medium"
+	EffortHigh    Effort = "high"
+	EffortXHigh   Effort = "xhigh"
+)
+
+// Valid reports one of the five effort levels.
+func (e Effort) Valid() bool {
+	switch e {
+	case EffortMinimal, EffortLow, EffortMedium, EffortHigh, EffortXHigh:
+		return true
+	}
+	return false
+}
+
+// FallbackMode describes which dispatch hops a request asks the planner to consider.
+type FallbackMode string
+
+// Fallback modes; the zero value leaves the choice to the request's defaults.
+const (
+	FallbackNone   FallbackMode = "none"
+	FallbackPin    FallbackMode = "pin"
+	FallbackAgents FallbackMode = "agents"
+	FallbackAll    FallbackMode = "all"
+)
+
+// Valid reports a concrete fallback mode.
+func (f FallbackMode) Valid() bool {
+	return f == FallbackNone || f == FallbackPin || f == FallbackAgents || f == FallbackAll
+}
+
+// Pool is the set of model slots a planner considers before ranking candidates.
+type Pool string
+
+// Routing pools; auto considers all ready slots in the requested tier.
+const (
+	PoolAuto       Pool = "auto"
+	PoolClaude     Pool = "claude"
+	PoolNative     Pool = "native"
+	PoolHybrid     Pool = "hybrid"
+	PoolDatabricks Pool = "databricks"
+)
+
+// Valid reports a known pool, including auto.
+func (p Pool) Valid() bool {
+	switch p {
+	case PoolAuto, PoolClaude, PoolNative, PoolHybrid, PoolDatabricks:
+		return true
+	}
+	return false
+}
+
+// HopRole explains a dispatch-level hop; proxy retries remain inside that hop.
+type HopRole string
+
+// Planned hop roles, not execution statuses.
+const (
+	HopLead     HopRole = "lead"
+	HopPin      HopRole = "pin"
+	HopSibling  HopRole = "sibling"
+	HopAgent    HopRole = "agent"
+	HopOverflow HopRole = "overflow"
+	HopLocal    HopRole = "local"
+)
+
+// Valid reports a known hop role.
+func (r HopRole) Valid() bool {
+	switch r {
+	case HopLead, HopPin, HopSibling, HopAgent, HopOverflow, HopLocal:
+		return true
+	}
+	return false
+}

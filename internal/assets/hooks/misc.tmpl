@@ -1,2 +1,0 @@
-
-{{define "diverged"}}{{/* fields: Ahead Behind Branch Rewritten Up */}}local {{.Branch}} diverged from {{.Up}} (ahead {{.Ahead}}, behind {{.Behind}}): {{if .Rewritten}}a commit was rewritten; do not commit until it is reconciled{{else}}both sides have new commits; merge {{.Up}} before committing on top{{end}}{{end}}

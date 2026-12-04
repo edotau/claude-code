@@ -1,1 +1,0 @@
-internal/lanes/gate/stamp.go:writeStamp	unversioned: json: a gate pass stamp keyed by tree and scope, written by temp file and rename

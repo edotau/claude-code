@@ -1,1 +1,0 @@
-{ "name": "agents-band", "version": "0.3.0", "description": "Native-style rows above the prompt, shown while claude-code dispatches run, listing them and workflow legs, the files each holds, their notes and the free dirty files", "types": "./types/index.d.ts" }

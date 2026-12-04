@@ -1,85 +1,86 @@
 # Remote compute on a Databricks cluster
 
-Run a CPU workload (a benchmark, a profile, a timing gate) on a quiet single-node cluster when the local box is too
-loaded to trust a timing. This is driver-only shell work over SSH, not a Spark job and not model traffic.
-`<p>` is the CLI profile, `<id>` the cluster id, `<alias>` the SSH host name you choose. Keep real ids, workspace
-hosts and aliases out of tracked files: they belong in memory or the vault.
+Use a dedicated cluster's driver for a CPU workload when local load would distort the measurement. This is a remote
+shell workflow, not a Spark job or a model-serving request. Keep the profile, cluster id and SSH alias as placeholders
+in shared instructions. `<machine>` below is the SSH alias configured for that cluster.
 
-## 1. Warm the cluster (minutes, so start it first)
-
-```bash
-databricks clusters get <id> --profile <p> -o json | rtk jq '{state,node_type_id,autotermination_minutes}'
-databricks clusters start <id> --profile <p> --no-wait    # TERMINATED -> PENDING -> RUNNING
-```
-
-- Starting costs money until the cluster's own `autotermination_minutes` stops it: say so, and start it only on the
-  owner's ask. Never create, edit, resize or restart a cluster for this; never terminate one you did not start.
-- An auth error may need a renewed login. Headless leaves cannot complete a browser login: hand back to main or
-  the owner to run `claude-code databricks login --profile <p>` interactively.
-
-## 2. Connect: the CLI's SSH tunnel, no key on the cluster
+## Warm the cluster
 
 ```bash
-databricks ssh setup --name <alias> --cluster <id> --profile <p>   # once per machine; writes an ssh Host entry
-rtk ssh -o BatchMode=yes <alias> 'hostname; python3 --version; nproc; uptime; df -h /local_disk0 | tail -1'
+databricks clusters get <cluster-id> --profile <profile> -o json
+databricks clusters start <cluster-id> --profile <profile> --no-wait
 ```
 
-- Needs a Databricks CLI that has the `ssh` command (`databricks ssh --help`) and a dedicated (single-user) cluster.
-- `setup` edits only the local ssh config. Nothing is added to the cluster, no inbound port is opened, and the
-  cluster is not restarted. Do not put a public key in the cluster's `ssh_public_keys`: that edits and restarts it.
-- The tunnel logs in as `root` on the driver, starts the cluster on connect by default, and its SSH server stops
-  10 minutes after the last connection (`--shutdown-delay`). The first connect can take a minute or more.
-- Every command prints tunnel status lines first (`Starting`, `Job`, `Health`, `Uploading`, `Received`,
-  `Checking`): filter them before parsing output.
-- No tunnel available: the command-execution API works too (`databricks api post /api/1.2/contexts/create`, then
-  `/api/1.2/commands/execute` with Python and `subprocess`); destroy the context when done.
+Read state, node type and autotermination settings before interpreting timing. Starting compute incurs cost;
+`--no-wait` returns before readiness. Re-read state to distinguish startup from workload runtime.
+Vendor authentication is separate from the harness vault; use [cli](cli.md) for the vendor login flow.
 
-## 3. Ship: trees, not history; local disk, not a volume
+## Connect through the vendor SSH tunnel
 
 ```bash
-rtk ssh <alias> 'mkdir -p /local_disk0/<job>/head /local_disk0/<job>/base'
-git archive <head-sha> | ssh <alias> 'tar -x -C /local_disk0/<job>/head'
-git archive <base-sha> | ssh <alias> 'tar -x -C /local_disk0/<job>/base'
-rsync -a -e ssh <asset-dir>/ <alias>:/local_disk0/<job>/head/<asset-dir>/    # only what the code loads
+databricks ssh setup --name <machine> --cluster <cluster-id> --profile <profile>
+ssh -o BatchMode=yes <machine> 'python3 --version'
 ```
 
-- `git archive` sends one commit's tree with no history, so nothing old or unrelated leaves the machine.
-- Before copying any data, list it and check it against the project's data rules (held-out sets, private
-  sequences, secrets). Scan the tree too: a fixture can hold a copy of restricted data.
-- Work on `/local_disk0`. A Unity Catalog volume or DBFS is network storage: it adds noise to a timing and is
-  shared with other people's jobs. The driver's disk is lost when the cluster stops.
-- Symlinked asset directories do not travel in `git archive`: copy the real files.
+`ssh setup` targets dedicated/single-user clusters and writes local SSH configuration. It is not a request to add a
+public key to the cluster configuration. Its default connection behavior starts stopped compute automatically.
+The SSH server has a ten-minute idle shutdown delay and a maximum lifetime; check the installed CLI's help when
+sizing a long run. `--keep-detached-processes` retains detached work until the server timeout rather than treating
+an absent SSH client as proof that no workload remains.
 
-## 4. Environment
+Connection progress may appear before command output. Distinguish it from the workload's result when parsing logs.
+Without SSH, the vendor command-execution API is another driver-shell mechanism: create a context, execute a command,
+collect its result and destroy that context. It is not a harness dispatch feature.
+
+## Ship a tree and its inputs
+
+Prepare separate directories for the candidate and baseline under `/local_disk0/<workdir>`, then transfer committed
+trees rather than repository history:
 
 ```bash
-rtk ssh <alias> 'cd /local_disk0/<job> && python3 -m venv venv && venv/bin/pip install -q -e head'
+git archive <candidate-revision> | ssh <machine> 'tar -x -C /local_disk0/<workdir>/candidate'
+git archive <baseline-revision> | ssh <machine> 'tar -x -C /local_disk0/<workdir>/baseline'
+rsync -a -e ssh <input-directory>/ <machine>:/local_disk0/<workdir>/inputs/
 ```
 
-- Check `python3 --version` against the project's requirement first, and whether the driver reaches the package
-  index (`curl -s -o /dev/null -w "%{http_code}" https://pypi.org/simple/pip/`). With no route, build wheels locally
-  and copy them.
-- If `venv` fails for lack of `ensurepip`, create it with `--without-pip` and bootstrap pip inside it.
-- Pin numerical libraries (numpy) to the local versions, or a head-versus-base ratio is the only number that
-  compares across hosts. Record both hosts' versions in the report.
+An archive contains tracked files at that revision, not uncommitted changes or the targets of external symlinks.
+Record the exact revisions and input set. Transfer the inputs the workload actually reads, accounting for excluded
+or private data. A Unity Catalog volume is shared storage with different latency; use driver-local disk for timings
+whose purpose is CPU comparison. Driver-local data is ephemeral and can disappear when compute terminates.
 
-## 5. Run, fetch, clean up
+## Match the environment
 
 ```bash
-rtk ssh <alias> 'cd /local_disk0/<job> && nohup venv/bin/python <driver> > run.log 2>&1 & echo started'
-rtk ssh <alias> 'uptime; tail -5 /local_disk0/<job>/run.log'
-rsync -a -e ssh <alias>:/local_disk0/<job>/results/ <local-results-dir>/
-rtk ssh <alias> 'rm -rf /local_disk0/<job>/data'    # shipped data sets go; code and venv may stay for a rerun
+ssh <machine> 'python3 -m venv /local_disk0/<workdir>/.venv'
 ```
 
-- Start long runs with `nohup` (or `tmux`) and log to a file: a dropped SSH session must not kill the run.
-- Record `uptime` with every timing. Judge speed as head against base on the same host, interleaved, medians.
-- A run with no open connection and no Spark activity may look idle to the cluster's autotermination: for a run
-  longer than a few minutes keep a session open or check on it, and copy results back before you finish.
-- Leave the cluster running for its own autotermination unless the owner asks to stop it
-  (`databricks clusters delete <id> --profile <p>` terminates; it does not remove the cluster).
+Match Python and numerical-library versions to the baseline. Record processor availability, memory, load and local
+free space alongside timings. If the driver cannot reach a package repository, prepare compatible wheels and ship
+them with the inputs. If virtual-environment creation lacks packaging support, bootstrap that support separately.
+Install both trees with the same dependency choices; otherwise the difference may be dependencies rather than code.
 
-## Dispatching it
+## Run, fetch and clean up
 
-Hand the whole job to one leaf with the cluster id, alias, the two shas, the data exclusion list and the result
-directory; the main session keeps any gate verdict. One leaf at a time per `/local_disk0/<job>` directory.
+For a long workload, use a detached process with a dedicated log and record its process id. An open terminal is not
+a durable job record. Detached work also needs to fit the SSH server lifetime and cluster autotermination behavior.
+Run candidate and baseline on the same driver, interleave their measurements, and compare medians rather than one
+local time against one remote time. Include warmup separately from measured work.
+
+```bash
+rsync -a -e ssh <machine>:/local_disk0/<workdir>/results/ <local-results-directory>/
+```
+
+Collect artifacts before compute ends, then remove the shipped data from that workload's directory. Account for the
+cluster's configured autotermination in the task's lifecycle. Explicit termination uses the vendor operation below;
+it terminates compute, rather than permanently deleting the cluster definition:
+
+```bash
+databricks clusters delete <cluster-id> --profile <profile>
+```
+
+## Hand off one complete remote task
+
+Include the profile placeholder, cluster id supplied through the task context, SSH alias, candidate/baseline
+revisions, input exclusions, runtime requirements and result directory. Use distinct directories for concurrent
+workloads so their files and timings remain attributable. Report compute lifetime and result location with the data.
+The current harness CLI has no runnable agent dispatch command; these are vendor CLI and SSH operations.

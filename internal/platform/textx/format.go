@@ -1,0 +1,96 @@
+package textx
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+)
+
+const ellipsis = "…"
+
+// Truncate caps s at maxRunes runes, the last being "…" when anything was cut; maxRunes <= 0 yields "".
+func Truncate(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	kept := 0
+	for i := range s {
+		if kept == maxRunes-1 {
+			return s[:i] + ellipsis
+		}
+		kept++
+	}
+	return s
+}
+
+// ShortHome replaces a leading home directory with "~"; only whole path components match, so /home/al != /home/alice.
+func ShortHome(path, home string) string {
+	home = strings.TrimRight(home, string(filepath.Separator))
+	if home == "" {
+		return path
+	}
+	if path == home {
+		return "~"
+	}
+	if strings.HasPrefix(path, home+string(filepath.Separator)) {
+		return "~" + path[len(home):]
+	}
+	return path
+}
+
+// ValidSlug reports whether s matches ^[a-z0-9]+(-[a-z0-9]+)*$ without compiling a regexp.
+func ValidSlug(s string) bool {
+	if s == "" || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	prevDash := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '-':
+			if prevDash {
+				return false
+			}
+			prevDash = true
+		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+			prevDash = false
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// ShortHash is the first n hex digits of SHA-256(data); n outside 1..63 returns the full 64-digit digest.
+func ShortHash(data []byte, n int) string {
+	sum := sha256.Sum256(data)
+	full := hex.EncodeToString(sum[:])
+	if n <= 0 || n >= len(full) {
+		return full
+	}
+	return full[:n]
+}
+
+// FormatByteCount renders exact counts below 1 KiB ("1 byte", "42 bytes") and IEC units with one decimal above.
+func FormatByteCount(n int) string {
+	if n == 1 {
+		return "1 byte"
+	}
+	if n < 1024 {
+		return fmt.Sprintf("%d bytes", n)
+	}
+	units := []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
+	v := float64(n) / 1024
+	i := 0
+	for v >= 1024 && i < len(units)-1 {
+		v /= 1024
+		i++
+	}
+	return fmt.Sprintf("%.1f %s", v, units[i])
+}

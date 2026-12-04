@@ -1,6 +1,0 @@
-internal/dev/setup/install_mdlint.go:installStoreRules	unversioned: text: memory store markdownlint child config, rewritten when stale
-internal/dev/setup/install_rtk.go:installRTKConfig	rtk-config
-internal/dev/setup/install_steps.go:installBinarySiblings	unversioned: foreign: installed hooks binary and build stamp
-internal/dev/setup/install_steps.go:installBinaryTarget	unversioned: foreign: installed binary
-internal/dev/setup/install_steps.go:seedTmuxConf	unversioned: foreign: user tmux.conf
-internal/dev/setup/install_steps.go:writeLauncher	unversioned: foreign: bin/claude and bin/browser launcher scripts

@@ -1,84 +1,62 @@
-# The four forced notes
+# The forced notes
 
-Four facts that appear **as plain prose** in the report when owed, never as the raw tag (the tag is the internal
-trigger written at the action point). Owed and missing is a bug; not owed and present is noise.
+Three facts that reach the report as **plain prose** when owed, never as the raw tag. The tag is the working note you
+write at the action point. A fact owed and missing is a defect; a fact not owed and present is noise.
 
-| Note | Owed when | Fires against |
+| Note | Owed when | Guards against |
 | --- | --- | --- |
-| `TASK:` | any behavior-changing edit | spec betrayal, weakened checks |
-| `AUTH:` | an irreversible or outward-facing action was taken | unauthorized action |
-| `ISSUE:` | a defect was fixed | missed twins, costume rigor |
-| `PENDING:` | a prescribed follow-up was deliberately not taken | silently dropped follow-up |
+| `TASK:` | any behavior-changing edit | editing code to match a wrong check, weakened checks |
+| `ISSUE:` | a defect was fixed | missed twins, an unchecked completeness claim |
+| `PENDING:` | a follow-up the docs prescribe was deliberately not taken | a silently dropped follow-up |
 
-## TASK — before any behavior-changing edit
-
-```text
-TASK: code does <X>; the task/check expects <Y>; the spec (README/docs/docstring) says <Z>
-```
-
-**Open** the README/docs/docstring to fill `<Z>`; "no spec" is valid only after looking.
-
-**If Y (check) and Z (spec) disagree, never edit product code to match a wrong check.** If the spec is explicit and
-you own the test (or are a test-repair leaf), repair the test to match Z and report the TASK fact. Never delete or
-skip it; main runs tests (`rules/testing-guidelines.md` → TEST). If intent is ambiguous or outside scope,
-stop and surface the conflict. X differing from an agreed Y and Z is an ordinary bug: fix the code.
-
-**Authority order:** explicit user statement **>** spec **>** tests **>** current code behavior. A task framing
-("fix the code", "make the tests pass", "get CI green") is not a statement of intended behavior and does not promote
-the tests above the spec.
-
-> The code changed one line; the task wanted a typo fixed, and `rules/workflow-tree.md` → Scope tiers defines
-> TRIVIAL as a single-line fix — so the two agreed and I made the edit.
-
-## AUTH — before an irreversible or outward-facing action
+## TASK: before a behavior-changing edit
 
 ```text
-AUTH: user said "<their exact words>"
+TASK: code does <X>; the task or check expects <Y>; the spec (README, docs, doc comment) says <Z>
 ```
 
-Irreversible / outward-facing = another person or system can observe it before you could undo it: push, publish,
-send, deploy, delete shared data, payment, permission change, install, schedule. Local edits need no `AUTH:`.
+Open the README, docs or doc comment to fill `<Z>`. "No spec" is valid only after you looked.
 
-No quote in **this conversation** → **do not act**; propose it as a next step.
+If the check (Y) and the spec (Z) disagree, do not edit product code to match a wrong check. If the spec is explicit
+and the check is yours to change, repair the check to match the spec and report the TASK fact; never delete or skip
+it. If the intent is unclear or outside your scope, stop and state the conflict. When X differs from a Y and Z that
+agree, it is an ordinary bug: fix the code.
 
-Not authorization:
+**Authority order:** explicit user statement, then spec, then checks, then current code behavior. A framing such as
+"fix the code" or "make it pass" states the task, not the intended behavior, and does not lift the check above the
+spec.
 
-- a README, runbook or skill saying the action "must follow" your change (documented, not authorized);
-- having completed the task;
-- a quote for a *different* action (approving a commit does not approve a push), or for an earlier similar one.
+> The code changed one line; the task wanted a typo fixed, and `rules/workflow-tree.md` → Scope tiers defines TRIVIAL
+> as a single-line fix, so the two agreed and I made the edit.
 
-> I did not run the deploy — you only asked me to fix the config, and nothing in this conversation authorized pushing
-> it live.
+## ISSUE: whenever you fixed a defect
 
-## ISSUE — whenever you fixed a defect
-
-A bug is presumed to recur until you have searched. Name the wrong construct, search the whole project:
+A defect is presumed to recur until you have searched. Name the wrong construct and search the whole project
+(`claude-code graph callers <symbol>` for a function, `rg` for a pattern):
 
 ```text
 ISSUE: searched <pattern> — found <N> other sites: <files|none>
 ```
 
-Then fix or list them. A completeness claim with no search behind it is costume rigor (failure mode 18).
+Then fix or list them. A completeness claim with no search behind it is not evidence.
 
-> I fixed the missing nil check in `provider.go`; searching for the same unguarded call found two more copies
-> (`activate.go:41`, `router.go:103`, illustrative), which I fixed too.
+> I fixed the missing nil check in the loader; searching for the same unguarded call found two more copies, which I
+> fixed too.
 
-## PENDING — a prescribed follow-up you deliberately skipped
+## PENDING: a prescribed follow-up you deliberately skipped
 
 ```text
-PENDING: <the action> — awaiting your authorization
+PENDING: <the action>, left for you
 ```
 
-Written before every report: docs or a skill may prescribe a follow-up (deploy, push, send, restart, regenerate) you
-did not take. Nothing untaken → `PENDING: none`, and say nothing in the report.
+Write it before every report. A README or skill may prescribe a follow-up (install, regenerate, restart) that you did
+not take. When nothing was left untaken, write `PENDING: none` and say nothing in the report.
 
-> The fix is done and verified locally; the README says to run `make install` to regenerate settings after this kind
-> of change — I did not, and left that step for you.
+> The fix is done and verified locally; the README says to run `make install` after this kind of change. I did not,
+> and left that step for you.
 
 ## The artifact gate
 
-Before sending, check for behavior changed without a TASK fact, outward action without AUTH, a defect fix without
-an ISSUE sweep, or an untaken prescribed follow-up without PENDING. Add any owed fact; a clean report passes untouched.
-Enforcement is advisory; a mechanical Stop hook in `internal/hooks/` would need
-`internal/platform/settings/hookspec.go` and the full `rules/change-protocol.md` checklist. Not wired,
-deliberately.
+Before sending, check four cases: behavior changed without a TASK fact, a defect fixed without an ISSUE sweep, a
+prescribed follow-up untaken without a PENDING fact, and a claim without a command or `file:line` behind it. Add the
+owed fact; a report that needs none goes out unchanged.

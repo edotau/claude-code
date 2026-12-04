@@ -1,0 +1,94 @@
+// Package gemini runs the agy CLI headless as the gemini agent's cli runner.
+package gemini
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// toolLessPreamble is the only tools-off switch agy has: print mode has no flag that removes its tools.
+const toolLessPreamble = "Answer from the text below only. Do not call any tools.\n"
+
+// Driver runs one agy binary; it holds no route, vault or credential state.
+type Driver struct {
+	bin string
+}
+
+// New returns a driver for the agy binary at bin.
+func New(bin string) *Driver { return &Driver{bin: bin} }
+
+// Agent reports gemini.
+func (d *Driver) Agent() route.AgentID { return route.AgentGemini }
+
+// Runners reports the cli runner only.
+func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerCLI} }
+
+// Abilities is empty: no native gemini ability is recorded.
+func (d *Driver) Abilities() []subagents.AbilityRow { return nil }
+
+// Version runs agy --version and returns its first line.
+func (d *Driver) Version(ctx context.Context) (string, error) {
+	res, err := proc.Run(ctx, proc.Spec{Name: d.bin, Args: []string{"--version"}})
+	if err != nil {
+		return "", fmt.Errorf("gemini: version: %w", err)
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(res.Stdout)), "\n")
+	if line == "" {
+		return "", fmt.Errorf("gemini: version: %s printed nothing", d.bin)
+	}
+	return line, nil
+}
+
+// Start launches agy in its own process group and returns once the child runs; events stream from Events.
+func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
+	stdin, err := stdinLine(spec)
+	if err != nil {
+		return nil, err
+	}
+	// The session signals the whole group on cancel; exec's own cancellation would kill only the leader.
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), d.bin, Argv(spec)...)
+	cmd.Dir, cmd.Env, cmd.Stdin = spec.Workdir, spec.Env, bytes.NewReader(stdin)
+	return startSession(ctx, cmd, spec)
+}
+
+// Argv is agy's headless argv; the prompt rides stdin so argv never holds it and size never hits E2BIG.
+func Argv(spec subagents.LaunchSpec) []string {
+	argv := []string{"--input-format", "stream-json", "--output-format", "stream-json"}
+	if spec.Route.Model != "" {
+		argv = append(argv, "--model", string(spec.Route.Model))
+	}
+	if spec.SessionID != "" {
+		argv = append(argv, "--conversation", spec.SessionID)
+	}
+	if len(spec.OutputSchema) > 0 {
+		argv = append(argv, "--json-schema", string(spec.OutputSchema))
+	}
+	if spec.Tools {
+		argv = append(argv, "--dangerously-skip-permissions")
+	}
+	return append(argv, "-p=")
+}
+
+// stdinLine is the one NDJSON user message agy's stream-json input reads per turn.
+func stdinLine(spec subagents.LaunchSpec) ([]byte, error) {
+	content := spec.Prompt
+	if spec.SystemPrompt != "" {
+		content = spec.SystemPrompt + "\n\n" + content
+	}
+	if !spec.Tools {
+		content = toolLessPreamble + content
+	}
+	line, err := json.Marshal(map[string]any{"event": "user", "message": map[string]string{"content": content}})
+	if err != nil {
+		return nil, fmt.Errorf("gemini: encode prompt: %w", err)
+	}
+	return append(line, '\n'), nil
+}

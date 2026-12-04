@@ -1,111 +1,109 @@
 ---
 scope: harness
-when: editing memory bank code, recall, dream, or promotion
 paths:
-  - "internal/memory/**"
+  - "internal/bank/**"
+  - "internal/core/memo/**"
+  - "internal/cli/memory.go"
+  - "memory/**"
 ---
-# Memory Bank — Session-to-Session Store (`~/.claude/memory/`)
 
-One local-only git repo, never pushed.
-`claude-code memory path` prints it; SessionStart repairs project memory symlinks to it.
-Keep session state here; point to durable rules/CLAUDE.md instead of copying them.
+# Persistent Memory Bank (`memory/` + `state/memory/memory.db`)
 
-Five typed files sit beside native topic files, generated MEMORY/catalog and append-only index.
-Folders: archive, handoffs, reports, knowledge, worktrees, feedback, notes, techdebt.
-Handoff/report/worktree names are dated. Techdebt is searchable/cataloged, never prompt recall.
-Layout stamp: `.layout` (`flat 4`).
-`memory path [handoffs|reports|knowledge|worktrees|techdebt] [NAME]` strips old key prefixes, adds missing
-`.md` and dates dated-folder names; no NAME prints the root. Placement: `rules/documentation.md`.
+One shared `memory/` directory in native Claude Code memory layout paired with a co-primary SQLite store at
+`state/memory/memory.db` (`internal/bank`), linked with the codegraph (`internal/core/graph`) and kept current
+automatically by `hooks/remember`.
 
-## Precedence
+## Layout and Format
 
-`internal/memory` code → this file's contracts/caps → `internal/assets/memory/prompts/`.
-Each fact has one home.
+All notes across workspaces live in one shared `memory/` bank (`internal/platform/paths.ConfigDir()/memory`):
 
-## Verbs
+```text
+memory/
+├── MEMORY.md                  # generated pointer index grouped by ## Global and ## <repo>
+├── principles/                # standing engineering principles
+├── codebase/                  # package and symbol gotchas linked via pkg:, file:, sym:
+├── feedback/                  # owner corrections and preferences
+├── notes/                     # general reference and architecture notes
+├── techdebt/                  # non-blocking cleanup items by area
+├── handoffs/                  # session and compaction handoffs
+├── reports/                   # dated review, research, and audit reports
+├── archive/                   # rotated history records
+├── activeContext.md           # rolling session focus, open questions, next steps
+├── progress.md                # rolling feature status
+├── decisionLog.md             # dated decisions
+├── conventions.md             # learned repository conventions
+└── sessionHistory.md          # recent session summaries
+```
 
-Use `claude-code memory -h` and `memory <verb> -h`; off-menu plumbing remains dispatchable.
-Judgment verbs supply embedded procedures; update runs them for the live session or transcript.
+### Note frontmatter and `[[wikilinks]]`
 
-- Read: `search <terms>`, `search --open N <terms>`, `search --id <id>`, `path`, `review [--timeline N]`,
-  `feedback list [--rank]`, `feedback show <id>`.
-- Write: `remember <fact> [--type]`, `feedback add|approve|close`, `init`, `update [--transcript]`,
-  `update --catchup [--dry-run] [--skip ID]`, `report`, `fmt [--check|--own]`.
-- Settle: `index`, `update --dream [--force|--dry-run]`; its dry-run audits without a model.
-- Move: `feedback promote <id> --to <target>`; `sandbox [--empty]` gives a disposable bank with origin-only vault.
-- Shadow: `shadow --rebuild`, `shadow --conflicts [--resolve | --clear <path>]`; merge and held-copy mechanics:
-  `docs/reference/memory-details.md` → Shadow merge and held copies.
-- Hooks start `watch` and `update --catchup`; catch-up also runs daily learning and drains queued jobs.
+Every topic note in `memory/{principles,codebase,feedback,notes,techdebt}/` carries YAML frontmatter read natively by
+Claude Code and indexed by `internal/bank`:
 
-## Promotion ladder
+```markdown
+---
+name: codegraph-layer-isolation
+description: Sibling packages at rank 6 communicate via core/graph interfaces, never sideways imports
+metadata:
+  schema: 1
+  type: codebase
+  id: 3f9a1c04
+  pinned: false
+  repo: claude-code
+  about:
+    - pkg:internal/tools/codegraph
+    - pkg:internal/bank
+    - sym:internal/core/graph.Resolver
+---
 
-Keep one copy. Each step prints the target, block and editing procedure.
+# Codegraph and memory layer isolation
 
-1. `feedback promote --to rules`: standards or software/language rules only, never workflows/CLAUDE.md.
-   `--to skill`: SKILL.md or references for procedures.
-2. `feedback promote --to claude-md`: Hard rules only; requires 3+ entries and a hard prohibition,
-   and runs only inside dream's own promotion judgment.
+- Both `internal/tools/codegraph` and `internal/bank` sit at rank 6 (`tools`) with `within = "isolated"`.
+- Compose them at rank 10/11 (`hooks`, `ops`, `cli`) through `core/graph.Resolver` and `core/memo.Store`.
+- Related notes: [[layer-rules]] and [[memory-schema]].
+```
 
-## Files + mutation contracts
+- **No splitting by length (owner ruling, 2026-12-04):** one topic per file and bullets over prose stand, but notes are
+  never split because of line count or length. No hook, job, skill, or check splits a note or asks for it to be split.
+- **Links:** notes use `[[note-name]]` wikilinks, standard Markdown links, and `pkg:<dir>`, `file:<path>`, and
+  `sym:<pkg>.<Name>` code references (byte-equal to `internal/core/graph.NodeID`).
 
-| File | Content and mutation |
-| --- | --- |
-| `activeContext.md` | Replace each session end: focus, questions, blockers, next steps |
-| `progress.md` | Replace each session end: What Works / In Progress / What's Next / Known Issues |
-| `decisionLog.md` | Dated decisions/rationale; append newest first, supersede never delete |
-| `conventions.md` | Append learned patterns; dream prunes |
-| `sessionHistory.md` | Append newest first; rotate overflow to `archive/sessionHistory-<yyyy-mm>.md` |
+## Co-Primary SQLite Store (`state/memory/memory.db`)
 
-Typed files have no frontmatter. Preserve note metadata, including pinned.
-`memory index` files loose feedback notes under feedback and other non-core notes under notes.
-Generated catalog is rewritten whole; never hand-edit generated MEMORY.md.
+`state/memory/memory.db` (`PRAGMA user_version = 1`) is co-primary with the Markdown files on disk:
 
-Index is append-only for Go: owner edits, entry bytes and unknown text are kept; identical entries dedup; nothing is
-reordered or truncated. Refresh holds the bank lock and refuses symlinks, non-regular files or aliasing among index,
-MEMORY, catalog and `state/harness/memory/memory-md.prev`; protocol: `internal/memory/bank_region.go`. Open handles
-across a moving refresh and stale index saves can lose input; git keeps commits and a failed install keeps moved text
-in the kept copy. A hand-deleted index record returns while pending MEMORY input or the kept copy still holds it;
-remove it there too.
+- `docs`: tracks `path`, `name`, `description`, `type`, `pinned`, `kind` (`note`, `bank`, `record`), content `hash`,
+  `size`, `mod_ns`, and `indexed_at`. `record` files (`reports/`, `archive/`, `handoffs/`) get a fingerprint row only so
+  they add zero noise to prompt recall.
+- `docs_fts`: FTS5 virtual table (`name, description, body`, `porter unicode61`) for BM25 lexical search.
+- `links`: typed edges (`pkg`, `file`, `sym`, `note`, `run`, `plan`) with `line`, `stale`, and `reason`.
+- `doc_scopes`: maps `(doc, scope_kind, scope_val)` where `scope_kind` is `repo`, `project`, or `keyword` and `source`
+  is `frontmatter`, `cwd`, `codegraph`, `manual`, or `reflect`.
 
-Only `metadata.pinned: true` pins. MEMORY shows pinned/newest notes (20 newest pointers), using built rows for entries
-over 512 bytes, four lines or containing markers; dated handoff/report/knowledge pointers join newest.
-It includes 10 newest unresolved entries plus a count. Failed refreshes set session-start advice;
-`memory review` explains them. Loader overflow drops oldest pins and advises unpinning.
+`doc_scopes` drives both the repo-sectioned `memory/MEMORY.md` index (`## Global`, `## claude-code`, `## <repo>`) and
+Reciprocal Rank Fusion (`internal/bank/recall_rrf.go`) combining lexical BM25, active `file:`/`pkg:`/`sym:` code links,
+and repo/project scope boosts.
 
-## Maintenance
+## Hook-Automated Upkeep (`hooks/remember`)
 
-Follow `principles.md` → Maintenance and cleanup; a merged note keeps its name, metadata and any pinned flag;
-repoint links including editable index entries, delete folded files, then run `claude-code memory index` last.
+Memory upkeep is automated by `internal/hooks` (`remember` module) so nothing depends on a person or agent remembering
+to invoke a command:
 
-## Replaced entries
+1. **SessionStart:** loads `memory/MEMORY.md` and `activeContext.md`, and reports stale citation counts.
+2. **UserPromptSubmit & SubagentStart:** runs read-only RRF recall (`OpenReadOnly`) scoped by prompt terms, repo, and
+   touched or owned paths.
+3. **PostToolUse (`Edit|Write` on `memory/**`):** incrementally reindexes changed notes into `state/memory/memory.db`
+   and atomically rewrites `memory/MEMORY.md`.
+4. **Stop / PreCompact / SessionEnd (`reflect`):** extracts durable decisions, codebase gotchas, and feedback into
+   `memory/` with verified `pkg:`/`file:`/`sym:` links.
+5. **Periodic consolidation (`meditate`):** checks stale citations against `codegraph`, merges exact duplicates, and
+   rotates `sessionHistory.md` overflow to `archive/` without ever splitting notes by length.
 
-Save reversals with `claude-code memory remember --supersedes <old id> '<fact>'` (`--type project` for decisions).
-Legacy Supersedes id/title prose still reads; code fences and quoted examples do not count.
-Settle strikes old titles and adds replacement id/date in decisions, conventions and archives, without moving blocks.
-Unknown ids/cycles stay unmarked for `memory review`; partly struck titles remain live.
-Recall follows replacements up to eight hops before limiting; unresolved/long chains return the original flagged
-unavailable. Search still lists originals; search-by-id prints their pointers.
+## CLI Verbs (`claude-code memory`)
 
-## Caps
-
-Go enforces (`fileCaps`, `sessionHistoryMaxEntries`, `bankIndexMax*`, `loaderMax*`): progress 60 lines,
-activeContext and conventions 80, decisionLog 200, sessionHistory 30 entries then rotation; generated MEMORY 120
-lines / 12 KB (newest pointers drop before pins); loader 200 lines / 25 KB (oldest pins drop, refresh fails with
-advice). Dream archives conventions/decisionLog overflow; activeContext/progress overflow is
-removed from the bank per section after the two files are committed to the store (git history keeps it; recall never
-sees it).
-
-## Who writes what
-
-Lifecycle mechanics (memory-start, memory-recall, memory update, steward handoff, memory-compact, dream schedule
-and runner, memory index, embeddings): `docs/reference/memory-details.md` → Who writes what.
-
-- Dream never edits rules; CLAUDE.md only receives a block its own `feedback promote --to claude-md` printed.
-  Never edit a RULES:BEGIN/END region without human approval. Read changed top-level/feedback/notes files only.
-  Feed one rtk candidate from the week's discover misses (command/first flag only; skip failed discovery).
-- Dream rewrites `knowledge/feedback-candidates.md`: one jsonl block, one record per line, ≤2 prose lines.
-  Review rejects unknown fields, fewer than two evidence files, missing store evidence, outside targets,
-  duplicate ids and credentials. Approved/enforced records carry status/enforced_by and are skipped.
-  After owner approval main runs `feedback approve <id>`, its launch, then `feedback close <id> <sha|file:line>`;
-  closing is refused in memory jobs and commit shas must be on main. `techdebt/tests.md` stays the owner's; no
-  test is filed there (R39).
+```bash
+claude-code memory reindex [--bank <dir>] [--db <path>] [--write-index] [--format text|json]
+claude-code memory recall [query...] [--repo R] [--project P] [--path P]... [--limit N] [--max-bytes N] [--include-stale] [--format text|json]
+claude-code memory stale [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
+claude-code memory index [--write] [--bank <dir>] [--db <path>] [--max-rows N] [--format text|json]
+```

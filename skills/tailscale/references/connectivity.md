@@ -1,15 +1,16 @@
-# Connectivity: Peer Relay, DERP, and Tailnet Lock
+# Connectivity: direct paths, peer relays, DERP and Tailnet Lock
 
-The connection model is stable; peer-relay flags, DERP regions and Tailnet Lock subcommands evolve — **fetch the
-matching page** below for current names, region IDs and Tailnet Lock setup.
+The connection model is stable; peer relay flags, DERP regions and Tailnet Lock subcommands change. Fetch the page
+named below before giving exact names, region ids or Tailnet Lock steps.
 
-## Mental model
+## Model
 
-Three paths, tried in order, all WireGuard-encrypted end-to-end (relays can't decrypt); chosen per peer pair:
+Three paths are tried in order and all stay WireGuard-encrypted end to end (relays cannot read traffic). The path is
+chosen per pair of peers:
 
-1. **Direct** — NAT traversal (STUN, port mapping). Preferred.
-2. **Peer relay** — user-operated relay device on the tailnet; lower latency than DERP.
-3. **DERP relay** — Tailscale's global relay network. Always works.
+1. **Direct**: NAT traversal (STUN, port mapping). Preferred.
+2. **Peer relay**: a relay device you run on the tailnet; lower latency than DERP.
+3. **DERP relay**: Tailscale's global relay network. Always works.
 
 | Peer A | Peer B | Result |
 | --- | --- | --- |
@@ -18,21 +19,19 @@ Three paths, tried in order, all WireGuard-encrypted end-to-end (relays can't de
 | Easy NAT | Hard NAT | Relayed |
 | Hard NAT | Hard NAT | Relayed |
 
-"Easy NAT" = UPnP / NAT-PMP / PCP, full-cone, consistent port mapping (IPv6 counts as Easy). "Hard NAT" = symmetric
-NAT, CGNAT, strict firewalls. DERP also carries connection negotiation: even direct connections exchange DISCO
-packets over DERP first.
+"Easy NAT" means UPnP, NAT-PMP or PCP, full-cone, or a consistent port mapping (IPv6 counts as easy). "Hard NAT" means
+symmetric NAT, CGNAT or a strict firewall. DERP also carries connection setup: even a direct connection first
+exchanges DISCO packets through DERP.
 
-## Canonical shapes
+## Peer relay
 
-### Configure a peer relay
-
-On the relay device (Linux/macOS/Windows, not iOS/Android), with the port reachable from clients:
+On the relay device (Linux, macOS or Windows; not iOS or Android), with the port reachable by clients:
 
 ```bash
 tailscale set --relay-server-port=<port>
 ```
 
-Tag the relay devices and grant the capability (it takes no parameters):
+Tag the relay devices and grant the capability, which takes no parameters:
 
 ```json
 "grants": [{
@@ -42,9 +41,9 @@ Tag the relay devices and grant the capability (it takes no parameters):
 }]
 ```
 
-### Customize the DERP map
+## Custom DERP map
 
-Policy file; add custom regions or omit defaults:
+In the policy file, add regions or drop the defaults:
 
 ```json
 "derpMap": {
@@ -58,96 +57,87 @@ Policy file; add custom regions or omit defaults:
 }
 ```
 
-Official map: `https://controlplane.tailscale.com/derpmap/default`. **Running your own DERP** is generally not
-recommended: peer relays fix latency with less complexity and keep sharing and cross-tailnet features.
+The official map is at `https://controlplane.tailscale.com/derpmap/default`. Running your own DERP is rarely worth it:
+a peer relay fixes latency with less work and keeps sharing and cross-tailnet features.
 
-### Tailnet Lock
+## Tailnet Lock
 
-Every new node must be signed by a trusted device, so unauthorized nodes can't join even if the coordination server
-were compromised.
+Every new node must be signed by a trusted device, so an unauthorized node cannot join even if the coordination
+server were compromised.
 
-- **TLK** (Tailnet Lock Key) — Ed25519 key pair on a signing node.
-- **TKA** (Tailnet Key Authority) — local signed chain of trusted TLKs and signed node keys.
-- **AUM** (Authority Update Message) — signed message that changes trusted-key state.
-- **Disablement secrets** — `tailscale lock init` shows ten; any one disables Tailnet Lock and they are the **only**
-  way. **Store them safely**; losing them means recovery needs Tailscale support.
+- **TLK**: the Ed25519 key pair of a signing node.
+- **TKA**: the local signed chain of trusted TLKs and signed node keys.
+- **AUM**: a signed message that changes the trusted-key state.
+- **Disablement secrets**: `tailscale lock init` prints ten; any one disables the lock and nothing else can. Store
+  them safely, because losing them means recovery goes through Tailscale support.
 
 ```bash
-tailscale lock init                                # On a chosen signing node
-tailscale lock sign nodekey:<key> tlpub:<key>      # Sign a new device
-tailscale lock add tlpub:<key>                     # Add a trusted signing key
+tailscale lock init                             # on the chosen signing node
+tailscale lock sign nodekey:<key> tlpub:<key>   # sign a new device
+tailscale lock add tlpub:<key>                  # trust another signing key
 tailscale lock remove tlpub:<key>
-tailscale lock revoke-keys tlpub:<key>             # Revoke compromised key (needs co-signing)
-tailscale lock status                              # TKA state
-tailscale lock log                                 # Recent AUMs
-tailscale lock disable <secret>                    # Disable with a recovery secret
-tailscale lock local-disable                       # Emergency: ignore TL on this node only
+tailscale lock revoke-keys tlpub:<key>          # revoke a compromised key (needs co-signing)
+tailscale lock status                           # state of the key authority
+tailscale lock log                              # recent AUMs
+tailscale lock disable <secret>                 # disable with a recovery secret
+tailscale lock local-disable                    # emergency: ignore the lock on this node only
 ```
 
 Constraints:
 
-- Up to 20 signing nodes; rotate TLKs at most once per year.
-- **Mutually exclusive with Device Approval.**
+- At most 20 signing nodes; rotate TLKs no more than once a year.
+- Mutually exclusive with Device Approval.
 - Android can receive signatures but not sign.
-- Initial trust is trust-on-first-use from the coordination server — check `tailscale lock status` on several nodes
-  after init.
+- Initial trust comes from the coordination server on first use: run `tailscale lock status` on several nodes after
+  `init`.
 
 ## Remote desktop (RDP, VNC, RustDesk)
 
-Point the client at the target's MagicDNS name or 100.x IP; no port forwarding. Restrict with policy (e.g. a group to
-`tcp:3389` on the target tag) and disable key expiry on always-on targets.
+Point the client at the target's MagicDNS name or tailnet address; no port forwarding is needed. Restrict access in
+the policy (for example one group to `tcp:3389` on the target's tag) and turn off key expiry on always-on targets.
 
 - **RDP**: Windows Pro, Enterprise, Education or Server with RDP enabled. Clients: Remote Desktop Connection, Windows
   App (macOS, iOS, Android), Remmina or GNOME Connections (Linux).
-- **RustDesk**: no relay/ID server needed. Enable **Direct IP access** under Security (permanent password for
-  headless machines), then connect to the Tailscale IP or MagicDNS name.
-- **VNC**: server on the target, viewer connects the same way.
-
-## Where to find current information
-
-Client message URLs and fixes: [error-messages.md](error-messages.md).
-
-| Topic | Fetch |
-| --- | --- |
-| Connection types taxonomy | <https://tailscale.com/docs/reference/connection-types> |
-| Device connectivity overview | <https://tailscale.com/docs/reference/device-connectivity> |
-| Traffic routing | <https://tailscale.com/docs/concepts/traffic-routing-through-tailscale> |
-| WireGuard background | <https://tailscale.com/docs/concepts/wireguard> |
-| Encryption model | <https://tailscale.com/docs/concepts/tailscale-encryption> |
-| STUN, port mapping, NAT traversal | <https://tailscale.com/docs/reference/stun-protocol> |
-| WireGuard with dynamic IPs | <https://tailscale.com/docs/reference/wireguard-dynamic-ip> |
-| DERP servers, regions, custom DERP | <https://tailscale.com/docs/reference/derp-servers> |
-| DERP routing troubleshooting | <https://tailscale.com/docs/reference/troubleshooting/network-configuration/derp-routing> |
-| Coordination server down | <https://tailscale.com/docs/reference/coordination-server-down> |
-| Peer relay (setup, platforms) | <https://tailscale.com/docs/features/peer-relay> |
-| Tailnet Lock (setup, concepts) | <https://tailscale.com/docs/features/tailnet-lock> |
-| Tailnet Lock whitepaper | <https://tailscale.com/docs/concepts/tailnet-lock-whitepaper> |
-| Troubleshooting hub | <https://tailscale.com/docs/reference/troubleshooting> |
-| First steps for any network problem | <https://tailscale.com/docs/reference/troubleshooting/basic-network-troubleshooting> |
-| Devices can't connect (each other, internet, LAN) | <https://tailscale.com/docs/reference/troubleshooting/connectivity> |
-| NAT, routing, DNS, subnet, IP-conflict issues | <https://tailscale.com/docs/reference/troubleshooting/network-configuration> |
-| Slow throughput to the internet | <https://tailscale.com/docs/reference/troubleshooting/poor-performance-internet> |
-| Slow throughput between tailnet devices | <https://tailscale.com/docs/reference/troubleshooting/poor-performance-tailnet> |
-| Can't resolve names (MagicDNS/DNS) | <https://tailscale.com/docs/reference/troubleshooting/resolve-domain-names-failure> |
-| macOS, iOS, Apple TV | <https://tailscale.com/docs/reference/troubleshooting/apple> |
-| Windows | <https://tailscale.com/docs/reference/troubleshooting/windows> |
-| Linux | <https://tailscale.com/docs/reference/troubleshooting/linux> |
-| Mobile (battery, app routing) | <https://tailscale.com/docs/reference/troubleshooting/mobile> |
-| Cloud (AWS/GCP routes, Oracle, subnets) | <https://tailscale.com/docs/reference/troubleshooting/cloud> |
-| Hard-NAT problems | <https://tailscale.com/docs/reference/troubleshooting/network-configuration/hard-nat-issues> |
-| CGNAT conflicts (100.64/10) | <https://tailscale.com/docs/reference/troubleshooting/network-configuration/cgnat-conflicts> |
-| RDP to a Windows PC without exposing it | <https://tailscale.com/docs/solutions/access-remote-desktops-using-windows-rdp> |
-| RustDesk without a relay server | <https://tailscale.com/docs/solutions/access-remote-desktops-with-rustdesk> |
-| Home NAS, Plex/JellyFin, file shares from anywhere | <https://tailscale.com/docs/use-cases/personal-or-at-home-use/access-nas-media-file-servers> |
-| Ad blocking on all devices (Raspberry Pi) | <https://tailscale.com/docs/solutions/block-ads-all-devices-anywhere-using-raspberry-pi> |
-| Home camera from a phone | <https://tailscale.com/docs/solutions/set-up-dogcam> |
-
-For a device that can't run Tailscale, use a subnet router: [subnet-routers.md](subnet-routers.md).
+- **RustDesk**: no relay or ID server needed. Enable **Direct IP access** under Security (set a permanent password
+  for unattended machines), then connect to the tailnet address or name.
+- **VNC**: run the server on the target and connect the viewer the same way.
 
 ## Answering pattern
 
-- **Slow / relayed**: the NAT table plus `tailscale ping`/`netcheck` ([cli.md](cli.md)) usually suffice; fetch
-  connection-types or troubleshooting pages for exact criteria.
-- **Peer relay**: the flag + grant above starts it; fetch the page for platform notes.
-- **Tailnet Lock**: **always fetch** before enabling for real (admin-console steps, irreversibility if secrets lost).
-- **Custom DERP**: recommend against; fetch the DERP-servers page for build steps.
+- **Slow or relayed**: the NAT table plus `tailscale ping` and `tailscale netcheck` ([cli.md](cli.md)) usually answer
+  it; fetch the connection-types or troubleshooting page for exact criteria.
+- **Peer relay**: the flag and grant above start it; fetch the page for platform notes.
+- **Tailnet Lock**: always fetch the docs before enabling it for real (console steps; it is unrecoverable if the
+  secrets are lost).
+- **Custom DERP**: advise against it; fetch the DERP page for build steps.
+- A device that cannot run Tailscale: use a subnet router ([subnet-routers.md](subnet-routers.md)).
+- Client message URLs and fixes: [error-messages.md](error-messages.md).
+
+## Current information
+
+Base `https://tailscale.com/docs/`; append:
+
+- `reference/connection-types`: connection type taxonomy
+- `reference/device-connectivity`: device connectivity overview
+- `concepts/traffic-routing-through-tailscale`: traffic routing
+- `concepts/wireguard` and `concepts/tailscale-encryption`: WireGuard and the encryption model
+- `reference/stun-protocol`: STUN, port mapping, NAT traversal
+- `reference/wireguard-dynamic-ip`: WireGuard with dynamic IPs
+- `reference/derp-servers`: DERP servers, regions, custom DERP
+- `reference/troubleshooting/network-configuration/derp-routing`: DERP routing problems
+- `reference/coordination-server-down`: what works when the coordination server is down
+- `features/peer-relay`: peer relay setup and platforms
+- `features/tailnet-lock` and `concepts/tailnet-lock-whitepaper`: Tailnet Lock
+- `reference/troubleshooting`: troubleshooting hub
+- `reference/troubleshooting/basic-network-troubleshooting`: first steps for any network problem
+- `reference/troubleshooting/connectivity`: devices that cannot reach each other, the internet or the LAN
+- `reference/troubleshooting/network-configuration`: NAT, routing, DNS, subnet and IP-conflict issues
+- `reference/troubleshooting/poor-performance-internet` and `.../poor-performance-tailnet`: slow throughput
+- `reference/troubleshooting/resolve-domain-names-failure`: MagicDNS and DNS failures
+- `reference/troubleshooting/apple`, `windows`, `linux`, `mobile`, `cloud`: per-platform problems
+- `reference/troubleshooting/network-configuration/hard-nat-issues` and `.../cgnat-conflicts`: hard NAT, 100.64/10
+- `solutions/access-remote-desktops-using-windows-rdp`: RDP without exposing the PC
+- `solutions/access-remote-desktops-with-rustdesk`: RustDesk without a relay server
+- `use-cases/personal-or-at-home-use/access-nas-media-file-servers`: home NAS, media and file shares
+- `solutions/block-ads-all-devices-anywhere-using-raspberry-pi`: network-wide ad blocking
+- `solutions/set-up-dogcam`: a home camera from a phone

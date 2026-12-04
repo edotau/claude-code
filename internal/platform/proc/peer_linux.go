@@ -3,18 +3,30 @@
 package proc
 
 import (
+	"errors"
+	"fmt"
 	"net"
-
-	"golang.org/x/sys/unix"
+	"syscall"
 )
 
-// PeerUID is the uid of the process on the other end of conn (SO_PEERCRED).
-func PeerUID(conn *net.UnixConn) (uint32, error) {
-	return peerUID(conn, func(fd int) (uint32, error) {
-		cred, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
-		if err != nil {
-			return 0, err
-		}
-		return cred.Uid, nil
+func PeerUID(conn *net.UnixConn) (int, error) {
+	if conn == nil {
+		return -1, errors.New("peer UID: nil Unix connection")
+	}
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return -1, fmt.Errorf("peer UID descriptor: %w", err)
+	}
+	var credential *syscall.Ucred
+	var credentialErr error
+	err = raw.Control(func(fd uintptr) {
+		credential, credentialErr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
 	})
+	if err != nil {
+		return -1, fmt.Errorf("peer UID control: %w", err)
+	}
+	if credentialErr != nil {
+		return -1, fmt.Errorf("peer UID credentials: %w", credentialErr)
+	}
+	return int(credential.Uid), nil
 }

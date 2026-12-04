@@ -1,178 +1,134 @@
-package shell
+package shell_test
 
 import (
-	"os"
-	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
-	_ "github.com/edotau/claude-code/internal/platform/nonet"
+	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
-// TestMain treats every path as an existing directory unless it contains "missing"; statDir has its own test.
-func TestMain(m *testing.M) {
-	dirExists = func(p string) bool { return !strings.Contains(p, "missing") }
-	os.Exit(m.Run())
-}
-
-// TestTokensPinnedOutput pins Tokens on quotes, escapes, group boundaries and line continuations.
-func TestTokensPinnedOutput(t *testing.T) {
-	cases := []struct {
-		in   string
-		want []string
+func TestSplitSegmentsPipelineAndControlOperators(t *testing.T) {
+	segs, err := shell.SplitSegments("git status | grep -v vendor && echo done; ls")
+	if err != nil {
+		t.Fatalf("SplitSegments: %v", err)
+	}
+	want := []struct {
+		words []string
+		op    string
+		pipe  bool
 	}{
-		{`git log -1`, []string{"git", "log", "-1"}},
-		{`  a   b  `, []string{"a", "b"}},
-		{`echo "a b" 'c d'`, []string{"echo", "a b", "c d"}},
-		{`echo ""`, []string{"echo", ""}},
-		{`echo a""b`, []string{"echo", "ab"}},
-		{`echo a\ b`, []string{"echo", "a b"}},
-		{`echo "a\"b" "c\nd" "e\\f"`, []string{"echo", `a"b`, `c\nd`, `e\f`}},
-		{`echo 'a\b'`, []string{"echo", `a\b`}},
-		{`echo "unclosed arg`, []string{"echo", "unclosed arg"}},
-		{`echo trailing\`, []string{"echo", `trailing\`}},
-		{"echo a\\\nb", []string{"echo", "ab"}}, // backslash-newline is removed, so the words join (POSIX sh)
-		{"a\tb\r\nc", []string{"a", "b", "c"}},
-		{`(cd x)`, []string{"cd", "x"}},
-		{`{ cd x; }`, []string{"cd", "x;"}},
-		{`(cd x) y`, []string{"cd", "x", "y"}},
-		{`((a))`, []string{"a"}},
-		{`( a`, []string{"a"}},
-		{`a)b`, []string{"a", "b"}},
-		{`a}b`, []string{"a", "b"}},
-		{`"a)b"`, []string{"a)b"}},
-		{`>important.txt`, []string{">important.txt"}},
-		{`> f`, []string{">", "f"}},
-		{`>f echo hi`, []string{"echo", "hi"}},
-		{`(`, nil},
-		{``, nil},
+		{[]string{"git", "status"}, "|", true},
+		{[]string{"grep", "-v", "vendor"}, "&&", true},
+		{[]string{"echo", "done"}, ";", false},
+		{[]string{"ls"}, "", false},
 	}
-	for _, c := range cases {
-		if got := Tokens(c.in); !slices.Equal(got, c.want) {
-			t.Errorf("Tokens(%q) = %q, want %q", c.in, got, c.want)
+	if len(segs) != len(want) {
+		t.Fatalf("got %d segments; want %d: %+v", len(segs), len(want), segs)
+	}
+	for i, w := range want {
+		if !slices.Equal(segs[i].Words, w.words) || segs[i].Op != w.op || segs[i].HasPipe != w.pipe {
+			t.Errorf("segment %d = words %q op %q pipe %v; want %q %q %v",
+				i, segs[i].Words, segs[i].Op, segs[i].HasPipe, w.words, w.op, w.pipe)
 		}
 	}
 }
 
-func TestUnwrapNewWrappers(t *testing.T) {
-	rest, _ := Unwrap([]string{"setsid", "stdbuf", "-oL", "ionice", "-c", "3", "chrt", "-f", "10", "git", "x"}, "/w")
-	if !reflect.DeepEqual(rest, []string{"git", "x"}) {
-		t.Errorf("Unwrap = %v", rest)
-	}
-}
-
-// Given a leading keyword, redirect or function header, Then Unwrap/Tokens reach the command; echo data stays data.
-func TestUnwrapLeadWords(t *testing.T) {
-	for in, want := range map[string]string{
-		"then curl x": "curl x", ">/dev/null curl x": "curl x", "> /dev/null 2>&1 curl x": "curl x",
-		"f() { curl x": "curl x", "function f { curl x": "curl x", "do <in.txt curl x": "curl x",
-		"! A=1 curl x": "curl x", "echo then curl x": "echo then curl x", "echo '>/dev/null curl x'": "echo >/dev/null curl x",
-	} {
-		rest, _ := Unwrap(Tokens(in), "")
-		if got := strings.Join(rest, " "); got != want {
-			t.Errorf("Unwrap(Tokens(%q)) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-// Given `--` after -c or eval, Then the nested command is the string past it; echo data has none.
-func TestNestedCommandDashDash(t *testing.T) {
-	for in, want := range map[string]string{
-		`sh -c -- "curl x"`: "curl x", `eval -- "curl x"`: "curl x", `bash -c "curl x"`: "curl x", `echo -c -- "curl x"`: "",
-	} {
-		if got, _ := NestedCommand(Tokens(in)); got != want {
-			t.Errorf("NestedCommand(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-func TestUnwrapAttachedShortValues(t *testing.T) {
-	for _, in := range [][]string{{"env", "-C/a", "git", "x"}, {"sudo", "-D/a", "git", "x"}} {
-		rest, dir := Unwrap(in, "/w")
-		if !reflect.DeepEqual(rest, []string{"git", "x"}) || dir != "/a" {
-			t.Errorf("Unwrap(%v) = %v, %q", in, rest, dir)
-		}
-	}
-}
-
-// TestTokensGroupOpenerAfterControlWord pins that ( and { openers are stripped after !, then and nested openers.
-func TestTokensGroupOpenerAfterControlWord(t *testing.T) {
-	for in, want := range map[string][]string{
-		"! (git commit -m x)":                 {"!", "git", "commit", "-m", "x"},
-		"( ( git commit ) )":                  {"git", "commit"},
-		"if true; then (git commit -m x); fi": nil,
-	} {
-		got := Tokens(in)
-		if want != nil && !slices.Equal(got, want) {
-			t.Errorf("Tokens(%q) = %q, want %q", in, got, want)
-		}
-	}
-	for _, in := range []string{"! (git commit -m x)", "then { git commit -m x; }", "if true; then (git commit -m x); fi"} {
-		if got := collectGit(in, "/w"); !reflect.DeepEqual(got, []gitCall{{"/w", "commit"}}) {
-			t.Errorf("collectGit(%q) = %v, want one commit", in, got)
-		}
-	}
-}
-
-// TestUnwrapClusteredValueFlag pins that a short cluster ending in a value flag (-nu root) consumes its value.
-func TestUnwrapClusteredValueFlag(t *testing.T) {
-	for _, in := range [][]string{
-		{"sudo", "-nu", "root", "git", "commit"}, {"sudo", "-Eu", "root", "git", "commit"}, {"env", "-iu", "X", "git", "commit"},
-	} {
-		if rest, _ := Unwrap(in, "/w"); !reflect.DeepEqual(rest, []string{"git", "commit"}) {
-			t.Errorf("Unwrap(%v) = %v", in, rest)
-		}
-	}
-}
-
-// TestTokensKeepsBraceExpansionWhole pins that an unquoted ${VAR} stays one word while a bare } still splits.
-func TestTokensKeepsBraceExpansionWhole(t *testing.T) {
-	if got, want := Tokens("cd ${HOME}/repo"), []string{"cd", "${HOME}/repo"}; !slices.Equal(got, want) {
-		t.Errorf("Tokens = %q, want %q", got, want)
-	}
-	if got, want := Tokens("{ cd x; }"), []string{"cd", "x;"}; !slices.Equal(got, want) {
-		t.Errorf("group close = %q, want %q", got, want)
-	}
-}
-
-// TestBraceExpansionEndNestingAndQuotes pins that ${...} closes at its matching brace, past nested and quoted braces.
-func TestBraceExpansionEndNestingAndQuotes(t *testing.T) {
-	cases := []struct {
-		in   string
-		want []string
+func TestSplitSegmentsExcludesRedirectTargetsFromWords(t *testing.T) {
+	tests := []struct {
+		cmd     string
+		words   []string
+		heredoc bool
 	}{
-		{"echo ${x:-${y}} z", []string{"echo", "${x:-${y}}", "z"}},
-		{`echo ${x:-"}"} z`, []string{"echo", `${x:-"}"}`, "z"}},
-		{`echo ${x:-\}} z`, []string{"echo", `${x:-\}}`, "z"}},
-		{"echo ${x:-unterminated z", []string{"echo", "${x:-unterminated", "z"}},
+		{"ls -la > out.txt 2>&1", []string{"ls", "-la"}, false},
+		{"sort < in.txt >> sorted.txt", []string{"sort"}, false},
+		{"run &> all.log", []string{"run"}, false},
+		{"echo hi >&- tail", []string{"echo", "hi", "tail"}, false},
+		{"cat <<EOF", []string{"cat"}, true},
+		{"cat <<-'END' extra", []string{"cat", "extra"}, true},
 	}
-	for _, c := range cases {
-		if got := Tokens(c.in); !slices.Equal(got, c.want) {
-			t.Errorf("Tokens(%q) = %q, want %q", c.in, got, c.want)
+	for _, tc := range tests {
+		segs, err := shell.SplitSegments(tc.cmd)
+		if err != nil {
+			t.Fatalf("SplitSegments(%q): %v", tc.cmd, err)
+		}
+		if len(segs) != 1 {
+			t.Fatalf("SplitSegments(%q) = %d segments; want 1", tc.cmd, len(segs))
+		}
+		seg := segs[0]
+		if !slices.Equal(seg.Words, tc.words) {
+			t.Errorf("Words(%q) = %q; want %q", tc.cmd, seg.Words, tc.words)
+		}
+		if seg.HasHeredoc != tc.heredoc || seg.HasRedirect == tc.heredoc {
+			t.Errorf("%q: HasHeredoc=%v HasRedirect=%v; want heredoc=%v", tc.cmd, seg.HasHeredoc, seg.HasRedirect, tc.heredoc)
 		}
 	}
 }
 
-func BenchmarkTokensSegments(b *testing.B) {
-	const cmd = `git -C "/a b/c" log --oneline && echo 'x y' | grep -E "foo|bar" ; (cd ./dir && make test) || true`
-	for range b.N {
-		for _, seg := range Segments(cmd) {
-			_ = Tokens(seg)
+func TestSplitWordsResolvesQuotingAndFlagsSubshells(t *testing.T) {
+	words, err := shell.SplitWords(`echo 'a b' "c \"q\" $HOME" e\ f # trailing comment`)
+	if err != nil {
+		t.Fatalf("SplitWords: %v", err)
+	}
+	if want := []string{"echo", "a b", `c "q" $HOME`, "e f"}; !slices.Equal(words, want) {
+		t.Fatalf("SplitWords = %q; want %q", words, want)
+	}
+
+	for _, cmd := range []string{"echo $(whoami)", "echo `date`", "(cd sub && make)"} {
+		segs, err := shell.SplitSegments(cmd)
+		if err != nil {
+			t.Fatalf("SplitSegments(%q): %v", cmd, err)
+		}
+		if !segs[0].HasSubshell {
+			t.Errorf("%q: HasSubshell = false; want true", cmd)
 		}
 	}
 }
 
-func BenchmarkTokensLongQuote(b *testing.B) {
-	const seg = `git commit -m "perf(shell): Segments skips the separator list it throws away" -m 'body'`
-	for range b.N {
-		_ = Tokens(seg)
+func TestSplitSegmentsRejectsUnterminatedQuoting(t *testing.T) {
+	for _, cmd := range []string{
+		`echo 'open`,
+		`echo "open`,
+		"echo `open",
+		"echo $(open",
+		"echo ${open",
+		`echo "nested $(open"`,
+	} {
+		segs, err := shell.SplitSegments(cmd)
+		if err == nil {
+			t.Errorf("SplitSegments(%q) = %+v, nil; want an unterminated-quote error", cmd, segs)
+		}
+		if _, err := shell.SplitWords(cmd); err == nil {
+			t.Errorf("SplitWords(%q) succeeded; want an error", cmd)
+		}
 	}
 }
 
-func BenchmarkQuoteAt(b *testing.B) {
-	cmd := strings.Repeat(`echo "a $x \"q\" b" 'lit ; |' plain && `, 8)
-	for range b.N {
-		_ = QuoteAt(cmd)
+func TestQuoteJoinRoundTripsThroughSplitWords(t *testing.T) {
+	argv := []string{"", "plain", "has space", "it's", "$HOME", "a;b|c&d", "tab\there", "new\nline", `back\slash`, "*.go"}
+
+	got, err := shell.SplitWords(shell.Join(argv))
+	if err != nil {
+		t.Fatalf("SplitWords(Join(argv)): %v", err)
+	}
+	if !slices.Equal(got, argv) {
+		t.Fatalf("round trip = %q; want %q", got, argv)
+	}
+	// Safe tokens stay bare so generated command lines remain readable.
+	if got := shell.Quote("internal/platform/shell-test.go"); got != "internal/platform/shell-test.go" {
+		t.Fatalf("Quote(safe) = %q; want it unquoted", got)
+	}
+	if shell.Join(nil) != "" {
+		t.Fatal("Join(nil) must be empty")
+	}
+}
+
+func TestParseWordFileStripsCommentsAndSortsDeterministically(t *testing.T) {
+	set := shell.ParseWordFile("rm   # destructive\n\n  curl\n# whole-line comment\nrm\n")
+
+	if want := []string{"curl", "rm"}; !slices.Equal(set.Sorted(), want) {
+		t.Fatalf("Sorted = %q; want %q", set.Sorted(), want)
+	}
+	if !set.Has("curl") || set.Has("# whole-line comment") || set.Has("") {
+		t.Fatal("Has reported a comment or blank line as a word")
 	}
 }

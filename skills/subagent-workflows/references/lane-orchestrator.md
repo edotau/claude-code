@@ -1,106 +1,106 @@
 # Lane Orchestrator
 
-Many leaf-sized tasks can be grouped into queues of disjoint files. The main session owns the task checklists,
-dispatch, fan-in and commits; a lane is one task's linked git worktree (`rules/workflow-tree.md` → Worktrees),
-and a collector is the integration worktree where lanes collapse before review.
-Dispatch syntax and relay behavior: `../SKILL.md` → Leaf types. Keep leaves terminal.
+Many leaf-sized tasks group into waves of disjoint files. The main session owns the plan, dispatch, fan-in and
+commits; a lane is one task's linked git worktree (`rules/workflow-tree.md` → Worktree Lanes). Leaf types and
+dispatch: `../SKILL.md` → Leaf types. Keep leaves terminal.
 
 ## Lane plan
 
-Keep `lanes/<lane>.md` under the plans home beside the plan (`rules/documentation.md` → Placement); a
-convention, no gate reads it. Each checklist line names one verifiable outcome, owned absolute paths, the selected leaf
-type and its dependencies. Split tasks before they need a nested orchestration layer. One writer per file; a later
-wave owns overlapping work.
+The plan is a dated file in the plans directory (`claude-code paths plans`), in the `docs/templates/plan.md` shape.
+Each task is a checkbox line, `- [ ] <id> — <title>`, followed by a fenced `yaml` block that `internal/flow/plan`
+decodes strictly:
+
+```yaml
+owns:
+  - internal/dispatch/exec/takeover.go
+after: [exec-record]
+route:
+  agent: codex
+  tier: standard
+verify: go vet ./internal/dispatch/exec
+```
+
+- Each task names one verifiable outcome, its owned paths, its route and its dependencies (`after`).
+- One writer per file; a later wave owns overlapping work. Check with `claude-code graph overlaps --tasks <file>`.
+- `claude-code plan lint` reports naming and index findings; it never fails on them.
 
 ## Dispatch and verify
 
-- The manager sends ready, disjoint leaves together, with a complete brief per `prompts.md`; each owns one checklist
-  line. New tests wait for the manager's live check; repairs of existing tests may run beside implementation.
-- Fan-in: `../SKILL.md` → Fan-in.
-- Confirm each plan-task return as it arrives: read the diff (changed files within `owns:`), rerun one claim and the
-  task's check, then mark it DONE with `claude-code plan task <id> --plan <plan> --done --sha <lane-hash>` (R1, R5). A return
-  that fails stays open with the reason named; never batch the marks for the end of the run.
-- Collection, landing and commit authority: `rules/workflow-tree.md` → Worktrees.
-  Record checked results without a hash when commits are held; add the resulting hash only after an authorized commit.
-
-Explicitly requested batch scripts use `claude-code agents dispatch --batch` per its help. They do not bypass ownership,
-permission or per-account concurrency limits, and are not a hidden fallback for unavailable Agent-tool dispatch.
+- `claude-code plan ready <plan>` lists tasks whose dependencies are done, in declaration order: that is the wave.
+- Mark a task in progress as you send it: `claude-code plan tick <plan> <id>`. Send every ready, disjoint task
+  together, each with a complete brief per [prompts.md](prompts.md).
+- Confirm each return as it arrives: read the diff (changed files within `owns`), re-run one claim and the task's
+  `verify`, then mark it done with `claude-code plan tick <plan> <id> --sha <lane commit>`. A return that fails stays
+  open with the reason named; never save the marks for the end of the run.
+- A task decided against is struck with its reason: `plan tick <plan> <id> --strike "<why>"`.
 
 ## Owner layer (the contract)
 
-The `contract` key of `agents dispatch --brief` describes a unit, its budget and owner/fleet role:
-`unit`, `kind: function|test-repair|file|task`, `limits: {tokens, leaves}`, `role: owner|fleet`, `parent`.
-`--dry-run` prints its terms. Go records observed gates, tests, hand-back and reports, plus lane and plan events;
-scoped-proxy terms are not wired. The owner judges the evidence; an eyeball check does not replace executed checks.
-A fleet leaf stays terminal; use the validation and commit rules in `../SKILL.md` → Dispatch workflow.
+`internal/dispatch/contract` records an agreement apart from any dispatch attempt: `scope` (`unit`, `kind` such as
+`function`, `file` or `task`, `own`, `verify`, `report`), `limits` (the budgets), `holders` (dispatch ids) and an
+optional `parent` with `children` for a fleet.
+
+- States move `opened` → `working` → `verified` → `closed`, or to `failed` with a reason from any open state.
+- `verified` stores the hand-back and the harness checks; `closed` is an owning-session act and is never inferred
+  from the dispatch's own hand-back.
+- A working contract may be reassigned to one replacement holder, keeping its identity.
+- A fleet owner counts its children from their records, so a returned child counts as finished before the owner
+  closes it.
+
+The owner judges the evidence; a quick look does not replace executed checks. No CLI verb writes contracts yet.
 
 ## Wave loop
 
-Main plans waves, dispatches, decides and integrates:
+The main session plans waves, dispatches, decides and integrates:
 
-1. **Partition:** `claude-code plan partition <path>...` (graph-first default with Wave-1 hub isolation; `--by-dir` for
-   directory depth; `--plan <file>` serializes waves on indirect blast-radius overlaps; `rules/workflow-tree.md` →
-   Scope tiers); its task lines are the first rows of the dispatch table.
-2. Dispatch each row when its dependencies and owned files are free; refill after every hand-back. Leaves run only
-   `claude-code agents lint` (no test of any shape), returning the typed hand-back (`prompts.md` → Typed return).
-3. Gate, collect, land and test per `rules/workflow-tree.md` → Worktrees and
-   `rules/testing-guidelines.md` → Land test; collectors get one review on their combined diff.
-4. Act on routine decisions and record `DECISION:`; approval boundaries remain in `rules/principles.md`.
-5. Give briefs verified context, a line cap and the matching test files; another package's test file is allowed
-   when needed to avoid an import cycle. A leaf stops for production files another agent owns.
+1. **Partition:** `claude-code graph split <path>...` (waves are import levels; `--by dir|level|layer`); its parts
+   become the plan's tasks.
+2. Dispatch each ready task when its dependencies and owned files are free; refill after every hand-back. Leaves run
+   static checks (`go build`, `go vet`, `claude-code graph check`) and return the typed hand-back.
+3. Review each lane (`claude-code review loop`), land it (`rules/workflow-tree.md`), then start the next wave from the
+   head that contains it.
+4. Act on routine decisions and record them as `DECISION:` lines.
+5. Give briefs verified context and a line budget. A leaf leaves production files another leaf owns alone and
+   reports the need instead.
 
 ## Dispatch table
 
-Write it before the first dispatch of a multi-part request (after its dated plan, R18), re-check it on every hand-back
-and every new user message (merge the new asks into it; never serve requests in arrival order), and dispatch every
-unblocked row in one message.
+Write it before the first dispatch of a multi-part request (after its dated plan), re-check it on every hand-back
+and every new user message (merge new asks into it; never serve requests in arrival order), and dispatch every
+ready row in one message.
 
-| Task | Owns | Blocked by | Agent |
+| Task | Owns | After | Agent |
 | --- | --- | --- | --- |
-| A: fix flag parse | `/r/internal/cli/args.go` | none | claude |
-| B: fix flag help | `/r/internal/cli/args.go` | A (queue 2 of 2) | claude (after A) |
-| C: add retry | `/r/internal/net/retry.go` | none | copilot (carried) |
-| D: `claude-code review loop` | lane / collector diff | lanes A–C finished/collected | background claude (main if no task left) |
-| E: authorized land (land test) + fixes | landed packages | D review-clean | main session (repair leaf for tests) |
+| A: fix flag parse | `internal/cli/args.go` | none | claude |
+| B: fix flag help | `internal/cli/args.go` | A (queue 2 of 2) | claude (after A) |
+| C: add retry | `internal/net/retry.go` | none | codex |
+| D: `claude-code review loop` | lane diffs A–C | A–C done | other families |
+| E: land + fixes | landed packages | D clean | main session |
 
 - **Hot file:** when 2+ queued tasks own one file, first dispatch a split (extract by function into a new file in the
-  same package, behavior unchanged) so they run in parallel; if not worth it, show that file's queue and length.
-- **File queue:** `SendMessage` / `claude-code agents send <id> <task>` is for work in files that leaf already owns;
-  show the queue's length, and past 2 queued items start a second leaf on a different file instead of appending a third.
-- **Know what leaves hold:** every brief has the leaf list the files actually changed in its report; while it runs,
-  `git -C <lane> status --short`, the `worktree-claim` files (`rules/hooks.md`) and `claude-code agents tree
-  --files` show what is dirty and who holds it, `agents status` who is live.
-- **Gates lock the tree, not the dispatcher:** during a timed `make audit`, an install or a live check, keep
-  dispatching reads and work outside the tree (scratch dirs, a linked worktree); queue only the commits.
-- **Scouts** can run beside edit work; a research scout uses `skills/web-explorer/SKILL.md` for prior art and
-  docs; final review follows `../SKILL.md` → Dispatch workflow.
+  same package, behaviour unchanged) so they run in parallel; if not worth it, show that file's queue and length.
+- **File queue:** past 2 queued items on one file, start a second leaf on a different file instead of a third item.
+- **Know what leaves hold:** every report lists the files actually changed; while a leaf runs,
+  `git -C <lane> status --short`, `claude-code coord claims ls` and `claude-code agents tree` show what is dirty, who
+  claims it and what is running.
+- **Checks occupy the tree, not the dispatcher:** while a long build or live check runs, keep dispatching reads and
+  work in other lanes; hold only the commits.
+- **Scouts** run beside edit work; a research scout uses `skills/web-explorer/SKILL.md` for prior art and docs.
 
 ## Unit files (worktrees only)
 
-Inside a linked worktree, split work into units, not files, so leaves that touch one file still run in parallel.
-Everything converges in the worktree before it merges onto the source branch; the live checkout never sees a unit file.
+Inside a lane, split work into units, not files, so leaves that touch one file still run in parallel. Everything
+converges in the lane before it lands; the main checkout never sees a unit file.
 
-- **New code goes in a unit file.** A leaf adding functions writes them to its own file beside the target:
+- **New code goes in a unit file:** a leaf adding functions writes them to its own file beside the target,
   `<file>_<task>.go`. The dispatch table lists units, each owning its unit file.
 - **Edits to existing code** still own the real file, one leaf per file.
-- **Fold before merge.** One fold leaf moves each unit into its home file, deletes the unit files, and resolves two
-  units changing the same code as a branch conflict, keeping both intents; give it every brief, not only the diffs.
-- **Never commit a unit file.** It breaks the one-test-file-per-source rule (`docs/reference/languages.md` → Go); the
-  gate catches one left behind.
-- A repair leaf edits only the test file and never edits source an editor leaf owns (test rule: `quality.md` →
-  Verification Order step 3).
+- **Fold before landing:** one fold leaf moves each unit into its home file, deletes the unit files, and resolves two
+  units changing the same code as a merge conflict, keeping both intents; give it every brief, not only the diffs.
+- **Never commit a unit file.**
 
-## Broken tests (R29)
+## Scenarios
 
-- Repair a wrong test immediately if small, else dispatch a test-repair leaf (`../SKILL.md`); send real regressions to
-  the implementer or code-fix leaf.
-- Main triages land test failures: fix minor causes itself; send real defects with output to the author or a new leaf;
-  fixes go in the held lane and land again.
-- A repair leaf edits only the test file and runs no test of any shape; main runs it, then reruns every package touched
-  by repairs or failing lanes. Never delete or skip tests; queue repairs under heavy concurrent load.
-
-## Test scenarios
-
-- **Normal**: dispatch disjoint leaves, collect each hand-back, then follow the land test.
-- **Error**: report a failed or budget-ended leaf (id, files, stop point) and dispatch the rest as a narrower task
-  (R34).
+- **Normal:** dispatch disjoint leaves, check each return, review, land, tick.
+- **Failure:** report a failed or cut-off leaf (dispatch id, lane, files, where it stopped) and send the rest as a
+  narrower task, or continue it from its files.

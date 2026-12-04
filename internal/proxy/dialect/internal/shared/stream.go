@@ -1,0 +1,205 @@
+package shared
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/loss"
+	"github.com/edotau/claude-code/internal/proxy/msg"
+)
+
+// StreamDecoder owns its reader when it implements io.Closer.
+type StreamDecoder interface {
+	Next() (msg.StreamEvent, error)
+	Close() error
+}
+
+// StreamEncoder flushes but does not close its caller-owned writer.
+type StreamEncoder interface {
+	Write(msg.StreamEvent) error
+	Flush() error
+	Close() error
+}
+
+// LossReporter exposes cumulative losses on a stream without changing the streaming method signatures.
+type LossReporter interface{ Losses() loss.Report }
+
+// Frame is one complete SSE event, including multiline data.
+type Frame struct {
+	Event string
+	Data  []byte
+}
+
+// Reader parses SSE frames, retaining the existing 32 MiB line limit.
+type Reader struct {
+	scan   *bufio.Scanner
+	source io.Reader
+	closed bool
+}
+
+func NewReader(r io.Reader) *Reader {
+	s := bufio.NewScanner(r)
+	s.Buffer(make([]byte, 4096), 32*1024*1024)
+	return &Reader{scan: s, source: r}
+}
+
+func (r *Reader) Next() (Frame, error) {
+	var frame Frame
+	var data []string
+	if r.closed {
+		return frame, io.EOF
+	}
+	for r.scan.Scan() {
+		line := r.scan.Text()
+		if line == "" {
+			if len(data) > 0 {
+				frame.Data = []byte(strings.Join(data, "\n"))
+				return frame, nil
+			}
+			frame = Frame{}
+		}
+		key, value, _ := strings.Cut(line, ":")
+		value = strings.TrimPrefix(value, " ")
+		switch key {
+		case "event":
+			frame.Event = value
+		case "data":
+			data = append(data, value)
+		}
+	}
+	if err := r.scan.Err(); err != nil {
+		return frame, err
+	}
+	if len(data) > 0 {
+		frame.Data = []byte(strings.Join(data, "\n"))
+		return frame, nil
+	}
+	return frame, io.EOF
+}
+
+func (r *Reader) Close() error {
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	if c, ok := r.source.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
+}
+
+// Decoder queues all events produced by a frame and propagates transport errors without a synthetic success.
+type Decoder struct {
+	Reader  *Reader
+	Decode  func(Frame) ([]msg.StreamEvent, error)
+	Report  *loss.Report
+	queue   []msg.StreamEvent
+	stopped bool
+}
+
+func (d *Decoder) Next() (msg.StreamEvent, error) {
+	for len(d.queue) == 0 {
+		if d.stopped {
+			return msg.StreamEvent{}, io.EOF
+		}
+		f, err := d.Reader.Next()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
+			return msg.StreamEvent{}, err
+		}
+		d.queue, err = d.Decode(f)
+		if err != nil {
+			return msg.StreamEvent{}, err
+		}
+	}
+	ev := d.queue[0]
+	d.queue = d.queue[1:]
+	if ev.Kind == msg.EventMessageStop {
+		d.stopped = true
+	}
+	return ev, nil
+}
+
+func (d *Decoder) Close() error        { d.stopped = true; return d.Reader.Close() }
+func (d *Decoder) Losses() loss.Report { return d.Report.With() }
+
+// Writer makes write failures sticky and supports both buffered and HTTP flushers.
+type Writer struct {
+	target io.Writer
+	err    error
+	closed bool
+}
+
+func NewWriter(w io.Writer) *Writer { return &Writer{target: w} }
+
+func (w *Writer) Frame(event string, value any) error {
+	b, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return w.Raw(event, string(b))
+}
+
+func (w *Writer) Raw(event, data string) error {
+	if w.err != nil {
+		return w.err
+	}
+	if w.closed {
+		return io.ErrClosedPipe
+	}
+	var text strings.Builder
+	if event != "" {
+		text.WriteString("event: " + event + "\n")
+	}
+	for line := range strings.SplitSeq(data, "\n") {
+		text.WriteString("data: " + line + "\n")
+	}
+	text.WriteByte('\n')
+	n, err := io.WriteString(w.target, text.String())
+	w.err = err
+	if n != text.Len() && w.err == nil {
+		w.err = io.ErrShortWrite
+	}
+	return w.err
+}
+
+func (w *Writer) Flush() error {
+	if w.err != nil {
+		return w.err
+	}
+	switch f := w.target.(type) {
+	case interface{ Flush() error }:
+		w.err = f.Flush()
+	case interface{ Flush() }:
+		f.Flush()
+	}
+	return w.err
+}
+
+func (w *Writer) Close() error { err := w.Flush(); w.closed = true; return err }
+
+// Encoder couples wire-specific state to common flushing and loss reporting.
+type Encoder struct {
+	Writer *Writer
+	Encode func(msg.StreamEvent) error
+	Report *loss.Report
+	closed bool
+}
+
+func (e *Encoder) Write(ev msg.StreamEvent) error {
+	if e.closed {
+		return io.ErrClosedPipe
+	}
+	return e.Encode(ev)
+}
+func (e *Encoder) Flush() error        { return e.Writer.Flush() }
+func (e *Encoder) Close() error        { e.closed = true; return e.Writer.Close() }
+func (e *Encoder) Losses() loss.Report { return e.Report.With() }
+
+// IsEOF lets translation callers distinguish normal exhaustion from upstream read failures.
+func IsEOF(err error) bool { return errors.Is(err, io.EOF) }

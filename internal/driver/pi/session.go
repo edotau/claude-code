@@ -1,122 +1,314 @@
 package pi
 
 import (
-	"crypto/rand"
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io/fs"
+	"io"
 	"os"
-	"path/filepath"
-	"strings"
+	"os/exec"
+	"sync"
+	"time"
 
-	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/redact"
 )
 
-// sessionDir is where Pi saves the sessions that --session resumes.
-func sessionDir() string { return filepath.Join(paths.StateDir(), "pi", "sessions") }
+// exitGrace is how long Pi gets to leave after abort and stdin EOF before the group is killed.
+const exitGrace = 3 * time.Second
 
-// ensureSessionDir makes the session dir owner-only: its files hold prompts and tool output.
-func ensureSessionDir() error {
-	dir := sessionDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+const stderrKeep = 2048
+
+// session owns one Pi child; the reader goroutine is its only writer of comp.
+type session struct {
+	cmd       *exec.Cmd
+	stdin     io.WriteCloser
+	dir       string
+	spec      subagents.LaunchSpec
+	plans     []subagents.AbilityPlan
+	scrub     *redact.Scrubber
+	stderr    tail
+	events    chan subagents.StreamMsg
+	done      chan struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
+	wmu       sync.Mutex // serializes stdin writes; never taken by cancel, close or kill paths
+	mu        sync.Mutex // guards stdinDone and cause; never held across a write
+	stdinDone bool
+	cause     status.ErrorKind // why the run was ended from outside; empty when it ended on its own
+	comp      subagents.Completion
+}
+
+// tail keeps the last stderrKeep bytes written to it.
+type tail struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > stderrKeep {
+		t.buf = t.buf[len(t.buf)-stderrKeep:]
+	}
+	return len(p), nil
+}
+
+func (t *tail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(bytes.TrimSpace(t.buf))
+}
+
+// launch starts cmd and the goroutines that feed the prompt, read events and watch ctx.
+func launch(ctx context.Context, cmd *exec.Cmd, dir string, spec subagents.LaunchSpec, plans []subagents.AbilityPlan) (*session, error) {
+	isolate(cmd)
+	cmd.WaitDelay = exitGrace
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, fmt.Errorf("pi: stdin: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("pi: stdout: %w", err)
+	}
+	s := &session{cmd: cmd, stdin: stdin, dir: dir, spec: spec, plans: plans, scrub: scrubber(spec.Env),
+		events: make(chan subagents.StreamMsg, 256), done: make(chan struct{}), closed: make(chan struct{})}
+	cmd.Stderr = &s.stderr
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("pi: start %s: %w", cmd.Path, err)
+	}
+	go func() {
+		_ = s.send(context.Background(), map[string]any{"id": "turn-1", "type": "prompt", "message": spec.Prompt})
+	}()
+	go s.watch(ctx)
+	go s.read(stdout)
+	return s, nil
+}
+
+// scrubber masks every launch-env value that could echo into stderr.
+func scrubber(env []string) *redact.Scrubber {
+	var vals []string
+	for _, kv := range env {
+		if _, v, ok := bytes.Cut([]byte(kv), []byte("=")); ok && len(v) >= 8 {
+			vals = append(vals, string(v))
+		}
+	}
+	return redact.NewScrubber(vals...)
+}
+
+// send writes one JSONL command to Pi's stdin; it returns when ctx ends even if the write is stuck.
+// A stuck write finishes or fails in its goroutine once closeStdin closes the pipe.
+func (s *session) send(ctx context.Context, cmd map[string]any) error {
+	line, err := json.Marshal(cmd)
+	if err != nil {
 		return err
 	}
-	return os.Chmod(dir, 0o700)
+	if s.stdinClosed() {
+		return errStdinClosed
+	}
+	res := make(chan error, 1)
+	go func() {
+		s.wmu.Lock() // serializes writers only; lifecycle state never waits on it
+		defer s.wmu.Unlock()
+		if s.stdinClosed() {
+			res <- errStdinClosed
+			return
+		}
+		_, err := s.stdin.Write(append(line, '\n'))
+		res <- err
+	}()
+	select {
+	case err := <-res:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
-// sessionIDOf is the id in a "<timestamp>_<id>.jsonl" name; the timestamp holds no underscore.
-func sessionIDOf(name string) (string, bool) {
-	base, ok := strings.CutSuffix(name, ".jsonl")
-	if !ok {
-		return "", false
-	}
-	_, id, ok := strings.Cut(base, "_")
-	return id, ok
+var errStdinClosed = errors.New("pi: stdin closed")
+
+func (s *session) stdinClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stdinDone
 }
 
-// sessionFile is the one saved session file for id under dir, "" when none; two files for one id is an error.
-func sessionFile(dir, id string) (string, error) {
-	if id == "" {
-		return "", nil
+// closeStdin closes the pipe without the writer lock, which also fails a blocked write.
+func (s *session) closeStdin() {
+	s.mu.Lock()
+	first := !s.stdinDone
+	s.stdinDone = true
+	s.mu.Unlock()
+	if first {
+		_ = s.stdin.Close()
 	}
-	var found []string
-	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
+}
+
+// markCause records the first outside reason the run was ended.
+func (s *session) markCause(kind status.ErrorKind) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cause == "" {
+		s.cause = kind
+	}
+}
+
+// watch ends the run when ctx ends: abort, stdin EOF, then the group kill after the grace.
+func (s *session) watch(ctx context.Context) {
+	select {
+	case <-s.done:
+		return
+	case <-ctx.Done():
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		s.markCause(status.ErrTimeout)
+	} else {
+		s.markCause(status.ErrCanceled)
+	}
+	s.shutdown()
+}
+
+// shutdown starts the kill timer first so no write or pipe close can hold off the group kill.
+func (s *session) shutdown() {
+	killed := make(chan struct{})
+	timer := time.AfterFunc(exitGrace, func() { _ = signalGroup(s.cmd.Process, true); close(killed) })
+	defer timer.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second) // a Pi that stops reading must not stall
+	_ = s.send(ctx, map[string]any{"type": "abort"})
+	cancel()
+	s.closeStdin()
+	_ = signalGroup(s.cmd.Process, false)
+	select {
+	case <-s.done:
+	case <-killed:
+	}
+}
+
+// emit delivers one message unless the handle was closed; a slow consumer never loses state, only stream copies.
+func (s *session) emit(m subagents.StreamMsg) {
+	select {
+	case s.events <- m:
+	case <-s.closed:
+	}
+}
+
+// read folds Pi's stdout until settle or EOF, then ends the child and records the Completion.
+func (s *session) read(stdout io.Reader) {
+	st := newState()
+	br := bufio.NewReader(stdout)
+	for {
+		line, err := br.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			for _, m := range st.handle(bytes.TrimSpace(line), time.Now()) {
+				s.emit(m)
+			}
 		}
-		if got, ok := sessionIDOf(d.Name()); ok && got == id {
-			found = append(found, p)
+		if err != nil || st.settled {
+			break
 		}
-		return nil
+	}
+	s.closeStdin() // stdin EOF is Pi's request for an orderly exit
+	s.reap()
+	s.finish(st)
+}
+
+// reap waits for the child, killing the whole group when it outlives the grace.
+func (s *session) reap() {
+	exited := make(chan struct{})
+	go func() { _ = s.cmd.Wait(); close(exited) }()
+	select {
+	case <-exited:
+	case <-time.After(exitGrace):
+		_ = signalGroup(s.cmd.Process, true)
+		<-exited
+	}
+	_ = signalGroup(s.cmd.Process, true) // descendants may outlive the leader
+}
+
+func (s *session) finish(st *state) {
+	stat, kind, msg := st.verdict()
+	s.mu.Lock()
+	cause := s.cause
+	s.mu.Unlock()
+	if stat != status.DispatchOK && cause != "" && !st.settled {
+		stat, kind, msg = status.DispatchFailed, cause, "pi run ended by "+string(cause)
+		if cause == status.ErrCanceled {
+			stat = status.DispatchCanceled
+		}
+	}
+	if stat == status.DispatchFailed && kind == status.ErrTransient && st.rejected == "" {
+		if tl := s.scrub.String(s.stderr.String()); tl != "" {
+			msg += ": " + tl
+		}
+	}
+	comp := subagents.Completion{Trace: s.spec.Trace, Status: stat, ErrorKind: kind, Error: msg, Route: s.spec.Route,
+		Budget: s.spec.Budget, Usage: st.usage, Abilities: s.plans, At: time.Now()}
+	if stat == status.DispatchOK {
+		comp.Answer = st.text.String()
+	} else {
+		comp.PartialOutput = st.partial()
+		s.emit(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamError, Text: msg})
+	}
+	s.comp = comp
+	close(s.done)
+	close(s.events)
+}
+
+// Events streams normalized messages; it closes when the run ends.
+func (s *session) Events() <-chan subagents.StreamMsg { return s.events }
+
+// Steer sends a steering message to the running turn.
+func (s *session) Steer(ctx context.Context, msg string) error {
+	return s.send(ctx, map[string]any{"type": "steer", "message": msg})
+}
+
+// Cancel advances the cancel machine: abort, then stdin EOF and SIGTERM, then SIGKILL on the group.
+func (s *session) Cancel(ctx context.Context, phase status.CancelPhase) error {
+	s.markCause(status.ErrCanceled)
+	switch phase {
+	case status.CancelCanceling:
+		return s.send(ctx, map[string]any{"type": "abort"})
+	case status.CancelSignaled:
+		s.closeStdin()
+		return signalGroup(s.cmd.Process, false)
+	case status.CancelCanceled:
+		return signalGroup(s.cmd.Process, true)
+	}
+	return fmt.Errorf("pi: unknown cancel phase %q", phase)
+}
+
+// Wait returns the Completion once the run ends; a ctx expiry returns the error and leaves the run going.
+func (s *session) Wait(ctx context.Context) (subagents.Completion, error) {
+	select {
+	case <-s.done:
+		return s.comp, nil
+	case <-ctx.Done():
+		return subagents.Completion{Trace: s.spec.Trace, Status: status.DispatchRunning, Route: s.spec.Route}, ctx.Err()
+	}
+}
+
+// Close stops a run still going, then removes the private agent directory.
+func (s *session) Close() error {
+	var err error
+	s.closeOnce.Do(func() {
+		close(s.closed)
+		if s.cmd != nil {
+			select {
+			case <-s.done:
+			default:
+				s.markCause(status.ErrCanceled)
+				s.shutdown()
+			}
+		}
+		if s.dir != "" {
+			err = os.RemoveAll(s.dir)
+		}
 	})
-	switch len(found) {
-	case 0:
-		return "", nil
-	case 1:
-		return found[0], nil
-	}
-	return "", fmt.Errorf("pi session %s is saved twice (%s and %s); remove one", id, found[0], found[1])
-}
-
-// sessionCwd is the directory a saved session was started in, "" when no file holds id.
-func sessionCwd(dir, id string) (string, error) {
-	file, err := sessionFile(dir, id)
-	if file == "" || err != nil {
-		return "", err
-	}
-	f, err := os.Open(file)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	var hdr struct{ Cwd string }
-	if err := json.NewDecoder(f).Decode(&hdr); err != nil {
-		return "", fmt.Errorf("pi session %s: unreadable header in %s: %w", id, file, err)
-	}
-	if st, err := os.Stat(hdr.Cwd); err != nil || !st.IsDir() {
-		return "", fmt.Errorf("pi session %s ran in %q, which is no longer a directory; start a new run with --retry", id, hdr.Cwd)
-	}
-	return hdr.Cwd, nil
-}
-
-// resumeDir is where a resume must run: Pi prompts to fork a session from any other directory.
-func resumeDir(dir, id, workDir string) (string, error) {
-	cwd, err := sessionCwd(dir, id)
-	if cwd == "" || err != nil {
-		return workDir, err
-	}
-	if workDir != "" && !sameDir(workDir, cwd) {
-		return "", fmt.Errorf("pi session %s ran in %s but the workdir is %s; drop the workdir flag or start a new run", id, cwd, workDir)
-	}
-	return cwd, nil
-}
-
-func sameDir(a, b string) bool {
-	for _, p := range []*string{&a, &b} {
-		if r, err := filepath.EvalSymlinks(*p); err == nil {
-			*p = r
-		}
-		*p = filepath.Clean(*p)
-	}
-	return a == b
-}
-
-// newSessionID is a random UUIDv4 for a fresh leaf session, so the run knows its resume id before Pi reports one.
-func newSessionID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
-}
-
-// argvSession is the session id Wire put on argv, "" when the run keeps none.
-func argvSession(argv []string) string {
-	for i := 0; i+1 < len(argv); i++ {
-		if argv[i] == "--session-id" || argv[i] == "--session" {
-			return argv[i+1]
-		}
-	}
-	return ""
+	return err
 }

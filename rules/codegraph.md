@@ -1,0 +1,46 @@
+---
+paths:
+  - internal/assets/layers.toml
+  - layers.toml
+  - internal/core/graph/**
+  - internal/tools/codegraph/**
+  - internal/cli/verb_graph.go
+  - internal/cli/wire_graph.go
+---
+
+# Codegraph (`claude-code graph`)
+
+The codegraph indexes the repository into SQLite (`<state>/graph/<repo-hash>/<checkout-hash>.db`, or in-memory
+outside git), enforces downward layering via [internal/assets/layers.toml](../internal/assets/layers.toml), regenerates the `README.md` structure
+section, and serves 11 read-only MCP tools.
+
+## Commands
+
+| Verb | Purpose |
+| --- | --- |
+| `graph sync [--full\|--syntax-only\|--no-history]` | Incremental sync (hash-stamped; `api_hash`-narrowed typed pass) |
+| `graph stats [--langs]` | Snapshot counts, typed/fallback/stale packages, languages |
+| `graph symbol <name\|id>... [--kind]` | Find symbols with file and line range |
+| `graph callers\|callees <sym>... [--depth] [--min-tier]` | Call graph (`--side-effects` filters stdlib I/O) |
+| `graph implementers <iface\|type>...` | Local interface/type satisfaction (`implements`) |
+| `graph dependents\|dependencies <target>... [--depth]` | Package/file import and Markdown reference graph |
+| `graph impact <target>... \| --diff <rev> [--depth]` | Blast radius (structural, semantic, 1-hop co-change) |
+| `graph cycles [--level package\|dir\|layer\|symbol]` | Cycle detection |
+| `graph check [--rules <file\|->] [--waived] [--exit-code]` | Report layer, shape, blank-import, and Go quality findings |
+| `graph pkgs [path]... [--format text\|json\|edges]` | Local package import edges (`go list` parity) |
+| `graph view [--level layer\|dir\|package\|level] [--format]` | Roll-up view (`text`, `json`, `mermaid`, `dot`) |
+| `graph split [path]... [--by layer\|level\|dir]` | Disjoint wave-ordered work parts (`intra_wave_edges: 0`) |
+| `graph overlaps --tasks <file\|->` | Indirect overlaps across task ownership lists |
+| `graph chunks [path]... [--target-lines]` | Dependency-ordered declaration spans |
+| `graph readme [--write\|--check]` | Regenerate or verify the `README.md` structure block |
+| `graph query` | Typed JSON `Query` on stdin -> `Result` on stdout |
+| `graph serve --mcp` | Stdio MCP server exposing 11 read-only tools |
+
+## Tiers and rules
+
+- Tiers (strongest to weakest): `exact` (`go/types`) > `extracted` (syntax/imports) > `inferred` (interface fan-out,
+  co-change) > `ambiguous` (2–5 syntax candidates). Default query `--min-tier` is `inferred`.
+- `graph check` is report-only (exits 0 unless `--exit-code`, R40). Every `[[allow]]` waiver in `layers.toml`
+  requires a non-empty `reason`; unused waivers are reported as `stale_waiver`.
+- MCP (`graph serve --mcp`) fixes `root` to its startup checkout and runs syntax-only sync (`ReadOnlySync: true`),
+  never invoking `go/packages`.

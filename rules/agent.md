@@ -1,106 +1,81 @@
 ---
 scope: harness
-when: dispatching agents, working on Pi runner or carried asks, or authoring agent/command files
 paths:
-  - "internal/agent/**"
-  - "internal/routing/agentconfig/**"
-  - "internal/routing/agentid/**"
+  - "internal/core/subagents/**"
   - "internal/driver/**"
-  - "internal/assets/pi/**"
-  - "internal/dev/setup/install*.go"
-  - "agents/**"
-  - "commands/**"
+  - "internal/dispatch/**"
+  - "mods/**"
+  - "internal/cli/agents.go"
 ---
-# Agents: runner, dispatch, overlay and authoring
 
-Client-runner wrap (Pi and carried asks), dispatch contracts and authoring rules; overlay keys: `rules/overlay.md`.
-Roster and dispatch rules: `CLAUDE.md`. Workflows and operational playbooks live in skills:
-`skills/subagent-workflows/SKILL.md` (verbs/flags: `references/agent-verbs.md`; fallback/lifecycle:
-`references/cost-routing.md`; model precedence, slash commands, messages, proxy routes, config parity, Pi packages:
-`references/agent-runtime.md`; overlay env/relaunch policy: `references/dispatch-policy-details.md`).
-Routes, credentials and the proxy: `providers.md` and `credentials-proxy.md`.
+# Agents, Runners, and Drivers
 
-## Client runner (Pi and carried asks)
+How the harness starts work on a vendor CLI. Design: `plans/claude-code/2026-12-04-schema-drivers-runtime.md`.
 
-### Pi
+## Vocabulary
 
-Pi (`@earendil-works/pi-coding-agent`, pinned 1.6.0, Node 22.19+) is the client runner that wraps Databricks asks
-through the proxy with no login of its own (`--runner auto|pi|cli`; `--agent pi` is refused — pass
-`--agent <claude|codex|copilot|gemini|opencode> --runner pi` or `--agent coworker` for Pi code mode; write work
-included; `make` and live checks stay with the main session).
+- **Agent:** one of five vendor CLIs, `claude`, `codex`, `copilot`, `gemini`, `opencode` (`route.AgentID`).
+- **Runner:** how an agent is executed: `cli`, `pi`, `serve`, `sdk`, `http` (`route.Runner`; `auto` is request-only).
+- **`pi` is a runner, never an agent.** A Pi driver is built for one agent and reports that agent.
+- `coworker` is retired: no agent, runner or driver carries the name.
+- `agents/*.md` are subagent prompt files (`Plan`, `Implementer`, `Reviewer`, `Researcher`), not vendor agents.
 
-- **Runner hops:** under `--runner auto` (default), `claude` and `codex` lead with Pi on Databricks then fall back to
-  their own CLI (`internal/agent/pirunner.go`, `piRunnerHops`); `gemini`, `copilot`, and `opencode` default to `cli`
-  and opt into Pi with `--runner pi` or `--codemode on|only`. `runner: cli`, model `auto`, resumed sessions,
-  `native: true`, `--carry`, `host`, `--user`, a vendor session or budget, and `endpoint: direct` keep the own CLI.
-  Own-login routes (Anthropic, Copilot, Google) stay unchanged.
-- **Isolation & guard:** private state dir (nothing in `~/.pi`); `--no-context-files --no-mcp --no-approve
-  --no-extensions --no-skills --no-prompt-templates --no-themes`, so a Pi brief must stand alone. Tools (`read`,
-  `bash`, `edit`, `write`, `grep`, `find`, `ls`) run through the guard extension calling `hook PreToolUse --pi-guard`
-  (`rules/hooks.md` → Pi · plugin); missing guard or wrong version fails closed. Pi has no sandbox and does
-  not inherit hook overrides. The guard also registers typed `gate` and `handback` tools
-  (`skills/subagent-workflows/references/prompts.md` → Handoff contract details).
-  Overlay `set` naming Pi's agent dir or a harness-owned name is refused. Only menu ids run or enter `auto`.
-- **RPC & sessions:** one-shot leaves run over RPC (`agent_settled`, then abort and stdin close) and always persist
-  a session, so `dispatch --retry <id>` resumes it (`internal/driver/pi/pi.go` `sessionArgv`).
-- **Success & wires:** exit code proves nothing — require `agent_settled`, last stop reason `stop` and no open tool
-  call. Wires (`internal/driver/pi/config.go`, `pickWire`): Claude → Anthropic; Responses-capable non-Claude, non-Grok
-  → Responses; rest → chat. `effort` maps to `--thinking`; `"endpoint":"direct"` is refused; no interactive launch.
-- **rtk & code mode:** rtk shims (`state/harness/rtkwrap/bin`, logged to `decisions.jsonl`; none on Windows) wrap
-  piped tool commands except in code mode (`rules/rtk.md` → Code mode). Pi loads `builtin:codemode` (`only`
-  routes every tool through scripts); `"agent":"coworker"` runs Pi with `"codemode":"on"`.
-- **Local last hop:** after hosted hops fail before answering, one `magnitude`/`local` hop may run
-  (`internal/agent/localhop.go`, `ranks.json` `local.stage: last`, fast/standard only). Barred by `fallback: none`,
-  typed model, `native`/`host`/`--user`, fence, security briefs or prompt over `local.max_prompt`. Fable on
-  Databricks is refused, never replaced by Opus.
-- **Packages & doctor:** `skills/subagent-workflows/references/agent-runtime.md` → Pi packages (`pi route`, `tool pi`,
-  `pi packages`).
+## The one contract (`internal/core/subagents`)
 
-### Carried asks
+Every driver implements `Driver`:
 
-`agents dispatch --carry --overlay '{"agent":"<a>"}' [dispatch flags] -- "<task>"` runs the inner ask with identical task
-bytes and streams its output, with no model call of its own on success.
+| Method | Returns |
+| --- | --- |
+| `Agent()` | The agent it runs (a Pi driver returns the requested agent) |
+| `Runners()` | The runners it serves |
+| `Abilities()` | Its native `AbilityRow`s |
+| `Start(ctx, LaunchSpec)` | A `SessionHandle`: `Events`, `Steer`, `Cancel`, `Wait`, `Close` |
+| `Version(ctx)` | The vendor binary's version |
 
-- Only `codex`, `copilot`, `gemini` and `opencode` carry. Refused: `pi`, `claude`, personas, `--live`, `--batch`,
-  `--loop`, `--loop-resume`, `--waves`, `--retry`, overlay `host`, `--dry-run`, `--env`, `--overlay -`.
-- Cutoff (deadline, stall, idle, auth-retry) hands the task and last 16 KiB of output to Pi (`takeover_of`, receipt
-  `ask: finished by pi (<model>)`); a typed model plus `fallback: none` refuses takeover.
-- Long runs: `--background`, then `agents result -f <id>`; `--events` streams child and takeover events.
-- Carried children have direct-call depth, inherit caps and carrier's fence, add no route (name the route explicitly),
-  and exclude Pi's rtk shims from PATH.
+`LaunchSpec` is fully resolved: route, workdir, prompt, tools, live, budget, ability plans. A driver selects no route
+and reads no credential; `Env` is launch-only and never reaches a record. `Wait` returns partial output on failure.
 
-## Dispatch behavior
+## Drivers and their runners (`internal/driver/*`)
 
-Commands and flags: `skills/subagent-workflows/references/agent-verbs.md` (`agents sync|list|tree|dashboard|watch|label|
-dispatch`, `<agent> models|catalog`). Reviews: diffs go through ledgered `claude-code review loop` (other family;
-`/code-review` is the in-session fresh-context pass; `<agent> review` is the unledgered primitive the loop calls).
-Cloud execution (`claude review` ultrareview, `codex cloud exec`) needs outermost overlay `{"cloud":true}` and the
-vendor login; status/list/diff/apply need no opt-in.
+| Package | Agent | Runners | Mechanism |
+| --- | --- | --- | --- |
+| `driver/claude` | claude | `cli` | Vendor CLI headless over stream-json |
+| `driver/codex` | codex | `cli` | Vendor CLI |
+| `driver/copilot` | copilot | `sdk` | Copilot Go SDK; no other package imports it |
+| `driver/gemini` | gemini | `cli` | `agy` CLI headless |
+| `driver/opencode` | opencode | `serve`, `cli` | Warm `opencode serve` pool with leased sessions; `opencode run` |
+| `driver/pi` | any agent | `pi` | Pi coding agent over RPC |
+| `dispatch/exec` (`NewHTTP`) | any agent | `http` | One streaming request to the loopback proxy; no vendor CLI |
 
-- **Tools (R30):** default on, unprompted (`bypassPermissions` on Claude); `--workdir` is not a write boundary.
-  Overlay `tools: false` disables them for claude, opencode and pi; copilot's SDK rejects calls, gemini gets an
-  instruction only, codex keeps a read-only shell (`noTools` is Claude-only). An allow rule never reopens a deny.
-- **Envelope & cutoffs:** `dispatch --format json` returns `agent`, `status` (`ok|error|partial|quota|stalled`), `model`,
-  `invoked_model`, `answer`, `usage`, `duration_ms`, `fallback*`, `handoff`, `transport`, `route`/`requested_route`.
-  Isolation: `noPersist` (claude, codex), `debugFile` (claude, gemini). `dispatch --retry <id>` (or plain resubmit of the
-  same agent, model and task within 60 min; `state/harness/agent/cutoffs.json`) moves a cut-off run to claude unless
-  an explicit `model`, `agent` or `fallback: none` pins it or claude itself was cut off.
-- **Caps (nested dispatches only; refuse terminally):** nesting depth 5, live children per parent 8, root tree tokens
-  20,000,000 (`0` = uncapped for that source; tighter positive bound between env `HARNESS_DISPATCH_MAX_*` and overlay
-  `max*` wins; propagates to descendants). Parent process walking recovers ancestry if env is stripped (`env -i`),
-  without restoring the route fence; a live top-level `--carry` level is not counted.
-- **Memory jobs:** `memory update` (`--dream`) and catch-up run claude with tools at `fallback: none` per hop: pin,
-  other Databricks workspaces, then `magnitude`/`local` (2 s `/models` check, marked lower trust). Agents propose
-  memory in reports; main writes it.
+`driver/registry.New(drivers...)` indexes drivers by agent and runner; two drivers for one pair is an error. It
+imports no driver package: the caller builds each driver with its constructor and passes it in.
 
-## Authoring: agent, command, skill or brief
+## Abilities and `Bind`
 
-- **Role vs method vs task:** agent = reusable role (`agents/<name>.md`, flat, `name:` equals stem, or rendered via
-  `change-protocol.md` → Prompt sources; a one-off role is a Claude brief, never a file); skill = method
-  (`docs/templates/skill.md`); brief = task; command = thin launcher (`commands/<name>.md`). List only needed tools;
-  `Knows` links references instead of loading upfront.
-- **Models & CLI registration:** name an alias (`providers.md` → Model selection); leaves default to sonnet (an
-  unpinned Claude leaf uses its tier model: haiku/sonnet/opus), `Plan` inherits, relays use haiku. Register new CLIs
-  in `internal/routing/agentid/agentid.go` plus vendor `agent.Register`. Prose instructs, hooks enforce:
-  `skills/subagent-workflows/references/patterns.md`. Use adaptive thinking (no manual budgets) and keep per-call text
-  out of `cache_control` prefixes.
+Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, route)` decides who implements one:
+
+- `via` empty or `harness`: the harness's own implementation (the default). `fan_out` fits any route;
+  `code_mode` and `code_only` need runner `pi`.
+- `native`: the route agent's own row; a named agent id: that agent's row.
+- A native row binds only when `verified` (live-checked), its runners include the route's, and `direct_only` matches.
+- When nothing fits, the plan has `applied: false` and a reason naming who can; the dispatch still runs without the
+  ability. Nothing is substituted.
+
+## The dispatch record (`subagents.Dispatch`, written by `dispatch/exec`)
+
+One attempt at `state/dispatch/<DispatchID>.json`, events beside it: id, trace, status (`running`, `ok`, `failed`,
+`canceled`, `lost`) and error kind; route, requested overlay, `RoutePlan`; budget, limit hit, usage, spend, context;
+ability plans; partial output; session, workdir, PID, owner; launch receipt (env names only); serve lease; changed
+files; duration; translation losses. Credential values are never written.
+
+## Commands
+
+```bash
+claude-code agents abilities [--format text|json]          # native rows per agent plus the harness row
+claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
+  [--ability K[=V]]... [--workdir D] [--dry-run] [--format text|json] -- <task>
+claude-code agents status [--reap] [--dir D] [--format text|json]  # --reap marks dead running records
+claude-code agents tree [--dir D] [--format text|json]
+```
+
+`--dry-run` prints the resolved route plan and ability plans without starting a driver.

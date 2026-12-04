@@ -1,1 +1,0 @@
-{ "name": "agents-chat", "version": "0.1.0", "description": "Chat pane for rooms and direct messages between Claude sessions and agent CLIs, over claude-code agents msg", "types": "./types/index.d.ts" }

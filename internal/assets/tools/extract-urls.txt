@@ -1,1 +1,0 @@
-Public http(s) page URLs to read.

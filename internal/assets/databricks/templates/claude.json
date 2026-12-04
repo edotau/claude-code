@@ -1,9 +1,0 @@
-{
-    "env": {
-        "ANTHROPIC_MODEL": "databricks-claude-opus-5-5",
-        "ANTHROPIC_BASE_URL": "https://example.cloud.databricks.com/serving-endpoints/anthropic",
-        "ANTHROPIC_AUTH_TOKEN": "<your_token_will_appear_here>",
-        "ENABLE_PROMPT_CACHING_1H": "1",
-        "ENABLE_TOOL_SEARCH": "1"
-    }
-}

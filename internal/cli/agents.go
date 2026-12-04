@@ -6,969 +6,563 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
-	"slices"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/agent"
-	"github.com/edotau/claude-code/internal/agent/ask"
-	"github.com/edotau/claude-code/internal/agent/inspect"
-	"github.com/edotau/claude-code/internal/agent/tree"
-	resolve "github.com/edotau/claude-code/internal/cli/gatewayresolve"
-	"github.com/edotau/claude-code/internal/cli/ui/helptext"
-	"github.com/edotau/claude-code/internal/dev/configure"
-	"github.com/edotau/claude-code/internal/dev/review/loop"
-	"github.com/edotau/claude-code/internal/hooks/dispatchhook"
-	"github.com/edotau/claude-code/internal/platform/parallel"
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
+	"github.com/edotau/claude-code/internal/dispatch/tree"
+	"github.com/edotau/claude-code/internal/driver/claude"
+	"github.com/edotau/claude-code/internal/driver/codex"
+	"github.com/edotau/claude-code/internal/driver/copilot"
+	"github.com/edotau/claude-code/internal/driver/gemini"
+	"github.com/edotau/claude-code/internal/driver/opencode"
+	"github.com/edotau/claude-code/internal/driver/pi"
+	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/rtkwrap"
-	"github.com/edotau/claude-code/internal/platform/vault"
-	"github.com/edotau/claude-code/internal/routing/agentconfig"
-	"github.com/edotau/claude-code/internal/routing/agentconfig/project"
-	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/provider/routing/pick"
 )
 
-// agentsSpec is the completion node for the agents verb.
-func agentsSpec() *helptext.Node {
-	flag, boolFlag, valuedFlag, formatFlag := helptext.Plain, helptext.BoolFlag, helptext.ValuedFlag, helptext.CompletionFormatFlag
-	return &helptext.Node{Sub: map[string]*helptext.Node{
-		"sync": {Flags: []helptext.Flag{valuedFlag("agent", project.Names), boolFlag("dry-run"), boolFlag("check"),
-			formatFlag()}},
-		"dashboard": {Flags: []helptext.Flag{flag("days"), flag("session"), boolFlag("detail"), flag("interval"),
-			boolFlag("files"), boolFlag("jobs")}},
-		"tree": {Flags: []helptext.Flag{flag("days"), flag("session"), boolFlag("detail"),
-			boolFlag("files"), boolFlag("jobs"), formatFlag()}},
-		"codemode": {Flags: []helptext.Flag{flag("session")}},
-		"label":    {Flags: []helptext.Flag{flag("model"), flag("profile"), flag("task"), flag("session-model"), formatFlag()}},
-		"find": {Flags: []helptext.Flag{boolFlag("name"), boolFlag("func"), boolFlag("def"), boolFlag("callers"),
-			boolFlag("i"), boolFlag("w"), boolFlag("l"), flag("path"), flag("max"), formatFlag()}},
-		"diff": {Flags: []helptext.Flag{flag("base"), flag("path"), flag("verify"), boolFlag("check"), valuedFlag("gates", inspect.GateNames),
-			boolFlag("all"), boolFlag("batch"), formatFlag()}},
-		"format":   {Flags: []helptext.Flag{flag("path"), boolFlag("dry-run")}},
-		"lint":     {Flags: []helptext.Flag{formatFlag(), boolFlag("recursive")}},
-		"list":     {Flags: []helptext.Flag{flag("host"), formatFlag()}},
-		"dispatch": {Flags: ask.CompletionFlags()},
-		"send":     {Flags: []helptext.Flag{flag("format"), flag("timeout")}},
-		"msg": {Flags: []helptext.Flag{flag("from"), flag("file"), flag("format"), boolFlag("ask"), boolFlag("tui"),
-			boolFlag("roster"), boolFlag("watch"), flag("history"), flag("tail"), boolFlag("peek"), boolFlag("join"),
-			flag("chat")}},
-		"mcp":    {Flags: []helptext.Flag{flag("from")}},
-		"status": {Flags: []helptext.Flag{valuedFlag("agent", agent.SelectableRosterNames), boolFlag("all"), formatFlag()}},
-		"result": {Flags: []helptext.Flag{valuedFlag("agent", agent.SelectableRosterNames), boolFlag("f"), boolFlag("events"), flag("after"), flag("save"),
-			flag("head"), boolFlag("verdict"), flag("lines"), formatFlag()}},
-		"cancel": {Flags: []helptext.Flag{valuedFlag("agent", agent.SelectableRosterNames), boolFlag("lost"), boolFlag("dry-run"), formatFlag()}},
-		"wait":   {Flags: []helptext.Flag{flag("timeout"), boolFlag("progress"), formatFlag()}},
-		"watch":  {Flags: []helptext.Flag{boolFlag("once"), boolFlag("state"), formatFlag()}},
-		"brief":  {Flags: []helptext.Flag{flag("task"), flag("own"), flag("mode"), valuedFlag("role", agent.RoleIDs), flag("objective"), flag("context"), flag("method"), flag("acceptance"), flag("report"), flag("agent"), flag("verify"), flag("plan-task"), flag("handoff"), flag("shape"), flag("name"), flag("description"), flag("trigger"), flag("non-trigger"), flag("task-case"), flag("not-for"), flag("reference"), flag("from"), boolFlag("synthesis-schema"), boolFlag("write"), valuedFlag("tier", agent.TierNames), valuedFlag("codemode", func() []string { return []string{"true", "false"} }), boolFlag("path")}},
-	}}
-}
+// piBinName is the executable name of the Pi runner (pi is a runner, never an agent).
+const piBinName = "pi"
 
-// agentSpec is the completion subtree builder for one agent verb (codex, copilot, opencode, gemini).
-func agentSpec(name string) func() *helptext.Node {
-	return func() *helptext.Node { return agentNode(name) }
-}
+// dispatchStampLayout is the UTC stamp of ids.DispatchID ("<stamp>-<agent>").
+const dispatchStampLayout = "20060102T150405.000"
 
-func agentNode(name string) *helptext.Node {
-	flag, boolFlag := helptext.Plain, helptext.BoolFlag
-	n := &helptext.Node{Sub: map[string]*helptext.Node{
-		"review": {Flags: []helptext.Flag{boolFlag("uncommitted"), flag("base"), flag("commit"), boolFlag("pr"),
-			boolFlag("adversarial"), boolFlag("background"), flag("rubric"), flag("spec"), flag("model"), flag("overlay"),
-			flag("round"), flag("context"), flag("concept"), flag("lens"), boolFlag("dry-run"),
-			helptext.ValuedFlag("format", reviewFormats)}},
-		"transfer": {Flags: []helptext.Flag{flag("source"), boolFlag("wait")}},
-		"profile":  {Args: []func() []string{providers.ProfileNames}, Flags: []helptext.Flag{boolFlag("clear"), boolFlag("off")}},
-		"catalog":  catalogSpec(name),
-	}}
-	if name == "gemini" {
-		n.Sub["models"] = &helptext.Node{Flags: catalogFlags(name, "")}
-		n.Sub["vscode"] = &helptext.Node{Flags: []helptext.Flag{
-			helptext.ValuedFlag("app", func() []string { return []string{"vscode", "antigravity"} }),
-			flag("profile"), flag("overlay"), flag("model"),
-			flag("keep-env"), boolFlag("direct"), boolFlag("print-env")}}
-	}
-	if name == "codex" {
-		task := func(f ...helptext.Flag) *helptext.Node { return &helptext.Node{Flags: append(f, flag("overlay"))} }
-		n.Sub["cloud"] = &helptext.Node{Sub: map[string]*helptext.Node{
-			"exec": task(flag("env"), flag("attempts"), flag("branch")), "status": task(),
-			"list": task(flag("env"), flag("limit")), "diff": task(flag("attempt")), "apply": task(flag("attempt")),
-		}}
-	}
-	return n
-}
-
-// agentsPage is `agents -h`, also printed by bare `agents`.
-var agentsPage = helptext.Page{
-	Usage: "claude-code agents [<command>] [flags]",
-	About: "Run, track and list the agents (claude, codex, copilot, gemini, opencode), " +
-		"and sync the roster into their homes.",
-	Commands: [][2]string{
-		{"list", "list each agent, its availability and honored fields; --format json"},
-		{"dispatch", "run a typed pipeline/brief file, -- task or stdin (-); --format json = envelope"},
-		{"sync", "project agents/ + CLAUDE.md into every agent home; link skills"},
-		{"tree", "live tree of sessions, subagents and active dispatches; --jobs"},
-		{"dashboard", "walk the live tree: move, expand, collapse; enter follows a job"},
-		{"label", "print a leaf's dispatch description prefix"},
-		{"codemode", "codemode on|off|status: this session's rtk-free shell"},
-		{"find", "search repo content, paths, Go declarations or callers"},
-		{"diff", "changed files, --path scope, Go gates; --check, --verify"},
-		{"format", "auto-fix --path files with the make format fixers; --dry-run"},
-		{"lint", "compile, type-check and lint files; never runs tests"},
-		{"status", "dispatch state: status [<id>] [--agent A] [--all]"},
-		{"result", "a dispatch's answer: result [<id>] [--agent A] [-f]"},
-		{"cancel", "interrupt a running dispatch, or --lost: mark dead ones as error"},
-		{"wait", "block until dispatches finish: wait <id>... [--timeout 9m30s]"},
-		{"watch", "stale dispatches, open state: watch [--once] [--state]"},
-		{"brief", "render a leaf brief or reserve its file with --path"},
-		{"send", "send a turn to a live session, or resume a finished job"},
-		{"msg", "message an agent or chat: msg @name \"text\"; bare reads new"},
-		{"mcp", "serve msg, gate and diff tools as a stdio MCP server"},
-	},
-	Hint: "claude-code agents <command> -h lists that command's flags.",
-}
-
-// agentsSubPages are the `agents <verb> -h` pages: usage tail, blurb and hint.
-var agentsSubPages = map[string][3]string{
-	"find": {"find <pattern> [flags]", "Search tracked and new unignored files in path and line order; skip binary and >1 MiB files. " +
-		"An unreadable or unparseable file is skipped and named on stderr. Callers are name-based. More than budget is a lower bound.",
-		"Exit 0 match, 1 no match, 2 usage."},
-	"list": {"list [flags]", "List each agent, whether it is available and which request fields (model, profile, effort, …) it honors."},
-	"sync": {"sync [flags]", "Render agents/ into state/projections/<agent>/agents plus each agent's instruction " +
-		"file, install them into the agent homes, and link skills/ into ~/.agents/skills " +
-		"(plus gemini's and copilot's own skills dirs). Also re-renders each agent's native hook and config files " +
-		"(codex, opencode, gemini, copilot); --check reports a stale one."},
-	"tree": {"tree [flags]", "Live tree of active Claude sessions, their subagents and agent dispatches, in every repo. " +
-		"--jobs lists all active dispatches machine-wide (running, quiet and unreaped lost) without scanning session transcripts. " +
-		"--detail adds idle, stale and finished work in the --days window, and expands each dispatch's task, route and id. " +
-		"--files adds each leaf's still-dirty files, its latest undelivered note, and the dirty files no live leaf holds. " +
-		"Use `agents dashboard` for live redraws and interactive inspection.",
-		"Exit 0, 2 usage (bad --format or --jobs with --session)."},
-	"codemode": {"codemode on|off|status [flags]", "Turn this Claude session's code mode on (Bash calls are not " +
-		"rewritten to rtk) or off, or print its state. Dispatched children keep their own --codemode.",
-		"Prints codemode: on|off (<source>). Exit 0, 2 usage."},
-	"label": {"label <type> [flags]", "Print the \"<model>: \" prefix the dispatch-effort hook requires on a dispatch " +
-		"description, for a leaf of <type> with the given model and task.",
-		"Exit 0, 1 the hook refuses <type> or the task is unreadable, 2 usage."},
-	"diff": {"diff [flags]", "List the files changed since --base (default HEAD: uncommitted), with line counts, " +
-		"the ones outside every --path, each new Go test or helper with its caller count (advisory), and with --check the Go and docs gates (on the --path files; complexity only for " +
-		"findings the change introduced), findings as `path:line: tool/rule: message` rows. --gates picks gates (lint: " +
-		"gofmt, vet, goanalyze, golangci-lint, docs, yaml, shell, quality; golangci-lint runs only in a repo with its own config; a missing mdsmith then fails); --all checks the whole " +
-		"tree. --batch merges this session's queued handbacks and clears them after a full pass. --verify <id> adds a dispatch's routing proof and flags pre-existing dirty files it touched outside --path. Exit 1 gate failed or MISMATCH, 3 outside --path, 2 usage."},
-	"format": {"format --path <p> [flags]", "Run the fixers make format runs (gofmt, goanalyze -fix, golangci-lint fmt in a repo with its own config, mdsmith fix, yamlfmt) on " +
-		"the tracked files under each --path, and nothing else. Refuses no --path, an untracked or symlinked file, and a " +
-		"file a live session or leaf holds. --dry-run lists what would change.",
-		"Exit 0 fixed or clean, 1 skipped file, missing tool or failed fixer, 2 usage."},
-	"send": {"send <id> <task | -> [flags]", "Send one user turn to a live claude or gemini session (dispatch --agent <a> " +
-		"--live), or wait for a running dispatch then resume its session on any agent as a new child dispatch; exits on its result. One turn at a time per live session."},
-	"msg": {"msg [@name|'#name'] [<text | ->] [flags]", "Message one agent or Claude session (@gemini, @claude-79) or a " +
-		"named room ('#design'), and read what was sent. With text (or --file) it sends to the target; with a target " +
-		"and no text it prints that chat's new messages (or your sent posts' read/unread state when @name is another member); bare it prints every new message for you. Every message " +
-		"shows its sender. Quote '#name': a bare # starts a shell comment. A live Claude member also gets each " +
-		"message as a notice on its next hook. msg @parent <note> is a leaf's one-line note (200 characters, literal " +
-		"text) to its dispatcher: exit 0 with \"no dispatcher to notify\" on stderr when none is live; it skips a " +
-		"repeat and refuses a sixth unread note. " +
-		"Exit 0, 1 failed, 2 usage."},
-	"mcp": {"mcp --from <agent>", "Serve the harness tools over stdio MCP as one server: msg_send and msg_read " +
-		"(the sender is --from, never a tool argument), gate and diff (typed arguments; Go builds the command). " +
-		"Exit 0, 1 failed, 2 usage."},
-	"status": {"status [<id>] [flags]", "With no <id> and no --agent, list the 20 most recent dispatches of every agent. " +
-		"With --agent, list that agent's jobs in this repo, newest first (--all: every repo). " +
-		"An <id> shows that dispatch, whichever agent ran it.",
-		"Exit 0, 1 unknown id or agent, 2 usage (--all without --agent)."},
-	"result": {"result [<id>] [flags]", "Print a dispatch's log, its ask line and resume command; --format json prints " +
-		"its envelope. With --agent and no <id>, the newest finished job of that agent in this repo. " +
-		"-f follows a running job until it finishes, with a heartbeat on silence; --events streams its " +
-		"events.jsonl instead of the log. --save <file> writes the text there and prints one summary line " +
-		"(--head N echoes its first N lines). --verdict prints one status line and the last --lines N " +
-		"(default 10) non-empty answer lines.",
-		"Exit 0 ok, 1 errored or lost job, 2 usage (--save or --verdict without an\n" +
-			"<id> or with -f or --events; --events with --format json; no <id> and\nno --agent)."},
-	"cancel": {"cancel (<id> | --lost) [flags]", "Interrupt a running background dispatch, whichever agent runs it; " +
-		"with --agent and no <id>, that agent's single running job in this repo. --lost instead marks " +
-		"dispatch records still \"running\" whose process is gone as error and drops stale agent-inflight " +
-		"markers; --dry-run prints what it would change and writes nothing.",
-		"Exit 0, 1 failed, 2 usage (--lost with an <id>, --agent or --format json;\n" +
-			"--dry-run without --lost; none of <id>, --agent and --lost)."},
-	"wait": {"wait <id>... [flags]", "Block until every dispatch has finished and print one row per id: <id> done|error|lost|timeout <elapsed>.",
-		"Exit 0 all done, 1 any error or lost, 2 usage, 4 timed out, still running."},
-	"brief": {"brief [--path|--task <file|->|--shape <id>] [--handoff <file>] [flags]",
-		"Render a leaf brief, or --path: reserve an empty file and print its path.\n" +
-			"Path mode takes only an optional agent; files expire after seven days.\n" +
-			"--handoff <file>: add a typed handoff JSON's brief view to the task.\n" +
-			"--shape skill: print SKILL.md and evals.md; --write creates skills/<name>/.",
-		"Exit 0, 1 I/O error, 2 usage."},
-}
-
-// agentsFlags makes the `agents <verb>` FlagSet whose -h renders its page.
-func agentsFlags(verb string) *flag.FlagSet {
-	sp := agentsSubPages[verb]
-	return helptext.NewFlagSet("agents "+verb, helptext.Page{Usage: "claude-code agents " + sp[0], About: sp[1], Hint: sp[2]})
-}
-
-// cmdAgents is `claude-code agents`.
-func cmdAgents(args []string) int {
-	if code, ok := helpOrBare(agentsPage, args); ok {
-		return code
-	}
-	if run := agentsVerbs[args[0]]; run != nil {
-		return run(args[1:])
-	}
-	if args[0] == "ask" {
-		fmt.Fprintln(os.Stderr, "claude-code: agents ask is retired; use `claude-code agents dispatch` instead")
-		return 2
-	}
-	return unknownSub("agents", args[0], agentsPage)
-}
-
-// reapLost is the silent reap before an ask (tests swap it).
-var reapLost = func() { tree.Reap(false, io.Discard, io.Discard) }
-
-func wireAsk() {
-	ask.Waves = cmdAgentsWaves
-	ask.Reap = func() func() {
-		done := make(chan struct{})
-		parallel.Go(func() {
-			reapLost()
-			close(done)
-		}, func(err error) { fmt.Fprintln(os.Stderr, "agents reap:", err); close(done) })
-		return func() { <-done }
+// NewAgentsVerb returns the top-level "agents" verb: abilities listing, dispatch tree and dispatch.
+func NewAgentsVerb() Verb {
+	return Verb{
+		Name:    "agents",
+		Summary: "list abilities, inspect the dispatch tree, dispatch a task",
+		Run:     runAgents,
 	}
 }
 
-// cmdAgentsDispatch is `agents dispatch [flags] <file.json | - | -- task>`.
-func cmdAgentsDispatch(args []string) int { return ask.DispatchCmd(args) }
-
-// agentsVerbs routes `agents <verb>` to its handler.
-var agentsVerbs = map[string]func([]string) int{
-	"list": cmdAgentsList, "dispatch": cmdAgentsDispatch, "sync": cmdAgentsSync,
-	"tree": cmdAgentsTree, "send": cmdAgentsSend, "msg": cmdAgentsMsg, "mcp": cmdAgentsMcp, "label": cmdAgentsLabel,
-	"codemode":  cmdAgentsCodemode,
-	"dashboard": cmdAgentsDashboard,
-	"diff":      cmdAgentsDiff,
-	"format":    cmdAgentsFormat,
-	"lint":      cmdAgentsLint,
-	"find":      cmdAgentsFind,
-	"status":    cmdAgentsStatus,
-	"result":    cmdAgentsResult,
-	"cancel":    cmdAgentsCancel,
-	"wait":      cmdAgentsWait,
-	"brief":     cmdAgentsBrief,
-	"watch":     cmdAgentsWatch,
+var agentsValueFlags = []string{
+	"agent", "provider", "profile", "model", "runner", "tier", "ability", "format", "dir", "workdir",
+	"timeout", "from", "type", "to", "text", "limit",
 }
 
-// cmdAgentsList is `agents list`: the local roster, or with --host the remote's own `agents` output.
-func cmdAgentsList(args []string) int {
-	fs := agentsFlags("list")
-	host := fs.String("host", "", "list the agents on this ssh host instead (runs its agents list --format)")
-	format := helptext.FormatFlagWithUsage(fs, "text, or json: caps, events, permissions")
-	if code, done := helptext.Parse(fs, args); done {
-		return code
+func runAgents(ctx context.Context, args []string, streams IO) int {
+	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+		name:       "agents",
+		valueFlags: agentsValueFlags,
+		subs: map[string]subVerbHandler{
+			"abilities": runAgentsAbilities,
+			"tree":      runAgentsTree,
+			"status":    runAgentsStatus,
+			"dashboard": runAgentsDashboard,
+			"dispatch":  runAgentsDispatch,
+			"ask":       runAgentsDispatch,
+			"wait":      runAgentsWait,
+			"result":    runAgentsResult,
+			"cancel":    runAgentsCancel,
+			"msg":       runCoordMsg,
+			"sync":      runAgentsSync,
+			"codemode":  runAgentsCodemode,
+		},
+		usage: printAgentsUsage,
+	})
+}
+
+func printAgentsUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: claude-code agents <subcommand> [flags]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Subcommands:")
+	fmt.Fprintln(w, "  abilities  list every agent's abilities and the harness implementations")
+	fmt.Fprintln(w, "  tree       print the dispatch tree from the dispatch records")
+	fmt.Fprintln(w, "  status     list dispatch records; --reap marks dead running ones")
+	fmt.Fprintln(w, "  dashboard  live panels: dispatches, lanes and land queue, proxy, vault, usage")
+	fmt.Fprintln(w, "  dispatch   resolve a route, bind abilities and run a task (alias: ask)")
+	fmt.Fprintln(w, "  wait       wait for dispatches to finish: wait [--timeout D] <id>...")
+	fmt.Fprintln(w, "  result     print a dispatch's record and streamed output: result <id>")
+	fmt.Fprintln(w, "  cancel     signal running dispatches to stop: cancel [--timeout D] <id>...")
+	fmt.Fprintln(w, "  msg        send or read agent messages (same as coord msg)")
+	fmt.Fprintln(w, "  sync       link every skill into ~/.agents/skills: sync [--dry-run] [--replace]")
+	fmt.Fprintln(w, "  codemode   show or pin CODEMODE in the vault: codemode [on|off|only|status]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Flags: [--format text|json]")
+}
+
+func dispatchDir() string { return filepath.Join(paths.StateDir(), "dispatch") }
+
+// vendorBin resolves a vendor binary on PATH because drivers never search; a miss keeps the bare name.
+func vendorBin(name string) string {
+	if p, err := exec.LookPath(name); err == nil {
+		return p
 	}
-	if fs.NArg() > 0 {
-		fs.Usage()
-		return 2
+	return name
+}
+
+// newDriverRegistry wires all six drivers explicitly; the closer stops the opencode pool.
+func newDriverRegistry() (*drivers.Registry, func(), error) {
+	oc := opencode.New(vendorBin("opencode"), opencode.Options{})
+	closeReg := func() { _ = oc.Close() }
+	list := []subagents.Driver{
+		claude.New(vendorBin("claude")),
+		codex.New(vendorBin("codex")),
+		copilot.NewDriver(vendorBin("copilot")),
+		gemini.New(vendorBin("gemini")),
+		oc,
 	}
-	if *host != "" {
-		if err := agent.ListRemote(*host, *format, os.Stdout); err != nil {
-			return helptext.Fail("%v", err)
+	piBin := vendorBin(piBinName)
+	for _, agent := range []route.AgentID{
+		route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
+	} {
+		d, err := pi.New(agent, piBin, pi.Options{})
+		if err != nil {
+			closeReg()
+			return nil, nil, err
 		}
-		return 0
+		list = append(list, d)
 	}
-	return printRoster(*format)
+	reg, err := drivers.New(list...)
+	if err != nil {
+		closeReg()
+		return nil, nil, err
+	}
+	return reg, closeReg, nil
 }
 
-// cmdAgentsSync renders agents/ into state/projections, installs the copies into agent homes and links skills/.
-func cmdAgentsSync(args []string) int {
-	fs := agentsFlags("sync")
-	name := fs.String("agent", "", "one target: "+strings.Join(project.Names(), "|")+" (default: all)")
-	dryRun := fs.Bool("dry-run", false, "report without writing")
-	check := fs.Bool("check", false, "dry-run; exit 1 when the projection is stale")
-	format := helptext.FormatFlagWithUsage(fs, "output: text|json (json = one row per destination)")
-	if code, done := helptext.Parse(fs, args); done {
+type abilityCell struct {
+	Ability    subagents.Ability `json:"ability"`
+	Native     bool              `json:"native"`
+	Switch     *subagents.Switch `json:"switch,omitempty"`
+	DirectOnly bool              `json:"direct_only"`
+	Runners    []route.Runner    `json:"runners"`
+	Verified   bool              `json:"verified"`
+}
+
+type agentAbilities struct {
+	Agent route.AgentID `json:"agent"`
+	Rows  []abilityCell `json:"rows"`
+}
+
+type harnessAbility struct {
+	Ability subagents.Ability `json:"ability"`
+	Runners []route.Runner    `json:"runners"`
+}
+
+type abilitiesReport struct {
+	Agents  []agentAbilities `json:"agents"`
+	Harness []harnessAbility `json:"harness"`
+}
+
+var allAbilities = []subagents.Ability{
+	subagents.AbilityFanOut, subagents.AbilityCodeMode, subagents.AbilityCodeOnly,
+}
+
+var allRunners = []route.Runner{
+	route.RunnerCLI, route.RunnerPi, route.RunnerServe, route.RunnerSDK, route.RunnerHTTP,
+}
+
+func runAgentsAbilities(_ context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("agents abilities", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, usageLine("claude-code agents abilities [--format text|json]"))
+	if code != -1 {
 		return code
 	}
-	if fs.NArg() > 0 {
-		fs.Usage()
-		return 2
-	}
-	code := project.Sync(project.Options{JSON: *format == "json", DryRun: *dryRun, Check: *check, Agent: *name, Out: os.Stdout})
-	if code == 2 {
+	if code := checkTextJSON(streams, "agents abilities", pos, *format); code != -1 {
 		return code
 	}
-	if cfg := syncAgentConfigs(*name, *format, *dryRun, *check); cfg != 0 {
-		return cfg
+	reg, closeReg, err := newDriverRegistry()
+	if err != nil {
+		return failRuntime(streams, "agents abilities", err)
+	}
+	defer closeReg()
+	report := buildAbilitiesReport(reg)
+	if *format == "json" {
+		return writeJSONExit(streams, report)
+	}
+	formatAbilitiesText(streams.Out, report)
+	return ExitOK
+}
+
+// buildAbilitiesReport lists the five agents by three abilities plus the harness implementations (pi is a runner).
+func buildAbilitiesReport(reg *drivers.Registry) abilitiesReport {
+	listed := reg.Abilities()
+	report := abilitiesReport{Agents: make([]agentAbilities, 0, len(listed))}
+	for _, ar := range listed {
+		entry := agentAbilities{Agent: ar.Agent}
+		for _, ability := range allAbilities {
+			entry.Rows = append(entry.Rows, abilityCells(ability, ar.Rows)...)
+		}
+		report.Agents = append(report.Agents, entry)
+	}
+	for _, ability := range allAbilities {
+		h := harnessAbility{Ability: ability, Runners: []route.Runner{}}
+		for _, runner := range allRunners {
+			if reg.Bind(ability, subagents.ViaHarness, route.Resolved{Runner: runner}).Applied {
+				h.Runners = append(h.Runners, runner)
+			}
+		}
+		report.Harness = append(report.Harness, h)
+	}
+	return report
+}
+
+// abilityCells returns the agent's native rows for one ability, or one non-native row so the table stays full.
+func abilityCells(ability subagents.Ability, rows []subagents.AbilityRow) []abilityCell {
+	var out []abilityCell
+	for _, row := range rows {
+		if row.Ability != ability {
+			continue
+		}
+		sw := row.Switch
+		out = append(out, abilityCell{
+			Ability: ability, Native: true, Switch: &sw, DirectOnly: row.DirectOnly,
+			Runners: nonNilSlice(row.Runners), Verified: row.Verified,
+		})
+	}
+	if len(out) == 0 {
+		out = append(out, abilityCell{Ability: ability, Runners: []route.Runner{}})
+	}
+	return out
+}
+
+func formatAbilitiesText(w io.Writer, report abilitiesReport) {
+	fmt.Fprintf(w, "%-9s %-10s %-12s %-9s %-8s %s\n", "AGENT", "ABILITY", "SWITCH", "VERIFIED", "DIRECT", "RUNNERS")
+	for _, agent := range report.Agents {
+		for _, c := range agent.Rows {
+			sw, runners := "-", "-"
+			if c.Switch != nil {
+				sw, runners = string(c.Switch.Kind), joinRunners(c.Runners)
+			}
+			line := fmt.Sprintf("%-9s %-10s %-12s %-9t %-8t %s",
+				agent.Agent, c.Ability, sw, c.Verified, c.DirectOnly, runners)
+			fmt.Fprintln(w, truncate80(line, 80))
+		}
+	}
+	for _, h := range report.Harness {
+		fmt.Fprintf(w, "%-9s %-10s %-12s %-9s %-8s %s\n", "harness", h.Ability, "-", "-", "-", joinRunners(h.Runners))
+	}
+}
+
+func joinRunners(runners []route.Runner) string {
+	if len(runners) == 0 {
+		return "any"
+	}
+	parts := make([]string, len(runners))
+	for i, r := range runners {
+		parts[i] = string(r)
+	}
+	return strings.Join(parts, ",")
+}
+
+func runAgentsTree(_ context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("agents tree", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dir := fs.String("dir", dispatchDir(), "dispatch record directory")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, usageLine("claude-code agents tree [--dir D] [--format text|json]"))
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "agents tree", pos, *format); code != -1 {
+		return code
+	}
+	built := tree.Build(tree.NewReader(*dir).Read())
+	if *format == "json" {
+		return writeJSONExit(streams, built)
+	}
+	if len(built.Groups) == 0 {
+		fmt.Fprintln(streams.Out, "no dispatches recorded")
+		return ExitOK
+	}
+	writeLine(streams.Out, tree.FormatText(built, time.Now()))
+	return ExitOK
+}
+
+type agentsStatusReport struct {
+	Records []tree.Record `json:"records"`
+	Issues  []tree.Issue  `json:"issues,omitempty"`
+	Reaped  []tree.Change `json:"reaped,omitempty"`
+}
+
+func runAgentsStatus(_ context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("agents status", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dir := fs.String("dir", dispatchDir(), "dispatch record directory")
+	reap := fs.Bool("reap", false, "mark running records whose process is gone")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams,
+		usageLine("claude-code agents status [--reap] [--dir D] [--format text|json]"))
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "agents status", pos, *format); code != -1 {
+		return code
+	}
+	var report agentsStatusReport
+	if *reap {
+		reaped := tree.NewReaper(*dir).Reap()
+		report.Reaped, report.Issues = reaped.Changed, reaped.Issues
+	}
+	read := tree.NewReader(*dir).Read()
+	report.Records = nonNilSlice(read.Records)
+	report.Issues = append(report.Issues, read.Issues...)
+	if *format == "json" {
+		return writeJSONExit(streams, report)
+	}
+	formatAgentsStatusText(streams.Out, report)
+	return ExitOK
+}
+
+func formatAgentsStatusText(w io.Writer, report agentsStatusReport) {
+	for _, ch := range report.Reaped {
+		fmt.Fprintln(w, truncate80(fmt.Sprintf("reaped %s: %s -> %s (%s)", ch.ID, ch.From, ch.To, ch.Reason), 80))
+	}
+	if len(report.Records) == 0 {
+		fmt.Fprintln(w, "no dispatches recorded")
+	}
+	for _, rec := range report.Records {
+		if rec.Dispatch == nil {
+			fmt.Fprintln(w, truncate80(fmt.Sprintf("%s  unreadable: %s", filepath.Base(rec.File), rec.Error), 80))
+			continue
+		}
+		d := rec.Dispatch
+		line := fmt.Sprintf("%-30s %-9s %-9s %s", d.ID, d.Status, d.Route.Agent, d.Route.Model)
+		fmt.Fprintln(w, truncate80(line, 80))
+	}
+	for _, issue := range report.Issues {
+		fmt.Fprintln(w, truncate80(fmt.Sprintf("issue %s: %s", filepath.Base(issue.File), issue.Reason), 80))
+	}
+}
+
+// abilityAsk is one --ability K[=V]; an omitted via binds the harness implementation.
+type abilityAsk struct {
+	Ability subagents.Ability
+	Via     subagents.Via
+}
+
+type abilityFlag []abilityAsk
+
+func (f *abilityFlag) String() string { return fmt.Sprint(*f) }
+
+func (f *abilityFlag) Set(raw string) error {
+	name, via, _ := strings.Cut(raw, "=")
+	if name == "" {
+		return fmt.Errorf("empty ability in %q", raw)
+	}
+	*f = append(*f, abilityAsk{Ability: subagents.Ability(name), Via: subagents.Via(via)})
+	return nil
+}
+
+type dispatchFlags struct {
+	rf        resolveFlags
+	agent     string
+	workdir   string
+	dryRun    bool
+	abilities abilityFlag
+}
+
+const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M]\n" +
+	"       [--runner R] [--tier T] [--ability K[=V]]... [--workdir D] [--dry-run]\n" +
+	"       [--format text|json] -- <task>"
+
+func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
+	fs := flag.NewFlagSet("agents dispatch", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&df.agent, "agent", string(route.AgentClaude), "dispatch agent")
+	fs.StringVar(&df.rf.provider, "provider", "", "target provider ID")
+	fs.StringVar(&df.rf.profile, "profile", "", "target profile ID")
+	fs.StringVar(&df.rf.model, "model", "", "plain model ID or alias")
+	fs.StringVar(&df.rf.runner, "runner", "", "execution runner (cli|pi|serve|sdk|http|auto)")
+	fs.StringVar(&df.rf.tier, "tier", "", "routing tier (fast|standard|deep|frontier)")
+	fs.Var(&df.abilities, "ability", "ability K[=via]; via is harness (default), native or an agent")
+	fs.StringVar(&df.workdir, "workdir", "", "working directory of the run (default: current directory)")
+	fs.BoolVar(&df.dryRun, "dry-run", false, "print the RoutePlan and every AbilityPlan, run nothing")
+	fs.StringVar(&df.rf.format, "format", "text", "output format (text|json)")
+	return fs
+}
+
+// dispatchPreview is what --dry-run prints: the route, each binding, and the route of any other-agent via.
+type dispatchPreview struct {
+	Plan      route.RoutePlan         `json:"plan"`
+	Abilities []subagents.AbilityPlan `json:"abilities"`
+	ViaPlans  []route.RoutePlan       `json:"via_plans,omitempty"`
+}
+
+func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
+	ctx, stop := cancelOnSignal(ctx)
+	defer stop()
+	var df dispatchFlags
+	pos, code := parseFlags(newDispatchFlagSet(&df), args, streams, usageLine(agentsDispatchLine))
+	if code != -1 {
+		return code
+	}
+	df.rf.task = strings.TrimSpace(strings.Join(pos, " "))
+	if df.rf.task == "" || (df.rf.format != "text" && df.rf.format != "json") {
+		usageLine(agentsDispatchLine)(streams.Err)
+		return ExitUsage
+	}
+	in, err := loadPickInput(ctx, df.agent, df.rf)
+	if err != nil {
+		return failRuntime(streams, "agents dispatch", err)
+	}
+	plan, planErr := pick.Plan(in)
+	reg, closeReg, err := newDriverRegistry()
+	if err != nil {
+		return failRuntime(streams, "agents dispatch", err)
+	}
+	defer closeReg()
+	preview := bindAbilities(ctx, reg, plan, df)
+	if df.dryRun {
+		return renderDispatchPreview(streams, preview, planErr, df.rf.format)
+	}
+	if planErr != nil || len(plan.Hops) == 0 {
+		return failRuntime(streams, "agents dispatch", fmt.Errorf("no route: %s", firstNonEmpty(plan.Reason, "no hop")))
+	}
+	return execDispatch(ctx, streams, reg, preview, df)
+}
+
+// bindAbilities binds each asked ability on the primary hop and resolves the route of any other-agent via.
+func bindAbilities(ctx context.Context, reg *drivers.Registry, plan route.RoutePlan, df dispatchFlags) dispatchPreview {
+	preview := dispatchPreview{Plan: plan, Abilities: []subagents.AbilityPlan{}}
+	primary, _ := plan.Primary()
+	for _, ask := range df.abilities {
+		bound := reg.Bind(ask.Ability, ask.Via, primary.Route)
+		preview.Abilities = append(preview.Abilities, bound)
+		if bound.Agent != "" && bound.Agent != primary.Route.Agent {
+			preview.ViaPlans = append(preview.ViaPlans, viaRoutePlan(ctx, bound.Agent, df.rf.task))
+		}
+	}
+	return preview
+}
+
+// viaRoutePlan resolves where another agent's native ability would run: that agent's own unpinned route.
+func viaRoutePlan(ctx context.Context, agent route.AgentID, task string) route.RoutePlan {
+	in, err := loadPickInput(ctx, string(agent), resolveFlags{task: task})
+	if err != nil {
+		return route.RoutePlan{Reason: err.Error()}
+	}
+	plan, err := pick.Plan(in)
+	if err != nil && plan.Reason == "" {
+		plan.Reason = err.Error()
+	}
+	return plan
+}
+
+func renderDispatchPreview(streams IO, preview dispatchPreview, planErr error, format string) int {
+	code := ExitOK
+	if planErr != nil || len(preview.Plan.Hops) == 0 {
+		code = ExitRuntime
+	}
+	if format == "json" {
+		if jsonCode := writeJSONExit(streams, preview); jsonCode != ExitOK {
+			return jsonCode
+		}
+		return code
+	}
+	formatDispatchRouteText(streams.Out, "route", preview.Plan)
+	for _, ap := range preview.Abilities {
+		formatAbilityPlanText(streams.Out, ap)
+	}
+	for _, vp := range preview.ViaPlans {
+		formatDispatchRouteText(streams.Out, "via route", vp)
 	}
 	return code
 }
 
-// syncAgentConfigs re-renders the agents' native hook and config files, which project.Sync does not write.
-func syncAgentConfigs(name, format string, dryRun, check bool) int {
-	o := agentconfig.RenderOptions{DryRun: dryRun, Check: check}
-	if format != "json" {
-		o.Out = os.Stdout // SyncConfigs names the agents it skipped here
+// formatDispatchRouteText prints the hops only; the skipped list is `gateway resolve`'s (or --format json).
+func formatDispatchRouteText(w io.Writer, label string, plan route.RoutePlan) {
+	fmt.Fprintf(w, "%s: agent=%s  hops: %d  skipped: %d\n",
+		label, plan.Request.Overlay.Agent, len(plan.Hops), len(plan.Skipped))
+	if plan.Reason != "" {
+		writeLine(w, textx.WrapIndent("reason: "+plan.Reason, 80, 2))
 	}
-	if name != "" {
-		if !slices.Contains(agent.DefaultAgents, name) {
-			return 0
-		}
-		o.Agents = []string{name}
-	}
-	changed, skipped, err := agent.SyncConfigs(o)
-	if skipped {
-		return 0
-	}
-	if format != "json" && len(changed) > 0 {
-		verb := "WRITE"
-		if dryRun || check {
-			verb = "DRY"
-		}
-		fmt.Printf("\nagent configs\n  %s %s\n", verb, strings.Join(changed, " "))
-	}
-	return agentConfigsExit(changed, err, check)
+	formatRouteHopsText(w, plan.Hops)
 }
 
-// agentConfigsExit is 1 for a failed render, or for stale configs under --check.
-func agentConfigsExit(changed []string, err error, check bool) int {
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "sync: agent configs:", err)
-		return 1
+func formatAbilityPlanText(w io.Writer, ap subagents.AbilityPlan) {
+	used := string(ap.Used)
+	if used == "" {
+		used = "-"
 	}
-	if check && len(changed) > 0 {
-		fmt.Fprintf(os.Stderr, "stale: agent configs of %s; run `claude-code agents sync`\n", strings.Join(changed, ", "))
-		return 1
+	line := fmt.Sprintf("ability: %s  asked: %s  used: %s  applied: %t", ap.Ability, ap.Asked, used, ap.Applied)
+	if ap.Agent != "" {
+		line += "  agent: " + string(ap.Agent)
 	}
-	return 0
+	fmt.Fprintln(w, truncate80(line, 80))
+	if ap.Switch != nil {
+		sw := fmt.Sprintf("  switch: %s %s=%s", ap.Switch.Kind, ap.Switch.Name, ap.Switch.Value)
+		fmt.Fprintln(w, truncate80(sw, 80))
+	}
+	if ap.Reason != "" {
+		writeLine(w, textx.WrapIndent("reason: "+ap.Reason, 80, 2))
+	}
 }
 
-// cmdAgentsTree is `agents tree`: snapshot of active sessions, subagents and dispatches (or --jobs only).
-func cmdAgentsTree(args []string) int {
-	fs := agentsFlags("tree")
-	tf := bindTreeFlags(fs)
-	format := helptext.FormatFlag(fs)
-	if code, done := helptext.Parse(fs, args); done {
+func newDispatchID(agent route.AgentID, now time.Time) ids.DispatchID {
+	return ids.DispatchID(now.UTC().Format(dispatchStampLayout) + "-" + string(agent))
+}
+
+// dispatchRun is one supervised task: the plan's hops in order, in workdir, with this process's environment.
+type dispatchRun struct {
+	plan      route.RoutePlan
+	abilities []subagents.AbilityPlan
+	workdir   string
+	prompt    string
+	tools     bool
+}
+
+func runDispatch(ctx context.Context, reg *drivers.Registry, run dispatchRun) (dispatchexec.Result, error) {
+	hops := make([]route.Resolved, 0, len(run.plan.Hops))
+	for _, hop := range run.plan.Hops {
+		hops = append(hops, hop.Route)
+	}
+	if len(hops) == 0 {
+		return dispatchexec.Result{}, fmt.Errorf("no route: %s", firstNonEmpty(run.plan.Reason, "no hop"))
+	}
+	spec := subagents.LaunchSpec{
+		Trace:  subagents.Trace{Dispatch: newDispatchID(hops[0].Agent, time.Now())},
+		Route:  hops[0],
+		Prompt: run.prompt, Workdir: run.workdir, Env: os.Environ(), Tools: run.tools, Abilities: run.abilities,
+	}
+	return dispatchexec.New(dispatchDir(), reg, nil).Run(ctx, spec, hops)
+}
+
+func execDispatch(
+	ctx context.Context, streams IO, reg *drivers.Registry, preview dispatchPreview, df dispatchFlags,
+) int {
+	workdir := df.workdir
+	if workdir == "" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return failRuntime(streams, "agents dispatch", err)
+		}
+		workdir = cwd
+	}
+	res, runErr := runDispatch(ctx, reg, dispatchRun{
+		plan: preview.Plan, abilities: preview.Abilities, workdir: workdir, prompt: df.rf.task, tools: true,
+	})
+	if runErr != nil {
+		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", runErr)
+	}
+	code := ExitOK
+	if runErr != nil || res.Completion.Status != status.DispatchOK {
+		code = ExitRuntime
+	}
+	if df.rf.format == "json" {
+		if jsonCode := writeJSONExit(streams, res); jsonCode != ExitOK {
+			return jsonCode
+		}
 		return code
 	}
-	if err := checkTreeFlags(*format, tf); err != nil {
-		fmt.Fprintln(os.Stderr, "agents tree:", err)
-		return 2
-	}
-	opts, v := tf.toTree(*format == helptext.JSON, 0)
-	return tree.Show(paths.ConfigDir(), opts, v)
-}
-
-// checkTreeFlags rejects an invalid --format or incompatible scope flags.
-func checkTreeFlags(format string, tf *treeFlags) error {
-	if err := helptext.CheckFormat(format); err != nil {
-		return err
-	}
-	return tf.validate()
-}
-
-// cmdAgentsLabel is `agents label <type>`: the description prefix the hook would write for this dispatch.
-func cmdAgentsLabel(args []string) int {
-	fs := agentsFlags("label")
-	model := fs.String("model", "", "the dispatch's model (default unset: the hook classifies the brief)")
-	profile := fs.String("profile", "", "the ask --profile the leaf runs on")
-	taskFile := fs.String("task", "", "the task file the leaf gets; - reads stdin")
-	sessionModel := fs.String("session-model", "", "the session's model id (default: from this session's transcript)")
-	format := helptext.FormatFlag(fs)
-	pos, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	if len(pos) != 1 {
-		fs.Usage()
-		return 2
-	}
-	if err := refuseModelPrefix(*model); err != nil {
-		return helptext.FailUsage("agents label: %v", err)
-	}
-	task, err := agent.ReadBrief(*taskFile)
-	if err != nil {
-		return helptext.Fail("agents label: %v", err)
-	}
-	row, err := labelRowFor(dispatchhook.LabelInput{Type: pos[0], Model: *model, Profile: *profile, Brief: task,
-		SessionModel: *sessionModel})
-	if err != nil {
-		return helptext.Fail("agents label: %v", err)
-	}
-	if *format == helptext.JSON {
-		return helptext.WriteJSONOrFail("agents label", row)
-	}
-	return emitLabel(row, *model, *profile, task)
-}
-
-// labelRowFor is the hook's label row for in.
-func labelRowFor(in dispatchhook.LabelInput) (dispatchhook.LabelRow, error) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return dispatchhook.LabelRow{}, err
-	}
-	return dispatchhook.Label(in, cwd, os.Getenv(paths.SessionIDEnv)), nil
-}
-
-// emitLabel prints the label after the hook's refusal and notes.
-func emitLabel(row dispatchhook.LabelRow, model, profile, task string) int {
-	if row.Blocked != "" { // the hook refuses this dispatch: say so instead of printing a prefix it never accepts
-		return helptext.Fail("agents label: %s", row.Blocked)
-	}
-	if row.Note != "" {
-		fmt.Fprintln(os.Stderr, row.Note)
-	}
-	if row.Type == "gemini" {
-		resolve.GoogleLabelWarning(context.Background(), os.Stderr, row.Type, model, profile, task)
-	}
-	return printLabel(row.Label)
-}
-
-// printLabel prints the description prefix; an empty label prints nothing.
-func printLabel(label string) int {
-	if label == "" {
-		return 0
-	}
-	if !strings.HasSuffix(label, ":") { // a tier list already ends in its colons
-		label += ": "
-	}
-	if _, err := fmt.Println(label); err != nil {
-		return helptext.Fail("agents label: %v", err)
-	}
-	return 0
-}
-
-// parseWithPaths parses args, taking bare words between flags as extra paths; a dash word is a one-line error.
-func parseWithPaths(fs *flag.FlagSet, args []string, sel *[]string) (int, bool) {
-	for {
-		if code, done := helptext.Parse(fs, args); done {
-			return code, true
-		}
-		args = fs.Args()
-		if len(args) == 0 {
-			return 0, false
-		}
-		if strings.HasPrefix(args[0], "-") && args[0] != "-" {
-			return helptext.FailUsage("%s: unexpected argument %q", fs.Name(), args[0]), true
-		}
-		*sel = append(*sel, strings.Split(args[0], ",")...)
-		args = args[1:]
-	}
-}
-
-// cmdAgentsDiff is `agents diff`: changed files, ownership and, with --check, the Go gates.
-func cmdAgentsDiff(args []string) int {
-	fs := agentsFlags("diff")
-	base := fs.String("base", "", "compare the working tree against this ref (default HEAD)")
-	var sel []string
-	fs.Func("path", "paths or globs the change may touch: a,b or repeat; trailing args add more; --check covers only these", func(v string) error {
-		sel = append(sel, strings.Split(v, ",")...)
-		return nil
-	})
-	verify := fs.String("verify", "", "also prove where dispatch <id> ran: workspace, model, fallback, proxy requests")
-	check := fs.Bool("check", false, "run gofmt, build, vet, lint, complexity, test, quality and docs on the touched packages")
-	batch := fs.Bool("batch", false, "with --check: validate this session's queued handbacks in one batch")
-	var gates []string
-	fs.Func("gates", "gates: lint, docs, yaml, shell, test or names; comma list", func(v string) error {
-		gates = append(gates, v)
-		return nil
-	})
-	all := fs.Bool("all", false, "with --check: the whole tree, not just the changes")
-	format := helptext.FormatFlag(fs)
-	if code, done := parseWithPaths(fs, args, &sel); done {
-		return code
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return helptext.Fail("agents diff: %v", err)
-	}
-	return inspect.Diff(inspect.DiffOptions{Dir: cwd, Base: *base, Paths: sel, Verify: *verify, Check: *check, Batch: *batch, Gates: gates, All: *all, JSON: *format == helptext.JSON,
-		Out: os.Stdout, Err: os.Stderr})
-}
-
-// cmdAgentsFormat is `agents format`: the make format fixers, scoped to the --path files.
-func cmdAgentsFormat(args []string) int {
-	fs := agentsFlags("format")
-	var sel []string
-	fs.Func("path", "files or directories to fix: a,b or repeat; trailing args add more (required)", func(v string) error {
-		sel = append(sel, strings.Split(v, ",")...)
-		return nil
-	})
-	dry := fs.Bool("dry-run", false, "list the files each fixer would rewrite; change nothing")
-	if code, done := parseWithPaths(fs, args, &sel); done {
-		return code
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return helptext.Fail("agents format: %v", err)
-	}
-	return inspect.Format(inspect.FormatOptions{Dir: cwd, Paths: sel, DryRun: *dry, Out: os.Stdout, Err: os.Stderr})
-}
-
-func cmdAgentsFind(args []string) int {
-	fs := agentsFlags("find")
-	o := inspect.FindOptions{Dir: ".", Out: os.Stdout, Err: os.Stderr}
-	fs.BoolVar(&o.Name, "name", false, "match file paths instead of content")
-	fs.BoolVar(&o.Func, "func", false, "match Go function or method declarations")
-	fs.BoolVar(&o.Def, "def", false, "match Go top-level func, type, const or var declarations")
-	fs.BoolVar(&o.Callers, "callers", false, "name-based Go calls to exactly pattern; no type resolution")
-	fs.BoolVar(&o.IgnoreCase, "i", false, "ignore case")
-	fs.BoolVar(&o.Word, "w", false, "match whole words")
-	fs.BoolVar(&o.Files, "l", false, "print matching file names only")
-	fs.IntVar(&o.Max, "max", inspect.FindDefaultMax, "result-line budget; more is a lower bound when cut")
-	fs.Func("path", "limit to a repo path prefix or glob; repeat per path (as agents diff)", func(v string) error {
-		o.Paths = append(o.Paths, v)
-		return nil
-	})
-	format := helptext.FormatFlag(fs)
-	pos, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	if len(pos) != 1 {
-		fs.Usage()
-		return 2
-	}
-	o.Pattern, o.JSON = pos[0], *format == helptext.JSON
-	return inspect.Find(o)
-}
-
-// cmdAgentsWaves is `agents dispatch --waves <plan>`: the wave runner.
-func cmdAgentsWaves(args []string) int {
-	fs := helptext.NewFlagSet("agents dispatch --waves", helptext.Page{Usage: "claude-code agents dispatch --waves <plan> [flags]",
-		About: "Run a plan’s waves with observed verification and no commits; the shared route flags reach every leaf.",
-		Hint:  "Exit 0 passed, 1 failed wave, 2 usage or invalid plan,\n3 outside owned files or unattributed, 4 interrupted."})
-	timeout := fs.Duration("timeout", 0, "per-dispatch time limit (0 = the agent's default)")
-	format := helptext.FormatFlag(fs)
-	background := fs.Bool("background", false, "detach the run, print its id")
-	route := ask.RegisterRouteFlags(fs)
-	waveOpts := registerDispatchWaves(fs)
-	job := fs.String("job", "", "internal: detached wave dispatch id")
-	pos, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	waveOpts.Timeout, waveOpts.JSON = *timeout, *format == helptext.JSON
-	return dispatchWaves(pos, route, waveOpts, waveJob{*background, *job, args})
-}
-
-// cmdAgentsWait is `agents wait <id>...`: one row per settled dispatch; exit 1 on error or lost, 4 on timeout.
-func cmdAgentsWait(args []string) int {
-	fs := agentsFlags("wait")
-	timeout := fs.Duration("timeout", waitDefaultTimeout, "give up on unfinished dispatches after this long (under the 10m Bash cap)")
-	progress := fs.Bool("progress", false, "print a stderr line each time a job's activity changes")
-	format := helptext.FormatFlag(fs)
-	ids, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	if len(ids) == 0 {
-		fs.Usage()
-		return 2
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	rows, err := waitRows(ctx, ids, *timeout, *progress)
-	if err != nil {
-		return helptext.Fail("agents wait: %v", err)
-	}
-	if *format == helptext.JSON {
-		if code := helptext.WriteJSONOrFail("agents wait", rows); code != 0 {
-			return code
-		}
-	} else {
-		for _, r := range rows {
-			fmt.Println(r.Line())
-		}
-	}
-	printResumeHints(rows)
-	return agent.WaitExit(rows)
-}
-
-// waitDefaultTimeout keeps one wait call under the 600000 ms Bash cap; repeat it to cover a 15m dispatch.
-const waitDefaultTimeout = 570 * time.Second
-
-// printResumeHints prints each unfinished or failed wait row's resume line on stderr.
-func printResumeHints(rows []agent.WaitResult) {
-	for _, r := range rows {
-		if r.State == agent.WaitDone {
-			continue
-		}
-		if r.State == agent.WaitTimeout {
-			fmt.Fprintf(os.Stderr, "%s: still running, re-run `claude-code agents result -f %s`\n", r.ID, r.ID)
-			continue
-		}
-		if rec, err := agent.LoadRecord(r.ID); err == nil {
-			if hint := agent.ResumeHint(rec); hint != "" {
-				fmt.Fprintln(os.Stderr, hint)
-			}
-		}
-	}
-}
-
-// cmdAgentsSend is `agents send <id> <task>`.
-func cmdAgentsSend(args []string) int {
-	fs := agentsFlags("send")
-	format := fs.String("format", helptext.Text, "stream text, print the JSON envelope, or stream-json NDJSON events")
-	timeout := fs.Duration("timeout", 10*time.Minute, "give up waiting for a running dispatch after this long")
-	pos, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	if len(pos) < 2 || !slices.Contains(agent.Formats, *format) {
-		fs.Usage()
-		return 2
-	}
-	return ask.Send(pos[0], strings.Join(pos[1:], " "), *format, *timeout)
-}
-
-// agentAbout expands each agent's one-line menu summary for its help page.
-var agentAbout = map[string]string{
-	"copilot": "GitHub's Copilot CLI on its own login, or the selected Databricks profile. Bare " +
-		"launches it with args forwarded; the commands below run it headless, in the background or as a reviewer.",
-	"codex": "OpenAI's Codex CLI on your ChatGPT login, the second-opinion reviewer. Bare " +
-		"launches it with args forwarded; the commands below run it headless.",
-	"gemini": "Gemini through agy (the Antigravity CLI) on your Google sign-in. Bare launches it " +
-		"with args forwarded; the commands below run it headless.",
-	"opencode": "The OpenCode CLI, a general code agent with the widest model pool (catalog), on its " +
-		"own login or the selected Databricks profile. Bare launches it with args forwarded; the " +
-		"commands below run it headless.",
-	"pi": "The Pi coding agent on the selected Databricks profile through the loopback proxy, read-only. " +
-		"The commands below run it headless.",
-}
-
-// agentPage is the help page for one agent verb: the shared command roster plus the CLI's extra rows.
-func agentPage(name string) helptext.Page {
-	rows := [][2]string{
-		{"review", "diff review; --adversarial"},
-		{"transfer", "hand this Claude session to " + name + "; --source"},
-		{"catalog", "model catalog; on Databricks: list|check|sync"},
-		{"profile", "show or set " + name + "'s profile; --clear = own login; --off"},
-	}
-	s, _ := agent.LookupSchema(name)
-	catalogRow := slices.IndexFunc(rows, func(r [2]string) bool { return r[0] == "catalog" })
-	switch {
-	case s.CLI.CatalogUsage != "":
-		rows[catalogRow][1] = s.CLI.CatalogUsage
-	case name == "gemini":
-		rows[catalogRow][1] = "model catalog; --profile <name|all>: every Databricks id agy can run"
-	case len(s.CLI.Dialects) == 0:
-		rows[catalogRow][1] = "own model list; no Databricks route"
-	}
-	rows = append(rows, s.CLI.ExtraUsage...)
-	if name == "codex" {
-		rows = append(rows, [2]string{"cloud", "Codex Cloud tasks: exec|status|list|diff|apply"})
-	}
-	binary := name
-	if s.External() {
-		binary = s.CLI.Binary
-	}
-	usage := "claude-code " + name + " [<command>|--] [launch flags] [args…]"
-	hint := ""
-	if s.CLI.ProviderVerb {
-		usage += "\nclaude-code " + name + " <provider> [-p NAME] [rest…]"
-		hint = "\nclaude-code agents dispatch --agent " + name + " --profile dev -- \"Explain this code\""
-	}
-	return helptext.Page{
-		Usage:    usage,
-		About:    agentAbout[name],
-		Commands: rows,
-		Flags:    launchFlags(name),
-		Hint: "claude-code " + name + " <command> -h lists that command's flags.\n" +
-			"claude-code " + name + " " + helptext.DocsFlag + " prints " + binary + "'s own help." + hint,
-	}
-}
-
-// launchFlags lists the harness flags a bare launch consumes (agent.ParseArgs) for the help page.
-func launchFlags(name string) *flag.FlagSet {
-	fs := helptext.NewFlagSet(name, helptext.Page{Usage: "claude-code " + name}) // display only; ParseArgs parses
-	fs.String("model", "", "select the model for this launch")
-	profileUsage := "harness profile for this launch"
-	if name == "codex" {
-		profileUsage += " (codex's own: -p NAME)"
-	}
-	helptext.NameVar(fs, new(string), "profile", profileUsage)
-	fs.Bool("direct", false, "skip the proxy; hand the CLI the profile route")
-	fs.Bool("print-env", false, "print the resolved binary, argv and env; do not launch")
-	fs.String("overlay", "", "env layer {set,unset,keep}: file, inline JSON, or -")
-	fs.String("keep-env", "", "env names the credential scrub keeps")
-	if name == "codex" {
-		fs.String("file", "", "config.toml whose keys ride as -c overrides")
-		fs.String("f", "", "shorthand for --file")
-	}
-	return fs
-}
-
-// agentSubPages maps each sub-verb to its synopsis tail and blurb; %s is the agent name.
-var agentSubPages = map[string][2]string{
-	"catalog": {"catalog [list|check|sync] [flags]", "Databricks serving endpoints %s can use, or its own model catalog."},
-	"review":  {"review [flags] [focus…]", "Review a diff with %s; flag-like focus words go after --."},
-	"profile": {"profile [<profile>|--clear|--off]", "Show %s's profile, or set %[1]s to <profile>; --clear = own login, " +
-		"--off = no profile (stop routing). The three are exclusive. Exit 0, 1 failed."},
-	"transfer": {"transfer [flags] [note…]", "Hand this session's transcript to %s with tools on; detached unless --wait."},
-}
-
-// agentSubPage is the help page for `<agent> <verb>`.
-func agentSubPage(name, verb string) helptext.Page {
-	sp := agentSubPages[verb]
-	about := sp[1]
-	if strings.Contains(about, "%") {
-		about = fmt.Sprintf(about, name)
-	}
-	return helptext.Page{Usage: "claude-code " + name + " " + sp[0], About: about}
-}
-
-// newAgentFlags makes a ContinueOnError FlagSet named "<agent> <verb>" whose -h renders the sub-verb's page.
-func newAgentFlags(name, verb string) *flag.FlagSet {
-	return helptext.NewFlagSet(name+" "+verb, agentSubPage(name, verb))
-}
-
-// retiredAgentVerbs are vendor-CLI verbs; their jobs moved to agents verbs and dispatch --session.
-var retiredAgentVerbs = []string{"ask", "explore", "resume", "status", "tail", "result", "cancel", "on", "off", "setup"}
-
-// retiredVerb is the retired verb args open with past the harness launch flags; else "" (a native flag stops it).
-func retiredVerb(name string, args []string) string {
-	fs := launchFlags(name)
-	for i := 0; i < len(args); i++ {
-		word, _, hasVal := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
-		f := fs.Lookup(word)
-		switch {
-		case !strings.HasPrefix(args[i], "-"):
-			if slices.Contains(retiredAgentVerbs, args[i]) {
-				return args[i]
-			}
-			return ""
-		case args[i] == "--" || f == nil:
-			return ""
-		case !hasVal && !isBoolValue(f.Value):
-			i++
-		}
-	}
-	return ""
-}
-
-func isBoolValue(v flag.Value) bool {
-	b, ok := v.(interface{ IsBoolFlag() bool })
-	return ok && b.IsBoolFlag()
-}
-
-func agentProviderArgs(name string, args []string) ([]string, error) {
-	if !agent.SchemaFor(name).CLI.ProviderVerb || len(args) == 0 || !slices.Contains(providers.ProviderKeys(), args[0]) {
-		return args, nil
-	}
-	reg, err := providers.Load()
-	if err != nil {
-		return nil, err
-	}
-	provider, rest := args[0], args[1:]
-	rows := reg.ProfilesOf(provider)
-	if !slices.ContainsFunc(rows, func(n string) bool { return agent.CanServe(name, reg.Row(n)) }) {
-		return args, nil
-	}
-	option, profile, equals := strings.Cut(firstPositional(rest), "=")
-	if !slices.Contains([]string{"-p", "--profile"}, option) {
-		signedIn := slices.DeleteFunc(slices.Clone(rows), func(n string) bool { return !providers.CredentialPresent(reg.Row(n)) })
-		return nil, fmt.Errorf("%s %s: name a profile: -p %s", name, provider, strings.Join(signedIn, "|"))
-	}
-	if !equals && len(rest) > 1 {
-		profile, rest = rest[1], rest[1:]
-	}
-	if profile == "" || strings.HasPrefix(profile, "-") {
-		return nil, fmt.Errorf("%s %s: %s requires a profile name", name, provider, option)
-	}
-	p, err := reg.Get(profile)
-	if err != nil {
-		return nil, fmt.Errorf("%s %s: %w", name, provider, err)
-	}
-	if p.Provider != provider {
-		return nil, fmt.Errorf("%s %s: profile %q does not belong to %s", name, provider, profile, provider)
-	}
-	return append([]string{"--profile", profile}, rest[1:]...), nil
-}
-
-var agentLaunch = ask.Launch
-
-// agentOwnVerbs are one agent's own subcommands (not shared pages), keyed by agent and verb.
-var agentOwnVerbs = map[[2]string]func([]string) int{{"codex", "cloud"}: codexCloud, {"gemini", "vscode"}: geminiVSCode,
-	{"gemini", "models"}: func(args []string) int { return agentCatalog("gemini", args) }}
-
-// cmdAgentVerb is `<agent>`: bare or `--` launches, a sub-verb runs it, else launch.
-func cmdAgentVerb(name string, args []string) int {
-	args, err := agentProviderArgs(name, args)
-	if err != nil {
-		return helptext.FailUsage("%v", err)
-	}
-	retired := retiredVerb(name, args)
-	switch {
-	case len(args) == 0 || args[0] == "--":
-		return agentLaunch(name, args)
-	case retired != "":
-		return unknownSub(name, retired, agentPage(name))
-	case agentOwnVerbs[[2]string{name, args[0]}] != nil:
-		return agentOwnVerbs[[2]string{name, args[0]}](args[1:])
-	case agentSubPages[args[0]] != [2]string{}:
-		return agentSub(name, args)
-	case len(args) == 1 && isHelpVerb(args[0]):
-		agentPage(name).Fprint(os.Stderr)
-		return 0
-	case len(args) == 1 && args[0] == helptext.DocsFlag:
-		s, _ := agent.LookupSchema(name)
-		return helptext.WrappedDocs(s.CLI.Binary)
-	}
-	return agentLaunch(name, args)
-}
-
-// agentSub dispatches an agent's subverbs (catalog, transfer, profile, review).
-func agentSub(name string, args []string) int {
-	handlers := map[string]func(string, []string) int{
-		"catalog":  agentCatalog,
-		"transfer": agentTransfer, "profile": agentProfile, "review": agentReview,
-	}
-	if run := handlers[args[0]]; run != nil {
-		return run(name, args[1:])
-	}
-	return helptext.Fail("%s: unknown subcommand %q", name, args[0])
-}
-
-// agentReview is `<v> review [scope flags] [--adversarial] [--background] [--rubric f] [focus…]`.
-func agentReview(name string, args []string) int {
-	fs := newAgentFlags(name, "review")
-	var o loop.ReviewOptions
-	registerReviewScope(fs, reviewScope{Uncommitted: &o.Uncommitted, Base: &o.Base, Commit: &o.Commit,
-		Concept: &o.Concept, Lens: &o.Lens, Background: &o.Background, Format: &o.Format, DryRun: &o.DryRun}, agentScopeHelp(name))
-	fs.BoolVar(&o.PR, "pr", false, "diff against the remote's default branch")
-	fs.BoolVar(&o.Adversarial, "adversarial", false, "adversarial findings instead of a neutral verdict")
-	fs.StringVar(&o.Rubric, "rubric", "", "grade the review against this rubric file")
-	fs.StringVar(&o.Spec, "spec", "", "review the diff against this specification file (verdict: SPEC_COMPLIANT|SPEC_ISSUES)")
-	fs.StringVar(&o.Model, "model", "", "model for the review (default: the agent's pin)")
-	fs.StringVar(&o.Overlay, "overlay", "", `{"cloud":true} runs claude ultrareview in Anthropic's cloud`)
-	fs.StringVar(&o.Round, "round", "", "new|<ledger id>: run one recorded review round")
-	fs.StringVar(&o.Context, "context", "", "with --round: comma list of repo files to attach")
-	repeated := guardScopeFlags(fs)
-	pos, err := helptext.ParseArgs(fs, args) // flags may follow `--pr 12`
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	if *repeated != "" {
-		return helptext.FailUsage("%s review: --%s given more than once; put flag-like focus text after --", name, *repeated)
-	}
-	o.Focus = strings.Join(pos, " ")
-	return loop.Review(name, args, o)
-}
-
-func reviewFormats() []string { return []string{helptext.Text, helptext.JSON, "plan"} }
-
-func agentScopeHelp(name string) reviewScopeHelp {
-	return reviewScopeHelp{uncommitted: "working tree + index vs HEAD (default)", base: "diff against this branch (triple-dot merge base)",
-		commit: "diff this single commit", concept: "review this concept file instead of a diff",
-		lens: "with --concept: lens ids (comma list) or all", background: "detach; claude-code agents status|result --agent " + name + " to follow up",
-		format: "text|json; plan with --concept", dryRun: "with --concept <dir>: list the drift rounds and the report path"}
-}
-
-// onceFlag records a scope flag set twice: the flag package keeps only the last value.
-type onceFlag struct {
-	flag.Value
-	name     string
-	repeated *string
-	seen     bool
-}
-
-func (f *onceFlag) Set(s string) error {
-	if f.seen {
-		*f.repeated = f.name
-	}
-	f.seen = true
-	return f.Value.Set(s)
-}
-
-func (f *onceFlag) IsBoolFlag() bool { return isBoolValue(f.Value) }
-
-// guardScopeFlags wraps the review scope flags; the result names the first one given twice, else "".
-func guardScopeFlags(fs *flag.FlagSet) *string {
-	repeated := new(string)
-	for _, n := range []string{"uncommitted", "base", "commit", "pr"} {
-		f := fs.Lookup(n)
-		f.Value = &onceFlag{Value: f.Value, name: n, repeated: repeated}
-	}
-	return repeated
-}
-
-var transferAgent = ask.Transfer
-
-// agentTransfer is `<v> transfer [--source f] [--wait] [note…]`.
-func agentTransfer(name string, args []string) int {
-	fs := newAgentFlags(name, "transfer")
-	source := fs.String("source", "", "transcript .jsonl (default: newest session for this repo)")
-	wait := fs.Bool("wait", false, "block for the answer instead of detaching")
-	pos, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	return transferAgent(name, *source, strings.Join(pos, " "), *wait)
-}
-
-// firstPositional is pos[0], or "" when there is none.
-func firstPositional(pos []string) string {
-	if len(pos) == 0 {
-		return ""
-	}
-	return pos[0]
-}
-
-// agentProfile is `<v> profile [<profile>|--clear|--off]`: show, set, clear or switch off the agent's record profile.
-func agentProfile(name string, args []string) int {
-	if _, ok := agent.LookupSchema(name); !ok {
-		return helptext.Fail("%s profile: unknown agent", name)
-	}
-	fs := newAgentFlags(name, "profile")
-	unpin := fs.Bool("clear", false, "reset to its own login ("+vault.OwnLoginProfiles[name]+")")
-	off := fs.Bool("off", false, "clear the record's profile: stop routing to "+name)
-	pos, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	if len(pos) > 1 || (*unpin && *off) || ((*unpin || *off) && len(pos) > 0) {
-		return helptext.Fail("%s profile: want one profile name, --clear or --off", name)
-	}
-	if err := configure.AgentProfile(os.Stdout, name, firstPositional(pos), *unpin, *off); err != nil {
-		return helptext.Fail("%s profile: %v", name, err)
-	}
-	return 0
-}
-
-// printRoster prints agent.Summaries as the JSON array of rows, or one text line each.
-func printRoster(format string) int {
-	rows := agent.Summaries()
-	if format == helptext.JSON {
-		return helptext.WriteJSONOrFail("agents", rows)
-	}
-	for _, r := range rows {
-		fmt.Println(r.Line())
-	}
-	return 0
-}
-
-// cmdAgentsCodemode is `agents codemode on|off|status [--session ID]`.
-func cmdAgentsCodemode(args []string) int {
-	fs := agentsFlags("codemode")
-	session := fs.String("session", os.Getenv(paths.SessionIDEnv), "the Claude session id (default: this session)")
-	pos, err := helptext.ParseArgs(fs, args)
-	if err != nil {
-		return helptext.ExitCode(err)
-	}
-	if len(pos) != 1 || !slices.Contains([]string{"on", "off", "status"}, pos[0]) {
-		fs.Usage()
-		return 2
-	}
-	if *session == "" {
-		return helptext.FailUsage("agents codemode: no session: pass --session or run inside a Claude session")
-	}
-	if pos[0] != "status" {
-		if err := rtkwrap.SetSessionFlag(*session, pos[0] == "on"); err != nil {
-			return helptext.FailUsage("agents codemode: %v", err)
-		}
-	}
-	line, err := rtkwrap.CodeModeStatus(*session)
-	if err != nil {
-		return helptext.FailUsage("agents codemode: %v", err)
-	}
-	fmt.Println(line)
-	return 0
+	c := res.Completion
+	fmt.Fprintf(streams.Out, "dispatch: %s  status: %s  hop: %d of %d\n",
+		res.Record.ID, c.Status, res.Hop, len(preview.Plan.Hops))
+	if c.Error != "" {
+		writeLine(streams.Out, textx.WrapIndent(fmt.Sprintf("error (%s): %s", c.ErrorKind, c.Error), 80, 2))
+	}
+	writeLine(streams.Out, firstNonEmpty(c.Answer, c.PartialOutput))
+	return code
 }

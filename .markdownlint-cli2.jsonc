@@ -1,8 +1,0 @@
-// Ignores for VS Code's markdownlint and markdownlint-cli2; rules live in .markdownlint.json.
-// .mdsmith.yml's ignore: must list the same globs (mdlint.Parity, run by make lint-docs).
-{
-  "ignores": [
-    ".git/**",
-    "internal/**/testdata/**"
-  ]
-}

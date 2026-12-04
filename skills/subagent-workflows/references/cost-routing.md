@@ -1,78 +1,43 @@
 # Cost Routing and Cross-Model Dispatches
 
-Serves `../SKILL.md` Phase 0 (shape) and Phase 2 (dispatch). `dispatch` bills the agent's profile: delegate when
-cheaper or wider; integration and final checks stay Claude's.
+Serves `../SKILL.md` Phase 0 (shape) and Phase 2 (dispatch). A dispatch bills the route's profile: delegate when it
+is cheaper or gives a wider view; integration and the final checks stay with the main session.
 
 ## Dispatch and routing
 
-Agent roles and the relay contract: `../SKILL.md` → Leaf types. Use the root machine's pins; pass an explicit route
-or model only when the task calls for one. Do not pin `dev`, `qa`, `prod` or a personal login based on historical
-measurements. Aliases come from `internal/assets/providers/defaults.json` and the vault overlay, resolved by
-`internal/routing/models`; `internal/assets/router/table.json` holds price/account rows and the Databricks tier buckets
-(the models an alias picks on a workspace; `rules/providers.md` → Model selection).
+Use the machine's own pins; pass an explicit route or model only when the task calls for one. Never hardcode a
+profile name: read it from `gateway resolve` or the input. One dispatch runs one task.
 
-A dispatch runs one task. `gemini` needs tools for file reads or search; use it for research. An
-OpenCode run may write outside its intended workdir: verify the actual tree and owned files.
-
-## Dispatch flags and lifecycle
-
-`dispatch` takes flags before the task; plain task text follows `--`, else it is read as a JSON file
-(`dispatch [flags] -- "<task>"`), as must any task text built from variable data. A flag an agent can't honor is named
-in the envelope's `dropped`, never silent. `dispatch --format stream-json` emits NDJSON events (`result` holds the
-envelope; each dispatch also writes
-`state/harness/dispatch/<id>.events.jsonl`); `--overlay '{"set":{"NAME":"VALUE"}}'` reaches every agent
-(credential-looking names refused unless using an allowed vault reference). Both `set` and the legacy `--env` flag
-refuse route endpoints, proxies, TLS and agent-config locations. `--overlay '{"host":"<h>"}'` runs the ask over ssh
-(`docs/reference/network.md`); `--overlay '{"agent":"claude"}' --live` holds one session open (also for `gemini`)
-and `agents send <id> "<task>"` feeds it (one turn in flight, ≤4 sessions). On a finished
-dispatch of any agent, `agents send <id> "<task>"` resumes its session and records the reply as a child dispatch.
-
-## Local route
-
-- **Local (`--overlay '{"provider":"magnitude","profile":"local"}'`: Qwen 27B at 127.0.0.1:10100):** serves `pi`
-  and `opencode` (a dry run also resolves `copilot`); every tier alias is that one model. `codex` is refused
-  (`provider local serves no
-  responses route`) and so is `gemini` (agy takes no custom base URL). A dispatch inside a Databricks fence cannot
-  leave it (`outside overlay databricks·prod`): start local asks from a session without one.
-- One local model serves every leaf; serialize local tasks or route independent work to Databricks.
-  Budget-ended work: `../SKILL.md` → Gotchas.
+- **Preview:** `claude-code gateway resolve <agent> --task "<one line>"` prints the hops in order with their role
+  (`lead`, then fallbacks), the reason each won, and every skipped candidate with its gate (`mode`, `model`,
+  `unserved`, health).
+- **Tier:** `--tier fast|standard|deep|frontier` picks from the tier's rotation instead of the agent's pin; with no
+  tier the planner classifies the task text, so word the task for its real size.
+- **Model:** `--model <id>` names a plain model id (no route prefix). It is never swapped for another; an unserved
+  one fails with the served ids.
+- **Runner:** `--runner pi` runs the agent's route through Pi; `serve` and `sdk` select opencode's server pool and
+  copilot's SDK.
 
 ## Fallback
 
-- **Order**: the requested target (overlay `agent`, `profile` workspace, `model`), then the agent's own
-  pin (its vault profile and model; skipped when it has none or the pin is what was requested), then, by mode,
-  other agents and Claude on the current session. Nothing else: no sibling workspace, no login but the pin's.
-  `claude-code gateway --agent <a>` shows the resolved order and skip gates. The overlay `provider` chooses an
-  execution arm; overlay `profile` leads on a profile and `fallback: none` pins that call. Neither changes
-  persistent pins.
-- **Pin hop left out**: inside an overlay `provider: databricks, profile: <p>` when the pin is another workspace
-  (the arm refuses it; the skip reads `outside databricks:<p>`), and with overlay `native: true`. An own-login pin
-  (copilot's GitHub profile) stays, so unless overlay `fallback` is `none` the confined dispatch can end on that login,
-  then `claude`.
-- **Gates**: `off` (`claude-code <agent> profile --off`), no table row, binary/login missing, Copilot's pinned GitHub
-  profile only while credits are verified < 95%, an exhausted account (100% window or a remembered `402`/quota
-  error). A gated step is skipped; the order does not change.
-- **Overlay `fallback: none|pin|agents|all`** (default from `AGENT_ERROR_FALLBACK` in the shell or vault env, else
-  `agents` for a bare top-level unconfined ask and `none` for a dispatched child or overlay-confined ask;
-  `rules/providers.md` → Fallback): `none` runs the requested target only and exits non-zero with the reason,
-  `pin` stops after the agent's pin, `agents` also walks other agents, `all` is the full order ending on Claude; review
-  never falls back to Claude. Set `fallback: none` explicitly when a call must not change routes. A non-empty
-  `fallback` goes on the `Ran on:` line.
-- **Announced**: a target the preflight refuses prints `preflight: <requested> failed <check> (<detail>); chose
-  <chosen>` (`preflight: note: <text>` for a skipped check) and lands in the dispatch record's `preflight` object.
-  A run that ended on another step reads `ask: ran on <agent> · <account> · <model> · fallback from <requested>
-  (<first reason>)`; the envelope carries `requested`. Codex asked for a model its workspace cannot serve over
-  Responses fails the `wire` check instead of running another model.
-- **Pins**: `claude-code <agent> profile <p>` keeps that agent on one profile; model order: `rules/agent.md` →
-  Model precedence; `gateway resolve <a> --model auto --task F [--tools]` prints the pick and why. Overlay `profile`
-  pins with `fallback: none` and leads (still falling back) with any other explicit `fallback`; `auto` is valid only
-  as overlay `profile`.
-  Without a fresh listing an untyped Databricks run takes the row's tier model and says so; with one it takes
-  the ranked pick, so the model can change after a listing refresh.
-- A `<agent>: session profile … cannot serve …; using <x>` line is the credential route, not a fallback: report
-  `fallback: none`. Copilot-on-Databricks: `rules/agent.md` → Dispatch behavior.
+The route planner (`internal/provider/routing/pick`) admits hops by the request's fallback mode:
+
+| Mode | Hops admitted after the lead |
+| --- | --- |
+| `none` (default) | None: the lead hop only, and the run fails with the reason when it cannot start |
+| `pin` | The agent's own pin and its recorded fallbacks |
+| `agents` | Also other agents' pins and candidates in the same pool and tier |
+| `all` | Every reachable candidate, ending on `claude` |
+
+`gateway resolve --fallback <mode>` previews each. `agents dispatch` has no fallback flag and uses the default.
+
+When a plan has several hops, the supervisor moves to the next only when a hop never started, stalled before any
+output, or failed with a retryable kind (`auth`, `rate_limit`, `quota`, `transient`, `timeout`). The record's
+`plan.hops` lists every hop tried and how it ended; `route` names the one whose outcome the record holds.
 
 ## Verify and compare
 
-Fan-in: `../SKILL.md` → Fan-in. A leaf told to use an agent that did the work itself skipped the dispatch. Tally per
-agent: `agents status`.
+- Report what ran from the record (`route`, `reported_model` when the agent states one), not what was asked.
+- A leaf told to use another agent that did the work itself skipped the dispatch: `claude-code agents tree` shows
+  whether a child dispatch exists under it.
+- Tally per agent and status with `claude-code agents status --format json`.
