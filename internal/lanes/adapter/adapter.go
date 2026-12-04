@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
@@ -131,40 +130,17 @@ func mainRef(ctx context.Context, s *lane.Store) string {
 	return "HEAD"
 }
 
-// DeleteLandedBranches deletes (CAS on tip) each branch that is an ancestor of HEAD and no worktree has checked out,
-// returning the deleted names; update-ref -d skips git's checked-out guard, so the worktree list is read per branch.
+// DeleteLandedBranches deletes each branch with `git branch -d`, which refuses one not merged into HEAD or checked out.
 func DeleteLandedBranches(ctx context.Context, mainDir string, branches []string) []string {
 	g := gitx.New(mainDir)
 	var deleted []string
 	for _, b := range branches {
-		oid, err := g.RevParse(ctx, "refs/heads/"+b)
-		if err != nil || oid == "" {
+		if ok, err := g.IsAncestor(ctx, "refs/heads/"+b, "HEAD"); err != nil || !ok {
 			continue
 		}
-		if ok, err := g.IsAncestor(ctx, oid, "HEAD"); err != nil || !ok {
-			continue
+		if _, err := g.Write(ctx, "branch", "-d", "--", b); err == nil {
+			deleted = append(deleted, b)
 		}
-		if checkedOut(ctx, g, b) {
-			continue
-		}
-		if _, err := g.Write(ctx, "update-ref", "-d", "refs/heads/"+b, oid); err != nil {
-			continue
-		}
-		// Git has no lock against checkout: a worktree that switched to b during the delete gets its ref back.
-		if checkedOut(ctx, g, b) {
-			_, _ = g.Write(ctx, "update-ref", "refs/heads/"+b, oid, strings.Repeat("0", len(oid)))
-			continue
-		}
-		deleted = append(deleted, b)
 	}
 	return deleted
-}
-
-// checkedOut reports whether any worktree has branch b as HEAD; an unreadable worktree list counts as checked out.
-func checkedOut(ctx context.Context, g *gitx.Runner, b string) bool {
-	entries, err := g.WorktreeList(ctx)
-	if err != nil {
-		return true
-	}
-	return slices.ContainsFunc(entries, func(e gitx.WorktreeEntry) bool { return e.Branch == b })
 }
