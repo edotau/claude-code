@@ -570,8 +570,8 @@ func hubDispatchFor(reg *providers.Registry, cell string) (Engine, string, error
 	return nil, "", fmt.Errorf("no provider has opencodeID %q", id)
 }
 
-// firstOutputDeadline is the free-dispatch stall deadline from the registry, else OpencodeRouting's 90s floor.
-func firstOutputDeadline() time.Duration {
+// FirstOutputDeadline is the stall deadline for free and local dispatches: the registry's, else OpencodeRouting's 90s.
+func FirstOutputDeadline() time.Duration {
 	reg, err := providers.Load()
 	if err != nil {
 		return (providers.OpencodeRouting{}).FirstOutput()
@@ -610,7 +610,7 @@ func watchFreeDispatch(r Engine, billing string) Engine {
 // watchFirstOutput arms the stall deadline on a hub engine; any other engine passes through.
 func watchFirstOutput(r Engine) Engine {
 	if hl, ok := r.(HubEngine); ok {
-		return hl.WithFirstOutput(firstOutputDeadline())
+		return hl.WithFirstOutput(FirstOutputDeadline())
 	}
 	return r
 }

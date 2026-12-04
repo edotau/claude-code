@@ -547,8 +547,8 @@ func TestRouteChainOwnConnector(t *testing.T) {
 			t.Fatalf("%s: chain=%+v err=%v", model, c, err)
 		}
 		d := c.Dispatches[0]
-		if got := d.Agent.(fixtureHubEngine).firstOutput; got <= 0 || got != firstOutputDeadline() {
-			t.Fatalf("%s: stall deadline = %v, want %v", model, got, firstOutputDeadline())
+		if got := d.Agent.(fixtureHubEngine).firstOutput; got <= 0 || got != FirstOutputDeadline() {
+			t.Fatalf("%s: stall deadline = %v, want %v", model, got, FirstOutputDeadline())
 		}
 		if d.Model != "kimi-k3" || !d.keepCaller || c.Preflight != nil || d.Agent.(HubEngine).HubProvider().OpencodeID != strings.Split(model, "/")[0] {
 			t.Fatalf("%s: dispatch=%+v preflight=%+v", model, d, c.Preflight)

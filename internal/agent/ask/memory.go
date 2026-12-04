@@ -306,32 +306,6 @@ type attempt struct {
 	profile string
 	local   bool
 	err     error
-	// localTried marks that the local model already had its turn first, so the walk skips it.
-	localTried bool
-}
-
-// memoryLocalFirst tries the local model first (D3); done=false (down, busy, failed) runs hosted next.
-func memoryLocalFirst(ctx context.Context, run hopRun, reg *providers.Registry, opts agent.RunOptions) (who string, done bool, err error) {
-	hop, ok := lastResortRoute(reg)
-	if !ok {
-		return "", false, nil
-	}
-	release, ok := admitLocal(ctx, reg, true)
-	if !ok {
-		return "", false, nil
-	}
-	res, err := func() (wire.Result, error) { defer release(); return run(ctx, hopOptions(opts, hop)) }()
-	who = memoryWho(res, true)
-	if rej := schemaRejected(opts, err); err == nil || rej != nil {
-		by, aerr := answerJob(ctx, opts, res, rej)
-		if aerr == nil {
-			memory.ReportJob(ctx, answeredBy(by, memory.JobResult{Agent: res.Agent, Profile: hop.Profile, Model: res.Model, Local: true}))
-			return who, true, nil
-		}
-		err = aerr
-	}
-	fmt.Fprintf(memory.JobOutput(ctx, os.Stderr), "memory job: local model failed (%v); trying hosted\n", err)
-	return "", false, nil
 }
 
 // RegisterCodeMode sets memory's code-mode seam; only CLI paths call it, so the hook never links the dispatch.
@@ -354,15 +328,12 @@ func MemoryRunner() memory.AgentFunc {
 		if rerr != nil {
 			reg = &providers.Registry{}
 		}
-		if who, done, lerr := memoryLocalFirst(ctx, run, reg, opts); done {
-			return who, lerr
-		}
 		if hop, ok := sharedMagnitudeLead(ctx, reg); ok {
 			opts = hopOptions(opts, hop)
 		}
 		res, err := run(ctx, opts)
 		plan, _ := agent.PlanOfError(err)
-		first := attempt{res: res, profile: cmp.Or(res.Provider, planLeadProfile(plan), providers.SessionLeadContext(ctx, reg, true)), err: err, localTried: true}
+		first := attempt{res: res, profile: cmp.Or(res.Provider, planLeadProfile(plan), providers.SessionLeadContext(ctx, reg, true)), err: err}
 		if rej := schemaRejected(opts, err); err == nil || rej != nil {
 			by, err := answerJob(ctx, opts, res, rej)
 			if err != nil {
@@ -425,9 +396,6 @@ func memoryWalk(ctx context.Context, run hopRun, reg *providers.Registry, opts a
 	lr, _ := lastResortRoute(reg)
 	for _, hop := range memoryHops(reg, pin.profile) {
 		local := hop == lr
-		if local && pin.localTried {
-			continue
-		}
 		release, ok := admitLocal(ctx, reg, local)
 		if !ok {
 			break

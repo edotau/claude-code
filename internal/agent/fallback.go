@@ -940,7 +940,7 @@ func noteStall(disp Dispatch, err error) {
 		return
 	}
 	now := time.Now()
-	limit := firstOutputDeadline().String()
+	limit := FirstOutputDeadline().String()
 	if _, rest, ok := strings.Cut(err.Error(), " was silent for "); ok { // the stalled engine's own window
 		limit, _, _ = strings.Cut(rest, " (")
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/proxy"
+	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
 // authRetryLimit is how many consecutive 401/403 api_retry events end an attempt: a rejected login never recovers.
@@ -15,6 +16,17 @@ const authRetryLimit = 3
 
 // claudeIdleLimit is how long a claude child may emit nothing while a model response is expected; tests shorten it.
 var claudeIdleLimit = agent.IdleLimitFor("claude")
+
+// idleLimitFor is the idle window for a run on profile: the last-resort local row gets the first-output deadline, so a
+// model that streams nothing fails over in seconds, not at the attempt deadline.
+func idleLimitFor(profile string) time.Duration {
+	if reg, err := providers.LoadShared(); err == nil && profile != "" {
+		if lr := providers.LastResort(reg); lr != nil && lr.Name == profile {
+			return min(claudeIdleLimit, agent.FirstOutputDeadline())
+		}
+	}
+	return claudeIdleLimit
+}
 
 // idleWatch feeds claude's events to an agent.IdleTimeout: paused while a top-level tool runs, re-armed by every event.
 type idleWatch struct {

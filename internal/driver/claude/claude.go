@@ -72,7 +72,7 @@ func claudeExec(ctx context.Context, req agent.RunOptions, prompt string, sink w
 	if err != nil {
 		return wire.Result{}, err
 	}
-	wd := newIdleWatch(claudeIdleLimit, nil) // RunEventStream binds the kill once the child starts
+	wd := newIdleWatch(idleLimitFor(cl.Set[providers.EnvSessionProfile]), nil) // RunEventStream binds the kill once the child starts
 	wd.Follow(ctx)
 	wd.row = cl.Set[providers.EnvSessionProfile]
 	wd.onModel = func(m string) { agent.NotePick(ctx, m) } // an unchanged model writes nothing
