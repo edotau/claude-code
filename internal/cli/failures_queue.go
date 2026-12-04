@@ -19,16 +19,16 @@ import (
 const queueOverlay = `{"agent":"claude","pool":"databricks"}`
 
 // queueSweep files lost dispatch records as dispatch failures (once each) and settles finished jobs' states.
-func queueSweep(root string) {
+func queueSweep(root string) error {
 	recs, _ := worktree.ListFailures(root)
-	fileLostDispatches(root, recs)
+	errs := []error{fileLostDispatches(root, recs)}
 	for _, f := range recs {
 		if f.State != worktree.JobRunning || f.Job == "" {
 			continue
 		}
 		rec, err := agent.LoadRecord(f.Job)
 		if errors.Is(err, os.ErrNotExist) { // the job left no record: nothing will ever settle it, so it failed
-			_ = worktree.SettleFailureJob(root, f.ID, f.Job, worktree.JobFailed)
+			errs = append(errs, worktree.SettleFailureJob(root, f.ID, f.Job, worktree.JobFailed))
 			continue
 		}
 		if err != nil || rec.Alive() {
@@ -38,12 +38,13 @@ func queueSweep(root string) {
 		if rec.Status == "ok" {
 			state = worktree.JobDone
 		}
-		_ = worktree.SettleFailureJob(root, f.ID, f.Job, state)
+		errs = append(errs, worktree.SettleFailureJob(root, f.ID, f.Job, state))
 	}
+	return errors.Join(errs...)
 }
 
 // fileLostDispatches files each lost dispatch record written since the last scan once, unless recs already hold it.
-func fileLostDispatches(root string, recs []worktree.Failure) {
+func fileLostDispatches(root string, recs []worktree.Failure) error {
 	known := map[string]bool{}
 	for _, f := range recs {
 		known[f.ID] = true
@@ -64,10 +65,10 @@ func fileLostDispatches(root string, recs []worktree.Failure) {
 		}
 		if _, err := worktree.ReportFailure(root, worktree.Failure{Kind: worktree.FailDispatch, Subject: subject,
 			Summary: r.Error, Repo: r.Repo, Log: filepath.Join(paths.DispatchDir(), r.ID+".json")}); err != nil {
-			return // keep the old cursor so the next scan retries; known IDs dedupe the ones already filed
+			return err // keep the old cursor so the next scan retries; known IDs dedupe the ones already filed
 		}
 	}
-	_ = paths.AtomicWrite(cursor, []byte(strconv.FormatInt(start.UnixNano(), 10)), 0o600)
+	return paths.AtomicWrite(cursor, []byte(strconv.FormatInt(start.UnixNano(), 10)), 0o600)
 }
 
 // queueBrief is the narrow task brief of f's job.
@@ -79,12 +80,14 @@ func queueBrief(f worktree.Failure) string {
 // printClaimRecipe prints the human-driven steps that fix f in its own lane; it claims and starts nothing.
 func printClaimRecipe(f worktree.Failure) {
 	lane := "fail-" + f.ID + "-" + strconv.FormatInt(time.Now().Unix(), 36) // one lane per attempt
-	argv := []string{"agents", "dispatch", "--background", "--overlay", queueOverlay, "-"}
+	argv := []string{"agents", "dispatch", "--background", "--tools", "--overlay", queueOverlay, "-"}
 	if f.Repo != "" {
 		fmt.Printf("0. cd %s\n", textutil.QuoteSH(f.Repo))
 	} else {
 		fmt.Println("0. the record names no repo, so run these from the repo the failure belongs to")
 	}
-	fmt.Printf("1. claude-code worktree create %s\n2. in that lane: claude-code %s  (brief on stdin, below)\n"+
-		"3. claude-code failures claim %s --job <job-id>\nbrief:\n%s", lane, textutil.ShellJoin(argv), f.ID, queueBrief(f))
+	// claim first, so a held failure never gets a second worker; --job then attaches the job to the held claim
+	fmt.Printf("1. claude-code failures claim %s\n2. claude-code worktree create %s\n"+
+		"3. in that lane: claude-code %s  (brief on stdin, below)\n4. claude-code failures claim %s --job <job-id>\nbrief:\n%s",
+		f.ID, lane, textutil.ShellJoin(argv), f.ID, queueBrief(f))
 }

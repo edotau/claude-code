@@ -101,7 +101,7 @@ func failuresLs(root string, args []string) int {
 	if fs.NArg() > 0 {
 		return helptext.FailUsage("failures ls: takes no arguments")
 	}
-	queueSweep(root)
+	noteSweep(root)
 	rows, err := failureRows(root, *all)
 	if err != nil {
 		return helptext.Fail("failures ls: %v", err)
@@ -347,4 +347,11 @@ func failuresSpec() *helptext.Node {
 		"done":   {Flags: []helptext.Flag{{Name: "ask"}, {Name: "session"}}},
 		"report": {Flags: []helptext.Flag{helptext.ValuedFlag("kind", func() []string { return strings.Split(failureKindList(), "|") }), {Name: "subject"}, {Name: "summary"}, {Name: "log"}}},
 	}}
+}
+
+// noteSweep runs the queue sweep before a listing; a write it could not save is a note, never a failed listing.
+func noteSweep(root string) {
+	if err := queueSweep(root); err != nil {
+		fmt.Fprintf(os.Stderr, "note: failures queue sweep: %v\n", err)
+	}
 }
