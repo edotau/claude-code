@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 const (
@@ -22,12 +22,12 @@ const (
 	maxLine     = 16 << 20
 )
 
-// Session is one running headless claude process; it implements orch.SessionHandle.
+// Session is one running headless claude process; it implements subagents.SessionHandle.
 type Session struct {
-	spec   orch.LaunchSpec
+	spec   subagents.LaunchSpec
 	cmd    *exec.Cmd
 	stderr *tailBuffer
-	events chan orch.StreamMsg
+	events chan subagents.StreamMsg
 	done   chan struct{}
 
 	mu       sync.Mutex
@@ -38,13 +38,13 @@ type Session struct {
 	final    line
 	parseErr error
 	stopWhy  error // set when we ended the process: context.Canceled or context.DeadlineExceeded
-	comp     orch.Completion
+	comp     subagents.Completion
 }
 
-var _ orch.SessionHandle = (*Session)(nil)
+var _ subagents.SessionHandle = (*Session)(nil)
 
-func newSession(ctx context.Context, spec orch.LaunchSpec, cmd *exec.Cmd, out io.Reader, errBuf *tailBuffer) *Session {
-	s := &Session{spec: spec, cmd: cmd, stderr: errBuf, events: make(chan orch.StreamMsg, eventBuffer), done: make(chan struct{})}
+func newSession(ctx context.Context, spec subagents.LaunchSpec, cmd *exec.Cmd, out io.Reader, errBuf *tailBuffer) *Session {
+	s := &Session{spec: spec, cmd: cmd, stderr: errBuf, events: make(chan subagents.StreamMsg, eventBuffer), done: make(chan struct{})}
 	go s.watch(ctx)
 	go s.run(out)
 	return s
@@ -102,9 +102,9 @@ func (s *Session) handle(raw []byte) {
 	}
 	for _, m := range msgs {
 		switch m.Kind {
-		case orch.StreamText:
+		case subagents.StreamText:
 			s.text.WriteString(m.Text)
-		case orch.StreamThinking:
+		case subagents.StreamThinking:
 			s.thinking.WriteString(m.Text)
 		}
 	}
@@ -124,8 +124,8 @@ func (s *Session) handle(raw []byte) {
 }
 
 // complete builds the terminal record; the caller holds mu.
-func (s *Session) complete(waitErr, scanErr error) orch.Completion {
-	c := orch.Completion{
+func (s *Session) complete(waitErr, scanErr error) subagents.Completion {
+	c := subagents.Completion{
 		Trace: s.spec.Trace, Route: s.spec.Route, Budget: s.spec.Budget, Abilities: s.spec.Abilities,
 		At: time.Now().UTC(),
 	}
@@ -188,7 +188,7 @@ func kindFor(code int) status.ErrorKind {
 }
 
 // Events is the normalized stream; it closes when the process has ended.
-func (s *Session) Events() <-chan orch.StreamMsg { return s.events }
+func (s *Session) Events() <-chan subagents.StreamMsg { return s.events }
 
 // SessionID is the vendor session id seen on the stream, empty before the first event.
 func (s *Session) SessionID() string {
@@ -209,14 +209,14 @@ func (s *Session) Cancel(_ context.Context, _ status.CancelPhase) error {
 }
 
 // Wait blocks until the process has ended; a ctx end returns a timeout snapshot and leaves the run going.
-func (s *Session) Wait(ctx context.Context) (orch.Completion, error) {
+func (s *Session) Wait(ctx context.Context) (subagents.Completion, error) {
 	select {
 	case <-s.done:
 		return s.comp, nil
 	case <-ctx.Done():
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return orch.Completion{
+		return subagents.Completion{
 			Trace: s.spec.Trace, Route: s.spec.Route, Status: status.DispatchFailed, ErrorKind: status.ErrTimeout,
 			Error: "wait ended before the run did", PartialOutput: s.partial(), Usage: meter.Usage{}, At: time.Now().UTC(),
 		}, ctx.Err()

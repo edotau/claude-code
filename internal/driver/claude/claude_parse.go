@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/orch"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // line is the union of the stream-json fields this driver reads.
@@ -59,11 +59,11 @@ func (u usage) meter() meter.Usage {
 
 // normalize turns one stream-json line into zero or more messages, each carrying the raw line.
 // Text and thinking come from stream_event deltas; whole assistant messages only add tool_use.
-func normalize(raw []byte, now time.Time) (msgs []orch.StreamMsg, l line, err error) {
+func normalize(raw []byte, now time.Time) (msgs []subagents.StreamMsg, l line, err error) {
 	if err = json.Unmarshal(raw, &l); err != nil {
 		return nil, l, err
 	}
-	add := func(m orch.StreamMsg) {
+	add := func(m subagents.StreamMsg) {
 		m.Timestamp, m.Raw = now, raw
 		if m.SessionID == "" {
 			m.SessionID = l.SessionID
@@ -73,36 +73,36 @@ func normalize(raw []byte, now time.Time) (msgs []orch.StreamMsg, l line, err er
 	switch l.Type {
 	case "system":
 		if !strings.HasPrefix(l.Subtype, "hook_") {
-			add(orch.StreamMsg{Kind: orch.StreamStatus, Text: l.Subtype})
+			add(subagents.StreamMsg{Kind: subagents.StreamStatus, Text: l.Subtype})
 		}
 	case "stream_event":
 		d := l.Event.Delta
 		if l.Event.Type == "content_block_delta" && d.Type == "text_delta" {
-			add(orch.StreamMsg{Kind: orch.StreamText, Text: d.Text})
+			add(subagents.StreamMsg{Kind: subagents.StreamText, Text: d.Text})
 		} else if l.Event.Type == "content_block_delta" && d.Type == "thinking_delta" {
-			add(orch.StreamMsg{Kind: orch.StreamThinking, Text: d.Thinking})
+			add(subagents.StreamMsg{Kind: subagents.StreamThinking, Text: d.Thinking})
 		}
 	case "assistant":
 		for _, b := range l.Message.Content {
 			if b.Type == "tool_use" {
-				add(orch.StreamMsg{Kind: orch.StreamToolUse, ToolName: b.Name, Text: string(b.Input)})
+				add(subagents.StreamMsg{Kind: subagents.StreamToolUse, ToolName: b.Name, Text: string(b.Input)})
 			}
 		}
 	case "user":
 		for _, b := range l.Message.Content {
 			if b.Type == "tool_result" {
-				add(orch.StreamMsg{Kind: orch.StreamToolResult, Text: resultText(b.Content)})
+				add(subagents.StreamMsg{Kind: subagents.StreamToolResult, Text: resultText(b.Content)})
 			}
 		}
 	case "result":
 		if l.Usage != nil {
 			u := l.Usage.meter()
-			add(orch.StreamMsg{Kind: orch.StreamUsage, Usage: &u})
+			add(subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &u})
 		}
 		if l.IsError {
-			add(orch.StreamMsg{Kind: orch.StreamError, Text: l.Result})
+			add(subagents.StreamMsg{Kind: subagents.StreamError, Text: l.Result})
 		}
-		add(orch.StreamMsg{Kind: orch.StreamDone, Text: l.Result})
+		add(subagents.StreamMsg{Kind: subagents.StreamDone, Text: l.Result})
 	}
 	return msgs, l, nil
 }

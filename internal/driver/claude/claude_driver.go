@@ -9,8 +9,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // stdinThreshold is the prompt size above which the prompt goes on stdin, not argv.
@@ -19,7 +19,7 @@ const stdinThreshold = 100 * 1024
 // Driver launches the vendor binary it was constructed with; it never searches PATH.
 type Driver struct{ bin string }
 
-var _ orch.Driver = (*Driver)(nil)
+var _ subagents.Driver = (*Driver)(nil)
 
 // New returns a driver for the vendor binary at bin.
 func New(bin string) *Driver { return &Driver{bin: bin} }
@@ -31,16 +31,16 @@ func (d *Driver) Agent() route.AgentID { return route.AgentClaude }
 func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerCLI} }
 
 // Abilities lists the native rows of the catalog; fan_out is unverified.
-func (d *Driver) Abilities() []orch.AbilityRow {
+func (d *Driver) Abilities() []subagents.AbilityRow {
 	cli := []route.Runner{route.RunnerCLI}
-	return []orch.AbilityRow{
+	return []subagents.AbilityRow{
 		{
-			Ability: orch.AbilityFanOut, Runners: cli, Verified: false,
-			Switch: orch.Switch{Kind: orch.SwitchTool, Name: "allowedTools", Value: "Agent"},
+			Ability: subagents.AbilityFanOut, Runners: cli, Verified: false,
+			Switch: subagents.Switch{Kind: subagents.SwitchTool, Name: "allowedTools", Value: "Agent"},
 		},
 		{
-			Ability: orch.AbilityCodeMode, Runners: cli, DirectOnly: true,
-			Switch: orch.Switch{Kind: orch.SwitchSettingsEnv, Name: "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", Value: "on"},
+			Ability: subagents.AbilityCodeMode, Runners: cli, DirectOnly: true,
+			Switch: subagents.Switch{Kind: subagents.SwitchSettingsEnv, Name: "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", Value: "on"},
 		},
 	}
 }
@@ -55,7 +55,7 @@ func (d *Driver) Version(ctx context.Context) (string, error) {
 }
 
 // Start launches one headless run with exactly spec.Env plus any applied settings_env ability.
-func (d *Driver) Start(ctx context.Context, spec orch.LaunchSpec) (orch.SessionHandle, error) {
+func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (d *Driver) Start(ctx context.Context, spec orch.LaunchSpec) (orch.SessionH
 }
 
 // buildArgs maps the spec to flags; env is a copy, non-nil so an empty Env stays empty instead of inheriting.
-func buildArgs(spec orch.LaunchSpec) (args, env []string) {
+func buildArgs(spec subagents.LaunchSpec) (args, env []string) {
 	args = []string{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"}
 	if spec.Route.Model != "" {
 		args = append(args, "--model", string(spec.Route.Model))
@@ -102,9 +102,9 @@ func buildArgs(spec orch.LaunchSpec) (args, env []string) {
 			continue
 		}
 		switch plan.Switch.Kind {
-		case orch.SwitchSettingsEnv, orch.SwitchEnv:
+		case subagents.SwitchSettingsEnv, subagents.SwitchEnv:
 			env = append(env, plan.Switch.Name+"="+plan.Switch.Value)
-		case orch.SwitchTool:
+		case subagents.SwitchTool:
 			args = append(args, "--"+plan.Switch.Name, plan.Switch.Value)
 		}
 	}
