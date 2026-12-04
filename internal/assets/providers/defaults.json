@@ -23,9 +23,9 @@
       "billing": "api",
       "options": {"header": "bearer", "agents": ["codex", "opencode"], "runners": ["cli", "pi"]}
     },
-    "gemini-api": {
-      "id": "gemini-api",
-      "name": "Google Gemini API, API key",
+    "google": {
+      "id": "google",
+      "name": "Google Gemini API / Antigravity",
       "wire": "gemini",
       "surface": "direct",
       "base_url": "https://generativelanguage.googleapis.com/v1beta",
@@ -51,49 +51,19 @@
         "runners": ["cli", "pi", "sdk", "serve"]
       }
     },
-    "copilot": {
-      "id": "copilot",
+    "github": {
+      "id": "github",
       "name": "GitHub Copilot, the copilot CLI's own sign-in",
       "wire": "openai",
       "surface": "cli",
       "base_url": "https://api.githubcopilot.com",
       "auth": "cli",
+      "env_key": "COPILOT_GITHUB_TOKEN",
       "billing": "subscription",
       "options": {"agents": ["copilot", "opencode"], "runners": ["sdk", "cli"]}
     },
-    "opencode-go": {
-      "id": "opencode-go",
-      "name": "OpenCode Go subscription",
-      "wire": "openai",
-      "surface": "direct",
-      "base_url": "https://opencode.ai/zen/go/v1",
-      "auth": "key",
-      "env_key": "OPENCODE_API_KEY",
-      "billing": "subscription",
-      "options": {"agents": ["opencode"], "runners": ["serve", "cli"]}
-    },
-    "antigravity": {
-      "id": "antigravity",
-      "name": "Google Antigravity, the agy sign-in",
-      "wire": "gemini",
-      "surface": "cli",
-      "base_url": "https://cloudcode-pa.googleapis.com",
-      "auth": "cli",
-      "billing": "subscription",
-      "options": {"agents": ["gemini"], "runners": ["cli"]}
-    },
-    "chatgpt": {
-      "id": "chatgpt",
-      "name": "ChatGPT plan, the codex CLI's own sign-in",
-      "wire": "responses",
-      "surface": "cli",
-      "base_url": "https://chatgpt.com/backend-api/codex",
-      "auth": "cli",
-      "billing": "subscription",
-      "options": {"agents": ["codex"], "runners": ["cli"]}
-    },
-    "local": {
-      "id": "local",
+    "magnitude": {
+      "id": "magnitude",
       "name": "Local OpenAI-compatible server, the last-resort hop",
       "wire": "openai",
       "surface": "direct",

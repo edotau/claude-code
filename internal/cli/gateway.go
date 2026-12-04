@@ -213,7 +213,7 @@ func loadPickInput(ctx context.Context, agent string, rf resolveFlags) (pick.Inp
 	provStateDir := filepath.Join(paths.StateDir(), "providers")
 	qt, _ := quota.NewTracker(filepath.Join(provStateDir, "quota.json"))
 	sm, _ := slots.NewManager(provStateDir, slots.DefaultPerLoginCap)
-	inv := buildGatewayInventory(reg, cat, provStateDir, now)
+	inv := buildGatewayInventory(reg, cat, provStateDir, now, inventoryFilterFor(agent, rf))
 
 	return pick.Input{
 		Overlay: route.Overlay{
@@ -339,11 +339,33 @@ func defaultRoutingTable() (*table.Table, error) {
 	return table.LoadJSON(raw)
 }
 
+type inventoryFilter struct {
+	agent    route.AgentID
+	provider route.ProviderID
+	profile  route.ProfileID
+}
+
+func inventoryFilterFor(agent string, rf resolveFlags) inventoryFilter {
+	var f inventoryFilter
+	if rf.fallback == "agents" || rf.fallback == "all" {
+		return f
+	}
+	if rf.tier == "" && agent != "" {
+		f.agent = route.AgentID(agent)
+	}
+	if rf.fallback == "" || rf.fallback == "none" {
+		f.provider = route.ProviderID(rf.provider)
+		f.profile = route.ProfileID(rf.profile)
+	}
+	return f
+}
+
 func buildGatewayInventory(
 	reg *registry.Registry,
 	cat *models.Catalog,
 	provStateDir string,
 	now time.Time,
+	filter inventoryFilter,
 ) reach.Inventory {
 	stateStore := inventory.NewStateStore(filepath.Join(provStateDir, "login-state.json"))
 	logins, _ := stateStore.Load()
@@ -352,14 +374,17 @@ func buildGatewayInventory(
 	served := make(map[route.LoginID][]reach.ServedModel)
 	var cells []inventory.CellSpec
 	for _, spec := range reg.AllProviders() {
-		if spec.Disabled {
+		if spec.Disabled || !spec.ID.Valid() {
+			continue
+		}
+		if filter.provider != "" && spec.ID != filter.provider {
 			continue
 		}
 		profiles := reg.AllProfiles(spec.ID)
 		if len(profiles) == 0 {
 			profiles = []registry.ProfileSpec{spec.SelfProfile()}
 		}
-		cells = appendProviderCells(cells, served, spec, profiles, cat, cache, now)
+		cells = appendProviderCells(cells, served, spec, profiles, cat, cache, now, filter)
 	}
 	return inventory.Build(now, logins, served, cells)
 }
@@ -372,9 +397,10 @@ func appendProviderCells(
 	cat *models.Catalog,
 	cache *inventory.ServedCache,
 	now time.Time,
+	filter inventoryFilter,
 ) []inventory.CellSpec {
 	for _, prof := range profiles {
-		if prof.Disabled {
+		if prof.Disabled || (filter.profile != "" && prof.ID != filter.profile) {
 			continue
 		}
 		login := spec.ID.Login(prof.ID)
@@ -384,6 +410,9 @@ func appendProviderCells(
 		modelIDs := modelsForProvider(spec, served[login], cat)
 		byWire := groupModelsByWire(spec, modelIDs, cat)
 		for _, agent := range agentsForProvider(spec.ID) {
+			if filter.agent != "" && agent != filter.agent {
+				continue
+			}
 			for _, runner := range runnersFor(agent, spec.ID) {
 				for _, wg := range byWire {
 					cells = append(cells, inventory.CellSpec{
@@ -402,7 +431,7 @@ type wireGroup struct {
 	models []route.ModelID
 }
 
-// groupModelsByWire splits multi-wire providers (such as Databricks) by each model's catalog wire.
+// groupModelsByWire splits multi-wire providers (such as Databricks) by catalog wire or model prefix.
 func groupModelsByWire(spec registry.ProviderSpec, ids []route.ModelID, cat *models.Catalog) []wireGroup {
 	defWire := wireForProvider(spec)
 	if spec.ID != route.ProviderDatabricks {
@@ -411,10 +440,7 @@ func groupModelsByWire(spec registry.ProviderSpec, ids []route.ModelID, cat *mod
 	order := []route.Wire{}
 	groups := map[route.Wire][]route.ModelID{}
 	for _, id := range ids {
-		w := defWire
-		if meta, ok := cat.Lookup(id); ok && meta.Wire.Valid() {
-			w = meta.Wire
-		}
+		w := inferDatabricksWire(id, cat)
 		if _, seen := groups[w]; !seen {
 			order = append(order, w)
 		}
@@ -425,6 +451,24 @@ func groupModelsByWire(spec registry.ProviderSpec, ids []route.ModelID, cat *mod
 		out = append(out, wireGroup{wire: w, models: groups[w]})
 	}
 	return out
+}
+
+func inferDatabricksWire(id route.ModelID, cat *models.Catalog) route.Wire {
+	if meta, ok := cat.Lookup(id); ok && meta.Wire.Valid() {
+		return meta.Wire
+	}
+	s := strings.ToLower(string(id))
+	switch {
+	case strings.HasPrefix(s, "claude-"):
+		return route.WireAnthropic
+	case strings.HasPrefix(s, "gemini-"):
+		return route.WireGemini
+	case strings.HasPrefix(s, "gpt-5"), strings.HasPrefix(s, "gpt-6"),
+		strings.HasPrefix(s, "o1"), strings.HasPrefix(s, "o3"), strings.HasPrefix(s, "o4"):
+		return route.WireResponses
+	default:
+		return route.WireOpenAI
+	}
 }
 
 func modelsForProvider(spec registry.ProviderSpec, listed []reach.ServedModel, cat *models.Catalog) []route.ModelID {

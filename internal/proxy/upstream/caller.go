@@ -163,7 +163,11 @@ func (c *Caller) send(hreq *http.Request, t route.Resolved) (*Response, error) {
 var forwardHeaders = []string{"anthropic-version", "anthropic-beta", "openai-beta", "user-agent"}
 
 // databricksRejectedBetas are anthropic-beta values Databricks's Anthropic endpoint answers with a 400.
-var databricksRejectedBetas = map[string]bool{"advanced-tool-use-2025-11-20": true, "advisor-tool-2026-03-01": true}
+var databricksRejectedBetas = map[string]bool{
+	"advanced-tool-use-2025-11-20":  true,
+	"advisor-tool-2026-03-01":       true,
+	"extended-cache-ttl-2025-04-11": true,
+}
 
 func dropRejectedBetas(h http.Header) {
 	var kept []string
