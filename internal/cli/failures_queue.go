@@ -3,7 +3,6 @@ package cli
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -34,85 +33,16 @@ func queueSweep(root string) {
 		if err != nil || rec.Alive() {
 			continue
 		}
-		if rec.Status != "ok" {
-			_ = worktree.SetFailureJob(root, f.ID, worktree.JobFailed, f.Job)
-			continue
+		state := worktree.JobFailed
+		if rec.Status == "ok" {
+			state = worktree.JobDone
 		}
-		// merged, or branch deleted by land/collapse: JobLanded is the durable evidence; else stay running
-		if st := laneLanded(rec.Repo, "fail-"+f.ID); st == laneMerged || st == laneGone {
-			_ = worktree.SetFailureJob(root, f.ID, worktree.JobLanded, f.Job)
-		}
+		_ = worktree.SetFailureJob(root, f.ID, state, f.Job)
 	}
 }
 
-// laneStatus is what laneLanded learned about a lane branch.
-type laneStatus int
-
-const (
-	laneUnknown  laneStatus = iota // no repo, or git failed: change nothing
-	laneUnmerged                   // branch exists and is not in the landing branch
-	laneMerged                     // branch is an ancestor of the landing branch
-	laneGone                       // branch no longer exists in the canonical repo
-)
-
-// gitTimeout bounds each git or self-invocation the queue makes outside the background job.
+// gitTimeout bounds the worktree create the queue runs outside the background job.
 const gitTimeout = 30 * time.Second
-
-// landingBranch is repo's main worktree and the branch checked out there (never a lane's own HEAD).
-func landingBranch(ctx context.Context, repo string) (mainDir, landing string, ok bool) {
-	out, err := exec.CommandContext(ctx, "git", "-C", repo, "worktree", "list", "--porcelain").Output()
-	first, _, _ := strings.Cut(string(out), "\n")
-	mainDir, ok = strings.CutPrefix(first, "worktree ")
-	if err != nil || !ok || mainDir == "" {
-		return "", "", false
-	}
-	out, err = exec.CommandContext(ctx, "git", "-C", mainDir, "symbolic-ref", "--quiet", "--short", "HEAD").Output()
-	landing = strings.TrimSpace(string(out))
-	return mainDir, landing, err == nil && landing != ""
-}
-
-// laneLanded checks branch worktree-<lane> against the landing branch of repo's main worktree.
-func laneLanded(repo, lane string) laneStatus {
-	if repo == "" {
-		return laneUnknown
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
-	defer cancel()
-	mainDir, landing, ok := landingBranch(ctx, repo)
-	branch := "worktree-" + lane
-	switch {
-	case !ok:
-		return laneUnknown
-	case landing == branch:
-		return laneUnmerged
-	}
-	err := exec.CommandContext(ctx, "git", "-C", mainDir, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Run()
-	if code := exitCode(err); code != 0 {
-		if code == 1 {
-			return laneGone
-		}
-		return laneUnknown
-	}
-	err = exec.CommandContext(ctx, "git", "-C", mainDir, "merge-base", "--is-ancestor", "refs/heads/"+branch, "refs/heads/"+landing).Run()
-	switch exitCode(err) {
-	case 0:
-		return laneMerged
-	case 1:
-		return laneUnmerged
-	}
-	return laneUnknown
-}
-
-// exitCode is err's process exit code: 0 for nil, -1 when the process did not run or exit normally.
-func exitCode(err error) int {
-	if err == nil {
-		return 0
-	}
-	if ee, ok := errors.AsType[*exec.ExitError](err); ok {
-		return ee.ExitCode()
-	}
-	return -1
-}
 
 // fileLostDispatches files each lost dispatch record of the last day once, unless recs already hold it.
 func fileLostDispatches(root string, recs []worktree.Failure) {
@@ -130,7 +60,7 @@ func fileLostDispatches(root string, recs []worktree.Failure) {
 	}
 }
 
-// startLane makes lane and starts its background job; preLaunch marks an error before the job command ran.
+// startLane makes lane and starts its background job; preLaunch means no worker started.
 func startLane(lane, brief string, argv []string) (dir, job string, preLaunch bool, err error) {
 	self, err := os.Executable()
 	if err != nil {
@@ -148,13 +78,24 @@ func startLane(lane, brief string, argv []string) (dir, job string, preLaunch bo
 	cmd.Dir, cmd.Stdin = dir, strings.NewReader(brief)
 	out, err = cmd.Output()
 	m := jobStartedRe.FindSubmatch(out)
-	if err != nil || m == nil {
-		return dir, "", false, fmt.Errorf("agents ask --background: %v %s", err, out)
+	if m == nil && err != nil { // background ask prints "job <id> started" before detaching: none means no worker
+		return dir, "", true, fmt.Errorf("agents ask --background: %w", err)
+	}
+	if m == nil {
+		return dir, "", false, fmt.Errorf("agents ask --background: exit 0 but no job id in %q", out)
 	}
 	if job = string(m[1]); job == "" {
 		return dir, "", false, fmt.Errorf("agents ask --background: no job id in %q", out)
 	}
 	return dir, job, false, nil
+}
+
+// keptLane names a lane left behind by a failed launch, or "".
+func keptLane(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return "; lane " + dir + " kept"
 }
 
 // queueBrief is the narrow task brief of f's job.
@@ -165,10 +106,10 @@ func queueBrief(f worktree.Failure) string {
 
 // launchFailed settles a failed startLane: requeue and release only when no worker can have started.
 func launchFailed(root, id, me, dir string, preLaunch bool, err error) int {
-	if preLaunch { // worktree create never yielded a lane dir, so there is no lane to remove
+	if preLaunch { // no worker started: requeue and release; a created lane stays for inspection
 		_ = worktree.SetFailureJob(root, id, worktree.JobQueued, "")
 		_ = worktree.ReleaseFailure(root, id, me)
-		return helptext.Fail("failures claim --run: %v", err)
+		return helptext.Fail("failures claim --run: %v%s", err, keptLane(dir))
 	}
 	// a worker may be live: keep the lane, the claim and a running state so nothing relaunches it
 	_ = worktree.SetFailureJob(root, id, worktree.JobRunning, "")

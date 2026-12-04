@@ -84,7 +84,7 @@ type Failure struct {
 const (
 	JobQueued  = "queued"
 	JobRunning = "running"
-	JobLanded  = "landed"
+	JobDone    = "done" // the job finished ok; its lane lands through the usual review loop and land
 	JobFailed  = "failed"
 
 	failureSchema = 1
