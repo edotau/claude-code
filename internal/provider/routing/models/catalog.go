@@ -1,0 +1,169 @@
+// Package models owns static model facts; inventory membership is decided separately by reach.Inventory.
+package models
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/edotau/claude-code/internal/core/route"
+)
+
+// ModelMeta contains static limits; zero limits mean unknown, never unlimited.
+type ModelMeta struct {
+	ID            route.ModelID `json:"id"`
+	Family        string        `json:"family"`
+	Tier          route.Tier    `json:"tier"`
+	Wire          route.Wire    `json:"wire"`
+	ContextWindow int           `json:"context_window,omitempty"`
+	MaxOutput     int           `json:"max_output,omitempty"`
+	Reasoning     bool          `json:"reasoning"`
+	Aliases       []string      `json:"aliases,omitempty"`
+}
+
+// Catalog is immutable after construction. Returned rows and alias slices are copies.
+type Catalog struct {
+	rows    map[route.ModelID]ModelMeta
+	aliases map[string]route.ModelID
+}
+
+// NewCatalog validates all rows before publishing the catalog.
+func NewCatalog(rows []ModelMeta) (*Catalog, error) {
+	c := &Catalog{rows: make(map[route.ModelID]ModelMeta), aliases: make(map[string]route.ModelID)}
+	for _, row := range rows {
+		if err := validateMeta(row); err != nil {
+			return nil, err
+		}
+		if _, exists := c.rows[row.ID]; exists {
+			return nil, fmt.Errorf("duplicate model %q", row.ID)
+		}
+		row.Aliases = slices.Clone(row.Aliases)
+		c.rows[row.ID] = row
+	}
+	for _, row := range rows {
+		for _, alias := range row.Aliases {
+			if err := c.addAlias(alias, row.ID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := c.standardAliases(); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+type catalogDocument struct {
+	Schema  int                      `json:"schema"`
+	Models  []ModelMeta              `json:"models"`
+	Aliases map[string]route.ModelID `json:"aliases"`
+}
+
+// LoadJSON accepts an array or a versioned {schema, models, aliases} document.
+func LoadJSON(raw []byte) (*Catalog, error) {
+	doc, err := decodeCatalog(raw)
+	if err != nil {
+		return nil, err
+	}
+	indices := make(map[route.ModelID]int)
+	for i, row := range doc.Models {
+		indices[row.ID] = i
+	}
+	for alias, id := range doc.Aliases {
+		i, ok := indices[id]
+		if !ok {
+			return nil, fmt.Errorf("alias %q refers to unknown model %q", alias, id)
+		}
+		doc.Models[i].Aliases = append(doc.Models[i].Aliases, alias)
+	}
+	return NewCatalog(doc.Models)
+}
+
+func decodeCatalog(raw []byte) (catalogDocument, error) {
+	var doc catalogDocument
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return doc, errors.New("model catalog must be an array or object")
+	}
+	var err error
+	if raw[0] == '[' {
+		err = json.Unmarshal(raw, &doc.Models)
+	} else {
+		err = json.Unmarshal(raw, &doc)
+	}
+	if err != nil {
+		return doc, fmt.Errorf("model catalog: %w", err)
+	}
+	if doc.Schema != 0 && doc.Schema != 1 {
+		return doc, fmt.Errorf("model catalog: unsupported schema %d", doc.Schema)
+	}
+	return doc, nil
+}
+
+func validateMeta(row ModelMeta) error {
+	if err := ValidatePlainModelID(string(row.ID)); err != nil {
+		return err
+	}
+	switch row.Family {
+	case "claude", "gpt", "gemini", "kimi", "glm", "qwen":
+	default:
+		return fmt.Errorf("model %q: unknown family %q", row.ID, row.Family)
+	}
+	if !row.Tier.Valid() || !row.Wire.Valid() {
+		return fmt.Errorf("model %q: invalid tier %q or wire %q", row.ID, row.Tier, row.Wire)
+	}
+	if row.ContextWindow < 0 || row.MaxOutput < 0 {
+		return fmt.Errorf("model %q: negative token limit", row.ID)
+	}
+	return nil
+}
+
+// Lookup returns an exact model, without rewriting its spelling.
+func (c *Catalog) Lookup(id route.ModelID) (ModelMeta, bool) {
+	if c == nil {
+		return ModelMeta{}, false
+	}
+	row, ok := c.rows[id]
+	row.Aliases = slices.Clone(row.Aliases)
+	return row, ok
+}
+
+// IDs returns canonical model IDs in lexical order.
+func (c *Catalog) IDs() []route.ModelID {
+	var ids []route.ModelID
+	if c != nil {
+		for id := range c.rows {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// Resolve resolves a catalog alias; it never chooses a substitute model.
+func (c *Catalog) Resolve(name string) (ModelMeta, error) {
+	if err := ValidatePlainModelID(name); err != nil {
+		return ModelMeta{}, err
+	}
+	id, ok := c.Canonical(name)
+	if !ok {
+		return ModelMeta{}, Unserved(route.ModelID(name), c.IDs())
+	}
+	row, _ := c.Lookup(id)
+	return row, nil
+}
+
+// Canonical reports exact IDs and aliases, not inventory membership or fuzzy matches.
+func (c *Catalog) Canonical(name string) (route.ModelID, bool) {
+	if c == nil {
+		return "", false
+	}
+	id := route.ModelID(name)
+	if _, ok := c.rows[id]; ok {
+		return id, true
+	}
+	id, ok := c.aliases[name]
+	return id, ok
+}
