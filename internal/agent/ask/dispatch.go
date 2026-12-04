@@ -121,7 +121,11 @@ func (r *askRun) applyRecordTo(rec agent.Record, errw io.Writer) error {
 		return err
 	}
 	f, c, u := r.f, &r.conf, ov.Route()
-	c.name, c.profile, c.model, c.effort = rec.Agent, replayedProfile(rec.Request.Provider, u), cmp.Or(ov.Model, rec.Request.Model), rec.Request.Effort
+	name := rec.Agent
+	if name == agentid.Pi { // a coworker job records the pi runner; --agent takes the coworker type, never a runner
+		name = agentid.CoworkerType
+	}
+	c.name, c.profile, c.model, c.effort = name, replayedProfile(rec.Request.Provider, u), cmp.Or(ov.Model, rec.Request.Model), rec.Request.Effort
 	f.workdir, f.session, c.tools, c.timeout = rec.Request.WorkDir, rec.Request.SessionID, rec.Request.Tools, rec.Request.Timeout
 	f.attach, c.autonomous, c.fleet, c.enableMemory = attachFlag(rec.Request.Attach), rec.Request.Autonomous, rec.Request.Fleet, rec.Request.EnableMemory
 	c.keepEnv, c.direct, c.noTools = rec.Request.KeepEnv, rec.Request.Direct, rec.Request.NoTools
