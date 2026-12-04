@@ -807,19 +807,33 @@ type askTry struct {
 func attemptReport(name, label, who string, try func() askTry) reviewReport {
 	run := reviewerRun{Agent: label, Status: "completed"}
 	a := try()
-	usage := a.usage
+	usage, fs := a.usage, a.fs
 	if !a.ok {
 		fmt.Fprintf(os.Stderr, "%s review: %s failed or unjudged; retrying once\n", name, who)
 		run.Retried = true
+		first := a
 		a = try()
 		usage = sumReviewUsage(usage, a.usage)
+		fs = unionFindings(first.fs, a.fs) // a cut-off first attempt's findings survive a failed or clean retry
+		a.partial = a.partial || first.partial
 	}
 	if !a.ok {
 		run.Status, run.Partial = "not run", a.partial
-		return reviewReport{Run: run, Findings: a.fs, Usage: usage}
+		return reviewReport{Run: run, Findings: fs, Usage: usage}
 	}
 	run.Model, run.Partial = a.model, a.partial
-	return reviewReport{Run: run, Findings: a.fs, Usage: usage}
+	return reviewReport{Run: run, Findings: fs, Usage: usage}
+}
+
+// unionFindings is a then the findings of b not already in a.
+func unionFindings(a, b []quality.Finding) []quality.Finding {
+	out := slices.Clone(a)
+	for _, f := range b {
+		if !slices.Contains(out, f) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // roundAttempt reviews every part as JSON; ok is false when any part failed or came back unjudged.
