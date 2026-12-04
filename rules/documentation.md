@@ -36,7 +36,7 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
   the same names in the vault environment, then the defaults. A relative override resolves against the repository root.
 - A session resolves both once at launch; a changed variable applies to sessions started afterwards.
 - A file enters the plans directory only under its final dated name. Design leaves write drafts, never plans.
-- `claude-code plan lint` and `make plans-check` list misnamed files and index rows with no file; both print and exit
+- `claude-code plan lint` and `make docs WHAT=plan` list misnamed files and index rows with no file; both print and exit
   0. The `filing` hook module reports the same after a Write or Edit (`rules/hooks.md`).
 
 ```bash
@@ -54,8 +54,8 @@ in a project repository, so they never enter a project's commits. `MEMORY.md` is
 
 - `CLAUDE.md` is a short index: vocabulary, hard rules, commands. It points at `rules/`, skills and plans and never
   copies a rule body. `AGENTS.md` sends other agents to `CLAUDE.md`.
-- `README.md` holds the architecture and the approved directory tree; `make structure` regenerates its structure
-  section and `make structure-check` reports drift.
+- `README.md` holds the architecture and the approved directory tree; `make docs WHAT=structure FIX=1` regenerates its
+  structure section and `make docs WHAT=structure` reports drift.
 - Change a root anchor in the same commit as the behaviour it describes.
 
 ## Naming and links

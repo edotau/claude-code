@@ -249,7 +249,7 @@ LINT_KINDS := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(or $(if $(filter go,$
 FMT_KINDS  := $(filter go settings,$(LINT_KINDS))
 LINT_PRE   := $(if $(AUDIT_INNER),,compile)
 
-.PHONY: format lint vet structure structure-check graph-check plans-check
+.PHONY: format lint vet docs
 format:  ## Auto-fix go and settings; checks nothing
 	@$(CHECK_WHAT)
 	$(GO) fmt $(PKGS) >/dev/null
@@ -281,21 +281,18 @@ lint-%: $(LINT_PRE)  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 reports,
 vet:  ## Run go vet across all packages
 	@$(GO) vet $(PKGS)
 
-structure: BIN := $(LINT_BIN)
-structure: compile  ## Regenerate the structure section in README.md
-	@$(RUN) graph readme --write
+# What the Go binary renders or reports from the tree, one kind each; WHAT=plan,graph picks kinds, FIX=1 rewrites.
+DOCS_WHAT  := structure plan graph
+DOCS_KINDS := $(if $(filter all,$(WHAT)),$(DOCS_WHAT),$(subst $(C_COMMA), ,$(WHAT)))
 
-structure-check: BIN := $(LINT_BIN)
-structure-check: compile  ## Report whether README.md's structure section is stale
-	@$(RUN) graph readme --check
-
-graph-check: BIN := $(LINT_BIN)
-graph-check: compile  ## Report layer, complexity and comment findings (report only)
-	@$(RUN) graph check
-
-plans-check: BIN := $(LINT_BIN)
-plans-check: compile  ## Report plan naming and index mismatches (report only)
-	@$(RUN) plan lint
+docs: BIN := $(LINT_BIN)
+docs: compile  ## Reports generated in Go: README structure, plan index, graph findings (WHAT=plan,graph; FIX=1 rewrites the README section)
+	@rc=0; for kind in $(DOCS_KINDS); do case "$$kind" in \
+	structure) $(RUN) graph readme $(if $(filter 1,$(FIX)),--write,--check) || rc=1 ;; \
+	plan|plans) $(RUN) plan lint || rc=1 ;; \
+	graph) $(RUN) graph check || rc=1 ;; \
+	*) printf "Unknown docs kind '%s' (use %s)\n" "$$kind" "$(subst $(C_SP),|,$(DOCS_WHAT))"; rc=1 ;; \
+	esac; done; exit $$rc
 
 # =============================================================================
 # AUDIT

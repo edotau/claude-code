@@ -268,10 +268,9 @@ make install          # compile, install into INSTALL_DIR, seed settings.json if
 make lint             # check only: gofmt, vet, graph check, shell, help width, plans
 make audit            # lint plus vulnerability and prompt checks
 make vet              # go vet ./...
-make structure        # regenerate the Structure section from layers.toml and the tree
-make structure-check  # check README.md structure drift
-make graph-check      # report layer and quality findings (report only)
-make plans-check      # report plan naming or index mismatches (exits 0)
+make docs             # reports generated in Go: README structure, plan index, graph findings
+make docs WHAT=plan,graph             # only those kinds (structure, plan, graph)
+make docs WHAT=structure FIX=1        # rewrite the Structure section from layers.toml and the tree
 ```
 
 ## Verification

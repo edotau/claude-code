@@ -14,7 +14,7 @@ Run them on the packages you changed; name the package rather than the whole mod
 | `claude-code graph dependents <pkg>` | What imports a package, before you change its contract |
 | `claude-code graph impact <path>` | Blast radius of a path; `--diff <rev>` scopes by revision |
 
-`make graph-check` runs the graph report across the checkout and `make vet` runs `go vet` over every package; both
+`make docs WHAT=graph` runs the graph report across the checkout and `make vet` runs `go vet` over every package; both
 report and change nothing. A clean `graph check` and `go vet` do not show behavior is right: run the changed command
 or flow on real input, including a failing input.
 

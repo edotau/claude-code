@@ -215,9 +215,7 @@
     {
       "commands": [
         "claude-code graph",
-        "make structure",
-        "make structure-check",
-        "make graph-check"
+        "make docs"
       ],
       "sections": [
         "rules/codegraph.md#Commands",

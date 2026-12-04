@@ -54,9 +54,7 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 | Install into the checkout, seed settings | `make install` |
 | Check before a push | `make lint` · `make audit` |
 | Vet packages | `make vet` |
-| Regenerate README structure | `make structure` |
-| Check README structure drift | `make structure-check` |
-| Report layer violations | `make graph-check` |
+| Report README structure drift, plan index and layer findings | `make docs` (`WHAT=plan,graph` picks) |
+| Regenerate the README structure section | `make docs WHAT=structure FIX=1` |
 | Query codegraph (see `rules/codegraph.md`) | `claude-code graph stats\|callers\|impact\|split\|serve` |
 | Resolve plans/drafts dirs | `claude-code paths plans` |
-| Check `plans/<repo name>/` naming & index | `make plans-check` |
