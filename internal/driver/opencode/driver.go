@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/servers"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -31,7 +31,7 @@ type Driver struct {
 	version string // cached after the first successful probe
 }
 
-var _ orch.Driver = (*Driver)(nil)
+var _ subagents.Driver = (*Driver)(nil)
 
 // New returns a driver for the opencode binary at bin; Close stops every server it started.
 func New(bin string, opts Options) *Driver {
@@ -49,13 +49,13 @@ func (d *Driver) Agent() route.AgentID { return route.AgentOpencode }
 func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerServe, route.RunnerCLI} }
 
 // Abilities lists opencode's native rows; neither has passed a live check in this tree.
-func (d *Driver) Abilities() []orch.AbilityRow {
+func (d *Driver) Abilities() []subagents.AbilityRow {
 	runners := d.Runners()
-	return []orch.AbilityRow{
-		{Ability: orch.AbilityCodeMode, Runners: runners,
-			Switch: orch.Switch{Kind: orch.SwitchEnv, Name: "OPENCODE_EXPERIMENTAL_CODE_MODE", Value: "on"}},
-		{Ability: orch.AbilityFanOut, Runners: runners,
-			Switch: orch.Switch{Kind: orch.SwitchTool, Name: "task", Value: "allow"}},
+	return []subagents.AbilityRow{
+		{Ability: subagents.AbilityCodeMode, Runners: runners,
+			Switch: subagents.Switch{Kind: subagents.SwitchEnv, Name: "OPENCODE_EXPERIMENTAL_CODE_MODE", Value: "on"}},
+		{Ability: subagents.AbilityFanOut, Runners: runners,
+			Switch: subagents.Switch{Kind: subagents.SwitchTool, Name: "task", Value: "allow"}},
 	}
 }
 
@@ -85,7 +85,7 @@ func (d *Driver) Version(ctx context.Context) (string, error) {
 }
 
 // Start runs spec on its route's runner: serve leases a session, cli starts a standalone run.
-func (d *Driver) Start(ctx context.Context, spec orch.LaunchSpec) (orch.SessionHandle, error) {
+func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
 	notes := d.versionNotes(ctx)
 	env := withAbilityEnv(spec.Env, spec.Abilities)
 	switch spec.Route.Runner {
@@ -110,10 +110,10 @@ func (d *Driver) versionNotes(ctx context.Context) []string {
 }
 
 // withAbilityEnv appends each applied env switch; other switch kinds need nothing at launch here.
-func withAbilityEnv(env []string, plans []orch.AbilityPlan) []string {
+func withAbilityEnv(env []string, plans []subagents.AbilityPlan) []string {
 	out := env
 	for _, p := range plans {
-		if p.Applied && p.Switch != nil && p.Switch.Kind == orch.SwitchEnv {
+		if p.Applied && p.Switch != nil && p.Switch.Kind == subagents.SwitchEnv {
 			out = append(withoutNames(out, p.Switch.Name), p.Switch.Name+"="+p.Switch.Value)
 		}
 	}

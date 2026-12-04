@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // eventBuffer lets a reader run ahead of a slow consumer without blocking on every delta.
@@ -19,12 +19,12 @@ const eventBuffer = 256
 
 // run is shared runner state; only the reader goroutine emits and finishes, others flag cancel or close.
 type run struct {
-	spec      orch.LaunchSpec
-	events    chan orch.StreamMsg
+	spec      subagents.LaunchSpec
+	events    chan subagents.StreamMsg
 	closed    chan struct{} // Close was called: unblocks a send nobody will read
 	closeOnce sync.Once
 	done      chan struct{}
-	comp      orch.Completion
+	comp      subagents.Completion
 	text      strings.Builder
 	reasoning strings.Builder
 	usage     meter.Usage
@@ -34,13 +34,13 @@ type run struct {
 	bgErr     error
 }
 
-func newRun(spec orch.LaunchSpec) *run {
-	return &run{spec: spec, events: make(chan orch.StreamMsg, eventBuffer), closed: make(chan struct{}),
+func newRun(spec subagents.LaunchSpec) *run {
+	return &run{spec: spec, events: make(chan subagents.StreamMsg, eventBuffer), closed: make(chan struct{}),
 		done: make(chan struct{})}
 }
 
 // emit sends one event; it never blocks past Close.
-func (r *run) emit(msg orch.StreamMsg) {
+func (r *run) emit(msg subagents.StreamMsg) {
 	if msg.Timestamp.IsZero() {
 		msg.Timestamp = time.Now()
 	}
@@ -54,23 +54,23 @@ func (r *run) emit(msg orch.StreamMsg) {
 }
 
 func (r *run) emitKind(kind, text string, raw []byte) {
-	r.emit(orch.StreamMsg{Kind: kind, Text: text, Raw: raw})
+	r.emit(subagents.StreamMsg{Kind: kind, Text: text, Raw: raw})
 }
 
 // addText and addThinking both stream and keep the delta, so a cutoff can return what had arrived.
 func (r *run) addText(delta string, raw []byte) {
 	r.text.WriteString(delta)
-	r.emitKind(orch.StreamText, delta, raw)
+	r.emitKind(subagents.StreamText, delta, raw)
 }
 
 func (r *run) addThinking(delta string, raw []byte) {
 	r.reasoning.WriteString(delta)
-	r.emitKind(orch.StreamThinking, delta, raw)
+	r.emitKind(subagents.StreamThinking, delta, raw)
 }
 
 func (r *run) addUsage(u meter.Usage, raw []byte) {
 	r.usage = r.usage.Add(u)
-	r.emit(orch.StreamMsg{Kind: orch.StreamUsage, Usage: &u, Raw: raw})
+	r.emit(subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &u, Raw: raw})
 }
 
 // partial is the streamed reasoning and text, labelled, for a run that did not end ok.
@@ -90,7 +90,7 @@ func (r *run) finish(st status.DispatchStatus, kind status.ErrorKind, errText, a
 	if r.canceled.Load() && st != status.DispatchOK {
 		st, kind = status.DispatchCanceled, status.ErrCanceled
 	}
-	r.comp = orch.Completion{Trace: r.spec.Trace, Status: st, ErrorKind: kind, Error: errText, Route: r.spec.Route,
+	r.comp = subagents.Completion{Trace: r.spec.Trace, Status: st, ErrorKind: kind, Error: errText, Route: r.spec.Route,
 		Budget: r.spec.Budget, Usage: r.usage, Abilities: r.spec.Abilities, At: time.Now()}
 	if st == status.DispatchOK {
 		r.comp.Answer = answer
@@ -98,22 +98,22 @@ func (r *run) finish(st status.DispatchStatus, kind status.ErrorKind, errText, a
 		r.comp.PartialOutput = r.partial()
 	}
 	if errText != "" {
-		r.emitKind(orch.StreamError, errText, nil)
+		r.emitKind(subagents.StreamError, errText, nil)
 	}
-	r.emitKind(orch.StreamDone, string(st), nil)
+	r.emitKind(subagents.StreamDone, string(st), nil)
 	close(r.events)
 	close(r.done)
 }
 
-func (r *run) Events() <-chan orch.StreamMsg { return r.events }
+func (r *run) Events() <-chan subagents.StreamMsg { return r.events }
 
 // Wait returns the completion; a context that ends first is a wait timeout, not a completion.
-func (r *run) Wait(ctx context.Context) (orch.Completion, error) {
+func (r *run) Wait(ctx context.Context) (subagents.Completion, error) {
 	select {
 	case <-r.done:
 		return r.comp, nil
 	case <-ctx.Done():
-		return orch.Completion{}, ctx.Err()
+		return subagents.Completion{}, ctx.Err()
 	}
 }
 

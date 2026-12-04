@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 const (
@@ -34,7 +34,7 @@ type serveRun struct {
 	loopDone chan struct{}
 }
 
-var _ orch.SessionHandle = (*serveRun)(nil)
+var _ subagents.SessionHandle = (*serveRun)(nil)
 
 // serveEvent is the part of one server event the runner reads.
 type serveEvent struct {
@@ -57,7 +57,7 @@ type serveError struct {
 	Status  int    `json:"status"`
 }
 
-func startServe(ctx context.Context, pool *Pool, spec orch.LaunchSpec, env []string, notes []string) (*serveRun, error) {
+func startServe(ctx context.Context, pool *Pool, spec subagents.LaunchSpec, env []string, notes []string) (*serveRun, error) {
 	holder, err := selfHolder()
 	if err != nil {
 		return nil, err
@@ -116,9 +116,9 @@ func (s *serveRun) prompt(ctx context.Context, text string) error {
 func (s *serveRun) loop(body io.ReadCloser, notes []string) {
 	defer close(s.loopDone)
 	defer s.release()
-	s.emitKind(orch.StreamStatus, s.leaseNote(), nil)
+	s.emitKind(subagents.StreamStatus, s.leaseNote(), nil)
 	for _, note := range notes {
-		s.emitKind(orch.StreamStatus, note, nil)
+		s.emitKind(subagents.StreamStatus, note, nil)
 	}
 	for attempt := 0; ; attempt++ {
 		if s.readStream(body) {
@@ -128,7 +128,7 @@ func (s *serveRun) loop(body io.ReadCloser, notes []string) {
 			s.endStopped()
 			return
 		}
-		s.emitKind(orch.StreamStatus, "event stream dropped; re-reading the session", nil)
+		s.emitKind(subagents.StreamStatus, "event stream dropped; re-reading the session", nil)
 		if s.reconcile() {
 			return
 		}
@@ -213,12 +213,12 @@ func (s *serveRun) handle(ev serveEvent, raw []byte) bool {
 
 // passKinds are server events forwarded as one stream kind with no other handling.
 var passKinds = map[string]string{
-	"session.tool.called":        orch.StreamToolUse,
-	"session.tool.success":       orch.StreamToolResult,
-	"session.tool.failed":        orch.StreamToolResult,
-	"session.step.started":       orch.StreamStatus,
-	"session.retry.scheduled":    orch.StreamStatus,
-	"session.compaction.started": orch.StreamStatus,
+	"session.tool.called":        subagents.StreamToolUse,
+	"session.tool.success":       subagents.StreamToolResult,
+	"session.tool.failed":        subagents.StreamToolResult,
+	"session.step.started":       subagents.StreamStatus,
+	"session.retry.scheduled":    subagents.StreamStatus,
+	"session.compaction.started": subagents.StreamStatus,
 }
 
 func (s *serveRun) handleProgress(ev serveEvent, raw []byte) {
@@ -233,7 +233,7 @@ func (s *serveRun) handleProgress(ev serveEvent, raw []byte) {
 		}
 	default:
 		if kind, ok := passKinds[ev.Type]; ok {
-			s.emit(orch.StreamMsg{Kind: kind, Text: strings.TrimPrefix(ev.Type, "session."),
+			s.emit(subagents.StreamMsg{Kind: kind, Text: strings.TrimPrefix(ev.Type, "session."),
 				ToolName: firstOf(ev.Data.Name, ev.Data.Tool), Raw: raw})
 		}
 	}
@@ -284,7 +284,7 @@ func (s *serveRun) reconcile() bool {
 		} `json:"data"`
 	}
 	if err := s.srv.call(ctx, http.MethodGet, "/api/session/"+url.PathEscape(s.sessionID), nil, &got); err != nil {
-		s.emitKind(orch.StreamStatus, "re-reading the session failed: "+err.Error(), nil)
+		s.emitKind(subagents.StreamStatus, "re-reading the session failed: "+err.Error(), nil)
 		return false
 	}
 	if got.Data.Outcome == "" {
@@ -321,7 +321,7 @@ func (s *serveRun) lastReply(ctx context.Context) (string, *serveError) {
 	}
 	path := "/api/session/" + url.PathEscape(s.sessionID) + "/message?order=desc&limit=20"
 	if err := s.srv.call(ctx, http.MethodGet, path, nil, &got); err != nil {
-		s.emitKind(orch.StreamStatus, "reading the session's messages failed: "+err.Error(), nil)
+		s.emitKind(subagents.StreamStatus, "reading the session's messages failed: "+err.Error(), nil)
 		return "", nil
 	}
 	for _, m := range got.Data {
@@ -389,7 +389,7 @@ func toolRules(tools bool) []permissionRule {
 }
 
 // modelOf reads a "provider/model" route model as opencode's model ref; anything else leaves the server default.
-func modelOf(spec orch.LaunchSpec) *modelRef {
+func modelOf(spec subagents.LaunchSpec) *modelRef {
 	provider, id, ok := strings.Cut(string(spec.Route.Model), "/")
 	if !ok || provider == "" || id == "" {
 		return nil
@@ -398,7 +398,7 @@ func modelOf(spec orch.LaunchSpec) *modelRef {
 }
 
 // promptText puts a system prompt ahead of the task; the session API has no separate system field.
-func promptText(spec orch.LaunchSpec) string {
+func promptText(spec subagents.LaunchSpec) string {
 	if spec.SystemPrompt == "" {
 		return spec.Prompt
 	}

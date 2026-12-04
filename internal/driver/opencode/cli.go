@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // configEnv carries inline opencode config; the tools-off deny is merged into it.
@@ -26,7 +26,7 @@ type cliRun struct {
 	failure  string // the last error event's message
 }
 
-var _ orch.SessionHandle = (*cliRun)(nil)
+var _ subagents.SessionHandle = (*cliRun)(nil)
 
 // cliEvent is the part of one `run --format json` line the runner reads.
 type cliEvent struct {
@@ -67,7 +67,7 @@ func errorText(raw json.RawMessage) string {
 }
 
 // cliArgv is the standalone run argv: a private server per run, so cancel ends the whole tree.
-func cliArgv(spec orch.LaunchSpec) []string {
+func cliArgv(spec subagents.LaunchSpec) []string {
 	// --print-logs sends the run's own errors to stderr, where a failed run's reason is read from
 	argv := []string{"run", "--standalone", "--format", "json", "--thinking", "--print-logs", "--log-level", "error"}
 	if spec.Tools {
@@ -103,7 +103,7 @@ func cliEnv(env []string, tools bool) ([]string, error) {
 	return append(withoutNames(env, configEnv), configEnv+"="+string(b)), nil
 }
 
-func startCLI(ctx context.Context, bin string, spec orch.LaunchSpec, env []string, notes []string) (*cliRun, error) {
+func startCLI(ctx context.Context, bin string, spec subagents.LaunchSpec, env []string, notes []string) (*cliRun, error) {
 	childEnv, err := cliEnv(env, spec.Tools)
 	if err != nil {
 		return nil, err
@@ -137,7 +137,7 @@ func (c *cliRun) watchContext(ctx context.Context) {
 func (c *cliRun) loop(sc *bufio.Scanner, notes []string) {
 	defer close(c.loopDone)
 	for _, note := range notes {
-		c.emitKind(orch.StreamStatus, note, nil)
+		c.emitKind(subagents.StreamStatus, note, nil)
 	}
 	sc.Buffer(make([]byte, 0, 64<<10), lineMax)
 	for sc.Scan() {
@@ -164,9 +164,9 @@ func (c *cliRun) handle(ev cliEvent, raw []byte) {
 	case "reasoning":
 		c.addThinking(joinPart(c.reasoning.Len(), ev.Part.Text), raw)
 	case "tool_use", "tool":
-		c.emit(orch.StreamMsg{Kind: orch.StreamToolUse, ToolName: ev.Part.Tool, Text: ev.Part.State.Status, Raw: raw})
+		c.emit(subagents.StreamMsg{Kind: subagents.StreamToolUse, ToolName: ev.Part.Tool, Text: ev.Part.State.Status, Raw: raw})
 	case "step_start":
-		c.emitKind(orch.StreamStatus, "step started", raw)
+		c.emitKind(subagents.StreamStatus, "step started", raw)
 	case "step_finish":
 		if ev.Part.Tokens != nil {
 			c.addUsage(ev.Part.Tokens.meter(), raw)
