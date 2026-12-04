@@ -1,14 +1,18 @@
 package lane
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // Route names for the direct-or-lane time rows (owner, 2026-12-03).
@@ -33,8 +37,8 @@ tags: [worktree, lane, landing, direct, review, overhead]
 summary: One row per finished task (direct or lane) so the direct-or-lane note can estimate lane overhead.
 ---
 
-| date | route | files | wall |
-| --- | --- | --- | --- |
+| date | route | files | wall | load |
+| --- | --- | --- | --- | --- |
 `
 
 // RouteTimesFile is the memory file the rows are appended to.
@@ -42,7 +46,7 @@ func RouteTimesFile() string {
 	return filepath.Join(paths.MemoryStoreDir(), "knowledge", "direct-or-lane-times.md")
 }
 
-// AppendRouteTime records one finished task's route, file count and wall time; errors are returned, never fatal.
+// AppendRouteTime records one finished task's route, file count, wall time and load per CPU; errors are returned.
 func AppendRouteTime(route string, files int, wall time.Duration) error {
 	file := RouteTimesFile()
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
@@ -58,30 +62,71 @@ func AppendRouteTime(route string, files int, wall time.Duration) error {
 			return err
 		}
 	}
-	_, err = fmt.Fprintf(f, "| %s | %s | %d | %s |\n", time.Now().Format("2006-01-02"), route, files, wall.Round(time.Second))
+	_, err = fmt.Fprintf(f, "| %s | %s | %d | %s | %.2f |\n", time.Now().Format("2006-01-02"), route, files,
+		wall.Round(time.Second), LoadFactor(context.Background()))
 	return err
 }
 
-// RouteEstimate is the median wall of route's recent rows; measured is false on the 2026-12-03 fallback.
-func RouteEstimate(route string) (est time.Duration, rows int, measured bool) {
+// LoadFactor is one-minute load per CPU, at least 1 (an idle machine does not shorten an estimate); 1 when unknown.
+func LoadFactor(ctx context.Context) float64 {
+	_, load, err := proc.QuietMachine(ctx, 0)
+	if err != nil {
+		return 1
+	}
+	return max(1, load/float64(runtime.NumCPU()))
+}
+
+type routeRow struct {
+	wall time.Duration
+	load float64
+}
+
+// RouteEstimate is route's median load-normalized wall times the heavier of current and upper-quartile load (owner).
+func RouteEstimate(route string, current float64) (est time.Duration, rows int, measured bool) {
+	recent := routeRows(route)
+	heavy := max(1, current)
+	if len(recent) > 0 {
+		loads := make([]float64, len(recent))
+		for i, r := range recent {
+			loads[i] = r.load
+		}
+		slices.Sort(loads)
+		heavy = max(heavy, loads[len(loads)*3/4])
+	}
+	if len(recent) < routeMinRows {
+		if route == RouteLane {
+			return time.Duration(float64(routeFallback) * heavy).Round(time.Second), len(recent), false
+		}
+		return 0, len(recent), false
+	}
+	norm := make([]time.Duration, len(recent))
+	for i, r := range recent {
+		norm[i] = time.Duration(float64(r.wall) / r.load)
+	}
+	slices.Sort(norm)
+	return time.Duration(float64(norm[len(norm)/2]) * heavy).Round(time.Second), len(recent), true
+}
+
+// routeRows is route's last routeWindow rows; a row without a load column counts as load 1.
+func routeRows(route string) []routeRow {
 	raw, _ := os.ReadFile(RouteTimesFile())
-	var walls []time.Duration
+	var out []routeRow
 	for line := range strings.Lines(string(raw)) {
 		cells := strings.Split(strings.Trim(strings.TrimSpace(line), "|"), "|")
-		if len(cells) != 4 || strings.TrimSpace(cells[1]) != route {
+		if len(cells) < 4 || strings.TrimSpace(cells[1]) != route {
 			continue
 		}
-		if d, err := time.ParseDuration(strings.TrimSpace(cells[3])); err == nil {
-			walls = append(walls, d)
+		d, err := time.ParseDuration(strings.TrimSpace(cells[3]))
+		if err != nil {
+			continue
 		}
-	}
-	walls = walls[max(0, len(walls)-routeWindow):]
-	if len(walls) < routeMinRows {
-		if route == RouteLane {
-			return routeFallback, len(walls), false
+		load := 1.0
+		if len(cells) > 4 {
+			if l, err := strconv.ParseFloat(strings.TrimSpace(cells[4]), 64); err == nil && l >= 1 {
+				load = l
+			}
 		}
-		return 0, len(walls), false
+		out = append(out, routeRow{wall: d, load: load})
 	}
-	slices.Sort(walls)
-	return walls[len(walls)/2], len(walls), true
+	return out[max(0, len(out)-routeWindow):]
 }

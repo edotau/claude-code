@@ -51,8 +51,7 @@ type routeCache struct {
 
 func routeCacheFile(session string) string { return directTimerFile(session) + ".route" }
 
-// cachedRoute reuses a lane or direct decision (never an ask) for unchanged files, lanes and queue within
-// routeCacheTTL; lane activity and overlap inside that minute are the accepted staleness (hook p95, R22).
+// cachedRoute reuses a decided route for unchanged files, lanes and queue for a minute (accepted staleness, R22).
 func cachedRoute(ctx context.Context, session, live string, hits []string) route {
 	ctx, cancel := context.WithTimeout(ctx, routeBudget)
 	defer cancel()
@@ -260,10 +259,10 @@ func routeNote(ctx context.Context, in *core.Input, live string, r route) string
 	if len(r.Unsure) == 0 {
 		startDirectTimer(in.SessionID, live, len(r.Files)) // per task, apart from the once-per-session note
 	}
-	est, rows, measured := lane.RouteEstimate(lane.RouteLane)
-	source := fmt.Sprintf("median of %d recorded lanes", rows)
+	est, rows, measured := lane.RouteEstimate(lane.RouteLane, lane.LoadFactor(ctx))
+	source := fmt.Sprintf("load-scaled median of %d recorded lanes", rows)
 	if !measured {
-		source = fmt.Sprintf("2026-12-03 measurement; %d of 5 rows recorded", rows)
+		source = fmt.Sprintf("load-scaled 2026-12-03 measurement; %d of 5 rows recorded", rows)
 	}
 	branch := cmp.Or(liveBranch(ctx, live), "the working branch")
 	key := "direct|" + live
@@ -279,6 +278,24 @@ func routeNote(ctx context.Context, in *core.Input, live string, r route) string
 		return ""
 	}
 	return note
+}
+
+// agentsRouteVerdict is agents mode's main-session note: direct or ask as in lanes mode, a lane once per reason set.
+func agentsRouteVerdict(ctx context.Context, in *core.Input, cmd string, edits []string, live string) core.Result {
+	hits, _ := liveTracked(ctx, in, cmd, live, edits) // a git error fails open, as in otherVerdict
+	if len(hits) == 0 {
+		return core.Result{}
+	}
+	hits = slices.Compact(slices.Sorted(slices.Values(hits)))
+	r := cachedRoute(ctx, in.SessionID, live, hits)
+	if len(r.Lane) == 0 {
+		return core.Result{Context: routeNote(ctx, in, live, r)}
+	}
+	if added, err := core.SeenAdd(routeSeenKind, in.SessionID, "lane|"+live+"|"+strings.Join(r.Lane, ";")); err != nil || !added {
+		return core.Result{}
+	}
+	create, _ := laneTarget(live, hits[0], in.SessionID+"/"+in.AgentID)
+	return core.Result{Context: "direct-or-lane: use a lane because " + strings.Join(r.Lane, "; ") + ": " + create}
 }
 
 // laneBecause is the lane note's reason suffix; empty for a leaf, which is not judged.

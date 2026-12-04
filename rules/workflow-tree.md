@@ -50,8 +50,10 @@ Command flags, seeding and recovery: `skills/using-git-worktrees/SKILL.md`.
 with them, and no lane is queued to land or was active in the last 15 min; then commit on the working branch after
 build, vet and the package tests. It says lane with the reason otherwise. A lane last active 15–60 min ago, or one
 reached only through importers in the code graph, makes it ask: ask the owner with AskUserQuestion. Wall times
-(lane: create to land; direct: first note to commit) go to `~/.claude/memory/knowledge/direct-or-lane-times.md`, and
-the note's lane estimate is their median. Leaves always use lanes.
+(lane: create to land; direct: first note to commit) and the load per CPU go to
+`~/.claude/memory/knowledge/direct-or-lane-times.md`; the note's lane estimate is their load-normalized median times
+the heavier of the current and the rows' upper-quartile load. It runs in `lanes` and `agents` mode (main session
+only in `agents`). Leaves always use lanes.
 
 - **Topology:** one lane per task (R32): `claude-code worktree create <name>` from the working branch
   (`worktree.baseRef: head` from a primary checkout, or a collector's HEAD), never from `main`, for each writer, the

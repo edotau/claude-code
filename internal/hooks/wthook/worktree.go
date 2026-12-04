@@ -25,12 +25,17 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
-// worktreeModeEnv is the vault's worktree mode; only `lanes` changes this hook package's behaviour.
+// worktreeModeEnv is the vault's worktree mode; `lanes` and `agents` change this hook package's behaviour.
 const worktreeModeEnv = "WORKTREE_MODE"
 
 // worktreeLanes is lanes mode: nothing tracked is edited in the live checkout, work goes to a lane.
 func worktreeLanes() bool {
 	return strings.EqualFold(strings.TrimSpace(os.Getenv(worktreeModeEnv)), "lanes")
+}
+
+// worktreeAgents is agents mode: leaves work in lanes and the main session decides direct or lane per task.
+func worktreeAgents() bool {
+	return strings.EqualFold(strings.TrimSpace(os.Getenv(worktreeModeEnv)), "agents")
 }
 
 // Busy runs on UserPromptSubmit: the busy line when the peer set changed (mode on), then drained notices.

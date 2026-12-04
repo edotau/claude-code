@@ -315,12 +315,16 @@ func noticesPending(in *core.Input, run *hookRun) bool {
 	return err != nil || time.Since(st.ModTime()) >= busyScanTTL
 }
 
-// laneVerdict, in lanes mode, notes a change to the live checkout or, once per session, another repo's main checkout.
+// laneVerdict notes live-checkout and other-repo changes in lanes mode; agents mode's main session gets direct-or-lane.
 func laneVerdict(ctx context.Context, in *core.Input, cmd string, edits []string) core.Result {
-	if !worktreeLanes() || len(edits) == 0 && (!isBash(in) || !laneText(cmd)) {
+	mainAgents := worktreeAgents() && in.AgentID == ""
+	if !worktreeLanes() && !mainAgents || len(edits) == 0 && (!isBash(in) || !laneText(cmd)) {
 		return core.Result{}
 	}
 	live := paths.Real(paths.ConfigDir())
+	if mainAgents {
+		return agentsRouteVerdict(ctx, in, cmd, edits, live)
+	}
 	if r := liveVerdict(ctx, in, cmd, edits, live); r.Stderr != "" || r.Context != "" {
 		return r
 	}

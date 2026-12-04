@@ -137,8 +137,7 @@ func covers(dir, p string) bool {
 	return dir == "." || dir == p || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
 }
 
-// LastActive is the newest of m's creation, HEAD commit and file mtimes in set; directories are skipped (their mtime
-// does not move when a child is edited, and edited children are already in set from status).
+// LastActive is the newest of m's creation, HEAD commit and file (not directory) mtimes in set.
 func LastActive(ctx context.Context, m Meta, set []string) time.Time {
 	last := m.CreatedAt
 	if out, err := gitx.New(m.Path).Read(ctx, "log", "-1", "--format=%ct", "HEAD"); err == nil {
