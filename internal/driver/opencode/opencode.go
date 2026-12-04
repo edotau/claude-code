@@ -536,7 +536,7 @@ func launchDir(argv []string) string {
 			}
 			return ""
 		case strings.HasPrefix(a, "-"):
-			if tuiValueFlags[a] {
+			if tuiValueFlags[a] || clusterTakesNext(a) {
 				i++
 			}
 		default:
@@ -544,6 +544,19 @@ func launchDir(argv []string) string {
 		}
 	}
 	return ""
+}
+
+// clusterTakesNext reports whether a short-option cluster such as -cm ends in a value flag with no attached value.
+func clusterTakesNext(a string) bool {
+	if len(a) < 3 || a[1] == '-' || strings.Contains(a, "=") {
+		return false
+	}
+	for j := 1; j < len(a); j++ {
+		if tuiValueFlags["-"+string(a[j])] {
+			return j == len(a)-1
+		}
+	}
+	return false
 }
 
 // existingDir is p when it names a directory, else "".
