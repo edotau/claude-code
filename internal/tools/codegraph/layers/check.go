@@ -504,7 +504,7 @@ func today() string {
 
 // applyWaivers marks matched rows waived and appends a stale_waiver row for each unused or expired [[allow]] row.
 func applyWaivers(allow []graph.Waiver, viols []graph.Violation, now string) []graph.Violation {
-	used := markWaived(allow, viols)
+	used := markWaived(allow, viols, now)
 	for j, w := range allow {
 		expired := w.Until != "" && w.Until < now
 		if used[j] && !expired {
@@ -526,14 +526,18 @@ func applyWaivers(allow []graph.Waiver, viols []graph.Violation, now string) []g
 	return viols
 }
 
-// markWaived waives each row with its first matching [[allow]] row and reports which rows were used.
-func markWaived(allow []graph.Waiver, viols []graph.Violation) []bool {
+// markWaived waives each row with its first matching live [[allow]] row; an expired row is used but waives nothing.
+func markWaived(allow []graph.Waiver, viols []graph.Violation, now string) []bool {
 	used := make([]bool, len(allow))
 	for i := range viols {
 		v := &viols[i]
 		for j, w := range allow {
-			if MatchGlob(w.From, v.From.Value()) && MatchGlob(w.To, v.To.Value()) {
-				v.Waived, v.Reason, used[j] = true, w.Reason, true
+			if !MatchGlob(w.From, v.From.Value()) || !MatchGlob(w.To, v.To.Value()) {
+				continue
+			}
+			used[j] = true
+			if w.Until == "" || w.Until >= now {
+				v.Waived, v.Reason = true, w.Reason
 				break
 			}
 		}
@@ -541,14 +545,17 @@ func markWaived(allow []graph.Waiver, viols []graph.Violation) []bool {
 	return used
 }
 
-// filterTargets keeps rows whose From package is under a target; stale waivers only make sense unfiltered.
+// filterTargets keeps rows whose From package is under a target, and stale waivers whose From glob covers a target.
 func filterTargets(viols []graph.Violation, targets []string) []graph.Violation {
 	if len(targets) == 0 {
 		return viols
 	}
 	out := viols[:0]
 	for _, v := range viols {
-		if v.Kind != graph.ViolStaleWaiver && MatchesTarget(targets, v.From.Value()) {
+		covers := v.Kind == graph.ViolStaleWaiver && slices.ContainsFunc(targets, func(t string) bool {
+			return MatchGlob(v.From.Value(), normalizePath(strings.TrimPrefix(t, "pkg:")))
+		})
+		if covers || MatchesTarget(targets, v.From.Value()) {
 			out = append(out, v)
 		}
 	}

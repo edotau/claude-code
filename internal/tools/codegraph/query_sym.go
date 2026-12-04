@@ -25,7 +25,7 @@ type edgeRow struct {
 	isTest   bool
 }
 
-// edgesAt lists edges of the given kinds that enter (reverse) or leave one node.
+// edgesAt lists edges that enter (reverse) or leave one node, strongest first: a walk keeps the first edge per node.
 func (idx *Index) edgesAt(ctx context.Context, id int64, reverse bool, kinds []graph.EdgeKind) ([]edgeRow, error) {
 	column := "e.src"
 	if reverse {
@@ -39,7 +39,8 @@ func (idx *Index) edgesAt(ctx context.Context, id int64, reverse bool, kinds []g
 	var edges []edgeRow
 	err := queryRows(ctx, idx.db, `SELECT e.src, e.dst, e.kind, e.tier, COALESCE(o.path, ''), e.line, e.count, e.via,
 		e.is_test FROM edges e LEFT JOIN nodes o ON o.id = e.owner WHERE `+column+` = ? AND e.kind IN (`+marks+`)
-		ORDER BY e.line`, args, func(rows *sql.Rows) error {
+		ORDER BY e.is_test, CASE e.tier WHEN 'exact' THEN 1 WHEN 'extracted' THEN 2 WHEN 'inferred' THEN 3 ELSE 4 END,
+		e.line`, args, func(rows *sql.Rows) error {
 		var e edgeRow
 		err := rows.Scan(&e.src, &e.dst, &e.kind, &e.tier, &e.file, &e.line, &e.count, &e.via, &e.isTest)
 		edges = append(edges, e)

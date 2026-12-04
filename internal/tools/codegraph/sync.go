@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -443,12 +444,12 @@ func (idx *Index) finishSync(ctx context.Context, report *SyncReport) error {
 	return err
 }
 
-// droppedCalls counts typed drops for resolved files and syntax drops for files still at the syntax tier.
+// droppedCalls counts typed drops of typed packages plus syntax drops of syntax-tier files; excluded files never count.
 func (idx *Index) droppedCalls(ctx context.Context) (int, error) {
 	var total int
 	err := idx.db.QueryRowContext(ctx, `SELECT
 		COALESCE((SELECT SUM(dropped) FROM packages WHERE typed = 1), 0) +
-		COALESCE((SELECT SUM(dropped) FROM files WHERE state <> 'exact'), 0)`).Scan(&total)
+		COALESCE((SELECT SUM(dropped) FROM files WHERE state IN ('extracted', 'unparsed')), 0)`).Scan(&total)
 	return total, err
 }
 
@@ -577,17 +578,41 @@ func (w *writer) writeNodes(module string, scans []*fileScan) ([]int64, error) {
 			return nil, err
 		}
 		fileIDs[i] = id
+		if scan.facts.File.Lang != graph.LangGo {
+			continue
+		}
+		// A re-parsed Go file is back at the syntax tier, so its package is untyped and stale until the typed pass runs.
+		_, err = w.tx.ExecContext(w.ctx, "UPDATE packages SET typed = 0, src_hash = '' WHERE node = ?",
+			w.ids[scan.facts.File.Pkg].id)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return fileIDs, nil
 }
 
 func (w *writer) writeEdges(fileIDs []int64, scans []*fileScan) error {
 	for i, scan := range scans {
-		if err := w.replaceEdges(fileIDs[i], scan.facts.Edges, syntaxEdgeKinds); err != nil {
+		edges := scan.facts.Edges
+		if scan.excluded {
+			edges = w.ownEdges(fileIDs[i], edges)
+		}
+		if err := w.replaceEdges(fileIDs[i], edges, syntaxEdgeKinds); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ownEdges drops edges that speak for a symbol another file declares: a host-excluded twin has no say over it.
+func (w *writer) ownEdges(fileID int64, edges []graph.Edge) []graph.Edge {
+	foreign := func(id graph.NodeID) bool {
+		ref := w.ids[id]
+		return ref.file != 0 && ref.file != fileID
+	}
+	return slices.DeleteFunc(slices.Clone(edges), func(e graph.Edge) bool {
+		return foreign(e.From) || (e.Kind == graph.EdgeDeclares && foreign(e.To))
+	})
 }
 
 // packageRank prefers a buildable non-test Go file as the source of a directory's package name and language.

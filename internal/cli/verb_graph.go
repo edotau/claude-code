@@ -97,7 +97,7 @@ func newGraphFlagSet(sub string, g *graphGlobalFlags) *flag.FlagSet {
 	fs.StringVar(&g.format, "format", "text", "output format")
 	fs.StringVar(&g.syncRaw, "sync", string(graph.SyncAuto), "sync mode (auto|skip|full)")
 	fs.BoolVar(&g.tests, "tests", false, "include test files, symbols, and edges")
-	fs.IntVar(&g.limit, "limit", 200, "maximum rows returned")
+	fs.IntVar(&g.limit, "limit", 200, "maximum rows returned (0 = no limit)")
 	return fs
 }
 
@@ -122,12 +122,20 @@ func finalizeGlobalFlags(g *graphGlobalFlags, allowedFormats []string, errOut io
 	return true
 }
 
+// zeroUnbounded keeps an explicit 0 flag (no cap) apart from an unset Query field, which takes the default.
+func zeroUnbounded(n int) int {
+	if n == 0 {
+		return graph.Unbounded
+	}
+	return n
+}
+
 func baseQuery(g graphGlobalFlags, op graph.Op) graph.Query {
 	return graph.Query{
 		Op:          op,
 		Root:        g.root,
 		Tests:       g.tests,
-		Limit:       g.limit,
+		Limit:       zeroUnbounded(g.limit),
 		Sync:        g.syncMode,
 		MinTier:     graph.TierInferred,
 		MaxParts:    5,
@@ -227,7 +235,7 @@ func runGraphCallers(ctx context.Context, gb GraphBackend, args []string, stream
 	fs := newGraphFlagSet("callers", &g)
 	depth := 1
 	minTier := string(graph.TierInferred)
-	fs.IntVar(&depth, "depth", 1, "traversal depth")
+	fs.IntVar(&depth, "depth", 1, "traversal depth (0 = unbounded)")
 	fs.StringVar(&minTier, "min-tier", string(graph.TierInferred), "minimum confidence tier (exact|extracted|inferred|ambiguous)")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
@@ -245,7 +253,7 @@ func runGraphCallers(ctx context.Context, gb GraphBackend, args []string, stream
 	}
 	q := baseQuery(g, graph.OpCallers)
 	q.Targets = pos
-	q.Depth = depth
+	q.Depth = zeroUnbounded(depth)
 	q.MinTier = tier
 	q.Kinds = []graph.EdgeKind{graph.EdgeCalls}
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
@@ -257,7 +265,7 @@ func runGraphCallees(ctx context.Context, gb GraphBackend, args []string, stream
 	depth := 1
 	minTier := string(graph.TierInferred)
 	var sideEffects bool
-	fs.IntVar(&depth, "depth", 1, "traversal depth")
+	fs.IntVar(&depth, "depth", 1, "traversal depth (0 = unbounded)")
 	fs.StringVar(&minTier, "min-tier", string(graph.TierInferred), "minimum confidence tier (exact|extracted|inferred|ambiguous)")
 	fs.BoolVar(&sideEffects, "side-effects", false, "filter callees to stdlib I/O side-effect packages")
 
@@ -276,7 +284,7 @@ func runGraphCallees(ctx context.Context, gb GraphBackend, args []string, stream
 	}
 	q := baseQuery(g, graph.OpCallees)
 	q.Targets = pos
-	q.Depth = depth
+	q.Depth = zeroUnbounded(depth)
 	q.MinTier = tier
 	q.SideEffects = sideEffects
 	q.Kinds = []graph.EdgeKind{graph.EdgeCalls}
@@ -306,7 +314,7 @@ func runGraphDependents(ctx context.Context, gb GraphBackend, args []string, str
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("dependents", &g)
 	depth := 1
-	fs.IntVar(&depth, "depth", 1, "traversal depth")
+	fs.IntVar(&depth, "depth", 1, "traversal depth (0 = unbounded)")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
 		"Usage: claude-code graph dependents <path or pkg>... [--depth <n>] [--format text|json]")
@@ -319,7 +327,7 @@ func runGraphDependents(ctx context.Context, gb GraphBackend, args []string, str
 	}
 	q := baseQuery(g, graph.OpDependents)
 	q.Targets = pos
-	q.Depth = depth
+	q.Depth = zeroUnbounded(depth)
 	q.Kinds = []graph.EdgeKind{graph.EdgeImports, graph.EdgeReferences}
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
@@ -329,7 +337,7 @@ func runGraphDependencies(ctx context.Context, gb GraphBackend, args []string, s
 	fs := newGraphFlagSet("dependencies", &g)
 	depth := 1
 	var external bool
-	fs.IntVar(&depth, "depth", 1, "traversal depth")
+	fs.IntVar(&depth, "depth", 1, "traversal depth (0 = unbounded)")
 	fs.BoolVar(&external, "external", false, "include external and stdlib packages")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
@@ -343,7 +351,7 @@ func runGraphDependencies(ctx context.Context, gb GraphBackend, args []string, s
 	}
 	q := baseQuery(g, graph.OpDependencies)
 	q.Targets = pos
-	q.Depth = depth
+	q.Depth = zeroUnbounded(depth)
 	q.External = external
 	q.Kinds = []graph.EdgeKind{graph.EdgeImports}
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
@@ -356,7 +364,7 @@ func runGraphImpact(ctx context.Context, gb GraphBackend, args []string, streams
 	depth := 2
 	var noHistory bool
 	fs.StringVar(&diff, "diff", "", "git revision range for changed targets")
-	fs.IntVar(&depth, "depth", 2, "traversal depth (default 2)")
+	fs.IntVar(&depth, "depth", 2, "traversal depth (0 = unbounded)")
 	fs.BoolVar(&noHistory, "no-history", false, "exclude co_change edges")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
@@ -371,7 +379,7 @@ func runGraphImpact(ctx context.Context, gb GraphBackend, args []string, streams
 	q := baseQuery(g, graph.OpImpact)
 	q.Targets = pos
 	q.Diff = diff
-	q.Depth = depth
+	q.Depth = zeroUnbounded(depth)
 	q.NoHistory = noHistory
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
@@ -514,8 +522,8 @@ func runGraphSplit(ctx context.Context, gb GraphBackend, args []string, streams 
 	var by, rulesFlag string
 	maxParts, maxPackages, maxWaves := 5, 15, 0
 	fs.StringVar(&by, "by", "", "wave cutting strategy (layer|level|dir)")
-	fs.IntVar(&maxParts, "max-parts", 5, "maximum parts per wave")
-	fs.IntVar(&maxPackages, "max-packages", 15, "maximum packages per part")
+	fs.IntVar(&maxParts, "max-parts", 5, "maximum parts per wave (0 = no cap)")
+	fs.IntVar(&maxPackages, "max-packages", 15, "maximum packages per part (0 = no cap)")
 	fs.IntVar(&maxWaves, "max-waves", 0, "maximum waves (0 = unmerged)")
 	fs.StringVar(&rulesFlag, "rules", "", "layer rules file path or '-' for stdin")
 
@@ -538,8 +546,8 @@ func runGraphSplit(ctx context.Context, gb GraphBackend, args []string, streams 
 	q := baseQuery(g, graph.OpSplit)
 	q.Targets = pos
 	q.By = graph.SplitBy(by)
-	q.MaxParts = maxParts
-	q.MaxPackages = maxPackages
+	q.MaxParts = zeroUnbounded(maxParts)
+	q.MaxPackages = zeroUnbounded(maxPackages)
 	q.MaxWaves = maxWaves
 	q.Rules = rulesPath
 	return execSplitAndRender(ctx, gb, q, g.format, streams)
@@ -575,7 +583,7 @@ func runGraphOverlaps(ctx context.Context, gb GraphBackend, args []string, strea
 	var tasksFlag string
 	depth := 1
 	fs.StringVar(&tasksFlag, "tasks", "", "JSON file of []TaskOwns or '-' for stdin")
-	fs.IntVar(&depth, "depth", 1, "traversal depth")
+	fs.IntVar(&depth, "depth", 1, "traversal depth (0 = unbounded)")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
 		"Usage: claude-code graph overlaps --tasks <file|-> [--depth <n>] [--format text|json]")
@@ -593,7 +601,7 @@ func runGraphOverlaps(ctx context.Context, gb GraphBackend, args []string, strea
 	}
 	q := baseQuery(g, graph.OpOverlaps)
 	q.Tasks = tasks
-	q.Depth = depth
+	q.Depth = zeroUnbounded(depth)
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 

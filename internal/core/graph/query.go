@@ -1,5 +1,8 @@
 package graph
 
+// Unbounded in Depth, Limit, MaxParts or MaxPackages asks for no cap; 0 there means unset and takes the default.
+const Unbounded = -1
+
 // Query is the one request type for the CLI, the MCP server and Go callers.
 type Query struct {
 	Op           Op         `json:"op"`

@@ -55,7 +55,8 @@ func (idx *Index) opChunks(ctx context.Context, q graph.Query, res *graph.Result
 
 func (idx *Index) chunkPackage(ctx context.Context, c *chunker, files []fileRow, tests bool) error {
 	for _, file := range files {
-		if file.isTest && !tests {
+		// A host-excluded Go file may hold no symbol rows of its own, so it has no declaration spans to cut at.
+		if (file.isTest && !tests) || file.state == stateExcluded {
 			continue
 		}
 		spans, err := idx.fileSpans(ctx, file)
