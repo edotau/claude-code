@@ -6,17 +6,49 @@ import (
 	"github.com/edotau/claude-code/internal/core/graph"
 )
 
-// RecallRequest specifies a lexical, graph-scoped and repo-scoped memory recall query.
+// RecallWeights tunes the relative contribution of each recall signal; zero fields fall back to defaults.
+type RecallWeights struct {
+	Lex     float64 `json:"lex,omitempty"`
+	Graph   float64 `json:"graph,omitempty"`
+	Scope   float64 `json:"scope,omitempty"`
+	Recency float64 `json:"recency,omitempty"`
+	Session float64 `json:"session,omitempty"`
+}
+
+// Effective returns a copy of w with zero or negative fields replaced by default RRF weights.
+func (w RecallWeights) Effective() RecallWeights {
+	if w.Lex <= 0 {
+		w.Lex = 1.0
+	}
+	if w.Graph <= 0 {
+		w.Graph = 1.0
+	}
+	if w.Scope <= 0 {
+		w.Scope = 0.5
+	}
+	if w.Recency <= 0 {
+		w.Recency = 0.25
+	}
+	if w.Session <= 0 {
+		w.Session = 0.75
+	}
+	return w
+}
+
+// RecallRequest specifies a lexical, graph-scoped, repo-scoped and session-scoped memory recall query.
 type RecallRequest struct {
 	Query         string         `json:"query,omitempty"`
 	Repo          string         `json:"repo,omitempty"`
 	Project       string         `json:"project,omitempty"`
+	SessionID     string         `json:"session_id,omitempty"`
 	ActivePaths   []string       `json:"active_paths,omitempty"`
 	ActiveSymbols []graph.NodeID `json:"active_symbols,omitempty"`
 	Keywords      []string       `json:"keywords,omitempty"`
 	Limit         int            `json:"limit,omitempty"`
 	MaxBytes      int            `json:"max_bytes,omitempty"`
+	MaxTokens     int            `json:"max_tokens,omitempty"`
 	IncludeStale  bool           `json:"include_stale,omitempty"`
+	Weights       RecallWeights  `json:"weights,omitzero"`
 }
 
 // RecallHit is one ranked memory note or entry returned by a recall query.
@@ -30,17 +62,20 @@ type RecallHit struct {
 	LexScore     float64   `json:"lex_score,omitempty"`
 	GraphScore   float64   `json:"graph_score,omitempty"`
 	ScopeScore   float64   `json:"scope_score,omitempty"`
+	RecencyScore float64   `json:"recency_score,omitempty"`
+	SessionScore float64   `json:"session_score,omitempty"`
 	MatchedLinks []LinkRef `json:"matched_links,omitempty"`
 	Stale        bool      `json:"stale,omitempty"`
 }
 
 // RecallResult holds the ranked hits and budget metadata for a RecallRequest.
 type RecallResult struct {
-	Request    RecallRequest `json:"request"`
-	Hits       []RecallHit   `json:"hits,omitempty"`
-	TotalBytes int           `json:"total_bytes"`
-	Truncated  bool          `json:"truncated,omitempty"`
-	Notes      []string      `json:"notes,omitempty"`
+	Request         RecallRequest `json:"request"`
+	Hits            []RecallHit   `json:"hits,omitempty"`
+	TotalBytes      int           `json:"total_bytes"`
+	EstimatedTokens int           `json:"estimated_tokens,omitempty"`
+	Truncated       bool          `json:"truncated,omitempty"`
+	Notes           []string      `json:"notes,omitempty"`
 }
 
 // NoteLookup resolves codegraph node ids to linked memory notes (used by graph impact --with-notes).
@@ -48,9 +83,22 @@ type NoteLookup interface {
 	NotesFor(ctx context.Context, nodes []graph.NodeID) ([]IndexRow, error)
 }
 
-// Store is the read and staleness-check contract consumed by hooks and flows without importing bank.
+// Store is the read-only recall and staleness-check contract consumed by hooks and flows without importing bank.
+// CheckStale must never mutate database state so read-only bank handles can safely invoke it.
 type Store interface {
 	NoteLookup
 	Recall(ctx context.Context, req RecallRequest) (RecallResult, error)
 	CheckStale(ctx context.Context, resolver graph.Resolver, root string) ([]StaleLink, error)
+}
+
+// StaleMarker is optionally implemented by read-write stores to persist staleness flags to disk.
+type StaleMarker interface {
+	MarkStale(ctx context.Context, resolver graph.Resolver, root string) ([]StaleLink, error)
+}
+
+// WorkingStore extends Store with session-scoped working memory shared across workflow stages and loop rounds.
+type WorkingStore interface {
+	Store
+	Remember(ctx context.Context, sessionID string, entry Entry) error
+	ClearSession(ctx context.Context, sessionID string) error
 }

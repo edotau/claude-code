@@ -67,3 +67,8 @@ type Driver interface {
 	Start(ctx context.Context, spec LaunchSpec) (SessionHandle, error)
 	Version(ctx context.Context) (string, error)
 }
+
+// StreamStepExecutor is optionally implemented by a step executor that streams normalized driver events.
+type StreamStepExecutor interface {
+	RunStepStream(ctx context.Context, spec LaunchSpec, onMsg func(StreamMsg)) (Completion, error)
+}

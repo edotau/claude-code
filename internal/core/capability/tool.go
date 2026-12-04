@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/status"
 )
 
@@ -30,8 +31,21 @@ type CallFunc func(ctx context.Context, name string, args map[string]any) (map[s
 // Middleware wraps a CallFunc to add timeouts, retries, caching, or observability.
 type Middleware func(next CallFunc) CallFunc
 
-// HandlerFunc is a composable custom handler that receives input and a ToolInvoker.
-type HandlerFunc func(ctx context.Context, input string, tools ToolInvoker) (string, error)
+// PromptCaller invokes a configured model/agent with a system prompt and user input.
+type PromptCaller interface {
+	Prompt(ctx context.Context, systemPrompt, input string) (string, error)
+}
+
+// HandlerCapabilities bundles the LLM, tools, and memory handles injected into custom handlers.
+type HandlerCapabilities struct {
+	LLM     PromptCaller
+	Tools   ToolInvoker
+	Memory  memo.Store
+	Working memo.WorkingStore
+}
+
+// HandlerFunc is a composable custom handler receiving input and structured runtime capabilities.
+type HandlerFunc func(ctx context.Context, input string, caps *HandlerCapabilities) (string, error)
 
 // ErrorCode classifies a structured tool failure for programmatic handling and retry decisions.
 type ErrorCode string
