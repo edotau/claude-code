@@ -22,9 +22,13 @@ var servedListing = func(profile string, now time.Time) (served.Served, bool) {
 	return served.FreshShared(profile, now)
 }
 
-// servedKey is the spelling a model is marked and looked up under: the one the agents request from p.
+// servedKey is the spelling a model is marked and looked up under, scoped by p's host when known.
 func servedKey(p *providers.Provider, model string) string {
-	return p.WireModel(models.Strip1M(strings.TrimSpace(model)))
+	wire := p.WireModel(models.Strip1M(strings.TrimSpace(model)))
+	if h := p.EndpointHost(); h != "" {
+		return h + "|" + wire
+	}
+	return wire
 }
 
 // unservedMarked reports whether model carries an unexpired mark in the profile account's entry e.
@@ -44,7 +48,7 @@ type servedSnap struct {
 // servedView reads p's listing and unserved marks once; fresh is false when no fresh listing exists.
 func servedView(p *providers.Provider, now time.Time) (v servedSnap, fresh bool) {
 	s, ok := servedListing(p.Name, now)
-	if !ok {
+	if !ok || !s.MatchesHost(p.EndpointHost()) {
 		return servedSnap{}, false
 	}
 	return servedSnap{s: s, e: sharedState()[ProviderAccount(p.Name)], p: p, now: now}, true
@@ -67,7 +71,7 @@ func ServedReady(p *providers.Provider, model string, now time.Time) (ready, fre
 
 // ServedListed reads p's cached listing whatever the servedAware switch says; fresh is false when absent or past TTL.
 func ServedListed(p *providers.Provider, model string, now time.Time) (listed, ready, fresh bool) {
-	s, ok := served.FreshShared(p.Name, now)
+	s, ok := served.FreshSharedHost(p.Name, p.EndpointHost(), now)
 	if !ok {
 		return false, false, false
 	}
@@ -93,7 +97,7 @@ func SpellServed(p *providers.Provider, id string, now time.Time) string {
 
 // exactReady reports p's fresh listing names wire exactly and has it READY.
 func exactReady(p *providers.Provider, wire string, now time.Time) bool {
-	s, ok := served.FreshShared(p.Name, now)
+	s, ok := served.FreshSharedHost(p.Name, p.EndpointHost(), now)
 	if !ok {
 		return false
 	}

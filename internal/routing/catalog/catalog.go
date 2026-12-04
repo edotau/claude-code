@@ -171,7 +171,7 @@ func Seal(p *providers.Provider, snapshot serving.Snapshot, verified bool) (seal
 	if snapshot.CacheHit {
 		return true, nil
 	}
-	if err := serving.WarmServed(p.Name, snapshot.Models, snapshot.DiscoveredAt); err != nil {
+	if err := serving.WarmServedFor(p, snapshot.Models, snapshot.DiscoveredAt); err != nil {
 		return true, fmt.Errorf("served listing not saved: %w", err)
 	}
 	return true, nil
@@ -250,16 +250,16 @@ func check(p *providers.Provider, targets []serving.CheckTarget, o serving.Check
 	for i := range results {
 		results[i].CheckedAt = now
 	}
-	return results, saveMerged(p.Name, results, now), nil
+	return results, saveMerged(p.Name, p.EndpointHost(), results, now), nil
 }
 
 // saveMerged merges results into the cache under its lock, so concurrent runs keep each other's rows.
-func saveMerged(profile string, results []serving.CheckResult, now time.Time) error {
+func saveMerged(profile, host string, results []serving.CheckResult, now time.Time) error {
 	if err := os.MkdirAll(paths.StateDir(), 0o700); err != nil {
 		return err
 	}
 	return paths.WithFileLock(CheckCachePath(), func() error {
-		return saveCheckEntry(CheckCache{CheckedAt: now, Provider: profile, Results: merged(profile, results)})
+		return saveCheckEntry(CheckCache{CheckedAt: now, Provider: profile, Host: host, Results: merged(profile, host, results)})
 	})
 }
 
@@ -269,8 +269,8 @@ var checkNow = time.Now
 const checkAgeAfter = 6 * time.Hour
 
 // merged lays results over the profile's cached ones by id (a transient never replaces an ok), sanitized.
-func merged(profile string, results []serving.CheckResult) []serving.CheckResult {
-	byID, _ := LoadCheckCache(profile)
+func merged(profile, host string, results []serving.CheckResult) []serving.CheckResult {
+	byID, _ := LoadCheckCacheFor(profile, host)
 	if byID == nil {
 		byID = map[string]serving.CheckResult{}
 	}
@@ -387,6 +387,7 @@ type CheckCache struct {
 	Schema    int                   `json:"schema"`
 	CheckedAt time.Time             `json:"checked_at"`
 	Provider  string                `json:"provider"`
+	Host      string                `json:"host,omitempty"`
 	Results   []serving.CheckResult `json:"results"`
 }
 
@@ -427,8 +428,16 @@ func saveCheckEntry(c CheckCache) error {
 
 // LoadCheckCache returns provider's cached results by id when the cache holds that profile.
 func LoadCheckCache(provider string) (map[string]serving.CheckResult, bool) {
+	return LoadCheckCacheFor(provider, "")
+}
+
+// LoadCheckCacheFor returns provider's cached results when cached for host (or when either host is unset).
+func LoadCheckCacheFor(provider, host string) (map[string]serving.CheckResult, bool) {
 	c, ok := loadCheckFile().Profiles[provider]
 	if !ok {
+		return nil, false
+	}
+	if host != "" && c.Host != "" && !strings.EqualFold(c.Host, host) {
 		return nil, false
 	}
 	m := make(map[string]serving.CheckResult, len(c.Results))

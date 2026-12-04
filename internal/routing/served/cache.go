@@ -55,10 +55,17 @@ func (m ServedModel) IsReady() bool { return m.Ready == "" || m.Ready == "READY"
 // Served is one Databricks profile's cached endpoint listing (no secrets).
 type Served struct {
 	Schema    int           `json:"schema"`
+	Provider  string        `json:"provider,omitempty"`
 	Profile   string        `json:"profile"`
+	Host      string        `json:"host,omitempty"`
 	FetchedAt time.Time     `json:"fetched_at"`
 	Models    []ServedModel `json:"models"`
 	idx       map[string]int
+}
+
+// MatchesHost reports whether s came from host; an unset cached or expected host matches, a different host misses.
+func (s Served) MatchesHost(host string) bool {
+	return host == "" || s.Host == "" || strings.EqualFold(s.Host, host)
 }
 
 // indexed returns s with the first-position index of every id, built once when a listing is read.
@@ -188,9 +195,24 @@ func Load(profile string) (Served, bool) {
 	return s, ok
 }
 
+// SharedHost returns profile's cached listing when it matches host; callers must treat Models as read-only.
+func SharedHost(profile, host string) (Served, bool) {
+	s, ok := Shared(profile)
+	if !ok || !s.MatchesHost(host) {
+		return Served{}, false
+	}
+	return s, true
+}
+
 // FreshShared returns Shared when fresh and non-empty; callers must treat Models as read-only.
 func FreshShared(profile string, now time.Time) (Served, bool) {
 	s, ok := Shared(profile)
+	return s, ok && s.Fresh(now) && len(s.Models) > 0
+}
+
+// FreshSharedHost returns SharedHost when fresh and non-empty; callers must treat Models as read-only.
+func FreshSharedHost(profile, host string, now time.Time) (Served, bool) {
+	s, ok := SharedHost(profile, host)
 	return s, ok && s.Fresh(now) && len(s.Models) > 0
 }
 
@@ -198,6 +220,12 @@ func FreshShared(profile string, now time.Time) (Served, bool) {
 func Fresh(profile string, now time.Time) (Served, bool) {
 	s, ok := Load(profile)
 	return s, ok && s.Fresh(now) && len(s.Models) > 0
+}
+
+// FreshHost returns profile's cached listing when fresh, non-empty, and matching host; Models is a copy.
+func FreshHost(profile, host string, now time.Time) (Served, bool) {
+	s, ok := Load(profile)
+	return s, ok && s.MatchesHost(host) && s.Fresh(now) && len(s.Models) > 0
 }
 
 func readServed(path, profile string) (servedRead, error) {

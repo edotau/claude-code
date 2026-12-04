@@ -242,7 +242,7 @@ func databricksListing(ctx context.Context, p *providers.Provider, live []provid
 	if !apply {
 		return nil, nil, "no deprecation probe sent in a preview; --apply probes new ids (--verify also the saved ones)"
 	}
-	if err := serving.WarmServed(p.Name, live, time.Now()); err != nil {
+	if err := serving.WarmServedFor(p, live, time.Now()); err != nil {
 		fmt.Fprintf(os.Stderr, "copilot: %s served listing not saved: %v\n", p.Name, err)
 	}
 	ids, err := probeCandidates(p, live, verify)

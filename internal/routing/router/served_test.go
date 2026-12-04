@@ -187,7 +187,7 @@ func TestMarkUnservedExpiresAfterAnHour(t *testing.T) {
 	now := time.Now()
 	if err := update(func(s State) {
 		e := s[acct]
-		e.Unserved = map[string]time.Time{"m-a": now.Add(-2 * time.Hour), "m-old": now.Add(-3 * time.Hour), "m-new": now.Add(-10 * time.Minute)}
+		e.Unserved = map[string]time.Time{servedKey(p, "m-a"): now.Add(-2 * time.Hour), "m-old": now.Add(-3 * time.Hour), "m-new": now.Add(-10 * time.Minute)}
 		s[acct] = e
 	}); err != nil {
 		t.Fatal(err)
@@ -199,8 +199,8 @@ func TestMarkUnservedExpiresAfterAnHour(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := LoadState()[acct].Unserved
-	if _, ok := got["m-old"]; ok || got["m-new"].IsZero() || got["m-b"].IsZero() {
-		t.Errorf("after write Unserved = %v, want m-old pruned, m-new and m-b kept", got)
+	if _, ok := got["m-old"]; ok || got["m-new"].IsZero() || got[servedKey(p, "m-b")].IsZero() {
+		t.Errorf("after write Unserved = %v, want m-old pruned, m-new and %s kept", got, servedKey(p, "m-b"))
 	}
 }
 

@@ -428,14 +428,32 @@ func RecallCtx(ctx context.Context, p *providers.Provider) (Snapshot, bool) {
 
 // WarmServed saves infos as profile's listing unless the file is newer or infos is empty.
 func WarmServed(profile string, infos []providers.ModelInfo, at time.Time) error {
+	return saveServed("", profile, "", infos, at)
+}
+
+// WarmServedFor saves infos scoped to p's provider, profile and host unless a newer listing for the same host exists.
+func WarmServedFor(p *providers.Provider, infos []providers.ModelInfo, at time.Time) error {
+	if p == nil {
+		return nil
+	}
+	prov := p.Provider
+	if prov == "" {
+		prov = p.Preset
+	}
+	return saveServed(prov, p.Name, p.EndpointHost(), infos, at)
+}
+
+func saveServed(provider, profile, host string, infos []providers.ModelInfo, at time.Time) error {
 	if len(infos) == 0 {
 		return nil
 	}
-	s := served.Served{Profile: profile, FetchedAt: at.UTC()}
+	s := served.Served{Provider: provider, Profile: profile, Host: host, FetchedAt: at.UTC()}
 	for _, m := range infos {
 		s.Models = append(s.Models, served.ServedModel{ID: m.ID, Task: m.Task, Ready: m.Ready, APITypes: m.APITypes,
 			ModelClass: m.ModelClass, Context: m.ContextToken, Output: m.OutputToken})
 	}
-	// a file dated past clockSkew ahead of at is distrusted and replaced, or it would block every later warm
-	return served.Save(s, func(cur served.Served) bool { return cur.FetchedAt.After(at) && cur.Fresh(at) })
+	// a file dated past clockSkew ahead of at or from another host is replaced, or it would block later warms
+	return served.Save(s, func(cur served.Served) bool {
+		return cur.FetchedAt.After(at) && cur.Fresh(at) && strings.EqualFold(cur.Host, host)
+	})
 }

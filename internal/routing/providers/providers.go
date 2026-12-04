@@ -292,6 +292,44 @@ func (p *Provider) Account() string {
 	return p.Provider + "·" + p.Name
 }
 
+// EndpointHost returns p's normalized upstream origin (scheme://host without default port), or "" when none.
+func (p *Provider) EndpointHost() string {
+	if p == nil {
+		return ""
+	}
+	if h := PresetHost(p.Host); h != "" {
+		return strings.TrimSuffix(strings.ToLower(h), ":443")
+	}
+	raw := strings.TrimSpace(p.BaseURL)
+	if raw == "" {
+		for _, d := range []string{ProtocolAnthropic, ProtocolOpenAI, ProtocolResponses, ProtocolGemini} {
+			if u, ok := p.Route(d); ok && strings.TrimSpace(u) != "" {
+				raw = strings.TrimSpace(u)
+				break
+			}
+		}
+	}
+	return originOf(raw)
+}
+
+func originOf(raw string) string {
+	if !strings.Contains(raw, "://") {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+	switch scheme {
+	case "https":
+		host = strings.TrimSuffix(host, ":443")
+	case "http":
+		host = strings.TrimSuffix(host, ":80")
+	}
+	return scheme + "://" + host
+}
+
 func (p *Provider) DatabricksUsable() bool {
 	if p == nil || p.Preset != PresetDatabricks {
 		return false
