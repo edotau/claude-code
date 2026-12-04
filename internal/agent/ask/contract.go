@@ -928,7 +928,7 @@ func deadUses(c contract.Contract) []contract.Use {
 	return wire.DispatchUses(c.Holders[0])
 }
 
-// The settle gate gets 60 s (a cold lane gate takes ~25 s); wholeDeadline adds it after typed timeouts.
+// The settle gate gets 60 s (cold lane gate ~25 s); wholeDeadline reserves it inside contract-bearing deadlines.
 const settleGateTimeout = 60 * time.Second
 
 // gateOf is the static gate (build and vet, never tests: those run once at land) of own; nil when nothing is checkable.

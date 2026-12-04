@@ -29,8 +29,8 @@ func TestWholeDeadlineCapsAttemptsAndSettle(t *testing.T) {
 	defer cancel()
 	s, _ := sctx.Deadline()
 	r, _ := rctx.Deadline()
-	if left := time.Until(r); left > 10*time.Minute || left < 10*time.Minute-time.Second {
-		t.Errorf("typed attempts deadline in %v, want full 10m timeout", left)
+	if left := time.Until(s); left > 10*time.Minute || left < 10*time.Minute-time.Second {
+		t.Errorf("typed settle deadline in %v, want within 10m timeout", left)
 	}
 	if gap := s.Sub(r); gap != settleGateTimeout {
 		t.Errorf("typed attempts end %v before settle, want %v", gap, settleGateTimeout)

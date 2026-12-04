@@ -107,7 +107,7 @@ func (a *armRetry) run(ctx context.Context, cl *agent.Client, p *agent.Prepared,
 	return code
 }
 
-// wholeDeadline bounds attempts (rctx) and settle (sctx); a typed timeout or contract-free run gets its full run time.
+// wholeDeadline bounds attempts (rctx) and settle (sctx) within AttemptTimeoutFor; contract-free runs skip the reserve.
 func wholeDeadline(ctx context.Context, req agent.RunOptions, settle bool) (sctx, rctx context.Context, cancel func()) {
 	now := time.Now()
 	runEnd := now.Add(agent.AttemptTimeoutFor(req))
@@ -115,16 +115,9 @@ func wholeDeadline(ctx context.Context, req agent.RunOptions, settle bool) (sctx
 		rctx, cancelR := context.WithDeadline(ctx, runEnd)
 		return rctx, rctx, cancelR
 	}
-	settleEnd := runEnd
-	if req.Timeout > 0 {
-		settleEnd = runEnd.Add(settleGateTimeout)
-	}
-	sctx, cancelS := context.WithDeadline(ctx, settleEnd)
+	sctx, cancelS := context.WithDeadline(ctx, runEnd)
 	end, _ := sctx.Deadline() // an earlier parent deadline wins
 	attemptEnd := end.Add(-min(settleGateTimeout, end.Sub(now)/2))
-	if attemptEnd.After(runEnd) {
-		attemptEnd = runEnd
-	}
 	rctx, cancelR := context.WithDeadline(sctx, attemptEnd)
 	return sctx, rctx, func() { cancelR(); cancelS() }
 }

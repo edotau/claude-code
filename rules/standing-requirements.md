@@ -26,7 +26,8 @@ dispatch policies.
 - **R13 New walls:** new restrictions denied at safety-scan (R40); show permission additions as a table first.
 - **R14 Transcripts:** never print secrets (byte counts only); `--secret` is main-only (`secrets-out`/`secrets-end`).
 - **R15 No new tests:** none whatsoever (owner, 2026-12-04): never add a `Test`, `Benchmark`, `Fuzz` or `Example`
-  function; only repair existing tests whose assertions a change broke; never file test gaps (R39).
+  function; only repair existing tests broken by a change (compilation, setup or assertions); never file test gaps
+  (R39).
 - **R16 Test time:** leaves run no tests; suite runs once at head (`quality.md` → Verification Order step 3; R23).
 - **R17 Security reviews:** secrets/guard/SSH/sync/exfil go to Gemini first; phrase GPT briefs as robustness/data-loss.
 - **R18 Plan first:** multi-part work starts with a dated `docs/templates/plan.md` plan before lanes or dispatch.
@@ -71,7 +72,7 @@ dispatch policies.
 - **R39 No tests as techdebt:** never file missing/proposed tests as techdebt; R15 allows no new test, so drop it.
 - **R40 No new restrictions:** drop any proposed deny/block/refusal/hold/ask/gate/wait/threshold/restored guard even
   inside numbered approvals (`safety-scan` denies for all sessions); removing restrictions/adding allows is
-  auto-approved (`dispatch-policy-details.md` → Standing dispatch policies). Owner-made exceptions: R41, R42.
+  auto-approved (`dispatch-policy-details.md` → Standing dispatch policies). Owner-made exceptions: R15, R41, R42.
 - **R41 New tests need the owner's yes:** R15 allows none; `worktree land` refuses a lane that adds a test function
   (`Test`, `Benchmark`, `Fuzz`, `Example`) unless the owner gives an explicit yes (`--allow-new-tests`); a moved or
   rewritten test keeps its
