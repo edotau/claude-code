@@ -292,13 +292,16 @@ func (p *Provider) Account() string {
 	return p.Provider + "·" + p.Name
 }
 
+// httpsDefaultPortSuffix is the default https port suffix stripped when normalizing origins.
+const httpsDefaultPortSuffix = ":443"
+
 // EndpointHost returns p's normalized upstream origin (scheme://host without default port), or "" when none.
 func (p *Provider) EndpointHost() string {
 	if p == nil {
 		return ""
 	}
 	if h := PresetHost(p.Host); h != "" {
-		return strings.TrimSuffix(strings.ToLower(h), ":443")
+		return strings.TrimSuffix(strings.ToLower(h), httpsDefaultPortSuffix)
 	}
 	raw := strings.TrimSpace(p.BaseURL)
 	if raw == "" {
@@ -323,7 +326,7 @@ func originOf(raw string) string {
 	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Host)
 	switch scheme {
 	case "https":
-		host = strings.TrimSuffix(host, ":443")
+		host = strings.TrimSuffix(host, httpsDefaultPortSuffix)
 	case "http":
 		host = strings.TrimSuffix(host, ":80")
 	}
