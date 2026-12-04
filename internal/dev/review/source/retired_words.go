@@ -78,6 +78,9 @@ func appendNamingAdvice(out []namingAdvisory, line int, surface, name string) []
 		word := strings.ToLower(s)
 		rule, ok := v.Words[word]
 		if !ok {
+			rule, ok = v.Words[strings.TrimSuffix(word, "s")]
+		}
+		if !ok {
 			continue
 		}
 		a := namingAdvisory{line: line, surface: surface, name: name, word: word, use: rule.Use, why: rule.Why}
@@ -109,18 +112,47 @@ func changedLiteralLine(fset *token.FileSet, spans lineSpans, expr ast.Expr) int
 	return line
 }
 
+func appendCommentAdvice(out []namingAdvisory, fset *token.FileSet, file *ast.File, spans lineSpans) []namingAdvisory {
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			start := fset.PositionFor(comment.Pos(), false).Line
+			for i, text := range strings.Split(comment.Text, "\n") {
+				line := start + i
+				if !spans.touches(line, line) {
+					continue
+				}
+				for _, word := range strings.FieldsFunc(text, func(r rune) bool {
+					return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-'
+				}) {
+					out = appendNamingAdvice(out, line, "comment", word)
+				}
+			}
+		}
+	}
+	return out
+}
+
 func retiredNames(fset *token.FileSet, file *ast.File, spans lineSpans) []namingAdvisory {
 	if len(spans) == 0 {
 		return nil
 	}
 	var out []namingAdvisory
 	for node := range ast.Preorder(file) {
-		if f, ok := node.(*ast.Field); ok && f.Tag != nil {
-			if line := changedLiteralLine(fset, spans, f.Tag); line != 0 {
-				out = appendNamingAdvice(out, line, "json tag", jsonTagName(f.Tag))
+		switch n := node.(type) {
+		case *ast.Ident:
+			line := fset.PositionFor(n.Pos(), false).Line
+			if spans.touches(line, line) {
+				out = appendNamingAdvice(out, line, "identifier", n.Name)
+			}
+		case *ast.Field:
+			if n.Tag != nil {
+				if line := changedLiteralLine(fset, spans, n.Tag); line != 0 {
+					out = appendNamingAdvice(out, line, "json tag", jsonTagName(n.Tag))
+				}
 			}
 		}
 	}
+	out = appendCommentAdvice(out, fset, file, spans)
 	eachFlagDecl(file, func(fc flagCall) {
 		if fc.lit == nil {
 			return

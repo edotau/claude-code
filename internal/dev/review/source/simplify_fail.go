@@ -151,7 +151,7 @@ func changedSpans(path, old, base string) (lineSpans, error) {
 
 func goFileDetails(path, text string, spans lineSpans) (map[int]int, []namingAdvisory, error) {
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, text, 0)
+	file, err := parser.ParseFile(fset, path, text, parser.ParseComments)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", errGoSyntax, err)
 	}
