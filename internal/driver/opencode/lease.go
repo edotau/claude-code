@@ -196,7 +196,6 @@ func (p *Pool) prove(ctx context.Context, w *warm, env map[string]string, reuse 
 	if err := writeLeaseFile(w.lease, nonce, env); err != nil {
 		return proxy.LeaseReply{}, err
 	}
-	defer func() { _ = os.Remove(w.lease) }()
 	if reuse { // rebuilds the loaded location, so plugin setup re-runs and re-reads the lease file
 		err = serveCall(ctx, http.MethodPost, s.base+"/api/location/reload", s.password)
 	}
@@ -239,6 +238,7 @@ func (p *Pool) Release(id string, drop bool) bool {
 			p.dropLocked(w)
 		} else {
 			w.busy, w.dispatch, w.last = false, "", time.Now()
+			_ = os.Remove(w.lease)
 		}
 		return true
 	}
@@ -395,7 +395,7 @@ func leaseGate(ctx context.Context, bin string, env []string, req agent.RunOptio
 		how = "leased"
 	}
 	fmt.Fprintf(agent.NoticeOut, "opencode: serve: %s (%s)\n", how, rep.ID)
-	return rep.Base, rep.Password, func() { release(false) }, nil
+	return rep.Base, rep.Password, func() { release(ctx.Err() != nil) }, nil
 }
 
 // gatedServe is a proven server for a tools-on V2 run: a daemon lease, else on any lease error today's cold gate.
