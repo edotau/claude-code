@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
@@ -130,7 +131,8 @@ func mainRef(ctx context.Context, s *lane.Store) string {
 	return "HEAD"
 }
 
-// DeleteLandedBranches deletes (CAS on tip) each branch that is an ancestor of HEAD and returns the deleted names.
+// DeleteLandedBranches deletes (CAS on tip) each branch that is an ancestor of HEAD and no worktree has checked out,
+// returning the deleted names; update-ref -d skips git's checked-out guard, so the worktree list is read per branch.
 func DeleteLandedBranches(ctx context.Context, mainDir string, branches []string) []string {
 	g := gitx.New(mainDir)
 	var deleted []string
@@ -142,9 +144,21 @@ func DeleteLandedBranches(ctx context.Context, mainDir string, branches []string
 		if ok, err := g.IsAncestor(ctx, oid, "HEAD"); err != nil || !ok {
 			continue
 		}
+		if checkedOut(ctx, g, b) {
+			continue
+		}
 		if _, err := g.Write(ctx, "update-ref", "-d", "refs/heads/"+b, oid); err == nil {
 			deleted = append(deleted, b)
 		}
 	}
 	return deleted
+}
+
+// checkedOut reports whether any worktree has branch b as HEAD; an unreadable worktree list counts as checked out.
+func checkedOut(ctx context.Context, g *gitx.Runner, b string) bool {
+	entries, err := g.WorktreeList(ctx)
+	if err != nil {
+		return true
+	}
+	return slices.ContainsFunc(entries, func(e gitx.WorktreeEntry) bool { return e.Branch == b })
 }

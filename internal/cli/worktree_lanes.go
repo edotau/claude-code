@@ -80,13 +80,14 @@ func printOverlaps(ctx context.Context, metas []lane.Meta, only string) {
 }
 
 // laneRow is one `worktree list` entry: the lane meta plus live columns (JSON fields are added, never renamed).
+// Ahead and Dirty are nil (JSON null, text "?") when git could not read them, so a failure never reads as clean.
 type laneRow struct {
 	lane.Meta
 	Active     bool      `json:"active"`
 	Agents     []string  `json:"agents,omitempty"`
 	LastActive time.Time `json:"last_active"`
-	Ahead      int       `json:"ahead"`
-	Dirty      bool      `json:"dirty"`
+	Ahead      *int      `json:"ahead"`
+	Dirty      *bool     `json:"dirty"`
 }
 
 // laneRows reads each lane's live state; active lanes sort first, then newest activity.
@@ -106,10 +107,14 @@ func laneRows(ctx context.Context, store *lane.Store, metas []lane.Meta) []laneR
 		set, _ := lane.PathSet(ctx, m)
 		r.LastActive = lane.LastActive(ctx, m, set)
 		if out, err := main.Read(ctx, "rev-list", "--count", "HEAD..refs/heads/"+m.Branch); err == nil {
-			r.Ahead, _ = strconv.Atoi(strings.TrimSpace(string(out)))
+			if n, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
+				r.Ahead = &n
+			}
 		}
-		st, err := gitx.New(m.Path).StatusV2(ctx)
-		r.Dirty = err == nil && len(st) > 0
+		if st, err := gitx.New(m.Path).StatusV2(ctx); err == nil {
+			dirty := len(st) > 0
+			r.Dirty = &dirty
+		}
 		return r, nil
 	})
 	slices.SortStableFunc(rows, func(a, b laneRow) int {
@@ -159,11 +164,20 @@ func laneList(repo *worktree.Repo, format string, liveOnly bool) int {
 		if r.Active {
 			live = "live"
 		}
-		fmt.Printf("%-24s %-4s age=%-5s ahead=%d dirty=%t branch=%-20s base=%s port=%d\n  reopen:  cd %s\n",
-			r.Name, live, ageShort(time.Since(r.LastActive)), r.Ahead, r.Dirty, r.Branch, oidSuffix(r.Base), r.Port,
+		fmt.Printf("%-24s %-4s age=%-5s ahead=%s dirty=%s branch=%-20s base=%s port=%d\n  reopen:  cd %s\n",
+			r.Name, live, ageShort(time.Since(r.LastActive)), knownOr(r.Ahead), knownOr(r.Dirty), r.Branch,
+			oidSuffix(r.Base), r.Port,
 			textutil.ShellQuote(r.Path))
 	}
 	return 0
+}
+
+// knownOr prints a live column's value, or "?" when git could not read it.
+func knownOr[T any](v *T) string {
+	if v == nil {
+		return "?"
+	}
+	return fmt.Sprint(*v)
 }
 
 // ageShort renders a duration as the largest whole unit: 5m, 3h, 2d.
