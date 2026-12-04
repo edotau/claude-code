@@ -43,7 +43,7 @@ func TestFirstVersion(t *testing.T) {
 var vendorRows = []agent.Schema{
 	{Name: "codex", CLI: agent.CLI{Binary: "codex"}},
 	{Name: "copilot", CLI: agent.CLI{Binary: "copilot", MinVersion: "1.0.104", MinReason: "named-provider model registry needs it"}},
-	{Name: "opencode", CLI: agent.CLI{Binary: "opencode", MaxVersion: "1.x", MaxReason: "2.x broke the harness opencode route"}},
+	{Name: "opencode", CLI: agent.CLI{Binary: "opencode", MaxVersion: "2.x", MaxReason: "3.x is untested with the harness opencode route"}},
 }
 
 func TestVersionProblemUsesRegisteredRowBounds(t *testing.T) {
@@ -53,7 +53,8 @@ func TestVersionProblemUsesRegisteredRowBounds(t *testing.T) {
 		{"copilot", "1.0.103", "below 1.0.104: "},
 		{"copilot", "1.0.104", ""},
 		{"opencode", "1.9.9", ""},
-		{"opencode", "2.0.0", "above 1.x: "},
+		{"opencode", "2.4.4", ""},
+		{"opencode", "3.0.0", "above 2.x: "},
 		{"codex", "0.0.1", ""},
 		{"codex", "99.0.0", ""},
 	} {
