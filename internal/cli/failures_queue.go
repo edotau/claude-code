@@ -54,10 +54,26 @@ func requeueStale(root, id string) {
 	if !ok || time.Since(at) <= launchStale {
 		return
 	}
-	holder, _ := worktree.FailureHolder(root, id)
-	if worktree.SetFailureJob(root, id, worktree.JobQueued, "") == nil {
-		_ = worktree.ReleaseFailure(root, id, holder)
-	}
+	// under the launch lock, and only while still running with no job and the same claim: never a newer attempt
+	_ = paths.WithFileLock(filepath.Join(root, "launch-"+id), func() error {
+		recs, err := worktree.ListFailures(root)
+		if err != nil {
+			return err
+		}
+		for _, r := range recs {
+			if r.ID != id || r.State != worktree.JobRunning || r.Job != "" {
+				continue
+			}
+			if now, ok := worktree.FailureClaimTime(root, id); !ok || !now.Equal(at) {
+				return nil
+			}
+			holder, _ := worktree.FailureHolder(root, id)
+			if worktree.SetFailureJob(root, id, worktree.JobQueued, "") == nil {
+				_ = worktree.ReleaseFailure(root, id, holder)
+			}
+		}
+		return nil
+	})
 }
 
 // gitTimeout bounds the worktree create the queue runs outside the background job.
