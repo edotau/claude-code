@@ -1,0 +1,420 @@
+// Package pick exposes the one planning entry for both gateway previews and dispatch execution.
+package pick
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/reach"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/provider/routing/classify"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
+	"github.com/edotau/claude-code/internal/provider/routing/quota"
+	"github.com/edotau/claude-code/internal/provider/routing/slots"
+	"github.com/edotau/claude-code/internal/provider/routing/table"
+)
+
+// Input contains frozen planning facts; optional Jev runs first into Overlay.Tier, and Refresh runs before Plan.
+type Input struct {
+	Overlay   route.Overlay
+	Task      string
+	Inventory reach.Inventory
+	Catalog   *models.Catalog
+	Table     *table.Table
+	Quota     *quota.Tracker
+	Slots     *slots.Manager
+	Now       time.Time
+}
+
+type planner struct {
+	in      Input
+	plan    route.RoutePlan
+	ask     route.Overlay
+	primary table.Pin
+	pinned  bool
+	entries []table.TierEntry
+	quota   quota.Snapshot
+	slots   slots.Snapshot
+}
+
+type candidate struct {
+	entry  reach.ReachEntry
+	effort route.Effort
+	rank   int
+	group  int
+	role   route.HopRole
+	source string
+}
+
+// Plan does no I/O, clock reads, slot acquisition or rotation writes. Dispatch walks Hops without re-resolving.
+func Plan(in Input) (route.RoutePlan, error) {
+	p := newPlanner(in)
+	if err := p.prepare(); err != nil {
+		p.plan.Reason = err.Error()
+		return p.plan, err
+	}
+	p.explainMissing()
+	primary, rest := p.collect()
+	ordered := p.order(primary)
+	if len(ordered) != 0 {
+		p.admit(ordered[0])
+		rest = append(ordered[1:], rest...)
+	}
+	p.fallbacks(rest)
+	if len(p.plan.Hops) == 0 {
+		p.plan.Reason = p.emptyReason()
+	}
+	return p.plan, nil
+}
+
+func newPlanner(in Input) *planner {
+	request := in.Overlay
+	request.Env = maps.Clone(request.Env)
+	return &planner{
+		in: in, ask: request, quota: in.Quota.Snapshot(), slots: in.Slots.Snapshot(),
+		plan: route.RoutePlan{Schema: 1, Request: route.RouteRequest{Overlay: request, Task: in.Task},
+			Hops: []route.Hop{}, DecidedAt: in.Now},
+	}
+}
+
+func (p *planner) prepare() error {
+	if p.ask.Model != "" {
+		if err := models.ValidatePlainModelID(string(p.ask.Model)); err != nil {
+			return err
+		}
+	}
+	if !p.ask.Valid() {
+		return errors.New("routing request contains an invalid agent, provider, profile, runner, tier, effort or pool")
+	}
+	if p.in.Now.IsZero() {
+		return errors.New("routing requires an explicit snapshot time (Input.Now)")
+	}
+	if p.ask.Fallback == "" {
+		p.ask.Fallback = route.FallbackNone
+	}
+	if p.ask.Pool == "" {
+		p.ask.Pool = p.in.Table.DefaultPool()
+	}
+	if p.ask.Tier == "" {
+		p.ask.Tier = classify.FastHeuristic(p.in.Task)
+	}
+	p.primary, p.pinned = p.primaryPin()
+	p.entries = p.in.Table.Entries(p.ask.Tier, p.ask.Pool)
+	if p.ask.Model != "" {
+		p.ask.Model = p.canonical(p.ask.Model)
+		p.primary.Model = p.ask.Model
+		if err := p.validateRequestedModel(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p *planner) primaryPin() (table.Pin, bool) {
+	o := p.in.Overlay
+	pin, pinned := p.in.Table.Pin(o.Agent)
+	// Explicit tier/pool requests select rotation rather than silently keeping a pinned model.
+	if o.Tier != "" || o.Pool != "" {
+		pin, pinned = table.Pin{}, false
+	}
+	if o.Provider != "" && o.Provider != pin.Provider {
+		pin.Profile = ""
+	}
+	return p.overlayPin(pin), pinned
+}
+
+func (p *planner) overlayPin(pin table.Pin) table.Pin {
+	o := p.in.Overlay
+	if o.Agent != "" {
+		pin.Agent = o.Agent
+	}
+	if o.Provider != "" {
+		pin.Provider = o.Provider
+	}
+	if o.Profile != "" {
+		pin.Profile = o.Profile
+	}
+	if o.Model != "" {
+		pin.Model = o.Model
+	}
+	if o.Runner != "" {
+		pin.Runner = o.Runner
+	}
+	if o.Effort != "" {
+		pin.Effort = o.Effort
+	}
+	pin.Model = p.canonical(pin.Model)
+	return pin
+}
+
+func (p *planner) canonical(id route.ModelID) route.ModelID {
+	if resolved, ok := p.in.Catalog.Canonical(string(id)); ok {
+		return resolved
+	}
+	return id
+}
+
+func (p *planner) validateRequestedModel() error {
+	var served []route.ModelID
+	o := p.in.Overlay
+	scope := table.Pin{Agent: o.Agent, Provider: o.Provider, Profile: o.Profile, Runner: o.Runner}
+	if p.ask.Fallback == route.FallbackAgents || p.ask.Fallback == route.FallbackAll {
+		scope.Agent = ""
+	}
+	if p.ask.Fallback == route.FallbackAll {
+		scope.Provider, scope.Profile = "", ""
+	}
+	for _, entry := range p.in.Inventory.Entries {
+		if !validEntry(entry) || !matches(entry, scope) {
+			continue
+		}
+		served = append(served, entry.Model)
+		if entry.Model == p.ask.Model {
+			return nil
+		}
+	}
+	err := models.Unserved(p.ask.Model, served)
+	p.plan.Skipped = append(p.plan.Skipped, route.SkipReason{
+		Agent: p.ask.Agent, Gate: "unserved", Reason: err.Error(),
+	})
+	return err
+}
+
+func (p *planner) collect() ([]candidate, []candidate) {
+	var primary, rest []candidate
+	for _, entry := range p.in.Inventory.Entries {
+		if gate, reason := p.health(entry); gate != "" {
+			p.skip(entry, gate, reason)
+			continue
+		}
+		if p.ask.Model != "" && entry.Model != p.ask.Model {
+			p.skip(entry, "model", fmt.Sprintf("explicit model %q cannot be substituted with %q", p.ask.Model, entry.Model))
+			continue
+		}
+		if c, ok := p.primaryCandidate(entry); ok {
+			primary = append(primary, c)
+			continue
+		}
+		rest = append(rest, candidate{entry: entry, rank: 1000})
+	}
+	return primary, rest
+}
+
+func (p *planner) primaryCandidate(entry reach.ReachEntry) (candidate, bool) {
+	if !matches(entry, p.primary) {
+		return candidate{}, false
+	}
+	if p.in.Overlay.Pool != "" && !p.inPool(entry) {
+		return candidate{}, false
+	}
+	c := candidate{entry: entry, effort: p.primary.Effort, role: route.HopLead, source: "explicit request"}
+	if p.primary.Model != "" {
+		if p.pinned && p.in.Overlay.Model == "" {
+			c.source = "agent pin"
+		}
+		return c, true
+	}
+	if !p.inPool(entry) {
+		return candidate{}, false
+	}
+	rank, effort, ok := p.tierRank(entry)
+	if c.effort == "" {
+		c.effort = effort
+	}
+	c.rank, c.source = rank, "tier/pool rotation"
+	return c, ok
+}
+
+func (p *planner) fallbacks(candidates []candidate) {
+	var admitted []candidate
+	for _, c := range candidates {
+		if p.ask.Fallback == route.FallbackNone {
+			p.skip(c.entry, "mode", p.noFallbackReason())
+			continue
+		}
+		next, ok := p.fallbackCandidate(c.entry)
+		if !ok {
+			p.skip(c.entry, "mode", fmt.Sprintf("candidate is outside %s fallback for the requested route/tier/pool", p.ask.Fallback))
+			continue
+		}
+		admitted = append(admitted, next)
+	}
+	for _, c := range p.order(admitted) {
+		p.admit(c)
+	}
+}
+
+func (p *planner) fallbackCandidate(entry reach.ReachEntry) (candidate, bool) {
+	if c, ok := p.pinFallback(entry); ok {
+		return c, true
+	}
+	if p.ask.Fallback == route.FallbackPin || !p.fallbackScope(entry) {
+		return candidate{}, false
+	}
+	if p.ask.Fallback != route.FallbackAll && !p.inPool(entry) {
+		return candidate{}, false
+	}
+	rank, effort, ok := p.fallbackTierRank(entry)
+	if p.ask.Model == "" && !ok {
+		return candidate{}, false
+	}
+	if p.ask.Effort != "" {
+		effort = p.ask.Effort
+	}
+	role, group, ok := p.fallbackRole(entry)
+	return candidate{entry: entry, effort: effort, role: role, group: group, rank: rank, source: "enabled fallback"}, ok
+}
+
+func (p *planner) fallbackRole(entry reach.ReachEntry) (route.HopRole, int, bool) {
+	if p.ask.Fallback == route.FallbackAll && entry.Agent == route.AgentClaude {
+		return route.HopAgent, 4, true
+	}
+	if entry.Agent != p.leadAgent() {
+		return route.HopAgent, 3, true
+	}
+	if len(p.plan.Hops) > 0 && entry.Model == p.plan.Hops[0].Route.Model {
+		return route.HopSibling, 2, true
+	}
+	return route.HopOverflow, 3, p.ask.Fallback == route.FallbackAll
+}
+
+func (p *planner) pinFallback(entry reach.ReachEntry) (candidate, bool) {
+	agent := p.leadAgent()
+	pins := []table.Pin{}
+	if pin, ok := p.in.Table.Pin(agent); ok {
+		pins = append(pins, pin)
+	}
+	pins = append(pins, p.in.Table.Fallbacks(agent)...)
+	if p.ask.Fallback != route.FallbackPin {
+		pins = append(pins, p.in.Table.Pins()...)
+	}
+	for i, pin := range pins {
+		pin.Model = p.canonical(pin.Model)
+		if !matches(entry, pin) || !p.fallbackScope(entry) {
+			continue
+		}
+		effort := pin.Effort
+		if p.ask.Effort != "" {
+			effort = p.ask.Effort
+		}
+		role := route.HopPin
+		if pin.Agent != agent {
+			role = route.HopAgent
+		}
+		return candidate{entry: entry, effort: effort, role: role, group: p.pinGroup(pin.Agent), rank: i,
+			source: "agent pin or record fallback"}, true
+	}
+	return candidate{}, false
+}
+
+func (p *planner) pinGroup(agent route.AgentID) int {
+	if p.ask.Fallback == route.FallbackAll && agent == route.AgentClaude {
+		return 4
+	}
+	return 1
+}
+
+func (p *planner) leadAgent() route.AgentID {
+	if len(p.plan.Hops) != 0 {
+		return p.plan.Hops[0].Route.Agent
+	}
+	return p.ask.Agent
+}
+
+func (p *planner) fallbackScope(entry reach.ReachEntry) bool {
+	o := p.in.Overlay
+	if !matchesRunner(entry.Runner, o.Runner) {
+		return false
+	}
+	if p.ask.Fallback == route.FallbackAll {
+		return true
+	}
+	if !matches(entry, table.Pin{Provider: o.Provider, Profile: o.Profile}) {
+		return false
+	}
+	return o.Pool == "" || p.inPool(entry)
+}
+
+func (p *planner) admit(c candidate) {
+	r := resolve(c, p.ask.Tier)
+	if p.ask.Direct {
+		r.Direct = true
+	}
+	for _, hop := range p.plan.Hops {
+		if hop.Route.ID() == r.ID() && hop.Route.Runner == r.Runner && hop.Route.Wire == r.Wire && hop.Route.Effort == r.Effort {
+			p.skip(c.entry, "duplicate", "the same route, wire, runner and effort is already planned")
+			return
+		}
+	}
+	role := c.role
+	if len(p.plan.Hops) == 0 {
+		role = route.HopLead
+	}
+	var after []status.ErrorKind
+	if role == route.HopOverflow {
+		after = []status.ErrorKind{status.ErrQuota}
+	}
+	p.plan.Hops = append(p.plan.Hops, route.Hop{N: len(p.plan.Hops) + 1, Route: r, Role: role, After: after,
+		Reason: c.source, Trace: []route.DecisionTrace{
+			{Gate: "inventory", Pass: true, Reason: "exact cell in the closed inventory"},
+			{Gate: "health", Pass: true, Reason: "no current login, model, quota or slot hold"},
+			{Gate: "selection", Pass: true, Reason: c.source},
+		}})
+}
+
+func (p *planner) skip(entry reach.ReachEntry, gate, reason string) {
+	p.plan.Skipped = append(p.plan.Skipped, route.SkipReason{Route: entry.RouteID(), Agent: entry.Agent, Gate: gate, Reason: reason})
+}
+
+func (p *planner) noFallbackReason() string {
+	if len(p.plan.Hops) != 0 {
+		return "fallback is none; only the selected primary hop may run"
+	}
+	return fmt.Sprintf("does not match requested route %s/%s/%s/%s or tier %s in pool %s; fallback is none",
+		p.primary.Agent, p.primary.Provider, p.primary.Profile, p.primary.Model, p.ask.Tier, p.ask.Pool)
+}
+
+func (p *planner) emptyReason() string {
+	if len(p.plan.Skipped) != 0 {
+		skip := p.plan.Skipped[0]
+		return fmt.Sprintf("no route is eligible (%d rejected candidates); %s: %s", len(p.plan.Skipped), skip.Gate, skip.Reason)
+	}
+	return "closed inventory contains no route entries for the requested task"
+}
+
+// order respects table/policy order, then uses the shared least-loaded login selection within each group.
+func (p *planner) order(candidates []candidate) []candidate {
+	pending := slices.Clone(candidates)
+	slices.SortStableFunc(pending, func(a, b candidate) int {
+		if a.group != b.group {
+			return a.group - b.group
+		}
+		return a.rank - b.rank
+	})
+	var out []candidate
+	for len(pending) > 0 {
+		end := 1
+		for end < len(pending) && pending[end].group == pending[0].group && pending[end].rank == pending[0].rank {
+			end++
+		}
+		logins := make([]route.LoginID, 0, end)
+		for _, c := range pending[:end] {
+			logins = append(logins, c.entry.Provider.Login(c.entry.Profile))
+		}
+		best := p.slots.PickLeastLoaded(logins)
+		index := 0
+		for i, c := range pending[:end] {
+			if c.entry.Provider.Login(c.entry.Profile) == best {
+				index = i
+				break
+			}
+		}
+		out = append(out, pending[index])
+		pending = slices.Delete(pending, index, index+1)
+	}
+	return out
+}
