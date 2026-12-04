@@ -29,7 +29,11 @@ func queueSweep(root string) {
 	recs, _ := worktree.ListFailures(root)
 	fileLostDispatches(root, recs)
 	for _, f := range recs {
-		if f.State != worktree.JobRunning || f.Job == "" {
+		if f.State == worktree.JobRunning && f.Job == "" {
+			requeueStale(root, f.ID)
+			continue
+		}
+		if f.State != worktree.JobRunning {
 			continue
 		}
 		rec, err := agent.LoadRecord(f.Job)
@@ -44,8 +48,23 @@ func queueSweep(root string) {
 	}
 }
 
+// requeueStale requeues and releases id when its launch was cut off before recording a job.
+func requeueStale(root, id string) {
+	at, ok := worktree.FailureClaimTime(root, id)
+	if !ok || time.Since(at) <= launchStale {
+		return
+	}
+	holder, _ := worktree.FailureHolder(root, id)
+	if worktree.SetFailureJob(root, id, worktree.JobQueued, "") == nil {
+		_ = worktree.ReleaseFailure(root, id, holder)
+	}
+}
+
 // gitTimeout bounds the worktree create the queue runs outside the background job.
-const gitTimeout = 30 * time.Second
+const (
+	gitTimeout  = 30 * time.Second
+	launchStale = 15 * time.Minute // a running record with no job id this long after its claim was cut off
+)
 
 // fileLostDispatches files each lost dispatch record written since the last scan once, unless recs already hold it.
 func fileLostDispatches(root string, recs []worktree.Failure) {
@@ -96,13 +115,13 @@ func startLane(repo, lane, brief string, argv []string) (dir, job string, preLau
 	out, err = cmd.Output()
 	m := jobStartedRe.FindSubmatch(out)
 	if m == nil && err != nil { // background ask prints "job <id> started" before detaching: none means no worker
-		return dir, "", true, fmt.Errorf("agents ask --background: %w", err)
+		return dir, "", true, fmt.Errorf("agents dispatch --background: %w", err)
 	}
 	if m == nil {
-		return dir, "", false, fmt.Errorf("agents ask --background: exit 0 but no job id in %q", out)
+		return dir, "", false, fmt.Errorf("agents dispatch --background: exit 0 but no job id in %q", out)
 	}
 	if job = string(m[1]); job == "" {
-		return dir, "", false, fmt.Errorf("agents ask --background: no job id in %q", out)
+		return dir, "", false, fmt.Errorf("agents dispatch --background: no job id in %q", out)
 	}
 	return dir, job, false, nil
 }
@@ -178,7 +197,7 @@ func reserveFailure(root, id string) error {
 // runFailureJob claims f, makes a lane for it and starts the background job there, recording the job id.
 func runFailureJob(root string, f worktree.Failure, session string, dry bool) int {
 	brief, lane := queueBrief(f), "fail-"+f.ID
-	argv := []string{"agents", "ask", "--background", "--tools", "--overlay", queueOverlay, "-"}
+	argv := []string{"agents", "dispatch", "--background", "--overlay", queueOverlay, "-"}
 	if dry {
 		fmt.Printf("lane: claude-code worktree create %s\ncommand: claude-code %s  (cwd: the lane)\nbrief:\n%s", lane, textutil.ShellJoin(argv), brief)
 		return 0
