@@ -679,6 +679,9 @@ func runConfigureModels(ctx context.Context, args []string, streams IO) int {
 	if code := checkTextJSON(streams, "configure models", pos, a.format); code != -1 {
 		return code
 	}
+	if a.check {
+		return runConfigureModelsCheck(ctx, a, streams)
+	}
 	store, done := optionalVault(ctx)
 	defer done()
 	report, err := buildModelsReport(store)

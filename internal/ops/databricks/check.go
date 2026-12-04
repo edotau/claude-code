@@ -32,19 +32,20 @@ type AuthStatus struct {
 
 // ProfileCheck holds the credential health and serving-endpoint summary for one Databricks profile.
 type ProfileCheck struct {
-	Profile        route.ProfileID     `json:"profile"`
-	Login          route.LoginID       `json:"login"`
-	Host           string              `json:"host,omitempty"`
-	Auth           reach.AuthKind      `json:"auth"`
-	Health         reach.LoginHealth   `json:"health"`
-	SP             AuthStatus          `json:"sp"`
-	UserOAuth      AuthStatus          `json:"user_oauth"`
-	TotalEndpoints int                 `json:"total_endpoints"`
-	ReadyEndpoints int                 `json:"ready_endpoints"`
-	Models         []reach.ServedModel `json:"models,omitempty"`
-	Cached         bool                `json:"cached,omitempty"`
-	CheckedAt      time.Time           `json:"checked_at"`
-	Error          string              `json:"error,omitempty"`
+	Account        reach.AccountBinding `json:"account"`
+	Profile        route.ProfileID      `json:"profile"`
+	Login          route.LoginID        `json:"login"`
+	Host           string               `json:"host,omitempty"`
+	Auth           reach.AuthKind       `json:"auth"`
+	Health         reach.LoginHealth    `json:"health"`
+	SP             AuthStatus           `json:"sp"`
+	UserOAuth      AuthStatus           `json:"user_oauth"`
+	TotalEndpoints int                  `json:"total_endpoints"`
+	ReadyEndpoints int                  `json:"ready_endpoints"`
+	Models         []reach.ServedModel  `json:"models,omitempty"`
+	Cached         bool                 `json:"cached,omitempty"`
+	CheckedAt      time.Time            `json:"checked_at"`
+	Error          string               `json:"error,omitempty"`
 }
 
 // CheckReport wraps a slice of profile checks in a versioned JSON envelope.
@@ -108,6 +109,19 @@ func CheckProfile(
 
 	bearer, activeStatus := selectBearer(ctx, acq, prov, prof, spTok, spStatus, oauthTok, oauthStatus)
 	res.Health = activeStatus.Health
+	res.Account = reach.AccountBinding{
+		Provider: route.ProviderDatabricks,
+		Profile:  prof.ID,
+		HostURL:  host,
+		Auth: reach.AccountAuth{
+			Kind:      prof.Auth,
+			Health:    activeStatus.Health,
+			Source:    activeStatus.Source,
+			Identity:  activeStatus.Identity,
+			ExpiresAt: activeStatus.ExpiresAt,
+			Error:     activeStatus.Error,
+		},
+	}
 	if bearer == "" {
 		res.Error = activeStatus.Error
 		applyCachedModels(&res, servedCache, now)

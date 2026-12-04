@@ -87,6 +87,7 @@ type resolveFlags struct {
 	format    string
 	vaultPath string
 	direct    bool
+	verbose   bool
 }
 
 func runGatewayResolve(ctx context.Context, args []string, streams IO) int {
@@ -100,13 +101,8 @@ func runGatewayResolve(ctx context.Context, args []string, streams IO) int {
 		paintUsage(streams.Err, printGatewayResolveUsage)
 		return ExitUsage
 	}
-	in, err := loadPickInput(ctx, pos[0], rf)
-	if err != nil {
-		fmt.Fprintf(streams.Err, "claude-code gateway resolve: %v\n", err)
-		return ExitRuntime
-	}
-	plan, planErr := pick.Plan(in)
-	return renderRoutePlan(streams, plan, planErr, rf.format)
+	plan, planErr := planOrWiden(ctx, route.AgentID(pos[0]), rf)
+	return renderRoutePlan(streams, plan, planErr, rf.format, rf.verbose)
 }
 
 // gatewayView is the bare-gateway JSON shape: the resolved plan plus the proxy daemon status line.
@@ -188,6 +184,7 @@ func newResolveFlagSet(name string, rf *resolveFlags) *flag.FlagSet {
 	fs.StringVar(&rf.format, "format", "text", "output format (text|json)")
 	fs.StringVar(&rf.vaultPath, "vault", "", "vault database path")
 	fs.BoolVar(&rf.direct, "direct", false, "require direct credential exposure")
+	fs.BoolVar(&rf.verbose, "verbose", false, "list every skipped candidate route")
 	return fs
 }
 
@@ -409,18 +406,32 @@ func appendProviderCells(
 		}
 		modelIDs := modelsForProvider(spec, served[login], cat)
 		byWire := groupModelsByWire(spec, modelIDs, cat)
+		requireServed := spec.ID == route.ProviderDatabricks && len(served[login]) > 0
 		for _, agent := range agentsForProvider(spec.ID) {
 			if filter.agent != "" && agent != filter.agent {
 				continue
 			}
-			for _, runner := range runnersFor(agent, spec.ID) {
-				for _, wg := range byWire {
-					cells = append(cells, inventory.CellSpec{
-						Agent: agent, Provider: spec.ID, Profile: prof.ID, Login: login,
-						Wire: wg.wire, Runner: runner, Direct: spec.Surface == route.SurfaceDirect, Models: wg.models,
-					})
-				}
+			cells = appendAgentCells(cells, spec, prof, login, agent, byWire, cat, requireServed)
+		}
+	}
+	return cells
+}
+
+func appendAgentCells(
+	cells []inventory.CellSpec, spec registry.ProviderSpec, prof registry.ProfileSpec,
+	login route.LoginID, agent route.AgentID, byWire []wireGroup, cat *models.Catalog, requireServed bool,
+) []inventory.CellSpec {
+	for _, runner := range runnersFor(agent, spec.ID) {
+		for _, wg := range byWire {
+			eligible := filterModelsForAgent(agent, runner, wg.models, cat)
+			if len(eligible) == 0 {
+				continue
 			}
+			cells = append(cells, inventory.CellSpec{
+				Agent: agent, Provider: spec.ID, Profile: prof.ID, Login: login,
+				Wire: wg.wire, Runner: runner, Direct: spec.Surface == route.SurfaceDirect,
+				Models: eligible, RequireServed: requireServed,
+			})
 		}
 	}
 	return cells
@@ -482,6 +493,9 @@ func modelsForProvider(spec registry.ProviderSpec, listed []reach.ServedModel, c
 	if len(listed) > 0 {
 		out := make([]route.ModelID, 0, len(listed))
 		for _, m := range listed {
+			if !m.Ready || !chatWireEligible(spec.ID, m.Wire) {
+				continue
+			}
 			out = append(out, registry.CatalogModel(spec, m.ID))
 		}
 		return out
@@ -540,7 +554,7 @@ func wireForProvider(spec registry.ProviderSpec) route.Wire {
 	return route.WireOpenAI
 }
 
-func renderRoutePlan(streams IO, plan route.RoutePlan, planErr error, format string) int {
+func renderRoutePlan(streams IO, plan route.RoutePlan, planErr error, format string, verbose bool) int {
 	if format == "json" {
 		if code := writeJSONExit(streams, plan); code != ExitOK {
 			return code
@@ -550,20 +564,27 @@ func renderRoutePlan(streams IO, plan route.RoutePlan, planErr error, format str
 		}
 		return ExitOK
 	}
-	formatRoutePlanText(streams.Out, plan)
+	formatRoutePlanText(streams.Out, plan, verbose)
 	if planErr != nil || len(plan.Hops) == 0 {
 		return ExitRuntime
 	}
 	return ExitOK
 }
 
-func formatRoutePlanText(w io.Writer, plan route.RoutePlan) {
+func formatRoutePlanText(w io.Writer, plan route.RoutePlan, verbose bool) {
 	req := plan.Request.Overlay
 	fmt.Fprintf(w, "agent: %s  hops: %d  skipped: %d\n", req.Agent, len(plan.Hops), len(plan.Skipped))
 	if plan.Reason != "" {
 		fmt.Fprintf(w, "reason: %s\n", truncate80(plan.Reason, 70))
 	}
 	formatRouteHopsText(w, plan.Hops)
+	if len(plan.Skipped) == 0 {
+		return
+	}
+	if !verbose {
+		fmt.Fprintf(w, "  skipped (%s)  pass --verbose to list\n", summarizeSkips(plan.Skipped))
+		return
+	}
 	for _, skip := range plan.Skipped {
 		target := string(skip.Route)
 		if target == "" {

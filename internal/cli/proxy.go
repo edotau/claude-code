@@ -339,11 +339,21 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	return plan, nil
 }
 
-// planOrWiden re-plans a model the launch profile does not serve (/model fable on Databricks) on any provider.
+// planOrWiden widens a model unserved on the pinned provider (e.g. fable on Databricks) to native or any provider.
 func planOrWiden(ctx context.Context, agent route.AgentID, rf resolveFlags) (route.RoutePlan, error) {
 	plan, err := planCall(ctx, agent, rf)
-	if !errors.Is(err, models.ErrUnserved) || rf.model == "" || rf.profile == "" {
+	if len(plan.Hops) > 0 || rf.model == "" || rf.fallback != "" {
 		return plan, err
+	}
+	if !errors.Is(err, models.ErrUnserved) && rf.provider != "" {
+		return plan, err
+	}
+	if native := nativeProviderFor(agent); native != "" {
+		nRF := rf
+		nRF.provider, nRF.profile = string(native), ""
+		if wider, werr := planCall(ctx, agent, nRF); werr == nil && len(wider.Hops) > 0 {
+			return wider, nil
+		}
 	}
 	// The agent pin may name the launch provider too, so only the all-providers fallback reaches the model's own.
 	rf.provider, rf.profile, rf.fallback = "", "", string(route.FallbackAll)
@@ -351,6 +361,19 @@ func planOrWiden(ctx context.Context, agent route.AgentID, rf resolveFlags) (rou
 		return wider, nil
 	}
 	return plan, err
+}
+
+func nativeProviderFor(agent route.AgentID) route.ProviderID {
+	switch agent {
+	case route.AgentClaude:
+		return route.ProviderAnthropic
+	case route.AgentCodex:
+		return route.ProviderOpenAI
+	case route.AgentGemini:
+		return route.ProviderGoogle
+	default:
+		return ""
+	}
 }
 
 func planCall(ctx context.Context, agent route.AgentID, rf resolveFlags) (route.RoutePlan, error) {

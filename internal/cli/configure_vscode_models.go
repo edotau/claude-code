@@ -16,10 +16,11 @@ type vscodeModelsResponse struct {
 }
 
 type vscodeProfileModels struct {
-	Profile string              `json:"profile"`
-	Host    string              `json:"host"`
-	Base    string              `json:"base"`
-	Models  []vscodeModelRecord `json:"models"`
+	Account reach.AccountBinding `json:"account"`
+	Profile string               `json:"profile"`
+	Host    string               `json:"host"`
+	Base    string               `json:"base"`
+	Models  []vscodeModelRecord  `json:"models"`
 }
 
 type vscodeModelRecord struct {
@@ -53,6 +54,7 @@ func runConfigureVSCodeModels(ctx context.Context, streams IO) int {
 		}
 		prof := string(ch.Profile)
 		out.Profiles = append(out.Profiles, vscodeProfileModels{
+			Account: ch.Account,
 			Profile: prof,
 			Host:    ch.Host,
 			Base:    "http://" + addr + "/p/" + prof,

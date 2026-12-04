@@ -95,6 +95,13 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	if err != nil {
 		return nil, &CallError{Kind: ErrAuth, Reason: "no_credential", Login: t.Login, Model: t.Model, Cause: err}
 	}
+	targetHost := profile.WorkspaceHost
+	if targetHost == "" {
+		targetHost = profile.BaseURL
+	}
+	if err := token.VerifyBinding(provider.ID, profile.ID, targetHost); err != nil {
+		return nil, &CallError{Kind: ErrAuth, Reason: "binding_mismatch", Login: t.Login, Model: t.Model, Cause: err}
+	}
 	base, err := registry.Endpoint(t, provider, profile)
 	endpoint := base + WirePath(t.Wire, t.Model, req.Stream)
 	if err != nil {

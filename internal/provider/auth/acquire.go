@@ -64,6 +64,19 @@ type Token struct {
 	Source     string
 	Identity   string
 	Exposure   reach.Exposure
+	Binding    reach.AccountBinding
+}
+
+// VerifyBinding ensures a bound token matches its target provider, profile, and host URL before send.
+func (t Token) VerifyBinding(provider route.ProviderID, profile route.ProfileID, hostURL string) error {
+	if t.Binding.Provider == "" && t.Binding.Profile == "" {
+		return nil
+	}
+	if !t.Binding.Matches(provider, profile, hostURL) {
+		return fmt.Errorf("auth: token bound to %s/%s (%s) cannot be used for %s/%s (%s)",
+			t.Binding.Provider, t.Binding.Profile, t.Binding.HostURL, provider, profile, hostURL)
+	}
+	return nil
 }
 
 // Valid reports whether the token outlives now by more than skew; a zero ExpiresAt never expires.
@@ -116,19 +129,46 @@ func (a *Acquirer) Acquire(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
 	profile = withParent(provider, profile)
+	var tok Token
+	var err error
 	switch profile.Auth {
 	case reach.AuthNone:
-		return Token{Source: SourceNone, Exposure: reach.ExposureNone}, nil
+		tok = Token{Source: SourceNone, Exposure: reach.ExposureNone}
 	case reach.AuthKey, reach.AuthPAT:
-		return a.static(ctx, provider, profile)
+		tok, err = a.static(ctx, provider, profile)
 	case reach.AuthM2M:
-		return a.m2m(ctx, provider, profile)
+		tok, err = a.m2m(ctx, provider, profile)
 	case reach.AuthOAuth:
-		return a.oauthOrM2M(ctx, provider, profile)
+		tok, err = a.oauthOrM2M(ctx, provider, profile)
 	case reach.AuthCLI:
-		return a.cli(ctx, provider, profile)
+		tok, err = a.cli(ctx, provider, profile)
+	default:
+		return Token{}, fmt.Errorf("auth: %s: unknown auth kind %q", profile.Login(), profile.Auth)
 	}
-	return Token{}, fmt.Errorf("auth: %s: unknown auth kind %q", profile.Login(), profile.Auth)
+	if err != nil {
+		return tok, err
+	}
+	tok.Binding = buildTokenBinding(profile, tok)
+	return tok, nil
+}
+
+func buildTokenBinding(profile registry.ProfileSpec, tok Token) reach.AccountBinding {
+	host := strings.TrimSpace(profile.WorkspaceHost)
+	if host == "" {
+		host = strings.TrimSpace(profile.BaseURL)
+	}
+	return reach.AccountBinding{
+		Provider: profile.Provider,
+		Profile:  profile.ID,
+		HostURL:  host,
+		Auth: reach.AccountAuth{
+			Kind:      profile.Auth,
+			Health:    reach.HealthOK,
+			Source:    tok.Source,
+			Identity:  tok.Identity,
+			ExpiresAt: tok.ExpiresAt,
+		},
+	}
 }
 
 // oauthOrM2M falls back to the workspace's service principal when the user login cannot refresh (off VPN, lapsed).
