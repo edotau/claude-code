@@ -1,0 +1,195 @@
+package extract
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/build"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/graph"
+)
+
+func ScanImports(ctx context.Context, root string, ignore []string, includeTests bool) (ImportScan, error) {
+	module, err := ReadModule(root)
+	if err != nil {
+		return ImportScan{}, err
+	}
+	files, truncated, err := ListFiles(ctx, root, ignore, 0)
+	result := ImportScan{Module: module, Complete: err == nil && !truncated}
+	if err != nil {
+		return result, err
+	}
+	nested := nestedModules(files)
+	var failures []error
+	for _, rel := range files {
+		if err := ctx.Err(); err != nil {
+			result.Complete = false
+			return result, err
+		}
+		if !scanGoPath(rel, includeTests) || inNestedModule(rel, nested) {
+			continue
+		}
+		facts, included, err := scanImportFile(root, rel, module)
+		if err != nil {
+			result.Complete = false
+			failures = append(failures, err)
+		}
+		if included {
+			appendImportFacts(&result, facts)
+		}
+	}
+	result.Packages = sortedNodes(result.Packages)
+	result.ExtPackages = sortedNodes(result.ExtPackages)
+	result.Imports = sortedEdges(result.Imports)
+	result.PkgEdges = rollupImports(result.Imports)
+	return result, errors.Join(failures...)
+}
+
+func scanGoPath(rel string, includeTests bool) bool {
+	if !strings.HasSuffix(rel, ".go") || (!includeTests && strings.HasSuffix(rel, "_test.go")) {
+		return false
+	}
+	for part := range strings.SplitSeq(rel, "/") {
+		if part == "testdata" || strings.HasPrefix(part, "_") || strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	return true
+}
+
+func nestedModules(files []string) []string {
+	var dirs []string
+	for _, file := range files {
+		if path.Base(file) == "go.mod" && file != "go.mod" {
+			dirs = append(dirs, path.Dir(file)+"/")
+		}
+	}
+	return dirs
+}
+
+func inNestedModule(rel string, dirs []string) bool {
+	for _, dir := range dirs {
+		if strings.HasPrefix(rel, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+func scanImportFile(root, rel, module string) (FileFacts, bool, error) {
+	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return FileFacts{}, false, fmt.Errorf("read %s: %w", rel, err)
+	}
+	match, err := matchBuildContext(rel, src)
+	if err != nil {
+		return FileFacts{}, false, fmt.Errorf("build constraints in %s: %w", rel, err)
+	}
+	if !match {
+		return FileFacts{}, false, nil
+	}
+	g, err := parseGo(rel, module, src)
+	if g.ast == nil {
+		return g.facts, false, err
+	}
+	if !build.Default.CgoEnabled && importsC(g.ast) {
+		return FileFacts{}, false, nil
+	}
+	goImports(&g.facts, g.set, g.ast, module, "")
+	g.facts.Symbols = shapeSymbols(g.decls)
+	return g.facts, true, err
+}
+
+func shapeSymbols(decls []goDecl) []graph.Node {
+	var symbols []graph.Node
+	for _, decl := range decls {
+		// Interface members are not top-level methods for a layer's declaration-shape policy.
+		if _, member := decl.node.(*ast.Field); !member {
+			symbols = append(symbols, decl.sym)
+		}
+	}
+	return symbols
+}
+
+func importsC(f *ast.File) bool {
+	for _, imp := range f.Imports {
+		if imp.Path.Value == `"C"` || imp.Path.Value == "`C`" {
+			return true
+		}
+	}
+	return false
+}
+
+func appendImportFacts(scan *ImportScan, f FileFacts) {
+	scan.Files = append(scan.Files, f.File)
+	if f.Pkg != nil {
+		scan.Packages = append(scan.Packages, *f.Pkg)
+	}
+	scan.ExtPackages = append(scan.ExtPackages, f.ExtPackages...)
+	scan.Symbols = append(scan.Symbols, f.Symbols...)
+	scan.Quality = append(scan.Quality, f.Quality...)
+	scan.BlankImports = append(scan.BlankImports, f.BlankImports...)
+	for _, edge := range f.Edges {
+		if edge.Kind == graph.EdgeImports {
+			scan.Imports = append(scan.Imports, edge)
+		}
+	}
+}
+
+type importKey struct {
+	from, to graph.NodeID
+	test     bool
+}
+
+type importRollup struct {
+	edge  graph.PkgEdge
+	files map[string]bool
+}
+
+func rollupImports(edges []graph.Edge) []graph.PkgEdge {
+	rollups := make(map[importKey]*importRollup)
+	for _, edge := range edges {
+		if edge.To.Prefix() != "pkg" {
+			continue
+		}
+		from := graph.NodeID("pkg:" + path.Dir(edge.File))
+		key := importKey{from, edge.To, edge.IsTest}
+		r := rollups[key]
+		if r == nil {
+			r = &importRollup{edge: graph.PkgEdge{From: from, To: edge.To, IsTest: edge.IsTest},
+				files: make(map[string]bool)}
+			rollups[key] = r
+		}
+		r.edge.Sites += max(1, edge.Count)
+		r.files[edge.File] = true
+	}
+	var result []graph.PkgEdge
+	for _, r := range rollups {
+		r.edge.Files = len(r.files)
+		result = append(result, r.edge)
+	}
+	slices.SortFunc(result, comparePkgEdges)
+	return result
+}
+
+func comparePkgEdges(a, b graph.PkgEdge) int {
+	if c := strings.Compare(string(a.From), string(b.From)); c != 0 {
+		return c
+	}
+	if c := strings.Compare(string(a.To), string(b.To)); c != 0 {
+		return c
+	}
+	if a.IsTest == b.IsTest {
+		return 0
+	}
+	if a.IsTest {
+		return 1
+	}
+	return -1
+}

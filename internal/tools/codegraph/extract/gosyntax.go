@@ -1,0 +1,399 @@
+package extract
+
+import (
+	"context"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/graph"
+)
+
+type GoExtractor struct{}
+
+func NewGoExtractor() *GoExtractor            { return &GoExtractor{} }
+func (*GoExtractor) Lang() graph.Lang         { return graph.LangGo }
+func (*GoExtractor) Supports(rel string) bool { return strings.HasSuffix(rel, ".go") }
+
+type goDecl struct {
+	node ast.Node
+	name *ast.Ident
+	sym  graph.Node
+}
+
+type goFile struct {
+	facts FileFacts
+	set   *token.FileSet
+	ast   *ast.File
+	decls []goDecl
+}
+
+func (*GoExtractor) Extract(ctx context.Context, root, rel, module string, src []byte) (FileFacts, error) {
+	if err := ctx.Err(); err != nil {
+		return FileFacts{}, err
+	}
+	g, err := parseGo(rel, module, src)
+	if g.ast == nil {
+		return g.facts, err
+	}
+	aliases := goImports(&g.facts, g.set, g.ast, module, root)
+	candidates, candidateErr := packageCandidates(ctx, root, rel, module, g)
+	if candidateErr != nil {
+		return g.facts, candidateErr
+	}
+	for _, decl := range g.decls {
+		walkSyntax(&g, decl, aliases, candidates, module)
+	}
+	g.facts.Edges = coalescedEdges(g.facts.Edges)
+	return g.facts, err
+}
+
+func parseGo(rel, module string, src []byte) (goFile, error) {
+	g := goFile{facts: newFacts(rel, src, graph.LangGo, module), set: token.NewFileSet()}
+	f, err := parser.ParseFile(g.set, rel, src, parser.ParseComments|parser.AllErrors)
+	g.ast = f
+	g.facts.Unparsed = err != nil
+	g.facts.File.Generated = generatedSource(src)
+	if f == nil {
+		return g, err
+	}
+	g.facts.Pkg.Name = strings.TrimSuffix(f.Name.Name, "_test")
+	g.facts.File.IsTest = g.facts.File.IsTest || strings.HasSuffix(f.Name.Name, "_test")
+	g.facts.Edges = append(g.facts.Edges, factEdge(&g.facts, g.facts.Pkg.ID, g.facts.File.ID, graph.EdgeDeclares, 1))
+	g.decls = goDeclarations(&g.facts, g.set, f)
+	g.facts.Quality = AnalyzeGoQuality(rel, g.set, f, g.facts.File.Lines, g.facts.File.IsTest)
+	return g, err
+}
+
+func generatedSource(src []byte) bool {
+	pattern := regexp.MustCompile(`(?m)^// Code generated .* DO NOT EDIT\.$`)
+	return pattern.Match(src)
+}
+
+func goDeclarations(facts *FileFacts, set *token.FileSet, f *ast.File) []goDecl {
+	var decls []goDecl
+	for _, decl := range f.Decls {
+		switch d := decl.(type) {
+		case *ast.FuncDecl:
+			recv, kind := "", graph.SymFunc
+			if d.Recv != nil && len(d.Recv.List) > 0 {
+				recv, kind = receiverName(d.Recv.List[0].Type), graph.SymMethod
+			}
+			decls = appendGoDecl(decls, facts, set, d, d.Name, recv, kind, d.Pos())
+		case *ast.GenDecl:
+			decls = generalDeclarations(decls, facts, set, d)
+		}
+	}
+	return decls
+}
+
+func generalDeclarations(decls []goDecl, f *FileFacts, set *token.FileSet, d *ast.GenDecl) []goDecl {
+	for _, spec := range d.Specs {
+		start := spec.Pos()
+		if !d.Lparen.IsValid() {
+			start = d.Pos()
+		}
+		switch s := spec.(type) {
+		case *ast.TypeSpec:
+			kind := graph.SymType
+			iface, ok := s.Type.(*ast.InterfaceType)
+			if ok {
+				kind = graph.SymInterface
+			}
+			decls = appendGoDecl(decls, f, set, s, s.Name, "", kind, start)
+			if ok && s.Name.Name != "_" {
+				decls = interfaceDeclarations(decls, f, set, s.Name.Name, iface)
+			}
+		case *ast.ValueSpec:
+			kind := graph.SymVar
+			if d.Tok == token.CONST {
+				kind = graph.SymConst
+			}
+			for _, name := range s.Names {
+				decls = appendGoDecl(decls, f, set, s, name, "", kind, start)
+			}
+		}
+	}
+	return decls
+}
+
+func interfaceDeclarations(decls []goDecl, f *FileFacts, set *token.FileSet, recv string, iface *ast.InterfaceType) []goDecl {
+	for _, field := range iface.Methods.List {
+		for _, name := range field.Names {
+			decls = appendGoDecl(decls, f, set, field, name, recv, graph.SymMethod, field.Pos())
+		}
+	}
+	return decls
+}
+
+func appendGoDecl(decls []goDecl, f *FileFacts, set *token.FileSet, n ast.Node,
+	name *ast.Ident, recv string, kind graph.SymbolKind, start token.Pos) []goDecl {
+	if name.Name == "_" {
+		return decls
+	}
+	sym := addSymbol(f, name.Name, recv, kind, sourceLine(set, start), sourceEnd(set, n))
+	sym.Exported = ast.IsExported(name.Name)
+	f.Symbols[len(f.Symbols)-1] = sym
+	return append(decls, goDecl{node: n, name: name, sym: sym})
+}
+
+func receiverName(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.Ident:
+		return e.Name
+	case *ast.StarExpr:
+		return receiverName(e.X)
+	case *ast.IndexExpr:
+		return receiverName(e.X)
+	case *ast.IndexListExpr:
+		return receiverName(e.X)
+	case *ast.ParenExpr:
+		return receiverName(e.X)
+	}
+	return ""
+}
+
+func goImports(f *FileFacts, set *token.FileSet, file *ast.File, module, root string) map[string]string {
+	aliases := make(map[string]string)
+	for _, spec := range file.Imports {
+		imp, err := strconv.Unquote(spec.Path.Value)
+		if err != nil || imp == "C" {
+			continue
+		}
+		origin := OriginForImport(imp, module)
+		target := graph.NodeID("ext:" + imp)
+		if origin == graph.OriginLocal {
+			target = graph.NodeID("pkg:" + importDir(imp, module))
+		} else {
+			f.ExtPackages = append(f.ExtPackages, externalPackage(imp, graph.LangGo, origin))
+		}
+		line := sourceLine(set, spec.Pos())
+		f.Edges = append(f.Edges, factEdge(f, f.File.ID, target, graph.EdgeImports, line))
+		alias := importAlias(root, imp, module)
+		if spec.Name != nil {
+			alias = spec.Name.Name
+		}
+		if alias == "_" && origin == graph.OriginLocal {
+			f.BlankImports = append(f.BlankImports, BlankImport{FromPkg: f.Pkg.Path,
+				ToPkg: importDir(imp, module), File: f.File.Path, Line: line, IsTest: f.File.IsTest})
+		}
+		if alias != "_" && alias != "." {
+			aliases[alias] = imp
+		}
+	}
+	f.ExtPackages = sortedNodes(f.ExtPackages)
+	return aliases
+}
+
+func importAlias(root, imp, module string) string {
+	base := path.Base(imp)
+	if strings.HasPrefix(base, "v") {
+		if _, err := strconv.Atoi(base[1:]); err == nil {
+			base = path.Base(path.Dir(imp))
+		}
+	}
+	if root == "" || OriginForImport(imp, module) != graph.OriginLocal {
+		return base
+	}
+	dir := filepath.Join(root, filepath.FromSlash(importDir(imp, module)))
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, entry.Name()), nil, parser.PackageClauseOnly)
+		if err == nil {
+			return f.Name.Name
+		}
+	}
+	return base
+}
+
+func packageCandidates(ctx context.Context, root, rel, module string, current goFile) (map[string][]graph.Node, error) {
+	nodes := append([]graph.Node(nil), current.facts.Symbols...)
+	if root == "" {
+		return candidateIndex(nodes), nil
+	}
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(path.Dir(rel))))
+	if os.IsNotExist(err) {
+		return candidateIndex(nodes), nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list Go siblings: %w", err)
+	}
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		other := path.Join(path.Dir(rel), entry.Name())
+		if entry.IsDir() || other == rel || !scanGoPath(other, current.facts.File.IsTest) {
+			continue
+		}
+		nodes = append(nodes, siblingSymbols(root, other, module, current.ast.Name.Name)...)
+	}
+	return candidateIndex(nodes), nil
+}
+
+func siblingSymbols(root, rel, module, pkgName string) []graph.Node {
+	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil || !MatchBuildContext(rel, src) {
+		return nil
+	}
+	g, _ := parseGo(rel, module, src)
+	if g.ast == nil || g.ast.Name.Name != pkgName {
+		return nil
+	}
+	return g.facts.Symbols
+}
+
+func candidateIndex(nodes []graph.Node) map[string][]graph.Node {
+	index := make(map[string][]graph.Node)
+	for _, node := range sortedNodes(nodes) {
+		index[node.Name] = append(index[node.Name], node)
+	}
+	return index
+}
+
+type syntaxWalk struct {
+	g          *goFile
+	decl       goDecl
+	aliases    map[string]string
+	candidates map[string][]graph.Node
+	module     string
+	skip       map[*ast.Ident]bool
+}
+
+func walkSyntax(g *goFile, decl goDecl, aliases map[string]string, candidates map[string][]graph.Node, module string) {
+	w := syntaxWalk{g: g, decl: decl, aliases: aliases, candidates: candidates, module: module,
+		skip: make(map[*ast.Ident]bool)}
+	ast.Inspect(decl.node, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.CallExpr:
+			w.call(n)
+		case *ast.SelectorExpr:
+			w.selector(n)
+		case *ast.Ident:
+			w.identifier(n)
+		}
+		return true
+	})
+}
+
+func unwrapped(expr ast.Expr) ast.Expr {
+	switch e := expr.(type) {
+	case *ast.ParenExpr:
+		return unwrapped(e.X)
+	case *ast.IndexExpr:
+		return unwrapped(e.X)
+	case *ast.IndexListExpr:
+		return unwrapped(e.X)
+	}
+	return expr
+}
+
+func (w *syntaxWalk) call(call *ast.CallExpr) {
+	switch fun := unwrapped(call.Fun).(type) {
+	case *ast.Ident:
+		w.skip[fun] = true
+		if types.Universe.Lookup(fun.Name) != nil && fun.Obj == nil {
+			return
+		}
+		if !w.packageIdent(fun) {
+			w.g.facts.DroppedCalls++
+			return
+		}
+		w.emitCandidates(fun.Name, false, graph.EdgeCalls, fun.Pos())
+	case *ast.SelectorExpr:
+		w.skip[fun.Sel] = true
+		if w.qualified(fun, graph.EdgeCalls) {
+			return
+		}
+		w.emitCandidates(fun.Sel.Name, true, graph.EdgeCalls, fun.Sel.Pos())
+	case *ast.FuncLit:
+		// Literals have no separate symbol; traversal retains the enclosing declaration as owner.
+	default:
+		w.g.facts.DroppedCalls++
+	}
+}
+
+func (w *syntaxWalk) packageIdent(id *ast.Ident) bool {
+	if id.Obj == nil {
+		return true
+	}
+	return w.g.ast.Scope != nil && w.g.ast.Scope.Lookup(id.Name) == id.Obj
+}
+
+func (w *syntaxWalk) selector(sel *ast.SelectorExpr) {
+	if w.skip[sel.Sel] {
+		return
+	}
+	w.skip[sel.Sel] = true
+	if !w.qualified(sel, graph.EdgeReferences) {
+		w.emitCandidates(sel.Sel.Name, true, graph.EdgeReferences, sel.Sel.Pos())
+	}
+}
+
+func (w *syntaxWalk) identifier(id *ast.Ident) {
+	if w.skip[id] || id == w.decl.name || !w.packageIdent(id) {
+		return
+	}
+	if id.Obj != nil && id.Obj.Pos() == id.Pos() {
+		return
+	}
+	w.emitCandidates(id.Name, false, graph.EdgeReferences, id.Pos())
+}
+
+func (w *syntaxWalk) qualified(sel *ast.SelectorExpr, kind graph.EdgeKind) bool {
+	id, ok := sel.X.(*ast.Ident)
+	if !ok || id.Obj != nil || w.aliases[id.Name] == "" {
+		return false
+	}
+	w.skip[id] = true
+	imp := w.aliases[id.Name]
+	target, via := graph.NodeID("ext:"+imp), sel.Sel.Name
+	if OriginForImport(imp, w.module) == graph.OriginLocal {
+		target, via = graph.NodeID("sym:"+importDir(imp, w.module)+"."+sel.Sel.Name), ""
+	}
+	edge := factEdge(&w.g.facts, w.decl.sym.ID, target, kind, sourceLine(w.g.set, sel.Sel.Pos()))
+	edge.Via = via
+	w.g.facts.Edges = append(w.g.facts.Edges, edge)
+	return true
+}
+
+func syntaxCandidates(nodes []graph.Node, method bool) []graph.Node {
+	var candidates []graph.Node
+	for _, node := range nodes {
+		if (node.Recv != "") == method {
+			candidates = append(candidates, node)
+		}
+	}
+	return candidates
+}
+
+func (w *syntaxWalk) emitCandidates(name string, method bool, kind graph.EdgeKind, pos token.Pos) {
+	candidates := syntaxCandidates(w.candidates[name], method)
+	if len(candidates) == 0 || len(candidates) > 5 {
+		if kind == graph.EdgeCalls {
+			w.g.facts.DroppedCalls++
+		}
+		return
+	}
+	for _, node := range candidates {
+		edge := factEdge(&w.g.facts, w.decl.sym.ID, node.ID, kind, sourceLine(w.g.set, pos))
+		if kind == graph.EdgeCalls && (node.SymKind == graph.SymType || node.SymKind == graph.SymInterface) {
+			edge.Kind = graph.EdgeReferences
+		}
+		if len(candidates) > 1 {
+			edge.Tier = graph.TierAmbiguous
+		}
+		w.g.facts.Edges = append(w.g.facts.Edges, edge)
+	}
+}
