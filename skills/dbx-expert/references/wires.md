@@ -22,6 +22,9 @@ Listing: `GET /api/2.0/serving-endpoints` (one endpoint: `/<name>`). Per endpoin
 - codex: responses only (`wire_api = "responses"`).
 - copilot: BYOK to the proxy; the Responses wire (`wire_api`) only when the model's wire is Responses.
 - gemini (agy): `gemini/` for Gemini ids; every other family goes to `openai/`; Responses-only is refused.
+  agy takes one wire per process (`AGY_LLM_GATEWAY_WIRE_PROTOCOL`), so a non-Gemini launch (openai wire) lists only
+  that id; Gemini ids over `openai/` fail (spike 2026-12-03, `databricks-gemini-4-argon`: 400 INVALID_ARGUMENT,
+  unknown `reasoning_effort` in `generation_config`), so no mixed menu. A Gemini launch lists the served Gemini ids.
 - opencode: its menu splits Responses, native Claude and chat; each entry gets its own base.
 - pi: three providers, `dbx-claude` (anthropic), `dbx-gpt` (responses), `dbx-chat` (openai).
 
