@@ -1,0 +1,139 @@
+package pi
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/orch"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/fsx"
+)
+
+// providerName is the one provider models.json declares; the run has exactly one route.
+const providerName = "run"
+
+// noKey is the placeholder apiKey for an endpoint whose launch env carries no key variable.
+const noKey = "none"
+
+var piAPI = map[route.Wire]string{
+	route.WireAnthropic: "anthropic-messages",
+	route.WireOpenAI:    "openai-completions",
+	route.WireResponses: "openai-responses",
+	route.WireGemini:    "google-generative-ai",
+}
+
+// modelsJSON names the endpoint and the key variable by NAME; the key value never enters a file.
+func modelsJSON(r route.Resolved, keyEnv string) ([]byte, error) {
+	api, ok := piAPI[r.Wire]
+	if !ok {
+		return nil, fmt.Errorf("pi: wire %q has no Pi api", r.Wire)
+	}
+	if r.Endpoint == "" {
+		return nil, fmt.Errorf("pi: route %s has no endpoint", r.ID())
+	}
+	base := r.Endpoint
+	if r.Wire == route.WireGemini { // Pi sets an empty apiVersion when baseUrl is given
+		base = strings.TrimRight(base, "/") + "/v1beta"
+	}
+	key := noKey
+	if keyEnv != "" {
+		key = "$" + keyEnv
+	}
+	model := map[string]any{"id": string(r.Model), "reasoning": r.Effort != ""}
+	prov := map[string]any{"baseUrl": base, "api": api, "apiKey": key, "models": []any{model}}
+	return json.MarshalIndent(map[string]any{"providers": map[string]any{providerName: prov}}, "", " ")
+}
+
+// keyEnvName picks the credential variable's name from the launch env: the override, else the first key-like name.
+func keyEnvName(override string, env []string) string {
+	if override != "" {
+		return override
+	}
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		for _, suf := range []string{"_API_KEY", "_AUTH_TOKEN", "_TOKEN"} {
+			if strings.HasSuffix(name, suf) {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// writeRunDir makes the private agent directory holding this run's models.json.
+func writeRunDir(root string, models []byte) (string, error) {
+	dir, err := os.MkdirTemp(root, "pi-run-")
+	if err != nil {
+		return "", fmt.Errorf("pi: run dir: %w", err)
+	}
+	if err := fsx.WriteAtomic(filepath.Join(dir, "models.json"), models, 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("pi: write models.json: %w", err)
+	}
+	return dir, nil
+}
+
+// isolation is Pi's own lockdown: nothing discovered from the work dir or the user's home.
+var isolation = []string{"--no-context-files", "--no-mcp", "--no-approve", "--no-extensions", "--no-skills",
+	"--no-prompt-templates", "--no-themes"}
+
+// codeAbility returns the harness code-mode plan, if one is bound, as the strongest ask (code_only over code_mode).
+func codeAbility(plans []orch.AbilityPlan) (orch.Ability, bool) {
+	found, which := false, orch.AbilityCodeMode
+	for _, p := range plans {
+		if (p.Ability != orch.AbilityCodeMode && p.Ability != orch.AbilityCodeOnly) || (p.Used != orch.ViaHarness && p.Used != "") {
+			continue
+		}
+		found = true
+		if p.Ability == orch.AbilityCodeOnly {
+			which = orch.AbilityCodeOnly
+		}
+	}
+	return which, found
+}
+
+// resolveAbilities marks each harness code-mode plan applied or explains why not; others pass through unchanged.
+func resolveAbilities(plans []orch.AbilityPlan, ext string) []orch.AbilityPlan {
+	out := make([]orch.AbilityPlan, len(plans))
+	for i, p := range plans {
+		out[i] = p
+		if (p.Ability == orch.AbilityCodeMode || p.Ability == orch.AbilityCodeOnly) && (p.Used == orch.ViaHarness || p.Used == "") {
+			out[i].Applied, out[i].Reason = ext != "", ""
+			if ext == "" {
+				out[i].Reason = "code-mode extension path not configured for the pi driver"
+			}
+		}
+	}
+	return out
+}
+
+// buildArgv is the whole Pi command line; the prompt goes over RPC stdin, never argv.
+func (d *Driver) buildArgv(spec orch.LaunchSpec) []string {
+	argv := append([]string{"--mode", "rpc"}, isolation...)
+	argv = append(argv, "--provider", providerName, "--model", string(spec.Route.Model))
+	if spec.Route.Effort != "" {
+		argv = append(argv, "--thinking", string(spec.Route.Effort))
+	}
+	if spec.SessionID != "" && d.opts.SessionDir != "" {
+		argv = append(argv, "--session-dir", d.opts.SessionDir, "--session-id", spec.SessionID)
+	} else {
+		argv = append(argv, "--no-session")
+	}
+	if spec.SystemPrompt != "" {
+		argv = append(argv, "--append-system-prompt", spec.SystemPrompt)
+	}
+	code, bound := codeAbility(spec.Abilities)
+	switch {
+	case bound && d.opts.CodeModeExt != "":
+		argv = append(argv, "-e", d.opts.CodeModeExt)
+		if code == orch.AbilityCodeOnly {
+			argv = append(argv, "--no-builtin-tools")
+		}
+	case !spec.Tools:
+		argv = append(argv, "--no-tools")
+	}
+	return argv
+}

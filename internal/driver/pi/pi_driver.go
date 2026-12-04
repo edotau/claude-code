@@ -1,0 +1,105 @@
+// Package pi runs a route through the Pi coding agent over RPC; Pi is a runner, so the driver reports the agent it runs.
+package pi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/orch"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// Options tune one driver; every field may be empty.
+type Options struct {
+	CodeModeExt string        // path of the harness code-mode extension; empty leaves code-mode plans unapplied
+	HealthWait  time.Duration // how long Start waits for the endpoint to answer; 0 tries once
+	KeyEnv      string        // name of the credential variable in LaunchSpec.Env; empty picks the first key-like name
+	RunRoot     string        // parent of the private per-run directories; empty uses the system temp dir
+	SessionDir  string        // where a named session persists; empty runs every session ephemeral
+}
+
+// Driver launches Pi for one agent.
+type Driver struct {
+	agent route.AgentID
+	bin   string
+	opts  Options
+}
+
+var _ orch.Driver = (*Driver)(nil)
+
+// New builds a driver for agent that runs the Pi binary at bin.
+func New(agent route.AgentID, bin string, opts Options) (*Driver, error) {
+	if !agent.Valid() {
+		return nil, fmt.Errorf("pi: %q is not an agent", agent)
+	}
+	if bin == "" {
+		return nil, errors.New("pi: no binary path")
+	}
+	return &Driver{agent: agent, bin: bin, opts: opts}, nil
+}
+
+// Agent reports the agent Pi runs for, never pi.
+func (d *Driver) Agent() route.AgentID { return d.agent }
+
+// Runners reports the one runner this driver is.
+func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerPi} }
+
+// Abilities is empty: Pi is the runner of the harness's code-mode implementation, with no native feature.
+func (d *Driver) Abilities() []orch.AbilityRow { return nil }
+
+// Version runs `pi --version` and returns its trimmed first line.
+func (d *Driver) Version(ctx context.Context) (string, error) {
+	res, err := proc.Run(ctx, proc.Spec{Name: d.bin, Args: []string{"--version"}, Env: append(os.Environ(), "PI_OFFLINE=1")})
+	if err != nil {
+		return "", fmt.Errorf("pi version: %w", err)
+	}
+	out := strings.TrimSpace(string(res.Stdout))
+	if out == "" {
+		out = strings.TrimSpace(string(res.Stderr)) // some builds print the version on stderr
+	}
+	line, _, _ := strings.Cut(out, "\n")
+	return line, nil
+}
+
+// Start waits for the endpoint, writes the private agent dir and launches Pi; setup faults are errors, run faults
+// arrive in the Completion.
+func (d *Driver) Start(ctx context.Context, spec orch.LaunchSpec) (orch.SessionHandle, error) {
+	keyEnv := keyEnvName(d.opts.KeyEnv, spec.Env)
+	models, err := modelsJSON(spec.Route, keyEnv)
+	if err != nil {
+		return nil, err
+	}
+	if err := waitHealthy(ctx, spec.Route.Endpoint, d.opts.HealthWait); err != nil {
+		return d.failed(spec, status.ErrTransient, err.Error()), nil
+	}
+	dir, err := writeRunDir(d.opts.RunRoot, models)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(d.bin, d.buildArgv(spec)...)
+	cmd.Dir = spec.Workdir
+	cmd.Env = append(append([]string{}, spec.Env...), "PI_CODING_AGENT_DIR="+dir, "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1")
+	s, err := launch(ctx, cmd, dir, spec, resolveAbilities(spec.Abilities, d.opts.CodeModeExt))
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, err
+	}
+	return s, nil
+}
+
+// failed is a session that is already over, for a fault found before Pi started.
+func (d *Driver) failed(spec orch.LaunchSpec, kind status.ErrorKind, msg string) *session {
+	s := &session{events: make(chan orch.StreamMsg), done: make(chan struct{}), closed: make(chan struct{})}
+	s.comp = orch.Completion{Trace: spec.Trace, Status: status.DispatchFailed, ErrorKind: kind, Error: msg,
+		Route: spec.Route, Budget: spec.Budget, Abilities: resolveAbilities(spec.Abilities, d.opts.CodeModeExt), At: time.Now()}
+	close(s.events)
+	close(s.done)
+	return s
+}
