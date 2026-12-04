@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
@@ -405,7 +406,7 @@ func (p *planner) order(candidates []candidate) []candidate {
 		for _, c := range pending[:end] {
 			logins = append(logins, c.entry.Provider.Login(c.entry.Profile))
 		}
-		logins = preferSurfaceLogin(logins, pending[:end])
+		logins = p.preferSurfaceLogin(logins, pending[:end])
 		best := p.slots.PickLeastLoaded(logins)
 		index := 0
 		for i, c := range pending[:end] {
@@ -420,8 +421,10 @@ func (p *planner) order(candidates []candidate) []candidate {
 	return out
 }
 
-// PreferredProfile assigns each Group 2 surface (opencode, copilot, pi) a distinct profile slot dynamically.
-func PreferredProfile(profiles []route.ProfileID, agent route.AgentID, runner route.Runner) route.ProfileID {
+// PreferredProfile assigns each Group 2 surface (opencode, copilot, pi) a distinct workspace host slot dynamically.
+func PreferredProfile(
+	profiles []route.ProfileID, hosts map[route.ProfileID]string, agent route.AgentID, runner route.Runner,
+) route.ProfileID {
 	if len(profiles) == 0 {
 		return ""
 	}
@@ -429,10 +432,29 @@ func PreferredProfile(profiles []route.ProfileID, agent route.AgentID, runner ro
 	if slot < 0 {
 		return ""
 	}
-	sorted := slices.Clone(profiles)
-	slices.Sort(sorted)
-	sorted = slices.Compact(sorted)
-	return sorted[slot%len(sorted)]
+	distinct := primaryPerHost(profiles, hosts)
+	return distinct[slot%len(distinct)]
+}
+
+// primaryPerHost picks one canonical profile per distinct normalized host URL (shortest name, then lexical).
+func primaryPerHost(profiles []route.ProfileID, hosts map[route.ProfileID]string) []route.ProfileID {
+	byHost := make(map[string]route.ProfileID, len(profiles))
+	for _, p := range profiles {
+		key := strings.TrimRight(strings.ToLower(strings.TrimSpace(hosts[p])), "/")
+		if key == "" {
+			key = "profile:" + string(p)
+		}
+		cur, exists := byHost[key]
+		if !exists || len(p) < len(cur) || (len(p) == len(cur) && p < cur) {
+			byHost[key] = p
+		}
+	}
+	out := make([]route.ProfileID, 0, len(byHost))
+	for _, p := range byHost {
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func surfaceProfileSlot(agent route.AgentID, runner route.Runner) int {
@@ -449,17 +471,21 @@ func surfaceProfileSlot(agent route.AgentID, runner route.Runner) int {
 	}
 }
 
-func preferSurfaceLogin(logins []route.LoginID, tied []candidate) []route.LoginID {
+func (p *planner) preferSurfaceLogin(logins []route.LoginID, tied []candidate) []route.LoginID {
 	if len(tied) < 2 {
 		return logins
 	}
 	var dbxProfiles []route.ProfileID
+	hosts := map[route.ProfileID]string{}
 	for _, c := range tied {
 		if c.entry.Provider == route.ProviderDatabricks {
 			dbxProfiles = append(dbxProfiles, c.entry.Profile)
+			if st, ok := p.in.Inventory.Logins[c.entry.Provider.Login(c.entry.Profile)]; ok && st.HostURL != "" {
+				hosts[c.entry.Profile] = st.HostURL
+			}
 		}
 	}
-	pref := PreferredProfile(dbxProfiles, tied[0].entry.Agent, tied[0].entry.Runner)
+	pref := PreferredProfile(dbxProfiles, hosts, tied[0].entry.Agent, tied[0].entry.Runner)
 	if pref == "" {
 		return logins
 	}

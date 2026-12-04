@@ -20,6 +20,7 @@ type LoginState struct {
 	Login     route.LoginID                `json:"login"`
 	Provider  route.ProviderID             `json:"provider"`
 	Profile   route.ProfileID              `json:"profile"`
+	HostURL   string                       `json:"host_url,omitempty"`
 	Auth      AuthKind                     `json:"auth"`
 	Health    LoginHealth                  `json:"health"`
 	Identity  string                       `json:"identity,omitempty"`

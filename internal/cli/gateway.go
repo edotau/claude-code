@@ -366,6 +366,9 @@ func buildGatewayInventory(
 ) reach.Inventory {
 	stateStore := inventory.NewStateStore(filepath.Join(provStateDir, "login-state.json"))
 	logins, _ := stateStore.Load()
+	if logins == nil {
+		logins = map[route.LoginID]reach.LoginState{}
+	}
 	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
 
 	served := make(map[route.LoginID][]reach.ServedModel)
@@ -381,13 +384,14 @@ func buildGatewayInventory(
 		if len(profiles) == 0 {
 			profiles = []registry.ProfileSpec{spec.SelfProfile()}
 		}
-		cells = appendProviderCells(cells, served, spec, profiles, cat, cache, now, filter)
+		cells = appendProviderCells(cells, logins, served, spec, profiles, cat, cache, now, filter)
 	}
 	return inventory.Build(now, logins, served, cells)
 }
 
 func appendProviderCells(
 	cells []inventory.CellSpec,
+	logins map[route.LoginID]reach.LoginState,
 	served map[route.LoginID][]reach.ServedModel,
 	spec registry.ProviderSpec,
 	profiles []registry.ProfileSpec,
@@ -401,6 +405,7 @@ func appendProviderCells(
 			continue
 		}
 		login := spec.ID.Login(prof.ID)
+		stampLoginHost(logins, login, spec, prof)
 		if models, ok, _ := cache.Get(string(login), now); ok {
 			served[login] = models
 		}

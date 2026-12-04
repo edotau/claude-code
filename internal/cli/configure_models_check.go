@@ -9,9 +9,25 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 )
+
+func stampLoginHost(
+	logins map[route.LoginID]reach.LoginState, login route.LoginID, spec registry.ProviderSpec, prof registry.ProfileSpec,
+) {
+	host := firstNonEmpty(prof.WorkspaceHost, prof.BaseURL, spec.BaseURL)
+	if host == "" {
+		return
+	}
+	st, exists := logins[login]
+	if !exists {
+		st = reach.LoginState{Login: login, Provider: spec.ID, Profile: prof.ID, Auth: prof.Auth, Health: reach.HealthUnknown}
+	}
+	st.HostURL = host
+	logins[login] = st
+}
 
 // chatWireEligible drops non-chat endpoints (such as Databricks invocations endpoints) from chat model discovery.
 func chatWireEligible(provider route.ProviderID, w route.Wire) bool {
@@ -185,12 +201,17 @@ func summarizeAgentSurface(label, group string, agent route.AgentID, runner rout
 	slices.Sort(widen)
 	profiles := make([]string, 0, len(profSet))
 	profileIDs := make([]route.ProfileID, 0, len(profSet))
+	hosts := map[route.ProfileID]string{}
 	for p := range profSet {
+		pid := route.ProfileID(p)
 		profiles = append(profiles, p)
-		profileIDs = append(profileIDs, route.ProfileID(p))
+		profileIDs = append(profileIDs, pid)
+		if st, ok := inv.Logins[route.ProviderDatabricks.Login(pid)]; ok && st.HostURL != "" {
+			hosts[pid] = st.HostURL
+		}
 	}
 	slices.Sort(profiles)
-	pref := string(pick.PreferredProfile(profileIDs, agent, runner))
+	pref := string(pick.PreferredProfile(profileIDs, hosts, agent, runner))
 	return agentModelGroupSummary{
 		Target: label, Group: group, PreferredProfile: pref, DatabricksModels: len(dbxModels),
 		NativeModels: len(nativeModels), WidenModels: widen, Profiles: profiles,
