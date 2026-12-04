@@ -195,11 +195,54 @@ rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt;
 # =============================================================================
 # SETUP
 # =============================================================================
-.PHONY: bootstrap toolchain setup-env
-bootstrap:  ## Set up a fresh box: toolchain, install, doctor
-	@$(MAKE) toolchain
-	@$(MAKE) install
+.PHONY: bootstrap toolchain setup-env setup-vscode setup-codex
+bootstrap:  ## Full setup: toolchain, PATH, install, sync, themes, vscode, codex, proxy, doctor
+	@$(MAKE) --no-print-directory toolchain
+	@$(MAKE) --no-print-directory setup-env
+	@$(MAKE) --no-print-directory codesign-cert
+	@$(MAKE) --no-print-directory install
+	@$(RUN) agents sync --replace
+	@$(RUN) configure theme --apply
+	@$(MAKE) --no-print-directory setup-vscode
+	@$(MAKE) --no-print-directory setup-codex
+	@st="$$($(RUN) gateway proxy --status 2>&1)" || :; case "$$st" in *"not running"*) \
+		$(RUN) gateway proxy || echo -e "$(C_NOTE)proxy did not start (run: claude-code gateway proxy)" ;; esac
 	@$(RUN) doctor
+	@$(RUN) configure models --check || echo -e "$(C_NOTE)models check incomplete (sign in to providers, then re-run)"
+
+setup-vscode:  ## Link the databricks-models extension into existing VS Code extensions dirs
+	@pkg="$(CURDIR)/vscode/databricks-models/package.json"; [ -f "$$pkg" ] || { echo -e "$(C_NOTE)vscode skipped: missing $$pkg"; exit 0; }; \
+	id="$$(awk -F'"' '!p && /"publisher"/{p=$$4} !n && /"name"/{n=$$4} !v && /"version"/{v=$$4} END{if(p&&n&&v) printf "%s.%s-%s",p,n,v}' "$$pkg")"; \
+	[ -n "$$id" ] || { echo -e "$(C_NOTE)vscode skipped: could not read id from $$pkg"; exit 0; }; \
+	prefix="$${id%-*}-"; target="$(CURDIR)/vscode/databricks-models"; found=0; \
+	for d in "$$HOME/.vscode/extensions" "$$HOME/.vscode-insiders/extensions" "$$HOME/.vscode-server/extensions"; do \
+		[ -d "$$d" ] || continue; found=1; \
+		for old in "$$d/$$prefix"*; do [ -L "$$old" ] && [ "$$old" != "$$d/$$id" ] && rm -f "$$old"; done; \
+		if [ -L "$$d/$$id" ] && [ "$$(readlink "$$d/$$id")" = "$$target" ]; then \
+			echo -e "$(C_OK)vscode: $$d/$$id already linked"; continue; \
+		fi; \
+		if [ -e "$$d/$$id" ] && [ ! -L "$$d/$$id" ] && [ -z "$(FORCE_ON)" ]; then \
+			echo -e "$(C_NOTE)vscode: $$d/$$id exists (not a symlink; pass FORCE=1 to replace)"; continue; \
+		fi; \
+		rm -rf "$$d/$$id" && ln -s "$$target" "$$d/$$id" && echo -e "$(C_OK)vscode: linked $$d/$$id -> $$target"; \
+	done; \
+	[ "$$found" = 1 ] || echo -e "$(C_NOTE)vscode skipped: no VS Code extensions directory found"
+
+setup-codex:  ## Install the Codex app-server daemon package if missing and ensure it is running
+	@if ! command -v codex >/dev/null 2>&1; then echo -e "$(C_NOTE)codex skipped: codex not on PATH"; exit 0; fi; \
+	codex_home="$${CODEX_HOME:-$$HOME/.codex}"; \
+	if [ ! -x "$$codex_home/packages/app-server-daemon/current/bin/codex" ]; then \
+		echo "installing Codex app-server daemon..."; \
+		curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_INSTALL_DAEMON_ONLY=1 CODEX_NON_INTERACTIVE=1 sh -s || \
+			{ echo -e "$(C_NOTE)codex daemon install failed (bootstrap continues)"; exit 0; }; \
+	fi; \
+	if codex app-server daemon version >/dev/null 2>&1; then \
+		echo -e "$(C_OK)codex daemon running"; \
+	elif codex app-server daemon start >/dev/null 2>&1; then \
+		echo -e "$(C_OK)codex daemon started"; \
+	else \
+		echo -e "$(C_NOTE)codex daemon did not start (run: codex app-server daemon start)"; \
+	fi
 
 toolchain:  ## Install go.mod's Go and pinned tsc to ~/.local if missing
 	@if command -v go >/dev/null 2>&1; then echo -e "$(C_OK)go found: $$(go version) ($$(command -v go))"; else \
