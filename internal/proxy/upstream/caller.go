@@ -78,7 +78,10 @@ func NewCaller(opts Options) (*Caller, error) {
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
-	return &Caller{http: opts.HTTP, creds: opts.Creds, profiles: opts.Profiles, forget: opts.Forget, now: opts.Now}, nil
+	return &Caller{
+		http: httpx.WithSameOriginRedirects(opts.HTTP), creds: opts.Creds,
+		profiles: opts.Profiles, forget: opts.Forget, now: opts.Now,
+	}, nil
 }
 
 // Do sends req; a non-2xx reply or transport failure returns a *CallError and no Response.
@@ -99,7 +102,8 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	}
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(req.Body))
 	if err != nil {
-		return nil, &CallError{Kind: ErrUsage, Reason: "endpoint", Login: t.Login, Model: t.Model, Cause: err}
+		return nil, &CallError{Kind: ErrUsage, Reason: "endpoint", Login: t.Login, Model: t.Model,
+			Message: "invalid request endpoint"}
 	}
 	copyForwardable(hreq.Header, req.Header)
 	hreq.Header.Set("Content-Type", "application/json")
@@ -138,7 +142,7 @@ func (c *Caller) Remint(ctx context.Context, login route.LoginID) bool {
 func (c *Caller) send(hreq *http.Request, t route.Resolved) (*Response, error) {
 	resp, err := c.http.Do(hreq)
 	if err != nil {
-		ce := ClassifyTransport(err)
+		ce := ClassifyTransport(httpx.SafeError(err))
 		ce.Login, ce.Model = t.Login, t.Model
 		return nil, ce
 	}
@@ -182,7 +186,7 @@ func Endpoint(t route.Resolved, provider registry.ProviderSpec, profile registry
 		return "", fmt.Errorf("no usable base URL for %s", t.Login)
 	}
 	if _, err := url.Parse(base); err != nil {
-		return "", fmt.Errorf("base URL for %s: %w", t.Login, err)
+		return "", fmt.Errorf("invalid base URL for %s", t.Login)
 	}
 	return strings.TrimRight(base, "/") + WirePath(t.Wire, t.Model, stream), nil
 }

@@ -6,12 +6,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"sync"
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/proxy/dialect"
+	"github.com/edotau/claude-code/internal/proxy/msg"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
 )
 
@@ -51,6 +51,9 @@ func (c *clientWriter) Write(p []byte) (int, error) {
 	}
 	c.wrote = true
 	n, err := c.rw.Write(p)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
 	if err != nil {
 		c.err = err
 	}
@@ -72,67 +75,22 @@ func (c *clientWriter) Flush() error {
 func relayStream(
 	ctx context.Context, src, dst dialect.Codec, resp *upstream.Response, out *clientWriter,
 ) (meter.Usage, loss.Report, *upstream.CallError) {
-	tap := newUsageTap(dst)
-	body := io.TeeReader(resp.Body, tap)
+	var usage meter.Usage
+	tap := dialect.NewStreamTap(dst, resp.Body, func(ev msg.StreamEvent) {
+		if ev.Usage != nil {
+			usage = mergeUsage(usage, *ev.Usage)
+		}
+	})
 	out.Header().Set("Content-Type", "text/event-stream")
 	out.Header().Set("Cache-Control", "no-cache")
 	out.WriteHeader(resp.StatusCode)
-	rep, err := dialect.TranslateStream(dst, src, body, out)
+	rep, err := dialect.TranslateStream(dst, src, tap, out)
 	closeErr := resp.Body.Close()
-	usage := tap.finish()
-	if err == nil && out.err == nil {
-		return usage, rep, nil
-	}
+	err = errors.Join(err, tap.Finish(), closeErr)
 	if ctx.Err() != nil || out.err != nil {
-		return usage, rep, &upstream.CallError{Kind: upstream.ErrCanceled, Cause: errors.Join(err, out.err)}
+		return usage, rep, &upstream.CallError{Kind: upstream.ErrCanceled, Cause: errors.Join(err, out.err, ctx.Err())}
 	}
-	return usage, rep, upstream.AsCallError(errors.Join(err, closeErr))
-}
-
-// usageTap decodes a copy of the upstream stream in one goroutine that always ends when finish is called.
-type usageTap struct {
-	pw    *io.PipeWriter
-	done  chan struct{}
-	mu    sync.Mutex
-	usage meter.Usage
-}
-
-func newUsageTap(c dialect.Codec) *usageTap {
-	pr, pw := io.Pipe()
-	t := &usageTap{pw: pw, done: make(chan struct{})}
-	go t.run(c.NewStreamDecoder(pr), pr)
-	return t
-}
-
-func (t *usageTap) run(dec dialect.StreamDecoder, pr *io.PipeReader) {
-	defer close(t.done)
-	defer pr.Close()
-	for {
-		ev, err := dec.Next()
-		if err != nil {
-			_ = dec.Close()
-			return
-		}
-		if ev.Usage != nil {
-			t.mu.Lock()
-			t.usage = mergeUsage(t.usage, *ev.Usage)
-			t.mu.Unlock()
-		}
-	}
-}
-
-// Write never fails the relay: once the decoder stops, the closed pipe swallows the rest.
-func (t *usageTap) Write(p []byte) (int, error) {
-	_, _ = t.pw.Write(p)
-	return len(p), nil
-}
-
-func (t *usageTap) finish() meter.Usage {
-	_ = t.pw.Close()
-	<-t.done
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.usage
+	return usage, rep, upstream.AsCallError(err)
 }
 
 // mergeUsage keeps the largest value seen per field, because stream usage events are snapshots.

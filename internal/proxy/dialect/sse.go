@@ -1,6 +1,7 @@
 package dialect
 
 import (
+	"errors"
 	"io"
 
 	"github.com/edotau/claude-code/internal/core/loss"
@@ -20,8 +21,7 @@ func StreamLosses(stream any) loss.Report {
 // TranslateStream flushes each write; cross-wire decoding closes r when it implements io.Closer.
 func TranslateStream(src, dst Codec, r io.Reader, w io.Writer) (rep loss.Report, err error) {
 	if src.Wire() == dst.Wire() {
-		_, err = io.Copy(relayWriter{w}, r)
-		return rep, err
+		return rep, relaySameWire(src, r, w)
 	}
 	dec, enc := src.NewStreamDecoder(r), dst.NewStreamEncoder(w)
 	defer func() {
@@ -51,6 +51,77 @@ func TranslateStream(src, dst Codec, r io.Reader, w io.Writer) (rep loss.Report,
 		}
 		if err = enc.Flush(); err != nil {
 			return rep, err
+		}
+	}
+}
+
+// The tap validates termination without re-encoding or dropping any same-wire bytes.
+func relaySameWire(c Codec, r io.Reader, w io.Writer) error {
+	tap, ok := r.(*StreamTap)
+	if !ok || tap.wire != c.Wire() {
+		tap = NewStreamTap(c, r, nil)
+	}
+	_, err := io.Copy(relayWriter{w}, tap)
+	return errors.Join(err, tap.Finish())
+}
+
+// StreamTap observes a copy of the wire; Finish joins its decoder before exposing the terminal error.
+type StreamTap struct {
+	reader io.Reader
+	wire   route.Wire
+	pw     *io.PipeWriter
+	done   chan struct{}
+	err    error
+}
+
+// The observer runs serially on the decoder goroutine; its state is safe to read after Finish returns.
+func NewStreamTap(c Codec, r io.Reader, observe func(msg.StreamEvent)) *StreamTap {
+	pr, pw := io.Pipe()
+	t := &StreamTap{wire: c.Wire(), pw: pw, done: make(chan struct{})}
+	t.reader = io.TeeReader(r, t)
+	go t.run(c.NewStreamDecoder(pr), pr, observe)
+	return t
+}
+
+func (t *StreamTap) Read(p []byte) (int, error) { return t.reader.Read(p) }
+
+// Once decoding ends, swallowing pipe errors preserves trailing bytes and the original relay error.
+func (t *StreamTap) Write(p []byte) (int, error) {
+	_, _ = t.pw.Write(p)
+	return len(p), nil
+}
+
+// Finish is idempotent and must be called after reading stops, including on client write failures.
+func (t *StreamTap) Finish() error {
+	_ = t.pw.Close()
+	<-t.done
+	return t.err
+}
+
+func (t *StreamTap) run(dec StreamDecoder, pr *io.PipeReader, observe func(msg.StreamEvent)) {
+	defer close(t.done)
+	defer pr.Close()
+	defer func() { t.err = errors.Join(t.err, dec.Close()) }()
+	stopped := false
+	for {
+		ev, err := dec.Next()
+		if err != nil {
+			if errors.Is(err, io.EOF) && !stopped {
+				err = io.ErrUnexpectedEOF
+			}
+			if !errors.Is(err, io.EOF) {
+				t.err = errors.Join(t.err, err)
+			}
+			return
+		}
+		if ev.Kind == msg.EventMessageStop {
+			stopped = true
+		}
+		if ev.Kind == msg.EventError {
+			t.err = errors.New("upstream stream error")
+		}
+		if observe != nil {
+			observe(ev)
 		}
 	}
 }
