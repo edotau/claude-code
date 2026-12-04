@@ -74,5 +74,13 @@ func (t Theme) Cyan(s string) string {
 	return t.Paint(t.Palette.Cyan, s)
 }
 
-// Heading styles section titles: swept across the ramp.
-func (t Theme) Heading(s string) string { return t.Sweep(s) }
+// headingGray is the bold muted gray of section heads; the legacy help used the same tone (#8A7E90).
+var headingGray = RGB{0x8A, 0x7E, 0x90}
+
+// Heading styles section titles in headingGray, or the Palette's heading style without a ramp.
+func (t Theme) Heading(s string) string {
+	if !t.hasGradient() {
+		return t.Paint(t.Palette.Heading, s)
+	}
+	return t.Paint(fg(t.Depth, headingGray, true), s)
+}
