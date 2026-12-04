@@ -203,10 +203,12 @@ function inbox(directory) {
   })
 }
 
+const SESSION_END_TIMEOUT_MS = 15000
+
 function sessionEnd(sid, directory) {
   try {
     execFileSync(BIN, ["hook", "SessionEnd", "--memory-end"],
-      { input: eventPayload("SessionEnd", sid, directory), timeout: 15000, stdio: ["pipe", "ignore", "ignore"] })
+      { input: eventPayload("SessionEnd", sid, directory), timeout: SESSION_END_TIMEOUT_MS, stdio: ["pipe", "ignore", "ignore"] })
   } catch {}
 }
 
