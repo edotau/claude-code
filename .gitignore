@@ -5,3 +5,6 @@ state/
 .DS_Store
 # The owner's settings; install seeds it only when absent
 settings.json
+
+# Plans stay local: their own git repo in plans/ (like memory/), never pushed
+/plans/
