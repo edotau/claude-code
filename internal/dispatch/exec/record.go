@@ -69,6 +69,9 @@ func (r *dispatchRun) markStarted(hop route.Resolved) {
 
 // appendEvent writes one envelope line as it arrives, then hands it to the sink.
 func (r *dispatchRun) appendEvent(m subagents.StreamMsg) {
+	if r.scrub != nil {
+		m = r.maskMsg(m)
+	}
 	env := event.StreamEnvelope{Schema: event.StreamSchema, Trace: r.spec.Trace, StreamMsg: m}
 	line, err := json.Marshal(env)
 	if err != nil {
@@ -160,6 +163,9 @@ func limitHit(spec meter.BudgetSpec, start time.Time, b meter.Budget, last time.
 // finish writes the terminal record and builds the completion, including children still running.
 func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry, start time.Time) Result {
 	rec := r.rec
+	// Salvage text is masked whole here, so a secret split across streamed deltas is caught in answer and partial.
+	tries = r.maskTries(tries)
+	out.try.Error, out.partial, out.answer = r.maskText(out.try.Error), r.maskText(out.partial), r.maskText(out.answer)
 	t := out.try
 	rec.Route, rec.Status, rec.ErrorKind, rec.Error = t.Route, t.Status, t.ErrorKind, t.Error
 	rec.FailKind, rec.Limit, rec.Usage = failKind(t.Status, t.ErrorKind), out.limit, out.usage
