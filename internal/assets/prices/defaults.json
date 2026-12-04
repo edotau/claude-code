@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "unit": "micro_usd_per_mtok",
+  "sources": {
+    "claude": "https://platform.claude.com/docs/en/about-claude/pricing (standard, 5-minute cache writes)",
+    "gpt": "https://developers.openai.com/api/docs/pricing (standard)",
+    "gemini": "https://ai.google.dev/gemini-api/docs/pricing (standard paid tier)",
+    "kimi": "https://platform.kimi.ai pricing (cache miss input, cache hit read)",
+    "glm": "https://docs.z.ai pricing (international tier, automatic cached input)"
+  },
+  "rows": [
+    {"model": "claude-fable-5-2", "provider": "", "effective_from": "2026-12-04T00:00:00Z", "currency": "USD",
+     "input": 8000000, "output": 40000000, "cache_read": 200000, "cache_write": 10000000},
+    {"model": "claude-opus-5-5", "provider": "", "effective_from": "2026-12-04T00:00:00Z", "currency": "USD",
+     "input": 4000000, "output": 20000000, "cache_read": 200000, "cache_write": 5000000},
+    {"model": "claude-sonnet-5-5", "provider": "", "effective_from": "2026-12-04T00:00:00Z", "currency": "USD",
+     "input": 2000000, "output": 10000000, "cache_read": 100000, "cache_write": 2500000},
+    {"model": "claude-haiku-5-5", "provider": "", "effective_from": "2026-12-04T00:00:00Z", "currency": "USD",
+     "input": 100000, "output": 500000, "cache_read": 10000, "cache_write": 125000},
+    {"model": "gpt-6-astra", "provider": "", "effective_from": "2026-12-04T00:00:00Z", "currency": "USD",
+     "input": 10000000, "output": 50000000, "cache_read": 1000000, "cache_write": 12500000},
+    {"model": "gpt-6-1-sol", "provider": "", "effective_from": "2026-12-04T00:00:00Z", "currency": "USD",
+     "input": 2000000, "output": 10000000, "cache_read": 100000, "cache_write": 2500000},
+    {"model": "gemini-4-argon", "provider": "", "effective_from": "2026-12-04T00:00:00Z", "currency": "USD",
+     "input": 4000000, "output": 20000000, "cache_read": 200000},
+    {"model": "gemini-3-8-flash", "provider": "", "effective_from": "2026-12-04T00:00:00Z", "currency": "USD",
+     "input": 750000, "output": 3750000, "cache_read": 75000},
+    {"model": "gemini-3-8-flash", "provider": "", "effective_from": "2027-01-01T00:00:00Z", "currency": "USD",
+     "input": 1500000, "output": 7500000, "cache_read": 150000},
+    {"model": "kimi-k3", "provider": "", "effective_from": "2026-12-04T00:00:00Z", "currency": "USD",
+     "input": 3000000, "output": 15000000, "cache_read": 300000},
+    {"model": "glm-5-3", "provider": "", "effective_from": "2026-12-04T00:00:00Z", "currency": "USD",
+     "input": 1400000, "output": 4400000, "cache_read": 260000}
+  ]
+}

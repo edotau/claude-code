@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "capabilities": {
+    "cli:graph": {
+      "id": "cli:graph",
+      "kind": "cli",
+      "title": "Code graph queries over the repository",
+      "access": "read",
+      "cli": {"command": "claude-code", "args": ["graph"], "check": ["claude-code", "graph", "stats", "--sync", "skip"]}
+    },
+    "mcp:graph": {
+      "id": "mcp:graph",
+      "kind": "mcp",
+      "title": "Code graph queries as MCP tools",
+      "runners": ["cli"],
+      "access": "read",
+      "mcp": {"transport": "stdio", "command": "claude-code", "args": ["graph", "serve", "--mcp"], "approve": true}
+    },
+    "cli:websearch": {
+      "id": "cli:websearch",
+      "kind": "cli",
+      "title": "Web search and page extraction",
+      "access": "read",
+      "secrets": [{"env": "TAVILY_API_KEY"}],
+      "cli": {"command": "claude-code", "args": ["network", "websearch"], "check": ["claude-code", "network", "websearch", "--help"]}
+    },
+    "cli:browser": {
+      "id": "cli:browser",
+      "kind": "cli",
+      "title": "Open a page in the host browser",
+      "access": "write",
+      "cli": {"command": "claude-code", "args": ["network", "browser"], "check": ["claude-code", "network", "browser", "--help"]}
+    }
+  }
+}

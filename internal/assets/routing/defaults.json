@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "weights": {"price": 0.4, "headroom": 0.4, "latency": 0.2},
+  "pool": "claude",
+  "classifier": ["jev", "fast"],
+  "fallback": "none",
+  "tiers": {
+    "fast": {"alias": "haiku", "need": 1},
+    "standard": {"alias": "sonnet", "need": 4},
+    "deep": {"alias": "opus", "need": 5},
+    "frontier": {"alias": "fable", "need": 5}
+  },
+  "local": {"stage": "last", "tiers": ["fast", "standard"]},
+  "aliases": {
+    "haiku": "claude-haiku-5-5",
+    "sonnet": "claude-sonnet-5-5",
+    "opus": "claude-opus-5-5",
+    "fable": "claude-fable-5-2"
+  },
+  "words": {"astra": "gpt-6-astra", "sol": "gpt-6-1-sol", "argon": "gemini-4-argon"},
+  "models": [
+    {"id": "claude-fable-5-2", "name": "Claude Fable 5.2", "family": "claude", "version": "5-2", "thinking": true,
+     "wires": ["anthropic"], "limits": {"context": 1000000, "output": 128000}},
+    {"id": "claude-opus-5-5", "name": "Claude Opus 5.5", "family": "claude", "version": "5-5", "thinking": true,
+     "wires": ["anthropic"], "limits": {"context": 1000000, "output": 128000}},
+    {"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5", "family": "claude", "version": "5-5", "thinking": true,
+     "wires": ["anthropic"], "limits": {"context": 1000000, "output": 128000}},
+    {"id": "claude-haiku-5-5", "name": "Claude Haiku 5.5", "family": "claude", "version": "5-5", "thinking": true,
+     "wires": ["anthropic"], "limits": {"context": 1000000, "output": 128000}},
+    {"id": "gpt-6-astra", "name": "GPT-6 Astra", "family": "gpt", "version": "6", "thinking": true,
+     "wires": ["responses"], "limits": {"context": 1050000, "output": 128000}},
+    {"id": "gpt-6-1-sol", "name": "GPT-6.1 Sol", "family": "gpt", "version": "6-1", "thinking": true,
+     "wires": ["responses"], "limits": {"context": 1050000, "output": 128000}},
+    {"id": "gemini-4-argon", "name": "Gemini 4 Argon", "family": "gemini", "version": "4", "thinking": true,
+     "wires": ["gemini", "openai"], "limits": {"context": 1048576, "output": 65536}},
+    {"id": "gemini-3-8-flash", "name": "Gemini 3.8 Flash", "family": "gemini", "version": "3-8", "thinking": true,
+     "wires": ["gemini", "openai"], "limits": {"context": 1048576, "output": 0}},
+    {"id": "kimi-k3", "name": "Kimi K3", "family": "other", "family_name": "kimi", "thinking": true,
+     "wires": ["openai"], "limits": {"context": 1048576, "output": 131072}},
+    {"id": "glm-5-3", "name": "GLM-5.3", "family": "other", "family_name": "glm", "version": "5-3", "thinking": true,
+     "wires": ["openai"], "limits": {"context": 1048576, "output": 131072}}
+  ]
+}

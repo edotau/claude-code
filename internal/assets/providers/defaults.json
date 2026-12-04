@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "default": "anthropic",
+  "fallback": [],
+  "providers": {
+    "anthropic": {
+      "title": "Anthropic Messages API, API key",
+      "auth": {"type": "key", "header": "x-api-key", "env": "ANTHROPIC_API_KEY"},
+      "protocol": "anthropic",
+      "base_url": "https://api.anthropic.com",
+      "routes": {"anthropic": "https://api.anthropic.com"},
+      "spelling": "anthropic",
+      "billing": "api",
+      "agents": ["claude", "opencode"],
+      "runners": ["cli", "pi"]
+    },
+    "openai": {
+      "title": "OpenAI Platform API, API key",
+      "auth": {"type": "key", "header": "bearer", "env": "OPENAI_API_KEY"},
+      "protocol": "responses",
+      "base_url": "https://api.openai.com/v1",
+      "routes": {"responses": "https://api.openai.com/v1", "openai": "https://api.openai.com/v1"},
+      "billing": "api",
+      "agents": ["codex", "opencode"],
+      "runners": ["cli", "pi"]
+    },
+    "gemini-api": {
+      "title": "Google Gemini API, API key",
+      "auth": {"type": "key", "header": "bearer", "env": "GEMINI_API_KEY"},
+      "protocol": "gemini",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "routes": {
+        "gemini": "https://generativelanguage.googleapis.com/v1beta",
+        "openai": "https://generativelanguage.googleapis.com/v1beta/openai"
+      },
+      "billing": "api",
+      "agents": ["gemini", "opencode"],
+      "runners": ["cli", "pi"]
+    },
+    "databricks": {
+      "title": "Databricks serving endpoints; every auth type is billed per use",
+      "auth": {"type": "oauth", "header": "bearer"},
+      "auth_types": ["oauth", "m2m", "pat"],
+      "protocol": "anthropic",
+      "base_url": "https://{host}/serving-endpoints",
+      "routes": {
+        "anthropic": "https://{host}/serving-endpoints/anthropic",
+        "openai": "https://{host}/serving-endpoints",
+        "responses": "https://{host}/serving-endpoints",
+        "gemini": "https://{host}/serving-endpoints/gemini",
+        "invocations": "https://{host}/serving-endpoints/{model}/invocations"
+      },
+      "options": {"wire": "serving"},
+      "spelling": "databricks-serving",
+      "billing": "api",
+      "agents": ["claude", "codex", "copilot", "gemini", "opencode"],
+      "runners": ["cli", "pi"]
+    },
+    "copilot": {
+      "title": "GitHub Copilot, the copilot CLI's own sign-in",
+      "auth": {"type": "cli", "agent": "copilot"},
+      "protocol": "openai",
+      "base_url": "https://api.githubcopilot.com",
+      "routes": {"openai": "https://api.githubcopilot.com", "anthropic": "https://api.githubcopilot.com"},
+      "spelling": "dotted",
+      "billing": "subscription",
+      "agents": ["copilot", "opencode"],
+      "runners": ["cli"]
+    },
+    "opencode-go": {
+      "title": "OpenCode Go subscription",
+      "auth": {"type": "key", "header": "bearer", "env": "OPENCODE_API_KEY"},
+      "protocol": "openai",
+      "base_url": "https://opencode.ai/zen/go/v1",
+      "routes": {"openai": "https://opencode.ai/zen/go/v1"},
+      "billing": "subscription",
+      "agents": ["opencode"],
+      "runners": ["cli"]
+    },
+    "antigravity": {
+      "title": "Google Antigravity, the agy sign-in",
+      "auth": {"type": "cli", "agent": "gemini"},
+      "protocol": "gemini",
+      "base_url": "https://cloudcode-pa.googleapis.com",
+      "routes": {"gemini": "https://cloudcode-pa.googleapis.com"},
+      "spelling": "agy",
+      "billing": "subscription",
+      "agents": ["gemini"],
+      "runners": ["cli"]
+    },
+    "chatgpt": {
+      "title": "ChatGPT plan, the codex CLI's own sign-in",
+      "auth": {"type": "cli", "agent": "codex"},
+      "protocol": "responses",
+      "base_url": "https://chatgpt.com/backend-api/codex",
+      "routes": {"responses": "https://chatgpt.com/backend-api/codex"},
+      "spelling": "dotted",
+      "billing": "subscription",
+      "agents": ["codex"],
+      "runners": ["cli"]
+    },
+    "local": {
+      "title": "Local OpenAI-compatible server, the last-resort hop",
+      "auth": {"type": "none"},
+      "protocol": "openai",
+      "base_url": "http://127.0.0.1:{port}/v1",
+      "routes": {"openai": "http://127.0.0.1:{port}/v1"},
+      "options": {"last_resort": true},
+      "billing": "free",
+      "agents": ["claude", "codex", "copilot", "gemini", "opencode"],
+      "runners": ["pi"]
+    }
+  }
+}
