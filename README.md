@@ -227,9 +227,9 @@ flowchart TB
   L_flow -->|36| L_platform
   L_dispatch -->|2| L_proxy
   L_dispatch -->|1| L_store
-  L_dispatch -->|53| L_core
-  L_dispatch -->|6| L_platform
-  L_driver -->|58| L_core
+  L_dispatch -->|54| L_core
+  L_dispatch -->|8| L_platform
+  L_driver -->|59| L_core
   L_driver -->|11| L_platform
   L_tools -->|11| L_store
   L_tools -->|71| L_core
