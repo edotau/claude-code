@@ -106,6 +106,20 @@
         "skills/codegraph/**"
       ]
     },
+    "rules/testing-guidelines.md": {
+      "tier": "path",
+      "scope": "global",
+      "priority": 90,
+      "paths": [
+        "**/*_test.go",
+        "**/test_*.py",
+        "**/*_test.py",
+        "**/*.test.ts",
+        "**/*.spec.ts",
+        "**/tests/**",
+        "**/testdata/**"
+      ]
+    },
     "rules/providers.md": {
       "tier": "path",
       "scope": "harness",
