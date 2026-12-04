@@ -225,7 +225,8 @@ func (o *catalogOpts) agyCatalog(ctx context.Context) int {
 	if len(ps) == 0 {
 		return o.ownCatalog()
 	}
-	return o.done(writeAgyRows(os.Stdout, agyCatalogRows(ctx, reg, ps), o.format))
+	rows, err := agyCatalogRows(ctx, reg, ps)
+	return o.done(errors.Join(writeAgyRows(os.Stdout, rows, o.format), err))
 }
 
 // agyRow is one (provider, profile, id) agy can be asked for; Reason set means refused and Wire is empty.
@@ -261,7 +262,8 @@ func agyProfiles(reg *providers.Registry, profile string) ([]*providers.Provider
 }
 
 // agyCatalogRows lists ps' agy rows, refused last; ALSO_ON reads every Databricks profile's served cache.
-func agyCatalogRows(ctx context.Context, reg *providers.Registry, ps []*providers.Provider) []agyRow {
+// The error names each selected profile that could not be listed; rows still hold the others.
+func agyCatalogRows(ctx context.Context, reg *providers.Registry, ps []*providers.Provider) ([]agyRow, error) {
 	all, _ := agyProfiles(reg, "all")
 	for _, p := range ps {
 		if !slices.Contains(all, p) {
@@ -270,8 +272,13 @@ func agyCatalogRows(ctx context.Context, reg *providers.Registry, ps []*provider
 	}
 	listed := map[string][]string{} // id -> profiles listing it READY
 	lists := map[string][]gemini.AgyModel{}
+	var errs []error
 	for _, p := range all {
-		lists[p.Name] = agyListing(ctx, p, slices.Contains(ps, p))
+		list, err := agyListing(ctx, p, slices.Contains(ps, p))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", p.Name, err))
+		}
+		lists[p.Name] = list
 		for _, m := range lists[p.Name] {
 			listed[m.ID] = append(listed[m.ID], p.Name)
 		}
@@ -285,14 +292,15 @@ func agyCatalogRows(ctx context.Context, reg *providers.Registry, ps []*provider
 		}
 	}
 	slices.SortStableFunc(rows, func(a, b agyRow) int { return cmp.Compare(min(len(a.Reason), 1), min(len(b.Reason), 1)) })
-	return rows
+	return rows, errors.Join(errs...)
 }
 
 // agyListing is p's agy models from the served cache; a selected profile with a cold cache is listed live first.
-func agyListing(ctx context.Context, p *providers.Provider, warm bool) []gemini.AgyModel {
+// Only a selected (warm) profile reports errors; others feed ALSO_ON best-effort.
+func agyListing(ctx context.Context, p *providers.Provider, warm bool) ([]gemini.AgyModel, error) {
 	list, _ := gemini.AgyModels(ctx, p, false)
 	if len(list) > 0 || !warm {
-		return list
+		return list, nil
 	}
 	lctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -301,11 +309,9 @@ func agyListing(ctx context.Context, p *providers.Provider, warm bool) []gemini.
 		err = serving.WarmServed(p.Name, infos, time.Now())
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "gemini catalog: %s: %v\n", p.Name, err)
-		return nil
+		return nil, err
 	}
-	list, _ = gemini.AgyModels(ctx, p, false)
-	return list
+	return gemini.AgyModels(ctx, p, false)
 }
 
 // writeAgyRows prints rows as JSON, else a table (refused rows marked in WIRE) and a per-profile count.
@@ -328,13 +334,15 @@ func writeAgyRows(w io.Writer, rows []agyRow, format string) error {
 		}
 		cells = append(cells, []string{r.Provider, r.Profile, r.ID, wire, r.Auth, strings.Join(r.AlsoOn, ","), r.Reason})
 	}
+	var b strings.Builder
 	for _, line := range table.Justify(cells, helptext.TermWidth(w), nil) {
-		fmt.Fprintln(w, line)
+		b.WriteString(line + "\n")
 	}
 	for _, n := range order {
-		fmt.Fprintf(w, "%s: %d valid, %d refused\n", n, valid[n], refused[n])
+		fmt.Fprintf(&b, "%s: %d valid, %d refused\n", n, valid[n], refused[n])
 	}
-	return nil
+	_, err := io.WriteString(w, b.String())
+	return err
 }
 
 // catalogDialects is the row's wires; claude's row leaves them empty but it speaks the Anthropic wire.
