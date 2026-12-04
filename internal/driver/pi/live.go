@@ -158,6 +158,9 @@ var (
 // abortGrace is how long Pi gets to exit after abort and stdin EOF before the process-tree kill.
 const abortGrace = 3 * time.Second
 
+// abortWriteLimit bounds the abort write: a Pi that stops reading stdin must not hold off the stdin close and kill.
+const abortWriteLimit = time.Second
+
 // rpcRun drives a one-shot leaf over `pi --mode rpc`: one prompt turn in, stdin EOF once the run settles or fails.
 type rpcRun struct {
 	in     io.WriteCloser
@@ -165,7 +168,8 @@ type rpcRun struct {
 	turn   piLive
 }
 
-// newRPCRun takes cmd's stdin and makes a cancel send abort, close stdin, wait abortGrace, then run the tree kill.
+// newRPCRun takes cmd's stdin and makes a cancel send abort (bounded by abortWriteLimit), close stdin, wait
+// abortGrace, then run the tree kill; the close wakes a write blocked on a full pipe.
 func newRPCRun(cmd *exec.Cmd, prompt string) (*rpcRun, error) {
 	cmd.Stdin = nil // childCmd pipes an oversize prompt here; RPC carries it in the prompt command
 	in, err := cmd.StdinPipe()
@@ -175,7 +179,12 @@ func newRPCRun(cmd *exec.Cmd, prompt string) (*rpcRun, error) {
 	r := &rpcRun{in: in, prompt: prompt}
 	kill := cmd.Cancel
 	cmd.Cancel = func() error {
-		_ = r.turn.WriteAbort(in)
+		wrote := make(chan struct{})
+		go func() { _ = r.turn.WriteAbort(in); close(wrote) }()
+		select {
+		case <-wrote:
+		case <-time.After(abortWriteLimit):
+		}
 		r.finish()
 		for end := time.Now().Add(abortGrace); time.Now().Before(end) && proc.Alive(cmd.Process.Pid); {
 			time.Sleep(10 * time.Millisecond)
