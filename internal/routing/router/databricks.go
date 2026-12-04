@@ -400,8 +400,26 @@ func (t *RouteTable) gateBase(
 			}
 		}
 		group = append(group, t.gateRecordFallback(ctx, pg, alias, agent, spec, group, st, o, now, configured, res)...)
+		group = append(group, t.gateGeminiDatabricks(ctx, pg, alias, agent, spec, group, st, o, now, configured, res)...)
 	}
 	return group
+}
+
+// gateGeminiDatabricks offers configured Databricks rows when gemini's primary login is gated out and fallback permits.
+func (t *RouteTable) gateGeminiDatabricks(
+	ctx context.Context, pg *pickGate, alias, agent string, spec PinSpec, group []Candidate, st State, o PickOpts, now time.Time,
+	configured func(agent string, c Cell) error, res *PickResult,
+) []Candidate {
+	if !agentid.Routing(agent).GoogleOrDatabricks || len(group) > 0 || pg.reg == nil || o.oneHop() {
+		return nil
+	}
+	var rows []Candidate
+	for _, ws := range WorkspaceRows(pg.reg, spec.Profile) {
+		if geminiRow(pg.reg, ws) {
+			rows = append(rows, t.gateRow(ctx, pg, alias, agent, ws, "", true, st, o, now, configured, res)...)
+		}
+	}
+	return rows
 }
 
 // gateRecordFallback gates the record's fallback row when nothing else gated (D2/D3), without the pin's model.

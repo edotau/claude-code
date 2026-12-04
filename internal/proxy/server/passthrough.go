@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -574,30 +573,19 @@ func flattenPassthroughResponse(resp *http.Response, chat bool) error {
 	return flattenGeminiResponse(resp)
 }
 
-const (
-	effortNoneTTL = time.Hour
-	effortNoneCap = 256
-)
-
-// sendHop sends one hop; known effort-refusing pairs send reasoning_effort "none" up front and fall back on 400.
+// sendHop sends one hop; Gemini chat strips reasoning_effort up front, effort-refusing pairs send "none", 400s retry.
 func (r *Router) sendHop(in *http.Request, cur passthroughHop, target string,
 	chat bool) (*http.Response, []byte, string, error) {
-	if chat && !models.ResponsesOnly(cur.model) && r.effortRefused(cur.p.Name, cur.model) {
-		if none, tools := withEffortNone(cur.body); none != nil && tools {
-			resp, err := r.sendMethod(in, in.Method, cur.p, target, none, copyClientHeaders(in))
-			if err != nil || resp.StatusCode != http.StatusBadRequest {
-				return resp, none, " reasoning_effort=none", err
-			}
-			_ = resp.Body.Close()
-			r.markEffortRefused(cur.p.Name, cur.model, false)
-		}
+	body, note := stripGeminiEffort(cur.model, cur.body, chat)
+	if resp, sent, tag, err, handled := r.tryCachedEffortNone(in, cur.p, target, cur.model, body, chat); handled {
+		return resp, sent, tag, err
 	}
-	resp, err := r.sendMethod(in, in.Method, cur.p, target, cur.body, copyClientHeaders(in))
+	resp, err := r.sendMethod(in, in.Method, cur.p, target, body, copyClientHeaders(in))
 	if err != nil || !chat {
-		return resp, cur.body, "", err
+		return resp, body, note, err
 	}
-	resp, body, retried := r.retryWithoutEffort(in, cur.p, target, cur.model, resp, cur.body)
-	return resp, body, retried, nil
+	resp, body, retried := r.retryWithoutEffort(in, cur.p, target, cur.model, resp, body)
+	return resp, body, cmp.Or(retried, note), nil
 }
 
 // sendHopServing is sendHop that refuses a marked gateway-only model and marks one on its 403.
@@ -613,81 +601,6 @@ func (r *Router) sendHopServing(in *http.Request, cur passthroughHop, dialect st
 		return nil, nil, "", &gatewayRefusal{served.GatewayRefusal(endpoint)}
 	}
 	return resp, body, retried, err
-}
-
-// withEffortNone is body with reasoning_effort "none" (nil when not a JSON object) and whether it carries tools.
-func withEffortNone(body []byte) ([]byte, bool) {
-	var top map[string]json.RawMessage
-	if json.Unmarshal(body, &top) != nil || top == nil {
-		return nil, false
-	}
-	top["reasoning_effort"] = json.RawMessage(`"none"`) // deleting it leaves the model default, refused the same
-	out, err := json.Marshal(top)
-	if err != nil {
-		return nil, false
-	}
-	_, tools := top["tools"]
-	return out, tools
-}
-
-func effortKey(provider, model string) string { return provider + "\x00" + model }
-
-func (r *Router) effortRefused(provider, model string) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.now().Before(r.effortNone[effortKey(provider, model)])
-}
-
-// markEffortRefused remembers (on) or forgets a pair; a write prunes expired entries and stays under effortNoneCap.
-func (r *Router) markEffortRefused(provider, model string, on bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	key := effortKey(provider, model)
-	if !on {
-		delete(r.effortNone, key)
-		return
-	}
-	now := r.now()
-	for k, until := range r.effortNone {
-		if !now.Before(until) {
-			delete(r.effortNone, k)
-		}
-	}
-	if r.effortNone == nil {
-		r.effortNone = map[string]time.Time{}
-	}
-	if _, ok := r.effortNone[key]; !ok && len(r.effortNone) >= effortNoneCap {
-		return // full of live pairs: this one keeps the retry path
-	}
-	jitter := time.Duration((rand.Float64()*0.2 - 0.1) * float64(effortNoneTTL)) // ±10% so pairs don't expire together
-	r.effortNone[key] = now.Add(effortNoneTTL + jitter)
-}
-
-// retryWithoutEffort resends a chat body once with reasoning_effort "none" after a non-Responses-only 400 on tools.
-func (r *Router) retryWithoutEffort(in *http.Request, p *providers.Provider, target, model string,
-	resp *http.Response, body []byte) (*http.Response, []byte, string) {
-	if resp.StatusCode != http.StatusBadRequest || models.ResponsesOnly(model) {
-		return resp, body, ""
-	}
-	msg := strings.ToLower(string(peekBody(resp, 64<<10)))
-	if !strings.Contains(msg, "function tools with reasoning_effort") {
-		return resp, body, ""
-	}
-	stripped, _ := withEffortNone(body)
-	if stripped == nil {
-		return resp, body, ""
-	}
-	retry, err := r.sendMethod(in, in.Method, p, target, stripped, copyClientHeaders(in))
-	if err != nil {
-		return resp, body, ""
-	}
-	_ = resp.Body.Close()
-	if retry.StatusCode < http.StatusMultipleChoices {
-		r.markEffortRefused(p.Name, model, true)
-	}
-	fmt.Fprintf(r.log, "proxy: %s: model %s rejected function tools with reasoning_effort; retried with none\n",
-		p.Name, agentToken(model))
-	return retry, stripped, " reasoning_effort=none"
 }
 
 // copyClientHeaders returns a hook copying the client's non-hop, non-blocked headers onto the upstream request.

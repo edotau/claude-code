@@ -115,9 +115,17 @@ func rtkOpencodeBashAllowsAll(perm any) bool {
 	case string:
 		return p == "allow"
 	case map[string]any:
-		bash, ok := p["bash"]
-		all, _ := bash.(map[string]any)
-		return !ok || bash == "allow" || len(all) == 1 && all["*"] == "allow"
+		for _, key := range []string{"bash", "shell"} {
+			v, ok := p[key]
+			if !ok {
+				continue
+			}
+			all, _ := v.(map[string]any)
+			if v != "allow" && (len(all) != 1 || all["*"] != "allow") {
+				return false
+			}
+		}
+		return true
 	case []any:
 		return rtkOpencodeV2RulesAllowShell(p)
 	}
