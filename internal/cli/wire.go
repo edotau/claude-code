@@ -2,11 +2,14 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 
+	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/codegraph"
 	"github.com/edotau/claude-code/internal/tools/codegraph/layers"
@@ -23,6 +26,16 @@ func newWiredGraphBackend() GraphBackend {
 
 func (b *wiredGraphBackend) Query(ctx context.Context, q graph.Query) (graph.Result, error) {
 	return b.svc.Query(ctx, q)
+}
+
+func (b *wiredGraphBackend) NotesFor(ctx context.Context, nodes []graph.NodeID) ([]memo.IndexRow, error) {
+	dir, dbPath := bank.DefaultPaths()
+	store, err := bank.OpenReadOnly(dir, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := store.NotesFor(ctx, nodes)
+	return rows, errors.Join(err, store.Close())
 }
 
 func (b *wiredGraphBackend) Sync(ctx context.Context, opts SyncOpts) (SyncResult, error) {

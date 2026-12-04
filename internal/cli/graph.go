@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -362,13 +363,14 @@ func runGraphImpact(ctx context.Context, gb GraphBackend, args []string, streams
 	fs := newGraphFlagSet("impact", &g)
 	var diff string
 	depth := 2
-	var noHistory bool
+	var noHistory, withNotes bool
+	fs.BoolVar(&withNotes, "with-notes", false, "include memory notes citing impacted nodes")
 	fs.StringVar(&diff, "diff", "", "git revision range for changed targets")
 	fs.IntVar(&depth, "depth", 2, "traversal depth (0 = unbounded)")
 	fs.BoolVar(&noHistory, "no-history", false, "exclude co_change edges")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph impact [<target>...] [--diff <rev>] [--depth <n>] [--no-history] [--format text|json]")
+		"Usage: claude-code graph impact [<target>...] [--diff <rev>] [--depth <n>] [--no-history] [--with-notes] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -381,7 +383,57 @@ func runGraphImpact(ctx context.Context, gb GraphBackend, args []string, streams
 	q.Diff = diff
 	q.Depth = zeroUnbounded(depth)
 	q.NoHistory = noHistory
+	if withNotes {
+		return execImpactWithNotes(ctx, gb, q, g.format, streams)
+	}
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
+}
+
+func execImpactWithNotes(ctx context.Context, gb GraphBackend, q graph.Query, format string, streams IO) int {
+	res, err := gb.Query(ctx, q)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code graph impact: %v\n", err)
+		return ExitRuntime
+	}
+	rows, err := gb.NotesFor(ctx, impactNodeIDs(res))
+	if errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintln(streams.Err, "claude-code graph impact: memory index not found; build it with claude-code memory reindex")
+	} else if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code graph impact: %v\n", err)
+		return ExitRuntime
+	}
+	notes := make([]string, 0, len(rows))
+	for _, row := range rows {
+		label := row.Path
+		if label == "" {
+			label = row.Name
+		}
+		notes = append(notes, strings.Join(strings.Fields(label+"  "+row.Description), " "))
+	}
+	if format == "json" {
+		// Override omitempty only here so an opted-in lookup always yields a notes array.
+		return writeJSONExit(streams, struct {
+			graph.Result
+			Notes []string `json:"notes"`
+		}{res, append(append([]string{}, res.Notes...), notes...)})
+	}
+	formatResultText(streams.Out, res)
+	fmt.Fprintln(streams.Out, "notes:")
+	formatNotes(streams.Out, notes)
+	return ExitOK
+}
+
+func impactNodeIDs(res graph.Result) []graph.NodeID {
+	nodes := make([]graph.NodeID, 0, len(res.Nodes)+2*len(res.Hits))
+	for _, node := range res.Nodes {
+		nodes = append(nodes, node.ID)
+	}
+	// From can name the original target even when it is not itself a hit.
+	for _, hit := range res.Hits {
+		nodes = append(nodes, hit.Node.ID, hit.From)
+	}
+	slices.Sort(nodes)
+	return slices.DeleteFunc(slices.Compact(nodes), func(id graph.NodeID) bool { return id == "" })
 }
 
 func runGraphCycles(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
