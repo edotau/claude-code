@@ -571,6 +571,7 @@ func (d *reviewLoop) reviewDiff(ctx context.Context, stat *loopRoundStat) error 
 		r := &s.Rounds[len(s.Rounds)-1]
 		r.Phase = cmp.Or(d.o.Phase, phaseOther)
 		r.Family = roundFamilies(r.Reviewers)
+		s.Cap = d.o.Rounds
 		return nil
 	})
 	return err
@@ -603,7 +604,7 @@ func (d *reviewLoop) reviewConcept(ctx context.Context, stat *loopRoundStat) err
 		}
 	}
 	d.st, err = updateReview(d.st.ID, func(s *reviewFile) error {
-		s.Bar = d.o.Level
+		s.Bar, s.Cap = d.o.Level, d.o.Rounds
 		s.inheritSettled()
 		return nil
 	})

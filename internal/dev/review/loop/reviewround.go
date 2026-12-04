@@ -112,6 +112,7 @@ type reviewFile struct {
 	Tree         string         `json:"tree,omitempty"`          // checkout the review was opened in: the lane gate finds a lane's ledger by it
 	Dirty        []string       `json:"dirty,omitempty"`
 	Bar          fixBar         `json:"bar,omitempty"` // the loop's --fix bar; zero = the default bar
+	Cap          int            `json:"cap,omitempty"` // the loop's --rounds; zero = MaxReviewLoopRounds (bare `review --round`)
 	Rounds       []reviewRound  `json:"rounds"`
 	Settled      []roundFinding `json:"settled,omitempty"`
 	Stages       []stageTime    `json:"stages,omitempty"` // the loop's stages in run order, for finding the slow one
@@ -372,7 +373,7 @@ func (st *reviewFile) highRepeat() bool {
 	return len(common) > 0
 }
 
-// stop says whether the review is over: clean, handover (MEDIUM+ open after round 3), churn or high-repeat.
+// stop says whether the review is over: clean, handover (MEDIUM+ open at the round cap), churn or high-repeat.
 func (st *reviewFile) stop() (reason string, done bool) {
 	if len(st.Rounds) == 0 {
 		return "", false
@@ -387,7 +388,7 @@ func (st *reviewFile) stop() (reason string, done bool) {
 	switch {
 	case st.Rounds[len(st.Rounds)-1].clean(st.Bar):
 		return "clean", true
-	case len(st.Rounds) >= MaxReviewLoopRounds && st.Rounds[len(st.Rounds)-1].owes(st.Bar):
+	case len(st.Rounds) >= cmp.Or(st.Cap, MaxReviewLoopRounds) && st.Rounds[len(st.Rounds)-1].owes(st.Bar):
 		return stopHandover, true
 	case churned:
 		return "churn", true
