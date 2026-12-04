@@ -1,0 +1,100 @@
+package event
+
+import "encoding/json"
+
+// HookInput is a lenient hook JSON view; missing or wrong-typed fields read as zero and unknown keys survive in Raw.
+type HookInput struct {
+	Event          HookEvent      `json:"hook_event_name"`
+	SessionID      string         `json:"session_id,omitempty"`
+	CWD            string         `json:"cwd,omitempty"`
+	TranscriptPath string         `json:"transcript_path,omitempty"`
+	Prompt         string         `json:"prompt,omitempty"`
+	ToolName       string         `json:"tool_name,omitempty"`
+	ToolInput      map[string]any `json:"tool_input,omitempty"`
+	ToolResponse   any            `json:"tool_response,omitempty"`
+	AgentName      string         `json:"agent_name,omitempty"`
+	Model          string         `json:"model,omitempty"`
+	Raw            []byte         `json:"-"`
+}
+
+// UnmarshalJSON accepts agent key aliases; invalid JSON leaves in unchanged, while null decodes to an empty input.
+func (in *HookInput) UnmarshalJSON(data []byte) error {
+	var fields hookFields
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	next := HookInput{
+		Event:          HookEvent(fields.text("hook_event_name", "hookEventName", "event")),
+		SessionID:      fields.text("session_id", "sessionId", "conversationId"),
+		CWD:            fields.cwd(),
+		TranscriptPath: fields.text("transcript_path", "transcriptPath"),
+		Prompt:         fields.text("prompt"),
+		ToolName:       fields.text("tool_name", "toolName"),
+		ToolInput:      fields.object("tool_input", "toolArgs"),
+		ToolResponse:   fields.value("tool_response", "toolResult"),
+		AgentName:      fields.text("agent_name", "agentName", "agent_type", "agentType"),
+		Model:          fields.text("model"),
+		Raw:            append([]byte(nil), data...),
+	}
+	call := hookFields(fields.object("toolCall"))
+	if next.ToolName == "" {
+		next.ToolName = call.text("name")
+	}
+	if next.ToolInput == nil {
+		next.ToolInput = call.object("args")
+	}
+	*in = next
+	return nil
+}
+
+// hookFields centralizes lenient access without introducing package-level helper functions.
+type hookFields map[string]any
+
+// text returns the first string-valued alias; wrong-typed values do not hide a usable alias.
+func (f hookFields) text(keys ...string) string {
+	for _, key := range keys {
+		if value, ok := f[key].(string); ok {
+			return value
+		}
+	}
+	return ""
+}
+
+// object also accepts toolArgs encoded as a JSON string; malformed strings read as absent.
+func (f hookFields) object(keys ...string) map[string]any {
+	for _, key := range keys {
+		switch value := f[key].(type) {
+		case map[string]any:
+			return value
+		case string:
+			var object map[string]any
+			if json.Unmarshal([]byte(value), &object) == nil && object != nil {
+				return object
+			}
+		}
+	}
+	return nil
+}
+
+// value preserves any response shape, including strings, arrays, objects and booleans.
+func (f hookFields) value(keys ...string) any {
+	for _, key := range keys {
+		if value, ok := f[key]; ok {
+			return value
+		}
+	}
+	return nil
+}
+
+// cwd reads the scalar directory keys first, then Gemini's first workspace path.
+func (f hookFields) cwd() string {
+	if cwd := f.text("cwd", "workingDirectory"); cwd != "" {
+		return cwd
+	}
+	paths, _ := f["workspacePaths"].([]any)
+	if len(paths) == 0 {
+		return ""
+	}
+	path, _ := paths[0].(string)
+	return path
+}
