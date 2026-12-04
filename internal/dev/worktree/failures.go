@@ -450,19 +450,6 @@ func claimFailure(root, id, slug string) (string, error) {
 	return slug, nil
 }
 
-// FailureClaimTime is when id's claim file last changed; ok is false when id is unclaimed.
-func FailureClaimTime(root, id string) (t time.Time, ok bool) {
-	claim, err := failureIDPath(root, id, "")
-	if err != nil {
-		return time.Time{}, false
-	}
-	st, err := os.Stat(claim)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return st.ModTime(), true
-}
-
 // ReleaseFailure drops slug's claim on id (no-op when another session holds it or it is done).
 func ReleaseFailure(root, id, slug string) error {
 	claim, err := failureIDPath(root, id, "")

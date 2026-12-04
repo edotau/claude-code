@@ -18,7 +18,7 @@ var failuresPage = helptext.Page{
 	About: "Failures broadcast to every live session: list them, claim one to fix, mark it done.",
 	Commands: [][2]string{
 		{"ls", "list failures, open first; --all adds done, --json"},
-		{"claim", "claim <id>; prints the fix command, or exits 3 naming the holder; --run queues a background job"},
+		{"claim", "claim <id>; prints the fix command, or exits 3 naming the holder; --job <id> records a running job; --dry-run prints the lane recipe"},
 		{"done", "mark <id> fixed; --ask <id|all> closes an open owner ask"},
 		{"report", "record a failure for every live session"},
 	},
@@ -180,10 +180,10 @@ func openFailure(root, id string) (worktree.Failure, int) {
 }
 
 func failuresClaim(root string, args []string) int {
-	fs := helptext.NewFlagSet("failures claim", helptext.Page{Usage: "claude-code failures claim <id> [--session <id>] [--run] [--dry-run]",
-		About: "Claim a failure and print its fix command; a held one exits 3 naming the holder. --run starts a background job in a fresh lane."})
-	run := fs.Bool("run", false, "queue: write a brief from the record and start a background job in a new lane")
-	dry := fs.Bool("dry-run", false, "implies --run: print the brief and commands, claim and start nothing")
+	fs := helptext.NewFlagSet("failures claim", helptext.Page{Usage: "claude-code failures claim <id> [--session <id>] [--job <id>] [--dry-run]",
+		About: "Claim a failure and print its fix command; a held one exits 3 naming the holder. --job records the background job working it; --dry-run prints the recipe."})
+	job := fs.String("job", "", "claim and record state running with this background job id")
+	dry := fs.Bool("dry-run", false, "print the lane recipe and brief, claim nothing")
 	session := fs.String("session", "", "claimant (default: $"+paths.SessionIDEnv+", else this shell)")
 	id, args := leadingID(args)
 	if code, stop := helptext.Parse(fs, args); stop {
@@ -197,8 +197,12 @@ func failuresClaim(root string, args []string) int {
 	if code != 0 {
 		return code
 	}
-	if *run || *dry { // --dry-run implies --run, so a dry run never writes a brief or takes a claim
-		return runFailureJob(root, f, failureSession(*session), *dry)
+	switch {
+	case *dry:
+		printClaimRecipe(f)
+		return 0
+	case *job != "":
+		return claimWithJob(root, f, failureSession(*session), *job)
 	}
 	return claimAndPrintFix(root, f, failureSession(*session))
 }
@@ -223,6 +227,24 @@ func claimAndPrintFix(root string, f worktree.Failure, session string) int {
 		return helptext.ExitAuth
 	}
 	fmt.Println(fix)
+	return 0
+}
+
+// claimWithJob claims f for session and records it running under job; a held failure exits 3 naming the holder.
+func claimWithJob(root string, f worktree.Failure, session, job string) int {
+	me := worktree.SessionSlug(session)
+	holder, err := worktree.ClaimFailure(root, f.ID, me)
+	if err != nil {
+		return helptext.Fail("failures claim: %v", err)
+	}
+	if holder != me {
+		fmt.Fprintf(os.Stderr, "held by %s\n", holder)
+		return helptext.ExitAuth
+	}
+	if err := worktree.SetFailureJob(root, f.ID, worktree.JobRunning, job); err != nil {
+		return helptext.Fail("failures claim: %v", err)
+	}
+	fmt.Printf("%s running as job %s\n", f.ID, job)
 	return 0
 }
 
@@ -325,7 +347,7 @@ func failuresReport(root string, args []string) int {
 func failuresSpec() *helptext.Node {
 	return &helptext.Node{Sub: map[string]*helptext.Node{
 		"ls":     {Flags: []helptext.Flag{helptext.BoolFlag("all"), helptext.BoolFlag("json")}},
-		"claim":  {Flags: []helptext.Flag{{Name: "session"}, helptext.BoolFlag("run"), helptext.BoolFlag("dry-run")}},
+		"claim":  {Flags: []helptext.Flag{{Name: "session"}, {Name: "job"}, helptext.BoolFlag("dry-run")}},
 		"done":   {Flags: []helptext.Flag{{Name: "ask"}, {Name: "session"}}},
 		"report": {Flags: []helptext.Flag{helptext.ValuedFlag("kind", func() []string { return strings.Split(failureKindList(), "|") }), {Name: "subject"}, {Name: "summary"}, {Name: "log"}}},
 	}}
