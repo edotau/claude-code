@@ -2,6 +2,7 @@ package vscode
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/providers"
+	"github.com/edotau/claude-code/internal/routing/route"
 )
 
 type ideFlags struct {
@@ -102,11 +104,7 @@ func warmRoutedProfile(ctx context.Context, name string, opts agent.LaunchOption
 	if err != nil {
 		return
 	}
-	key := opts.Route.Profile
-	if key == "" {
-		key = opts.Provider
-	}
-	p := reg.Row(key)
+	p := reg.Row(routedProfileName(opts))
 	if p == nil || p.Preset != providers.PresetDatabricks {
 		return
 	}
@@ -116,6 +114,28 @@ func warmRoutedProfile(ctx context.Context, name string, opts agent.LaunchOption
 	if err := catalog.Warm(ctx, p); err != nil {
 		fmt.Fprintf(os.Stderr, "%s vscode: cold listing for %s not warmed (%v); continuing with base model\n", name, p.Name, err)
 	}
+}
+
+func routedProfileName(opts agent.LaunchOptions) string {
+	if opts.Route.Profile != "" {
+		return opts.Route.Profile
+	}
+	if opts.Provider != "" {
+		return opts.Provider
+	}
+	raw := strings.TrimSpace(opts.Overlay)
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(raw, "{") {
+		var ov struct {
+			Profile string `json:"profile"`
+		}
+		if json.Unmarshal([]byte(raw), &ov) == nil && ov.Profile != "" {
+			return ov.Profile
+		}
+	}
+	return route.ParseLegacy(raw).Profile
 }
 
 type ideAppStatus struct {

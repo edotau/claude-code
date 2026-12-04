@@ -202,10 +202,10 @@ func gatewayWireFrom(ctx context.Context) string {
 }
 
 func resolveGatewayWire(ctx context.Context, base string) (route, wireProto string) {
-	if want := gatewayWireFrom(ctx); want == providers.ProtocolGemini || (want == "" && !agyForeign(base)) {
-		return providers.ProtocolGemini, "genai"
+	if agyForeign(base) || gatewayWireFrom(ctx) == providers.ProtocolOpenAI {
+		return providers.ProtocolOpenAI, "openai"
 	}
-	return providers.ProtocolOpenAI, "openai"
+	return providers.ProtocolGemini, "genai"
 }
 
 // AgyClassify returns a catalog.View classifier using agent.AgyGatewayDialect (wire "gemini" or "openai").

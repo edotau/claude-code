@@ -97,24 +97,24 @@ func profileErr(q ModelQuery, err error) error {
 // serve is the shared serving read: Recall is catalog.Served, Verified and Refresh are serving.Discover.
 func serve(ctx context.Context, res ModelResult, mode ModelMode, dialects []string) (ModelResult, error) {
 	p := res.Provider
+	src, fetched := catalog.SourceLive, time.Now().UTC()
 	if mode != RecallModels {
 		snap, err := serving.Discover(ctx, p, mode == RefreshModels)
 		if err != nil {
 			return res, err
 		}
 		res.Snapshot, res.Raw = &snap, snap.Models
-	} else if infos, _, _, err := catalog.Served(ctx, p); err != nil {
+		src = catalog.SourceSnapshot
+		if !snap.DiscoveredAt.IsZero() {
+			fetched = snap.DiscoveredAt
+		}
+	} else if infos, at, hit, err := catalog.Served(ctx, p); err != nil {
 		return res, err
 	} else {
-		res.Raw = infos
-	}
-	fetched := time.Now().UTC()
-	if res.Snapshot != nil && !res.Snapshot.DiscoveredAt.IsZero() {
-		fetched = res.Snapshot.DiscoveredAt
-	}
-	src := catalog.SourceLive
-	if res.Snapshot != nil {
-		src = catalog.SourceSnapshot
+		res.Raw, fetched = infos, at
+		if hit {
+			src = catalog.SourceSnapshot
+		}
 	}
 	usable := catalog.UsableIn(p, res.Raw, dialects)
 	res.Models = catalog.View(catalog.EntriesFromInfos(p, usable, src, fetched), res.Agent, nil)

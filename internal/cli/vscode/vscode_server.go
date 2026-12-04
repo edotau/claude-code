@@ -34,7 +34,7 @@ var serverEnvFile = func() string {
 var onWSL = proc.OnWSL
 
 // vsCodeServer is `<agent> vscode` off macOS: route the WSL VS Code server through its startup script.
-func vsCodeServer(name string, args []string, opts agent.LaunchOptions) int {
+func vsCodeServer(name, wire string, args []string, opts agent.LaunchOptions) int {
 	if !onWSL() { // a Remote-SSH host has ~/.vscode-server too, but its server never reads server-env-setup
 		return helptext.Fail("%s vscode: macOS, or WSL with VS Code's WSL extension", name)
 	}
@@ -46,7 +46,7 @@ func vsCodeServer(name string, args []string, opts agent.LaunchOptions) int {
 	block := ""
 	if typedRoute(opts) { // the macOS rule: no typed route means the vendor login
 		var err error
-		if block, err = routedServerEnv(name, args, opts); err != nil {
+		if block, err = routedServerEnv(name, wire, args, opts); err != nil {
 			return helptext.Fail("%s vscode: %v", name, err)
 		}
 	}
@@ -71,8 +71,8 @@ func vsCodeServer(name string, args []string, opts agent.LaunchOptions) int {
 }
 
 // routedServerEnv checks the route resolves now, then is the block that re-resolves it at each server start.
-func routedServerEnv(name string, args []string, opts agent.LaunchOptions) (string, error) {
-	if _, err := agent.LaunchPlan(vsCodeFailover(opts), name, opts, nil); err != nil {
+func routedServerEnv(name, wire string, args []string, opts agent.LaunchOptions) (string, error) {
+	if _, err := agent.LaunchPlan(routedIDECtx(wire, name, opts), name, opts, nil); err != nil {
 		return "", err
 	}
 	self, err := os.Executable()
@@ -95,7 +95,7 @@ func launchFlagArgs(args []string) []string {
 		}
 		key, _, inline := strings.Cut(a, "=")
 		switch key {
-		case "--profile", "--overlay", "--model", "--provider": // --provider replays only beside a typed route
+		case "--profile", "--overlay", "--model", "--provider", "--wire": // --provider replays only beside a typed route
 			out = append(out, a)
 			if !inline && i+1 < len(args) {
 				i++
@@ -163,11 +163,15 @@ func vsCodeServerEnv(name, pidArg string, args []string) int {
 	if err != nil || pid <= 0 {
 		return helptext.FailUsage("%s vscode %s: want a pid, got %q", name, serverEnvFlag, pidArg)
 	}
-	opts, _, err := agent.ParseLaunchArgs(args, false)
+	flags, restArgs, err := takeIDEFlags(args)
+	if err != nil {
+		return helptext.FailUsage("%s vscode: %v", name, err)
+	}
+	opts, _, err := agent.ParseLaunchArgs(restArgs, false)
 	if err != nil {
 		return helptext.FailUsage("%v", err)
 	}
-	plan, err := agent.LaunchPlan(vsCodeFailover(opts), name, opts, nil)
+	plan, err := agent.LaunchPlan(routedIDECtx(flags.wire, name, opts), name, opts, nil)
 	if err != nil {
 		return helptext.Fail("%s vscode: %v", name, err)
 	}

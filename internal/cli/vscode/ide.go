@@ -69,7 +69,7 @@ func runVSCode(flags ideFlags, name string, here bool, args, restArgs []string) 
 		return helptext.FailUsage("%v", err)
 	}
 	if runtime.GOOS != "darwin" {
-		return vsCodeOffMac(name, flags.app, restArgs, opts)
+		return vsCodeOffMac(name, flags, args, opts)
 	}
 	if !opts.PrintEnv && !here {
 		vsCodeOpenNote(name, codeArgs)
@@ -81,11 +81,11 @@ func runVSCode(flags ideFlags, name string, here bool, args, restArgs []string) 
 }
 
 // vsCodeOffMac runs vscode's server route; no other IDE app has one off macOS.
-func vsCodeOffMac(name string, app ideApp, restArgs []string, opts agent.LaunchOptions) int {
-	if app.name != "vscode" {
-		return helptext.FailUsage("%s vscode: --app %s needs macOS; elsewhere only vscode's server runs", name, app.name)
+func vsCodeOffMac(name string, flags ideFlags, rawArgs []string, opts agent.LaunchOptions) int {
+	if flags.app.name != "vscode" {
+		return helptext.FailUsage("%s vscode: --app %s needs macOS; elsewhere only vscode's server runs", name, flags.app.name)
 	}
-	return vsCodeServer(name, restArgs, opts)
+	return vsCodeServer(name, flags.wire, rawArgs, opts)
 }
 
 // typedRoute reports a typed --profile or --overlay; without one a vscode window keeps the vendor login.
