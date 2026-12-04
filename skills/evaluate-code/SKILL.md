@@ -63,7 +63,7 @@ and skill audits never edit. Severity levels and the fix bar: `rules/quality.md`
 | Lane diff, branch, PR | **Review loop** (stages below) | `SHIP`, `FIX REQUIRED`, `BLOCK` |
 | Plan or task brief | [Plan audit](references/audits.md#plan-audit) | `READY`, `NEEDS CLARIFICATION` |
 | `SKILL.md` | [Skill audit](references/audits.md#skill-audit) | `SHIP`, `FIX REQUIRED`, `BLOCK` |
-| "It's done" claim | [Judge](references/audits.md#claimed-done-judge) | `VERIFIED`, `VERIFIED WITH CAVEATS`, `REFUTED` |
+| Done claim | [Judge](references/audits.md#claimed-done-judge) | `VERIFIED`, `VERIFIED WITH CAVEATS`, `REFUTED` |
 | Package or repo | [Tech debt](references/audits.md#complexity-and-tech-debt) | ranked table, no verdict |
 
 ## Review loop
