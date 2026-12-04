@@ -159,4 +159,3 @@ point if a session, agent or worktree is lost. Mark an item **you** when only th
 - [ ] Phase 1.1 — <name> — leaf: <subagent_type>, Agent: <agent> — owns: <files>
 - [ ] Phase 2.1 — <name> — leaf: <subagent_type>, Agent: <agent> — owns: <files>
 - [ ] Live check on the real surface
-- [ ] Basic tests that the feature works (under 5 s each, a follow-up commit after suite, build and audit)

@@ -48,7 +48,7 @@ Claims state only what evidence proves; assign every caveat one outcome:
 
 1. **Static lint & IDE diagnostics:** `ruff`, `go vet <pkg>`, `claude-code agents lint <files>`, and
    `mcp__ide__getDiagnostics` when exposed.
-2. **Live check:** exercise every changed runnable verb, endpoint or flow on real input before any new test.
+2. **Live check:** exercise every changed runnable verb, endpoint or flow on real input.
 3. **Test rule:** main verifies changed behavior (and may run narrowed tests in a collector, D26). Dispatched leaves
    run no test of any shape and write none (`safety-scan` rewrites/denies leaf test commands).
 4. **Simplify and review (each lane):** `claude-code review loop` (R28) runs on the lane diff; round 1 runs simplify.

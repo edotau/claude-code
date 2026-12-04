@@ -88,7 +88,7 @@ vendor login; status/list/diff/apply need no opt-in.
 - **Caps (nested dispatches only; refuse terminally):** nesting depth 5, live children per parent 8, root tree tokens
   20,000,000 (`0` = uncapped for that source; tighter positive bound between env `HARNESS_DISPATCH_MAX_*` and overlay
   `max*` wins; propagates to descendants). Parent process walking recovers ancestry if env is stripped (`env -i`),
-  without restoring the route fence; a live top-level `--carry` level is not counted.
+  without restoring any route; a live top-level `--carry` level is not counted.
 - **Memory jobs:** `memory update` (`--dream`) and catch-up run claude with tools at `fallback: none` per hop: pin,
   other Databricks workspaces, then `magnitude`/`local` (2 s `/models` check, marked lower trust). Agents propose
   memory in reports; main writes it.

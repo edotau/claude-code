@@ -26,7 +26,8 @@ Credentials, proxy and Databricks specifics: `credentials-proxy.md`.
   Databricks is `serving`. `ai-gateway` is refused; never route to Unity AI Gateway.
 - **agent record:** one vault record per agent; no profile = off, claude always on. Read from vault, never inherited
   env; no last-used profile. **default:** harness pick when nothing is set.
-- Vendor-read env is exported only at launch, never renamed; `CLAUDE_PROFILE` marks session, not a setting.
+- Vendor-read env is exported only at launch, never renamed; `CLAUDE_PROFILE` marks session, not a setting, and applies only
+  to the interactive session's own launch, status line, preflight and hooks; dispatched children never read it.
 - Labels: `<agent> → <provider>·<profile>/<model>`; secret names flatten the tree through auth,
   writing provider-named profiles once (`ANTHROPIC_KEY`).
 

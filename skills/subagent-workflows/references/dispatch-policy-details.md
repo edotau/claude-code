@@ -51,9 +51,9 @@ Operational detail moved from `rules/standing-requirements.md` so always-loaded 
   Databricks asks; unflagged agents keep their pins unless `COWORKER_OVERLAY` overrides. Fan-out is bounded only by the
   machine (4 × CPUs, memory), never by a fixed count.
 - **R21 Live before tests, and test size:** after coding, live-check main, another repo, `/tmp`, a subagent and each
-  external agent. R15's basic test per feature (guarding a real break) is optional, runs under 5 s and is written in a
-  follow-up commit after suite, build and audit are green; tests beyond it, and any test over 5 s, wait for the
-  owner's yes (the land test needs none); a changed package over 5 s (one with a changed file in its own
+  external agent. R15 allows no new test (owner, 2026-12-04; `--allow-new-tests` needs the owner's
+  explicit yes); only repairs of existing tests (the land test needs none); a changed package over 5 s (one with a
+  changed file in its own
   directory; importers never trip it) lands and is reported as a `slow:` line.
 - **R22 Performance:** make the same work faster without removing checks; profile and measure before/after for every
   feature. Profile/fix leaves on bench regressions, doctor hook p95 over budget or slow dispatch; rerun inconclusive
@@ -83,7 +83,7 @@ Operational detail moved from `rules/standing-requirements.md` so always-loaded 
   hand-back hook may refuse a relay leaf's `status=self` up to 2 times so the asked agent runs, then delivers
   BLOCKED/unverified (never between sessions).
 - **R39 No tests as techdebt:** never file a missing, wanted or proposed test as techdebt (session, review loop or
-  memory job); write R15's optional basic test now or drop it. Prefer removing stale tests and folding duplicates over
+  memory job); R15 allows no new test, so drop it. Prefer removing stale tests and folding duplicates over
   adding coverage.
 - **R40 No new restrictions:** any proposed restriction, block, refusal, hold, permission tightening, deny rule, ask
   prompt, gate, wait, threshold or restored guard is denied by default — even inside a numbered approval; drop the

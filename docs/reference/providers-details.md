@@ -32,7 +32,8 @@ Credentials and proxy specifics: `rules/credentials-proxy.md`.
 - **vault secret name:** tree path flattened, stopping at auth; a profile named after its provider is written once
   (`DATABRICKS_PROD_OAUTH`, `ANTHROPIC_KEY`).
 - **vendor-read env:** `ANTHROPIC_*`, `CLAUDE_CODE_*`, `COPILOT_*`: exported only at launch, never renamed;
-  exported `CLAUDE_PROFILE` marks the session, not a setting.
+  exported `CLAUDE_PROFILE` marks the session, not a setting: it applies only to the interactive session's own launch,
+  status line, preflight and hooks, never to dispatched children.
 - **retired words:** vendor (→ agent); router for daemon (→ proxy); leg (→ dispatch); preference, saved override
   (→ agent record). Entries in `internal/assets/review/source/retired_words.json` get a
   `claude-code review simplify` advisory.

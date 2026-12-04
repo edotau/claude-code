@@ -112,7 +112,8 @@ command as typed, and copilot and agy are not hooked (agy judges its own rules o
 matching dispatch ask or allow rule means no rewrite, and so does any `*.rules` file in `$CODEX_HOME/rules`,
 `/etc/codex/rules` or an absolute cwd ancestor's `.codex/rules` under which `codex execpolicy check` prompts on or
 forbids a segment, or judges a raw segment and its rewrite differently (any error or timeout counts): codex matches
-`.rules` prefixes, which `rtk <cmd>` no longer does. On opencode any bash permission other than allow-all (`"allow"`,
+`.rules` prefixes, which `rtk <cmd>` no longer does. On opencode any `shell` permission (`bash` before V2) other than
+allow-all (`"allow"`,
 `{"*":"allow"}`) in `OPENCODE_PERMISSION` or `OPENCODE_CONFIG_CONTENT` (agent blocks too) means no rewrite; rtk reads
 only the config files. Vetoes: already wrapped, any `git` in a linked worktree, any `git commit`, machine-readable flags
 (`--porcelain`, `--json`), value subcommands (`rev-parse`), `go vet` and `go test` with `-v`/`-list` (rtk 1.1.0 reports

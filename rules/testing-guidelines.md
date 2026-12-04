@@ -19,7 +19,7 @@ repairs for tests that we didnt need in the first place" (owner).
 ## Live first, then tests
 
 **Run the change on its real surface (verb, hook, endpoint, make target) with real input and show the output before
-writing any NEW test.** A test written first pins your guess, not the behavior.
+repairing any test.** A test written first pins your guess, not the behavior.
 
 - **A bug fix's live run is the RED:** reproduce it, state the root cause ("X because Y"), fix, re-run the same
   command; the before/after output is the evidence.
@@ -60,8 +60,9 @@ collector are collapsed into it first.
   package whose stamp still matches the rebased tree and runs the rest. A failure there is printed and stops nothing.
 - **Red run:** a failure holds the lane and nothing lands red; the output names the failing package and the lane's
   session fixes it (TEST below triages).
-- **New tests (R41):** a lane that adds a test function is refused until the owner approves it
-  (`worktree land --allow-new-tests <lane>`); a moved or rewritten test keeps its name and passes,
+- **New tests (R15, R41):** none are written (owner, 2026-12-04); a lane that adds a test function is refused unless
+  the owner gives an explicit yes (`worktree land --allow-new-tests <lane>`); a moved or rewritten test keeps its name
+  and passes,
   unless its whole package then runs over a quarter and over a second longer than at the lane's base.
 - **Slow packages (R21):** a changed package whose tests take over 5 s lands and is reported as a `slow:` line;
   only a package holding a changed file in its own directory counts, importers run without tripping it.
@@ -70,19 +71,16 @@ collector are collapsed into it first.
 
 ## What gets a test, and what never does
 
-- **Gets one:** behaviour whose break would do damage: a parser, a merge that could lose data, a security boundary,
-  a routing decision. One basic test per feature is optional, under 5 s (R21; a longer one needs the owner's yes),
-  calling the real code (never a copy of its logic) and failing when that behaviour is removed; a test that still
-  passes then is deleted. Corner cases and per-bug regressions are proposed in the hand-back (the case, what it
-  guards, its runtime), not written.
+- **No new tests whatsoever** (owner, 2026-12-04): never add a `Test`, `Benchmark`, `Fuzz` or `Example` function, not
+  even for a parser, a lossy merge, a security boundary or a routing decision. Check those live. Only repair an
+  existing test whose assertions a behavior change broke (against behavior, never deleting or skipping it).
 - **Never gets one** (owner, 2026-11-26); check it live instead:
   - **Configuration and preference:** where a setting lives, a value the owner picked, a layout.
   - **Copies of an asset:** golden files, hash pins, copied template, help or notice text. Editing a config, template
     or text file never forces a test edit.
   - **Plumbing:** settings merges, config fills, notices.
   - **Renames, moves and deletions.** A refactor that breaks only tests rewrites them against behaviour.
-- **The main session or a workflow test stage** writes only repairs of tests its edits broke, plus the feature's basic
-  test.
+- **The main session or a workflow test stage** writes only repairs of tests its edits broke.
 
 ## A test must guard
 

@@ -32,8 +32,8 @@ dispatch of any agent, `agents send <id> "<task>"` resumes its session and recor
 - **Local (`--overlay '{"provider":"magnitude","profile":"local"}'`: Qwen 27B at 127.0.0.1:10100):** serves `pi`
   and `opencode` (a dry run also resolves `copilot`); every tier alias is that one model. `codex` is refused
   (`provider local serves no
-  responses route`) and so is `gemini` (agy takes no custom base URL). A dispatch inside a Databricks fence cannot
-  leave it (`outside overlay databricks·prod`): start local asks from a session without one.
+  responses route`) and so is `gemini` (agy takes no custom base URL). Children do not inherit parent routes or fences,
+  so any child can target local explicitly.
 - One local model serves every leaf; serialize local tasks or route independent work to Databricks.
   Budget-ended work: `../SKILL.md` → Gotchas.
 

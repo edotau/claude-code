@@ -25,16 +25,16 @@ dispatch policies.
   `dispatch-policy-details.md`.
 - **R13 New walls:** new restrictions denied at safety-scan (R40); show permission additions as a table first.
 - **R14 Transcripts:** never print secrets (byte counts only); `--secret` is main-only (`secrets-out`/`secrets-end`).
-- **R15 Plan tests:** one basic test per feature is optional (<5s, R21); one over 5s needs the owner's yes; never
-  file test gaps (R39).
+- **R15 No new tests:** none whatsoever (owner, 2026-12-04): never add a `Test`, `Benchmark`, `Fuzz` or `Example`
+  function; only repair existing tests whose assertions a change broke; never file test gaps (R39).
 - **R16 Test time:** leaves run no tests; suite runs once at head (`quality.md` → Verification Order step 3; R23).
 - **R17 Security reviews:** secrets/guard/SSH/sync/exfil go to Gemini first; phrase GPT briefs as robustness/data-loss.
 - **R18 Plan first:** multi-part work starts with a dated `docs/templates/plan.md` plan before lanes or dispatch.
 - **R19 Mac first:** build and live-check harness changes on Mac; WSL sync is periodic, never a push blocker.
 - **R20 Databricks arm:** per-dispatch overlay rotating configured Databricks profiles evenly; Pi first, bounded only
   by machine (`dispatch-policy-details.md` → Standing dispatch policies).
-- **R21 Live before tests, and test size:** live-check before writing R15's optional <5s basic test in a follow-up
-  commit; a lane whose changed package's tests take >5s still lands and is reported as a `slow:` line (owner,
+- **R21 Live check, and test size:** live-check every change (R15: no new test); a lane whose changed package's tests
+  take >5s still lands and is reported as a `slow:` line (owner,
   2026-12-03: a slow package never stops the line). The 5s limit is multiplied by one-minute load per CPU when that
   is above 1, up to 15s (`dispatch-policy-details.md`).
 - **R22 Performance:** measure before/after, keep all checks, fix bench/hook-p95 regressions
@@ -68,13 +68,13 @@ dispatch policies.
 - **R36 Two schemas:** `principles.md` → One overlay key table.
 - **R38 No refusals between agents:** no locks/waits/refusals between sessions; coordinate live holders, inherit
   inactive/stalled work (`dispatch-policy-details.md` → Standing dispatch policies).
-- **R39 No tests as techdebt:** never file missing/proposed tests as techdebt; write R15's optional basic test now or
-  drop.
+- **R39 No tests as techdebt:** never file missing/proposed tests as techdebt; R15 allows no new test, so drop it.
 - **R40 No new restrictions:** drop any proposed deny/block/refusal/hold/ask/gate/wait/threshold/restored guard even
   inside numbered approvals (`safety-scan` denies for all sessions); removing restrictions/adding allows is
   auto-approved (`dispatch-policy-details.md` → Standing dispatch policies). Owner-made exceptions: R41, R42.
-- **R41 New tests need the owner's yes:** `worktree land` refuses a lane that adds a test function (`Test`,
-  `Benchmark`, `Fuzz`, `Example`) until the owner approves it (`--allow-new-tests`); a moved or rewritten test keeps its
+- **R41 New tests need the owner's yes:** R15 allows none; `worktree land` refuses a lane that adds a test function
+  (`Test`, `Benchmark`, `Fuzz`, `Example`) unless the owner gives an explicit yes (`--allow-new-tests`); a moved or
+  rewritten test keeps its
   name and passes, a new name needs the yes; so does a package with edited test files whose whole test run then
   takes over a quarter and over a second longer than at the lane's base (owner, 2026-12-03; `checkNewTests`,
   `slowerTests`).

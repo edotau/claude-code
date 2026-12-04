@@ -15,7 +15,7 @@ wave owns overlapping work.
 ## Dispatch and verify
 
 - The manager sends ready, disjoint leaves together, with a complete brief per `prompts.md`; each owns one checklist
-  line. New tests wait for the manager's live check; repairs of existing tests may run beside implementation.
+  line. No new tests (R15); repairs of existing tests may run beside implementation.
 - Fan-in: `../SKILL.md` → Fan-in.
 - Confirm each plan-task return as it arrives: read the diff (changed files within `owns:`), rerun one claim and the
   task's check, then mark it DONE with `claude-code plan task <id> --plan <plan> --done --sha <lane-hash>` (R1, R5). A return

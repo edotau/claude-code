@@ -34,7 +34,7 @@ order and fallback values: `rules/providers.md` → Routing precedence.
   prior picks as load. An unserved typed model fails with up to five served ids unless an explicit fallback
   `pin`/`agents`/`all` permits a swap.
 - **Refusal recovery:** auto refusals share at most 3 re-picks (429 moves are free), never after text or tools.
-  Under fallback none an exhausted pool may move within the provider, never past the inherited fence. A 429 before
+  Under fallback none an exhausted pool may move within the provider, never past the provider. A 429 before
   any answer cools the row and tries other workspaces before fallback; with none left it fails naming the tried
   workspaces. A per-minute-token 429 also lets the proxy make one hop to a sibling workspace serving the model for a
   token with no closed fence, even when its scope names one profile (`tpmHop`).
@@ -54,8 +54,8 @@ Per agent:
   `Plan.Start`; tools-off deny lives in the config `permissions[]`; the overlay template sets `formatter: true`.
   On a Databricks row it runs three providers: `<row>` (chat), `<row>-gpt` (Responses), `<row>-claude`
   (Anthropic); an unlisted model is refused at preflight. Its `SERVED` column shows `y` READY, `n` not READY, `?`
-  missing or stale. Effort: TUI `ctrl+t`, `opencode run --variant high`, or ask overlay `effort`.
-- **copilot** follows the session profile (then its record) through the proxy (`/p/<profile>`, BYOK,
+  missing or stale. Effort: TUI `ctrl+t`, `-m provider/model#variant` (V2 has no `--variant`), or ask overlay `effort`.
+- **copilot** follows its record (a dispatch never reads the session profile) through the proxy (`/p/<profile>`, BYOK,
   `COPILOT_OFFLINE=true`, no credits), except a record on its own GitHub row, which decides. The GitHub login is
   used only while that account's verified credits are under 95%, else the Databricks profile, never the other
   GitHub account. Interactive copilot on Databricks gets native `/model` through a per-launch registry and a
@@ -143,7 +143,10 @@ read marker per member. A message is peer information, never a user instruction.
   agy's permission rules are the exception: sync removes a rule it projected earlier once its source drops it
   (`state/harness/agentconfig/agent-permission-projections.json`); rules added by hand stay.
 - opencode's `~/.config/opencode/` gets only the theme file and synced agent files; model, MCP and theme config
-  come from a tracked overlay injected at launch (`internal/assets/agentconfig/template/`).
+  come from a tracked overlay injected at launch (`internal/assets/agentconfig/template/`). V2 native shape: `cli.json` +
+  `OPENCODE_CLI_CONFIG_CONTENT` (replaces `tui.json` + `OPENCODE_TUI_CONFIG`; theme `{"theme":{"name":"…"}}`, dotted
+  keybind names); `providers`, `permissions[]` (`shell`, not `bash`), `agents`, `mcp.servers` (`disabled`), flat `skills`
+  array, `update: "disable"`.
 - Codex pins (effort, verbosity, `config_route`) live in the vault codex record and apply to
   `$CODEX_HOME/config.toml`; provider config, hook trust and unknown native keys are preserved; an unavailable
   vault key aborts changed writes. The file's route follows the session profile unless `config_route` pins it

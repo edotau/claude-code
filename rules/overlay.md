@@ -18,8 +18,11 @@ a typed flag differing from an explicit `--overlay` value conflicts (exit 2). Ro
 refuse it; a provider without profiles may be selected alone by flag). `providers` vault overlay `routing.modelRoutes`
 (replaces the whole map) + `routing.pool` (`claude`, `native`, `hybrid`, `databricks`, `auto`) drive `agent.TierPool` /
 `PickTierSlot` / `ResolveTier` (`providers.md` → Tier classifier order). Children derive by copy (`Overlay.Derive`, `HopChild`)
-and inherit only `Child: yes` keys: no route or fence crosses, so an untyped child picks from the pool (owner,
-2026-12-03). Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` →
+and inherit only `Child: yes` keys: no route or fence crosses, so an untyped child, nested or top-level, picks from
+the pool and never reads
+`CLAUDE_PROFILE` (owner, 2026-12-03, H1/H2/H7 landed 2026-12-04). A resolved route is always written out as a typed
+overlay (`{"provider":…,"profile":…,…}`); the flag fences (`armFlags`, `confineFlags`, `checkLeave`) are gone.
+Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` →
 Overlay; `outputSchema`: `skills/subagent-workflows/references/prompts.md` → Handoff contract details.
 
 The table is the only overlay key catalogue (R36). `Schema`: `both` = launch + dispatch, `dispatch` = launch drops the
