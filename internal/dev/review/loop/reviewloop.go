@@ -687,8 +687,9 @@ func (d *reviewLoop) retryUnchanged(ctx context.Context, stat *loopRoundStat, op
 	retried, usage, err := d.runFixer(d.root, unchangedNote+fixOncePrompt(d.root, d.lens.concept, again, nativeSchema(d.fixer)), true)
 	addFixTokens(d.job, stat, usage)
 	if err != nil {
-		loopLogf("retry: %v; the findings stay open", err)
-		return outs
+		loopLogf("retry: %v; the findings stay open", err) // drop first answers: partial edits must not resolve them
+		same := func(o fixOutcome) func(roundFinding) bool { return func(f roundFinding) bool { return f.ID == o.ID } }
+		return slices.DeleteFunc(slices.Clone(outs), func(o fixOutcome) bool { return slices.ContainsFunc(again, same(o)) })
 	}
 	out := slices.Clone(outs)
 	for _, x := range retried {
