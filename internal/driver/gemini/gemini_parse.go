@@ -1,0 +1,338 @@
+package gemini
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/orch"
+	"github.com/edotau/claude-code/internal/core/status"
+)
+
+// agyErrorPrefix marks agy's one structured failure line on stderr: {"short_error","retryable","error_id"}.
+const agyErrorPrefix = "AGY_ERROR: "
+
+type agyUsage struct {
+	InputTokens     int64 `json:"input_tokens"`
+	OutputTokens    int64 `json:"output_tokens"`
+	ThinkingTokens  int64 `json:"thinking_tokens"`
+	CacheReadTokens int64 `json:"cache_read_tokens"`
+}
+
+// toMeter folds thinking into output because meter.Usage counts reasoning as a share of output.
+func (u agyUsage) toMeter() meter.Usage {
+	return meter.Usage{
+		InputTokens:     u.InputTokens,
+		OutputTokens:    u.OutputTokens + u.ThinkingTokens,
+		CacheReadTokens: u.CacheReadTokens,
+		ReasoningTokens: u.ThinkingTokens,
+	}
+}
+
+type agyEvent struct {
+	Event          string `json:"event"`
+	ConversationID string `json:"conversation_id"`
+	StepUpdate     struct {
+		StepType  string          `json:"step_type"`
+		State     string          `json:"state"`
+		TextDelta string          `json:"text_delta"`
+		Thinking  string          `json:"thinking"`
+		ToolName  string          `json:"tool_name"`
+		Usage     *agyUsage       `json:"usage"`
+		Error     json.RawMessage `json:"error"`
+	} `json:"step_update"`
+	Result struct {
+		ConversationID string    `json:"conversation_id"`
+		Status         string    `json:"status"`
+		Response       string    `json:"response"`
+		Error          string    `json:"error"`
+		Usage          *agyUsage `json:"usage"`
+	} `json:"result"`
+}
+
+type agyError struct {
+	ShortError string `json:"short_error"`
+	Retryable  bool   `json:"retryable"`
+	Status     string `json:"status"` // an RPC code such as DEADLINE_EXCEEDED, UNAUTHENTICATED, RESOURCE_EXHAUSTED
+	Reason     string `json:"reason"` // a snake_case cause such as print_timeout
+}
+
+// Parser turns agy stdout and stderr lines into normalized events and one outcome; it is not safe for concurrent use.
+type Parser struct {
+	sessionID  string
+	text       strings.Builder
+	streamed   strings.Builder // text and thinking in stream order, kept for partial output
+	usage      meter.Usage
+	toolOpen   bool
+	sawResult  bool
+	resultOK   bool
+	response   string
+	errText    string // the most specific failure text seen: AGY_ERROR, result error, step error, stderr error line
+	errKind    status.ErrorKind
+	stderrTail []string
+}
+
+// NewParser returns an empty parser for one agy turn.
+func NewParser() *Parser { return &Parser{} }
+
+// Stdout parses one stream-json line; a line that is not JSON is kept as text so no output is lost.
+func (p *Parser) Stdout(line []byte, now time.Time) []orch.StreamMsg {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return nil
+	}
+	var ev agyEvent
+	if err := json.Unmarshal(line, &ev); err != nil {
+		p.streamed.Write(line)
+		p.streamed.WriteByte('\n')
+		return []orch.StreamMsg{{Timestamp: now, Kind: orch.StreamText, Text: string(line), Raw: line}}
+	}
+	var out []orch.StreamMsg
+	switch ev.Event {
+	case "init":
+		p.sessionID = ev.ConversationID
+		out = append(out, orch.StreamMsg{Kind: orch.StreamStatus, Text: "init", SessionID: p.sessionID})
+	case "step_update":
+		out = p.step(ev)
+	case "result":
+		out = p.result(ev)
+	default:
+		out = append(out, orch.StreamMsg{Kind: orch.StreamStatus, Text: ev.Event})
+	}
+	for i := range out {
+		out[i].Timestamp, out[i].Raw = now, line
+	}
+	return out
+}
+
+func (p *Parser) step(ev agyEvent) []orch.StreamMsg {
+	u := ev.StepUpdate
+	var out []orch.StreamMsg
+	if u.Thinking != "" {
+		p.streamed.WriteString(u.Thinking)
+		out = append(out, orch.StreamMsg{Kind: orch.StreamThinking, Text: u.Thinking})
+	}
+	if u.StepType == "tool" {
+		out = append(out, p.tool(u.ToolName, u.State)...)
+	}
+	if u.StepType == "error_message" && len(u.Error) > 0 {
+		p.noteError(rawErrorText(u.Error), false)
+		out = append(out, orch.StreamMsg{Kind: orch.StreamError, Text: p.errText})
+	}
+	if u.StepType == "agent_response" {
+		out = append(out, p.modelStep(u.TextDelta, u.Usage)...)
+	}
+	if u.Usage != nil {
+		p.usage = p.usage.Add(u.Usage.toMeter())
+		usage := p.usage
+		out = append(out, orch.StreamMsg{Kind: orch.StreamUsage, Usage: &usage})
+	}
+	if len(out) == 0 {
+		out = append(out, orch.StreamMsg{Kind: orch.StreamStatus, Text: u.StepType + " " + strings.ToLower(u.State)})
+	}
+	return out
+}
+
+// modelStep treats a model step with no text, or one reporting thinking tokens, as thinking so no watchdog stalls.
+func (p *Parser) modelStep(delta string, usage *agyUsage) []orch.StreamMsg {
+	if delta != "" {
+		p.text.WriteString(delta)
+		p.streamed.WriteString(delta)
+		return []orch.StreamMsg{{Kind: orch.StreamText, Text: delta}}
+	}
+	if usage == nil || usage.ThinkingTokens > 0 {
+		return []orch.StreamMsg{{Kind: orch.StreamThinking}}
+	}
+	return nil
+}
+
+// tool emits one tool_use when a tool step opens and one tool_result when it ends, not one per update.
+func (p *Parser) tool(name, state string) []orch.StreamMsg {
+	ended := state == "DONE" || state == "ERROR"
+	wasOpen := p.toolOpen
+	p.toolOpen = !ended
+	var out []orch.StreamMsg
+	if !wasOpen {
+		out = append(out, orch.StreamMsg{Kind: orch.StreamToolUse, ToolName: name})
+	}
+	if ended {
+		out = append(out, orch.StreamMsg{Kind: orch.StreamToolResult, ToolName: name, Text: strings.ToLower(state)})
+	}
+	return out
+}
+
+func (p *Parser) result(ev agyEvent) []orch.StreamMsg {
+	r := ev.Result
+	p.sawResult, p.response = true, r.Response
+	p.resultOK = r.Status == "SUCCESS"
+	if r.ConversationID != "" {
+		p.sessionID = r.ConversationID
+	}
+	if r.Usage != nil {
+		p.usage = r.Usage.toMeter() // the result's total replaces the per-step sum
+	}
+	usage := p.usage
+	out := []orch.StreamMsg{{Kind: orch.StreamUsage, Usage: &usage}}
+	if !p.resultOK {
+		p.noteError(cmp.Or(r.Error, r.Status), false, r.Status)
+		out = append(out, orch.StreamMsg{Kind: orch.StreamError, Text: p.errText})
+	}
+	return append(out, orch.StreamMsg{Kind: orch.StreamDone, Text: strings.ToLower(r.Status), SessionID: p.sessionID})
+}
+
+// Stderr parses one stderr line; agy's AGY_ERROR JSON wins over any plain "error:" line.
+func (p *Parser) Stderr(line []byte, now time.Time) []orch.StreamMsg {
+	s := strings.TrimSpace(string(line))
+	if s == "" {
+		return nil
+	}
+	p.stderrTail = append(p.stderrTail, s)
+	if len(p.stderrTail) > 20 {
+		p.stderrTail = p.stderrTail[1:]
+	}
+	if rest, ok := strings.CutPrefix(s, agyErrorPrefix); ok {
+		var e agyError
+		if err := json.Unmarshal([]byte(rest), &e); err == nil && e.ShortError != "" {
+			p.noteError(e.ShortError, e.Retryable, e.Status, e.Reason)
+			return []orch.StreamMsg{{Timestamp: now, Kind: orch.StreamError, Text: e.ShortError, Raw: line}}
+		}
+	}
+	if rest, ok := strings.CutPrefix(s, "error: "); ok {
+		p.noteError(rest, false)
+		return []orch.StreamMsg{{Timestamp: now, Kind: orch.StreamError, Text: rest, Raw: line}}
+	}
+	return nil
+}
+
+// noteError joins distinct errors; a specific cause beats timeout or fatal (agy's print timeout follows a 503 hang).
+func (p *Parser) noteError(text string, retryable bool, codes ...string) {
+	if text == "" || strings.Contains(p.errText, text) {
+		return
+	}
+	kind := Classify(strings.Join(append([]string{text}, codes...), " "), retryable)
+	p.errText = joinText(p.errText, text)
+	if p.errKind == "" || (genericKind(p.errKind) && !genericKind(kind)) {
+		p.errKind = kind
+	}
+}
+
+func genericKind(k status.ErrorKind) bool { return k == status.ErrTimeout || k == status.ErrFatal }
+
+func rawErrorText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var obj struct {
+		Message    string `json:"message"`
+		ShortError string `json:"short_error"`
+	}
+	if json.Unmarshal(raw, &obj) == nil && (obj.ShortError != "" || obj.Message != "") {
+		if obj.ShortError != "" {
+			return obj.ShortError
+		}
+		return obj.Message
+	}
+	return string(raw)
+}
+
+// SessionID is agy's conversation id, from the init or result event.
+func (p *Parser) SessionID() string { return p.sessionID }
+
+// Streamed is every text and thinking byte seen so far, in stream order.
+func (p *Parser) Streamed() string { return p.streamed.String() }
+
+// Failure reports the classified failure seen so far; kind is "" when the stream carried none.
+func (p *Parser) Failure() (status.ErrorKind, string) { return p.errKind, p.errText }
+
+// Outcome is the completion a finished child earns from its stream alone; exit is the child's exit code.
+func (p *Parser) Outcome(exit int) orch.Completion {
+	c := orch.Completion{Usage: p.usage}
+	if p.sawResult && p.resultOK && exit == 0 {
+		c.Status, c.Answer = status.DispatchOK, p.response
+		if c.Answer == "" {
+			c.Answer = p.text.String()
+		}
+		return c
+	}
+	c.Status, c.PartialOutput = status.DispatchFailed, p.Streamed()
+	c.ErrorKind, c.Error = p.errKind, p.errText
+	switch {
+	case c.ErrorKind != "":
+	case exit != 0:
+		c.ErrorKind, c.Error = status.ErrTransient, fmt.Sprintf("agy exited %d: %s", exit, p.tail())
+	default:
+		c.ErrorKind, c.Error = status.ErrTransient, "agy exited without a result event"
+	}
+	return c
+}
+
+func (p *Parser) tail() string {
+	if len(p.stderrTail) == 0 {
+		return "no stderr"
+	}
+	return p.stderrTail[len(p.stderrTail)-1]
+}
+
+var httpCode = regexp.MustCompile(`(?i)\b(?:code|http)[ :]+([1-5][0-9]{2})\b`)
+
+// classRule matches a failure by HTTP code range or wording; the first matching rule in classRules wins.
+type classRule struct {
+	kind     status.ErrorKind
+	codes    []int // exact codes; nil means any code passes this half
+	minCode  int   // a code at or above this matches; 0 means unused
+	words    []string
+	needBoth bool // code and wording must both match (context overflow is a 400 with overflow wording)
+}
+
+// classRules follow the proxy's upstream table: auth, quota and rate limit stay distinct, 5xx is transient.
+var classRules = []classRule{
+	{kind: status.ErrAuth, codes: []int{http.StatusUnauthorized, http.StatusForbidden}, words: []string{
+		"unauthenticated", "unauthorized", "permission_denied", "invalid token", "invalid_grant", "not logged in",
+		"please log in", "login required"}},
+	{kind: status.ErrQuota, codes: []int{http.StatusPaymentRequired}, words: []string{
+		"quota", "resource_exhausted", "exhausted", "insufficient credit"}},
+	{kind: status.ErrRateLimit, codes: []int{http.StatusTooManyRequests}, words: []string{
+		"rate limit", "rate_limit", "too many requests"}},
+	{kind: status.ErrTransient, minCode: http.StatusInternalServerError, words: []string{
+		"unavailable", "transport error", "connection reset", "connection refused"}},
+	{kind: status.ErrTimeout, words: []string{"timeout", "deadline_exceeded"}}, // after 5xx: a 504 is transient
+	{kind: status.ErrContext, codes: []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge}, needBoth: true,
+		words: []string{"context length", "context window", "too long", "maximum context", "too many tokens"}},
+	{kind: status.ErrUsage, minCode: http.StatusBadRequest},
+}
+
+func (r classRule) match(code int, low string) bool {
+	codeHit := slices.Contains(r.codes, code) || (r.minCode > 0 && code >= r.minCode)
+	wordHit := slices.ContainsFunc(r.words, func(w string) bool { return strings.Contains(low, w) })
+	if r.needBoth {
+		return codeHit && wordHit
+	}
+	return codeHit || wordHit
+}
+
+// Classify maps an agy failure text to an error kind; unmatched text is transient when agy says retryable, else fatal.
+func Classify(text string, retryable bool) status.ErrorKind {
+	low := strings.ToLower(text)
+	code := 0
+	if m := httpCode.FindStringSubmatch(text); m != nil {
+		code, _ = strconv.Atoi(m[1]) // the regexp admits only three digits, so Atoi cannot fail
+	}
+	for _, r := range classRules {
+		if r.match(code, low) {
+			return r.kind
+		}
+	}
+	if retryable {
+		return status.ErrTransient
+	}
+	return status.ErrFatal
+}
