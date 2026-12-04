@@ -140,11 +140,11 @@ Directly addresses the memory-bank defect *"relays hand back before the job ends
 
 ## 5. TypeScript extensions (`mods/`) contract
 
-Today five TypeScript plugins live under `mods/`:
+The old harness has five TypeScript plugins under `mods/`. Four are kept (owner, 2026-12-04: "keep all
+except agents-band"); `agents-band`, the live subagent status band, is not built:
 
 | Mod | Purpose | Harness contract |
 | --- | --- | --- |
-| `agents-band` | Live subagent status band in editor/CLI UI | reads `agents tree --format json`; opt-in (not force-loaded at launch) |
 | `agents-chat` | In-editor agent messaging panel | calls `agents msg` JSON surface |
 | `codemode` | Code-mode toggle and script execution UI | reads/writes `shellwrap.CodeModeFlag` |
 | `dispatch-spawn` | Spawns and tracks background dispatches from host UI | calls `agents dispatch --format stream-json` |

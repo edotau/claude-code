@@ -101,7 +101,7 @@ claude-code/
 ├── rules/                    rules (prompts)
 ├── skills/                   skills; a workflow skill carries typed stage blocks
 ├── commands/                 slash-command launchers
-├── mods/                     TypeScript agent extensions (agents-band, agents-chat, codemode, dispatch-spawn, slash-usage)
+├── mods/                     TypeScript agent extensions (agents-chat, codemode, dispatch-spawn, slash-usage)
 ├── container/                Dockerfile and nested container entrypoint scripts
 ├── docs/                     reference docs and templates
 ├── plans/                    design records, dated names, README index
