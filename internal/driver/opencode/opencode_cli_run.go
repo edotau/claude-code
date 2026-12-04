@@ -1,0 +1,232 @@
+package opencode
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/orch"
+	"github.com/edotau/claude-code/internal/core/status"
+)
+
+// configEnv carries inline opencode config; the tools-off deny is merged into it.
+const configEnv = "OPENCODE_CONFIG_CONTENT"
+
+// cliRun is one standalone `opencode run --format json` child in its own process group.
+type cliRun struct {
+	*run
+	cmd      *exec.Cmd
+	stderr   *tail
+	loopDone chan struct{}
+	failure  string // the last error event's message
+}
+
+var _ orch.SessionHandle = (*cliRun)(nil)
+
+// cliEvent is the part of one `run --format json` line the runner reads.
+type cliEvent struct {
+	Type      string `json:"type"`
+	SessionID string `json:"sessionID"`
+	Part      struct {
+		Text  string `json:"text"`
+		Tool  string `json:"tool"`
+		State struct {
+			Status string `json:"status"`
+		} `json:"state"`
+		Tokens *tokenUsage `json:"tokens"`
+	} `json:"part"`
+	Error json.RawMessage `json:"error"` // a string or an object; its shape differs across versions
+}
+
+// errorText reads an error given as a string, {message}, {data:{message}} or {name}.
+func errorText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var obj struct {
+		Name    string `json:"name"`
+		Type    string `json:"type"`
+		Message string `json:"message"`
+		Data    struct {
+			Message string `json:"message"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &obj) != nil {
+		return truncate(string(raw), errBodyMax)
+	}
+	return firstOf(obj.Message, obj.Data.Message, obj.Name, obj.Type, truncate(string(raw), errBodyMax))
+}
+
+// cliArgv is the standalone run argv: a private server per run, so cancel ends the whole tree.
+func cliArgv(spec orch.LaunchSpec) []string {
+	// --print-logs sends the run's own errors to stderr, where a failed run's reason is read from
+	argv := []string{"run", "--standalone", "--format", "json", "--thinking", "--print-logs", "--log-level", "error"}
+	if spec.Tools {
+		argv = append(argv, "--auto") // headless runs cannot answer permission asks
+	}
+	if m := modelOf(spec); m != nil {
+		argv = append(argv, "-m", m.ProviderID+"/"+m.ID)
+	}
+	if spec.SessionID != "" {
+		argv = append(argv, "--session", spec.SessionID)
+	}
+	return append(argv, promptText(spec))
+}
+
+// cliEnv adds the tools-off deny to the inline config, keeping any config the caller set.
+func cliEnv(env []string, tools bool) ([]string, error) {
+	if tools {
+		return env, nil
+	}
+	cfg := map[string]any{}
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, configEnv+"="); ok && strings.TrimSpace(v) != "" {
+			if err := json.Unmarshal([]byte(v), &cfg); err != nil {
+				return nil, fmt.Errorf("opencode: %s is not a JSON object: %w", configEnv, err)
+			}
+		}
+	}
+	cfg["permission"] = "deny"
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("opencode: encode %s: %w", configEnv, err)
+	}
+	return append(withoutNames(env, configEnv), configEnv+"="+string(b)), nil
+}
+
+func startCLI(ctx context.Context, bin string, spec orch.LaunchSpec, env []string, notes []string) (*cliRun, error) {
+	childEnv, err := cliEnv(env, spec.Tools)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(bin, cliArgv(spec)...)
+	cmd.Dir, cmd.Env = spec.Workdir, childEnv
+	ownGroup(cmd)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("opencode run: %w", err)
+	}
+	c := &cliRun{run: newRun(spec), cmd: cmd, stderr: &tail{}, loopDone: make(chan struct{})}
+	cmd.Stderr = c.stderr
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("opencode run: start: %w", err)
+	}
+	go c.watchContext(ctx)
+	go c.loop(bufio.NewScanner(stdout), notes)
+	return c, nil
+}
+
+// watchContext treats the start context ending as a cancel.
+func (c *cliRun) watchContext(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+		c.note(c.Cancel(context.Background(), status.CancelCanceling))
+	case <-c.loopDone:
+	}
+}
+
+func (c *cliRun) loop(sc *bufio.Scanner, notes []string) {
+	defer close(c.loopDone)
+	for _, note := range notes {
+		c.emitKind(orch.StreamStatus, note, nil)
+	}
+	sc.Buffer(make([]byte, 0, 64<<10), lineMax)
+	for sc.Scan() {
+		var ev cliEvent
+		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Type == "" {
+			// not an event; kept with stderr so a failed run can say why
+			_, _ = c.stderr.Write(append(sc.Bytes(), '\n')) // tail.Write never fails
+			continue
+		}
+		c.handle(ev, []byte(sc.Text()))
+	}
+	scanErr := sc.Err()
+	waitErr := c.cmd.Wait()
+	c.settle(errors.Join(scanErr, waitErr))
+}
+
+func (c *cliRun) handle(ev cliEvent, raw []byte) {
+	if ev.SessionID != "" {
+		c.sessionID = ev.SessionID
+	}
+	switch ev.Type {
+	case "text":
+		c.addText(joinPart(c.text.Len(), ev.Part.Text), raw)
+	case "reasoning":
+		c.addThinking(joinPart(c.reasoning.Len(), ev.Part.Text), raw)
+	case "tool_use", "tool":
+		c.emit(orch.StreamMsg{Kind: orch.StreamToolUse, ToolName: ev.Part.Tool, Text: ev.Part.State.Status, Raw: raw})
+	case "step_start":
+		c.emitKind(orch.StreamStatus, "step started", raw)
+	case "step_finish":
+		if ev.Part.Tokens != nil {
+			c.addUsage(ev.Part.Tokens.meter(), raw)
+		}
+	case "error":
+		c.failure = firstOf(errorText(ev.Error), "opencode reported an error event without a message")
+	}
+}
+
+// joinPart separates whole parts with a newline; the run stream sends each part complete, not as deltas.
+func joinPart(have int, text string) string {
+	if have == 0 {
+		return text
+	}
+	return "\n" + text
+}
+
+func (c *cliRun) settle(err error) {
+	switch {
+	case c.canceled.Load():
+		c.finish(status.DispatchCanceled, status.ErrCanceled, "canceled", "")
+	case c.failure != "":
+		c.finish(status.DispatchFailed, classify(0, c.failure), c.failure, "")
+	case err != nil:
+		c.finish(status.DispatchFailed, classify(0, c.stderr.String()),
+			fmt.Sprintf("opencode run: %v: %s", err, truncate(c.stderr.String(), errBodyMax)), "")
+	default:
+		c.finish(status.DispatchOK, "", "", c.text.String())
+	}
+}
+
+// Steer is not offered by a one-shot run; the serve runner takes steering.
+func (c *cliRun) Steer(context.Context, string) error {
+	return errors.New("opencode cli runner: a one-shot run takes no steering; use the serve runner")
+}
+
+// Cancel ends the run's process group: TERM now, KILL after a grace if it is still running.
+func (c *cliRun) Cancel(context.Context, status.CancelPhase) error {
+	c.canceled.Store(true)
+	err := signalGroup(c.cmd, false)
+	go func() {
+		select {
+		case <-c.loopDone:
+		case <-time.After(3 * time.Second):
+			c.note(signalGroup(c.cmd, true))
+		}
+	}()
+	return err
+}
+
+// Close kills a still-running group and waits for the reader to finish.
+func (c *cliRun) Close() error {
+	c.markClosed()
+	var err error
+	select {
+	case <-c.loopDone:
+	default:
+		c.canceled.Store(true)
+		err = signalGroup(c.cmd, true)
+		<-c.loopDone
+	}
+	return errors.Join(err, c.lastErr())
+}
