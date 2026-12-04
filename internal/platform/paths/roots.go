@@ -1,0 +1,145 @@
+package paths
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// BuildStamp is injected by the binary build through -ldflags -X.
+var BuildStamp string
+
+// ConfigDir resolves existing symlinks but does not require configuration to have been created yet.
+func ConfigDir() string {
+	dir := ClaudeDir()
+	absolute, err := filepath.Abs(dir)
+	if err != nil {
+		return dir
+	}
+	if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
+		return resolved
+	}
+	return absolute
+}
+
+func StateDir() string {
+	return filepath.Join(ConfigDir(), "state")
+}
+
+func CacheDir() string {
+	return filepath.Join(StateDir(), "cache")
+}
+
+func RepoRoot(cwd string) (string, error) {
+	if cwd == "" {
+		var err error
+		cwd, err = os.Getwd()
+		if err != nil {
+			return "", fmt.Errorf("get working directory: %w", err)
+		}
+	}
+	dir, err := canonicalDirectory(cwd)
+	if err != nil {
+		return "", err
+	}
+	for {
+		found, err := hasGitMarker(dir)
+		if err != nil {
+			return "", err
+		}
+		if found {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", fmt.Errorf("no git repository above %q", cwd)
+		}
+		dir = parent
+	}
+}
+
+func hasGitMarker(dir string) (bool, error) {
+	entry, err := os.Stat(filepath.Join(dir, ".git"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect git marker in %q: %w", dir, err)
+	}
+	return entry.IsDir() || entry.Mode().IsRegular(), nil
+}
+
+func GitCommonDir(repoRoot string) (string, error) {
+	gitDir, err := checkoutGitDir(repoRoot)
+	if err != nil {
+		return "", err
+	}
+	commonFile := filepath.Join(gitDir, "commondir")
+	data, err := os.ReadFile(commonFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return gitDir, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read %q: %w", commonFile, err)
+	}
+	common := strings.TrimSpace(string(data))
+	if common == "" {
+		return "", fmt.Errorf("empty git common directory in %q", commonFile)
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(gitDir, common)
+	}
+	return canonicalDirectory(common)
+}
+
+func checkoutGitDir(repoRoot string) (string, error) {
+	root, err := canonicalDirectory(repoRoot)
+	if err != nil {
+		return "", err
+	}
+	gitDir := filepath.Join(root, ".git")
+	info, err := os.Stat(gitDir)
+	if err != nil {
+		return "", fmt.Errorf("inspect %q: %w", gitDir, err)
+	}
+	if info.IsDir() {
+		return canonicalDirectory(gitDir)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("git marker is not a directory or regular file: %q", gitDir)
+	}
+	data, err := os.ReadFile(gitDir)
+	if err != nil {
+		return "", fmt.Errorf("read %q: %w", gitDir, err)
+	}
+	value, ok := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	value = strings.TrimSpace(value)
+	if !ok || value == "" {
+		return "", fmt.Errorf("invalid gitdir directive in %q", gitDir)
+	}
+	if !filepath.IsAbs(value) {
+		value = filepath.Join(root, value)
+	}
+	return canonicalDirectory(value)
+}
+
+func canonicalDirectory(dir string) (string, error) {
+	absolute, err := filepath.Abs(dir)
+	if err != nil {
+		return "", fmt.Errorf("absolute directory %q: %w", dir, err)
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", fmt.Errorf("resolve directory %q: %w", dir, err)
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", fmt.Errorf("inspect directory %q: %w", resolved, err)
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("not a directory: %q", resolved)
+	}
+	return resolved, nil
+}
