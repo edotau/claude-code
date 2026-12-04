@@ -1,0 +1,205 @@
+package exec
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/orch"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/status"
+)
+
+// kinded is the optional error method a driver uses to type a Start or Wait failure.
+type kinded interface{ Kind() status.ErrorKind }
+
+// processHandle is the optional handle method exposing the child's process-group leader for the record.
+type processHandle interface{ PID() int }
+
+// stream accumulates what one hop streamed; all keeps text and thinking in arrival order for salvage.
+type stream struct {
+	all, text strings.Builder
+	usage     meter.Usage
+	session   string
+	seen      bool
+	lastAt    time.Time
+}
+
+// hopOutcome is one hop's settled result.
+type hopOutcome struct {
+	try     HopTry
+	comp    orch.Completion
+	limit   *meter.LimitHit
+	partial string
+	answer  string
+	usage   meter.Usage
+	session string
+}
+
+func kindOf(err error, fallback status.ErrorKind) status.ErrorKind {
+	var k kinded
+	if errors.As(err, &k) && k.Kind().IsValid() {
+		return k.Kind()
+	}
+	return fallback
+}
+
+// hop starts one route's driver and supervises it to a settled outcome.
+func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOutcome {
+	out := hopOutcome{try: HopTry{N: n, Route: hop, Status: status.DispatchFailed}}
+	drv, ok := r.sup.drivers.Lookup(hop.Agent, hop.Runner)
+	if !ok {
+		out.try.ErrorKind = status.ErrUsage
+		out.try.Error = fmt.Sprintf("no driver for agent %q runner %q", hop.Agent, hop.Runner)
+		return out
+	}
+	spec := r.spec
+	spec.Route = hop
+	hctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	h, err := drv.Start(hctx, spec)
+	if err != nil {
+		// Nothing ran, so the next hop may try; a driver types the failure through Kind() when it knows it.
+		out.try.ErrorKind, out.try.Error = kindOf(err, status.ErrTransient), err.Error()
+		return out
+	}
+	out.try.Started = true
+	r.markStarted(hop, h)
+	st := stream{lastAt: time.Now()}
+	end := r.watch(ctx, h, &st)
+	if ctx.Err() != nil && !end.stopped() {
+		end.canceled = true // the driver may close its stream on cancel before the pump sees ctx end
+	}
+	comp, waitErr := r.settle(ctx, h, &st, end.stopped())
+	r.collect(h.Close())
+	r.classify(&out, &st, comp, waitErr, end)
+	return out
+}
+
+// stopCause says why the event pump ended; the zero value is a stream that closed by itself.
+type stopCause struct {
+	budget   meter.Budget
+	canceled bool
+}
+
+func (c stopCause) stopped() bool { return c.canceled || c.budget != "" }
+
+// watch pumps events until the stream closes, a watchdog fires, or ctx ends.
+func (r *dispatchRun) watch(ctx context.Context, h orch.SessionHandle, st *stream) stopCause {
+	b := r.spec.Budget
+	var quiet silence
+	defer quiet.stop()
+	quiet.arm(b.Stall)
+	var deadlineC <-chan time.Time
+	if !r.deadline.IsZero() {
+		t := time.NewTimer(time.Until(r.deadline))
+		defer t.Stop()
+		deadlineC = t.C
+	}
+	events := h.Events()
+	for {
+		select {
+		case m, ok := <-events:
+			if !ok {
+				return stopCause{}
+			}
+			r.take(m, st)
+			quiet.arm(b.Idle) // any message, thinking included, is progress
+		case <-quiet.c:
+			if st.seen {
+				return stopCause{budget: meter.BudgetIdle}
+			}
+			return stopCause{budget: meter.BudgetStall}
+		case <-deadlineC:
+			return stopCause{budget: meter.BudgetDeadline}
+		case <-ctx.Done():
+			return stopCause{canceled: true}
+		}
+	}
+}
+
+// silence is the stall-then-idle timer; one timer is reused so a reset costs no allocation.
+type silence struct {
+	t *time.Timer
+	c <-chan time.Time
+}
+
+// arm restarts the timer for d; d <= 0 turns it off.
+func (s *silence) arm(d time.Duration) {
+	switch {
+	case d <= 0:
+		s.stop()
+		s.c = nil
+	case s.t == nil:
+		s.t = time.NewTimer(d)
+		s.c = s.t.C
+	default:
+		s.t.Reset(d)
+		s.c = s.t.C
+	}
+}
+
+func (s *silence) stop() {
+	if s.t != nil {
+		s.t.Stop()
+	}
+}
+
+// take appends one event to the log and sink and folds it into the hop's stream.
+func (r *dispatchRun) take(m orch.StreamMsg, st *stream) {
+	if m.Timestamp.IsZero() {
+		m.Timestamp = time.Now()
+	}
+	st.seen, st.lastAt = true, m.Timestamp
+	switch m.Kind {
+	case orch.StreamText:
+		st.text.WriteString(m.Text)
+		st.all.WriteString(m.Text)
+	case orch.StreamThinking:
+		st.all.WriteString(m.Text)
+	}
+	if m.Usage != nil {
+		st.usage = st.usage.Add(*m.Usage)
+	}
+	if m.SessionID != "" {
+		st.session = m.SessionID
+	}
+	r.appendEvent(m)
+}
+
+// settle cancels the session after a cutoff, drains what is still in flight, and waits for the completion.
+func (r *dispatchRun) settle(ctx context.Context, h orch.SessionHandle, st *stream, stop bool) (orch.Completion, error) {
+	base := context.WithoutCancel(ctx)
+	if !stop {
+		wctx, cancel := r.waitContext(ctx)
+		defer cancel()
+		return h.Wait(wctx)
+	}
+	gctx, cancel := context.WithTimeout(base, r.sup.grace)
+	defer cancel()
+	r.collect(h.Cancel(gctx, status.CancelCanceling))
+	events := h.Events()
+	for drained := false; !drained; {
+		select {
+		case m, ok := <-events:
+			if ok {
+				r.take(m, st)
+			}
+			drained = !ok
+		case <-gctx.Done():
+			drained = true
+		}
+	}
+	return h.Wait(gctx)
+}
+
+// waitContext bounds a normal Wait by the dispatch deadline, if any, and the caller's context.
+func (r *dispatchRun) waitContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if r.deadline.IsZero() {
+		return context.WithCancel(ctx)
+	}
+	return context.WithDeadline(ctx, r.deadline.Add(r.sup.grace))
+}
