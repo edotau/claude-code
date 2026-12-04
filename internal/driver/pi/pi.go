@@ -116,9 +116,9 @@ func (piEngine) wire(ctx context.Context, r agent.WireRoute, h *agent.Headless) 
 	return env, append(argv, sess...), nil
 }
 
-// sessionArgv resumes a named session; a tools run saves its session, any other run keeps none.
+// sessionArgv resumes a named session, else starts one under a harness-made id; only --no-persist keeps none.
 func sessionArgv(h *agent.Headless) ([]string, error) {
-	if h.SessionID == "" && !h.Tools {
+	if h.SessionID == "" && h.NoPersist {
 		return []string{"--no-session"}, nil
 	}
 	if err := ensureSessionDir(); err != nil {
@@ -127,7 +127,11 @@ func sessionArgv(h *agent.Headless) ([]string, error) {
 	if h.SessionID != "" {
 		return []string{"--session", h.SessionID, "--session-dir", sessionDir()}, nil
 	}
-	return []string{"--session-dir", sessionDir()}, nil
+	id, err := newSessionID()
+	if err != nil {
+		return nil, err
+	}
+	return []string{"--session-id", id, "--session-dir", sessionDir()}, nil
 }
 
 // resumeErr refuses a --session id Pi never saved, since Pi would end the run with no answer.

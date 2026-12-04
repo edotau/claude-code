@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -98,6 +99,16 @@ func sameDir(a, b string) bool {
 		*p = filepath.Clean(*p)
 	}
 	return a == b
+}
+
+// newSessionID is a random UUIDv4 for a fresh leaf session, so the run knows its resume id before Pi reports one.
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:]), nil
 }
 
 // argvSession is the session id Wire put on argv, "" when the run keeps none.
