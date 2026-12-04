@@ -113,7 +113,8 @@ __pycache__/
 
 # Editors / OS / local caches
 .idea/
-.vscode/
+.vscode/*
+!.vscode/settings.json
 /tmp.*/
 /.vaultcopy.*/
 /.github/copilot-instructions.md

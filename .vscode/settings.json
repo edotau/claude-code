@@ -1,0 +1,64 @@
+{
+  "python.analysis.ignore": ["${workspaceFolder}/skills/dbx-expert/references/examples"],
+  "chat.agentFilesLocations": {
+    "agents": true
+  },
+  "chat.agentSkillsLocations": {
+    "skills": true
+  },
+  "chat.instructionsFilesLocations": {
+    "rules": true
+  },
+  "chat.promptFilesLocations": {
+    "commands": true
+  },
+  "gopls": {
+    "build.directoryFilters": [
+      "-backups",
+      "-bin",
+      "-cache",
+      "-debug",
+      "-file-history",
+      "-memory",
+      "-paste-cache",
+      "-plans",
+      "-projects",
+      "-session-data",
+      "-session-env",
+      "-shell-snapshots",
+      "-state",
+      "-telemetry",
+      "-transcripts"
+    ]
+  },
+  "files.watcherExclude": {
+    "**/backups/**": true,
+    "**/bin/**": true,
+    "**/cache/**": true,
+    "**/debug/**": true,
+    "**/file-history/**": true,
+    "**/paste-cache/**": true,
+    "**/projects/**": true,
+    "**/session-data/**": true,
+    "**/session-env/**": true,
+    "**/shell-snapshots/**": true,
+    "**/state/**": true,
+    "**/telemetry/**": true,
+    "**/transcripts/**": true
+  },
+  "search.exclude": {
+    "**/backups/**": true,
+    "**/bin/**": true,
+    "**/cache/**": true,
+    "**/debug/**": true,
+    "**/file-history/**": true,
+    "**/paste-cache/**": true,
+    "**/projects/**": true,
+    "**/session-data/**": true,
+    "**/session-env/**": true,
+    "**/shell-snapshots/**": true,
+    "**/state/**": true,
+    "**/telemetry/**": true,
+    "**/transcripts/**": true
+  }
+}
