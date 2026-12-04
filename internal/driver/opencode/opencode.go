@@ -173,9 +173,16 @@ func opencodeMCPOff() map[string]any {
 	if json.Unmarshal(body, &doc) != nil {
 		return nil
 	}
+	v2 := opencodeIsV2()
 	off := make(map[string]any, len(doc.MCP))
-	for name := range doc.MCP {
-		off[name] = map[string]any{"enabled": false}
+	for name, raw := range doc.MCP {
+		entry := map[string]any{"enabled": false}
+		if v2 {
+			// V2 drops a server entry without type and command, so the disabled entry carries the whole definition
+			_ = json.Unmarshal(raw, &entry)
+			entry["enabled"] = false
+		}
+		off[name] = entry
 	}
 	return off
 }
@@ -194,29 +201,40 @@ func opencodeRun(model string, h agent.Headless) (env, argv []string) {
 
 // denyToolsOff pins the tools-off permission env: an inherited value would override the deny.
 func denyToolsOff(env []string, h agent.Headless) []string {
-	if !h.Tools {
+	// opencode 2 ignores the env; its config carries the deny
+	if !h.Tools && !opencodeIsV2() {
 		return append(env, opencodePermissionEnv+`="deny"`)
 	}
 	return env
 }
 
-// opencodeArgv is the `opencode run` argv for h; model "" leaves -m to opencode's own config.
-func opencodeArgv(model string, h agent.Headless) []string {
-	// ERROR-level logs on stderr carry the vendor's quota reason, which opencode retries silently
+// opencodeHead is the argv before --session: 2.x needs lowercase levels, --standalone, no --dir, effort inside -m.
+func opencodeHead(model string, h agent.Headless, v2 bool) []string {
 	argv := []string{"run", "--format", "json", "--print-logs", "--log-level", "ERROR"}
+	if v2 {
+		argv = []string{"run", "--standalone", "--format", "json", "--print-logs", "--log-level", "error"}
+		model = withVariant(model, h.Effort)
+	}
 	if model != "" {
 		argv = append(argv, "-m", model)
 	}
-	if h.WorkDir != "" {
+	if h.WorkDir != "" && !v2 {
 		argv = append(argv, "--dir", h.WorkDir)
 	}
+	return argv
+}
+
+// opencodeArgv is the `opencode run` argv for h; model "" leaves -m to opencode's own config.
+func opencodeArgv(model string, h agent.Headless) []string {
+	v2 := opencodeIsV2()
+	argv := opencodeHead(model, h, v2)
 	if h.SessionID != "" {
 		argv = append(argv, "--session", h.SessionID)
 	} else {
 		// an explicit title skips opencode's extra title-model call
 		argv = append(argv, "--title", opencodeTitle(h.Prompt))
 	}
-	if h.Effort != "" {
+	if h.Effort != "" && !v2 {
 		argv = append(argv, "--variant", h.Effort)
 	}
 	if h.Autonomous {
@@ -342,6 +360,9 @@ func mutateConfigJSON(body string, lenient bool, fn func(map[string]any)) (strin
 		cfg = map[string]any{}
 	}
 	fn(cfg)
+	if opencodeIsV2() {
+		v2Config(cfg)
+	}
 	out, err := json.Marshal(cfg)
 	return string(out), err
 }
@@ -391,16 +412,13 @@ func (e opencodeEngine) Exec(ctx context.Context, p agent.CLIPrep, req agent.Run
 	return (hubDispatch{agent: e.Name()}).runStream(ctx, bin, p, req, sink)
 }
 
-// RenderSettings applies launch env and the run-only effort --variant.
+// RenderSettings applies launch env and the run-only effort: --variant on 1.x, the -m model's #variant on 2.x.
 func (e opencodeEngine) RenderSettings(ctx context.Context, s agent.Settings, env, argv []string) ([]string, []string, []string, func(), error) {
 	env, argv, emulated, cleanup, err := e.BaseEngine.RenderSettings(ctx, s, env, argv)
 	if err != nil {
 		return env, argv, emulated, cleanup, err
 	}
-	if s.Effort != "" && len(argv) > 0 && argv[0] == "run" && !slices.Contains(flagsOnly(argv), "--variant") {
-		argv = slices.Insert(slices.Clone(argv), 1, "--variant", s.Effort)
-	}
-	return env, argv, emulated, cleanup, nil
+	return env, effortArgv(argv, s.Effort), emulated, cleanup, nil
 }
 
 // opencodeChild loads the plugin and hook host over env/argv and builds the child; its errors are Fatal for name.
@@ -690,7 +708,7 @@ func init() {
 
 // row is opencode's roster entry: binary, dialects, capabilities, events and launch hints.
 var row = agent.Schema{Name: "opencode", CLI: agent.CLI{
-	Flags:       []string{"--format", "--dir", "--session", "--title", "--variant", "--auto", "--agent", "--print-logs", "--log-level"},
+	Flags:       []string{"--format", "--dir", "--session", "--title", "--variant", "--auto", "--agent", "--print-logs", "--log-level", "--standalone"},
 	HelpArgv:    []string{"run", "--help"},
 	Carry:       true,
 	ScopedProxy: true,
@@ -772,4 +790,30 @@ func errText(err error) string {
 		return err.Error()
 	}
 	return ""
+}
+
+// withVariant is model with effort as its `#variant` suffix (opencode 2's -m form); "" or an existing variant stays.
+func withVariant(model, effort string) string {
+	if model == "" || effort == "" || strings.Contains(model, "#") {
+		return model
+	}
+	return model + "#" + effort
+}
+
+// effortArgv adds the run effort: the -m model's #variant on 2.x, --variant on 1.x (unless argv already has one).
+func effortArgv(argv []string, effort string) []string {
+	if effort == "" || len(argv) == 0 || argv[0] != "run" {
+		return argv
+	}
+	if opencodeIsV2() {
+		if i := slices.Index(argv, "-m"); i >= 0 && i+1 < len(argv) {
+			argv = slices.Clone(argv)
+			argv[i+1] = withVariant(argv[i+1], effort)
+		}
+		return argv
+	}
+	if slices.Contains(flagsOnly(argv), "--variant") {
+		return argv
+	}
+	return slices.Insert(slices.Clone(argv), 1, "--variant", effort)
 }

@@ -1,0 +1,229 @@
+package opencode
+
+import (
+	"context"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/routing/agentconfig"
+)
+
+// opencodeIsV2 reports whether the installed opencode is 2.x; a missing or unreadable binary counts as 1.x.
+var opencodeIsV2 = func() bool {
+	bin, err := paths.AgentBin("opencode")
+	if err != nil {
+		return false
+	}
+	return strings.HasPrefix(agent.CLIVersionAt(context.Background(), bin), "2.")
+}
+
+func init() { agentconfig.OpencodeV2 = func() bool { return opencodeIsV2() } }
+
+// v2Actions renames V1 permission tools to the V2 action names; others keep their name.
+var v2Actions = map[string]string{"bash": "shell", "task": "subagent"}
+
+// v2Config rewrites the V1-shaped keys of cfg into opencode 2's native shape; native keys pass through (idempotent).
+func v2Config(cfg map[string]any) {
+	if p, ok := cfg["provider"].(map[string]any); ok {
+		providers, _ := cfg["providers"].(map[string]any)
+		cfg["providers"] = mergeMaps(providers, v2Providers(p))
+		delete(cfg, "provider")
+	}
+	if p, ok := cfg["permission"]; ok {
+		// a V1 key set after a conversion replaces the earlier rules, as the V1 key did
+		cfg["permissions"] = v2Permissions(p)
+		delete(cfg, "permission")
+	}
+	if a, ok := cfg["agent"].(map[string]any); ok {
+		agents, _ := cfg["agents"].(map[string]any)
+		cfg["agents"] = mergeMaps(agents, v2Agents(a))
+		delete(cfg, "agent")
+	}
+	if m, ok := cfg["mcp"].(map[string]any); ok {
+		cfg["mcp"] = v2MCP(m)
+	}
+	if c, ok := cfg["command"]; ok {
+		cfg["commands"] = c
+		delete(cfg, "command")
+	}
+	if s, ok := cfg["skills"].(map[string]any); ok {
+		if paths, ok := s["paths"]; ok {
+			cfg["skills"] = paths
+		} else {
+			delete(cfg, "skills")
+		}
+	}
+}
+
+func mergeMaps(dst, src map[string]any) map[string]any {
+	if dst == nil {
+		return src
+	}
+	maps.Copy(dst, src)
+	return dst
+}
+
+// v2Providers maps each V1 provider to {package: "aisdk:<npm>", settings, headers, models}.
+func v2Providers(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for id, raw := range in {
+		p, _ := raw.(map[string]any)
+		n := map[string]any{}
+		for k, v := range p {
+			switch k {
+			case "npm":
+				npm, _ := v.(string)
+				n["package"] = "aisdk:" + npm
+			case "options":
+				settings, headers := splitOptions(v)
+				n["settings"] = settings
+				if headers != nil {
+					n["headers"] = headers
+				}
+			case "models":
+				n[k] = v2Models(v)
+			default:
+				n[k] = v
+			}
+		}
+		out[id] = n
+	}
+	return out
+}
+
+// splitOptions separates a V1 options block into V2 settings and the headers map.
+func splitOptions(v any) (settings, headers map[string]any) {
+	o, _ := v.(map[string]any)
+	settings = map[string]any{}
+	for k, val := range o {
+		if k == "headers" {
+			headers, _ = val.(map[string]any)
+			continue
+		}
+		settings[k] = val
+	}
+	return settings, headers
+}
+
+// v2Models renames each model's V1 `options` to V2 `settings`.
+func v2Models(v any) any {
+	in, ok := v.(map[string]any)
+	if !ok {
+		return v
+	}
+	out := make(map[string]any, len(in))
+	for id, raw := range in {
+		m, ok := raw.(map[string]any)
+		if !ok {
+			out[id] = raw
+			continue
+		}
+		n := make(map[string]any, len(m))
+		for k, val := range m {
+			if k == "options" {
+				k = "settings"
+			}
+			n[k] = val
+		}
+		out[id] = n
+	}
+	return out
+}
+
+// v2Permissions turns a V1 permission value (string or tool map) into V2's ordered {action,resource,effect} rules.
+func v2Permissions(v any) []any {
+	rule := func(action, resource string, effect any) any {
+		if a, ok := v2Actions[action]; ok {
+			action = a
+		}
+		return map[string]any{"action": action, "resource": resource, "effect": effect}
+	}
+	switch p := v.(type) {
+	case string:
+		return []any{rule("*", "*", p)}
+	case map[string]any:
+		rules := []any{}
+		for _, action := range sortedKeys(p) {
+			if pats, ok := p[action].(map[string]any); ok {
+				for _, pat := range sortedKeys(pats) {
+					rules = append(rules, rule(action, pat, pats[pat]))
+				}
+				continue
+			}
+			rules = append(rules, rule(action, "*", p[action]))
+		}
+		return rules
+	}
+	return []any{}
+}
+
+// sortedKeys is m's keys with "*" first, so a catch-all rule precedes the specific ones that follow it.
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if (keys[i] == "*") != (keys[j] == "*") {
+			return keys[i] == "*"
+		}
+		return keys[i] < keys[j]
+	})
+	return keys
+}
+
+// v2AgentKeys are the agent keys V2's schema accepts (additionalProperties is false there).
+var v2AgentKeys = []string{"model", "request", "system", "description", "mode", "hidden", "color", "steps", "disabled"}
+
+// v2Agents maps V1 agents: `prompt` becomes `system`, `permission` becomes `permissions`, unknown keys drop.
+func v2Agents(in map[string]any) map[string]any {
+	out := make(map[string]any, len(in))
+	for name, raw := range in {
+		a, _ := raw.(map[string]any)
+		n := map[string]any{}
+		for k, v := range a {
+			switch {
+			case k == "prompt":
+				n["system"] = v
+			case k == "permission":
+				n["permissions"] = v2Permissions(v)
+			case slices.Contains(v2AgentKeys, k):
+				n[k] = v
+			}
+		}
+		out[name] = n
+	}
+	return out
+}
+
+// v2MCP moves V1 top-level server entries under `servers`, turning `enabled:false` into `disabled:true`.
+func v2MCP(m map[string]any) map[string]any {
+	servers, _ := m["servers"].(map[string]any)
+	out := map[string]any{}
+	for name, raw := range m {
+		e, ok := raw.(map[string]any)
+		if name == "servers" || name == "timeout" || !ok {
+			out[name] = raw
+			continue
+		}
+		if servers == nil {
+			servers = map[string]any{}
+		}
+		n := make(map[string]any, len(e))
+		for k, v := range e {
+			if k == "enabled" {
+				k, v = "disabled", v == false
+			}
+			n[k] = v
+		}
+		servers[name] = n
+	}
+	if servers != nil {
+		out["servers"] = servers
+	}
+	return out
+}
