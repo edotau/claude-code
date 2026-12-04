@@ -74,6 +74,9 @@ only in `agents`). Leaves always use lanes.
   whose pick conflicts lands alone after the batch through `--resolve-agent pi`. A landed path with uncommitted
   live-checkout edits keeps them, merged on top; land names the path and holder. Test scope: `testing-guidelines.md` →
   Land test.
+- **Your land, your conflicts (owner, 2026-12-04):** the agent whose land, rebase or collapse hits a merge conflict
+  resolves every conflicted file itself, keeping both sides' intent, then rebuilds, vets, re-runs the lane's review
+  loop on the new range and lands; it never leaves markers, aborts to hand the conflict on, or reports it as done.
 - **Cleanup:** land removes the lane directory by default (`--no-clean` keeps it), but keeps its branch.
   Once the landed diff is verified on `HEAD`, `worktree clean <name>` deletes the kept branch.
 - **Overlaps never refuse (R38):** another session's lane, claim or edits in your way is reported with its holder; a
