@@ -97,7 +97,7 @@ func DefaultApp(gb GraphBackend) *App {
 		NewCleanVerb(),
 		NewFailuresVerb(),
 		NewTailscaleVerb(),
-	)...)
+	)...).withCompletion()
 }
 
 // Main runs the default CLI application with the given streams.
