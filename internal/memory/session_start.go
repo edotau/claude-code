@@ -623,8 +623,8 @@ func Drift(h Handoff, cwd string) []string {
 	if rev := h.Status.Rev; rev != "" {
 		if _, err := gitOut(cwd, "rev-parse", "--verify", "--quiet", rev+"^{commit}"); err != nil {
 			out = append(out, "drift: status revision "+rev+" is not in this checkout")
-		} else if n, _ := gitOut(cwd, "rev-list", "--count", rev+"..HEAD"); n != "" && n != "0" {
-			out = append(out, fmt.Sprintf("drift: %s commit(s) on %s since the status revision %s (HEAD %s)", n, branch, rev, head[:min(len(head), 9)]))
+		} else if line := revDrift(cwd, rev, branch, head[:min(len(head), 9)]); line != "" {
+			out = append(out, line)
 		}
 	}
 	for _, w := range h.WorkDone {
@@ -640,6 +640,24 @@ func Drift(h Handoff, cwd string) []string {
 		out = append(out, fmt.Sprintf("drift: %d dirty file(s): %s", len(lines), strings.Join(lines[:min(len(lines), 5)], ", ")))
 	}
 	return out
+}
+
+// revDrift reports HEAD ahead of, behind (rolled back) or diverged from rev; "" when they match.
+func revDrift(cwd, rev, branch, head string) string {
+	lr, _ := gitOut(cwd, "rev-list", "--left-right", "--count", rev+"...HEAD")
+	// left counts commits only in rev, right counts commits only in HEAD
+	behind, ahead, _ := strings.Cut(lr, "\t")
+	switch {
+	case lr == "":
+		return ""
+	case behind != "0" && ahead != "0":
+		return fmt.Sprintf("drift: %s diverged from the status revision %s: %s behind, %s ahead (HEAD %s)", branch, rev, behind, ahead, head)
+	case behind != "0":
+		return fmt.Sprintf("drift: %s is %s commit(s) behind the status revision %s (HEAD %s)", branch, behind, rev, head)
+	case ahead != "0":
+		return fmt.Sprintf("drift: %s commit(s) on %s since the status revision %s (HEAD %s)", ahead, branch, rev, head)
+	}
+	return ""
 }
 
 // TypedHandoffBody is the session's typed handoff within budget: drift lines, then the brief view; "" when none stored.
