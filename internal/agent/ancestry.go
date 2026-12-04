@@ -364,9 +364,69 @@ func (s *StoredOverlay) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// ResolvedAccountRoute maps a dispatch account label ("provider·profile" or "provider·login") to its registry route.
+func ResolvedAccountRoute(account string) route.Route {
+	if account == "" {
+		return route.Route{}
+	}
+	reg, err := providers.LoadShared()
+	if err != nil {
+		return route.Route{}
+	}
+	for _, name := range reg.Names() {
+		row := reg.Row(name)
+		if row == nil {
+			continue
+		}
+		if row.Account() == account {
+			return route.Route{Provider: row.Provider, Profile: name}
+		}
+		if row.Login != "" && row.Provider+"·"+row.Login == account {
+			return route.Route{Provider: row.Provider, Profile: name, Account: row.Login}
+		}
+	}
+	return route.Route{}
+}
+
+// ResolvedRoute is the registry provider and profile of ch's first admitted hop, else the zero route.
+func ResolvedRoute(ch Chain) route.Route {
+	if len(ch.Dispatches) == 0 {
+		return route.Route{}
+	}
+	return ResolvedAccountRoute(ch.Dispatches[0].Account)
+}
+
+// stampResolvedRoute fills rec's route and stored overlay from ch's first hop when still untyped or auto.
+func stampResolvedRoute(rec *Record, ch Chain, o RunOptions) {
+	if rec.Route.Provider != "" && rec.Route.Profile != "" && rec.Route.Profile != route.AutoArm {
+		return
+	}
+	resolved := ResolvedRoute(ch)
+	if resolved.IsZero() {
+		return
+	}
+	rec.Route = inheritReplayUnit(resolved, cmp.Or(rec.Route, o.EffectiveRoute()))
+	rec.Overlay = storeOverlay(*rec)
+}
+
+// refreshFinishedOverlay fills rec's stored overlay from RanRoute when still untyped or auto.
+func refreshFinishedOverlay(rec *Record) {
+	if rec.RanRoute.IsZero() {
+		return
+	}
+	if rec.Overlay != nil && (rec.Overlay.Refused != "" || rec.Overlay.Provider != "" && rec.Overlay.Profile != "" && rec.Overlay.Profile != route.AutoArm) {
+		return
+	}
+	rec.Overlay = storeOverlay(*rec)
+}
+
 // fields builds StoredOverlay from a record's loose fields for writing and old-record replay.
 func (r Record) fields() StoredOverlay {
-	u, req := r.replayUnit(cmp.Or(r.Request.EffectiveRoute(), r.Route)), r.Request
+	stored := cmp.Or(r.Request.EffectiveRoute(), r.Route)
+	if r.Route.Provider != "" && r.Route.Profile != "" && r.Route.Profile != route.AutoArm {
+		stored = inheritReplayUnit(r.Route, stored)
+	}
+	u, req := r.replayUnit(stored), r.Request
 	s := StoredOverlay{Endpoint: u.Endpoint, Provider: u.Provider, Profile: u.Profile, Identity: u.Identity, Account: u.Account,
 		MaxChildren: r.MaxChildren, MaxTreeTokens: r.MaxTreeTokens, MaxDepth: r.MaxDepth, BudgetUSD: req.BudgetUSD, BudgetCredits: req.BudgetCredits}
 	if req.ModelTyped {

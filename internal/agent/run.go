@@ -220,6 +220,7 @@ func (c *Client) finishPrepare(ctx context.Context, p *Prepared, o RunOptions, c
 	p.Record.Preflight = p.Chain.Preflight
 	if len(p.Chain.Dispatches) > 0 {
 		p.Record.Account = p.Chain.Dispatches[0].Account
+		stampResolvedRoute(&p.Record, p.Chain, o)
 	}
 	if o.Pack == nil {
 		return nil

@@ -672,6 +672,7 @@ func (r *Record) Finish(res wire.Result, err error, took time.Duration) {
 		r.Usage = &u
 	}
 	r.RanRoute = ranRoute(res)
+	refreshFinishedOverlay(r)
 	r.RanIdentity = proxy.ReadRanIdentity(r.ID)
 	r.Attempts = nil
 	if len(res.Hops) > 1 {

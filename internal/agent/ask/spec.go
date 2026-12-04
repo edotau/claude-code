@@ -864,10 +864,35 @@ func dryRun(ctx context.Context, req agent.RunOptions, base dryDoc, format strin
 		doc.Model, doc.Route = cmp.Or(o.Model, r.Model), r.Line()
 		doc.Hops = firstHopOnRoute(ch, r)
 	}
+	if resolved := dryResolvedRoute(ch, r, ok); !resolved.IsZero() && (doc.Overlay.Provider == "" || doc.Overlay.Profile == "" || doc.Overlay.Profile == route.AutoArm) {
+		fillOverlayRoute(&doc.Overlay, resolved)
+	}
 	if ch.Preflight != nil {
 		doc.Preflight = ch.Preflight.Lines()
 	}
 	return doc.print(format, out)
+}
+
+// dryResolvedRoute is the concrete provider/profile of the previewed first hop, else zero.
+func dryResolvedRoute(ch agent.Chain, r agent.ModelRoute, ok bool) route.Route {
+	if u := agent.ResolvedRoute(ch); !u.IsZero() {
+		return u
+	}
+	if ok {
+		return agent.ResolvedAccountRoute(r.Account)
+	}
+	return route.Route{}
+}
+
+// fillOverlayRoute sets ov's provider/profile from resolved, keeping endpoint/identity/account on the same provider.
+func fillOverlayRoute(ov *agentconfig.Overlay, resolved route.Route) {
+	if ov.Provider != "" && ov.Provider != resolved.Provider {
+		ov.Endpoint, ov.Identity, ov.Account = "", "", ""
+	}
+	ov.Provider, ov.Profile = resolved.Provider, resolved.Profile
+	if resolved.Account != "" && ov.Account == "" {
+		ov.Account = resolved.Account
+	}
 }
 
 // firstHopOnRoute is ch's hops with hop 0's model, and the own hop's when still auto, set to the peeked route's.
@@ -942,7 +967,7 @@ func (d dryDoc) print(format string, out io.Writer) int {
 	row("hops", strings.Join(d.Hops, "; "))
 	row("terms", joinTerms(d.Terms))
 	row("skipped", strings.Join(d.Skipped, "; "))
-	if !d.Overlay.Empty() {
+	if !d.Overlay.Empty() || d.Overlay.Routed() {
 		b, _ := json.Marshal(d.Overlay)
 		row("overlay", string(b))
 	}
