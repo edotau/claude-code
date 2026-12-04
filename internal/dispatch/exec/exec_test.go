@@ -65,7 +65,7 @@ type fakeSession struct {
 	holdStream bool
 }
 
-func (s *fakeSession) Events() <-chan subagents.StreamMsg { return s.events }
+func (s *fakeSession) Events() <-chan subagents.StreamMsg  { return s.events }
 func (s *fakeSession) Steer(context.Context, string) error { return nil }
 func (s *fakeSession) Close() error                        { return nil }
 func (s *fakeSession) Wait(context.Context) (subagents.Completion, error) {

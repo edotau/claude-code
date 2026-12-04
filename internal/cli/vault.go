@@ -31,13 +31,13 @@ var vaultValueFlags = []string{"path", "format", "from", "names"}
 type vaultSubHandler func(ctx context.Context, args []string, streams IO) int
 
 var vaultSubcommands = map[string]vaultSubHandler{
-	"init":       runVaultInit,
-	"set":        runVaultSet,
-	"get":        runVaultGet,
-	"rm":         runVaultRM,
-	"ls":         runVaultLS,
-	"overlay":    runVaultOverlay,
-	"rotate-key": runVaultRotateKey,
+	"init":          runVaultInit,
+	"set":           runVaultSet,
+	"get":           runVaultGet,
+	"rm":            runVaultRM,
+	"ls":            runVaultLS,
+	"overlay":       runVaultOverlay,
+	"rotate-key":    runVaultRotateKey,
 	"import":        runVaultImport,
 	"export":        runVaultExport,
 	"rotate-secret": runVaultRotateSecret,

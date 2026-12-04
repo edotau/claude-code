@@ -49,7 +49,9 @@ type noKeyring struct{}
 func (noKeyring) Get(context.Context, string, string) ([]byte, vault.KeySource, error) {
 	return nil, "", vault.ErrKeyNotFound
 }
-func (noKeyring) Put(context.Context, string, string, []byte) error { return vault.ErrKeyringUnavailable }
+func (noKeyring) Put(context.Context, string, string, []byte) error {
+	return vault.ErrKeyringUnavailable
+}
 
 func initVault(t *testing.T, opts vault.Options) *vault.Store {
 	t.Helper()
