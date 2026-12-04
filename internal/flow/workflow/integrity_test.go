@@ -98,3 +98,46 @@ func TestEngineAgentAndFanOut(t *testing.T) {
 		t.Fatalf("Engine.Run fan-out = %+v, %v", report, err)
 	}
 }
+
+func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
+	// 1. Converges automatically on iteration 2 when review.converged flips true.
+	doc, handlers := workflow.Sequential("rev", workflow.Step{
+		Key: "review",
+		Handler: func(_ context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
+			iter := vars["iteration"].(int)
+			return map[string]any{"patch_id": "p" + string(rune('0'+iter)), "open_count": 2 - iter, "converged": iter >= 2}, nil
+		},
+	})
+	eng := &workflow.Engine{Builtins: handlers}
+	rep, err := eng.RunLoop(t.Context(), doc, nil, nil, 5, workflow.StopOnSamePatch())
+	if err != nil || !rep.Converged || rep.Iterations != 2 || rep.StopReason != "converged" {
+		t.Fatalf("RunLoop converged = %+v, %v", rep, err)
+	}
+	// 2. Stops early via UntilWhen expression.
+	until, err := workflow.UntilWhen(`review.open_count == 0`)
+	if err != nil {
+		t.Fatalf("UntilWhen: %v", err)
+	}
+	doc2, h2 := workflow.Sequential("rev-until", workflow.Step{
+		Key: "review",
+		Handler: func(_ context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
+			iter := vars["iteration"].(int)
+			return map[string]any{"patch_id": "q" + string(rune('0'+iter)), "open_count": 3 - iter}, nil
+		},
+	})
+	rep2, err := (&workflow.Engine{Builtins: h2}).RunLoop(t.Context(), doc2, nil, nil, 5, until)
+	if err != nil || !rep2.Converged || rep2.Iterations != 3 || rep2.StopReason != "until" {
+		t.Fatalf("RunLoop until = %+v, %v", rep2, err)
+	}
+	// 3. Stops early on no progress when patch_id repeats across rounds.
+	doc3, h3 := workflow.Sequential("rev-stall", workflow.Step{
+		Key: "review",
+		Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			return map[string]any{"patch_id": "same", "open_count": 2, "converged": false}, nil
+		},
+	})
+	rep3, err := (&workflow.Engine{Builtins: h3}).RunLoop(t.Context(), doc3, nil, nil, 5, workflow.StopOnSamePatch())
+	if err != nil || rep3.Converged || rep3.Iterations != 2 || rep3.StopReason != "no_progress" {
+		t.Fatalf("RunLoop stall = %+v, %v", rep3, err)
+	}
+}

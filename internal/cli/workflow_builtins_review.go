@@ -61,6 +61,7 @@ type reviewTriageOut struct {
 	Findings  []subagents.Finding `json:"findings"`
 	OpenCount int                 `json:"open_count"`
 	Stop      string              `json:"stop"`
+	Converged bool                `json:"converged"`
 }
 
 type reviewStampIn struct {
@@ -95,6 +96,7 @@ type reviewRunOut struct {
 	PatchID   string              `json:"patch_id"`
 	Verdict   string              `json:"verdict"`
 	OpenCount int                 `json:"open_count"`
+	Converged bool                `json:"converged"`
 	Findings  []subagents.Finding `json:"findings"`
 	Review    subagents.Review    `json:"review"`
 }
@@ -171,7 +173,10 @@ func runReviewTriageBuiltin(_ context.Context, in reviewTriageIn) (reviewTriageO
 	if open > 0 {
 		stop = "handover"
 	}
-	return reviewTriageOut{Verdict: verdict, Findings: triaged, OpenCount: open, Stop: stop}, nil
+	return reviewTriageOut{
+		Verdict: verdict, Findings: triaged, OpenCount: open, Stop: stop,
+		Converged: verdict == string(status.ReviewShip) && open == 0,
+	}, nil
 }
 
 func isOpenFinding(f subagents.Finding) bool {
@@ -252,6 +257,7 @@ func buildReviewRunOut(review subagents.Review) reviewRunOut {
 				out.OpenCount++
 			}
 		}
+		out.Converged = out.Verdict == string(status.ReviewShip) && out.OpenCount == 0
 	}
 	return out
 }

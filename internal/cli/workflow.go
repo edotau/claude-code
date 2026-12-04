@@ -34,7 +34,7 @@ func NewWorkflowVerb(gb GraphBackend) Verb {
 	}
 }
 
-var workflowValueFlags = []string{"format", "var", "workdir", "concurrency", "mode", "compare"}
+var workflowValueFlags = []string{"format", "var", "workdir", "concurrency", "mode", "compare", "max-iter", "until"}
 
 func runWorkflow(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
@@ -56,8 +56,8 @@ func printWorkflowUsage(w io.Writer) {
 	fmt.Fprintln(w, "Subcommands:")
 	fmt.Fprintln(w, "  builtins [--format text|json]                 list registered typed workflow builtins")
 	fmt.Fprintln(w, "  inspect <skill|path> [--format text|json]     parse a workflow skill and check builtin bindings")
-	fmt.Fprintln(w, "  run <skill|path> [--var k=v]... [--format text|tree|json|stream]")
-	fmt.Fprintln(w, "                                                execute a typed skill workflow with shared memory")
+	fmt.Fprintln(w, "  run <skill|path> [--var k=v]... [--max-iter N] [--until EXPR] [--format text|tree|json|stream]")
+	fmt.Fprintln(w, "                                                execute a typed skill workflow (loop until converged when --max-iter > 1)")
 	fmt.Fprintln(w, "  eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
 	fmt.Fprintln(w, "                                                run scenarios.yaml evals and compare metrics against baseline")
 }
@@ -150,12 +150,23 @@ func inspectWorkflowDoc(doc *skilldoc.Doc, builtins map[string]workflow.Handler)
 	return rep
 }
 
+type workflowRunOpts struct {
+	workdir     string
+	concurrency int
+	maxIter     int
+	until       string
+	format      string
+}
+
 func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
 	fs := flag.NewFlagSet("workflow run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	format := fs.String("format", "text", "output format (text|tree|json|stream)")
-	workdir := fs.String("workdir", "", "working directory (default: repo root or cwd)")
-	concurrency := fs.Int("concurrency", 5, "max concurrent stages")
+	var opts workflowRunOpts
+	fs.StringVar(&opts.format, "format", "text", "output format (text|tree|json|stream)")
+	fs.StringVar(&opts.workdir, "workdir", "", "working directory (default: repo root or cwd)")
+	fs.IntVar(&opts.concurrency, "concurrency", 5, "max concurrent stages")
+	fs.IntVar(&opts.maxIter, "max-iter", 1, "max loop iterations (>1 loops until converged, --until, or no progress)")
+	fs.StringVar(&opts.until, "until", "", "exit-loop condition (e.g. 'review.verdict == \"SHIP\"')")
 	var rawVars multiStringFlag
 	fs.Var(&rawVars, "var", "input variable as key=value (repeatable; JSON literals parsed)")
 	pos, code := parseFlags(fs, args, streams, printWorkflowUsage)
@@ -163,12 +174,15 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 		return code
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(streams.Err, "Usage: claude-code workflow run <skill|path> [--var k=v]... [--format text|json|stream]")
+		fmt.Fprintln(streams.Err, "Usage: claude-code workflow run <skill|path> [--var k=v]... [--max-iter N] [--until EXPR] [--format text|tree|json|stream]")
 		return ExitUsage
 	}
-	if *format != "text" && *format != "tree" && *format != "json" && *format != "stream" {
-		fmt.Fprintf(streams.Err, "claude-code workflow run: unsupported --format %q (want text|tree|json|stream)\n", *format)
+	if opts.format != "text" && opts.format != "tree" && opts.format != "json" && opts.format != "stream" {
+		fmt.Fprintf(streams.Err, "claude-code workflow run: unsupported --format %q (want text|tree|json|stream)\n", opts.format)
 		return ExitUsage
+	}
+	if strings.TrimSpace(opts.until) != "" && opts.maxIter <= 1 {
+		opts.maxIter = 3
 	}
 	doc, err := loadWorkflowDoc(pos[0])
 	if err != nil {
@@ -178,38 +192,54 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 	if err != nil {
 		return failRuntime(streams, "workflow run", err)
 	}
-	return executeWorkflowDoc(ctx, gb, doc, vars, *workdir, *concurrency, *format, streams)
+	return executeWorkflowDoc(ctx, gb, doc, vars, opts, streams)
 }
 
 func executeWorkflowDoc(
 	ctx context.Context, gb GraphBackend, doc *skilldoc.Doc, vars workflow.Vars,
-	workdir string, concurrency int, format string, streams IO,
+	opts workflowRunOpts, streams IO,
 ) int {
-	if strings.TrimSpace(workdir) == "" {
-		if repo, err := paths.RepoRoot(""); err == nil {
-			workdir = repo
-		} else {
-			workdir, _ = os.Getwd()
-		}
-	}
-	var sharedMem memo.Store
-	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {
-		if store, err := bank.OpenReadOnly(memDir, dbPath); err == nil {
-			sharedMem = store
-			defer func() { _ = store.Close() }()
-		}
-	}
+	workdir := resolveWorkflowWorkdir(opts.workdir)
+	sharedMem, closeMem := openWorkflowMemory()
+	defer closeMem()
 	eng := &workflow.Engine{
 		Base:        subagents.LaunchSpec{Workdir: workdir},
-		Concurrency: concurrency,
+		Concurrency: opts.concurrency,
 		Memory:      sharedMem,
 		Builtins:    defaultWorkflowBuiltins(gb).Handlers(),
 		Load:        func(_ context.Context, name string) (*skilldoc.Doc, error) { return loadWorkflowDoc(name) },
 	}
-	if format == "stream" {
+	if opts.maxIter > 1 {
+		return executeWorkflowLoop(ctx, eng, doc, vars, opts, streams)
+	}
+	if opts.format == "stream" {
 		return streamWorkflowRun(ctx, eng, doc, vars, streams)
 	}
 	rep, err := eng.Run(ctx, doc, vars, nil)
+	return renderSingleWorkflowExit(rep, err, opts.format, streams)
+}
+
+func resolveWorkflowWorkdir(workdir string) string {
+	if strings.TrimSpace(workdir) != "" {
+		return workdir
+	}
+	if repo, err := paths.RepoRoot(""); err == nil {
+		return repo
+	}
+	cwd, _ := os.Getwd()
+	return cwd
+}
+
+func openWorkflowMemory() (memo.Store, func()) {
+	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {
+		if store, err := bank.OpenReadOnly(memDir, dbPath); err == nil {
+			return store, func() { _ = store.Close() }
+		}
+	}
+	return nil, func() {}
+}
+
+func renderSingleWorkflowExit(rep workflow.RunReport, err error, format string, streams IO) int {
 	switch format {
 	case "json":
 		if code := writeJSONExit(streams, rep); code != ExitOK {
@@ -220,10 +250,47 @@ func executeWorkflowDoc(
 	default:
 		printWorkflowReport(streams.Out, rep)
 	}
-	if err != nil || rep.Status != status.WorkPassed {
+	if err != nil {
+		return failRuntime(streams, "workflow run", err)
+	}
+	if rep.Status != status.WorkPassed {
+		return ExitRuntime
+	}
+	return ExitOK
+}
+
+func executeWorkflowLoop(
+	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, vars workflow.Vars,
+	opts workflowRunOpts, streams IO,
+) int {
+	var conds []workflow.LoopCondition
+	if strings.TrimSpace(opts.until) != "" {
+		u, err := workflow.UntilWhen(opts.until)
 		if err != nil {
 			return failRuntime(streams, "workflow run", err)
 		}
+		conds = append(conds, u)
+	}
+	conds = append(conds, workflow.StopOnSamePatch())
+	loopRep, err := eng.RunLoop(ctx, doc, vars, nil, opts.maxIter, workflow.CombineConditions(conds...))
+	switch opts.format {
+	case "json":
+		if code := writeJSONExit(streams, loopRep); code != ExitOK {
+			return code
+		}
+	case "tree":
+		renderWorkflowTree(streams.Out, loopRep.Last)
+		fmt.Fprintf(streams.Out, "loop: %d/%d iterations  converged=%t  reason=%s\n",
+			loopRep.Iterations, opts.maxIter, loopRep.Converged, loopRep.StopReason)
+	default:
+		fmt.Fprintf(streams.Out, "workflow loop %s: %d/%d iterations (converged=%t, reason=%s)\n",
+			doc.Name, loopRep.Iterations, opts.maxIter, loopRep.Converged, loopRep.StopReason)
+		printWorkflowReport(streams.Out, loopRep.Last)
+	}
+	if err != nil {
+		return failRuntime(streams, "workflow run", err)
+	}
+	if loopRep.Last.Status != status.WorkPassed {
 		return ExitRuntime
 	}
 	return ExitOK

@@ -33,10 +33,11 @@ type Step struct {
 // LoopCondition decides whether another iteration should run given the 1-based iteration count and last report.
 type LoopCondition func(ctx context.Context, iteration int, last RunReport) (bool, error)
 
-// LoopReport captures every iteration run by RunLoop and whether convergence was reached.
+// LoopReport captures every iteration run by RunLoop and why the loop stopped.
 type LoopReport struct {
 	Iterations int         `json:"iterations"`
 	Converged  bool        `json:"converged"`
+	StopReason string      `json:"stop_reason,omitempty"`
 	Last       RunReport   `json:"last"`
 	History    []RunReport `json:"history"`
 }
@@ -93,42 +94,124 @@ func (e *Engine) RunLoop(
 		return LoopReport{}, errors.New("workflow: maxIter must be positive")
 	}
 	var out LoopReport
-	cur := maps.Clone(vars)
-	if cur == nil {
-		cur = Vars{}
-	}
+	cur := cloneVars(vars)
 	for iter := 1; iter <= maxIter; iter++ {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
 		cur["iteration"] = iter
 		rep, err := e.Run(ctx, doc, cur, exec)
-		out.Iterations = iter
-		out.Last = rep
+		out.Iterations, out.Last = iter, rep
 		out.History = append(out.History, rep)
 		if err != nil {
+			out.StopReason = "error"
 			return out, fmt.Errorf("workflow loop iteration %d: %w", iter, err)
 		}
 		if rep.Status != status.WorkPassed {
+			out.StopReason = "stage_failed"
 			return out, nil
 		}
 		cur["prev"] = rep.Outputs
 		if converged(rep.Outputs) {
-			out.Converged = true
+			out.Converged, out.StopReason = true, "converged"
 			return out, nil
 		}
-		if cond != nil {
-			cont, condErr := cond(ctx, iter, rep)
-			if condErr != nil {
-				return out, condErr
+		if stop, reason, err := evalLoopCond(ctx, cond, iter, rep); err != nil {
+			return out, err
+		} else if stop {
+			out.Converged = reason != "no_progress"
+			out.StopReason = reason
+			return out, nil
+		}
+	}
+	out.StopReason = "max_iter"
+	return out, nil
+}
+
+func cloneVars(vars Vars) Vars {
+	cur := maps.Clone(vars)
+	if cur == nil {
+		return Vars{}
+	}
+	return cur
+}
+
+func evalLoopCond(ctx context.Context, cond LoopCondition, iter int, rep RunReport) (bool, string, error) {
+	if cond == nil {
+		return false, "", nil
+	}
+	cont, err := cond(ctx, iter, rep)
+	if errors.Is(err, ErrNoProgress) {
+		return true, "no_progress", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	if !cont {
+		return true, "until", nil
+	}
+	return false, "", nil
+}
+
+// ErrNoProgress signals that a loop round produced no new diff/patch progress and should stop early.
+var ErrNoProgress = errors.New("workflow: loop made no progress between iterations")
+
+// UntilWhen builds a LoopCondition that stops (returns false) as soon as expr evaluates true against round outputs.
+func UntilWhen(expr string) (LoopCondition, error) {
+	w, err := skilldoc.ParseWhen(expr)
+	if err != nil {
+		return nil, fmt.Errorf("workflow: parse --until %q: %w", expr, err)
+	}
+	return func(_ context.Context, _ int, last RunReport) (bool, error) {
+		done, evalErr := w.Eval(skilldoc.MapScope(last.Outputs))
+		if evalErr != nil {
+			return false, evalErr
+		}
+		return !done, nil
+	}, nil
+}
+
+// StopOnSamePatch stops a review-fix loop early with ErrNoProgress when two consecutive rounds see the same patch_id.
+func StopOnSamePatch() LoopCondition {
+	prevPatch := ""
+	return func(_ context.Context, iter int, last RunReport) (bool, error) {
+		patch := extractPatchID(last.Outputs)
+		if iter > 1 && patch != "" && patch == prevPatch {
+			return false, ErrNoProgress
+		}
+		prevPatch = patch
+		return true, nil
+	}
+}
+
+// CombineConditions runs conds in order, stopping as soon as any returns false or an error.
+func CombineConditions(conds ...LoopCondition) LoopCondition {
+	return func(ctx context.Context, iter int, last RunReport) (bool, error) {
+		for _, c := range conds {
+			if c == nil {
+				continue
 			}
-			if !cont {
-				out.Converged = true
-				return out, nil
+			cont, err := c(ctx, iter, last)
+			if err != nil || !cont {
+				return cont, err
+			}
+		}
+		return true, nil
+	}
+}
+
+func extractPatchID(outputs map[string]any) string {
+	for _, key := range []string{"review", "scope"} {
+		if m, ok := outputs[key].(map[string]any); ok {
+			if pid, ok := m["patch_id"].(string); ok && pid != "" {
+				return pid
 			}
 		}
 	}
-	return out, nil
+	if pid, ok := outputs["patch_id"].(string); ok {
+		return pid
+	}
+	return ""
 }
 
 func converged(outputs map[string]any) bool {

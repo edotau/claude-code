@@ -84,6 +84,8 @@ claude-code review run --format stream                                          
 claude-code review run --no-llm --format stream                                           # static-only (~50ms, $0)
 claude-code review run --level HIGH+ --max-findings 8 --reviewers 2 --focus bugs,security # targeted deep pass
 claude-code review settle <patch-id> <finding-id> --resolution fix --reason "<why>"       # settle open finding
+claude-code workflow run evaluate-code --max-iter 3 --var fix=true --format tree          # loop until SHIP or no diff
+claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count == 0' --var fix=true
 ```
 
 ## Single-pass design
@@ -151,6 +153,7 @@ output:
   patch_id: string
   verdict: string
   open_count: int
+  converged: bool
 ```
 
 ### Step fix-pass: Fix open findings in one batch
