@@ -43,8 +43,14 @@ type RecallResult struct {
 	Notes      []string      `json:"notes,omitempty"`
 }
 
+// NoteLookup resolves codegraph node ids to linked memory notes (used by graph impact --with-notes).
+type NoteLookup interface {
+	NotesFor(ctx context.Context, nodes []graph.NodeID) ([]IndexRow, error)
+}
+
 // Store is the read and staleness-check contract consumed by hooks and flows without importing bank.
 type Store interface {
+	NoteLookup
 	Recall(ctx context.Context, req RecallRequest) (RecallResult, error)
 	CheckStale(ctx context.Context, resolver graph.Resolver, root string) ([]StaleLink, error)
 }
