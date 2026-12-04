@@ -512,7 +512,11 @@ func gateDir(dir string) (string, error) {
 		}
 		dir = wd
 	}
-	return filepath.EvalSymlinks(dir)
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
 }
 
 // listenWriter is serve's stdout: it sends the URL of the first "server listening on <url>" line, then discards.
