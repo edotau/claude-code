@@ -335,19 +335,19 @@ func TestAncestryRestoresFenceAndSkipsWaves(t *testing.T) {
 	ancestorDispatch = func() (Record, error) { return got, nil }
 	t.Cleanup(func() { ancestorDispatch = previous })
 	values := withAncestorDispatch(proc.Values{route.OverlayVar: `{"provider":"anthropic"}`})
-	assertQAFence(t, values[route.OverlayVar])
+	assertNoRoute(t, values[route.OverlayVar])
 }
 
-// assertQAFence checks doc is the databricks qa unit fenced to qa, whatever else the schema holds.
-func assertQAFence(t *testing.T, doc string) {
+// assertNoRoute checks doc carries caps but no unit or fence: the parent's route never crosses to its child.
+func assertNoRoute(t *testing.T, doc string) {
 	t.Helper()
 	o, err := agentconfig.LoadOverlayContext(t.Context(), doc, nil)
-	if err != nil || o.Provider != "databricks" || o.Profile != "qa" || o.Fence == nil || len(o.Fence.Profiles) != 1 || o.Fence.Profiles[0] != "qa" {
-		t.Fatalf("fence = %q (%v), want databricks qa fenced to qa", doc, err)
+	if err != nil || o.Provider != "" || o.Profile != "" || o.Fence != nil || o.MaxChildren == nil {
+		t.Fatalf("child doc = %q (%v), want caps and no route or fence", doc, err)
 	}
 }
 
-// An env-wiped ask carries the recovered parent fence in its context before any route check reads it.
+// An env-wiped ask carries the recovered parent's caps, not its route, in its context before any route check reads it.
 func TestAncestryContextInstallsFence(t *testing.T) {
 	vaulttest.Use(t)
 	vaulttest.Put(t, vault.Overlay, "providers", routeOverlay)
@@ -359,10 +359,10 @@ func TestAncestryContextInstallsFence(t *testing.T) {
 	}
 	t.Cleanup(func() { ancestorDispatch = previous })
 	ctx := AncestorContext(context.Background())
-	assertQAFence(t, proc.Value(ctx, route.OverlayVar))
+	assertNoRoute(t, proc.Value(ctx, route.OverlayVar))
 }
 
-// A parent whose row is not registered still confines its child: the fence admits no profile at all.
+// A parent whose row is not registered still replaces the ambient route: its child gets default caps only.
 func TestAncestryUnregisteredParentFailsClosed(t *testing.T) {
 	setConfigDir(t)
 	previous := ancestorDispatch
@@ -371,10 +371,7 @@ func TestAncestryUnregisteredParentFailsClosed(t *testing.T) {
 	}
 	t.Cleanup(func() { ancestorDispatch = previous })
 	doc := withAncestorDispatch(proc.Values{route.OverlayVar: `{"provider":"anthropic"}`})[route.OverlayVar]
-	var o agentconfig.Overlay
-	if err := json.Unmarshal([]byte(doc), &o); err != nil || o.Fence == nil || len(o.Fence.Profiles) != 0 || o.Profile != "qa" {
-		t.Fatalf("unregistered parent doc = %q, want qa under a fence admitting nothing", doc)
-	}
+	assertNoRoute(t, doc)
 }
 
 // The ancestry walk decodes only records whose pid is in the chain and caches every pid in .children.idx.

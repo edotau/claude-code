@@ -394,10 +394,10 @@ func envValue(dump []string, name string) (string, bool) {
 	return "", false
 }
 
-// armDevDocOK reports the one-hop $COWORKER_OVERLAY a databricks:dev hop's child inherits: the dev unit, no env layer.
+// armDevDocOK reports the one-hop $COWORKER_OVERLAY a databricks:dev hop's child inherits: no route, fence or env layer.
 func armDevDocOK(doc string) bool {
 	o, err := agentconfig.LoadOverlayContext(context.Background(), doc, nil)
-	return err == nil && o.Provider == "databricks" && o.Profile == "dev" && o.Model == "" && len(o.Set)+len(o.Unset)+len(o.Keep) == 0
+	return err == nil && o.Provider == "" && o.Profile == "" && o.Fence == nil && o.Model == "" && len(o.Set)+len(o.Unset)+len(o.Keep) == 0
 }
 
 // assertArmDevHop: the child is on dev's route, its key the dev session token, inside the coworker, leaking nothing.
@@ -415,7 +415,7 @@ func assertArmDevHop(t *testing.T, name, goos string, dump []string) {
 		t.Errorf("%s dev hop: %s is not the dev session token", name, h.key)
 	}
 	if v, _ := envValue(dump, route.OverlayVar); !armDevDocOK(v) {
-		t.Errorf("%s dev hop: %s is not the dev unit alone: %s", name, route.OverlayVar, v)
+		t.Errorf("%s dev hop: %s carries a route or env layer: %s", name, route.OverlayVar, v)
 	}
 	assertArmNoLeak(t, name, dump)
 }
@@ -432,7 +432,7 @@ func assertArmCopilotRegistryHop(t *testing.T, dump []string) {
 		}
 	}
 	if v, _ := envValue(dump, route.OverlayVar); !armDevDocOK(v) {
-		t.Errorf("copilot dev hop: %s is not the dev unit alone: %s", route.OverlayVar, v)
+		t.Errorf("copilot dev hop: %s carries a route or env layer: %s", route.OverlayVar, v)
 	}
 	assertArmNoLeak(t, "copilot", dump)
 }

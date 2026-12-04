@@ -17,9 +17,9 @@ a typed flag differing from an explicit `--overlay` value conflicts (exit 2). Ro
 `profile` travel together with `endpoint` (pool pick is overlay `profile: auto`; `dispatch --profile auto` and `label`
 refuse it; a provider without profiles may be selected alone by flag). `providers` vault overlay `routing.modelRoutes`
 (replaces the whole map) + `routing.pool` (`claude`, `native`, `hybrid`, `databricks`, `auto`) drive `agent.TierPool` /
-`PickTierSlot` / `ResolveTier` (`providers.md` → Tier classifier order). Children derive by copy (`Overlay.Derive`),
-inherit only `Child: yes` keys, and fence within the inherited fence to the leaf's concrete profile (auto and session
-children add none). Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` →
+`PickTierSlot` / `ResolveTier` (`providers.md` → Tier classifier order). Children derive by copy (`Overlay.Derive`, `HopChild`)
+and inherit only `Child: yes` keys: no route or fence crosses, so an untyped child picks from the pool (owner,
+2026-12-03). Env/relaunch/replay rules: `skills/subagent-workflows/references/dispatch-policy-details.md` →
 Overlay; `outputSchema`: `skills/subagent-workflows/references/prompts.md` → Handoff contract details.
 
 The table is the only overlay key catalogue (R36). `Schema`: `both` = launch + dispatch, `dispatch` = launch drops the
@@ -30,9 +30,9 @@ replaces), `fenced` follows inherited fence, `if set` caps explicit value.
 | Key | Type | Schema | Child | Tighten |
 | --- | --- | --- | --- | --- |
 | `schema` | `int` | both | reset | no |
-| `provider`, `profile` | `string` | both | yes | fenced |
-| `identity` | `string` (`user`) | both | yes | no |
-| `account`, `endpoint` | `string` | both | yes | no |
+| `provider`, `profile` | `string` | both | no | fenced |
+| `identity` | `string` (`user`) | both | no | no |
+| `account`, `endpoint` | `string` | both | no | no |
 | `model`, `effort` | `string` | both | no | no |
 | `fallback` | `string` | dispatch | yes | no |
 | `runner` | `string` | both | yes | no |
@@ -42,7 +42,7 @@ replaces), `fenced` follows inherited fence, `if set` caps explicit value.
 | `tokenCommand` | `*[]string` | dispatch | no | no |
 | `maxChildren`, `maxTreeTokens`, `maxDepth` | `*int` | both | yes | yes |
 | `codemode` | `string` | both | yes | no |
-| `fence` | `*route.Fence` | both | yes | yes |
+| `fence` | `*route.Fence` | both | no | yes |
 | `budgetUSD` | `*float64` | dispatch | no | if set |
 | `budgetCredits` | `*int` | dispatch | no | if set |
 | `codexNetwork`, `cloud` | `bool` | dispatch | no | no |

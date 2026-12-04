@@ -349,14 +349,13 @@ func TestDerive(t *testing.T) {
 		MaxChildren: &two, MaxDepth: &nine, BudgetUSD: new(float64),
 	}
 	parent.Provider, parent.Profile, parent.Identity = "databricks", "qa", "user"
-	child, err := parent.Derive(Overlay{Model: "haiku"}, HopDispatchChild)
+	child, err := parent.Derive(Overlay{Model: "haiku"}, HopChild)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if child.Model != "haiku" || child.Profile != "qa" || child.Identity != "user" || child.Fallback != "none" ||
-		child.Codemode != "on" || *child.MaxChildren != 2 || *child.MaxDepth != 9 ||
-		child.Fence == nil || !child.Fence.Allows("qa") || child.Fence.Allows("prod") {
-		t.Errorf("child lost a carried key or kept a refused one: %+v", child)
+	if child.Model != "haiku" || child.Provider != "" || child.Profile != "" || child.Identity != "" || child.Fallback != "none" ||
+		child.Codemode != "on" || *child.MaxChildren != 2 || *child.MaxDepth != 9 || child.Fence != nil {
+		t.Errorf("child lost a carried key or kept the parent's route: %+v", child)
 	}
 	if child.Keep != nil || child.Set != nil || child.BudgetUSD != nil {
 		t.Errorf("env layer or budget crossed to the child: %+v", child)
@@ -367,8 +366,8 @@ func TestDerive(t *testing.T) {
 	}
 	off := Overlay{}
 	off.Provider, off.Profile = "databricks", "prod"
-	if _, err := child.Derive(off, HopAppend); err == nil || !strings.Contains(err.Error(), "outside the fence") {
-		t.Errorf("a profile outside the fence: err = %v", err)
+	if o, err := child.Derive(off, HopAppend); err != nil || o.Profile != "prod" {
+		t.Errorf("a child takes any typed unit: %+v, %v", o, err)
 	}
 	for name, bad := range map[string]Overlay{"codemode": {Codemode: "loud"}, "reserved env": {Set: map[string]string{"NODE_OPTIONS": "x"}}} {
 		if _, err := parent.Derive(bad, HopAppend); err == nil {
@@ -378,7 +377,7 @@ func TestDerive(t *testing.T) {
 	if _, err := parent.Derive(Overlay{}, Hop(99)); err == nil {
 		t.Error("an unknown hop must refuse")
 	}
-	if s, _ := parent.Derive(off, HopSessionChild); s.Profile != "prod" || s.Fence != nil {
+	if s, _ := parent.Derive(off, HopChild); s.Profile != "prod" || s.Fence != nil {
 		t.Errorf("a session child has no fence and takes the typed unit: %+v", s)
 	}
 }
@@ -465,8 +464,8 @@ func TestDeriveCapsFenceAndEnvCompose(t *testing.T) {
 	}
 	leaf := Overlay{Fence: &route.Fence{Profiles: []string{"dev", "qa"}}}
 	leaf.Provider, leaf.Profile = "databricks", "dev"
-	if child, _ := leaf.Derive(Overlay{}, HopDispatchChild); !slices.Equal(child.Fence.Profiles, []string{"dev"}) {
-		t.Errorf("a dispatch child's fence is its leaf's profile: %+v", child.Fence)
+	if child, _ := leaf.Derive(Overlay{}, HopChild); child.Fence != nil || child.Profile != "" {
+		t.Errorf("a dispatch child inherits no fence or unit: %+v", child)
 	}
 }
 
@@ -474,14 +473,14 @@ func TestDeriveCapsFenceAndEnvCompose(t *testing.T) {
 func TestDeriveBudgetNeverRaisedByChild(t *testing.T) {
 	one, hundred := 1.0, 100.0
 	base := Overlay{BudgetUSD: &one}
-	for hop, want := range map[Hop]float64{HopAppend: 100, HopResume: 100, HopSessionChild: 1, HopDispatchChild: 1, HopFallback: 1} {
+	for hop, want := range map[Hop]float64{HopAppend: 100, HopResume: 100, HopChild: 1, HopFallback: 1} {
 		got, err := base.Derive(Overlay{BudgetUSD: &hundred}, hop)
 		if err != nil || got.BudgetUSD == nil || *got.BudgetUSD != want {
 			t.Errorf("hop %d: budget %v err %v, want %v", hop, got.BudgetUSD, err, want)
 		}
 	}
 	half := 0.5
-	if got, _ := base.Derive(Overlay{BudgetUSD: &half}, HopDispatchChild); got.BudgetUSD == nil || *got.BudgetUSD != 0.5 {
+	if got, _ := base.Derive(Overlay{BudgetUSD: &half}, HopChild); got.BudgetUSD == nil || *got.BudgetUSD != 0.5 {
 		t.Errorf("a child may lower the budget: got %v", got.BudgetUSD)
 	}
 }
@@ -489,9 +488,9 @@ func TestDeriveBudgetNeverRaisedByChild(t *testing.T) {
 func TestDeriveCarriesEndpointWithTheUnit(t *testing.T) {
 	var parent, add Overlay
 	parent.Endpoint, parent.Provider, parent.Profile = "direct", "databricks", "qa"
-	child, err := parent.Derive(Overlay{Model: "haiku"}, HopDispatchChild)
-	if err != nil || child.Endpoint != "direct" {
-		t.Fatalf("endpoint not carried: %+v %v", child, err)
+	child, err := parent.Derive(Overlay{Model: "haiku"}, HopChild)
+	if err != nil || child.Endpoint != "" || child.Provider != "" {
+		t.Fatalf("a child got the parent's endpoint or unit: %+v %v", child, err)
 	}
 	add.Provider, add.Profile = "databricks", "qa"
 	if o, err := parent.Derive(add, HopAppend); err != nil || o.Endpoint != "" {
@@ -526,7 +525,7 @@ func TestDeriveRunKeysChildren(t *testing.T) {
 	parent := withRun(runKeys{Agent: "codex", Tools: new(false), NoTools: new(true), NoPersist: new(true), Native: new(true),
 		Timeout: "5m", Agents: json.RawMessage(`{}`)})
 	parent.Model = "opus"
-	for _, hop := range []Hop{HopSessionChild, HopDispatchChild} {
+	for _, hop := range []Hop{HopChild} {
 		child, err := parent.Derive(withRun(runKeys{Tier: "deep", Timeout: "9m"}), hop)
 		if err != nil || child.Agent != "" || child.Native != nil || child.Agents != nil || child.Tier != "deep" {
 			t.Fatalf("hop %d: a non-restriction crossed or the child's own key was lost: %+v, %v", hop, child, err)
@@ -741,14 +740,14 @@ func TestOverlaySourceErrorsAreAtomic(t *testing.T) {
 }
 
 func TestDeriveChildCapsKeepImplicitCeilings(t *testing.T) {
-	for _, hop := range []Hop{HopSessionChild, HopDispatchChild} {
+	for _, hop := range []Hop{HopChild} {
 		for _, n := range []int{0, 100_000_000} {
 			add := Overlay{MaxChildren: new(n), MaxTreeTokens: new(n), MaxDepth: new(n)}
 			child, err := (Overlay{}).Derive(add, hop)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, next := range []Hop{HopAppend, HopResume, HopSessionChild, HopDispatchChild} {
+			for _, next := range []Hop{HopAppend, HopResume, HopChild} {
 				child, err = child.Derive(add, next)
 				if err != nil || *child.MaxChildren != DefaultMaxDispatchChildren ||
 					*child.MaxTreeTokens != DefaultMaxTreeTokens || *child.MaxDepth != DefaultMaxDispatchDepth {
@@ -758,7 +757,7 @@ func TestDeriveChildCapsKeepImplicitCeilings(t *testing.T) {
 		}
 	}
 	root, err := (Overlay{}).Derive(Overlay{MaxChildren: new(0)}, HopAppend)
-	child, childErr := root.Derive(Overlay{}, HopDispatchChild)
+	child, childErr := root.Derive(Overlay{}, HopChild)
 	if err != nil || childErr != nil || child.MaxChildren == nil || *child.MaxChildren != 0 {
 		t.Fatalf("an explicitly uncapped root must stay uncapped: %s, %v, %v", child.Doc(), err, childErr)
 	}

@@ -120,7 +120,7 @@ func TestEnvironDispatchChildTakesCarriedFromOverlay(t *testing.T) {
 	}
 }
 
-// A provider-only unit keeps its caps in the child's copy; an unreadable parent doc leaves a fence nothing passes.
+// A provider-only unit keeps its caps in the child's copy; an unreadable parent doc passes the unit alone, unfenced.
 func TestChildOverlayProviderOnlyAndUnreadable(t *testing.T) {
 	ctx := proc.WithValues(t.Context(), proc.Values{route.OverlayVar: `{"maxChildren":2}`})
 	if o := ChildOverlay(ctx, "openai", ""); o.Provider != "openai" || o.MaxChildren == nil || *o.MaxChildren != 2 || o.Fence != nil {
@@ -128,8 +128,8 @@ func TestChildOverlayProviderOnlyAndUnreadable(t *testing.T) {
 	}
 	bad := proc.WithValues(t.Context(), proc.Values{route.OverlayVar: `{"maxChildren":2`}) // malformed: a stored unknown key now loads, dropped
 	o := ChildOverlay(bad, "databricks", "dev")
-	if _, err := agentconfig.LoadOverlayContext(t.Context(), childDoc(o), nil); err == nil || !strings.Contains(err.Error(), "outside the fence") {
-		t.Errorf("unreadable parent: child doc %s (%v), want a fence the child refuses to open", childDoc(o), err)
+	if o.Provider != "databricks" || o.Profile != "dev" || o.Fence != nil || o.MaxChildren != nil {
+		t.Errorf("unreadable parent: child %+v, want the dev unit alone", o)
 	}
 	stored := proc.WithValues(t.Context(), proc.Values{route.OverlayVar: `{"nope":1,"maxChildren":2}`})
 	if o := ChildOverlay(stored, "openai", ""); o.Fence != nil || o.MaxChildren == nil || *o.MaxChildren != 2 {

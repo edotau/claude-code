@@ -66,14 +66,13 @@ func withAncestorDispatch(values proc.Values) proc.Values {
 	set := proc.Values{proc.DispatchIDEnv: rec.ID, proc.DispatchDepthEnv: strconv.Itoa(rec.Depth)}
 	parent, _, err := rec.ReplayOverlay(nil, agentconfig.Overlay{})
 	if err == nil {
-		parent, err = DeriveUnit(parent, agentconfig.Overlay{}, agentconfig.HopDispatchChild)
+		parent, err = DeriveUnit(parent, agentconfig.Overlay{}, agentconfig.HopChild)
 	}
-	own := parent
-	if err != nil { // fail closed: the parent's unit under a fence that admits no profile
-		own = agentconfig.Overlay{Provider: rec.Route.Provider, Profile: rec.Route.Profile, Fence: &route.Fence{}}
+	if err != nil { // an unreplayable parent still replaces any ambient route with default caps
+		parent, _ = agentconfig.Overlay{}.Derive(agentconfig.Overlay{}, agentconfig.HopChild)
 	}
-	if doc := childDoc(own); doc != "" {
-		set[route.OverlayVar] = doc // the parent's fence beats any ambient one
+	if doc := childDoc(parent); doc != "" {
+		set[route.OverlayVar] = doc // the parent's caps beat any ambient ones; no route crosses
 	}
 	return values.Merge(set) // an env cap already in values still tightens: dispatchLimit takes the smaller
 }

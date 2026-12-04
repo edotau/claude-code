@@ -6,8 +6,8 @@
   implementation boundary and source precedence, see `rules/overlay.md`. For route and fallback
   precedence, see `rules/providers.md` → Routing precedence. `--job`/`--background`/`--batch` relaunches
   carry the document; `--retry` replays the recorded workspace unless a typed overlay names a provider. `--host`
-  refuses a non-empty env layer, as does `--live`. Interactive launches read the env layer; an inherited route is a
-  confinement, while an explicit `--overlay` may supply launch routing. Env layer: `set` values may be `@secret:<NAME>`
+  refuses a non-empty env layer, as does `--live`. Interactive launches read the env layer; no route is inherited (a child
+  picks from the pool), while an explicit `--overlay` may supply launch routing. Env layer: `set` values may be `@secret:<NAME>`
   (harness-internal secrets refused); a `set` name the launch already sets for its route is refused (`--env` still
   overrides); endpoint, proxy and TLS names (`*_BASE_URL`, `*_API_BASE`, `*_ENDPOINT`, `*_GATEWAY_URL`, `*_PROXY_URL`,
   `*_CA_CERT`, `DATABRICKS_HOST`, `HTTP(S)_PROXY`, `ALL_PROXY`, TLS overrides, `NODE_OPTIONS`) are refused in `set`,

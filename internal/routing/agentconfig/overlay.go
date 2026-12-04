@@ -452,11 +452,10 @@ func (o Overlay) Doc() string {
 type Hop int
 
 const (
-	HopAppend        Hop = iota // typed keys onto a base
-	HopSessionChild             // a session's dispatch: no fence of its own
-	HopDispatchChild            // a leaf's dispatch: the leaf's unit becomes the fence
-	HopResume                   // a saved launch overlay replayed whole; only a typed key overrides
-	HopFallback                 // the next plan hop: the unit moves inside the fence, a moved unit drops the model
+	HopAppend   Hop = iota // typed keys onto a base
+	HopChild               // a session's or leaf's dispatch: no route or fence crosses; the child picks from the pool
+	HopResume              // a saved launch overlay replayed whole; only a typed key overrides
+	HopFallback            // the next plan hop: the unit moves inside the fence, a moved unit drops the model
 )
 
 // Origin says where an overlay key's value came from; the zero value is the inherited document.
@@ -547,8 +546,8 @@ func (base Overlay) Derive(add Overlay, hop Hop) (Overlay, error) {
 	parent := base
 	switch hop {
 	case HopAppend, HopResume, HopFallback:
-	case HopSessionChild, HopDispatchChild:
-		base = base.childCopy(hop)
+	case HopChild:
+		base = base.childCopy()
 	default:
 		return Overlay{}, fmt.Errorf("unknown hop %d", hop)
 	}
@@ -594,24 +593,14 @@ func (base Overlay) Derive(add Overlay, hop Hop) (Overlay, error) {
 	return out, nil
 }
 
-// childCopy is the subset of o a child inherits (D5): unit, account, fence, caps, fallback, runner, mode, restrictions.
-func (o Overlay) childCopy(hop Hop) Overlay {
-	out := Overlay{
-		Schema: overlaySchema, Fallback: o.Fallback, Runner: o.Runner, Codemode: o.Codemode, Fence: clonePtr(o.Fence),
+// childCopy is the subset of o a child inherits (D5): caps, fallback, runner, mode, restrictions; never a route or fence.
+func (o Overlay) childCopy() Overlay {
+	return Overlay{
+		Schema: overlaySchema, Fallback: o.Fallback, Runner: o.Runner, Codemode: o.Codemode, runKeys: o.restrictions(),
 		MaxChildren:   new(o.Limit("HARNESS_DISPATCH_MAX_CHILDREN", DefaultMaxDispatchChildren)),
 		MaxTreeTokens: new(o.Limit("HARNESS_DISPATCH_MAX_TREE_TOKENS", DefaultMaxTreeTokens)),
 		MaxDepth:      new(o.Limit("HARNESS_DISPATCH_MAX_DEPTH", DefaultMaxDispatchDepth)),
 	}
-	out.Endpoint, out.Provider, out.Profile, out.Identity, out.Account = o.Endpoint, o.Provider, o.Profile, o.Identity, o.Account
-	out.runKeys = o.restrictions()
-	if hop == HopDispatchChild && o.Profile != "" && o.Profile != route.AutoArm { // the leaf's own profile is its fence
-		leaf := route.Fence{Profiles: []string{o.Profile}}
-		if out.Fence != nil {
-			leaf = out.Fence.Narrow(leaf)
-		}
-		out.Fence = &leaf
-	}
-	return out
 }
 
 // clone is o sharing no map, slice or pointer with it.

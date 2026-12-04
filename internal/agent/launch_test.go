@@ -475,7 +475,7 @@ func TestRouteNameChecksFoldOnWindows(t *testing.T) {
 	}
 }
 
-// Inside a confinement a launch's own unit rides by value to its child; an unconfined launch never invents a fence.
+// A launch's unit and fence never ride to its children, confined or not: a child picks its own route from the pool.
 func TestPlanChildOverlayCarriesLaunchUnit(t *testing.T) {
 	vaulttest.Use(t)
 	vaulttest.Put(t, vault.Overlay, "providers", routeOverlay)
@@ -487,19 +487,11 @@ func TestPlanChildOverlayCarriesLaunchUnit(t *testing.T) {
 		want route.Route
 	}{
 		"unconfined launch": {Plan{Set: qa, Unit: scoped}, route.Route{}},
-		"confined launch":   {Plan{Set: qa, Values: fenced, Unit: scoped}, scoped},
+		"confined launch":   {Plan{Set: qa, Values: fenced, Unit: scoped}, route.Route{}},
 		"auto pick": {Plan{Set: qa, Values: fenced, Unit: route.Route{Provider: "databricks", Profile: route.AutoArm, Endpoint: "proxy", Identity: "user"}},
-			scoped},
-		"auto pick drops a row URL": {Plan{Set: qa, Values: fenced,
-			Unit: route.Route{Provider: "databricks", Profile: route.AutoArm, Endpoint: "https://dev.cloud.databricks.com/x", Identity: "user"}},
-			route.Route{Provider: "databricks", Profile: "qa", Identity: "user"}},
-		"profile only": {Plan{Set: qa, Values: fenced, Unit: route.Route{Profile: "qa", Identity: "user"}},
-			route.Route{Provider: "databricks", Profile: "qa", Identity: "user"}},
-		"other provider": {Plan{Set: qa, Values: fenced, Unit: route.Route{Provider: "github", Account: "aueric_boehcp"}},
-			route.Route{Provider: "databricks", Profile: "qa"}},
-		"another row": {Plan{Set: map[string]string{providers.EnvSessionProfile: "dev"}, Values: fenced,
-			Unit: route.Route{Provider: "databricks", Profile: "dev", Endpoint: "proxy"}}, route.Route{Provider: "databricks", Profile: "qa"}},
-		"no launch unit": {Plan{Set: qa, Values: fenced}, route.Route{Provider: "databricks", Profile: "qa"}},
+			route.Route{}},
+		"other provider": {Plan{Set: qa, Values: fenced, Unit: route.Route{Provider: "github", Account: "aueric_boehcp"}}, route.Route{}},
+		"no launch unit": {Plan{Set: qa, Values: fenced}, route.Route{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc := tc.plan.withOverlay(agentconfig.Resolved{}).Set[route.OverlayVar]
@@ -507,8 +499,8 @@ func TestPlanChildOverlayCarriesLaunchUnit(t *testing.T) {
 			if err := json.Unmarshal([]byte(doc), &o); err != nil || o.Route() != tc.want {
 				t.Fatalf("child doc %q (%v), want unit %+v", doc, err, tc.want)
 			}
-			if fence := tc.plan.Values[route.OverlayVar] != ""; fence != (o.Fence != nil) || fence && !slices.Equal(o.Fence.Profiles, []string{"qa"}) {
-				t.Fatalf("child fence = %+v, want the inherited one only", o.Fence)
+			if o.Fence != nil {
+				t.Fatalf("child fence = %+v, want none", o.Fence)
 			}
 			if _, err := launchOverlay(LaunchOptions{Values: proc.Values{route.OverlayVar: doc}}); err != nil {
 				t.Fatalf("a nested launch refused its inherited unit: %v", err)
@@ -522,8 +514,8 @@ func TestPlanChildOverlayCarriesLaunchUnit(t *testing.T) {
 	picked := Plan{Set: qa, Values: auto, Unit: route.Route{Provider: "databricks", Profile: "qa", Endpoint: "https://qa.cloud.databricks.com/x", Identity: "user"}}
 	var o agentconfig.Overlay
 	doc := picked.withOverlay(agentconfig.Resolved{}).Set[route.OverlayVar]
-	if err := json.Unmarshal([]byte(doc), &o); err != nil || o.Route() != (route.Route{Provider: "databricks", Profile: route.AutoArm, Identity: "user"}) || o.Fence != nil {
-		t.Fatalf("auto arm child doc %q (%v): want the arm kept with the launch identity and no row URL", doc, err)
+	if err := json.Unmarshal([]byte(doc), &o); err != nil || o.Route() != (route.Route{}) || o.Fence != nil {
+		t.Fatalf("auto arm child doc %q (%v): want no route or fence", doc, err)
 	}
 }
 

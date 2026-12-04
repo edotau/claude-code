@@ -66,7 +66,7 @@ bytes and streams its output, with no model call of its own on success.
 - Cutoff (deadline, stall, idle, auth-retry) hands the task and last 16 KiB of output to Pi (`takeover_of`, receipt
   `ask: finished by pi (<model>)`); a typed model plus `fallback: none` refuses takeover.
 - Long runs: `--background`, then `agents result -f <id>`; `--events` streams child and takeover events.
-- Carried children have direct-call depth, inherit caps and carrier's fence, add no route (name the route explicitly),
+- Carried children have direct-call depth, inherit caps (no route or fence), add no route (name the route explicitly),
   and exclude Pi's rtk shims from PATH.
 
 ## Dispatch behavior
