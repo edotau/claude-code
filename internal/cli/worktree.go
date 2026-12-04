@@ -277,7 +277,7 @@ func cmdWorktreeLand(repo *worktree.Repo, args []string) int {
 	target := fs.String("target", "", "require this main branch (default: current branch)")
 	verify := fs.String("verify", "", "set the lane gate; failure blocks landing")
 	noVerify := fs.Bool("no-verify", false, "skip the gate and review check")
-	newTests := fs.Bool("allow-new-tests", false, "land a lane that adds test functions; needs the owner's yes (R41)")
+	newTests := fs.Bool("allow-new-tests", false, "land a lane that adds test functions or whose edited tests run longer; needs the owner's yes (R41)")
 	drain := fs.Bool("drain", false, "land queued lanes via the merge train; omit <name>")
 	rest, err := helptext.ParseArgs(fs, args) // flags may follow the lane name, as in worktree commit
 	if err != nil {

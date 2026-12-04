@@ -45,6 +45,7 @@ type Result struct {
 	Timings      []PackageTiming
 	SlowPackages []PackageTiming
 	SlowerTests  []string // packages whose edited tests ran longer than at the lane's base (R41), with both times
+	Warnings     []string // checks that could not run and let the lane through, e.g. a skipped R41 time check
 	Output       string
 	Err          error
 	BuildVet     time.Duration // wall time of go build + go vet; zero for custom and non-Go gates
@@ -261,15 +262,19 @@ func (g *Gate) executeGoTests(ctx context.Context, rc goRunCtx) Result {
 		}
 		return Result{Passed: false, Full: rc.full, Packages: rc.pkgs, Timings: timings, Output: rc.outBuf.String(), Err: testErr}
 	}
-	return Result{
+	res := Result{
 		Passed:       true,
 		Full:         rc.full,
 		Packages:     rc.pkgs,
 		Timings:      timings,
 		SlowPackages: slowPackages(rc, limit, timings),
-		SlowerTests:  g.slowerTests(ctx, rc, timings),
 		Output:       rc.outBuf.String(),
 	}
+	var err error
+	if res.SlowerTests, err = g.slowerTests(ctx, rc, timings); err != nil {
+		res.Warnings = append(res.Warnings, err.Error())
+	}
+	return res
 }
 
 func (g *Gate) filterStamps(ctx context.Context, rc goRunCtx) (uncached []string, cached []PackageTiming, keys map[string]string) {
@@ -484,27 +489,34 @@ const (
 )
 
 // slowerTests names packages with edited test files that ran longer than their stamp at base; no stamp, no finding.
-func (g *Gate) slowerTests(ctx context.Context, rc goRunCtx, timings []PackageTiming) []string {
+// The time is the whole package's, so a slower non-test file in the same package counts too.
+func (g *Gate) slowerTests(ctx context.Context, rc goRunCtx, timings []PackageTiming) ([]string, error) {
 	if rc.graph == nil || rc.opt.BaseOID == "" {
-		return nil
+		return nil, nil
 	}
 	names, err := gitx.New(rc.dir).DiffNames(ctx, rc.opt.BaseOID, cmp.Or(rc.opt.CommitOID, "HEAD"))
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("R41 test-time check skipped: %w", err)
 	}
 	names = slices.DeleteFunc(names, func(p string) bool { return !strings.HasSuffix(p, "_test.go") })
+	if len(names) == 0 {
+		return nil, nil
+	}
 	base := g.packageStampKeys(ctx, rc.dir, rc.opt.BaseOID, rc.graph, directChangedPkgs(rc.graph, names))
 	load := float64(loadScaledLimit(ctx, time.Second)) / float64(time.Second) // the R21 load factor, 1 when idle
 	var out []string
 	for _, pt := range timings {
 		st, hit := g.readStamp(base[pt.Package])
+		if !hit || !st.Passed {
+			continue
+		}
 		allowed := max(time.Duration(float64(st.Duration)*testGrowthRatio), st.Duration+testGrowthFloor)
-		if hit && st.Passed && pt.Elapsed > time.Duration(float64(allowed)*load) {
+		if pt.Elapsed > time.Duration(float64(allowed)*load) {
 			out = append(out, fmt.Sprintf("%s (%s, was %s)", pt.Package,
 				pt.Elapsed.Round(time.Millisecond), st.Duration.Round(time.Millisecond)))
 		}
 	}
-	return out
+	return out, nil
 }
 
 // maxLoadScaledLimit is R21's 15s ceiling; load scaling never lifts a limit past it.

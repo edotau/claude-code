@@ -62,7 +62,7 @@ collector are collapsed into it first.
   session fixes it (TEST below triages).
 - **New tests (R41):** a lane that adds a test function is refused until the owner approves it
   (`worktree land --allow-new-tests <lane>`); a moved or rewritten test keeps its name and passes,
-  unless its package then runs over a quarter and over a second longer than before.
+  unless its whole package then runs over a quarter and over a second longer than at the lane's base.
 - **Slow packages (R21):** a changed package whose tests take over 5 s lands and is reported as a `slow:` line;
   only a package holding a changed file in its own directory counts, importers run without tripping it.
 - **Push:** the landed head passed its land test. `claude-code worktree checks --passed` prints it with its push

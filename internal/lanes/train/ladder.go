@@ -190,6 +190,9 @@ func (t *Train) defaultRungRunner(ctx context.Context, slot *pool.Slot, r Rung) 
 		res.Err = fmt.Errorf("edited tests run longer than before (R41): %s; with the owner's yes, land with --allow-new-tests",
 			strings.Join(res.SlowerTests, ", "))
 	}
+	for _, w := range res.Warnings {
+		t.warnf("gate: %s\n", w)
+	}
 	for _, s := range res.SlowPackages { // R21 reports a slow package; it never holds a lane
 		t.warnf("slow: %s tests took %s\n", s.Package, s.Elapsed.Round(time.Millisecond))
 	}
