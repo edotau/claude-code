@@ -85,7 +85,7 @@ func build(ctx context.Context, o Options, s *Step) error {
 			return err
 		}
 	}
-	// The same flags as the Makefile, so make build and this install produce identical files.
+	// The same flags as the Makefile, so make compile and this install produce identical files.
 	cmd := exec.CommandContext(ctx, goCmd, "build", "-trimpath", "-ldflags=-s -w", "-o", staging, "./cmd/"+s.Name)
 	cmd.Dir = o.Root
 	if out, err := cmd.CombinedOutput(); err != nil {

@@ -5,63 +5,151 @@ SHELL           := /bin/bash
 .SHELLFLAGS     := -euo pipefail -c
 MAKEFLAGS       += --no-print-directory
 
+C_EMPTY :=
+C_SP    := $(C_EMPTY) $(C_EMPTY)
+ifdef NO_COLOR
+C_OK   := OK$(C_SP)
+C_NOTE := note:$(C_SP)
+else
+C_OK   := \033[1;32mOK\033[0m$(C_SP)
+C_NOTE := \033[33mnote:\033[0m$(C_SP)
+endif
+
+# A `go` on PATH wins; else ~/.local/go at go.mod's version. GOPATH/bin goes last so a stale tool there never shadows.
 GO_LOCAL_ROOT   ?= $(HOME)/.local/go
 GO              ?= $(shell command -v go 2>/dev/null || echo $(GO_LOCAL_ROOT)/bin/go)
 GO_VERSION      := $(shell awk '/^go /{print $$2; exit}' go.mod)
+export PATH     := $(GO_LOCAL_ROOT)/bin:$(PATH):$(HOME)/go/bin
+
 BINARY          := claude-code
 BIN             := bin/$(BINARY)
-HOOK_BIN        := bin/.hookd
-HOOK_BIN_MAX    := 28311552# 27 MiB: the hook binary carries SQLite and must stay small enough to start fast
-RTKWRAP_BIN     := bin/.rtkwrap
+LINT_BIN        := bin/.lint/$(BINARY)# working-tree build for gates; never the live binary
+HOOK_BIN         = $(dir $(BIN)).hookd
+HOOK_BIN_MAX     = 28311552# 27 MiB: SQLite in the hook; an import that pulls heavy code in fails the build
+RTKWRAP_BIN      = $(dir $(BIN)).rtkwrap
 PKGS            := ./...
-# One recipe for make and `claude-code install`, so the two produce identical files; the version comes from the VCS stamp.
-GO_BUILD        := $(GO) build -trimpath -ldflags="-s -w"
 
 # Before cutover the build installs into its own checkout and reads its own state, never the live harness.
 INSTALL_DIR     ?= $(CURDIR)/bin
 CONFIG_DIR      ?= $(CURDIR)
-RUN             := CLAUDE_CONFIG_DIR="$(CONFIG_DIR)" $(BIN)
-CODESIGN_ID     ?= claude-code-local
+RUN              = CLAUDE_CONFIG_DIR="$(CONFIG_DIR)" $(BIN)
+
+# Pinned tool versions: `@latest` could change between runs. DEV_TOOLS=0 makes install skip the Go dev tools.
+DEV_TOOLS       ?= 1
+DEV_TOOLS_ON    := $(findstring $(DEV_TOOLS),1)
+GOVULN_VERSION  ?= v1.8.0
+RTK_VERSION     ?= 1.1.0
+TS_VERSION      ?= 7.0.2
+TS_LOCAL_PREFIX ?= $(HOME)/.local
+
+# Shell snippets shared by recipes.
+SHA256       = sha256() { if command -v sha256sum >/dev/null; then sha256sum "$$1"; else shasum -a 256 "$$1"; fi | cut -d' ' -f1; };
+CHECK_WHAT   = case "$(WHAT)" in go|md|settings|all) ;; *) echo "WHAT must be go|md|settings|all"; exit 1 ;; esac
 
 # =============================================================================
 # HELP
 # =============================================================================
 .DEFAULT_GOAL := help
 
-.PHONY: help list
-help:  ## Show available targets
-	@printf "\nclaude-code\nUsage: make <target>\n\n"
-	@awk -F':' '/^[a-zA-Z0-9_.-]+:.*##/ { \
-		desc=$$0; sub(/^.*##[ \t]*/, "", desc); \
-		printf "  %-18s %s\n", $$1, desc \
-	}' $(MAKEFILE_LIST)
-	@printf "\n"
+# Groups are the banner titles in file order (HELP last); targets keep file order; rows wrap at 80 columns.
+define HELP_TEXT
+{ printf "\n\033[1mclaude-code\033[0m\n"; \
+printf "\033[2mUsage:\033[0m make <target> [VAR=value]\n"; \
+awk 'BEGIN{FS=":"} \
+	function tc(s,  n,w,i,o){n=split(tolower(s),w," "); for(i=1;i<=n;i++) o=o (i>1?" ":"") toupper(substr(w[i],1,1)) substr(w[i],2); return o} \
+	/^# =+$$/{if(r==NR-2 && p ~ /^# /){sec=tc(substr(p,3)); if(!(sec in o)) o[sec]=(sec=="Help"?999:++n)} r=NR; next} \
+	{p=$$0} \
+	/^[a-zA-Z0-9_.%\/-]+:[^=]/{t=$$1; if(t ~ /^[._]/) next; \
+		if(!match($$0,/##[ \t]*/)) next; d=substr($$0,RSTART+RLENGTH); \
+		if(t in seen) next; seen[t]=1; \
+		printf "%d\t%06d\t%s\t%s\t%s\n", o[sec], NR, sec, t, d}' $(MAKEFILE_LIST) \
+	| sort -t "$$(printf '\t')" -k1,1n -k2,2n \
+	| awk -F"\t" '{if($$3!=cur){cur=$$3; printf "\n\033[1m%s\033[0m\n", $$3} \
+		n=split($$5,w," "); line=""; lab=sprintf("  \033[36m%-16s\033[0m ",$$4); \
+		for(i=1;i<=n;i++){ if(line!="" && 19+length(line)+1+length(w[i])>80){ \
+			print lab line; lab=sprintf("%19s",""); line=w[i]} \
+			else line=(line==""?w[i]:line" "w[i]) } \
+		print lab line}'; \
+printf "\n\033[2mTip:\033[0m make list prints every target, one per line.\n\n"; }
+endef
 
-list:  ## List all targets, one per line
-	@awk -F':' '/^[a-zA-Z0-9_.-]+:[^=]/ && $$1 !~ /^[._]/ {print $$1}' $(MAKEFILE_LIST) | sort -u
+.PHONY: help list help-check
+help:  ## Show this help
+	@$(HELP_TEXT)
+
+list:  ## Every target, one per line (scripts, completion)
+	@awk -F: '/^[a-zA-Z0-9_.%\/-]+:[^=]/ && $$1 !~ /^[._]/ {print $$1}' $(MAKEFILE_LIST) | sort -u
+
+# No $(MAKE) in this recipe, so `make -n` never starts the pipeline.
+help-check:  # (lint-help) help rows fit 80 columns and continuations align
+	@set -o pipefail; out="$$($(HELP_TEXT) | sed 's/\x1b\[[0-9;]*m//g' | awk \
+			'length>80 && substr($$0,20) ~ / / {print "over 80: " $$0} /^   / && !/^                   [^ ]/ {print "misaligned continuation: " $$0}')" || { echo "make help failed"; exit 1; }; \
+		if [ -n "$$out" ]; then echo "help rows break the wrap rule:"; echo "$$out"; exit 1; fi
 
 # =============================================================================
 # BUILD & INSTALL
 # =============================================================================
-.PHONY: build install codesign-cert clean toolchain
+# macOS: a stable signing identity keeps the LaunchAgents' binary "the same" across rebuilds, so Background Items
+# stops notifying on every install; without the cert (`make codesign-cert`) the linker's ad-hoc signature stays.
+CODESIGN_ID     ?= claude-code-local
+sign = { [ "$$(uname)" != Darwin ] || ! security find-identity -p codesigning 2>/dev/null | grep -q '"$(CODESIGN_ID)"' || \
+	codesign -f -s "$(CODESIGN_ID)" -i $(BINARY) "$(1)" 2>/dev/null || echo -e "$(C_NOTE)codesign $(1) failed; kept ad-hoc"; }
 
-build:  ## Build the bin/ binaries (claude-code, .hookd <= 27 MiB, .rtkwrap); no install
-	@mkdir -p bin
-	@$(GO_BUILD) -o "$(BIN)" ./cmd/claude-code
-	@$(GO_BUILD) -o "$(HOOK_BIN)" ./cmd/harness-hook
-	@$(GO_BUILD) -o "$(RTKWRAP_BIN)" ./cmd/rtkwrap
-	@size=$$(wc -c < "$(HOOK_BIN)" | tr -d ' '); \
+.PHONY: compile generate build install codesign-cert clean tools-sync rtk
+# The version is the VCS stamp go embeds, so these flags and `claude-code install` yield the same bytes.
+# Build all three temps concurrently; publish only after every build succeeds.
+compile:  ## Build the bin/ binaries; no install
+	@mkdir -p $(dir $(BIN))
+	@tmp=".new.$$$$"; \
+	trap 'rm -f "$(BIN)$$tmp" "$(HOOK_BIN)$$tmp" "$(RTKWRAP_BIN)$$tmp"' EXIT; \
+	ldflags="-s -w"; pids=(); \
+	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(BIN)$$tmp" ./cmd/claude-code & pids+=($$!); \
+	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(HOOK_BIN)$$tmp" ./cmd/harness-hook & pids+=($$!); \
+	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(RTKWRAP_BIN)$$tmp" ./cmd/rtkwrap & pids+=($$!); \
+	rc=0; for pid in "$${pids[@]}"; do wait "$$pid" || rc=$$?; done; [ "$$rc" = 0 ] || exit "$$rc"; \
+	size=$$(wc -c < "$(HOOK_BIN)$$tmp" | tr -d ' '); \
 	[ "$$size" -le $(HOOK_BIN_MAX) ] || { \
-		echo "build: $(HOOK_BIN) is $$size bytes (limit $(HOOK_BIN_MAX)): an import pulled heavy code into it" >&2; exit 1; \
-	}
+	  echo "compile: $(HOOK_BIN) is $$size bytes, over HOOK_BIN_MAX=$(HOOK_BIN_MAX): an import pulled heavy code into it" >&2; exit 1; }; \
+	$(call sign,$(BIN)$$tmp); \
+	mv -f "$(HOOK_BIN)$$tmp" "$(HOOK_BIN)"; \
+	mv -f "$(BIN)$$tmp" "$(BIN)"; \
+	mv -f "$(RTKWRAP_BIN)$$tmp" "$(RTKWRAP_BIN)"
 
-install: build  ## Install the binaries and seed settings.json if absent (INSTALL_DIR, CONFIG_DIR; SIGN=1 codesigns)
-	@$(RUN) install --root "$(CURDIR)" --bin-dir "$(INSTALL_DIR)" --config-dir "$(CONFIG_DIR)" \
-		$(if $(filter 1,$(SIGN)),--codesign "$(CODESIGN_ID)")
+# Committed files that are rendered from the tree; run this after a change that moves packages or prompts.
+generate: BIN := $(LINT_BIN)
+generate: compile  ## Regenerate committed files: README structure; rebuild the instruction index
+	$(RUN) graph readme --write
+	$(RUN) index build >/dev/null
+	@echo -e "$(C_OK)generated files refreshed; review git diff"
+
+build: install  # (dev) install + format + audit; SKIP_AUDIT=1 skips the audit
+	@$(MAKE) --no-print-directory format
+	@$(if $(SKIP_AUDIT),echo -e "$(C_NOTE)audit skipped (SKIP_AUDIT)")
+	@$(if $(SKIP_AUDIT),,$(MAKE) audit)
+
+# Optional steps after `claude-code install` only warn: install itself has already succeeded.
+install:  ## Build, install, seed settings if absent (INSTALL_DIR, CONFIG_DIR)
+	@$(MAKE) compile rtk
+	@$(RUN) install --root "$(CURDIR)" --bin-dir "$(INSTALL_DIR)" --config-dir "$(CONFIG_DIR)"
+	@$(if $(DEV_TOOLS_ON),install_dev_tool() { \
+		local tool="$$1" pkg="$$2" version="$$3" installed; \
+		if installed="$$(command -v "$$tool")" && $(GO) version -m "$$installed" 2>/dev/null | \
+			awk -v module="$${pkg%/cmd/*}" -v version="$$version" \
+			'$$1 == "mod" && $$2 == module && $$3 == version { found=1 } END { exit !found }'; then return 0; fi; \
+		$(GO) install "$$pkg@$$version"; \
+	}; \
+		install_dev_tool govulncheck golang.org/x/vuln/cmd/govulncheck $(GOVULN_VERSION) || \
+		echo -e "$(C_NOTE)a dev tool failed to install (install itself succeeded)")
+	@$(if $(DEV_TOOLS_ON),$(MAKE) --no-print-directory tools-sync)
+	@$(RUN) index build >/dev/null || echo -e "$(C_NOTE)instruction index not rebuilt (install itself succeeded)"
+	@st="$$($(RUN) gateway proxy --status 2>&1)" || :; case "$$st" in *"not running"*) ;; *) \
+		out="$$($(RUN) gateway proxy --restart --if-changed 2>&1)" || :; case "$$out" in \
+		*unchanged*) ;; *restarted*) echo "$$out" ;; \
+		*) echo "$$out"; echo -e "$(C_NOTE)proxy not replaced now (install itself succeeded)" ;; esac ;; esac
 
 codesign-cert:  ## macOS: create the self-signed CODESIGN_ID cert in the login keychain (once per Mac)
-	@if [ "$$(uname)" != Darwin ]; then echo "note: codesign-cert is macOS-only; nothing to do"; exit 0; fi; \
-	if security find-identity -p codesigning | grep -q '"$(CODESIGN_ID)"'; then echo "OK $(CODESIGN_ID) exists"; exit 0; fi; \
+	@if [ "$$(uname)" != Darwin ]; then echo -e "$(C_NOTE)codesign-cert is macOS-only; nothing to do"; exit 0; fi; \
+	if security find-identity -p codesigning | grep -q '"$(CODESIGN_ID)"'; then echo -e "$(C_OK)$(CODESIGN_ID) exists"; exit 0; fi; \
 	d="$$(mktemp -d)"; trap 'rm -rf "$$d"' EXIT; pw="$$(openssl rand -hex 16)"; \
 	printf '[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=%s\n[ext]\nbasicConstraints=critical,CA:false\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=critical,codeSigning\n' \
 		"$(CODESIGN_ID)" > "$$d/c.cnf"; \
@@ -69,77 +157,189 @@ codesign-cert:  ## macOS: create the self-signed CODESIGN_ID cert in the login k
 		-keyout "$$d/k.pem" -out "$$d/c.pem" 2>/dev/null; \
 	openssl pkcs12 -export -legacy -inkey "$$d/k.pem" -in "$$d/c.pem" -out "$$d/id.p12" -passout "pass:$$pw"; \
 	security import "$$d/id.p12" -k "$$HOME/Library/Keychains/login.keychain-db" -P "$$pw" -T /usr/bin/codesign >/dev/null; \
-	echo "OK $(CODESIGN_ID) created; make install SIGN=1 signs with it"
+	echo -e "$(C_OK)$(CODESIGN_ID) created; the next make install signs with it"
 
-clean:  ## Remove built binaries under bin/
-	@rm -f "$(BIN)" "$(HOOK_BIN)" "$(RTKWRAP_BIN)"
+clean:  ## Remove bin/claude-code, bin/.hookd and bin/.rtkwrap
+	@rm -f "$(BIN)" "$(HOOK_BIN)" "$(RTKWRAP_BIN)" "$(LINT_BIN)" "$(dir $(LINT_BIN)).hookd" "$(dir $(LINT_BIN)).rtkwrap"
+	@echo -e "$(C_OK)cleaned: $(BIN) $(HOOK_BIN) $(RTKWRAP_BIN) $(LINT_BIN)"
 
-toolchain:  ## Install go.mod's Go to ~/.local/go if no go is on PATH
-	@if command -v go >/dev/null 2>&1; then echo "OK go found: $$(go version) ($$(command -v go))"; exit 0; fi; \
+# A stale PATH copy (e.g. ~/.local/bin) fails typecheck after a toolchain bump; never copy over a shim (mise).
+tools-sync:  ## Refresh stale PATH copies of the pinned tools from GOBIN
+	@gobin="$$($(GO) env GOBIN)"; [ -n "$$gobin" ] || gobin="$$($(GO) env GOPATH)/bin"; \
+	login="$$PATH"; while [ "$${login%:$(HOME)/go/bin}" != "$$login" ]; do login="$${login%:$(HOME)/go/bin}"; done; \
+	for t in govulncheck; do \
+		found="$$(PATH="$$login" command -v "$$t" 2>/dev/null)" || { \
+			[ -x "$$gobin/$$t" ] && [ -d "$(HOME)/.local/bin" ] && cp -f "$$gobin/$$t" "$(HOME)/.local/bin/$$t" && \
+			echo -e "$(C_OK)tools-sync: $$t was off the login PATH; copied to ~/.local/bin"; continue; }; \
+		{ [ -x "$$gobin/$$t" ] && [ "$$found" != "$$gobin/$$t" ]; } || continue; \
+		[ "$$(basename "$$(realpath "$$found")")" = "$$t" ] || continue; \
+		cmp -s "$$found" "$$gobin/$$t" && continue; \
+		cp -f "$$gobin/$$t" "$$found" && echo -e "$(C_OK)tools-sync: refreshed stale $$found from $$gobin/$$t"; \
+	done
+
+rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt; warns, never fails
+	@if bin/rtk --version 2>/dev/null | grep -qF ' $(RTK_VERSION)'; then exit 0; fi; \
+	case "$$(uname -s)-$$(uname -m)" in \
+		Linux-x86_64) a=x86_64-unknown-linux-musl;; Linux-aarch64|Linux-arm64) a=aarch64-unknown-linux-gnu;; \
+		Darwin-x86_64) a=x86_64-apple-darwin;; Darwin-arm64) a=aarch64-apple-darwin;; \
+		*) echo -e "$(C_NOTE)rtk skipped: unsupported platform $$(uname -s)-$$(uname -m)"; exit 0;; esac; \
+	$(SHA256) u=https://github.com/rtk-ai/rtk/releases/download/v$(RTK_VERSION); t=$$(mktemp -d); \
+	if curl -fsSL -o $$t/rtk.tgz $$u/rtk-$$a.tar.gz && curl -fsSL -o $$t/checksums.txt $$u/checksums.txt \
+		&& [ "$$(sha256 $$t/rtk.tgz)" = "$$(grep -F "rtk-$$a.tar.gz" $$t/checksums.txt | cut -d' ' -f1)" ] \
+		&& tar -xzf $$t/rtk.tgz -C $$t rtk && mkdir -p bin && install -m 0755 $$t/rtk bin/rtk; then \
+		echo -e "$(C_OK)rtk $(RTK_VERSION) installed (checksum verified)"; \
+	else echo -e "$(C_NOTE)rtk $(RTK_VERSION) skipped: download or checksum failed"; fi; rm -rf $$t
+
+# =============================================================================
+# SETUP
+# =============================================================================
+.PHONY: bootstrap toolchain setup-env
+bootstrap:  ## Set up a fresh box: toolchain, install, doctor
+	@$(MAKE) toolchain
+	@$(MAKE) install
+	@$(RUN) doctor
+
+toolchain:  ## Install go.mod's Go and pinned tsc to ~/.local if missing
+	@if command -v go >/dev/null 2>&1; then echo -e "$(C_OK)go found: $$(go version) ($$(command -v go))"; else \
 	os=$$(uname -s | tr '[:upper:]' '[:lower:]'); arch=$$(uname -m); \
 	case "$$arch" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; esac; \
 	command -v curl >/dev/null 2>&1 || { echo "toolchain: curl not found; install curl and re-run" >&2; exit 1; }; \
-	[ ! -e "$(GO_LOCAL_ROOT)" ] || { echo "toolchain: $(GO_LOCAL_ROOT) exists but no go is on PATH; add it to PATH" >&2; exit 1; }; \
-	tgz="go$(GO_VERSION).$$os-$$arch.tar.gz"; url="https://dl.google.com/go/$$tgz"; tmp=$$(mktemp -d); \
-	trap 'rm -rf "$$tmp"' EXIT; \
-	sum() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$$1" | cut -d' ' -f1; else shasum -a 256 "$$1" | cut -d' ' -f1; fi; }; \
+	[ ! -e "$(GO_LOCAL_ROOT)" ] || { echo "toolchain: $(GO_LOCAL_ROOT) exists but has no go on PATH; remove it and re-run" >&2; exit 1; }; \
+	tgz="go$(GO_VERSION).$$os-$$arch.tar.gz"; url="https://dl.google.com/go/$$tgz"; tmp=$$(mktemp -d) || { echo "toolchain: mktemp failed" >&2; exit 1; }; \
+	fail() { echo "toolchain: $$1" >&2; rm -rf "$$tmp"; exit 1; }; $(SHA256) \
 	echo "downloading $$url"; \
-	curl -fsSL -o "$$tmp/$$tgz" "$$url"; \
-	curl -fsSL -o "$$tmp/$$tgz.sha256" "$$url.sha256"; \
-	[ "$$(sum "$$tmp/$$tgz")" = "$$(cat "$$tmp/$$tgz.sha256")" ] || { echo "toolchain: sha256 mismatch for $$tgz" >&2; exit 1; }; \
-	tar -C "$$tmp" -xzf "$$tmp/$$tgz"; \
-	mkdir -p "$(dir $(GO_LOCAL_ROOT))"; \
-	mv "$$tmp/go" "$(GO_LOCAL_ROOT)"; \
-	echo "OK installed $$($(GO_LOCAL_ROOT)/bin/go version) -> $(GO_LOCAL_ROOT); add $(GO_LOCAL_ROOT)/bin to PATH"
+	curl -fsSL -o "$$tmp/$$tgz" "$$url" || fail "download failed: $$url"; \
+	curl -fsSL -o "$$tmp/$$tgz.sha256" "$$url.sha256" || fail "checksum download failed: $$url.sha256"; \
+	[ "$$(sha256 "$$tmp/$$tgz")" = "$$(cat "$$tmp/$$tgz.sha256")" ] || fail "sha256 mismatch for $$tgz"; \
+	tar -C "$$tmp" -xzf "$$tmp/$$tgz" || fail "extract failed: $$tgz"; \
+	mkdir -p "$(dir $(GO_LOCAL_ROOT))" || fail "cannot create $(dir $(GO_LOCAL_ROOT))"; \
+	mv "$$tmp/go" "$(GO_LOCAL_ROOT)" || fail "cannot move go to $(GO_LOCAL_ROOT)"; \
+	rm -rf "$$tmp"; \
+	"$(GO_LOCAL_ROOT)/bin/go" version >/dev/null 2>&1 || { echo "toolchain: $(GO_LOCAL_ROOT)/bin/go does not run" >&2; exit 1; }; \
+	echo -e "$(C_OK)installed $$($(GO_LOCAL_ROOT)/bin/go version) -> $(GO_LOCAL_ROOT)"; \
+	echo -e "$(C_NOTE)add it to your shell: make setup-env"; fi; \
+	if command -v tsc >/dev/null 2>&1; then echo -e "$(C_OK)tsc found: $$(tsc --version) ($$(command -v tsc))"; \
+	elif ! command -v npm >/dev/null 2>&1; then echo -e "$(C_NOTE)tsc skipped: npm not found (it ships as an npm package)"; \
+	else npm install --global --prefix "$(TS_LOCAL_PREFIX)" --no-fund --no-audit "typescript@$(TS_VERSION)" && \
+	echo -e "$(C_OK)installed $$($(TS_LOCAL_PREFIX)/bin/tsc --version) -> $(TS_LOCAL_PREFIX)/bin/tsc"; fi
+
+setup-env:  ## Write the PATH line to the shell rc; DRY_RUN=1 prints it
+	@d="$(CURDIR)"; [ "$$d" = "$$HOME/.claude" ] && d='$$HOME/.claude'; \
+	line="export PATH=\"$$d/bin:\$$HOME/.local/bin:\$$HOME/.local/go/bin:\$$HOME/go/bin:\$$PATH\""; \
+	echo "$$line"; \
+	if [ -z "$(DRY_RUN)" ]; then \
+		rc="$$HOME/.bashrc"; case "$${SHELL:-}" in */zsh) rc="$$HOME/.zshrc";; esac; \
+		if grep -qxF "$$line" "$$rc" 2>/dev/null; then \
+			echo -e "$(C_NOTE)already present in $$rc"; \
+		else \
+			printf '\n# claude-code: %s/bin, ~/.local/bin, ~/.local/go/bin, ~/go/bin on PATH\n%s\n' "$$d" "$$line" >> "$$rc"; \
+			echo -e "$(C_OK)appended to $$rc"; \
+		fi; \
+	fi
 
 # =============================================================================
-# QUALITY (every check reports; none of them gates a commit)
+# QUALITY
 # =============================================================================
-.PHONY: format lint vet audit verify structure structure-check graph-check plans-check
+# One lint per kind (`make lint-<kind>`); WHAT narrows to one language, SKIP=a,b drops kinds.
+LINT_WHAT  := go quality shell help docs settings
+WHAT       ?= all
+SKIP       ?=
+C_COMMA    := ,
+LINT_KINDS := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(or $(if $(filter go,$(WHAT)),go quality),$(if $(filter md,$(WHAT)),docs),$(filter $(WHAT),settings),$(LINT_WHAT)))
+FMT_KINDS  := $(filter go settings,$(LINT_KINDS))
+LINT_PRE   := $(if $(AUDIT_INNER),,compile)
 
-format:  ## Auto-fix Go formatting (gofmt -w on cmd/ and internal/)
-	@gofmt -w cmd internal
+.PHONY: format lint vet structure structure-check graph-check plans-check
+format:  ## Auto-fix go and settings; checks nothing
+	@$(CHECK_WHAT)
+	$(GO) fmt $(PKGS) >/dev/null
+	@$(if $(FMT_KINDS),$(MAKE) --no-print-directory -k $(addprefix lint-,$(FMT_KINDS)) CHECK= || :)
+	@echo -e "$(C_OK)format applied; make lint shows what is left"
 
-lint: build  ## Check only, never writes: gofmt, go vet, graph check, plans naming
-	@unformatted="$$(gofmt -l cmd internal)"; \
-	[ -z "$$unformatted" ] || { echo "gofmt: needs formatting:"; echo "$$unformatted"; exit 1; }
-	@$(GO) vet $(PKGS)
-	@$(RUN) graph check
-	@$(MAKE) plans-check
+lint:  ## Check only, never writes: go, quality, shell, help, plans
+	@$(CHECK_WHAT)
+	@$(if $(SKIP),echo -e "$(C_NOTE)lint skipping: $(SKIP)")
+	@$(MAKE) --no-print-directory -k $(addprefix lint-,$(LINT_KINDS)) CHECK=1
+	@echo -e "$(C_OK)lint passed"
+
+lint-%: BIN := $(LINT_BIN)
+lint-%: $(LINT_PRE)  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 reports, else fixes
+	@case "$*" in \
+	go) if [ "$(CHECK)" = 1 ]; then u="$$(gofmt -l cmd internal)"; \
+			[ -z "$$u" ] || { echo "gofmt: needs formatting:"; echo "$$u"; exit 1; }; \
+			$(GO) vet $(PKGS); \
+		else gofmt -w cmd internal; fi ;; \
+	quality) $(RUN) graph check --exit-code ;; \
+	shell) for f in $$(git ls-files '*.sh'); do bash -n "$$f"; done ;; \
+	help) ;; \
+	docs) if [ "$(CHECK)" = 1 ]; then $(RUN) plan lint; fi ;; \
+	settings) if [ "$(CHECK)" = 1 ] || [ ! -f "$(CONFIG_DIR)/settings.json" ]; then :; else $(RUN) configure fmt; fi ;; \
+	*) printf "Unknown lint '%s' (use %s)\n" "$*" "$(subst $(C_SP),|,$(LINT_WHAT))"; exit 1 ;; \
+	esac
+	@$(if $(filter help,$*),$(MAKE) --no-print-directory help-check)
 
 vet:  ## Run go vet across all packages
 	@$(GO) vet $(PKGS)
 
-audit: lint structure-check  ## Local check before a push: lint plus the README structure check
-
-verify: audit  ## audit + doctor
-	@$(RUN) doctor
-
-structure: build  ## Regenerate the structure section in README.md from layers.toml and the tree
+structure: BIN := $(LINT_BIN)
+structure: compile  ## Regenerate the structure section in README.md
 	@$(RUN) graph readme --write
 
-structure-check: build  ## Report whether README.md structure section differs from the tree
+structure-check: BIN := $(LINT_BIN)
+structure-check: compile  ## Report whether README.md's structure section is stale
 	@$(RUN) graph readme --check
 
-graph-check: build  ## Report layer, complexity, comment, and blank-import findings (report only)
+graph-check: BIN := $(LINT_BIN)
+graph-check: compile  ## Report layer, complexity and comment findings (report only)
 	@$(RUN) graph check
 
-plans-check:  ## Report plans/<repo>/ naming or index mismatches (report only, exits 0)
-	@for f in plans/*/*.md; do \
-		b=$$(basename "$$f"); \
-		[ "$$b" = "README.md" ] && continue; \
-		if ! [[ "$$b" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+\.md$$ ]]; then \
-			echo "non-matching plan name: $$f"; \
-		fi; \
-	done; \
-	for idx in plans/*/README.md; do \
-		[ -f "$$idx" ] || continue; \
-		dir=$$(dirname "$$idx"); \
-		grep -oE '20[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+\.md' "$$idx" | sort -u | while read -r ref; do \
-			[ -f "$$dir/$$ref" ] || echo "missing indexed plan: $$dir/$$ref"; \
-		done; \
-	done; \
-	exit 0
+plans-check: BIN := $(LINT_BIN)
+plans-check: compile  ## Report plan naming and index mismatches (report only)
+	@$(RUN) plan lint
+
+# =============================================================================
+# AUDIT
+# =============================================================================
+# Stages run in parallel on LINT_BIN, one log each, each in its own process group (set -m) so a cancel reaches
+# grandchildren. AUDIT_INNER=1 skips the sub-targets' own compile.
+AUDIT_LINT   ?= $(MAKE) lint SKIP=docs AUDIT_INNER=1
+# One check per kind (`make audit-<kind>`).
+AUDIT_WHAT   := vuln prompts
+AUDIT_CHECKS ?= $(MAKE) -k $(addprefix audit-,$(AUDIT_WHAT)) BIN=$(BIN) AUDIT_INNER=1
+AUDIT_PRE    := $(if $(AUDIT_INNER),,compile)
+
+.PHONY: audit verify
+audit: BIN := $(LINT_BIN)
+audit: compile  ## Local gate: lint, build, vuln, prompts, plans
+	@set -euo pipefail; d=$$(mktemp -d); c=0; rc=0; pids=(); names=(lint checks); set -m; \
+	trap 'rm -r -f -- "$$d"' EXIT; \
+	stop() { c=$$1; for p in $${pids[@]+"$${pids[@]}"}; do kill -TERM -- -$$p 2>/dev/null || :; done; }; \
+	trap 'stop 130' INT; trap 'stop 143' TERM; \
+	( $(AUDIT_LINT) ) >"$$d/lint" 2>&1 </dev/null & pids+=($$!); \
+	( $(AUDIT_CHECKS) ) >"$$d/checks" 2>&1 </dev/null & pids+=($$!); set +m; \
+	for i in 0 1; do n=$${names[$$i]}; if wait $${pids[$$i]}; then s=ok; else s=FAILED; fi; \
+		if [ $$c != 0 ]; then wait $${pids[$$i]} 2>/dev/null || :; s=cancelled; fi; \
+		[ $$s = ok ] || rc=1; echo "== $$n: $$s =="; cat "$$d/$$n" || rc=1; done; \
+	[ $$c = 0 ] || { echo "audit cancelled" >&2; exit $$c; }; \
+	[ $$rc = 0 ] || { echo "audit failed: see the FAILED stages above" >&2; exit 1; }
+	@$(MAKE) lint-docs CHECK=1 AUDIT_INNER=1
+	@echo -e "$(C_OK)audit passed (lint/build + prompts + plans; vuln when installed and online)"
+
+verify: audit  ## audit + doctor + proxy status
+	@$(RUN) doctor
+	@$(RUN) gateway proxy --status
+	@echo -e "$(C_OK)verify passed (audit + doctor + proxy status)"
+
+audit-%: BIN := $(LINT_BIN)
+audit-%: $(AUDIT_PRE)  # (audit) one check of $(AUDIT_WHAT)
+	@case "$*" in \
+	vuln) if ! command -v govulncheck >/dev/null 2>&1; then echo -e "$(C_NOTE)govulncheck not installed — skipped (make install)"; \
+		elif ! curl -fsS --connect-timeout 1 -m 3 -o /dev/null https://vuln.go.dev/index/db.json 2>/dev/null; then \
+			echo -e "$(C_NOTE)govulncheck skipped (vuln.go.dev unreachable)"; \
+		else govulncheck $(PKGS); fi ;; \
+	prompts) $(RUN) index build >/dev/null && $(RUN) doctor prompts ;; \
+	*) printf "Unknown audit '%s' (use %s)\n" "$*" "$(subst $(C_SP),|,$(AUDIT_WHAT))"; exit 1 ;; \
+	esac
 
 # =============================================================================
 # CONTAINER
@@ -162,6 +362,7 @@ image-shell:  ## Open a shell in the built image (no rebuild)
 # DIAGNOSTICS
 # =============================================================================
 .PHONY: statusline
-statusline: build  ## Render a sample statusline (COLS=...)
-	@echo '{"model":{"id":"claude-sonnet-5","display_name":"Sonnet 5"},"workspace":{"current_dir":"$(CURDIR)"},"context_window":{"context_window_size":1000000,"used_percentage":42}}' \
+statusline: BIN := $(LINT_BIN)
+statusline: compile  ## Render a sample statusline (COLS=…)
+	@echo '{"model":{"id":"claude-sonnet-5","display_name":"Sonnet 5"},"workspace":{"current_dir":"'$(CURDIR)'"},"transcript_path":"/tmp/x","context_window":{"context_window_size":1000000,"used_percentage":42}}' \
 		| $(RUN) statusline --cols $${COLS:-120}; echo

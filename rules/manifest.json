@@ -249,7 +249,7 @@
       "commands": [
         "go build",
         "go vet",
-        "make build",
+        "make compile",
         "make vet"
       ],
       "sections": [

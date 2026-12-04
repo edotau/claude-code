@@ -50,7 +50,9 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 
 | Task | Command |
 | --- | --- |
-| Build binaries | `make build` |
+| Build binaries (no install) | `make compile` |
+| Install into the checkout, seed settings | `make install` |
+| Check before a push | `make lint` · `make audit` |
 | Vet packages | `make vet` |
 | Regenerate README structure | `make structure` |
 | Check README structure drift | `make structure-check` |

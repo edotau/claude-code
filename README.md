@@ -263,12 +263,15 @@ Machine-readable rules live in [internal/assets/layers.toml](internal/assets/lay
 ## Build and run
 
 ```bash
-make build            # compile present binaries under bin/
+make compile          # build the three binaries under bin/ (no install)
+make install          # compile, install into INSTALL_DIR, seed settings.json if absent
+make lint             # check only: gofmt, vet, graph check, shell, help width, plans
+make audit            # lint plus vulnerability and prompt checks
 make vet              # go vet ./...
 make structure        # regenerate the Structure section from layers.toml and the tree
 make structure-check  # check README.md structure drift
 make graph-check      # report layer and quality findings (report only)
-make plans-check      # report plans/ naming or index mismatches (exits 0)
+make plans-check      # report plan naming or index mismatches (exits 0)
 ```
 
 ## Verification

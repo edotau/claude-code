@@ -4,7 +4,7 @@
 #
 # Stages:
 #   toolchain      Ubuntu + git, curl, jq, tmux, make + the Go release go.mod names
-#   build          compiles claude-code, .hookd and .rtkwrap with `make build`
+#   build          compiles claude-code, .hookd and .rtkwrap with `make compile`
 #   base           toolchain + the three binaries, run as an unprivileged `claude` user
 #   nested-podman  base + rootless podman, so a run can start containers inside the container
 
@@ -41,7 +41,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN make build && make install INSTALL_DIR=/out \
+RUN make compile && make install INSTALL_DIR=/out DEV_TOOLS=0 \
     && test -x /out/claude-code
 
 FROM toolchain AS base

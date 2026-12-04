@@ -30,7 +30,8 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
   `$HOME/...` (`SeedDocument`). Without the hook binary the seed holds the status line only, and the step says why.
 - **An existing file is never rewritten:** the plan shows `keep  settings.json exists; owner-edited, never rewritten`,
   and the write opens with `O_EXCL`, so a file created in a race is kept too.
-- `make install` only copies the built binaries into `INSTALL_DIR` (default `~/.local/bin`); it does not seed settings.
+- `make install` compiles, then runs `claude-code install` with `INSTALL_DIR` and `CONFIG_DIR` (both default to
+  the checkout), so it seeds `settings.json` there when none exists.
 
 ## Format, backup, restore (`claude-code configure`)
 
