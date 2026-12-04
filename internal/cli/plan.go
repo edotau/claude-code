@@ -1,0 +1,172 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/edotau/claude-code/internal/flow/plan"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/analyze"
+)
+
+// NewPlanVerb returns the top-level "plan" verb: ready tasks, plan lint and task ticks.
+func NewPlanVerb() Verb {
+	return Verb{
+		Name:    "plan",
+		Summary: "list ready plan tasks, lint plans/, tick a task",
+		Run:     runPlan,
+	}
+}
+
+var planValueFlags = []string{"format", "sha", "strike", "plans-dir", "root"}
+
+func runPlan(ctx context.Context, args []string, streams IO) int {
+	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+		name:       "plan",
+		valueFlags: planValueFlags,
+		subs: map[string]subVerbHandler{
+			"ready": runPlanReady,
+			"lint":  runPlanLint,
+			"tick":  runPlanTick,
+		},
+		usage: printPlanUsage,
+	})
+}
+
+func printPlanUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: claude-code plan <subcommand> [flags]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Subcommands:")
+	fmt.Fprintln(w, "  ready <file> [--format text|json]")
+	fmt.Fprintln(w, "      list tasks whose dependencies are done, in declaration order")
+	fmt.Fprintln(w, "  lint [--plans-dir D] [--root R] [--format text|json]")
+	fmt.Fprintln(w, "      report plan naming and index findings (never fails on findings)")
+	fmt.Fprintln(w, "  tick <file> <id> [--sha S | --strike WHY]")
+	fmt.Fprintln(w, "      mark a task in progress, done with a commit, or canceled with a reason")
+}
+
+// planTaskRow is the JSON projection of a ready task; plan.Task itself carries only YAML tags.
+type planTaskRow struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Status string `json:"status"`
+	Agent  string `json:"agent,omitempty"`
+	Tier   string `json:"tier,omitempty"`
+	Line   int    `json:"line"`
+}
+
+func runPlanReady(_ context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("plan ready", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, printPlanUsage)
+	if code != -1 {
+		return code
+	}
+	if len(pos) != 1 || (*format != "text" && *format != "json") {
+		printPlanUsage(streams.Err)
+		return ExitUsage
+	}
+	doc, err := plan.Read(pos[0])
+	if err != nil {
+		return failRuntime(streams, "plan ready", err)
+	}
+	ready := plan.Ready(doc)
+	rows := make([]planTaskRow, 0, len(ready))
+	for _, t := range ready {
+		rows = append(rows, planTaskRow{
+			ID: string(t.ID), Title: t.Title, Status: string(t.Status),
+			Agent: string(t.Agent), Tier: string(t.Tier), Line: t.Line,
+		})
+	}
+	if *format == "json" {
+		return writeJSONExit(streams, rows)
+	}
+	fmt.Fprintf(streams.Out, "%s: %d of %d tasks ready\n", doc.ID, len(rows), len(doc.Tasks))
+	for _, r := range rows {
+		fmt.Fprintln(streams.Out, truncate80(fmt.Sprintf("  %-12s %s", r.ID, r.Title), 80))
+	}
+	return ExitOK
+}
+
+func runPlanLint(ctx context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("plan lint", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	plansDir := fs.String("plans-dir", "", "plans directory override")
+	root := fs.String("root", "", "checkout root (default: the current checkout)")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, printPlanUsage)
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "plan lint", pos, *format); code != -1 {
+		return code
+	}
+	repoRoot, err := planRepoRoot(*root)
+	if err != nil {
+		return failRuntime(streams, "plan lint", err)
+	}
+	var vaultEnv map[string]string
+	if store, err := openVaultStore(ctx, ""); err == nil {
+		vaultEnv, _ = store.AllEnv()
+		_ = store.Close()
+	}
+	resolved := paths.ResolvePlans(repoRoot, *plansDir, "", vaultEnv)
+	findings, err := analyze.CheckPlans(repoRoot, resolved.Plans)
+	if err != nil {
+		return failRuntime(streams, "plan lint", err)
+	}
+	if *format == "json" {
+		return writeJSONExit(streams, nonNilSlice(findings))
+	}
+	fmt.Fprintln(streams.Out, truncate80(fmt.Sprintf("%s: %d findings", resolved.Plans, len(findings)), 80))
+	for _, f := range findings {
+		line := fmt.Sprintf("  %s:%d  %s [%s] %s", f.File, f.Line, f.Rule, f.Severity, f.Message)
+		fmt.Fprintln(streams.Out, truncate80(line, 80))
+	}
+	return ExitOK
+}
+
+func planRepoRoot(flagRoot string) (string, error) {
+	if flagRoot != "" {
+		return flagRoot, nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	if root, err := paths.RepoRoot(cwd); err == nil {
+		return root, nil
+	}
+	return cwd, nil
+}
+
+func runPlanTick(_ context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("plan tick", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sha := fs.String("sha", "", "commit that completed the task (marks it done)")
+	strike := fs.String("strike", "", "why the task is canceled")
+	pos, code := parseFlags(fs, args, streams, printPlanUsage)
+	if code != -1 {
+		return code
+	}
+	if len(pos) != 2 || (*sha != "" && *strike != "") {
+		printPlanUsage(streams.Err)
+		return ExitUsage
+	}
+	if err := plan.Tick(pos[0], pos[1], *sha, *strike); err != nil {
+		return failRuntime(streams, "plan tick", err)
+	}
+	state := "in progress"
+	switch {
+	case *strike != "":
+		state = "canceled"
+	case *sha != "":
+		state = "done (" + *sha + ")"
+	}
+	fmt.Fprintf(streams.Out, "%s: task %s marked %s\n", pos[0], pos[1], state)
+	return ExitOK
+}
