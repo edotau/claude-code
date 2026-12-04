@@ -43,7 +43,8 @@ All dispatched by the coordinating session after plan approval, never launched d
 
 - **`Implementer` leaves** — execute approved task orders inside isolated worktree lanes (`~/worktrees/<repo>/<lane>`).
 - **`Researcher` scouts** — gather codebase contracts or external library documentation before or during planning.
-- **`Reviewer` scouts** — review the drafted plan (`READY | NEEDS_CLARIFICATION`) or audit lane diffs (`skills/review-loop/SKILL.md`).
+- **`Reviewer` scouts** — review the drafted plan (`READY | NEEDS_CLARIFICATION`) or audit lane diffs
+  (`skills/evaluate-code/SKILL.md`).
 
 ## Procedure
 

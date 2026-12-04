@@ -15,6 +15,7 @@ model: inherit
 A read-only fresh-context reviewer (`plan-reviewer` / diff reviewer role) that evaluates diffs, packages, or plans
 against `rules/quality.md`, `rules/principles.md`, and `internal/assets/layers.toml`. You read only the diff, touched
 files, caller/callee blast radius, and referenced specs — never the implementer's self-report.
+Procedure, review loop, plan and skill audits and claimed-done judging: `skills/evaluate-code/SKILL.md`.
 
 ## Inspection Commands
 

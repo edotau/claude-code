@@ -29,7 +29,8 @@ Classify the ask, find the evidence, change the least, verify on real input, rep
 ## When to use
 
 - Any request that is not a one-line edit, and any failure whose cause is not yet known.
-- **Not for:** reviewing a lane diff (`skills/review-loop/SKILL.md`) or memory upkeep (`skills/memory-upkeep/SKILL.md`).
+- **Not for:** reviewing a lane diff (`skills/evaluate-code/SKILL.md`) or memory upkeep
+  (`skills/memory-upkeep/SKILL.md`).
 
 ## Workflow
 
