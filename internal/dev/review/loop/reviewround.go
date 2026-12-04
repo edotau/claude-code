@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/agent/ask"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
+	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/hooks/quality"
 	"github.com/edotau/claude-code/internal/lanes/review"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -871,7 +872,27 @@ func roundPart(ctx context.Context, name string, diff []byte, focus string, o Re
 	o.Format = helptext.JSON
 	ans, usage, rc := reviewPartAnswer(ctx, name, slices.Insert(args, last, attach...), o)
 	ok := rc == 0 && json.Unmarshal([]byte(ans), &env) == nil && env.Error == nil
+	if !ok {
+		reportReviewerDegraded(name, env)
+	}
 	return env, usage, ok
+}
+
+// reportReviewerDegraded files one dispatch failure per reviewer agent and class; the log's 30m window dedupes a burst.
+func reportReviewerDegraded(name string, env reviewEnvelope) {
+	class := cmp.Or(env.Status, "error")
+	if env.Error != nil {
+		class = cmp.Or(env.Error.Kind, class)
+	}
+	if class == "ok" {
+		class = "error"
+	}
+	f := worktree.Failure{Kind: worktree.FailDispatch, Subject: "dispatch_degraded " + name + " " + class,
+		Summary: "review reviewer " + name + " ended " + class + "; the round fell back or went without it"}
+	if env.DispatchID != "" {
+		f.Log = filepath.Join(paths.DispatchDir(), env.DispatchID+".json")
+	}
+	_, _ = worktree.ReportFailure(worktree.FailuresDir(), f)
 }
 
 // printRound prints the round's findings and the ledger status (or the JSON form); exit 0 only on a clean stop.
