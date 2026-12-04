@@ -372,15 +372,21 @@ func typedModel(model string) bool {
 // errUnserved names model, any registry routes that serve it, and up to five served ids the workspaces offer instead.
 func errUnserved(model string, skipped []agent.Finding) error {
 	detail := "no signed-in Databricks workspace serves it"
-	if routes := servingRoutes(model); len(routes) > 0 {
+	var failed []string
+	for _, f := range skipped {
+		if f.Profile != "" {
+			failed = append(failed, f.Profile)
+		}
+	}
+	if routes := servingRoutes(model, failed, time.Now()); len(routes) > 0 {
 		detail += "; served on " + strings.Join(routes, ", ")
 	}
 	return &agent.UnacceptedError{Kind: agent.UnacceptedUnserved, Agent: "this agent", Profile: "databricks·auto", Model: model,
 		Detail: detail, Nearest: nearestWorkspaceIDs(skipped)}
 }
 
-// servingRoutes lists the <provider>·<profile> registry rows that serve model.
-func servingRoutes(model string) []string {
+// servingRoutes lists fresh <provider>·<profile> registry rows serving model, excluding failed profiles.
+func servingRoutes(model string, exclude []string, now time.Time) []string {
 	reg, err := providers.Load()
 	if err != nil {
 		return nil
@@ -391,18 +397,21 @@ func servingRoutes(model string) []string {
 	}
 	var out []string
 	for _, name := range reg.Names() {
+		if slices.Contains(exclude, name) {
+			continue
+		}
 		p := reg.Row(name)
-		if p != nil && rowServesModel(p, clean) {
+		if p != nil && rowServesModel(p, clean, now) {
 			out = append(out, p.Account())
 		}
 	}
 	return out
 }
 
-func rowServesModel(p *providers.Provider, model string) bool {
+func rowServesModel(p *providers.Provider, model string, now time.Time) bool {
 	wire := p.WireModel(model)
 	if s, ok := served.Load(p.Name); ok {
-		return listingServes(s.Models, model, wire)
+		return s.Fresh(now) && listingServes(s.Models, model, wire)
 	}
 	if p.Preset == providers.PresetDatabricks {
 		return false
@@ -572,7 +581,7 @@ func CheckArm(ctx context.Context, agentName, profile, provider, model string, d
 		if hint := router.FableHint(model); hint != "" {
 			msg += " (" + hint + ")"
 		}
-		if routes := servingRoutes(model); len(routes) > 0 {
+		if routes := servingRoutes(model, []string{arm}, time.Now()); len(routes) > 0 {
 			msg += "; served on " + strings.Join(routes, ", ")
 		}
 		return errors.New(msg)

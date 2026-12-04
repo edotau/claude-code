@@ -503,14 +503,14 @@ func unservedMessage(p *providers.Provider, requested, wire string, now time.Tim
 			msg += "; served Claude endpoints: " + strings.Join(claude, ", ")
 		}
 	}
-	if routes := servingRoutes(requested); len(routes) > 0 {
+	if routes := servingRoutes(requested, p.Name, now); len(routes) > 0 {
 		msg += "; served on " + strings.Join(routes, ", ")
 	}
 	return msg
 }
 
-// servingRoutes lists the <provider>·<profile> registry rows that serve model.
-func servingRoutes(model string) []string {
+// servingRoutes lists fresh <provider>·<profile> registry rows serving model, excluding failed profile exclude.
+func servingRoutes(model, exclude string, now time.Time) []string {
 	reg, err := providers.Load()
 	if err != nil {
 		return nil
@@ -521,18 +521,21 @@ func servingRoutes(model string) []string {
 	}
 	var out []string
 	for _, name := range reg.Names() {
+		if name == exclude {
+			continue
+		}
 		p := reg.Row(name)
-		if p != nil && rowServesModel(p, clean) {
+		if p != nil && rowServesModel(p, clean, now) {
 			out = append(out, p.Account())
 		}
 	}
 	return out
 }
 
-func rowServesModel(p *providers.Provider, model string) bool {
+func rowServesModel(p *providers.Provider, model string, now time.Time) bool {
 	wire := p.WireModel(model)
 	if s, ok := served.Load(p.Name); ok {
-		return listingServes(s.Models, model, wire)
+		return s.Fresh(now) && listingServes(s.Models, model, wire)
 	}
 	if p.Preset == providers.PresetDatabricks {
 		return false
