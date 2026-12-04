@@ -6,8 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 )
 
 // fakeOpencode isolates PATH/XDG_DATA_HOME and returns the data home.
@@ -66,7 +64,7 @@ func TestOpencodeAuthAbsent(t *testing.T) {
 
 func TestOpencodeLogoutArgv(t *testing.T) {
 	fakeOpencode(t)
-	bin := pathstest.FakeVendor(t, "opencode", "exit 0")
+	bin := fakeOpencodeV1(t, "exit 0")
 	if got, err := OpencodeLogoutArgv("openai"); err != nil || !reflect.DeepEqual(got, []string{bin, "auth", "logout", "openai"}) {
 		t.Errorf("logout = %v, err = %v", got, err)
 	}

@@ -11,10 +11,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -74,35 +74,18 @@ func OpencodeAuth() ([]OpencodeIntegration, error) {
 	return cloneOpencodeIntegrations(ints), err
 }
 
-var opencodeAuthVersionMemo = paths.NewMemo[string, int]("opencode-auth-version")
-
-// opencodeAuthVersion probes the installed binary, memoized by executable state.
+// opencodeAuthVersion is the installed binary and its major, read through the shared version cache.
 func opencodeAuthVersion() (bin string, major int, err error) {
 	bin, err = paths.AgentBin("opencode")
 	if err != nil {
 		// With no installed binary, retain V1's offline auth.json inspection.
 		return "", 1, nil
 	}
-	major, err = opencodeAuthVersionMemo.Do(bin+"\x00"+fileStamp(bin), func(_ int, err error) time.Duration {
-		if err != nil {
-			return opencodeAuthRetry
-		}
-		return 0
-	}, func() (int, error) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, bin, "--version").Output()
-		if err != nil {
-			return 0, fmt.Errorf("opencode --version: %w", err)
-		}
-		first, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(string(out)), "v"), ".")
-		major, err := strconv.Atoi(first)
-		if err != nil || (major != 1 && major != 2) {
-			return 0, errors.New("opencode --version: expected a 1.x or 2.x version")
-		}
-		return major, nil
-	})
-	return bin, major, err
+	// only a binary that says 2.x takes the V2 path; anything else keeps V1, the pinned install
+	if strings.HasPrefix(agent.CLIVersionAt(context.Background(), bin), "2.") {
+		return bin, 2, nil
+	}
+	return bin, 1, nil
 }
 
 // readOpencodeAuthList reads V2's connection metadata, never credential values or raw output in errors.
@@ -155,7 +138,6 @@ func opencodeAuthKeys() (file, key string) {
 // InvalidateOpencodeAuth drops the cached logins; call after a login or logout.
 func InvalidateOpencodeAuth() {
 	opencodeAuthMemo.Drop()
-	opencodeAuthVersionMemo.Drop()
 	ownLogin.Drop()
 }
 

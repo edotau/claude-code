@@ -18,7 +18,6 @@ import (
 	"github.com/edotau/claude-code/internal/memory"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/platform/paths/pathstest"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
@@ -419,7 +418,7 @@ func TestOwnLoginLaunchRefusesUnservedModelFlag(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			agenttest.LaunchHermetic(t)
-			pathstest.FakeVendor(t, "opencode", "")
+			fakeOpencodeV1(t, "")
 			dir := filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode")
 			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
@@ -441,7 +440,7 @@ func TestPlainPlanAppliesVendorLaunchSpec(t *testing.T) {
 	agenttest.LaunchHermetic(t)
 	cfg := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", cfg)
-	fake := pathstest.FakeVendor(t, "opencode", "")
+	fake := fakeOpencodeV1(t, "")
 
 	vaulttest.Put(t, vault.Overlay, vault.AgentRecordsKey, `{"opencode":{"launch":{"env":["X_TEST=1"],"args":["--flag"]}}}`)
 	// A sign-in subcommand takes the plain plan, the only launch that skips routing.

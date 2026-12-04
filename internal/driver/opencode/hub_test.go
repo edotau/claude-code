@@ -31,6 +31,13 @@ import (
 )
 
 // hubRegistry builds a ladder of four providers, one without an OpencodeID so HubStart must reject it.
+
+// fakeOpencodeV1 is a fake opencode that answers --version as the pinned 1.x, so the V1/V2 probe never runs body.
+func fakeOpencodeV1(t *testing.T, body string) string {
+	t.Helper()
+	return pathstest.FakeVendor(t, "opencode", `[ "$1" = --version ] && { echo 1.19.6; exit 0; }`+"\n"+body)
+}
+
 func hubRegistry() *providers.Registry {
 	mk := func(id string) *providers.Provider {
 		return &providers.Provider{Protocol: providers.ProtocolOpenAI, BaseURL: "https://x",
@@ -212,7 +219,7 @@ func TestHubRunHookBlockStartsNoProcess(t *testing.T) {
 	data := fakeOpencode(t)
 	writeAuthJSON(t, data, `{"opencode":{"type":"api","key":"k"}}`)
 	marker := filepath.Join(t.TempDir(), "started")
-	pathstest.FakeVendor(t, "opencode", ": > "+marker)
+	fakeOpencodeV1(t, `[ "$1" = run ] && : > `+marker) // a --version probe is not a launch
 
 	orig := bindHooks
 	t.Cleanup(func() { bindHooks = orig })
@@ -247,7 +254,7 @@ func TestHubRunCarriesPlugin(t *testing.T) {
 	data := fakeOpencode(t)
 	writeAuthJSON(t, data, `{"opencode":{"type":"api","key":"k"}}`)
 	seen := filepath.Join(t.TempDir(), "env")
-	pathstest.FakeVendor(t, "opencode", `{ echo "PERM=$OPENCODE_PERMISSION"; echo "CFG=$OPENCODE_CONFIG_CONTENT"; } > `+seen)
+	fakeOpencodeV1(t, `{ echo "PERM=$OPENCODE_PERMISSION"; echo "CFG=$OPENCODE_CONFIG_CONTENT"; } > `+seen)
 	p := &providers.Provider{Name: "p", OpencodeID: "opencode", Models: map[string]string{models.Opus: "m"}}
 	l := hubDispatch{agent: "opencode", provider: p}
 	req := agent.RunOptions{Prompt: "hi", Tools: true}
@@ -265,7 +272,7 @@ func TestHubRunCarriesPlugin(t *testing.T) {
 func TestHubRunSilentChildStalls(t *testing.T) {
 	data := fakeOpencode(t)
 	writeAuthJSON(t, data, `{"opencode":{"type":"api","key":"k"}}`)
-	pathstest.FakeVendor(t, "opencode", "exec /bin/sleep 30")
+	fakeOpencodeV1(t, "exec /bin/sleep 30")
 	p := &providers.Provider{Name: "p", OpencodeID: "opencode", Models: map[string]string{models.Opus: "m"}}
 	l := hubDispatch{agent: "opencode", provider: p}.WithFirstOutput(60 * time.Millisecond)
 
@@ -290,7 +297,7 @@ func TestHubRunIdleAfterFirstOutput(t *testing.T) {
 	const text = `{"type":"text","sessionID":"s","part":{"text":"hi"}}`
 	run := func(limit time.Duration, body string) error {
 		agent.IdleLimit = limit
-		pathstest.FakeVendor(t, "opencode", body)
+		fakeOpencodeV1(t, body)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, err := l.Run(ctx, agent.RunOptions{Prompt: "x"}, wire.Discard)
@@ -318,7 +325,7 @@ func TestHubRunIdleSteps(t *testing.T) {
 	fin := pr(`{"type":"step_finish","sessionID":"s","part":{"reason":"tool-calls"}}`)
 	retryLine := pr(`{"type":"error","sessionID":"s","error":{"name":"APIError","data":{"message":"retrying"}}}`)
 	run := func(body string) error {
-		pathstest.FakeVendor(t, "opencode", "/bin/cat > /dev/null\n"+body)
+		fakeOpencodeV1(t, "/bin/cat > /dev/null\n"+body)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, err := l.Run(ctx, agent.RunOptions{Prompt: "x"}, wire.Discard)
@@ -378,7 +385,7 @@ func TestLogEventOpenCodeFormatted(t *testing.T) {
 	redact.StubValues(t, []string{evSecret})
 	var out strings.Builder
 	log := loggedRun(t, false, func(ctx context.Context) {
-		pathstest.FakeVendor(t, "opencode", emitScript(
+		fakeOpencodeV1(t, emitScript(
 			`{"type":"text","sessionID":"ses_A","part":{"text":"hello AWS_SECRET=`+evSecret+`"}}`,
 			`{"type":"step_finish","sessionID":"ses_A","part":{"tokens":{"input":3,"output":2}}}`))
 		if _, err := r.Run(ctx, agent.RunOptions{Prompt: "p", WorkDir: t.TempDir()}, wire.NewTextSink(&out)); err != nil {
@@ -416,7 +423,7 @@ func TestHubPrepareLaunchStoredRecord(t *testing.T) {
 			t.Setenv("HOME", t.TempDir())
 			data := fakeOpencode(t)
 			writeAuthJSON(t, data, `{"opencode":{"type":"api","key":"k"}}`)
-			pathstest.FakeVendor(t, "opencode", "exit 0")
+			fakeOpencodeV1(t, "exit 0")
 			if tc.rec != nil {
 				if err := vault.SetAgentRecord("opencode", *tc.rec); err != nil {
 					t.Fatal(err)
@@ -471,7 +478,7 @@ func scratchRepo(t *testing.T, origin string) string {
 func setupWorkdirFixture(t *testing.T) {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	pathstest.FakeVendor(t, "opencode", `printf '%s\n' '{"type":"text","part":{"text":"ok"}}'`)
+	fakeOpencodeV1(t, `printf '%s\n' '{"type":"text","part":{"text":"ok"}}'`)
 	t.Setenv("OPENCODE_API_KEY", "test-key")
 	t.Setenv("HARNESS_VAULT_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 	// no profile = off
