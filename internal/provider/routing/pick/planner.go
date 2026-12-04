@@ -405,6 +405,7 @@ func (p *planner) order(candidates []candidate) []candidate {
 		for _, c := range pending[:end] {
 			logins = append(logins, c.entry.Provider.Login(c.entry.Profile))
 		}
+		logins = preferSurfaceLogin(logins, pending[:end])
 		best := p.slots.PickLeastLoaded(logins)
 		index := 0
 		for i, c := range pending[:end] {
@@ -417,4 +418,58 @@ func (p *planner) order(candidates []candidate) []candidate {
 		pending = slices.Delete(pending, index, index+1)
 	}
 	return out
+}
+
+// PreferredProfile assigns each Group 2 surface (opencode, copilot, pi) a distinct profile slot dynamically.
+func PreferredProfile(profiles []route.ProfileID, agent route.AgentID, runner route.Runner) route.ProfileID {
+	if len(profiles) == 0 {
+		return ""
+	}
+	slot := surfaceProfileSlot(agent, runner)
+	if slot < 0 {
+		return ""
+	}
+	sorted := slices.Clone(profiles)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	return sorted[slot%len(sorted)]
+}
+
+func surfaceProfileSlot(agent route.AgentID, runner route.Runner) int {
+	if runner == route.RunnerPi {
+		return 2
+	}
+	switch agent {
+	case route.AgentOpencode:
+		return 0
+	case route.AgentCopilot:
+		return 1
+	default:
+		return -1
+	}
+}
+
+func preferSurfaceLogin(logins []route.LoginID, tied []candidate) []route.LoginID {
+	if len(tied) < 2 {
+		return logins
+	}
+	var dbxProfiles []route.ProfileID
+	for _, c := range tied {
+		if c.entry.Provider == route.ProviderDatabricks {
+			dbxProfiles = append(dbxProfiles, c.entry.Profile)
+		}
+	}
+	pref := PreferredProfile(dbxProfiles, tied[0].entry.Agent, tied[0].entry.Runner)
+	if pref == "" {
+		return logins
+	}
+	want := route.ProviderDatabricks.Login(pref)
+	idx := slices.Index(logins, want)
+	if idx <= 0 {
+		return logins
+	}
+	rotated := make([]route.LoginID, 0, len(logins))
+	rotated = append(rotated, logins[idx:]...)
+	rotated = append(rotated, logins[:idx]...)
+	return rotated
 }

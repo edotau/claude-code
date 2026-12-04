@@ -10,6 +10,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
+	"github.com/edotau/claude-code/internal/provider/routing/pick"
 )
 
 // chatWireEligible drops non-chat endpoints (such as Databricks invocations endpoints) from chat model discovery.
@@ -26,7 +27,10 @@ func chatWireEligible(provider route.ProviderID, w route.Wire) bool {
 }
 
 // singleFamilyOf returns the locked model family for Group 1 CLIs (claude, codex, gemini); empty means Group 2.
-func singleFamilyOf(agent route.AgentID) string {
+func singleFamilyOf(agent route.AgentID, runner route.Runner) string {
+	if runner == route.RunnerPi {
+		return ""
+	}
 	switch agent {
 	case route.AgentClaude:
 		return "claude"
@@ -59,8 +63,8 @@ func modelFamilyOf(id route.ModelID, cat *models.Catalog) string {
 }
 
 // filterModelsForAgent restricts Group 1 CLIs to their own model family while keeping Group 2 surfaces open.
-func filterModelsForAgent(agent route.AgentID, _ route.Runner, ids []route.ModelID, cat *models.Catalog) []route.ModelID {
-	want := singleFamilyOf(agent)
+func filterModelsForAgent(agent route.AgentID, runner route.Runner, ids []route.ModelID, cat *models.Catalog) []route.ModelID {
+	want := singleFamilyOf(agent, runner)
 	if want == "" {
 		return ids
 	}
@@ -105,6 +109,7 @@ type databricksAccountSummary struct {
 type agentModelGroupSummary struct {
 	Target           string   `json:"target"`
 	Group            string   `json:"group"`
+	PreferredProfile string   `json:"preferred_profile,omitempty"`
 	DatabricksModels int      `json:"databricks_models"`
 	NativeModels     int      `json:"native_models"`
 	WidenModels      []string `json:"widen_models,omitempty"`
@@ -179,12 +184,15 @@ func summarizeAgentSurface(label, group string, agent route.AgentID, runner rout
 	}
 	slices.Sort(widen)
 	profiles := make([]string, 0, len(profSet))
+	profileIDs := make([]route.ProfileID, 0, len(profSet))
 	for p := range profSet {
 		profiles = append(profiles, p)
+		profileIDs = append(profileIDs, route.ProfileID(p))
 	}
 	slices.Sort(profiles)
+	pref := string(pick.PreferredProfile(profileIDs, agent, runner))
 	return agentModelGroupSummary{
-		Target: label, Group: group, DatabricksModels: len(dbxModels),
+		Target: label, Group: group, PreferredProfile: pref, DatabricksModels: len(dbxModels),
 		NativeModels: len(nativeModels), WidenModels: widen, Profiles: profiles,
 	}
 }
@@ -205,7 +213,10 @@ func formatModelDiscoveryCheckText(w io.Writer, rep modelDiscoveryCheckReport) {
 	}
 	fmt.Fprintln(w, "\nGroup 2 — open-catalog discovery (all validated READY chat endpoints):")
 	for _, g := range rep.Group2 {
-		fmt.Fprintf(w, "  %-10s dbx=%-2d  native=%-2d  profiles=%d\n",
-			g.Target, g.DatabricksModels, g.NativeModels, len(g.Profiles))
+		line := fmt.Sprintf("  %-10s dbx=%-2d  native=%-2d  profiles=%d", g.Target, g.DatabricksModels, g.NativeModels, len(g.Profiles))
+		if g.PreferredProfile != "" {
+			line += "  preferred=" + g.PreferredProfile
+		}
+		fmt.Fprintln(w, line)
 	}
 }
