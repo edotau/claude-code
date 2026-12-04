@@ -29,8 +29,8 @@ import (
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 )
 
-// piAgent is the listing name of the Pi runner; it is never a route agent.
-const piAgent route.AgentID = "pi"
+// piBinName is the executable name of the Pi runner (pi is a runner, never an agent).
+const piBinName = "pi"
 
 // dispatchStampLayout is the UTC stamp of ids.DispatchID ("<stamp>-<agent>").
 const dispatchStampLayout = "20060102T150405.000"
@@ -93,7 +93,7 @@ func newDriverRegistry() (*drivers.Registry, func(), error) {
 		gemini.New(vendorBin("gemini")),
 		oc,
 	}
-	piBin := vendorBin(string(piAgent))
+	piBin := vendorBin(piBinName)
 	for _, agent := range []route.AgentID{
 		route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
 	} {
@@ -168,9 +168,9 @@ func runAgentsAbilities(_ context.Context, args []string, streams IO) int {
 	return ExitOK
 }
 
-// buildAbilitiesReport lists six agents by three abilities; pi has no native row and runs the harness ones.
+// buildAbilitiesReport lists the five agents by three abilities plus the harness implementations (pi is a runner).
 func buildAbilitiesReport(reg *drivers.Registry) abilitiesReport {
-	listed := append(reg.Abilities(), drivers.AgentRows{Agent: piAgent})
+	listed := reg.Abilities()
 	report := abilitiesReport{Agents: make([]agentAbilities, 0, len(listed))}
 	for _, ar := range listed {
 		entry := agentAbilities{Agent: ar.Agent}
