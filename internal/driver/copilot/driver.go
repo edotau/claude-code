@@ -1,0 +1,111 @@
+// Package copilot drives GitHub Copilot through its Go SDK; no other package imports the SDK.
+package copilot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	sdk "github.com/github/copilot-sdk/go"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// fleetMethod is the SDK call that starts fleet orchestration; it names the fan_out rpc switch.
+const fleetMethod = "session.fleet.start"
+
+// Driver runs Copilot sessions through the SDK against one CLI binary.
+type Driver struct {
+	cliPath string
+}
+
+// NewDriver returns a driver that launches the Copilot CLI at cliPath.
+func NewDriver(cliPath string) *Driver { return &Driver{cliPath: cliPath} }
+
+// Agent reports copilot.
+func (d *Driver) Agent() route.AgentID { return route.AgentCopilot }
+
+// Runners lists the sdk runner; the cli runner is left out.
+func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerSDK} }
+
+// Abilities declares the native fan_out switch; Verified is flipped only after a live fleet prompt ran.
+func (d *Driver) Abilities() []subagents.AbilityRow {
+	return []subagents.AbilityRow{{
+		Ability:  subagents.AbilityFanOut,
+		Switch:   subagents.Switch{Kind: subagents.SwitchRPC, Name: fleetMethod, Value: "start"},
+		Runners:  []route.Runner{route.RunnerSDK},
+		Verified: false,
+	}}
+}
+
+// Version runs `<cli> --version` in its own process group and returns the first line.
+func (d *Driver) Version(ctx context.Context) (string, error) {
+	res, err := proc.Run(ctx, proc.Spec{Name: d.cliPath, Args: []string{"--version"}})
+	if err != nil {
+		return "", fmt.Errorf("copilot version: %w", err)
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(res.Stdout)), "\n")
+	return strings.TrimSpace(line), nil
+}
+
+// Start opens an SDK session on exactly spec.Env, sends the prompt and returns the live handle.
+func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
+	client, err := d.startClient(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	h := newHandle(client, spec)
+	session, err := client.CreateSession(ctx, sessionConfig(spec))
+	if err != nil {
+		_ = h.Close()
+		return nil, fmt.Errorf("copilot create session: %w", err)
+	}
+	h.attach(session)
+	if err := h.send(ctx, spec); err != nil {
+		_ = h.Close()
+		return nil, err
+	}
+	return h, nil
+}
+
+// newClient builds the SDK client; the SDK panics on a bad option set, so that becomes an error.
+func (d *Driver) newClient(spec subagents.LaunchSpec, args ...string) (c *sdk.Client, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			c, err = nil, fmt.Errorf("copilot client: %v", r)
+		}
+	}()
+	if d.cliPath == "" {
+		return nil, errors.New("copilot client: empty cli path")
+	}
+	// A non-nil empty slice keeps the SDK from falling back to the process environment.
+	env := append([]string{}, spec.Env...)
+	return sdk.NewClient(&sdk.ClientOptions{
+		Connection:       sdk.StdioConnection{Path: d.cliPath, Args: args},
+		WorkingDirectory: spec.Workdir,
+		Env:              env,
+	}), nil
+}
+
+// sessionConfig maps the launch spec onto an SDK session; tools off means an empty allow-list.
+func sessionConfig(spec subagents.LaunchSpec) *sdk.SessionConfig {
+	stream := true
+	cfg := &sdk.SessionConfig{
+		Model:                 string(spec.Route.Model),
+		ReasoningEffort:       string(spec.Route.Effort),
+		WorkingDirectory:      spec.Workdir,
+		Streaming:             &stream,
+		OnPermissionRequest:   sdk.PermissionHandler.ApproveAll,
+		TrustWorkingDirectory: sdk.WorkingDirectoryTrustSession,
+	}
+	if !spec.Tools {
+		cfg.AvailableTools = []string{}
+	}
+	if spec.SystemPrompt != "" {
+		cfg.SystemMessage = &sdk.SystemMessageConfig{Mode: "append", Content: spec.SystemPrompt}
+	}
+	return cfg
+}
