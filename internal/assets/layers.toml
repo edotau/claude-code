@@ -3,7 +3,7 @@ module = "github.com/edotau/claude-code"
 tests  = "same"
 ignore = ["mods/**", "container/**", "plans/**", "memory/**", "state/**"]
 
-# Lowest first (ranks 0-13; matches plans/2026-12-04-directory-structure.md).
+# Lowest first (ranks 0-13; matches plans/claude-code/2026-12-04-directory-structure.md).
 # A layer may import any layer above it in this file, never one below it.
 # Layers omit `rank` to take prev+1 (starting at 0); `main-slim` sets `rank = 13`
 # so all three binaries share rank 13 while remaining isolated from one another.

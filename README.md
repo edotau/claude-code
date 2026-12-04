@@ -165,7 +165,7 @@ flowchart TB
 ## Layer rules
 
 Machine-readable rules live in [internal/assets/layers.toml](internal/assets/layers.toml) and match
-[plans/2026-12-04-directory-structure.md](plans/2026-12-04-directory-structure.md):
+[plans/claude-code/2026-12-04-directory-structure.md](plans/claude-code/2026-12-04-directory-structure.md):
 
 - Imports go strictly downward (`higher rank -> lower rank`); same-rank directories are isolated unless `within = "free"` (`core`).
 - `platform` (rank 0) and `core` (rank 1) use the Go standard library only; `core` holds types and interfaces only.
@@ -198,4 +198,4 @@ considered only after the whole feature finishes and the owner approves adding t
 | `AGENTS.md` | 2026-12-04 | Brought over after edit pass matching greenfield `CLAUDE.md` |
 | `CLAUDE.md` | 2026-12-04 | Rewritten as short greenfield index; removed test rules, safety gate, retired names, old paths |
 | `Makefile` | 2026-12-04 | Rewritten for 3 binaries (dropped `goanalyze`), no test target yet, added `structure` and `plans-check` |
-| `plans/` | 2026-12-04 | Approved design records and handoff plan |
+| `plans/claude-code/` | 2026-12-04 | Approved design records and handoff plan, filed by repository name |

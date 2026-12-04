@@ -79,19 +79,21 @@ structure-check: build  ## Report whether README.md structure section differs fr
 graph-check: build  ## Report layer, complexity, comment, and blank-import findings (report only)
 	@$(BIN) graph check
 
-plans-check:  ## Report plans/ naming or index mismatches (report only, exits 0)
-	@for f in plans/*.md; do \
+plans-check:  ## Report plans/<repo>/ naming or index mismatches (report only, exits 0)
+	@for f in plans/*/*.md; do \
 		b=$$(basename "$$f"); \
 		[ "$$b" = "README.md" ] && continue; \
 		if ! [[ "$$b" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+\.md$$ ]]; then \
 			echo "non-matching plan name: $$f"; \
 		fi; \
 	done; \
-	if [ -f plans/README.md ]; then \
-		grep -oE '20[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+\.md' plans/README.md | sort -u | while read -r ref; do \
-			[ -f "plans/$$ref" ] || echo "missing indexed plan: plans/$$ref"; \
+	for idx in plans/*/README.md; do \
+		[ -f "$$idx" ] || continue; \
+		dir=$$(dirname "$$idx"); \
+		grep -oE '20[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+\.md' "$$idx" | sort -u | while read -r ref; do \
+			[ -f "$$dir/$$ref" ] || echo "missing indexed plan: $$dir/$$ref"; \
 		done; \
-	fi; \
+	done; \
 	exit 0
 
 clean:  ## Remove built binaries under bin/

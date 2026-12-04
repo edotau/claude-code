@@ -2,7 +2,7 @@
 
 Short index of the rebuilt `claude-code` harness (`github.com/edotau/claude-code`). It starts small and grows as each
 feature lands with its own edit-passed prompts. Architecture and the approved 14-layer layout live in
-[README.md](README.md) and [internal/assets/layers.toml](internal/assets/layers.toml); design records live in [plans/README.md](plans/README.md).
+[README.md](README.md) and [internal/assets/layers.toml](internal/assets/layers.toml); design records live in [plans/claude-code/README.md](plans/claude-code/README.md).
 
 ## What this repo is
 
@@ -19,7 +19,8 @@ Current status: Feature 0 (layout record) and Feature 1 (`codegraph`) built and 
 - `vault` = the single name for credential, env, and overlay storage (`store/vault`, `claude-code vault`); output
   masking is `hooks/mask` on `platform/redact` and `doctor mask`.
 - `PLANS_DIR` / `PLAN_DRAFTS_DIR` = resolved in one place (`internal/platform/paths.ResolvePlans`); defaults
-  `<repo>/plans` and `state/drafts/`.
+  `<config dir>/plans/<repo name>/` and `state/drafts/<repo name>/` (origin's repository name, else the checkout
+  folder's name; `claude-code paths plans` prints both).
 
 ## Hard rules
 
@@ -43,7 +44,7 @@ Current status: Feature 0 (layout record) and Feature 1 (`codegraph`) built and 
   explaining why, invariants, or gotchas.
 - Edit in disjoint worktrees when running parallel lanes; root-shared files (`go.mod`, `go.sum`, `internal/assets/layers.toml`,
   `README.md`, `Makefile`, `CLAUDE.md`, `internal/cli/root.go`) are owned by the root coordinator.
-- Every plan file in `plans/` uses `YYYY-MM-DD-<slug>.md` (drafts go under `state/drafts/`).
+- Every plan file in `plans/<repo name>/` uses `YYYY-MM-DD-<slug>.md` (drafts go under `state/drafts/<repo name>/`).
 
 ## Commands
 
@@ -56,4 +57,4 @@ Current status: Feature 0 (layout record) and Feature 1 (`codegraph`) built and 
 | Report layer violations | `make graph-check` |
 | Query codegraph (see `rules/codegraph.md`) | `claude-code graph stats\|callers\|impact\|split\|serve` |
 | Resolve plans/drafts dirs | `claude-code paths plans` |
-| Check `plans/` naming & index | `make plans-check` |
+| Check `plans/<repo name>/` naming & index | `make plans-check` |

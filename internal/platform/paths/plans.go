@@ -23,11 +23,10 @@ type PlansPaths struct {
 
 // ResolvePlans snapshots configuration once; callers retain the result for the session's lifetime.
 func ResolvePlans(repoRoot, flagPlans, flagDrafts string, vaultEnv map[string]string) PlansPaths {
-	defaultPlans := filepath.Join(repoRoot, "plans")
-	defaultDrafts := filepath.Join(repoRoot, "state", "drafts")
-	if repoRoot == "" {
-		defaultDrafts = filepath.Join(StateDir(), "drafts")
-	}
+	// Plans and drafts are filed per repository under the config directory, so one harness serves many repos.
+	name := RepoName(repoRoot)
+	defaultPlans := filepath.Join(ConfigDir(), "plans", name)
+	defaultDrafts := filepath.Join(StateDir(), "drafts", name)
 	plans, plansSource := resolvePlanPath(repoRoot, flagPlans, "PLANS_DIR", vaultEnv, defaultPlans)
 	drafts, draftsSource := resolvePlanPath(repoRoot, flagDrafts, "PLAN_DRAFTS_DIR", vaultEnv, defaultDrafts)
 	return PlansPaths{
