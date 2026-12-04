@@ -64,8 +64,11 @@ Every request that reaches dispatch runs these four in order. Go computes what i
 | Shape | The plan lives in | Use when |
 | --- | --- | --- |
 | Subagent / skill | the main session, turn by turn | the next step depends on what the last one found |
-| Plan waves | the plan file's task lines (`claude-code plan ready <plan>`) | the steps are known up front |
-| Typed workflow | a workflow skill's stage blocks (`internal/flow/workflow`) | typed stages, including a fan-out step |
+| Plan waves | plan task lines (`claude-code plan ready <plan>`) | steps are known up front |
+| Typed workflow | `SKILL.md` stages or `internal/flow/workflow` | `Sequential`/`Parallel`/`Loop`/`DAG` + `fan_out` |
+
+Use `claude-code workflow builtins|inspect|run <skill> [--var k=v] [--format stream]` (builtins: `graph.*`, `lane.*`,
+`web.*`, `memory.*`; shared `memo.Store`), and `claude-code agents tail [-f] [--text-only] [--tools] <id>` for live logs.
 
 ## Leaf types
 
@@ -134,16 +137,12 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 ## Shared tree
 
-Keep the main shell at the repository root and use absolute paths. Inspect a lane explicitly:
-`git -C <lane> status --short` and `git -C <lane> diff <base> -- <owned paths>`, never the main checkout's diff.
-Unit files for several leaves in one file: [lane-orchestrator.md](references/lane-orchestrator.md) → Unit files.
+Keep the main shell at the repo root with absolute paths; inspect lanes via `git -C <lane> status --short` and
+`git -C <lane> diff <base> -- <owned paths>` (unit files: [lane-orchestrator.md](references/lane-orchestrator.md)).
 
 ## Gotchas
 
-- Decide the owner before gathering evidence; an unowned task gets edited twice.
-- Keep explicit agent and model choices: the planner never substitutes a typed model; a swap misreports what ran.
-- Most leaves fail: the brief or the plan is wrong; fix it before sending more.
-- An unowned edit is a finding: remove only hunks proven to be the leaf's, so earlier edits survive.
-- A missing credential or route ends the dispatch `failed` (error kind `auth`) or prints `no route`: report it with
-  the command that shows why (`claude-code doctor`, `claude-code gateway resolve <agent>`).
+- Decide the owner before gathering evidence; keep explicit agent/model choices (never swap silently).
+- Most leaves fail: the brief or plan is wrong; fix it before sending more. Unowned edits: revert only leaf hunks.
+- Missing credential/route fails with `auth` or `no route`: diagnose via `claude-code doctor` or `gateway resolve`.
 - `partial_output` never means success; only status `ok` with an `answer` does.

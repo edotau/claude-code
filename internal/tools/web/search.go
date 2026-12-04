@@ -50,9 +50,10 @@ type SearchHit struct {
 
 // SearchResponse holds the synthesized answer and ranked hits for a search query.
 type SearchResponse struct {
-	Query   string      `json:"query"`
-	Answer  string      `json:"answer,omitempty"`
-	Results []SearchHit `json:"results"`
+	Provider string      `json:"provider,omitempty"`
+	Query    string      `json:"query"`
+	Answer   string      `json:"answer,omitempty"`
+	Results  []SearchHit `json:"results"`
 }
 
 // Client executes web search queries against a Tavily-compatible HTTP endpoint.
@@ -63,7 +64,6 @@ type Client struct {
 }
 
 type tavilyPayload struct {
-	APIKey         string   `json:"api_key,omitempty"`
 	Query          string   `json:"query"`
 	MaxResults     int      `json:"max_results"`
 	Topic          string   `json:"topic"`
@@ -72,6 +72,9 @@ type tavilyPayload struct {
 	ExcludeDomains []string `json:"exclude_domains,omitempty"`
 	IncludeAnswer  bool     `json:"include_answer"`
 }
+
+// Name returns the Tavily provider identifier.
+func (c *Client) Name() string { return "tavily" }
 
 // NewClient constructs a Tavily search client backed by httpx.NewClient.
 func NewClient(apiKey string) *Client {
@@ -91,7 +94,7 @@ func (c *Client) Search(ctx context.Context, req SearchRequest) (SearchResponse,
 	if query == "" {
 		return SearchResponse{}, errors.New("search query cannot be empty")
 	}
-	body, err := encodeSearchPayload(c.APIKey, req, query)
+	body, err := encodeSearchPayload(req, query)
 	if err != nil {
 		return SearchResponse{}, err
 	}
@@ -107,7 +110,7 @@ func (c *Client) Search(ctx context.Context, req SearchRequest) (SearchResponse,
 	return decodeSearchResponse(resp, query)
 }
 
-func encodeSearchPayload(apiKey string, req SearchRequest, query string) ([]byte, error) {
+func encodeSearchPayload(req SearchRequest, query string) ([]byte, error) {
 	maxResults := req.MaxResults
 	if maxResults <= 0 {
 		maxResults = DefaultMaxResults
@@ -121,7 +124,6 @@ func encodeSearchPayload(apiKey string, req SearchRequest, query string) ([]byte
 		depth = DefaultDepth
 	}
 	payload := tavilyPayload{
-		APIKey:         strings.TrimSpace(apiKey),
 		Query:          query,
 		MaxResults:     maxResults,
 		Topic:          topic,
@@ -170,5 +172,6 @@ func decodeSearchResponse(resp *http.Response, fallbackQuery string) (SearchResp
 	if out.Query == "" {
 		out.Query = fallbackQuery
 	}
+	out.Provider = "tavily"
 	return out, nil
 }

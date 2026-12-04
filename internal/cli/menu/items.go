@@ -30,6 +30,7 @@ func DefaultItems() []Item {
 		{Group: "AGENTS & COORDINATION", Command: "remote", Summary: "list, probe and run commands over tailnet ssh"},
 		{Group: "AGENTS & COORDINATION", Command: "pair", Summary: "serve status to paired tailnet devices"},
 		{Group: "CODEGRAPH & WORKFLOWS", Command: "graph", Summary: "code graph sync, impact, callers, split, check"},
+		{Group: "CODEGRAPH & WORKFLOWS", Command: "workflow", Summary: "run typed skill workflows, stream stages and list builtins"},
 		{Group: "CODEGRAPH & WORKFLOWS", Command: "plan", Summary: "list ready plan tasks, lint plans, tick a task"},
 		{Group: "CODEGRAPH & WORKFLOWS", Command: "worktree", Summary: "create, commit, land and sweep worktree lanes"},
 		{Group: "CODEGRAPH & WORKFLOWS", Command: "review", Summary: "assemble review diffs and run review loops"},

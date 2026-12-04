@@ -57,10 +57,13 @@ and the monthly receipt log (`<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl`).
 
 ## Workflow
 
+Verify all builtin bindings at any time with `claude-code workflow inspect codegraph`. For multi-lane waves, pass
+`split.slices` into a `kind: fan_out` stage so each disjoint part owns its own lane.
+
 ### Step split: Compute wave-ordered parts from the codegraph
 
-Run `claude-code graph split` over the target paths so waves correspond to import levels (`intra_wave_edges: 0`) and
-every part has a disjoint `owns` list.
+Run `graph.split` over the target paths so waves correspond to import levels (`intra_wave_edges: 0`), every part has a
+disjoint `owns` list, and `slices` is directly consumable by `kind: fan_out`.
 
 ```yaml
 key: split
@@ -70,6 +73,7 @@ output:
   waves: int
   intra_wave_edges: int
   parts: "[]Part"
+  slices: "[]Slice"
 ```
 
 ### Step create: Create worktree lane and seed caches
@@ -86,13 +90,14 @@ needs: [split]
 output:
   worktree_dir: path
   branch: string
+  target: string
   parent_ref: string
 ```
 
 ### Step execute: Implement owned changes in the lane
 
-Edit only the files in `owns`, verify downward layering (`claude-code graph check`), and commit named files inside the
-lane without AI-attribution footers.
+Edit only the files in `owns`, verify downward layering (`claude-code graph check` / `graph.check`), and commit named
+files inside the lane without AI-attribution footers.
 
 ```yaml
 key: execute
@@ -119,9 +124,12 @@ key: lane-gate
 kind: builtin
 use: lane.gate
 needs: [execute]
+input_from:
+  worktree_dir: create.worktree_dir
 output:
   passed: bool
   exit_code: int
+  output: string
 check: [command]
 ```
 
@@ -141,6 +149,8 @@ output:
   result: "landed | ejected"
   receipt_ref: string
   ledger_path: path
+  landed: int
+  ejected: int
 ```
 
 ### Step sweep: Clean merged dead-owner worktrees
@@ -156,6 +166,7 @@ when: inputs.clean == true && enqueue.result == "landed"
 output:
   removed: "[]path"
   branches: "[]string"
+  skipped: int
 ```
 
 ## Verify

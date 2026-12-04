@@ -90,6 +90,7 @@ func DefaultApp(gb GraphBackend) *App {
 		NewRemoteVerb(),
 		NewAgentsVerb(),
 		NewPlanVerb(),
+		NewWorkflowVerb(gb),
 		NewWorktreeVerb(),
 		NewReviewVerb(),
 		NewPairVerb(),

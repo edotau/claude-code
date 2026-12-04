@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"maps"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -32,6 +34,8 @@ var ErrWaiting = errors.New("workflow: explicit decision is waiting for its owne
 type Engine struct {
 	Base        subagents.LaunchSpec
 	Concurrency int
+	Memory      memo.Store
+	OnEvent     func(StreamEvent)
 	Resolve     func(context.Context, route.Overlay) (route.Resolved, error)
 	Load        func(context.Context, string) (*skilldoc.Doc, error)
 	Builtins    map[string]Handler
@@ -80,10 +84,19 @@ func Run(ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Executor) (RunR
 	return (&Engine{}).Run(ctx, doc, vars, exec)
 }
 
+type noAgentExecutor struct{}
+
+func (noAgentExecutor) RunStep(_ context.Context, _ subagents.LaunchSpec) (subagents.Completion, error) {
+	return subagents.Completion{}, errors.New("workflow: agent stage requires an executor")
+}
+
 // Run applies input defaults and a shared dispatch bound; stage handlers must be safe for parallel calls.
 func (e *Engine) Run(ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Executor) (RunReport, error) {
-	if doc == nil || exec == nil {
-		return RunReport{}, errors.New("workflow: document and executor required")
+	if doc == nil {
+		return RunReport{}, errors.New("workflow: document required")
+	}
+	if exec == nil {
+		exec = noAgentExecutor{}
 	}
 	base := e.Base
 	if spec, ok := vars["launch"].(subagents.LaunchSpec); ok {
@@ -99,6 +112,9 @@ func (e *Engine) Run(ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Exe
 	bounded := &order.BoundedExecutor{Executor: exec, Concurrency: cap}
 	configured := *e
 	configured.Concurrency = cap
+	if configured.Memory != nil {
+		ctx = WithMemory(ctx, configured.Memory)
+	}
 	return configured.runDoc(ctx, doc, vars, base, bounded, map[string]bool{})
 }
 
@@ -197,8 +213,12 @@ func (r *execution) runStage(ctx context.Context, st skilldoc.Stage) StageReport
 		return failedStage(st.Key, err, false)
 	}
 	if !run {
-		return StageReport{Key: st.Key, Status: status.WorkSkipped}
+		rep := StageReport{Key: st.Key, Status: status.WorkSkipped}
+		r.emit(StreamEvent{Kind: EventStageComplete, Stage: st.Key, Status: rep.Status})
+		return rep
 	}
+	started := time.Now()
+	r.emit(StreamEvent{Kind: EventStageStart, Stage: st.Key})
 	var result StageReport
 	for attempt := 0; attempt <= stageRetries(st); attempt++ {
 		result = r.invoke(ctx, st)
@@ -206,7 +226,16 @@ func (r *execution) runStage(ctx context.Context, st skilldoc.Stage) StageReport
 			break
 		}
 	}
-	return applyPlaceholder(st, result, ctx)
+	result = applyPlaceholder(st, result, ctx)
+	r.emit(StreamEvent{
+		Kind:      EventStageComplete,
+		Stage:     st.Key,
+		Status:    result.Status,
+		ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond),
+		Output:    result.Output,
+		Error:     result.Error,
+	})
+	return result
 }
 
 func stageRetries(st skilldoc.Stage) int {

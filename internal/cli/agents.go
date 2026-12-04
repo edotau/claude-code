@@ -48,7 +48,7 @@ func NewAgentsVerb() Verb {
 var agentsValueFlags = []string{
 	"agent", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
 	"ability", "format", "dir", "workdir", "timeout", "role", "parent", "session", "vault",
-	"dispatch-id", "from", "type", "to", "text", "limit",
+	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
 }
 
 func runAgents(ctx context.Context, args []string, streams IO) int {
@@ -63,6 +63,7 @@ func runAgents(ctx context.Context, args []string, streams IO) int {
 			"dispatch":  runAgentsDispatch,
 			"ask":       runAgentsDispatch,
 			"wait":      runAgentsWait,
+			"tail":      runAgentsTail,
 			"result":    runAgentsResult,
 			"cancel":    runAgentsCancel,
 			"msg":       runCoordMsg,
@@ -83,6 +84,7 @@ func printAgentsUsage(w io.Writer) {
 	fmt.Fprintln(w, "  dashboard  live panels: dispatches, lanes and land queue, proxy, vault, usage")
 	fmt.Fprintln(w, "  dispatch   resolve a route, bind abilities and run a task (alias: ask)")
 	fmt.Fprintln(w, "  wait       wait for dispatches to finish: wait [--timeout D] <id>...")
+	fmt.Fprintln(w, "  tail       stream a dispatch's typed events log: tail [-f] [--text-only] [--tools] <id>")
 	fmt.Fprintln(w, "  result     print a dispatch's record and streamed output: result <id>")
 	fmt.Fprintln(w, "  cancel     signal running dispatches to stop: cancel [--timeout D] <id>...")
 	fmt.Fprintln(w, "  msg        send or read agent messages (same as coord msg)")
