@@ -25,7 +25,7 @@ func (t *Train) runStageB(ctx context.Context, headOID string, cands []stackedLa
 		return cands, nil, nil
 	}
 	start := time.Now()
-	defer func() { t.clock.add(&t.clock.gate, time.Since(start)) }()
+	defer func() { t.clock.addGate( time.Since(start)) }()
 	rungs := buildRungs(headOID, cands, t.pool.Size())
 	results := t.executeRungsConcurrently(ctx, rungs)
 	for i := range rungs {

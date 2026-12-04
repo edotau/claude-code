@@ -28,7 +28,7 @@ type stageAResult struct {
 func (t *Train) runStageA(ctx context.Context, headOID string, items []QueueItem) (stageAResult, error) {
 	var res stageAResult
 	start := time.Now()
-	defer func() { t.clock.add(&t.clock.rebase, time.Since(start)) }()
+	defer func() { t.clock.add(phaseRebase, time.Since(start)) }()
 	items, available, err := t.queueWithParents(ctx, headOID, t.dedupQueueItems(ctx, items))
 	if err != nil {
 		return res, err
@@ -163,7 +163,7 @@ func (t *Train) isAlreadyLanded(ctx context.Context, headOID string, it QueueIte
 
 func (t *Train) checkReviewBlocked(ctx context.Context, it QueueItem) (bool, string) {
 	start := time.Now()
-	defer func() { t.clock.add(&t.clock.ledger, time.Since(start)) }()
+	defer func() { t.clock.add(phaseLedger, time.Since(start)) }()
 	if t.cfg.NoVerify || t.cfg.SkipReviewCheck || t.reviews == nil {
 		return false, ""
 	}

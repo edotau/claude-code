@@ -36,24 +36,55 @@ func loadString(f float64) string {
 type phaseClock struct {
 	mu                                     sync.Mutex
 	rebase, ledger, gate, buildVet, ff, cl time.Duration
+	waveBuildVet                           time.Duration
 }
 
-func (c *phaseClock) add(field *time.Duration, d time.Duration) {
+type phase int
+
+const (
+	phaseRebase phase = iota
+	phaseLedger
+	phaseFF
+	phaseClean
+)
+
+func (c *phaseClock) add(p phase, d time.Duration) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
-	*field += d
+	defer c.mu.Unlock()
+	switch p {
+	case phaseRebase:
+		c.rebase += d
+	case phaseLedger:
+		c.ledger += d
+	case phaseFF:
+		c.ff += d
+	case phaseClean:
+		c.cl += d
+	}
+}
+
+// addGate ends one verification wave: its wall time joins gate and its longest build+vet joins buildVet.
+func (c *phaseClock) addGate(d time.Duration) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.gate += d
+	c.buildVet += c.waveBuildVet
+	c.waveBuildVet = 0
 	c.mu.Unlock()
 }
 
-// noteBuildVet keeps the longest build+vet seen: rungs run concurrently, so the longest is the critical path.
+// noteBuildVet keeps the longest build+vet in the current wave: rungs run concurrently, so it is the critical path.
 func (c *phaseClock) noteBuildVet(d time.Duration) {
 	if c == nil {
 		return
 	}
 	c.mu.Lock()
-	c.buildVet = max(c.buildVet, d)
+	c.waveBuildVet = max(c.waveBuildVet, d)
 	c.mu.Unlock()
 }
 
