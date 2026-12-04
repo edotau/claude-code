@@ -68,7 +68,8 @@ func RenderNumbered(items []Item, width int, theme ansi.Theme) string {
 			b.WriteByte('\n')
 			lastGroup = group
 		}
-		writeNumberedRow(&b, i+1, numWidth, item, cmdWidth, limit, theme)
+		frac := float64(i) / float64(max(len(items)-1, 1))
+		writeNumberedRow(&b, i+1, numWidth, item, cmdWidth, limit, theme.Pin(frac))
 	}
 	return b.String()
 }

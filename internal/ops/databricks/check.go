@@ -283,6 +283,7 @@ func FormatCheckTableWithTheme(checks []ProfileCheck, theme ansi.Theme) string {
 		Rows:     rows,
 		MaxWidth: 80,
 		Keep:     []int{0},
+		Theme:    theme,
 	}
 	return tbl.Render() + signInHints(checks)
 }

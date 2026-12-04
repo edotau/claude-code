@@ -489,7 +489,7 @@ func formatHooksText(w io.Writer, rep hooksReport) {
 		fmt.Fprintln(w, theme.Dim("no hook telemetry under "+filepath.Join(paths.StateDir(), "telemetry")))
 		return
 	}
-	t := ansi.Table{Columns: []string{"EVENT", "MODULE", "COUNT", "P50 MS", "P95 MS", "BYTES", "ERRORS"}}
+	t := ansi.Table{Columns: []string{"EVENT", "MODULE", "COUNT", "P50 MS", "P95 MS", "BYTES", "ERRORS"}, Theme: theme}
 	for _, h := range rep.Hooks {
 		t.Rows = append(t.Rows, []string{h.Event, h.Module, strconv.Itoa(h.Count),
 			strconv.FormatFloat(h.P50MS, 'f', 3, 64), strconv.FormatFloat(h.P95MS, 'f', 3, 64),
@@ -562,7 +562,7 @@ func formatAuditText(w io.Writer, rep auditReport) {
 		fmt.Fprintln(w, theme.Dim("no audit records under "+filepath.Join(paths.StateDir(), "audit")))
 		return
 	}
-	t := ansi.Table{Columns: []string{"AT", "ACTION", "ACTOR", "SUBJECT", "DETAIL"}}
+	t := ansi.Table{Columns: []string{"AT", "ACTION", "ACTOR", "SUBJECT", "DETAIL"}, Theme: theme}
 	for _, e := range rep.Records {
 		t.Rows = append(t.Rows, []string{e.Timestamp.UTC().Format(time.DateTime), string(e.Action), e.Actor,
 			e.Subject, auditDetail(e.Detail)})

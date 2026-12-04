@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/observe/price"
 	"github.com/edotau/claude-code/internal/ops/usage"
+	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/store/ledger"
 )
@@ -115,10 +116,10 @@ func renderUsageReport(streams IO, report usage.CostReport, a usageReportArgs) i
 		return ExitOK
 	}
 	if a.cost {
-		writeLine(streams.Out, usage.FormatReportTable(report))
+		writeLine(streams.Out, usage.FormatReportTableWithTheme(report, ansi.ThemeFor(streams.Out), 80))
 		return ExitOK
 	}
-	writeLine(streams.Out, usage.FormatGroupTable(report.ByAgent, "agent", 80))
+	writeLine(streams.Out, usage.FormatGroupTable(report.ByAgent, "agent", 80, ansi.ThemeFor(streams.Out)))
 	return ExitOK
 }
 
@@ -172,6 +173,6 @@ func runUsageSync(ctx context.Context, args []string, streams IO) int {
 		_, _ = streams.Out.Write(data)
 		return ExitOK
 	}
-	writeLine(streams.Out, usage.FormatSyncTable(summary))
+	writeLine(streams.Out, usage.FormatSyncTable(summary, ansi.ThemeFor(streams.Out)))
 	return ExitOK
 }

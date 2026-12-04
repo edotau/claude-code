@@ -16,10 +16,13 @@ type Palette struct {
 	Heading Style
 }
 
-// Theme binds a Palette to a colour decision made once per output stream.
+// Theme binds a Palette and a gradient ramp to a colour decision made once per output stream.
 type Theme struct {
 	Enabled bool
 	Palette Palette
+	// Stops is the gradient ramp; empty, or Depth at DepthBasic, paints the Palette's 16-colour styles instead.
+	Stops []RGB
+	Depth Depth
 }
 
 // DefaultPalette is the harness colour scheme.
@@ -40,9 +43,9 @@ func DefaultTheme() Theme {
 	return ThemeFor(os.Stdout)
 }
 
-// ThemeFor is the default palette with colour decided by ColorEnabled(w).
+// ThemeFor is the default palette and the configured gradient, with colour decided by ColorEnabled(w).
 func ThemeFor(w io.Writer) Theme {
-	return Theme{Enabled: ColorEnabled(w), Palette: DefaultPalette()}
+	return Theme{Enabled: ColorEnabled(w), Palette: DefaultPalette(), Stops: configuredGradient(), Depth: DetectDepth()}
 }
 
 // Paint applies st under this theme's colour decision.
@@ -63,8 +66,13 @@ func (t Theme) Dim(s string) string { return t.Paint(t.Palette.Dim, s) }
 // Bold styles emphasised text.
 func (t Theme) Bold(s string) string { return t.Paint(t.Palette.Bold, s) }
 
-// Cyan styles identifiers and paths.
-func (t Theme) Cyan(s string) string { return t.Paint(t.Palette.Cyan, s) }
+// Cyan styles identifiers and paths: the ramp's first colour, or the Palette's cyan without a ramp.
+func (t Theme) Cyan(s string) string {
+	if t.hasGradient() {
+		return t.Paint(fg(t.Depth, t.Stops[0], false), s)
+	}
+	return t.Paint(t.Palette.Cyan, s)
+}
 
-// Heading styles section titles.
-func (t Theme) Heading(s string) string { return t.Paint(t.Palette.Heading, s) }
+// Heading styles section titles: swept across the ramp.
+func (t Theme) Heading(s string) string { return t.Sweep(s) }

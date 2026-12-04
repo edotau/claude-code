@@ -50,7 +50,7 @@ func renderPage[T any](streams IO, a configureArgs, result T, err error, text fu
 }
 
 func writeTable(w io.Writer, columns []string, rows [][]string) {
-	writeLine(w, ansi.Table{Columns: columns, Rows: rows, MaxWidth: 80}.Render())
+	writeLine(w, ansi.Table{Columns: columns, Rows: rows, MaxWidth: 80, Theme: ansi.ThemeFor(w)}.Render())
 }
 
 // splitAssignments separates leading names from key=value pairs; a later duplicate key wins.
@@ -780,7 +780,7 @@ func buildDatabricksReport(ctx context.Context, env dbxEnv, all bool) (databrick
 }
 
 func formatDatabricksText(w io.Writer, report databricksReport) {
-	writeLine(w, formatDbxProfiles(report.Profiles))
+	writeLine(w, formatDbxProfiles(report.Profiles, ansi.ThemeFor(w)))
 	if len(report.Checks) > 0 {
 		fmt.Fprintln(w)
 		writeLine(w, dbx.FormatCheckTableWithTheme(report.Checks, ansi.ThemeFor(w)))

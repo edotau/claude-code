@@ -33,6 +33,7 @@ func RenderWithTheme(items []Item, width int, theme ansi.Theme) string {
 	}
 	limit := clampWidth(width)
 	cmdWidth := commandWidth(items, limit)
+	last, row := float64(max(len(items)-1, 1)), 0 // each command takes its row's colour down the gradient
 	var b strings.Builder
 	for i, sec := range sections {
 		if i > 0 {
@@ -42,7 +43,8 @@ func RenderWithTheme(items []Item, width int, theme ansi.Theme) string {
 		b.WriteString(theme.Heading(heading))
 		b.WriteByte('\n')
 		for _, item := range sec.Items {
-			writeMenuRow(&b, item, cmdWidth, limit, theme)
+			writeMenuRow(&b, item, cmdWidth, limit, theme.Pin(float64(row)/last))
+			row++
 		}
 	}
 	return b.String()

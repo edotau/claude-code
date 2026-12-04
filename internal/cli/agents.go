@@ -57,6 +57,7 @@ func runAgents(ctx context.Context, args []string, streams IO) int {
 			"abilities": runAgentsAbilities,
 			"tree":      runAgentsTree,
 			"status":    runAgentsStatus,
+			"dashboard": runAgentsDashboard,
 			"dispatch":  runAgentsDispatch,
 			"ask":       runAgentsDispatch,
 			"wait":      runAgentsWait,
@@ -77,6 +78,7 @@ func printAgentsUsage(w io.Writer) {
 	fmt.Fprintln(w, "  abilities  list every agent's abilities and the harness implementations")
 	fmt.Fprintln(w, "  tree       print the dispatch tree from the dispatch records")
 	fmt.Fprintln(w, "  status     list dispatch records; --reap marks dead running ones")
+	fmt.Fprintln(w, "  dashboard  live panels: dispatches, lanes and land queue, proxy, vault, usage")
 	fmt.Fprintln(w, "  dispatch   resolve a route, bind abilities and run a task (alias: ask)")
 	fmt.Fprintln(w, "  wait       wait for dispatches to finish: wait [--timeout D] <id>...")
 	fmt.Fprintln(w, "  result     print a dispatch's record and streamed output: result <id>")

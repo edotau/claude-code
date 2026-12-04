@@ -244,14 +244,14 @@ func writeDashboardHeader(b *strings.Builder, title string, updatedAt time.Time,
 		stamp = updatedAt.UTC().Format("15:04:05 UTC")
 	}
 	if stamp == "" {
-		b.WriteString(theme.Bold(textx.Truncate(title, limit)))
+		b.WriteString(theme.Heading(textx.Truncate(title, limit)))
 		b.WriteString("\n\n")
 		return
 	}
 	titleLimit := max(4, limit-len(stamp)-1)
 	truncTitle := textx.Truncate(title, titleLimit)
 	gap := max(1, limit-ansi.VisibleLen(truncTitle)-len(stamp))
-	b.WriteString(theme.Bold(truncTitle))
+	b.WriteString(theme.Heading(truncTitle))
 	b.WriteString(strings.Repeat(" ", gap))
 	b.WriteString(theme.Dim(stamp))
 	b.WriteString("\n\n")

@@ -80,7 +80,7 @@ func buildLine(
 ) string {
 	parts := make([]string, 0, 5)
 	model := flattenSingleLine(textx.Truncate(in.ModelLabel(), modelMax))
-	parts = append(parts, theme.Bold(model))
+	parts = append(parts, theme.Heading(model))
 	parts = append(parts, formatContextSegment(in.Context(), barWidth, theme))
 	parts = append(parts, formatSpendSegment(in, state, theme))
 	if ws := in.WorkspaceBasename(); ws != "" && wsMax > 0 {

@@ -122,11 +122,11 @@ func runDbxProfiles(ctx context.Context, args []string, streams IO) int {
 	if *format == "json" {
 		return writeJSONExit(streams, map[string]any{"schema": 1, "profiles": nonNilSlice(infos)})
 	}
-	writeLine(streams.Out, formatDbxProfiles(infos))
+	writeLine(streams.Out, formatDbxProfiles(infos, ansi.ThemeFor(streams.Out)))
 	return ExitOK
 }
 
-func formatDbxProfiles(infos []dbx.ProfileInfo) string {
+func formatDbxProfiles(infos []dbx.ProfileInfo, theme ansi.Theme) string {
 	if len(infos) == 0 {
 		return "no Databricks profiles (add one to ~/.databrickscfg)"
 	}
@@ -146,6 +146,7 @@ func formatDbxProfiles(infos []dbx.ProfileInfo) string {
 		Rows:     rows,
 		MaxWidth: 80,
 		Keep:     []int{0},
+		Theme:    theme,
 	}
 	return tbl.Render()
 }

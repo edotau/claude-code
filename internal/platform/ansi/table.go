@@ -21,6 +21,8 @@ type Table struct {
 	MaxWidth int
 	// Keep lists columns trimmed only after every other column is at its minimum width.
 	Keep []int
+	// Theme paints the header across its gradient and dims the rule; the zero Theme leaves the table plain.
+	Theme Theme
 }
 
 // Render returns the table: header, dash rule, then rows, each line newline-terminated without trailing spaces.
@@ -33,10 +35,12 @@ func (t Table) Render() string {
 	widths := fitWidths(measure(rows, n), t.maxWidth(), t.Keep)
 	var b strings.Builder
 	for i, row := range rows {
-		writeRow(&b, row, widths)
 		if i == 0 && len(t.Columns) > 0 {
-			writeRule(&b, widths)
+			writeRow(&b, row, widths, t.headerPaint(n))
+			writeRule(&b, widths, t.Theme)
+			continue
 		}
+		writeRow(&b, row, widths, nil)
 	}
 	return b.String()
 }
@@ -128,24 +132,36 @@ func widest(widths []int, keep []int, protect bool) int {
 	}
 	return idx
 }
-func writeRow(b *strings.Builder, row []string, widths []int) {
+
+// headerPaint colours header cell i at its column's position on the ramp.
+func (t Table) headerPaint(n int) func(i int, cell string) string {
+	last := float64(max(n-1, 1))
+	return func(i int, cell string) string { return t.Theme.At(float64(i)/last, cell) }
+}
+
+// writeRow pads each cell to its column; paint, when set, colours the cell text after its width is taken.
+func writeRow(b *strings.Builder, row []string, widths []int, paint func(i int, cell string) string) {
 	var line strings.Builder
 	for i, cell := range row {
 		if i > 0 {
 			line.WriteString(columnGap)
 		}
 		cell = truncateVisible(cell, widths[i])
+		pad := max(0, widths[i]-VisibleLen(cell))
+		if paint != nil {
+			cell = paint(i, cell)
+		}
 		line.WriteString(cell)
-		line.WriteString(strings.Repeat(" ", max(0, widths[i]-VisibleLen(cell))))
+		line.WriteString(strings.Repeat(" ", pad))
 	}
 	b.WriteString(strings.TrimRight(line.String(), " "))
 	b.WriteByte('\n')
 }
 
-func writeRule(b *strings.Builder, widths []int) {
+func writeRule(b *strings.Builder, widths []int, theme Theme) {
 	parts := make([]string, len(widths))
 	for i, w := range widths {
-		parts[i] = strings.Repeat("-", w)
+		parts[i] = theme.Dim(strings.Repeat("-", w))
 	}
 	b.WriteString(strings.Join(parts, columnGap))
 	b.WriteByte('\n')

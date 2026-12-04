@@ -8,7 +8,7 @@ would change (`add`, `change`, `keep`, or `skip` with a reason); applying twice 
 
 | File | Target | Contents |
 | --- | --- | --- |
-| `statusline.json` | none yet: the rebuild's statusline has one fixed palette and no config file | gradient, color mode, powerline theme; kept as data, planned as `skip` |
+| `statusline.json` | read in place by `internal/platform/ansi`, so planned as `skip` | `gradient` names the ramp painted on help pages, table headers, the menu, the dashboard and the statusline model (`gemini` when unset or unknown; 24-bit, 256-colour, or plain cyan by terminal); color mode and powerline theme are kept as data |
 | `palette.json` | none yet, same reason | `Sel` and `Border` slots that must win over the editor theme; kept as data, planned as `skip` |
 | `opencode.json` | `tui.json` in opencode's config directory (`$OPENCODE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`) | `theme` (`gemini-plum`) |
 | `opencode-themes/gemini-plum.json` | `themes/gemini-plum.json` in that same directory | the custom theme file; opencode reads custom themes only from its own config directory |

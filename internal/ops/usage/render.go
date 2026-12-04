@@ -46,12 +46,13 @@ func FormatReportTableWithTheme(report CostReport, theme ansi.Theme, maxWidth in
 		Columns:  []string{"DAY", "AGENT", "PROFILE", "MODEL", "TOKENS", "BILLED", "SHADOW"},
 		Rows:     rows,
 		MaxWidth: maxWidth,
+		Theme:    theme,
 	}
 	return tbl.Render()
 }
 
 // FormatGroupTable renders one grouped dimension slice of CostReport as an ansi.Table.
-func FormatGroupTable(rows []GroupRow, dimLabel string, maxWidth int) string {
+func FormatGroupTable(rows []GroupRow, dimLabel string, maxWidth int, theme ansi.Theme) string {
 	if maxWidth <= 0 {
 		maxWidth = 80
 	}
@@ -72,6 +73,7 @@ func FormatGroupTable(rows []GroupRow, dimLabel string, maxWidth int) string {
 		Columns:  []string{strings.ToUpper(dimLabel), "CALLS", "TOKENS", "BILLED", "SHADOW"},
 		Rows:     tableRows,
 		MaxWidth: maxWidth,
+		Theme:    theme,
 	}
 	return tbl.Render()
 }
@@ -102,8 +104,9 @@ func (r CostReport) RenderJSON() ([]byte, error) {
 }
 
 // FormatSyncTable renders a SyncSummary as a compact text table via platform/ansi.
-func FormatSyncTable(summary SyncSummary) string {
+func FormatSyncTable(summary SyncSummary, theme ansi.Theme) string {
 	tbl := ansi.Table{
+		Theme:   theme,
 		Columns: []string{"METRIC", "COUNT"},
 		Rows: [][]string{
 			{"ledger_indexed", strconv.Itoa(summary.LedgerIndexed)},
