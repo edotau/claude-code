@@ -9,14 +9,17 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
+
+	"github.com/edotau/claude-code/internal/platform/ansi"
 )
 
+// The binary is ${COMP_WORDS[@]:0:1}, not [0]: zsh arrays start at 1 and only the slice form is 0-based in both.
 const bashCompletionScript = `# claude-code bash completion; candidates come from the binary itself
 _claude_code() {
   local IFS=$'\n'
-  COMPREPLY=( $("${COMP_WORDS[0]}" __complete "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null) )
+  COMPREPLY=( $("${COMP_WORDS[@]:0:1}" __complete "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null) )
 }
 complete -o default -F _claude_code claude-code
 `
@@ -25,9 +28,12 @@ const zshCompletionScript = `# claude-code zsh completion through bashcompinit
 autoload -U +X bashcompinit && bashcompinit
 ` + bashCompletionScript
 
+// Under "Subcommands:" a name may be followed by one space (arguments); elsewhere only an aligned table row counts.
 var (
 	subcommandLine = regexp.MustCompile(`^  ([a-z][a-z0-9-]*)(?: |$)`)
-	flagToken      = regexp.MustCompile(`--[a-z][a-z-]*`)
+	tableRow       = regexp.MustCompile(`^  ([a-z][a-z0-9-]*) {2,}\S`)
+	usageChoice    = regexp.MustCompile(`^[Uu]sage: claude-code [a-z -]*[\[<]([a-z]+(?:\|[a-z]+)+)[\]>]`)
+	flagToken      = regexp.MustCompile(`--[a-z][a-z0-9-]*`)
 )
 
 // withCompletion registers the visible completion verb and the hidden __complete verb (byName only, so menus skip it).
@@ -105,78 +111,93 @@ func (a *App) candidates(ctx context.Context, prev []string, cur string) []strin
 	var pool []string
 	switch {
 	case len(prev) == 0:
-		pool = a.topLevelNames()
-	case !a.completable(prev):
-		return nil
-	case prev[0] == "completion":
-		pool = []string{"bash", "zsh", "--install"}
+		pool = append(a.verbNames(), "help", "menu", "version")
+	case prev[0] == "help" && len(prev) == 1:
+		pool = a.verbNames()
 	default:
-		pool = helpCandidates(ctx, a, prev, strings.HasPrefix(cur, "-"))
+		pool = a.helpCandidates(ctx, prev, strings.HasPrefix(cur, "-"))
 	}
-	var out []string
+	out := make([]string, 0, len(pool))
 	for _, p := range pool {
 		if strings.HasPrefix(p, cur) {
 			out = append(out, p)
 		}
 	}
-	return out
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
-// completable keeps routing flags and built-in words from running anything in-process.
-func (a *App) completable(prev []string) bool {
-	if _, ok := a.byName[prev[0]]; !ok || prev[0] == "__complete" {
-		return false
-	}
-	for _, w := range prev {
-		if w == "--host" || w == "--remote" || w == "-h" || w == "--help" {
-			return false
-		}
-	}
-	return true
-}
-
-func (a *App) topLevelNames() []string {
-	names := []string{"help", "menu", "version"}
+func (a *App) verbNames() []string {
+	names := make([]string, 0, len(a.verbs)+3)
 	for _, v := range a.verbs {
 		names = append(names, v.Name)
 	}
-	sort.Strings(names)
 	return names
 }
 
-// helpCandidates runs the verb with -h in-process (empty stdin, stderr dropped) and parses what it printed.
-func helpCandidates(ctx context.Context, a *App, prev []string, flags bool) []string {
-	var buf bytes.Buffer
-	words := append(append([]string{}, prev...), "-h")
-	a.Run(ctx, words, IO{In: strings.NewReader(""), Out: &buf, Err: io.Discard})
-	if flags {
-		return uniqueMatches(flagToken.FindAllString(buf.String(), -1))
+// helpCandidates descends only through words a help listed as subcommands, so a typed argument is never executed.
+func (a *App) helpCandidates(ctx context.Context, prev []string, flags bool) []string {
+	if _, ok := a.byName[prev[0]]; (!ok && prev[0] != "menu") || prev[0] == "__complete" {
+		return nil
 	}
-	var names []string
-	in := false
-	for _, line := range strings.Split(buf.String(), "\n") {
-		switch {
-		case strings.HasPrefix(line, "Subcommands:"):
-			in = true
-		case strings.TrimSpace(line) == "":
-			in = false
-		case in:
-			if m := subcommandLine.FindStringSubmatch(line); m != nil {
-				names = append(names, m[1])
-			}
+	path := []string{prev[0]}
+	text := a.helpText(ctx, path)
+	names := subcommandNames(text, "")
+	for _, w := range prev[1:] {
+		if w == "--" {
+			return nil
 		}
+		if !slices.Contains(names, w) {
+			continue
+		}
+		path = append(path, w)
+		next := a.helpText(ctx, path)
+		// A subcommand that prints its parent's usage owns only the two-word rows that start with its name.
+		under := w
+		if next != text {
+			under = ""
+		}
+		names, text = subcommandNames(next, under), next
 	}
-	return uniqueMatches(names)
+	if flags {
+		return flagToken.FindAllString(text, -1)
+	}
+	return names
 }
 
-func uniqueMatches(in []string) []string {
-	seen := make(map[string]bool, len(in))
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if !seen[s] {
-			seen[s] = true
-			out = append(out, s)
+// helpText runs path with -h in-process (empty stdin, stderr dropped) and strips colour a forced theme may add.
+func (a *App) helpText(ctx context.Context, path []string) string {
+	var buf bytes.Buffer
+	a.Run(ctx, append(slices.Clone(path), "-h"), IO{In: strings.NewReader(""), Out: &buf, Err: io.Discard})
+	return ansi.Strip(buf.String())
+}
+
+// subcommandNames reads table rows and a leading <a|b> usage choice; under limits it to rows "  under name ...".
+func subcommandNames(help, under string) []string {
+	var names []string
+	if m := usageChoice.FindStringSubmatch(help); m != nil && under == "" {
+		names = strings.Split(m[1], "|")
+	}
+	row := tableRow
+	for _, line := range strings.Split(help, "\n") {
+		switch {
+		case strings.HasPrefix(line, "Subcommands:"):
+			row = subcommandLine
+			continue
+		case strings.TrimSpace(line) == "":
+			row = tableRow
+			continue
+		}
+		if under != "" {
+			rest, ok := strings.CutPrefix(line, "  "+under+" ")
+			if !ok {
+				continue
+			}
+			line = "  " + rest
+		}
+		if m := row.FindStringSubmatch(line); m != nil {
+			names = append(names, m[1])
 		}
 	}
-	return out
+	return names
 }
