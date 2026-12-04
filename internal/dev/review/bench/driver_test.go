@@ -211,7 +211,7 @@ func TestDriverGatesRevert(t *testing.T) {
 	}
 }
 
-// judgeRun fakes `agents ask|wait|result` with the given answer and logs every other call.
+// judgeRun fakes `agents dispatch|wait|result` with the given answer and logs every other call.
 func judgeRun(t *testing.T, answer string) *[]string {
 	t.Helper()
 	var calls []string
@@ -219,7 +219,7 @@ func judgeRun(t *testing.T, answer string) *[]string {
 	t.Cleanup(func() { driverRun = old })
 	driverRun = func(_ context.Context, _, _, _ string, args ...string) (string, int, error) {
 		switch {
-		case slices.Equal(args[:2], []string{"agents", "ask"}):
+		case slices.Equal(args[:2], []string{"agents", "dispatch"}):
 			return `{"id":"j1"}` + "\n", 0, nil
 		case slices.Equal(args[:2], []string{"agents", "result"}):
 			b, _ := json.Marshal(askEnvelope{Status: "ok", Answer: answer})
@@ -237,7 +237,7 @@ func TestDriverAskOverlayKeepsPins(t *testing.T) {
 	var argv []string
 	driverRun = func(_ context.Context, _, _, _ string, args ...string) (string, int, error) {
 		switch args[1] {
-		case "ask":
+		case "dispatch":
 			argv = slices.Clone(args)
 			return `{"id":"j1"}`, 0, nil
 		case "result":
@@ -249,7 +249,7 @@ func TestDriverAskOverlayKeepsPins(t *testing.T) {
 	if _, err := d.ask(context.Background(), "/lane", "brief", benchOverlay{Model: "opus", Fallback: "none"}); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"agents", "ask", "--background", "--format", "json", "--workdir", "/lane", "--overlay"}
+	want := []string{"agents", "dispatch", "--background", "--format", "json", "--workdir", "/lane", "--overlay"}
 	if len(argv) != len(want)+2 || !slices.Equal(argv[:len(want)], want) || argv[len(argv)-1] != "-" {
 		t.Fatalf("ask argv = %q, want %q then JSON and stdin", argv, want)
 	}

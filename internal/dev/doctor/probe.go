@@ -249,7 +249,7 @@ func dispatchProbe(ctx context.Context, name, runner, brief string) (wire.Envelo
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, self, "agents", "ask", "--overlay", string(overlay), "--format", "json",
+	cmd := exec.CommandContext(ctx, self, "agents", "dispatch", "--overlay", string(overlay), "--format", "json",
 		"--fallback", "none", "--runner", runner, "--codemode", "off", "--tools", "--timeout", "2m", "-")
 	cmd.Stdin = strings.NewReader(brief)
 	var stdout, stderr bytes.Buffer

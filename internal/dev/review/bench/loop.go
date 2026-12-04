@@ -773,7 +773,7 @@ func writeRolling(dir string, body []byte) error {
 	})
 }
 
-// dispatchRecord is the slice of an `agents ask` record a scorecard row needs; internal/agent imports this package.
+// dispatchRecord is the scorecard slice of an `agents dispatch` record; internal/agent imports this package.
 type dispatchRecord struct {
 	Agent      string `json:"agent"`
 	Model      string `json:"model"`

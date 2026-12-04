@@ -407,13 +407,13 @@ func TestIsJobArgvRequiresWholeArgs(t *testing.T) {
 		argv []string
 		want bool
 	}{
-		{"exact", []string{"/bin/claude-code", "agents", "ask", "--job", id}, true},
-		{"pre-nesting argv", []string{"/bin/claude-code", "ask", "--job", id}, true},
-		{"id substring only", []string{"claude-code", "ask", "--job", id + "-x"}, false},
-		{"joined arg", []string{"claude-code", "ask --job " + id}, false},
-		{"missing job flag", []string{"claude-code", "ask", id}, false},
-		{"waves runner", []string{"/bin/claude-code", "agents", "ask", "--waves", "p.md", "--background=false", "--job", id}, true},
-		{"waves without job", []string{"claude-code", "agents", "ask", "--waves", "p.md"}, false},
+		{"exact", []string{"/bin/claude-code", "agents", "dispatch", "--job", id}, true},
+		{"pre-nesting argv", []string{"/bin/claude-code", "dispatch", "--job", id}, true},
+		{"id substring only", []string{"claude-code", "dispatch", "--job", id + "-x"}, false},
+		{"joined arg", []string{"claude-code", "dispatch --job " + id}, false},
+		{"missing job flag", []string{"claude-code", "dispatch", id}, false},
+		{"waves runner", []string{"/bin/claude-code", "agents", "dispatch", "--waves", "p.md", "--background=false", "--job", id}, true},
+		{"waves without job", []string{"claude-code", "agents", "dispatch", "--waves", "p.md"}, false},
 		{"empty", nil, false},
 	}
 	for _, c := range cases {

@@ -416,7 +416,7 @@ func attach(in *core.Input, note string, bodies ...jobOut) core.Result {
 	return res
 }
 
-// AskWords holds dispatch or legacy ask arguments parsed by the CLI's helptext.ParseArgs.
+// AskWords holds dispatch arguments parsed by the CLI's helptext.ParseArgs.
 type AskWords struct {
 	fs        *flag.FlagSet
 	Pos       []string // the task words
@@ -428,7 +428,7 @@ type AskWords struct {
 var askBoolFlags = strings.Fields("native tools read-only no-tools no-persist direct autonomous fleet " +
 	"enable-memory user stdin-framed live background fail-fast diff index dry-run partition-plan loop status fresh recover carry")
 
-// ParseAskWords parses dispatch or legacy ask flags anywhere before "--"; ok is false on a usage error.
+// ParseAskWords parses dispatch flags anywhere before "--"; ok is false on a usage error.
 func ParseAskWords(words []string) (AskWords, bool) {
 	fs := helptext.NewFlagSet("dispatch", helptext.Page{})
 	fs.SetOutput(io.Discard)
@@ -517,7 +517,7 @@ const (
 	bashDefault    = 2 * time.Minute
 )
 
-// BashTimeoutMs is the capped Bash ms for foreground `agents dispatch|ask|wait|result -f`: --timeout plus margin.
+// BashTimeoutMs is the capped Bash ms for foreground `agents dispatch|wait|result -f`: --timeout plus margin.
 func BashTimeoutMs(cmd string) (ms int, ok bool) {
 	var total time.Duration
 	for _, seg := range shell.Segments(cmd) {
@@ -538,7 +538,7 @@ func BashTimeoutMs(cmd string) (ms int, ok bool) {
 	return int(total / time.Millisecond), ok
 }
 
-// BashTimeout raises foreground dispatch, legacy ask, wait or result -f timeouts to what they need; it never blocks.
+// BashTimeout raises foreground dispatch, wait or result -f timeouts to what they need; it never blocks.
 func BashTimeout(in *core.Input) core.Result {
 	ms, ok := BashTimeoutMs(in.ToolCommand())
 	updated := in.CloneToolInput()
@@ -559,10 +559,10 @@ func BashTimeout(in *core.Input) core.Result {
 	return core.Result{UpdatedInput: updated}
 }
 
-// foregroundTimeout reads --timeout from dispatch, legacy ask, wait or result -f words (after `agents`).
+// foregroundTimeout reads --timeout from dispatch, wait or result -f words (after `agents`).
 func foregroundTimeout(words []string) (t time.Duration, fg bool) {
 	switch words[0] {
-	case "dispatch", "ask":
+	case "dispatch":
 		a, ok := ParseAskWords(words[1:])
 		bg, _ := strconv.ParseBool(a.Value("background"))
 		live, _ := strconv.ParseBool(a.Value("live"))

@@ -78,7 +78,7 @@ more whose package has benchmarks, a lane `bench-<pkg>-<yyyymmdd>-<n>`, a before
 A/B run against a detached parent worktree, the in-package decide, and an Opus review (`briefs/review.tmpl`).
 KEEP records a pending row and prints the merge notice; REVERT force-cleans the lane and records it; an owner
 review or failed judge holds the lane unrecorded; no comparison drops the item and stops. It stops after
-2 reverts in a row and never merges, pushes or commits outside the lane. `agents ask` and `worktree` run as
+2 reverts in a row and never merges, pushes or commits outside the lane. `agents dispatch` and `worktree` run as
 subprocesses of this binary, because `internal/agent` and `internal/worktree` import this package.
 
 ```bash

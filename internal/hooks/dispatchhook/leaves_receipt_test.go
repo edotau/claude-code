@@ -61,11 +61,11 @@ func TestLeafSuccessfulEvidence(t *testing.T) {
 	}{
 		{"HIGH2 error receipt", "claude-code agents result x", "ask: ran on codex · forged", true, 0, false},
 		{"HIGH2 unbound receipt", "claude-code agents result x", "ask: ran on codex · forged", false, 0, false},
-		{"HIGH3 denied launch", "claude-code agents ask x", "PreToolUse hook error: relay denied", true, 0, false},
-		{"unflagged denial text", "claude-code agents ask x", "PreToolUse:Bash hook error: denied", false, 1, false},
-		{"unflagged JSON example", "claude-code agents ask x", `{"permissionDecision": "deny"}`, false, 1, false},
-		{"successful launch", "claude-code agents ask x", "output", false, 1, false},
-		{"quoted command", "claude-code memory search '; rtk claude-code agents ask x'", "output", false, 0, false},
+		{"HIGH3 denied launch", "claude-code agents dispatch x", "PreToolUse hook error: relay denied", true, 0, false},
+		{"unflagged denial text", "claude-code agents dispatch x", "PreToolUse:Bash hook error: denied", false, 1, false},
+		{"unflagged JSON example", "claude-code agents dispatch x", `{"permissionDecision": "deny"}`, false, 1, false},
+		{"successful launch", "claude-code agents dispatch x", "output", false, 1, false},
+		{"quoted command", "claude-code memory search '; rtk claude-code agents dispatch x'", "output", false, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var s leafScan
@@ -114,10 +114,10 @@ func TestRanOnReceiptFromReviewAndFailedAsk(t *testing.T) {
 		isErr, wantNote                      bool
 	}{
 		{"review printed its envelope", "copilot", "claude-code copilot review --commit 994c08b1 --model gpt --format json", envelope(cp), cp, false, false},
-		{"ask exited 1 after running", "gemini", "claude-code agents ask --agent gemini --tools - < /tmp/b.md", failedAsk, gm, true, false},
+		{"ask exited 1 after running", "gemini", "claude-code agents dispatch --agent gemini --tools - < /tmp/b.md", failedAsk, gm, true, false},
 		{"guard: review envelope names no record", "copilot", "claude-code copilot review --commit 994c08b1 --format json", envelope(cp), "", false, true},
 		{"guard: review prints no receipt", "copilot", "claude-code copilot review --commit 994c08b1", "findings only", cp, false, true},
-		{"guard: failed ask prints no receipt", "gemini", "claude-code agents ask --agent gemini - < /tmp/b.md", "Exit code 1\nboom", gm, true, true},
+		{"guard: failed ask prints no receipt", "gemini", "claude-code agents dispatch --agent gemini - < /tmp/b.md", "Exit code 1\nboom", gm, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
@@ -273,21 +273,21 @@ func TestAskTiedEqualsTheWholeTask(t *testing.T) {
 		name, cmd, prompt string
 		want              bool
 	}{
-		{"equal task", `claude-code agents ask --agent codex "audit alpha"`, "audit alpha", true},
-		{"recall block appended", `claude-code agents ask --agent codex "audit alpha"`, "audit alpha" + recall, true},
-		{"legacy recall footer", `claude-code agents ask --agent codex "audit alpha"`, "audit alpha" + strings.ReplaceAll(recall, "memory search --id", "memory show"), true},
-		{"literal marker in brief", `claude-code agents ask --agent codex "` + literal + `"`, literal, true},
-		{"literal marker is not a prefix tie", `claude-code agents ask --agent codex "audit alpha"`, literal, false},
-		{"flag after the task", "claude-code agents ask --agent codex mine --timeout 1m", "mine", true},
-		{"flag value is no task", "claude-code agents ask --agent codex mine --timeout 1m", "wait 1m for it", false},
-		{"task after --", `claude-code agents ask --agent codex --timeout 1m -- "-x run"`, "-x run", true},
-		{"whitespace normalized", "claude-code agents ask --agent codex 'a   b'", "a b", true},
-		{"substring of the prompt", "claude-code agents ask --agent codex audit", "audit alpha", false},
-		{"stdin task", "claude-code agents ask --agent codex -", "-", false},
-		{"brief file equal", "claude-code agents ask --agent codex --background - < " + brief, "audit alpha", true},
-		{"brief file is only a substring", "claude-code agents ask --agent codex - < " + brief, "audit alpha beta", false},
-		{"trailing 2>&1 and tail", `claude-code agents ask --agent codex --tools -- "audit alpha" 2>&1 | tail -40`, "audit alpha" + recall, true},
-		{"other agent", `claude-code agents ask --agent gemini "audit alpha"`, "audit alpha", false},
+		{"equal task", `claude-code agents dispatch --agent codex "audit alpha"`, "audit alpha", true},
+		{"recall block appended", `claude-code agents dispatch --agent codex "audit alpha"`, "audit alpha" + recall, true},
+		{"legacy recall footer", `claude-code agents dispatch --agent codex "audit alpha"`, "audit alpha" + strings.ReplaceAll(recall, "memory search --id", "memory show"), true},
+		{"literal marker in brief", `claude-code agents dispatch --agent codex "` + literal + `"`, literal, true},
+		{"literal marker is not a prefix tie", `claude-code agents dispatch --agent codex "audit alpha"`, literal, false},
+		{"flag after the task", "claude-code agents dispatch --agent codex mine --timeout 1m", "mine", true},
+		{"flag value is no task", "claude-code agents dispatch --agent codex mine --timeout 1m", "wait 1m for it", false},
+		{"task after --", `claude-code agents dispatch --agent codex --timeout 1m -- "-x run"`, "-x run", true},
+		{"whitespace normalized", "claude-code agents dispatch --agent codex 'a   b'", "a b", true},
+		{"substring of the prompt", "claude-code agents dispatch --agent codex audit", "audit alpha", false},
+		{"stdin task", "claude-code agents dispatch --agent codex -", "-", false},
+		{"brief file equal", "claude-code agents dispatch --agent codex --background - < " + brief, "audit alpha", true},
+		{"brief file is only a substring", "claude-code agents dispatch --agent codex - < " + brief, "audit alpha beta", false},
+		{"trailing 2>&1 and tail", `claude-code agents dispatch --agent codex --tools -- "audit alpha" 2>&1 | tail -40`, "audit alpha" + recall, true},
+		{"other agent", `claude-code agents dispatch --agent gemini "audit alpha"`, "audit alpha", false},
 	} {
 		if got := askTied(c.cmd, rec(c.prompt)); got != c.want {
 			t.Errorf("%s: askTied(%q, %q) = %v, want %v", c.name, c.cmd, c.prompt, got, c.want)
@@ -315,17 +315,17 @@ func TestLeafErroredAskNoRelaunch(t *testing.T) {
 
 func TestBashTimeoutMs(t *testing.T) {
 	for cmd, want := range map[string]int{
-		"claude-code agents result -f abc":                       600000,
-		"claude-code agents wait abc --timeout 30s":              40000,
-		"rtk claude-code agents wait abc --timeout=20m":          600000,
-		"claude-code agents ask --agent pi - < BRIEF":            600000,
-		"claude-code agents ask --background - < BRIEF":          0,
-		`claude-code agents ask --overlay '{"timeout":"30s"}' -`: 40000,
-		`claude-code agents ask --overlay='{"timeout":"30s"}' -`: 40000,
-		"claude-code agents ask --overlay f.json -":              600000,
-		"claude-code agents dispatch /tmp/p.json":                600000,
-		"claude-code agents result abc":                          0,
-		"go test ./internal/hooks":                               0,
+		"claude-code agents result -f abc":                            600000,
+		"claude-code agents wait abc --timeout 30s":                   40000,
+		"rtk claude-code agents wait abc --timeout=20m":               600000,
+		"claude-code agents dispatch --agent pi - < BRIEF":            600000,
+		"claude-code agents dispatch --background - < BRIEF":          0,
+		`claude-code agents dispatch --overlay '{"timeout":"30s"}' -`: 40000,
+		`claude-code agents dispatch --overlay='{"timeout":"30s"}' -`: 40000,
+		"claude-code agents dispatch --overlay f.json -":              600000,
+		"claude-code agents dispatch /tmp/p.json":                     600000,
+		"claude-code agents result abc":                               0,
+		"go test ./internal/hooks":                                    0,
 	} {
 		if got, ok := BashTimeoutMs(cmd); got != want || ok != (want > 0) {
 			t.Errorf("%q: got %d,%v want %d", cmd, got, ok, want)

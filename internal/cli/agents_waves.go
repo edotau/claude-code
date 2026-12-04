@@ -85,21 +85,21 @@ type waveJob struct {
 // dispatchWaves preserves the runner's exit codes and forwards shared route flags to every leaf.
 func dispatchWaves(pos []string, route *ask.RouteFlags, o *waves.Options, job waveJob) int {
 	if job.background && (o.DryRun || o.Status || job.id != "") {
-		return helptext.FailUsage("agents ask --waves: --background cannot combine with --dry-run, --status or --job")
+		return helptext.FailUsage("agents dispatch --waves: --background cannot combine with --dry-run, --status or --job")
 	}
 	if len(pos) != 0 {
-		return helptext.FailUsage("agents ask --waves: --waves accepts no role or task argument")
+		return helptext.FailUsage("agents dispatch --waves: --waves accepts no role or task argument")
 	}
 	var err error
 	o.Route, err = route.Args()
 	if err != nil {
-		return helptext.FailUsage("agents ask --waves: %v", err)
+		return helptext.FailUsage("agents dispatch --waves: %v", err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	o.Dir, err = wavesDir(ctx)
 	if err != nil {
-		return helptext.Fail("agents ask --waves: %v", err)
+		return helptext.Fail("agents dispatch --waves: %v", err)
 	}
 	o.Lanes = claude.LaneMode(ctx)
 	if job.background {

@@ -235,7 +235,7 @@ func RelayPrompt(name, briefPath, workdir string, over map[string]string, verify
 		if overlay, err = withOverlay(overlay, over); err != nil {
 			return "", false
 		}
-		ask := "claude-code agents ask --background --overlay " + textutil.QuoteSH(overlay)
+		ask := "claude-code agents dispatch --background --overlay " + textutil.QuoteSH(overlay)
 		if workdir != "" {
 			ask += " --workdir " + textutil.QuoteSH(workdir)
 		}

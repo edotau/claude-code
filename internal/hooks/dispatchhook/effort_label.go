@@ -448,7 +448,7 @@ func relayAskLine(st string) (askLine, bool) {
 		return askLine{}, false
 	}
 	for line := range strings.SplitSeq(prompt, "\n") {
-		if w := quotedFields(line); len(w) > 3 && w[0] == "claude-code" && w[1] == "agents" && isDispatchVerb(w[2]) {
+		if w := quotedFields(line); len(w) > 3 && w[0] == "claude-code" && w[1] == "agents" && w[2] == "dispatch" {
 			return readAskLine(w[3:])
 		}
 	}
@@ -486,12 +486,12 @@ func bakedRoute(agent string) (provider, profile string) {
 // askLine keeps the same flag precedence as the run it predicts.
 type askLine struct{ Agent, Provider, Profile, Model, Tier string }
 
-// askLineRoute reads the first `agents dispatch --agent <agent>` (or legacy ask) route, joining continuations.
+// askLineRoute reads the first `agents dispatch --agent <agent>` route, joining continuations.
 func askLineRoute(text, agent string) (provider, profile string) {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\\\r\n", " "), "\\\n", " ")
 	for line := range strings.SplitSeq(text, "\n") {
 		words := quotedFields(line)
-		if len(words) < 4 || words[0] != "claude-code" || words[1] != "agents" || !isDispatchVerb(words[2]) {
+		if len(words) < 4 || words[0] != "claude-code" || words[1] != "agents" || words[2] != "dispatch" {
 			continue
 		}
 		if l, ok := readAskLine(words[3:]); ok && l.Agent == agent {

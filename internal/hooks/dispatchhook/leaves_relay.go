@@ -47,15 +47,12 @@ func agentCommand(words []string) []string {
 	return words
 }
 
-// isDispatchVerb accepts the legacy spelling until Phase 4.1 retires it.
-func isDispatchVerb(verb string) bool { return verb == "dispatch" || verb == "ask" }
-
 func askVerb(words []string) string {
 	words = agentCommand(words)
 	if len(words) < 2 {
 		return ""
 	}
-	if words[0] == "agents" && (isDispatchVerb(words[1]) || words[1] == "result") {
+	if words[0] == "agents" && (words[1] == "dispatch" || words[1] == "result") {
 		return words[1]
 	}
 	if words[0] == "plan" && words[1] == "partition" && slices.ContainsFunc(beforeTerminator(words[2:]), func(w string) bool {

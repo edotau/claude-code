@@ -28,7 +28,7 @@ func TestFailuresVerb(t *testing.T) {
 	}{
 		{[]string{"report", "--kind", "nope", "--subject", "x"}, 2, "", "not one of", "bad kind"},
 		{[]string{"report", "--kind", "bench", "--subject", "pkg x"}, 0, "duplicate " + id, "", "repeat"},
-		{[]string{"claim", id, "--session", "a"}, 0, "claude-code agents ask", "", "first claim"},
+		{[]string{"claim", id, "--session", "a"}, 0, "claude-code agents dispatch", "", "first claim"},
 		{[]string{"claim", id, "--session", "b"}, 3, "", "held by a", "second claim"},
 		{[]string{"ls"}, 0, "claimed by a", "", "ls claimed"},
 		{[]string{"claim", "zzzzzzzzzzzz"}, 2, "", "no failure", "unknown id"},

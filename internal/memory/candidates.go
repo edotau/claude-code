@@ -309,7 +309,7 @@ func showCandidate(w io.Writer, c candidate) {
 		launchLine(c), c.ID)
 }
 
-// launchLine is the one-line edit for a small prose change, else the agents ask command the main session runs.
+// launchLine is the one-line edit for a small prose change, else the agents dispatch command the main session runs.
 func launchLine(c candidate) string {
 	if c.Kind == "prose" && c.Size == "small" {
 		return "a one-line edit in " + c.Target + ": do it in the main session, no dispatch"
@@ -320,7 +320,7 @@ func launchLine(c candidate) string {
 	}
 	var b bytes.Buffer
 	_ = jsonEncoder(&b).Encode(args)
-	return `claude-code agents ask --brief ` + strings.TrimSpace(b.String())
+	return `claude-code agents dispatch --brief ` + strings.TrimSpace(b.String())
 }
 
 // candidateGate scopes the gate to the target's Go package, "" when the target is not Go code in this repository.

@@ -129,7 +129,7 @@ func chainDispatch(t *testing.T, brief string) chainHop {
 	h.prompt, _ = res.UpdatedInput["prompt"].(string)
 	h.desc, _ = res.UpdatedInput["description"].(string)
 	for l := range strings.SplitSeq(h.prompt, "\n") {
-		if strings.HasPrefix(l, "claude-code agents ask ") {
+		if strings.HasPrefix(l, "claude-code agents dispatch ") {
 			h.askLine = l
 		}
 	}

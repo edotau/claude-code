@@ -257,7 +257,7 @@ func partitionLeafCommand(t plans.WaveTask, pick planRoutePreview, routeArgs []s
 	fmt.Fprintf(&out, "# %s: %s %s·%s (%s)\n", t.ID, pick.Agent, pick.Provider, pick.Profile, pick.Model)
 	fmt.Fprintf(&out, "wave_plan=\"$wave_dir/%s.jsonl\"\n", strings.TrimPrefix(t.ID, "Phase "))
 	fmt.Fprintf(&out, "printf '%%s\\n' %s > \"$wave_plan\"\n", textutil.ShellQuote(string(data)))
-	fmt.Fprint(&out, `claude-code agents ask --waves "$wave_plan"`)
+	fmt.Fprint(&out, `claude-code agents dispatch --waves "$wave_plan"`)
 	if len(routeArgs) > 0 {
 		fmt.Fprint(&out, " "+textutil.ShellJoin(routeArgs))
 	}

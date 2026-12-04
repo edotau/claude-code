@@ -112,7 +112,7 @@ func hiddenCommands() []command {
 		// Hidden: dispatchable, off the menu (documented in README.md and rules/).
 		{name: "claude", hidden: true, summary: "launch Claude Code on the selected profile", run: cmdClaude, spec: claudeSpec, sideEffectHelp: true},
 		{name: "help-svg", hidden: true, summary: "render this menu as the README SVG (--out f)", run: cmdMenuSVG, spec: menuSVGSpec},
-		{name: "agents", hidden: true, summary: "ask, dispatch, list, sync, tree, status: run and track agents", run: cmdAgents, spec: agentsSpec},
+		{name: "agents", hidden: true, summary: "dispatch, list, sync, tree, status: run and track agents", run: cmdAgents, spec: agentsSpec},
 		{name: "models", hidden: true, summary: "model aliases; --pin alias=model, --live, preflight", run: cmdModels, spec: modelsSpec},
 		{name: "review", hidden: true, summary: "code-review detectors: quality, complexity, simplify, diff, pr, gate, ...", run: cmdReview, spec: reviewSpec},
 		{name: "hook", hidden: true, summary: "run a lifecycle hook (invoked by settings.json)", run: cmdHook, spec: hookSpec},
@@ -291,7 +291,7 @@ func Run(argv []string) int {
 	if isHelpVerb(name) {
 		return printUsage()
 	}
-	// `agents ask` prints its own JSON envelope; every other verb gets the stderr error object.
+	// `agents dispatch` prints its own JSON envelope; every other verb gets the stderr error object.
 	defer helptext.SetJSONErrors(helptext.SetJSONErrors(jsonErrorsFor(name, args)))
 	if code, ok := runRouted(argv, name); ok {
 		return code
@@ -319,9 +319,9 @@ func Run(argv []string) int {
 	return 2
 }
 
-// jsonErrorsFor is true for --format json on a verb without its own envelope (`agents ask` has one).
+// jsonErrorsFor is true for --format json on a verb without its own envelope (`agents dispatch` has one).
 func jsonErrorsFor(name string, args []string) bool {
-	return helptext.WantsJSON(args) && (name != "agents" || len(args) == 0 || args[0] != "ask")
+	return helptext.WantsJSON(args) && (name != "agents" || len(args) == 0 || args[0] != "dispatch")
 }
 
 // retiredVerbs maps a removed verb to its new home for the unknown-command message.

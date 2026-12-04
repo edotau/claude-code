@@ -25,7 +25,7 @@ func scoped(spec Spec, o LaunchOptions) bool {
 	return isReadOnlySpec(spec) && !slices.ContainsFunc(o.Wave, func(s Spec) bool { return !isReadOnlySpec(s) })
 }
 
-// launchBatch is the specs (by index) that one `agents ask --batch` runs, and whether they run scoped.
+// launchBatch is the specs (by index) that one `agents dispatch --batch` runs, and whether they run scoped.
 type launchBatch struct {
 	idx      []int
 	enforced bool

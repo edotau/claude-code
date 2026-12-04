@@ -70,7 +70,7 @@ Then follow your {{.Name}} Procedure from step 3 (hand back the job id at once, 
 Step 4's diff candidate is `{{.Diff}}`; use it only if it targets the job's lane or workdir.
 {{if .Owned}}The brief's owned files, a JSON array: {{.Owned}}
 {{end}}{{if .Verify}}The brief's quoted `Verify:` command (apply step 4's no-test rule): {{.Verify}}
-{{end}}{{end}}{{define "command"}}{{/* fields: AskAgent BriefAgent Command CommandOverlay Name */}}{{/* Keep ask and dispatch allowlists together until Phase 4.1 retires ask. */}}---
+{{end}}{{end}}{{define "command"}}{{/* fields: AskAgent BriefAgent Command CommandOverlay Name */}}---
 description: "{{.Command}}"
 argument-hint: "[--host <host>] [--provider <p>] [--profile <p>] [--model <m>] [--effort <e>] [--fallback <mode>] <task>"
 disable-model-invocation: true
@@ -78,11 +78,10 @@ allowed-tools: Bash(claude-code agents label {{.Name}} *), Bash(claude-code agen
   Bash(claude-code agents dispatch --carry --background --overlay '{"agent":"{{.AskAgent}}"*),
   Bash(claude-code agents dispatch --carry --background --overlay {"agent":"{{.AskAgent}}"*),
   Bash(claude-code agents dispatch --overlay '{"agent":"{{.AskAgent}}"*),
-  Bash(claude-code agents dispatch --overlay {"agent":"{{.AskAgent}}"*),
-  Bash(claude-code agents ask --carry --background --overlay '{"agent":"{{.AskAgent}}"*),
-  Bash(claude-code agents ask --carry --background --overlay {"agent":"{{.AskAgent}}"*),
-  Bash(claude-code agents ask --overlay '{"agent":"{{.AskAgent}}"*),
-  Bash(claude-code agents ask --overlay {"agent":"{{.AskAgent}}"*), Bash(claude-code agents result -f *)
+  Bash(claude-code agents dispatch --carry --background --overlay '{"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --carry --background --overlay {"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --overlay '{"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --overlay {"agent":"{{.AskAgent}}"*), Bash(claude-code agents result -f *)
 ---
 
 # /{{.Name}}
@@ -113,7 +112,7 @@ Launcher only, carried with no relay subagent. Empty `$ARGUMENTS` or `help`: pri
    the foreground result directly and skip step 5. Allow the Bash call to wait.
 {{template "relay/command-wait"}}
 Relay the leaf's report with its `ran on` line; never do the task yourself. Commands: `~/.claude/skills/subagent-workflows/references/agent-runtime.md` → Slash commands.
-{{end}}{{define "plain-command"}}{{/* fields: AskAgent BriefAgent Command CommandOverlay Name */}}{{/* Keep ask and dispatch allowlists together until Phase 4.1 retires ask. */}}---
+{{end}}{{define "plain-command"}}{{/* fields: AskAgent BriefAgent Command CommandOverlay Name */}}---
 description: "{{.Command}}"
 argument-hint: "[--host <host>] [--provider <p>] [--profile <p>] [--model <m>] [--effort <e>] [--fallback <mode>] [--codemode on|only] <task>"
 disable-model-invocation: true
@@ -121,11 +120,10 @@ allowed-tools: Bash(claude-code agents label {{.Name}} *), Bash(claude-code agen
   Bash(claude-code agents dispatch --background --overlay '{"agent":"{{.AskAgent}}"*),
   Bash(claude-code agents dispatch --background --overlay {"agent":"{{.AskAgent}}"*),
   Bash(claude-code agents dispatch --overlay '{"agent":"{{.AskAgent}}"*),
-  Bash(claude-code agents dispatch --overlay {"agent":"{{.AskAgent}}"*),
-  Bash(claude-code agents ask --background --overlay '{"agent":"{{.AskAgent}}"*),
-  Bash(claude-code agents ask --background --overlay {"agent":"{{.AskAgent}}"*),
-  Bash(claude-code agents ask --overlay '{"agent":"{{.AskAgent}}"*),
-  Bash(claude-code agents ask --overlay {"agent":"{{.AskAgent}}"*), Bash(claude-code agents result -f *)
+  Bash(claude-code agents dispatch --background --overlay '{"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --background --overlay {"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --overlay '{"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --overlay {"agent":"{{.AskAgent}}"*), Bash(claude-code agents result -f *)
 ---
 
 # /{{.Name}}

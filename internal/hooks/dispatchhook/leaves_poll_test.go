@@ -26,7 +26,7 @@ func relayTx(t *testing.T, lines ...string) string {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	launch := []string{txCall("t0", "Bash", "claude-code agents ask --agent opencode --background - < b.md"),
+	launch := []string{txCall("t0", "Bash", "claude-code agents dispatch --agent opencode --background - < b.md"),
 		txResult("t0", "job "+pollJobID+" started")}
 	body := strings.Join(append(launch, lines...), "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "agent-a1.jsonl"), []byte(body), 0o600); err != nil {
@@ -121,7 +121,7 @@ type pollRow struct {
 func (c pollRow) runPollRow(t *testing.T, id, good string, at time.Time, owner int) {
 	sess := relayTx(t, "")
 	out := cmp.Or(c.out, good)
-	ask := `claude-code agents ask --agent opencode "audit alpha"`
+	ask := `claude-code agents dispatch --agent opencode "audit alpha"`
 	if c.noAsk {
 		ask = ""
 	}
@@ -130,7 +130,7 @@ func (c pollRow) runPollRow(t *testing.T, id, good string, at time.Time, owner i
 		if err := os.WriteFile(brief, []byte("audit alpha\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		ask = "claude-code agents ask --agent opencode --background - < " + brief
+		ask = "claude-code agents dispatch --agent opencode --background - < " + brief
 	}
 	tx := filepath.Join(strings.TrimSuffix(sess, ".jsonl"), "subagents", "agent-a1.jsonl")
 	if err := os.WriteFile(tx, []byte(pollTranscript(t, at, ask, c.cmd, out, c.isErr)), 0o600); err != nil {

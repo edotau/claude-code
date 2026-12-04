@@ -320,14 +320,14 @@ func jobArgvSettled(rec *Record) ([]string, error) {
 	return argv, nil
 }
 
-// isOwnArgv reports whether argv is rec's detached job: a `dispatch|ask --job <id>` child or a split review child.
+// isOwnArgv matches rec's detached `dispatch --job <id>` child or split review child.
 func isOwnArgv(argv []string, rec *Record) bool {
 	return isJobArgv(argv, rec.ID) || isReviewArgv(argv, rec)
 }
 
-// isJobArgv accepts both dispatch and legacy ask jobs until Phase 4.1; --job and id must be whole arguments.
+// isJobArgv matches dispatch jobs; --job and id must be whole arguments.
 func isJobArgv(argv []string, id string) bool {
-	verb := slices.Contains(argv, "dispatch") || slices.Contains(argv, "ask")
+	verb := slices.Contains(argv, "dispatch")
 	return verb && slices.Contains(argv, "--job") && slices.Contains(argv, id)
 }
 
@@ -457,7 +457,7 @@ func checkJobPID(rec *Record) error {
 		return fmt.Errorf("dispatch %q: cannot read pid %d command line: %w", rec.ID, rec.PID, err)
 	}
 	if !isOwnArgv(argv, rec) {
-		foreground := (slices.Contains(argv, "dispatch") || slices.Contains(argv, "ask")) && !slices.Contains(argv, "--job")
+		foreground := slices.Contains(argv, "dispatch") && !slices.Contains(argv, "--job")
 		if rec.Log == "" || foreground {
 			return fmt.Errorf("dispatch %q is a foreground run; interrupt it in its own terminal", rec.ID)
 		}

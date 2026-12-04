@@ -200,10 +200,10 @@ func withCutoffHint(err error, rec *Record, res wire.Result, took time.Duration,
 		return err
 	}
 	who := cmp.Or(res.Agent, rec.Agent)
-	next := "continue with: claude-code agents ask --retry " + rec.ID
+	next := "continue with: claude-code agents dispatch --retry " + rec.ID
 	if res.SessionID != "" {
-		next = "continue with: claude-code agents ask --session " + res.SessionID + " --overlay " +
-			textutil.ShellQuote(agentconfig.Overlay{Agent: who}.Doc()) + " 'finish from what you have'"
+		next = "continue with: claude-code agents dispatch --session " + res.SessionID + " --overlay " +
+			textutil.ShellQuote(agentconfig.Overlay{Agent: who}.Doc()) + " -- 'finish from what you have'"
 	}
 	lost := "no answer"
 	if n := t.text.Load(); n > 0 {
@@ -217,7 +217,7 @@ func withCutoffHint(err error, rec *Record, res wire.Result, took time.Duration,
 	if rec.RanIdentity != "" {
 		hint += "; ran as the " + rec.RanIdentity + " identity"
 	}
-	hint += "; or resume in a fresh session: claude-code agents ask --retry " + rec.ID + " --recover"
+	hint += "; or resume in a fresh session: claude-code agents dispatch --retry " + rec.ID + " --recover"
 	if who == "gemini" {
 		hint += "; agy log: " + AgyLogPath(rec.ID)
 	}

@@ -22,7 +22,7 @@ import (
 // defaultPartitionTask is the worker prompt when no task text is given.
 const defaultPartitionTask = "Scout assigned partition chunks bottom-up and return a verified SubtreeIndex handback."
 
-// partitionMode handles `agents ask --partition-plan`: deterministic zero-LLM subtree planning & manifest emission.
+// partitionMode handles `agents dispatch --partition-plan`: zero-LLM subtree planning and manifests.
 func (r *askRun) partitionMode() (int, bool) {
 	if !r.f.partitionPlan {
 		return 0, false

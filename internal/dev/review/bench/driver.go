@@ -46,7 +46,7 @@ const (
 	deferred
 )
 
-// driver runs `agents ask` and `worktree` as subprocesses of this binary: internal/agent and worktree import bench.
+// driver runs `agents dispatch` and `worktree` as subprocesses: internal/agent and worktree import bench.
 type driver struct {
 	top, exe string
 	pkg      string // --pkg: a hand run picks only this package's items
@@ -595,7 +595,7 @@ func (d *driver) ask(ctx context.Context, dir, brief string, cfg benchOverlay) (
 	if err != nil {
 		return env, err
 	}
-	args := []string{"agents", "ask", "--background", "--format", "json", "--workdir", dir, "--overlay", string(overlay)}
+	args := []string{"agents", "dispatch", "--background", "--format", "json", "--workdir", dir, "--overlay", string(overlay)}
 	out, _, err := d.run(ctx, d.top, brief, d.exe, append(args, "-")...)
 	if err != nil {
 		return env, err
@@ -604,7 +604,7 @@ func (d *driver) ask(ctx context.Context, dir, brief string, cfg benchOverlay) (
 		ID string `json:"id"`
 	}
 	if err := json.Unmarshal([]byte(textutil.LastLine(out)), &job); err != nil || job.ID == "" {
-		return env, fmt.Errorf("agents ask: no job id in %q", out)
+		return env, fmt.Errorf("agents dispatch: no job id in %q", out)
 	}
 	env.DispatchID = job.ID
 	if _, _, err := d.run(ctx, d.top, "", d.exe, "agents", "wait", job.ID, "--timeout", leafWait); err != nil {

@@ -80,7 +80,7 @@ type Record struct {
 	Attempts       []wire.Hop  `json:"attempts,omitempty"`      // every hop of a re-picked or moved run; absent for a one-hop run
 	Route          route.Route `json:"route,omitzero"`          // overlay confinement at launch, so a running job shows where it is going
 	Account        string      `json:"billing_key,omitempty"`   // the account key the run is charged to; moves with the hop
-	PID            int         `json:"pid,omitempty"`           // pid of the detached `claude-code agents ask --job` child
+	PID            int         `json:"pid,omitempty"`           // pid of the detached `dispatch --job` child
 	PPID           int         `json:"ppid,omitempty"`          // parent pid at launch or claim, before reparenting
 	PGID           int         `json:"pgid,omitempty"`          // process group at launch or claim
 	PIDStart       string      `json:"pid_start,omitempty"`     // proc.StartTime of PID at spawn: tells a reused pid apart
@@ -163,7 +163,7 @@ func ResumeHint(r Record) string {
 	if r.BudgetKind != "" {
 		return "Budget end: " + r.TakeOverHint()
 	}
-	return "Resume with: claude-code agents ask --retry " + r.ID
+	return "Resume with: claude-code agents dispatch --retry " + r.ID
 }
 
 // LogPath is the dispatch's log file: Log when set, else <id>.log beside the record.

@@ -369,7 +369,7 @@ func dispatchCommand(r ReadyTask) string {
 	if r.Brief == NeedsBrief {
 		return textutil.ShellJoin([]string{"claude-code", "agents", "brief", "--path", agent})
 	}
-	words := []string{"claude-code", "agents", "ask"}
+	words := []string{"claude-code", "agents", "dispatch"}
 	if slices.Contains(carriedCLI, agent) {
 		words = append(words, "--carry")
 	}

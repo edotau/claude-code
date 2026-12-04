@@ -144,14 +144,14 @@ func (p Pong) line() string {
 	return s
 }
 
-// runAsk runs `<bin> agents ask --overlay {agent,provider,profile,tools,fallback} --format json`; a seam for tests.
+// runAsk runs the pong probe through `agents dispatch` with a typed overlay; tests replace the subprocess seam.
 var runAsk = defaultRunAsk
 
 func defaultRunAsk(ctx context.Context, bin, agentName, profile string) (wire.Envelope, error) {
 	tools := false
 	ov := agentconfig.Overlay{Fallback: "none"}
 	ov.Agent, ov.Tools = agentName, &tools
-	argv := []string{"agents", "ask"}
+	argv := []string{"agents", "dispatch"}
 	if profile != "" {
 		reg, _ := providers.LoadShared()
 		if prov := reg.Row(profile); prov != nil && prov.Provider != "" {
@@ -160,7 +160,7 @@ func defaultRunAsk(ctx context.Context, bin, agentName, profile string) (wire.En
 			argv = append(argv, "--profile", profile)
 		}
 	}
-	argv = append(argv, "--overlay", ov.Doc(), "--format", "json", assets.PreflightPongPrompt())
+	argv = append(argv, "--overlay", ov.Doc(), "--format", "json", "--", assets.PreflightPongPrompt())
 	cmd := exec.CommandContext(ctx, bin, argv...)
 	proc.OwnGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second

@@ -532,7 +532,7 @@ func planLine(r ReadyTask) (Task, string, bool) {
 	return Task{}, "", false
 }
 
-// launch claims the task, then starts one detached `agents ask --batch` set only by --overlay; why on failure.
+// launch claims the task, then starts one detached `agents dispatch --batch` set only by --overlay; why on failure.
 func (j autofillJob) launch(ctx context.Context) string {
 	if ctx.Err() != nil {
 		return "past the autofill deadline"
@@ -660,7 +660,7 @@ func (j autofillJob) start(ctx context.Context, id, batch string) error {
 		return errors.Join(err, os.Remove(batch)) // an unstarted batch must not hold a slot (recentSpawns)
 	}
 	defer out.Close()
-	args := []string{"agents", "ask", "--batch", batch, "--format", "json"}
+	args := []string{"agents", "dispatch", "--batch", batch, "--format", "json"}
 	if r := j.route(); r != "" {
 		args = append(args, "--overlay", r)
 	}

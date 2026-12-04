@@ -647,7 +647,7 @@ func TestDispatchLabelRoutedLeafIgnoresAgentLineWords(t *testing.T) {
 	useAgentsDir(t, "claude")
 	stubLabelModels(t, "databricks-gpt-6-1-sol")
 	payload := `{"tool_name":"Agent","permission_mode":"auto","tool_input":{"subagent_type":"claude","model":"sonnet",` +
-		`"prompt":"Agent: pi (run via claude-code agents ask --agent pi)\nreview","description":"databricks-gpt-6-1-sol: review phase 2"}}`
+		`"prompt":"Agent: pi (run via claude-code agents dispatch --agent pi)\nreview","description":"databricks-gpt-6-1-sol: review phase 2"}}`
 	if r := effortResult(payload); r.Decision == core.Block {
 		t.Fatalf("correctly labelled pi dispatch was blocked: %s", r.Reason)
 	}
@@ -839,7 +839,7 @@ func TestRelayBriefReadsOnlyHookWrittenFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrap := func(path string) string {
-		return assets.RelayPromptMarker + ":\n```bash\nclaude-code agents ask - < " + path + "\n```\n"
+		return assets.RelayPromptMarker + ":\n```bash\nclaude-code agents dispatch - < " + path + "\n```\n"
 	}
 	if got := relayBrief(wrap(own), "sess-1"); got != "the real brief" {
 		t.Errorf("own brief = %q, want its content", got)
@@ -852,7 +852,7 @@ func TestRelayBriefReadsOnlyHookWrittenFiles(t *testing.T) {
 			t.Errorf("relayBrief read %s: %q, want the prompt itself", path, got)
 		}
 	}
-	wrapped := assets.RelayPromptMarker + ":\n```bash\nclaude-code agents ask - < " + own + "\n```\n"
+	wrapped := assets.RelayPromptMarker + ":\n```bash\nclaude-code agents dispatch - < " + own + "\n```\n"
 	if got := claimInput(core.ParseInput(strings.NewReader(relaySpawnDoc("codex", wrapped, "")))).Nested("tool_input", "prompt"); got != wrapped {
 		t.Errorf("claim input without a session read the brief of session sess-1: %q", got)
 	}
@@ -1006,11 +1006,11 @@ func TestRelayOverlayQuotesApostrophe(t *testing.T) {
 	}
 }
 
-// askLineOf is the `claude-code agents ask` line of a relay prompt.
+// askLineOf is the `claude-code agents dispatch` line of a relay prompt.
 func askLineOf(t *testing.T, prompt string) string {
 	t.Helper()
 	for line := range strings.SplitSeq(prompt, "\n") {
-		if strings.HasPrefix(line, "claude-code agents ask ") {
+		if strings.HasPrefix(line, "claude-code agents dispatch ") {
 			return line
 		}
 	}

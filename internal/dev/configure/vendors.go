@@ -289,7 +289,7 @@ func QuotaFailure(err error) bool {
 	return k == retry.KindQuota || k == retry.KindRateLimit
 }
 
-// VerifyAgent asks the agent for "pong" through `claude-code agents ask`, the same request preflight sends.
+// VerifyAgent asks the agent for "pong" through `claude-code agents dispatch`, the same request preflight sends.
 func VerifyAgent(ctx context.Context, agent string) error {
 	bin, err := paths.SelfBinary()
 	if err != nil {

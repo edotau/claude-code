@@ -50,7 +50,7 @@ type Attempt struct {
 	DispatchID string    `json:"dispatch_id,omitempty"`
 }
 
-// LeafArgs is the one `agents ask` line, the brief on stdin, run in the lane.
+// LeafArgs is the one `agents dispatch` line, the brief on stdin, run in the lane.
 func LeafArgs(req LeafRequest) []string {
 	// A struct, not a map, so the keys keep the documented order.
 	overlay, _ := json.Marshal(struct {
@@ -58,7 +58,7 @@ func LeafArgs(req LeafRequest) []string {
 		Profile  string `json:"profile"`
 		Tools    bool   `json:"tools"`
 	}{"databricks", "auto", true})
-	return []string{"agents", "ask", "--background", "--format", "json", "--workdir", req.Lane,
+	return []string{"agents", "dispatch", "--background", "--format", "json", "--workdir", req.Lane,
 		"--overlay", string(overlay), "-"}
 }
 

@@ -29,7 +29,7 @@ import (
 	_ "github.com/edotau/claude-code/internal/driver/opencode"
 )
 
-// Cmd is `agents ask` with no session id and the `agents ask` page.
+// Cmd runs direct task arguments for internal callers; DispatchCmd handles the public CLI syntax.
 func Cmd(args []string) int { return Dispatch(context.Background(), Request{Args: args}, os.Stdout) }
 
 // askRun is one ask invocation: its flags plus what the setup phases resolve.
@@ -76,12 +76,12 @@ func parseAskArgs(fs *flag.FlagSet, args []string) (pos []string, code int, done
 		return pos, 0, false
 	}
 	if strings.Contains(err.Error(), "not defined") {
-		fmt.Fprintln(os.Stderr, "claude-code: a task that starts with - must follow `--`, e.g. agents ask -- \"-1 is wrong\"")
+		fmt.Fprintln(os.Stderr, "claude-code: a task that starts with - must follow `--`, e.g. agents dispatch -- \"-1 is wrong\"")
 	}
 	return nil, helptext.ExitCode(err), true
 }
 
-// Waves runs `ask --waves <plan>` on the raw args; the cli sets it.
+// Waves runs `dispatch --waves <plan>` on the raw args; the cli sets it.
 var Waves = func([]string) int { return 2 }
 
 // Reap starts the silent cleanup of a real ask and returns its join; the cli sets it.

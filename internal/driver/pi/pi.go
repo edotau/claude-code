@@ -81,7 +81,7 @@ func (piEngine) wire(ctx context.Context, r agent.WireRoute, h *agent.Headless) 
 		return nil, nil, errors.New("pi runs only through the proxy; drop --direct")
 	}
 	if h == nil {
-		return nil, nil, errors.New("pi has no interactive launch; dispatch with `claude-code agents ask --agent <agent> --runner pi`")
+		return nil, nil, errors.New("pi has no interactive launch; dispatch with `claude-code agents dispatch --agent <agent> --runner pi`")
 	}
 	thinking, thinkingLevel, err := thinkingArgv(h.Effort)
 	if err != nil {
@@ -142,7 +142,7 @@ func resumeErr(id string) error {
 	if file, err := sessionFile(sessionDir(), id); err != nil || file != "" {
 		return err
 	}
-	return fmt.Errorf("pi session %s was not saved, so it cannot resume; start it again with claude-code agents ask --retry <dispatch id>", id)
+	return fmt.Errorf("pi session %s was not saved, so it cannot resume; start it again with claude-code agents dispatch --retry <dispatch id>", id)
 }
 
 // runSetup writes the run's private agent dir and returns it with Pi's model, the synced package dirs and a remover.

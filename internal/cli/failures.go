@@ -144,7 +144,7 @@ func failureFix(f worktree.Failure) (cmd, path string, err error) {
 	case worktree.FailProxyDown, worktree.FailProxy5xx:
 		return "claude-code doctor proxy", "", nil
 	case worktree.FailBench, worktree.FailHookP95:
-		return "claude-code agents ask --agent claude --tools -- " + textutil.QuoteSH(
+		return "claude-code agents dispatch --agent claude --tools -- " + textutil.QuoteSH(
 			fmt.Sprintf("Profile and fix the %s regression %s without dropping any check; evidence: %s", f.Kind, f.Subject, where)), "", nil
 	}
 	path, err = agent.NewBriefPath("claude")
@@ -156,7 +156,7 @@ func failureFix(f worktree.Failure) (cmd, path string, err error) {
 		_ = os.Remove(path)
 		return "", "", err
 	}
-	return "claude-code agents ask --agent claude --tools - < " + textutil.QuoteSH(path), path, nil
+	return "claude-code agents dispatch --agent claude --tools - < " + textutil.QuoteSH(path), path, nil
 }
 
 func failuresClaim(root string, args []string) int {

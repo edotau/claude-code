@@ -156,7 +156,7 @@ var Registry = []Group{
 		{Name: "dispatch-stop", Event: EventSubagentStop, Budget: 15 * sec},
 		// Attaches receipts; a relay whose asked agent never ran is blocked twice, then delivers BLOCKED.
 		{Name: "dispatch-handback", Event: EventPreToolUse, Matcher: "SubagentHandback", Budget: 15 * sec},
-		// A foreground `agents ask|wait|result -f` gets the Bash timeout it needs (Claude only; never blocks).
+		// A foreground `agents dispatch|wait|result -f` gets the Bash timeout it needs (Claude only; never blocks).
 		{Name: "bash-timeout", Event: EventPreToolUse, Matcher: "Bash", Budget: 2 * sec},
 	}},
 	{Name: "paths", Events: []EventSpec{

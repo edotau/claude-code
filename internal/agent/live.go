@@ -325,7 +325,7 @@ func SendLive(ctx context.Context, id, prompt string, sink wire.Sink) (wire.Enve
 		return wire.Envelope{}, err
 	}
 	if !rec.Live {
-		return wire.Envelope{}, fmt.Errorf("dispatch %s is not a live session (start one: ask --agent claude|gemini|pi --live)", rec.ID)
+		return wire.Envelope{}, fmt.Errorf("dispatch %s is not a live session (start one: dispatch --agent claude|gemini|pi --live)", rec.ID)
 	}
 	if !rec.Alive() {
 		return wire.Envelope{}, fmt.Errorf("live session %s has ended (%s); start a new one", rec.ID, rec.Status)

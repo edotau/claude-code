@@ -5,7 +5,7 @@ Check `claude-code agents <verb> -h` or `claude-code <agent> <verb> -h` for exac
 
 ## Verbs
 
-`agents ask` is deprecated; use `agents dispatch` with the same flags.
+`agents dispatch` accepts a typed JSON file, stdin (`-`), or a plain task after `--`.
 
 | Command | Purpose |
 | --- | --- |

@@ -275,7 +275,7 @@ func launchOverlay(opts LaunchOptions) (agentconfig.Resolved, error) {
 	return agentconfig.ResolveOverlay(o)
 }
 
-// dropDispatchKeys clears the keys only agents ask and gateway use, returning their names; route and model fold.
+// dropDispatchKeys clears the keys only agents dispatch and gateway use, returning their names; route and model fold.
 func dropDispatchKeys(o *agentconfig.Overlay) []string {
 	var names []string
 	for _, k := range []struct {
@@ -523,7 +523,7 @@ func (o *LaunchOptions) applyLaunchProfile(reg *providers.Registry, u route.Rout
 
 func cliPlan(ctx context.Context, name string, o LaunchOptions, args []string) (Plan, error) {
 	if agentid.Routing(name).NoOwnLogin { // fail closed: such an agent runs only as a guarded dispatch
-		return Plan{}, &UsageError{Msg: name + " has no interactive launch; dispatch with `claude-code agents ask --agent " + name + "`"}
+		return Plan{}, &UsageError{Msg: name + " has no interactive launch; dispatch with `claude-code agents dispatch --agent " + name + "`"}
 	}
 	ctx, spec, err := cliSpec(ctx, name, o)
 	if err != nil {

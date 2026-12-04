@@ -157,7 +157,7 @@ func TestDispatchCodeModeOffKeepsPiAgentLine(t *testing.T) {
 }
 
 func TestAskLineRoutePicksAgentLineAcrossContinuations(t *testing.T) {
-	text := "claude-code agents ask --agent claude --profile x\nclaude-code agents ask --background \\\n  --agent pi --provider databricks --profile qa - < PATH\n"
+	text := "claude-code agents dispatch --agent claude --profile x\nclaude-code agents dispatch --background \\\n  --agent pi --provider databricks --profile qa - < PATH\n"
 	if prov, prof := askLineRoute(text, "pi"); prov != "databricks" || prof != "qa" {
 		t.Errorf("route = %q %q, want databricks qa", prov, prof)
 	}
@@ -165,12 +165,12 @@ func TestAskLineRoutePicksAgentLineAcrossContinuations(t *testing.T) {
 
 func TestAskLineRouteReadsOverlayAndFlags(t *testing.T) {
 	cases := []struct{ name, text, prov, prof string }{
-		{"flags", "claude-code agents ask --agent pi --provider databricks --profile qa -", "databricks", "qa"},
-		{"overlay", `claude-code agents ask --carry --overlay '{"agent":"pi","provider":"databricks","profile":"qa","model":"m","tier":"fast"}' -`, "databricks", "qa"},
-		{"flag over overlay", `claude-code agents ask --agent pi --overlay '{"agent":"codex","provider":"databricks","profile":"qa"}' -`, "databricks", "qa"},
-		{"overlay other agent", `claude-code agents ask --overlay '{"agent":"codex","provider":"a","profile":"b"}' -`, "", ""},
-		{"malformed overlay", `claude-code agents ask --agent pi --provider databricks --profile qa --overlay '{"agent":' -`, "", ""},
-		{"non-string value", `claude-code agents ask --overlay '{"agent":"pi","provider":3}' -`, "", ""},
+		{"flags", "claude-code agents dispatch --agent pi --provider databricks --profile qa -", "databricks", "qa"},
+		{"overlay", `claude-code agents dispatch --carry --overlay '{"agent":"pi","provider":"databricks","profile":"qa","model":"m","tier":"fast"}' -`, "databricks", "qa"},
+		{"flag over overlay", `claude-code agents dispatch --agent pi --overlay '{"agent":"codex","provider":"databricks","profile":"qa"}' -`, "databricks", "qa"},
+		{"overlay other agent", `claude-code agents dispatch --overlay '{"agent":"codex","provider":"a","profile":"b"}' -`, "", ""},
+		{"malformed overlay", `claude-code agents dispatch --agent pi --provider databricks --profile qa --overlay '{"agent":' -`, "", ""},
+		{"non-string value", `claude-code agents dispatch --overlay '{"agent":"pi","provider":3}' -`, "", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -262,13 +262,13 @@ func TestAskReadersShellQuoting(t *testing.T) {
 
 func TestAskLineTrailingComments(t *testing.T) {
 	for _, tail := range []string{" # don't", ` # "unfinished`, ` # trailing\`, " # --agent codex"} {
-		line := `claude-code agents ask --overlay '{"agent":"pi","provider":"databricks","profile":"qa"}' -` + tail
+		line := `claude-code agents dispatch --overlay '{"agent":"pi","provider":"databricks","profile":"qa"}' -` + tail
 		if provider, profile := askLineRoute(line, "pi"); provider != "databricks" || profile != "qa" {
 			t.Errorf("%q: route = %q/%q, want databricks/qa", line, provider, profile)
 		}
 	}
-	line := `claude-code agents ask --overlay '{"agent":"pi","model":"a#b"}' - # don't`
-	if got, ok := readAskLine(quotedFields(strings.TrimPrefix(line, "claude-code agents ask "))); !ok || got.Model != "a#b" {
+	line := `claude-code agents dispatch --overlay '{"agent":"pi","model":"a#b"}' - # don't`
+	if got, ok := readAskLine(quotedFields(strings.TrimPrefix(line, "claude-code agents dispatch "))); !ok || got.Model != "a#b" {
 		t.Errorf("quoted hash: %+v, %v; want model a#b", got, ok)
 	}
 }

@@ -8,7 +8,7 @@ What you get on top of a stock install:
 
 - **Providers and a model proxy**: Anthropic, Databricks, OpenAI, GitHub Copilot, Google or a custom endpoint, with
   model aliases per profile and a loopback proxy that translates dialects and fails over on 429/5xx.
-- **Agents**: run one-shot tasks on Claude, Codex, Gemini, OpenCode, Copilot or Pi (`claude-code agents ask`), or
+- **Agents**: run one-shot tasks on Claude, Codex, Gemini, OpenCode, Copilot or Pi (`claude-code agents dispatch`), or
   start their interactive CLIs through the same registry (`claude-code codex`). External work agents run carried,
   Pi as a plain ask; the one worker subagent is `claude`, and workflow stages run on `claude`.
 - **Guards**: hooks that stop or ask about destructive commands, leaked secrets and staging files another agent
@@ -45,10 +45,10 @@ claude-code configure                 # guided setup; reuses existing logins and
 claude-code vault set                 # store a credential in the encrypted vault (guided on a terminal)
 claude-code anthropic --model opus    # Claude Code on Anthropic; also sonnet, haiku, fable
 claude-code agents list               # which agent CLIs are installed
-claude-code agents ask "Review this branch."                                 # spreads across ready tier slots (tools on)
-claude-code agents ask --pool native "Design the migration."                 # Claude, GPT and Gemini only (hybrid pi/CLI)
-claude-code agents ask --pool auto "Triage the logs."                        # every ready slot in the tier
-claude-code agents ask --agent gemini --google-tools search "Latest Go API"  # pin one agent manually
+claude-code agents dispatch -- "Review this branch."  # spreads across ready tier slots (tools on)
+claude-code agents dispatch --pool native -- "Design the migration."  # Claude, GPT and Gemini only (hybrid pi/CLI)
+claude-code agents dispatch --pool auto -- "Triage the logs."  # every ready slot in the tier
+claude-code agents dispatch --agent gemini --google-tools search -- "Latest Go API"  # pin one agent manually
 claude-code memory search <terms>     # search the memory bank
 ```
 
@@ -71,7 +71,7 @@ The full map is `CLAUDE.md` → Where things live. State formats, backups, `cont
 
 ## Agents and dispatch
 
-`claude-code agents ask "<task>"` classifies the brief's tier (`fast` / `standard` / `deep`, via `routing.classifier`
+`claude-code agents dispatch -- "<task>"` classifies the brief's tier (`fast` / `standard` / `deep`, via `routing.classifier`
 default `["jev","fast"]`, keywords last) and rotates across every ready `(profile, model)` slot for that tier by
 lowest live load then least-recently-picked (`pi` for proxy-routed profiles, native CLI for Anthropic and OAuth logins).
 Pass `--pool <set>` (or `--overlay '{"pool":"..."}'`, default from `routing.pool` in `claude-code configure`, else
@@ -79,7 +79,7 @@ Pass `--pool <set>` (or `--overlay '{"pool":"..."}'`, default from `routing.pool
 `hybrid` (OpenCode, Copilot) · `auto` (every ready slot), or pass `--agent <name>` (`claude`, `codex`, `gemini`,
 `opencode`, `copilot`, `pi`) to pin one agent while still rotating across its ready profiles. Tools
 are on by default; `"tools":false` turns them off (enforcement differs per agent, see Safety). Batches, retries, remote
-hosts and reviews: `claude-code agents ask -h` and [`rules/agent.md`](rules/agent.md). Examples:
+hosts and reviews: `claude-code agents dispatch -h` and [`rules/agent.md`](rules/agent.md). Examples:
 [`skills/subagent-workflows/references/agent-verbs.md`](skills/subagent-workflows/references/agent-verbs.md).
 In-session fan-out:
 [`rules/workflow-tree.md`](rules/workflow-tree.md) → Workflow.
@@ -112,7 +112,7 @@ For Git and commit-message rules, see [`rules/workflow-tree.md`](rules/workflow-
 | `claude-code vault get --key --secret` (the vault master key) | Ask in main; blocked in a leaf | main, leaves |
 | `kubectl` or `oc` `exec`, `delete`, `oc rsh` on a production or unknown context | Ask in main; blocked in a leaf | main, leaves |
 | `make audit`, `make install`, `make format` inside this repository | Blocked for a leaf; `make lint` stays open to all | leaves |
-| `agents ask` overlay `"tools":false` or `"noTools":true` | Tools off: claude and opencode launch none, copilot rejects every request, codex keeps a read-only sandbox shell; gemini is only told not to use tools | dispatched agents |
+| `agents dispatch` overlay `"tools":false` or `"noTools":true` | Tools off: claude and opencode launch none, copilot rejects every request, codex keeps a read-only sandbox shell; gemini is only told not to use tools | dispatched agents |
 | Unsetting or overriding the `HARNESS_DISPATCH_*` variables | Blocked, so a nested dispatch keeps its limits | leaves |
 | Writing `settings.json` from Bash or a leaf | Blocked | main (Bash) and leaves |
 

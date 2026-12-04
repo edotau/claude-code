@@ -144,7 +144,7 @@ type answer struct {
 	Probabilities map[string]float64 `json:"probabilities"`
 }
 
-// Agents is the fixed list the agent question picks from: the agent ids `agents ask --agent` accepts.
+// Agents is the fixed list the agent question picks from: the agent ids `agents dispatch --agent` accepts.
 var Agents = []string{"claude", "codex", "copilot", "gemini", "opencode"}
 
 const agentQuestion = `{"type":"choice","instructions":"Pick the agent type best suited to this coding-agent task by vendor strength.","criteria":{` +

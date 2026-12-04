@@ -468,8 +468,8 @@ type leafScan struct {
 	seenBrief         bool
 	asks              []askCall // the non-denied launching calls: time and command, to tie a polled record to its ask
 	askCmds           map[string]string
-	askTimes          []time.Time     // when each launching (ask|dispatch) call was made, to find its dispatch record
-	askCalls          map[string]bool // tool_use ids of Bash calls that ran an ask, dispatch or result
+	askTimes          []time.Time     // when each launching dispatch call was made, to find its dispatch record
+	askCalls          map[string]bool // tool_use ids of Bash calls that ran dispatch or result
 	reviewCalls       map[string]bool // tool_use ids of `<agent> review` calls: a receipt only, never a job to wait on
 	ids               []string        // dispatch ids those calls' own results printed, in order: the leaf's jobs
 	ranOn, handedBack bool

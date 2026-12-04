@@ -79,7 +79,7 @@ type Activity struct {
 	Text string    `json:"text,omitempty"`
 }
 
-// Dispatch is one `claude-code agents ask` a relay subagent launched, read from state/harness/dispatch/<id>.json.
+// Dispatch is one `claude-code agents dispatch` a relay subagent launched, read from state/harness/dispatch/<id>.json.
 type Dispatch struct {
 	total          subtreeTotal
 	ID             string    `json:"id"`

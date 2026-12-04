@@ -260,7 +260,7 @@ func leafEnv(t *testing.T, toolResults ...string) string {
 // askCallLine is an assistant line whose Bash call id runs an ask: only its results can name the leaf's jobs.
 func askCallLine(id string) string {
 	line, _ := json.Marshal(map[string]any{"type": "assistant", "message": map[string]any{"content": []map[string]any{
-		{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]any{"command": `claude-code agents ask --agent codex "x"`}}}}})
+		{"type": "tool_use", "id": id, "name": "Bash", "input": map[string]any{"command": `claude-code agents dispatch --agent codex "x"`}}}}})
 	return string(line) + "\n"
 }
 
@@ -436,7 +436,7 @@ func gatedLeafTx(t *testing.T, brief string, toolResults ...string) *core.Input 
 // leafTx is gatedLeafTx for any subagent type.
 func leafTx(t *testing.T, agentType, brief string, toolResults ...string) *core.Input {
 	t.Helper()
-	command := `claude-code agents ask --agent codex "x"`
+	command := `claude-code agents dispatch --agent codex "x"`
 	if len(toolResults) == 1 && toolResults[0] == "ls output" {
 		command = "ls"
 	}
@@ -477,7 +477,7 @@ func leafTxCmd(t *testing.T, agentType, command, brief string, toolResults ...st
 func TestRanOnReceiptFromResultFollow(t *testing.T) {
 	const receipt = "ask: ran on codex · gpt-5 · profile x\nresult"
 	for command, wantNote := range map[string]bool{
-		"claude-code agents result -f job1": false, "claude-code agents result job1": false, "rtk claude-code agents ask --agent codex x": false, "claude-code agents tail -f job1": true,
+		"claude-code agents result -f job1": false, "claude-code agents result job1": false, "rtk claude-code agents dispatch --agent codex x": false, "claude-code agents tail -f job1": true,
 	} {
 		in := leafTxCmd(t, "codex", command, "Objective: x\nAgent: codex\n", receipt+"\nask: dispatch "+leafJob)
 		writeDispatch(t, leafJob, record(leafJob, "ok", 0))
@@ -806,7 +806,7 @@ func timedLeafTx(t *testing.T, at time.Time, result string) *core.Input {
 	}
 	brief, _ := json.Marshal(map[string]any{"type": "user", "timestamp": at.Add(-time.Minute), "message": map[string]any{"content": "Objective: x\nAgent: codex\n"}})
 	call, _ := json.Marshal(map[string]any{"type": "assistant", "timestamp": at, "message": map[string]any{"content": []map[string]any{
-		{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]any{"command": `claude-code agents ask --agent codex "x"`}}}}})
+		{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": map[string]any{"command": `claude-code agents dispatch --agent codex "x"`}}}}})
 	res, _ := json.Marshal(map[string]any{"type": "user", "message": map[string]any{"content": []map[string]any{
 		{"type": "tool_result", "tool_use_id": "toolu_1", "content": result}}}})
 	tx := filepath.Join(dir, "agent-a1.jsonl")
@@ -1095,7 +1095,7 @@ func TestHandbackIgnoresForeignDispatches(t *testing.T) {
 				return msg("user", at, []map[string]any{{"type": "tool_result", "tool_use_id": id, "content": text}})
 			}
 			body := msg("user", at.Add(-time.Minute), "Objective: x\nAgent: opencode\n") +
-				call("t1", `claude-code agents ask --agent opencode "x"`, at) + result("t1", bgNotice(bgOutputFile(t, "working\n")))
+				call("t1", `claude-code agents dispatch --agent opencode "x"`, at) + result("t1", bgNotice(bgOutputFile(t, "working\n")))
 			if list {
 				body += call("t2", "claude-code agents status --format json", at.Add(2*time.Minute)) + result("t2", listing)
 			}

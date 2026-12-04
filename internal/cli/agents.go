@@ -48,7 +48,6 @@ func agentsSpec() *helptext.Node {
 		"format":   {Flags: []helptext.Flag{flag("path"), boolFlag("dry-run")}},
 		"lint":     {Flags: []helptext.Flag{formatFlag(), boolFlag("recursive")}},
 		"list":     {Flags: []helptext.Flag{flag("host"), formatFlag()}},
-		"ask":      {Flags: ask.CompletionFlags()},
 		"dispatch": {Flags: ask.CompletionFlags()},
 		"send":     {Flags: []helptext.Flag{flag("format"), flag("timeout")}},
 		"msg": {Flags: []helptext.Flag{flag("from"), flag("file"), flag("format"), boolFlag("ask"), boolFlag("tui"),
@@ -105,7 +104,6 @@ var agentsPage = helptext.Page{
 		"and sync the roster into their homes.",
 	Commands: [][2]string{
 		{"list", "list each agent, its availability and honored fields; --format json"},
-		{"ask", "deprecated: use dispatch; still accepts one-shot tasks and flags"},
 		{"dispatch", "run a typed pipeline/brief file, -- task or stdin (-); --format json = envelope"},
 		{"sync", "project agents/ + CLAUDE.md into every agent home; link skills"},
 		{"tree", "live tree of sessions, subagents and active dispatches; --jobs"},
@@ -160,7 +158,7 @@ var agentsSubPages = map[string][3]string{
 		"the tracked files under each --path, and nothing else. Refuses no --path, an untracked or symlinked file, and a " +
 		"file a live session or leaf holds. --dry-run lists what would change.",
 		"Exit 0 fixed or clean, 1 skipped file, missing tool or failed fixer, 2 usage."},
-	"send": {"send <id> <task | -> [flags]", "Send one user turn to a live claude or gemini session (ask --agent <a> " +
+	"send": {"send <id> <task | -> [flags]", "Send one user turn to a live claude or gemini session (dispatch --agent <a> " +
 		"--live), or wait for a running dispatch then resume its session on any agent as a new child dispatch; exits on its result. One turn at a time per live session."},
 	"msg": {"msg [@name|'#name'] [<text | ->] [flags]", "Message one agent or Claude session (@gemini, @claude-79) or a " +
 		"named room ('#design'), and read what was sent. With text (or --file) it sends to the target; with a target " +
@@ -215,17 +213,15 @@ func cmdAgents(args []string) int {
 	if run := agentsVerbs[args[0]]; run != nil {
 		return run(args[1:])
 	}
+	if args[0] == "ask" {
+		fmt.Fprintln(os.Stderr, "claude-code: agents ask is retired; use `claude-code agents dispatch` instead")
+		return 2
+	}
 	return unknownSub("agents", args[0], agentsPage)
 }
 
 // reapLost is the silent reap before an ask (tests swap it).
 var reapLost = func() { tree.Reap(false, io.Discard, io.Discard) }
-
-// cmdAgentsAsk keeps the old task syntax working; only stderr carries the deprecation note.
-func cmdAgentsAsk(args []string) int {
-	fmt.Fprintln(os.Stderr, "claude-code: agents ask is deprecated; use agents dispatch [flags] -- <task> instead")
-	return ask.Cmd(args)
-}
 
 func wireAsk() {
 	ask.Waves = cmdAgentsWaves
@@ -244,7 +240,7 @@ func cmdAgentsDispatch(args []string) int { return ask.DispatchCmd(args) }
 
 // agentsVerbs routes `agents <verb>` to its handler.
 var agentsVerbs = map[string]func([]string) int{
-	"list": cmdAgentsList, "ask": cmdAgentsAsk, "dispatch": cmdAgentsDispatch, "sync": cmdAgentsSync,
+	"list": cmdAgentsList, "dispatch": cmdAgentsDispatch, "sync": cmdAgentsSync,
 	"tree": cmdAgentsTree, "send": cmdAgentsSend, "msg": cmdAgentsMsg, "mcp": cmdAgentsMcp, "label": cmdAgentsLabel,
 	"codemode":  cmdAgentsCodemode,
 	"dashboard": cmdAgentsDashboard,
@@ -534,9 +530,9 @@ func cmdAgentsFind(args []string) int {
 	return inspect.Find(o)
 }
 
-// cmdAgentsWaves is `agents ask --waves <plan>`: the wave runner.
+// cmdAgentsWaves is `agents dispatch --waves <plan>`: the wave runner.
 func cmdAgentsWaves(args []string) int {
-	fs := helptext.NewFlagSet("agents ask --waves", helptext.Page{Usage: "claude-code agents ask --waves <plan> [flags]",
+	fs := helptext.NewFlagSet("agents dispatch --waves", helptext.Page{Usage: "claude-code agents dispatch --waves <plan> [flags]",
 		About: "Run a plan’s waves with observed verification and no commits; the shared route flags reach every leaf.",
 		Hint:  "Exit 0 passed, 1 failed wave, 2 usage or invalid plan,\n3 outside owned files or unattributed, 4 interrupted."})
 	timeout := fs.Duration("timeout", 0, "per-dispatch time limit (0 = the agent's default)")
@@ -668,7 +664,7 @@ func agentPage(name string) helptext.Page {
 	hint := ""
 	if s.CLI.ProviderVerb {
 		usage += "\nclaude-code " + name + " <provider> [-p NAME] [rest…]"
-		hint = "\nclaude-code agents ask --agent " + name + " --profile dev \"Explain this code\""
+		hint = "\nclaude-code agents dispatch --agent " + name + " --profile dev -- \"Explain this code\""
 	}
 	return helptext.Page{
 		Usage:    usage,
@@ -724,7 +720,7 @@ func newAgentFlags(name, verb string) *flag.FlagSet {
 	return helptext.NewFlagSet(name+" "+verb, agentSubPage(name, verb))
 }
 
-// retiredAgentVerbs are refused, not forwarded to the agent CLI; their jobs moved to agents verbs and ask --session.
+// retiredAgentVerbs are vendor-CLI verbs; their jobs moved to agents verbs and dispatch --session.
 var retiredAgentVerbs = []string{"ask", "explore", "resume", "status", "tail", "result", "cancel", "on", "off", "setup"}
 
 // retiredVerb is the retired verb args open with past the harness launch flags; else "" (a native flag stops it).
