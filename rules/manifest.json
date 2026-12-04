@@ -103,7 +103,7 @@
         "internal/cli/paths.go",
         "plans/**",
         "docs/templates/plan.md",
-        "skills/worktree-lanes/**"
+        "skills/codegraph/**"
       ]
     },
     "skills/review-loop/SKILL.md": {
@@ -116,25 +116,16 @@
         "commands/review.md"
       ]
     },
-    "skills/worktree-lanes/SKILL.md": {
+    "skills/codegraph/SKILL.md": {
       "tier": "recall",
       "scope": "global",
       "priority": 80,
       "paths": [
+        "internal/tools/codegraph/**",
+        "internal/core/graph/**",
         "internal/flow/lane/**",
         "internal/flow/coord/**",
-        "skills/worktree-lanes/**"
-      ]
-    },
-    "skills/memory-upkeep/SKILL.md": {
-      "tier": "recall",
-      "scope": "global",
-      "priority": 80,
-      "paths": [
-        "memory/**",
-        "internal/bank/**",
-        "skills/memory-upkeep/**",
-        "commands/memory.md"
+        "skills/codegraph/**"
       ]
     }
   },

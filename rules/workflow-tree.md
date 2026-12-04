@@ -5,7 +5,7 @@ paths:
   - "internal/platform/paths/**"
   - "internal/cli/paths.go"
   - "plans/**"
-  - "skills/worktree-lanes/**"
+  - "skills/codegraph/**"
 ---
 
 # Workflow, Plans, and Worktree Lanes

@@ -35,7 +35,7 @@ Read each reference when the step requires it:
 - `docs/reference/layers.md` — 14-layer downward import rules (`internal/assets/layers.toml`) and `graph check`.
 - `rules/codegraph.md` — `claude-code graph` verbs, confidence tiers, and MCP tools.
 - `rules/workflow-tree.md` — scope tiers, `graph split` waves, and worktree lane merge train.
-- `skills/worktree-lanes/SKILL.md` — lane creation, seeding, readiness gate, and speculative merge train.
+- `skills/codegraph/SKILL.md` — `claude-code graph` partitioning, layer checks, and wave-ordered lanes.
 
 ## Hands off to
 

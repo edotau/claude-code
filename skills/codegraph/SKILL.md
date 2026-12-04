@@ -1,9 +1,10 @@
 ---
-name: worktree-lanes
+name: codegraph
 description: >-
-  Partition scope into wave-ordered parts with claude-code graph split, create isolated git worktree lanes with
-  reflink-seeded caches, run the lane readiness gate, and land via the lock-free speculative merge train. Use when
-  dispatching parallel worktrees, isolating task edits in a lane, or landing lane commits.
+  Use claude-code graph (sync, check, impact, dependents, callers, split, readme, serve --mcp) to map blast radius,
+  verify downward layer rules, partition scope into wave-ordered parts (intra_wave_edges: 0), and feed parallel
+  worktree lanes and the speculative merge train. Use when inspecting repo structure, checking layers, splitting work
+  into waves, or verifying graph-driven lane readiness.
 schema: 1
 inputs:
   lane:
@@ -33,13 +34,15 @@ uses:
 metadata:
   scope: global
   paths:
+    - "internal/tools/codegraph/**"
+    - "internal/core/graph/**"
     - "internal/flow/lane/**"
     - "internal/flow/coord/**"
-    - "skills/worktree-lanes/**"
+    - "skills/codegraph/**"
   version: "1.0.0"
 ---
 
-# Worktree Lanes and Speculative Merge Train
+# Codegraph and Wave-Ordered Lanes
 
 Isolate edits inside linked worktrees under `~/worktrees/<repo>/<lane>`, verify readiness with `go build` and `go vet`,
 and land lock-free through `internal/flow/lane` using atomic git-ref compare-and-swap (`refs/lanes/<lane>/{landed,ejected}`)
