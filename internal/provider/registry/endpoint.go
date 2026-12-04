@@ -12,12 +12,14 @@ import (
 // Endpoint is the one upstream base URL definition: host fills the template, then the wire_paths suffix is added.
 func Endpoint(r route.Resolved, provider ProviderSpec, profile ProfileSpec) (string, error) {
 	template, host := baseTemplate(r, provider, profile)
-	base := strings.ReplaceAll(template, "{host}", host)
-	if base == "" || strings.Contains(base, "{") {
-		return "", fmt.Errorf("no usable base URL for %s", r.Login)
+	if strings.Contains(template, "{host}") && host == "" {
+		return "", fmt.Errorf("no workspace host for %s", r.Login)
 	}
-	if _, err := url.Parse(base); err != nil {
-		return "", fmt.Errorf("invalid base URL for %s", r.Login)
+	base := strings.ReplaceAll(template, "{host}", host)
+	u, err := url.Parse(base)
+	if base == "" || strings.Contains(base, "{") || err != nil || u.Host == "" ||
+		(u.Scheme != "https" && u.Scheme != "http") {
+		return "", fmt.Errorf("no usable base URL for %s", r.Login)
 	}
 	base = strings.TrimRight(base, "/")
 	if suffix := wirePath(provider, r.Wire); suffix != "" && !strings.HasSuffix(base, suffix) {
@@ -32,7 +34,8 @@ func baseTemplate(r route.Resolved, provider ProviderSpec, profile ProfileSpec) 
 	if r.Endpoint != "" {
 		return r.Endpoint, host
 	}
-	if profile.BaseURL != "" && !bareHost(profile.BaseURL) {
+	// A bare-host profile base fills a {host} template (an imported workspace); otherwise it is the endpoint.
+	if profile.BaseURL != "" && !(bareHost(profile.BaseURL) && strings.Contains(provider.BaseURL, "{host}")) {
 		return profile.BaseURL, host
 	}
 	if profile.BaseURL != "" {
