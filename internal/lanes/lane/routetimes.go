@@ -53,7 +53,9 @@ func AppendRouteTime(route string, files int, wall time.Duration) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	if err := migrateRouteHeader(file); err != nil {
+	row := fmt.Sprintf("| %s | %s | %d | %s | %.2f |\n", time.Now().Format("2006-01-02"), route, files,
+		wall.Round(time.Second), LoadFactor(context.Background()))
+	if migrated, err := migrateRouteHeader(file, row); migrated || err != nil {
 		return err
 	}
 	f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
@@ -66,28 +68,31 @@ func AppendRouteTime(route string, files int, wall time.Duration) error {
 			return err
 		}
 	}
-	_, err = fmt.Fprintf(f, "| %s | %s | %d | %s | %.2f |\n", time.Now().Format("2006-01-02"), route, files,
-		wall.Round(time.Second), LoadFactor(context.Background()))
+	_, err = f.WriteString(row)
 	return err
 }
 
 // oldRouteTableHead is the four-column table head written before the load column existed.
 const oldRouteTableHead = "| date | route | files | wall |\n| --- | --- | --- | --- |\n"
 
-// migrateRouteHeader widens an existing file's four-column table head to five so renderers keep the load cell.
-func migrateRouteHeader(file string) error {
+// migrateRouteHeader widens a four-column head to five plus row in one atomic replace; reports whether it rewrote.
+func migrateRouteHeader(file, row string) (bool, error) {
 	raw, err := os.ReadFile(file)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil
+			return false, nil
 		}
-		return err
+		return false, err
 	}
 	if !strings.Contains(string(raw), oldRouteTableHead) {
-		return nil
+		return false, nil
 	}
 	newHead := "| date | route | files | wall | load |\n| --- | --- | --- | --- | --- |\n"
-	return os.WriteFile(file, []byte(strings.Replace(string(raw), oldRouteTableHead, newHead, 1)), 0o600)
+	body := strings.Replace(string(raw), oldRouteTableHead, newHead, 1)
+	if !strings.HasSuffix(body, "\n") {
+		body += "\n"
+	}
+	return true, paths.AtomicWrite(file, []byte(body+row), 0o600)
 }
 
 // LoadFactor is one-minute load per CPU, at least 1 (an idle machine does not shorten an estimate); 1 when unknown.
