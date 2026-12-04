@@ -20,6 +20,8 @@ func (g *Registry) Bind(ability subagents.Ability, via subagents.Via, r route.Re
 		plan.Reason = fmt.Sprintf("unknown ability %q", ability)
 	case via == subagents.ViaHarness:
 		g.bindHarness(&plan, r)
+	case via == subagents.ViaPi:
+		g.bindPi(&plan, r)
 	case via == subagents.ViaNative:
 		g.bindNative(&plan, r.Agent, r)
 	case route.AgentID(via).Valid():
@@ -28,6 +30,14 @@ func (g *Registry) Bind(ability subagents.Ability, via subagents.Via, r route.Re
 		plan.Reason = fmt.Sprintf("unknown agent %q; %s", via, g.whoCan(ability, r))
 	}
 	return plan
+}
+
+func (g *Registry) bindPi(p *subagents.AbilityPlan, r route.Resolved) {
+	if p.Ability != subagents.AbilityCodeMode && p.Ability != subagents.AbilityCodeOnly {
+		p.Reason = fmt.Sprintf("pi provides code_mode/code_only only, not %s; %s", p.Ability, g.whoCan(p.Ability, r))
+		return
+	}
+	g.bindHarness(p, r)
 }
 
 func (g *Registry) bindHarness(p *subagents.AbilityPlan, r route.Resolved) {

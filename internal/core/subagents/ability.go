@@ -24,11 +24,12 @@ type Via string
 const (
 	ViaHarness Via = "harness"
 	ViaNative  Via = "native"
+	ViaPi      Via = "pi"
 )
 
-// IsValid reports an explicit implementation selector; pi is a runner, not a named agent.
+// IsValid reports an explicit implementation selector (harness, native, pi, or a named agent).
 func (v Via) IsValid() bool {
-	return v == ViaHarness || v == ViaNative || route.AgentID(v).Valid()
+	return v == ViaHarness || v == ViaNative || v == ViaPi || route.AgentID(v).Valid()
 }
 
 // SwitchKind names how a driver applies a native feature to one launch.
