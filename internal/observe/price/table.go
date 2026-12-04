@@ -28,16 +28,13 @@ func NewTable(rows []meter.PriceRow) *Table {
 	return &Table{rows: copyRows}
 }
 
-// LoadJSON validates a PriceRow array with RFC3339 dates; an omitted date is effective from the zero time.
+// LoadJSON validates a PriceRow array or versioned {schema, rows} document with RFC3339 dates.
 func LoadJSON(data []byte) (*Table, error) {
-	data = bytes.TrimSpace(data)
-	if len(data) == 0 || data[0] != '[' {
-		return nil, errors.New("price table: expected a JSON array")
+	rowsJSON, err := unwrapRowsArray(data)
+	if err != nil {
+		return nil, err
 	}
-	if !json.Valid(data) {
-		return nil, errors.New("price table: invalid JSON")
-	}
-	rows, err := decodeRows(data)
+	rows, err := decodeRows(rowsJSON)
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +55,34 @@ func LoadJSON(data []byte) (*Table, error) {
 		seen[key] = true
 	}
 	return t, nil
+}
+
+func unwrapRowsArray(data []byte) ([]byte, error) {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || !json.Valid(data) {
+		return nil, errors.New("price table: invalid JSON")
+	}
+	if data[0] == '[' {
+		return data, nil
+	}
+	if data[0] != '{' {
+		return nil, errors.New("price table: expected a JSON array or object")
+	}
+	var doc struct {
+		Schema int             `json:"schema"`
+		Rows   json.RawMessage `json:"rows"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("price table: %w", err)
+	}
+	if doc.Schema != 0 && doc.Schema != 1 {
+		return nil, fmt.Errorf("price table: unsupported schema %d", doc.Schema)
+	}
+	rows := bytes.TrimSpace(doc.Rows)
+	if len(rows) == 0 || rows[0] != '[' {
+		return nil, errors.New("price table: expected rows array")
+	}
+	return rows, nil
 }
 
 // Lookup prefers a provider-specific row over a wildcard, then the latest EffectiveFrom <= at.
