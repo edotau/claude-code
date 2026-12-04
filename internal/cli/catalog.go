@@ -261,8 +261,7 @@ func agyProfiles(reg *providers.Registry, profile string) ([]*providers.Provider
 	return out, nil
 }
 
-// agyCatalogRows lists ps' agy rows, refused last; ALSO_ON reads every Databricks
-// profile's cache; the error names unlistable profiles.
+// agyCatalogRows lists ps' agy rows, refused last; ALSO_ON reads all profiles' caches; errors name unlistable ones.
 func agyCatalogRows(ctx context.Context, reg *providers.Registry, ps []*providers.Provider) ([]agyRow, error) {
 	all, _ := agyProfiles(reg, "all")
 	for _, p := range ps {
@@ -295,8 +294,7 @@ func agyCatalogRows(ctx context.Context, reg *providers.Registry, ps []*provider
 	return rows, errors.Join(errs...)
 }
 
-// agyListing is p's agy models from the served cache (cold selected profile:
-// listed live first); only a selected (warm) profile reports errors.
+// agyListing is p's cached agy models (cold selected: listed live first); only a warm profile reports errors.
 func agyListing(ctx context.Context, p *providers.Provider, warm bool) ([]gemini.AgyModel, error) {
 	list, _ := gemini.AgyModels(ctx, p, false)
 	if len(list) > 0 || !warm {
