@@ -2,6 +2,7 @@
 package mask
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -17,16 +18,19 @@ import (
 // ModuleName identifies the output masking hook module.
 const ModuleName = "mask"
 
-// DefaultTimeout is the tight request deadline for <StateDir>/mask.sock calls.
+// DefaultTimeout is the shared deadline for all <StateDir>/mask.sock calls of one Handle pass.
 const DefaultTimeout = 250 * time.Millisecond
 
 const maskSocketName = "mask.sock"
+
+// maxRemoteBudget bounds all mask.sock calls of one Handle pass combined, under the engine's 500ms handler budget.
+const maxRemoteBudget = 300 * time.Millisecond
 
 // Options configures the PostToolUse and Stop secret-masking hook handler.
 type Options struct {
 	StateDir string             // state root for mask.sock; defaults to paths.StateDir()
 	SockPath string             // explicit unix socket path; defaults to <StateDir>/mask.sock
-	Timeout  time.Duration      // socket request timeout; defaults to DefaultTimeout (250ms)
+	Timeout  time.Duration      // shared socket budget per pass; defaults to 250ms, capped at 300ms
 	Values   []string           // optional literal values for the local fallback scrubber
 	Client   *redact.MaskClient // optional preconfigured mask socket client
 	Scrubber *redact.Scrubber   // optional preconfigured local fallback scrubber
@@ -85,7 +89,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if in.Event != "" && in.Event != event.PostToolUse && in.Event != event.Stop {
 		return allow, nil
 	}
-	maskedOutput, count := h.maskInput(ctx, in)
+	m := h.newMasker(ctx)
+	defer m.cancel()
+	maskedOutput, count := m.maskInput(in)
 	if count <= 0 || maskedOutput == "" {
 		return allow, nil
 	}
@@ -97,27 +103,41 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	}, nil
 }
 
-func (h *handler) maskInput(ctx context.Context, in event.HookInput) (string, int) {
+// masker is one Handle pass; every mask.sock call shares remoteCtx so the whole pass fits one remote budget.
+type masker struct {
+	h         *handler
+	remoteCtx context.Context
+	cancel    context.CancelFunc
+	remoteOff bool // set after the first remote failure so later leaves skip the socket and use local masking
+}
+
+// newMasker caps the shared remote budget at maxRemoteBudget, well inside the engine's 500ms handler deadline.
+func (h *handler) newMasker(ctx context.Context) *masker {
+	rctx, cancel := context.WithTimeout(ctx, min(h.timeout, maxRemoteBudget))
+	return &masker{h: h, remoteCtx: rctx, cancel: cancel, remoteOff: h.client == nil}
+}
+
+func (m *masker) maskInput(in event.HookInput) (string, int) {
 	if in.ToolResponse != nil {
-		return h.maskResponseValue(ctx, in.ToolResponse)
+		return m.maskResponseValue(in.ToolResponse)
 	}
 	text := extractStopText(in)
 	if text == "" {
 		return "", 0
 	}
-	return h.maskText(ctx, text)
+	return m.maskText(text)
 }
 
-func (h *handler) maskResponseValue(ctx context.Context, val any) (string, int) {
+func (m *masker) maskResponseValue(val any) (string, int) {
 	switch v := val.(type) {
 	case string:
-		return h.maskText(ctx, v)
+		return m.maskText(v)
 	case []byte:
-		return h.maskText(ctx, string(v))
+		return m.maskText(string(v))
 	case json.RawMessage:
-		return h.maskText(ctx, string(v))
+		return m.maskText(string(v))
 	default:
-		cleaned, count := h.maskStructured(ctx, val)
+		cleaned, count := m.maskStructured(val)
 		if count <= 0 {
 			return "", 0
 		}
@@ -132,74 +152,106 @@ func (h *handler) maskResponseValue(ctx context.Context, val any) (string, int) 
 	}
 }
 
-func (h *handler) maskStructured(ctx context.Context, val any) (any, int) {
+// maskStructured recurses into strings, maps and slices; JSON scalars keep their original type untouched.
+func (m *masker) maskStructured(val any) (any, int) {
 	switch v := val.(type) {
 	case string:
-		return h.maskText(ctx, v)
+		return m.maskText(v)
 	case map[string]any:
-		return h.maskMap(ctx, v)
+		return m.maskMap(v)
 	case []any:
-		return h.maskSlice(ctx, v)
+		return m.maskSlice(v)
+	case nil, bool, float64, float32, int, int64, int32, uint, uint64, uint32, json.Number:
+		return val, 0
 	default:
-		raw, err := json.Marshal(val)
-		if err != nil {
-			return val, 0
-		}
-		return h.maskText(ctx, string(raw))
+		return m.maskGeneric(val)
 	}
 }
 
-func (h *handler) maskMap(ctx context.Context, m map[string]any) (map[string]any, int) {
-	out := make(map[string]any, len(m))
+// maskGeneric round-trips an unknown Go value through JSON so its strings are masked and scalars keep JSON types.
+func (m *masker) maskGeneric(val any) (any, int) {
+	raw, err := json.Marshal(val)
+	if err != nil {
+		return val, 0
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var generic any
+	if dec.Decode(&generic) != nil {
+		return val, 0
+	}
+	switch generic.(type) {
+	case string, map[string]any, []any:
+		cleaned, count := m.maskStructured(generic)
+		if count <= 0 {
+			return val, 0
+		}
+		return cleaned, count
+	default:
+		return val, 0
+	}
+}
+
+func (m *masker) maskMap(in map[string]any) (map[string]any, int) {
+	out := make(map[string]any, len(in))
 	total := 0
-	for k, v := range m {
-		maskedVal, count := h.maskStructured(ctx, v)
+	for k, v := range in {
+		maskedVal, count := m.maskStructured(v)
 		out[k] = maskedVal
 		total += count
 	}
 	return out, total
 }
 
-func (h *handler) maskSlice(ctx context.Context, items []any) ([]any, int) {
+func (m *masker) maskSlice(items []any) ([]any, int) {
 	out := make([]any, len(items))
 	total := 0
 	for i, item := range items {
-		maskedVal, count := h.maskStructured(ctx, item)
+		maskedVal, count := m.maskStructured(item)
 		out[i] = maskedVal
 		total += count
 	}
 	return out, total
 }
 
-// maskText queries mask.sock with a tight timeout and always runs the local scrubber as fallback.
-func (h *handler) maskText(ctx context.Context, text string) (string, int) {
+// maskText scrubs locally first so the sanitized fallback exists before any socket call can stall.
+func (m *masker) maskText(text string) (string, int) {
 	if text == "" {
 		return "", 0
 	}
-	current := text
-	masked := 0
-	if h.client != nil {
-		reqCtx, cancel := context.WithTimeout(ctx, h.timeout)
-		res, err := h.client.Mask(reqCtx, current)
-		cancel()
-		if err == nil && res.Masked > 0 {
-			current = res.Text
-			masked += res.Masked
+	current, masked := text, 0
+	if s := m.h.scrubber; s != nil {
+		if hits := s.MatchCount(current); hits > 0 {
+			current, masked = s.String(current), hits
 		}
 	}
-	if h.scrubber != nil {
-		if localHits := h.scrubber.MatchCount(current); localHits > 0 {
-			current = h.scrubber.String(current)
-			masked += localHits
-		}
+	if remote, hits := m.remoteMask(current); hits > 0 {
+		current, masked = remote, masked+hits
 	}
-	if masked == 0 && current == text {
-		return text, 0
-	}
-	if masked == 0 {
+	if masked == 0 && current != text {
 		masked = 1
 	}
 	return current, masked
+}
+
+// remoteMask asks mask.sock for vault-aware masking of already-scrubbed text; any failure disables later calls.
+func (m *masker) remoteMask(text string) (string, int) {
+	if m.remoteOff || m.remoteCtx.Err() != nil {
+		return text, 0
+	}
+	res, err := m.h.client.Mask(m.remoteCtx, text)
+	if err != nil {
+		m.remoteOff = true
+		return text, 0
+	}
+	if res.Masked <= 0 {
+		return text, 0
+	}
+	// Re-scrub the remote reply so a misbehaving socket cannot reintroduce a locally known secret.
+	if s := m.h.scrubber; s != nil {
+		return s.String(res.Text), res.Masked
+	}
+	return res.Text, res.Masked
 }
 
 func extractStopText(in event.HookInput) string {

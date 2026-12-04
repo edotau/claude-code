@@ -114,7 +114,7 @@ func OpenReadOnly(ctx context.Context, dbPath, logPath string) (*Store, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	db, err := sqlite.OpenReadOnly(dbPath)
+	db, err := sqlite.OpenReadOnlyContext(ctx, dbPath)
 	if err != nil {
 		return nil, err
 	}

@@ -49,7 +49,7 @@ func Read(ctx context.Context, stateDir string) State {
 	return ReadState(ctx, ReadOptions{StateDir: stateDir})
 }
 
-// ReadState reads today's spend via ledger.OpenReadOnly and proxy liveness via proc.Alive.
+// ReadState reads today's spend and proxy liveness; every probe shares one ReadBudget deadline.
 func ReadState(ctx context.Context, opts ReadOptions) State {
 	if ctx == nil {
 		ctx = context.Background()
@@ -68,9 +68,12 @@ func ReadState(ctx context.Context, opts ReadOptions) State {
 		now = now.UTC()
 	}
 
+	// The proxy probe runs beside the ledger read so a contended database cannot starve it of the shared budget.
+	proxy := make(chan ProxyState, 1)
+	go func() { proxy <- readProxyState(ctx, stateDir, opts.ProxyPath) }()
 	var st State
 	st.TodayUsage, st.TodaySpend, st.HasLedger = readTodaySpend(ctx, stateDir, opts.DBPath, now)
-	st.Proxy = readProxyState(stateDir, opts.ProxyPath)
+	st.Proxy = <-proxy
 	return st
 }
 
@@ -105,7 +108,7 @@ type proxyRuntimeDoc struct {
 	Port int `json:"port,omitempty"`
 }
 
-func readProxyState(stateDir, explicitProxy string) ProxyState {
+func readProxyState(ctx context.Context, stateDir, explicitProxy string) ProxyState {
 	proxyPath := resolveExistingFile(explicitProxy,
 		filepath.Join(stateDir, "harness", "proxy.json"),
 		filepath.Join(stateDir, "proxy.json"),
@@ -121,7 +124,7 @@ func readProxyState(stateDir, explicitProxy string) ProxyState {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return ProxyState{Present: true, Alive: false, Status: "down"}
 	}
-	alive := proc.Alive(doc.PID, doc.Start)
+	alive := proc.AliveContext(ctx, doc.PID, doc.Start)
 	status := "down"
 	if alive {
 		status = "up"

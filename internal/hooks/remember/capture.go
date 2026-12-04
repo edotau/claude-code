@@ -73,13 +73,12 @@ func (h *handler) capture(in event.HookInput) (int, error) {
 	_, repo := repoOf(in.CWD)
 	file := h.memState(candidatesFile)
 	known := tailText(file, candidatesTail)
-	at := h.opts.Now().UTC().Format("2006-01-02T15:04:05Z")
+	base := learning{At: h.opts.Now().UTC().Format("2006-01-02T15:04:05Z"), Event: string(in.Event),
+		Session: in.SessionID, Repo: repo}
 	added := 0
 	for _, text := range texts {
 		for _, m := range tagLine.FindAllStringSubmatch(text, -1) {
-			row := learning{At: at, Event: string(in.Event), Session: in.SessionID, Repo: repo, Tag: m[1],
-				Text: textx.Truncate(strings.TrimSpace(strings.Trim(m[2], "* \t")), maxLearning)}
-			row.Hash = fsx.SHA256Bytes([]byte(row.Tag + "\x00" + row.Text))[:16]
+			row := h.candidate(base, m[1], m[2])
 			if len(row.Text) < 3 || strings.Contains(known, `"hash":"`+row.Hash+`"`) {
 				continue
 			}
@@ -87,7 +86,7 @@ func (h *handler) capture(in event.HookInput) (int, error) {
 			if err != nil {
 				return added, err
 			}
-			if err := fsx.AppendLine(file, line, 0o644); err != nil {
+			if err := appendPrivate(file, line); err != nil {
 				return added, err
 			}
 			known += string(line)
@@ -95,6 +94,23 @@ func (h *handler) capture(in event.HookInput) (int, error) {
 		}
 	}
 	return added, nil
+}
+
+// candidate builds one row; scrubbing precedes truncation and hashing so no raw secret reaches disk or the hash.
+func (h *handler) candidate(base learning, tag, raw string) learning {
+	text := h.opts.Scrubber.String(strings.TrimSpace(strings.Trim(raw, "* \t")))
+	base.Tag = tag
+	base.Text = textx.Truncate(text, maxLearning)
+	base.Hash = fsx.SHA256Bytes([]byte(base.Tag + "\x00" + base.Text))[:16]
+	return base
+}
+
+// appendPrivate appends one line at 0600 and tightens a file created earlier with wider permissions.
+func appendPrivate(file string, line []byte) error {
+	if err := fsx.AppendLine(file, line, 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(file, 0o600)
 }
 
 // assistantTexts returns assistant text from the transcript tail; lastTurn keeps only text after the last user prompt.

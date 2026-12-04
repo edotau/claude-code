@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/redact"
 )
 
 // Defaults for the zero fields of Options.
@@ -32,16 +33,17 @@ const (
 
 // Options configures the module; zero fields take the defaults and the harness memory and state paths.
 type Options struct {
-	MemoryDir       string         // notes directory; default <ConfigDir>/memory
-	DBPath          string         // bank database; default <StateDir>/memory/memory.db
-	StateDir        string         // harness state root; candidates.jsonl and meditate.json live under memory/
-	MaxBytes        int            // byte budget for one injected recall block; default 3000
-	IndexBytes      int            // byte budget for the SessionStart MEMORY.md excerpt; default 4000
-	IndexRows       int            // MEMORY.md row cap passed to WriteIndex; 0 keeps every row
-	Limit           int            // most hits per prompt recall; default 5
-	MeditateEvery   time.Duration  // meditate interval; default 24h
-	MeditateTimeout time.Duration  // upper bound on one meditate pass; default 3s
-	Resolver        graph.Resolver // optional codegraph resolver for stale code citations; nil checks note links only
+	MemoryDir       string           // notes directory; default <ConfigDir>/memory
+	DBPath          string           // bank database; default <StateDir>/memory/memory.db
+	StateDir        string           // harness state root; candidates.jsonl and meditate.json live under memory/
+	MaxBytes        int              // byte budget for one injected recall block; default 3000
+	IndexBytes      int              // byte budget for the SessionStart MEMORY.md excerpt; default 4000
+	IndexRows       int              // MEMORY.md row cap passed to WriteIndex; 0 keeps every row
+	Limit           int              // most hits per prompt recall; default 5
+	MeditateEvery   time.Duration    // meditate interval; default 24h
+	MeditateTimeout time.Duration    // upper bound on one meditate pass; default 3s
+	Resolver        graph.Resolver   // optional codegraph resolver for stale code citations; nil checks note links only
+	Scrubber        *redact.Scrubber // optional vault-aware scrubber for captured text; default masks built-in tokens
 	Now             func() time.Time
 }
 
@@ -52,7 +54,11 @@ type handler struct {
 
 // New returns the remember hook module with defaults filled in.
 func New(opts Options) event.HookHandler {
-	return &handler{opts: withDefaults(opts)}
+	o := withDefaults(opts)
+	if o.Scrubber == nil {
+		o.Scrubber = redact.NewScrubber()
+	}
+	return &handler{opts: o}
 }
 
 // withDefaults fills zero option fields.

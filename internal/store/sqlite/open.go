@@ -2,11 +2,13 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"time"
 
 	_ "modernc.org/sqlite"
 )
@@ -58,20 +60,36 @@ func OpenMemory() (*sql.DB, error) {
 
 // OpenReadOnly opens an existing database read-only; it never creates a file.
 func OpenReadOnly(path string) (*sql.DB, error) {
+	return OpenReadOnlyContext(context.Background(), path)
+}
+
+// OpenReadOnlyContext is OpenReadOnly with ping and busy waits bounded by ctx's deadline, for latency-capped readers.
+func OpenReadOnlyContext(ctx context.Context, path string) (*sql.DB, error) {
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("sqlite: stat %s: %w", path, err)
 	}
-	dsn := fileDSN(path, "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	dsn := fileDSN(path, fmt.Sprintf("mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(%d)&_pragma=foreign_keys(1)",
+		busyTimeoutMS(ctx)))
 	db, err := sql.Open(driverName, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open %s: %w", path, err)
 	}
 	db.SetMaxOpenConns(4)
-	if err := db.Ping(); err != nil {
+	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("sqlite: ping %s: %w", path, err)
 	}
 	return db, nil
+}
+
+// busyTimeoutMS caps the 5s lock wait at ctx's remaining time so a contended database cannot outlast the caller.
+func busyTimeoutMS(ctx context.Context) int64 {
+	const defaultMS = 5000
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return defaultMS
+	}
+	return max(1, min(defaultMS, time.Until(deadline).Milliseconds()))
 }
 
 func execAll(db *sql.DB, stmts []string) error {
