@@ -414,7 +414,7 @@ func names() []string {
 // worktreeSpec is the completion node for the worktree verb tree.
 func worktreeSpec() *helptext.Node {
 	sub := map[string]*helptext.Node{
-		"list":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag()}},
+		"list":   {Flags: []helptext.Flag{helptext.CompletionFormatFlag(), helptext.BoolFlag("live")}},
 		"create": {Flags: []helptext.Flag{helptext.Plain("branch"), helptext.Plain("own")}},
 		"commit": {Flags: []helptext.Flag{helptext.Plain("m"), helptext.Plain("type"), helptext.Plain("task"), helptext.Plain("plan"), helptext.BoolFlag("dry-run"), helptext.BoolFlag("list")}},
 		"land": {Args: []func() []string{names}, Flags: []helptext.Flag{helptext.BoolFlag("dry-run"), helptext.Plain("target"),
