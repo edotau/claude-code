@@ -8,9 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
-// seedSettings creates settings.json only when absent; O_EXCL keeps an owner file safe against a race.
+// seedSettings creates settings.json when absent (O_EXCL keeps an owner file safe against a race); Force replaces it.
 func seedSettings(ctx context.Context, o Options, s *Step) error {
 	data := o.SeedContent
 	if len(data) == 0 {
@@ -22,9 +25,12 @@ func seedSettings(ctx context.Context, o Options, s *Step) error {
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0o755); err != nil {
 		return err
 	}
+	if s.Status == Replace {
+		return replaceSettings(o, s, data)
+	}
 	f, err := os.OpenFile(s.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if errors.Is(err, os.ErrExist) {
-		s.Status, s.Reason = Keep, "settings.json exists; owner-edited, never rewritten"
+		s.Status, s.Reason = Keep, ownerFile
 		return nil
 	}
 	if err != nil {
@@ -36,6 +42,29 @@ func seedSettings(ctx context.Context, o Options, s *Step) error {
 		err = cerr
 	}
 	return err
+}
+
+// replaceSettings copies the owner's settings.json into BackupDir, then writes the seed over it in one rename.
+func replaceSettings(o Options, s *Step, data []byte) error {
+	if o.BackupDir == "" {
+		return errors.New("no backup directory for the existing settings.json; it was left alone")
+	}
+	old, err := os.ReadFile(s.Path)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(o.BackupDir, 0o700); err != nil {
+		return err
+	}
+	backup := filepath.Join(o.BackupDir, "settings.json."+time.Now().UTC().Format("20060102T150405Z"))
+	if err := fsx.WriteAtomic(backup, old, 0o600); err != nil {
+		return err
+	}
+	if err := fsx.WriteAtomic(s.Path, data, 0o644); err != nil {
+		return err
+	}
+	s.Bytes, s.Reason = int64(len(data)), "backup: "+backup
+	return nil
 }
 
 // generateSeed asks the installed hook binary for its events; without it the seed carries the status line only.

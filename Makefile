@@ -37,6 +37,7 @@ RUN              = CLAUDE_CONFIG_DIR="$(CONFIG_DIR)" $(BIN)
 # Pinned tool versions: `@latest` could change between runs. DEV_TOOLS=0 makes install skip the Go dev tools.
 DEV_TOOLS       ?= 1
 DEV_TOOLS_ON    := $(findstring $(DEV_TOOLS),1)
+FORCE_ON        := $(filter 1,$(FORCE))
 GOVULN_VERSION  ?= v1.8.0
 RTK_VERSION     ?= 1.1.0
 TS_VERSION      ?= 7.0.2
@@ -128,12 +129,12 @@ build: install  # (dev) install + format + audit; SKIP_AUDIT=1 skips the audit
 	@$(if $(SKIP_AUDIT),,$(MAKE) audit)
 
 # Optional steps after `claude-code install` only warn: install itself has already succeeded.
-install:  ## Build, install, seed settings if absent (INSTALL_DIR, CONFIG_DIR)
-	@$(MAKE) compile rtk
-	@$(RUN) install --root "$(CURDIR)" --bin-dir "$(INSTALL_DIR)" --config-dir "$(CONFIG_DIR)"
+install:  ## Build, install, seed settings if absent (INSTALL_DIR, CONFIG_DIR); FORCE=1 wipes and reinstalls all, settings too (backup kept)
+	@$(MAKE) --no-print-directory $(if $(FORCE_ON),clean) compile rtk
+	@$(RUN) install $(if $(FORCE_ON),--force) --root "$(CURDIR)" --bin-dir "$(INSTALL_DIR)" --config-dir "$(CONFIG_DIR)"
 	@$(if $(DEV_TOOLS_ON),install_dev_tool() { \
 		local tool="$$1" pkg="$$2" version="$$3" installed; \
-		if installed="$$(command -v "$$tool")" && $(GO) version -m "$$installed" 2>/dev/null | \
+		if [ -z "$(FORCE_ON)" ] && installed="$$(command -v "$$tool")" && $(GO) version -m "$$installed" 2>/dev/null | \
 			awk -v module="$${pkg%/cmd/*}" -v version="$$version" \
 			'$$1 == "mod" && $$2 == module && $$3 == version { found=1 } END { exit !found }'; then return 0; fi; \
 		$(GO) install "$$pkg@$$version"; \
@@ -178,7 +179,7 @@ tools-sync:  ## Refresh stale PATH copies of the pinned tools from GOBIN
 	done
 
 rtk:  # (install) pinned rtk release in bin/, checked against its checksums.txt; warns, never fails
-	@if bin/rtk --version 2>/dev/null | grep -qF ' $(RTK_VERSION)'; then exit 0; fi; \
+	@if [ -z "$(FORCE_ON)" ] && bin/rtk --version 2>/dev/null | grep -qF ' $(RTK_VERSION)'; then exit 0; fi; \
 	case "$$(uname -s)-$$(uname -m)" in \
 		Linux-x86_64) a=x86_64-unknown-linux-musl;; Linux-aarch64|Linux-arm64) a=aarch64-unknown-linux-gnu;; \
 		Darwin-x86_64) a=x86_64-apple-darwin;; Darwin-arm64) a=aarch64-apple-darwin;; \

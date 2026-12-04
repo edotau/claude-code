@@ -61,6 +61,7 @@ func finish(s *Step, err error) {
 		s.Status, s.Reason = Failed, err.Error()
 	case s.Status == Keep:
 		s.Status = Kept
+	case s.Status == Unchanged:
 	case s.Status == Replace:
 		s.Status = Replaced
 	default:
@@ -80,7 +81,8 @@ func build(ctx context.Context, o Options, s *Step) error {
 	staging := filepath.Join(o.BinDir, "."+s.Name+".staging")
 	defer os.Remove(staging)
 	// Seeded with the installed binary, go finds the output up to date and skips the link, most of the build time.
-	if s.Status == Replace {
+	reuse := s.Status == Replace && !o.Force
+	if reuse {
 		if err := copyFile(s.Path, staging); err != nil {
 			return err
 		}
@@ -96,14 +98,14 @@ func build(ctx context.Context, o Options, s *Step) error {
 		return err
 	}
 	s.Bytes = info.Size()
-	if s.Status == Replace {
+	if reuse {
 		same, err := sameContent(staging, s.Path)
 		if err != nil {
 			return err
 		}
 		if same {
 			// Leaving the file in place keeps its inode and signature, so macOS does not re-notify.
-			s.Status, s.Reason = Keep, "unchanged"
+			s.Status = Unchanged
 			return nil
 		}
 	}
