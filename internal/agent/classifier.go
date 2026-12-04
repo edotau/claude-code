@@ -97,10 +97,14 @@ func classifyTier(ctx context.Context, brief string) TierDecision {
 	}
 	ctx, cancel := context.WithTimeout(ctx, tierChainBudget)
 	defer cancel()
+	fresh := false
 	d := jevOnceCtx(ctx, "tier-chain:"+names, cleaned, func() TierDecision {
+		fresh = true
 		return classifyTierCleaned(ctx, cleaned, chain)
 	})
-	rememberTier(key, d)
+	if fresh { // a process-cache hit keeps its original timestamp, so the TTL still ends it
+		rememberTier(key, d)
+	}
 	return d
 }
 

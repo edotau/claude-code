@@ -38,9 +38,13 @@ func tierMemoKey(chain, cleaned string) string {
 }
 
 func readTierMemo(file string) map[string]tierMemoEntry {
-	memo := map[string]tierMemoEntry{}
-	if raw, err := os.ReadFile(file); err == nil {
-		_ = json.Unmarshal(raw, &memo) // a bad memo is an empty one
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return map[string]tierMemoEntry{}
+	}
+	var memo map[string]tierMemoEntry
+	if json.Unmarshal(raw, &memo) != nil || memo == nil {
+		return map[string]tierMemoEntry{} // a bad or null memo is an empty one
 	}
 	return memo
 }
