@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -29,21 +30,33 @@ const (
 	EnvKeyVar = "HARNESS_VAULT_KEY"
 	// EnvVaultIDVar is set for the key command so one command can serve several vaults.
 	EnvVaultIDVar = "HARNESS_VAULT_ID"
-	// KeyringService is the OS keyring service; the account carries the vault_id so vaults never share an item.
+	// KeyringService is the OS keyring service; the account carries vault_id and kid, so no two keys share an item.
 	KeyringService = "claude-code-vault"
 	keyringPrefix  = "root-key-"
 	// macOS security(1) exits 44 when the item does not exist.
 	securityNotFound = 44
 )
 
+// A vault_id is lowercase hex (newMeta mints 32 digits) and a kid is k<n>; both end up in keyring account names.
+var (
+	vaultIDPattern = regexp.MustCompile(`^[0-9a-f]{16,64}$`)
+	kidPattern     = regexp.MustCompile(`^k[1-9][0-9]{0,8}$`)
+)
+
 // KeyProvider errors wrap ErrKeyNotFound (Get, no key) or ErrKeyringUnavailable (Put), so headless callers fall back.
+// Put stores one key generation and never replaces another kid's key.
 type KeyProvider interface {
-	Get(ctx context.Context, vaultID string) ([]byte, KeySource, error)
-	Put(ctx context.Context, vaultID string, key []byte) error
+	Get(ctx context.Context, vaultID, kid string) ([]byte, KeySource, error)
+	Put(ctx context.Context, vaultID, kid string, key []byte) error
 }
 
-// KeyringAccount is the keyring account name holding the root key of vaultID.
-func KeyringAccount(vaultID string) string {
+// KeyringAccount is the keyring account name holding the root key generation kid of vaultID.
+func KeyringAccount(vaultID, kid string) string {
+	return keyringPrefix + vaultID + "-" + kid
+}
+
+// legacyAccount is where the key was stored before accounts carried the kid; it is read, never written.
+func legacyAccount(vaultID string) string {
 	return keyringPrefix + vaultID
 }
 
@@ -56,8 +69,8 @@ func DefaultKeyProvider(keyCmd string) KeyProvider {
 	return &defaultKeyProvider{keyCmd: strings.TrimSpace(keyCmd)}
 }
 
-func (p *defaultKeyProvider) Get(ctx context.Context, vaultID string) ([]byte, KeySource, error) {
-	if err := checkVaultID(vaultID); err != nil {
+func (p *defaultKeyProvider) Get(ctx context.Context, vaultID, kid string) ([]byte, KeySource, error) {
+	if err := checkKeyID(vaultID, kid); err != nil {
 		return nil, "", err
 	}
 	if raw := os.Getenv(EnvKeyVar); strings.TrimSpace(raw) != "" {
@@ -67,7 +80,11 @@ func (p *defaultKeyProvider) Get(ctx context.Context, vaultID string) ([]byte, K
 		}
 		return key, KeyEnv, nil
 	}
-	key, err := keyringLookup(ctx, vaultID)
+	key, err := keyringLookup(ctx, KeyringAccount(vaultID, kid))
+	// Any kid may sit under the legacy name: rotation used to overwrite that one item in place.
+	if errors.Is(err, ErrKeyNotFound) {
+		key, err = keyringLookup(ctx, legacyAccount(vaultID))
+	}
 	if err == nil {
 		return key, KeyKeyring, nil
 	}
@@ -84,8 +101,8 @@ func (p *defaultKeyProvider) Get(ctx context.Context, vaultID string) ([]byte, K
 	return nil, "", fmt.Errorf("vault %s: %w", vaultID, ErrKeyNotFound)
 }
 
-func (p *defaultKeyProvider) Put(ctx context.Context, vaultID string, key []byte) error {
-	if err := checkVaultID(vaultID); err != nil {
+func (p *defaultKeyProvider) Put(ctx context.Context, vaultID, kid string, key []byte) error {
+	if err := checkKeyID(vaultID, kid); err != nil {
 		return err
 	}
 	if len(key) != RootKeySize {
@@ -93,23 +110,27 @@ func (p *defaultKeyProvider) Put(ctx context.Context, vaultID string, key []byte
 	}
 	switch runtime.GOOS {
 	case "darwin":
-		return keychainStore(ctx, vaultID, key)
+		return keychainStore(ctx, vaultID, kid, key)
 	case "linux":
-		return secretToolStore(ctx, vaultID, key)
+		return secretToolStore(ctx, vaultID, kid, key)
 	default:
 		return fmt.Errorf("%w: no keyring support on %s", ErrKeyringUnavailable, runtime.GOOS)
 	}
 }
 
-func checkVaultID(vaultID string) error {
-	if vaultID == "" {
-		return errors.New("vault: empty vault_id")
+// checkKeyID guards every keyring boundary: anything but lowercase hex and k<n> could reshape a keyring command.
+func checkKeyID(vaultID, kid string) error {
+	if !vaultIDPattern.MatchString(vaultID) {
+		return fmt.Errorf("vault: vault_id %q is not 16 to 64 lowercase hex characters", vaultID)
+	}
+	if !kidPattern.MatchString(kid) {
+		return fmt.Errorf("vault: kid %q is not k<n>", kid)
 	}
 	return nil
 }
 
-func keyringLookup(ctx context.Context, vaultID string) ([]byte, error) {
-	account := KeyringAccount(vaultID)
+// keyringLookup takes an account built from checked ids only.
+func keyringLookup(ctx context.Context, account string) ([]byte, error) {
 	var tool string
 	var args []string
 	switch runtime.GOOS {
@@ -153,13 +174,14 @@ func lookupFailure(tool string, res proc.Result, err error) error {
 }
 
 // keychainStore feeds the command on stdin through security -i, so the key never appears in a process listing.
-func keychainStore(ctx context.Context, vaultID string, key []byte) error {
+func keychainStore(ctx context.Context, vaultID, kid string, key []byte) error {
 	path, err := exec.LookPath("security")
 	if err != nil {
 		return fmt.Errorf("%w: security not found", ErrKeyringUnavailable)
 	}
 	line := fmt.Sprintf("add-generic-password -U -s %s -a %s -l %s -w %s\n",
-		KeyringService, KeyringAccount(vaultID), strconv.Quote("claude-code vault "+vaultID),
+		strconv.Quote(KeyringService), strconv.Quote(KeyringAccount(vaultID, kid)),
+		strconv.Quote("claude-code vault "+vaultID+" "+kid),
 		strconv.Quote(encodeKey(key)))
 	res, err := proc.Run(ctx, proc.Spec{Name: path, Args: []string{"-i"}, Stdin: strings.NewReader(line)})
 	if err != nil {
@@ -169,14 +191,14 @@ func keychainStore(ctx context.Context, vaultID string, key []byte) error {
 }
 
 // secretToolStore relies on secret-tool reading the secret from stdin when stdin is not a terminal.
-func secretToolStore(ctx context.Context, vaultID string, key []byte) error {
+func secretToolStore(ctx context.Context, vaultID, kid string, key []byte) error {
 	path, err := exec.LookPath("secret-tool")
 	if err != nil {
 		return fmt.Errorf("%w: secret-tool not found", ErrKeyringUnavailable)
 	}
 	args := []string{
-		"store", "--label=claude-code vault " + vaultID,
-		"service", KeyringService, "account", KeyringAccount(vaultID),
+		"store", "--label=claude-code vault " + vaultID + " " + kid,
+		"service", KeyringService, "account", KeyringAccount(vaultID, kid),
 	}
 	res, err := proc.Run(ctx, proc.Spec{Name: path, Args: args, Stdin: strings.NewReader(encodeKey(key))})
 	if err != nil {

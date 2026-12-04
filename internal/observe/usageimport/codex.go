@@ -37,12 +37,13 @@ func (n *CodexNormalizer) Discover(ctx context.Context) ([]string, error) {
 	})
 }
 
-// ParseFile incrementally parses a Codex session JSONL file from fromOffset.
+// ParseFile reports rows at or after fromOffset; earlier lines are replayed, since a cumulative total only becomes a
+// delta against the totals, model and session seen before it.
 func (n *CodexNormalizer) ParseFile(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
 	state := &codexFileState{
 		sessionID: strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
 	}
-	return parseJSONLFile(ctx, path, fromOffset, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
+	return parseJSONLFile(ctx, path, fromOffset, true, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
 		row, ok, malformed := n.parseLine(path, lineOffset, line, state)
 		if malformed || !ok {
 			return nil, false, malformed

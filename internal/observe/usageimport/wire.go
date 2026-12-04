@@ -44,7 +44,7 @@ func (n *WireNormalizer) Discover(ctx context.Context) ([]string, error) {
 
 // ParseFile incrementally parses wire or ledger JSONL lines starting at fromOffset.
 func (n *WireNormalizer) ParseFile(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
-	return parseJSONLFile(ctx, path, fromOffset, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
+	return parseJSONLFile(ctx, path, fromOffset, false, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
 		return n.parseLine(path, lineOffset, line)
 	})
 }
@@ -68,7 +68,7 @@ type wireEnvelope struct {
 	SessionID  string             `json:"session_id"`
 	TotalMS    int64              `json:"total_ms"`
 	DurationMS int64              `json:"duration_ms"`
-	CostUSD    float64            `json:"cost_usd"`
+	CostUSD    usd                `json:"cost_usd"`
 	Input      int64              `json:"input"`
 	Output     int64              `json:"output"`
 	CacheRead  int64              `json:"cache_read"`
@@ -89,21 +89,24 @@ type wireEnvelope struct {
 }
 
 type wireNestedUsage struct {
-	InputTokens      int64   `json:"input_tokens"`
-	OutputTokens     int64   `json:"output_tokens"`
-	CacheReadTokens  int64   `json:"cache_read_tokens"`
-	CacheWriteTokens int64   `json:"cache_creation_tokens"`
-	ReasoningTokens  int64   `json:"reasoning_tokens"`
-	PromptTokens     int64   `json:"prompt_tokens"`
-	CompletionTokens int64   `json:"completion_tokens"`
-	Calls            int64   `json:"calls"`
-	CostUSD          float64 `json:"cost_usd"`
+	InputTokens      int64 `json:"input_tokens"`
+	OutputTokens     int64 `json:"output_tokens"`
+	CacheReadTokens  int64 `json:"cache_read_tokens"`
+	CacheWriteTokens int64 `json:"cache_creation_tokens"`
+	ReasoningTokens  int64 `json:"reasoning_tokens"`
+	PromptTokens     int64 `json:"prompt_tokens"`
+	CompletionTokens int64 `json:"completion_tokens"`
+	Calls            int64 `json:"calls"`
+	CostUSD          usd   `json:"cost_usd"`
 }
 
 func (n *WireNormalizer) parseLine(path string, lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
 	var env wireEnvelope
 	if err := json.Unmarshal(line, &env); err != nil {
 		return nil, false, true
+	}
+	if env.canonical() {
+		return canonicalRow(line)
 	}
 	usage, costUSD, ok := extractWireUsage(&env)
 	if !ok {
@@ -113,7 +116,37 @@ func (n *WireNormalizer) parseLine(path string, lineOffset int64, line []byte) (
 	return []meter.UsageRow{row}, true, false
 }
 
-func extractWireUsage(env *wireEnvelope) (meter.Usage, float64, bool) {
+// canonical reports a line that already is a ledger meter.UsageRow: versioned, with a "<source>:<key>" id.
+func (env *wireEnvelope) canonical() bool {
+	return env.Schema > 0 && env.Source.Valid() && strings.Contains(env.ID, ":")
+}
+
+// canonicalRow keeps a ledger row's id and schema, so the ledger's own indexing and this import meet on one key.
+func canonicalRow(line []byte) ([]meter.UsageRow, bool, bool) {
+	var row meter.UsageRow
+	if err := json.Unmarshal(line, &row); err != nil {
+		return nil, false, true
+	}
+	if row.Billing.Valid() {
+		row.Spend.Billing = row.Billing
+	}
+	row.Spend = unchargedSpend(row.Spend)
+	return []meter.UsageRow{row}, true, false
+}
+
+// unchargedSpend moves a charged amount on a subscription or free row to the shadow side: only api rows cost money.
+func unchargedSpend(sp meter.Spend) meter.Spend {
+	if sp.Billing != meter.BillingSubscription && sp.Billing != meter.BillingFree {
+		return sp
+	}
+	if sp.ShadowMicros == 0 {
+		sp.ShadowMicros = sp.USDMicros
+	}
+	sp.USDMicros = 0
+	return sp
+}
+
+func extractWireUsage(env *wireEnvelope) (meter.Usage, usd, bool) {
 	if env.Usage != nil {
 		in := env.Usage.InputTokens
 		if in == 0 && env.Usage.PromptTokens > 0 {
@@ -144,7 +177,7 @@ func extractWireUsage(env *wireEnvelope) (meter.Usage, float64, bool) {
 	return extractFlatWireUsage(env)
 }
 
-func extractFlatWireUsage(env *wireEnvelope) (meter.Usage, float64, bool) {
+func extractFlatWireUsage(env *wireEnvelope) (meter.Usage, usd, bool) {
 	in := max(env.Input, max(env.InputToks, env.PromptToks))
 	out := max(env.Output, max(env.OutputToks, env.CompToks))
 	cr := max(env.CacheRead, env.CacheRToks)
@@ -174,7 +207,7 @@ func buildWireRow(
 	lineOffset int64,
 	env *wireEnvelope,
 	usage meter.Usage,
-	costUSD float64,
+	costUSD usd,
 ) meter.UsageRow {
 	key := firstNonEmpty(env.ID, strconv.FormatInt(lineOffset, 10))
 	src := env.Source
@@ -219,30 +252,27 @@ func resolveWireTime(env *wireEnvelope) time.Time {
 	return parseTimestamp(env.Timestamp, time.Now().UTC())
 }
 
-func resolveWireSpend(env *wireEnvelope, costUSD float64) (meter.Billing, meter.Spend) {
+// resolveWireSpend settles billing first, then the amount: a subscription or free line never keeps a charge.
+func resolveWireSpend(env *wireEnvelope, cost usd) (meter.Billing, meter.Spend) {
 	billing := env.Billing
+	var sp meter.Spend
 	if env.Spend != nil {
-		sp := *env.Spend
+		sp = *env.Spend
 		if !billing.Valid() {
 			billing = sp.Billing
 		}
 		if !billing.Valid() {
 			billing = meter.BillingAPI
 		}
-		sp.Billing = billing
-		return billing, sp
-	}
-	micros := usdToMicros(costUSD)
-	if !billing.Valid() {
-		if micros > 0 {
-			billing = meter.BillingAPI
-		} else {
+	} else {
+		if !billing.Valid() {
 			billing = meter.BillingUnknown
+			if cost > 0 {
+				billing = meter.BillingAPI
+			}
 		}
+		sp.USDMicros = meter.MicroUSD(cost)
 	}
-	var sp meter.Spend
-	if micros > 0 {
-		sp = meter.Spend{USDMicros: micros, Billing: billing}
-	}
-	return billing, sp
+	sp.Billing = billing
+	return billing, unchargedSpend(sp)
 }

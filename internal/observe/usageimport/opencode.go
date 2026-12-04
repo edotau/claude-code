@@ -68,7 +68,7 @@ func (n *OpencodeNormalizer) ParseFile(ctx context.Context, path string, fromOff
 
 func (n *OpencodeNormalizer) parseOpencodeJSONL(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
 	defaultSession := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	return parseJSONLFile(ctx, path, fromOffset, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
+	return parseJSONLFile(ctx, path, fromOffset, false, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
 		return n.parseRecordBytes(path, strconv.FormatInt(lineOffset, 10), defaultSession, line)
 	})
 }
@@ -83,11 +83,9 @@ func (n *OpencodeNormalizer) parseJSONOrJSONL(ctx context.Context, path string, 
 	}
 	defer file.Close()
 
+	// No offset shortcut: a document is rewritten in place, so the same size can hold new counts.
 	size := info.Size()
 	mtimeNS := info.ModTime().UnixNano()
-	if fromOffset == size && size > 0 {
-		return ParseResult{NextOffset: size, MtimeNS: mtimeNS}, nil
-	}
 	data, err := io.ReadAll(io.LimitReader(file, maxLineBytes))
 	if err != nil {
 		return ParseResult{}, err
@@ -97,8 +95,9 @@ func (n *OpencodeNormalizer) parseJSONOrJSONL(ctx context.Context, path string, 
 		return ParseResult{NextOffset: size, MtimeNS: mtimeNS}, nil
 	}
 	defaultSession := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	rows, ok, malformed := n.parseRecordBytes(path, "0", defaultSession, trimmed)
-	if !malformed && ok {
+	rows, _, malformed := n.parseRecordBytes(path, "0", defaultSession, trimmed)
+	if !malformed {
+		// One valid document is done even with no usage yet; only text that is not one document is read as JSONL.
 		return ParseResult{Rows: rows, NextOffset: size, MtimeNS: mtimeNS}, nil
 	}
 	return n.parseOpencodeJSONL(ctx, path, fromOffset)
@@ -113,7 +112,7 @@ type opencodeRecord struct {
 	Provider   string           `json:"provider"`
 	ModelID    string           `json:"modelID"`
 	Model      string           `json:"model"`
-	Cost       float64          `json:"cost"`
+	Cost       usd              `json:"cost"`
 	Timestamp  any              `json:"timestamp"`
 	Time       *opencodeTime    `json:"time"`
 	Tokens     *opencodeTokens  `json:"tokens"`
@@ -129,7 +128,7 @@ type opencodeTime struct {
 
 type opencodePart struct {
 	ID     string          `json:"id"`
-	Cost   float64         `json:"cost"`
+	Cost   usd             `json:"cost"`
 	Tokens *opencodeTokens `json:"tokens"`
 }
 
@@ -250,12 +249,12 @@ func buildOpencodeRow(
 	normName, path, key, defaultSession string,
 	rec *opencodeRecord,
 	u meter.Usage,
-	cost float64,
+	cost usd,
 ) meter.UsageRow {
 	provider := firstNonEmpty(rec.ProviderID, rec.Provider, "opencode")
 	model := cleanModel(firstNonEmpty(rec.ModelID, rec.Model))
 	sessionID := firstNonEmpty(rec.SessionID, rec.SessionAlt, defaultSession)
-	micros := usdToMicros(cost)
+	micros := meter.MicroUSD(cost)
 	billing := meter.BillingSubscription
 	var spend meter.Spend
 	if micros > 0 {

@@ -9,9 +9,17 @@ import (
 const replacement = "[REDACTED]"
 
 var tokenPrefixes = []string{"cct_", "cck_", "ccp_", "ccd_", "sk-ant-", "dapi", "ghp_", "gho_", "github_pat_"}
-var tokenPattern = regexp.MustCompile(`(?:cct_|cck_|ccp_|ccd_|sk-ant-|dapi|ghp_|gho_|github_pat_)[A-Za-z0-9_-]*`)
-var pemBeginPattern = regexp.MustCompile(`-----BEGIN (?:[^\r\n]*? )?PRIVATE KEY-----`)
-var pemEndPattern = regexp.MustCompile(`-----END (?:[^\r\n]*? )?PRIVATE KEY-----`)
+
+const signedPrefix = "cct_"
+
+// maxPEMLabel bounds a PEM label so a streaming writer can hold an unfinished delimiter in constant memory.
+const maxPEMLabel = 64
+
+// A session token is cct_<claims>.<hmac>; the separator and signature are part of the secret.
+var tokenPattern = regexp.MustCompile(
+	`cct_[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)?|(?:cck_|ccp_|ccd_|sk-ant-|dapi|ghp_|gho_|github_pat_)[A-Za-z0-9_-]*`)
+var pemBeginPattern = regexp.MustCompile(`-----BEGIN (?:[^\r\n]{0,64} )?PRIVATE KEY-----`)
+var pemEndPattern = regexp.MustCompile(`-----END (?:[^\r\n]{0,64} )?PRIVATE KEY-----`)
 
 // Scrubber is immutable after construction; its zero value still applies all built-in patterns.
 type Scrubber struct {
@@ -23,10 +31,11 @@ type matchSpan struct {
 	end   int
 }
 
+// NewScrubber masks every non-empty registered value, however short: the caller named it as a secret.
 func NewScrubber(values ...string) *Scrubber {
 	unique := make(map[string]struct{}, len(values))
 	for _, value := range values {
-		if len(value) >= 6 {
+		if value != "" {
 			unique[value] = struct{}{}
 		}
 	}

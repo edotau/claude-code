@@ -15,7 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
-// SchemaVersion is the current JSONL and SQLite schema version for ledger records.
+// SchemaVersion is the meter.UsageRow schema every writer stamps (JSONL log and importers alike).
 const SchemaVersion = 1
 
 // Log is a lock-free JSONL append log of usage rows.
@@ -120,6 +120,13 @@ func normalizeRow(row meter.UsageRow) meter.UsageRow {
 	}
 	if row.Billing == "" && row.Spend.Billing != "" {
 		row.Billing = row.Spend.Billing
+	}
+	// Only api rows cost money: a charge on a subscription or free row is its list equivalent, so it moves to shadow.
+	if row.Billing == meter.BillingSubscription || row.Billing == meter.BillingFree {
+		if row.Spend.ShadowMicros == 0 {
+			row.Spend.ShadowMicros = row.Spend.USDMicros
+		}
+		row.Spend.USDMicros = 0
 	}
 	return row
 }

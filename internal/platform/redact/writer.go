@@ -10,12 +10,25 @@ import (
 const writerWindow = 32 * 1024
 const pemBeginMarker = "-----BEGIN "
 
-// Undecidable tails can exceed the normal window: releasing an unfinished secret would leak it.
+// pemEndKeep covers the longest END delimiter, so one split across writes is still found.
+const pemEndKeep = len("-----END ") + maxPEMLabel + len(" PRIVATE KEY-----")
+
+type maskState int
+
+const (
+	maskNone  maskState = iota
+	maskToken           // inside a token whose replacement is already written; its tail is dropped as it arrives
+	maskPEM             // inside a private-key block whose replacement is already written
+)
+
+// MaskingWriter holds at most writerWindow plus one write: an open token or PEM body is dropped, never buffered.
 type MaskingWriter struct {
 	mu       sync.Mutex
 	dst      io.Writer
 	scrubber *Scrubber
 	pending  []byte
+	state    maskState
+	sigOpen  bool // the open token is a session token that has not reached its ".<hmac>" part yet
 	err      error
 }
 
@@ -33,15 +46,18 @@ func (w *MaskingWriter) Write(p []byte) (int, error) {
 		return 0, w.err
 	}
 	w.pending = append(w.pending, p...)
-	cut := bytes.LastIndexByte(w.pending, '\n') + 1
-	if len(w.pending) >= writerWindow {
-		cut = len(w.pending)
-	}
-	if cut > 0 {
-		in := string(w.pending)
-		cut = w.scrubber.safeCut(in, cut)
-		if cut > 0 {
-			w.emit(w.scrubber.String(in[:cut]), cut)
+	for w.err == nil && len(w.pending) > 0 {
+		done := true
+		switch w.state {
+		case maskToken:
+			done = !w.skipToken()
+		case maskPEM:
+			done = !w.skipPEM()
+		default:
+			w.release()
+		}
+		if done {
+			break
 		}
 	}
 	return len(p), w.err
@@ -55,9 +71,107 @@ func (w *MaskingWriter) Flush() error {
 		return w.err
 	}
 	in := string(w.pending)
-	// A truncated private-key block is still sensitive, even without its closing delimiter.
-	w.emit(replaceSpans(in, w.scrubber.spans(in, true)), len(w.pending))
+	switch w.state {
+	case maskPEM:
+		in = ""
+	case maskToken:
+		// Only a "." that never got its signature can be pending here; it was not part of the token.
+	default:
+		// A truncated private-key block is still sensitive, even without its closing delimiter.
+		in = replaceSpans(in, w.scrubber.spans(in, true))
+	}
+	w.emit(in, len(w.pending))
+	w.state, w.sigOpen = maskNone, false
 	return w.err
+}
+
+// release writes the decided part of pending; a secret still open at the tail is replaced now and then suppressed.
+func (w *MaskingWriter) release() {
+	in := string(w.pending)
+	if start := openPEMStart(in); start < len(in) {
+		// The tail stays pending for skipPEM: it may hold the first bytes of the END delimiter.
+		w.suppress(in, start, max(start, len(in)-pemEndKeep), maskPEM)
+		return
+	}
+	if start, end, ok := openTokenTail(in); ok {
+		w.sigOpen = strings.HasPrefix(in[start:], signedPrefix) && !strings.Contains(in[start:end], ".")
+		w.suppress(in, start, end, maskToken)
+		return
+	}
+	cut := bytes.LastIndexByte(w.pending, '\n') + 1
+	if len(w.pending) >= writerWindow {
+		cut = len(w.pending)
+	}
+	if cut = w.scrubber.safeCut(in, cut); cut > 0 {
+		w.emit(w.scrubber.String(in[:cut]), cut)
+	}
+}
+
+// suppress masks in[:end] with the open secret at in[start:end] as one more span, then enters state.
+func (w *MaskingWriter) suppress(in string, start, end int, state maskState) {
+	spans := mergeSpans(append(w.scrubber.spans(in[:end], false), matchSpan{start, end}))
+	w.emit(replaceSpans(in[:end], spans), end)
+	if w.err == nil {
+		w.state = state
+	}
+}
+
+// skipToken drops token bytes and reports whether the token ended with input left to release.
+func (w *MaskingWriter) skipToken() bool {
+	i := 0
+	for ; i < len(w.pending); i++ {
+		c := w.pending[i]
+		if isTokenByte(c) {
+			continue
+		}
+		if c != '.' || !w.sigOpen {
+			break
+		}
+		if i+1 == len(w.pending) {
+			// The next write decides whether this "." starts the signature or ends a sentence.
+			w.emit("", i)
+			return false
+		}
+		if !isTokenByte(w.pending[i+1]) {
+			break
+		}
+		w.sigOpen = false
+	}
+	ended := i < len(w.pending)
+	w.emit("", i)
+	if ended {
+		w.state, w.sigOpen = maskNone, false
+	}
+	return ended
+}
+
+// skipPEM drops the key body up to its END delimiter and reports whether the block ended.
+func (w *MaskingWriter) skipPEM() bool {
+	if end := pemEndPattern.FindIndex(w.pending); end != nil {
+		w.emit("", end[1])
+		w.state = maskNone
+		return true
+	}
+	w.emit("", max(0, len(w.pending)-pemEndKeep))
+	return false
+}
+
+func isTokenByte(c byte) bool {
+	return c == '_' || c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// openTokenTail finds a token that reaches the end of in, or a session token stopped at a trailing ".".
+func openTokenTail(in string) (start, end int, ok bool) {
+	pairs := tokenPattern.FindAllStringIndex(in, -1)
+	if len(pairs) == 0 {
+		return 0, 0, false
+	}
+	start, end = pairs[len(pairs)-1][0], pairs[len(pairs)-1][1]
+	if end == len(in) {
+		return start, end, true
+	}
+	undecided := end == len(in)-1 && in[end] == '.' && strings.HasPrefix(in[start:], signedPrefix)
+	return start, end, undecided && !strings.Contains(in[start:end], ".")
 }
 
 func (w *MaskingWriter) emit(out string, consumed int) {
@@ -77,6 +191,7 @@ func (w *MaskingWriter) emit(out string, consumed int) {
 	w.pending = w.pending[:remaining]
 }
 
+// safeCut pulls cut back before anything that the next write could still turn into a secret.
 func (s *Scrubber) safeCut(in string, cut int) int {
 	cut = min(cut, suffixPrefixStart(in, pemBeginMarker))
 	for _, prefix := range tokenPrefixes {
@@ -85,12 +200,7 @@ func (s *Scrubber) safeCut(in string, cut int) int {
 	for _, value := range s.values {
 		cut = min(cut, suffixPrefixStart(in, value))
 	}
-	cut = min(cut, unfinishedHeaderStart(in), openPEMStart(in))
-	for _, pair := range tokenPattern.FindAllStringIndex(in, -1) {
-		if pair[1] == len(in) {
-			cut = min(cut, pair[0])
-		}
-	}
+	cut = min(cut, unfinishedHeaderStart(in))
 	for _, span := range s.spans(in, false) {
 		if span.start < cut && span.end > cut {
 			cut = span.start
@@ -120,6 +230,9 @@ func unfinishedHeaderStart(in string) int {
 		return len(in)
 	}
 	tail := in[start+len(pemBeginMarker):]
+	if len(tail) > maxPEMLabel+len(" PRIVATE KEY-----") {
+		return len(in)
+	}
 	if !strings.ContainsAny(tail, "\r\n") && !strings.Contains(tail, "-----") {
 		return start
 	}

@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,11 +20,12 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/store/ledger"
 )
 
 const (
-	// SchemaVersion is the ledger UsageRow schema version produced by normalizers.
-	SchemaVersion = 2
+	// SchemaVersion is the ledger's UsageRow schema version, so imported and appended rows carry one number.
+	SchemaVersion = ledger.SchemaVersion
 
 	// maxLineBytes caps a single JSONL line at 8 MiB to guard memory while reading large transcripts.
 	maxLineBytes = 8 * 1024 * 1024
@@ -105,8 +107,15 @@ func discoverRoot(ctx context.Context, root string, keep func(rel string, d fs.D
 	return found, walkErr
 }
 
-// parseJSONLFile opens path, seeks to fromOffset (or 0 if truncated), and scans lines up to 8 MiB each.
-func parseJSONLFile(ctx context.Context, path string, fromOffset int64, fn lineHandler) (ParseResult, error) {
+// parseJSONLFile scans lines up to 8 MiB each from fromOffset (0 if the file shrank below it). With replay, fn also
+// sees every earlier line so it can rebuild per-file state, but only lines at or after fromOffset are reported.
+func parseJSONLFile(
+	ctx context.Context,
+	path string,
+	fromOffset int64,
+	replay bool,
+	fn lineHandler,
+) (ParseResult, error) {
 	file, info, err := openAndStat(path)
 	if err != nil {
 		return ParseResult{}, err
@@ -121,10 +130,14 @@ func parseJSONLFile(ctx context.Context, path string, fromOffset int64, fn lineH
 	if fromOffset == size {
 		return ParseResult{NextOffset: size, MtimeNS: mtimeNS}, nil
 	}
-	if _, err := file.Seek(fromOffset, io.SeekStart); err != nil {
-		return ParseResult{}, fmt.Errorf("seek %q to %d: %w", path, fromOffset, err)
+	start := fromOffset
+	if replay {
+		start = 0
 	}
-	return scanLines(ctx, bufio.NewReaderSize(file, readerBufSize), fromOffset, mtimeNS, fn)
+	if _, err := file.Seek(start, io.SeekStart); err != nil {
+		return ParseResult{}, fmt.Errorf("seek %q to %d: %w", path, start, err)
+	}
+	return scanLines(ctx, bufio.NewReaderSize(file, readerBufSize), start, fromOffset, mtimeNS, fn)
 }
 
 func openAndStat(path string) (*os.File, fs.FileInfo, error) {
@@ -144,10 +157,11 @@ func scanLines(
 	ctx context.Context,
 	reader *bufio.Reader,
 	startOffset int64,
+	emitFrom int64,
 	mtimeNS int64,
 	fn lineHandler,
 ) (ParseResult, error) {
-	res := ParseResult{NextOffset: startOffset, MtimeNS: mtimeNS}
+	res := ParseResult{NextOffset: emitFrom, MtimeNS: mtimeNS}
 	offset := startOffset
 	for {
 		if err := ctx.Err(); err != nil {
@@ -160,9 +174,14 @@ func scanLines(
 		if err != nil && !errors.Is(err, io.EOF) {
 			return res, err
 		}
-		advance, stop := consumeLine(&res, offset, raw, rawLen, tooLong, errors.Is(err, io.EOF), fn)
+		into := &res
+		if offset < emitFrom {
+			// A replayed line only feeds fn's state; its rows and skip count were reported by an earlier pass.
+			into = &ParseResult{}
+		}
+		advance, stop := consumeLine(into, offset, raw, rawLen, tooLong, errors.Is(err, io.EOF), fn)
 		offset += advance
-		res.NextOffset = offset
+		res.NextOffset = max(offset, emitFrom)
 		if stop || errors.Is(err, io.EOF) {
 			break
 		}
@@ -312,11 +331,24 @@ func parseEpochFloat(v float64) (time.Time, bool) {
 	return time.Unix(int64(sec), int64(frac*1e9)).UTC(), true
 }
 
-func usdToMicros(usd float64) meter.MicroUSD {
-	if usd <= 0 || math.IsNaN(usd) || math.IsInf(usd, 0) {
-		return 0
+// usd is a JSON dollar amount held in micro-USD; it is scaled from the decimal text and never passes through float64.
+type usd meter.MicroUSD
+
+// UnmarshalJSON accepts a number or a quoted number; anything else, and any amount outside (0, MaxInt64], is 0.
+func (u *usd) UnmarshalJSON(data []byte) error {
+	*u = 0
+	amount, ok := new(big.Rat).SetString(string(bytes.Trim(data, `"`)))
+	if !ok || amount.Sign() <= 0 {
+		return nil
 	}
-	return meter.MicroUSD(math.Round(usd * float64(meter.MicrosPerUSD)))
+	amount.Mul(amount, big.NewRat(int64(meter.MicrosPerUSD), 1))
+	// Round half up, once: floor((2n + d) / 2d).
+	twice := new(big.Int).Lsh(amount.Num(), 1)
+	micros := twice.Add(twice, amount.Denom()).Quo(twice, new(big.Int).Lsh(amount.Denom(), 1))
+	if micros.IsInt64() {
+		*u = usd(micros.Int64())
+	}
+	return nil
 }
 
 func cleanModel(model string) string {
