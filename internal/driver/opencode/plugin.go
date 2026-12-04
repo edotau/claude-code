@@ -506,17 +506,20 @@ func servePluginGate(ctx context.Context, bin string, env []string, req agent.Ru
 // gateDir is the run's directory as `opencode run` resolves it (getcwd: symlinks resolved), so both hit one location.
 func gateDir(dir string) (string, error) {
 	if dir == "" {
-		wd, err := os.Getwd()
-		if err != nil {
-			return "", err
-		}
-		dir = wd
+		dir = "."
 	}
-	abs, err := filepath.Abs(dir)
+	resolved, err := filepath.EvalSymlinks(dir) // before any lexical clean: link/.. follows the link
+	if err != nil || filepath.IsAbs(resolved) {
+		return resolved, err
+	}
+	wd, err := os.Getwd()
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(abs)
+	if wd, err = filepath.EvalSymlinks(wd); err != nil {
+		return "", err
+	}
+	return filepath.Join(wd, resolved), nil // both symlink-free, so Join's clean is exact
 }
 
 // listenWriter is serve's stdout: it sends the URL of the first "server listening on <url>" line, then discards.
