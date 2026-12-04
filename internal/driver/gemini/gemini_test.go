@@ -882,8 +882,7 @@ func TestAgyArgvFlagsAreDeclared(t *testing.T) {
 	}
 }
 
-// Fails without the idle watch: a silent agy (before or after system_message)
-// stalls early instead of holding to deadline.
+// Silent agy (before or after system_message) stalls early instead of holding to the print deadline.
 func TestRunAgySilentChildStalls(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script stands in for agy")
