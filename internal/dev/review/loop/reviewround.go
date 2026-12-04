@@ -871,7 +871,8 @@ func roundPart(ctx context.Context, name string, diff []byte, focus string, o Re
 	}
 	o.Format = helptext.JSON
 	ans, usage, rc := reviewPartAnswer(ctx, name, slices.Insert(args, last, attach...), o)
-	ok := rc == 0 && json.Unmarshal([]byte(ans), &env) == nil && env.Error == nil
+	decodeErr := json.Unmarshal([]byte(ans), &env)
+	ok := rc == 0 && decodeErr == nil && env.Error == nil
 	if !ok {
 		reportReviewerDegraded(name, env)
 	}
