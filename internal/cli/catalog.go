@@ -225,19 +225,8 @@ func (o *catalogOpts) agyCatalog(ctx context.Context) int {
 	if len(ps) == 0 {
 		return o.ownCatalog()
 	}
-	rows, err := agyCatalogRows(ctx, reg, ps)
-	return o.done(errors.Join(writeAgyRows(os.Stdout, rows, o.format), err))
-}
-
-// agyRow is one (provider, profile, id) agy can be asked for; Reason set means refused and Wire is empty.
-type agyRow struct {
-	Provider string   `json:"provider"`
-	Profile  string   `json:"profile"`
-	ID       string   `json:"id"`
-	Wire     string   `json:"wire,omitempty"`
-	Auth     string   `json:"auth"`
-	AlsoOn   []string `json:"also_on,omitempty"`
-	Reason   string   `json:"reason,omitempty"`
+	rows, err := agyCatalogEntries(ctx, reg, ps)
+	return o.done(errors.Join(catalog.WriteEntries(os.Stdout, rows, o.format), err))
 }
 
 // agyProfiles is the Databricks rows profile names: every one for "all", else that one; none = not Databricks.
@@ -261,86 +250,51 @@ func agyProfiles(reg *providers.Registry, profile string) ([]*providers.Provider
 	return out, nil
 }
 
-// agyCatalogRows lists ps' agy rows, refused last; ALSO_ON reads all profiles' caches; errors name unlistable ones.
-func agyCatalogRows(ctx context.Context, reg *providers.Registry, ps []*providers.Provider) ([]agyRow, error) {
-	all, _ := agyProfiles(reg, "all")
-	for _, p := range ps {
-		if !slices.Contains(all, p) {
-			all = append(all, p)
+// agyCatalogEntries warms cold selected profiles, reads the typed inventory, and returns classified agy rows.
+func agyCatalogEntries(ctx context.Context, reg *providers.Registry, ps []*providers.Provider) ([]catalog.ModelEntry, error) {
+	now := time.Now()
+	want, errs := warmAgyProfiles(ctx, ps)
+	profiles := agyAllProfileNames(reg, ps)
+	entries, _ := catalog.Inventory(ctx, reg, catalog.Query{Profiles: profiles, Source: catalog.SourceServedCache, Now: now})
+	var out []catalog.ModelEntry
+	for _, e := range entries {
+		if !want[e.Profile] || !e.Fresh || e.State != catalog.StateReady {
+			continue
 		}
+		out = append(out, catalog.View([]catalog.ModelEntry{e}, agentid.Gemini, gemini.AgyClassify(reg.Row(e.Profile), now))...)
 	}
-	listed := map[string][]string{} // id -> profiles listing it READY
-	lists := map[string][]gemini.AgyModel{}
+	slices.SortStableFunc(out, func(a, b catalog.ModelEntry) int {
+		return cmp.Compare(min(len(a.Reason), 1), min(len(b.Reason), 1))
+	})
+	return out, errors.Join(errs...)
+}
+
+func warmAgyProfiles(ctx context.Context, ps []*providers.Provider) (map[string]bool, []error) {
+	want := make(map[string]bool, len(ps))
 	var errs []error
-	for _, p := range all {
-		list, err := agyListing(ctx, p, slices.Contains(ps, p))
-		if err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", p.Name, err))
-		}
-		lists[p.Name] = list
-		for _, m := range lists[p.Name] {
-			listed[m.ID] = append(listed[m.ID], p.Name)
-		}
-	}
-	var rows []agyRow
 	for _, p := range ps {
-		for _, m := range lists[p.Name] {
-			others := slices.DeleteFunc(slices.Clone(listed[m.ID]), func(n string) bool { return n == p.Name })
-			rows = append(rows, agyRow{Provider: p.Provider, Profile: p.Name, ID: m.ID, Wire: m.Wire,
-				Auth: p.Auth.Type, AlsoOn: others, Reason: m.Reason})
+		want[p.Name] = true
+		if list, _ := gemini.AgyModels(ctx, p, false); len(list) == 0 {
+			if err := catalog.Warm(ctx, p); err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", p.Name, err))
+			}
 		}
 	}
-	slices.SortStableFunc(rows, func(a, b agyRow) int { return cmp.Compare(min(len(a.Reason), 1), min(len(b.Reason), 1)) })
-	return rows, errors.Join(errs...)
+	return want, errs
 }
 
-// agyListing is p's cached agy models (cold selected: listed live first); only a warm profile reports errors.
-func agyListing(ctx context.Context, p *providers.Provider, warm bool) ([]gemini.AgyModel, error) {
-	list, _ := gemini.AgyModels(ctx, p, false)
-	if len(list) > 0 || !warm {
-		return list, nil
+func agyAllProfileNames(reg *providers.Registry, ps []*providers.Provider) []string {
+	all, _ := agyProfiles(reg, "all")
+	profiles := make([]string, 0, len(all)+len(ps))
+	for _, p := range all {
+		profiles = append(profiles, p.Name)
 	}
-	lctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	infos, err := providers.ListModels(lctx, p)
-	if err == nil {
-		err = serving.WarmServed(p.Name, infos, time.Now())
-	}
-	if err != nil {
-		return nil, err
-	}
-	return gemini.AgyModels(ctx, p, false)
-}
-
-// writeAgyRows prints rows as JSON, else a table (refused rows marked in WIRE) and a per-profile count.
-func writeAgyRows(w io.Writer, rows []agyRow, format string) error {
-	if format == helptext.JSON {
-		return helptext.WriteJSON(w, rows)
-	}
-	cells := [][]string{{"PROVIDER", "PROFILE", "ID", "WIRE", "AUTH", "ALSO_ON", "REASON"}}
-	var order []string
-	valid, refused := map[string]int{}, map[string]int{}
-	for _, r := range rows {
-		if !slices.Contains(order, r.Profile) {
-			order = append(order, r.Profile)
+	for _, p := range ps {
+		if !slices.Contains(profiles, p.Name) {
+			profiles = append(profiles, p.Name)
 		}
-		wire := r.Wire
-		if r.Reason != "" {
-			wire, refused[r.Profile] = "refused", refused[r.Profile]+1
-		} else {
-			valid[r.Profile]++
-		}
-		cells = append(cells, []string{r.Provider, r.Profile, r.ID, wire, r.Auth, strings.Join(r.AlsoOn, ","), r.Reason})
 	}
-	var b strings.Builder
-	for _, line := range table.Justify(cells, helptext.TermWidth(w), nil) {
-		b.WriteString(line + "\n")
-	}
-	for _, n := range order {
-		fmt.Fprintf(&b, "%s: %d valid, %d refused\n", n, valid[n], refused[n])
-	}
-	_, err := io.WriteString(w, b.String())
-	return err
+	return profiles
 }
 
 // catalogDialects is the row's wires; claude's row leaves them empty but it speaks the Anthropic wire.
@@ -368,34 +322,7 @@ func syncMode(refresh bool) configure.ModelMode {
 
 // discover runs the unified model discovery for name on profile.
 func discover(name, profile string, mode configure.ModelMode) (configure.ModelResult, error) {
-	if name == agentid.Claude {
-		return discoverClaude(profile, mode)
-	}
 	return configure.DiscoverModels(context.Background(), configure.ModelQuery{Agent: name, Profile: profile, Mode: mode})
-}
-
-// discoverClaude is configure.DiscoverModels for claude, which that roster-keyed entry does not know.
-func discoverClaude(profile string, mode configure.ModelMode) (configure.ModelResult, error) {
-	ctx := context.Background()
-	p, err := catalog.Profile(ctx, agentid.Claude, profile)
-	if err != nil || p == nil {
-		return configure.ModelResult{}, cmp.Or(err, errors.New("no profile pinned for claude; pass --profile"))
-	}
-	res := configure.ModelResult{Agent: agentid.Claude, Profile: p.Name, Provider: p}
-	infos := []providers.ModelInfo(nil)
-	if mode == configure.RecallModels {
-		infos, _, _, err = catalog.Served(ctx, p)
-		res.Raw = infos
-	} else {
-		var snap serving.Snapshot
-		if snap, err = serving.Discover(ctx, p, mode == configure.RefreshModels); err == nil {
-			res.Snapshot, res.Raw = &snap, snap.Models
-		}
-	}
-	for _, m := range catalog.UsableIn(p, res.Raw, []string{providers.ProtocolAnthropic}) {
-		res.Models = append(res.Models, configure.DiscoveredModel{ID: m.ID})
-	}
-	return res, err
 }
 
 func listCatalog(name string, p *providers.Provider, format string) error {
@@ -405,7 +332,7 @@ func listCatalog(name string, p *providers.Provider, format string) error {
 	}
 	var names []string
 	for _, m := range res.Models {
-		names = append(names, m.ID)
+		names = append(names, m.ModelID)
 	}
 	return catalog.WriteList(os.Stdout, p.Name, catalog.Rows(p.Name, names), format)
 }

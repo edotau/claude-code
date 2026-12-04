@@ -551,12 +551,15 @@ func configureSpec() *helptext.Node {
 func geminiVSCodePage() helptext.Page {
 	fs := launchFlags("gemini")
 	fs.String("app", "vscode", "IDE bundle: vscode (default) or antigravity")
+	fs.String("wire", "openai", "gateway wire on Databricks: openai (all chat models, default) or gemini (native genai)")
+	fs.Bool("status", false, "show live IDE, proxy, Google login, and Databricks profile status")
+	fs.String("format", "table", "status output format: table or json")
 	return helptext.Page{
-		Usage: "claude-code gemini vscode [--app vscode|antigravity] [--profile P] [--overlay JSON] [--model M] [code args…]",
+		Usage: "claude-code gemini vscode [--app vscode|antigravity] [--wire openai|gemini] [--status] [--profile P] [--overlay JSON] [--model M] [code args…]",
 		About: "Open a VS Code or Antigravity IDE window whose Antigravity extension uses its Google login, or with " +
-			"--profile or --overlay a Databricks profile's gateway. Other windows keep their route and main stays clean. " +
-			"Other args go to the IDE (a folder). On WSL it writes the route into ~/.vscode-server/server-env-setup " +
-			"for the next server start instead. Exit 0, 1 failed.",
+			"--profile or --overlay a Databricks profile's gateway. Switch back and forth by rerunning with or without " +
+			"--profile (close the folder's window first). Other windows keep their route and main stays clean. " +
+			"On WSL it writes the route into ~/.vscode-server/server-env-setup for the next server start. Exit 0, 1 failed.",
 		Flags: fs,
 	}
 }

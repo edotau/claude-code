@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
 
@@ -187,15 +189,117 @@ func ParseAgyModels(out []byte) []string {
 	return ids
 }
 
-// AgyModels is every READY Databricks id with its agy wire or refusal reason, else `agy models` (IDs only).
-func AgyModels(ctx context.Context, p *providers.Provider, refresh bool) ([]AgyModel, error) {
+type gatewayWireKey struct{}
+
+// WithGatewayWire pins the agy gateway wire (providers.ProtocolOpenAI or providers.ProtocolGemini) for a launch.
+func WithGatewayWire(ctx context.Context, wire string) context.Context {
+	return context.WithValue(ctx, gatewayWireKey{}, wire)
+}
+
+func gatewayWireFrom(ctx context.Context) string {
+	v, _ := ctx.Value(gatewayWireKey{}).(string)
+	return v
+}
+
+func resolveGatewayWire(ctx context.Context, base string) (route, wireProto string) {
+	if want := gatewayWireFrom(ctx); want == providers.ProtocolGemini || (want == "" && !agyForeign(base)) {
+		return providers.ProtocolGemini, "genai"
+	}
+	return providers.ProtocolOpenAI, "openai"
+}
+
+// AgyClassify returns a catalog.View classifier using agent.AgyGatewayDialect (wire "gemini" or "openai").
+func AgyClassify(p *providers.Provider, now time.Time) func(catalog.ModelEntry) (string, string) {
+	return func(e catalog.ModelEntry) (string, string) {
+		d, err := agent.AgyGatewayDialect(p, e.ModelID, now)
+		if err != nil {
+			return "", strings.TrimPrefix(err.Error(), agent.ErrModelRoute.Error()+": ")
+		}
+		return d, ""
+	}
+}
+
+// agyServed is every fresh READY id in p's listing classified for agy; nil when cold. A var for tests.
+var agyServed = func(p *providers.Provider, now time.Time) []catalog.ModelEntry {
+	reg := &providers.Registry{Providers: map[string]*providers.Provider{p.Name: p}}
+	entries, _ := catalog.Inventory(context.Background(), reg, catalog.Query{
+		Profiles: []string{p.Name}, Source: catalog.SourceServedCache, Now: now,
+	})
+	var fresh []catalog.ModelEntry
+	for _, e := range entries {
+		if e.Fresh && e.State == catalog.StateReady {
+			fresh = append(fresh, e)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	return catalog.View(fresh, agentid.Gemini, AgyClassify(p, now))
+}
+
+// agyServedGemini lists PickerOK Gemini endpoint names in p's fresh cached listing; nil when cold.
+func agyServedGemini(p *providers.Provider, now time.Time) []string {
+	var out []string
+	for _, e := range agyServed(p, now) {
+		base, _, ok := agyGatewayBase(e.ModelID)
+		if ok && e.PickerOK() && e.Wire == providers.ProtocolGemini && !slices.Contains(out, base) {
+			out = append(out, base)
+		}
+	}
+	return out
+}
+
+// agyServedWire lists PickerOK ids on wire: native Gemini ids on gemini, all chat models on openai.
+func agyServedWire(p *providers.Provider, wire string, now time.Time) []string {
+	if wire == providers.ProtocolGemini {
+		return agyServedGemini(p, now)
+	}
+	var out []string
+	for _, e := range agyServed(p, now) {
+		if !e.PickerOK() || (e.Wire != providers.ProtocolOpenAI && e.Wire != providers.ProtocolGemini) {
+			continue
+		}
+		if !slices.Contains(out, e.ModelID) {
+			out = append(out, e.ModelID)
+		}
+	}
+	return out
+}
+
+// agyGatewayModels builds agy's advertised list (base first, then PickerOK models on wire) and flash-lite tier.
+func agyGatewayModels(p *providers.Provider, base, wire string, now time.Time) (list, lite string) {
+	ids := agyServedWire(p, wire, now)
+	others := slices.DeleteFunc(slices.Clone(ids), func(m string) bool { return m == base })
+	lite = base
+	if slices.Contains(ids, agyFlashLite) {
+		lite = agyFlashLite
+	}
+	return strings.Join(append([]string{base}, others...), ","), lite
+}
+
+// AgyModels returns READY Databricks rows classified for agy, else `agy models` own-login entries.
+func AgyModels(ctx context.Context, p *providers.Provider, refresh bool) ([]catalog.ModelEntry, error) {
 	if p != nil && p.Preset == providers.PresetDatabricks {
 		return agyServed(p, time.Now()), nil
 	}
 	ids, err := agyLoginModels(ctx, refresh)
-	out := make([]AgyModel, 0, len(ids))
+	prov, prof, host, auth := "google", vault.OwnLoginProfiles[agentid.Gemini], "", providers.AuthCLI
+	if p != nil {
+		if p.Provider != "" {
+			prov = p.Provider
+		}
+		if p.Name != "" {
+			prof = p.Name
+		}
+		host, auth = p.EndpointHost(), p.Auth.Method()
+	}
+	out := make([]catalog.ModelEntry, 0, len(ids))
 	for _, id := range ids {
-		out = append(out, AgyModel{ID: id})
+		out = append(out, catalog.ModelEntry{
+			Provider: prov, Profile: prof, Host: host, ModelID: id,
+			Wire: providers.ProtocolGemini, State: catalog.StateUnknown,
+			Agent: agentid.Gemini, Auth: auth, Source: catalog.SourceOwnLogin,
+		})
 	}
 	return out, err
 }

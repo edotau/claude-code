@@ -3,7 +3,6 @@ package vscode
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -49,60 +48,36 @@ const (
 	cleanMainPoll = 100 * time.Millisecond
 )
 
-// takeIDEApp strips --app <name> before "--"; default is "vscode".
-func takeIDEApp(args []string) (ideApp, []string, error) {
-	appName := "vscode"
-	out := make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			out = append(out, args[i:]...)
-			break
-		}
-		if v, ok := strings.CutPrefix(a, "--app="); ok {
-			appName = v
-			continue
-		}
-		if a == "--app" {
-			if i+1 >= len(args) {
-				return ideApp{}, nil, errors.New("--app requires a value (vscode|antigravity)")
-			}
-			i++
-			appName = args[i]
-			continue
-		}
-		out = append(out, a)
-	}
-	app, ok := ideApps[strings.ToLower(strings.TrimSpace(appName))]
-	if !ok {
-		return ideApp{}, nil, fmt.Errorf("unknown --app %q (want vscode|antigravity)", appName)
-	}
-	return app, out, nil
-}
-
-// VSCode is `<agent> vscode [--app vscode|antigravity] [launch flags] [code args…]`: first party unless routed.
+// VSCode is `<agent> vscode [--app vscode|antigravity] [--wire openai|gemini] [--status] [launch flags] [code args…]`.
 func VSCode(name string, here bool, args []string) int {
 	if runtime.GOOS != "darwin" && len(args) >= 2 && args[0] == serverEnvFlag {
 		return vsCodeServerEnv(name, args[1], args[2:])
 	}
-	app, restArgs, err := takeIDEApp(args)
+	flags, restArgs, err := takeIDEFlags(args)
 	if err != nil {
 		return helptext.FailUsage("%s vscode: %v", name, err)
 	}
+	if flags.status {
+		return vsCodeStatus(name, flags.format)
+	}
+	return runVSCode(flags, name, here, args, restArgs)
+}
+
+func runVSCode(flags ideFlags, name string, here bool, args, restArgs []string) int {
 	opts, codeArgs, err := agent.ParseLaunchArgs(restArgs, false)
 	if err != nil {
 		return helptext.FailUsage("%v", err)
 	}
 	if runtime.GOOS != "darwin" {
-		return vsCodeOffMac(name, app, restArgs, opts)
+		return vsCodeOffMac(name, flags.app, restArgs, opts)
 	}
 	if !opts.PrintEnv && !here {
 		vsCodeOpenNote(name, codeArgs)
 	}
 	if !typedRoute(opts) { // first party by design: no route, no pin
-		return vsCodeFirstParty(app, name, codeArgs, opts.PrintEnv)
+		return vsCodeFirstParty(flags.app, name, codeArgs, opts.PrintEnv)
 	}
-	return vsCodeRouted(app, name, here, args, opts, codeArgs)
+	return vsCodeRouted(flags.app, flags.wire, name, here, args, opts, codeArgs)
 }
 
 // vsCodeOffMac runs vscode's server route; no other IDE app has one off macOS.
@@ -117,11 +92,27 @@ func vsCodeOffMac(name string, app ideApp, restArgs []string, opts agent.LaunchO
 func typedRoute(opts agent.LaunchOptions) bool { return opts.ProfileFlag || opts.Overlay != "" }
 
 // vsCodeRouted opens a routed IDE window; when not running, boots main clean first so gateway env never leaks.
-func vsCodeRouted(app ideApp, name string, here bool, args []string, opts agent.LaunchOptions, codeArgs []string) int {
-	plan, err := agent.LaunchPlan(vsCodeFailover(opts), name, opts, nil)
+func vsCodeRouted(app ideApp, wire, name string, here bool, args []string, opts agent.LaunchOptions, codeArgs []string) int {
+	plan, err := agent.LaunchPlan(routedIDECtx(wire, name, opts), name, opts, nil)
 	if err != nil {
 		return helptext.Fail("%s vscode: %v", name, err)
 	}
+	return launchRoutedIDE(app, name, here, args, opts, codeArgs, plan)
+}
+
+func routedIDECtx(wire, name string, opts agent.LaunchOptions) context.Context {
+	ctx := vsCodeFailover(opts)
+	warmRoutedProfile(ctx, name, opts)
+	if wire == "" && name == "gemini" {
+		wire = providers.ProtocolOpenAI // one Databricks window advertises all ready chat models (Gemini + non-Gemini)
+	}
+	if wire != "" {
+		ctx = gemini.WithGatewayWire(ctx, wire)
+	}
+	return ctx
+}
+
+func launchRoutedIDE(app ideApp, name string, here bool, args []string, opts agent.LaunchOptions, codeArgs []string, plan agent.Plan) int {
 	dataDir := userDataDirArg(codeArgs)
 	main := ideMain(app, dataDir)
 	switch {
@@ -130,16 +121,21 @@ func vsCodeRouted(app ideApp, name string, here bool, args []string, opts agent.
 	case main == 0 && !here: // detach so bootstrap + window open outlives this terminal
 		return vsCodeDetach(name, args)
 	default: // the new window's extension host takes only this CLI's env; no main yet boots one clean first
-		if main == 0 {
-			if main, err = bootstrapCleanIDE(app, dataDir, codeArgs); err != nil {
-				return helptext.Fail("%s vscode: %v", name, err)
-			}
-		}
-		if err := vsCodeWindow(app, &plan, main, false, codeArgs); err != nil {
+		if err := bindRoutedWindow(app, &plan, main, dataDir, codeArgs); err != nil {
 			return helptext.Fail("%s vscode: %v", name, err)
 		}
 	}
 	return agent.RunPlan(name, plan, opts, nil)
+}
+
+func bindRoutedWindow(app ideApp, plan *agent.Plan, main int, dataDir string, codeArgs []string) error {
+	if main == 0 {
+		var err error
+		if main, err = bootstrapCleanIDE(app, dataDir, codeArgs); err != nil {
+			return err
+		}
+	}
+	return vsCodeWindow(app, plan, main, false, codeArgs)
 }
 
 // bootstrapCleanIDE starts dataDir's main process without AGY_LLM_GATEWAY_* so the routed CLI joins, not becomes, main.

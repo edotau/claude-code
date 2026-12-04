@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/proxy"
 	"github.com/edotau/claude-code/internal/proxy/proxyteam"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/jev"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -251,4 +252,25 @@ func jevRow(ctx context.Context) check {
 		detail = "warn " + detail + ": dispatch uses the keyword tier until it is back"
 	}
 	return check{Name: "jev", OK: state != "down", Detail: detail}
+}
+
+// geminiDoctorDetail appends live proxy sessions and Databricks freshness to gemini's route row (info only).
+func geminiDoctorDetail(ctx context.Context, reg *providers.Registry) string {
+	parts := []string{routeDetail(ctx, "gemini")}
+	if st, ok := proxy.Running(ctx); ok {
+		if h, ok := proxy.Holder(ctx, st.Port); ok && h.Sessions > 0 {
+			parts = append(parts, fmt.Sprintf("proxy=%d session(s)", h.Sessions))
+		}
+	}
+	if names := reg.ProfilesOf(providers.GroupDatabricks); len(names) > 0 {
+		entries, _ := catalog.Inventory(ctx, reg, catalog.Query{Profiles: names, Source: catalog.SourceServedCache})
+		fresh := map[string]bool{}
+		for _, e := range entries {
+			if e.Fresh {
+				fresh[e.Profile] = true
+			}
+		}
+		parts = append(parts, fmt.Sprintf("databricks=%d/%d fresh", len(fresh), len(names)))
+	}
+	return strings.Join(parts, "; ")
 }

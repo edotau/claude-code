@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/driver/gemini"
@@ -32,18 +33,11 @@ type ModelQuery struct {
 	Mode    ModelMode
 }
 
-// DiscoveredModel is one listed model; Wire is the agent's wire for it, Reason why it is refused (agy on Databricks).
-type DiscoveredModel struct {
-	ID     string `json:"id"`
-	Wire   string `json:"wire,omitempty"`
-	Reason string `json:"reason,omitempty"`
-}
-
 // ModelResult is one discovery read; Provider, Raw and Snapshot serve callers that probe or seal.
 type ModelResult struct {
-	Agent   string            `json:"agent"`
-	Profile string            `json:"profile,omitempty"`
-	Models  []DiscoveredModel `json:"models"`
+	Agent   string               `json:"agent"`
+	Profile string               `json:"profile,omitempty"`
+	Models  []catalog.ModelEntry `json:"models"`
 
 	Provider *providers.Provider   `json:"-"` // the resolved profile
 	Raw      []providers.ModelInfo `json:"-"` // every row the source listed, before the agent filter
@@ -52,7 +46,7 @@ type ModelResult struct {
 
 // CanDiscover reports whether DiscoverModels serves agent.
 func CanDiscover(agent string) bool {
-	return slices.Contains([]string{agentid.Codex, agentid.Copilot, agentid.OpenCode, agentid.Gemini}, agent)
+	return slices.Contains([]string{agentid.Claude, agentid.Codex, agentid.Copilot, agentid.OpenCode, agentid.Gemini}, agent)
 }
 
 // DiscoverModels lists q.Agent's models on q.Profile: one query and one result shape for every agent.
@@ -75,7 +69,11 @@ func DiscoverModels(ctx context.Context, q ModelQuery) (ModelResult, error) {
 		return res, profileErr(q, fmt.Errorf("no profile pinned for %s; pass --profile", q.Agent))
 	}
 	res.Provider, res.Profile = p, p.Name
-	return serve(ctx, res, q.Mode, agent.SchemaFor(q.Agent).CLI.Dialects)
+	dialects := agent.SchemaFor(q.Agent).CLI.Dialects
+	if q.Agent == agentid.Claude {
+		dialects = []string{providers.ProtocolAnthropic}
+	}
+	return serve(ctx, res, q.Mode, dialects)
 }
 
 // geminiModels is agy's model list (p may be nil: no pinned profile).
@@ -84,9 +82,7 @@ func geminiModels(ctx context.Context, res ModelResult, p *providers.Provider, r
 	if p != nil {
 		res.Provider, res.Profile = p, p.Name
 	}
-	for _, m := range list {
-		res.Models = append(res.Models, DiscoveredModel{ID: m.ID, Wire: m.Wire, Reason: m.Reason})
-	}
+	res.Models = list
 	return res, err
 }
 
@@ -112,15 +108,15 @@ func serve(ctx context.Context, res ModelResult, mode ModelMode, dialects []stri
 	} else {
 		res.Raw = infos
 	}
-	res.Models = shape(catalog.UsableIn(p, res.Raw, dialects))
-	return res, nil
-}
-
-// shape keeps the ids of infos.
-func shape(infos []providers.ModelInfo) []DiscoveredModel {
-	var out []DiscoveredModel
-	for _, m := range infos {
-		out = append(out, DiscoveredModel{ID: m.ID})
+	fetched := time.Now().UTC()
+	if res.Snapshot != nil && !res.Snapshot.DiscoveredAt.IsZero() {
+		fetched = res.Snapshot.DiscoveredAt
 	}
-	return out
+	src := catalog.SourceLive
+	if res.Snapshot != nil {
+		src = catalog.SourceSnapshot
+	}
+	usable := catalog.UsableIn(p, res.Raw, dialects)
+	res.Models = catalog.View(catalog.EntriesFromInfos(p, usable, src, fetched), res.Agent, nil)
+	return res, nil
 }

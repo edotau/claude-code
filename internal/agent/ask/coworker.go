@@ -19,6 +19,7 @@ import (
 	"github.com/edotau/claude-code/internal/remote/network/remote"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
@@ -391,43 +392,13 @@ func servingRoutes(model string, exclude []string, now time.Time) []string {
 	if err != nil {
 		return nil
 	}
-	clean := models.Strip1M(strings.TrimSpace(model))
-	if clean == "" {
-		return nil
-	}
-	var out []string
-	for _, name := range reg.Names() {
-		if slices.Contains(exclude, name) {
-			continue
-		}
-		p := reg.Row(name)
-		if p != nil && rowServesModel(p, clean, now) {
-			out = append(out, p.Account())
-		}
+	entries, _ := catalog.Inventory(context.Background(), reg, catalog.Query{Now: now})
+	keys := catalog.Serving(entries, model, exclude)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k.Account())
 	}
 	return out
-}
-
-func rowServesModel(p *providers.Provider, model string, now time.Time) bool {
-	wire := p.WireModel(model)
-	if s, ok := served.Load(p.Name); ok {
-		return s.Fresh(now) && listingServes(s.Models, model, wire)
-	}
-	if p.Preset == providers.PresetDatabricks {
-		return false
-	}
-	for alias, id := range p.Models {
-		if strings.EqualFold(alias, model) || id == model || id == wire || models.SameModel(id, model) {
-			return true
-		}
-	}
-	return false
-}
-
-func listingServes(list []served.ServedModel, model, wire string) bool {
-	return slices.ContainsFunc(list, func(m served.ServedModel) bool {
-		return m.IsReady() && (m.ID == model || m.ID == wire || models.SameModel(m.ID, model))
-	})
 }
 
 func nearestWorkspaceIDs(skipped []agent.Finding) []string {
@@ -446,13 +417,19 @@ func nearestWorkspaceIDs(skipped []agent.Finding) []string {
 }
 
 func readyWorkspaceIDs(skipped []agent.Finding) []string {
+	reg, _ := providers.Load()
+	now := time.Now()
 	var near []string
 	for _, f := range skipped {
-		served, ok := served.Fresh(f.Profile, time.Now())
+		host := ""
+		if p := reg.Row(f.Profile); p != nil {
+			host = p.EndpointHost()
+		}
+		s, ok := served.FreshSharedHost(f.Profile, host, now)
 		if !ok {
 			continue
 		}
-		for _, m := range served.Models {
+		for _, m := range s.Models {
 			if m.IsReady() && len(near) < 5 && !slices.Contains(near, m.ID) {
 				near = append(near, m.ID)
 			}

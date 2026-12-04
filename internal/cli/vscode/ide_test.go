@@ -6,15 +6,15 @@ import (
 )
 
 func TestTakeIDEApp(t *testing.T) {
-	app, rest, err := takeIDEApp([]string{"--profile", "dev", "."})
-	if err != nil || app.name != "vscode" || !slices.Equal(rest, []string{"--profile", "dev", "."}) {
-		t.Fatalf("default takeIDEApp = (%+v, %v, %v)", app, rest, err)
+	f, rest, err := takeIDEFlags([]string{"--profile", "dev", "."})
+	if err != nil || f.app.name != "vscode" || !slices.Equal(rest, []string{"--profile", "dev", "."}) {
+		t.Fatalf("default takeIDEFlags = (%+v, %v, %v)", f, rest, err)
 	}
-	app, rest, err = takeIDEApp([]string{"--app", "antigravity", "--profile", "dev", "--", "--app", "keep"})
-	if err != nil || app.name != "antigravity" || !slices.Equal(rest, []string{"--profile", "dev", "--", "--app", "keep"}) {
-		t.Fatalf("antigravity takeIDEApp = (%+v, %v, %v)", app, rest, err)
+	f, rest, err = takeIDEFlags([]string{"--app", "antigravity", "--profile", "dev", "--", "--app", "keep"})
+	if err != nil || f.app.name != "antigravity" || !slices.Equal(rest, []string{"--profile", "dev", "--", "--app", "keep"}) {
+		t.Fatalf("antigravity takeIDEFlags = (%+v, %v, %v)", f, rest, err)
 	}
-	if _, _, err := takeIDEApp([]string{"--app=unknown"}); err == nil {
+	if _, _, err := takeIDEFlags([]string{"--app=unknown"}); err == nil {
 		t.Fatal("expected error for unknown --app")
 	}
 }

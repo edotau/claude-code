@@ -12,12 +12,11 @@ import (
 	"strings"
 	"time"
 
-	dbxserving "github.com/edotau/claude-code/internal/routing/databricks/serving"
-
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/driver/gemini"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
@@ -189,15 +188,11 @@ func liveCheck(ctx context.Context, p *providers.Provider, r agent.ModelRoute) s
 
 // refreshServed is "" when p's served listing is fresh, or was refreshed and saved.
 func refreshServed(ctx context.Context, p *providers.Provider, now time.Time) string {
-	if s, ok := served.Load(p.Name); ok && s.Fresh(now) {
+	if _, ok := served.FreshSharedHost(p.Name, p.EndpointHost(), now); ok {
 		return ""
 	}
-	infos, err := providers.ListModels(ctx, p)
-	if err != nil {
+	if err := catalog.Warm(ctx, p); err != nil {
 		return "listing refresh: " + textutil.FirstLine(err.Error())
-	}
-	if err := dbxserving.WarmServed(p.Name, infos, now); err != nil {
-		return "listing save: " + err.Error()
 	}
 	return ""
 }

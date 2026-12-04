@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/driver/opencode"
 	"github.com/edotau/claude-code/internal/platform/vault"
 	"github.com/edotau/claude-code/internal/platform/vault/vaulttest"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 )
@@ -489,7 +490,7 @@ func TestModelPickerListsDiscoveredAndWrites(t *testing.T) {
 	orig := discoverModels
 	t.Cleanup(func() { discoverModels = orig })
 	discoverModels = func(context.Context, configure.ModelQuery) (configure.ModelResult, error) {
-		return configure.ModelResult{Models: []configure.DiscoveredModel{{ID: "gpt-x"}, {ID: "gpt-y"}}}, nil
+		return configure.ModelResult{Models: []catalog.ModelEntry{{ModelID: "gpt-x"}, {ModelID: "gpt-y"}}}, nil
 	}
 	ids, _ := modelIDs(&dialog{reg: reg}, "codex", "chatgpt", configure.RecallModels)
 	assertFitsEighty(t, "model picker", modelPickRows(ids, "gpt-y", true))

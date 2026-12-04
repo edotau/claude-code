@@ -84,6 +84,9 @@ func agentNode(name string) *helptext.Node {
 		n.Sub["models"] = &helptext.Node{Flags: catalogFlags(name, "")}
 		n.Sub["vscode"] = &helptext.Node{Flags: []helptext.Flag{
 			helptext.ValuedFlag("app", func() []string { return []string{"vscode", "antigravity"} }),
+			helptext.ValuedFlag("wire", func() []string { return []string{"openai", "gemini"} }),
+			boolFlag("status"),
+			helptext.ValuedFlag("format", func() []string { return []string{"table", "json"} }),
 			flag("profile"), flag("overlay"), flag("model"),
 			flag("keep-env"), boolFlag("direct"), boolFlag("print-env")}}
 	}

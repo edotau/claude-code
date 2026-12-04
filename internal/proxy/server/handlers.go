@@ -492,7 +492,7 @@ func unserved(resp *http.Response, p *providers.Provider) bool {
 // unservedMessage names the requested id, the wire id tried, the served Claude endpoints and any serving routes.
 func unservedMessage(p *providers.Provider, requested, wire string, now time.Time) string {
 	msg := fmt.Sprintf("proxy: %s does not serve model %q (tried endpoint %s)", p.Name, requested, wire)
-	if s, ok := served.Load(p.Name); ok && s.Fresh(now) {
+	if s, ok := served.FreshSharedHost(p.Name, p.EndpointHost(), now); ok {
 		var claude []string
 		for _, m := range s.Models {
 			if strings.HasPrefix(m.ID, models.DatabricksPrefix+"claude-") {
@@ -507,54 +507,6 @@ func unservedMessage(p *providers.Provider, requested, wire string, now time.Tim
 		msg += "; served on " + strings.Join(routes, ", ")
 	}
 	return msg
-}
-
-// servingRoutes lists fresh <provider>·<profile> registry rows serving model, excluding failed profile exclude.
-func servingRoutes(model, exclude string, now time.Time) []string {
-	reg, err := providers.Load()
-	if err != nil {
-		return nil
-	}
-	clean := models.Strip1M(strings.TrimSpace(model))
-	if clean == "" {
-		return nil
-	}
-	var out []string
-	for _, name := range reg.Names() {
-		if name == exclude {
-			continue
-		}
-		p := reg.Row(name)
-		if p != nil && rowServesModel(p, clean, now) {
-			out = append(out, p.Account())
-		}
-	}
-	return out
-}
-
-func rowServesModel(p *providers.Provider, model string, now time.Time) bool {
-	wire := p.WireModel(model)
-	if s, ok := served.Load(p.Name); ok {
-		return s.Fresh(now) && listingServes(s.Models, model, wire)
-	}
-	if p.Preset == providers.PresetDatabricks {
-		return false
-	}
-	for alias, id := range p.Models {
-		if strings.EqualFold(alias, model) || id == model || id == wire || models.SameModel(id, model) {
-			return true
-		}
-	}
-	return false
-}
-
-func listingServes(list []served.ServedModel, model, wire string) bool {
-	for _, m := range list {
-		if m.IsReady() && (m.ID == model || m.ID == wire || models.SameModel(m.ID, model)) {
-			return true
-		}
-	}
-	return false
 }
 
 // spendCapHit is the 402 text once the session or day USD cap is spent; false when none is or the ledger is unreadable.

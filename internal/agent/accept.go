@@ -199,7 +199,7 @@ func AcceptedIDs(agentName string, p *providers.Provider, now time.Time) (ids []
 }
 
 func acceptedIDs(agentName string, p *providers.Provider, now time.Time) (ids []string, fresh bool) {
-	if s, ok := served.Fresh(p.Name, now); ok {
+	if s, ok := served.FreshSharedHost(p.Name, p.EndpointHost(), now); ok {
 		chat := chatServed(s)
 		for _, m := range s.Models {
 			if _, why := preflightModelWire(agentName, p, m.ID); m.IsReady() && chat(m) && why == "" {

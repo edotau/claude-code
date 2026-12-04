@@ -17,7 +17,6 @@ import (
 	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/agent/wire"
 	"github.com/edotau/claude-code/internal/assets"
-	"github.com/edotau/claude-code/internal/routing/served"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
@@ -253,11 +252,8 @@ func geminiGateway(ctx context.Context, p *providers.Provider, model string, h *
 	if !ep.Routed {
 		return nil, nil, fmt.Errorf("gemini: profile %s needs the router's token swap; its endpoint is not the proxy", p.Name)
 	}
-	route, wireProto, list, lite := providers.ProtocolOpenAI, "openai", base, base // Gemini ids stay off the openai wire
-	if !agyForeign(base) {
-		route, wireProto = providers.ProtocolGemini, "genai"
-		list, lite = agyGatewayModels(p, base, time.Now())
-	}
+	route, wireProto := resolveGatewayWire(ctx, base)
+	list, lite := agyGatewayModels(p, base, route, time.Now())
 	env := proc.Values{
 		"AGY_LLM_GATEWAY_URL":     ep.Base + "/" + route,
 		"AGY_LLM_GATEWAY_API_KEY": ep.Key, "AGY_LLM_GATEWAY_WIRE_PROTOCOL": wireProto, "AGY_LLM_GATEWAY_MODELS": list,
@@ -302,59 +298,6 @@ func agyCheckGateway(p *providers.Provider, model string, env []string) error {
 
 // agyFlashLite is the model agy's flash-lite tier runs when the profile serves it.
 const agyFlashLite = "databricks-gemini-3-1-flash-lite"
-
-// AgyModel is one model agy can be asked for: Wire is genai or openai, Reason the refusal when Wire is empty.
-type AgyModel struct{ ID, Wire, Reason string }
-
-// AgyServedModel classifies served id on Databricks gateway row p with resolve's own check (agent.AgyGatewayDialect).
-func AgyServedModel(p *providers.Provider, id string, now time.Time) AgyModel {
-	d, err := agent.AgyGatewayDialect(p, id, now)
-	switch {
-	case err != nil:
-		return AgyModel{ID: id, Reason: strings.TrimPrefix(err.Error(), agent.ErrModelRoute.Error()+": ")}
-	case d == providers.ProtocolGemini:
-		return AgyModel{ID: id, Wire: "genai"}
-	}
-	return AgyModel{ID: id, Wire: "openai"}
-}
-
-// agyServed is every READY id in p's fresh cached listing, classified on all wires; nil when cold. A var for tests.
-var agyServed = func(p *providers.Provider, now time.Time) []AgyModel {
-	s, ok := served.Fresh(p.Name, now)
-	if !ok {
-		return nil
-	}
-	var out []AgyModel
-	for _, m := range s.Models {
-		if m.IsReady() && !slices.ContainsFunc(out, func(a AgyModel) bool { return a.ID == m.ID }) {
-			out = append(out, AgyServedModel(p, m.ID, now))
-		}
-	}
-	return out
-}
-
-// agyServedGemini lists the accepted READY Gemini endpoint names in p's fresh cached listing; nil when cold.
-func agyServedGemini(p *providers.Provider, now time.Time) []string {
-	var out []string
-	for _, m := range agyServed(p, now) {
-		base, _, ok := agyGatewayBase(m.ID)
-		if ok && m.Wire != "" && !slices.Contains(out, base) {
-			out = append(out, base)
-		}
-	}
-	return out
-}
-
-// agyGatewayModels is agy's advertised list (base first, then every other served Gemini model) and flash-lite tier.
-func agyGatewayModels(p *providers.Provider, base string, now time.Time) (list, lite string) {
-	served := agyServedGemini(p, now)
-	others := slices.DeleteFunc(slices.Clone(served), func(m string) bool { return m == base })
-	lite = base
-	if slices.Contains(served, agyFlashLite) {
-		lite = agyFlashLite
-	}
-	return strings.Join(append([]string{base}, others...), ","), lite
-}
 
 // agyRequest is one headless agy run
 type agyRequest struct {

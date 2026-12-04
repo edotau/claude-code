@@ -85,7 +85,7 @@ func TestModelsFiltersOneListingPerAgent(t *testing.T) {
 		}
 		var got []string
 		for _, m := range res.Models {
-			got = append(got, m.ID)
+			got = append(got, m.ModelID)
 		}
 		if !slices.Equal(got, tc.want) || len(res.Raw) != 5 || res.Profile != "dev" || res.Snapshot == nil {
 			t.Errorf("%s: models = %v (raw %d, profile %q, snapshot %v); want %v over 5 raw rows on dev",

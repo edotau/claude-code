@@ -76,7 +76,7 @@ func modelIDs(d *dialog, agent, profile string, mode configure.ModelMode) (ids [
 		if res, err = discoverModels(context.Background(), configure.ModelQuery{Agent: agent, Profile: profile, Mode: mode}); err == nil {
 			for _, m := range res.Models {
 				if m.Reason == "" { // a refused id stays listed in discovery but is never offered
-					ids = append(ids, m.ID)
+					ids = append(ids, m.ModelID)
 				}
 			}
 		}

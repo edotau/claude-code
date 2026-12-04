@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -145,4 +147,19 @@ func (r *Router) retryWithoutEffort(in *http.Request, p *providers.Provider, tar
 	fmt.Fprintf(r.log, "proxy: %s: model %s rejected reasoning_effort; retried (%s)\n",
 		p.Name, agentToken(model), strings.TrimSpace(note))
 	return retry, stripped, note
+}
+
+// servingRoutes lists fresh <provider>·<profile> registry rows serving model, excluding failed profile exclude.
+func servingRoutes(model, exclude string, now time.Time) []string {
+	reg, err := providers.Load()
+	if err != nil {
+		return nil
+	}
+	entries, _ := catalog.Inventory(context.Background(), reg, catalog.Query{Now: now})
+	keys := catalog.Serving(entries, model, []string{exclude})
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k.Account())
+	}
+	return out
 }

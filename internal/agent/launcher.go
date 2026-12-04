@@ -18,11 +18,11 @@ import (
 	"github.com/edotau/claude-code/internal/remote/network/remote"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 	"github.com/edotau/claude-code/internal/routing/route"
 	"github.com/edotau/claude-code/internal/routing/router"
-	"github.com/edotau/claude-code/internal/routing/served"
 )
 
 // IsTerminal is the TTY check, a seam tests swap.
@@ -731,27 +731,35 @@ func agyServes(target providers.Target, now time.Time) bool {
 	return models.FamilyKind(target.Model) == models.FamilyGemini && !router.PinMisfit(target.Provider, target.Model, now)
 }
 
-// databricksGeminiModel is agy's default on p: a Gemini tier pick or READY id, else the first AgyGatewayDialect takes.
+// databricksGeminiModel is agy's default on p: a Gemini tier pick or PickerOK Gemini id, else first PickerOK id.
 func databricksGeminiModel(p *providers.Provider, now time.Time) string {
 	for _, alias := range []string{models.Opus, models.Sonnet, models.Haiku} {
 		if m := router.DatabricksModel("gemini", alias, p); m != "" {
 			return m
 		}
 	}
-	s, ok := served.Fresh(p.Name, now)
-	if !ok {
-		return ""
-	}
+	reg := &providers.Registry{Providers: map[string]*providers.Provider{p.Name: p}}
+	entries, _ := catalog.Inventory(context.Background(), reg, catalog.Query{
+		Profiles: []string{p.Name}, Source: catalog.SourceServedCache, Now: now,
+	})
+	return pickGeminiEntry(p, entries, now)
+}
+
+func pickGeminiEntry(p *providers.Provider, entries []catalog.ModelEntry, now time.Time) string {
 	first := ""
-	for _, m := range s.Models {
-		if !m.IsReady() {
+	for _, e := range entries {
+		if !e.Fresh || e.State != catalog.StateReady || e.Dropped || e.ProbeFailed() {
 			continue
 		}
-		if models.FamilyKind(m.ID) == models.FamilyGemini {
-			return m.ID
+		d, err := AgyGatewayDialect(p, e.ModelID, now)
+		if err != nil {
+			continue
 		}
-		if _, err := AgyGatewayDialect(p, m.ID, now); err == nil && first == "" {
-			first = m.ID
+		if d == providers.ProtocolGemini {
+			return e.ModelID
+		}
+		if first == "" {
+			first = e.ModelID
 		}
 	}
 	return first

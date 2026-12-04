@@ -139,7 +139,7 @@ func checkProviderHealth(ctx context.Context, check func(bool, bool, string, str
 		check(staticOK, false, "opencode auth.json", staticDetail)
 		check(true, false, "copilot route", routeDetail(ctx, "copilot"))
 		check(true, false, "codex route", routeDetail(ctx, "codex"))
-		check(true, false, "gemini route", routeDetail(ctx, "gemini"))
+		check(true, false, "gemini route", geminiDoctorDetail(ctx, reg))
 		check(true, false, "pi route", routeDetail(ctx, "pi"))
 		piOK, piDetail := piPackagesDetail()
 		check(piOK, false, "pi packages", piDetail)
