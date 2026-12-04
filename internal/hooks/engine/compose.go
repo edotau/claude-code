@@ -25,7 +25,7 @@ func mergeDecision(res Result, d event.HookDecision, toolInput map[string]any, b
 	if res.Event == event.PreToolUse && len(d.UpdatedInput) > 0 {
 		res.UpdatedInput = rewriteInput(res.UpdatedInput, toolInput, d.UpdatedInput)
 	}
-	if res.Event == event.PostToolUse && d.MaskedOutput != "" {
+	if d.MaskedOutput != "" {
 		res.MaskedOutput = d.MaskedOutput
 	}
 	if d.SystemMessage != "" && res.SystemMessage != "" {

@@ -212,7 +212,11 @@ func (w *Walker) attempt(
 		if ctx.Err() != nil {
 			ce.Kind, ce.Reason = upstream.ErrCanceled, ""
 		}
-		sum.StatusCode, sum.ErrorKind, sum.Error = ce.StatusCode, ce.Kind, ce.Reason
+		sum.ErrorKind, sum.Error = ce.Kind, ce.Reason
+		// A failure after the upstream answered has no status of its own; keep the one the upstream sent.
+		if ce.StatusCode != 0 {
+			sum.StatusCode = ce.StatusCode
+		}
 	}
 	res.Tries = append(res.Tries, sum)
 	return ce
@@ -368,7 +372,8 @@ func (w *Walker) settle(ctx context.Context, call Call, res Result, out *clientW
 			row.Billing = w.cfg.Billing(t.Login)
 		}
 	}
-	if res.Served != nil {
+	// A stream that failed after its first byte still reached the client and counts as a request.
+	if res.Served != nil || out.wrote {
 		row.Usage.Requests = max(row.Usage.Requests, 1)
 	}
 	res.Row = row

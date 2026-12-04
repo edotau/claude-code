@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"time"
@@ -12,6 +13,11 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+const (
+	requestWait  = 5 * time.Second // a local client writes its one request line at once
+	requestBytes = 1 << 20         // cap on one request line
 )
 
 // Request uses the public stream schema so each connection is a single versioned turn request.
@@ -54,8 +60,13 @@ func (s *Session) serve(conn *net.UnixConn) {
 		s.registry.record(fmt.Errorf("live: peer uid %d differs from process uid", uid))
 		return
 	}
+	// A silent or endless peer must not pin this goroutine: bound the wait and the request line.
+	if err := conn.SetReadDeadline(time.Now().Add(requestWait)); err != nil {
+		s.registry.record(fmt.Errorf("live request deadline: %w", err))
+		return
+	}
 	// A line reader, rather than a decoder, prevents a client from omitting the NDJSON boundary.
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	line, err := bufio.NewReader(io.LimitReader(conn, requestBytes)).ReadBytes('\n')
 	if err != nil {
 		s.registry.record(fmt.Errorf("live request line: %w", err))
 		return

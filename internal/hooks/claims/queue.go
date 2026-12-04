@@ -9,8 +9,8 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// The JSON lane queue is distinct from refs.QueuePrefix, which names typed land-queue commit refs.
-const queuePrefix = "refs/lanes-queue/"
+// Lanes queue under the JSON lane queue or as typed land-queue commit refs; both count.
+var queuePrefixes = []string{"refs/lanes-queue/", refs.QueuePrefix}
 
 func (h *handler) queue(ctx context.Context, in event.HookInput) string {
 	cwd := in.CWD
@@ -21,12 +21,16 @@ func (h *handler) queue(ctx context.Context, in event.HookInput) string {
 	if err != nil {
 		return fmt.Sprintf("Lane queue advisory: repository lookup unavailable: %v; work may continue.", err)
 	}
-	queued, err := refs.ListRefs(ctx, root, queuePrefix)
-	if err != nil {
-		return fmt.Sprintf("Lane queue advisory: count unavailable: %v; work may continue.", err)
+	count := 0
+	for _, prefix := range queuePrefixes {
+		queued, err := refs.ListRefs(ctx, root, prefix)
+		if err != nil {
+			return fmt.Sprintf("Lane queue advisory: count unavailable: %v; work may continue.", err)
+		}
+		count += len(queued)
 	}
-	if len(queued) == 0 {
+	if count == 0 {
 		return ""
 	}
-	return fmt.Sprintf("Lane queue advisory: %d queued lane(s); work may continue.", len(queued))
+	return fmt.Sprintf("Lane queue advisory: %d queued lane(s); work may continue.", count)
 }

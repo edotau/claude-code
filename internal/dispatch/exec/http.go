@@ -25,11 +25,19 @@ const (
 	errorBodyBytes   = 512   // a refusal body is a proxy message, not model output
 )
 
-// wirePaths are the proxy paths per client wire, below /p/<profile>/d/<dispatch>.
-var wirePaths = map[route.Wire]string{
-	route.WireAnthropic: "/v1/messages",
-	route.WireOpenAI:    "/chat/completions",
-	route.WireResponses: "/responses",
+// wirePath is the proxy path per client wire, below /p/<profile>/d/<dispatch>; Gemini carries the model in it.
+func wirePath(spec subagents.LaunchSpec) (string, bool) {
+	switch spec.Route.Wire {
+	case route.WireAnthropic:
+		return "/v1/messages", true
+	case route.WireOpenAI:
+		return "/v1/chat/completions", true
+	case route.WireResponses:
+		return "/v1/responses", true
+	case route.WireGemini:
+		return "/v1beta/models/" + url.PathEscape(string(spec.Route.Model)) + ":streamGenerateContent", true
+	}
+	return "", false
 }
 
 // HTTP is the driver-less runner: one streaming request to the loopback proxy, which owns caps and usage (D2 a).
@@ -83,7 +91,7 @@ func kindErr(k status.ErrorKind, format string, a ...any) error {
 // Start returns once headers arrive, so a refused request has not started and the hop walker may move on.
 func (h *HTTP) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
 	codec, err := h.codecs.For(spec.Route.Wire)
-	path, ok := wirePaths[spec.Route.Wire]
+	path, ok := wirePath(spec)
 	if err != nil || !ok {
 		return nil, kindErr(status.ErrUsage, "wire %q is not served", spec.Route.Wire)
 	}

@@ -1,4 +1,5 @@
-// agents-chat: read and send peer messages through `claude-code coord msg --from <agent> --format json`.
+// agents-chat: read peer messages through `claude-code coord msg --from <agent> --format json` and send them with
+// `--to <target> --text <text>` added; the flags keep a text that starts with a dash from parsing as a flag.
 //
 //   /chat                     read new messages addressed to this agent (and its rooms)
 //   /chat @name|#room <text>  send <text>
