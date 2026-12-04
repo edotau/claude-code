@@ -341,3 +341,20 @@ func parseLsofCwd(out string) ([]procCwd, error) {
 	}
 	return procs, scanner.Err()
 }
+
+// AgentsIn maps each dir to agent processes with a cwd inside it, from one scan; a failed scan maps nothing.
+func AgentsIn(dirs []string) map[string][]Proc {
+	out := map[string][]Proc{}
+	all, err := scanPeers()
+	if err != nil || len(all) == 0 {
+		return out
+	}
+	for _, d := range dirs {
+		for _, p := range filterProcs(all, paths.CanonDeep(d)) {
+			if agentComms[p.Comm] {
+				out[d] = append(out[d], p)
+			}
+		}
+	}
+	return out
+}

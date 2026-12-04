@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/review"
 	"github.com/edotau/claude-code/internal/lanes/sweep"
 	"github.com/edotau/claude-code/internal/lanes/train"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textutil"
 )
@@ -77,31 +79,104 @@ func printOverlaps(ctx context.Context, metas []lane.Meta, only string) {
 	}
 }
 
-// laneList prints the lanes the store knows, as text or JSON.
-func laneList(repo *worktree.Repo, format string) int {
+// laneRow is one `worktree list` entry: the lane meta plus live columns (JSON fields are added, never renamed).
+type laneRow struct {
+	lane.Meta
+	Active     bool      `json:"active"`
+	Agents     []string  `json:"agents,omitempty"`
+	LastActive time.Time `json:"last_active"`
+	Ahead      int       `json:"ahead"`
+	Dirty      bool      `json:"dirty"`
+}
+
+// laneRows reads each lane's live state; active lanes sort first, then newest activity.
+func laneRows(ctx context.Context, store *lane.Store, metas []lane.Meta) []laneRow {
+	dirs := make([]string, len(metas))
+	for i, m := range metas {
+		dirs[i] = m.Path
+	}
+	procs := worktree.AgentsIn(dirs)
+	main := gitx.New(store.MainDir)
+	rows, _ := parallel.Map(ctx, metas, 4, func(ctx context.Context, m lane.Meta) (laneRow, error) {
+		r := laneRow{Meta: m}
+		for _, p := range procs[m.Path] {
+			r.Agents = append(r.Agents, fmt.Sprintf("%s:%d", p.Comm, p.PID))
+		}
+		r.Active = len(r.Agents) > 0
+		set, _ := lane.PathSet(ctx, m)
+		r.LastActive = lane.LastActive(ctx, m, set)
+		if out, err := main.Read(ctx, "rev-list", "--count", "HEAD..refs/heads/"+m.Branch); err == nil {
+			r.Ahead, _ = strconv.Atoi(strings.TrimSpace(string(out)))
+		}
+		st, err := gitx.New(m.Path).StatusV2(ctx)
+		r.Dirty = err == nil && len(st) > 0
+		return r, nil
+	})
+	slices.SortStableFunc(rows, func(a, b laneRow) int {
+		if a.Active != b.Active {
+			if a.Active {
+				return -1
+			}
+			return 1
+		}
+		return b.LastActive.Compare(a.LastActive)
+	})
+	return rows
+}
+
+// laneList prints the lanes the store knows, as text or JSON; liveOnly keeps lanes with an active agent.
+func laneList(repo *worktree.Repo, format string, liveOnly bool) int {
+	ctx := context.Background()
 	store, err := openLaneStore(repo)
 	if err != nil {
 		return helptext.Fail("worktree list: %v", err)
 	}
-	metas, err := store.List(context.Background())
+	metas, err := store.List(ctx)
 	if err != nil {
 		return helptext.Fail("worktree list: %v", err)
 	}
-	if format == helptext.JSON {
-		if metas == nil {
-			metas = []lane.Meta{}
-		}
-		return helptext.WriteJSONOrFail("worktree list", metas)
+	rows := laneRows(ctx, store, metas)
+	if liveOnly {
+		rows = slices.DeleteFunc(rows, func(r laneRow) bool { return !r.Active })
 	}
-	if len(metas) == 0 {
+	if format == helptext.JSON {
+		if rows == nil {
+			rows = []laneRow{}
+		}
+		return helptext.WriteJSONOrFail("worktree list", rows)
+	}
+	if len(rows) == 0 && liveOnly {
+		fmt.Println("no live worktrees under", store.LanesRoot)
+		return 0
+	}
+	if len(rows) == 0 {
 		fmt.Println("no worktrees under", store.LanesRoot)
 		return 0
 	}
-	printOverlaps(context.Background(), metas, "")
-	for _, m := range metas {
-		fmt.Printf("%-24s branch=%-20s base=%s port=%d\n  reopen:  cd %s\n", m.Name, m.Branch, oidSuffix(m.Base), m.Port, textutil.ShellQuote(m.Path))
+	printOverlaps(ctx, metas, "")
+	for _, r := range rows {
+		live := "idle"
+		if r.Active {
+			live = "live"
+		}
+		fmt.Printf("%-24s %-4s age=%-5s ahead=%d dirty=%t branch=%-20s base=%s port=%d\n  reopen:  cd %s\n",
+			r.Name, live, ageShort(time.Since(r.LastActive)), r.Ahead, r.Dirty, r.Branch, oidSuffix(r.Base), r.Port,
+			textutil.ShellQuote(r.Path))
 	}
 	return 0
+}
+
+// ageShort renders a duration as the largest whole unit: 5m, 3h, 2d.
+func ageShort(d time.Duration) string {
+	switch {
+	case d >= 48*time.Hour:
+		return fmt.Sprintf("%dd", int(d.Hours()/24))
+	case d >= time.Hour:
+		return fmt.Sprintf("%dh", int(d.Hours()))
+	case d >= time.Minute:
+		return fmt.Sprintf("%dm", int(d.Minutes()))
+	}
+	return fmt.Sprintf("%ds", int(d.Seconds()))
 }
 
 // laneLandRun enqueues one lane (or drains the queue) through the speculative train.

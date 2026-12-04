@@ -134,12 +134,13 @@ func cmdWorktreeBase(_ *worktree.Repo, args []string) int {
 
 func cmdWorktreeList(repo *worktree.Repo, args []string) int {
 	fs := helptext.NewFlagSet("worktree list", helptext.Page{Usage: "claude-code worktree list [flags]",
-		About: "List linked worktrees: branch, base commit, port, and reopen path."})
+		About: "List linked worktrees, live lanes first: agent activity, age, commits ahead, dirty, branch, port, reopen path."})
 	format := helptext.FormatFlag(fs)
+	live := fs.Bool("live", false, "show only lanes with an active agent session")
 	if code, done := helptext.Parse(fs, args); done {
 		return code
 	}
-	return laneList(repo, *format)
+	return laneList(repo, *format, *live)
 }
 
 // cmdWorktreeGate prints the scoped verify gate for --dir; exits 1 when the directory has no toolchain.
