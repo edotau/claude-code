@@ -275,7 +275,22 @@ func defaultModelRows() []models.ModelMeta {
 	}
 }
 
+// loadRoutingTable is the routing overlay, else the defaults, with the agent-records pins laid over it.
 func loadRoutingTable(store *vault.Store) (*table.Table, error) {
+	tbl, err := baseRoutingTable(store)
+	if err != nil || store == nil {
+		return tbl, err
+	}
+	// configure agents writes agent-records; an unreadable or invalid record leaves the table's own pins.
+	if rec, err := loadAgentRecords(store); err == nil && len(rec.Agents) > 0 {
+		if overlaid, err := tbl.WithPins(rec.Agents); err == nil {
+			return overlaid, nil
+		}
+	}
+	return tbl, nil
+}
+
+func baseRoutingTable(store *vault.Store) (*table.Table, error) {
 	if store != nil {
 		if raw, ok, err := store.GetOverlay("routing"); err == nil && ok {
 			if tbl, err := table.LoadJSON(raw); err == nil {
