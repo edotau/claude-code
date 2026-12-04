@@ -47,7 +47,7 @@ func NewGatewayVerb(proxy ProxyController) Verb {
 
 var gatewayValueFlags = []string{
 	"provider", "profile", "model", "runner", "tier", "effort",
-	"pool", "fallback", "task", "format", "addr", "vault",
+	"pool", "fallback", "task", "format", "addr", "vault", "agent",
 }
 
 func runGateway(ctx context.Context, proxy ProxyController, args []string, streams IO) int {
@@ -57,8 +57,7 @@ func runGateway(ctx context.Context, proxy ProxyController, args []string, strea
 			printGatewayUsage(streams.Out)
 			return ExitOK
 		}
-		printGatewayUsage(streams.Err)
-		return ExitUsage
+		return runGatewayDefault(ctx, proxy, rest, streams)
 	}
 	switch sub {
 	case "help":
@@ -92,7 +91,7 @@ type resolveFlags struct {
 
 func runGatewayResolve(ctx context.Context, args []string, streams IO) int {
 	var rf resolveFlags
-	fs := newResolveFlagSet(&rf)
+	fs := newResolveFlagSet("gateway resolve", &rf)
 	pos, code := parseFlags(fs, args, streams, printGatewayResolveUsage)
 	if code != -1 {
 		return code
@@ -110,8 +109,72 @@ func runGatewayResolve(ctx context.Context, args []string, streams IO) int {
 	return renderRoutePlan(streams, plan, planErr, rf.format)
 }
 
-func newResolveFlagSet(rf *resolveFlags) *flag.FlagSet {
-	fs := flag.NewFlagSet("gateway resolve", flag.ContinueOnError)
+// gatewayView is the bare-gateway JSON shape: the resolved plan plus the proxy daemon status line.
+type gatewayView struct {
+	Route route.RoutePlan `json:"route"`
+	Proxy string          `json:"proxy"`
+}
+
+// runGatewayDefault is bare `gateway [--agent A]`: resolve the route (agent claude by default) then show the proxy.
+func runGatewayDefault(ctx context.Context, proxy ProxyController, args []string, streams IO) int {
+	var rf resolveFlags
+	fs := newResolveFlagSet("gateway", &rf)
+	agent := fs.String("agent", string(route.AgentClaude), "agent whose route is resolved")
+	pos, code := parseFlags(fs, args, streams, printGatewayUsage)
+	if code != -1 {
+		return code
+	}
+	if code := checkTextJSON(streams, "gateway", pos, rf.format); code != -1 {
+		return code
+	}
+	in, err := loadPickInput(ctx, *agent, rf)
+	if err != nil {
+		return failRuntime(streams, "gateway", err)
+	}
+	plan, planErr := pick.Plan(in)
+	exit := ExitOK
+	if planErr != nil || len(plan.Hops) == 0 {
+		exit = ExitRuntime
+	}
+	status := gatewayProxyLine(ctx, proxy)
+	if rf.format == "json" {
+		if code := writeJSONExit(streams, gatewayView{Route: plan, Proxy: status}); code != ExitOK {
+			return code
+		}
+		return exit
+	}
+	formatRouteSummaryText(streams.Out, plan)
+	writeLine(streams.Out, truncate80(status, 80))
+	return exit
+}
+
+// formatRouteSummaryText keeps hops but folds skips into one count so the proxy line stays on screen.
+func formatRouteSummaryText(w io.Writer, plan route.RoutePlan) {
+	agent := plan.Request.Overlay.Agent
+	fmt.Fprintf(w, "agent: %s  hops: %d  skipped: %d\n", agent, len(plan.Hops), len(plan.Skipped))
+	if plan.Reason != "" {
+		fmt.Fprintf(w, "reason: %s\n", truncate80(plan.Reason, 70))
+	}
+	formatRouteHopsText(w, plan.Hops)
+	if len(plan.Skipped) > 0 {
+		fmt.Fprintf(w, "  (%d skipped; 'claude-code gateway resolve %s' lists them)\n", len(plan.Skipped), agent)
+	}
+}
+
+// gatewayProxyLine never fails the verb: an unreadable daemon state is reported on the status line itself.
+func gatewayProxyLine(ctx context.Context, proxy ProxyController) string {
+	if proxy == nil {
+		return "proxy: daemon not wired"
+	}
+	line, err := proxy.Status(ctx)
+	if err != nil {
+		return "proxy: status unavailable: " + err.Error()
+	}
+	return line
+}
+
+func newResolveFlagSet(name string, rf *resolveFlags) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&rf.provider, "provider", "", "target provider ID")
 	fs.StringVar(&rf.profile, "profile", "", "target profile ID")
@@ -491,11 +554,24 @@ func countTrue(vals ...bool) int {
 }
 
 func printGatewayUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code gateway <subcommand> [flags] [args]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  resolve      resolve an explainable RoutePlan for an agent")
-	fmt.Fprintln(w, "  proxy        manage the loopback model proxy daemon")
+	writeVerbHelp(w, "claude-code gateway", []string{
+		"[--agent A] [--model M] [--profile P] [--provider P]",
+		"resolve <agent> [flags]",
+		"proxy --status|--serve|--stop|--restart [flags]",
+	}, []helpSection{
+		{"Subcommands", []helpRow{
+			{"(none)", "resolve the route for --agent (default claude), then proxy status"},
+			{"resolve", "resolve an explainable RoutePlan for an agent"},
+			{"proxy", "manage the loopback model proxy daemon"},
+		}},
+		{"Flags", []helpRow{
+			{"--agent", "agent to route (claude|codex|gemini|copilot|opencode)"},
+			{"--model", "plain model ID or alias"},
+			{"--profile", "target profile ID"},
+			{"--provider", "target provider ID"},
+			{"--format", "output format: text or json"},
+		}},
+	}, []string{"Run 'claude-code gateway <subcommand> -h' for subcommand flags."})
 }
 
 func printGatewayResolveUsage(w io.Writer) {
