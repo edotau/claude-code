@@ -9,11 +9,16 @@ paths:
 # Hooks (`.hookd`)
 
 One hook binary, `.hookd` (`cmd/harness-hook`), runs every hook module for one agent hook event. Design:
-`plans/2026-12-04-schema-memory-hooks.md`.
+`plans/claude-code/2026-12-04-schema-memory-hooks.md`.
 
 ## Contract
 
 - **Invocation:** `.hookd <Event>` with the agent's hook payload as JSON on stdin.
+- **Listing:** `.hookd --events` prints every event some module declares, one per line: today `SessionStart`,
+  `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SubagentStart`, `SubagentStop`, `PreCompact`, `Stop`.
+- **Registration:** `claude-code install` seeds a new `settings.json` with one `.hookd <Event>` entry per listed
+  event; an existing `settings.json` is never rewritten, so add new events there by hand
+  (`rules/settings-management.md`).
 - **Always exits 0.** A malformed payload, a module error, a panic or a module past its deadline (500 ms each,
   `engine.DefaultTimeout`) is skipped, written to stderr as `.hookd: hook <module>: <error>` and recorded in
   telemetry; the remaining modules still run.
@@ -25,7 +30,7 @@ One hook binary, `.hookd` (`cmd/harness-hook`), runs every hook module for one a
 
 ## Modules and events
 
-Run order is registration order in `cmd/harness-hook/wire.go`; a module runs only for the events its `Events()` lists.
+Run order is registration order in `cmd/harness-hook/wire.go`; a module runs only for the events it declares.
 
 | # | Module | Events | Effect |
 | --- | --- | --- | --- |
@@ -55,10 +60,11 @@ Run order is registration order in `cmd/harness-hook/wire.go`; a module runs onl
 3. Register it explicitly in `defaultHandlers` in `cmd/harness-hook/wire.go` at the position it must run; no
    blank-import registration.
 4. Report problems as context or `systemMessage`; never add a deny, ask, block or wait (`rules/principles.md`).
-5. Verify with `go build ./...`, `go vet ./...` and a live run:
+5. Verify with `go build ./...`, `go vet ./...`, `.hookd --events` and a live run:
 
 ```bash
 go build -o bin/.hookd ./cmd/harness-hook
+bin/.hookd --events
 printf '%s' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}' \
   | bin/.hookd PreToolUse
 ```

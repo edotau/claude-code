@@ -29,16 +29,19 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
 ## Plans and drafts are filed by repository
 
 - One resolver (`internal/platform/paths.ResolvePlans`) answers for every consumer: CLI verbs, hooks and launchers.
-  It resolves from the repository root, so each repository's plans and drafts stay with that repository.
+- Defaults are per repository name: `<config dir>/plans/<repo name>/` and `<config dir>/state/drafts/<repo name>/`.
+  The name is origin's repository name, else the main checkout's folder (`paths.RepoName`), so every linked worktree
+  of one repository files into the same folder.
 - Order: `--plans-dir` / `--drafts-dir` flag, then `PLANS_DIR` / `PLAN_DRAFTS_DIR` in the process environment, then
-  the same names in the vault environment, then the defaults. Relative values resolve against the repository root.
+  the same names in the vault environment, then the defaults. A relative override resolves against the repository root.
 - A session resolves both once at launch; a changed variable applies to sessions started afterwards.
 - A file enters the plans directory only under its final dated name. Design leaves write drafts, never plans.
-- `make plans-check` lists misnamed files and index rows with no file; it prints and exits 0. The `filing` hook
-  module reports the same after a Write or Edit (`rules/hooks.md`).
+- `claude-code plan lint` and `make plans-check` list misnamed files and index rows with no file; both print and exit
+  0. The `filing` hook module reports the same after a Write or Edit (`rules/hooks.md`).
 
 ```bash
 claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]
+claude-code plan lint [--plans-dir D] [--root R] [--format text|json]
 ```
 
 ## Memory bank documents

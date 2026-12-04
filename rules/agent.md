@@ -5,11 +5,12 @@ paths:
   - "internal/driver/**"
   - "internal/dispatch/**"
   - "mods/**"
+  - "internal/cli/agents.go"
 ---
 
 # Agents, Runners, and Drivers
 
-How the harness starts work on a vendor CLI. Design: `plans/2026-12-04-schema-drivers-runtime.md`.
+How the harness starts work on a vendor CLI. Design: `plans/claude-code/2026-12-04-schema-drivers-runtime.md`.
 
 ## Vocabulary
 
@@ -62,8 +63,19 @@ Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, rou
 
 ## The dispatch record (`subagents.Dispatch`, written by `dispatch/exec`)
 
-One attempt, stored at `<dir>/<DispatchID>.json` with events appended beside it. It holds: id and trace; status
-(`running`, `ok`, `failed`, `canceled`, `lost`) with error kind; the resolved route, the requested overlay and the
-`RoutePlan`; budget, the limit hit, usage, spend and context; ability plans; partial output; session id, workdir,
-PID and owner; launch receipt (env names only, capabilities, config files); serve lease; changed files; duration;
-translation losses. Credential values are never written.
+One attempt at `state/dispatch/<DispatchID>.json`, events beside it: id, trace, status (`running`, `ok`, `failed`,
+`canceled`, `lost`) and error kind; route, requested overlay, `RoutePlan`; budget, limit hit, usage, spend, context;
+ability plans; partial output; session, workdir, PID, owner; launch receipt (env names only); serve lease; changed
+files; duration; translation losses. Credential values are never written.
+
+## Commands
+
+```bash
+claude-code agents abilities [--format text|json]          # native rows per agent plus the harness row
+claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
+  [--ability K[=V]]... [--workdir D] [--dry-run] [--format text|json] -- <task>
+claude-code agents status [--reap] [--dir D] [--format text|json]  # --reap marks dead running records
+claude-code agents tree [--dir D] [--format text|json]
+```
+
+`--dry-run` prints the resolved route plan and ability plans without starting a driver.

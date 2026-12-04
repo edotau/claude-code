@@ -5,6 +5,8 @@ paths:
   - "internal/ops/configure/**"
   - "internal/ops/vscode/**"
   - "internal/ops/desktop/**"
+  - "internal/cli/install.go"
+  - "internal/cli/configure.go"
   - "Makefile"
 ---
 
@@ -14,46 +16,55 @@ paths:
 rewrites its content on its own. Editor and desktop configs are changed only as a plan the caller applies and can
 revert. Overlays for harness defaults live in the vault, not in `settings.json`.
 
-## `settings.json`
+## Seeding (`claude-code install`, `internal/ops/install`)
 
-- **Seed only when absent (`internal/ops/install`):** `Plan` reports the settings step as `keep` when the file exists;
-  `Apply` opens it with `O_EXCL`, so an existing file is never overwritten, even in a race. The seed is `{}` unless
-  the caller passes content.
-- **`make install` copies binaries only:** it installs `claude-code`, `.hookd` and `.rtkwrap` from `bin/` into
-  `INSTALL_DIR` (default `~/.local/bin`) and does not touch `settings.json`.
-- **Format (`configure.Format`):** whitespace only (`json.Indent`); member order, duplicate keys and number spelling
-  stay as written. Invalid JSON is reported, not repaired.
-- **Backup and restore (`configure.Editor`):** snapshots go to the vault's settings backup ring (twenty kept;
-  `claude-code vault ls backups`). `Restore` backs up the current file first, then writes the chosen snapshot.
-- **Writes are atomic:** the resolved target is replaced by rename, so a symlinked `settings.json` stays a link and
-  no reader sees a half-written file.
-- Secrets never go into `settings.json` (`rules/credentials-proxy.md`).
+```bash
+claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-dir C] [--codesign ID]
+  [--link PATH=TARGET]... [--links-only] [--format text|json]
+```
 
-## Vault overlays (`internal/ops/configure`)
+- Builds `claude-code`, `.hookd` and `.rtkwrap` into `--bin-dir`, then the settings step, then links. `--dry-run`
+  prints the plan and changes nothing.
+- **A new `settings.json` is seeded with one hook entry per event** that the installed `.hookd --events` prints
+  (each runs `.hookd <Event>`), plus the status line (`claude-code statusline`). Paths under home are written as
+  `$HOME/...` (`SeedDocument`). Without the hook binary the seed holds the status line only, and the step says why.
+- **An existing file is never rewritten:** the plan shows `keep  settings.json exists; owner-edited, never rewritten`,
+  and the write opens with `O_EXCL`, so a file created in a race is kept too.
+- `make install` only copies the built binaries into `INSTALL_DIR` (default `~/.local/bin`); it does not seed settings.
+
+## Format, backup, restore (`claude-code configure`)
+
+```bash
+claude-code configure fmt [--path F]          # whitespace only; order, duplicate keys, numbers kept
+claude-code configure backup [--path F]       # snapshot into the vault's ring (twenty kept)
+claude-code configure restore [<id>] [--path F]   # no id lists snapshots; restoring backs up the current file first
+claude-code configure show                    # stored vault overlays and their sizes
+```
+
+Writes replace the resolved target by rename, so a symlinked `settings.json` stays a link and no reader sees a
+half-written file. Invalid JSON is reported, not repaired. Secrets never go into `settings.json`
+(`rules/credentials-proxy.md`).
+
+## Vault overlays
 
 Overlays change harness defaults without editing embedded assets. Kinds: `providers`, `capabilities`, `routing`,
-`models`, `prices` (the same names the loaders read; see `rules/providers.md`).
+`models`, `prices` (the names the loaders read; `rules/providers.md`).
 
-- **Edit as YAML, store as JSON.** `StoreOverlay` decodes strictly: an unknown key, a wrong type or trailing
-  documents fail with a line and path, and the error never echoes the value.
-- **Validate before the one write:** a failed edit leaves the stored overlay unchanged; an identical edit writes
-  nothing. `RenderOverlay` shows only the stored override, never merged defaults.
-- Read or replace raw JSON directly with `claude-code vault overlay <get|set|rm> <NAME> [JSON]`.
+- `configure.Editor.StoreOverlay` takes YAML and decodes it strictly: an unknown key, a wrong type or trailing
+  documents fail with a line and path, and the error never echoes the value. It validates before its one write; an
+  identical edit writes nothing. `RenderOverlay` shows only the stored override, never merged defaults.
+- Read or replace raw JSON with `claude-code vault overlay <get|set|rm> <NAME> [JSON]`.
 
-## VS Code (`internal/ops/vscode`)
+## VS Code (`claude-code configure vscode`, `internal/ops/vscode`)
 
-1. `Locate` finds `settings.json` for the `stable`, `insiders`, `remote` and `remote-insiders` editions.
-2. `Plan(path, Desired)` lists edits as `add`, `change`, `keep` or `remove`; only keys named in `Desired` are owned,
-   and comments in removed members are kept.
-3. `Apply` returns "settings changed since planning" when the file moved on (re-run `Plan`); otherwise it
-   writes and returns a `Backup` that records the old bytes and mode, or that the file was absent.
-   `Revert(backup)` restores exactly that state.
+- `configure vscode [--picker-key K]` lists the `stable`, `insiders`, `remote` and `remote-insiders` settings files
+  and plans the model picker; `--apply` writes it. The picker comes from the closed inventory and holds no credentials.
+- The plan lists edits as `add`, `change`, `keep` or `remove`; only keys the caller names are owned, comments survive.
+- Apply stops with "settings changed since planning" if the file moved on; otherwise it writes and keeps a backup of
+  the old bytes and mode, or of absence, which `vscode.Revert` restores.
 
-The model picker is built from the closed inventory (`BuildPicker`); it lists identity and limits, never credentials.
+## Claude Desktop (`claude-code configure desktop`, `internal/ops/desktop`)
 
-## Claude Desktop (`internal/ops/desktop`)
-
-1. `Locate` finds the Claude Desktop config under the OS config directory.
-2. `Plan(path, desired, managed)` edits only MCP entries whose names are in `managed`; foreign entries survive.
-3. `Apply` backs up before replacing; `Revert(backup)` restores bytes and permissions, or absence.
-4. `Read` returns a names-only view; environment values are left out of anything rendered.
+- `configure desktop` lists the config path and MCP server names only; environment values are never shown.
+- `desktop.Plan(path, desired, managed)` edits only MCP entries named in `managed`; foreign entries survive.
+  `Apply` backs up before replacing; `Revert` restores bytes and permissions, or absence.

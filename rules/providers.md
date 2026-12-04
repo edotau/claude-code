@@ -9,12 +9,14 @@ paths:
   - "internal/assets/capabilities/**"
   - "internal/assets/prices/**"
   - "internal/cli/gateway.go"
+  - "internal/ops/databricks/**"
 ---
 
 # Providers, Profiles, Models, and Routing
 
 How a model request becomes an ordered list of routes. Credentials, exposure labels and the proxy:
-`rules/credentials-proxy.md`. Design: `plans/2026-12-04-schema-proxy-router.md`, `plans/2026-12-04-schema-access.md`.
+`rules/credentials-proxy.md`. Design: `plans/claude-code/2026-12-04-schema-proxy-router.md` and
+`plans/claude-code/2026-12-04-schema-access.md`.
 
 ## Registry (`internal/provider/registry`)
 
@@ -72,4 +74,6 @@ provider id stays valid.
 claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
   [--effort E] [--pool P] [--fallback none|pin|agents|all] [--direct] [--task "..."] [--format text|json]
 claude-code vault overlay <get|set|rm> <providers|models|routing> [JSON]
+claude-code databricks profiles | check [--profile P | --all] | login [--profile P] [--user]
+claude-code doctor credentials                             # read-only credential health
 ```

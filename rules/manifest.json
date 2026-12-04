@@ -118,7 +118,8 @@
         "internal/assets/routing/**",
         "internal/assets/capabilities/**",
         "internal/assets/prices/**",
-        "internal/cli/gateway.go"
+        "internal/cli/gateway.go",
+        "internal/ops/databricks/**"
       ]
     },
     "rules/hooks.md": {
@@ -140,6 +141,8 @@
         "internal/ops/configure/**",
         "internal/ops/vscode/**",
         "internal/ops/desktop/**",
+        "internal/cli/install.go",
+        "internal/cli/configure.go",
         "Makefile"
       ]
     },
@@ -151,7 +154,8 @@
         "internal/core/subagents/**",
         "internal/driver/**",
         "internal/dispatch/**",
-        "mods/**"
+        "mods/**",
+        "internal/cli/agents.go"
       ]
     },
     "rules/documentation.md": {
