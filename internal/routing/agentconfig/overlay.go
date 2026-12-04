@@ -593,7 +593,8 @@ func (base Overlay) Derive(add Overlay, hop Hop) (Overlay, error) {
 	return out, nil
 }
 
-// childCopy is the subset of o a child inherits (D5): caps, fallback, runner, mode, restrictions; never a route or fence.
+// childCopy is the subset of o a child inherits (D5): caps, fallback, runner, mode, restrictions;
+// never a route or fence.
 func (o Overlay) childCopy() Overlay {
 	return Overlay{
 		Schema: overlaySchema, Fallback: o.Fallback, Runner: o.Runner, Codemode: o.Codemode, runKeys: o.restrictions(),

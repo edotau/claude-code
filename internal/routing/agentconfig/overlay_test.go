@@ -473,7 +473,7 @@ func TestDeriveCapsFenceAndEnvCompose(t *testing.T) {
 func TestDeriveBudgetNeverRaisedByChild(t *testing.T) {
 	one, hundred := 1.0, 100.0
 	base := Overlay{BudgetUSD: &one}
-	for hop, want := range map[Hop]float64{HopAppend: 100, HopResume: 100, HopChild: 1, HopFallback: 1} {
+	for hop, want := range map[Hop]float64{HopAppend: hundred, HopResume: hundred, HopChild: 1, HopFallback: 1} {
 		got, err := base.Derive(Overlay{BudgetUSD: &hundred}, hop)
 		if err != nil || got.BudgetUSD == nil || *got.BudgetUSD != want {
 			t.Errorf("hop %d: budget %v err %v, want %v", hop, got.BudgetUSD, err, want)
