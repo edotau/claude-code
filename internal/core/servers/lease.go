@@ -1,0 +1,46 @@
+package servers
+
+import (
+	"context"
+
+	"github.com/edotau/claude-code/internal/core/ids"
+)
+
+// Lease is one use of a leased server, seen from the server side.
+type Lease struct {
+	ID       string         `json:"id"`       // the server's session id
+	Lease    string         `json:"lease"`    // the lease tag; the proxy path /d/<tag> maps to Dispatch
+	Dispatch ids.DispatchID `json:"dispatch"` // the dispatch this lease serves
+	Slot     string         `json:"slot"`     // the warm server's tag; empty for a cold per-run server
+	Holder   Holder         `json:"holder"`   // the leasing process; its exit frees the lease
+	Status   LeaseStatus    `json:"status"`
+}
+
+// LeaseRequest asks for a guarded server session for one run.
+type LeaseRequest struct {
+	Dispatch ids.DispatchID `json:"dispatch"`
+	Bin      string         `json:"bin"` // the server binary
+	Dir      string         `json:"dir"` // the run's working directory
+	Env      []string       `json:"env"` // the full child environment of the caller
+	Holder   Holder         `json:"holder"`
+}
+
+// LeaseGrant is a proven session; the caller checks Nonce at ProofPath itself before it attaches a run.
+type LeaseGrant struct {
+	Lease     Lease  `json:"lease"`
+	Base      string `json:"base"`       // the server's base URL
+	Password  string `json:"password"`   // the server's per-process password; never written to a record
+	ProofPath string `json:"proof_path"` // where the guard plugin answers
+	Nonce     string `json:"nonce"`      // the value the plugin must write there; never written to a record
+	Warm      bool   `json:"warm"`       // true for a session on a warm server, false for a cold per-run server
+}
+
+// LeaseManager hands out sessions on leased servers; a driver implements it and the daemon receives it at startup.
+type LeaseManager interface {
+	// Lease returns a proven session, falling back to a cold server when no warm seat is free.
+	Lease(ctx context.Context, req LeaseRequest) (LeaseGrant, error)
+	// Release ends the lease; drop deletes the session because the caller's run failed or kept no state.
+	Release(ctx context.Context, lease string, drop bool) error
+	// Leases lists the leases the manager holds now.
+	Leases(ctx context.Context) ([]Lease, error)
+}
