@@ -1,0 +1,75 @@
+---
+scope: harness
+paths:
+  - "internal/provider/**"
+  - "internal/core/route/**"
+  - "internal/core/reach/**"
+  - "internal/assets/providers/**"
+  - "internal/assets/routing/**"
+  - "internal/assets/capabilities/**"
+  - "internal/assets/prices/**"
+  - "internal/cli/gateway.go"
+---
+
+# Providers, Profiles, Models, and Routing
+
+How a model request becomes an ordered list of routes. Credentials, exposure labels and the proxy:
+`rules/credentials-proxy.md`. Design: `plans/2026-12-04-schema-proxy-router.md`, `plans/2026-12-04-schema-access.md`.
+
+## Registry (`internal/provider/registry`)
+
+- **Rows:** one `ProviderSpec` per provider (`anthropic`, `databricks`, `github`, `google`, `magnitude`, `openai`);
+  each holds `ProfileSpec` accounts keyed by profile id. A provider with no profile rows acts as its own profile.
+- **Overlay:** the vault overlay `providers` (`claude-code vault overlay set providers '<json>'`) replaces a default
+  row by provider id and merges profiles by id; set `disabled: true` to drop a default profile. Profiles inherit the
+  provider's `base_url`, `auth` and `billing` when theirs are empty.
+- **Secret fields hold vault names, never values.** Default name: `<PROVIDER>[_<PROFILE>]_<SUFFIX>` (`SecretName`).
+- **Reports, not refusals:** unknown wire, surface, auth or billing values still load and appear in `Issues()`;
+  `Drift()` marks each overlay row `added`, `changed` (with fields) or `redundant`.
+
+## Defaults and load order
+
+`internal/assets` embeds four JSON documents, each with a top-level `schema`: `providers/`, `routing/` (model catalog
+and routing table), `capabilities/` (read by `internal/tools/toolset`) and `prices/` (read by `internal/observe/price`).
+`gateway resolve` loads each of providers, models and routing in this order and keeps the first that decodes:
+
+1. The vault overlay of that name (`providers`, `models`, `routing`).
+2. The embedded asset.
+3. The built-in Go table (`registry.builtinDefaults`, `defaultModelRows` and `defaultRoutingTable` in `internal/cli`).
+
+## Inventory (`internal/provider/inventory`, `internal/core/reach`)
+
+Availability is a closed list: `inventory.Build` crosses provider, profile, agent, runner and model into cells and
+keeps only those backed by login state (`state/providers/login-state.json`) and the served-model cache
+(`state/providers/served-cache.json`, 24 h TTL). A missing cell carries an `UnavailableReason`. Observed holds live in
+`state/providers/quota.json` (`routing/quota`); per-login concurrency slots in `routing/slots` (default cap 24).
+
+## Resolving a request (`internal/provider/routing/pick`)
+
+`pick.Plan` is the one planner for both `gateway resolve` previews and dispatch; it does no I/O and reads no clock.
+
+1. The request is a `route.Overlay` (agent, provider, profile, model, runner, tier, effort, pool, fallback, direct).
+2. Defaults: `fallback` = `none`, `pool` from the routing table, `tier` from `classify.FastHeuristic` on the task.
+3. The agent's pin from the routing table seeds the primary target; an explicit tier or pool drops the pin, and every
+   selector given in the overlay replaces the pin's value. Catalog aliases (`opus`, `sonnet`, `fable`) canonicalize.
+4. An explicit model must be served in the requested scope, else the plan is empty with `requested model is not
+   served` and up to three nearest served ids. No model is substituted.
+5. Every inventory cell is checked; failures go to `skipped` with a gate (`row`, `surface`, `login`, `held`, `quota`,
+   `slots`, `unserved`, `model`, `mode`, `duplicate`). The best primary becomes the `lead` hop; `fallback`
+   (`none|pin|agents|all`) decides which other cells follow as `pin`, `sibling`, `agent`, `overflow` or `local` hops.
+
+The `RoutePlan` explains itself: `hops` in dispatch order (each with `route`, `role`, `reason` and a `trace` of
+`inventory`, `health`, `selection` checks), `skipped` with gate and reason, `reason` when no hop is left, and
+`decided_at`. Dispatch walks `hops` without resolving again.
+
+## Model ids carry no route
+
+`route.ModelID.Valid` rejects `:`, `@`, `·`, `[`, `]`, `\`, empty or dot path segments, and a leading provider name
+(`anthropic/claude-opus-5-5`). Pass provider and profile as their own selectors; a vendor namespace that is not a
+provider id stays valid.
+
+```bash
+claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
+  [--effort E] [--pool P] [--fallback none|pin|agents|all] [--direct] [--task "..."] [--format text|json]
+claude-code vault overlay <get|set|rm> <providers|models|routing> [JSON]
+```
