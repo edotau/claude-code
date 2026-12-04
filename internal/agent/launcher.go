@@ -731,7 +731,7 @@ func agyServes(target providers.Target, now time.Time) bool {
 	return models.FamilyKind(target.Model) == models.FamilyGemini && !router.PinMisfit(target.Provider, target.Model, now)
 }
 
-// databricksGeminiModel is agy's default on p: a Gemini tier pick or READY id, else the first AgyGatewayDialect accepts.
+// databricksGeminiModel is agy's default on p: a Gemini tier pick or READY id, else the first AgyGatewayDialect takes.
 func databricksGeminiModel(p *providers.Provider, now time.Time) string {
 	for _, alias := range []string{models.Opus, models.Sonnet, models.Haiku} {
 		if m := router.DatabricksModel("gemini", alias, p); m != "" {
