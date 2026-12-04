@@ -99,27 +99,55 @@ func (f *Failure) migrate() {
 
 // SetFailureJob sets the newest record of id to state and job id.
 func SetFailureJob(root, id, state, job string) error {
+	return paths.WithFileLock(failuresLog(root), func() error { return setFailureJob(root, id, state, job) })
+}
+
+// setFailureJob is SetFailureJob for a caller already holding the log lock.
+func setFailureJob(root, id, state, job string) error {
 	file := failuresLog(root)
-	return paths.WithFileLock(file, func() error {
-		raw, err := os.ReadFile(file)
-		if err != nil {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	lines := bytes.Split(bytes.TrimRight(raw, "\n"), []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		var r Failure
+		if json.Unmarshal(lines[i], &r) != nil || r.ID != id {
+			continue
+		}
+		r.migrate()
+		r.State, r.Job = state, job
+		if lines[i], err = json.Marshal(r); err != nil {
 			return err
 		}
-		lines := bytes.Split(bytes.TrimRight(raw, "\n"), []byte("\n"))
-		for i := len(lines) - 1; i >= 0; i-- {
-			var r Failure
-			if json.Unmarshal(lines[i], &r) != nil || r.ID != id {
-				continue
-			}
-			r.migrate()
-			r.State, r.Job = state, job
-			if lines[i], err = json.Marshal(r); err != nil {
-				return err
-			}
-			return paths.AtomicWrite(file, append(bytes.Join(lines, []byte("\n")), '\n'), 0o600)
+		return paths.AtomicWrite(file, append(bytes.Join(lines, []byte("\n")), '\n'), 0o600)
+	}
+	return fmt.Errorf("failures: no record %s", id)
+}
+
+// ClaimFailureJob claims id for slug and records job as running under one lock; a failed record drops a new claim.
+func ClaimFailureJob(root, id, slug, job string) (holder string, err error) {
+	claim, err := failureIDPath(root, id, "")
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", err
+	}
+	err = paths.WithFileLock(failuresLog(root), func() error {
+		_, statErr := os.Stat(claim)
+		if holder, err = claimFailure(root, id, slug); err != nil || holder != SessionSlug(slug) {
+			return err
 		}
-		return fmt.Errorf("failures: no record %s", id)
+		if err := setFailureJob(root, id, JobRunning, job); err != nil {
+			if os.IsNotExist(statErr) {
+				err = errors.Join(err, os.Remove(claim))
+			}
+			return err
+		}
+		return nil
 	})
+	return holder, err
 }
 
 const (
