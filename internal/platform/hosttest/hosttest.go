@@ -65,6 +65,10 @@ func Setup() (cleanup func()) {
 			panic(err)
 		}
 	}
+	// proc.GitEnv drops GIT_CONFIG_GLOBAL, so its git reads this; a container user has no GECOS name to fall back on
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = hosttest\n\temail = hosttest@localhost\n"), 0o644); err != nil {
+		panic(err)
+	}
 	setHostEnv(strings.Join(append([]string{bin}, linkTools(bin)...), string(os.PathListSeparator)), home)
 	_ = os.Setenv(activeEnv, root)
 	return func() { _ = os.RemoveAll(root) }
@@ -92,7 +96,6 @@ func setHostEnv(path, home string) {
 		"XDG_CONFIG_HOME": filepath.Join(home, ".config"), "XDG_DATA_HOME": filepath.Join(home, ".local", "share"),
 		"XDG_STATE_HOME": filepath.Join(home, ".local", "state"), "XDG_CACHE_HOME": filepath.Join(home, ".cache"),
 		"HARNESS_VAULT_KEY": base64.StdEncoding.EncodeToString(key),
-		"EMAIL":             "hosttest@localhost", // git's last-resort identity: a container has no hostname domain
 	} {
 		_ = os.Setenv(k, v)
 	}

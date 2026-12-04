@@ -84,6 +84,8 @@ type CLI struct {
 	// Flags are the long flags the adapter passes, each named here once; doctor checks them against HelpArgv's output.
 	Flags    []string
 	HelpArgv []string // the help subcommand listing Flags; nil = --help
+	// LegacyFlags are passed only to an older major the adapter still drives; declared, but doctor skips them.
+	LegacyFlags []string
 }
 
 // PromptTransport is how a headless prompt reaches an agent; the zero value is the capped argv (fail closed).
@@ -282,7 +284,7 @@ func (c CLI) Undeclared(argv []string) []string {
 	var out []string
 	for _, a := range argv {
 		name, _, _ := strings.Cut(a, "=")
-		if strings.HasPrefix(name, "--") && len(name) > 2 && !slices.Contains(c.Flags, name) && !slices.Contains(out, name) {
+		if strings.HasPrefix(name, "--") && len(name) > 2 && !slices.Contains(c.Flags, name) && !slices.Contains(c.LegacyFlags, name) && !slices.Contains(out, name) {
 			out = append(out, name)
 		}
 	}

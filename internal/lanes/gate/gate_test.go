@@ -238,6 +238,9 @@ func TestStampKeyForwardDepsAndGoSum(t *testing.T) {
 }
 
 func TestSlowLimitSkipsUnchangedReverseImporter(t *testing.T) {
+	if loadScaledLimit(context.Background(), 250*time.Millisecond) >= 350*time.Millisecond {
+		t.Skip("machine load scales the 250ms slow limit past pkg/b's 350ms sleep")
+	}
 	repoDir, _, _ := initGoRepoWithTwoPkgs(t)
 	writeRepoFile(t, repoDir, "pkg/b/b_test.go", "package b\nimport (\"testing\"; \"time\")\nconst guide = \"rules/guide.md\"\nfunc TestUse(t *testing.T) { time.Sleep(350 * time.Millisecond); if Use() != 1 { t.Fatal() } }\n")
 	baseOID := commitAll(t, repoDir, "make b slower")

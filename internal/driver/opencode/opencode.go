@@ -867,8 +867,8 @@ func init() {
 
 // row is opencode's roster entry: binary, dialects, capabilities, events and launch hints.
 var row = agent.Schema{Name: "opencode", CLI: agent.CLI{
-	// Flags doctor checks in `run --help`: the ones 2.x takes (1.x-only --dir and --variant are gone from its help).
 	Flags:       []string{"--format", "--session", "--title", "--auto", "--agent", "--print-logs", "--log-level", "--standalone"},
+	LegacyFlags: []string{"--dir", "--variant"}, // 1.x only: 2.x takes the cwd and carries effort inside -m
 	HelpArgv:    []string{"run", "--help"},
 	Carry:       true,
 	ScopedProxy: true,
