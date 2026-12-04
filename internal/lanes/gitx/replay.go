@@ -3,9 +3,11 @@ package gitx
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -14,6 +16,9 @@ const replayRef = "refs/heads/_lanes_replay"
 
 // Replay replays base..tip onto onto via git replay --ref-action=print without updating refs.
 func (r *Runner) Replay(ctx context.Context, onto, base, tip string) (newTip string, conflict bool, err error) {
+	if !r.replaySupported(ctx) {
+		return "", false, errReplayUnsupported
+	}
 	out, err := r.Write(ctx, "replay", "--ref-action=print", "--ref="+replayRef, "--onto", onto, base+".."+tip)
 	if err != nil {
 		if code, ok := exitCode(err); ok && code == 1 && ctx.Err() == nil {
@@ -26,6 +31,23 @@ func (r *Runner) Replay(ctx context.Context, onto, base, tip string) (newTip str
 		return "", false, err
 	}
 	return oid, false, nil
+}
+
+// errReplayUnsupported sends callers to ReplayFallback; git before replay --ref-action (2.43) exits 1 like a conflict.
+var errReplayUnsupported = errors.New("git replay --ref-action unavailable in this git")
+
+var replayProbe struct {
+	once sync.Once
+	ok   bool
+}
+
+// replaySupported probes `git replay -h` once per process; usage that names --ref-action means Replay can run.
+func (r *Runner) replaySupported(ctx context.Context) bool {
+	replayProbe.once.Do(func() {
+		out, _ := proc.CombinedOutputCapped(r.Command(ctx, true, "replay", "-h"))
+		replayProbe.ok = strings.Contains(string(out), "--ref-action")
+	})
+	return replayProbe.ok
 }
 
 func parseReplayUpdate(out, onto string) (string, error) {

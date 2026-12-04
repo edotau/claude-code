@@ -87,6 +87,9 @@ func TestReplayAndFallback(t *testing.T) {
 	ctx := context.Background()
 	r := New(f.dir)
 	featTip := git(t, f.dir, "rev-parse", "feat")
+	if !r.replaySupported(ctx) {
+		t.Skip("git replay --ref-action needs a newer git; the train tests cover ReplayFallback alone")
+	}
 
 	a, conflictA, err := r.Replay(ctx, "main", f.base, "feat")
 	need(t, err == nil && !conflictA && a != "", "Replay: %q conflict=%v err=%v", a, conflictA, err)

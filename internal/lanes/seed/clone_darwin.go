@@ -16,7 +16,7 @@ func cloneEntry(src, dst string) error {
 		return nil
 	}
 	if errors.Is(err, unix.EXDEV) || errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EOPNOTSUPP) {
-		return copyTree(src, dst)
+		return copyTree(src, dst, copyFileData)
 	}
 	return err
 }

@@ -92,7 +92,7 @@ func TestRunningCountsOwnLiveDispatchesOnly(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			hermetic(t)
 			owner := inflight.SessionOwner()
-			if owner == 0 && c.name != "own live" && c.name != "dead pid" {
+			if owner == 0 && c.name != "dead pid" {
 				t.Skip("inflight.SessionOwner() is 0 here; owner filtering is untestable")
 			}
 			writeRunningDispatch(t, "20261024T000001.000-codex", c.pid, c.owner(owner))
@@ -112,6 +112,9 @@ func TestTotalSegmentPlusWhileDispatchRuns(t *testing.T) {
 	}
 	if got := totalSegment(in); got != "812" {
 		t.Fatalf("idle = %q, want 812", got)
+	}
+	if inflight.SessionOwner() == 0 {
+		t.Skip("inflight.SessionOwner() is 0 here; an ownerless dispatch never counts")
 	}
 	writeRunningDispatch(t, "20261024T000002.000-codex", os.Getpid(), inflight.SessionOwner())
 	// runningDispatches caches for runningTTL, so drop the stamp the idle call wrote.

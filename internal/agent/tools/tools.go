@@ -161,7 +161,7 @@ func installDir(t tool, oldPath string) string {
 // directInstall is BinDir/<bin> when an agent's CLI is a regular file there (a direct install), else "".
 func directInstall(t tool) string {
 	bin, ok := paths.AgentName(t.Name)
-	if !ok {
+	if !ok || t.UserLocal { // bin/claude is the harness launcher, never a claude install
 		return ""
 	}
 	p := filepath.Join(paths.BinDir(), bin)

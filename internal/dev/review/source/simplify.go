@@ -120,13 +120,16 @@ func gitLines(dir string, args ...string) ([]string, error) {
 	return lines, nil
 }
 
-// simplifyBase resolves the diff base: the flag, else merge-base with upstream, else HEAD~1.
+// simplifyBase resolves the diff base: the flag, else merge-base with upstream, else HEAD~1, else HEAD.
 func simplifyBase(flag string) string {
 	if flag != "" {
 		return flag
 	}
 	if l, err := gitLines(".", "merge-base", "@{upstream}", "HEAD"); err == nil && len(l) > 0 {
 		return l[0]
+	}
+	if _, err := gitLines(".", "rev-parse", "--verify", "--quiet", "HEAD~1^{commit}"); err != nil {
+		return "HEAD" // a one-commit or shallow clone: only uncommitted changes are checked
 	}
 	return "HEAD~1"
 }

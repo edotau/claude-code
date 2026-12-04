@@ -5,29 +5,17 @@ package seed
 import (
 	"cmp"
 	"errors"
-	"io"
-	"io/fs"
 	"os"
 
 	"golang.org/x/sys/unix"
 )
 
-// cloneEntry clones src to dst on Linux using FICLONE per file, falling back to io.Copy.
+// cloneEntry clones src to dst on Linux using FICLONE per file, falling back to a plain copy.
 func cloneEntry(src, dst string) error {
-	info, err := os.Lstat(src)
-	if err != nil {
-		return err
-	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		return copySymlink(src, dst)
-	}
-	if !info.IsDir() {
-		return cloneLinuxFile(src, dst, info.Mode().Perm())
-	}
-	return walkCopyTree(src, dst, info.Mode().Perm(), cloneLinuxFile)
+	return copyTree(src, dst, cloneLinuxFile)
 }
 
-// cloneLinuxFile clones a single file via IoctlFileClone with io.Copy fallback on EOPNOTSUPP/EXDEV.
+// cloneLinuxFile clones a single file via IoctlFileClone, copying with copyFileData when FICLONE is unsupported.
 func cloneLinuxFile(src, dst string, perm os.FileMode) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -36,14 +24,16 @@ func cloneLinuxFile(src, dst string, perm os.FileMode) error {
 	defer in.Close()
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
-		if errors.Is(err, fs.ErrExist) {
+		if errors.Is(err, os.ErrExist) {
 			return nil
 		}
 		return err
 	}
 	cloneErr := unix.IoctlFileClone(int(out.Fd()), int(in.Fd()))
 	if cloneErr != nil && isCloneUnsupported(cloneErr) {
-		_, cloneErr = io.Copy(out, in)
+		_ = out.Close()
+		_ = os.Remove(dst)
+		return copyFileData(src, dst, perm)
 	}
 	if cloneErr == nil {
 		cloneErr = out.Chmod(perm)

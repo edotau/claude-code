@@ -92,6 +92,7 @@ func setHostEnv(path, home string) {
 		"XDG_CONFIG_HOME": filepath.Join(home, ".config"), "XDG_DATA_HOME": filepath.Join(home, ".local", "share"),
 		"XDG_STATE_HOME": filepath.Join(home, ".local", "state"), "XDG_CACHE_HOME": filepath.Join(home, ".cache"),
 		"HARNESS_VAULT_KEY": base64.StdEncoding.EncodeToString(key),
+		"EMAIL":             "hosttest@localhost", // git's last-resort identity: a container has no hostname domain
 	} {
 		_ = os.Setenv(k, v)
 	}

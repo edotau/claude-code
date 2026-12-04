@@ -24,8 +24,8 @@ func ClonePath(src, dst string) error {
 	return cloneEntry(src, dst)
 }
 
-// copyTree recursively copies a file, symlink, or directory tree from src to dst.
-func copyTree(src, dst string) error {
+// copyTree recursively copies a file, symlink, or directory tree from src to dst; fileFn copies each regular file.
+func copyTree(src, dst string, fileFn func(string, string, os.FileMode) error) error {
 	info, err := os.Lstat(src)
 	if err != nil {
 		return err
@@ -34,9 +34,9 @@ func copyTree(src, dst string) error {
 		return copySymlink(src, dst)
 	}
 	if !info.IsDir() {
-		return copyFileData(src, dst, info.Mode().Perm())
+		return fileFn(src, dst, info.Mode().Perm())
 	}
-	return walkCopyTree(src, dst, info.Mode().Perm(), copyFileData)
+	return walkCopyTree(src, dst, info.Mode().Perm(), fileFn)
 }
 
 // walkCopyTree walks directory src and recreates its structure at dst using fileFn for regular files.

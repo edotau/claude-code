@@ -28,6 +28,14 @@ func smHome(t *testing.T) {
 	stubLabelModels(t, "")
 }
 
+// smNeedOwner skips a marker test where no agent process owns the run (a container's pid 1 shell): markReady no-ops.
+func smNeedOwner(t *testing.T) {
+	t.Helper()
+	if readyOwner() == "0" {
+		t.Skip("inflight.SessionOwner() is 0 here; the ready marker is never written")
+	}
+}
+
 func smTree(t *testing.T) map[string]time.Time {
 	t.Helper()
 	out := map[string]time.Time{}
@@ -48,6 +56,7 @@ func smTree(t *testing.T) map[string]time.Time {
 // Fails without the marker code: the ready call would not print {} and PreToolUse would keep its updatedInput.
 func TestSpawnMarkerMovesRewritesToNotes(t *testing.T) {
 	smHome(t)
+	smNeedOwner(t)
 	today := smRun(smPayload("", "s-today"))
 	if today.UpdatedInput == nil {
 		t.Fatalf("no-marker PreToolUse = %+v, want today's updatedInput", today)
@@ -99,6 +108,7 @@ func TestSpawnQueryStampsNothing(t *testing.T) {
 // Fails if the age check is missing: a marker past seven days would still defer.
 func TestSpawnMarkerExpires(t *testing.T) {
 	smHome(t)
+	smNeedOwner(t)
 	smRun(`{"harness_spawn":"ready","session_id":"s-old"}`)
 	old := time.Now().Add(-8 * 24 * time.Hour)
 	if err := os.Chtimes(core.SeenFile(readyKind, "s-old"), old, old); err != nil {
