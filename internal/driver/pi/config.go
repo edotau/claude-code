@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/routing/catalog"
-
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/schemas"
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
+	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -154,18 +154,31 @@ func costFor(p *providers.Provider, wire string) map[string]any {
 
 type menuItem struct{ wire, label, w string }
 
-// piMenu keeps BuildConfig and Runnable on the same reachable model set.
+// piMenu keeps BuildConfig and Runnable on the same reachable model set via catalog.View.
 func piMenu(p, src *providers.Provider, bases Bases) (items []menuItem, dropped map[string][]string, err error) {
 	entries, err := catalog.OpencodeMenuFor(src)
 	dropped = map[string][]string{}
+	raw := make([]catalog.ModelEntry, 0, len(entries))
 	for _, m := range entries {
-		wire := agentconfig.MenuWire(p, m.ID)
-		w, ok := pickWire(p, wire)
-		if !ok || bases.forWire(w) == "" {
-			dropped[w] = append(dropped[w], m.Label)
+		raw = append(raw, catalog.ModelEntry{
+			Provider: p.Provider, Profile: p.Name, Host: p.EndpointHost(),
+			ModelID: agentconfig.MenuWire(p, m.ID), Name: m.Label,
+			State: catalog.StateUnknown, Source: catalog.SourceStatic,
+		})
+	}
+	view := catalog.View(raw, agentid.Pi, func(e catalog.ModelEntry) (string, string) {
+		w, ok := pickWire(p, e.ModelID)
+		if !ok {
+			return "", "no pi wire"
+		}
+		return w, ""
+	})
+	for _, e := range view {
+		if e.Wire == "" || bases.forWire(e.Wire) == "" {
+			dropped[e.Wire] = append(dropped[e.Wire], e.Name)
 			continue
 		}
-		items = append(items, menuItem{wire, m.Label, w})
+		items = append(items, menuItem{e.ModelID, e.Name, e.Wire})
 	}
 	return items, dropped, err
 }

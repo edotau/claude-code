@@ -115,7 +115,7 @@ func catalogInputs(bin string, p *providers.Provider, prefs map[string]string) (
 	if err != nil {
 		return nil, "", err
 	}
-	parts := []string{catalogRev, stamp, p.Name, prefs[codexEffortKey], prefs[extraVerbosity]}
+	parts := []string{catalogRev, stamp, p.Name, p.EndpointHost(), prefs[codexEffortKey], prefs[extraVerbosity]}
 	for _, m := range menu {
 		wire := agentconfig.MenuWire(p, m.ID)
 		window := providers.ContextTokens(p, wire, false) // listing and env cap move the window, so key on it

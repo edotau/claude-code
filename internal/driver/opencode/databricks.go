@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/routing/catalog"
-
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
+	"github.com/edotau/claude-code/internal/routing/agentid"
+	"github.com/edotau/claude-code/internal/routing/catalog"
 	"github.com/edotau/claude-code/internal/routing/models"
 	"github.com/edotau/claude-code/internal/routing/providers"
 )
@@ -131,28 +131,40 @@ func defaultProviderID(p *providers.Provider, id, model string, claudeRoute bool
 	return id, nil
 }
 
-// splitMenu sorts the menu over the chat, Responses and Claude providers by wire, dropping labels p has no route for.
+// splitMenu sorts the menu over the chat, Responses and Claude providers by wire via catalog.View.
 func splitMenu(p *providers.Provider, claudeRoute bool) (chat, resp, claude map[string]any, allowed map[string]bool, dropped []string) {
 	chat, resp, claude, allowed = map[string]any{}, map[string]any{}, map[string]any{}, map[string]bool{}
 	menu, err := catalog.OpencodeMenuFor(p)
 	if err != nil {
 		fmt.Fprintln(agentconfig.CatalogWarn, "opencode:", err)
 	}
+	raw := make([]catalog.ModelEntry, 0, len(menu))
 	for _, m := range menu {
 		wire := agentconfig.MenuWire(p, m.ID)
 		allowed[wire] = true
-		entry := withLimit(map[string]any{"name": m.Label + " · " + p.Name}, p, wire)
-		w, ok, _ := providers.WireForIn(menu, p, wire)
+		raw = append(raw, catalog.ModelEntry{
+			Provider: p.Provider, Profile: p.Name, Host: p.EndpointHost(), ModelID: wire,
+			Name: m.Label, State: catalog.StateUnknown, Source: catalog.SourceStatic,
+		})
+	}
+	view := catalog.View(raw, agentid.OpenCode, func(e catalog.ModelEntry) (string, string) {
+		w, ok, why := providers.WireForIn(menu, p, e.ModelID)
+		if !ok {
+			return "", why
+		}
+		return w, ""
+	})
+	for _, e := range view {
+		entry := withLimit(map[string]any{"name": e.Name + " · " + p.Name}, p, e.ModelID)
 		switch {
-		case !ok:
-			dropped = append(dropped, m.Label)
-			continue
-		case w == providers.ProtocolResponses:
-			resp[wire] = entry
-		case claudeRoute && w == providers.ProtocolAnthropic:
-			claude[wire] = claudeEntry(entry)
+		case e.Wire == "":
+			dropped = append(dropped, e.Name)
+		case e.Wire == providers.ProtocolResponses:
+			resp[e.ModelID] = entry
+		case claudeRoute && e.Wire == providers.ProtocolAnthropic:
+			claude[e.ModelID] = claudeEntry(entry)
 		default:
-			chat[wire] = entry
+			chat[e.ModelID] = entry
 		}
 	}
 	return chat, resp, claude, allowed, dropped

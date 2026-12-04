@@ -251,7 +251,7 @@ func relistCopilotEndpoints(ctx context.Context, reg *providers.Registry, p *pro
 	if err != nil {
 		return nil, err
 	}
-	return withoutGateway(p, copilotServingChatRows(infos, providers.OpencodeMenu())), nil
+	return withoutGateway(p, copilotServingChatRows(p, infos, providers.OpencodeMenu())), nil
 }
 
 // copilotRefresh lists live and seals, keeping old's Checks; a failed seal only costs the next launch a listing.
@@ -299,9 +299,10 @@ func halfRemaining(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, time.Until(deadline)/2)
 }
 
-// CopilotEndpoint is one serving endpoint copilot can reach; Tested marks endpoints on the curated menu.
+// CopilotEndpoint is one serving endpoint copilot can reach; Key carries the typed (Provider, Profile, Host, ModelID).
 type CopilotEndpoint struct {
 	providers.ModelInfo
+	Key    catalog.Key
 	Tested bool
 	// read from a sealed snapshot, so it can lag the workspace
 	Snapshot bool
@@ -309,16 +310,17 @@ type CopilotEndpoint struct {
 
 // discoverCopilotEndpoints reads the resolved Databricks profile p's READY chat endpoints for a launch.
 func discoverCopilotEndpoints(ctx context.Context, reg *providers.Registry, p *providers.Provider) ([]CopilotEndpoint, error) {
-	rows, err := copilotEndpointRows(copilotModelInfos(ctx, reg, p))
+	infos, snap, err := copilotModelInfos(ctx, reg, p)
+	rows, err := copilotEndpointRows(p, infos, snap, err)
 	return withoutGateway(p, rows), err
 }
 
-// copilotEndpointRows keeps the READY chat endpoints of a model read, marking the curated-menu ones.
-func copilotEndpointRows(infos []providers.ModelInfo, snapshot bool, err error) ([]CopilotEndpoint, error) {
+// copilotEndpointRows keeps the READY chat endpoints of a model read, attaching typed keys and curated-menu marks.
+func copilotEndpointRows(p *providers.Provider, infos []providers.ModelInfo, snapshot bool, err error) ([]CopilotEndpoint, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows := copilotServingChatRows(infos, providers.OpencodeMenu())
+	rows := copilotServingChatRows(p, infos, providers.OpencodeMenu())
 	for i := range rows {
 		rows[i].Snapshot = snapshot
 	}
@@ -334,10 +336,14 @@ func withoutGateway(p *providers.Provider, rows []CopilotEndpoint) []CopilotEndp
 }
 
 // copilotServingChatRows keeps READY llm/v1/chat endpoints in order, marking menu ones (with or without "databricks-").
-func copilotServingChatRows(infos []providers.ModelInfo, menu []providers.OpencodeModel) []CopilotEndpoint {
+func copilotServingChatRows(p *providers.Provider, infos []providers.ModelInfo, menu []providers.OpencodeModel) []CopilotEndpoint {
 	onMenu := make(map[string]bool, len(menu))
 	for _, m := range menu {
 		onMenu[m.ID] = true
+	}
+	prov, prof, host := "", "", ""
+	if p != nil {
+		prov, prof, host = p.Provider, p.Name, p.EndpointHost()
 	}
 	var out []CopilotEndpoint
 	for _, info := range infos {
@@ -345,7 +351,8 @@ func copilotServingChatRows(infos []providers.ModelInfo, menu []providers.Openco
 			continue
 		}
 		tested := onMenu[info.ID] || onMenu[strings.TrimPrefix(info.ID, models.DatabricksPrefix)]
-		out = append(out, CopilotEndpoint{ModelInfo: info, Tested: tested})
+		key := catalog.Key{Provider: prov, Profile: prof, Host: host, ModelID: info.ID}
+		out = append(out, CopilotEndpoint{ModelInfo: info, Key: key, Tested: tested})
 	}
 	return out
 }
@@ -353,7 +360,9 @@ func copilotServingChatRows(infos []providers.ModelInfo, menu []providers.Openco
 // CopilotCatalog is where `copilot models` lists from: a Databricks row's endpoints, or GitHub's own catalog.
 type CopilotCatalog struct {
 	Source     string
+	Provider   string
 	Profile    string
+	Host       string
 	Databricks bool
 	Rows       []CopilotEndpoint
 }
@@ -369,10 +378,14 @@ func CopilotModelSource(ctx context.Context, reg *providers.Registry, profile st
 		return CopilotCatalog{Source: "GitHub Copilot catalog"}, nil
 	}
 	// identity validated on every read
-	rows, err := copilotEndpointRows(copilotCheckedModelInfos(ctx, reg, p))
+	infos, snap, err := copilotCheckedModelInfos(ctx, reg, p)
+	rows, err := copilotEndpointRows(p, infos, snap, err)
 	if err != nil {
 		return CopilotCatalog{}, err
 	}
 	rows = withoutGateway(p, rows)
-	return CopilotCatalog{Source: name + " serving endpoints", Profile: name, Databricks: true, Rows: rows}, nil
+	return CopilotCatalog{
+		Source: name + " serving endpoints", Provider: p.Provider, Profile: name, Host: p.EndpointHost(),
+		Databricks: true, Rows: rows,
+	}, nil
 }
