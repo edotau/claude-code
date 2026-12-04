@@ -576,7 +576,7 @@ func flattenPassthroughResponse(resp *http.Response, chat bool) error {
 // sendHop sends one hop; Gemini chat strips reasoning_effort up front, effort-refusing pairs send "none", 400s retry.
 func (r *Router) sendHop(in *http.Request, cur passthroughHop, target string,
 	chat bool) (*http.Response, []byte, string, error) {
-	body, note := stripGeminiEffort(cur.model, cur.body, chat)
+	body, note := stripGeminiEffort(cur.p, cur.model, cur.body, chat)
 	if resp, sent, tag, err, handled := r.tryCachedEffortNone(in, cur.p, target, cur.model, body, chat); handled {
 		return resp, sent, tag, err
 	}

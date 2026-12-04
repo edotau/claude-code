@@ -17,9 +17,9 @@ const (
 	effortNoneCap = 256
 )
 
-// stripGeminiEffort removes reasoning_effort on Gemini chat completions so Databricks serving does not reject it.
-func stripGeminiEffort(model string, body []byte, chat bool) ([]byte, string) {
-	if !chat || models.FamilyKind(model) != models.FamilyGemini {
+// stripGeminiEffort removes reasoning_effort on Databricks Gemini chat completions, which reject the field.
+func stripGeminiEffort(p *providers.Provider, model string, body []byte, chat bool) ([]byte, string) {
+	if !chat || p == nil || p.Preset != providers.PresetDatabricks || models.FamilyKind(model) != models.FamilyGemini {
 		return body, ""
 	}
 	if stripped, ok := withoutReasoningEffort(body); ok {
@@ -125,7 +125,7 @@ func (r *Router) retryWithoutEffort(in *http.Request, p *providers.Provider, tar
 	case strings.Contains(msg, "function tools with reasoning_effort"):
 		stripped, _ = withEffortNone(body)
 		note = " reasoning_effort=none"
-	case strings.Contains(msg, `unknown name "reasoning_effort"`):
+	case strings.Contains(msg, "unknown name") && strings.Contains(msg, "reasoning_effort"):
 		stripped, _ = withoutReasoningEffort(body)
 		note = " -reasoning_effort"
 	default:
