@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"io"
+	iofs "io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,9 +64,7 @@ func dashboardSnapshot(ctx context.Context, dir string) tui.Snapshot {
 	read := tree.NewReader(dir).Read()
 	snap.Dispatches = dashboardDispatches(read.Records)
 	for _, issue := range read.Issues {
-		if !strings.Contains(issue.Reason, "no such file") { // no dispatch has run yet: the panel already says idle
-			snap.Health.Notes = append(snap.Health.Notes, "dispatch records: "+issue.Reason)
-		}
+		snap.Health.Notes = append(snap.Health.Notes, "dispatch records: "+issue.Reason)
 	}
 	lanes, note := dashboardLanes(ctx)
 	snap.Lanes = lanes
@@ -73,9 +73,12 @@ func dashboardSnapshot(ctx context.Context, dir string) tui.Snapshot {
 	}
 	state := statusline.Read(ctx, "")
 	snap.Health.ProxyStatus, snap.Health.ProxyAddress = state.Proxy.Status, state.Proxy.Addr
-	snap.Health.VaultStatus = "missing"
-	if _, err := os.Stat(filepath.Join(paths.StateDir(), "vault.db")); err == nil {
-		snap.Health.VaultStatus = "present"
+	snap.Health.VaultStatus = "present"
+	if _, err := os.Stat(filepath.Join(paths.StateDir(), "vault.db")); errors.Is(err, iofs.ErrNotExist) {
+		snap.Health.VaultStatus = "missing"
+	} else if err != nil {
+		snap.Health.VaultStatus = "error"
+		snap.Health.Notes = append(snap.Health.Notes, "vault: "+err.Error())
 	}
 	snap.Usage = tui.UsageState{Usage: state.TodayUsage, Spend: state.TodaySpend, ActiveCount: countRunning(snap.Dispatches)}
 	return snap
