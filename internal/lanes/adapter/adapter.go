@@ -130,7 +130,7 @@ func mainRef(ctx context.Context, s *lane.Store) string {
 	return "HEAD"
 }
 
-// DeleteLandedBranches deletes each branch on HEAD with `git branch -d` (lanes have no upstream), which re-checks itself.
+// DeleteLandedBranches deletes each branch on HEAD with `git branch -d` (no upstream on lanes); git re-checks it.
 func DeleteLandedBranches(ctx context.Context, mainDir string, branches []string) []string {
 	g := gitx.New(mainDir)
 	var deleted []string
