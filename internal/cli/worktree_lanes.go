@@ -79,8 +79,7 @@ func printOverlaps(ctx context.Context, metas []lane.Meta, only string) {
 	}
 }
 
-// laneRow is one `worktree list` entry: the lane meta plus live columns (JSON fields are added, never renamed).
-// Active (process scan failed), LastActive (no timestamp or one in the future), Ahead and Dirty are nil (JSON null, text "?") when git could not read them, so a failure never reads as clean.
+// laneRow is one `worktree list` entry (JSON fields added, never renamed); nil live columns = unreadable, shown "?".
 type laneRow struct {
 	lane.Meta
 	Active     *bool      `json:"active"`
@@ -107,40 +106,60 @@ func laneRows(ctx context.Context, store *lane.Store, metas []lane.Meta) []laneR
 			active := len(r.Agents) > 0
 			r.Active = &active
 		}
-		if set, ok := lane.PathSet(ctx, m); ok {
-			if t := lane.LastActive(ctx, m, set); !t.IsZero() && !t.After(time.Now()) {
-				r.LastActive = &t
-			}
-		}
-		if out, err := main.Read(ctx, "rev-list", "--count", "HEAD..refs/heads/"+m.Branch); err == nil {
-			if n, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
-				r.Ahead = &n
-			}
-		}
+		r.LastActive = laneLastActive(ctx, m)
+		r.Ahead = laneAhead(ctx, main, m)
 		if st, err := gitx.New(m.Path).StatusV2(ctx); err == nil {
 			dirty := len(st) > 0
 			r.Dirty = &dirty
 		}
 		return r, nil
 	})
-	slices.SortStableFunc(rows, func(a, b laneRow) int {
-		if aa, ba := isActive(a), isActive(b); aa != ba {
-			if aa {
-				return -1
-			}
-			return 1
-		}
-		switch {
-		case a.LastActive == nil && b.LastActive == nil:
-			return 0
-		case a.LastActive == nil:
-			return 1
-		case b.LastActive == nil:
+	slices.SortStableFunc(rows, compareLaneRows)
+	return rows
+}
+
+// laneLastActive is the lane's newest activity; nil with no timestamp or one in the future.
+func laneLastActive(ctx context.Context, m lane.Meta) *time.Time {
+	set, ok := lane.PathSet(ctx, m)
+	if !ok {
+		return nil
+	}
+	if t := lane.LastActive(ctx, m, set); !t.IsZero() && !t.After(time.Now()) {
+		return &t
+	}
+	return nil
+}
+
+// laneAhead counts the lane's commits beyond HEAD; nil when git could not read it.
+func laneAhead(ctx context.Context, main *gitx.Runner, m lane.Meta) *int {
+	out, err := main.Read(ctx, "rev-list", "--count", "HEAD..refs/heads/"+m.Branch)
+	if err != nil {
+		return nil
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return nil
+	}
+	return &n
+}
+
+// compareLaneRows orders active lanes first, then newest activity, unknown activity last.
+func compareLaneRows(a, b laneRow) int {
+	if aa, ba := isActive(a), isActive(b); aa != ba {
+		if aa {
 			return -1
 		}
-		return b.LastActive.Compare(*a.LastActive)
-	})
-	return rows
+		return 1
+	}
+	switch {
+	case a.LastActive == nil && b.LastActive == nil:
+		return 0
+	case a.LastActive == nil:
+		return 1
+	case b.LastActive == nil:
+		return -1
+	}
+	return b.LastActive.Compare(*a.LastActive)
 }
 
 // laneList prints the lanes the store knows, as text or JSON; liveOnly keeps lanes with an active agent.
@@ -163,10 +182,6 @@ func laneList(repo *worktree.Repo, format string, liveOnly bool) int {
 			rows = []laneRow{}
 		}
 		return helptext.WriteJSONOrFail("worktree list", rows)
-	}
-	if len(rows) == 0 && liveOnly {
-		fmt.Println("no live worktrees under", store.LanesRoot)
-		return 0
 	}
 	if len(rows) == 0 {
 		fmt.Println("no worktrees under", store.LanesRoot)

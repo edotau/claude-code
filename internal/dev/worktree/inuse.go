@@ -342,8 +342,7 @@ func parseLsofCwd(out string) ([]procCwd, error) {
 	return procs, scanner.Err()
 }
 
-// AgentsIn maps each dir to agent processes with a cwd inside it, from one scan.
-// A failed scan returns an error so callers can show liveness as unknown.
+// AgentsIn maps each dir to agent processes with a cwd inside it, from one scan; a failed scan errors.
 func AgentsIn(dirs []string) (map[string][]Proc, error) {
 	out := map[string][]Proc{}
 	all, err := scanPeers()
