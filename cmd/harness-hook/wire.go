@@ -5,7 +5,14 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/hooks/claims"
 	"github.com/edotau/claude-code/internal/hooks/engine"
+	"github.com/edotau/claude-code/internal/hooks/filing"
+	"github.com/edotau/claude-code/internal/hooks/guide"
+	"github.com/edotau/claude-code/internal/hooks/mask"
+	"github.com/edotau/claude-code/internal/hooks/remember"
+	"github.com/edotau/claude-code/internal/hooks/rewrite"
+	"github.com/edotau/claude-code/internal/hooks/spawn"
 	"github.com/edotau/claude-code/internal/observe/telemetry"
 )
 
@@ -20,7 +27,15 @@ func telemetryPath(stateDir string, now time.Time) string {
 	return filepath.Join(stateDir, "telemetry", "telemetry-"+now.UTC().Format("20060102")+".jsonl")
 }
 
-// defaultHandlers lists hook modules in run order; empty until the root wires the seven modules at fan-in.
+// defaultHandlers explicitly registers all seven approved hook modules in run order (no safety gate).
 func defaultHandlers(stateDir string) []event.HookHandler {
-	return []event.HookHandler{}
+	return []event.HookHandler{
+		rewrite.New(rewrite.Options{StateDir: stateDir}),
+		guide.New(guide.Options{StateDir: stateDir}),
+		remember.New(remember.Options{StateDir: stateDir}),
+		spawn.New(spawn.Options{}),
+		filing.New(filing.Options{}),
+		claims.New(claims.Options{StateDir: stateDir}),
+		mask.New(mask.Options{StateDir: stateDir}),
+	}
 }
