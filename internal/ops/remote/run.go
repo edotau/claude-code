@@ -35,9 +35,17 @@ func (c *Client) Run(ctx context.Context, m Machine, argv []string, s Streams) (
 	if len(argv) == 0 {
 		return Result{Machine: m.DNSName, ExitCode: -1}, errors.New("remote run: empty argv")
 	}
-	args := append(c.batchArgs(), "--", m.DNSName, shell.Join(argv))
+	far := append([]string{"sh", "-c", orphanGuard, "sh"}, argv...)
+	args := append(c.batchArgs(), "--", m.DNSName, shell.Join(far))
 	return c.runSSH(ctx, m, args, s)
 }
+
+// orphanGuard ends the far command within a second of its ssh session closing; with no tty nothing else would.
+// sshd's session process is the parent; Tailscale SSH keeps the parent and drops the session leader instead.
+// macOS ps has no sid column and prints its keyword list, so anything but a number falls back to the parent.
+const orphanGuard = `s=$(ps -o sid= -p $$ 2>/dev/null | tr -d ' '); case $s in ''|*[!0-9]*) s=$PPID ;; esac; ` +
+	`(while ps -p $PPID >/dev/null 2>&1 && ps -p $s >/dev/null 2>&1 && ps -p $$ >/dev/null 2>&1; do sleep 1; done; ` +
+	`kill $$ 2>/dev/null) </dev/null >/dev/null 2>&1 & exec "$@"`
 
 // Harness runs the far side's harness binary with args: a remote verb or dispatch is the same verb over there.
 func (c *Client) Harness(ctx context.Context, m Machine, s Streams, args ...string) (Result, error) {
