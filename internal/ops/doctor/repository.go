@@ -40,12 +40,7 @@ func staleBranches(ctx context.Context, repo string, trees []gitx.Worktree) []Fi
 		return []Finding{finding(StatusWarn, "lane branches unavailable", "", "")}
 	}
 	lanes, problems := recordedBranches(ctx, repo, all)
-	attached := map[string]bool{}
-	for _, tree := range trees {
-		if !tree.Prunable {
-			attached[tree.Branch] = true
-		}
-	}
+	attached := attachedBranches(trees)
 	var out []Finding
 	for _, ref := range slices.Sorted(maps.Keys(all)) {
 		branch, head := strings.CutPrefix(ref, "refs/heads/")
@@ -61,6 +56,17 @@ func staleBranches(ctx context.Context, repo string, trees []gitx.Worktree) []Fi
 		out = append(out, finding(StatusOK, "no stale lane branches", "recorded lanes and worktree-/lane- branch names", ""))
 	}
 	return append(out, problems...)
+}
+
+// attachedBranches keys the checked-out branch refs of every non-prunable worktree.
+func attachedBranches(trees []gitx.Worktree) map[string]bool {
+	attached := map[string]bool{}
+	for _, tree := range trees {
+		if !tree.Prunable {
+			attached[tree.Branch] = true
+		}
+	}
+	return attached
 }
 
 func recordedBranches(ctx context.Context, repo string, all map[string]string) (map[string]bool, []Finding) {

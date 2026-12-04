@@ -15,6 +15,9 @@ import (
 // agentRecordsOverlay is the vault overlay with one pin per agent under its "agents" key.
 const agentRecordsOverlay = "agent-records"
 
+// versionCleanup is the slice of the check deadline reserved for child cleanup after --version.
+const versionCleanup = 250 * time.Millisecond
+
 var agentNames = []route.AgentID{
 	route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
 }
@@ -44,7 +47,7 @@ func agentBinary(ctx context.Context, name string) Finding {
 	// Finish child cleanup before Run's outer timeout can stop waiting for this check.
 	budget := 2 * time.Second
 	if deadline, ok := ctx.Deadline(); ok {
-		budget = min(budget, time.Until(deadline)-250*time.Millisecond)
+		budget = min(budget, time.Until(deadline)-versionCleanup)
 	}
 	if budget <= 0 {
 		return finding(StatusSkip, name+": version budget exhausted", "", "")

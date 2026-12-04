@@ -39,7 +39,7 @@ func documentDirectory(ctx context.Context, root, name string) []Finding {
 			return nil
 		}
 		// SKILL.md is left to the prompts check, so one broken skill is reported once.
-		if entry.IsDir() || !strings.EqualFold(filepath.Ext(path), ".md") || entry.Name() == "SKILL.md" {
+		if !isPromptDocument(path, entry) {
 			return nil
 		}
 		rel, err := filepath.Rel(root, path)
@@ -62,6 +62,10 @@ func documentDirectory(ctx context.Context, root, name string) []Finding {
 		st = StatusWarn
 	}
 	return append([]Finding{finding(st, fmt.Sprintf("%s: %d Markdown documents checked", name, count), "", "")}, out...)
+}
+
+func isPromptDocument(path string, entry fs.DirEntry) bool {
+	return !entry.IsDir() && strings.EqualFold(filepath.Ext(path), ".md") && entry.Name() != "SKILL.md"
 }
 
 func documentFile(root, rel string) []Finding {

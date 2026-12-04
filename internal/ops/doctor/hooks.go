@@ -72,15 +72,9 @@ func hookEvent(event string, groups []hookGroup, configDir, home, stamp string) 
 }
 
 func hookBinary(label, command, configDir, home, stamp string) []Finding {
-	segments, err := shell.SplitSegments(command)
-	if err != nil || len(segments) != 1 || segments[0].HasSubshell || segments[0].Op != "" {
+	program, ok := staticProgram(command, configDir, home)
+	if !ok {
 		return []Finding{finding(StatusWarn, label+": cannot resolve a static binary", "command not executed", "")}
-	}
-	program := shell.Unwrap(segments[0].Words).Program
-	program = strings.NewReplacer("${HOME}", home, "$HOME", home,
-		"${CLAUDE_CONFIG_DIR}", configDir, "$CLAUDE_CONFIG_DIR", configDir).Replace(program)
-	if strings.HasPrefix(program, "~/") && home != "" {
-		program = filepath.Join(home, strings.TrimPrefix(program, "~/"))
 	}
 	if program == "" || strings.ContainsAny(program, "$`\r\n") {
 		return []Finding{finding(StatusWarn, label+": binary is empty or dynamic", "", "")}
@@ -95,6 +89,21 @@ func hookBinary(label, command, configDir, home, stamp string) []Finding {
 	}
 	out := []Finding{finding(StatusOK, label+": binary exists ("+filepath.Base(resolved)+")", "", "")}
 	return append(out, hookStamp(label, resolved, stamp))
+}
+
+// staticProgram expands home and config-dir variables in a single plain command's program; ok is false otherwise.
+func staticProgram(command, configDir, home string) (string, bool) {
+	segments, err := shell.SplitSegments(command)
+	if err != nil || len(segments) != 1 || segments[0].HasSubshell || segments[0].Op != "" {
+		return "", false
+	}
+	program := shell.Unwrap(segments[0].Words).Program
+	program = strings.NewReplacer("${HOME}", home, "$HOME", home,
+		"${CLAUDE_CONFIG_DIR}", configDir, "$CLAUDE_CONFIG_DIR", configDir).Replace(program)
+	if strings.HasPrefix(program, "~/") && home != "" {
+		program = filepath.Join(home, strings.TrimPrefix(program, "~/"))
+	}
+	return program, true
 }
 
 func hookStamp(label, path, want string) Finding {
