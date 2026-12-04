@@ -1,0 +1,112 @@
+package install
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Apply runs Plan and returns one result per step; a failed step does not stop later ones.
+func Apply(ctx context.Context, o Options) []Step {
+	return execute(ctx, o, Plan(o))
+}
+
+// ApplyLinks plans and applies only the given links.
+func ApplyLinks(ctx context.Context, root string, links []Link, replace bool) []Step {
+	return execute(ctx, Options{Root: root}, PlanLinks(root, links, replace))
+}
+
+func execute(ctx context.Context, o Options, steps []Step) []Step {
+	for i := range steps {
+		start := time.Now()
+		run(ctx, o, &steps[i], steps[:i])
+		steps[i].Duration = time.Since(start)
+	}
+	return steps
+}
+
+func run(ctx context.Context, o Options, s *Step, prior []Step) {
+	switch s.Status {
+	case Absent, Skipped:
+		return
+	case Keep:
+		s.Status = Kept
+		return
+	}
+	if s.Kind == KindCodesign && prior[len(prior)-1].Status == Failed {
+		s.Status, s.Reason = Skipped, "build failed"
+		return
+	}
+	var err error
+	switch s.Kind {
+	case KindBuild:
+		err = build(ctx, o, s)
+	case KindCodesign:
+		err = codesign(ctx, o.CodesignID, s)
+	case KindSettings:
+		err = seedSettings(o, s)
+	case KindLink:
+		err = link(s)
+	}
+	finish(s, err)
+}
+
+func finish(s *Step, err error) {
+	switch {
+	case err != nil:
+		s.Status, s.Reason = Failed, err.Error()
+	case s.Status == Keep:
+		s.Status = Kept
+	case s.Status == Replace:
+		s.Status = Replaced
+	default:
+		s.Status = Installed
+	}
+}
+
+// build compiles cmd/<name> into a staging file beside the target and renames it into place.
+func build(ctx context.Context, o Options, s *Step) error {
+	if err := os.MkdirAll(o.BinDir, 0o755); err != nil {
+		return err
+	}
+	goCmd := o.GoCommand
+	if goCmd == "" {
+		goCmd = "go"
+	}
+	staging := filepath.Join(o.BinDir, "."+s.Name+".staging")
+	defer os.Remove(staging)
+	cmd := exec.CommandContext(ctx, goCmd, "build", "-trimpath", "-o", staging, "./cmd/"+s.Name)
+	cmd.Dir = o.Root
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("go build: %w: %s", err, tail(out))
+	}
+	info, err := os.Stat(staging)
+	if err != nil {
+		return err
+	}
+	s.Bytes = info.Size()
+	return os.Rename(staging, s.Path)
+}
+
+func codesign(ctx context.Context, identity string, s *Step) error {
+	out, err := exec.CommandContext(ctx, "codesign", "--force", "--sign", identity, s.Path).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("codesign: %w: %s", err, tail(out))
+	}
+	if info, err := os.Stat(s.Path); err == nil {
+		s.Bytes = info.Size()
+	}
+	return nil
+}
+
+func tail(out []byte) string {
+	text := strings.TrimSpace(string(out))
+	if len(text) > 400 {
+		text = text[len(text)-400:]
+	}
+	return text
+}
