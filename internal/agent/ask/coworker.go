@@ -478,7 +478,7 @@ func errLeave(provider, profile string) error {
 
 // bareArm is the first of profile and the session's profile that names a Databricks row, else "".
 func bareArm(ctx context.Context, profile string) string {
-	for _, name := range []string{profile, providers.SessionProfileContext(ctx)} {
+	for _, name := range []string{profile, providers.SessionLeadContext(ctx, nil, false)} { // no session lead inside a dispatch
 		if name != "" && providers.ServingRow(name) == nil {
 			return name
 		}

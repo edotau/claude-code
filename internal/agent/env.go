@@ -131,8 +131,10 @@ func childOverlayOn(ctx context.Context, own, unit agentconfig.Overlay, loadErr 
 	if err == nil {
 		merged, err = DeriveUnit(merged, unit, agentconfig.HopChild)
 	}
-	if err != nil || loadErr != nil { // an unreadable parent passes only the unit
-		return agentconfig.Overlay{Provider: unit.Provider, Profile: unit.Profile}
+	if err != nil || loadErr != nil { // an unreadable parent still gives the default caps, never none
+		if merged, err = DeriveUnit(agentconfig.Overlay{}, unit, agentconfig.HopChild); err != nil {
+			merged, _ = agentconfig.Overlay{}.Derive(agentconfig.Overlay{}, agentconfig.HopChild)
+		}
 	}
 	return merged
 }

@@ -439,8 +439,11 @@ func SessionProfileContext(ctx context.Context) string {
 	return strings.TrimSpace(proc.Value(ctx, EnvSessionProfile))
 }
 
-// SessionLeadContext is the session's profile, else (withRecord) claude's record profile, never the registry default.
+// SessionLeadContext is the session's profile, else claude's record (withRecord); "" inside a dispatch: children pick.
 func SessionLeadContext(ctx context.Context, reg *Registry, withRecord bool) string {
+	if proc.Value(ctx, proc.DispatchIDEnv) != "" || os.Getenv(proc.DispatchIDEnv) != "" { // run values may omit the id
+		return ""
+	}
 	name := SessionProfileContext(ctx)
 	if name == "" && withRecord {
 		name = recordProfile(storedRecord("claude"))

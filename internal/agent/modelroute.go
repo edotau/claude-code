@@ -107,7 +107,8 @@ func QueryFor(ctx context.Context, q ModelQuery) ModelQuery {
 	q.PinProfile, q.PinAccount = strings.TrimSpace(q.PinRoute.Profile), strings.TrimSpace(q.PinRoute.Account)
 	q.FallbackRoute = rec.EffectiveFallbackRoute()
 	q.PinModel = agentModelPinContext(ctx, q.Agent)
-	q.Session = providers.SessionProfileContext(ctx)
+	q.Session = providers.SessionLeadContext(ctx, nil, false) // "" inside a dispatch: the child picks from the pool
+
 	if q.Model == "" { // an old `<profile>:<id>` record or <AGENT>_MODEL is refused, never read as a route (D6)
 		q.pinErr = providers.CheckModelShared(q.PinModel)
 	}

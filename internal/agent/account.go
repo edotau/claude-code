@@ -27,7 +27,7 @@ func resolveAccountContext(ctx context.Context, agentName string, c router.Cell)
 	case agentid.Routing(agentName).SubLadder:
 		return "", "" // the cell's provider prefix is the account; Configured gates its credential
 	case VaultAgentIsClaude(agentName):
-		_, ct, err := ResolveRequestTarget(RunOptions{Provider: providers.SessionProfileContext(ctx), Model: c.Model, Values: contextValues(ctx)})
+		_, ct, err := ResolveRequestTarget(RunOptions{Provider: providers.SessionLeadContext(ctx, nil, false), Model: c.Model, Values: contextValues(ctx)})
 		if err != nil || ct.Provider == nil || ct.Provider.Auth.Method() == providers.AuthCLI {
 			return "", ""
 		}

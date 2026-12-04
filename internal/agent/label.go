@@ -88,7 +88,7 @@ func poolQuery(ctx context.Context, reg *providers.Registry, q ModelQuery) (Mode
 }
 
 func storedPoolProfile(ctx context.Context, reg *providers.Registry, session string) string {
-	if p := reg.Row(cmp.Or(session, providers.SessionProfileContext(ctx))); p != nil && p.Preset == providers.PresetDatabricks {
+	if p := reg.Row(cmp.Or(session, providers.SessionLeadContext(ctx, nil, false))); p != nil && p.Preset == providers.PresetDatabricks {
 		return p.Name
 	}
 	for _, name := range reg.ProfilesOf(providers.GroupDatabricks) {
