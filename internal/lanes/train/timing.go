@@ -24,8 +24,11 @@ func (tm Timing) String() string {
 		", other " + r(tm.Other) + ", total " + r(tm.Total) + ", load " + loadString(tm.Load)
 }
 
+// loadScale rounds load to two decimal places.
+const loadScale = 100
+
 func loadString(f float64) string {
-	b, _ := json.Marshal(float64(int(f*100+0.5)) / 100)
+	b, _ := json.Marshal(float64(int(f*loadScale+0.5)) / loadScale)
 	return string(b)
 }
 
