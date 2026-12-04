@@ -100,8 +100,8 @@ func failoverReviewer(ctx context.Context, r Reviewer, run reviewerRun, fs []qua
 			b := roundAttempt(ctx, next.Agent, nextParts, o, in)
 			usage = sumReviewUsage(usage, b.usage)
 			run.Agent, run.Model = next.Agent, cmp.Or(b.model, next.Model)
-			run.SameFamily, run.Partial = router.ReviewFamily(next.Agent, next.Model) == author, b.partial
-			fs = b.fs
+			run.SameFamily, run.Partial = router.ReviewFamily(next.Agent, next.Model) == author, run.Partial || b.partial
+			fs = unionFindings(fs, b.fs)
 			if b.ok {
 				run.Status = "completed"
 				return reviewReport{Run: run, Findings: fs, Usage: usage}

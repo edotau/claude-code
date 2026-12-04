@@ -27,7 +27,7 @@ optional extra after Tavily, never instead of it. On a harness Claude launch the
 | Pi and Gemini on Databricks | A tools run on a Databricks row (no native web tool; Pi runs `--no-mcp`) | Automatic: the launcher appends `agent.WebViaCLI`, pointing the agent at the Tavily search row | Same as Tavily search | Nothing to pass |
 | Gemini Google built-ins | Gemini dispatch | See below | Tool-dependent | Probe/refusal rules below |
 
-For Gemini built-ins: `claude-code agents dispatch --agent gemini --google-tools <tool> "<prompt>"`
+For Gemini built-ins: `claude-code agents dispatch --agent gemini --google-tools <tool> -- "<prompt>"`
 (`<tool>`: `search`, `url` or `code`). Probe, unprobed-row and refusal behavior:
 `docs/reference/proxy-and-databricks.md` → Databricks read-only API and cost.
 Public web search still follows Tavily first.

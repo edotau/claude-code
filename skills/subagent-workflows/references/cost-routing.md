@@ -16,7 +16,7 @@ OpenCode run may write outside its intended workdir: verify the actual tree and 
 
 ## Dispatch flags and lifecycle
 
-`dispatch` takes flags before or after the task; a task starting with `-` must follow `--`
+`dispatch` takes flags before the task; plain task text follows `--`, else it is read as a JSON file
 (`dispatch [flags] -- "<task>"`), as must any task text built from variable data. A flag an agent can't honor is named
 in the envelope's `dropped`, never silent. `dispatch --format stream-json` emits NDJSON events (`result` holds the
 envelope; each dispatch also writes
