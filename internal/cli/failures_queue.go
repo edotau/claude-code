@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/worktree"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textutil"
 )
 
 const queueOverlay = `{"agent":"claude","pool":"databricks"}`
@@ -79,13 +81,17 @@ func startLane(repo, lane, brief string, argv []string) (dir, job string, preLau
 	if err != nil {
 		return "", "", true, err
 	}
+	existed := laneDir(repo, lane) != ""
 	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 	create := exec.CommandContext(ctx, self, "worktree", "create", lane)
 	create.Dir = repo // "" keeps the caller's cwd
 	out, err := create.Output()
 	cancel()
 	if err != nil {
-		return "", "", true, fmt.Errorf("worktree create: %w", err)
+		if !existed { // this attempt may have made the lane before failing: return it so the caller drops it
+			dir = laneDir(repo, lane)
+		}
+		return dir, "", true, fmt.Errorf("worktree create: %w", err)
 	}
 	text := strings.TrimSpace(string(out))
 	dir = text[strings.LastIndexByte(text, '\n')+1:]
@@ -103,6 +109,24 @@ func startLane(repo, lane, brief string, argv []string) (dir, job string, preLau
 		return dir, "", false, fmt.Errorf("agents ask --background: no job id in %q", out)
 	}
 	return dir, job, false, nil
+}
+
+// laneDir is the path of the git worktree named lane in repo, or "" when none exists.
+func laneDir(repo, lane string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "worktree", "list", "--porcelain")
+	cmd.Dir = repo
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if p, ok := strings.CutPrefix(line, "worktree "); ok && filepath.Base(p) == lane {
+			return p
+		}
+	}
+	return ""
 }
 
 // dropLane removes a lane whose worker never started, so the next attempt can reuse its fail-<id> name.
@@ -144,6 +168,11 @@ func launchFailed(root string, f worktree.Failure, me, lane, dir string, preLaun
 	return helptext.Fail("failures claim --run: launch outcome unknown, lane %s kept and claim held: %v", dir, err)
 }
 
+// errNotQueued reports that another launch already took the failure, so it owns the claim.
+type errNotQueued struct{ msg string }
+
+func (e errNotQueued) Error() string { return e.msg }
+
 // reserveFailure moves id from queued to running under a launch lock, so one launch attempt owns any rollback.
 func reserveFailure(root, id string) error {
 	return paths.WithFileLock(filepath.Join(root, "launch-"+id), func() error {
@@ -158,7 +187,7 @@ func reserveFailure(root, id string) error {
 			}
 		}
 		if state != worktree.JobQueued {
-			return fmt.Errorf("%s is %s, not queued (another launch took it)", id, state)
+			return errNotQueued{fmt.Sprintf("%s is %s, not queued (another launch took it)", id, state)}
 		}
 		return worktree.SetFailureJob(root, id, worktree.JobRunning, "")
 	})
@@ -169,11 +198,14 @@ func runFailureJob(root string, f worktree.Failure, session string, dry bool) in
 	brief, lane := queueBrief(f), "fail-"+f.ID
 	argv := []string{"agents", "ask", "--background", "--tools", "--overlay", queueOverlay, "-"}
 	if dry {
-		fmt.Printf("lane: claude-code worktree create %s\ncommand: claude-code %s  (cwd: the lane)\nbrief:\n%s", lane, strings.Join(argv, " "), brief)
+		fmt.Printf("lane: claude-code worktree create %s\ncommand: claude-code %s  (cwd: the lane)\nbrief:\n%s", lane, textutil.ShellJoin(argv), brief)
 		return 0
 	}
 	if f.State != worktree.JobQueued {
 		return helptext.FailUsage("failures claim: %s is %s, not queued", f.ID, f.State)
+	}
+	if f.Repo == "" { // an unattributed record would launch in the caller's repo
+		return helptext.FailUsage("failures claim: %s has no repo recorded; run it from its repo by hand", f.ID)
 	}
 	me := worktree.SessionSlug(session)
 	if holder, err := worktree.ClaimFailure(root, f.ID, me); err != nil || holder != me {
@@ -184,6 +216,9 @@ func runFailureJob(root string, f worktree.Failure, session string, dry bool) in
 		return helptext.ExitAuth
 	}
 	if err := reserveFailure(root, f.ID); err != nil {
+		if !errors.As(err, new(errNotQueued)) { // still queued, so no launch owns the claim
+			_ = worktree.ReleaseFailure(root, f.ID, me)
+		}
 		return helptext.FailUsage("failures claim: %v", err)
 	}
 	dir, job, preLaunch, err := startLane(f.Repo, lane, brief, argv)
