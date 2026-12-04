@@ -51,12 +51,12 @@ func defaultPiRoots() []string {
 	return roots
 }
 
-// ParseFile incrementally parses a Pi session JSONL file from fromOffset.
+// ParseFile reports rows at or after fromOffset; earlier lines are replayed so session, model and provider carry over.
 func (n *PiNormalizer) ParseFile(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
 	state := &piFileState{
 		sessionID: strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
 	}
-	return parseJSONLFile(ctx, path, fromOffset, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
+	return parseJSONLFile(ctx, path, fromOffset, true, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
 		row, ok, malformed := n.parseLine(path, lineOffset, line, state)
 		if malformed || !ok {
 			return nil, false, malformed
@@ -109,11 +109,7 @@ type piUsage struct {
 }
 
 type piCost struct {
-	Input      float64 `json:"input"`
-	Output     float64 `json:"output"`
-	CacheRead  float64 `json:"cacheRead"`
-	CacheWrite float64 `json:"cacheWrite"`
-	Total      float64 `json:"total"`
+	Total usd `json:"total"`
 }
 
 func (n *PiNormalizer) parseLine(
@@ -217,11 +213,10 @@ func buildPiRow(
 	if provider == "" {
 		provider = "pi"
 	}
-	var costUSD float64
+	var micros meter.MicroUSD
 	if cost != nil {
-		costUSD = cost.Total
+		micros = meter.MicroUSD(cost.Total)
 	}
-	micros := usdToMicros(costUSD)
 	billing := meter.BillingSubscription
 	var spend meter.Spend
 	if micros > 0 {

@@ -89,28 +89,18 @@ func (t *Table) lookupRow(provider, model string, at time.Time) (meter.PriceRow,
 	return chosen, found
 }
 
-// ComputeSpend uses PriceRow.Cost's integer arithmetic and the serving profile's billing, never its auth kind.
+// ComputeSpend prices through PriceRow.Spend, so only api billing is charged and every other kind carries shadow.
 func (t *Table) ComputeSpend(provider, model string, billing meter.Billing, u meter.Usage, at time.Time) meter.Spend {
 	if !billing.Valid() {
 		billing = meter.BillingUnknown
 	}
-	spend := meter.Spend{Billing: billing}
-	if billing == meter.BillingFree {
-		return spend
-	}
 	row, ok := t.Lookup(provider, model, at)
 	if !ok {
-		// An estimate with no PriceRef distinguishes missing prices from genuinely zero-cost usage.
-		spend.Estimated = !u.IsZero()
-		return spend
+		// An estimate with no PriceRef distinguishes missing prices from genuinely zero-cost usage such as free.
+		return meter.Spend{Billing: billing, Estimated: !u.IsZero() && billing != meter.BillingFree}
 	}
-	cost := row.Cost(u)
-	spend.PriceRef = "table:" + row.Provider + "/" + row.Model + "@" + row.EffectiveFrom.Format(meter.DayLayout)
-	spend.ShadowMicros = cost
-	if billing != meter.BillingSubscription {
-		spend.USDMicros = cost
-	}
-	return spend
+	ref := "table:" + row.Provider + "/" + row.Model + "@" + row.EffectiveFrom.Format(meter.DayLayout)
+	return row.Spend(u, billing, ref)
 }
 
 // Reject explicit nulls and absent required rates before JSON's integer zero values can hide a missing price.
@@ -158,11 +148,15 @@ func providerKey(provider string) string {
 	return strings.ToLower(strings.TrimSpace(provider))
 }
 
-// modelKey removes route spelling, not model generations or arbitrary suffixes that may carry different rates.
+// modelKey removes route spelling ("<provider>:" and "<agent>@<login>/") only: a vendor namespace such as
+// "team/model" is part of the model, and two namespaces may carry different rates.
 func modelKey(model string) string {
 	model = strings.ToLower(strings.TrimSpace(model))
-	if i := strings.LastIndexAny(model, ":/"); i >= 0 {
+	if i := strings.LastIndex(model, ":"); i >= 0 {
 		model = model[i+1:]
+	}
+	if target, plain, ok := strings.Cut(model, "/"); ok && strings.Contains(target, "@") {
+		model = plain
 	}
 	model = strings.TrimPrefix(model, "databricks-")
 	model = strings.NewReplacer(".", "-", "_", "-").Replace(model)

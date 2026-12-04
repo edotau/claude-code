@@ -16,13 +16,18 @@ import (
 // tsLayout formats UTC timestamps with fixed 9-digit fractional seconds so lexicographical SQL order matches time.
 const tsLayout = "2006-01-02T15:04:05.000000000Z"
 
-const upsertRowSQL = `
-INSERT INTO usage_rows (
+const rowColumnsSQL = ` (
 	id, ts, day, source, agent, provider, profile, model, billing,
 	input_tokens, output_tokens, cache_read, cache_write, reasoning, requests,
 	usd_micros, shadow_micros, run_id, dispatch_id, session_id, duration_ms,
-	tries_json, losses_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	tries_json, losses_json, price_ref, estimated
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+// insertIgnoreRowSQL serves the append log, live and replayed: the first row under an id is the row.
+const insertIgnoreRowSQL = `INSERT OR IGNORE INTO usage_rows` + rowColumnsSQL
+
+// upsertRowSQL serves imports of vendor stores, whose records are rewritten in place and never enter the log.
+const upsertRowSQL = `INSERT INTO usage_rows` + rowColumnsSQL + `
 ON CONFLICT(id) DO UPDATE SET
 	ts = excluded.ts,
 	day = excluded.day,
@@ -45,19 +50,13 @@ ON CONFLICT(id) DO UPDATE SET
 	session_id = excluded.session_id,
 	duration_ms = excluded.duration_ms,
 	tries_json = excluded.tries_json,
-	losses_json = excluded.losses_json
+	losses_json = excluded.losses_json,
+	price_ref = excluded.price_ref,
+	estimated = excluded.estimated
 `
 
-const insertIgnoreRowSQL = `
-INSERT OR IGNORE INTO usage_rows (
-	id, ts, day, source, agent, provider, profile, model, billing,
-	input_tokens, output_tokens, cache_read, cache_write, reasoning, requests,
-	usd_micros, shadow_micros, run_id, dispatch_id, session_id, duration_ms,
-	tries_json, losses_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`
-
-// AppendAndIndex appends row to the JSONL log and upserts it into SQLite inside one transaction.
+// AppendAndIndex indexes row and appends it to the JSONL log in one transaction. An id is immutable: a row whose id
+// is already indexed is a no-op and is not logged, which is exactly what Follow rebuilds from the log.
 func (s *Store) AppendAndIndex(ctx context.Context, row meter.UsageRow) error {
 	if s == nil || s.db == nil {
 		return errors.New("ledger: nil store")
@@ -67,15 +66,11 @@ func (s *Store) AppendAndIndex(ctx context.Context, row meter.UsageRow) error {
 		return errors.New("ledger: empty usage row id")
 	}
 	return sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
-		if err := upsertRowTx(ctx, tx, row); err != nil {
+		inserted, err := insertIgnoreRowTx(ctx, tx, row)
+		if err != nil || !inserted || s.logPath == "" {
 			return err
 		}
-		if s.logPath != "" {
-			if err := NewLog(s.logPath).Append(row); err != nil {
-				return err
-			}
-		}
-		return nil
+		return NewLog(s.logPath).Append(row)
 	})
 }
 
@@ -141,7 +136,7 @@ func followTx(ctx context.Context, tx *sql.Tx, logPath string, offset int64) (in
 	return nextOffset, indexed, err
 }
 
-// UpsertRows upserts a batch of usage rows inside one SQLite transaction and returns the number processed.
+// UpsertRows upserts imported rows (never logged) inside one SQLite transaction and returns the number processed.
 func (s *Store) UpsertRows(ctx context.Context, rows []meter.UsageRow) (int, error) {
 	if s == nil || s.db == nil {
 		return 0, errors.New("ledger: nil store")
@@ -226,6 +221,8 @@ func rowArgs(row meter.UsageRow) ([]any, error) {
 		row.DurationMS,
 		triesJSON,
 		lossesJSON,
+		row.Spend.PriceRef,
+		row.Spend.Estimated,
 	}, nil
 }
 

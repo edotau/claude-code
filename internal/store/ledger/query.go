@@ -51,7 +51,9 @@ SELECT
 	COALESCE(SUM(usd_micros), 0),
 	COALESCE(SUM(shadow_micros), 0),
 	COALESCE(MIN(ts), ''),
-	COALESCE(MAX(ts), '')
+	COALESCE(MAX(ts), ''),
+	CASE WHEN COUNT(DISTINCT NULLIF(price_ref, '')) = 1 THEN MAX(price_ref) ELSE '' END,
+	COALESCE(MAX(estimated), 0)
 FROM usage_rows` + where + `
 GROUP BY day, agent, provider, profile, model, billing
 ORDER BY day DESC, provider ASC, profile ASC, model ASC, agent ASC, billing ASC`
@@ -75,9 +77,10 @@ ORDER BY day DESC, provider ASC, profile ASC, model ASC, agent ASC, billing ASC`
 
 func scanRollup(rows *sql.Rows) (meter.Rollup, error) {
 	var (
-		ru                     meter.Rollup
-		billing, minTS, maxTS  string
-		usdMicros, shadowMicro int64
+		ru                              meter.Rollup
+		billing, minTS, maxTS, priceRef string
+		usdMicros, shadowMicro          int64
+		estimated                       bool
 	)
 	err := rows.Scan(
 		&ru.Key.Day,
@@ -96,6 +99,8 @@ func scanRollup(rows *sql.Rows) (meter.Rollup, error) {
 		&shadowMicro,
 		&minTS,
 		&maxTS,
+		&priceRef,
+		&estimated,
 	)
 	if err != nil {
 		return meter.Rollup{}, fmt.Errorf("ledger: scan rollup: %w", err)
@@ -105,12 +110,15 @@ func scanRollup(rows *sql.Rows) (meter.Rollup, error) {
 		USDMicros:    meter.MicroUSD(usdMicros),
 		ShadowMicros: meter.MicroUSD(shadowMicro),
 		Billing:      meter.Billing(billing),
+		PriceRef:     priceRef,
+		Estimated:    estimated,
 	}
 	ru.FirstAt = parseTS(minTS)
 	ru.LastAt = parseTS(maxTS)
 	return ru, nil
 }
 
+// A summed price ref is the one value all priced rows share, else empty; estimated is true when any row is.
 const totalsColumnsSQL = `
 SELECT
 	COALESCE(SUM(input_tokens), 0),
@@ -122,7 +130,9 @@ SELECT
 	COALESCE(SUM(usd_micros), 0),
 	COALESCE(SUM(shadow_micros), 0),
 	COUNT(DISTINCT CASE WHEN billing IS NOT NULL AND billing != '' THEN billing END),
-	COALESCE(MAX(CASE WHEN billing IS NOT NULL AND billing != '' THEN billing END), '')
+	COALESCE(MAX(CASE WHEN billing IS NOT NULL AND billing != '' THEN billing END), ''),
+	CASE WHEN COUNT(DISTINCT NULLIF(price_ref, '')) = 1 THEN MAX(price_ref) ELSE '' END,
+	COALESCE(MAX(estimated), 0)
 FROM usage_rows`
 
 // Totals returns the summed token usage and spend across all rows matching f.
@@ -136,6 +146,8 @@ func (s *Store) Totals(ctx context.Context, f Filter) (meter.Usage, meter.Spend,
 		usdMicros, shadowMicro int64
 		distinctBillings       int
 		singleBilling          string
+		priceRef               string
+		estimated              bool
 	)
 	err := s.db.QueryRowContext(ctx, totalsColumnsSQL+where, args...).Scan(
 		&usage.InputTokens,
@@ -148,6 +160,8 @@ func (s *Store) Totals(ctx context.Context, f Filter) (meter.Usage, meter.Spend,
 		&shadowMicro,
 		&distinctBillings,
 		&singleBilling,
+		&priceRef,
+		&estimated,
 	)
 	if err != nil {
 		return meter.Usage{}, meter.Spend{}, fmt.Errorf("ledger: query totals: %w", err)
@@ -155,6 +169,8 @@ func (s *Store) Totals(ctx context.Context, f Filter) (meter.Usage, meter.Spend,
 	spend := meter.Spend{
 		USDMicros:    meter.MicroUSD(usdMicros),
 		ShadowMicros: meter.MicroUSD(shadowMicro),
+		PriceRef:     priceRef,
+		Estimated:    estimated,
 	}
 	if distinctBillings == 1 {
 		spend.Billing = meter.Billing(singleBilling)
@@ -182,7 +198,8 @@ SELECT
 	COALESCE(cache_write, 0), COALESCE(reasoning, 0), COALESCE(requests, 0),
 	COALESCE(usd_micros, 0), COALESCE(shadow_micros, 0),
 	COALESCE(run_id, ''), COALESCE(dispatch_id, ''), COALESCE(session_id, ''),
-	COALESCE(duration_ms, 0), COALESCE(tries_json, ''), COALESCE(losses_json, '')
+	COALESCE(duration_ms, 0), COALESCE(tries_json, ''), COALESCE(losses_json, ''),
+	COALESCE(price_ref, ''), COALESCE(estimated, 0)
 FROM usage_rows` + where + `
 ORDER BY ts DESC, id DESC
 LIMIT ?`
@@ -209,7 +226,8 @@ func scanUsageRow(rows *sql.Rows) (meter.UsageRow, error) {
 		row                                    meter.UsageRow
 		ts, source, billing, runID, dispatchID string
 		usdMicros, shadowMicros                int64
-		triesJSON, lossesJSON                  string
+		triesJSON, lossesJSON, priceRef        string
+		estimated                              bool
 	)
 	err := rows.Scan(
 		&row.ID, &ts, &source, &row.Agent, &row.Provider, &row.Profile,
@@ -219,6 +237,7 @@ func scanUsageRow(rows *sql.Rows) (meter.UsageRow, error) {
 		&usdMicros, &shadowMicros,
 		&runID, &dispatchID, &row.SessionID,
 		&row.DurationMS, &triesJSON, &lossesJSON,
+		&priceRef, &estimated,
 	)
 	if err != nil {
 		return meter.UsageRow{}, fmt.Errorf("ledger: scan usage row: %w", err)
@@ -231,6 +250,8 @@ func scanUsageRow(rows *sql.Rows) (meter.UsageRow, error) {
 		USDMicros:    meter.MicroUSD(usdMicros),
 		ShadowMicros: meter.MicroUSD(shadowMicros),
 		Billing:      meter.Billing(billing),
+		PriceRef:     priceRef,
+		Estimated:    estimated,
 	}
 	row.Run = ids.RunID(runID)
 	row.Dispatch = ids.DispatchID(dispatchID)

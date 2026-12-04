@@ -37,11 +37,11 @@ func (n *CopilotNormalizer) Discover(ctx context.Context) ([]string, error) {
 	})
 }
 
-// ParseFile incrementally parses a Copilot session/usage JSONL file from fromOffset.
+// ParseFile reports rows at or after fromOffset; earlier lines are replayed so the session's model carries over.
 func (n *CopilotNormalizer) ParseFile(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
 	defaultSession := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
 	var currentModel string
-	return parseJSONLFile(ctx, path, fromOffset, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
+	return parseJSONLFile(ctx, path, fromOffset, true, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
 		row, ok, malformed := n.parseLine(path, lineOffset, line, defaultSession, &currentModel)
 		if malformed || !ok {
 			return nil, false, malformed
@@ -81,21 +81,21 @@ type copilotPayload struct {
 }
 
 type copilotTokens struct {
-	InputTokens      int64   `json:"input_tokens"`
-	InputTokensAlt   int64   `json:"inputTokens"`
-	PromptTokens     int64   `json:"prompt_tokens"`
-	OutputTokens     int64   `json:"output_tokens"`
-	OutputTokensAlt  int64   `json:"outputTokens"`
-	CompletionTokens int64   `json:"completion_tokens"`
-	CacheReadTokens  int64   `json:"cache_read_tokens"`
-	CacheReadAlt     int64   `json:"cacheReadTokens"`
-	CachedTokens     int64   `json:"cached_tokens"`
-	CacheWriteTokens int64   `json:"cache_write_tokens"`
-	CacheWriteAlt    int64   `json:"cacheWriteTokens"`
-	ReasoningTokens  int64   `json:"reasoning_tokens"`
-	ReasoningAlt     int64   `json:"reasoningTokens"`
-	CostUSD          float64 `json:"cost_usd"`
-	Cost             float64 `json:"cost"`
+	InputTokens      int64 `json:"input_tokens"`
+	InputTokensAlt   int64 `json:"inputTokens"`
+	PromptTokens     int64 `json:"prompt_tokens"`
+	OutputTokens     int64 `json:"output_tokens"`
+	OutputTokensAlt  int64 `json:"outputTokens"`
+	CompletionTokens int64 `json:"completion_tokens"`
+	CacheReadTokens  int64 `json:"cache_read_tokens"`
+	CacheReadAlt     int64 `json:"cacheReadTokens"`
+	CachedTokens     int64 `json:"cached_tokens"`
+	CacheWriteTokens int64 `json:"cache_write_tokens"`
+	CacheWriteAlt    int64 `json:"cacheWriteTokens"`
+	ReasoningTokens  int64 `json:"reasoning_tokens"`
+	ReasoningAlt     int64 `json:"reasoningTokens"`
+	CostUSD          usd   `json:"cost_usd"`
+	Cost             usd   `json:"cost"`
 }
 
 func (n *CopilotNormalizer) parseLine(
@@ -122,7 +122,7 @@ func (n *CopilotNormalizer) parseLine(
 	}
 	key := firstNonEmpty(msgID, strconv.FormatInt(lineOffset, 10))
 	sid := firstNonEmpty(sessionID, defaultSession)
-	micros := usdToMicros(max(toks.CostUSD, toks.Cost))
+	micros := meter.MicroUSD(max(toks.CostUSD, toks.Cost))
 	billing := meter.BillingSubscription
 	var spend meter.Spend
 	if micros > 0 {

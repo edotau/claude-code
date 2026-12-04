@@ -41,7 +41,7 @@ func (n *ClaudeNormalizer) Discover(ctx context.Context) ([]string, error) {
 func (n *ClaudeNormalizer) ParseFile(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
 	byID := make(map[string]int)
 	var deduped []meter.UsageRow
-	res, err := parseJSONLFile(ctx, path, fromOffset, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
+	res, err := parseJSONLFile(ctx, path, fromOffset, false, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
 		row, ok, malformed := n.parseLine(path, lineOffset, line)
 		if malformed || !ok {
 			return nil, false, malformed
@@ -65,8 +65,8 @@ type claudeLine struct {
 	SessionIDAlt string         `json:"session_id"`
 	Timestamp    any            `json:"timestamp"`
 	Model        string         `json:"model"`
-	TotalCostUSD float64        `json:"total_cost_usd"`
-	CostUSD      float64        `json:"costUSD"`
+	TotalCostUSD usd            `json:"total_cost_usd"`
+	CostUSD      usd            `json:"costUSD"`
 	DurationMS   int64          `json:"duration_ms"`
 	Message      *claudeMessage `json:"message"`
 	Usage        *claudeUsage   `json:"usage"`
@@ -162,7 +162,7 @@ func buildClaudeRow(
 	if cost == 0 {
 		cost = rec.CostUSD
 	}
-	micros := usdToMicros(cost)
+	micros := meter.MicroUSD(cost)
 	billing := meter.BillingSubscription
 	var spend meter.Spend
 	if micros > 0 {

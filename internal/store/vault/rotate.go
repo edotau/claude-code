@@ -10,7 +10,9 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// RotateKey re-seals all secrets in one tx; only a keyring-sourced key is replaced, else the caller installs newKey.
+// RotateKey stores the new key under the next kid, then re-seals and switches kid in one tx; the old kid's keyring
+// item is never touched, so a crash on either side of the commit leaves the key the file needs. An env- or
+// command-sourced vault gets the same keyring copy when a keyring exists, and the caller still installs newKey.
 func (s *Store) RotateKey(ctx context.Context) (newKID string, rotatedCount int, newKey []byte, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -27,29 +29,22 @@ func (s *Store) RotateKey(ctx context.Context) (newKID string, rotatedCount int,
 	}
 	next := s.meta
 	next.KID = newKID
-	putDone := false
+	if err := s.provider.Put(ctx, next.VaultID, newKID, newKey); err != nil {
+		if source == KeyKeyring || !errors.Is(err, ErrKeyringUnavailable) {
+			clear(newKey)
+			return "", 0, nil, fmt.Errorf("vault: store rotated key: %w", err)
+		}
+	}
 	err = s.db.Update(func(tx *bolt.Tx) error {
 		n, err := resealAll(tx, oldKey, s.meta.sealContext(), newKey, next.sealContext())
 		if err != nil {
 			return err
 		}
 		rotatedCount = n
-		if err := writeMeta(tx, next); err != nil {
-			return err
-		}
-		if source != KeyKeyring {
-			return nil
-		}
-		if err := s.provider.Put(ctx, next.VaultID, newKey); err != nil {
-			return fmt.Errorf("vault: store rotated key: %w", err)
-		}
-		putDone = true
-		return nil
+		return writeMeta(tx, next)
 	})
 	if err != nil {
-		if putDone {
-			err = errors.Join(err, s.provider.Put(context.WithoutCancel(ctx), next.VaultID, oldKey))
-		}
+		// The item already stored under newKID is unused: meta still names the old kid, and a retry overwrites it.
 		clear(newKey)
 		return "", 0, nil, err
 	}

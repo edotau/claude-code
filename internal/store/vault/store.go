@@ -119,7 +119,7 @@ func ensureLayout(db *bolt.DB) (Meta, error) {
 func (s *Store) bootstrapKey(ctx context.Context) ([]byte, KeySource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key, source, err := s.provider.Get(ctx, s.meta.VaultID)
+	key, source, err := s.provider.Get(ctx, s.meta.VaultID, s.meta.KID)
 	if err == nil {
 		if len(key) != RootKeySize {
 			return nil, "", fmt.Errorf("vault: root key from %s is %d bytes, want %d", source, len(key), RootKeySize)
@@ -141,7 +141,7 @@ func (s *Store) bootstrapKey(ctx context.Context) ([]byte, KeySource, error) {
 	if key, err = newRootKey(); err != nil {
 		return nil, "", err
 	}
-	if err := s.provider.Put(ctx, s.meta.VaultID, key); err != nil {
+	if err := s.provider.Put(ctx, s.meta.VaultID, s.meta.KID, key); err != nil {
 		if !errors.Is(err, ErrKeyringUnavailable) {
 			return nil, "", err
 		}
@@ -220,10 +220,10 @@ func (s *Store) rootKeyLocked(ctx context.Context) ([]byte, KeySource, error) {
 	if s.key != nil {
 		return s.key, s.source, nil
 	}
-	key, source, err := s.provider.Get(ctx, s.meta.VaultID)
+	key, source, err := s.provider.Get(ctx, s.meta.VaultID, s.meta.KID)
 	if err != nil {
 		return nil, "", fmt.Errorf("vault %s: root key (set %s, the OS keyring item %s/%s, or a key command): %w",
-			s.meta.VaultID, EnvKeyVar, KeyringService, KeyringAccount(s.meta.VaultID), err)
+			s.meta.VaultID, EnvKeyVar, KeyringService, KeyringAccount(s.meta.VaultID, s.meta.KID), err)
 	}
 	if len(key) != RootKeySize {
 		return nil, "", fmt.Errorf("vault: root key from %s is %d bytes, want %d", source, len(key), RootKeySize)

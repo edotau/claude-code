@@ -59,6 +59,7 @@ var (
 func SplitSegments(cmd string) ([]Segment, error) {
 	var segments []Segment
 	var cur Segment
+	target := false // the next word names a redirect file or heredoc delimiter, so it is a token but not a word
 	for i := 0; i < len(cmd); {
 		i = skipHorizontalSpace(cmd, i)
 		if i >= len(cmd) {
@@ -75,11 +76,13 @@ func SplitSegments(cmd string) ([]Segment, error) {
 		}
 		if tok, ok := scanRedirectOrHeredoc(cmd, i); ok {
 			appendNonWordToken(&cur, tok)
+			target = takesTarget(tok)
 			i = tok.End
 			continue
 		}
 		if op, nextIdx, ok := scanOperator(cmd, i); ok {
 			segments, cur = flushSegment(segments, cur, op)
+			target = false
 			i = nextIdx
 			continue
 		}
@@ -88,7 +91,10 @@ func SplitSegments(cmd string) ([]Segment, error) {
 			return nil, err
 		}
 		cur.Tokens = append(cur.Tokens, tok)
-		cur.Words = append(cur.Words, tok.Text)
+		if !target {
+			cur.Words = append(cur.Words, tok.Text)
+		}
+		target = false
 		cur.HasSubshell = cur.HasSubshell || subshell
 		i = tok.End
 	}
@@ -98,7 +104,7 @@ func SplitSegments(cmd string) ([]Segment, error) {
 	return segments, nil
 }
 
-// SplitWords flattens segment words so simple argv callers still get quote and escape validation.
+// SplitWords flattens segment words (no redirect targets or heredoc delimiters) with quote and escape validation.
 func SplitWords(cmd string) ([]string, error) {
 	segments, err := SplitSegments(cmd)
 	if err != nil {
@@ -109,6 +115,11 @@ func SplitWords(cmd string) ([]string, error) {
 		words = append(words, seg.Words...)
 	}
 	return words, nil
+}
+
+// takesTarget reports an operator still waiting for its word (> f, 2>> f, <<-EOF, >& f); 2>&1 and >&- carry theirs.
+func takesTarget(tok Token) bool {
+	return tok.Kind == TokenHeredoc || strings.ContainsAny(tok.Raw[len(tok.Raw)-1:], "<>|&")
 }
 
 func appendNonWordToken(cur *Segment, tok Token) {

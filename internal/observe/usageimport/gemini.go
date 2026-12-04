@@ -57,7 +57,7 @@ func (n *GeminiNormalizer) ParseFile(ctx context.Context, path string, fromOffse
 
 func (n *GeminiNormalizer) parseGeminiJSONL(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
 	defaultSession := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	return parseJSONLFile(ctx, path, fromOffset, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
+	return parseJSONLFile(ctx, path, fromOffset, false, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
 		return n.parseRecordBytes(path, strconv.FormatInt(lineOffset, 10), defaultSession, line)
 	})
 }
@@ -72,11 +72,9 @@ func (n *GeminiNormalizer) parseJSONOrJSONL(ctx context.Context, path string, fr
 	}
 	defer file.Close()
 
+	// No offset shortcut: a document is rewritten in place, so the same size can hold new counts.
 	size := info.Size()
 	mtimeNS := info.ModTime().UnixNano()
-	if fromOffset == size && size > 0 {
-		return ParseResult{NextOffset: size, MtimeNS: mtimeNS}, nil
-	}
 	data, err := io.ReadAll(io.LimitReader(file, maxLineBytes))
 	if err != nil {
 		return ParseResult{}, err
@@ -86,8 +84,9 @@ func (n *GeminiNormalizer) parseJSONOrJSONL(ctx context.Context, path string, fr
 		return ParseResult{NextOffset: size, MtimeNS: mtimeNS}, nil
 	}
 	defaultSession := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
-	rows, ok, malformed := n.parseRecordBytes(path, "0", defaultSession, trimmed)
-	if !malformed && ok {
+	rows, _, malformed := n.parseRecordBytes(path, "0", defaultSession, trimmed)
+	if !malformed {
+		// One valid document is done even with no usage yet; only text that is not one document is read as JSONL.
 		return ParseResult{Rows: rows, NextOffset: size, MtimeNS: mtimeNS}, nil
 	}
 	return n.parseGeminiJSONL(ctx, path, fromOffset)
@@ -133,11 +132,11 @@ type geminiTokens struct {
 }
 
 type geminiAgyUsage struct {
-	InputTokens     int64   `json:"input_tokens"`
-	OutputTokens    int64   `json:"output_tokens"`
-	ThinkingTokens  int64   `json:"thinking_tokens"`
-	CacheReadTokens int64   `json:"cache_read_tokens"`
-	CostUSD         float64 `json:"cost_usd"`
+	InputTokens     int64 `json:"input_tokens"`
+	OutputTokens    int64 `json:"output_tokens"`
+	ThinkingTokens  int64 `json:"thinking_tokens"`
+	CacheReadTokens int64 `json:"cache_read_tokens"`
+	CostUSD         usd   `json:"cost_usd"`
 }
 
 func (n *GeminiNormalizer) parseRecordBytes(
@@ -188,7 +187,7 @@ func (n *GeminiNormalizer) singleGeminiRow(
 	path, fallbackKey, sessionID, fallbackModel string,
 	rec *geminiRecord,
 ) (meter.UsageRow, bool) {
-	u, costUSD, ok := extractGeminiUsage(rec)
+	u, cost, ok := extractGeminiUsage(rec)
 	if !ok || u.TotalTokens() <= 0 {
 		return meter.UsageRow{}, false
 	}
@@ -199,7 +198,7 @@ func (n *GeminiNormalizer) singleGeminiRow(
 	model = firstNonEmpty(model, fallbackModel)
 	key := firstNonEmpty(rec.ID, fallbackKey)
 	sid := firstNonEmpty(rec.SessionID, rec.SessionIDAlt, sessionID)
-	micros := usdToMicros(costUSD)
+	micros := meter.MicroUSD(cost)
 	billing := meter.BillingSubscription
 	var spend meter.Spend
 	if micros > 0 {
@@ -221,7 +220,7 @@ func (n *GeminiNormalizer) singleGeminiRow(
 	}, true
 }
 
-func extractGeminiUsage(rec *geminiRecord) (meter.Usage, float64, bool) {
+func extractGeminiUsage(rec *geminiRecord) (meter.Usage, usd, bool) {
 	meta := rec.UsageMetadata
 	if meta == nil {
 		meta = rec.UsageMetaSnake

@@ -108,8 +108,8 @@ func readMeta(tx *bolt.Tx) (Meta, error) {
 	if m.Schema != SchemaVersion {
 		return Meta{}, fmt.Errorf("vault: schema %q, want %q", m.Schema, SchemaVersion)
 	}
-	if m.VaultID == "" || m.KID == "" {
-		return Meta{}, errors.New("vault: meta lacks vault_id or kid")
+	if err := checkKeyID(m.VaultID, m.KID); err != nil {
+		return Meta{}, fmt.Errorf("vault: meta: %w", err)
 	}
 	if raw := b.Get([]byte(metaCreatedAt)); raw != nil {
 		created, err := time.Parse(time.RFC3339Nano, string(raw))

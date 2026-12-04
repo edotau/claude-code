@@ -8,6 +8,9 @@ import (
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
+// sqliteSchemaVersion numbers the index layout; it moves independently of the UsageRow SchemaVersion.
+const sqliteSchemaVersion = 1
+
 const schemaV1 = `
 CREATE TABLE IF NOT EXISTS usage_rows (
 	id TEXT PRIMARY KEY,
@@ -32,7 +35,9 @@ CREATE TABLE IF NOT EXISTS usage_rows (
 	session_id TEXT,
 	duration_ms INTEGER,
 	tries_json TEXT,
-	losses_json TEXT
+	losses_json TEXT,
+	price_ref TEXT,
+	estimated INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_usage_rows_day ON usage_rows(day);
 CREATE INDEX IF NOT EXISTS idx_usage_rows_provider_profile_day ON usage_rows(provider, profile, day);
@@ -61,7 +66,7 @@ CREATE INDEX IF NOT EXISTS idx_holds_active ON holds(provider, profile, released
 
 var schemaSteps = []sqlite.Step{
 	{
-		Version: SchemaVersion,
+		Version: sqliteSchemaVersion,
 		Name:    "init_ledger",
 		SQL:     schemaV1,
 	},
