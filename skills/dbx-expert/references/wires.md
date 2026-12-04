@@ -1,7 +1,8 @@
 # Databricks wires and limits
 
 Compare three things separately: the client's wire, the route plan's wire, and the endpoint URL assembled upstream.
-The current CLI can preview a route; its proxy controller is not wired. These paths describe the implementation.
+`claude-code gateway resolve` previews a route and `claude-code gateway proxy --status` reports the daemon;
+the paths below describe the daemon's implementation.
 
 ## Paths
 

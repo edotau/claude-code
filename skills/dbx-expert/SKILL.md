@@ -86,15 +86,19 @@ The proxy's session credential is distinct from an upstream Databricks credentia
 session attribution without storing token values; the daemon validates a client token before calling its planner.
 A local 401 for a missing session token is therefore not evidence of an expired workspace login.
 
-There is no runnable session-token minting command or model dispatch in this CLI. Do not treat old token-helper
-commands or named-client-token flags as part of this build. The proxy command's help alone is not operational proof.
+This CLI has no session-token minting command. Do not treat old token-helper commands or named-client-token
+flags as part of this build. `claude-code gateway proxy --status` says whether the daemon is running; a help
+page alone is not operational proof.
 
 ## Add or check a model
 
 The vendor's serving-endpoint listing is available in [cli](references/cli.md). Use its exact id and workspace when
 comparing a gateway preview. A listed endpoint, even one marked ready, has not yet answered an inference request.
 
-`internal/ops/databricks/check.go:CheckProfile` probes SP/user OAuth and lists serving endpoints; it does not send a
+`claude-code databricks profiles` lists profiles from `~/.databrickscfg` and the registry,
+`claude-code databricks check --profile <profile>` (or `--all`) probes one, and
+`claude-code databricks login --profile <profile> [--user]` signs in.
+The check (`internal/ops/databricks/check.go:CheckProfile`) probes SP/user OAuth and lists serving endpoints; it does not send a
 tiny streamed inference request. It can return cached models after a failed check, flagged by `cached: true` and a
 `*` on the ready count. The listing's default TTL is 24 hours; the gateway currently ignores that freshness flag.
 
@@ -113,7 +117,8 @@ and usage fields rather than assuming a requested cache policy was honored. See 
 
 `internal/ops/usage` reports indexed usage by day, agent, provider, profile and model. Its sync operation follows the
 ledger log and imports vendor sessions through `internal/observe/usageimport`, updating the index and cursors.
-Handlers use `state/usage/ledger.jsonl` and `state/usage/ledger.db`; the usage verb is not registered in this CLI.
+`claude-code usage [--since 7d|30d|YYYY-MM-DD] [--cost]` prints the report and `claude-code usage sync` runs
+the import; both read `state/usage/ledger.jsonl` and `state/usage/ledger.db`.
 
 Distinguish tokens, charged USD and shadow USD. Databricks defaults to API billing; subscription estimates belong
 in shadow spend. `internal/observe/price` selects an effective-dated provider/model row, then a wildcard provider.
@@ -122,7 +127,7 @@ without a price reference, so zero dollars alone does not establish free usage. 
 
 `internal/observe/budget` reports settled calendar totals. Neither a route preview nor a budget declaration measures
 spend. Include the period, billing kind, price reference or missing-price status, and billed versus shadow USD.
-There is no working usage report or price editor command in this binary.
+The binary has no price editor command.
 
 ## Gotchas
 
@@ -131,9 +136,3 @@ There is no working usage report or price editor command in this binary.
 - A stream that has started cannot transparently move to a new upstream. Treat partial output as incomplete.
 - Workspace metadata can expose identity details. Summarize with placeholders rather than pasting response bodies.
 - SDK and vendor CLI authentication do not implicitly import credentials into the harness vault.
-- Missing CLI wiring is not a workspace outage. The unavailable verbs are listed below rather than used as remedies.
-
-## Left out (not built yet)
-
-The default CLI omits `databricks profiles/login/check`, `usage` and `usage sync`, `models discover`, `agents dispatch`,
-`doctor` and `configure prices`. Proxy lifecycle flags have no controller. These are not runnable recovery steps.
