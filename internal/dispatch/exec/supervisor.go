@@ -12,9 +12,9 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // RecordSchema is the dispatch record version written to <dir>/<DispatchID>.json.
@@ -22,7 +22,7 @@ const RecordSchema = 2
 
 // Drivers finds the driver for one agent and runner; the caller builds it so dispatch never imports driver packages.
 type Drivers interface {
-	Lookup(agent route.AgentID, runner route.Runner) (orch.Driver, bool)
+	Lookup(agent route.AgentID, runner route.Runner) (subagents.Driver, bool)
 }
 
 // Sink receives each event after it has been appended to the events file.
@@ -63,24 +63,24 @@ type HopTry struct {
 
 // Result is the terminal record, the completion handed to the owner, and which hop produced them.
 type Result struct {
-	Record     orch.Dispatch   `json:"record"`
-	Completion orch.Completion `json:"completion"`
-	Hop        int             `json:"hop"` // 1-based hop whose outcome is the record's
-	Tries      []HopTry        `json:"tries"`
+	Record     subagents.Dispatch   `json:"record"`
+	Completion subagents.Completion `json:"completion"`
+	Hop        int                  `json:"hop"` // 1-based hop whose outcome is the record's
+	Tries      []HopTry             `json:"tries"`
 }
 
 // dispatchRun holds the state of one Run call.
 type dispatchRun struct {
 	sup      *Supervisor
-	spec     orch.LaunchSpec
-	rec      orch.Dispatch
+	spec     subagents.LaunchSpec
+	rec      subagents.Dispatch
 	log      *os.File
 	deadline time.Time
 	ioErrs   []error
 }
 
 // Run supervises spec over hops in order; its error reports record I/O only, and Result is valid either way.
-func (s *Supervisor) Run(ctx context.Context, spec orch.LaunchSpec, hops []route.Resolved) (Result, error) {
+func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []route.Resolved) (Result, error) {
 	id := spec.Trace.Dispatch
 	if id == "" || len(hops) == 0 {
 		return Result{}, errors.New("exec: a dispatch id in the trace and at least one hop are required")
@@ -93,7 +93,11 @@ func (s *Supervisor) Run(ctx context.Context, spec orch.LaunchSpec, hops []route
 		return Result{}, fmt.Errorf("exec: open events: %w", err)
 	}
 	start := time.Now()
-	r := &dispatchRun{sup: s, spec: spec, log: log, rec: baseRecord(spec, hops[0], start)}
+	rec, err := baseRecord(spec, hops[0], start)
+	r := &dispatchRun{sup: s, spec: spec, log: log, rec: rec}
+	if err != nil {
+		r.collect(fmt.Errorf("exec: start token: %w", err))
+	}
 	if spec.Budget.Deadline > 0 {
 		r.deadline = start.Add(spec.Budget.Deadline)
 	}

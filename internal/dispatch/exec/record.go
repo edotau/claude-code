@@ -13,9 +13,9 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -23,16 +23,20 @@ import (
 // gitWait bounds the end-of-dispatch git status so a canceled caller still gets its changed list.
 const gitWait = 10 * time.Second
 
-func baseRecord(spec orch.LaunchSpec, first route.Resolved, start time.Time) orch.Dispatch {
-	rec := orch.Dispatch{
+func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time) (subagents.Dispatch, error) {
+	rec := subagents.Dispatch{
 		Schema: RecordSchema, ID: spec.Trace.Dispatch, Trace: spec.Trace, Time: start,
 		Status: status.DispatchRunning, Route: first, Budget: spec.Budget, Abilities: spec.Abilities,
 		SessionID: spec.SessionID, CWD: spec.Workdir, Live: spec.Live,
 	}
 	if names := envNames(spec.Env); len(names) > 0 {
-		rec.Launch = &orch.LaunchReceipt{EnvNames: names}
+		rec.Launch = &subagents.LaunchReceipt{EnvNames: names}
 	}
-	return rec
+	// The record names this supervisor, its only writer: once it is dead no terminal write can race the reaper.
+	rec.PID = os.Getpid()
+	token, err := proc.StartTime(rec.PID)
+	rec.PIDStart = token
+	return rec, err
 }
 
 // envNames keeps only the names of KEY=VALUE pairs; values never reach a record.
@@ -57,23 +61,14 @@ func (r *dispatchRun) save() {
 	r.collect(fsx.WriteAtomic(r.sup.RecordPath(r.rec.ID), data, 0o600))
 }
 
-// markStarted rewrites the running record with the hop that started and its process identity when the handle has one.
-func (r *dispatchRun) markStarted(hop route.Resolved, h orch.SessionHandle) {
+// markStarted rewrites the running record with the hop that started.
+func (r *dispatchRun) markStarted(hop route.Resolved) {
 	r.rec.Route = hop
-	r.rec.PID, r.rec.PIDStart = 0, ""
-	if p, ok := h.(processHandle); ok && p.PID() > 0 {
-		r.rec.PID = p.PID()
-		token, err := proc.StartTime(r.rec.PID)
-		if err != nil {
-			r.collect(fmt.Errorf("exec: start token: %w", err))
-		}
-		r.rec.PIDStart = token
-	}
 	r.save()
 }
 
 // appendEvent writes one envelope line as it arrives, then hands it to the sink.
-func (r *dispatchRun) appendEvent(m orch.StreamMsg) {
+func (r *dispatchRun) appendEvent(m subagents.StreamMsg) {
 	env := event.StreamEnvelope{Schema: event.StreamSchema, Trace: r.spec.Trace, StreamMsg: m}
 	line, err := json.Marshal(env)
 	if err != nil {
@@ -89,7 +84,7 @@ func (r *dispatchRun) appendEvent(m orch.StreamMsg) {
 }
 
 // classify settles a hop's status; a cutoff or cancel overrides whatever the driver reported.
-func (r *dispatchRun) classify(out *hopOutcome, st *stream, comp orch.Completion, waitErr error, end stopCause) {
+func (r *dispatchRun) classify(out *hopOutcome, st *stream, comp subagents.Completion, waitErr error, end stopCause) {
 	out.comp, out.usage, out.session, out.limit = comp, comp.Usage, st.session, comp.Limit
 	if out.usage.IsZero() {
 		out.usage = st.usage
@@ -114,7 +109,7 @@ func (r *dispatchRun) classify(out *hopOutcome, st *stream, comp orch.Completion
 }
 
 // driverStatus trusts a terminal status from the driver and otherwise derives one from its error kind.
-func driverStatus(comp orch.Completion) status.DispatchStatus {
+func driverStatus(comp subagents.Completion) status.DispatchStatus {
 	switch {
 	case comp.Status.Terminal():
 		return comp.Status
@@ -180,7 +175,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	c.Trace, c.Status, c.ErrorKind, c.Error, c.Route = rec.Trace, rec.Status, rec.ErrorKind, rec.Error, rec.Route
 	c.Budget, c.Limit, c.Usage, c.Abilities = rec.Budget, rec.Limit, rec.Usage, rec.Abilities
 	c.PartialOutput, c.Answer, c.Changed, c.At = rec.PartialOutput, out.answer, rec.Changed, time.Now()
-	c.ChildrenRunning = r.childrenRunning()
+	c.SessionID, c.ChildrenRunning = rec.SessionID, r.childrenRunning()
 	return Result{Record: rec, Completion: c, Hop: t.N, Tries: tries}
 }
 
@@ -254,7 +249,7 @@ func (r *dispatchRun) childrenRunning() []ids.DispatchID {
 		}
 		var d struct {
 			ID     ids.DispatchID        `json:"id"`
-			Trace  orch.Trace            `json:"trace"`
+			Trace  subagents.Trace       `json:"trace"`
 			Status status.DispatchStatus `json:"status"`
 		}
 		data, err := os.ReadFile(filepath.Join(r.sup.dir, name))

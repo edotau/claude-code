@@ -8,16 +8,13 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/orch"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // kinded is the optional error method a driver uses to type a Start or Wait failure.
 type kinded interface{ Kind() status.ErrorKind }
-
-// processHandle is the optional handle method exposing the child's process-group leader for the record.
-type processHandle interface{ PID() int }
 
 // stream accumulates what one hop streamed; all keeps text and thinking in arrival order for salvage.
 type stream struct {
@@ -31,7 +28,7 @@ type stream struct {
 // hopOutcome is one hop's settled result.
 type hopOutcome struct {
 	try     HopTry
-	comp    orch.Completion
+	comp    subagents.Completion
 	limit   *meter.LimitHit
 	partial string
 	answer  string
@@ -67,7 +64,7 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 		return out
 	}
 	out.try.Started = true
-	r.markStarted(hop, h)
+	r.markStarted(hop)
 	st := stream{lastAt: time.Now()}
 	end := r.watch(ctx, h, &st)
 	if ctx.Err() != nil && !end.stopped() {
@@ -88,7 +85,7 @@ type stopCause struct {
 func (c stopCause) stopped() bool { return c.canceled || c.budget != "" }
 
 // watch pumps events until the stream closes, a watchdog fires, or ctx ends.
-func (r *dispatchRun) watch(ctx context.Context, h orch.SessionHandle, st *stream) stopCause {
+func (r *dispatchRun) watch(ctx context.Context, h subagents.SessionHandle, st *stream) stopCause {
 	b := r.spec.Budget
 	var quiet silence
 	defer quiet.stop()
@@ -149,16 +146,16 @@ func (s *silence) stop() {
 }
 
 // take appends one event to the log and sink and folds it into the hop's stream.
-func (r *dispatchRun) take(m orch.StreamMsg, st *stream) {
+func (r *dispatchRun) take(m subagents.StreamMsg, st *stream) {
 	if m.Timestamp.IsZero() {
 		m.Timestamp = time.Now()
 	}
 	st.seen, st.lastAt = true, m.Timestamp
 	switch m.Kind {
-	case orch.StreamText:
+	case subagents.StreamText:
 		st.text.WriteString(m.Text)
 		st.all.WriteString(m.Text)
-	case orch.StreamThinking:
+	case subagents.StreamThinking:
 		st.all.WriteString(m.Text)
 	}
 	if m.Usage != nil {
@@ -171,7 +168,7 @@ func (r *dispatchRun) take(m orch.StreamMsg, st *stream) {
 }
 
 // settle cancels the session after a cutoff, drains what is still in flight, and waits for the completion.
-func (r *dispatchRun) settle(ctx context.Context, h orch.SessionHandle, st *stream, stop bool) (orch.Completion, error) {
+func (r *dispatchRun) settle(ctx context.Context, h subagents.SessionHandle, st *stream, stop bool) (subagents.Completion, error) {
 	base := context.WithoutCancel(ctx)
 	if !stop {
 		wctx, cancel := r.waitContext(ctx)
