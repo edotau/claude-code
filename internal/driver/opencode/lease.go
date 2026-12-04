@@ -467,9 +467,9 @@ func sessionEvent(line []byte, sid string) string {
 	return ev.Type
 }
 
-// Release ends lease id and deletes its session on its server; a failed run does not restart or check the server.
-func (p *Pool) Release(id string, _ bool) bool {
-	return p.end(id, true)
+// Release ends lease id; remove deletes its OpenCode session on the server (NoPersist or failed runs).
+func (p *Pool) Release(id string, remove bool) bool {
+	return p.end(id, remove)
 }
 
 // end forgets session id, frees its seat and stops its follower; remove also deletes it on its server.

@@ -202,11 +202,11 @@ func (p *Pool) spawn(spec pairSpec, tag, asks string) (*serveProc, error) {
 	})
 }
 
-// dispatchEnv is env's HARNESS_DISPATCH_* identity, which the plugin's hooks run with for this session.
+// dispatchEnv is env's HARNESS_DISPATCH_* identity and CODEMODE setting for warm-pair hook subprocesses.
 func dispatchEnv(env []string) map[string]string {
 	out := map[string]string{}
 	for _, kv := range env {
-		if k, v, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(k, "HARNESS_DISPATCH_") {
+		if k, v, ok := strings.Cut(kv, "="); ok && (strings.HasPrefix(k, "HARNESS_DISPATCH_") || k == "CODEMODE") {
 			out[k] = v
 		}
 	}
@@ -267,6 +267,9 @@ func serveJSON(ctx context.Context, method, target, password string, body, out a
 
 // leaseGate leases a proven session on the daemon's warm pair; stop releases it (the server stays up).
 func leaseGate(ctx context.Context, bin string, env []string, req agent.RunOptions) (base, password, sid string, stop func(failed bool), err error) {
+	if req.SessionID != "" {
+		return "", "", "", nil, errors.New("explicit session uses cold serve")
+	}
 	dir, err := gateDir(req.WorkDir)
 	if err != nil {
 		return "", "", "", nil, err
@@ -289,7 +292,7 @@ func leaseGate(ctx context.Context, bin string, env []string, req agent.RunOptio
 		return "", "", "", nil, err
 	}
 	fmt.Fprintf(agent.NoticeOut, "opencode: serve: leased session %s\n", rep.Session)
-	return rep.Base, rep.Password, rep.Session, func(failed bool) { release(failed || ctx.Err() != nil) }, nil
+	return rep.Base, rep.Password, rep.Session, func(failed bool) { release(req.NoPersist || failed || ctx.Err() != nil) }, nil
 }
 
 // gatedServe is a proven server for a tools-on V2 run: a leased warm session, else on any lease error the cold gate.
