@@ -213,8 +213,7 @@ func TestInstallOpencodeSuccessLeavesNoAsideCopy(t *testing.T) {
 	}
 }
 
-// A staged prefix that removes cleanly returns the cause error unchanged (not wrapped or joined);
-// name predates staging.
+// A staged prefix that removes cleanly returns the cause error unchanged; the name predates staging.
 func TestRestoreOpencodeAsideNoAsideReturnsCauseUnchanged(t *testing.T) {
 	staged := filepath.Join(t.TempDir(), "never-created")
 	cause := errors.New("install refused")
