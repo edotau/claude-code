@@ -158,6 +158,7 @@ type configureArgs struct {
 	all       bool
 	check     bool
 	dryRun    bool
+	models    bool
 }
 
 // parseConfigure parses the shared flags; code is -1 when the caller should continue.
@@ -175,6 +176,7 @@ func parseConfigure(name string, args []string, streams IO) (configureArgs, []st
 	fs.BoolVar(&a.all, "all", false, "include disabled rows")
 	fs.BoolVar(&a.check, "check", false, "verify without writing")
 	fs.BoolVar(&a.dryRun, "dry-run", false, "preview without writing")
+	fs.BoolVar(&a.models, "models", false, "print Databricks VS Code chat models JSON")
 	pos, code := parseFlags(fs, args, streams, printConfigureUsage)
 	if code != -1 {
 		return a, nil, code
@@ -645,8 +647,11 @@ func runConfigureVSCode(ctx context.Context, args []string, streams IO) int {
 	if code != -1 {
 		return code
 	}
+	if a.models {
+		return runConfigureVSCodeModels(ctx, streams)
+	}
 	if len(pos) > 0 || (a.apply && a.pickerKey == "") {
-		fmt.Fprintln(streams.Err, "Usage: claude-code configure vscode [--picker-key K [--apply]] [--format text|json]")
+		fmt.Fprintln(streams.Err, "Usage: claude-code configure vscode [--models | --picker-key K [--apply]] [--format text|json]")
 		return ExitUsage
 	}
 	targets, err := vscodeTargets(ctx, a)
