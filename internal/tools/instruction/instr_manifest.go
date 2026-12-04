@@ -1,0 +1,128 @@
+package instruction
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+)
+
+func DefaultManifest() Manifest {
+	return Manifest{Schema: 2, Enabled: true, Budgets: map[SelectFor]Budget{
+		ForPrompt: {Bytes: 4000}, ForBrief: {Bytes: 4000},
+		ForPath: {Bytes: 9000}, ForCommand: {Bytes: 9000}, ForSearch: {Bytes: 9000},
+	}}
+}
+
+// Explicit loading keeps legacy manifests and filesystem reads off the prompt path.
+func LoadManifest(filename string) (Manifest, error) {
+	raw, err := os.ReadFile(filename)
+	if err != nil {
+		return Manifest{}, err
+	}
+	m := DefaultManifest()
+	m.Schema = 0
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return Manifest{}, fmt.Errorf("instruction manifest: %w", err)
+	}
+	return m, validateManifest(m)
+}
+
+func validateManifest(m Manifest) error {
+	if m.Schema != 2 {
+		return fmt.Errorf("instruction: manifest schema %d, want 2", m.Schema)
+	}
+	for key, b := range m.Budgets {
+		if b.Bytes < 0 {
+			return fmt.Errorf("instruction: negative budget for %s", key)
+		}
+	}
+	for _, s := range m.Sources {
+		if err := validatePolicy(s.Tier, s.Scope, append([]string{s.Glob}, s.Exclude...)); err != nil {
+			return err
+		}
+	}
+	for _, o := range m.Overrides {
+		if err := validatePolicy(o.Tier, o.Scope, o.Paths); err != nil {
+			return err
+		}
+	}
+	for _, t := range m.Triggers {
+		for _, command := range t.Commands {
+			if _, err := commandWords(command); err != nil {
+				return fmt.Errorf("instruction trigger: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func validatePolicy(tier Tier, scope string, globs []string) error {
+	switch tier {
+	case "", TierCore, TierPath, TierPathOnly, TierRecall:
+	default:
+		return fmt.Errorf("instruction: unknown tier %q", tier)
+	}
+	if scope != "" && scope != "global" && scope != "harness" {
+		return fmt.Errorf("instruction: unknown scope %q", scope)
+	}
+	for _, g := range globs {
+		if err := validateGlob(g); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Selection-time policy changes never force unchanged Markdown to be read again.
+func (idx *Index) policy(s Section) (Section, bool) {
+	s.Tier, s.Priority = TierRecall, 100
+	if len(s.Paths) > 0 {
+		s.Tier = TierPath
+	}
+	if s.Source == "CLAUDE.md" || (strings.HasPrefix(string(s.Source), "rules/") && len(s.Paths) == 0) {
+		s.Tier = TierCore
+	}
+	for _, spec := range idx.manifest.Sources {
+		if !globMatch(spec.Glob, string(s.Source)) {
+			continue
+		}
+		if anyGlob(spec.Exclude, string(s.Source)) {
+			return s, false
+		}
+		s = applyOverride(s, Override{Tier: spec.Tier, Scope: spec.Scope, Priority: spec.Priority})
+		break
+	}
+	o := idx.manifest.Overrides[s.Source]
+	return applyOverride(s, o), !o.Skip
+}
+
+func applyOverride(s Section, o Override) Section {
+	if o.Tier != "" {
+		s.Tier = o.Tier
+	}
+	if o.Scope != "" {
+		s.Scope = o.Scope
+	}
+	if o.Priority != nil {
+		s.Priority = *o.Priority
+	}
+	if o.Paths != nil {
+		s.Paths = o.Paths
+	}
+	return s
+}
+
+func (idx *Index) budget(req Request) (Budget, error) {
+	b, ok := idx.manifest.Budgets[req.For]
+	if !ok {
+		b = DefaultManifest().Budgets[ForPrompt]
+	}
+	if req.Budget != nil {
+		b = *req.Budget
+	}
+	if b.Bytes < 0 {
+		return b, fmt.Errorf("instruction: negative byte budget")
+	}
+	return b, nil
+}
