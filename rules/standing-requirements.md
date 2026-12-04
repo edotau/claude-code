@@ -41,7 +41,8 @@ dispatch policies.
   (`dispatch-policy-details.md`).
 - **R23 Land commit-ready, test once at land:** edit in worktrees (`WORKTREE_MODE=lanes`), review-loop, land via
   `worktree land` (one land test before the fast-forward); pre-push full build + `make audit` + Mac live-check
-  (`lane-land`, `skills/using-git-worktrees/SKILL.md`, `dispatch-policy-details.md`).
+  (`lane-land`, `skills/using-git-worktrees/SKILL.md`, `dispatch-policy-details.md`). Owner exception, 2026-12-03:
+  the main session works directly on the working branch when the direct-or-lane note says so (`decideRoute`).
 - **R24 Fast tier:** builds/gates/mechanical edits use `Tier: fast` + `model:auto`; judgment stays standard/deep
   (`fastTask`).
 - **R25 Fix as found:** fix bugs, diagnostics, dead code and stale docs now; report only owner judgments

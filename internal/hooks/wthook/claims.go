@@ -98,6 +98,7 @@ func Claim(in *core.Input) core.Result {
 	}
 	staged := false
 	if isBash(in) {
+		stopDirectTimer(in)
 		staged = gitStageCmd.MatchString(in.ToolCommand())
 		if !staged && !core.MayWrite(in.ToolCommand()) {
 			return core.Result{}

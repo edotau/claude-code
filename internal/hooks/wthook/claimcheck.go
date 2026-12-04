@@ -337,13 +337,19 @@ func liveVerdict(ctx context.Context, in *core.Input, cmd string, edits []string
 		return core.Result{}
 	}
 	hits = slices.Compact(slices.Sorted(slices.Values(hits)))
+	var r route // leaves run in parallel, so they always get the lane note
+	if in.AgentID == "" {
+		if r = decideRoute(ctx, live, hits); len(r.lane) == 0 {
+			return core.Result{Context: routeNote(ctx, in, live, r)}
+		}
+	}
 	names := make([]string, 0, claimShown)
 	for _, p := range hits[:min(len(hits), claimShown)] {
 		rel, _ := paths.RelWithin(live, p)
 		names = append(names, rel)
 	}
-	what := fmt.Sprintf("lanes mode: %d tracked file(s) of the live checkout (%s) will change; a lane lands there as commits only after its gate and a clean review",
-		len(hits), strings.Join(names, ", "))
+	what := fmt.Sprintf("lanes mode: %d tracked file(s) of the live checkout (%s) will change; a lane lands there as commits only after its gate and a clean review%s",
+		len(hits), strings.Join(names, ", "), laneBecause(r.lane))
 	create, dir := laneTarget(live, hits[0], in.SessionID+"/"+in.AgentID)
 	hint := strings.NewReplacer("~/worktrees/<repo>/<slug>", dir,
 		"claude-code worktree create <slug>", create).Replace(assets.HookClaimLaneHint())

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
 	"github.com/edotau/claude-code/internal/dev/review/loop"
@@ -277,8 +278,20 @@ func laneEnqueue(ctx context.Context, store *lane.Store, cfg train.Config, name,
 			fmt.Printf("queued: %s (leader pid %d lands it)\n", meta.Name, res.LeaderPID)
 		}
 	}
+	recordLaneTime(ctx, store.MainDir, meta, tip, res.Landed)
 	queuedOnly := !res.BecameLeader && len(res.Landed) == 0 && len(res.Ejected) == 0
 	return res.Landed, res.Ejected, queuedOnly, nil
+}
+
+// recordLaneTime appends the landed lane's create-to-land wall time to the direct-or-lane rows (owner, 2026-12-03).
+func recordLaneTime(ctx context.Context, mainDir string, meta lane.Meta, tip string, landed []train.Outcome) {
+	if meta.CreatedAt.IsZero() || !slices.ContainsFunc(landed, func(o train.Outcome) bool { return o.Lane == meta.Name }) {
+		return
+	}
+	files, _ := gitx.New(mainDir).DiffNames(ctx, meta.Base, tip) // a cleaning land removed the lane dir
+	if err := lane.AppendRouteTime(lane.RouteLane, len(files), time.Since(meta.CreatedAt)); err != nil {
+		fmt.Fprintf(os.Stderr, "worktree land: direct-or-lane time not recorded: %v\n", err)
+	}
 }
 
 // acceptFinal lets the session's own resolutions after a final round stand in for another review; the land test runs.

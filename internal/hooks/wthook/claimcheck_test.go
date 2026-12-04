@@ -639,7 +639,9 @@ func TestClaimCheckLanesMode(t *testing.T) {
 			if r.Decision != core.Allow {
 				t.Fatalf("%v %q; lanes mode never asks or blocks", r.Decision, r.Reason)
 			}
-			if noted := strings.Contains(r.Context, "claude-code worktree create "); noted != tc.note {
+			// a main session with no lanes gets the direct-or-lane note (owner, 2026-12-03); a leaf keeps the lane note
+			noted := strings.Contains(r.Context, "claude-code worktree create ") || strings.Contains(r.Context, "direct-or-lane: ")
+			if noted != tc.note {
 				t.Errorf("context %q: lane note %v, want %v", r.Context, noted, tc.note)
 			}
 			if strings.Contains(r.Context, "<") {

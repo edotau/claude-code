@@ -1,3 +1,4 @@
 internal/lanes/lane/helpers.go:finalizeMetaAndLock	unversioned: json: a lane's meta file beside its worktree, rewritten once its lock is taken
 internal/lanes/lane/helpers.go:writeReadyMarker	unversioned: text: the lane.ready timestamp marker a harness polls once async seeding ends
+internal/lanes/lane/routetimes.go:AppendRouteTime	unversioned: markdown: memory knowledge table of direct-or-lane wall times, one appended row per finished task
 internal/lanes/lane/workspace.go:SyncWorkspaceAt	unversioned: json: VS Code multi-root .code-workspace beside the repo's lanes, rewritten on lane changes

@@ -3,11 +3,13 @@ package lane
 import (
 	"context"
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -65,7 +67,7 @@ func Overlaps(ctx context.Context, metas []Meta) []Overlap {
 	sets := make(map[string][]string, len(metas))
 	var names []string
 	for _, m := range metas {
-		if set, ok := pathSet(ctx, m); ok {
+		if set, ok := PathSet(ctx, m); ok {
 			sets[m.Name] = set
 			names = append(names, m.Name)
 		}
@@ -73,7 +75,7 @@ func Overlaps(ctx context.Context, metas []Meta) []Overlap {
 	var out []Overlap
 	for i, a := range names {
 		for _, b := range names[i+1:] {
-			if shared := sharedPaths(sets[a], sets[b]); len(shared) > 0 {
+			if shared := SharedPaths(sets[a], sets[b]); len(shared) > 0 {
 				o := Overlap{A: a, B: b, Paths: shared}
 				if len(shared) > maxOverlapPaths {
 					o.Paths, o.More = shared[:maxOverlapPaths], len(shared)-maxOverlapPaths
@@ -85,7 +87,8 @@ func Overlaps(ctx context.Context, metas []Meta) []Overlap {
 	return out
 }
 
-func pathSet(ctx context.Context, m Meta) ([]string, bool) {
+// PathSet is m's owned, committed-since-base, modified and untracked paths; false when its git state is unreadable.
+func PathSet(ctx context.Context, m Meta) ([]string, bool) {
 	g := gitx.New(m.Path)
 	changed, err := g.DiffNames(ctx, m.Base, "HEAD")
 	if err != nil {
@@ -113,8 +116,8 @@ func pathSet(ctx context.Context, m Meta) ([]string, bool) {
 	return set, true
 }
 
-// sharedPaths returns the sorted, deduplicated paths where a covers b or b covers a (a directory covers its files).
-func sharedPaths(a, b []string) []string {
+// SharedPaths returns the sorted, deduplicated paths where a covers b or b covers a (a directory covers its files).
+func SharedPaths(a, b []string) []string {
 	var out []string
 	for _, x := range a {
 		for _, y := range b {
@@ -132,4 +135,20 @@ func sharedPaths(a, b []string) []string {
 
 func covers(dir, p string) bool {
 	return dir == "." || dir == p || strings.HasPrefix(p, strings.TrimSuffix(dir, "/")+"/")
+}
+
+// LastActive is the newest of m's HEAD commit time and the mtimes of set (from PathSet) inside its worktree.
+func LastActive(ctx context.Context, m Meta, set []string) time.Time {
+	var last time.Time
+	if out, err := gitx.New(m.Path).Read(ctx, "log", "-1", "--format=%ct", "HEAD"); err == nil {
+		if sec, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err == nil {
+			last = time.Unix(sec, 0)
+		}
+	}
+	for _, p := range set {
+		if st, err := os.Stat(filepath.Join(m.Path, filepath.FromSlash(p))); err == nil && st.ModTime().After(last) {
+			last = st.ModTime()
+		}
+	}
+	return last
 }
