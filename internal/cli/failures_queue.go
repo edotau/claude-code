@@ -28,7 +28,7 @@ func queueSweep(root string) {
 		}
 		rec, err := agent.LoadRecord(f.Job)
 		if errors.Is(err, os.ErrNotExist) { // the job left no record: nothing will ever settle it, so it failed
-			_ = worktree.SetFailureJob(root, f.ID, worktree.JobFailed, f.Job)
+			_ = worktree.SettleFailureJob(root, f.ID, f.Job, worktree.JobFailed)
 			continue
 		}
 		if err != nil || rec.Alive() {
@@ -38,7 +38,7 @@ func queueSweep(root string) {
 		if rec.Status == "ok" {
 			state = worktree.JobDone
 		}
-		_ = worktree.SetFailureJob(root, f.ID, state, f.Job)
+		_ = worktree.SettleFailureJob(root, f.ID, f.Job, state)
 	}
 }
 
@@ -78,7 +78,7 @@ func queueBrief(f worktree.Failure) string {
 
 // printClaimRecipe prints the human-driven steps that fix f in its own lane; it claims and starts nothing.
 func printClaimRecipe(f worktree.Failure) {
-	lane := "fail-" + f.ID
+	lane := "fail-" + f.ID + "-" + strconv.FormatInt(time.Now().Unix(), 36) // one lane per attempt
 	argv := []string{"agents", "dispatch", "--background", "--overlay", queueOverlay, "-"}
 	if f.Repo != "" {
 		fmt.Printf("0. cd %s\n", textutil.QuoteSH(f.Repo))

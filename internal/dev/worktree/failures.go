@@ -102,6 +102,22 @@ func SetFailureJob(root, id, state, job string) error {
 	return paths.WithFileLock(failuresLog(root), func() error { return setFailureJob(root, id, state, job) })
 }
 
+// SettleFailureJob sets id's state only while it still runs job, so a sweep never overwrites a newer claim.
+func SettleFailureJob(root, id, job, state string) error {
+	return paths.WithFileLock(failuresLog(root), func() error {
+		recs, err := ListFailures(root) // reads without the log lock, so safe inside it
+		if err != nil {
+			return err
+		}
+		for _, r := range recs {
+			if r.ID == id && (r.State != JobRunning || r.Job != job) {
+				return nil
+			}
+		}
+		return setFailureJob(root, id, state, job)
+	})
+}
+
 // setFailureJob is SetFailureJob for a caller already holding the log lock.
 func setFailureJob(root, id, state, job string) error {
 	file := failuresLog(root)
