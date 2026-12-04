@@ -130,7 +130,7 @@ func mainRef(ctx context.Context, s *lane.Store) string {
 	return "HEAD"
 }
 
-// DeleteLandedBranches deletes each branch on HEAD with `git branch -D` after the HEAD ancestry check, so a behind upstream cannot block it; git still refuses a checked-out branch.
+// DeleteLandedBranches deletes each branch on HEAD with `git branch -d` (lanes have no upstream), which re-checks itself.
 func DeleteLandedBranches(ctx context.Context, mainDir string, branches []string) []string {
 	g := gitx.New(mainDir)
 	var deleted []string
@@ -138,7 +138,7 @@ func DeleteLandedBranches(ctx context.Context, mainDir string, branches []string
 		if ok, err := g.IsAncestor(ctx, "refs/heads/"+b, "HEAD"); err != nil || !ok {
 			continue
 		}
-		if _, err := g.Write(ctx, "branch", "-D", "--", b); err == nil {
+		if _, err := g.Write(ctx, "branch", "-d", "--", b); err == nil {
 			deleted = append(deleted, b)
 		}
 	}

@@ -156,7 +156,7 @@ func laneList(repo *worktree.Repo, format string, liveOnly bool) int {
 	}
 	rows := laneRows(ctx, store, metas)
 	if liveOnly {
-		rows = slices.DeleteFunc(rows, func(r laneRow) bool { return !isActive(r) })
+		rows = slices.DeleteFunc(rows, func(r laneRow) bool { return r.Active != nil && !*r.Active }) // unknown stays
 	}
 	if format == helptext.JSON {
 		if rows == nil {
