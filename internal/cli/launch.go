@@ -1,0 +1,363 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/pick"
+	"github.com/edotau/claude-code/internal/store/vault"
+)
+
+// launchSpec is one launcher verb: the agent it starts and the provider it is fixed to, if any.
+type launchSpec struct {
+	verb     string
+	agent    route.AgentID
+	provider route.ProviderID
+	summary  string
+}
+
+// NewLaunchVerbs returns the interactive launchers; each runs a vendor CLI on its own login or a resolved route.
+func NewLaunchVerbs() []Verb {
+	specs := []launchSpec{
+		{"anthropic", route.AgentClaude, route.ProviderAnthropic, "start Claude Code on Anthropic or an Anthropic profile"},
+		{"claude", route.AgentClaude, "", "start Claude Code on its own login or a provider profile"},
+		{"codex", route.AgentCodex, "", "start the Codex CLI on its own login or a provider profile"},
+		{"copilot", route.AgentCopilot, "", "start the Copilot CLI on its own login or a provider profile"},
+		{"gemini", route.AgentGemini, "", "start agy (Gemini) on its own login or a provider profile"},
+		{"opencode", route.AgentOpencode, "", "start OpenCode on its own login or a provider profile"},
+	}
+	verbs := make([]Verb, 0, len(specs))
+	for _, s := range specs {
+		verbs = append(verbs, Verb{Name: s.verb, Summary: s.summary,
+			Run: func(ctx context.Context, args []string, streams IO) int { return runLaunchVerb(ctx, s, args, streams) }})
+	}
+	return verbs
+}
+
+func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams IO) int {
+	lf, help, err := parseLaunchArgs(args)
+	if help {
+		printLaunchUsage(streams.Out, s)
+		return ExitOK
+	}
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", s.verb, err)
+		printLaunchUsage(streams.Err, s)
+		return ExitUsage
+	}
+	if s.provider != "" && lf.provider == "" && lf.profile != "" {
+		lf.provider = s.provider
+	}
+	return runLaunch(ctx, s.verb, s.agent, lf, streams)
+}
+
+// runDbxLaunch is the bare `databricks [MODEL] [flags] [-- args]` form: Claude Code on a Databricks profile.
+func runDbxLaunch(ctx context.Context, args []string, streams IO) int {
+	var model string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		model, args = args[0], args[1:]
+	}
+	lf, help, err := parseLaunchArgs(args)
+	if help {
+		printDbxLaunchUsage(streams.Out)
+		return ExitOK
+	}
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code databricks: %v\n", err)
+		printDbxLaunchUsage(streams.Err)
+		return ExitUsage
+	}
+	if model != "" {
+		lf.model = model
+	}
+	lf.provider = route.ProviderDatabricks
+	if lf.profile == "" {
+		profile, err := firstDbxProfile(ctx, lf.vaultPath)
+		if err != nil {
+			return failRuntime(streams, "databricks", err)
+		}
+		lf.profile = profile
+	}
+	return runLaunch(ctx, "databricks", route.AgentClaude, lf, streams)
+}
+
+// launchFlags are the launcher's own flags; rest goes to the vendor CLI untouched.
+type launchFlags struct {
+	provider  route.ProviderID
+	profile   route.ProfileID
+	model     string
+	vaultPath string
+	direct    bool
+	dryRun    bool
+	rest      []string
+}
+
+// parseLaunchArgs reads launcher flags up to "--" or the first argument it does not own, which starts the passthrough.
+func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
+	for i := 0; i < len(args); i++ {
+		name, value, hasValue := strings.Cut(args[i], "=")
+		switch name {
+		case "--":
+			lf.rest = args[i+1:]
+			return lf, false, nil
+		case "-h", "--help":
+			return lf, true, nil
+		case "--dry-run":
+			lf.dryRun = true
+		case "--direct":
+			lf.direct = true
+		case "--provider", "--profile", "--model", "--vault":
+			if !hasValue {
+				if i+1 >= len(args) {
+					return lf, false, fmt.Errorf("%s needs a value", name)
+				}
+				i++
+				value = args[i]
+			}
+			lf.set(name, value)
+		default:
+			lf.rest = args[i:]
+			return lf, false, nil
+		}
+	}
+	return lf, false, nil
+}
+
+func (lf *launchFlags) set(name, value string) {
+	switch name {
+	case "--provider":
+		lf.provider = route.ProviderID(value)
+	case "--profile":
+		lf.profile = route.ProfileID(value)
+	case "--model":
+		lf.model = value
+	case "--vault":
+		lf.vaultPath = value
+	}
+}
+
+// runLaunch resolves the target, builds the plan and either prints it (--dry-run) or execs the vendor CLI.
+func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchFlags, streams IO) int {
+	target := launch.Target{Agent: agent, Model: lf.model, Args: lf.rest}
+	if lf.provider != "" || lf.profile != "" {
+		r, err := resolveLaunchRoute(ctx, agent, lf)
+		if err != nil {
+			return failRuntime(streams, verb, err)
+		}
+		target.Route = r
+	}
+	bin := launch.VendorBin(agent)
+	path, lookErr := exec.LookPath(bin)
+	target.Bin = path
+	if lookErr != nil {
+		target.Bin = bin
+	}
+	if lf.dryRun {
+		return printLaunchDryRun(ctx, streams, target, lookErr, lf.vaultPath)
+	}
+	if lookErr != nil {
+		return failRuntime(streams, verb, fmt.Errorf("vendor CLI %q not found on PATH", bin))
+	}
+	access, err := launchAccess(ctx, target.Route, lf.vaultPath)
+	if err != nil {
+		return failRuntime(streams, verb, err)
+	}
+	plan, err := launch.Build(target, access, os.Environ())
+	if err != nil {
+		return failRuntime(streams, verb, err)
+	}
+	return failRuntime(streams, verb, syscall.Exec(plan.Bin, plan.Argv, plan.Env))
+}
+
+// resolveLaunchRoute names the profile's provider, then takes the primary hop of the same plan `gateway resolve` shows.
+func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags) (route.Resolved, error) {
+	if lf.profile != "" {
+		reg, err := launchRegistry(ctx, lf.vaultPath)
+		if err != nil {
+			return route.Resolved{}, err
+		}
+		if lf.provider, err = launch.FindProfile(reg, lf.provider, lf.profile); err != nil {
+			return route.Resolved{}, err
+		}
+	}
+	in, err := loadPickInput(ctx, string(agent), resolveFlags{
+		provider: string(lf.provider), profile: string(lf.profile), model: lf.model,
+		vaultPath: lf.vaultPath, direct: lf.direct,
+	})
+	if err != nil {
+		return route.Resolved{}, err
+	}
+	plan, planErr := pick.Plan(in)
+	hop, ok := plan.Primary()
+	if planErr != nil || !ok {
+		return route.Resolved{}, fmt.Errorf("no route for %s on %s·%s: %s",
+			agent, lf.provider, lf.profile, firstNonEmpty(plan.Reason, errText(planErr), "no hop"))
+	}
+	return hop.Route, nil
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// launchRegistry reads the provider table; the vault is optional here and closed before routing reopens it.
+func launchRegistry(ctx context.Context, vaultPath string) (*registry.Registry, error) {
+	store, err := openVaultStore(ctx, vaultPath)
+	if err != nil {
+		store = nil
+	} else {
+		defer func() { _ = store.Close() }()
+	}
+	return loadProviderRegistry(store)
+}
+
+func firstDbxProfile(ctx context.Context, vaultPath string) (route.ProfileID, error) {
+	reg, err := launchRegistry(ctx, vaultPath)
+	if err != nil {
+		return "", err
+	}
+	profiles := reg.DatabricksProfiles()
+	if len(profiles) == 0 {
+		return "", errors.New("no Databricks profile in the provider registry; pass --profile")
+	}
+	return profiles[0].ID, nil
+}
+
+// launchAccess mints a proxy session token or acquires a direct credential; an own-login launch needs neither.
+func launchAccess(ctx context.Context, r route.Resolved, vaultPath string) (launch.Access, error) {
+	if r.Provider == "" {
+		return launch.Access{}, nil
+	}
+	store, err := openVaultStore(ctx, vaultPath)
+	if err != nil {
+		return launch.Access{}, fmt.Errorf("open vault: %w", err)
+	}
+	defer func() { _ = store.Close() }()
+	reg, err := loadProviderRegistry(store)
+	if err != nil {
+		return launch.Access{}, err
+	}
+	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil)}
+	if r.ViaProxy {
+		if src.ProxyRoot, src.Minter, err = proxyMinter(ctx, store); err != nil {
+			return launch.Access{}, err
+		}
+	}
+	return launch.Resolve(ctx, r, src)
+}
+
+// proxyMinter reuses a healthy daemon or starts one, and signs with the same router secret the daemon verifies with.
+func proxyMinter(ctx context.Context, store *vault.Store) (string, launch.Minter, error) {
+	addr, err := ensureProxy(ctx)
+	if err != nil {
+		return "", nil, fmt.Errorf("proxy: %w", err)
+	}
+	secret, err := auth.LoadRouterSecret(ctx, store)
+	if err != nil {
+		return "", nil, fmt.Errorf("router secret: %w", err)
+	}
+	signer, err := auth.NewSessionSigner(secret)
+	if err != nil {
+		return "", nil, err
+	}
+	return addr, signer, nil
+}
+
+func ensureProxy(ctx context.Context) (string, error) {
+	life := proxyController{}.lifecycle()
+	st, err := life.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !st.Healthy {
+		if err := startProxyDaemon(ctx); err != nil {
+			return "", err
+		}
+		if st, err = life.Status(ctx); err != nil {
+			return "", err
+		}
+	}
+	if st.Health == nil || st.Health.Addr == "" {
+		return "", errors.New("daemon answered /healthz without an address")
+	}
+	return st.Health.Addr, nil
+}
+
+// printLaunchDryRun shows the label, argv and env names; it mints nothing and starts nothing.
+func printLaunchDryRun(ctx context.Context, streams IO, t launch.Target, lookErr error, vaultPath string) int {
+	path, base := dryRunPath(ctx, t.Route, vaultPath)
+	plan, err := launch.Build(t, launch.Access{BaseURL: base}, os.Environ())
+	if err != nil {
+		return failRuntime(streams, "launch", err)
+	}
+	w := streams.Out
+	fmt.Fprintln(w, plan.Label)
+	fmt.Fprintf(w, "path: %s\n", path)
+	bin := plan.Bin
+	if lookErr != nil {
+		bin += " (not found on PATH)"
+	}
+	fmt.Fprintf(w, "bin: %s\n", bin)
+	fmt.Fprintf(w, "argv: %s\n", strings.Join(plan.Argv, " "))
+	fmt.Fprintf(w, "env set: %s\n", namesOrDash(plan.Set))
+	fmt.Fprintf(w, "env unset: %s\n", namesOrDash(plan.Unset))
+	return ExitOK
+}
+
+// dryRunPath describes how the child reaches its model and the base URL it would get, without minting or starting.
+func dryRunPath(ctx context.Context, r route.Resolved, vaultPath string) (text, base string) {
+	switch {
+	case r.Provider == "":
+		return "own login (no route env)", ""
+	case !r.ViaProxy:
+		if reg, err := launchRegistry(ctx, vaultPath); err == nil {
+			if prov, prof, ok := reg.Profile(r.Provider, r.Profile); ok {
+				base = firstNonEmpty(prof.BaseURL, prov.BaseURL)
+			}
+		}
+		return fmt.Sprintf("direct %s (%s; credential acquired at launch)", base, r.Exposure), base
+	}
+	st, err := proxyController{}.lifecycle().Status(ctx)
+	if err == nil && st.Healthy && st.Health != nil {
+		base = launch.ProxyBase(st.Health.Addr, r.Profile)
+		return "proxy " + base + " (running; token minted at launch)", base
+	}
+	base = launch.ProxyBase(defaultProxyAddr, r.Profile)
+	return "proxy " + base + " (not running; started at launch)", base
+}
+
+func namesOrDash(names []string) string {
+	if len(names) == 0 {
+		return "-"
+	}
+	return strings.Join(names, " ")
+}
+
+func printLaunchUsage(w io.Writer, s launchSpec) {
+	fmt.Fprintf(w, "Usage: claude-code %s [--profile P] [--provider P] [--model M] [--direct] [--dry-run] [--] [args...]\n\n",
+		s.verb)
+	fmt.Fprintf(w, "%s: %s.\n", s.verb, s.summary)
+	fmt.Fprintln(w, "No --profile/--provider: the vendor CLI runs on its own login. With one, the route comes from the")
+	fmt.Fprintln(w, "same plan as `gateway resolve`, through the loopback proxy or direct as the route says.")
+	fmt.Fprintln(w, "The first argument the launcher does not own, or everything after --, goes to the vendor CLI.")
+	fmt.Fprintln(w, "--dry-run prints the label, argv and the names of the env vars it would set; never values.")
+}
+
+func printDbxLaunchUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: claude-code databricks [MODEL] [--profile P] [--model M] [--dry-run] [--] [args...]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Start Claude Code on a Databricks profile (default: the first registry profile), through the proxy.")
+}

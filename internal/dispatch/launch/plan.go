@@ -1,0 +1,184 @@
+// Package launch builds the argv and environment of one interactive vendor CLI session from a resolved route.
+package launch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/registry"
+)
+
+// Target is one launch; a zero Route means the vendor CLI runs on its own login.
+type Target struct {
+	Agent route.AgentID
+	Route route.Resolved
+	Model string   // own-login model as typed; routed launches use Route.Model
+	Bin   string   // vendor binary path or bare name
+	Args  []string // passed through to the vendor CLI after the plan's own flags
+}
+
+// Routed reports whether the launch runs on a resolved provider route rather than the vendor's own login.
+func (t Target) Routed() bool { return t.Route.Provider != "" }
+
+// Access is how a routed child reaches its model: the proxy root or the upstream base, and its token.
+type Access struct {
+	BaseURL string
+	Token   string // secret: a cct_ session token or the upstream credential; never printed
+}
+
+// Plan is the exec input; Env carries values and must never be printed, Set and Unset carry names only.
+type Plan struct {
+	Label string
+	Bin   string
+	Argv  []string // Argv[0] is Bin
+	Env   []string
+	Set   []string
+	Unset []string
+}
+
+// Minter signs a proxy session token; *auth.SessionSigner satisfies it.
+type Minter interface {
+	Mint(claims auth.SessionClaims) (string, error)
+}
+
+// Acquirer returns a profile's upstream credential; *auth.Acquirer satisfies it.
+type Acquirer interface {
+	Acquire(ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec) (auth.Token, error)
+}
+
+// VendorBin names the binary each agent launches; gemini runs on agy, the Antigravity CLI.
+func VendorBin(agent route.AgentID) string {
+	if agent == route.AgentGemini {
+		return "agy"
+	}
+	return string(agent)
+}
+
+// ownLogin names the sign-in a vendor CLI uses when no route is given.
+var ownLogin = map[route.AgentID]string{
+	route.AgentClaude: "claude.ai", route.AgentCodex: "chatgpt", route.AgentCopilot: "github",
+	route.AgentGemini: "antigravity", route.AgentOpencode: "opencode",
+}
+
+// Label is "<agent> → <provider>·<profile>/<model>"; an own-login launch names its sign-in.
+func Label(t Target) string {
+	if !t.Routed() {
+		model := t.Model
+		if model == "" {
+			model = "default"
+		}
+		return fmt.Sprintf("%s → %s·own-login/%s", t.Agent, ownLogin[t.Agent], model)
+	}
+	r := t.Route
+	return fmt.Sprintf("%s → %s·%s/%s", t.Agent, r.Provider, r.Profile, r.Model)
+}
+
+// Build returns the exec plan; parent is the launching process's environment.
+func Build(t Target, a Access, parent []string) (Plan, error) {
+	w, err := routeWiring(t, a)
+	if err != nil {
+		return Plan{}, err
+	}
+	set := make([]string, 0, len(w.vars))
+	for _, v := range w.vars {
+		set = append(set, v.name)
+	}
+	env := proc.ScrubEnv(parent, proc.EnvRules{DropNames: append(slices.Clone(set), w.unset...)})
+	for _, v := range w.vars {
+		env = append(env, v.name+"="+v.value)
+	}
+	argv := append([]string{t.Bin}, w.flags...)
+	argv = append(argv, t.Args...)
+	slices.Sort(set)
+	return Plan{Label: Label(t), Bin: t.Bin, Argv: argv, Env: env, Set: set, Unset: w.unset}, nil
+}
+
+// Sources are what Resolve draws on: the proxy root for proxied routes, the registry and credentials for direct ones.
+type Sources struct {
+	ProxyRoot string
+	Registry  *registry.Registry
+	Minter    Minter
+	Acquirer  Acquirer
+}
+
+// Resolve gives a routed launch its access: a minted session token through the proxy, else the profile's credential.
+func Resolve(ctx context.Context, r route.Resolved, src Sources) (Access, error) {
+	if r.ViaProxy {
+		return mintAccess(r, src.ProxyRoot, src.Minter)
+	}
+	prov, prof, ok := src.Registry.Profile(r.Provider, r.Profile)
+	if !ok {
+		return Access{}, fmt.Errorf("launch: %s is not in the provider registry", r.Login)
+	}
+	tok, err := src.Acquirer.Acquire(ctx, prov, prof)
+	if err != nil {
+		return Access{}, fmt.Errorf("launch: credential for %s: %w", r.Login, err)
+	}
+	base := prof.BaseURL
+	if base == "" {
+		base = prov.BaseURL
+	}
+	return Access{BaseURL: base, Token: tok.Value}, nil
+}
+
+// mintAccess binds the token to this process; exec keeps the pid and start time, so the vendor CLI inherits it.
+func mintAccess(r route.Resolved, proxyRoot string, m Minter) (Access, error) {
+	if proxyRoot == "" {
+		return Access{}, errors.New("launch: the route goes through the proxy, but no proxy address is known")
+	}
+	pid := os.Getpid()
+	start, err := proc.StartTime(pid)
+	if err != nil {
+		return Access{}, fmt.Errorf("launch: start time of pid %d: %w", pid, err)
+	}
+	token, err := m.Mint(auth.SessionClaims{
+		Profiles: []route.ProfileID{r.Profile}, PID: pid, Start: start, Agent: r.Agent,
+	})
+	if err != nil {
+		return Access{}, fmt.Errorf("launch: mint session token: %w", err)
+	}
+	return Access{BaseURL: ProxyBase(proxyRoot, r.Profile), Token: token}, nil
+}
+
+// ProxyBase is the loopback root with the /p/<profile> tag the daemon strips before routing.
+func ProxyBase(addr string, profile route.ProfileID) string {
+	root := strings.TrimRight(addr, "/")
+	if !strings.Contains(root, "://") {
+		root = "http://" + root
+	}
+	return root + "/p/" + string(profile)
+}
+
+// FindProfile locates a registry profile by name, under provider when one is given.
+func FindProfile(
+	reg *registry.Registry, provider route.ProviderID, profile route.ProfileID,
+) (route.ProviderID, error) {
+	var names []string
+	for _, spec := range reg.AllProviders() {
+		if spec.Disabled || (provider != "" && spec.ID != provider) {
+			continue
+		}
+		if _, _, ok := reg.Profile(spec.ID, profile); ok {
+			return spec.ID, nil
+		}
+		profiles := reg.AllProfiles(spec.ID)
+		if len(profiles) == 0 {
+			profiles = []registry.ProfileSpec{spec.SelfProfile()}
+		}
+		for _, p := range profiles {
+			names = append(names, string(spec.ID)+"·"+string(p.ID))
+		}
+	}
+	known := "none"
+	if len(names) > 0 {
+		known = strings.Join(names, ", ")
+	}
+	return "", fmt.Errorf("unknown profile %q (registry profiles: %s)", profile, known)
+}
