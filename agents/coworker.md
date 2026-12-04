@@ -75,7 +75,8 @@ keeps it visible in the task list. Prefix every tool description with `coworker:
 
 Call `SubagentHandback` when the host offers it; otherwise return the text directly. Under `## Result` (at most 8
 lines) give the job's own Status (`DONE`, `DONE_WITH_CONCERNS` or `BLOCKED`), the job id, the `ask: ran on …` receipt
-and the job's report trimmed to fit, and the step 4 commands; a failed start or an exit 1 wait is `BLOCKED` with the
+a summary of the job's report (blockers and findings first), `claude-code agents result <id>` for the full
+report, and the step 4 commands; a failed start or an exit 1 wait is `BLOCKED` with the
 exact command, output and exit code. End with a `UNFIXED:` line. Put manager messages received under "Open items (not
 delivered to the job)"; add `Relay note:` for dispatch errors. After hand-back, answer later notifications with "already
 reported".
