@@ -32,9 +32,11 @@ type ModelQuery struct {
 	Mode    ModelMode
 }
 
-// DiscoveredModel is one usable model.
+// DiscoveredModel is one listed model; Wire is the agent's wire for it, Reason why it is refused (agy on Databricks).
 type DiscoveredModel struct {
-	ID string `json:"id"`
+	ID     string `json:"id"`
+	Wire   string `json:"wire,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // ModelResult is one discovery read; Provider, Raw and Snapshot serve callers that probe or seal.
@@ -78,12 +80,12 @@ func DiscoverModels(ctx context.Context, q ModelQuery) (ModelResult, error) {
 
 // geminiModels is agy's model list (p may be nil: no pinned profile).
 func geminiModels(ctx context.Context, res ModelResult, p *providers.Provider, refresh bool) (ModelResult, error) {
-	ids, err := gemini.AgyModels(ctx, p, refresh)
+	list, err := gemini.AgyModels(ctx, p, refresh)
 	if p != nil {
 		res.Provider, res.Profile = p, p.Name
 	}
-	for _, id := range ids {
-		res.Models = append(res.Models, DiscoveredModel{ID: id})
+	for _, m := range list {
+		res.Models = append(res.Models, DiscoveredModel{ID: m.ID, Wire: m.Wire, Reason: m.Reason})
 	}
 	return res, err
 }

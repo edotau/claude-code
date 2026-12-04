@@ -187,11 +187,21 @@ func ParseAgyModels(out []byte) []string {
 	return ids
 }
 
-// AgyModels lists the models agy serves: a Databricks gateway profile's served Gemini list, else `agy models`.
-func AgyModels(ctx context.Context, p *providers.Provider, refresh bool) ([]string, error) {
+// AgyModels is every READY Databricks id with its agy wire or refusal reason, else `agy models` (IDs only).
+func AgyModels(ctx context.Context, p *providers.Provider, refresh bool) ([]AgyModel, error) {
 	if p != nil && p.Preset == providers.PresetDatabricks {
-		return agyServedGemini(p, time.Now()), nil
+		return agyServed(p, time.Now()), nil
 	}
+	ids, err := agyLoginModels(ctx, refresh)
+	out := make([]AgyModel, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, AgyModel{ID: id})
+	}
+	return out, err
+}
+
+// agyLoginModels is `agy models` on agy's own sign-in, cached for agyModelsTTL unless refresh.
+func agyLoginModels(ctx context.Context, refresh bool) ([]string, error) {
 	ttl := agyModelsTTL
 	if refresh {
 		ttl = 0
