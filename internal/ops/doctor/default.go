@@ -1,0 +1,60 @@
+package doctor
+
+import (
+	"path/filepath"
+	"time"
+)
+
+// Options names everything the built-in checks read; empty fields fall back to the harness layout under ConfigDir.
+type Options struct {
+	ConfigDir      string
+	StateDir       string
+	RepoRoot       string
+	VaultPath      string
+	LoginStatePath string
+	MemoryDBPath   string
+	SkillsDir      string
+	ProxyURL       string
+	ProxyTimeout   time.Duration
+	VaultEnv       map[string]string
+	Binaries       []Binary
+	Now            func() time.Time
+}
+
+// Default returns the built-in checks in a fixed order for the given roots.
+func Default(o Options) []Check {
+	if o.StateDir == "" {
+		o.StateDir = filepath.Join(o.ConfigDir, "state")
+	}
+	if o.RepoRoot == "" {
+		o.RepoRoot = o.ConfigDir
+	}
+	if o.VaultPath == "" {
+		o.VaultPath = filepath.Join(o.StateDir, "vault.db")
+	}
+	if o.LoginStatePath == "" {
+		o.LoginStatePath = filepath.Join(o.StateDir, "providers", "login-state.json")
+	}
+	if o.MemoryDBPath == "" {
+		o.MemoryDBPath = filepath.Join(o.StateDir, "memory", "memory.db")
+	}
+	if o.SkillsDir == "" {
+		o.SkillsDir = filepath.Join(o.ConfigDir, "skills")
+	}
+	if o.ProxyTimeout <= 0 {
+		o.ProxyTimeout = 2 * time.Second
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	return []Check{
+		Paths(o.ConfigDir, o.StateDir, o.RepoRoot, o.VaultEnv),
+		Vault(o.VaultPath),
+		Credentials(o.LoginStatePath, o.Now),
+		Codegraph(o.RepoRoot, o.StateDir, o.Now),
+		Memory(o.MemoryDBPath, o.Now),
+		Prompts(o.SkillsDir),
+		Binaries(o.Binaries),
+		Proxy(o.ProxyURL, o.ProxyTimeout),
+	}
+}
