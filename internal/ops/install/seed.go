@@ -27,8 +27,7 @@ type seedDoc struct {
 	StatusLine statusLine             `json:"statusLine"`
 }
 
-// SeedDocument builds the starter settings.json: one hook entry per event plus the status line, nothing else.
-// An empty events list omits the hooks object. Paths under home are written as "$HOME/..." so no user name is embedded.
+// SeedDocument builds the starter settings.json; a path under home is written as "$HOME/..." so no user name is in it.
 func SeedDocument(hookBin, harnessBin, home string, events []string) ([]byte, error) {
 	doc := seedDoc{StatusLine: statusLine{Type: "command", Command: shellPath(harnessBin, home) + " statusline"}}
 	if len(events) > 0 {
@@ -48,7 +47,7 @@ func SeedDocument(hookBin, harnessBin, home string, events []string) ([]byte, er
 	return buf.Bytes(), nil
 }
 
-// shellPath double-quotes a path for sh; a path under home keeps $HOME unquoted-in-effect so the shell expands it.
+// shellPath double-quotes a path for sh and escapes it, except a leading $HOME, which the shell must expand.
 func shellPath(path, home string) string {
 	prefix := ""
 	if home != "" {
