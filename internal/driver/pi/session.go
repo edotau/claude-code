@@ -36,7 +36,8 @@ type session struct {
 	done      chan struct{}
 	closed    chan struct{}
 	closeOnce sync.Once
-	mu        sync.Mutex // guards stdin writes and cause
+	wmu       sync.Mutex // serializes stdin writes; never taken by cancel, close or kill paths
+	mu        sync.Mutex // guards stdinDone and cause; never held across a write
 	stdinDone bool
 	cause     status.ErrorKind // why the run was ended from outside; empty when it ended on its own
 	comp      subagents.Completion
@@ -82,7 +83,9 @@ func launch(ctx context.Context, cmd *exec.Cmd, dir string, spec subagents.Launc
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("pi: start %s: %w", cmd.Path, err)
 	}
-	go func() { _ = s.send(map[string]any{"id": "turn-1", "type": "prompt", "message": spec.Prompt}) }()
+	go func() {
+		_ = s.send(context.Background(), map[string]any{"id": "turn-1", "type": "prompt", "message": spec.Prompt})
+	}()
 	go s.watch(ctx)
 	go s.read(stdout)
 	return s, nil
@@ -99,26 +102,50 @@ func scrubber(env []string) *redact.Scrubber {
 	return redact.NewScrubber(vals...)
 }
 
-// send writes one JSONL command to Pi's stdin.
-func (s *session) send(cmd map[string]any) error {
+// send writes one JSONL command to Pi's stdin; it returns when ctx ends even if the write is stuck.
+// A stuck write finishes or fails in its goroutine once closeStdin closes the pipe.
+func (s *session) send(ctx context.Context, cmd map[string]any) error {
 	line, err := json.Marshal(cmd)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stdinDone {
-		return errors.New("pi: stdin closed")
+	if s.stdinClosed() {
+		return errStdinClosed
 	}
-	_, err = s.stdin.Write(append(line, '\n'))
-	return err
+	res := make(chan error, 1)
+	go func() {
+		s.wmu.Lock() // serializes writers only; lifecycle state never waits on it
+		defer s.wmu.Unlock()
+		if s.stdinClosed() {
+			res <- errStdinClosed
+			return
+		}
+		_, err := s.stdin.Write(append(line, '\n'))
+		res <- err
+	}()
+	select {
+	case err := <-res:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
-func (s *session) closeStdin() {
+var errStdinClosed = errors.New("pi: stdin closed")
+
+func (s *session) stdinClosed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.stdinDone {
-		s.stdinDone = true
+	return s.stdinDone
+}
+
+// closeStdin closes the pipe without the writer lock, which also fails a blocked write.
+func (s *session) closeStdin() {
+	s.mu.Lock()
+	first := !s.stdinDone
+	s.stdinDone = true
+	s.mu.Unlock()
+	if first {
 		_ = s.stdin.Close()
 	}
 }
@@ -147,18 +174,19 @@ func (s *session) watch(ctx context.Context) {
 	s.shutdown()
 }
 
+// shutdown starts the kill timer first so no write or pipe close can hold off the group kill.
 func (s *session) shutdown() {
-	abort := make(chan struct{})
-	go func() { _ = s.send(map[string]any{"type": "abort"}); close(abort) }()
-	select {
-	case <-abort:
-	case <-time.After(time.Second): // a Pi that stops reading must not hold off the kill
-	}
+	killed := make(chan struct{})
+	timer := time.AfterFunc(exitGrace, func() { _ = signalGroup(s.cmd.Process, true); close(killed) })
+	defer timer.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second) // a Pi that stops reading must not stall
+	_ = s.send(ctx, map[string]any{"type": "abort"})
+	cancel()
 	s.closeStdin()
+	_ = signalGroup(s.cmd.Process, false)
 	select {
 	case <-s.done:
-	case <-time.After(exitGrace):
-		_ = signalGroup(s.cmd.Process, true)
+	case <-killed:
 	}
 }
 
@@ -236,16 +264,16 @@ func (s *session) finish(st *state) {
 func (s *session) Events() <-chan subagents.StreamMsg { return s.events }
 
 // Steer sends a steering message to the running turn.
-func (s *session) Steer(_ context.Context, msg string) error {
-	return s.send(map[string]any{"type": "steer", "message": msg})
+func (s *session) Steer(ctx context.Context, msg string) error {
+	return s.send(ctx, map[string]any{"type": "steer", "message": msg})
 }
 
 // Cancel advances the cancel machine: abort, then stdin EOF and SIGTERM, then SIGKILL on the group.
-func (s *session) Cancel(_ context.Context, phase status.CancelPhase) error {
+func (s *session) Cancel(ctx context.Context, phase status.CancelPhase) error {
 	s.markCause(status.ErrCanceled)
 	switch phase {
 	case status.CancelCanceling:
-		return s.send(map[string]any{"type": "abort"})
+		return s.send(ctx, map[string]any{"type": "abort"})
 	case status.CancelSignaled:
 		s.closeStdin()
 		return signalGroup(s.cmd.Process, false)
