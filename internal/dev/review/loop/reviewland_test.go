@@ -80,6 +80,9 @@ func buildLaneReviewTemplate() (string, error) {
 	}
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"},
+		// repo identity for the land's own cherry-pick, whose git env drops GIT_*; a container has no GECOS name
+		{"config", "user.name", "test"},
+		{"config", "user.email", "test@example.com"},
 		{"add", "."},
 		{"-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "init"},
 	} {

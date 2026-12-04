@@ -10,8 +10,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN userdel -r ubuntu 2>/dev/null || true; useradd -m -u 1000 -s /bin/bash claude
 
 USER claude
+# No CLAUDE_CONFIG_DIR: a real box leaves it unset, else claude writes a stray ~/.claude/.claude.json.
 ENV HOME=/home/claude \
-    CLAUDE_CONFIG_DIR=/home/claude/.claude \
     CODEX_HOME=/home/claude/.codex \
     PATH=/home/claude/.claude/bin:/home/claude/.local/bin:/home/claude/.local/go/bin:/home/claude/go/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
 
