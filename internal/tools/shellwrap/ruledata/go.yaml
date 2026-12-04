@@ -1,0 +1,16 @@
+schema: 1
+tool: go
+# go options are whole single-dash words (-json, -cover), never letter clusters.
+long_single_dash: true
+rules:
+  - id: go.test-verbose
+    description: go test output the caller asked to see line by line.
+    match: {subcommand: [test], any_flags: [-v, -list, -test.v, -test.list]}
+    action: keep
+    reason: rtk's test summary drops -v and -list output
+
+  - id: go.compact
+    description: Compact build and test output.
+    match: {subcommand: [build, test]}
+    action: wrap
+    pipe: producer

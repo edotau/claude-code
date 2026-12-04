@@ -1,0 +1,14 @@
+schema: 1
+tool: grep
+rules:
+  - id: grep.caller-pattern
+    description: Numbered matches for a pattern the caller wrote.
+    match: {any_flags: [-n, --line-number]}
+    action: keep
+    reason: the caller chose the lines; cutting them loses matches
+
+  - id: grep.compact
+    description: Compact grep output.
+    match: {}
+    action: wrap
+    pipe: both
