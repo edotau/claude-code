@@ -265,6 +265,13 @@ These list every event's hooks and expand `rules/hooks.md` → Event → hook ma
   directives. Owner present within `HARNESS_FIXNOW_IDLE` (default 10m, typed prompts only): investigate,
   recommend and wait. Idle: fix, log found/done/rejected in memory reports, raise at next owner message.
   Deleting owner data or adding restrictions is denied (R40). Never blocks tools; Stop combines block reasons.
+- **failures queue (`internal/cli/failures_queue.go`):** the failures log is the queue (owner D3, thin). Each record
+  carries a job state (`queued|running|done|failed`) and job id, shown by `failures ls`. Before listing, a sweep files
+  each `lost` dispatch record that names a repo once (`dispatch_lost <agent> <id>`) and settles a running record from
+  its job's dispatch record (ok → done, else failed; no record → failed), only while it still holds that job; a write
+  it cannot save is a stderr note. Nothing launches on its own: `failures claim <id> --dry-run` prints the recipe
+  (claim, `worktree create fail-<id>-<suffix>`, `agents dispatch --background --tools` in that lane with the brief on
+  stdin, then `failures claim <id> --job <job-id>`), and `--job` claims and records the job under one lock.
 - **stuck-leaf watchdog — busy/reminder:** main-only, at most once/minute; detect dead, overdue/silent,
   post-relay running or uncollected jobs. `HARNESS_WATCH_AGE` defaults 10m scaled by tier;
   `HARNESS_WATCH_SILENCE` defaults 5m. Resume a dead job with session id once, never restart/cancel it.
