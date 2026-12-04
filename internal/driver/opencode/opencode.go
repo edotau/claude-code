@@ -519,12 +519,37 @@ func proofFromEnv(env []string) pluginProof {
 	return found
 }
 
-// launchDir is the TUI's directory argument (a trailing existing directory), else "" for the working directory.
+// tuiValueFlags are the opencode TUI options whose next argument is their value, never the project positional.
+var tuiValueFlags = map[string]bool{
+	"-m": true, "--model": true, "-s": true, "--session": true, "-p": true, "--prompt": true, "--agent": true,
+	"--port": true, "--hostname": true, "--log-level": true, "--variant": true, "--server": true, "--mdns-domain": true,
+}
+
+// launchDir is the TUI's project positional when it is an existing directory, else "" for the working directory.
 func launchDir(argv []string) string {
-	if n := len(argv); n > 0 && !strings.HasPrefix(argv[n-1], "-") {
-		if st, err := os.Stat(argv[n-1]); err == nil && st.IsDir() {
-			return argv[n-1]
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		switch {
+		case a == "--":
+			if i+1 < len(argv) {
+				return existingDir(argv[i+1])
+			}
+			return ""
+		case strings.HasPrefix(a, "-"):
+			if tuiValueFlags[a] {
+				i++
+			}
+		default:
+			return existingDir(a)
 		}
+	}
+	return ""
+}
+
+// existingDir is p when it names a directory, else "".
+func existingDir(p string) string {
+	if st, err := os.Stat(p); err == nil && st.IsDir() {
+		return p
 	}
 	return ""
 }
