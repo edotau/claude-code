@@ -591,7 +591,7 @@ func opencodeChild(ctx context.Context, name, bin string, env, argv []string, pr
 	if proof.path != "" {
 		// V2 only warns on a failed plugin load, so the run attaches to a server whose guard proved itself first
 		var url, password string
-		if url, password, stop, err = servePluginGate(ctx, bin, env, req, proof); err != nil {
+		if url, password, stop, err = gatedServe(ctx, bin, env, req, proof); err != nil {
 			return nil, nil, nil, nil, retry.Fatal(name, err)
 		}
 		argv, env = serverArgv(argv, url), append(slices.Clone(env), opencodeServerPasswordEnv+"="+password)

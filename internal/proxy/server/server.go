@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/edotau/claude-code/internal/driver/opencode"
 	"github.com/edotau/claude-code/internal/platform/audit"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/proxy"
@@ -90,6 +91,8 @@ type Router struct {
 
 	advisorMu   sync.Mutex
 	advisorHold map[string]time.Time // advisor source → held until (after a 429), guarded by advisorMu
+
+	leases *opencode.Pool // warm opencode servers (LeasePath); nil on scoped routers, which answer it 404
 }
 
 // quotaDeadFor is how long a hard-quota model is skipped before the router tries it again.
@@ -121,7 +124,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		r.refuse(w, req, http.StatusServiceUnavailable, "proxy: draining")
 		return
 	}
-	req = r.admit(req)
+	req = r.leaseDispatch(r.admit(req))
 	if prov, dialect, rest, ok := parsePassthrough(req.URL.Path); ok {
 		r.passthrough(w, req, prov, dialect, rest)
 		return
@@ -178,12 +181,8 @@ func (r *Router) serveGate(w http.ResponseWriter, req *http.Request) bool {
 		w.WriteHeader(http.StatusOK)
 		return true
 	}
-	if req.URL.Path == proxy.SessionPath {
-		if !r.secretOK(req) { // a session token never mints another
-			r.refuse(w, req, http.StatusUnauthorized, "proxy: missing or wrong client secret")
-		} else {
-			r.serveSession(w, req)
-		}
+	if secretRoute(req.URL.Path) {
+		r.serveSecretRoute(w, req)
 		return true
 	}
 	if r.scoped && req.URL.Path == proxy.DrainPath {

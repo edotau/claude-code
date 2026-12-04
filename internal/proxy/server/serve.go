@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edotau/claude-code/internal/driver/opencode"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/proxy"
 )
@@ -47,6 +48,8 @@ func Serve(ctx context.Context, port int) error {
 	defer proxy.StartMask(st)()
 
 	r := newRouter(secret)
+	r.leases = opencode.NewPool()
+	defer r.leases.Close()    // after the drain: every warm opencode server dies with the daemon (stop and restart)
 	defer drainStateWrites(r) // in-flight state writes finish before the process exits, within a short bound
 	stopRefresh, err := acquireRefresh(ctx)
 	if err != nil {

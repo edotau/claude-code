@@ -194,8 +194,8 @@ func postWithState(ctx context.Context, st State, path string, body SessionReque
 	return sendSession(ctx, Base(st.Port)+path, path, secret, body, out)
 }
 
-// sendSession POSTs body with the router secret to url; a non-2xx answer is an error naming path.
-func sendSession(ctx context.Context, url, path, secret string, body SessionRequest, out *SessionResponse) error {
+// sendSession POSTs body with the router secret to url and decodes into out (nil: none); a non-2xx names path.
+func sendSession(ctx context.Context, url, path, secret string, body, out any) error {
 	raw, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
+	"github.com/edotau/claude-code/internal/agent/retry"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/settings"
 	"github.com/edotau/claude-code/internal/platform/textutil"
@@ -196,7 +198,7 @@ const pluginHooksV1 = `export const ClaudeCodeHarness = async ({ directory }) =>
 `
 
 // pluginHooksV2 is the V2 directory plugin; setup writes the driver's proof only after every hook is registered.
-const pluginHooksV2 = `import { writeFileSync } from "node:fs"
+const pluginHooksV2 = `import { readFileSync, writeFileSync } from "node:fs"
 
 function inbox(directory) {
   return new Promise((done) => {
@@ -280,7 +282,12 @@ export default {
     const abort = new AbortController()
     if (!HOSTED) watch(ctx, directory, abort.signal) // the headless host fires Stop/SessionEnd itself
     const proof = ctx.options?.proof
-    if (proof?.path && proof?.nonce) writeFileSync(proof.path, String(proof.nonce), { mode: 0o600 })
+    if (proof?.path && proof?.lease) { // a warm server: every lease's reload re-reads its nonce and dispatch env
+      const lease = JSON.parse(readFileSync(proof.lease, "utf8"))
+      // one lease at a time: hooks and the run's own tools inherit this dispatch's identity, not the first lease's
+      for (const [k, v] of Object.entries(lease.env ?? {})) if (v) process.env[k] = v; else delete process.env[k]
+      writeFileSync(proof.path, String(lease.nonce), { mode: 0o600 })
+    } else if (proof?.path && proof?.nonce) writeFileSync(proof.path, String(proof.nonce), { mode: 0o600 })
     return () => {
       abort.abort()
       if (!HOSTED && last) sessionEnd(last, directory)
@@ -468,42 +475,68 @@ func servePluginGate(ctx context.Context, bin string, env []string, req agent.Ru
 	if err != nil {
 		return "", "", nil, fmt.Errorf("opencode plugin gate: %w", err)
 	}
+	g, err := startServe(ctx, ctx, env, func(sctx context.Context, argv, env []string) (*exec.Cmd, *retry.TailBuffer) {
+		return agent.ChildCmd(sctx, bin, argv, env, dir, "", req.KeepEnv, true)
+	})
+	if err != nil {
+		return "", "", nil, err
+	}
+	stop = func() {
+		g.stop()
+		_ = os.Remove(proof.path) // a later location's setup may write it again
+	}
+	if err = loadLocation(ctx, g.base, g.password, dir); err == nil {
+		err = awaitProof(ctx, proof, g.loadFail)
+	}
+	if err != nil {
+		stop()
+		return "", "", nil, agent.ChildErr(ctx, "opencode plugin gate", err, g.tail)
+	}
+	return g.base, g.password, stop, nil
+}
+
+// serveProc is one running `opencode serve`: its base URL, Basic-auth password and load-failure watch; stop kills it.
+type serveProc struct {
+	base, password string
+	loadFail       *loadFailWatch
+	tail           *retry.TailBuffer
+	exited         <-chan struct{}
+	stop           func()
+}
+
+// startServe runs `opencode serve` (mk builds it; it lives as long as life) and waits on ctx for its listen line.
+func startServe(ctx, life context.Context, env []string, mk func(context.Context, []string, []string) (*exec.Cmd, *retry.TailBuffer)) (*serveProc, error) {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
-		return "", "", nil, fmt.Errorf("opencode plugin gate: %w", err)
+		return nil, fmt.Errorf("opencode plugin gate: %w", err)
 	}
-	password = hex.EncodeToString(b)
-	sctx, cancel := context.WithCancel(ctx)
+	password := hex.EncodeToString(b)
+	sctx, cancel := context.WithCancel(life)
 	argv := []string{"serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs", "--log-level", "warn"}
-	cmd, tail := agent.ChildCmd(sctx, bin, argv, append(slices.Clone(env), opencodeServerPasswordEnv+"="+password), dir, "", req.KeepEnv, true)
+	cmd, tail := mk(sctx, argv, append(slices.Clone(env), opencodeServerPasswordEnv+"="+password))
 	lw := &listenWriter{url: make(chan string, 1)}
 	cmd.Stdout = lw
 	loadFail := &loadFailWatch{}
 	cmd.Stderr = io.MultiWriter(cmd.Stderr, loadFail)
 	if err := cmd.Start(); err != nil {
 		cancel()
-		return "", "", nil, fmt.Errorf("opencode plugin gate: %w", err)
+		return nil, fmt.Errorf("opencode plugin gate: %w", err)
 	}
 	exited := make(chan struct{})
 	go func() {
 		_ = cmd.Wait() // a gate failure reports serve's stderr tail instead
 		close(exited)
 	}()
-	stop = func() {
+	s := &serveProc{password: password, loadFail: loadFail, tail: tail, exited: exited, stop: func() {
 		cancel()
 		<-exited
-		_ = os.Remove(proof.path) // a later location's setup may write it again
+	}}
+	var err error
+	if s.base, err = awaitListen(ctx, lw.url, exited); err != nil {
+		s.stop()
+		return nil, agent.ChildErr(ctx, "opencode plugin gate", err, tail)
 	}
-	if base, err = awaitListen(sctx, lw.url, exited); err == nil {
-		if err = loadLocation(sctx, base, password, dir); err == nil {
-			err = awaitProof(sctx, proof, loadFail)
-		}
-	}
-	if err != nil {
-		stop()
-		return "", "", nil, agent.ChildErr(ctx, "opencode plugin gate", err, tail)
-	}
-	return base, password, stop, nil
+	return s, nil
 }
 
 // gateDir is the run's directory as `opencode run` resolves it (getcwd: symlinks resolved), so both hit one location.
@@ -576,22 +609,26 @@ var loopbackClient = &http.Client{Transport: &http.Transport{Proxy: nil}}
 
 // loadLocation asks serve for dir's agents, which loads that location and starts its plugin setup (async in V2).
 func loadLocation(ctx context.Context, base, password, dir string) error {
+	return serveCall(ctx, http.MethodGet, base+"/api/agent?"+url.Values{"location[directory]": {dir}}.Encode(), password)
+}
+
+// serveCall sends one Basic-auth request to serve within pluginGateTimeout; a non-2xx answer is an error.
+func serveCall(ctx context.Context, method, target, password string) error {
 	ctx, cancel := context.WithTimeout(ctx, pluginGateTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		base+"/api/agent?"+url.Values{"location[directory]": {dir}}.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, method, target, nil)
 	if err != nil {
 		return err
 	}
 	req.SetBasicAuth("opencode", password)
 	resp, err := loopbackClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("opencode serve: load location: %w", err)
+		return fmt.Errorf("opencode serve: %s %s: %w", method, req.URL.Path, err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("opencode serve: load location: %s", resp.Status)
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("opencode serve: %s %s: %s", method, req.URL.Path, resp.Status)
 	}
 	return nil
 }
@@ -630,10 +667,18 @@ func (w *loadFailWatch) failed() bool {
 
 // awaitProof polls for the proof up to pluginGateTimeout (a logged load failure ends it early), then verifies it.
 func awaitProof(ctx context.Context, proof pluginProof, watch *loadFailWatch) error {
+	if err := pollProof(ctx, proof.path, watch); err != nil {
+		return err
+	}
+	return proof.verify()
+}
+
+// pollProof waits until path exists, a load failure is logged or pluginGateTimeout passes; only ctx's end errors.
+func pollProof(ctx context.Context, path string, watch *loadFailWatch) error {
 	deadline := time.Now().Add(pluginGateTimeout)
 	for time.Now().Before(deadline) {
-		if _, err := os.Stat(proof.path); err == nil || watch.failed() {
-			break
+		if _, err := os.Stat(path); err == nil || watch.failed() {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -641,7 +686,7 @@ func awaitProof(ctx context.Context, proof pluginProof, watch *loadFailWatch) er
 		case <-time.After(pluginProofPoll):
 		}
 	}
-	return proof.verify()
+	return nil
 }
 
 // serverArgv swaps a V2 run's --standalone for --server base, so the run attaches to the gated server.
