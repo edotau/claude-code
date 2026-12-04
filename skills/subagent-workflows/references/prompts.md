@@ -96,7 +96,7 @@ No style review. Return SPEC_COMPLIANT with brief evidence, or SPEC_ISSUES with 
 Run `claude-code review loop --base <b> --head <h> --author-family <family>`: fresh reviewers of the other
 families, a ledger of findings and a verdict. Do not attach the implementer's report.
 Only issues this change introduced. Return SHIP | FIX REQUIRED | BLOCK first, then CRITICAL / HIGH / MEDIUM / LOW
-findings with file:line and a fix (`skills/review-loop/SKILL.md`).
+findings with file:line and a fix (`skills/evaluate-code/SKILL.md`).
 ```
 
 ### Plan reviewer

@@ -3,7 +3,7 @@ name: simplify
 description: >-
   Review changed code for reuse, simplification, efficiency and altitude, then apply the fixes you can show are
   safe. Use for "/simplify", "simplify this", "clean up the diff", "tighten before commit". Not for code review;
-  use review-loop for that.
+  use evaluate-code for that.
 argument-hint: "[focus on <area>] [paths...|--base <ref>]"
 schema: 1
 writes:
@@ -20,7 +20,7 @@ metadata:
 # Simplify
 
 Review what changed, then apply only the fixes you can show are safe. The review loop's first round runs this
-skill on the lane diff (`skills/review-loop/SKILL.md`); its apply rules are the Gate section below.
+skill on the lane diff (`skills/evaluate-code/SKILL.md`); its apply rules are the Gate section below.
 
 ## Phase 1 - Scope
 

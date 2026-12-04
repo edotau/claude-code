@@ -1,7 +1,7 @@
 # Go Design and Spec Review
 
-Use on a Go design doc, plan or RFC before implementation. For reviewing code, use review-loop
-(`skills/review-loop/SKILL.md`); project layout rules win over the generic checks here.
+Use on a Go design doc, plan or RFC before implementation. For reviewing code, use evaluate-code
+(`skills/evaluate-code/SKILL.md`); project layout rules win over the generic checks here.
 
 ## Before reviewing
 

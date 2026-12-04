@@ -22,7 +22,7 @@ behavior proof.
    packages. It reports and exits 0 unless you add `--exit-code`.
 4. **LIVE CHECK:** run each changed CLI verb, flow or route on real input. Add a negative control, an input that must
    fail, when the change guards something. Say "not applicable" for a docs-only change.
-5. **REVIEW LOOP:** `skills/review-loop/SKILL.md` over the lane diff (`claude-code review diff <base>..<head>`
+5. **REVIEW LOOP:** `skills/evaluate-code/SKILL.md` over the lane diff (`claude-code review diff <base>..<head>`
    assembles it); resolve findings at or above the fix bar in `rules/quality.md` → Completion.
 
 ## Gate loop

@@ -19,7 +19,7 @@ scope: find -> merge findings -> re-derive blind -> fix -> cheap checks
 ```
 
 A workflow skill's typed stages run this in one engine (`internal/flow/workflow`): each stage names what it needs,
-what it owns and how its output is checked (`skills/review-loop/SKILL.md` is a worked example).
+what it owns and how its output is checked (`skills/evaluate-code/SKILL.md` is a worked example).
 
 ### Fan-out / fan-in
 

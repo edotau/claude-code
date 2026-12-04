@@ -176,13 +176,13 @@
       "scope": "global",
       "priority": 95
     },
-    "skills/review-loop/SKILL.md": {
+    "skills/evaluate-code/SKILL.md": {
       "tier": "recall",
       "scope": "global",
       "priority": 80,
       "paths": [
         "internal/flow/review/**",
-        "skills/review-loop/**",
+        "skills/evaluate-code/**",
         "commands/review.md"
       ]
     },
