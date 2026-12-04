@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/platform/httpx"
 )
 
 // Listing limits: a response larger than maxListingBytes or more pages than maxListingPages is refused.
@@ -46,9 +47,7 @@ func FetchDatabricksServing(
 	if err != nil {
 		return nil, err
 	}
-	if client == nil {
-		client = http.DefaultClient
-	}
+	client = httpx.WithSameOriginRedirects(client)
 	var models []reach.ServedModel
 	pageToken := ""
 	for range maxListingPages {
@@ -76,10 +75,10 @@ func servingURL(host string) (*url.URL, error) {
 	}
 	u, err := url.Parse(host)
 	if err != nil {
-		return nil, fmt.Errorf("list databricks serving endpoints: parse host: %w", err)
+		return nil, errors.New("list databricks serving endpoints: invalid host")
 	}
 	if u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return nil, fmt.Errorf("list databricks serving endpoints: host %q needs an http(s) origin", u.Redacted())
+		return nil, errors.New("list databricks serving endpoints: host needs an http(s) origin")
 	}
 	path := strings.TrimRight(u.Path, "/") + "/api/2.0/serving-endpoints"
 	return &url.URL{Scheme: u.Scheme, Host: u.Host, Path: path}, nil
@@ -94,7 +93,7 @@ func fetchDatabricksPage(
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return dbxListing{}, fmt.Errorf("list databricks serving endpoints: %w", err)
+		return dbxListing{}, errors.New("list databricks serving endpoints: invalid endpoint")
 	}
 	req.Header.Set("Accept", "application/json")
 	if token != "" {
@@ -102,7 +101,7 @@ func fetchDatabricksPage(
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return dbxListing{}, dbxError(ClassifyTransport(err), "list serving endpoints", err)
+		return dbxListing{}, dbxError(ClassifyTransport(err), "list serving endpoints", httpx.SafeError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -126,14 +125,14 @@ func listingStatusError(resp *http.Response) error {
 func decodeListing(body io.Reader) (dbxListing, error) {
 	raw, err := io.ReadAll(io.LimitReader(body, maxListingBytes+1))
 	if err != nil {
-		return dbxListing{}, dbxError(ClassifyTransport(err), "read listing", err)
+		return dbxListing{}, dbxError(ClassifyTransport(err), "read listing", httpx.SafeError(err))
 	}
 	if len(raw) > maxListingBytes {
 		return dbxListing{}, fmt.Errorf("list databricks serving endpoints: response exceeds %d bytes", maxListingBytes)
 	}
 	var page dbxListing
 	if err := json.Unmarshal(raw, &page); err != nil {
-		return dbxListing{}, dbxError(status.ErrSchema, "decode listing", err)
+		return dbxListing{}, dbxError(status.ErrSchema, "invalid JSON listing", nil)
 	}
 	return page, nil
 }

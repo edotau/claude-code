@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
@@ -32,14 +34,13 @@ func (in m2mInputs) bind() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// tokenReply is the OAuth2 token endpoint response; the error fields carry no secret.
+// Error descriptions are deliberately not decoded because token endpoints may echo submitted credentials.
 type tokenReply struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int64  `json:"expires_in"`
 	Error        string `json:"error"`
-	ErrorDesc    string `json:"error_description"`
 }
 
 // m2m mints a service-principal token once per login and serves it until expiry minus skew.
@@ -115,7 +116,7 @@ func (a *Acquirer) postToken(
 ) (tokenReply, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return tokenReply{}, fmt.Errorf("build token request: %w", err)
+		return tokenReply{}, errors.New("build token request: invalid endpoint")
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
@@ -124,23 +125,23 @@ func (a *Acquirer) postToken(
 	}
 	resp, err := a.http.Do(req)
 	if err != nil {
-		return tokenReply{}, fmt.Errorf("token endpoint %s: %w", req.URL.Host, err)
+		return tokenReply{}, fmt.Errorf("token endpoint: %w", httpx.SafeError(err))
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenBody))
 	if err != nil {
-		return tokenReply{}, fmt.Errorf("token endpoint %s: read reply: %w", req.URL.Host, err)
+		return tokenReply{}, fmt.Errorf("token endpoint: read reply: %w", httpx.SafeError(err))
 	}
 	var reply tokenReply
 	// A non-JSON body is described by its status alone, so an echoed secret never reaches an error.
 	decodeErr := json.Unmarshal(body, &reply)
 	if resp.StatusCode != http.StatusOK || reply.Error != "" {
 		return tokenReply{}, &TokenEndpointError{
-			Host: req.URL.Host, Status: resp.StatusCode, Code: reply.Error, Desc: reply.ErrorDesc,
+			Host: req.URL.Host, Status: resp.StatusCode, Code: oauthErrorCode(reply.Error),
 		}
 	}
 	if decodeErr != nil || reply.AccessToken == "" {
-		return tokenReply{}, fmt.Errorf("token endpoint %s: reply holds no access_token", req.URL.Host)
+		return tokenReply{}, errors.New("token endpoint: reply holds no access_token")
 	}
 	return reply, nil
 }
@@ -150,18 +151,23 @@ type TokenEndpointError struct {
 	Host   string
 	Status int
 	Code   string
-	Desc   string
 }
 
 func (e *TokenEndpointError) Error() string {
-	text := fmt.Sprintf("token endpoint %s: HTTP %d", e.Host, e.Status)
-	if e.Code != "" {
-		text += " " + e.Code
-	}
-	if e.Desc != "" {
-		text += ": " + e.Desc
+	text := fmt.Sprintf("token endpoint: HTTP %d", e.Status)
+	if code := oauthErrorCode(e.Code); code != "" {
+		text += " " + code
 	}
 	return text
+}
+
+func oauthErrorCode(code string) string {
+	switch code {
+	case "invalid_request", "invalid_client", "invalid_grant", "unauthorized_client",
+		"unsupported_grant_type", "invalid_scope", "access_denied", "server_error", "temporarily_unavailable":
+		return code
+	}
+	return ""
 }
 
 // expiry turns expires_in into a time; a reply without one is treated as short-lived, not eternal.

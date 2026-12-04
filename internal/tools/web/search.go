@@ -101,7 +101,7 @@ func (c *Client) Search(ctx context.Context, req SearchRequest) (SearchResponse,
 	}
 	resp, err := c.httpClient().Do(httpReq)
 	if err != nil {
-		return SearchResponse{}, fmt.Errorf("tavily search request: %w", err)
+		return SearchResponse{}, fmt.Errorf("tavily search request: %w", httpx.SafeError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	return decodeSearchResponse(resp, query)
@@ -140,7 +140,7 @@ func (c *Client) newHTTPRequest(ctx context.Context, body []byte) (*http.Request
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("build search request: %w", err)
+		return nil, errors.New("build search request: invalid endpoint")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -150,7 +150,7 @@ func (c *Client) newHTTPRequest(ctx context.Context, body []byte) (*http.Request
 
 func (c *Client) httpClient() *http.Client {
 	if c.HTTP != nil {
-		return c.HTTP
+		return httpx.WithSameOriginRedirects(c.HTTP)
 	}
 	return httpx.NewClient(httpx.Options{Timeout: defaultSearchTimeout})
 }
@@ -158,18 +158,14 @@ func (c *Client) httpClient() *http.Client {
 func decodeSearchResponse(resp *http.Response, fallbackQuery string) (SearchResponse, error) {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, DefaultMaxBytes))
 	if err != nil {
-		return SearchResponse{}, fmt.Errorf("read search response: %w", err)
+		return SearchResponse{}, fmt.Errorf("read search response: %w", httpx.SafeError(err))
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		snippet := strings.TrimSpace(string(raw))
-		if len(snippet) > 256 {
-			snippet = snippet[:256]
-		}
-		return SearchResponse{}, fmt.Errorf("tavily search status %d: %s", resp.StatusCode, snippet)
+		return SearchResponse{}, fmt.Errorf("tavily search status %d: %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	var out SearchResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return SearchResponse{}, fmt.Errorf("decode search response: %w", err)
+		return SearchResponse{}, errors.New("decode search response: invalid JSON response")
 	}
 	if out.Query == "" {
 		out.Query = fallbackQuery

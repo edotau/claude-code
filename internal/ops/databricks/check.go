@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -142,14 +143,32 @@ func classifyAuthError(err error) AuthStatus {
 		return AuthStatus{
 			Configured: true,
 			Health:     reach.HealthNeedsLogin,
-			Error:      err.Error(),
+			Error:      auth.ErrNeedsLogin.Error(),
 		}
 	}
 	return AuthStatus{
 		Configured: true,
 		Health:     reach.HealthError,
-		Error:      err.Error(),
+		Error:      checkError(err),
 	}
+}
+
+// Reports expose only typed status labels because arbitrary acquisition errors can contain credential-bearing URLs.
+func checkError(err error) string {
+	if tokenErr, ok := errors.AsType[*auth.TokenEndpointError](err); ok {
+		return tokenErr.Error()
+	}
+	if reachErr, ok := errors.AsType[*inventory.ReachError](err); ok && reachErr.StatusCode != 0 {
+		return fmt.Sprintf("serving endpoints: HTTP %d %s", reachErr.StatusCode, http.StatusText(reachErr.StatusCode))
+	}
+	if errors.Is(err, context.Canceled) {
+		return "check canceled"
+	}
+	var timeout interface{ Timeout() bool }
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &timeout) && timeout.Timeout() {
+		return "check timed out"
+	}
+	return "credential or serving endpoint check failed"
 }
 
 func selectBearer(
@@ -199,7 +218,7 @@ func populateServing(
 	models, err := inventory.FetchDatabricksServing(ctx, nil, host, bearer)
 	if err != nil {
 		res.Health = reach.HealthError
-		res.Error = err.Error()
+		res.Error = checkError(err)
 		applyCachedModels(res, servedCache, now)
 		return
 	}

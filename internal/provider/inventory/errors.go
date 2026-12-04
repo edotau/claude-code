@@ -62,13 +62,13 @@ func (e *ReachError) Error() string {
 // Unwrap exposes the underlying cause to errors.Is and errors.As.
 func (e *ReachError) Unwrap() error { return e.Cause }
 
-// NewHTTPError classifies an HTTP response into a ReachError; body is summarized, never echoed in full.
+// Response bodies refine classification only; public messages use fixed HTTP labels, never upstream text.
 func NewHTTPError(statusCode int, body []byte, retryAfterHeader string, now time.Time) *ReachError {
 	return &ReachError{
 		Kind:       ClassifyHTTP(statusCode, body, retryAfterHeader),
 		StatusCode: statusCode,
 		RetryAfter: ParseRetryAfter(retryAfterHeader, now),
-		Message:    bodySummary(body),
+		Message:    http.StatusText(statusCode),
 	}
 }
 
@@ -212,17 +212,4 @@ func clampRetry(seconds float64) time.Duration {
 		return 0
 	}
 	return maxRetryAfter
-}
-
-// bodySummary keeps the first line of a response body, bounded, so errors stay readable and small.
-func bodySummary(body []byte) string {
-	const limit = 300
-	text := strings.TrimSpace(string(body))
-	if line, _, ok := strings.Cut(text, "\n"); ok {
-		text = strings.TrimSpace(line)
-	}
-	if len(text) > limit {
-		text = strings.ToValidUTF8(text[:limit], "") + "…"
-	}
-	return text
 }

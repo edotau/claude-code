@@ -16,6 +16,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/redact"
+	"github.com/edotau/claude-code/internal/provider/auth"
 )
 
 // maxMaskBody matches the mask client's response bound.
@@ -51,7 +52,7 @@ func NewMaskServer(path string, secrets SecretSource) (*MaskServer, error) {
 // Path is the socket file.
 func (m *MaskServer) Path() string { return m.path }
 
-// Reload rebuilds the scrubber from every registered vault secret value; the values are never logged.
+// Reload adds current credential literals while retaining prior values for in-flight output across rotations.
 func (m *MaskServer) Reload(ctx context.Context) error {
 	if m.secrets == nil {
 		return nil
@@ -66,10 +67,14 @@ func (m *MaskServer) Reload(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("daemon: read secret %s: %w", name, err)
 		}
-		values = append(values, value)
+		values = append(values, auth.CredentialLiterals(value)...)
 	}
-	m.scrubber.Store(redact.NewScrubber(values...))
-	return nil
+	for {
+		previous := m.scrubber.Load()
+		if m.scrubber.CompareAndSwap(previous, previous.WithValues(values)) {
+			return nil
+		}
+	}
 }
 
 // Listen loads the secrets and binds the socket with mode 0600 inside a 0700 directory.
@@ -159,13 +164,22 @@ func (m *MaskServer) serveMask(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected {\"text\": string}", http.StatusBadRequest)
 		return
 	}
-	s := m.scrubber.Load()
+	text, masked := m.mask(r.Context(), *in.Text)
 	out := struct {
 		Text   string `json:"text"`
 		Masked int    `json:"masked"`
-	}{Text: s.String(*in.Text), Masked: s.MatchCount(*in.Text)}
+	}{Text: text, Masked: masked}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+func (m *MaskServer) mask(ctx context.Context, text string) (string, int) {
+	// Demand refresh avoids polling gaps; an unreadable vault must not return unmasked opaque tokens.
+	if err := m.Reload(ctx); err != nil {
+		return "[REDACTED]", 1
+	}
+	s := m.scrubber.Load()
+	return s.String(text), s.MatchCount(text)
 }
 
 // peerListener drops every connection whose peer uid differs from the daemon's.

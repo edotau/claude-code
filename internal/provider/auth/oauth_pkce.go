@@ -233,7 +233,7 @@ func (a *Acquirer) authorize(ctx context.Context, cfg OAuthConfig, open func(str
 	if err != nil {
 		return tokenReply{}, fmt.Errorf("generate oauth state: %w", err)
 	}
-	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.RedirectPort)))
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(cfg.RedirectPort)))
 	if err != nil {
 		return tokenReply{}, fmt.Errorf("listen for oauth callback: %w", err)
 	}
@@ -288,7 +288,8 @@ func serveCallback(listener net.Listener, state string) *callbackServer {
 		}
 		result := callbackResult{code: query.Get("code")}
 		if result.code == "" {
-			result.err = fmt.Errorf("authorization refused: %s", firstNonEmpty(query.Get("error"), "no code returned"))
+			code := firstNonEmpty(oauthErrorCode(query.Get("error")), "no code returned")
+			result.err = fmt.Errorf("authorization refused: %s", code)
 		}
 		select {
 		case results <- result:

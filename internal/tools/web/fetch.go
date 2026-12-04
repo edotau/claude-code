@@ -45,13 +45,13 @@ func Fetch(ctx context.Context, client *http.Client, rawURL string, maxBytes int
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
 	if err != nil {
-		return Page{}, fmt.Errorf("build fetch request: %w", err)
+		return Page{}, errors.New("build fetch request: invalid endpoint")
 	}
 	req.Header.Set("Accept", "text/html, text/plain, application/xhtml+xml, application/json;q=0.9, */*;q=0.1")
 
-	resp, err := client.Do(req)
+	resp, err := httpx.WithSameOriginRedirects(client).Do(req)
 	if err != nil {
-		return Page{}, fmt.Errorf("fetch %q: %w", parsed.String(), err)
+		return Page{}, fmt.Errorf("fetch request: %w", httpx.SafeError(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	return readFetchedPage(resp, parsed.String(), maxBytes)
@@ -64,11 +64,11 @@ func validateFetchURL(rawURL string) (*url.URL, error) {
 	}
 	parsed, err := url.Parse(trimmed)
 	if err != nil {
-		return nil, fmt.Errorf("parse url %q: %w", rawURL, err)
+		return nil, errors.New("parse fetch URL: invalid endpoint")
 	}
 	scheme := strings.ToLower(parsed.Scheme)
 	if (scheme != "http" && scheme != "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("unsupported url %q: requires http or https host", rawURL)
+		return nil, errors.New("fetch URL requires http or https host")
 	}
 	return parsed, nil
 }
@@ -83,7 +83,7 @@ func readFetchedPage(resp *http.Response, fallbackURL string, maxBytes int64) (P
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
-		return Page{}, fmt.Errorf("read response body: %w", err)
+		return Page{}, fmt.Errorf("read response body: %w", httpx.SafeError(err))
 	}
 	truncated := int64(len(raw)) > maxBytes
 	if truncated {
@@ -123,7 +123,7 @@ func parseAllowedContentType(header string) (string, error) {
 	if isAllowedMediaType(mediaType) {
 		return mediaType, nil
 	}
-	return mediaType, fmt.Errorf("unsupported content type %q", mediaType)
+	return mediaType, errors.New("unsupported response content type")
 }
 
 func isAllowedMediaType(mediaType string) bool {

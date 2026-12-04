@@ -102,7 +102,8 @@ func NewAcquirer(v *vault.Store, httpClient *http.Client) *Acquirer {
 		httpClient = httpx.NewClient(httpx.Options{Timeout: 30 * time.Second})
 	}
 	return &Acquirer{
-		vault: v, http: httpClient, cache: NewCache(v, DefaultSkew), now: time.Now, getenv: os.Getenv,
+		vault: v, http: httpx.WithSameOriginRedirects(httpClient), cache: NewCache(v, DefaultSkew),
+		now: time.Now, getenv: os.Getenv,
 		cfgPath: DatabricksConfigPath,
 	}
 }
