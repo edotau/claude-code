@@ -12,17 +12,15 @@ const (
 	KindLive          ServerKind = "live"           // a held agent session's socket
 	KindOpencode      ServerKind = "opencode"       // one opencode serve process: warm slot or cold per-run server
 	KindMCP           ServerKind = "mcp"            // a stdio MCP server the harness serves
-	KindPair          ServerKind = "pair"           // the pairing listener
-	KindEgress        ServerKind = "egress"         // an ssh SOCKS5 tunnel
 	KindOAuthCallback ServerKind = "oauth-callback" // a login's loopback callback
 	KindClip          ServerKind = "clip"           // the macOS clipboard bridge socket
 )
 
-// IsValid reports one of the ten values.
+// IsValid reports one of the eight values.
 func (k ServerKind) IsValid() bool {
 	switch k {
 	case KindProxy, KindProxyScope, KindMask, KindLive, KindOpencode,
-		KindMCP, KindPair, KindEgress, KindOAuthCallback, KindClip:
+		KindMCP, KindOAuthCallback, KindClip:
 		return true
 	}
 	return false
@@ -39,23 +37,15 @@ func (k ServerKind) Instance(instance string) ServerID {
 // LinkKind says how a client reaches a listener.
 type LinkKind string
 
-// Link kinds. Tailscale is the only transport between machines; no other is reserved.
+// Link kinds. Links between machines arrive with pairing; none is reserved here.
 const (
 	LinkLoopback LinkKind = "loopback" // TCP on 127.0.0.1 or ::1
 	LinkUnix     LinkKind = "unix"     // a socket file
 	LinkStdio    LinkKind = "stdio"    // the pipes of a spawned child
-	LinkTailnet  LinkKind = "tailnet"  // TCP on this node's tailnet addresses
-	LinkSSH      LinkKind = "ssh"      // a command's stdio carried by the system ssh
 )
 
-// IsValid reports one of the five values.
-func (k LinkKind) IsValid() bool {
-	switch k {
-	case LinkLoopback, LinkUnix, LinkStdio, LinkTailnet, LinkSSH:
-		return true
-	}
-	return false
-}
+// IsValid reports one of the three values.
+func (k LinkKind) IsValid() bool { return k == LinkLoopback || k == LinkUnix || k == LinkStdio }
 
 // Proto is the protocol spoken on a link.
 type Proto string
@@ -66,14 +56,13 @@ const (
 	ProtoHTTPSSE  Proto = "http+sse" // the same plus an event stream
 	ProtoNDJSON   Proto = "ndjson"   // one request line, then event lines
 	ProtoMCP      Proto = "mcp"      // JSON-RPC 2.0 as MCP
-	ProtoSOCKS5   Proto = "socks5"
 	ProtoOpencode Proto = "opencode" // opencode's REST plus its event stream
 )
 
-// IsValid reports one of the six values.
+// IsValid reports one of the five values.
 func (p Proto) IsValid() bool {
 	switch p {
-	case ProtoHTTP, ProtoHTTPSSE, ProtoNDJSON, ProtoMCP, ProtoSOCKS5, ProtoOpencode:
+	case ProtoHTTP, ProtoHTTPSSE, ProtoNDJSON, ProtoMCP, ProtoOpencode:
 		return true
 	}
 	return false
@@ -92,18 +81,14 @@ const (
 	AuthFileMode      AuthMethod = "file_mode"      // a 0600 socket in a 0700 directory
 	AuthBasicPassword AuthMethod = "basic_password" // a per-server random password
 	AuthParent        AuthMethod = "parent"         // whoever spawned the child
-	AuthSSHD          AuthMethod = "sshd"           // the far sshd authenticated the user
-	AuthTailnetWhois  AuthMethod = "tailnet_whois"  // whois on the remote address names a node and its user
-	AuthDeviceToken   AuthMethod = "device_token"   // a paired device's ccd_ token
-	AuthHostApproval  AuthMethod = "host_approval"  // the host approved this connection
 	AuthNone          AuthMethod = "none"
 )
 
-// IsValid reports one of the thirteen values.
+// IsValid reports one of the nine values.
 func (m AuthMethod) IsValid() bool {
 	switch m {
 	case AuthLoopbackHost, AuthRouterSecret, AuthSessionToken, AuthClientToken, AuthPeerUID, AuthFileMode,
-		AuthBasicPassword, AuthParent, AuthSSHD, AuthTailnetWhois, AuthDeviceToken, AuthHostApproval, AuthNone:
+		AuthBasicPassword, AuthParent, AuthNone:
 		return true
 	}
 	return false
