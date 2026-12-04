@@ -72,7 +72,7 @@ func runReviewer(ctx context.Context, r Reviewer, diff []byte, o ReviewOptions, 
 	}
 	parts := reviewPartsWithSpec(name, diff, o.Adversarial, o.Focus, o.Rubric, o.Spec, extra)
 	a := roundAttempt(ctx, name, parts, o, in)
-	run := reviewerRun{Agent: name, Model: a.model, Status: "completed", SameFamily: r.SameFamily}
+	run := reviewerRun{Agent: name, Model: a.model, Status: "completed", SameFamily: r.SameFamily, Partial: a.partial}
 	if a.ok {
 		return reviewReport{Run: run, Findings: a.fs, Usage: a.usage}
 	}
@@ -100,7 +100,7 @@ func failoverReviewer(ctx context.Context, r Reviewer, run reviewerRun, fs []qua
 			b := roundAttempt(ctx, next.Agent, nextParts, o, in)
 			usage = sumReviewUsage(usage, b.usage)
 			run.Agent, run.Model = next.Agent, cmp.Or(b.model, next.Model)
-			run.SameFamily = router.ReviewFamily(next.Agent, next.Model) == author
+			run.SameFamily, run.Partial = router.ReviewFamily(next.Agent, next.Model) == author, b.partial
 			fs = b.fs
 			if b.ok {
 				run.Status = "completed"
@@ -709,6 +709,14 @@ func reviewEffortArgs(agentName string) []string {
 	return nil
 }
 
+// reviewTimeout: agy prints only its final answer, so 180s cut off 166 gemini reviews with 0 bytes.
+func reviewTimeout(agentName string) string {
+	if strings.ToLower(strings.TrimSpace(agentName)) == agentid.Gemini {
+		return "600s"
+	}
+	return "180s"
+}
+
 func reviewArgsWithSpec(agentName string, diff []byte, adversarial, background bool, focus, rubric, model, spec string) ([]string, func(), error) {
 	dir, err := paths.EnsureDispatchDir()
 	if err != nil {
@@ -727,7 +735,7 @@ func reviewArgsWithSpec(agentName string, diff []byte, adversarial, background b
 		_ = os.Remove(f.Name()) // best-effort cleanup; the close error is already being returned
 		return nil, nil, err
 	}
-	args := []string{"--agent", agentName, "--fallback", route.FallbackAgents, "--attach", f.Name(), "--tools=false", "--timeout", "180s"} // 90s per retry arm; bounds runaway zero-tool reviews
+	args := []string{"--agent", agentName, "--fallback", route.FallbackAgents, "--attach", f.Name(), "--tools=false", "--timeout", reviewTimeout(agentName)} // bounds runaway zero-tool reviews
 	args = append(args, reviewEffortArgs(agentName)...)
 	if spec != "" {
 		args = append(args, "--attach", spec)

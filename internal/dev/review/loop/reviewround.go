@@ -45,6 +45,8 @@ type reviewerRun struct {
 	Retried bool   `json:"retried,omitempty"`
 	// SameFamily marks a review by the author's own model family (lower trust).
 	SameFamily bool `json:"sameFamily,omitempty"`
+	// Partial marks a reviewer cut off mid-answer whose findings lines were kept.
+	Partial bool `json:"partial,omitempty"`
 }
 
 type fixSpan struct {
@@ -796,6 +798,8 @@ type askTry struct {
 	model string
 	usage wire.Usage
 	ok    bool
+	// partial: the reviewer was cut off; fs holds only the findings it wrote before that.
+	partial bool
 }
 
 // attemptReport tries once and, when that fails or comes back unjudged, once more; then the run is "not run".
@@ -813,7 +817,7 @@ func attemptReport(name, label, who string, try func() askTry) reviewReport {
 		run.Status = "not run"
 		return reviewReport{Run: run, Usage: usage}
 	}
-	run.Model = a.model
+	run.Model, run.Partial = a.model, a.partial
 	return reviewReport{Run: run, Findings: a.fs, Usage: usage}
 }
 
@@ -829,7 +833,14 @@ func roundAttempt(ctx context.Context, name string, parts []part, o ReviewOption
 		env, usage, ok := roundPart(ctx, name, p.Diff, focus, o, in)
 		a.usage = sumReviewUsage(a.usage, usage)
 		if !ok {
-			return askTry{usage: a.usage}
+			fs := quality.ParseFindings(env.Answer) // a cut-off reviewer keeps the findings lines it wrote
+			if len(fs) == 0 {
+				return askTry{usage: a.usage}
+			}
+			a.partial = true
+			js = append(js, judged{Findings: fs, reviewVerdict: reduceFindingsFor(fs, true, o.Spec != "")})
+			a.model = cmp.Or(env.Model, a.model)
+			continue
 		}
 		j := envJudgedFor(env, o.Spec != "")
 		if j.Unjudged {
