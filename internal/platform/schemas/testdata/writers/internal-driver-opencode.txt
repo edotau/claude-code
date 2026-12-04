@@ -1,3 +1,4 @@
 internal/driver/opencode/hooks.go:Write	unversioned: log: opencode hook log, text lines
 internal/driver/opencode/hooks.go:trimLog	unversioned: log: opencode hook log trim to newest lines
 internal/driver/opencode/plugin.go:writePlugin	unversioned: foreign: generated opencode JS plugin, opencode-owned shape
+internal/driver/opencode/plugin.go:writePluginV2	unversioned: foreign: generated opencode V2 plugin dir (package.json+index.js), opencode-owned shape
