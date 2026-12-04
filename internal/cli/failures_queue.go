@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,13 +45,21 @@ func queueSweep(root string) {
 // gitTimeout bounds the worktree create the queue runs outside the background job.
 const gitTimeout = 30 * time.Second
 
-// fileLostDispatches files each lost dispatch record of the last day once, unless recs already hold it.
+// fileLostDispatches files each lost dispatch record written since the last scan once, unless recs already hold it.
 func fileLostDispatches(root string, recs []worktree.Failure) {
 	known := map[string]bool{}
 	for _, f := range recs {
 		known[f.ID] = true
 	}
-	for _, r := range agent.RecordsSince(time.Now().Add(-24 * time.Hour)) {
+	cursor, start := filepath.Join(root, "lost-cursor"), time.Now()
+	since := start.Add(-24 * time.Hour) // no cursor yet: the last day only, so a first scan does not flood the queue
+	if raw, err := os.ReadFile(cursor); err == nil {
+		if n, perr := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64); perr == nil {
+			since = time.Unix(0, n)
+		}
+	}
+	// reapLost rewrites a record when it turns lost, so its file mtime passes the cursor even for an old dispatch
+	for _, r := range agent.RecordsSince(since) {
 		subject := "dispatch_lost " + r.Agent + " " + r.ID
 		// an unattributed record has no repo to fix it in, so it is never queued
 		if r.Status != "lost" || r.Repo == "" || known[worktree.FailureID(worktree.FailDispatch, subject)] {
@@ -59,6 +68,7 @@ func fileLostDispatches(root string, recs []worktree.Failure) {
 		_, _ = worktree.ReportFailure(root, worktree.Failure{Kind: worktree.FailDispatch, Subject: subject,
 			Summary: r.Error, Repo: r.Repo, Log: filepath.Join(paths.DispatchDir(), r.ID+".json")})
 	}
+	_ = paths.AtomicWrite(cursor, []byte(strconv.FormatInt(start.UnixNano(), 10)), 0o600)
 }
 
 // startLane makes lane and starts its background job; preLaunch means no worker started.
@@ -132,10 +142,30 @@ func launchFailed(root string, f worktree.Failure, me, lane, dir string, preLaun
 	return helptext.Fail("failures claim --run: launch outcome unknown, lane %s kept and claim held: %v", dir, err)
 }
 
+// reserveFailure moves id from queued to running under a launch lock, so one launch attempt owns any rollback.
+func reserveFailure(root, id string) error {
+	return paths.WithFileLock(filepath.Join(root, "launch-"+id), func() error {
+		recs, err := worktree.ListFailures(root)
+		if err != nil {
+			return err
+		}
+		state := ""
+		for _, r := range recs {
+			if r.ID == id {
+				state = r.State
+			}
+		}
+		if state != worktree.JobQueued {
+			return fmt.Errorf("%s is %s, not queued (another launch took it)", id, state)
+		}
+		return worktree.SetFailureJob(root, id, worktree.JobRunning, "")
+	})
+}
+
 // runFailureJob claims f, makes a lane for it and starts the background job there, recording the job id.
 func runFailureJob(root string, f worktree.Failure, session string, dry bool) int {
 	brief, lane := queueBrief(f), "fail-"+f.ID
-	argv := []string{"agents", "ask", "--background", "--overlay", queueOverlay, "-"}
+	argv := []string{"agents", "ask", "--background", "--tools", "--overlay", queueOverlay, "-"}
 	if dry {
 		fmt.Printf("lane: claude-code worktree create %s\ncommand: claude-code %s  (cwd: the lane)\nbrief:\n%s", lane, strings.Join(argv, " "), brief)
 		return 0
@@ -150,6 +180,9 @@ func runFailureJob(root string, f worktree.Failure, session string, dry bool) in
 		}
 		fmt.Fprintf(os.Stderr, "held by %s\n", holder)
 		return helptext.ExitAuth
+	}
+	if err := reserveFailure(root, f.ID); err != nil {
+		return helptext.FailUsage("failures claim: %v", err)
 	}
 	dir, job, preLaunch, err := startLane(f.Repo, lane, brief, argv)
 	if err != nil {
