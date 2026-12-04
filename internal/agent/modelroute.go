@@ -617,6 +617,22 @@ func geminiGatewayServes(r *ModelRoute, p *providers.Provider, wire string) erro
 	return agentFamily(r, p)
 }
 
+// AgyGatewayDialect is resolve's verdict for agy on served id of gateway row p: gemini or openai, else the refusal.
+func AgyGatewayDialect(p *providers.Provider, id string, now time.Time) (string, error) {
+	if task, bad := nonChatEndpoint(p, id, now); bad {
+		return "", fmt.Errorf("%w: %s is not a chat endpoint (task %s)", ErrModelRoute, id, task)
+	}
+	wire, ok, why := providers.WireFor(p, id)
+	if !ok {
+		return "", fmt.Errorf("%w: %s", ErrModelRoute, why)
+	}
+	r := &ModelRoute{Agent: agentid.Gemini, Model: id, Dialect: wire}
+	if err := geminiGatewayServes(r, p, wire); err != nil {
+		return "", err
+	}
+	return r.Dialect, nil
+}
+
 // agyEffort refuses an effort agy does not offer for r.Model on its own sign-in, naming the accepted ones.
 func agyEffort(r *ModelRoute) error {
 	accepted := models.AcceptedEfforts(r.Agent, r.Model)

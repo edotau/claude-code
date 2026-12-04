@@ -303,16 +303,42 @@ func agyCheckGateway(p *providers.Provider, model string, env []string) error {
 // agyFlashLite is the model agy's flash-lite tier runs when the profile serves it.
 const agyFlashLite = "databricks-gemini-3-1-flash-lite"
 
-// agyServedGemini lists the READY Gemini endpoint names in p's fresh cached listing; nil when cold. A var for tests.
-var agyServedGemini = func(p *providers.Provider, now time.Time) []string {
+// AgyModel is one model agy can be asked for: Wire is genai or openai, Reason the refusal when Wire is empty.
+type AgyModel struct{ ID, Wire, Reason string }
+
+// AgyServedModel classifies served id on Databricks gateway row p with resolve's own check (agent.AgyGatewayDialect).
+func AgyServedModel(p *providers.Provider, id string, now time.Time) AgyModel {
+	d, err := agent.AgyGatewayDialect(p, id, now)
+	switch {
+	case err != nil:
+		return AgyModel{ID: id, Reason: strings.TrimPrefix(err.Error(), agent.ErrModelRoute.Error()+": ")}
+	case d == providers.ProtocolGemini:
+		return AgyModel{ID: id, Wire: "genai"}
+	}
+	return AgyModel{ID: id, Wire: "openai"}
+}
+
+// agyServed is every READY id in p's fresh cached listing, classified on all wires; nil when cold. A var for tests.
+var agyServed = func(p *providers.Provider, now time.Time) []AgyModel {
 	s, ok := served.Fresh(p.Name, now)
 	if !ok {
 		return nil
 	}
-	var out []string
+	var out []AgyModel
 	for _, m := range s.Models {
+		if m.IsReady() && !slices.ContainsFunc(out, func(a AgyModel) bool { return a.ID == m.ID }) {
+			out = append(out, AgyServedModel(p, m.ID, now))
+		}
+	}
+	return out
+}
+
+// agyServedGemini lists the accepted READY Gemini endpoint names in p's fresh cached listing; nil when cold.
+func agyServedGemini(p *providers.Provider, now time.Time) []string {
+	var out []string
+	for _, m := range agyServed(p, now) {
 		base, _, ok := agyGatewayBase(m.ID)
-		if ok && m.IsReady() && !slices.Contains(out, base) {
+		if ok && m.Wire != "" && !slices.Contains(out, base) {
 			out = append(out, base)
 		}
 	}
