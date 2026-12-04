@@ -130,8 +130,7 @@ func mainRef(ctx context.Context, s *lane.Store) string {
 	return "HEAD"
 }
 
-// DeleteLandedBranches deletes each branch on HEAD with `git branch -D`: -d tests mergedness against a set upstream,
-// not HEAD; -D still refuses a branch checked out in any worktree.
+// DeleteLandedBranches deletes each branch on HEAD with `git branch -d`, which re-checks merged and checked-out itself.
 func DeleteLandedBranches(ctx context.Context, mainDir string, branches []string) []string {
 	g := gitx.New(mainDir)
 	var deleted []string
@@ -139,7 +138,7 @@ func DeleteLandedBranches(ctx context.Context, mainDir string, branches []string
 		if ok, err := g.IsAncestor(ctx, "refs/heads/"+b, "HEAD"); err != nil || !ok {
 			continue
 		}
-		if _, err := g.Write(ctx, "branch", "-D", "--", b); err == nil {
+		if _, err := g.Write(ctx, "branch", "-d", "--", b); err == nil {
 			deleted = append(deleted, b)
 		}
 	}
