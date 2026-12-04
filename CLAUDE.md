@@ -1,0 +1,55 @@
+# CLAUDE.md
+
+Short index of the rebuilt `claude-code` harness (`github.com/edotau/claude-code`). It starts small and grows as each
+feature lands with its own edit-passed prompts. Architecture and the approved 14-layer layout live in [README.md](README.md)
+and [layers.toml](layers.toml); design records live in [plans/README.md](plans/README.md).
+
+## What this repo is
+
+Ground-up rebuild of `claude-code`: three Go binaries (`cmd/claude-code`, `cmd/harness-hook` <= 27 MiB, `cmd/rtkwrap`
+< 5 ms) across 14 strict downward layers (`0 platform` .. `13 cmd`), plus the prompts (`agents/`, `rules/`, `skills/`,
+`commands/`), TypeScript extensions (`mods/`), container assets (`container/`), and shared `memory/` bank.
+
+Current status: Feature 0 layout record committed; Feature 1 (`codegraph`) is built first.
+
+## Vocabulary
+
+- `agent` = vendor CLI (`claude`, `codex`, `copilot`, `gemini`, `opencode`); `pi` is a runner, never an agent.
+- `provider` = endpoint platform; `profile` = account; `model` = plain id with no route prefix.
+- `vault` = the single name for credential, env, and overlay storage (`store/vault`, `claude-code vault`); output
+  masking is `hooks/mask` on `platform/redact` and `doctor mask`.
+- `PLANS_DIR` / `PLAN_DRAFTS_DIR` = resolved in one place (`internal/platform/paths.ResolvePlans`); defaults
+  `<repo>/plans` and `state/drafts/`.
+
+## Hard rules
+
+1. **Greenfield code only:** never copy or port Go code from `/Users/edotau/.claude`; treat it as reference only.
+2. **Strict downward layers:** follow [layers.toml](layers.toml) (`0 platform` .. `13 cmd`), no duplicate directory or
+   file names, no stdlib-colliding package names, explicit constructor wiring only (no blank-import registration).
+3. **No safety gate and no new restrictions (R40):** there is no `safety` hook module; checks report and do not block,
+   deny, ask, or wait unless the owner makes an explicit exception.
+4. **Secrets live only in `state/vault.db` or a provider's `auth.command`:** never in plain files, `settings.json`,
+   commits, or logs.
+5. **Commit messages carry no AI-attribution footers.**
+6. **Build verification:** while building a feature, verify with `go build ./...`, `go vet ./...`,
+   `claude-code graph check` (report-only), and live checks on real input.
+
+## Working guidelines
+
+- Lead with the result; no filler, praise, or hyperbole. State exact file paths, commands, and observations.
+- Keep functions <= 50 lines, files <= 1200 lines, imports <= 25, nesting <= 4; one-line comments <= 120 chars
+  explaining why, invariants, or gotchas.
+- Edit in disjoint worktrees when running parallel lanes; root-shared files (`go.mod`, `go.sum`, `layers.toml`,
+  `README.md`, `Makefile`, `CLAUDE.md`, `internal/cli/root.go`) are owned by the root coordinator.
+- Every plan file in `plans/` uses `YYYY-MM-DD-<slug>.md` (drafts go under `state/drafts/`).
+
+## Commands
+
+| Task | Command |
+| --- | --- |
+| Build binaries | `make build` |
+| Vet packages | `make vet` |
+| Regenerate README structure | `make structure` |
+| Check README structure drift | `make structure-check` |
+| Report layer violations | `make graph-check` |
+| Check `plans/` naming & index | `make plans-check` |

@@ -1,0 +1,259 @@
+schema = 1
+module = "github.com/edotau/claude-code"
+tests  = "same"
+ignore = ["mods/**", "container/**", "plans/**", "memory/**", "state/**"]
+
+# Lowest first (ranks 0-13; matches plans/2026-12-04-directory-structure.md).
+# A layer may import any layer above it in this file, never one below it.
+# Layers omit `rank` to take prev+1 (starting at 0); `main-slim` sets `rank = 13`
+# so all three binaries share rank 13 while remaining isolated from one another.
+
+[[layer]]
+name     = "platform"
+dirs     = ["internal/platform/**", "internal/assets/**"]
+about    = "helpers and embedded data; standard library only; no internal imports"
+external = "std"
+  [[layer.sub]]
+  dir   = "internal/platform/fsx"
+  about = "atomic write, canonical path, tree walk"
+  [[layer.sub]]
+  dir   = "internal/platform/paths"
+  about = "config/state/repo paths, single PLANS_DIR and PLAN_DRAFTS_DIR resolver"
+  [[layer.sub]]
+  dir   = "internal/platform/proc"
+  about = "processes, process groups, peer uid, start time, env scrub"
+  [[layer.sub]]
+  dir   = "internal/platform/textx"
+  about = "text, frontmatter, tokenising, wrapping, secret-safe print"
+  [[layer.sub]]
+  dir   = "internal/platform/ansi"
+  about = "ANSI codes, tables, themes (rank 0 so lower layers never import cli)"
+  [[layer.sub]]
+  dir   = "internal/platform/parallel"
+  about = "bounded worker pool"
+  [[layer.sub]]
+  dir   = "internal/platform/httpx"
+  about = "shared HTTP client helpers and timeouts"
+  [[layer.sub]]
+  dir   = "internal/platform/redact"
+  about = "secret masking and redaction writers"
+  [[layer.sub]]
+  dir   = "internal/platform/shell"
+  about = "command lexer and word sets"
+  [[layer.sub]]
+  dir   = "internal/platform/host"
+  about = "clipboard, launchd plist helpers (OS-specific, stdlib only)"
+  [[layer.sub]]
+  dir   = "internal/assets"
+  about = "embedded data (defaults, templates, rule files)"
+
+[[layer]]
+name     = "core"
+dirs     = ["internal/core/**"]
+about    = "types and interfaces only; standard library only"
+within   = "free"
+external = "std"
+declares = ["type", "interface", "const", "method"]
+  [[layer.sub]]
+  dir   = "internal/core/graph"
+  about = "node, edge, layer, violation, query types"
+  [[layer.sub]]
+  dir   = "internal/core/ids"
+  about = "every named id type and its format"
+  [[layer.sub]]
+  dir   = "internal/core/status"
+  about = "one status vocabulary per kind"
+  [[layer.sub]]
+  dir   = "internal/core/route"
+  about = "Resolved route, wire, runner, tier, pool, fallback"
+  [[layer.sub]]
+  dir   = "internal/core/meter"
+  about = "Usage, Spend, Limit, Budget, Context"
+  [[layer.sub]]
+  dir   = "internal/core/orch"
+  about = "Run, Order, Stage, Step, Trace, Handback, Gate, Check"
+  [[layer.sub]]
+  dir   = "internal/core/reach"
+  about = "Reach, LoginState, RouteState, Inventory, Exposure"
+  [[layer.sub]]
+  dir   = "internal/core/capability"
+  about = "Capability, Kind, Access, ToolSpec"
+  [[layer.sub]]
+  dir   = "internal/core/memo"
+  about = "Entry, Note, LinkRef, Op, Batch, recall request and result"
+  [[layer.sub]]
+  dir   = "internal/core/event"
+  about = "stream event, envelope, hook input and decision types"
+  [[layer.sub]]
+  dir   = "internal/core/servers"
+  about = "ServerSpec, ServerRuntime, Endpoint, Lease"
+  [[layer.sub]]
+  dir   = "internal/core/loss"
+  about = "what a translation or a codec could not carry"
+
+[[layer]]
+name  = "store"
+dirs  = ["internal/store/**"]
+about = "persistence primitives: sqlite, statefile, vault, ledger"
+  [[layer.sub]]
+  dir   = "internal/store/sqlite"
+  about = "the one database helper"
+  [[layer.sub]]
+  dir   = "internal/store/statefile"
+  about = "versioned JSON and JSONL state files, schema registry"
+  [[layer.sub]]
+  dir   = "internal/store/vault"
+  about = "sealed secrets, overlays, agent records"
+  [[layer.sub]]
+  dir   = "internal/store/ledger"
+  about = "usage rows, holds, import cursors"
+
+[[layer]]
+name  = "observe"
+dirs  = ["internal/observe/**"]
+about = "measuring, never deciding: telemetry, price, budget, usageimport, audit"
+  [[layer.sub]]
+  dir   = "internal/observe/telemetry"
+  about = "hook and dispatch timings"
+  [[layer.sub]]
+  dir   = "internal/observe/price"
+  about = "price rows, lookup, cost"
+  [[layer.sub]]
+  dir   = "internal/observe/budget"
+  about = "reads limits from their homes and evaluates them"
+  [[layer.sub]]
+  dir   = "internal/observe/usageimport"
+  about = "one normaliser per vendor transcript, plus the wire one"
+  [[layer.sub]]
+  dir   = "internal/observe/audit"
+  about = "append-only audit log"
+
+[[layer]]
+name  = "provider"
+dirs  = ["internal/provider/**"]
+about = "who can be reached, and how: registry, auth, inventory, routing"
+  [[layer.sub]]
+  dir   = "internal/provider/registry"
+  about = "providers, profiles, auth types (defaults plus overlay)"
+  [[layer.sub]]
+  dir   = "internal/provider/auth"
+  about = "credential acquisition, token cache, session tokens"
+  [[layer.sub]]
+  dir   = "internal/provider/inventory"
+  about = "login state, served models, what is reachable now"
+  [[layer.sub]]
+  dir   = "internal/provider/routing"
+  about = "models, table, quota, slots, classify, pick"
+
+[[layer]]
+name  = "proxy"
+dirs  = ["internal/proxy/**"]
+about = "the model router: msg, dialect, upstream, ladder, builtin, team, session, daemon"
+  [[layer.sub]]
+  dir   = "internal/proxy/msg"
+  about = "neutral message model"
+  [[layer.sub]]
+  dir   = "internal/proxy/dialect"
+  about = "one codec per wire: anthropic, openai, responses, gemini"
+  [[layer.sub]]
+  dir   = "internal/proxy/upstream"
+  about = "caller, error classifier"
+  [[layer.sub]]
+  dir   = "internal/proxy/ladder"
+  about = "tries across hops"
+  [[layer.sub]]
+  dir   = "internal/proxy/builtin"
+  about = "tools the proxy runs itself"
+  [[layer.sub]]
+  dir   = "internal/proxy/daemon"
+  about = "the loopback listener and its lifecycle"
+
+[[layer]]
+name  = "tools"
+dirs  = ["internal/tools/*/**", "internal/bank/**"]
+about = "what agents and the harness use: codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank"
+  [[layer.sub]]
+  dir   = "internal/tools/codegraph"
+  about = "index, sync, queries, split, chunks"
+  [[layer.sub]]
+  dir   = "internal/tools/codegraph/extract"
+  about = "one extractor per language"
+  [[layer.sub]]
+  dir   = "internal/tools/codegraph/layers"
+  about = "rule file, check, tree and Mermaid rendering"
+  [[layer.sub]]
+  dir   = "internal/tools/codegraph/serve"
+  about = "MCP server over the query type"
+  [[layer.sub]]
+  dir   = "internal/tools/toolset"
+  about = "the capability list: defaults plus overlay, replace by id"
+  [[layer.sub]]
+  dir   = "internal/tools/vendorcfg"
+  about = "neutral Config, one codec per vendor, TOML/JSON/YAML"
+  [[layer.sub]]
+  dir   = "internal/tools/shellwrap"
+  about = "rewrite rules, decisions, the PATH shim"
+  [[layer.sub]]
+  dir   = "internal/tools/skilldoc"
+  about = "parse and validate SKILL.md, stage blocks, scenarios, lifecycle"
+  [[layer.sub]]
+  dir   = "internal/tools/instruction"
+  about = "rows, sections, selection, per-vendor bundle"
+  [[layer.sub]]
+  dir   = "internal/tools/mcp"
+  about = "MCP servers and clients"
+  [[layer.sub]]
+  dir   = "internal/tools/web"
+  about = "search and fetch"
+  [[layer.sub]]
+  dir   = "internal/tools/browser"
+  about = "browser detection, setup, device hosts, WSL bridge"
+  [[layer.sub]]
+  dir   = "internal/tools/pki"
+  about = "corporate CA bundle and egress TLS config"
+  [[layer.sub]]
+  dir   = "internal/bank"
+  about = "the code behind top-level memory/: notes, index, recall, jobs"
+
+[[layer]]
+name  = "driver"
+dirs  = ["internal/driver/*/**"]
+about = "unified Driver interface + one per vendor CLI or server"
+
+[[layer]]
+name  = "dispatch"
+dirs  = ["internal/dispatch/**"]
+about = "one dispatch: child environment, launch, live socket, takeover, envelope, contract, tree"
+
+[[layer]]
+name  = "flow"
+dirs  = ["internal/flow/**"]
+about = "orders, stages, gates, plans, lanes, merge train, review loop"
+
+[[layer]]
+name  = "hooks"
+dirs  = ["internal/hooks/**"]
+about = "hook core and modules (rewrite, guide, remember, spawn, filing, claims, mask); no safety gate"
+
+[[layer]]
+name  = "ops"
+dirs  = ["internal/ops/**", "internal/pair/**"]
+about = "doctor, setup, configure, install, usage reports, statusline, editor sync; pair (nice to have)"
+
+[[layer]]
+name  = "cli"
+dirs  = ["internal/cli/**"]
+about = "verb table, flag parsing, interactive menu and TUI only"
+
+[[layer]]
+name  = "main"
+dirs  = ["cmd/claude-code/**"]
+about = "full CLI func main only"
+reach = "next-lower"
+
+[[layer]]
+name  = "main-slim"
+rank  = 13
+dirs  = ["cmd/harness-hook/**", "cmd/rtkwrap/**"]
+about = "slim standalone binaries (.hookd <= 27 MiB, .rtkwrap < 5 ms) that never link cli or vendor SDKs"
+reach = "any-lower"

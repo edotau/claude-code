@@ -1,0 +1,4 @@
+# Build outputs and untracked local state
+bin/
+state/
+.DS_Store
