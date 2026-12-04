@@ -67,6 +67,7 @@ type Result struct {
 	Completion subagents.Completion `json:"completion"`
 	Hop        int                  `json:"hop"` // 1-based hop whose outcome is the record's
 	Tries      []HopTry             `json:"tries"`
+	Unusual    TakeoverNote         `json:"unusual,omitempty"` // set by Takeover only
 }
 
 // dispatchRun holds the state of one Run call.
