@@ -4,7 +4,6 @@ import (
 	"context"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -45,7 +44,7 @@ func runConfigureVSCodeModels(ctx context.Context, streams IO) int {
 		return failRuntime(streams, "configure vscode --models", err)
 	}
 	addr := resolveVSCodeProxyAddr(ctx)
-	cat, _ := models.LoadJSON(assets.RoutingDefaults())
+	cat, _ := loadModelCatalog(env.store)
 	out := vscodeModelsResponse{Profiles: make([]vscodeProfileModels, 0, len(report.Checks))}
 	for _, ch := range report.Checks {
 		rows := buildVSCodeProfileModels(ch.Models, cat)
@@ -65,7 +64,7 @@ func runConfigureVSCodeModels(ctx context.Context, streams IO) int {
 
 func resolveVSCodeProxyAddr(ctx context.Context) string {
 	life := &daemon.Lifecycle{StateDir: paths.StateDir()}
-	if st, err := life.Status(ctx); err == nil && st.Health != nil && st.Health.Addr != "" {
+	if st, err := life.Status(ctx); err == nil && st.Healthy && st.Health != nil && st.Health.Addr != "" {
 		return st.Health.Addr
 	}
 	return defaultProxyAddr
@@ -77,15 +76,14 @@ func buildVSCodeProfileModels(served []reach.ServedModel, cat *models.Catalog) [
 		if !m.Ready {
 			continue
 		}
-		wire := string(m.Wire)
-		wirePath := vscodeWirePath(wire)
+		wirePath := vscodeWirePath(m.Wire)
 		if wirePath == "" {
 			continue
 		}
 		id := string(m.ID)
 		plain := strings.TrimPrefix(id, "databricks-")
 		rec := vscodeModelRecord{
-			ModelID: id, Name: plain, Wire: wire, Path: wirePath, ToolCalling: true,
+			ModelID: id, Name: plain, Wire: string(m.Wire), Path: wirePath, ToolCalling: true,
 			Vision: isVisionFamily(m.Family),
 		}
 		if cat != nil {
@@ -108,13 +106,13 @@ func isVisionFamily(family string) bool {
 	}
 }
 
-func vscodeWirePath(wire string) string {
-	switch strings.ToLower(strings.TrimSpace(wire)) {
-	case "anthropic":
+func vscodeWirePath(wire route.Wire) string {
+	switch wire {
+	case route.WireAnthropic:
 		return "/v1/messages"
-	case "openai":
+	case route.WireOpenAI:
 		return "/v1/chat/completions"
-	case "responses":
+	case route.WireResponses:
 		return "/v1/responses"
 	default:
 		return ""

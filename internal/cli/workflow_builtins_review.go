@@ -142,9 +142,9 @@ func selectScopeReviewers(explicit []string, author string, want int) []string {
 		cands = []string{"gpt", "gemini", "claude"}
 	}
 	var out []string
-	normAuthor := strings.ToLower(strings.TrimSpace(author))
+	normAuthor := loop.NormalizeFamily(author)
 	for _, f := range cands {
-		nf := strings.ToLower(strings.TrimSpace(f))
+		nf := loop.NormalizeFamily(f)
 		if nf == "" || nf == normAuthor {
 			continue
 		}
@@ -174,11 +174,15 @@ func runReviewTriageBuiltin(_ context.Context, in reviewTriageIn) (reviewTriageO
 	return reviewTriageOut{Verdict: verdict, Findings: triaged, OpenCount: open, Stop: stop}, nil
 }
 
+func isOpenFinding(f subagents.Finding) bool {
+	return f.Resolution == "" || f.Resolution == status.ResolutionOpen
+}
+
 func verdictFromFindings(findings []subagents.Finding, bar status.Severity) (string, int) {
 	open := 0
 	hasCritical := false
 	for _, f := range findings {
-		if f.Resolution != "" && f.Resolution != status.ResolutionOpen {
+		if !isOpenFinding(f) {
 			continue
 		}
 		if f.Severity.AtLeast(bar) {
@@ -189,12 +193,12 @@ func verdictFromFindings(findings []subagents.Finding, bar status.Severity) (str
 		}
 	}
 	if hasCritical {
-		return "BLOCK", open
+		return string(status.ReviewBlock), open
 	}
 	if open > 0 {
-		return "FIX_REQUIRED", open
+		return string(status.ReviewFixRequired), open
 	}
-	return "SHIP", 0
+	return string(status.ReviewShip), 0
 }
 
 func runReviewStampBuiltin(ctx context.Context, in reviewStampIn) (reviewStampOut, error) {
@@ -244,7 +248,7 @@ func buildReviewRunOut(review subagents.Review) reviewRunOut {
 		out.Verdict = string(last.Verdict)
 		out.Findings = nonNilSlice(last.Findings)
 		for _, f := range last.Findings {
-			if f.Resolution == status.ResolutionOpen && f.Severity.AtLeast(review.Bar) {
+			if isOpenFinding(f) && f.Severity.AtLeast(review.Bar) {
 				out.OpenCount++
 			}
 		}

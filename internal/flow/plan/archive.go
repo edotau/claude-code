@@ -27,7 +27,10 @@ func IsCompletelyTicked(src []byte) (int, bool) {
 		return doneBoxes, false
 	}
 	doc, err := Parse("plan.md", src)
-	if err == nil && len(doc.Tasks) > 0 {
+	if err != nil {
+		return doneBoxes, false
+	}
+	if len(doc.Tasks) > 0 {
 		doneTasks := 0
 		for _, t := range doc.Tasks {
 			st := normalizeStatus(t.Status)
@@ -42,14 +45,17 @@ func IsCompletelyTicked(src []byte) (int, bool) {
 }
 
 func countCheckboxes(raw string) (open, done int) {
-	inFence := false
+	marker := ""
 	for line := range strings.SplitSeq(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") {
-			inFence = !inFence
+		if marker != "" {
+			if m, rest := fence(trimmed); len(m) >= len(marker) && m[0] == marker[0] && rest == "" {
+				marker = ""
+			}
 			continue
 		}
-		if inFence {
+		if m, _ := fence(trimmed); m != "" {
+			marker = m
 			continue
 		}
 		m := checkbox.FindStringSubmatch(line)
@@ -76,24 +82,60 @@ func ArchiveFile(path string) (string, error) {
 	if err := os.MkdirAll(archiveDir, 0o755); err != nil {
 		return "", fmt.Errorf("create plan archive dir: %w", err)
 	}
-	dest := uniqueArchiveDest(archiveDir, filepath.Base(clean))
+	dest, err := uniqueArchiveDest(archiveDir, filepath.Base(clean))
+	if err != nil {
+		return "", err
+	}
 	if err := os.Rename(clean, dest); err != nil {
 		return "", fmt.Errorf("archive plan %q: %w", clean, err)
 	}
 	return dest, nil
 }
 
-func uniqueArchiveDest(dir, name string) string {
+// ArchiveSingle checks one plan file and archives it (or computes its archive destination on dry-run).
+func ArchiveSingle(path string, dryRun bool) (ArchiveEntry, bool, error) {
+	clean := filepath.Clean(path)
+	raw, err := os.ReadFile(clean)
+	if err != nil {
+		return ArchiveEntry{}, false, err
+	}
+	done, complete := IsCompletelyTicked(raw)
+	if !complete {
+		return ArchiveEntry{}, false, nil
+	}
+	archiveDir := filepath.Join(filepath.Dir(clean), ArchiveDirName)
+	dest, err := uniqueArchiveDest(archiveDir, filepath.Base(clean))
+	if err != nil {
+		return ArchiveEntry{}, false, err
+	}
+	if !dryRun {
+		dest, err = ArchiveFile(clean)
+		if err != nil {
+			return ArchiveEntry{}, false, err
+		}
+	}
+	return ArchiveEntry{From: clean, To: dest, Done: done, Archived: !dryRun}, true, nil
+}
+
+func uniqueArchiveDest(dir, name string) (string, error) {
 	dest := filepath.Join(dir, name)
-	if _, err := os.Stat(dest); os.IsNotExist(err) {
-		return dest
+	_, err := os.Stat(dest)
+	if os.IsNotExist(err) {
+		return dest, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("stat archive destination %q: %w", dest, err)
 	}
 	ext := filepath.Ext(name)
 	stem := strings.TrimSuffix(name, ext)
 	for i := 2; ; i++ {
 		cand := filepath.Join(dir, fmt.Sprintf("%s-%d%s", stem, i, ext))
-		if _, err := os.Stat(cand); os.IsNotExist(err) {
-			return cand
+		_, err := os.Stat(cand)
+		if os.IsNotExist(err) {
+			return cand, nil
+		}
+		if err != nil {
+			return "", fmt.Errorf("stat archive destination %q: %w", cand, err)
 		}
 	}
 }
@@ -139,7 +181,10 @@ func ArchiveCompleted(plansDir string, dryRun bool) ([]ArchiveEntry, error) {
 		if !complete {
 			continue
 		}
-		dest := filepath.Join(plansDir, ArchiveDirName, name)
+		dest, err := uniqueArchiveDest(filepath.Join(plansDir, ArchiveDirName), name)
+		if err != nil {
+			return out, err
+		}
 		if !dryRun {
 			dest, err = ArchiveFile(src)
 			if err != nil {

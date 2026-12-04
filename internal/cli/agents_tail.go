@@ -3,15 +3,16 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 )
@@ -40,7 +41,11 @@ func runAgentsTail(ctx context.Context, args []string, streams IO) int {
 	if code := checkTextJSON(streams, "agents tail", nil, *format); code != -1 {
 		return code
 	}
-	path := filepath.Join(*dir, strings.TrimSpace(pos[0])+".events.jsonl")
+	id := ids.DispatchID(strings.TrimSpace(pos[0]))
+	if !id.IsValid() {
+		return failRuntime(streams, "agents tail", fmt.Errorf("invalid dispatch id %q", pos[0]))
+	}
+	path := dispatchexec.New(*dir, nil, nil).EventsPath(id)
 	if !*follow && !*followShort {
 		if _, err := os.Stat(path); err != nil {
 			return failRuntime(streams, "agents tail", fmt.Errorf("open events for %s: %w", pos[0], err))
@@ -72,7 +77,7 @@ func renderTailStream(streams IO, stream *dispatchexec.EventStream, asJSON bool)
 	if needNL {
 		_, _ = io.WriteString(streams.Out, "\n")
 	}
-	if err := stream.Wait(); err != nil && err != context.Canceled {
+	if err := stream.Wait(); err != nil && !errors.Is(err, context.Canceled) {
 		return failRuntime(streams, "agents tail", err)
 	}
 	return ExitOK

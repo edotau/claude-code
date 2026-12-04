@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -175,6 +176,9 @@ func NewChain(providers ...Searcher) *Chain {
 
 // Name reports the ordered chain of provider names.
 func (c *Chain) Name() string {
+	if c == nil {
+		return ""
+	}
 	names := make([]string, len(c.providers))
 	for i, p := range c.providers {
 		names[i] = p.Name()
@@ -243,10 +247,12 @@ func (c *CachedSearcher) Search(ctx context.Context, req SearchRequest) (SearchR
 		return c.base.Search(ctx, req)
 	}
 	key := string(keyBytes)
+	now := time.Now()
 	c.mu.Lock()
-	if hit, ok := c.entries[key]; ok && time.Now().Before(hit.expires) {
+	if hit, ok := c.entries[key]; ok && now.Before(hit.expires) {
+		cp := cloneSearchResponse(hit.resp)
 		c.mu.Unlock()
-		return hit.resp, nil
+		return cp, nil
 	}
 	c.mu.Unlock()
 	resp, err := c.base.Search(ctx, req)
@@ -254,9 +260,19 @@ func (c *CachedSearcher) Search(ctx context.Context, req SearchRequest) (SearchR
 		return resp, err
 	}
 	c.mu.Lock()
-	c.entries[key] = cacheEntry{resp: resp, expires: time.Now().Add(c.ttl)}
+	for k, e := range c.entries {
+		if !now.Before(e.expires) {
+			delete(c.entries, k)
+		}
+	}
+	c.entries[key] = cacheEntry{resp: cloneSearchResponse(resp), expires: now.Add(c.ttl)}
 	c.mu.Unlock()
 	return resp, nil
+}
+
+func cloneSearchResponse(r SearchResponse) SearchResponse {
+	r.Results = slices.Clone(r.Results)
+	return r
 }
 
 // ResearchRequest configures a single-call search followed by parallel top-K page extraction.
@@ -309,14 +325,24 @@ func Research(ctx context.Context, searcher Searcher, httpClient *http.Client, r
 	if conc <= 0 {
 		conc = min(4, max(1, limit))
 	}
+	client := httpClient
+	if client == nil {
+		client = httpx.NewClient(httpx.Options{Timeout: defaultFetchTimeout})
+	}
 	fetched, _ := parallel.Map(context.WithoutCancel(ctx), conc, searchResp.Results[:limit], func(_ context.Context, hit SearchHit) (ResearchPage, error) {
-		p, fetchErr := Fetch(ctx, httpClient, hit.URL, DefaultMaxBytes)
+		p, fetchErr := Fetch(ctx, client, hit.URL, DefaultMaxBytes)
 		if fetchErr != nil {
 			return ResearchPage{Hit: hit, Error: fetchErr.Error()}, nil
 		}
-		p.Content = textx.Truncate(p.Content, pageCap)
+		if len(p.Content) > pageCap {
+			p.Content = textx.Truncate(p.Content, pageCap)
+			p.Truncated = true
+		}
 		return ResearchPage{Hit: hit, Page: &p}, nil
 	})
+	if err := ctx.Err(); err != nil {
+		return ResearchResponse{}, err
+	}
 	return packResearch(searchResp, fetched, totalCap), nil
 }
 
@@ -326,7 +352,10 @@ func packResearch(searchResp SearchResponse, fetched []ResearchPage, totalCap in
 	for _, rp := range fetched {
 		if rp.Page != nil {
 			if remaining <= 0 {
-				rp.Page.Content = ""
+				if len(rp.Page.Content) > 0 {
+					rp.Page.Content = ""
+					rp.Page.Truncated = true
+				}
 			} else if len(rp.Page.Content) > remaining {
 				rp.Page.Content = textx.Truncate(rp.Page.Content, remaining)
 				rp.Page.Truncated = true

@@ -312,9 +312,10 @@ func newReviewDispatcher(
 	}
 	plans := map[string]hoistedReviewPlan{}
 	var reachable, failures []string
+	normAuthor := loop.NormalizeFamily(author)
 	for _, fam := range candidates {
-		norm := strings.ToLower(strings.TrimSpace(fam))
-		if norm == "" || norm == strings.ToLower(strings.TrimSpace(author)) {
+		norm := loop.NormalizeFamily(fam)
+		if norm == "" || norm == normAuthor {
 			continue
 		}
 		agent, ok := reviewFamilyAgents[norm]

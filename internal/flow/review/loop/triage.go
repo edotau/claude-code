@@ -1,12 +1,12 @@
 package loop
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,16 +60,15 @@ func Triage(findings []subagents.Finding, bar status.Severity, maxFindings int) 
 	if len(findings) == 0 {
 		return []subagents.Finding{}
 	}
-	ordered := append([]subagents.Finding(nil), findings...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		ri, rj := severityRank(ordered[i].Severity), severityRank(ordered[j].Severity)
-		if ri != rj {
-			return ri > rj
+	ordered := slices.Clone(findings)
+	slices.SortStableFunc(ordered, func(a, b subagents.Finding) int {
+		if c := cmp.Compare(b.Severity.Rank(), a.Severity.Rank()); c != 0 {
+			return c
 		}
-		if ordered[i].File != ordered[j].File {
-			return ordered[i].File < ordered[j].File
+		if c := cmp.Compare(a.File, b.File); c != 0 {
+			return c
 		}
-		return ordered[i].Line < ordered[j].Line
+		return cmp.Compare(a.Line, b.Line)
 	})
 	deduped := make([]subagents.Finding, 0, len(ordered))
 	for _, f := range ordered {
@@ -87,24 +86,10 @@ func Triage(findings []subagents.Finding, bar status.Severity, maxFindings int) 
 	return deduped
 }
 
-func severityRank(s status.Severity) int {
-	switch s {
-	case status.SeverityCritical:
-		return 4
-	case status.SeverityHigh:
-		return 3
-	case status.SeverityMedium:
-		return 2
-	case status.SeverityLow:
-		return 1
-	default:
-		return 0
-	}
-}
-
 func duplicateFinding(kept []subagents.Finding, cand subagents.Finding) bool {
 	for _, prev := range kept {
-		if prev.File == cand.File && math.Abs(float64(prev.Line-cand.Line)) <= 3 {
+		d := prev.Line - cand.Line
+		if prev.File == cand.File && d >= -3 && d <= 3 {
 			if strings.EqualFold(prev.Claim, cand.Claim) || sharedWords(prev.Claim, cand.Claim) >= 3 {
 				return true
 			}
@@ -165,7 +150,10 @@ func findOpenFinding(ledger Ledger, findingID string) (subagents.Finding, bool) 
 	}
 	for i := len(ledger.Rounds) - 1; i >= 0; i-- {
 		for _, f := range ledger.Rounds[i].Findings {
-			if (string(f.ID) == findingID || string(f.Key) == findingID) && !already[string(f.ID)] {
+			if f.Resolution != status.ResolutionOpen {
+				continue
+			}
+			if (string(f.ID) == findingID || string(f.Key) == findingID) && !already[string(f.ID)] && !already[string(f.Key)] {
 				return f, true
 			}
 		}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -134,7 +135,7 @@ func prepare(ctx context.Context, cfg Config) (Config, error) {
 	if cfg.Bar == "" {
 		cfg.Bar = status.SeverityMedium
 	}
-	cfg.AuthorFamily = normalizeFamily(cfg.AuthorFamily)
+	cfg.AuthorFamily = NormalizeFamily(cfg.AuthorFamily)
 	if err := validateConfig(cfg); err != nil {
 		return cfg, err
 	}
@@ -168,10 +169,6 @@ func validateConfig(cfg Config) error {
 	return nil
 }
 
-type reviewTask struct {
-	prompt ReviewPrompt
-}
-
 func runRound(ctx context.Context, cfg Config, ledger Ledger, ordinal int, contents []string) (
 	subagents.ReviewRound, []Judgment) {
 	n := len(ledger.Rounds) + 1
@@ -202,24 +199,30 @@ func runParallelReviewers(
 	ctx context.Context, cfg Config, ledger Ledger, ordinal, n int, contents []string, round *subagents.ReviewRound,
 ) []Judgment {
 	selected := pick(cfg.AuthorFamily, ordinal, cfg.Families, cfg.Focus)
-	var tasks []reviewTask
+	var prompts []ReviewPrompt
 	for _, r := range selected {
 		for shard, content := range contents {
-			tasks = append(tasks, reviewTask{prompt: r.prompt(cfg, n, shard+1, ledger.PatchID, content)})
+			prompts = append(prompts, r.prompt(cfg, n, shard+1, ledger.PatchID, content))
 		}
 	}
 	conc := cfg.Concurrency
 	if conc <= 0 {
 		conc = 6
 	}
-	results, _ := parallel.Map(context.WithoutCancel(ctx), conc, tasks, func(_ context.Context, t reviewTask) (reviewResult, error) {
+	var emitMu sync.Mutex
+	emitSafe := func(ev ReviewEvent) {
+		emitMu.Lock()
+		emitReviewEvent(cfg, ev)
+		emitMu.Unlock()
+	}
+	results, _ := parallel.Map(context.WithoutCancel(ctx), conc, prompts, func(_ context.Context, p ReviewPrompt) (reviewResult, error) {
 		started := time.Now()
-		emitReviewEvent(cfg, ReviewEvent{Kind: "reviewer_start", Family: t.prompt.Family, Lens: t.prompt.Lens, Shard: t.prompt.Shard})
-		res := runReviewer(ctx, cfg.Exec, t.prompt, ledger.Trace.Stage)
+		emitSafe(ReviewEvent{Kind: "reviewer_start", Family: p.Family, Lens: p.Lens, Shard: p.Shard})
+		res := runReviewer(ctx, cfg.Exec, p, ledger.Trace.Stage)
 		elapsed := float64(time.Since(started)) / float64(time.Millisecond)
 		res.judgment.DurationMS = elapsed
-		emitReviewEvent(cfg, ReviewEvent{
-			Kind: "reviewer_done", Family: t.prompt.Family, Lens: t.prompt.Lens, Shard: t.prompt.Shard,
+		emitSafe(ReviewEvent{
+			Kind: "reviewer_done", Family: p.Family, Lens: p.Lens, Shard: p.Shard,
 			Verdict: res.judgment.Verdict, Findings: len(res.findings),
 			ElapsedMS: elapsed, Error: res.judgment.Error,
 		})

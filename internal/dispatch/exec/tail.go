@@ -89,7 +89,18 @@ func runTail(
 	initial := true
 	for {
 		envs, nextOffset, err := readEventsFrom(path, offset)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) {
+			if !opts.Follow {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(poll):
+				continue
+			}
+		}
+		if err != nil {
 			return err
 		}
 		offset = nextOffset

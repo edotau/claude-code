@@ -23,35 +23,32 @@ func pick(author string, round int, customFamilies, focus []string) []reviewer {
 	}
 	var selected []reviewer
 	for _, raw := range candidates {
-		family := normalizeFamily(raw)
+		family := NormalizeFamily(raw)
 		if family != "" && family != author {
-			selected = append(selected, reviewer{family: family, lens: lensFor(focus, len(selected), round)})
+			selected = append(selected, reviewer{family: family, lens: lensFor(focus, len(selected))})
 		}
 	}
 	if len(selected) == 0 {
 		return nil
 	}
-	if len(focus) == 0 {
+	if len(focus) == 0 && len(selected) > 1 {
 		if round == 1 {
 			selected[0].lens = "simplify"
 		}
-		if len(selected) > 1 {
-			selected[len(selected)-1].lens = "robustness"
-		} else if round == 1 {
-			selected[0].lens = "correctness"
-		}
+		selected[len(selected)-1].lens = "robustness"
 	}
 	return selected
 }
 
-func lensFor(focus []string, idx, _ int) string {
+func lensFor(focus []string, idx int) string {
 	if len(focus) == 0 {
 		return "correctness"
 	}
 	return strings.ToLower(strings.TrimSpace(focus[idx%len(focus)]))
 }
 
-func normalizeFamily(family string) string {
+// NormalizeFamily maps vendor/model aliases onto canonical reviewer family names.
+func NormalizeFamily(family string) string {
 	switch strings.ToLower(strings.TrimSpace(family)) {
 	case "anthropic", "claude":
 		return "claude"
@@ -107,7 +104,7 @@ func verifyFamily(prompt ReviewPrompt, output ReviewOutput) error {
 	if output.Family == "" {
 		return errors.New("review executor did not confirm the executed model family")
 	}
-	if normalizeFamily(output.Family) != prompt.Family {
+	if NormalizeFamily(output.Family) != prompt.Family {
 		return fmt.Errorf("review executor used family %q, requested %q", output.Family, prompt.Family)
 	}
 	return nil

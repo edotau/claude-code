@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
@@ -373,47 +374,52 @@ type webFetchIn struct {
 }
 
 type webResearchIn struct {
-	Query          string   `json:"query"`
-	MaxResults     int      `json:"max_results"`
-	FetchTop       int      `json:"fetch_top"`
-	MaxPageBytes   int      `json:"max_page_bytes"`
-	MaxTotalBytes  int      `json:"max_total_bytes"`
-	Topic          string   `json:"topic"`
-	Depth          string   `json:"depth"`
-	IncludeDomains []string `json:"include_domains"`
-	ExcludeDomains []string `json:"exclude_domains"`
-	IncludeAnswer  bool     `json:"include_answer"`
-	Provider       string   `json:"provider"`
+	webSearchIn
+	FetchTop      int `json:"fetch_top"`
+	MaxPageBytes  int `json:"max_page_bytes"`
+	MaxTotalBytes int `json:"max_total_bytes"`
+}
+
+type webCachePool struct {
+	mu      sync.Mutex
+	entries map[string]*web.CachedSearcher
+}
+
+func (p *webCachePool) get(ctx context.Context, provider string) (web.Searcher, error) {
+	key := strings.ToLower(strings.TrimSpace(provider))
+	if key == "" {
+		key = "auto"
+	}
+	p.mu.Lock()
+	c, ok := p.entries[key]
+	p.mu.Unlock()
+	if ok {
+		return c, nil
+	}
+	base, err := buildWebSearcher(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	created := web.NewCachedSearcher(base, webCacheTTL)
+	p.mu.Lock()
+	if existing, exists := p.entries[key]; exists {
+		p.mu.Unlock()
+		return existing, nil
+	}
+	p.entries[key] = created
+	p.mu.Unlock()
+	return created, nil
 }
 
 func registerWebBuiltins(reg *workflow.Registry) {
-	caches := map[string]*web.CachedSearcher{}
-	cachedFor := func(ctx context.Context, provider string) (web.Searcher, error) {
-		key := strings.ToLower(strings.TrimSpace(provider))
-		if key == "" {
-			key = "auto"
-		}
-		if c, ok := caches[key]; ok {
-			return c, nil
-		}
-		base, err := buildWebSearcher(ctx, key)
-		if err != nil {
-			return nil, err
-		}
-		c := web.NewCachedSearcher(base, webCacheTTL)
-		caches[key] = c
-		return c, nil
-	}
+	pool := &webCachePool{entries: map[string]*web.CachedSearcher{}}
 	workflow.RegisterTyped(reg, "web.search", "multi-provider web search with Tavily/Brave fallback and TTL cache",
 		func(ctx context.Context, in webSearchIn) (web.SearchResponse, error) {
-			searcher, err := cachedFor(ctx, in.Provider)
+			searcher, err := pool.get(ctx, in.Provider)
 			if err != nil {
 				return web.SearchResponse{}, err
 			}
-			return searcher.Search(ctx, web.SearchRequest{
-				Query: in.Query, MaxResults: in.MaxResults, Topic: in.Topic, Depth: in.Depth,
-				IncludeDomains: in.IncludeDomains, ExcludeDomains: in.ExcludeDomains, IncludeAnswer: in.IncludeAnswer,
-			})
+			return searcher.Search(ctx, in.toSearchRequest())
 		})
 	workflow.RegisterTyped(reg, "web.fetch", "bounded HTTP page fetch with HTML-to-text extraction",
 		func(ctx context.Context, in webFetchIn) (web.Page, error) {
@@ -421,18 +427,22 @@ func registerWebBuiltins(reg *workflow.Registry) {
 		})
 	workflow.RegisterTyped(reg, "web.research", "search followed by parallel bounded top-K page extraction",
 		func(ctx context.Context, in webResearchIn) (web.ResearchResponse, error) {
-			searcher, err := cachedFor(ctx, in.Provider)
+			searcher, err := pool.get(ctx, in.Provider)
 			if err != nil {
 				return web.ResearchResponse{}, err
 			}
 			return web.Research(ctx, searcher, nil, web.ResearchRequest{
-				Search: web.SearchRequest{
-					Query: in.Query, MaxResults: in.MaxResults, Topic: in.Topic, Depth: in.Depth,
-					IncludeDomains: in.IncludeDomains, ExcludeDomains: in.ExcludeDomains, IncludeAnswer: in.IncludeAnswer,
-				},
-				FetchTop: in.FetchTop, MaxPageBytes: in.MaxPageBytes, MaxTotalBytes: in.MaxTotalBytes,
+				Search: in.toSearchRequest(), FetchTop: in.FetchTop,
+				MaxPageBytes: in.MaxPageBytes, MaxTotalBytes: in.MaxTotalBytes,
 			})
 		})
+}
+
+func (in webSearchIn) toSearchRequest() web.SearchRequest {
+	return web.SearchRequest{
+		Query: in.Query, MaxResults: in.MaxResults, Topic: in.Topic, Depth: in.Depth,
+		IncludeDomains: in.IncludeDomains, ExcludeDomains: in.ExcludeDomains, IncludeAnswer: in.IncludeAnswer,
+	}
 }
 
 type memoryRecallIn struct {

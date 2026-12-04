@@ -212,7 +212,9 @@ func executeWorkflowDoc(
 	rep, err := eng.Run(ctx, doc, vars, nil)
 	switch format {
 	case "json":
-		_ = writeJSON(streams.Out, rep)
+		if code := writeJSONExit(streams, rep); code != ExitOK {
+			return code
+		}
 	case "tree":
 		renderWorkflowTree(streams.Out, rep)
 	default:

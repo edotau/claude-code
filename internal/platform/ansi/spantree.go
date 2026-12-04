@@ -46,14 +46,23 @@ func BuildSpanTree(flat []SpanNode) []*SpanNode {
 
 // RenderSpanTree writes a clean box-drawing span tree with status badges, timings, and details.
 func RenderSpanTree(w io.Writer, t Theme, roots []*SpanNode) {
+	seen := map[*SpanNode]bool{}
 	for _, root := range roots {
+		if root == nil || seen[root] {
+			continue
+		}
+		seen[root] = true
 		writeSpanLine(w, t, "", root, true)
-		renderSpanChildren(w, t, "", root.Children)
+		renderSpanChildren(w, t, "", root.Children, seen)
 	}
 }
 
-func renderSpanChildren(w io.Writer, t Theme, prefix string, children []*SpanNode) {
+func renderSpanChildren(w io.Writer, t Theme, prefix string, children []*SpanNode, seen map[*SpanNode]bool) {
 	for i, child := range children {
+		if child == nil || seen[child] {
+			continue
+		}
+		seen[child] = true
 		last := i == len(children)-1
 		branch, nextPrefix := "├─ ", prefix+"│  "
 		if last {
@@ -61,7 +70,7 @@ func renderSpanChildren(w io.Writer, t Theme, prefix string, children []*SpanNod
 		}
 		writeSpanLine(w, t, prefix+branch, child, false)
 		if len(child.Children) > 0 {
-			renderSpanChildren(w, t, nextPrefix, child.Children)
+			renderSpanChildren(w, t, nextPrefix, child.Children, seen)
 		}
 	}
 }
@@ -98,7 +107,7 @@ func styleStatusBadge(t Theme, status string) string {
 		return t.OK("[ok]")
 	case "fail", "failed", "error", "block", "lost":
 		return t.Err("[!!]")
-	case "warn", "fix_required", "not_run", "unjudged", "blocked":
+	case "warn", "fix_required", "fix required", "not_run", "unjudged", "blocked":
 		return t.Warn("[!?]")
 	case "skip", "skipped", "canceled":
 		return t.Dim("[--]")
@@ -113,6 +122,9 @@ func styleStatusBadge(t Theme, status string) string {
 func ProgressBar(pct float64, width int) string {
 	if width <= 0 {
 		width = 20
+	}
+	if math.IsNaN(pct) || math.IsInf(pct, 0) {
+		pct = 0
 	}
 	clamped := math.Max(0, math.Min(100, pct))
 	filled := int(math.Round((clamped / 100) * float64(width)))

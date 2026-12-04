@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,6 +167,9 @@ func (e *Engine) executeScenarioTarget(
 }
 
 func loadScenarioFixture(doc *skilldoc.Doc, sc skilldoc.Scenario) (skilldoc.StepResult, []StageReport, error) {
+	if !filepath.IsLocal(sc.Fixture) {
+		return skilldoc.StepResult{}, nil, fmt.Errorf("eval: fixture %q escapes skill directory", sc.Fixture)
+	}
 	raw, err := os.ReadFile(filepath.Join(doc.Dir, sc.Fixture))
 	if err != nil {
 		return skilldoc.StepResult{}, nil, err
@@ -197,8 +201,11 @@ func (e *Engine) runSingleStageScenario(
 	if fn == nil {
 		return skilldoc.StepResult{}, nil, fmt.Errorf("builtin %q not registered", st.Use)
 	}
+	if e.Memory != nil {
+		ctx = WithMemory(ctx, e.Memory)
+	}
 	started := time.Now()
-	out, err := fn(ctx, *st, Vars(sc.Input))
+	out, err := fn(ctx, *st, Vars(maps.Clone(sc.Input)))
 	elapsed := float64(time.Since(started)) / float64(time.Millisecond)
 	if err != nil {
 		return skilldoc.StepResult{}, []StageReport{{Key: st.Key, Status: status.WorkFailed, DurationMS: elapsed, Error: err.Error()}}, err
@@ -226,6 +233,9 @@ func toJSONValue(v any) (any, string) {
 
 // SaveEvalReport persists a timestamped eval run and refreshes latest.json atomically.
 func SaveEvalReport(stateDir string, rep EvalSuiteReport) (string, error) {
+	if !filepath.IsLocal(rep.Skill) || strings.ContainsAny(rep.Skill, `/\`) {
+		return "", fmt.Errorf("eval: invalid skill name %q", rep.Skill)
+	}
 	if stateDir == "" {
 		stateDir = paths.StateDir()
 	}
@@ -248,6 +258,9 @@ func SaveEvalReport(stateDir string, rep EvalSuiteReport) (string, error) {
 
 // LoadLatestEval reads the most recent saved baseline for a skill; missing returns exists=false.
 func LoadLatestEval(stateDir, skill string) (EvalSuiteReport, bool, error) {
+	if !filepath.IsLocal(skill) || strings.ContainsAny(skill, `/\`) {
+		return EvalSuiteReport{}, false, fmt.Errorf("eval: invalid skill name %q", skill)
+	}
 	if stateDir == "" {
 		stateDir = paths.StateDir()
 	}

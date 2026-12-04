@@ -37,7 +37,7 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	if code != -1 {
 		return code
 	}
-	if len(pos) != 1 || !validEvalFormat(*format) {
+	if len(pos) != 1 || !validEvalFormat(*format) || (*compare != "last" && *compare != "none") {
 		fmt.Fprintln(streams.Err, "Usage: claude-code workflow eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
 		return ExitUsage
 	}
@@ -45,8 +45,7 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	if err != nil {
 		return failRuntime(streams, "workflow eval", err)
 	}
-	eng, closeMem := newWorkflowEvalEngine(gb, *workdir)
-	defer closeMem()
+	eng := newWorkflowEvalEngine(gb, *workdir)
 	outputs, allPassed, err := executeEvalDocs(ctx, eng, docs, *mode, *compare, *save)
 	if err != nil {
 		return failRuntime(streams, "workflow eval", err)
@@ -103,7 +102,7 @@ func discoverEvalDocs() ([]*skilldoc.Doc, error) {
 	return docs, nil
 }
 
-func newWorkflowEvalEngine(gb GraphBackend, workdir string) (*workflow.Engine, func()) {
+func newWorkflowEvalEngine(gb GraphBackend, workdir string) *workflow.Engine {
 	if strings.TrimSpace(workdir) == "" {
 		if repo, err := paths.RepoRoot(""); err == nil {
 			workdir = repo
@@ -111,13 +110,12 @@ func newWorkflowEvalEngine(gb GraphBackend, workdir string) (*workflow.Engine, f
 			workdir, _ = os.Getwd()
 		}
 	}
-	eng := &workflow.Engine{
+	return &workflow.Engine{
 		Base:        subagents.LaunchSpec{Workdir: workdir},
 		Concurrency: 5,
 		Builtins:    defaultWorkflowBuiltins(gb).Handlers(),
 		Load:        func(_ context.Context, name string) (*skilldoc.Doc, error) { return loadWorkflowDoc(name) },
 	}
-	return eng, func() {}
 }
 
 func executeEvalDocs(

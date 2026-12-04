@@ -280,22 +280,11 @@ func runPlanArchive(ctx context.Context, args []string, streams IO) int {
 
 func archivePlanTargets(ctx context.Context, pos []string, root, plansDir string, dryRun bool) ([]plan.ArchiveEntry, error) {
 	if len(pos) == 1 {
-		raw, err := os.ReadFile(pos[0])
-		if err != nil {
+		entry, ok, err := plan.ArchiveSingle(pos[0], dryRun)
+		if err != nil || !ok {
 			return nil, err
 		}
-		done, complete := plan.IsCompletelyTicked(raw)
-		if !complete {
-			return nil, nil
-		}
-		dest := pos[0]
-		if !dryRun {
-			dest, err = plan.ArchiveFile(pos[0])
-			if err != nil {
-				return nil, err
-			}
-		}
-		return []plan.ArchiveEntry{{From: pos[0], To: dest, Done: done, Archived: !dryRun}}, nil
+		return []plan.ArchiveEntry{entry}, nil
 	}
 	repoRoot, err := planRepoRoot(root)
 	if err != nil {

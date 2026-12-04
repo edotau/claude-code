@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
@@ -45,7 +46,7 @@ func Sequential(name string, steps ...Step) (*skilldoc.Doc, map[string]Handler) 
 	chained := make([]Step, len(steps))
 	copy(chained, steps)
 	for i := 1; i < len(chained); i++ {
-		chained[i].Needs = append(append([]string(nil), chained[i].Needs...), chained[i-1].Key)
+		chained[i].Needs = append(slices.Clone(chained[i].Needs), chained[i-1].Key)
 	}
 	return DAG(name, chained...)
 }
@@ -78,7 +79,7 @@ func DAG(name string, steps ...Step) (*skilldoc.Doc, map[string]Handler) {
 		}
 		doc.Stages[i] = skilldoc.Stage{
 			Key: s.Key, Kind: skilldoc.StageBuiltin, Use: use,
-			Needs: s.Needs, When: s.When, InputFrom: s.InputFrom, OnFail: s.OnFail,
+			Needs: slices.Clone(s.Needs), When: s.When, InputFrom: maps.Clone(s.InputFrom), OnFail: s.OnFail,
 		}
 	}
 	return doc, handlers
