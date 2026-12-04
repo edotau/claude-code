@@ -72,7 +72,7 @@ func (c proxyController) Stop(ctx context.Context) error {
 	return c.lifecycle().Stop(ctx)
 }
 
-// Restart replaces the daemon; with ifChanged it acts only when the executable hash differs or none is alive.
+// Restart replaces the daemon; with ifChanged it acts only when a live daemon's executable hash differs.
 func (c proxyController) Restart(ctx context.Context, ifChanged bool) (string, error) {
 	life := c.lifecycle()
 	if !ifChanged {
@@ -83,6 +83,13 @@ func (c proxyController) Restart(ctx context.Context, ifChanged bool) (string, e
 			return "", err
 		}
 		return "restarted", nil
+	}
+	st, err := life.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !st.Recorded || !st.Alive {
+		return "not running", nil
 	}
 	hash, err := daemon.ExeHash()
 	if err != nil {

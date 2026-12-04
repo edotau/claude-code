@@ -210,12 +210,12 @@ flowchart TB
   L_cli -->|5| L_store
   L_cli -->|23| L_core
   L_cli -->|39| L_platform
-  L_ops -->|8| L_tools
+  L_ops -->|9| L_tools
   L_ops -->|16| L_provider
   L_ops -->|4| L_observe
   L_ops -->|5| L_store
   L_ops -->|30| L_core
-  L_ops -->|24| L_platform
+  L_ops -->|26| L_platform
   L_hooks -->|2| L_flow
   L_hooks -->|7| L_tools
   L_hooks -->|1| L_observe

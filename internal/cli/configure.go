@@ -25,7 +25,7 @@ func NewConfigureVerb() Verb {
 	}
 }
 
-var configureValueFlags = []string{"path", "format", "picker-key", "vault"}
+var configureValueFlags = []string{"path", "format", "picker-key", "vault", "dir"}
 
 func runConfigure(ctx context.Context, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
@@ -38,6 +38,7 @@ func runConfigure(ctx context.Context, args []string, streams IO) int {
 			"restore": runConfigureRestore,
 			"vscode":  runConfigureVSCode,
 			"desktop": runConfigureDesktop,
+			"theme":   runConfigureTheme,
 		},
 		usage: printConfigureUsage,
 	})
@@ -54,6 +55,8 @@ func printConfigureUsage(w io.Writer) {
 	fmt.Fprintln(w, "  vscode [--picker-key K] [--apply]")
 	fmt.Fprintln(w, "                           locate VS Code settings; plan or write the model picker")
 	fmt.Fprintln(w, "  desktop                  list Claude Desktop MCP servers (names only)")
+	fmt.Fprintln(w, "  theme [apply] [--dry-run] [--dir D]")
+	fmt.Fprintln(w, "                           plan or apply theme files to local tool configs")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Flags: [--format text|json]")
 }
@@ -343,4 +346,81 @@ func runConfigureDesktop(_ context.Context, args []string, streams IO) int {
 		fmt.Fprintln(streams.Out, truncate80(line, 80))
 	}
 	return ExitOK
+}
+
+type themeReport struct {
+	Dir     string                  `json:"dir"`
+	Applied bool                    `json:"applied"`
+	Edits   []configure.ThemeEdit   `json:"edits"`
+	Backups []configure.ThemeBackup `json:"backups,omitempty"`
+}
+
+func runConfigureTheme(_ context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("configure theme", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dir := filepath.Join(paths.ConfigDir(), "theme")
+	format := "text"
+	dryRun, apply := false, false
+	fs.StringVar(&dir, "dir", dir, "theme directory")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+	fs.BoolVar(&dryRun, "dry-run", false, "plan edits without writing files")
+	fs.BoolVar(&apply, "apply", false, "write planned theme edits")
+	pos, code := parseFlags(fs, args, streams, printConfigureUsage)
+	if code != -1 {
+		return code
+	}
+	if len(pos) > 1 || (len(pos) == 1 && pos[0] != "apply") {
+		fmt.Fprintf(streams.Err, "claude-code configure theme: unexpected arguments %q\n", pos)
+		return ExitUsage
+	}
+	if len(pos) == 1 && pos[0] == "apply" {
+		apply = true
+	}
+	if format != "text" && format != "json" {
+		fmt.Fprintf(streams.Err, "claude-code configure theme: invalid --format %q (want text|json)\n", format)
+		return ExitUsage
+	}
+	return execConfigureTheme(streams, dir, format, apply && !dryRun)
+}
+
+func execConfigureTheme(streams IO, dir, format string, write bool) int {
+	targets, err := configure.ThemeTargets(dir, configure.DefaultThemeResolver)
+	if err != nil {
+		return failRuntime(streams, "configure theme", err)
+	}
+	edits, err := configure.ThemePlan(dir, targets)
+	if err != nil {
+		return failRuntime(streams, "configure theme", err)
+	}
+	report := themeReport{Dir: dir, Edits: nonNilSlice(edits)}
+	if write {
+		backupsDir := filepath.Join(paths.StateDir(), "backups", "theme")
+		res, err := configure.ThemeApply(edits, backupsDir)
+		if err != nil {
+			return failRuntime(streams, "configure theme", err)
+		}
+		report.Applied, report.Backups = true, nonNilSlice(res.Backups)
+	}
+	if format == "json" {
+		return writeJSONExit(streams, report)
+	}
+	formatThemeText(streams.Out, report)
+	return ExitOK
+}
+
+func formatThemeText(w io.Writer, report themeReport) {
+	for _, e := range report.Edits {
+		label := e.Source
+		if e.Key != "" {
+			label = e.Source + ":" + e.Key
+		}
+		line := fmt.Sprintf("%-7s %-14s %s", e.Action, e.Tool, label)
+		if e.Reason != "" {
+			line += "  (" + e.Reason + ")"
+		}
+		fmt.Fprintln(w, truncate80(line, 80))
+	}
+	if report.Applied {
+		fmt.Fprintf(w, "applied (%d backup(s))\n", len(report.Backups))
+	}
 }
