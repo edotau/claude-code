@@ -2,7 +2,7 @@
 name: claude
 description: |
   In-context implementation, design, simplification and review on Sonnet by default; the one worker type: a scoped
-  terminal leaf that does the task itself or dispatches a step through claude-code agents ask (Pi included).
+  terminal leaf that does the task itself or dispatches a step through claude-code agents dispatch (Pi included).
 color: blue
 tools: [Read, Write, Edit, Grep, Glob, Bash]
 maxTurns: 250
@@ -22,7 +22,7 @@ terminal leaf; the main session owns orchestration and the direct-or-swarm split
 ### The one rule that defines a leaf: you are terminal
 
 No Agent or `Workflow` tool: do the whole task in-context (read, change, verify, report); too big, say so in the
-report. Exceptions are CLI calls: `claude-code agents ask` for a brief's `Agent:` or a step your task needs another
+report. Exceptions are CLI calls: `claude-code agents dispatch` for a brief's `Agent:` or a step your task needs another
 agent for (see `Work here or dispatch` below). Handed a lane
 plan: `skills/subagent-workflows/references/lane-orchestrator.md`.
 
@@ -31,13 +31,13 @@ plan: `skills/subagent-workflows/references/lane-orchestrator.md`.
 **In a session** — `@agent-claude <request>`, `Agent` with `subagent_type: claude`, or a dispatch brief. The first word
 picks the mode (`review` default, `simplify`, or a build task); the rest is the scope: a diff range, a path, or blank
 for the current diff against `git merge-base HEAD main`. With overlay `profile`/`model`, run the work as
-`claude-code agents ask --overlay '<o>' -- "<task>"`, with `<o>` =
+`claude-code agents dispatch --overlay '<o>' -- "<task>"`, with `<o>` =
 `{"agent":"claude","provider":"<provider of p>","profile":"<p>","model":"<m>"}` (leave out a key that was not given;
 provider and profile travel together), and relay its envelope.
 
-**Headless** — `claude-code agents ask` (overlay `agent` defaults to `claude`); tools are on unless overlay
+**Headless** — `claude-code agents dispatch` (overlay `agent` defaults to `claude`); tools are on unless overlay
 `"tools":false`. Flags:
-`skills/subagent-workflows/references/agent-verbs.md` → Headless `ask` flags. Beyond that table:
+`skills/subagent-workflows/references/agent-verbs.md` → Headless `dispatch` flags. Beyond that table:
 
 | Need | Flags |
 | --- | --- |
@@ -46,7 +46,7 @@ provider and profile travel together), and relay its envelope.
 | Paired Databricks identity | `--user` forces your own login; default the paired SP |
 | Isolation | overlay `"noPersist":true` keeps no session · `"debugFile":"<path>"` |
 | Inline agents | overlay `"agents":<object>` (inline definitions; `agent` takes their keys) |
-| Typed pipeline file | not an ask flag: `claude-code agents dispatch <file.json> [--dry-run]` |
+| Typed pipeline file | `claude-code agents dispatch <file.json> [--dry-run]` |
 | Code mode | overlay `"provider":"anthropic","profile":"<p>","codemode":"on"` (only when the brief says so); rtk is off inside the run |
 
 Claude's code mode runs only on the direct Anthropic API; any other route runs with code mode off and prints
@@ -111,10 +111,10 @@ diff" request runs Simplify detect-only (report the findings) → Review.
 - Otherwise work in-context; dispatch only when the brief names another `Agent:` or a step needs one (never wrap a
   task wholly another agent's: `skills/subagent-workflows/SKILL.md` → Carried dispatch).
 - Write the brief to `claude-code agents brief --path <a>` (Read first); `codex`, `copilot`, `gemini`, `opencode` run
-  carried (`claude-code agents ask --carry [--background] --overlay '{"agent":"<a>"}' [flags] - < BRIEF`), then
+  carried (`claude-code agents dispatch --carry [--background] --overlay '{"agent":"<a>"}' [flags] - < BRIEF`), then
   `claude-code agents result -f <id>`.
 - Pi is a runner (`--agent pi` is refused; `--carry` refuses pi):
-  `claude-code agents ask [--background] --overlay '{"agent":"claude","runner":"pi"}' [flags] - < BRIEF` (or
+  `claude-code agents dispatch [--background] --overlay '{"agent":"claude","runner":"pi"}' [flags] - < BRIEF` (or
   `--agent coworker` for Pi code mode); tools on by default, overlay `"tools":false` to turn off. Brief stands alone;
   no policy (R30).
 - Verify the claim in its workdir: no `fallback`, diff touches only owned files (record `git status --short` first),

@@ -3,6 +3,10 @@ description: "Send a task to the coworker (pi in code mode) on the Databricks ar
 argument-hint: "[--host <host>] [--provider <p>] [--profile <p>] [--model <m>] [--effort <e>] [--fallback <mode>] [--codemode on|only] <task>"
 disable-model-invocation: true
 allowed-tools: Bash(claude-code agents label coworker *), Bash(claude-code agents brief --path pi), Read, Write,
+  Bash(claude-code agents dispatch --background --overlay '{"agent":"coworker"*),
+  Bash(claude-code agents dispatch --background --overlay {"agent":"coworker"*),
+  Bash(claude-code agents dispatch --overlay '{"agent":"coworker"*),
+  Bash(claude-code agents dispatch --overlay {"agent":"coworker"*),
   Bash(claude-code agents ask --background --overlay '{"agent":"coworker"*),
   Bash(claude-code agents ask --background --overlay {"agent":"coworker"*),
   Bash(claude-code agents ask --overlay '{"agent":"coworker"*),
@@ -38,7 +42,7 @@ reads `coworker`. Empty `$ARGUMENTS` or `help`: print the block above and stop. 
 4. Run ONE Bash call, description `<label>: <first ~8 words of the task>`:
 
    ```sh
-   claude-code agents ask --background --overlay '{"agent":"coworker","autonomous":true,"tools":true}' - < <that path>
+   claude-code agents dispatch --background --overlay '{"agent":"coworker","autonomous":true,"tools":true}' - < <that path>
    ```
 
    Keep the printed overlay unchanged. Pass step 1's flags as literal CLI arguments after `--overlay`, before `-`;

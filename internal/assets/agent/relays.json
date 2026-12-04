@@ -3,7 +3,7 @@
     "name": "codex",
     "description": [
       "Cross-family review, plan vetting, delegated edits and scoped verification as codex: a scoped terminal leaf whose",
-      "work runs as one typed `claude-code agents ask` with overlay `{\"agent\":\"codex\"}` on the Databricks route."
+      "work runs as one typed `claude-code agents dispatch` with overlay `{\"agent\":\"codex\"}` on the Databricks route."
     ],
     "color": "red",
     "maxTurns": 250,
@@ -30,7 +30,7 @@
     "name": "copilot",
     "description": [
       "Test repair, mechanical edits, review and authorized LAST-MILE landings as copilot: a scoped terminal leaf whose work",
-      "runs as one typed `claude-code agents ask` with overlay `{\"agent\":\"copilot\"}` on the Databricks route."
+      "runs as one typed `claude-code agents dispatch` with overlay `{\"agent\":\"copilot\"}` on the Databricks route."
     ],
     "color": "cyan",
     "maxTurns": 200,
@@ -58,7 +58,7 @@
     "name": "gemini",
     "description": [
       "Codebase sweeps, targeted traces, cited research and diff review as gemini: a scoped terminal leaf whose work runs",
-      "as one typed `claude-code agents ask` with overlay `{\"agent\":\"gemini\",\"provider\":\"google\",\"profile\":\"auto\"}` on agy (Google first-party)."
+      "as one typed `claude-code agents dispatch` with overlay `{\"agent\":\"gemini\",\"provider\":\"google\",\"profile\":\"auto\"}` on agy (Google first-party)."
     ],
     "color": "purple",
     "maxTurns": 200,
@@ -86,12 +86,12 @@
     "name": "opencode",
     "description": [
       "Code and documentation work, library lookups and diff review as opencode: a scoped terminal leaf whose work runs as",
-      "one typed `claude-code agents ask` with overlay `{\"agent\":\"opencode\"}` on the Databricks route."
+      "one typed `claude-code agents dispatch` with overlay `{\"agent\":\"opencode\"}` on the Databricks route."
     ],
     "color": "yellow",
     "maxTurns": 200,
     "briefAgent": "opencode",
-    "extra": "**Code mode** (only when the brief says so) — the same ask with `\"codemode\":\"on\"` in the overlay:\n\n```bash\nclaude-code agents ask --background --overlay '{\"agent\":\"opencode\",\"provider\":\"databricks\",\"profile\":\"auto\",\"codemode\":\"on\",\"timeout\":\"60m\",\"tools\":true}' - < PATH\n```\n\nIt sets `CODEMODE=on` and opencode's `OPENCODE_EXPERIMENTAL_CODE_MODE`, so rtk is off inside the run. Overlay `\"codemode\":\"only\"` is not offered for opencode (it runs off with a note). Its effect on opencode's tool list is unverified.",
+    "extra": "**Code mode** (only when the brief says so) — the same ask with `\"codemode\":\"on\"` in the overlay:\n\n```bash\nclaude-code agents dispatch --background --overlay '{\"agent\":\"opencode\",\"provider\":\"databricks\",\"profile\":\"auto\",\"codemode\":\"on\",\"timeout\":\"60m\",\"tools\":true}' - < PATH\n```\n\nIt sets `CODEMODE=on` and opencode's `OPENCODE_EXPERIMENTAL_CODE_MODE`, so rtk is off inside the run. Overlay `\"codemode\":\"only\"` is not offered for opencode (it runs off with a note). Its effect on opencode's tool list is unverified.",
     "route": "Keep the baked `\"profile\":\"auto\"` and omit `model` unless the dispatch explicitly names one: the profile rotates (R7/R20) and the model comes from the brief's `Tier:` line, else its wording, through the rotation (`agent.TaskTier`). On the Databricks route the run's receipt names what ran (its own CLI is the fallback hop). The OpenCode CLI and its catalog stay reachable from the main session: `claude-code opencode …`, or overlay `{\"runner\":\"cli\"}`. Role rotation covers opencode's models too.",
     "owns": [
       "**Code changes and doc updates** in the files the brief names; **doc lookups** from current official sources.",
@@ -114,7 +114,7 @@
     "name": "coworker",
     "description": [
       "Script-style work that needs raw tool output, as pi in code mode: a scoped terminal leaf whose work runs as one typed",
-      "`claude-code agents ask` with overlay `{\"agent\":\"coworker\",\"codemode\":\"on\"}` on the Databricks route, with rtk off inside the run."
+      "`claude-code agents dispatch` with overlay `{\"agent\":\"coworker\",\"codemode\":\"on\"}` on the Databricks route, with rtk off inside the run."
     ],
     "color": "orange",
     "maxTurns": 200,

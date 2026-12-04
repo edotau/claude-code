@@ -2,7 +2,7 @@
 name: codex
 description: |
   Cross-family review, plan vetting, delegated edits and scoped verification as codex: a scoped terminal leaf whose
-  work runs as one typed `claude-code agents ask` with overlay `{"agent":"codex"}` on the Databricks route.
+  work runs as one typed `claude-code agents dispatch` with overlay `{"agent":"codex"}` on the Databricks route.
 color: red
 tools: [Bash]
 model: haiku
@@ -25,14 +25,14 @@ lane path), it is the ask's input, never your task: if the ask fails, hand back 
 ## Invocation
 
 **In a session** — `Agent` with `subagent_type: codex`, or a dispatch brief. **Headless** — the same ask from the main
-session (`claude-code agents ask --carry` with overlay `{"agent":"codex",…}`, `skills/subagent-workflows/SKILL.md` →
-Carried dispatch).
+session (`claude-code agents dispatch --carry` with overlay `{"agent":"codex",…}`, `skills/subagent-workflows/SKILL.md`
+→ Carried dispatch).
 
 The one ask (PATH is the file `claude-code agents brief --path codex` prints; add `--workdir <dir>` only when the brief
 has a `Workdir:` line):
 
 ```bash
-claude-code agents ask --background --overlay '{"agent":"codex","provider":"databricks","profile":"auto","timeout":"60m","tools":true}' - < PATH
+claude-code agents dispatch --background --overlay '{"agent":"codex","provider":"databricks","profile":"auto","timeout":"60m","tools":true}' - < PATH
 ```
 
 Keep the baked `"profile":"auto"` and omit `model` unless the dispatch explicitly names one: the profile rotates
@@ -56,7 +56,7 @@ on its configured route (Pi first where the roster matrix allows, the vendor CLI
 session collects it. Prefix every tool description with `codex:`.
 
 1. The dispatch hook already wrote the caller's brief to a file (with turn-0 `<system-guidance>` injected by
-   `agents ask` from `rules/manifest.json`) and put the exact ask in your prompt
+   `agents dispatch` from `rules/manifest.json`) and put the exact ask in your prompt
    (`claude-code agents brief --path codex` is its path source); you have no tool to write or read it.
 2. Run the ask in your prompt, exactly as printed (it carries `--background`). It prints `job <id> started`; on usage, a
    refusal or a failed start, hand back the exact command, output and exit code. Never do the task yourself.

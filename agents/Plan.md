@@ -119,7 +119,7 @@ Every phase is:
   session's `worktree commit --task` ticks it after verifying (`docs-plan`).
 - **Wave-readable** — `Phase W.k` = wave W package k, `W.V` the manual verifier; `verify:` and
   `findings: <path>#<key>` go before `owns:`; the first `bash` fence under `## Phases` is the wave gate, free of git
-  write verbs; `claude-code agents ask --waves <plan>` runs it (template `## Tasks`).
+  write verbs; `claude-code agents dispatch --waves <plan>` runs it (template `## Tasks`).
 
 ### Depth bar
 
@@ -177,7 +177,7 @@ Respect CLAUDE.md hard rules and `rules/documentation.md`; dispatch shape and co
 
 Every code step names a `leaf:` and `Agent:`; new tests are the main session's, in a follow-up commit after the suite,
 build and audit are green (R21). Many leaf-sized tasks across disjoint packages: choose a lane plan
-(`skills/subagent-workflows/references/lane-orchestrator.md`) or `agents ask --waves <plan>`, and say which and why.
+(`skills/subagent-workflows/references/lane-orchestrator.md`) or `agents dispatch --waves <plan>`, and say which and why.
 
 ## Don't
 

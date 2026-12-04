@@ -17,12 +17,12 @@ maxTurns: {{.MaxTurns}}
 
 ## Invocation
 
-{{if .Invocation}}{{.Invocation}}{{else}}**In a session** — `Agent` with `subagent_type: {{.Name}}`, or a dispatch brief. **Headless** — the same ask from the main session (`claude-code agents ask --carry` with overlay `{"agent":"{{.Name}}",…}`, `skills/subagent-workflows/SKILL.md` → Carried dispatch).{{end}}
+{{if .Invocation}}{{.Invocation}}{{else}}**In a session** — `Agent` with `subagent_type: {{.Name}}`, or a dispatch brief. **Headless** — the same ask from the main session (`claude-code agents dispatch --carry` with overlay `{"agent":"{{.Name}}",…}`, `skills/subagent-workflows/SKILL.md` → Carried dispatch).{{end}}
 
 The one ask (PATH is the file `claude-code agents brief --path {{.BriefAgent}}` prints; add `--workdir <dir>` only when the brief has a `Workdir:` line):
 
 ```bash
-claude-code agents ask --background --overlay '{{.Overlay}}' - < PATH
+claude-code agents dispatch --background --overlay '{{.Overlay}}' - < PATH
 ```
 
 {{.Route}}
@@ -39,7 +39,7 @@ Start the ask once as a background job and hand back at once; the relay is never
 on its configured route (Pi first where the roster matrix allows, the vendor CLI as the later hop), and the main
 session collects it. Prefix every tool description with `{{.Name}}:`.
 
-1. The dispatch hook already wrote the caller's brief to a file (with turn-0 `<system-guidance>` injected by `agents ask` from `rules/manifest.json`) and put the exact ask in your prompt (`claude-code agents brief --path {{.BriefAgent}}` is its path source); you have no tool to write or read it.
+1. The dispatch hook already wrote the caller's brief to a file (with turn-0 `<system-guidance>` injected by `agents dispatch` from `rules/manifest.json`) and put the exact ask in your prompt (`claude-code agents brief --path {{.BriefAgent}}` is its path source); you have no tool to write or read it.
 2. Run the ask in your prompt, exactly as printed (it carries `--background`). It prints `job <id> started`; on usage, a refusal or a failed start, hand back the exact command, output and exit code. Never do the task yourself.
 3. Hand back right after `job <id> started`: no `agents wait`, no polling. Give the id and `claude-code agents result -f <id>`, with "job running in the background".
 4. Leave verification to the main session when it collects the result: it checks the job's lane or workdir (the
@@ -70,11 +70,15 @@ Then follow your {{.Name}} Procedure from step 3 (hand back the job id at once, 
 Step 4's diff candidate is `{{.Diff}}`; use it only if it targets the job's lane or workdir.
 {{if .Owned}}The brief's owned files, a JSON array: {{.Owned}}
 {{end}}{{if .Verify}}The brief's quoted `Verify:` command (apply step 4's no-test rule): {{.Verify}}
-{{end}}{{end}}{{define "command"}}{{/* fields: AskAgent BriefAgent Command CommandOverlay Name */}}---
+{{end}}{{end}}{{define "command"}}{{/* fields: AskAgent BriefAgent Command CommandOverlay Name */}}{{/* Keep ask and dispatch allowlists together until Phase 4.1 retires ask. */}}---
 description: "{{.Command}}"
 argument-hint: "[--host <host>] [--provider <p>] [--profile <p>] [--model <m>] [--effort <e>] [--fallback <mode>] <task>"
 disable-model-invocation: true
 allowed-tools: Bash(claude-code agents label {{.Name}} *), Bash(claude-code agents brief --path {{.BriefAgent}}), Read, Write,
+  Bash(claude-code agents dispatch --carry --background --overlay '{"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --carry --background --overlay {"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --overlay '{"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --overlay {"agent":"{{.AskAgent}}"*),
   Bash(claude-code agents ask --carry --background --overlay '{"agent":"{{.AskAgent}}"*),
   Bash(claude-code agents ask --carry --background --overlay {"agent":"{{.AskAgent}}"*),
   Bash(claude-code agents ask --overlay '{"agent":"{{.AskAgent}}"*),
@@ -100,7 +104,7 @@ Launcher only, carried with no relay subagent. Empty `$ARGUMENTS` or `help`: pri
 {{template "relay/command-brief" .}}4. Run ONE Bash call, description `<label>: <first ~8 words of the task>`:
 
    ```sh
-   claude-code agents ask --carry --background --overlay '{{.CommandOverlay}}' - < <that path>
+   claude-code agents dispatch --carry --background --overlay '{{.CommandOverlay}}' - < <that path>
    ```
 
    Keep the printed overlay unchanged. Pass step 1's flags as literal CLI arguments after `--overlay`, before `-`;
@@ -109,11 +113,15 @@ Launcher only, carried with no relay subagent. Empty `$ARGUMENTS` or `help`: pri
    the foreground result directly and skip step 5. Allow the Bash call to wait.
 {{template "relay/command-wait"}}
 Relay the leaf's report with its `ran on` line; never do the task yourself. Commands: `~/.claude/skills/subagent-workflows/references/agent-runtime.md` → Slash commands.
-{{end}}{{define "plain-command"}}{{/* fields: AskAgent BriefAgent Command CommandOverlay Name */}}---
+{{end}}{{define "plain-command"}}{{/* fields: AskAgent BriefAgent Command CommandOverlay Name */}}{{/* Keep ask and dispatch allowlists together until Phase 4.1 retires ask. */}}---
 description: "{{.Command}}"
 argument-hint: "[--host <host>] [--provider <p>] [--profile <p>] [--model <m>] [--effort <e>] [--fallback <mode>] [--codemode on|only] <task>"
 disable-model-invocation: true
 allowed-tools: Bash(claude-code agents label {{.Name}} *), Bash(claude-code agents brief --path {{.BriefAgent}}), Read, Write,
+  Bash(claude-code agents dispatch --background --overlay '{"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --background --overlay {"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --overlay '{"agent":"{{.AskAgent}}"*),
+  Bash(claude-code agents dispatch --overlay {"agent":"{{.AskAgent}}"*),
   Bash(claude-code agents ask --background --overlay '{"agent":"{{.AskAgent}}"*),
   Bash(claude-code agents ask --background --overlay {"agent":"{{.AskAgent}}"*),
   Bash(claude-code agents ask --overlay '{"agent":"{{.AskAgent}}"*),
@@ -142,7 +150,7 @@ Launcher only, a plain ask with no relay subagent (`--carry` refuses pi); the ru
 {{template "relay/command-brief" .}}4. Run ONE Bash call, description `<label>: <first ~8 words of the task>`:
 
    ```sh
-   claude-code agents ask --background --overlay '{{.CommandOverlay}}' - < <that path>
+   claude-code agents dispatch --background --overlay '{{.CommandOverlay}}' - < <that path>
    ```
 
    Keep the printed overlay unchanged. Pass step 1's flags as literal CLI arguments after `--overlay`, before `-`;

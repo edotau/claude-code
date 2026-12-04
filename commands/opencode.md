@@ -3,6 +3,10 @@ description: "Send a task to the opencode agent on its own pin, here or on --hos
 argument-hint: "[--host <host>] [--provider <p>] [--profile <p>] [--model <m>] [--effort <e>] [--fallback <mode>] <task>"
 disable-model-invocation: true
 allowed-tools: Bash(claude-code agents label opencode *), Bash(claude-code agents brief --path opencode), Read, Write,
+  Bash(claude-code agents dispatch --carry --background --overlay '{"agent":"opencode"*),
+  Bash(claude-code agents dispatch --carry --background --overlay {"agent":"opencode"*),
+  Bash(claude-code agents dispatch --overlay '{"agent":"opencode"*),
+  Bash(claude-code agents dispatch --overlay {"agent":"opencode"*),
   Bash(claude-code agents ask --carry --background --overlay '{"agent":"opencode"*),
   Bash(claude-code agents ask --carry --background --overlay {"agent":"opencode"*),
   Bash(claude-code agents ask --overlay '{"agent":"opencode"*),
@@ -34,7 +38,7 @@ Launcher only, carried with no relay subagent. Empty `$ARGUMENTS` or `help`: pri
 4. Run ONE Bash call, description `<label>: <first ~8 words of the task>`:
 
    ```sh
-   claude-code agents ask --carry --background --overlay '{"agent":"opencode","tools":true}' - < <that path>
+   claude-code agents dispatch --carry --background --overlay '{"agent":"opencode","tools":true}' - < <that path>
    ```
 
    Keep the printed overlay unchanged. Pass step 1's flags as literal CLI arguments after `--overlay`, before `-`;

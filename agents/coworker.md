@@ -2,7 +2,7 @@
 name: coworker
 description: |
   Script-style work that needs raw tool output, as pi in code mode: a scoped terminal leaf whose work runs as one typed
-  `claude-code agents ask` with overlay `{"agent":"coworker","codemode":"on"}` on the Databricks route, with rtk off inside the run.
+  `claude-code agents dispatch` with overlay `{"agent":"coworker","codemode":"on"}` on the Databricks route, with rtk off inside the run.
 color: orange
 tools: [Bash]
 model: haiku
@@ -37,7 +37,7 @@ The one ask (PATH is the file `claude-code agents brief --path pi` prints; add `
 a `Workdir:` line):
 
 ```bash
-claude-code agents ask --background --overlay '{"agent":"coworker","provider":"databricks","profile":"auto","codemode":"on","timeout":"60m","tools":true}' - < PATH
+claude-code agents dispatch --background --overlay '{"agent":"coworker","provider":"databricks","profile":"auto","codemode":"on","timeout":"60m","tools":true}' - < PATH
 ```
 
 Overlay `"codemode":"only"` routes every tool through scripts; use it only when the brief says so. Keep the baked
@@ -57,8 +57,8 @@ on its configured route (Pi first where the roster matrix allows, the vendor CLI
 session collects it. Prefix every tool description with `coworker:`.
 
 1. The dispatch hook already wrote the caller's brief to a file (with turn-0 `<system-guidance>` injected by
-   `agents ask` from `rules/manifest.json`) and put the exact ask in your prompt (`claude-code agents brief --path pi`
-   is its path source); you have no tool to write or read it.
+   `agents dispatch` from `rules/manifest.json`) and put the exact ask in your prompt
+   (`claude-code agents brief --path pi` is its path source); you have no tool to write or read it.
 2. Run the ask in your prompt, exactly as printed (it carries `--background`). It prints `job <id> started`; on usage, a
    refusal or a failed start, hand back the exact command, output and exit code. Never do the task yourself.
 3. Hand back right after `job <id> started`: no `agents wait`, no polling. Give the id and
