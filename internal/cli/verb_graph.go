@@ -691,8 +691,10 @@ func finishGraphReadme(streams IO, res ReadmeResult, format, fileFlag string, wr
 func runGraphQuery(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("query", &g)
-	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph query [--root <dir>] < query.json")
+	// query always answers JSON, so that is its default and its only accepted format.
+	_ = fs.Set("format", "json")
+	pos, code := parseGraphSubFlags(fs, &g, args, []string{"json"}, streams,
+		"Usage: claude-code graph query [--root <dir>] [--format json] < query.json")
 	if code != -1 {
 		return code
 	}
@@ -704,6 +706,11 @@ func runGraphQuery(ctx context.Context, gb GraphBackend, args []string, streams 
 	dec := json.NewDecoder(streams.In)
 	if err := dec.Decode(&q); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph query: decode query JSON: %v\n", err)
+		return ExitUsage
+	}
+	if q.Rules == "-" {
+		// Standard input already carried the query, so there is nothing left to read a rule file from.
+		fmt.Fprintln(streams.Err, `claude-code graph query: "rules": "-" is not supported; pass a rule file path`)
 		return ExitUsage
 	}
 	if q.Root == "" {

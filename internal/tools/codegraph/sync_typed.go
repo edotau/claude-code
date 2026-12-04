@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -30,6 +32,8 @@ type typedLoad struct {
 	implements []graph.Edge
 	all        bool
 	context    string
+	// syntax holds re-extracted facts of files the checker rejected, keyed by path.
+	syntax map[string]extract.FileFacts
 }
 
 // typedPass is steps 4-6: re-type packages whose sources changed, then importers of any package whose API changed.
@@ -54,12 +58,55 @@ func (idx *Index) typedPass(ctx context.Context, opts SyncOptions, report *SyncR
 		report.Notes = append(report.Notes, fmt.Sprintf("typed pass failed, syntax tier kept: %v", err))
 		return nil
 	}
+	load.syntax = idx.fallbackFacts(ctx, load)
 	err = sqlite.WithTx(ctx, idx.db, func(tx *sql.Tx) error { return writeTyped(ctx, tx, load, current) })
 	if err != nil {
 		return fmt.Errorf("codegraph typed pass: %w", err)
 	}
 	report.RetypedPackages = len(load.packages)
+	report.Notes = append(report.Notes, typeErrorNotes(load)...)
 	return nil
+}
+
+const maxTypeErrorNotes = 10
+
+// typeErrorNotes names the first checker error of each package that fell back, so a stale tier has a visible cause.
+func typeErrorNotes(load typedLoad) []string {
+	var notes []string
+	failed := 0
+	for _, dir := range slices.Sorted(maps.Keys(load.packages)) {
+		pkg := load.packages[dir]
+		if pkg.TypeErrors == 0 {
+			continue
+		}
+		if failed++; failed <= maxTypeErrorNotes {
+			notes = append(notes, fmt.Sprintf("type errors in %s (%d): %s", dir, pkg.TypeErrors, pkg.FirstError))
+		}
+	}
+	if failed > maxTypeErrorNotes {
+		notes = append(notes, fmt.Sprintf("type errors in %d more packages", failed-maxTypeErrorNotes))
+	}
+	return notes
+}
+
+// fallbackFacts re-extracts every file the checker rejected; a file that cannot be read keeps empty facts.
+func (idx *Index) fallbackFacts(ctx context.Context, load typedLoad) map[string]extract.FileFacts {
+	plan := syncPlan{extractors: extract.DefaultExtractors()}
+	facts := make(map[string]extract.FileFacts)
+	for _, pkg := range load.packages {
+		for _, rel := range pkg.FallbackFiles {
+			extractor := plan.extractor(rel)
+			src, err := os.ReadFile(filepath.Join(idx.root, filepath.FromSlash(rel)))
+			if err != nil || extractor == nil {
+				continue
+			}
+			// A parse error still returns the facts the extractor recovered; the file is then marked unparsed.
+			found, err := extractor.Extract(ctx, idx.root, rel, idx.module, src)
+			found.Unparsed = found.Unparsed || err != nil
+			facts[rel] = found
+		}
+	}
+	return facts
 }
 
 func (idx *Index) typedSkip(opts SyncOptions) string {
@@ -238,7 +285,7 @@ func writeTyped(ctx context.Context, tx *sql.Tx, load typedLoad, current map[str
 			// The loader returned nothing for this directory; stamp the attempt so it is not retried every sync.
 			_, err = tx.ExecContext(ctx, "UPDATE packages SET src_hash = ?, typed = 0 WHERE node = ?", current[dir], pkgRef.id)
 		} else {
-			err = w.writeTypedPackage(pkgRef.id, pkg, current[dir])
+			err = w.writeTypedPackage(pkgRef.id, pkg, current[dir], load.syntax)
 		}
 		if err != nil {
 			return err
@@ -266,7 +313,8 @@ type typedFile struct {
 }
 
 // writeTypedPackage swaps syntax-tier calls and references for exact ones in every file the checker accepted.
-func (w *writer) writeTypedPackage(pkgID int64, pkg extract.TypedPackage, srcHash string) error {
+func (w *writer) writeTypedPackage(pkgID int64, pkg extract.TypedPackage, srcHash string,
+	syntax map[string]extract.FileFacts) error {
 	for _, ext := range pkg.ExtPackages {
 		if err := w.ensure(ext); err != nil {
 			return err
@@ -280,6 +328,16 @@ func (w *writer) writeTypedPackage(pkgID int64, pkg extract.TypedPackage, srcHas
 			return err
 		}
 	}
+	if err := w.writeTypedFiles(pkgID, pkg, syntax); err != nil {
+		return err
+	}
+	_, err := w.tx.ExecContext(w.ctx, `UPDATE packages SET src_hash = ?, api_hash = ?, typed = 1, type_errors = ?,
+		dropped = ?, shape_hash = ? WHERE node = ?`, srcHash, pkg.APIHash, pkg.TypeErrors, pkg.DroppedCalls,
+		shapeHash(pkg), pkgID)
+	return err
+}
+
+func (w *writer) writeTypedFiles(pkgID int64, pkg extract.TypedPackage, syntax map[string]extract.FileFacts) error {
 	files, err := w.goFiles(pkgID)
 	if err != nil {
 		return err
@@ -289,14 +347,19 @@ func (w *writer) writeTypedPackage(pkgID int64, pkg extract.TypedPackage, srcHas
 		byFile[edge.File] = append(byFile[edge.File], edge)
 	}
 	for _, file := range files {
-		if err := w.writeTypedFile(file, byFile[file.path], slices.Contains(pkg.FallbackFiles, file.path)); err != nil {
+		if file.state == stateExcluded {
+			continue
+		}
+		if slices.Contains(pkg.FallbackFiles, file.path) {
+			err = w.writeFallbackFile(file, syntax[file.path])
+		} else {
+			err = w.writeTypedFile(file, byFile[file.path])
+		}
+		if err != nil {
 			return err
 		}
 	}
-	_, err = w.tx.ExecContext(w.ctx, `UPDATE packages SET src_hash = ?, api_hash = ?, typed = 1, type_errors = ?,
-		dropped = ?, shape_hash = ? WHERE node = ?`, srcHash, pkg.APIHash, pkg.TypeErrors, pkg.DroppedCalls,
-		shapeHash(pkg), pkgID)
-	return err
+	return nil
 }
 
 func (w *writer) goFiles(pkgID int64) ([]typedFile, error) {
@@ -314,20 +377,36 @@ func (w *writer) goFiles(pkgID int64) ([]typedFile, error) {
 	return files, err
 }
 
-// writeTypedFile leaves a fallback file's syntax-tier edges in place and only records that it is not exact.
-func (w *writer) writeTypedFile(file typedFile, edges []graph.Edge, fallback bool) error {
-	if file.state == stateExcluded {
-		return nil
-	}
-	if fallback {
-		_, err := w.tx.ExecContext(w.ctx, "UPDATE files SET state = ? WHERE node = ? AND state = ?",
-			stateExtracted, file.id, stateExact)
-		return err
-	}
+func (w *writer) writeTypedFile(file typedFile, edges []graph.Edge) error {
 	if err := w.replaceEdges(file.id, edges, typedEdgeKinds); err != nil {
 		return err
 	}
 	_, err := w.tx.ExecContext(w.ctx, "UPDATE files SET state = ? WHERE node = ?", stateExact, file.id)
+	return err
+}
+
+// writeFallbackFile returns a once-typed file to the syntax tier: exact edges and signatures must not outlive it.
+func (w *writer) writeFallbackFile(file typedFile, facts extract.FileFacts) error {
+	if file.state != stateExact {
+		return nil
+	}
+	var edges []graph.Edge
+	for _, edge := range facts.Edges {
+		if edge.Kind == graph.EdgeCalls || edge.Kind == graph.EdgeReferences {
+			edges = append(edges, edge)
+		}
+	}
+	if err := w.replaceEdges(file.id, edges, typedEdgeKinds); err != nil {
+		return err
+	}
+	if _, err := w.tx.ExecContext(w.ctx, "UPDATE nodes SET sig = '' WHERE file = ? AND kind = 'symbol'", file.id); err != nil {
+		return err
+	}
+	state := stateExtracted
+	if facts.Unparsed || facts.File.ID == "" {
+		state = stateUnparsed
+	}
+	_, err := w.tx.ExecContext(w.ctx, "UPDATE files SET state = ?, dropped = ? WHERE node = ?", state, facts.DroppedCalls, file.id)
 	return err
 }
 

@@ -190,22 +190,18 @@ func (idx *Index) diffTargets(ctx context.Context, rev string) ([]nodeRow, []str
 	if strings.HasPrefix(rev, "-") {
 		return nil, nil, fmt.Errorf("invalid revision range %q", rev)
 	}
-	names, err := proc.Git(ctx, idx.root, "diff", "--name-only", rev, "--")
+	names, err := proc.GitNUL(ctx, idx.root, diffArgs("--name-only", "-z", rev, "--")...)
 	if err != nil {
 		return nil, nil, err
 	}
-	patch, err := proc.Git(ctx, idx.root, "diff", "-U0", "--no-color", rev, "--")
+	patch, err := proc.Git(ctx, idx.root, diffArgs("-U0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", rev, "--")...)
 	if err != nil {
 		return nil, nil, err
 	}
 	ranges := hunkRanges(patch)
 	var starts []nodeRow
 	var unresolved []string
-	for name := range strings.SplitSeq(names, "\n") {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			continue
-		}
+	for _, name := range names {
 		file, ok := idx.nodeByKey(ctx, "file:"+name)
 		if !ok {
 			unresolved = append(unresolved, name+" (not indexed)")
@@ -221,6 +217,12 @@ func (idx *Index) diffTargets(ctx context.Context, rev string) ([]nodeRow, []str
 		starts = append(starts, touched...)
 	}
 	return starts, unresolved, nil
+}
+
+// diffArgs builds a git diff that runs no configured external diff or textconv helper and reports renames as edits.
+func diffArgs(args ...string) []string {
+	return append([]string{"-c", "diff.external=", "-c", "core.quotePath=false", "diff",
+		"--no-ext-diff", "--no-textconv", "--no-renames"}, args...)
 }
 
 // hunkRanges reads the new-side line ranges of a zero-context unified diff, keyed by repo-relative path.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -70,6 +71,14 @@ func scanImports(ctx context.Context, root string, rules graph.Rules, tests bool
 	return result, nil
 }
 
+// incomplete says why the scan did not cover the whole tree.
+func (s importScan) incomplete() string {
+	if len(s.notes) > 0 {
+		return strings.Join(s.notes, "; ")
+	}
+	return "import scan incomplete"
+}
+
 func (s importScan) checkInput(q graph.Query) layers.CheckInput {
 	blank := make([]layers.BlankImport, 0, len(s.scan.BlankImports))
 	for _, b := range s.scan.BlankImports {
@@ -117,15 +126,43 @@ func (idx *Index) opView(ctx context.Context, q graph.Query, res *graph.Result) 
 	}
 	var violations []graph.Violation
 	if ok {
-		q.Targets = nil
-		violations = layers.Check(rules, scanned.checkInput(q)).Violations
+		// Violations come from the whole tree so an edge keeps its verdict whatever the view is limited to.
+		whole := q
+		whole.Targets = nil
+		violations = layers.Check(rules, scanned.checkInput(whole)).Violations
 		res.Snapshot.RulesHash = rules.Hash
 	}
-	view := layers.BuildView(rules, level, scanned.scan.Packages, scanned.scan.Files, scanned.scan.PkgEdges, violations)
+	packages, files, edges := scopeView(scanned.scan, q.Targets)
+	view := layers.BuildView(rules, level, packages, files, edges, violations)
 	res.View = &view
-	res.PkgEdges = scanned.scan.PkgEdges
+	res.PkgEdges = edges
 	res.Notes = append(res.Notes, scanned.notes...)
 	return nil
+}
+
+// scopeView limits a view to the targeted packages, their files and the edges between them; no targets keeps all.
+func scopeView(scan extract.ImportScan, targets []string) ([]graph.Node, []graph.Node, []graph.PkgEdge) {
+	if len(targets) == 0 {
+		return scan.Packages, scan.Files, scan.PkgEdges
+	}
+	var packages, files []graph.Node
+	for _, pkg := range scan.Packages {
+		if layers.MatchesTarget(targets, pkg.Path) {
+			packages = append(packages, pkg)
+		}
+	}
+	for _, file := range scan.Files {
+		if layers.MatchesTarget(targets, path.Dir(file.Path)) {
+			files = append(files, file)
+		}
+	}
+	var edges []graph.PkgEdge
+	for _, edge := range scan.PkgEdges {
+		if layers.MatchesTarget(targets, edge.From.Value()) && layers.MatchesTarget(targets, edge.To.Value()) {
+			edges = append(edges, edge)
+		}
+	}
+	return packages, files, edges
 }
 
 // groupOf names a package's bucket for dir- and layer-level cycles; without rules a dir is its first two segments.

@@ -1,6 +1,7 @@
 package codegraph
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -213,6 +214,16 @@ func (s *splitter) assignWaves() []splitUnit {
 
 // levelWaves gives each import cycle one level, the longest path below it, so a wave has no edge inside it.
 func (s *splitter) levelWaves() []splitUnit {
+	components, _, levels := s.componentLevels()
+	units := make([]splitUnit, 0, len(components))
+	for i, component := range components {
+		units = append(units, splitUnit{dirs: component, wave: levels[i] + 1})
+	}
+	return units
+}
+
+// componentLevels condenses import cycles, dependencies first, and gives each the longest path below it.
+func (s *splitter) componentLevels() ([][]string, map[string]int, []int) {
 	components := stronglyConnected(s.proj)
 	owner := make(map[string]int)
 	for i, component := range components {
@@ -221,7 +232,6 @@ func (s *splitter) levelWaves() []splitUnit {
 		}
 	}
 	levels := make([]int, len(components))
-	units := make([]splitUnit, 0, len(components))
 	for i, component := range components {
 		for _, dir := range component {
 			for _, dep := range s.proj[dir] {
@@ -233,13 +243,12 @@ func (s *splitter) levelWaves() []splitUnit {
 		if len(component) > 1 {
 			s.notes = append(s.notes, "import cycle kept in one part: "+strings.Join(component, ", "))
 		}
-		units = append(units, splitUnit{dirs: component, wave: levels[i] + 1})
 	}
-	return units
+	return components, owner, levels
 }
 
-// layerWaves cuts one wave per rank present in scope, lowest first; unassigned packages go last.
-func (s *splitter) layerWaves() []splitUnit {
+// layerRanks gives each scoped package its layer rank; packages matching no layer rank above every layer.
+func (s *splitter) layerRanks() map[string]int {
 	ranks := make(map[string]int, len(s.scope))
 	top, unassigned := 0, 0
 	for _, layer := range s.rules.Layers {
@@ -254,17 +263,33 @@ func (s *splitter) layerWaves() []splitUnit {
 		}
 	}
 	if unassigned > 0 {
-		s.notes = append(s.notes, fmt.Sprintf("%d packages match no layer and form the last wave", unassigned))
+		s.notes = append(s.notes, fmt.Sprintf("%d packages match no layer and form the last waves", unassigned))
 	}
-	var present []int
-	for _, rank := range ranks {
-		present = append(present, rank)
+	return ranks
+}
+
+// layerWaves orders by rank, then by import level inside a rank, so every dependency sits in an earlier wave.
+func (s *splitter) layerWaves() []splitUnit {
+	ranks := s.layerRanks()
+	components, owner, levels := s.componentLevels()
+	// A component never ranks below what it imports, so an upward import still lands in an earlier wave.
+	effective := make([]int, len(components))
+	keys := make([][2]int, len(components))
+	for i, component := range components {
+		for _, dir := range component {
+			effective[i] = max(effective[i], ranks[dir])
+			for _, dep := range s.proj[dir] {
+				effective[i] = max(effective[i], effective[owner[dep]])
+			}
+		}
+		keys[i] = [2]int{effective[i], levels[i]}
 	}
-	slices.Sort(present)
+	present := slices.Clone(keys)
+	slices.SortFunc(present, func(a, b [2]int) int { return cmp.Or(a[0]-b[0], a[1]-b[1]) })
 	present = slices.Compact(present)
-	units := make([]splitUnit, 0, len(s.scope))
-	for _, dir := range s.scope {
-		units = append(units, splitUnit{dirs: []string{dir}, wave: slices.Index(present, ranks[dir]) + 1})
+	units := make([]splitUnit, 0, len(components))
+	for i, component := range components {
+		units = append(units, splitUnit{dirs: component, wave: slices.Index(present, keys[i]) + 1})
 	}
 	return units
 }
@@ -476,11 +501,11 @@ func (s *splitter) finish(parts []graph.Part, partOf map[string]int, waves int) 
 			dir := id.Value()
 			for _, dep := range s.proj[dir] {
 				other := parts[partOf[dep]]
-				if other.Wave == part.Wave && s.by != graph.SplitDir {
+				// An edge inside one part has one owner; only an edge between parts of a wave breaks parallel work.
+				if other.Wave == part.Wave && other.ID != part.ID && s.by != graph.SplitDir {
 					split.IntraWaveEdges++
 				}
-				earlier := other.Wave < part.Wave || (other.Wave == part.Wave && s.by == graph.SplitLayer)
-				if earlier && other.ID != part.ID {
+				if other.Wave < part.Wave {
 					part.DependsOn = append(part.DependsOn, other.ID)
 				}
 			}

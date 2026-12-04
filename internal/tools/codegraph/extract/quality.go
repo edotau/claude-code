@@ -50,6 +50,8 @@ func qualityFinding(rel string, start, end int, rule string, value, cap int) gra
 func controlDepth(n ast.Node) int {
 	depth, maxDepth := 0, 0
 	var stack []bool
+	// An `else if` continues its parent's chain at the same depth, so it never counts as a nested level.
+	chained := make(map[ast.Node]bool)
 	ast.Inspect(n, func(n ast.Node) bool {
 		if n == nil {
 			if stack[len(stack)-1] {
@@ -59,8 +61,14 @@ func controlDepth(n ast.Node) int {
 			return true
 		}
 		control := false
+		if stmt, ok := n.(*ast.IfStmt); ok && stmt.Else != nil {
+			chained[stmt.Else] = true
+		}
 		switch n.(type) {
 		case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+			if chained[n] {
+				break
+			}
 			control = true
 			depth++
 			maxDepth = max(maxDepth, depth)

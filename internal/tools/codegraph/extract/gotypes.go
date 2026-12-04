@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"go/ast"
@@ -24,6 +25,7 @@ type TypedPackage struct {
 	ImportPath    string
 	APIHash       string
 	TypeErrors    int
+	FirstError    string
 	FallbackFiles []string
 	Symbols       []graph.Node
 	Edges         []graph.Edge
@@ -32,23 +34,15 @@ type TypedPackage struct {
 }
 
 type TypedBatch struct {
-	Context         string
-	Packages        []TypedPackage
-	Implements      []graph.Edge
-	InterfaceFanout []graph.Edge
-}
-
-type interfaceSite struct {
-	edge   graph.Edge
-	iface  *types.Interface
-	method *types.Func
+	Context    string
+	Packages   []TypedPackage
+	Implements []graph.Edge
 }
 
 type typedResolver struct {
 	root   string
 	module string
 	dirs   map[*types.Package]string
-	sites  []interfaceSite
 }
 
 func LoadTyped(ctx context.Context, root, module string, patterns []string, includeTests bool) (TypedBatch, error) {
@@ -75,7 +69,6 @@ func LoadTyped(ctx context.Context, root, module string, patterns []string, incl
 	}
 	batch.Packages = mergeTypedPackages(batch.Packages)
 	batch.Implements = r.resolveImplements(pkgs)
-	batch.InterfaceFanout = r.interfaceFanout(pkgs)
 	return batch, ctx.Err()
 }
 
@@ -131,6 +124,10 @@ func localImportPath(pkg *packages.Package) string {
 func (r *typedResolver) resolvePackage(pkg *packages.Package) TypedPackage {
 	imp := localImportPath(pkg)
 	result := TypedPackage{Dir: importDir(imp, r.module), ImportPath: imp, TypeErrors: len(pkg.Errors)}
+	if len(pkg.Errors) > 0 {
+		// The checker spreads one error over several lines; a note is a single line.
+		result.FirstError = strings.Join(strings.Fields(pkg.Errors[0].Error()), " ")
+	}
 	bad, allBad := r.errorFiles(pkg)
 	seen := make(map[string]bool)
 	for _, file := range pkg.Syntax {
@@ -255,6 +252,7 @@ func mergeTypedPackages(pkgs []TypedPackage) []TypedPackage {
 		p.ExtPackages = append(p.ExtPackages, pkg.ExtPackages...)
 		p.FallbackFiles = append(p.FallbackFiles, pkg.FallbackFiles...)
 		p.TypeErrors += pkg.TypeErrors
+		p.FirstError = cmp.Or(p.FirstError, pkg.FirstError)
 		p.DroppedCalls += pkg.DroppedCalls
 	}
 	var result []TypedPackage
@@ -305,14 +303,12 @@ func (w *typedWalk) call(call *ast.CallExpr) {
 	}
 	var obj types.Object
 	var id *ast.Ident
-	var selection *types.Selection
 	switch fun := unwrapped(call.Fun).(type) {
 	case *ast.Ident:
 		id, obj = fun, w.pkg.TypesInfo.Uses[fun]
 	case *ast.SelectorExpr:
 		id, obj = fun.Sel, w.pkg.TypesInfo.Uses[fun.Sel]
-		selection = w.pkg.TypesInfo.Selections[fun]
-		if selection != nil {
+		if selection := w.pkg.TypesInfo.Selections[fun]; selection != nil {
 			obj = selection.Obj()
 		}
 	case *ast.FuncLit:
@@ -333,7 +329,6 @@ func (w *typedWalk) call(call *ast.CallExpr) {
 		return
 	}
 	w.result.Edges = append(w.result.Edges, edge)
-	w.recordInterface(selection, fn, edge)
 }
 
 func (w *typedWalk) selector(sel *ast.SelectorExpr) {
@@ -423,23 +418,6 @@ func namedType(t types.Type) *types.Named {
 	return named
 }
 
-func (w *typedWalk) recordInterface(selection *types.Selection, fn *types.Func, edge graph.Edge) {
-	if selection == nil {
-		return
-	}
-	named := namedType(selection.Recv())
-	if named == nil || named.Obj().Pkg() == nil {
-		return
-	}
-	if !w.resolver.localPackage(named.Obj().Pkg()) {
-		return
-	}
-	iface, ok := named.Underlying().(*types.Interface)
-	if ok && iface.NumMethods() > 0 {
-		w.resolver.sites = append(w.resolver.sites, interfaceSite{edge: edge, iface: iface, method: fn})
-	}
-}
-
 func embeddingUses(node ast.Node) map[*ast.Ident]bool {
 	uses := make(map[*ast.Ident]bool)
 	ast.Inspect(node, func(n ast.Node) bool {
@@ -478,12 +456,6 @@ type namedSymbol struct {
 	file   string
 	line   int
 	isTest bool
-}
-
-// ResolveImplements compares every local named type in this load, including packages supplied by incremental callers.
-func ResolveImplements(pkgs []*packages.Package, module string) []graph.Edge {
-	r := typedResolver{module: module, dirs: packageDirs(pkgs, module)}
-	return r.resolveImplements(pkgs)
 }
 
 func (r *typedResolver) resolveImplements(pkgs []*packages.Package) []graph.Edge {
@@ -558,35 +530,4 @@ func (r *typedResolver) namedSymbol(pkg *packages.Package, obj *types.TypeName, 
 
 func implementsNamed(named *types.Named, iface *types.Interface) bool {
 	return types.Implements(named, iface) || types.Implements(types.NewPointer(named), iface)
-}
-
-func (r *typedResolver) interfaceFanout(pkgs []*packages.Package) []graph.Edge {
-	concrete, _ := r.namedSymbols(pkgs)
-	var edges []graph.Edge
-	for _, site := range r.sites {
-		edges = append(edges, r.fanoutSite(site, concrete)...)
-	}
-	return coalescedEdges(edges)
-}
-
-func (r *typedResolver) fanoutSite(site interfaceSite, concrete []namedSymbol) []graph.Edge {
-	var edges []graph.Edge
-	for _, typ := range concrete {
-		if !implementsNamed(typ.named, site.iface) {
-			continue
-		}
-		selection := types.NewMethodSet(types.NewPointer(typ.named)).Lookup(site.method.Pkg(), site.method.Name())
-		if selection == nil {
-			continue
-		}
-		id, _, ok := r.objectID(selection.Obj())
-		if !ok {
-			continue
-		}
-		edge := site.edge
-		edge.To, edge.Tier, edge.Via = id, graph.TierInferred, string(site.edge.To)
-		edge.IsTest = edge.IsTest || typ.isTest
-		edges = append(edges, edge)
-	}
-	return sortedEdges(edges)
 }

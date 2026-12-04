@@ -265,7 +265,7 @@ func (idx *Index) scanOne(ctx context.Context, plan syncPlan, scan *fileScan) {
 	scan.excluded = extractor.Lang() == graph.LangGo && plan.goExcluded(scan.rel, src)
 }
 
-// applySyntax is steps 2-3 in one transaction: deletes, stamp touches, then nodes before edges so every FK resolves.
+// applySyntax is steps 2-3 in one transaction; nodes go in before deletes so a symbol that moved files keeps its row.
 func (idx *Index) applySyntax(ctx context.Context, tx *sql.Tx, plan syncPlan, scans []fileScan, report *SyncReport) error {
 	if plan.full {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM nodes"); err != nil {
@@ -275,32 +275,23 @@ func (idx *Index) applySyntax(ctx context.Context, tx *sql.Tx, plan syncPlan, sc
 			return err
 		}
 	}
-	deleted, err := deleteUnlisted(ctx, tx, plan, scans)
-	if err != nil {
-		return err
-	}
-	report.DeletedFiles = deleted
 	w, err := newWriter(ctx, tx)
 	if err != nil {
 		return err
 	}
 	defer w.close()
-	var changed []*fileScan
-	for i := range scans {
-		scan := &scans[i]
-		switch {
-		case scan.gone:
-		case scan.touch:
-			_, err = tx.ExecContext(ctx, "UPDATE files SET size = ?, mtime_ns = ? WHERE node = ?",
-				scan.size, scan.mtime, plan.stamps[scan.rel].id)
-		default:
-			changed = append(changed, scan)
-		}
-		if err != nil {
-			return err
-		}
+	changed, err := touchScans(ctx, tx, scans)
+	if err != nil {
+		return err
 	}
-	if err := w.writeScans(plan.module, changed); err != nil {
+	fileIDs, err := w.writeNodes(plan.module, changed)
+	if err != nil {
+		return err
+	}
+	if report.DeletedFiles, err = w.deleteUnlisted(plan, scans); err != nil {
+		return err
+	}
+	if err := w.writeEdges(fileIDs, changed); err != nil {
 		return err
 	}
 	report.ParsedFiles = len(changed)
@@ -310,7 +301,30 @@ func (idx *Index) applySyntax(ctx context.Context, tx *sql.Tx, plan syncPlan, sc
 	return writeSyncMeta(ctx, tx, idx.root, plan)
 }
 
-func deleteUnlisted(ctx context.Context, tx *sql.Tx, plan syncPlan, scans []fileScan) (int, error) {
+// touchScans refreshes the stamps of files whose content hash still matches and returns the scans to re-parse.
+func touchScans(ctx context.Context, tx *sql.Tx, scans []fileScan) ([]*fileScan, error) {
+	var changed []*fileScan
+	for i := range scans {
+		scan := &scans[i]
+		if scan.gone {
+			continue
+		}
+		if !scan.touch {
+			changed = append(changed, scan)
+			continue
+		}
+		// Key and hash guard against a row a concurrent sync rewrote since the stamps were read.
+		_, err := tx.ExecContext(ctx, `UPDATE files SET size = ?, mtime_ns = ?
+			WHERE node = (SELECT id FROM nodes WHERE key = ?) AND hash = ?`, scan.size, scan.mtime, "file:"+scan.rel, scan.hash)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return changed, nil
+}
+
+// deleteUnlisted removes vanished files and symbols no file declares any more; it runs after every node upsert.
+func (w *writer) deleteUnlisted(plan syncPlan, scans []fileScan) (int, error) {
 	keep := make(map[string]bool, len(plan.listed))
 	for _, rel := range plan.listed {
 		keep[rel] = true
@@ -325,18 +339,59 @@ func deleteUnlisted(ctx context.Context, tx *sql.Tx, plan syncPlan, scans []file
 		if keep[rel] {
 			continue
 		}
-		// The key guards against a row id reused by a concurrent sync since the stamps were read.
-		if _, err := tx.ExecContext(ctx, "DELETE FROM nodes WHERE id = ? AND key = ?", old.id, "file:"+rel); err != nil {
+		if err := w.deleteFile(old.id, graph.NodeID("file:"+rel)); err != nil {
 			return deleted, err
 		}
 		deleted++
 	}
+	for _, sym := range w.stale {
+		result, err := w.tx.ExecContext(w.ctx, "DELETE FROM nodes WHERE key = ? AND file = ?", string(sym.key), sym.file)
+		if err != nil {
+			return deleted, err
+		}
+		// No row means the symbol moved to another file in this sync and stays indexed under its old row id.
+		if n, _ := result.RowsAffected(); n > 0 {
+			delete(w.ids, sym.key)
+		}
+	}
 	return deleted, nil
+}
+
+// deleteFile drops one file row and what cascades from it; implements edges it owned force a later recompute.
+func (w *writer) deleteFile(id int64, key graph.NodeID) error {
+	// An empty shape_hash never equals a computed one, so the typed pass reloads every package for implements.
+	_, err := w.tx.ExecContext(w.ctx, `UPDATE packages SET shape_hash = '' WHERE node = (SELECT pkg FROM nodes WHERE id = ?1)
+		AND EXISTS (SELECT 1 FROM edges WHERE owner = ?1 AND kind = 'implements')`, id)
+	if err != nil {
+		return err
+	}
+	symbols, err := w.symbolKeys(id)
+	if err != nil {
+		return err
+	}
+	// The key guards against a row id reused by a concurrent sync since the stamps were read.
+	result, err := w.tx.ExecContext(w.ctx, "DELETE FROM nodes WHERE id = ? AND key = ?", id, string(key))
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return nil
+	}
+	delete(w.ids, key)
+	for sym := range symbols {
+		delete(w.ids, sym)
+	}
+	return nil
 }
 
 // tidyNodes keeps derived rows deterministic: package stamps, module containment, and no orphan packages.
 func tidyNodes(ctx context.Context, tx *sql.Tx, module string) error {
 	statements := []string{
+		// Importers of a package about to vanish are re-typed: an empty src_hash never matches a real one.
+		`UPDATE packages SET src_hash = '' WHERE node IN (
+		   SELECT f.pkg FROM edges e JOIN nodes f ON f.id = e.src JOIN nodes d ON d.id = e.dst
+		   WHERE e.kind = 'imports' AND d.kind = 'package' AND d.origin = 'local' AND f.pkg <> d.id
+		     AND NOT EXISTS (SELECT 1 FROM nodes x WHERE x.pkg = d.id AND x.kind = 'file'))`,
 		`DELETE FROM nodes WHERE kind = 'package' AND origin = 'local'
 		   AND NOT EXISTS (SELECT 1 FROM nodes f WHERE f.pkg = nodes.id AND f.kind = 'file')`,
 		`DELETE FROM nodes WHERE kind = 'package' AND origin <> 'local'
@@ -402,13 +457,20 @@ type nodeRef struct {
 	file int64
 }
 
-// writer resolves NodeIDs to row ids inside one transaction; ids must be loaded after any cascade delete.
+// staleSymbol is a symbol its old file no longer declares; it is deleted unless another file took it over.
+type staleSymbol struct {
+	key  graph.NodeID
+	file int64
+}
+
+// writer resolves NodeIDs to row ids inside one transaction; every delete must also drop its keys from ids.
 type writer struct {
-	ctx  context.Context
-	tx   *sql.Tx
-	ids  map[graph.NodeID]nodeRef
-	node *sql.Stmt
-	edge *sql.Stmt
+	ctx   context.Context
+	tx    *sql.Tx
+	ids   map[graph.NodeID]nodeRef
+	stale []staleSymbol
+	node  *sql.Stmt
+	edge  *sql.Stmt
 }
 
 const upsertNodeSQL = `INSERT INTO nodes(key, kind, name, lang, pkg, file, origin, path, sym_kind, recv,
@@ -497,25 +559,29 @@ func (w *writer) ensure(n graph.Node) error {
 	return err
 }
 
-// writeScans writes every changed file's nodes first, then edges, so cross-file and Markdown targets resolve.
-func (w *writer) writeScans(module string, scans []*fileScan) error {
+// writeNodes writes every changed file's nodes before any edge, so cross-file and Markdown targets resolve.
+func (w *writer) writeNodes(module string, scans []*fileScan) ([]int64, error) {
 	if module != "" && len(scans) > 0 {
 		mod := graph.Node{ID: graph.NodeID("mod:" + module), Kind: graph.NodeModule, Name: module}
 		if err := w.ensure(mod); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := w.writePackages(scans); err != nil {
-		return err
+		return nil, err
 	}
 	fileIDs := make([]int64, len(scans))
 	for i, scan := range scans {
 		id, err := w.writeFileNodes(scan)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		fileIDs[i] = id
 	}
+	return fileIDs, nil
+}
+
+func (w *writer) writeEdges(fileIDs []int64, scans []*fileScan) error {
 	for i, scan := range scans {
 		if err := w.replaceEdges(fileIDs[i], scan.facts.Edges, syntaxEdgeKinds); err != nil {
 			return err
@@ -596,10 +662,7 @@ func (w *writer) writeFileNodes(scan *fileScan) (int64, error) {
 		}
 	}
 	for key := range stale {
-		if _, err := w.tx.ExecContext(w.ctx, "DELETE FROM nodes WHERE key = ? AND file = ?", string(key), fileID); err != nil {
-			return 0, err
-		}
-		delete(w.ids, key)
+		w.stale = append(w.stale, staleSymbol{key: key, file: fileID})
 	}
 	_, err = w.tx.ExecContext(w.ctx, `INSERT OR REPLACE INTO files(node, size, mtime_ns, hash, lines, generated, state, dropped)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, fileID, scan.size, scan.mtime, scan.hash, facts.File.Lines,

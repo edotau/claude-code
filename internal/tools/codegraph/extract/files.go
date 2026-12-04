@@ -83,7 +83,8 @@ func gitFiles(ctx context.Context, root string, ignore []string, maxFiles int) (
 		if ignoredPath(rel, ignore) {
 			continue
 		}
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
+		// Lstat keeps a tracked symlink from pulling a file outside the root into the index.
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

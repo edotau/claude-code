@@ -76,6 +76,7 @@ func Check(rules graph.Rules, in CheckInput) graph.CheckReport {
 	c.checkCycles()
 	viols := applyWaivers(rules.Allow, c.sorted(), today())
 	viols = filterTargets(viols, in.Targets)
+	in.Quality = filterQuality(in.Quality, in.Targets)
 	return summarize(viols, in)
 }
 
@@ -547,14 +548,29 @@ func filterTargets(viols []graph.Violation, targets []string) []graph.Violation 
 	}
 	out := viols[:0]
 	for _, v := range viols {
-		if v.Kind != graph.ViolStaleWaiver && matchesTarget(targets, v.From.Value()) {
+		if v.Kind != graph.ViolStaleWaiver && MatchesTarget(targets, v.From.Value()) {
 			out = append(out, v)
 		}
 	}
 	return out
 }
 
-func matchesTarget(targets []string, dir string) bool {
+// filterQuality keeps findings whose file sits in a targeted package; the caller's slice is left untouched.
+func filterQuality(findings []graph.QualityFinding, targets []string) []graph.QualityFinding {
+	if len(targets) == 0 {
+		return findings
+	}
+	var out []graph.QualityFinding
+	for _, q := range findings {
+		if MatchesTarget(targets, path.Dir(q.File)) {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// MatchesTarget reports whether a package directory is one of the targets or sits below one.
+func MatchesTarget(targets []string, dir string) bool {
 	for _, t := range targets {
 		p := normalizePath(strings.TrimPrefix(t, "pkg:"))
 		if MatchGlob(p, dir) || MatchGlob(p+"/**", dir) {

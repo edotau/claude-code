@@ -68,8 +68,17 @@ func waitCommand(ctx context.Context, cmd *exec.Cmd, grace time.Duration, done <
 	termErr := signalProcessGroup(cmd.Process, false)
 	timer := time.NewTimer(grace)
 	defer timer.Stop()
-	// The leader may exit before descendants; escalation must not stop when Wait returns.
-	<-timer.C
+	var waitErr error
+	exited := false
+	select {
+	case waitErr = <-done:
+		exited = true
+	case <-timer.C:
+	}
+	// The leader may exit before descendants, so the group is still killed when Wait has already returned.
 	killErr := signalProcessGroup(cmd.Process, true)
-	return errors.Join(ctx.Err(), termErr, killErr, <-done)
+	if !exited {
+		waitErr = <-done
+	}
+	return errors.Join(ctx.Err(), termErr, killErr, waitErr)
 }
