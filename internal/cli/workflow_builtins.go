@@ -368,11 +368,6 @@ type webSearchIn struct {
 	Provider       string   `json:"provider"`
 }
 
-type webFetchIn struct {
-	URL      string `json:"url"`
-	MaxBytes int64  `json:"max_bytes"`
-}
-
 type webResearchIn struct {
 	webSearchIn
 	FetchTop      int `json:"fetch_top"`
@@ -413,35 +408,33 @@ func (p *webCachePool) get(ctx context.Context, provider string) (web.Searcher, 
 
 func registerWebBuiltins(reg *workflow.Registry) {
 	pool := &webCachePool{entries: map[string]*web.CachedSearcher{}}
-	workflow.RegisterTyped(reg, "web.search", "multi-provider web search with Tavily/Brave fallback and TTL cache",
-		func(ctx context.Context, in webSearchIn) (web.SearchResponse, error) {
+	workflow.RegisterTool(reg, web.NewFetchTool(nil))
+	workflow.RegisterTyped(reg, web.ToolNameSearch, web.NewSearchTool(nil).Spec().Description,
+		func(ctx context.Context, in webSearchIn) (map[string]any, error) {
 			searcher, err := pool.get(ctx, in.Provider)
 			if err != nil {
-				return web.SearchResponse{}, err
+				return nil, err
 			}
-			return searcher.Search(ctx, in.toSearchRequest())
+			return callWebTool(ctx, web.NewSearchTool(searcher), in.toSearchArgs())
 		})
-	workflow.RegisterTyped(reg, "web.fetch", "bounded HTTP page fetch with HTML-to-text extraction",
-		func(ctx context.Context, in webFetchIn) (web.Page, error) {
-			return web.Fetch(ctx, nil, in.URL, in.MaxBytes)
-		})
-	workflow.RegisterTyped(reg, "web.research", "search followed by parallel bounded top-K page extraction",
-		func(ctx context.Context, in webResearchIn) (web.ResearchResponse, error) {
+	workflow.RegisterTyped(reg, web.ToolNameResearch, web.NewResearchTool(nil, nil).Spec().Description,
+		func(ctx context.Context, in webResearchIn) (map[string]any, error) {
 			searcher, err := pool.get(ctx, in.Provider)
 			if err != nil {
-				return web.ResearchResponse{}, err
+				return nil, err
 			}
-			return web.Research(ctx, searcher, nil, web.ResearchRequest{
-				Search: in.toSearchRequest(), FetchTop: in.FetchTop,
-				MaxPageBytes: in.MaxPageBytes, MaxTotalBytes: in.MaxTotalBytes,
-			})
+			args := in.toSearchArgs()
+			args["fetch_top"] = in.FetchTop
+			args["max_page_bytes"] = in.MaxPageBytes
+			args["max_total_bytes"] = in.MaxTotalBytes
+			return callWebTool(ctx, web.NewResearchTool(searcher, nil), args)
 		})
 }
 
-func (in webSearchIn) toSearchRequest() web.SearchRequest {
-	return web.SearchRequest{
-		Query: in.Query, MaxResults: in.MaxResults, Topic: in.Topic, Depth: in.Depth,
-		IncludeDomains: in.IncludeDomains, ExcludeDomains: in.ExcludeDomains, IncludeAnswer: in.IncludeAnswer,
+func (in webSearchIn) toSearchArgs() map[string]any {
+	return map[string]any{
+		"query": in.Query, "max_results": in.MaxResults, "topic": in.Topic, "search_depth": in.Depth,
+		"include_domains": in.IncludeDomains, "exclude_domains": in.ExcludeDomains, "include_answer": in.IncludeAnswer,
 	}
 }
 

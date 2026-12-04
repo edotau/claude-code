@@ -1,8 +1,10 @@
 package toolset
 
 import (
+	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -98,5 +100,38 @@ func TestFilterByAgentAndRunner(t *testing.T) {
 	}
 	if got := Filter(set, route.AgentClaude, route.RunnerPi); len(got) != 1 || got[0].ID != "cli:claude" {
 		t.Fatalf("Filter(claude, pi) = %+v", got)
+	}
+}
+
+func TestRegistryCallRetryAndErrors(t *testing.T) {
+	attempts := 0
+	tool := NewFuncTool(
+		capability.ToolSpec{Name: "demo.echo", Description: "echo", Access: capability.AccessRead, Idempotent: true},
+		func(_ context.Context, in struct {
+			Query string `json:"query"`
+		}) (map[string]any, error) {
+			attempts++
+			if attempts == 1 {
+				return nil, &capability.ToolError{Code: capability.ErrRateLimit, Message: "slow down", Suggestion: "retry"}
+			}
+			return map[string]any{"echo": in.Query}, nil
+		},
+	)
+	reg := NewRegistry(WithTimeout(time.Second), WithMiddleware(WithRetry(2, time.Millisecond)))
+	if err := reg.Register(tool); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if err := reg.Register(tool); ErrorCodeOf(err) != capability.ErrInvalidArgs {
+		t.Fatalf("duplicate Register err = %v, want ErrInvalidArgs", err)
+	}
+	out, err := reg.CallTool(context.Background(), "demo.echo", map[string]any{"query": "hi"})
+	if err != nil || out["echo"] != "hi" || attempts != 2 {
+		t.Fatalf("CallTool = (%v, %v) attempts=%d", out, err, attempts)
+	}
+	if _, err := reg.CallTool(context.Background(), "missing", nil); ErrorCodeOf(err) != capability.ErrNotFound || !IsFatal(err) {
+		t.Fatalf("missing tool err = %v, want fatal ErrNotFound", err)
+	}
+	if got := reg.Names(); !slices.Equal(got, []string{"demo.echo"}) {
+		t.Fatalf("Names = %v", got)
 	}
 }

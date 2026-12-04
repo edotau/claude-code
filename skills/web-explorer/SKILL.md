@@ -44,9 +44,10 @@ metadata:
 
 # Web explorer
 
-One typed path to the public web: ordered multi-provider search (`Tavily` → `Brave` fallback with 5m TTL cache),
-bounded HTTP page fetch, and parallel search-then-fetch research. Training data goes stale, so search for a version,
-price or date rather than guess it.
+One typed path to the public web: ordered multi-provider search (`Tavily` → `Brave` fallback with 5m TTL cache and
+retry on 429/5xx/timeout), bounded HTTP page fetch, and parallel search-then-fetch research, all exposed via the
+unified `capability.FunctionTool` / `toolset.Registry` contract (`internal/tools/web/tool.go`). Training data goes
+stale, so search for a version, price or date rather than guess it.
 
 ## Which tool
 

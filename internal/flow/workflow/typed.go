@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
@@ -109,6 +110,21 @@ func (r *Registry) Register(name, summary string, h Handler) {
 // RegisterTyped binds a typed Go function under name using schema-to-struct conversion.
 func RegisterTyped[In, Out any](r *Registry, name, summary string, fn func(context.Context, In) (Out, error)) {
 	r.Register(name, summary, Typed(fn))
+}
+
+// RegisterTool binds any capability.FunctionTool into the workflow builtin registry.
+func RegisterTool(r *Registry, tool capability.FunctionTool) {
+	if r == nil || tool == nil {
+		return
+	}
+	spec := tool.Spec()
+	name := tool.Name()
+	if name == "" {
+		name = spec.Name
+	}
+	r.Register(name, spec.Description, func(ctx context.Context, _ skilldoc.Stage, vars Vars) (any, error) {
+		return tool.Call(ctx, map[string]any(vars))
+	})
 }
 
 // Handlers returns a copy of the registered handler map for Engine.Builtins.

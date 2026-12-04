@@ -7,8 +7,11 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
+	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/tools/browser"
+	"github.com/edotau/claude-code/internal/tools/toolset"
 	"github.com/edotau/claude-code/internal/tools/web"
 )
 
@@ -69,6 +72,23 @@ func networkFlags(name string) (*flag.FlagSet, *string) {
 	fs := flag.NewFlagSet("network "+name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	return fs, fs.String("format", "text", "output format (text|json)")
+}
+
+// callWebTool invokes any web FunctionTool through a toolset.Registry with retry on transient/429/timeout failures.
+func callWebTool(ctx context.Context, tool capability.FunctionTool, args map[string]any) (map[string]any, error) {
+	reg := toolset.NewRegistry(toolset.WithMiddleware(toolset.WithRetry(2, 200*time.Millisecond)))
+	if err := reg.Register(tool); err != nil {
+		return nil, err
+	}
+	return reg.CallTool(ctx, tool.Name(), args)
+}
+
+func failWebError(streams IO, verb string, err error) int {
+	if sug := toolset.SuggestionOf(err); sug != "" {
+		fmt.Fprintf(streams.Err, "claude-code %s: %v (hint: %s)\n", verb, err, sug)
+		return ExitRuntime
+	}
+	return failRuntime(streams, verb, err)
 }
 
 // buildWebSearcher reads Tavily and Brave keys (env first, then one vault open) and builds an ordered Chain.
@@ -150,7 +170,7 @@ func runNetworkSearch(ctx context.Context, args []string, streams IO) int {
 	}
 	resp, err := searcher.Search(ctx, req)
 	if err != nil {
-		return failRuntime(streams, "network websearch", err)
+		return failWebError(streams, "network websearch", err)
 	}
 	if *format == "json" {
 		resp.Results = nonNilSlice(resp.Results)

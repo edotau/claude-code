@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 func writeJSON(w io.Writer, v any) error {
@@ -411,13 +412,7 @@ func formatNotes(w io.Writer, notes []string) {
 }
 
 func truncate80(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	if limit <= 3 {
-		return s[:limit]
-	}
-	return s[:limit-3] + "..."
+	return textx.Truncate(s, limit)
 }
 
 func printGraphUsage(w io.Writer) {
