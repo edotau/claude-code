@@ -844,20 +844,55 @@ func geminiKeyUnpin(d *dialog, pinned string) bool {
 	return true
 }
 
-// geminiVSCodeWindow picks a profile (blank is the Google login) and opens `gemini vscode` on it; it pins nothing.
+// geminiVSCodeWindow picks a profile (blank is the Google login), wire, and IDE app, then opens `gemini vscode`.
 func geminiVSCodeWindow(d *dialog) bool {
 	name, ok := pickProfileName(d, "gemini", agentProfileChoices(d, "gemini"), "")
 	if !ok {
 		return false
 	}
 	args := []string{"gemini", "vscode"}
+	if app := pickIDEAppName(d); app != "" {
+		args = append(args, "--app", app)
+	}
 	if name != "" {
 		args = append(args, "--profile", name)
+		if p := d.reg.Row(name); p != nil && p.Preset == providers.PresetDatabricks {
+			if wire, ok := pickGeminiWire(d); ok && wire != "" {
+				args = append(args, "--wire", wire)
+			}
+		}
 	}
 	if exe, err := os.Executable(); err != nil || !proc.SpawnDetached(exe, args, "", nil) {
 		d.printf("gemini: could not open VS Code (run: claude-code %s)\n", strings.Join(args, " "))
 	}
 	return false
+}
+
+func pickGeminiWire(d *dialog) (string, bool) {
+	rows := [][2]string{
+		{"openai", "All chat models (Gemini, Claude, GPT, Llama)"},
+		{"gemini", "Gemini models only (native genai wire)"},
+	}
+	i, err := d.shell().Pick("Databricks gateway wire", rows)
+	if err != nil || i < 0 {
+		return "", false
+	}
+	return rows[i][0], true
+}
+
+func pickIDEAppName(d *dialog) string {
+	if _, err := os.Stat("/Applications/Antigravity IDE.app"); err != nil {
+		return ""
+	}
+	rows := [][2]string{
+		{"vscode", "Visual Studio Code"},
+		{"antigravity", "Antigravity IDE"},
+	}
+	i, err := d.shell().Pick("IDE window", rows)
+	if err != nil || i < 0 {
+		return ""
+	}
+	return rows[i][0]
 }
 
 // setupLogins is each agent's existing sign-in path; an agent absent here has no Set up row.

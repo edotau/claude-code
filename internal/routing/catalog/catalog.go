@@ -120,36 +120,6 @@ func stripSpellingPrefix(id string) string {
 	return id
 }
 
-// Row is one `<agent> catalog list` line: an endpoint the agent can use and its last probe status ("" = never).
-type Row struct {
-	Name   string `json:"name"`
-	Tested string `json:"tested"`
-}
-
-// Rows pairs each endpoint name with the last probe status the shared check cache holds for profile.
-func Rows(profile string, names []string) []Row {
-	cache, _ := LoadCheckCache(profile)
-	var rows []Row
-	for _, name := range names {
-		rows = append(rows, Row{Name: name, Tested: cache[ID(name)].Status})
-	}
-	return rows
-}
-
-// WriteList renders rows under a "<profile> serving endpoints" title as a NAME / TESTED table, or JSON.
-func WriteList(w io.Writer, profile string, rows []Row, format string) error {
-	if format == helptext.JSON {
-		return helptext.WriteJSON(w, rows)
-	}
-	fmt.Fprintln(w, profile+" serving endpoints")
-	nameW := colWidth("NAME", len(rows), func(i int) string { return rows[i].Name })
-	fmt.Fprintf(w, "%-*s  %s\n", nameW, "NAME", "TESTED")
-	for _, r := range rows {
-		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("%-*s  %s", nameW, r.Name, r.Tested), " "))
-	}
-	return nil
-}
-
 // Refresh force re-lists p's endpoints and seals the result, which also warms the router's copy.
 func Refresh(ctx context.Context, p *providers.Provider) error {
 	snapshot, err := serving.Discover(ctx, p, true)

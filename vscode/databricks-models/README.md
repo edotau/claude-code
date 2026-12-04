@@ -11,10 +11,12 @@ collapsible section per enabled profile with its models (name, wire, context win
 The status-bar item reads "Databricks: N profiles" and opens that tab.
 
 The chat picker lists the models of every enabled profile. Each entry is named `<model>`, has the id
-`<profile>/<model id>` and sends its requests to its own profile's proxy base. Only models whose last saved probe
-passed are listed (`claude-code opencode catalog check --all --profile <name>` probes a profile), minus picker drops and
-"(AI Gateway)" entries. The enabled profiles are kept in VS Code's global state under
-`databricksModels.enabledProfiles` (default: every listed profile).
+`<profile>/<model id>` and sends its requests to its own profile's proxy base. Model rows from
+`configure vscode --models` carry the unified typed keys (`provider`, `profile`, `host`, `model_id`, `wire`, `state`,
+`valid`). Ready chat models are listed unless hidden by picker drops, "(AI Gateway)" marks, or an explicit failed
+probe (`claude-code opencode catalog check --all --profile <name>` probes a profile). Antigravity's own model selector
+is routed separately by `claude-code gemini vscode --profile <name>`, not by this extension. The enabled profiles are
+kept in VS Code's global state under `databricksModels.enabledProfiles` (default: every listed profile).
 
 `claude-code configure vscode` links this extension into VS Code. It stages a copy under
 `~/.claude/state/harness/vscode/databricks-models/` whose `package.json` declares one chat vendor per signed-in

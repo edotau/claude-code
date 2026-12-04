@@ -46,7 +46,8 @@ The `all` row (serving endpoints only): `rules/credentials-proxy.md` → Databri
 
 | Agent | Route |
 | --- | --- |
-| gemini on Databricks | agy speaks chat/completions through the proxy's `openai` passthrough; typed `--model` (or `auto`) runs any served chat model, while no model or a tier alias runs its Gemini pin. `responses_only` models are refused (use codex/copilot/opencode) |
+| gemini on Databricks | CLI `agy` uses the proxy's `genai` wire (`/p/<profile>/gemini`) for Gemini models and `openai` wire (`/p/<profile>/openai`) for other chat models (the proxy strips `reasoning_effort` on Databricks Gemini chat completions). `responses_only` models are refused (use codex/copilot/opencode) |
+| `gemini vscode` switch | Per-window env switch: `claude-code gemini vscode --profile <p>` opens a Databricks window on the `openai` wire listing all ready chat models (Gemini + non-Gemini minus picker drops and failed probes; pass `--wire gemini` for native `genai`, `--app antigravity` for Antigravity IDE); bare `claude-code gemini vscode` restores Google first-party login. `claude-code gemini vscode --status [--format json]` reports live IDE, proxy, Google login, and profile readiness |
 | gemini, no `--profile` | Typed `databricks-*` → session Databricks row; Gemini model → Google login (unless `GEMINI_PROFILE` pin holds); unprefixed `claude-*` or `gpt-oss-120b` follows the active profile (profile picks backend, never model name) |
 | gemini on Google | Catalog id + effort (`internal/assets/models/catalog.json` `efforts`; unlisted fails pre-launch); `--autonomous` dropped; sign in via `agy`; usage read from `agy -p /usage` (10 min cache; <15% warns, 0% held until reset) |
 

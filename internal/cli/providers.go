@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/cli/ui/helptext"
@@ -145,7 +146,13 @@ func renderModelSelection(reg *providers.Registry, sel providers.Selection, form
 		return listLive(sel.Provider, format)
 	}
 	if format == helptext.JSON {
-		return helptext.WriteJSONOrFail("models", map[string]any{"profile": sel.Provider.Name, "proxy": sel.NeedsRouter(reg), "models": sel.SpecsByAlias()})
+		return helptext.WriteJSONOrFail("models", map[string]any{
+			"provider": sel.Provider.Provider,
+			"profile":  sel.Provider.Name,
+			"host":     sel.Provider.EndpointHost(),
+			"proxy":    sel.NeedsRouter(reg),
+			"models":   sel.SpecsByAlias(),
+		})
 	}
 	if err := printLines(providers.SelectionLines(reg, sel)); err != nil {
 		return helptext.Fail("models: %v", err)
@@ -167,7 +174,11 @@ func listLive(p *providers.Provider, format string) int {
 		fmt.Fprintln(os.Stderr, "claude-code: models:", cat.Note)
 	}
 	if format == helptext.JSON {
-		return helptext.WriteJSONOrFail("models", cat.Rows())
+		entries := catalog.EntriesFromInfos(p, cat.Infos, catalog.SourceLive, time.Now().UTC())
+		if err := catalog.WriteEntries(os.Stdout, entries, format); err != nil {
+			return helptext.Fail("models: %v", err)
+		}
+		return 0
 	}
 	if err := printLines(cat.TableLines()); err != nil {
 		return helptext.Fail("models: %v", err)

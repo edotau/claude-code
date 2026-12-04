@@ -84,7 +84,7 @@ func TestCatalogListCheckSyncPerAgent(t *testing.T) {
 	}{
 		{"codex catalog check --profile dev --format json", []string{`"id": "gpt-5-5"`}, []string{"glm-5-2"}},
 		{"copilot catalog check --profile dev", []string{"claude-sonnet-5-5", "glm-5-2"}, []string{"gpt-5-5"}},
-		{"codex catalog list --profile dev", []string{"databricks-gpt-5-5  ok"}, []string{"glm-5-2"}},
+		{"codex catalog list --profile dev", []string{"databricks-gpt-5-5", "responses", "ready", "yes"}, []string{"glm-5-2"}},
 		{"codex catalog sync --apply --profile dev", []string{"5 listed, 1 usable by codex", "sealed in vault"}, nil},
 	} {
 		out := mustCatalog(t, c.line)
@@ -339,7 +339,7 @@ func TestOpencodeMenuListLive(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
 		t.Fatalf("%v\n%s", err, stdout)
 	}
-	if len(rows) != 2 || rows[0]["live"] != "served" || rows[1]["live"] != "missing" || rows[0]["source"] != "vault" {
+	if len(rows) != 2 || rows[0]["model_id"] != "glm-5-2" || rows[0]["state"] != "ready" || rows[1]["state"] != "unlisted" || rows[0]["menu_source"] != "vault" {
 		t.Errorf("rows = %v", rows)
 	}
 	if strings.Contains(stdout+stderr, ocCheckToken) {
@@ -351,7 +351,7 @@ func TestOpencodeMenuListLive(t *testing.T) {
 func assertLiveText(t *testing.T) {
 	t.Helper()
 	_, text, _ := ocMenu(t, "list", "--live", "--profile", "ocfake")
-	if !strings.Contains(text, "served") || !strings.Contains(text, "missing") {
+	if !strings.Contains(text, "ready") || !strings.Contains(text, "unlisted") {
 		t.Errorf("text list:\n%s", text)
 	}
 }
@@ -500,7 +500,7 @@ func liveCheckColumns(t *testing.T) map[string]string {
 	out := map[string]string{}
 	for _, r := range rows {
 		c, _ := r["check"].(string)
-		out[r["id"].(string)] = c
+		out[r["model_id"].(string)] = c
 	}
 	return out
 }

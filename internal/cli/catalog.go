@@ -330,11 +330,7 @@ func listCatalog(name string, p *providers.Provider, format string) error {
 	if err != nil {
 		return err
 	}
-	var names []string
-	for _, m := range res.Models {
-		names = append(names, m.ModelID)
-	}
-	return catalog.WriteList(os.Stdout, p.Name, catalog.Rows(p.Name, names), format)
+	return catalog.WriteEntries(os.Stdout, res.Models, format)
 }
 
 func (o *catalogOpts) check(p *providers.Provider, dialects, ids []string) int {
@@ -421,16 +417,16 @@ func listOpencodeMenu(w io.Writer, live bool, provider, format string) error {
 		return err
 	}
 	profiles := reg.ProfilesOf(providers.GroupDatabricks)
-	listings := servedListings(profiles)
+	listings := servedListings(reg, profiles)
 	now := time.Now()
-	cells := [][]string{{"ID", "LABEL", "RESPONSES", "SOURCE", "SERVED"}}
+	cells := [][]string{{"MODEL_ID", "LABEL", "RESPONSES", "MENU_SOURCE", "SERVED"}}
 	if live {
-		cells[0] = append(cells[0], "LIVE", "CHECK")
+		cells[0] = append(cells[0], "STATE", "CHECK")
 	}
 	for _, r := range rows {
-		row := []string{r.ID, r.Label, strconv.FormatBool(r.Responses), r.Source, servedMark(r.ID, listings, now)}
+		row := []string{r.ModelID, r.Label, strconv.FormatBool(r.Responses), r.MenuSource, servedMark(r.ModelID, listings, now)}
 		if live {
-			row = append(row, strings.TrimSpace(r.Live+" "+r.Ready), r.Check)
+			row = append(row, string(r.State), r.Check)
 		}
 		cells = append(cells, row)
 	}
@@ -445,10 +441,14 @@ func listOpencodeMenu(w io.Writer, live bool, provider, format string) error {
 	return nil
 }
 
-func servedListings(profiles []string) []endpoints.Served {
+func servedListings(reg *providers.Registry, profiles []string) []endpoints.Served {
 	listings := make([]endpoints.Served, len(profiles))
 	for i, profile := range profiles {
-		listings[i], _ = endpoints.Load(profile)
+		host := ""
+		if p := reg.Row(profile); p != nil {
+			host = p.EndpointHost()
+		}
+		listings[i], _ = endpoints.SharedHost(profile, host)
 	}
 	return listings
 }

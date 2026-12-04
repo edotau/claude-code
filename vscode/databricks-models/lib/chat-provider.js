@@ -329,13 +329,16 @@ class ChatProvider {
   async load() {
     const raw = JSON.parse(await this.run(['configure', 'vscode', '--models'])).profiles || [];
     const models = new Map();
+    const hosts = {};
     for (const p of raw) {
+      hosts[p.profile] = p.host || '';
       for (const m of p.models || []) {
-        if (!isGateway(m)) models.set(modelKey(p.profile, m.id), { ...m, profile: p.profile, base: p.base });
+        const id = m.model_id;
+        if (id && !isGateway(m)) models.set(modelKey(p.profile, id), { ...m, id, profile: p.profile, host: p.host || m.host || '', base: p.base });
       }
     }
     this.log(`models: ${models.size} across ${raw.length} profile(s)`);
-    return { profiles: raw.map((p) => p.profile), models };
+    return { profiles: raw.map((p) => p.profile), hosts, models };
   }
 
   /** The cached list, loading it once; a failed load is not cached. */

@@ -7,8 +7,9 @@ const { vscode } = require('./fake-vscode');
 const { ChatProvider } = require('../lib/chat-provider');
 
 const BASE = 'http://127.0.0.1:1/p/dev';
-const model = (id, wire, path, extra) => ({ id, name: id, wire, path, contextWindow: 200000, maxOutputTokens: 32000, toolCalling: true, vision: false, ...extra });
-const LISTING = { profiles: [{ profile: 'dev', base: BASE, models: [
+const HOST = 'https://dev.example.com';
+const model = (id, wire, path, extra) => ({ provider: 'databricks', profile: 'dev', host: HOST, model_id: id, name: id, wire, state: 'ready', valid: true, path, contextWindow: 200000, maxOutputTokens: 32000, toolCalling: true, vision: false, ...extra });
+const LISTING = { profiles: [{ profile: 'dev', host: HOST, base: BASE, models: [
   model('m-openai', 'openai', '/openai/chat/completions'),
   model('m-claude', 'anthropic', '/anthropic/v1/messages'),
   model('m-resp', 'responses', '/openai/responses', { statefulResponses: false }),
@@ -18,7 +19,7 @@ const SECRET = 'cct_tokensecret1';
 const sse = (...events) => ({ ok: true, status: 200, body: [new TextEncoder().encode(events.map((e) => `data: ${typeof e === 'string' ? e : JSON.stringify(e)}\n\n`).join(''))] });
 const delta = (d, finish) => ({ choices: [{ delta: d, finish_reason: finish || null }] });
 
-const THREE = { profiles: ['dev', 'qa', 'prod'].map((p) => ({ profile: p, base: `http://127.0.0.1:1/p/${p}`, models: [model(`m-${p}`, 'openai', '/openai/chat/completions')] })) };
+const THREE = { profiles: ['dev', 'qa', 'prod'].map((p) => ({ profile: p, host: `https://${p}.example.com`, base: `http://127.0.0.1:1/p/${p}`, models: [model(`m-${p}`, 'openai', '/openai/chat/completions', { profile: p, host: `https://${p}.example.com` })] })) };
 const fakeState = (store = new Map()) => ({ store, get: (k) => store.get(k), update: async (k, v) => store.set(k, v) });
 
 function setup(responses, { listing = LISTING, state } = {}) {
@@ -249,10 +250,10 @@ test('a model of a disabled profile is still served on its own route, even befor
 
 test('models tab data groups every profile, sorted, with no base URL or path', async () => {
   const { panelData } = require('../lib/models-panel');
-  const listing = { profiles: ['dev', 'qa'], models: new Map([
-    ['qa:z', { id: 'z', profile: 'qa', wire: 'openai', base: BASE, path: '/x' }],
-    ['dev:b', { id: 'b', profile: 'dev', wire: 'anthropic', vision: true }],
-    ['dev:a', { id: 'a', profile: 'dev', wire: 'openai', toolCalling: false }],
+  const listing = { profiles: ['dev', 'qa'], hosts: { dev: HOST, qa: 'https://qa.example.com' }, models: new Map([
+    ['qa:z', { model_id: 'z', profile: 'qa', wire: 'openai', base: BASE, path: '/x' }],
+    ['dev:b', { model_id: 'b', profile: 'dev', wire: 'anthropic', vision: true }],
+    ['dev:a', { model_id: 'a', profile: 'dev', wire: 'openai', toolCalling: false }],
   ]) };
   const d = panelData(listing, ['qa']);
   assert.deepEqual(d.enabled, ['qa']);

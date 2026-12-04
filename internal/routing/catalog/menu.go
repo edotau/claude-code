@@ -340,18 +340,15 @@ func diffMenu(old, next []providers.OpencodeModel) []menuChange {
 	return out
 }
 
-// menuRow is one `opencode catalog list` line; Live, Ready and Check are set only for a live listing.
+// menuRow is one `opencode catalog list` line, embedding the unified ModelEntry.
 type menuRow struct {
-	ID        string `json:"id"`
-	Label     string `json:"label"`
-	Responses bool   `json:"responses"`
-	Source    string `json:"source"`
-	Live      string `json:"live,omitempty"`
-	Ready     string `json:"ready,omitempty"`
-	Check     string `json:"check,omitempty"`
+	ModelEntry
+	Label      string `json:"label"`
+	Responses  bool   `json:"responses"`
+	MenuSource string `json:"menu_source"`
 }
 
-// MenuRows lists the shared menu; a non-nil p marks each entry served or missing among infos, its workspace listing.
+// MenuRows lists the shared menu; a non-nil p marks each entry ready, not_ready, or unlisted against infos.
 func MenuRows(p *providers.Provider, infos []providers.ModelInfo) []menuRow {
 	src := "default"
 	if providers.OpencodeMenuFromVault() {
@@ -360,21 +357,34 @@ func MenuRows(p *providers.Provider, infos []providers.ModelInfo) []menuRow {
 	live, served := p != nil, byName(infos)
 	var cache map[string]serving.CheckResult
 	if live {
-		cache, _ = LoadCheckCache(p.Name)
+		cache, _ = LoadCheckCacheFor(p.Name, p.EndpointHost())
 	}
-	var rows []menuRow
-	for _, m := range providers.OpencodeMenu() {
-		r := menuRow{ID: m.ID, Label: m.Label, Responses: m.Responses, Source: src}
-		if live {
-			r.Live = "missing"
-			if info, ok := servedInfo(served, p, m.ID); ok {
-				r.Live, r.Ready = "served", info.Ready
-			}
-			r.Check = checkCell(cache, m.ID)
-		}
-		rows = append(rows, r)
+	menu := providers.OpencodeMenu()
+	rows := make([]menuRow, 0, len(menu))
+	for _, m := range menu {
+		rows = append(rows, buildMenuRow(p, m, src, live, served, cache, menu))
 	}
 	return rows
+}
+
+func buildMenuRow(p *providers.Provider, m providers.OpencodeModel, menuSrc string, live bool,
+	served map[string]providers.ModelInfo, cache map[string]serving.CheckResult, menu []providers.OpencodeModel) menuRow {
+	e := ModelEntry{ModelID: m.ID, State: StateUnknown, Source: SourceStatic}
+	if live {
+		e.Provider, e.Profile, e.Host, e.Auth = providerKind(p), p.Name, p.EndpointHost(), p.Auth.Method()
+		e.Wire, _, e.Reason = providers.WireForIn(menu, p, m.ID)
+		e.State, e.Source, e.Fresh = StateUnlisted, SourceLive, true
+		if info, ok := servedInfo(served, p, m.ID); ok {
+			e.State = StateNotReady
+			if info.Ready == "" || info.Ready == "READY" {
+				e.State = StateReady
+			}
+			e.Task = info.Task
+		}
+		e.Valid = e.State == StateReady && e.Wire != "" && e.Reason == ""
+		e.Check = checkCell(cache, m.ID)
+	}
+	return menuRow{ModelEntry: e, Label: m.Label, Responses: m.Responses, MenuSource: menuSrc}
 }
 
 // MenuAddServed is the menu with arg (`id[=Label]`) added; unless force, lookup's workspace listing must serve the id.

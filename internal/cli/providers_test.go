@@ -58,13 +58,19 @@ func TestListLiveJSONFormatsFakeCatalog(t *testing.T) {
 		t.Fatalf("listLive exit = %d", code)
 	}
 	var rows []struct {
-		ID      string `json:"id"`
-		UseCase string `json:"use_case"`
+		Provider string `json:"provider"`
+		Profile  string `json:"profile"`
+		Host     string `json:"host"`
+		ModelID  string `json:"model_id"`
+		Wire     string `json:"wire"`
+		State    string `json:"state"`
+		Valid    bool   `json:"valid"`
+		UseCase  string `json:"use_case"`
 	}
 	if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
 		t.Fatalf("stdout not a JSON array: %v\n%s", err, stdout)
 	}
-	if len(rows) != 2 || rows[0].ID != "model-a" || rows[1].ID != "model-b" {
+	if len(rows) != 2 || rows[0].ModelID != "model-a" || rows[1].ModelID != "model-b" {
 		t.Errorf("rows = %+v", rows)
 	}
 	for _, r := range rows {
@@ -147,8 +153,8 @@ func assertDbxJSONRows(t *testing.T, raw []map[string]any) {
 		t.Errorf("rows = %v", raw)
 		return
 	}
-	if raw[0]["id"] != "chat-a" || raw[0]["ready"] != "READY" || raw[1]["task"] != "llm/v1/embeddings" ||
-		raw[2]["id"] != "chat-c" || raw[2]["ready"] != "NOT_READY" {
+	if raw[0]["model_id"] != "chat-a" || raw[0]["state"] != "ready" || raw[1]["task"] != "llm/v1/embeddings" ||
+		raw[2]["model_id"] != "chat-c" || raw[2]["state"] != "not_ready" {
 		t.Errorf("rows = %v", raw)
 	}
 }

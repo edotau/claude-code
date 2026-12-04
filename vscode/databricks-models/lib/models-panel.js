@@ -9,10 +9,11 @@ const VIEW_TYPE = 'databricksModels.models';
 function panelData(listing, enabled) {
   const byProfile = Object.fromEntries(listing.profiles.map((p) => [p, []]));
   for (const m of listing.models.values()) {
-    byProfile[m.profile]?.push({ id: m.id, name: m.name || m.id, wire: m.wire, contextWindow: m.contextWindow || 0, maxOutputTokens: m.maxOutputTokens || 0, toolCalling: m.toolCalling !== false, vision: m.vision === true });
+    const id = m.model_id || m.id;
+    byProfile[m.profile]?.push({ id, name: m.name || id, wire: m.wire, contextWindow: m.contextWindow || 0, maxOutputTokens: m.maxOutputTokens || 0, toolCalling: m.toolCalling !== false, vision: m.vision === true });
   }
   for (const rows of Object.values(byProfile)) rows.sort((a, b) => a.name.localeCompare(b.name));
-  return { enabled, profiles: listing.profiles, byProfile };
+  return { enabled, profiles: listing.profiles, hosts: listing.hosts || {}, byProfile };
 }
 
 const STYLE = `
@@ -36,7 +37,7 @@ details.menu .list{position:absolute;z-index:1;display:flex;flex-direction:colum
 
 const SCRIPT = `
 const api = acquireVsCodeApi();
-let data = { enabled: [], profiles: [], byProfile: {} };
+let data = { enabled: [], profiles: [], hosts: {}, byProfile: {} };
 const closed = new Set();
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
@@ -51,7 +52,8 @@ function toggle(p) {
 }
 function section(p, q) {
   const rows = (data.byProfile[p] || []).filter((m) => !q || m.name.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || m.wire.includes(q));
-  const d = el('details'), s = el('summary', p + ' — ' + rows.length + ' model' + (rows.length === 1 ? '' : 's'));
+  const host = (data.hosts && data.hosts[p]) ? ' (' + data.hosts[p] + ')' : '';
+  const d = el('details'), s = el('summary', p + host + ' — ' + rows.length + ' model' + (rows.length === 1 ? '' : 's'));
   d.open = !closed.has(p);
   d.ontoggle = () => { if (d.open) closed.delete(p); else closed.add(p); };
   const table = el('table'), head = el('tr');

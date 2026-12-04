@@ -27,14 +27,9 @@ var wirePath = map[string]string{
 	providers.ProtocolResponses: "/" + providers.ProtocolResponses + endpoints.ClientPath(providers.ProtocolResponses, "", false),
 }
 
-// modelEntry is one chat model in the --models JSON.
+// modelEntry is one chat model in the --models JSON, embedding the unified typed ModelEntry.
 type modelEntry struct {
-	Provider          string `json:"provider"`
-	Profile           string `json:"profile"`
-	Auth              string `json:"auth"`
-	ID                string `json:"id"`
-	Name              string `json:"name"`
-	Wire              string `json:"wire"`
+	catalog.ModelEntry
 	Path              string `json:"path"`
 	ContextWindow     int    `json:"contextWindow"`
 	MaxOutputTokens   int    `json:"maxOutputTokens"`
@@ -46,6 +41,7 @@ type modelEntry struct {
 // profileEntry is one signed-in profile's models behind its proxy session base.
 type profileEntry struct {
 	Profile string       `json:"profile"`
+	Host    string       `json:"host"`
 	Base    string       `json:"base"`
 	Models  []modelEntry `json:"models"`
 }
@@ -70,20 +66,32 @@ func buildProfiles(ctx context.Context) ([]profileEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	names := servingProfiles(reg)
+	entries, cold := catalog.Inventory(ctx, reg, catalog.Query{Profiles: names, Source: catalog.SourceSnapshot})
+	coldSet := map[string]bool{}
+	for _, c := range cold {
+		coldSet[c.Profile] = true
+		fmt.Fprintf(os.Stderr, "claude-code: vscode models: %s has no cached listing, profile skipped "+
+			"(claude-code models preflight --discover %s)\n", c.Profile, c.Profile)
+	}
+	byProfile := map[string][]catalog.ModelEntry{}
+	for _, e := range entries {
+		byProfile[e.Profile] = append(byProfile[e.Profile], e)
+	}
 	out := []profileEntry{}
 	base := ""
-	for _, name := range servingProfiles(reg) {
-		p := reg.Providers[name]
-		snap, ok := serving.RecallCtx(ctx, p)
-		if !ok {
-			fmt.Fprintf(os.Stderr, "claude-code: vscode models: %s has no cached listing, profile skipped "+
-				"(claude-code models preflight --discover %s)\n", name, name)
+	for _, name := range names {
+		if coldSet[name] {
 			continue
 		}
+		p := reg.Providers[name]
 		if base == "" {
 			base = routerBase(ctx)
 		}
-		out = append(out, profileEntry{Profile: name, Base: proxy.SessionBase(base, name), Models: profileModels(p, snap.Models)})
+		out = append(out, profileEntry{
+			Profile: name, Host: p.EndpointHost(), Base: proxy.SessionBase(base, name),
+			Models: profileModels(p, byProfile[name]),
+		})
 	}
 	return out, nil
 }
@@ -100,49 +108,37 @@ func servingProfiles(reg *providers.Registry) []string {
 	return out
 }
 
-// validIDs is the MenuID set whose last saved probe on p passed, minus picker drops; unprobed ids are not valid.
-func validIDs(p *providers.Provider) map[string]bool {
-	dropped, _ := catalog.PickerDropped(p)
-	hidden := providers.MenuIDSet(dropped)
-	checks, _ := catalog.LoadCheckCache(p.Name)
-	out := map[string]bool{}
-	for id, r := range checks {
-		if m := providers.MenuID(id); r.Status == serving.StatusOK && !hidden[m] {
-			out[m] = true
-		}
-	}
-	return out
-}
-
-// profileModels maps p's READY chat endpoints to entries, keeping only routable ids whose saved probe passed.
-func profileModels(p *providers.Provider, infos []providers.ModelInfo) []modelEntry {
+// profileModels maps p's inventory entries using the unified picker filter (READY chat, not dropped, not probe-failed).
+func profileModels(p *providers.Provider, entries []catalog.ModelEntry) []modelEntry {
 	out := []modelEntry{}
-	valid := validIDs(p)
-	for _, info := range infos {
-		if !info.ReadyChat() || !valid[providers.MenuID(info.ID)] {
-			continue
-		}
-		if wire, ok, _ := providers.WireFor(p, info.ID); ok {
-			out = append(out, modelFor(p, info, wire))
+	for _, e := range entries {
+		if e.PickerOK() && wirePath[e.Wire] != "" {
+			out = append(out, modelFor(p, e))
 		}
 	}
-	if len(out) == 0 && len(infos) > 0 {
-		fmt.Fprintf(os.Stderr, "claude-code: vscode models: %s has no passing probe yet "+
+	if len(out) == 0 && len(entries) > 0 {
+		fmt.Fprintf(os.Stderr, "claude-code: vscode models: %s has no usable chat models yet "+
 			"(claude-code opencode catalog check --all --profile %s)\n", p.Name, p.Name)
 	}
 	return out
 }
 
-// modelFor is one model: the full endpoint name as id and label, with the wire and path that serve it.
-func modelFor(p *providers.Provider, info providers.ModelInfo, wire string) modelEntry {
+// modelFor is one model: the unified entry plus editor limits, wire path, and capabilities.
+func modelFor(p *providers.Provider, e catalog.ModelEntry) modelEntry {
 	output := maxOutputCap
-	if l, ok := models.Limits(info.ID); ok && l.Output > 0 {
+	if l, ok := models.Limits(e.ModelID); ok && l.Output > 0 {
 		output = min(output, l.Output)
 	}
-	m := modelEntry{Provider: p.Provider, Profile: p.Name, Auth: p.Auth.Method(), ID: info.ID, Name: info.ID, Wire: wire, Path: wirePath[wire], ContextWindow: providers.Window(p, info.ID),
-		MaxOutputTokens: output, ToolCalling: true,
-		Vision: models.FamilyKind(info.ID) == models.FamilyClaude || strings.Contains(info.Capabilities, "vision")}
-	if wire == providers.ProtocolResponses {
+	e.Name = e.ModelID
+	m := modelEntry{
+		ModelEntry:      e,
+		Path:            wirePath[e.Wire],
+		ContextWindow:   providers.Window(p, e.ModelID),
+		MaxOutputTokens: output,
+		ToolCalling:     true,
+		Vision:          models.FamilyKind(e.ModelID) == models.FamilyClaude || strings.Contains(e.Capabilities, "vision"),
+	}
+	if e.Wire == providers.ProtocolResponses {
 		stateless := false // Databricks keeps no prior responses: send full history every turn
 		m.StatefulResponses = &stateless
 	}
@@ -164,7 +160,7 @@ func probeUnchecked(ctx context.Context) {
 	}
 	for _, name := range servingProfiles(reg) {
 		p := reg.Providers[name]
-		if _, ok := catalog.LoadCheckCache(p.Name); ok {
+		if _, ok := catalog.LoadCheckCacheFor(p.Name, p.EndpointHost()); ok {
 			continue
 		}
 		snap, ok := serving.RecallCtx(ctx, p)

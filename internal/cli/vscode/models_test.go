@@ -64,16 +64,24 @@ func TestPrintModelsListsDevEndpoints(t *testing.T) {
 	}
 	var out struct {
 		Profiles []struct {
-			Profile, Base string
-			Models        []struct{ ID, Wire, Path string }
+			Profile, Host, Base string
+			Models              []catalog.ModelEntry
 		}
 	}
 	if err := json.Unmarshal(buf.Bytes(), &out); err != nil || len(out.Profiles) != 1 {
 		t.Fatalf("print = %s (%v)", buf.Bytes(), err)
 	}
 	p := out.Profiles[0]
-	if p.Profile != "dev" || p.Base != testBase+"/p/dev" || len(p.Models) != 3 {
-		t.Fatalf("profile = %+v, want dev at %s with 3 models", p, testBase+"/p/dev")
+	if p.Profile != "dev" || p.Host != "https://dev.cloud.databricks.com" || p.Base != testBase+"/p/dev" || len(p.Models) != 3 {
+		t.Fatalf("profile = %+v, want dev at %s with host and 3 models", p, testBase+"/p/dev")
+	}
+	assertTypedModelEntry(t, p.Models[0], p.Host)
+}
+
+func assertTypedModelEntry(t *testing.T, m catalog.ModelEntry, host string) {
+	t.Helper()
+	if m.ModelID == "" || m.Host != host || m.State != catalog.StateReady || !m.Valid {
+		t.Fatalf("model[0] = %+v, want typed unified fields", m)
 	}
 }
 
@@ -89,20 +97,27 @@ func seedPassed(t *testing.T, profile string, ids ...string) {
 	}
 }
 
-// An endpoint with no route or no passing probe is left out; the Responses one carries statefulResponses=false.
+// An endpoint with no route or a failed probe is left out; the Responses one carries statefulResponses=false.
 func TestProfileModelsDropsUnroutableEndpoint(t *testing.T) {
 	p := &providers.Provider{Name: "dev", Preset: providers.PresetDatabricks,
 		Routes: map[string]string{providers.ProtocolResponses: "https://dev.cloud.databricks.com/serving-endpoints"}}
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	seedPassed(t, "dev", "databricks-gpt-6-1-sol", "databricks-qwen3-next-80b")
-	got := profileModels(p, []providers.ModelInfo{
+	if err := catalog.SaveCheckCache(catalog.CheckCache{Provider: "dev", Results: []serving.CheckResult{
+		{ID: catalog.ID("databricks-gpt-6-1-sol"), Status: serving.StatusOK},
+		{ID: catalog.ID("databricks-qwen3-next-80b"), Status: serving.StatusOK},
+		{ID: catalog.ID("databricks-gpt-6-luna"), Status: serving.StatusFail},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	entries := catalog.EntriesFromInfos(p, []providers.ModelInfo{
 		{ID: "databricks-gpt-6-1-sol", Task: "llm/v1/chat", Ready: "READY"},
 		{ID: "databricks-qwen3-next-80b", Task: "llm/v1/chat", Ready: "READY"},
 		{ID: "databricks-gpt-6-luna", Task: "llm/v1/chat", Ready: "READY"},
-	})
-	if len(got) != 1 || got[0].ID != "databricks-gpt-6-1-sol" || got[0].Wire != providers.ProtocolResponses ||
+	}, catalog.SourceSnapshot, time.Now().UTC())
+	got := profileModels(p, entries)
+	if len(got) != 1 || got[0].ModelID != "databricks-gpt-6-1-sol" || got[0].Wire != providers.ProtocolResponses ||
 		got[0].StatefulResponses == nil || *got[0].StatefulResponses {
-		t.Fatalf("models = %+v, want only the stateless Responses endpoint (no openai route for qwen)", got)
+		t.Fatalf("models = %+v, want only the stateless Responses endpoint (no openai route for qwen, failed probe for luna)", got)
 	}
 }
 

@@ -23,12 +23,15 @@ import (
 	"github.com/edotau/claude-code/internal/routing/served"
 )
 
-// ProfileRow is one profile's outcome for --all-profiles: the route when it resolved, else why not.
+// ProfileRow is one profile's outcome for --all-profiles, carrying the unified typed Key, Wire, State, and Valid.
 type ProfileRow struct {
-	Profile string            `json:"profile"`
-	Pass    bool              `json:"pass"`
-	Reason  string            `json:"reason,omitempty"`
-	Route   *agent.ModelRoute `json:"route,omitempty"`
+	catalog.Key
+	Wire   string            `json:"wire"`
+	State  catalog.State     `json:"state"`
+	Valid  bool              `json:"valid"`
+	Pass   bool              `json:"pass"`
+	Reason string            `json:"reason,omitempty"`
+	Route  *agent.ModelRoute `json:"route,omitempty"`
 }
 
 // googleQuotaCheck is the agy /usage seam; tests assert a non-Google route never calls it.
@@ -118,30 +121,69 @@ func QueryForRoute(ctx context.Context, name, model string, flagRoute route.Rout
 // All resolves q on every profile, optionally live-checking each that resolved.
 func All(ctx context.Context, reg *providers.Registry, q agent.ModelQuery, live bool) []ProfileRow {
 	q = agent.QueryFor(agent.PeekContext(ctx), q)
-	target := route.Target{Model: q.Model}
 	var rows []ProfileRow
 	for _, p := range allRows(reg) {
-		target.Route = route.Route{Provider: p.Provider, Profile: p.Name}
-		q.Route, q.Model = target.Route, target.Model
-		q.Profile, q.Provider, q.Account, q.Identity = target.Profile, target.Provider, target.Account, target.Identity
-		row := ProfileRow{Profile: p.Name}
-		r, err := agent.ResolveRun(reg, q, time.Now())
-		if err != nil {
-			row.Reason = strings.TrimPrefix(err.Error(), agent.ErrModelRoute.Error()+": ")
-			rows = append(rows, row)
-			continue
-		}
-		row.Route, row.Pass = &r, true
-		if live {
-			if why := liveCheck(ctx, p, r); why != "" {
-				row.Pass, row.Reason = false, why
-			}
-		} else if r.Served == agent.ServedNo {
-			row.Pass, row.Reason = false, r.Model+" is not listed"
-		} // an unverified route says so on its own line: Line prints served: unverified
-		rows = append(rows, row)
+		rows = append(rows, resolveProfileRow(ctx, reg, p, q, live))
 	}
 	return rows
+}
+
+func resolveProfileRow(ctx context.Context, reg *providers.Registry, p *providers.Provider, q agent.ModelQuery, live bool) ProfileRow {
+	q.Route = route.Route{Provider: p.Provider, Profile: p.Name}
+	q.Profile, q.Provider, q.Account, q.Identity = p.Name, p.Provider, "", ""
+	row := ProfileRow{
+		Provider: p.Provider, Profile: p.Name, Host: p.EndpointHost(), ModelID: q.Model,
+		State: catalog.StateUnknown,
+	}
+	r, err := agent.ResolveRun(reg, q, time.Now())
+	if err != nil {
+		row.Reason = strings.TrimPrefix(err.Error(), agent.ErrModelRoute.Error()+": ")
+		return row
+	}
+	row.ModelID, row.Wire, row.Route, row.Pass = r.Model, r.Dialect, &r, true
+	row.State = routeState(p, r)
+	applyRowChecks(ctx, p, r, live, &row)
+	row.Valid = row.Pass && row.Wire != "" && row.State != catalog.StateNotReady && row.State != catalog.StateUnlisted
+	return row
+}
+
+func applyRowChecks(ctx context.Context, p *providers.Provider, r agent.ModelRoute, live bool, row *ProfileRow) {
+	if live {
+		if why := liveCheck(ctx, p, r); why != "" {
+			row.Pass, row.Reason, row.State = false, why, liveFailState(why, row.State)
+		} else if p.Preset == providers.PresetDatabricks {
+			row.State = catalog.StateReady
+		}
+		return
+	}
+	if r.Served == agent.ServedNo {
+		row.Pass, row.Reason, row.State = false, r.Model+" is not listed", catalog.StateUnlisted
+	} // an unverified route says so on its own line: Line prints served: unverified
+}
+
+func liveFailState(why string, cur catalog.State) catalog.State {
+	switch {
+	case strings.Contains(why, "not listed"):
+		return catalog.StateUnlisted
+	case strings.Contains(why, "not READY"):
+		return catalog.StateNotReady
+	default:
+		return cur
+	}
+}
+
+func routeState(p *providers.Provider, r agent.ModelRoute) catalog.State {
+	switch r.Served {
+	case agent.ServedNo:
+		return catalog.StateUnlisted
+	case "":
+		if p.Preset == providers.PresetDatabricks {
+			return catalog.StateReady
+		}
+		return catalog.StateUnknown
+	default:
+		return catalog.StateUnknown
+	}
 }
 
 // allRows lists every registry row grouped by provider type, each in declared order.
