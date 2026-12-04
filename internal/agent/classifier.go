@@ -96,7 +96,7 @@ func classifyTier(ctx context.Context, brief string) TierDecision {
 		return d
 	}
 	ctx, cancel := context.WithTimeout(ctx, tierChainBudget)
-	defer cancel()
+	time.AfterFunc(tierChainBudget, cancel) // not on return: the shared Jev call (jevShared) still answers the agent
 	fresh := false
 	d := jevOnceCtx(ctx, "tier-chain:"+names, cleaned, func() TierDecision {
 		fresh = true
