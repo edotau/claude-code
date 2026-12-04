@@ -119,6 +119,10 @@ levels (`internal/platform/severity`): `rules/quality.md` → Completion.
   pass's edits (`fix(review): round N fixes`). Each round runs 2 other-family reviewers at once (3 when the diff spans
   4+ Go packages or touches safety hooks or settings); Go merges findings. Round 1 runs `skills/simplify/SKILL.md`
   first. Reviewers see only the diff, `--context` files and the settled list.
+- **Reviewer routing:** reviewers follow the session pool (overlay `pool`, else `routing.pool`), e.g.
+  `COWORKER_OVERLAY='{"pool":"databricks"}'` leads every hop on a Databricks row. Gemini reviewers get a 600s timeout;
+  a cut-off reviewer's findings lines are kept and marked partial. A failed reviewer (not a canceled spare) files a
+  `dispatch_degraded <agent> <class>` failure.
 - **Spare reviewer:** when the count is automatic and one more other-family reviewer is ready, the round dispatches it
   too and goes on once the required count has completed; the rest are cancelled and left out of the round (`--dry-run`
   prints "a round goes on once N completed"). A typed `--reviewers`, a sharded round and `--phase final` wait for all.

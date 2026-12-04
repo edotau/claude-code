@@ -34,7 +34,6 @@ Read from process env (set in the shell or the vault's `env`; not pins):
 | `CLAUDE_REMOTE_HOST` | comma list; the first is what `--host auto`/`--remote auto` name (`docs/reference/network.md`) |
 | `HARNESS_MODEL_CACHE_TTL` | Go duration a discovery snapshot stays fresh for launches and copilot (`24h`) |
 | `HARNESS_USAGE_CACHE_TTL` · `HARNESS_USAGE_WARN_PCT` | usage fetch freshness, s (60; 0 = refetch) · quota warn %, `(0,100]` (80) |
-| `HARNESS_ALLOW_OPENCODE_2X` | any value lets one install link an opencode newer than 1.x |
 | `CLAUDE_RECALL_SEMANTIC=0` | memory recall ranks by keyword only |
 | `OPENCODE_DB` | opencode's database: a name under its data dir, an absolute path, or `:memory:` |
 | `DATABRICKS_CONFIG_FILE` | Databricks CLI config file (`~/.databrickscfg`) |

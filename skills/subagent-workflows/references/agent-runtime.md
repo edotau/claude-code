@@ -49,7 +49,10 @@ order and fallback values: `rules/providers.md` → Routing precedence.
 Per agent:
 
 - **claude:** a Responses-only model is refused at launch and by the router; use codex or copilot.
-- **opencode** on a Databricks row runs three providers: `<row>` (chat), `<row>-gpt` (Responses), `<row>-claude`
+- **opencode** is pinned to V2 (2.4.4, npm `@opencode/cli`, versioned install under `~/.opencode`, cap 2.x). A tools-on
+  V2 headless run goes `serve` → plugin proof → `run --server`; an interactive V2 launch passes the same gate via
+  `Plan.Start`; tools-off deny lives in the config `permissions[]`; the overlay template sets `formatter: true`.
+  On a Databricks row it runs three providers: `<row>` (chat), `<row>-gpt` (Responses), `<row>-claude`
   (Anthropic); an unlisted model is refused at preflight. Its `SERVED` column shows `y` READY, `n` not READY, `?`
   missing or stale. Effort: TUI `ctrl+t`, `opencode run --variant high`, or ask overlay `effort`.
 - **copilot** follows the session profile (then its record) through the proxy (`/p/<profile>`, BYOK,
@@ -58,6 +61,8 @@ Per agent:
   GitHub account. Interactive copilot on Databricks gets native `/model` through a per-launch registry and a
   login-free `COPILOT_HOME`; an unregistered model fails closed, `--direct` keeps the single-model route, macOS
   skips the registry. Prompt cap = window − 32k − 10% (`models.PromptTokens`).
+  SDK children set `COPILOT_AUTO_UPDATE=false` unless already set; an RPC `-32603` no-response error is retryable
+  (`internal/driver/copilot/sdk/sdk.go`, `internal/agent/retry/retry.go`).
 - **gemini** runs on `agy`: its Google sign-in, or a Databricks profile through the proxy
   (`docs/reference/proxy-and-databricks.md` → Gemini routes). `dispatch --dirs/--files/--diff` inline tracked files only,
   never `.env*`, `state/` or keys. Overlay `googleTools` `search|url|code` (gemini only; other agents exit 2) turns on

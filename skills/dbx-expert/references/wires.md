@@ -25,6 +25,8 @@ Listing: `GET /api/2.0/serving-endpoints` (one endpoint: `/<name>`). Per endpoin
   agy takes one wire per process (`AGY_LLM_GATEWAY_WIRE_PROTOCOL`), so a non-Gemini launch (openai wire) lists only
   that id; Gemini ids over `openai/` fail (spike 2026-12-03, `databricks-gemini-4-argon`: 400 INVALID_ARGUMENT,
   unknown `reasoning_effort` in `generation_config`), so no mixed menu. A Gemini launch lists the served Gemini ids.
+  `gemini models|catalog --profile <name|all>` prints typed rows (wire, auth, also_on, refusals); a typed id runs as
+  typed (R8).
 - opencode: its menu splits Responses, native Claude and chat; each entry gets its own base.
 - pi: three providers, `dbx-claude` (anthropic), `dbx-gpt` (responses), `dbx-chat` (openai).
 

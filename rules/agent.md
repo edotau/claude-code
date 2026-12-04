@@ -41,6 +41,8 @@ included; `make` and live checks stay with the main session).
   not inherit hook overrides. The guard also registers typed `gate` and `handback` tools
   (`skills/subagent-workflows/references/prompts.md` → Handoff contract details).
   Overlay `set` naming Pi's agent dir or a harness-owned name is refused. Only menu ids run or enter `auto`.
+- **RPC & sessions:** one-shot leaves run over RPC (`agent_settled`, then abort and stdin close) and always persist
+  a session, so `dispatch --retry <id>` resumes it (`internal/driver/pi/pi.go` `sessionArgv`).
 - **Success & wires:** exit code proves nothing — require `agent_settled`, last stop reason `stop` and no open tool
   call. Wires (`internal/driver/pi/config.go`, `pickWire`): Claude → Anthropic; Responses-capable non-Claude, non-Grok
   → Responses; rest → chat. `effort` maps to `--thinking`; `"endpoint":"direct"` is refused; no interactive launch.
