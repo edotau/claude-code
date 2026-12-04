@@ -731,21 +731,31 @@ func agyServes(target providers.Target, now time.Time) bool {
 	return models.FamilyKind(target.Model) == models.FamilyGemini && !router.PinMisfit(target.Provider, target.Model, now)
 }
 
-// databricksGeminiModel picks the strongest served Gemini model on p across tiers, else any READY Gemini endpoint.
+// databricksGeminiModel is agy's default on p, preferring Gemini: the strongest tier pick, a READY Gemini id, else
+// the first READY id AgyGatewayDialect accepts (openai wire); "" when the listing is cold or none is valid.
 func databricksGeminiModel(p *providers.Provider, now time.Time) string {
 	for _, alias := range []string{models.Opus, models.Sonnet, models.Haiku} {
 		if m := router.DatabricksModel("gemini", alias, p); m != "" {
 			return m
 		}
 	}
-	if s, ok := served.Fresh(p.Name, now); ok {
-		for _, m := range s.Models {
-			if m.IsReady() && models.FamilyKind(m.ID) == models.FamilyGemini {
-				return m.ID
-			}
+	s, ok := served.Fresh(p.Name, now)
+	if !ok {
+		return ""
+	}
+	first := ""
+	for _, m := range s.Models {
+		if !m.IsReady() {
+			continue
+		}
+		if models.FamilyKind(m.ID) == models.FamilyGemini {
+			return m.ID
+		}
+		if _, err := AgyGatewayDialect(p, m.ID, now); err == nil && first == "" {
+			first = m.ID
 		}
 	}
-	return ""
+	return first
 }
 
 // launchProfile resolves the profile: --profile (passed through untouched), else the agent pin.
