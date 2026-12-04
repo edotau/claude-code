@@ -17,8 +17,8 @@ import (
 const routeDbxRow = `{"providers":{"databricks":{"dev":{"preset":"databricks","host":"https://dev.cloud.databricks.com",` +
 	`"auth":{"type":"pat"}}}}}`
 
-// dbxCandidates seeds a vault with a signed-in Databricks row "dev", runs a codex pick, returns its accounts.
-func dbxCandidates(t *testing.T, profile string, menu []providers.OpencodeModel, st State) ([]string, PickResult) {
+// dbxCandidates seeds a vault with Databricks row "dev", runs a codex pick with Lead=lead, and returns its accounts.
+func dbxCandidates(t *testing.T, profile, lead string, menu []providers.OpencodeModel, st State) ([]string, PickResult) {
 	t.Helper()
 	tb := testTable(t)
 	vaulttest.Use(t)
@@ -28,7 +28,8 @@ func dbxCandidates(t *testing.T, profile string, menu []providers.OpencodeModel,
 	if err := providers.SetOpencodeMenu(menu); err != nil {
 		t.Fatal(err)
 	}
-	r := tb.Pick(context.Background(), "sonnet", "codex", st, PickOpts{Configured: allConfigured, Now: func() time.Time { return now0 }})
+	opts := PickOpts{Configured: allConfigured, Now: func() time.Time { return now0 }, Lead: lead}
+	r := tb.Pick(context.Background(), "sonnet", "codex", st, opts)
 	var accts []string
 	for _, c := range r.Candidates {
 		if c.Agent == "codex" {
@@ -40,7 +41,8 @@ func dbxCandidates(t *testing.T, profile string, menu []providers.OpencodeModel,
 
 func hasDbxSkip(r PickResult, gate string) bool {
 	return slices.ContainsFunc(r.Skipped, func(s Skip) bool {
-		return s.Agent == "codex·databricks·dev" && (gate == "" || s.Gate == gate)
+		match := s.Agent == "codex·databricks·dev" || (s.Agent == "codex" && strings.Contains(s.Reason, dbxAcct))
+		return match && (gate == "" || s.Gate == gate)
 	})
 }
 
@@ -55,37 +57,49 @@ const (
 	dbxAcct    = "databricks·dev"
 )
 
-// With Databricks on and a Responses model, the candidate sits right behind ChatGPT, never the Claude.
+// Explicit Databricks lead with a Responses model leads before ChatGPT; untyped CLAUDE_PROFILE stays on ChatGPT.
 func TestCodexDatabricksCandidateResponsesModel(t *testing.T) {
-	accts, r := dbxCandidates(t, "dev", []providers.OpencodeModel{dbxClaudeNoResp, dbxGPT}, nil)
-	if !slices.Equal(accts, []string{dbxChatgpt, dbxAcct}) {
-		t.Fatalf("accounts = %v, want [%s %s]", accts, dbxChatgpt, dbxAcct)
+	accts, r := dbxCandidates(t, "dev", "dev", []providers.OpencodeModel{dbxClaudeNoResp, dbxGPT}, nil)
+	if !slices.Equal(accts, []string{dbxAcct, dbxChatgpt}) {
+		t.Fatalf("accounts = %v, want [%s %s]", accts, dbxAcct, dbxChatgpt)
 	}
 	d := r.Candidates[slices.IndexFunc(r.Candidates, func(c Candidate) bool { return c.Account == dbxAcct })]
 	if d.Profile != "dev" || d.Model == "" || d.Model == dbxClaudeNoResp.ID || !slices.Contains([]string{dbxGPT.ID, "databricks-" + dbxGPT.ID, "databricks-gpt-6-1-terra"}, d.Model) {
 		t.Errorf("databricks candidate = %+v, want profile dev and the GPT wire id, not the non-Responses Claude", d)
+	}
+	if untyped, _ := dbxCandidates(t, "dev", "", []providers.OpencodeModel{dbxClaudeNoResp, dbxGPT}, nil); !slices.Equal(untyped, []string{dbxChatgpt}) {
+		t.Errorf("untyped CLAUDE_PROFILE=dev accounts = %v, want [%s]", untyped, dbxChatgpt)
 	}
 }
 
 func TestCodexDatabricksCandidateGating(t *testing.T) {
 	exhausted := State{dbxAcct: {UsedPct: 100, ExhaustedUntil: now0.Add(3600e9), Seen: now0}}
 	for _, c := range []struct {
-		name, profile string
-		menu          []providers.OpencodeModel
-		st            State
-		accts         []string
-		skipGate      string // "" = no skip noise, "-" = unchecked
+		name, profile, lead string
+		menu                []providers.OpencodeModel
+		st                  State
+		accts               []string
+		skipGate            string // "" = no skip noise, "-" = unchecked
 	}{
-		{"responses-flagged claude is usable", "dev", []providers.OpencodeModel{dbxClaudeResp}, nil, []string{dbxChatgpt, dbxAcct}, "-"},
-		{"no responses model: routing unchanged", "dev", []providers.OpencodeModel{dbxClaudeNoResp}, nil, []string{dbxChatgpt}, ""},
-		{"databricks off: chatgpt only", "personal", []providers.OpencodeModel{dbxGPT}, nil, []string{dbxChatgpt}, ""},
-		{"exhausted account: one matching skip", "dev", []providers.OpencodeModel{dbxGPT}, exhausted, []string{dbxChatgpt}, GateExhausted},
+		{"responses-flagged claude is usable", "dev", "dev", []providers.OpencodeModel{dbxClaudeResp}, nil, []string{dbxAcct, dbxChatgpt}, "-"},
+		{"no responses model: routing unchanged", "dev", "", []providers.OpencodeModel{dbxClaudeNoResp}, nil, []string{dbxChatgpt}, ""},
+		{"databricks off: chatgpt only", "personal", "", []providers.OpencodeModel{dbxGPT}, nil, []string{dbxChatgpt}, ""},
+		{"exhausted account: one matching skip", "dev", "dev", []providers.OpencodeModel{dbxGPT}, exhausted, []string{dbxChatgpt}, GateExhausted},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			accts, r := dbxCandidates(t, c.profile, c.menu, c.st)
+			accts, r := dbxCandidates(t, c.profile, c.lead, c.menu, c.st)
 			skipOK := c.skipGate == "-" || hasDbxSkip(r, c.skipGate) == (c.skipGate != "")
 			if !slices.Equal(accts, c.accts) || !skipOK {
 				t.Errorf("accounts = %v want %v, skipped = %+v", accts, c.accts, r.Skipped)
+			}
+			if c.name == "no responses model: routing unchanged" {
+				reg, err := providers.Load()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, m, ok := (&pickGate{reg: reg, session: "dev", sessionRead: true}).databricksResponses(context.Background(), now0, func(string, *providers.Provider) bool { return true }); ok {
+					t.Errorf("databricksResponses accepted non-Responses menu: model=%q", m)
+				}
 			}
 		})
 	}
@@ -127,8 +141,11 @@ func TestPickVendorAfterDatabricksPin(t *testing.T) {
 }
 
 func TestPickUnpinnedSessionDefaultOrder(t *testing.T) {
-	if got := accountsOf(vendorPick(t, "codex", false, nil, ""), "codex"); !slices.Equal(got, []string{dbxChatgpt, dbxAcct}) {
-		t.Errorf("unpinned codex = %v, want [%s %s]", got, dbxChatgpt, dbxAcct)
+	for _, dispID := range []string{"", "disp-1"} {
+		t.Setenv("HARNESS_DISPATCH_ID", dispID)
+		if got := accountsOf(vendorPick(t, "codex", false, nil, ""), "codex"); !slices.Equal(got, []string{dbxChatgpt}) {
+			t.Errorf("unpinned codex (dispatch=%q) = %v, want [%s] (no session lead)", dispID, got, dbxChatgpt)
+		}
 	}
 	if got := accountsOf(vendorPick(t, "codex", false, nil, "dev"), "codex"); !slices.Equal(got, []string{dbxAcct, dbxChatgpt}) {
 		t.Errorf("unpinned codex, lead dev = %v, want [%s %s]", got, dbxAcct, dbxChatgpt)

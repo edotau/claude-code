@@ -349,7 +349,7 @@ func newSessFix(t *testing.T) *sessFix {
 	dbx, github := router.ProviderAccount(sessProfile), router.ProviderAccount(sessGithubProfile)
 	return &sessFix{p: p, tb: tb, dbx: dbx, github: github,
 		st:   router.State{github: {UsedPct: 100, Seen: now0, ExhaustedUntil: now0.Add(time.Hour)}},
-		opts: router.PickOpts{Configured: allConfigured, Now: func() time.Time { return now0 }, WorkRepo: func() bool { return true }}}
+		opts: router.PickOpts{Lead: sessProfile, Configured: allConfigured, Now: func() time.Time { return now0 }, WorkRepo: func() bool { return true }}}
 }
 
 func (s *sessFix) pickAgent(t *testing.T, agent string, state router.State, opts router.PickOpts) router.PickResult {
@@ -386,6 +386,11 @@ func (s *sessFix) skipped(r router.PickResult, agent, gate string) bool {
 
 func TestSessionProfileAgentsCopilot(t *testing.T) {
 	s := newSessFix(t)
+	unled := s.opts
+	unled.Lead = ""
+	if r := s.pickAgent(t, "copilot", s.st, unled); len(s.models(r, "copilot", s.dbx)) != 0 {
+		t.Errorf("untyped copilot inherited CLAUDE_PROFILE Databricks row: %+v", r.Candidates)
+	}
 	r := s.pickAgent(t, "copilot", s.st, s.opts)
 	if len(r.Candidates) == 0 {
 		t.Fatalf("copilot absent: %+v", r)
@@ -399,24 +404,13 @@ func TestSessionProfileAgentsCopilot(t *testing.T) {
 func TestSessionProfileAgentsCodex(t *testing.T) {
 	s := newSessFix(t)
 	r := s.pickAgent(t, "codex", s.st, s.opts)
-	if len(r.Candidates) < 3 {
-		t.Fatalf("codex/copilot absent: %+v", r)
+	if len(r.Candidates) < 2 {
+		t.Fatalf("codex absent: %+v", r)
 	}
+	s.assertProfile(t, r.Candidates[0], "codex", providers.FirstResponsesModel(s.p))
 	own, _ := s.tb.Cell("codex", "sonnet")
-	if c := r.Candidates[0]; c.Agent != "codex" || c.Account != own.Account || c.Model != own.Model || c.Profile != "" {
-		t.Errorf("codex = %+v, want %+v", c, own)
-	}
-	s.assertProfile(t, r.Candidates[1], "codex", providers.FirstResponsesModel(s.p))
-	s.assertProfile(t, r.Candidates[2], "copilot", r.Candidates[1].Model)
-	if n := len(s.models(r, "copilot", s.dbx)); n != 1 {
-		t.Errorf("copilot rows on the session account = %d, want 1: %+v", n, r.Candidates)
-	}
-	seen := map[string]bool{}
-	for _, c := range s.models(r, "copilot", s.dbx) {
-		if seen[c.Model] {
-			t.Errorf("copilot profile model repeated: %+v", c)
-		}
-		seen[c.Model] = true
+	if c := r.Candidates[1]; c.Agent != "codex" || c.Account != own.Account || c.Model != own.Model || c.Profile != "" {
+		t.Errorf("codex fallback = %+v, want %+v", c, own)
 	}
 }
 
@@ -429,11 +423,9 @@ func TestSessionProfileAgentsCopilotAuth(t *testing.T) {
 		}
 		return nil
 	}
-	for _, agent := range []string{"copilot", "codex"} {
-		r := s.pickAgent(t, agent, s.st, blocked)
-		if len(s.models(r, "copilot", s.dbx)) != 0 || !s.skipped(r, "copilot", router.GateAvailable) {
-			t.Errorf("%s copilot profile auth = %+v", agent, r)
-		}
+	r := s.pickAgent(t, "copilot", s.st, blocked)
+	if len(s.models(r, "copilot", s.dbx)) != 0 || !s.skipped(r, "copilot", router.GateAvailable) {
+		t.Errorf("copilot profile auth = %+v", r)
 	}
 }
 
@@ -447,11 +439,9 @@ func TestSessionProfileAgentsProfileAuth(t *testing.T) {
 		{router.GateExhausted, router.Entry{Seen: now0, ExhaustedUntil: now0.Add(time.Hour)}},
 	} {
 		blocked := router.State{s.github: s.st[s.github], s.dbx: state.entry}
-		for _, agent := range []string{"copilot", "codex"} {
-			r := s.pickAgent(t, agent, blocked, s.opts)
-			if len(s.models(r, "copilot", s.dbx)) != 0 || !s.skipped(r, "copilot", state.gate) {
-				t.Errorf("%s copilot profile %s = %+v", agent, state.gate, r)
-			}
+		r := s.pickAgent(t, "copilot", blocked, s.opts)
+		if len(s.models(r, "copilot", s.dbx)) != 0 || !s.skipped(r, "copilot", state.gate) {
+			t.Errorf("copilot profile %s = %+v", state.gate, r)
 		}
 	}
 }
@@ -476,8 +466,8 @@ func TestSessionProfileAgentsCodexHopModel(t *testing.T) {
 			t.Errorf("hop = %+v, want model %s effort high", c, s.p.WireModel(own.Model))
 		}
 	}
-	if hops != 2 {
-		t.Errorf("hops = %d, want 2: %+v", hops, r.Candidates)
+	if hops != 1 {
+		t.Errorf("hops = %d, want 1: %+v", hops, r.Candidates)
 	}
 }
 
