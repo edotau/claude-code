@@ -1,4 +1,4 @@
-// Package pi runs a route through the Pi coding agent over RPC; Pi is a runner, so the driver reports the agent it runs.
+// Package pi runs a route through the Pi coding agent over RPC; Pi is a runner, so Agent reports the agent it runs.
 package pi
 
 import (
