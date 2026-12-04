@@ -392,6 +392,7 @@ func TestAdvisorHoldRetryAfter(t *testing.T) {
 		if r.advisorHeld(srcAPIKey) {
 			t.Errorf("%s: the other source must stay available", c.name)
 		}
+		r.bg.Wait() // the async quota.json write resolves CLAUDE_CONFIG_DIR late: let it land before the next case moves it
 	}
 }
 
