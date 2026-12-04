@@ -11,16 +11,25 @@ import (
 	"github.com/edotau/claude-code/internal/routing/agentconfig"
 )
 
-// opencodeIsV2 reports whether the installed opencode is 2.x; a missing or unreadable binary counts as 1.x.
-var opencodeIsV2 = func() bool {
+// opencodeVersion is the installed binary and its major through the shared version cache: 2 for 2.x, else 1.
+func opencodeVersion() (bin string, major int) {
 	bin, err := paths.AgentBin("opencode")
 	if err != nil {
-		return false
+		return "", 1 // no binary keeps V1's offline paths (auth.json inspection)
 	}
-	return strings.HasPrefix(agent.CLIVersionAt(context.Background(), bin), "2.")
+	if strings.HasPrefix(agent.CLIVersionAt(context.Background(), bin), "2.") {
+		return bin, 2
+	}
+	return bin, 1
 }
 
-func init() { agentconfig.OpencodeV2 = func() bool { return opencodeIsV2() } }
+// opencodeIsV2 reports whether the installed opencode is 2.x; a missing or unreadable binary counts as 1.x.
+func opencodeIsV2() bool {
+	_, major := opencodeVersion()
+	return major == 2
+}
+
+func init() { agentconfig.OpencodeV2 = opencodeIsV2 }
 
 // v2Actions renames V1 permission tools to the V2 action names; others keep their name.
 var v2Actions = map[string]string{"bash": "shell", "task": "subagent"}

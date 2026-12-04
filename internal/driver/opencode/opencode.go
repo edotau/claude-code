@@ -99,7 +99,8 @@ func interactivePlugin(h *agent.Headless) (string, error) {
 	if h != nil {
 		return "", nil
 	}
-	return writePlugin(true)
+	_, major := opencodeVersion()
+	return writePluginFor(major, true)
 }
 
 // opencodeHarnessWith builds per-launch instructions, commands, tools-off policy and the guard plugin URL.
@@ -120,7 +121,9 @@ func opencodeHarnessWith(h *agent.Headless, url string) func(map[string]any) {
 			opencodeToolsOff(cfg)
 		}
 		if url != "" {
-			addPlugin(cfg, url)
+			// interactive: no proof gate, so a failed V2 load shows only opencode's own WARN
+			_, major := opencodeVersion()
+			addPluginFor(major, cfg, url, pluginProof{})
 		}
 	}
 }
@@ -466,14 +469,15 @@ func (e opencodeEngine) RenderSettings(ctx context.Context, s agent.Settings, en
 	return env, effortArgv(argv, s.Effort, env), emulated, cleanup, nil
 }
 
-// opencodeChild loads the plugin and hook host over env/argv and builds the child; its errors are Fatal for name.
-func opencodeChild(ctx context.Context, name, bin string, env, argv []string, prompt string, req agent.RunOptions) (*exec.Cmd, *retry.TailBuffer, *hookHost, error) {
+// opencodeChild loads the plugin and hook host over env/argv and builds the child; stop ends a V2 gate's server.
+func opencodeChild(ctx context.Context, name, bin string, env, argv []string, prompt string, req agent.RunOptions) (*exec.Cmd, *retry.TailBuffer, *hookHost, func(), error) {
 	if err := agent.CheckCapabilities(name, req); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	env, plugged, err := opencodeApplyPlugin(env, req)
+	_, major := opencodeVersion()
+	env, proof, plugged, err := opencodeApplyPluginFor(major, env, req)
 	if err != nil {
-		return nil, nil, nil, retry.Fatal(name, err)
+		return nil, nil, nil, nil, retry.Fatal(name, err)
 	}
 	host := newHookHost(req)
 	env = withHostedMarker(env, host)
@@ -483,10 +487,19 @@ func opencodeChild(ctx context.Context, name, bin string, env, argv []string, pr
 	}
 	argv, err = host.before(argv, prompt)
 	if err != nil {
-		return nil, nil, nil, retry.Fatal(name, err)
+		return nil, nil, nil, nil, retry.Fatal(name, err)
+	}
+	stop := func() {}
+	if proof.path != "" {
+		// V2 only warns on a failed plugin load, so the run attaches to a server whose guard proved itself first
+		var url, password string
+		if url, password, stop, err = servePluginGate(ctx, bin, env, req, proof); err != nil {
+			return nil, nil, nil, nil, retry.Fatal(name, err)
+		}
+		argv, env = serverArgv(argv, url), append(slices.Clone(env), opencodeServerPasswordEnv+"="+password)
 	}
 	cmd, tail := agent.ChildCmd(ctx, bin, argv, env, req.WorkDir, "", req.KeepEnv, true)
-	return cmd, tail, host, nil
+	return cmd, tail, host, stop, nil
 }
 
 func (opencodeEngine) Login(_ context.Context, p *providers.Provider, model string, h *agent.Headless) (env, argv []string, err error) {
@@ -565,7 +578,10 @@ func (opencodeEngine) LaunchEnv() []string {
 		fmt.Fprintln(agent.NoticeOut, "opencode: overlay:", err)
 		return env
 	}
-	env = append(env, "OPENCODE_CONFIG="+cfg, "OPENCODE_TUI_CONFIG="+tui)
+	env = append(env, "OPENCODE_CONFIG="+cfg)
+	if !opencodeIsV2() { // 2.x replaced tui.json with cli.json
+		env = append(env, "OPENCODE_TUI_CONFIG="+tui)
+	}
 	if len(agentconfig.OpencodeSkillRoots("")) > 0 {
 		env = append(env, opencodeNoExternalSkills+"=1")
 	}

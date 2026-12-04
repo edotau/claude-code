@@ -306,7 +306,7 @@ func TestOpencodeToolsOffPinsPermission(t *testing.T) {
 func TestOpencodeChildMarksHostedRuns(t *testing.T) {
 	bin, argv, dir := "/bin/echo", []string{"run", "hi"}, t.TempDir()
 	req := agent.RunOptions{WorkDir: dir}
-	cmd, _, host, err := opencodeChild(context.Background(), "opencode", bin, []string{"A=1"}, argv, "hi", req)
+	cmd, _, host, _, err := opencodeChild(context.Background(), "opencode", bin, []string{"A=1"}, argv, "hi", req)
 	if err != nil || host == nil {
 		t.Fatalf("opencodeChild = host %v, err %v; want a safety-gate host", host, err)
 	}
@@ -315,7 +315,7 @@ func TestOpencodeChildMarksHostedRuns(t *testing.T) {
 		t.Errorf("hosted child dir %q, want the hosted marker in its env and WorkDir", cmd.Dir)
 	}
 	t.Setenv(memory.UpdateChildEnv, "1")
-	cmd, _, host, err = opencodeChild(context.Background(), "opencode", bin, []string{"A=1"}, argv, "hi", req)
+	cmd, _, host, _, err = opencodeChild(context.Background(), "opencode", bin, []string{"A=1"}, argv, "hi", req)
 	if err != nil || host != nil || slices.Contains(cmd.Env, hostedEnv+"=1") || !slices.Equal(cmd.Args[1:], argv) {
 		t.Errorf("memory child: host %v err %v args %v; want no host, no marker, argv as given", host, err, cmd.Args)
 	}

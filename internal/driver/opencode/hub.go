@@ -139,10 +139,11 @@ func (l hubDispatch) Run(ctx context.Context, req agent.RunOptions, sink wire.Si
 }
 
 func (l hubDispatch) runStream(ctx context.Context, bin string, p agent.CLIPrep, req agent.RunOptions, sink wire.Sink) (wire.Result, error) {
-	cmd, tail, host, err := opencodeChild(ctx, l.agent, bin, p.Env, p.Argv, p.Prompt, req)
+	cmd, tail, host, stop, err := opencodeChild(ctx, l.agent, bin, p.Env, p.Argv, p.Prompt, req)
 	if err != nil {
 		return p.Result, err
 	}
+	defer stop()
 	w, opts, parse := l.idleWatch(cmd, host)
 	w.Follow(ctx)
 	defer w.Stop()

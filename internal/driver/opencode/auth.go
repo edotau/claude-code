@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/agent"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -43,10 +42,7 @@ const opencodeAuthRetry = 30 * time.Second
 
 // OpencodeAuth caches sorted logins: V1 by auth.json state, V2 briefly via its secret-free CLI.
 func OpencodeAuth() ([]OpencodeIntegration, error) {
-	bin, major, err := opencodeAuthVersion()
-	if err != nil {
-		return nil, err
-	}
+	bin, major := opencodeVersion()
 	file, key := opencodeAuthKeys()
 	if major == 2 {
 		// V2 imports auth.json once; neither it nor its mtime tracks SQLite logins.
@@ -74,25 +70,12 @@ func OpencodeAuth() ([]OpencodeIntegration, error) {
 	return cloneOpencodeIntegrations(ints), err
 }
 
-// opencodeAuthVersion is the installed binary and its major, read through the shared version cache.
-func opencodeAuthVersion() (bin string, major int, err error) {
-	bin, err = paths.AgentBin("opencode")
-	if err != nil {
-		// With no installed binary, retain V1's offline auth.json inspection.
-		return "", 1, nil
-	}
-	// only a binary that says 2.x takes the V2 path; anything else keeps V1, the pinned install
-	if strings.HasPrefix(agent.CLIVersionAt(context.Background(), bin), "2.") {
-		return bin, 2, nil
-	}
-	return bin, 1, nil
-}
-
 // readOpencodeAuthList reads V2's connection metadata, never credential values or raw output in errors.
 func readOpencodeAuthList(bin string) ([]OpencodeIntegration, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	data, err := exec.CommandContext(ctx, bin, "auth", "list", "--format", "json").Output()
+	// without --standalone V2 starts a background `serve --service` that outlives the call
+	data, err := exec.CommandContext(ctx, bin, "auth", "list", "--standalone", "--format", "json").Output()
 	if err != nil {
 		return nil, fmt.Errorf("opencode auth list: %w", err)
 	}
@@ -215,8 +198,7 @@ func opencodeAuthFile() string { return filepath.Join(paths.OpencodeDataDir(), "
 // OpencodeCopilotToken is the GitHub token behind opencode 1.x's own Copilot sign-in (auth.json), "" when it has none.
 func OpencodeCopilotToken() string {
 	// Token consumers: menu.opencodeAccountLine (GitHub lookup), menu.ocSignInPin (V1 re-login comparison).
-	_, major, err := opencodeAuthVersion()
-	if err != nil || major != 1 {
+	if _, major := opencodeVersion(); major != 1 {
 		// V2 exposes no tokens; its stale auth.json import must not supply one.
 		return ""
 	}
