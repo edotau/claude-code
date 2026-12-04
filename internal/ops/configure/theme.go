@@ -79,7 +79,7 @@ func DefaultThemeResolver(tool string) string {
 	case "gemini":
 		return filepath.Join(paths.GeminiDir(), "settings.json")
 	case "opencode":
-		return filepath.Join(paths.OpencodeConfigDir(), "tui.json")
+		return filepath.Join(paths.OpencodeConfigDir(), "cli.json")
 	case "opencode-themes":
 		return filepath.Join(paths.OpencodeConfigDir(), "themes")
 	case "ghostty":

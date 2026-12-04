@@ -82,7 +82,7 @@ func Label(t Target) string {
 
 // Build returns the exec plan; parent is the launching process's environment.
 func Build(t Target, a Access, parent []string) (Plan, error) {
-	w, err := routeWiring(t, a)
+	w, err := routeWiring(t, a, parent)
 	if err != nil {
 		return Plan{}, err
 	}

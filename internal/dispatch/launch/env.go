@@ -2,11 +2,15 @@ package launch
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // ProxyProvider is the provider id the codex and opencode configs give the routed endpoint.
@@ -22,10 +26,14 @@ type wiring struct {
 }
 
 // routeWiring maps a route onto the agent's own endpoint knobs; an own-login launch only picks the model.
-func routeWiring(t Target, a Access) (wiring, error) {
+func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	if !t.Routed() {
 		// A shell left over from a routed session must not steer an own-login launch onto that route.
-		return wiring{flags: ownLoginFlags(t.Agent, t.Model), unset: routeEnv[t.Agent]}, nil
+		w := wiring{flags: ownLoginFlags(t.Agent, t.Model), unset: routeEnv[t.Agent]}
+		if t.Agent == route.AgentOpencode {
+			return appendOpencodeTheme(w, parent)
+		}
+		return w, nil
 	}
 	r := t.Route
 	model := string(r.Model)
@@ -47,7 +55,11 @@ func routeWiring(t Target, a Access) (wiring, error) {
 		}, flags: []string{"--model", model}}, nil
 	case route.AgentOpencode:
 		cfg, err := opencodeConfig(AgentEndpoint(r, a), model)
-		return wiring{vars: []envVar{{"OPENCODE_CONFIG_CONTENT", cfg}, {"OPENCODE_API_KEY", a.Token}}}, err
+		if err != nil {
+			return wiring{}, err
+		}
+		w := wiring{vars: []envVar{{"OPENCODE_CONFIG_CONTENT", cfg}, {"OPENCODE_API_KEY", a.Token}}}
+		return appendOpencodeTheme(w, parent)
 	}
 	return wiring{}, fmt.Errorf("launch: unknown agent %q", t.Agent)
 }
@@ -149,4 +161,84 @@ func opencodeConfig(base, model string) (string, error) {
 	}
 	raw, err := json.Marshal(doc)
 	return string(raw), err
+}
+
+// appendOpencodeTheme sets OPENCODE_CLI_CONFIG_CONTENT only when env and cli.json omit a theme, so /theme works.
+func appendOpencodeTheme(w wiring, parent []string) (wiring, error) {
+	if envLookup(parent, "OPENCODE_CLI_CONFIG_CONTENT") != "" || opencodeHasCLITheme(parent) {
+		return w, nil
+	}
+	cfg, err := opencodeCLIConfig()
+	if err != nil || cfg == "" {
+		return w, err
+	}
+	w.vars = append(w.vars, envVar{"OPENCODE_CLI_CONFIG_CONTENT", cfg})
+	return w, nil
+}
+
+// opencodeCLIConfig wraps theme/opencode.json's theme under OpenCode v2's CLI config schema.
+func opencodeCLIConfig() (string, error) {
+	path := filepath.Join(paths.ConfigDir(), "theme", "opencode.json")
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("launch: read OpenCode theme source %q: %w", path, err)
+	}
+	var src map[string]any
+	if err := json.Unmarshal(raw, &src); err != nil {
+		return "", fmt.Errorf("launch: decode OpenCode theme source %q: %w", path, err)
+	}
+	theme, ok := src["theme"]
+	if !ok || !hasThemeValue(theme) {
+		return "", nil
+	}
+	out, err := json.Marshal(map[string]any{"$schema": "https://opencode.ai/v2/cli.json", "theme": theme})
+	return string(out), err
+}
+
+// opencodeHasCLITheme reports whether OpenCode's cli.json already configures a theme.
+func opencodeHasCLITheme(parent []string) bool {
+	raw, err := os.ReadFile(filepath.Join(opencodeConfigDir(parent), "cli.json"))
+	if err != nil {
+		return false
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return false
+	}
+	return hasThemeValue(doc["theme"])
+}
+
+func hasThemeValue(v any) bool {
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t) != ""
+	case map[string]any:
+		name, _ := t["name"].(string)
+		return strings.TrimSpace(name) != ""
+	}
+	return false
+}
+
+func opencodeConfigDir(parent []string) string {
+	if dir := envLookup(parent, "OPENCODE_CONFIG_DIR"); dir != "" {
+		return dir
+	}
+	if base := envLookup(parent, "XDG_CONFIG_HOME"); base != "" {
+		return filepath.Join(base, "opencode")
+	}
+	return paths.OpencodeConfigDir()
+}
+
+func envLookup(env []string, key string) string {
+	prefix := key + "="
+	val := ""
+	for _, kv := range env {
+		if after, ok := strings.CutPrefix(kv, prefix); ok {
+			val = after
+		}
+	}
+	return val
 }
