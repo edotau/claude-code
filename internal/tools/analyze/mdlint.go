@@ -19,13 +19,14 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
-// CheckMarkdown always checks local links and frontmatter; unavailable mdsmith adds a note, not an error.
-func CheckMarkdown(ctx context.Context, binPath string, paths ...string) ([]Finding, error) {
-	findings, err := checkLocalMarkdown(ctx, paths)
+// CheckMarkdown always runs built-in link and frontmatter checks under root; missing mdsmith adds a note, not an error.
+func CheckMarkdown(ctx context.Context, root string, paths []string, mdsmithBin string) ([]Finding, error) {
+	inputs := markdownInputs(root, paths)
+	findings, err := checkLocalMarkdown(ctx, inputs)
 	if err != nil {
 		return findings, err
 	}
-	bin, err := markdownBinary(binPath)
+	bin, err := markdownBinary(root, mdsmithBin)
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 		return append(findings, diagnostic("", 0, "mdsmith-unavailable",
 			"mdsmith is not installed; only built-in link and frontmatter checks ran")), nil
@@ -33,16 +34,16 @@ func CheckMarkdown(ctx context.Context, binPath string, paths ...string) ([]Find
 	if err != nil {
 		return findings, fmt.Errorf("locate mdsmith: %w", err)
 	}
-	report, err := runMarkdown(ctx, bin, "check", paths)
+	report, err := runMarkdown(ctx, root, bin, "check", inputs)
 	return append(findings, report...), err
 }
 
 // FixMarkdown leaves files unchanged when mdsmith is absent; the warning explains the skipped formatting.
-func FixMarkdown(ctx context.Context, binPath string, paths ...string) error {
+func FixMarkdown(ctx context.Context, root string, paths []string, mdsmithBin string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	bin, err := markdownBinary(binPath)
+	bin, err := markdownBinary(root, mdsmithBin)
 	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
 		slog.WarnContext(ctx, "mdsmith is not installed; Markdown fixes skipped")
 		return nil
@@ -50,30 +51,62 @@ func FixMarkdown(ctx context.Context, binPath string, paths ...string) error {
 	if err != nil {
 		return fmt.Errorf("locate mdsmith: %w", err)
 	}
-	_, err = runMarkdown(ctx, bin, "fix", paths)
+	_, err = runMarkdown(ctx, root, bin, "fix", markdownInputs(root, paths))
 	return err
 }
 
-func markdownBinary(name string) (string, error) {
-	if name == "" {
-		name = "mdsmith"
+func markdownInputs(root string, paths []string) []string {
+	if root == "" {
+		root = "."
 	}
-	return exec.LookPath(name)
+	if len(paths) == 0 {
+		return []string{root}
+	}
+	inputs := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(root, path)
+		}
+		inputs = append(inputs, filepath.Clean(path))
+	}
+	return inputs
 }
 
-func runMarkdown(ctx context.Context, bin, verb string, paths []string) ([]Finding, error) {
+// markdownBinary tries the explicit name on PATH, then mdsmith on PATH, then the repository's bin/mdsmith.
+func markdownBinary(root, name string) (string, error) {
+	candidates := []string{name, "mdsmith", filepath.Join(root, "bin", "mdsmith")}
+	var firstErr error
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		bin, err := exec.LookPath(candidate)
+		if err == nil {
+			return bin, nil
+		}
+		if firstErr == nil || !errors.Is(err, exec.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
+			firstErr = err
+		}
+	}
+	return "", firstErr
+}
+
+func runMarkdown(ctx context.Context, root, bin, verb string, paths []string) ([]Finding, error) {
 	args := []string{verb, "--format=json", "--output=-", "--no-color"}
 	if verb == "fix" {
 		args = append(args, "--no-build")
 	}
 	args = append(args, "--")
 	args = append(args, paths...)
-	result, runErr := proc.Run(ctx, proc.Spec{Name: bin, Args: args})
+	result, runErr := proc.Run(ctx, proc.Spec{Dir: root, Name: bin, Args: args})
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
 	if runErr != nil && result.ExitCode != 1 {
 		return nil, fmt.Errorf("mdsmith %s: %w; %s", verb, runErr, strings.TrimSpace(string(result.Stderr)))
+	}
+	if runErr == nil && len(strings.TrimSpace(string(result.Stdout))) == 0 {
+		return nil, nil
 	}
 	findings, err := decodeMarkdown(result.Stdout)
 	if err != nil {

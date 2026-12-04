@@ -11,7 +11,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/graph"
 )
 
-// FileContext keeps exact graph evidence beside a complete file diff or one oversized-file fragment.
+// FileContext keeps exact depth-1 callers, implementers and layer findings beside one complete file diff.
 type FileContext struct {
 	Diff         FileDiff               `json:"diff"`
 	Callers      []graph.Hit            `json:"callers,omitempty"`
@@ -20,58 +20,64 @@ type FileContext struct {
 	Quality      []graph.QualityFinding `json:"quality,omitempty"`
 }
 
-// ReviewContext retains graph completeness metadata; maxBytes budgets patch bytes, not graph annotations.
+// ReviewContext retains graph completeness metadata; Shards budget patch bytes only, not graph annotations.
 type ReviewContext struct {
-	RepoRoot string             `json:"repo_root"`
-	RevRange string             `json:"rev_range"`
-	Files    []FileContext      `json:"files"`
-	Shards   [][]FileContext    `json:"shards"`
-	Impact   graph.Result       `json:"impact"`
-	Check    *graph.CheckReport `json:"check"`
-	Notes    []string           `json:"notes,omitempty"`
+	Repo   string             `json:"repo"`
+	Base   string             `json:"base"`
+	Head   string             `json:"head"`
+	Files  []FileContext      `json:"files"`
+	Shards []DiffShard        `json:"shards"`
+	Impact graph.Result       `json:"impact"`
+	Check  *graph.CheckReport `json:"check"`
+	Notes  []string           `json:"notes,omitempty"`
 }
 
-// BuildContext delegates all source analysis to the supplied querier; findings remain report-only.
-func BuildContext(ctx context.Context, q graph.Querier, repoRoot, revRange string,
-	diffs []FileDiff, maxBytes int) (ReviewContext, error) {
-	review := ReviewContext{RepoRoot: repoRoot, RevRange: revRange}
+// BuildContext collects base..head and delegates all source analysis to q, so no Go source is parsed twice.
+func BuildContext(ctx context.Context, q graph.Querier, repo, base, head string) (ReviewContext, error) {
+	review := ReviewContext{Repo: repo, Base: base, Head: head}
 	if q == nil {
 		return review, errors.New("build review context: nil graph querier")
 	}
-	impact, err := q.Query(ctx, graph.Query{Op: graph.OpImpact, Root: repoRoot, Diff: revRange,
-		Depth: 1, ReadOnlySync: true, MinTier: graph.TierExact, Limit: graph.Unbounded, NoHistory: true})
-	review.Impact = impact
-	review.Notes = append(review.Notes, impact.Notes...)
+	diffs, err := Collect(ctx, repo, base, head)
 	if err != nil {
-		return review, fmt.Errorf("review impact: %w", err)
+		return review, fmt.Errorf("review diff: %w", err)
 	}
-	check, err := q.Query(ctx, graph.Query{Op: graph.OpCheck, Root: repoRoot, ReadOnlySync: true})
-	review.Check = check.Check
-	review.Notes = append(review.Notes, check.Notes...)
-	if err != nil {
-		return review, fmt.Errorf("review layer check: %w", err)
+	if err := review.query(ctx, q); err != nil {
+		return review, err
 	}
-	if review.Check == nil {
-		return review, errors.New("review layer check returned no report")
-	}
-	origins, err := impactOrigins(ctx, q, repoRoot, impact, &review.Notes)
+	origins, err := impactOrigins(ctx, q, repo, review.Impact, &review.Notes)
 	if err != nil {
 		return review, err
 	}
 	for _, diff := range diffs {
-		review.Files = append(review.Files, annotateFile(diff, repoRoot, impact, origins, review.Check))
+		review.Files = append(review.Files, annotateFile(diff, repo, review.Impact, origins, review.Check))
 	}
-	for _, shard := range ShardByBudget(diffs, maxBytes) {
-		var files []FileContext
-		for _, diff := range shard {
-			files = append(files, annotateFile(diff, repoRoot, impact, origins, review.Check))
-		}
-		review.Shards = append(review.Shards, files)
-	}
+	review.Shards = Shard(diffs, DefaultShardBytes)
 	if !review.Check.Complete {
 		review.Notes = append(review.Notes, "layer check is incomplete; absence of findings is not a clean result")
 	}
 	return review, nil
+}
+
+// query runs the depth-1 impact query over the same range plus a read-only layer check for violations.
+func (r *ReviewContext) query(ctx context.Context, q graph.Querier) error {
+	impact, err := q.Query(ctx, graph.Query{Op: graph.OpImpact, Root: r.Repo, Diff: r.Base + ".." + r.Head,
+		Depth: 1, ReadOnlySync: true, MinTier: graph.TierExact, Limit: graph.Unbounded, NoHistory: true})
+	r.Impact = impact
+	r.Notes = append(r.Notes, impact.Notes...)
+	if err != nil {
+		return fmt.Errorf("review impact: %w", err)
+	}
+	check, err := q.Query(ctx, graph.Query{Op: graph.OpCheck, Root: r.Repo, ReadOnlySync: true})
+	r.Check = check.Check
+	r.Notes = append(r.Notes, check.Notes...)
+	if err != nil {
+		return fmt.Errorf("review layer check: %w", err)
+	}
+	if r.Check == nil {
+		return errors.New("review layer check returned no report")
+	}
+	return nil
 }
 
 // Impact hits name their changed origin by ID; symbol lookup resolves that ID without a second AST implementation.

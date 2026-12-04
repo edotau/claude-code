@@ -26,7 +26,7 @@ type FileDiff struct {
 	Status  string `json:"status"` // A, M, D or R; mode-only and type changes are M.
 	Binary  bool   `json:"binary"`
 	Added   int    `json:"added"`
-	Deleted int    `json:"deleted"`
+	Removed int    `json:"removed"`
 	Hunks   []Hunk `json:"hunks"`
 	Raw     string `json:"raw"`
 }
@@ -82,7 +82,7 @@ func parseFileDiff(raw string) (FileDiff, error) {
 			return diff, fmt.Errorf("parse %q: %w", diff.NewPath, err)
 		}
 		diff.Added += added
-		diff.Deleted += deleted
+		diff.Removed += deleted
 	}
 	return diff, nil
 }

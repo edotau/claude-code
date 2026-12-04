@@ -3,6 +3,7 @@ package diff
 import (
 	"context"
 	"fmt"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,35 +11,115 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
-// Slice preserves git's file order and raw patch bytes; an empty range means unstaged changes.
-func Slice(ctx context.Context, repoRoot, revRange string) ([]FileDiff, error) {
-	raw, err := readPatch(ctx, repoRoot, revRange)
+// Collect parses the committed base..head diff in git's file order, keeping each file's raw patch bytes.
+func Collect(ctx context.Context, repo, base, head string) ([]FileDiff, error) {
+	raw, err := readPatch(ctx, repo, base, head)
 	if err != nil {
 		return nil, err
 	}
 	return parsePatch(raw)
 }
 
-func readPatch(ctx context.Context, repoRoot, revRange string) (string, error) {
-	if strings.HasPrefix(revRange, "-") || strings.ContainsRune(revRange, '\x00') {
-		return "", fmt.Errorf("invalid revision range %q", revRange)
+// readPatch disables external diff drivers and textconv so the bytes match what git patch-id and reviewers see.
+func readPatch(ctx context.Context, repo, base, head string) (string, error) {
+	for _, rev := range []string{base, head} {
+		if rev == "" || strings.HasPrefix(rev, "-") || strings.ContainsAny(rev, "\x00 \t\n") {
+			return "", fmt.Errorf("invalid revision %q", rev)
+		}
 	}
-	args := []string{"-C", repoRoot, "-c", "diff.external=", "-c", "diff.suppressBlankEmpty=false", "diff",
-		"--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--unified=3",
-		"--no-color", "--no-relative", "--submodule=short"}
-	if revRange != "" {
-		args = append(args, revRange)
-	}
-	args = append(args, "--")
+	args := []string{"-C", repo, "-c", "diff.external=", "diff", "--no-ext-diff", "--no-textconv",
+		"--src-prefix=a/", "--dst-prefix=b/", "--no-color", "-U3", "--no-relative", base + ".." + head, "--"}
 	result, err := proc.Run(ctx, proc.Spec{Name: "git", Args: args})
 	if err != nil {
-		return "", fmt.Errorf("read diff in %q: %w; %s", repoRoot, err, strings.TrimSpace(string(result.Stderr)))
+		return "", fmt.Errorf("read diff in %q: %w; %s", repo, err, strings.TrimSpace(string(result.Stderr)))
 	}
 	return string(result.Stdout), nil
 }
 
-// ShardByBudget preserves order, budgets Raw bytes and treats nonpositive budgets as unbounded.
-func ShardByBudget(diffs []FileDiff, maxBytes int) [][]FileDiff {
+// DefaultShardBytes is the prompt budget Shard uses when the caller passes a nonpositive maxBytes.
+const DefaultShardBytes = 64 << 10
+
+// DiffShard is one reviewer-sized slice; Bytes counts patch bytes only, and Dirs lists its directories in order.
+type DiffShard struct {
+	Dirs  []string   `json:"dirs"`
+	Files []FileDiff `json:"files"`
+	Bytes int        `json:"bytes"`
+}
+
+type dirGroup struct {
+	dir   string
+	files []FileDiff
+	size  int
+}
+
+// Shard keeps each directory whole when it fits; oversized ones split between hunks or lines, never mid-line.
+func Shard(diffs []FileDiff, maxBytes int) []DiffShard {
+	if maxBytes <= 0 {
+		maxBytes = DefaultShardBytes
+	}
+	var shards []DiffShard
+	var current DiffShard
+	for _, group := range groupByDir(diffs) {
+		if current.Bytes > 0 && group.size > maxBytes-current.Bytes {
+			shards, current = append(shards, current), DiffShard{}
+		}
+		if group.size <= maxBytes-current.Bytes {
+			current.add(group.dir, group.files...)
+			continue
+		}
+		parts := packBudget(group.files, maxBytes)
+		for i, part := range parts {
+			current.add(group.dir, part...)
+			if i < len(parts)-1 {
+				shards, current = append(shards, current), DiffShard{}
+			}
+		}
+	}
+	if len(current.Files) > 0 {
+		shards = append(shards, current)
+	}
+	return shards
+}
+
+func (s *DiffShard) add(dir string, files ...FileDiff) {
+	if len(s.Dirs) == 0 || s.Dirs[len(s.Dirs)-1] != dir {
+		s.Dirs = append(s.Dirs, dir)
+	}
+	for _, file := range files {
+		s.Files = append(s.Files, file)
+		s.Bytes += len(fileRaw(file))
+	}
+}
+
+// groupByDir sorts directories for stable shards while keeping git's file order inside each directory.
+func groupByDir(diffs []FileDiff) []dirGroup {
+	byDir := make(map[string]*dirGroup)
+	var dirs []string
+	for _, diff := range diffs {
+		name := diff.NewPath
+		if name == "" {
+			name = diff.OldPath
+		}
+		dir := path.Dir(name)
+		group, ok := byDir[dir]
+		if !ok {
+			group = &dirGroup{dir: dir}
+			byDir[dir] = group
+			dirs = append(dirs, dir)
+		}
+		group.files = append(group.files, diff)
+		group.size += len(fileRaw(diff))
+	}
+	slices.Sort(dirs)
+	groups := make([]dirGroup, 0, len(dirs))
+	for _, dir := range dirs {
+		groups = append(groups, *byDir[dir])
+	}
+	return groups
+}
+
+// packBudget preserves order, budgets Raw bytes and treats nonpositive budgets as unbounded.
+func packBudget(diffs []FileDiff, maxBytes int) [][]FileDiff {
 	if len(diffs) == 0 {
 		return nil
 	}
@@ -129,7 +210,7 @@ func fileMetadata(diff FileDiff) string {
 }
 
 func fileFragment(diff FileDiff, meta string, hunks []Hunk) FileDiff {
-	diff.Hunks, diff.Added, diff.Deleted = hunks, 0, 0
+	diff.Hunks, diff.Added, diff.Removed = hunks, 0, 0
 	var raw strings.Builder
 	raw.WriteString(meta)
 	for _, hunk := range hunks {
@@ -138,7 +219,7 @@ func fileFragment(diff FileDiff, meta string, hunks []Hunk) FileDiff {
 			if strings.HasPrefix(line, "+") {
 				diff.Added++
 			} else if strings.HasPrefix(line, "-") {
-				diff.Deleted++
+				diff.Removed++
 			}
 		}
 	}

@@ -11,74 +11,105 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
-	"github.com/edotau/claude-code/internal/platform/textx"
 	"go.yaml.in/yaml/v4"
 )
 
-// PlanReport contains observations only; findings never become an error or an exit-code policy.
-type PlanReport struct {
-	Dir      string    `json:"dir"`
-	Files    int       `json:"files"`
-	Indexed  int       `json:"indexed"`
-	Findings []Finding `json:"findings"`
-}
+// planName is the rulings.md naming pattern; the date part is additionally checked as a real calendar date.
+var planName = regexp.MustCompile(`^20[0-9]{2}-[0-9]{2}-[0-9]{2}-[a-z0-9-]+\.md$`)
 
-// CheckPlansDir takes an already-resolved plans directory; only filesystem failures return errors.
-func CheckPlansDir(plansDir string) (PlanReport, error) {
-	report := PlanReport{Dir: plansDir, Findings: []Finding{}}
-	entries, err := os.ReadDir(plansDir)
+// CheckPlans is report-only: findings never become an error; only filesystem failures return one.
+func CheckPlans(repoRoot, plansDir string) ([]Finding, error) {
+	dir := resolvePlansDir(repoRoot, plansDir)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return report, fmt.Errorf("read plans directory: %w", err)
+		return nil, fmt.Errorf("read plans directory: %w", err)
 	}
-	index, err := readPlanIndex(plansDir, &report)
+	findings := []Finding{}
+	index, err := readPlanIndex(dir, &findings)
 	if err != nil {
-		return report, err
+		return findings, err
 	}
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || name == "README.md" || filepath.Ext(name) != ".md" {
 			continue
 		}
-		report.Files++
-		file := filepath.Join(plansDir, name)
+		file := filepath.Join(dir, name)
 		if !validPlanName(name) {
-			report.Findings = append(report.Findings, diagnostic(file, 0, "plan-name",
+			findings = append(findings, diagnostic(file, 0, "plan-name",
 				"expected YYYY-MM-DD-<lowercase-hyphenated-slug>.md"))
 		}
 		if _, ok := index[name]; !ok {
-			report.Findings = append(report.Findings, diagnostic(file, 0, "plan-index-unlisted",
-				"file is missing from README.md index"))
+			findings = append(findings, diagnostic(file, 0, "plan-index-unlisted", "file is missing from README.md index"))
 		}
-		data, err := os.ReadFile(file)
+		local, err := checkPlanFile(file)
+		findings = append(findings, local...)
 		if err != nil {
-			return report, fmt.Errorf("read plan %q: %w", file, err)
+			return findings, err
 		}
-		report.Findings = append(report.Findings, checkPlanTasks(file, string(data))...)
 	}
-	return report, nil
+	return relativeFindings(repoRoot, findings), nil
+}
+
+func resolvePlansDir(repoRoot, plansDir string) string {
+	if plansDir == "" {
+		plansDir = "plans"
+	}
+	if !filepath.IsAbs(plansDir) && repoRoot != "" {
+		plansDir = filepath.Join(repoRoot, plansDir)
+	}
+	return filepath.Clean(plansDir)
+}
+
+func checkPlanFile(file string) ([]Finding, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("read plan %q: %w", file, err)
+	}
+	text := string(data)
+	findings, err := checkMarkdownText(file, text)
+	if err != nil {
+		return findings, err
+	}
+	return append(findings, checkPlanTasks(file, text)...), nil
+}
+
+// relativeFindings shortens paths under repoRoot so reports read the same from any checkout.
+func relativeFindings(repoRoot string, findings []Finding) []Finding {
+	if repoRoot == "" {
+		return findings
+	}
+	for i := range findings {
+		if findings[i].File == "" {
+			continue
+		}
+		rel, err := filepath.Rel(repoRoot, findings[i].File)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			findings[i].File = filepath.ToSlash(rel)
+		}
+	}
+	return findings
 }
 
 func validPlanName(name string) bool {
-	id := ids.PlanID(strings.TrimSuffix(name, ".md"))
-	if !id.IsValid() || !textx.ValidSlug(id.Slug()) {
+	if !planName.MatchString(name) {
 		return false
 	}
-	_, err := time.Parse("2006-01-02", id.Date())
+	_, err := time.Parse("2006-01-02", name[:len("2006-01-02")])
 	return err == nil
 }
 
-func readPlanIndex(dir string, report *PlanReport) (map[string]int, error) {
+func readPlanIndex(dir string, findings *[]Finding) (map[string]int, error) {
 	file := filepath.Join(dir, "README.md")
 	data, err := os.ReadFile(file)
 	if errors.Is(err, os.ErrNotExist) {
-		report.Findings = append(report.Findings, diagnostic(file, 0, "plan-index-missing", "plan index does not exist"))
+		*findings = append(*findings, diagnostic(file, 0, "plan-index-missing", "plan index does not exist"))
 		return map[string]int{}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read plan index: %w", err)
 	}
 	index := planIndexRows(string(data))
-	report.Indexed = len(index)
 	names := make([]string, 0, len(index))
 	for name := range index {
 		names = append(names, name)
@@ -87,7 +118,7 @@ func readPlanIndex(dir string, report *PlanReport) (map[string]int, error) {
 	for _, name := range names {
 		info, err := os.Stat(filepath.Join(dir, name))
 		if errors.Is(err, os.ErrNotExist) || err == nil && info.IsDir() {
-			report.Findings = append(report.Findings, diagnostic(file, index[name], "plan-index-stale",
+			*findings = append(*findings, diagnostic(file, index[name], "plan-index-stale",
 				fmt.Sprintf("indexed file %q does not exist", name)))
 		} else if err != nil {
 			return index, fmt.Errorf("inspect indexed plan %q: %w", name, err)
@@ -96,28 +127,45 @@ func readPlanIndex(dir string, report *PlanReport) (map[string]int, error) {
 	return index, nil
 }
 
+// planIndexRows collects index entries from Markdown links and bare table-cell names that stay inside the folder.
 func planIndexRows(text string) map[string]int {
 	index := make(map[string]int)
 	var fence markdownFence
 	for i, line := range strings.Split(text, "\n") {
-		if fence.consume(line) || !strings.Contains(line, "|") {
+		if fence.consume(line) {
 			continue
 		}
-		cells := strings.Trim(strings.TrimSpace(line), "|")
-		for cell := range strings.SplitSeq(cells, "|") {
-			targets := markdownLinks(cell)
-			if len(targets) == 0 {
-				targets = []string{strings.Trim(strings.TrimSpace(cell), "`")}
-			}
-			for _, target := range targets {
-				path, local, err := relativeLinkPath(target)
-				if err == nil && local && filepath.Ext(path) == ".md" {
-					index[filepath.Clean(path)] = i + 1
+		for _, target := range indexTargets(line) {
+			if name, ok := indexedPlan(target); ok {
+				if _, seen := index[name]; !seen {
+					index[name] = i + 1
 				}
 			}
 		}
 	}
 	return index
+}
+
+func indexTargets(line string) []string {
+	targets := markdownLinks(withoutInlineCode(line))
+	if !strings.Contains(line, "|") {
+		return targets
+	}
+	for cell := range strings.SplitSeq(strings.Trim(strings.TrimSpace(line), "|"), "|") {
+		if len(markdownLinks(cell)) == 0 {
+			targets = append(targets, strings.Trim(strings.TrimSpace(cell), "`"))
+		}
+	}
+	return targets
+}
+
+func indexedPlan(target string) (string, bool) {
+	path, local, err := relativeLinkPath(target)
+	if err != nil || !local || filepath.Ext(path) != ".md" {
+		return "", false
+	}
+	name := filepath.Clean(path)
+	return name, filepath.Dir(name) == "." && name != "README.md"
 }
 
 type planReference struct {
