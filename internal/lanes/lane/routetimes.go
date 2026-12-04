@@ -3,6 +3,7 @@ package lane
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -52,6 +53,9 @@ func AppendRouteTime(route string, files int, wall time.Duration) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
+	if err := migrateRouteHeader(file); err != nil {
+		return err
+	}
 	f, err := os.OpenFile(file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -65,6 +69,25 @@ func AppendRouteTime(route string, files int, wall time.Duration) error {
 	_, err = fmt.Fprintf(f, "| %s | %s | %d | %s | %.2f |\n", time.Now().Format("2006-01-02"), route, files,
 		wall.Round(time.Second), LoadFactor(context.Background()))
 	return err
+}
+
+// oldRouteTableHead is the four-column table head written before the load column existed.
+const oldRouteTableHead = "| date | route | files | wall |\n| --- | --- | --- | --- |\n"
+
+// migrateRouteHeader widens an existing file's four-column table head to five so renderers keep the load cell.
+func migrateRouteHeader(file string) error {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !strings.Contains(string(raw), oldRouteTableHead) {
+		return nil
+	}
+	newHead := "| date | route | files | wall | load |\n| --- | --- | --- | --- | --- |\n"
+	return os.WriteFile(file, []byte(strings.Replace(string(raw), oldRouteTableHead, newHead, 1)), 0o600)
 }
 
 // LoadFactor is one-minute load per CPU, at least 1 (an idle machine does not shorten an estimate); 1 when unknown.
@@ -95,7 +118,7 @@ func RouteEstimate(route string, current float64) (est time.Duration, rows int, 
 	}
 	if len(recent) < routeMinRows {
 		if route == RouteLane {
-			return time.Duration(float64(routeFallback) * heavy).Round(time.Second), len(recent), false
+			return scaleDuration(routeFallback, heavy), len(recent), false
 		}
 		return 0, len(recent), false
 	}
@@ -104,7 +127,16 @@ func RouteEstimate(route string, current float64) (est time.Duration, rows int, 
 		norm[i] = time.Duration(float64(r.wall) / r.load)
 	}
 	slices.Sort(norm)
-	return time.Duration(float64(norm[len(norm)/2]) * heavy).Round(time.Second), len(recent), true
+	return scaleDuration(norm[len(norm)/2], heavy), len(recent), true
+}
+
+// scaleDuration is d times f rounded to a second, capped at the largest Duration so a huge factor cannot wrap negative.
+func scaleDuration(d time.Duration, f float64) time.Duration {
+	v := float64(d) * f
+	if v >= math.MaxInt64 || math.IsNaN(v) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(v).Round(time.Second)
 }
 
 // routeRows is route's last routeWindow rows; a row without a load column counts as load 1.
@@ -122,7 +154,7 @@ func routeRows(route string) []routeRow {
 		}
 		load := 1.0
 		if len(cells) > 4 {
-			if l, err := strconv.ParseFloat(strings.TrimSpace(cells[4]), 64); err == nil && l >= 1 {
+			if l, err := strconv.ParseFloat(strings.TrimSpace(cells[4]), 64); err == nil && l >= 1 && !math.IsInf(l, 0) {
 				load = l
 			}
 		}
