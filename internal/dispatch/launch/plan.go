@@ -121,9 +121,9 @@ func Resolve(ctx context.Context, r route.Resolved, src Sources) (Access, error)
 	if err != nil {
 		return Access{}, fmt.Errorf("launch: credential for %s: %w", r.Login, err)
 	}
-	base := prof.BaseURL
-	if base == "" {
-		base = prov.BaseURL
+	base, err := registry.Endpoint(r, prov, prof)
+	if err != nil {
+		return Access{}, fmt.Errorf("launch: %w", err)
 	}
 	return Access{BaseURL: base, Token: tok.Value}, nil
 }

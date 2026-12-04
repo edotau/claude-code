@@ -375,7 +375,7 @@ func dryRunPath(ctx context.Context, r route.Resolved, vaultPath string) (text, 
 	case !r.ViaProxy:
 		if reg, err := launchRegistry(ctx, vaultPath); err == nil {
 			if prov, prof, ok := reg.Profile(r.Provider, r.Profile); ok {
-				base = firstNonEmpty(prof.BaseURL, prov.BaseURL)
+				base, _ = registry.Endpoint(r, prov, prof) // an unusable base shows as empty; launch reports the error
 			}
 		}
 		return fmt.Sprintf("direct %s (%s; credential acquired at launch)", base, r.Exposure), base

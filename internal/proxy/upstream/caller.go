@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -96,7 +95,8 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	if err != nil {
 		return nil, &CallError{Kind: ErrAuth, Reason: "no_credential", Login: t.Login, Model: t.Model, Cause: err}
 	}
-	endpoint, err := Endpoint(t, provider, profile, req.Stream)
+	base, err := registry.Endpoint(t, provider, profile)
+	endpoint := base + WirePath(t.Wire, t.Model, req.Stream)
 	if err != nil {
 		return nil, &CallError{Kind: ErrUsage, Reason: "endpoint", Login: t.Login, Model: t.Model, Cause: err}
 	}
@@ -189,41 +189,6 @@ func copyForwardable(dst, src http.Header) {
 	if dst.Get("anthropic-version") == "" {
 		dst.Set("anthropic-version", "2023-06-01")
 	}
-}
-
-// Endpoint builds the request URL from the hop endpoint, else the profile or provider base URL.
-func Endpoint(t route.Resolved, provider registry.ProviderSpec, profile registry.ProfileSpec, stream bool) (string, error) {
-	base := t.Endpoint
-	if base == "" {
-		base = profile.BaseURL
-	}
-	if base == "" {
-		base = provider.BaseURL
-	}
-	if profile.WorkspaceHost != "" {
-		base = strings.ReplaceAll(base, "{host}", strings.TrimPrefix(profile.WorkspaceHost, "https://"))
-	}
-	if base == "" || strings.Contains(base, "{") {
-		return "", fmt.Errorf("no usable base URL for %s", t.Login)
-	}
-	if _, err := url.Parse(base); err != nil {
-		return "", fmt.Errorf("invalid base URL for %s", t.Login)
-	}
-	return servingBase(provider, strings.TrimRight(base, "/"), t.Wire) + WirePath(t.Wire, t.Model, stream), nil
-}
-
-// servingBase adds the /serving-endpoints root an imported workspace-host base lacks, then Anthropic's /anthropic.
-func servingBase(provider registry.ProviderSpec, base string, wire route.Wire) string {
-	if provider.ID != route.ProviderDatabricks || strings.HasSuffix(base, "/serving-endpoints/anthropic") {
-		return base
-	}
-	if !strings.HasSuffix(base, "/serving-endpoints") {
-		base += "/serving-endpoints"
-	}
-	if wire == route.WireAnthropic {
-		base += "/anthropic"
-	}
-	return base
 }
 
 // WirePath is the path appended to a base URL; OpenAI-style bases already carry their version segment.
