@@ -1,0 +1,96 @@
+---
+scope: global
+paths:
+  - "internal/flow/**"
+  - "internal/platform/paths/**"
+  - "internal/cli/paths.go"
+  - "plans/**"
+  - "skills/worktree-lanes/**"
+---
+
+# Workflow, Plans, and Worktree Lanes
+
+## Workflow
+
+Classify -> review -> intel -> research + plan -> refine -> dispatch -> lane gate -> land -> clean/push.
+Skip phases outside the request; an edit-only or review-only request authorizes no commit. Fix post-land issues in new
+commits rather than reverting peer work.
+
+### Scope tiers and `claude-code graph split`
+
+- `TRIVIAL`: single-line fix, typo, or rename; direct execution; `go build ./... && go vet ./...`.
+- `LOW`: one directory or `<= 5` files in a single package; direct or single lane.
+- `MEDIUM`: 2+ directories with `> 5` files, or 2-3 packages; parallel worktree lanes ordered by wave.
+- `HIGH` / `EPIC`: `4+` packages or cross-subsystem changes; dated plan in `plans/` plus wave-dispatched worktree lanes.
+
+Use `claude-code graph split <path>...` (`--by layer|level|dir`, `--max-parts`, `--max-packages`, `--max-waves`,
+`--format text|json|mermaid`) to partition scope into disjoint `Part`s:
+
+- **Waves are import levels (or layers from `internal/assets/layers.toml`), lowest first:** packages within the same
+  wave have zero imports between them (`intra_wave_edges: 0` by construction).
+- **Disjoint ownership:** each package belongs to one part; `Part.owns` lists non-overlapping files, `Part.depends_on`
+  names earlier waves only, and `Part.callers` lists external importers outside the scope.
+- **Indirect overlaps:** `claude-code graph overlaps --tasks <file|->` computes cross-task `imports`, `calls`, and
+  1-hop `co_change` overlaps so dependent tasks are ordered into sequential waves or grouped into a shared lane.
+
+## Where Plans Live (`PLANS_DIR` and `PLAN_DRAFTS_DIR`)
+
+`internal/platform/paths.ResolvePlans` (`claude-code paths plans`) is the single resolver for finished plans and plan
+drafts across the CLI, hooks, and agent launchers:
+
+- **Environment variables & precedence:** CLI flag (`--plans-dir`, `--drafts-dir`) -> process environment (`PLANS_DIR`,
+  `PLAN_DRAFTS_DIR`) -> vault environment (`claude-code vault set --env PLANS_DIR ...`) -> repository defaults
+  (`<repo>/plans` and `<repo>/state/drafts`). Relative values resolve against the repository root.
+- **Fixed per session:** a session resolves both directories at startup and keeps them for the session lifetime.
+- **Naming and drafts:** finished plans in `plans/` use `YYYY-MM-DD-<slug>.md` and are listed in `plans/README.md`
+  (`make plans-check` reports unindexed or misnamed files and exits 0, R40). Unapproved drafts and design-leaf outputs
+  live under `state/drafts/`, never directly in `plans/`.
+
+```bash
+claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]
+```
+
+## Worktree Lanes & Speculative Merge Train (`internal/flow/lane`)
+
+Parallel tasks and isolated edits run in linked git worktrees under `~/worktrees/<repo>/<lane>`:
+
+- **Seeding (`flow/lane/seed`):** worktrees clone heavy untracked directories (`node_modules`, `.venv`, build caches)
+  via copy-on-write reflinks (`clonefile` on macOS, `FICLONE` on Linux) and reserve non-colliding loopback ports.
+- **Lock-free git-ref CAS state machine (`flow/lane/refs`):** all queue, stacking, review, and receipt transitions use
+  atomic `git update-ref --stdin` compare-and-swap with zero filesystem lock files (R40):
+  - `refs/lanes/<lane>/parent` — JSON `{schema: 1, parents: []LaneName}` for stacked lanes.
+  - `refs/lanes-review/<patch-id>` — content-addressed `ReviewVerdict` (`schema: 1`); survives rebase when patch-id is
+    unchanged.
+  - `refs/land-queue/<target>/<20-digit-ns>-<lane>` — FIFO land queue entry pointing at the lane tip OID.
+  - `refs/land-leader/<target>` — non-blocking leader lease verified via `platform/proc.Alive(pid, start)`.
+  - `refs/lanes/<lane>/landed` and `refs/lanes/<lane>/ejected` — terminal `LandReceipt` refs (`schema: 1`), paired with
+    the append-only monthly ledger at `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl` (`lane-receipt` v1). Terminal
+    receipts are never written as Markdown files in `memory/`.
+- **Speculative Ladder Merge Train (`flow/lane/train`):**
+  1. Enqueues the lane and claims or yields the non-blocking leader lease.
+  2. Stacks queued lanes in memory using `git merge-tree --write-tree`; any lane that conflicts against the prior rung
+     is ejected immediately (`Result: ejected`) without stalling earlier rungs.
+  3. Verifies speculative prefix rungs in parallel across `flow/lane/pool` slots using `flow/lane/gate`
+     (`go build ./... && go vet ./...` over changed packages and direct importers from `codegraph`).
+  4. Fast-forwards `<target>` atomically to the highest passing rung, bisects and ejects any failing rung, and records
+     `refs/lanes/<lane>/landed` + `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl`.
+- **Safe cleanup (`flow/lane/sweep`):** removes only merged (or explicitly abandoned) worktrees whose owning process
+  (`PID` + `Start`) is no longer alive; never deletes dirty, locked, primary, or live-owner worktrees.
+
+## LAST-MILE
+
+Stop at the requested boundary: an edit or review request does not authorize a commit or land unless asked. Before
+committing an authorized change:
+
+1. Run `rtk git status` and `rtk git diff` to separate your owned edits from any peer or owner changes.
+2. Verify `go build ./... && go vet ./...` and inspect staged diffs to ensure no secrets or unintended files are
+   included.
+3. Stage named files only (`git add <file>...`, never `git add -A` or `git add .`).
+4. Write a concise Conventional Commit message (`<type>[scope]: <description>`) with **zero AI-attribution footers**.
+5. Report commit SHA, verified commands, and any untouched files.
+
+## Shared Checkout and Coordination (`internal/flow/coord`)
+
+A change you did not make belongs to the owner or a peer session: never revert, overwrite, or clean it up. Multi-session
+coordination records (`claims.go`, `messages.go`, `asks.go`, `failures.go` under `<StateDir>/coord/`) report active
+file claims and peer messages as advisory context (R40) and never block edits or commits.

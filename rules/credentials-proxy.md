@@ -1,0 +1,79 @@
+---
+scope: harness
+paths:
+  - "internal/store/vault/**"
+  - "internal/provider/**"
+  - "internal/proxy/**"
+  - "internal/hooks/**"
+  - "internal/ops/**"
+  - "internal/platform/redact/**"
+  - "internal/core/reach/**"
+  - "internal/cli/vault.go"
+  - "internal/cli/gateway.go"
+---
+
+# Credentials, Vault, and Loopback Proxy
+
+Core invariants for `vault` storage (`internal/store/vault`), output redaction (`hooks/mask` and `doctor mask`),
+credential exposure labels (`internal/core/reach`), and the loopback proxy (`internal/proxy`).
+
+## Vault (`store/vault` and `claude-code vault`)
+
+`vault` is the single name for sealed credential, environment, and JSON overlay storage (`state/vault.db`). `secret` is
+only the ordinary noun for one AES-256-GCM sealed value inside the vault (`@secret:<NAME>`). Nothing is named
+`secrets`: no package, hook module, CLI verb, or state file.
+
+| Topic | Rule |
+| --- | --- |
+| Storage buckets | `state/vault.db` holds four buckets: sealed `secrets` (AES-256-GCM with per-vault `vault_id` and `kid`), plain `env` (`--env`), named JSON `overlay` (`providers`, `models`, `routing`, `capabilities`, `shell-rules`), and `backups` |
+| Root key order | 32-byte key resolved via `HARNESS_VAULT_KEY` -> OS keyring (`claude-code`) -> `key_command` -> generated key on `vault init`; `claude-code vault rotate-key` mints a new `kid` and re-seals all entries |
+| Source precedence | Provider auth (`internal/provider/auth`) resolves in order: process env -> sealed vault entry -> `auth.file` -> `auth.command` (cached for `auth.ttl`, re-run on 401/403); `cli` profiles use the vendor CLI login |
+| Child scrub | `internal/platform/proc` scrubs `HARNESS_VAULT_KEY` and cross-vendor credentials from child environments; Anthropic credentials never pass to non-Claude external agents |
+
+```bash
+claude-code vault init [--path <db>] [--format text|json]
+claude-code vault set <NAME> [VALUE] [--env]
+claude-code vault get <NAME> [--env]
+claude-code vault rm <NAME> [--env]
+claude-code vault ls [secrets|env|overlay|backups] [--format text|json]
+claude-code vault overlay <get|set|rm> <NAME> [JSON]
+claude-code vault rotate-key [--format text|json]
+claude-code vault import --from <src-vault.db> [--names a,b]
+```
+
+## Masking (`hooks/mask` and `doctor mask`)
+
+- **Output redaction (`hooks/mask`):** the `mask` hook module in `internal/hooks` wraps tool and transcript streams
+  through `internal/platform/redact` so sealed values and tokens are masked in output and never printed in plaintext.
+- **Leak audit (`doctor mask`):** `claude-code doctor mask` scans transcripts and git history for credential patterns
+  and masks matches in place when `--fix` is requested. Never print raw credential bytes in CLI output or logs.
+
+## Closed Inventory and Exposure Labels (`internal/core/reach`)
+
+Availability is a closed list (`reach.Inventory`) built from `LoginState` (`state/providers/login-state.json`) and
+`ServedModel` cache (`state/providers/served-cache.json`). Every `ReachEntry` carries an `Exposure` label:
+
+- `Exposure: real_credential` (`exposure: "real_credential"`) — the child process receives a direct provider credential
+  (such as a direct `SurfaceDirect` route or `--direct`).
+- `Exposure: proxy` (`exposure: "proxy"`) — the child talks to the loopback proxy using a scoped session token while
+  the proxy holds the upstream credential.
+- `Exposure: none` (`exposure: "none"`) — no credential is exposed.
+
+Per R40, `Exposure: real_credential` is descriptive metadata on `ReachEntry` and `RoutePlan`; it never blocks or
+refuses a direct route.
+
+## Loopback Proxy (`claude-code gateway`)
+
+```bash
+claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--runner R] [--tier T] [--format text|json]
+claude-code gateway proxy [--serve] [--addr 127.0.0.1:18765] [--status] [--stop] [--restart] [--if-changed]
+```
+
+| Component | Role |
+| --- | --- |
+| `internal/proxy/daemon` | Loopback listener on `127.0.0.1:18765`, scoped session tokens, graceful stream drain |
+| `internal/proxy/msg` & `dialect` | Neutral message model and wire translation across `anthropic`, `openai`, `responses`, `gemini`, and `invocations` |
+| `internal/proxy/upstream` | Upstream HTTP caller, auth header injection from `provider/auth`, status/error classification |
+| `internal/proxy/ladder` | Ordered hop failover across `RoutePlan.Hops` (`lead`, `pin`, `sibling`, `agent`, `overflow`, `local`) before first response byte |
+| `internal/proxy/builtin` | Proxy-executed built-in tools |
+| Databricks serving | Workspace serving endpoints (`wire: "invocations"` / `SurfaceServing`): `/serving-endpoints/anthropic`, `/responses`, and `/chat/completions` |
