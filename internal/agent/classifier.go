@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -98,11 +99,12 @@ func classifyTier(ctx context.Context, brief string) TierDecision {
 	ctx, cancel := context.WithTimeout(ctx, tierChainBudget)
 	time.AfterFunc(tierChainBudget, cancel) // not on return: the shared Jev call (jevShared) still answers the agent
 	fresh := false
-	d := jevOnceCtx(ctx, "tier-chain:"+names, cleaned, func() TierDecision {
+	day := time.Now().Unix() / int64(tierMemoTTL/time.Second) // a new day bucket expires the process cache too
+	d := jevOnceCtx(ctx, "tier-chain:"+names+":"+strconv.FormatInt(day, 10), cleaned, func() TierDecision {
 		fresh = true
 		return classifyTierCleaned(ctx, cleaned, chain)
 	})
-	if fresh { // a process-cache hit keeps its original timestamp, so the TTL still ends it
+	if fresh { // a process-cache hit is not re-remembered; the day bucket in its key ends it
 		rememberTier(key, d)
 	}
 	return d
