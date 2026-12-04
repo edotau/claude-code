@@ -483,7 +483,7 @@ func TestOpencodeArgvFlagsAreDeclared(t *testing.T) {
 	for _, session := range []string{"", "s1"} {
 		h := agent.Headless{Prompt: "prompt", WorkDir: t.TempDir(), SessionID: session,
 			Effort: "high", Autonomous: true, Attach: []string{"file"}}
-		argv := opencodeArgv("model", h)
+		argv := opencodeArgv("model", h, nil)
 		_, argv = opencodeSystemPrompt(nil, argv, "system")
 		if got := row.CLI.Undeclared(argv); len(got) > 0 {
 			t.Errorf("opencode passes %v, not in its row's Flags", got)

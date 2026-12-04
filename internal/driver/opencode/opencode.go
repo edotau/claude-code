@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,7 +65,7 @@ func opencode(p *providers.Provider, dialect, base, model, cred string, routed b
 	if h == nil {
 		return env, nil, nil
 	}
-	return denyToolsOff(env, *h), opencodeArgv(def, *h), nil
+	return denyToolsOff(env, *h), opencodeArgv(def, *h, env), nil
 }
 
 func opencodeProviderOptions(p *providers.Provider, dialect, base, cred string) (string, map[string]any, []string) {
@@ -198,19 +197,35 @@ func opencodeMCPOff() map[string]any {
 	return off
 }
 
-// mcpServers is each server definition in an mcp block: V1 top-level entries plus native `servers` (which win).
+// mcpServers is each server definition in an mcp block: V2's `servers` map when present, else V1 top-level entries.
 func mcpServers(mcp map[string]json.RawMessage) map[string]json.RawMessage {
+	var native map[string]json.RawMessage
+	if mcpIsV2(mcp) && json.Unmarshal(mcp["servers"], &native) == nil {
+		return native
+	}
 	servers := make(map[string]json.RawMessage, len(mcp))
 	for name, raw := range mcp {
-		if name != "servers" && name != "timeout" {
+		// V1 entries are objects; a scalar (V2's timeout) is a setting, not a server
+		if json.Valid(raw) && strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
 			servers[name] = raw
 		}
 	}
-	var native map[string]json.RawMessage
-	if json.Unmarshal(mcp["servers"], &native) == nil {
-		maps.Copy(servers, native)
-	}
 	return servers
+}
+
+// mcpIsV2 is true when mcp's `servers` is a map of server objects, not a V1 server definition named "servers".
+func mcpIsV2(mcp map[string]json.RawMessage) bool {
+	var probe map[string]any
+	if json.Unmarshal(mcp["servers"], &probe) != nil || probe == nil {
+		return false
+	}
+	// a V1 server definition carries type/command/url scalars; a V2 container holds only objects
+	for _, v := range probe {
+		if _, ok := v.(map[string]any); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // opencodeRun is `opencode run --format json` for h; a non-empty model adds -m (opencode's provider/model form).
@@ -222,7 +237,7 @@ func opencodeRun(model string, h agent.Headless) (env, argv []string) {
 			opencodeToolsOff(cfg)
 		}
 	})
-	return denyToolsOff(env, h), opencodeArgv(model, h)
+	return denyToolsOff(env, h), opencodeArgv(model, h, env)
 }
 
 // denyToolsOff pins the tools-off permission env: an inherited value would override the deny.
@@ -235,13 +250,13 @@ func denyToolsOff(env []string, h agent.Headless) []string {
 }
 
 // opencodeHead is the argv before --session: 2.x needs lowercase levels, --standalone, no --dir, effort inside -m.
-func opencodeHead(model string, h agent.Headless, v2 bool) []string {
+func opencodeHead(model string, h agent.Headless, env []string, v2 bool) []string {
 	argv := []string{"run", "--format", "json", "--print-logs", "--log-level", "ERROR"}
 	if v2 {
 		argv = []string{"run", "--standalone", "--format", "json", "--print-logs", "--log-level", "error"}
 		if model == "" && h.Effort != "" {
-			// 2.x carries effort only inside -m, so name the model opencode would pick
-			model = opencodeConfiguredModel(nil)
+			// 2.x carries effort only inside -m, so name the model the child's inline config picks
+			model = opencodeConfiguredModel(env)
 		}
 		model = withVariant(model, h.Effort)
 	}
@@ -254,10 +269,10 @@ func opencodeHead(model string, h agent.Headless, v2 bool) []string {
 	return argv
 }
 
-// opencodeArgv is the `opencode run` argv for h; model "" leaves -m to opencode's own config.
-func opencodeArgv(model string, h agent.Headless) []string {
+// opencodeArgv is the `opencode run` argv for h; model "" leaves -m to env's inline config, else opencode's own.
+func opencodeArgv(model string, h agent.Headless, env []string) []string {
 	v2 := opencodeIsV2()
-	argv := opencodeHead(model, h, v2)
+	argv := opencodeHead(model, h, env, v2)
 	if h.SessionID != "" {
 		argv = append(argv, "--session", h.SessionID)
 	} else {
