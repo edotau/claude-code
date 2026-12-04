@@ -1,0 +1,504 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/core/reach"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/inventory"
+	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
+	"github.com/edotau/claude-code/internal/provider/routing/pick"
+	"github.com/edotau/claude-code/internal/provider/routing/quota"
+	"github.com/edotau/claude-code/internal/provider/routing/slots"
+	"github.com/edotau/claude-code/internal/provider/routing/table"
+	"github.com/edotau/claude-code/internal/store/vault"
+)
+
+const defaultProxyAddr = "127.0.0.1:18765"
+
+// ProxyController decouples the CLI gateway verb from the loopback proxy daemon lifecycle.
+type ProxyController interface {
+	Serve(ctx context.Context, addr string) error
+	Status(ctx context.Context) (string, error)
+	Stop(ctx context.Context) error
+	Restart(ctx context.Context, ifChanged bool) (string, error)
+}
+
+// NewGatewayVerb returns the top-level "gateway" verb for route resolution and proxy lifecycle control.
+func NewGatewayVerb(proxy ProxyController) Verb {
+	return Verb{
+		Name:    "gateway",
+		Summary: "resolve explainable model routes and control the loopback proxy",
+		Run: func(ctx context.Context, args []string, streams IO) int {
+			return runGateway(ctx, proxy, args, streams)
+		},
+	}
+}
+
+var gatewayValueFlags = []string{
+	"provider", "profile", "model", "runner", "tier", "effort",
+	"pool", "fallback", "task", "format", "addr", "vault",
+}
+
+func runGateway(ctx context.Context, proxy ProxyController, args []string, streams IO) int {
+	sub, rest, help := extractSubcommand(args, gatewayValueFlags)
+	if sub == "" {
+		if help {
+			printGatewayUsage(streams.Out)
+			return ExitOK
+		}
+		printGatewayUsage(streams.Err)
+		return ExitUsage
+	}
+	switch sub {
+	case "help":
+		printGatewayUsage(streams.Out)
+		return ExitOK
+	case "resolve":
+		return runGatewayResolve(ctx, rest, streams)
+	case "proxy":
+		return runGatewayProxy(ctx, proxy, rest, streams)
+	default:
+		fmt.Fprintf(streams.Err, "claude-code gateway: unknown subcommand %q\n\n", sub)
+		printGatewayUsage(streams.Err)
+		return ExitUsage
+	}
+}
+
+type resolveFlags struct {
+	provider  string
+	profile   string
+	model     string
+	runner    string
+	tier      string
+	effort    string
+	pool      string
+	fallback  string
+	task      string
+	format    string
+	vaultPath string
+	direct    bool
+}
+
+func runGatewayResolve(ctx context.Context, args []string, streams IO) int {
+	var rf resolveFlags
+	fs := newResolveFlagSet(&rf)
+	pos, code := parseFlags(fs, args, streams, printGatewayResolveUsage)
+	if code != -1 {
+		return code
+	}
+	if len(pos) != 1 || (rf.format != "text" && rf.format != "json") {
+		printGatewayResolveUsage(streams.Err)
+		return ExitUsage
+	}
+	in, err := loadPickInput(ctx, pos[0], rf)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code gateway resolve: %v\n", err)
+		return ExitRuntime
+	}
+	plan, planErr := pick.Plan(in)
+	return renderRoutePlan(streams, plan, planErr, rf.format)
+}
+
+func newResolveFlagSet(rf *resolveFlags) *flag.FlagSet {
+	fs := flag.NewFlagSet("gateway resolve", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&rf.provider, "provider", "", "target provider ID")
+	fs.StringVar(&rf.profile, "profile", "", "target profile ID")
+	fs.StringVar(&rf.model, "model", "", "plain model ID or alias")
+	fs.StringVar(&rf.runner, "runner", "", "execution runner (cli|pi|serve|sdk|http|auto)")
+	fs.StringVar(&rf.tier, "tier", "", "routing tier (fast|standard|deep|frontier)")
+	fs.StringVar(&rf.effort, "effort", "", "reasoning effort (minimal|low|medium|high|xhigh)")
+	fs.StringVar(&rf.pool, "pool", "", "routing pool (auto|claude|native|hybrid|databricks)")
+	fs.StringVar(&rf.fallback, "fallback", "", "fallback mode (none|pin|agents|all)")
+	fs.StringVar(&rf.task, "task", "", "task prompt text for tier classification")
+	fs.StringVar(&rf.format, "format", "text", "output format (text|json)")
+	fs.StringVar(&rf.vaultPath, "vault", "", "vault database path")
+	fs.BoolVar(&rf.direct, "direct", false, "require direct credential exposure")
+	return fs
+}
+
+func loadPickInput(ctx context.Context, agent string, rf resolveFlags) (pick.Input, error) {
+	now := time.Now().UTC()
+	var store *vault.Store
+	if s, err := openVaultStore(ctx, rf.vaultPath); err == nil {
+		store = s
+		defer func() { _ = store.Close() }()
+	}
+	reg, err := loadProviderRegistry(store)
+	if err != nil {
+		return pick.Input{}, err
+	}
+	cat, err := loadModelCatalog(store)
+	if err != nil {
+		return pick.Input{}, err
+	}
+	tbl, err := loadRoutingTable(store)
+	if err != nil {
+		return pick.Input{}, err
+	}
+	provStateDir := filepath.Join(paths.StateDir(), "providers")
+	qt, _ := quota.NewTracker(filepath.Join(provStateDir, "quota.json"))
+	sm, _ := slots.NewManager(provStateDir, slots.DefaultPerLoginCap)
+	inv := buildGatewayInventory(reg, cat, provStateDir, now)
+
+	return pick.Input{
+		Overlay: route.Overlay{
+			Agent:    route.AgentID(agent),
+			Provider: route.ProviderID(rf.provider),
+			Profile:  route.ProfileID(rf.profile),
+			Model:    route.ModelID(rf.model),
+			Runner:   route.Runner(rf.runner),
+			Tier:     route.Tier(rf.tier),
+			Effort:   route.Effort(rf.effort),
+			Pool:     route.Pool(rf.pool),
+			Fallback: route.FallbackMode(rf.fallback),
+			Direct:   rf.direct,
+		},
+		Task:      rf.task,
+		Inventory: inv,
+		Catalog:   cat,
+		Table:     tbl,
+		Quota:     qt,
+		Slots:     sm,
+		Now:       now,
+	}, nil
+}
+
+func loadProviderRegistry(store *vault.Store) (*registry.Registry, error) {
+	reg, err := registry.LoadFromVault(assets.ProviderDefaults(), store)
+	if err == nil {
+		return reg, nil
+	}
+	return registry.LoadFromVault(nil, store)
+}
+
+func loadModelCatalog(store *vault.Store) (*models.Catalog, error) {
+	if store != nil {
+		if raw, ok, err := store.GetOverlay("models"); err == nil && ok {
+			if cat, err := models.LoadJSON(raw); err == nil {
+				return cat, nil
+			}
+		}
+	}
+	if cat, err := models.LoadJSON(assets.RoutingDefaults()); err == nil {
+		return cat, nil
+	}
+	return models.NewCatalog(defaultModelRows())
+}
+
+func defaultModelRows() []models.ModelMeta {
+	return []models.ModelMeta{
+		{ID: "claude-fable-5-2", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, Reasoning: true},
+		{ID: "claude-opus-5-5", Family: "claude", Tier: route.TierDeep, Wire: route.WireAnthropic, Reasoning: true},
+		{ID: "claude-sonnet-5-5", Family: "claude", Tier: route.TierStandard, Wire: route.WireAnthropic, Reasoning: true},
+		{ID: "claude-haiku-5-5", Family: "claude", Tier: route.TierFast, Wire: route.WireAnthropic, Reasoning: true},
+		{ID: "gpt-6-astra", Family: "gpt", Tier: route.TierDeep, Wire: route.WireResponses, Reasoning: true},
+		{ID: "gpt-6-1-sol", Family: "gpt", Tier: route.TierStandard, Wire: route.WireResponses, Reasoning: true},
+		{ID: "gemini-4-argon", Family: "gemini", Tier: route.TierDeep, Wire: route.WireGemini, Reasoning: true},
+		{ID: "gemini-3-8-flash", Family: "gemini", Tier: route.TierFast, Wire: route.WireGemini, Reasoning: true},
+		{ID: "kimi-k3", Family: "kimi", Tier: route.TierStandard, Wire: route.WireOpenAI, Reasoning: true},
+		{ID: "glm-5-3", Family: "glm", Tier: route.TierStandard, Wire: route.WireOpenAI, Reasoning: true},
+	}
+}
+
+func loadRoutingTable(store *vault.Store) (*table.Table, error) {
+	if store != nil {
+		if raw, ok, err := store.GetOverlay("routing"); err == nil && ok {
+			if tbl, err := table.LoadJSON(raw); err == nil {
+				return tbl, nil
+			}
+		}
+	}
+	if tbl, err := table.LoadJSON(assets.RoutingDefaults()); err == nil {
+		return tbl, nil
+	}
+	return defaultRoutingTable()
+}
+
+func defaultRoutingTable() (*table.Table, error) {
+	doc := map[string]any{
+		"schema": 1,
+		"pool":   "auto",
+		"pins": map[string]any{
+			"claude":   map[string]any{"agent": "claude", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli"},
+			"codex":    map[string]any{"agent": "codex", "provider": "openai", "model": "gpt-6-1-sol", "runner": "cli"},
+			"gemini":   map[string]any{"agent": "gemini", "provider": "google", "model": "gemini-4-argon", "runner": "cli"},
+			"copilot":  map[string]any{"agent": "copilot", "provider": "github", "model": "claude-sonnet-5-5", "runner": "cli"},
+			"opencode": map[string]any{"agent": "opencode", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli"},
+		},
+		"tiers": map[string]any{
+			"fast": map[string]any{"auto": []map[string]any{
+				{"agent": "claude", "provider": "anthropic", "model": "claude-haiku-5-5", "runner": "cli"},
+				{"agent": "gemini", "provider": "google", "model": "gemini-3-8-flash", "runner": "cli"},
+			}},
+			"standard": map[string]any{"auto": []map[string]any{
+				{"agent": "claude", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli"},
+				{"agent": "codex", "provider": "openai", "model": "gpt-6-1-sol", "runner": "cli"},
+			}},
+			"deep": map[string]any{"auto": []map[string]any{
+				{"agent": "claude", "provider": "anthropic", "model": "claude-opus-5-5", "runner": "cli"},
+				{"agent": "codex", "provider": "openai", "model": "gpt-6-astra", "runner": "cli"},
+			}},
+			"frontier": map[string]any{"auto": []map[string]any{
+				{"agent": "claude", "provider": "anthropic", "model": "claude-fable-5-2", "runner": "cli"},
+			}},
+		},
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	return table.LoadJSON(raw)
+}
+
+func buildGatewayInventory(
+	reg *registry.Registry,
+	cat *models.Catalog,
+	provStateDir string,
+	now time.Time,
+) reach.Inventory {
+	stateStore := inventory.NewStateStore(filepath.Join(provStateDir, "login-state.json"))
+	logins, _ := stateStore.Load()
+	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
+
+	served := make(map[route.LoginID][]reach.ServedModel)
+	var cells []inventory.CellSpec
+	for _, spec := range reg.AllProviders() {
+		if spec.Disabled {
+			continue
+		}
+		profiles := reg.AllProfiles(spec.ID)
+		if len(profiles) == 0 {
+			profiles = []registry.ProfileSpec{spec.SelfProfile()}
+		}
+		cells = appendProviderCells(cells, served, spec, profiles, cat, cache, now)
+	}
+	return inventory.Build(now, logins, served, cells)
+}
+
+func appendProviderCells(
+	cells []inventory.CellSpec,
+	served map[route.LoginID][]reach.ServedModel,
+	spec registry.ProviderSpec,
+	profiles []registry.ProfileSpec,
+	cat *models.Catalog,
+	cache *inventory.ServedCache,
+	now time.Time,
+) []inventory.CellSpec {
+	for _, prof := range profiles {
+		if prof.Disabled {
+			continue
+		}
+		login := spec.ID.Login(prof.ID)
+		if models, ok, _ := cache.Get(string(login), now); ok {
+			served[login] = models
+		}
+		modelIDs := modelsForProvider(spec, served[login], cat)
+		for _, agent := range agentsForProvider(spec.ID) {
+			for _, runner := range runnersForProvider(spec.ID) {
+				cells = append(cells, inventory.CellSpec{
+					Agent:    agent,
+					Provider: spec.ID,
+					Profile:  prof.ID,
+					Login:    login,
+					Wire:     wireForProvider(spec),
+					Runner:   runner,
+					Direct:   spec.Surface == route.SurfaceDirect,
+					Models:   modelIDs,
+				})
+			}
+		}
+	}
+	return cells
+}
+
+func modelsForProvider(spec registry.ProviderSpec, listed []reach.ServedModel, cat *models.Catalog) []route.ModelID {
+	if len(spec.Models) > 0 {
+		out := make([]route.ModelID, 0, len(spec.Models))
+		for _, m := range spec.Models {
+			out = append(out, route.ModelID(m))
+		}
+		return out
+	}
+	if len(listed) > 0 {
+		out := make([]route.ModelID, 0, len(listed))
+		for _, m := range listed {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+	var out []route.ModelID
+	for _, id := range cat.IDs() {
+		meta, ok := cat.Lookup(id)
+		if ok && (meta.Wire == spec.Wire || spec.ID == route.ProviderDatabricks || spec.ID == route.ProviderGitHub) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func agentsForProvider(p route.ProviderID) []route.AgentID {
+	switch p {
+	case route.ProviderAnthropic:
+		return []route.AgentID{route.AgentClaude, route.AgentOpencode}
+	case route.ProviderOpenAI:
+		return []route.AgentID{route.AgentCodex, route.AgentOpencode}
+	case route.ProviderGoogle:
+		return []route.AgentID{route.AgentGemini, route.AgentOpencode}
+	case route.ProviderGitHub:
+		return []route.AgentID{route.AgentCopilot, route.AgentOpencode}
+	default:
+		return []route.AgentID{
+			route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
+		}
+	}
+}
+
+func runnersForProvider(p route.ProviderID) []route.Runner {
+	if p == route.ProviderGitHub {
+		return []route.Runner{route.RunnerCLI}
+	}
+	return []route.Runner{route.RunnerCLI, route.RunnerPi}
+}
+
+func wireForProvider(spec registry.ProviderSpec) route.Wire {
+	if spec.Wire.Valid() {
+		return spec.Wire
+	}
+	return route.WireOpenAI
+}
+
+func renderRoutePlan(streams IO, plan route.RoutePlan, planErr error, format string) int {
+	if format == "json" {
+		if code := writeJSONExit(streams, plan); code != ExitOK {
+			return code
+		}
+		if planErr != nil || len(plan.Hops) == 0 {
+			return ExitRuntime
+		}
+		return ExitOK
+	}
+	formatRoutePlanText(streams.Out, plan)
+	if planErr != nil || len(plan.Hops) == 0 {
+		return ExitRuntime
+	}
+	return ExitOK
+}
+
+func formatRoutePlanText(w io.Writer, plan route.RoutePlan) {
+	req := plan.Request.Overlay
+	fmt.Fprintf(w, "agent: %s  hops: %d  skipped: %d\n", req.Agent, len(plan.Hops), len(plan.Skipped))
+	if plan.Reason != "" {
+		fmt.Fprintf(w, "reason: %s\n", truncate80(plan.Reason, 70))
+	}
+	for _, hop := range plan.Hops {
+		r := hop.Route
+		line := fmt.Sprintf("  %d. [%s] %s  wire=%s runner=%s surface=%s",
+			hop.N, hop.Role, r.ID(), r.Wire, r.Runner, r.Surface)
+		fmt.Fprintln(w, truncate80(line, 80))
+		if hop.Reason != "" {
+			fmt.Fprintf(w, "     reason: %s\n", truncate80(hop.Reason, 64))
+		}
+	}
+	for _, skip := range plan.Skipped {
+		target := string(skip.Route)
+		if target == "" {
+			target = string(skip.Agent)
+		}
+		line := fmt.Sprintf("  skip [%s] %s: %s", skip.Gate, target, skip.Reason)
+		fmt.Fprintln(w, truncate80(line, 80))
+	}
+}
+
+func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, streams IO) int {
+	fs := flag.NewFlagSet("gateway proxy", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var serve, status, stop, restart, ifChanged bool
+	var addr string
+	fs.BoolVar(&serve, "serve", false, "run loopback proxy listener")
+	fs.StringVar(&addr, "addr", defaultProxyAddr, "loopback listen address")
+	fs.BoolVar(&status, "status", false, "check proxy daemon status")
+	fs.BoolVar(&stop, "stop", false, "stop running proxy daemon")
+	fs.BoolVar(&restart, "restart", false, "restart running proxy daemon")
+	fs.BoolVar(&ifChanged, "if-changed", false, "only restart when configuration changed")
+
+	pos, code := parseFlags(fs, args, streams, printGatewayProxyUsage)
+	if code != -1 {
+		return code
+	}
+	if len(pos) > 0 || countTrue(serve, status, stop, restart) > 1 || (ifChanged && !restart) {
+		printGatewayProxyUsage(streams.Err)
+		return ExitUsage
+	}
+	if proxy == nil {
+		fmt.Fprintln(streams.Err, "claude-code gateway proxy: proxy daemon not wired yet")
+		return ExitRuntime
+	}
+	return execGatewayProxy(ctx, proxy, serve, stop, restart, ifChanged, addr, streams)
+}
+
+func execGatewayProxy(
+	ctx context.Context,
+	proxy ProxyController,
+	serve, stop, restart, ifChanged bool,
+	addr string,
+	streams IO,
+) int {
+	var out string
+	var err error
+	switch {
+	case serve:
+		err = proxy.Serve(ctx, strings.TrimSpace(addr))
+	case stop:
+		err = proxy.Stop(ctx)
+		out = "stopped"
+	case restart:
+		out, err = proxy.Restart(ctx, ifChanged)
+	default:
+		out, err = proxy.Status(ctx)
+	}
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code gateway proxy: %v\n", err)
+		return ExitRuntime
+	}
+	writeLine(streams.Out, out)
+	return ExitOK
+}
+
+func countTrue(vals ...bool) int {
+	n := 0
+	for _, v := range vals {
+		if v {
+			n++
+		}
+	}
+	return n
+}
+
+func printGatewayUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: claude-code gateway <subcommand> [flags] [args]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Subcommands:")
+	fmt.Fprintln(w, "  resolve      resolve an explainable RoutePlan for an agent")
+	fmt.Fprintln(w, "  proxy        manage the loopback model proxy daemon")
+}
+
+func printGatewayResolveUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M]")
+	fmt.Fprintln(w, "       [--runner R] [--tier T] [--effort E] [--fallback F] [--task \"...\"] [--format text|json]")
+}
+
+func printGatewayProxyUsage(w io.Writer) {
+	fmt.Fprintln(w, "Usage: claude-code gateway proxy [--serve] [--addr 127.0.0.1:18765] [--status] [--stop] [--restart] [--if-changed]")
+}
