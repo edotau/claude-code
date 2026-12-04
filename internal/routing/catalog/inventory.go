@@ -371,7 +371,7 @@ func Serving(entries []ModelEntry, model string, exclude []string) []Key {
 	seen := make(map[string]bool)
 	var out []Key
 	for _, e := range entries {
-		ready := (e.State == StateReady && e.Fresh) || e.Source == SourceStatic
+		ready := (e.State == StateReady && e.Fresh) || (e.Source == SourceStatic && e.State == StateUnknown)
 		if !ready || seen[e.Profile] || slices.Contains(exclude, e.Profile) {
 			continue
 		}
