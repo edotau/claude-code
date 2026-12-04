@@ -29,8 +29,11 @@ import (
 	"github.com/edotau/claude-code/internal/routing/route"
 )
 
-// DefaultReviewLoopRounds is `review loop --rounds` unset and its cap; the loop stops at the first clean round.
-const DefaultReviewLoopRounds = 3
+// DefaultReviewLoopRounds is `review loop --rounds` unset (owner, 2026-12-04: one round, then main fixes the rest).
+const DefaultReviewLoopRounds = 1
+
+// MaxReviewLoopRounds caps --rounds; a diff still not clean after it goes to the main session.
+const MaxReviewLoopRounds = 3
 const (
 	loopModeReview     = "review"
 	loopModeBench      = "bench"
@@ -169,9 +172,9 @@ func (o ReviewLoopOptions) check() error {
 		return errors.New("--rounds needs at least 1")
 	case o.Mode == loopModeBench:
 		return o.checkBench()
-	case o.Rounds > DefaultReviewLoopRounds:
+	case o.Rounds > MaxReviewLoopRounds:
 		return fmt.Errorf("--rounds is at most %d in review mode: a diff still not clean after %d rounds goes to the main session, "+
-			"not another round", DefaultReviewLoopRounds, DefaultReviewLoopRounds)
+			"not another round", MaxReviewLoopRounds, MaxReviewLoopRounds)
 	case o.Mode != loopModeReview:
 		return fmt.Errorf("--mode %q: want review or bench", o.Mode)
 	case o.Pkg != "" || len(o.Paths) > 0 || o.Reserved != "":

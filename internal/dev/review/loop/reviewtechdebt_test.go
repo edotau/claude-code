@@ -183,7 +183,7 @@ func TestReservedForwardsOnlyInBenchMode(t *testing.T) {
 }
 
 func TestRoundsCap(t *testing.T) {
-	o := ReviewLoopOptions{Mode: loopModeReview, Rounds: DefaultReviewLoopRounds + 1}
+	o := ReviewLoopOptions{Mode: loopModeReview, Rounds: MaxReviewLoopRounds + 1}
 	if err := o.check(); err == nil {
 		t.Error("--rounds above the cap in review mode must be refused")
 	}

@@ -387,7 +387,7 @@ func (st *reviewFile) stop() (reason string, done bool) {
 	switch {
 	case st.Rounds[len(st.Rounds)-1].clean(st.Bar):
 		return "clean", true
-	case len(st.Rounds) >= DefaultReviewLoopRounds && st.Rounds[len(st.Rounds)-1].owes(st.Bar):
+	case len(st.Rounds) >= MaxReviewLoopRounds && st.Rounds[len(st.Rounds)-1].owes(st.Bar):
 		return stopHandover, true
 	case churned:
 		return "churn", true

@@ -49,8 +49,9 @@ dispatch policies.
   (`quality.md` → Completion).
 - **R26 Self-validation:** use the harness for real dispatches/reviews and fix finds (R25); no standing token loops.
 - **R27 Hook policy:** automated hook/guard edits change cost only; tightening denied (R40), loosening auto-approved.
-- **R28 Review loop:** every lane runs `claude-code review loop --fix` before landing: 1 round minimum, up to 3; one clean
-  round is enough. A third round that leaves findings open exits to main, which fixes them and runs one final round.
+- **R28 Review loop:** every lane runs `claude-code review loop --fix` once before landing: one round by default (`--rounds`
+  up to 3 only when asked; owner, 2026-12-04). A round that leaves findings open exits to main, which fixes them and
+  runs one final round; nobody re-runs the loop on the same lane to chase a clean verdict.
   While plan tasks remain it runs in a background subagent and main starts the next task (from the reviewed lane's head
   when the dispatch table makes it depend on that lane), landing only on a clean ledger; with none left, main runs it,
   applies every fix and reports the plan finished after clean review, landing and land test (owner, 2026-12-02;

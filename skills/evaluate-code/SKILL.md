@@ -95,7 +95,7 @@ levels (`internal/platform/severity`): `rules/quality.md` → Completion.
 
 - **Report by default (owner, 2026-12-02):** a bare `review loop` runs one round, reports the findings and edits
   nothing (no simplify, no fix pass); a clean round still records the landing verdict. `--fix` fixes and reviews again
-  until clean, up to `--rounds` (default 3). `--land`, `--compete`, `--phase self` and `--rounds` above 1 turn `--fix`
+  until clean, up to `--rounds` (default 1, owner 2026-12-04; cap 3). `--land`, `--compete`, `--phase self` and `--rounds` above 1 turn `--fix`
   on. `--level` picks what is reported and fixed.
 
 - **Who runs it (owner, 2026-12-02):** while the plan has open tasks, a background `claude` subagent runs the loop in
@@ -114,7 +114,8 @@ levels (`internal/platform/severity`): `rules/quality.md` → Completion.
   escalated. LOW is optional below the bar: `--level all` reports and fixes it, the ledger always keeps it, and main
   may file it as techdebt; a fixing session may ask once in one line only if the owner prompted in the last 10m
   (never wait). Aliases parse only (`p1`, `important`, `warn`, `nit`); output upper-case.
-- **Rounds:** 1 to 3 (`--rounds`, cap 3), stopping at the first clean round. After a non-clean round the fixer re-reads
+- **Rounds:** 1 by default (`--rounds`, cap 3), stopping at the first clean round; one loop per lane, never re-run to
+  chase clean: open findings go to main, which fixes them and runs one `--phase final` round. After a non-clean round the fixer re-reads
   every open finding and fixes or contests it (cite) before the next round; in a linked lane the loop commits only that
   pass's edits (`fix(review): round N fixes`). Each round runs 2 other-family reviewers at once (3 when the diff spans
   4+ Go packages or touches safety hooks or settings); Go merges findings. Round 1 runs `skills/simplify/SKILL.md`

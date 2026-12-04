@@ -151,7 +151,7 @@ func reviewLoop(args []string) int {
 	fs := helptext.NewFlagSet("review loop", reviewLoopPage)
 	o := loop.ReviewLoopOptions{Args: args}
 	fs.StringVar(&o.Mode, "mode", "review", "review|bench")
-	fs.IntVar(&o.Rounds, "rounds", loop.DefaultReviewLoopRounds, "review: 1-3 (default 3 with --fix); bench: count")
+	fs.IntVar(&o.Rounds, "rounds", loop.DefaultReviewLoopRounds, "review: 1-3 (default 1; not clean after it goes to main); bench: count")
 	fs.StringVar(&o.Phase, "phase", "other", "other|self|final (default other); see above")
 	fs.StringVar(&o.Agent, "agent", "", "reviewer override, comma list")
 	fs.IntVar(&o.Reviewers, "reviewers", 0, "reviewers per round, 1-5 (default 2-3 by diff; >=4 shards large diffs)")
