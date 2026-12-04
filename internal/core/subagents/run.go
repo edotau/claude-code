@@ -34,13 +34,14 @@ func (r BriefRole) IsValid() bool {
 
 // Trace uses full path IDs; standalone dispatches may omit the run, order, stage and step.
 type Trace struct {
-	Run      ids.RunID      `json:"run,omitempty"`
-	Order    ids.OrderID    `json:"order,omitempty"`
-	Stage    ids.StageID    `json:"stage,omitempty"`
-	Step     ids.StepID     `json:"step,omitempty"`
-	Dispatch ids.DispatchID `json:"dispatch,omitempty"`
-	Parent   ids.DispatchID `json:"parent,omitempty"`
-	Lane     ids.LaneName   `json:"lane,omitempty"`
+	Run        ids.RunID      `json:"run,omitempty"`
+	Order      ids.OrderID    `json:"order,omitempty"`
+	Stage      ids.StageID    `json:"stage,omitempty"`
+	Step       ids.StepID     `json:"step,omitempty"`
+	Dispatch   ids.DispatchID `json:"dispatch,omitempty"`
+	Parent     ids.DispatchID `json:"parent,omitempty"`
+	Lane       ids.LaneName   `json:"lane,omitempty"`
+	TakeoverOf ids.DispatchID `json:"takeover_of,omitempty"`
 }
 
 // Child derives a sub-dispatch trace by value, retaining the owning step and lane.
