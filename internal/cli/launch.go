@@ -165,14 +165,20 @@ func (lf *launchFlags) set(name, value string) {
 	}
 }
 
+// directForVault sends a --vault launch direct: the proxy daemon reads profiles and credentials from the default vault.
+func directForVault(lf launchFlags, errOut io.Writer) launchFlags {
+	if lf.vaultPath == "" || lf.direct || defaultVaultPath(lf.vaultPath) == defaultVaultPath("") {
+		return lf
+	}
+	fmt.Fprintln(errOut, "note: --vault routes direct; the proxy daemon reads only the default vault")
+	lf.direct = true
+	return lf
+}
+
 // runLaunch resolves the target, builds the plan and either prints it (--dry-run) or execs the vendor CLI.
 func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchFlags, streams IO) int {
 	target := launch.Target{Agent: agent, Model: lf.model, Args: lf.rest}
-	if lf.vaultPath != "" && defaultVaultPath(lf.vaultPath) != defaultVaultPath("") && !lf.direct {
-		// The proxy daemon reads profiles and credentials from the default vault only, so --vault goes direct.
-		fmt.Fprintln(streams.Err, "note: --vault routes direct; the proxy daemon reads only the default vault")
-		lf.direct = true
-	}
+	lf = directForVault(lf, streams.Err)
 	if lf.provider != "" || lf.profile != "" {
 		r, err := resolveLaunchRoute(ctx, agent, lf)
 		if err != nil {
