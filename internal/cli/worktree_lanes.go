@@ -20,7 +20,6 @@ import (
 	"github.com/edotau/claude-code/internal/lanes/gitx"
 	"github.com/edotau/claude-code/internal/lanes/lane"
 	"github.com/edotau/claude-code/internal/lanes/refs"
-	"github.com/edotau/claude-code/internal/lanes/review"
 	"github.com/edotau/claude-code/internal/lanes/sweep"
 	"github.com/edotau/claude-code/internal/lanes/train"
 	"github.com/edotau/claude-code/internal/platform/parallel"
@@ -246,7 +245,7 @@ func laneLandRun(ctx context.Context, repo *worktree.Repo, o laneLandOpts) int {
 	cfg := train.Config{
 		MainDir: store.MainDir, LanesRoot: store.LanesRoot, CommonGitDir: store.CommonGitDir,
 		TargetBranch: o.Target, NoClean: o.NoClean, NoVerify: o.NoVerify,
-		CustomGate: o.Verify, SkipReviewCheck: !hasLaneReviewNotes(ctx, store.MainDir), Out: os.Stderr,
+		CustomGate: o.Verify, SkipReviewCheck: true, Out: os.Stderr, // owner 2026-12-04: land no longer needs a review verdict
 		AllowNewTests: o.NewTests,
 	}
 	var landed, ejected []train.Outcome
@@ -408,11 +407,6 @@ func previewLane(ctx context.Context, g *gitx.Runner, m lane.Meta, head string) 
 		return fmt.Sprintf("conflict: %s%s: replay from base %s onto the head stops", m.Name, oidSuffix(tip), worktree.ShortOID(base)), "", nil
 	}
 	return fmt.Sprintf("replays clean: %s%s: %s commit(s)", m.Name, oidSuffix(tip), strings.TrimSpace(string(n))), next, nil
-}
-
-func hasLaneReviewNotes(ctx context.Context, dir string) bool {
-	entries, err := refs.ListPrefix(ctx, dir, review.VerdictRefPrefix)
-	return err == nil && len(entries) > 0
 }
 
 func laneEnqueue(ctx context.Context, store *lane.Store, cfg train.Config, name, resolver string,

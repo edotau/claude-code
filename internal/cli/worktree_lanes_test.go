@@ -11,28 +11,9 @@ import (
 
 	"github.com/edotau/claude-code/internal/lanes/lane"
 	"github.com/edotau/claude-code/internal/lanes/refs"
-	"github.com/edotau/claude-code/internal/lanes/review"
 	"github.com/edotau/claude-code/internal/lanes/train"
 	"github.com/edotau/claude-code/internal/platform/hosttest"
 )
-
-func TestHasLaneReviewNotesDetectsVerdictRefs(t *testing.T) {
-	t.Parallel()
-	dir := hosttest.Repo(t)
-	head := strings.TrimSpace(hosttest.In(t, dir, "rev-parse", "HEAD"))
-
-	ctx := context.Background()
-	if hasLaneReviewNotes(ctx, dir) {
-		t.Fatal("expected false before any review verdicts exist")
-	}
-	st := review.NewStore(dir)
-	if err := st.Record(ctx, head, review.Verdict{PatchID: "abc123", Clean: true, Round: 1, CommitOID: head}); err != nil {
-		t.Fatalf("record verdict: %v", err)
-	}
-	if !hasLaneReviewNotes(ctx, dir) {
-		t.Fatal("expected true after recording refs/lanes-review/ verdict")
-	}
-}
 
 func TestLaneEnqueueFailedPersistedRecoveryIsNotQueuedOnly(t *testing.T) {
 	dir := t.TempDir()
