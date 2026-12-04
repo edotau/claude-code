@@ -1,0 +1,396 @@
+// Package ladder walks the try ladder of one proxy call: same model, ordered logins, one usage row at the end.
+package ladder
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/loss"
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/reach"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/proxy/dialect"
+	"github.com/edotau/claude-code/internal/proxy/upstream"
+)
+
+const (
+	defaultMaxTries = 8
+	maxBufferedBody = 64 << 20
+	unservedHold    = 24 * time.Hour
+	reasonRefused   = "refused"
+)
+
+// Sender reaches one target; *upstream.Caller satisfies it.
+type Sender interface {
+	Do(ctx context.Context, req upstream.Request) (*upstream.Response, error)
+	Remint(ctx context.Context, login route.LoginID) bool
+}
+
+// UsageSink persists the call's single usage row; *ledger.Store satisfies it.
+type UsageSink interface {
+	AppendAndIndex(ctx context.Context, row meter.UsageRow) error
+}
+
+// QuotaRecorder is the subset of *quota.Tracker the walker writes and reads.
+type QuotaRecorder interface {
+	Available(login route.LoginID, model route.ModelID, now time.Time) (bool, time.Time)
+	Record429(login route.LoginID, model route.ModelID, headers http.Header, now time.Time) error
+	RecordQuotaExhausted(login route.LoginID, model route.ModelID, reset, now time.Time) error
+	RecordHeaders(login route.LoginID, model route.ModelID, headers http.Header, now time.Time) error
+}
+
+// StateRecorder is the subset of *inventory.StateStore the walker writes.
+type StateRecorder interface {
+	MarkModelCooldown(login route.LoginID, model route.ModelID, statusCode int, reason string, until time.Time) error
+	Update(login route.LoginID, fn func(*reach.LoginState)) error
+}
+
+// Config wires a Walker; Codecs and Sender are required, the recorders are optional.
+type Config struct {
+	Codecs   *dialect.Registry
+	Sender   Sender
+	Ledger   UsageSink
+	Quota    QuotaRecorder
+	State    StateRecorder
+	Billing  func(route.LoginID) meter.Billing
+	MaxTries int
+	Now      func() time.Time
+	OnError  func(error) // bookkeeping failures (ledger, quota, state); never fails the call
+}
+
+// Walker serves calls; it is safe for concurrent use.
+type Walker struct{ cfg Config }
+
+// Call is one client request; Body is in Wire and is never logged.
+type Call struct {
+	ID       string
+	Wire     route.Wire
+	Body     []byte
+	Header   http.Header
+	Stream   bool
+	Plan     route.RoutePlan
+	Agent    route.AgentID
+	Dispatch ids.DispatchID
+	Session  string
+}
+
+// Result is what the walk did; the same facts are on the ledger row.
+type Result struct {
+	Status int
+	Served *route.Resolved
+	Tries  []meter.TrySummary
+	Losses []loss.Loss
+	Usage  meter.Usage
+	Err    *upstream.CallError
+	Row    meter.UsageRow
+}
+
+// NewWalker validates cfg and fills defaults.
+func NewWalker(cfg Config) (*Walker, error) {
+	if cfg.Codecs == nil || cfg.Sender == nil {
+		return nil, errors.New("ladder: walker needs codecs and a sender")
+	}
+	if cfg.MaxTries <= 0 {
+		cfg.MaxTries = defaultMaxTries
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.OnError == nil {
+		cfg.OnError = func(error) {}
+	}
+	return &Walker{cfg: cfg}, nil
+}
+
+// Order puts hops whose login or model is held after the available ones, keeping plan order within each group.
+func (w *Walker) Order(hops []route.Hop) []route.Hop {
+	if w.cfg.Quota == nil {
+		return append([]route.Hop(nil), hops...)
+	}
+	now := w.cfg.Now()
+	ready := make([]route.Hop, 0, len(hops))
+	var held []route.Hop
+	for _, h := range hops {
+		if ok, _ := w.cfg.Quota.Available(h.Route.Login, h.Route.Model, now); ok {
+			ready = append(ready, h)
+		} else {
+			held = append(held, h)
+		}
+	}
+	return append(ready, held...)
+}
+
+// Serve walks the plan, writes exactly one reply to rw and records one ledger row.
+func (w *Walker) Serve(ctx context.Context, call Call, rw http.ResponseWriter) Result {
+	start := w.cfg.Now()
+	out := newClientWriter(rw)
+	res := Result{}
+	src, err := w.cfg.Codecs.For(call.Wire)
+	if err != nil {
+		res.Err = &upstream.CallError{Kind: upstream.ErrUsage, Reason: "wire", Cause: err}
+		writeError(out, call.Wire, res.Err)
+		return w.settle(ctx, call, res, out, start)
+	}
+	res.Err = w.walk(ctx, call, src, out, &res)
+	if res.Err != nil && !out.wrote {
+		writeError(out, call.Wire, res.Err)
+	}
+	return w.settle(ctx, call, res, out, start)
+}
+
+func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *clientWriter, res *Result) *upstream.CallError {
+	hops := w.Order(call.Plan.Hops)
+	if len(hops) == 0 {
+		return &upstream.CallError{Kind: upstream.ErrUnserved, Reason: "no_target", Message: call.Plan.Reason}
+	}
+	reminted := map[route.LoginID]bool{}
+	var last *upstream.CallError
+	for i := 0; i < len(hops) && len(res.Tries) < w.cfg.MaxTries; i++ {
+		hop := hops[i]
+		last = w.attempt(ctx, call, src, hop.Route, out, res)
+		if last == nil {
+			served := hop.Route
+			res.Served = &served
+			return nil
+		}
+		switch w.after(ctx, hop.Route, last, out, reminted) {
+		case stepReplay:
+			i--
+		case stepStop:
+			return last
+		}
+	}
+	return last
+}
+
+type step int
+
+const (
+	stepNext step = iota
+	stepReplay
+	stepStop
+)
+
+// after decides what follows a failed try: replay once after a re-mint, move on, or stop.
+func (w *Walker) after(
+	ctx context.Context, t route.Resolved, ce *upstream.CallError, out *clientWriter, reminted map[route.LoginID]bool,
+) step {
+	if out.wrote || ctx.Err() != nil {
+		return stepStop
+	}
+	if ce.Kind == upstream.ErrAuth && !reminted[t.Login] && w.cfg.Sender.Remint(ctx, t.Login) {
+		reminted[t.Login] = true
+		return stepReplay
+	}
+	w.noteFailure(t, ce)
+	if ce.MovesOn() || ce.Reason == reasonRefused {
+		return stepNext
+	}
+	return stepStop
+}
+
+// attempt runs one try and appends its summary; nil means the client received the answer.
+func (w *Walker) attempt(
+	ctx context.Context, call Call, src dialect.Codec, target route.Resolved, out *clientWriter, res *Result,
+) *upstream.CallError {
+	began := w.cfg.Now()
+	ce, status, rep := w.exchange(ctx, call, src, target, out, res)
+	if ce == nil || out.wrote {
+		res.Losses = append(res.Losses, rep.Items...)
+	}
+	sum := meter.TrySummary{
+		Hop: len(res.Tries) + 1, Provider: string(target.Provider), Profile: string(target.Profile),
+		Model: string(target.Model), Wire: string(target.Wire), StatusCode: status,
+		DurationMS: w.cfg.Now().Sub(began).Milliseconds(),
+	}
+	if ce != nil {
+		if ctx.Err() != nil {
+			ce.Kind, ce.Reason = upstream.ErrCanceled, ""
+		}
+		sum.StatusCode, sum.ErrorKind, sum.Error = ce.StatusCode, ce.Kind, ce.Reason
+	}
+	res.Tries = append(res.Tries, sum)
+	return ce
+}
+
+func (w *Walker) exchange(
+	ctx context.Context, call Call, src dialect.Codec, target route.Resolved, out *clientWriter, res *Result,
+) (*upstream.CallError, int, loss.Report) {
+	dst, err := w.cfg.Codecs.For(target.Wire)
+	if err != nil {
+		return &upstream.CallError{Kind: upstream.ErrUsage, Reason: reasonRefused, Cause: err}, 0, loss.Report{}
+	}
+	body, rep, err := requestFor(src, dst, call, target.Model)
+	if err != nil {
+		return &upstream.CallError{Kind: upstream.ErrUsage, Reason: reasonRefused, Cause: err}, 0, rep
+	}
+	req := upstream.Request{Target: target, Body: body, Header: call.Header, Stream: call.Stream}
+	resp, err := w.cfg.Sender.Do(ctx, req)
+	if err != nil {
+		return upstream.AsCallError(err), 0, rep
+	}
+	if w.cfg.Quota != nil {
+		w.report(w.cfg.Quota.RecordHeaders(target.Login, target.Model, resp.Header, w.cfg.Now()))
+	}
+	var usage meter.Usage
+	var relayed loss.Report
+	var ce *upstream.CallError
+	if call.Stream {
+		usage, relayed, ce = relayStream(ctx, src, dst, resp, out)
+	} else {
+		usage, relayed, ce = relayBuffered(src, dst, resp, out)
+	}
+	res.Usage = mergeUsage(res.Usage, usage)
+	return ce, resp.StatusCode, rep.With(relayed.Items...)
+}
+
+// requestFor relays same-wire bytes untouched unless the hop names another model; otherwise it translates.
+func requestFor(src, dst dialect.Codec, call Call, model route.ModelID) ([]byte, loss.Report, error) {
+	if src.Wire() == dst.Wire() {
+		return withModel(call.Body, src.Wire(), model), loss.Report{}, nil
+	}
+	req, rep, err := src.DecodeRequest(call.Body)
+	if err != nil {
+		return nil, rep, err
+	}
+	req.Model, req.Stream = model, call.Stream
+	out, enc, err := dst.EncodeRequest(req)
+	return out, rep.With(enc.Items...), err
+}
+
+// withModel rewrites only the top-level model when it differs; Gemini carries the model in the path instead.
+func withModel(body []byte, wire route.Wire, model route.ModelID) []byte {
+	if wire == route.WireGemini || model == "" {
+		return body
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(body, &doc) != nil {
+		return body
+	}
+	var asked string
+	if json.Unmarshal(doc["model"], &asked) == nil && asked == string(model) {
+		return body
+	}
+	enc, err := json.Marshal(string(model))
+	if err != nil {
+		return body
+	}
+	doc["model"] = enc
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+func relayBuffered(src, dst dialect.Codec, resp *upstream.Response, out *clientWriter) (meter.Usage, loss.Report, *upstream.CallError) {
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBufferedBody+1))
+	if err != nil {
+		return meter.Usage{}, loss.Report{}, upstream.AsCallError(err)
+	}
+	if len(data) > maxBufferedBody {
+		return meter.Usage{}, loss.Report{}, &upstream.CallError{Kind: upstream.ErrUpstream, Reason: "too_large"}
+	}
+	var usage meter.Usage
+	if decoded, _, err := dst.DecodeResponse(data); err == nil {
+		usage = decoded.Usage
+	}
+	body, rep, err := dialect.TranslateResponse(dst, src, data)
+	if err != nil {
+		return usage, rep, &upstream.CallError{Kind: upstream.ErrUpstream, Reason: "translate_response", Cause: err}
+	}
+	out.Header().Set("Content-Type", "application/json")
+	out.WriteHeader(resp.StatusCode)
+	if _, err := out.Write(body); err != nil {
+		return usage, rep, &upstream.CallError{Kind: upstream.ErrCanceled, Cause: err}
+	}
+	return usage, rep, nil
+}
+
+// noteFailure writes the hold or mark one failed try earns; the non-tripping class writes nothing.
+func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) {
+	now := w.cfg.Now()
+	if w.cfg.Quota != nil {
+		w.noteQuota(t, ce, now)
+	}
+	if w.cfg.State == nil || ce.StatusCode == 0 {
+		return
+	}
+	switch ce.Kind {
+	case upstream.ErrUnserved:
+		w.report(w.cfg.State.MarkModelCooldown(t.Login, t.Model, ce.StatusCode, ce.Reason, now.Add(unservedHold)))
+	case upstream.ErrAuth:
+		w.report(w.cfg.State.Update(t.Login, func(st *reach.LoginState) {
+			st.Health, st.UpdatedAt = reach.HealthError, now.UTC()
+		}))
+	}
+}
+
+// noteQuota holds the login on a plain 429, the model on a per-minute-token 429 or a quota denial.
+func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Time) {
+	switch ce.Kind {
+	case upstream.ErrRateLimit:
+		model := route.ModelID("")
+		if ce.Reason == upstream.ReasonTPM {
+			model = t.Model
+		}
+		w.report(w.cfg.Quota.Record429(t.Login, model, ce.Header, now))
+	case upstream.ErrQuota:
+		w.report(w.cfg.Quota.RecordQuotaExhausted(t.Login, t.Model, now.Add(ce.RetryAfter), now))
+	}
+}
+
+func (w *Walker) report(err error) {
+	if err != nil {
+		w.cfg.OnError(err)
+	}
+}
+
+// settle records the one ledger row of the call, partial usage included, even when the client hung up.
+func (w *Walker) settle(ctx context.Context, call Call, res Result, out *clientWriter, start time.Time) Result {
+	res.Status = out.status
+	at := w.cfg.Now()
+	row := meter.UsageRow{
+		Schema: 1, ID: "proxy:" + call.ID, Timestamp: at.UTC(), Source: meter.SourceProxy,
+		Agent: string(call.Agent), Billing: meter.BillingUnknown, Usage: res.Usage,
+		Dispatch: call.Dispatch, SessionID: call.Session,
+		DurationMS: at.Sub(start).Milliseconds(), Tries: res.Tries, Losses: res.Losses,
+	}
+	if t, ok := rowTarget(call, res); ok {
+		row.Provider, row.Profile, row.Model = string(t.Provider), string(t.Profile), string(t.Model)
+		if w.cfg.Billing != nil {
+			row.Billing = w.cfg.Billing(t.Login)
+		}
+	}
+	if res.Served != nil {
+		row.Usage.Requests = max(row.Usage.Requests, 1)
+	}
+	res.Row = row
+	if w.cfg.Ledger != nil {
+		w.report(w.cfg.Ledger.AppendAndIndex(context.WithoutCancel(ctx), row))
+	}
+	return res
+}
+
+// rowTarget names the served target, else the last one tried, else the plan's primary.
+func rowTarget(call Call, res Result) (route.Resolved, bool) {
+	if res.Served != nil {
+		return *res.Served, true
+	}
+	if n := len(res.Tries); n > 0 {
+		t := res.Tries[n-1]
+		p := route.ProviderID(t.Provider)
+		return route.Resolved{Provider: p, Profile: route.ProfileID(t.Profile),
+			Login: p.Login(route.ProfileID(t.Profile)), Model: route.ModelID(t.Model)}, true
+	}
+	if hop, ok := call.Plan.Primary(); ok {
+		return hop.Route, true
+	}
+	return route.Resolved{}, false
+}
