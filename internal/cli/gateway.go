@@ -275,7 +275,6 @@ func defaultModelRows() []models.ModelMeta {
 	}
 }
 
-// loadRoutingTable is the routing overlay, else the defaults, with the agent-records pins laid over it.
 func loadRoutingTable(store *vault.Store) (*table.Table, error) {
 	tbl, err := baseRoutingTable(store)
 	if err != nil || store == nil {
@@ -312,7 +311,7 @@ func defaultRoutingTable() (*table.Table, error) {
 			"claude":   map[string]any{"agent": "claude", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli"},
 			"codex":    map[string]any{"agent": "codex", "provider": "openai", "model": "gpt-6-1-sol", "runner": "cli"},
 			"gemini":   map[string]any{"agent": "gemini", "provider": "google", "model": "gemini-4-argon", "runner": "cli"},
-			"copilot":  map[string]any{"agent": "copilot", "provider": "github", "model": "claude-sonnet-5-5", "runner": "cli"},
+			"copilot":  map[string]any{"agent": "copilot", "provider": "github", "model": "claude-sonnet-5-5", "runner": "sdk"},
 			"opencode": map[string]any{"agent": "opencode", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli"},
 		},
 		"tiers": map[string]any{
@@ -383,22 +382,49 @@ func appendProviderCells(
 			served[login] = models
 		}
 		modelIDs := modelsForProvider(spec, served[login], cat)
+		byWire := groupModelsByWire(spec, modelIDs, cat)
 		for _, agent := range agentsForProvider(spec.ID) {
-			for _, runner := range runnersForProvider(spec.ID) {
-				cells = append(cells, inventory.CellSpec{
-					Agent:    agent,
-					Provider: spec.ID,
-					Profile:  prof.ID,
-					Login:    login,
-					Wire:     wireForProvider(spec),
-					Runner:   runner,
-					Direct:   spec.Surface == route.SurfaceDirect,
-					Models:   modelIDs,
-				})
+			for _, runner := range runnersFor(agent, spec.ID) {
+				for _, wg := range byWire {
+					cells = append(cells, inventory.CellSpec{
+						Agent: agent, Provider: spec.ID, Profile: prof.ID, Login: login,
+						Wire: wg.wire, Runner: runner, Direct: spec.Surface == route.SurfaceDirect, Models: wg.models,
+					})
+				}
 			}
 		}
 	}
 	return cells
+}
+
+type wireGroup struct {
+	wire   route.Wire
+	models []route.ModelID
+}
+
+// groupModelsByWire splits multi-wire providers (such as Databricks) by each model's catalog wire.
+func groupModelsByWire(spec registry.ProviderSpec, ids []route.ModelID, cat *models.Catalog) []wireGroup {
+	defWire := wireForProvider(spec)
+	if spec.ID != route.ProviderDatabricks {
+		return []wireGroup{{wire: defWire, models: ids}}
+	}
+	order := []route.Wire{}
+	groups := map[route.Wire][]route.ModelID{}
+	for _, id := range ids {
+		w := defWire
+		if meta, ok := cat.Lookup(id); ok && meta.Wire.Valid() {
+			w = meta.Wire
+		}
+		if _, seen := groups[w]; !seen {
+			order = append(order, w)
+		}
+		groups[w] = append(groups[w], id)
+	}
+	out := make([]wireGroup, 0, len(order))
+	for _, w := range order {
+		out = append(out, wireGroup{wire: w, models: groups[w]})
+	}
+	return out
 }
 
 func modelsForProvider(spec registry.ProviderSpec, listed []reach.ServedModel, cat *models.Catalog) []route.ModelID {
@@ -412,7 +438,7 @@ func modelsForProvider(spec registry.ProviderSpec, listed []reach.ServedModel, c
 	if len(listed) > 0 {
 		out := make([]route.ModelID, 0, len(listed))
 		for _, m := range listed {
-			out = append(out, m.ID)
+			out = append(out, registry.CatalogModel(spec, m.ID))
 		}
 		return out
 	}
@@ -443,11 +469,24 @@ func agentsForProvider(p route.ProviderID) []route.AgentID {
 	}
 }
 
-func runnersForProvider(p route.ProviderID) []route.Runner {
-	if p == route.ProviderGitHub {
-		return []route.Runner{route.RunnerCLI}
+func runnersFor(agent route.AgentID, p route.ProviderID) []route.Runner {
+	switch agent {
+	case route.AgentCopilot:
+		if p == route.ProviderGitHub {
+			return []route.Runner{route.RunnerSDK}
+		}
+		return []route.Runner{route.RunnerSDK, route.RunnerPi}
+	case route.AgentOpencode:
+		if p == route.ProviderGitHub {
+			return []route.Runner{route.RunnerServe, route.RunnerCLI}
+		}
+		return []route.Runner{route.RunnerServe, route.RunnerCLI, route.RunnerPi}
+	default:
+		if p == route.ProviderGitHub {
+			return []route.Runner{route.RunnerCLI}
+		}
+		return []route.Runner{route.RunnerCLI, route.RunnerPi}
 	}
-	return []route.Runner{route.RunnerCLI, route.RunnerPi}
 }
 
 func wireForProvider(spec registry.ProviderSpec) route.Wire {

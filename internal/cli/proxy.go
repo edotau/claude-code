@@ -248,7 +248,8 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	closeDeps := func() { _ = usageLedger.Close() }
 	walkerCfg := ladder.Config{
 		Codecs: dialect.DefaultRegistry(), Sender: caller, Ledger: usageLedger,
-		State: inventory.NewStateStore(filepath.Join(provDir, "login-state.json")),
+		State:  inventory.NewStateStore(filepath.Join(provDir, "login-state.json")),
+		Served: servedModel(reg),
 	}
 	if tracker, err := quota.NewTracker(filepath.Join(provDir, "quota.json")); err == nil {
 		walkerCfg.Quota = tracker
@@ -281,6 +282,14 @@ func withProxyExtras(cfg daemon.Config, store *vault.Store, lazy *lazyVault) dae
 
 func maskSockPath() string { return filepath.Join(paths.StateDir(), "mask.sock") }
 
+// servedModel maps a hop's catalog model to the id its provider serves, through the one registry mapping.
+func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
+	return func(t route.Resolved) route.ModelID {
+		prov, _, _ := reg.Profile(t.Provider, t.Profile)
+		return registry.ServedModel(prov, t.Model)
+	}
+}
+
 // proxyPlanner turns one proxied call into its try ladder through the same pick.Plan the CLI previews use.
 type proxyPlanner struct{ vault *lazyVault }
 
@@ -289,11 +298,16 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	if agent == "" {
 		agent = agentForWire(in.Wire)
 	}
-	rf := resolveFlags{model: string(in.Model)}
-	if len(in.Claims.Profiles) > 0 {
+	rf := resolveFlags{model: string(in.Model), profile: string(in.Profile)}
+	if rf.profile == "" && len(in.Claims.Profiles) > 0 {
 		rf.profile = string(in.Claims.Profiles[0])
 	}
 	p.vault.mu.Lock() // loadPickInput opens the vault itself; the lock keeps it off a concurrent Acquire's open
+	if rf.profile != "" {
+		if prov, ok := findProfileProvider(ctx, route.ProfileID(rf.profile)); ok {
+			rf.provider = string(prov)
+		}
+	}
 	plan, err := planOrWiden(ctx, agent, rf)
 	p.vault.mu.Unlock()
 	if err != nil {

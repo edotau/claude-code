@@ -29,11 +29,15 @@ type Drivers interface {
 // Sink receives each event after it has been appended to the events file.
 type Sink func(event.StreamEnvelope)
 
+// PrepareFunc resolves a hop's access (endpoint, proxy token, env) before its driver starts.
+type PrepareFunc func(ctx context.Context, spec subagents.LaunchSpec) (subagents.LaunchSpec, error)
+
 // Supervisor runs dispatches whose records and event logs live in one directory.
 type Supervisor struct {
 	dir     string
 	drivers Drivers
 	sink    Sink
+	prepare PrepareFunc
 	grace   time.Duration
 	scrub   *redact.Scrubber // caller-supplied secrets beyond the launch environment; nil adds none
 }
@@ -41,6 +45,13 @@ type Supervisor struct {
 // New returns a supervisor writing records under dir; sink may be nil.
 func New(dir string, drivers Drivers, sink Sink) *Supervisor {
 	return &Supervisor{dir: dir, drivers: drivers, sink: sink, grace: 5 * time.Second}
+}
+
+// WithPrepare returns a copy that runs fn before each hop's driver starts.
+func (s *Supervisor) WithPrepare(fn PrepareFunc) *Supervisor {
+	c := *s
+	c.prepare = fn
+	return &c
 }
 
 // RecordPath is where the dispatch record lives.

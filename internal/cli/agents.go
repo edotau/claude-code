@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/driver/claude"
 	"github.com/edotau/claude-code/internal/driver/codex"
@@ -28,6 +28,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 )
+
+// dispatchTokenEnv carries a dispatch hop's proxy token or credential to the pi runner.
+const dispatchTokenEnv = "CLAUDE_CODE_DISPATCH_TOKEN"
 
 // piBinName is the executable name of the Pi runner (pi is a runner, never an agent).
 const piBinName = "pi"
@@ -94,7 +97,7 @@ func dispatchDir() string { return filepath.Join(paths.StateDir(), "dispatch") }
 
 // vendorBin resolves a vendor binary on PATH because drivers never search; a miss keeps the bare name.
 func vendorBin(name string) string {
-	if p, err := exec.LookPath(name); err == nil {
+	if p, err := lookVendor(name); err == nil {
 		return p
 	}
 	return name
@@ -102,20 +105,20 @@ func vendorBin(name string) string {
 
 // newDriverRegistry wires all six drivers explicitly; the closer stops the opencode pool.
 func newDriverRegistry() (*drivers.Registry, func(), error) {
-	oc := opencode.New(vendorBin("opencode"), opencode.Options{})
+	oc := opencode.New(vendorBin("opencode"), opencode.Options{Provider: opencodeProvider})
 	closeReg := func() { _ = oc.Close() }
 	list := []subagents.Driver{
 		claude.New(vendorBin("claude")),
 		codex.New(vendorBin("codex")),
 		copilot.NewDriver(vendorBin("copilot")),
-		gemini.New(vendorBin("gemini")),
+		gemini.New(vendorBin(launch.VendorBin(route.AgentGemini))),
 		oc,
 	}
 	piBin := vendorBin(piBinName)
 	for _, agent := range []route.AgentID{
 		route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
 	} {
-		d, err := pi.New(agent, piBin, pi.Options{})
+		d, err := pi.New(agent, piBin, pi.Options{KeyEnv: dispatchTokenEnv})
 		if err != nil {
 			closeReg()
 			return nil, nil, err
@@ -404,7 +407,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
 		usageLine(agentsDispatchLine)(streams.Err)
 		return ExitUsage
 	}
-	in, err := loadPickInput(ctx, df.agent, df.rf)
+	in, err := loadPickInput(ctx, df.agent, withProfileProvider(ctx, df.rf))
 	if err != nil {
 		return failRuntime(streams, "agents dispatch", err)
 	}
@@ -527,7 +530,7 @@ func runDispatch(ctx context.Context, reg *drivers.Registry, run dispatchRun) (d
 		Route:  hops[0],
 		Prompt: run.prompt, Workdir: run.workdir, Env: os.Environ(), Tools: run.tools, Abilities: run.abilities,
 	}
-	return dispatchexec.New(dispatchDir(), reg, nil).Run(ctx, spec, hops)
+	return dispatchexec.New(dispatchDir(), reg, nil).WithPrepare(prepareDispatchHop).Run(ctx, spec, hops)
 }
 
 func execDispatch(

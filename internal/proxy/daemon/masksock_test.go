@@ -182,9 +182,9 @@ func TestSplitDispatch(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.path, func(t *testing.T) {
-			dispatch, rest := splitDispatch(tc.path)
+			_, dispatch, rest := splitPathTags(tc.path)
 			if dispatch != tc.dispatch || rest != tc.rest {
-				t.Fatalf("splitDispatch = %q, %q; want %q, %q", dispatch, rest, tc.dispatch, tc.rest)
+				t.Fatalf("splitPathTags = %q, %q; want %q, %q", dispatch, rest, tc.dispatch, tc.rest)
 			}
 			if wire, _, _, ok := wireOf(rest); wire != tc.wire || ok != (tc.wire != "") {
 				t.Fatalf("wireOf(%q) = %q, %v; want %q", rest, wire, ok, tc.wire)

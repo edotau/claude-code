@@ -57,6 +57,16 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 	spec.Route = hop
 	hctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if r.sup.prepare != nil {
+		prepared, err := r.sup.prepare(hctx, spec)
+		if err != nil {
+			out.try.ErrorKind, out.try.Error = kindOf(err, status.ErrAuth), err.Error()
+			return out
+		}
+		spec = prepared
+		out.try.Route = spec.Route
+		r.scrub = scrubberFor(spec.Env, r.scrub)
+	}
 	h, err := drv.Start(hctx, spec)
 	if err != nil {
 		// Nothing ran, so the next hop may try; a driver types the failure through Kind() when it knows it.
@@ -64,7 +74,7 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 		return out
 	}
 	out.try.Started = true
-	r.markStarted(hop)
+	r.markStarted(spec.Route)
 	st := stream{lastAt: time.Now()}
 	end := r.watch(ctx, h, &st)
 	if ctx.Err() != nil && !end.stopped() {

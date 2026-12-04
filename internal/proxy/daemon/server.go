@@ -36,6 +36,7 @@ const (
 type PlanInput struct {
 	Wire     route.Wire
 	Model    route.ModelID
+	Profile  route.ProfileID
 	Claims   auth.SessionClaims
 	Dispatch ids.DispatchID
 	Team     team.Team
@@ -208,7 +209,7 @@ func (s *Server) Handler() http.Handler {
 			s.serveHealth(w, r)
 			return
 		}
-		dispatch, rest := splitDispatch(r.URL.Path)
+		profile, dispatch, rest := splitPathTags(r.URL.Path)
 		wire, model, stream, ok := wireOf(rest)
 		if !ok {
 			http.NotFound(w, r)
@@ -219,7 +220,7 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		s.serveCall(w, r, callShape{wire: wire, model: model, stream: stream, dispatch: dispatch})
+		s.serveCall(w, r, callShape{wire: wire, model: model, stream: stream, profile: profile, dispatch: dispatch})
 	})
 }
 
@@ -227,19 +228,21 @@ type callShape struct {
 	wire     route.Wire
 	model    route.ModelID
 	stream   bool
+	profile  route.ProfileID
 	dispatch ids.DispatchID
 }
 
-// splitDispatch strips an optional /p/<profile> segment, which the ladder does not read, then a leading /d/<tag>.
-func splitDispatch(path string) (ids.DispatchID, string) {
-	if _, tail, ok := cutSegment(path, "/p/"); ok {
-		path = tail
+// splitPathTags extracts optional /p/<profile> and /d/<tag> prefixes before the wire endpoint path.
+func splitPathTags(path string) (route.ProfileID, ids.DispatchID, string) {
+	var profile route.ProfileID
+	if p, tail, ok := cutSegment(path, "/p/"); ok {
+		profile, path = route.ProfileID(p), tail
 	}
 	tag, tail, ok := cutSegment(path, "/d/")
 	if !ok {
-		return "", path
+		return profile, "", path
 	}
-	return ids.DispatchID(tag), tail
+	return profile, ids.DispatchID(tag), tail
 }
 
 // cutSegment splits <prefix><value>/<tail> into value and /<tail>; an empty value or missing tail is no match.
@@ -326,7 +329,7 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 	if dispatch == "" {
 		dispatch = ids.DispatchID(claims.Dispatch)
 	}
-	in := PlanInput{Wire: shape.wire, Model: model, Claims: claims, Dispatch: dispatch}
+	in := PlanInput{Wire: shape.wire, Model: model, Profile: shape.profile, Claims: claims, Dispatch: dispatch}
 	if s.cfg.Teams != nil {
 		kind := team.Of(team.Facts{Interactive: dispatch == ""})
 		in.Team = s.cfg.Teams.For(kind)

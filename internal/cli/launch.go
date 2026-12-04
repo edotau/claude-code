@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -264,6 +265,16 @@ func errText(err error) string {
 	return err.Error()
 }
 
+// findProfileProvider resolves the provider owning profile from the default vault's registry.
+func findProfileProvider(ctx context.Context, profile route.ProfileID) (route.ProviderID, bool) {
+	reg, err := launchRegistry(ctx, "")
+	if err != nil {
+		return "", false
+	}
+	prov, err := launch.FindProfile(reg, "", profile)
+	return prov, err == nil
+}
+
 // launchRegistry reads the provider table; the vault is optional here and closed before routing reopens it.
 func launchRegistry(ctx context.Context, vaultPath string) (*registry.Registry, error) {
 	store, err := openVaultStore(ctx, vaultPath)
@@ -415,4 +426,41 @@ func printDbxLaunchUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: claude-code databricks [MODEL] [--profile P] [--model M] [--dry-run] [--] [args...]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Start Claude Code on a Databricks profile (default: the first registry profile), through the proxy.")
+}
+
+// prepareDispatchHop gives a routed hop the access a launch gets: proxy token or credential, env, and its endpoint.
+func prepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagents.LaunchSpec, error) {
+	r := spec.Route
+	access, err := launchAccess(ctx, r, "")
+	if err != nil {
+		return spec, err
+	}
+	plan, err := launch.Build(launch.Target{Agent: r.Agent, Route: r}, access, spec.Env)
+	if err != nil {
+		return spec, err
+	}
+	spec.Env = plan.Env
+	if access.Token != "" { // pi reads its key from this one name instead of guessing among the inherited *_TOKEN vars
+		spec.Env = append(spec.Env, dispatchTokenEnv+"="+access.Token)
+	}
+	spec.Route.Endpoint = launch.AgentEndpoint(r, access)
+	return spec, nil
+}
+
+// opencodeProvider names the opencode provider for a hop: the inline config launch writes when it routes elsewhere.
+func opencodeProvider(r route.Resolved) string {
+	if r.ViaProxy || r.Endpoint != "" {
+		return launch.ProxyProvider
+	}
+	return string(r.Provider)
+}
+
+// withProfileProvider fills the provider a bare --profile belongs to, the same lookup the launchers make.
+func withProfileProvider(ctx context.Context, rf resolveFlags) resolveFlags {
+	if rf.profile != "" && rf.provider == "" {
+		if prov, ok := findProfileProvider(ctx, route.ProfileID(rf.profile)); ok {
+			rf.provider = string(prov)
+		}
+	}
+	return rf
 }

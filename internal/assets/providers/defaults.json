@@ -43,10 +43,12 @@
       "auth": "oauth",
       "billing": "api",
       "options": {
-        "wire_paths": {"anthropic": "/anthropic"},
+        "wire_paths": {"anthropic": "/anthropic", "gemini": "/gemini/v1beta"},
+        "model_prefix": "databricks-",
+        "model_prefix_families": ["claude-", "gpt-", "gemini-", "kimi-", "glm-"],
         "auth_types": ["oauth", "m2m", "pat"],
         "agents": ["claude", "codex", "copilot", "gemini", "opencode"],
-        "runners": ["cli", "pi"]
+        "runners": ["cli", "pi", "sdk", "serve"]
       }
     },
     "copilot": {

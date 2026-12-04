@@ -61,6 +61,8 @@ type Config struct {
 	MaxTries int
 	Now      func() time.Time
 	OnError  func(error) // bookkeeping failures (ledger, quota, state); never fails the call
+	// Served maps a hop's catalog model to the id its provider serves (registry.ServedModel); nil sends it as is.
+	Served func(route.Resolved) route.ModelID
 }
 
 // Walker serves calls; it is safe for concurrent use.
@@ -229,11 +231,17 @@ func (w *Walker) exchange(
 	if err != nil {
 		return &upstream.CallError{Kind: upstream.ErrUsage, Reason: reasonRefused, Cause: err}, 0, loss.Report{}
 	}
-	body, rep, err := requestFor(src, dst, call, target.Model)
+	wireModel := target.Model
+	if w.cfg.Served != nil {
+		wireModel = w.cfg.Served(target)
+	}
+	body, rep, err := requestFor(src, dst, call, wireModel)
 	if err != nil {
 		return &upstream.CallError{Kind: upstream.ErrUsage, Reason: reasonRefused, Cause: err}, 0, rep
 	}
-	req := upstream.Request{Target: target, Body: body, Header: call.Header, Stream: call.Stream}
+	wireTarget := target
+	wireTarget.Model = wireModel
+	req := upstream.Request{Target: wireTarget, Body: body, Header: call.Header, Stream: call.Stream}
 	resp, err := w.cfg.Sender.Do(ctx, req)
 	if err != nil {
 		return upstream.AsCallError(err), 0, rep
