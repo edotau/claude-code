@@ -63,6 +63,7 @@ type ReviewerRun struct {
 	Route      route.Resolved        `json:"route"`
 	Status     status.ReviewerStatus `json:"status"`
 	Shard      string                `json:"shard,omitempty"`
+	DurationMS float64               `json:"duration_ms,omitempty"`
 	Retried    bool                  `json:"retried,omitempty"`
 	SameFamily bool                  `json:"same_family,omitempty"`
 	Partial    bool                  `json:"partial,omitempty"`

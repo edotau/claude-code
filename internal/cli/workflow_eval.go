@@ -30,6 +30,7 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	mode := fs.String("mode", "replay", "scenario mode (replay|live|all)")
 	compare := fs.String("compare", "last", "compare against baseline (last|none)")
 	save := fs.Bool("save", true, "persist eval metrics under <StateDir>/evals/<skill>/")
+	verbose := fs.Bool("verbose", false, "expand passing scenario stage trees")
 	workdir := fs.String("workdir", "", "working directory (default: repo root)")
 	format := fs.String("format", "tree", "output format (tree|text|json|md)")
 	pos, code := parseFlags(fs, args, streams, printWorkflowUsage)
@@ -50,7 +51,7 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	if err != nil {
 		return failRuntime(streams, "workflow eval", err)
 	}
-	if code := writeEvalOutputs(streams, *format, outputs); code != ExitOK {
+	if code := writeEvalOutputs(streams, *format, outputs, *verbose); code != ExitOK {
 		return code
 	}
 	if !allPassed {
@@ -155,7 +156,7 @@ func executeEvalDocs(
 	return outputs, allPassed, nil
 }
 
-func writeEvalOutputs(streams IO, format string, outputs []evalRunOutput) int {
+func writeEvalOutputs(streams IO, format string, outputs []evalRunOutput, verbose bool) int {
 	switch format {
 	case "json":
 		if len(outputs) == 1 {
@@ -171,12 +172,12 @@ func writeEvalOutputs(streams IO, format string, outputs []evalRunOutput) int {
 		}
 		return ExitOK
 	default:
-		renderEvalTrees(streams.Out, outputs)
+		renderEvalTrees(streams.Out, outputs, verbose)
 		return ExitOK
 	}
 }
 
-func renderEvalTrees(w io.Writer, outputs []evalRunOutput) {
+func renderEvalTrees(w io.Writer, outputs []evalRunOutput, verbose bool) {
 	theme := ansi.ThemeFor(w)
 	totalCases, totalPassed := 0, 0
 	var totalMS float64
@@ -187,7 +188,7 @@ func renderEvalTrees(w io.Writer, outputs []evalRunOutput) {
 		totalCases += o.Report.Total
 		totalPassed += o.Report.Passed
 		totalMS += o.Report.DurationMS
-		root := evalSuiteSpan(theme, o.Report, o.Diff)
+		root := evalSuiteSpan(theme, o.Report, o.Diff, verbose)
 		ansi.RenderSpanTree(w, theme, []*ansi.SpanNode{root})
 	}
 	if len(outputs) > 1 && totalCases > 0 {
@@ -198,7 +199,7 @@ func renderEvalTrees(w io.Writer, outputs []evalRunOutput) {
 	}
 }
 
-func evalSuiteSpan(t ansi.Theme, rep workflow.EvalSuiteReport, diff *workflow.EvalDiff) *ansi.SpanNode {
+func evalSuiteSpan(t ansi.Theme, rep workflow.EvalSuiteReport, diff *workflow.EvalDiff, verbose bool) *ansi.SpanNode {
 	st := "ok"
 	if rep.Failed > 0 {
 		st = "fail"
@@ -214,13 +215,13 @@ func evalSuiteSpan(t ansi.Theme, rep workflow.EvalSuiteReport, diff *workflow.Ev
 		Label: rep.Skill, Kind: "eval:" + rep.Mode, Status: st, DurationMS: rep.DurationMS, Detail: detail,
 	}
 	for _, c := range rep.Results {
-		root.Children = append(root.Children, evalCaseSpan(t, c))
+		root.Children = append(root.Children, evalCaseSpan(t, c, verbose))
 	}
 	return root
 }
 
-func evalCaseSpan(t ansi.Theme, c workflow.EvalCaseReport) *ansi.SpanNode {
-	detail := fmt.Sprintf("%d assertions", len(c.Assertions))
+func evalCaseSpan(t ansi.Theme, c workflow.EvalCaseReport, verbose bool) *ansi.SpanNode {
+	detail := fmt.Sprintf("%d assertions%s", len(c.Assertions), compactStageCounts(c.Stages))
 	if c.Error != "" {
 		detail = t.Err(c.Error)
 	} else {
@@ -232,12 +233,32 @@ func evalCaseSpan(t ansi.Theme, c workflow.EvalCaseReport) *ansi.SpanNode {
 		}
 	}
 	node := &ansi.SpanNode{
-		Label: c.ScenarioID, Kind: c.EvalType, Status: string(c.Verdict), DurationMS: c.DurationMS, Detail: detail,
+		Label: c.ScenarioID, Status: string(c.Verdict), DurationMS: c.DurationMS, Detail: detail,
 	}
-	for _, st := range c.Stages {
-		node.Children = append(node.Children, stageReportSpan(st))
+	if verbose || !c.Passed {
+		for _, st := range c.Stages {
+			node.Children = append(node.Children, stageReportSpan(st))
+		}
 	}
 	return node
+}
+
+func compactStageCounts(stages []workflow.StageReport) string {
+	if len(stages) <= 1 {
+		return ""
+	}
+	ran, skipped := 0, 0
+	for _, st := range stages {
+		if st.Status == status.WorkSkipped {
+			skipped++
+		} else {
+			ran++
+		}
+	}
+	if skipped == 0 {
+		return fmt.Sprintf(" (%d stages)", ran)
+	}
+	return fmt.Sprintf(" (%d ran, %d skipped)", ran, skipped)
 }
 
 // renderWorkflowTree displays a workflow.RunReport as a timed visual span tree.
@@ -274,35 +295,35 @@ func stageReportSpan(st workflow.StageReport) *ansi.SpanNode {
 	return node
 }
 
-// renderReviewTree displays a subagents.Review as a visual span tree of rounds, reviewers, and findings.
+// renderReviewTree displays the latest review round as a timed visual span tree.
 func renderReviewTree(w io.Writer, review subagents.Review) {
 	theme := ansi.ThemeFor(w)
-	verdict := status.ReviewUnjudged
-	if n := len(review.Rounds); n > 0 {
-		verdict = review.Rounds[n-1].Verdict
+	if len(review.Rounds) == 0 {
+		ansi.RenderSpanTree(w, theme, []*ansi.SpanNode{{Label: string(review.ID), Kind: "review", Status: "warn", Detail: "no rounds"}})
+		return
+	}
+	rd := review.Rounds[len(review.Rounds)-1]
+	var maxMS float64
+	for _, rr := range rd.Reviewers {
+		if rr.DurationMS > maxMS {
+			maxMS = rr.DurationMS
+		}
 	}
 	root := &ansi.SpanNode{
-		Label: string(review.ID), Kind: "review", Status: string(verdict),
-		Detail: fmt.Sprintf("bar:%s  verdict:%s", review.Bar, verdict),
+		Label: string(review.ID), Kind: fmt.Sprintf("round-%d/%s", rd.N, rd.Phase), Status: string(rd.Verdict),
+		DurationMS: maxMS, Detail: fmt.Sprintf("bar:%s  verdict:%s  findings:%d", review.Bar, rd.Verdict, len(rd.Findings)),
 	}
-	for _, rd := range review.Rounds {
-		rNode := &ansi.SpanNode{
-			Label: fmt.Sprintf("round-%d", rd.N), Kind: string(rd.Phase), Status: string(rd.Verdict),
-			Detail: fmt.Sprintf("%d reviewers, %d findings", len(rd.Reviewers), len(rd.Findings)),
-		}
-		for _, rr := range rd.Reviewers {
-			rNode.Children = append(rNode.Children, &ansi.SpanNode{
-				Label: string(rr.Step), Kind: rr.Shard, Status: reviewerSpanStatus(rr.Status),
-				Detail: firstNonEmpty(string(rr.Route.Model), "static"),
-			})
-		}
-		for _, f := range rd.Findings {
-			rNode.Children = append(rNode.Children, &ansi.SpanNode{
-				Label: fmt.Sprintf("%s:%d", f.File, f.Line), Kind: string(f.Severity),
-				Status: findingSpanStatus(f.Severity, review.Bar), Detail: truncate80(f.Claim, 64),
-			})
-		}
-		root.Children = append(root.Children, rNode)
+	for _, rr := range rd.Reviewers {
+		root.Children = append(root.Children, &ansi.SpanNode{
+			Label: string(rr.Step), Kind: rr.Shard, Status: reviewerSpanStatus(rr.Status),
+			DurationMS: rr.DurationMS, Detail: firstNonEmpty(string(rr.Route.Model), "static"),
+		})
+	}
+	for _, f := range rd.Findings {
+		root.Children = append(root.Children, &ansi.SpanNode{
+			Label: fmt.Sprintf("%s:%d", f.File, f.Line), Kind: string(f.Severity),
+			Status: findingSpanStatus(f.Severity, review.Bar), Detail: truncate80(f.Claim, 64),
+		})
 	}
 	ansi.RenderSpanTree(w, theme, []*ansi.SpanNode{root})
 }

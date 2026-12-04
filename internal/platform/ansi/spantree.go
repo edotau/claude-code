@@ -44,51 +44,45 @@ func BuildSpanTree(flat []SpanNode) []*SpanNode {
 	return roots
 }
 
-// RenderSpanTree writes a box-drawing span tree with status badges, durations, and proportion bars.
+// RenderSpanTree writes a clean box-drawing span tree with status badges, timings, and details.
 func RenderSpanTree(w io.Writer, t Theme, roots []*SpanNode) {
-	maxMS := maxSpanDuration(roots)
 	for _, root := range roots {
-		writeSpanLine(w, t, "", root, maxMS, true)
-		renderSpanChildren(w, t, "", root.Children, maxMS)
+		writeSpanLine(w, t, "", root, true)
+		renderSpanChildren(w, t, "", root.Children)
 	}
 }
 
-func renderSpanChildren(w io.Writer, t Theme, prefix string, children []*SpanNode, maxMS float64) {
+func renderSpanChildren(w io.Writer, t Theme, prefix string, children []*SpanNode) {
 	for i, child := range children {
 		last := i == len(children)-1
 		branch, nextPrefix := "├─ ", prefix+"│  "
 		if last {
 			branch, nextPrefix = "└─ ", prefix+"   "
 		}
-		writeSpanLine(w, t, prefix+branch, child, maxMS, false)
+		writeSpanLine(w, t, prefix+branch, child, false)
 		if len(child.Children) > 0 {
-			renderSpanChildren(w, t, nextPrefix, child.Children, maxMS)
+			renderSpanChildren(w, t, nextPrefix, child.Children)
 		}
 	}
 }
 
-func writeSpanLine(w io.Writer, t Theme, prefix string, n *SpanNode, maxMS float64, isRoot bool) {
-	badge := styleStatusBadge(t, n.Status)
-	label := n.Label
-	if isRoot {
-		label = t.Bold(label)
-	}
-	dur := FormatDurationMS(n.DurationMS)
-	bar := miniDurationBar(n.DurationMS, maxMS, 8)
+func writeSpanLine(w io.Writer, t Theme, prefix string, n *SpanNode, isRoot bool) {
 	var b strings.Builder
 	b.WriteString(t.Dim(prefix))
-	b.WriteString(badge)
+	b.WriteString(styleStatusBadge(t, n.Status))
 	b.WriteByte(' ')
-	b.WriteString(label)
+	if isRoot {
+		b.WriteString(t.Bold(n.Label))
+	} else {
+		b.WriteString(n.Label)
+	}
 	if n.Kind != "" {
 		b.WriteByte(' ')
 		b.WriteString(t.Cyan(n.Kind))
 	}
-	b.WriteString("  ")
-	b.WriteString(t.Dim(fmt.Sprintf("%7s", dur)))
-	if bar != "" {
-		b.WriteByte(' ')
-		b.WriteString(t.Dim(bar))
+	if n.DurationMS > 0 {
+		b.WriteString("  ")
+		b.WriteString(t.Dim(FormatDurationMS(n.DurationMS)))
 	}
 	if n.Detail != "" {
 		b.WriteString("  ")
@@ -115,34 +109,7 @@ func styleStatusBadge(t Theme, status string) string {
 	}
 }
 
-func maxSpanDuration(roots []*SpanNode) float64 {
-	var best float64
-	var walk func([]*SpanNode)
-	walk = func(list []*SpanNode) {
-		for _, n := range list {
-			if n.DurationMS > best {
-				best = n.DurationMS
-			}
-			walk(n.Children)
-		}
-	}
-	walk(roots)
-	return best
-}
-
-func miniDurationBar(ms, maxMS float64, width int) string {
-	if maxMS <= 0 || width <= 0 {
-		return ""
-	}
-	ratio := math.Max(0, math.Min(1, ms/maxMS))
-	filled := int(math.Round(ratio * float64(width)))
-	if ms > 0 && filled == 0 {
-		filled = 1
-	}
-	return strings.Repeat("█", filled) + strings.Repeat("░", width-filled)
-}
-
-// ProgressBar renders a fixed-width ASCII/Unicode bar with percentage, e.g. "[████████░░░░] 67%".
+// ProgressBar renders a fixed-width bar with percentage, e.g. "[████████░░░░] 67%".
 func ProgressBar(pct float64, width int) string {
 	if width <= 0 {
 		width = 20

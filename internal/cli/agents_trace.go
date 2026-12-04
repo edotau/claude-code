@@ -57,7 +57,7 @@ func buildDispatchTraceSpans(built tree.Tree, filterID string, limit int, now ti
 		}
 	}
 	if limit > 0 && len(roots) > limit {
-		roots = roots[len(roots)-limit:]
+		roots = roots[:limit]
 	}
 	return roots
 }

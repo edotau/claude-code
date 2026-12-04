@@ -321,6 +321,7 @@ func runAgentsSync(ctx context.Context, args []string, streams IO) int {
 	fs.SetOutput(io.Discard)
 	dryRun := fs.Bool("dry-run", false, "print the planned links, change nothing")
 	replace := fs.Bool("replace", false, "replace links that belong to another install")
+	verbose := fs.Bool("verbose", false, "list unchanged and kept skill symlinks")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(agentsSyncLine))
 	if code != -1 {
@@ -350,7 +351,7 @@ func runAgentsSync(ctx context.Context, args []string, streams IO) int {
 		}
 		return exit
 	}
-	formatInstallText(streams.Out, steps, installArgs{dryRun: *dryRun})
+	formatInstallText(streams.Out, steps, installArgs{dryRun: *dryRun, verbose: *verbose})
 	return exit
 }
 

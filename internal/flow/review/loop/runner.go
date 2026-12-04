@@ -216,10 +216,12 @@ func runParallelReviewers(
 		started := time.Now()
 		emitReviewEvent(cfg, ReviewEvent{Kind: "reviewer_start", Family: t.prompt.Family, Lens: t.prompt.Lens, Shard: t.prompt.Shard})
 		res := runReviewer(ctx, cfg.Exec, t.prompt, ledger.Trace.Stage)
+		elapsed := float64(time.Since(started)) / float64(time.Millisecond)
+		res.judgment.DurationMS = elapsed
 		emitReviewEvent(cfg, ReviewEvent{
 			Kind: "reviewer_done", Family: t.prompt.Family, Lens: t.prompt.Lens, Shard: t.prompt.Shard,
 			Verdict: res.judgment.Verdict, Findings: len(res.findings),
-			ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond), Error: res.judgment.Error,
+			ElapsedMS: elapsed, Error: res.judgment.Error,
 		})
 		return res, nil
 	})

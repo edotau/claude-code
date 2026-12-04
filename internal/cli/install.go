@@ -46,6 +46,7 @@ type installArgs struct {
 	links     linkFlag
 	dryRun    bool
 	linksOnly bool
+	verbose   bool
 	format    string
 }
 
@@ -61,6 +62,7 @@ func newInstallFlagSet(a *installArgs) *flag.FlagSet {
 	fs.StringVar(&a.opts.CodesignID, "codesign", "", "macOS signing identity (empty skips signing)")
 	fs.Var(&a.links, "link", "symlink to create, PATH=TARGET (repeatable)")
 	fs.BoolVar(&a.linksOnly, "links-only", false, "plan or apply only the --link entries")
+	fs.BoolVar(&a.verbose, "verbose", false, "list unchanged, skipped and kept steps")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
 	return fs
 }
@@ -143,39 +145,95 @@ type installRow struct {
 	label string
 }
 
-// formatInstallText prints the shared directory once, then one row per outcome: status, paths below it, time, note.
+// formatInstallText prints a compact status summary and changed/failed rows (all rows with --verbose or --dry-run).
 func formatInstallText(w io.Writer, steps []install.Step, a installArgs) {
 	base := installBase(steps)
 	head := "install " + base
 	if a.opts.Force {
-		head += "  (force)"
+		head += " (force)"
 	}
 	if a.dryRun {
-		head += "  (dry run: nothing was changed)"
+		head += " (dry run)"
 	}
-	fmt.Fprintln(w, head)
-	rows, width := installRows(steps, base), 0
+	fmt.Fprintf(w, "%s: %s\n", head, summarizeInstallSteps(steps))
+	rows := installRows(steps, base)
+	if !a.verbose && !a.dryRun {
+		rows = filterActiveInstallRows(rows)
+	}
+	width := 0
 	for _, r := range rows {
 		width = max(width, len(r.label))
 	}
 	for _, r := range rows {
-		line := fmt.Sprintf("  %-9s  %-*s", r.step.Status, width, r.label)
-		if r.step.Duration >= time.Millisecond {
-			line += "  " + r.step.Duration.Round(time.Millisecond).String()
-		}
-		line = strings.TrimRight(line, " ")
-		// A path in the note (a backup) is shown below the heading's directory, like the row's own path.
-		note := strings.ReplaceAll(r.step.Reason, base+string(filepath.Separator), "")
-		// A note is never cut (it may be an error or a backup path): past 80 columns it takes its own line.
-		switch {
-		case note == "":
-		case len(line)+2+len(note) <= 80:
-			line += "  " + note
-		default:
-			line += "\n             " + note
-		}
-		fmt.Fprintln(w, line)
+		writeInstallRow(w, r, base, width)
 	}
+}
+
+func summarizeInstallSteps(steps []install.Step) string {
+	var changed, unchanged, kept, skipped, failed int
+	var total time.Duration
+	for _, s := range steps {
+		total += s.Duration
+		switch s.Status {
+		case install.Installed, install.Replaced, install.Install, install.Replace:
+			changed++
+		case install.Unchanged:
+			unchanged++
+		case install.Kept, install.Keep:
+			kept++
+		case install.Skipped:
+			skipped++
+		case install.Failed:
+			failed++
+		}
+	}
+	var parts []string
+	for _, kv := range []struct {
+		n int
+		k string
+	}{{changed, "changed"}, {unchanged, "unchanged"}, {kept, "kept"}, {skipped, "skipped"}, {failed, "failed"}} {
+		if kv.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", kv.n, kv.k))
+		}
+	}
+	if total >= time.Millisecond {
+		parts = append(parts, total.Round(time.Millisecond).String())
+	}
+	verdict := "ok"
+	if failed > 0 {
+		verdict = "FAILED"
+	}
+	return fmt.Sprintf("%s (%s)", verdict, strings.Join(parts, ", "))
+}
+
+func filterActiveInstallRows(rows []installRow) []installRow {
+	var out []installRow
+	for _, r := range rows {
+		switch r.step.Status {
+		case install.Unchanged, install.Kept, install.Keep, install.Skipped:
+			continue
+		default:
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func writeInstallRow(w io.Writer, r installRow, base string, width int) {
+	line := fmt.Sprintf("  %-9s  %-*s", r.step.Status, width, r.label)
+	if r.step.Duration >= time.Millisecond {
+		line += "  " + r.step.Duration.Round(time.Millisecond).String()
+	}
+	line = strings.TrimRight(line, " ")
+	note := strings.ReplaceAll(r.step.Reason, base+string(filepath.Separator), "")
+	switch {
+	case note == "":
+	case len(line)+2+len(note) <= 80:
+		line += "  " + note
+	default:
+		line += "\n             " + note
+	}
+	fmt.Fprintln(w, line)
 }
 
 // installRows folds neighbours that say the same thing (kind, outcome, note, directory) into one row of names.
