@@ -1,0 +1,206 @@
+// Package upstream sends one translated request to one provider login and classifies what comes back.
+package upstream
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/httpx"
+	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/registry"
+)
+
+// maxErrorBody bounds how much of a failed upstream reply is read for classification.
+const maxErrorBody = 64 * 1024
+
+// Credentials acquires a profile's credential; *auth.Acquirer satisfies it.
+type Credentials interface {
+	Acquire(ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec) (auth.Token, error)
+}
+
+// Profiles looks up registry rows; *registry.Registry satisfies it.
+type Profiles interface {
+	Profile(provider route.ProviderID, profile route.ProfileID) (registry.ProviderSpec, registry.ProfileSpec, bool)
+}
+
+// Forgetter drops a cached minted token so the next Acquire re-mints; nil disables re-minting.
+type Forgetter func(ctx context.Context, login route.LoginID) error
+
+// Request is one send to one target; Body is already in the target's wire.
+type Request struct {
+	Target route.Resolved
+	Body   []byte
+	Header http.Header // client headers; only the forwardable ones are copied
+	Stream bool
+}
+
+// Response is a 2xx upstream reply; the caller owns Body and must close it.
+type Response struct {
+	StatusCode int
+	Header     http.Header
+	Body       io.ReadCloser
+}
+
+// Options wires a Caller; zero HTTP uses httpx.NewClient with no overall timeout so streams can run long.
+type Options struct {
+	HTTP     *http.Client
+	Creds    Credentials
+	Profiles Profiles
+	Forget   Forgetter
+	Now      func() time.Time
+}
+
+// Caller reaches provider logins over HTTP; it is safe for concurrent use.
+type Caller struct {
+	http     *http.Client
+	creds    Credentials
+	profiles Profiles
+	forget   Forgetter
+	now      func() time.Time
+}
+
+// NewCaller builds a Caller; credentials and profiles are required.
+func NewCaller(opts Options) (*Caller, error) {
+	if opts.Creds == nil || opts.Profiles == nil {
+		return nil, errors.New("upstream: caller needs credentials and profiles")
+	}
+	if opts.HTTP == nil {
+		opts.HTTP = httpx.NewClient(httpx.Options{ResponseHeaderTimeout: 5 * time.Minute})
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &Caller{http: opts.HTTP, creds: opts.Creds, profiles: opts.Profiles, forget: opts.Forget, now: opts.Now}, nil
+}
+
+// Do sends req; a non-2xx reply or transport failure returns a *CallError and no Response.
+func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
+	t := req.Target
+	provider, profile, ok := c.profiles.Profile(t.Provider, t.Profile)
+	if !ok {
+		return nil, &CallError{Kind: ErrAuth, Reason: "no_profile", Login: t.Login, Model: t.Model,
+			Message: "no registry row for " + string(t.Login)}
+	}
+	token, err := c.creds.Acquire(ctx, provider, profile)
+	if err != nil {
+		return nil, &CallError{Kind: ErrAuth, Reason: "no_credential", Login: t.Login, Model: t.Model, Cause: err}
+	}
+	endpoint, err := Endpoint(t, provider, profile, req.Stream)
+	if err != nil {
+		return nil, &CallError{Kind: ErrUsage, Reason: "endpoint", Login: t.Login, Model: t.Model, Cause: err}
+	}
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(req.Body))
+	if err != nil {
+		return nil, &CallError{Kind: ErrUsage, Reason: "endpoint", Login: t.Login, Model: t.Model, Cause: err}
+	}
+	copyForwardable(hreq.Header, req.Header)
+	hreq.Header.Set("Content-Type", "application/json")
+	if req.Stream {
+		hreq.Header.Set("Accept", "text/event-stream")
+	}
+	token.Apply(hreq)
+	return c.send(hreq, t)
+}
+
+// DoBuffered sends req and reads the whole 2xx body, bounded by limit bytes.
+func (c *Caller) DoBuffered(ctx context.Context, req Request, limit int64) ([]byte, http.Header, error) {
+	resp, err := c.Do(ctx, req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, resp.Header, AsCallError(err)
+	}
+	if int64(len(data)) > limit {
+		return nil, resp.Header, &CallError{Kind: ErrUpstream, Reason: "too_large", Login: req.Target.Login}
+	}
+	return data, resp.Header, nil
+}
+
+// Remint drops the cached token of login so the next Do mints a fresh one; false means no re-mint is possible.
+func (c *Caller) Remint(ctx context.Context, login route.LoginID) bool {
+	if c.forget == nil {
+		return false
+	}
+	return c.forget(ctx, login) == nil
+}
+
+func (c *Caller) send(hreq *http.Request, t route.Resolved) (*Response, error) {
+	resp, err := c.http.Do(hreq)
+	if err != nil {
+		ce := ClassifyTransport(err)
+		ce.Login, ce.Model = t.Login, t.Model
+		return nil, ce
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return &Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: resp.Body}, nil
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
+	ce := Classify(resp.StatusCode, body, resp.Header, c.now())
+	ce.Login, ce.Model = t.Login, t.Model
+	return nil, ce
+}
+
+// forwardHeaders are client headers that change upstream behaviour without carrying a credential.
+var forwardHeaders = []string{"anthropic-version", "anthropic-beta", "openai-beta", "user-agent"}
+
+func copyForwardable(dst, src http.Header) {
+	for _, name := range forwardHeaders {
+		for _, v := range src.Values(name) {
+			dst.Add(name, v)
+		}
+	}
+	if dst.Get("anthropic-version") == "" {
+		dst.Set("anthropic-version", "2023-06-01")
+	}
+}
+
+// Endpoint builds the request URL from the hop endpoint, else the profile or provider base URL.
+func Endpoint(t route.Resolved, provider registry.ProviderSpec, profile registry.ProfileSpec, stream bool) (string, error) {
+	base := t.Endpoint
+	if base == "" {
+		base = profile.BaseURL
+	}
+	if base == "" {
+		base = provider.BaseURL
+	}
+	if profile.WorkspaceHost != "" {
+		base = strings.ReplaceAll(base, "{host}", strings.TrimPrefix(profile.WorkspaceHost, "https://"))
+	}
+	if base == "" || strings.Contains(base, "{") {
+		return "", fmt.Errorf("no usable base URL for %s", t.Login)
+	}
+	if _, err := url.Parse(base); err != nil {
+		return "", fmt.Errorf("base URL for %s: %w", t.Login, err)
+	}
+	return strings.TrimRight(base, "/") + WirePath(t.Wire, t.Model, stream), nil
+}
+
+// WirePath is the path appended to a base URL; OpenAI-style bases already carry their version segment.
+func WirePath(wire route.Wire, model route.ModelID, stream bool) string {
+	switch wire {
+	case route.WireAnthropic:
+		return "/v1/messages"
+	case route.WireResponses:
+		return "/responses"
+	case route.WireGemini:
+		if stream {
+			return "/models/" + url.PathEscape(string(model)) + ":streamGenerateContent?alt=sse"
+		}
+		return "/models/" + url.PathEscape(string(model)) + ":generateContent"
+	case route.WireInvocations:
+		return "/" + url.PathEscape(string(model)) + "/invocations"
+	}
+	return "/chat/completions"
+}
