@@ -105,7 +105,7 @@ func tailscaleConflict(set map[string]bool, positional int) string {
 
 func tailscaleUsageErr(streams IO, msg string) int {
 	fmt.Fprintf(streams.Err, "claude-code tailscale: %s\n\n", msg)
-	printTailscaleUsage(streams.Err)
+	paintUsage(streams.Err, printTailscaleUsage)
 	return ExitUsage
 }
 

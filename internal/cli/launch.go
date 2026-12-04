@@ -69,12 +69,12 @@ func runDbxLaunch(ctx context.Context, args []string, streams IO) int {
 	}
 	lf, help, err := parseLaunchArgs(args)
 	if help {
-		printDbxLaunchUsage(streams.Out)
+		paintUsage(streams.Out, printDbxLaunchUsage)
 		return ExitOK
 	}
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code databricks: %v\n", err)
-		printDbxLaunchUsage(streams.Err)
+		paintUsage(streams.Err, printDbxLaunchUsage)
 		return ExitUsage
 	}
 	if model != "" {
