@@ -1139,7 +1139,7 @@ No runnable surface changes in this document. When a parent-plan phase adopts a 
 - **Vendor config omissions in T57:**
   - Claude launch settings must write `plansDirectory` from the single `PLANS_DIR` / `PLAN_DRAFTS_DIR` resolver
     (`2026-12-04-rulings.md`), never a hardcoded path.
-  - TypeScript extensions under `mods/` (`agents-band`, `agents-chat`, `codemode`, `dispatch-spawn`, `slash-usage`)
+  - TypeScript extensions under `mods/` (`agents-chat`, `codemode`, `dispatch-spawn`, `slash-usage`)
     register via `Capability{kind: plugin}` and render into Claude/Pi/opencode plugin paths.
   - OpenCode v2 `cli.json` (beside `opencode.json`) and its plugin registration list must be included in the opencode
     codec's `FileSpec` rows.
