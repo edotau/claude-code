@@ -222,6 +222,7 @@ async function watch(ctx, directory, signal) {
         if (updating.has(sid)) continue
         updating.add(sid)
         const p = execFile(BIN, ["hook", "Stop", "--memory-update"], { timeout: 20000, stdio: "pipe" }, () => updating.delete(sid))
+        p.stdin?.on("error", () => {})
         p.stdin?.end(eventPayload("Stop", sid, directory))
       } else if (event.type === "session.deleted" && (sid ?? last)) {
         sessionEnd(sid ?? last, directory)
@@ -448,7 +449,7 @@ func (p pluginProof) verify() error {
 	return nil
 }
 
-// opencodeApplyPluginFor is opencodeApplyPlugin for major; the caller must proof.verify() before trusting a run.
+// opencodeApplyPluginFor is opencodeApplyPlugin for major; a post-run verify cannot undo tools, so gate before wiring.
 func opencodeApplyPluginFor(major int, env []string, req agent.RunOptions) (out []string, proof pluginProof, plugged bool, err error) {
 	if major < 2 {
 		out, plugged, err = opencodeApplyPlugin(env, req)
