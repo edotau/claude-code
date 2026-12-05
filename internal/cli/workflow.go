@@ -15,12 +15,12 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
-	"github.com/edotau/claude-code/internal/bank/providers"
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dbsqlx"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/flow/workflow"
@@ -397,7 +397,7 @@ func openWorkflowMemory(ctx context.Context, sessionID string) (memo.Store, func
 				BaseURL:  strings.TrimSpace(os.Getenv("CLAUDE_EMBED_BASE_URL")),
 			},
 		}
-		if backend, err := providers.Open(ctx, cfg); err == nil {
+		if backend, err := dbsqlx.Open(ctx, cfg); err == nil {
 			return backend, func() { _ = backend.Close() }
 		}
 	}

@@ -1,4 +1,4 @@
-package providers
+package dbsqlx
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	pgvec "github.com/pgvector/pgvector-go"
 
-	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
 )
@@ -30,11 +29,11 @@ type PgVector struct {
 func ParsePoolConfig(conn string) (*pgxpool.Config, error) {
 	conn = strings.TrimSpace(conn)
 	if conn == "" {
-		return nil, errors.New("providers: pgvector requires a postgres connection string")
+		return nil, errors.New("dbsqlx: pgvector requires a postgres connection string")
 	}
 	pc, err := pgxpool.ParseConfig(conn)
 	if err != nil {
-		return nil, fmt.Errorf("providers: parse pgvector connection: %w", err)
+		return nil, fmt.Errorf("dbsqlx: parse pgvector connection: %w", err)
 	}
 	pc.MaxConns = 25
 	pc.MinConns = 2
@@ -106,7 +105,7 @@ func NewPgVector(ctx context.Context, cfg memo.BackendConfig, emb memo.Embedder)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
-		return nil, fmt.Errorf("providers: open pgvector pool: %w", err)
+		return nil, fmt.Errorf("dbsqlx: open pgvector pool: %w", err)
 	}
 	if err := pingWithRetry(ctx, pool); err != nil {
 		pool.Close()
@@ -141,13 +140,13 @@ func pingWithRetry(ctx context.Context, pool *pgxpool.Pool) error {
 		}
 		backoff *= 2
 	}
-	return fmt.Errorf("providers: ping pgvector: %w", lastErr)
+	return fmt.Errorf("dbsqlx: ping pgvector: %w", lastErr)
 }
 
 func (p *PgVector) migrate(ctx context.Context) error {
 	for _, stmt := range SchemaSQL(p.cfg.Dimensions) {
 		if _, err := p.pool.Exec(ctx, stmt); err != nil {
-			return fmt.Errorf("providers: pgvector schema: %w", err)
+			return fmt.Errorf("dbsqlx: pgvector schema: %w", err)
 		}
 	}
 	return nil
@@ -173,7 +172,7 @@ func (*PgVector) CheckStale(context.Context, graph.Resolver, string) ([]memo.Sta
 func (p *PgVector) Remember(ctx context.Context, sessionID string, entry memo.Entry) error {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		return bank.ErrEmptySessionID
+		return ErrEmptySessionID
 	}
 	id := string(entry.ID)
 	if id == "" {
@@ -223,7 +222,7 @@ func (p *PgVector) Recall(ctx context.Context, req memo.RecallRequest) (memo.Rec
 		LIMIT $3
 	`, pgvec.NewVector(vec), strings.TrimSpace(req.SessionID), limit)
 	if err != nil {
-		return memo.RecallResult{Request: req}, fmt.Errorf("providers: pgvector recall: %w", err)
+		return memo.RecallResult{Request: req}, fmt.Errorf("dbsqlx: pgvector recall: %w", err)
 	}
 	defer rows.Close()
 	var hits []memo.RecallHit
@@ -246,7 +245,7 @@ func (p *PgVector) Recall(ctx context.Context, req memo.RecallRequest) (memo.Rec
 // IngestDocument chunks (when configured), embeds, and upserts a knowledge document into knowledge_documents.
 func (p *PgVector) IngestDocument(ctx context.Context, doc memo.Document) error {
 	if strings.TrimSpace(doc.Content) == "" {
-		return errors.New("providers: document content is required")
+		return errors.New("dbsqlx: document content is required")
 	}
 	if doc.ID == "" {
 		doc.ID = fmt.Sprintf("doc-%d", time.Now().UTC().UnixNano())
@@ -276,7 +275,7 @@ func (p *PgVector) IngestDocument(ctx context.Context, doc memo.Document) error 
 		`, part.ID, doc.ID, part.Title, part.Source, string(part.Type), part.Content,
 			pgvec.NewVector(vecs[i]), string(metaJSON), part.Tags, part.ChunkIndex, max(1, part.ChunkTotal))
 		if err != nil {
-			return fmt.Errorf("providers: pgvector ingest %q: %w", part.ID, err)
+			return fmt.Errorf("dbsqlx: pgvector ingest %q: %w", part.ID, err)
 		}
 	}
 	return nil
@@ -309,7 +308,7 @@ func (p *PgVector) SearchKnowledge(ctx context.Context, query string, cfg memo.S
 		LIMIT $2
 	`, pgvec.NewVector(vec), limit)
 	if err != nil {
-		return nil, fmt.Errorf("providers: pgvector search knowledge: %w", err)
+		return nil, fmt.Errorf("dbsqlx: pgvector search knowledge: %w", err)
 	}
 	defer rows.Close()
 	var out []memo.KnowledgeHit
@@ -375,7 +374,7 @@ func (p *PgVector) BuildContext(ctx context.Context, query string, cfg memo.Cont
 func (p *PgVector) AddMessage(ctx context.Context, sessionID, role, content string) error {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		return bank.ErrEmptySessionID
+		return ErrEmptySessionID
 	}
 	_, err := p.pool.Exec(ctx,
 		`INSERT INTO chat_history (session_id, role, content) VALUES ($1, $2, $3)`, sid, role, content)
@@ -397,7 +396,7 @@ func (p *PgVector) GetHistory(ctx context.Context, sessionID string, limit int) 
 		) sub ORDER BY id ASC
 	`, sid, limit)
 	if err != nil {
-		return nil, fmt.Errorf("providers: pgvector history: %w", err)
+		return nil, fmt.Errorf("dbsqlx: pgvector history: %w", err)
 	}
 	defer rows.Close()
 	var out []memo.ChatMessage

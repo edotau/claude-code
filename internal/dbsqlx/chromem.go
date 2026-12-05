@@ -1,4 +1,4 @@
-package providers
+package dbsqlx
 
 import (
 	"context"
@@ -17,7 +17,6 @@ import (
 
 	"github.com/philippgille/chromem-go"
 
-	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
 )
@@ -55,11 +54,11 @@ func NewChromem(cfg memo.BackendConfig, emb memo.Embedder) (*Chromem, error) {
 	}
 	personal, err := db.GetOrCreateCollection("personal", nil, ef)
 	if err != nil {
-		return nil, fmt.Errorf("providers: chromem personal collection: %w", err)
+		return nil, fmt.Errorf("dbsqlx: chromem personal collection: %w", err)
 	}
 	knowledge, err := db.GetOrCreateCollection("knowledge", nil, ef)
 	if err != nil {
-		return nil, fmt.Errorf("providers: chromem knowledge collection: %w", err)
+		return nil, fmt.Errorf("dbsqlx: chromem knowledge collection: %w", err)
 	}
 	return &Chromem{
 		cfg:        cfg,
@@ -78,7 +77,7 @@ func openChromemDB(conn string) (*chromem.DB, error) {
 	}
 	db, err := chromem.NewPersistentDB(conn, false)
 	if err != nil {
-		return nil, fmt.Errorf("providers: open persistent chromem %q: %w", conn, err)
+		return nil, fmt.Errorf("dbsqlx: open persistent chromem %q: %w", conn, err)
 	}
 	return db, nil
 }
@@ -103,7 +102,7 @@ func (*Chromem) CheckStale(context.Context, graph.Resolver, string) ([]memo.Stal
 func (c *Chromem) Remember(ctx context.Context, sessionID string, entry memo.Entry) error {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		return bank.ErrEmptySessionID
+		return ErrEmptySessionID
 	}
 	id := string(entry.ID)
 	if id == "" {
@@ -201,7 +200,7 @@ func queryChromemBounded(
 // IngestDocument chunks (when configured) and indexes one knowledge document into chromem.
 func (c *Chromem) IngestDocument(ctx context.Context, doc memo.Document) error {
 	if strings.TrimSpace(doc.Content) == "" {
-		return errors.New("providers: document content is required")
+		return errors.New("dbsqlx: document content is required")
 	}
 	if doc.ID == "" {
 		doc.ID = fmt.Sprintf("doc-%s-%d", c.instanceID, c.seq.Add(1))
@@ -358,7 +357,7 @@ func (c *Chromem) BuildContext(ctx context.Context, query string, cfg memo.Conte
 func (c *Chromem) AddMessage(_ context.Context, sessionID, role, content string) error {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		return bank.ErrEmptySessionID
+		return ErrEmptySessionID
 	}
 	c.mu.Lock()
 	c.history[sid] = append(c.history[sid], memo.ChatMessage{

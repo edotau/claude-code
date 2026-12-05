@@ -1,5 +1,4 @@
-// Package providers implements optional memory backends (chromem, pgvector, sqlite) and vector embedders.
-package providers
+package dbsqlx
 
 import (
 	"bytes"
@@ -47,7 +46,7 @@ func NewEmbedder(cfg memo.EmbeddingConfig, dims int) (memo.Embedder, error) {
 	case "ollama":
 		return newOllamaEmbedder(cfg, dims, timeout), nil
 	default:
-		return nil, fmt.Errorf("providers: unsupported embedding provider %q", cfg.Provider)
+		return nil, fmt.Errorf("dbsqlx: unsupported embedding provider %q", cfg.Provider)
 	}
 }
 
@@ -188,15 +187,15 @@ func (e *openAIEmbedder) requestBatch(ctx context.Context, texts []string) ([][]
 	}
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("providers: embed request: %w", err)
+		return nil, fmt.Errorf("dbsqlx: embed request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxEmbedRespBytes))
 	if err != nil {
-		return nil, fmt.Errorf("providers: read embed response: %w", err)
+		return nil, fmt.Errorf("dbsqlx: read embed response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("providers: embed status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, fmt.Errorf("dbsqlx: embed status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	return decodeOpenAIEmbeddings(raw, len(texts))
 }
@@ -209,10 +208,10 @@ func decodeOpenAIEmbeddings(raw []byte, want int) ([][]float32, error) {
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
-		return nil, fmt.Errorf("providers: decode embed response: %w", err)
+		return nil, fmt.Errorf("dbsqlx: decode embed response: %w", err)
 	}
 	if len(body.Data) != want {
-		return nil, fmt.Errorf("providers: expected %d embeddings, got %d", want, len(body.Data))
+		return nil, fmt.Errorf("dbsqlx: expected %d embeddings, got %d", want, len(body.Data))
 	}
 	out := make([][]float32, want)
 	for i, item := range body.Data {
@@ -267,24 +266,24 @@ func (e *ollamaEmbedder) Embed(ctx context.Context, text string) ([]float32, err
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := e.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("providers: ollama embed: %w", err)
+		return nil, fmt.Errorf("dbsqlx: ollama embed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxEmbedRespBytes))
 	if err != nil {
-		return nil, fmt.Errorf("providers: read ollama response: %w", err)
+		return nil, fmt.Errorf("dbsqlx: read ollama response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("providers: ollama status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return nil, fmt.Errorf("dbsqlx: ollama status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var out struct {
 		Embedding []float32 `json:"embedding"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("providers: decode ollama response: %w", err)
+		return nil, fmt.Errorf("dbsqlx: decode ollama response: %w", err)
 	}
 	if len(out.Embedding) == 0 {
-		return nil, errors.New("providers: ollama returned empty embedding")
+		return nil, errors.New("dbsqlx: ollama returned empty embedding")
 	}
 	return out.Embedding, nil
 }

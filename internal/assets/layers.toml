@@ -170,8 +170,8 @@ about = "the model router: msg, dialect, upstream, ladder, builtin, team, sessio
 
 [[layer]]
 name  = "tools"
-dirs  = ["internal/tools/*/**", "internal/bank/**"]
-about = "what agents and the harness use: codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank"
+dirs  = ["internal/tools/*/**", "internal/bank/**", "internal/dbsqlx/**"]
+about = "what agents and the harness use: codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank; dbsqlx"
   [[layer.sub]]
   dir   = "internal/tools/codegraph"
   about = "index, sync, queries, split, chunks"
@@ -215,8 +215,8 @@ about = "what agents and the harness use: codegraph, toolset, vendorcfg, shellwr
   dir   = "internal/bank"
   about = "the code behind top-level memory/: notes, index, recall, jobs"
   [[layer.sub]]
-  dir   = "internal/bank/providers"
-  about = "optional vector/RAG memory backends (chromem, pgvector, sqlite factory) and embedders"
+  dir   = "internal/dbsqlx"
+  about = "unified memory DB backends (sqlite, chromem, pgvector, memory) and vector embedders"
 
 [[layer]]
 name  = "driver"

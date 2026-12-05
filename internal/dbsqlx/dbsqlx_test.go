@@ -1,4 +1,4 @@
-package providers_test
+package dbsqlx_test
 
 import (
 	"encoding/json"
@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edotau/claude-code/internal/bank/providers"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/dbsqlx"
 )
 
 func TestBackendConfigDefaultsAndSecretRedaction(t *testing.T) {
@@ -31,7 +31,7 @@ func TestBackendConfigDefaultsAndSecretRedaction(t *testing.T) {
 
 func TestEmbeddersDummyOpenAIAndOllama(t *testing.T) {
 	ctx := t.Context()
-	dummy, err := providers.NewEmbedder(memo.EmbeddingConfig{Provider: "dummy"}, 32)
+	dummy, err := dbsqlx.NewEmbedder(memo.EmbeddingConfig{Provider: "dummy"}, 32)
 	if err != nil || dummy.Dimensions() != 32 {
 		t.Fatalf("NewEmbedder(dummy) = (%v, %v)", dummy, err)
 	}
@@ -50,7 +50,7 @@ func TestEmbeddersDummyOpenAIAndOllama(t *testing.T) {
 		})
 	}))
 	defer oaiSrv.Close()
-	oai, err := providers.NewEmbedder(memo.EmbeddingConfig{
+	oai, err := dbsqlx.NewEmbedder(memo.EmbeddingConfig{
 		Provider: "openai", BaseURL: oaiSrv.URL + "/v1", APIKey: "test-key",
 	}, 2)
 	if err != nil {
@@ -73,7 +73,7 @@ func verifyOllamaEmbedder(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": []float32{0.25, 0.75}})
 	}))
 	defer srv.Close()
-	emb, err := providers.NewEmbedder(memo.EmbeddingConfig{Provider: "ollama", BaseURL: srv.URL}, 2)
+	emb, err := dbsqlx.NewEmbedder(memo.EmbeddingConfig{Provider: "ollama", BaseURL: srv.URL}, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestChromemInMemoryAndPersistentRAG(t *testing.T) {
 		ChunkSize:  40,
 		Documents:  memo.DocumentConfig{AutoChunk: true},
 	}
-	be, err := providers.Open(ctx, cfg)
+	be, err := dbsqlx.Open(ctx, cfg)
 	if err != nil {
 		t.Fatalf("Open(chromem): %v", err)
 	}
@@ -115,7 +115,7 @@ func TestChromemInMemoryAndPersistentRAG(t *testing.T) {
 	}
 	_ = be.Close()
 	// Reopen persistent directory and verify knowledge persisted across instances.
-	reopened, err := providers.Open(ctx, cfg)
+	reopened, err := dbsqlx.Open(ctx, cfg)
 	if err != nil {
 		t.Fatalf("reopen chromem: %v", err)
 	}
@@ -132,7 +132,7 @@ func TestChromemInMemoryAndPersistentRAG(t *testing.T) {
 func TestFactorySQLiteMemoryAndPgVectorValidation(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
-	sq, err := providers.Open(ctx, memo.BackendConfig{
+	sq, err := dbsqlx.Open(ctx, memo.BackendConfig{
 		Provider:   memo.ProviderSQLite,
 		MemoryDir:  filepath.Join(root, "memory"),
 		Connection: filepath.Join(root, "state", "memory.db"),
@@ -148,16 +148,16 @@ func TestFactorySQLiteMemoryAndPgVectorValidation(t *testing.T) {
 	if err != nil || len(res.Hits) != 1 {
 		t.Fatalf("sqlite Recall = (%+v, %v)", res, err)
 	}
-	if _, err := providers.Open(ctx, memo.BackendConfig{Provider: "unknown"}); err == nil {
+	if _, err := dbsqlx.Open(ctx, memo.BackendConfig{Provider: "unknown"}); err == nil {
 		t.Fatal("Open(unknown) succeeded, want error")
 	}
-	if _, err := providers.ParsePoolConfig(""); err == nil {
+	if _, err := dbsqlx.ParsePoolConfig(""); err == nil {
 		t.Fatal("ParsePoolConfig('') succeeded, want error")
 	}
-	if pc, err := providers.ParsePoolConfig("postgres://user:pass@localhost:5432/mem"); err != nil || pc.MaxConns != 25 {
+	if pc, err := dbsqlx.ParsePoolConfig("postgres://user:pass@localhost:5432/mem"); err != nil || pc.MaxConns != 25 {
 		t.Fatalf("ParsePoolConfig valid = (%+v, %v)", pc, err)
 	}
-	ddl := providers.SchemaSQL(768)
+	ddl := dbsqlx.SchemaSQL(768)
 	if len(ddl) < 5 || !strings.Contains(ddl[1], "vector(768)") {
 		t.Fatalf("SchemaSQL(768) unexpected: %v", ddl)
 	}

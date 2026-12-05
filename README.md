@@ -13,7 +13,7 @@ sign-off to begin test suites.
 
 ## Structure
 
-<!-- graph:structure:begin rules=b3cfa16d9edc tree=cc829cf048a9 -->
+<!-- graph:structure:begin rules=1b0c58ae7f57 tree=db98e746a232 -->
 ```text
 layers.toml (lowest rank first; [x] = holds code)
 ├── platform  rank 0  helpers and embedded data; standard library only; no internal imports
@@ -84,7 +84,7 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/proxy/dialect/responses/
 │       ├── [x] internal/proxy/session/
 │       └── [x] internal/proxy/team/
-├── tools  rank 6  what agents and the harness use: codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank
+├── tools  rank 6  what agents and the harness use: codegraph, toolset, vendorcfg, shellwrap, skilldoc, instruction, mcp, web, browser, pki; bank; dbsqlx
 │   ├── [x] internal/tools/*/**
 │   │   ├── [x] internal/tools/codegraph/  index, sync, queries, split, chunks
 │   │   ├── [x] internal/tools/codegraph/extract/  one extractor per language
@@ -102,9 +102,10 @@ layers.toml (lowest rank first; [x] = holds code)
 │   │   ├── [x] internal/tools/analyze/
 │   │   ├── [x] internal/tools/shellwrap/rulegen/
 │   │   └── [x] internal/tools/shellwrap/shim/
-│   └── [x] internal/bank/**
-│       ├── [x] internal/bank/  the code behind top-level memory/: notes, index, recall, jobs
-│       └── [x] internal/bank/providers/  optional vector/RAG memory backends (chromem, pgvector, sqlite factory) and embedders
+│   ├── [x] internal/bank/**
+│   │   └── [x] internal/bank/  the code behind top-level memory/: notes, index, recall, jobs
+│   └── [x] internal/dbsqlx/**
+│       └── [x] internal/dbsqlx/  unified memory DB backends (sqlite, chromem, pgvector, memory) and vector embedders
 ├── driver  rank 7  unified Driver interface + one per vendor CLI or server
 │   └── [x] internal/driver/*/**
 │       ├── [x] internal/driver/claude/
@@ -188,7 +189,7 @@ flowchart TB
   L_flow["9 flow ✔<br/>internal/flow"]
   L_dispatch["8 dispatch ✔<br/>internal/dispatch"]
   L_driver["7 driver ✔<br/>internal/driver"]
-  L_tools["6 tools ✔<br/>internal/tools · internal/bank"]
+  L_tools["6 tools ✔<br/>internal/tools · internal/bank · internal/dbsqlx"]
   L_proxy["5 proxy ✔<br/>internal/proxy"]
   L_provider["4 provider ✔<br/>internal/provider"]
   L_observe["3 observe ✔<br/>internal/observe"]
@@ -236,9 +237,9 @@ flowchart TB
   L_dispatch -->|10| L_platform
   L_driver -->|64| L_core
   L_driver -->|12| L_platform
-  L_tools -->|12| L_store
-  L_tools -->|87| L_core
-  L_tools -->|46| L_platform
+  L_tools -->|13| L_store
+  L_tools -->|89| L_core
+  L_tools -->|47| L_platform
   L_proxy -->|6| L_provider
   L_proxy -->|74| L_core
   L_proxy -->|9| L_platform
