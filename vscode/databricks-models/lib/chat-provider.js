@@ -382,7 +382,7 @@ class ChatProvider {
     this.changed.fire();
   }
 
-  async provideLanguageModelChatInformation() {
+  async provideLanguageModelChatInformation(profileFilter) {
     let listing;
     try {
       listing = await this.ensure();
@@ -392,13 +392,13 @@ class ChatProvider {
     }
     const enabled = new Set(this.enabledOf(listing.profiles));
     return [...listing.models]
-      .filter(([, m]) => enabled.has(m.profile))
+      .filter(([, m]) => enabled.has(m.profile) && (!profileFilter || m.profile === profileFilter))
       .map(([id, m]) => ({
         id,
-        name: m.name || m.id,
+        name: m.id,
         family: id,
         version: '1.0.0',
-        detail: `Databricks ${m.profile}`,
+        detail: `[${m.profile}] - DBX`,
         // the window holds input and the reserved output, so the picker's input limit leaves room for the reply
         maxInputTokens: Math.max(1, (m.contextWindow || DEFAULT_INPUT) - (m.maxOutputTokens || DEFAULT_OUTPUT)),
         maxOutputTokens: m.maxOutputTokens || DEFAULT_OUTPUT,
@@ -408,11 +408,9 @@ class ChatProvider {
 
   /** This provider limited to one profile's models: VS Code shows each registered vendor as its own tab. */
   forProfile(profile) {
-    const prefix = modelKey(profile, '');
     return {
       onDidChangeLanguageModelChatInformation: this.onDidChangeLanguageModelChatInformation,
-      provideLanguageModelChatInformation: async () =>
-        (await this.provideLanguageModelChatInformation()).filter((m) => m.id.startsWith(prefix)),
+      provideLanguageModelChatInformation: () => this.provideLanguageModelChatInformation(profile),
       provideTokenCount: (...a) => this.provideTokenCount(...a),
       provideLanguageModelChatResponse: (...a) => this.provideLanguageModelChatResponse(...a),
     };

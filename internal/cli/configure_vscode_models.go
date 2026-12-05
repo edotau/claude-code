@@ -2,10 +2,13 @@ package cli
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/ops/vscode"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
@@ -85,7 +88,7 @@ func buildVSCodeProfileModels(served []reach.ServedModel, cat *models.Catalog) [
 		id := string(m.ID)
 		plain := strings.TrimPrefix(id, "databricks-")
 		rec := vscodeModelRecord{
-			ModelID: id, Name: plain, Wire: string(m.Wire), Path: wirePath, ToolCalling: true,
+			ModelID: id, Name: id, Wire: string(m.Wire), Path: wirePath, ToolCalling: true,
 			Vision: isVisionFamily(m.Family),
 		}
 		if cat != nil {
@@ -119,4 +122,47 @@ func vscodeWirePath(wire route.Wire) string {
 	default:
 		return ""
 	}
+}
+
+func stageVSCodeDatabricksExtension(ctx context.Context) (*vscode.ExtensionResult, error) {
+	srcDir := filepath.Join(paths.ConfigDir(), "vscode", "databricks-models")
+	if _, err := os.Stat(filepath.Join(srcDir, "package.json")); err != nil {
+		return nil, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	profiles := readyDatabricksVSCodeProfiles(ctx)
+	stageDir := filepath.Join(paths.StateDir(), "harness", "vscode", "databricks-models")
+	res, err := vscode.StageExtension(srcDir, stageDir, profiles)
+	if err != nil {
+		return nil, err
+	}
+	linked, err := vscode.LinkExtension(home, stageDir, res.ID)
+	if err != nil {
+		return &res, err
+	}
+	res.Linked = linked
+	return &res, nil
+}
+
+func readyDatabricksVSCodeProfiles(ctx context.Context) []string {
+	env, err := openDbxEnv(ctx, "", false)
+	if err != nil {
+		return nil
+	}
+	defer env.close()
+	report, err := buildDatabricksReport(ctx, env, false)
+	if err != nil {
+		return nil
+	}
+	cat, _ := loadModelCatalog(env.store)
+	var out []string
+	for _, ch := range report.Checks {
+		if len(buildVSCodeProfileModels(ch.Models, cat)) > 0 {
+			out = append(out, string(ch.Profile))
+		}
+	}
+	return out
 }

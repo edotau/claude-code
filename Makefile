@@ -210,23 +210,12 @@ bootstrap:  ## Full setup: toolchain, PATH, install, sync, themes, vscode, codex
 	@$(RUN) doctor
 	@$(RUN) configure models --check || echo -e "$(C_NOTE)models check incomplete (sign in to providers, then re-run)"
 
-setup-vscode:  ## Link the databricks-models extension into existing VS Code extensions dirs
-	@pkg="$(CURDIR)/vscode/databricks-models/package.json"; [ -f "$$pkg" ] || { echo -e "$(C_NOTE)vscode skipped: missing $$pkg"; exit 0; }; \
-	id="$$(awk -F'"' '!p && /"publisher"/{p=$$4} !n && /"name"/{n=$$4} !v && /"version"/{v=$$4} END{if(p&&n&&v) printf "%s.%s-%s",p,n,v}' "$$pkg")"; \
-	[ -n "$$id" ] || { echo -e "$(C_NOTE)vscode skipped: could not read id from $$pkg"; exit 0; }; \
-	prefix="$${id%-*}-"; target="$(CURDIR)/vscode/databricks-models"; found=0; \
-	for d in "$$HOME/.vscode/extensions" "$$HOME/.vscode-insiders/extensions" "$$HOME/.vscode-server/extensions"; do \
-		[ -d "$$d" ] || continue; found=1; \
-		for old in "$$d/$$prefix"*; do [ -L "$$old" ] && [ "$$old" != "$$d/$$id" ] && rm -f "$$old"; done; \
-		if [ -L "$$d/$$id" ] && [ "$$(readlink "$$d/$$id")" = "$$target" ]; then \
-			echo -e "$(C_OK)vscode: $$d/$$id already linked"; continue; \
-		fi; \
-		if [ -e "$$d/$$id" ] && [ ! -L "$$d/$$id" ] && [ -z "$(FORCE_ON)" ]; then \
-			echo -e "$(C_NOTE)vscode: $$d/$$id exists (not a symlink; pass FORCE=1 to replace)"; continue; \
-		fi; \
-		rm -rf "$$d/$$id" && ln -s "$$target" "$$d/$$id" && echo -e "$(C_OK)vscode: linked $$d/$$id -> $$target"; \
-	done; \
-	[ "$$found" = 1 ] || echo -e "$(C_NOTE)vscode skipped: no VS Code extensions directory found"
+setup-vscode:  ## Stage per-profile databricks-models tabs and link into existing VS Code extensions dirs
+	@if [ -x "$(CURDIR)/bin/claude-code" ]; then \
+		"$(CURDIR)/bin/claude-code" configure vscode; \
+	else \
+		echo -e "$(C_NOTE)vscode skipped: build bin/claude-code first (make install), then run claude-code configure vscode"; \
+	fi
 
 setup-codex:  ## Install the Codex app-server daemon package if missing and ensure it is running
 	@if ! command -v codex >/dev/null 2>&1; then echo -e "$(C_NOTE)codex skipped: codex not on PATH"; exit 0; fi; \

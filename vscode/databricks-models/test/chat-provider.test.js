@@ -263,8 +263,17 @@ test('models tab data groups every profile, sorted, with no base URL or path', a
   assert.ok(!JSON.stringify(d).includes(BASE));
 });
 
-test('forProfile lists only its own profile, so each per-profile vendor tab holds one profile', async () => {
-  const { provider } = setup([], { listing: THREE, state: fakeState() });
-  assert.deepEqual((await provider.forProfile('qa').provideLanguageModelChatInformation()).map((i) => i.id), ['qa/m-qa']);
+test('forProfile lists only its own profile with full model_id and [PROFILE] - DBX detail', async () => {
+  const listing = {
+    profiles: [
+      { profile: 'dev', host: 'https://dev.example.com', base: 'http://127.0.0.1:1/p/dev', models: [model('databricks-claude-opus-4-5', 'anthropic', '/v1/messages', { name: 'claude-opus-4-5' })] },
+      { profile: 'prod', host: 'https://prod.example.com', base: 'http://127.0.0.1:1/p/prod', models: [model('databricks-claude-haiku-4-5', 'anthropic', '/v1/messages', { name: 'claude-haiku-4-5' })] },
+    ],
+  };
+  const { provider } = setup([], { listing, state: fakeState() });
+  const devInfos = await provider.forProfile('dev').provideLanguageModelChatInformation();
+  const prodInfos = await provider.forProfile('prod').provideLanguageModelChatInformation();
+  assert.deepEqual(devInfos.map((i) => [i.id, i.name, i.detail]), [['dev/databricks-claude-opus-4-5', 'databricks-claude-opus-4-5', '[dev] - DBX']]);
+  assert.deepEqual(prodInfos.map((i) => [i.id, i.name, i.detail]), [['prod/databricks-claude-haiku-4-5', 'databricks-claude-haiku-4-5', '[prod] - DBX']]);
   assert.deepEqual(await provider.forProfile('missing').provideLanguageModelChatInformation(), []);
 });

@@ -662,10 +662,22 @@ func runConfigureVSCode(ctx context.Context, args []string, streams IO) int {
 	if len(backups) > 0 {
 		saveRevert(ctx, streams, revertRecord{Kind: revertVSCode, VSCode: backups})
 	}
-	if a.format == "json" {
-		return max(exit, writeJSONExit(streams, targets))
+	ext, extErr := stageVSCodeDatabricksExtension(ctx)
+	if extErr != nil {
+		exit = ExitRuntime
 	}
-	formatVSCodeText(streams.Out, targets)
+	if a.format == "json" {
+		payload := struct {
+			Targets   []vscodeTarget          `json:"targets"`
+			Extension *vscode.ExtensionResult `json:"extension,omitempty"`
+			Error     string                  `json:"error,omitempty"`
+		}{Targets: targets, Extension: ext}
+		if extErr != nil {
+			payload.Error = extErr.Error()
+		}
+		return max(exit, writeJSONExit(streams, payload))
+	}
+	formatVSCodeText(streams.Out, targets, ext, extErr)
 	return exit
 }
 
@@ -743,7 +755,7 @@ func planVSCode(loc vscode.Location, desired *vscode.Desired, apply bool) vscode
 	return t
 }
 
-func formatVSCodeText(w io.Writer, targets []vscodeTarget) {
+func formatVSCodeText(w io.Writer, targets []vscodeTarget, ext *vscode.ExtensionResult, extErr error) {
 	for _, t := range targets {
 		fmt.Fprintln(w, truncate80(fmt.Sprintf("%-16s exists=%-5t %s", t.Edition, t.Exists, t.Path), 80))
 		for _, e := range t.Edits {
@@ -755,6 +767,18 @@ func formatVSCodeText(w io.Writer, targets []vscodeTarget) {
 		if t.Error != "" {
 			fmt.Fprintln(w, truncate80("  error: "+t.Error, 80))
 		}
+	}
+	if ext != nil {
+		fmt.Fprintf(w, "extension %-36s profiles=%d stage=%s\n", ext.ID, len(ext.Profiles), ext.StageDir)
+		for _, p := range ext.Profiles {
+			fmt.Fprintf(w, "  tab: %s\n", vscode.ProfileTabLabel(p))
+		}
+		for _, link := range ext.Linked {
+			fmt.Fprintf(w, "  linked: %s\n", link)
+		}
+	}
+	if extErr != nil {
+		fmt.Fprintf(w, "  extension error: %v\n", extErr)
 	}
 }
 

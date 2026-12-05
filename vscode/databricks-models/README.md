@@ -10,8 +10,9 @@ on top (built from the profiles the harness lists; more than three fold into a "
 collapsible section per enabled profile with its models (name, wire, context window, tool calling and vision badges).
 The status-bar item reads "Databricks: N profiles" and opens that tab.
 
-The chat picker lists the models of every enabled profile. Each entry is named `<model>`, has the id
-`<profile>/<model id>` and sends its requests to its own profile's proxy base. Model rows from
+The chat picker lists the models of every enabled profile in its own `[<PROFILE>] - DBX` tab. Each entry is named
+with the full `<model_id>` (e.g. `databricks-claude-opus-4-5`), has the internal id `<profile>/<model_id>` and sends its
+requests to its own profile's proxy base. Model rows from
 `configure vscode --models` carry the unified typed keys (`provider`, `profile`, `host`, `model_id`, `wire`, `state`,
 `valid`). Ready chat models are listed unless hidden by picker drops, "(AI Gateway)" marks, or an explicit failed
 probe (`claude-code opencode catalog check --all --profile <name>` probes a profile). Antigravity's own model selector
@@ -20,6 +21,6 @@ kept in VS Code's global state under `databricksModels.enabledProfiles` (default
 
 `claude-code configure vscode` links this extension into VS Code. It stages a copy under
 `~/.claude/state/harness/vscode/databricks-models/` whose `package.json` declares one chat vendor per signed-in
-Databricks profile, titled `[<PROFILE>] Databricks`, so the Language Models view shows one tab per profile; the other
+Databricks profile, titled `[<PROFILE>] - DBX`, so the Language Models view shows one separated tab per profile; the other
 files link back to this folder. VS Code reads vendors only from the manifest, so rerun `configure vscode` after adding
 or removing a profile. VS Code needs a full quit (not a window reload) to pick up a new build.

@@ -202,7 +202,7 @@ flowchart TB
   L_main_slim -->|2| L_core
   L_main_slim -->|1| L_platform
   L_main -->|1| L_cli
-  L_cli -->|23| L_ops
+  L_cli -->|24| L_ops
   L_cli -->|26| L_flow
   L_cli -->|14| L_dispatch
   L_cli -->|12| L_driver
@@ -220,7 +220,7 @@ flowchart TB
   L_ops -->|4| L_observe
   L_ops -->|8| L_store
   L_ops -->|39| L_core
-  L_ops -->|39| L_platform
+  L_ops -->|40| L_platform
   L_hooks -->|3| L_flow
   L_hooks -->|7| L_tools
   L_hooks -->|1| L_observe
