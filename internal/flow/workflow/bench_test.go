@@ -2,6 +2,7 @@ package workflow_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 
@@ -86,6 +87,27 @@ func BenchmarkStreamTextOnly(b *testing.B) {
 		}
 		if _, err := stream.Wait(); err != nil {
 			b.Fatalf("RunStream: %v", err)
+		}
+	}
+}
+
+func BenchmarkFailFastCancel(b *testing.B) {
+	doc, h := workflow.Parallel("bench-ff", workflow.ParallelFailFast,
+		workflow.Step{Key: "fail", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			return nil, errors.New("boom")
+		}},
+		workflow.Step{Key: "wait", Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}},
+	)
+	eng := &workflow.Engine{Builtins: h, Concurrency: 2, ParallelPolicy: workflow.ParallelFailFast}
+	ctx := b.Context()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, err := eng.Run(ctx, doc, nil, nil); err == nil {
+			b.Fatal("expected fail-fast error")
 		}
 	}
 }

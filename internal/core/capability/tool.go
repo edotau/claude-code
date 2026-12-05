@@ -36,12 +36,27 @@ type PromptCaller interface {
 	Prompt(ctx context.Context, systemPrompt, input string) (string, error)
 }
 
+// StreamingPromptCaller extends PromptCaller with incremental text delta callbacks.
+type StreamingPromptCaller interface {
+	PromptCaller
+	PromptStream(ctx context.Context, systemPrompt, input string, onDelta func(string)) (string, error)
+}
+
 // HandlerCapabilities bundles the LLM, tools, and memory handles injected into custom handlers.
+// Memory is the single source of truth; call WorkingMemory() to access session-scoped writes when supported.
 type HandlerCapabilities struct {
-	LLM     PromptCaller
-	Tools   ToolInvoker
-	Memory  memo.Store
-	Working memo.WorkingStore
+	LLM    PromptCaller
+	Tools  ToolInvoker
+	Memory memo.Store
+}
+
+// WorkingMemory returns the injected Memory store as a memo.WorkingStore when supported; nil-safe on c.
+func (c *HandlerCapabilities) WorkingMemory() (memo.WorkingStore, bool) {
+	if c == nil || c.Memory == nil {
+		return nil, false
+	}
+	ws, ok := c.Memory.(memo.WorkingStore)
+	return ws, ok
 }
 
 // HandlerFunc is a composable custom handler receiving input and structured runtime capabilities.

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
@@ -43,7 +44,7 @@ func NewWorkflowVerb(gb GraphBackend) Verb {
 
 var workflowValueFlags = []string{
 	"format", "var", "workdir", "concurrency", "mode", "compare", "max-iter", "until",
-	"timeout", "buffer-size", "session",
+	"timeout", "buffer-size", "session", "parallel-policy",
 }
 
 func runWorkflow(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
@@ -163,15 +164,16 @@ func inspectWorkflowDoc(doc *skilldoc.Doc, builtins map[string]workflow.Handler)
 }
 
 type workflowRunOpts struct {
-	workdir     string
-	concurrency int
-	maxIter     int
-	until       string
-	format      string
-	timeout     time.Duration
-	textOnly    bool
-	bufferSize  int
-	session     string
+	workdir        string
+	concurrency    int
+	maxIter        int
+	until          string
+	format         string
+	timeout        time.Duration
+	textOnly       bool
+	bufferSize     int
+	session        string
+	parallelPolicy string
 }
 
 func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
@@ -187,22 +189,15 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.BoolVar(&opts.textOnly, "text-only", false, "omit verbose payloads and tool events in --format stream")
 	fs.IntVar(&opts.bufferSize, "buffer-size", 64, "stream event channel buffer size")
 	fs.StringVar(&opts.session, "session", "", "optional persistent working-memory session ID")
+	fs.StringVar(&opts.parallelPolicy, "parallel-policy", "all", "parallel failure policy (all|fail_fast|best_effort)")
 	var rawVars multiStringFlag
 	fs.Var(&rawVars, "var", "input variable as key=value (repeatable; JSON literals parsed)")
 	pos, code := parseFlags(fs, args, streams, printWorkflowUsage)
 	if code != -1 {
 		return code
 	}
-	if len(pos) != 1 {
-		fmt.Fprintln(streams.Err, "Usage: claude-code workflow run <skill|path> [--var k=v]... [--max-iter N] [--until EXPR] [--format text|tree|json|stream]")
-		return ExitUsage
-	}
-	if opts.format != "text" && opts.format != "tree" && opts.format != "json" && opts.format != "stream" {
-		fmt.Fprintf(streams.Err, "claude-code workflow run: unsupported --format %q (want text|tree|json|stream)\n", opts.format)
-		return ExitUsage
-	}
-	if strings.TrimSpace(opts.until) != "" && opts.maxIter <= 1 {
-		opts.maxIter = 3
+	if code := validateWorkflowRunArgs(pos, &opts, streams); code != -1 {
+		return code
 	}
 	doc, err := loadWorkflowDoc(pos[0])
 	if err != nil {
@@ -213,6 +208,27 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 		return failRuntime(streams, "workflow run", err)
 	}
 	return executeWorkflowDoc(ctx, gb, doc, vars, opts, streams)
+}
+
+func validateWorkflowRunArgs(pos []string, opts *workflowRunOpts, streams IO) int {
+	if len(pos) != 1 {
+		fmt.Fprintln(streams.Err, "Usage: claude-code workflow run <skill|path> [--var k=v]... [--max-iter N] [--until EXPR] [--format text|tree|json|stream]")
+		return ExitUsage
+	}
+	if opts.format != "text" && opts.format != "tree" && opts.format != "json" && opts.format != "stream" {
+		fmt.Fprintf(streams.Err, "claude-code workflow run: unsupported --format %q (want text|tree|json|stream)\n", opts.format)
+		return ExitUsage
+	}
+	switch workflow.ParallelPolicy(opts.parallelPolicy) {
+	case "", workflow.ParallelAllMustPass, workflow.ParallelFailFast, workflow.ParallelBestEffort:
+	default:
+		fmt.Fprintf(streams.Err, "claude-code workflow run: unsupported --parallel-policy %q (want all|fail_fast|best_effort)\n", opts.parallelPolicy)
+		return ExitUsage
+	}
+	if strings.TrimSpace(opts.until) != "" && opts.maxIter <= 1 {
+		opts.maxIter = 3
+	}
+	return -1
 }
 
 func executeWorkflowDoc(
@@ -228,14 +244,15 @@ func executeWorkflowDoc(
 		ctx = workflow.WithSession(ctx, opts.session)
 	}
 	eng := &workflow.Engine{
-		Base:        subagents.LaunchSpec{Workdir: workdir},
-		Concurrency: opts.concurrency,
-		Timeout:     opts.timeout,
-		Memory:      sharedMem,
-		Tools:       sharedToolRegistry(),
-		Resolve:     cliRouteResolver,
-		Builtins:    defaultWorkflowBuiltins(gb).Handlers(),
-		Load:        func(_ context.Context, name string) (*skilldoc.Doc, error) { return loadWorkflowDoc(name) },
+		Base:           subagents.LaunchSpec{Workdir: workdir},
+		Concurrency:    opts.concurrency,
+		ParallelPolicy: workflow.ParallelPolicy(opts.parallelPolicy),
+		Timeout:        opts.timeout,
+		Memory:         sharedMem,
+		Tools:          sharedToolRegistry(),
+		Resolve:        cliRouteResolver,
+		Builtins:       defaultWorkflowBuiltins(gb).Handlers(),
+		Load:           func(_ context.Context, name string) (*skilldoc.Doc, error) { return loadWorkflowDoc(name) },
 	}
 	if opts.maxIter > 1 {
 		return executeWorkflowLoop(ctx, eng, doc, vars, stepExec, opts, streams)
@@ -296,8 +313,14 @@ func (e *cliStepExecutor) RunStepStream(
 		spec.Env = append(os.Environ(), dispatchIDEnv+"="+string(spec.Trace.Dispatch))
 	}
 	var sink dispatchexec.Sink
+	var finished atomic.Bool
+	defer finished.Store(true)
 	if onMsg != nil {
-		sink = func(env event.StreamEnvelope) { onMsg(env.StreamMsg) }
+		sink = func(env event.StreamEnvelope) {
+			if !finished.Load() {
+				onMsg(env.StreamMsg)
+			}
+		}
 	}
 	res, err := dispatchexec.New(dispatchDir(), reg, sink).WithPrepare(prepareDispatchHop).Run(
 		ctx, spec, []route.Resolved{spec.Route},

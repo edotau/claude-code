@@ -99,9 +99,19 @@ type Stream struct {
 func (s *Stream) Chunks() <-chan StreamEvent { return s.ch }
 
 // Wait blocks until the workflow finishes and returns its final RunReport and error.
+// Safe even if the caller did not drain Chunks(): remaining buffered events are discarded cleanly.
 func (s *Stream) Wait() (RunReport, error) {
-	<-s.done
-	return s.report, s.err
+	for {
+		select {
+		case <-s.done:
+			return s.report, s.err
+		case _, ok := <-s.ch:
+			if !ok {
+				<-s.done
+				return s.report, s.err
+			}
+		}
+	}
 }
 
 // Cancel stops the underlying workflow run.
@@ -120,9 +130,19 @@ type LoopStream struct {
 func (s *LoopStream) Chunks() <-chan StreamEvent { return s.ch }
 
 // Wait blocks until the loop finishes and returns its final LoopReport and error.
+// Safe even if the caller did not drain Chunks(): remaining buffered events are discarded cleanly.
 func (s *LoopStream) Wait() (LoopReport, error) {
-	<-s.done
-	return s.report, s.err
+	for {
+		select {
+		case <-s.done:
+			return s.report, s.err
+		case _, ok := <-s.ch:
+			if !ok {
+				<-s.done
+				return s.report, s.err
+			}
+		}
+	}
 }
 
 // Cancel stops the underlying loop execution.

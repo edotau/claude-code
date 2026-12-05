@@ -83,7 +83,8 @@ func (r *execution) include(ctx context.Context, st skilldoc.Stage) StageReport 
 	}
 	base := r.base
 	base.Trace = childTrace(base.Trace, st.Key)
-	report, err := r.engine.runDoc(ctx, doc, inputs, base, r.exec, r.stack, nextPath, nextDepth, r.schemas)
+	subCtx, finishSession := r.forkSessionScope(ctx, "inc-"+st.Key)
+	report, err := r.engine.runDoc(subCtx, doc, inputs, base, r.exec, r.stack, nextPath, nextDepth, r.schemas)
 	result := StageReport{Key: st.Key, Status: report.Status, Output: report.Outputs, Included: &report}
 	if err != nil {
 		var existing *SubWorkflowError
@@ -105,6 +106,7 @@ func (r *execution) include(ctx context.Context, st skilldoc.Stage) StageReport 
 	if result.Status == status.WorkPassed {
 		result = r.checkOutput(ctx, st, result)
 	}
+	finishSession(result.Status == status.WorkPassed && !result.NotRun)
 	return result
 }
 

@@ -2,10 +2,12 @@ package bank
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
@@ -28,21 +30,32 @@ type candidate struct {
 	scope int // summed scope weights: repo 2, project 2, keyword 1
 }
 
-// Recall fuses keyword, code-link, scope and recency rankings; it reads only, so it is safe on the prompt path.
+type lexRow struct {
+	path    string
+	snippet string
+}
+
+type linkRow struct {
+	doc    string
+	kind   string
+	target string
+	line   int
+}
+
+type scopeRow struct {
+	doc  string
+	kind string
+}
+
+// Recall fuses keyword, code-link, scope and recency rankings in parallel; read-only and safe on the prompt path.
 func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.RecallResult, error) {
 	res := memo.RecallResult{Request: req}
 	terms := queryTerms(req)
-	cands := map[string]*candidate{}
-	lex, err := s.lexical(ctx, terms, cands)
+	lexRows, linkRows, scopeRows, err := s.gatherRecallSignals(ctx, req, terms)
 	if err != nil {
 		return res, err
 	}
-	if err := s.byLinks(ctx, req, cands); err != nil {
-		return res, err
-	}
-	if err := s.byScopes(ctx, req, terms, cands); err != nil {
-		return res, err
-	}
+	cands, lex := mergeRecallSignals(lexRows, linkRows, scopeRows, len(terms) == 0)
 	dropped, err := s.finish(ctx, req, cands)
 	if err != nil {
 		return res, err
@@ -53,6 +66,52 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 	res.Hits = fuse(cands, lex, req.Weights.Effective())
 	applyRecallBudget(&res, req)
 	return res, nil
+}
+
+func (s *Store) gatherRecallSignals(
+	ctx context.Context, req memo.RecallRequest, terms []string,
+) ([]lexRow, []linkRow, []scopeRow, error) {
+	var (
+		wg        sync.WaitGroup
+		lexRows   []lexRow
+		linkRows  []linkRow
+		scopeRows []scopeRow
+		lexErr    error
+		linkErr   error
+		scopeErr  error
+	)
+	wg.Add(3)
+	go func() { defer wg.Done(); lexRows, lexErr = s.lexical(ctx, terms) }()
+	go func() { defer wg.Done(); linkRows, linkErr = s.byLinks(ctx, req) }()
+	go func() { defer wg.Done(); scopeRows, scopeErr = s.byScopes(ctx, req, terms) }()
+	wg.Wait()
+	return lexRows, linkRows, scopeRows, errors.Join(lexErr, linkErr, scopeErr)
+}
+
+func mergeRecallSignals(
+	lexRows []lexRow, linkRows []linkRow, scopeRows []scopeRow, noTerms bool,
+) (map[string]*candidate, []string) {
+	cands := map[string]*candidate{}
+	lex := make([]string, 0, len(lexRows))
+	for _, r := range lexRows {
+		get(cands, r.path).hit.Snippet = r.snippet
+		lex = append(lex, r.path)
+	}
+	weight := map[string]int{"sym": 3, "file": 2, "pkg": 1}
+	for _, r := range linkRows {
+		c := get(cands, r.doc)
+		c.graph += weight[r.kind]
+		c.hit.MatchedLinks = append(c.hit.MatchedLinks,
+			memo.LinkRef{Kind: memo.LinkKind(r.kind), Target: r.target, SourceDoc: memo.DocID(r.doc), Line: r.line})
+	}
+	for _, r := range scopeRows {
+		if r.kind == "keyword" {
+			get(cands, r.doc).scope++
+		} else if _, found := cands[r.doc]; found || noTerms {
+			get(cands, r.doc).scope += 2
+		}
+	}
+	return cands, lex
 }
 
 // applyRecallBudget enforces Limit, MaxBytes, and MaxTokens (~4 chars/token) on res.Hits.
@@ -89,8 +148,8 @@ func queryTerms(req memo.RecallRequest) []string {
 	return out
 }
 
-// lexical runs the BM25 query (name x3, description x2, body x1) and returns the paths in rank order.
-func (s *Store) lexical(ctx context.Context, terms []string, cands map[string]*candidate) ([]string, error) {
+// lexical runs the BM25 query (name x3, description x2, body x1) and returns paths+snippets in rank order.
+func (s *Store) lexical(ctx context.Context, terms []string) ([]lexRow, error) {
 	if len(terms) == 0 {
 		return nil, nil
 	}
@@ -105,16 +164,15 @@ func (s *Store) lexical(ctx context.Context, terms []string, cands map[string]*c
 		return nil, fmt.Errorf("bank: keyword recall: %w", err)
 	}
 	defer rows.Close()
-	var order []string
+	var out []lexRow
 	for rows.Next() {
 		var p, snip string
 		if err := rows.Scan(&p, &snip); err != nil {
 			return nil, err
 		}
-		get(cands, p).hit.Snippet = strings.Join(strings.Fields(snip), " ")
-		order = append(order, p)
+		out = append(out, lexRow{path: p, snippet: strings.Join(strings.Fields(snip), " ")})
 	}
-	return order, rows.Err()
+	return out, rows.Err()
 }
 
 // get returns the candidate for a path, creating it on first use.
@@ -153,11 +211,11 @@ func codeRefs(req memo.RecallRequest) []string {
 	return out
 }
 
-// byLinks scores notes that cite the code being touched; a symbol counts more than a file, a file more than a package.
-func (s *Store) byLinks(ctx context.Context, req memo.RecallRequest, cands map[string]*candidate) error {
+// byLinks loads link rows for notes citing the active code; a symbol counts more than a file, a file more than a pkg.
+func (s *Store) byLinks(ctx context.Context, req memo.RecallRequest) ([]linkRow, error) {
 	refs := codeRefs(req)
 	if len(refs) == 0 {
-		return nil
+		return nil, nil
 	}
 	var clauses []string
 	args := make([]any, 0, len(refs)*2)
@@ -170,34 +228,30 @@ func (s *Store) byLinks(ctx context.Context, req memo.RecallRequest, cands map[s
 		args = append(args, kind, target)
 	}
 	if len(clauses) == 0 {
-		return nil
+		return nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT doc, kind, target, line FROM links WHERE `+
 		strings.Join(clauses, " OR "), args...)
 	if err != nil {
-		return fmt.Errorf("bank: code-link recall: %w", err)
+		return nil, fmt.Errorf("bank: code-link recall: %w", err)
 	}
 	defer rows.Close()
-	weight := map[string]int{"sym": 3, "file": 2, "pkg": 1}
+	var out []linkRow
 	for rows.Next() {
-		var doc, kind, target string
-		var line int
-		if err := rows.Scan(&doc, &kind, &target, &line); err != nil {
-			return err
+		var r linkRow
+		if err := rows.Scan(&r.doc, &r.kind, &r.target, &r.line); err != nil {
+			return nil, err
 		}
-		c := get(cands, doc)
-		c.graph += weight[kind]
-		c.hit.MatchedLinks = append(c.hit.MatchedLinks,
-			memo.LinkRef{Kind: memo.LinkKind(kind), Target: target, SourceDoc: memo.DocID(doc), Line: line})
+		out = append(out, r)
 	}
-	return rows.Err()
+	return out, rows.Err()
 }
 
 // marks returns n comma-separated SQL placeholders.
 func marks(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
 
-// byScopes scores notes scoped to the active repo or project, or tagged with a query term.
-func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []string, cands map[string]*candidate) error {
+// byScopes loads scope rows for notes scoped to the active repo or project, or tagged with a query term.
+func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []string) ([]scopeRow, error) {
 	var clauses []string
 	var args []any
 	if req.Repo != "" {
@@ -215,26 +269,23 @@ func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []st
 		}
 	}
 	if len(clauses) == 0 {
-		return nil
+		return nil, nil
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT doc, scope_kind FROM doc_scopes WHERE `+
 		strings.Join(clauses, " OR "), args...)
 	if err != nil {
-		return fmt.Errorf("bank: scope recall: %w", err)
+		return nil, fmt.Errorf("bank: scope recall: %w", err)
 	}
 	defer rows.Close()
+	var out []scopeRow
 	for rows.Next() {
-		var doc, kind string
-		if err := rows.Scan(&doc, &kind); err != nil {
-			return err
+		var r scopeRow
+		if err := rows.Scan(&r.doc, &r.kind); err != nil {
+			return nil, err
 		}
-		if kind == "keyword" {
-			get(cands, doc).scope++
-		} else if _, found := cands[doc]; found || len(terms) == 0 {
-			get(cands, doc).scope += 2 // repo or project alone lists a note only when there is no query to rank by
-		}
+		out = append(out, r)
 	}
-	return rows.Err()
+	return out, rows.Err()
 }
 
 // finish fills each candidate's name, description and age, and drops other repos' notes and, unless asked, stale ones.

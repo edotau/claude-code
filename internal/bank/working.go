@@ -17,30 +17,43 @@ import (
 	"github.com/edotau/claude-code/internal/store/statefile"
 )
 
+// ErrEmptySessionID is returned when Remember is called without an explicit session ID.
+var ErrEmptySessionID = errors.New("bank: working memory requires a non-empty session_id")
+
+// Compile-time contract verification for WorkingMemory.
+var _ memo.SessionForker = (*WorkingMemory)(nil)
+
 // WorkingMemory wraps an optional read-only persistent memo.Store with session-scoped working memory.
-// When sessionDir is empty entries stay purely in memory; otherwise entries append to <sessionDir>/<id>.jsonl.
+// Forked child sessions read ancestor entries plus their own writes and commit cleanly on pass.
 type WorkingMemory struct {
 	mu         sync.RWMutex
 	base       memo.Store
 	sessionDir string
 	sessions   map[string][]memo.Entry
+	parents    map[string]string
 	loaded     map[string]bool
+	loadLocks  map[string]*sync.Mutex
 	seq        uint64
 }
 
-// NewWorkingMemory constructs a memo.WorkingStore over an optional read-only base store.
+// NewWorkingMemory constructs a memo.SessionForker over an optional read-only base store.
 func NewWorkingMemory(base memo.Store, sessionDir string) *WorkingMemory {
 	return &WorkingMemory{
 		base:       base,
 		sessionDir: strings.TrimSpace(sessionDir),
 		sessions:   make(map[string][]memo.Entry),
+		parents:    make(map[string]string),
 		loaded:     make(map[string]bool),
+		loadLocks:  make(map[string]*sync.Mutex),
 	}
 }
 
 // Remember records a working-memory entry for sessionID, optionally appending to disk when sessionDir is configured.
 func (w *WorkingMemory) Remember(_ context.Context, sessionID string, entry memo.Entry) error {
-	sid := normalizeSessionID(sessionID)
+	sid, ok := normalizeSessionID(sessionID)
+	if !ok {
+		return ErrEmptySessionID
+	}
 	now := time.Now().UTC()
 	w.mu.Lock()
 	w.seq++
@@ -69,12 +82,57 @@ func (w *WorkingMemory) Remember(_ context.Context, sessionID string, entry memo
 	return nil
 }
 
+// ForkSession creates a copy-on-write child session overlay reading parentID plus its own writes.
+func (w *WorkingMemory) ForkSession(parentID, childID string) error {
+	parent, okP := normalizeSessionID(parentID)
+	child, okC := normalizeSessionID(childID)
+	if !okP || !okC {
+		return ErrEmptySessionID
+	}
+	if parent == child {
+		return fmt.Errorf("bank: cannot fork session %q onto itself", child)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for cur := parent; cur != ""; cur = w.parents[cur] {
+		if cur == child {
+			return fmt.Errorf("bank: session fork cycle %q -> %q", parent, child)
+		}
+	}
+	w.parents[child] = parent
+	return nil
+}
+
+// CommitSession merges entries recorded in childID into parentID and clears childID.
+func (w *WorkingMemory) CommitSession(ctx context.Context, childID, parentID string) error {
+	child, okC := normalizeSessionID(childID)
+	parent, okP := normalizeSessionID(parentID)
+	if !okC || !okP {
+		return ErrEmptySessionID
+	}
+	entries, err := w.loadOwnSession(child)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := w.Remember(ctx, parent, entry); err != nil {
+			return err
+		}
+	}
+	return w.ClearSession(ctx, child)
+}
+
 // ClearSession removes all working-memory entries for sessionID from memory and disk (if persisted).
 func (w *WorkingMemory) ClearSession(_ context.Context, sessionID string) error {
-	sid := normalizeSessionID(sessionID)
+	sid, ok := normalizeSessionID(sessionID)
+	if !ok {
+		return nil
+	}
 	w.mu.Lock()
 	delete(w.sessions, sid)
+	delete(w.parents, sid)
 	delete(w.loaded, sid)
+	delete(w.loadLocks, sid)
 	file := w.sessionFile(sid)
 	w.mu.Unlock()
 	if file != "" {
@@ -101,7 +159,7 @@ func (w *WorkingMemory) CheckStale(ctx context.Context, resolver graph.Resolver,
 	return w.base.CheckStale(ctx, resolver, root)
 }
 
-// Recall blends persistent bank hits with session-scoped working entries under req.Weights.Effective().Session.
+// Recall blends persistent bank hits with session-scoped (and ancestor) working entries under Weights.Session.
 func (w *WorkingMemory) Recall(ctx context.Context, req memo.RecallRequest) (memo.RecallResult, error) {
 	res := memo.RecallResult{Request: req}
 	var merged []memo.RecallHit
@@ -118,8 +176,8 @@ func (w *WorkingMemory) Recall(ctx context.Context, req memo.RecallRequest) (mem
 		res.Notes = append(res.Notes, baseRes.Notes...)
 		merged = append(merged, baseRes.Hits...)
 	}
-	if req.SessionID != "" {
-		entries, err := w.loadSession(req.SessionID)
+	if sid, ok := normalizeSessionID(req.SessionID); ok && req.Weights.Effective().Session > 0 {
+		entries, err := w.loadSessionChain(sid)
 		if err != nil {
 			return res, err
 		}
@@ -131,16 +189,53 @@ func (w *WorkingMemory) Recall(ctx context.Context, req memo.RecallRequest) (mem
 	return res, nil
 }
 
-func (w *WorkingMemory) loadSession(sessionID string) ([]memo.Entry, error) {
-	sid := normalizeSessionID(sessionID)
+func (w *WorkingMemory) loadSessionChain(sid string) ([]memo.Entry, error) {
 	w.mu.RLock()
-	entries := append([]memo.Entry(nil), w.sessions[sid]...)
+	var chain []string
+	seen := map[string]bool{}
+	for cur := sid; cur != "" && !seen[cur]; cur = w.parents[cur] {
+		seen[cur] = true
+		chain = append(chain, cur)
+	}
+	w.mu.RUnlock()
+	// Append oldest ancestor first so child entries appear newest and take precedence.
+	var combined []memo.Entry
+	seenID := map[memo.EntryID]bool{}
+	for i := len(chain) - 1; i >= 0; i-- {
+		part, err := w.loadOwnSession(chain[i])
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range part {
+			if e.ID != "" && seenID[e.ID] {
+				continue
+			}
+			seenID[e.ID] = true
+			combined = append(combined, e)
+		}
+	}
+	return combined, nil
+}
+
+func (w *WorkingMemory) loadOwnSession(sid string) ([]memo.Entry, error) {
+	w.mu.RLock()
 	alreadyLoaded := w.loaded[sid]
+	entries := append([]memo.Entry(nil), w.sessions[sid]...)
 	file := w.sessionFile(sid)
 	w.mu.RUnlock()
 	if alreadyLoaded || file == "" {
 		return entries, nil
 	}
+	lock := w.sessionLoadLock(sid)
+	lock.Lock()
+	defer lock.Unlock()
+	w.mu.RLock()
+	if w.loaded[sid] {
+		entries = append([]memo.Entry(nil), w.sessions[sid]...)
+		w.mu.RUnlock()
+		return entries, nil
+	}
+	w.mu.RUnlock()
 	var disk []memo.Entry
 	err := statefile.ScanJSONL(file, func(e memo.Entry) error {
 		disk = append(disk, e)
@@ -160,6 +255,17 @@ func (w *WorkingMemory) loadSession(sessionID string) ([]memo.Entry, error) {
 	return append([]memo.Entry(nil), w.sessions[sid]...), nil
 }
 
+func (w *WorkingMemory) sessionLoadLock(sid string) *sync.Mutex {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	m := w.loadLocks[sid]
+	if m == nil {
+		m = &sync.Mutex{}
+		w.loadLocks[sid] = m
+	}
+	return m
+}
+
 func (w *WorkingMemory) sessionFile(sid string) string {
 	if w.sessionDir == "" {
 		return ""
@@ -167,10 +273,10 @@ func (w *WorkingMemory) sessionFile(sid string) string {
 	return filepath.Join(w.sessionDir, sid+".jsonl")
 }
 
-func normalizeSessionID(id string) string {
+func normalizeSessionID(id string) (string, bool) {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return "default"
+		return "", false
 	}
 	var b strings.Builder
 	for _, r := range id {
@@ -180,7 +286,7 @@ func normalizeSessionID(id string) string {
 			b.WriteByte('_')
 		}
 	}
-	return b.String()
+	return b.String(), true
 }
 
 func rankSessionEntries(entries []memo.Entry, req memo.RecallRequest) []memo.RecallHit {

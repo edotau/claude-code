@@ -18,6 +18,7 @@ type ParallelPolicy string
 
 const (
 	ParallelAllMustPass ParallelPolicy = "all"
+	ParallelFailFast    ParallelPolicy = "fail_fast"
 	ParallelBestEffort  ParallelPolicy = "best_effort"
 )
 

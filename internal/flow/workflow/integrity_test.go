@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
@@ -400,5 +401,85 @@ func verifyStreamRollupAndStageTimeout(t *testing.T) {
 	})
 	if _, err := (&workflow.Engine{Builtins: hh}).Run(t.Context(), hangDoc, nil, nil); err == nil {
 		t.Fatal("StageTimeout did not cancel hanging stage")
+	}
+	verifyFailFastForksAndWaitDrain(t)
+}
+
+func verifyFailFastForksAndWaitDrain(t *testing.T) {
+	t.Helper()
+	var nilCaps *capability.HandlerCapabilities
+	if ws, ok := nilCaps.WorkingMemory(); ok || ws != nil {
+		t.Fatalf("nil HandlerCapabilities.WorkingMemory() = (%v, %v)", ws, ok)
+	}
+	started, siblingCanceled := make(chan struct{}), make(chan struct{})
+	doc, h := workflow.Parallel("ff", workflow.ParallelFailFast,
+		workflow.Step{Key: "slow", Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			close(started)
+			<-ctx.Done()
+			close(siblingCanceled)
+			return nil, ctx.Err()
+		}},
+		workflow.Step{Key: "boom", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			<-started
+			return nil, errors.New("fatal branch error")
+		}},
+	)
+	eng := &workflow.Engine{Builtins: h, Concurrency: 2, ParallelPolicy: workflow.ParallelFailFast}
+	if _, err := eng.Run(t.Context(), doc, nil, nil); err == nil {
+		t.Fatal("ParallelFailFast run succeeded, want error")
+	}
+	<-siblingCanceled
+	// Wait() without draining Chunks() on a tiny buffer=1 must never deadlock.
+	sDoc, sh := workflow.Sequential("drain",
+		workflow.Step{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			return map[string]any{"a": 1}, nil
+		}},
+		workflow.Step{Key: "s2", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			return map[string]any{"b": 2}, nil
+		}},
+	)
+	rep, err := (&workflow.Engine{Builtins: sh}).RunStream(t.Context(), sDoc, nil, nil, workflow.WithBufferSize(1)).Wait()
+	if err != nil || rep.Status != status.WorkPassed {
+		t.Fatalf("undrained RunStream.Wait = (%+v, %v)", rep, err)
+	}
+	verifyFanOutSessionForking(t)
+}
+
+func verifyFanOutSessionForking(t *testing.T) {
+	t.Helper()
+	wm := bank.NewWorkingMemory(nil, "")
+	fanDoc := &skilldoc.Doc{
+		Name: "fan-mem",
+		Stages: []skilldoc.Stage{{
+			Key: "fan", Kind: skilldoc.StageFanOut, ReadOnly: true, Over: "inputs.items",
+			Steps: []skilldoc.Stage{{Key: "w", Kind: skilldoc.StageBuiltin, Use: "work", AutoMemory: true}},
+		}},
+	}
+	eng := &workflow.Engine{
+		Base:       subagents.LaunchSpec{Workdir: t.TempDir()},
+		Memory:     wm,
+		AutoMemory: true,
+		Builtins: map[string]workflow.Handler{
+			"work": func(ctx context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
+				item := vars["item"].(workflow.Slice)
+				marker := "alpha"
+				if item.Key == "bad" {
+					marker = "beta"
+				}
+				_ = workflow.WorkingMemoryFromContext(ctx).Remember(ctx, workflow.SessionFromContext(ctx),
+					memo.Entry{Title: item.Key, Body: marker + "token"})
+				if item.Key == "bad" {
+					return nil, errors.New("branch failed")
+				}
+				return map[string]any{"ok": item.Key}, nil
+			},
+		},
+	}
+	ctx := workflow.WithSession(t.Context(), "parent-fan")
+	_, _ = eng.Run(ctx, fanDoc, workflow.Vars{"items": []workflow.Slice{{Key: "good"}, {Key: "bad"}}}, nil)
+	goodHits, _ := wm.Recall(ctx, memo.RecallRequest{Query: "alphatoken", SessionID: "parent-fan"})
+	badHits, _ := wm.Recall(ctx, memo.RecallRequest{Query: "betatoken", SessionID: "parent-fan"})
+	if len(goodHits.Hits) == 0 || len(badHits.Hits) != 0 {
+		t.Fatalf("fan-out COW commit/discard mismatch: good=%d bad=%d", len(goodHits.Hits), len(badHits.Hits))
 	}
 }

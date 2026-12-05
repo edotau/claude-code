@@ -252,13 +252,19 @@ func (t RememberTool) Call(ctx context.Context, args map[string]any) (map[string
 			Code: capability.ErrUnavailable, Tool: ToolNameRemember, Message: "no working memory store in context",
 		}
 	}
+	if strings.TrimSpace(in.SessionID) == "" {
+		return nil, &capability.ToolError{
+			Code: capability.ErrInvalidArgs, Tool: ToolNameRemember, Message: "missing required argument 'session_id'",
+		}
+	}
 	entry := memo.Entry{
 		Title: in.Title, Body: in.Body, Path: in.Path, Tags: in.Tags, Kind: memo.EntryKind(in.Kind),
 	}
 	if err := ws.Remember(ctx, in.SessionID, entry); err != nil {
 		return nil, bankToolErr(ToolNameRemember, err)
 	}
-	return map[string]any{"remembered": true, "session_id": normalizeSessionID(in.SessionID)}, nil
+	sid, _ := normalizeSessionID(in.SessionID)
+	return map[string]any{"remembered": true, "session_id": sid}, nil
 }
 
 func callWithStore(

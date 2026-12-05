@@ -37,22 +37,23 @@ var (
 
 // Engine dependencies are explicit. PostOrder computes directory hooks; Load resolves includes.
 type Engine struct {
-	Base         subagents.LaunchSpec
-	Concurrency  int
-	Timeout      time.Duration
-	StageTimeout time.Duration
-	MaxDepth     int
-	AutoMemory   bool
-	Memory       memo.Store
-	Tools        capability.ToolInvoker
-	OnEvent      func(StreamEvent)
-	Resolve      func(context.Context, route.Overlay) (route.Resolved, error)
-	Load         func(context.Context, string) (*skilldoc.Doc, error)
-	Builtins     map[string]Handler
-	Gate         Handler
-	PostOrder    func(context.Context, skilldoc.Stage, Vars) ([]Slice, error)
-	Check        func(context.Context, skilldoc.Stage, any) ([]subagents.Check, error)
-	Template     func(context.Context, skilldoc.Stage, Vars) (string, error)
+	Base           subagents.LaunchSpec
+	Concurrency    int
+	ParallelPolicy ParallelPolicy
+	Timeout        time.Duration
+	StageTimeout   time.Duration
+	MaxDepth       int
+	AutoMemory     bool
+	Memory         memo.Store
+	Tools          capability.ToolInvoker
+	OnEvent        func(StreamEvent)
+	Resolve        func(context.Context, route.Overlay) (route.Resolved, error)
+	Load           func(context.Context, string) (*skilldoc.Doc, error)
+	Builtins       map[string]Handler
+	Gate           Handler
+	PostOrder      func(context.Context, skilldoc.Stage, Vars) ([]Slice, error)
+	Check          func(context.Context, skilldoc.Stage, any) ([]subagents.Check, error)
+	Template       func(context.Context, skilldoc.Stage, Vars) (string, error)
 }
 
 // StageReport preserves every fan-out member and every not-run placeholder in declaration order.
@@ -178,6 +179,12 @@ type enginePromptCaller struct {
 }
 
 func (c enginePromptCaller) Prompt(ctx context.Context, systemPrompt, input string) (string, error) {
+	return c.PromptStream(ctx, systemPrompt, input, nil)
+}
+
+func (c enginePromptCaller) PromptStream(
+	ctx context.Context, systemPrompt, input string, onDelta func(string),
+) (string, error) {
 	spec := c.base
 	spec.SystemPrompt = systemPrompt
 	spec.Prompt = input
@@ -191,7 +198,21 @@ func (c enginePromptCaller) Prompt(ctx context.Context, systemPrompt, input stri
 	if spec.Route.Agent != "" {
 		spec.Trace.Dispatch = dispatchID(spec.Route.Agent)
 	}
-	comp, err := c.exec.RunStep(ctx, spec)
+	var comp subagents.Completion
+	var err error
+	if onDelta != nil {
+		if sse, ok := c.exec.(subagents.StreamStepExecutor); ok {
+			comp, err = sse.RunStepStream(ctx, spec, func(msg subagents.StreamMsg) {
+				if msg.Kind == subagents.StreamText && msg.Text != "" {
+					onDelta(msg.Text)
+				}
+			})
+		} else {
+			comp, err = c.exec.RunStep(ctx, spec)
+		}
+	} else {
+		comp, err = c.exec.RunStep(ctx, spec)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -286,12 +307,14 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 func (r *execution) runReadyQueue(
 	ctx context.Context, deps map[string][]string, remaining map[string]bool, out *RunReport,
 ) bool {
+	runCtx, cancelBranch := context.WithCancelCause(ctx)
+	defer cancelBranch(nil)
 	inFlight := map[string]bool{}
 	doneCh := make(chan stageDone, max(1, len(r.doc.Stages)))
 	limit := max(1, r.engine.Concurrency)
-	earlyExit := false
+	earlyExit, failedFast := false, false
 	for len(remaining) > 0 {
-		if !earlyExit && ctx.Err() == nil {
+		if !earlyExit && !failedFast && runCtx.Err() == nil {
 			for _, idx := range runnable(r.doc.Stages, deps, remaining, inFlight, out.Stages) {
 				if len(inFlight) >= limit {
 					break
@@ -300,7 +323,7 @@ func (r *execution) runReadyQueue(
 				inFlight[st.Key] = true
 				snap := r.snapshotForStage()
 				go func(i int, stage skilldoc.Stage, view *execution) {
-					doneCh <- stageDone{idx: i, rep: view.runStage(ctx, stage)}
+					doneCh <- stageDone{idx: i, rep: view.runStage(runCtx, stage)}
 				}(idx, st, snap)
 			}
 		}
@@ -312,10 +335,20 @@ func (r *execution) runReadyQueue(
 		if errors.Is(ev.rep.Cause, ErrEarlyExit) {
 			earlyExit = true
 			ev.rep.Status, ev.rep.Error, ev.rep.NotRun = status.WorkPassed, "", false
+		} else if r.engine.ParallelPolicy == ParallelFailFast && isHardStageFailure(ev.rep) {
+			failedFast = true
+			cancelBranch(ev.rep.Cause)
 		}
 		r.recordStage(out, ev.idx, ev.rep, remaining)
 	}
 	return earlyExit
+}
+
+func isHardStageFailure(rep StageReport) bool {
+	if rep.Placeholder != "" || rep.Status == status.WorkPassed || rep.Status == status.WorkSkipped || rep.Status == status.WorkBlocked {
+		return false
+	}
+	return true
 }
 
 func (r *execution) snapshotForStage() *execution {

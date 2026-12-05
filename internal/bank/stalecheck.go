@@ -9,6 +9,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
@@ -37,9 +38,15 @@ func (s *Store) CheckStale(ctx context.Context, resolver graph.Resolver, root st
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
-	for _, l := range all {
-		if l.Reason = staleReason(ctx, resolver, root, names, l); l.Reason != "" {
-			l.Ref.Stale, l.Ref.Reason = true, l.Reason
+	reasons, err := parallel.Map(ctx, 4, all, func(c context.Context, l memo.StaleLink) (string, error) {
+		return staleReason(c, resolver, root, names, l), nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i, l := range all {
+		if reasons[i] != "" {
+			l.Reason, l.Ref.Stale, l.Ref.Reason = reasons[i], true, reasons[i]
 			stale = append(stale, l)
 		}
 	}
@@ -48,6 +55,14 @@ func (s *Store) CheckStale(ctx context.Context, resolver graph.Resolver, root st
 
 // MarkStale checks every citation and persists stale flags onto link rows; requires a read-write store.
 func (s *Store) MarkStale(ctx context.Context, resolver graph.Resolver, root string) ([]memo.StaleLink, error) {
+	if err := s.requireWritable(); err != nil {
+		return nil, err
+	}
+	release, err := lockBank(ctx, s.lockPath)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	stale, err := s.CheckStale(ctx, resolver, root)
 	if err != nil {
 		return nil, err

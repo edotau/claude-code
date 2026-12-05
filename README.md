@@ -237,7 +237,7 @@ flowchart TB
   L_driver -->|12| L_platform
   L_tools -->|12| L_store
   L_tools -->|80| L_core
-  L_tools -->|43| L_platform
+  L_tools -->|44| L_platform
   L_proxy -->|6| L_provider
   L_proxy -->|74| L_core
   L_proxy -->|9| L_platform

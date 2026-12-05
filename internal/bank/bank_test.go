@@ -2,10 +2,12 @@ package bank
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -357,6 +359,79 @@ func verifyApplyWeightsAndBankTools(t *testing.T, rw, ro *Store) {
 	staleTool := NewStaleTool(func(context.Context) memo.Store { return ro })
 	if out, err := staleTool.Call(ctx, map[string]any{"repo": "alpha"}); err != nil || out["stale_count"].(int) != 0 {
 		t.Fatalf("StaleTool = (%v, %v)", out, err)
+	}
+	verifyReadOnlyGuardsParallelAndForks(t, ro)
+}
+
+func verifyReadOnlyGuardsParallelAndForks(t *testing.T, ro *Store) {
+	t.Helper()
+	ctx := t.Context()
+	if _, err := ro.MarkStale(ctx, memoryResolver{}, ro.Dir()); !errors.Is(err, ErrReadOnlyStore) {
+		t.Fatalf("ro.MarkStale err = %v, want ErrReadOnlyStore", err)
+	}
+	if _, err := ro.Apply(ctx, memo.Batch{}, 0); !errors.Is(err, ErrReadOnlyStore) {
+		t.Fatalf("ro.Apply err = %v, want ErrReadOnlyStore", err)
+	}
+	res, err := ro.Recall(ctx, memo.RecallRequest{
+		Query: "lockBank", Repo: "alpha", Weights: memo.RecallWeights{Recency: -1},
+	})
+	if err != nil || len(res.Hits) == 0 || res.Hits[0].RecencyScore != 0 {
+		t.Fatalf("disabled recency Recall = (%+v, %v)", res.Hits, err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if _, err := ro.Recall(ctx, memo.RecallRequest{Query: "lockBank", Repo: "alpha"}); err != nil {
+				t.Errorf("concurrent Recall: %v", err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if _, err := ro.CheckStale(ctx, memoryResolver{}, ro.Dir()); err != nil {
+				t.Errorf("concurrent CheckStale: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	verifySessionForkIsolation(t, ro)
+}
+
+func verifySessionForkIsolation(t *testing.T, ro *Store) {
+	t.Helper()
+	ctx := t.Context()
+	wm := NewWorkingMemory(ro, "")
+	if err := wm.Remember(ctx, "", memo.Entry{Body: "x"}); !errors.Is(err, ErrEmptySessionID) {
+		t.Fatalf("empty session Remember = %v, want ErrEmptySessionID", err)
+	}
+	if err := wm.Remember(ctx, "parent", memo.Entry{Title: "P", Body: "parentnote"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wm.ForkSession("parent", "child-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := wm.ForkSession("parent", "child-b"); err != nil {
+		t.Fatal(err)
+	}
+	_ = wm.Remember(ctx, "child-a", memo.Entry{Title: "A", Body: "anote"})
+	_ = wm.Remember(ctx, "child-b", memo.Entry{Title: "B", Body: "bnote"})
+	resB, _ := wm.Recall(ctx, memo.RecallRequest{Query: "anote", SessionID: "child-b"})
+	if len(resB.Hits) != 0 {
+		t.Fatalf("child-b saw sibling child-a write: %+v", resB.Hits)
+	}
+	resA, _ := wm.Recall(ctx, memo.RecallRequest{Query: "parentnote", SessionID: "child-a"})
+	if len(resA.Hits) == 0 {
+		t.Fatal("child-a did not inherit parent working memory")
+	}
+	if err := wm.CommitSession(ctx, "child-a", "parent"); err != nil {
+		t.Fatal(err)
+	}
+	_ = wm.ClearSession(ctx, "child-b")
+	resP, _ := wm.Recall(ctx, memo.RecallRequest{Query: "anote", SessionID: "parent"})
+	resDropped, _ := wm.Recall(ctx, memo.RecallRequest{Query: "bnote", SessionID: "parent"})
+	if len(resP.Hits) == 0 || len(resDropped.Hits) != 0 {
+		t.Fatalf("commit/discard mismatch: committed=%d dropped=%d", len(resP.Hits), len(resDropped.Hits))
 	}
 }
 

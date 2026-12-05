@@ -4,6 +4,7 @@ package bank
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -12,6 +13,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
+
+// ErrReadOnlyStore is returned when a mutating method is called on an OpenReadOnly bank handle.
+var ErrReadOnlyStore = errors.New("bank: write operation on read-only store")
 
 // IndexFile is the generated pointer index Claude Code's own memory loader reads.
 const IndexFile = "MEMORY.md"
@@ -56,8 +60,11 @@ CREATE TABLE doc_scopes(
 CREATE INDEX doc_scopes_lookup ON doc_scopes(scope_kind, scope_val);
 `
 
-// Store satisfies the read contract hooks and flows hold, so they never import this package.
-var _ memo.Store = (*Store)(nil)
+// Store satisfies the read and stale-marking contracts so hooks and flows never import this package.
+var (
+	_ memo.Store       = (*Store)(nil)
+	_ memo.StaleMarker = (*Store)(nil)
+)
 
 // Store reads and writes one memory bank: the note files in dir and their index in db.
 type Store struct {
@@ -100,6 +107,13 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // Dir returns the notes directory this store indexes.
 func (s *Store) Dir() string { return s.dir }
+
+func (s *Store) requireWritable() error {
+	if s == nil || s.lockPath == "" {
+		return ErrReadOnlyStore
+	}
+	return nil
+}
 
 // stamp is the RFC3339 UTC time written to indexed_at and scope rows.
 func (s *Store) stamp() string { return s.now().UTC().Format(time.RFC3339) }

@@ -19,6 +19,9 @@ import (
 // It handles upsert, append, delete and reindex; prune and distil are jobs that produce such ops, not ops it runs.
 func (s *Store) Apply(ctx context.Context, b memo.Batch, maxIndexRows int) (memo.Batch, error) {
 	b.Status = status.JobFailed
+	if err := s.requireWritable(); err != nil {
+		return b, err
+	}
 	release, err := lockBank(ctx, s.lockPath)
 	if err != nil {
 		return b, err

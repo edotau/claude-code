@@ -48,8 +48,14 @@ func (r *execution) fanOut(ctx context.Context, st skilldoc.Stage) StageReport {
 	if cap <= 0 {
 		cap = 5
 	}
-	results, _ := parallel.Map(context.WithoutCancel(ctx), cap, items, func(_ context.Context, item Slice) (StageReport, error) {
-		return r.runSlice(ctx, st, item), nil
+	fanCtx, cancelFan := context.WithCancelCause(ctx)
+	defer cancelFan(nil)
+	results, _ := parallel.Map(context.WithoutCancel(fanCtx), cap, items, func(_ context.Context, item Slice) (StageReport, error) {
+		rep := r.runSlice(fanCtx, st, item)
+		if r.engine.ParallelPolicy == ParallelFailFast && isHardStageFailure(rep) {
+			cancelFan(rep.Cause)
+		}
+		return rep, nil
 	})
 	result := StageReport{Key: st.Key, Status: status.WorkPassed, Workers: results}
 	merged := make([]any, len(results))
@@ -181,31 +187,60 @@ func (r *execution) forSlice(item Slice) *execution {
 func (r *execution) runSlice(ctx context.Context, st skilldoc.Stage, item Slice) StageReport {
 	child := r.forSlice(item)
 	child.base.Trace = childTrace(r.base.Trace, st.Key+"-"+item.Key)
+	sctx, finishSession := r.forkSessionScope(ctx, st.Key+"-"+item.Key)
+	child.sessionID = SessionFromContext(sctx)
+	var rep StageReport
 	if len(st.Steps) > 0 {
-		nextDepth := r.depth + 1
-		nextPath := append(slices.Clone(r.path), st.Key, item.Key)
-		if nextDepth > r.maxDepth() {
-			return failedStage(item.Key, &SubWorkflowError{
-				Path: nextPath, Stage: st.Key, Depth: nextDepth,
-				Err: fmt.Errorf("max workflow depth %d exceeded", r.maxDepth()),
-			}, false)
-		}
-		child.path, child.depth = nextPath, nextDepth
-		doc := *r.doc
-		doc.Stages = st.Steps
-		child.doc = &doc
-		report, err := child.run(ctx)
-		result := StageReport{Key: item.Key, Status: report.Status, Output: workerOutput(report), Included: &report, Cause: err}
-		if err != nil {
-			result.Error = err.Error()
-		}
-		if result.Status == status.WorkPassed {
-			result = child.checkOutput(ctx, st, result)
-		}
-		return applyPlaceholder(st, result, ctx)
+		rep = r.runSliceSteps(sctx, child, st, item)
+	} else {
+		st.Kind, st.Owns = skilldoc.StageAgent, item.Owns
+		rep = child.sliceAgent(sctx, st, item)
 	}
-	st.Kind, st.Owns = skilldoc.StageAgent, item.Owns
-	return child.sliceAgent(ctx, st, item)
+	finishSession(rep.Status == status.WorkPassed && !rep.NotRun)
+	return rep
+}
+
+func (r *execution) runSliceSteps(ctx context.Context, child *execution, st skilldoc.Stage, item Slice) StageReport {
+	nextDepth := r.depth + 1
+	nextPath := append(slices.Clone(r.path), st.Key, item.Key)
+	if nextDepth > r.maxDepth() {
+		return failedStage(item.Key, &SubWorkflowError{
+			Path: nextPath, Stage: st.Key, Depth: nextDepth,
+			Err: fmt.Errorf("max workflow depth %d exceeded", r.maxDepth()),
+		}, false)
+	}
+	child.path, child.depth = nextPath, nextDepth
+	doc := *r.doc
+	doc.Stages = st.Steps
+	child.doc = &doc
+	report, err := child.run(ctx)
+	result := StageReport{Key: item.Key, Status: report.Status, Output: workerOutput(report), Included: &report, Cause: err}
+	if err != nil {
+		result.Error = err.Error()
+	}
+	if result.Status == status.WorkPassed {
+		result = child.checkOutput(ctx, st, result)
+	}
+	return applyPlaceholder(st, result, ctx)
+}
+
+func (r *execution) forkSessionScope(ctx context.Context, label string) (context.Context, func(commit bool)) {
+	sf := SessionForkerFromContext(ctx)
+	parentSID := r.sessionID
+	if sf == nil || parentSID == "" {
+		return ctx, func(bool) {}
+	}
+	childSID := parentSID + "__" + textx.ShortHash([]byte(parentSID+"/"+label), 10)
+	if err := sf.ForkSession(parentSID, childSID); err != nil {
+		return ctx, func(bool) {}
+	}
+	return WithSession(ctx, childSID), func(commit bool) {
+		if commit {
+			_ = sf.CommitSession(context.WithoutCancel(ctx), childSID, parentSID)
+		} else {
+			_ = sf.ClearSession(context.WithoutCancel(ctx), childSID)
+		}
+	}
 }
 
 // A nested worker's final producing stage is its hand-back; intermediate outputs remain in Included.

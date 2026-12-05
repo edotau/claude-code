@@ -6,7 +6,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/graph"
 )
 
-// RecallWeights tunes the relative contribution of each recall signal; zero fields fall back to defaults.
+// RecallWeights tunes the relative contribution of each recall signal.
+// Zero fields fall back to default RRF weights; negative values explicitly disable that signal (0.0).
 type RecallWeights struct {
 	Lex     float64 `json:"lex,omitempty"`
 	Graph   float64 `json:"graph,omitempty"`
@@ -15,24 +16,24 @@ type RecallWeights struct {
 	Session float64 `json:"session,omitempty"`
 }
 
-// Effective returns a copy of w with zero or negative fields replaced by default RRF weights.
+// Effective resolves defaults (0 -> default) and explicit signal disabling (<0 -> 0.0).
 func (w RecallWeights) Effective() RecallWeights {
-	if w.Lex <= 0 {
-		w.Lex = 1.0
+	resolve := func(v, def float64) float64 {
+		if v < 0 {
+			return 0
+		}
+		if v == 0 {
+			return def
+		}
+		return v
 	}
-	if w.Graph <= 0 {
-		w.Graph = 1.0
+	return RecallWeights{
+		Lex:     resolve(w.Lex, 1.0),
+		Graph:   resolve(w.Graph, 1.0),
+		Scope:   resolve(w.Scope, 0.5),
+		Recency: resolve(w.Recency, 0.25),
+		Session: resolve(w.Session, 0.75),
 	}
-	if w.Scope <= 0 {
-		w.Scope = 0.5
-	}
-	if w.Recency <= 0 {
-		w.Recency = 0.25
-	}
-	if w.Session <= 0 {
-		w.Session = 0.75
-	}
-	return w
 }
 
 // RecallRequest specifies a lexical, graph-scoped, repo-scoped and session-scoped memory recall query.
@@ -97,8 +98,17 @@ type StaleMarker interface {
 }
 
 // WorkingStore extends Store with session-scoped working memory shared across workflow stages and loop rounds.
+// Implementations must reject an empty sessionID on Remember to prevent accidental cross-run leakage.
 type WorkingStore interface {
 	Store
 	Remember(ctx context.Context, sessionID string, entry Entry) error
 	ClearSession(ctx context.Context, sessionID string) error
+}
+
+// SessionForker extends WorkingStore with copy-on-write child session scopes for parallel branches and subworkflows.
+// Forked child sessions read parent entries plus their own writes, and CommitSession merges them on branch pass.
+type SessionForker interface {
+	WorkingStore
+	ForkSession(parentID, childID string) error
+	CommitSession(ctx context.Context, childID, parentID string) error
 }

@@ -69,6 +69,8 @@ type Driver interface {
 }
 
 // StreamStepExecutor is optionally implemented by a step executor that streams normalized driver events.
+// Implementations invoke onMsg sequentially while RunStepStream executes and never after it returns;
+// callers must keep onMsg non-blocking so slow sinks cannot stall the underlying driver loop.
 type StreamStepExecutor interface {
 	RunStepStream(ctx context.Context, spec LaunchSpec, onMsg func(StreamMsg)) (Completion, error)
 }

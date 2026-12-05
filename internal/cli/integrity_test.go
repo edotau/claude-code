@@ -150,10 +150,14 @@ func verifyWorkflowCLI(t *testing.T) {
 	args := []string{
 		"workflow", "run", skillPath, "--workdir", root,
 		"--var", "root=" + root, "--var", "plans_dir=plans",
+		"--parallel-policy", "fail_fast",
 		"--format", "stream", "--text-only", "--buffer-size", "8",
 	}
 	if code := app.Run(t.Context(), args, streams); code != ExitOK {
 		t.Fatalf("workflow run stream = %d err=%q", code, errBuf.String())
+	}
+	if code := app.Run(t.Context(), []string{"workflow", "run", skillPath, "--parallel-policy", "bogus"}, streams); code != ExitUsage {
+		t.Fatalf("invalid parallel-policy = %d, want ExitUsage", code)
 	}
 	var sawDone bool
 	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
