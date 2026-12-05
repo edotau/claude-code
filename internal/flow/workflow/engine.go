@@ -334,6 +334,9 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 			default:
 				out.Stages[i] = StageReport{Key: stage.Key, Status: status.WorkBlocked}
 			}
+			if out.Stages[i].Status == status.WorkSkipped {
+				r.emit(StreamEvent{Kind: EventStageComplete, Stage: stage.Key, Status: status.WorkSkipped, Error: out.Stages[i].Error})
+			}
 		}
 	}
 	out.Usage, out.Spend = rollupMeters(out.Stages)

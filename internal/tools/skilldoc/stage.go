@@ -10,7 +10,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
-// StageKind is what runs a stage. These stage types live here until they move to core/subagents.
+// StageKind is what runs a stage; skilldoc owns the only stage schema since core/subagents dropped its copy.
 type StageKind string
 
 // Stage kinds.

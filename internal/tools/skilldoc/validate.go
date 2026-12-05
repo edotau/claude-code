@@ -69,6 +69,7 @@ func (v *validator) front() {
 	v.report(1, "frontmatter", LevelMedium, []check{
 		{d.Kind == KindWorkflow && f.Schema != skillSchema, fmt.Sprintf("a workflow needs schema: %d", skillSchema)},
 		{!f.Route.Valid(), "route holds an invalid selector"},
+		{!oneOf(f.Parallel, "", "all", "fail_fast", "best_effort"), fmt.Sprintf("parallel %q is not all, fail_fast or best_effort", f.Parallel)},
 	})
 	v.report(1, "frontmatter", LevelLow, []check{
 		{!oneOf(f.Metadata.Scope, "", "global", "harness"), "metadata.scope must be global or harness"},

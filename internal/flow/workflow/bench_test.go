@@ -150,10 +150,14 @@ func BenchmarkStreamSink(b *testing.B) {
 		b.ResetTimer()
 		for range b.N {
 			s := eng.RunStream(ctx, doc, nil, exec, workflow.WithBufferSize(4))
-			for range s.Chunks() {
+			deltas := 0
+			for ev := range s.Chunks() {
+				if ev.Kind == workflow.EventStageDelta {
+					deltas++
+				}
 			}
-			if _, err := s.Wait(); err != nil {
-				b.Fatalf("Wait: %v", err)
+			if rep, err := s.Wait(); err != nil || rep.Status != status.WorkPassed || deltas == 0 {
+				b.Fatalf("Wait: status=%s deltas=%d err=%v", rep.Status, deltas, err)
 			}
 		}
 	})
@@ -162,8 +166,8 @@ func BenchmarkStreamSink(b *testing.B) {
 		b.ResetTimer()
 		for range b.N {
 			s := eng.RunStream(ctx, doc, nil, exec, workflow.WithBufferSize(1))
-			if _, err := s.Wait(); err != nil {
-				b.Fatalf("Wait: %v", err)
+			if rep, err := s.Wait(); err != nil || rep.Status != status.WorkPassed {
+				b.Fatalf("Wait: status=%s err=%v", rep.Status, err)
 			}
 		}
 	})

@@ -572,8 +572,17 @@ func BenchmarkRecall(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		res, err := wm.Recall(ctx, req)
-		if err != nil || len(res.Hits) == 0 {
-			b.Fatalf("Recall: hits=%d err=%v", len(res.Hits), err)
+		if err != nil || !hasSessionHit(res.Hits) {
+			b.Fatalf("Recall: hits=%d session hit=%t err=%v", len(res.Hits), hasSessionHit(res.Hits), err)
 		}
 	}
+}
+
+func hasSessionHit(hits []memo.RecallHit) bool {
+	for _, h := range hits {
+		if h.SessionScore > 0 {
+			return true
+		}
+	}
+	return false
 }

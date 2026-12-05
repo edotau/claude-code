@@ -307,7 +307,9 @@ func BenchmarkCallTool(b *testing.B) {
 		b.ReportAllocs()
 		for range b.N {
 			reg := NewRegistry()
-			_ = reg.RegisterLazy(spec, func() (capability.FunctionTool, error) { return makeTool(), nil })
+			if err := reg.RegisterLazy(spec, func() (capability.FunctionTool, error) { return makeTool(), nil }); err != nil {
+				b.Fatal(err)
+			}
 			if _, err := reg.CallTool(ctx, spec.Name, map[string]any{"k": 1}); err != nil {
 				b.Fatal(err)
 			}

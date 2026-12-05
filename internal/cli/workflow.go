@@ -241,7 +241,7 @@ func applyWorkflowLoopOverrides(doc *skilldoc.Doc, opts workflowRunOpts) *skilld
 	}
 	if u := strings.TrimSpace(opts.until); u != "" {
 		cp.Front.Loop.Until = append(cp.Front.Loop.Until, u)
-		if cp.Front.Loop.MaxIter < 2 {
+		if opts.maxIter == 0 && cp.Front.Loop.MaxIter < 2 {
 			cp.Front.Loop.MaxIter = 3
 		}
 	}
