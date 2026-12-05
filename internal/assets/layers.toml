@@ -240,8 +240,8 @@ about = "hook core and modules (rewrite, guide, remember, spawn, filing, claims,
 
 [[layer]]
 name  = "ops"
-dirs  = ["internal/ops/**", "internal/pair/**"]
-about = "doctor, setup, configure, install, usage reports, statusline, editor sync; pair (nice to have)"
+dirs  = ["internal/ops/**"]
+about = "doctor, setup, configure, install, usage reports, statusline, editor sync; remote devices (nice to have)"
 
 [[layer]]
 name  = "cli"

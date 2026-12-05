@@ -92,7 +92,7 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	m := h.newMasker(ctx)
 	defer m.cancel()
 	maskedOutput, count := m.maskInput(in)
-	if count <= 0 || maskedOutput == "" {
+	if count <= 0 {
 		return allow, nil
 	}
 	return event.HookDecision{
@@ -117,39 +117,18 @@ func (h *handler) newMasker(ctx context.Context) *masker {
 	return &masker{h: h, remoteCtx: rctx, cancel: cancel, remoteOff: h.client == nil}
 }
 
-func (m *masker) maskInput(in event.HookInput) (string, int) {
+func (m *masker) maskInput(in event.HookInput) (any, int) {
 	if in.ToolResponse != nil {
-		return m.maskResponseValue(in.ToolResponse)
+		if text, ok := in.ToolResponse.([]byte); ok {
+			return m.maskText(string(text))
+		}
+		return m.maskStructured(in.ToolResponse)
 	}
 	text := extractStopText(in)
 	if text == "" {
 		return "", 0
 	}
 	return m.maskText(text)
-}
-
-func (m *masker) maskResponseValue(val any) (string, int) {
-	switch v := val.(type) {
-	case string:
-		return m.maskText(v)
-	case []byte:
-		return m.maskText(string(v))
-	case json.RawMessage:
-		return m.maskText(string(v))
-	default:
-		cleaned, count := m.maskStructured(val)
-		if count <= 0 {
-			return "", 0
-		}
-		if s, ok := cleaned.(string); ok {
-			return s, count
-		}
-		encoded, err := json.Marshal(cleaned)
-		if err != nil {
-			return "", 0
-		}
-		return string(encoded), count
-	}
 }
 
 // maskStructured recurses into strings, maps and slices; JSON scalars keep their original type untouched.

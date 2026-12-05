@@ -37,6 +37,7 @@ func runRemote(ctx context.Context, args []string, streams IO) int {
 			"harness":  runRemoteHarness,
 			"attach":   runRemoteAttach,
 			"egress":   runRemoteEgress,
+			"devices":  runRemoteDevices,
 		},
 		usage: printRemoteUsage,
 	})
@@ -52,6 +53,7 @@ func printRemoteUsage(w io.Writer) {
 	fmt.Fprintln(w, "  harness <host> -- <args> run the far side's claude-code with args")
 	fmt.Fprintln(w, "  attach <host> <session>  attach this terminal to a remote tmux session")
 	fmt.Fprintln(w, "  egress <host>            open a SOCKS5 tunnel out through a machine")
+	fmt.Fprintln(w, "  devices serve|list|revoke  serve status to paired devices; manage them")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Flags: [--timeout 5s] [--format text|json]")
 }

@@ -10,6 +10,8 @@ let challenge = fragment.get('schema') === '1' ? fragment.get('c') : null;
 fragment.delete('c');
 history.replaceState(null, '', location.pathname);
 let token = '';
+let active = false; // streaming; a tailnet-level host admits its own user with no token
+let lastId = '';
 let sessions = new Map();
 const lifetime = new AbortController();
 elements.pairing.hidden = !challenge;
@@ -24,8 +26,9 @@ async function request(path, options = {}) {
     ...options, headers, cache: 'no-store', credentials: 'omit',
     redirect: 'error', signal: lifetime.signal
   });
-  if (response.status === 401 && token) {
+  if (response.status === 401 && (token || active)) {
     token = '';
+    active = false;
     throw new Error('Pairing is no longer authorized. Open a new link from the host.');
   }
   if (!response.ok) throw new Error('Host returned HTTP ' + response.status + '. Try a fresh pairing link.');
@@ -45,6 +48,7 @@ async function pair(event) {
       throw new Error('Unsupported pairing response.');
     }
     token = result.token;
+    active = true;
     challenge = null;
     elements.pairing.hidden = true;
     elements.status.hidden = false;
@@ -89,7 +93,11 @@ function receive(frame) {
   if (!data) return;
   const event = JSON.parse(data);
   if (event.schema !== 1) throw new Error('Unsupported event schema.');
-  if (event.type === 'snapshot') {
+  const id = frame.split('\n').find(line => line.startsWith('id:'));
+  if (id) lastId = id.slice(3).trim();
+  if (event.type === 'reset') {
+    sessions = new Map();
+  } else if (event.type === 'snapshot') {
     sessions = new Map((event.sessions || []).map(row => [row.id, row]));
   } else if (event.session) {
     const previous = sessions.get(event.session.id);
@@ -103,12 +111,12 @@ function receive(frame) {
 }
 
 async function stream() {
-  const response = await request('/v1/events');
+  const response = await request('/v1/events', { headers: lastId ? { 'Last-Event-ID': lastId } : {} });
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = '';
   try {
-    while (token && !lifetime.signal.aborted) {
+    while (active && !lifetime.signal.aborted) {
       const { value, done } = await reader.read();
       if (done) return;
       pending += decoder.decode(value, { stream: true });
@@ -126,17 +134,32 @@ async function stream() {
 }
 
 async function connect() {
-  while (token && !lifetime.signal.aborted) {
+  while (active && !lifetime.signal.aborted) {
     try {
       await stream();
-      if (token) notice('Connection interrupted. Reconnecting…');
+      if (active) notice('Connection interrupted. Reconnecting…');
     } catch (error) {
       notice(error.message);
     }
-    if (token && !lifetime.signal.aborted) await new Promise(resolve => setTimeout(resolve, 3000));
+    if (active && !lifetime.signal.aborted) await new Promise(resolve => setTimeout(resolve, 3000));
   }
 }
 
 elements.pairing.addEventListener('submit', pair);
 elements.refresh.addEventListener('click', () => { void refresh().catch(error => notice(error.message)); });
-window.addEventListener('pagehide', () => { token = ''; challenge = null; lifetime.abort(); });
+window.addEventListener('pagehide', () => { token = ''; active = false; challenge = null; lifetime.abort(); });
+
+// Without a link, try the tailnet level: the host admits its own Tailscale user with no token.
+async function tryTailnet() {
+  try {
+    active = true;
+    await refresh();
+    elements.status.hidden = false;
+    elements.device.textContent = 'this Tailscale user';
+    void connect();
+  } catch (error) {
+    active = false;
+    notice('Open a pairing link from the host to connect.');
+  }
+}
+if (!challenge) void tryTailnet();

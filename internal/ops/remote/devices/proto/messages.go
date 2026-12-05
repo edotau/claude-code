@@ -1,8 +1,9 @@
-// Package proto defines schema-1 pairing and read-only session messages.
+// Package proto defines the schema-1 remote devices wire: pairing, approval, status, events and RPC.
 package proto
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -32,6 +33,47 @@ func (id DeviceID) Validate() error {
 	_, err := hex.DecodeString(value[4:])
 	return err
 }
+
+// Level is the host's admission policy; the CLI reads it from DEVICES_AUTH or --auth.
+type Level string
+
+const (
+	Tailnet Level = "tailnet" // same-user tailnet peers need nothing more; paired devices still work
+	Cached  Level = "cached"  // every caller presents a paired device token
+	Always  Level = "always"  // every connection needs a fresh host approval
+)
+
+func ParseLevel(value string) (Level, error) {
+	switch level := Level(value); level {
+	case Tailnet, Cached, Always:
+		return level, nil
+	case "":
+		return Tailnet, nil
+	}
+	return "", errors.New("auth level must be tailnet, cached or always")
+}
+
+// Scope is chosen when a grant is made and never widened later; view reads, drive also sends and dispatches.
+type Scope string
+
+const (
+	View  Scope = "view"
+	Drive Scope = "drive"
+)
+
+// Allows reports whether a grant of s covers a method that needs want; an empty scope reads as view.
+func (s Scope) Allows(want Scope) bool { return want != Drive || s == Drive }
+
+func ParseScope(value string) (Scope, error) {
+	switch scope := Scope(value); scope {
+	case View, Drive:
+		return scope, nil
+	}
+	return "", errors.New("scope must be view or drive")
+}
+
+// Capabilities lists what this host serves; clients ignore names they do not know and treat missing ones as absent.
+var Capabilities = []string{"status", "events", "events.resume", "rpc.read", "rpc.drive", "approve"}
 
 // PairChallenge is returned only to the local host; Token and PairURI must never be logged or persisted.
 type PairChallenge struct {
@@ -65,6 +107,7 @@ type DeviceRegistration struct {
 	TailscaleNode string    `json:"tailscale_node"`
 	TailscaleUser string    `json:"tailscale_user"`
 	Name          string    `json:"name"`
+	Scope         Scope     `json:"scope,omitempty"`
 	PairedAt      time.Time `json:"paired_at"`
 	LastSeen      time.Time `json:"last_seen"`
 }
@@ -84,12 +127,45 @@ type SessionStatus struct {
 	UpdatedAt time.Time             `json:"updated_at"`
 }
 
-// Status is GET /v1/status. Sessions are supplied by the embedding application.
+// Status is GET /v1/status. Device is empty for callers admitted without a paired device.
 type Status struct {
-	Schema    int                `json:"schema"`
-	StartedAt time.Time          `json:"started_at"`
-	Device    DeviceRegistration `json:"device"`
-	Sessions  []SessionStatus    `json:"sessions"`
+	Schema       int                `json:"schema"`
+	StartedAt    time.Time          `json:"started_at"`
+	Level        Level              `json:"level"`
+	Scope        Scope              `json:"scope"`
+	Capabilities []string           `json:"capabilities"`
+	Device       DeviceRegistration `json:"device"`
+	Sessions     []SessionStatus    `json:"sessions"`
+}
+
+// RPCRequest is POST /v1/rpc; drive methods need an ID so a retry returns the first result.
+type RPCRequest struct {
+	Schema int             `json:"schema"`
+	ID     string          `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+type RPCResponse struct {
+	Schema int             `json:"schema"`
+	ID     string          `json:"id"`
+	OK     bool            `json:"ok"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *Error          `json:"error,omitempty"`
+}
+
+// ApprovalRequest is the bootstrap POST /approve body at the always level.
+type ApprovalRequest struct {
+	Schema int    `json:"schema"`
+	Name   string `json:"name"`
+}
+
+// ApprovalTicket returns a connection token once; it admits nothing until the host runs remote devices approve.
+type ApprovalTicket struct {
+	Schema    int       `json:"schema"`
+	ID        string    `json:"id"`
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
 }
 
 type EventType string
@@ -98,11 +174,13 @@ const (
 	Snapshot EventType = "snapshot"
 	Update   EventType = "status"
 	Done     EventType = "done"
+	Reset    EventType = "reset" // the resume point fell out of the buffer; a fresh snapshot follows
 )
 
-// SessionEvent is one SSE data payload. Reconnection starts with a fresh snapshot, not historical replay.
+// SessionEvent is one SSE data payload; Seq is the SSE id that Last-Event-ID resumes after.
 type SessionEvent struct {
 	Schema   int             `json:"schema"`
+	Seq      uint64          `json:"seq"`
 	Type     EventType       `json:"type"`
 	At       time.Time       `json:"at"`
 	Session  *SessionStatus  `json:"session,omitempty"`

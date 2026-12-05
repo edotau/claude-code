@@ -24,7 +24,7 @@ type HookDecision struct {
 	AdditionalContext string         `json:"additional_context,omitempty"`
 	UpdatedInput      map[string]any `json:"updated_input,omitempty"` // partial tool-input rewrite
 	SystemMessage     string         `json:"system_message,omitempty"`
-	MaskedOutput      string         `json:"masked_output,omitempty"` // replacement model-visible tool output
+	MaskedOutput      any            `json:"masked_output,omitempty"` // replacement model-visible tool output
 	Module            string         `json:"module,omitempty"`
 	ElapsedMS         float64        `json:"elapsed_ms"`
 }

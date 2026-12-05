@@ -22,7 +22,7 @@ imports a package at rank $> R$.
 | `8` | `dispatch` | `internal/dispatch/**` | `isolated` | `any-lower` | `any` | Child launch environment, live socket, takeover, envelope, contract, tree |
 | `9` | `flow` | `internal/flow/**` | `isolated` | `any-lower` | `any` | Orders, stages, gates, plans, `lane` (`gitx`, `refs`, `seed`, `pool`, `gate`, `train`, `sweep`), `coord`, `review` |
 | `10` | `hooks` | `internal/hooks/**` | `isolated` | `any-lower` | `any` | Hook dispatcher and modules (`rewrite`, `guide`, `remember`, `spawn`, `filing`, `claims`, `mask`) |
-| `11` | `ops` | `internal/ops/**`, `internal/pair/**` | `isolated` | `any-lower` | `any` | `doctor`, `setup`, `configure`, `install`, usage reports, statusline, editor sync, pairing |
+| `11` | `ops` | `internal/ops/**` | `isolated` | `any-lower` | `any` | `doctor`, `setup`, `configure`, `install`, usage reports, statusline, editor sync, remote devices |
 | `12` | `cli` | `internal/cli/**` | `isolated` | `any-lower` | `any` | Top-level verb dispatch, flag parsing, and text/JSON formatting |
 | `13` | `main` | `cmd/claude-code/**` | `isolated` | `next-lower` | `any` | Full CLI `func main` only; imports `internal/cli` (`rank 12`) and nothing below |
 | `13` | `main-slim` | `cmd/harness-hook/**`, `cmd/rtkwrap/**` | `isolated` | `any-lower` | `any` | Slim standalone binaries (`.hookd <= 27 MiB`, `.rtkwrap < 5 ms`) that never link `cli` or vendor SDKs |

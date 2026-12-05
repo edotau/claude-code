@@ -1,6 +1,6 @@
-# Tailscale pairing
+# Remote devices (Tailscale pairing)
 
-This lane supplies the pairing packages, not CLI wiring. It has no alternate
+`claude-code remote devices serve|list|revoke` (`internal/cli/devices.go`) wires these packages. It has no alternate
 transport, embedded tailnet node, loopback listener, discovery service, or
 remote execution API.
 
@@ -61,7 +61,7 @@ admission every 15 seconds. Each write has a ten-second deadline.
   plus 256 random bits.
 - Only the active challenge hash and expiry are retained in memory. Restarting
   invalidates the challenge.
-- `<StateDir>/pair/devices.json` has schema 1 and stores device metadata plus
+- `<StateDir>/devices/devices.json` has schema 1 and stores device metadata plus
   SHA-256 token hashes. Mutations use `fsx.WriteAtomic` with mode 0600 under a
   private 0700 directory and a separate advisory lock inode. Reads reload the
   document under the same lock, so revocations and concurrent writers across

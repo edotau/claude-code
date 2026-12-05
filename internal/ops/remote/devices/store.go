@@ -13,7 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/edotau/claude-code/internal/pair/proto"
+	"github.com/edotau/claude-code/internal/ops/remote/devices/proto"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -32,6 +32,7 @@ type Device struct {
 	TailscaleNode string         `json:"tailscale_node"`
 	TailscaleUser string         `json:"tailscale_user"`
 	Name          string         `json:"name"`
+	Scope         proto.Scope    `json:"scope,omitempty"` // empty in older registries; reads as view
 	TokenHash     string         `json:"token_hash"`
 	PairedAt      time.Time      `json:"paired_at"`
 	LastSeen      time.Time      `json:"last_seen"`
@@ -41,7 +42,7 @@ type Device struct {
 func (d Device) Registration() proto.DeviceRegistration {
 	return proto.DeviceRegistration{
 		Schema: proto.Schema, DeviceID: d.DeviceID, TailscaleNode: d.TailscaleNode,
-		TailscaleUser: d.TailscaleUser, Name: d.Name, PairedAt: d.PairedAt, LastSeen: d.LastSeen,
+		TailscaleUser: d.TailscaleUser, Name: d.Name, Scope: d.Scope, PairedAt: d.PairedAt, LastSeen: d.LastSeen,
 	}
 }
 
@@ -56,6 +57,9 @@ func (d Device) validate() error {
 	if err != nil || len(hash) != sha256.Size || hex.EncodeToString(hash) != d.TokenHash {
 		return errors.New("invalid device token hash")
 	}
+	if d.Scope != "" && d.Scope != proto.View && d.Scope != proto.Drive {
+		return errors.New("invalid device scope")
+	}
 	if d.TailscaleNode == "" || d.PairedAt.IsZero() || d.LastSeen.Before(d.PairedAt) {
 		return errors.New("invalid device identity or timestamps")
 	}
@@ -63,8 +67,9 @@ func (d Device) validate() error {
 }
 
 type registry struct {
-	Schema  int      `json:"schema"`
-	Devices []Device `json:"devices"`
+	Schema    int        `json:"schema"`
+	Devices   []Device   `json:"devices"`
+	Approvals []Approval `json:"approvals,omitempty"`
 }
 
 // Store reloads under a separate lock file on every operation, including across Store instances and processes.
@@ -77,12 +82,12 @@ func Open(stateDir string) (*Store, error) {
 	if stateDir == "" {
 		stateDir = paths.StateDir()
 	}
-	dir := filepath.Join(stateDir, "pair")
+	dir := filepath.Join(stateDir, "devices")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("create pairing directory: %w", err)
+		return nil, fmt.Errorf("create devices directory: %w", err)
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("protect pairing directory: %w", err)
+		return nil, fmt.Errorf("protect devices directory: %w", err)
 	}
 	s := &Store{path: filepath.Join(dir, "devices.json")}
 	if err := s.transact(func(*registry) (bool, error) { return false, nil }); err != nil {
@@ -177,6 +182,7 @@ func (s *Store) transact(fn func(*registry) (bool, error)) (err error) {
 		return err
 	}
 	changed, err := fn(&doc)
+	changed = pruneApprovals(&doc, time.Now()) || changed
 	if err != nil || (!changed && !missing) {
 		return err
 	}
@@ -231,6 +237,12 @@ func validateRegistry(doc registry) error {
 			return errors.New("duplicate paired device id or token hash")
 		}
 		ids[device.DeviceID], hashes[device.TokenHash] = true, true
+	}
+	for _, approval := range doc.Approvals {
+		if err := approval.validate(); err != nil || hashes[approval.TokenHash] {
+			return errors.New("invalid or duplicate approval")
+		}
+		hashes[approval.TokenHash] = true
 	}
 	return nil
 }

@@ -93,7 +93,6 @@ func DefaultApp(gb GraphBackend) *App {
 		NewWorkflowVerb(gb),
 		NewWorktreeVerb(),
 		NewReviewVerb(),
-		NewPairVerb(),
 		NewNetworkVerb(),
 		NewCleanVerb(),
 		NewFailuresVerb(),

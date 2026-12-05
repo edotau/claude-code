@@ -13,7 +13,7 @@ sign-off to begin test suites.
 
 ## Structure
 
-<!-- graph:structure:begin rules=1b0c58ae7f57 tree=db98e746a232 -->
+<!-- graph:structure:begin rules=f1b03ebe04e0 tree=0b7b630a0cb7 -->
 ```text
 layers.toml (lowest rank first; [x] = holds code)
 ├── platform  rank 0  helpers and embedded data; standard library only; no internal imports
@@ -148,22 +148,22 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/hooks/remember/
 │       ├── [x] internal/hooks/rewrite/
 │       └── [x] internal/hooks/spawn/
-├── ops  rank 11  doctor, setup, configure, install, usage reports, statusline, editor sync; pair (nice to have)
-│   ├── [x] internal/ops/**
-│   │   ├── [x] internal/ops/configure/
-│   │   ├── [x] internal/ops/databricks/
-│   │   ├── [x] internal/ops/desktop/
-│   │   ├── [x] internal/ops/doctor/
-│   │   ├── [x] internal/ops/install/
-│   │   ├── [x] internal/ops/remote/
-│   │   ├── [x] internal/ops/statusline/
-│   │   ├── [x] internal/ops/usage/
-│   │   └── [x] internal/ops/vscode/
-│   └── [x] internal/pair/**
-│       ├── [x] internal/pair/devices/
-│       ├── [x] internal/pair/proto/
-│       ├── [x] internal/pair/server/
-│       └── [x] internal/pair/web/
+├── ops  rank 11  doctor, setup, configure, install, usage reports, statusline, editor sync; remote devices (nice to have)
+│   └── [x] internal/ops/**
+│       ├── [x] internal/ops/configure/
+│       ├── [x] internal/ops/databricks/
+│       ├── [x] internal/ops/desktop/
+│       ├── [x] internal/ops/doctor/
+│       ├── [x] internal/ops/install/
+│       ├── [x] internal/ops/remote/
+│       ├── [x] internal/ops/remote/devices/
+│       ├── [x] internal/ops/remote/devices/client/
+│       ├── [x] internal/ops/remote/devices/page/
+│       ├── [x] internal/ops/remote/devices/proto/
+│       ├── [x] internal/ops/remote/devices/server/
+│       ├── [x] internal/ops/statusline/
+│       ├── [x] internal/ops/usage/
+│       └── [x] internal/ops/vscode/
 ├── cli  rank 12  verb table, flag parsing, interactive menu and TUI only
 │   └── [x] internal/cli/**
 │       ├── [x] internal/cli/
@@ -184,7 +184,7 @@ flowchart TB
   L_main_slim["13 main-slim ✔<br/>cmd/harness-hook · cmd/rtkwrap"]
   L_main["13 main ✔<br/>cmd/claude-code"]
   L_cli["12 cli ✔<br/>internal/cli"]
-  L_ops["11 ops ✔<br/>internal/ops · internal/pair"]
+  L_ops["11 ops ✔<br/>internal/ops"]
   L_hooks["10 hooks ✔<br/>internal/hooks"]
   L_flow["9 flow ✔<br/>internal/flow"]
   L_dispatch["8 dispatch ✔<br/>internal/dispatch"]
@@ -202,17 +202,17 @@ flowchart TB
   L_main_slim -->|2| L_core
   L_main_slim -->|1| L_platform
   L_main -->|1| L_cli
-  L_cli -->|24| L_ops
+  L_cli -->|29| L_ops
   L_cli -->|26| L_flow
-  L_cli -->|14| L_dispatch
+  L_cli -->|16| L_dispatch
   L_cli -->|12| L_driver
   L_cli -->|29| L_tools
   L_cli -->|10| L_proxy
-  L_cli -->|39| L_provider
+  L_cli -->|40| L_provider
   L_cli -->|3| L_observe
   L_cli -->|11| L_store
-  L_cli -->|69| L_core
-  L_cli -->|74| L_platform
+  L_cli -->|72| L_core
+  L_cli -->|75| L_platform
   L_ops -->|2| L_flow
   L_ops -->|1| L_dispatch
   L_ops -->|10| L_tools

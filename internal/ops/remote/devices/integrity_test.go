@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/edotau/claude-code/internal/pair/devices"
-	"github.com/edotau/claude-code/internal/pair/proto"
+	"github.com/edotau/claude-code/internal/ops/remote/devices"
+	"github.com/edotau/claude-code/internal/ops/remote/devices/proto"
 )
 
 func TestStoreLifecycleAndAuthentication(t *testing.T) {
@@ -93,7 +93,7 @@ func TestStoreValidationErrors(t *testing.T) {
 		t.Fatalf("Revoke unknown err = %v, want ErrNotFound", err)
 	}
 
-	regPath := filepath.Join(dir, "pair", "devices.json")
+	regPath := filepath.Join(dir, "devices", "devices.json")
 	if err := os.WriteFile(regPath, []byte(`{"schema":99,"devices":[]}`), 0o600); err != nil {
 		t.Fatalf("write corrupt registry: %v", err)
 	}

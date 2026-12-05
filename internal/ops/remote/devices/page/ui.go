@@ -1,5 +1,5 @@
-// Package web embeds the credential-free, read-only mobile status view.
-package web
+// Package page embeds the credential-free, read-only mobile status view.
+package page
 
 import (
 	_ "embed"

@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edotau/claude-code/internal/pair/devices"
-	"github.com/edotau/claude-code/internal/pair/proto"
+	"github.com/edotau/claude-code/internal/ops/remote/devices"
+	"github.com/edotau/claude-code/internal/ops/remote/devices/proto"
 )
 
 const PairingTTL = 5 * time.Minute
@@ -66,6 +66,14 @@ func (s *Server) MintPairing() (proto.PairChallenge, error) {
 	return proto.PairChallenge{Schema: proto.Schema, Token: token, ExpiresAt: expires.UTC(), PairURI: uri}, nil
 }
 
+// grant is the scope a redeemed code receives (D6): view unless the host asked for drive when serving.
+func (s *Server) grant() proto.Scope {
+	if s.config.Grant == proto.Drive {
+		return proto.Drive
+	}
+	return proto.View
+}
+
 func randomToken(prefix string, size int) (string, error) {
 	data := make([]byte, size)
 	if _, err := rand.Read(data); err != nil {
@@ -93,7 +101,8 @@ func (s *Server) redeem(request proto.PairAccept, identity Identity) (proto.Pair
 	now := time.Now().UTC()
 	device := devices.Device{
 		DeviceID: proto.DeviceID(id), TailscaleNode: identity.Node, TailscaleUser: identity.User,
-		Name: s.scrubber.String(request.Name), TokenHash: devices.HashToken(token), PairedAt: now, LastSeen: now,
+		Name: s.scrubber.String(request.Name), Scope: s.grant(), TokenHash: devices.HashToken(token),
+		PairedAt: now, LastSeen: now,
 	}
 	if err := s.devices.Add(device); err != nil {
 		return proto.PairResult{}, err
@@ -103,35 +112,81 @@ func (s *Server) redeem(request proto.PairAccept, identity Identity) (proto.Pair
 	return proto.PairResult{Schema: proto.Schema, Device: device.Registration(), Token: token}, nil
 }
 
+// admission is one admitted caller; key names the principal so renewals and request ids stay bound to it.
 type admission struct {
 	identity Identity
 	device   devices.Device
+	scope    proto.Scope
 	token    string
+	key      string
 }
 
-// admit is shared by every route and stream renewal. Only bootstrap and static assets omit a device token.
-func (s *Server) admit(r *http.Request, paired bool) (admission, error) {
+var (
+	errLoopback      = errors.New("loopback serves the API only")
+	errLoopbackToken = errors.New("loopback callers use the harness session token")
+)
+
+// admit is shared by every route and stream renewal. Only bootstrap and static assets omit a credential.
+func (s *Server) admit(r *http.Request, api bool) (admission, error) {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return admission{}, devices.ErrUnauthorized
+	}
+	token, hasToken := bearer(r)
+	if ip, err := netip.ParseAddr(host); err == nil && ip.IsLoopback() {
+		if !api {
+			return admission{}, errLoopback
+		}
+		if !hasToken || s.config.Loopback == nil || !s.config.Loopback(token) {
+			return admission{}, errLoopbackToken
+		}
+		return admission{scope: proto.Drive, token: token, key: "loopback"}, nil
 	}
 	identity, err := WhoIs(r.Context(), host)
 	if err != nil {
 		return admission{}, devices.ErrUnauthorized
 	}
-	result := admission{identity: identity}
-	if !paired {
+	if !api {
+		return admission{identity: identity}, nil
+	}
+	return s.admitTailnet(identity, token, hasToken)
+}
+
+// admitTailnet applies the level: tailnet admits the host's own user bare, always takes only approvals.
+func (s *Server) admitTailnet(identity Identity, token string, hasToken bool) (admission, error) {
+	result := admission{identity: identity, token: token}
+	switch {
+	case hasToken && s.config.Level == proto.Always:
+		approval, err := s.devices.AuthenticateApproval(token, identity.Node, identity.User, s.serveID)
+		result.scope, result.key = approval.Scope, "approval:"+approval.ID
+		return result, err
+	case hasToken:
+		device, err := s.devices.Authenticate(token, identity.Node, identity.User)
+		result.device, result.scope, result.key = device, device.Scope, "device:"+string(device.DeviceID)
+		if result.scope == "" {
+			result.scope = proto.View
+		}
+		return result, err
+	case s.config.Level == proto.Tailnet && s.sameUser(identity):
+		result.scope, result.key = proto.Drive, "node:"+identity.Node
 		return result, nil
 	}
+	return admission{}, devices.ErrUnauthorized
+}
+
+// sameUser never matches a tagged node: tags have no user, and neither side may be empty.
+func (s *Server) sameUser(identity Identity) bool {
+	return identity.User != "" && identity.User == s.self.User
+}
+
+func bearer(r *http.Request) (string, bool) {
 	headers := r.Header.Values("Authorization")
 	if len(headers) != 1 {
-		return admission{}, devices.ErrUnauthorized
+		return "", false
 	}
 	fields := strings.Fields(headers[0])
 	if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
-		return admission{}, devices.ErrUnauthorized
+		return "", false
 	}
-	result.token = fields[1]
-	result.device, err = s.devices.Authenticate(result.token, identity.Node, identity.User)
-	return result, err
+	return fields[1], true
 }

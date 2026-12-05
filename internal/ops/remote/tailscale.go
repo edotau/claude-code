@@ -95,6 +95,12 @@ func (c *Client) tailscale(ctx context.Context, args ...string) (proc.Result, er
 	return res, nil
 }
 
+// Read runs a read-only tailscale command (ip, whois) and returns its stdout.
+func (c *Client) Read(ctx context.Context, args ...string) ([]byte, error) {
+	res, err := c.tailscale(ctx, args...)
+	return res.Stdout, err
+}
+
 // Apply runs a state-changing tailscale command on the caller's stdio: `up` prints a login URL, then waits.
 func (c *Client) Apply(ctx context.Context, args []string, s Streams) error {
 	if len(args) == 0 {

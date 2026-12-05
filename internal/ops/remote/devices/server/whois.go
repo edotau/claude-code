@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/ops/remote"
 )
 
 // Identity uses stable node and numeric user ids; mutable names never decide admission.
@@ -104,12 +104,15 @@ func tailnetAddress(ip netip.Addr) bool {
 		netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(ip))
 }
 
+// tailnet shares remote's binary lookup (PATH, then the macOS app's CLI) so both packages find the same tailscale.
+var tailnet = remote.New(remote.Options{Grace: time.Second})
+
 func tailscale(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	result, err := proc.Run(ctx, proc.Spec{Name: "tailscale", Args: args, Grace: time.Second})
+	out, err := tailnet.Read(ctx, args...)
 	if err != nil {
 		return nil, fmt.Errorf("Tailscale CLI unavailable: %w", err)
 	}
-	return result.Stdout, nil
+	return out, nil
 }

@@ -2,7 +2,6 @@ package mask
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -38,15 +37,8 @@ func TestLocalMaskPreservesNativeScalarTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var wire map[string]any
-	if err := json.Unmarshal([]byte(decision.MaskedOutput), &wire); err != nil {
-		t.Fatal(err)
-	}
-	// JSON decoding changes int to float64, never to a string.
-	want["int"] = float64(7)
-	want["nested"].([]any)[1] = float64(0)
-	if !reflect.DeepEqual(wire, want) || decision.Action != event.ActionNotify {
-		t.Fatalf("public output lost JSON types: %#v, action=%s", wire, decision.Action)
+	if !reflect.DeepEqual(decision.MaskedOutput, want) || decision.Action != event.ActionNotify {
+		t.Fatalf("public output lost JSON types: %#v, action=%s", decision.MaskedOutput, decision.Action)
 	}
 }
 

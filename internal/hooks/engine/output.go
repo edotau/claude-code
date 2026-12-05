@@ -18,7 +18,7 @@ type specificOutput struct {
 	HookEventName     event.HookEvent `json:"hookEventName"`
 	UpdatedInput      map[string]any  `json:"updatedInput,omitempty"`
 	AdditionalContext string          `json:"additionalContext,omitempty"`
-	UpdatedToolOutput string          `json:"updatedToolOutput,omitempty"`
+	UpdatedToolOutput any             `json:"updatedToolOutput,omitempty"`
 }
 
 // RenderFor formats res for the calling agent dialect (HARNESS_HOOK_AGENT); empty/claude uses Claude Code JSON.
@@ -93,7 +93,7 @@ func specificFor(res Result) (specificOutput, bool) {
 	if res.Event == event.PostToolUse {
 		out.UpdatedToolOutput = res.MaskedOutput
 	}
-	if out.UpdatedInput == nil && out.AdditionalContext == "" && out.UpdatedToolOutput == "" {
+	if out.UpdatedInput == nil && out.AdditionalContext == "" && out.UpdatedToolOutput == nil {
 		return specificOutput{}, false
 	}
 	return out, true

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/status"
-	"github.com/edotau/claude-code/internal/pair/proto"
+	"github.com/edotau/claude-code/internal/ops/remote/devices/proto"
 )
 
 func TestDeviceIDAndTokenValidation(t *testing.T) {

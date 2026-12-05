@@ -61,7 +61,7 @@ type Result struct {
 	UpdatedInput      map[string]any // full tool input after rewrites; nil when no handler rewrote it
 	AdditionalContext string
 	SystemMessage     string
-	MaskedOutput      string
+	MaskedOutput      any
 	Runs              []Run
 	Warnings          []string // engine faults (telemetry write, handler metadata panic) for stderr
 }

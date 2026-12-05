@@ -53,6 +53,9 @@ var agentsValueFlags = []string{
 }
 
 func runAgents(ctx context.Context, args []string, streams IO) int {
+	if peer, rest := splitPeerFlag(args); peer != "" && len(rest) > 0 {
+		return runAgentsPeer(ctx, rest[0], peer, rest[1:], streams)
+	}
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
 		name:       "agents",
 		valueFlags: agentsValueFlags,
@@ -94,7 +97,7 @@ func printAgentsUsage(w io.Writer) {
 	fmt.Fprintln(w, "  sync       link every skill into ~/.agents/skills: sync [--dry-run] [--replace]")
 	fmt.Fprintln(w, "  codemode   show or pin CODEMODE in the vault: codemode [on|off|only|status]")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Flags: [--format text|json]")
+	fmt.Fprintln(w, "Flags: [--format text|json] [--peer <name>: tree, status, wait, msg, dispatch on a remote devices host]")
 }
 
 func dispatchDir() string { return filepath.Join(paths.StateDir(), "dispatch") }

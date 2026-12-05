@@ -287,6 +287,9 @@ func tailDispatchEvents(path string) []string {
 		}
 		lines = appendStreamPreview(lines, &text, env)
 	}
+	if sc.Err() != nil {
+		return nil
+	}
 	if s := strings.TrimSpace(text.String()); s != "" {
 		lines = append(lines, strings.Split(s, "\n")...)
 	}

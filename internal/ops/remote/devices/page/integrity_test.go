@@ -1,4 +1,4 @@
-package web_test
+package page_test
 
 import (
 	"net/http"
@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/edotau/claude-code/internal/pair/web"
+	"github.com/edotau/claude-code/internal/ops/remote/devices/page"
 )
 
 func TestServeHTTPAssetsAndHeaders(t *testing.T) {
@@ -21,7 +21,7 @@ func TestServeHTTPAssetsAndHeaders(t *testing.T) {
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
-		web.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		page.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.path, nil))
 		res := rec.Result()
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s status = %d, want 200", tc.path, res.StatusCode)
@@ -38,7 +38,7 @@ func TestServeHTTPAssetsAndHeaders(t *testing.T) {
 	}
 
 	headRec := httptest.NewRecorder()
-	web.ServeHTTP(headRec, httptest.NewRequest(http.MethodHead, "/", nil))
+	page.ServeHTTP(headRec, httptest.NewRequest(http.MethodHead, "/", nil))
 	if headRec.Code != http.StatusOK || headRec.Body.Len() != 0 || headRec.Header().Get("Content-Length") == "" {
 		t.Fatalf("HEAD / = (code=%d, len=%d, cl=%q)", headRec.Code, headRec.Body.Len(), headRec.Header().Get("Content-Length"))
 	}
@@ -47,14 +47,14 @@ func TestServeHTTPAssetsAndHeaders(t *testing.T) {
 func TestServeHTTPMethodAndNotFound(t *testing.T) {
 	for _, method := range []string{http.MethodPost, http.MethodDelete} {
 		rec := httptest.NewRecorder()
-		web.ServeHTTP(rec, httptest.NewRequest(method, "/", nil))
+		page.ServeHTTP(rec, httptest.NewRequest(method, "/", nil))
 		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
 			t.Fatalf("%s / = (code=%d, allow=%q), want 405 GET, HEAD", method, rec.Code, rec.Header().Get("Allow"))
 		}
 	}
 	for _, path := range []string{"/missing", "/../etc/passwd"} {
 		rec := httptest.NewRecorder()
-		web.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		page.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("GET %s status = %d, want 404", path, rec.Code)
 		}
