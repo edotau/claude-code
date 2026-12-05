@@ -83,7 +83,7 @@ func dashboardSnapshot(ctx context.Context, dir string) tui.Snapshot {
 	if note != "" {
 		snap.Health.Notes = append(snap.Health.Notes, note)
 	}
-	state := statusline.Read(ctx, "")
+	state := statusline.ReadState(ctx, statusline.ReadOptions{Budget: time.Second})
 	snap.Health.ProxyStatus, snap.Health.ProxyAddress = state.Proxy.Status, state.Proxy.Addr
 	snap.Health.VaultStatus = dashboardVaultStatus(&snap.Health)
 	snap.Usage = tui.UsageState{
@@ -222,7 +222,10 @@ func liveHostSessions(now time.Time) []tui.SessionRow {
 			continue
 		}
 		var sf hostSessionFile
-		if json.Unmarshal(raw, &sf) != nil || sf.PID <= 0 || !proc.Alive(sf.PID, "") {
+		if json.Unmarshal(raw, &sf) != nil || sf.PID <= 0 {
+			continue
+		}
+		if _, err := proc.StartTime(sf.PID); err != nil {
 			continue
 		}
 		rows = append(rows, formatSessionRow(sf, now))

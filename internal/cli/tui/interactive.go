@@ -194,35 +194,44 @@ func clampIndex(idx, n int) int {
 	return idx
 }
 
-func readNavKeys(in *os.File, out chan<- navKey) {
+const escDisambiguateTimeout = 50 * time.Millisecond
+
+func readNavKeys(in io.Reader, out chan<- navKey) {
 	defer close(out)
-	buf := make([]byte, 8)
-	for {
-		n, err := in.Read(buf)
-		if err != nil || n == 0 {
-			return
+	raw := make(chan byte, 64)
+	go readRawBytes(in, raw)
+	for b := range raw {
+		k := consumeNavKey(b, raw, escDisambiguateTimeout)
+		if k == keyNone {
+			continue
 		}
-		if k := parseNavKey(buf[:n]); k != keyNone {
-			out <- k
-			if k == keyQuit {
-				return
-			}
+		out <- k
+		if k == keyQuit {
+			return
 		}
 	}
 }
 
-func parseNavKey(b []byte) navKey {
-	if len(b) >= 3 && b[0] == 0x1b && b[1] == '[' {
-		switch b[2] {
-		case 'A':
-			return keyUp
-		case 'B':
-			return keyDown
+func readRawBytes(in io.Reader, out chan<- byte) {
+	defer close(out)
+	buf := make([]byte, 32)
+	for {
+		n, err := in.Read(buf)
+		for i := range n {
+			out <- buf[i]
 		}
-		return keyNone
+		if err != nil || n == 0 {
+			return
+		}
 	}
-	switch b[0] {
-	case 'q', 'Q', 0x03, 0x1b:
+}
+
+func consumeNavKey(first byte, rest <-chan byte, escWait time.Duration) navKey {
+	if first == 0x1b {
+		return consumeEscapeSeq(rest, escWait)
+	}
+	switch first {
+	case 'q', 'Q', 0x03:
 		return keyQuit
 	case 'k', 'K':
 		return keyUp
@@ -234,4 +243,76 @@ func parseNavKey(b []byte) navKey {
 		return keyRefresh
 	}
 	return keyNone
+}
+
+func consumeEscapeSeq(rest <-chan byte, escWait time.Duration) navKey {
+	second, ok := nextByte(rest, escWait)
+	if !ok {
+		return keyQuit
+	}
+	switch second {
+	case '[':
+		return consumeCSI(rest, escWait)
+	case 'O':
+		third, ok := nextByte(rest, escWait)
+		if !ok {
+			return keyNone
+		}
+		return arrowKey(third)
+	case ']':
+		drainOSC(rest, escWait)
+		return keyNone
+	default:
+		return keyNone
+	}
+}
+
+func consumeCSI(rest <-chan byte, escWait time.Duration) navKey {
+	var seq []byte
+	for range 32 {
+		b, ok := nextByte(rest, escWait)
+		if !ok {
+			return keyNone
+		}
+		seq = append(seq, b)
+		if b >= 0x40 && b <= 0x7e {
+			if len(seq) == 1 {
+				return arrowKey(b)
+			}
+			return keyNone
+		}
+	}
+	return keyNone
+}
+
+func drainOSC(rest <-chan byte, escWait time.Duration) {
+	var prev byte
+	for range 256 {
+		b, ok := nextByte(rest, escWait)
+		if !ok || b == 0x07 || (prev == 0x1b && b == '\\') {
+			return
+		}
+		prev = b
+	}
+}
+
+func arrowKey(b byte) navKey {
+	switch b {
+	case 'A':
+		return keyUp
+	case 'B':
+		return keyDown
+	}
+	return keyNone
+}
+
+func nextByte(ch <-chan byte, timeout time.Duration) (byte, bool) {
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case b, ok := <-ch:
+		return b, ok
+	case <-t.C:
+		return 0, false
+	}
 }

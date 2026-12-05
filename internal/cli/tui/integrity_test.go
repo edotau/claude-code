@@ -122,4 +122,26 @@ func TestDashboardRunLifecycleAndErrors(t *testing.T) {
 	if err != nil || calls != 1 || !strings.Contains(buf.String(), "Once") {
 		t.Errorf("Run(cancel) err=%v calls=%d out=%q", err, calls, buf.String())
 	}
+	verifyEscapeNavKeyParsing(t)
+}
+
+func verifyEscapeNavKeyParsing(t *testing.T) {
+	t.Helper()
+	// Non-quit terminal sequences (SS3 arrows, OSC color report, CSI focus-in) must never trigger keyQuit.
+	input := "\x1bOA\x1bOB\x1b]11;rgb:0000/0000/0000\x07\x1b[I\x1b[A\x1b[B\x1b"
+	ch := make(chan navKey, 8)
+	readNavKeys(strings.NewReader(input), ch)
+	var got []navKey
+	for k := range ch {
+		got = append(got, k)
+	}
+	want := []navKey{keyUp, keyDown, keyUp, keyDown, keyQuit}
+	if len(got) != len(want) {
+		t.Fatalf("readNavKeys = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("readNavKeys[%d] = %v, want %v (all=%v)", i, got[i], want[i], got)
+		}
+	}
 }

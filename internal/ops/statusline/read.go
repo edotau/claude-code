@@ -36,11 +36,12 @@ type State struct {
 	Proxy      ProxyState  `json:"proxy"`
 }
 
-// ReadOptions configures custom file paths or a fixed clock for ReadState; zero values use defaults.
+// ReadOptions configures custom file paths, timeout budget, or a fixed clock for ReadState; zero values use defaults.
 type ReadOptions struct {
 	StateDir  string
 	DBPath    string
 	ProxyPath string
+	Budget    time.Duration
 	Now       time.Time
 }
 
@@ -54,7 +55,11 @@ func ReadState(ctx context.Context, opts ReadOptions) State {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(ctx, ReadBudget)
+	budgetDur := opts.Budget
+	if budgetDur <= 0 {
+		budgetDur = ReadBudget
+	}
+	ctx, cancel := context.WithTimeout(ctx, budgetDur)
 	defer cancel()
 
 	stateDir := opts.StateDir
