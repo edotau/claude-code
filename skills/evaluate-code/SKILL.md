@@ -38,6 +38,12 @@ inputs:
     type: bool
     default: false
     description: Fix all open findings at or above the level in one batch
+loop:
+  max_iter: 3
+  until:
+    - "inputs.fix != true"
+    - "review.converged == true"
+  unchanged: review.patch_id
 route:
   pool: auto
   tier: standard
@@ -84,8 +90,8 @@ claude-code review run --format stream                                          
 claude-code review run --no-llm --format stream                                           # static-only (~50ms, $0)
 claude-code review run --level HIGH+ --max-findings 8 --reviewers 2 --focus bugs,security # targeted deep pass
 claude-code review settle <patch-id> <finding-id> --resolution fix --reason "<why>"       # settle open finding
-claude-code workflow run evaluate-code --max-iter 3 --var fix=true --format tree          # loop until SHIP or no diff
-claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count == 0' --var fix=true
+claude-code workflow run evaluate-code --var fix=true --format tree                       # doc loop (up to 3 rounds)
+claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count == 0' --var fix=true # override doc loop
 ```
 
 ## Single-pass design

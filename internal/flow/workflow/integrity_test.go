@@ -111,7 +111,7 @@ func TestEngineAgentAndFanOut(t *testing.T) {
 }
 
 func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
-	// 1. Converges automatically on iteration 2 when review.converged flips true.
+	// 1. Stops via until expression on iteration 2 when review.converged flips true.
 	doc, handlers := workflow.Sequential("rev", workflow.Step{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
@@ -119,16 +119,12 @@ func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
 			return map[string]any{"patch_id": "p" + string(rune('0'+iter)), "open_count": 2 - iter, "converged": iter >= 2}, nil
 		},
 	})
-	eng := &workflow.Engine{Builtins: handlers}
-	rep, err := eng.RunLoop(t.Context(), doc, nil, nil, 5, workflow.StopOnSamePatch())
-	if err != nil || !rep.Converged || rep.Iterations != 2 || rep.StopReason != "converged" {
-		t.Fatalf("RunLoop converged = %+v, %v", rep, err)
+	doc.Front.Loop = skilldoc.Loop{MaxIter: 5, Until: []string{"review.converged == true"}, Unchanged: "review.patch_id"}
+	rep, err := (&workflow.Engine{Builtins: handlers}).Run(t.Context(), doc, nil, nil)
+	if err != nil || rep.Loop == nil || rep.Loop.Iterations != 2 || rep.Loop.Exit != status.LoopUntil {
+		t.Fatalf("doc loop converged = %+v, %v", rep, err)
 	}
-	// 2. Stops early via UntilWhen expression.
-	until, err := workflow.UntilWhen(`review.open_count == 0`)
-	if err != nil {
-		t.Fatalf("UntilWhen: %v", err)
-	}
+	// 2. Stops early via until expression on open_count.
 	doc2, h2 := workflow.Sequential("rev-until", workflow.Step{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
@@ -136,20 +132,22 @@ func TestRunLoopConvergenceUntilAndNoProgress(t *testing.T) {
 			return map[string]any{"patch_id": "q" + string(rune('0'+iter)), "open_count": 3 - iter}, nil
 		},
 	})
-	rep2, err := (&workflow.Engine{Builtins: h2}).RunLoop(t.Context(), doc2, nil, nil, 5, until)
-	if err != nil || !rep2.Converged || rep2.Iterations != 3 || rep2.StopReason != "until" {
-		t.Fatalf("RunLoop until = %+v, %v", rep2, err)
+	doc2.Front.Loop = skilldoc.Loop{MaxIter: 5, Until: []string{"review.open_count == 0"}}
+	rep2, err := (&workflow.Engine{Builtins: h2}).Run(t.Context(), doc2, nil, nil)
+	if err != nil || rep2.Loop == nil || rep2.Loop.Iterations != 3 || rep2.Loop.Exit != status.LoopUntil {
+		t.Fatalf("doc loop until = %+v, %v", rep2, err)
 	}
-	// 3. Stops early on no progress when patch_id repeats across rounds.
+	// 3. Stops early on unchanged when patch_id repeats across rounds.
 	doc3, h3 := workflow.Sequential("rev-stall", workflow.Step{
 		Key: "review",
 		Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
 			return map[string]any{"patch_id": "same", "open_count": 2, "converged": false}, nil
 		},
 	})
-	rep3, err := (&workflow.Engine{Builtins: h3}).RunLoop(t.Context(), doc3, nil, nil, 5, workflow.StopOnSamePatch())
-	if err != nil || rep3.Converged || rep3.Iterations != 2 || rep3.StopReason != "no_progress" {
-		t.Fatalf("RunLoop stall = %+v, %v", rep3, err)
+	doc3.Front.Loop = skilldoc.Loop{MaxIter: 5, Unchanged: "review.patch_id"}
+	rep3, err := (&workflow.Engine{Builtins: h3}).Run(t.Context(), doc3, nil, nil)
+	if err != nil || rep3.Loop == nil || rep3.Loop.Iterations != 2 || rep3.Loop.Exit != status.LoopUnchanged {
+		t.Fatalf("doc loop stall = %+v, %v", rep3, err)
 	}
 	verifyLoopStreamAndWorkingMemory(t)
 	verifyHandlersToolsAndSubWorkflowDepth(t)
@@ -206,8 +204,9 @@ func verifyLoopStreamAndWorkingMemory(t *testing.T) {
 			return map[string]any{"note": "round-finding", "converged": iter >= 2}, nil
 		},
 	})
+	doc.Front.Loop = skilldoc.Loop{MaxIter: 3, Until: []string{"step1.converged == true"}}
 	eng := &workflow.Engine{Builtins: h, Memory: ws, AutoMemory: true}
-	stream := eng.RunLoopStream(t.Context(), doc, nil, nil, 3, nil, workflow.WithTextOnly(), workflow.WithBufferSize(4))
+	stream := eng.RunStream(t.Context(), doc, nil, nil, workflow.WithTextOnly(), workflow.WithBufferSize(4))
 	var sawDone, sawIter bool
 	for ev := range stream.Chunks() {
 		if ev.Kind == workflow.EventIterationStart {
@@ -221,8 +220,8 @@ func verifyLoopStreamAndWorkingMemory(t *testing.T) {
 		}
 	}
 	rep, err := stream.Wait()
-	if err != nil || !rep.Converged || !sawDone || !sawIter || !seenRound2Memory {
-		t.Fatalf("RunLoopStream = (%+v, %v) done=%v iter=%v mem=%v", rep, err, sawDone, sawIter, seenRound2Memory)
+	if err != nil || rep.Loop == nil || rep.Loop.Exit != status.LoopUntil || !sawDone || !sawIter || !seenRound2Memory {
+		t.Fatalf("doc loop RunStream = (%+v, %v) done=%v iter=%v mem=%v", rep, err, sawDone, sawIter, seenRound2Memory)
 	}
 }
 

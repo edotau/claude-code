@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
@@ -50,16 +54,11 @@ func AgentStep(key, prose string, needs ...string) Step {
 	return Step{Key: key, Kind: skilldoc.StageAgent, Prose: prose, ReadOnly: true, Needs: slices.Clone(needs)}
 }
 
-// LoopCondition decides whether another iteration should run given the 1-based iteration count and last report.
-type LoopCondition func(ctx context.Context, iteration int, last RunReport) (bool, error)
-
-// LoopReport captures every iteration run by RunLoop and why the loop stopped.
+// LoopReport captures every iteration run by a doc-configured loop and why it stopped.
 type LoopReport struct {
-	Iterations int         `json:"iterations"`
-	Converged  bool        `json:"converged"`
-	StopReason string      `json:"stop_reason,omitempty"`
-	Last       RunReport   `json:"last"`
-	History    []RunReport `json:"history"`
+	Iterations int             `json:"iterations"`
+	Exit       status.LoopExit `json:"exit"`
+	History    []RunReport     `json:"history"`
 }
 
 // Sequential builds a doc and handler map where each step depends on the previous step.
@@ -117,74 +116,153 @@ func DAG(name string, steps ...Step) (*skilldoc.Doc, map[string]Handler) {
 	return doc, handlers
 }
 
-// RunLoop executes doc up to maxIter times until cond returns false, outputs["converged"] is true, or ctx cancels.
-func (e *Engine) RunLoop(
-	ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Executor, maxIter int, cond LoopCondition,
-) (LoopReport, error) {
-	if maxIter <= 0 {
-		return LoopReport{}, errors.New("workflow: maxIter must be positive")
-	}
-	ctx = ensureLoopSession(ctx, vars)
-	var out LoopReport
-	cur := cloneVars(vars)
-	for iter := 1; iter <= maxIter; iter++ {
-		if err := ctx.Err(); err != nil {
-			return out, err
-		}
-		cur["iteration"] = iter
-		rep, err := e.runLoopIteration(ctx, doc, cur, exec, iter)
-		out.Iterations, out.Last = iter, rep
-		out.History = append(out.History, rep)
-		if err != nil {
-			out.StopReason = "error"
-			return out, fmt.Errorf("workflow loop iteration %d: %w", iter, err)
-		}
-		if rep.Status != status.WorkPassed {
-			out.StopReason = "stage_failed"
-			return out, nil
-		}
-		cur["prev"] = rep.Outputs
-		if converged(rep.Outputs) {
-			out.Converged, out.StopReason = true, "converged"
-			return out, nil
-		}
-		if stop, reason, err := evalLoopCond(ctx, cond, iter, rep); err != nil {
-			return out, err
-		} else if stop {
-			out.Converged, out.StopReason = reason != "no_progress", reason
-			return out, nil
-		}
-	}
-	out.StopReason = "max_iter"
-	return out, nil
-}
-
-func ensureLoopSession(ctx context.Context, vars Vars) context.Context {
-	if SessionFromContext(ctx) != "" {
-		return ctx
-	}
-	sid, _ := vars["session_id"].(string)
-	if sid == "" {
-		sid = fmt.Sprintf("loop-%d", time.Now().UnixNano())
-	}
-	return WithSession(ctx, sid)
-}
-
-func (e *Engine) runLoopIteration(
-	ctx context.Context, doc *skilldoc.Doc, cur Vars, exec Executor, iter int,
+func (e *Engine) runLoop(
+	ctx context.Context, doc *skilldoc.Doc, vars Vars, base subagents.LaunchSpec,
+	exec Executor, stack map[string]bool, path []string, depth int, schemas *schemaCache,
 ) (RunReport, error) {
-	e.emitLoopEvent(doc, EventIterationStart, iter, "", 0, "")
-	rep, err := e.Run(withIteration(ctx, iter), doc, cur, exec)
-	errText := ""
+	started := time.Now()
+	lp := doc.Front.Loop
+	untils, err := parseLoopUntils(lp.Until)
 	if err != nil {
-		errText = err.Error()
+		return RunReport{Name: doc.Name, Status: status.WorkFailed, Loop: &LoopReport{Exit: status.LoopError}}, err
 	}
-	e.emitLoopEvent(doc, EventIterationComplete, iter, rep.Status, rep.DurationMS, errText)
-	return rep, err
+	unchangedPath := splitRef(lp.Unchanged)
+	var (
+		history    []RunReport
+		last       RunReport
+		totalUsage meter.Usage
+		totalSpend meter.Spend
+		prevVal    any
+		hasPrev    bool
+		exit       = status.LoopMaxIter
+		finalErr   error
+	)
+	for iter := 1; iter <= lp.MaxIter; iter++ {
+		if ctx.Err() != nil {
+			exit, finalErr = status.LoopCanceled, ctx.Err()
+			break
+		}
+		inputs, err := loopRoundInputs(doc, vars, iter, last.Outputs)
+		if err != nil {
+			exit, finalErr = status.LoopError, err
+			break
+		}
+		e.emitLoopEvent(doc, EventIterationStart, path, depth, iter, "", 0, "")
+		rep, repErr := e.runPass(withIteration(ctx, iter), doc, inputs, base, exec, stack, path, depth, schemas)
+		e.emitLoopEvent(doc, EventIterationComplete, path, depth, iter, rep.Status, rep.DurationMS, errString(repErr))
+		history = append(history, rep)
+		last = rep
+		totalUsage = totalUsage.Add(rep.Usage)
+		totalSpend = totalSpend.Add(rep.Spend)
+		scope := roundScope(rep.Outputs, inputs)
+		var stop bool
+		exit, stop, finalErr = loopStop(ctx, rep, repErr, scope, untils, unchangedPath, &prevVal, &hasPrev)
+		if stop {
+			break
+		}
+	}
+	return finalizeLoopReport(doc.Name, last, history, totalUsage, totalSpend, exit, started), finalErr
+}
+
+func parseLoopUntils(exprs []string) ([]skilldoc.When, error) {
+	untils := make([]skilldoc.When, 0, len(exprs))
+	for _, expr := range exprs {
+		w, err := skilldoc.ParseWhen(expr)
+		if err != nil {
+			return nil, fmt.Errorf("workflow: parse loop.until %q: %w", expr, err)
+		}
+		untils = append(untils, w)
+	}
+	return untils, nil
+}
+
+func loopRoundInputs(doc *skilldoc.Doc, vars Vars, iter int, prev map[string]any) (Vars, error) {
+	cur := cloneVars(vars)
+	cur["iteration"] = iter
+	if iter > 1 {
+		cur["prev"] = prev
+	}
+	return workflowInputs(doc, cur)
+}
+
+func roundScope(outputs map[string]any, inputs Vars) skilldoc.MapScope {
+	scope := maps.Clone(outputs)
+	if scope == nil {
+		scope = map[string]any{}
+	}
+	scope["inputs"] = map[string]any(inputs)
+	return skilldoc.MapScope(scope)
+}
+
+func loopStop(
+	ctx context.Context, rep RunReport, repErr error, scope skilldoc.MapScope,
+	untils []skilldoc.When, unchangedPath []string, prevVal *any, hasPrev *bool,
+) (status.LoopExit, bool, error) {
+	if ctx.Err() != nil {
+		return status.LoopCanceled, true, errors.Join(repErr, ctx.Err())
+	}
+	if rep.Status == status.WorkFailed || rep.Status == status.WorkBlocked || rep.Status == status.WorkStopped {
+		return status.LoopStageFailed, true, repErr
+	}
+	if repErr != nil {
+		return status.LoopError, true, repErr
+	}
+	for _, u := range untils {
+		ok, err := u.Eval(scope)
+		if err != nil {
+			return status.LoopError, true, err
+		}
+		if ok {
+			return status.LoopUntil, true, nil
+		}
+	}
+	if len(unchangedPath) > 0 {
+		val, found := scope.Lookup(unchangedPath)
+		if found && *hasPrev && reflect.DeepEqual(val, *prevVal) {
+			return status.LoopUnchanged, true, nil
+		}
+		*prevVal, *hasPrev = val, found
+	}
+	return status.LoopMaxIter, false, nil
+}
+
+func finalizeLoopReport(
+	name string, last RunReport, history []RunReport,
+	usage meter.Usage, spend meter.Spend, exit status.LoopExit, started time.Time,
+) RunReport {
+	if last.Name == "" {
+		last.Name = name
+	}
+	if exit == status.LoopCanceled {
+		last.Status = status.WorkCanceled
+	} else if exit == status.LoopError && last.Status == "" {
+		last.Status = status.WorkFailed
+	}
+	last.Usage = usage
+	last.Spend = spend
+	last.DurationMS = float64(time.Since(started)) / float64(time.Millisecond)
+	last.Loop = &LoopReport{Iterations: len(history), Exit: exit, History: history}
+	return last
+}
+
+func splitRef(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	return strings.Split(raw, ".")
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func (e *Engine) emitLoopEvent(
-	doc *skilldoc.Doc, kind EventKind, iter int, st status.WorkStatus, elapsed float64, errText string,
+	doc *skilldoc.Doc, kind EventKind, path []string, depth, iter int,
+	st status.WorkStatus, elapsed float64, errText string,
 ) {
 	if e.OnEvent == nil {
 		return
@@ -194,8 +272,8 @@ func (e *Engine) emitLoopEvent(
 		name = doc.Name
 	}
 	e.OnEvent(StreamEvent{
-		Kind: kind, Workflow: name, Iteration: iter, Status: st,
-		ElapsedMS: elapsed, Error: errText, At: time.Now().UTC(),
+		Kind: kind, Workflow: name, Path: slices.Clone(path), Depth: depth,
+		Iteration: iter, Status: st, ElapsedMS: elapsed, Error: errText, At: time.Now().UTC(),
 	})
 }
 
@@ -205,96 +283,4 @@ func cloneVars(vars Vars) Vars {
 		return Vars{}
 	}
 	return cur
-}
-
-func evalLoopCond(ctx context.Context, cond LoopCondition, iter int, rep RunReport) (bool, string, error) {
-	if cond == nil {
-		return false, "", nil
-	}
-	cont, err := cond(ctx, iter, rep)
-	if errors.Is(err, ErrNoProgress) {
-		return true, "no_progress", nil
-	}
-	if err != nil {
-		return false, "", err
-	}
-	if !cont {
-		return true, "until", nil
-	}
-	return false, "", nil
-}
-
-// ErrNoProgress signals that a loop round produced no new diff/patch progress and should stop early.
-var ErrNoProgress = errors.New("workflow: loop made no progress between iterations")
-
-// UntilWhen builds a LoopCondition that stops (returns false) as soon as expr evaluates true against round outputs.
-func UntilWhen(expr string) (LoopCondition, error) {
-	w, err := skilldoc.ParseWhen(expr)
-	if err != nil {
-		return nil, fmt.Errorf("workflow: parse --until %q: %w", expr, err)
-	}
-	return func(_ context.Context, _ int, last RunReport) (bool, error) {
-		done, evalErr := w.Eval(skilldoc.MapScope(last.Outputs))
-		if evalErr != nil {
-			return false, evalErr
-		}
-		return !done, nil
-	}, nil
-}
-
-// StopOnSamePatch stops a review-fix loop early with ErrNoProgress when two consecutive rounds see the same patch_id.
-func StopOnSamePatch() LoopCondition {
-	prevPatch := ""
-	return func(_ context.Context, iter int, last RunReport) (bool, error) {
-		patch := extractPatchID(last.Outputs)
-		if iter > 1 && patch != "" && patch == prevPatch {
-			return false, ErrNoProgress
-		}
-		prevPatch = patch
-		return true, nil
-	}
-}
-
-// CombineConditions runs conds in order, stopping as soon as any returns false or an error.
-func CombineConditions(conds ...LoopCondition) LoopCondition {
-	return func(ctx context.Context, iter int, last RunReport) (bool, error) {
-		for _, c := range conds {
-			if c == nil {
-				continue
-			}
-			cont, err := c(ctx, iter, last)
-			if err != nil || !cont {
-				return cont, err
-			}
-		}
-		return true, nil
-	}
-}
-
-func extractPatchID(outputs map[string]any) string {
-	for _, key := range []string{"review", "scope"} {
-		if m, ok := outputs[key].(map[string]any); ok {
-			if pid, ok := m["patch_id"].(string); ok && pid != "" {
-				return pid
-			}
-		}
-	}
-	if pid, ok := outputs["patch_id"].(string); ok {
-		return pid
-	}
-	return ""
-}
-
-func converged(outputs map[string]any) bool {
-	if done, ok := outputs["converged"].(bool); ok && done {
-		return true
-	}
-	for _, val := range outputs {
-		if m, ok := val.(map[string]any); ok {
-			if done, ok := m["converged"].(bool); ok && done {
-				return true
-			}
-		}
-	}
-	return false
 }

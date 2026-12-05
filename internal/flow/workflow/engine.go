@@ -81,6 +81,7 @@ type RunReport struct {
 	Spend      meter.Spend       `json:"spend,omitzero"`
 	Stages     []StageReport     `json:"stages"`
 	Outputs    map[string]any    `json:"outputs"`
+	Loop       *LoopReport       `json:"loop,omitempty"`
 }
 
 type execution struct {
@@ -235,10 +236,20 @@ func (e *Engine) runDoc(
 	}
 	stack = maps.Clone(stack)
 	stack[id] = true
+	if doc.Front.Loop.MaxIter >= 2 {
+		return e.runLoop(ctx, doc, vars, base, exec, stack, path, depth, schemas)
+	}
 	inputs, err := workflowInputs(doc, vars)
 	if err != nil {
 		return RunReport{}, err
 	}
+	return e.runPass(ctx, doc, inputs, base, exec, stack, path, depth, schemas)
+}
+
+func (e *Engine) runPass(
+	ctx context.Context, doc *skilldoc.Doc, inputs Vars, base subagents.LaunchSpec,
+	exec Executor, stack map[string]bool, path []string, depth int, schemas *schemaCache,
+) (RunReport, error) {
 	rt := &execution{
 		engine: e, doc: doc, base: base, exec: exec, inputs: inputs, stack: stack,
 		scope: skilldoc.MapScope{"inputs": map[string]any(inputs)}, reports: map[string]StageReport{},

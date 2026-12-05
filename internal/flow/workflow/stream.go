@@ -11,7 +11,7 @@ import (
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
-// EventKind identifies one lifecycle event emitted by Engine.RunStream or Engine.RunLoopStream.
+// EventKind identifies one lifecycle event emitted by Engine.RunStream.
 type EventKind string
 
 const (
@@ -42,7 +42,7 @@ type StreamEvent struct {
 	At        time.Time         `json:"at"`
 }
 
-// StreamOption customizes RunStream / RunLoopStream buffering, filtering, coalescing, and timeout.
+// StreamOption customizes RunStream buffering, filtering, coalescing, and timeout.
 type StreamOption func(*streamConfig)
 
 type streamConfig struct {
@@ -117,37 +117,6 @@ func (s *Stream) Wait() (RunReport, error) {
 // Cancel stops the underlying workflow run.
 func (s *Stream) Cancel() { s.cancel() }
 
-// LoopStream delivers live progress events across RunLoop iterations and the terminal LoopReport.
-type LoopStream struct {
-	ch     <-chan StreamEvent
-	done   <-chan struct{}
-	cancel func()
-	report LoopReport
-	err    error
-}
-
-// Chunks returns the ordered stream of iteration, stage, and completion events.
-func (s *LoopStream) Chunks() <-chan StreamEvent { return s.ch }
-
-// Wait blocks until the loop finishes and returns its final LoopReport and error.
-// Safe even if the caller did not drain Chunks(): remaining buffered events are discarded cleanly.
-func (s *LoopStream) Wait() (LoopReport, error) {
-	for {
-		select {
-		case <-s.done:
-			return s.report, s.err
-		case _, ok := <-s.ch:
-			if !ok {
-				<-s.done
-				return s.report, s.err
-			}
-		}
-	}
-}
-
-// Cancel stops the underlying loop execution.
-func (s *LoopStream) Cancel() { s.cancel() }
-
 // RunStream executes doc asynchronously, streaming stage events and guaranteeing terminal EventWorkflowDone.
 func (e *Engine) RunStream(
 	ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Executor, opts ...StreamOption,
@@ -170,36 +139,8 @@ func (e *Engine) RunStream(
 			Kind: EventWorkflowDone, Workflow: rep.Name, Status: rep.Status,
 			ElapsedMS: rep.DurationMS, At: time.Now().UTC(),
 		}
-		if err != nil {
-			doneEv.Error = err.Error()
-		}
-		sink.deliverTerminal(doneEv)
-	}()
-	return s
-}
-
-// RunLoopStream executes RunLoop asynchronously, streaming per-iteration and per-stage events.
-func (e *Engine) RunLoopStream(
-	ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Executor,
-	maxIter int, cond LoopCondition, opts ...StreamOption,
-) *LoopStream {
-	cfg := resolveStreamConfig(opts)
-	runCtx, userCancel := streamContext(ctx, cfg.timeout)
-	ch := make(chan StreamEvent, cfg.bufferSize)
-	done := make(chan struct{})
-	s := &LoopStream{ch: ch, done: done, cancel: userCancel}
-	sink := newStreamSink(ch, runCtx.Done(), cfg)
-	eng := e.withStreamSink(sink)
-	go func() {
-		defer close(done)
-		defer close(ch)
-		defer userCancel()
-		rep, err := eng.RunLoop(runCtx, doc, vars, exec, maxIter, cond)
-		s.report, s.err = rep, err
-		sink.flush()
-		doneEv := StreamEvent{
-			Kind: EventWorkflowDone, Workflow: rep.Last.Name, Iteration: rep.Iterations,
-			Status: rep.Last.Status, At: time.Now().UTC(),
+		if rep.Loop != nil {
+			doneEv.Iteration = rep.Loop.Iterations
 		}
 		if err != nil {
 			doneEv.Error = err.Error()

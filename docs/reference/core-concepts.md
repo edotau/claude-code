@@ -68,12 +68,14 @@ type FunctionTool interface {
 `internal/flow/workflow` executes typed `SKILL.md` stages or Go-authored graphs (`Sequential`, `Parallel`, `DAG`) with
 shared memory (`workflow.WithMemory` / `MemoryFromContext`) and streaming (`Engine.RunStream`):
 
-- **Convergent exit loops (`Engine.RunLoop`):** repeats a workflow up to `--max-iter` rounds, passing `iteration` and
-  `prev` outputs into each round, and stops early when any of these holds:
-  - `outputs["converged"] == true` (for example `review.run` reaching `SHIP` with `open_count == 0`).
-  - `--until EXPR` (`workflow.UntilWhen`) evaluates true against round outputs via `skilldoc.ParseWhen`.
-  - `workflow.StopOnSamePatch()` returns `ErrNoProgress` when two consecutive rounds see the same `patch_id`.
-- **Example:** `claude-code workflow run evaluate-code --max-iter 3 --var fix=true --format tree`.
+- **Doc-configured exit loops (`loop:` frontmatter):** any workflow `SKILL.md` may declare
+  `loop: {max_iter, until: [When...], unchanged: <ref>}`, executed inside one `Engine.Run` / `Engine.RunStream` (so
+  `--timeout` bounds the whole loop and `include:` nests loops cleanly):
+  - Passes `iteration` (1-based `int`) and `prev` (previous round outputs) as input vars.
+  - Stops when any `until` expression holds (`until`), when the `unchanged` ref repeats (`unchanged`), or at `max_iter`;
+    exit enum values (`status.LoopExit`): `max_iter`, `until`, `unchanged`, `stage_failed`, `error`, `canceled`.
+  - `--max-iter` and `--until` override/append to the doc block; `!=` on an absent ref evaluates `false`.
+- **Example:** `claude-code workflow run evaluate-code --var fix=true --format tree`.
 
 ## Error Handling & Performance
 

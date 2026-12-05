@@ -69,7 +69,7 @@ func printWorkflowUsage(w io.Writer) {
 	fmt.Fprintln(w, "  builtins [--format text|json]                 list registered typed workflow builtins")
 	fmt.Fprintln(w, "  inspect <skill|path> [--format text|json]     parse a workflow skill and check builtin bindings")
 	fmt.Fprintln(w, "  run <skill|path> [--var k=v]... [--max-iter N] [--until EXPR] [--format text|tree|json|stream]")
-	fmt.Fprintln(w, "                                                execute a typed skill workflow (loop until converged when --max-iter > 1)")
+	fmt.Fprintln(w, "                                                execute a typed skill workflow (--max-iter/--until override doc loop)")
 	fmt.Fprintln(w, "  eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
 	fmt.Fprintln(w, "                                                run scenarios.yaml evals and compare metrics against baseline")
 }
@@ -186,8 +186,8 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.StringVar(&opts.format, "format", "text", "output format (text|tree|json|stream)")
 	fs.StringVar(&opts.workdir, "workdir", "", "working directory (default: repo root or cwd)")
 	fs.IntVar(&opts.concurrency, "concurrency", 5, "max concurrent stages")
-	fs.IntVar(&opts.maxIter, "max-iter", 1, "max loop iterations (>1 loops until converged, --until, or no progress)")
-	fs.StringVar(&opts.until, "until", "", "exit-loop condition (e.g. 'review.verdict == \"SHIP\"')")
+	fs.IntVar(&opts.maxIter, "max-iter", 0, "override doc loop.max_iter (0 = use doc; 1 = force single pass)")
+	fs.StringVar(&opts.until, "until", "", "append exit-loop When condition (e.g. 'review.open_count == 0')")
 	fs.DurationVar(&opts.timeout, "timeout", 0, "wall-clock timeout for workflow execution")
 	fs.BoolVar(&opts.textOnly, "text-only", false, "omit verbose payloads and tool events in --format stream")
 	fs.BoolVar(&opts.autoMemory, "auto-memory", false, "persist stage outputs to working memory automatically")
@@ -230,16 +230,29 @@ func validateWorkflowRunArgs(pos []string, opts *workflowRunOpts, streams IO) in
 		fmt.Fprintf(streams.Err, "claude-code workflow run: unsupported --parallel-policy %q (want all|fail_fast|best_effort)\n", opts.parallelPolicy)
 		return ExitUsage
 	}
-	if strings.TrimSpace(opts.until) != "" && opts.maxIter <= 1 {
-		opts.maxIter = 3
-	}
 	return -1
+}
+
+func applyWorkflowLoopOverrides(doc *skilldoc.Doc, opts workflowRunOpts) *skilldoc.Doc {
+	cp := *doc
+	cp.Front.Loop.Until = append([]string(nil), doc.Front.Loop.Until...)
+	if opts.maxIter > 0 {
+		cp.Front.Loop.MaxIter = opts.maxIter
+	}
+	if u := strings.TrimSpace(opts.until); u != "" {
+		cp.Front.Loop.Until = append(cp.Front.Loop.Until, u)
+		if cp.Front.Loop.MaxIter < 2 {
+			cp.Front.Loop.MaxIter = 3
+		}
+	}
+	return &cp
 }
 
 func executeWorkflowDoc(
 	ctx context.Context, gb GraphBackend, doc *skilldoc.Doc, vars workflow.Vars,
 	opts workflowRunOpts, streams IO,
 ) int {
+	doc = applyWorkflowLoopOverrides(doc, opts)
 	workdir := resolveWorkflowWorkdir(opts.workdir)
 	sharedMem, closeMem := openWorkflowMemory(ctx, opts.session)
 	defer closeMem()
@@ -261,9 +274,6 @@ func executeWorkflowDoc(
 		Resolve:        cliRouteResolver,
 		Builtins:       defaultWorkflowBuiltins(gb).Handlers(),
 		Load:           func(_ context.Context, name string) (*skilldoc.Doc, error) { return loadWorkflowDoc(name) },
-	}
-	if opts.maxIter > 1 {
-		return executeWorkflowLoop(ctx, eng, doc, vars, stepExec, opts, streams)
 	}
 	if opts.format == "stream" {
 		return streamWorkflowRun(ctx, eng, doc, vars, stepExec, opts, streams)
@@ -431,79 +441,19 @@ func renderSingleWorkflowExit(rep workflow.RunReport, err error, format string, 
 		}
 	case "tree":
 		renderWorkflowTree(streams.Out, rep)
+		if rep.Loop != nil {
+			fmt.Fprintf(streams.Out, "loop: %d iterations exit=%s\n", rep.Loop.Iterations, rep.Loop.Exit)
+		}
 	default:
 		printWorkflowReport(streams.Out, rep)
+		if rep.Loop != nil {
+			fmt.Fprintf(streams.Out, "loop: %d iterations exit=%s\n", rep.Loop.Iterations, rep.Loop.Exit)
+		}
 	}
 	if err != nil {
 		return failRuntime(streams, "workflow run", err)
 	}
 	if rep.Status != status.WorkPassed {
-		return ExitRuntime
-	}
-	return ExitOK
-}
-
-func executeWorkflowLoop(
-	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, vars workflow.Vars,
-	exec workflow.Executor, opts workflowRunOpts, streams IO,
-) int {
-	var conds []workflow.LoopCondition
-	if strings.TrimSpace(opts.until) != "" {
-		u, err := workflow.UntilWhen(opts.until)
-		if err != nil {
-			return failRuntime(streams, "workflow run", err)
-		}
-		conds = append(conds, u)
-	}
-	conds = append(conds, workflow.StopOnSamePatch())
-	combined := workflow.CombineConditions(conds...)
-	if opts.format == "stream" {
-		return streamWorkflowLoop(ctx, eng, doc, vars, exec, opts, combined, streams)
-	}
-	loopRep, err := eng.RunLoop(ctx, doc, vars, exec, opts.maxIter, combined)
-	return renderLoopWorkflowExit(doc.Name, loopRep, err, opts, streams)
-}
-
-func streamWorkflowLoop(
-	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, vars workflow.Vars,
-	exec workflow.Executor, opts workflowRunOpts, cond workflow.LoopCondition, streams IO,
-) int {
-	stream := eng.RunLoopStream(ctx, doc, vars, exec, opts.maxIter, cond, buildWorkflowStreamOpts(opts)...)
-	enc := json.NewEncoder(streams.Out)
-	for ev := range stream.Chunks() {
-		_ = enc.Encode(ev)
-	}
-	rep, err := stream.Wait()
-	if err != nil {
-		return failRuntime(streams, "workflow run", err)
-	}
-	if rep.Last.Status != status.WorkPassed {
-		return ExitRuntime
-	}
-	return ExitOK
-}
-
-func renderLoopWorkflowExit(
-	name string, loopRep workflow.LoopReport, err error, opts workflowRunOpts, streams IO,
-) int {
-	switch opts.format {
-	case "json":
-		if code := writeJSONExit(streams, loopRep); code != ExitOK {
-			return code
-		}
-	case "tree":
-		renderWorkflowTree(streams.Out, loopRep.Last)
-		fmt.Fprintf(streams.Out, "loop: %d/%d iterations  converged=%t  reason=%s\n",
-			loopRep.Iterations, opts.maxIter, loopRep.Converged, loopRep.StopReason)
-	default:
-		fmt.Fprintf(streams.Out, "workflow loop %s: %d/%d iterations (converged=%t, reason=%s)\n",
-			name, loopRep.Iterations, opts.maxIter, loopRep.Converged, loopRep.StopReason)
-		printWorkflowReport(streams.Out, loopRep.Last)
-	}
-	if err != nil {
-		return failRuntime(streams, "workflow run", err)
-	}
-	if loopRep.Last.Status != status.WorkPassed {
 		return ExitRuntime
 	}
 	return ExitOK

@@ -231,8 +231,11 @@ func isJSONNormalized(v any) bool {
 
 func (r *execution) extraChecks(ctx context.Context, st skilldoc.Stage, result StageReport) StageReport {
 	if r.engine.Check == nil {
-		result.Status, result.Error = status.WorkStopped, "stage checks require a registered checker"
-		result.Checks = append(result.Checks, check("stage", status.VerdictNotRun, result.Error))
+		for _, name := range st.Check {
+			if name != "schema" {
+				result.Checks = append(result.Checks, check(name, status.VerdictNotRun, "no checker registered"))
+			}
+		}
 		return result
 	}
 	checks, err := r.engine.Check(ctx, st, result.Output)
