@@ -281,6 +281,9 @@ func stageReportSpan(st workflow.StageReport) *ansi.SpanNode {
 	} else if st.Placeholder != "" {
 		detail = st.Placeholder
 	}
+	if st.Model != "" {
+		detail = st.Model + "  " + detail
+	}
 	node := &ansi.SpanNode{
 		Label: st.Key, Kind: "stage", Status: string(st.Status), DurationMS: st.DurationMS, Detail: detail,
 	}
@@ -316,7 +319,7 @@ func renderReviewTree(w io.Writer, review subagents.Review) {
 	for _, rr := range rd.Reviewers {
 		root.Children = append(root.Children, &ansi.SpanNode{
 			Label: string(rr.Step), Kind: rr.Shard, Status: reviewerSpanStatus(rr.Status),
-			DurationMS: rr.DurationMS, Detail: firstNonEmpty(string(rr.Route.Model), "static"),
+			DurationMS: rr.DurationMS, Detail: firstNonEmpty(rr.Route.DisplayModel(), "static"),
 		})
 	}
 	for _, f := range rd.Findings {

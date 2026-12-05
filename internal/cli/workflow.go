@@ -481,11 +481,15 @@ func streamWorkflowRun(
 func printWorkflowReport(w io.Writer, rep workflow.RunReport) {
 	fmt.Fprintf(w, "workflow %s: %s (%d stages)\n", rep.Name, rep.Status, len(rep.Stages))
 	for _, st := range rep.Stages {
+		model := ""
+		if st.Model != "" {
+			model = " [" + st.Model + "]"
+		}
 		detail := ""
 		if st.Error != "" {
 			detail = " — " + st.Error
 		}
-		fmt.Fprintf(w, "  %-16s %s%s\n", st.Key, st.Status, detail)
+		fmt.Fprintf(w, "  %-16s %s%s%s\n", st.Key, st.Status, model, detail)
 	}
 }
 

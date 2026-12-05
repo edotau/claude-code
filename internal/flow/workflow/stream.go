@@ -36,6 +36,7 @@ type StreamEvent struct {
 	Kind      EventKind         `json:"kind"`
 	Workflow  string            `json:"workflow"`
 	Stage     string            `json:"stage,omitempty"`
+	Model     string            `json:"model,omitempty"`
 	Path      []string          `json:"path,omitempty"`
 	Depth     int               `json:"depth,omitempty"`
 	Iteration int               `json:"iteration,omitempty"`

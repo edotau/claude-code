@@ -78,11 +78,15 @@ func (r *execution) agent(ctx context.Context, st skilldoc.Stage, item *Slice) S
 	if err != nil {
 		return failedStage(st.Key, err, false)
 	}
+	model := spec.Route.DisplayModel()
 	var result StageReport
 	for attempt := range 2 {
 		spec.Trace.Dispatch = dispatchID(spec.Route.Agent)
-		completion, err := r.runAgentStep(ctx, st.Key, spec)
+		completion, err := r.runAgentStep(ctx, st.Key, model, spec)
 		result = r.accept(ctx, st, completion, err)
+		if result.Model == "" {
+			result.Model = model
+		}
 		if !schemaFailed(result) || attempt == 1 || ctx.Err() != nil {
 			break
 		}
@@ -91,44 +95,44 @@ func (r *execution) agent(ctx context.Context, st skilldoc.Stage, item *Slice) S
 	return result
 }
 
-func (r *execution) runAgentStep(ctx context.Context, stageKey string, spec subagents.LaunchSpec) (subagents.Completion, error) {
+func (r *execution) runAgentStep(ctx context.Context, stageKey, model string, spec subagents.LaunchSpec) (subagents.Completion, error) {
 	if r.engine.OnEvent != nil {
 		if sse, ok := r.exec.(subagents.StreamStepExecutor); ok {
 			return sse.RunStepStream(ctx, spec, func(msg subagents.StreamMsg) {
-				r.forwardDriverMsg(stageKey, msg)
+				r.forwardDriverMsg(stageKey, model, msg)
 			})
 		}
 	}
 	return r.exec.RunStep(ctx, spec)
 }
 
-func (r *execution) forwardDriverMsg(stageKey string, msg subagents.StreamMsg) {
+func (r *execution) forwardDriverMsg(stageKey, model string, msg subagents.StreamMsg) {
 	switch msg.Kind {
 	case subagents.StreamText:
 		if msg.Text != "" {
-			r.emit(StreamEvent{Kind: EventStageDelta, Stage: stageKey, Delta: msg.Text, At: msg.Timestamp})
+			r.emit(StreamEvent{Kind: EventStageDelta, Stage: stageKey, Model: model, Delta: msg.Text, At: msg.Timestamp})
 		}
 	case subagents.StreamThinking:
 		if msg.Text != "" {
-			r.emit(StreamEvent{Kind: EventStageThinking, Stage: stageKey, Delta: msg.Text, At: msg.Timestamp})
+			r.emit(StreamEvent{Kind: EventStageThinking, Stage: stageKey, Model: model, Delta: msg.Text, At: msg.Timestamp})
 		}
 	case subagents.StreamUsage:
 		if msg.Usage != nil {
 			u := *msg.Usage
-			r.emit(StreamEvent{Kind: EventStageUsage, Stage: stageKey, Usage: &u, At: msg.Timestamp})
+			r.emit(StreamEvent{Kind: EventStageUsage, Stage: stageKey, Model: model, Usage: &u, At: msg.Timestamp})
 		}
 	case subagents.StreamStatus:
 		if msg.Text != "" {
-			r.emit(StreamEvent{Kind: EventStageStatus, Stage: stageKey, Delta: msg.Text, At: msg.Timestamp})
+			r.emit(StreamEvent{Kind: EventStageStatus, Stage: stageKey, Model: model, Delta: msg.Text, At: msg.Timestamp})
 		}
 	case subagents.StreamError:
 		if msg.Text != "" {
-			r.emit(StreamEvent{Kind: EventStageError, Stage: stageKey, Error: msg.Text, At: msg.Timestamp})
+			r.emit(StreamEvent{Kind: EventStageError, Stage: stageKey, Model: model, Error: msg.Text, At: msg.Timestamp})
 		}
 	case subagents.StreamToolUse:
-		r.emit(StreamEvent{Kind: EventToolCall, Stage: stageKey, ToolName: msg.ToolName, At: msg.Timestamp})
+		r.emit(StreamEvent{Kind: EventToolCall, Stage: stageKey, Model: model, ToolName: msg.ToolName, At: msg.Timestamp})
 	case subagents.StreamToolResult:
-		r.emit(StreamEvent{Kind: EventToolResult, Stage: stageKey, ToolName: msg.ToolName, At: msg.Timestamp})
+		r.emit(StreamEvent{Kind: EventToolResult, Stage: stageKey, Model: model, ToolName: msg.ToolName, At: msg.Timestamp})
 	}
 }
 
@@ -137,7 +141,7 @@ func (r *execution) accept(ctx context.Context, st skilldoc.Stage, c subagents.C
 		return runnerFailure(st.Key, c, err)
 	}
 	output, decodeErr := completionOutput(c)
-	result := StageReport{Key: st.Key, Status: status.WorkPassed, Completion: &c, Output: output}
+	result := StageReport{Key: st.Key, Status: status.WorkPassed, Model: c.Route.DisplayModel(), Completion: &c, Output: output}
 	if decodeErr != nil {
 		result.Status, result.Error = status.WorkFailed, decodeErr.Error()
 		result.Checks = []subagents.Check{check("schema", status.VerdictFail, decodeErr.Error())}
@@ -158,7 +162,7 @@ func runnerFailure(key string, c subagents.Completion, err error) StageReport {
 		err = fmt.Errorf("runner ended %s: %s", c.Status, c.Error)
 	}
 	result := failedStage(key, err, true)
-	result.Status, result.Completion = state, &c
+	result.Status, result.Model, result.Completion = state, c.Route.DisplayModel(), &c
 	return result
 }
 

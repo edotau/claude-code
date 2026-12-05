@@ -1,5 +1,7 @@
 package route
 
+import "strings"
+
 // Resolved is an execution target with no ambient defaults and no credential bytes.
 type Resolved struct {
 	Agent    AgentID    `json:"agent"`
@@ -45,4 +47,18 @@ func (r Resolved) Valid() bool {
 // ID derives identity from the route coordinates; wire, runner and effort are not RouteID components.
 func (r Resolved) ID() RouteID {
 	return r.Provider.Login(r.Profile).Route(r.Agent, r.Model)
+}
+
+// DisplayModel returns the full provider-served model id for logs and UI (e.g. databricks-claude-opus-5-5).
+func (r Resolved) DisplayModel() string {
+	m := string(r.Model)
+	if m == "" || r.Provider != ProviderDatabricks || strings.HasPrefix(m, "databricks-") {
+		return m
+	}
+	for _, fam := range []string{"claude-", "gpt-", "gemini-", "kimi-", "glm-"} {
+		if strings.HasPrefix(m, fam) {
+			return "databricks-" + m
+		}
+	}
+	return m
 }

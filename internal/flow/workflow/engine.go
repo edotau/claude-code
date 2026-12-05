@@ -60,6 +60,7 @@ type Engine struct {
 type StageReport struct {
 	Key         string                `json:"key"`
 	Status      status.WorkStatus     `json:"status"`
+	Model       string                `json:"model,omitempty"`
 	DurationMS  float64               `json:"duration_ms,omitempty"`
 	Output      any                   `json:"output,omitempty"`
 	Completion  *subagents.Completion `json:"completion,omitempty"`
@@ -182,18 +183,17 @@ type enginePromptCaller struct {
 }
 
 func (c enginePromptCaller) Prompt(ctx context.Context, systemPrompt, input string) (string, error) {
-	var onDelta func(string)
-	if c.stage != nil && c.run != nil && c.engine.OnEvent != nil {
-		key := c.stage.Key
-		onDelta = func(delta string) {
-			c.run.emit(StreamEvent{Kind: EventStageDelta, Stage: key, Delta: delta})
-		}
-	}
-	return c.PromptStream(ctx, systemPrompt, input, onDelta)
+	return c.promptWithStageStream(ctx, systemPrompt, input, nil, true)
 }
 
 func (c enginePromptCaller) PromptStream(
 	ctx context.Context, systemPrompt, input string, onDelta func(string),
+) (string, error) {
+	return c.promptWithStageStream(ctx, systemPrompt, input, onDelta, false)
+}
+
+func (c enginePromptCaller) promptWithStageStream(
+	ctx context.Context, systemPrompt, input string, onDelta func(string), emitStageDelta bool,
 ) (string, error) {
 	spec := c.base
 	spec.SystemPrompt = systemPrompt
@@ -214,6 +214,18 @@ func (c enginePromptCaller) PromptStream(
 	if spec.Route.Agent != "" {
 		spec.Trace.Dispatch = dispatchID(spec.Route.Agent)
 	}
+	if emitStageDelta && onDelta == nil && c.stage != nil && c.run != nil && c.engine.OnEvent != nil {
+		key, model := c.stage.Key, spec.Route.DisplayModel()
+		onDelta = func(delta string) {
+			c.run.emit(StreamEvent{Kind: EventStageDelta, Stage: key, Model: model, Delta: delta})
+		}
+	}
+	return c.execPromptSpec(ctx, spec, onDelta)
+}
+
+func (c enginePromptCaller) execPromptSpec(
+	ctx context.Context, spec subagents.LaunchSpec, onDelta func(string),
+) (string, error) {
 	var comp subagents.Completion
 	var err error
 	if onDelta != nil {
@@ -480,6 +492,7 @@ func (r *execution) runStage(ctx context.Context, st skilldoc.Stage) StageReport
 	r.emit(StreamEvent{
 		Kind:      EventStageComplete,
 		Stage:     st.Key,
+		Model:     result.Model,
 		Status:    result.Status,
 		ElapsedMS: elapsed,
 		Output:    result.Output,
