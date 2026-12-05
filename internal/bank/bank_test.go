@@ -319,6 +319,45 @@ func verifyReadOnlyCheckStaleAndWorkingMemory(t *testing.T, rw *Store) {
 	if err != nil || len(after.Hits) != 0 {
 		t.Fatalf("after ClearSession hits = %+v, err=%v", after.Hits, err)
 	}
+	verifyApplyWeightsAndBankTools(t, rw, ro)
+}
+
+func verifyApplyWeightsAndBankTools(t *testing.T, rw, ro *Store) {
+	t.Helper()
+	ctx := t.Context()
+	note := memo.Note{
+		Frontmatter: memo.Frontmatter{Name: "Locking", Description: "Apply lock invariant", Type: memo.NoteReference, Repo: "alpha"},
+		Body:        "Always hold lockBank across Apply.\n",
+	}
+	batch := memo.Batch{Ops: []memo.Op{{Kind: memo.OpUpsert, Path: "locking.md", Note: &note}}}
+	done, err := rw.Apply(ctx, batch, 0)
+	if err != nil || done.Status != "passed" {
+		t.Fatalf("Apply = (%+v, %v)", done, err)
+	}
+	res, err := ro.Recall(ctx, memo.RecallRequest{
+		Query: "lockBank Apply", Repo: "alpha", MaxTokens: 12,
+		Weights: memo.RecallWeights{Lex: 2.0, Scope: 1.5},
+	})
+	if err != nil || res.EstimatedTokens > 12 {
+		t.Fatalf("Recall MaxTokens/Weights = (%+v, %v)", res, err)
+	}
+	wm := NewWorkingMemory(ro, "")
+	remTool := NewRememberTool(func(context.Context) memo.WorkingStore { return wm })
+	if out, err := remTool.Call(ctx, map[string]any{
+		"session_id": "s1", "title": "Stage1", "body": "Captured apply lock check",
+	}); err != nil || out["remembered"] != true {
+		t.Fatalf("RememberTool = (%v, %v)", out, err)
+	}
+	recTool := NewRecallTool(func(context.Context) memo.Store { return wm })
+	if out, err := recTool.Call(ctx, map[string]any{
+		"query": "apply lock", "session_id": "s1", "max_tokens": 200,
+	}); err != nil || len(out["hits"].([]any)) == 0 {
+		t.Fatalf("RecallTool = (%v, %v)", out, err)
+	}
+	staleTool := NewStaleTool(func(context.Context) memo.Store { return ro })
+	if out, err := staleTool.Call(ctx, map[string]any{"repo": "alpha"}); err != nil || out["stale_count"].(int) != 0 {
+		t.Fatalf("StaleTool = (%v, %v)", out, err)
+	}
 }
 
 func TestWriteIndexRepoSectionsAndNoRewrite(t *testing.T) {

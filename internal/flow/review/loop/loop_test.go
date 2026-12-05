@@ -6,7 +6,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/status"
@@ -123,6 +125,72 @@ func TestRunReviewerDiscardsUnjudgedOutput(t *testing.T) {
 				t.Fatalf("failed reviewer became %q", got)
 			}
 		})
+	}
+	verifyParallelReviewerLimiterAndTimeout(t)
+}
+
+func verifyParallelReviewerLimiterAndTimeout(t *testing.T) {
+	t.Helper()
+	sem := make(chan struct{}, 1)
+	var inFlight, peak, acquired, released atomic.Int32
+	limiter := func(ctx context.Context) (func(), error) {
+		select {
+		case sem <- struct{}{}:
+			acquired.Add(1)
+			return func() { released.Add(1); <-sem }, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	exec := reviewerFunc(func(_ context.Context, p ReviewPrompt) (ReviewOutput, error) {
+		if cur := inFlight.Add(1); cur > peak.Load() {
+			peak.Store(cur)
+		}
+		defer inFlight.Add(-1)
+		return ReviewOutput{Family: p.Family, Text: `{"findings":[],"verdict":"SHIP"}`}, nil
+	})
+	cfg := Config{
+		AuthorFamily: "claude", Families: []string{"gpt", "gemini"},
+		Concurrency: 4, Limiter: limiter, Exec: exec,
+	}
+	var round subagents.ReviewRound
+	judgments := runParallelReviewers(t.Context(), cfg, Ledger{}, 1, 1, []string{"shard-a"}, &round)
+	if len(judgments) != 2 || peak.Load() > 1 || acquired.Load() != 2 || released.Load() != 2 {
+		t.Fatalf("limiter failed: judgments=%d peak=%d acq=%d rel=%d", len(judgments), peak.Load(), acquired.Load(), released.Load())
+	}
+	verifyReviewerTimeoutAndCanceledLimiter(t)
+}
+
+func verifyReviewerTimeoutAndCanceledLimiter(t *testing.T) {
+	t.Helper()
+	hangExec := reviewerFunc(func(ctx context.Context, p ReviewPrompt) (ReviewOutput, error) {
+		<-ctx.Done()
+		return ReviewOutput{Family: p.Family}, ctx.Err()
+	})
+	var round subagents.ReviewRound
+	cfg := Config{
+		AuthorFamily: "claude", Families: []string{"gpt"},
+		ReviewerTimeout: time.Millisecond, Exec: hangExec,
+	}
+	judgments := runParallelReviewers(t.Context(), cfg, Ledger{}, 1, 1, []string{"shard-a"}, &round)
+	if len(judgments) != 1 || judgments[0].Verdict != status.ReviewUnjudged || !strings.Contains(judgments[0].Error, "deadline exceeded") {
+		t.Fatalf("ReviewerTimeout judgment = %+v, want unjudged deadline exceeded", judgments)
+	}
+	var called atomic.Int32
+	var events []string
+	cfgCanceled := Config{
+		AuthorFamily: "claude", Families: []string{"gpt"},
+		Limiter: func(context.Context) (func(), error) { return nil, context.Canceled },
+		Exec: reviewerFunc(func(_ context.Context, p ReviewPrompt) (ReviewOutput, error) {
+			called.Add(1)
+			return ReviewOutput{Family: p.Family}, nil
+		}),
+		OnEvent: func(ev ReviewEvent) { events = append(events, ev.Kind) },
+	}
+	var round2 subagents.ReviewRound
+	j2 := runParallelReviewers(t.Context(), cfgCanceled, Ledger{}, 1, 1, []string{"shard-a"}, &round2)
+	if len(j2) != 1 || called.Load() != 0 || j2[0].Status != status.ReviewerNotRun || len(events) != 2 {
+		t.Fatalf("canceled limiter = %+v called=%d events=%v", j2, called.Load(), events)
 	}
 }
 

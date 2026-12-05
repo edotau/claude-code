@@ -105,4 +105,92 @@ func TestSchedulerAndRunStore(t *testing.T) {
 	if err != nil || out.Nodes[string(runID)] != status.WorkPassed || !slices.Equal(executed, []ids.OrderKey{"a", "b"}) {
 		t.Fatalf("Scheduler.Run = %+v, executed=%v, err=%v", out.Nodes, executed, err)
 	}
+	verifyReadyQueueAndBoundedAcquire(t)
+}
+
+func verifyReadyQueueAndBoundedAcquire(t *testing.T) {
+	t.Helper()
+	runID := ids.RunID("run-20261204T120001.000-fedcba")
+	store, err := order.NewRunStore(t.TempDir(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slowStarted, releaseSlow := make(chan struct{}), make(chan struct{})
+	var seq atomic.Int32
+	sched := &order.Scheduler{
+		Store:       store,
+		Concurrency: 2,
+		BuildStep: func(_ context.Context, _ subagents.Order, _ subagents.Stage, _ subagents.StepDef, tr subagents.Trace) (subagents.LaunchSpec, error) {
+			tr.Dispatch = ids.DispatchID(fmt.Sprintf("20261204T120001.%03d-claude", seq.Add(1)))
+			return subagents.LaunchSpec{Trace: tr}, nil
+		},
+		Executor: stubExecutor(func(_ context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
+			switch spec.Trace.Order.Key() {
+			case "slow":
+				close(slowStarted)
+				<-releaseSlow
+			case "after-fast":
+				// Unblocking slow only after after-fast starts proves no wave barrier held it behind slow.
+				<-slowStarted
+				close(releaseSlow)
+			}
+			return subagents.Completion{
+				Trace: spec.Trace, Status: status.DispatchOK, Handback: &subagents.Handback{Status: status.HandbackDone},
+			}, nil
+		}),
+	}
+	run := subagents.Run{
+		ID: runID,
+		Orders: []subagents.Order{
+			{Key: "slow", Stages: []subagents.Stage{{Key: "work", Kind: subagents.StageSkill}}},
+			{Key: "fast", Stages: []subagents.Stage{{Key: "work", Kind: subagents.StageSkill}}},
+			{Key: "after-fast", After: []ids.OrderKey{"fast"}, Stages: []subagents.Stage{{Key: "work", Kind: subagents.StageSkill}}},
+		},
+	}
+	out, err := sched.Run(t.Context(), run)
+	if err != nil || out.Nodes[string(runID)] != status.WorkPassed {
+		t.Fatalf("ready-queue Scheduler.Run = %+v, err=%v", out.Nodes, err)
+	}
+	verifyBoundedAcquireAndStream(t)
+}
+
+type stubStreamExec struct {
+	msg subagents.StreamMsg
+}
+
+func (s stubStreamExec) RunStep(_ context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
+	return subagents.Completion{Trace: spec.Trace, Status: status.DispatchOK}, nil
+}
+
+func (s stubStreamExec) RunStepStream(
+	_ context.Context, spec subagents.LaunchSpec, onMsg func(subagents.StreamMsg),
+) (subagents.Completion, error) {
+	if onMsg != nil {
+		onMsg(s.msg)
+	}
+	return subagents.Completion{Trace: spec.Trace, Status: status.DispatchOK}, nil
+}
+
+func verifyBoundedAcquireAndStream(t *testing.T) {
+	t.Helper()
+	bounded := &order.BoundedExecutor{
+		Executor:    stubStreamExec{msg: subagents.StreamMsg{Kind: subagents.StreamText, Text: "chunk"}},
+		Concurrency: 1,
+	}
+	release, err := bounded.Acquire(t.Context())
+	if err != nil {
+		t.Fatalf("Acquire: %v", err)
+	}
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := bounded.Acquire(canceledCtx); err == nil {
+		t.Fatal("Acquire succeeded with canceled ctx while slot held")
+	}
+	release()
+	var got string
+	if _, err := bounded.RunStepStream(t.Context(), subagents.LaunchSpec{}, func(m subagents.StreamMsg) {
+		got = m.Text
+	}); err != nil || got != "chunk" {
+		t.Fatalf("RunStepStream = (%q, %v), want chunk", got, err)
+	}
 }

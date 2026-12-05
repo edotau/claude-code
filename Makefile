@@ -295,7 +295,7 @@ FMT_WHAT   := go settings memory docs index graph skills
 FMT_KINDS  := $(filter-out $(subst $(C_COMMA), ,$(SKIP)),$(if $(filter all,$(WHAT)),$(FMT_WHAT),$(if $(filter md,$(WHAT)),docs,$(subst $(C_COMMA), ,$(WHAT)))))
 LINT_PRE   := $(if $(AUDIT_INNER),,compile)
 
-.PHONY: format lint vet docs
+.PHONY: format lint vet test docs
 format: BIN := $(LINT_BIN)
 format: compile  ## Refresh go, settings, memory, docs, index, graph, skills (no gate)
 	@for kind in $(FMT_KINDS); do case "$$kind" in \
@@ -334,6 +334,11 @@ lint-%: $(LINT_PRE)  # (lint, format) one kind of $(LINT_WHAT); CHECK=1 reports,
 
 vet:  ## Run go vet across all packages
 	@$(GO) vet $(PKGS)
+
+TEST_FLAGS ?= -race -count=1
+
+test:  ## Run Go tests with -race across all packages (PKGS=... TEST_FLAGS=...)
+	@$(GO) test $(TEST_FLAGS) $(PKGS)
 
 # What the Go binary renders or reports from the tree, one kind each; WHAT=plan,graph picks kinds, FIX=1 rewrites.
 DOCS_WHAT  := structure plan graph

@@ -11,6 +11,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -288,5 +289,116 @@ func verifySubWorkflowDepth(t *testing.T) {
 	if !errors.As(err, &subErr) || subErr.Depth != 3 || len(subErr.Path) != 3 {
 		t.Fatalf("expected SubWorkflowError depth=3, got %v (%+v)", err, subErr)
 	}
-	_ = time.Millisecond
+	verifyReadyQueueEarlyExitAndStreamRollup(t)
+}
+
+type stubStreamStepExec struct {
+	msgs []subagents.StreamMsg
+	comp subagents.Completion
+}
+
+func (s stubStreamStepExec) RunStep(_ context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
+	c := s.comp
+	c.Trace = spec.Trace
+	return c, nil
+}
+
+func (s stubStreamStepExec) RunStepStream(
+	_ context.Context, spec subagents.LaunchSpec, onMsg func(subagents.StreamMsg),
+) (subagents.Completion, error) {
+	for _, m := range s.msgs {
+		if onMsg != nil {
+			onMsg(m)
+		}
+	}
+	c := s.comp
+	c.Trace = spec.Trace
+	return c, nil
+}
+
+func verifyReadyQueueEarlyExitAndStreamRollup(t *testing.T) {
+	t.Helper()
+	slowStarted, releaseSlow := make(chan struct{}), make(chan struct{})
+	doc, h := workflow.DAG("ready-dag",
+		workflow.Step{Key: "slow", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			close(slowStarted)
+			<-releaseSlow
+			return map[string]any{"ok": true}, nil
+		}},
+		workflow.Step{Key: "fast", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			return map[string]any{"ok": true}, nil
+		}},
+		workflow.Step{Key: "after-fast", Needs: []string{"fast"}, Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			<-slowStarted
+			close(releaseSlow)
+			return map[string]any{"ok": true}, nil
+		}},
+	)
+	rep, err := (&workflow.Engine{Builtins: h, Concurrency: 2}).Run(t.Context(), doc, nil, nil)
+	if err != nil || rep.Status != status.WorkPassed {
+		t.Fatalf("ready-queue Engine.Run = (%+v, %v)", rep, err)
+	}
+	earlyDoc, eh := workflow.Sequential("early",
+		workflow.Step{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			return map[string]any{"done": true}, workflow.ErrEarlyExit
+		}},
+		workflow.Step{Key: "s2", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			return nil, errors.New("should not run after ErrEarlyExit")
+		}},
+	)
+	earlyRep, err := (&workflow.Engine{Builtins: eh}).Run(t.Context(), earlyDoc, nil, nil)
+	if err != nil || earlyRep.Status != status.WorkPassed || earlyRep.Stages[1].Status != status.WorkSkipped {
+		t.Fatalf("ErrEarlyExit = (%+v, %v)", earlyRep, err)
+	}
+	verifyStreamRollupAndStageTimeout(t)
+}
+
+func verifyStreamRollupAndStageTimeout(t *testing.T) {
+	t.Helper()
+	base := subagents.LaunchSpec{
+		Workdir: t.TempDir(),
+		Route: route.Resolved{
+			Agent: route.AgentClaude, Provider: route.ProviderAnthropic, Profile: "test",
+			Login: route.ProviderAnthropic.Login("test"), Model: "test-model",
+			Wire: route.WireAnthropic, Runner: route.RunnerPi, Surface: route.SurfaceDirect, Direct: true,
+		},
+	}
+	exec := stubStreamStepExec{
+		msgs: []subagents.StreamMsg{
+			{Kind: subagents.StreamText, Text: "hel"},
+			{Kind: subagents.StreamText, Text: "lo"},
+			{Kind: subagents.StreamToolUse, ToolName: "web.search"},
+		},
+		comp: subagents.Completion{
+			Status: status.DispatchOK,
+			Answer: `{"status":"DONE","summary":"ok","unfixed":[]}`,
+			Usage:  meter.Usage{InputTokens: 10, OutputTokens: 5, Requests: 1},
+			Spend:  meter.Spend{USDMicros: 42},
+		},
+	}
+	doc, _ := workflow.Sequential("stream-rollup", workflow.AgentStep("a", "say hi"))
+	stream := (&workflow.Engine{Base: base}).RunStream(t.Context(), doc, nil, exec, workflow.WithFlushInterval(time.Hour))
+	var deltas, tools int
+	for ev := range stream.Chunks() {
+		if ev.Kind == workflow.EventStageDelta && ev.Delta == "hello" {
+			deltas++
+		}
+		if ev.Kind == workflow.EventToolCall && ev.ToolName == "web.search" {
+			tools++
+		}
+	}
+	rep, err := stream.Wait()
+	if err != nil || rep.Usage.TotalTokens() != 15 || rep.Spend.USDMicros != 42 || deltas != 1 || tools != 1 {
+		t.Fatalf("stream rollup = (%+v, %v) deltas=%d tools=%d", rep, err, deltas, tools)
+	}
+	hangDoc, hh := workflow.Sequential("timeout", workflow.Step{
+		Key: "hang", Timeout: time.Millisecond,
+		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	})
+	if _, err := (&workflow.Engine{Builtins: hh}).Run(t.Context(), hangDoc, nil, nil); err == nil {
+		t.Fatal("StageTimeout did not cancel hanging stage")
+	}
 }
