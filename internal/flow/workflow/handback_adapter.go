@@ -108,6 +108,23 @@ func (r *execution) forwardDriverMsg(stageKey string, msg subagents.StreamMsg) {
 		if msg.Text != "" {
 			r.emit(StreamEvent{Kind: EventStageDelta, Stage: stageKey, Delta: msg.Text, At: msg.Timestamp})
 		}
+	case subagents.StreamThinking:
+		if msg.Text != "" {
+			r.emit(StreamEvent{Kind: EventStageThinking, Stage: stageKey, Delta: msg.Text, At: msg.Timestamp})
+		}
+	case subagents.StreamUsage:
+		if msg.Usage != nil {
+			u := *msg.Usage
+			r.emit(StreamEvent{Kind: EventStageUsage, Stage: stageKey, Usage: &u, At: msg.Timestamp})
+		}
+	case subagents.StreamStatus:
+		if msg.Text != "" {
+			r.emit(StreamEvent{Kind: EventStageStatus, Stage: stageKey, Delta: msg.Text, At: msg.Timestamp})
+		}
+	case subagents.StreamError:
+		if msg.Text != "" {
+			r.emit(StreamEvent{Kind: EventStageError, Stage: stageKey, Error: msg.Text, At: msg.Timestamp})
+		}
 	case subagents.StreamToolUse:
 		r.emit(StreamEvent{Kind: EventToolCall, Stage: stageKey, ToolName: msg.ToolName, At: msg.Timestamp})
 	case subagents.StreamToolResult:

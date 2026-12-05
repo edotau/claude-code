@@ -5,8 +5,10 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
@@ -18,6 +20,10 @@ const (
 	EventStageStart        EventKind = "stage_start"
 	EventStageComplete     EventKind = "stage_complete"
 	EventStageDelta        EventKind = "stage_delta"
+	EventStageThinking     EventKind = "stage_thinking"
+	EventStageUsage        EventKind = "stage_usage"
+	EventStageStatus       EventKind = "stage_status"
+	EventStageError        EventKind = "stage_error"
 	EventToolCall          EventKind = "tool_call"
 	EventToolResult        EventKind = "tool_result"
 	EventIterationStart    EventKind = "iteration_start"
@@ -37,6 +43,7 @@ type StreamEvent struct {
 	ElapsedMS float64           `json:"elapsed_ms,omitempty"`
 	Delta     string            `json:"delta,omitempty"`
 	ToolName  string            `json:"tool_name,omitempty"`
+	Usage     *meter.Usage      `json:"usage,omitempty"`
 	Output    any               `json:"output,omitempty"`
 	Error     string            `json:"error,omitempty"`
 	At        time.Time         `json:"at"`
@@ -66,7 +73,7 @@ func WithFlushInterval(d time.Duration) StreamOption {
 	return func(c *streamConfig) { c.flushInterval = d }
 }
 
-// WithTextOnly drops verbose payload fields and non-text tool events to minimize streaming allocations.
+// WithTextOnly drops verbose payload fields and non-text tool/diagnostic events to minimize allocations.
 func WithTextOnly() StreamOption {
 	return func(c *streamConfig) { c.textOnly = true }
 }
@@ -88,36 +95,34 @@ func resolveStreamConfig(opts []StreamOption) streamConfig {
 
 // Stream delivers live workflow progress events and the terminal RunReport.
 type Stream struct {
-	ch     <-chan StreamEvent
-	done   <-chan struct{}
-	cancel func()
-	report RunReport
-	err    error
+	ch           <-chan StreamEvent
+	done         <-chan struct{}
+	cancel       func()
+	abandon      func()
+	chunksCalled atomic.Bool
+	report       RunReport
+	err          error
 }
 
-// Chunks returns the stream of stage and workflow lifecycle events; it closes once execution finishes.
-func (s *Stream) Chunks() <-chan StreamEvent { return s.ch }
+// Chunks returns the stream of stage and workflow lifecycle events; it closes once all queued events drain.
+func (s *Stream) Chunks() <-chan StreamEvent {
+	s.chunksCalled.Store(true)
+	return s.ch
+}
 
-// Wait blocks until the workflow finishes and returns its final RunReport and error.
-// Safe even if the caller did not drain Chunks(): remaining buffered events are discarded cleanly.
+// Wait blocks until the workflow finishes and returns its final RunReport and error without consuming Chunks().
 func (s *Stream) Wait() (RunReport, error) {
-	for {
-		select {
-		case <-s.done:
-			return s.report, s.err
-		case _, ok := <-s.ch:
-			if !ok {
-				<-s.done
-				return s.report, s.err
-			}
-		}
+	<-s.done
+	if !s.chunksCalled.Load() && s.abandon != nil {
+		s.abandon()
 	}
+	return s.report, s.err
 }
 
 // Cancel stops the underlying workflow run.
 func (s *Stream) Cancel() { s.cancel() }
 
-// RunStream executes doc asynchronously, streaming stage events and guaranteeing terminal EventWorkflowDone.
+// RunStream executes doc asynchronously, streaming stage events without ever blocking producers on Chunks().
 func (e *Engine) RunStream(
 	ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Executor, opts ...StreamOption,
 ) *Stream {
@@ -125,16 +130,15 @@ func (e *Engine) RunStream(
 	runCtx, userCancel := streamContext(ctx, cfg.timeout)
 	ch := make(chan StreamEvent, cfg.bufferSize)
 	done := make(chan struct{})
-	s := &Stream{ch: ch, done: done, cancel: userCancel}
 	sink := newStreamSink(ch, runCtx.Done(), cfg)
+	s := &Stream{ch: ch, done: done, cancel: userCancel, abandon: sink.abandon}
 	eng := e.withStreamSink(sink)
+	go sink.runForwarder(ch)
 	go func() {
 		defer close(done)
-		defer close(ch)
 		defer userCancel()
 		rep, err := eng.Run(runCtx, doc, vars, exec)
 		s.report, s.err = rep, err
-		sink.flush()
 		doneEv := StreamEvent{
 			Kind: EventWorkflowDone, Workflow: rep.Name, Status: rep.Status,
 			ElapsedMS: rep.DurationMS, At: time.Now().UTC(),
@@ -145,7 +149,7 @@ func (e *Engine) RunStream(
 		if err != nil {
 			doneEv.Error = err.Error()
 		}
-		sink.deliverTerminal(doneEv)
+		sink.finish(doneEv)
 	}()
 	return s
 }
@@ -175,64 +179,79 @@ type pendingDelta struct {
 	lastFlushed time.Time
 }
 
+// streamSink decouples producers from ch via coalesced deltas and an ordered backlog moved by one forwarder goroutine.
 type streamSink struct {
-	deliverMu    sync.Mutex // serializes blocking flush/deliver calls; never acquired by bufferDelta
 	mu           sync.Mutex
 	ch           chan<- StreamEvent
-	canceled     <-chan struct{}
+	ctxDone      <-chan struct{}
+	abandoned    chan struct{}
+	abandonOnce  sync.Once
+	notify       chan struct{}
 	cfg          streamConfig
-	flushing     int
+	queue        []StreamEvent
 	pending      map[string]*pendingDelta
 	pendingOrder []string
+	closed       bool
 }
 
-func newStreamSink(ch chan<- StreamEvent, canceled <-chan struct{}, cfg streamConfig) *streamSink {
+func newStreamSink(ch chan<- StreamEvent, ctxDone <-chan struct{}, cfg streamConfig) *streamSink {
 	return &streamSink{
-		ch:       ch,
-		canceled: canceled,
-		cfg:      cfg,
-		pending:  make(map[string]*pendingDelta),
+		ch:        ch,
+		ctxDone:   ctxDone,
+		abandoned: make(chan struct{}),
+		notify:    make(chan struct{}, 1),
+		cfg:       cfg,
+		pending:   make(map[string]*pendingDelta),
 	}
 }
 
+func (s *streamSink) abandon() {
+	s.abandonOnce.Do(func() { close(s.abandoned) })
+}
+
+func (s *streamSink) signal() {
+	select {
+	case s.notify <- struct{}{}:
+	default:
+	}
+}
+
+func isTextOnlyDropped(kind EventKind) bool {
+	switch kind {
+	case EventToolCall, EventToolResult, EventStageThinking, EventStageUsage, EventStageStatus, EventStageError:
+		return true
+	}
+	return false
+}
+
+// push never blocks on s.ch: deltas coalesce per (stage, path), and lifecycle/tool events enqueue in FIFO order.
 func (s *streamSink) push(ev StreamEvent) {
 	if s.cfg.textOnly {
-		if ev.Kind == EventToolCall || ev.Kind == EventToolResult {
+		if isTextOnlyDropped(ev.Kind) {
 			return
 		}
 		ev.Output = nil
+		ev.Usage = nil
 	}
 	if ev.Kind == EventStageDelta {
 		s.bufferDelta(ev)
 		return
 	}
-	// Tool call/result events may arrive from driver onMsg callbacks and must never block producers.
-	if ev.Kind == EventToolCall || ev.Kind == EventToolResult {
-		s.tryDeliverNonBlocking(ev)
-		return
-	}
-	s.deliverMu.Lock()
-	defer s.deliverMu.Unlock()
-	s.flushLocked()
-	s.deliverLocked(ev)
+	s.mu.Lock()
+	s.flushPendingToQueueLocked()
+	s.queue = append(s.queue, ev)
+	s.mu.Unlock()
+	s.signal()
 }
 
-func (s *streamSink) tryDeliverNonBlocking(ev StreamEvent) {
+// finish flushes pending deltas, appends EventWorkflowDone, and marks the sink closed without blocking.
+func (s *streamSink) finish(doneEv StreamEvent) {
 	s.mu.Lock()
-	if s.flushing == 0 && len(s.pendingOrder) > 0 {
-		for len(s.pendingOrder) > 0 {
-			prev := len(s.pendingOrder)
-			s.tryFlushLocked(s.pendingOrder[0])
-			if len(s.pendingOrder) == prev {
-				break
-			}
-		}
-	}
+	s.flushPendingToQueueLocked()
+	s.queue = append(s.queue, doneEv)
+	s.closed = true
 	s.mu.Unlock()
-	select {
-	case s.ch <- ev:
-	default:
-	}
+	s.signal()
 }
 
 func deltaKey(ev StreamEvent) string {
@@ -242,7 +261,6 @@ func deltaKey(ev StreamEvent) string {
 	return ev.Stage + "\x00" + strings.Join(ev.Path, "\x00")
 }
 
-// bufferDelta coalesces text deltas losslessly and never blocks the producer when ch is full.
 func (s *streamSink) bufferDelta(ev StreamEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -263,14 +281,13 @@ func (s *streamSink) bufferDelta(ev StreamEvent) {
 	if s.cfg.flushInterval > 0 && now.Sub(p.lastFlushed) < s.cfg.flushInterval {
 		return
 	}
-	s.tryFlushLocked(key)
-}
-
-func (s *streamSink) tryFlushLocked(key string) {
-	if s.flushing > 0 {
-		// Keep deltas coalesced while flushLocked is draining so new chunks never overtake earlier ones.
+	if len(s.queue) > 0 {
 		return
 	}
+	s.tryFlushDeltaLocked(key)
+}
+
+func (s *streamSink) tryFlushDeltaLocked(key string) {
 	p := s.pending[key]
 	if p == nil {
 		return
@@ -286,66 +303,95 @@ func (s *streamSink) tryFlushLocked(key string) {
 			s.pendingOrder = slices.Delete(s.pendingOrder, idx, idx+1)
 		}
 	default:
-		// Channel is full: retain coalesced text in p.buf without resetting lastFlushed.
+		// Channel full: retain coalesced text in p.buf so producers never stall.
 	}
 }
 
-func (s *streamSink) takeAllPendingLocked() []StreamEvent {
+func (s *streamSink) flushPendingToQueueLocked() {
 	if len(s.pendingOrder) == 0 {
-		return nil
+		return
 	}
-	out := make([]StreamEvent, 0, len(s.pendingOrder))
 	for _, key := range s.pendingOrder {
 		if p := s.pending[key]; p != nil {
 			ev := p.base
 			ev.Delta = p.buf.String()
-			out = append(out, ev)
+			s.queue = append(s.queue, ev)
 		}
 	}
 	clear(s.pending)
 	s.pendingOrder = s.pendingOrder[:0]
-	return out
 }
 
-func (s *streamSink) flush() {
-	s.deliverMu.Lock()
-	defer s.deliverMu.Unlock()
-	s.flushLocked()
-}
-
-func (s *streamSink) flushLocked() {
+func (s *streamSink) popNext() (StreamEvent, bool, bool) {
 	s.mu.Lock()
-	evs := s.takeAllPendingLocked()
-	if len(evs) == 0 {
-		s.mu.Unlock()
-		return
+	defer s.mu.Unlock()
+	if len(s.queue) > 0 {
+		ev := s.queue[0]
+		s.queue[0] = StreamEvent{}
+		s.queue = s.queue[1:]
+		if len(s.queue) == 0 {
+			s.queue = s.queue[:0]
+		}
+		return ev, true, s.closed
 	}
-	s.flushing++
-	s.mu.Unlock()
-	for _, ev := range evs {
-		s.deliverLocked(ev)
-	}
-	s.mu.Lock()
-	s.flushing--
-	s.mu.Unlock()
+	return StreamEvent{}, false, s.closed
 }
 
-// deliverTerminal tries a non-blocking send first so Cancel()/timeout still emits workflow_done when room exists.
-func (s *streamSink) deliverTerminal(ev StreamEvent) {
-	s.deliverMu.Lock()
-	defer s.deliverMu.Unlock()
+// runForwarder drains queued events into ch in order, exiting promptly on abandon or post-cancel stall.
+func (s *streamSink) runForwarder(ch chan StreamEvent) {
+	defer close(ch)
+	for {
+		ev, ok, closed := s.popNext()
+		if !ok {
+			if closed {
+				return
+			}
+			select {
+			case <-s.notify:
+			case <-s.abandoned:
+				return
+			}
+			continue
+		}
+		if !s.forwardEvent(ch, ev) {
+			return
+		}
+	}
+}
+
+func (s *streamSink) forwardEvent(ch chan StreamEvent, ev StreamEvent) bool {
+	// Always prefer delivering to a live reader first (even after Cancel() so draining readers get workflow_done).
 	select {
-	case s.ch <- ev:
-		return
+	case ch <- ev:
+		return true
+	case <-s.abandoned:
+		return false
 	default:
 	}
-	s.deliverLocked(ev)
+	select {
+	case ch <- ev:
+		return true
+	case <-s.abandoned:
+		return false
+	case <-s.ctxDone:
+		if ev.Kind == EventWorkflowDone {
+			return s.deliverTerminalAfterCancel(ch, ev)
+		}
+		return true
+	}
 }
 
-func (s *streamSink) deliverLocked(ev StreamEvent) {
+// deliverTerminalAfterCancel gives a draining reader after Cancel()/timeout a bounded window before closing ch.
+func (s *streamSink) deliverTerminalAfterCancel(ch chan StreamEvent, ev StreamEvent) bool {
+	timer := time.NewTimer(250 * time.Millisecond)
+	defer timer.Stop()
 	select {
-	case s.ch <- ev:
-	case <-s.canceled:
+	case ch <- ev:
+		return true
+	case <-s.abandoned:
+		return false
+	case <-timer.C:
+		return false
 	}
 }
 

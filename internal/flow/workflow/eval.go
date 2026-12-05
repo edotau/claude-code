@@ -198,14 +198,22 @@ func (e *Engine) runSingleStageScenario(
 		return skilldoc.StepResult{}, nil, fmt.Errorf("step %q is %s; single-step replay requires builtin or fixture", sc.Step, st.Kind)
 	}
 	fn := e.Builtins[st.Use]
-	if fn == nil {
+	if fn == nil && e.Tools == nil {
 		return skilldoc.StepResult{}, nil, fmt.Errorf("builtin %q not registered", st.Use)
 	}
 	if e.Memory != nil {
 		ctx = WithMemory(ctx, e.Memory)
 	}
 	started := time.Now()
-	out, err := fn(ctx, *st, Vars(maps.Clone(sc.Input)))
+	var (
+		out any
+		err error
+	)
+	if fn != nil {
+		out, err = fn(ctx, *st, Vars(maps.Clone(sc.Input)))
+	} else {
+		out, err = e.Tools.CallTool(ctx, st.Use, maps.Clone(sc.Input))
+	}
 	elapsed := float64(time.Since(started)) / float64(time.Millisecond)
 	if err != nil {
 		return skilldoc.StepResult{}, []StageReport{{Key: st.Key, Status: status.WorkFailed, DurationMS: elapsed, Error: err.Error()}}, err

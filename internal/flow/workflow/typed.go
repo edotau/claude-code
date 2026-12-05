@@ -154,7 +154,7 @@ func iterationFromContext(ctx context.Context) int {
 	return n
 }
 
-// RegisterHandler adapts a capability.HandlerFunc into a workflow builtin receiving full HandlerCapabilities.
+// RegisterHandler registers a capability.HandlerFunc into the in-process Builtins slot with full HandlerCapabilities.
 func RegisterHandler(r *Registry, name, summary string, h capability.HandlerFunc) {
 	if r == nil || h == nil {
 		return
@@ -313,7 +313,7 @@ func RegisterTyped[In, Out any](r *Registry, name, summary string, fn func(conte
 	r.Register(name, summary, Typed(fn))
 }
 
-// RegisterTool binds any capability.FunctionTool into the workflow builtin registry.
+// RegisterTool copies a capability.FunctionTool into the Builtins slot, shadowing any toolset entry with the same name.
 func RegisterTool(r *Registry, tool capability.FunctionTool) {
 	if r == nil || tool == nil {
 		return

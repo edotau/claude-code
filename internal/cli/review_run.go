@@ -277,6 +277,10 @@ func collectStaticReviewFindings(
 		defer wg.Done()
 		raw, err := simplifyFindings(ctx, repo, files)
 		if err != nil {
+			simpOut = append(simpOut, subagents.Finding{
+				Severity: status.SeverityMedium, File: repo, Line: 1,
+				Claim: fmt.Sprintf("[static:simplify] check failed: %v", err),
+			})
 			return
 		}
 		for _, f := range raw {
@@ -307,7 +311,13 @@ func collectLayerViolations(ctx context.Context, repo string, files []string, gb
 		return nil
 	}
 	res, err := gb.Query(ctx, graph.Query{Op: graph.OpCheck, Root: repo}.Normalized())
-	if err != nil || res.Check == nil {
+	if err != nil {
+		return []subagents.Finding{{
+			Severity: status.SeverityMedium, File: repo, Line: 1,
+			Claim: fmt.Sprintf("[static:layers] check failed: %v", err),
+		}}
+	}
+	if res.Check == nil {
 		return nil
 	}
 	changed := map[string]bool{}

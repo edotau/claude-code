@@ -177,6 +177,8 @@ type enginePromptCaller struct {
 	engine *Engine
 	base   subagents.LaunchSpec
 	exec   Executor
+	stage  *skilldoc.Stage
+	run    *execution
 }
 
 func (c enginePromptCaller) Prompt(ctx context.Context, systemPrompt, input string) (string, error) {
@@ -189,7 +191,13 @@ func (c enginePromptCaller) PromptStream(
 	spec := c.base
 	spec.SystemPrompt = systemPrompt
 	spec.Prompt = input
-	if !spec.Route.Valid() && c.engine.Resolve != nil {
+	if c.stage != nil && c.run != nil && c.engine.Resolve != nil {
+		resolved, err := c.run.resolveRoute(ctx, mergeOverlay(c.run.doc.Front.Route, c.stage.Route))
+		if err != nil {
+			return "", err
+		}
+		spec.Route = resolved
+	} else if !spec.Route.Valid() && c.engine.Resolve != nil {
 		resolved, err := c.engine.Resolve(ctx, route.Overlay{Runner: route.RunnerPi})
 		if err != nil {
 			return "", err
@@ -221,6 +229,13 @@ func (c enginePromptCaller) PromptStream(
 		return "", fmt.Errorf("prompt caller failed (%s): %s", comp.Status, comp.Error)
 	}
 	return comp.Answer, nil
+}
+
+func (r *execution) bindStageCaller(ctx context.Context, st skilldoc.Stage) context.Context {
+	cp := st
+	return WithPromptCaller(ctx, enginePromptCaller{
+		engine: r.engine, base: r.base, exec: r.exec, stage: &cp, run: r,
+	})
 }
 
 func (e *Engine) runDoc(
@@ -524,6 +539,7 @@ func (r *execution) invoke(ctx context.Context, st skilldoc.Stage) StageReport {
 }
 
 func (r *execution) toolCall(ctx context.Context, st skilldoc.Stage) StageReport {
+	ctx = r.bindStageCaller(ctx, st)
 	input, err := r.stageInput(st)
 	if err != nil {
 		return failedStage(st.Key, err, false)
@@ -541,6 +557,7 @@ func (r *execution) toolCall(ctx context.Context, st skilldoc.Stage) StageReport
 }
 
 func (r *execution) handler(ctx context.Context, st skilldoc.Stage, fn Handler) StageReport {
+	ctx = r.bindStageCaller(ctx, st)
 	if fn == nil {
 		return failedStage(st.Key, fmt.Errorf("no builtin %q registered", st.Use), true)
 	}
@@ -551,7 +568,13 @@ func (r *execution) handler(ctx context.Context, st skilldoc.Stage, fn Handler) 
 	if err := r.validateSchema(r.doc.Dir, st.Input, map[string]any(input)); err != nil {
 		return failedStage(st.Key, err, false)
 	}
+	if st.Kind == skilldoc.StageBuiltin {
+		r.emit(StreamEvent{Kind: EventToolCall, Stage: st.Key, ToolName: st.Use})
+	}
 	output, err := fn(ctx, st, input)
+	if st.Kind == skilldoc.StageBuiltin {
+		r.emit(StreamEvent{Kind: EventToolResult, Stage: st.Key, ToolName: st.Use})
+	}
 	if errors.Is(err, ErrWaiting) {
 		return StageReport{Key: st.Key, Status: status.WorkBlocked, Error: err.Error(), Cause: err}
 	}

@@ -16,6 +16,8 @@ import (
 	"github.com/edotau/claude-code/internal/flow/review/loop"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // stringList decodes either a JSON string array or a comma-separated string.
@@ -151,7 +153,19 @@ func preflightCacheKey(ctx context.Context, repo, base, head string) (string, st
 	if err != nil || sha == "" {
 		return "", ""
 	}
-	return repo + "|" + base + "|" + sha, sha
+	return repo + "|" + base + "|" + sha + "|" + workingTreeHash(ctx, repo), sha
+}
+
+func workingTreeHash(ctx context.Context, repo string) string {
+	statusLines, err := gitx.StatusPorcelain(ctx, repo)
+	if err != nil {
+		return ""
+	}
+	if len(statusLines) == 0 {
+		return "clean"
+	}
+	diffText, _ := proc.Git(ctx, repo, "diff", "HEAD")
+	return textx.ShortHash([]byte(strings.Join(statusLines, "\n")+"\x00"+diffText), 16)
 }
 
 func registerReviewBuiltins(reg *workflow.Registry, gb GraphBackend) {

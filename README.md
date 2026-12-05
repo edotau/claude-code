@@ -211,7 +211,7 @@ flowchart TB
   L_cli -->|3| L_observe
   L_cli -->|11| L_store
   L_cli -->|69| L_core
-  L_cli -->|72| L_platform
+  L_cli -->|74| L_platform
   L_ops -->|2| L_flow
   L_ops -->|1| L_dispatch
   L_ops -->|10| L_tools
@@ -227,7 +227,7 @@ flowchart TB
   L_hooks -->|20| L_platform
   L_flow -->|9| L_tools
   L_flow -->|9| L_store
-  L_flow -->|86| L_core
+  L_flow -->|89| L_core
   L_flow -->|41| L_platform
   L_dispatch -->|2| L_proxy
   L_dispatch -->|2| L_provider
