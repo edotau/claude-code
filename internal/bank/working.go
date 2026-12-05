@@ -2,13 +2,17 @@ package bank
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -29,13 +33,15 @@ type WorkingMemory struct {
 	mu          sync.RWMutex
 	base        memo.Store
 	sessionDir  string
+	instanceID  string
 	sessions    map[string][]memo.Entry
 	parents     map[string]string
 	loaded      map[string]bool
 	loadLocks   map[string]*sync.Mutex
-	lastUsed    map[string]time.Time
+	lastUsed    map[string]uint64
+	useSeq      uint64
 	maxSessions int
-	seq         uint64
+	seq         atomic.Uint64
 }
 
 // NewWorkingMemory constructs a memo.SessionForker over an optional read-only base store.
@@ -43,12 +49,21 @@ func NewWorkingMemory(base memo.Store, sessionDir string) *WorkingMemory {
 	return &WorkingMemory{
 		base:       base,
 		sessionDir: strings.TrimSpace(sessionDir),
+		instanceID: newWorkingInstanceID(),
 		sessions:   make(map[string][]memo.Entry),
 		parents:    make(map[string]string),
 		loaded:     make(map[string]bool),
 		loadLocks:  make(map[string]*sync.Mutex),
-		lastUsed:   make(map[string]time.Time),
+		lastUsed:   make(map[string]uint64),
 	}
+}
+
+func newWorkingInstanceID() string {
+	var buf [4]byte
+	if _, err := rand.Read(buf[:]); err == nil {
+		return fmt.Sprintf("%d-%s", os.Getpid(), hex.EncodeToString(buf[:]))
+	}
+	return fmt.Sprintf("%d-%x", os.Getpid(), time.Now().UnixNano())
 }
 
 // SetMaxSessions caps the number of in-memory root sessions retained (<= 0 disables eviction).
@@ -65,28 +80,45 @@ func (w *WorkingMemory) Remember(_ context.Context, sessionID string, entry memo
 	if !ok {
 		return ErrEmptySessionID
 	}
+	return w.appendEntries(sid, []memo.Entry{entry})
+}
+
+func (w *WorkingMemory) appendEntries(sid string, entries []memo.Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
 	now := time.Now().UTC()
-	w.mu.Lock()
-	w.seq++
-	entry = prepareSessionEntry(sid, entry, w.seq, now)
-	file := w.sessionFile(sid)
-	w.mu.Unlock()
-	if file != "" {
-		if err := statefile.AppendJSONL(file, entry, 0o600); err != nil {
+	endSeq := w.seq.Add(uint64(len(entries)))
+	baseSeq := endSeq - uint64(len(entries))
+	prepared := make([]memo.Entry, len(entries))
+	for i, entry := range entries {
+		prepared[i] = prepareSessionEntry(sid, w.instanceID, entry, baseSeq+uint64(i+1), now)
+	}
+	if file := w.sessionFile(sid); file != "" {
+		if err := statefile.AppendJSONLBatch(file, prepared, 0o600); err != nil {
 			return err
 		}
 	}
 	w.mu.Lock()
-	w.sessions[sid] = append(w.sessions[sid], entry)
-	w.lastUsed[sid] = now
+	if w.loaded[sid] {
+		w.sessions[sid] = dedupeSessionEntries(w.sessions[sid], prepared)
+	} else {
+		w.sessions[sid] = append(w.sessions[sid], prepared...)
+	}
+	w.touchLocked(sid)
 	w.evictLocked(sid)
 	w.mu.Unlock()
 	return nil
 }
 
-func prepareSessionEntry(sid string, entry memo.Entry, seq uint64, now time.Time) memo.Entry {
+func (w *WorkingMemory) touchLocked(sid string) {
+	w.useSeq++
+	w.lastUsed[sid] = w.useSeq
+}
+
+func prepareSessionEntry(sid, instanceID string, entry memo.Entry, seq uint64, now time.Time) memo.Entry {
 	if entry.ID == "" {
-		entry.ID = memo.EntryID(fmt.Sprintf("%s-%d", sid, seq))
+		entry.ID = memo.EntryID(fmt.Sprintf("%s-%s-%d", sid, instanceID, seq))
 	}
 	if entry.DocID == "" {
 		entry.DocID = memo.DocID("session:" + sid)
@@ -136,29 +168,9 @@ func (w *WorkingMemory) CommitSession(ctx context.Context, childID, parentID str
 	if err != nil {
 		return err
 	}
-	if len(entries) == 0 {
-		return w.ClearSession(ctx, child)
+	if err := w.appendEntries(parent, entries); err != nil {
+		return err
 	}
-	now := time.Now().UTC()
-	w.mu.Lock()
-	baseSeq := w.seq
-	w.seq += uint64(len(entries))
-	parentFile := w.sessionFile(parent)
-	w.mu.Unlock()
-	prepared := make([]memo.Entry, len(entries))
-	for i, entry := range entries {
-		prepared[i] = prepareSessionEntry(parent, entry, baseSeq+uint64(i+1), now)
-	}
-	if parentFile != "" {
-		if err := statefile.AppendJSONLBatch(parentFile, prepared, 0o600); err != nil {
-			return err
-		}
-	}
-	w.mu.Lock()
-	w.sessions[parent] = append(w.sessions[parent], prepared...)
-	w.lastUsed[parent] = now
-	w.evictLocked(parent)
-	w.mu.Unlock()
 	return w.ClearSession(ctx, child)
 }
 
@@ -186,31 +198,50 @@ func (w *WorkingMemory) ClearSession(_ context.Context, sessionID string) error 
 
 // evictLocked drops the oldest inactive root sessions from memory when maxSessions is exceeded.
 func (w *WorkingMemory) evictLocked(keep string) {
-	if w.maxSessions <= 0 || len(w.sessions) <= w.maxSessions {
+	excess := len(w.sessions) - w.maxSessions
+	if w.maxSessions <= 0 || excess <= 0 {
 		return
 	}
 	isParent := make(map[string]bool, len(w.parents))
 	for _, p := range w.parents {
 		isParent[p] = true
 	}
-	for len(w.sessions) > w.maxSessions {
-		victim := ""
-		var oldest time.Time
-		for sid := range w.sessions {
-			if sid == keep || w.parents[sid] != "" || isParent[sid] {
-				continue
+	type candidate struct {
+		sid string
+		seq uint64
+	}
+	var eligible []candidate
+	for sid := range w.sessions {
+		if sid != keep && w.parents[sid] == "" && !isParent[sid] {
+			eligible = append(eligible, candidate{sid: sid, seq: w.lastUsed[sid]})
+		}
+	}
+	if len(eligible) == 0 {
+		return
+	}
+	if excess > 1 && len(eligible) > 1 {
+		slices.SortFunc(eligible, func(a, b candidate) int {
+			if a.seq != b.seq {
+				if a.seq < b.seq {
+					return -1
+				}
+				return 1
 			}
-			ts := w.lastUsed[sid]
-			if victim == "" || ts.Before(oldest) || (ts.Equal(oldest) && sid < victim) {
-				victim, oldest = sid, ts
+			return strings.Compare(a.sid, b.sid)
+		})
+	} else if len(eligible) > 1 {
+		minIdx := 0
+		for i := 1; i < len(eligible); i++ {
+			if eligible[i].seq < eligible[minIdx].seq {
+				minIdx = i
 			}
 		}
-		if victim == "" {
-			return
-		}
+		eligible[0] = eligible[minIdx]
+	}
+	for i := 0; i < excess && i < len(eligible); i++ {
+		victim := eligible[i].sid
 		delete(w.sessions, victim)
 		delete(w.loaded, victim)
-		delete(w.loadLocks, victim)
 		delete(w.lastUsed, victim)
 	}
 }
@@ -290,20 +321,41 @@ func (w *WorkingMemory) loadSessionChain(sid string) ([]memo.Entry, error) {
 }
 
 func (w *WorkingMemory) loadOwnSession(sid string) ([]memo.Entry, error) {
+	file := w.sessionFile(sid)
 	w.mu.RLock()
 	alreadyLoaded := w.loaded[sid]
-	entries := append([]memo.Entry(nil), w.sessions[sid]...)
-	file := w.sessionFile(sid)
+	trackLRU := w.maxSessions > 0
+	var entries []memo.Entry
+	if alreadyLoaded || file == "" {
+		entries = append([]memo.Entry(nil), w.sessions[sid]...)
+	}
 	w.mu.RUnlock()
 	if alreadyLoaded || file == "" {
+		if trackLRU && len(entries) > 0 {
+			w.mu.Lock()
+			if len(w.sessions[sid]) > 0 {
+				w.touchLocked(sid)
+			}
+			w.mu.Unlock()
+		}
 		return entries, nil
 	}
+	if _, err := os.Stat(file); errors.Is(err, os.ErrNotExist) {
+		w.mu.RLock()
+		entries = append([]memo.Entry(nil), w.sessions[sid]...)
+		w.mu.RUnlock()
+		return entries, nil
+	}
+	return w.loadOwnSessionFromDisk(sid, file)
+}
+
+func (w *WorkingMemory) loadOwnSessionFromDisk(sid, file string) ([]memo.Entry, error) {
 	lock := w.sessionLoadLock(sid)
 	lock.Lock()
 	defer lock.Unlock()
 	w.mu.RLock()
 	if w.loaded[sid] {
-		entries = append([]memo.Entry(nil), w.sessions[sid]...)
+		entries := append([]memo.Entry(nil), w.sessions[sid]...)
 		w.mu.RUnlock()
 		return entries, nil
 	}
@@ -318,12 +370,12 @@ func (w *WorkingMemory) loadOwnSession(sid string) ([]memo.Entry, error) {
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if !w.loaded[sid] {
+	if !w.loaded[sid] && (len(disk) > 0 || len(w.sessions[sid]) > 0) {
 		w.loaded[sid] = true
 		if len(disk) > 0 {
 			w.sessions[sid] = dedupeSessionEntries(disk, w.sessions[sid])
 		}
-		w.lastUsed[sid] = time.Now().UTC()
+		w.touchLocked(sid)
 		w.evictLocked(sid)
 	}
 	return append([]memo.Entry(nil), w.sessions[sid]...), nil

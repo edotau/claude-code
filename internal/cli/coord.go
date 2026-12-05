@@ -158,7 +158,7 @@ func renderCoordMsgs(streams IO, cmd string, msgs []subagents.Message, err error
 			to = "*"
 		}
 		head := fmt.Sprintf("%d %s %s -> %s [%s] ", m.Seq, coordClock(m.At), m.From, to, m.Type)
-		fmt.Fprintln(streams.Out, truncate80(head+oneLine(m.Text), 80))
+		fmt.Fprintln(streams.Out, head+oneLine(m.Text))
 	}
 	return ExitOK
 }

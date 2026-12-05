@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/flow/coord"
 	"github.com/edotau/claude-code/internal/hooks/claims"
 )
@@ -68,5 +69,23 @@ func TestOwnerErrorAndCanceledContext(t *testing.T) {
 	dec, err = h.Handle(ctx, in)
 	if err != nil || dec.Action != event.ActionAllow || dec.AdditionalContext != "" {
 		t.Fatalf("canceled context decision = %+v, %v; want silent allow", dec, err)
+	}
+}
+
+func TestPeerMessagesInjectedOnceOnHookEvents(t *testing.T) {
+	store := coord.NewStore(t.TempDir())
+	longBody := strings.Repeat("word ", 25) + "END_MARKER"
+	if err := store.Send(subagents.Message{From: "gemini", To: "@claude", Type: subagents.MessageNote, Text: longBody}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h := claims.New(claims.Options{Store: store, RepoRoot: t.TempDir(), OwnerPID: os.Getpid(), Agent: "claude"})
+	dec, err := h.Handle(context.Background(), event.HookInput{Event: event.PostToolUse, ToolName: "Read"})
+	if err != nil || dec.Action != event.ActionContext || !strings.Contains(dec.AdditionalContext, "END_MARKER") {
+		t.Fatalf("PostToolUse inbox = (%+v, %v), want full peer message", dec, err)
+	}
+	// Cursor advanced: a second hook call must not re-inject the same message.
+	again, err := h.Handle(context.Background(), event.HookInput{Event: event.PostToolUse, ToolName: "Read"})
+	if err != nil || again.Action != event.ActionAllow || again.AdditionalContext != "" {
+		t.Fatalf("second PostToolUse = (%+v, %v), want silent allow", again, err)
 	}
 }

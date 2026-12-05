@@ -58,6 +58,9 @@ func (s *Store) Unread(agent string) ([]subagents.Message, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, err := os.Stat(s.path(messagesFile)); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	var unread []subagents.Message
 	err = s.withLock(func() error {
 		cur, err := s.loadCursor(handle)
@@ -193,10 +196,10 @@ func parseTarget(raw string) (handle string, isRoom bool, err error) {
 }
 
 func matchesRecipient(msg subagents.Message, handle string, isRoom bool, rooms []string) bool {
-	if !isRoom && strings.EqualFold(cleanHandle(msg.From), handle) && msg.To == "" {
+	to := strings.TrimSpace(msg.To)
+	if !isRoom && strings.EqualFold(cleanHandle(msg.From), handle) && (to == "" || strings.HasPrefix(to, "#")) {
 		return false
 	}
-	to := strings.TrimSpace(msg.To)
 	if to == "" {
 		return true
 	}

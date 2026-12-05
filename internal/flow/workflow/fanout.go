@@ -71,11 +71,16 @@ func summarizeFanOut(key string, results []StageReport) StageReport {
 		if worker.Placeholder != "" {
 			merged[i] = map[string]any{"placeholder": worker.Placeholder, "not_run": true}
 		}
-		if worker.Status == status.WorkPassed || worker.Placeholder != "" {
+		if worker.Status == status.WorkPassed || worker.Status == status.WorkSkipped || worker.Placeholder != "" {
 			continue
 		}
-		if result.Status == status.WorkPassed || (errors.Is(result.Cause, context.Canceled) && !errors.Is(worker.Cause, context.Canceled)) {
-			result.Status = status.WorkFailed
+		workerCanceled := worker.Status == status.WorkCanceled && errors.Is(worker.Cause, context.Canceled)
+		if result.Status == status.WorkPassed || (result.Status == status.WorkCanceled && !workerCanceled) {
+			if workerCanceled {
+				result.Status = status.WorkCanceled
+			} else {
+				result.Status = status.WorkFailed
+			}
 			result.Error = "fan-out member " + worker.Key + ": " + worker.Error
 			if worker.Cause != nil {
 				result.Cause = fmt.Errorf("fan-out member %s: %w", worker.Key, worker.Cause)
@@ -209,6 +214,7 @@ func (r *execution) runSlice(ctx context.Context, st skilldoc.Stage, item Slice)
 	if len(st.Steps) > 0 {
 		rep = r.runSliceSteps(sctx, child, st, item)
 	} else {
+		child.path = append(slices.Clone(r.path), st.Key, item.Key)
 		st.Kind, st.Owns = skilldoc.StageAgent, item.Owns
 		rep = child.sliceAgent(sctx, st, item)
 	}

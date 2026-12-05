@@ -279,7 +279,7 @@ func callWithStore(
 		}
 	}
 	memDir, dbPath := DefaultPaths()
-	store, err := OpenReadOnly(memDir, dbPath)
+	store, err := OpenReadOnlyContext(ctx, memDir, dbPath)
 	if err != nil {
 		return nil, bankToolErr(toolName, err)
 	}

@@ -153,11 +153,11 @@ func (e *Engine) RunStream(
 	ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Executor, opts ...StreamOption,
 ) *Stream {
 	cfg := resolveStreamConfig(opts)
-	runCtx, userCancel, canceled := streamContext(ctx, cfg.timeout)
+	runCtx, userCancel := streamContext(ctx, cfg.timeout)
 	ch := make(chan StreamEvent, cfg.bufferSize)
 	done := make(chan struct{})
 	s := &Stream{ch: ch, done: done, cancel: userCancel}
-	sink := newStreamSink(ch, canceled, cfg)
+	sink := newStreamSink(ch, runCtx.Done(), cfg)
 	eng := e.withStreamSink(sink)
 	go func() {
 		defer close(done)
@@ -173,7 +173,7 @@ func (e *Engine) RunStream(
 		if err != nil {
 			doneEv.Error = err.Error()
 		}
-		sink.sendTerminal(doneEv)
+		sink.deliverTerminal(doneEv)
 	}()
 	return s
 }
@@ -184,11 +184,11 @@ func (e *Engine) RunLoopStream(
 	maxIter int, cond LoopCondition, opts ...StreamOption,
 ) *LoopStream {
 	cfg := resolveStreamConfig(opts)
-	runCtx, userCancel, canceled := streamContext(ctx, cfg.timeout)
+	runCtx, userCancel := streamContext(ctx, cfg.timeout)
 	ch := make(chan StreamEvent, cfg.bufferSize)
 	done := make(chan struct{})
 	s := &LoopStream{ch: ch, done: done, cancel: userCancel}
-	sink := newStreamSink(ch, canceled, cfg)
+	sink := newStreamSink(ch, runCtx.Done(), cfg)
 	eng := e.withStreamSink(sink)
 	go func() {
 		defer close(done)
@@ -204,26 +204,16 @@ func (e *Engine) RunLoopStream(
 		if err != nil {
 			doneEv.Error = err.Error()
 		}
-		sink.sendTerminal(doneEv)
+		sink.deliverTerminal(doneEv)
 	}()
 	return s
 }
 
-func streamContext(ctx context.Context, timeout time.Duration) (context.Context, func(), <-chan struct{}) {
-	var runCtx context.Context
-	var cancel context.CancelFunc
+func streamContext(ctx context.Context, timeout time.Duration) (context.Context, func()) {
 	if timeout > 0 {
-		runCtx, cancel = context.WithTimeout(ctx, timeout)
-	} else {
-		runCtx, cancel = context.WithCancel(ctx)
+		return context.WithTimeout(ctx, timeout)
 	}
-	canceled := make(chan struct{})
-	var once sync.Once
-	stop := func() {
-		once.Do(func() { close(canceled) })
-		cancel()
-	}
-	return runCtx, stop, canceled
+	return context.WithCancel(ctx)
 }
 
 func (e *Engine) withStreamSink(sink *streamSink) Engine {
@@ -245,10 +235,12 @@ type pendingDelta struct {
 }
 
 type streamSink struct {
+	deliverMu    sync.Mutex // serializes blocking flush/deliver calls; never acquired by bufferDelta
 	mu           sync.Mutex
 	ch           chan<- StreamEvent
 	canceled     <-chan struct{}
 	cfg          streamConfig
+	flushing     int
 	pending      map[string]*pendingDelta
 	pendingOrder []string
 }
@@ -273,8 +265,33 @@ func (s *streamSink) push(ev StreamEvent) {
 		s.bufferDelta(ev)
 		return
 	}
-	s.flush()
-	s.deliver(ev)
+	// Tool call/result events may arrive from driver onMsg callbacks and must never block producers.
+	if ev.Kind == EventToolCall || ev.Kind == EventToolResult {
+		s.tryDeliverNonBlocking(ev)
+		return
+	}
+	s.deliverMu.Lock()
+	defer s.deliverMu.Unlock()
+	s.flushLocked()
+	s.deliverLocked(ev)
+}
+
+func (s *streamSink) tryDeliverNonBlocking(ev StreamEvent) {
+	s.mu.Lock()
+	if s.flushing == 0 && len(s.pendingOrder) > 0 {
+		for len(s.pendingOrder) > 0 {
+			prev := len(s.pendingOrder)
+			s.tryFlushLocked(s.pendingOrder[0])
+			if len(s.pendingOrder) == prev {
+				break
+			}
+		}
+	}
+	s.mu.Unlock()
+	select {
+	case s.ch <- ev:
+	default:
+	}
 }
 
 func deltaKey(ev StreamEvent) string {
@@ -288,7 +305,10 @@ func deltaKey(ev StreamEvent) string {
 func (s *streamSink) bufferDelta(ev StreamEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
+	var now time.Time
+	if s.cfg.flushInterval > 0 {
+		now = time.Now()
+	}
 	key := deltaKey(ev)
 	p := s.pending[key]
 	if p == nil {
@@ -302,10 +322,14 @@ func (s *streamSink) bufferDelta(ev StreamEvent) {
 	if s.cfg.flushInterval > 0 && now.Sub(p.lastFlushed) < s.cfg.flushInterval {
 		return
 	}
-	s.tryFlushLocked(key, now)
+	s.tryFlushLocked(key)
 }
 
-func (s *streamSink) tryFlushLocked(key string, now time.Time) {
+func (s *streamSink) tryFlushLocked(key string) {
+	if s.flushing > 0 {
+		// Keep deltas coalesced while flushLocked is draining so new chunks never overtake earlier ones.
+		return
+	}
 	p := s.pending[key]
 	if p == nil {
 		return
@@ -315,16 +339,17 @@ func (s *streamSink) tryFlushLocked(key string, now time.Time) {
 	select {
 	case s.ch <- ev:
 		delete(s.pending, key)
-		s.pendingOrder = slices.DeleteFunc(s.pendingOrder, func(k string) bool { return k == key })
+		if len(s.pendingOrder) == 1 && s.pendingOrder[0] == key {
+			s.pendingOrder = s.pendingOrder[:0]
+		} else if idx := slices.Index(s.pendingOrder, key); idx >= 0 {
+			s.pendingOrder = slices.Delete(s.pendingOrder, idx, idx+1)
+		}
 	default:
-		// Channel is full: retain coalesced text in p.buf so producer never stalls.
-		p.lastFlushed = now
+		// Channel is full: retain coalesced text in p.buf without resetting lastFlushed.
 	}
 }
 
-func (s *streamSink) takeAllPending() []StreamEvent {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *streamSink) takeAllPendingLocked() []StreamEvent {
 	if len(s.pendingOrder) == 0 {
 		return nil
 	}
@@ -342,19 +367,41 @@ func (s *streamSink) takeAllPending() []StreamEvent {
 }
 
 func (s *streamSink) flush() {
-	for _, ev := range s.takeAllPending() {
-		s.deliver(ev)
-	}
+	s.deliverMu.Lock()
+	defer s.deliverMu.Unlock()
+	s.flushLocked()
 }
 
-func (s *streamSink) deliver(ev StreamEvent) {
+func (s *streamSink) flushLocked() {
+	s.mu.Lock()
+	evs := s.takeAllPendingLocked()
+	if len(evs) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	s.flushing++
+	s.mu.Unlock()
+	for _, ev := range evs {
+		s.deliverLocked(ev)
+	}
+	s.mu.Lock()
+	s.flushing--
+	s.mu.Unlock()
+}
+
+// deliverTerminal tries a non-blocking send first so Cancel()/timeout still emits workflow_done when room exists.
+func (s *streamSink) deliverTerminal(ev StreamEvent) {
+	s.deliverMu.Lock()
+	defer s.deliverMu.Unlock()
 	select {
 	case s.ch <- ev:
-	case <-s.canceled:
+		return
+	default:
 	}
+	s.deliverLocked(ev)
 }
 
-func (s *streamSink) sendTerminal(ev StreamEvent) {
+func (s *streamSink) deliverLocked(ev StreamEvent) {
 	select {
 	case s.ch <- ev:
 	case <-s.canceled:

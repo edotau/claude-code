@@ -4,10 +4,13 @@ package claims
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/flow/coord"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -19,12 +22,14 @@ type Options struct {
 	StateDir string
 	RepoRoot string
 	OwnerPID int
+	Agent    string
 }
 
 type handler struct {
 	store      *coord.Store
 	root       string
 	ownerPID   int
+	agent      string
 	ownerOnce  sync.Once
 	ownerStart string
 	ownerErr   error
@@ -44,7 +49,14 @@ func New(opts Options) event.HookHandler {
 	if pid <= 0 {
 		pid = os.Getppid()
 	}
-	return &handler{store: store, root: opts.RepoRoot, ownerPID: pid}
+	agent := strings.TrimSpace(opts.Agent)
+	if agent == "" {
+		agent = strings.TrimSpace(os.Getenv("HARNESS_HOOK_AGENT"))
+	}
+	if agent == "" {
+		agent = "claude"
+	}
+	return &handler{store: store, root: opts.RepoRoot, ownerPID: pid, agent: agent}
 }
 
 func (h *handler) ensureOwner() (string, error) {
@@ -71,21 +83,59 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if ctx.Err() != nil {
 		return decision, nil
 	}
-	var note string
+	var parts []string
 	switch in.Event {
 	case event.PreToolUse:
 		if in.IsWrite() {
-			note = h.claim(in)
+			if note := h.claim(in); note != "" {
+				parts = append(parts, note)
+			}
 		}
 	case event.PostToolUse:
 		if in.IsBash() {
-			note = h.queue(ctx, in)
+			if note := h.queue(ctx, in); note != "" {
+				parts = append(parts, note)
+			}
+		}
+		if note := h.inbox(); note != "" {
+			parts = append(parts, note)
 		}
 	case event.UserPromptSubmit:
-		note = h.queue(ctx, in)
+		if note := h.queue(ctx, in); note != "" {
+			parts = append(parts, note)
+		}
+		if note := h.inbox(); note != "" {
+			parts = append(parts, note)
+		}
 	}
-	if note != "" {
-		decision.Action, decision.AdditionalContext = event.ActionContext, note
+	if len(parts) > 0 {
+		decision.Action, decision.AdditionalContext = event.ActionContext, strings.Join(parts, "\n")
 	}
 	return decision, nil
+}
+
+func (h *handler) inbox() string {
+	// Gemini/Antigravity PostToolUse drops AdditionalContext, so skip consuming its cursor there.
+	if h.store == nil || h.agent == "" || h.agent == "gemini" {
+		return ""
+	}
+	msgs, err := h.store.Unread(h.agent)
+	if err != nil || len(msgs) == 0 {
+		return ""
+	}
+	return formatPeerMessages(h.agent, msgs)
+}
+
+func formatPeerMessages(agent string, msgs []subagents.Message) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Peer messages for @%s (reply with `claude-code agents msg @<sender> \"<text>\" --from %s`):", agent, agent)
+	for _, m := range msgs {
+		to := m.To
+		if to == "" {
+			to = "*"
+		}
+		text := strings.Join(strings.Fields(m.Text), " ")
+		fmt.Fprintf(&b, "\n- #%d %s %s -> %s [%s]: %s", m.Seq, m.At.Local().Format("15:04:05"), m.From, to, m.Type, text)
+	}
+	return b.String()
 }

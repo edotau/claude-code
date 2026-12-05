@@ -22,10 +22,13 @@ const (
 
 // Connect opens and initializes an MCP client session for the configured transport.
 func Connect(ctx context.Context, cfg ServerConfig) (*sdkmcp.ClientSession, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	transport, err := buildTransport(ctx, cfg)
+	transport, err := buildTransport(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -97,10 +100,11 @@ func ToolToSpec(tool *sdkmcp.Tool) capability.ToolSpec {
 	}
 }
 
-func buildTransport(ctx context.Context, cfg ServerConfig) (sdkmcp.Transport, error) {
+func buildTransport(cfg ServerConfig) (sdkmcp.Transport, error) {
 	switch cfg.ResolvedTransport() {
 	case capability.TransportStdio:
-		cmd := exec.CommandContext(ctx, cfg.Command, cfg.Args...)
+		// Do not bind stdio process lifetime to handshake ctx; session.Close handles teardown cleanly.
+		cmd := exec.Command(cfg.Command, cfg.Args...)
 		cmd.WaitDelay = terminateDuration
 		if len(cfg.Env) > 0 {
 			cmd.Env = mergeEnv(os.Environ(), cfg.Env)

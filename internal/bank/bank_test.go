@@ -469,21 +469,38 @@ func TestOpenReadOnlyContextBatchCommitAndEviction(t *testing.T) {
 	if err != nil || len(res.Hits) == 0 {
 		t.Fatalf("reloaded parent missed committed entry: %+v, err=%v", res, err)
 	}
+	// Resuming the same session in a fresh WorkingMemory must generate collision-free entry IDs.
+	_ = reloaded.Remember(t.Context(), "p1", memo.Entry{Title: "E3", Body: "resumedthree"})
+	third := NewWorkingMemory(ro, sessionDir)
+	resAll, err := third.Recall(t.Context(), memo.RecallRequest{SessionID: "p1", Limit: 10})
+	if err != nil || len(resAll.Hits) != 3 {
+		t.Fatalf("resumed session entries = %d (want 3, no ID collision), err=%v", len(resAll.Hits), err)
+	}
 	verifyWorkingMemoryEviction(t)
 }
 
 func verifyWorkingMemoryEviction(t *testing.T) {
 	t.Helper()
 	ctx := t.Context()
-	wm := NewWorkingMemory(nil, "")
+	wm := NewWorkingMemory(nil, t.TempDir())
 	wm.SetMaxSessions(2)
+	// Recalling a nonexistent session must not leak metadata into loaded/loadLocks/lastUsed.
+	_, _ = wm.Recall(ctx, memo.RecallRequest{Query: "missing", SessionID: "ghost"})
+	if len(wm.loaded) != 0 || len(wm.loadLocks) != 0 || len(wm.lastUsed) != 0 {
+		t.Fatalf("nonexistent recall leaked maps: loaded=%d locks=%d used=%d", len(wm.loaded), len(wm.loadLocks), len(wm.lastUsed))
+	}
 	_ = wm.Remember(ctx, "s1", memo.Entry{Body: "firstone"})
 	_ = wm.Remember(ctx, "s2", memo.Entry{Body: "secondone"})
+	// Touch s1 via Recall so s2 becomes the LRU victim when s3 arrives.
+	if r, _ := wm.Recall(ctx, memo.RecallRequest{Query: "firstone", SessionID: "s1"}); len(r.Hits) != 1 {
+		t.Fatalf("expected s1 hit before eviction, got %d", len(r.Hits))
+	}
 	_ = wm.Remember(ctx, "s3", memo.Entry{Body: "thirdone"})
-	r1, _ := wm.Recall(ctx, memo.RecallRequest{Query: "firstone", SessionID: "s1"})
-	r3, _ := wm.Recall(ctx, memo.RecallRequest{Query: "thirdone", SessionID: "s3"})
-	if len(r1.Hits) != 0 || len(r3.Hits) == 0 {
-		t.Fatalf("eviction mismatch: s1=%d s3=%d", len(r1.Hits), len(r3.Hits))
+	if _, hasS2 := wm.sessions["s2"]; hasS2 {
+		t.Fatal("LRU eviction kept untouched s2 instead of evicting it")
+	}
+	if _, hasS1 := wm.sessions["s1"]; !hasS1 {
+		t.Fatal("LRU eviction evicted recently recalled s1")
 	}
 }
 

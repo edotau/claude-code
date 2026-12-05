@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -161,10 +162,7 @@ func listAllWorkflowBuiltins(gb GraphBackend) []workflow.BuiltinMeta {
 			byName[spec.Name] = workflow.BuiltinMeta{Name: spec.Name, Summary: spec.Description}
 		}
 	}
-	out := make([]workflow.BuiltinMeta, 0, len(byName))
-	for _, it := range byName {
-		out = append(out, it)
-	}
+	out := slices.Collect(maps.Values(byName))
 	slices.SortFunc(out, func(a, b workflow.BuiltinMeta) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }

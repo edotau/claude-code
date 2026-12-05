@@ -18,16 +18,16 @@ import (
 
 // wireRunner builds the runner with engine defaults and a day-file recorder under the state directory.
 func wireRunner(stateDir string) *engine.Runner {
-	return wireRunnerForEvent(stateDir, "")
+	return wireRunnerForEvent(stateDir, "", "")
 }
 
 // wireRunnerForEvent builds only the handlers registered for ev, avoiding unused init work per invocation.
-func wireRunnerForEvent(stateDir string, ev event.HookEvent) *engine.Runner {
+func wireRunnerForEvent(stateDir, agent string, ev event.HookEvent) *engine.Runner {
 	opts := engine.Options{Telemetry: telemetry.NewRecorder(telemetryPath(stateDir, time.Now()))}
 	if ev == "" {
 		return engine.NewRunner(opts, defaultHandlers(stateDir)...)
 	}
-	return engine.NewRunner(opts, handlersForEvent(stateDir, ev)...)
+	return engine.NewRunner(opts, handlersForEvent(stateDir, agent, ev)...)
 }
 
 // telemetryPath names one JSONL file per UTC day so a single file never grows without bound.
@@ -36,27 +36,27 @@ func telemetryPath(stateDir string, now time.Time) string {
 }
 
 // handlersForEvent constructs only the approved hook modules active on ev, preserving registration order.
-func handlersForEvent(stateDir string, ev event.HookEvent) []event.HookHandler {
+func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHandler {
 	switch ev {
 	case event.PreToolUse:
 		return []event.HookHandler{
 			rewrite.New(rewrite.Options{StateDir: stateDir}),
 			guide.New(guide.Options{StateDir: stateDir}),
 			remember.New(remember.Options{StateDir: stateDir}),
-			claims.New(claims.Options{StateDir: stateDir}),
+			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 		}
 	case event.PostToolUse:
 		return []event.HookHandler{
 			remember.New(remember.Options{StateDir: stateDir}),
 			filing.New(filing.Options{}),
-			claims.New(claims.Options{StateDir: stateDir}),
+			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 			mask.New(mask.Options{StateDir: stateDir}),
 		}
 	case event.UserPromptSubmit:
 		return []event.HookHandler{
 			guide.New(guide.Options{StateDir: stateDir}),
 			remember.New(remember.Options{StateDir: stateDir}),
-			claims.New(claims.Options{StateDir: stateDir}),
+			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 		}
 	case event.SessionStart, event.PreCompact:
 		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir})}

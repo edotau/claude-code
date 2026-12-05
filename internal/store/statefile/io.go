@@ -39,14 +39,22 @@ func WriteJSON(r *Registry, name, path string, v any, perm os.FileMode) error {
 	return nil
 }
 
-// AppendJSONL marshals v onto one line and appends it to path under an advisory lock.
-func AppendJSONL(path string, v any, perm os.FileMode) error {
+func marshalJSONLLine(label string, v any) ([]byte, error) {
 	line, err := json.Marshal(v)
 	if err != nil {
-		return fmt.Errorf("append %q: marshal: %w", path, err)
+		return nil, fmt.Errorf("append %s: marshal: %w", label, err)
 	}
 	if len(line) > maxLineBytes {
-		return fmt.Errorf("append %q: record of %d bytes exceeds %d", path, len(line), maxLineBytes)
+		return nil, fmt.Errorf("append %s: record of %d bytes exceeds %d", label, len(line), maxLineBytes)
+	}
+	return line, nil
+}
+
+// AppendJSONL marshals v onto one line and appends it to path under an advisory lock.
+func AppendJSONL(path string, v any, perm os.FileMode) error {
+	line, err := marshalJSONLLine(fmt.Sprintf("%q", path), v)
+	if err != nil {
+		return err
 	}
 	return fsx.AppendLine(path, line, perm)
 }
@@ -57,13 +65,11 @@ func AppendJSONLBatch[T any](path string, values []T, perm os.FileMode) error {
 		return nil
 	}
 	var buf bytes.Buffer
+	buf.Grow(len(values) * 128)
 	for i, v := range values {
-		line, err := json.Marshal(v)
+		line, err := marshalJSONLLine(fmt.Sprintf("%q[%d]", path, i), v)
 		if err != nil {
-			return fmt.Errorf("append %q[%d]: marshal: %w", path, i, err)
-		}
-		if len(line) > maxLineBytes {
-			return fmt.Errorf("append %q[%d]: record of %d bytes exceeds %d", path, i, len(line), maxLineBytes)
+			return err
 		}
 		buf.Write(line)
 		buf.WriteByte('\n')

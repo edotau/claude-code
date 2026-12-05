@@ -230,10 +230,22 @@ func TestWorkflowLazyMCPMounting(t *testing.T) {
 		t.Fatalf("collectRequestedMCPServers(noMCP) = %v, want empty", got)
 	}
 	base := sharedToolRegistry()
-	inv, closeNoop := mountWorkflowMCPTools(t.Context(), noMCP, base)
+	inv, closeNoop := mountWorkflowMCPTools(t.Context(), noMCP, "", base)
 	closeNoop()
 	if inv != base {
 		t.Fatal("mountWorkflowMCPTools wrapped base when no mcp:* was requested")
+	}
+	// Verify repo .mcp.json resolution uses workdir (not process cwd) via vendorcfg.NewClaude().
+	repoDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repoDir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, ".mcp.json"),
+		[]byte(`{"mcpServers":{"repo_srv":{"command":"echo","args":["ok"]}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if cfgs := resolveWorkflowMCPConfigs([]string{"mcp:repo_srv"}, repoDir); len(cfgs) != 1 || cfgs[0].Command != "echo" {
+		t.Fatalf("resolveWorkflowMCPConfigs(workdir) = %+v, want repo_srv", cfgs)
 	}
 	withMCP := &skilldoc.Doc{
 		Name:  "mcp-wf",

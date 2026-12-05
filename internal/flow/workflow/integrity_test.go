@@ -523,6 +523,45 @@ func TestFanOutFailFastSkipsQueuedSlices(t *testing.T) {
 	if got := ran.Load(); got >= int32(len(items)) {
 		t.Fatalf("fail-fast ran all %d slices, want queued slices skipped", got)
 	}
+	verifyParallelCanceledFanOut(t)
+}
+
+func verifyParallelCanceledFanOut(t *testing.T) {
+	t.Helper()
+	// A sibling fan_out canceled under ParallelFailFast must not leak context.Canceled into top-level err.
+	fanStarted := make(chan struct{})
+	parDoc := &skilldoc.Doc{
+		Name: "par-fan-ff",
+		Stages: []skilldoc.Stage{
+			{
+				Key: "fan", Kind: skilldoc.StageFanOut, ReadOnly: true, Over: "inputs.items",
+				Steps: []skilldoc.Stage{{Key: "w", Kind: skilldoc.StageBuiltin, Use: "hang"}},
+			},
+			{Key: "boom", Kind: skilldoc.StageBuiltin, Use: "boom"},
+		},
+	}
+	parEng := &workflow.Engine{
+		Base: subagents.LaunchSpec{Workdir: t.TempDir()}, Concurrency: 2, ParallelPolicy: workflow.ParallelFailFast,
+		Builtins: map[string]workflow.Handler{
+			"hang": func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+				select {
+				case <-fanStarted:
+				default:
+					close(fanStarted)
+				}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+			"boom": func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+				<-fanStarted
+				return nil, errors.New("sibling boom")
+			},
+		},
+	}
+	_, parErr := parEng.Run(t.Context(), parDoc, workflow.Vars{"items": []workflow.Slice{{Key: "a"}}}, nil)
+	if parErr == nil || !strings.Contains(parErr.Error(), "sibling boom") || strings.Contains(parErr.Error(), "context canceled") {
+		t.Fatalf("parallel canceled fan_out err = %v, want only sibling boom", parErr)
+	}
 }
 
 type nonBlockingDeltaExec struct {
@@ -574,5 +613,24 @@ func TestStreamDeltaCoalescesNonBlockingUnderBackpressure(t *testing.T) {
 	}
 	if rep, err := stream.Wait(); err != nil || rep.Status != status.WorkPassed || !sawDone || combined.String() != want.String() {
 		t.Fatalf("backpressure stream = (%+v, %v) done=%v textMatch=%v", rep, err, sawDone, combined.String() == want.String())
+	}
+}
+
+func TestRunStreamParentCancelUnblocksFullBuffer(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	doc, h := workflow.Sequential("full-cancel",
+		workflow.Step{Key: "s1", Handler: func(_ context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			return map[string]any{"ok": true}, nil
+		}},
+		workflow.Step{Key: "s2", Handler: func(sctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			<-sctx.Done()
+			return nil, sctx.Err()
+		}},
+	)
+	stream := (&workflow.Engine{Builtins: h}).RunStream(ctx, doc, nil, nil, workflow.WithBufferSize(1))
+	// Cancel parent ctx without reading Chunks() or calling stream.Cancel(); Wait() must return promptly.
+	cancel()
+	if _, err := stream.Wait(); err == nil {
+		t.Fatal("canceled RunStream returned nil error")
 	}
 }

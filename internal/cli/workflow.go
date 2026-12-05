@@ -242,7 +242,7 @@ func executeWorkflowDoc(
 	workdir := resolveWorkflowWorkdir(opts.workdir)
 	sharedMem, closeMem := openWorkflowMemory(ctx, opts.session)
 	defer closeMem()
-	tools, closeMCP := mountWorkflowMCPTools(ctx, doc, sharedToolRegistry())
+	tools, closeMCP := mountWorkflowMCPTools(ctx, doc, workdir, sharedToolRegistry())
 	defer closeMCP()
 	stepExec := &cliStepExecutor{}
 	defer stepExec.Close()
