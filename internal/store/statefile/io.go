@@ -51,6 +51,26 @@ func AppendJSONL(path string, v any, perm os.FileMode) error {
 	return fsx.AppendLine(path, line, perm)
 }
 
+// AppendJSONLBatch marshals values as newline-delimited JSON and appends the entire batch in one locked write.
+func AppendJSONLBatch[T any](path string, values []T, perm os.FileMode) error {
+	if len(values) == 0 {
+		return nil
+	}
+	var buf bytes.Buffer
+	for i, v := range values {
+		line, err := json.Marshal(v)
+		if err != nil {
+			return fmt.Errorf("append %q[%d]: marshal: %w", path, i, err)
+		}
+		if len(line) > maxLineBytes {
+			return fmt.Errorf("append %q[%d]: record of %d bytes exceeds %d", path, i, len(line), maxLineBytes)
+		}
+		buf.Write(line)
+		buf.WriteByte('\n')
+	}
+	return fsx.AppendLine(path, buf.Bytes(), perm)
+}
+
 // ScanJSONL streams path one record at a time, skipping blank lines; an error from fn stops the scan unwrapped.
 func ScanJSONL[T any](path string, fn func(T) error) (err error) {
 	file, err := os.Open(path)

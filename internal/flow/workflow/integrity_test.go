@@ -3,8 +3,10 @@ package workflow_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -425,8 +427,9 @@ func verifyFailFastForksAndWaitDrain(t *testing.T) {
 		}},
 	)
 	eng := &workflow.Engine{Builtins: h, Concurrency: 2, ParallelPolicy: workflow.ParallelFailFast}
-	if _, err := eng.Run(t.Context(), doc, nil, nil); err == nil {
-		t.Fatal("ParallelFailFast run succeeded, want error")
+	_, err := eng.Run(t.Context(), doc, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "fatal branch error") || strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("ParallelFailFast err = %v, want only root failure without sibling cancel noise", err)
 	}
 	<-siblingCanceled
 	// Wait() without draining Chunks() on a tiny buffer=1 must never deadlock.
@@ -481,5 +484,95 @@ func verifyFanOutSessionForking(t *testing.T) {
 	badHits, _ := wm.Recall(ctx, memo.RecallRequest{Query: "betatoken", SessionID: "parent-fan"})
 	if len(goodHits.Hits) == 0 || len(badHits.Hits) != 0 {
 		t.Fatalf("fan-out COW commit/discard mismatch: good=%d bad=%d", len(goodHits.Hits), len(badHits.Hits))
+	}
+}
+
+func TestFanOutFailFastSkipsQueuedSlices(t *testing.T) {
+	var ran atomic.Int32
+	items := make([]workflow.Slice, 12)
+	for i := range items {
+		items[i] = workflow.Slice{Key: fmt.Sprintf("s%02d", i)}
+	}
+	doc := &skilldoc.Doc{
+		Name: "fan-ff",
+		Stages: []skilldoc.Stage{{
+			Key: "fan", Kind: skilldoc.StageFanOut, ReadOnly: true, Over: "inputs.items",
+			Steps: []skilldoc.Stage{{Key: "w", Kind: skilldoc.StageBuiltin, Use: "work"}},
+		}},
+	}
+	eng := &workflow.Engine{
+		Base:           subagents.LaunchSpec{Workdir: t.TempDir()},
+		Concurrency:    2,
+		ParallelPolicy: workflow.ParallelFailFast,
+		Builtins: map[string]workflow.Handler{
+			"work": func(ctx context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
+				ran.Add(1)
+				item := vars["item"].(workflow.Slice)
+				if item.Key == "s00" {
+					return nil, errors.New("root slice boom")
+				}
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+		},
+	}
+	_, err := eng.Run(t.Context(), doc, workflow.Vars{"items": items}, nil)
+	if err == nil || !strings.Contains(err.Error(), "root slice boom") || strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("fan-out fail-fast err = %v", err)
+	}
+	if got := ran.Load(); got >= int32(len(items)) {
+		t.Fatalf("fail-fast ran all %d slices, want queued slices skipped", got)
+	}
+}
+
+type nonBlockingDeltaExec struct {
+	deltasDone chan struct{}
+	count      int
+}
+
+func (e nonBlockingDeltaExec) RunStep(_ context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
+	return subagents.Completion{Trace: spec.Trace, Status: status.DispatchOK, Answer: `{"status":"DONE"}`}, nil
+}
+
+func (e nonBlockingDeltaExec) RunStepStream(
+	_ context.Context, spec subagents.LaunchSpec, onMsg func(subagents.StreamMsg),
+) (subagents.Completion, error) {
+	for i := range e.count {
+		onMsg(subagents.StreamMsg{Kind: subagents.StreamText, Text: fmt.Sprintf("%d,", i)})
+	}
+	close(e.deltasDone)
+	return subagents.Completion{Trace: spec.Trace, Status: status.DispatchOK, Answer: `{"status":"DONE"}`}, nil
+}
+
+func TestStreamDeltaCoalescesNonBlockingUnderBackpressure(t *testing.T) {
+	base := subagents.LaunchSpec{
+		Workdir: t.TempDir(),
+		Route: route.Resolved{
+			Agent: route.AgentClaude, Provider: route.ProviderAnthropic, Profile: "test",
+			Login: route.ProviderAnthropic.Login("test"), Model: "test-model",
+			Wire: route.WireAnthropic, Runner: route.RunnerPi, Surface: route.SurfaceDirect, Direct: true,
+		},
+	}
+	exec := nonBlockingDeltaExec{deltasDone: make(chan struct{}), count: 100}
+	doc, _ := workflow.Sequential("bp", workflow.AgentStep("a", "burst"))
+	stream := (&workflow.Engine{Base: base}).RunStream(t.Context(), doc, nil, exec, workflow.WithBufferSize(1))
+	// Producer must finish all 100 deltas before consumer reads a single event from Chunks().
+	<-exec.deltasDone
+	var combined strings.Builder
+	var sawDone bool
+	for ev := range stream.Chunks() {
+		if ev.Kind == workflow.EventStageDelta {
+			combined.WriteString(ev.Delta)
+		}
+		if ev.Kind == workflow.EventWorkflowDone {
+			sawDone = true
+		}
+	}
+	var want strings.Builder
+	for i := range exec.count {
+		fmt.Fprintf(&want, "%d,", i)
+	}
+	if rep, err := stream.Wait(); err != nil || rep.Status != status.WorkPassed || !sawDone || combined.String() != want.String() {
+		t.Fatalf("backpressure stream = (%+v, %v) done=%v textMatch=%v", rep, err, sawDone, combined.String() == want.String())
 	}
 }

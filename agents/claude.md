@@ -108,7 +108,12 @@ Return a plan matching [docs/templates/plan.md](../docs/templates/plan.md):
 
 Only when running from another agent (not already on `claude`, and `$CLAUDE_CODE_DISPATCH_ID` does not end with
 `-claude`) or when the brief explicitly requests a routed `claude` dispatch (e.g. `--runner pi`, `--tier`, `--pool`,
-`--model`, or `--provider`/`--profile`), forward via `claude-code agents dispatch --agent claude`:
+`--model`, `--tools`, `--format`, or `--provider`/`--profile`), forward via `claude-code agents dispatch --agent claude`:
+
+- Forward only explicitly requested flags: `--workdir <dir>`, `--model <id>`, `--tier <fast|standard|deep|frontier>`,
+  `--effort <minimal|low|medium|high|xhigh>`, `--pool <auto|claude|native|hybrid|databricks>`, `--fallback <mode>`,
+  `--provider <p>`, `--profile <p>`, `--runner <r>`, `--role <r>`, `--session <id>`, `--ability <k[=v]>`,
+  `--timeout <d>`, `--tools <true|false>`, `--format <text|json>`, `--direct`.
 
 ```bash
 claude-code agents dispatch --background --agent claude --role planner --timeout 15m -- - <<'BRIEF'

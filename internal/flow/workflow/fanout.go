@@ -51,21 +51,37 @@ func (r *execution) fanOut(ctx context.Context, st skilldoc.Stage) StageReport {
 	fanCtx, cancelFan := context.WithCancelCause(ctx)
 	defer cancelFan(nil)
 	results, _ := parallel.Map(context.WithoutCancel(fanCtx), cap, items, func(_ context.Context, item Slice) (StageReport, error) {
+		if err := fanCtx.Err(); err != nil {
+			return failedStage(item.Key, err, true), nil
+		}
 		rep := r.runSlice(fanCtx, st, item)
 		if r.engine.ParallelPolicy == ParallelFailFast && isHardStageFailure(rep) {
 			cancelFan(rep.Cause)
 		}
 		return rep, nil
 	})
-	result := StageReport{Key: st.Key, Status: status.WorkPassed, Workers: results}
+	return summarizeFanOut(st.Key, results)
+}
+
+func summarizeFanOut(key string, results []StageReport) StageReport {
+	result := StageReport{Key: key, Status: status.WorkPassed, Workers: results}
 	merged := make([]any, len(results))
 	for i, worker := range results {
 		merged[i] = worker.Output
 		if worker.Placeholder != "" {
 			merged[i] = map[string]any{"placeholder": worker.Placeholder, "not_run": true}
 		}
-		if worker.Status != status.WorkPassed && worker.Placeholder == "" {
-			result.Status, result.Error = status.WorkFailed, "fan-out member "+worker.Key+": "+worker.Error
+		if worker.Status == status.WorkPassed || worker.Placeholder != "" {
+			continue
+		}
+		if result.Status == status.WorkPassed || (errors.Is(result.Cause, context.Canceled) && !errors.Is(worker.Cause, context.Canceled)) {
+			result.Status = status.WorkFailed
+			result.Error = "fan-out member " + worker.Key + ": " + worker.Error
+			if worker.Cause != nil {
+				result.Cause = fmt.Errorf("fan-out member %s: %w", worker.Key, worker.Cause)
+			} else {
+				result.Cause = errors.New(result.Error)
+			}
 		}
 	}
 	result.Output = map[string]any{"items": merged, "merged": merged}

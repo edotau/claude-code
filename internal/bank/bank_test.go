@@ -435,6 +435,58 @@ func verifySessionForkIsolation(t *testing.T, ro *Store) {
 	}
 }
 
+func TestOpenReadOnlyContextBatchCommitAndEviction(t *testing.T) {
+	s := newBank(t)
+	dbPath := filepath.Join(filepath.Dir(s.Dir()), "state", "memory", "memory.db")
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := OpenReadOnlyContext(canceledCtx, s.Dir(), dbPath); err == nil {
+		t.Fatal("OpenReadOnlyContext with canceled ctx succeeded, want error")
+	}
+	ro, err := OpenReadOnlyContext(t.Context(), s.Dir(), dbPath)
+	if err != nil {
+		t.Fatalf("OpenReadOnlyContext: %v", err)
+	}
+	defer func() { _ = ro.Close() }()
+	if empty, err := ro.Recall(t.Context(), memo.RecallRequest{}); err != nil || len(empty.Hits) != 0 {
+		t.Fatalf("empty Recall = (%+v, %v)", empty, err)
+	}
+	sessionDir := filepath.Join(t.TempDir(), "sessions")
+	wm := NewWorkingMemory(ro, sessionDir)
+	if err := wm.ForkSession("p1", "c1"); err != nil {
+		t.Fatal(err)
+	}
+	_ = wm.Remember(t.Context(), "c1", memo.Entry{Title: "E1", Body: "batchone"})
+	_ = wm.Remember(t.Context(), "c1", memo.Entry{Title: "E2", Body: "batchtwo"})
+	if err := wm.CommitSession(t.Context(), "c1", "p1"); err != nil {
+		t.Fatalf("CommitSession: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sessionDir, "c1.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("child session file still exists after commit: %v", err)
+	}
+	reloaded := NewWorkingMemory(ro, sessionDir)
+	res, err := reloaded.Recall(t.Context(), memo.RecallRequest{Query: "batchtwo", SessionID: "p1"})
+	if err != nil || len(res.Hits) == 0 {
+		t.Fatalf("reloaded parent missed committed entry: %+v, err=%v", res, err)
+	}
+	verifyWorkingMemoryEviction(t)
+}
+
+func verifyWorkingMemoryEviction(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	wm := NewWorkingMemory(nil, "")
+	wm.SetMaxSessions(2)
+	_ = wm.Remember(ctx, "s1", memo.Entry{Body: "firstone"})
+	_ = wm.Remember(ctx, "s2", memo.Entry{Body: "secondone"})
+	_ = wm.Remember(ctx, "s3", memo.Entry{Body: "thirdone"})
+	r1, _ := wm.Recall(ctx, memo.RecallRequest{Query: "firstone", SessionID: "s1"})
+	r3, _ := wm.Recall(ctx, memo.RecallRequest{Query: "thirdone", SessionID: "s3"})
+	if len(r1.Hits) != 0 || len(r3.Hits) == 0 {
+		t.Fatalf("eviction mismatch: s1=%d s3=%d", len(r1.Hits), len(r3.Hits))
+	}
+}
+
 func TestWriteIndexRepoSectionsAndNoRewrite(t *testing.T) {
 	s := newBank(t)
 	for _, repo := range []string{"zeta", "alpha", ""} {

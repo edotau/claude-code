@@ -181,7 +181,7 @@ func verifyRegistryCacheAndEviction(t *testing.T) {
 	t.Helper()
 	var readCalls, writeCalls atomic.Int32
 	readTool := NewFuncTool(
-		capability.ToolSpec{Name: "demo.read", Access: capability.AccessRead, Idempotent: true},
+		capability.ToolSpec{Name: "demo.read", Access: capability.AccessRead, Idempotent: true, Cacheable: true},
 		func(_ context.Context, in struct {
 			Q string `json:"q"`
 		}) (map[string]any, error) {
@@ -189,14 +189,14 @@ func verifyRegistryCacheAndEviction(t *testing.T) {
 			return map[string]any{"q": in.Q, "nested": map[string]any{"v": 1}}, nil
 		},
 	)
-	writeTool := NewFuncTool(
-		capability.ToolSpec{Name: "demo.write", Access: capability.AccessExec, Idempotent: false},
+	statefulRead := NewFuncTool(
+		capability.ToolSpec{Name: "demo.volatile", Access: capability.AccessRead, Idempotent: true, Cacheable: false},
 		func(_ context.Context, _ struct{}) (map[string]any, error) {
 			return map[string]any{"n": writeCalls.Add(1)}, nil
 		},
 	)
 	reg := NewRegistry(WithToolCaching(time.Minute, 2), WithTools(readTool))
-	if err := reg.RegisterAll(writeTool); err != nil {
+	if err := reg.RegisterAll(statefulRead); err != nil {
 		t.Fatalf("RegisterAll: %v", err)
 	}
 	ctx := context.Background()
@@ -216,14 +216,14 @@ func verifyRegistryCacheAndEviction(t *testing.T) {
 		}
 	}
 	for range 2 {
-		if _, err := reg.CallTool(ctx, "demo.write", nil); err != nil {
-			t.Fatalf("write: %v", err)
+		if _, err := reg.CallTool(ctx, "demo.volatile", nil); err != nil {
+			t.Fatalf("volatile read: %v", err)
 		}
 	}
 	reg.ClearCache()
 	_, err = reg.CallTool(ctx, "demo.read", map[string]any{"q": "a"})
 	if err != nil || readCalls.Load() != 5 || writeCalls.Load() != 2 {
-		t.Fatalf("calls=%d (want 5) writeCalls=%d (want 2) err=%v", readCalls.Load(), writeCalls.Load(), err)
+		t.Fatalf("calls=%d (want 5) volatileCalls=%d (want 2) err=%v", readCalls.Load(), writeCalls.Load(), err)
 	}
 }
 

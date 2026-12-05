@@ -37,6 +37,7 @@ func (t *SearchTool) Spec() capability.ToolSpec {
 		Description: "Multi-provider web search with Tavily/Brave fallback and TTL cache",
 		Access:      capability.AccessRead,
 		Idempotent:  true,
+		Cacheable:   true,
 	}
 }
 
@@ -101,6 +102,7 @@ func (t *FetchTool) Spec() capability.ToolSpec {
 		Description: "Bounded HTTP page fetch with HTML-to-text extraction",
 		Access:      capability.AccessRead,
 		Idempotent:  true,
+		Cacheable:   true,
 	}
 }
 
@@ -162,6 +164,7 @@ func (t *ResearchTool) Spec() capability.ToolSpec {
 		Description: "Search followed by parallel bounded top-K page extraction",
 		Access:      capability.AccessRead,
 		Idempotent:  true,
+		Cacheable:   true,
 	}
 }
 

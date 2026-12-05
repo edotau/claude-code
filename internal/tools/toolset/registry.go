@@ -251,7 +251,7 @@ func (r *Registry) CallTool(ctx context.Context, name string, args map[string]an
 func (r *Registry) invoke(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 	trimmed := strings.TrimSpace(name)
 	spec, hasSpec := r.Spec(trimmed)
-	cacheable := r.cache != nil && hasSpec && spec.Access == capability.AccessRead && spec.Idempotent
+	cacheable := r.cache != nil && hasSpec && spec.Access == capability.AccessRead && spec.Idempotent && spec.Cacheable
 	var cacheKey string
 	if cacheable {
 		if k, ok := buildCacheKey(trimmed, args); ok {

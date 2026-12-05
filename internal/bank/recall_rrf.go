@@ -71,8 +71,15 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 func (s *Store) gatherRecallSignals(
 	ctx context.Context, req memo.RecallRequest, terms []string,
 ) ([]lexRow, []linkRow, []scopeRow, error) {
+	refs := codeRefs(req)
+	hasLex := len(terms) > 0
+	hasLinks := len(refs) > 0
+	hasScopes := req.Repo != "" || req.Project != "" || len(terms) > 0
+	active := boolCount(hasLex, hasLinks, hasScopes)
+	if active == 0 {
+		return nil, nil, nil, nil
+	}
 	var (
-		wg        sync.WaitGroup
 		lexRows   []lexRow
 		linkRows  []linkRow
 		scopeRows []scopeRow
@@ -80,12 +87,40 @@ func (s *Store) gatherRecallSignals(
 		linkErr   error
 		scopeErr  error
 	)
-	wg.Add(3)
-	go func() { defer wg.Done(); lexRows, lexErr = s.lexical(ctx, terms) }()
-	go func() { defer wg.Done(); linkRows, linkErr = s.byLinks(ctx, req) }()
-	go func() { defer wg.Done(); scopeRows, scopeErr = s.byScopes(ctx, req, terms) }()
+	if active == 1 {
+		switch {
+		case hasLex:
+			lexRows, lexErr = s.lexical(ctx, terms)
+		case hasLinks:
+			linkRows, linkErr = s.byLinks(ctx, refs)
+		case hasScopes:
+			scopeRows, scopeErr = s.byScopes(ctx, req, terms)
+		}
+		return lexRows, linkRows, scopeRows, errors.Join(lexErr, linkErr, scopeErr)
+	}
+	var wg sync.WaitGroup
+	run := func(active bool, fn func()) {
+		if !active {
+			return
+		}
+		wg.Add(1)
+		go func() { defer wg.Done(); fn() }()
+	}
+	run(hasLex, func() { lexRows, lexErr = s.lexical(ctx, terms) })
+	run(hasLinks, func() { linkRows, linkErr = s.byLinks(ctx, refs) })
+	run(hasScopes, func() { scopeRows, scopeErr = s.byScopes(ctx, req, terms) })
 	wg.Wait()
 	return lexRows, linkRows, scopeRows, errors.Join(lexErr, linkErr, scopeErr)
+}
+
+func boolCount(flags ...bool) int {
+	n := 0
+	for _, f := range flags {
+		if f {
+			n++
+		}
+	}
+	return n
 }
 
 func mergeRecallSignals(
@@ -212,8 +247,7 @@ func codeRefs(req memo.RecallRequest) []string {
 }
 
 // byLinks loads link rows for notes citing the active code; a symbol counts more than a file, a file more than a pkg.
-func (s *Store) byLinks(ctx context.Context, req memo.RecallRequest) ([]linkRow, error) {
-	refs := codeRefs(req)
+func (s *Store) byLinks(ctx context.Context, refs []string) ([]linkRow, error) {
 	if len(refs) == 0 {
 		return nil, nil
 	}

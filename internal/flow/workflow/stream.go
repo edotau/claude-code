@@ -238,18 +238,28 @@ func (e *Engine) withStreamSink(sink *streamSink) Engine {
 	return eng
 }
 
-type streamSink struct {
-	mu          sync.Mutex
-	ch          chan<- StreamEvent
-	canceled    <-chan struct{}
-	cfg         streamConfig
-	pending     *StreamEvent
-	pendingBuf  strings.Builder
+type pendingDelta struct {
+	base        StreamEvent
+	buf         strings.Builder
 	lastFlushed time.Time
 }
 
+type streamSink struct {
+	mu           sync.Mutex
+	ch           chan<- StreamEvent
+	canceled     <-chan struct{}
+	cfg          streamConfig
+	pending      map[string]*pendingDelta
+	pendingOrder []string
+}
+
 func newStreamSink(ch chan<- StreamEvent, canceled <-chan struct{}, cfg streamConfig) *streamSink {
-	return &streamSink{ch: ch, canceled: canceled, cfg: cfg}
+	return &streamSink{
+		ch:       ch,
+		canceled: canceled,
+		cfg:      cfg,
+		pending:  make(map[string]*pendingDelta),
+	}
 }
 
 func (s *streamSink) push(ev StreamEvent) {
@@ -259,7 +269,7 @@ func (s *streamSink) push(ev StreamEvent) {
 		}
 		ev.Output = nil
 	}
-	if ev.Kind == EventStageDelta && s.cfg.flushInterval > 0 {
+	if ev.Kind == EventStageDelta {
 		s.bufferDelta(ev)
 		return
 	}
@@ -267,49 +277,74 @@ func (s *streamSink) push(ev StreamEvent) {
 	s.deliver(ev)
 }
 
-func (s *streamSink) bufferDelta(ev StreamEvent) {
-	s.mu.Lock()
-	now := time.Now()
-	if s.pending != nil && (s.pending.Stage != ev.Stage || !slices.Equal(s.pending.Path, ev.Path)) {
-		flushed := s.takePendingLocked()
-		s.mu.Unlock()
-		s.deliver(flushed)
-		s.mu.Lock()
+func deltaKey(ev StreamEvent) string {
+	if len(ev.Path) == 0 {
+		return ev.Stage
 	}
-	if s.pending == nil {
-		cp := ev
-		cp.Delta = ""
-		s.pending = &cp
-		s.lastFlushed = now
-	}
-	s.pendingBuf.WriteString(ev.Delta)
-	if now.Sub(s.lastFlushed) >= s.cfg.flushInterval {
-		flushed := s.takePendingLocked()
-		s.mu.Unlock()
-		s.deliver(flushed)
-		return
-	}
-	s.mu.Unlock()
+	return ev.Stage + "\x00" + strings.Join(ev.Path, "\x00")
 }
 
-func (s *streamSink) takePendingLocked() StreamEvent {
-	ev := *s.pending
-	ev.Delta = s.pendingBuf.String()
-	s.pending = nil
-	s.pendingBuf.Reset()
-	s.lastFlushed = time.Now()
-	return ev
+// bufferDelta coalesces text deltas losslessly and never blocks the producer when ch is full.
+func (s *streamSink) bufferDelta(ev StreamEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	key := deltaKey(ev)
+	p := s.pending[key]
+	if p == nil {
+		cp := ev
+		cp.Delta = ""
+		p = &pendingDelta{base: cp, lastFlushed: now}
+		s.pending[key] = p
+		s.pendingOrder = append(s.pendingOrder, key)
+	}
+	p.buf.WriteString(ev.Delta)
+	if s.cfg.flushInterval > 0 && now.Sub(p.lastFlushed) < s.cfg.flushInterval {
+		return
+	}
+	s.tryFlushLocked(key, now)
+}
+
+func (s *streamSink) tryFlushLocked(key string, now time.Time) {
+	p := s.pending[key]
+	if p == nil {
+		return
+	}
+	ev := p.base
+	ev.Delta = p.buf.String()
+	select {
+	case s.ch <- ev:
+		delete(s.pending, key)
+		s.pendingOrder = slices.DeleteFunc(s.pendingOrder, func(k string) bool { return k == key })
+	default:
+		// Channel is full: retain coalesced text in p.buf so producer never stalls.
+		p.lastFlushed = now
+	}
+}
+
+func (s *streamSink) takeAllPending() []StreamEvent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.pendingOrder) == 0 {
+		return nil
+	}
+	out := make([]StreamEvent, 0, len(s.pendingOrder))
+	for _, key := range s.pendingOrder {
+		if p := s.pending[key]; p != nil {
+			ev := p.base
+			ev.Delta = p.buf.String()
+			out = append(out, ev)
+		}
+	}
+	clear(s.pending)
+	s.pendingOrder = s.pendingOrder[:0]
+	return out
 }
 
 func (s *streamSink) flush() {
-	s.mu.Lock()
-	if s.pending == nil {
-		s.mu.Unlock()
-		return
+	for _, ev := range s.takeAllPending() {
+		s.deliver(ev)
 	}
-	ev := s.takePendingLocked()
-	s.mu.Unlock()
-	s.deliver(ev)
 }
 
 func (s *streamSink) deliver(ev StreamEvent) {

@@ -44,7 +44,7 @@ func NewWorkflowVerb(gb GraphBackend) Verb {
 
 var workflowValueFlags = []string{
 	"format", "var", "workdir", "concurrency", "mode", "compare", "max-iter", "until",
-	"timeout", "buffer-size", "session", "parallel-policy",
+	"timeout", "buffer-size", "flush-interval", "session", "parallel-policy",
 }
 
 func runWorkflow(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
@@ -84,7 +84,7 @@ func runWorkflowBuiltins(gb GraphBackend, args []string, streams IO) int {
 	if code := checkTextJSON(streams, "workflow builtins", pos, *format); code != -1 {
 		return code
 	}
-	items := defaultWorkflowBuiltins(gb).List()
+	items := listAllWorkflowBuiltins(gb)
 	if *format == "json" {
 		return writeJSONExit(streams, items)
 	}
@@ -171,7 +171,9 @@ type workflowRunOpts struct {
 	format         string
 	timeout        time.Duration
 	textOnly       bool
+	autoMemory     bool
 	bufferSize     int
+	flushInterval  time.Duration
 	session        string
 	parallelPolicy string
 }
@@ -187,7 +189,9 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.StringVar(&opts.until, "until", "", "exit-loop condition (e.g. 'review.verdict == \"SHIP\"')")
 	fs.DurationVar(&opts.timeout, "timeout", 0, "wall-clock timeout for workflow execution")
 	fs.BoolVar(&opts.textOnly, "text-only", false, "omit verbose payloads and tool events in --format stream")
+	fs.BoolVar(&opts.autoMemory, "auto-memory", false, "persist stage outputs to working memory automatically")
 	fs.IntVar(&opts.bufferSize, "buffer-size", 64, "stream event channel buffer size")
+	fs.DurationVar(&opts.flushInterval, "flush-interval", 0, "coalesce text deltas within interval in --format stream")
 	fs.StringVar(&opts.session, "session", "", "optional persistent working-memory session ID")
 	fs.StringVar(&opts.parallelPolicy, "parallel-policy", "all", "parallel failure policy (all|fail_fast|best_effort)")
 	var rawVars multiStringFlag
@@ -236,8 +240,10 @@ func executeWorkflowDoc(
 	opts workflowRunOpts, streams IO,
 ) int {
 	workdir := resolveWorkflowWorkdir(opts.workdir)
-	sharedMem, closeMem := openWorkflowMemory(opts.session)
+	sharedMem, closeMem := openWorkflowMemory(ctx, opts.session)
 	defer closeMem()
+	tools, closeMCP := mountWorkflowMCPTools(ctx, doc, sharedToolRegistry())
+	defer closeMCP()
 	stepExec := &cliStepExecutor{}
 	defer stepExec.Close()
 	if strings.TrimSpace(opts.session) != "" {
@@ -248,8 +254,9 @@ func executeWorkflowDoc(
 		Concurrency:    opts.concurrency,
 		ParallelPolicy: workflow.ParallelPolicy(opts.parallelPolicy),
 		Timeout:        opts.timeout,
+		AutoMemory:     opts.autoMemory,
 		Memory:         sharedMem,
-		Tools:          sharedToolRegistry(),
+		Tools:          tools,
 		Resolve:        cliRouteResolver,
 		Builtins:       defaultWorkflowBuiltins(gb).Handlers(),
 		Load:           func(_ context.Context, name string) (*skilldoc.Doc, error) { return loadWorkflowDoc(name) },
@@ -367,11 +374,11 @@ func resolveWorkflowWorkdir(workdir string) string {
 	return cwd
 }
 
-func openWorkflowMemory(sessionID string) (memo.Store, func()) {
+func openWorkflowMemory(ctx context.Context, sessionID string) (memo.Store, func()) {
 	var base memo.Store
 	closeBase := func() {}
 	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {
-		if store, err := bank.OpenReadOnly(memDir, dbPath); err == nil {
+		if store, err := bank.OpenReadOnlyContext(ctx, memDir, dbPath); err == nil {
 			base = store
 			closeBase = func() { _ = store.Close() }
 		}
@@ -387,6 +394,9 @@ func buildWorkflowStreamOpts(opts workflowRunOpts) []workflow.StreamOption {
 	var out []workflow.StreamOption
 	if opts.bufferSize > 0 {
 		out = append(out, workflow.WithBufferSize(opts.bufferSize))
+	}
+	if opts.flushInterval > 0 {
+		out = append(out, workflow.WithFlushInterval(opts.flushInterval))
 	}
 	if opts.textOnly {
 		out = append(out, workflow.WithTextOnly())

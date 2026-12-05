@@ -285,7 +285,7 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 	for _, st := range r.doc.Stages {
 		remaining[st.Key] = true
 	}
-	earlyExit := r.runReadyQueue(ctx, deps, remaining, &out)
+	earlyExit, failedFast := r.runReadyQueue(ctx, deps, remaining, &out)
 	for i, stage := range r.doc.Stages {
 		if remaining[stage.Key] {
 			st := status.WorkBlocked
@@ -296,7 +296,7 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 		}
 	}
 	out.Usage, out.Spend = rollupMeters(out.Stages)
-	out.Status, err = reportStatus(out.Stages)
+	out.Status, err = reportStatus(out.Stages, failedFast && ctx.Err() == nil)
 	if ctx.Err() != nil {
 		out.Status, err = status.WorkCanceled, errors.Join(err, ctx.Err())
 	}
@@ -306,13 +306,12 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 
 func (r *execution) runReadyQueue(
 	ctx context.Context, deps map[string][]string, remaining map[string]bool, out *RunReport,
-) bool {
+) (earlyExit bool, failedFast bool) {
 	runCtx, cancelBranch := context.WithCancelCause(ctx)
 	defer cancelBranch(nil)
 	inFlight := map[string]bool{}
 	doneCh := make(chan stageDone, max(1, len(r.doc.Stages)))
 	limit := max(1, r.engine.Concurrency)
-	earlyExit, failedFast := false, false
 	for len(remaining) > 0 {
 		if !earlyExit && !failedFast && runCtx.Err() == nil {
 			for _, idx := range runnable(r.doc.Stages, deps, remaining, inFlight, out.Stages) {
@@ -341,7 +340,7 @@ func (r *execution) runReadyQueue(
 		}
 		r.recordStage(out, ev.idx, ev.rep, remaining)
 	}
-	return earlyExit
+	return earlyExit, failedFast
 }
 
 func isHardStageFailure(rep StageReport) bool {
@@ -566,9 +565,9 @@ func failedStage(key string, err error, notRun bool) StageReport {
 	return StageReport{Key: key, Status: state, NotRun: notRun, Error: err.Error(), Cause: err}
 }
 
-func reportStatus(stages []StageReport) (status.WorkStatus, error) {
+func reportStatus(stages []StageReport, dropSiblingCancels bool) (status.WorkStatus, error) {
 	result := status.WorkPassed
-	var errs []error
+	var realErrs, cancelErrs []error
 	for _, st := range stages {
 		if st.Placeholder != "" || st.Status == status.WorkSkipped || st.Status == status.WorkPassed {
 			continue
@@ -580,13 +579,25 @@ func reportStatus(stages []StageReport) (status.WorkStatus, error) {
 			continue
 		}
 		result = status.WorkFailed
+		var stErr error
 		if st.Cause != nil {
-			errs = append(errs, fmt.Errorf("stage %s: %w", st.Key, st.Cause))
+			stErr = fmt.Errorf("stage %s: %w", st.Key, st.Cause)
 		} else if st.Error != "" {
-			errs = append(errs, fmt.Errorf("stage %s: %s", st.Key, st.Error))
+			stErr = fmt.Errorf("stage %s: %s", st.Key, st.Error)
+		}
+		if stErr == nil {
+			continue
+		}
+		if st.Status == status.WorkCanceled && errors.Is(st.Cause, context.Canceled) {
+			cancelErrs = append(cancelErrs, stErr)
+		} else {
+			realErrs = append(realErrs, stErr)
 		}
 	}
-	return result, errors.Join(errs...)
+	if dropSiblingCancels && len(realErrs) > 0 {
+		return result, errors.Join(realErrs...)
+	}
+	return result, errors.Join(append(realErrs, cancelErrs...)...)
 }
 
 func stageDependencies(stages []skilldoc.Stage) (map[string][]string, error) {

@@ -95,7 +95,12 @@ func Open(ctx context.Context, memoryDir, dbPath string) (*Store, error) {
 
 // OpenReadOnly opens an existing bank for recall on the prompt path; it never writes or migrates.
 func OpenReadOnly(memoryDir, dbPath string) (*Store, error) {
-	db, err := sqlite.OpenReadOnly(dbPath)
+	return OpenReadOnlyContext(context.Background(), memoryDir, dbPath)
+}
+
+// OpenReadOnlyContext opens an existing bank read-only with ping and busy waits bounded by ctx.
+func OpenReadOnlyContext(ctx context.Context, memoryDir, dbPath string) (*Store, error) {
+	db, err := sqlite.OpenReadOnlyContext(ctx, dbPath)
 	if err != nil {
 		return nil, err
 	}

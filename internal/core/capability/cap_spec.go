@@ -6,12 +6,13 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
-// ToolSpec describes one tool's effects; idempotence does not imply read-only access.
+// ToolSpec describes one tool's effects; idempotence does not imply read-only access or TTL cacheability.
 type ToolSpec struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Access      Access `json:"access"`
 	Idempotent  bool   `json:"idempotent"`
+	Cacheable   bool   `json:"cacheable,omitempty"`
 }
 
 // Capability is a vendor-neutral declaration; commands and checks are data, never executed by core.

@@ -6,12 +6,19 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/cli/menu"
+	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/mcp"
+	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
 func TestAppDispatchAndErrors(t *testing.T) {
@@ -150,8 +157,8 @@ func verifyWorkflowCLI(t *testing.T) {
 	args := []string{
 		"workflow", "run", skillPath, "--workdir", root,
 		"--var", "root=" + root, "--var", "plans_dir=plans",
-		"--parallel-policy", "fail_fast",
-		"--format", "stream", "--text-only", "--buffer-size", "8",
+		"--parallel-policy", "fail_fast", "--auto-memory",
+		"--format", "stream", "--text-only", "--buffer-size", "8", "--flush-interval", "25ms",
 	}
 	if code := app.Run(t.Context(), args, streams); code != ExitOK {
 		t.Fatalf("workflow run stream = %d err=%q", code, errBuf.String())
@@ -186,5 +193,86 @@ func verifySelfRelay(t *testing.T) {
 	warnSelfRelay(&errBuf, "gemini")
 	if errBuf.Len() != 0 {
 		t.Fatalf("unexpected cross-family warning: %q", errBuf.String())
+	}
+	verifySharedRegistryMemoryNotStaleCached(t)
+}
+
+func verifySharedRegistryMemoryNotStaleCached(t *testing.T) {
+	t.Helper()
+	wm := bank.NewWorkingMemory(nil, "")
+	ctx := workflow.WithMemory(t.Context(), wm)
+	reg := sharedToolRegistry()
+	args := map[string]any{"query": "freshnote", "session_id": "cache-test"}
+	before, err := reg.CallTool(ctx, bank.ToolNameRecall, args)
+	if err != nil {
+		t.Fatalf("initial memory.recall: %v", err)
+	}
+	if hits, _ := before["hits"].([]any); len(hits) != 0 {
+		t.Fatalf("expected 0 hits before remember, got %d", len(hits))
+	}
+	if _, err := reg.CallTool(ctx, bank.ToolNameRemember, map[string]any{
+		"session_id": "cache-test", "title": "Fresh", "body": "freshnote value",
+	}); err != nil {
+		t.Fatalf("memory.remember: %v", err)
+	}
+	after, err := reg.CallTool(ctx, bank.ToolNameRecall, args)
+	if err != nil {
+		t.Fatalf("second memory.recall: %v", err)
+	}
+	if hits, _ := after["hits"].([]any); len(hits) != 1 {
+		t.Fatalf("memory.recall returned stale cached hits (%d), want 1", len(hits))
+	}
+}
+
+func TestWorkflowLazyMCPMounting(t *testing.T) {
+	noMCP := &skilldoc.Doc{Name: "plain", Front: skilldoc.Frontmatter{Uses: []string{"cli:graph"}}}
+	if got := collectRequestedMCPServers(noMCP); len(got) != 0 {
+		t.Fatalf("collectRequestedMCPServers(noMCP) = %v, want empty", got)
+	}
+	base := sharedToolRegistry()
+	inv, closeNoop := mountWorkflowMCPTools(t.Context(), noMCP, base)
+	closeNoop()
+	if inv != base {
+		t.Fatal("mountWorkflowMCPTools wrapped base when no mcp:* was requested")
+	}
+	withMCP := &skilldoc.Doc{
+		Name:  "mcp-wf",
+		Front: skilldoc.Frontmatter{Uses: []string{"mcp:graph", "cli:rg"}},
+		Stages: []skilldoc.Stage{{
+			Key: "fan", Uses: []string{"mcp:graph"},
+			Steps: []skilldoc.Stage{{Key: "sub", Uses: []string{"mcp:custom"}}},
+		}},
+	}
+	want := []string{"mcp:graph", "mcp:custom"}
+	if got := collectRequestedMCPServers(withMCP); !reflect.DeepEqual(got, want) {
+		t.Fatalf("collectRequestedMCPServers = %v, want %v", got, want)
+	}
+	verifyInMemoryMCPMount(t, base)
+}
+
+func verifyInMemoryMCPMount(t *testing.T, base capability.ToolInvoker) {
+	t.Helper()
+	type echoIn struct {
+		Msg string `json:"msg"`
+	}
+	srv := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "test-mcp", Version: "1.0.0"}, nil)
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{Name: "ping_echo", Description: "echo message"},
+		func(_ context.Context, _ *sdkmcp.CallToolRequest, in echoIn) (*sdkmcp.CallToolResult, map[string]any, error) {
+			return nil, map[string]any{"echo": in.Msg}, nil
+		})
+	st, ct := sdkmcp.NewInMemoryTransports()
+	srvSess, err := srv.Connect(t.Context(), st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = srvSess.Close() }()
+	connect := func(ctx context.Context, _ mcp.ServerConfig) (*sdkmcp.ClientSession, error) {
+		return sdkmcp.NewClient(&sdkmcp.Implementation{Name: "cli", Version: "1.0.0"}, nil).Connect(ctx, ct, nil)
+	}
+	inv, closeMCP := mountMCPServers(t.Context(), []mcp.ServerConfig{{Name: "mcp:test"}}, base, connect)
+	defer closeMCP()
+	out, err := inv.CallTool(t.Context(), "ping_echo", map[string]any{"msg": "hi"})
+	if err != nil || out["echo"] != "hi" {
+		t.Fatalf("mounted MCP CallTool = (%v, %v)", out, err)
 	}
 }

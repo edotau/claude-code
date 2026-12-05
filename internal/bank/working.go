@@ -26,14 +26,16 @@ var _ memo.SessionForker = (*WorkingMemory)(nil)
 // WorkingMemory wraps an optional read-only persistent memo.Store with session-scoped working memory.
 // Forked child sessions read ancestor entries plus their own writes and commit cleanly on pass.
 type WorkingMemory struct {
-	mu         sync.RWMutex
-	base       memo.Store
-	sessionDir string
-	sessions   map[string][]memo.Entry
-	parents    map[string]string
-	loaded     map[string]bool
-	loadLocks  map[string]*sync.Mutex
-	seq        uint64
+	mu          sync.RWMutex
+	base        memo.Store
+	sessionDir  string
+	sessions    map[string][]memo.Entry
+	parents     map[string]string
+	loaded      map[string]bool
+	loadLocks   map[string]*sync.Mutex
+	lastUsed    map[string]time.Time
+	maxSessions int
+	seq         uint64
 }
 
 // NewWorkingMemory constructs a memo.SessionForker over an optional read-only base store.
@@ -45,7 +47,16 @@ func NewWorkingMemory(base memo.Store, sessionDir string) *WorkingMemory {
 		parents:    make(map[string]string),
 		loaded:     make(map[string]bool),
 		loadLocks:  make(map[string]*sync.Mutex),
+		lastUsed:   make(map[string]time.Time),
 	}
+}
+
+// SetMaxSessions caps the number of in-memory root sessions retained (<= 0 disables eviction).
+func (w *WorkingMemory) SetMaxSessions(n int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.maxSessions = n
+	w.evictLocked("")
 }
 
 // Remember records a working-memory entry for sessionID, optionally appending to disk when sessionDir is configured.
@@ -57,8 +68,25 @@ func (w *WorkingMemory) Remember(_ context.Context, sessionID string, entry memo
 	now := time.Now().UTC()
 	w.mu.Lock()
 	w.seq++
+	entry = prepareSessionEntry(sid, entry, w.seq, now)
+	file := w.sessionFile(sid)
+	w.mu.Unlock()
+	if file != "" {
+		if err := statefile.AppendJSONL(file, entry, 0o600); err != nil {
+			return err
+		}
+	}
+	w.mu.Lock()
+	w.sessions[sid] = append(w.sessions[sid], entry)
+	w.lastUsed[sid] = now
+	w.evictLocked(sid)
+	w.mu.Unlock()
+	return nil
+}
+
+func prepareSessionEntry(sid string, entry memo.Entry, seq uint64, now time.Time) memo.Entry {
 	if entry.ID == "" {
-		entry.ID = memo.EntryID(fmt.Sprintf("%s-%d", sid, w.seq))
+		entry.ID = memo.EntryID(fmt.Sprintf("%s-%d", sid, seq))
 	}
 	if entry.DocID == "" {
 		entry.DocID = memo.DocID("session:" + sid)
@@ -73,13 +101,7 @@ func (w *WorkingMemory) Remember(_ context.Context, sessionID string, entry memo
 		entry.CreatedAt = now
 	}
 	entry.UpdatedAt = now
-	w.sessions[sid] = append(w.sessions[sid], entry)
-	file := w.sessionFile(sid)
-	w.mu.Unlock()
-	if file != "" {
-		return statefile.AppendJSONL(file, entry, 0o600)
-	}
-	return nil
+	return entry
 }
 
 // ForkSession creates a copy-on-write child session overlay reading parentID plus its own writes.
@@ -103,7 +125,7 @@ func (w *WorkingMemory) ForkSession(parentID, childID string) error {
 	return nil
 }
 
-// CommitSession merges entries recorded in childID into parentID and clears childID.
+// CommitSession merges entries recorded in childID into parentID in one batch and clears childID.
 func (w *WorkingMemory) CommitSession(ctx context.Context, childID, parentID string) error {
 	child, okC := normalizeSessionID(childID)
 	parent, okP := normalizeSessionID(parentID)
@@ -114,11 +136,29 @@ func (w *WorkingMemory) CommitSession(ctx context.Context, childID, parentID str
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if err := w.Remember(ctx, parent, entry); err != nil {
+	if len(entries) == 0 {
+		return w.ClearSession(ctx, child)
+	}
+	now := time.Now().UTC()
+	w.mu.Lock()
+	baseSeq := w.seq
+	w.seq += uint64(len(entries))
+	parentFile := w.sessionFile(parent)
+	w.mu.Unlock()
+	prepared := make([]memo.Entry, len(entries))
+	for i, entry := range entries {
+		prepared[i] = prepareSessionEntry(parent, entry, baseSeq+uint64(i+1), now)
+	}
+	if parentFile != "" {
+		if err := statefile.AppendJSONLBatch(parentFile, prepared, 0o600); err != nil {
 			return err
 		}
 	}
+	w.mu.Lock()
+	w.sessions[parent] = append(w.sessions[parent], prepared...)
+	w.lastUsed[parent] = now
+	w.evictLocked(parent)
+	w.mu.Unlock()
 	return w.ClearSession(ctx, child)
 }
 
@@ -133,6 +173,7 @@ func (w *WorkingMemory) ClearSession(_ context.Context, sessionID string) error 
 	delete(w.parents, sid)
 	delete(w.loaded, sid)
 	delete(w.loadLocks, sid)
+	delete(w.lastUsed, sid)
 	file := w.sessionFile(sid)
 	w.mu.Unlock()
 	if file != "" {
@@ -141,6 +182,37 @@ func (w *WorkingMemory) ClearSession(_ context.Context, sessionID string) error 
 		}
 	}
 	return nil
+}
+
+// evictLocked drops the oldest inactive root sessions from memory when maxSessions is exceeded.
+func (w *WorkingMemory) evictLocked(keep string) {
+	if w.maxSessions <= 0 || len(w.sessions) <= w.maxSessions {
+		return
+	}
+	isParent := make(map[string]bool, len(w.parents))
+	for _, p := range w.parents {
+		isParent[p] = true
+	}
+	for len(w.sessions) > w.maxSessions {
+		victim := ""
+		var oldest time.Time
+		for sid := range w.sessions {
+			if sid == keep || w.parents[sid] != "" || isParent[sid] {
+				continue
+			}
+			ts := w.lastUsed[sid]
+			if victim == "" || ts.Before(oldest) || (ts.Equal(oldest) && sid < victim) {
+				victim, oldest = sid, ts
+			}
+		}
+		if victim == "" {
+			return
+		}
+		delete(w.sessions, victim)
+		delete(w.loaded, victim)
+		delete(w.loadLocks, victim)
+		delete(w.lastUsed, victim)
+	}
 }
 
 // NotesFor delegates code-node note lookup to the underlying persistent store, if present.
@@ -249,10 +321,30 @@ func (w *WorkingMemory) loadOwnSession(sid string) ([]memo.Entry, error) {
 	if !w.loaded[sid] {
 		w.loaded[sid] = true
 		if len(disk) > 0 {
-			w.sessions[sid] = append(disk, w.sessions[sid]...)
+			w.sessions[sid] = dedupeSessionEntries(disk, w.sessions[sid])
 		}
+		w.lastUsed[sid] = time.Now().UTC()
+		w.evictLocked(sid)
 	}
 	return append([]memo.Entry(nil), w.sessions[sid]...), nil
+}
+
+func dedupeSessionEntries(disk, mem []memo.Entry) []memo.Entry {
+	out := make([]memo.Entry, 0, len(disk)+len(mem))
+	seen := make(map[memo.EntryID]bool, len(disk))
+	for _, e := range disk {
+		if e.ID != "" {
+			seen[e.ID] = true
+		}
+		out = append(out, e)
+	}
+	for _, e := range mem {
+		if e.ID != "" && seen[e.ID] {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 func (w *WorkingMemory) sessionLoadLock(sid string) *sync.Mutex {

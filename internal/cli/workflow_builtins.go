@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -21,7 +22,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/browser"
-	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/tools/toolset"
 	"github.com/edotau/claude-code/internal/tools/web"
 )
@@ -54,7 +54,7 @@ func sharedToolRegistry() *toolset.Registry {
 }
 
 func registerSharedTools(reg *toolset.Registry) {
-	pool := &webCachePool{entries: map[string]*web.CachedSearcher{}}
+	pool := &webSearcherPool{entries: map[string]web.Searcher{}}
 	registerLazyFuncTool(reg, web.NewSearchTool(nil).Spec(), func() (capability.FunctionTool, error) {
 		return providerWebSearchTool{pool: pool}, nil
 	})
@@ -103,7 +103,7 @@ func registerLazyFuncTool(
 	_ = reg.RegisterLazy(spec, loader)
 }
 
-type providerWebSearchTool struct{ pool *webCachePool }
+type providerWebSearchTool struct{ pool *webSearcherPool }
 
 func (providerWebSearchTool) Name() string              { return web.ToolNameSearch }
 func (providerWebSearchTool) Spec() capability.ToolSpec { return web.NewSearchTool(nil).Spec() }
@@ -119,7 +119,7 @@ func (t providerWebSearchTool) Call(ctx context.Context, args map[string]any) (m
 	return web.NewSearchTool(searcher).Call(ctx, args)
 }
 
-type providerWebResearchTool struct{ pool *webCachePool }
+type providerWebResearchTool struct{ pool *webSearcherPool }
 
 func (providerWebResearchTool) Name() string { return web.ToolNameResearch }
 func (providerWebResearchTool) Spec() capability.ToolSpec {
@@ -137,7 +137,7 @@ func (t providerWebResearchTool) Call(ctx context.Context, args map[string]any) 
 	return web.NewResearchTool(searcher, nil).Call(ctx, args)
 }
 
-// defaultWorkflowBuiltins binds typed graph, lane, plan, review, and shared FunctionTool builtins onto one Registry.
+// defaultWorkflowBuiltins binds workflow-native typed stages; FunctionTools resolve directly via Engine.Tools.
 func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	if gb == nil {
 		gb = defaultGraphBackend()
@@ -145,19 +145,28 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	reg := workflow.NewRegistry()
 	registerGraphBuiltins(reg, gb)
 	registerLaneBuiltins(reg)
-	registerSharedToolsetBuiltins(reg, sharedToolRegistry())
 	registerPlanBuiltins(reg)
 	registerReviewBuiltins(reg, gb)
 	return reg
 }
 
-func registerSharedToolsetBuiltins(reg *workflow.Registry, tools *toolset.Registry) {
-	for _, spec := range tools.List() {
-		name := spec.Name
-		reg.Register(name, spec.Description, func(ctx context.Context, _ skilldoc.Stage, vars workflow.Vars) (any, error) {
-			return tools.CallTool(ctx, name, map[string]any(vars))
-		})
+// listAllWorkflowBuiltins unions workflow-native builtins with registered FunctionTools on sharedToolRegistry().
+func listAllWorkflowBuiltins(gb GraphBackend) []workflow.BuiltinMeta {
+	byName := map[string]workflow.BuiltinMeta{}
+	for _, it := range defaultWorkflowBuiltins(gb).List() {
+		byName[it.Name] = it
 	}
+	for _, spec := range sharedToolRegistry().List() {
+		if _, exists := byName[spec.Name]; !exists {
+			byName[spec.Name] = workflow.BuiltinMeta{Name: spec.Name, Summary: spec.Description}
+		}
+	}
+	out := make([]workflow.BuiltinMeta, 0, len(byName))
+	for _, it := range byName {
+		out = append(out, it)
+	}
+	slices.SortFunc(out, func(a, b workflow.BuiltinMeta) int { return strings.Compare(a.Name, b.Name) })
+	return out
 }
 
 type graphSplitIn struct {
@@ -477,12 +486,13 @@ func buildTrainOut(res train.Result, lane string) laneTrainOut {
 	return out
 }
 
-type webCachePool struct {
+// webSearcherPool caches provider client construction only; TTL response caching lives solely in toolset.Registry.
+type webSearcherPool struct {
 	mu      sync.Mutex
-	entries map[string]*web.CachedSearcher
+	entries map[string]web.Searcher
 }
 
-func (p *webCachePool) get(ctx context.Context, provider string) (web.Searcher, error) {
+func (p *webSearcherPool) get(ctx context.Context, provider string) (web.Searcher, error) {
 	key := strings.ToLower(strings.TrimSpace(provider))
 	if key == "" {
 		key = "auto"
@@ -493,11 +503,10 @@ func (p *webCachePool) get(ctx context.Context, provider string) (web.Searcher, 
 	if ok {
 		return c, nil
 	}
-	base, err := buildWebSearcher(ctx, key)
+	created, err := buildWebSearcher(ctx, key)
 	if err != nil {
 		return nil, err
 	}
-	created := web.NewCachedSearcher(base, webCacheTTL)
 	p.mu.Lock()
 	if existing, exists := p.entries[key]; exists {
 		p.mu.Unlock()

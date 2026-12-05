@@ -45,7 +45,7 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	if err != nil {
 		return failRuntime(streams, "workflow eval", err)
 	}
-	eng, stepExec, closeEval := newWorkflowEvalEngine(gb, *workdir)
+	eng, stepExec, closeEval := newWorkflowEvalEngine(ctx, gb, *workdir)
 	defer closeEval()
 	outputs, allPassed, err := executeEvalDocs(ctx, eng, stepExec, docs, *mode, *compare, *save)
 	if err != nil {
@@ -103,9 +103,9 @@ func discoverEvalDocs() ([]*skilldoc.Doc, error) {
 	return docs, nil
 }
 
-func newWorkflowEvalEngine(gb GraphBackend, workdir string) (*workflow.Engine, workflow.Executor, func()) {
+func newWorkflowEvalEngine(ctx context.Context, gb GraphBackend, workdir string) (*workflow.Engine, workflow.Executor, func()) {
 	workdir = resolveWorkflowWorkdir(workdir)
-	sharedMem, closeMem := openWorkflowMemory("")
+	sharedMem, closeMem := openWorkflowMemory(ctx, "")
 	stepExec := &cliStepExecutor{}
 	eng := &workflow.Engine{
 		Base:        subagents.LaunchSpec{Workdir: workdir},
