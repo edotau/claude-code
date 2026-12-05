@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/bank/providers"
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -375,6 +376,21 @@ func resolveWorkflowWorkdir(workdir string) string {
 }
 
 func openWorkflowMemory(ctx context.Context, sessionID string) (memo.Store, func()) {
+	if provider := strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER")); provider != "" && provider != string(memo.ProviderSQLite) {
+		cfg := memo.BackendConfig{
+			Provider:   memo.ProviderKind(provider),
+			Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
+			ReadOnly:   true,
+			Embedding: memo.EmbeddingConfig{
+				Provider: strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")),
+				Model:    strings.TrimSpace(os.Getenv("CLAUDE_EMBED_MODEL")),
+				BaseURL:  strings.TrimSpace(os.Getenv("CLAUDE_EMBED_BASE_URL")),
+			},
+		}
+		if backend, err := providers.Open(ctx, cfg); err == nil {
+			return backend, func() { _ = backend.Close() }
+		}
+	}
 	var base memo.Store
 	closeBase := func() {}
 	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {

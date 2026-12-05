@@ -13,7 +13,7 @@ sign-off to begin test suites.
 
 ## Structure
 
-<!-- graph:structure:begin rules=dd3caf2c2383 tree=c69498cb440a -->
+<!-- graph:structure:begin rules=b3cfa16d9edc tree=cc829cf048a9 -->
 ```text
 layers.toml (lowest rank first; [x] = holds code)
 ├── platform  rank 0  helpers and embedded data; standard library only; no internal imports
@@ -103,7 +103,8 @@ layers.toml (lowest rank first; [x] = holds code)
 │   │   ├── [x] internal/tools/shellwrap/rulegen/
 │   │   └── [x] internal/tools/shellwrap/shim/
 │   └── [x] internal/bank/**
-│       └── [x] internal/bank/  the code behind top-level memory/: notes, index, recall, jobs
+│       ├── [x] internal/bank/  the code behind top-level memory/: notes, index, recall, jobs
+│       └── [x] internal/bank/providers/  optional vector/RAG memory backends (chromem, pgvector, sqlite factory) and embedders
 ├── driver  rank 7  unified Driver interface + one per vendor CLI or server
 │   └── [x] internal/driver/*/**
 │       ├── [x] internal/driver/claude/
@@ -204,7 +205,7 @@ flowchart TB
   L_cli -->|26| L_flow
   L_cli -->|14| L_dispatch
   L_cli -->|12| L_driver
-  L_cli -->|28| L_tools
+  L_cli -->|29| L_tools
   L_cli -->|10| L_proxy
   L_cli -->|39| L_provider
   L_cli -->|3| L_observe
@@ -236,8 +237,8 @@ flowchart TB
   L_driver -->|64| L_core
   L_driver -->|12| L_platform
   L_tools -->|12| L_store
-  L_tools -->|80| L_core
-  L_tools -->|44| L_platform
+  L_tools -->|87| L_core
+  L_tools -->|46| L_platform
   L_proxy -->|6| L_provider
   L_proxy -->|74| L_core
   L_proxy -->|9| L_platform
