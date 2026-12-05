@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/flow/workflow"
@@ -110,4 +111,60 @@ func BenchmarkFailFastCancel(b *testing.B) {
 			b.Fatal("expected fail-fast error")
 		}
 	}
+}
+
+type benchDeltaExec struct {
+	chunks int
+}
+
+func (e benchDeltaExec) RunStep(_ context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
+	return subagents.Completion{Trace: spec.Trace, Status: status.DispatchOK, Answer: `{"status":"DONE"}`}, nil
+}
+
+func (e benchDeltaExec) RunStepStream(
+	_ context.Context, spec subagents.LaunchSpec, onMsg func(subagents.StreamMsg),
+) (subagents.Completion, error) {
+	for range e.chunks {
+		if onMsg != nil {
+			onMsg(subagents.StreamMsg{Kind: subagents.StreamText, Text: "tok "})
+		}
+	}
+	return subagents.Completion{Trace: spec.Trace, Status: status.DispatchOK, Answer: `{"status":"DONE"}`}, nil
+}
+
+func BenchmarkStreamSink(b *testing.B) {
+	ctx := b.Context()
+	base := subagents.LaunchSpec{
+		Workdir: b.TempDir(),
+		Route: route.Resolved{
+			Agent: route.AgentClaude, Provider: route.ProviderAnthropic, Profile: "bench",
+			Login: route.ProviderAnthropic.Login("bench"), Model: "bench-model",
+			Wire: route.WireAnthropic, Runner: route.RunnerPi, Surface: route.SurfaceDirect, Direct: true,
+		},
+	}
+	doc, _ := workflow.Sequential("bench-sink", workflow.AgentStep("a1", "prompt"))
+	eng := &workflow.Engine{Base: base}
+	exec := benchDeltaExec{chunks: 64}
+	b.Run("DeltaCoalescing", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			s := eng.RunStream(ctx, doc, nil, exec, workflow.WithBufferSize(4))
+			for range s.Chunks() {
+			}
+			if _, err := s.Wait(); err != nil {
+				b.Fatalf("Wait: %v", err)
+			}
+		}
+	})
+	b.Run("FullBufferNoReader", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			s := eng.RunStream(ctx, doc, nil, exec, workflow.WithBufferSize(1))
+			if _, err := s.Wait(); err != nil {
+				b.Fatalf("Wait: %v", err)
+			}
+		}
+	})
 }

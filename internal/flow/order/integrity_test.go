@@ -2,9 +2,7 @@ package order_test
 
 import (
 	"context"
-	"fmt"
 	"slices"
-	"sync/atomic"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -64,41 +62,30 @@ func TestCompletionStatus(t *testing.T) {
 	}
 }
 
-type stubExecutor func(context.Context, subagents.LaunchSpec) (subagents.Completion, error)
-
-func (f stubExecutor) RunStep(ctx context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
-	return f(ctx, spec)
-}
-
 func TestSchedulerAndRunStore(t *testing.T) {
 	runID := ids.RunID("run-20261204T120000.000-abcdef")
 	store, err := order.NewRunStore(t.TempDir(), runID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var seq atomic.Int32
 	var executed []ids.OrderKey
 	sched := &order.Scheduler{
 		Store:       store,
 		Concurrency: 2,
-		BuildStep: func(_ context.Context, _ subagents.Order, _ subagents.Stage, _ subagents.StepDef, tr subagents.Trace) (subagents.LaunchSpec, error) {
-			tr.Dispatch = ids.DispatchID(fmt.Sprintf("20261204T120000.%03d-claude", seq.Add(1)))
-			return subagents.LaunchSpec{Trace: tr}, nil
-		},
-		Executor: stubExecutor(func(_ context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
-			executed = append(executed, spec.Trace.Order.Key())
+		RunOrder: func(_ context.Context, _ subagents.Order, tr subagents.Trace) (subagents.Completion, error) {
+			executed = append(executed, tr.Order.Key())
 			return subagents.Completion{
-				Trace:    spec.Trace,
+				Trace:    tr,
 				Status:   status.DispatchOK,
 				Handback: &subagents.Handback{Status: status.HandbackDone, Summary: "ok"},
 			}, nil
-		}),
+		},
 	}
 	run := subagents.Run{
 		ID: runID,
 		Orders: []subagents.Order{
-			{Key: "a", Stages: []subagents.Stage{{Key: "work", Kind: subagents.StageSkill}}},
-			{Key: "b", After: []ids.OrderKey{"a"}, Stages: []subagents.Stage{{Key: "work", Kind: subagents.StageSkill}}},
+			{Key: "a"},
+			{Key: "b", After: []ids.OrderKey{"a"}},
 		},
 	}
 	out, err := sched.Run(t.Context(), run)
@@ -116,16 +103,11 @@ func verifyReadyQueueAndBoundedAcquire(t *testing.T) {
 		t.Fatal(err)
 	}
 	slowStarted, releaseSlow := make(chan struct{}), make(chan struct{})
-	var seq atomic.Int32
 	sched := &order.Scheduler{
 		Store:       store,
 		Concurrency: 2,
-		BuildStep: func(_ context.Context, _ subagents.Order, _ subagents.Stage, _ subagents.StepDef, tr subagents.Trace) (subagents.LaunchSpec, error) {
-			tr.Dispatch = ids.DispatchID(fmt.Sprintf("20261204T120001.%03d-claude", seq.Add(1)))
-			return subagents.LaunchSpec{Trace: tr}, nil
-		},
-		Executor: stubExecutor(func(_ context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
-			switch spec.Trace.Order.Key() {
+		RunOrder: func(_ context.Context, _ subagents.Order, tr subagents.Trace) (subagents.Completion, error) {
+			switch tr.Order.Key() {
 			case "slow":
 				close(slowStarted)
 				<-releaseSlow
@@ -135,16 +117,16 @@ func verifyReadyQueueAndBoundedAcquire(t *testing.T) {
 				close(releaseSlow)
 			}
 			return subagents.Completion{
-				Trace: spec.Trace, Status: status.DispatchOK, Handback: &subagents.Handback{Status: status.HandbackDone},
+				Trace: tr, Status: status.DispatchOK, Handback: &subagents.Handback{Status: status.HandbackDone},
 			}, nil
-		}),
+		},
 	}
 	run := subagents.Run{
 		ID: runID,
 		Orders: []subagents.Order{
-			{Key: "slow", Stages: []subagents.Stage{{Key: "work", Kind: subagents.StageSkill}}},
-			{Key: "fast", Stages: []subagents.Stage{{Key: "work", Kind: subagents.StageSkill}}},
-			{Key: "after-fast", After: []ids.OrderKey{"fast"}, Stages: []subagents.Stage{{Key: "work", Kind: subagents.StageSkill}}},
+			{Key: "slow"},
+			{Key: "fast"},
+			{Key: "after-fast", After: []ids.OrderKey{"fast"}},
 		},
 	}
 	out, err := sched.Run(t.Context(), run)

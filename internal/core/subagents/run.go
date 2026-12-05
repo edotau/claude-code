@@ -124,7 +124,6 @@ type Order struct {
 	Gates    []ids.GateKey     `json:"gates,omitempty"`
 	Hold     string            `json:"hold,omitempty"`
 	Flow     string            `json:"flow,omitempty"`
-	Stages   []Stage           `json:"stages"`
 	Route    route.Overlay     `json:"route,omitzero"`
 	Budget   meter.BudgetSpec  `json:"budget,omitzero"`
 	Status   status.WorkStatus `json:"status,omitempty"`
@@ -135,67 +134,6 @@ type Order struct {
 	Brief    string            `json:"brief,omitempty"`
 	Manual   bool              `json:"manual,omitempty"`
 	Inline   bool              `json:"inline,omitempty"`
-}
-
-// StageKind distinguishes an agent skill from an in-process handler.
-type StageKind string
-
-// Stage kinds.
-const (
-	StageSkill   StageKind = "skill"
-	StageBuiltin StageKind = "builtin"
-)
-
-// IsValid reports a defined stage kind.
-func (k StageKind) IsValid() bool { return k == StageSkill || k == StageBuiltin }
-
-// Stage is one purpose in an order; a missing Steps list denotes a single main step.
-type Stage struct {
-	ID        ids.StageID       `json:"id,omitempty"`
-	Key       ids.StageKey      `json:"key"`
-	Kind      StageKind         `json:"kind"`
-	Use       string            `json:"use"`
-	Prompt    string            `json:"prompt,omitempty"`
-	Role      BriefRole         `json:"role,omitempty"`
-	ReadOnly  bool              `json:"read_only,omitempty"` // required for fan-out; checked by the flow decoder
-	Route     route.Overlay     `json:"route,omitzero"`
-	Routes    []route.Overlay   `json:"routes,omitempty"`
-	Budget    meter.BudgetSpec  `json:"budget,omitzero"`
-	Abilities map[Ability]Via   `json:"abilities,omitempty"`
-	Status    status.WorkStatus `json:"status,omitempty"`
-	Steps     []StepDef         `json:"steps,omitempty"`
-	OnFail    *Repair           `json:"on_fail,omitempty"`
-	Repair    bool              `json:"repair,omitempty"`
-	Uses      []string          `json:"uses,omitempty"`
-}
-
-// StepDef is an authored fan-out member; runtime rounds use Step instead.
-type StepDef struct {
-	Key    ids.StepKey     `json:"key"`
-	Focus  string          `json:"focus,omitempty"`
-	Routes []route.Overlay `json:"routes,omitempty"`
-}
-
-// RestartScope names what a repair asks the flow runner to repeat.
-type RestartScope string
-
-// Restart scopes; an absent scope is interpreted as stage by the flow runner.
-const (
-	RestartStage RestartScope = "stage"
-	RestartStep  RestartScope = "step"
-	RestartRest  RestartScope = "rest"
-)
-
-// IsValid reports a concrete restart scope.
-func (s RestartScope) IsValid() bool {
-	return s == RestartStage || s == RestartStep || s == RestartRest
-}
-
-// Repair refers to a sibling stage marked Repair, rather than nesting another stage definition.
-type Repair struct {
-	MaxRounds int          `json:"max_rounds"`
-	Stage     ids.StageKey `json:"stage"`
-	Scope     RestartScope `json:"scope,omitempty"`
 }
 
 // Step is one member of a stage round; only its last attempt may supply the accepted Outcome.

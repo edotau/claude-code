@@ -3,13 +3,11 @@ package order
 import (
 	"context"
 	"errors"
-	"fmt"
 	"sync"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
 // StepExecutor is the only dispatch boundary; implementations must honor cancellation and finish cleanup on return.
@@ -20,20 +18,13 @@ type StepExecutor interface {
 // Executor is the short spelling used by workflow integrations.
 type Executor = StepExecutor
 
-// StepResumer attaches to a recorded attempt instead of launching a duplicate after owner recovery.
-type StepResumer interface {
-	ResumeStep(context.Context, subagents.Trace) (subagents.Completion, error)
-}
+// RunOrder executes one scheduled order and returns its completion outcome.
+type RunOrder func(context.Context, subagents.Order, subagents.Trace) (subagents.Completion, error)
 
-// StepBuilder resolves routing and workdir explicitly; it must retain trace and assign a unique Dispatch ID.
-type StepBuilder func(context.Context, subagents.Order, subagents.Stage, subagents.StepDef, subagents.Trace) (subagents.LaunchSpec, error)
-
-// Scheduler executes orders concurrently and stages sequentially, bounding every actual dispatch globally.
+// Scheduler executes ready orders concurrently, bounding every active order globally.
 type Scheduler struct {
-	Executor    StepExecutor
 	Store       *RunStore
-	BuildStep   StepBuilder
-	Builtins    map[string]StepExecutor
+	RunOrder    RunOrder
 	Concurrency int
 	Gates       map[ids.GateKey]status.GateStatus
 }
@@ -82,55 +73,18 @@ func (s *Scheduler) Run(ctx context.Context, run subagents.Run) (out RunStatus, 
 }
 
 func (s *Scheduler) prepare(run subagents.Run) (*DAG, error) {
-	if s.Store == nil || s.Executor == nil || s.BuildStep == nil {
-		return nil, errors.New("scheduler: store, executor and builder required")
+	if s.Store == nil || s.RunOrder == nil {
+		return nil, errors.New("scheduler: store and run order callback required")
 	}
 	if s.Store.run != run.ID {
 		return nil, errors.New("scheduler: store belongs to another run")
 	}
-	d, err := NewDAG(run.Orders, run.Edges...)
-	if err != nil {
-		return nil, err
-	}
-	return d, validateStages(run.Orders)
+	return NewDAG(run.Orders, run.Edges...)
 }
 
 func loadJoined(s *RunStore, previous error) (RunStatus, error) {
 	out, err := s.Load()
 	return out, errors.Join(previous, err)
-}
-
-func validateStages(orders []subagents.Order) error {
-	for _, o := range orders {
-		seen := map[ids.StageKey]bool{}
-		for _, stage := range o.Stages {
-			if !stage.Key.IsValid() || seen[stage.Key] || !stage.Kind.IsValid() {
-				return fmt.Errorf("order %s: invalid stage %q", o.Key, stage.Key)
-			}
-			seen[stage.Key] = true
-			if err := validateStage(stage); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func validateStage(stage subagents.Stage) error {
-	if stage.OnFail != nil {
-		return fmt.Errorf("stage %s: repair stages require an explicitly configured repair workflow", stage.Key)
-	}
-	if len(stage.Steps) > 1 && !stage.ReadOnly {
-		return fmt.Errorf("stage %s: shared-workdir fan-out must be read-only", stage.Key)
-	}
-	steps := map[ids.StepKey]bool{}
-	for _, step := range stage.Steps {
-		if !step.Key.IsValid() || steps[step.Key] {
-			return fmt.Errorf("stage %s: invalid step %q", stage.Key, step.Key)
-		}
-		steps[step.Key] = true
-	}
-	return nil
 }
 
 type orderDone struct {
@@ -202,20 +156,11 @@ func (r *scheduling) readyOrdersFor(states map[ids.OrderKey]status.WorkStatus, i
 		}
 	}
 	for _, o := range r.run.Orders {
-		if !selected[o.Key] && !inFlight[o.Key] && (states[o.Key] == status.WorkRunning || r.hasActiveStep(o.Key)) {
+		if !selected[o.Key] && !inFlight[o.Key] && states[o.Key] == status.WorkRunning {
 			out = append(out, o)
 		}
 	}
 	return out
-}
-
-func (r *scheduling) hasActiveStep(key ids.OrderKey) bool {
-	for _, trace := range r.snapshot.Active {
-		if trace.Order == r.run.ID.Order(key) && trace.Step != "" {
-			return true
-		}
-	}
-	return false
 }
 
 func (r *scheduling) orderStates() map[ids.OrderKey]status.WorkStatus {
@@ -280,109 +225,19 @@ func (r *scheduling) runOrder(ctx context.Context, o subagents.Order) (status.Wo
 	if err := r.start(t, "order"); err != nil {
 		return status.WorkStopped, err
 	}
-	result := status.WorkPassed
-	var runErr error
-	if len(o.Stages) == 0 {
-		result, runErr = status.WorkStopped, fmt.Errorf("order %s has no resolved stages", o.Key)
-	}
-	for _, stage := range o.Stages {
-		if stage.Repair {
-			continue
-		}
-		st := t
-		st.Stage = t.Order.Stage(stage.Key)
-		if r.snapshot.Nodes[string(st.Stage)] == status.WorkPassed {
-			continue
-		}
-		result, runErr = r.runStage(ctx, o, stage, st)
-		if result != status.WorkPassed || runErr != nil {
-			break
-		}
-	}
-	return result, errors.Join(runErr, r.record(t, "order", result, nil, ""))
-}
-
-func (r *scheduling) runStage(ctx context.Context, o subagents.Order, stage subagents.Stage, t subagents.Trace) (status.WorkStatus, error) {
-	if err := r.start(t, "stage"); err != nil {
-		return status.WorkStopped, err
-	}
-	steps := stage.Steps
-	if len(steps) == 0 {
-		steps = []subagents.StepDef{{Key: ids.StepMain}}
-	}
-	results, _ := parallel.Map(context.WithoutCancel(ctx), cap(r.slots), steps, func(_ context.Context, step subagents.StepDef) (stepResult, error) {
-		trace := t
-		trace.Step = t.Stage.Step(1, step.Key)
-		return r.runStep(ctx, o, stage, step, trace), nil
-	})
-	result := status.WorkPassed
-	var errs []error
-	for _, item := range results {
-		if item.state != status.WorkPassed {
-			result = item.state
-		}
-		errs = append(errs, item.err)
-	}
-	errs = append(errs, r.record(t, "stage", result, nil, ""))
-	return result, errors.Join(errs...)
-}
-
-type stepResult struct {
-	state status.WorkStatus
-	err   error
-}
-
-func (r *scheduling) runStep(ctx context.Context, o subagents.Order, stage subagents.Stage, step subagents.StepDef, t subagents.Trace) stepResult {
-	if r.snapshot.Nodes[string(t.Step)] == status.WorkPassed {
-		return stepResult{state: status.WorkPassed}
-	}
-	exec := r.scheduler.Executor
-	if stage.Kind == subagents.StageBuiltin {
-		exec = r.scheduler.Builtins[stage.Use]
-	}
-	if exec == nil {
-		return stepResult{status.WorkStopped, fmt.Errorf("no executor for %s", stage.Use)}
-	}
 	select {
 	case r.slots <- struct{}{}:
 	case <-ctx.Done():
-		return stepResult{status.WorkCanceled, ctx.Err()}
+		return status.WorkCanceled, errors.Join(ctx.Err(), r.record(t, "order", status.WorkCanceled, nil, ""))
 	}
 	defer func() { <-r.slots }()
 	if err := ctx.Err(); err != nil {
-		return stepResult{status.WorkCanceled, err}
+		return status.WorkCanceled, errors.Join(err, r.record(t, "order", status.WorkCanceled, nil, ""))
 	}
-	completion, active, err := r.attempt(ctx, exec, o, stage, step, t)
-	t = active
-	if t.Dispatch == "" {
-		return stepResult{status.WorkStopped, err}
-	}
-	completion = failedCompletion(completion, t, err)
-	state := stageCompletionStatus(stage, completion, err)
-	if completion.Trace.Step != t.Step || completion.Trace.Dispatch != t.Dispatch {
-		return stepResult{status.WorkStopped, errors.Join(err, fmt.Errorf("completion identity mismatch for %s", t.Step))}
-	}
-	return stepResult{state, errors.Join(err, r.record(t, "step", state, &completion, ""))}
-}
-
-func stageCompletionStatus(stage subagents.Stage, c subagents.Completion, err error) status.WorkStatus {
+	c, err := r.scheduler.RunOrder(ctx, o, t)
+	c = failedCompletion(c, t, err)
 	state := CompletionStatus(c, err)
-	if stage.Role == subagents.RoleReviewer && c.FindingsOpen == nil && state == status.WorkPassed {
-		return status.WorkStopped
-	}
-	return state
-}
-
-func (r *scheduling) attempt(ctx context.Context, exec StepExecutor, o subagents.Order, stage subagents.Stage, step subagents.StepDef, t subagents.Trace) (subagents.Completion, subagents.Trace, error) {
-	if active, ok := r.snapshot.Active[string(t.Step)]; ok {
-		resumer, ok := exec.(StepResumer)
-		if !ok {
-			return subagents.Completion{}, t, fmt.Errorf("step %s needs reattachment to %s", t.Step, active.Dispatch)
-		}
-		completion, err := resumer.ResumeStep(ctx, active)
-		return completion, active, err
-	}
-	return r.launch(ctx, exec, o, stage, step, t)
+	return state, errors.Join(err, r.record(t, "order", state, nil, ""))
 }
 
 func failedCompletion(c subagents.Completion, trace subagents.Trace, err error) subagents.Completion {
@@ -394,22 +249,6 @@ func failedCompletion(c subagents.Completion, trace subagents.Trace, err error) 
 		c.Status = status.DispatchCanceled
 	}
 	return c
-}
-
-func (r *scheduling) launch(ctx context.Context, exec StepExecutor, o subagents.Order, stage subagents.Stage, step subagents.StepDef, t subagents.Trace) (subagents.Completion, subagents.Trace, error) {
-	spec, err := r.scheduler.BuildStep(ctx, o, stage, step, t)
-	if err != nil {
-		return subagents.Completion{}, t, err
-	}
-	if spec.Trace.Step != t.Step || spec.Trace.Stage != t.Stage || spec.Trace.Order != t.Order || spec.Trace.Run != t.Run || !spec.Trace.Dispatch.IsValid() {
-		return subagents.Completion{}, t, errors.New("step builder changed identity or omitted dispatch ID")
-	}
-	t = spec.Trace
-	if err := r.record(t, "step", status.WorkRunning, nil, ""); err != nil {
-		return subagents.Completion{}, t, err
-	}
-	completion, err := exec.RunStep(ctx, spec)
-	return completion, t, err
 }
 
 func (r *scheduling) start(t subagents.Trace, kind string) error {

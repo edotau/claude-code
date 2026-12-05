@@ -51,8 +51,8 @@ func TestViaAndSubagentEnums(t *testing.T) {
 	if !subagents.AbilityFanOut.IsValid() || subagents.Ability("bad").IsValid() {
 		t.Fatal("Ability.IsValid mismatch")
 	}
-	if !subagents.RoleReviewer.IsValid() || !subagents.RunPlan.IsValid() || !subagents.StageSkill.IsValid() ||
-		!subagents.RestartRest.IsValid() || !subagents.EdgeStacked.IsValid() || !subagents.SourceComputed.IsValid() ||
+	if !subagents.RoleReviewer.IsValid() || !subagents.RunPlan.IsValid() ||
+		!subagents.EdgeStacked.IsValid() || !subagents.SourceComputed.IsValid() ||
 		!subagents.ActorReaper.IsValid() || !subagents.ClaimLane.IsValid() || !subagents.MessageOverlap.IsValid() ||
 		!subagents.FailureLaneGate.IsValid() || !subagents.LaneCollector.IsValid() || !subagents.EjectNewTests.IsValid() ||
 		!subagents.ReviewFinal.IsValid() {
