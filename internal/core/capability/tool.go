@@ -45,9 +45,10 @@ type StreamingPromptCaller interface {
 // HandlerCapabilities bundles the LLM, tools, and memory handles injected into custom handlers.
 // Memory is the single source of truth; call WorkingMemory() to access session-scoped writes when supported.
 type HandlerCapabilities struct {
-	LLM    PromptCaller
-	Tools  ToolInvoker
-	Memory memo.Store
+	LLM       PromptCaller
+	Tools     ToolInvoker
+	Memory    memo.Store
+	SessionID string
 }
 
 // WorkingMemory returns the injected Memory store as a memo.WorkingStore when supported; nil-safe on c.

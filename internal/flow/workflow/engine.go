@@ -182,7 +182,14 @@ type enginePromptCaller struct {
 }
 
 func (c enginePromptCaller) Prompt(ctx context.Context, systemPrompt, input string) (string, error) {
-	return c.PromptStream(ctx, systemPrompt, input, nil)
+	var onDelta func(string)
+	if c.stage != nil && c.run != nil && c.engine.OnEvent != nil {
+		key := c.stage.Key
+		onDelta = func(delta string) {
+			c.run.emit(StreamEvent{Kind: EventStageDelta, Stage: key, Delta: delta})
+		}
+	}
+	return c.PromptStream(ctx, systemPrompt, input, onDelta)
 }
 
 func (c enginePromptCaller) PromptStream(
@@ -311,14 +318,22 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 	for _, st := range r.doc.Stages {
 		remaining[st.Key] = true
 	}
-	earlyExit, failedFast := r.runReadyQueue(ctx, deps, remaining, &out)
+	earlyExit, failedFast, failedStage := r.runReadyQueue(ctx, deps, remaining, &out)
 	for i, stage := range r.doc.Stages {
 		if remaining[stage.Key] {
-			st := status.WorkBlocked
-			if earlyExit {
-				st = status.WorkSkipped
+			switch {
+			case failedFast:
+				out.Stages[i] = StageReport{
+					Key:    stage.Key,
+					Status: status.WorkSkipped,
+					NotRun: true,
+					Error:  fmt.Sprintf("skipped after stage %s failed", failedStage),
+				}
+			case earlyExit:
+				out.Stages[i] = StageReport{Key: stage.Key, Status: status.WorkSkipped}
+			default:
+				out.Stages[i] = StageReport{Key: stage.Key, Status: status.WorkBlocked}
 			}
-			out.Stages[i] = StageReport{Key: stage.Key, Status: st}
 		}
 	}
 	out.Usage, out.Spend = rollupMeters(out.Stages)
@@ -330,9 +345,19 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 	return out, err
 }
 
+func (r *execution) parallelPolicy() ParallelPolicy {
+	if r.engine.ParallelPolicy != "" {
+		return r.engine.ParallelPolicy
+	}
+	if r.doc != nil && r.doc.Front.Parallel != "" {
+		return ParallelPolicy(r.doc.Front.Parallel)
+	}
+	return ParallelAllMustPass
+}
+
 func (r *execution) runReadyQueue(
 	ctx context.Context, deps map[string][]string, remaining map[string]bool, out *RunReport,
-) (earlyExit bool, failedFast bool) {
+) (earlyExit bool, failedFast bool, failedStage string) {
 	runCtx, cancelBranch := context.WithCancelCause(ctx)
 	defer cancelBranch(nil)
 	inFlight := map[string]bool{}
@@ -360,13 +385,16 @@ func (r *execution) runReadyQueue(
 		if errors.Is(ev.rep.Cause, ErrEarlyExit) {
 			earlyExit = true
 			ev.rep.Status, ev.rep.Error, ev.rep.NotRun = status.WorkPassed, "", false
-		} else if r.engine.ParallelPolicy == ParallelFailFast && isHardStageFailure(ev.rep) {
+		} else if r.parallelPolicy() == ParallelFailFast && isHardStageFailure(ev.rep) {
 			failedFast = true
+			if failedStage == "" {
+				failedStage = ev.rep.Key
+			}
 			cancelBranch(ev.rep.Cause)
 		}
 		r.recordStage(out, ev.idx, ev.rep, remaining)
 	}
-	return earlyExit, failedFast
+	return earlyExit, failedFast, failedStage
 }
 
 func isHardStageFailure(rep StageReport) bool {
@@ -440,7 +468,7 @@ func (r *execution) runStage(ctx context.Context, st skilldoc.Stage) StageReport
 			break
 		}
 	}
-	result = applyPlaceholder(st, result, sctx)
+	result = applyPlaceholder(st, result, sctx, r.parallelPolicy())
 	if result.Status == status.WorkPassed && !result.NotRun {
 		r.recordStageMemory(ctx, st, result)
 	}

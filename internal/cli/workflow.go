@@ -90,7 +90,7 @@ func runWorkflowBuiltins(gb GraphBackend, args []string, streams IO) int {
 		return writeJSONExit(streams, items)
 	}
 	for _, it := range items {
-		fmt.Fprintf(streams.Out, "%-18s %s\n", it.Name, it.Summary)
+		fmt.Fprintf(streams.Out, "%-20s %-18s %s\n", it.Name, it.Source, it.Summary)
 	}
 	return ExitOK
 }

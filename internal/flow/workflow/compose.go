@@ -82,7 +82,9 @@ func Parallel(name string, policy ParallelPolicy, steps ...Step) (*skilldoc.Doc,
 			}
 		}
 	}
-	return DAG(name, items...)
+	doc, handlers := DAG(name, items...)
+	doc.Front.Parallel = string(policy)
+	return doc, handlers
 }
 
 // DAG builds a declarative skilldoc.Doc and matching handler map from Go-authored steps.

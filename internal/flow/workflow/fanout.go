@@ -55,7 +55,7 @@ func (r *execution) fanOut(ctx context.Context, st skilldoc.Stage) StageReport {
 			return failedStage(item.Key, err, true), nil
 		}
 		rep := r.runSlice(fanCtx, st, item)
-		if r.engine.ParallelPolicy == ParallelFailFast && isHardStageFailure(rep) {
+		if r.parallelPolicy() == ParallelFailFast && isHardStageFailure(rep) {
 			cancelFan(rep.Cause)
 		}
 		return rep, nil
@@ -243,7 +243,7 @@ func (r *execution) runSliceSteps(ctx context.Context, child *execution, st skil
 	if result.Status == status.WorkPassed {
 		result = child.checkOutput(ctx, st, result)
 	}
-	return applyPlaceholder(st, result, ctx)
+	return applyPlaceholder(st, result, ctx, r.parallelPolicy())
 }
 
 func (r *execution) forkSessionScope(ctx context.Context, label string) (context.Context, func(commit bool)) {
@@ -284,12 +284,17 @@ func (r *execution) sliceAgent(ctx context.Context, st skilldoc.Stage, item Slic
 		}
 	}
 	result.Key = item.Key
-	return applyPlaceholder(st, result, ctx)
+	return applyPlaceholder(st, result, ctx, r.parallelPolicy())
 }
 
-func applyPlaceholder(st skilldoc.Stage, result StageReport, ctx context.Context) StageReport {
-	if result.Status != status.WorkPassed && st.OnFail.Then == "placeholder" && ctx.Err() == nil {
+func applyPlaceholder(st skilldoc.Stage, result StageReport, ctx context.Context, policy ParallelPolicy) StageReport {
+	if result.Status == status.WorkPassed || ctx.Err() != nil {
+		return result
+	}
+	if st.OnFail.Then == "placeholder" {
 		result.NotRun, result.Placeholder = true, st.OnFail.Text
+	} else if st.OnFail.Then == "" && policy == ParallelBestEffort {
+		result.NotRun, result.Placeholder = true, "partial"
 	}
 	return result
 }

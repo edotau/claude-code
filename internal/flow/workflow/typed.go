@@ -166,9 +166,10 @@ func RegisterHandler(r *Registry, name, summary string, h capability.HandlerFunc
 func HandlerFromFunc(h capability.HandlerFunc) Handler {
 	return func(ctx context.Context, _ skilldoc.Stage, vars Vars) (any, error) {
 		caps := &capability.HandlerCapabilities{
-			LLM:    PromptCallerFromContext(ctx),
-			Tools:  ToolsFromContext(ctx),
-			Memory: MemoryFromContext(ctx),
+			LLM:       PromptCallerFromContext(ctx),
+			Tools:     ToolsFromContext(ctx),
+			Memory:    MemoryFromContext(ctx),
+			SessionID: SessionFromContext(ctx),
 		}
 		out, err := h(ctx, handlerInputString(vars), caps)
 		if err != nil {

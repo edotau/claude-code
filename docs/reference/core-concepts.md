@@ -57,11 +57,13 @@ type FunctionTool interface {
 
 ## Custom Handlers & Builtin Wiring
 
-- **Handler signature:** `capability.HandlerFunc` (`func(ctx context.Context, input string, tools ToolInvoker) (string, error)`)
-  composes custom logic over any `ToolInvoker` (`*toolset.Registry`).
-- **Workflow builtins:** `workflow.RegisterTool(reg, tool)` binds any `capability.FunctionTool` into a workflow
-  `Registry` in one line; `workflow.RegisterTyped[In, Out]` wraps typed functions directly. List live builtins with
-  `claude-code workflow builtins`.
+- **Handler signature:** `capability.HandlerFunc` (`func(ctx context.Context, input string, caps *HandlerCapabilities) (string, error)`)
+  receives structured capabilities (`caps.LLM`, `caps.Tools`, `caps.Memory`, `caps.WorkingMemory()`, `caps.SessionID`)
+  and registers into the in-process `Engine.Builtins` slot via `workflow.RegisterHandler`.
+- **Workflow builtins & lookup order:** builtin stages resolve Go handlers in `Engine.Builtins` first (bound via
+  `workflow.RegisterTyped[In, Out]` or `workflow.RegisterHandler`), then fall back to `Engine.Tools` (`*toolset.Registry`).
+  `workflow.RegisterTool(reg, tool)` copies a `capability.FunctionTool` into the `Builtins` slot, shadowing any matching
+  toolset entry. List both sources with `claude-code workflow builtins`.
 
 ## Workflows, Streaming & Exit Loops
 

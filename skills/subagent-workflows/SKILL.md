@@ -64,10 +64,11 @@ Every request that reaches dispatch runs these four in order. Go computes what i
 | --- | --- | --- |
 | Subagent / skill | the main session, turn by turn | the next step depends on what the last one found |
 | Plan waves | plan task lines (`claude-code plan ready <plan>`) | steps are known up front |
-| Typed workflow | `SKILL.md` stages or `internal/flow/workflow` | `Sequential`/`Parallel`/`Loop`/`DAG` + `fan_out` |
+| Typed workflow | `SKILL.md` stages or `internal/flow/workflow` | `Sequential`/`Parallel`/`DAG` + `loop:` + `fan_out` |
 
-Use `claude-code workflow builtins|inspect|run <skill> [--var k=v] [--format stream]` (builtins: `graph.*`, `lane.*`,
-`web.*`, `memory.*`; shared `memo.Store`), and `claude-code agents tail [-f] [--text-only] [--tools] <id>` for live logs.
+Use `claude-code workflow builtins|inspect|run <skill> [--var k=v] [--format stream]` (Go builtins: `graph.*`, `lane.*`,
+`plan.*`, `review.*`; tools: `web.*`, `memory.*`, `browser.*`, `analyze.*`; shared `memo.Store`), and
+`claude-code agents tail [-f] [--text-only] [--tools] <id>` for live logs.
 
 ## Leaf types
 

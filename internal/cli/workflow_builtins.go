@@ -151,19 +151,28 @@ func defaultWorkflowBuiltins(gb GraphBackend) *workflow.Registry {
 	return reg
 }
 
+type workflowBuiltinItem struct {
+	Name    string `json:"name"`
+	Summary string `json:"summary"`
+	Source  string `json:"source"`
+}
+
 // listAllWorkflowBuiltins unions workflow-native builtins with registered FunctionTools on sharedToolRegistry().
-func listAllWorkflowBuiltins(gb GraphBackend) []workflow.BuiltinMeta {
-	byName := map[string]workflow.BuiltinMeta{}
+func listAllWorkflowBuiltins(gb GraphBackend) []workflowBuiltinItem {
+	byName := map[string]workflowBuiltinItem{}
 	for _, it := range defaultWorkflowBuiltins(gb).List() {
-		byName[it.Name] = it
+		byName[it.Name] = workflowBuiltinItem{Name: it.Name, Summary: it.Summary, Source: "go"}
 	}
 	for _, spec := range sharedToolRegistry().List() {
-		if _, exists := byName[spec.Name]; !exists {
-			byName[spec.Name] = workflow.BuiltinMeta{Name: spec.Name, Summary: spec.Description}
+		if existing, exists := byName[spec.Name]; exists {
+			existing.Source = "go (shadows tool)"
+			byName[spec.Name] = existing
+			continue
 		}
+		byName[spec.Name] = workflowBuiltinItem{Name: spec.Name, Summary: spec.Description, Source: "tool"}
 	}
 	out := slices.Collect(maps.Values(byName))
-	slices.SortFunc(out, func(a, b workflow.BuiltinMeta) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(out, func(a, b workflowBuiltinItem) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 

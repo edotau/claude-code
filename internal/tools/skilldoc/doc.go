@@ -76,6 +76,7 @@ type Frontmatter struct {
 	Schema      int                  `yaml:"schema"`
 	Inputs      map[string]InputSpec `yaml:"inputs"`
 	Loop        Loop                 `yaml:"loop"`
+	Parallel    string               `yaml:"parallel"`
 	Route       route.Overlay        `yaml:"route"`
 	Writes      []string             `yaml:"writes"`
 	Uses        []string             `yaml:"uses"`
