@@ -18,7 +18,7 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/2026-12-
 - **Runner:** how an agent is executed: `cli`, `pi`, `serve`, `sdk`, `http` (`route.Runner`; `auto` is request-only).
 - **`pi` is a runner, never an agent.** A Pi driver is built for one agent and reports that agent.
 - `coworker` is retired: no agent, runner or driver carries the name.
-- `agents/*.md` are subagent prompt files (`Plan`, `Implementer`, `Reviewer`, `Researcher`), not vendor agents.
+- `agents/*.md` are vendor wrapper prompt files (`claude.md`, `codex.md`, `copilot.md`, `gemini.md`, `opencode.md`).
 
 ## The one contract (`internal/core/subagents`)
 
@@ -72,8 +72,10 @@ files; duration; translation losses. Credential values are never written.
 
 ```bash
 claude-code agents abilities [--format text|json]          # native rows per agent plus the harness row
-claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
-  [--ability K[=V]]... [--workdir D] [--dry-run] [--format text|json] -- <task>
+claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile P] [--model M] [--runner R]
+  [--tier T] [--ability K[=V]]... [--workdir D] [--dry-run] [--format text|json] -- <task>
+claude-code agents wait [--timeout D] <id>
+claude-code agents result [--format text|json] <id>
 claude-code agents status [--reap] [--dir D] [--format text|json]  # --reap marks dead running records
 claude-code agents tree [--dir D] [--format text|json]
 ```

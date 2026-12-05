@@ -212,7 +212,7 @@ func (RememberTool) Spec() capability.ToolSpec {
 func (RememberTool) InputSchema() map[string]any {
 	return map[string]any{
 		"type":     "object",
-		"required": []string{"body"},
+		"required": []string{"body", "session_id"},
 		"properties": map[string]any{
 			"session_id": map[string]any{"type": "string"},
 			"title":      map[string]any{"type": "string"},

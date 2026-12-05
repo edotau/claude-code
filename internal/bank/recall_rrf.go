@@ -132,7 +132,7 @@ func mergeRecallSignals(
 	return cands, lex
 }
 
-// applyRecallBudget enforces Limit, MaxBytes, and MaxTokens (~4 chars/token) on res.Hits.
+// applyRecallBudget enforces Limit, MaxBytes, and MaxTokens (~4 chars/token), skipping oversize hits to keep filling.
 func applyRecallBudget(res *memo.RecallResult, req memo.RecallRequest) {
 	limit := req.Limit
 	if limit <= 0 {
@@ -140,17 +140,25 @@ func applyRecallBudget(res *memo.RecallResult, req memo.RecallRequest) {
 	}
 	res.TotalBytes = 0
 	res.EstimatedTokens = 0
-	for i, h := range res.Hits {
-		size := len(h.Name) + len(h.Description) + len(h.Snippet)
-		tok := (size + 3) / 4
-		if i >= limit || (req.MaxBytes > 0 && res.TotalBytes+size > req.MaxBytes) ||
-			(req.MaxTokens > 0 && res.EstimatedTokens+tok > req.MaxTokens) {
-			res.Hits, res.Truncated = res.Hits[:i], true
+	res.Truncated = false
+	kept := make([]memo.RecallHit, 0, min(limit, len(res.Hits)))
+	for _, h := range res.Hits {
+		if len(kept) >= limit {
+			res.Truncated = true
 			break
 		}
+		size := len(h.Path) + len(h.Name) + len(h.Description) + len(h.Snippet)
+		tok := (size + 3) / 4
+		if (req.MaxBytes > 0 && res.TotalBytes+size > req.MaxBytes) ||
+			(req.MaxTokens > 0 && res.EstimatedTokens+tok > req.MaxTokens) {
+			res.Truncated = true
+			continue
+		}
+		kept = append(kept, h)
 		res.TotalBytes += size
 		res.EstimatedTokens += tok
 	}
+	res.Hits = kept
 }
 
 // queryTerms lowercases and dedupes the query and keyword words, dropping one-letter tokens.

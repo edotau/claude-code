@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/textx"
@@ -75,7 +76,60 @@ func (v *validator) front() {
 	for name, in := range f.Inputs {
 		v.report(1, "frontmatter", LevelMedium, []check{{!inputTypes[in.Type], fmt.Sprintf("input %q has unknown type %q", name, in.Type)}})
 	}
+	v.loop()
 	v.report(0, "max-lines", LevelLow, []check{{d.Lines > maxLines, fmt.Sprintf("%d lines without stage blocks, over %d", d.Lines, maxLines)}})
+}
+
+func (v *validator) loop() {
+	lp := v.d.Front.Loop
+	if lp.MaxIter == 0 && len(lp.Until) == 0 && strings.TrimSpace(lp.Unchanged) == "" {
+		return
+	}
+	if lp.MaxIter < 0 {
+		v.add(1, "loop", LevelMedium, "loop.max_iter %d must be >= 0", lp.MaxIter)
+	}
+	if (len(lp.Until) > 0 || strings.TrimSpace(lp.Unchanged) != "") && lp.MaxIter < 2 {
+		v.add(1, "loop", LevelLow, "loop.until or loop.unchanged set while loop.max_iter (%d) < 2", lp.MaxIter)
+	}
+	stages := map[string]bool{}
+	for _, st := range v.d.Stages {
+		stages[st.Key] = true
+	}
+	for _, expr := range lp.Until {
+		w, err := ParseWhen(expr)
+		if err != nil {
+			v.add(1, "loop", LevelHigh, "invalid loop.until %q: %v", expr, err)
+			continue
+		}
+		for _, term := range w.Terms {
+			v.checkLoopRef(term.Ref, stages, "loop.until")
+		}
+	}
+	if u := strings.TrimSpace(lp.Unchanged); u != "" {
+		segs := strings.Split(u, ".")
+		if len(segs) < 2 || slices.Contains(segs, "") {
+			v.add(1, "loop", LevelMedium, "loop.unchanged %q must be a dotted ref with non-empty segments", u)
+		} else {
+			v.checkLoopRef(segs, stages, "loop.unchanged")
+		}
+	}
+}
+
+func (v *validator) checkLoopRef(ref []string, stages map[string]bool, field string) {
+	if len(ref) == 0 {
+		return
+	}
+	if ref[0] == "inputs" {
+		if field == "loop.until" && len(ref) >= 2 {
+			if _, ok := v.d.Front.Inputs[ref[1]]; !ok {
+				v.add(1, "loop", LevelHigh, "%s references undeclared input %q", field, ref[1])
+			}
+		}
+		return
+	}
+	if v.d.Kind == KindWorkflow && !stages[ref[0]] {
+		v.add(1, "loop", LevelMedium, "%s references unknown stage %q", field, ref[0])
+	}
 }
 
 func (v *validator) nameRules(name string) {

@@ -35,7 +35,7 @@ func (t *SearchTool) Spec() capability.ToolSpec {
 	return capability.ToolSpec{
 		Name:        ToolNameSearch,
 		Description: "Multi-provider web search with Tavily/Brave fallback and TTL cache",
-		Access:      capability.AccessRead,
+		Access:      capability.AccessNetwork,
 		Idempotent:  true,
 		Cacheable:   true,
 	}
@@ -48,6 +48,7 @@ func (t *SearchTool) InputSchema() map[string]any {
 		"required": []string{"query"},
 		"properties": map[string]any{
 			"query":           map[string]any{"type": "string"},
+			"provider":        map[string]any{"type": "string"},
 			"max_results":     map[string]any{"type": "integer"},
 			"topic":           map[string]any{"type": "string", "enum": []string{"general", "news"}},
 			"search_depth":    map[string]any{"type": "string", "enum": []string{"basic", "advanced"}},
@@ -100,7 +101,7 @@ func (t *FetchTool) Spec() capability.ToolSpec {
 	return capability.ToolSpec{
 		Name:        ToolNameFetch,
 		Description: "Bounded HTTP page fetch with HTML-to-text extraction",
-		Access:      capability.AccessRead,
+		Access:      capability.AccessNetwork,
 		Idempotent:  true,
 		Cacheable:   true,
 	}
@@ -162,7 +163,7 @@ func (t *ResearchTool) Spec() capability.ToolSpec {
 	return capability.ToolSpec{
 		Name:        ToolNameResearch,
 		Description: "Search followed by parallel bounded top-K page extraction",
-		Access:      capability.AccessRead,
+		Access:      capability.AccessNetwork,
 		Idempotent:  true,
 		Cacheable:   true,
 	}
@@ -175,6 +176,7 @@ func (t *ResearchTool) InputSchema() map[string]any {
 		"required": []string{"query"},
 		"properties": map[string]any{
 			"query":           map[string]any{"type": "string"},
+			"provider":        map[string]any{"type": "string"},
 			"max_results":     map[string]any{"type": "integer"},
 			"fetch_top":       map[string]any{"type": "integer"},
 			"max_page_bytes":  map[string]any{"type": "integer"},

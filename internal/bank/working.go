@@ -94,7 +94,11 @@ func (w *WorkingMemory) appendEntries(sid string, entries []memo.Entry) error {
 	for i, entry := range entries {
 		prepared[i] = prepareSessionEntry(sid, w.instanceID, entry, baseSeq+uint64(i+1), now)
 	}
-	if file := w.sessionFile(sid); file != "" {
+	file := w.sessionFile(sid)
+	if file != "" {
+		lock := w.sessionLoadLock(sid)
+		lock.Lock()
+		defer lock.Unlock()
 		if err := statefile.AppendJSONLBatch(file, prepared, 0o600); err != nil {
 			return err
 		}
@@ -417,17 +421,19 @@ func (w *WorkingMemory) sessionFile(sid string) string {
 	return filepath.Join(w.sessionDir, sid+".jsonl")
 }
 
+// normalizeSessionID maps session IDs injectively to filename-safe tokens so a/b and a_b never collide.
 func normalizeSessionID(id string) (string, bool) {
 	id = strings.TrimSpace(id)
 	if id == "" {
 		return "", false
 	}
 	var b strings.Builder
-	for _, r := range id {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' {
+			b.WriteByte(c)
 		} else {
-			b.WriteByte('_')
+			fmt.Fprintf(&b, "_%02x", c)
 		}
 	}
 	return b.String(), true
@@ -451,6 +457,7 @@ func rankSessionEntries(entries []memo.Entry, req memo.RecallRequest) []memo.Rec
 			matched = append(matched, scored{entry: entries[i], match: m, order: len(entries) - i})
 		}
 	}
+	// Rank lexically first so session entries share the bank's RRF scale (weight / (rrfK + rank)).
 	sort.SliceStable(matched, func(i, j int) bool {
 		if matched[i].match != matched[j].match {
 			return matched[i].match > matched[j].match
@@ -458,24 +465,25 @@ func rankSessionEntries(entries []memo.Entry, req memo.RecallRequest) []memo.Rec
 		return matched[i].order < matched[j].order
 	})
 	hits := make([]memo.RecallHit, 0, len(matched))
-	for i, s := range matched {
-		score := weights.Session / (rrfK + float64(i+1))
+	lexRank := 0
+	for _, s := range matched {
+		sessScore := weights.Session / (rrfK + float64(s.order))
+		var lexScore float64
 		if s.match > 0 {
-			score += weights.Lex / (rrfK + float64(i+1))
+			lexRank++
+			lexScore = weights.Lex / (rrfK + float64(lexRank))
 		}
 		name := s.entry.Title
 		if name == "" {
 			name = string(s.entry.ID)
 		}
 		hits = append(hits, memo.RecallHit{
-			DocID:        s.entry.DocID,
-			Path:         s.entry.Path,
-			Name:         name,
-			Snippet:      strings.TrimSpace(s.entry.Body),
-			Score:        score,
-			SessionScore: score,
+			DocID: s.entry.DocID, Path: s.entry.Path, Name: name,
+			Snippet: strings.TrimSpace(s.entry.Body),
+			Score:   sessScore + lexScore, LexScore: lexScore, SessionScore: sessScore,
 		})
 	}
+	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	return hits
 }
 

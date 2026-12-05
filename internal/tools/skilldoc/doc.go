@@ -62,12 +62,20 @@ type Section struct {
 	Line    int
 }
 
+// Loop configures repeated execution of a workflow document inside Engine.Run.
+type Loop struct {
+	MaxIter   int      `yaml:"max_iter"`
+	Until     []string `yaml:"until"`
+	Unchanged string   `yaml:"unchanged"`
+}
+
 // Frontmatter keeps unknown vendor keys out on purpose: only typed keys are read.
 type Frontmatter struct {
 	Name        string               `yaml:"name"`
 	Description string               `yaml:"description"`
 	Schema      int                  `yaml:"schema"`
 	Inputs      map[string]InputSpec `yaml:"inputs"`
+	Loop        Loop                 `yaml:"loop"`
 	Route       route.Overlay        `yaml:"route"`
 	Writes      []string             `yaml:"writes"`
 	Uses        []string             `yaml:"uses"`

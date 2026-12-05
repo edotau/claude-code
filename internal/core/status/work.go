@@ -98,3 +98,25 @@ const (
 func (o JobOutcome) IsValid() bool {
 	return o == OutcomeChanged || o == OutcomeUnchanged || o == OutcomeFallback
 }
+
+// LoopExit says why a doc-configured workflow loop terminated.
+type LoopExit string
+
+// Loop exit reasons.
+const (
+	LoopMaxIter     LoopExit = "max_iter"
+	LoopUntil       LoopExit = "until"
+	LoopUnchanged   LoopExit = "unchanged"
+	LoopStageFailed LoopExit = "stage_failed"
+	LoopError       LoopExit = "error"
+	LoopCanceled    LoopExit = "canceled"
+)
+
+// IsValid reports one of the six loop exit values.
+func (e LoopExit) IsValid() bool {
+	switch e {
+	case LoopMaxIter, LoopUntil, LoopUnchanged, LoopStageFailed, LoopError, LoopCanceled:
+		return true
+	}
+	return false
+}

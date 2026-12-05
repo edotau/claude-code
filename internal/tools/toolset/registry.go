@@ -237,8 +237,25 @@ func (r *Registry) List() []capability.ToolSpec {
 	return specs
 }
 
+type retryAllowedKey struct{}
+
+func withSpecRetryAllowed(ctx context.Context, allowed bool) context.Context {
+	return context.WithValue(ctx, retryAllowedKey{}, allowed)
+}
+
+func specRetryAllowed(ctx context.Context) bool {
+	allowed, ok := ctx.Value(retryAllowedKey{}).(bool)
+	return !ok || allowed
+}
+
+func isRetryEligibleSpec(spec capability.ToolSpec) bool {
+	return spec.Idempotent && (spec.Access == capability.AccessRead || spec.Access == capability.AccessNetwork)
+}
+
 // CallTool resolves name, applies configured timeout and middleware, and normalizes errors into *capability.ToolError.
 func (r *Registry) CallTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+	spec, hasSpec := r.Spec(strings.TrimSpace(name))
+	ctx = withSpecRetryAllowed(ctx, hasSpec && isRetryEligibleSpec(spec))
 	call := r.invoke
 	for i := len(r.middleware) - 1; i >= 0; i-- {
 		if r.middleware[i] != nil {
@@ -251,7 +268,7 @@ func (r *Registry) CallTool(ctx context.Context, name string, args map[string]an
 func (r *Registry) invoke(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 	trimmed := strings.TrimSpace(name)
 	spec, hasSpec := r.Spec(trimmed)
-	cacheable := r.cache != nil && hasSpec && spec.Access == capability.AccessRead && spec.Idempotent && spec.Cacheable
+	cacheable := r.cache != nil && hasSpec && spec.Idempotent && spec.Cacheable
 	var cacheKey string
 	if cacheable {
 		if k, ok := buildCacheKey(trimmed, args); ok {
@@ -431,7 +448,7 @@ func WithRetry(maxAttempts int, baseDelay time.Duration) capability.Middleware {
 			var lastErr error
 			for attempt := 0; attempt < maxAttempts; attempt++ {
 				out, err := next(ctx, name, args)
-				if err == nil || !IsRetryable(err) || attempt+1 >= maxAttempts {
+				if err == nil || !specRetryAllowed(ctx) || !IsRetryable(err) || attempt+1 >= maxAttempts {
 					return out, err
 				}
 				lastErr = err
