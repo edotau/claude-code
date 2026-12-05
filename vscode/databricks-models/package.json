@@ -11,6 +11,10 @@
     "AI",
     "Chat"
   ],
+  "extensionKind": [
+    "ui",
+    "workspace"
+  ],
   "main": "./extension.js",
   "scripts": {
     "test": "node --test test/*.test.js"

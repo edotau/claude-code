@@ -170,6 +170,22 @@ func linkStageAssets(srcDir, stageDir string) error {
 	return nil
 }
 
+// LinkSourceExtension reads package.json in srcDir and links srcDir directly into existing VS Code extensions dirs.
+func LinkSourceExtension(home, srcDir string) (ExtensionResult, error) {
+	if strings.TrimSpace(home) == "" || strings.TrimSpace(srcDir) == "" {
+		return ExtensionResult{}, errors.New("vscode: home and source directory are required")
+	}
+	_, id, err := readExtensionManifest(filepath.Join(srcDir, "package.json"))
+	if err != nil {
+		return ExtensionResult{}, err
+	}
+	linked, err := LinkExtension(home, srcDir, id)
+	if err != nil {
+		return ExtensionResult{ID: id, StageDir: srcDir}, err
+	}
+	return ExtensionResult{ID: id, StageDir: srcDir, Linked: linked}, nil
+}
+
 // LinkExtension symlinks stageDir into every existing VS Code extensions directory under home.
 func LinkExtension(home, stageDir, id string) ([]string, error) {
 	if strings.TrimSpace(home) == "" || strings.TrimSpace(stageDir) == "" || strings.TrimSpace(id) == "" {

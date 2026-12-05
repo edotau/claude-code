@@ -144,6 +144,13 @@ func stageVSCodeDatabricksExtension(ctx context.Context) (*vscode.ExtensionResul
 		return &res, err
 	}
 	res.Linked = linked
+	// Also keep vscode/agents-view linked when present in the checkout.
+	agentsSrc := filepath.Join(paths.ConfigDir(), "vscode", "agents-view")
+	if _, statErr := os.Stat(filepath.Join(agentsSrc, "package.json")); statErr == nil {
+		if agentsRes, linkErr := vscode.LinkSourceExtension(home, agentsSrc); linkErr == nil {
+			res.Linked = append(res.Linked, agentsRes.Linked...)
+		}
+	}
 	return &res, nil
 }
 
