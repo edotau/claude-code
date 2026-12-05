@@ -237,7 +237,7 @@ func finalizeLoopReport(
 	}
 	if exit == status.LoopCanceled {
 		last.Status = status.WorkCanceled
-	} else if exit == status.LoopError && last.Status == "" {
+	} else if exit == status.LoopError {
 		last.Status = status.WorkFailed
 	}
 	last.Usage = usage

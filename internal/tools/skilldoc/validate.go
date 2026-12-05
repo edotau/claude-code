@@ -121,7 +121,7 @@ func (v *validator) checkLoopRef(ref []string, stages map[string]bool, field str
 	}
 	if ref[0] == "inputs" {
 		if field == "loop.until" && len(ref) >= 2 {
-			if _, ok := v.d.Front.Inputs[ref[1]]; !ok {
+			if _, ok := v.d.Front.Inputs[ref[1]]; !ok && !loopInjectedInput(ref[1]) {
 				v.add(1, "loop", LevelHigh, "%s references undeclared input %q", field, ref[1])
 			}
 		}
@@ -238,3 +238,6 @@ func (a Assertion) problem() string {
 	}
 	return ""
 }
+
+// loopInjectedInput reports inputs the workflow engine sets on every loop round, so docs never declare them.
+func loopInjectedInput(name string) bool { return name == "iteration" || name == "prev" }

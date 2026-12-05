@@ -130,14 +130,20 @@ func (e *Engine) RunStream(
 	runCtx, userCancel := streamContext(ctx, cfg.timeout)
 	ch := make(chan StreamEvent, cfg.bufferSize)
 	done := make(chan struct{})
-	sink := newStreamSink(ch, runCtx.Done(), cfg)
-	s := &Stream{ch: ch, done: done, cancel: userCancel, abandon: sink.abandon}
+	stop, closeStop, finished := deliveryStop(runCtx)
+	sink := newStreamSink(ch, stop, cfg)
+	cancel := func() { closeStop(); userCancel() }
+	s := &Stream{ch: ch, done: done, cancel: cancel, abandon: sink.abandon}
 	eng := e.withStreamSink(sink)
 	go sink.runForwarder(ch)
 	go func() {
 		defer close(done)
 		defer userCancel()
 		rep, err := eng.Run(runCtx, doc, vars, exec)
+		if runCtx.Err() != nil {
+			closeStop()
+		}
+		finished.Store(true)
 		s.report, s.err = rep, err
 		doneEv := StreamEvent{
 			Kind: EventWorkflowDone, Workflow: rep.Name, Status: rep.Status,
@@ -152,6 +158,20 @@ func (e *Engine) RunStream(
 		sink.finish(doneEv)
 	}()
 	return s
+}
+
+// deliveryStop closes stop on Cancel() or a run-time cancel/timeout; the post-run cleanup cancel never drops events.
+func deliveryStop(runCtx context.Context) (<-chan struct{}, func(), *atomic.Bool) {
+	stop := make(chan struct{})
+	var once sync.Once
+	closeStop := func() { once.Do(func() { close(stop) }) }
+	finished := new(atomic.Bool)
+	context.AfterFunc(runCtx, func() {
+		if !finished.Load() {
+			closeStop()
+		}
+	})
+	return stop, closeStop, finished
 }
 
 func streamContext(ctx context.Context, timeout time.Duration) (context.Context, func()) {
@@ -192,6 +212,7 @@ type streamSink struct {
 	pending      map[string]*pendingDelta
 	pendingOrder []string
 	closed       bool
+	inflight     bool // forwarder holds a popped event; direct delta sends would reorder it
 }
 
 func newStreamSink(ch chan<- StreamEvent, ctxDone <-chan struct{}, cfg streamConfig) *streamSink {
@@ -239,9 +260,31 @@ func (s *streamSink) push(ev StreamEvent) {
 	}
 	s.mu.Lock()
 	s.flushPendingToQueueLocked()
-	s.queue = append(s.queue, ev)
+	if !s.mergeQueuedLocked(ev) {
+		s.queue = append(s.queue, ev)
+	}
 	s.mu.Unlock()
 	s.signal()
+}
+
+// mergeQueuedLocked folds progress events into the queue tail so a stalled reader cannot grow the backlog unbounded.
+func (s *streamSink) mergeQueuedLocked(ev StreamEvent) bool {
+	if len(s.queue) == 0 {
+		return false
+	}
+	last := &s.queue[len(s.queue)-1]
+	if last.Kind != ev.Kind || deltaKey(*last) != deltaKey(ev) {
+		return false
+	}
+	switch ev.Kind {
+	case EventStageThinking:
+		last.Delta += ev.Delta
+	case EventStageUsage, EventStageStatus:
+		*last = ev
+	default:
+		return false
+	}
+	return true
 }
 
 // finish flushes pending deltas, appends EventWorkflowDone, and marks the sink closed without blocking.
@@ -281,7 +324,7 @@ func (s *streamSink) bufferDelta(ev StreamEvent) {
 	if s.cfg.flushInterval > 0 && now.Sub(p.lastFlushed) < s.cfg.flushInterval {
 		return
 	}
-	if len(s.queue) > 0 {
+	if len(s.queue) > 0 || s.inflight {
 		return
 	}
 	s.tryFlushDeltaLocked(key)
@@ -332,6 +375,7 @@ func (s *streamSink) popNext() (StreamEvent, bool, bool) {
 		if len(s.queue) == 0 {
 			s.queue = s.queue[:0]
 		}
+		s.inflight = true
 		return ev, true, s.closed
 	}
 	return StreamEvent{}, false, s.closed
@@ -353,7 +397,11 @@ func (s *streamSink) runForwarder(ch chan StreamEvent) {
 			}
 			continue
 		}
-		if !s.forwardEvent(ch, ev) {
+		ok = s.forwardEvent(ch, ev)
+		s.mu.Lock()
+		s.inflight = false
+		s.mu.Unlock()
+		if !ok {
 			return
 		}
 	}

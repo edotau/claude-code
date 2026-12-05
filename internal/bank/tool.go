@@ -263,8 +263,7 @@ func (t RememberTool) Call(ctx context.Context, args map[string]any) (map[string
 	if err := ws.Remember(ctx, in.SessionID, entry); err != nil {
 		return nil, bankToolErr(ToolNameRemember, err)
 	}
-	sid, _ := normalizeSessionID(in.SessionID)
-	return map[string]any{"remembered": true, "session_id": sid}, nil
+	return map[string]any{"remembered": true, "session_id": strings.TrimSpace(in.SessionID)}, nil
 }
 
 func callWithStore(

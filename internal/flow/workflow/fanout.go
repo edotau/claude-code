@@ -293,7 +293,7 @@ func applyPlaceholder(st skilldoc.Stage, result StageReport, ctx context.Context
 	}
 	if st.OnFail.Then == "placeholder" {
 		result.NotRun, result.Placeholder = true, st.OnFail.Text
-	} else if st.OnFail.Then == "" && policy == ParallelBestEffort {
+	} else if st.OnFail.Then == "" && policy == ParallelBestEffort && result.Status != status.WorkBlocked {
 		result.NotRun, result.Placeholder = true, "partial"
 	}
 	return result
