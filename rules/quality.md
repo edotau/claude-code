@@ -34,6 +34,17 @@ Enforce these caps in every Go file:
 caps by extracting cohesive helpers and reusing existing packages, never by splitting one sentence across lines or
 adding thin wrapper functions.
 
+## Lint
+
+A change is lint clean when each of these reports nothing on the files it touched:
+
+- **Go:** `gofmt -l`, `go vet ./...`, `golangci-lint run ./...` (default linters; `.golangci.yml` holds the one
+  exception, `fmt.Fprint*`) and the editor's `gopls` (no error, warning or info). `go fix ./...` applies the
+  modernizers `gopls` suggests.
+- **Markdown:** `bin/mdsmith check`, plans and `docs/templates/plan.md` included; `bin/mdsmith fix` repairs spacing.
+- A `Close` or `Remove` whose error cannot change the outcome is written `defer func() { _ = f.Close() }()`; a row or
+  scanner loop ends with a check of `Err()`.
+
 ## Comments
 
 **One line, `<= 120` characters** per comment block. Explain only why a choice was made, non-obvious invariants, units,

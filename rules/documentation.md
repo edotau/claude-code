@@ -36,6 +36,8 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
   the same names in the vault environment, then the defaults. A relative override resolves against the repository root.
 - A session resolves both once at launch; a changed variable applies to sessions started afterwards.
 - A file enters the plans directory only under its final dated name. Design leaves write drafts, never plans.
+- A plan passes `bin/mdsmith check` before it is handed over: each task's fenced `yaml` block (read by
+  `claude-code plan ready|tick`) has a blank line before and after it, and no section is left empty.
 - `claude-code plan lint` and `make docs WHAT=plan` list misnamed files and index rows with no file; both print and exit
   0. The `filing` hook module reports the same after a Write or Edit (`rules/hooks.md`).
 

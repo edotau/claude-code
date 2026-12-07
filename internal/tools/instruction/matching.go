@@ -68,9 +68,9 @@ func commandWords(command string) ([]string, error) {
 	return words, nil
 }
 
-func (idx *Index) requestScope(req Request) ([]string, map[SectionID]bool, error) {
+func (idx *Index) requestScope(req Request) ([]string, map[SectionID]int, error) {
 	paths := append([]string(nil), req.Paths...)
-	triggers := map[SectionID]bool{}
+	triggers := map[SectionID]int{} // section -> 1-based place in its trigger's list; the first listed leads
 	command := req.Command
 	if command == "" && req.For == ForCommand {
 		command = req.Text
@@ -106,25 +106,48 @@ func (idx *Index) requestScope(req Request) ([]string, map[SectionID]bool, error
 	return paths, triggers, nil
 }
 
-func (idx *Index) matchTriggers(words []string, hits map[SectionID]bool) error {
+func (idx *Index) matchTriggers(words []string, hits map[SectionID]int) error {
 	for len(words) > 0 && strings.Contains(words[0], "=") {
 		words = words[1:]
 	}
+	forms := commandForms(words)
 	for _, trigger := range idx.manifest.Triggers {
 		for _, command := range trigger.Commands {
 			prefix, err := commandWords(command)
 			if err != nil {
 				return err
 			}
-			if len(words) < len(prefix) || !slices.Equal(words[:len(prefix)], prefix) {
+			if !slices.ContainsFunc(forms, func(form []string) bool {
+				return len(form) >= len(prefix) && slices.Equal(form[:len(prefix)], prefix)
+			}) {
 				continue
 			}
-			for _, id := range trigger.Sections {
-				hits[id] = true
+			for i, id := range trigger.Sections {
+				if hits[id] == 0 || i+1 < hits[id] {
+					hits[id] = i + 1
+				}
 			}
 		}
 	}
 	return nil
+}
+
+// commandForms is the command as typed plus the command an `rtk` or `rtk bypass` prefix wraps, each with its tool
+// named by base name: the rewrite hook runs first, so a trigger for `go test` must still see `rtk go test`.
+func commandForms(words []string) [][]string {
+	if len(words) == 0 {
+		return nil
+	}
+	named := func(w []string) []string { return append([]string{path.Base(w[0])}, w[1:]...) }
+	forms := [][]string{named(words)}
+	if forms[0][0] != "rtk" || len(words) < 2 {
+		return forms
+	}
+	inner := words[1:]
+	if inner[0] == "bypass" && len(inner) > 1 {
+		inner = inner[1:]
+	}
+	return append(forms, named(inner))
 }
 
 func (idx *Index) inScope(s Section, workdir string) bool {

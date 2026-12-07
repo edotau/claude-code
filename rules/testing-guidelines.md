@@ -17,6 +17,19 @@ Order, always: **run it live -> pin what you observed** (`rules/quality.md` -> V
 guard real breakage beat many that need repair: judge every test by three questions in order — does it show **how the
 function is used** (reads as documentation), does it **run fast**, and can its **package be tested by itself**?
 
+## Test file names
+
+A test file is named after the one source file it tests, and a source file has at most three test files:
+
+| File | Holds |
+| --- | --- |
+| `<source>_test.go` | tests of `<source>.go` |
+| `<source>_benchmark_test.go` | its `Benchmark*` functions |
+| `<source>_regression_test.go` | tests that pin a fixed bug (`Test*Regression*`) |
+
+No `integrity_test.go`, no file named after the package, no other suffix. A test goes with the source file whose
+symbols it calls most; a helper sits in the test file that uses it most. A new source file's tests start a new file.
+
 ## Live first, then tests
 
 **Run the change on its real surface (verb, hook, endpoint, make target) with real input before adding or repairing any

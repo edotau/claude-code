@@ -95,7 +95,7 @@ func collect(rows *sql.Rows, candidates map[SectionID]Hit, lexical bool) (err er
 	return rows.Err()
 }
 
-func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]bool, candidates map[SectionID]Hit) []Hit {
+func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, candidates map[SectionID]Hit) []Hit {
 	excluded := make(map[SectionID]bool, len(req.Exclude))
 	for _, id := range req.Exclude {
 		excluded[id] = true
@@ -121,7 +121,14 @@ func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]bool,
 	return hits
 }
 
-func scoreHit(hit Hit, paths []string, trigger bool) Hit {
+// A manifest trigger and a path scope are the owner's explicit mappings, so each outranks any lexical score: bm25
+// runs from about 1 to 60, and a bonus of 1 left a mapped section behind every loose word match.
+const (
+	pathBonus    = 100
+	triggerBonus = 1000
+)
+
+func scoreHit(hit Hit, paths []string, trigger int) Hit {
 	if hit.Section.Tier == TierPathOnly {
 		hit.Reason, hit.Score = "", 0
 	}
@@ -129,14 +136,14 @@ func scoreHit(hit Hit, paths []string, trigger bool) Hit {
 		for _, p := range paths {
 			if anyGlob(hit.Section.Paths, p) {
 				hit.Reason = pathReason(hit.Reason)
-				hit.Score++
+				hit.Score += pathBonus
 				break
 			}
 		}
 	}
-	if trigger {
+	if trigger > 0 {
 		hit.Reason = "trigger"
-		hit.Score++
+		hit.Score += triggerBonus - float64(pathBonus*(trigger-1)) // listed order beats any lexical or path gain
 	}
 	hit.Score *= float64(hit.Section.Priority) / 100
 	return hit

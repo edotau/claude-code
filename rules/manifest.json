@@ -73,8 +73,8 @@
         "internal/store/vault/**",
         "internal/provider/**",
         "internal/proxy/**",
-        "internal/hooks/**",
-        "internal/ops/**",
+        "internal/hooks/mask/**",
+        "internal/ops/doctor/**",
         "internal/platform/redact/**",
         "internal/core/reach/**",
         "internal/cli/vault.go",
@@ -111,7 +111,7 @@
     "rules/testing-guidelines.md": {
       "tier": "path",
       "scope": "global",
-      "priority": 90,
+      "priority": 95,
       "paths": [
         "**/*_test.go",
         "**/test_*.py",
@@ -288,6 +288,29 @@
       ],
       "sections": [
         "rules/principles.md#Code changes"
+      ]
+    },
+    {
+      "commands": [
+        "go test",
+        "make test",
+        "make bench"
+      ],
+      "sections": [
+        "rules/testing-guidelines.md#Test file names",
+        "rules/testing-guidelines.md#Several worktrees: test once, at head"
+      ]
+    },
+    {
+      "commands": [
+        "golangci-lint",
+        "gofmt",
+        "go fix",
+        "make lint",
+        "mdsmith"
+      ],
+      "sections": [
+        "rules/quality.md#Lint"
       ]
     }
   ]
