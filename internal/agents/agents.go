@@ -91,7 +91,7 @@ func agentsSpec() verb.Spec {
 			{Name: "tree", Unlisted: true, Run: runAgentsTreeRoute},
 			{Name: "status", Group: "QUEUE", Summary: "list dispatch records; --reap marks dead running ones", Run: runAgentsStatus},
 			{Name: "trace", Group: "QUEUE", Summary: "render a span tree with durations and token totals", Run: runAgentsTrace},
-			{Name: "codemode", Group: "SETUP", Summary: "show or pin CODEMODE in the vault", Run: runAgentsCodemode},
+			{Name: "codemode", Group: "SETUP", Summary: "show or pin CODEMODE, run a script (--exec), or serve MCP (--mcp)", Run: runAgentsCodemode},
 		},
 		Flags: []verb.HelpRow{
 			{Name: "--format", Summary: "output format: text or json"},

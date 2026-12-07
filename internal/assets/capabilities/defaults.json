@@ -22,6 +22,16 @@
       "access": "read",
       "enabled": true
     },
+    "mcp:codemode": {
+      "id": "mcp:codemode",
+      "kind": "mcp",
+      "summary": "Multi-language script runner (bash, sh, python, javascript, go) as an MCP tool",
+      "transport": "stdio",
+      "command": "claude-code",
+      "args": ["agents", "codemode", "--mcp"],
+      "access": "write",
+      "enabled": true
+    },
     "cli:websearch": {
       "id": "cli:websearch",
       "kind": "cli",

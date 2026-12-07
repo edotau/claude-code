@@ -344,7 +344,7 @@ func specKey(bin string, env []string) string {
 
 // sessionOnlyOpencodeVars are per-session env names sent via PUT /api/session/:id/environment, never warm-server spec.
 var sessionOnlyOpencodeVars = []string{
-	passwordEnv, "OPENCODE_API_KEY", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_EXPERIMENTAL_CODE_MODE",
+	passwordEnv, "OPENCODE_API_KEY", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT",
 }
 
 func sameBin(a, b string) bool {

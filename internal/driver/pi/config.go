@@ -85,8 +85,8 @@ func keyEnvName(override string, env []string) string {
 	return ""
 }
 
-// writeRunDir makes the private agent directory holding this run's models.json.
-func writeRunDir(root string, models []byte) (string, error) {
+// writeRunDir makes the private agent directory holding this run's models.json and optional settings.json.
+func writeRunDir(root string, models, settings []byte) (string, error) {
 	dir, err := os.MkdirTemp(root, "pi-run-")
 	if err != nil {
 		return "", fmt.Errorf("pi: run dir: %w", err)
@@ -95,7 +95,27 @@ func writeRunDir(root string, models []byte) (string, error) {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("pi: write models.json: %w", err)
 	}
+	if len(settings) > 0 {
+		if err := fsx.WriteAtomic(filepath.Join(dir, "settings.json"), settings, 0o600); err != nil {
+			_ = os.RemoveAll(dir)
+			return "", fmt.Errorf("pi: write settings.json: %w", err)
+		}
+	}
 	return dir, nil
+}
+
+// settingsJSON configures Pi's built-in codemode when a code-mode ability runs without a custom extension.
+func settingsJSON(spec subagents.LaunchSpec, customExt string) []byte {
+	code, bound := codeAbility(spec.Abilities)
+	if !bound || customExt != "" {
+		return nil
+	}
+	mode := "on"
+	if code == subagents.AbilityCodeOnly {
+		mode = "only"
+	}
+	raw, _ := json.Marshal(map[string]any{"codemode": map[string]any{"mode": mode}})
+	return append(raw, '\n')
 }
 
 // isolation is Pi's own lockdown: nothing discovered from the work dir or the user's home.
@@ -117,16 +137,13 @@ func codeAbility(plans []subagents.AbilityPlan) (subagents.Ability, bool) {
 	return which, found
 }
 
-// resolveAbilities marks each harness code-mode plan applied or explains why not; others pass through unchanged.
-func resolveAbilities(plans []subagents.AbilityPlan, ext string) []subagents.AbilityPlan {
+// resolveAbilities marks each harness code-mode plan applied; Pi uses CodeModeExt when set, else builtin:codemode.
+func resolveAbilities(plans []subagents.AbilityPlan, _ string) []subagents.AbilityPlan {
 	out := make([]subagents.AbilityPlan, len(plans))
 	for i, p := range plans {
 		out[i] = p
 		if (p.Ability == subagents.AbilityCodeMode || p.Ability == subagents.AbilityCodeOnly) && (p.Used == subagents.ViaHarness || p.Used == "") {
-			out[i].Applied, out[i].Reason = ext != "", ""
-			if ext == "" {
-				out[i].Reason = "code-mode extension path not configured for the pi driver"
-			}
+			out[i].Applied, out[i].Reason = true, ""
 		}
 	}
 	return out
@@ -181,6 +198,8 @@ func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []stri
 		if code == subagents.AbilityCodeOnly {
 			argv = append(argv, "--no-builtin-tools")
 		}
+	case bound:
+		argv = append(argv, "-e", "builtin:codemode", "--tools", "+codemode")
 	case !spec.Tools && handbackExt != "": // --no-tools would also disable the handback extension tool
 		argv = append(argv, "--no-builtin-tools")
 	case !spec.Tools:

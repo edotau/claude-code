@@ -33,9 +33,9 @@ const DEFAULT_SCRIPT_TIMEOUT_MS = 120_000
 const MAX_SCRIPT_TIMEOUT_MS = 600_000
 
 export type Ability = 'code_mode' | 'code_only'
-export type Language = 'bash' | 'python' | 'javascript'
+export type Language = 'bash' | 'sh' | 'python' | 'javascript' | 'go'
 
-const LANGUAGES: readonly Language[] = ['bash', 'python', 'javascript']
+const LANGUAGES: readonly Language[] = ['bash', 'sh', 'python', 'javascript', 'go']
 
 // Same spellings as shellwrap.CodeModeOn: on, 1 and true mean code_mode; only means code_only.
 export const abilityOf = (value: string | undefined): Ability | null => {
@@ -151,8 +151,8 @@ const codemode: Mod = async host => {
     {
       name: TOOL_NAME,
       description:
-        'Run a script through the harness and get its raw output. Batch several tool calls in one script ' +
-        'and print only what you need.',
+        'Run a bash, sh, python, javascript, or go script through the harness with raw output (no rtk rewrite). ' +
+        'Batch several tool calls in one script and print only what you need.',
       inputSchema: TOOL_SCHEMA,
     },
     async input => {

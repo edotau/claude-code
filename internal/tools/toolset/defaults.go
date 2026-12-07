@@ -39,6 +39,17 @@ func DefaultCapabilities() []capability.Capability {
 			Enabled:   true,
 		},
 		{
+			ID:        "mcp:codemode",
+			Kind:      capability.KindMCP,
+			Summary:   "multi-language script runner (bash, sh, python, javascript, go) served over MCP",
+			Command:   harnessBinary,
+			Args:      []string{"agents", "codemode", "--mcp"},
+			Transport: capability.TransportStdio,
+			Tools:     []capability.ToolSpec{{Name: "run_script", Access: capability.AccessWrite}},
+			Access:    capability.AccessWrite,
+			Enabled:   true,
+		},
+		{
 			ID:      "builtin:read",
 			Kind:    capability.KindBuiltin,
 			Summary: "the agent's own file read, list and search tools",

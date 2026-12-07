@@ -4,6 +4,7 @@ package claude
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -122,15 +123,26 @@ func buildArgs(spec subagents.LaunchSpec) (args, env []string) {
 		args = append(args, "--tools", "")
 	}
 	env = append([]string{}, spec.Env...)
+	settingsEnv := map[string]string{}
 	for _, plan := range spec.Abilities {
 		if plan.Agent != route.AgentClaude || !plan.Applied || plan.Switch == nil {
 			continue
 		}
 		switch plan.Switch.Kind {
-		case subagents.SwitchSettingsEnv, subagents.SwitchEnv:
+		case subagents.SwitchSettingsEnv:
+			settingsEnv[plan.Switch.Name] = plan.Switch.Value
+			if plan.Ability == subagents.AbilityCodeMode {
+				env = append(env, "CODEMODE=on")
+			}
+		case subagents.SwitchEnv:
 			env = append(env, plan.Switch.Name+"="+plan.Switch.Value)
 		case subagents.SwitchTool:
 			args = append(args, "--"+plan.Switch.Name, plan.Switch.Value)
+		}
+	}
+	if len(settingsEnv) > 0 {
+		if raw, err := json.Marshal(map[string]any{"env": settingsEnv}); err == nil {
+			args = append(args, "--settings", string(raw))
 		}
 	}
 	return args, env

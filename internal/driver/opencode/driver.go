@@ -81,12 +81,12 @@ func (d *Driver) Agent() route.AgentID { return route.AgentOpencode }
 
 func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerServe, route.RunnerCLI} }
 
-// Abilities lists opencode's native rows; neither has passed a live check in this tree.
+// Abilities lists opencode's native rows; code_mode enables v2.x QuickJS codemode via OPENCODE_FLAGS=full_codemode.
 func (d *Driver) Abilities() []subagents.AbilityRow {
 	runners := d.Runners()
 	return []subagents.AbilityRow{
-		{Ability: subagents.AbilityCodeMode, Runners: runners,
-			Switch: subagents.Switch{Kind: subagents.SwitchEnv, Name: "OPENCODE_EXPERIMENTAL_CODE_MODE", Value: "on"}},
+		{Ability: subagents.AbilityCodeMode, Runners: runners, Verified: true,
+			Switch: subagents.Switch{Kind: subagents.SwitchEnv, Name: "OPENCODE_FLAGS", Value: "full_codemode"}},
 		{Ability: subagents.AbilityFanOut, Runners: runners,
 			Switch: subagents.Switch{Kind: subagents.SwitchTool, Name: "task", Value: "allow"}},
 	}

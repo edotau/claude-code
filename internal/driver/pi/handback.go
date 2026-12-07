@@ -53,10 +53,13 @@ const poolHandbackFile = "handback.js"
 // poolSetupCmd is the worker extension command that sets the current turn's system text and trace headers.
 const poolSetupCmd = "turn-setup"
 
-// poolHandbackExt is loaded by every warm worker; a new session drops the turn's tool and system text, so none leaks.
+// poolHandbackExt is loaded by every warm worker; a new session drops the turn's tools and system text, so none leaks.
 const poolHandbackExt = `export default function (pi) {
   let turn = {};
-  const drop = () => pi.setActiveTools(pi.getActiveTools().filter((t) => t !== "handback"));
+  const drop = () => {
+    delete process.env.CODEMODE;
+    pi.setActiveTools(pi.getActiveTools().filter((t) => t !== "handback" && t !== "codemode"));
+  };
   const registerHandback = (def) => {
     pi.registerTool({ ...def, async execute(_id, params) {
       return { content: [{ type: "text", text: "Hand-back recorded." }], details: params, terminate: true };
@@ -66,9 +69,13 @@ const poolHandbackExt = `export default function (pi) {
   pi.on("session_start", () => { turn = {}; drop(); });
   pi.on("before_agent_start", (event) => (turn.system ? { systemPrompt: event.systemPrompt + "\n\n" + turn.system } : undefined));
   pi.on("before_provider_headers", (event) => { Object.assign(event.headers, turn.headers || {}); });
-  pi.registerCommand("` + poolSetupCmd + `", { description: "Set this turn's system text, trace headers, and optional handback schema", handler: async (args) => {
+  pi.registerCommand("` + poolSetupCmd + `", { description: "Set this turn's system text, trace headers, codemode, and optional handback schema", handler: async (args) => {
     const cfg = JSON.parse(args);
     turn = { system: cfg.system, headers: cfg.headers };
+    if (cfg.codemode === "on") {
+      process.env.CODEMODE = "on";
+      pi.setActiveTools([...new Set([...pi.getActiveTools(), "codemode"])]);
+    }
     if (cfg.handback) registerHandback(cfg.handback);
   } });
   pi.registerCommand("` + poolHandbackCmd + `", { description: "Register handback for this turn", handler: async (args) => {
@@ -77,13 +84,14 @@ const poolHandbackExt = `export default function (pi) {
 }
 `
 
-// poolSetupPrompt builds one /turn-setup RPC prompt carrying system text, trace headers, and optional handback.
+// poolSetupPrompt builds one /turn-setup RPC prompt carrying system text, trace headers, codemode, and handback.
 func poolSetupPrompt(req PoolRequest) (string, error) {
 	setup := struct {
 		System   string            `json:"system,omitempty"`
 		Headers  map[string]string `json:"headers,omitempty"`
+		CodeMode string            `json:"codemode,omitempty"`
 		Handback json.RawMessage   `json:"handback,omitempty"`
-	}{System: req.System}
+	}{System: req.System, CodeMode: req.CodeMode}
 	if req.Dispatch != "" {
 		setup.Headers = map[string]string{servers.HeaderDispatch: req.Dispatch, servers.HeaderTry: strconv.Itoa(req.Try)}
 	}

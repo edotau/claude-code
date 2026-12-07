@@ -46,6 +46,7 @@ Run model-facing shell commands in their compact `rtk` form via `internal/tools/
 
 ## Code Mode
 
-Setting `CODEMODE=on|only` (or writing `state/rtkwrap/sessions/<session>`, `shell-codemode` v1) disables `rtk`
-wrapping for that session (`verdict: raw`, `reason: codemode`), and strips leading `rtk <tool>` or `rtk bypass`
-prefixes (`verdict: stripped`) so scripts receive exact raw stdout.
+Setting `CODEMODE=on|only`, `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=on`, `OPENCODE_FLAGS=full_codemode` (or writing
+`state/rtkwrap/sessions/<session>`, `shell-codemode` v1) disables `rtk` wrapping for that session (`verdict: raw`,
+`reason: codemode`), and strips leading `rtk <tool>` or `rtk bypass` prefixes (`verdict: stripped`) so scripts receive
+exact raw stdout.

@@ -28,7 +28,7 @@ func NewServer(root string, querier graph.Querier) *mcp.Server {
 func RunStdio(ctx context.Context, root string, querier graph.Querier, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	err := NewServer(root, querier).Run(ctx, drainTransport(ctx, in, out))
+	err := NewServer(root, querier).Run(ctx, DrainTransport(ctx, in, out))
 	if errors.Is(err, io.EOF) || errors.Is(err, context.Canceled) {
 		return nil
 	}

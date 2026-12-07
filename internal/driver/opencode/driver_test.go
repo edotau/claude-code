@@ -2,11 +2,13 @@ package opencode
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 // An unmappable provider fails the start with a usage error rather than silently dropping the model.
@@ -29,5 +31,32 @@ func TestModelRefUnmappableFailsExplicitly(t *testing.T) {
 				t.Fatalf("error %q should name the model and provider", msg)
 			}
 		})
+	}
+}
+
+func TestAbilitiesCodeModeFlagAndServerIsolation(t *testing.T) {
+	d := New("/bin/opencode", Options{})
+	var found bool
+	for _, row := range d.Abilities() {
+		if row.Ability == subagents.AbilityCodeMode {
+			found = true
+			if !row.Verified || row.Switch.Name != "OPENCODE_FLAGS" || row.Switch.Value != "full_codemode" {
+				t.Fatalf("code_mode row = %+v, want verified OPENCODE_FLAGS=full_codemode", row)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("Abilities missing code_mode")
+	}
+	base := []string{"HOME=/tmp", "USER=dev"}
+	cm := withAbilityEnv(base, []subagents.AbilityPlan{{
+		Ability: subagents.AbilityCodeMode, Applied: true,
+		Switch: &subagents.Switch{Kind: subagents.SwitchEnv, Name: "OPENCODE_FLAGS", Value: "full_codemode"},
+	}})
+	if !slices.Contains(cm, "OPENCODE_FLAGS=full_codemode") {
+		t.Fatalf("withAbilityEnv missing OPENCODE_FLAGS: %v", cm)
+	}
+	if specKey("/bin/opencode", base) == specKey("/bin/opencode", cm) {
+		t.Fatal("specKey must differ when OPENCODE_FLAGS=full_codemode is set so codemode isolates its server")
 	}
 }

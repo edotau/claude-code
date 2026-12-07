@@ -1,8 +1,10 @@
 package pi
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -48,5 +50,47 @@ func TestDriverNewConfigAndArgv(t *testing.T) {
 		if !slices.Contains(argv, want) {
 			t.Fatalf("buildArgv missing %q: %v", want, argv)
 		}
+	}
+}
+
+func TestBuiltinCodeModeConfigAndPool(t *testing.T) {
+	d, err := New(route.AgentClaude, "/bin/pi", Options{PoolRun: func(context.Context, PoolRequest, func([]byte) error) error { return nil }})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	onSpec := subagents.LaunchSpec{
+		Route: route.Resolved{Model: "fixture-m", ViaProxy: true, Profile: "prod"}, Tools: true,
+		Abilities: []subagents.AbilityPlan{{Ability: subagents.AbilityCodeMode, Used: subagents.ViaHarness}},
+	}
+	onlySpec := subagents.LaunchSpec{
+		Route: onSpec.Route, Tools: true,
+		Abilities: []subagents.AbilityPlan{{Ability: subagents.AbilityCodeOnly, Used: subagents.ViaHarness}},
+	}
+	if !canUsePool(d, onSpec) {
+		t.Fatal("canUsePool(code_mode) = false, want true")
+	}
+	if canUsePool(d, onlySpec) {
+		t.Fatal("canUsePool(code_only) = true, want false (cold run writes settings.json mode=only)")
+	}
+	for _, tc := range []struct {
+		spec subagents.LaunchSpec
+		mode string
+	}{{onSpec, `"mode":"on"`}, {onlySpec, `"mode":"only"`}} {
+		argv := d.buildArgv(tc.spec, "")
+		for _, want := range []string{"-e", "builtin:codemode", "--tools", "+codemode"} {
+			if !slices.Contains(argv, want) {
+				t.Fatalf("buildArgv missing %q: %v", want, argv)
+			}
+		}
+		if got := string(settingsJSON(tc.spec, "")); !strings.Contains(got, tc.mode) {
+			t.Fatalf("settingsJSON = %q, want %s", got, tc.mode)
+		}
+		if plans := resolveAbilities(tc.spec.Abilities, ""); len(plans) != 1 || !plans[0].Applied {
+			t.Fatalf("resolveAbilities = %+v, want applied", plans)
+		}
+	}
+	prompt, err := poolSetupPrompt(PoolRequest{CodeMode: "on"})
+	if err != nil || !strings.Contains(prompt, `"codemode":"on"`) {
+		t.Fatalf("poolSetupPrompt = (%q, %v), want codemode=on", prompt, err)
 	}
 }

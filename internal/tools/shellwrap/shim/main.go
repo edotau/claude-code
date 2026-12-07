@@ -12,9 +12,8 @@ import (
 )
 
 const (
-	rtkName     = "rtk"
-	codemodeEnv = "CODEMODE"
-	exitNoExec  = 127 // the shell's "command not found" status
+	rtkName    = "rtk"
+	exitNoExec = 127 // the shell's "command not found" status
 )
 
 // Main runs the command args[0] names; it returns only when exec fails or for the binary's own verbs.
@@ -54,7 +53,7 @@ func runWrapped(name string, args, kept []string, self os.FileInfo, env []string
 
 // rtkMain stands in for rtk: code mode drops the prefix from a shimmed tool or a bypass; a bypass is always logged.
 func rtkMain(sub, kept []string, self os.FileInfo, env []string) int {
-	codemode := shellwrap.CodeModeOn(os.Getenv(codemodeEnv))
+	codemode := shellwrap.EnvCodeModeOn(os.Getenv)
 	bypass := len(sub) > 1 && sub[0] == "bypass"
 	var rule shellwrap.RuleID
 	if bypass {

@@ -69,6 +69,21 @@ func TestDecideCodeMode(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want bool
+	}{
+		{"empty", nil, false},
+		{"codemode", map[string]string{"CODEMODE": "on"}, true},
+		{"claude", map[string]string{"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "on"}, true},
+		{"opencode", map[string]string{"OPENCODE_FLAGS": "foo,full_codemode,bar"}, true},
+		{"opencode_other", map[string]string{"OPENCODE_FLAGS": "other_flag"}, false},
+	} {
+		if got := EnvCodeModeOn(func(k string) string { return tc.env[k] }); got != tc.want {
+			t.Errorf("EnvCodeModeOn(%s) = %t, want %t", tc.name, got, tc.want)
+		}
+	}
 }
 
 func TestDecisionLogContainsOptionNamesNotValues(t *testing.T) {

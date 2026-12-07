@@ -137,7 +137,7 @@ func (h *handler) isCodeMode(sessionID string) bool {
 	if mode, ok := h.sessionCodeMode(sessionID); ok {
 		return mode
 	}
-	return shellwrap.CodeModeOn(os.Getenv(codemodeEnv))
+	return shellwrap.EnvCodeModeOn(os.Getenv)
 }
 
 func (h *handler) sessionCodeMode(sessionID string) (bool, bool) {

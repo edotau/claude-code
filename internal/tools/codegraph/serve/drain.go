@@ -127,8 +127,8 @@ func (p *pending) noteOutbound(line []byte) {
 	}
 }
 
-// drainTransport builds an IOTransport over in and out that delays EOF until pending requests are answered.
-func drainTransport(ctx context.Context, in io.Reader, out io.Writer) *mcp.IOTransport {
+// DrainTransport builds an IOTransport over in and out that delays EOF until pending requests are answered.
+func DrainTransport(ctx context.Context, in io.Reader, out io.Writer) *mcp.IOTransport {
 	p := newPending()
 	pr, pw := io.Pipe()
 	go pump(ctx, p, in, pw)

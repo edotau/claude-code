@@ -17,7 +17,7 @@ var toolShells = []string{"sh", "bash", "zsh", "dash", "ksh"}
 
 // decideCall decides one shimmed call from the agent's tool line, so a script's own git call is never wrapped.
 func decideCall(name string, args []string) (shellwrap.WrapVerdict, shellwrap.ReasonCode, shellwrap.RuleID) {
-	if shellwrap.CodeModeOn(os.Getenv(codemodeEnv)) {
+	if shellwrap.EnvCodeModeOn(os.Getenv) {
 		return shellwrap.VerdictRaw, shellwrap.ReasonCodeMode, ""
 	}
 	if !stdoutPipe() {

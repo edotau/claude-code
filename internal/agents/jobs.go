@@ -3,8 +3,6 @@ package agents
 import (
 	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -12,7 +10,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -21,11 +18,9 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
-	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
-	"github.com/edotau/claude-code/internal/tools/shellwrap"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -295,159 +290,6 @@ func renderDispatchResult(streams verb.IO, res dispatchResult, format string) in
 	}
 	verb.WriteLine(streams.Out, res.Output)
 	return code
-}
-
-const (
-	codemodeEnv      = "CODEMODE"
-	agentsCodemodeLn = "claude-code agents codemode [on|off|only|status] [--format text|json]\n" +
-		"       claude-code agents codemode --exec < request.json"
-)
-
-// scriptRequest is one code-mode tool call, sent on stdin by the codemode mod (schema 1).
-type scriptRequest struct {
-	Schema    int    `json:"schema"`
-	Language  string `json:"language"`
-	Script    string `json:"script"`
-	TimeoutMS int    `json:"timeout_ms"`
-}
-
-// scriptResult is what the mod reads back; a script's own failure is its exit_code, never a CLI error.
-type scriptResult struct {
-	Schema     int    `json:"schema"`
-	ExitCode   int    `json:"exit_code"`
-	Stdout     string `json:"stdout"`
-	Stderr     string `json:"stderr"`
-	Truncated  bool   `json:"truncated"`
-	DurationMS int64  `json:"duration_ms"`
-}
-
-const (
-	scriptSchema         = 1
-	scriptDefaultTimeout = 2 * time.Minute
-	scriptMaxTimeout     = 10 * time.Minute
-	scriptOutputCap      = 256 << 10 // bytes kept of each stream
-)
-
-// scriptInterpreters maps a request language to its interpreter and the flag that takes source text.
-var scriptInterpreters = map[string][2]string{
-	"bash": {"bash", "-c"}, "python": {"python3", "-c"}, "javascript": {"node", "-e"},
-}
-
-// runCodemodeExec runs one script request from stdin and prints its result; the harness, not the mod, owns the shell.
-func runCodemodeExec(ctx context.Context, streams verb.IO) int {
-	const name = "agents codemode --exec"
-	var req scriptRequest
-	if err := json.NewDecoder(streams.In).Decode(&req); err != nil {
-		return verb.FailRuntime(streams, name, fmt.Errorf("read the request from stdin: %w", err))
-	}
-	interp, known := scriptInterpreters[cmp.Or(req.Language, "bash")]
-	if req.Schema != scriptSchema || !known || strings.TrimSpace(req.Script) == "" {
-		return verb.FailRuntime(streams, name, errors.New("want schema 1, language bash|python|javascript and a script"))
-	}
-	timeout := min(time.Duration(req.TimeoutMS)*time.Millisecond, scriptMaxTimeout)
-	if timeout <= 0 {
-		timeout = scriptDefaultTimeout
-	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	started := time.Now()
-	// CODEMODE=on in the child keeps the PATH shim from rewriting commands: a script reads raw output.
-	res, err := proc.Run(runCtx, proc.Spec{
-		Name: interp[0], Args: []string{interp[1], req.Script}, Env: append(os.Environ(), codemodeEnv+"=on"),
-	})
-	out := scriptResult{Schema: scriptSchema, ExitCode: res.ExitCode, DurationMS: time.Since(started).Milliseconds()}
-	var cutOut, cutErr bool
-	out.Stdout, cutOut = capOutput(res.Stdout)
-	out.Stderr, cutErr = capOutput(res.Stderr)
-	out.Truncated = cutOut || cutErr
-	switch {
-	case runCtx.Err() != nil:
-		out.ExitCode = -1
-		out.Stderr = strings.TrimSpace(out.Stderr + "\ntimed out after " + timeout.String())
-	case err != nil && res.ExitCode <= 0: // the interpreter never started
-		out.ExitCode = -1
-		out.Stderr = strings.TrimSpace(out.Stderr + "\n" + err.Error())
-	}
-	return verb.WriteJSONExit(streams, out)
-}
-
-// capOutput keeps the first scriptOutputCap bytes of a stream as valid UTF-8 and reports whether it cut any.
-func capOutput(b []byte) (string, bool) {
-	if len(b) <= scriptOutputCap {
-		return string(b), false
-	}
-	return strings.ToValidUTF8(string(b[:scriptOutputCap]), ""), true
-}
-
-// codemodeReport shows the vault pin and this process's CODEMODE; the environment wins when both are set.
-type codemodeReport struct {
-	Pin    string `json:"pin,omitempty"`
-	Pinned bool   `json:"pinned"`
-	Env    string `json:"env,omitempty"`
-	Active bool   `json:"active"`
-	Note   string `json:"note,omitempty"`
-}
-
-func runAgentsCodemode(ctx context.Context, args []string, streams verb.IO) int {
-	fs := flag.NewFlagSet("agents codemode", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	format := fs.String("format", "text", "output format (text|json)")
-	exec := fs.Bool("exec", false, "run one script request from stdin and print its result as JSON")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(agentsCodemodeLn))
-	if code != -1 {
-		return code
-	}
-	if *exec || (len(pos) == 1 && pos[0] == "exec") { // the word is the pre-flag spelling
-		return runCodemodeExec(ctx, streams)
-	}
-	want := "status"
-	if len(pos) == 1 {
-		want = pos[0]
-	}
-	if len(pos) > 1 || !slices.Contains([]string{"on", "off", "only", "status"}, want) ||
-		(*format != "text" && *format != "json") {
-		verb.UsageLine(agentsCodemodeLn)(streams.Err)
-		return verb.ExitUsage
-	}
-	report, err := codemodeState(ctx, want)
-	if err != nil {
-		return verb.FailRuntime(streams, "agents codemode", err)
-	}
-	if *format == "json" {
-		return verb.WriteJSONExit(streams, report)
-	}
-	fmt.Fprintf(streams.Out, "codemode: active=%t  pin=%s  env=%s\n",
-		report.Active, cmp.Or(report.Pin, "-"), cmp.Or(report.Env, "-"))
-	verb.WriteLine(streams.Out, report.Note)
-	return verb.ExitOK
-}
-
-// codemodeState writes the pin unless want is status; status tolerates a missing vault and reports no pin.
-func codemodeState(ctx context.Context, want string) (codemodeReport, error) {
-	report := codemodeReport{Env: os.Getenv(codemodeEnv)}
-	store, err := gateway.OpenVaultStore(ctx, "")
-	if err != nil && want == "status" {
-		report.Note = err.Error()
-		report.Active = shellwrap.CodeModeOn(report.Env)
-		return report, nil
-	}
-	if err != nil {
-		return report, err
-	}
-	defer func() { _ = store.Close() }()
-	if want != "status" {
-		if err := store.SetEnv(codemodeEnv, want); err != nil {
-			return report, err
-		}
-	}
-	if report.Pin, report.Pinned, err = store.GetEnv(codemodeEnv); err != nil {
-		return report, err
-	}
-	report.Active = shellwrap.CodeModeOn(cmp.Or(report.Env, report.Pin))
-	if report.Env != "" && report.Pinned && report.Env != report.Pin {
-		report.Note = "the CODEMODE environment variable overrides the vault pin in this shell"
-	}
-	return report, nil
 }
 
 func DispatchDir() string { return filepath.Join(paths.StateDir(), "dispatch") }

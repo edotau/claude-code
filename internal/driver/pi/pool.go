@@ -41,6 +41,8 @@ type PoolRequest struct {
 	// Dispatch and Try name the turn on its proxy calls, so their usage rows are traced like a cold run's.
 	Dispatch string `json:"dispatch,omitempty"`
 	Try      int    `json:"try,omitempty"`
+	// CodeMode is "on" to activate Pi's built-in codemode tool for this turn only.
+	CodeMode string `json:"codemode,omitempty"`
 }
 
 // PoolProviderSpec declares one (wire, profile) provider block inside the pool's shared models.json.
@@ -326,6 +328,8 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 	argv = append(argv, "-e", filepath.Join(p.agentDir, poolHandbackFile))
 	if !tools { // --no-tools would also keep the handback extension tool from activating
 		argv = append(argv, "--no-builtin-tools")
+	} else {
+		argv = append(argv, "-e", "builtin:codemode")
 	}
 	cmd := exec.Command(p.bin, argv...)
 	if cwd != "" {
@@ -408,9 +412,9 @@ func (p *Pool) executeTurn(
 	return w.streamUntilSettled(ctx, emit)
 }
 
-// prepareTurn sends one combined /turn-setup command for system text, trace headers, and optional handback schema.
+// prepareTurn sends one combined /turn-setup command for system text, trace headers, codemode, and handback schema.
 func (w *worker) prepareTurn(ctx context.Context, id int64, req PoolRequest) error {
-	if len(req.Schema) == 0 && req.System == "" && req.Dispatch == "" {
+	if len(req.Schema) == 0 && req.System == "" && req.Dispatch == "" && req.CodeMode == "" {
 		return nil
 	}
 	msg, err := poolSetupPrompt(req)

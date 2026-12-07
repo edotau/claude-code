@@ -222,3 +222,16 @@ func CodeModeOn(v string) bool {
 	}
 	return false
 }
+
+// EnvCodeModeOn reports whether any harness or vendor code-mode env flag is active (CODEMODE, Claude, or OpenCode).
+func EnvCodeModeOn(getenv func(string) string) bool {
+	if CodeModeOn(getenv("CODEMODE")) || CodeModeOn(getenv("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE")) {
+		return true
+	}
+	for flag := range strings.SplitSeq(getenv("OPENCODE_FLAGS"), ",") {
+		if strings.EqualFold(strings.TrimSpace(flag), "full_codemode") {
+			return true
+		}
+	}
+	return false
+}

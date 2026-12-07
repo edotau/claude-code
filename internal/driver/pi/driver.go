@@ -18,7 +18,7 @@ import (
 
 // Options tune one driver; every field may be empty.
 type Options struct {
-	CodeModeExt string                             // path of the harness code-mode extension; empty leaves code-mode plans unapplied
+	CodeModeExt string                             // optional custom code-mode extension; empty uses Pi's builtin:codemode
 	HealthWait  time.Duration                      // how long Start waits for the endpoint to answer; 0 tries once
 	KeyEnv      string                             // name of the credential variable in LaunchSpec.Env; empty picks the first key-like name
 	RunRoot     string                             // parent of the private per-run directories; empty uses the system temp dir
@@ -88,7 +88,7 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	if err := waitHealthy(ctx, spec.Route.Endpoint, d.opts.HealthWait); err != nil {
 		return d.failed(spec, status.ErrTransient, err.Error()), nil
 	}
-	dir, err := writeRunDir(d.opts.RunRoot, models)
+	dir, err := writeRunDir(d.opts.RunRoot, models, settingsJSON(spec, d.opts.CodeModeExt))
 	if err != nil {
 		return nil, err
 	}
@@ -108,6 +108,13 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	cmd := exec.Command(d.bin, d.buildArgv(spec, ext)...)
 	cmd.Dir = spec.Workdir
 	cmd.Env = append(append([]string{}, spec.Env...), "PI_CODING_AGENT_DIR="+dir, "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1")
+	if code, bound := codeAbility(spec.Abilities); bound {
+		mode := "on"
+		if code == subagents.AbilityCodeOnly {
+			mode = "only"
+		}
+		cmd.Env = append(cmd.Env, "CODEMODE="+mode)
+	}
 	s, err := launch(ctx, cmd, dir, spec, resolveAbilities(spec.Abilities, d.opts.CodeModeExt))
 	if err != nil {
 		_ = os.RemoveAll(dir)
