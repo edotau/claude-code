@@ -132,11 +132,11 @@ claude-code agents result <id>
 - **Commit only when authorized:** when the brief authorizes committing in your lane, stage only your owned files
   (`git add <owned-files>...`, never `git add -A` or `git add .`) and commit with a Conventional Commit message
   carrying no AI-attribution footers.
-- **Hand-back payload:** `status` (`DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT`, or `BLOCKED`), a concise `summary`
-  with the verification command and its output, `changes` (`file`, `line`, `what`, `assumption`), `subtree_index`
-  (`path`, `summary`, and verified `[file:symbol]` entries for `interface`, `invariants`, `side_effects`), and
-  `unfixed` (`[]` when nothing is open). End a text-only hand-back with `UNFIXED: none` or
-  `UNFIXED: <item>; <item>`.
+- **Hand-back payload:** one final JSON object with the `Handback` fields of `internal/core/subagents`: `status`
+  (`DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT`, or `BLOCKED`), a concise `summary`, `files`, `verify` (each
+  command with its result), `changes` (`file`, `line`, `what`, `assumption`), `subtree_index` (`path`, `summary`,
+  and verified `[file:symbol]` entries for `interface`, `invariants`, `key_files`, `side_effects`), and `unfixed`
+  (`[]` when nothing is open). The last line after it is `UNFIXED: none` or `UNFIXED: <item>; <item>`.
 - **Review request:** the report format and verdict of `skills/evaluate-code/SKILL.md`, verdict first.
 
 ## Don't

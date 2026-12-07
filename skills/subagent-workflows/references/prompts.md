@@ -26,7 +26,10 @@ mid-task by a takeover that sees only the files and the prior attempt's partial 
 
 ```json
 {"status": "DONE", "summary": "...", "files": ["..."], "verify": ["go vet ./internal/x -> exit 0"],
- "unfixed": [], "diff_stat": "1 file, +12 -3"}
+ "unfixed": [], "diff_stat": "1 file, +12 -3",
+ "changes": [{"file": "internal/x/y.go", "line": 40, "what": "...", "assumption": "..."}],
+ "subtree_index": [{"path": "internal/x", "summary": "...", "interface": ["[y.go:Open]"], "invariants": [],
+                    "key_files": ["y.go"], "side_effects": []}]}
 ```
 
 `status` is one of `DONE`, `DONE_WITH_CONCERNS` (resolve before review), `NEEDS_CONTEXT` (return to the main session

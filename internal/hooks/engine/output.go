@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/core/event"
 )
@@ -77,6 +78,9 @@ func Render(res Result) ([]byte, error) {
 	doc := reply{SystemMessage: res.SystemMessage}
 	if specific, ok := specificFor(res); ok {
 		doc.HookSpecificOutput = &specific
+	} else if res.Event == event.SubagentStop && res.AdditionalContext != "" {
+		// SubagentStop has no context channel, so a hand-back advisory would be dropped; show it as a notice.
+		doc.SystemMessage = strings.TrimSpace(doc.SystemMessage + "\n" + res.AdditionalContext)
 	}
 	return encodeLine(doc, res.Event)
 }
