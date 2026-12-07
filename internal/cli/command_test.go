@@ -91,6 +91,30 @@ func TestSpecHelpSortsGroupsAndRows(t *testing.T) {
 	}
 }
 
+// TestUsageWithoutFlags rewrites hand-written usage lines for a page that lists FLAGS: only optional flags go.
+func TestUsageWithoutFlags(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"optional flags and a nested group", "usage: claude-code tool run <file> [--a A] [--b K [--c]] [--format text|json]\n",
+			"usage: claude-code tool run <file> [flags]\n"},
+		{"required flag and word choices stay", "usage: claude-code tool ls [x|y] --from <agent> [--all]\n",
+			"usage: claude-code tool ls [x|y] --from <agent> [flags]\n"},
+		{"repeatable flag leaves no dots; flags precede the passthrough",
+			"usage: claude-code tool go [--k K]... [--m M]\n       [--dry-run] -- <task|->\n",
+			"usage: claude-code tool go [flags] -- <task|->\n"},
+		{"each command form keeps its own line", "usage: claude-code tool [--format F]\n       claude-code tool --revert [--dry-run]\n",
+			"usage: claude-code tool [flags]\n       claude-code tool --revert [flags]\n"},
+		{"a long form wraps under the usage column",
+			"usage: claude-code tool settle <patch-id> <finding-id> --resolution fix|contest|escalate --reason <text> [--cite C]\n",
+			"usage: claude-code tool settle <patch-id> <finding-id> --resolution\n" +
+				"       fix|contest|escalate --reason <text> [flags]\n"},
+	}
+	for _, tc := range cases {
+		if got := usageWithoutFlags(tc.in); got != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 // TestEveryHelpPageRunsAndStopsNesting walks each registered verb: help exits 0 and nothing nests past one subcommand.
 func TestEveryHelpPageRunsAndStopsNesting(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
