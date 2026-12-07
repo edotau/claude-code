@@ -57,13 +57,16 @@ with no mode is relayed unchanged.
 ### Request limits a model enforces
 
 A row's `family` may be any vendor name a provider serves (`llama`, `grok`, `gemma`, ...); a row without `tier` holds
-facts only and no tier ask selects it. Two facts, each measured as HTTP 200 or 400 against the serving endpoint:
+facts only and no tier ask selects it. Facts, each measured as HTTP 200 or 400 against the serving endpoint:
 
 - `max_output`: the proxy lowers `max_tokens`, `max_completion_tokens` or `max_output_tokens` above it to it
   (`ladder.Config.MaxOutput`, `CapTokens` on the anthropic, openai and responses codecs), recorded as a `degraded` loss.
 - `schema_drop`: JSON Schema keywords the model rejects in tool `parameters` (for example `["pattern", "format"]`);
   the openai codec removes them at every depth (`ladder.Config.SchemaDrop`, `openai.Codec.DropSchemaKeywords`) with
   one `dropped` loss per request. Property names under `properties` are kept.
+- `min_effort` / `no_store`: the warm Pi pool's models.json marks levels below `min_effort` unsupported
+  (`thinkingLevelMap`, so Pi clamps up instead of sending effort `none`) and sets `compat.supportsStore: false` for
+  `no_store` chat models (`pi.PoolModelFacts`, `poolModel`).
 
 A request without the field, a model without the fact, or a model without a row is relayed unchanged.
 

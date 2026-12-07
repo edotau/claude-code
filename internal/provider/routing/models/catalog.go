@@ -22,6 +22,8 @@ type ModelMeta struct {
 	Reasoning     bool               `json:"reasoning"`
 	Thinking      route.ThinkingMode `json:"thinking,omitempty"`
 	SchemaDrop    []string           `json:"schema_drop,omitempty"` // tool-schema keywords the endpoint rejects with 400
+	MinEffort     route.Effort       `json:"min_effort,omitempty"`  // lowest reasoning effort accepted; "none" is a 400
+	NoStore       bool               `json:"no_store,omitempty"`    // the chat endpoint rejects the `store` field with 400
 	Aliases       []string           `json:"aliases,omitempty"`
 }
 
@@ -120,6 +122,9 @@ func validateMeta(row ModelMeta) error {
 	}
 	if !row.Thinking.Valid() {
 		return fmt.Errorf("model %q: unknown thinking mode %q", row.ID, row.Thinking)
+	}
+	if row.MinEffort != "" && !row.MinEffort.Valid() {
+		return fmt.Errorf("model %q: unknown min_effort %q", row.ID, row.MinEffort)
 	}
 	if row.ContextWindow < 0 || row.MaxOutput < 0 {
 		return fmt.Errorf("model %q: negative token limit", row.ID)
