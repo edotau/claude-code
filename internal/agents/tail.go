@@ -10,12 +10,14 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
+	"github.com/edotau/claude-code/internal/flow/pattern"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -143,4 +145,32 @@ func streamedText(path string) (string, error) {
 		}
 	}
 	return b.String(), sc.Err()
+}
+
+// fanOutStreamHooks emits JSONL lifecycle events as leaves start, finish, or fail when --format stream is set.
+func fanOutStreamHooks(format string, w io.Writer) pattern.Hooks {
+	if format != "stream" {
+		return pattern.Hooks{}
+	}
+	var mu sync.Mutex
+	emit := func(ev map[string]any) {
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			return
+		}
+		mu.Lock()
+		_, _ = w.Write(append(raw, '\n'))
+		mu.Unlock()
+	}
+	return pattern.Hooks{
+		Before: func(_ context.Context, id ids.DispatchID, b subagents.Brief) {
+			emit(map[string]any{"kind": "leaf_start", "id": id, "goal": b.Goal, "agent": b.Route.Agent, "at": time.Now().UTC()})
+		},
+		After: func(_ context.Context, id ids.DispatchID, o subagents.LeafOutcome) {
+			emit(map[string]any{"kind": "leaf_done", "id": id, "status": o.Status, "tokens": o.Usage.TotalTokens(), "at": time.Now().UTC()})
+		},
+		Error: func(_ context.Context, id ids.DispatchID, e subagents.DispatchError) {
+			emit(map[string]any{"kind": "leaf_error", "id": id, "err_kind": e.Kind, "error": e.Message, "at": time.Now().UTC()})
+		},
+	}
 }

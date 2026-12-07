@@ -47,6 +47,7 @@ func NewVerb(sync verb.Handler, tools ...verb.Verb) verb.Verb {
 var agentsValueFlags = []string{
 	"agent", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
 	"ability", "format", "dir", "workdir", "timeout", "role", "brief", "policy", "collector",
+	"role", "brief", "wave", "mode", "policy", "min-success", "provider-slots", "collector",
 	"parent", "session", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
 	"kind", "holder", "agent-id", "subject", "log", "actor", "status", "owner",
@@ -363,27 +364,33 @@ func (f *abilityFlag) Set(raw string) error {
 }
 
 type dispatchFlags struct {
-	rf         gateway.ResolveFlags
-	agent      string
-	workdir    string
-	role       string
-	briefs     briefFlag
-	policy     string
-	collector  string
-	briefText  string
-	parent     string
-	session    string
-	dispatchID string
-	timeout    time.Duration
-	tools      bool
-	background bool
-	dryRun     bool
-	abilities  abilityFlag
+	rf            gateway.ResolveFlags
+	agent         string
+	workdir       string
+	role          string
+	briefs        briefFlag
+	waves         briefFlag
+	mode          string
+	policy        string
+	minSuccess    int
+	providerSlots string
+	collector     string
+	briefText     string
+	parent        string
+	session       string
+	dispatchID    string
+	timeout       time.Duration
+	tools         bool
+	background    bool
+	dryRun        bool
+	abilities     abilityFlag
 }
 
 const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M]\n" +
 	"       [--runner R] [--tier T] [--effort E] [--pool P] [--fallback M] [--role R]\n" +
-	"       [--brief <file|->]... [--policy fail-fast|collect-all] [--collector D]\n" +
+	"       [--brief <file|->]... [--wave <a,b>]... [--mode fan-out|tournament]\n" +
+	"       [--policy fail-fast|collect-all|best-effort] [--min-success N]\n" +
+	"       [--provider-slots P=N,...] [--collector D]\n" +
 	"       [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
 	"       [--tools=true|false] [--workdir D] [--ability K[=V]]... [--dry-run]\n" +
 	"       [--format text|json|stream] -- <task|->"
@@ -402,9 +409,13 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.rf.Fallback, "fallback", "", "fallback mode (none|pin|agents|all)")
 	fs.StringVar(&df.rf.VaultPath, "vault", "", "vault database path")
 	fs.BoolVar(&df.rf.Direct, "direct", false, "require direct credential exposure")
-	fs.StringVar(&df.role, "role", "", "dispatch role label")
+	fs.StringVar(&df.role, "role", "", "dispatch role label (inherits agents/<role>.md defaults when present)")
 	fs.Var(&df.briefs, "brief", "typed brief (YAML or JSON file, or - for stdin); repeat to fan out and consolidate")
-	fs.StringVar(&df.policy, "policy", "fail-fast", "multi-brief fan-out policy (fail-fast|collect-all)")
+	fs.Var(&df.waves, "wave", "comma-separated brief files for one wave (repeatable; runs waves sequentially)")
+	fs.StringVar(&df.mode, "mode", "fan-out", "multi-brief mode (fan-out|tournament)")
+	fs.StringVar(&df.policy, "policy", "fail-fast", "multi-brief policy (fail-fast|collect-all|best-effort)")
+	fs.IntVar(&df.minSuccess, "min-success", 0, "minimum succeeded leaves required under --policy best-effort")
+	fs.StringVar(&df.providerSlots, "provider-slots", "", "per-provider concurrency caps (e.g. databricks=2,anthropic=4)")
 	fs.StringVar(&df.collector, "collector", "", "clean collector worktree path for multi-brief consolidation")
 	fs.StringVar(&df.parent, "parent", "", "parent dispatch ID (default: CLAUDE_CODE_DISPATCH_ID)")
 	fs.StringVar(&df.session, "session", "", "resume an existing vendor session ID")
@@ -434,7 +445,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 	if code != -1 {
 		return code
 	}
-	if len(df.briefs) >= 2 {
+	if len(df.briefs) >= 2 || len(df.waves) > 0 {
 		return runMultiBriefDispatch(ctx, streams, df)
 	}
 	if code := resolveDispatchTask(&df, pos, streams); code != -1 {

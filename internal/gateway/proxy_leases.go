@@ -33,6 +33,15 @@ func withProxyExtras(
 	if teams, err := team.Load(nil, overlay); err == nil {
 		cfg.Teams = teams
 	}
+	vaultPath := paths.VaultPath()
+	cfg.ReloadWatchPath = vaultPath
+	cfg.ReloadTeams = func() (*team.Teams, error) {
+		ov, _, err := store.GetOverlay("proxy-teams")
+		if err != nil {
+			return nil, err
+		}
+		return team.Load(nil, ov)
+	}
 	if mask, err := daemon.NewMaskServer(MaskSockPath(), lazy); err == nil {
 		cfg.Mask = mask
 	}

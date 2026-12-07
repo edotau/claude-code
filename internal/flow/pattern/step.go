@@ -71,13 +71,15 @@ func union(specs ...subagents.Brief) subagents.Brief {
 	return u
 }
 
-// copyBrief deep-copies every slice and map of a brief, so no two leaves share backing storage.
+// copyBrief deep-copies every non-empty slice and map of a brief, so no two leaves share backing storage.
 func copyBrief(b subagents.Brief) subagents.Brief {
 	b.Owns = slices.Clone(b.Owns)
 	b.Context = slices.Clone(b.Context)
 	b.RuledOut = slices.Clone(b.RuledOut)
 	b.Recall = slices.Clone(b.Recall)
-	b.Route.Env = maps.Clone(b.Route.Env)
+	if len(b.Route.Env) > 0 {
+		b.Route.Env = maps.Clone(b.Route.Env)
+	}
 	b.Input = bytes.Clone(b.Input)
 	return b
 }
@@ -91,6 +93,24 @@ func clone[T any](v T) (T, error) {
 	}
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return out, fmt.Errorf("pattern: copy input: %w", err)
+	}
+	return out, nil
+}
+
+// cloneN marshals v once and decodes n independent deep copies, avoiding n-1 redundant json.Marshal passes.
+func cloneN[T any](v T, n int) ([]T, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, fmt.Errorf("pattern: copy input: %w", err)
+	}
+	out := make([]T, n)
+	if bytes.Equal(raw, []byte("{}")) {
+		return out, nil
+	}
+	for i := range out {
+		if err := json.Unmarshal(raw, &out[i]); err != nil {
+			return nil, fmt.Errorf("pattern: copy input: %w", err)
+		}
 	}
 	return out, nil
 }

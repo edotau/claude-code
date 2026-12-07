@@ -40,8 +40,8 @@ func (s *Server) Health(ctx context.Context) Health {
 	if !s.started.IsZero() {
 		h.UptimeS = int64(time.Since(s.started).Seconds())
 	}
-	if s.cfg.Teams != nil {
-		h.Teams = s.cfg.Teams.Count()
+	if t := s.teams(); t != nil {
+		h.Teams = t.Count()
 	}
 	if s.cfg.Mask != nil {
 		h.MaskSock = s.cfg.Mask.Path()

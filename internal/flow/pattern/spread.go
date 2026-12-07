@@ -18,7 +18,8 @@ type Policy string
 // Policies; the zero value is FailFast.
 const (
 	FailFast   Policy = "fail-fast"   // the first failed member cancels its siblings
-	CollectAll Policy = "collect-all" // every member runs to its end
+	CollectAll Policy = "collect-all" // every member runs to its end; any failure marks the fan-out partial
+	BestEffort Policy = "best-effort" // every member runs; succeeds/partial when at least MinSuccess (default 1) deliver
 )
 
 // Part is one member as the consolidator sees it; Rerun dispatches the member again on a new base.
@@ -32,6 +33,8 @@ type Part struct {
 // Options shape a fan-out.
 type Options[Out any] struct {
 	Policy Policy
+	// MinSuccess sets the quorum of non-failed members required under BestEffort (default 1 when <= 0).
+	MinSuccess int
 	// Merge folds two members' outputs in plan order; an error is a conflict and fails the fan-out, never an overwrite.
 	Merge func(a, b Out) (Out, error)
 	// Consolidate runs once after the merge when set, with one Part per member in plan order.
@@ -69,7 +72,7 @@ func FanOut[In, Out any](r *Runner, opts Options[Out], steps ...Step[In, Out]) (
 	if opts.Policy == "" {
 		opts.Policy = FailFast
 	}
-	if opts.Policy != FailFast && opts.Policy != CollectAll {
+	if opts.Policy != FailFast && opts.Policy != CollectAll && opts.Policy != BestEffort {
 		return nil, fmt.Errorf("pattern: unknown fan-out policy %q", opts.Policy)
 	}
 	if len(steps) > 1 && opts.Merge == nil {
@@ -105,8 +108,17 @@ func (f *fanOut[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], er
 		return Result[Out]{Status: status.ResultFailed}, err
 	}
 	res := gather(results, errs)
+	if f.opts.Policy == BestEffort {
+		quorum := max(1, f.opts.MinSuccess)
+		if countDelivered(results, errs) < quorum {
+			res.Status = status.ResultFailed
+		}
+	}
 	if err := errors.Join(errs...); errors.Is(err, ErrStopped) {
 		return res, ErrStopped
+	}
+	if res.Status == status.ResultFailed && f.opts.Policy == BestEffort {
+		return res, nil
 	}
 	if res.Output, err = f.merge(results, errs); err != nil {
 		res.Status = status.ResultFailed
@@ -133,13 +145,9 @@ func (f *fanOut[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], er
 
 // spread runs every member on its own deep copy of the input; results land by index, never by arrival.
 func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, input In) ([]Result[Out], []error, error) {
-	inputs := make([]In, len(f.steps)) // copied before any member starts, so a failed copy launches nothing
-	for i := range inputs {
-		in, err := clone(input)
-		if err != nil {
-			return nil, nil, err
-		}
-		inputs[i] = in
+	inputs, err := cloneN(input, len(f.steps)) // marshaled once before any member starts
+	if err != nil {
+		return nil, nil, err
 	}
 	results := make([]Result[Out], len(f.steps))
 	errs := make([]error, len(f.steps))

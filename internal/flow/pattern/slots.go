@@ -10,6 +10,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
@@ -17,6 +18,7 @@ import (
 const (
 	DefaultSlots    = 4
 	DefaultSlotWait = 15 * time.Minute
+	DefaultCooldown = 2 * time.Second
 )
 
 // stampLayout is the UTC stamp of ids.DispatchID ("<stamp>-<agent>"), as internal/agents mints it.
@@ -41,15 +43,22 @@ type Hooks struct {
 	Error  func(ctx context.Context, id ids.DispatchID, e subagents.DispatchError)
 }
 
+// SpilloverFunc selects a fallback route when a leaf fails with rate-limit, quota, or transient errors.
+type SpilloverFunc func(ctx context.Context, failed route.Overlay, kind status.ErrorKind) (route.Overlay, bool)
+
 // Config is what the cli layer wires in; this package imports no launcher.
 type Config struct {
-	Slots     int           // leaves running at once in this process; DefaultSlots when zero
-	SlotWait  time.Duration // how long a leaf waits for a slot; DefaultSlotWait when zero
-	Hooks     Hooks
-	Launch    LaunchFunc
-	Lease     LeaseFunc
-	Diff      DiffFunc
-	CheckOwns OwnsFunc
+	Slots         int            // leaves running at once in this process; DefaultSlots when zero
+	SlotWait      time.Duration  // how long a leaf waits for a slot; DefaultSlotWait when zero
+	ProviderSlots map[string]int // optional per-"provider/profile" or per-"provider" concurrency caps
+	Spillover     SpilloverFunc  // optional fallback route selector on rate-limit/quota/transient failures
+	Cooldown      time.Duration  // pause before spillover retry; DefaultCooldown when zero, negative disables wait
+	MaxSpillovers int            // spillover retries per leaf when Spillover is set (default 1 when <= 0)
+	Hooks         Hooks
+	Launch        LaunchFunc
+	Lease         LeaseFunc
+	Diff          DiffFunc
+	CheckOwns     OwnsFunc
 }
 
 // ErrStopped is returned by a step that the runner's Stop ended or refused to start.
@@ -67,8 +76,9 @@ func (e *SlotTimeoutError) Error() string {
 
 // Runner is the one process limiter and stop switch; build it once per process with New and pass it in.
 type Runner struct {
-	cfg   Config
-	slots chan int // free slot numbers; only a running leaf holds one, never a coordinator
+	cfg         Config
+	slots       chan int                 // free slot numbers; only a running leaf holds one, never a coordinator
+	providerSem map[string]chan struct{} // optional per-provider/profile concurrency semaphores
 	// halt is the stop channel (halt.Done()); a context so a leaf's own context can follow it without a watcher.
 	halt       context.Context
 	cancelHalt context.CancelFunc
@@ -77,6 +87,11 @@ type Runner struct {
 	stopped    bool
 	running    []ids.DispatchID // running[i] is written only by the holder of slot i, under mu
 	last       time.Time        // last minted stamp, so two leaves never share an id
+}
+
+type slotLease struct {
+	index int
+	sem   chan struct{}
 }
 
 // New checks the wired functions and builds the runner.
@@ -94,6 +109,14 @@ func New(cfg Config) (*Runner, error) {
 		cfg.SlotWait = DefaultSlotWait
 	}
 	r := &Runner{cfg: cfg, slots: make(chan int, cfg.Slots), running: make([]ids.DispatchID, cfg.Slots)}
+	if len(cfg.ProviderSlots) > 0 {
+		r.providerSem = make(map[string]chan struct{}, len(cfg.ProviderSlots))
+		for k, cap := range cfg.ProviderSlots {
+			if cap > 0 {
+				r.providerSem[k] = make(chan struct{}, cap)
+			}
+		}
+	}
 	r.halt, r.cancelHalt = context.WithCancel(context.Background())
 	for i := range cfg.Slots {
 		r.slots <- i
@@ -119,37 +142,114 @@ func (r *Runner) Stop() []ids.DispatchID {
 	return out
 }
 
-// acquire takes a slot for id; the stop check and the WaitGroup add share mu, so no Add follows Stop's Wait.
-func (r *Runner) acquire(ctx context.Context, id ids.DispatchID) (int, error) {
+func (r *Runner) semFor(ov route.Overlay) chan struct{} {
+	if len(r.providerSem) == 0 || ov.Provider == "" {
+		return nil
+	}
+	if ov.Profile != "" {
+		if sem, ok := r.providerSem[string(ov.Provider)+"/"+string(ov.Profile)]; ok {
+			return sem
+		}
+	}
+	return r.providerSem[string(ov.Provider)]
+}
+
+// acquire takes a global slot (and provider semaphore when configured) for id, taking a non-blocking fast path
+// before allocating a SlotWait timer when a slot is immediately free.
+func (r *Runner) acquire(ctx context.Context, id ids.DispatchID, ov route.Overlay) (slotLease, error) {
+	if r.halted() {
+		return slotLease{}, ErrStopped
+	}
+	sem := r.semFor(ov)
+	if sem == nil {
+		select {
+		case i := <-r.slots:
+			return r.claimSlot(i, id, nil)
+		default:
+		}
+	}
 	t := time.NewTimer(r.cfg.SlotWait)
 	defer t.Stop()
+	if sem != nil {
+		if err := r.acquireSem(ctx, id, t, sem); err != nil {
+			return slotLease{}, err
+		}
+	}
 	select {
 	case i := <-r.slots:
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		if r.stopped {
-			r.slots <- i
-			return -1, ErrStopped
-		}
-		r.running[i] = id
-		r.wg.Add(1)
-		return i, nil
+		return r.claimSlot(i, id, sem)
 	case <-r.halt.Done():
-		return -1, ErrStopped
+		releaseSem(sem)
+		return slotLease{}, ErrStopped
 	case <-ctx.Done():
-		return -1, ctx.Err()
+		releaseSem(sem)
+		return slotLease{}, ctx.Err()
 	case <-t.C:
-		return -1, &SlotTimeoutError{ID: id, Wait: r.cfg.SlotWait}
+		releaseSem(sem)
+		return slotLease{}, &SlotTimeoutError{ID: id, Wait: r.cfg.SlotWait}
 	}
 }
 
-// release frees slot i.
-func (r *Runner) release(i int) {
+func (r *Runner) claimSlot(i int, id ids.DispatchID, sem chan struct{}) (slotLease, error) {
 	r.mu.Lock()
-	r.running[i] = ""
+	defer r.mu.Unlock()
+	if r.stopped {
+		r.slots <- i
+		releaseSem(sem)
+		return slotLease{}, ErrStopped
+	}
+	r.running[i] = id
+	r.wg.Add(1)
+	return slotLease{index: i, sem: sem}, nil
+}
+
+func (r *Runner) acquireSem(ctx context.Context, id ids.DispatchID, t *time.Timer, sem chan struct{}) error {
+	select {
+	case sem <- struct{}{}:
+		return nil
+	case <-r.halt.Done():
+		return ErrStopped
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return &SlotTimeoutError{ID: id, Wait: r.cfg.SlotWait}
+	}
+}
+
+func releaseSem(sem chan struct{}) {
+	if sem != nil {
+		<-sem
+	}
+}
+
+// release frees lease's global slot and optional provider semaphore.
+func (r *Runner) release(lease slotLease) {
+	r.mu.Lock()
+	r.running[lease.index] = ""
 	r.mu.Unlock()
-	r.slots <- i
+	r.slots <- lease.index
+	releaseSem(lease.sem)
 	r.wg.Done()
+}
+
+func (r *Runner) waitCooldown(ctx context.Context) error {
+	d := r.cfg.Cooldown
+	if d < 0 {
+		return nil
+	}
+	if d == 0 {
+		d = DefaultCooldown
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-r.halt.Done():
+		return ErrStopped
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // halted reports that Stop ran.

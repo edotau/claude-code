@@ -1,0 +1,28 @@
+package subagents
+
+import (
+	"testing"
+
+	"github.com/edotau/claude-code/internal/core/route"
+)
+
+func TestRosterValidateAndApplyDefaults(t *testing.T) {
+	entry := RosterEntry{
+		Name: "claude", Description: "General worker", Model: "sonnet",
+		Provider: "databricks", Pool: "databricks", MaxTurns: 250, ReadOnly: true,
+	}
+	if probs := entry.Validate(); len(probs) != 0 {
+		t.Fatalf("Validate = %v, want empty", probs)
+	}
+	var b Brief
+	entry.ApplyDefaults(&b)
+	if b.Route.Agent != route.AgentClaude || b.Route.Model != "sonnet" || b.Route.Provider != "databricks" ||
+		b.Route.Pool != "databricks" || !b.ReadOnly {
+		t.Fatalf("ApplyDefaults = %+v", b)
+	}
+	explicit := Brief{Route: route.Overlay{Model: "opus"}, Owns: []string{"a.go"}}
+	entry.ApplyDefaults(&explicit)
+	if explicit.Route.Model != "opus" || explicit.ReadOnly {
+		t.Fatalf("ApplyDefaults overwrote explicit caller fields: %+v", explicit)
+	}
+}

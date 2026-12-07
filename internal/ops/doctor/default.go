@@ -49,6 +49,7 @@ func Default(o Options) []Check {
 	}
 	return []Check{
 		configuredPaths(o),
+		Config(o.ConfigDir),
 		Vault(o.VaultPath),
 		Credentials(o.LoginStatePath, o.Now),
 		Codegraph(o.RepoRoot, o.StateDir, o.Now),

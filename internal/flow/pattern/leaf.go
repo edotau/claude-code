@@ -1,7 +1,6 @@
 package pattern
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,7 +42,7 @@ func (l *leaf[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], erro
 	if err != nil {
 		return failed[Out](brief.ID, status.ErrUsage, err), err
 	}
-	slot, err := l.r.acquire(ctx, brief.ID)
+	slot, err := l.r.acquire(ctx, brief.ID, brief.Route)
 	if err != nil {
 		res := failed[Out](brief.ID, kindOf(err, status.ErrFatal), err)
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -108,14 +107,41 @@ func leafContext(parent context.Context, deadline time.Duration) (context.Contex
 	return context.WithCancel(parent)
 }
 
-// attempt leases, launches, decodes and diffs; a stopped runner discards whatever the leaf produced.
+// attempt leases, launches, decodes and diffs, retrying on a Spillover route after Cooldown on 429/quota/transient.
 func (l *leaf[In, Out]) attempt(ctx context.Context, brief subagents.Brief) Result[Out] {
+	maxTries := 0
+	if l.r.cfg.Spillover != nil {
+		maxTries = max(1, l.r.cfg.MaxSpillovers)
+	}
+	for try := 0; ; try++ {
+		res := l.attemptOnce(ctx, brief)
+		if res.Status != status.ResultFailed || l.r.halted() || try >= maxTries || res.Err == nil || !isSpilloverKind(res.Err.Kind) {
+			return res
+		}
+		next, ok := l.r.cfg.Spillover(ctx, brief.Route, res.Err.Kind)
+		if !ok {
+			return res
+		}
+		if err := l.r.waitCooldown(ctx); err != nil {
+			return failed[Out](brief.ID, kindOf(err, status.ErrCanceled), err)
+		}
+		brief.Route = next
+	}
+}
+
+func isSpilloverKind(k status.ErrorKind) bool {
+	return k == status.ErrRateLimit || k == status.ErrQuota || k == status.ErrTransient
+}
+
+func (l *leaf[In, Out]) attemptOnce(ctx context.Context, brief subagents.Brief) Result[Out] {
 	dir, release, err := l.workdir(ctx, brief)
 	if err != nil {
 		return failed[Out](brief.ID, kindOf(err, status.ErrFatal), fmt.Errorf("lease %s: %w", brief.Base, err))
 	}
-	defer release()
-	c, err := l.r.cfg.Launch(ctx, copyBrief(brief), dir, bytes.Clone(l.schema))
+	if release != nil {
+		defer release()
+	}
+	c, err := l.r.cfg.Launch(ctx, copyBrief(brief), dir, l.schema)
 	switch {
 	case l.r.halted():
 		return failed[Out](brief.ID, status.ErrCanceled, ErrStopped)
@@ -143,14 +169,11 @@ func (l *leaf[In, Out]) attempt(ctx context.Context, brief subagents.Brief) Resu
 // workdir leases a detached worktree at Base for a leaf that writes; a read-only leaf or one without Base gets none.
 func (l *leaf[In, Out]) workdir(ctx context.Context, brief subagents.Brief) (string, func(), error) {
 	if brief.ReadOnly || brief.Base == "" {
-		return "", func() {}, nil
+		return "", nil, nil
 	}
 	dir, release, err := l.r.cfg.Lease(ctx, brief.Base)
 	if err != nil {
 		return "", nil, err
-	}
-	if release == nil {
-		release = func() {}
 	}
 	return dir, release, nil
 }

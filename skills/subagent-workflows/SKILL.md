@@ -66,11 +66,14 @@ Every request that reaches dispatch runs these four in order. Go computes what i
 | Plan waves | plan task lines (`claude-code plan ready <plan>`) | steps are known up front |
 | Typed workflow | `SKILL.md` stages or `internal/flow/workflow` | `Sequential`/`Parallel`/`DAG` + `loop:` + `fan_out` |
 
-Use `claude-code workflow builtins|inspect|run|eval <skill> [--var k=v] [--parallel-policy all|fail_fast|best_effort]
-[--concurrency N] [--format stream --text-only --buffer-size N --flush-interval D] [--timeout D] [--auto-memory]
-[--session ID]` (Go builtins: `graph.*`, `lane.*`, `plan.*`, `review.*`; tools: `web.*`, `memory.*`, `browser.*`,
-`analyze.*`; shared `memo.Store` + COW `WorkingMemory`), and `claude-code agents tail [-f] [--text-only] [--tools] <id>`
-for live logs.
+Use `claude-code agents dispatch [--brief <f>]... [--wave <a,b>]... [--mode fan-out|tournament]
+[--policy fail-fast|collect-all|best-effort] [--min-success N] [--provider-slots databricks=2] [--role <name>]
+[--format text|json|stream]` for typed Go fan-out, multi-wave, quorum, and tournament runs (with automatic roster
+defaults and single-pass consolidation), `claude-code workflow builtins|inspect|run|eval <skill> [--var k=v]
+[--parallel-policy all|fail_fast|best_effort] [--concurrency N] [--format stream --text-only --buffer-size N
+--flush-interval D] [--timeout D] [--auto-memory] [--session ID]` (Go builtins: `graph.*`, `lane.*`, `plan.*`,
+`review.*`; tools: `web.*`, `memory.*`, `browser.*`, `analyze.*`; shared `memo.Store` + COW `WorkingMemory`), and
+`claude-code agents tail [-f] [--text-only] [--tools] <id>` for live logs.
 
 ## Leaf types
 
@@ -119,6 +122,12 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
   `kind: fan_out` step runs up to `max_parallel` workers (default 5), verifies disjoint `owns`/workdirs before starting,
   and isolates working memory per slice via COW `SessionForker`. Right-size `--tier`, batch small read-only asks, and
   prefer `--parallel-policy fail_fast` when one failure invalidates siblings ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency)).
+- **Databricks arm / pool / models:** whenever the prompt names the Databricks arm, Databricks pool, or Databricks
+  models (or for standing subagent fan-out in a first-party session), dispatch via
+  `claude-code agents dispatch --pool databricks` (not bare `Agent` leaves) so every leaf uses a model served on
+  Databricks `/serving-endpoints` (never AI Gateway or first-party pins). Confirm the resolved serving-endpoint model
+  with `claude-code gateway resolve <agent> --pool databricks` and cap workspace fan-out with
+  `--provider-slots databricks=2` when launching wide waves.
 - **One lane per task:** each writing leaf works in its own linked worktree (`rules/workflow-tree.md` → Worktree
   Lanes). Reviewers come from a model family other than the author's: `claude-code review run`.
 - **Owner layer:** a contract (`internal/dispatch/contract`) records the unit, its owned paths, limits and holders;

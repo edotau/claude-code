@@ -60,7 +60,22 @@ func (r *execution) fanOut(ctx context.Context, st skilldoc.Stage) StageReport {
 		}
 		return rep, nil
 	})
-	return summarizeFanOut(st.Key, results)
+	res := summarizeFanOut(st.Key, results)
+	if !st.ReadOnly && r.engine.Consolidate != nil && res.Status == status.WorkPassed {
+		c, err := r.engine.Consolidate(ctx, st, items, results)
+		if err != nil {
+			res.Status = status.WorkFailed
+			res.Error = "consolidate " + st.Key + ": " + err.Error()
+			res.Cause = fmt.Errorf("consolidate %s: %w", st.Key, err)
+			return res
+		}
+		res.Consolidation = c
+		if c != nil && c.Status == status.ResultFailed {
+			res.Status = status.WorkFailed
+			res.Error = "consolidation failed for " + st.Key
+		}
+	}
+	return res
 }
 
 func summarizeFanOut(key string, results []StageReport) StageReport {

@@ -53,26 +53,28 @@ type Engine struct {
 	Builtins       map[string]Handler
 	Gate           Handler
 	PostOrder      func(context.Context, skilldoc.Stage, Vars) ([]Slice, error)
+	Consolidate    func(context.Context, skilldoc.Stage, []Slice, []StageReport) (*subagents.Consolidation, error)
 	Check          func(context.Context, skilldoc.Stage, any) ([]subagents.Check, error)
 	Template       func(context.Context, skilldoc.Stage, Vars) (string, error)
 }
 
 // StageReport preserves every fan-out member and every not-run placeholder in declaration order.
 type StageReport struct {
-	Key         string                `json:"key"`
-	Status      status.WorkStatus     `json:"status"`
-	Model       string                `json:"model,omitempty"`
-	DurationMS  float64               `json:"duration_ms,omitempty"`
-	Output      any                   `json:"output,omitempty"`
-	Completion  *subagents.Completion `json:"completion,omitempty"`
-	Checks      []subagents.Check     `json:"checks,omitempty"`
-	LimitsHit   []meter.LimitEval     `json:"limits_hit,omitempty"` // report-only limits the dispatch reached; nothing is cut off
-	Workers     []StageReport         `json:"workers,omitempty"`
-	Included    *RunReport            `json:"included,omitempty"`
-	NotRun      bool                  `json:"not_run,omitempty"`
-	Placeholder string                `json:"placeholder,omitempty"`
-	Error       string                `json:"error,omitempty"`
-	Cause       error                 `json:"-"`
+	Key           string                   `json:"key"`
+	Status        status.WorkStatus        `json:"status"`
+	Model         string                   `json:"model,omitempty"`
+	DurationMS    float64                  `json:"duration_ms,omitempty"`
+	Output        any                      `json:"output,omitempty"`
+	Completion    *subagents.Completion    `json:"completion,omitempty"`
+	Checks        []subagents.Check        `json:"checks,omitempty"`
+	LimitsHit     []meter.LimitEval        `json:"limits_hit,omitempty"` // report-only limits the dispatch reached; nothing is cut off
+	Workers       []StageReport            `json:"workers,omitempty"`
+	Consolidation *subagents.Consolidation `json:"consolidation,omitempty"`
+	Included      *RunReport               `json:"included,omitempty"`
+	NotRun        bool                     `json:"not_run,omitempty"`
+	Placeholder   string                   `json:"placeholder,omitempty"`
+	Error         string                   `json:"error,omitempty"`
+	Cause         error                    `json:"-"`
 }
 
 // RunReport distinguishes a completed workflow with placeholders from a fully judged success.

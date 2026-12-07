@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
+	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -71,27 +73,41 @@ func runMultiBriefDispatch(ctx context.Context, streams verb.IO, df dispatchFlag
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
 	}
+	mode := cmp.Or(strings.TrimSpace(df.mode), "fan-out")
+	if mode != "fan-out" && mode != "tournament" {
+		fmt.Fprintf(streams.Err, "claude-code agents dispatch: invalid --mode %q (want fan-out|tournament)\n", mode)
+		return verb.ExitUsage
+	}
+	provSlots, err := parseProviderSlots(df.providerSlots)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
+		return verb.ExitUsage
+	}
 	workdir, err := resolveDispatchWorkdir(df.workdir)
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
-	briefs, err := loadBriefs(df.briefs, workdir, streams)
+	waveGroups, flat, err := loadMultiBriefGroups(df, workdir, streams)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
 	}
-	if err := checkBriefOwns(briefs); err != nil {
-		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
-		return verb.ExitUsage
+	if mode != "tournament" {
+		for i, group := range waveGroups {
+			if err := checkBriefOwns(group); err != nil {
+				fmt.Fprintf(streams.Err, "claude-code agents dispatch: wave %d: %v\n", i, err)
+				return verb.ExitUsage
+			}
+		}
 	}
-	repoRoot, base, beforeDirty, err := resolveFanOutBase(ctx, workdir, briefs, streams.Err)
+	repoRoot, base, beforeDirty, err := resolveFanOutBase(ctx, workdir, flat, streams.Err)
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
 	if df.dryRun {
-		return renderFanOutDryRun(ctx, streams, df, policy, base, briefs)
+		return renderFanOutDryRun(ctx, streams, df, policy, base, flat)
 	}
-	return execFanOut(ctx, streams, df, policy, repoRoot, workdir, base, beforeDirty, briefs)
+	return execMultiBrief(ctx, streams, df, mode, policy, provSlots, repoRoot, workdir, base, beforeDirty, waveGroups, flat)
 }
 
 func parseFanOutPolicy(raw string) (pattern.Policy, error) {
@@ -100,8 +116,79 @@ func parseFanOutPolicy(raw string) (pattern.Policy, error) {
 		return pattern.FailFast, nil
 	case pattern.CollectAll:
 		return pattern.CollectAll, nil
+	case pattern.BestEffort:
+		return pattern.BestEffort, nil
 	default:
-		return "", fmt.Errorf("invalid --policy %q (want fail-fast|collect-all)", raw)
+		return "", fmt.Errorf("invalid --policy %q (want fail-fast|collect-all|best-effort)", raw)
+	}
+}
+
+func parseProviderSlots(raw string) (map[string]int, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	out := map[string]int{}
+	for pair := range strings.SplitSeq(raw, ",") {
+		k, v, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		v = strings.TrimSpace(v)
+		var n int
+		if _, err := fmt.Sscanf(v, "%d", &n); !ok || strings.TrimSpace(k) == "" || err != nil || n <= 0 || fmt.Sprintf("%d", n) != v {
+			return nil, fmt.Errorf("invalid --provider-slots entry %q (want provider=N)", pair)
+		}
+		out[strings.TrimSpace(k)] = n
+	}
+	return out, nil
+}
+
+func loadMultiBriefGroups(df dispatchFlags, workdir string, streams verb.IO) ([][]subagents.Brief, []subagents.Brief, error) {
+	roster := lookupRosterRole(df.role)
+	if len(df.waves) > 0 {
+		groups := make([][]subagents.Brief, len(df.waves))
+		var flat []subagents.Brief
+		for i, raw := range df.waves {
+			var pathsList []string
+			for p := range strings.SplitSeq(raw, ",") {
+				if s := strings.TrimSpace(p); s != "" {
+					pathsList = append(pathsList, s)
+				}
+			}
+			g, err := loadBriefs(pathsList, workdir, streams)
+			if err != nil {
+				return nil, nil, err
+			}
+			applyRosterGroup(roster, g)
+			groups[i] = g
+			flat = append(flat, g...)
+		}
+		return groups, flat, nil
+	}
+	g, err := loadBriefs(df.briefs, workdir, streams)
+	if err != nil {
+		return nil, nil, err
+	}
+	applyRosterGroup(roster, g)
+	return [][]subagents.Brief{g}, g, nil
+}
+
+func lookupRosterRole(role string) *subagents.RosterEntry {
+	if strings.TrimSpace(role) == "" {
+		return nil
+	}
+	entries, _ := skilldoc.LoadRoster(filepath.Join(paths.ConfigDir(), "agents"))
+	for i := range entries {
+		if strings.EqualFold(entries[i].Name, strings.TrimSpace(role)) {
+			return &entries[i]
+		}
+	}
+	return nil
+}
+
+func applyRosterGroup(entry *subagents.RosterEntry, briefs []subagents.Brief) {
+	if entry == nil {
+		return
+	}
+	for i := range briefs {
+		entry.ApplyDefaults(&briefs[i])
 	}
 }
 
@@ -204,47 +291,89 @@ func renderFanOutDryRun(
 	return code
 }
 
-func execFanOut(
-	ctx context.Context, streams verb.IO, df dispatchFlags, policy pattern.Policy,
-	repoRoot, workdir, base string, beforeDirty []string, briefs []subagents.Brief,
+func execMultiBrief(
+	ctx context.Context, streams verb.IO, df dispatchFlags, mode string, policy pattern.Policy,
+	provSlots map[string]int, repoRoot, workdir, base string, beforeDirty []string,
+	waveGroups [][]subagents.Brief, flat []subagents.Brief,
 ) int {
 	reg, closeReg, err := NewDriverRegistry()
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
 	defer closeReg()
-	mgr, err := newFanOutPool(repoRoot, len(briefs))
+	mgr, err := newFanOutPool(repoRoot, len(flat))
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
 	runner, err := pattern.New(pattern.Config{
-		Launch:    fanOutLauncher(reg, df, workdir),
-		Lease:     fanOutLeaser(mgr),
-		Diff:      gitx.DiffSince,
-		CheckOwns: checkBriefOwns,
+		ProviderSlots: provSlots,
+		Hooks:         fanOutStreamHooks(df.rf.Format, streams.Out),
+		Launch:        fanOutLauncher(reg, df, workdir),
+		Lease:         fanOutLeaser(mgr),
+		Diff:          gitx.DiffSince,
+		CheckOwns:     checkBriefOwns,
 	})
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
-	steps := make([]pattern.Step[struct{}, subagents.Handback], len(briefs))
-	for i, b := range briefs {
-		steps[i] = pattern.Leaf[struct{}, subagents.Handback](runner, b)
-	}
-	opts := pattern.Options[subagents.Handback]{Policy: policy, Merge: mergeHandbacks}
-	if anyWritable(briefs) {
-		opts.Consolidate = fanOutConsolidator(mgr, df.collector, base)
-	}
-	fan, err := pattern.FanOut(runner, opts, steps...)
-	if err != nil {
-		return verb.FailRuntime(streams, "agents dispatch", err)
-	}
-	res, runErr := fan.Run(ctx, pattern.Brief[struct{}]{Brief: subagents.Brief{Base: base}})
+	res, runErr := runPatternMode(ctx, runner, mgr, df, mode, policy, repoRoot, base, waveGroups, flat)
 	report := fanOutReport{
 		Status: res.Status, Policy: policy, Base: base, Output: res.Output,
 		Leaves: res.Leaves, Consolidation: res.Consolidation, Error: res.Err,
 		CheckoutDrift: checkoutDrift(ctx, repoRoot, beforeDirty),
 	}
 	return writeFanOutReport(streams, df.rf.Format, report, runErr)
+}
+
+func runPatternMode(
+	ctx context.Context, runner *pattern.Runner, mgr *pool.Manager, df dispatchFlags,
+	mode string, policy pattern.Policy, repoRoot, base string,
+	waveGroups [][]subagents.Brief, flat []subagents.Brief,
+) (pattern.Result[subagents.Handback], error) {
+	if mode == "tournament" {
+		step, err := pattern.Tournament(runner, pattern.TournamentOptions[subagents.Handback]{}, leafHandbackSteps(runner, flat)...)
+		if err != nil {
+			return pattern.Result[subagents.Handback]{Status: status.ResultFailed}, err
+		}
+		return step.Run(ctx, pattern.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+	}
+	opts := pattern.Options[subagents.Handback]{Policy: policy, MinSuccess: df.minSuccess, Merge: mergeHandbacks}
+	if anyWritable(flat) {
+		opts.Consolidate = fanOutConsolidator(mgr, df.collector, base)
+	}
+	if len(waveGroups) == 1 {
+		steps := leafHandbackSteps(runner, waveGroups[0])
+		fan, err := pattern.FanOut(runner, opts, steps...)
+		if err != nil {
+			return pattern.Result[subagents.Handback]{Status: status.ResultFailed}, err
+		}
+		return fan.Run(ctx, pattern.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+	}
+	waves := make([]pattern.Wave[subagents.Handback], len(waveGroups))
+	for i, g := range waveGroups {
+		waves[i] = pattern.Wave[subagents.Handback]{Name: fmt.Sprintf("wave-%d", i+1), Steps: leafHandbackSteps(runner, g)}
+	}
+	wstep, err := pattern.Waves(runner, pattern.WaveOptions[subagents.Handback]{
+		FanOut: opts,
+		NextBase: func(ctx context.Context, _ int, _ pattern.Result[subagents.Handback]) (string, error) {
+			if repoRoot == "" {
+				return "", nil
+			}
+			return gitx.RevParse(ctx, repoRoot, "HEAD^{commit}")
+		},
+	}, waves...)
+	if err != nil {
+		return pattern.Result[subagents.Handback]{Status: status.ResultFailed}, err
+	}
+	return wstep.Run(ctx, pattern.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+}
+
+func leafHandbackSteps(runner *pattern.Runner, briefs []subagents.Brief) []pattern.Step[subagents.Handback, subagents.Handback] {
+	steps := make([]pattern.Step[subagents.Handback, subagents.Handback], len(briefs))
+	for i, b := range briefs {
+		steps[i] = pattern.Leaf[subagents.Handback, subagents.Handback](runner, b)
+	}
+	return steps
 }
 
 func newFanOutPool(repoRoot string, count int) (*pool.Manager, error) {

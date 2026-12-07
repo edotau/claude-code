@@ -1,0 +1,66 @@
+package subagents
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/route"
+)
+
+// RosterEntry is the typed frontmatter contract of one agents/<name>.md roster definition.
+type RosterEntry struct {
+	Name        string   `yaml:"name" json:"name"`
+	Description string   `yaml:"description" json:"description"`
+	Color       string   `yaml:"color" json:"color,omitempty"`
+	Tools       []string `yaml:"tools" json:"tools,omitempty"`
+	Uses        []string `yaml:"uses" json:"uses,omitempty"`
+	Model       string   `yaml:"model" json:"model,omitempty"`
+	Provider    string   `yaml:"provider" json:"provider,omitempty"`
+	Pool        string   `yaml:"pool" json:"pool,omitempty"`
+	MaxTurns    int      `yaml:"maxTurns" json:"max_turns,omitempty"`
+	MaxParallel int      `yaml:"maxParallel" json:"max_parallel,omitempty"`
+	ReadOnly    bool     `yaml:"readOnly" json:"read_only,omitempty"`
+	Path        string   `yaml:"-" json:"path,omitempty"`
+}
+
+// Validate checks a roster entry's required fields and typed bounds, returning human-readable problems.
+func (r RosterEntry) Validate() []string {
+	var problems []string
+	if strings.TrimSpace(r.Name) == "" {
+		problems = append(problems, "missing name")
+	}
+	if strings.TrimSpace(r.Description) == "" {
+		problems = append(problems, "missing description")
+	}
+	if r.MaxTurns < 0 {
+		problems = append(problems, fmt.Sprintf("negative maxTurns (%d)", r.MaxTurns))
+	}
+	if r.MaxParallel < 0 {
+		problems = append(problems, fmt.Sprintf("negative maxParallel (%d)", r.MaxParallel))
+	}
+	return problems
+}
+
+// ApplyDefaults copies unset typed defaults from the roster entry onto b without overwriting caller-set fields.
+func (r RosterEntry) ApplyDefaults(b *Brief) {
+	if b == nil {
+		return
+	}
+	if b.Route.Agent == "" {
+		if ag := route.AgentID(strings.ToLower(strings.TrimSpace(r.Name))); ag.Valid() {
+			b.Route.Agent = ag
+		}
+	}
+	if b.Route.Model == "" && r.Model != "" {
+		b.Route.Model = route.ModelID(r.Model)
+	}
+	if b.Route.Provider == "" && r.Provider != "" {
+		b.Route.Provider = route.ProviderID(r.Provider)
+	}
+	if b.Route.Pool == "" && r.Pool != "" {
+		b.Route.Pool = route.Pool(r.Pool)
+	}
+	if r.ReadOnly && len(b.Owns) == 0 {
+		b.ReadOnly = true
+	}
+}

@@ -38,9 +38,11 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
 - Work that must run on another provider than the host's goes through `agents dispatch`: from Bash with
   `--background`, or through a roster agent that relays it (`agents/claude.md` → Relay Dispatch; the four wrappers
   always dispatch). Name the pool, provider or profile in the request and the agent passes it as a flag.
-- Owner default (2026-12-07): fan-out leaves run on Databricks models. In a session whose provider is not
-  Databricks, fan out with `agents dispatch --pool databricks` or have the `claude` agent relay; an in-context leaf
-  there runs on the host's provider.
+- Owner default (2026-12-07): fan-out leaves—and any dispatch when the Databricks arm, Databricks pool, or
+  Databricks models are requested—must use Databricks serving-endpoint models (`/serving-endpoints` only, never AI
+  Gateway or first-party pins). Pass `agents dispatch --pool databricks` (or have the `claude` agent relay); an
+  in-context leaf in a non-Databricks session runs on the host's provider. Preview the served model id with
+  `claude-code gateway resolve <agent> --pool databricks`.
 - To see what ran: `claude-code agents dashboard --tree --status running` lists each leaf's served model id and
   `provider·profile`.
 

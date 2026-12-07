@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -122,6 +123,29 @@ func (s *Stream) Wait() (RunReport, error) {
 
 // Cancel stops the underlying workflow run.
 func (s *Stream) Cancel() { s.cancel() }
+
+// AsReader returns an io.Reader yielding EventStageDelta text chunks sequentially until the stream closes.
+func (s *Stream) AsReader() io.Reader { return &streamReader{ch: s.Chunks()} }
+
+type streamReader struct {
+	ch  <-chan StreamEvent
+	buf []byte
+}
+
+func (r *streamReader) Read(p []byte) (int, error) {
+	for len(r.buf) == 0 {
+		ev, ok := <-r.ch
+		if !ok {
+			return 0, io.EOF
+		}
+		if ev.Kind == EventStageDelta && ev.Delta != "" {
+			r.buf = append(r.buf, ev.Delta...)
+		}
+	}
+	n := copy(p, r.buf)
+	r.buf = r.buf[n:]
+	return n, nil
+}
 
 // RunStream executes doc asynchronously, streaming stage events without ever blocking producers on Chunks().
 func (e *Engine) RunStream(

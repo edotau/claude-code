@@ -67,21 +67,23 @@ type Sessions interface {
 
 // Config wires a Server; Walker, Planner and Sessions are required.
 type Config struct {
-	Addr          string
-	StateDir      string
-	Walker        Walker
-	Planner       Planner
-	Sessions      Sessions
-	Teams         *team.Teams
-	Leases        servers.LeaseManager // C13: the opencode pool, injected; nil when none
-	Workers       WorkerRunner         // persistent RPC worker pool (pi), injected; nil when none
-	GraphSync     GraphSyncFunc        // debounced background codegraph+memory sync, injected; nil when none
-	GraphDebounce time.Duration        // quiet window before running a queued graph sync; default 3s
-	Mask          *MaskServer
-	ExeHash       string
-	BuildStamp    string
-	MaxBody       int64
-	Logf          func(format string, args ...any)
+	Addr            string
+	StateDir        string
+	Walker          Walker
+	Planner         Planner
+	Sessions        Sessions
+	Teams           *team.Teams
+	ReloadTeams     func() (*team.Teams, error) // optional mtime-triggered reloader for proxy-teams overlay
+	ReloadWatchPath string                      // file path watched for mtime changes (e.g. vault-v1.db)
+	Leases          servers.LeaseManager        // C13: the opencode pool, injected; nil when none
+	Workers         WorkerRunner                // persistent RPC worker pool (pi), injected; nil when none
+	GraphSync       GraphSyncFunc               // debounced background codegraph+memory sync, injected; nil when none
+	GraphDebounce   time.Duration               // quiet window before running a queued graph sync; default 3s
+	Mask            *MaskServer
+	ExeHash         string
+	BuildStamp      string
+	MaxBody         int64
+	Logf            func(format string, args ...any)
 }
 
 // Server is one running daemon.
@@ -91,6 +93,7 @@ type Server struct {
 	ln       net.Listener
 	http     *http.Server
 	graph    *graphScheduler
+	teamsRel *teamReloader
 	inflight atomic.Int64
 	status   atomic.Value // servers.ServerStatus
 	once     sync.Once
@@ -113,6 +116,9 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg}
 	if cfg.GraphSync != nil {
 		s.graph = newGraphScheduler(cfg.GraphSync, cfg.GraphDebounce, cfg.Logf)
+	}
+	if cfg.Teams != nil || cfg.ReloadTeams != nil {
+		s.teamsRel = newTeamReloader(cfg.Teams, cfg.ReloadWatchPath, 0, cfg.ReloadTeams, cfg.Logf)
 	}
 	s.status.Store(servers.ServerSpawning)
 	return s, nil
@@ -350,9 +356,16 @@ func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callSha
 	}
 	call.Plan = plan
 	res := s.cfg.Walker.Serve(r.Context(), call, w)
-	if s.cfg.Teams != nil {
-		s.cfg.Teams.Charge(in.Team.Name, res.Usage.TotalTokens())
+	if t := s.teams(); t != nil {
+		t.Charge(in.Team.Name, res.Usage.TotalTokens())
 	}
+}
+
+func (s *Server) teams() *team.Teams {
+	if s.teamsRel != nil {
+		return s.teamsRel.Get()
+	}
+	return s.cfg.Teams
 }
 
 // traceOf names the call's dispatch, try and agent: the path tag, else the token's claims, else a warm worker's header.
@@ -387,9 +400,9 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 	}
 	dispatch, try, agent := traceOf(r, shape, claims)
 	in := PlanInput{Wire: shape.wire, Model: model, Profile: shape.profile, Claims: claims, Dispatch: dispatch}
-	if s.cfg.Teams != nil {
+	if t := s.teams(); t != nil {
 		kind := team.Of(team.Facts{Interactive: dispatch == ""})
-		in.Team = s.cfg.Teams.For(kind)
+		in.Team = t.For(kind)
 	}
 	call := ladder.Call{
 		ID: newCallID(), Wire: shape.wire, Body: body, Header: r.Header.Clone(), Stream: stream,
