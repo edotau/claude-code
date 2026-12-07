@@ -23,6 +23,9 @@ const (
 	healthEvery     = 30 * time.Second // GET /api/info spacing; two misses in a row replace the server
 	holderEvery     = 2 * time.Second  // how often a lease's holder process is checked for life
 	healthStrikes   = 2
+	idleAfter       = 15 * time.Minute // warm servers stop after this long with no leased session
+	backoffBase     = 5 * time.Second  // first pause before another warm spawn after a failed start; doubles
+	backoffMax      = 2 * time.Minute
 )
 
 // carriedNames and carriedPrefixes are the environment a warm server runs with; the rest goes to each session.
@@ -37,9 +40,14 @@ type Pool struct {
 	size    int
 	mu      sync.Mutex
 	slots   []*slot
-	leases  map[string]*held // by lease tag
-	busy    bool             // a warm server is spawning; one spawns at a time
-	lastErr error            // latest background failure, reported by LastError
+	leases  map[string]*held    // by lease tag
+	busy    bool                // a warm server is spawning; one spawns at a time
+	lastErr error               // latest background failure, reported by LastError
+	warmed  map[string][]string // spawn env Warm used per spec key; every refill of that key reuses it
+	lastUse time.Time           // latest lease or release; the idle stop counts from here
+	asleep  bool                // the idle stop emptied the pool; the next lease or Warm refills it
+	failed  int                 // warm spawn failures in a row; sets the backoff
+	retryAt time.Time           // no warm spawn starts before this; leases in the meantime take the cold path
 	life    context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
@@ -73,20 +81,25 @@ func NewPool(bin string, size int) *Pool {
 		size = defaultPoolSize
 	}
 	life, cancel := context.WithCancel(context.Background())
-	p := &Pool{bin: bin, size: size, leases: map[string]*held{}, life: life, cancel: cancel}
+	p := &Pool{bin: bin, size: size, leases: map[string]*held{}, warmed: map[string][]string{}, life: life, cancel: cancel}
 	p.wg.Go(p.supervise)
 	return p
 }
 
 // Warm starts filling the pool for env in the background, one server at a time.
 func (p *Pool) Warm(env []string, dir string) {
+	p.wake()
 	warmEnv := carried(env)
 	for _, kv := range env {
 		if strings.HasPrefix(kv, "OPENCODE_CONFIG_CONTENT=") || strings.HasPrefix(kv, "OPENCODE_API_KEY=") {
 			warmEnv = append(warmEnv, kv)
 		}
 	}
-	p.fill(specKey(p.bin, env), warmEnv, dir)
+	key := specKey(p.bin, env)
+	p.mu.Lock()
+	p.warmed[key] = warmEnv
+	p.mu.Unlock()
+	p.fill(key, warmEnv, dir)
 }
 
 // Lease returns a session on a free warm server, else on a cold per-run server; a warm problem never fails it.
@@ -105,6 +118,7 @@ func (p *Pool) lease(ctx context.Context, req servers.LeaseRequest, opts session
 		return servers.LeaseGrant{}, err
 	}
 	defer p.wg.Done()
+	p.wake()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(p.life, cancel)() // Close ends an acquisition still spawning or creating
@@ -181,8 +195,9 @@ func (p *Pool) grant(req servers.LeaseRequest, sid string, srv *server, s *slot)
 	}
 	h := &held{srv: srv, slot: s, rec: servers.Lease{ID: sid, Lease: "lease-" + tag, Dispatch: req.Dispatch,
 		Holder: req.Holder, Status: servers.LeaseLeased}}
+	h.rec.Path = servers.PathCold
 	if s != nil {
-		h.rec.Slot = s.tag
+		h.rec.Slot, h.rec.Path = s.tag, servers.PathLeased
 	}
 	p.mu.Lock()
 	if p.life.Err() != nil {
@@ -218,6 +233,7 @@ func (p *Pool) Release(_ context.Context, lease string, drop bool) error {
 	p.mu.Lock()
 	h := p.leases[lease]
 	delete(p.leases, lease)
+	p.lastUse = time.Now()
 	p.mu.Unlock()
 	if h == nil {
 		return fmt.Errorf("opencode pool: no lease %q", lease)
