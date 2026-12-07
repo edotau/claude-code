@@ -519,7 +519,7 @@ type sessionStat struct {
 const sessionRows = 5
 
 // addSessionSample folds one hook row into its session; a row with no session id or no context is not an injection.
-func addSessionSample(sessions map[string]*sessionStat, e telemetry.Event) {
+func addSessionSample(sessions map[string]*sessionStat, e telemetry.Event, items []string) {
 	if e.Session == "" || e.Bytes == 0 {
 		return
 	}
@@ -530,7 +530,7 @@ func addSessionSample(sessions map[string]*sessionStat, e telemetry.Event) {
 	}
 	st.Injections++
 	st.Bytes += e.Bytes
-	for _, item := range e.Items {
+	for _, item := range items {
 		st.Items++
 		if st.offered[item] {
 			st.Repeats++
@@ -569,8 +569,12 @@ func collectHookStats(files []string) (hooksReport, error) {
 				return false
 			}
 			if e.Kind == "hook" {
+				var extra struct {
+					Items []string `json:"items"`
+				}
+				_ = json.Unmarshal(raw, &extra)
 				addHookSample(groups, e)
-				addSessionSample(sessions, e)
+				addSessionSample(sessions, e, extra.Items)
 			}
 			return true
 		})
