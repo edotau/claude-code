@@ -2,6 +2,7 @@ package instruction
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -70,6 +71,10 @@ func commandWords(command string) ([]string, error) {
 
 func (idx *Index) requestScope(req Request) ([]string, map[SectionID]int, error) {
 	paths := append([]string(nil), req.Paths...)
+	workdir := req.Workdir
+	if workdir == "" {
+		workdir = idx.root
+	}
 	triggers := map[SectionID]int{} // section -> 1-based place in its trigger's list; the first listed leads
 	command := req.Command
 	if command == "" && req.For == ForCommand {
@@ -85,14 +90,10 @@ func (idx *Index) requestScope(req Request) ([]string, map[SectionID]int, error)
 		}
 	}
 	for _, segment := range segments {
-		paths = append(paths, segment.Words...)
+		paths = append(paths, existingWords(segment.Words, workdir)...)
 		if err := idx.matchTriggers(segment.Words, triggers); err != nil {
 			return nil, nil, err
 		}
-	}
-	workdir := req.Workdir
-	if workdir == "" {
-		workdir = idx.root
 	}
 	for i, p := range paths {
 		if filepath.IsAbs(p) {
@@ -104,6 +105,28 @@ func (idx *Index) requestScope(req Request) ([]string, map[SectionID]int, error)
 		paths[i] = filepath.ToSlash(filepath.Clean(p))
 	}
 	return paths, triggers, nil
+}
+
+// existingWords keeps the words that name an existing file or directory, so flags, subcommands and typos scope nothing.
+func existingWords(words []string, workdir string) []string {
+	var kept []string
+	for _, w := range words {
+		target := strings.TrimSuffix(strings.TrimSuffix(w, "..."), "/") // a Go package pattern names its directory
+		if target == "" && w != "" {
+			target = "/"
+		}
+		if target == "" || strings.HasPrefix(target, "-") {
+			continue
+		}
+		resolved := target
+		if !filepath.IsAbs(resolved) {
+			resolved = filepath.Join(workdir, resolved)
+		}
+		if _, err := os.Stat(resolved); err == nil {
+			kept = append(kept, target)
+		}
+	}
+	return kept
 }
 
 func (idx *Index) matchTriggers(words []string, hits map[SectionID]int) error {

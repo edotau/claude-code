@@ -118,7 +118,23 @@ func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, 
 		}
 		return hits[i].Section.ID < hits[j].Section.ID
 	})
-	return hits
+	return capPathOnly(hits)
+}
+
+// capPathOnly keeps the first maxPathOnlyPerSource path-only hits of each source in the ranked list.
+func capPathOnly(hits []Hit) []Hit {
+	taken := map[SourcePath]int{}
+	kept := hits[:0]
+	for _, hit := range hits {
+		if hit.Reason == "path" || hit.Reason == "path+lexical" {
+			if taken[hit.Section.Source] >= maxPathOnlyPerSource {
+				continue
+			}
+			taken[hit.Section.Source]++
+		}
+		kept = append(kept, hit)
+	}
+	return kept
 }
 
 // A manifest trigger and a path scope are the owner's explicit mappings, so each outranks any lexical score: bm25
@@ -127,6 +143,9 @@ const (
 	pathBonus    = 100
 	triggerBonus = 1000
 )
+
+// One path match must not pull a whole file: a glob over a source file otherwise admits every section of it.
+const maxPathOnlyPerSource = 2
 
 func scoreHit(hit Hit, paths []string, trigger int) Hit {
 	if hit.Section.Tier == TierPathOnly {
