@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -198,9 +199,9 @@ type dispatchStreamLine struct {
 // startDispatchStream follows the dispatch's own events file while it runs; the returned func drains and ends it.
 func startDispatchStream(
 	ctx context.Context, w io.Writer, df *dispatchFlags, preview dispatchPreview,
-) func(dispatchexec.Result) {
+) func(dispatchexec.Result) error {
 	if df.rf.format != dispatchStream {
-		return func(dispatchexec.Result) {}
+		return func(dispatchexec.Result) error { return nil }
 	}
 	if df.dispatchID == "" { // the id names the events file, so it is fixed before the run starts
 		df.dispatchID = string(newDispatchID(preview.Plan.Hops[0].Route.Agent, time.Now()))
@@ -208,28 +209,28 @@ func startDispatchStream(
 	id := ids.DispatchID(df.dispatchID)
 	path := dispatchexec.New(dispatchDir(), nil, nil).EventsPath(id)
 	enc := json.NewEncoder(w)
-	_ = enc.Encode(dispatchStreamLine{Schema: 1, Type: "started", ID: id, Status: status.DispatchRunning})
+	writeErr := enc.Encode(dispatchStreamLine{Schema: 1, Type: "started", ID: id, Status: status.DispatchRunning})
 	followCtx, cancel := context.WithCancel(ctx)
 	live := dispatchexec.TailEvents(followCtx, path, dispatchexec.TailOptions{Follow: true})
 	printed, done := 0, make(chan struct{})
 	go func() {
 		defer close(done)
 		for env := range live.Chunks() {
-			_ = enc.Encode(env)
+			writeErr = errors.Join(writeErr, enc.Encode(env))
 			printed++
 		}
 	}()
-	return func(res dispatchexec.Result) {
+	return func(res dispatchexec.Result) error {
 		cancel()
-		<-done
+		<-done // the follower has stopped, so writeErr and printed are this goroutine's again
 		seen := 0
 		for env := range dispatchexec.TailEvents(ctx, path, dispatchexec.TailOptions{}).Chunks() {
 			if seen++; seen > printed { // events written after the follower's last poll
-				_ = enc.Encode(env)
+				writeErr = errors.Join(writeErr, enc.Encode(env))
 			}
 		}
 		c := res.Completion
-		_ = enc.Encode(dispatchStreamLine{Schema: 1, Type: "result", ID: res.Record.ID, Status: c.Status,
-			Error: c.Error, Dispatch: &res.Record})
+		return errors.Join(writeErr, enc.Encode(dispatchStreamLine{Schema: 1, Type: "result", ID: res.Record.ID,
+			Status: c.Status, Error: c.Error, Dispatch: &res.Record}))
 	}
 }

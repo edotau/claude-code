@@ -68,7 +68,7 @@ runs simplify in report-only form, then review.
   `<system-guidance>` block, and use `claude-code index search "<terms>"` for the sections it does not carry.
 - Read a file before you Write or Edit it; edit source with Edit or Write, never `sed -i`.
 - Pick the simplest working solution; every changed line traces to the task (`rules/principles.md`).
-- Never wait with a foreground `sleep`; never print a credential; delete nothing outside the scratch directory.
+- Never wait with a foreground `sleep`; never print a credential; delete only files the brief owns or scratch files.
 
 ### Implement
 

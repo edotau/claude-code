@@ -113,7 +113,11 @@ func AgentEndpoint(r route.Resolved, a Access) string {
 	openAIShaped := r.Wire == route.WireOpenAI || r.Wire == route.WireResponses || vendorOpenAI
 	base := strings.TrimRight(a.BaseURL, "/")
 	if openAIShaped {
-		base = stripOpenAILeaf(base)
+		keep := ""
+		if r.ViaProxy {
+			keep = "/p/" + string(r.Profile) // a profile may be named like a leaf (responses)
+		}
+		base = stripOpenAILeaf(base, keep)
 	}
 	if r.ViaProxy && openAIShaped {
 		if !strings.HasSuffix(base, "/v1") {
@@ -125,9 +129,11 @@ func AgentEndpoint(r route.Resolved, a Access) string {
 }
 
 // stripOpenAILeaf drops trailing /responses or /chat/completions segments that vendor clients append themselves.
-func stripOpenAILeaf(base string) string {
+func stripOpenAILeaf(base, keep string) string {
 	for {
 		switch {
+		case keep != "" && strings.HasSuffix(base, keep):
+			return base
 		case strings.HasSuffix(base, "/responses"):
 			base = strings.TrimSuffix(base, "/responses")
 		case strings.HasSuffix(base, "/chat/completions"):
@@ -158,7 +164,7 @@ func ownLoginFlags(agent route.AgentID, model string) []string {
 
 // codexFlags define one model provider by -c overrides, so codex's config.toml is never written.
 func codexFlags(base, model string) []string {
-	base = stripOpenAILeaf(strings.TrimRight(base, "/"))
+	base = stripOpenAILeaf(strings.TrimRight(base, "/"), "") // AgentEndpoint already kept a proxy profile tag
 	key := "model_providers." + ProxyProvider
 	return []string{
 		"-c", "model_provider=" + strconv.Quote(ProxyProvider),

@@ -586,7 +586,9 @@ func execDispatch(
 		code = ExitRuntime
 	}
 	if df.rf.format == dispatchStream {
-		finish(res)
+		if err := finish(res); err != nil { // a stream that could not be written is not a successful run
+			return failRuntime(streams, "agents dispatch", fmt.Errorf("write stream: %w", err))
+		}
 		return code
 	}
 	if df.rf.format == "json" {
