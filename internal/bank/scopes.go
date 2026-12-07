@@ -187,6 +187,9 @@ func wordUnique(repos []string, own, word string) bool {
 
 // hasWord reports whether word occurs in text bounded by non-alphanumeric characters or the ends.
 func hasWord(text, word string) bool {
+	if word == "" { // a repo folder named "x-" leaves an empty rest; an empty word matches nothing
+		return false
+	}
 	for i := 0; ; {
 		j := strings.Index(text[i:], word)
 		if j < 0 {
