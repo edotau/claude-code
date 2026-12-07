@@ -76,11 +76,11 @@ for live logs.
 
 | Leaf | Role |
 | --- | --- |
-| `Implementer` | Writes owned files in one lane; verifies with build, vet, `graph check` and a live check. |
-| `Researcher` | Read-only scout: symbols, call graphs, layer boundaries and prior art with `[file:symbol]` cites. |
-| `Plan` | Design in the `docs/templates/plan.md` shape with YAML task blocks. |
-| `Reviewer` | Fresh-context review of a diff or plan; `SHIP`, `FIX REQUIRED` or `BLOCK` with cited findings. |
-| `claude`, `codex`, `copilot`, `gemini`, `opencode` | External agents started by `claude-code agents dispatch`. |
+| `claude` | General-purpose worker (`agents/claude.md`), used in place of the host's `general-purpose` type. |
+| `Plan` | Design in the `docs/templates/plan.md` shape with YAML task blocks (`agents/Plan.md`). |
+| `Implementer` | Writes owned files in one lane; build, vet, `graph check` and a live check: `copilot`, `opencode`. |
+| `Researcher` | Read-only scout: symbols, call graphs, layer boundaries and prior art, cited: `gemini`. |
+| `Reviewer` | Fresh-context review of a diff or plan; `SHIP`, `FIX REQUIRED` or `BLOCK`: `codex`. |
 
 `pi` is a runner, never an agent (`--runner pi`). [Choose and dispatch an agent](references/agent-verbs.md), then
 use the [runtime reference](references/agent-runtime.md) to interpret its record.
