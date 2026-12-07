@@ -64,15 +64,31 @@ func (h *handler) Handle(_ context.Context, in event.HookInput) (event.HookDecis
 		return allow, nil
 	}
 	rewritten, note, ok := RewriteLine(cmd, h.isCodeMode(in.SessionID))
-	if !ok {
+	plan := planTimeout(in, cmd)
+	if !ok && !plan.Set && plan.Advice == "" {
 		return allow, nil
 	}
-	return event.HookDecision{
-		Action:        event.ActionRewrite,
-		UpdatedInput:  map[string]any{key: rewritten},
-		SystemMessage: note,
-		Module:        ModuleName,
-	}, nil
+	dec := event.HookDecision{Action: event.ActionAllow, Module: ModuleName, SystemMessage: note}
+	if ok || plan.Set {
+		dec.Action = event.ActionRewrite
+		dec.UpdatedInput = map[string]any{}
+	}
+	if ok {
+		dec.UpdatedInput[key] = rewritten
+	}
+	if plan.Set {
+		dec.UpdatedInput["timeout"] = plan.Want.Milliseconds()
+		if !ok {
+			dec.SystemMessage = fmt.Sprintf("rewrite: raised Bash timeout to %d ms for agents dispatch/wait", plan.Want.Milliseconds())
+		}
+	}
+	if plan.Advice != "" {
+		dec.AdditionalContext = plan.Advice
+		if !ok {
+			dec.Action = event.ActionContext
+		}
+	}
+	return dec, nil
 }
 
 // DecideLine evaluates a shell command line using shellwrap rules, S3 passthroughs, and CODEMODE state.
