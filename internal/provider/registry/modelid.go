@@ -1,9 +1,9 @@
 package registry
 
 import (
-	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
@@ -31,14 +31,24 @@ func ServedModel(provider ProviderSpec, model route.ModelID) route.ModelID {
 	return route.ModelID(prefix) + model
 }
 
-// ServedIn is ServedModel checked against a login's listing: only a prefix can hide a workspace's own endpoint id.
-func ServedIn(provider ProviderSpec, model route.ModelID, listed []route.ModelID) route.ModelID {
-	mapped := ServedModel(provider, model)
-	prefix, _ := provider.Options["model_prefix"].(string)
-	if prefix == "" || mapped == model || slices.Contains(listed, mapped) || !slices.Contains(listed, model) {
-		return mapped
+// ServedIn is the id a login serves model under: the listing's own spelling when it has one, else ServedModel's
+// rule. Under a prefix, a listed bare id with no prefixed twin is a workspace's own endpoint and stays as is.
+func ServedIn(provider ProviderSpec, model route.ModelID, listed []reach.ServedModel) route.ModelID {
+	mapped, bare := ServedModel(provider, model), false
+	for _, m := range listed {
+		switch {
+		case m.ID == model && m.Served != "":
+			return m.Served
+		case m.ID == mapped:
+			return mapped
+		case m.ID == model:
+			bare = true
+		}
 	}
-	return model
+	if prefix, _ := provider.Options["model_prefix"].(string); prefix != "" && bare {
+		return model
+	}
+	return mapped
 }
 
 // ModelWire reads the model_wires option (id prefix -> wire); the longest matching prefix wins, false when none does.

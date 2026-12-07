@@ -88,7 +88,9 @@ OpenAI-shaped call: 17,529 tokens written on the first call and read on the seco
   the overlay merges them by name, like `options`. The github row sets `Copilot-Integration-Id` and `Editor-Version`,
   without which Gemini models answer `model_not_available_for_integrator`.
 - **GitHub listing:** a plan that can reach github re-lists each stale github login through `GET <base_url>/models`
-  (`inventory.FetchGitHubModels`) into the served cache under catalog ids. A row is ready when its `policy.state` is
+  (`inventory.FetchGitHubModels`) into the served cache under catalog ids, each with the listing's own spelling in
+  `served` (`reach.ServedModel.Served`); `registry.ServedIn` sends that spelling upstream and uses the dots rule only
+  for a model the listing does not hold, so `gpt-4o-2024-05-13` keeps its dashes. A row is ready when its `policy.state` is
   `enabled` or absent, and its wire comes from `supported_endpoints` (chat, then responses, then messages). A failed
   fetch keeps the old listing and is recorded on the entry (`ServedCache.PutFailure`: `failures`, `retry_at`); plans
   skip the fetch until `retry_at` (1 minute, doubling per failure, capped at 5), and a success clears it.
@@ -107,7 +109,9 @@ keeps only those backed by login state (`state/providers/login-state.json`) and 
 Retry-After value, else 1 min; login-wide, model for a per-minute-token 429), `quota` (the provider's reset, else
 30 min; model), `failure` (5xx, timeout or transport error: 2 s doubling per consecutive failure up to 2 min, jittered,
 or longer when Retry-After says so; model, login-wide for a refused dial), and `auth` (401/403: 5 min, login-wide).
-A success on the key clears `failure` and `auth`. Retry-After is clamped to 24 h. The walker checks holds again
+The provider's own hold (`until`, `reason`) and the harness's backoff (`own_until`, `own_reason`, `strikes`) are
+separate fields of one row and the later of the two decides; a success clears only the harness's part. Retry-After
+is clamped to 24 h. The walker checks holds again
 before each hop and records a held hop as skipped without sending it. When it sends nothing, or the planner admits no
 hop, it answers 503 with `Retry-After` set to the soonest hold end. A `login-state.json` `error` health mark expires
 after `reach.CondemnHold` (10 min). `unserved` model marks there last 24 h.

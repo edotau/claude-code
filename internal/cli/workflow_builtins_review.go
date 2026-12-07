@@ -334,7 +334,7 @@ func runReviewRunBuiltin(
 		Repo: in.Repo, Base: in.Base, Head: in.Head, AuthorFamily: in.AuthorFamily,
 		Bar: bar, MaxFindings: maxF, Families: in.Families, Focus: in.Focus,
 		Rounds: in.Rounds, NoLLM: in.NoLLM, FinalPhase: in.Final,
-		ReviewerTimeout: reviewerTimeOpencode, // the longest typed reviewer time; RunReview applies each agent's own
+		ReviewerTimeout: reviewerTimeSlow, // the longest typed reviewer time; RunReview applies each agent's own
 		Limiter:         workflow.LimiterFromContext(ctx),
 		OnEvent: func(ev loop.ReviewEvent) {
 			workflow.EmitEvent(ctx, workflow.StreamEvent{

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	dbx "github.com/edotau/claude-code/internal/ops/databricks"
 	"github.com/edotau/claude-code/internal/platform/ansi"
@@ -95,14 +96,10 @@ func dbxServedCache() *inventory.ServedCache {
 	return inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0)
 }
 
-// listedIDs is a login's cached listing as ids; nil when nothing is cached, which proves nothing about its models.
-func listedIDs(login string) []route.ModelID {
+// listedModels is a login's cached listing; nil when nothing is cached, which proves nothing about its models.
+func listedModels(login string) []reach.ServedModel {
 	listing, _, _ := dbxServedCache().Get(login, time.Now())
-	ids := make([]route.ModelID, 0, len(listing))
-	for _, m := range listing {
-		ids = append(ids, m.ID)
-	}
-	return ids
+	return listing
 }
 
 func runDbxProfiles(ctx context.Context, args []string, streams IO) int {

@@ -33,12 +33,23 @@ const (
 	authHold    = 5 * time.Minute
 )
 
-// Hold is an observed denial, not a proactive budget restriction.
+// Hold is an observed denial, not a proactive budget restriction. Until and Reason are what the provider stated;
+// Own is the harness's own backoff after a failure, kept apart so a success clears it and nothing the provider said.
 type Hold struct {
-	Until   time.Time `json:"until"`
-	Seen    time.Time `json:"seen"`
-	Reason  string    `json:"reason"`
-	Strikes int       `json:"strikes,omitempty"` // consecutive failures behind a failure hold
+	Until     time.Time `json:"until,omitzero"`
+	Seen      time.Time `json:"seen"`
+	Reason    string    `json:"reason,omitempty"`
+	Own       time.Time `json:"own_until,omitzero"`
+	OwnReason string    `json:"own_reason,omitempty"` // ReasonFailure or ReasonAuth
+	Strikes   int       `json:"strikes,omitempty"`    // consecutive failures behind Own
+}
+
+// end is when the key is free again: the later of the provider's hold and the harness's own backoff.
+func (h Hold) end() time.Time {
+	if h.Own.After(h.Until) {
+		return h.Own
+	}
+	return h.Until
 }
 
 // Snapshot is detached state. The empty model key denotes a login-wide hold.
@@ -109,7 +120,7 @@ func validateState(state Snapshot) error {
 			return fmt.Errorf("quota state: invalid login %q", login)
 		}
 		for model, hold := range models {
-			if (model != "" && !model.Valid()) || hold.Until.IsZero() {
+			if (model != "" && !model.Valid()) || hold.end().IsZero() {
 				return fmt.Errorf("quota state: invalid hold for %s/%s", login, model)
 			}
 		}
@@ -133,8 +144,8 @@ func (t *Tracker) Snapshot() Snapshot {
 
 // Available returns the later login-wide/model deadline; expiration is exact at now == deadline.
 func (s Snapshot) Available(login route.LoginID, model route.ModelID, now time.Time) (bool, time.Time) {
-	until := s.Holds[login][""].Until
-	if modelUntil := s.Holds[login][model].Until; modelUntil.After(until) {
+	until := s.Holds[login][""].end()
+	if modelUntil := s.Holds[login][model].end(); modelUntil.After(until) {
 		until = modelUntil
 	}
 	if !until.After(now) {
@@ -189,26 +200,31 @@ func (t *Tracker) RecordHeaders(login route.LoginID, model route.ModelID, header
 // RecordFailure backs off a failing key: 2s doubling per consecutive failure up to 2m, jittered; Retry-After wins.
 func (t *Tracker) RecordFailure(login route.LoginID, model route.ModelID, retryAfter time.Duration, now time.Time) error {
 	return t.mutate(login, model, now, func(state *Snapshot) bool {
-		prev := state.Holds[login][model]
-		if prev.Until.After(now) && prev.Reason != ReasonFailure && prev.Reason != ReasonAuth {
-			return false // the provider's own hold already covers the key; a success must not clear it as ours
-		}
+		hold := state.Holds[login][model]
 		strikes := 1
-		if prev.Reason == ReasonFailure && !now.After(prev.Until.Add(failureMax)) {
-			strikes = prev.Strikes + 1
+		switch {
+		case hold.OwnReason != ReasonFailure:
+		case hold.Own.After(now): // calls failing inside one backoff are one failure, so a burst does not reach the cap
+			strikes = hold.Strikes
+		case !now.After(hold.Own.Add(failureMax)):
+			strikes = hold.Strikes + 1
 		}
-		// Concurrent calls failing inside one hold are one failure, so a burst does not jump to the cap.
-		if prev.Reason == ReasonFailure && prev.Until.After(now) {
-			strikes = prev.Strikes
+		own := now.Add(max(failureWait(strikes), retryAfter))
+		if own.Before(hold.Own) {
+			own = hold.Own
 		}
-		until := now.Add(max(failureWait(strikes), retryAfter))
-		return applyHold(state, login, model, Hold{Until: until, Seen: now, Reason: ReasonFailure, Strikes: strikes})
+		hold.Own, hold.OwnReason, hold.Strikes, hold.Seen = own, ReasonFailure, strikes, now
+		return setHold(state, login, model, hold)
 	})
 }
 
 // RecordAuthFailure holds a login five minutes after a 401/403, so it is retried without a manual check.
 func (t *Tracker) RecordAuthFailure(login route.LoginID, now time.Time) error {
-	return t.record(login, "", Hold{Until: now.Add(authHold), Seen: now, Reason: ReasonAuth})
+	return t.mutate(login, "", now, func(state *Snapshot) bool {
+		hold := state.Holds[login][""]
+		hold.Own, hold.OwnReason, hold.Strikes, hold.Seen = now.Add(authHold), ReasonAuth, 0, now
+		return setHold(state, login, "", hold)
+	})
 }
 
 // RecordSuccess clears failure and auth holds on the key and its login; it writes nothing when none is held.
@@ -229,8 +245,13 @@ func (t *Tracker) RecordSuccess(login route.LoginID, model route.ModelID, now ti
 		}
 		next := maps.Clone(state.Holds[login])
 		for _, key := range []route.ModelID{"", model} {
-			if r := next[key].Reason; r == ReasonFailure || r == ReasonAuth {
-				delete(next, key)
+			hold := next[key]
+			if hold.OwnReason == "" {
+				continue
+			}
+			hold.Own, hold.OwnReason, hold.Strikes = time.Time{}, "", 0
+			if next[key] = hold; !hold.Until.After(now) {
+				delete(next, key) // nothing the provider stated is still running
 			}
 		}
 		state.Holds[login] = next
@@ -243,7 +264,7 @@ func (t *Tracker) RecordSuccess(login route.LoginID, model route.ModelID, now ti
 
 func clearable(state Snapshot, login route.LoginID, model route.ModelID) bool {
 	for _, key := range []route.ModelID{"", model} {
-		if r := state.Holds[login][key].Reason; r == ReasonFailure || r == ReasonAuth {
+		if state.Holds[login][key].OwnReason != "" {
 			return true
 		}
 	}
@@ -301,8 +322,22 @@ func applyHold(state *Snapshot, login route.LoginID, model route.ModelID, hold H
 	if state.Holds[login] == nil {
 		state.Holds[login] = make(map[route.ModelID]Hold)
 	}
-	if previous := state.Holds[login][model]; previous.Until.After(hold.Until) {
+	previous := state.Holds[login][model]
+	if previous.Until.After(hold.Until) {
 		return false
+	}
+	hold.Own, hold.OwnReason, hold.Strikes = previous.Own, previous.OwnReason, previous.Strikes // ours stays as it was
+	state.Holds[login][model] = hold
+	return true
+}
+
+// setHold stores hold whole; the caller changed only the harness's own backoff fields.
+func setHold(state *Snapshot, login route.LoginID, model route.ModelID, hold Hold) bool {
+	if state.Holds == nil {
+		*state = emptyState()
+	}
+	if state.Holds[login] == nil {
+		state.Holds[login] = make(map[route.ModelID]Hold)
 	}
 	state.Holds[login][model] = hold
 	return true

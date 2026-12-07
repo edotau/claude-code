@@ -9,6 +9,7 @@ import (
 // ServedModel records a provider's listing facts; zero token limits mean unknown, not unlimited.
 type ServedModel struct {
 	ID            route.ModelID `json:"id"`
+	Served        route.ModelID `json:"served,omitempty"` // the listing's own spelling when ID was normalized from it
 	Family        string        `json:"family,omitempty"`
 	Wire          route.Wire    `json:"wire"`
 	ContextWindow int           `json:"context_window,omitempty"`

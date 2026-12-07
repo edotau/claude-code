@@ -158,14 +158,59 @@ func rewriteLinks(file string, to func(target string) string) error {
 	if err != nil {
 		return fmt.Errorf("read plan for link repair: %w", err)
 	}
-	next := planLink.ReplaceAllStringFunc(string(raw), func(link string) string {
-		m := planLink.FindStringSubmatch(link)
-		return "](" + to(m[1]) + m[2] + ")"
+	next := proseOnly(string(raw), func(prose string) string {
+		return planLink.ReplaceAllStringFunc(prose, func(link string) string {
+			m := planLink.FindStringSubmatch(link)
+			return "](" + to(m[1]) + m[2] + ")"
+		})
 	})
 	if next == string(raw) {
 		return nil
 	}
 	return fsx.WriteAtomic(file, []byte(next), 0o644)
+}
+
+// inlineCode is a code span; a link written inside one is an example, not a link.
+var inlineCode = regexp.MustCompile("`[^`\n]*`")
+
+// proseOnly applies edit to the Markdown outside fenced blocks and code spans and returns the text put back together.
+func proseOnly(src string, edit func(string) string) string {
+	var out strings.Builder
+	fence := ""
+	for line := range strings.SplitAfterSeq(src, "\n") {
+		trimmed := strings.TrimLeft(line, " ")
+		if mark := fenceMark(trimmed); mark != "" && (fence == "" || strings.HasPrefix(mark, fence)) {
+			if fence == "" {
+				fence = mark
+			} else {
+				fence = ""
+			}
+			out.WriteString(line)
+			continue
+		}
+		if fence != "" {
+			out.WriteString(line)
+			continue
+		}
+		last := 0
+		for _, span := range inlineCode.FindAllStringIndex(line, -1) {
+			out.WriteString(edit(line[last:span[0]]))
+			out.WriteString(line[span[0]:span[1]])
+			last = span[1]
+		}
+		out.WriteString(edit(line[last:]))
+	}
+	return out.String()
+}
+
+// fenceMark is the run of backticks or tildes that opens or closes a fenced block, "" for any other line.
+func fenceMark(line string) string {
+	for _, c := range []string{"`", "~"} {
+		if n := len(line) - len(strings.TrimLeft(line, c)); n >= 3 {
+			return line[:n]
+		}
+	}
+	return ""
 }
 
 // repointIndex rewrites the README row of an archived plan, so the index never lists a file that has moved.

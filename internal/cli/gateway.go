@@ -255,14 +255,20 @@ func refreshGitHubServed(
 	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
 	profiles := reg.Accounts(spec.ID)
 	acq := auth.NewAcquirer(store, nil)
+	caller := ctx
+	ctx, cancel := context.WithTimeout(ctx, githubListTimeout) // one bound for every login: a plan waits this long at most
+	defer cancel()
 	for _, prof := range profiles {
 		login := string(prof.Login())
 		entry, found := cache.Entry(login)
-		if prof.Disabled || (found && entry.Fresh(now)) || entry.CoolingDown(now) {
+		if prof.Disabled || (found && entry.Fresh(now) && spelled(entry.Models)) || entry.CoolingDown(now) {
 			continue
 		}
+		if ctx.Err() != nil {
+			break // the bound is spent; the logins not reached are listed by a later plan
+		}
 		listed, err := fetchGitHubServed(ctx, acq, spec, prof)
-		if err != nil && ctx.Err() == nil {
+		if err != nil && caller.Err() == nil { // our own bound running out is this login's failure, a caller's cancel is not
 			failed, _ := cache.PutFailure(login, prof.BaseURL, now)
 			slog.Info("gateway: github model listing failed, cooling down", "login", login, "error", err,
 				"failures", failed.Failures, "retry_at", failed.RetryAt)
@@ -272,6 +278,11 @@ func refreshGitHubServed(
 		}
 		_ = cache.PutHost(login, prof.BaseURL, listed, now)
 	}
+}
+
+// spelled is false for a listing cached before the provider's own spelling was kept: it is fetched again once.
+func spelled(listed []reach.ServedModel) bool {
+	return !slices.ContainsFunc(listed, func(m reach.ServedModel) bool { return m.Served == "" })
 }
 
 // fetchGitHubServed lists one login's models under catalog ids, so served checks compare like with like.
@@ -293,7 +304,8 @@ func fetchGitHubServed(
 	}
 	out := make([]reach.ServedModel, 0, len(listed))
 	for _, m := range listed {
-		m.ID = registry.CatalogModel(spec, m.ID)
+		// The listing's spelling is kept beside the catalog id: no rule turns "gpt-4o-2024-05-13" back correctly.
+		m.Served, m.ID = m.ID, registry.CatalogModel(spec, m.ID)
 		out = append(out, m)
 	}
 	return out, nil

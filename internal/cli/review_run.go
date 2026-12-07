@@ -428,15 +428,19 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p loop.ReviewPrompt) (l
 	return out, nil
 }
 
-// Reviewer time by the agent that leads the plan: opencode on Databricks was cut at 3 min in 51 of 137 runs (D2).
+// Reviewer time by lead agent: opencode was cut at 3 min in 51 of 137 runs (D2), gemini in 5 of 9 large shards.
 const (
-	reviewerTimeDefault  = 3 * time.Minute
-	reviewerTimeOpencode = 5 * time.Minute
+	reviewerTimeDefault = 3 * time.Minute
+	reviewerTimeSlow    = 5 * time.Minute
 )
 
 func reviewerTime(plan route.RoutePlan) time.Duration {
-	if len(plan.Hops) > 0 && plan.Hops[0].Route.Agent == route.AgentOpencode {
-		return reviewerTimeOpencode
+	if len(plan.Hops) == 0 {
+		return reviewerTimeDefault
+	}
+	switch plan.Hops[0].Route.Agent {
+	case route.AgentOpencode, route.AgentGemini:
+		return reviewerTimeSlow
 	}
 	return reviewerTimeDefault
 }

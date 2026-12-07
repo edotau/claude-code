@@ -77,35 +77,26 @@ func modsWired(dir string) []Finding {
 			continue // not a mod: shared code, hooks, types
 		}
 		status, summary := StatusOK, "mod loaded by the plugin: "+e.Name()
-		if !modImported(src, e.Name()) {
-			status, summary = StatusWarn, "mod not imported by hooks/register.tsx, so no session loads it: "+e.Name()
+		if !modListed(src, e.Name()) {
+			status, summary = StatusWarn, "mod not in the MODS list of hooks/register.tsx, so no session loads it: "+e.Name()
 		}
 		out = append(out, finding(status, summary, "", ""))
 	}
 	return out
 }
 
-// blockComment and lineComment are stripped before imports are read, so a commented-out import does not count.
-var (
-	blockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
-	lineComment  = regexp.MustCompile(`(?m)^\s*//.*$`)
-)
+// modsList is the MODS array literal of register.tsx: the one list of the mods a session loads.
+var modsList = regexp.MustCompile(`(?s)\bconst MODS\b[^=]*=\s*\[(.*?)\n\]`)
 
-// modImported reports a runtime import of the mod's index: default, named, namespace or side-effect, on one line or
-// several; `import type` loads nothing.
-func modImported(src []byte, name string) bool {
-	code := lineComment.ReplaceAllString(blockComment.ReplaceAllString(string(src), ""), "")
-	target := `['"]\.\./` + regexp.QuoteMeta(name) + `/index(\.ts)?['"]`
-	re := regexp.MustCompile(`(?m)^\s*import\s*(?:([^'";]*?)\s*from\s*)?` + target)
-	for _, m := range re.FindAllStringSubmatch(code, -1) {
-		// `import type X` and `import type {X}` are erased; `import type from` is a default import named type.
-		words := strings.Fields(m[1])
-		typeOnly := (len(words) > 1 && words[0] == "type") || (len(words) > 0 && strings.HasPrefix(words[0], "type{"))
-		if !typeOnly {
-			return true
-		}
+// modListed reports that the MODS list names the mod; tsc fails when a listed mod is not imported, so the list is
+// the structured source and no import statement is parsed.
+func modListed(src []byte, name string) bool {
+	m := modsList.FindSubmatch(src)
+	if m == nil {
+		return false
 	}
-	return false
+	entry := regexp.MustCompile(`(?m)^\s*\[\s*['"]` + regexp.QuoteMeta(name) + `['"]\s*,`)
+	return entry.Match(m[1])
 }
 
 // modsTool runs one external checker; after is the heading its own findings start under ("" means all output).

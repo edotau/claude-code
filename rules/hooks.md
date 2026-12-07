@@ -67,7 +67,7 @@ that session names the file. At `SubagentStart`, `spawn` shows the leaf the hand
 `permission_mode: auto` the input is not changed and the value is given as context.
 
 `quality` (`internal/hooks/quality`) keeps the files a session wrote in `state/quality/<session>.q/`, one row file
-per edit (`{"schema":1,"path":...}`, written whole):
+per path, named by a hash of the path (`{"schema":1,"path":...}`, written whole, so a later edit replaces it):
 
 - After a write tool (`event.HookInput.IsWrite`) it reports, in at most 10 lines, `gofmt -l` for a `.go` file and the
   `mdsmith` findings for a `.md` file under a `.mdsmith.yml`. It never formats after an edit: that would change the
@@ -78,7 +78,9 @@ per edit (`{"schema":1,"path":...}`, written whole):
   `gofmt -w` or `mdsmith fix` once per path that still exists, removes the settled rows and names the files whose
   bytes changed in a `systemMessage`. A file the session did not write is not touched; a row the deadline cut off or
   whose file cannot be read goes back for the next `Stop`, and a formatter's own failure is shown once. A claim older
-  than 60 s is adopted; a row that cannot be decoded stays and is reported; an old `<session>.files` list is moved in.
+  than 60 s is adopted, with the row written since; a row that cannot be decoded stays and is reported; an old
+  `<session>.files` list is moved in. Each file is formatted under a non-waiting lock on the file itself
+  (`fsx.TryLock`), so two `Stop`s never format one file at once: the one that finds it locked leaves the row.
 - At `SessionStart` it archives every plan whose tasks are all ticked (`plan.ArchiveCompleted`) and reports the
   backlog (`plan.Backlog`): open tasks and active plans as a `systemMessage`, and the five oldest plans with their
   next open task as context, with the `plan tick` forms that close a task. It reports and never holds a session.

@@ -53,8 +53,9 @@ func (p *Pool) retireIdleLocked(key string) bool {
 	victim.status = servers.ServerRetiring
 	p.slots = slices.Delete(p.slots, i, i+1)
 	p.wg.Go(func() {
-		old := fmt.Errorf("opencode pool: replaced idle server %s: its spec %s is not the requested %s", victim.tag, victim.key, key)
-		p.note(errors.Join(old, victim.srv.stop()))
+		if err := victim.srv.stop(); err != nil { // a clean replacement is no error; only a failed stop is noted
+			p.note(fmt.Errorf("opencode pool: stop replaced idle server %s (spec %s, wanted %s): %w", victim.tag, victim.key, key, err))
+		}
 	})
 	return true
 }

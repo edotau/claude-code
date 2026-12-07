@@ -344,7 +344,7 @@ func withModelFacts(cfg ladder.Config, store *vault.Store) ladder.Config {
 func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 	return func(t route.Resolved) route.ModelID {
 		prov, _, _ := reg.Profile(t.Provider, t.Profile)
-		return registry.ServedIn(prov, t.Model, listedIDs(string(t.Provider.Login(t.Profile))))
+		return registry.ServedIn(prov, t.Model, listedModels(string(t.Provider.Login(t.Profile))))
 	}
 }
 

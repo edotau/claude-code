@@ -116,15 +116,11 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 			if !ok {
 				continue
 			}
-			listed := make([]route.ModelID, 0, len(entry.Models))
-			for _, m := range entry.Models {
-				listed = append(listed, m.ID)
-			}
 			for _, m := range entry.Models {
 				catalog := registry.CatalogModel(spec, m.ID)
 				rows = append(rows, modelRow{
 					Provider: spec.ID, Profile: prof.ID, Host: entry.Host, ModelID: catalog,
-					Served: registry.ServedIn(spec, catalog, listed), Wire: m.Wire, Ready: m.Ready, State: m.State,
+					Served: registry.ServedIn(spec, catalog, entry.Models), Wire: m.Wire, Ready: m.Ready, State: m.State,
 					Fresh: entry.Fresh(now), Limits: limitsOf(m, cat, catalog), note: listingNote(entry, now),
 				})
 			}

@@ -264,6 +264,13 @@ func (q *queue) format(ctx context.Context) {
 		if !formattable(f) {
 			continue
 		}
+		// The lock on the file itself is what makes one formatter run per path, whatever rows each Stop claimed.
+		unlock, free := fsx.TryLock(f)
+		if !free {
+			keep[f] = true // another Stop is formatting it now; the row waits for the next Stop
+			continue
+		}
+		defer unlock()
 		b, err := os.ReadFile(f)
 		switch {
 		case err == nil:

@@ -139,7 +139,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         })
         return {
           dispose: () => {
-            commands.delete(spec.name)
+            if (commands.get(spec.name) === runner) commands.delete(spec.name)
             void registered.then(r => r?.dispose()).catch(() => undefined)
           },
         }
