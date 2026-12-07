@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/flow/lane/refs"
 	"github.com/edotau/claude-code/internal/flow/lane/seed"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -66,17 +67,13 @@ type Lease struct {
 	manager *Manager
 }
 
-// DefaultRoot derives the same repository name for the main checkout and every linked lane.
+// DefaultRoot is ~/worktrees/<repo name>, the name paths.RepoName gives the main checkout and every linked lane.
 func DefaultRoot(repo string) (string, error) {
-	name, err := refs.RepoName(repo)
-	if err != nil {
-		return "", err
-	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, "worktrees", name), nil
+	return filepath.Join(home, "worktrees", paths.RepoName(repo)), nil
 }
 
 // New captures stable process identity without creating files or acquiring a pool slot.

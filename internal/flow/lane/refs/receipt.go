@@ -162,36 +162,16 @@ func marshalJSON(v any) ([]byte, error) {
 	return data, nil
 }
 
-// RepoName derives a shared directory name from the common git directory, not the linked lane's basename.
-func RepoName(repo string) (string, error) {
-	common, err := paths.GitCommonDir(repo)
-	if err != nil {
-		return "", err
-	}
-	name := strings.TrimSuffix(filepath.Base(common), ".git")
-	if filepath.Base(common) == ".git" {
-		name = filepath.Base(filepath.Dir(common))
-	}
-	if !directoryName(name) {
-		return "", fmt.Errorf("cannot derive repository name from %q", common)
-	}
-	return name, nil
-}
-
 func directoryName(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00")
 }
 
 // ReceiptPath returns the M7 monthly ledger location; stateDir defaults to paths.StateDir().
-func ReceiptPath(stateDir, repo string, at time.Time) (string, error) {
-	name, err := RepoName(repo)
-	if err != nil {
-		return "", err
-	}
+func ReceiptPath(stateDir, repo string, at time.Time) string {
 	if stateDir == "" {
 		stateDir = paths.StateDir()
 	}
-	return LedgerPath(stateDir, name, at), nil
+	return LedgerPath(stateDir, paths.RepoName(repo), at)
 }
 
 // AppendReceipt can retry a ledger append independently of the authoritative ref CAS.
@@ -199,15 +179,11 @@ func AppendReceipt(stateDir, repo string, receipt subagents.LandReceipt) error {
 	if err := validReceipt(receipt); err != nil {
 		return err
 	}
-	path, err := ReceiptPath(stateDir, repo, receipt.At)
-	if err != nil {
-		return err
-	}
 	data, err := json.Marshal(receipt)
 	if err != nil {
 		return err
 	}
-	return fsx.AppendLine(path, data, 0o600)
+	return fsx.AppendLine(ReceiptPath(stateDir, repo, receipt.At), data, 0o600)
 }
 
 func validReceipt(receipt subagents.LandReceipt) error {
