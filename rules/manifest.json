@@ -199,8 +199,7 @@
       "priority": 80,
       "paths": [
         "internal/flow/review/**",
-        "skills/evaluate-code/**",
-        "commands/review.md"
+        "skills/evaluate-code/**"
       ]
     },
     "skills/codegraph/SKILL.md": {
