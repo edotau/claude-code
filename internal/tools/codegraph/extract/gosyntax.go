@@ -34,6 +34,7 @@ type goFile struct {
 	set   *token.FileSet
 	ast   *ast.File
 	decls []goDecl
+	names fileNames
 }
 
 func (*GoExtractor) Extract(ctx context.Context, root, rel, module string, src []byte) (FileFacts, error) {
@@ -44,6 +45,7 @@ func (*GoExtractor) Extract(ctx context.Context, root, rel, module string, src [
 	if g.ast == nil {
 		return g.facts, err
 	}
+	g.names = resolveNames(g.ast)
 	aliases := goImports(&g.facts, g.set, g.ast, module, root)
 	candidates, candidateErr := packageCandidates(ctx, root, rel, module, g)
 	if candidateErr != nil {
@@ -58,7 +60,7 @@ func (*GoExtractor) Extract(ctx context.Context, root, rel, module string, src [
 
 func parseGo(rel, module string, src []byte) (goFile, error) {
 	g := goFile{facts: newFacts(rel, src, graph.LangGo, module), set: token.NewFileSet()}
-	f, err := parser.ParseFile(g.set, rel, src, parser.ParseComments|parser.AllErrors)
+	f, err := parser.ParseFile(g.set, rel, src, parser.ParseComments|parser.AllErrors|parser.SkipObjectResolution)
 	g.ast = f
 	g.facts.Unparsed = err != nil
 	g.facts.File.Generated = generatedSource(src)
@@ -303,7 +305,7 @@ func (w *syntaxWalk) call(call *ast.CallExpr) {
 	switch fun := unwrapped(call.Fun).(type) {
 	case *ast.Ident:
 		w.skip[fun] = true
-		if types.Universe.Lookup(fun.Name) != nil && fun.Obj == nil {
+		if types.Universe.Lookup(fun.Name) != nil && w.g.names.unresolved(fun) {
 			return
 		}
 		if !w.packageIdent(fun) {
@@ -325,10 +327,7 @@ func (w *syntaxWalk) call(call *ast.CallExpr) {
 }
 
 func (w *syntaxWalk) packageIdent(id *ast.Ident) bool {
-	if id.Obj == nil {
-		return true
-	}
-	return w.g.ast.Scope != nil && w.g.ast.Scope.Lookup(id.Name) == id.Obj
+	return w.g.names.unresolved(id) || w.g.names.topLevel(id)
 }
 
 func (w *syntaxWalk) selector(sel *ast.SelectorExpr) {
@@ -345,7 +344,7 @@ func (w *syntaxWalk) identifier(id *ast.Ident) {
 	if w.skip[id] || id == w.decl.name || !w.packageIdent(id) {
 		return
 	}
-	if id.Obj != nil && id.Obj.Pos() == id.Pos() {
+	if w.g.names.declaring(id) {
 		return
 	}
 	w.emitCandidates(id.Name, false, graph.EdgeReferences, id.Pos())
@@ -353,7 +352,7 @@ func (w *syntaxWalk) identifier(id *ast.Ident) {
 
 func (w *syntaxWalk) qualified(sel *ast.SelectorExpr, kind graph.EdgeKind) bool {
 	id, ok := sel.X.(*ast.Ident)
-	if !ok || id.Obj != nil || w.aliases[id.Name] == "" {
+	if !ok || !w.g.names.unresolved(id) || w.aliases[id.Name] == "" {
 		return false
 	}
 	w.skip[id] = true
