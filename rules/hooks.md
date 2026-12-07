@@ -79,8 +79,10 @@ that session names the file. At `SubagentStart`, `spawn` shows the leaf the hand
 
 ## Authoring a module
 
-1. Create one package `internal/hooks/<name>` with `New(Options) event.HookHandler`; implement `Name()`, `Events()`
-   and `Handle(ctx, in) (event.HookDecision, error)`.
+1. First read the module table above and extend the module that already owns the event or concern
+   (`rules/principles.md` → Extend before adding). Only when none fits, create one package `internal/hooks/<name>`
+   with `New(Options) event.HookHandler`; implement `Name()`, `Events()` and
+   `Handle(ctx, in) (event.HookDecision, error)`.
 2. Return `event.ActionAllow` with no effect when the event does not concern the module; honour `ctx` cancellation.
    Read the payload through `event.HookInput`'s typed fields (`Error`, `PermissionMode`, `AgentID`,
    `AgentTranscriptPath`, `LastAssistantMessage`, `Trigger`, the tool fields); a field a module needs is added to
