@@ -7,6 +7,7 @@ color: yellow
 tools: [Bash]
 model: haiku
 maxTurns: 20
+omitClaudeMd: true
 ---
 
 # OpenCode

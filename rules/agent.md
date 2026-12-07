@@ -21,6 +21,7 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
 - `coworker` is retired: no agent, runner or driver carries the name.
 - `agents/*.md` is the subagent roster: `claude.md` is the general-purpose in-context worker, `Plan.md` overrides the
   host's built-in `Plan` agent, and `codex.md`, `copilot.md`, `gemini.md`, `opencode.md` are thin vendor wrappers.
+  A wrapper only forwards a brief, so it sets `omitClaudeMd: true` and starts without the host's `CLAUDE.md` files.
 
 ## The one contract (`internal/core/subagents`)
 
