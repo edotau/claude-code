@@ -116,3 +116,62 @@ func TestRecallWithoutABankInjectsNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptRecallNeedsARealMatchAndNeverRepeats(t *testing.T) {
+	opts := memoryFixture(t, map[string]string{"notes/widget-cache.md": widgetNote})
+	ask := func(session, prompt string) event.HookDecision {
+		return handle(t, opts, event.HookInput{Event: event.UserPromptSubmit, SessionID: session, Prompt: prompt})
+	}
+	first := ask("s1", "why does the widget resize fail")
+	if !strings.Contains(first.AdditionalContext, "widget-cache") || len(first.Items) != 1 {
+		t.Fatalf("a prompt sharing two words = %q items %v, want the note and its path as the one item", first.AdditionalContext, first.Items)
+	}
+	if again := ask("s1", "the widget resize fails again"); again.AdditionalContext != "" {
+		t.Fatalf("the note was offered twice in one session: %q", again.AdditionalContext)
+	}
+	for name, prompt := range map[string]string{
+		"one shared word":      "resize the terminal window",
+		"a background event":   "<task-notification>widget resize cache flushed</task-notification>",
+		"a host reminder only": "<system-reminder>the widget cache resize</system-reminder>",
+	} {
+		if dec := ask("s2", prompt); dec.AdditionalContext != "" {
+			t.Fatalf("%s recalled %q, want nothing", name, dec.AdditionalContext)
+		}
+	}
+	typed := ask("s2", "<system-reminder>noise</system-reminder> flush the widget cache before resize")
+	if !strings.Contains(typed.AdditionalContext, "widget-cache") {
+		t.Fatal("typed text beside a host block did not recall the note")
+	}
+}
+
+func TestSubagentRecallSkipsWhatTheBriefOrSessionAlreadyCarries(t *testing.T) {
+	opts := memoryFixture(t, map[string]string{"notes/widget-cache.md": widgetNote})
+	start := func(session, prompt string) string {
+		in := event.HookInput{Event: event.SubagentStart, SessionID: session, Prompt: prompt, AgentName: "claude"}
+		return handle(t, opts, in).AdditionalContext
+	}
+	brief := "Goal: flush the widget cache before a resize\nOwns: read-only\n" +
+		"Recall:\n- note widget-cache (memory/notes/widget-cache.md): flush first\nDone check: cites the note\n"
+	if got := start("s1", brief); got != "" {
+		t.Fatalf("a brief that carries a recall index still got %q", got)
+	}
+	if got := start("s1", "flush the widget cache"); !strings.Contains(got, "widget-cache") {
+		t.Fatalf("a bare subagent prompt = %q, want the note", got)
+	}
+	if got := start("s1", "flush the widget cache"); got != "" {
+		t.Fatalf("the session's second subagent was offered the same note: %q", got)
+	}
+}
+
+func TestSessionStartIndexRowsCountAsShown(t *testing.T) {
+	opts := memoryFixture(t, map[string]string{"notes/widget-cache.md": widgetNote})
+	handle(t, opts, event.HookInput{Event: event.SessionStart, SessionID: "s1", CWD: t.TempDir()})
+	prompt := event.HookInput{Event: event.UserPromptSubmit, SessionID: "s1", Prompt: "why does the widget resize fail"}
+	if dec := handle(t, opts, prompt); dec.AdditionalContext != "" {
+		t.Fatalf("the index already pointed at the note, yet the first prompt repeated it: %q", dec.AdditionalContext)
+	}
+	prompt.SessionID = "s2"
+	if dec := handle(t, opts, prompt); !strings.Contains(dec.AdditionalContext, "widget-cache") {
+		t.Fatal("a session that never saw the index did not get the note")
+	}
+}

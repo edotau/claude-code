@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
 func TestPreCompactWritesTheHandoffTheNextSessionStartNames(t *testing.T) {
@@ -25,6 +26,15 @@ func TestPreCompactWritesTheHandoffTheNextSessionStartNames(t *testing.T) {
 	in := event.HookInput{
 		Event: event.PreCompact, SessionID: "sess1234-rest", TranscriptPath: transcript, Trigger: "auto", CWD: t.TempDir(),
 	}
+	writeFile(t, filepath.Join(opts.MemoryDir, "notes", "widget-cache.md"), widgetNote)
+	handle(t, opts, wrote(filepath.Join(opts.MemoryDir, "notes", "widget-cache.md")))
+	ask := event.HookInput{Event: event.UserPromptSubmit, SessionID: in.SessionID, Prompt: "why does the widget resize fail"}
+	if shown := handle(t, opts, ask); !strings.Contains(shown.AdditionalContext, "widget-cache") {
+		t.Fatalf("setup: the note was not recalled before the compaction: %q", shown.AdditionalContext)
+	}
+	if err := instruction.RecordSeen(opts.StateDir, in.SessionID, []instruction.SectionID{"rules/widgets.md#Resize"}); err != nil {
+		t.Fatal(err)
+	}
 	handle(t, opts, in)
 	path := filepath.Join(opts.MemoryDir, handoffsDir, "2026-01-02-session-sess1234.md")
 	raw, err := os.ReadFile(path)
@@ -35,6 +45,21 @@ func TestPreCompactWritesTheHandoffTheNextSessionStartNames(t *testing.T) {
 		if !strings.Contains(string(raw), want) {
 			t.Fatalf("handoff lacks %q:\n%s", want, raw)
 		}
+	}
+	recalled := string(raw)[strings.Index(string(raw), "## Recalled"):]
+	for _, want := range []string{"widget-cache.md", "rules/widgets.md#Resize"} {
+		if !strings.Contains(recalled, want) {
+			t.Fatalf("the handoff's Recalled section lacks %q:\n%s", want, recalled)
+		}
+	}
+	if strings.Contains(recalled, "Flush the widget cache first") {
+		t.Fatal("the handoff copied a note body; it carries pointers only")
+	}
+	if left := instruction.LoadSeen(opts.StateDir, in.SessionID); len(left) != 0 {
+		t.Fatalf("guidance seen store after the compaction = %v, want it cleared", left)
+	}
+	if again := handle(t, opts, ask); !strings.Contains(again.AdditionalContext, "widget-cache") {
+		t.Fatal("after the compaction the note is not offered again: the window is empty, the store must be too")
 	}
 	if strings.Contains(string(raw), "tool_result") {
 		t.Fatal("a tool result was taken for a prompt")
