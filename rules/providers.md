@@ -67,6 +67,10 @@ facts only and no tier ask selects it. Two facts, each measured as HTTP 200 or 4
 
 A request without the field, a model without the fact, or a model without a row is relayed unchanged.
 
+The proxy names what a request lost on the answering hop in the `X-Harness-Losses` response header, as
+`<kind>:<path>` entries (at most 16), for example `degraded:max_completion_tokens`. A reply-side loss is known only
+after the headers are sent, so it is in the usage ledger alone. No loss fails a request.
+
 ## Per-model wires, request headers and the GitHub listing
 
 - **`model_wires` option:** maps a model id prefix to a wire (github: `gpt-` and `grok-` -> `responses`); the longest

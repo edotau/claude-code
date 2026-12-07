@@ -256,6 +256,7 @@ func (w *Walker) exchange(
 	if w.cfg.Quota != nil {
 		w.report(w.cfg.Quota.RecordHeaders(target.Login, target.Model, resp.Header, w.cfg.Now()))
 	}
+	setLossHeader(out, rep)
 	var usage meter.Usage
 	var relayed loss.Report
 	var ce *upstream.CallError

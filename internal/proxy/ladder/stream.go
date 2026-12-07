@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/core/meter"
@@ -146,4 +147,23 @@ func errorBody(wire route.Wire, kind, message string) []byte {
 	}
 	data, _ := json.Marshal(doc)
 	return data
+}
+
+// lossHeader lists what the request lost on its way to the answering hop, as "<kind>:<path>" entries.
+const lossHeader = "X-Harness-Losses"
+
+// lossHeaderMax bounds the header: a request with hundreds of tools must not grow it without limit.
+const lossHeaderMax = 16
+
+// setLossHeader replaces the header for this try; reply-side losses are known only after the headers are sent.
+func setLossHeader(out *clientWriter, rep loss.Report) {
+	if len(rep.Items) == 0 {
+		out.Header().Del(lossHeader)
+		return
+	}
+	parts := make([]string, 0, min(len(rep.Items), lossHeaderMax))
+	for _, item := range rep.Items[:min(len(rep.Items), lossHeaderMax)] {
+		parts = append(parts, string(item.Kind)+":"+item.Path)
+	}
+	out.Header().Set(lossHeader, strings.Join(parts, ", "))
 }
