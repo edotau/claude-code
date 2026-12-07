@@ -36,9 +36,13 @@ func Render() []File {
 	}
 	brief := subagents.Brief{
 		Schema: subagents.BriefSchema, Role: subagents.RoleAuthor, Goal: "<one outcome, and why it is wanted>",
-		Owns:      []string{"<exact file or directory the leaf may edit; a scout or reviewer brief says read-only>"},
-		Context:   []string{"<[file:symbol] entry point, decision, recalled note or plan path; name files, never paste them>"},
-		RuledOut:  []string{"<approach tried or rejected, or a fact already checked>"},
+		Owns:     []string{"<exact file or directory the leaf may edit; a scout or reviewer brief says read-only>"},
+		Context:  []string{"<[file:symbol] entry point, decision, recalled note or plan path; name files, never paste them>"},
+		RuledOut: []string{"<approach tried or rejected, or a fact already checked>"},
+		Recall: []subagents.RecallRef{
+			{Kind: subagents.RecallNote, Name: "<note name>", Path: "<memory/ path of the note>", Why: "<why it bears here>"},
+			{Kind: subagents.RecallGuidance, Name: "<guidance section id>", Path: "<file holding the section>"},
+		},
 		DoneCheck: "<command whose output proves the goal, and what correct output looks like>",
 		OnBlock:   "<what to report on a missing credential, a red check, an unowned file or a missing dependency>",
 	}

@@ -10,7 +10,8 @@ mid-task by a takeover that sees only the files and the prior attempt's partial 
 
 Use the generated [brief template](../../../docs/templates/brief.md), rendered from the typed `subagents.Brief`.
 Pass `claude-code agents dispatch --brief <file|->` a YAML mapping with keys `goal`, `role`, `owns`, `read_only`,
-`context`, `ruled_out`, `done_check` and `on_block`.
+`context`, `ruled_out`, `recall`, `done_check` and `on_block`; the dispatcher fills `recall` with pointers to notes and
+guidance sections when it is empty.
 
 - `Working notes:` write each edit to disk as it is made, and print one progress line between long steps (see
   `agent-runtime.md` → Supervision for why).
