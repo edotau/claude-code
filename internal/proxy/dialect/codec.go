@@ -31,6 +31,16 @@ type ThinkingFitter interface {
 	FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Report)
 }
 
+// TokenCapper is a codec whose wire names an output-token limit a model may refuse above its own maximum.
+type TokenCapper interface {
+	CapTokens(body []byte, limit int) ([]byte, loss.Report)
+}
+
+// SchemaFitter is a codec whose tool schemas may carry JSON Schema keywords a model rejects.
+type SchemaFitter interface {
+	DropSchemaKeywords(body []byte, drop []string) ([]byte, loss.Report)
+}
+
 // TranslateRequest does not parse or copy same-wire bytes, including unknown or malformed JSON.
 func TranslateRequest(src, dst Codec, raw []byte) ([]byte, loss.Report, error) {
 	if src.Wire() == dst.Wire() {

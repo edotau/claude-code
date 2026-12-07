@@ -65,6 +65,10 @@ type Config struct {
 	Served func(route.Resolved) route.ModelID
 	// Thinking names the thinking shapes a hop's model accepts (the catalog's ModelMeta.Thinking); nil changes nothing.
 	Thinking func(route.Resolved) route.ThinkingMode
+	// MaxOutput is a hop model's output-token cap (ModelMeta.MaxOutput); nil or 0 relays the asked limit.
+	MaxOutput func(route.Resolved) int
+	// SchemaDrop names tool-schema keywords a hop's model rejects (ModelMeta.SchemaDrop); nil changes nothing.
+	SchemaDrop func(route.Resolved) []string
 }
 
 // Walker serves calls; it is safe for concurrent use.
@@ -241,7 +245,7 @@ func (w *Walker) exchange(
 	if err != nil {
 		return &upstream.CallError{Kind: upstream.ErrUsage, Reason: reasonRefused, Cause: err}, 0, rep
 	}
-	body, rep = w.fitThinking(dst, target, body, rep)
+	body, rep = w.fitModel(dst, target, body, rep)
 	wireTarget := target
 	wireTarget.Model = wireModel
 	req := upstream.Request{Target: wireTarget, Body: body, Header: call.Header, Stream: call.Stream}
@@ -264,14 +268,22 @@ func (w *Walker) exchange(
 	return ce, resp.StatusCode, rep.With(relayed.Items...)
 }
 
-// fitThinking reshapes thinking for a model that takes one shape only; an unknown model's bytes are untouched.
-func (w *Walker) fitThinking(dst dialect.Codec, target route.Resolved, body []byte, rep loss.Report) ([]byte, loss.Report) {
-	fitter, ok := dst.(dialect.ThinkingFitter)
-	if !ok || w.cfg.Thinking == nil {
-		return body, rep
+// fitModel applies the hop model's catalog facts (thinking shape, output cap, schema keywords); unknown models pass.
+func (w *Walker) fitModel(dst dialect.Codec, target route.Resolved, body []byte, rep loss.Report) ([]byte, loss.Report) {
+	var fit loss.Report
+	if f, ok := dst.(dialect.ThinkingFitter); ok && w.cfg.Thinking != nil {
+		body, fit = f.FitThinking(body, w.cfg.Thinking(target))
+		rep = rep.With(fit.Items...)
 	}
-	out, fit := fitter.FitThinking(body, w.cfg.Thinking(target))
-	return out, rep.With(fit.Items...)
+	if f, ok := dst.(dialect.TokenCapper); ok && w.cfg.MaxOutput != nil {
+		body, fit = f.CapTokens(body, w.cfg.MaxOutput(target))
+		rep = rep.With(fit.Items...)
+	}
+	if f, ok := dst.(dialect.SchemaFitter); ok && w.cfg.SchemaDrop != nil {
+		body, fit = f.DropSchemaKeywords(body, w.cfg.SchemaDrop(target))
+		rep = rep.With(fit.Items...)
+	}
+	return body, rep
 }
 
 // requestFor relays same-wire bytes untouched unless the hop names another model; otherwise it translates.

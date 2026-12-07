@@ -8,6 +8,11 @@ import (
 	"github.com/edotau/claude-code/internal/proxy/dialect/internal/shared"
 )
 
+// CapTokens lowers max_tokens above limit; a limit of 0 changes nothing.
+func (*Codec) CapTokens(body []byte, limit int) ([]byte, loss.Report) {
+	return shared.CapTokens(body, limit, wire, "max_tokens")
+}
+
 // FitThinking reshapes the top-level thinking field to what mode accepts; other shapes and unknown modes pass as is.
 func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Report) {
 	var rep loss.Report

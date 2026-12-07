@@ -52,7 +52,7 @@ func TestCatalogValidationErrors(t *testing.T) {
 		[]byte(""),
 		[]byte("null"),
 		[]byte(`{"schema":2,"models":[]}`),
-		[]byte(`[{"id":"m1","family":"bogus","tier":"fast","wire":"openai"}]`),
+		[]byte(`[{"id":"m1","family":"","tier":"fast","wire":"openai"}]`),
 		[]byte(`[{"id":"m1","family":"gpt","tier":"fast","wire":"openai","context_window":-1}]`),
 		[]byte(`{"schema":1,"models":[{"id":"m1","family":"gpt","tier":"fast","wire":"openai"}],"aliases":{"a":"missing"}}`),
 		[]byte(`[{"id":"m1","family":"gpt","tier":"fast","wire":"openai"},{"id":"m2","family":"gpt","tier":"fast","wire":"openai","aliases":["m1"]}]`),

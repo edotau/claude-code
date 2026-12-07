@@ -21,6 +21,7 @@ type ModelMeta struct {
 	MaxOutput     int                `json:"max_output,omitempty"`
 	Reasoning     bool               `json:"reasoning"`
 	Thinking      route.ThinkingMode `json:"thinking,omitempty"`
+	SchemaDrop    []string           `json:"schema_drop,omitempty"` // tool-schema keywords the endpoint rejects with 400
 	Aliases       []string           `json:"aliases,omitempty"`
 }
 
@@ -40,7 +41,7 @@ func NewCatalog(rows []ModelMeta) (*Catalog, error) {
 		if _, exists := c.rows[row.ID]; exists {
 			return nil, fmt.Errorf("duplicate model %q", row.ID)
 		}
-		row.Aliases = slices.Clone(row.Aliases)
+		row.Aliases, row.SchemaDrop = slices.Clone(row.Aliases), slices.Clone(row.SchemaDrop)
 		c.rows[row.ID] = row
 	}
 	for _, row := range rows {
@@ -107,10 +108,12 @@ func validateMeta(row ModelMeta) error {
 	if err := ValidatePlainModelID(string(row.ID)); err != nil {
 		return err
 	}
-	switch row.Family {
-	case "claude", "gpt", "gemini", "kimi", "glm", "qwen":
-	default:
-		return fmt.Errorf("model %q: unknown family %q", row.ID, row.Family)
+	// Any vendor family a provider serves may carry facts; only an empty or path-shaped name is malformed.
+	if row.Family == "" || ValidatePlainModelID(row.Family) != nil {
+		return fmt.Errorf("model %q: invalid family %q", row.ID, row.Family)
+	}
+	if slices.Contains(row.SchemaDrop, "") {
+		return fmt.Errorf("model %q: empty schema_drop keyword", row.ID)
 	}
 	if (row.Tier != "" && !row.Tier.Valid()) || !row.Wire.Valid() {
 		return fmt.Errorf("model %q: invalid tier %q or wire %q", row.ID, row.Tier, row.Wire)
@@ -130,8 +133,20 @@ func (c *Catalog) Lookup(id route.ModelID) (ModelMeta, bool) {
 		return ModelMeta{}, false
 	}
 	row, ok := c.rows[id]
-	row.Aliases = slices.Clone(row.Aliases)
+	row.Aliases, row.SchemaDrop = slices.Clone(row.Aliases), slices.Clone(row.SchemaDrop)
 	return row, ok
+}
+
+// MaxOutput answers a model's output-token cap; 0 (unknown model or no fact) means no cap is applied.
+func (c *Catalog) MaxOutput(id route.ModelID) int {
+	row, _ := c.Lookup(id)
+	return row.MaxOutput
+}
+
+// SchemaDrop answers the tool-schema keywords a model rejects; nil for an unknown model.
+func (c *Catalog) SchemaDrop(id route.ModelID) []string {
+	row, _ := c.Lookup(id)
+	return row.SchemaDrop
 }
 
 // IDs returns canonical model IDs in lexical order.
