@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,9 +144,18 @@ func TestSubscriptionRowsNeverCharge(t *testing.T) {
 
 func TestDuplicateIDsAreIdempotent(t *testing.T) {
 	dbPath, logPath := seed(t)
-	raw, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatalf("read log: %v", err)
+	// Rows are appended to one file per year beside the log path, so every yearly file is counted.
+	files, err := filepath.Glob(strings.TrimSuffix(logPath, filepath.Ext(logPath)) + "-*" + filepath.Ext(logPath))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("yearly logs beside %s: %v, %v", logPath, files, err)
+	}
+	var raw []byte
+	for _, file := range files {
+		part, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read log: %v", err)
+		}
+		raw = append(raw, part...)
 	}
 	// The duplicate was neither indexed nor logged.
 	if lines := bytes.Count(raw, []byte("\n")); lines != len(fixtureRows()) {

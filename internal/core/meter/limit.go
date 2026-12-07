@@ -16,12 +16,15 @@ const (
 	ScopeMonth    LimitScope = "month"
 	ScopeSession  LimitScope = "session"
 	ScopeDispatch LimitScope = "dispatch"
+	ScopeStage    LimitScope = "stage" // above the dispatch: report only, M5 D5
+	ScopeOrder    LimitScope = "order"
+	ScopeRun      LimitScope = "run"
 )
 
-// Valid reports one of the five scopes.
+// Valid reports one of the eight scopes.
 func (s LimitScope) Valid() bool {
 	switch s {
-	case ScopeDay, ScopeWeek, ScopeMonth, ScopeSession, ScopeDispatch:
+	case ScopeDay, ScopeWeek, ScopeMonth, ScopeSession, ScopeDispatch, ScopeStage, ScopeOrder, ScopeRun:
 		return true
 	}
 	return false

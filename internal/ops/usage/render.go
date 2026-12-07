@@ -166,3 +166,15 @@ func nonEmpty(val, fallback string) string {
 	}
 	return val
 }
+
+// FormatTraceJSON encodes a TraceReport as a versioned JSON document (schema: 1).
+func FormatTraceJSON(report TraceReport) ([]byte, error) {
+	if report.Groups == nil {
+		report.Groups = []GroupRow{}
+	}
+	data, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("usage: marshal trace report: %w", err)
+	}
+	return append(data, '\n'), nil
+}

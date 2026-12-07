@@ -70,11 +70,11 @@ func (s *Store) AppendAndIndex(ctx context.Context, row meter.UsageRow) error {
 		if err != nil || !inserted || s.logPath == "" {
 			return err
 		}
-		return NewLog(s.logPath).Append(row)
+		return NewLog(s.appendPath(row.Timestamp)).Append(row)
 	})
 }
 
-// Follow tails logPath from the saved ledger cursor offset and indexes new rows in one transaction.
+// Follow tails every ledger file (the single-file log and each yearly file) from its saved cursor and indexes new rows.
 func (s *Store) Follow(ctx context.Context) (indexed int, err error) {
 	if s == nil || s.db == nil {
 		return 0, errors.New("ledger: nil store")
@@ -82,30 +82,41 @@ func (s *Store) Follow(ctx context.Context) (indexed int, err error) {
 	if s.logPath == "" {
 		return 0, nil
 	}
-	info, err := os.Stat(s.logPath)
+	for _, file := range s.logFiles() {
+		n, err := s.followFile(ctx, file)
+		indexed += n
+		if err != nil {
+			return indexed, err
+		}
+	}
+	return indexed, nil
+}
+
+func (s *Store) followFile(ctx context.Context, file logFile) (indexed int, err error) {
+	info, err := os.Stat(file.path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return 0, nil
 		}
-		return 0, fmt.Errorf("ledger: stat log %q: %w", s.logPath, err)
+		return 0, fmt.Errorf("ledger: stat log %q: %w", file.path, err)
 	}
-	cur, ok, err := s.GetCursor(ctx, LedgerCursorSource)
+	cur, ok, err := s.GetCursor(ctx, file.source)
 	if err != nil {
 		return 0, err
 	}
-	offset := startOffset(cur, ok, s.logPath, info.Size())
-	if ok && cur.Path == s.logPath && offset == info.Size() && cur.MtimeNS == info.ModTime().UnixNano() {
+	offset := startOffset(cur, ok, file.path, info.Size())
+	if ok && cur.Path == file.path && offset == info.Size() && cur.MtimeNS == info.ModTime().UnixNano() {
 		return 0, nil
 	}
 	err = sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
-		nextOffset, count, err := followTx(ctx, tx, s.logPath, offset)
+		nextOffset, count, err := followTx(ctx, tx, file.path, offset)
 		if err != nil {
 			return err
 		}
 		indexed = count
 		return setCursorTx(ctx, tx, Cursor{
-			Source:    LedgerCursorSource,
-			Path:      s.logPath,
+			Source:    file.source,
+			Path:      file.path,
 			Offset:    nextOffset,
 			MtimeNS:   info.ModTime().UnixNano(),
 			UpdatedAt: time.Now().UTC(),

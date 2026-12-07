@@ -38,7 +38,7 @@ func Evaluate(ctx context.Context, limits []meter.Limit, src UsageSource, now ti
 			return nil, fmt.Errorf("evaluate limit %q: %w", limit.Name, err)
 		}
 		limit.Action = meter.ActionReport
-		out = append(out, limit.Eval(measured(limit.Budget, u, spend), start, end))
+		out = append(out, limit.Eval(Measured(limit.Budget, u, spend), start, end))
 	}
 	return out, nil
 }
@@ -57,7 +57,8 @@ func validateLimit(limit meter.Limit) error {
 	}
 }
 
-func measured(kind meter.Budget, u meter.Usage, spend meter.Spend) int64 {
+// Measured reads the amount a limit of kind counts from usage u and its spend.
+func Measured(kind meter.Budget, u meter.Usage, spend meter.Spend) int64 {
 	switch kind {
 	case meter.BudgetCost, meter.BudgetSpend:
 		return int64(spend.USDMicros) // Subscription shadow cost is not charged spend.
