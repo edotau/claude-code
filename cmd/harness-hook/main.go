@@ -62,7 +62,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 		}
 	}
 	if in.Event == event.SessionStart && agent == "" {
-		note := healthNotice(paths.StateDir(), paths.ConfigDir(), time.Now())
+		note := startNotice(paths.StateDir(), paths.ConfigDir(), time.Now())
 		res.SystemMessage = strings.TrimSpace(res.SystemMessage + "\n" + note)
 	}
 	doc, err := engine.RenderFor(agent, res)

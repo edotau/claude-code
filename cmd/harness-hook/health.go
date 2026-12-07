@@ -11,6 +11,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/observe/telemetry"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // faultWindow bounds how far back a session start looks, so one old error is not repeated for days.
@@ -41,6 +42,24 @@ func printCatalog(stdout, stderr io.Writer, stateDir, agent string) {
 		return
 	}
 	emit(stdout, stderr, append(doc, '\n'))
+}
+
+// startNotice is the SessionStart note: the wiring findings, then the mods line when the session lacks the mods.
+func startNotice(stateDir, configDir string, now time.Time) string {
+	lines := []string{healthNotice(stateDir, configDir, now), modsNotice(configDir)}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+// modsNotice is the line for an interactive session whose plugin folders lack the mods; "" for any other session.
+func modsNotice(configDir string) string {
+	if os.Getenv("CLAUDE_CODE_ENTRYPOINT") != "cli" || paths.ModsOffered(configDir) {
+		return ""
+	}
+	if _, err := os.Stat(filepath.Join(configDir, "mods", ".claude-plugin", "plugin.json")); err != nil {
+		return ""
+	}
+	return "mods not loaded: this session was not started through " + filepath.Join(configDir, "bin", "claude") +
+		", so the dispatch band is off; claude-code agents tree --status running lists dispatches"
 }
 
 // healthNotice tells a starting session what it would otherwise find out late: unwired events and module errors.

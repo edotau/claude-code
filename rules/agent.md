@@ -110,7 +110,8 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
 
 - **Loading:** `claude-code claude --launcher` (the `bin/claude` shim) sets `CLAUDE_CODE_PLUGIN_DIRS` to
   `<config dir>/mods` for an interactive session. A value the caller set is kept, and `-p`/`--print` runs get none;
-  a headless session that loads the plugin anyway starts no mod.
+  a headless session that loads the plugin anyway starts no mod. A session started without the shim has no mods:
+  `claude-code doctor mods` warns on the session row, and SessionStart shows `mods not loaded: …` once.
 - **Lifecycle:** a mod that throws at start is reported once as a toast `harness-mods: <mod>: <error>` and the rest
   still load. `session.end` disposes the mods only when the process stops; `clear`, `resume` and `logout` keep them,
   since no `session.start` follows. Mods read `CLAUDE_CODE_BIN`, `CLAUDE_CODE_AGENT` and `CODEMODE`; a name missing
