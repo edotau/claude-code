@@ -45,7 +45,7 @@ and reads no credential; `Env` is launch-only and never reaches a record. `Wait`
 | `driver/codex` | codex | `cli` | Vendor CLI |
 | `driver/copilot` | copilot | `sdk` | Copilot Go SDK; no other package imports it |
 | `driver/gemini` | gemini | `cli` | `agy` CLI headless |
-| `driver/opencode` | opencode | `serve`, `cli` | Warm `opencode serve` pool (stops after 15 min with no session, restarts on the next lease; backoff after a failed spawn) with leased sessions; `opencode run` |
+| `driver/opencode` | opencode | `serve`, `cli` | Warm `opencode serve` pool (stops after 15 min with no session, restarts on the next lease; backoff after a failed spawn or a server that dies before a health check passes) with leased sessions; `opencode run` |
 | `driver/pi` | any agent | `pi` | Pi coding agent over RPC |
 | `dispatch/exec` (`NewHTTP`) | any agent | `http` | One streaming request to the loopback proxy; no vendor CLI |
 

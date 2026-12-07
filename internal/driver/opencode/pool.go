@@ -46,7 +46,7 @@ type Pool struct {
 	warmed  map[string][]string // spawn env Warm used per spec key; every refill of that key reuses it
 	lastUse time.Time           // latest lease or release; the idle stop counts from here
 	asleep  bool                // the idle stop emptied the pool; the next lease or Warm refills it
-	failed  int                 // warm spawn failures in a row; sets the backoff
+	failed  int                 // warm spawns that failed or never passed a health check in a row; sets the backoff
 	retryAt time.Time           // no warm spawn starts before this; leases in the meantime take the cold path
 	life    context.Context
 	cancel  context.CancelFunc
@@ -55,13 +55,14 @@ type Pool struct {
 
 // slot is one warm server; it seats one session at a time.
 type slot struct {
-	tag    string
-	key    string // digest of the bin and carried environment it serves
-	spec   warmSpec
-	srv    *server
-	status servers.ServerStatus
-	seated bool
-	misses int
+	tag     string
+	key     string // digest of the bin and carried environment it serves
+	spec    warmSpec
+	srv     *server
+	status  servers.ServerStatus
+	seated  bool
+	misses  int
+	healthy bool // passed a health check; only then does the spawn backoff clear
 }
 
 // held is one granted lease and the server it lives on; slot is nil for a cold per-run server.

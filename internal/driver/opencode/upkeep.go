@@ -59,6 +59,12 @@ func (p *Pool) retireIdleLocked(key string) bool {
 	return true
 }
 
+// backoffLocked counts one more failed warm server and delays the next spawn: 5 s doubling to 2 min.
+func (p *Pool) backoffLocked() {
+	p.failed++
+	p.retryAt = time.Now().Add(min(backoffBase<<min(p.failed-1, 6), backoffMax))
+}
+
 func (p *Pool) spawnSlot(spec warmSpec) {
 	srv, err := spawnServer(p.life, p.bin, spec.dir, spec.env)
 	tag, tagErr := randHex(4)
@@ -67,8 +73,7 @@ func (p *Pool) spawnSlot(spec warmSpec) {
 	if err = errors.Join(err, tagErr); err != nil || p.life.Err() != nil {
 		p.lastErr = err
 		if err != nil {
-			p.failed++
-			p.retryAt = time.Now().Add(min(backoffBase<<min(p.failed-1, 6), backoffMax))
+			p.backoffLocked()
 		}
 		p.mu.Unlock()
 		if srv != nil {
@@ -76,7 +81,6 @@ func (p *Pool) spawnSlot(spec warmSpec) {
 		}
 		return
 	}
-	p.failed, p.retryAt = 0, time.Time{}
 	s := &slot{tag: "slot-" + tag, key: spec.key, srv: srv, status: servers.ServerUp, spec: spec}
 	p.slots = append(p.slots, s)
 	p.wg.Go(func() { p.watchExit(s) })
@@ -93,6 +97,9 @@ func (p *Pool) watchExit(s *slot) {
 	}
 	p.mu.Lock()
 	s.status = servers.ServerDown
+	if !s.healthy {
+		p.backoffLocked() // died before one health check passed; same backoff as a failed spawn
+	}
 	p.slots = slices.DeleteFunc(p.slots, func(x *slot) bool { return x == s })
 	p.mu.Unlock()
 	p.fill(s.spec.key, s.spec.env, s.spec.dir)
@@ -172,7 +179,8 @@ func (p *Pool) checkHealth() {
 		_, err := s.srv.info(p.life)
 		p.mu.Lock()
 		if err == nil {
-			s.misses = 0
+			s.misses, s.healthy = 0, true
+			p.failed, p.retryAt = 0, time.Time{} // a server that answers clears the spawn backoff
 			p.mu.Unlock()
 			continue
 		}
