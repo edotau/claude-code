@@ -54,6 +54,7 @@ output, make the smallest correct edit, and report outcomes without process scaf
 | **Full task** (`mode: full`, "fix", "build", "change") | Orient -> decide -> edit -> verify | Verified change + outcome-first report |
 
 Load deeper playbooks only when needed:
+
 - Verification order & claim discipline: [verify.md](references/verify.md)
 - Check-vs-spec conflicts & twin-defect sweeps: [notes.md](references/notes.md)
 - Acting on review findings: [feedback.md](references/feedback.md)

@@ -17,6 +17,7 @@ Before changing behavior, confirm what the spec (README, doc comment, design doc
 ## 2. Twin-defect sweeps (after fixing a bug)
 
 Assume a bug pattern exists elsewhere until you search for it:
+
 - For a bad call or API misuse, run `claude-code graph callers <symbol>`.
 - For a structural/code pattern, run `rtk rg -n '<pattern>'`.
 

@@ -23,6 +23,6 @@ allowed-tools: Bash(claude-code memory *)
     render or atomically write the repo-sectioned memory/MEMORY.md pointer index
 ```
 
-Launcher only (`rules/persistent-memory.md`; upkeep is hook-automated via `hooks/remember`). Empty `$ARGUMENTS` or `help` prints the
-block above and stops. Otherwise run `claude-code memory` with `$ARGUMENTS` as literal CLI arguments and report what
-the CLI printed.
+Launcher only (`rules/persistent-memory.md`; upkeep is hook-automated via `hooks/remember`). Empty `$ARGUMENTS` or
+`help` prints the block above and stops. Otherwise run `claude-code memory` with `$ARGUMENTS` as literal CLI
+arguments and report what the CLI printed.

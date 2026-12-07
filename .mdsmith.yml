@@ -41,6 +41,11 @@ overrides:
   - glob: ["plans/**/*.md"] # task lines stay one line for plan runners
     rules:
       line-length: false
+      single-h1: false # the plan runner reads front-matter title; the filing hook checks the "# Plan:" heading
+  - glob: ["docs/templates/plan.md"] # the plan shape itself: same title pair, and a placeholder after "Plan:"
+    rules:
+      single-h1: false
+      no-trailing-punctuation-in-heading: false
 rules:
   code-block-style:
     style: fenced

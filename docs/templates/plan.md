@@ -115,6 +115,7 @@ Every owner choice lives here as a checkbox item with a fenced `yaml` block (`op
 `answer`). Phases and task blocks reference decisions by `D<n>`.
 
 - [ ] D1 — <Question requiring an owner decision>
+
   ```yaml
   options:
     a: "<Option A: behaviour, tradeoffs, and measured counts>"
@@ -133,6 +134,7 @@ while active) followed by one fenced `yaml` block decoded strictly into `Order` 
 `flow`, `route`, `verify`, `findings`, `brief`, `manual`, `inline`).
 
 - [ ] 1.1 — <Add foundational types or store primitives>
+
   ```yaml
   owns:
     - internal/core/<pkg>/
@@ -142,7 +144,9 @@ while active) followed by one fenced `yaml` block decoded strictly into `Order` 
     runner: cli
   verify: go build ./... && go vet ./internal/core/...
   ```
+
 - [ ] 1.2 — <Implement isolated sibling package>
+
   ```yaml
   owns:
     - internal/store/<pkg>/
@@ -152,7 +156,9 @@ while active) followed by one fenced `yaml` block decoded strictly into `Order` 
     runner: cli
   verify: go build ./... && go vet ./internal/store/...
   ```
+
 - [ ] 2.1 — <Wire tool and CLI verb>
+
   ```yaml
   owns:
     - internal/tools/<pkg>/

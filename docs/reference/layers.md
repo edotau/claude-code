@@ -75,6 +75,7 @@ Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) 
 `make docs WHAT=structure FIX=1`, never by hand.
 
 <!-- graph:structure:begin rules=f1b03ebe04e0 tree=0b7b630a0cb7 -->
+
 ```text
 layers.toml (lowest rank first; [x] = holds code)
 ├── platform  rank 0  helpers and embedded data; standard library only; no internal imports
@@ -313,4 +314,5 @@ flowchart TB
   L_store -->|7| L_core
   L_store -->|3| L_platform
 ```
+
 <!-- graph:structure:end -->

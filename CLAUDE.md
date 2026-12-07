@@ -2,7 +2,9 @@
 
 Short index of the rebuilt `claude-code` harness (`github.com/edotau/claude-code`). It starts small and grows as each
 feature lands with its own edit-passed prompts. Architecture and the approved 14-layer layout live in
-[docs/reference/layers.md](docs/reference/layers.md) and [internal/assets/layers.toml](internal/assets/layers.toml); design records live in [plans/claude-code/README.md](plans/claude-code/README.md).
+[docs/reference/layers.md](docs/reference/layers.md) and
+[internal/assets/layers.toml](internal/assets/layers.toml); design records live in
+[plans/claude-code/README.md](plans/claude-code/README.md).
 
 ## What this repo is
 
@@ -25,10 +27,10 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 ## Hard rules
 
 1. **Greenfield code only:** never copy or port Go code from `/Users/edotau/.claude`; treat it as reference only.
-2. **Strict downward layers:** follow [internal/assets/layers.toml](internal/assets/layers.toml) (`0 platform` .. `13 cmd`), no duplicate directory or
-   file names, no stdlib-colliding package names, clean one-word file names (or `a_b.go` only when needed — never
-   redundant package prefixes like `hooks/hooks_setup.go`), explicit constructor wiring only (no blank-import
-   registration).
+2. **Strict downward layers:** follow [internal/assets/layers.toml](internal/assets/layers.toml) (`0 platform` ..
+   `13 cmd`), no duplicate directory or file names, no stdlib-colliding package names, clean one-word file names (or
+   `a_b.go` only when needed — never redundant package prefixes like `hooks/hooks_setup.go`), explicit constructor
+   wiring only (no blank-import registration).
 3. **No safety gate and no new restrictions (R40):** there is no `safety` hook module; checks report and do not block,
    deny, ask, or wait unless the owner makes an explicit exception.
 4. **Secrets live only in `state/vault-v1.db` or a provider's `auth.command`:** never in plain files, `settings.json`,

@@ -79,12 +79,12 @@ func TreeHash(builtDirs []string) string {
 func RenderStructure(rules graph.Rules, builtDirs []string, v graph.View) string {
 	layers, unassigned := buildTree(rules, builtDirs)
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "%srules=%s tree=%s -->\n", StructureBeginPrefix, rules.Hash, TreeHash(builtDirs))
+	fmt.Fprintf(&sb, "%srules=%s tree=%s -->\n\n", StructureBeginPrefix, rules.Hash, TreeHash(builtDirs))
 	sb.WriteString("```text\n")
 	writeTree(&sb, layers, unassigned)
 	sb.WriteString("```\n\n```mermaid\n")
 	sb.WriteString(structureMermaid(layers, v))
-	sb.WriteString("```\n")
+	sb.WriteString("```\n\n") // blank lines around the fences keep the block Markdown-lint clean
 	sb.WriteString(StructureEnd)
 	return sb.String()
 }

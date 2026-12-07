@@ -11,8 +11,8 @@ paths:
 # Codegraph (`claude-code graph`)
 
 The codegraph indexes the repository into SQLite (`<state>/graph/<repo-hash>/<checkout-hash>.db`, or in-memory
-outside git), enforces downward layering via [internal/assets/layers.toml](../internal/assets/layers.toml), regenerates the `README.md` structure
-section, and serves 11 read-only MCP tools.
+outside git), enforces downward layering via [internal/assets/layers.toml](../internal/assets/layers.toml),
+regenerates the structure map in `docs/reference/layers.md`, and serves 11 read-only MCP tools.
 
 ## Commands
 
