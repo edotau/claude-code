@@ -38,6 +38,15 @@ type GroupRow struct {
 	BilledUSD    string           `json:"billed_usd"`
 	ShadowUSD    string           `json:"shadow_usd"`
 	Limit        *meter.LimitEval `json:"limit,omitempty"` // trace groups only: reading against a limit, report only
+	Tries        []TryRow         `json:"tries,omitempty"` // dispatch groups only: set when two or more tries made calls
+}
+
+// TryRow is one try's share of a dispatch group, from the proxy rows that name their try.
+type TryRow struct {
+	Try          int            `json:"try"`
+	Usage        meter.Usage    `json:"usage"`
+	BilledMicros meter.MicroUSD `json:"billed_micros"`
+	ShadowMicros meter.MicroUSD `json:"shadow_micros"`
 }
 
 // CostReport is the structured result of a usage and cost query (schema: 1).

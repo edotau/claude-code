@@ -54,6 +54,7 @@ type SessionClaims struct {
 	Unconfined bool              `json:"fo,omitempty"`
 	Agent      route.AgentID     `json:"a,omitempty"`
 	Dispatch   string            `json:"d,omitempty"`
+	Try        int               `json:"t,omitempty"` // which try of Dispatch this token was minted for
 }
 
 // SessionSigner mints and verifies cct_ tokens with a key derived from the router secret.

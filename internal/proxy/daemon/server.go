@@ -366,6 +366,9 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 		ID: newCallID(), Wire: shape.wire, Body: body, Header: r.Header.Clone(), Stream: stream,
 		Agent: claims.Agent, Dispatch: dispatch, Session: claims.Nonce,
 	}
+	if string(dispatch) == claims.Dispatch { // a path tag naming another dispatch says nothing about this token's try
+		call.Try = claims.Try
+	}
 	return call, in
 }
 

@@ -54,7 +54,7 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 		return out
 	}
 	spec := r.spec
-	spec.Route = hop
+	spec.Route, spec.Try = hop, n
 	hctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if r.sup.prepare != nil {

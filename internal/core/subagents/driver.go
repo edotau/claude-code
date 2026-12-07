@@ -26,6 +26,7 @@ type LaunchSpec struct {
 	Owner        string           `json:"owner,omitempty"` // the host session that started the dispatch
 	OutputSchema []byte           `json:"output_schema,omitempty"`
 	Attach       []string         `json:"attach,omitempty"`
+	Try          int              `json:"try,omitempty"` // 1-based try of the dispatch this launch is; 0 outside a dispatch
 }
 
 // SessionHandle owns one session; callers drain Events while waiting, then close the handle.

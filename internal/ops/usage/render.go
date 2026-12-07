@@ -68,6 +68,10 @@ func FormatGroupTable(rows []GroupRow, dimLabel string, maxWidth int, theme ansi
 			r.BilledMicros.FormatUSD(),
 			r.ShadowMicros.FormatUSD(),
 		})
+		for _, t := range r.Tries {
+			tableRows = append(tableRows, []string{"  try " + strconv.Itoa(t.Try), strconv.FormatInt(t.Usage.Requests, 10),
+				formatCompactTokens(t.Usage.TotalTokens()), t.BilledMicros.FormatUSD(), t.ShadowMicros.FormatUSD()})
+		}
 	}
 	tbl := ansi.Table{
 		Columns:  []string{strings.ToUpper(dimLabel), "CALLS", "TOKENS", "BILLED", "SHADOW"},

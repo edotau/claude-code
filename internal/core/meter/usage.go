@@ -89,6 +89,7 @@ type UsageRow struct {
 	Spend      Spend          `json:"spend"`
 	Run        ids.RunID      `json:"run,omitempty"`
 	Dispatch   ids.DispatchID `json:"dispatch,omitempty"`
+	Try        int            `json:"try,omitempty"` // proxy rows only: the dispatch's 1-based try that made the call
 	SessionID  string         `json:"session,omitempty"`
 	DurationMS int64          `json:"total_ms,omitempty"`
 	Tries      []TrySummary   `json:"tries,omitempty"`  // proxy rows only

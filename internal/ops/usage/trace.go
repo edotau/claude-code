@@ -49,8 +49,14 @@ func RollupByTrace(rows []meter.UsageRow, dim GroupDimension, lookup TraceLookup
 		b, s := splitRollupSpend(meter.Rollup{Key: meter.RollupKey{Billing: row.Billing}, Spend: row.Spend})
 		g.BilledMicros += b
 		g.ShadowMicros += s
+		if dim == GroupByDispatch && row.Try > 0 {
+			g.addTry(row, b, s)
+		}
 	}
 	for i := range out {
+		if len(out[i].Tries) < 2 { // one try is the group itself
+			out[i].Tries = nil
+		}
 		out[i].BilledUSD, out[i].ShadowUSD = out[i].BilledMicros.FormatUSD(), out[i].ShadowMicros.FormatUSD()
 		if limit != nil {
 			used := budget.Measured(limit.Budget, out[i].Usage, meter.Spend{USDMicros: out[i].BilledMicros})
@@ -63,6 +69,18 @@ func RollupByTrace(rows []meter.UsageRow, dim GroupDimension, lookup TraceLookup
 			cmp.Compare(a.Key, b.Key))
 	})
 	return out
+}
+
+// addTry sums row into its try's share, keeping the tries in ascending order.
+func (g *GroupRow) addTry(row meter.UsageRow, billed, shadow meter.MicroUSD) {
+	i, found := slices.BinarySearchFunc(g.Tries, row.Try, func(t TryRow, n int) int { return cmp.Compare(t.Try, n) })
+	if !found {
+		g.Tries = slices.Insert(g.Tries, i, TryRow{Try: row.Try})
+	}
+	t := &g.Tries[i]
+	t.Usage = t.Usage.Add(row.Usage)
+	t.BilledMicros += billed
+	t.ShadowMicros += shadow
 }
 
 func traceKey(row meter.UsageRow, dim GroupDimension, lookup TraceLookup) string {

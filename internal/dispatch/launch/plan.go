@@ -109,6 +109,7 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 type Sources struct {
 	ProxyRoot string
 	Dispatch  string // the dispatch id the proxy stamps on every ledger row of this token; empty for a plain launch
+	Try       int    // the dispatch's 1-based try, stamped beside Dispatch; 0 for a plain launch
 	Registry  *registry.Registry
 	Minter    Minter
 	Acquirer  Acquirer
@@ -117,7 +118,7 @@ type Sources struct {
 // Resolve gives a routed launch its access: a minted session token through the proxy, else the profile's credential.
 func Resolve(ctx context.Context, r route.Resolved, src Sources) (Access, error) {
 	if r.ViaProxy {
-		return mintAccess(r, src.ProxyRoot, src.Dispatch, src.Minter)
+		return mintAccess(r, src)
 	}
 	prov, prof, ok := src.Registry.Profile(r.Provider, r.Profile)
 	if !ok {
@@ -135,8 +136,8 @@ func Resolve(ctx context.Context, r route.Resolved, src Sources) (Access, error)
 }
 
 // mintAccess binds the token to this process; exec keeps the pid and start time, so the vendor CLI inherits it.
-func mintAccess(r route.Resolved, proxyRoot, dispatch string, m Minter) (Access, error) {
-	if proxyRoot == "" {
+func mintAccess(r route.Resolved, src Sources) (Access, error) {
+	if src.ProxyRoot == "" {
 		return Access{}, errors.New("launch: the route goes through the proxy, but no proxy address is known")
 	}
 	pid := os.Getpid()
@@ -144,13 +145,14 @@ func mintAccess(r route.Resolved, proxyRoot, dispatch string, m Minter) (Access,
 	if err != nil {
 		return Access{}, fmt.Errorf("launch: start time of pid %d: %w", pid, err)
 	}
-	token, err := m.Mint(auth.SessionClaims{
-		Profiles: []route.ProfileID{r.Profile}, PID: pid, Start: start, Agent: r.Agent, Dispatch: dispatch,
+	token, err := src.Minter.Mint(auth.SessionClaims{
+		Profiles: []route.ProfileID{r.Profile}, PID: pid, Start: start, Agent: r.Agent, Dispatch: src.Dispatch,
+		Try: src.Try,
 	})
 	if err != nil {
 		return Access{}, fmt.Errorf("launch: mint session token: %w", err)
 	}
-	return Access{BaseURL: ProxyBase(proxyRoot, r.Profile), Token: token}, nil
+	return Access{BaseURL: ProxyBase(src.ProxyRoot, r.Profile), Token: token}, nil
 }
 
 // ProxyBase is the loopback root with the /p/<profile> tag the daemon strips before routing.

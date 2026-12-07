@@ -89,6 +89,7 @@ type Call struct {
 	Plan     route.RoutePlan
 	Agent    route.AgentID
 	Dispatch ids.DispatchID
+	Try      int // the dispatch's try the caller's token names; 0 when unknown
 	Session  string
 }
 
@@ -486,7 +487,7 @@ func (w *Walker) settle(ctx context.Context, call Call, res Result, out *clientW
 	row := meter.UsageRow{
 		Schema: 1, ID: "proxy:" + call.ID, Timestamp: at.UTC(), Source: meter.SourceProxy,
 		Agent: string(call.Agent), Billing: meter.BillingUnknown, Usage: res.Usage,
-		Dispatch: call.Dispatch, SessionID: call.Session,
+		Dispatch: call.Dispatch, Try: call.Try, SessionID: call.Session,
 		DurationMS: at.Sub(start).Milliseconds(), Tries: res.Tries, Losses: res.Losses,
 	}
 	if t, ok := rowTarget(call, res); ok {
