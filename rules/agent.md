@@ -97,7 +97,9 @@ callers with their own retry loop (review, workflow stages, takeover) leave it o
 every try, `usage` sums them, `answered_usage` holds the last try alone, and `agents result` prints one `try N` line
 each. A launch's proxy token names its try (`auth.SessionClaims.Try`, from `LaunchSpec.Try`), the proxy writes it on
 the usage row (`meter.UsageRow.Try`), and `claude-code usage --by dispatch` lists each try's share under a dispatch
-that made calls on two or more tries. A warm pooled run's rows name no dispatch, so they carry no try.
+that made calls on two or more tries. A warm Pi worker shares one token across dispatches, so it names the turn's
+dispatch and try in the `X-Harness-Dispatch` and `X-Harness-Try` request headers (`servers.HeaderDispatch`), which
+the proxy reads when the token names no dispatch; the row's agent is then the dispatch's own.
 
 ## Mods and the dispatch band (`mods/`)
 

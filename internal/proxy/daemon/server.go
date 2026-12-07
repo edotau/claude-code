@@ -344,20 +344,24 @@ func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callSha
 	}
 }
 
-// traceOf names the call's dispatch and try: the path tag, else the token's claims, else a warm worker's headers.
-func traceOf(r *http.Request, shape callShape, claims auth.SessionClaims) (ids.DispatchID, int) {
+// traceOf names the call's dispatch, try and agent: the path tag, else the token's claims, else a warm worker's headers.
+func traceOf(r *http.Request, shape callShape, claims auth.SessionClaims) (ids.DispatchID, int, route.AgentID) {
 	if shape.dispatch != "" && string(shape.dispatch) != claims.Dispatch {
-		return shape.dispatch, 0 // a tag naming another dispatch says nothing about this token's try
+		return shape.dispatch, 0, claims.Agent // a tag naming another dispatch says nothing about this token's try
 	}
 	if claims.Dispatch != "" {
-		return ids.DispatchID(claims.Dispatch), claims.Try
+		return ids.DispatchID(claims.Dispatch), claims.Try, claims.Agent
 	}
 	id := ids.DispatchID(r.Header.Get(servers.HeaderDispatch))
 	if !id.IsValid() {
-		return "", 0
+		return "", 0, claims.Agent
 	}
 	try, _ := strconv.Atoi(r.Header.Get(servers.HeaderTry))
-	return id, max(try, 0)
+	agent := route.AgentID(id.Agent()) // the worker's shared token names the pool's agent, the dispatch id its own
+	if !agent.Valid() {
+		agent = claims.Agent
+	}
+	return id, max(try, 0), agent
 }
 
 func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionClaims, body []byte) (ladder.Call, PlanInput) {
@@ -370,7 +374,7 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 	if shape.wire != route.WireGemini {
 		model, stream = route.ModelID(peek.Model), peek.Stream
 	}
-	dispatch, try := traceOf(r, shape, claims)
+	dispatch, try, agent := traceOf(r, shape, claims)
 	in := PlanInput{Wire: shape.wire, Model: model, Profile: shape.profile, Claims: claims, Dispatch: dispatch}
 	if s.cfg.Teams != nil {
 		kind := team.Of(team.Facts{Interactive: dispatch == ""})
@@ -378,7 +382,7 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 	}
 	call := ladder.Call{
 		ID: newCallID(), Wire: shape.wire, Body: body, Header: r.Header.Clone(), Stream: stream,
-		Agent: claims.Agent, Dispatch: dispatch, Try: try, Session: claims.Nonce,
+		Agent: agent, Dispatch: dispatch, Try: try, Session: claims.Nonce,
 	}
 	return call, in
 }
