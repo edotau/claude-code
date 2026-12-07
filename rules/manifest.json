@@ -27,6 +27,12 @@
       "scope": "global",
       "priority": 75,
       "exclude": ["skills/synced/**"]
+    },
+    {
+      "glob": "docs/templates/*.md",
+      "tier": "path-only",
+      "scope": "global",
+      "priority": 90
     }
   ],
   "overrides": {
@@ -213,6 +219,44 @@
         "internal/flow/coord/**",
         "skills/codegraph/**"
       ]
+    },
+    "docs/templates/README.md": {
+      "skip": true
+    },
+    "docs/templates/report.md": {
+      "paths": [
+        "memory/reports/**"
+      ]
+    },
+    "docs/templates/handoff.md": {
+      "paths": [
+        "memory/handoffs/**"
+      ]
+    },
+    "docs/templates/note.md": {
+      "paths": [
+        "memory/feedback/**",
+        "memory/notes/**",
+        "memory/codebase/**",
+        "memory/principles/**",
+        "memory/techdebt/**"
+      ]
+    },
+    "docs/templates/brief.md": {
+      "paths": [
+        "internal/core/subagents/brief.go"
+      ]
+    },
+    "docs/templates/handback.md": {
+      "paths": [
+        "internal/core/subagents/handback.go"
+      ]
+    },
+    "docs/templates/plan.md": {
+      "paths": [
+        "plans/**",
+        "state/drafts/**"
+      ]
     }
   },
   "triggers": [
@@ -225,7 +269,8 @@
       ],
       "sections": [
         "rules/workflow-tree.md#LAST-MILE",
-        "rules/workflow-tree.md#Worktree Lanes & Speculative Merge Train (`internal/flow/lane`)"
+        "rules/workflow-tree.md#Worktree Lanes & Speculative Merge Train (`internal/flow/lane`)",
+        "docs/templates/plan.md#Tasks"
       ]
     },
     {
@@ -248,6 +293,22 @@
         "rules/credentials-proxy.md#Vault (`store/vault` and `claude-code vault`)",
         "rules/credentials-proxy.md#Masking (`hooks/mask` and `doctor mask`)",
         "rules/credentials-proxy.md#Loopback Proxy (`claude-code gateway`)"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code memory remember"
+      ],
+      "sections": [
+        "docs/templates/note.md#Note template"
+      ]
+    },
+    {
+      "commands": [
+        "claude-code agents dispatch"
+      ],
+      "sections": [
+        "docs/templates/brief.md#Brief template"
       ]
     },
     {
