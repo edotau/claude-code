@@ -55,7 +55,7 @@ func buildCodegraphIndex(ctx context.Context, o Options, s *Step) error {
 	return nil
 }
 
-// buildMemoryIndex bootstraps the native memory layout, reindexes notes, migrates legacy indexes and rewrites MEMORY.md.
+// buildMemoryIndex initializes native memory layout, reindexes notes, migrates legacy indexes, and writes MEMORY.md.
 func buildMemoryIndex(ctx context.Context, o Options, s *Step) (err error) {
 	dir := filepath.Join(o.ConfigDir, "memory")
 	initRes, err := bank.InitLayout(dir)
