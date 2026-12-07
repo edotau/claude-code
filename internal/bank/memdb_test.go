@@ -124,9 +124,10 @@ func TestFrontmatterLinksAndRecordFingerprints(t *testing.T) {
 		"pkg:internal/cache": true, "sym:internal/cache.Load": true}) || len(n.Scopes) != 4 {
 		t.Fatalf("refs=%v, scopes=%v", refs, n.Scopes)
 	}
-	for _, path := range []string{"reports/run.md", "archive/old.md"} {
+	for _, path := range []string{"reports/run.md", "handoffs/session.md"} {
 		putNote(t, s, path, "# Cache record\n[[Design]] `file:internal/cache/cache.go`\n")
 	}
+	putNote(t, s, "archive/old.md", "# Archived record\n")
 	reindexBank(t, s, 3, 3, 0, 0)
 	for query, want := range map[string]int64{
 		"SELECT count(*) FROM docs WHERE kind = 'record' AND hash <> '' AND size > 0": 2,

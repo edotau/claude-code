@@ -87,27 +87,27 @@ func (s *Store) queryNeighborEdges(ctx context.Context, seeds []string) ([]neigh
 	}
 	query := `
 		SELECT d.path, 'note', l.doc FROM links l JOIN docs d ON d.kind = 'note' AND d.path = l.target
-		 WHERE l.kind = 'note' AND l.doc IN (` + m + `)
+		 WHERE l.kind = 'note' AND d.path NOT LIKE 'archive/%' AND l.doc IN (` + m + `)
 		UNION
 		SELECT d.path, 'note', l.doc FROM links l JOIN docs d ON d.kind = 'note' AND d.name = l.target
-		 WHERE l.kind = 'note' AND l.doc IN (` + m + `)
+		 WHERE l.kind = 'note' AND d.path NOT LIKE 'archive/%' AND l.doc IN (` + m + `)
 		UNION
 		SELECT d.path, 'note', l.doc FROM links l JOIN docs d ON d.kind = 'note' AND d.path = l.target || '.md'
-		 WHERE l.kind = 'note' AND l.doc IN (` + m + `)
+		 WHERE l.kind = 'note' AND d.path NOT LIKE 'archive/%' AND l.doc IN (` + m + `)
 		UNION
 		SELECT l.doc, 'note', sd.name FROM docs sd JOIN links l ON l.kind = 'note' AND l.target = sd.name
-		  JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' WHERE sd.path IN (` + m + `)
+		  JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' AND ld.path NOT LIKE 'archive/%' WHERE sd.path IN (` + m + `)
 		UNION
 		SELECT l.doc, 'note', sd.name FROM docs sd JOIN links l ON l.kind = 'note' AND l.target = sd.path
-		  JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' WHERE sd.path IN (` + m + `)
+		  JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' AND ld.path NOT LIKE 'archive/%' WHERE sd.path IN (` + m + `)
 		UNION
 		SELECT l.doc, 'note', sd.name FROM docs sd JOIN links l ON l.kind = 'note' AND l.target = substr(sd.path, 1, length(sd.path)-3)
-		  JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' WHERE sd.path IN (` + m + `)
+		  JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' AND ld.path NOT LIKE 'archive/%' WHERE sd.path IN (` + m + `)
 		UNION
 		SELECT l2.doc, l2.kind, l2.target
 		  FROM links l1
 		  CROSS JOIN links l2 ON l2.kind = l1.kind AND l2.target = l1.target AND l2.doc <> l1.doc
-		  JOIN docs ld2 ON ld2.path = l2.doc AND ld2.kind = 'note'
+		  JOIN docs ld2 ON ld2.path = l2.doc AND ld2.kind = 'note' AND ld2.path NOT LIKE 'archive/%'
 		 WHERE l1.doc IN (` + m + `) AND l1.kind IN ('pkg', 'file', 'sym')
 		LIMIT 64`
 	rows, err := s.db.QueryContext(ctx, query, args...)
@@ -130,18 +130,18 @@ func (s *Store) queryNeighborEdges(ctx context.Context, seeds []string) ([]neigh
 func (s *Store) loadNoteGraph(ctx context.Context) (map[string][]string, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT l.doc, d.name FROM links l
-		  JOIN docs src ON src.path = l.doc AND src.kind = 'note'
-		  JOIN docs d ON d.kind = 'note' AND d.path = l.target
+		  JOIN docs src ON src.path = l.doc AND src.kind = 'note' AND src.path NOT LIKE 'archive/%'
+		  JOIN docs d ON d.kind = 'note' AND d.path = l.target AND d.path NOT LIKE 'archive/%'
 		 WHERE l.kind = 'note' AND l.doc <> d.path
 		UNION
 		SELECT l.doc, d.name FROM links l
-		  JOIN docs src ON src.path = l.doc AND src.kind = 'note'
-		  JOIN docs d ON d.kind = 'note' AND d.name = l.target
+		  JOIN docs src ON src.path = l.doc AND src.kind = 'note' AND src.path NOT LIKE 'archive/%'
+		  JOIN docs d ON d.kind = 'note' AND d.name = l.target AND d.path NOT LIKE 'archive/%'
 		 WHERE l.kind = 'note' AND l.doc <> d.path
 		UNION
 		SELECT l.doc, d.name FROM links l
-		  JOIN docs src ON src.path = l.doc AND src.kind = 'note'
-		  JOIN docs d ON d.kind = 'note' AND d.path = l.target || '.md'
+		  JOIN docs src ON src.path = l.doc AND src.kind = 'note' AND src.path NOT LIKE 'archive/%'
+		  JOIN docs d ON d.kind = 'note' AND d.path = l.target || '.md' AND d.path NOT LIKE 'archive/%'
 		 WHERE l.kind = 'note' AND l.doc <> d.path
 		 ORDER BY 1, 2`)
 	if err != nil {

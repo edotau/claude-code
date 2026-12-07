@@ -65,11 +65,18 @@ func (s *Store) reindexHeld(ctx context.Context) (ReindexStats, error) {
 	}
 	var changed []indexed
 	seen := map[string]bool{}
-	err = fsx.Walk(s.dir, nil, func(rel string, d fs.DirEntry) error {
-		if d.IsDir() || !strings.HasSuffix(rel, ".md") || isIndexFile(filepath.ToSlash(rel)) {
+	// Skip archive, legacy worktrees, and nested report bundles so memory.db stays focused on active notes.
+	err = fsx.Walk(s.dir, []string{"archive", "worktrees"}, func(rel string, d fs.DirEntry) error {
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if strings.HasPrefix(rel, "reports/") {
+				return fs.SkipDir
+			}
 			return nil
 		}
-		rel = filepath.ToSlash(rel)
+		if !strings.HasSuffix(rel, ".md") || isIndexFile(rel) {
+			return nil
+		}
 		seen[rel] = true
 		info, err := d.Info()
 		if err != nil {

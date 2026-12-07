@@ -10,10 +10,12 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/textx"
-	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
-const sectionColumns = `s.id,s.source,s.heading,s.title,s.body,s.paths,s.scope`
+const (
+	sectionColumns  = `s.id,s.source,s.heading,s.title,s.body,s.paths,s.scope`
+	maxLexicalTerms = 16
+)
 
 func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 	budget, err := idx.budget(req)
@@ -29,17 +31,16 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 		return result, err
 	}
 	candidates := map[SectionID]Hit{}
-	err = sqlite.WithTx(ctx, idx.db, func(tx *sql.Tx) error {
-		if err := lexical(ctx, tx, req.Text, candidates); err != nil {
-			return err
+	// PreToolUse drops lexical-only hits and triggers ignore lexical rank, so skip FTS on path/trigger-only tool calls.
+	if runLexical(req, paths) {
+		if err := lexical(ctx, idx.db, req, candidates); err != nil {
+			return result, err
 		}
-		if len(paths) > 0 || len(triggers) > 0 {
-			return scoped(ctx, tx, candidates)
+	}
+	if len(paths) > 0 || len(triggers) > 0 {
+		if err := scoped(ctx, idx.db, paths, triggers, candidates); err != nil {
+			return result, err
 		}
-		return nil
-	})
-	if err != nil {
-		return result, err
 	}
 	hits, capped := capPathOnly(idx.rank(req, paths, triggers, candidates))
 	result = pack(hits, budget)
@@ -47,28 +48,66 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 	return result, nil
 }
 
-func lexical(ctx context.Context, tx *sql.Tx, text string, candidates map[SectionID]Hit) error {
-	terms := textx.Tokenize(text)
-	slices.Sort(terms)
-	terms = slices.Compact(terms)
+func runLexical(req Request, paths []string) bool {
+	if strings.TrimSpace(req.Text) == "" {
+		return false
+	}
+	if req.For == ForPath || (req.For == ForCommand && len(paths) == 0) {
+		return false
+	}
+	return true
+}
+
+func lexicalTerms(req Request) []string {
+	if req.For == ForSearch {
+		terms := textx.Tokenize(req.Text)
+		slices.Sort(terms)
+		return slices.Compact(terms)
+	}
+	return textx.Keywords(req.Text, maxLexicalTerms)
+}
+
+func lexical(ctx context.Context, db *sql.DB, req Request, candidates map[SectionID]Hit) error {
+	terms := lexicalTerms(req)
 	if len(terms) == 0 {
 		return nil
 	}
+	quoted := make([]string, len(terms))
 	for i, term := range terms {
-		terms[i] = `"` + term + `"`
+		quoted[i] = `"` + term + `"`
 	}
 	query := `SELECT ` + sectionColumns + `, -bm25(instruction_fts,8.0,1.0)
 		FROM instruction_fts JOIN instruction_sections s ON s.num=instruction_fts.rowid
 		WHERE instruction_fts MATCH ?`
-	rows, err := tx.QueryContext(ctx, query, strings.Join(terms, " OR "))
+	rows, err := db.QueryContext(ctx, query, strings.Join(quoted, " OR "))
 	if err != nil {
 		return err
 	}
 	return collect(rows, candidates, true)
 }
 
-func scoped(ctx context.Context, tx *sql.Tx, candidates map[SectionID]Hit) error {
-	rows, err := tx.QueryContext(ctx, `SELECT `+sectionColumns+`, 0.0 FROM instruction_sections s`)
+func scoped(ctx context.Context, db *sql.DB, paths []string, triggers map[SectionID]int, candidates map[SectionID]Hit) error {
+	var clauses []string
+	var args []any
+	if len(paths) > 0 {
+		clauses = append(clauses, `s.paths <> '[]'`)
+	}
+	if len(triggers) > 0 {
+		ids := make([]SectionID, 0, len(triggers))
+		for id := range triggers {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+		clauses = append(clauses, `s.id IN (`+marks+`)`)
+		for _, id := range ids {
+			args = append(args, string(id))
+		}
+	}
+	if len(clauses) == 0 {
+		return nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT `+sectionColumns+`, 0.0 FROM instruction_sections s WHERE `+strings.Join(clauses, " OR "), args...)
 	if err != nil {
 		return err
 	}
@@ -84,8 +123,10 @@ func collect(rows *sql.Rows, candidates map[SectionID]Hit, lexical bool) (err er
 		if err := rows.Scan(&s.ID, &s.Source, &s.Heading, &s.Title, &s.Body, &paths, &s.Scope, &hit.Score); err != nil {
 			return err
 		}
-		if err := json.Unmarshal([]byte(paths), &s.Paths); err != nil {
-			return err
+		if paths != "" && paths != "[]" {
+			if err := json.Unmarshal([]byte(paths), &s.Paths); err != nil {
+				return err
+			}
 		}
 		if lexical {
 			hit.Reason = "lexical"

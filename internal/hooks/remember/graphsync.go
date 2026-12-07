@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/servers"
@@ -23,7 +24,7 @@ var graphHTTPClient = &http.Client{Timeout: graphPingTimeout}
 // triggerGraphSync asks the running loopback proxy daemon to enqueue a debounced background codegraph+memory sync
 // for root. It is best-effort and bounded to 50 ms so hooks never stall when the daemon is stopped or busy.
 func (h *handler) triggerGraphSync(ctx context.Context, root string) {
-	if root == "" || h.opts.StateDir == "" {
+	if root == "" || h.opts.StateDir == "" || isUnderMemory(root, h.opts.MemoryDir) {
 		return
 	}
 	addr := proxyLoopbackAddr(h.opts.StateDir)
@@ -47,6 +48,14 @@ func (h *handler) triggerGraphSync(ctx context.Context, root string) {
 	if err == nil {
 		_ = resp.Body.Close()
 	}
+}
+
+func isUnderMemory(root, memDir string) bool {
+	if memDir == "" {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(memDir), filepath.Clean(root))
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
 }
 
 func proxyLoopbackAddr(stateDir string) string {

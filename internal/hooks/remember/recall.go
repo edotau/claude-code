@@ -29,12 +29,12 @@ func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookD
 		return allow(), nil
 	}
 	_, repo := repoOf(in.CWD)
-	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: h.opts.Limit}
+	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: h.opts.Limit + 2}
 	res, err := h.recall(ctx, req)
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
-	res.Hits = h.unseen(in.SessionID, selectPromptHits(res.Hits, words))
+	res.Hits = capHits(h.unseen(in.SessionID, selectPromptHits(res.Hits, words)), h.opts.Limit)
 	return h.offer(in.SessionID, "memory-recall", res, h.opts.MaxBytes)
 }
 

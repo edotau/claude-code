@@ -4,15 +4,20 @@ paths:
   - layers.toml
   - internal/core/graph/**
   - internal/tools/codegraph/**
+  - internal/ops/codegraph/**
+  - internal/proxy/daemon/graph.go
   - internal/cli/graph.go
   - internal/cli/backend.go
+  - docs/reference/layers.md
+  - memory/codegraph/**
 ---
 
 # Codegraph (`claude-code graph`)
 
 The codegraph indexes the repository into SQLite (`<state>/graph/<repo-hash>/<checkout-hash>.db`, or in-memory
 outside git), enforces downward layering via [internal/assets/layers.toml](../internal/assets/layers.toml),
-regenerates the structure map in `docs/reference/layers.md`, and serves 11 read-only MCP tools.
+regenerates the structure map in `docs/reference/layers.md`, syncs per-repo architecture notes into
+`memory/codegraph/<repo>.md` (`internal/ops/codegraph`), and serves 11 read-only MCP tools.
 
 ## Commands
 
@@ -63,3 +68,13 @@ config built from provider data. `internal/assets/layers.toml` declares each one
 a changed file or the file of a touched symbol; `--format json` carries them as `surfaces`. Rows today: `agent-views`,
 `usage-mod`, `databricks-editors`, `databricks-agents`. The list is a report and exits 0 (R40). Add a row in the same
 change that adds a consumer of this kind.
+
+## Memory integration (`memory/codegraph/<repo>.md`)
+
+- `claude-code memory graph [--root <dir>]` (`internal/ops/codegraph.Sync`) writes each repository's structure map to
+  `memory/codegraph/<repo>.md` (using `layers.toml` when present, else directory/package groups and top import edges)
+  and reindexes `state/memory/memory.db` + `memory/MEMORY.md` (pinned at the top of `## <repo>`).
+- `hooks/remember` pings the proxy daemon's debounced `/_graph/sync` endpoint in the background on `SessionStart`,
+  repo code `Edit|Write`, and `Stop` so `memory/codegraph/<repo>.md` stays fresh without blocking hooks.
+- `claude-code memory recall <query> --graph [--root <dir>]` adds live read-only symbol/package matches from the
+  codegraph DB alongside memory note hits. `docs/reference/layers.md` remains the checked-in static map for this repo.

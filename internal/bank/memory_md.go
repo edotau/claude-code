@@ -11,10 +11,15 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
-// globalTitle heads the notes that belong to no repo or project.
-const globalTitle = "Global"
+const (
+	// globalTitle heads the notes that belong to no repo or project.
+	globalTitle     = "Global"
+	maxIndexDesc    = 160
+	maxIndexReports = 5
+)
 
 // Index builds the pointer index: one section for notes with no repo or project, then one per repo or project.
 func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
@@ -25,23 +30,18 @@ func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.name, d.description, d.type,
 		COALESCE((SELECT group_concat(scope_val, char(10)) FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo'), ''),
 		COALESCE((SELECT group_concat(scope_val, char(10)) FROM doc_scopes WHERE doc = d.path AND scope_kind = 'project'), '')
-		FROM docs d WHERE d.kind <> 'record' ORDER BY d.pinned DESC, d.mod_ns DESC, d.path`)
+		FROM docs d WHERE d.kind <> 'record' AND d.path NOT LIKE 'archive/%'
+		ORDER BY d.pinned DESC,
+		  (d.path LIKE 'codegraph/%') DESC,
+		  (d.type = 'feedback' OR d.path LIKE 'feedback/%') DESC,
+		  (d.type = 'report' OR d.path LIKE 'reports/%') ASC,
+		  d.mod_ns DESC, d.path`)
 	if err != nil {
 		return memo.NoteIndex{}, fmt.Errorf("bank: read index rows: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	sections := map[string]*memo.IndexSection{}
-	add := func(title string, kind memo.ScopeKind, row memo.IndexRow) {
-		sec := sections[title]
-		if sec == nil {
-			sec = &memo.IndexSection{Title: title, ScopeKind: kind}
-			if kind != memo.ScopeGlobal {
-				sec.ScopeValue = title
-			}
-			sections[title] = sec
-		}
-		sec.Rows = append(sec.Rows, row)
-	}
+	reportCounts := map[string]int{}
 	for rows.Next() {
 		var row memo.IndexRow
 		var typ, repos, projects string
@@ -50,22 +50,51 @@ func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
 		}
 		row.Type = memo.NoteType(typ)
 		row.Links = noteGraph[row.Path]
-		switch {
-		case repos != "":
-			for r := range strings.SplitSeq(repos, "\n") {
-				row.Repo = r
-				add(r, memo.ScopeRepo, row)
-			}
-		case projects != "":
-			for p := range strings.SplitSeq(projects, "\n") {
-				row.Project = p
-				add(p, memo.ScopeProject, row)
-			}
-		default:
-			add(globalTitle, memo.ScopeGlobal, row)
-		}
+		placeIndexRow(sections, reportCounts, row, repos, projects)
 	}
 	return memo.NoteIndex{GeneratedAt: s.now().UTC(), Sections: orderSections(sections)}, rows.Err()
+}
+
+func isReportRow(row memo.IndexRow) bool {
+	return row.Type == memo.NoteReport || strings.HasPrefix(row.Path, "reports/")
+}
+
+func placeIndexRow(
+	sections map[string]*memo.IndexSection, reportCounts map[string]int,
+	row memo.IndexRow, repos, projects string,
+) {
+	isRep := isReportRow(row)
+	add := func(title string, kind memo.ScopeKind, r memo.IndexRow) {
+		if isRep {
+			if reportCounts[title] >= maxIndexReports {
+				return
+			}
+			reportCounts[title]++
+		}
+		sec := sections[title]
+		if sec == nil {
+			sec = &memo.IndexSection{Title: title, ScopeKind: kind}
+			if kind != memo.ScopeGlobal {
+				sec.ScopeValue = title
+			}
+			sections[title] = sec
+		}
+		sec.Rows = append(sec.Rows, r)
+	}
+	switch {
+	case repos != "":
+		for r := range strings.SplitSeq(repos, "\n") {
+			row.Repo = r
+			add(r, memo.ScopeRepo, row)
+		}
+	case projects != "":
+		for p := range strings.SplitSeq(projects, "\n") {
+			row.Project = p
+			add(p, memo.ScopeProject, row)
+		}
+	default:
+		add(globalTitle, memo.ScopeGlobal, row)
+	}
 }
 
 // orderSections puts Global first and the rest by title.
@@ -105,7 +134,7 @@ func RenderIndex(idx memo.NoteIndex, maxRows int) string {
 		for _, row := range sec.Rows[:keep] {
 			fmt.Fprintf(&b, "- [%s](%s)", row.Name, row.Path)
 			if row.Description != "" {
-				fmt.Fprintf(&b, " — %s", oneLine(row.Description))
+				fmt.Fprintf(&b, " — %s", textx.Truncate(oneLine(row.Description), maxIndexDesc))
 			}
 			if len(row.Links) > 0 {
 				fmt.Fprintf(&b, " → %s", strings.Join(row.Links, ", "))

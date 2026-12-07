@@ -40,6 +40,7 @@ func memorySpec() verb.Spec {
 			{Name: "stale", Group: "AUDIT", Summary: "report stale code and note citations against the code graph", Run: runMemoryStale},
 			{Name: "graph", Group: "INDEX", Summary: "sync a repo's codegraph map into memory/codegraph/<repo>.md and reindex", Run: runMemoryGraph},
 			{Name: "index", Group: "INDEX", Summary: "render or write the repo-sectioned MEMORY.md index", Run: runMemoryIndex},
+			{Name: "init", Group: "INDEX", Summary: "bootstrap the native memory layout, codegraph map, memory.db and MEMORY.md", Run: runMemoryInit},
 			{Name: "migrate", Group: "INDEX", Summary: "build memory graph edges and scopes from existing index files", Run: runMemoryMigrate},
 			{Name: "reindex", Group: "INDEX", Summary: "scan the notes directory and update memory.db and MEMORY.md", Run: runMemoryReindex},
 			{Name: "update", Group: "INDEX", Summary: "reindex, rewrite MEMORY.md and report stale citations", Run: runMemoryUpdate},
@@ -838,4 +839,77 @@ func runMemoryMigrate(ctx context.Context, args []string, streams verb.IO) int {
 	fmt.Fprintf(streams.Out, "files: %d  entries: %d  aliases: %d  edges: %d (+%d)  scopes: +%d\n",
 		stats.FilesRead, stats.EntriesParsed, stats.AliasesFound, stats.EdgesTotal, stats.EdgesAdded, stats.ScopesAdded)
 	return verb.ExitOK
+}
+
+type memoryInitReport struct {
+	BankDir   string                  `json:"bank_dir"`
+	DBPath    string                  `json:"db_path"`
+	Layout    bank.InitResult         `json:"layout"`
+	Codegraph codegraphops.SyncResult `json:"codegraph"`
+	Reindex   bank.ReindexStats       `json:"reindex"`
+	Migrate   bank.MigrateStats       `json:"migrate"`
+	WroteMD   bool                    `json:"wrote_index"`
+}
+
+func runMemoryInit(ctx context.Context, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet("memory init", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var bankDir, dbPath, root, format string
+	fs.StringVar(&bankDir, "bank", "", "memory notes directory")
+	fs.StringVar(&dbPath, "db", "", "memory sqlite database path")
+	fs.StringVar(&root, "root", "", "repository root for codegraph map (default: current repo)")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
+	if code != -1 {
+		return code
+	}
+	if len(pos) > 0 || (format != "text" && format != "json") {
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, ""))
+		return verb.ExitUsage
+	}
+	rep, err := execMemoryInit(ctx, bankDir, dbPath, root)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code memory init: %v\n", err)
+		return verb.ExitRuntime
+	}
+	if format == "json" {
+		return verb.WriteJSONExit(streams, rep)
+	}
+	fmt.Fprintf(streams.Out, "init %s: +%d dirs +%d files  codegraph=%s  indexed=%d unchanged=%d removed=%d  wrote_index=%v\n",
+		rep.BankDir, rep.Layout.DirsCreated, rep.Layout.FilesCreated, rep.Codegraph.NotePath,
+		rep.Reindex.Changed, rep.Reindex.Scanned-rep.Reindex.Changed, rep.Reindex.Removed, rep.WroteMD)
+	return verb.ExitOK
+}
+
+func execMemoryInit(ctx context.Context, bankFlag, dbFlag, root string) (memoryInitReport, error) {
+	dir, dbPath := resolveBankPaths(bankFlag, dbFlag)
+	layout, err := bank.InitLayout(dir)
+	if err != nil {
+		return memoryInitReport{}, err
+	}
+	cgRes, err := codegraphops.Sync(ctx, codegraphops.Options{MemoryDir: dir, DBPath: dbPath, SkipReindex: true}, root)
+	if err != nil {
+		return memoryInitReport{}, err
+	}
+	store, err := bank.Open(ctx, dir, dbPath)
+	if err != nil {
+		return memoryInitReport{}, err
+	}
+	defer func() { _ = store.Close() }()
+	reidx, err := store.Reindex(ctx)
+	if err != nil {
+		return memoryInitReport{}, err
+	}
+	mig, err := store.MigrateIndices(ctx, bank.MigrateOptions{})
+	if err != nil {
+		return memoryInitReport{}, err
+	}
+	wrote, err := store.WriteIndex(ctx, bank.DefaultIndexRows)
+	if err != nil {
+		return memoryInitReport{}, err
+	}
+	return memoryInitReport{
+		BankDir: dir, DBPath: dbPath, Layout: layout, Codegraph: cgRes,
+		Reindex: reidx, Migrate: mig, WroteMD: wrote,
+	}, nil
 }

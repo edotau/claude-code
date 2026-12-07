@@ -62,7 +62,18 @@ func TestApplyOnAMachineWithNoMemoryYetCreatesAnEmptyBank(t *testing.T) {
 	if steps["codegraph"].Status == install.Failed || steps["memory"].Status == install.Failed || steps["guidance"].Status == install.Failed {
 		t.Fatalf("index steps on a fresh machine = %+v, want none failed", steps)
 	}
-	if _, err := os.Stat(filepath.Join(opts.ConfigDir, "state", "memory", "memory.db")); err != nil {
-		t.Fatalf("no memory database after install: %v", err)
+	for _, rel := range []string{
+		"state/memory/memory.db", "memory/MEMORY.md",
+		"memory/feedback", "memory/notes", "memory/reports", "memory/techdebt",
+		"memory/handoffs", "memory/codegraph", "memory/archive",
+		"memory/activeContext.md", "memory/progress.md", "memory/decisionLog.md",
+	} {
+		if _, err := os.Stat(filepath.Join(opts.ConfigDir, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("fresh install missing %s: %v", rel, err)
+		}
+	}
+	second := indexSteps(install.Apply(t.Context(), opts))
+	if second["memory"].Status != install.Unchanged {
+		t.Fatalf("second Apply memory status = %+v, want unchanged", second["memory"])
 	}
 }

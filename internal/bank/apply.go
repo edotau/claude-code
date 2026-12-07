@@ -144,3 +144,47 @@ func RenderNote(n memo.Note) string {
 	}
 	return "---\n" + string(head) + "---\n\n" + strings.TrimLeft(n.Body, "\n")
 }
+
+// InitResult reports how many canonical memory directories and starter bank files InitLayout created.
+type InitResult struct {
+	DirsCreated  int `json:"dirs_created"`
+	FilesCreated int `json:"files_created"`
+}
+
+var layoutDirs = []string{"feedback", "notes", "reports", "techdebt", "handoffs", "codegraph", "archive"}
+
+var starterBankFiles = []struct{ name, body string }{
+	{"activeContext.md", "# Active Context\n"},
+	{"progress.md", "# Progress\n"},
+	{"decisionLog.md", "# Decision Log\n"},
+	{"conventions.md", "# Conventions\n"},
+	{"sessionHistory.md", "# Session History\n"},
+}
+
+// InitLayout idempotently ensures the native memory directory tree and starter rolling bank files exist; existing
+// files are never overwritten.
+func InitLayout(dir string) (InitResult, error) {
+	var res InitResult
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return res, fmt.Errorf("bank: create %s: %w", dir, err)
+	}
+	for _, sub := range layoutDirs {
+		p := filepath.Join(dir, sub)
+		if _, err := os.Stat(p); os.IsNotExist(err) {
+			if err := os.MkdirAll(p, 0o755); err != nil {
+				return res, fmt.Errorf("bank: create %s: %w", p, err)
+			}
+			res.DirsCreated++
+		}
+	}
+	for _, f := range starterBankFiles {
+		p := filepath.Join(dir, f.name)
+		if _, err := os.Stat(p); os.IsNotExist(err) {
+			if err := fsx.WriteAtomic(p, []byte(f.body), 0o644); err != nil {
+				return res, fmt.Errorf("bank: seed %s: %w", p, err)
+			}
+			res.FilesCreated++
+		}
+	}
+	return res, nil
+}

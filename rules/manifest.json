@@ -33,6 +33,13 @@
       "tier": "path-only",
       "scope": "global",
       "priority": 90
+    },
+    {
+      "glob": "docs/reference/*.md",
+      "tier": "recall",
+      "scope": "harness",
+      "priority": 75,
+      "exclude": ["docs/reference/layers.md"]
     }
   ],
   "overrides": {
@@ -66,9 +73,12 @@
         "layers.toml",
         "internal/core/graph/**",
         "internal/tools/codegraph/**",
+        "internal/ops/codegraph/**",
+        "internal/proxy/daemon/graph.go",
         "internal/cli/graph.go",
         "internal/cli/backend.go",
-        "docs/reference/layers.md"
+        "docs/reference/layers.md",
+        "memory/codegraph/**"
       ]
     },
     "rules/credentials-proxy.md": {
@@ -95,6 +105,8 @@
         "internal/bank/**",
         "internal/dbsqlx/**",
         "internal/core/memo/**",
+        "internal/ops/codegraph/**",
+        "internal/proxy/daemon/graph.go",
         "internal/cli/memory.go",
         "internal/hooks/remember/**",
         "memory/**"
@@ -178,7 +190,7 @@
         "internal/dispatch/**",
         "agents/**",
         "mods/**",
-        "internal/agents/agents.go"
+        "internal/agents/**"
       ]
     },
     "rules/documentation.md": {
@@ -277,11 +289,13 @@
     {
       "commands": [
         "claude-code graph",
+        "claude-code memory graph",
         "make docs"
       ],
       "sections": [
         "rules/codegraph.md#Commands",
-        "rules/codegraph.md#Tiers and rules"
+        "rules/codegraph.md#Tiers and rules",
+        "rules/codegraph.md#Memory integration (`memory/codegraph/<repo>.md`)"
       ]
     },
     {

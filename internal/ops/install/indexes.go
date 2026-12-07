@@ -55,10 +55,11 @@ func buildCodegraphIndex(ctx context.Context, o Options, s *Step) error {
 	return nil
 }
 
-// buildMemoryIndex reindexes the notes (an absent directory is created empty) and rewrites MEMORY.md if it changed.
+// buildMemoryIndex bootstraps the native memory layout, reindexes notes, migrates legacy indexes and rewrites MEMORY.md.
 func buildMemoryIndex(ctx context.Context, o Options, s *Step) (err error) {
 	dir := filepath.Join(o.ConfigDir, "memory")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	initRes, err := bank.InitLayout(dir)
+	if err != nil {
 		return err
 	}
 	store, err := bank.Open(ctx, dir, s.Path)
@@ -82,18 +83,27 @@ func buildMemoryIndex(ctx context.Context, o Options, s *Step) (err error) {
 	if err != nil {
 		return err
 	}
-	if stats.Changed+stats.Moved+stats.Removed == 0 && mig.EdgesAdded == 0 && mig.ScopesAdded == 0 && !wrote {
+	if initRes.DirsCreated+initRes.FilesCreated == 0 && stats.Changed+stats.Moved+stats.Removed == 0 &&
+		mig.EdgesAdded == 0 && mig.ScopesAdded == 0 && !wrote {
 		s.Status = Unchanged
 		return nil
 	}
-	s.Reason = fmt.Sprintf("%d changed, %d moved, %d removed", stats.Changed, stats.Moved, stats.Removed)
+	s.Reason = formatMemoryStepReason(initRes, stats, mig, wrote)
+	return nil
+}
+
+func formatMemoryStepReason(initRes bank.InitResult, stats bank.ReindexStats, mig bank.MigrateStats, wrote bool) string {
+	reason := fmt.Sprintf("%d changed, %d moved, %d removed", stats.Changed, stats.Moved, stats.Removed)
+	if initRes.DirsCreated > 0 || initRes.FilesCreated > 0 {
+		reason = fmt.Sprintf("init +%d dirs +%d files; %s", initRes.DirsCreated, initRes.FilesCreated, reason)
+	}
 	if mig.EdgesAdded > 0 || mig.ScopesAdded > 0 {
-		s.Reason += fmt.Sprintf("; migrated +%d edges, +%d scopes", mig.EdgesAdded, mig.ScopesAdded)
+		reason += fmt.Sprintf("; migrated +%d edges, +%d scopes", mig.EdgesAdded, mig.ScopesAdded)
 	}
 	if wrote {
-		s.Reason += "; MEMORY.md written"
+		reason += "; MEMORY.md written"
 	}
-	return nil
+	return reason
 }
 
 // buildGuidanceIndex indexes the checkout's rules; a manifest that is absent means the default one.

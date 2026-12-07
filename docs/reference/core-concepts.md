@@ -11,7 +11,7 @@ High-level map of the building blocks in `claude-code` and how they compose acro
 | **Routing & Proxy** | `internal/provider/*`, `internal/proxy/*` | Resolve `(agent, provider, profile, model, runner)` routes and bind credentials atomically |
 | **Tools & Registry** | `internal/core/capability`, `internal/tools/toolset`, `internal/tools/*/tool.go` | Uniform `FunctionTool` contract, lazy init/MCP mounting, timeouts, caching, retry, structured errors |
 | **Workflows & Loops** | `internal/flow/workflow`, `internal/flow/order`, `internal/tools/skilldoc` | Declarative `SKILL.md` DAGs, fan-out, coalescing streaming, early exit, and convergent loops |
-| **Memory Bank** | `internal/core/memo`, `internal/bank`, `internal/dbsqlx` | Shared SQLite + Markdown bank (`memory/`), COW `WorkingMemory`, and pluggable SQL/vector backends |
+| **Memory Bank** | `internal/core/memo`, `internal/bank`, `internal/ops/codegraph`, `internal/dbsqlx` | Shared SQLite + Markdown bank (`memory/`), per-repo `codegraph/<repo>.md` maps, 1-hop graph recall, COW `WorkingMemory`, and pluggable backends |
 | **Vault & Masking** | `internal/store/vault`, `internal/hooks/mask` | Encrypted credential/env/overlay store (`state/vault-v1.db`) and output redaction |
 | **Remote & Devices** | `internal/ops/remote`, `internal/ops/remote/devices/*` | Tailnet SSH execution and paired-device status/RPC (`agents ... --peer <name>`) |
 
@@ -76,18 +76,22 @@ type FunctionTool interface {
 `internal/flow/workflow` executes typed `SKILL.md` stages or Go-authored graphs (`Sequential`, `Parallel`, `DAG`) with
 shared dispatch bounds (`order.BoundedExecutor`), working memory, and live streaming (`Engine.RunStream`):
 
-- **Parallel policies & early exit:** `ParallelPolicy` (`--parallel-policy` or doc `parallel:`) supports `all`
-  (default), `fail_fast` (cancels siblings via `context.WithCancelCause` on first hard failure), and `best_effort`
-  (keeps partial results). Handlers may return `workflow.ErrEarlyExit` to skip downstream stages cleanly; `StageTimeout`
-  and `Timeout` bound stage and overall wall-clock execution.
+- **Parallel policies, patterns & early exit:** `ParallelPolicy` (`--parallel-policy` or doc `parallel:`) supports
+  `all` (default), `fail_fast` (cancels siblings via `context.WithCancelCause` on first hard failure), and
+  `best_effort` (keeps partial results; `pattern.BestEffort` + `MinSuccess`). `internal/flow/pattern` adds typed
+  `Waves`, `Tournament`, `LeafWith`, and `ProviderSlots` + `Spillover`; `workflow.AsStep` composes sub-workflows and
+  `Engine.Consolidate` folds leaf outputs. Handlers may return `workflow.ErrEarlyExit` to skip downstream stages
+  cleanly; `StageTimeout` and `Timeout` bound stage and overall wall-clock execution.
 - **Non-blocking streaming (`Engine.RunStream`):** decouples producers via an ordered coalescing `streamSink` forwarder
-  so slow consumers never block stages and `Wait()` abandons unread channels without leaking. Options:
-  `WithBufferSize(n)` (default `64`; `--buffer-size`), `WithFlushInterval(d)` (`--flush-interval`), `WithTextOnly()`
-  (`--text-only`), and `WithStreamTimeout(d)` (`--timeout`).
-- **Working memory & pluggable backends:** `bank.WorkingMemory` layers session-scoped notes over read-only `bank.Store`
-  with LRU `SetMaxSessions` eviction and copy-on-write `ForkSession`/`CommitSession` isolation across `fan_out` slices
-  (`--auto-memory`, `--session`). Optional `internal/dbsqlx` backends (`sqlite`, `chromem`, `pgvector`, `memory` via
-  `CLAUDE_MEMORY_PROVIDER`) add token-budgeted RAG `BuildContext` and `GetHistory`.
+  so slow consumers never block stages and `Wait()` abandons unread channels without leaking; `Stream.AsReader` exposes
+  a streaming `io.Reader`. Options: `WithBufferSize(n)` (default `64`; `--buffer-size`), `WithFlushInterval(d)`
+  (`--flush-interval`), `WithTextOnly()` (`--text-only`), and `WithStreamTimeout(d)` (`--timeout`).
+- **Codegraph memory, working memory & pluggable backends:** `internal/ops/codegraph` syncs each repo's architecture
+  map to `memory/codegraph/<repo>.md` (background `/_graph/sync` + `memory graph`), surfaced via 1-hop graph recall
+  (`bank/graph.go`) and `memory recall --graph`. `bank.WorkingMemory` layers session-scoped notes over read-only
+  `bank.Store` with LRU `SetMaxSessions` eviction and copy-on-write `ForkSession`/`CommitSession` isolation across
+  `fan_out` slices (`--auto-memory`, `--session`). Optional `internal/dbsqlx` backends (`sqlite`, `chromem`, `pgvector`,
+  `memory` via `CLAUDE_MEMORY_PROVIDER`) add token-budgeted RAG `BuildContext` and `GetHistory`.
 - **Doc-configured exit loops (`loop:` frontmatter):** any workflow `SKILL.md` may declare
   `loop: {max_iter, until: [When...], unchanged: <ref>}`, executed inside one `Engine.Run` / `Engine.RunStream`:
   - Passes `iteration` (1-based `int`) and `prev` (previous round outputs) as input vars.

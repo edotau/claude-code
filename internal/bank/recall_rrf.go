@@ -27,6 +27,7 @@ const (
 // candidate is one note gathered by any ranking, before fusion.
 type candidate struct {
 	hit      memo.RecallHit
+	typ      memo.NoteType
 	modNS    int64
 	graph    int // summed direct link weights: sym 3, file 2, pkg 1
 	neighbor int // 1-hop graph expansion edges from top recall seeds
@@ -353,7 +354,7 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 	for p := range cands {
 		args = append(args, p)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.name, d.description, d.mod_ns,
+	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.name, d.description, d.type, d.mod_ns,
 		EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
 		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
 		  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
@@ -366,14 +367,14 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 	defer func() { _ = rows.Close() }()
 	kept := map[string]bool{}
 	for rows.Next() {
-		var p, name, desc string
+		var p, name, desc, typ string
 		var modNS int64
 		var isStale, otherRepo, matchRepo, matchProj bool
-		if err := rows.Scan(&p, &name, &desc, &modNS, &isStale, &otherRepo, &matchRepo, &matchProj); err != nil {
+		if err := rows.Scan(&p, &name, &desc, &typ, &modNS, &isStale, &otherRepo, &matchRepo, &matchProj); err != nil {
 			return 0, err
 		}
 		have := cands[p]
-		have.hit.Name, have.hit.Description, have.modNS, have.hit.Stale = name, desc, modNS, isStale
+		have.hit.Name, have.hit.Description, have.typ, have.modNS, have.hit.Stale = name, desc, memo.NoteType(typ), modNS, isStale
 		if boostScope {
 			have.scope += scopeBoost(req, matchRepo, matchProj)
 		}
@@ -437,11 +438,23 @@ func fuse(cands map[string]*candidate, lex []string, w memo.RecallWeights) []mem
 		func(c *candidate, v float64) { c.hit.RecencyScore = w.Recency * v * recencyDecay(c.modNS, now) })
 	hits := make([]memo.RecallHit, 0, len(all))
 	for _, c := range all {
-		c.hit.Score = c.hit.LexScore + c.hit.GraphScore + c.hit.ScopeScore + c.hit.RecencyScore
+		c.hit.Score = (c.hit.LexScore + c.hit.GraphScore + c.hit.ScopeScore + c.hit.RecencyScore) * typeScale(c.typ)
 		hits = append(hits, c.hit)
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	return hits
+}
+
+// typeScale favors standing owner feedback over ephemeral reports when lexical and graph scores are close.
+func typeScale(t memo.NoteType) float64 {
+	switch t {
+	case memo.NoteFeedback:
+		return 1.15
+	case memo.NoteReport:
+		return 0.85
+	default:
+		return 1.0
+	}
 }
 
 // recencyDecay halves a note's recency weight every recencyHalfLifeHours of age; a future mtime counts as new.
@@ -456,32 +469,5 @@ func recencyDecay(modNS int64, now time.Time) float64 {
 // maxKeywords caps the prompt words sent to recall.
 const maxKeywords = 16
 
-// stopwords are prompt words too common to rank notes by.
-var stopwords = map[string]bool{
-	"the": true, "and": true, "for": true, "with": true, "this": true, "that": true, "from": true, "into": true,
-	"are": true, "was": true, "were": true, "you": true, "your": true, "can": true, "should": true, "would": true,
-	"could": true, "please": true, "what": true, "when": true, "where": true, "which": true, "how": true, "why": true,
-	"have": true, "has": true, "not": true, "but": true, "all": true, "any": true, "use": true, "make": true,
-	"let": true, "its": true, "our": true, "out": true, "now": true, "then": true, "there": true, "here": true,
-	"also": true, "just": true, "like": true, "want": true, "need": true, "does": true, "did": true,
-	"thanks": true, "thank": true, "looks": true, "good": true, "great": true, "nice": true, "sure": true,
-	"okay": true, "yep": true, "yeah": true, "nope": true, "done": true, "cool": true, "fine": true,
-	"sounds": true, "alright": true,
-}
-
 // Keywords lowercases the text and keeps distinct words worth ranking by, in order of appearance.
-func Keywords(text string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, w := range textx.Tokenize(text) {
-		if len(w) < 3 || stopwords[w] || seen[w] {
-			continue
-		}
-		seen[w] = true
-		out = append(out, w)
-		if len(out) == maxKeywords {
-			break
-		}
-	}
-	return out
-}
+func Keywords(text string) []string { return textx.Keywords(text, maxKeywords) }

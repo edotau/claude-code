@@ -67,6 +67,7 @@ claude-code graph check [--rules <file|->] [--waived] [--exit-code] [--format te
 claude-code graph view --level layer [--format text|json|mermaid|dot]
 claude-code graph readme --check
 claude-code graph readme --write
+claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegraph/<repo>.md
 ```
 
 ## 5. Package and layer map (generated)

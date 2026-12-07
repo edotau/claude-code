@@ -69,6 +69,9 @@ func Sync(ctx context.Context, opts Options, root string) (SyncResult, error) {
 	if err != nil {
 		return SyncResult{}, err
 	}
+	if isUnderDir(resolved, opts.MemoryDir) {
+		return SyncResult{Root: resolved}, nil
+	}
 	repo := sanitizeRepo(paths.RepoName(resolved))
 	svc := cg.NewService(opts.StateDir)
 	syncRep, err := svc.Sync(ctx, resolved, cg.SyncOptions{})
@@ -109,6 +112,15 @@ func resolveRoot(root string) (string, error) {
 		root = wd
 	}
 	return paths.RepoRootOrDir(root), nil
+}
+
+// isUnderDir reports whether target equals dir or sits inside it, so the markdown memory bank is never indexed as code.
+func isUnderDir(target, dir string) bool {
+	if dir == "" {
+		return false
+	}
+	rel, err := filepath.Rel(filepath.Clean(dir), filepath.Clean(target))
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
 }
 
 func sanitizeRepo(name string) string {

@@ -4,6 +4,8 @@ paths:
   - "internal/bank/**"
   - "internal/dbsqlx/**"
   - "internal/core/memo/**"
+  - "internal/ops/codegraph/**"
+  - "internal/hooks/remember/**"
   - "internal/cli/memory.go"
   - "memory/**"
 ---
@@ -20,15 +22,16 @@ All notes across workspaces live in one shared `memory/` bank (`internal/platfor
 
 ```text
 memory/
-├── MEMORY.md                  # generated pointer index grouped by ## Global and ## <repo>
+├── MEMORY.md                  # generated pointer index (## Global, ## <repo>) with 1-hop `→` links
+├── codegraph/                 # auto-synced per-repo architecture maps (`codegraph/<repo>.md`)
 ├── principles/                # standing engineering principles
 ├── codebase/                  # package and symbol gotchas linked via pkg:, file:, sym:
-├── feedback/                  # owner corrections and preferences
-├── notes/                     # general reference and architecture notes
+├── feedback/                  # owner corrections and preferences (highest recall/index priority)
+├── notes/                     # general reference, project, and architecture notes
 ├── techdebt/                  # non-blocking cleanup items by area
 ├── handoffs/                  # session and compaction handoffs
-├── reports/                   # dated review, research, and audit reports
-├── archive/                   # rotated history records
+├── reports/                   # curated dated reports with native frontmatter (`type: report`)
+├── archive/                   # rotated history, legacy worktrees, raw report dumps (skipped by Reindex)
 ├── activeContext.md           # rolling session focus, open questions, next steps
 ├── progress.md                # rolling feature status
 ├── decisionLog.md             # dated decisions
@@ -71,37 +74,44 @@ metadata:
 
 ## Co-Primary SQLite Store (`state/memory/memory.db`)
 
-`state/memory/memory.db` (`PRAGMA user_version = 1`) is co-primary with the Markdown files on disk:
+`state/memory/memory.db` (`PRAGMA user_version = 3`) is co-primary with the Markdown files on disk:
 
 - `docs`: tracks `path`, `name`, `description`, `type`, `pinned`, `kind` (`note`, `bank`, `record`), content `hash`,
-  `size`, `mod_ns`, and `indexed_at`. `record` files (`reports/`, `archive/`, `handoffs/`) get a fingerprint row only so
-  they add zero noise to prompt recall.
+  `size`, `mod_ns`, and `indexed_at`. `archive/`, legacy `worktrees/`, nested `reports/*/` bundles, and legacy
+  `index.md`/`catalog.md` are skipped during `Reindex`. Un-frontmattered `handoffs/` and raw `reports/` get a
+  fingerprint `record` row only so they add zero noise to recall; curated `reports/` carry native frontmatter
+  (`type: report`), are FTS-searchable on demand, and are capped to 5 per section in `MEMORY.md`.
+  Partial indexes (`docs_note_name`, `docs_note_path`, `links_stale`) keep note-graph and stale queries off records.
 - `docs_fts`: FTS5 virtual table (`name, description, body`, `porter unicode61`) for BM25 lexical search.
-- `links`: typed edges (`pkg`, `file`, `sym`, `note`, `run`, `plan`) with `line`, `stale`, and `reason`.
+- `links`: typed edges (`pkg`, `file`, `sym`, `note`, `run`, `plan`) with `line`, `source` (`note`, `migrated`),
+  `stale`, and `reason`.
 - `doc_scopes`: maps `(doc, scope_kind, scope_val)` where `scope_kind` is `repo`, `project`, or `keyword` and `source`
   is `frontmatter`, `cwd`, `codegraph`, `manual`, or `reflect`.
 
-`doc_scopes` drives both the repo-sectioned `memory/MEMORY.md` index (`## Global`, `## claude-code`, `## <repo>`) and
-Reciprocal Rank Fusion (`internal/bank/recall_rrf.go`) combining lexical BM25, active `file:`/`pkg:`/`sym:` code links,
-and repo/project scope boosts.
+`doc_scopes` and `links` drive both the repo-sectioned `memory/MEMORY.md` index (`## Global`, `## <repo>`, ordered
+`pinned` → `codegraph/<repo>.md` → `feedback/` → `notes/`/`techdebt/` → curated `reports/` capped at 5, with 1-hop `→`
+links) and Reciprocal Rank Fusion (`internal/bank/recall_rrf.go`, `graph.go`) combining lexical BM25, active
+`file:`/`pkg:`/`sym:` code links, 1-hop graph neighbors, repo/project scope boosts, and `feedback` priority weighting.
 
 ## Hook-Automated Upkeep (`hooks/remember`)
 
 Memory upkeep is automated by `internal/hooks` (`remember` module) so nothing depends on a person or agent remembering
 to invoke a command:
 
-1. **SessionStart:** loads `memory/MEMORY.md` and `activeContext.md`, and reports stale citation counts.
-   Injected index pointers count as seen for the session, so prompt recall does not repeat them.
-2. **UserPromptSubmit & SubagentStart:** runs read-only RRF recall (`OpenReadOnly`), deduplicated per session
-   across prompt, tool and subagent recall. Prompt recall uses only typed text; background notifications add nothing.
-   Prompt hits need two keywords (one for a single-keyword prompt) in their name, description or snippet, or a code
-   link to the task; a repo scope alone is no match. A subagent prompt already carrying a recall index adds
-   nothing. Recall injects pointers only.
-3. **PostToolUse (`Edit|Write` on `memory/**`):** incrementally reindexes changed notes into `state/memory/memory.db`
-   and atomically rewrites `memory/MEMORY.md`.
+1. **SessionStart:** loads `memory/MEMORY.md` and `activeContext.md`, reports `RepoStaleCount`, and triggers a
+   debounced background `/_graph/sync` on the loopback proxy to keep `memory/codegraph/<repo>.md` current. Injected
+   index pointers count as seen for the session, so prompt recall does not repeat them.
+2. **UserPromptSubmit & SubagentStart:** runs read-only RRF recall (`OpenReadOnly`) with 1-hop graph neighbor
+   expansion (at most 2 active neighbors, only when at least one direct hit is relevant; `archive/` excluded),
+   deduplicated per session across prompt, tool, and subagent recall. Prompt recall uses only typed text; background
+   notifications add nothing. Prompt hits need two keywords (one for a single-keyword prompt) in their name,
+   description or snippet, or a code link to the task; a repo scope alone is no match. A subagent prompt already
+   carrying a recall index adds nothing. Recall injects pointers only.
+3. **PostToolUse (`Edit|Write`):** incrementally reindexes changed `memory/**` notes into `state/memory/memory.db` and
+   atomically rewrites `memory/MEMORY.md`; edits to repo code files trigger a debounced background `/_graph/sync`.
 4. **Stop / PreCompact (capture):** appends the turn's lines tagged `DECISION`, `BUG`, `NEXT` or `NOTE` to
-   `state/memory/candidates.jsonl` for reflection. `PreCompact` also writes the session's handoff to
-   `memory/handoffs/<date>-session-<id8>.md`, and the session's next `SessionStart` names that file.
+   `state/memory/candidates.jsonl` for reflection and notifies `/_graph/sync`. `PreCompact` also writes the session's
+   handoff to `memory/handoffs/<date>-session-<id8>.md`, and the session's next `SessionStart` names that file.
    Its `Recalled` section lists note and guidance pointers shown in the session (at most 20 each, newest last).
    After the handoff is written, both seen stores reset so the compacted session may receive those pointers again.
 5. **Periodic consolidation (`meditate`):** checks stale citations against `codegraph`, merges exact duplicates, and
@@ -121,8 +131,11 @@ to invoke a command:
 ## CLI Verbs (`claude-code memory`)
 
 ```bash
+claude-code memory init [--root <dir>] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory reindex [--bank <dir>] [--db <path>] [--write-index] [--format text|json]
-claude-code memory recall [query...] [--repo R] [--project P] [--path P]... [--limit N] [--max-bytes N] [--include-stale] [--format text|json]
+claude-code memory recall [query...] [--repo R] [--project P] [--path P]... [--graph] [--root <dir>] [--limit N] [--max-bytes N] [--include-stale] [--format text|json]
+claude-code memory graph [--root <dir>] [--bank <dir>] [--db <path>] [--format text|json]
+claude-code memory migrate [--apply] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory stale [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory index [--write] [--scopes [--apply]] [--bank <dir>] [--db <path>] [--max-rows N] [--format text|json]
 claude-code memory meditate [--dry-run] [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
