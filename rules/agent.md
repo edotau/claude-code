@@ -81,7 +81,8 @@ claude-code agents tail [-f] [--text-only] [--tools] <id>
 claude-code agents result [--format text|json] <id>
 claude-code agents cancel [--timeout D] <id>...
 claude-code agents status [--reap] [--dir D] [--peer NAME] [--format text|json]
-claude-code agents tree|trace [--dir D] [--peer NAME] [--format text|json]
+claude-code agents tree [--dir D] [--peer NAME] [--format text|json]
+claude-code agents trace [<dispatch-id>] [--dir D] [--limit N] [--format tree|json]
 claude-code agents dashboard|sync|codemode
 claude-code agents msg|claims|asks|failures                           # messages, advisory claims, owner asks, failures
 ```

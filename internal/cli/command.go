@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/cli/menu"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // flagsGroup always lists last on a page; every other group sorts by name.
@@ -219,15 +220,71 @@ func flagPage(fs *flag.FlagSet, usage func(io.Writer)) func(io.Writer) {
 	return func(w io.Writer) {
 		var page strings.Builder
 		usage(&page)
-		_, _ = io.WriteString(w, page.String()) // help output has no fallback channel
-		if strings.Contains(page.String(), "\n"+flagsGroup+"\n") {
-			return // the page already lists its flags
+		items := flagItems(flagRows(fs))
+		if len(items) == 0 || strings.Contains(page.String(), "\n"+flagsGroup+"\n") {
+			_, _ = io.WriteString(w, page.String()) // the page has no flags, or already lists them
+			return
 		}
-		if items := flagItems(flagRows(fs)); len(items) > 0 {
-			fmt.Fprintln(w)
-			_, _ = io.WriteString(w, menu.Render(sortItems(items), helpWidth, false)) // help has no fallback channel
+		_, _ = io.WriteString(w, usageWithoutFlags(page.String())) // help output has no fallback channel
+		fmt.Fprintln(w)
+		_, _ = io.WriteString(w, menu.Render(sortItems(items), helpWidth, false))
+	}
+}
+
+// usageWithoutFlags rewrites a usage block for a page that lists FLAGS: inline optional flags become "[flags]".
+func usageWithoutFlags(block string) string {
+	var forms []string // one entry per command form; a continuation line joins the form above it
+	for _, line := range strings.Split(strings.TrimRight(block, "\n"), "\n") {
+		text := strings.TrimSpace(strings.TrimPrefix(line, "usage:"))
+		if strings.HasPrefix(text, "claude-code") || len(forms) == 0 {
+			forms = append(forms, text)
+			continue
+		}
+		forms[len(forms)-1] += " " + text
+	}
+	var out strings.Builder
+	for i, form := range forms {
+		label := "usage: "
+		if i > 0 {
+			label = "       "
+		}
+		words := slices.DeleteFunc(strings.Fields(dropOptionalFlags(form)), func(w string) bool {
+			return w == "..." || w == "[flags]" // "..." is what a removed repeatable flag leaves behind
+		})
+		at := len(words)
+		if i := slices.Index(words, "--"); i >= 0 {
+			at = i // flags come before the "--" that starts a passthrough
+		}
+		form = strings.Join(slices.Insert(words, at, "[flags]"), " ")
+		lines := strings.Split(textx.Wrap(form, helpWidth-len(label)), "\n")
+		out.WriteString(label + strings.Join(lines, "\n       ") + "\n")
+	}
+	return out.String()
+}
+
+// dropOptionalFlags removes each top-level [...] group that starts with a flag; required flags and words stay.
+func dropOptionalFlags(s string) string {
+	var out strings.Builder
+	depth, dropping := 0, false
+	for i, r := range s {
+		switch {
+		case r == '[':
+			if depth == 0 && strings.HasPrefix(s[i+1:], "-") {
+				dropping = true
+			}
+			depth++
+		case r == ']' && depth > 0:
+			depth--
+			if depth == 0 && dropping {
+				dropping = false
+				continue
+			}
+		}
+		if !dropping {
+			out.WriteRune(r)
 		}
 	}
+	return out.String()
 }
 
 // flagRows lists a FlagSet's flags as FLAGS rows, for a page whose subcommands all share them.

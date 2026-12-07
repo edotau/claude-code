@@ -354,7 +354,7 @@ func runCoordFailures(ctx context.Context, args []string, streams IO) int {
 }
 
 func runCoordFailRecord(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("agents failures --record", flag.ContinueOnError)
+	fs := flag.NewFlagSet("agents failures --report", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var f subagents.Failure
 	var kind, format string
@@ -363,22 +363,22 @@ func runCoordFailRecord(_ context.Context, args []string, streams IO) int {
 	fs.StringVar(&f.Log, "log", "", "log excerpt or path")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code agents failures --record <summary...> [--kind K] [--subject S] [--log L] [--format text|json]"))
+		"claude-code agents failures --report <summary...> [--kind K] [--subject S] [--log L] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "agents failures --record", nil, format); code != -1 {
+	if code := checkTextJSON(streams, "agents failures --report", nil, format); code != -1 {
 		return code
 	}
 	f.Kind = subagents.FailureKind(kind)
 	f.Summary = strings.TrimSpace(strings.Join(pos, " "))
 	if f.Summary == "" || !f.Kind.IsValid() {
-		fmt.Fprintln(streams.Err, "claude-code agents failures --record: missing <summary> or invalid --kind")
+		fmt.Fprintln(streams.Err, "claude-code agents failures --report: missing <summary> or invalid --kind")
 		return ExitUsage
 	}
 	rec, err := openCoordStore().RecordFailure(f)
 	if err != nil {
-		return failRuntime(streams, "agents failures --record", err)
+		return failRuntime(streams, "agents failures --report", err)
 	}
 	if format == "json" {
 		return writeJSONExit(streams, rec)
@@ -415,23 +415,23 @@ func runCoordFailClaim(_ context.Context, args []string, streams IO) int {
 }
 
 func runCoordFailResolve(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("agents failures --resolve", flag.ContinueOnError)
+	fs := flag.NewFlagSet("agents failures --done", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code agents failures --resolve <id> [note...] [--format text|json]"))
+		"claude-code agents failures --done <id> [note...] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "agents failures --resolve", nil, *format); code != -1 {
+	if code := checkTextJSON(streams, "agents failures --done", nil, *format); code != -1 {
 		return code
 	}
 	if len(pos) == 0 {
-		fmt.Fprintln(streams.Err, "claude-code agents failures --resolve: missing <id>")
+		fmt.Fprintln(streams.Err, "claude-code agents failures --done: missing <id>")
 		return ExitUsage
 	}
 	if err := openCoordStore().ResolveFailure(pos[0], strings.Join(pos[1:], " ")); err != nil {
-		return failRuntime(streams, "agents failures --resolve", err)
+		return failRuntime(streams, "agents failures --done", err)
 	}
 	if *format == "json" {
 		return writeJSONExit(streams, map[string]any{"resolved": pos[0]})

@@ -95,7 +95,7 @@ claude-code gateway resolve opencode --pool databricks
 
 | Check / Symptom | Command |
 | --- | --- |
-| Full health check (paths, vault, proxy, hooks, prompts, remotes) | `claude-code doctor` |
+| Full health check (paths, vault, credentials, proxy, prompts, remotes) | `claude-code doctor` |
 | Verify Databricks accounts and Group 1/2 model discovery | `claude-code configure models --check` |
 | Preview exact resolved route and profile without launching | `claude-code gateway resolve <agent> [--provider P] [--profile P]` |
 | Repair missing Codex app-server daemon | `make setup-codex` |

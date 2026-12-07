@@ -110,7 +110,7 @@ user instruction.
   `'#room'`: the shell reads a bare `#` as a comment.
 - Read unread: `agents msg --from <you>`. History of one chat: `agents msg @<name>` (`--limit N`, default 20).
 - Claims (`agents claims --add|--rm|--ls`), owner asks (`agents asks --post|--resolve|--ls`) and shared failures
-  (`agents failures --record|--claim|--resolve|--ls`) are advisory records; they report, and never stop an edit.
+  (`agents failures --report|--claim|--done|--ls`) are advisory records; they report, and never stop an edit.
 
 ## Live sessions
 

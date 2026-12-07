@@ -45,8 +45,8 @@ claude-code vault import --from <src-vault.db> [--names a,b]
 
 - **Output redaction (`hooks/mask`):** the `mask` hook module in `internal/hooks` wraps tool and transcript streams
   through `internal/platform/redact` so sealed values and tokens are masked in output and never printed in plaintext.
-- **Leak audit (`doctor mask`):** `claude-code doctor mask` scans transcripts and git history for credential patterns
-  and masks matches in place when `--fix` is requested. Never print raw credential bytes in CLI output or logs.
+- **Mask check (`doctor mask`):** `claude-code doctor mask` checks that the built-in scrubber and `mask.sock` mask a
+  token-shaped sample; it only reads. Never print raw credential bytes in CLI output or logs.
 
 ## Closed Inventory and Exposure Labels (`internal/core/reach`)
 

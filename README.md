@@ -60,8 +60,8 @@ install will touch with `claude-code install --dry-run`.
 - **Encrypted vault**: store API keys and environment overrides with `claude-code vault set`. Secrets live only in
   `state/vault-v1.db` or a provider's `auth.command`, never in `settings.json`, plain files, commits, or logs.
 - **Machine-local `settings.json`**: `settings.json` is gitignored and owned by each machine. `make install` never
-  overwrites an existing one; use `claude-code configure history` or `claude-code configure restore` to snapshot or
-  roll back changes (`FORCE=1 make install` resets everything after writing a backup).
+  overwrites an existing one; use `claude-code configure history --snapshot` or `claude-code configure restore` to
+  snapshot or roll back changes (`FORCE=1 make install` resets everything after writing a backup).
 
 For every agent's config paths, Databricks workspace setup, VS Code skill deduplication, and troubleshooting commands,
 see [docs/reference/setup.md](docs/reference/setup.md) and [rules/settings-management.md](rules/settings-management.md).
@@ -70,7 +70,7 @@ see [docs/reference/setup.md](docs/reference/setup.md) and [rules/settings-manag
 
 ```bash
 claude-code --menu                                      # interactive command picker
-claude-code doctor                                      # verify binaries, vault, proxy, hooks, prompts, remotes
+claude-code doctor                                      # verify paths, vault, credentials, proxy, prompts, remotes
 claude-code configure models --check                    # verify provider logins and discovered models
 claude-code claude                                      # launch Claude Code (also: codex, gemini, copilot, opencode)
 claude-code databricks                                  # launch Claude Code on a Databricks workspace profile

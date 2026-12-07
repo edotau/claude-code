@@ -232,12 +232,12 @@ func runDbxLogin(ctx context.Context, args []string, streams IO) int {
 	fs.BoolVar(&opts.NoBrowser, "no-browser", false, "print the sign-in URL instead of opening a browser")
 	fs.IntVar(&opts.Port, "port", 0, "local OAuth redirect port")
 	paste := fs.Bool("paste", false, "also accept the redirected URL or code pasted on stdin")
-	remote := fs.String("remote", "", "open the sign-in URL in this ssh host's browser, forwarding the callback back here")
+	remote := fs.String("remote", "", "open the sign-in URL in this ssh host's browser (default: REMOTE_HOST)")
 	vaultPath := fs.String("vault", "", "vault database path")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
 		"claude-code databricks login [--profile P] [--user] [--port N] [--format text|json]\n"+
-			"       [--no-browser | --paste | --remote HOST]   (REMOTE_HOST sets the default --remote)"))
+			"       [--no-browser | --paste | --remote HOST]"))
 	if code != -1 {
 		return code
 	}
