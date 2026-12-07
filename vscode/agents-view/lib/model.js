@@ -1,5 +1,5 @@
 'use strict';
-// Pure helpers: tree JSON -> grouped view model, diffing, elapsed formatting.
+// Pure helpers: tree JSON -> grouped view model, dispatch detail messages, diffing, elapsed formatting.
 
 const DAY_MS = 24 * 3600 * 1000;
 
@@ -35,21 +35,6 @@ function displayRouteModel(route) {
   return m;
 }
 
-function splitModel(desc) {
-  const m = /^([A-Za-z0-9._-]+-[A-Za-z0-9._-]+): (.*)$/s.exec(desc || '');
-  return m ? { model: m[1], description: m[2] } : { model: '', description: desc || '' };
-}
-
-function subagentTask(s) {
-  const d = splitModel(s.description);
-  return {
-    id: s.id, kind: 'subagent', status: mapStatus(s.status), description: d.description || s.id,
-    agent: s.type || s.agent || '', model: s.model || d.model, started: ms(s.started),
-    ended: s.status === 'running' ? 0 : ms(s.updated), tokens: tok(s.tokens),
-    transcript: s.transcript || '', lastTool: s.lastTool || '', depth: s.depth || 0,
-  };
-}
-
 // goDuration parses a Go duration string ("1m3.5s", "850ms") into milliseconds; 0 when unparseable.
 function goDuration(s) {
   const unit = { h: 3600000, m: 60000, s: 1000, ms: 1, us: 0.001, 'µs': 0.001, ns: 0.000001 };
@@ -67,48 +52,26 @@ function dispatchTimes(d) {
   return { started, ended: running ? 0 : started + dur };
 }
 
+// Row label "<agent> <model id>: <description>"; empty when the record has no description so callers fall back to the id.
+function dispatchLabel(agent, model, desc) {
+  const line = String(desc || '').split('\n')[0].trim();
+  if (!line) return '';
+  const who = [agent, model].filter(Boolean).join(' ');
+  return who ? who + ': ' + line : line;
+}
+
 function dispatchTask(d, depth) {
   const t = dispatchTimes(d);
   const r = d.route && typeof d.route === 'object' ? d.route : null;
   const routeLabel = r ? [r.provider, r.profile].filter(Boolean).join(' / ') : first(d.route, d.provider);
   const prompt = (d.request && (d.request.prompt || d.request.task)) || '';
+  const agent = first(d.agent, r && r.agent);
+  const model = first(d.model, displayRouteModel(r));
   return {
-    id: d.id, kind: 'dispatch', status: mapStatus(d.status), description: first(d.description, d.task, prompt, d.id),
-    agent: first(d.agent, r && r.agent), model: first(d.model, displayRouteModel(r)), started: t.started, ended: t.ended,
+    id: d.id, kind: 'dispatch', status: mapStatus(d.status), description: dispatchLabel(agent, model, first(d.description, d.task, prompt)) || d.id,
+    agent, model, started: t.started, ended: t.ended,
     tokens: tok(d.usage || d.tokens), task: first(d.task, prompt), route: routeLabel, log: first(d.log), depth: depth || 0,
   };
-}
-
-function shellTask(s) {
-  return {
-    id: s.id, kind: 'shell', status: mapStatus(s.status), description: s.description || s.command || s.id,
-    agent: '', model: '', started: ms(s.started), ended: ms(s.ended), tokens: tok(null),
-    command: s.command || '', output: s.output || '',
-  };
-}
-
-// Phase agents of every workflow, as tasks labelled "<workflow> / <phase>: <description>".
-function workflowTasks(s) {
-  const seen = new Set((s.subagents || []).map((a) => a.id));
-  const out = [];
-  for (const w of s.workflows || []) {
-    for (const p of w.phases || []) {
-      for (const a of p.agents || []) {
-        if (seen.has(a.id)) continue;
-        seen.add(a.id);
-        const t = subagentTask(a);
-        const label = [w.name || w.id, p.name].filter(Boolean).join(' / ');
-        out.push({ ...t, kind: 'workflow', description: label + ': ' + t.description });
-      }
-    }
-  }
-  return out;
-}
-
-// Finds a subagent or workflow phase agent by id in one raw session.
-function findAgent(s, id) {
-  const all = (s.subagents || []).concat(...(s.workflows || []).map((w) => [].concat(...(w.phases || []).map((p) => p.agents || []))));
-  return all.find((a) => a.id === id) || {};
 }
 
 // A forced tick requested while one runs is remembered and re-run after it.
@@ -121,17 +84,9 @@ function shouldPost(changed, force, lastError) {
   return !!(changed || force || lastError);
 }
 
-// Expanded tasks to re-read: subagent/workflow ids grouped by session (one request each), the rest in `others`.
+// Ids of expanded tasks that changed or are still running; their detail is re-read each tick.
 function detailPlan(tasks, expanded, changed) {
-  const sessions = new Map();
-  const others = [];
-  for (const [id, e] of tasks) {
-    if (!expanded.get(id) || !(changed.has(id) || e.task.status === 'running')) continue;
-    if (e.task.kind !== 'subagent' && e.task.kind !== 'workflow') { others.push(id); continue; }
-    if (!sessions.has(e.sid)) sessions.set(e.sid, []);
-    sessions.get(e.sid).push(id);
-  }
-  return { sessions, others };
+  return [...tasks].filter(([id, e]) => expanded.get(id) && (changed.has(id) || e.task.status === 'running')).map(([id]) => id);
 }
 
 // Stable id of a step across polls: the backend's absolute seq, else (older binaries) window index plus time/tool.
@@ -140,20 +95,65 @@ function stepId(taskId, i, step) {
   return [taskId, i, (step && (step.at || step.tool || step.kind)) || ''].join('|');
 }
 
-function sessionModel(s, now) {
-  const tasks = [].concat(
-    (s.subagents || []).map(subagentTask),
-    workflowTasks(s),
-    (s.dispatches || []).map(dispatchTask),
-    (s.shells || []).map(shellTask),
-  );
-  const updated = ms(s.updated);
-  const live = !!s.live;
-  return {
-    id: s.id, title: first(s.title, s.name, s.id), cwd: first(s.cwd), branch: first(s.branch), live,
-    updated, tasks, running: tasks.filter((t) => t.status === 'running').length,
-    older: !live && s.status === 'idle' && now - updated > DAY_MS && !tasks.some((t) => t.status === 'running'),
-  };
+const MAX_STEPS = 100;
+const MAX_TEXT_LINES = 80;
+const ARG_KEYS = ['command', 'file_path', 'path', 'pattern', 'url', 'query', 'description'];
+
+// A tool_use's text is the call's JSON input for some agents and a status word for others; only the former has an arg.
+function toolArg(text) {
+  let o;
+  try { o = JSON.parse(text); } catch (e) { return ''; }
+  if (!o || typeof o !== 'object') return '';
+  const k = ARG_KEYS.find((n) => typeof o[n] === 'string') || Object.keys(o).find((n) => typeof o[n] === 'string');
+  return k ? String(o[k]).split('\n')[0].slice(0, 100) : '';
+}
+
+// Events log (tail --format json lines) -> panel steps: a tool_result joins its tool call, text chunks coalesce.
+function eventSteps(events) {
+  const steps = [];
+  let open = null;
+  (events || []).forEach((e, i) => {
+    if (e.kind === 'tool_use') {
+      open = { kind: 'tool', tool: e.tool_name || '', arg: toolArg(e.text), text: e.text || '', seq: i };
+      steps.push(open);
+    } else if (e.kind === 'tool_result') {
+      const into = open && (!e.tool_name || open.tool === e.tool_name) ? open : null;
+      if (into) into.text = [into.text, e.text].filter(Boolean).join('\n\n');
+      else steps.push({ kind: 'tool', tool: e.tool_name || '', text: e.text || '', seq: i });
+      open = null;
+    } else if (e.kind === 'text' && e.text) {
+      const last = steps[steps.length - 1];
+      if (last && last.kind === 'text') last.text += e.text;
+      else steps.push({ kind: 'text', text: e.text, seq: i });
+      open = null;
+    } else if (e.kind === 'error') {
+      steps.push({ kind: 'error', text: e.text || 'error', error: true, seq: i });
+      open = null;
+    }
+  });
+  return steps.slice(-MAX_STEPS);
+}
+
+function stepLine(s) {
+  if (s.kind !== 'tool') return '[' + s.kind + '] ' + s.text;
+  return '[tool] ' + [s.tool || 'tool', s.arg].filter(Boolean).join(' ');
+}
+
+// Steps and result as one block: the webview draws it where it has no step list for a dispatch row.
+function detailText(steps, result) {
+  const lines = steps.map(stepLine).join('\n').split('\n');
+  if (result) lines.push('', '--- result ---', ...String(result).split('\n'));
+  return lines.slice(-MAX_TEXT_LINES).join('\n');
+}
+
+// res is `agents result --format json`; events are the parsed lines of `agents tail --format json`.
+// The result is the streamed answer, else the record's error, so a failed dispatch still shows why.
+function detailMessage(id, res, events) {
+  const d = (res && res.dispatch) || {};
+  const err = d.error ? 'error' + (d.error_kind ? ' (' + d.error_kind + ')' : '') + ': ' + d.error : '';
+  const result = first(res && res.output, err);
+  const steps = eventSteps(events).map((s, i) => ({ ...s, key: stepId(id, i, s) }));
+  return { type: 'detail', id, steps, result, text: detailText(steps, result) };
 }
 
 function groupTreeSessions(groups, now) {
@@ -181,10 +181,7 @@ function groupTreeSessions(groups, now) {
 }
 
 function buildModel(tree, now) {
-  const hasLegacy = tree && Array.isArray(tree.sessions);
-  const sessions = hasLegacy
-    ? tree.sessions.map((s) => sessionModel(s, now))
-    : groupTreeSessions(tree && tree.groups, now);
+  const sessions = groupTreeSessions(tree && tree.groups, now);
   sessions.sort((a, b) => (b.live - a.live) || (b.updated - a.updated));
   return { sessions, running: sessions.reduce((n, s) => n + s.running, 0) };
 }
@@ -207,4 +204,4 @@ function diffModel(prev, next) {
   return { changed: ids.length > 0 || shape(prev) !== shape(next), ids };
 }
 
-module.exports = { mapStatus, buildModel, formatElapsed, diffModel, splitModel, findAgent, planTick, shouldPost, detailPlan, stepId, dispatchTask };
+module.exports = { mapStatus, buildModel, formatElapsed, diffModel, planTick, shouldPost, detailPlan, stepId, dispatchTask, detailMessage };
