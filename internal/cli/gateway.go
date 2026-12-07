@@ -251,10 +251,7 @@ func refreshGitHubServed(
 		return
 	}
 	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
-	profiles := reg.AllProfiles(spec.ID)
-	if len(profiles) == 0 {
-		profiles = []registry.ProfileSpec{spec.SelfProfile()}
-	}
+	profiles := reg.Accounts(spec.ID)
 	acq := auth.NewAcquirer(store, nil)
 	for _, prof := range profiles {
 		login := string(prof.Login())
@@ -480,10 +477,7 @@ func buildGatewayInventory(
 		if filter.provider != "" && spec.ID != filter.provider {
 			continue
 		}
-		profiles := reg.AllProfiles(spec.ID)
-		if len(profiles) == 0 {
-			profiles = []registry.ProfileSpec{spec.SelfProfile()}
-		}
+		profiles := reg.Accounts(spec.ID)
 		cells = appendProviderCells(cells, logins, served, spec, profiles, cat, cache, now, filter)
 	}
 	return inventory.Build(now, logins, served, cells)

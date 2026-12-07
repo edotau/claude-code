@@ -27,7 +27,7 @@ type Dispatch struct {
 	Plan          *route.RoutePlan      `json:"plan,omitempty"`
 	Budget        meter.BudgetSpec      `json:"budget,omitzero"`
 	Limit         *meter.LimitHit       `json:"limit,omitempty"`
-	Usage         meter.Usage           `json:"usage"` // every try summed: what was charged
+	Usage         meter.Usage           `json:"usage"`                   // every try summed: what was charged
 	Answered      meter.Usage           `json:"answered_usage,omitzero"` // the last try alone, when more than one ran
 	Spend         meter.Spend           `json:"spend"`
 	Context       *meter.Context        `json:"context,omitempty"`
