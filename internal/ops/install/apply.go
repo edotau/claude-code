@@ -36,7 +36,7 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 	case Keep:
 		s.Status = Kept
 		if s.Kind == KindSettings {
-			s.Reason, s.Missing = settingsKept(ctx, o, s.Path)
+			reconcileHooks(ctx, o, s, true)
 		}
 		return
 	}

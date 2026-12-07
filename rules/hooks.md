@@ -18,8 +18,8 @@ One hook binary, `.hookd` (`cmd/harness-hook`), runs every hook module for one a
   `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`,
   `PreCompact`, `Stop`, `InstructionsLoaded`.
 - **Registration:** `claude-code install` seeds a new `settings.json` with one `.hookd <Event>` entry per listed
-  event; an existing `settings.json` is never rewritten, so add new events there by hand
-  (`rules/settings-management.md`).
+  event; in an existing one it adds the entries that are missing and removes `.hookd` entries for events no module
+  declares, after a backup (`rules/settings-management.md`).
 - **Catalog:** `.hookd --describe` prints `event.HookCatalog` (`schema` 1): per event, the modules in run order and
   `budget_ms`, the sum of their deadlines.
 - **Health:** `claude-code doctor hooks` runs three checks on top of the binary and stamp rows. `hook-wiring`

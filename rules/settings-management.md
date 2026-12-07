@@ -12,9 +12,10 @@ paths:
 
 # Settings Management
 
-`settings.json` belongs to the owner. The harness creates it once, may reformat or back it up when asked, and never
-rewrites its content on its own. Editor and desktop configs are changed only as a plan the caller applies and can
-revert. Overlays for harness defaults live in the vault, not in `settings.json`.
+`settings.json` belongs to the owner. The harness creates it once, may reformat or back it up when asked, and on
+its own changes only the hook binary's own entries (owner ruling, 2026-12-07). Editor and desktop configs are changed
+only as a plan the caller applies and can revert. Overlays for harness defaults live in the vault, not in
+`settings.json`.
 
 ## Seeding (`claude-code install`, `internal/ops/install`)
 
@@ -28,13 +29,18 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
 - **A new `settings.json` is seeded with one hook entry per event** that the installed `.hookd --events` prints
   (each runs `.hookd <Event>`), plus the status line (`claude-code statusline`). Paths under home are written as
   `$HOME/...` (`SeedDocument`). Without the hook binary the seed holds the status line only, and the step says why.
-- **An existing file is never rewritten:** the plan shows `keep  settings.json exists; owner-edited, never rewritten`,
-  and the write opens with `O_EXCL`, so a file created in a race is kept too.
-  The step also lists the hook events the file has no entry for (`; no hook entry for: SubagentStart`); report only.
+- **In an existing file install manages only the `.hookd` entries** (`reconcileHooks`): an event `.hookd --events`
+  lists and the file lacks gets a seed-form entry, and a `.hookd` entry for an event no module declares is removed
+  with any group or event key it leaves empty. Every other byte stays, foreign commands in the same group included.
+  The old file is copied to `state/backups/settings/` first and the step reads `replaced  hook entries added: ...`.
+- **Already configured is a skip:** with nothing to add or remove the step is `kept` and no backup is written.
+  `--dry-run` shows `keep ... will fix: ...`. A file whose layout the writer cannot reproduce byte for byte (one
+  line, CRLF) is left alone and the findings are listed; `claude-code configure fmt` gives it a layout that works.
+  Entries under a wrong key, matchers and timeouts are reported by `doctor hooks`, never edited.
 - After settings, two index steps run: `memory` (`memory.db` and `MEMORY.md`; a missing `memory/` is created empty)
   and `guidance` (`guidance.db`). Each reports `unchanged` when current; a failure is reported and the links still run.
 - `make install` compiles, then runs `claude-code install` with `INSTALL_DIR` and `CONFIG_DIR` (both default to
-  the checkout), so it seeds `settings.json` there when none exists.
+  the checkout), so it seeds `settings.json` there when none exists and keeps an existing one's hook entries current.
 
 ## Format, backup, restore (`claude-code configure`)
 

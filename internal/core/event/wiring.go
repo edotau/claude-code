@@ -96,7 +96,7 @@ func (cat HookCatalog) Wiring(hooks SettingsHooks, binary string) []WiringIssue 
 	wired := map[string]bool{}
 	var issues []WiringIssue
 	for _, h := range hooks {
-		arg, ok := h.eventArg(binary)
+		arg, ok := h.EventArg(binary)
 		if !ok {
 			continue
 		}
@@ -135,8 +135,8 @@ func (h SettingsHook) issues(arg string, declared map[string]CatalogEvent) []Wir
 	return issues
 }
 
-// eventArg returns the event the command passes to binary; ok is false when the command does not run it.
-func (h SettingsHook) eventArg(binary string) (string, bool) {
+// EventArg returns the event the command passes to binary; ok is false when the command does not run it.
+func (h SettingsHook) EventArg(binary string) (string, bool) {
 	segments, err := shell.SplitSegments(h.Command)
 	if err != nil {
 		return "", false

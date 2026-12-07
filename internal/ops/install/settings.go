@@ -46,18 +46,8 @@ func seedSettings(ctx context.Context, o Options, s *Step) error {
 
 // replaceSettings copies the owner's settings.json into BackupDir, then writes the seed over it in one rename.
 func replaceSettings(o Options, s *Step, data []byte) error {
-	if o.BackupDir == "" {
-		return errors.New("no backup directory for the existing settings.json; it was left alone")
-	}
-	old, err := os.ReadFile(s.Path)
+	backup, err := backupSettings(o, s.Path)
 	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(o.BackupDir, 0o700); err != nil {
-		return err
-	}
-	backup := filepath.Join(o.BackupDir, "settings.json."+time.Now().UTC().Format("20060102T150405Z"))
-	if err := fsx.WriteAtomic(backup, old, 0o600); err != nil {
 		return err
 	}
 	if err := fsx.WriteAtomic(s.Path, data, 0o644); err != nil {
@@ -65,6 +55,22 @@ func replaceSettings(o Options, s *Step, data []byte) error {
 	}
 	s.Bytes, s.Reason = int64(len(data)), "backup: "+backup
 	return nil
+}
+
+// backupSettings copies settings.json into BackupDir under a timestamped name and returns the copy's path.
+func backupSettings(o Options, path string) (string, error) {
+	if o.BackupDir == "" {
+		return "", errors.New("no backup directory for the existing settings.json; it was left alone")
+	}
+	old, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(o.BackupDir, 0o700); err != nil {
+		return "", err
+	}
+	backup := filepath.Join(o.BackupDir, "settings.json."+time.Now().UTC().Format("20060102T150405Z"))
+	return backup, fsx.WriteAtomic(backup, old, 0o600)
 }
 
 // generateSeed asks the installed hook binary for its events; without it the seed carries the status line only.

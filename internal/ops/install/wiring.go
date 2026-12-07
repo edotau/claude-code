@@ -1,52 +1,166 @@
 package install
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
-// settingsKept is the reason an existing settings.json stays, and the hook events it has no entry for.
-func settingsKept(ctx context.Context, o Options, path string) (string, []string) {
-	missing := missingHookEvents(ctx, o, path)
-	if len(missing) == 0 {
-		return ownerFile, nil
-	}
-	return ownerFile + "; no hook entry for: " + strings.Join(missing, ", "), missing
+// hookWiring is what settings.json and the installed hook binary disagree on, as far as install repairs it.
+type hookWiring struct {
+	missing []string // declared events with no entry
+	unused  []string // event keys holding an entry for an event no module declares
 }
 
-// missingHookEvents compares the installed hook binary's events with the entries in settings.json; report only.
-func missingHookEvents(ctx context.Context, o Options, path string) []string {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil
+func (w hookWiring) clean() bool { return len(w.missing) == 0 && len(w.unused) == 0 }
+
+// findings words what is open, one string per kind; none when the wiring is clean.
+func (w hookWiring) findings() []string {
+	var parts []string
+	if len(w.missing) > 0 {
+		parts = append(parts, "no hook entry for: "+strings.Join(w.missing, ", "))
 	}
-	var hooks event.SettingsHooks
-	if json.Unmarshal(raw, &hooks) != nil {
-		return nil
+	if len(w.unused) > 0 {
+		parts = append(parts, "unused hook entry under: "+strings.Join(w.unused, ", "))
 	}
-	hook := o.installedPath("harness-hook")
+	return parts
+}
+
+func (w hookWiring) report() string { return strings.Join(w.findings(), "; ") }
+
+// hookCatalog asks the installed hook binary which events its modules declare; ok is false without the binary.
+func hookCatalog(ctx context.Context, o Options) (event.HookCatalog, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, hook, "--events").Output()
-	if err != nil {
-		return nil
-	}
+	out, err := exec.CommandContext(ctx, o.installedPath("harness-hook"), "--events").Output()
 	cat := event.HookCatalog{Schema: event.HookCatalogSchema}
 	for _, name := range strings.Fields(string(out)) {
 		cat.Events = append(cat.Events, event.CatalogEvent{Event: event.HookEvent(name)})
 	}
-	var missing []string
-	for _, issue := range cat.Wiring(hooks, filepath.Base(hook)) {
-		if issue.Kind == event.WiringMissing {
-			missing = append(missing, issue.Event)
+	return cat, err == nil && len(cat.Events) > 0
+}
+
+// wiringOf reads the findings install repairs out of a settings.json document; one that does not parse has none.
+func wiringOf(cat event.HookCatalog, raw []byte, binary string) hookWiring {
+	var hooks event.SettingsHooks
+	var w hookWiring
+	if json.Unmarshal(raw, &hooks) != nil {
+		return w
+	}
+	for _, issue := range cat.Wiring(hooks, binary) {
+		switch {
+		case issue.Kind == event.WiringMissing:
+			w.missing = append(w.missing, issue.Event)
+		case issue.Kind == event.WiringUndeclared && !slices.Contains(w.unused, issue.Event):
+			w.unused = append(w.unused, issue.Event)
 		}
 	}
-	return missing
+	return w
+}
+
+// reconcileHooks adds missing hook entries and drops unused ones; a layout it cannot write back is left alone.
+func reconcileHooks(ctx context.Context, o Options, s *Step, apply bool) {
+	s.Reason = ownerFile
+	target, err := filepath.EvalSymlinks(s.Path) // a linked settings.json stays a link
+	if err != nil {
+		return
+	}
+	raw, err := os.ReadFile(target)
+	cat, ok := hookCatalog(ctx, o)
+	if err != nil || !ok {
+		return
+	}
+	hook := o.installedPath("harness-hook")
+	before := wiringOf(cat, raw, filepath.Base(hook))
+	if before.clean() {
+		return
+	}
+	edited, err := editHooks(raw, cat, before, hook)
+	after := wiringOf(cat, edited, filepath.Base(hook))
+	switch {
+	case err != nil || bytes.Equal(edited, raw):
+		s.Open, s.Reason = before.findings(), ownerFile+"; "+before.report()
+		if err != nil {
+			s.Reason += " (" + err.Error() + ")"
+		}
+	case !apply:
+		s.Open, s.Reason = before.findings(), ownerFile+"; will fix: "+before.report()
+	default:
+		writeHooks(o, s, target, edited, before, after)
+	}
+}
+
+// writeHooks backs the file up, replaces it with the edited bytes and says what changed and what is still open.
+func writeHooks(o Options, s *Step, target string, edited []byte, before, after hookWiring) {
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(target); err == nil {
+		mode = info.Mode().Perm()
+	}
+	backup, err := backupSettings(o, target)
+	if err == nil {
+		err = fsx.WriteAtomic(target, edited, mode)
+	}
+	if err != nil {
+		s.Open, s.Reason = before.findings(), ownerFile+"; "+before.report()+" ("+err.Error()+")"
+		return
+	}
+	var parts []string
+	if added := without(before.missing, after.missing); len(added) > 0 {
+		parts = append(parts, "hook entries added: "+strings.Join(added, ", "))
+	}
+	if removed := without(before.unused, after.unused); len(removed) > 0 {
+		parts = append(parts, "unused hook entries removed: "+strings.Join(removed, ", "))
+	}
+	parts = append(parts, after.findings()...)
+	s.Status, s.Bytes, s.Open = Replaced, int64(len(edited)), after.findings()
+	s.Reason = strings.Join(append(parts, "backup: "+backup), "; ")
+}
+
+// editHooks is raw with an entry for every missing event and without the hook binary's entries for undeclared ones.
+func editHooks(raw []byte, cat event.HookCatalog, w hookWiring, hook string) ([]byte, error) {
+	doc, err := openHooks(raw)
+	if err != nil {
+		return raw, err
+	}
+	declared := map[string]bool{}
+	for _, ev := range cat.Events {
+		declared[string(ev.Event)] = true
+	}
+	stale := func(command string) bool {
+		arg, runs := event.SettingsHook{Command: command}.EventArg(filepath.Base(hook))
+		return runs && !declared[arg]
+	}
+	for _, key := range w.unused {
+		if doc, err = doc.drop(key, stale); err != nil {
+			return raw, err
+		}
+	}
+	home, _ := os.UserHomeDir()
+	for _, name := range w.missing {
+		cmd := hookCommand{Type: "command", Command: shellPath(hook, home) + " " + name}
+		if doc, err = doc.add(name, hookGroup{Hooks: []hookCommand{cmd}}); err != nil {
+			return raw, err
+		}
+	}
+	return doc.bytes(), nil
+}
+
+// without is the names of a that b no longer holds.
+func without(a, b []string) []string {
+	var out []string
+	for _, name := range a {
+		if !slices.Contains(b, name) {
+			out = append(out, name)
+		}
+	}
+	return out
 }
