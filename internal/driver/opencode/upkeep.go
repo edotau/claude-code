@@ -20,9 +20,11 @@ type warmSpec struct {
 func (p *Pool) fill(key string, env []string, dir string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if warmed, ok := p.warmed[key]; ok {
-		env = warmed // the env Warm chose carries the provider config a bare refill would lack
+	warmed, ok := p.warmed[key]
+	if !ok {
+		return // Only Warm registers an environment with the provider config needed by a warm server.
 	}
+	env = warmed
 	spec := warmSpec{key: key, env: env, dir: dir}
 	if p.busy || p.asleep || p.life.Err() != nil || time.Now().Before(p.retryAt) {
 		return

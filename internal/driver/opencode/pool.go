@@ -32,6 +32,8 @@ const (
 var (
 	carriedNames    = []string{"HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"}
 	carriedPrefixes = []string{"OPENCODE_", "XDG_"}
+	// Session environment delivery lets callers share servers despite different shell settings.
+	specNames = []string{"HOME", "USER"}
 )
 
 // Pool keeps warm `opencode serve` processes and leases one session per seat; it implements servers.LeaseManager.
@@ -56,7 +58,7 @@ type Pool struct {
 // slot is one warm server; it seats one session at a time.
 type slot struct {
 	tag     string
-	key     string // digest of the bin and carried environment it serves
+	key     string // digest of the bin and server-specific environment it serves
 	spec    warmSpec
 	srv     *server
 	status  servers.ServerStatus
@@ -327,9 +329,14 @@ func (p *Pool) Close() error {
 	return errors.Join(errs...)
 }
 
-// specKey identifies what a warm server serves: the binary and the carried environment.
+// specKey isolates server identity because session-only settings do not prevent sharing a warm server.
 func specKey(bin string, env []string) string {
-	entries := carried(env)
+	entries := slices.DeleteFunc(carried(env), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return !slices.Contains(specNames, name) && !slices.ContainsFunc(carriedPrefixes, func(pre string) bool {
+			return strings.HasPrefix(name, pre)
+		})
+	})
 	slices.Sort(entries)
 	sum := sha256.Sum256([]byte(bin + "\x00" + strings.Join(entries, "\x00")))
 	return hex.EncodeToString(sum[:8])
