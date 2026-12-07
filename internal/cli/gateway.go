@@ -66,6 +66,7 @@ func gatewaySpec(proxy ProxyController) subVerbSpec {
 		valueFlags: gatewayValueFlags,
 		commands: []command{
 			{name: "proxy", group: "PROXY", summary: "serve, stop, restart or report the loopback model proxy", run: func(ctx context.Context, a []string, s IO) int { return runGatewayProxy(ctx, proxy, a, s) }},
+			{name: "models", group: "ROUTES", summary: "list each login's served models, one row per provider, profile and model", run: runGatewayModels},
 			{name: "resolve", group: "ROUTES", args: "<agent>", summary: "resolve an explainable route plan for an agent", run: runGatewayResolve},
 		},
 		notes:    []string{"Bare, resolves the route for --agent, then prints the proxy status."},

@@ -88,6 +88,11 @@ keeps only those backed by login state (`state/providers/login-state.json`) and 
 (`state/providers/served-cache.json`, 24 h TTL). A missing cell carries an `UnavailableReason`. Observed holds live in
 `state/providers/quota.json` (`routing/quota`); per-login concurrency slots in `routing/slots` (default cap 24).
 
+Each cached listing is stored per login with the workspace `host` it was read from (`inventory.ServedEntry.Host`),
+so a model row is keyed by provider, profile, host and model id. `claude-code gateway models` prints those rows
+(`schema` 1: `provider`, `profile`, `host`, `model_id`, `served`, `wire`, `ready`, `state`, `fresh`), and
+`claude-code configure vscode --models` writes the same `model_id` and `host` into the editor's model rows.
+
 ## Resolving a request (`internal/provider/routing/pick`)
 
 `pick.Plan` is the one planner for both `gateway resolve` previews and dispatch; it does no I/O and reads no clock.
@@ -113,6 +118,7 @@ The `RoutePlan` explains itself: `hops` in dispatch order (each with `route`, `r
 provider id stays valid.
 
 ```bash
+claude-code gateway models [--provider P] [--profile P] [--format text|json]
 claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
   [--effort E] [--pool P] [--fallback none|pin|agents|all] [--direct] [--task "..."] [--format text|json]
 claude-code vault overlay <--get|--set|--rm> <providers|models|routing> [JSON]
