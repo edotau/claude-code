@@ -288,7 +288,7 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	walkerCfg := ladder.Config{
 		Codecs: dialect.DefaultRegistry(), Sender: caller, Ledger: usageLedger,
 		State:  inventory.NewStateStore(filepath.Join(provDir, "login-state.json")),
-		Served: servedModel(reg),
+		Served: servedModel(reg), Thinking: thinkingMode(store),
 	}
 	if tracker, err := quota.NewTracker(filepath.Join(provDir, "quota.json")); err == nil {
 		walkerCfg.Quota = tracker
@@ -315,6 +315,18 @@ func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 	return func(t route.Resolved) route.ModelID {
 		prov, _, _ := reg.Profile(t.Provider, t.Profile)
 		return registry.ServedModel(prov, t.Model)
+	}
+}
+
+// thinkingMode reads the thinking shapes a hop's model accepts from the catalog; a model without a row answers "".
+func thinkingMode(store *vault.Store) func(route.Resolved) route.ThinkingMode {
+	cat, err := loadModelCatalog(store)
+	if err != nil {
+		return nil
+	}
+	return func(t route.Resolved) route.ThinkingMode {
+		meta, _ := cat.Lookup(t.Model)
+		return meta.Thinking
 	}
 }
 

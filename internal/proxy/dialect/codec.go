@@ -26,6 +26,11 @@ type Codec interface {
 	NewStreamEncoder(io.Writer) StreamEncoder
 }
 
+// ThinkingFitter is a codec whose wire carries a thinking field that some models take in one shape only.
+type ThinkingFitter interface {
+	FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Report)
+}
+
 // TranslateRequest does not parse or copy same-wire bytes, including unknown or malformed JSON.
 func TranslateRequest(src, dst Codec, raw []byte) ([]byte, loss.Report, error) {
 	if src.Wire() == dst.Wire() {

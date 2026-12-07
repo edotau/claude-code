@@ -256,9 +256,9 @@ func loadModelCatalog(store *vault.Store) (*models.Catalog, error) {
 func defaultModelRows() []models.ModelMeta {
 	return []models.ModelMeta{
 		{ID: "claude-fable-5-2", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, Reasoning: true},
-		{ID: "claude-opus-5-5", Family: "claude", Tier: route.TierDeep, Wire: route.WireAnthropic, Reasoning: true},
-		{ID: "claude-sonnet-5-5", Family: "claude", Tier: route.TierStandard, Wire: route.WireAnthropic, Reasoning: true},
-		{ID: "claude-haiku-5-5", Family: "claude", Tier: route.TierFast, Wire: route.WireAnthropic, Reasoning: true},
+		{ID: "claude-opus-5-5", Family: "claude", Tier: route.TierDeep, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
+		{ID: "claude-sonnet-5-5", Family: "claude", Tier: route.TierStandard, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
+		{ID: "claude-haiku-5-5", Family: "claude", Tier: route.TierFast, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptive},
 		{ID: "gpt-6-astra", Family: "gpt", Tier: route.TierDeep, Wire: route.WireResponses, Reasoning: true},
 		{ID: "gpt-6-1-sol", Family: "gpt", Tier: route.TierStandard, Wire: route.WireResponses, Reasoning: true},
 		{ID: "gemini-4-argon", Family: "gemini", Tier: route.TierDeep, Wire: route.WireGemini, Reasoning: true},

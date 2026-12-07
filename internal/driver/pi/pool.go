@@ -41,6 +41,8 @@ type PoolProviderSpec struct {
 	Profile route.ProfileID
 	BaseURL string
 	Models  []string
+	// Thinking marks the models that take adaptive thinking, so Pi sends effort and never a token budget.
+	Thinking map[string]route.ThinkingMode
 }
 
 // PoolStats reports live pool occupancy and hit/miss counters.
@@ -71,7 +73,11 @@ func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error
 		base := normalizeEndpoint(sp.Wire, sp.BaseURL)
 		models := make([]any, 0, len(sp.Models))
 		for _, id := range sp.Models {
-			models = append(models, map[string]any{"id": id, "reasoning": true})
+			model := map[string]any{"id": id, "reasoning": true}
+			if sp.Wire == route.WireAnthropic && sp.Thinking[id].Adaptive() {
+				model["compat"] = map[string]any{"forceAdaptiveThinking": true}
+			}
+			models = append(models, model)
 		}
 		providers[PoolProviderName(sp.Wire, sp.Profile)] = map[string]any{
 			"baseUrl": base, "api": api, "apiKey": key, "models": models,

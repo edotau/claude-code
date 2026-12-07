@@ -13,14 +13,15 @@ import (
 
 // ModelMeta contains static limits; zero limits mean unknown, never unlimited.
 type ModelMeta struct {
-	ID            route.ModelID `json:"id"`
-	Family        string        `json:"family"`
-	Tier          route.Tier    `json:"tier"`
-	Wire          route.Wire    `json:"wire"`
-	ContextWindow int           `json:"context_window,omitempty"`
-	MaxOutput     int           `json:"max_output,omitempty"`
-	Reasoning     bool          `json:"reasoning"`
-	Aliases       []string      `json:"aliases,omitempty"`
+	ID            route.ModelID      `json:"id"`
+	Family        string             `json:"family"`
+	Tier          route.Tier         `json:"tier"`
+	Wire          route.Wire         `json:"wire"`
+	ContextWindow int                `json:"context_window,omitempty"`
+	MaxOutput     int                `json:"max_output,omitempty"`
+	Reasoning     bool               `json:"reasoning"`
+	Thinking      route.ThinkingMode `json:"thinking,omitempty"`
+	Aliases       []string           `json:"aliases,omitempty"`
 }
 
 // Catalog is immutable after construction. Returned rows and alias slices are copies.
@@ -113,6 +114,9 @@ func validateMeta(row ModelMeta) error {
 	}
 	if !row.Tier.Valid() || !row.Wire.Valid() {
 		return fmt.Errorf("model %q: invalid tier %q or wire %q", row.ID, row.Tier, row.Wire)
+	}
+	if !row.Thinking.Valid() {
+		return fmt.Errorf("model %q: unknown thinking mode %q", row.ID, row.Thinking)
 	}
 	if row.ContextWindow < 0 || row.MaxOutput < 0 {
 		return fmt.Errorf("model %q: negative token limit", row.ID)

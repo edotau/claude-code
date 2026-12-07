@@ -76,6 +76,12 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 	if len(allModels) == 0 {
 		return nil
 	}
+	thinking := map[string]route.ThinkingMode{}
+	for _, id := range allModels {
+		if meta, ok := cat.Lookup(route.ModelID(id)); ok && meta.Thinking != "" {
+			thinking[id] = meta.Thinking
+		}
+	}
 	wires := []route.Wire{route.WireAnthropic, route.WireResponses, route.WireOpenAI, route.WireGemini}
 	var out []pi.PoolProviderSpec
 	for _, spec := range reg.AllProviders() {
@@ -91,7 +97,7 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 				if w == route.WireOpenAI || w == route.WireResponses {
 					base += "/v1"
 				}
-				out = append(out, pi.PoolProviderSpec{Wire: w, Profile: prof.ID, BaseURL: base, Models: allModels})
+				out = append(out, pi.PoolProviderSpec{Wire: w, Profile: prof.ID, BaseURL: base, Models: allModels, Thinking: thinking})
 			}
 		}
 	}

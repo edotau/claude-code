@@ -39,6 +39,21 @@ and routing table), `capabilities/` (read by `internal/tools/toolset`) and `pric
 2. The embedded asset.
 3. The built-in Go table (`registry.builtinDefaults`, `defaultModelRows` and `defaultRoutingTable` in `internal/cli`).
 
+A catalog row may carry `thinking` (`route.ThinkingMode`): which Anthropic `thinking` shapes the model accepts, as
+measured against the serving endpoint.
+
+| Mode | Accepted | Rejected with HTTP 400 |
+| --- | --- | --- |
+| `budget` | `enabled` with `budget_tokens`, `disabled` | `adaptive` |
+| `adaptive` | `adaptive`, `disabled` | a token budget |
+| `adaptive_only` | `adaptive`, or no `thinking` field | a token budget, `disabled` |
+
+The proxy fits each Anthropic-wire request to the hop's model (`ladder.Config.Thinking`,
+`anthropic.Codec.FitThinking`): under an adaptive mode `enabled` becomes `adaptive` and the budget is recorded as a
+dropped `thinking.budget_tokens`; under `adaptive_only` a `disabled` field is left out. The Pi pool sets
+`compat.forceAdaptiveThinking` for the same models, so `--effort` reaches the model as `output_config.effort`. A model
+with no mode is relayed unchanged.
+
 ## Inventory (`internal/provider/inventory`, `internal/core/reach`)
 
 Availability is a closed list: `inventory.Build` crosses provider, profile, agent, runner and model into cells and

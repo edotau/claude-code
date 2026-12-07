@@ -63,6 +63,8 @@ type Config struct {
 	OnError  func(error) // bookkeeping failures (ledger, quota, state); never fails the call
 	// Served maps a hop's catalog model to the id its provider serves (registry.ServedModel); nil sends it as is.
 	Served func(route.Resolved) route.ModelID
+	// Thinking names the thinking shapes a hop's model accepts (the catalog's ModelMeta.Thinking); nil changes nothing.
+	Thinking func(route.Resolved) route.ThinkingMode
 }
 
 // Walker serves calls; it is safe for concurrent use.
@@ -239,6 +241,7 @@ func (w *Walker) exchange(
 	if err != nil {
 		return &upstream.CallError{Kind: upstream.ErrUsage, Reason: reasonRefused, Cause: err}, 0, rep
 	}
+	body, rep = w.fitThinking(dst, target, body, rep)
 	wireTarget := target
 	wireTarget.Model = wireModel
 	req := upstream.Request{Target: wireTarget, Body: body, Header: call.Header, Stream: call.Stream}
@@ -259,6 +262,16 @@ func (w *Walker) exchange(
 	}
 	res.Usage = mergeUsage(res.Usage, usage)
 	return ce, resp.StatusCode, rep.With(relayed.Items...)
+}
+
+// fitThinking reshapes thinking for a model that takes one shape only; an unknown model's bytes are untouched.
+func (w *Walker) fitThinking(dst dialect.Codec, target route.Resolved, body []byte, rep loss.Report) ([]byte, loss.Report) {
+	fitter, ok := dst.(dialect.ThinkingFitter)
+	if !ok || w.cfg.Thinking == nil {
+		return body, rep
+	}
+	out, fit := fitter.FitThinking(body, w.cfg.Thinking(target))
+	return out, rep.With(fit.Items...)
 }
 
 // requestFor relays same-wire bytes untouched unless the hop names another model; otherwise it translates.

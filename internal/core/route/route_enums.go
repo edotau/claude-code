@@ -100,6 +100,28 @@ func (e Effort) Valid() bool {
 	return false
 }
 
+// ThinkingMode names which Anthropic `thinking` shapes a model accepts; empty is unknown and changes nothing.
+type ThinkingMode string
+
+// Thinking modes, each measured against the serving endpoint (HTTP 200 or 400 per shape).
+const (
+	ThinkingBudget       ThinkingMode = "budget"        // enabled with budget_tokens, or disabled; adaptive is rejected
+	ThinkingAdaptive     ThinkingMode = "adaptive"      // adaptive or disabled; a token budget is rejected
+	ThinkingAdaptiveOnly ThinkingMode = "adaptive_only" // adaptive or no field; a budget and disabled are rejected
+)
+
+// Valid reports a known mode or the empty unknown one.
+func (m ThinkingMode) Valid() bool {
+	switch m {
+	case "", ThinkingBudget, ThinkingAdaptive, ThinkingAdaptiveOnly:
+		return true
+	}
+	return false
+}
+
+// Adaptive reports a model that rejects a token budget and takes adaptive thinking instead.
+func (m ThinkingMode) Adaptive() bool { return m == ThinkingAdaptive || m == ThinkingAdaptiveOnly }
+
 // FallbackMode describes which dispatch hops a request asks the planner to consider.
 type FallbackMode string
 

@@ -133,9 +133,9 @@
   },
   "models": [
     {"id": "claude-fable-5-2", "family": "claude", "tier": "frontier", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true},
-    {"id": "claude-opus-5-5", "family": "claude", "tier": "deep", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true},
-    {"id": "claude-sonnet-5-5", "family": "claude", "tier": "standard", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true},
-    {"id": "claude-haiku-5-5", "family": "claude", "tier": "fast", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true},
+    {"id": "claude-opus-5-5", "family": "claude", "tier": "deep", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive_only"},
+    {"id": "claude-sonnet-5-5", "family": "claude", "tier": "standard", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive_only"},
+    {"id": "claude-haiku-5-5", "family": "claude", "tier": "fast", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive"},
     {"id": "gpt-6-astra", "family": "gpt", "tier": "frontier", "wire": "responses", "context_window": 1050000, "max_output": 128000, "reasoning": true},
     {"id": "gpt-6-1-sol", "family": "gpt", "tier": "standard", "wire": "responses", "context_window": 1050000, "max_output": 128000, "reasoning": true},
     {"id": "gemini-4-argon", "family": "gemini", "tier": "frontier", "wire": "gemini", "context_window": 1048576, "max_output": 65536, "reasoning": true},
