@@ -8,6 +8,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	dbx "github.com/edotau/claude-code/internal/ops/databricks"
 	"github.com/edotau/claude-code/internal/ops/vscode"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
@@ -50,11 +51,8 @@ func runConfigureVSCodeModels(ctx context.Context, streams IO) int {
 	addr := resolveVSCodeProxyAddr(ctx)
 	cat, _ := loadModelCatalog(env.store)
 	out := vscodeModelsResponse{Profiles: make([]vscodeProfileModels, 0, len(report.Checks))}
-	for _, ch := range report.Checks {
+	for _, ch := range vscodeTabChecks(report.Checks, cat) {
 		rows := buildVSCodeProfileModels(ch.Models, cat)
-		if len(rows) == 0 {
-			continue
-		}
 		prof := string(ch.Profile)
 		out.Profiles = append(out.Profiles, vscodeProfileModels{
 			Account: ch.Account,
@@ -166,9 +164,29 @@ func readyDatabricksVSCodeProfiles(ctx context.Context) []string {
 	}
 	cat, _ := loadModelCatalog(env.store)
 	var out []string
-	for _, ch := range report.Checks {
-		if len(buildVSCodeProfileModels(ch.Models, cat)) > 0 {
-			out = append(out, string(ch.Profile))
+	for _, ch := range vscodeTabChecks(report.Checks, cat) {
+		out = append(out, string(ch.Profile))
+	}
+	return out
+}
+
+// vscodeTabChecks keeps one profile per workspace host for the Copilot picker, so each workspace is one tab: of the
+// profiles that serve models there, the owner's own login wins over the service principal paired with it.
+func vscodeTabChecks(checks []dbx.ProfileCheck, cat *models.Catalog) []dbx.ProfileCheck {
+	out := make([]dbx.ProfileCheck, 0, len(checks))
+	at := map[string]int{}
+	for _, ch := range checks {
+		if len(buildVSCodeProfileModels(ch.Models, cat)) == 0 {
+			continue
+		}
+		host := strings.TrimRight(strings.ToLower(ch.Host), "/")
+		i, seen := at[host]
+		switch {
+		case !seen || host == "":
+			at[host] = len(out)
+			out = append(out, ch)
+		case string(out[i].Account.Auth.Kind) == "m2m" && string(ch.Account.Auth.Kind) != "m2m":
+			out[i] = ch
 		}
 	}
 	return out
