@@ -4,6 +4,7 @@ package gitx
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -11,11 +12,15 @@ import (
 
 // run keeps stdout available on nonzero exits, notably merge-tree conflicts.
 func run(ctx context.Context, repo string, readOnly bool, args ...string) (proc.Result, error) {
+	return runInput(ctx, repo, readOnly, nil, args...)
+}
+
+func runInput(ctx context.Context, repo string, readOnly bool, stdin io.Reader, args ...string) (proc.Result, error) {
 	argv := []string{"-C", repo}
 	if readOnly {
 		argv = append(argv, "--no-optional-locks")
 	}
-	result, err := proc.Run(ctx, proc.Spec{Name: "git", Args: append(argv, args...)})
+	result, err := proc.Run(ctx, proc.Spec{Name: "git", Args: append(argv, args...), Stdin: stdin})
 	if err != nil {
 		return result, fmt.Errorf("git %s in %q: %w: %s", args[0], repo, err, strings.TrimSpace(string(result.Stderr)))
 	}
