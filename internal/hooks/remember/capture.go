@@ -12,6 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
 // Capture bounds: transcript and candidates tails read, and the longest learning kept.
@@ -58,6 +59,7 @@ func (h *handler) onCapture(ctx context.Context, in event.HookInput) (event.Hook
 		err = errors.Join(err, hoErr)
 		if path != "" {
 			msgs = append(msgs, "memory: handoff written to "+path)
+			err = errors.Join(err, h.clearRecall(in.SessionID))
 		}
 	}
 	if in.Event == event.Stop {
@@ -68,6 +70,18 @@ func (h *handler) onCapture(ctx context.Context, in event.HookInput) (event.Hook
 		}
 	}
 	return notify(strings.Join(msgs, "; ")), err
+}
+
+// clearRecall resets both windows only after a handoff exists because compaction discards the offered context.
+func (h *handler) clearRecall(session string) error {
+	if session == "" {
+		return nil
+	}
+	err := os.Remove(h.seenFile(session))
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return errors.Join(err, instruction.ClearSeen(h.opts.StateDir, session))
 }
 
 // capture scans recent assistant text for DECISION/BUG/NEXT/NOTE lines and appends the new ones.

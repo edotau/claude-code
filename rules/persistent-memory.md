@@ -91,13 +91,18 @@ Memory upkeep is automated by `internal/hooks` (`remember` module) so nothing de
 to invoke a command:
 
 1. **SessionStart:** loads `memory/MEMORY.md` and `activeContext.md`, and reports stale citation counts.
-2. **UserPromptSubmit & SubagentStart:** runs read-only RRF recall (`OpenReadOnly`) scoped by prompt terms, repo, and
-   touched or owned paths.
+   Injected index pointers count as seen for the session, so prompt recall does not repeat them.
+2. **UserPromptSubmit & SubagentStart:** runs read-only RRF recall (`OpenReadOnly`), deduplicated per session
+   across prompt, tool and subagent recall. Prompt recall uses only typed text; background notifications add nothing.
+   Prompt hits need two keywords (one for a single-keyword prompt) in their name, description or snippet, or a code
+   or scope match. A subagent prompt already carrying a recall index adds nothing. Recall injects pointers only.
 3. **PostToolUse (`Edit|Write` on `memory/**`):** incrementally reindexes changed notes into `state/memory/memory.db`
    and atomically rewrites `memory/MEMORY.md`.
 4. **Stop / PreCompact (capture):** appends the turn's lines tagged `DECISION`, `BUG`, `NEXT` or `NOTE` to
    `state/memory/candidates.jsonl` for reflection. `PreCompact` also writes the session's handoff to
    `memory/handoffs/<date>-session-<id8>.md`, and the session's next `SessionStart` names that file.
+   Its `Recalled` section lists note and guidance pointers shown in the session (at most 20 each, newest last).
+   After the handoff is written, both seen stores reset so the compacted session may receive those pointers again.
 5. **Periodic consolidation (`meditate`):** checks stale citations against `codegraph`, merges exact duplicates, and
    rotates `sessionHistory.md` overflow to `archive/` without ever splitting notes by length.
 

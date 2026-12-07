@@ -10,6 +10,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
@@ -32,7 +33,7 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // onPrompt recalls notes ranked by the prompt's keywords and the current repo, within the shared byte budget.
 func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
-	words := keywords(in.Prompt)
+	words := keywords(in.TypedPrompt())
 	if len(words) == 0 {
 		return allow(), nil
 	}
@@ -42,7 +43,14 @@ func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookD
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
-	return withContext(h.render("memory-recall", res, h.opts.MaxBytes)), nil
+	var hits []memo.RecallHit
+	for _, hit := range res.Hits {
+		if relevant(hit, words) {
+			hits = append(hits, hit)
+		}
+	}
+	res.Hits = h.unseen(in.SessionID, hits)
+	return h.offer(in.SessionID, "memory-recall", res, h.opts.MaxBytes)
 }
 
 // onTool injects the notes linked to a repo file the tool reads or edits, each note once per session.
@@ -64,12 +72,14 @@ func (h *handler) onTool(ctx context.Context, in event.HookInput) (event.HookDec
 	if len(res.Hits) == 0 {
 		return allow(), nil
 	}
-	res.Notes = nil
-	return withContext(h.render("memory-code", res, h.opts.MaxBytes)), h.markSeen(in.SessionID, res.Hits)
+	return h.offer(in.SessionID, "memory-code", res, h.opts.MaxBytes)
 }
 
 // onSubagent gives a starting subagent a short repo-scoped recall keyed by its prompt and agent name.
 func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
+	if len(subagents.BriefText(in.Prompt).Brief().Recall) > 0 {
+		return allow(), nil
+	}
 	_, repo := repoOf(in.CWD)
 	words := keywords(in.Prompt + " " + in.AgentName)
 	if repo == "" && len(words) == 0 {
@@ -80,8 +90,38 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.Hoo
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
+	res.Hits = h.unseen(in.SessionID, res.Hits)
+	return h.offer(in.SessionID, "memory-recall", res, subagentBytes)
+}
+
+// relevant rejects incidental lexical matches while preserving explicit code and scope relevance.
+func relevant(hit memo.RecallHit, words []string) bool {
+	if hit.GraphScore > 0 || hit.ScopeScore > 0 || len(hit.MatchedLinks) > 0 {
+		return true
+	}
+	text := strings.ToLower(hit.Name + " " + hit.Description + " " + hit.Snippet)
+	n := 0
+	for _, word := range words {
+		if strings.Contains(text, word) {
+			n++
+		}
+	}
+	return len(words) > 0 && n >= min(2, len(words))
+}
+
+// offer records only pointers that fit the rendered block, so unseen notes remain eligible next time.
+func (h *handler) offer(session, tag string, res memo.RecallResult, budget int) (event.HookDecision, error) {
 	res.Notes = nil
-	return withContext(h.render("memory-recall", res, subagentBytes)), nil
+	text := h.render(tag, res, budget)
+	dec := withContext(text)
+	var shown []memo.RecallHit
+	for _, hit := range res.Hits {
+		if strings.Contains(text, h.hitLine(hit)) {
+			shown = append(shown, hit)
+			dec.Items = append(dec.Items, hit.Path)
+		}
+	}
+	return dec, h.markSeen(session, shown)
 }
 
 // recall runs one read-only query; a missing bank yields an empty result.
@@ -172,7 +212,7 @@ func (h *handler) hitLine(hit memo.RecallHit) string {
 	return b.String()
 }
 
-// seenFile is the per-session list of notes already injected by code recall.
+// seenFile shares recall history across hooks so the session never receives duplicate pointers.
 func (h *handler) seenFile(session string) string {
 	return h.memState(filepath.Join("recall-seen", safeName(session)+".txt"))
 }
