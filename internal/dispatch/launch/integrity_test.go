@@ -2,13 +2,21 @@ package launch
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/driver/pi"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/proxy/daemon"
+	"github.com/edotau/claude-code/internal/proxy/ladder"
 )
 
 type stubMinter struct{ token string }
@@ -106,4 +114,183 @@ func TestFindProfileAndResolve(t *testing.T) {
 	if err != nil || pAcc.BaseURL != "http://127.0.0.1:18080/p/solo" || pAcc.Token != "opaque-mint-token" {
 		t.Fatalf("Resolve proxied = (%+v, %v), want normalized proxy base and minted token", pAcc, err)
 	}
+}
+
+type daemonTestPlanner struct{ last daemon.PlanInput }
+
+func (p *daemonTestPlanner) Plan(_ context.Context, in daemon.PlanInput) (route.RoutePlan, error) {
+	p.last = in
+	return route.RoutePlan{}, nil
+}
+
+type daemonTestWalker struct{}
+
+func (daemonTestWalker) Serve(_ context.Context, _ ladder.Call, rw http.ResponseWriter) ladder.Result {
+	rw.WriteHeader(http.StatusOK)
+	return ladder.Result{}
+}
+
+type daemonTestSessions struct{}
+
+func (daemonTestSessions) Validate(string) (auth.SessionClaims, error) {
+	return auth.SessionClaims{}, nil
+}
+func (daemonTestSessions) Count() int { return 1 }
+
+func startTestDaemon(t *testing.T, planner *daemonTestPlanner) string {
+	t.Helper()
+	srv, err := daemon.New(daemon.Config{
+		Addr: "127.0.0.1:0", Walker: daemonTestWalker{}, Planner: planner, Sessions: daemonTestSessions{},
+	})
+	if err != nil {
+		t.Fatalf("daemon.New: %v", err)
+	}
+	if err := srv.Listen(context.Background()); err != nil {
+		t.Fatalf("daemon.Listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	// Poll /healthz so tests never race Serve's transition to ServerUp.
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		resp, err := http.Get("http://" + srv.Addr() + "/healthz")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return srv.Addr()
+			}
+		}
+	}
+	t.Fatalf("test daemon on %s did not become healthy", srv.Addr())
+	return ""
+}
+
+func TestAgentEndpointNormalization(t *testing.T) {
+	codexProxy := route.Resolved{Agent: route.AgentCodex, Provider: route.ProviderDatabricks, Profile: "prod", Wire: route.WireResponses, ViaProxy: true}
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"http://127.0.0.1:18765/p/prod", "http://127.0.0.1:18765/p/prod/v1"},
+		{"http://127.0.0.1:18765/p/prod/v1", "http://127.0.0.1:18765/p/prod/v1"},
+		{"http://127.0.0.1:18765/p/prod/responses", "http://127.0.0.1:18765/p/prod/v1"},
+		{"http://127.0.0.1:18765/p/prod/v1/responses/", "http://127.0.0.1:18765/p/prod/v1"},
+		{"http://127.0.0.1:18765/p/prod/chat/completions", "http://127.0.0.1:18765/p/prod/v1"},
+	}
+	for _, tc := range cases {
+		if got := AgentEndpoint(codexProxy, Access{BaseURL: tc.in}); got != tc.want {
+			t.Errorf("AgentEndpoint(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestDriverProxyRoutesAcceptedByDaemon(t *testing.T) {
+	planner := &daemonTestPlanner{}
+	addr := startTestDaemon(t, planner)
+	access := Access{BaseURL: ProxyBase(addr, "prod"), Token: "cct_fixture"}
+	client := &http.Client{}
+	post := func(name, rawURL string, wantWire route.Wire) {
+		t.Helper()
+		u, err := url.Parse(rawURL)
+		if err != nil {
+			t.Fatalf("%s: bad URL %q: %v", name, rawURL, err)
+		}
+		req, _ := http.NewRequest(http.MethodPost, u.String(), strings.NewReader(`{"model":"m"}`))
+		req.Header.Set("Authorization", "Bearer "+access.Token)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: POST %s: %v", name, rawURL, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || planner.last.Profile != "prod" || planner.last.Wire != wantWire {
+			t.Fatalf("%s: POST %s = %d (profile=%q wire=%q), want 200 (prod, %q)",
+				name, rawURL, resp.StatusCode, planner.last.Profile, planner.last.Wire, wantWire)
+		}
+	}
+	checkLaunchDrivers(t, access, post)
+	checkPiDrivers(t, access, post)
+}
+
+func checkLaunchDrivers(t *testing.T, access Access, post func(name, rawURL string, wantWire route.Wire)) {
+	t.Helper()
+	cases := []struct {
+		name     string
+		route    route.Resolved
+		suffix   string
+		wantWire route.Wire
+		extract  func(Plan) string
+	}{
+		{"claude", route.Resolved{Agent: route.AgentClaude, Provider: route.ProviderDatabricks, Profile: "prod", Model: "claude-opus-5-5", Wire: route.WireAnthropic, ViaProxy: true},
+			"/v1/messages", route.WireAnthropic, func(p Plan) string { return envLookup(p.Env, "ANTHROPIC_BASE_URL") }},
+		{"codex", route.Resolved{Agent: route.AgentCodex, Provider: route.ProviderDatabricks, Profile: "prod", Model: "gpt-6-astra", Wire: route.WireResponses, ViaProxy: true},
+			"/responses", route.WireResponses, codexBaseFromPlan},
+		{"copilot", route.Resolved{Agent: route.AgentCopilot, Provider: route.ProviderDatabricks, Profile: "prod", Model: "claude-sonnet-5-5", Wire: route.WireAnthropic, ViaProxy: true},
+			"/chat/completions", route.WireOpenAI, func(p Plan) string { return envLookup(p.Env, "COPILOT_PROVIDER_BASE_URL") }},
+		{"gemini-genai", route.Resolved{Agent: route.AgentGemini, Provider: route.ProviderDatabricks, Profile: "prod", Model: "gemini-4-argon", Wire: route.WireGemini, ViaProxy: true},
+			"/v1beta/models/gemini-4-argon:streamGenerateContent", route.WireGemini, func(p Plan) string { return envLookup(p.Env, "AGY_LLM_GATEWAY_URL") }},
+		{"gemini-openai", route.Resolved{Agent: route.AgentGemini, Provider: route.ProviderDatabricks, Profile: "prod", Model: "gpt-6-astra", Wire: route.WireResponses, ViaProxy: true},
+			"/v1/chat/completions", route.WireOpenAI, func(p Plan) string { return envLookup(p.Env, "AGY_LLM_GATEWAY_URL") }},
+		{"opencode", route.Resolved{Agent: route.AgentOpencode, Provider: route.ProviderDatabricks, Profile: "prod", Model: "claude-sonnet-5-5", Wire: route.WireAnthropic, ViaProxy: true},
+			"/chat/completions", route.WireOpenAI, opencodeBaseFromPlan},
+	}
+	for _, tc := range cases {
+		plan, err := Build(Target{Agent: tc.route.Agent, Route: tc.route, Bin: VendorBin(tc.route.Agent)}, access, nil)
+		if err != nil {
+			t.Fatalf("%s: Build: %v", tc.name, err)
+		}
+		post(tc.name, tc.extract(plan)+tc.suffix, tc.wantWire)
+	}
+}
+
+func checkPiDrivers(t *testing.T, access Access, post func(name, rawURL string, wantWire route.Wire)) {
+	t.Helper()
+	wires := []struct {
+		wire   route.Wire
+		suffix string
+	}{
+		{route.WireAnthropic, "/v1/messages"},
+		{route.WireOpenAI, "/chat/completions"},
+		{route.WireResponses, "/responses"},
+		{route.WireGemini, "/models/gemini-4-argon:streamGenerateContent"},
+	}
+	for _, tc := range wires {
+		r := route.Resolved{Agent: route.AgentClaude, Runner: route.RunnerPi, Provider: route.ProviderDatabricks, Profile: "prod", Model: "m", Wire: tc.wire, ViaProxy: true}
+		raw, err := pi.BuildPoolModelsJSON("PI_POOL_TOKEN", []pi.PoolProviderSpec{{
+			Wire: tc.wire, Profile: "prod", BaseURL: AgentEndpoint(r, access), Models: []string{"m"},
+		}})
+		if err != nil {
+			t.Fatalf("pi %s: BuildPoolModelsJSON: %v", tc.wire, err)
+		}
+		var doc map[string]map[string]map[string]any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("pi %s: unmarshal: %v", tc.wire, err)
+		}
+		base, _ := doc["providers"][pi.PoolProviderName(tc.wire, "prod")]["baseUrl"].(string)
+		post("pi-"+string(tc.wire), base+tc.suffix, tc.wire)
+	}
+}
+
+func codexBaseFromPlan(p Plan) string {
+	prefix := "model_providers." + ProxyProvider + ".base_url="
+	for _, arg := range p.Argv {
+		if raw, ok := strings.CutPrefix(arg, prefix); ok {
+			if unq, err := strconv.Unquote(raw); err == nil {
+				return unq
+			}
+		}
+	}
+	return ""
+}
+
+func opencodeBaseFromPlan(p Plan) string {
+	var doc struct {
+		Provider map[string]struct {
+			Options struct {
+				BaseURL string `json:"baseURL"`
+			} `json:"options"`
+		} `json:"provider"`
+	}
+	_ = json.Unmarshal([]byte(envLookup(p.Env, "OPENCODE_CONFIG_CONTENT")), &doc)
+	return doc.Provider[ProxyProvider].Options.BaseURL
 }

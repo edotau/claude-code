@@ -43,12 +43,13 @@ type planner struct {
 }
 
 type candidate struct {
-	entry  reach.ReachEntry
-	effort route.Effort
-	rank   int
-	group  int
-	role   route.HopRole
-	source string
+	entry     reach.ReachEntry
+	effort    route.Effort
+	rank      int
+	group     int
+	readiness int
+	role      route.HopRole
+	source    string
 }
 
 // Plan does no I/O, clock reads, slot acquisition or rotation writes. Dispatch walks Hops without re-resolving.
@@ -98,13 +99,13 @@ func (p *planner) prepare() error {
 		p.ask.Fallback = route.FallbackNone
 	}
 	if p.ask.Pool == "" {
-		p.ask.Pool = p.in.Table.DefaultPool()
+		p.ask.Pool = p.defaultPool()
 	}
 	if p.ask.Tier == "" {
 		p.ask.Tier = classify.FastHeuristic(p.in.Task)
 	}
 	p.primary, p.pinned = p.primaryPin()
-	p.entries = p.in.Table.Entries(p.ask.Tier, p.ask.Pool)
+	p.entries = p.poolEntries()
 	if p.ask.Model != "" {
 		p.ask.Model = p.canonical(p.ask.Model)
 		p.primary.Model = p.ask.Model
@@ -115,6 +116,28 @@ func (p *planner) prepare() error {
 	return nil
 }
 
+func (p *planner) defaultPool() route.Pool {
+	switch p.in.Overlay.Provider {
+	case "":
+		return p.in.Table.DefaultPool()
+	case route.ProviderDatabricks:
+		return route.PoolDatabricks
+	case route.ProviderAnthropic, route.ProviderOpenAI, route.ProviderGoogle:
+		return route.PoolNative
+	default:
+		return route.PoolAuto
+	}
+}
+
+// poolLocked reports whether the request or a Databricks table default strictly restricts candidates to p.ask.Pool.
+func (p *planner) poolLocked() bool {
+	o := p.in.Overlay
+	if o.Pool != "" {
+		return o.Pool != route.PoolAuto
+	}
+	return o.Provider == "" && p.ask.Pool == route.PoolDatabricks
+}
+
 func (p *planner) primaryPin() (table.Pin, bool) {
 	o := p.in.Overlay
 	pin, pinned := p.in.Table.Pin(o.Agent)
@@ -122,8 +145,12 @@ func (p *planner) primaryPin() (table.Pin, bool) {
 	if o.Tier != "" || o.Pool != "" {
 		pin, pinned = table.Pin{}, false
 	}
-	if o.Provider != "" && o.Provider != pin.Provider {
-		pin.Profile = ""
+	// Switching providers or running under a locked pool drops an incompatible agent pin.
+	if pinned && o.Provider != "" && o.Provider != pin.Provider {
+		pin, pinned = table.Pin{}, false
+	}
+	if pinned && p.poolLocked() && !p.pinInPool(pin) {
+		pin, pinned = table.Pin{}, false
 	}
 	return p.overlayPin(pin), pinned
 }
@@ -167,10 +194,10 @@ func (p *planner) validateRequestedModel() error {
 		scope.Agent = ""
 	}
 	if p.ask.Fallback == route.FallbackAll {
-		scope.Provider, scope.Profile = "", ""
+		scope.Profile = ""
 	}
 	for _, entry := range p.in.Inventory.Entries {
-		if !validEntry(entry) || !matches(entry, scope) {
+		if !validEntry(entry) || !matches(entry, scope) || (p.poolLocked() && !p.inPool(entry)) {
 			continue
 		}
 		served = append(served, entry.Model)
@@ -209,7 +236,7 @@ func (p *planner) primaryCandidate(entry reach.ReachEntry) (candidate, bool) {
 	if !matches(entry, p.primary) {
 		return candidate{}, false
 	}
-	if p.in.Overlay.Pool != "" && !p.inPool(entry) {
+	if p.poolLocked() && !p.inPool(entry) {
 		return candidate{}, false
 	}
 	c := candidate{entry: entry, effort: p.primary.Effort, role: route.HopLead, source: "explicit request"}
@@ -256,7 +283,7 @@ func (p *planner) fallbackCandidate(entry reach.ReachEntry) (candidate, bool) {
 	if p.ask.Fallback == route.FallbackPin || !p.fallbackScope(entry) {
 		return candidate{}, false
 	}
-	if p.ask.Fallback != route.FallbackAll && !p.inPool(entry) {
+	if (p.ask.Fallback != route.FallbackAll || p.poolLocked()) && !p.inPool(entry) {
 		return candidate{}, false
 	}
 	rank, effort, ok := p.fallbackTierRank(entry)
@@ -271,10 +298,10 @@ func (p *planner) fallbackCandidate(entry reach.ReachEntry) (candidate, bool) {
 }
 
 func (p *planner) fallbackRole(entry reach.ReachEntry) (route.HopRole, int, bool) {
-	if p.ask.Fallback == route.FallbackAll && entry.Agent == route.AgentClaude {
-		return route.HopAgent, 4, true
-	}
 	if entry.Agent != p.leadAgent() {
+		if p.ask.Fallback == route.FallbackAll && entry.Agent == route.AgentClaude {
+			return route.HopAgent, 4, true
+		}
 		return route.HopAgent, 3, true
 	}
 	if len(p.plan.Hops) > 0 && entry.Model == p.plan.Hops[0].Route.Model {
@@ -313,8 +340,11 @@ func (p *planner) pinFallback(entry reach.ReachEntry) (candidate, bool) {
 }
 
 func (p *planner) pinGroup(agent route.AgentID) int {
-	if p.ask.Fallback == route.FallbackAll && agent == route.AgentClaude {
-		return 4
+	if agent != p.leadAgent() {
+		if p.ask.Fallback == route.FallbackAll && agent == route.AgentClaude {
+			return 4
+		}
+		return 3
 	}
 	return 1
 }
@@ -331,13 +361,16 @@ func (p *planner) fallbackScope(entry reach.ReachEntry) bool {
 	if !matchesRunner(entry.Runner, o.Runner) {
 		return false
 	}
+	if o.Provider != "" && entry.Provider != o.Provider {
+		return false
+	}
+	if p.poolLocked() && !p.inPool(entry) {
+		return false
+	}
 	if p.ask.Fallback == route.FallbackAll {
 		return true
 	}
-	if !matches(entry, table.Pin{Provider: o.Provider, Profile: o.Profile}) {
-		return false
-	}
-	return o.Pool == "" || p.inPool(entry)
+	return o.Profile == "" || entry.Profile == o.Profile
 }
 
 func (p *planner) admit(c candidate) {
@@ -387,38 +420,57 @@ func (p *planner) emptyReason() string {
 	return "closed inventory contains no route entries for the requested task"
 }
 
-// order respects table/policy order, then uses the shared least-loaded login selection within each group.
+// order respects policy group, login readiness and table rank, then picks the least-loaded login within ties.
 func (p *planner) order(candidates []candidate) []candidate {
 	pending := slices.Clone(candidates)
-	slices.SortStableFunc(pending, func(a, b candidate) int {
-		if a.group != b.group {
-			return a.group - b.group
-		}
-		return a.rank - b.rank
-	})
+	for i := range pending {
+		pending[i].readiness = p.readiness(pending[i].entry)
+	}
+	slices.SortStableFunc(pending, compareCandidates)
 	var out []candidate
 	for len(pending) > 0 {
-		end := 1
-		for end < len(pending) && pending[end].group == pending[0].group && pending[end].rank == pending[0].rank {
-			end++
-		}
-		logins := make([]route.LoginID, 0, end)
-		for _, c := range pending[:end] {
-			logins = append(logins, c.entry.Provider.Login(c.entry.Profile))
-		}
-		logins = p.preferSurfaceLogin(logins, pending[:end])
-		best := p.slots.PickLeastLoaded(logins)
-		index := 0
-		for i, c := range pending[:end] {
-			if c.entry.Provider.Login(c.entry.Profile) == best {
-				index = i
-				break
-			}
-		}
+		end := tieEnd(pending)
+		index := p.pickTied(pending[:end])
 		out = append(out, pending[index])
 		pending = slices.Delete(pending, index, index+1)
 	}
 	return out
+}
+
+func compareCandidates(a, b candidate) int {
+	if a.group != b.group {
+		return a.group - b.group
+	}
+	if a.readiness != b.readiness {
+		return a.readiness - b.readiness
+	}
+	return a.rank - b.rank
+}
+
+func tieEnd(pending []candidate) int {
+	end := 1
+	for end < len(pending) &&
+		pending[end].group == pending[0].group &&
+		pending[end].readiness == pending[0].readiness &&
+		pending[end].rank == pending[0].rank {
+		end++
+	}
+	return end
+}
+
+func (p *planner) pickTied(tied []candidate) int {
+	logins := make([]route.LoginID, 0, len(tied))
+	for _, c := range tied {
+		logins = append(logins, c.entry.Provider.Login(c.entry.Profile))
+	}
+	logins = p.preferSurfaceLogin(logins, tied)
+	best := p.slots.PickLeastLoaded(logins)
+	for i, c := range tied {
+		if c.entry.Provider.Login(c.entry.Profile) == best {
+			return i
+		}
+	}
+	return 0
 }
 
 // PreferredProfile assigns each Group 2 surface (opencode, copilot, pi) a distinct workspace host slot dynamically.

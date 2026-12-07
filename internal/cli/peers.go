@@ -322,18 +322,26 @@ func peerMsg(ctx context.Context, c *client.Client, args []string, streams IO) i
 
 func peerDispatch(ctx context.Context, c *client.Client, args []string, streams IO) int {
 	var df dispatchFlags
-	pos, code := parseFlags(newDispatchFlagSet(&df), args, streams, usageLine(agentsDispatchLine))
+	fs := newDispatchFlagSet(&df)
+	pos, code := parseFlags(fs, args, streams, usageLine(agentsDispatchLine))
 	if code != -1 {
 		return code
 	}
 	task, err := readDispatchTask(pos, streams.In)
-	if err != nil || task == "" {
+	if err != nil {
+		return failRuntime(streams, "agents dispatch", err)
+	}
+	if task == "" || (df.rf.format != "text" && df.rf.format != "json") {
 		usageLine(agentsDispatchLine)(streams.Err)
 		return ExitUsage
 	}
-	params := dispatchesStartParams{
-		Task: task, Agent: df.agent, Provider: df.rf.provider, Profile: df.rf.profile,
-		Model: df.rf.model, Effort: df.rf.effort, Workdir: df.workdir,
+	params := buildPeerDispatchParams(fs, df, task)
+	if df.dryRun {
+		var preview dispatchPreview
+		if err := c.Call(ctx, "dispatches.start", newRequestID(), params, &preview); err != nil {
+			return failRuntime(streams, "agents dispatch", err)
+		}
+		return renderDispatchPreview(streams, preview, nil, df.rf.format)
 	}
 	var rep bgDispatchReport
 	if err := c.Call(ctx, "dispatches.start", newRequestID(), params, &rep); err != nil {
@@ -344,6 +352,51 @@ func peerDispatch(ctx context.Context, c *client.Client, args []string, streams 
 	}
 	fmt.Fprintf(streams.Out, "dispatch: %s  status: %s  agent: %s  model: %s (on peer)\n", rep.ID, rep.Status, rep.Agent, rep.Model)
 	return ExitOK
+}
+
+func buildPeerDispatchParams(fs *flag.FlagSet, df dispatchFlags, task string) dispatchesStartParams {
+	params := dispatchesStartParams{
+		Task:      task,
+		Agent:     df.agent,
+		Provider:  df.rf.provider,
+		Profile:   df.rf.profile,
+		Model:     df.rf.model,
+		Runner:    df.rf.runner,
+		Tier:      df.rf.tier,
+		Effort:    df.rf.effort,
+		Pool:      df.rf.pool,
+		Fallback:  df.rf.fallback,
+		Role:      df.role,
+		Direct:    df.rf.direct,
+		DryRun:    df.dryRun,
+		Abilities: formatDispatchAbilities(df.abilities),
+		Workdir:   df.workdir,
+	}
+	if df.timeout > 0 {
+		params.Timeout = df.timeout.String()
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "tools" {
+			v := df.tools
+			params.Tools = &v
+		}
+	})
+	return params
+}
+
+func formatDispatchAbilities(list abilityFlag) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, a := range list {
+		v := string(a.Ability)
+		if a.Via != "" {
+			v += "=" + string(a.Via)
+		}
+		out = append(out, v)
+	}
+	return out
 }
 
 func newRequestID() string {

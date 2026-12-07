@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,8 +18,10 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/proxy/ladder"
 )
 
 const (
@@ -168,11 +172,20 @@ func TestSplitDispatch(t *testing.T) {
 		wire     route.Wire // empty: the remaining path is not a wire endpoint
 	}{
 		{"/v1/messages", "", "/v1/messages", route.WireAnthropic},
+		{"/p/prod/messages", "", "/messages", route.WireAnthropic},
 		{"/d/tag-7/v1/messages", "tag-7", "/v1/messages", route.WireAnthropic},
 		{"/p/alpha/d/tag-7/v1/chat/completions", "tag-7", "/v1/chat/completions", route.WireOpenAI},
+		{"/p/prod/chat/completions", "", "/chat/completions", route.WireOpenAI},
 		{"/p/alpha/v1/responses", "", "/v1/responses", route.WireResponses},
+		{"/p/prod/responses", "", "/responses", route.WireResponses},
+		{"/p/prod/responses/responses", "", "/responses/responses", ""},
 		{"/p/alpha/d/tag-7/v1beta/models/fixture-gemini:streamGenerateContent", "tag-7",
 			"/v1beta/models/fixture-gemini:streamGenerateContent", route.WireGemini},
+		{"/p/prod/v1/models/fixture-gemini:generateContent", "",
+			"/v1/models/fixture-gemini:generateContent", route.WireGemini},
+		{"/p/prod/models/fixture-gemini:streamGenerateContent", "",
+			"/models/fixture-gemini:streamGenerateContent", route.WireGemini},
+		{"/p/prod/v1beta/models/a/b:generateContent", "", "/v1beta/models/a/b:generateContent", ""},
 		{"/d/tag-7/p/alpha/v1/messages", "tag-7", "/p/alpha/v1/messages", ""},
 		{"/p/alpha/p/beta/v1/messages", "", "/p/beta/v1/messages", ""},
 		{"/d//v1/messages", "", "/d//v1/messages", ""},
@@ -190,5 +203,63 @@ func TestSplitDispatch(t *testing.T) {
 				t.Fatalf("wireOf(%q) = %q, %v; want %q", rest, wire, ok, tc.wire)
 			}
 		})
+	}
+}
+
+type routeCapturePlanner struct{ last PlanInput }
+
+func (p *routeCapturePlanner) Plan(_ context.Context, in PlanInput) (route.RoutePlan, error) {
+	p.last = in
+	return route.RoutePlan{}, nil
+}
+
+type okWalker struct{}
+
+func (okWalker) Serve(_ context.Context, _ ladder.Call, rw http.ResponseWriter) ladder.Result {
+	rw.WriteHeader(http.StatusOK)
+	return ladder.Result{}
+}
+
+type okSessions struct{}
+
+func (okSessions) Validate(string) (auth.SessionClaims, error) { return auth.SessionClaims{}, nil }
+func (okSessions) Count() int                                  { return 1 }
+
+func TestHandlerAcceptsCanonicalWirePaths(t *testing.T) {
+	planner := &routeCapturePlanner{}
+	srv, err := New(Config{Walker: okWalker{}, Planner: planner, Sessions: okSessions{}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	srv.status.Store(servers.ServerUp)
+	h := srv.Handler()
+	cases := []struct {
+		path    string
+		want    int
+		profile route.ProfileID
+		wire    route.Wire
+	}{
+		{"/p/prod/v1/responses", http.StatusOK, "prod", route.WireResponses},
+		{"/p/prod/responses", http.StatusOK, "prod", route.WireResponses},
+		{"/p/prod/v1/chat/completions", http.StatusOK, "prod", route.WireOpenAI},
+		{"/p/prod/chat/completions", http.StatusOK, "prod", route.WireOpenAI},
+		{"/p/prod/v1/messages", http.StatusOK, "prod", route.WireAnthropic},
+		{"/p/prod/messages", http.StatusOK, "prod", route.WireAnthropic},
+		{"/p/prod/v1beta/models/gemini-4-argon:streamGenerateContent", http.StatusOK, "prod", route.WireGemini},
+		{"/p/prod/v1/models/gemini-4-argon:generateContent", http.StatusOK, "prod", route.WireGemini},
+		{"/p/prod/models/gemini-4-argon:streamGenerateContent", http.StatusOK, "prod", route.WireGemini},
+		{"/p/prod/responses/responses", http.StatusNotFound, "", ""},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18765"+tc.path, strings.NewReader(`{"model":"m"}`))
+		req.Header.Set("Authorization", "Bearer cct_fixture")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("POST %s = %d, want %d", tc.path, rec.Code, tc.want)
+		}
+		if tc.want == http.StatusOK && (planner.last.Profile != tc.profile || planner.last.Wire != tc.wire) {
+			t.Fatalf("POST %s planned (%q, %q), want (%q, %q)", tc.path, planner.last.Profile, planner.last.Wire, tc.profile, tc.wire)
+		}
 	}
 }

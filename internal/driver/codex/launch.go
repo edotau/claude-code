@@ -96,8 +96,14 @@ func (d *Driver) arguments(spec subagents.LaunchSpec) ([]string, io.Reader) {
 	return append(args, prompt), nil
 }
 
+// proxyProvider names the inline Codex provider table when a dispatch routes to an explicit endpoint.
+const proxyProvider = "claude-code"
+
 func (d *Driver) settings(spec subagents.LaunchSpec) []string {
 	var args []string
+	if spec.Route.Endpoint != "" {
+		args = append(args, endpointSettings(spec.Route.Endpoint)...)
+	}
 	for _, override := range d.config {
 		args = append(args, "-c", override)
 	}
@@ -116,6 +122,28 @@ func (d *Driver) settings(spec subagents.LaunchSpec) []string {
 		}
 	}
 	return args
+}
+
+// endpointSettings points Codex at a routed base URL via -c overrides so config.toml is never mutated.
+func endpointSettings(endpoint string) []string {
+	base := normalizeBaseURL(endpoint)
+	key := "model_providers." + proxyProvider
+	return []string{
+		"-c", "model_provider=" + strconv.Quote(proxyProvider),
+		"-c", key + ".name=" + strconv.Quote(proxyProvider),
+		"-c", key + ".base_url=" + strconv.Quote(base),
+		"-c", key + ".wire_api=" + strconv.Quote("responses"),
+		"-c", key + ".env_key=" + strconv.Quote("OPENAI_API_KEY"),
+	}
+}
+
+// normalizeBaseURL strips trailing slashes and /responses segments, which Codex appends itself.
+func normalizeBaseURL(endpoint string) string {
+	base := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	for strings.HasSuffix(base, "/responses") {
+		base = strings.TrimSuffix(base, "/responses")
+	}
+	return base
 }
 
 func (h *session) notes() {

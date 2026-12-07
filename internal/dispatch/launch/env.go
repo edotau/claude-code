@@ -50,7 +50,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 		}}, nil
 	case route.AgentGemini:
 		return wiring{vars: []envVar{
-			{"AGY_LLM_GATEWAY_URL", a.BaseURL}, {"AGY_LLM_GATEWAY_WIRE_PROTOCOL", agyWireProtocol(r.Wire)},
+			{"AGY_LLM_GATEWAY_URL", strings.TrimRight(a.BaseURL, "/")}, {"AGY_LLM_GATEWAY_WIRE_PROTOCOL", agyWireProtocol(r.Wire)},
 			{"AGY_LLM_GATEWAY_MODELS", model}, {"AGY_LLM_GATEWAY_API_KEY", a.Token},
 		}, flags: []string{"--model", model}}, nil
 	case route.AgentOpencode:
@@ -77,13 +77,14 @@ var routeEnv = map[route.AgentID][]string{
 
 // claudeWiring sends x-api-key only to Anthropic's own API; the proxy and Databricks serving take a bearer token.
 func claudeWiring(r route.Resolved, a Access) wiring {
+	base := strings.TrimRight(a.BaseURL, "/")
 	w := wiring{flags: []string{"--model", string(r.Model)}}
 	if r.ViaProxy || r.Provider != route.ProviderAnthropic {
-		w.vars = append([]envVar{{"ANTHROPIC_BASE_URL", a.BaseURL}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}, databricksAliases(r)...)
+		w.vars = append([]envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}, databricksAliases(r)...)
 		w.unset = []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
 		return w
 	}
-	w.vars = []envVar{{"ANTHROPIC_BASE_URL", a.BaseURL}, {"ANTHROPIC_API_KEY", a.Token}}
+	w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_API_KEY", a.Token}}
 	w.unset = []string{"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
 	return w
 }
@@ -110,10 +111,31 @@ func AgentEndpoint(r route.Resolved, a Access) string {
 	vendorOpenAI := r.Runner != route.RunnerPi &&
 		(r.Agent == route.AgentCodex || r.Agent == route.AgentCopilot || r.Agent == route.AgentOpencode)
 	openAIShaped := r.Wire == route.WireOpenAI || r.Wire == route.WireResponses || vendorOpenAI
-	if r.ViaProxy && openAIShaped {
-		return strings.TrimRight(a.BaseURL, "/") + "/v1"
+	base := strings.TrimRight(a.BaseURL, "/")
+	if openAIShaped {
+		base = stripOpenAILeaf(base)
 	}
-	return a.BaseURL
+	if r.ViaProxy && openAIShaped {
+		if !strings.HasSuffix(base, "/v1") {
+			return base + "/v1"
+		}
+		return base
+	}
+	return base
+}
+
+// stripOpenAILeaf drops trailing /responses or /chat/completions segments that vendor clients append themselves.
+func stripOpenAILeaf(base string) string {
+	for {
+		switch {
+		case strings.HasSuffix(base, "/responses"):
+			base = strings.TrimSuffix(base, "/responses")
+		case strings.HasSuffix(base, "/chat/completions"):
+			base = strings.TrimSuffix(base, "/chat/completions")
+		default:
+			return base
+		}
+	}
 }
 
 // agyWireProtocol maps a canonical wire to agy's gateway protocol token ("genai" or "openai").
@@ -136,6 +158,7 @@ func ownLoginFlags(agent route.AgentID, model string) []string {
 
 // codexFlags define one model provider by -c overrides, so codex's config.toml is never written.
 func codexFlags(base, model string) []string {
+	base = stripOpenAILeaf(strings.TrimRight(base, "/"))
 	key := "model_providers." + ProxyProvider
 	return []string{
 		"-c", "model_provider=" + strconv.Quote(ProxyProvider),

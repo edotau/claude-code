@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -69,10 +68,7 @@ func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error
 		if !ok || sp.BaseURL == "" || len(sp.Models) == 0 {
 			continue
 		}
-		base := sp.BaseURL
-		if sp.Wire == route.WireGemini {
-			base = strings.TrimRight(base, "/") + "/v1beta"
-		}
+		base := normalizeEndpoint(sp.Wire, sp.BaseURL)
 		models := make([]any, 0, len(sp.Models))
 		for _, id := range sp.Models {
 			models = append(models, map[string]any{"id": id, "reasoning": true})

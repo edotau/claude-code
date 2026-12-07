@@ -118,17 +118,76 @@ func rpcMessagesSend(_ context.Context, raw []byte) (any, error) {
 }
 
 type dispatchesStartParams struct {
-	Task     string `json:"task"`
-	Agent    string `json:"agent,omitempty"`
-	Provider string `json:"provider,omitempty"`
-	Profile  string `json:"profile,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Effort   string `json:"effort,omitempty"`
-	Workdir  string `json:"workdir,omitempty"` // absolute host directory; default is the serve process's directory
+	Task      string   `json:"task"`
+	Agent     string   `json:"agent,omitempty"`
+	Provider  string   `json:"provider,omitempty"`
+	Profile   string   `json:"profile,omitempty"`
+	Model     string   `json:"model,omitempty"`
+	Runner    string   `json:"runner,omitempty"`
+	Tier      string   `json:"tier,omitempty"`
+	Effort    string   `json:"effort,omitempty"`
+	Pool      string   `json:"pool,omitempty"`
+	Fallback  string   `json:"fallback,omitempty"`
+	Role      string   `json:"role,omitempty"`
+	Timeout   string   `json:"timeout,omitempty"`
+	Direct    bool     `json:"direct,omitempty"`
+	Tools     *bool    `json:"tools,omitempty"`
+	DryRun    bool     `json:"dry_run,omitempty"`
+	Abilities []string `json:"abilities,omitempty"`
+	Workdir   string   `json:"workdir,omitempty"` // absolute host directory; default is the serve process's directory
 }
 
-// rpcDispatchesStart runs this binary's own background dispatch, so a peer start is a local start in every respect.
+type dispatchCmdRunner func(ctx context.Context, args []string, stdin string) (stdout, stderr []byte, err error)
+
+func runSelfDispatch(ctx context.Context, args []string, stdin string) ([]byte, []byte, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, nil, err
+	}
+	cmd := exec.CommandContext(ctx, exe, args...)
+	var out, errOut bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), &out, &errOut
+	err = cmd.Run()
+	return out.Bytes(), errOut.Bytes(), err
+}
+
+func buildRPCDispatchArgs(p dispatchesStartParams) []string {
+	mode := "--background"
+	if p.DryRun {
+		mode = "--dry-run"
+	}
+	args := []string{"agents", "dispatch", mode, "--format", "json"}
+	pairs := [][2]string{
+		{"--agent", p.Agent}, {"--provider", p.Provider}, {"--profile", p.Profile},
+		{"--model", p.Model}, {"--runner", p.Runner}, {"--tier", p.Tier},
+		{"--effort", p.Effort}, {"--pool", p.Pool}, {"--fallback", p.Fallback},
+		{"--role", p.Role}, {"--timeout", p.Timeout}, {"--workdir", p.Workdir},
+	}
+	for _, f := range pairs {
+		if f[1] != "" {
+			args = append(args, f[0], f[1])
+		}
+	}
+	if p.Direct {
+		args = append(args, "--direct")
+	}
+	if p.Tools != nil {
+		args = append(args, fmt.Sprintf("--tools=%t", *p.Tools))
+	}
+	for _, a := range p.Abilities {
+		if a != "" {
+			args = append(args, "--ability", a)
+		}
+	}
+	return append(args, "--", "-")
+}
+
+// rpcDispatchesStart runs this binary's own dispatch, so a peer start is a local start in every respect.
 func rpcDispatchesStart(ctx context.Context, raw []byte) (any, error) {
+	return rpcDispatchesStartWith(ctx, raw, runSelfDispatch)
+}
+
+func rpcDispatchesStartWith(ctx context.Context, raw []byte, run dispatchCmdRunner) (any, error) {
 	var p dispatchesStartParams
 	if err := json.Unmarshal(raw, &p); err != nil || strings.TrimSpace(p.Task) == "" {
 		return nil, errors.New("params: task is required")
@@ -138,26 +197,32 @@ func rpcDispatchesStart(ctx context.Context, raw []byte) (any, error) {
 			return nil, errors.New("params: workdir must be an existing absolute directory on the host")
 		}
 	}
-	exe, err := os.Executable()
+	out, errOut, err := run(ctx, buildRPCDispatchArgs(p), p.Task)
+	if p.DryRun {
+		return decodeDryRunPreview(out, errOut, err)
+	}
 	if err != nil {
-		return nil, err
-	}
-	args := []string{"agents", "dispatch", "--background", "--format", "json"}
-	for _, f := range [][2]string{{"--agent", p.Agent}, {"--provider", p.Provider}, {"--profile", p.Profile},
-		{"--model", p.Model}, {"--effort", p.Effort}, {"--workdir", p.Workdir}} {
-		if f[1] != "" {
-			args = append(args, f[0], f[1])
-		}
-	}
-	cmd := exec.CommandContext(ctx, exe, append(args, "--", "-")...)
-	var out, errOut bytes.Buffer
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(p.Task), &out, &errOut
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("dispatch: %s", firstNonEmpty(strings.TrimSpace(errOut.String()), err.Error()))
+		return nil, fmt.Errorf("dispatch: %s", firstNonEmpty(strings.TrimSpace(string(errOut)), err.Error()))
 	}
 	var report bgDispatchReport
-	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+	if err := json.Unmarshal(out, &report); err != nil {
 		return nil, fmt.Errorf("dispatch: unreadable report: %w", err)
 	}
 	return report, nil
+}
+
+// decodeDryRunPreview keeps a valid preview even when dry-run exits non-zero because no route matched.
+func decodeDryRunPreview(out, errOut []byte, runErr error) (dispatchPreview, error) {
+	var preview dispatchPreview
+	if len(bytes.TrimSpace(out)) > 0 {
+		if err := json.Unmarshal(out, &preview); err == nil {
+			return preview, nil
+		} else if runErr == nil {
+			return dispatchPreview{}, fmt.Errorf("dispatch: unreadable preview: %w", err)
+		}
+	}
+	if runErr != nil {
+		return dispatchPreview{}, fmt.Errorf("dispatch: %s", firstNonEmpty(strings.TrimSpace(string(errOut)), runErr.Error()))
+	}
+	return dispatchPreview{}, errors.New("dispatch: empty dry-run preview")
 }

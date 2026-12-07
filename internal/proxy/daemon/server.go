@@ -270,19 +270,29 @@ func cutSegment(path, prefix string) (value, tail string, ok bool) {
 // wireOf maps a path to its wire; Gemini carries model and streaming in the path.
 func wireOf(path string) (route.Wire, route.ModelID, bool, bool) {
 	switch path {
-	case "/v1/messages":
+	case "/v1/messages", "/messages":
 		return route.WireAnthropic, "", false, true
-	case "/v1/chat/completions":
+	case "/v1/chat/completions", "/chat/completions":
 		return route.WireOpenAI, "", false, true
-	case "/v1/responses":
+	case "/v1/responses", "/responses":
 		return route.WireResponses, "", false, true
 	}
-	rest, ok := strings.CutPrefix(path, "/v1beta/models/")
+	return geminiWireOf(path)
+}
+
+func geminiWireOf(path string) (route.Wire, route.ModelID, bool, bool) {
+	var rest string
+	var ok bool
+	for _, prefix := range []string{"/v1beta/models/", "/v1/models/", "/models/"} {
+		if rest, ok = strings.CutPrefix(path, prefix); ok {
+			break
+		}
+	}
 	if !ok {
 		return "", "", false, false
 	}
 	model, method, found := strings.Cut(rest, ":")
-	if !found || model == "" {
+	if !found || model == "" || strings.Contains(model, "/") {
 		return "", "", false, false
 	}
 	switch method {

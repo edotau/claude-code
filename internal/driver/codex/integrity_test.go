@@ -85,3 +85,45 @@ func TestStreamConsumeAndCompletion(t *testing.T) {
 		t.Fatal("consume malformed JSON succeeded, want error")
 	}
 }
+
+func TestRoutedEndpointOverridesAndNormalization(t *testing.T) {
+	cases := []struct {
+		endpoint, wantBase string
+	}{
+		{"http://127.0.0.1:18765/p/prod/v1", "http://127.0.0.1:18765/p/prod/v1"},
+		{"http://127.0.0.1:18765/p/prod/v1/", "http://127.0.0.1:18765/p/prod/v1"},
+		{"http://127.0.0.1:18765/p/prod/responses", "http://127.0.0.1:18765/p/prod"},
+		{"http://127.0.0.1:18765/p/prod/v1/responses/", "http://127.0.0.1:18765/p/prod/v1"},
+		{"http://127.0.0.1:18765/p/prod/responses/responses", "http://127.0.0.1:18765/p/prod"},
+	}
+	d := New("/bin/codex", "approval_policy=never")
+	for _, tc := range cases {
+		spec := subagents.LaunchSpec{
+			Prompt: "hi",
+			Route: route.Resolved{
+				Agent: route.AgentCodex, Provider: route.ProviderDatabricks, Profile: "prod",
+				Model: "gpt-6-astra", Wire: route.WireResponses, Endpoint: tc.endpoint, ViaProxy: true,
+			},
+		}
+		args, _ := d.arguments(spec)
+		for _, want := range []string{
+			`model_provider="claude-code"`, `model_providers.claude-code.name="claude-code"`,
+			`model_providers.claude-code.base_url="` + tc.wantBase + `"`,
+			`model_providers.claude-code.wire_api="responses"`, `model_providers.claude-code.env_key="OPENAI_API_KEY"`,
+		} {
+			if !slices.Contains(args, want) {
+				t.Fatalf("endpoint %q missing %s: %v", tc.endpoint, want, args)
+			}
+		}
+		if strings.Contains(tc.wantBase+"/responses", "/responses/responses") {
+			t.Fatalf("normalized base_url %q still doubles /responses", tc.wantBase)
+		}
+		if slices.Index(args, "approval_policy=never") <= slices.Index(args, `model_provider="claude-code"`) {
+			t.Fatalf("driver config should follow endpointSettings: %v", args)
+		}
+	}
+	// Own-login launches with an empty endpoint must not inject a model_provider override.
+	if ownArgs, _ := d.arguments(subagents.LaunchSpec{Prompt: "hi"}); slices.Contains(ownArgs, `model_provider="claude-code"`) {
+		t.Fatalf("empty endpoint unexpectedly injected model_provider: %v", ownArgs)
+	}
+}

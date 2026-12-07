@@ -38,8 +38,8 @@ func (p *planner) health(e reach.ReachEntry) (string, string) {
 	if gate, reason := p.inventoryHealth(e); gate != "" {
 		return gate, reason
 	}
-	if available, until := p.quota.Available(login, e.Model, p.in.Now); !available {
-		return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
+	if gate, reason := p.quotaHealth(login, e); gate != "" {
+		return gate, reason
 	}
 	if n := p.slots.InFlight(login); n >= p.slots.Cap {
 		return "slots", fmt.Sprintf("login %s has %d/%d slots in flight", login, n, p.slots.Cap)
@@ -47,33 +47,112 @@ func (p *planner) health(e reach.ReachEntry) (string, string) {
 	return "", ""
 }
 
-func (p *planner) inventoryHealth(e reach.ReachEntry) (string, string) {
-	login := e.Provider.Login(e.Profile)
-	state := p.in.Inventory.Logins[login]
-	if gate, reason := loginHealth(state, p.in.Now); gate != "" {
-		return gate, reason
+func (p *planner) quotaHealth(login route.LoginID, e reach.ReachEntry) (string, string) {
+	if available, until := p.quota.Available(login, e.Model, p.in.Now); !available {
+		return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
 	}
-	if gate, reason := observedHealth(state.Models[e.Model], p.in.Now); gate != "" {
-		return gate, "model: " + reason
-	}
-	if gate, reason := observedHealth(state.Routes[e.RouteID()], p.in.Now); gate != "" {
-		return gate, "route: " + reason
-	}
-	for _, model := range p.in.Inventory.Served[login] {
-		if model.ID == e.Model && !model.Ready {
-			return "unserved", fmt.Sprintf("model %q is listed but not ready (%s)", e.Model, model.State)
+	if e.Provider == route.ProviderDatabricks && !strings.HasPrefix(string(e.Model), "databricks-") {
+		if available, until := p.quota.Available(login, "databricks-"+e.Model, p.in.Now); !available {
+			return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
 		}
 	}
 	return "", ""
 }
 
-func loginHealth(state reach.LoginState, now time.Time) (string, string) {
+func (p *planner) inventoryHealth(e reach.ReachEntry) (string, string) {
+	login := e.Provider.Login(e.Profile)
+	state := p.in.Inventory.Logins[login]
+	if gate, reason := loginHealth(login, state, p.in.Now); gate != "" {
+		return gate, reason
+	}
+	if gate, reason := modelObservedHealth(e, state, p.in.Now); gate != "" {
+		return gate, "model: " + reason
+	}
+	if gate, reason := observedHealth(state.Routes[e.RouteID()], p.in.Now); gate != "" {
+		return gate, "route: " + reason
+	}
+	return servedHealth(e, login, p.in.Inventory.Served)
+}
+
+func modelObservedHealth(e reach.ReachEntry, state reach.LoginState, now time.Time) (string, string) {
+	if gate, reason := observedHealth(state.Models[e.Model], now); gate != "" {
+		return gate, reason
+	}
+	if e.Provider == route.ProviderDatabricks && !strings.HasPrefix(string(e.Model), "databricks-") {
+		return observedHealth(state.Models["databricks-"+e.Model], now)
+	}
+	return "", ""
+}
+
+func servedHealth(e reach.ReachEntry, login route.LoginID, served map[route.LoginID][]reach.ServedModel) (string, string) {
+	listing, listed := served[login]
+	if !listed {
+		return "", ""
+	}
+	readyCount := 0
+	var notReady *reach.ServedModel
+	for i := range listing {
+		m := listing[i]
+		if m.Ready {
+			readyCount++
+		}
+		if !servedMatches(e.Provider, m.ID, e.Model) {
+			continue
+		}
+		if m.Ready {
+			return "", ""
+		}
+		if notReady == nil {
+			notReady = &listing[i]
+		}
+	}
+	if notReady != nil {
+		return "unserved", fmt.Sprintf("model %q is listed but not ready (%s)", e.Model, notReady.State)
+	}
+	if readyCount == 0 {
+		return "unserved", fmt.Sprintf("login %s has zero ready models", login)
+	}
+	return "unserved", fmt.Sprintf("model %q is not listed on %s", e.Model, login)
+}
+
+func servedMatches(provider route.ProviderID, servedID, model route.ModelID) bool {
+	if servedID == model {
+		return true
+	}
+	return provider == route.ProviderDatabricks && strings.TrimPrefix(string(servedID), "databricks-") == string(model)
+}
+
+func hasReadyServed(provider route.ProviderID, listing []reach.ServedModel, model route.ModelID) bool {
+	for _, m := range listing {
+		if m.Ready && servedMatches(provider, m.ID, model) {
+			return true
+		}
+	}
+	return false
+}
+
+// readiness ranks proven-ready logins (0) ahead of unprobed/cold logins (1).
+func (p *planner) readiness(e reach.ReachEntry) int {
+	login := e.Provider.Login(e.Profile)
+	state := p.in.Inventory.Logins[login]
+	if e.Verified || state.Health == reach.HealthOK || hasReadyServed(e.Provider, p.in.Inventory.Served[login], e.Model) {
+		return 0
+	}
+	return 1
+}
+
+func loginHealth(login route.LoginID, state reach.LoginState, now time.Time) (string, string) {
+	id := state.Login
+	if id == "" {
+		id = login
+	}
 	switch state.Health {
-	case reach.HealthNeedsLogin, reach.HealthExpired, reach.HealthError, reach.HealthUnconfigured:
-		return "login", fmt.Sprintf("login %s is %s", state.Login, state.Health)
+	case "", reach.HealthOK, reach.HealthUnknown:
+	default:
+		return "login", fmt.Sprintf("login %s is %s", id, state.Health)
 	}
 	if !state.ExpiresAt.IsZero() && !state.ExpiresAt.After(now) {
-		return "login", fmt.Sprintf("login %s expired at %s", state.Login, state.ExpiresAt.Format(time.RFC3339Nano))
+		return "login", fmt.Sprintf("login %s expired at %s", id, state.ExpiresAt.Format(time.RFC3339Nano))
 	}
 	return "", ""
 }
@@ -97,11 +176,14 @@ func (p *planner) tierRank(e reach.ReachEntry) (int, route.Effort, bool) {
 			return i, entry.Effort, true
 		}
 	}
-	if len(p.entries) != 0 {
-		return 0, "", false
+	for i, entry := range p.entries {
+		pin := table.Pin{Agent: entry.Agent, Provider: entry.Provider, Model: p.canonical(entry.Model)}
+		if matches(e, pin) {
+			return len(p.entries) + i, entry.Effort, true
+		}
 	}
 	meta, ok := p.in.Catalog.Lookup(e.Model)
-	return 0, "", ok && meta.Tier == p.ask.Tier
+	return 2 * len(p.entries), "", ok && meta.Tier == p.ask.Tier
 }
 
 // Fallbacks can use other agents/providers for a model even when the primary table names only one provider.
@@ -109,40 +191,66 @@ func (p *planner) fallbackTierRank(e reach.ReachEntry) (int, route.Effort, bool)
 	if rank, effort, ok := p.tierRank(e); ok {
 		return rank, effort, true
 	}
-	if e.Model == p.primary.Model {
-		return len(p.entries), p.primary.Effort, true
+	if e.Model == p.primary.Model || (len(p.plan.Hops) > 0 && e.Model == p.plan.Hops[0].Route.Model) {
+		return 2*len(p.entries) + 1, p.primary.Effort, true
 	}
-	meta, ok := p.in.Catalog.Lookup(e.Model)
-	return len(p.entries), "", ok && meta.Tier == p.ask.Tier
+	return 0, "", false
+}
+
+func (p *planner) poolEntries() []table.TierEntry {
+	raw := p.in.Table.Entries(p.ask.Tier, p.ask.Pool)
+	if p.ask.Pool == route.PoolAuto || len(raw) == 0 {
+		return raw
+	}
+	var filtered []table.TierEntry
+	for _, entry := range raw {
+		pin := table.Pin{Agent: entry.Agent, Provider: entry.Provider, Model: p.canonical(entry.Model)}
+		if p.pinInPool(pin) {
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
+}
+
+func (p *planner) pinInPool(pin table.Pin) bool {
+	return p.coordsInPool(pin.Agent, pin.Provider, "", pin.Model)
 }
 
 func (p *planner) inPool(e reach.ReachEntry) bool {
+	return p.coordsInPool(e.Agent, e.Provider, e.Profile, e.Model)
+}
+
+func (p *planner) coordsInPool(
+	agent route.AgentID, provider route.ProviderID, profile route.ProfileID, model route.ModelID,
+) bool {
 	switch p.ask.Pool {
 	case route.PoolAuto:
 		return true
 	case route.PoolDatabricks:
-		return e.Provider == route.ProviderDatabricks
+		return provider == route.ProviderDatabricks
 	case route.PoolNative:
-		return slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderOpenAI, route.ProviderGoogle}, e.Provider)
+		return slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderOpenAI, route.ProviderGoogle}, provider)
 	case route.PoolHybrid:
-		return slices.Contains([]route.AgentID{route.AgentOpencode, route.AgentCopilot}, e.Agent)
+		return slices.Contains([]route.AgentID{route.AgentOpencode, route.AgentCopilot}, agent)
 	case route.PoolClaude:
-		provider := slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderDatabricks}, e.Provider)
-		return provider && p.family(e) == "claude"
+		ok := slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderDatabricks}, provider)
+		return ok && p.modelFamily(provider, profile, model) == "claude"
 	}
 	return false
 }
 
-func (p *planner) family(e reach.ReachEntry) string {
-	if meta, ok := p.in.Catalog.Lookup(e.Model); ok {
+func (p *planner) modelFamily(provider route.ProviderID, profile route.ProfileID, model route.ModelID) string {
+	if meta, ok := p.in.Catalog.Lookup(model); ok {
 		return meta.Family
 	}
-	for _, model := range p.in.Inventory.Served[e.Provider.Login(e.Profile)] {
-		if model.ID == e.Model && model.Family != "" {
-			return model.Family
+	if provider != "" && profile != "" {
+		for _, sm := range p.in.Inventory.Served[provider.Login(profile)] {
+			if servedMatches(provider, sm.ID, model) && sm.Family != "" {
+				return sm.Family
+			}
 		}
 	}
-	if strings.HasPrefix(string(e.Model), "claude-") || strings.HasPrefix(string(e.Model), "databricks-claude-") {
+	if strings.HasPrefix(string(model), "claude-") || strings.HasPrefix(string(model), "databricks-claude-") {
 		return "claude"
 	}
 	return ""
@@ -193,8 +301,12 @@ func (p *planner) explainMissingFallbacks() {
 	if p.ask.Fallback != route.FallbackPin {
 		pins = append(pins, p.in.Table.Pins()...)
 	}
+	o := p.in.Overlay
 	for _, pin := range pins {
 		pin.Model = p.canonical(pin.Model)
+		if (o.Provider != "" && pin.Provider != o.Provider) || (p.poolLocked() && !p.pinInPool(pin)) {
+			continue
+		}
 		p.missing(pin, "agent pin or record fallback")
 	}
 }

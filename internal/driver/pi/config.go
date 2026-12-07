@@ -34,10 +34,7 @@ func modelsJSON(r route.Resolved, keyEnv string) ([]byte, error) {
 	if r.Endpoint == "" {
 		return nil, fmt.Errorf("pi: route %s has no endpoint", r.ID())
 	}
-	base := r.Endpoint
-	if r.Wire == route.WireGemini { // Pi sets an empty apiVersion when baseUrl is given
-		base = strings.TrimRight(base, "/") + "/v1beta"
-	}
+	base := normalizeEndpoint(r.Wire, r.Endpoint)
 	key := noKey
 	if keyEnv != "" {
 		key = "$" + keyEnv
@@ -45,6 +42,29 @@ func modelsJSON(r route.Resolved, keyEnv string) ([]byte, error) {
 	model := map[string]any{"id": string(r.Model), "reasoning": r.Effort != ""}
 	prov := map[string]any{"baseUrl": base, "api": api, "apiKey": key, "models": []any{model}}
 	return json.MarshalIndent(map[string]any{"providers": map[string]any{providerName: prov}}, "", " ")
+}
+
+// normalizeEndpoint prevents doubled version or leaf wire segments in Pi's provider baseUrl.
+func normalizeEndpoint(wire route.Wire, endpoint string) string {
+	base := strings.TrimRight(strings.TrimSpace(endpoint), "/")
+	switch wire {
+	case route.WireGemini: // Pi sets an empty apiVersion when baseUrl is given
+		if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
+			base += "/v1beta"
+		}
+	case route.WireResponses:
+		for strings.HasSuffix(base, "/responses") {
+			base = strings.TrimSuffix(base, "/responses")
+		}
+	case route.WireOpenAI:
+		for strings.HasSuffix(base, "/chat/completions") {
+			base = strings.TrimSuffix(base, "/chat/completions")
+		}
+	case route.WireAnthropic:
+		base = strings.TrimSuffix(base, "/v1/messages")
+		base = strings.TrimSuffix(base, "/messages")
+	}
+	return base
 }
 
 // keyEnvName picks the credential variable's name from the launch env: the override, else the first key-like name.
