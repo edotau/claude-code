@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/memo"
@@ -20,6 +22,8 @@ const (
 	lexLimit     = 50
 	defaultLimit = 5
 	maxTerms     = 24
+	// recencyHalfLifeHours is 30 days, matching hotWindowDays; decay only reorders and never archives a note.
+	recencyHalfLifeHours = 30 * 24
 )
 
 // candidate is one note gathered by any ranking, before fusion.
@@ -362,6 +366,7 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 
 // fuse turns the four rankings into one weighted RRF score per note and returns the hits best first.
 func fuse(cands map[string]*candidate, lex []string, w memo.RecallWeights) []memo.RecallHit {
+	now := time.Now()
 	all := make([]*candidate, 0, len(cands))
 	for _, c := range cands {
 		all = append(all, c)
@@ -387,7 +392,7 @@ func fuse(cands map[string]*candidate, lex []string, w memo.RecallWeights) []mem
 	rank(func(a, b *candidate) bool { return a.scope > b.scope }, func(c *candidate) bool { return c.scope > 0 },
 		func(c *candidate, v float64) { c.hit.ScopeScore = w.Scope * v })
 	rank(func(a, b *candidate) bool { return a.modNS > b.modNS }, func(*candidate) bool { return true },
-		func(c *candidate, v float64) { c.hit.RecencyScore = w.Recency * v })
+		func(c *candidate, v float64) { c.hit.RecencyScore = w.Recency * v * recencyDecay(c.modNS, now) })
 	hits := make([]memo.RecallHit, 0, len(all))
 	for _, c := range all {
 		c.hit.Score = c.hit.LexScore + c.hit.GraphScore + c.hit.ScopeScore + c.hit.RecencyScore
@@ -395,4 +400,13 @@ func fuse(cands map[string]*candidate, lex []string, w memo.RecallWeights) []mem
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	return hits
+}
+
+// recencyDecay halves a note's recency weight every recencyHalfLifeHours of age; a future mtime counts as new.
+func recencyDecay(modNS int64, now time.Time) float64 {
+	hours := now.Sub(time.Unix(0, modNS)).Hours()
+	if hours <= 0 {
+		return 1
+	}
+	return math.Exp2(-hours / recencyHalfLifeHours)
 }
