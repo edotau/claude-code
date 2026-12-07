@@ -60,4 +60,6 @@ type Consolidation struct {
 	Leaves []LeafOutcome       `json:"leaves"`
 	Gate   []Check             `json:"gate,omitempty"`
 	Polish *LeafOutcome        `json:"polish,omitempty"`
+	// Formatted lists the paths the format step changed, committed as the consolidator's own change.
+	Formatted []string `json:"formatted,omitempty"`
 }
