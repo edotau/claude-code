@@ -519,12 +519,21 @@ func appendAgentCells(
 			}
 			cells = append(cells, inventory.CellSpec{
 				Agent: agent, Provider: spec.ID, Profile: prof.ID, Login: login,
-				Wire: wg.wire, Runner: runner, Direct: spec.Surface == route.SurfaceDirect,
+				Wire: wg.wire, Runner: runner, Direct: spec.Surface == route.SurfaceDirect && speaksWire(agent, runner, wg.wire),
 				Models: eligible, RequireServed: requireServed,
 			})
 		}
 	}
 	return cells
+}
+
+// speaksWire is false for a vendor CLI that only sends OpenAI shapes on another wire: it needs the proxy to translate.
+func speaksWire(agent route.AgentID, runner route.Runner, wire route.Wire) bool {
+	openAIOnly := agent == route.AgentCodex || agent == route.AgentCopilot || agent == route.AgentOpencode
+	if !openAIOnly || runner == route.RunnerPi {
+		return true
+	}
+	return wire == route.WireOpenAI || wire == route.WireResponses
 }
 
 type wireGroup struct {
