@@ -15,6 +15,12 @@ import (
 // staleScanLimit caps the repo notes SessionStart inspects for stale citations.
 const staleScanLimit = 500
 
+// The rolling session note a new session starts from, and how much of it SessionStart carries.
+const (
+	activeContextFile  = "activeContext.md"
+	activeContextBytes = 3072
+)
+
 // onStart injects the repo-scoped MEMORY.md excerpt and a report-only stale count; it writes nothing.
 func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.HookDecision, err error) {
 	_, repo := repoOf(in.CWD)
@@ -40,10 +46,35 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 	if path := h.sessionHandoff(in.SessionID); path != "" { // set when this session was compacted before
 		fmt.Fprintf(&b, "\nHandoff for this session, written before its last compaction: %s\n", path)
 	}
-	if b.Len() == 0 {
+	out := ""
+	if b.Len() > 0 {
+		out = "<memory-index>\n" + strings.TrimRight(b.String(), "\n") + "\n</memory-index>"
+	}
+	if active := h.activeContext(); active != "" {
+		out = strings.TrimLeft(out+"\n\n<active-context>\n"+active+"\n</active-context>", "\n")
+	}
+	if out == "" {
 		return allow(), nil
 	}
-	return withContext("<memory-index>\n" + strings.TrimRight(b.String(), "\n") + "\n</memory-index>"), nil
+	return withContext(out), nil
+}
+
+// activeContext is the rolling session note, scrubbed and cut on a line within its budget; a new session has no
+// transcript of its own, so this note is where it learns what the last one left open.
+func (h *handler) activeContext() string {
+	raw, err := os.ReadFile(filepath.Join(h.opts.MemoryDir, activeContextFile))
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	for line := range strings.SplitSeq(strings.TrimSpace(h.opts.Scrubber.String(string(raw))), "\n") {
+		if b.Len()+len(line)+1 > activeContextBytes {
+			break
+		}
+		b.WriteString(line)
+		b.WriteString("\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
 }
 
 // indexExcerpt keeps the MEMORY.md header, the Global section and the repo's section, cut on a line within budget.
