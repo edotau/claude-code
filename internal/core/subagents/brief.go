@@ -5,7 +5,7 @@ import "strings"
 // BriefSchema is the version of the Brief shape.
 const BriefSchema = 1
 
-// Labels shared by Render and ParseBrief, so the text a leaf reads is the text the SubagentStart check reads back.
+// Labels shared by Render and BriefText, so the text a leaf reads is the text the SubagentStart check reads back.
 const (
 	labelRole      = "Role"
 	labelGoal      = "Goal"
@@ -76,13 +76,16 @@ func (b Brief) Missing() []string {
 	return out
 }
 
-// ParseBrief reads back the labelled lines Render writes; a blank line ends a field, and unlabelled text is ignored.
-func ParseBrief(text string) Brief {
+// BriefText is a prompt as a leaf receives it: prose, or the labelled lines Render writes.
+type BriefText string
+
+// Brief reads back the labelled lines Render writes; a blank line ends a field, and unlabelled text is ignored.
+func (t BriefText) Brief() Brief {
 	fields := map[string][]string{}
 	cur := ""
-	for raw := range strings.SplitSeq(text, "\n") {
+	for raw := range strings.SplitSeq(string(t), "\n") {
 		line := strings.TrimSpace(raw)
-		if label, value, ok := briefLabel(line); ok {
+		if label, value, ok := BriefText(line).label(); ok {
 			cur, line = label, value
 		} else if line == "" {
 			cur = ""
@@ -109,8 +112,9 @@ func ParseBrief(text string) Brief {
 	return b
 }
 
-// briefLabel splits "Label: value" for one of the brief's labels, whatever its case.
-func briefLabel(line string) (label, value string, ok bool) {
+// label splits a "Label: value" line for one of the brief's labels, whatever its case.
+func (t BriefText) label() (label, value string, ok bool) {
+	line := string(t)
 	lower := strings.ToLower(line)
 	for _, l := range []string{labelRole, labelGoal, labelOwns, labelContext, labelRuledOut, labelDoneCheck, labelOnBlock} {
 		if strings.HasPrefix(lower, strings.ToLower(l)+":") {

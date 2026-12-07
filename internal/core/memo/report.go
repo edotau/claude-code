@@ -2,7 +2,7 @@ package memo
 
 import "strings"
 
-// Report is the body of a memory/reports note: one section per field, in ReportSections order.
+// Report is the body of a memory/reports note: one section per field, in Sections order.
 type Report struct {
 	Question string `json:"question"`
 	Method   string `json:"method"`
@@ -11,8 +11,8 @@ type Report struct {
 	Verdict  string `json:"verdict"`
 }
 
-// ReportSections returns the section headings a report carries, in order.
-func ReportSections() []string {
+// Sections returns the section headings a report carries, in order.
+func (Report) Sections() []string {
 	return []string{"Question", "Method", "Findings", "Evidence", "Verdict"}
 }
 
@@ -23,7 +23,7 @@ func (r Report) Render() string {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString("## " + ReportSections()[i] + "\n")
+		b.WriteString("## " + r.Sections()[i] + "\n")
 		if text = strings.TrimSpace(text); text != "" {
 			b.WriteString("\n" + text + "\n")
 		}
@@ -31,8 +31,8 @@ func (r Report) Render() string {
 	return b.String()
 }
 
-// MissingSections names the ReportSections headings body lacks; heading level and letter case do not matter.
-func MissingSections(body string) []string {
+// MissingIn names the Sections headings body lacks; heading level and letter case do not matter.
+func (r Report) MissingIn(body string) []string {
 	have := map[string]bool{}
 	for line := range strings.SplitSeq(body, "\n") {
 		if title := strings.TrimLeft(line, "#"); title != line {
@@ -40,7 +40,7 @@ func MissingSections(body string) []string {
 		}
 	}
 	var missing []string
-	for _, s := range ReportSections() {
+	for _, s := range r.Sections() {
 		if !have[strings.ToLower(s)] {
 			missing = append(missing, s)
 		}
