@@ -258,6 +258,17 @@ func (r *Runner) budget(h event.HookHandler, ev event.HookEvent) time.Duration {
 	return r.timeout
 }
 
+// Describe lists the modules that run for ev, in order, and the sum of their deadlines.
+func (r *Runner) Describe(ev event.HookEvent) (event.CatalogEvent, []string) {
+	matched, warnings := r.matchHandlers(ev)
+	out := event.CatalogEvent{Event: ev, Modules: make([]string, 0, len(matched))}
+	for _, m := range matched {
+		out.Modules = append(out.Modules, m.name)
+		out.BudgetMS += r.budget(m.h, ev).Milliseconds()
+	}
+	return out, warnings
+}
+
 // invoke abandons a handler that ignores its deadline; the buffered channel lets that goroutine finish unobserved.
 func (r *Runner) invoke(ctx context.Context, h event.HookHandler, in event.HookInput) outcome {
 	ctx, cancel := context.WithTimeout(ctx, r.budget(h, in.Event))

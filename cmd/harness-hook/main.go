@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/hooks/engine"
@@ -32,8 +34,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 			emit(stdout, stderr, emptyFor(agent, eventName))
 		}
 	}()
-	if eventName == "--events" {
-		printEvents(stdout, defaultHandlers(paths.StateDir()))
+	if listed(eventName, agent, stdout, stderr) {
 		return
 	}
 	// Legacy settings/hooks invoke --safety-scan or --async beside the primary event; no-op avoids double runs.
@@ -60,12 +61,29 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 			warn(stderr, "hook %s: %s", r.Module, r.Error)
 		}
 	}
+	if in.Event == event.SessionStart && agent == "" {
+		note := healthNotice(paths.StateDir(), paths.ConfigDir(), time.Now())
+		res.SystemMessage = strings.TrimSpace(res.SystemMessage + "\n" + note)
+	}
 	doc, err := engine.RenderFor(agent, res)
 	if err != nil {
 		warn(stderr, "%v", err)
 		doc = emptyFor(agent, eventName)
 	}
 	emit(stdout, stderr, doc)
+}
+
+// listed answers the two flags that describe the binary instead of running an event.
+func listed(flag, agent string, stdout, stderr io.Writer) bool {
+	switch flag {
+	case "--events":
+		printEvents(stdout, defaultHandlers(paths.StateDir()))
+	case "--describe":
+		printCatalog(stdout, stderr, paths.StateDir(), agent)
+	default:
+		return false
+	}
+	return true
 }
 
 // emptyFor returns a dialect-safe no-op reply; Gemini PreToolUse requires empty stdout (not "{}").

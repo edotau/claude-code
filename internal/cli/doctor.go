@@ -53,7 +53,7 @@ var doctorValueFlags = []string{"timeout", "format", "limit"}
 var doctorAreas = []helpRow{
 	{"agent", "agent CLIs on PATH, their versions and vault agent records"},
 	{"git", "current branch, linked worktrees and stale lane branches"},
-	{"hooks", "settings.json hook binaries, build stamps and hook timings"},
+	{"hooks", "settings.json hook entries against the hook binary, a probe of each event, errors and timings"},
 	{"mcp", "Claude Code and Desktop MCP server names and transports"},
 	{"prompts", "skills, rules/manifest.json and agents, commands, rules docs"},
 	{"proxy", "recorded proxy daemon, its /healthz answer and mask.sock"},
@@ -208,12 +208,50 @@ func doctorAreaChecks(opts doctor.Options) []doctor.Check {
 			}
 			return doctor.Hooks(filepath.Join(opts.ConfigDir, "settings.json"), home, paths.BuildStamp).Run(ctx)
 		}),
+		doctor.HookWiring(filepath.Join(opts.ConfigDir, "settings.json"), userHome()),
+		doctor.HookProbe(filepath.Join(opts.ConfigDir, "settings.json"), userHome()),
+		doctor.NewCheck("hook-errors", "hooks", checkHookErrors),
 		doctor.MCP(doctorMCPSources(opts), opts.RepoRoot),
 		doctor.Repository(opts.RepoRoot),
 		doctor.Secrets(vaultPath, opts.ConfigDir),
 		doctor.Documents(opts.ConfigDir),
 	}
 	return append(checks, doctor.Agents(vaultPath)...)
+}
+
+// userHome is empty when the home directory is unknown; the hooks check reports that case itself.
+func userHome() string {
+	home, _ := os.UserHomeDir()
+	return home
+}
+
+// checkHookErrors counts module errors recorded since the installed hook binary was built; older rows are history.
+func checkHookErrors(context.Context) []doctor.Finding {
+	hookd := filepath.Join(paths.ConfigDir(), "bin", ".hookd")
+	info, err := os.Stat(hookd)
+	if err != nil {
+		return []doctor.Finding{{Status: doctor.StatusSkip, Summary: "hook binary not installed", Detail: hookd}}
+	}
+	built := info.ModTime()
+	var out []doctor.Finding
+	for _, file := range observeFiles("telemetry") {
+		faults, err := telemetry.NewRecorder(file).HookFaults(built)
+		if err != nil {
+			out = append(out, doctor.Finding{Status: doctor.StatusWarn, Summary: "telemetry unreadable: " + file, Detail: err.Error()})
+		}
+		for _, f := range faults {
+			out = append(out, doctor.Finding{
+				Status:  doctor.StatusWarn,
+				Summary: fmt.Sprintf("%s %s: %s at %s", f.SubKind, f.Name, f.Error, f.Timestamp.Local().Format("01-02 15:04:05")),
+				Detail:  f.Detail,
+			})
+		}
+	}
+	if len(out) == 0 {
+		summary := "no module errors since the hook binary was built, " + built.Local().Format("01-02 15:04")
+		return []doctor.Finding{{Status: doctor.StatusOK, Summary: summary}}
+	}
+	return out
 }
 
 // doctorMCPSources lists every file that can declare an MCP server, Claude Desktop's included.

@@ -20,6 +20,16 @@ One hook binary, `.hookd` (`cmd/harness-hook`), runs every hook module for one a
 - **Registration:** `claude-code install` seeds a new `settings.json` with one `.hookd <Event>` entry per listed
   event; an existing `settings.json` is never rewritten, so add new events there by hand
   (`rules/settings-management.md`).
+- **Catalog:** `.hookd --describe` prints `event.HookCatalog` (`schema` 1): per event, the modules in run order and
+  `budget_ms`, the sum of their deadlines.
+- **Health:** `claude-code doctor hooks` runs three checks on top of the binary and stamp rows. `hook-wiring`
+  (`event.HookCatalog.Wiring`) compares `settings.json` with the catalog: a declared event with no entry (`missing`), an
+  entry that passes another event's name than its key (`mismatch`), an event no module declares (`undeclared`), an
+  invalid `matcher`, and a `timeout` below `budget_ms`. `hook-probe` runs `.hookd` once per declared event on an empty
+  config directory and checks exit 0, one JSON document and no `.hookd:` line on stderr, after a malformed payload as
+  the control. `hook-errors` lists the module errors recorded since the installed binary was built.
+- **At SessionStart** `.hookd` itself adds a `systemMessage` naming the wiring findings and the module errors of the
+  last 24 h since its build, so a missing entry or a failing module shows in the next session, not days later.
 - **Always exits 0.** A malformed payload, a module error, a panic or a module past its deadline (500 ms each,
   `engine.DefaultTimeout`, or the module's own `Budget(event)` when above zero) is skipped, written to stderr as
   `.hookd: hook <module>: <error>` and recorded in telemetry; the remaining modules still run.

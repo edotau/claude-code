@@ -57,6 +57,17 @@ func (r *Recorder) Summarize(since time.Time) ([]Summary, error) {
 	return out, nil
 }
 
+// HookFaults lists the hook rows that failed at or after since, oldest first; a missing log yields none.
+func (r *Recorder) HookFaults(since time.Time) ([]Event, error) {
+	var out []Event
+	err := r.walk(since, func(e Event) {
+		if e.Kind == "hook" && e.Error != "" {
+			out = append(out, e)
+		}
+	})
+	return out, err
+}
+
 // Hook bytes are per-module contributions; record one aggregate event to measure whole-prompt byte totals.
 func (s *samples) add(e Event) {
 	s.ms = append(s.ms, e.ElapsedMS)
