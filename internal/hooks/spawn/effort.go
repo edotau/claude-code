@@ -18,15 +18,21 @@ const (
 	recallLimit  = 1024
 	handbackTail = 256 << 10 // transcript bytes read from the end to find a hand-back
 	handbackTool = "SubagentHandback"
+	briefFloor   = 40 // runes; a shorter prompt is a short in-session ask, not a brief
 )
 
 func (h *handler) dispatchContext(ctx context.Context, in event.HookInput) string {
 	// Log the brief's size, not its text: a slow leaf is often a long brief, and this is where that shows.
+	missing := missingBrief(in.Prompt)
 	h.logger.InfoContext(ctx, "spawn dispatch brief", "session", in.SessionID, "agent", in.AgentName,
-		"prompt_chars", utf8.RuneCountInString(in.Prompt))
+		"prompt_chars", utf8.RuneCountInString(in.Prompt), "brief_missing", len(missing))
 	note := "Dispatch context: recall relevant decisions and the assigned scope before editing. " +
 		"Report changed files and verification evidence as one JSON object of this shape: " + HandbackShape() +
 		" End the handback with UNFIXED: none or UNFIXED: <items>. This reminder is advisory."
+	if len(missing) > 0 {
+		note += "\n\nBrief advisory: the prompt names no " + strings.Join(missing, ", ") +
+			" (shape: docs/templates/brief.md). This reminder is advisory."
+	}
 	if h.recall == nil || ctx.Err() != nil {
 		return note
 	}
@@ -43,6 +49,14 @@ func (h *handler) dispatchContext(ctx context.Context, in event.HookInput) strin
 		recall = string([]rune(recall)[:recallLimit-1]) + "…"
 	}
 	return note + "\n\n" + recall
+}
+
+// missingBrief is empty for a prompt too short to be a brief, so a one-line ask is not nagged.
+func missingBrief(prompt string) []string {
+	if utf8.RuneCountInString(strings.TrimSpace(prompt)) < briefFloor {
+		return nil
+	}
+	return subagents.BriefText(prompt).Brief().Missing()
 }
 
 // HandbackShape is marshalled from subagents.Handback, so the shape a leaf is shown is the one SubagentStop checks.
