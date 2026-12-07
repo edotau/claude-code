@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/store/sqlite"
@@ -86,41 +88,74 @@ func discover(root string, sources []SourceSpec) (map[string]fileStamp, error) {
 	return statCandidates(root, candidates)
 }
 
-// Only a glob with a doublestar needs a walk; DirFS stat follows a symlinked skill directory as the old listing did.
+// expandGlob lists the files under root that match pattern; unlike fs.Glob it returns a directory read error,
+// so an unreadable rules/ never looks like an empty one and drops its sections from the index.
 func expandGlob(root, pattern string) ([]string, error) {
-	var matches []string
-	if !strings.Contains(pattern, "**") {
-		found, err := fs.Glob(os.DirFS(root), pattern)
-		matches = found
-		if err != nil {
-			return nil, err
-		}
-	} else if err := walkGlob(root, pattern, &matches); err != nil {
-		return nil, err
+	if strings.Contains(pattern, "**") {
+		return walkGlob(root, pattern)
 	}
-	kept := matches[:0]
-	for _, m := range matches {
-		if info, err := os.Stat(filepath.Join(root, m)); err != nil || !info.IsDir() {
-			kept = append(kept, m)
+	segments := strings.Split(pattern, "/")
+	matches := []string{""}
+	for i, seg := range segments {
+		var next []string
+		for _, dir := range matches {
+			names, err := matchNames(root, dir, seg, i == len(segments)-1)
+			if err != nil {
+				return nil, err
+			}
+			next = append(next, names...)
 		}
+		matches = next
 	}
-	return kept, nil
+	return matches, nil
 }
 
-func walkGlob(root, pattern string, matches *[]string) error {
-	return filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
+// matchNames expands one path segment in dir; a symlinked skill directory counts as a directory, as it always has.
+func matchNames(root, dir, seg string, last bool) ([]string, error) {
+	if !strings.ContainsAny(seg, "*?[") {
+		return []string{path.Join(dir, seg)}, nil // statCandidates drops a literal name that does not exist
+	}
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		keep := e.IsDir() || e.Type()&os.ModeSymlink != 0 // a middle segment names a directory
+		if last {
+			keep = !e.IsDir()
+		}
+		if ok, err := path.Match(seg, e.Name()); err != nil {
+			return nil, err
+		} else if ok && keep {
+			names = append(names, path.Join(dir, e.Name()))
+		}
+	}
+	return names, nil
+}
+
+// walkGlob serves a doublestar glob; it walks from the pattern's literal directory prefix, never the whole root.
+func walkGlob(root, pattern string) ([]string, error) {
+	prefix, _, _ := strings.Cut(pattern, "*")
+	start := filepath.Join(root, filepath.FromSlash(path.Dir(prefix+"x")))
+	var matches []string
+	err := filepath.WalkDir(start, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && d.Name() == ".git" {
-			return filepath.SkipDir
-		}
 		rel, err := filepath.Rel(root, name)
 		if err == nil && !d.IsDir() && globMatch(pattern, filepath.ToSlash(rel)) {
-			*matches = append(*matches, filepath.ToSlash(rel))
+			matches = append(matches, filepath.ToSlash(rel))
 		}
 		return err
 	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return matches, err
 }
 
 func statCandidates(root string, candidates []string) (map[string]fileStamp, error) {
