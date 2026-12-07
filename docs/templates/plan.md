@@ -93,7 +93,7 @@ wave never import each other, and `depends_on` points only to earlier waves):
 - Keep functions `<= 50` lines, files `<= 1200` lines, imports `<= 25`, nesting `<= 4`, and one-line why-comments
   `<= 120` chars (`rules/quality.md`).
 - Run `go build ./... && go vet ./...` and `claude-code graph check`, then execute the phase's live check on real input
-  (`2026-12-04-rulings.md`).
+  (`archive/2026-12-04-rulings.md`).
 - Hand back `status`, `summary`, `changes`, `subtree_index` (with verified `[file:symbol]` citations), and `unfixed`
   (`UNFIXED: none`).
 

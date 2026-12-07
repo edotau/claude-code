@@ -188,7 +188,7 @@ func repointIndex(dir, name, archived string) error {
 	return fsx.WriteAtomic(index, []byte(next), 0o644)
 }
 
-// ArchiveSingle checks one plan file and archives it (or computes its archive destination on dry-run).
+// ArchiveSingle archives one named plan when no task is open: a record with no task boxes moves because it was named.
 func ArchiveSingle(path string, dryRun bool) (ArchiveEntry, bool, error) {
 	clean := filepath.Clean(path)
 	raw, err := os.ReadFile(clean)
@@ -196,7 +196,7 @@ func ArchiveSingle(path string, dryRun bool) (ArchiveEntry, bool, error) {
 		return ArchiveEntry{}, false, err
 	}
 	done, complete := IsCompletelyTicked(raw)
-	if !complete {
+	if open, ticked := countCheckboxes(string(raw)); !complete && open+ticked > 0 {
 		return ArchiveEntry{}, false, nil
 	}
 	archiveDir := filepath.Join(filepath.Dir(clean), ArchiveDirName)
