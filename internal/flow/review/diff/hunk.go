@@ -33,7 +33,8 @@ type FileDiff struct {
 
 var unifiedHeader = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$`)
 
-func parsePatch(raw string) ([]FileDiff, error) {
+// ParsePatch splits a git diff into per-file records; binary, rename and mode-only sections parse without hunks.
+func ParsePatch(raw string) ([]FileDiff, error) {
 	var diffs []FileDiff
 	for raw != "" {
 		if !strings.HasPrefix(raw, "diff --git ") {

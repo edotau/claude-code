@@ -217,6 +217,8 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	rec.PartialOutput, rec.DurationMS = out.partial, time.Since(start).Milliseconds()
 	if out.session != "" {
 		rec.SessionID = out.session
+	} else if rec.SessionID != "" {
+		r.recordSession(rec.SessionID, t.N)
 	}
 	rec.Plan = hopPlan(tries, start)
 	rec.Changed = r.changed(ctx)
@@ -226,6 +228,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	c.Trace, c.Status, c.ErrorKind, c.Error, c.Route = rec.Trace, rec.Status, rec.ErrorKind, rec.Error, rec.Route
 	c.Budget, c.Limit, c.Usage, c.Abilities = rec.Budget, rec.Limit, rec.Usage, rec.Abilities
 	c.PartialOutput, c.Answer, c.Changed, c.At = rec.PartialOutput, out.answer, rec.Changed, time.Now()
+	c.Structured, c.Handback = out.structured, out.handback
 	c.SessionID, c.ChildrenRunning = rec.SessionID, r.childrenRunning()
 	return Result{Record: rec, Completion: c, Hop: t.N, Tries: tries}
 }

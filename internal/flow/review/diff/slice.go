@@ -17,7 +17,7 @@ func Collect(ctx context.Context, repo, base, head string) ([]FileDiff, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parsePatch(raw)
+	return ParsePatch(raw)
 }
 
 // readPatch disables external diff drivers and textconv so the bytes match what git patch-id and reviewers see.

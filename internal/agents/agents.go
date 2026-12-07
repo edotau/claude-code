@@ -46,7 +46,8 @@ func NewVerb(sync verb.Handler, tools ...verb.Verb) verb.Verb {
 
 var agentsValueFlags = []string{
 	"agent", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
-	"ability", "format", "dir", "workdir", "timeout", "role", "brief", "parent", "session", "vault",
+	"ability", "format", "dir", "workdir", "timeout", "role", "brief", "policy", "collector",
+	"parent", "session", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
 	"kind", "holder", "agent-id", "subject", "log", "actor", "status", "owner",
 }
@@ -366,7 +367,9 @@ type dispatchFlags struct {
 	agent      string
 	workdir    string
 	role       string
-	brief      string
+	briefs     briefFlag
+	policy     string
+	collector  string
 	briefText  string
 	parent     string
 	session    string
@@ -380,7 +383,8 @@ type dispatchFlags struct {
 
 const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M]\n" +
 	"       [--runner R] [--tier T] [--effort E] [--pool P] [--fallback M] [--role R]\n" +
-	"       [--brief <file|->] [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
+	"       [--brief <file|->]... [--policy fail-fast|collect-all] [--collector D]\n" +
+	"       [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
 	"       [--tools=true|false] [--workdir D] [--ability K[=V]]... [--dry-run]\n" +
 	"       [--format text|json|stream] -- <task|->"
 
@@ -399,7 +403,9 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.rf.VaultPath, "vault", "", "vault database path")
 	fs.BoolVar(&df.rf.Direct, "direct", false, "require direct credential exposure")
 	fs.StringVar(&df.role, "role", "", "dispatch role label")
-	fs.StringVar(&df.brief, "brief", "", "typed brief (YAML or JSON file, or - for stdin); its rendering is the task text")
+	fs.Var(&df.briefs, "brief", "typed brief (YAML or JSON file, or - for stdin); repeat to fan out and consolidate")
+	fs.StringVar(&df.policy, "policy", "fail-fast", "multi-brief fan-out policy (fail-fast|collect-all)")
+	fs.StringVar(&df.collector, "collector", "", "clean collector worktree path for multi-brief consolidation")
 	fs.StringVar(&df.parent, "parent", "", "parent dispatch ID (default: CLAUDE_CODE_DISPATCH_ID)")
 	fs.StringVar(&df.session, "session", "", "resume an existing vendor session ID")
 	fs.StringVar(&df.dispatchID, "dispatch-id", "", "internal: pre-assigned dispatch ID")
@@ -427,6 +433,9 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 	pos, code := verb.ParseFlags(newDispatchFlagSet(&df), args, streams, verb.UsageLine(agentsDispatchLine))
 	if code != -1 {
 		return code
+	}
+	if len(df.briefs) >= 2 {
+		return runMultiBriefDispatch(ctx, streams, df)
 	}
 	if code := resolveDispatchTask(&df, pos, streams); code != -1 {
 		return code

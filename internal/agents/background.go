@@ -97,14 +97,19 @@ func readDispatchTask(pos []string, in io.Reader) (string, error) {
 
 // resolveDispatchTask sets the task text from --brief and the positional text; it returns -1 when the run may go on.
 func resolveDispatchTask(df *dispatchFlags, pos []string, streams verb.IO) int {
-	if df.brief != "" {
-		b, err := readBrief(df.brief, streams.In)
+	if len(df.briefs) == 1 {
+		b, err := readBrief(df.briefs[0], streams.In)
 		if err != nil {
 			fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 			return verb.ExitUsage
 		}
 		fillBriefRecall(&b, df.workdir, streams.Err)
-		df.briefText = b.Render()
+		text, err := b.Render()
+		if err != nil {
+			fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
+			return verb.ExitUsage
+		}
+		df.briefText = text
 		if df.role == "" {
 			df.role = string(b.Role)
 		}

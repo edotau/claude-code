@@ -15,7 +15,8 @@ import (
 
 // ClaudeNormalizer imports Claude Code project transcript JSONL files.
 type ClaudeNormalizer struct {
-	RootDir string
+	RootDir          string
+	SessionIndexPath string
 }
 
 // NewClaudeNormalizer constructs a ClaudeNormalizer rooted at the default Claude config directory.
@@ -39,6 +40,7 @@ func (n *ClaudeNormalizer) Discover(ctx context.Context) ([]string, error) {
 
 // ParseFile incrementally parses a Claude Code transcript JSONL file from fromOffset.
 func (n *ClaudeNormalizer) ParseFile(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
+	sessions := LoadSessionIndex(n.SessionIndexPath)
 	byID := make(map[string]int)
 	var deduped []meter.UsageRow
 	res, err := parseJSONLFile(ctx, path, fromOffset, false, func(lineOffset int64, line []byte) ([]meter.UsageRow, bool, bool) {
@@ -46,6 +48,7 @@ func (n *ClaudeNormalizer) ParseFile(ctx context.Context, path string, fromOffse
 		if malformed || !ok {
 			return nil, false, malformed
 		}
+		sessions.Apply(&row)
 		if idx, exists := byID[row.ID]; exists {
 			deduped[idx] = row
 		} else {

@@ -15,7 +15,8 @@ import (
 
 // PiNormalizer imports Pi session JSONL transcripts.
 type PiNormalizer struct {
-	RootDirs []string
+	RootDirs         []string
+	SessionIndexPath string
 }
 
 // NewPiNormalizer constructs a PiNormalizer searching standard Pi session directories.
@@ -53,6 +54,7 @@ func defaultPiRoots() []string {
 
 // ParseFile reports rows at or after fromOffset; earlier lines are replayed so session, model and provider carry over.
 func (n *PiNormalizer) ParseFile(ctx context.Context, path string, fromOffset int64) (ParseResult, error) {
+	sessions := LoadSessionIndex(n.SessionIndexPath)
 	state := &piFileState{
 		sessionID: strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)),
 	}
@@ -61,6 +63,7 @@ func (n *PiNormalizer) ParseFile(ctx context.Context, path string, fromOffset in
 		if malformed || !ok {
 			return nil, false, malformed
 		}
+		sessions.Apply(&row)
 		return []meter.UsageRow{row}, true, false
 	})
 }

@@ -46,6 +46,10 @@ func Render() []File {
 		DoneCheck: "<command whose output proves the goal, and what correct output looks like>",
 		OnBlock:   "<what to report on a missing credential, a red check, an unowned file or a missing dependency>",
 	}
+	briefText, err := brief.Render()
+	if err != nil { // the placeholders fill every required field; an error shows in the file and trips the drift check
+		briefText = err.Error()
+	}
 	report := memo.Report{
 		Question: "<what was asked, and why>", Method: "<how it was checked: commands, sources, sample size>",
 		Findings: "<what was found, one bullet per finding>",
@@ -63,7 +67,7 @@ func Render() []File {
 		example("note.md", "bank.NoteExample", "Note", "markdown",
 			"Written by bank.Apply; read by memory recall and agents.", bank.NoteExample(front)),
 		example("brief.md", "subagents.Brief.Render", "Brief", "text",
-			"Written by agents dispatch; read by the leaf agent and SubagentStart.", brief.Render()),
+			"Written by agents dispatch; read by the leaf agent and SubagentStart.", briefText),
 		example("report.md", "memo.Report.Render + bank.RenderNote", "Report", "markdown",
 			"Written by agents as report notes; read by memory recall and subsequent agents.",
 			bank.RenderNote(memo.Note{Frontmatter: reportFront, Body: report.Render()})),

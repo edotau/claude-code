@@ -68,6 +68,12 @@ func (h *handler) Handle(_ context.Context, in event.HookInput) (event.HookDecis
 	if !ok && !plan.Set && plan.Advice == "" {
 		return allow, nil
 	}
+	if ok && in.PermissionMode == "auto" {
+		// An input change voids auto mode's review of this call and its parallel siblings; give the form as context.
+		plan.Advice = strings.TrimSpace(fmt.Sprintf("%s; run: %s\n%s", note, rewritten, plan.Advice))
+		ok = false
+		note = ""
+	}
 	dec := event.HookDecision{Action: event.ActionAllow, Module: ModuleName, SystemMessage: note}
 	if ok || plan.Set {
 		dec.Action = event.ActionRewrite

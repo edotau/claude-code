@@ -45,6 +45,8 @@ type Dispatch struct {
 	Launch        *LaunchReceipt        `json:"launch,omitempty"`
 	Serve         *servers.Lease        `json:"serve,omitempty"`
 	Changed       []string              `json:"changed,omitempty"`
+	Base          string                `json:"base,omitempty"`  // the git revision the leaf started from
+	Patch         string                `json:"patch,omitempty"` // unified diff against Base, computed by the harness
 	DurationMS    int64                 `json:"duration_ms,omitempty"`
 	Losses        []loss.Loss           `json:"losses,omitempty"`
 }
@@ -71,6 +73,9 @@ type Completion struct {
 	Abilities       []AbilityPlan         `json:"abilities,omitempty"`
 	PartialOutput   string                `json:"partial_output,omitempty"`
 	Answer          string                `json:"answer"`
+	Structured      json.RawMessage       `json:"structured,omitempty"` // the validated typed output
+	Base            string                `json:"base,omitempty"`
+	Patch           string                `json:"patch,omitempty"` // unified diff against Base, computed by the harness
 	Handback        *Handback             `json:"handback,omitempty"`
 	Verify          *Check                `json:"verify,omitempty"`
 	FindingsOpen    *int                  `json:"findings_open"` // nil is unjudged; a pointer to zero is judged clean

@@ -15,6 +15,7 @@ type Handback struct {
 	Unfixed  []string              `json:"unfixed"` // writers supply an empty list when nothing is unresolved
 	DiffStat string                `json:"diff_stat,omitempty"`
 	Ref      string                `json:"ref,omitempty"`
+	Done     bool                  `json:"done,omitempty"` // a loop step sets it to end the loop
 	// Changes and SubtreeIndex are what a later agent needs to continue: what was edited, and what was learned.
 	Changes      []Change       `json:"changes,omitempty"`
 	SubtreeIndex []SubtreeEntry `json:"subtree_index,omitempty"`

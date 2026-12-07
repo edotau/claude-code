@@ -44,15 +44,12 @@ func dayBucketSQL(zone *time.Location) string {
 
 // Rollups groups matching usage rows by (day, agent, provider, profile, model, billing).
 func (s *Store) Rollups(ctx context.Context, f Filter) ([]meter.Rollup, error) {
-	if s == nil || s.db == nil {
-		return nil, errors.New("ledger: nil store")
-	}
-	where, args := buildWhere(f)
-	bucket := dayBucketSQL(f.Zone)
-	query := `
-SELECT
-	` + bucket + ` AS bucket,
-	COALESCE(agent, ''),
+	out, _, _, err := s.RollupsTotals(ctx, f)
+	return out, err
+}
+
+// rollupColumnsSQL follows the bucket expression; the last column is the group's distinct price-ref count.
+const rollupColumnsSQL = `	COALESCE(agent, ''),
 	COALESCE(provider, ''),
 	COALESCE(profile, ''),
 	COALESCE(model, ''),
@@ -68,39 +65,100 @@ SELECT
 	COALESCE(MIN(ts), ''),
 	COALESCE(MAX(ts), ''),
 	CASE WHEN COUNT(DISTINCT NULLIF(price_ref, '')) = 1 THEN MAX(price_ref) ELSE '' END,
-	COALESCE(MAX(estimated), 0)
-FROM usage_rows` + where + `
+	COALESCE(MAX(estimated), 0),
+	COUNT(DISTINCT NULLIF(price_ref, ''))`
+
+// RollupsTotals returns the Rollups of f plus the summed usage and spend of every matching row, from one table scan.
+func (s *Store) RollupsTotals(ctx context.Context, f Filter) ([]meter.Rollup, meter.Usage, meter.Spend, error) {
+	if s == nil || s.db == nil {
+		return nil, meter.Usage{}, meter.Spend{}, errors.New("ledger: nil store")
+	}
+	where, args := buildWhere(f)
+	bucket := dayBucketSQL(f.Zone)
+	query := "SELECT " + bucket + " AS bucket," + rollupColumnsSQL + " FROM usage_rows" + where + `
 GROUP BY bucket, agent, provider, profile, model, billing
 ORDER BY bucket DESC, provider ASC, profile ASC, model ASC, agent ASC, billing ASC`
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("ledger: query rollups: %w", err)
+		return nil, meter.Usage{}, meter.Spend{}, fmt.Errorf("ledger: query rollups: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 
-	var out []meter.Rollup
+	var (
+		out   []meter.Rollup
+		total totals
+	)
 	for rows.Next() {
-		ru, err := scanRollup(rows)
+		ru, refs, err := scanRollup(rows)
 		if err != nil {
-			return nil, err
+			return nil, meter.Usage{}, meter.Spend{}, err
 		}
+		total.add(ru, refs)
 		out = append(out, ru)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, meter.Usage{}, meter.Spend{}, err
 	}
-	return regroupDays(out, f.Zone), nil
+	return regroupDays(out, f.Zone), total.usage, total.spend(), nil
 }
 
-func scanRollup(rows *sql.Rows) (meter.Rollup, error) {
+// totals folds rollups into the sums of every row; refs is how many distinct price refs each rollup held.
+type totals struct {
+	usage    meter.Usage
+	usd, shd meter.MicroUSD
+	billings map[meter.Billing]struct{}
+	priceRef map[string]struct{}
+	manyRefs bool
+	est      bool
+}
+
+func (t *totals) add(ru meter.Rollup, refs int) {
+	t.usage = t.usage.Add(ru.Usage)
+	t.usd += ru.Spend.USDMicros
+	t.shd += ru.Spend.ShadowMicros
+	t.est = t.est || ru.Spend.Estimated
+	if b := ru.Key.Billing; b != "" {
+		if t.billings == nil {
+			t.billings = map[meter.Billing]struct{}{}
+		}
+		t.billings[b] = struct{}{}
+	}
+	switch {
+	case refs > 1:
+		t.manyRefs = true
+	case refs == 1:
+		if t.priceRef == nil {
+			t.priceRef = map[string]struct{}{}
+		}
+		t.priceRef[ru.Spend.PriceRef] = struct{}{}
+	}
+}
+
+// spend matches the old SQL totals: billing is the single billing or unknown, the price ref is the single ref or empty.
+func (t *totals) spend() meter.Spend {
+	sp := meter.Spend{USDMicros: t.usd, ShadowMicros: t.shd, Estimated: t.est}
+	for b := range t.billings {
+		sp.Billing = b
+	}
+	if len(t.billings) > 1 {
+		sp.Billing = meter.BillingUnknown
+	}
+	if !t.manyRefs && len(t.priceRef) == 1 {
+		for ref := range t.priceRef {
+			sp.PriceRef = ref
+		}
+	}
+	return sp
+}
+
+func scanRollup(rows *sql.Rows) (ru meter.Rollup, refs int, err error) {
 	var (
-		ru                              meter.Rollup
 		billing, minTS, maxTS, priceRef string
 		usdMicros, shadowMicro          int64
 		estimated                       bool
 	)
-	err := rows.Scan(
+	err = rows.Scan(
 		&ru.Key.Day,
 		&ru.Key.Agent,
 		&ru.Key.Provider,
@@ -119,9 +177,10 @@ func scanRollup(rows *sql.Rows) (meter.Rollup, error) {
 		&maxTS,
 		&priceRef,
 		&estimated,
+		&refs,
 	)
 	if err != nil {
-		return meter.Rollup{}, fmt.Errorf("ledger: scan rollup: %w", err)
+		return meter.Rollup{}, 0, fmt.Errorf("ledger: scan rollup: %w", err)
 	}
 	ru.Key.Billing = meter.Billing(billing)
 	ru.Spend = meter.Spend{
@@ -133,7 +192,7 @@ func scanRollup(rows *sql.Rows) (meter.Rollup, error) {
 	}
 	ru.FirstAt = parseTS(minTS)
 	ru.LastAt = parseTS(maxTS)
-	return ru, nil
+	return ru, refs, nil
 }
 
 // A summed price ref is the one value all priced rows share, else empty; estimated is true when any row is.

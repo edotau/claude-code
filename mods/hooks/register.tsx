@@ -9,6 +9,8 @@ import codemode from '../codemode/index'
 import dispatchSpawn from '../dispatch-spawn/index'
 import slashUsage from '../slash-usage/index'
 import type {
+  CallOutput,
+  CallWatcher,
   CommandResult,
   Disposable,
   Host,
@@ -20,9 +22,10 @@ import type {
   ToolVerdict,
 } from '../shared/host'
 import { errorText } from '../shared/host'
-import type { Bands } from '../types'
+import type { AgentRows, Bands } from '../types'
 
 const bands = atom({ plugin: 'harness-mods', key: 'bands' } as const, {} as Bands)
+const agentRows = atom({ plugin: 'harness-mods', key: 'agentRows' } as const, {} as AgentRows)
 
 // The mods this plugin loads, in load order, each under the name its start failure is reported by.
 const MODS: readonly (readonly [string, Mod])[] = [
@@ -40,7 +43,11 @@ type Runner = (args: string) => Promise<CommandResult>
 // What the hooks in `register` consult: runners by command name, tools by the name the engine lists them under
 // (the spec's own name kept beside it, which is what a mod's interceptor sees), and the live interceptors.
 type Served = { readonly name: string; readonly run: (input: unknown) => Promise<CommandResult> }
-type Tools = { readonly served: Map<string, Served>; readonly deciders: Set<(call: ToolCall) => ToolVerdict> }
+type Tools = {
+  readonly served: Map<string, Served>
+  readonly deciders: Set<(call: ToolCall) => ToolVerdict>
+  readonly watchers: Set<CallWatcher>
+}
 
 const childInit = (options: RunOptions): { cwd?: string; env?: Record<string, string> } => ({
   ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
@@ -113,6 +120,43 @@ const callOf = (tools: Tools, e: { readonly tool: string }): ToolCall => {
   return { name: tools.served.get(tool)?.name ?? tool, input }
 }
 
+// What a finished call printed, for a watcher: Bash's stdout and stderr; any other tool's text, when it has one.
+const outputOf = (out: unknown): CallOutput => {
+  const o = (out ?? {}) as { readonly result?: unknown; readonly text?: unknown }
+  type BashRecord = { readonly stdout?: unknown; readonly stderr?: unknown; readonly backgroundTaskId?: unknown }
+  const res = (o.result ?? {}) as BashRecord
+  const parts = [res.stdout, res.stderr, o.text].filter((p): p is string => typeof p === 'string' && p !== '')
+  return { text: parts.join('\n'), background: typeof res.backgroundTaskId === 'string' && res.backgroundTaskId !== '' }
+}
+
+// Each watcher sees the call and may hand back what to run on its output; a watcher that throws is skipped alone.
+type CallEvent = { readonly tool: string; readonly tool_use_id?: string; readonly agentId?: string }
+
+const watchCall = (tools: Tools, e: CallEvent): ((out: unknown) => void) => {
+  const loop = e.agentId !== undefined ? { agentId: e.agentId } : {}
+  const call = { ...callOf(tools, e), id: e.tool_use_id ?? '', ...loop }
+  const ends: ((output: CallOutput) => void)[] = []
+  for (const watcher of tools.watchers) {
+    try {
+      const end = watcher(call)
+      if (end) ends.push(end)
+    } catch {
+      // A broken watcher only loses its own view of this call.
+    }
+  }
+  return (out: unknown): void => {
+    if (ends.length === 0) return
+    const output = outputOf(out)
+    for (const end of ends) {
+      try {
+        end(output)
+      } catch {
+        // As above: the call's result is the engine's either way.
+      }
+    }
+  }
+}
+
 // Every variable a mod reads; the engine refuses a non-literal name, so each entry spells its own call.
 const envOf = ($: EngineInterface): ReadonlyMap<string, () => Promise<string | undefined>> =>
   new Map([
@@ -175,6 +219,13 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         tools.deciders.add(decide)
         return { dispose: () => void tools.deciders.delete(decide) }
       },
+      watch: watcher => {
+        tools.watchers.add(watcher)
+        return { dispose: () => void tools.watchers.delete(watcher) }
+      },
+    },
+    agents: {
+      list: async () => (await $.agent.list()).map(a => ({ id: a.id, status: a.status })),
     },
     ui: {
       // A failed state write only loses one redraw; the next poll writes the band again.
@@ -183,6 +234,13 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
           const next: Record<string, readonly string[]> = { ...all }
           if (lines === null) delete next[key]
           else next[key] = lines
+          return next
+        }).catch(() => undefined),
+      setAgentRows: (key, rows) =>
+        void update($, agentRows, all => {
+          const next: Record<string, Readonly<Record<string, string>>> = { ...all }
+          if (rows === null) delete next[key]
+          else next[key] = { ...rows }
           return next
         }).catch(() => undefined),
       notify: text => $.ui.toast(text),
@@ -198,7 +256,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
 
 export const register: Register = on => {
   const commands = new Map<string, Runner>()
-  const tools: Tools = { served: new Map(), deciders: new Set() }
+  const tools: Tools = { served: new Map(), deciders: new Set(), watchers: new Set() }
   const loaded: Disposable[] = []
 
   // A headless run (`claude -p`, a dispatched leaf) has no prompt to draw above, so it loads no mod and polls nothing.
@@ -236,7 +294,11 @@ export const register: Register = on => {
       const verdict = decide(call)
       if (!verdict.allow) return { deny: verdict.reason }
     }
-    return next(e)
+    if (tools.watchers.size === 0) return next(e)
+    const ended = watchCall(tools, e)
+    const out = await next(e)
+    ended(out)
+    return out
   })
 
   // Serves the tools a mod registered, after the permission check.
@@ -261,5 +323,21 @@ export const register: Register = on => {
         ))}
       </Box>
     )
+  })
+
+  // An engine agent that runs a dispatch shows that dispatch as its row's body; a read that finds none for this
+  // agent, or fails, leaves the engine's own text.
+  on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
+    let body: string | undefined
+    try {
+      const all = await read($, agentRows)
+      body = Object.keys(all)
+        .sort()
+        .map(key => all[key]?.[e.props.id])
+        .find(text => text !== undefined && text !== '')
+    } catch {
+      body = undefined
+    }
+    return body === undefined ? next(e) : next({ ...e, props: { ...e.props, body } })
   })
 }

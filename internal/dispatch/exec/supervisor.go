@@ -131,6 +131,7 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 	}
 	r.save()
 	out, tries := r.walk(ctx, hops)
+	out, tries = r.settleAnswer(ctx, out, tries)
 	res := r.finish(ctx, out, tries, start)
 	r.collect(log.Close())
 	return res, errors.Join(r.ioErrs...)

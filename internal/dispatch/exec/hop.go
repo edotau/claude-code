@@ -2,6 +2,7 @@ package exec
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -27,13 +28,15 @@ type stream struct {
 
 // hopOutcome is one hop's settled result.
 type hopOutcome struct {
-	try     HopTry
-	comp    subagents.Completion
-	limit   *meter.LimitHit
-	partial string
-	answer  string
-	usage   meter.Usage
-	session string
+	try        HopTry
+	comp       subagents.Completion
+	limit      *meter.LimitHit
+	partial    string
+	answer     string
+	structured json.RawMessage
+	handback   *subagents.Handback
+	usage      meter.Usage
+	session    string
 }
 
 func kindOf(err error, fallback status.ErrorKind) status.ErrorKind {
@@ -83,6 +86,7 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 	comp, waitErr := r.settle(ctx, h, &st, end.stopped())
 	r.collect(h.Close())
 	r.classify(&out, &st, comp, waitErr, end)
+	r.recordSession(out.session, out.try.N)
 	return out
 }
 
