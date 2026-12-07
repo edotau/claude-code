@@ -631,7 +631,7 @@ func modelsForProvider(spec registry.ProviderSpec, listed []reach.ServedModel, c
 	if len(listed) > 0 {
 		out := make([]route.ModelID, 0, len(listed))
 		for _, m := range listed {
-			if !m.Ready || !chatWireEligible(spec.ID, m.Wire) {
+			if !m.Ready || !m.Chat() || !chatWireEligible(spec.ID, m.Wire) {
 				continue
 			}
 			out = append(out, registry.CatalogModel(spec, m.ID))

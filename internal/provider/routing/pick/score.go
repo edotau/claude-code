@@ -99,6 +99,9 @@ func servedHealth(e reach.ReachEntry, login route.LoginID, served map[route.Logi
 		if !servedMatches(e.Provider, m.ID, e.Model) {
 			continue
 		}
+		if !m.Chat() {
+			return "unserved", fmt.Sprintf("model %q is listed with task %q, which is not a chat endpoint", e.Model, m.Task)
+		}
 		if m.Ready {
 			return "", ""
 		}

@@ -1,6 +1,7 @@
 package reach
 
 import (
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -10,6 +11,7 @@ import (
 type ServedModel struct {
 	ID            route.ModelID `json:"id"`
 	Served        route.ModelID `json:"served,omitempty"` // the listing's own spelling when ID was normalized from it
+	Task          string        `json:"task,omitempty"`   // the listing's task type, such as "llm/v1/chat"; "" is unknown
 	Family        string        `json:"family,omitempty"`
 	Wire          route.Wire    `json:"wire"`
 	ContextWindow int           `json:"context_window,omitempty"`
@@ -17,6 +19,11 @@ type ServedModel struct {
 	Reasoning     bool          `json:"reasoning"`
 	Ready         bool          `json:"ready"`
 	State         string        `json:"state,omitempty"`
+}
+
+// Chat reports that the listing does not say the model is something other than a chat model.
+func (m ServedModel) Chat() bool {
+	return m.Task == "" || strings.Contains(m.Task, "chat")
 }
 
 // ReachEntry is one reachable cell; unverified entries remain in the closed inventory.

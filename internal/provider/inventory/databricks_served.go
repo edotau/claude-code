@@ -156,6 +156,7 @@ func appendEndpoints(models []reach.ServedModel, endpoints []dbxEndpoint) []reac
 			ID:        id,
 			Family:    family,
 			Wire:      databricksWire(family, ep.Task),
+			Task:      strings.TrimSpace(ep.Task),
 			Reasoning: reasoningModel(string(id)),
 			Ready:     strings.EqualFold(ready, databricksReady),
 			State:     ready,

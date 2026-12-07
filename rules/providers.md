@@ -117,6 +117,10 @@ before each hop and records a held hop as skipped without sending it. When it se
 hop, it answers 503 with `Retry-After` set to the soonest hold end. A `login-state.json` `error` health mark expires
 after `reach.CondemnHold` (10 min). `unserved` model marks there last 24 h.
 
+A Databricks listing row keeps its `task` (`reach.ServedModel.Task`, for example `llm/v1/chat`). A row whose task
+is known and is not a chat task is left out of an agent's model list, is skipped by the planner as `unserved` with
+the task named, and shows as `not chat (<task>)` in `gateway models`; a row with no task is treated as chat.
+
 Each cached listing is stored per login with the workspace `host` it was read from (`inventory.ServedEntry.Host`),
 so a model row is keyed by provider, profile, host and model id. `claude-code gateway models` prints those rows
 (`schema` 1: `provider`, `profile`, `host`, `model_id`, `served`, `wire`, `ready`, `state`, `fresh`), and

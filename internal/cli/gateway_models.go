@@ -32,6 +32,7 @@ type modelRow struct {
 	Ready    bool             `json:"ready"`
 	State    string           `json:"state,omitempty"`
 	Fresh    bool             `json:"fresh"`
+	Task     string           `json:"task,omitempty"` // the listing's task type; a value without "chat" is not a chat model
 	Limits   *modelLimits     `json:"limits,omitempty"`
 	note     string           // listing fetch state for the STATE text, e.g. a failed refresh cooling down
 }
@@ -121,7 +122,7 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 				rows = append(rows, modelRow{
 					Provider: spec.ID, Profile: prof.ID, Host: entry.Host, ModelID: catalog,
 					Served: registry.ServedIn(spec, catalog, entry.Models), Wire: m.Wire, Ready: m.Ready, State: m.State,
-					Fresh: entry.Fresh(now), Limits: limitsOf(m, cat, catalog), note: listingNote(entry, now),
+					Fresh: entry.Fresh(now), Task: m.Task, Limits: limitsOf(m, cat, catalog), note: listingNote(entry, now),
 				})
 			}
 		}
@@ -154,6 +155,8 @@ func formatModelRows(w io.Writer, rows []modelRow) {
 	for _, r := range rows {
 		state := "ready"
 		switch {
+		case r.Task != "" && !strings.Contains(r.Task, "chat"):
+			state = "not chat (" + r.Task + ")"
 		case !r.Ready && r.State != "":
 			state = r.State
 		case !r.Ready:
