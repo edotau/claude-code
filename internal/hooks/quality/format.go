@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -52,16 +54,26 @@ func readQueue(list string) []string {
 	return files
 }
 
-func writeQueue(list string, files []string) error {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	for _, f := range files {
-		if err := enc.Encode(queued{Schema: queueSchema, Path: f}); err != nil {
-			return err
+// claimQueue moves the list aside under a unique name and returns every claim on disk, a cut-off Stop's included.
+// An edit made while Stop runs appends to a fresh list, so no row is lost to a read-then-replace.
+func claimQueue(list string) []string {
+	if err := os.Rename(list, fmt.Sprintf("%s%s%d", list, claimSuffix, time.Now().UnixNano())); err != nil && !os.IsNotExist(err) {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Dir(list))
+	if err != nil {
+		return nil
+	}
+	var claims []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), filepath.Base(list)+claimSuffix) {
+			claims = append(claims, filepath.Join(filepath.Dir(list), e.Name()))
 		}
 	}
-	return fsx.WriteAtomic(list, buf.Bytes(), 0o644)
+	return claims
 }
+
+const claimSuffix = ".stop-"
 
 // pass is what one Stop did with the queue: files to keep for the next Stop and formatter failures to report.
 type pass struct {
@@ -85,10 +97,14 @@ func (p *pass) settle(ctx context.Context, files []string, tool string, err erro
 
 // formatStop formats the files this session wrote, keeps the ones the deadline cut off and reports the rest.
 func (h *handler) formatStop(ctx context.Context, in event.HookInput, allow event.HookDecision) (event.HookDecision, error) {
-	list := h.listPath(in.SessionID)
-	files := readQueue(list)
-	if len(files) == 0 {
-		return allow, nil
+	claims := claimQueue(h.listPath(in.SessionID))
+	var files []string
+	for _, claim := range claims {
+		for _, f := range readQueue(claim) {
+			if !slices.Contains(files, f) {
+				files = append(files, f)
+			}
+		}
 	}
 	before := map[string][]byte{}
 	for _, f := range files {
@@ -106,8 +122,14 @@ func (h *handler) formatStop(ctx context.Context, in event.HookInput, allow even
 	for _, failure := range done.failures {
 		lines = append(lines, "could not format "+failure)
 	}
-	if err := writeQueue(list, done.pending); err != nil {
-		return allow, err
+	// Pending files go back on the list before the claims are dropped, so a cut-off pass repeats, never forgets.
+	for _, f := range done.pending {
+		if err := h.enqueue(in.SessionID, f); err != nil {
+			return allow, err
+		}
+	}
+	for _, claim := range claims {
+		_ = os.Remove(claim)
 	}
 	if len(lines) == 0 {
 		return allow, nil
