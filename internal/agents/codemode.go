@@ -110,8 +110,10 @@ func execScriptWithEnv(ctx context.Context, req scriptRequest, extraEnv []string
 	defer cancel()
 	started := time.Now()
 	cwd, _ := os.Getwd()
-	snap := analyze.SnapshotDirty(ctx, cwd)
-	env := append(append(os.Environ(), codemodeEnv+"=on"), extraEnv...)
+	env := append(os.Environ(), codemodeEnv+"=on")
+	if len(extraEnv) > 0 {
+		env = append(env, extraEnv...)
+	}
 	var (
 		res proc.Result
 		err error
@@ -122,15 +124,15 @@ func execScriptWithEnv(ctx context.Context, req scriptRequest, extraEnv []string
 		res, err = proc.Run(runCtx, proc.Spec{Name: interp[0], Args: []string{interp[1], req.Script}, Env: env})
 	}
 	out := buildScriptResult(runCtx, res, err, timeout, time.Since(started))
-	if out.ExitCode == 0 && snap.Root != "" {
-		applyCodemodePolish(ctx, snap, &out)
+	if out.ExitCode == 0 && cwd != "" {
+		applyCodemodePolish(ctx, cwd, started, &out)
 	}
 	return out, nil
 }
 
 // applyCodemodePolish formats and lints any repo files created or modified by a codemode script.
-func applyCodemodePolish(ctx context.Context, snap analyze.DirtySnapshot, out *scriptResult) {
-	touched := snap.Touched(ctx)
+func applyCodemodePolish(ctx context.Context, cwd string, since time.Time, out *scriptResult) {
+	root, touched := analyze.TouchedSince(ctx, cwd, since)
 	if len(touched) == 0 {
 		return
 	}
@@ -138,14 +140,14 @@ func applyCodemodePolish(ctx context.Context, snap analyze.DirtySnapshot, out *s
 	defer cancel()
 	polish := analyze.PolishFiles(pctx, touched)
 	for _, abs := range polish.Format.Formatted {
-		if rel, err := filepath.Rel(snap.Root, abs); err == nil {
+		if rel, err := filepath.Rel(root, abs); err == nil {
 			out.Formatted = append(out.Formatted, rel)
 		} else {
 			out.Formatted = append(out.Formatted, abs)
 		}
 	}
 	for _, f := range polish.Findings {
-		if rel, err := filepath.Rel(snap.Root, f.File); err == nil {
+		if rel, err := filepath.Rel(root, f.File); err == nil {
 			f.File = rel
 		}
 		out.Lint = append(out.Lint, analyze.FormatFindingLine(f))

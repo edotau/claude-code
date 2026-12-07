@@ -1,16 +1,11 @@
 package quality
 
-import (
-	"context"
-
-	"github.com/edotau/claude-code/internal/tools/analyze"
-)
+import "github.com/edotau/claude-code/internal/tools/analyze"
 
 const maxLines = 10
 
-// lint reports at most maxLines findings for one edited file using the shared multi-language repo linter.
-func (h *handler) lint(ctx context.Context, session, file string) []string {
-	findings := analyze.LintFiles(ctx, []string{file})
+// formatFindings converts shared analyzer findings into at most maxLines hook notes.
+func (h *handler) formatFindings(session string, findings []analyze.Finding) []string {
 	var lines []string
 	for _, f := range findings {
 		if f.Rule == "mdsmith-unavailable" {

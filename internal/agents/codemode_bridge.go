@@ -293,7 +293,12 @@ func (h *codemodeHub) connectedConns(ctx context.Context, server string) ([]*ups
 	return conns, errs
 }
 
-// searchTools ranks discovered tools by keyword and substring match against query using pre-lowercased caches.
+type scoredTool struct {
+	item  codemodeToolSummary
+	score int
+}
+
+// searchTools ranks discovered tools by keyword and substring match using bounded top-K insertion.
 func (h *codemodeHub) searchTools(ctx context.Context, query, server string, limit int) ([]codemodeToolSummary, []string) {
 	conns, errs := h.connectedConns(ctx, server)
 	if limit <= 0 {
@@ -301,44 +306,58 @@ func (h *codemodeHub) searchTools(ctx context.Context, query, server string, lim
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
-		out := make([]codemodeToolSummary, 0, min(limit, 32))
-		for _, c := range conns {
-			for i := range c.cached {
-				out = append(out, c.cached[i].summary)
-				if len(out) >= limit {
-					return out, errs
-				}
-			}
-		}
-		return out, errs
+		return listCachedTools(conns, limit), errs
 	}
 	kws := textx.Keywords(q, 16)
-	type scored struct {
-		item  codemodeToolSummary
-		score int
-	}
-	var hits []scored
+	top := make([]scoredTool, 0, min(limit, 32))
 	for _, c := range conns {
 		for i := range c.cached {
 			if s := scoreCachedTool(&c.cached[i], q, kws); s > 0 {
-				hits = append(hits, scored{item: c.cached[i].summary, score: s})
+				top = insertTopTool(top, scoredTool{item: c.cached[i].summary, score: s}, limit)
 			}
 		}
 	}
-	slices.SortStableFunc(hits, func(a, b scored) int {
-		if a.score != b.score {
-			return cmp.Compare(b.score, a.score)
-		}
-		return cmp.Compare(a.item.Server+"."+a.item.Name, b.item.Server+"."+b.item.Name)
-	})
-	if len(hits) > limit {
-		hits = hits[:limit]
-	}
-	out := make([]codemodeToolSummary, len(hits))
-	for i, hit := range hits {
+	out := make([]codemodeToolSummary, len(top))
+	for i, hit := range top {
 		out[i] = hit.item
 	}
 	return out, errs
+}
+
+func listCachedTools(conns []*upstreamConn, limit int) []codemodeToolSummary {
+	out := make([]codemodeToolSummary, 0, min(limit, 32))
+	for _, c := range conns {
+		for i := range c.cached {
+			out = append(out, c.cached[i].summary)
+			if len(out) >= limit {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+func compareScoredTool(a, b scoredTool) int {
+	if a.score != b.score {
+		return cmp.Compare(b.score, a.score)
+	}
+	if a.item.Server != b.item.Server {
+		return cmp.Compare(a.item.Server, b.item.Server)
+	}
+	return cmp.Compare(a.item.Name, b.item.Name)
+}
+
+func insertTopTool(top []scoredTool, cand scoredTool, limit int) []scoredTool {
+	if len(top) == limit && compareScoredTool(cand, top[len(top)-1]) >= 0 {
+		return top
+	}
+	pos, _ := slices.BinarySearchFunc(top, cand, compareScoredTool)
+	if len(top) < limit {
+		top = append(top, scoredTool{})
+	}
+	copy(top[pos+1:], top[pos:])
+	top[pos] = cand
+	return top
 }
 
 func scoreCachedTool(t *cachedTool, q string, kws []string) int {

@@ -6,19 +6,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"go/ast"
+	goformat "go/format"
 	"go/parser"
 	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 const maxFindingsPerFile = 10
+
+var goFormatBufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
 
 // PolishResult combines auto-formatting and post-format lint findings for one edit pass.
 type PolishResult struct {
@@ -26,13 +32,149 @@ type PolishResult struct {
 	Findings []Finding
 }
 
-// PolishFiles formats files first, then runs fast per-file repo lint checks on the formatted result.
+// PolishFiles formats files first, then runs fast per-file repo lint checks (single-pass AST for Go files).
 func PolishFiles(ctx context.Context, files []string) PolishResult {
-	fres := FormatFiles(ctx, files)
-	if ctx.Err() != nil {
-		return PolishResult{Format: fres}
+	var goFiles, other []string
+	seen := make(map[string]bool, len(files))
+	for _, raw := range files {
+		f := filepath.Clean(raw)
+		if f == "" || seen[f] {
+			continue
+		}
+		seen[f] = true
+		if strings.EqualFold(filepath.Ext(f), ".go") {
+			goFiles = append(goFiles, f)
+		} else {
+			other = append(other, f)
+		}
 	}
-	return PolishResult{Format: fres, Findings: LintFiles(ctx, files)}
+	var out PolishResult
+	polishGoFiles(ctx, goFiles, &out)
+	if len(other) > 0 && ctx.Err() == nil {
+		out.Format = mergeFormatResults(out.Format, FormatFiles(ctx, other))
+		if ctx.Err() == nil {
+			out.Findings = append(out.Findings, LintFiles(ctx, other)...)
+		}
+	}
+	return out
+}
+
+func polishGoFiles(ctx context.Context, files []string, out *PolishResult) {
+	if len(files) == 0 {
+		return
+	}
+	if len(files) < 4 {
+		for _, f := range files {
+			mergePolish(out, polishOneGoFile(ctx, f))
+		}
+		return
+	}
+	parts, _ := parallel.Map(ctx, min(len(files), 8), files, func(pctx context.Context, f string) (PolishResult, error) {
+		return polishOneGoFile(pctx, f), nil
+	})
+	for _, p := range parts {
+		mergePolish(out, p)
+	}
+}
+
+// polishOneGoFile reads and parses a Go file once for both formatting and quality linting.
+func polishOneGoFile(ctx context.Context, file string) PolishResult {
+	var res PolishResult
+	if ctx.Err() != nil {
+		res.Format.Pending = append(res.Format.Pending, file)
+		return res
+	}
+	unlock, free := fsx.TryLock(file)
+	if !free {
+		res.Format.Pending = append(res.Format.Pending, file)
+		return res
+	}
+	defer unlock()
+	info, err := os.Stat(file)
+	if err != nil || info.IsDir() {
+		return res
+	}
+	src, err := os.ReadFile(file)
+	if err != nil {
+		return res
+	}
+	fset := token.NewFileSet()
+	parsed, parseErr := parser.ParseFile(fset, file, src, parser.ParseComments)
+	if parseErr != nil {
+		res.Format.Failures = append(res.Format.Failures, fmt.Sprintf("gofmt %s: %v", file, parseErr))
+		res.Findings = []Finding{{File: file, Rule: "go-syntax", Severity: status.SeverityHigh, Message: parseErr.Error()}}
+		return res
+	}
+	fset, parsed, src = formatParsedGo(file, info.Mode().Perm(), src, fset, parsed, &res)
+	if parsed != nil {
+		res.Findings = capFindings(checkGoQuality(file, fset, parsed, countLines(src), strings.HasSuffix(file, "_test.go")))
+	}
+	return res
+}
+
+func formatParsedGo(
+	file string, perm os.FileMode, src []byte, fset *token.FileSet, parsed *ast.File, res *PolishResult,
+) (*token.FileSet, *ast.File, []byte) {
+	buf := goFormatBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	if buf.Cap() < len(src)+64 {
+		buf.Grow(len(src) + 64)
+	}
+	defer func() {
+		if buf.Cap() <= 1<<20 { // avoid retaining giant buffers in the pool
+			goFormatBufPool.Put(buf)
+		}
+	}()
+	if err := goformat.Node(buf, fset, parsed); err != nil {
+		res.Format.Failures = append(res.Format.Failures, fmt.Sprintf("gofmt %s: %v", file, err))
+		return fset, nil, src
+	}
+	formatted := buf.Bytes()
+	if bytes.Equal(src, formatted) {
+		return fset, parsed, src
+	}
+	if perm == 0 {
+		perm = 0o644
+	}
+	if err := fsx.WriteAtomic(file, formatted, perm); err != nil {
+		res.Format.Failures = append(res.Format.Failures, fmt.Sprintf("gofmt %s: %v", file, err))
+		return fset, nil, src
+	}
+	res.Format.Formatted = append(res.Format.Formatted, file)
+	// Re-parse only when bytes changed so reported line numbers match the formatted file on disk.
+	nextSet := token.NewFileSet()
+	if reparsed, err := parser.ParseFile(nextSet, file, formatted, parser.ParseComments); err == nil {
+		return nextSet, reparsed, append([]byte(nil), formatted...)
+	}
+	return fset, parsed, src
+}
+
+func countLines(src []byte) int {
+	lines := bytes.Count(src, []byte{'\n'})
+	if len(src) > 0 && src[len(src)-1] != '\n' {
+		lines++
+	}
+	return lines
+}
+
+func capFindings(in []Finding) []Finding {
+	if len(in) > maxFindingsPerFile {
+		return in[:maxFindingsPerFile]
+	}
+	return in
+}
+
+func mergeFormatResults(a, b FormatResult) FormatResult {
+	return FormatResult{
+		Formatted: append(a.Formatted, b.Formatted...),
+		Pending:   append(a.Pending, b.Pending...),
+		Failures:  append(a.Failures, b.Failures...),
+	}
+}
+
+func mergePolish(dst *PolishResult, src PolishResult) {
+	dst.Format = mergeFormatResults(dst.Format, src.Format)
+	dst.Findings = append(dst.Findings, src.Findings...)
 }
 
 // FormatFindingLine renders one Finding as a compact single-line diagnostic.
@@ -93,12 +235,7 @@ func lintGoFile(file string) []Finding {
 	if parseErr != nil {
 		return []Finding{{File: file, Rule: "go-syntax", Severity: status.SeverityHigh, Message: parseErr.Error()}}
 	}
-	lines := bytes.Count(src, []byte{'\n'})
-	if len(src) > 0 && src[len(src)-1] != '\n' {
-		lines++
-	}
-	isTest := strings.HasSuffix(file, "_test.go")
-	return checkGoQuality(file, fset, parsed, lines, isTest)
+	return checkGoQuality(file, fset, parsed, countLines(src), strings.HasSuffix(file, "_test.go"))
 }
 
 func checkGoQuality(file string, fset *token.FileSet, f *ast.File, lines int, isTest bool) []Finding {
@@ -114,6 +251,7 @@ func checkGoQuality(file string, fset *token.FileSet, f *ast.File, lines int, is
 		ln := fset.PositionFor(f.Imports[0].Pos(), false).Line
 		out = append(out, capFinding(file, ln, ln, "import_count", len(f.Imports), 25, status.SeverityMedium))
 	}
+	var stack []bool
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok {
@@ -124,7 +262,7 @@ func checkGoQuality(file string, fset *token.FileSet, f *ast.File, lines int, is
 		if end-start+1 > 50 {
 			out = append(out, capFinding(file, start, end, "func_length", end-start+1, 50, status.SeverityMedium))
 		}
-		if depth := goControlDepth(fn); depth > 4 {
+		if depth := goControlDepth(fn, stack[:0]); depth > 4 {
 			out = append(out, capFinding(file, start, end, "nesting_depth", depth, 4, status.SeverityMedium))
 		}
 	}
@@ -138,10 +276,9 @@ func capFinding(file string, start, end int, rule string, val, capVal int, sev s
 	}
 }
 
-func goControlDepth(root ast.Node) int {
+func goControlDepth(root ast.Node, stack []bool) int {
 	depth, maxDepth := 0, 0
-	var stack []bool
-	chained := map[ast.Node]bool{}
+	var chained map[ast.Node]bool
 	ast.Inspect(root, func(n ast.Node) bool {
 		if n == nil {
 			if stack[len(stack)-1] {
@@ -152,11 +289,14 @@ func goControlDepth(root ast.Node) int {
 		}
 		control := false
 		if stmt, ok := n.(*ast.IfStmt); ok && stmt.Else != nil {
+			if chained == nil {
+				chained = map[ast.Node]bool{}
+			}
 			chained[stmt.Else] = true
 		}
 		switch n.(type) {
 		case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
-			if !chained[n] {
+			if chained == nil || !chained[n] {
 				control = true
 				depth++
 				maxDepth = max(maxDepth, depth)

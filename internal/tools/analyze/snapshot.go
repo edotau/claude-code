@@ -4,9 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -25,19 +25,12 @@ type DirtySnapshot struct {
 
 // SnapshotDirty captures currently dirty git paths under workdir so Touched returns only newly edited files.
 func SnapshotDirty(ctx context.Context, workdir string) DirtySnapshot {
-	if workdir == "" {
+	root, err := paths.RepoRoot(workdir)
+	if err != nil || root == "" {
 		return DirtySnapshot{}
 	}
 	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dirtyGitWait)
 	defer cancel()
-	out, err := proc.Git(gctx, workdir, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return DirtySnapshot{}
-	}
-	root := strings.TrimSpace(out)
-	if root == "" {
-		return DirtySnapshot{}
-	}
 	files := gitDirtyRelPaths(gctx, root)
 	stamps := make(map[string]fileStamp, len(files))
 	for _, rel := range files {
@@ -47,6 +40,29 @@ func SnapshotDirty(ctx context.Context, workdir string) DirtySnapshot {
 		}
 	}
 	return DirtySnapshot{Root: root, before: stamps}
+}
+
+// TouchedSince returns the git root and dirty files modified at or after since using a single git status call.
+func TouchedSince(ctx context.Context, workdir string, since time.Time) (string, []string) {
+	root, err := paths.RepoRoot(workdir)
+	if err != nil || root == "" {
+		return "", nil
+	}
+	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dirtyGitWait)
+	defer cancel()
+	files := gitDirtyRelPaths(gctx, root)
+	var touched []string
+	for _, rel := range files {
+		abs := filepath.Join(root, rel)
+		info, err := os.Stat(abs)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if !info.ModTime().Before(since) {
+			touched = append(touched, abs)
+		}
+	}
+	return root, touched
 }
 
 // Touched returns absolute paths created or modified in the git tree since SnapshotDirty was taken.
@@ -80,7 +96,7 @@ func (s DirtySnapshot) TouchedFromRel(relFiles []string) []string {
 }
 
 func gitDirtyRelPaths(ctx context.Context, dir string) []string {
-	entries, err := proc.GitNUL(ctx, dir, "status", "--porcelain", "-z")
+	entries, err := proc.GitNUL(ctx, dir, "--no-optional-locks", "status", "--porcelain", "-z")
 	if err != nil {
 		return nil
 	}

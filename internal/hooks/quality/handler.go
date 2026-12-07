@@ -113,21 +113,19 @@ func (h *handler) afterEdit(ctx context.Context, in event.HookInput, allow event
 		planNote, file = h.check(file)
 	}
 	var notes []string
-	if analyze.Formattable(file) {
-		fctx, cancel := context.WithTimeout(ctx, editFormatBudget)
-		fres := analyze.FormatFiles(fctx, []string{file})
-		cancel()
-		if len(fres.Pending) > 0 {
-			if err := h.enqueue(in.SessionID, file); err != nil {
-				return allow, err
-			}
-		} else {
-			for _, f := range fres.Formatted {
-				notes = append(notes, "formatted "+f)
-			}
+	fctx, cancel := context.WithTimeout(ctx, editFormatBudget)
+	polish := analyze.PolishFiles(fctx, []string{file})
+	cancel()
+	if len(polish.Format.Pending) > 0 {
+		if err := h.enqueue(in.SessionID, file); err != nil {
+			return allow, err
+		}
+	} else {
+		for _, f := range polish.Format.Formatted {
+			notes = append(notes, "formatted "+f)
 		}
 	}
-	notes = append(notes, h.lint(ctx, in.SessionID, file)...)
+	notes = append(notes, h.formatFindings(in.SessionID, polish.Findings)...)
 	if planNote != "" {
 		notes = append(notes, planNote)
 	}

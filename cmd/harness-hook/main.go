@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,11 +39,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 		return
 	}
 	// Legacy settings/hooks invoke --safety-scan or --async beside the primary event; no-op avoids double runs.
-	for _, flag := range args[1:] {
-		if flag == "--safety-scan" || flag == "--async" {
-			emit(stdout, stderr, emptyFor(agent, eventName))
-			return
-		}
+	if len(args) > 1 && slices.ContainsFunc(args[1:], func(f string) bool { return f == "--safety-scan" || f == "--async" }) {
+		emit(stdout, stderr, emptyFor(agent, eventName))
+		return
 	}
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
