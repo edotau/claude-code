@@ -111,12 +111,6 @@ func warn(stderr io.Writer, format string, args ...any) {
 	_, _ = fmt.Fprintf(stderr, ".hookd: "+format+"\n", args...)
 }
 
-// canonicalEvents mirrors the engine's known-event order, which the engine does not export.
-var canonicalEvents = []event.HookEvent{
-	event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse, event.PostToolUseFailure,
-	event.SubagentStart, event.SubagentStop, event.PreCompact, event.Stop, event.Notification,
-}
-
 // printEvents lists, one per line, the events at least one handler declares; install seeds settings.json from it.
 func printEvents(stdout io.Writer, handlers []event.HookHandler) {
 	declared := map[event.HookEvent]bool{}
@@ -125,7 +119,7 @@ func printEvents(stdout io.Writer, handlers []event.HookHandler) {
 			declared[ev] = true
 		}
 	}
-	for _, ev := range canonicalEvents {
+	for _, ev := range event.HookEvent("").Known() {
 		if declared[ev] {
 			_, _ = fmt.Fprintln(stdout, ev)
 		}

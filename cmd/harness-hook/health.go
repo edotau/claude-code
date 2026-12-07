@@ -21,7 +21,7 @@ const faultWindow = 24 * time.Hour
 func describeHooks(stateDir, agent string) (event.HookCatalog, []string) {
 	cat := event.HookCatalog{Schema: event.HookCatalogSchema, Events: []event.CatalogEvent{}}
 	var warnings []string
-	for _, ev := range canonicalEvents {
+	for _, ev := range event.HookEvent("").Known() {
 		row, warns := wireRunnerForEvent(stateDir, agent, ev).Describe(ev)
 		warnings = append(warnings, warns...)
 		if len(row.Modules) > 0 {

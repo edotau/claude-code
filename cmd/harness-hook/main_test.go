@@ -42,7 +42,7 @@ func TestRunEventsAndLegacyFlags(t *testing.T) {
 	}
 	prevIdx := -1
 	for _, line := range lines {
-		idx := slices.Index(canonicalEvents, event.HookEvent(line))
+		idx := slices.Index(event.HookEvent("").Known(), event.HookEvent(line))
 		if idx <= prevIdx {
 			t.Fatalf("event %q out of canonical order or unknown (idx=%d prev=%d)", line, idx, prevIdx)
 		}

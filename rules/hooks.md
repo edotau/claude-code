@@ -16,7 +16,7 @@ One hook binary, `.hookd` (`cmd/harness-hook`), runs every hook module for one a
 - **Invocation:** `.hookd <Event>` with the agent's hook payload as JSON on stdin.
 - **Listing:** `.hookd --events` prints every event some module declares, one per line: today `SessionStart`,
   `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`,
-  `PreCompact`, `Stop`.
+  `PreCompact`, `Stop`, `InstructionsLoaded`.
 - **Registration:** `claude-code install` seeds a new `settings.json` with one `.hookd <Event>` entry per listed
   event; an existing `settings.json` is never rewritten, so add new events there by hand
   (`rules/settings-management.md`).

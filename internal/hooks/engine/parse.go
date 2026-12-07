@@ -10,12 +10,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 )
 
-// knownEvents lets argv spellings such as copilot's "preToolUse" resolve to the canonical name.
-var knownEvents = []event.HookEvent{
-	event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse, event.PostToolUseFailure,
-	event.SubagentStart, event.SubagentStop, event.PreCompact, event.Stop, event.Notification,
-}
-
 // ParseInput always returns a usable input: bad JSON yields an error plus an input holding only Event and Raw.
 func ParseInput(eventName string, raw []byte) (event.HookInput, error) {
 	var in event.HookInput
@@ -37,7 +31,8 @@ func ParseInput(eventName string, raw []byte) (event.HookInput, error) {
 
 // canonicalEvent keeps unknown names unchanged so future vendor events still reach handlers that list them.
 func canonicalEvent(name event.HookEvent) event.HookEvent {
-	for _, known := range knownEvents {
+	// Argv spellings such as copilot's "preToolUse" resolve to the canonical name.
+	for _, known := range event.HookEvent("").Known() {
 		if strings.EqualFold(string(name), string(known)) {
 			return known
 		}
