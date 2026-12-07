@@ -1,0 +1,278 @@
+package bank
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/core/memo"
+)
+
+const linkedNote = "---\nname: Cache\ndescription: Cache contracts\nmetadata:\n" +
+	"  type: reference\n  repo: alpha\n  project: runtime\n  tags: [storage]\n" +
+	"  keywords: [Cache, FAST]\n  pinned: true\n  about: [pkg:internal/cache]\n---\n" +
+	"[[Design|label]] [[Design#details]] [guide](guide.md)\n" +
+	"`file:internal/cache/cache.go` `sym:internal/cache.Load` `pkg:internal/cache`\n" +
+	"`file:line` `sym:<pkg>.<Name>`\n```text\n[[Ignored]] `file:ignored.go`\n```\n"
+
+func newBank(t *testing.T) *Store {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, "memory")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(t.Context(), dir, filepath.Join(root, "state", "memory", "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return s
+}
+
+func putNote(t *testing.T, s *Store, name, text string) {
+	t.Helper()
+	file := filepath.Join(s.Dir(), filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stampFile(t, file)
+}
+
+func stampFile(t *testing.T, file string) time.Time {
+	t.Helper()
+	at := time.Unix(946684800, 0)
+	if err := os.Chtimes(file, at, at); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.ModTime()
+}
+
+func reindexBank(t *testing.T, s *Store, scanned, changed, moved, removed int) {
+	t.Helper()
+	stats, err := s.Reindex(t.Context())
+	if err != nil || stats.Busy || stats.Scanned != scanned || stats.Changed != changed ||
+		stats.Moved != moved || stats.Removed != removed {
+		t.Fatalf("Reindex = %+v, err=%v; want scanned/changed/moved/removed=%d/%d/%d/%d",
+			stats, err, scanned, changed, moved, removed)
+	}
+}
+
+func bankInt(t *testing.T, s *Store, query string, args ...any) int64 {
+	t.Helper()
+	var n int64
+	if err := s.db.QueryRowContext(t.Context(), query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func indexText(t *testing.T, s *Store, wantChanged bool) string {
+	t.Helper()
+	changed, err := s.WriteIndex(t.Context(), 0)
+	if err != nil || changed != wantChanged {
+		t.Fatalf("WriteIndex = %t, %v; want changed=%t", changed, err, wantChanged)
+	}
+	data, err := os.ReadFile(filepath.Join(s.Dir(), IndexFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestFrontmatterLinksAndRecordFingerprints(t *testing.T) {
+	s := newBank(t)
+	putNote(t, s, "notes/cache.md", linkedNote)
+	info, err := os.Stat(filepath.Join(s.Dir(), "notes", "cache.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := parseNote("notes/cache.md", []byte(linkedNote), info)
+	want := memo.Frontmatter{Name: "Cache", Description: "Cache contracts", Type: memo.NoteReference,
+		Repo: "alpha", Project: "runtime", Tags: []string{"storage"}, Keywords: []string{"Cache", "FAST"},
+		Extra: map[string]string{"pinned": "true"}}
+	if !reflect.DeepEqual(n.Frontmatter, want) || n.kind != kindNote || strings.Contains(n.Body, "metadata:") {
+		t.Fatalf("parsed note = %+v", n)
+	}
+	if !reflect.DeepEqual(n.WikiLinks, []string{"Design", "notes/guide.md"}) || len(n.CodeLinks) != 3 {
+		t.Fatalf("wiki=%v, code=%v", n.WikiLinks, n.CodeLinks)
+	}
+	refs := map[string]bool{}
+	for _, link := range n.CodeLinks {
+		refs[link.String()] = true
+		if link.SourceDoc != n.ID || link.Line <= 0 {
+			t.Errorf("citation lost source: %+v", link)
+		}
+	}
+	if !reflect.DeepEqual(refs, map[string]bool{"file:internal/cache/cache.go": true,
+		"pkg:internal/cache": true, "sym:internal/cache.Load": true}) || len(n.Scopes) != 4 {
+		t.Fatalf("refs=%v, scopes=%v", refs, n.Scopes)
+	}
+	for _, path := range []string{"reports/run.md", "archive/old.md"} {
+		putNote(t, s, path, "# Cache record\n[[Design]] `file:internal/cache/cache.go`\n")
+	}
+	reindexBank(t, s, 3, 3, 0, 0)
+	for query, want := range map[string]int64{
+		"SELECT count(*) FROM docs WHERE kind = 'record' AND hash <> '' AND size > 0": 2,
+		"SELECT count(*) FROM docs_fts":                                               1,
+		"SELECT count(*) FROM links":                                                  5,
+		"SELECT count(*) FROM doc_scopes":                                             4,
+		"SELECT pinned FROM docs WHERE path = 'notes/cache.md'":                       1,
+	} {
+		if got := bankInt(t, s, query); got != want {
+			t.Errorf("%s = %d, want %d", query, got, want)
+		}
+	}
+}
+
+func TestReindexMovePreservesRowAndMetadata(t *testing.T) {
+	s := newBank(t)
+	putNote(t, s, "cache.md", linkedNote)
+	reindexBank(t, s, 1, 1, 0, 0)
+	reindexBank(t, s, 1, 0, 0, 0)
+	id := bankInt(t, s, "SELECT id FROM docs WHERE path = 'cache.md'")
+	err := s.SetScope(t.Context(), memo.DocScope{DocID: "cache.md", Kind: memo.ScopeKeyword,
+		Value: "manual-context", Source: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(s.Dir(), "cache.md"), filepath.Join(s.Dir(), "moved.md")); err != nil {
+		t.Fatal(err)
+	}
+	reindexBank(t, s, 1, 1, 1, 0)
+	if got := bankInt(t, s, "SELECT id FROM docs WHERE path = 'moved.md'"); got != id {
+		t.Fatalf("move replaced row %d with %d", id, got)
+	}
+	if got := bankInt(t, s, `SELECT count(*) FROM doc_scopes WHERE doc = 'moved.md'
+		AND scope_kind = 'keyword' AND scope_val = 'manual-context' AND source = 'manual'`); got != 1 {
+		t.Fatal("move lost manually attached scope")
+	}
+	if bankInt(t, s, "SELECT count(*) FROM links WHERE doc = 'moved.md'") != 5 ||
+		bankInt(t, s, "SELECT count(*) FROM docs WHERE path = 'cache.md'") != 0 {
+		t.Fatal("move lost links or retained the old path")
+	}
+	text := indexText(t, s, true)
+	if !strings.Contains(text, "[Cache](moved.md) — Cache contracts") || strings.Contains(text, "(cache.md)") {
+		t.Fatalf("moved index = %s", text)
+	}
+	reindexBank(t, s, 1, 0, 0, 0)
+}
+
+func TestReindexDeletesBothEqualContentNotes(t *testing.T) {
+	s := newBank(t)
+	for _, name := range []string{"first.md", "second.md"} {
+		putNote(t, s, name, linkedNote)
+	}
+	putNote(t, s, "keep.md", "---\nname: Keep\ndescription: survives\n---\nUnrelated.\n")
+	reindexBank(t, s, 3, 3, 0, 0)
+	before := indexText(t, s, true)
+	for _, name := range []string{"first.md", "second.md"} {
+		if !strings.Contains(before, "("+name+")") {
+			t.Fatalf("initial index omitted %s: %s", name, before)
+		}
+		if err := os.Remove(filepath.Join(s.Dir(), name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Astra M4: a hash may own multiple vanished paths; deleting just one leaves a ghost note.
+	reindexBank(t, s, 1, 0, 0, 2)
+	if bankInt(t, s, "SELECT count(*) FROM docs") != 1 ||
+		bankInt(t, s, "SELECT count(*) FROM docs WHERE path IN ('first.md', 'second.md')") != 0 ||
+		bankInt(t, s, "SELECT count(*) FROM docs_fts") != 1 ||
+		bankInt(t, s, "SELECT count(*) FROM links") != 0 || bankInt(t, s, "SELECT count(*) FROM doc_scopes") != 0 {
+		t.Fatal("deleted equal-content notes left rows, search text, links or scopes")
+	}
+	want := "# Memory\n\n## Global\n\n- [Keep](keep.md) — survives\n"
+	if got := indexText(t, s, true); got != want {
+		t.Fatalf("index after deletion = %q, want %q", got, want)
+	}
+}
+
+type memoryResolver map[string]bool
+
+func (r memoryResolver) Resolve(_ context.Context, _ string, ref string) (graph.Node, bool) {
+	return graph.Node{ID: graph.NodeID(ref)}, r[ref]
+}
+
+func recallNote(repo, body string) string {
+	return "---\nname: Cache\ndescription: Cache guidance\nmetadata:\n  repo: " + repo + "\n---\n" + body + "\n"
+}
+
+func TestRecallFusesTextScopeAndCodeLinks(t *testing.T) {
+	s := newBank(t)
+	links := "`file:internal/cache/cache.go` `pkg:internal/cache` `sym:internal/cache.Load`"
+	putNote(t, s, "best.md", recallNote("alpha", links))
+	putNote(t, s, "text.md", recallNote("", "Cache guidance"))
+	putNote(t, s, "other.md", recallNote("beta", links))
+	putNote(t, s, "stale.md", recallNote("alpha", "`sym:internal/cache.Missing`"))
+	reindexBank(t, s, 4, 4, 0, 0)
+	resolver := memoryResolver{"file:internal/cache/cache.go": true, "pkg:internal/cache": true, "sym:internal/cache.Load": true}
+	stale, err := s.MarkStale(t.Context(), resolver, s.Dir())
+	if err != nil || len(stale) != 1 || stale[0].Path != "stale.md" {
+		t.Fatalf("MarkStale = %+v, %v", stale, err)
+	}
+	req := memo.RecallRequest{Query: "cache", Repo: "alpha", ActivePaths: []string{"internal/cache/cache.go"},
+		ActiveSymbols: []graph.NodeID{"sym:internal/cache.Load"}, Limit: 10}
+	res, err := s.Recall(t.Context(), req)
+	if err != nil || len(res.Hits) != 2 || res.Hits[0].Path != "best.md" || res.Hits[1].Path != "text.md" {
+		t.Fatalf("Recall = %+v, %v", res, err)
+	}
+	best, text := res.Hits[0], res.Hits[1]
+	if best.Score <= text.Score || best.LexScore <= 0 || best.GraphScore <= 0 || best.ScopeScore <= 0 ||
+		len(best.MatchedLinks) != 3 || text.LexScore <= 0 || text.GraphScore != 0 || text.ScopeScore != 0 {
+		t.Fatalf("fusion scores: best=%+v, text=%+v", best, text)
+	}
+	req.IncludeStale = true
+	res, err = s.Recall(t.Context(), req)
+	if err != nil || len(res.Hits) != 3 {
+		t.Fatalf("Recall including stale = %+v, %v", res, err)
+	}
+	for _, hit := range res.Hits {
+		if hit.Path == "other.md" || hit.Stale != (hit.Path == "stale.md") {
+			t.Errorf("repo/staleness filter: %+v", hit)
+		}
+	}
+}
+
+func TestWriteIndexRepoSectionsAndNoRewrite(t *testing.T) {
+	s := newBank(t)
+	for _, repo := range []string{"zeta", "alpha", ""} {
+		name := repo
+		if name == "" {
+			name = "global"
+		}
+		putNote(t, s, name+".md", recallNote(repo, "Guidance"))
+	}
+	reindexBank(t, s, 3, 3, 0, 0)
+	want := "# Memory\n\n## Global\n\n- [Cache](global.md) — Cache guidance\n" +
+		"\n## alpha\n\n- [Cache](alpha.md) — Cache guidance\n\n## zeta\n\n- [Cache](zeta.md) — Cache guidance\n"
+	if got := indexText(t, s, true); got != want {
+		t.Fatalf("repo-sectioned index = %q, want %q", got, want)
+	}
+	file := filepath.Join(s.Dir(), IndexFile)
+	stamp := stampFile(t, file)
+	if got := indexText(t, s, false); got != want {
+		t.Fatalf("second render changed: %q", got)
+	}
+	info, err := os.Stat(file)
+	if err != nil || !info.ModTime().Equal(stamp) {
+		t.Fatalf("unchanged MEMORY.md was rewritten: %v", err)
+	}
+	reindexBank(t, s, 3, 0, 0, 0) // MEMORY.md is generated output, never another indexed note.
+}

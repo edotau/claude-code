@@ -1,0 +1,174 @@
+package toolset
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/capability"
+)
+
+func TestRegistryCallRetryAndErrors(t *testing.T) {
+	attempts := 0
+	tool := NewFuncTool(
+		capability.ToolSpec{Name: "demo.echo", Description: "echo", Access: capability.AccessRead, Idempotent: true},
+		func(_ context.Context, in struct {
+			Query string `json:"query"`
+		}) (map[string]any, error) {
+			attempts++
+			if attempts == 1 {
+				return nil, &capability.ToolError{Code: capability.ErrRateLimit, Message: "slow down", Suggestion: "retry"}
+			}
+			return map[string]any{"echo": in.Query}, nil
+		},
+	)
+	reg := NewRegistry(WithTimeout(time.Second), WithMiddleware(WithRetry(2, time.Millisecond)))
+	if err := reg.Register(tool); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	if err := reg.Register(tool); ErrorCodeOf(err) != capability.ErrInvalidArgs {
+		t.Fatalf("duplicate Register err = %v, want ErrInvalidArgs", err)
+	}
+	out, err := reg.CallTool(context.Background(), "demo.echo", map[string]any{"query": "hi"})
+	if err != nil || out["echo"] != "hi" || attempts != 2 {
+		t.Fatalf("CallTool = (%v, %v) attempts=%d", out, err, attempts)
+	}
+	if _, err := reg.CallTool(context.Background(), "missing", nil); ErrorCodeOf(err) != capability.ErrNotFound || !IsFatal(err) {
+		t.Fatalf("missing tool err = %v, want fatal ErrNotFound", err)
+	}
+	if got := reg.Names(); !slices.Equal(got, []string{"demo.echo"}) {
+		t.Fatalf("Names = %v", got)
+	}
+}
+
+func TestRegistryLazyLoader(t *testing.T) {
+	reg := NewRegistry()
+	var loads atomic.Int32
+	entered, release := make(chan struct{}), make(chan struct{})
+	spec := capability.ToolSpec{Name: "demo.lazy", Access: capability.AccessRead, Idempotent: true}
+	if err := reg.RegisterLazy(spec, func() (capability.FunctionTool, error) {
+		if loads.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return NewFuncTool(spec, func(_ context.Context, _ struct{}) (map[string]any, error) {
+			return map[string]any{"ok": true}, nil
+		}), nil
+	}); err != nil {
+		t.Fatalf("RegisterLazy: %v", err)
+	}
+	if got, ok := reg.Spec("demo.lazy"); !ok || got.Name != "demo.lazy" || len(reg.List()) != 1 || loads.Load() != 0 {
+		t.Fatalf("Spec/List triggered lazy loader: ok=%v loads=%d", ok, loads.Load())
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if out, err := reg.CallTool(context.Background(), "demo.lazy", nil); err != nil || out["ok"] != true {
+				t.Errorf("CallTool(demo.lazy) = (%v, %v)", out, err)
+			}
+		})
+	}
+	<-entered
+	close(release)
+	wg.Wait()
+	if loads.Load() != 1 {
+		t.Fatalf("concurrent lazy loads = %d, want 1", loads.Load())
+	}
+	verifyRegistryCacheAndEviction(t)
+	verifyRegistryConcurrencyCap(t)
+}
+
+func verifyRegistryCacheAndEviction(t *testing.T) {
+	t.Helper()
+	var readCalls, writeCalls atomic.Int32
+	readTool := NewFuncTool(
+		capability.ToolSpec{Name: "demo.read", Access: capability.AccessRead, Idempotent: true, Cacheable: true},
+		func(_ context.Context, in struct {
+			Q string `json:"q"`
+		}) (map[string]any, error) {
+			readCalls.Add(1)
+			return map[string]any{"q": in.Q, "nested": map[string]any{"v": 1}}, nil
+		},
+	)
+	statefulRead := NewFuncTool(
+		capability.ToolSpec{Name: "demo.volatile", Access: capability.AccessRead, Idempotent: true, Cacheable: false},
+		func(_ context.Context, _ struct{}) (map[string]any, error) {
+			return map[string]any{"n": writeCalls.Add(1)}, nil
+		},
+	)
+	reg := NewRegistry(WithToolCaching(time.Minute, 2), WithTools(readTool))
+	if err := reg.RegisterAll(statefulRead); err != nil {
+		t.Fatalf("RegisterAll: %v", err)
+	}
+	ctx := context.Background()
+	out1, err := reg.CallTool(ctx, "demo.read", map[string]any{"q": "a"})
+	if err != nil {
+		t.Fatalf("first read: %v", err)
+	}
+	out1["nested"].(map[string]any)["v"] = 999
+	out2, err := reg.CallTool(ctx, "demo.read", map[string]any{"q": "a"})
+	if err != nil || readCalls.Load() != 1 || out2["nested"].(map[string]any)["v"] != 1 {
+		t.Fatalf("cache miss or aliasing: calls=%d out2=%v err=%v", readCalls.Load(), out2, err)
+	}
+	// Filling maxEntries=2 with b and c evicts the oldest entry (a).
+	for _, q := range []string{"b", "c", "a"} {
+		if _, err := reg.CallTool(ctx, "demo.read", map[string]any{"q": q}); err != nil {
+			t.Fatalf("read %s: %v", q, err)
+		}
+	}
+	for range 2 {
+		if _, err := reg.CallTool(ctx, "demo.volatile", nil); err != nil {
+			t.Fatalf("volatile read: %v", err)
+		}
+	}
+	reg.ClearCache()
+	_, err = reg.CallTool(ctx, "demo.read", map[string]any{"q": "a"})
+	if err != nil || readCalls.Load() != 5 || writeCalls.Load() != 2 {
+		t.Fatalf("calls=%d (want 5) volatileCalls=%d (want 2) err=%v", readCalls.Load(), writeCalls.Load(), err)
+	}
+}
+
+func verifyRegistryConcurrencyCap(t *testing.T) {
+	t.Helper()
+	started, release := make(chan struct{}), make(chan struct{})
+	var inFlight, peak atomic.Int32
+	blocker := NewFuncTool(
+		capability.ToolSpec{Name: "demo.block", Access: capability.AccessExec},
+		func(ctx context.Context, _ struct{}) (map[string]any, error) {
+			if cur := inFlight.Add(1); cur > peak.Load() {
+				peak.Store(cur)
+			}
+			defer inFlight.Add(-1)
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			select {
+			case <-release:
+				return map[string]any{"ok": true}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		},
+	)
+	reg := NewRegistry(WithMaxConcurrentTools(1), WithMiddleware(WithConcurrencyLimit(1)), WithTools(blocker))
+	done1 := make(chan error, 1)
+	go func() {
+		_, err := reg.CallTool(context.Background(), "demo.block", nil)
+		done1 <- err
+	}()
+	<-started
+	expiredCtx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err := reg.CallTool(expiredCtx, "demo.block", nil)
+	if ErrorCodeOf(err) != capability.ErrTimeout {
+		t.Fatalf("expired semaphore wait err = %v, want ErrTimeout", err)
+	}
+	close(release)
+	if err := <-done1; err != nil || peak.Load() != 1 {
+		t.Fatalf("first call err=%v peak=%d, want nil and 1", err, peak.Load())
+	}
+}

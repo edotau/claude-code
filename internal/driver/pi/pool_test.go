@@ -1,0 +1,44 @@
+package pi
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/edotau/claude-code/internal/core/route"
+)
+
+func TestNormalizeEndpointPreventsDoubledSegments(t *testing.T) {
+	cases := []struct {
+		wire     route.Wire
+		endpoint string
+		want     string
+	}{
+		{route.WireGemini, "http://127.0.0.1:18765/p/prod", "http://127.0.0.1:18765/p/prod/v1beta"},
+		{route.WireGemini, "https://host/serving-endpoints/gemini/v1beta/", "https://host/serving-endpoints/gemini/v1beta"},
+		{route.WireResponses, "http://127.0.0.1:18765/p/prod/v1/responses", "http://127.0.0.1:18765/p/prod/v1"},
+		{route.WireOpenAI, "http://127.0.0.1:18765/p/prod/v1/chat/completions", "http://127.0.0.1:18765/p/prod/v1"},
+		{route.WireAnthropic, "http://127.0.0.1:18765/p/prod/v1/messages", "http://127.0.0.1:18765/p/prod"},
+	}
+	for _, tc := range cases {
+		if got := normalizeEndpoint(tc.wire, tc.endpoint); got != tc.want {
+			t.Errorf("normalizeEndpoint(%q, %q) = %q, want %q", tc.wire, tc.endpoint, got, tc.want)
+		}
+	}
+	raw, err := BuildPoolModelsJSON("PI_POOL_TOKEN", []PoolProviderSpec{
+		{Wire: route.WireGemini, Profile: "prod", BaseURL: "http://127.0.0.1:18765/p/prod/v1beta", Models: []string{"gemini-4-argon"}},
+		{Wire: route.WireResponses, Profile: "prod", BaseURL: "http://127.0.0.1:18765/p/prod/v1/responses", Models: []string{"gpt-6-astra"}},
+	})
+	if err != nil {
+		t.Fatalf("BuildPoolModelsJSON: %v", err)
+	}
+	var doc map[string]map[string]map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("unmarshal pool models: %v", err)
+	}
+	if got := doc["providers"][PoolProviderName(route.WireGemini, "prod")]["baseUrl"]; got != "http://127.0.0.1:18765/p/prod/v1beta" {
+		t.Fatalf("gemini pool baseUrl = %v, want single /v1beta", got)
+	}
+	if got := doc["providers"][PoolProviderName(route.WireResponses, "prod")]["baseUrl"]; got != "http://127.0.0.1:18765/p/prod/v1" {
+		t.Fatalf("responses pool baseUrl = %v, want /v1 without /responses", got)
+	}
+}

@@ -17,10 +17,14 @@ type stubDriver struct {
 	rows    []subagents.AbilityRow
 }
 
-func (d stubDriver) Agent() route.AgentID                    { return d.agent }
-func (d stubDriver) Runners() []route.Runner                 { return d.runners }
-func (d stubDriver) Abilities() []subagents.AbilityRow       { return d.rows }
+func (d stubDriver) Agent() route.AgentID { return d.agent }
+
+func (d stubDriver) Runners() []route.Runner { return d.runners }
+
+func (d stubDriver) Abilities() []subagents.AbilityRow { return d.rows }
+
 func (d stubDriver) Version(context.Context) (string, error) { return "stub", nil }
+
 func (d stubDriver) Start(context.Context, subagents.LaunchSpec) (subagents.SessionHandle, error) {
 	panic("registry tests never start a session")
 }

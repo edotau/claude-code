@@ -223,7 +223,8 @@ func (okWalker) Serve(_ context.Context, _ ladder.Call, rw http.ResponseWriter) 
 type okSessions struct{}
 
 func (okSessions) Validate(string) (auth.SessionClaims, error) { return auth.SessionClaims{}, nil }
-func (okSessions) Count() int                                  { return 1 }
+
+func (okSessions) Count() int { return 1 }
 
 func TestHandlerAcceptsCanonicalWirePaths(t *testing.T) {
 	planner := &routeCapturePlanner{}
