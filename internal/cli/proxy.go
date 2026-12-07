@@ -356,7 +356,8 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	if agent == "" {
 		agent = agentForWire(in.Wire)
 	}
-	rf := resolveFlags{model: string(in.Model), profile: string(in.Profile)}
+	rf := resolveFlags{model: string(in.Model), profile: string(in.Profile),
+		session: firstNonEmpty(in.Claims.Dispatch, in.Claims.Nonce)}
 	if rf.profile == "" && len(in.Claims.Profiles) > 0 {
 		rf.profile = string(in.Claims.Profiles[0])
 	}

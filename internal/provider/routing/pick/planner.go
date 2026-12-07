@@ -4,6 +4,7 @@ package pick
 import (
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"maps"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ import (
 // Input contains frozen planning facts; optional Jev runs first into Overlay.Tier, and Refresh runs before Plan.
 type Input struct {
 	Overlay   route.Overlay
+	Session   string // the caller's session; equally good logins of a named model are then picked by it, not by load
 	Task      string
 	Inventory reach.Inventory
 	Catalog   *models.Catalog
@@ -491,12 +493,28 @@ func (p *planner) pickTied(tied []candidate) int {
 	}
 	logins = p.preferSurfaceLogin(logins, tied)
 	best := p.slots.PickLeastLoaded(logins)
+	if p.in.Session != "" && p.in.Overlay.Model != "" && len(logins) > 0 {
+		best = stickyLogin(p.in.Session, logins) // one session keeps one login, so its prompt cache stays warm
+	}
 	for i, c := range tied {
 		if c.entry.Provider.Login(c.entry.Profile) == best {
 			return i
 		}
 	}
 	return 0
+}
+
+// stickyLogin is rendezvous hashing: the login with the highest hash of (session, login), stable as logins come and go.
+func stickyLogin(session string, logins []route.LoginID) route.LoginID {
+	best, top := logins[0], uint64(0)
+	for _, login := range logins {
+		h := fnv.New64a()
+		_, _ = h.Write([]byte(session + "\x00" + string(login)))
+		if sum := h.Sum64(); sum >= top {
+			best, top = login, sum
+		}
+	}
+	return best
 }
 
 // PreferredProfile assigns each Group 2 surface (opencode, copilot, pi) a distinct workspace host slot dynamically.

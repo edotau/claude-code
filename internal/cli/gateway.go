@@ -85,6 +85,7 @@ type resolveFlags struct {
 	pool      string
 	fallback  string
 	task      string
+	session   string // sticks a named model to one of its equally good logins (pick.Input.Session)
 	format    string
 	vaultPath string
 	direct    bool
@@ -228,6 +229,7 @@ func loadPickInput(ctx context.Context, agent string, rf resolveFlags) (pick.Inp
 			Fallback: route.FallbackMode(rf.fallback),
 			Direct:   rf.direct,
 		},
+		Session:   rf.session,
 		Task:      rf.task,
 		Inventory: inv,
 		Catalog:   cat,

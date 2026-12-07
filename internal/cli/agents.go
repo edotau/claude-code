@@ -501,6 +501,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
 		return ExitUsage
 	}
 	warnSelfRelay(streams.Err, df.agent)
+	df.rf.session = df.session // a continued session keeps its login; a new dispatch is spread by load
 	in, err := loadPickInput(ctx, df.agent, withProfileProvider(ctx, df.rf))
 	if err != nil {
 		return failRuntime(streams, "agents dispatch", err)

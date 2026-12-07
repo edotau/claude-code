@@ -15,7 +15,7 @@ paths:
 # Providers, Profiles, Models, and Routing
 
 How a model request becomes an ordered list of routes. Credentials, exposure labels and the proxy:
-`rules/credentials-proxy.md`. Design: `plans/claude-code/2026-12-04-schema-proxy-router.md` and
+`rules/credentials-proxy.md`. Design: `plans/claude-code/archive/2026-12-04-schema-proxy-router.md` and
 `plans/claude-code/archive/2026-12-04-schema-access.md`.
 
 ## Registry (`internal/provider/registry`)
@@ -115,7 +115,9 @@ after `reach.CondemnHold` (10 min). `unserved` model marks there last 24 h.
 Each cached listing is stored per login with the workspace `host` it was read from (`inventory.ServedEntry.Host`),
 so a model row is keyed by provider, profile, host and model id. `claude-code gateway models` prints those rows
 (`schema` 1: `provider`, `profile`, `host`, `model_id`, `served`, `wire`, `ready`, `state`, `fresh`), and
-`claude-code configure vscode --models` writes the same `model_id` and `host` into the editor's model rows.
+`claude-code configure vscode --models` writes the same `model_id` and `host` into the editor's model rows. A JSON
+row's `limits` holds both observations of the token limits, `listed` (the provider's listing) and `catalog` (the
+catalog fact the proxy caps by); neither replaces the other.
 
 ## Resolving a request (`internal/provider/routing/pick`)
 
@@ -130,6 +132,10 @@ so a model row is keyed by provider, profile, host and model id. `claude-code ga
 5. Every inventory cell is checked; failures go to `skipped` with a gate (`row`, `surface`, `login`, `held`, `quota`,
    `slots`, `unserved`, `model`, `mode`, `duplicate`). The best primary becomes the `lead` hop; `fallback`
    (`none|pin|agents|all`) decides which other cells follow as `pin`, `sibling`, `agent`, `overflow` or `local` hops.
+
+Equally good logins of one hop are picked by least load. When the request names a model and the caller has a
+session (`pick.Input.Session`: the proxy client's token, or a continued dispatch's `--session`), the pick is a
+rendezvous hash of session and login instead, so one conversation stays on one login and its prompt cache stays warm.
 
 The `RoutePlan` explains itself: `hops` in dispatch order (each with `route`, `role`, `reason` and a `trace` of
 `inventory`, `health`, `selection` checks), `skipped` with gate and reason, `reason` when no hop is left, and
