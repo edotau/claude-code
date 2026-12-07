@@ -253,6 +253,7 @@
       ]
     },
     "docs/templates/plan.md": {
+      "priority": 80,
       "paths": [
         "plans/**",
         "state/drafts/**"
