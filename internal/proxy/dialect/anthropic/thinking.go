@@ -20,10 +20,10 @@ func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Re
 	}
 	var typ string
 	_ = json.Unmarshal(think["type"], &typ)
+	_, hadBudget := think["budget_tokens"]
 	switch {
-	case typ == "enabled":
+	case typ == "enabled", typ == "adaptive" && hadBudget: // a budget beside adaptive is rejected like enabled
 		think["type"] = json.RawMessage(`"adaptive"`)
-		_, hadBudget := think["budget_tokens"]
 		delete(think, "budget_tokens")
 		enc, err := json.Marshal(think)
 		if err != nil {
