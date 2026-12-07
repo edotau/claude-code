@@ -294,7 +294,7 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	}
 	closeDeps := func() { _ = usageLedger.Close() }
 	walkerCfg := ladder.Config{
-		Codecs: dialect.DefaultRegistry(), Sender: caller, Ledger: usageLedger,
+		Codecs: dialect.DefaultRegistry(), Sender: caller, Billing: profileBilling(reg), Ledger: usageSettler(usageLedger),
 		State:  inventory.NewStateStore(filepath.Join(provDir, "login-state.json")),
 		Served: servedModel(reg), Thinking: thinkingMode(store),
 	}
