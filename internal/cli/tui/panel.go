@@ -19,12 +19,13 @@ var rowCleaner = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " 
 
 // Panel represents one titled status section in a terminal dashboard.
 type Panel struct {
-	Title  string   `json:"title"`
-	Rows   []string `json:"rows,omitempty"`
-	Status string   `json:"status,omitempty"`
+	PreDrawn bool     `json:"-"`
+	Title    string   `json:"title"`
+	Rows     []string `json:"rows,omitempty"`
+	Status   string   `json:"status,omitempty"`
 }
 
-// Render formats the panel within width columns (capped at DefaultWidth) using theme.
+// Render preserves pre-drawn rows because truncating styled text can split escape sequences.
 func (p Panel) Render(width int, theme ansi.Theme) string {
 	limit := clampPanelWidth(width)
 	var b strings.Builder
@@ -38,6 +39,12 @@ func (p Panel) Render(width int, theme ansi.Theme) string {
 	}
 	rowLimit := max(1, limit-len(panelIndent))
 	for _, raw := range p.Rows {
+		if p.PreDrawn {
+			b.WriteString(panelIndent)
+			b.WriteString(raw)
+			b.WriteByte('\n')
+			continue
+		}
 		clean := cleanRowText(raw)
 		if clean == "" {
 			continue
@@ -65,8 +72,11 @@ func (p Panel) WriteTo(w io.Writer) (int64, error) {
 }
 
 func clampPanelWidth(width int) int {
-	if width <= 0 || width > DefaultWidth {
+	if width <= 0 {
 		return DefaultWidth
+	}
+	if width > 140 {
+		return 140
 	}
 	if width < minPanelWidth {
 		return minPanelWidth

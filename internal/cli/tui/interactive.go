@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
@@ -95,7 +96,8 @@ func (d *Dashboard) interactiveLoop(
 }
 
 func handleNavKey(k navKey, state *interactiveState) (needsFetch bool) {
-	n := len(state.snap.Dispatches)
+	ids := selectableDispatchIDs(state.snap)
+	n := len(ids)
 	switch k {
 	case keyUp:
 		if state.selected > 0 {
@@ -110,7 +112,7 @@ func handleNavKey(k navKey, state *interactiveState) (needsFetch bool) {
 			state.followID = ""
 			return false
 		}
-		id := state.snap.Dispatches[clampIndex(state.selected, n)].ID
+		id := ids[clampIndex(state.selected, n)]
 		if state.followID == id {
 			state.followID = ""
 		} else {
@@ -132,8 +134,19 @@ func (d *Dashboard) refreshInteractive(
 		}
 		return err
 	}
+	oldIDs := selectableDispatchIDs(state.snap)
+	selectedID := ""
+	if len(oldIDs) > 0 {
+		selectedID = oldIDs[clampIndex(state.selected, len(oldIDs))]
+	}
 	state.snap = snap
-	state.selected = clampIndex(state.selected, len(snap.Dispatches))
+	ids := selectableDispatchIDs(snap)
+	for i, id := range ids {
+		if id == selectedID {
+			state.selected = i
+		}
+	}
+	state.selected = clampIndex(state.selected, len(ids))
 	return d.drawInteractive(state, detailFn)
 }
 
@@ -148,7 +161,12 @@ func (d *Dashboard) formatInteractive(state *interactiveState, detailFn DetailFu
 	limit := clampPanelWidth(d.width())
 	theme := d.theme()
 	snap := state.snap
-	panels := []Panel{dispatchesPanelSelected(snap.Dispatches, state.selected)}
+	selected := ""
+	ids := selectableDispatchIDs(snap)
+	if len(ids) > 0 {
+		selected = ids[clampIndex(state.selected, len(ids))]
+	}
+	panels := []Panel{d.dispatchPanel(snap, selected, true)}
 	if state.followID != "" && detailFn != nil {
 		panels = append(panels, outputFollowPanel(state.followID, detailFn(state.followID)))
 	}
@@ -169,6 +187,24 @@ func (d *Dashboard) formatInteractive(state *interactiveState, detailFn DetailFu
 	b.WriteString(theme.Dim(textx.Truncate(footer, limit)))
 	b.WriteByte('\n')
 	return b.String()
+}
+
+func selectableDispatchIDs(snap Snapshot) []string {
+	var ids []string
+	if snap.DispatchTree != nil {
+		for _, line := range tree.Lines(*snap.DispatchTree, tree.View{Now: snap.UpdatedAt}) {
+			if line.ID != "" {
+				ids = append(ids, string(line.ID))
+			}
+		}
+		return ids
+	}
+	for _, row := range snap.Dispatches {
+		if row.ID != "" {
+			ids = append(ids, row.ID)
+		}
+	}
+	return ids
 }
 
 func outputFollowPanel(id, body string) Panel {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
@@ -77,14 +78,15 @@ type UsageState struct {
 
 // Snapshot holds one complete multi-panel dashboard state.
 type Snapshot struct {
-	Title      string        `json:"title,omitempty"`
-	UpdatedAt  time.Time     `json:"updated_at"`
-	Sessions   []SessionRow  `json:"sessions,omitempty"`
-	Dispatches []DispatchRow `json:"dispatches,omitempty"`
-	Lanes      []LaneRow     `json:"lanes,omitempty"`
-	Health     HealthState   `json:"health"`
-	Usage      UsageState    `json:"usage"`
-	Panels     []Panel       `json:"panels,omitempty"`
+	DispatchTree *tree.Tree    `json:"-"`
+	Title        string        `json:"title,omitempty"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+	Sessions     []SessionRow  `json:"sessions,omitempty"`
+	Dispatches   []DispatchRow `json:"dispatches,omitempty"`
+	Lanes        []LaneRow     `json:"lanes,omitempty"`
+	Health       HealthState   `json:"health"`
+	Usage        UsageState    `json:"usage"`
+	Panels       []Panel       `json:"panels,omitempty"`
 }
 
 // Dashboard renders multi-panel status snapshots to an io.Writer.
@@ -103,7 +105,7 @@ func NewDashboard(out io.Writer) *Dashboard {
 		Out:    scr.Out,
 		Screen: scr,
 		Title:  defaultTitle,
-		Width:  DefaultWidth,
+		Width:  terminalWidth(out),
 	}
 }
 
@@ -187,7 +189,7 @@ func (d *Dashboard) resolvePanels(snap Snapshot) []Panel {
 	if !snap.hasDomainData() && len(d.Panels) > 0 {
 		return d.Panels
 	}
-	out := []Panel{DispatchesPanel(snap.Dispatches)}
+	out := []Panel{d.dispatchPanel(snap, "", false)}
 	if len(snap.Sessions) > 0 {
 		out = append(out, SessionsPanel(snap.Sessions))
 	}
@@ -197,6 +199,32 @@ func (d *Dashboard) resolvePanels(snap Snapshot) []Panel {
 		UsagePanel(snap.Usage),
 	)
 	return append(out, snap.Panels...)
+}
+
+func (d *Dashboard) dispatchPanel(snap Snapshot, selected string, interactive bool) Panel {
+	p := DispatchesPanel(snap.Dispatches)
+	if snap.DispatchTree == nil {
+		return p
+	}
+	indent := len(panelIndent)
+	if interactive {
+		indent += 2
+	}
+	lines := tree.Lines(*snap.DispatchTree, tree.View{Theme: d.theme(),
+		Width: clampPanelWidth(d.width()) - indent, Now: snap.UpdatedAt})
+	p.Rows = nil
+	p.PreDrawn = true
+	for _, line := range lines {
+		prefix := ""
+		if interactive {
+			prefix = "  "
+			if line.ID != "" && string(line.ID) == selected {
+				prefix = "▸ "
+			}
+		}
+		p.Rows = append(p.Rows, prefix+line.Text)
+	}
+	return p
 }
 
 func (d *Dashboard) resolveTitle(snap Snapshot) string {
@@ -230,7 +258,7 @@ func (d *Dashboard) writer() io.Writer {
 }
 
 func (d *Dashboard) theme() ansi.Theme {
-	return ansi.ThemeFor(d.writer())
+	return ansi.ThemeNamed(d.writer(), ansi.MinimalGradient)
 }
 
 func (d *Dashboard) width() int {

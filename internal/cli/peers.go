@@ -192,7 +192,7 @@ func runAgentsPeer(ctx context.Context, sub, peer string, args []string, streams
 		return failRuntime(streams, "agents "+sub, err)
 	}
 	switch sub {
-	case "tree":
+	case "dashboard":
 		return peerTree(ctx, c, args, streams)
 	case "status":
 		return peerStatus(ctx, c, args, streams)
@@ -203,7 +203,7 @@ func runAgentsPeer(ctx context.Context, sub, peer string, args []string, streams
 	case "dispatch", "ask":
 		return peerDispatch(ctx, c, args, streams)
 	}
-	fmt.Fprintf(streams.Err, "claude-code agents %s: --peer works with tree, status, wait, msg and dispatch\n", sub)
+	fmt.Fprintf(streams.Err, "claude-code agents %s: --peer works with dashboard --tree, status, wait, msg and dispatch\n", sub)
 	return ExitUsage
 }
 
@@ -219,23 +219,19 @@ func peerFormat(name string, args []string, streams IO) (string, int) {
 }
 
 func peerTree(ctx context.Context, c *client.Client, args []string, streams IO) int {
-	format, code := peerFormat("agents tree", args, streams)
+	f, code := parseDashboardFlags(args, streams)
 	if code != -1 {
 		return code
 	}
+	if !f.tree {
+		fmt.Fprintln(streams.Err, "claude-code agents dashboard: --peer requires --tree")
+		return ExitUsage
+	}
 	var built tree.Tree
 	if err := c.Call(ctx, "agents.tree", "", struct{}{}, &built); err != nil {
-		return failRuntime(streams, "agents tree", err)
+		return failRuntime(streams, "agents dashboard", err)
 	}
-	if format == "json" {
-		return writeJSONExit(streams, built)
-	}
-	if len(built.Groups) == 0 {
-		fmt.Fprintln(streams.Out, "no dispatches recorded")
-		return ExitOK
-	}
-	writeLine(streams.Out, tree.FormatText(built, time.Now()))
-	return ExitOK
+	return renderDashboardTree(streams, built, f)
 }
 
 func peerStatus(ctx context.Context, c *client.Client, args []string, streams IO) int {
