@@ -14,8 +14,8 @@ import (
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tui"
 	"github.com/edotau/claude-code/internal/verb"
-	"github.com/edotau/claude-code/internal/verb/menu"
 )
 
 func TestAppDispatchAndErrors(t *testing.T) {
@@ -64,7 +64,7 @@ func TestAppMenuAndCompletion(t *testing.T) {
 	if code := app.Run(context.Background(), []string{"menu", "--format", "json"}, streams); code != verb.ExitOK {
 		t.Fatalf("menu --format json = %d, err=%q", code, errBuf.String())
 	}
-	var sections []menu.GroupSection
+	var sections []tui.GroupSection
 	if err := json.Unmarshal(out.Bytes(), &sections); err != nil || len(sections) == 0 {
 		t.Fatalf("decode menu json: err=%v sections=%v", err, sections)
 	}

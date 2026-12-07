@@ -74,7 +74,7 @@ claude-code graph readme --write
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=b770c8b86171 tree=87a568872daa -->
+<!-- graph:structure:begin rules=2f87d4a5116c tree=1f782e75e2de -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -214,6 +214,7 @@ layers.toml (lowest rank first; [x] = holds code)
 │       └── [x] internal/hooks/spawn/
 ├── ops  rank 11  doctor, setup, configure, install, usage reports, statusline, editor sync; remote devices (nice to have)
 │   └── [x] internal/ops/**
+│       ├── [x] internal/ops/codegraph/
 │       ├── [x] internal/ops/configure/
 │       ├── [x] internal/ops/databricks/
 │       ├── [x] internal/ops/desktop/
@@ -229,13 +230,13 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/ops/templates/
 │       ├── [x] internal/ops/usage/
 │       └── [x] internal/ops/vscode/
-├── cli  rank 12  verb table, flag parsing, interactive menu and TUI; the verb kit and the gateway and agents verb packages
+├── cli  rank 12  verb table, flag parsing, interactive menu and TUI; the verb kit, TUI, and the gateway and agents verb packages
 │   ├── [x] internal/cli/**
 │   │   └── [x] internal/cli/
 │   ├── [x] internal/verb/**
-│   │   ├── [x] internal/verb/
-│   │   ├── [x] internal/verb/menu/
-│   │   └── [x] internal/verb/tui/
+│   │   └── [x] internal/verb/
+│   ├── [x] internal/tui/**
+│   │   └── [x] internal/tui/
 │   ├── [x] internal/gateway/**
 │   │   └── [x] internal/gateway/
 │   └── [x] internal/agents/**
@@ -254,7 +255,7 @@ layers.toml (lowest rank first; [x] = holds code)
 flowchart TB
   L_main_slim["13 main-slim ✔<br/>cmd/harness-hook · cmd/rtkwrap"]
   L_main["13 main ✔<br/>cmd/claude-code"]
-  L_cli["12 cli ✔<br/>internal/cli · internal/verb · internal/gateway · internal/agents"]
+  L_cli["12 cli ✔<br/>internal/cli · internal/verb · internal/tui · internal/gateway · internal/agents"]
   L_ops["11 ops ✔<br/>internal/ops"]
   L_hooks["10 hooks ✔<br/>internal/hooks"]
   L_flow["9 flow ✔<br/>internal/flow"]
@@ -273,30 +274,30 @@ flowchart TB
   L_main_slim -->|3| L_core
   L_main_slim -->|2| L_platform
   L_main -->|1| L_cli
-  L_cli -->|26| L_ops
-  L_cli -->|22| L_flow
+  L_cli -->|28| L_ops
+  L_cli -->|26| L_flow
   L_cli -->|20| L_dispatch
-  L_cli -->|12| L_driver
+  L_cli -->|13| L_driver
   L_cli -->|26| L_tools
   L_cli -->|10| L_proxy
-  L_cli -->|41| L_provider
+  L_cli -->|42| L_provider
   L_cli -->|2| L_observe
   L_cli -->|13| L_store
-  L_cli -->|71| L_core
-  L_cli -->|83| L_platform
+  L_cli -->|74| L_core
+  L_cli -->|82| L_platform
   L_ops -->|2| L_hooks
   L_ops -->|2| L_flow
   L_ops -->|1| L_dispatch
-  L_ops -->|14| L_tools
+  L_ops -->|17| L_tools
   L_ops -->|30| L_provider
   L_ops -->|9| L_observe
   L_ops -->|11| L_store
-  L_ops -->|56| L_core
-  L_ops -->|54| L_platform
+  L_ops -->|59| L_core
+  L_ops -->|58| L_platform
   L_hooks -->|3| L_flow
   L_hooks -->|13| L_tools
   L_hooks -->|1| L_observe
-  L_hooks -->|33| L_core
+  L_hooks -->|34| L_core
   L_hooks -->|34| L_platform
   L_flow -->|21| L_tools
   L_flow -->|3| L_provider
@@ -311,8 +312,8 @@ flowchart TB
   L_dispatch -->|14| L_platform
   L_driver -->|65| L_core
   L_driver -->|14| L_platform
-  L_tools -->|13| L_store
-  L_tools -->|91| L_core
+  L_tools -->|14| L_store
+  L_tools -->|93| L_core
   L_tools -->|52| L_platform
   L_proxy -->|6| L_provider
   L_proxy -->|81| L_core

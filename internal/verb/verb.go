@@ -146,11 +146,7 @@ type MultiStringFlag []string
 func (m *MultiStringFlag) String() string { return strings.Join(*m, ",") }
 
 func (m *MultiStringFlag) Set(val string) error {
-	for part := range strings.SplitSeq(val, ",") {
-		if trimmed := strings.TrimSpace(part); trimmed != "" {
-			*m = append(*m, trimmed)
-		}
-	}
+	*m = append(*m, SplitCSV(val)...)
 	return nil
 }
 

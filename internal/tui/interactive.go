@@ -36,14 +36,9 @@ type interactiveState struct {
 func (d *Dashboard) RunInteractive(
 	ctx context.Context, in io.Reader, interval time.Duration, fetchFn FetchFunc, detailFn DetailFunc,
 ) error {
-	if fetchFn == nil {
-		return ErrNilFetch
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if interval <= 0 {
-		interval = defaultInterval
+	ctx, interval, err := normalizeRunArgs(ctx, interval, fetchFn)
+	if err != nil {
+		return err
 	}
 	inFile, ok := in.(*os.File)
 	restore, rawOK := makeRaw(inFile)
@@ -51,14 +46,9 @@ func (d *Dashboard) RunInteractive(
 		return d.Run(ctx, interval, fetchFn)
 	}
 	defer restore()
-	scr := d.screen()
-	_ = scr.EnterAltScreen()
-	_ = scr.HideCursor()
-	defer func() {
-		_ = scr.ShowCursor()
-		_ = scr.ExitAltScreen()
-	}()
-	return d.interactiveLoop(ctx, inFile, interval, fetchFn, detailFn)
+	return d.withAltScreen(func() error {
+		return d.interactiveLoop(ctx, inFile, interval, fetchFn, detailFn)
+	})
 }
 
 func (d *Dashboard) interactiveLoop(
@@ -158,7 +148,7 @@ func (d *Dashboard) drawInteractive(state *interactiveState, detailFn DetailFunc
 }
 
 func (d *Dashboard) formatInteractive(state *interactiveState, detailFn DetailFunc) string {
-	limit := clampPanelWidth(d.width())
+	limit := clampWidth(d.width(), DefaultWidth, maxPanelWidth)
 	theme := d.theme()
 	snap := state.snap
 	selected := ""
@@ -174,19 +164,8 @@ func (d *Dashboard) formatInteractive(state *interactiveState, detailFn DetailFu
 		panels = append(panels, SessionsPanel(snap.Sessions))
 	}
 	panels = append(panels, LanesPanel(snap.Lanes), HealthPanel(snap.Health), UsagePanel(snap.Usage))
-	var b strings.Builder
-	writeDashboardHeader(&b, d.resolveTitle(snap), snap.UpdatedAt, limit, theme)
-	for i, p := range panels {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(p.Render(limit, theme))
-	}
 	footer := "↑/↓ or j/k move  Enter/o follow output  r refresh  q/Esc quit"
-	b.WriteByte('\n')
-	b.WriteString(theme.Dim(textx.Truncate(footer, limit)))
-	b.WriteByte('\n')
-	return b.String()
+	return d.renderPanels(snap, panels, limit, theme) + "\n" + theme.Dim(textx.Truncate(footer, limit)) + "\n"
 }
 
 func selectableDispatchIDs(snap Snapshot) []string {

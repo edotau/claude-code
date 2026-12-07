@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/textx"
@@ -117,9 +116,11 @@ func (d *Dashboard) RenderOnce(snap Snapshot) error {
 
 // Format renders snap into a multi-panel string respecting the target writer's color policy.
 func (d *Dashboard) Format(snap Snapshot) string {
-	limit := clampPanelWidth(d.width())
-	theme := d.theme()
-	panels := d.resolvePanels(snap)
+	limit := clampWidth(d.width(), DefaultWidth, maxPanelWidth)
+	return d.renderPanels(snap, d.resolvePanels(snap), limit, d.theme())
+}
+
+func (d *Dashboard) renderPanels(snap Snapshot, panels []Panel, limit int, theme ansi.Theme) string {
 	var b strings.Builder
 	writeDashboardHeader(&b, d.resolveTitle(snap), snap.UpdatedAt, limit, theme)
 	for i, panel := range panels {
@@ -133,8 +134,21 @@ func (d *Dashboard) Format(snap Snapshot) string {
 
 // Run executes a periodic refresh loop calling fetchFn and rendering until ctx is canceled.
 func (d *Dashboard) Run(ctx context.Context, interval time.Duration, fetchFn FetchFunc) error {
+	ctx, interval, err := normalizeRunArgs(ctx, interval, fetchFn)
+	if err != nil {
+		return err
+	}
+	return d.withAltScreen(func() error {
+		if err := d.refresh(ctx, fetchFn); err != nil {
+			return err
+		}
+		return d.loop(ctx, interval, fetchFn)
+	})
+}
+
+func normalizeRunArgs(ctx context.Context, interval time.Duration, fetchFn FetchFunc) (context.Context, time.Duration, error) {
 	if fetchFn == nil {
-		return ErrNilFetch
+		return nil, 0, ErrNilFetch
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -142,6 +156,10 @@ func (d *Dashboard) Run(ctx context.Context, interval time.Duration, fetchFn Fet
 	if interval <= 0 {
 		interval = defaultInterval
 	}
+	return ctx, interval, nil
+}
+
+func (d *Dashboard) withAltScreen(fn func() error) error {
 	scr := d.screen()
 	_ = scr.EnterAltScreen()
 	_ = scr.HideCursor()
@@ -149,10 +167,7 @@ func (d *Dashboard) Run(ctx context.Context, interval time.Duration, fetchFn Fet
 		_ = scr.ShowCursor()
 		_ = scr.ExitAltScreen()
 	}()
-	if err := d.refresh(ctx, fetchFn); err != nil {
-		return err
-	}
-	return d.loop(ctx, interval, fetchFn)
+	return fn()
 }
 
 func (d *Dashboard) loop(ctx context.Context, interval time.Duration, fetchFn FetchFunc) error {
@@ -211,7 +226,7 @@ func (d *Dashboard) dispatchPanel(snap Snapshot, selected string, interactive bo
 		indent += 2
 	}
 	lines := tree.Lines(*snap.DispatchTree, tree.View{Theme: d.theme(),
-		Width: clampPanelWidth(d.width()) - indent, Now: snap.UpdatedAt})
+		Width: clampWidth(d.width(), DefaultWidth, maxPanelWidth) - indent, Now: snap.UpdatedAt})
 	p.Rows = nil
 	p.PreDrawn = true
 	for _, line := range lines {
@@ -228,11 +243,11 @@ func (d *Dashboard) dispatchPanel(snap Snapshot, selected string, interactive bo
 }
 
 func (d *Dashboard) resolveTitle(snap Snapshot) string {
-	if t := cleanRowText(snap.Title); t != "" {
+	if t := cleanLine(snap.Title); t != "" {
 		return t
 	}
-	if d != nil && cleanRowText(d.Title) != "" {
-		return cleanRowText(d.Title)
+	if d != nil && cleanLine(d.Title) != "" {
+		return cleanLine(d.Title)
 	}
 	return defaultTitle
 }
@@ -494,43 +509,8 @@ func UsagePanel(u UsageState) Panel {
 	return Panel{Title: "Usage Summary", Rows: rows, Status: status}
 }
 
-// FromDispatches converts core subagent dispatches into TUI DispatchRow entries.
-func FromDispatches(list []subagents.Dispatch) []DispatchRow {
-	if len(list) == 0 {
-		return nil
-	}
-	out := make([]DispatchRow, 0, len(list))
-	for _, d := range list {
-		out = append(out, DispatchRow{
-			ID:     string(d.ID),
-			Role:   string(d.Role),
-			Model:  string(d.Route.Model),
-			Status: string(d.Status),
-			Tokens: d.Usage.TotalTokens(),
-		})
-	}
-	return out
-}
-
-// FromLanes converts core subagent worktree lanes into TUI LaneRow entries.
-func FromLanes(list []subagents.Lane) []LaneRow {
-	if len(list) == 0 {
-		return nil
-	}
-	out := make([]LaneRow, 0, len(list))
-	for _, l := range list {
-		out = append(out, LaneRow{
-			Name:   string(l.Name),
-			Branch: l.Branch,
-			Role:   string(l.Role),
-			Status: string(l.Status),
-		})
-	}
-	return out
-}
-
 func nonEmpty(s, fallback string) string {
-	if clean := cleanRowText(s); clean != "" {
+	if clean := cleanLine(s); clean != "" {
 		return clean
 	}
 	return fallback

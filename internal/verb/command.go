@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/textx"
-	"github.com/edotau/claude-code/internal/verb/menu"
+	"github.com/edotau/claude-code/internal/tui"
 )
 
 // FlagsGroup always lists last on a page; every other group sorts by name.
@@ -38,11 +38,11 @@ type Command struct {
 
 // Spec is one verb's page: its help, dispatch table and completion all come from this one value.
 type Spec struct {
-	Name       string      // the words after claude-code: "vault", "agents claims"
-	Synopsis   []string    // usage lines after the name; empty means the generated one
-	Commands   []Command   // one level only; below it a spec sets modes
-	Rows       []menu.Item // listed rows that are arguments, not subcommands (doctor's areas)
-	Flags      []HelpRow   // FLAGS rows no flag.FlagSet at this level declares
+	Name       string     // the words after claude-code: "vault", "agents claims"
+	Synopsis   []string   // usage lines after the name; empty means the generated one
+	Commands   []Command  // one level only; below it a spec sets modes
+	Rows       []tui.Item // listed rows that are arguments, not subcommands (doctor's areas)
+	Flags      []HelpRow  // FLAGS rows no flag.FlagSet at this level declares
 	Notes      []string
 	ValueFlags []string
 	Fallback   Handler // runs when no subcommand is named (nil = usage error)
@@ -173,7 +173,7 @@ func (s Spec) Help(w io.Writer) {
 	WriteHelpPage(w, s.Name, synopsis, s.Items(), s.Notes)
 }
 
-func (s Spec) Items() []menu.Item {
+func (s Spec) Items() []tui.Item {
 	items := slices.Clone(s.Rows)
 	for _, c := range s.Commands {
 		if c.Unlisted {
@@ -183,24 +183,24 @@ func (s Spec) Items() []menu.Item {
 		if s.Modes {
 			name = "--" + name
 		}
-		items = append(items, menu.Item{Group: c.Group, Command: name, Summary: c.Summary})
+		items = append(items, tui.Item{Group: c.Group, Command: name, Summary: c.Summary})
 	}
 	return append(items, FlagItems(s.Flags)...)
 }
 
-func FlagItems(rows []HelpRow) []menu.Item { return GroupItems(FlagsGroup, rows) }
+func FlagItems(rows []HelpRow) []tui.Item { return GroupItems(FlagsGroup, rows) }
 
 // GroupItems lists rows under one heading.
-func GroupItems(group string, rows []HelpRow) []menu.Item {
-	items := make([]menu.Item, 0, len(rows))
+func GroupItems(group string, rows []HelpRow) []tui.Item {
+	items := make([]tui.Item, 0, len(rows))
 	for _, r := range rows {
-		items = append(items, menu.Item{Group: group, Command: r.Name, Summary: r.Summary})
+		items = append(items, tui.Item{Group: group, Command: r.Name, Summary: r.Summary})
 	}
 	return items
 }
 
 // WriteHelpPage is the one layout of every help page below the main menu; plain text, painted by PaintUsage.
-func WriteHelpPage(w io.Writer, name string, synopsis []string, items []menu.Item, notes []string) {
+func WriteHelpPage(w io.Writer, name string, synopsis []string, items []tui.Item, notes []string) {
 	for i, line := range synopsis {
 		label := "usage:"
 		if i > 0 {
@@ -210,7 +210,7 @@ func WriteHelpPage(w io.Writer, name string, synopsis []string, items []menu.Ite
 	}
 	if len(items) > 0 {
 		fmt.Fprintln(w)
-		_, _ = io.WriteString(w, menu.Render(SortItems(items), helpWidth, false)) // help output has no fallback channel
+		_, _ = io.WriteString(w, tui.RenderMenu(SortItems(items), helpWidth, false)) // help output has no fallback channel
 	}
 	if len(notes) > 0 {
 		fmt.Fprintln(w)
@@ -221,19 +221,19 @@ func WriteHelpPage(w io.Writer, name string, synopsis []string, items []menu.Ite
 }
 
 // SortItems orders groups A to Z with FLAGS last, and the rows of each group A to Z; headings go upper case.
-func SortItems(items []menu.Item) []menu.Item {
+func SortItems(items []tui.Item) []tui.Item {
 	out := slices.Clone(items)
 	for i := range out {
-		out[i].Group = strings.ToUpper(cmp.Or(out[i].Group, menu.DefaultGroup))
+		out[i].Group = strings.ToUpper(cmp.Or(out[i].Group, tui.DefaultGroup))
 	}
-	group := func(it menu.Item) string {
+	group := func(it tui.Item) string {
 		if it.Group == FlagsGroup {
 			return "\xff" // after every heading
 		}
 		return it.Group
 	}
-	name := func(it menu.Item) string { return strings.TrimLeft(it.Command, "-") }
-	slices.SortStableFunc(out, func(a, b menu.Item) int {
+	name := func(it tui.Item) string { return strings.TrimLeft(it.Command, "-") }
+	slices.SortStableFunc(out, func(a, b tui.Item) int {
 		return cmp.Or(cmp.Compare(group(a), group(b)), cmp.Compare(name(a), name(b)))
 	})
 	return out
@@ -257,7 +257,7 @@ func flagPage(fs *flag.FlagSet, usage func(io.Writer)) func(io.Writer) {
 		}
 		_, _ = io.WriteString(w, usageWithoutFlags(page.String())) // help output has no fallback channel
 		fmt.Fprintln(w)
-		_, _ = io.WriteString(w, menu.Render(SortItems(items), helpWidth, false))
+		_, _ = io.WriteString(w, tui.RenderMenu(SortItems(items), helpWidth, false))
 	}
 }
 

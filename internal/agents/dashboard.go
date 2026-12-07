@@ -24,8 +24,8 @@ import (
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/tui"
 	"github.com/edotau/claude-code/internal/verb"
-	"github.com/edotau/claude-code/internal/verb/tui"
 )
 
 const (

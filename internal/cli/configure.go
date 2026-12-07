@@ -25,8 +25,8 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
 	"github.com/edotau/claude-code/internal/store/vault"
+	"github.com/edotau/claude-code/internal/tui"
 	"github.com/edotau/claude-code/internal/verb"
-	"github.com/edotau/claude-code/internal/verb/menu"
 )
 
 // NewConfigureVerb returns the top-level "configure" verb: guided setup pages over settings, routing and editors.
@@ -79,8 +79,8 @@ func runConfigureGuided(ctx context.Context, args []string, streams verb.IO) int
 		return verb.ExitOK
 	}
 	spec := configureSpec()
-	chosen, err := menu.Choose(streams.In, streams.Out, "Configure", verb.SortItems(spec.Items()))
-	if errors.Is(err, menu.ErrNoInput) {
+	chosen, err := tui.Choose(streams.In, streams.Out, "Configure", verb.SortItems(spec.Items()))
+	if errors.Is(err, tui.ErrNoInput) {
 		verb.PaintUsage(streams.Out, configureSpec().Help)
 		return verb.ExitOK
 	}

@@ -22,7 +22,6 @@ import (
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/verb"
-	"github.com/edotau/claude-code/internal/verb/tui"
 )
 
 // modelRowsSchema is the layout of `gateway models --format json`.
@@ -153,7 +152,7 @@ func listingNote(entry inventory.ServedEntry, now time.Time) string {
 }
 
 func formatModelRows(w io.Writer, rows []modelRow) {
-	theme := tui.NewScreen(w).Theme()
+	theme := ansi.ThemeFor(w)
 	if len(rows) == 0 {
 		fmt.Fprintln(w, theme.Dim("no served-model listing is cached; a route plan or `claude-code databricks check` fills it"))
 		return

@@ -11,9 +11,8 @@ import (
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/ops/remote"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tui"
 	"github.com/edotau/claude-code/internal/verb"
-	"github.com/edotau/claude-code/internal/verb/menu"
-	"github.com/edotau/claude-code/internal/verb/tui"
 )
 
 // App holds the explicit top-level verb table.
@@ -126,19 +125,19 @@ func (a *App) Run(ctx context.Context, args []string, streams verb.IO) int {
 }
 
 // menuItems lists the visible verbs in catalog order, the owner's by-importance order; hidden verbs are left out.
-func (a *App) menuItems() []menu.Item {
+func (a *App) menuItems() []tui.Item {
 	seen := make(map[string]bool, len(a.verbs))
-	items := make([]menu.Item, 0, len(a.verbs))
-	for _, cat := range menu.DefaultItems() {
+	items := make([]tui.Item, 0, len(a.verbs))
+	for _, cat := range tui.DefaultItems() {
 		if v, ok := a.byName[cat.Command]; ok {
-			items = append(items, menu.Item{Group: cat.Group, Command: v.Name, Summary: v.Summary})
+			items = append(items, tui.Item{Group: cat.Group, Command: v.Name, Summary: v.Summary})
 			seen[v.Name] = true
 		}
 	}
 	// A visible verb missing from the catalog still lists, under the default group, so none drops out by accident.
 	for _, v := range a.verbs {
 		if !seen[v.Name] {
-			items = append(items, menu.Item{Command: v.Name, Summary: v.Summary})
+			items = append(items, tui.Item{Command: v.Name, Summary: v.Summary})
 		}
 	}
 	return items
@@ -165,16 +164,16 @@ func (a *App) runMenu(ctx context.Context, prompt bool, args []string, streams v
 	}
 	items := a.menuItems()
 	if *format == "json" {
-		return verb.WriteJSONExit(streams, menu.ByGroup(items))
+		return verb.WriteJSONExit(streams, tui.ByGroup(items))
 	}
 	screen := tui.NewScreen(streams.Out)
-	verb.WriteLine(streams.Out, menu.RenderWithTheme(items, screen.Width, screen.Theme()))
+	verb.WriteLine(streams.Out, tui.RenderMenuWithTheme(items, screen.Width, screen.Theme()))
 	return verb.ExitOK
 }
 
 // pickFromMenu is the --menu fallback: a numbered prompt, then the chosen verb runs with the remaining args.
 func (a *App) pickFromMenu(ctx context.Context, rest []string, streams verb.IO) int {
-	chosen, err := menu.Choose(streams.In, streams.Out, "Command", a.menuItems())
+	chosen, err := tui.Choose(streams.In, streams.Out, "Command", a.menuItems())
 	if err != nil {
 		return verb.FailRuntime(streams, "menu", err)
 	}
@@ -198,7 +197,7 @@ func (a *App) printUsage(w io.Writer) {
 		fmt.Fprintf(w, "       %s %-22s  %s\n", theme.Cyan("claude-code"), row[0], theme.Dim(row[1]))
 	}
 	fmt.Fprintln(w)
-	verb.WriteLine(w, menu.RenderWithTheme(a.menuItems(), screen.Width, theme))
+	verb.WriteLine(w, tui.RenderMenuWithTheme(a.menuItems(), screen.Width, theme))
 }
 
 // hasVerbPath reports whether words ("claude-code worktree land") name a registered verb and subcommand.

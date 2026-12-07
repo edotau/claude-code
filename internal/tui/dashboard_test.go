@@ -9,16 +9,12 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
 func TestDashboardFormatAndPanels(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	if FromDispatches(nil) != nil || FromLanes(nil) != nil {
-		t.Fatal("FromDispatches/FromLanes(nil) should return nil")
-	}
-	dRows := FromDispatches([]subagents.Dispatch{{ID: "d1", Status: "running"}, {ID: "d2", Status: "ok"}})
-	lRows := FromLanes([]subagents.Lane{{Name: "lane-a", Branch: "feat/a", Status: "active"}})
+	dRows := []DispatchRow{{ID: "d1", Status: "running"}, {ID: "d2", Status: "ok"}}
+	lRows := []LaneRow{{Name: "lane-a", Branch: "feat/a", Status: "active"}}
 	if dp := DispatchesPanel(dRows); dp.Status != "1 running · 1 recent" {
 		t.Errorf("DispatchesPanel status = %q", dp.Status)
 	}

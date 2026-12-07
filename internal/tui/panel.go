@@ -10,12 +10,13 @@ import (
 )
 
 const (
-	minPanelWidth = 20
+	minWidth      = 20
+	maxPanelWidth = 140
 	panelIndent   = "  "
 	emptyRowText  = "(none)"
 )
 
-var rowCleaner = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
+var lineFlattener = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ")
 
 // Panel represents one titled status section in a terminal dashboard.
 type Panel struct {
@@ -27,7 +28,7 @@ type Panel struct {
 
 // Render preserves pre-drawn rows because truncating styled text can split escape sequences.
 func (p Panel) Render(width int, theme ansi.Theme) string {
-	limit := clampPanelWidth(width)
+	limit := clampWidth(width, DefaultWidth, maxPanelWidth)
 	var b strings.Builder
 	writePanelHeader(&b, p.Title, p.Status, limit, theme)
 	writePanelRule(&b, limit, theme)
@@ -45,7 +46,7 @@ func (p Panel) Render(width int, theme ansi.Theme) string {
 			b.WriteByte('\n')
 			continue
 		}
-		clean := cleanRowText(raw)
+		clean := cleanLine(raw)
 		if clean == "" {
 			continue
 		}
@@ -71,25 +72,25 @@ func (p Panel) WriteTo(w io.Writer) (int64, error) {
 	return int64(n), err
 }
 
-func clampPanelWidth(width int) int {
+func clampWidth(width, def, maxW int) int {
 	if width <= 0 {
-		return DefaultWidth
+		return def
 	}
-	if width > 140 {
-		return 140
+	if width > maxW {
+		return maxW
 	}
-	if width < minPanelWidth {
-		return minPanelWidth
+	if width < minWidth {
+		return minWidth
 	}
 	return width
 }
 
 func writePanelHeader(b *strings.Builder, title, status string, limit int, theme ansi.Theme) {
-	cleanTitle := cleanRowText(title)
+	cleanTitle := cleanLine(title)
 	if cleanTitle == "" {
 		cleanTitle = "Panel"
 	}
-	cleanStatus := cleanRowText(status)
+	cleanStatus := cleanLine(status)
 	if cleanStatus == "" {
 		b.WriteString(theme.Heading(textx.Truncate(cleanTitle, limit)))
 		b.WriteByte('\n')
@@ -133,6 +134,6 @@ func truncateLine(s string, maxRunes int) string {
 	return textx.Truncate(ansi.Strip(s), maxRunes)
 }
 
-func cleanRowText(s string) string {
-	return strings.TrimSpace(rowCleaner.Replace(s))
+func cleanLine(s string) string {
+	return strings.TrimSpace(lineFlattener.Replace(s))
 }

@@ -22,7 +22,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/verb"
-	"github.com/edotau/claude-code/internal/verb/tui"
 )
 
 // NewDoctorVerb returns the top-level "doctor" verb: read-only health checks that report and never fix.
@@ -247,7 +246,7 @@ func listDoctorChecks(streams verb.IO, checks []doctor.Check, defaults int, form
 }
 
 func formatDoctorText(w io.Writer, report doctor.Report) {
-	theme := tui.NewScreen(w).Theme()
+	theme := ansi.ThemeFor(w)
 	for _, f := range report.Findings {
 		fmt.Fprintf(w, "%s %s\n", doctor.Badge(theme, f.Status), textx.Truncate(fmt.Sprintf("%-11s %s", f.Check, f.Summary), 75))
 		if f.Detail != "" {
@@ -265,7 +264,7 @@ func formatDoctorText(w io.Writer, report doctor.Report) {
 }
 
 func formatHooksText(w io.Writer, rep doctor.HooksReport) {
-	theme := tui.NewScreen(w).Theme()
+	theme := ansi.ThemeFor(w)
 	if len(rep.Hooks) == 0 {
 		fmt.Fprintln(w, theme.Dim("no hook telemetry under "+filepath.Join(paths.StateDir(), "telemetry")))
 		return
@@ -354,7 +353,7 @@ func collectAudit(files []string, limit int) (doctor.AuditReport, error) {
 }
 
 func formatAuditText(w io.Writer, rep doctor.AuditReport) {
-	theme := tui.NewScreen(w).Theme()
+	theme := ansi.ThemeFor(w)
 	if len(rep.Records) == 0 {
 		fmt.Fprintln(w, theme.Dim("no audit records under "+filepath.Join(paths.StateDir(), "audit")))
 		return

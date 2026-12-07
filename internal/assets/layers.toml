@@ -245,8 +245,8 @@ about = "doctor, setup, configure, install, usage reports, statusline, editor sy
 
 [[layer]]
 name   = "cli"
-dirs   = ["internal/cli/**", "internal/verb/**", "internal/gateway/**", "internal/agents/**"]
-about  = "verb table, flag parsing, interactive menu and TUI; the verb kit and the gateway and agents verb packages"
+dirs   = ["internal/cli/**", "internal/verb/**", "internal/tui/**", "internal/gateway/**", "internal/agents/**"]
+about  = "verb table, flag parsing, interactive menu and TUI; the verb kit, TUI, and the gateway and agents verb packages"
 within = "free"
 
 [[layer]]
