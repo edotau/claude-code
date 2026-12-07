@@ -41,8 +41,10 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 	if err != nil {
 		return result, err
 	}
-	hits := idx.rank(req, paths, triggers, candidates)
-	return pack(hits, budget), nil
+	hits, capped := capPathOnly(idx.rank(req, paths, triggers, candidates))
+	result = pack(hits, budget)
+	result.Capped = capped
+	return result, nil
 }
 
 func lexical(ctx context.Context, tx *sql.Tx, text string, candidates map[SectionID]Hit) error {
@@ -118,23 +120,23 @@ func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, 
 		}
 		return hits[i].Section.ID < hits[j].Section.ID
 	})
-	return capPathOnly(hits)
+	return hits
 }
 
-// capPathOnly keeps the first maxPathOnlyPerSource path-only hits of each source in the ranked list.
-func capPathOnly(hits []Hit) []Hit {
+// capPathOnly keeps the first maxPathOnlyPerSource path-only hits of each source and names the ones it left out.
+func capPathOnly(hits []Hit) (kept []Hit, capped []SectionID) {
 	taken := map[SourcePath]int{}
-	kept := hits[:0]
 	for _, hit := range hits {
 		if hit.Reason == "path" || hit.Reason == "path+lexical" {
 			if taken[hit.Section.Source] >= maxPathOnlyPerSource {
+				capped = append(capped, hit.Section.ID)
 				continue
 			}
 			taken[hit.Section.Source]++
 		}
 		kept = append(kept, hit)
 	}
-	return kept
+	return kept, capped
 }
 
 // A manifest trigger and a path scope are the owner's explicit mappings, so each outranks any lexical score: bm25

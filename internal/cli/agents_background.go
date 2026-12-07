@@ -169,20 +169,24 @@ func recallNoteRefs(ctx context.Context, b subagents.Brief, workdir string) ([]s
 	if root, rootErr := paths.RepoRoot(workdir); rootErr == nil {
 		repo = paths.RepoName(root)
 	}
+	words := bank.Keywords(b.Goal)
 	res, err := store.Recall(ctx, memo.RecallRequest{
-		Query: b.Goal, Repo: repo, ActivePaths: b.Owns, Limit: briefRecallMax, MaxBytes: briefRecallBytes,
+		Query: strings.Join(words, " "), Repo: repo, ActivePaths: b.Owns, Limit: briefRecallMax, MaxBytes: briefRecallBytes,
 	})
 	if err != nil {
 		return nil, err
 	}
 	var refs []subagents.RecallRef
 	for _, h := range res.Hits {
+		if !h.Relevant(words) { // the floor prompt recall uses: a pointer must earn its line in the brief
+			continue
+		}
 		why := []rune(strings.TrimSpace(h.Description))
 		if len(why) > briefRecallWhy {
 			why = why[:briefRecallWhy]
 		}
 		refs = append(refs, subagents.RecallRef{
-			Kind: subagents.RecallNote, Name: h.Name, Path: "memory/" + h.Path, Why: string(why),
+			Kind: subagents.RecallNote, Name: h.Name, Path: filepath.Join(memDir, filepath.FromSlash(h.Path)), Why: string(why),
 		})
 	}
 	return refs, nil
@@ -195,6 +199,9 @@ func recallGuidanceRefs(ctx context.Context, b subagents.Brief) ([]subagents.Rec
 		return nil, err
 	}
 	idx, err := instruction.OpenReadOnly(ctx, dbPath, manifest)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil // no index built yet on this machine: install builds it
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +215,7 @@ func recallGuidanceRefs(ctx context.Context, b subagents.Brief) ([]subagents.Rec
 	var refs []subagents.RecallRef
 	for _, h := range res.Hits[:min(len(res.Hits), briefRecallMax)] {
 		refs = append(refs, subagents.RecallRef{
-			Kind: subagents.RecallGuidance, Name: string(h.Section.ID), Path: string(h.Section.Source),
+			Kind: subagents.RecallGuidance, Name: string(h.Section.ID), Path: filepath.Join(root, filepath.FromSlash(string(h.Section.Source))),
 		})
 	}
 	return refs, nil

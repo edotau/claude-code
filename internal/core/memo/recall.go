@@ -2,6 +2,7 @@ package memo
 
 import (
 	"context"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 )
@@ -111,4 +112,20 @@ type SessionForker interface {
 	WorkingStore
 	ForkSession(parentID, childID string) error
 	CommitSession(ctx context.Context, childID, parentID string) error
+}
+
+// Relevant keeps a hit that a code link ties to the task or that shares two of the query's words (one when the query
+// has one); a repo scope alone is no match: in a note's own repo every candidate has one.
+func (h RecallHit) Relevant(words []string) bool {
+	if h.GraphScore > 0 || len(h.MatchedLinks) > 0 {
+		return true
+	}
+	text := strings.ToLower(h.Name + " " + h.Description + " " + h.Snippet)
+	n := 0
+	for _, word := range words {
+		if strings.Contains(text, word) {
+			n++
+		}
+	}
+	return len(words) > 0 && n >= min(2, len(words))
 }

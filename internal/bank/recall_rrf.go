@@ -410,3 +410,33 @@ func recencyDecay(modNS int64, now time.Time) float64 {
 	}
 	return math.Exp2(-hours / recencyHalfLifeHours)
 }
+
+// maxKeywords caps the prompt words sent to recall.
+const maxKeywords = 16
+
+// stopwords are prompt words too common to rank notes by.
+var stopwords = map[string]bool{
+	"the": true, "and": true, "for": true, "with": true, "this": true, "that": true, "from": true, "into": true,
+	"are": true, "was": true, "were": true, "you": true, "your": true, "can": true, "should": true, "would": true,
+	"could": true, "please": true, "what": true, "when": true, "where": true, "which": true, "how": true, "why": true,
+	"have": true, "has": true, "not": true, "but": true, "all": true, "any": true, "use": true, "make": true,
+	"let": true, "its": true, "our": true, "out": true, "now": true, "then": true, "there": true, "here": true,
+	"also": true, "just": true, "like": true, "want": true, "need": true, "does": true, "did": true,
+}
+
+// Keywords lowercases the text and keeps distinct words worth ranking by, in order of appearance.
+func Keywords(text string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, w := range textx.Tokenize(text) {
+		if len(w) < 3 || stopwords[w] || seen[w] {
+			continue
+		}
+		seen[w] = true
+		out = append(out, w)
+		if len(out) == maxKeywords {
+			break
+		}
+	}
+	return out
+}

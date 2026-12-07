@@ -18,6 +18,10 @@ Written by PreCompact; read by the successor session.
 ## Discoveries
 - <NOTE or BUG line>
 
+## Recalled
+- <recalled note path>
+- <guidance section id>
+
 ## Work done
 - <sha> <subject>
 - <DECISION line>

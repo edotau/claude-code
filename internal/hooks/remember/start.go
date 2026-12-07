@@ -24,7 +24,7 @@ const (
 	activeContextBytes = 3072
 )
 
-// onStart records index pointers as seen so prompt recall does not repeat the injected excerpt.
+// onStart injects the repo-scoped MEMORY.md excerpt and a report-only stale count, and marks the excerpt's notes seen.
 func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.HookDecision, err error) {
 	_, repo := repoOf(in.CWD)
 	var b strings.Builder
@@ -65,10 +65,13 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 	return withContext(out), nil
 }
 
+// indexRow matches one pointer row of the generated index: "- [name](path) — description".
+var indexRow = regexp.MustCompile(`(?m)^- \[[^\]]*\]\(([^)]+)\)`)
+
 // excerptHits reads generated Markdown pointers so only rows within the index budget count as shown.
 func excerptHits(excerpt string) []memo.RecallHit {
 	var hits []memo.RecallHit
-	for _, match := range regexp.MustCompile(`(?m)^- \[[^\]]*\]\(([^)]+)\)`).FindAllStringSubmatch(excerpt, -1) {
+	for _, match := range indexRow.FindAllStringSubmatch(excerpt, -1) {
 		hits = append(hits, memo.RecallHit{Path: match[1]})
 	}
 	return hits

@@ -58,6 +58,8 @@ type Result struct {
 	Block     string `json:"block"`
 	UsedBytes int    `json:"used_bytes"`
 	Budget    Budget `json:"budget"`
+	// Capped lists the sections a path match left out under the per-file cap; they count as offered once.
+	Capped []SectionID `json:"capped,omitempty"`
 }
 
 type BuildStats struct {

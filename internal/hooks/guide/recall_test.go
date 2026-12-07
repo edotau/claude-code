@@ -16,7 +16,7 @@ func TestGuideMissingDBAndUnmatchedEvents(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", tmp)
 	h := guide.New(guide.Options{StateDir: tmp, ConfigDir: tmp})
-	if h.Name() != guide.ModuleName || len(h.Events()) != 2 {
+	if h.Name() != guide.ModuleName || len(h.Events()) != 3 {
 		t.Fatalf("handler metadata = (%q, %d events), want (%q, 2)", h.Name(), len(h.Events()), guide.ModuleName)
 	}
 	ctx := context.Background()

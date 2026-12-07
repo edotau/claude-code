@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -15,25 +16,12 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
-// maxKeywords caps the prompt words sent to recall.
-const maxKeywords = 16
-
-// stopwords are prompt words too common to rank notes by.
-var stopwords = map[string]bool{
-	"the": true, "and": true, "for": true, "with": true, "this": true, "that": true, "from": true, "into": true,
-	"are": true, "was": true, "were": true, "you": true, "your": true, "can": true, "should": true, "would": true,
-	"could": true, "please": true, "what": true, "when": true, "where": true, "which": true, "how": true, "why": true,
-	"have": true, "has": true, "not": true, "but": true, "all": true, "any": true, "use": true, "make": true,
-	"let": true, "its": true, "our": true, "out": true, "now": true, "then": true, "there": true, "here": true,
-	"also": true, "just": true, "like": true, "want": true, "need": true, "does": true, "did": true,
-}
-
 // safeID matches session ids usable as file names unchanged.
 var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // onPrompt recalls notes ranked by the prompt's keywords and the current repo, within the shared byte budget.
 func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
-	words := keywords(in.TypedPrompt())
+	words := bank.Keywords(in.TypedPrompt())
 	if len(words) == 0 {
 		return allow(), nil
 	}
@@ -45,7 +33,7 @@ func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookD
 	}
 	var hits []memo.RecallHit
 	for _, hit := range res.Hits {
-		if relevant(hit, words) {
+		if hit.Relevant(words) {
 			hits = append(hits, hit)
 		}
 	}
@@ -81,7 +69,7 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.Hoo
 		return allow(), nil
 	}
 	_, repo := repoOf(in.CWD)
-	words := keywords(in.Prompt + " " + in.AgentName)
+	words := bank.Keywords(in.Prompt + " " + in.AgentName)
 	if repo == "" && len(words) == 0 {
 		return allow(), nil
 	}
@@ -92,21 +80,6 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.Hoo
 	}
 	res.Hits = h.unseen(in.SessionID, res.Hits)
 	return h.offer(in.SessionID, "memory-recall", res, subagentBytes)
-}
-
-// relevant rejects incidental lexical matches while preserving explicit code and scope relevance.
-func relevant(hit memo.RecallHit, words []string) bool {
-	if hit.GraphScore > 0 || hit.ScopeScore > 0 || len(hit.MatchedLinks) > 0 {
-		return true
-	}
-	text := strings.ToLower(hit.Name + " " + hit.Description + " " + hit.Snippet)
-	n := 0
-	for _, word := range words {
-		if strings.Contains(text, word) {
-			n++
-		}
-	}
-	return len(words) > 0 && n >= min(2, len(words))
 }
 
 // offer records only pointers that fit the rendered block, so unseen notes remain eligible next time.
@@ -132,23 +105,6 @@ func (h *handler) recall(ctx context.Context, req memo.RecallRequest) (res memo.
 	}
 	defer closeStore(store, &err)
 	return store.Recall(ctx, req)
-}
-
-// keywords lowercases the text and keeps distinct words worth ranking by, in order of appearance.
-func keywords(text string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, w := range textx.Tokenize(text) {
-		if len(w) < 3 || stopwords[w] || seen[w] {
-			continue
-		}
-		seen[w] = true
-		out = append(out, w)
-		if len(out) == maxKeywords {
-			break
-		}
-	}
-	return out
 }
 
 // linked keeps the hits that cite the touched code; repo scope alone would list every repo note.

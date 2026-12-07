@@ -107,6 +107,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	session := sessionKey(in)
 	req.Exclude = instruction.LoadSeen(h.stateDir, session)
 	res, err := idx.Select(ctx, req)
+	if err == nil && in.Event == event.PreToolUse {
+		res.Hits = mapped(res.Hits)
+	}
 	if err != nil || len(res.Hits) == 0 {
 		return allow, err
 	}
@@ -114,7 +117,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if block == "" || len(injected) == 0 {
 		return allow, nil
 	}
-	_ = instruction.RecordSeen(h.stateDir, session, injected)
+	// A capped section counts as offered: the pointer line names its file, and the next call must not drain the rest.
+	_ = instruction.RecordSeen(h.stateDir, session, append(slices.Clone(injected), res.Capped...))
+	block = strings.TrimSuffix(block, blockClose) + moreLines(res.Capped) + blockClose
 	items := make([]string, len(injected))
 	for i, id := range injected {
 		items[i] = string(id)
@@ -125,6 +130,12 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		Module:            ModuleName,
 		Items:             items,
 	}, nil
+}
+
+// mapped keeps the hits a tool call earned by a trigger or an existing path; a command's words alone admit nothing,
+// they only order the mapped hits: loose word matches on commands were most of what hooks injected.
+func mapped(hits []instruction.Hit) []instruction.Hit {
+	return slices.DeleteFunc(slices.Clone(hits), func(h instruction.Hit) bool { return h.Reason == "lexical" })
 }
 
 // openIndex opens the read-only index; a missing index gives nil and no error.
@@ -346,6 +357,24 @@ func formatBlockWithScores(hits []instruction.Hit, maxBytes int) (string, []inst
 		return "", nil
 	}
 	return blockOpen + strings.Join(parts, blockSeparator) + blockClose, ids
+}
+
+// moreLines points at the files whose further sections were left out, one line a file, so they can still be opened.
+func moreLines(capped []instruction.SectionID) string {
+	count := map[string]int{}
+	var order []string
+	for _, id := range capped {
+		source, _, _ := strings.Cut(string(id), "#")
+		if count[source] == 0 {
+			order = append(order, source)
+		}
+		count[source]++
+	}
+	var b strings.Builder
+	for _, source := range order {
+		fmt.Fprintf(&b, "\n[%s] %d more sections not shown; open the file when the task needs them.", source, count[source])
+	}
+	return b.String()
 }
 
 func trimUTF8Prefix(s string, maxBytes int) string {

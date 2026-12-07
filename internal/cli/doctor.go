@@ -498,12 +498,70 @@ type hooksReport struct {
 	Files     []string    `json:"files"`
 	Malformed int         `json:"malformed_lines"`
 	Hooks     []*hookStat `json:"hooks"`
+	// Sessions are the five sessions hooks injected the most context into; the totals count every session.
+	Sessions     []*sessionStat `json:"sessions"`
+	SessionCount int            `json:"session_count"`
+	ContextBytes int            `json:"session_context_bytes"`
+	Repeats      int            `json:"session_repeats"`
+}
+
+// sessionStat is what hooks injected into one session; Repeats counts each further offer of an item already offered.
+type sessionStat struct {
+	Session    string `json:"session"`
+	Injections int    `json:"injections"`
+	Bytes      int    `json:"context_bytes"`
+	Items      int    `json:"items"`
+	Repeats    int    `json:"repeats"`
+	offered    map[string]bool
+}
+
+// sessionRows is how many sessions the summary lists; the totals line covers the rest.
+const sessionRows = 5
+
+// addSessionSample folds one hook row into its session; a row with no session id or no context is not an injection.
+func addSessionSample(sessions map[string]*sessionStat, e telemetry.Event) {
+	if e.Session == "" || e.Bytes == 0 {
+		return
+	}
+	st := sessions[e.Session]
+	if st == nil {
+		st = &sessionStat{Session: e.Session, offered: map[string]bool{}}
+		sessions[e.Session] = st
+	}
+	st.Injections++
+	st.Bytes += e.Bytes
+	for _, item := range e.Items {
+		st.Items++
+		if st.offered[item] {
+			st.Repeats++
+		}
+		st.offered[item] = true
+	}
+}
+
+// summarizeSessions sets the totals and keeps the sessions with the most injected bytes.
+func summarizeSessions(rep hooksReport, sessions map[string]*sessionStat) hooksReport {
+	rep.Sessions, rep.SessionCount = []*sessionStat{}, len(sessions)
+	for _, st := range sessions {
+		rep.ContextBytes += st.Bytes
+		rep.Repeats += st.Repeats
+		rep.Sessions = append(rep.Sessions, st)
+	}
+	slices.SortFunc(rep.Sessions, func(a, b *sessionStat) int {
+		if a.Bytes != b.Bytes {
+			return b.Bytes - a.Bytes
+		}
+		return strings.Compare(a.Session, b.Session)
+	})
+	rep.Sessions = rep.Sessions[:min(len(rep.Sessions), sessionRows)]
+	return rep
 }
 
 // collectHookStats keeps raw samples across day files so percentiles are exact, not merged per-file estimates.
 func collectHookStats(files []string) (hooksReport, error) {
 	rep := hooksReport{Files: nonNilStrings(files), Hooks: []*hookStat{}}
 	groups := map[[2]string]*hookStat{}
+	sessions := map[string]*sessionStat{}
 	for _, path := range files {
 		bad, err := scanJSONL(path, func(raw []byte) bool {
 			var e telemetry.Event
@@ -512,6 +570,7 @@ func collectHookStats(files []string) (hooksReport, error) {
 			}
 			if e.Kind == "hook" {
 				addHookSample(groups, e)
+				addSessionSample(sessions, e)
 			}
 			return true
 		})
@@ -531,7 +590,7 @@ func collectHookStats(files []string) (hooksReport, error) {
 		}
 		return strings.Compare(a.Module, b.Module)
 	})
-	return rep, nil
+	return summarizeSessions(rep, sessions), nil
 }
 
 func addHookSample(groups map[[2]string]*hookStat, e telemetry.Event) {
@@ -598,6 +657,23 @@ func formatHooksText(w io.Writer, rep hooksReport) {
 		}
 	}
 	fmt.Fprintln(w, theme.Dim(fmt.Sprintf("%d files, %d malformed lines skipped", len(rep.Files), rep.Malformed)))
+	formatSessionsText(w, rep, theme)
+}
+
+// formatSessionsText prints the per-session context summary: the number to watch is REPEATS, which should stay 0.
+func formatSessionsText(w io.Writer, rep hooksReport, theme ansi.Theme) {
+	if rep.SessionCount == 0 {
+		return
+	}
+	fmt.Fprintln(w)
+	t := ansi.Table{Columns: []string{"SESSION", "INJECTIONS", "BYTES", "ITEMS", "REPEATS"}, Theme: theme}
+	for _, s := range rep.Sessions {
+		t.Rows = append(t.Rows, []string{textx.Truncate(s.Session, 8), strconv.Itoa(s.Injections), strconv.Itoa(s.Bytes),
+			strconv.Itoa(s.Items), strconv.Itoa(s.Repeats)})
+	}
+	writeLine(w, t.Render())
+	fmt.Fprintln(w, theme.Dim(fmt.Sprintf("%d sessions, %d context bytes, %d repeated items (rows before items were recorded count none)",
+		rep.SessionCount, rep.ContextBytes, rep.Repeats)))
 }
 
 type auditReport struct {
