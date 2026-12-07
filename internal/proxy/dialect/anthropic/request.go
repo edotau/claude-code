@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -17,6 +18,7 @@ type tool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	Schema      json.RawMessage `json:"input_schema"`
+	Cache       any             `json:"cache_control,omitempty"`
 }
 type choice struct {
 	Type string `json:"type"`
@@ -77,6 +79,7 @@ func (*Codec) EncodeRequest(req msg.Request) ([]byte, loss.Report, error) {
 	if maxTokens <= 0 {
 		maxTokens = defaultMaxTokens // Messages requires max_tokens; OpenAI-shaped callers may leave it out
 	}
+	req, markTools := withBreakpoints(req)
 	o := map[string]any{"model": req.Model, "messages": encodeTurns(req.Messages, &rep), "max_tokens": maxTokens}
 	shared.Put(o, "system", encodeParts(req.System, &rep), len(req.System) > 0)
 	shared.Put(o, "temperature", req.Temperature, req.Temperature != nil)
@@ -104,11 +107,51 @@ func (*Codec) EncodeRequest(req msg.Request) ([]byte, loss.Report, error) {
 	for _, t := range req.Tools {
 		tools = append(tools, tool{Name: t.Name, Description: t.Description, Schema: t.InputSchema})
 	}
+	if markTools && len(tools) > 0 {
+		tools[len(tools)-1].Cache = cacheValue(ephemeral)
+	}
 	shared.Put(o, "tools", tools, len(tools) > 0)
 	shared.StrictLoss(req.Tools, wire, &rep)
 	shared.Merge(o, req.Extra, wire, &rep)
 	b, err := json.Marshal(o)
 	return b, rep, err
+}
+
+// ephemeral is the breakpoint type; other wires name none, so a translated request was billed uncached every turn.
+const ephemeral = "ephemeral"
+
+// withBreakpoints marks the system end and the last turn when the caller named none; true asks for the tools end.
+func withBreakpoints(req msg.Request) (msg.Request, bool) {
+	named := func(p msg.ContentPart) bool { return p.CacheControl != "" }
+	if slices.ContainsFunc(req.System, named) {
+		return req, false
+	}
+	for _, t := range req.Messages {
+		if slices.ContainsFunc(t.Parts, named) {
+			return req, false
+		}
+	}
+	var system bool
+	req.System, system = markLast(req.System)
+	if n := len(req.Messages); n > 0 {
+		req.Messages = slices.Clone(req.Messages)
+		req.Messages[n-1].Parts, _ = markLast(req.Messages[n-1].Parts)
+	}
+	return req, !system
+}
+
+// markLast returns a copy with the last part that may carry a breakpoint marked; thinking and empty text may not.
+func markLast(parts []msg.ContentPart) ([]msg.ContentPart, bool) {
+	for i := len(parts) - 1; i >= 0; i-- {
+		p := parts[i]
+		if p.Kind == msg.PartThinking || p.Kind == msg.PartRaw || (p.Kind == msg.PartText && p.Text == "") {
+			continue
+		}
+		out := slices.Clone(parts)
+		out[i].CacheControl = ephemeral
+		return out, true
+	}
+	return parts, false
 }
 
 func encodeTurns(turns []msg.Message, rep *loss.Report) []any {

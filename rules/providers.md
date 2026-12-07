@@ -74,6 +74,11 @@ The proxy names what a request lost on the answering hop in the `X-Harness-Losse
 `<kind>:<path>` entries (at most 16), for example `degraded:max_completion_tokens`. A reply-side loss is known only
 after the headers are sent, so it is in the usage ledger alone. No loss fails a request.
 
+A request translated onto the Anthropic wire that names no `cache_control` gets prompt-cache breakpoints
+(`anthropic.withBreakpoints`): the system end (the tools end when there is no system) and the last turn's last block.
+A request that names its own, and every same-wire request, is sent as it came. Measured 2026-12-07 on an
+OpenAI-shaped call: 17,529 tokens written on the first call and read on the second; before, 0 on both.
+
 ## Per-model wires, request headers and the GitHub listing
 
 - **`model_wires` option:** maps a model id prefix to a wire (github: `gpt-` and `grok-` -> `responses`); the longest
