@@ -390,7 +390,7 @@ const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider 
 	"       [--runner R] [--tier T] [--effort E] [--pool P] [--fallback M] [--role R]\n" +
 	"       [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
 	"       [--tools=true|false] [--workdir D] [--ability K[=V]]... [--dry-run]\n" +
-	"       [--format text|json] -- <task|->"
+	"       [--format text|json|stream] -- <task|->"
 
 func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs := flag.NewFlagSet("agents dispatch", flag.ContinueOnError)
@@ -416,7 +416,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.Var(&df.abilities, "ability", "ability K[=via]; via is harness (default), native or an agent")
 	fs.StringVar(&df.workdir, "workdir", "", "working directory of the run (default: current directory)")
 	fs.BoolVar(&df.dryRun, "dry-run", false, "print the RoutePlan and every AbilityPlan, run nothing")
-	fs.StringVar(&df.rf.format, "format", "text", "output format (text|json)")
+	fs.StringVar(&df.rf.format, "format", "text", "output format (text|json|stream); stream prints events as JSON lines")
 	return fs
 }
 
@@ -452,7 +452,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
 		return failRuntime(streams, "agents dispatch", err)
 	}
 	df.rf.task = task
-	if df.rf.task == "" || (df.rf.format != "text" && df.rf.format != "json") {
+	if f := df.rf.format; df.rf.task == "" || (f != "text" && f != "json" && f != dispatchStream) {
 		usageLine(agentsDispatchLine)(streams.Err)
 		return ExitUsage
 	}
@@ -475,6 +475,9 @@ func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
 		return failRuntime(streams, "agents dispatch", fmt.Errorf("no route: %s", firstNonEmpty(plan.Reason, "no hop")))
 	}
 	if df.background {
+		if df.rf.format == dispatchStream {
+			df.rf.format = "json" // a detached dispatch has nothing to follow here; `agents tail -f` does that
+		}
 		return launchBackgroundDispatch(streams, preview, df)
 	}
 	return execDispatch(ctx, streams, reg, preview, df)
@@ -568,6 +571,7 @@ func execDispatch(
 	if err != nil {
 		return failRuntime(streams, "agents dispatch", err)
 	}
+	finish := startDispatchStream(ctx, streams.Out, &df, preview)
 	res, runErr := runDispatch(ctx, reg, dispatchRun{
 		plan: preview.Plan, abilities: preview.Abilities, workdir: workdir, prompt: df.rf.task,
 		role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
@@ -580,6 +584,10 @@ func execDispatch(
 	code := ExitOK
 	if runErr != nil || res.Completion.Status != status.DispatchOK {
 		code = ExitRuntime
+	}
+	if df.rf.format == dispatchStream {
+		finish(res)
+		return code
 	}
 	if df.rf.format == "json" {
 		if jsonCode := writeJSONExit(streams, res); jsonCode != ExitOK {

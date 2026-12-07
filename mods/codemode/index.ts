@@ -6,7 +6,7 @@
 // Any other value (or none) leaves the mod inert apart from `/codemode`.
 //
 // `run_script` does not execute anything itself. It writes one typed request to
-// `claude-code agents codemode exec --format json` on stdin and reads one typed result from stdout, so the
+// `claude-code agents codemode --exec --format json` on stdin and reads one typed result from stdout, so the
 // harness owns the sandbox, the shell decision (raw output, no rtk rewrite) and the record of what ran.
 
 import {
@@ -117,7 +117,7 @@ export const formatResult = (r: ScriptResult): string => {
 
 export const execute = async (host: Host, request: ScriptRequest): Promise<Result<ScriptResult>> => {
   // The CLI enforces the script limit; the outer limit only stops a hung CLI.
-  const doc = await runDocument(host, ['agents', 'codemode', 'exec', '--format', 'json'], RESULT_SCHEMAS, {
+  const doc = await runDocument(host, ['agents', 'codemode', '--exec', '--format', 'json'], RESULT_SCHEMAS, {
     stdin: JSON.stringify(request),
     timeoutMs: request.timeout_ms + 10_000,
   })

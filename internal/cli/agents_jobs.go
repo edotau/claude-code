@@ -382,8 +382,85 @@ func skillLinks(root string) ([]install.Link, error) {
 
 const (
 	codemodeEnv      = "CODEMODE"
-	agentsCodemodeLn = "claude-code agents codemode [on|off|only|status] [--format text|json]"
+	agentsCodemodeLn = "claude-code agents codemode [on|off|only|status] [--format text|json]\n" +
+		"       claude-code agents codemode --exec < request.json"
 )
+
+// scriptRequest is one code-mode tool call, sent on stdin by the codemode mod (schema 1).
+type scriptRequest struct {
+	Schema    int    `json:"schema"`
+	Language  string `json:"language"`
+	Script    string `json:"script"`
+	TimeoutMS int    `json:"timeout_ms"`
+}
+
+// scriptResult is what the mod reads back; a script's own failure is its exit_code, never a CLI error.
+type scriptResult struct {
+	Schema     int    `json:"schema"`
+	ExitCode   int    `json:"exit_code"`
+	Stdout     string `json:"stdout"`
+	Stderr     string `json:"stderr"`
+	Truncated  bool   `json:"truncated"`
+	DurationMS int64  `json:"duration_ms"`
+}
+
+const (
+	scriptSchema         = 1
+	scriptDefaultTimeout = 2 * time.Minute
+	scriptMaxTimeout     = 10 * time.Minute
+	scriptOutputCap      = 256 << 10 // bytes kept of each stream
+)
+
+// scriptInterpreters maps a request language to its interpreter and the flag that takes source text.
+var scriptInterpreters = map[string][2]string{
+	"bash": {"bash", "-c"}, "python": {"python3", "-c"}, "javascript": {"node", "-e"},
+}
+
+// runCodemodeExec runs one script request from stdin and prints its result; the harness, not the mod, owns the shell.
+func runCodemodeExec(ctx context.Context, streams IO) int {
+	const name = "agents codemode --exec"
+	var req scriptRequest
+	if err := json.NewDecoder(streams.In).Decode(&req); err != nil {
+		return failRuntime(streams, name, fmt.Errorf("read the request from stdin: %w", err))
+	}
+	interp, known := scriptInterpreters[firstNonEmpty(req.Language, "bash")]
+	if req.Schema != scriptSchema || !known || strings.TrimSpace(req.Script) == "" {
+		return failRuntime(streams, name, errors.New("want schema 1, language bash|python|javascript and a script"))
+	}
+	timeout := min(time.Duration(req.TimeoutMS)*time.Millisecond, scriptMaxTimeout)
+	if timeout <= 0 {
+		timeout = scriptDefaultTimeout
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	started := time.Now()
+	// CODEMODE=on in the child keeps the PATH shim from rewriting commands: a script reads raw output.
+	res, err := proc.Run(runCtx, proc.Spec{
+		Name: interp[0], Args: []string{interp[1], req.Script}, Env: append(os.Environ(), codemodeEnv+"=on"),
+	})
+	out := scriptResult{Schema: scriptSchema, ExitCode: res.ExitCode, DurationMS: time.Since(started).Milliseconds()}
+	var cutOut, cutErr bool
+	out.Stdout, cutOut = capOutput(res.Stdout)
+	out.Stderr, cutErr = capOutput(res.Stderr)
+	out.Truncated = cutOut || cutErr
+	switch {
+	case runCtx.Err() != nil:
+		out.ExitCode = -1
+		out.Stderr = strings.TrimSpace(out.Stderr + "\ntimed out after " + timeout.String())
+	case err != nil && res.ExitCode <= 0: // the interpreter never started
+		out.ExitCode = -1
+		out.Stderr = strings.TrimSpace(out.Stderr + "\n" + err.Error())
+	}
+	return writeJSONExit(streams, out)
+}
+
+// capOutput keeps the first scriptOutputCap bytes of a stream as valid UTF-8 and reports whether it cut any.
+func capOutput(b []byte) (string, bool) {
+	if len(b) <= scriptOutputCap {
+		return string(b), false
+	}
+	return strings.ToValidUTF8(string(b[:scriptOutputCap]), ""), true
+}
 
 // codemodeReport shows the vault pin and this process's CODEMODE; the environment wins when both are set.
 type codemodeReport struct {
@@ -398,9 +475,13 @@ func runAgentsCodemode(ctx context.Context, args []string, streams IO) int {
 	fs := flag.NewFlagSet("agents codemode", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
+	exec := fs.Bool("exec", false, "run one script request from stdin and print its result as JSON")
 	pos, code := parseFlags(fs, args, streams, usageLine(agentsCodemodeLn))
 	if code != -1 {
 		return code
+	}
+	if *exec || (len(pos) == 1 && pos[0] == "exec") { // the word is the pre-flag spelling
+		return runCodemodeExec(ctx, streams)
 	}
 	want := "status"
 	if len(pos) == 1 {

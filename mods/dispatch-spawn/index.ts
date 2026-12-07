@@ -1,5 +1,5 @@
 // dispatch-spawn: spawn background dispatches from the host UI and follow them through
-// `claude-code agents dispatch --format stream-json`.
+// `claude-code agents dispatch --format stream`.
 //
 //   /dispatch [--agent <id>] [--tier <t>] [--ability <a>[=<via>]]... <task>   start one in the background
 //   /dispatch list                                                            the ones this session started
@@ -155,7 +155,7 @@ const dispatchSpawn: Mod = host => {
   }
 
   const spawn = async (request: SpawnRequest): Promise<Tracked> => {
-    const argv = [await cliBinary(host), 'agents', 'dispatch', ...request.flags, '--format', 'stream-json', '--', request.task]
+    const argv = [await cliBinary(host), 'agents', 'dispatch', ...request.flags, '--format', 'stream', '--', request.task]
     counter++
     const t: Tracked = {
       key: `local-${counter}`,
