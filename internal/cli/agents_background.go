@@ -63,11 +63,15 @@ func runDispatch(ctx context.Context, reg *drivers.Registry, run dispatchRun) (d
 		Trace: subagents.Trace{Dispatch: id, Parent: parent}, Route: hops[0],
 		Prompt: run.prompt, Workdir: run.workdir, Env: env, Tools: run.tools,
 		Abilities: run.abilities, Role: run.role, SessionID: run.sessionID,
+		Owner:        strings.TrimSpace(os.Getenv(hostSessionEnv)),
 		OutputSchema: run.outputSchema,
 		Budget:       meter.BudgetSpec{Deadline: run.timeout},
 	}
 	return dispatchexec.New(dispatchDir(), reg, nil).WithPrepare(prepareDispatchHop).Run(ctx, spec, hops)
 }
+
+// hostSessionEnv is the variable Claude Code gives its tool processes: the session a dispatch is started from.
+const hostSessionEnv = "CLAUDE_CODE_SESSION_ID"
 
 func readDispatchTask(pos []string, in io.Reader) (string, error) {
 	if len(pos) == 1 && pos[0] == "-" {

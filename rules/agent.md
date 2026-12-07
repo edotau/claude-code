@@ -68,7 +68,9 @@ Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, rou
 One attempt at `state/dispatch/<DispatchID>.json`, events beside it: id, trace, status (`running`, `ok`, `failed`,
 `canceled`, `lost`) and error kind; route, requested overlay, `RoutePlan`; budget, limit hit, usage, spend, context;
 ability plans; partial output; session, workdir, PID, owner; launch receipt (env names only); serve lease; changed
-files; duration; translation losses. Credential values are never written.
+files; duration; translation losses. Credential values are never written. `owner` is the host session that started
+the dispatch (`CLAUDE_CODE_SESSION_ID`) and `description` is the task's first line, scrubbed and cut to 96 characters:
+the two fields a view needs to place a dispatch under its session and name it.
 
 ## Commands
 

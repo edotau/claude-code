@@ -162,7 +162,7 @@ function groupTreeSessions(groups, now) {
     if (!node || !node.dispatch) return;
     const d = node.dispatch;
     const task = dispatchTask(d, node.depth || 0);
-    const sid = first(d.session_id, d.cwd, 'dispatches');
+    const sid = first(d.owner, d.session_id, d.cwd, 'dispatches');
     let sess = bySess.get(sid);
     if (!sess) {
       sess = { id: sid, title: sid, cwd: first(d.cwd), branch: '', live: false, updated: 0, tasks: [], running: 0, older: false };

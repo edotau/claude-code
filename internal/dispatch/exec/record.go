@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/redact"
 )
 
 // gitWait bounds the end-of-dispatch git status so a canceled caller still gets its changed list.
@@ -28,6 +29,7 @@ func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time
 		Schema: RecordSchema, ID: spec.Trace.Dispatch, Trace: spec.Trace, Time: start,
 		Status: status.DispatchRunning, Route: first, Budget: spec.Budget, Abilities: spec.Abilities,
 		Role: spec.Role, SessionID: spec.SessionID, CWD: spec.Workdir, Live: spec.Live,
+		Owner: spec.Owner, Description: describeTask(spec.Prompt, spec.Env),
 	}
 	if names := envNames(spec.Env); len(names) > 0 {
 		rec.Launch = &subagents.LaunchReceipt{EnvNames: names}
@@ -37,6 +39,25 @@ func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time
 	token, err := proc.StartTime(rec.PID)
 	rec.PIDStart = token
 	return rec, err
+}
+
+// descriptionRunes bounds the label a view shows for a dispatch; the full prompt never enters the record.
+const descriptionRunes = 96
+
+// describeTask is the prompt's first non-blank line with launch secrets masked, so a view can name the dispatch.
+func describeTask(prompt string, env []string) string {
+	for line := range strings.SplitSeq(prompt, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		line = scrubberFor(env, redact.NewScrubber()).String(line)
+		if runes := []rune(line); len(runes) > descriptionRunes {
+			return string(runes[:descriptionRunes-1]) + "…"
+		}
+		return line
+	}
+	return ""
 }
 
 // envNames keeps only the names of KEY=VALUE pairs; values never reach a record.

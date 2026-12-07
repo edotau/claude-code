@@ -23,6 +23,7 @@ type LaunchSpec struct {
 	Abilities    []AbilityPlan    `json:"abilities,omitempty"`
 	Role         BriefRole        `json:"role,omitempty"`
 	SessionID    string           `json:"session_id,omitempty"`
+	Owner        string           `json:"owner,omitempty"` // the host session that started the dispatch
 	OutputSchema []byte           `json:"output_schema,omitempty"`
 	Attach       []string         `json:"attach,omitempty"`
 }

@@ -33,6 +33,7 @@ type Dispatch struct {
 	Abilities     []AbilityPlan         `json:"abilities,omitempty"`
 	PartialOutput string                `json:"partial_output,omitempty"`
 	Role          BriefRole             `json:"role,omitempty"`
+	Description   string                `json:"description,omitempty"` // the task's first line, scrubbed and clipped
 	ReportedModel string                `json:"reported_model,omitempty"`
 	SessionID     string                `json:"session_id,omitempty"`
 	CWD           string                `json:"cwd,omitempty"`
