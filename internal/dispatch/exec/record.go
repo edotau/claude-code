@@ -208,6 +208,12 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	t := out.try
 	rec.Route, rec.Status, rec.ErrorKind, rec.Error = t.Route, t.Status, t.ErrorKind, t.Error
 	rec.FailKind, rec.Limit, rec.Usage = failKind(t.Status, t.ErrorKind), out.limit, out.usage
+	if len(tries) > 1 { // the record holds what every try used; the answering try's own totals stay beside it
+		rec.Usage, rec.Answered = meter.Usage{}, out.usage
+		for _, try := range tries {
+			rec.Usage = rec.Usage.Add(try.Usage)
+		}
+	}
 	rec.PartialOutput, rec.DurationMS = out.partial, time.Since(start).Milliseconds()
 	if out.session != "" {
 		rec.SessionID = out.session

@@ -305,6 +305,11 @@ func renderDispatchResult(streams IO, res dispatchResult, format string) int {
 	if d.Error != "" {
 		writeLine(streams.Out, textx.WrapIndent(fmt.Sprintf("error (%s): %s", d.ErrorKind, d.Error), 80, 2))
 	}
+	if d.Plan != nil && len(d.Plan.Hops) > 1 { // a relay's hand-back is this text, so the tries must be in it
+		for _, h := range d.Plan.Hops {
+			fmt.Fprintf(streams.Out, "  try %d: %s·%s %s: %s\n", h.N, h.Route.Provider, h.Route.Profile, h.Route.Model, h.Reason)
+		}
+	}
 	writeLine(streams.Out, res.Output)
 	return code
 }

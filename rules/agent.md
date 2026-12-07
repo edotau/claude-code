@@ -73,6 +73,14 @@ Credential values are never written. `owner` is the host session that started th
 and `description` is the task's first line, scrubbed and cut to 96 characters: the two fields a view needs to place a
 dispatch under its session and name it.
 
+`claude-code agents dispatch` tries a failed dispatch once more (`exec.Supervisor.WithRetry`): on the plan's next
+hop when `--fallback` planned one, else on the same route after a cooldown (5 s, six times that after a rate limit,
+jittered; a login already tried in this dispatch is never hit again at once). A canceled dispatch, a budget cutoff
+other than a stall, a `quota`, `usage`, `schema` or `context` failure and `--fallback none` get no second try, and
+callers with their own retry loop (review, workflow stages, takeover) leave it off. The record's `plan.hops` lists
+every try, `usage` sums them, `answered_usage` holds the last try alone, and `agents result` prints one `try N` line
+each.
+
 ## Mods and the dispatch band (`mods/`)
 
 `mods/` is one Claude Code plugin, `harness-mods` (`mods/.claude-plugin/plugin.json`, `mods/hooks/register.tsx`).
