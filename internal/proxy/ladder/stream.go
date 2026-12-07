@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/core/meter"
@@ -120,6 +122,17 @@ func writeError(out *clientWriter, wire route.Wire, ce *upstream.CallError) {
 	}
 	_, _ = out.Write(errorBody(wire, string(ce.Kind), message))
 }
+
+// setRetryAfter paces client retries in whole seconds, at least 1; zero leaves the header off.
+func setRetryAfter(out http.ResponseWriter, wait time.Duration) {
+	if wait <= 0 {
+		return
+	}
+	out.Header().Set("Retry-After", strconv.FormatInt(max(int64((wait+time.Second-1)/time.Second), 1), 10))
+}
+
+// SetRetryAfter is setRetryAfter for the daemon's no-route reply.
+func SetRetryAfter(out http.ResponseWriter, wait time.Duration) { setRetryAfter(out, wait) }
 
 func statusFor(ce *upstream.CallError) int {
 	switch ce.Kind {

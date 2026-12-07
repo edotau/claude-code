@@ -23,6 +23,7 @@ import (
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/proxy/ladder"
 	"github.com/edotau/claude-code/internal/proxy/team"
+	"github.com/edotau/claude-code/internal/proxy/upstream"
 )
 
 const (
@@ -45,6 +46,11 @@ type PlanInput struct {
 // Planner turns a call into its try ladder; the CLI injects one built on routing/pick.
 type Planner interface {
 	Plan(ctx context.Context, in PlanInput) (route.RoutePlan, error)
+}
+
+// retryPacer names the soonest hold end among held hops; *ladder.Walker satisfies it.
+type retryPacer interface {
+	RetryAfter(hops []route.Hop, ce *upstream.CallError) time.Duration
 }
 
 // Walker serves one call; *ladder.Walker satisfies it.
@@ -324,6 +330,9 @@ func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callSha
 	call, in := s.callOf(r, shape, claims, body)
 	plan, err := s.cfg.Planner.Plan(r.Context(), in)
 	if err != nil {
+		if pacer, ok := s.cfg.Walker.(retryPacer); ok {
+			ladder.SetRetryAfter(w, pacer.RetryAfter(ladder.HeldRoutes(plan), nil))
+		}
 		http.Error(w, "no route: "+err.Error(), http.StatusServiceUnavailable)
 		return
 	}

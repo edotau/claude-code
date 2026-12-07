@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"strconv"
@@ -16,14 +17,28 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/routing"
+)
+
+// Hold reasons written by the failure cooldowns; a success on the key clears only these.
+const (
+	ReasonFailure = "failure"
+	ReasonAuth    = "auth"
+)
+
+const (
+	failureBase = 2 * time.Second
+	failureMax  = 2 * time.Minute
+	authHold    = 5 * time.Minute
 )
 
 // Hold is an observed denial, not a proactive budget restriction.
 type Hold struct {
-	Until  time.Time `json:"until"`
-	Seen   time.Time `json:"seen"`
-	Reason string    `json:"reason"`
+	Until   time.Time `json:"until"`
+	Seen    time.Time `json:"seen"`
+	Reason  string    `json:"reason"`
+	Strikes int       `json:"strikes,omitempty"` // consecutive failures behind a failure hold
 }
 
 // Snapshot is detached state. The empty model key denotes a login-wide hold.
@@ -171,14 +186,87 @@ func (t *Tracker) RecordHeaders(login route.LoginID, model route.ModelID, header
 	return t.record(login, model, Hold{Until: until, Seen: now, Reason: "headers"})
 }
 
+// RecordFailure backs off a failing key: 2s doubling per consecutive failure up to 2m, jittered; Retry-After wins.
+func (t *Tracker) RecordFailure(login route.LoginID, model route.ModelID, retryAfter time.Duration, now time.Time) error {
+	return t.mutate(login, model, now, func(state *Snapshot) bool {
+		prev := state.Holds[login][model]
+		strikes := 1
+		if prev.Reason == ReasonFailure && !now.After(prev.Until.Add(failureMax)) {
+			strikes = prev.Strikes + 1
+		}
+		// Concurrent calls failing inside one hold are one failure, so a burst does not jump to the cap.
+		if prev.Reason == ReasonFailure && prev.Until.After(now) {
+			strikes = prev.Strikes
+		}
+		until := now.Add(max(failureWait(strikes), retryAfter))
+		return applyHold(state, login, model, Hold{Until: until, Seen: now, Reason: ReasonFailure, Strikes: strikes})
+	})
+}
+
+// RecordAuthFailure holds a login five minutes after a 401/403, so it is retried without a manual check.
+func (t *Tracker) RecordAuthFailure(login route.LoginID, now time.Time) error {
+	return t.record(login, "", Hold{Until: now.Add(authHold), Seen: now, Reason: ReasonAuth})
+}
+
+// RecordSuccess clears failure and auth holds on the key and its login; it writes nothing when none is held.
+func (t *Tracker) RecordSuccess(login route.LoginID, model route.ModelID, now time.Time) error {
+	if t == nil {
+		return nil
+	}
+	t.mu.RLock()
+	held := clearable(t.state, login, model)
+	t.mu.RUnlock()
+	if !held {
+		return nil
+	}
+	return t.mutate(login, model, now, func(state *Snapshot) bool {
+		if !clearable(*state, login, model) {
+			return false
+		}
+		next := maps.Clone(state.Holds[login])
+		for _, key := range []route.ModelID{"", model} {
+			if r := next[key].Reason; r == ReasonFailure || r == ReasonAuth {
+				delete(next, key)
+			}
+		}
+		state.Holds[login] = next
+		if len(next) == 0 {
+			delete(state.Holds, login)
+		}
+		return true
+	})
+}
+
+func clearable(state Snapshot, login route.LoginID, model route.ModelID) bool {
+	for _, key := range []route.ModelID{"", model} {
+		if r := state.Holds[login][key].Reason; r == ReasonFailure || r == ReasonAuth {
+			return true
+		}
+	}
+	return false
+}
+
+// failureWait is the capped doubling for the nth consecutive failure, jittered down by up to a quarter.
+func failureWait(strikes int) time.Duration {
+	wait := min(failureBase<<min(max(strikes-1, 0), 10), failureMax)
+	return wait*3/4 + rand.N(wait/4+1)
+}
+
 func (t *Tracker) record(login route.LoginID, model route.ModelID, hold Hold) error {
-	if t == nil || !login.Valid() || (model != "" && !model.Valid()) || hold.Seen.IsZero() {
+	return t.mutate(login, model, hold.Seen, func(state *Snapshot) bool {
+		return applyHold(state, login, model, hold)
+	})
+}
+
+// mutate applies fn to the freshest state under the file lock and persists it when fn reports a change.
+func (t *Tracker) mutate(login route.LoginID, model route.ModelID, seen time.Time, fn func(*Snapshot) bool) error {
+	if t == nil || !login.Valid() || (model != "" && !model.Valid()) || seen.IsZero() {
 		return errors.New("quota: tracker, valid login/model and observation time are required")
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.path == "" {
-		applyHold(&t.state, login, model, hold)
+		fn(&t.state)
 		return nil
 	}
 	return routing.WithFileLock(t.path+".lock", func() error {
@@ -186,7 +274,10 @@ func (t *Tracker) record(login route.LoginID, model route.ModelID, hold Hold) er
 		if err != nil {
 			return err
 		}
-		applyHold(&state, login, model, hold)
+		if !fn(&state) {
+			t.state = state
+			return nil
+		}
 		raw, err := json.Marshal(state)
 		if err != nil {
 			return err
@@ -199,7 +290,7 @@ func (t *Tracker) record(login route.LoginID, model route.ModelID, hold Hold) er
 	})
 }
 
-func applyHold(state *Snapshot, login route.LoginID, model route.ModelID, hold Hold) {
+func applyHold(state *Snapshot, login route.LoginID, model route.ModelID, hold Hold) bool {
 	if state.Holds == nil {
 		*state = emptyState()
 	}
@@ -207,19 +298,19 @@ func applyHold(state *Snapshot, login route.LoginID, model route.ModelID, hold H
 		state.Holds[login] = make(map[route.ModelID]Hold)
 	}
 	if previous := state.Holds[login][model]; previous.Until.After(hold.Until) {
-		return
+		return false
 	}
 	state.Holds[login][model] = hold
+	return true
 }
 
+// retryUntil reads Retry-After through inventory.ParseRetryAfter, so a huge value is clamped to 24 hours.
 func retryUntil(value string, now time.Time, fallback time.Duration) time.Time {
-	value = strings.TrimSpace(value)
-	seconds, err := strconv.ParseFloat(value, 64)
-	if err == nil && !math.IsNaN(seconds) && seconds >= 0 && seconds < float64(math.MaxInt64)/1e9 {
-		return now.Add(time.Duration(seconds * float64(time.Second)))
+	if wait := inventory.ParseRetryAfter(value, now); wait > 0 {
+		return now.Add(wait)
 	}
-	if at, err := http.ParseTime(value); err == nil && at.After(now) {
-		return at
+	if seconds, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil && seconds == 0 {
+		return now
 	}
 	return now.Add(fallback)
 }
