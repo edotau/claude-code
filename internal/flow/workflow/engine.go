@@ -42,6 +42,7 @@ type Engine struct {
 	ParallelPolicy ParallelPolicy
 	Timeout        time.Duration
 	StageTimeout   time.Duration
+	RetryBackoff   time.Duration // first pause between tries of one stage; 0 is 2s, negative is none
 	MaxDepth       int
 	AutoMemory     bool
 	Memory         memo.Store
@@ -477,9 +478,10 @@ func (r *execution) runStage(ctx context.Context, st skilldoc.Stage) StageReport
 	sctx, cancel := r.stageContext(ctx, st)
 	defer cancel()
 	var result StageReport
-	for attempt := 0; attempt <= stageRetries(st); attempt++ {
+	retries := r.stageRetries(st)
+	for attempt := 0; ; attempt++ {
 		result = r.invoke(sctx, st)
-		if retryFinished(result, sctx) {
+		if attempt >= retries || retryFinished(result, sctx) || !r.cooldown(sctx, st.Key, attempt) {
 			break
 		}
 	}
@@ -512,11 +514,11 @@ func (r *execution) stageContext(ctx context.Context, st skilldoc.Stage) (contex
 	return ctx, func() {}
 }
 
-func stageRetries(st skilldoc.Stage) int {
+func (r *execution) stageRetries(st skilldoc.Stage) int {
 	if st.Kind == skilldoc.StageFanOut || st.Order == "post_order" {
 		return 0
 	}
-	return max(0, st.OnFail.Retry)
+	return r.retryLimit(st)
 }
 
 func retryFinished(result StageReport, ctx context.Context) bool {
