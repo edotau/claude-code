@@ -2,6 +2,7 @@ package spawn_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -75,5 +76,31 @@ func TestSpawnHandbackFooterValidation(t *testing.T) {
 		if err != nil || dec.Action != event.ActionContext || !strings.Contains(dec.AdditionalContext, "UNFIXED:") {
 			t.Fatalf("invalid handback(%s) = %+v, %v; want advisory mentioning UNFIXED:", raw, dec, err)
 		}
+	}
+}
+
+// TestSpawnHandbackSchema checks the last JSON object of a hand-back against the Handback type.
+func TestSpawnHandbackSchema(t *testing.T) {
+	h := spawn.New(spawn.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	object := `{"status":"DONE","summary":"s","files":["a.go"],"verify":["go vet -> 0"],"unfixed":[],` +
+		`"changes":[{"file":"a.go","line":3,"what":"w"}],"subtree_index":[{"path":"internal/x","summary":"s"}]}`
+	cases := []struct{ name, message, want string }{
+		{"prose only", "All good.\nUNFIXED: none", ""},
+		{"full object", "Done.\n" + object + "\nUNFIXED: none", ""},
+		{"brace in prose is not an object", "{not json\nUNFIXED: none", ""},
+		{"unknown status", `{"status":"FINISHED","summary":"s","unfixed":[]}` + "\nUNFIXED: none", "FINISHED"},
+		{"unknown field", `{"status":"DONE","summary":"s","unfixed":[],"files_changed":[]}` + "\nUNFIXED: none", "files_changed"},
+	}
+	for _, tc := range cases {
+		raw, _ := json.Marshal(map[string]string{"last_assistant_message": tc.message})
+		dec, err := h.Handle(context.Background(), event.HookInput{Event: event.SubagentStop, Raw: raw})
+		if err != nil || !strings.Contains(dec.AdditionalContext, tc.want) || (tc.want == "") != (dec.AdditionalContext == "") {
+			t.Errorf("%s: advisory = %q (%v), want it to mention %q", tc.name, dec.AdditionalContext, err, tc.want)
+		}
+	}
+	// A session's own Stop is not a hand-back: the same bad object stays silent there.
+	raw, _ := json.Marshal(map[string]string{"last_assistant_message": `{"status":"FINISHED"}` + "\nUNFIXED: none"})
+	if dec, _ := h.Handle(context.Background(), event.HookInput{Event: event.Stop, Raw: raw}); dec.AdditionalContext != "" {
+		t.Errorf("Stop got a schema advisory: %q", dec.AdditionalContext)
 	}
 }
