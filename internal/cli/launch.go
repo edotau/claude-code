@@ -352,7 +352,7 @@ func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchF
 	if lookErr != nil {
 		return failRuntime(streams, verb, fmt.Errorf("vendor CLI %q not found on PATH", bin))
 	}
-	access, err := launchAccess(ctx, target.Route, lf.vaultPath)
+	access, err := launchAccess(ctx, target.Route, lf.vaultPath, "")
 	if err != nil {
 		return failRuntime(streams, verb, err)
 	}
@@ -433,7 +433,7 @@ func firstDbxProfile(ctx context.Context, vaultPath string) (route.ProfileID, er
 }
 
 // launchAccess mints a proxy session token or acquires a direct credential; an own-login launch needs neither.
-func launchAccess(ctx context.Context, r route.Resolved, vaultPath string) (launch.Access, error) {
+func launchAccess(ctx context.Context, r route.Resolved, vaultPath, dispatch string) (launch.Access, error) {
 	if r.Provider == "" {
 		return launch.Access{}, nil
 	}
@@ -455,7 +455,7 @@ func launchAccess(ctx context.Context, r route.Resolved, vaultPath string) (laun
 	if err != nil {
 		return launch.Access{}, err
 	}
-	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil)}
+	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil), Dispatch: dispatch}
 	if r.ViaProxy {
 		if src.Minter, err = proxyMinter(ctx, store); err != nil {
 			return launch.Access{}, err
@@ -572,7 +572,7 @@ func launchFlagRows(desktop bool) []helpRow {
 // prepareDispatchHop gives a routed hop the access a launch gets: proxy token or credential, env, and its endpoint.
 func prepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagents.LaunchSpec, error) {
 	r := spec.Route
-	access, err := launchAccess(ctx, r, "")
+	access, err := launchAccess(ctx, r, "", string(spec.Trace.Dispatch))
 	if err != nil {
 		return spec, err
 	}

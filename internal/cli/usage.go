@@ -12,10 +12,13 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/observe/price"
 	"github.com/edotau/claude-code/internal/ops/usage"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/store/ledger"
 )
 
@@ -172,4 +175,23 @@ func runUsageSync(ctx context.Context, args []string, streams IO) int {
 	}
 	writeLine(streams.Out, usage.FormatSyncTable(summary, ansi.ThemeFor(streams.Out)))
 	return ExitOK
+}
+
+// profileBilling reads a login's billing from the registry's profile row, which inherits its provider's default.
+func profileBilling(reg *registry.Registry) func(route.LoginID) meter.Billing {
+	return func(l route.LoginID) meter.Billing {
+		if _, prof, ok := reg.Profile(l.Provider(), l.Profile()); ok && prof.Billing.Valid() {
+			return prof.Billing
+		}
+		return meter.BillingUnknown
+	}
+}
+
+// usageSettler stamps the embedded list price on each proxy row before it reaches the ledger.
+func usageSettler(sink price.Sink) price.Settler {
+	table, err := price.LoadJSON(assets.PriceDefaults())
+	if err != nil {
+		table = price.DefaultTable()
+	}
+	return price.Settler{Next: sink, Table: table}
 }

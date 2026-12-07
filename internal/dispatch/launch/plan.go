@@ -103,6 +103,7 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 // Sources are what Resolve draws on: the proxy root for proxied routes, the registry and credentials for direct ones.
 type Sources struct {
 	ProxyRoot string
+	Dispatch  string // the dispatch id the proxy stamps on every ledger row of this token; empty for a plain launch
 	Registry  *registry.Registry
 	Minter    Minter
 	Acquirer  Acquirer
@@ -111,7 +112,7 @@ type Sources struct {
 // Resolve gives a routed launch its access: a minted session token through the proxy, else the profile's credential.
 func Resolve(ctx context.Context, r route.Resolved, src Sources) (Access, error) {
 	if r.ViaProxy {
-		return mintAccess(r, src.ProxyRoot, src.Minter)
+		return mintAccess(r, src.ProxyRoot, src.Dispatch, src.Minter)
 	}
 	prov, prof, ok := src.Registry.Profile(r.Provider, r.Profile)
 	if !ok {
@@ -129,7 +130,7 @@ func Resolve(ctx context.Context, r route.Resolved, src Sources) (Access, error)
 }
 
 // mintAccess binds the token to this process; exec keeps the pid and start time, so the vendor CLI inherits it.
-func mintAccess(r route.Resolved, proxyRoot string, m Minter) (Access, error) {
+func mintAccess(r route.Resolved, proxyRoot, dispatch string, m Minter) (Access, error) {
 	if proxyRoot == "" {
 		return Access{}, errors.New("launch: the route goes through the proxy, but no proxy address is known")
 	}
@@ -139,7 +140,7 @@ func mintAccess(r route.Resolved, proxyRoot string, m Minter) (Access, error) {
 		return Access{}, fmt.Errorf("launch: start time of pid %d: %w", pid, err)
 	}
 	token, err := m.Mint(auth.SessionClaims{
-		Profiles: []route.ProfileID{r.Profile}, PID: pid, Start: start, Agent: r.Agent,
+		Profiles: []route.ProfileID{r.Profile}, PID: pid, Start: start, Agent: r.Agent, Dispatch: dispatch,
 	})
 	if err != nil {
 		return Access{}, fmt.Errorf("launch: mint session token: %w", err)
