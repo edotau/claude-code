@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
 // Bounds on what one handoff reads and keeps, so a long session cannot stall the PreCompact hook.
@@ -33,6 +34,7 @@ type handoffFacts struct {
 	session, task, latest          string
 	files, discoveries, done, next []string
 	commits                        []string // made since the session began, oldest first
+	recalled, guidance             []string
 	branch, head, trigger, repo    string
 	dirty                          int
 	at                             time.Time
@@ -94,7 +96,25 @@ func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handof
 	f.branch, f.head, f.dirty, commits = gitState(ctx, in.CWD, sessionStart(head))
 	slices.Reverse(commits) // git lists newest first; every section reads oldest to newest
 	f.commits = commits
+	f.recalled, f.guidance = h.recalledPointers(in.SessionID)
 	return f
+}
+
+// recalledPointers carries identities only because compaction must not copy note or guidance bodies.
+func (h *handler) recalledPointers(session string) (notes, guidance []string) {
+	if session == "" {
+		return nil, nil
+	}
+	raw, _ := os.ReadFile(h.seenFile(session))
+	for _, path := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if path != "" {
+			notes = appendUnique(notes, filepath.Join(h.opts.MemoryDir, filepath.FromSlash(path)))
+		}
+	}
+	for _, id := range instruction.LoadSeen(h.opts.StateDir, session) {
+		guidance = appendUnique(guidance, string(id))
+	}
+	return lastRows(notes, handoffRows), lastRows(guidance, handoffRows)
 }
 
 // addTagged files one tagged line under the section the old handoff used for it.
@@ -116,6 +136,7 @@ func HandoffExample() string {
 		files: []string{"<edited file>"}, discoveries: []string{"<NOTE or BUG line>"},
 		done: []string{"<DECISION line>"}, next: []string{"<NEXT line>"}, commits: []string{"<sha> <subject>"},
 		branch: "<branch>", head: "<sha>", trigger: "<auto|manual>",
+		recalled: []string{"<recalled note path>"}, guidance: []string{"<guidance section id>"},
 		at: time.Date(2006, 1, 2, 15, 4, 5, 0, time.UTC), // fixed, so the generated template never drifts by date
 	})
 }
@@ -139,6 +160,7 @@ func renderHandoff(f handoffFacts) string {
 	fmt.Fprintf(&b, "\n## Task\n%s\n", firstNonBlank(f.task, "(no prompt found in the transcript)"))
 	section("Files", f.files)
 	section("Discoveries", f.discoveries)
+	section("Recalled", append(slices.Clone(lastRows(f.recalled, handoffRows)), lastRows(f.guidance, handoffRows)...))
 	// Commits and decisions are capped apart, so many of one never push the other out of the handoff.
 	section("Work done", append(lastRows(f.commits, handoffRows), lastRows(f.done, handoffRows)...))
 	status := []string{"at " + firstNonBlank(f.head, "(no commit)") + " " + f.at.Format(time.RFC3339)}

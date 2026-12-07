@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -23,7 +24,7 @@ const (
 	activeContextBytes = 3072
 )
 
-// onStart injects the repo-scoped MEMORY.md excerpt and a report-only stale count; it writes nothing.
+// onStart records index pointers as seen so prompt recall does not repeat the injected excerpt.
 func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.HookDecision, err error) {
 	_, repo := repoOf(in.CWD)
 	var b strings.Builder
@@ -31,6 +32,9 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 		if excerpt := strings.TrimRight(indexExcerpt(string(raw), repo, h.opts.IndexBytes), "\n"); excerpt != "" {
 			b.WriteString(excerpt)
 			b.WriteString("\n")
+			if err := h.markSeen(in.SessionID, excerptHits(excerpt)); err != nil {
+				return allow(), err
+			}
 		}
 	}
 	store, err := h.openRead()
@@ -59,6 +63,15 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 		return allow(), nil
 	}
 	return withContext(out), nil
+}
+
+// excerptHits reads generated Markdown pointers so only rows within the index budget count as shown.
+func excerptHits(excerpt string) []memo.RecallHit {
+	var hits []memo.RecallHit
+	for _, match := range regexp.MustCompile(`(?m)^- \[[^\]]*\]\(([^)]+)\)`).FindAllStringSubmatch(excerpt, -1) {
+		hits = append(hits, memo.RecallHit{Path: match[1]})
+	}
+	return hits
 }
 
 // activeContext is the rolling session note, scrubbed, kept to the repo's own section (D4) and cut on a line within
