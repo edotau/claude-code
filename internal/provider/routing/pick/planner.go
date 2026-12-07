@@ -42,6 +42,7 @@ type planner struct {
 	entries []table.TierEntry
 	quota   quota.Snapshot
 	slots   slots.Snapshot
+	spelled map[route.ModelID]route.ModelID // a provider's own spelling of a served model -> the inventory's id; lazy
 }
 
 type candidate struct {
@@ -195,9 +196,25 @@ func (p *planner) overlayPin(pin table.Pin) table.Pin {
 	return pin
 }
 
+// canonical maps a catalog alias, or a provider's own spelling of a served model, to the id the inventory uses.
 func (p *planner) canonical(id route.ModelID) route.ModelID {
 	if resolved, ok := p.in.Catalog.Canonical(string(id)); ok {
 		return resolved
+	}
+	if p.spelled == nil {
+		p.spelled = map[route.ModelID]route.ModelID{}
+		for _, listing := range p.in.Inventory.Served {
+			for _, m := range listing {
+				plain := route.ModelID(strings.TrimPrefix(string(m.ID), "databricks-")) // as servedMatches reads it
+				p.spelled[m.ID] = plain
+				if m.Served != "" {
+					p.spelled[m.Served] = plain
+				}
+			}
+		}
+	}
+	if plain, ok := p.spelled[id]; ok {
+		return plain
 	}
 	return id
 }
