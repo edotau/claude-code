@@ -143,7 +143,14 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   session, read every 5 s from `claude-code agents dashboard --tree --status running --owner <session> --format json`,
   however the dispatch was started. Rows are newest first, at most 8, then `… <n> more`; a `/dispatch` spawn the tree
   does not list yet comes first, with no age. When the read fails the band shows
-  `dispatch: could not read the tree: <reason>`.
+  `dispatch: could not read the tree: <reason>`. A dispatch shown in an engine agent's row is left out of the band.
+- **Agent rows:** a dispatch an engine subagent (`claude`, `codex`, `copilot`, `gemini`, `opencode`) started is drawn
+  as that subagent's own `AgentRow` body, `<roster agent> <served model id>: <task> <age>`, its newest running one
+  then `+<n> more`; when none runs, or a read fails, the row has the engine's own text. The link is the subagent's
+  Bash call (`tool.call` carries its `agentId`): dispatch ids in its `agents wait|result` commands and in a
+  `--background` launch's output, else the running record nearest the call's time with the same `--agent` and a
+  `description` found in the call's brief. A mod cannot add a row to the agent list, so a dispatch the main loop
+  starts from Bash, or one whose subagent has ended, stays in the band.
 - **Row:** `● <roster agent> <served model id>: <task> <age>`, for example
   `● opencode databricks-claude-sonnet-5-5: Goal: the rewrite hook raises… 3m05s`. The roster agent and the model
   identify the row: the model is the route's `served` id (the id the provider serves it under, so the provider

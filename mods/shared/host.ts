@@ -49,6 +49,16 @@ export type ToolVerdict = { readonly allow: true } | { readonly allow: false; re
 
 export type Disposable = { dispose(): void }
 
+// A tool call as a watcher sees it: the call's id, and `agentId` when an engine subagent made it (absent on the
+// main loop). `output` is what the tool printed; `background` is true when the call returned while its command
+// went on running (a backgrounded Bash call).
+export type WatchedCall = ToolCall & { readonly id: string; readonly agentId?: string }
+export type CallOutput = { readonly text: string; readonly background: boolean }
+export type CallWatcher = (call: WatchedCall) => ((output: CallOutput) => void) | void
+
+// One engine agent of this session: its id, as tool calls and agent rows carry it, and where its loop stands.
+export type AgentState = { readonly id: string; readonly status: string }
+
 // A registered tool; `registered` settles false when the host refused it, so a mod can skip what depends on it.
 export type ToolHandle = Disposable & { readonly registered: Promise<boolean> }
 
@@ -69,10 +79,18 @@ export type Host = {
   readonly tools: {
     register(spec: ToolSpec, run: (input: unknown) => Promise<CommandResult>): ToolHandle
     intercept(decide: (call: ToolCall) => ToolVerdict): Disposable
+    // Sees every tool call after the interceptors let it through; it can neither change nor refuse the call.
+    watch(watcher: CallWatcher): Disposable
+  }
+  readonly agents: {
+    list(): Promise<readonly AgentState[]>
   }
   readonly ui: {
     // Show (or with null, clear) a named block of status lines; a later call with the same key replaces it.
     setBand(key: string, lines: readonly string[] | null): void
+    // Replace (or with null, give back) the body of engine agents' rows, by agent id; an agent left out keeps the
+    // engine's own text. A later call with the same key replaces the whole set.
+    setAgentRows(key: string, rows: Readonly<Record<string, string>> | null): void
     notify(text: string): void
   }
   readonly timers: {
