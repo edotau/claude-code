@@ -175,7 +175,8 @@ func (h *handler) memState(name string) string {
 	return filepath.Join(h.opts.StateDir, "memory", name)
 }
 
-// repoOf returns the checkout root and its directory name, or empty strings outside a git checkout.
+// repoOf returns the checkout root and its repo name, or empty strings outside a git checkout.
+// The name is paths.RepoName (origin's name), the one plans and note frontmatter use, not the folder's.
 func repoOf(cwd string) (root, name string) {
 	if cwd == "" {
 		return "", ""
@@ -184,7 +185,7 @@ func repoOf(cwd string) (root, name string) {
 	if err != nil {
 		return "", ""
 	}
-	return root, filepath.Base(root)
+	return root, paths.RepoName(root)
 }
 
 // relUnder returns target relative to root in slash form when target lies inside root.

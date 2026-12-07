@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // staleScanLimit caps the repo notes SessionStart inspects for stale citations.
@@ -50,7 +52,7 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 	if b.Len() > 0 {
 		out = "<memory-index>\n" + strings.TrimRight(b.String(), "\n") + "\n</memory-index>"
 	}
-	if active := h.activeContext(); active != "" {
+	if active := h.activeContext(repo); active != "" {
 		out = strings.TrimLeft(out+"\n\n<active-context>\n"+active+"\n</active-context>", "\n")
 	}
 	if out == "" {
@@ -59,15 +61,17 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 	return withContext(out), nil
 }
 
-// activeContext is the rolling session note, scrubbed and cut on a line within its budget; a new session has no
-// transcript of its own, so this note is where it learns what the last one left open.
-func (h *handler) activeContext() string {
+// activeContext is the rolling session note, scrubbed, kept to the repo's own section (D4) and cut on a line within
+// its budget; a new session has no transcript of its own, so this note is where it learns what the last one left open.
+func (h *handler) activeContext(repo string) string {
 	raw, err := os.ReadFile(filepath.Join(h.opts.MemoryDir, activeContextFile))
 	if err != nil {
 		return ""
 	}
+	repos, _ := paths.PlanRepos(filepath.Dir(h.opts.MemoryDir)) // no plans folders: every section is shared
+	text := repoSections(strings.TrimSpace(h.opts.Scrubber.String(string(raw))), repo, repos)
 	var b strings.Builder
-	for line := range strings.SplitSeq(strings.TrimSpace(h.opts.Scrubber.String(string(raw))), "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if b.Len()+len(line)+1 > activeContextBytes {
 			break
 		}
@@ -77,19 +81,45 @@ func (h *handler) activeContext() string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// indexExcerpt keeps the MEMORY.md header, the Global section and the repo's section, cut on a line within budget.
-func indexExcerpt(raw, repo string, budget int) string {
-	var kept []string
+// repoSections keeps the text before the first "## " heading and every section except those headed by another
+// repo's name, so a note with no repo sections reads as before and each repo sees only its own.
+func repoSections(text, repo string, repos []string) string {
+	var b strings.Builder
 	keep := true
-	for line := range strings.SplitSeq(raw, "\n") {
+	for line := range strings.SplitSeq(text, "\n") {
 		if title, ok := strings.CutPrefix(line, "## "); ok {
 			title = strings.TrimSpace(title)
-			keep = title == "Global" || (repo != "" && title == repo)
+			keep = title == repo || !slices.Contains(repos, title)
 		}
 		if keep {
-			kept = append(kept, line)
+			b.WriteString(line)
+			b.WriteByte('\n')
 		}
 	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// indexExcerpt keeps the MEMORY.md header, the repo's section, then the Global section, cut on a line within budget.
+// The repo's section goes first so a long Global section cannot crowd it out of the budget.
+func indexExcerpt(raw, repo string, budget int) string {
+	var head, own, global []string
+	dst := &head
+	for line := range strings.SplitSeq(raw, "\n") {
+		if title, ok := strings.CutPrefix(line, "## "); ok {
+			switch title = strings.TrimSpace(title); {
+			case repo != "" && title == repo:
+				dst = &own
+			case title == "Global":
+				dst = &global
+			default:
+				dst = nil
+			}
+		}
+		if dst != nil {
+			*dst = append(*dst, line)
+		}
+	}
+	kept := append(append(head, own...), global...)
 	var b strings.Builder
 	for i, line := range kept {
 		if b.Len()+len(line)+1 > budget {

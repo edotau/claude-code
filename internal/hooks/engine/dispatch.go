@@ -11,6 +11,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/observe/telemetry"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
@@ -118,6 +119,12 @@ func (r *Runner) Run(ctx context.Context, in event.HookInput) Result {
 		}
 		i = end
 	}
+	if len(timings) > 0 {
+		repo := repoName(in.CWD)
+		for i := range timings {
+			timings[i].Repo = repo
+		}
+	}
 	if err := r.recordBatch(timings); err != nil {
 		res.Warnings = append(slices.Clone(res.Warnings), fmt.Sprintf("hook telemetry: %v", err))
 	}
@@ -211,6 +218,18 @@ func (r *Runner) fold(
 		})
 	}
 	return res, timings
+}
+
+// repoName is the telemetry row's repo: paths.RepoName of the hook's checkout, or "" outside one.
+func repoName(cwd string) string {
+	if cwd == "" {
+		return ""
+	}
+	root, err := paths.RepoRoot(cwd)
+	if err != nil {
+		return ""
+	}
+	return paths.RepoName(root)
 }
 
 // detailLimit bounds an error message kept in telemetry: enough to name the cause, too short to carry a payload.

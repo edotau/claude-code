@@ -104,8 +104,9 @@ func parseFrontmatter(fm string) (memo.Frontmatter, []string) {
 	}
 	f := memo.Frontmatter{Name: scalar(top["name"]), Description: scalar(top["description"]),
 		Type: memo.NoteType(scalar(get("type"))), Repo: scalar(get("repo")), Project: scalar(get("project")),
-		Tags: list(get("tags")), Keywords: list(get("keywords")), Extra: map[string]string{}}
-	known := map[string]bool{"type": true, "repo": true, "project": true, "tags": true, "keywords": true, "about": true}
+		Tags: list(get("tags")), Keywords: list(get("keywords")), Scope: scalar(get("scope")), Extra: map[string]string{}}
+	known := map[string]bool{"type": true, "repo": true, "project": true, "tags": true, "keywords": true, "about": true,
+		"scope": true}
 	for k, v := range meta {
 		if s := scalar(v); !known[k] && s != "" {
 			f.Extra[k] = s

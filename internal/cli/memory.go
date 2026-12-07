@@ -290,16 +290,19 @@ func runMemoryIndex(ctx context.Context, args []string, streams IO) int {
 	fs := flag.NewFlagSet("memory index", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var bankDir, dbPath, format string
-	var writeFlag bool
+	var writeFlag, scopesFlag, applyFlag bool
 	var maxRows int
 	fs.StringVar(&bankDir, "bank", "", "memory notes directory")
 	fs.StringVar(&dbPath, "db", "", "memory sqlite database path")
 	fs.BoolVar(&writeFlag, "write", false, "write rendered MEMORY.md to bank directory")
+	fs.BoolVar(&scopesFlag, "scopes", false, "report Global notes that name another repo (report only)")
+	fs.BoolVar(&applyFlag, "apply", false, "with --scopes, record the proposed repo scopes")
 	fs.IntVar(&maxRows, "max-rows", 0, "maximum pointer rows in MEMORY.md (0 = all)")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code memory index [--write] [--bank <dir>] [--db <path>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code memory index [--write] [--scopes [--apply]] [--bank <dir>] [--db <path>] "+
+			"[--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -314,7 +317,80 @@ func runMemoryIndex(ctx context.Context, args []string, streams IO) int {
 		return ExitRuntime
 	}
 	defer func() { _ = store.Close() }()
+	if scopesFlag {
+		return execMemoryScopes(ctx, store, applyFlag, format, streams)
+	}
 	return execMemoryIndex(ctx, store, writeFlag, maxRows, format, streams)
+}
+
+// scopeReport is what `memory index --scopes` found: proposed repo rows, how many it wrote, notes left Global, and
+// repo names in doc_scopes that have no plans folder.
+type scopeReport struct {
+	Repo      string               `json:"repo"`
+	Proposals []bank.ScopeProposal `json:"proposals"`
+	Applied   int                  `json:"applied"`
+	Global    int                  `json:"global"`
+	Unknown   []string             `json:"unknown_repos,omitempty"`
+}
+
+// execMemoryScopes proposes repo scopes for Global notes from the known repo names; --apply records them (D1, D3).
+func execMemoryScopes(ctx context.Context, store *bank.Store, apply bool, format string, streams IO) int {
+	rep, err := buildScopeReport(ctx, store, apply)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code memory index: %v\n", err)
+		return ExitRuntime
+	}
+	if format == "json" {
+		return writeJSONExit(streams, rep)
+	}
+	docs := map[memo.DocID]bool{}
+	for _, p := range rep.Proposals {
+		docs[p.Scope.DocID] = true
+	}
+	fmt.Fprintf(streams.Out, "scopes for %s: %d proposed for %d notes, %d applied, %d notes stay Global\n",
+		rep.Repo, len(rep.Proposals), len(docs), rep.Applied, rep.Global-len(docs))
+	for _, p := range rep.Proposals {
+		fmt.Fprintf(streams.Out, "  %s -> %s (%q)\n", p.Scope.DocID, p.Scope.Value, p.Alias)
+	}
+	for _, r := range rep.Unknown {
+		fmt.Fprintf(streams.Out, "  unknown repo in doc_scopes: %s (no plans folder)\n", r)
+	}
+	if len(rep.Proposals) > 0 && !apply {
+		fmt.Fprintln(streams.Out, "record them with: claude-code memory index --scopes --apply")
+	}
+	return ExitOK
+}
+
+func buildScopeReport(ctx context.Context, store *bank.Store, apply bool) (scopeReport, error) {
+	rep := scopeReport{Repo: paths.RepoName(resolveRepoRoot(""))}
+	notes, err := store.Unscoped(ctx)
+	if err != nil {
+		return rep, err
+	}
+	known, err := paths.PlanRepos(paths.ConfigDir())
+	if err != nil {
+		return rep, fmt.Errorf("list plans folders: %w", err)
+	}
+	recorded, err := store.RepoValues(ctx)
+	if err != nil {
+		return rep, err
+	}
+	for _, r := range recorded {
+		if !slices.Contains(known, r) {
+			rep.Unknown = append(rep.Unknown, r)
+		}
+	}
+	rep.Global, rep.Proposals = len(notes), bank.ProposeScopes(notes, append(known, rep.Unknown...), rep.Repo)
+	for _, p := range rep.Proposals {
+		if !apply {
+			break
+		}
+		if err := store.SetScope(ctx, p.Scope); err != nil {
+			return rep, err
+		}
+		rep.Applied++
+	}
+	return rep, nil
 }
 
 func execMemoryIndex(

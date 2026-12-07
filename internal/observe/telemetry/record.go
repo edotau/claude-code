@@ -24,6 +24,7 @@ type Event struct {
 	Error      string                `json:"error,omitempty"`   // Sanitized diagnostic text, never credentials.
 	Detail     string                `json:"detail,omitempty"`  // A hook error's scrubbed, bounded message.
 	Session    string                `json:"session,omitempty"` // Full session id; joins a row to session.json.
+	Repo       string                `json:"repo,omitempty"`    // paths.RepoName of the hook's cwd; optional, so schema stays 1.
 	DispatchID ids.DispatchID        `json:"dispatch,omitempty"`
 	Agent      string                `json:"agent,omitempty"`
 	Runner     string                `json:"runner,omitempty"`
@@ -41,6 +42,7 @@ type HookTiming struct {
 	Error      string
 	Detail     string
 	Session    string
+	Repo       string
 }
 
 // DispatchTiming is one dispatch's observed wall time and outcome; Status uses the shared status vocabulary.
@@ -73,7 +75,7 @@ func (r *Recorder) RecordHooks(hooks []HookTiming) error {
 func hookEvent(h HookTiming) Event {
 	return Event{
 		Kind: "hook", Name: h.Module, SubKind: h.Event, ElapsedMS: h.ElapsedMS,
-		Bytes: h.BytesAdded, Overrun: h.Overrun, Error: h.Error, Detail: h.Detail, Session: h.Session,
+		Bytes: h.BytesAdded, Overrun: h.Overrun, Error: h.Error, Detail: h.Detail, Session: h.Session, Repo: h.Repo,
 	}
 }
 

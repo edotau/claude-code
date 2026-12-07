@@ -33,7 +33,7 @@ type handoffFacts struct {
 	session, task, latest          string
 	files, discoveries, done, next []string
 	commits                        []string // made since the session began, oldest first
-	branch, head, trigger          string
+	branch, head, trigger, repo    string
 	dirty                          int
 	at                             time.Time
 }
@@ -56,9 +56,13 @@ func (h *handler) writeHandoff(ctx context.Context, in event.HookInput) (string,
 	if err := fsx.WriteAtomic(path, []byte(renderHandoff(facts)), 0o600); err != nil {
 		return "", fmt.Errorf("write handoff: %w", err)
 	}
-	row, err := json.Marshal(map[string]string{
+	fields := map[string]string{
 		"at": facts.at.UTC().Format(time.RFC3339), "session": in.SessionID, "trigger": facts.trigger, "handoff": name,
-	})
+	}
+	if facts.repo != "" {
+		fields["repo"] = facts.repo
+	}
+	row, err := json.Marshal(fields)
 	if err != nil {
 		return path, err
 	}
@@ -66,7 +70,8 @@ func (h *handler) writeHandoff(ctx context.Context, in event.HookInput) (string,
 }
 
 func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handoffFacts {
-	f := handoffFacts{session: in.SessionID, at: h.opts.Now(), trigger: in.Trigger}
+	_, repo := repoOf(in.CWD)
+	f := handoffFacts{session: in.SessionID, at: h.opts.Now(), trigger: in.Trigger, repo: repo}
 	scrub := func(s string) string { return textx.Truncate(h.opts.Scrubber.String(oneLine(s)), handoffText) }
 	head := transcriptRows(headText(in.TranscriptPath, handoffHead))
 	if first := typedPrompts(head); len(first) > 0 {
@@ -106,7 +111,11 @@ func (f *handoffFacts) addTagged(tag, text string) {
 
 func renderHandoff(f handoffFacts) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "<!-- session: %s -->\n# Session %s handoff\n", f.session, f.session)
+	fmt.Fprintf(&b, "<!-- session: %s -->\n", f.session)
+	if f.repo != "" { // a comment, not frontmatter, so the handoff stays a record and out of recall
+		fmt.Fprintf(&b, "<!-- repo: %s -->\n", f.repo)
+	}
+	fmt.Fprintf(&b, "# Session %s handoff\n", f.session)
 	section := func(title string, rows []string) {
 		fmt.Fprintf(&b, "\n## %s\n", title)
 		if len(rows) == 0 {
