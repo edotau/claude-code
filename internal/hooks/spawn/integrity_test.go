@@ -88,6 +88,9 @@ func TestSpawnHandbackSchema(t *testing.T) {
 		{"prose only", "All good.\nUNFIXED: none", ""},
 		{"full object", "Done.\n" + object + "\nUNFIXED: none", ""},
 		{"brace in prose is not an object", "{not json\nUNFIXED: none", ""},
+		{"pretty-printed object", "{\n  \"status\": \"DONE\",\n  \"summary\": \"s\",\n  \"unfixed\": [],\n" +
+			"  \"changes\": [\n    {\n      \"file\": \"a.go\",\n      \"what\": \"w\"\n    }\n  ]\n}\nUNFIXED: none", ""},
+		{"quoted object before the hand-back", `{"note":"example"}` + "\n" + object + "\nUNFIXED: none", ""},
 		{"unknown status", `{"status":"FINISHED","summary":"s","unfixed":[]}` + "\nUNFIXED: none", "FINISHED"},
 		{"unknown field", `{"status":"DONE","summary":"s","unfixed":[],"files_changed":[]}` + "\nUNFIXED: none", "files_changed"},
 	}
