@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"time"
@@ -39,18 +40,27 @@ type Supervisor struct {
 	sink    Sink
 	prepare PrepareFunc
 	grace   time.Duration
+	pause   time.Duration    // first wait before a login is tried again; it doubles per try and is jittered
+	again   bool             // a one-hop standalone dispatch that fails gets its hop once more (WithRetry)
 	scrub   *redact.Scrubber // caller-supplied secrets beyond the launch environment; nil adds none
 }
 
 // New returns a supervisor writing records under dir; sink may be nil.
 func New(dir string, drivers Drivers, sink Sink) *Supervisor {
-	return &Supervisor{dir: dir, drivers: drivers, sink: sink, grace: 5 * time.Second}
+	return &Supervisor{dir: dir, drivers: drivers, sink: sink, grace: 5 * time.Second, pause: 5 * time.Second}
 }
 
 // WithPrepare returns a copy that runs fn before each hop's driver starts.
 func (s *Supervisor) WithPrepare(fn PrepareFunc) *Supervisor {
 	c := *s
 	c.prepare = fn
+	return &c
+}
+
+// WithRetry returns a copy that tries a failed one-hop dispatch once more on the same route after a cooldown.
+func (s *Supervisor) WithRetry(on bool) *Supervisor {
+	c := *s
+	c.again = on
 	return &c
 }
 
@@ -72,6 +82,7 @@ type HopTry struct {
 	Status    status.DispatchStatus `json:"status"`
 	ErrorKind status.ErrorKind      `json:"error_kind,omitempty"`
 	Error     string                `json:"error,omitempty"`
+	Usage     meter.Usage           `json:"usage,omitzero"`
 }
 
 // Result is the terminal record, the completion handed to the owner, and which hop produced them.
@@ -119,18 +130,62 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 		r.deadline = start.Add(spec.Budget.Deadline)
 	}
 	r.save()
-	var out hopOutcome
-	tries := make([]HopTry, 0, len(hops))
-	for i, hop := range hops {
-		out = r.hop(ctx, i+1, hop)
-		tries = append(tries, out.try)
-		if !out.movable(ctx) {
-			break
-		}
-	}
+	out, tries := r.walk(ctx, hops)
 	res := r.finish(ctx, out, tries, start)
 	r.collect(log.Close())
 	return res, errors.Join(r.ioErrs...)
+}
+
+// walk tries the hops in order; a standalone dispatch with one hop gets that hop once more after a cooldown.
+func (r *dispatchRun) walk(ctx context.Context, hops []route.Resolved) (hopOutcome, []HopTry) {
+	t := r.spec.Trace
+	// A stage, a step or a takeover has its own retry loop; a second one here would multiply the tries.
+	again := r.sup.again && len(hops) == 1 && t.Stage == "" && t.Step == "" && t.TakeoverOf == ""
+	var out hopOutcome
+	tries := make([]HopTry, 0, len(hops)+1)
+	for i := 0; i < len(hops) || (again && i == 1); i++ {
+		hop := hops[min(i, len(hops)-1)]
+		if i > 0 && !r.cooldown(ctx, hop, tries) {
+			break
+		}
+		out = r.hop(ctx, i+1, hop)
+		out.try.Usage = out.usage
+		tries = append(tries, out.try)
+		if (i+1 < len(hops) && !out.movable(ctx)) || (i+1 >= len(hops) && !out.repeatable(ctx)) {
+			break
+		}
+	}
+	return out, tries
+}
+
+// cooldown waits before a login that already failed in this dispatch is tried again; another login starts at once.
+func (r *dispatchRun) cooldown(ctx context.Context, next route.Resolved, tries []HopTry) bool {
+	n, last := 0, tries[len(tries)-1]
+	for _, t := range tries {
+		if t.Route.Login == next.Login {
+			n++
+		}
+	}
+	if n == 0 || r.sup.pause <= 0 {
+		return ctx.Err() == nil
+	}
+	d := r.sup.pause << min(n-1, 4)
+	if last.ErrorKind == status.ErrRateLimit {
+		d *= 6 // a rate limit clears in tens of seconds, not seconds
+	}
+	d = d/2 + rand.N(d/2+1)
+	if !r.deadline.IsZero() && time.Now().Add(d).After(r.deadline) {
+		return false // the deadline would end the retry before it starts
+	}
+	var st stream // the note goes to the event log only; it is no part of either try's output
+	r.take(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamStatus,
+		Text: fmt.Sprintf("retry after %s cooldown (%s)", d.Round(time.Second), last.ErrorKind)}, &st)
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
 }
 
 // collect keeps a non-nil record I/O error for Run's return.
@@ -147,6 +202,15 @@ func retryable(kind status.ErrorKind) bool {
 		return true
 	}
 	return false
+}
+
+// repeatable reports that the same route may run once more: a quota hold outlasts the wait, a bad request repeats.
+func (o hopOutcome) repeatable(ctx context.Context) bool {
+	if ctx.Err() != nil || o.try.Status != status.DispatchFailed || (o.limit != nil && o.limit.Budget != meter.BudgetStall) {
+		return false
+	}
+	k := o.try.ErrorKind
+	return k == status.ErrFatal || (retryable(k) && k != status.ErrQuota)
 }
 
 // movable reports that the next hop may run: idle and deadline cutoffs keep their partial work instead.

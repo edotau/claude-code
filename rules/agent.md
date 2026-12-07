@@ -45,7 +45,7 @@ and reads no credential; `Env` is launch-only and never reaches a record. `Wait`
 | `driver/codex` | codex | `cli` | Vendor CLI |
 | `driver/copilot` | copilot | `sdk` | Copilot Go SDK; no other package imports it |
 | `driver/gemini` | gemini | `cli` | `agy` CLI headless |
-| `driver/opencode` | opencode | `serve`, `cli` | Warm `opencode serve` pool (stops after 15 min with no session, restarts on the next lease; backoff after a failed spawn) with leased sessions; `opencode run` |
+| `driver/opencode` | opencode | `serve`, `cli` | Warm `opencode serve` pool (stops after 15 min with no session, restarts on the next lease; backoff after a failed spawn or a server that dies before a health check passes) with leased sessions; `opencode run` |
 | `driver/pi` | any agent | `pi` | Pi coding agent over RPC |
 | `dispatch/exec` (`NewHTTP`) | any agent | `http` | One streaming request to the loopback proxy; no vendor CLI |
 
@@ -73,6 +73,14 @@ Credential values are never written. `owner` is the host session that started th
 and `description` is the task's first line, scrubbed and cut to 96 characters: the two fields a view needs to place a
 dispatch under its session and name it.
 
+`claude-code agents dispatch` tries a failed dispatch once more (`exec.Supervisor.WithRetry`): on the plan's next
+hop when `--fallback` planned one, else on the same route after a cooldown (5 s, six times that after a rate limit,
+jittered; a login already tried in this dispatch is never hit again at once). A canceled dispatch, a budget cutoff
+other than a stall, a `quota`, `usage`, `schema` or `context` failure and `--fallback none` get no second try, and
+callers with their own retry loop (review, workflow stages, takeover) leave it off. The record's `plan.hops` lists
+every try, `usage` sums them, `answered_usage` holds the last try alone, and `agents result` prints one `try N` line
+each.
+
 ## Mods and the dispatch band (`mods/`)
 
 `mods/` is one Claude Code plugin, `harness-mods` (`mods/.claude-plugin/plugin.json`, `mods/hooks/register.tsx`).
@@ -92,9 +100,13 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   dispatch was started. Rows are newest first, at most 8, then `… <n> more`; a `/dispatch` spawn the tree does not list
   yet comes first, with no age. When the read fails the band shows `dispatch: could not read the tree: <reason>`.
 - **Row:** `● <roster agent> <served model id>: <task> <age>`, for example
-  `● opencode databricks-claude-sonnet-5-5: Goal: the rewrite hook ... 3m05s`. The model is the route's `served` id
-  (the id the provider serves it under, so the provider shows), the task is the record's `description` clipped to 80
-  characters, and the age since the record's `time` reads `42s`, `3m05s` or `1h02m`.
+  `● opencode databricks-claude-sonnet-5-5: Goal: the rewrite hook raises… 3m05s`. The roster agent and the model
+  identify the row: the model is the route's `served` id (the id the provider serves it under, so the provider
+  shows). The task is only a clip of the record's `description`, 32 characters, enough to tell two rows apart; the
+  age since the record's `time` reads `42s`, `3m05s` or `1h02m`.
+- **Agent tool labels:** the host already shows the roster agent type, so a subagent's `description` is the served
+  model id and a few words (`databricks-claude-opus-5-5: proxy cooldowns`), never the agent name again or the
+  whole task.
 
 ## Commands
 

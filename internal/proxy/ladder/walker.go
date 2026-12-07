@@ -7,12 +7,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/core/meter"
-	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/proxy/dialect"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
@@ -23,6 +23,7 @@ const (
 	maxBufferedBody = 64 << 20
 	unservedHold    = 24 * time.Hour
 	reasonRefused   = "refused"
+	reasonCooldown  = "cooldown"
 )
 
 // Sender reaches one target; *upstream.Caller satisfies it.
@@ -42,12 +43,14 @@ type QuotaRecorder interface {
 	Record429(login route.LoginID, model route.ModelID, headers http.Header, now time.Time) error
 	RecordQuotaExhausted(login route.LoginID, model route.ModelID, reset, now time.Time) error
 	RecordHeaders(login route.LoginID, model route.ModelID, headers http.Header, now time.Time) error
+	RecordFailure(login route.LoginID, model route.ModelID, retryAfter time.Duration, now time.Time) error
+	RecordAuthFailure(login route.LoginID, now time.Time) error
+	RecordSuccess(login route.LoginID, model route.ModelID, now time.Time) error
 }
 
 // StateRecorder is the subset of *inventory.StateStore the walker writes.
 type StateRecorder interface {
 	MarkModelCooldown(login route.LoginID, model route.ModelID, statusCode int, reason string, until time.Time) error
-	Update(login route.LoginID, fn func(*reach.LoginState)) error
 }
 
 // Config wires a Walker; Codecs and Sender are required, the recorders are optional.
@@ -146,6 +149,7 @@ func (w *Walker) Serve(ctx context.Context, call Call, rw http.ResponseWriter) R
 	}
 	res.Err = w.walk(ctx, call, src, out, &res)
 	if res.Err != nil && !out.wrote {
+		setRetryAfter(out, w.RetryAfter(call.Plan.Hops, res.Err))
 		writeError(out, call.Wire, res.Err)
 	}
 	return w.settle(ctx, call, res, out, start)
@@ -158,22 +162,88 @@ func (w *Walker) walk(ctx context.Context, call Call, src dialect.Codec, out *cl
 	}
 	reminted := map[route.LoginID]bool{}
 	var last *upstream.CallError
-	for i := 0; i < len(hops) && len(res.Tries) < w.cfg.MaxTries; i++ {
+	sent := 0
+	for i := 0; i < len(hops) && sent < w.cfg.MaxTries; i++ {
 		hop := hops[i]
+		if w.skipHeld(hop.Route, res) {
+			continue
+		}
+		sent++
 		last = w.attempt(ctx, call, src, hop.Route, out, res)
 		if last == nil {
 			served := hop.Route
 			res.Served = &served
+			if w.cfg.Quota != nil {
+				w.report(w.cfg.Quota.RecordSuccess(served.Login, served.Model, w.cfg.Now()))
+			}
 			return nil
 		}
 		switch w.after(ctx, hop.Route, last, out, reminted) {
 		case stepReplay:
 			i--
+			sent--
 		case stepStop:
 			return last
 		}
 	}
+	if sent == 0 {
+		return &upstream.CallError{Kind: upstream.ErrUpstream, Reason: reasonCooldown, StatusCode: http.StatusServiceUnavailable}
+	}
 	return last
+}
+
+// skipHeld records a hop held since the plan was made (often by an earlier hop of this call) as skipped, unsent.
+func (w *Walker) skipHeld(t route.Resolved, res *Result) bool {
+	if w.cfg.Quota == nil {
+		return false
+	}
+	ok, until := w.cfg.Quota.Available(t.Login, t.Model, w.cfg.Now())
+	if ok {
+		return false
+	}
+	res.Tries = append(res.Tries, meter.TrySummary{
+		Hop: len(res.Tries) + 1, Provider: string(t.Provider), Profile: string(t.Profile),
+		Model: string(t.Model), Wire: string(t.Wire), Error: "skipped: held until " + until.UTC().Format(time.RFC3339),
+	})
+	return true
+}
+
+// RetryAfter is how long a client should wait: the upstream's Retry-After, else the soonest end when every hop is held.
+func (w *Walker) RetryAfter(hops []route.Hop, ce *upstream.CallError) time.Duration {
+	wait := time.Duration(0)
+	if ce != nil {
+		wait = ce.RetryAfter
+	}
+	if w.cfg.Quota == nil || len(hops) == 0 {
+		return wait
+	}
+	now := w.cfg.Now()
+	var soonest time.Time
+	for _, h := range hops {
+		ok, until := w.cfg.Quota.Available(h.Route.Login, h.Route.Model, now)
+		if ok {
+			return wait
+		}
+		if soonest.IsZero() || until.Before(soonest) {
+			soonest = until
+		}
+	}
+	return max(wait, soonest.Sub(now))
+}
+
+// HeldRoutes lists the plan's quota-skipped routes as hops, so a plan with none admitted still names its holds.
+func HeldRoutes(plan route.RoutePlan) []route.Hop {
+	var hops []route.Hop
+	for _, sk := range plan.Skipped {
+		if sk.Gate != "quota" || !sk.Route.Valid() {
+			continue
+		}
+		hop := route.Hop{Route: route.Resolved{Login: sk.Route.Login(), Model: sk.Route.Model()}}
+		if !slices.ContainsFunc(hops, func(h route.Hop) bool { return h.Route == hop.Route }) {
+			hops = append(hops, hop)
+		}
+	}
+	return hops
 }
 
 type step int
@@ -360,17 +430,12 @@ func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) {
 	if w.cfg.State == nil || ce.StatusCode == 0 {
 		return
 	}
-	switch ce.Kind {
-	case upstream.ErrUnserved:
+	if ce.Kind == upstream.ErrUnserved {
 		w.report(w.cfg.State.MarkModelCooldown(t.Login, t.Model, ce.StatusCode, ce.Reason, now.Add(unservedHold)))
-	case upstream.ErrAuth:
-		w.report(w.cfg.State.Update(t.Login, func(st *reach.LoginState) {
-			st.Health, st.UpdatedAt = reach.HealthError, now.UTC()
-		}))
 	}
 }
 
-// noteQuota holds the login on a plain 429, the model on a per-minute-token 429 or a quota denial.
+// noteQuota holds the login on a plain 429, a transport failure or a 401/403; the model on the rest of the hold class.
 func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Time) {
 	switch ce.Kind {
 	case upstream.ErrRateLimit:
@@ -381,6 +446,21 @@ func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Ti
 		w.report(w.cfg.Quota.Record429(t.Login, model, ce.Header, now))
 	case upstream.ErrQuota:
 		w.report(w.cfg.Quota.RecordQuotaExhausted(t.Login, t.Model, now.Add(ce.RetryAfter), now))
+	case upstream.ErrUpstream, upstream.ErrTimeout:
+		// A codec or size failure is ours, not the upstream's; it earns no hold.
+		if ce.Kind == upstream.ErrUpstream && ce.StatusCode < 500 && ce.Reason != upstream.ReasonTransport {
+			return
+		}
+		// A refused dial or TLS failure is the login's host; an answered 5xx or a slow reply is the model's.
+		model := t.Model
+		if ce.StatusCode == 0 && ce.Reason == upstream.ReasonTransport && ce.Kind == upstream.ErrUpstream {
+			model = ""
+		}
+		w.report(w.cfg.Quota.RecordFailure(t.Login, model, ce.RetryAfter, now))
+	case upstream.ErrAuth:
+		if ce.StatusCode == http.StatusUnauthorized || ce.StatusCode == http.StatusForbidden {
+			w.report(w.cfg.Quota.RecordAuthFailure(t.Login, now))
+		}
 	}
 }
 

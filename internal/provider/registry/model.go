@@ -172,6 +172,15 @@ func (r *Registry) AllProfiles(provider route.ProviderID) []ProfileSpec {
 	return out
 }
 
+// Accounts is AllProfiles, or the provider's own implicit account when it has no profile rows.
+func (r *Registry) Accounts(provider route.ProviderID) []ProfileSpec {
+	spec, ok := r.providers[provider]
+	if ok && len(spec.Profiles) == 0 {
+		return []ProfileSpec{spec.SelfProfile()}
+	}
+	return r.AllProfiles(provider)
+}
+
 // DatabricksProfiles returns the enabled Databricks profiles in the registry, whatever they are named.
 func (r *Registry) DatabricksProfiles() []ProfileSpec {
 	spec, ok := r.providers[route.ProviderDatabricks]

@@ -5,7 +5,7 @@ scope: global
 # Standing Requirements
 
 The owner's standing rulings for the rebuild, one line each. The cited section holds the full wording; a change is
-made there first. Sources: `plans/claude-code/2026-12-04-rulings.md` (R),
+made there first. Sources: `plans/claude-code/archive/2026-12-04-rulings.md` (R),
 `plans/claude-code/2026-12-04-decisions.md` (D) and `CLAUDE.md` (C).
 
 1. **Greenfield:** write every file from an empty directory; old Go code is reference only (R §Scope and method; C 1).

@@ -621,6 +621,7 @@ func execDispatch(
 		role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
 		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID),
 		timeout: df.timeout, tools: df.tools,
+		retry: preview.Plan.Request.Overlay.Fallback != route.FallbackNone,
 	})
 	if runErr != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", runErr)
@@ -642,8 +643,12 @@ func execDispatch(
 		return code
 	}
 	c := res.Completion
-	fmt.Fprintf(streams.Out, "dispatch: %s  status: %s  hop: %d of %d%s\n",
-		res.Record.ID, c.Status, res.Hop, len(preview.Plan.Hops), exposureNote(res.Record.Route))
+	retried := ""
+	if len(res.Tries) > len(preview.Plan.Hops) {
+		retried = "  retried: same route after a cooldown"
+	}
+	fmt.Fprintf(streams.Out, "dispatch: %s  status: %s  hop: %d of %d%s%s\n", res.Record.ID, c.Status, res.Hop,
+		max(len(preview.Plan.Hops), len(res.Tries)), retried, exposureNote(res.Record.Route))
 	if c.Error != "" {
 		writeLine(streams.Out, textx.WrapIndent(fmt.Sprintf("error (%s): %s", c.ErrorKind, c.Error), 80, 2))
 	}

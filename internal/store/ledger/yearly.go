@@ -2,8 +2,10 @@ package ledger
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -32,7 +34,15 @@ func (s *Store) logFiles() []logFile {
 	files := []logFile{{path: s.logPath, source: LedgerCursorSource}}
 	ext := filepath.Ext(s.logPath)
 	stem := strings.TrimSuffix(s.logPath, ext)
-	yearly, _ := filepath.Glob(stem + "-[0-9][0-9][0-9][0-9]" + ext)
+	// The directory is read, not globbed: a path holding "[" or "*" would never match its own pattern.
+	entries, _ := os.ReadDir(filepath.Dir(s.logPath))
+	var yearly []string
+	for _, e := range entries {
+		year, isYearly := strings.CutPrefix(strings.TrimSuffix(e.Name(), ext), filepath.Base(stem)+"-")
+		if _, err := strconv.Atoi(year); isYearly && err == nil && len(year) == 4 && strings.HasSuffix(e.Name(), ext) {
+			yearly = append(yearly, filepath.Join(filepath.Dir(s.logPath), e.Name()))
+		}
+	}
 	slices.Sort(yearly)
 	for _, path := range yearly {
 		files = append(files, logFile{path: path, source: LedgerCursorSource + ":" + filepath.Base(path)})

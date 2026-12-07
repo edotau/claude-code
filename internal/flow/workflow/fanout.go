@@ -277,9 +277,10 @@ func workerOutput(report RunReport) any {
 
 func (r *execution) sliceAgent(ctx context.Context, st skilldoc.Stage, item Slice) StageReport {
 	var result StageReport
-	for attempt := 0; attempt <= max(0, st.OnFail.Retry); attempt++ {
+	retries := r.retryLimit(st)
+	for attempt := 0; ; attempt++ {
 		result = r.agent(ctx, st, &item)
-		if retryFinished(result, ctx) {
+		if attempt >= retries || retryFinished(result, ctx) || !r.cooldown(ctx, item.Key, attempt) {
 			break
 		}
 	}

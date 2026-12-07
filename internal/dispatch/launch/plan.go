@@ -201,10 +201,7 @@ func profileMatches(
 			matches = append(matches, spec.ID)
 			continue
 		}
-		profiles := reg.AllProfiles(spec.ID)
-		if len(profiles) == 0 {
-			profiles = []registry.ProfileSpec{spec.SelfProfile()}
-		}
+		profiles := reg.Accounts(spec.ID)
 		for _, p := range profiles {
 			names = append(names, string(spec.ID)+"·"+string(p.ID))
 		}

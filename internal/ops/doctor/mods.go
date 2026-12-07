@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -111,8 +112,10 @@ func modsTool(ctx context.Context, dir, name string, args []string, after string
 		}
 		text, _, _ = strings.Cut(rest, "Plugin directory checks") // the submission notes below are not load errors
 	}
-	if bad := firstBad(text, after == ""); bad != "" || (after == "" && (err != nil || res.ExitCode != 0)) {
-		return finding(StatusFail, label+" reports a problem", bad, "")
+	// Under a heading the exit code also counts the notes cut above, so only a killed or canceled run fails there.
+	died := res.ExitCode < 0 || ctx.Err() != nil
+	if bad := firstBad(text, after == ""); bad != "" || died || (after == "" && (err != nil || res.ExitCode != 0)) {
+		return finding(StatusFail, label+" reports a problem", cmp.Or(bad, fmt.Sprint(err)), "")
 	}
 	return finding(StatusOK, label+": clean", "", "")
 }

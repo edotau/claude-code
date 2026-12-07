@@ -88,9 +88,9 @@ func (r *dispatchRun) save() {
 
 // markStarted rewrites the running record with the hop that started and, for a serve run, its lease path.
 func (r *dispatchRun) markStarted(hop route.Resolved, h subagents.SessionHandle) {
-	r.rec.Route = hop
+	r.rec.Route, r.rec.Serve = hop, nil // an earlier hop's lease does not describe this one
 	if l, ok := h.(interface{ ServeLease() (servers.Lease, bool) }); ok {
-		lease, _ := l.ServeLease()
+		lease, _ := l.ServeLease() // the flag says warm; a cold lease is recorded too, with path "cold"
 		r.rec.Serve = &lease
 	}
 	r.save()
@@ -208,6 +208,12 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	t := out.try
 	rec.Route, rec.Status, rec.ErrorKind, rec.Error = t.Route, t.Status, t.ErrorKind, t.Error
 	rec.FailKind, rec.Limit, rec.Usage = failKind(t.Status, t.ErrorKind), out.limit, out.usage
+	if len(tries) > 1 { // the record holds what every try used; the answering try's own totals stay beside it
+		rec.Usage, rec.Answered = meter.Usage{}, out.usage
+		for _, try := range tries {
+			rec.Usage = rec.Usage.Add(try.Usage)
+		}
+	}
 	rec.PartialOutput, rec.DurationMS = out.partial, time.Since(start).Milliseconds()
 	if out.session != "" {
 		rec.SessionID = out.session

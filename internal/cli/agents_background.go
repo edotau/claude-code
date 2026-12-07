@@ -41,6 +41,7 @@ type dispatchRun struct {
 	timeout      time.Duration
 	tools        bool
 	outputSchema []byte
+	retry        bool // a failed one-hop dispatch runs once more after a cooldown; callers with their own loop leave it off
 }
 
 func runDispatch(ctx context.Context, reg *drivers.Registry, run dispatchRun) (dispatchexec.Result, error) {
@@ -68,7 +69,7 @@ func runDispatch(ctx context.Context, reg *drivers.Registry, run dispatchRun) (d
 		OutputSchema: run.outputSchema,
 		Budget:       meter.BudgetSpec{Deadline: run.timeout},
 	}
-	return dispatchexec.New(dispatchDir(), reg, nil).WithPrepare(prepareDispatchHop).Run(ctx, spec, hops)
+	return dispatchexec.New(dispatchDir(), reg, nil).WithPrepare(prepareDispatchHop).WithRetry(run.retry).Run(ctx, spec, hops)
 }
 
 // hostSessionEnv is the variable Claude Code gives its tool processes: the session a dispatch is started from.

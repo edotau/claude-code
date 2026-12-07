@@ -33,6 +33,7 @@ const TREE_SCHEMAS = [1] as const
 const BAND_KEY = 'dispatch-spawn'
 const POLL_MS = 5_000
 const MAX_ROWS = 8
+const TASK_CLIP = 32
 const VALUE_FLAGS: readonly string[] = ['--agent', '--tier', '--ability', '--workdir', '--effort']
 const TERMINAL: readonly string[] = ['ok', 'failed', 'canceled', 'lost']
 
@@ -128,8 +129,11 @@ const apply = (t: Tracked, e: DispatchEvent): void => {
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
 // The one label form: the roster agent, then the model id, a colon and what the dispatch is doing.
-export const label = (agent: string, model: string, what: string): string =>
-  `${agent || '?'} ${model || '?'}: ${clip(what.replace(/\s+/g, ' ').trim(), 80)}`
+// The roster agent and the served model id identify a row; the task is a short clip, enough to tell two rows apart.
+export const label = (agent: string, model: string, what: string): string => {
+  const task = clip(what.replace(/\s+/g, ' ').trim(), TASK_CLIP)
+  return `${agent || '?'} ${model || '?'}${task !== '' ? `: ${task}` : ''}`
+}
 
 export const describe = (t: Tracked): string => {
   const out = t.tokensOut > 0 ? ` ${t.tokensOut} out` : ''
@@ -195,15 +199,20 @@ export const bandLines = (
   session: string,
   mine: ReadonlySet<string>,
   now: number,
+  fresh: readonly string[] = [],
 ): readonly string[] => {
   const live = rows
     .filter(r => r.status === 'running' && (mine.has(r.id) || (session !== '' && r.owner === session)))
     .sort((a, b) => b.startedAt - a.startedAt)
-  const lines = live.slice(0, MAX_ROWS).map(r => {
-    const age = r.startedAt > 0 ? ` ${formatAge(now - r.startedAt)}` : ''
-    return `● ${label(r.agent, r.model, r.description || r.id)}${age}`
-  })
-  return live.length > MAX_ROWS ? [...lines, `… ${live.length - MAX_ROWS} more`] : lines
+  // One cap over both sources, counted in dispatches: `fresh` rows are spawns the tree does not list yet.
+  const all = [
+    ...fresh,
+    ...live.map(r => {
+      const age = r.startedAt > 0 ? ` ${formatAge(now - r.startedAt)}` : ''
+      return `● ${label(r.agent, r.model, r.description || r.id)}${age}`
+    }),
+  ]
+  return all.length > MAX_ROWS ? [...all.slice(0, MAX_ROWS), `… ${all.length - MAX_ROWS} more`] : all
 }
 
 // The CLI filters to this session's running rows, so the band reads a small document; with no session it reads
@@ -232,12 +241,11 @@ const dispatchSpawn: Mod = host => {
     const mine = new Set([...tracked.values()].map(t => t.id).filter(id => id !== ''))
     const listed = new Set(rows.map(r => r.id))
     const fresh = [...tracked.values()].filter(t => !TERMINAL.includes(t.status) && !listed.has(t.id))
-    const all = [
-      ...fresh.map(t => `● ${label(t.agent, t.model, t.lastText || t.task)}`),
-      ...(failure !== '' ? [readFailure(failure)] : bandLines(rows, session, mine, Date.now())),
-    ]
-    // One cap for both sources: several spawns between two polls must not grow the band past MAX_ROWS.
-    const lines = all.length > MAX_ROWS + 1 ? [...all.slice(0, MAX_ROWS), `… ${all.length - MAX_ROWS} more`] : all
+    const spawned = fresh.map(t => `● ${label(t.agent, t.model, t.lastText || t.task)}`)
+    const lines =
+      failure !== ''
+        ? [...spawned.slice(0, MAX_ROWS), readFailure(failure)]
+        : bandLines(rows, session, mine, Date.now(), spawned)
     host.ui.setBand(BAND_KEY, lines.length > 0 ? lines : null)
   }
 

@@ -102,6 +102,16 @@ keeps only those backed by login state (`state/providers/login-state.json`) and 
 (`state/providers/served-cache.json`, 24 h TTL). A missing cell carries an `UnavailableReason`. Observed holds live in
 `state/providers/quota.json` (`routing/quota`); per-login concurrency slots in `routing/slots` (default cap 24).
 
+**Cooldowns.** Every hold ends by itself, and `pick` reports it as a `quota` skip. The proxy walker
+(`internal/proxy/ladder`) writes all of them into `quota.json`: `rate_limit` (429, or 503/529 with Retry-After: the
+Retry-After value, else 1 min; login-wide, model for a per-minute-token 429), `quota` (the provider's reset, else
+30 min; model), `failure` (5xx, timeout or transport error: 2 s doubling per consecutive failure up to 2 min, jittered,
+or longer when Retry-After says so; model, login-wide for a refused dial), and `auth` (401/403: 5 min, login-wide).
+A success on the key clears `failure` and `auth`. Retry-After is clamped to 24 h. The walker checks holds again
+before each hop and records a held hop as skipped without sending it. When it sends nothing, or the planner admits no
+hop, it answers 503 with `Retry-After` set to the soonest hold end. A `login-state.json` `error` health mark expires
+after `reach.CondemnHold` (10 min). `unserved` model marks there last 24 h.
+
 Each cached listing is stored per login with the workspace `host` it was read from (`inventory.ServedEntry.Host`),
 so a model row is keyed by provider, profile, host and model id. `claude-code gateway models` prints those rows
 (`schema` 1: `provider`, `profile`, `host`, `model_id`, `served`, `wire`, `ready`, `state`, `fresh`), and

@@ -11,7 +11,7 @@ type Sink interface {
 	AppendAndIndex(ctx context.Context, row meter.UsageRow) error
 }
 
-// Settler stamps a row's cost once, at settlement; a row it cannot price is written as is, so pricing never stops a call.
+// Settler stamps a row's cost once, at settlement; a row it cannot price is written as is: pricing stops no call.
 type Settler struct {
 	Next  Sink
 	Table *Table

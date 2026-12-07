@@ -79,11 +79,12 @@ func parseUsageLimit(raw string, dim usage.GroupDimension) (*meter.Limit, error)
 	budget := meter.Budget(name)
 	n, err := strconv.ParseFloat(val, 64)
 	known := budget == meter.BudgetTokens || budget == meter.BudgetOutput || budget == meter.BudgetSpend
-	if !ok || err != nil || n <= 0 || !known {
-		return nil, fmt.Errorf("invalid --limit %q (want tokens=N, output=N or spend=USD)", raw)
-	}
 	if budget == meter.BudgetSpend {
 		n *= float64(meter.MicrosPerUSD)
+	}
+	// The ceiling is whole units: a fraction below one, NaN, an infinity or a value past int64 names no limit.
+	if !ok || err != nil || !known || !(n >= 1 && n < 1<<62) {
+		return nil, fmt.Errorf("invalid --limit %q (want tokens=N, output=N or spend=USD)", raw)
 	}
 	return &meter.Limit{Name: "usage --limit", Budget: budget, Scope: usage.ScopeOf(dim), Ceiling: int64(n),
 		Action: meter.ActionReport}, nil
