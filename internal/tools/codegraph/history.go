@@ -23,14 +23,19 @@ const (
 
 // syncHistory is step 7; a repository without commits or without git records an empty head and no error.
 func (idx *Index) syncHistory(ctx context.Context, opts SyncOptions, report *SyncReport) {
+	// The two reads are independent git processes, so they run side by side: every graph query waits on both.
+	dirty, statusDone := false, make(chan struct{})
+	go func() {
+		defer close(statusDone)
+		if status, err := proc.Git(ctx, idx.root, "--no-optional-locks", "status", "--porcelain"); err == nil {
+			dirty = status != ""
+		}
+	}()
 	head, err := proc.Git(ctx, idx.root, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		head = ""
 	}
-	dirty := false
-	if status, err := proc.Git(ctx, idx.root, "--no-optional-locks", "status", "--porcelain"); err == nil {
-		dirty = status != ""
-	}
+	<-statusDone
 	values := map[string]string{metaHead: head, metaDirty: strconv.Itoa(boolInt(dirty))}
 	if err := writeMeta(ctx, idx.db, values); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("history: %v", err))

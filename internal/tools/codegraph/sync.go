@@ -274,6 +274,10 @@ func (idx *Index) applySyntax(ctx context.Context, tx *sql.Tx, plan syncPlan, sc
 			return err
 		}
 	}
+	// Nothing listed is stale and nothing indexed vanished: the index already holds this tree, tidied by its last write.
+	if !plan.full && len(scans) == 0 && !plan.vanished() {
+		return writeSyncMeta(ctx, tx, idx.root, plan)
+	}
 	w, err := newWriter(ctx, tx)
 	if err != nil {
 		return err
@@ -298,6 +302,20 @@ func (idx *Index) applySyntax(ctx context.Context, tx *sql.Tx, plan syncPlan, sc
 		return err
 	}
 	return writeSyncMeta(ctx, tx, idx.root, plan)
+}
+
+// vanished reports a stamped file the listing no longer has: its rows are still to be deleted.
+func (p syncPlan) vanished() bool {
+	listed := make(map[string]bool, len(p.listed))
+	for _, rel := range p.listed {
+		listed[rel] = true
+	}
+	for rel := range p.stamps {
+		if !listed[rel] {
+			return true
+		}
+	}
+	return false
 }
 
 // touchScans refreshes the stamps of files whose content hash still matches and returns the scans to re-parse.

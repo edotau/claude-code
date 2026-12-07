@@ -294,13 +294,14 @@ func buildWhere(f Filter) (string, []any) {
 		clauses []string
 		args    []any
 	)
+	// day is the UTC date of ts (rowArgs) and the only indexed time column: its bound turns a full scan into a range.
 	if !f.Since.IsZero() {
-		clauses = append(clauses, "ts >= ?")
-		args = append(args, formatTS(f.Since))
+		clauses = append(clauses, "day >= ?", "ts >= ?")
+		args = append(args, f.Since.UTC().Format(meter.DayLayout), formatTS(f.Since))
 	}
 	if !f.Until.IsZero() {
-		clauses = append(clauses, "ts <= ?")
-		args = append(args, formatTS(f.Until))
+		clauses = append(clauses, "day <= ?", "ts <= ?")
+		args = append(args, f.Until.UTC().Format(meter.DayLayout), formatTS(f.Until))
 	}
 	clauses, args = appendEq(clauses, args, "agent", f.Agent)
 	clauses, args = appendEq(clauses, args, "provider", f.Provider)
