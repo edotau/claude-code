@@ -59,10 +59,5 @@ func (r Resolved) DisplayModel() string {
 	if m == "" || r.Provider != ProviderDatabricks || strings.HasPrefix(m, "databricks-") {
 		return m
 	}
-	for _, fam := range []string{"claude-", "gpt-", "gemini-", "kimi-", "glm-"} {
-		if strings.HasPrefix(m, fam) {
-			return "databricks-" + m
-		}
-	}
-	return m
+	return "databricks-" + m
 }

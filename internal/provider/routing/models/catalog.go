@@ -15,7 +15,7 @@ import (
 type ModelMeta struct {
 	ID            route.ModelID      `json:"id"`
 	Family        string             `json:"family"`
-	Tier          route.Tier         `json:"tier"`
+	Tier          route.Tier         `json:"tier"` // empty: a facts-only row that no tier ask ever selects
 	Wire          route.Wire         `json:"wire"`
 	ContextWindow int                `json:"context_window,omitempty"`
 	MaxOutput     int                `json:"max_output,omitempty"`
@@ -112,7 +112,7 @@ func validateMeta(row ModelMeta) error {
 	default:
 		return fmt.Errorf("model %q: unknown family %q", row.ID, row.Family)
 	}
-	if !row.Tier.Valid() || !row.Wire.Valid() {
+	if (row.Tier != "" && !row.Tier.Valid()) || !row.Wire.Valid() {
 		return fmt.Errorf("model %q: invalid tier %q or wire %q", row.ID, row.Tier, row.Wire)
 	}
 	if !row.Thinking.Valid() {
