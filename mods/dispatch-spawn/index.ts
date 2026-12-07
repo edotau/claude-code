@@ -10,6 +10,11 @@
 // started (this command, a roster agent, a Bash call), read from
 // `claude-code agents dashboard --tree --status running --owner <session> --format json`. A row is
 // `● <roster agent> <model id>: <task> <age>`. The end of a `/dispatch` run is announced with a notice.
+//
+// A dispatch an engine subagent started is drawn in that subagent's own agent row instead, as the row's body
+// `<roster agent> <model id>: <task> <age>`, and is left out of the band. The link is the subagent's Bash call:
+// its `agentId`, the dispatch ids its commands and a `--background` launch print, and else the running record
+// whose `time` is nearest the call, with the same `--agent` and a `description` found in the call's brief.
 
 import {
   arr,
@@ -25,6 +30,7 @@ import {
   type JsonObject,
   type Mod,
   type Result,
+  type CallWatcher,
   type StreamHandle,
 } from '../shared/host'
 
@@ -36,6 +42,14 @@ const MAX_ROWS = 8
 const TASK_CLIP = 32
 const VALUE_FLAGS: readonly string[] = ['--agent', '--tier', '--ability', '--workdir', '--effort']
 const TERMINAL: readonly string[] = ['ok', 'failed', 'canceled', 'lost']
+const AGENT_ENDED: readonly string[] = ['completed', 'failed', 'killed']
+const DISPATCH_ID = /\b\d{8}T\d{6}\.\d{3}-[a-z0-9]+\b/g
+const DISPATCH_CALL = /\bagents\s+dispatch\b/
+const NAMING_CALL = /\bagents\s+(?:wait|result)\b/
+// A record may be written a little before the engine raises the call, and a slow launch writes it late.
+const CLAIM_EARLY_MS = 2_000
+const CLAIM_LATE_MS = 120_000
+const CLAIM_TTL_MS = 30 * 60_000
 
 export type SpawnRequest = {
   readonly flags: readonly string[]
@@ -192,25 +206,30 @@ export const formatAge = (ms: number): string => {
   return m < 60 ? `${m}m${String(s % 60).padStart(2, '0')}s` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`
 }
 
-// The band: the running dispatches this session owns or started here, newest first, capped at MAX_ROWS.
-// `now` is explicit so the same rows always render the same text.
+// One dispatch row's text after the bullet: the label and the age since the record's `time`.
+export const rowText = (r: TreeRow, now: number): string => {
+  const age = r.startedAt > 0 ? ` ${formatAge(now - r.startedAt)}` : ''
+  return `${label(r.agent, r.model, r.description || r.id)}${age}`
+}
+
+// The band: the running dispatches this session owns or started here, newest first, capped at MAX_ROWS; one an
+// engine agent's row already shows (`shown`) is left out. `now` is explicit so the same rows render the same text.
 export const bandLines = (
   rows: readonly TreeRow[],
   session: string,
   mine: ReadonlySet<string>,
   now: number,
   fresh: readonly string[] = [],
+  shown: ReadonlySet<string> = new Set(),
 ): readonly string[] => {
   const live = rows
-    .filter(r => r.status === 'running' && (mine.has(r.id) || (session !== '' && r.owner === session)))
+    .filter(r => r.status === 'running' && !shown.has(r.id))
+    .filter(r => mine.has(r.id) || (session !== '' && r.owner === session))
     .sort((a, b) => b.startedAt - a.startedAt)
   // One cap over both sources, counted in dispatches: `fresh` rows are spawns the tree does not list yet.
   const all = [
     ...fresh,
-    ...live.map(r => {
-      const age = r.startedAt > 0 ? ` ${formatAge(now - r.startedAt)}` : ''
-      return `● ${label(r.agent, r.model, r.description || r.id)}${age}`
-    }),
+    ...live.map(r => `● ${rowText(r, now)}`),
   ]
   return all.length > MAX_ROWS ? [...all.slice(0, MAX_ROWS), `… ${all.length - MAX_ROWS} more`] : all
 }
@@ -224,8 +243,147 @@ export const readRows = async (host: Host, session: string): Promise<Result<read
   return doc.ok ? { ok: true, value: rowsOf(doc.value) } : doc
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Engine agent rows
+
+// One engine agent's `agents dispatch` Bash call that no record is tied to yet; `text` is the command, whitespace
+// folded, so a heredoc brief can be searched for the record's description.
+export type Claim = {
+  readonly agentId: string
+  readonly at: number
+  readonly agent: string
+  readonly text: string
+  open: boolean
+}
+
+const squash = (text: string): string => text.replace(/\s+/g, ' ').trim()
+
+export const idsIn = (text: string): readonly string[] => [...new Set(text.match(DISPATCH_ID) ?? [])]
+
+export const claimOf = (agentId: string, command: string, at: number): Claim => ({
+  agentId,
+  at,
+  agent: /--agent[=\s]+([A-Za-z0-9_-]+)/.exec(command)?.[1] ?? '',
+  text: squash(command),
+  open: true,
+})
+
+// How far a running record is from a claim, or null when it cannot be the claim's: another agent, or outside the
+// time window. A description missing from the brief (a `--brief <file>` call) ranks after every one found.
+export const distance = (claim: Claim, row: TreeRow): number | null => {
+  if (claim.agent !== '' && row.agent !== '' && claim.agent !== row.agent) return null
+  if (row.startedAt === 0 || row.startedAt < claim.at - CLAIM_EARLY_MS || row.startedAt > claim.at + CLAIM_LATE_MS) {
+    return null
+  }
+  const description = squash(row.description).replace(/…$/, '')
+  const found = description === '' || claim.text.includes(description)
+  return Math.abs(row.startedAt - claim.at) + (found ? 0 : CLAIM_EARLY_MS + CLAIM_LATE_MS)
+}
+
+// Ties records to engine agents: a link stands while its dispatch runs, and each open claim takes at most one
+// unlinked running record, nearest first. Returns the links and the claims that took one.
+export const link = (
+  rows: readonly TreeRow[],
+  claims: readonly Claim[],
+  bound: ReadonlyMap<string, string>,
+): { readonly bound: ReadonlyMap<string, string>; readonly taken: ReadonlySet<Claim> } => {
+  const running = rows.filter(r => r.status === 'running')
+  const ids = new Set(running.map(r => r.id))
+  const next = new Map([...bound].filter(([id]) => ids.has(id)))
+  const pairs: { readonly claim: Claim; readonly id: string; readonly d: number }[] = []
+  for (const claim of claims) {
+    if (!claim.open) continue
+    for (const row of running) {
+      const d = next.has(row.id) ? null : distance(claim, row)
+      if (d !== null) pairs.push({ claim, id: row.id, d })
+    }
+  }
+  const taken = new Set<Claim>()
+  for (const p of pairs.sort((a, b) => a.d - b.d)) {
+    if (taken.has(p.claim) || next.has(p.id)) continue
+    taken.add(p.claim)
+    next.set(p.id, p.claim.agentId)
+  }
+  return { bound: next, taken }
+}
+
+// The body each live engine agent's row shows: its newest running dispatch, then how many more it runs.
+export const agentBodies = (
+  rows: readonly TreeRow[],
+  bound: ReadonlyMap<string, string>,
+  live: ReadonlySet<string>,
+  now: number,
+): Readonly<Record<string, string>> => {
+  const by = new Map<string, TreeRow[]>()
+  for (const r of rows) {
+    const agentId = bound.get(r.id)
+    if (r.status !== 'running' || agentId === undefined || !live.has(agentId)) continue
+    by.set(agentId, [...(by.get(agentId) ?? []), r])
+  }
+  const out: Record<string, string> = {}
+  for (const [agentId, own] of by) {
+    const [newest, ...rest] = [...own].sort((a, b) => b.startedAt - a.startedAt)
+    if (newest) out[agentId] = `${rowText(newest, now)}${rest.length > 0 ? ` +${rest.length} more` : ''}`
+  }
+  return out
+}
+
 // The dim row the band shows in place of the tree's rows when the read failed.
 export const readFailure = (reason: string): string => `dispatch: could not read the tree: ${clip(reason, 120)}`
+
+// The links between this session's engine agents and the dispatches they run; `refresh` runs after each tree read.
+type Linker = {
+  readonly watcher: CallWatcher
+  refresh(rows: readonly TreeRow[], read: boolean): Promise<void>
+  shown(): ReadonlySet<string>
+  bodies(rows: readonly TreeRow[], now: number): Readonly<Record<string, string>>
+}
+
+const linker = (host: Host, redraw: () => void): Linker => {
+  let claims: readonly Claim[] = []
+  let bound: ReadonlyMap<string, string> = new Map()
+  let live: ReadonlySet<string> = new Set()
+  const name = (id: string, agentId: string): void => {
+    if (!bound.has(id)) bound = new Map([...bound, [id, agentId]])
+  }
+  // Only a subagent's Bash call: the main loop has no agent row, so its dispatches stay in the band.
+  const watcher: CallWatcher = call => {
+    if (call.name !== 'Bash' || call.agentId === undefined) return
+    const agentId = call.agentId
+    const command = isObject(call.input) ? str(call.input['command']) : ''
+    if (NAMING_CALL.test(command)) for (const id of idsIn(command)) name(id, agentId)
+    if (!DISPATCH_CALL.test(command)) return
+    const claim = claimOf(agentId, command, Date.now())
+    claims = [...claims, claim]
+    const detached = /--background\b/.test(command)
+    return out => {
+      // A foreground run's output may name other dispatches; only a `--background` launch prints its own id.
+      if (detached) for (const id of idsIn(out.text)) name(id, agentId)
+      if (!out.background) claim.open = false
+      redraw()
+    }
+  }
+  const refresh = async (rows: readonly TreeRow[], read: boolean): Promise<void> => {
+    const now = Date.now()
+    if (read) {
+      const linked = link(rows, claims, bound)
+      bound = linked.bound
+      for (const c of linked.taken) c.open = false
+    }
+    claims = claims.filter(c => c.open && c.at > now - CLAIM_TTL_MS)
+    try {
+      live = new Set((await host.agents.list()).filter(a => !AGENT_ENDED.includes(a.status)).map(a => a.id))
+    } catch {
+      live = new Set() // with no agent list every dispatch goes back to the band, never out of sight
+    }
+  }
+  return {
+    watcher,
+    refresh,
+    shown: () => new Set([...bound].filter(([, agentId]) => live.has(agentId)).map(([id]) => id)),
+    bodies: (rows, now) => agentBodies(rows, bound, live, now),
+  }
+}
 
 const dispatchSpawn: Mod = host => {
   const tracked = new Map<string, Tracked>()
@@ -235,6 +393,8 @@ const dispatchSpawn: Mod = host => {
   let session = ''
   let polling = false
   let disposed = false
+  const links = linker(host, () => redraw())
+  const watching = host.tools.watch(links.watcher)
 
   // A spawn the tree has not listed yet still gets a row, so `/dispatch` shows at once.
   const redraw = (): void => {
@@ -243,11 +403,15 @@ const dispatchSpawn: Mod = host => {
     const listed = new Set(rows.map(r => r.id))
     const fresh = [...tracked.values()].filter(t => !TERMINAL.includes(t.status) && !listed.has(t.id))
     const spawned = fresh.map(t => `● ${label(t.agent, t.model, t.lastText || t.task)}`)
+    const now = Date.now()
     const lines =
       failure !== ''
         ? [...spawned.slice(0, MAX_ROWS), readFailure(failure)]
-        : bandLines(rows, session, mine, Date.now(), spawned)
+        : bandLines(rows, session, mine, now, spawned, links.shown())
     host.ui.setBand(BAND_KEY, lines.length > 0 ? lines : null)
+    // A failed read gives every row back to the engine's own text rather than a stale or empty body.
+    const bodies = failure !== '' ? {} : links.bodies(rows, now)
+    host.ui.setAgentRows(BAND_KEY, Object.keys(bodies).length > 0 ? bodies : null)
   }
 
   // The session is read each poll because a `/clear` goes on under a new session id.
@@ -259,6 +423,7 @@ const dispatchSpawn: Mod = host => {
       const read = await readRows(host, session)
       rows = read.ok ? read.value : []
       failure = read.ok ? '' : read.error
+      await links.refresh(rows, read.ok)
     } catch (err) {
       rows = []
       failure = errorText(err)
@@ -352,10 +517,11 @@ const dispatchSpawn: Mod = host => {
       disposed = true
       for (const t of tracked.values()) if (!TERMINAL.includes(t.status)) t.handle.cancel()
       host.ui.setBand(BAND_KEY, null)
+      host.ui.setAgentRows(BAND_KEY, null)
     },
   }
 
-  return disposeAll([command, poller, cancelAll])
+  return disposeAll([command, poller, watching, cancelAll])
 }
 
 export default dispatchSpawn
