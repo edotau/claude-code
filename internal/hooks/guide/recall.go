@@ -5,18 +5,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
-	"sync"
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/event"
-	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
@@ -24,15 +22,10 @@ import (
 // ModuleName identifies the instruction guidance hook module.
 const ModuleName = "guide"
 
-// DefaultMaxBytes is the default S2 byte budget for instruction guidance per hook turn.
-const DefaultMaxBytes = 3000
-
 const (
-	blockOpen        = "<system-guidance>\n"
-	blockClose       = "\n</system-guidance>"
-	blockSeparator   = "\n\n---\n\n"
-	maxCachedSeenIDs = 512
-	seenCacheSchema  = 1
+	blockOpen      = "<system-guidance>\n"
+	blockClose     = "\n</system-guidance>"
+	blockSeparator = "\n\n---\n\n"
 )
 
 // Options configures the instruction guidance recall and path hook handler.
@@ -42,7 +35,7 @@ type Options struct {
 	DBPath       string                // explicit sqlite path; defaults to <StateDir>/instruction/guidance.db
 	ManifestPath string                // explicit manifest path; defaults to <ConfigDir>/rules/manifest.json
 	Manifest     *instruction.Manifest // optional preloaded manifest
-	MaxBytes     int                   // byte budget per call; defaults to DefaultMaxBytes (3000)
+	MaxBytes     int                   // byte budget per call; 0 uses the manifest's budget for the request kind
 }
 
 type handler struct {
@@ -52,17 +45,9 @@ type handler struct {
 	manifestPath string
 	manifest     *instruction.Manifest
 	maxBytes     int
-	mu           sync.Mutex
-	memorySeen   map[string][]instruction.SectionID
 }
 
-type sessionCache struct {
-	Schema   int                     `json:"schema"`
-	Session  string                  `json:"session"`
-	Sections []instruction.SectionID `json:"sections"`
-}
-
-// New constructs the UserPromptSubmit and PreToolUse instruction guidance handler.
+// New constructs the UserPromptSubmit, PreToolUse and InstructionsLoaded instruction guidance handler.
 func New(opts Options) event.HookHandler {
 	stateDir := strings.TrimSpace(opts.StateDir)
 	if stateDir == "" {
@@ -72,18 +57,13 @@ func New(opts Options) event.HookHandler {
 	if configDir == "" {
 		configDir = paths.ConfigDir()
 	}
-	maxBytes := opts.MaxBytes
-	if maxBytes <= 0 {
-		maxBytes = DefaultMaxBytes
-	}
 	return &handler{
 		stateDir:     stateDir,
 		configDir:    configDir,
 		dbPath:       strings.TrimSpace(opts.DBPath),
 		manifestPath: strings.TrimSpace(opts.ManifestPath),
 		manifest:     opts.Manifest,
-		maxBytes:     maxBytes,
-		memorySeen:   make(map[string][]instruction.SectionID),
+		maxBytes:     max(opts.MaxBytes, 0),
 	}
 }
 
@@ -96,61 +76,106 @@ func (h *handler) Concurrent() bool {
 }
 
 func (h *handler) Events() []event.HookEvent {
-	return []event.HookEvent{event.UserPromptSubmit, event.PreToolUse}
+	return []event.HookEvent{event.UserPromptSubmit, event.PreToolUse, event.InstructionsLoaded}
+}
+
+// sessionKey keys the seen store; a sessionless agent has no id, so its parent process and directory stand in.
+func sessionKey(in event.HookInput) string {
+	if id := strings.TrimSpace(in.SessionID); id != "" {
+		return id
+	}
+	sum := sha256.Sum256([]byte(strings.TrimSpace(in.CWD)))
+	return "ppid-" + strconv.Itoa(os.Getppid()) + "-" + hex.EncodeToString(sum[:4])
 }
 
 // Handle queries the read-only instruction index and returns matched sections with scores.
 func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
+	if in.Event == event.InstructionsLoaded {
+		return allow, h.recordLoaded(ctx, in)
+	}
 	req, ok := h.buildRequest(in)
 	if !ok {
 		return allow, nil
 	}
-	dbPath := h.resolveDBPath()
-	if dbPath == "" {
-		return allow, nil
-	}
-	idx, err := instruction.OpenReadOnly(ctx, dbPath, h.resolveManifest(in.CWD))
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return allow, nil
-		}
+	idx, err := h.openIndex(ctx, in.CWD)
+	if idx == nil {
 		return allow, err
 	}
 	defer func() { _ = idx.Close() }()
 
-	req.Exclude = h.loadSeen(in.SessionID)
+	session := sessionKey(in)
+	req.Exclude = instruction.LoadSeen(h.stateDir, session)
 	res, err := idx.Select(ctx, req)
 	if err != nil || len(res.Hits) == 0 {
 		return allow, err
 	}
-	block, injected := formatBlockWithScores(res.Hits, h.maxBytes)
+	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes)
 	if block == "" || len(injected) == 0 {
 		return allow, nil
 	}
-	h.recordSeen(in.SessionID, injected)
+	_ = instruction.RecordSeen(h.stateDir, session, injected)
+	items := make([]string, len(injected))
+	for i, id := range injected {
+		items[i] = string(id)
+	}
 	return event.HookDecision{
 		Action:            event.ActionContext,
 		AdditionalContext: block,
 		Module:            ModuleName,
+		Items:             items,
 	}, nil
 }
 
+// openIndex opens the read-only index; a missing index gives nil and no error.
+func (h *handler) openIndex(ctx context.Context, cwd string) (*instruction.Index, error) {
+	dbPath := h.resolveDBPath()
+	if dbPath == "" {
+		return nil, nil
+	}
+	idx, err := instruction.OpenReadOnly(ctx, dbPath, h.resolveManifest(cwd))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return idx, err
+}
+
+// recordLoaded marks the sections of a file the host loaded itself as seen, so the guide never offers them again.
+func (h *handler) recordLoaded(ctx context.Context, in event.HookInput) error {
+	if strings.TrimSpace(in.FilePath) == "" {
+		return nil
+	}
+	idx, err := h.openIndex(ctx, in.CWD)
+	if idx == nil {
+		return err
+	}
+	defer func() { _ = idx.Close() }()
+	source, ok := idx.SourceOf(in.FilePath)
+	if !ok {
+		return nil
+	}
+	ids, err := idx.SourceSections(ctx, source)
+	if err != nil {
+		return err
+	}
+	return instruction.RecordSeen(h.stateDir, sessionKey(in), ids)
+}
+
 func (h *handler) buildRequest(in event.HookInput) (instruction.Request, bool) {
-	req := instruction.Request{
-		Workdir: strings.TrimSpace(in.CWD),
-		Budget:  &instruction.Budget{Bytes: h.maxBytes},
+	req := instruction.Request{Workdir: strings.TrimSpace(in.CWD)}
+	if h.maxBytes > 0 {
+		req.Budget = &instruction.Budget{Bytes: h.maxBytes}
 	}
 	switch in.Event {
 	case event.UserPromptSubmit:
 		req.For = instruction.ForPrompt
-		req.Text = strings.TrimSpace(in.Prompt)
+		req.Text = strings.TrimSpace(in.TypedPrompt())
 		req.Paths = extractToolPaths(in)
 		req.Command = extractToolCommand(in)
 	case event.PreToolUse, "":
 		req.Paths = extractToolPaths(in)
 		req.Command = extractToolCommand(in)
-		req.Text = strings.TrimSpace(in.Prompt)
+		req.Text = strings.TrimSpace(in.TypedPrompt())
 		req.For = classifyToolRequest(&req)
 	default:
 		return instruction.Request{}, false
@@ -289,7 +314,8 @@ func (h *handler) manifestCandidates(cwd string) []string {
 	return out
 }
 
-// formatBlockWithScores renders matched sections with their match scores within maxBytes.
+// formatBlockWithScores renders matched sections with their match scores within maxBytes; a section is written
+// whole or not at all, except the first, which is cut when it alone exceeds the budget.
 func formatBlockWithScores(hits []instruction.Hit, maxBytes int) (string, []instruction.SectionID) {
 	remaining := maxBytes - len(blockOpen) - len(blockClose)
 	if remaining <= 0 {
@@ -305,11 +331,11 @@ func formatBlockWithScores(hits []instruction.Hit, maxBytes int) (string, []inst
 			sepBytes = len(blockSeparator)
 		}
 		room := remaining - sepBytes - len(header)
-		if room <= 0 {
+		body := hit.Section.Body
+		if len(parts) > 0 && (hit.Cut || len(body) > room) {
 			continue
 		}
-		body := trimUTF8Prefix(hit.Section.Body, room)
-		if body == "" {
+		if body = trimUTF8Prefix(body, max(room, 0)); body == "" {
 			continue
 		}
 		parts = append(parts, header+body)
@@ -330,111 +356,4 @@ func trimUTF8Prefix(s string, maxBytes int) string {
 		maxBytes--
 	}
 	return s[:maxBytes]
-}
-
-func (h *handler) loadSeen(sessionID string) []instruction.SectionID {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	key := strings.TrimSpace(sessionID)
-	seen := append([]instruction.SectionID(nil), h.memorySeen[key]...)
-	path := h.sessionCachePath(key)
-	if path == "" {
-		return seen
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return seen
-	}
-	return mergeSectionIDs(seen, parseSeenBytes(raw))
-}
-
-func (h *handler) recordSeen(sessionID string, added []instruction.SectionID) {
-	if len(added) == 0 {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	key := strings.TrimSpace(sessionID)
-	existing := h.memorySeen[key]
-	path := h.sessionCachePath(key)
-	if path != "" {
-		if raw, err := os.ReadFile(path); err == nil {
-			existing = mergeSectionIDs(existing, parseSeenBytes(raw))
-		}
-	}
-	merged := mergeSectionIDs(existing, added)
-	if len(merged) > maxCachedSeenIDs {
-		merged = merged[len(merged)-maxCachedSeenIDs:]
-	}
-	h.memorySeen[key] = merged
-	if path == "" {
-		return
-	}
-	data, err := json.Marshal(sessionCache{
-		Schema:   seenCacheSchema,
-		Session:  key,
-		Sections: merged,
-	})
-	if err == nil {
-		_ = fsx.WriteAtomic(path, append(data, '\n'), 0o600)
-	}
-}
-
-func parseSeenBytes(raw []byte) []instruction.SectionID {
-	var cache sessionCache
-	if json.Unmarshal(raw, &cache) == nil && len(cache.Sections) > 0 {
-		return cache.Sections
-	}
-	var out []instruction.SectionID
-	for line := range strings.SplitSeq(string(raw), "\n") {
-		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "{") {
-			out = append(out, instruction.SectionID(trimmed))
-		}
-	}
-	return out
-}
-
-func mergeSectionIDs(a, b []instruction.SectionID) []instruction.SectionID {
-	seen := make(map[instruction.SectionID]bool, len(a)+len(b))
-	out := make([]instruction.SectionID, 0, len(a)+len(b))
-	for _, id := range append(append([]instruction.SectionID(nil), a...), b...) {
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, id)
-	}
-	return out
-}
-
-func (h *handler) sessionCachePath(sessionID string) string {
-	if sessionID == "" || h.stateDir == "" {
-		return ""
-	}
-	return filepath.Join(h.stateDir, "hook-sessions", sanitizeSessionFile(sessionID))
-}
-
-func sanitizeSessionFile(sessionID string) string {
-	var b strings.Builder
-	clean := true
-	for _, r := range sessionID {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
-			clean = false
-		}
-	}
-	stem := strings.Trim(b.String(), "._")
-	if stem == "" || !clean || len(stem) > 64 {
-		sum := sha256.Sum256([]byte(sessionID))
-		if len(stem) > 32 {
-			stem = stem[:32]
-		}
-		if stem == "" {
-			stem = "session"
-		}
-		stem = stem + "-" + hex.EncodeToString(sum[:6])
-	}
-	return stem + "-guide.json"
 }

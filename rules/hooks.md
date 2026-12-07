@@ -47,12 +47,14 @@ Run order is registration order in `cmd/harness-hook/wire.go`; a module runs onl
 | # | Module | Events | Effect |
 | --- | --- | --- | --- |
 | 1 | `rewrite` | PreToolUse | Rewrites Bash commands through `tools/shellwrap` (`rules/rtk.md`); raises `timeout` |
-| 2 | `guide` | UserPromptSubmit, PreToolUse | Adds matched instruction sections from `tools/instruction` |
+| 2 | `guide` | UserPromptSubmit, PreToolUse, InstructionsLoaded | Adds matched sections; records host-loaded files |
 | 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact | Memory |
 | 4 | `spawn` | SubagentStart, SubagentStop, Stop | Adds dispatch context; reports hand-back format |
 | 5 | `quality` | SessionStart, PostToolUse, PostToolUseFailure, Stop | Plan backlog; lint and plan filing; format at Stop |
 | 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps and queued lanes |
 | 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output through `platform/redact` |
+
+`guide` offers a section at most once per context window and never one the host loaded itself (`InstructionsLoaded`).
 
 `remember` injects the memory index and recall, reindexes, captures and meditates (`rules/persistent-memory.md`).
 On `PreCompact` it also writes `memory/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the session's

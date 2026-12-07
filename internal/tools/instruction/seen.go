@@ -1,10 +1,12 @@
 package instruction
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -105,4 +107,47 @@ func seenName(session string) string {
 		stem += "-" + hex.EncodeToString(sum[:6])
 	}
 	return stem + "-guide.json"
+}
+
+// SourceOf maps a file the host loaded to the index's source path, relative to the root the index was built from.
+func (idx *Index) SourceOf(file string) (string, bool) {
+	file = strings.TrimSpace(file)
+	if file == "" || idx.root == "" || !filepath.IsAbs(file) {
+		return "", false
+	}
+	for _, pair := range [][2]string{{idx.root, file}, {realPath(idx.root), realPath(file)}} {
+		rel, err := filepath.Rel(pair[0], pair[1])
+		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return filepath.ToSlash(rel), true
+		}
+	}
+	return "", false
+}
+
+// realPath resolves symlinks so a host path through a link still matches the root; it falls back to the input.
+func realPath(name string) string {
+	if resolved, err := filepath.EvalSymlinks(name); err == nil {
+		return resolved
+	}
+	return name
+}
+
+// SourceSections lists the ids of every indexed section of one source file; an unknown source has none.
+func (idx *Index) SourceSections(ctx context.Context, source string) ([]SectionID, error) {
+	rows, err := idx.db.QueryContext(ctx, `SELECT id FROM instruction_sections WHERE source=? ORDER BY num`, source)
+	if err != nil {
+		return nil, err
+	}
+	var ids []SectionID
+	for rows.Next() {
+		var id SectionID
+		if err := rows.Scan(&id); err != nil {
+			return nil, errors.Join(err, rows.Close())
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, errors.Join(fmt.Errorf("instruction: source sections: %w", err), rows.Close())
+	}
+	return ids, rows.Close()
 }

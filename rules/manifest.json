@@ -2,10 +2,10 @@
   "schema": 2,
   "enabled": true,
   "budgets": {
-    "prompt": { "bytes": 4000 },
+    "prompt": { "bytes": 3000 },
     "brief": { "bytes": 4000 },
-    "path": { "bytes": 9000 },
-    "command": { "bytes": 9000 },
+    "path": { "bytes": 3000 },
+    "command": { "bytes": 3000 },
     "search": { "bytes": 9000 }
   },
   "sources": [
