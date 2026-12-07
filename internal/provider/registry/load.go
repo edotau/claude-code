@@ -183,6 +183,7 @@ func builtinDefaults() []ProviderSpec {
 			ID: route.ProviderGitHub, Name: "GitHub Copilot", Wire: route.WireOpenAI, Surface: route.SurfaceCLI,
 			Auth: reach.AuthCLI, EnvKey: "COPILOT_GITHUB_TOKEN", Billing: meter.BillingSubscription,
 			AccountCommand: []string{"gh", "auth", "token", "--user", "{account}"},
+			Options:        map[string]any{"model_version_dots": true},
 		},
 		{
 			ID: route.ProviderGoogle, Name: "Google", Wire: route.WireGemini, Surface: route.SurfaceDirect,

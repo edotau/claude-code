@@ -57,9 +57,10 @@
       "surface": "cli",
       "base_url": "https://api.githubcopilot.com",
       "auth": "cli",
+      "account_command": ["gh", "auth", "token", "--user", "{account}"],
       "env_key": "COPILOT_GITHUB_TOKEN",
       "billing": "subscription",
-      "options": {"agents": ["copilot", "opencode"], "runners": ["sdk", "cli"]}
+      "options": {"agents": ["copilot", "opencode"], "runners": ["sdk", "cli"], "model_version_dots": true}
     },
     "magnitude": {
       "id": "magnitude",
