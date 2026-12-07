@@ -3,9 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 )
 
 // TestSpecDispatch pins how one spec routes words and flags: the level below a subcommand takes mode flags.
@@ -195,4 +199,27 @@ func positionalRows(page string) []string {
 		}
 	}
 	return names
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+// TestDispatchStreamReportsWriteFailure: a stream whose output cannot be written must not end as a clean run.
+func TestDispatchStreamReportsWriteFailure(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	preview := dispatchPreview{Plan: route.RoutePlan{Hops: []route.Hop{{Route: route.Resolved{Agent: route.AgentClaude}}}}}
+	df := dispatchFlags{}
+	df.rf.format = dispatchStream
+	finish := startDispatchStream(context.Background(), failingWriter{}, &df, preview)
+	if df.dispatchID == "" {
+		t.Fatal("stream did not fix the dispatch id before the run")
+	}
+	if err := finish(dispatchexec.Result{}); err == nil {
+		t.Error("finish returned nil after every write failed")
+	}
+	df.rf.format = "json"
+	if err := startDispatchStream(context.Background(), failingWriter{}, &df, preview)(dispatchexec.Result{}); err != nil {
+		t.Errorf("a non-stream format wrote to the stream: %v", err)
+	}
 }
