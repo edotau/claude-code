@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
 	"github.com/edotau/claude-code/internal/proxy/team"
 	"github.com/edotau/claude-code/internal/store/vault"
@@ -139,6 +140,8 @@ func addServedModels(store *vault.Store, into map[string]any) {
 			}
 			for _, m := range served {
 				into[string(m.ID)] = map[string]any{}
+				// A dispatch names the catalog id; opencode refuses a model its config does not list.
+				into[string(registry.CatalogModel(spec, m.ID))] = map[string]any{}
 			}
 		}
 	}
