@@ -51,7 +51,7 @@ func graphSpec(gb GraphBackend) subVerbSpec {
 			{name: "overlaps", group: "ANALYSIS", summary: "find indirect overlaps between task ownership sets", run: on(runGraphOverlaps)},
 			{name: "split", group: "ANALYSIS", summary: "partition scope into dependency-ordered waves", run: on(runGraphSplit)},
 			{name: "query", group: "INDEX", summary: "run a JSON Query from stdin and print Result JSON", run: on(runGraphQuery)},
-			{name: "readme", group: "INDEX", summary: "render, write or check the README structure section", run: on(runGraphReadme)},
+			{name: "readme", group: "INDEX", summary: "render, write or check the generated package and layer map", run: on(runGraphReadme)},
 			{name: "serve", group: "INDEX", summary: "run the MCP server (--mcp)", run: on(runGraphServe)},
 			{name: "stats", group: "INDEX", summary: "show snapshot counts and language breakdown", run: on(runGraphStats)},
 			{name: "sync", group: "INDEX", summary: "synchronize the codegraph index", run: on(runGraphSync)},
@@ -655,19 +655,22 @@ func runGraphChunks(ctx context.Context, gb GraphBackend, args []string, streams
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 
+// structureDoc holds the generated package tree and layer graph; the README only links to it.
+const structureDoc = "docs/reference/layers.md"
+
 func runGraphReadme(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("readme", &g)
 	var writeFlag, checkFlag bool
-	fileFlag := "README.md"
+	fileFlag := structureDoc
 	var rulesFlag string
 	fs.BoolVar(&writeFlag, "write", false, "update the structure section in --file")
 	fs.BoolVar(&checkFlag, "check", false, "verify the structure section in --file matches the tree")
-	fs.StringVar(&fileFlag, "file", "README.md", "target README file")
+	fs.StringVar(&fileFlag, "file", structureDoc, "file that holds the generated structure section")
 	fs.StringVar(&rulesFlag, "rules", "", "layer rules file path or '-' for stdin")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"usage: claude-code graph readme [--write|--check] [--file README.md] [--rules <file|->] [--format text|json]")
+		"usage: claude-code graph readme [--write|--check] [--file F] [--rules <file|->] [--format text|json]")
 	if code != -1 {
 		return code
 	}

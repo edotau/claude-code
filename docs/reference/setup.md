@@ -29,7 +29,7 @@ make bootstrap
    stale version symlinks.
 8. `make setup-codex` — installs `~/.codex/packages/app-server-daemon/current/bin/codex` via OpenAI's daemon-only
    installer when `codex` is on `PATH` and starts the daemon.
-9. `claude-code gateway proxy` — starts the loopback proxy daemon on `127.0.0.1:18765` if not already running.
+9. `claude-code gateway proxy --start` — starts the loopback proxy daemon on `127.0.0.1:18765` if not already running.
 10. `claude-code doctor` and `claude-code configure models --check` — reports overall health, accounts, and routing.
 
 For fast day-to-day rebuilds without re-running editor/daemon setup, use `make install` or `make build`.
@@ -79,8 +79,8 @@ claude-code gateway resolve opencode --pool databricks
     the local proxy.
   - [vscode/agents-view](../../vscode/agents-view/package.json) renders live agent dispatches, usage, and session views
     in the VS Code sidebar.
-- **Paired remote devices:** `claude-code remote devices --serve|--list|--revoke|--approve|--connect|--peers` exposes live dispatch
-  status and remote `agents tree|status|wait|msg|dispatch --peer <name>` over Tailscale.
+- **Paired remote devices:** `claude-code remote devices --serve|--list|--revoke|--approve|--connect|--peers` exposes
+  live dispatch status and remote `agents tree|status|wait|msg|dispatch --peer <name>` over Tailscale.
 - **Workspace settings:** [.vscode/settings.json](../../.vscode/settings.json) pins Python to ruff's `uv` interpreter
   (`~/.local/bin/python3`) and excludes runtime/state directories (`state/`, `projects/`, `session-env/`, `bin/`,
   `backups/`, etc.) from `gopls`, Pylance, Ruff, file watchers, and search.

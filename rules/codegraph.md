@@ -32,7 +32,7 @@ section, and serves 11 read-only MCP tools.
 | `graph split [path]... [--by layer\|level\|dir]` | Disjoint wave-ordered work parts (`intra_wave_edges: 0`) |
 | `graph overlaps --tasks <file\|->` | Indirect overlaps across task ownership lists |
 | `graph chunks [path]... [--target-lines]` | Dependency-ordered declaration spans |
-| `graph readme [--write\|--check]` | Regenerate or verify the `README.md` structure block |
+| `graph readme [--write\|--check]` | Regenerate or verify the structure map in `docs/reference/layers.md` |
 | `graph query` | Typed JSON `Query` on stdin -> `Result` on stdout |
 | `graph serve --mcp` | Stdio MCP server exposing 11 read-only tools |
 

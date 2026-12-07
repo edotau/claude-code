@@ -118,7 +118,7 @@ compile:  ## Build the bin/ binaries; no install
 
 # Committed files that are rendered from the tree; run this after a change that moves packages or prompts.
 generate: BIN := $(LINT_BIN)
-generate: compile  ## Regenerate committed files: README structure; rebuild the instruction index
+generate: compile  ## Regenerate committed files: the layers.md structure map; rebuild the instruction index
 	$(RUN) graph readme --write
 	$(RUN) index build >/dev/null
 	@echo -e "$(C_OK)generated files refreshed; review git diff"
@@ -206,7 +206,7 @@ bootstrap:  ## Full setup: toolchain, PATH, install, sync, themes, vscode, codex
 	@$(MAKE) --no-print-directory setup-vscode
 	@$(MAKE) --no-print-directory setup-codex
 	@st="$$($(RUN) gateway proxy --status 2>&1)" || :; case "$$st" in *"not running"*) \
-		$(RUN) gateway proxy || echo -e "$(C_NOTE)proxy did not start (run: claude-code gateway proxy)" ;; esac
+		$(RUN) gateway proxy --start || echo -e "$(C_NOTE)proxy did not start (run: claude-code gateway proxy --start)" ;; esac
 	@$(RUN) doctor
 	@$(RUN) configure models --check || echo -e "$(C_NOTE)models check incomplete (sign in to providers, then re-run)"
 
@@ -340,7 +340,7 @@ DOCS_WHAT  := structure plan graph
 DOCS_KINDS := $(if $(filter all,$(WHAT)),$(DOCS_WHAT),$(subst $(C_COMMA), ,$(WHAT)))
 
 docs: BIN := $(LINT_BIN)
-docs: compile  ## Reports generated in Go: README structure, plan index, graph findings (WHAT=plan,graph; FIX=1 rewrites the README section)
+docs: compile  ## Reports generated in Go: structure map, plan index, graph findings (WHAT=plan,graph; FIX=1 rewrites the map in layers.md)
 	@rc=0; for kind in $(DOCS_KINDS); do case "$$kind" in \
 	structure) $(RUN) graph readme $(if $(filter 1,$(FIX)),--write,--check) || rc=1 ;; \
 	plan|plans) $(RUN) plan lint || rc=1 ;; \

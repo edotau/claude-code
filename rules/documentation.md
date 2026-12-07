@@ -54,8 +54,9 @@ in a project repository, so they never enter a project's commits. `MEMORY.md` is
 
 - `CLAUDE.md` is a short index: vocabulary, hard rules, commands. It points at `rules/`, skills and plans and never
   copies a rule body. `AGENTS.md` sends other agents to `CLAUDE.md`.
-- `README.md` holds the architecture and the approved directory tree; `make docs WHAT=structure FIX=1` regenerates its
-  structure section and `make docs WHAT=structure` reports drift.
+- `README.md` stays short: setup, an overview and links. The generated package tree and layer graph live in
+  `docs/reference/layers.md`; `make docs WHAT=structure FIX=1` regenerates them and `make docs WHAT=structure` reports
+  drift.
 - Change a root anchor in the same commit as the behaviour it describes.
 
 ## Naming and links

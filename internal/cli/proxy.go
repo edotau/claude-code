@@ -68,6 +68,14 @@ func (c proxyController) Status(ctx context.Context) (string, error) {
 	return formatProxyStatus(st), nil
 }
 
+// Start leaves a healthy daemon alone and starts a stopped one; either way it returns the status line.
+func (c proxyController) Start(ctx context.Context) (string, error) {
+	if _, err := ensureProxy(ctx); err != nil {
+		return "", err
+	}
+	return c.Status(ctx)
+}
+
 func (c proxyController) Stop(ctx context.Context) error {
 	return c.lifecycle().Stop(ctx)
 }

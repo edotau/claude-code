@@ -2,7 +2,7 @@
 
 Short index of the rebuilt `claude-code` harness (`github.com/edotau/claude-code`). It starts small and grows as each
 feature lands with its own edit-passed prompts. Architecture and the approved 14-layer layout live in
-[README.md](README.md) and [internal/assets/layers.toml](internal/assets/layers.toml); design records live in [plans/claude-code/README.md](plans/claude-code/README.md).
+[docs/reference/layers.md](docs/reference/layers.md) and [internal/assets/layers.toml](internal/assets/layers.toml); design records live in [plans/claude-code/README.md](plans/claude-code/README.md).
 
 ## What this repo is
 
@@ -56,7 +56,7 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 | Vet packages | `make vet` |
 | Run Go tests (`-race`) | `make test` (`PKGS=... TEST_FLAGS=...`) |
 | Run Go benchmarks (`-benchmem`) | `make bench` (`BENCH_PKGS=... BENCH_FLAGS=...`) |
-| Report README structure drift, plan index and layer findings | `make docs` (`WHAT=plan,graph` picks) |
-| Regenerate the README structure section | `make docs WHAT=structure FIX=1` |
+| Report structure-map drift, plan index and layer findings | `make docs` (`WHAT=plan,graph` picks) |
+| Regenerate the package and layer map (`docs/reference/layers.md`) | `make docs WHAT=structure FIX=1` |
 | Query codegraph (see `rules/codegraph.md`) | `claude-code graph stats\|callers\|impact\|split\|serve` |
 | Resolve plans/drafts dirs | `claude-code paths plans` |
