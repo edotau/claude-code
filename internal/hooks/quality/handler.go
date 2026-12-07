@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
-	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -74,7 +73,7 @@ func (h *handler) afterEdit(ctx context.Context, in event.HookInput, allow event
 	if file == "" {
 		return allow, nil
 	}
-	if err := fsx.AppendLine(h.listPath(in.SessionID), []byte(file), 0o644); err != nil {
+	if err := h.enqueue(in.SessionID, file); err != nil {
 		return allow, err
 	}
 	lines := h.lint(ctx, in.SessionID, file)

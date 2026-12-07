@@ -57,13 +57,15 @@ that session names the file. At `SubagentStart`, `spawn` shows the leaf the hand
 `min(sum of D + 10 s, 10 min)` when the call's own value is lower. A background call is left alone; under
 `permission_mode: auto` the input is not changed and the value is given as context.
 
-`quality` (`internal/hooks/quality`) keeps the files a session wrote in `state/quality/<session>.files`:
+`quality` (`internal/hooks/quality`) keeps the files a session wrote in `state/quality/<session>.files`, one JSON
+row per file (`{"schema":1,"path":...}`):
 
 - After `Write`, `Edit` or `MultiEdit` it reports, in at most 10 lines, `gofmt -l` for a `.go` file and the `mdsmith`
   findings for a `.md` file under a `.mdsmith.yml`. It never formats after an edit: that would change the file under
   the next `Edit`.
 - At `Stop` (deadline 10 s) it runs `gofmt -w` or `mdsmith fix` on the listed files that still exist, empties the
-  list and names the files whose bytes changed in a `systemMessage`. A file the session did not write is not touched.
+  list and names the files whose bytes changed in a `systemMessage`. A file the session did not write is not touched;
+  a file the deadline cut off stays listed for the next `Stop`.
 - On `PostToolUseFailure` of a Bash call whose error starts `Exit code 1` and whose last stage is `grep`, `rg` or
   `git grep`, it adds the note that exit 1 means no match.
 - A missing `gofmt` or `mdsmith` is reported once per session and changes nothing.
