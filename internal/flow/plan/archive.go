@@ -30,7 +30,8 @@ func IsCompletelyTicked(src []byte) (int, bool) {
 	}
 	doc, err := Parse("plan.md", src)
 	if err != nil {
-		return doneBoxes, false
+		// A plan the task parser rejects (an old attribute, two YAML documents) is still done when every box is ticked.
+		return doneBoxes, doneBoxes > 0
 	}
 	if len(doc.Tasks) > 0 {
 		doneTasks := 0

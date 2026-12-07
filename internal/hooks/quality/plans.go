@@ -132,6 +132,9 @@ func (h *handler) backlog(allow event.HookDecision) event.HookDecision {
 	notes = append(notes, "Plan backlog (report-only): "+summary+". Oldest first:")
 	for _, row := range rows[:min(backlogShown, len(rows))] {
 		next := textx.Truncate(strings.TrimPrefix(strings.TrimPrefix(row.Next, "- [ ] "), "* [ ] "), 110)
+		if row.Problem != "" {
+			next += " (plan tick cannot read this plan: " + row.Problem + ")"
+		}
 		notes = append(notes, fmt.Sprintf("- %s: %d open, %d done; next: %s", filepath.Base(row.Path), row.Open, row.Done, next))
 	}
 	notes = append(notes, "A task whose work is in the tree is ticked with `claude-code plan tick <file> <id> --sha <commit>`; "+

@@ -12,6 +12,8 @@ type Outstanding struct {
 	Open int    `json:"open"`
 	Done int    `json:"done"`
 	Next string `json:"next,omitempty"`
+	// Problem is why `plan ready` and `plan tick` cannot read the plan; its boxes are then edited by hand.
+	Problem string `json:"problem,omitempty"`
 }
 
 // Backlog lists the top-level plans in plansDir with an open checkbox, in name order, which is date order.
@@ -43,6 +45,9 @@ func Backlog(plansDir string) ([]Outstanding, error) {
 			}
 		})
 		if row.Open > 0 {
+			if _, err := Parse(path, raw); err != nil {
+				row.Problem = err.Error()
+			}
 			out = append(out, row)
 		}
 	}
