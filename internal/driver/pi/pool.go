@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -41,8 +42,14 @@ type PoolProviderSpec struct {
 	Profile route.ProfileID
 	BaseURL string
 	Models  []string
-	// Thinking marks the models that take adaptive thinking, so Pi sends effort and never a token budget.
-	Thinking map[string]route.ThinkingMode
+	Facts   map[string]PoolModelFacts // catalog facts by model id; a model without an entry gets Pi's defaults
+}
+
+// PoolModelFacts are the catalog facts that change the request body Pi sends for one model.
+type PoolModelFacts struct {
+	Thinking  route.ThinkingMode // adaptive: Pi sends effort and never a token budget
+	MinEffort route.Effort       // levels below it are unsupported, so Pi clamps up instead of sending effort "none"
+	NoStore   bool               // the chat endpoint answers 400 to `store`
 }
 
 // PoolStats reports live pool occupancy and hit/miss counters.
@@ -73,11 +80,7 @@ func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error
 		base := normalizeEndpoint(sp.Wire, sp.BaseURL)
 		models := make([]any, 0, len(sp.Models))
 		for _, id := range sp.Models {
-			model := map[string]any{"id": id, "reasoning": true}
-			if sp.Wire == route.WireAnthropic && sp.Thinking[id].Adaptive() {
-				model["compat"] = map[string]any{"forceAdaptiveThinking": true}
-			}
-			models = append(models, model)
+			models = append(models, poolModel(sp.Wire, id, sp.Facts[id]))
 		}
 		providers[PoolProviderName(sp.Wire, sp.Profile)] = map[string]any{
 			"baseUrl": base, "api": api, "apiKey": key, "models": models,
@@ -87,6 +90,33 @@ func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error
 		return nil, errors.New("pi pool: no providers with models")
 	}
 	return json.MarshalIndent(map[string]any{"providers": providers}, "", " ")
+}
+
+// piLevels is Pi's thinking scale, lowest first; "off" is what the pool sets for a request without an effort.
+var piLevels = []string{"off", string(route.EffortMinimal), string(route.EffortLow), string(route.EffortMedium),
+	string(route.EffortHigh), string(route.EffortXHigh)}
+
+// poolModel is one models.json entry shaped by the model's catalog facts for the provider's wire.
+func poolModel(wire route.Wire, id string, f PoolModelFacts) map[string]any {
+	model := map[string]any{"id": id, "reasoning": true}
+	compat := map[string]any{}
+	if wire == route.WireAnthropic && f.Thinking.Adaptive() {
+		compat["forceAdaptiveThinking"] = true
+	}
+	if wire == route.WireOpenAI && f.NoStore {
+		compat["supportsStore"] = false
+	}
+	if len(compat) > 0 {
+		model["compat"] = compat
+	}
+	if n := slices.Index(piLevels, string(f.MinEffort)); wire == route.WireResponses && n > 0 {
+		levels := map[string]any{}
+		for _, lvl := range piLevels[:n] {
+			levels[lvl] = nil // Pi treats a null level as unsupported and clamps to the next supported one
+		}
+		model["thinkingLevelMap"] = levels
+	}
+	return model
 }
 
 // WritePoolAgentDir writes a shared models.json into a private temp agent directory.
