@@ -102,7 +102,7 @@ func (p *Pool) Warm(env []string, dir string) {
 	p.mu.Lock()
 	p.warmed[key] = warmEnv
 	p.mu.Unlock()
-	p.fill(key, warmEnv, dir)
+	p.fill(key, dir)
 }
 
 // Lease returns a session on a free warm server, else on a cold per-run server; a warm problem never fails it.
@@ -156,7 +156,7 @@ func (p *Pool) enter() error {
 
 func (p *Pool) leaseWarm(ctx context.Context, req servers.LeaseRequest, opts sessionOpts) (servers.LeaseGrant, error) {
 	key := specKey(p.bin, req.Env)
-	defer p.fill(key, carried(req.Env), req.Dir)
+	defer p.fill(key, req.Dir)
 	s := p.seat(key)
 	if s == nil {
 		return servers.LeaseGrant{}, errors.Join(errors.New("opencode pool: no free warm server"), p.LastError())
@@ -267,7 +267,7 @@ func (p *Pool) retire(s *slot) error {
 	p.mu.Unlock()
 	err := s.srv.stop()
 	p.note(errors.Join(fmt.Errorf("opencode pool: retired %s after a failed session teardown", s.tag), err))
-	p.fill(s.spec.key, s.spec.env, s.spec.dir)
+	p.fill(s.spec.key, s.spec.dir)
 	return err
 }
 

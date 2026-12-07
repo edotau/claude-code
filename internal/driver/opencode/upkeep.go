@@ -17,14 +17,13 @@ type warmSpec struct {
 }
 
 // fill starts one more warm server for spec when the pool has room; an idle server of another spec makes room.
-func (p *Pool) fill(key string, env []string, dir string) {
+func (p *Pool) fill(key, dir string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	warmed, ok := p.warmed[key]
+	env, ok := p.warmed[key]
 	if !ok {
-		return // Only Warm registers an environment with the provider config needed by a warm server.
+		return // only Warm registers an environment with the provider config a warm server needs
 	}
-	env = warmed
 	spec := warmSpec{key: key, env: env, dir: dir}
 	if p.busy || p.asleep || p.life.Err() != nil || time.Now().Before(p.retryAt) {
 		return
@@ -88,7 +87,7 @@ func (p *Pool) spawnSlot(spec warmSpec) {
 	p.slots = append(p.slots, s)
 	p.wg.Go(func() { p.watchExit(s) })
 	p.mu.Unlock()
-	p.fill(spec.key, spec.env, spec.dir)
+	p.fill(spec.key, spec.dir)
 }
 
 // watchExit removes a warm server the moment its process ends and starts its replacement.
@@ -105,7 +104,7 @@ func (p *Pool) watchExit(s *slot) {
 	}
 	p.slots = slices.DeleteFunc(p.slots, func(x *slot) bool { return x == s })
 	p.mu.Unlock()
-	p.fill(s.spec.key, s.spec.env, s.spec.dir)
+	p.fill(s.spec.key, s.spec.dir)
 }
 
 // supervise frees seats of dead holders and replaces servers that miss two health calls in a row.
