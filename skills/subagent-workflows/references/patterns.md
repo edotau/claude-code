@@ -18,17 +18,19 @@ The sections below describe task shapes. Every leaf gets a brief per `../SKILL.m
 scope: find -> merge findings -> re-derive blind -> fix -> cheap checks
 ```
 
-A workflow skill's typed stages run this in one engine (`internal/flow/workflow`).
-Each stage names what it needs, what it owns, and how its output is checked.
-The worked example is `skills/evaluate-code/SKILL.md`.
+A workflow skill's typed stages or Go builders (`workflow.Sequential`, `workflow.Parallel`, `workflow.DAG` in
+`internal/flow/workflow`) run this in one engine. Each stage names what it needs, what it owns, and how its output is
+checked. Handlers may return `workflow.ErrEarlyExit` to skip remaining stages cleanly; `when:` guards and pure-Go
+pre-passes (`review run --no-llm`) short-circuit unnecessary LLM work. Worked example: `skills/evaluate-code/SKILL.md`.
 
 ### Fan-out / fan-in
 
 - Manual form: one `claude-code agents dispatch` (or host subagent call) per disjoint part, all started together;
   fan-in reads every diff and the seams between leaves (`../SKILL.md` Phase 3).
-- Typed form: a workflow `kind: fan_out` step over a list of slices, up to `max_parallel` (default 5) at once; each
-  writing worker declares `owns`, and overlapping `owns` or workdirs fail the step before any worker starts. A
-  worker that ends on its `on_fail` placeholder is recorded `not_run`, never as clean.
+- Typed form: a workflow `kind: fan_out` step (or `workflow.Parallel` with `all`, `fail_fast`, or `best_effort` policy)
+  over a list of slices, up to `max_parallel` (default 5) at once; each writing worker declares `owns`, overlapping
+  `owns` or workdirs fail before any worker starts, and each slice forks working memory COW (`SessionForker`). A worker
+  that ends on its `on_fail` placeholder is recorded `not_run`, never as clean.
 
 ### Expert pool
 
@@ -45,8 +47,8 @@ fix -> cheap checks -> other-family review -> fix the findings
 finder claim -> blind re-derivation from file:line + symptom -> reproduced | dropped | unverified
 ```
 
-- A re-deriver never sees the finder's reasoning. `claude-code review loop` runs reviewers with fresh context, from
-  families other than the author's; a round with no judged reviewer is `unjudged`, never clean.
+- A re-deriver never sees the finder's reasoning. `claude-code review run` runs a static pre-pass (~50ms, \$0) plus
+  parallel other-family reviewers with fresh context; a round with no judged reviewer is `unjudged`, never clean.
 
 ### Supervisor
 
@@ -65,8 +67,9 @@ main -> explore -> plan -> parallel leaves -> review -> land
 
 ### Not used
 
-Peer-to-peer agent debate (refute and re-derive are one-way and blind); loops that run until a reviewer finds nothing
-(the review loop runs one round by default and up to `--rounds`); saved script workflows outside the typed stages.
+Peer-to-peer agent debate (refute and re-derive are one-way and blind); unbounded retry loops without explicit exit
+criteria (doc-configured `loop:` bounds rounds with `max_iter`, `until`, and `unchanged`); saved script workflows
+outside the typed stages.
 
 ## Split vs merge; skill vs agent vs brief
 

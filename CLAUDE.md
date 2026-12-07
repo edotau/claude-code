@@ -31,7 +31,7 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
    registration).
 3. **No safety gate and no new restrictions (R40):** there is no `safety` hook module; checks report and do not block,
    deny, ask, or wait unless the owner makes an explicit exception.
-4. **Secrets live only in `state/vault.db` or a provider's `auth.command`:** never in plain files, `settings.json`,
+4. **Secrets live only in `state/vault-v1.db` or a provider's `auth.command`:** never in plain files, `settings.json`,
    commits, or logs.
 5. **Commit messages carry no AI-attribution footers.**
 6. **Build verification:** while building a feature, verify with `go build ./...`, `go vet ./...`,
@@ -55,6 +55,7 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 | Check before a push | `make lint` · `make audit` |
 | Vet packages | `make vet` |
 | Run Go tests (`-race`) | `make test` (`PKGS=... TEST_FLAGS=...`) |
+| Run Go benchmarks (`-benchmem`) | `make bench` (`BENCH_PKGS=... BENCH_FLAGS=...`) |
 | Report README structure drift, plan index and layer findings | `make docs` (`WHAT=plan,graph` picks) |
 | Regenerate the README structure section | `make docs WHAT=structure FIX=1` |
 | Query codegraph (see `rules/codegraph.md`) | `claude-code graph stats\|callers\|impact\|split\|serve` |

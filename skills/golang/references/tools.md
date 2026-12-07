@@ -8,6 +8,8 @@ Run them on the packages you changed; name the package rather than the whole mod
 | --- | --- |
 | `go build ./internal/<pkg>` | Compile errors |
 | `go vet ./internal/<pkg>` | Suspicious constructs, including standard-library symbols newer than the `go` floor |
+| `go test -race ./internal/<pkg>` | Race-checked unit/integrity tests (`make test` runs across all packages) |
+| `go test -bench=. -benchmem ./internal/<pkg>` | Throughput and allocation benchmarks (`make bench` runs `flow/workflow`, `tools/toolset`, `bank`) |
 | `gofmt -l <dir>` | Files whose formatting differs; prints names only |
 | `claude-code graph check` | Layer violations (`internal/assets/layers.toml`) and the static quality labels |
 | `claude-code graph cycles` | Dependency cycles (`--level package\|dir\|layer\|symbol`) |

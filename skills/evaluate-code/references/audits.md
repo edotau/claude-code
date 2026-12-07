@@ -1,6 +1,6 @@
 # Audit Modes
 
-Read-only audits other than the diff review loop (`../SKILL.md`). Each ends with the verdict alone on the first
+Read-only audits other than single-pass diff review (`../SKILL.md`). Each ends with the verdict alone on the first
 line, then cited findings, then `UNFIXED: none` or `UNFIXED: <item>; <item>`.
 
 ## Plan audit
@@ -42,4 +42,3 @@ Scope to a package or to the files changed in the last ten commits. Run
 each item 1 to 5 on Impact, Risk and Effort, with `Priority = (Impact + Risk) × (6 − Effort)` (50 at most). Report
 the top three as `| Score | File(s) | Description | Impact | Risk | Effort |`. When asked to fix, fix the top item,
 rerun the scan, and stop at the first design decision.
-

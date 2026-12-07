@@ -19,7 +19,8 @@ mid-task by a takeover that sees only the files and the prior attempt's partial 
 - `Working notes:` write each edit to disk as it is made, and print one progress line between long steps (see
   `agent-runtime.md` → Supervision for why).
 - State what to report on a missing credential, a red check, an unowned file or a missing dependency.
-- Leave the route out of the brief: agent, model, tier and runner travel as `agents dispatch` flags.
+- Leave the route out of the brief: agent, model, tier, effort and runner travel as `agents dispatch` flags. Right-size
+  `--tier` (`fast` for mechanical/read-only work, `standard` for edits) and batch small related checks into one brief.
 
 **Report (out)** — the brief asks for a final JSON object with the `Handback` fields of `internal/core/subagents`:
 
@@ -93,8 +94,8 @@ No style review. Return SPEC_COMPLIANT with brief evidence, or SPEC_ISSUES with 
 ### Code quality reviewer
 
 ```markdown
-Run `claude-code review loop --base <b> --head <h> --author-family <family>`: fresh reviewers of the other
-families, a ledger of findings and a verdict. Do not attach the implementer's report.
+Run `claude-code review run --base <b> --head <h> --author-family <family>`: static pre-pass + parallel other-family
+reviewers, a ledger of findings and a verdict. Do not attach the implementer's report.
 Only issues this change introduced. Return SHIP | FIX REQUIRED | BLOCK first, then CRITICAL / HIGH / MEDIUM / LOW
 findings with file:line and a fix (`skills/evaluate-code/SKILL.md`).
 ```
@@ -102,7 +103,8 @@ findings with file:line and a fix (`skills/evaluate-code/SKILL.md`).
 ### Plan reviewer
 
 ```markdown
-Review plan <plan path> against spec <spec path> with agents/Reviewer.md. Read-only.
+Review plan <plan path> against spec <spec path> using an other-family reviewer (e.g. `agents/codex.md` per
+`skills/evaluate-code/references/audits.md#plan-audit`). Read-only.
 Check each task's owns, dependencies and verify command against the tree; `claude-code plan ready <plan>` must list
 the first wave. Return the verdict first.
 ```

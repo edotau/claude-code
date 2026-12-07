@@ -4,6 +4,7 @@ paths:
   - "internal/core/subagents/**"
   - "internal/driver/**"
   - "internal/dispatch/**"
+  - "agents/**"
   - "mods/**"
   - "internal/cli/agents.go"
 ---
@@ -71,13 +72,18 @@ files; duration; translation losses. Credential values are never written.
 ## Commands
 
 ```bash
-claude-code agents abilities [--format text|json]          # native rows per agent plus the harness row
+claude-code agents abilities [--format text|json]                    # native rows per agent plus the harness row
 claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile P] [--model M] [--runner R]
-  [--tier T] [--ability K[=V]]... [--workdir D] [--dry-run] [--format text|json] -- <task>
-claude-code agents wait [--timeout D] <id>
+  [--tier T] [--effort E] [--pool P] [--fallback F] [--direct] [--role R] [--session ID] [--timeout D]
+  [--ability K[=V]]... [--workdir D] [--peer NAME] [--dry-run] [--format text|json] -- <task>
+claude-code agents wait [--timeout D] [--peer NAME] <id>...
+claude-code agents tail [-f] [--text-only] [--tools] <id>
 claude-code agents result [--format text|json] <id>
-claude-code agents status [--reap] [--dir D] [--format text|json]  # --reap marks dead running records
-claude-code agents tree [--dir D] [--format text|json]
+claude-code agents cancel [--timeout D] <id>...
+claude-code agents status [--reap] [--dir D] [--peer NAME] [--format text|json]
+claude-code agents tree|trace [--dir D] [--peer NAME] [--format text|json]
+claude-code agents dashboard|msg|sync|codemode
 ```
 
-`--dry-run` prints the resolved route plan and ability plans without starting a driver.
+`--dry-run` prints the resolved route plan and ability plans without starting a driver. `--peer <name>` targets a paired
+remote host configured via `claude-code remote devices connect`.

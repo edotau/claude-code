@@ -2,6 +2,7 @@
 scope: harness
 paths:
   - "internal/bank/**"
+  - "internal/dbsqlx/**"
   - "internal/core/memo/**"
   - "internal/cli/memory.go"
   - "memory/**"
@@ -98,6 +99,17 @@ to invoke a command:
    `memory/` with verified `pkg:`/`file:`/`sym:` links.
 5. **Periodic consolidation (`meditate`):** checks stale citations against `codegraph`, merges exact duplicates, and
    rotates `sessionHistory.md` overflow to `archive/` without ever splitting notes by length.
+
+## Working Memory & Optional Backends (`bank.WorkingMemory`, `internal/dbsqlx`)
+
+- **Session working memory (`internal/bank/working.go`):** `bank.WorkingMemory` wraps an optional read-only `memo.Store`
+  with session-scoped scratch entries (`Remember`/`Recall`/`ClearSession`), LRU root-session eviction
+  (`SetMaxSessions`), and copy-on-write `ForkSession`/`CommitSession` so parallel workflow `fan_out` slices isolate
+  writes until they pass (`workflow run --auto-memory --session <id>`).
+- **Pluggable backends (`internal/dbsqlx`):** `dbsqlx.Open` provides optional `sqlite`, `chromem`, `pgvector`, and
+  `memory` backends with OpenAI/Ollama embedders, document ingestion, token-budgeted `BuildContext`, and bounded
+  `GetHistory` (selected in workflow runs via `CLAUDE_MEMORY_PROVIDER`, `CLAUDE_MEMORY_CONNECTION`, and
+  `CLAUDE_EMBED_*`).
 
 ## CLI Verbs (`claude-code memory`)
 

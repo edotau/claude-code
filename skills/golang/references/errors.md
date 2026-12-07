@@ -67,5 +67,6 @@ func scan(path string) (err error) {
 ## Translating at a boundary
 
 A service or CLI maps internal causes to what its caller may see: a stable code or status, and safe text. Keep the
-detail in the log record or the joined error, not in the client message. See [services.md](services.md) for the HTTP
-and gRPC forms.
+detail in the log record or the joined error, not in the client message. At the agent-tool boundary, return
+`*capability.ToolError` with canonical codes and classify via `toolset.IsRetryable` / `toolset.IsFatal`
+(`docs/reference/core-concepts.md`). See [services.md](services.md) for the HTTP and gRPC forms.

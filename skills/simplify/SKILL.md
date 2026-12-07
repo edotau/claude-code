@@ -18,8 +18,8 @@ metadata:
 
 # Simplify
 
-Review what changed, then apply only the fixes you can show are safe. The review loop's first round runs this
-skill on the lane diff (`skills/evaluate-code/SKILL.md`); its apply rules are the Gate section below.
+Review what changed, then apply only the fixes you can show are safe. Single-pass review (`claude-code review run`,
+`skills/evaluate-code/SKILL.md`) runs static `review simplify` checks first; apply rules live in Gate below.
 
 ## Phase 1 - Scope
 

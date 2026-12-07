@@ -21,7 +21,7 @@ verify: go vet ./internal/dispatch/exec
 ```
 
 - Each task names one verifiable outcome, its owned paths, its
-  [route](dispatch-policy-details.md#overlay) and its dependencies (`after`).
+  [route](agent-verbs.md#overlay) and its dependencies (`after`).
 - One writer per file; a later wave owns overlapping work. Check with `claude-code graph overlaps --tasks <file>`.
 - `claude-code plan lint` reports naming and index findings; it never fails on them.
 
@@ -58,7 +58,7 @@ The main session plans waves, dispatches, decides and integrates:
    become the plan's tasks.
 2. Dispatch each ready task when its dependencies and owned files are free; refill after every hand-back. Leaves run
    static checks (`go build`, `go vet`, `claude-code graph check`) and return the typed hand-back.
-3. Review each lane (`claude-code review loop`), land it (`rules/workflow-tree.md`), then start the next wave from the
+3. Review each lane (`claude-code review run`), land it (`rules/workflow-tree.md`), then start the next wave from the
    head that contains it.
 4. Act on routine decisions and record them as `DECISION:` lines.
 5. Give briefs verified context and a line budget. A leaf leaves production files another leaf owns alone and
@@ -75,7 +75,7 @@ ready row in one message.
 | A: fix flag parse | `internal/cli/args.go` | none | claude |
 | B: fix flag help | `internal/cli/args.go` | A (queue 2 of 2) | claude (after A) |
 | C: add retry | `internal/net/retry.go` | none | codex |
-| D: `claude-code review loop` | lane diffs A–C | A–C done | other families |
+| D: `claude-code review run` | lane diffs A–C | A–C done | other families |
 | E: land + fixes | landed packages | D clean | main session |
 
 - **Hot file:** when 2+ queued tasks own one file, first dispatch a split (extract by function into a new file in the

@@ -16,11 +16,11 @@ imports a package at rank $> R$.
 | `2` | `store` | `internal/store/**` | `isolated` | `any-lower` | `any` | Persistence primitives: `sqlite`, `statefile`, `vault`, `ledger` |
 | `3` | `observe` | `internal/observe/**` | `isolated` | `any-lower` | `any` | Measuring, never deciding: `telemetry`, `price`, `budget`, `usageimport`, `audit` |
 | `4` | `provider` | `internal/provider/**` | `isolated` | `any-lower` | `any` | Provider `registry`, `auth`, `inventory`, and `routing` (`models`, `table`, `quota`, `slots`, `pick`) |
-| `5` | `proxy` | `internal/proxy/**` | `isolated` | `any-lower` | `any` | Loopback model router: `msg`, `dialect`, `upstream`, `ladder`, `builtin`, `daemon` |
-| `6` | `tools` | `internal/tools/*/**`, `internal/bank/**` | `isolated` | `any-lower` | `any` | Agent and harness tools (`codegraph`, `toolset`, `vendorcfg`, `shellwrap`, `skilldoc`, `instruction`, `mcp`, `web`, `browser`, `pki`) and `bank` (`memory/`) |
+| `5` | `proxy` | `internal/proxy/**` | `isolated` | `any-lower` | `any` | Loopback model router: `msg`, `dialect`, `upstream`, `ladder`, `builtin`, `team`, `session`, `daemon` |
+| `6` | `tools` | `internal/tools/*/**`, `internal/bank/**`, `internal/dbsqlx/**` | `isolated` | `any-lower` | `any` | Agent and harness tools (`codegraph`, `toolset`, `vendorcfg`, `shellwrap`, `skilldoc`, `instruction`, `mcp`, `web`, `browser`, `pki`, `analyze`), `bank` (`memory/`), and `dbsqlx` memory backends |
 | `7` | `driver` | `internal/driver/*/**` | `isolated` | `any-lower` | `any` | Unified `Driver` interface and one directory per vendor CLI or server |
 | `8` | `dispatch` | `internal/dispatch/**` | `isolated` | `any-lower` | `any` | Child launch environment, live socket, takeover, envelope, contract, tree |
-| `9` | `flow` | `internal/flow/**` | `isolated` | `any-lower` | `any` | Orders, stages, gates, plans, `lane` (`gitx`, `refs`, `seed`, `pool`, `gate`, `train`, `sweep`), `coord`, `review` |
+| `9` | `flow` | `internal/flow/**` | `isolated` | `any-lower` | `any` | Orders, stages, gates, plans, `lane` (`gitx`, `refs`, `seed`, `pool`, `gate`, `train`, `sweep`), `coord`, `review`, `workflow` |
 | `10` | `hooks` | `internal/hooks/**` | `isolated` | `any-lower` | `any` | Hook dispatcher and modules (`rewrite`, `guide`, `remember`, `spawn`, `filing`, `claims`, `mask`) |
 | `11` | `ops` | `internal/ops/**` | `isolated` | `any-lower` | `any` | `doctor`, `setup`, `configure`, `install`, usage reports, statusline, editor sync, remote devices |
 | `12` | `cli` | `internal/cli/**` | `isolated` | `any-lower` | `any` | Top-level verb dispatch, flag parsing, and text/JSON formatting |

@@ -4,8 +4,8 @@ paths:
   - layers.toml
   - internal/core/graph/**
   - internal/tools/codegraph/**
-  - internal/cli/verb_graph.go
-  - internal/cli/wire_graph.go
+  - internal/cli/graph.go
+  - internal/cli/wire.go
 ---
 
 # Codegraph (`claude-code graph`)

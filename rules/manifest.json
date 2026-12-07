@@ -87,6 +87,7 @@
       "priority": 90,
       "paths": [
         "internal/bank/**",
+        "internal/dbsqlx/**",
         "internal/core/memo/**",
         "internal/cli/memory.go",
         "internal/hooks/remember/**",
@@ -101,6 +102,7 @@
         "internal/flow/**",
         "internal/platform/paths/**",
         "internal/cli/paths.go",
+        "internal/cli/workflow*.go",
         "plans/**",
         "docs/templates/plan.md",
         "skills/codegraph/**"
@@ -168,6 +170,7 @@
         "internal/core/subagents/**",
         "internal/driver/**",
         "internal/dispatch/**",
+        "agents/**",
         "mods/**",
         "internal/cli/agents.go"
       ]

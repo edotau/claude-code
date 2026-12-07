@@ -41,6 +41,14 @@ Start with the owning package, its layer and its callers, and reuse a lower-laye
 - **Resource helpers.** Child processes with a process group: `proc.Run` in `internal/platform/proc`. Whole-file
   replacement: `fsx.WriteAtomic` in `internal/platform/fsx`. Bounded ordered fan-out: `parallel.Map` in
   `internal/platform/parallel`. Cleanup errors: `errors.Join`. Details live in the references named above.
+- **Workflow, tool & memory primitives.** Reuse the repo's converged runtime helpers before writing custom pools,
+  caches, or registries (see `docs/reference/core-concepts.md` and [performance.md](references/performance.md)):
+  - `toolset.NewRegistry` (`internal/tools/toolset`) — `RegisterLazy`, `WithTimeout`, `WithMaxConcurrentTools`,
+    `WithToolCaching` (`Idempotent && Cacheable`), `WithRetry`, and `*capability.ToolError`.
+  - `workflow.Engine` (`internal/flow/workflow`) — `Sequential`/`Parallel`/`DAG`, `ParallelFailFast`, `ErrEarlyExit`,
+    `RunStream` (`WithBufferSize`, `WithFlushInterval`, `WithTextOnly`), and `order.BoundedExecutor` (`internal/flow/order`).
+  - `bank.WorkingMemory` (`internal/bank`) — COW `ForkSession`/`CommitSession`, `SetMaxSessions`, parallel RO recall,
+    and pluggable `internal/dbsqlx` backends (`dbsqlx.Open`: `sqlite`, `chromem`, `pgvector`, `memory`).
 - **Copies.** A registry that hands out records returns clones: `ProviderSpec.Clone` in
   `internal/provider/registry/model.go` copies its slices, profile map and nested option maps. A value receiver
   alone does not isolate a map or a slice.

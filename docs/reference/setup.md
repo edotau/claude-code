@@ -23,8 +23,10 @@ make bootstrap
    `~/.gemini/GEMINI.md` from [CLAUDE.md](../../CLAUDE.md).
 6. `claude-code configure theme --apply` — applies [theme/](../../theme/README.md) across OpenCode, Copilot, Gemini,
    and Ghostty (with automatic backups for `configure theme revert`).
-7. `make setup-vscode` — links [vscode/databricks-models](../../vscode/databricks-models/package.json) into existing VS
-   Code extensions directories and prunes stale version symlinks.
+7. `make setup-vscode` — stages per-profile `[PROFILE] - DBX` tabs for
+   [vscode/databricks-models](../../vscode/databricks-models/package.json), links it and
+   [vscode/agents-view](../../vscode/agents-view/package.json) into existing VS Code extensions directories, and prunes
+   stale version symlinks.
 8. `make setup-codex` — installs `~/.codex/packages/app-server-daemon/current/bin/codex` via OpenAI's daemon-only
    installer when `codex` is on `PATH` and starts the daemon.
 9. `claude-code gateway proxy` — starts the loopback proxy daemon on `127.0.0.1:18765` if not already running.
@@ -71,8 +73,14 @@ claude-code gateway resolve opencode --pool databricks
 
 ## Editor & Workspace Configs
 
-- **VS Code extension:** [vscode/databricks-models](../../vscode/databricks-models/package.json) exposes validated
-  Databricks serving endpoints in VS Code's chat model picker through the local proxy (`make setup-vscode`).
+- **VS Code extensions (`make setup-vscode`):**
+  - [vscode/databricks-models](../../vscode/databricks-models/package.json) exposes validated Databricks serving
+    endpoints in VS Code's chat model picker as per-profile `[PROFILE] - DBX` tabs with full served model IDs through
+    the local proxy.
+  - [vscode/agents-view](../../vscode/agents-view/package.json) renders live agent dispatches, usage, and session views
+    in the VS Code sidebar.
+- **Paired remote devices:** `claude-code remote devices serve|list|revoke|approve|connect|peers` exposes live dispatch
+  status and remote `agents tree|status|wait|msg|dispatch --peer <name>` over Tailscale.
 - **Workspace settings:** [.vscode/settings.json](../../.vscode/settings.json) pins Python to ruff's `uv` interpreter
   (`~/.local/bin/python3`) and excludes runtime/state directories (`state/`, `projects/`, `session-env/`, `bin/`,
   `backups/`, etc.) from `gopls`, Pylance, Ruff, file watchers, and search.
@@ -91,7 +99,7 @@ claude-code gateway resolve opencode --pool databricks
 | Verify Databricks accounts and Group 1/2 model discovery | `claude-code configure models --check` |
 | Preview exact resolved route and profile without launching | `claude-code gateway resolve <agent> [--provider P] [--profile P]` |
 | Repair missing Codex app-server daemon | `make setup-codex` |
-| Repair broken VS Code `databricks-models` symlink | `make setup-vscode` |
+| Repair broken VS Code extension symlinks (`databricks-models`, `agents-view`) | `make setup-vscode` |
 | Re-apply OpenCode (`cli.json`), Copilot, Gemini, Ghostty themes | `claude-code configure theme --apply` |
 | Resync skills and compact `~/.gemini/GEMINI.md` | `claude-code agents sync --replace` |
 | Check Markdown against repo rules | `bin/mdsmith check <path>` |

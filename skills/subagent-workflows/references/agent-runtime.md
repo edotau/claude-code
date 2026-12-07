@@ -14,7 +14,7 @@ reasons without running anything.
   the task text.
 - **Typed model:** never substituted. Every other model is skipped with `explicit model ... cannot be substituted`,
   and an unserved model fails with the served ids listed.
-- **Fallback:** [fallback policy](dispatch-policy-details.md#fallback) decides
+- **Fallback:** [fallback policy](agent-verbs.md#fallback) decides
   which candidates may follow the lead.
 
 ## Drivers
@@ -80,7 +80,8 @@ A dispatch id is `<UTC stamp>-<agent>`. Records live in the state directory's `d
 | `changed` | Paths from `git status` in the workdir at the end |
 | `trace` | `run`, `order`, `stage`, `step`, `dispatch`, `parent`, `lane`, `takeover_of` |
 
-For listing, reaping or grouping records by parent, see the [CLI verbs](agent-verbs.md#verbs).
+For listing, reaping, tracing (`agents trace`), streaming (`agents tail -f --text-only`), or targeting a paired remote
+host (`--peer <name>` via `remote devices`), see the [CLI verbs](agent-verbs.md#verbs).
 
 ### Status words
 

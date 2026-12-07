@@ -66,9 +66,11 @@ Every request that reaches dispatch runs these four in order. Go computes what i
 | Plan waves | plan task lines (`claude-code plan ready <plan>`) | steps are known up front |
 | Typed workflow | `SKILL.md` stages or `internal/flow/workflow` | `Sequential`/`Parallel`/`DAG` + `loop:` + `fan_out` |
 
-Use `claude-code workflow builtins|inspect|run <skill> [--var k=v] [--format stream]` (Go builtins: `graph.*`, `lane.*`,
-`plan.*`, `review.*`; tools: `web.*`, `memory.*`, `browser.*`, `analyze.*`; shared `memo.Store`), and
-`claude-code agents tail [-f] [--text-only] [--tools] <id>` for live logs.
+Use `claude-code workflow builtins|inspect|run|eval <skill> [--var k=v] [--parallel-policy all|fail_fast|best_effort]
+[--concurrency N] [--format stream --text-only --buffer-size N --flush-interval D] [--timeout D] [--auto-memory]
+[--session ID]` (Go builtins: `graph.*`, `lane.*`, `plan.*`, `review.*`; tools: `web.*`, `memory.*`, `browser.*`,
+`analyze.*`; shared `memo.Store` + COW `WorkingMemory`), and `claude-code agents tail [-f] [--text-only] [--tools] <id>`
+for live logs.
 
 ## Leaf types
 
@@ -94,11 +96,11 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 | --- | --- |
 | Single leaf · parallel fan-out | One dispatch per disjoint part ([prompts.md](references/prompts.md)) |
 | Which agent, model, route | [Agent selection and dispatch flags](references/agent-verbs.md#choose-an-agent) |
-| Same question, many angles · other route | Separate leaves; choose each [route](references/dispatch-policy-details.md#overlay) |
+| Same question, many angles · other route | Separate leaves; choose each [route](references/agent-verbs.md#overlay) |
 | Sequential plan · tournament | [patterns.md](references/patterns.md) |
 | A plan's waves | `plan ready` per wave; [lane-orchestrator.md](references/lane-orchestrator.md) |
 | Records, events, messages, live sessions | [agent-runtime.md](references/agent-runtime.md) |
-| Route keys, abilities | [dispatch-policy-details.md](references/dispatch-policy-details.md) |
+| Route keys, fallback, abilities, efficiency | [agent-verbs.md](references/agent-verbs.md#overlay) |
 
 ### Phase 1: prepare — Handoff contract
 
@@ -113,11 +115,12 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 
 ### Phase 2: dispatch — concurrency and owner layer
 
-- **Concurrency:** start every part of a ready wave together and refill on each hand-back. A workflow `kind: fan_out`
-  step runs up to `max_parallel` workers (default 5) and checks before starting that writing workers' `owns` and
-  workdirs do not overlap.
+- **Concurrency & efficiency:** start every part of a ready wave together and refill on each hand-back. A workflow
+  `kind: fan_out` step runs up to `max_parallel` workers (default 5), verifies disjoint `owns`/workdirs before starting,
+  and isolates working memory per slice via COW `SessionForker`. Right-size `--tier`, batch small read-only asks, and
+  prefer `--parallel-policy fail_fast` when one failure invalidates siblings ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency)).
 - **One lane per task:** each writing leaf works in its own linked worktree (`rules/workflow-tree.md` → Worktree
-  Lanes). Reviewers come from a model family other than the author's: `claude-code review loop`.
+  Lanes). Reviewers come from a model family other than the author's: `claude-code review run`.
 - **Owner layer:** a contract (`internal/dispatch/contract`) records the unit, its owned paths, limits and holders;
   only the owning session closes it, never the dispatch's own hand-back
   ([lane-orchestrator.md](references/lane-orchestrator.md) → Owner layer).
@@ -130,7 +133,7 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
   to a still-running owner; a cut-off leaf's work is continued from its files, not re-sent unchanged.
 - **Check every return yourself:** record fields, the diff within owned paths, and one claim re-run
   ([prompts.md](references/prompts.md) → Checking a return). Findings go straight back to fixing.
-- **Review and land:** `claude-code review loop --base <b> --head <h> --author-family <f>` on the lane diff, then the
+- **Review and land:** `claude-code review run --base <b> --head <h> --author-family <f>` on the lane diff, then the
   lane landing in `rules/workflow-tree.md`; tick the plan task with its commit.
 
 ## Shared tree
