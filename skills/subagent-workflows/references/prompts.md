@@ -8,14 +8,10 @@ leaf rebuild the plan.
 **Brief (in)** — a fresh agent acts from it alone. It starts cold, sees none of this session, and may be replaced
 mid-task by a takeover that sees only the files and the prior attempt's partial output.
 
-- `Goal:` one outcome, and why it is wanted.
-- `Owns:` exact files or directories the leaf may edit; everything else is read-only. A reviewer or scout brief says
-  `read-only` instead.
-- `Context:` `[file:symbol]` entry points, decisions, recalled notes (`claude-code memory recall <terms> --path <p>`)
-  and the plan path. Name files; do not paste their contents.
-- `Ruled out:` approaches tried or rejected and facts already checked, so the leaf does not repeat them.
-- `Done check:` the command whose output proves the goal (`go build ./...`, `go vet ./<pkg>`,
-  `claude-code graph check`, a CLI run on real input) and what correct output looks like.
+Use the generated [brief template](../../../docs/templates/brief.md), rendered from the typed `subagents.Brief`.
+Pass `claude-code agents dispatch --brief <file|->` a YAML mapping with keys `goal`, `role`, `owns`, `read_only`,
+`context`, `ruled_out`, `done_check` and `on_block`.
+
 - `Working notes:` write each edit to disk as it is made, and print one progress line between long steps (see
   `agent-runtime.md` → Supervision for why).
 - State what to report on a missing credential, a red check, an unowned file or a missing dependency.

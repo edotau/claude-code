@@ -118,9 +118,10 @@ compile:  ## Build the bin/ binaries; no install
 
 # Committed files that are rendered from the tree; run this after a change that moves packages or prompts.
 generate: BIN := $(LINT_BIN)
-generate: compile  ## Regenerate committed files: the layers.md structure map; rebuild the instruction index
+generate: compile  ## Regenerate layers.md and prompt templates; rebuild the instruction index
 	$(RUN) graph readme --write
 	$(RUN) index build >/dev/null
+	$(RUN) index templates --write
 	@echo -e "$(C_OK)generated files refreshed; review git diff"
 
 build: install  # (dev) install + format + audit; SKIP_AUDIT=1 skips the audit
