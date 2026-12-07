@@ -85,6 +85,7 @@ type Result struct {
 	Split      *Split       `json:"split,omitempty"`
 	Overlaps   []Overlap    `json:"overlaps,omitempty"`
 	Chunks     []Chunk      `json:"chunks,omitempty"`
+	Surfaces   []Surface    `json:"surfaces,omitempty"` // impact: declared surfaces the targets reach
 	Unresolved []string     `json:"unresolved,omitempty"`
 	More       int          `json:"more,omitempty"`
 	Notes      []string     `json:"notes,omitempty"`

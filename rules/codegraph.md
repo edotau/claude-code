@@ -24,7 +24,7 @@ regenerates the structure map in `docs/reference/layers.md`, and serves 11 read-
 | `graph callers\|callees <sym>... [--depth] [--min-tier]` | Call graph (`--side-effects` filters stdlib I/O) |
 | `graph implementers <iface\|type>...` | Local interface/type satisfaction (`implements`) |
 | `graph dependents\|dependencies <target>... [--depth]` | Package/file import and Markdown reference graph |
-| `graph impact <target>... \| --diff <rev> [--depth]` | Blast radius (structural, semantic, 1-hop co-change) |
+| `graph impact <target>... \| --diff <rev> [--depth]` | Blast radius (structural, semantic, 1-hop co-change), then surfaces |
 | `graph cycles [--level package\|dir\|layer\|symbol]` | Cycle detection |
 | `graph check [--rules <file\|->] [--waived] [--exit-code]` | Report layer, shape, blank-import, and Go quality findings |
 | `graph pkgs [path]... [--format text\|json\|edges]` | Local package import edges (`go list` parity) |
@@ -44,3 +44,22 @@ regenerates the structure map in `docs/reference/layers.md`, and serves 11 read-
   requires a non-empty `reason`; unused waivers are reported as `stale_waiver`.
 - MCP (`graph serve --mcp`) fixes `root` to its startup checkout and runs syntax-only sync (`ReadOnlySync: true`),
   never invoking `go/packages`.
+
+## Surfaces
+
+A surface is a consumer the import graph cannot see: a TypeScript mod that parses a verb's JSON, an editor or vendor
+config built from provider data. `internal/assets/layers.toml` declares each one as a `[[surface]]` row
+(`graph.Surface`):
+
+| Key | Meaning |
+| --- | --- |
+| `name` | Unique name, printed as `also verify <name>` |
+| `when` | Globs of changed paths that reach the surface |
+| `verify` | Globs of the files that make up the surface |
+| `run` | Commands that check it |
+| `why` | The dependency in one line; a row without it is a decode error |
+
+`graph impact <target>...` and `graph impact --diff <rev>` end with one row per surface whose `when` matches a target,
+a changed file or the file of a touched symbol; `--format json` carries them as `surfaces`. Rows today: `agent-views`,
+`usage-mod`, `databricks-editors`, `databricks-agents`. The list is a report and exits 0 (R40). Add a row in the same
+change that adds a consumer of this kind.

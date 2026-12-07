@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -54,6 +55,9 @@ func Decode(data []byte) (graph.Rules, error) {
 		return graph.Rules{}, err
 	}
 	if err := validateWaivers(rules.Allow); err != nil {
+		return graph.Rules{}, err
+	}
+	if err := validateSurfaces(rules.Surfaces); err != nil {
 		return graph.Rules{}, err
 	}
 	rules.Hash = fsx.SHA256Bytes(data)[:12]
@@ -213,6 +217,39 @@ func validateWaivers(waivers []graph.Waiver) error {
 		}
 	}
 	return nil
+}
+
+// validateSurfaces requires a name, a reason and well-formed globs, so a row always says what to verify and why.
+func validateSurfaces(surfaces []graph.Surface) error {
+	seen := map[string]bool{}
+	for i, s := range surfaces {
+		if strings.TrimSpace(s.Name) == "" || seen[s.Name] {
+			return fmt.Errorf("layers.toml: surface row %d needs a unique name", i)
+		}
+		seen[s.Name] = true
+		if len(s.When) == 0 || len(s.Verify) == 0 || strings.TrimSpace(s.Why) == "" {
+			return fmt.Errorf("layers.toml: surface %q needs when, verify and why", s.Name)
+		}
+		for _, glob := range slices.Concat(s.When, s.Verify) {
+			if err := validateGlob(glob); err != nil {
+				return fmt.Errorf("layers.toml: surface %q: %w", s.Name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// SurfacesFor returns the declared surfaces whose When globs match any of the changed paths, in file order.
+func SurfacesFor(rules graph.Rules, paths []string) []graph.Surface {
+	var out []graph.Surface
+	for _, s := range rules.Surfaces {
+		if slices.ContainsFunc(paths, func(p string) bool {
+			return slices.ContainsFunc(s.When, func(glob string) bool { return MatchGlob(glob, p) })
+		}) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // validateGlob rejects empty globs and segments path.Match cannot parse, so matching never fails silently later.

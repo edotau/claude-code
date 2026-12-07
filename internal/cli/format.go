@@ -95,6 +95,7 @@ func formatResultText(w io.Writer, res graph.Result) {
 	if fn, ok := resultTextFormatters[res.Op]; ok {
 		fn(w, res)
 	}
+	formatSurfacesText(w, res.Surfaces)
 	formatUnresolvedAndMore(w, res.Unresolved, res.More, res.Notes)
 }
 
@@ -155,6 +156,16 @@ func formatNeighbourText(w io.Writer, res graph.Result) {
 		return
 	}
 	fmt.Fprintln(w, "none")
+}
+
+// formatSurfacesText lists the declared surfaces a change reaches: what to check, the command, and why.
+func formatSurfacesText(w io.Writer, surfaces []graph.Surface) {
+	for _, s := range surfaces {
+		fmt.Fprintf(w, "also verify %s: %s  (%s)\n", s.Name, strings.Join(s.Verify, ", "), s.Why)
+		for _, cmd := range s.Run {
+			fmt.Fprintf(w, "  run: %s\n", cmd)
+		}
+	}
 }
 
 func formatCyclesText(w io.Writer, cycles [][]graph.NodeID) {

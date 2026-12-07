@@ -29,15 +29,25 @@ type Waiver struct {
 	Until  string `toml:"until" json:"until,omitempty"`
 }
 
+// Surface names what else to verify when a change touches When: a consumer the import graph cannot see.
+type Surface struct {
+	Name   string   `toml:"name" json:"name"`
+	When   []string `toml:"when" json:"when"`     // globs of changed paths that reach the surface
+	Verify []string `toml:"verify" json:"verify"` // globs of the files that make up the surface
+	Run    []string `toml:"run" json:"run,omitempty"`
+	Why    string   `toml:"why" json:"why"`
+}
+
 // Rules is the decoded layers.toml.
 type Rules struct {
-	Schema int       `toml:"schema" json:"schema"`
-	Module string    `toml:"module" json:"module,omitempty"`
-	Tests  TestsMode `toml:"tests" json:"tests,omitempty"`
-	Ignore []string  `toml:"ignore" json:"ignore,omitempty"`
-	Layers []Layer   `toml:"layer" json:"layers"`
-	Allow  []Waiver  `toml:"allow" json:"allow,omitempty"`
-	Hash   string    `toml:"-" json:"hash,omitempty"`
+	Schema   int       `toml:"schema" json:"schema"`
+	Module   string    `toml:"module" json:"module,omitempty"`
+	Tests    TestsMode `toml:"tests" json:"tests,omitempty"`
+	Ignore   []string  `toml:"ignore" json:"ignore,omitempty"`
+	Layers   []Layer   `toml:"layer" json:"layers"`
+	Allow    []Waiver  `toml:"allow" json:"allow,omitempty"`
+	Surfaces []Surface `toml:"surface" json:"surfaces,omitempty"`
+	Hash     string    `toml:"-" json:"hash,omitempty"`
 }
 
 // Violation is one rule breach, rolled up per package pair.

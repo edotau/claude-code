@@ -79,9 +79,11 @@ Verify every change in this exact order:
 2. **Static analysis:** `go vet ./...` passes with zero warnings.
 3. **Architecture & quality report:** `claude-code graph check` reports zero unwaived layer or quality-cap violations
    on touched packages.
-4. **Live check:** run every changed CLI verb, MCP tool, proxy route, or workflow on real input and compare against a
+4. **Surfaces:** `claude-code graph impact --diff <base>..HEAD` ends with one `also verify <name>` row per declared
+   surface the change reaches (`rules/codegraph.md` → Surfaces); check its files and run its commands.
+5. **Live check:** run every changed CLI verb, MCP tool, proxy route, or workflow on real input and compare against a
    negative control that fails on broken behaviour.
-5. **Review:** run single-pass diff review (`claude-code review run` / `skills/evaluate-code/SKILL.md`) over the lane
+6. **Review:** run single-pass diff review (`claude-code review run` / `skills/evaluate-code/SKILL.md`) over the lane
    diff and resolve findings at or above the fix bar before landing.
 
 ## Completion

@@ -236,7 +236,7 @@ about = "orders, stages, gates, plans, lanes, merge train, review loop"
 [[layer]]
 name  = "hooks"
 dirs  = ["internal/hooks/**"]
-about = "hook core and modules (rewrite, guide, remember, spawn, filing, claims, mask); no safety gate"
+about = "hook core and modules (rewrite, guide, remember, spawn, filing, quality, claims, mask); no safety gate"
 
 [[layer]]
 name  = "ops"
@@ -260,3 +260,43 @@ rank  = 13
 dirs  = ["cmd/harness-hook/**", "cmd/rtkwrap/**"]
 about = "slim standalone binaries (.hookd <= 27 MiB, .rtkwrap < 5 ms) that never link cli or vendor SDKs"
 reach = "any-lower"
+
+# Surfaces: consumers the import graph cannot see. `graph impact` lists a row when a target or a changed file
+# matches `when`; the row names the files to check, the commands to run and why. A report, never a gate (R40).
+
+[[surface]]
+name   = "agent-views"
+when   = ["internal/dispatch/**", "internal/core/subagents/**", "internal/core/event/stream.go",
+          "internal/cli/agents*.go", "internal/flow/coord/**"]
+verify = ["mods/dispatch-spawn/**", "mods/agents-chat/**", "mods/codemode/**", "mods/shared/**",
+          "vscode/agents-view/**"]
+run    = ["tsc -p mods", "node --test vscode/agents-view/test", "claude-code agents tree --format json"]
+why    = "the TUI mods and the VS Code Agents panel parse `agents dispatch|tree|msg|codemode` JSON by schema"
+
+[[surface]]
+name   = "usage-mod"
+when   = ["internal/ops/usage/**", "internal/cli/usage.go", "internal/observe/**"]
+verify = ["mods/slash-usage/**", "internal/ops/statusline/**", "vscode/agents-view/lib/usage-model.js"]
+run    = ["tsc -p mods", "node --test vscode/agents-view/test", "claude-code usage --cost --format json"]
+why    = "/usage, the status line and the VS Code Usage panel read the usage report's JSON"
+
+[[surface]]
+name   = "databricks-editors"
+when   = ["internal/ops/databricks/**", "internal/provider/**", "internal/assets/providers/**",
+          "internal/assets/routing/**", "internal/cli/databricks.go", "internal/cli/configure_vscode_models.go"]
+verify = ["internal/ops/vscode/**", "internal/cli/configure_vscode_models.go", "internal/cli/configure_models_check.go",
+          "vscode/databricks-models/**"]
+run    = ["claude-code configure vscode", "claude-code databricks check --all", "node --test vscode/databricks-models/test"]
+why    = "the VS Code Copilot chat model picker is built from the Databricks profiles and served models"
+
+[[surface]]
+name   = "databricks-agents"
+when   = ["internal/ops/databricks/**", "internal/provider/**", "internal/assets/providers/**",
+          "internal/assets/routing/**", "internal/proxy/upstream/**", "internal/proxy/dialect/**",
+          "internal/proxy/ladder/**", "internal/dispatch/launch/**"]
+verify = ["internal/driver/gemini/**", "internal/driver/pi/**", "internal/driver/codex/**",
+          "internal/driver/copilot/**", "internal/driver/opencode/**", "internal/tools/vendorcfg/**"]
+run    = ["claude-code agents dispatch --dry-run --agent gemini --pool databricks -- probe",
+          "claude-code agents dispatch --agent claude --runner pi --pool databricks --tools=false -- 'Reply ok'",
+          "claude-code agents dispatch --agent codex --pool databricks --tools=false -- 'Reply ok'"]
+why    = "each vendor agent (Gemini in Antigravity, Pi, Codex, Copilot, OpenCode) reaches Databricks models by its own config and wire"

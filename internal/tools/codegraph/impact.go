@@ -10,6 +10,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/tools/codegraph/layers"
 )
 
 var hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@`)
@@ -28,11 +29,27 @@ func (idx *Index) opImpact(ctx context.Context, q graph.Query, res *graph.Result
 	} else {
 		starts, res.Unresolved = idx.resolveTargets(ctx, q.Targets, q.Tests)
 	}
+	if rules, ok := idx.fileRules(); ok {
+		res.Surfaces = layers.SurfacesFor(rules, startPaths(starts))
+	}
 	walk := &impactWalk{idx: idx, q: q, seen: make(map[int64]bool), tier: make(map[int64]graph.Tier)}
 	if err := walk.run(ctx, starts); err != nil {
 		return err
 	}
 	return idx.buildHits(ctx, walk.hits, q, res)
+}
+
+// startPaths lists each start's own path and its file's, so a surface matches a package, a file or a symbol in it.
+func startPaths(starts []nodeRow) []string {
+	var paths []string
+	for _, s := range starts {
+		for _, p := range []string{s.node.Path, s.node.File} {
+			if p != "" && !slices.Contains(paths, p) {
+				paths = append(paths, p)
+			}
+		}
+	}
+	return paths
 }
 
 // impactItem is a frontier entry; pkg is the owning package of a file, whose importers the file's change reaches.
