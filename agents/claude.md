@@ -132,11 +132,20 @@ claude-code agents result <id>
 - **Commit only when authorized:** when the brief authorizes committing in your lane, stage only your owned files
   (`git add <owned-files>...`, never `git add -A` or `git add .`) and commit with a Conventional Commit message
   carrying no AI-attribution footers.
-- **Hand-back payload:** one final JSON object with the `Handback` fields of `internal/core/subagents`: `status`
-  (`DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT`, or `BLOCKED`), a concise `summary`, `files`, `verify` (each
-  command with its result), `changes` (`file`, `line`, `what`, `assumption`), `subtree_index` (`path`, `summary`,
-  and verified `[file:symbol]` entries for `interface`, `invariants`, `key_files`, `side_effects`), and `unfixed`
-  (`[]` when nothing is open). The last line after it is `UNFIXED: none` or `UNFIXED: <item>; <item>`.
+- **Hand-back payload:** one final JSON object in the `Handback` shape of `internal/core/subagents`, then a last
+  line `UNFIXED: none` or `UNFIXED: <item>; <item>`. `status` is `DONE`, `DONE_WITH_CONCERNS`, `NEEDS_CONTEXT` or
+  `BLOCKED`. `files`, `verify` and `unfixed` are lists of strings (one `verify` string per command with its result;
+  `unfixed` is `[]` when nothing is open). `changes` and `subtree_index` are lists of objects, `[]` when empty, with
+  verified `[file:symbol]` strings in `interface`, `invariants`, `key_files` and `side_effects`:
+
+  ```json
+  {"status": "DONE", "summary": "...", "files": ["internal/x/y.go"], "verify": ["go vet ./internal/x -> exit 0"],
+   "unfixed": [],
+   "changes": [{"file": "internal/x/y.go", "line": 40, "what": "...", "assumption": "..."}],
+   "subtree_index": [{"path": "internal/x", "summary": "...", "interface": ["[y.go:Open]"], "invariants": [],
+                      "key_files": ["y.go"], "side_effects": []}]}
+  ```
+
 - **Review request:** the report format and verdict of `skills/evaluate-code/SKILL.md`, verdict first.
 
 ## Don't

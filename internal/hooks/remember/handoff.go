@@ -72,7 +72,7 @@ func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handof
 	if first := typedPrompts(head); len(first) > 0 {
 		f.task = scrub(first[0])
 	}
-	rows := transcriptRows(tailText(in.TranscriptPath, handoffTail)) // parsed once: the tail is the costly read
+	rows := transcriptRows(fsx.Tail(in.TranscriptPath, handoffTail)) // parsed once: the tail is the costly read
 	if prompts := typedPrompts(rows); len(prompts) > 0 {
 		f.latest = scrub(prompts[len(prompts)-1])
 	}
@@ -278,7 +278,7 @@ func headText(path string, limit int64) string {
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	buf, err := io.ReadAll(io.LimitReader(f, limit))
 	if err != nil {
 		return ""

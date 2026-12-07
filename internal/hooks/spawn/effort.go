@@ -4,22 +4,29 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
-const recallLimit = 1024
+const (
+	recallLimit  = 1024
+	handbackTail = 256 << 10 // transcript bytes read from the end to find a hand-back
+	handbackTool = "SubagentHandback"
+)
 
 func (h *handler) dispatchContext(ctx context.Context, in event.HookInput) string {
 	// Log the brief's size, not its text: a slow leaf is often a long brief, and this is where that shows.
 	h.logger.InfoContext(ctx, "spawn dispatch brief", "session", in.SessionID, "agent", in.AgentName,
 		"prompt_chars", utf8.RuneCountInString(in.Prompt))
 	note := "Dispatch context: recall relevant decisions and the assigned scope before editing. " +
-		"Report changed files and verification evidence; end the handback with UNFIXED: none or UNFIXED: <items>. " +
-		"This reminder is advisory."
+		"Report changed files and verification evidence as one JSON object of this shape: " + handbackShape() +
+		" End the handback with UNFIXED: none or UNFIXED: <items>. This reminder is advisory."
 	if h.recall == nil || ctx.Err() != nil {
 		return note
 	}
@@ -36,6 +43,23 @@ func (h *handler) dispatchContext(ctx context.Context, in event.HookInput) strin
 		recall = string([]rune(recall)[:recallLimit-1]) + "…"
 	}
 	return note + "\n\n" + recall
+}
+
+// handbackShape is marshalled from subagents.Handback, so the shape a leaf is shown is the one SubagentStop checks.
+func handbackShape() string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false) // the placeholders use angle brackets; escaped they read as \u003c
+	err := enc.Encode(subagents.Handback{
+		Status: status.HandbackDone, Summary: "<what was done>", Files: []string{"<path>"},
+		Verify: []string{"<command> -> <result>"}, Unfixed: []string{},
+		Changes:      []subagents.Change{{File: "<path>", Line: 1, What: "<edit>", Assumption: "<why it is safe>"}},
+		SubtreeIndex: []subagents.SubtreeEntry{{Path: "<dir>", Summary: "<what it does>", Interface: []string{"[file:symbol]"}}},
+	})
+	if err != nil {
+		return "{}"
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func (h *handler) handback(ctx context.Context, in event.HookInput) string {
@@ -69,6 +93,49 @@ func lastMessage(raw []byte) string {
 		var text string
 		if json.Unmarshal(fields[key], &text) == nil && strings.TrimSpace(text) != "" {
 			return strings.TrimSpace(text)
+		}
+	}
+	// A report sent through the SubagentHandback tool leaves that field empty; the subagent's transcript holds it.
+	for _, key := range []string{"agent_transcript_path", "agentTranscriptPath"} {
+		var path string
+		if json.Unmarshal(fields[key], &path) == nil && path != "" {
+			return transcriptHandback(fsx.Tail(path, handbackTail))
+		}
+	}
+	return ""
+}
+
+// transcriptHandback is the newest assistant row's SubagentHandback message, or its text when it called no such tool.
+func transcriptHandback(tail string) string {
+	rows := strings.Split(strings.TrimSpace(tail), "\n")
+	for _, raw := range slices.Backward(rows) {
+		var row struct {
+			Type    string `json:"type"`
+			Message struct {
+				Content []struct {
+					Type  string `json:"type"`
+					Name  string `json:"name"`
+					Text  string `json:"text"`
+					Input struct {
+						Message string `json:"message"`
+					} `json:"input"`
+				} `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal([]byte(raw), &row) != nil || row.Type != "assistant" {
+			continue
+		}
+		var text []string
+		for _, b := range row.Message.Content {
+			if b.Type == "tool_use" && b.Name == handbackTool {
+				return strings.TrimSpace(b.Input.Message)
+			}
+			if b.Type == "text" {
+				text = append(text, b.Text)
+			}
+		}
+		if joined := strings.TrimSpace(strings.Join(text, "\n")); joined != "" {
+			return joined
 		}
 	}
 	return ""

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -79,7 +78,7 @@ func (h *handler) capture(in event.HookInput) (int, error) {
 	}
 	_, repo := repoOf(in.CWD)
 	file := h.memState(candidatesFile)
-	known := tailText(file, candidatesTail)
+	known := fsx.Tail(file, candidatesTail)
 	base := learning{At: h.opts.Now().UTC().Format("2006-01-02T15:04:05Z"), Event: string(in.Event),
 		Session: in.SessionID, Repo: repo}
 	added := 0
@@ -126,7 +125,7 @@ func assistantTexts(path string, lastTurn bool) []string {
 		return nil
 	}
 	var out []string
-	for raw := range strings.SplitSeq(tailText(path, transcriptTail), "\n") {
+	for raw := range strings.SplitSeq(fsx.Tail(path, transcriptTail), "\n") {
 		var row transcriptLine
 		if json.Unmarshal([]byte(raw), &row) != nil {
 			continue
@@ -180,29 +179,4 @@ func lastAssistant(raw []byte) string {
 		}
 	}
 	return ""
-}
-
-// tailText reads at most limit trailing bytes of a file, dropping a cut first line; a missing file reads as "".
-func tailText(path string, limit int64) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return ""
-	}
-	offset := max(0, info.Size()-limit)
-	buf, err := io.ReadAll(io.NewSectionReader(f, offset, info.Size()-offset))
-	if err != nil {
-		return ""
-	}
-	text := string(buf)
-	if offset > 0 {
-		if i := strings.IndexByte(text, '\n'); i >= 0 {
-			text = text[i+1:]
-		}
-	}
-	return text
 }

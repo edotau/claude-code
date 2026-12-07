@@ -46,8 +46,10 @@ Run order is registration order in `cmd/harness-hook/wire.go`; a module runs onl
 `remember` injects the memory index and recall, reindexes, captures and meditates (`rules/persistent-memory.md`).
 On `PreCompact` it also writes `memory/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the session's
 commits, branch state, latest prompt) and appends a row to `state/memory/compactions.jsonl`; the next `SessionStart` of
-that session names the file. `spawn` checks a hand-back's footer and JSON object at `SubagentStop`; that event has no
-context channel, so its advisory is shown as a `systemMessage`.
+that session names the file. At `SubagentStart`, `spawn` shows the leaf the hand-back JSON shape, marshalled from
+`subagents.Handback`. At `SubagentStop` it checks the hand-back's footer and JSON object, reading the payload's
+`last_assistant_message` or, when the report went through the `SubagentHandback` tool, the subagent's own transcript
+(`agent_transcript_path`); that event has no context channel, so its advisory is shown as a `systemMessage`.
 
 ## How results combine (`internal/hooks/engine`)
 
