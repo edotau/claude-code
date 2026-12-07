@@ -109,8 +109,9 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 		return Result{}, fmt.Errorf("exec: open events: %w", err)
 	}
 	start := time.Now()
-	rec, err := baseRecord(spec, hops[0], start)
-	r := &dispatchRun{sup: s, spec: spec, log: log, rec: rec, scrub: scrubberFor(spec.Env, s.scrub)}
+	scrub := scrubberFor(spec.Env, s.scrub)
+	rec, err := baseRecord(spec, hops[0], start, scrub)
+	r := &dispatchRun{sup: s, spec: spec, log: log, rec: rec, scrub: scrub}
 	if err != nil {
 		r.collect(fmt.Errorf("exec: start token: %w", err))
 	}

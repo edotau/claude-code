@@ -234,23 +234,8 @@ func (m *masker) remoteMask(text string) (string, int) {
 }
 
 func extractStopText(in event.HookInput) string {
-	if len(in.Raw) > 0 {
-		var fields map[string]any
-		if json.Unmarshal(in.Raw, &fields) == nil {
-			if text := firstStringField(fields,
-				"output", "response", "last_assistant_message", "message", "content", "text"); text != "" {
-				return text
-			}
-		}
+	if text := in.StopText(); text != "" {
+		return text
 	}
 	return in.Prompt
-}
-
-func firstStringField(fields map[string]any, keys ...string) string {
-	for _, key := range keys {
-		if s, ok := fields[key].(string); ok && s != "" {
-			return s
-		}
-	}
-	return ""
 }

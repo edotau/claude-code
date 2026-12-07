@@ -318,18 +318,6 @@ func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 	}
 }
 
-// thinkingMode reads the thinking shapes a hop's model accepts from the catalog; a model without a row answers "".
-func thinkingMode(store *vault.Store) func(route.Resolved) route.ThinkingMode {
-	cat, err := loadModelCatalog(store)
-	if err != nil {
-		return nil
-	}
-	return func(t route.Resolved) route.ThinkingMode {
-		meta, _ := cat.Lookup(t.Model)
-		return meta.Thinking
-	}
-}
-
 // proxyPlanner turns one proxied call into its try ladder through the same pick.Plan the CLI previews use.
 type proxyPlanner struct{ vault *lazyVault }
 

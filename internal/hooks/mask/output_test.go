@@ -54,7 +54,7 @@ func TestHandleKeepsLocalMaskWhenSocketUnavailable(t *testing.T) {
 			h := New(Options{StateDir: state, SockPath: socket, Timeout: 5 * time.Millisecond, Values: []string{secret}})
 			for _, input := range []event.HookInput{
 				{Event: event.PostToolUse, ToolResponse: "before " + secret + " after"},
-				{Event: event.Stop, Raw: []byte(`{"last_assistant_message":"before ` + secret + ` after"}`)},
+				{Event: event.Stop, LastAssistantMessage: "before " + secret + " after"},
 			} {
 				decision, err := h.Handle(context.Background(), input)
 				if err != nil {

@@ -246,7 +246,7 @@ func executeWorkflowDoc(
 		ctx = workflow.WithSession(ctx, opts.session)
 	}
 	eng := &workflow.Engine{
-		Base:           subagents.LaunchSpec{Workdir: workdir},
+		Base:           subagents.LaunchSpec{Workdir: workdir, Owner: hostSession()},
 		Concurrency:    opts.concurrency,
 		ParallelPolicy: workflow.ParallelPolicy(opts.parallelPolicy),
 		Timeout:        opts.timeout,

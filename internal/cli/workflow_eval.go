@@ -108,7 +108,7 @@ func newWorkflowEvalEngine(ctx context.Context, gb GraphBackend, workdir string)
 	sharedMem, closeMem := openWorkflowMemory(ctx, "")
 	stepExec := &cliStepExecutor{}
 	eng := &workflow.Engine{
-		Base:        subagents.LaunchSpec{Workdir: workdir},
+		Base:        subagents.LaunchSpec{Workdir: workdir, Owner: hostSession()},
 		Concurrency: 5,
 		Memory:      sharedMem,
 		Tools:       sharedToolRegistry(),

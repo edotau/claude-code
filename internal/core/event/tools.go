@@ -1,6 +1,9 @@
 package event
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // IsBash reports whether the tool call runs a shell command in any supported agent dialect.
 func (in HookInput) IsBash() bool {
@@ -31,6 +34,23 @@ func (in HookInput) IsRead() bool {
 	default:
 		return false
 	}
+}
+
+// StopText is the final reply a Stop payload carries, under whichever key the agent's dialect uses; "" when none.
+func (in HookInput) StopText() string {
+	if in.LastAssistantMessage != "" {
+		return in.LastAssistantMessage
+	}
+	var fields map[string]any
+	if len(in.Raw) == 0 || json.Unmarshal(in.Raw, &fields) != nil {
+		return ""
+	}
+	for _, key := range []string{"output", "response", "message", "content", "text"} {
+		if s, ok := fields[key].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // ToolPaths returns all non-empty file path values present in ToolInput across supported dialects.

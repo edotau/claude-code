@@ -24,12 +24,12 @@ import (
 // gitWait bounds the end-of-dispatch git status so a canceled caller still gets its changed list.
 const gitWait = 10 * time.Second
 
-func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time) (subagents.Dispatch, error) {
+func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time, scrub *redact.Scrubber) (subagents.Dispatch, error) {
 	rec := subagents.Dispatch{
 		Schema: RecordSchema, ID: spec.Trace.Dispatch, Trace: spec.Trace, Time: start,
 		Status: status.DispatchRunning, Route: first, Budget: spec.Budget, Abilities: spec.Abilities,
 		Role: spec.Role, SessionID: spec.SessionID, CWD: spec.Workdir, Live: spec.Live,
-		Owner: spec.Owner, Description: describeTask(spec.Prompt, spec.Env),
+		Owner: spec.Owner, Description: describeTask(spec.Prompt, scrub),
 	}
 	if names := envNames(spec.Env); len(names) > 0 {
 		rec.Launch = &subagents.LaunchReceipt{EnvNames: names}
@@ -44,14 +44,17 @@ func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time
 // descriptionRunes bounds the label a view shows for a dispatch; the full prompt never enters the record.
 const descriptionRunes = 96
 
-// describeTask is the prompt's first non-blank line with launch secrets masked, so a view can name the dispatch.
-func describeTask(prompt string, env []string) string {
+// describeTask is the prompt's first non-blank line, masked by the run's own scrubber plus the built-in patterns.
+func describeTask(prompt string, scrub *redact.Scrubber) string {
 	for line := range strings.SplitSeq(prompt, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		line = scrubberFor(env, redact.NewScrubber()).String(line)
+		if scrub != nil {
+			line = scrub.String(line)
+		}
+		line = redact.NewScrubber().String(line)
 		if runes := []rune(line); len(runes) > descriptionRunes {
 			return string(runes[:descriptionRunes-1]) + "…"
 		}

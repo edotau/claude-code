@@ -23,13 +23,16 @@ func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Re
 	switch {
 	case typ == "enabled":
 		think["type"] = json.RawMessage(`"adaptive"`)
+		_, hadBudget := think["budget_tokens"]
 		delete(think, "budget_tokens")
 		enc, err := json.Marshal(think)
 		if err != nil {
 			return body, rep
 		}
 		doc["thinking"] = enc
-		shared.Note(&rep, wire, "thinking.budget_tokens", loss.Dropped, "model takes adaptive thinking, not a token budget")
+		if hadBudget {
+			shared.Note(&rep, wire, "thinking.budget_tokens", loss.Dropped, "model takes adaptive thinking, not a token budget")
+		}
 	case typ == "disabled" && mode == route.ThinkingAdaptiveOnly:
 		delete(doc, "thinking") // the model rejects disabled; leaving the field out is its thinking-off form
 	default:

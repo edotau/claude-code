@@ -63,7 +63,7 @@ func runDispatch(ctx context.Context, reg *drivers.Registry, run dispatchRun) (d
 		Trace: subagents.Trace{Dispatch: id, Parent: parent}, Route: hops[0],
 		Prompt: run.prompt, Workdir: run.workdir, Env: env, Tools: run.tools,
 		Abilities: run.abilities, Role: run.role, SessionID: run.sessionID,
-		Owner:        strings.TrimSpace(os.Getenv(hostSessionEnv)),
+		Owner:        hostSession(),
 		OutputSchema: run.outputSchema,
 		Budget:       meter.BudgetSpec{Deadline: run.timeout},
 	}
@@ -72,6 +72,9 @@ func runDispatch(ctx context.Context, reg *drivers.Registry, run dispatchRun) (d
 
 // hostSessionEnv is the variable Claude Code gives its tool processes: the session a dispatch is started from.
 const hostSessionEnv = "CLAUDE_CODE_SESSION_ID"
+
+// hostSession is the owner every launch spec built here carries, so a workflow stage is attributed like a dispatch.
+func hostSession() string { return strings.TrimSpace(os.Getenv(hostSessionEnv)) }
 
 func readDispatchTask(pos []string, in io.Reader) (string, error) {
 	if len(pos) == 1 && pos[0] == "-" {
