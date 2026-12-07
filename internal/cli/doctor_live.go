@@ -328,6 +328,9 @@ func longestQuiet(events string, start time.Time, took time.Duration) time.Durat
 		}
 		longest, last = max(longest, ev.Timestamp.Sub(last)), ev.Timestamp
 	}
+	if sc.Err() != nil {
+		return took // unreadable event log: treat like a missing one
+	}
 	return max(longest, start.Add(took).Sub(last))
 }
 
