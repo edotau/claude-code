@@ -34,6 +34,8 @@ type PoolRequest struct {
 	Prompt   string `json:"prompt"`
 	Workdir  string `json:"workdir,omitempty"`
 	Tools    bool   `json:"tools"`
+	// Schema is the stage's output JSON Schema; the worker loads handback with it for this turn only.
+	Schema json.RawMessage `json:"schema,omitempty"`
 }
 
 // PoolProviderSpec declares one (wire, profile) provider block inside the pool's shared models.json.
@@ -128,6 +130,10 @@ func WritePoolAgentDir(models []byte) (string, error) {
 	if err := fsx.WriteAtomic(filepath.Join(dir, "models.json"), models, 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("pi pool: write models.json: %w", err)
+	}
+	if err := fsx.WriteAtomic(filepath.Join(dir, poolHandbackFile), []byte(poolHandbackExt), 0o600); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", fmt.Errorf("pi pool: write handback extension: %w", err)
 	}
 	return dir, nil
 }
@@ -298,8 +304,9 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 		argv = []string{"--mode", "rpc", "--session-dir", p.sessionDir}
 	}
 	argv = append(argv, isolation...)
-	if !tools {
-		argv = append(argv, "--no-tools")
+	argv = append(argv, "-e", filepath.Join(p.agentDir, poolHandbackFile))
+	if !tools { // --no-tools would also keep the handback extension tool from activating
+		argv = append(argv, "--no-builtin-tools")
 	}
 	cmd := exec.Command(p.bin, argv...)
 	if cwd != "" {
@@ -351,6 +358,11 @@ func (p *Pool) executeTurn(
 	th := map[string]any{"id": fmt.Sprintf("th-%d", id), "type": "set_thinking_level", "level": level}
 	_ = w.control(cctx, th)
 	session, _ := w.sessionID(cctx, fmt.Sprintf("gs-%d", id)) // empty when Pi does not say; the turn still runs
+	if len(req.Schema) > 0 {
+		if err := w.loadHandback(cctx, id, req.Schema); err != nil {
+			return false, err
+		}
+	}
 	meta, _ := json.Marshal(map[string]any{"type": "pool_status", "warm": warm, "session": session})
 	if err := emit(meta); err != nil {
 		return false, err
@@ -359,6 +371,15 @@ func (p *Pool) executeTurn(
 		return false, err
 	}
 	return w.streamUntilSettled(ctx, emit)
+}
+
+// loadHandback runs the worker extension's command, which registers handback with schema until the next new_session.
+func (w *worker) loadHandback(ctx context.Context, id int64, schema []byte) error {
+	msg, err := poolHandbackPrompt(schema)
+	if err != nil {
+		return err
+	}
+	return w.control(ctx, map[string]any{"id": fmt.Sprintf("hb-%d", id), "type": "prompt", "message": msg})
 }
 
 // sessionID asks the worker for the id of its current session.

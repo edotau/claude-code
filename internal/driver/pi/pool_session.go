@@ -33,7 +33,7 @@ func canUsePool(d *Driver, spec subagents.LaunchSpec) bool {
 	if d.opts.PoolRun == nil || !spec.Route.ViaProxy || spec.Route.Profile == "" {
 		return false
 	}
-	if spec.SessionID != "" || spec.SystemPrompt != "" || len(spec.OutputSchema) > 0 { // warm workers load no per-run handback tool
+	if spec.SessionID != "" || spec.SystemPrompt != "" {
 		return false
 	}
 	_, bound := codeAbility(spec.Abilities)
@@ -56,6 +56,7 @@ func startPooled(
 		Prompt:   promptFor(spec),
 		Workdir:  spec.Workdir,
 		Tools:    spec.Tools,
+		Schema:   spec.OutputSchema,
 	}
 	go s.run(runCtx, run, req)
 	return s
