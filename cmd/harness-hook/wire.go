@@ -10,6 +10,7 @@ import (
 	"github.com/edotau/claude-code/internal/hooks/filing"
 	"github.com/edotau/claude-code/internal/hooks/guide"
 	"github.com/edotau/claude-code/internal/hooks/mask"
+	"github.com/edotau/claude-code/internal/hooks/quality"
 	"github.com/edotau/claude-code/internal/hooks/remember"
 	"github.com/edotau/claude-code/internal/hooks/rewrite"
 	"github.com/edotau/claude-code/internal/hooks/spawn"
@@ -44,9 +45,12 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		return []event.HookHandler{
 			remember.New(remember.Options{StateDir: stateDir}),
 			filing.New(filing.Options{}),
+			quality.New(quality.Options{StateDir: stateDir}),
 			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 			mask.New(mask.Options{StateDir: stateDir}),
 		}
+	case event.PostToolUseFailure:
+		return []event.HookHandler{quality.New(quality.Options{StateDir: stateDir})}
 	case event.UserPromptSubmit:
 		return []event.HookHandler{
 			guide.New(guide.Options{StateDir: stateDir}),
@@ -63,6 +67,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		return []event.HookHandler{
 			remember.New(remember.Options{StateDir: stateDir}),
 			spawn.New(spawn.Options{}),
+			quality.New(quality.Options{StateDir: stateDir}),
 			mask.New(mask.Options{StateDir: stateDir}),
 		}
 	default:
@@ -70,7 +75,7 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 	}
 }
 
-// defaultHandlers explicitly registers all seven approved hook modules in run order (no safety gate).
+// defaultHandlers explicitly registers all eight approved hook modules in run order (no safety gate).
 func defaultHandlers(stateDir string) []event.HookHandler {
 	return []event.HookHandler{
 		rewrite.New(rewrite.Options{StateDir: stateDir}),
@@ -78,6 +83,7 @@ func defaultHandlers(stateDir string) []event.HookHandler {
 		remember.New(remember.Options{StateDir: stateDir}),
 		spawn.New(spawn.Options{}),
 		filing.New(filing.Options{}),
+		quality.New(quality.Options{StateDir: stateDir}),
 		claims.New(claims.Options{StateDir: stateDir}),
 		mask.New(mask.Options{StateDir: stateDir}),
 	}
