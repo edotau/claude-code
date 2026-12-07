@@ -35,8 +35,8 @@ func TestBuildHierarchyCyclesAndFormat(t *testing.T) {
 	if len(tr.Groups[0].Roots) == 0 {
 		t.Fatalf("expected root in first group: %+v", tr.Groups)
 	}
-	text := FormatText(tr, now)
+	text := Render(tr, View{Now: now})
 	if !strings.Contains(text, "bad_model") || !strings.Contains(text, "2s") {
-		t.Fatalf("FormatText did not sanitize model or compute running duration:\n%s", text)
+		t.Fatalf("Render did not sanitize model or compute running duration:\n%s", text)
 	}
 }

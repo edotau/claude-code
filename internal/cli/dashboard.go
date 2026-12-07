@@ -70,6 +70,12 @@ func parseDashboardFlags(args []string, streams IO) (dashboardFlags, int) {
 	return f, -1
 }
 
+// runAgentsTreeRoute answers the old `agents tree` spelling as `agents dashboard --tree`: a session started before
+// the fold still polls it from the mod it loaded, and an open editor window from its extension.
+func runAgentsTreeRoute(ctx context.Context, args []string, streams IO) int {
+	return runAgentsDashboard(ctx, append([]string{"--tree"}, args...), streams)
+}
+
 func runAgentsDashboard(ctx context.Context, args []string, streams IO) int {
 	f, code := parseDashboardFlags(args, streams)
 	if code != -1 {

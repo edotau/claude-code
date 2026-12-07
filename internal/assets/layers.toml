@@ -271,8 +271,8 @@ when   = ["internal/dispatch/**", "internal/core/subagents/**", "internal/core/e
 verify = ["mods/dispatch-spawn/**", "mods/agents-chat/**", "mods/codemode/**", "mods/shared/**", "mods/hooks/**",
           "vscode/agents-view/**"]
 run    = ["tsc -p mods", "claude plugin validate mods", "node --test vscode/agents-view/test",
-          "claude-code agents tree --format json"]
-why    = "the TUI mods and the VS Code Agents panel parse `agents dispatch|tree|msg|codemode` JSON by schema"
+          "claude-code agents dashboard --tree --format json"]
+why    = "the TUI mods and the VS Code Agents panel parse `agents dispatch|dashboard --tree|msg|codemode` JSON by schema"
 
 [[surface]]
 name   = "usage-mod"

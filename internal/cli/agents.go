@@ -89,6 +89,7 @@ func agentsSpec() subVerbSpec {
 			{name: "wait", group: "DISPATCH", summary: "wait for dispatches to finish", run: runAgentsWait},
 			{name: "abilities", group: "QUEUE", summary: "list every agent's abilities and the harness implementations", run: runAgentsAbilities},
 			{name: "dashboard", group: "QUEUE", summary: "live agents panels; --tree prints the dispatch tree alone", run: runAgentsDashboard},
+			{name: "tree", unlisted: true, run: runAgentsTreeRoute},
 			{name: "status", group: "QUEUE", summary: "list dispatch records; --reap marks dead running ones", run: runAgentsStatus},
 			{name: "trace", group: "QUEUE", summary: "render a span tree with durations and token totals", run: runAgentsTrace},
 			{name: "codemode", group: "SETUP", summary: "show or pin CODEMODE in the vault", run: runAgentsCodemode},

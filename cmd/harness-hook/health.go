@@ -59,7 +59,7 @@ func modsNotice(configDir string) string {
 		return ""
 	}
 	return "mods not loaded: this session was not started through " + filepath.Join(configDir, "bin", "claude") +
-		", so the dispatch band is off; claude-code agents tree --status running lists dispatches"
+		", so the dispatch band is off; claude-code agents dashboard --tree --status running lists dispatches"
 }
 
 // healthNotice tells a starting session what it would otherwise find out late: unwired events and module errors.

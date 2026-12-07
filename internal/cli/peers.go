@@ -192,7 +192,7 @@ func runAgentsPeer(ctx context.Context, sub, peer string, args []string, streams
 		return failRuntime(streams, "agents "+sub, err)
 	}
 	switch sub {
-	case "dashboard":
+	case "dashboard", "tree": // "tree" is the spelling a session started before the fold still sends
 		return peerTree(ctx, c, args, streams)
 	case "status":
 		return peerStatus(ctx, c, args, streams)

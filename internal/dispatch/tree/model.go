@@ -1,6 +1,7 @@
 package tree
 
 import (
+	"path/filepath"
 	"slices"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -219,6 +220,8 @@ func repoNameOf(cwd string, names map[string]string) string {
 	name := noRepository
 	if root, err := paths.RepoRoot(cwd); err == nil {
 		name = field(paths.RepoName(root))
+	} else if lanes := filepath.Dir(filepath.Dir(cwd)); filepath.Base(lanes) == "worktrees" {
+		name = field(filepath.Base(filepath.Dir(cwd))) // a removed lane: ~/worktrees/<repo>/<lane> still names its repo
 	}
 	names[cwd] = name
 	return name
