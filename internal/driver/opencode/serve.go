@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 const (
@@ -32,6 +33,7 @@ type serveRun struct {
 	ctx      context.Context
 	stop     context.CancelFunc
 	loopDone chan struct{}
+	tools    map[string]string // call id -> tool name; only tool.input.started carries the name
 }
 
 var _ subagents.SessionHandle = (*serveRun)(nil)
@@ -40,14 +42,15 @@ var _ subagents.SessionHandle = (*serveRun)(nil)
 type serveEvent struct {
 	Type string `json:"type"`
 	Data struct {
-		SessionID string      `json:"sessionID"`
-		Delta     string      `json:"delta"`
-		ID        string      `json:"id"`
-		Name      string      `json:"name"`
-		Tool      string      `json:"tool"`
-		Reason    string      `json:"reason"`
-		Tokens    *tokenUsage `json:"tokens"`
-		Error     *serveError `json:"error"`
+		SessionID string          `json:"sessionID"`
+		Delta     string          `json:"delta"`
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		Tool      string          `json:"tool"`
+		Input     json.RawMessage `json:"input"`
+		Reason    string          `json:"reason"`
+		Tokens    *tokenUsage     `json:"tokens"`
+		Error     *serveError     `json:"error"`
 	} `json:"data"`
 }
 
@@ -251,12 +254,28 @@ func (s *serveRun) handleProgress(ev serveEvent, raw []byte) {
 		if ev.Data.Tokens != nil {
 			s.addUsage(ev.Data.Tokens.meter(), raw)
 		}
+	case "session.tool.input.started":
+		if s.tools == nil {
+			s.tools = map[string]string{}
+		}
+		s.tools[ev.Data.ID] = ev.Data.Name
 	default:
 		if kind, ok := passKinds[ev.Type]; ok {
-			s.emit(subagents.StreamMsg{Kind: kind, Text: strings.TrimPrefix(ev.Type, "session."),
-				ToolName: firstOf(ev.Data.Name, ev.Data.Tool), Raw: raw})
+			s.emit(subagents.StreamMsg{Kind: kind, Text: toolText(ev),
+				ToolName: firstOf(ev.Data.Name, ev.Data.Tool, s.tools[ev.Data.ID]), Raw: raw})
 		}
 	}
+}
+
+// toolTextLimit keeps a tool call's input readable in a tail without copying a whole file write into the log.
+const toolTextLimit = 240
+
+// toolText is a called tool's input, cut to toolTextLimit; any other event keeps its type as the text.
+func toolText(ev serveEvent) string {
+	if ev.Type != "session.tool.called" || len(ev.Data.Input) == 0 {
+		return strings.TrimPrefix(ev.Type, "session.")
+	}
+	return textx.Truncate(string(ev.Data.Input), toolTextLimit)
 }
 
 // handleEnd settles the run from a terminal event; execution.started is the one execution event that is not.

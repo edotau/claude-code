@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 const agentsTailLine = "claude-code agents tail [--follow|-f] [--text-only] [--tools] [--last N] [--dir D] [--format text|json] <id>"
@@ -93,7 +94,7 @@ func writeTailEvent(w io.Writer, env event.StreamEnvelope, needNL bool) bool {
 	case subagents.StreamThinking:
 		return writeTaggedTail(w, "thinking", env.Text, needNL)
 	case subagents.StreamToolUse:
-		return writeTaggedTail(w, "tool", env.ToolName, needNL)
+		return writeTaggedTail(w, "tool", env.ToolName+" "+textx.Truncate(oneLine(env.Text), 160), needNL)
 	case subagents.StreamToolResult:
 		return writeTaggedTail(w, "tool-result", env.ToolName, needNL)
 	case subagents.StreamError:
