@@ -24,8 +24,16 @@ import type { Bands } from '../types'
 
 const bands = atom({ plugin: 'harness-mods', key: 'bands' } as const, {} as Bands)
 
-// The mods this plugin loads, in load order.
-const MODS: readonly Mod[] = [dispatchSpawn, agentsChat, codemode, slashUsage]
+// The mods this plugin loads, in load order, each under the name its start failure is reported by.
+const MODS: readonly (readonly [string, Mod])[] = [
+  ['dispatch-spawn', dispatchSpawn],
+  ['agents-chat', agentsChat],
+  ['codemode', codemode],
+  ['slash-usage', slashUsage],
+]
+
+// Ends that leave the process and this plugin running (a new conversation follows), so the mods stay loaded.
+const KEEP_ON_END: ReadonlySet<string> = new Set(['clear', 'resume', 'logout'])
 
 type Runner = (args: string) => Promise<CommandResult>
 
@@ -48,43 +56,54 @@ const run = async ($: EngineInterface, argv: readonly string[], options: RunOpti
   return { exitCode: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr }
 }
 
-// A long-running child as stdout lines; stderr is kept for `done`, and cancel closes the stream, which ends the child.
+// A long-running child as stdout lines; stderr is kept for `done`. The child is held by token so cancel closes it
+// directly: a `return()` on a spawn stream queues behind the pending read and hangs on a quiet child.
 const stream = ($: EngineInterface, argv: readonly string[], options: RunOptions = {}): StreamHandle => {
-  const child = $.process.spawn({
-    argv,
-    ...childInit(options),
-    ...(options.stdin !== undefined ? { input: options.stdin } : {}),
-  })
+  const opened = $.process.open({ argv, ...childInit(options) })
   let stderr = ''
   let exitCode = 1
+  let ended = (): void => undefined
+  const finished = new Promise<void>(resolve => (ended = resolve))
   async function* lines(): AsyncGenerator<string> {
     let tail = ''
-    for await (const chunk of child) {
-      if (chunk.stream === 'stderr') {
-        stderr += chunk.text
-        continue
+    try {
+      const { token } = await opened
+      if (options.stdin !== undefined) await $.process.send({ token, text: options.stdin })
+      await $.process.end({ token })
+      for (;;) {
+        const piece = await $.process.read({ token })
+        if ('exit' in piece) {
+          exitCode = piece.exit.code ?? 1
+          break
+        }
+        if (!('text' in piece)) continue
+        if (piece.stream === 'stderr') {
+          stderr += piece.text
+          continue
+        }
+        tail += piece.text
+        let at = tail.indexOf('\n')
+        while (at >= 0) {
+          yield tail.slice(0, at)
+          tail = tail.slice(at + 1)
+          at = tail.indexOf('\n')
+        }
       }
-      tail += chunk.text
-      let at = tail.indexOf('\n')
-      while (at >= 0) {
-        yield tail.slice(0, at)
-        tail = tail.slice(at + 1)
-        at = tail.indexOf('\n')
-      }
+      if (tail !== '') yield tail
+    } finally {
+      ended()
     }
-    if (tail !== '') yield tail
   }
-  const done = child.result.then(
-    end => {
-      exitCode = end.code ?? 1
-      return { exitCode, stdout: '', stderr }
-    },
-    () => ({ exitCode, stdout: '', stderr }),
-  )
   return {
     lines: lines(),
-    done,
-    cancel: () => void child.return({ code: null, signal: 'SIGTERM' }),
+    done: finished.then(() => ({ exitCode, stdout: '', stderr })),
+    // SIGTERM lets the dispatch write its canceled record; close is the fallback when the signal cannot be sent.
+    cancel: () =>
+      void opened
+        .then(({ token }) =>
+          $.process.signal({ token, signal: 'SIGTERM', to: 'child' }).catch(() => $.process.close({ token })),
+        )
+        .catch(() => undefined),
   }
 }
 
@@ -94,71 +113,88 @@ const callOf = (tools: Tools, e: { readonly tool: string }): ToolCall => {
   return { name: tools.served.get(tool)?.name ?? tool, input }
 }
 
-const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools): Host => ({
-  process: {
-    run: (argv, options) => run($, argv, options),
-    stream: (argv, options) => stream($, argv, options),
-  },
-  // The engine lists the variables a module reads, so each name is a literal: the mods read this one only.
-  env: { get: async name => (name === 'CLAUDE_CODE_BIN' ? $.env.get('CLAUDE_CODE_BIN') : undefined) },
-  session: { id: () => $.session.id() },
-  commands: {
-    register: (spec, runner) => {
-      commands.set(spec.name, runner)
-      const registered = $.command.register(spec)
-      return {
-        dispose: () => {
-          commands.delete(spec.name)
-          void registered.then(r => r.dispose())
-        },
-      }
+// Every variable a mod reads; the engine refuses a non-literal name, so each entry spells its own call.
+const envOf = ($: EngineInterface): ReadonlyMap<string, () => Promise<string | undefined>> =>
+  new Map([
+    ['CLAUDE_CODE_BIN', () => $.env.get('CLAUDE_CODE_BIN')],
+    ['CLAUDE_CODE_AGENT', () => $.env.get('CLAUDE_CODE_AGENT')],
+    ['CODEMODE', () => $.env.get('CODEMODE')],
+  ])
+
+const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools): Host => {
+  const env = envOf($)
+  return {
+    process: {
+      run: (argv, options) => run($, argv, options),
+      stream: (argv, options) => stream($, argv, options),
     },
-  },
-  tools: {
-    register: (spec, runner) => {
-      const registered = $.tool
-        .register({ name: spec.name, description: spec.description, inputSchema: { ...spec.inputSchema }, isDeferred: false })
-        .then(
-          r => {
-            tools.served.set(r.tool, { name: spec.name, run: runner })
-            return r
+    env: { get: async name => env.get(name)?.() },
+    session: { id: () => $.session.id() },
+    commands: {
+      register: (spec, runner) => {
+        commands.set(spec.name, runner)
+        const registered = $.command.register(spec).catch(err => {
+          $.ui.toast(`harness-mods: command /${spec.name} was not registered (${errorText(err)})`)
+          return null
+        })
+        return {
+          dispose: () => {
+            commands.delete(spec.name)
+            void registered.then(r => r?.dispose()).catch(() => undefined)
           },
-          err => {
-            $.ui.toast(`harness-mods: tool ${spec.name} was not registered (${errorText(err)})`)
-            return null
-          },
-        )
-      return {
-        dispose: () =>
-          void registered.then(r => {
-            if (r === null) return
-            tools.served.delete(r.tool)
-            return r.dispose()
-          }),
-      }
+        }
+      },
     },
-    intercept: decide => {
-      tools.deciders.add(decide)
-      return { dispose: () => void tools.deciders.delete(decide) }
+    tools: {
+      register: (spec, runner) => {
+        const registered = $.tool
+          .register({ name: spec.name, description: spec.description, inputSchema: { ...spec.inputSchema }, isDeferred: false })
+          .then(
+            r => {
+              tools.served.set(r.tool, { name: spec.name, run: runner })
+              return r
+            },
+            err => {
+              $.ui.toast(`harness-mods: tool ${spec.name} was not registered (${errorText(err)})`)
+              return null
+            },
+          )
+        return {
+          registered: registered.then(r => r !== null),
+          dispose: () =>
+            void registered
+              .then(r => {
+                if (r === null) return
+                tools.served.delete(r.tool)
+                return r.dispose()
+              })
+              .catch(() => undefined),
+        }
+      },
+      intercept: decide => {
+        tools.deciders.add(decide)
+        return { dispose: () => void tools.deciders.delete(decide) }
+      },
     },
-  },
-  ui: {
-    setBand: (key, lines) =>
-      void update($, bands, all => {
-        const next: Record<string, readonly string[]> = { ...all }
-        if (lines === null) delete next[key]
-        else next[key] = lines
-        return next
-      }),
-    notify: text => $.ui.toast(text),
-  },
-  timers: {
-    every: (ms, tick) => {
-      const timer = $.clock.every(ms, tick)
-      return { dispose: () => timer.cancel() }
+    ui: {
+      // A failed state write only loses one redraw; the next poll writes the band again.
+      setBand: (key, lines) =>
+        void update($, bands, all => {
+          const next: Record<string, readonly string[]> = { ...all }
+          if (lines === null) delete next[key]
+          else next[key] = lines
+          return next
+        }).catch(() => undefined),
+      notify: text => $.ui.toast(text),
     },
-  },
-})
+    timers: {
+      every: (ms, tick) => {
+        const timer = $.clock.every(ms, tick)
+        return { dispose: () => timer.cancel() }
+      },
+    },
+  }
+}
 
 export const register: Register = on => {
   const commands = new Map<string, Runner>()
@@ -166,26 +202,35 @@ export const register: Register = on => {
   const loaded: Disposable[] = []
 
   // A headless run (`claude -p`, a dispatched leaf) has no prompt to draw above, so it loads no mod and polls nothing.
+  // A start while mods are loaded is a fresh load of this plugin over the same session: nothing is loaded twice.
   on('session.start', async ($, e, next) => {
-    if (!e.isInteractive) return next(e)
+    if (!e.isInteractive || loaded.length > 0) return next(e)
     const host = hostOf($, commands, tools)
-    for (const mod of MODS) loaded.push(await mod(host))
+    for (const [name, mod] of MODS) {
+      try {
+        loaded.push(await mod(host))
+      } catch (err) {
+        $.ui.toast(`harness-mods: ${name}: ${errorText(err)}`)
+      }
+    }
     return next(e)
   })
 
-  on('session.end', async ($, e, next) => {
+  // `/clear` ends the conversation with no later session.start, so only an end that stops the process disposes.
+  on('session.end', async (_$, e, next) => {
+    if (KEEP_ON_END.has(e.reason)) return next(e)
     for (const item of loaded.splice(0).reverse()) item.dispose()
     return next(e)
   })
 
-  on('command.run', async ($, e, next) => {
+  on('command.run', async (_$, e, next) => {
     const runner = commands.get(e.command)
     return runner ? runner(e.args) : next(e)
   })
 
   // A refusal from a mod's interceptor reaches the model as the tool's error text. A guard that throws is skipped
   // by the engine and the call goes through: a broken check never blocks (R40).
-  on('tool.call', async ($, e, next) => {
+  on('tool.call', async (_$, e, next) => {
     const call = callOf(tools, e)
     for (const decide of tools.deciders) {
       const verdict = decide(call)
@@ -195,7 +240,7 @@ export const register: Register = on => {
   })
 
   // Serves the tools a mod registered, after the permission check.
-  on('tool.run', async ($, e, next) => {
+  on('tool.run', async (_$, e, next) => {
     const served = tools.served.get(e.tool)
     if (!served) return next(e)
     const out = await served.run(callOf(tools, e).input)

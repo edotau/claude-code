@@ -118,6 +118,34 @@ func assemble(nodes []*Node, parents []int, tree *Tree) {
 	}
 }
 
+// Filter returns a copy holding the rows keep accepts with their whole subtrees, plus the ancestors that lead to them.
+func Filter(tree Tree, keep func(*subagents.Dispatch) bool) Tree {
+	out := Tree{Schema: tree.Schema, Groups: []Group{}, Issues: slices.Clone(tree.Issues)}
+	for _, group := range tree.Groups {
+		roots := filterNodes(group.Roots, keep)
+		if len(roots) > 0 {
+			out.Groups = append(out.Groups, Group{Run: group.Run, Roots: roots})
+		}
+	}
+	return out
+}
+
+func filterNodes(nodes []*Node, keep func(*subagents.Dispatch) bool) []*Node {
+	var out []*Node
+	for _, node := range nodes {
+		if keep(node.Dispatch) {
+			out = append(out, node)
+			continue
+		}
+		if children := filterNodes(node.Children, keep); len(children) > 0 {
+			kept := *node
+			kept.Children = children
+			out = append(out, &kept)
+		}
+	}
+	return out
+}
+
 func setRoots(roots []*Node) {
 	queue := slices.Clone(roots)
 	for _, root := range roots {

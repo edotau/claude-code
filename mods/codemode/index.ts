@@ -147,28 +147,30 @@ const codemode: Mod = async host => {
   ]
   if (ability === null) return disposeAll(owned)
 
-  owned.push(
-    host.tools.register(
-      {
-        name: TOOL_NAME,
-        description:
-          'Run a script through the harness and get its raw output. Batch several tool calls in one script ' +
-          'and print only what you need.',
-        inputSchema: TOOL_SCHEMA,
-      },
-      async input => {
-        const request = requestOf(input, ability, await host.session.id())
-        if (!request.ok) return { text: request.error }
-        try {
-          const result = await execute(host, request.value)
-          return { text: result.ok ? formatResult(result.value) : `${TOOL_NAME}: ${result.error}` }
-        } catch (err) {
-          return { text: `${TOOL_NAME}: ${errorText(err)}` }
-        }
-      },
-    ),
+  const tool = host.tools.register(
+    {
+      name: TOOL_NAME,
+      description:
+        'Run a script through the harness and get its raw output. Batch several tool calls in one script ' +
+        'and print only what you need.',
+      inputSchema: TOOL_SCHEMA,
+    },
+    async input => {
+      const request = requestOf(input, ability, await host.session.id())
+      if (!request.ok) return { text: request.error }
+      try {
+        const result = await execute(host, request.value)
+        return { text: result.ok ? formatResult(result.value) : `${TOOL_NAME}: ${result.error}` }
+      } catch (err) {
+        return { text: `${TOOL_NAME}: ${errorText(err)}` }
+      }
+    },
   )
-  if (ability === 'code_only') owned.push(host.tools.intercept(call => verdictFor(ability, call)))
+  owned.push(tool)
+  // code_only without its tool would refuse every call with nowhere to send it: the interceptor needs the tool.
+  if (ability === 'code_only' && (await tool.registered)) {
+    owned.push(host.tools.intercept(call => verdictFor(ability, call)))
+  }
   return disposeAll(owned)
 }
 

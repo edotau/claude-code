@@ -7,8 +7,9 @@
 //
 // Each stdout line is one JSON event carrying `schema`; lines with an unknown schema or no JSON are skipped,
 // never guessed at. The `dispatch-spawn` band lists every running dispatch this session owns, however it was
-// started (this command, a roster agent, a Bash call), read from `claude-code agents tree --format json`. A row is
-// `<roster agent> <model id>: <task>`. The end of a `/dispatch` run is announced with a notice.
+// started (this command, a roster agent, a Bash call), read from
+// `claude-code agents tree --status running --owner <session> --format json`. A row is
+// `● <roster agent> <model id>: <task> <age>`. The end of a `/dispatch` run is announced with a notice.
 
 import {
   arr,
@@ -205,38 +206,51 @@ export const bandLines = (
   return live.length > MAX_ROWS ? [...lines, `… ${live.length - MAX_ROWS} more`] : lines
 }
 
-export const readRows = async (host: Host): Promise<readonly TreeRow[]> => {
-  const doc = await runDocument(host, ['agents', 'tree', '--format', 'json'], TREE_SCHEMAS)
-  return doc.ok ? rowsOf(doc.value) : []
+// The CLI filters to this session's running rows, so the band reads a small document; with no session it reads
+// every running row and bandLines keeps the ones spawned here.
+export const readRows = async (host: Host, session: string): Promise<Result<readonly TreeRow[]>> => {
+  const owner = session !== '' ? ['--owner', session] : []
+  const doc = await runDocument(host, ['agents', 'tree', '--status', 'running', ...owner, '--format', 'json'], TREE_SCHEMAS)
+  return doc.ok ? { ok: true, value: rowsOf(doc.value) } : doc
 }
+
+// The dim row the band shows in place of the tree's rows when the read failed.
+export const readFailure = (reason: string): string => `dispatch: could not read the tree: ${clip(reason, 120)}`
 
 const dispatchSpawn: Mod = host => {
   const tracked = new Map<string, Tracked>()
   let counter = 0
   let rows: readonly TreeRow[] = []
+  let failure = ''
   let session = ''
   let polling = false
+  let disposed = false
 
   // A spawn the tree has not listed yet still gets a row, so `/dispatch` shows at once.
   const redraw = (): void => {
+    if (disposed) return
     const mine = new Set([...tracked.values()].map(t => t.id).filter(id => id !== ''))
     const listed = new Set(rows.map(r => r.id))
     const fresh = [...tracked.values()].filter(t => !TERMINAL.includes(t.status) && !listed.has(t.id))
     const lines = [
       ...fresh.map(t => `● ${label(t.agent, t.model, t.lastText || t.task)}`),
-      ...bandLines(rows, session, mine, Date.now()),
+      ...(failure !== '' ? [readFailure(failure)] : bandLines(rows, session, mine, Date.now())),
     ]
     host.ui.setBand(BAND_KEY, lines.length > 0 ? lines : null)
   }
 
+  // The session is read each poll because a `/clear` goes on under a new session id.
   const poll = async (): Promise<void> => {
-    if (polling) return
+    if (polling || disposed) return
     polling = true
     try {
-      if (session === '') session = await host.session.id()
-      rows = await readRows(host)
-    } catch {
+      session = await host.session.id()
+      const read = await readRows(host, session)
+      rows = read.ok ? read.value : []
+      failure = read.ok ? '' : read.error
+    } catch (err) {
       rows = []
+      failure = errorText(err)
     } finally {
       polling = false
     }
@@ -263,16 +277,18 @@ const dispatchSpawn: Mod = host => {
       t.lastText = errorText(err)
     }
     redraw()
-    host.ui.notify(`dispatch ${describe(t)}`)
+    if (!disposed) host.ui.notify(`dispatch ${describe(t)}`)
   }
 
   const spawn = async (request: SpawnRequest): Promise<Tracked> => {
     const argv = [await cliBinary(host), 'agents', 'dispatch', ...request.flags, '--format', 'stream', '--', request.task]
+    // The host gives a child no session variable; the record's owner, which the band filters on, is read from it.
+    const owner = await host.session.id()
     counter++
     const t: Tracked = {
       key: `local-${counter}`,
       task: request.task,
-      handle: host.process.stream(argv),
+      handle: host.process.stream(argv, { env: { CLAUDE_CODE_SESSION_ID: owner } }),
       id: '',
       status: 'starting',
       agent: '',
@@ -322,6 +338,7 @@ const dispatchSpawn: Mod = host => {
 
   const cancelAll = {
     dispose(): void {
+      disposed = true
       for (const t of tracked.values()) if (!TERMINAL.includes(t.status)) t.handle.cancel()
       host.ui.setBand(BAND_KEY, null)
     },

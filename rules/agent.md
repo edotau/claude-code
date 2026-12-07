@@ -82,11 +82,18 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
 - **Loading:** `claude-code claude --launcher` (the `bin/claude` shim) sets `CLAUDE_CODE_PLUGIN_DIRS` to
   `<config dir>/mods` for an interactive session. A value the caller set is kept, and `-p`/`--print` runs get none;
   a headless session that loads the plugin anyway starts no mod.
-- **Band:** `dispatch-spawn` draws one row above the prompt per running dispatch whose record's `owner` is this
-  session, read from `claude-code agents tree --format json` every 5 s, however the dispatch was started.
-- **Label:** `<roster agent> <served model id>: <task>`, for example
-  `opencode databricks-claude-sonnet-5-5: Goal: the rewrite hook ...`. The model is the route's `served` id (the id the
-  provider serves it under, so the provider shows), and the task is the record's `description`.
+- **Lifecycle:** a mod that throws at start is reported once as a toast `harness-mods: <mod>: <error>` and the rest
+  still load. `session.end` disposes the mods only when the process stops; `clear`, `resume` and `logout` keep them,
+  since no `session.start` follows. Mods read `CLAUDE_CODE_BIN`, `CLAUDE_CODE_AGENT` and `CODEMODE`; a name missing
+  from `envOf` in `register.tsx` reads as unset.
+- **Band:** `dispatch-spawn` draws one dim row above the prompt per running dispatch whose record's `owner` is this
+  session, read every 5 s from `claude-code agents tree --status running --owner <session> --format json`, however the
+  dispatch was started. Rows are newest first, at most 8, then `… <n> more`; a `/dispatch` spawn the tree does not list
+  yet comes first, with no age. When the read fails the band shows `dispatch: could not read the tree: <reason>`.
+- **Row:** `● <roster agent> <served model id>: <task> <age>`, for example
+  `● opencode databricks-claude-sonnet-5-5: Goal: the rewrite hook ... 3m05s`. The model is the route's `served` id
+  (the id the provider serves it under, so the provider shows), the task is the record's `description` clipped to 80
+  characters, and the age since the record's `time` reads `42s`, `3m05s` or `1h02m`.
 
 ## Commands
 
@@ -100,7 +107,8 @@ claude-code agents tail [-f] [--text-only] [--tools] <id>
 claude-code agents result [--format text|json] <id>
 claude-code agents cancel [--timeout D] <id>...
 claude-code agents status [--reap] [--dir D] [--peer NAME] [--format text|json]
-claude-code agents tree [--dir D] [--peer NAME] [--format text|json]
+claude-code agents tree [--dir D] [--status S[,S]]... [--owner SESSION] [--peer NAME] [--format text|json]
+                                                                      # a row matching both filters keeps its subtree and ancestors
 claude-code agents trace [<dispatch-id>] [--dir D] [--limit N] [--format tree|json]
 claude-code agents dashboard|sync|codemode
 claude-code agents msg|claims|asks|failures                           # messages, advisory claims, owner asks, failures

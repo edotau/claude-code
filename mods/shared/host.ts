@@ -49,6 +49,9 @@ export type ToolVerdict = { readonly allow: true } | { readonly allow: false; re
 
 export type Disposable = { dispose(): void }
 
+// A registered tool; `registered` settles false when the host refused it, so a mod can skip what depends on it.
+export type ToolHandle = Disposable & { readonly registered: Promise<boolean> }
+
 export type Host = {
   readonly process: {
     run(argv: readonly string[], options?: RunOptions): Promise<ProcessResult>
@@ -64,7 +67,7 @@ export type Host = {
     register(spec: CommandSpec, run: (args: string) => Promise<CommandResult>): Disposable
   }
   readonly tools: {
-    register(spec: ToolSpec, run: (input: unknown) => Promise<CommandResult>): Disposable
+    register(spec: ToolSpec, run: (input: unknown) => Promise<CommandResult>): ToolHandle
     intercept(decide: (call: ToolCall) => ToolVerdict): Disposable
   }
   readonly ui: {
