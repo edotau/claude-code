@@ -20,6 +20,9 @@ const (
 
 // lint reports at most maxLines findings for one edited file; it never changes the file.
 func (h *handler) lint(ctx context.Context, session, file string) []string {
+	if _, err := os.Stat(file); err != nil {
+		return nil // nothing on disk to lint: the write did not land or the file is already gone
+	}
 	var lines []string
 	switch strings.ToLower(filepath.Ext(file)) {
 	case ".go":

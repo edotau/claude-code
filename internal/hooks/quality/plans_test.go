@@ -1,17 +1,18 @@
-package filing_test
+package quality_test
 
 import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/event"
-	"github.com/edotau/claude-code/internal/hooks/filing"
+	"github.com/edotau/claude-code/internal/hooks/quality"
 )
 
-func TestFilingDraftAndPlanDiagnostics(t *testing.T) {
+func TestPlanDraftAndFilingDiagnostics(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	repo := t.TempDir()
 	plansDir := filepath.Join(repo, "plans")
@@ -22,9 +23,9 @@ func TestFilingDraftAndPlanDiagnostics(t *testing.T) {
 	if err := os.MkdirAll(draftsDir, 0o755); err != nil {
 		t.Fatalf("mkdir drafts: %v", err)
 	}
-	h := filing.New(filing.Options{RepoRoot: repo, PlansDir: "plans", DraftsDir: "drafts"})
-	if h.Name() != "filing" || len(h.Events()) != 1 || h.Events()[0] != event.PostToolUse {
-		t.Fatalf("handler metadata = (%q, %v), want (filing, [PostToolUse])", h.Name(), h.Events())
+	h := quality.New(quality.Options{StateDir: t.TempDir(), RepoRoot: repo, PlansDir: "plans", DraftsDir: "drafts"})
+	if h.Name() != "quality" || !slices.Contains(h.Events(), event.PostToolUse) {
+		t.Fatalf("handler metadata = (%q, %v), want quality on PostToolUse", h.Name(), h.Events())
 	}
 	ctx := context.Background()
 
@@ -53,7 +54,7 @@ func TestFilingDraftAndPlanDiagnostics(t *testing.T) {
 	}
 }
 
-func TestFilingCleanPlanAndCanceledContext(t *testing.T) {
+func TestPlanCleanAndCanceledContext(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	repo := t.TempDir()
 	plansDir := filepath.Join(repo, "plans")
@@ -70,7 +71,7 @@ func TestFilingCleanPlanAndCanceledContext(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(plansDir, "README.md"), []byte("# Plans\n\n- [Clean](2026-12-04-clean-plan.md)\n"), 0o600); err != nil {
 		t.Fatalf("write index: %v", err)
 	}
-	h := filing.New(filing.Options{RepoRoot: repo, PlansDir: "plans", DraftsDir: "drafts"})
+	h := quality.New(quality.Options{StateDir: t.TempDir(), RepoRoot: repo, PlansDir: "plans", DraftsDir: "drafts"})
 
 	dec, err := h.Handle(context.Background(), event.HookInput{
 		Event: event.PostToolUse, ToolName: "Edit", ToolInput: map[string]any{"file_path": "plans/2026-12-04-clean-plan.md"},

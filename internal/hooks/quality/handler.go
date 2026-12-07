@@ -1,14 +1,18 @@
-// Package quality reports lint after edits, formats edited files at Stop, and explains grep exit 1 as no match.
+// Package quality reports lint and plan filing findings after edits, formats at Stop and explains a grep exit 1.
 package quality
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -18,18 +22,40 @@ const ModuleName = "quality"
 // stopBudget bounds the Stop formatter; every other event keeps the engine default.
 const stopBudget = 10 * time.Second
 
-// Options selects where the per-session edited-file lists live; empty StateDir means paths.StateDir().
+// Options names the state root (empty means paths.StateDir()) and the session's repository and plan overrides.
 type Options struct {
-	StateDir string
+	StateDir  string
+	RepoRoot  string
+	PlansDir  string
+	DraftsDir string
+	VaultEnv  map[string]string
 }
 
 type handler struct {
 	stateDir string
+	opts     Options
+	once     sync.Once
+	root     string
+	plans    paths.PlansPaths
+	err      error
 }
 
 // New builds the quality module; it only reports or rewrites files and never blocks.
 func New(opts Options) event.HookHandler {
-	return &handler{stateDir: opts.StateDir}
+	opts.VaultEnv = maps.Clone(opts.VaultEnv)
+	return &handler{stateDir: opts.StateDir, opts: opts}
+}
+
+// ensureConfig resolves the repository and the plans directories once, on the first edit, never at construction.
+func (h *handler) ensureConfig() {
+	h.once.Do(func() {
+		if h.opts.RepoRoot == "" {
+			h.root, h.err = paths.RepoRoot("")
+		} else {
+			h.root, h.err = fsx.Canonical(h.opts.RepoRoot)
+		}
+		h.plans = paths.ResolvePlans(h.root, h.opts.PlansDir, h.opts.DraftsDir, h.opts.VaultEnv)
+	})
 }
 
 func (h *handler) Name() string { return ModuleName }
@@ -65,45 +91,30 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	}
 }
 
+// afterEdit queues the written file for Stop, then reports its lint findings and the plan filing findings.
 func (h *handler) afterEdit(ctx context.Context, in event.HookInput, allow event.HookDecision) (event.HookDecision, error) {
-	if !isEditTool(in.ToolName) {
+	if !in.IsWrite() {
 		return allow, nil
 	}
-	file := editedPath(in)
+	h.ensureConfig()
+	file := editedPath(in, h.root)
 	if file == "" {
 		return allow, nil
 	}
 	if err := h.enqueue(in.SessionID, file); err != nil {
 		return allow, err
 	}
-	lines := h.lint(ctx, in.SessionID, file)
-	if len(lines) == 0 {
+	notes := h.lint(ctx, in.SessionID, file)
+	if h.err != nil {
+		notes = append(notes, fmt.Sprintf("Plan filing advisory: configuration unavailable: %v; edit is unaffected.", h.err))
+	} else if note := h.check(file); note != "" {
+		notes = append(notes, note)
+	}
+	if len(notes) == 0 {
 		return allow, nil
 	}
-	allow.Action, allow.AdditionalContext = event.ActionContext, strings.Join(lines, "\n")
+	allow.Action, allow.AdditionalContext = event.ActionContext, strings.Join(notes, "\n")
 	return allow, nil
-}
-
-func isEditTool(name string) bool {
-	switch name {
-	case "Write", "Edit", "MultiEdit":
-		return true
-	}
-	return false
-}
-
-func editedPath(in event.HookInput) string {
-	file := in.ToolPath()
-	if file == "" {
-		return ""
-	}
-	if !filepath.IsAbs(file) {
-		if in.CWD == "" {
-			return ""
-		}
-		file = filepath.Join(in.CWD, file)
-	}
-	return filepath.Clean(file)
 }
 
 func (h *handler) stateRoot() string {

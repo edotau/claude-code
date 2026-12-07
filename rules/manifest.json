@@ -185,7 +185,7 @@
         "CLAUDE.md",
         "AGENTS.md",
         "README.md",
-        "internal/hooks/filing/**"
+        "internal/hooks/quality/**"
       ]
     },
     "rules/standing-requirements.md": {

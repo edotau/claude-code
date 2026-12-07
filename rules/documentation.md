@@ -6,7 +6,7 @@ paths:
   - "CLAUDE.md"
   - "AGENTS.md"
   - "README.md"
-  - "internal/hooks/filing/**"
+  - "internal/hooks/quality/**"
 ---
 
 # Documentation Placement
@@ -39,7 +39,7 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
 - A plan passes `bin/mdsmith check` before it is handed over: each task's fenced `yaml` block (read by
   `claude-code plan ready|tick`) has a blank line before and after it, and no section is left empty.
 - `claude-code plan lint` and `make docs WHAT=plan` list misnamed files and index rows with no file; both print and exit
-  0. The `filing` hook module reports the same after a Write or Edit (`rules/hooks.md`).
+  0. The `quality` hook module reports the same after a Write or Edit (`rules/hooks.md`).
 
 ```bash
 claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]

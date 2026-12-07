@@ -236,7 +236,7 @@ about = "orders, stages, gates, plans, lanes, merge train, review loop"
 [[layer]]
 name  = "hooks"
 dirs  = ["internal/hooks/**"]
-about = "hook core and modules (rewrite, guide, remember, spawn, filing, quality, claims, mask); no safety gate"
+about = "hook core and modules (rewrite, guide, remember, spawn, quality, claims, mask); no safety gate"
 
 [[layer]]
 name  = "ops"

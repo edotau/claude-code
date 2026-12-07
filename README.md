@@ -120,7 +120,7 @@ harness, prompt assets, editor extensions, themes, and container tooling alongsi
   Databricks and widen unserved models back to their native provider; Group 2 surfaces (`opencode`, `copilot`, and the
   `pi` runner) discover all `READY` chat endpoints across workspaces. See
   [docs/reference/core-concepts.md](docs/reference/core-concepts.md) and [rules/providers.md](rules/providers.md).
-- **Hooks without a blocking safety gate**: hook modules (`rewrite`, `guide`, `remember`, `spawn`, `filing`, `claims`,
+- **Hooks without a blocking safety gate**: hook modules (`rewrite`, `guide`, `remember`, `spawn`, `quality`, `claims`,
   `mask`) report findings, inject memory and guidance, track advisory file claims, and mask secrets in output without
   blocking, denying, or stalling sessions. See [rules/hooks.md](rules/hooks.md).
 - **14-layer downward architecture**: Go packages live under `internal/` and `cmd/` according to machine-readable rules

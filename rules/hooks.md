@@ -40,10 +40,9 @@ Run order is registration order in `cmd/harness-hook/wire.go`; a module runs onl
 | 2 | `guide` | UserPromptSubmit, PreToolUse | Adds matched instruction sections from `tools/instruction` |
 | 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact | Memory |
 | 4 | `spawn` | SubagentStart, SubagentStop, Stop | Adds dispatch context; reports hand-back format |
-| 5 | `filing` | PostToolUse | Reports plan naming and index findings after Write or Edit |
-| 6 | `quality` | PostToolUse, PostToolUseFailure, Stop | Lint report after an edit, format at Stop, grep exit note |
-| 7 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps and queued lanes |
-| 8 | `mask` | PostToolUse, Stop | Masks secrets in tool output through `platform/redact` |
+| 5 | `quality` | PostToolUse, PostToolUseFailure, Stop | After an edit: lint and plan filing findings; format at Stop |
+| 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps and queued lanes |
+| 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output through `platform/redact` |
 
 `remember` injects the memory index and recall, reindexes, captures and meditates (`rules/persistent-memory.md`).
 On `PreCompact` it also writes `memory/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the session's
@@ -60,9 +59,11 @@ that session names the file. At `SubagentStart`, `spawn` shows the leaf the hand
 `quality` (`internal/hooks/quality`) keeps the files a session wrote in `state/quality/<session>.files`, one JSON
 row per file (`{"schema":1,"path":...}`):
 
-- After `Write`, `Edit` or `MultiEdit` it reports, in at most 10 lines, `gofmt -l` for a `.go` file and the `mdsmith`
-  findings for a `.md` file under a `.mdsmith.yml`. It never formats after an edit: that would change the file under
-  the next `Edit`.
+- After a write tool (`event.HookInput.IsWrite`) it reports, in at most 10 lines, `gofmt -l` for a `.go` file and the
+  `mdsmith` findings for a `.md` file under a `.mdsmith.yml`. It never formats after an edit: that would change the
+  file under the next `Edit`.
+- The same pass reports plan filing: a draft saved under the drafts directory, a misnamed plan, an index row with no
+  file, and a finished plan it moved to the archive (`plans.go`; the one module that reports on a file after an edit).
 - At `Stop` (deadline 10 s) it runs `gofmt -w` or `mdsmith fix` on the listed files that still exist, empties the
   list and names the files whose bytes changed in a `systemMessage`. A file the session did not write is not touched;
   a file the deadline cut off stays listed for the next `Stop`, and a formatter's own failure is shown once.

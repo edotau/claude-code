@@ -21,7 +21,7 @@ imports a package at rank $> R$.
 | `7` | `driver` | `internal/driver/*/**` | `isolated` | `any-lower` | `any` | Unified `Driver` interface and one directory per vendor CLI or server |
 | `8` | `dispatch` | `internal/dispatch/**` | `isolated` | `any-lower` | `any` | Child launch environment, live socket, takeover, envelope, contract, tree |
 | `9` | `flow` | `internal/flow/**` | `isolated` | `any-lower` | `any` | Orders, stages, gates, plans, `lane` (`gitx`, `refs`, `seed`, `pool`, `gate`, `train`, `sweep`), `coord`, `review`, `workflow` |
-| `10` | `hooks` | `internal/hooks/**` | `isolated` | `any-lower` | `any` | Hook dispatcher and modules (`rewrite`, `guide`, `remember`, `spawn`, `filing`, `claims`, `mask`) |
+| `10` | `hooks` | `internal/hooks/**` | `isolated` | `any-lower` | `any` | Hook dispatcher and modules (`rewrite`, `guide`, `remember`, `spawn`, `quality`, `claims`, `mask`) |
 | `11` | `ops` | `internal/ops/**` | `isolated` | `any-lower` | `any` | `doctor`, `setup`, `configure`, `install`, usage reports, statusline, editor sync, remote devices |
 | `12` | `cli` | `internal/cli/**` | `isolated` | `any-lower` | `any` | Top-level verb dispatch, flag parsing, and text/JSON formatting |
 | `13` | `main` | `cmd/claude-code/**` | `isolated` | `next-lower` | `any` | Full CLI `func main` only; imports `internal/cli` (`rank 12`) and nothing below |
@@ -74,7 +74,7 @@ claude-code graph readme --write
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=f1b03ebe04e0 tree=0b7b630a0cb7 -->
+<!-- graph:structure:begin rules=5d6d674d2eb2 tree=3599d05fe1af -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -200,13 +200,13 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/flow/review/diff/
 │       ├── [x] internal/flow/review/loop/
 │       └── [x] internal/flow/workflow/
-├── hooks  rank 10  hook core and modules (rewrite, guide, remember, spawn, filing, claims, mask); no safety gate
+├── hooks  rank 10  hook core and modules (rewrite, guide, remember, spawn, quality, claims, mask); no safety gate
 │   └── [x] internal/hooks/**
 │       ├── [x] internal/hooks/claims/
 │       ├── [x] internal/hooks/engine/
-│       ├── [x] internal/hooks/filing/
 │       ├── [x] internal/hooks/guide/
 │       ├── [x] internal/hooks/mask/
+│       ├── [x] internal/hooks/quality/
 │       ├── [x] internal/hooks/remember/
 │       ├── [x] internal/hooks/rewrite/
 │       └── [x] internal/hooks/spawn/
@@ -284,26 +284,26 @@ flowchart TB
   L_ops -->|39| L_core
   L_ops -->|40| L_platform
   L_hooks -->|3| L_flow
-  L_hooks -->|7| L_tools
+  L_hooks -->|10| L_tools
   L_hooks -->|1| L_observe
-  L_hooks -->|28| L_core
-  L_hooks -->|26| L_platform
+  L_hooks -->|31| L_core
+  L_hooks -->|31| L_platform
   L_flow -->|9| L_tools
   L_flow -->|9| L_store
   L_flow -->|89| L_core
-  L_flow -->|41| L_platform
+  L_flow -->|42| L_platform
   L_dispatch -->|2| L_proxy
   L_dispatch -->|2| L_provider
   L_dispatch -->|1| L_store
   L_dispatch -->|58| L_core
-  L_dispatch -->|10| L_platform
+  L_dispatch -->|11| L_platform
   L_driver -->|64| L_core
   L_driver -->|12| L_platform
   L_tools -->|13| L_store
   L_tools -->|89| L_core
   L_tools -->|47| L_platform
   L_proxy -->|6| L_provider
-  L_proxy -->|74| L_core
+  L_proxy -->|76| L_core
   L_proxy -->|9| L_platform
   L_provider -->|5| L_store
   L_provider -->|40| L_core

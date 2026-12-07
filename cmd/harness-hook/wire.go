@@ -7,7 +7,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/hooks/claims"
 	"github.com/edotau/claude-code/internal/hooks/engine"
-	"github.com/edotau/claude-code/internal/hooks/filing"
 	"github.com/edotau/claude-code/internal/hooks/guide"
 	"github.com/edotau/claude-code/internal/hooks/mask"
 	"github.com/edotau/claude-code/internal/hooks/quality"
@@ -44,7 +43,6 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 	case event.PostToolUse:
 		return []event.HookHandler{
 			remember.New(remember.Options{StateDir: stateDir}),
-			filing.New(filing.Options{}),
 			quality.New(quality.Options{StateDir: stateDir}),
 			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 			mask.New(mask.Options{StateDir: stateDir}),
@@ -75,14 +73,13 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 	}
 }
 
-// defaultHandlers explicitly registers all eight approved hook modules in run order (no safety gate).
+// defaultHandlers explicitly registers all seven approved hook modules in run order (no safety gate).
 func defaultHandlers(stateDir string) []event.HookHandler {
 	return []event.HookHandler{
 		rewrite.New(rewrite.Options{StateDir: stateDir}),
 		guide.New(guide.Options{StateDir: stateDir}),
 		remember.New(remember.Options{StateDir: stateDir}),
 		spawn.New(spawn.Options{}),
-		filing.New(filing.Options{}),
 		quality.New(quality.Options{StateDir: stateDir}),
 		claims.New(claims.Options{StateDir: stateDir}),
 		mask.New(mask.Options{StateDir: stateDir}),
