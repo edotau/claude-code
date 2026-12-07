@@ -14,13 +14,17 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/analyze"
 )
 
 // ModuleName is the hook module's registered name.
 const ModuleName = "quality"
 
-// stopBudget bounds the Stop formatter; every other event keeps the engine default.
-const stopBudget = 10 * time.Second
+// stopBudget bounds the Stop formatter; editFormatBudget bounds immediate PostToolUse formatting.
+const (
+	stopBudget       = 10 * time.Second
+	editFormatBudget = 1500 * time.Millisecond
+)
 
 // Options names the state root (empty means paths.StateDir()) and the session's repository and plan overrides.
 type Options struct {
@@ -93,7 +97,7 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	}
 }
 
-// afterEdit queues the written file for Stop, then reports its lint findings and the plan filing findings.
+// afterEdit formats the written file immediately (queuing for Stop if busy/slow), then reports lint and plan findings.
 func (h *handler) afterEdit(ctx context.Context, in event.HookInput, allow event.HookDecision) (event.HookDecision, error) {
 	if !in.IsWrite() {
 		return allow, nil
@@ -103,15 +107,27 @@ func (h *handler) afterEdit(ctx context.Context, in event.HookInput, allow event
 	if file == "" {
 		return allow, nil
 	}
-	// The plan check runs first: an archived plan is queued and linted under its new path.
+	// The plan check runs first: an archived plan is formatted and linted under its new path.
 	planNote := fmt.Sprintf("Plan filing advisory: configuration unavailable: %v; edit is unaffected.", h.err)
 	if h.err == nil {
 		planNote, file = h.check(file)
 	}
-	if err := h.enqueue(in.SessionID, file); err != nil {
-		return allow, err
+	var notes []string
+	if analyze.Formattable(file) {
+		fctx, cancel := context.WithTimeout(ctx, editFormatBudget)
+		fres := analyze.FormatFiles(fctx, []string{file})
+		cancel()
+		if len(fres.Pending) > 0 {
+			if err := h.enqueue(in.SessionID, file); err != nil {
+				return allow, err
+			}
+		} else {
+			for _, f := range fres.Formatted {
+				notes = append(notes, "formatted "+f)
+			}
+		}
 	}
-	notes := h.lint(ctx, in.SessionID, file)
+	notes = append(notes, h.lint(ctx, in.SessionID, file)...)
 	if planNote != "" {
 		notes = append(notes, planNote)
 	}

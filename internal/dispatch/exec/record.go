@@ -222,6 +222,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	}
 	rec.Plan = hopPlan(tries, start)
 	rec.Changed = r.changed(ctx)
+	r.formatTouched(ctx, rec.Route.Agent, rec.Changed)
 	r.rec = rec
 	r.save()
 	c := out.comp

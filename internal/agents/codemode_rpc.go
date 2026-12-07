@@ -19,6 +19,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/httpx"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 )
 
 // bridgeEnv lazily starts the loopback HTTP bridge and returns env vars for run_script children.
@@ -80,6 +81,7 @@ func formatBridgeEnv(url, token, helperDir string) []string {
 func (h *codemodeHub) rpcHandler(token string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/call", h.handleRPCCall)
+	mux.HandleFunc("/call_batch", h.handleRPCCallBatch)
 	mux.HandleFunc("/tools", h.handleRPCTools)
 	mux.HandleFunc("/store", h.handleRPCStore)
 	mux.HandleFunc("/load", h.handleRPCLoad)
@@ -91,6 +93,37 @@ func (h *codemodeHub) rpcHandler(token string) http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func (h *codemodeHub) handleRPCCallBatch(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	type batchCall struct {
+		Server string         `json:"server"`
+		Tool   string         `json:"tool"`
+		Args   map[string]any `json:"args"`
+	}
+	type batchItem struct {
+		Result map[string]any `json:"result,omitempty"`
+		Error  string         `json:"error,omitempty"`
+	}
+	var req struct {
+		Calls []batchCall `json:"calls"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, codemodeRPCBodyCap)).Decode(&req); err != nil {
+		writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+		return
+	}
+	results, _ := parallel.Map(r.Context(), min(len(req.Calls), 8), req.Calls, func(ctx context.Context, c batchCall) (batchItem, error) {
+		res, err := h.callTool(ctx, c.Server, c.Tool, c.Args)
+		if err != nil {
+			return batchItem{Error: err.Error()}, nil
+		}
+		return batchItem{Result: res}, nil
+	})
+	writeRPCJSON(w, http.StatusOK, map[string]any{"results": results})
 }
 
 func (h *codemodeHub) handleRPCCall(w http.ResponseWriter, r *http.Request) {
@@ -191,24 +224,48 @@ func invokeBridgeRPC(ctx context.Context, method, path string, payload any) ([]b
 	return raw, nil
 }
 
-const codemodePyHelper = `import json, os, urllib.error, urllib.parse, urllib.request
+const codemodePyHelper = `import http.client, json, os, threading, urllib.parse
+
+_parsed = urllib.parse.urlsplit(os.environ["CODEMODE_RPC_URL"])
+_host = _parsed.hostname or "127.0.0.1"
+_port = _parsed.port or 80
+_auth = "Bearer " + os.environ["CODEMODE_RPC_TOKEN"]
+_tls = threading.local()
+
+def _conn():
+    c = getattr(_tls, "conn", None)
+    if c is None:
+        c = http.client.HTTPConnection(_host, _port, timeout=120)
+        _tls.conn = c
+    return c
 
 def _req(method, path, body=None):
-    url = os.environ["CODEMODE_RPC_URL"].rstrip("/") + path
-    headers = {"Authorization": "Bearer " + os.environ["CODEMODE_RPC_TOKEN"]}
+    headers = {"Authorization": _auth, "Connection": "keep-alive"}
     data = None
     if body is not None:
         headers["Content-Type"] = "application/json"
         data = json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        raise RuntimeError(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace').strip()}") from None
+    for attempt in range(2):
+        c = _conn()
+        try:
+            c.request(method, path, body=data, headers=headers)
+            resp = c.getresponse()
+            raw = resp.read()
+            if resp.status >= 300:
+                raise RuntimeError(f"HTTP {resp.status}: {raw.decode('utf-8', 'replace').strip()}")
+            return json.loads(raw.decode("utf-8"))
+        except (http.client.HTTPException, OSError):
+            c.close()
+            _tls.conn = None
+            if attempt == 1:
+                raise
 
 def call(server, tool, args=None):
     return _req("POST", "/call", {"server": server, "tool": tool, "args": args or {}})["result"]
+
+def call_batch(calls):
+    payload = [{"server": c[0], "tool": c[1], "args": c[2] if len(c) > 2 else {}} if isinstance(c, (tuple, list)) else c for c in calls]
+    return _req("POST", "/call_batch", {"calls": payload})["results"]
 
 def tools(query="", server=""):
     qs = urllib.parse.urlencode({"q": query, "server": server})
@@ -222,21 +279,35 @@ def load(key, default=None):
     return res["value"] if res.get("found") else default
 `
 
-const codemodeJSHelper = `const req = async (method, path, body) => {
-  const url = process.env.CODEMODE_RPC_URL.replace(/\/+$/, "") + path;
-  const headers = { Authorization: "Bearer " + process.env.CODEMODE_RPC_TOKEN };
-  const opts = { method, headers };
-  if (body !== undefined) {
+const codemodeJSHelper = `const http = require("http");
+const base = new URL(process.env.CODEMODE_RPC_URL);
+const auth = "Bearer " + process.env.CODEMODE_RPC_TOKEN;
+const agent = new http.Agent({ keepAlive: true, maxSockets: 8 });
+const req = (method, path, body) => new Promise((resolve, reject) => {
+  const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+  const headers = { Authorization: auth };
+  if (payload) {
     headers["Content-Type"] = "application/json";
-    opts.body = JSON.stringify(body);
+    headers["Content-Length"] = payload.length;
   }
-  const res = await fetch(url, opts);
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
-  return data;
-};
+  const r = http.request({ hostname: base.hostname, port: base.port, path, method, headers, agent }, (res) => {
+    const chunks = [];
+    res.on("data", (c) => chunks.push(c));
+    res.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      let data;
+      try { data = JSON.parse(raw); } catch { return reject(new Error("HTTP " + res.statusCode + ": " + raw)); }
+      if (res.statusCode >= 300) return reject(new Error(data.error || ("HTTP " + res.statusCode)));
+      resolve(data);
+    });
+  });
+  r.on("error", reject);
+  if (payload) r.write(payload);
+  r.end();
+});
 module.exports = {
   call: async (server, tool, args = {}) => (await req("POST", "/call", { server, tool, args })).result,
+  callBatch: async (calls) => (await req("POST", "/call_batch", { calls })).results,
   tools: (query = "", server = "") => req("GET", "/tools?" + new URLSearchParams({ q: query, server })),
   store: (key, value) => req("POST", "/store", { key, value }),
   load: async (key, fallback = undefined) => {

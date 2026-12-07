@@ -96,14 +96,16 @@ type Result struct {
 
 // dispatchRun holds the state of one Run call.
 type dispatchRun struct {
-	sup       *Supervisor
-	spec      subagents.LaunchSpec
-	rec       subagents.Dispatch
-	log       *os.File
-	scrub     *redact.Scrubber // nil when the dispatch has nothing to mask
-	deadline  time.Time
-	lastSaved time.Time
-	ioErrs    []error
+	sup         *Supervisor
+	spec        subagents.LaunchSpec
+	rec         subagents.Dispatch
+	log         *os.File
+	scrub       *redact.Scrubber // nil when the dispatch has nothing to mask
+	deadline    time.Time
+	lastSaved   time.Time
+	gitRoot     string
+	beforeFiles map[string]fileStamp
+	ioErrs      []error
 }
 
 // Run supervises spec over hops in order; its error reports record I/O only, and Result is valid either way.
@@ -130,6 +132,9 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 		r.deadline = start.Add(spec.Budget.Deadline)
 	}
 	r.save()
+	if spec.Tools && spec.Workdir != "" {
+		r.gitRoot, r.beforeFiles = r.snapshotDirty(ctx)
+	}
 	out, tries := r.walk(ctx, hops)
 	out, tries = r.settleAnswer(ctx, out, tries)
 	res := r.finish(ctx, out, tries, start)

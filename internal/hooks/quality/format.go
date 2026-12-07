@@ -7,18 +7,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/fsx"
-	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 )
 
@@ -205,26 +201,6 @@ func (h *handler) migrateList(session string) []string {
 	return nil
 }
 
-// pass is what one formatter pass did: files to keep for the next Stop and formatter failures to report.
-type pass struct {
-	pending  []string // the deadline ended before or during their formatter
-	failures []string // a formatter's own error; the file leaves the queue and the error is shown once
-}
-
-// settle is the one rule for a formatter run: a dead context keeps the files, any other error is reported.
-func (p *pass) settle(ctx context.Context, files []string, tool string, err error, detail []byte) {
-	switch {
-	case ctx.Err() != nil:
-		p.pending = append(p.pending, files...)
-	case err != nil:
-		reason, _, _ := strings.Cut(strings.TrimSpace(string(detail)), "\n")
-		if reason == "" {
-			reason = err.Error()
-		}
-		p.failures = append(p.failures, tool+" "+strings.Join(files, ", ")+": "+reason)
-	}
-}
-
 // formatContext ends stopReserve before the Stop budget, so rows settle and the message returns inside it.
 func formatContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	end := time.Now().Add(stopBudget - stopReserve)
@@ -234,7 +210,7 @@ func formatContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithDeadline(ctx, end)
 }
 
-// formatStop formats the files this session wrote, keeps the ones the deadline cut off and reports the rest.
+// formatStop formats any files queued during the session, keeps deadline/locked ones and reports the rest.
 func (h *handler) formatStop(ctx context.Context, in event.HookInput, allow event.HookDecision) (event.HookDecision, error) {
 	fctx, cancel := formatContext(ctx)
 	defer cancel()
@@ -250,48 +226,17 @@ func (h *handler) formatStop(ctx context.Context, in event.HookInput, allow even
 	return allow, nil
 }
 
-// formattable is true for the two kinds a formatter exists for; any other queued file is settled unread.
-func formattable(file string) bool {
-	ext := strings.ToLower(filepath.Ext(file))
-	return ext == ".go" || ext == ".md"
-}
-
-// format runs the formatters once per claimed path and settles every row of that path the same way.
+// format runs the shared analyzer formatters once per claimed path and settles every row of that path the same way.
 func (q *queue) format(ctx context.Context) {
-	before := map[string][sha256.Size]byte{} // a digest, so a large file is not held for the whole pass
-	keep := map[string]bool{}
-	for _, f := range q.paths {
-		if !formattable(f) {
-			continue
-		}
-		// The lock on the file itself is what makes one formatter run per path, whatever rows each Stop claimed.
-		unlock, free := fsx.TryLock(f)
-		if !free {
-			keep[f] = true // another Stop is formatting it now; the row waits for the next Stop
-			continue
-		}
-		defer unlock()
-		b, err := os.ReadFile(f)
-		switch {
-		case err == nil:
-			before[f] = sha256.Sum256(b)
-		case !os.IsNotExist(err): // only a missing file counts as deleted; any other error keeps the row
-			keep[f] = true
-			q.lines = append(q.lines, "could not read "+f+": "+err.Error())
-		}
-	}
-	done := formatFiles(ctx, q.paths, before)
-	for _, f := range done.pending {
+	done := analyze.FormatFiles(ctx, q.paths)
+	keep := make(map[string]bool, len(done.Pending))
+	for _, f := range done.Pending {
 		keep[f] = true
 	}
-	for _, f := range q.paths {
-		if sum, ok := before[f]; ok && !keep[f] {
-			if after, err := os.ReadFile(f); err == nil && sha256.Sum256(after) != sum {
-				q.lines = append(q.lines, "formatted "+f)
-			}
-		}
+	for _, f := range done.Formatted {
+		q.lines = append(q.lines, "formatted "+f)
 	}
-	for _, failure := range done.failures {
+	for _, failure := range done.Failures {
 		q.lines = append(q.lines, "could not format "+failure)
 	}
 	for _, f := range q.paths {
@@ -299,32 +244,4 @@ func (q *queue) format(ctx context.Context) {
 			q.release(c, keep[f])
 		}
 	}
-}
-
-// formatFiles runs gofmt -w per Go file and the Markdown fixer per .mdsmith.yml root, settling each run once.
-func formatFiles(ctx context.Context, files []string, exists map[string][sha256.Size]byte) pass {
-	_, noGofmt := exec.LookPath("gofmt")
-	byRoot := map[string][]string{}
-	var done pass
-	for _, f := range files {
-		if _, ok := exists[f]; !ok {
-			continue // deleted since the edit, or unreadable and kept
-		}
-		switch strings.ToLower(filepath.Ext(f)) {
-		case ".go":
-			if noGofmt != nil {
-				continue
-			}
-			res, err := proc.Run(ctx, proc.Spec{Dir: filepath.Dir(f), Name: "gofmt", Args: []string{"-w", f}})
-			done.settle(ctx, []string{f}, "gofmt", err, res.Stderr)
-		case ".md":
-			if root := mdsmithRoot(f); root != "" {
-				byRoot[root] = append(byRoot[root], f)
-			}
-		}
-	}
-	for _, root := range slices.Sorted(maps.Keys(byRoot)) {
-		done.settle(ctx, byRoot[root], "mdsmith", analyze.FixMarkdown(ctx, root, byRoot[root], ""), nil)
-	}
-	return done
 }

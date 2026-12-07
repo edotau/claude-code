@@ -55,10 +55,17 @@ type codemodeToolDetail struct {
 	InputSchema map[string]any `json:"input_schema"`
 }
 
+type cachedTool struct {
+	summary   codemodeToolSummary
+	lowerName string
+	lowerSrv  string
+	lowerDesc string
+}
+
 type upstreamConn struct {
 	session *sdkmcp.ClientSession
 	tools   map[string]capability.FunctionTool
-	order   []string
+	cached  []cachedTool
 }
 
 // codemodeHub lazily connects upstream MCP servers, serves a loopback RPC bridge, and keeps session KV state.
@@ -199,11 +206,7 @@ func (h *codemodeHub) ensureServer(ctx context.Context, name string) (*upstreamC
 		_ = sess.Close()
 		return nil, err
 	}
-	c := &upstreamConn{session: sess, tools: make(map[string]capability.FunctionTool, len(tools)), order: make([]string, 0, len(tools))}
-	for _, t := range tools {
-		c.tools[t.Name()] = t
-		c.order = append(c.order, t.Name())
-	}
+	c := buildUpstreamConn(name, sess, tools)
 	h.mu.Lock()
 	if existing, ok := h.conns[name]; ok {
 		h.mu.Unlock()
@@ -215,14 +218,59 @@ func (h *codemodeHub) ensureServer(ctx context.Context, name string) (*upstreamC
 	return c, nil
 }
 
-// discoverAll connects the requested server (or all servers in parallel) and returns tools plus non-fatal errors.
-func (h *codemodeHub) discoverAll(ctx context.Context, server string) ([]codemodeToolSummary, []string) {
+func buildUpstreamConn(server string, sess *sdkmcp.ClientSession, tools []capability.FunctionTool) *upstreamConn {
+	c := &upstreamConn{
+		session: sess,
+		tools:   make(map[string]capability.FunctionTool, len(tools)),
+		cached:  make([]cachedTool, 0, len(tools)),
+	}
+	lowerSrv := strings.ToLower(server)
+	for _, t := range tools {
+		name := t.Name()
+		desc := t.Spec().Description
+		c.tools[name] = t
+		c.cached = append(c.cached, cachedTool{
+			summary:   codemodeToolSummary{Server: server, Name: name, Description: desc},
+			lowerName: strings.ToLower(name),
+			lowerSrv:  lowerSrv,
+			lowerDesc: strings.ToLower(desc),
+		})
+	}
+	return c
+}
+
+func (h *codemodeHub) cachedConns(names []string) ([]*upstreamConn, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cached := make([]*upstreamConn, 0, len(names))
+	for _, name := range names {
+		c, ok := h.conns[name]
+		if !ok {
+			return nil, false
+		}
+		cached = append(cached, c)
+	}
+	return cached, true
+}
+
+// connectedConns resolves the requested servers without spawning goroutines when already cached or single.
+func (h *codemodeHub) connectedConns(ctx context.Context, server string) ([]*upstreamConn, []string) {
 	names := h.serverNames(server)
 	if len(names) == 0 {
 		if strings.TrimSpace(server) != "" {
 			return nil, []string{fmt.Sprintf("unknown upstream mcp server %q", server)}
 		}
 		return nil, nil
+	}
+	if len(names) == 1 {
+		c, err := h.ensureServer(ctx, names[0])
+		if err != nil {
+			return nil, []string{fmt.Sprintf("%s: %v", names[0], err)}
+		}
+		return []*upstreamConn{c}, nil
+	}
+	if cached, ok := h.cachedConns(names); ok {
+		return cached, nil
 	}
 	type oneRes struct {
 		name string
@@ -233,34 +281,36 @@ func (h *codemodeHub) discoverAll(ctx context.Context, server string) ([]codemod
 		c, err := h.ensureServer(ctx, name)
 		return oneRes{name: name, conn: c, err: err}, nil
 	})
-	var tools []codemodeToolSummary
+	conns := make([]*upstreamConn, 0, len(results))
 	var errs []string
 	for _, r := range results {
 		if r.err != nil {
 			errs = append(errs, fmt.Sprintf("%s: %v", r.name, r.err))
 			continue
 		}
-		for _, tname := range r.conn.order {
-			tools = append(tools, codemodeToolSummary{
-				Server: r.name, Name: tname, Description: r.conn.tools[tname].Spec().Description,
-			})
-		}
+		conns = append(conns, r.conn)
 	}
-	return tools, errs
+	return conns, errs
 }
 
-// searchTools ranks discovered tools by keyword and substring match against query.
+// searchTools ranks discovered tools by keyword and substring match against query using pre-lowercased caches.
 func (h *codemodeHub) searchTools(ctx context.Context, query, server string, limit int) ([]codemodeToolSummary, []string) {
-	all, errs := h.discoverAll(ctx, server)
+	conns, errs := h.connectedConns(ctx, server)
 	if limit <= 0 {
 		limit = codemodeDefaultLim
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
-		if len(all) > limit {
-			all = all[:limit]
+		out := make([]codemodeToolSummary, 0, min(limit, 32))
+		for _, c := range conns {
+			for i := range c.cached {
+				out = append(out, c.cached[i].summary)
+				if len(out) >= limit {
+					return out, errs
+				}
+			}
 		}
-		return all, errs
+		return out, errs
 	}
 	kws := textx.Keywords(q, 16)
 	type scored struct {
@@ -268,9 +318,11 @@ func (h *codemodeHub) searchTools(ctx context.Context, query, server string, lim
 		score int
 	}
 	var hits []scored
-	for _, item := range all {
-		if s := scoreToolMatch(item, q, kws); s > 0 {
-			hits = append(hits, scored{item: item, score: s})
+	for _, c := range conns {
+		for i := range c.cached {
+			if s := scoreCachedTool(&c.cached[i], q, kws); s > 0 {
+				hits = append(hits, scored{item: c.cached[i].summary, score: s})
+			}
 		}
 	}
 	slices.SortStableFunc(hits, func(a, b scored) int {
@@ -289,27 +341,24 @@ func (h *codemodeHub) searchTools(ctx context.Context, query, server string, lim
 	return out, errs
 }
 
-func scoreToolMatch(item codemodeToolSummary, q string, kws []string) int {
-	name := strings.ToLower(item.Name)
-	srv := strings.ToLower(item.Server)
-	desc := strings.ToLower(item.Description)
+func scoreCachedTool(t *cachedTool, q string, kws []string) int {
 	score := 0
-	if name == q || srv+"."+name == q {
+	if t.lowerName == q || (len(q) == len(t.lowerSrv)+1+len(t.lowerName) && strings.HasPrefix(q, t.lowerSrv) && q[len(t.lowerSrv)] == '.' && strings.HasSuffix(q, t.lowerName)) {
 		score += 100
-	} else if strings.Contains(name, q) {
+	} else if strings.Contains(t.lowerName, q) {
 		score += 40
 	}
-	if strings.Contains(desc, q) {
+	if strings.Contains(t.lowerDesc, q) {
 		score += 15
 	}
 	for _, kw := range kws {
-		if strings.Contains(name, kw) {
+		if strings.Contains(t.lowerName, kw) {
 			score += 10
 		}
-		if strings.Contains(srv, kw) {
+		if strings.Contains(t.lowerSrv, kw) {
 			score += 6
 		}
-		if strings.Contains(desc, kw) {
+		if strings.Contains(t.lowerDesc, kw) {
 			score += 3
 		}
 	}

@@ -163,12 +163,13 @@ func (r *typedResolver) relative(filename string) string {
 	return cleanRelative(filepath.ToSlash(rel))
 }
 
+var errorPosRe = regexp.MustCompile(`:\d+(?::\d+)?$`)
+
 func (r *typedResolver) errorFiles(pkg *packages.Package) (map[string]bool, bool) {
 	bad := make(map[string]bool)
 	allBad := false
-	position := regexp.MustCompile(`:\d+(?::\d+)?$`)
 	for _, failure := range pkg.Errors {
-		filename := position.ReplaceAllString(failure.Pos, "")
+		filename := errorPosRe.ReplaceAllString(failure.Pos, "")
 		if filename == "" || filename == "-" {
 			allBad = true
 			continue

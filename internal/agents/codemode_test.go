@@ -118,11 +118,11 @@ func TestCodemodeMetaMCPBridgeAndDiscovery(t *testing.T) {
 	assertCallContains(t, ctx, cs, "describe_tool", map[string]any{"server": "demo", "tool": "add_nums"}, `"first addend"`)
 	assertCallContains(t, ctx, cs, "run_script", map[string]any{
 		"language": "python",
-		"script":   `import codemode; r = codemode.call("demo", "add_nums", {"a": 19, "b": 23}); codemode.store("total", r["sum"]); print("py-sum", r["sum"])`,
-	}, "py-sum 42")
+		"script":   `import codemode; rs = codemode.call_batch([("demo", "add_nums", {"a": 19, "b": 23}), ("demo", "echo_upper", {"text": "ok"})]); codemode.store("total", rs[0]["result"]["sum"]); print("py-batch", rs[0]["result"]["sum"], rs[1]["result"]["upper"])`,
+	}, "py-batch 42 OK")
 	assertCallContains(t, ctx, cs, "run_script", map[string]any{
 		"language": "javascript",
-		"script":   `(async () => { const cm = require(process.env.CODEMODE_JS); const n = await cm.load("total"); const u = await cm.call("demo", "echo_upper", { text: "sum-" + n }); console.log(u.upper); })()`,
+		"script":   `(async () => { const cm = require(process.env.CODEMODE_JS); const n = await cm.load("total"); const rs = await cm.callBatch([{ server: "demo", tool: "echo_upper", args: { text: "sum-" + n } }]); console.log(rs[0].result.upper); })()`,
 	}, "SUM-42")
 	resp, err := http.Get(hub.rpcURL + "/tools")
 	if err != nil || resp.StatusCode != http.StatusUnauthorized {

@@ -1,6 +1,7 @@
 package extract
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"go/ast"
@@ -75,9 +76,16 @@ func parseGo(rel, module string, src []byte) (goFile, error) {
 	return g, err
 }
 
+var (
+	generatedSourceMarker = []byte("DO NOT EDIT.")
+	generatedSourceRe     = regexp.MustCompile(`(?m)^// Code generated .* DO NOT EDIT\.$`)
+)
+
 func generatedSource(src []byte) bool {
-	pattern := regexp.MustCompile(`(?m)^// Code generated .* DO NOT EDIT\.$`)
-	return pattern.Match(src)
+	if !bytes.Contains(src, generatedSourceMarker) {
+		return false
+	}
+	return generatedSourceRe.Match(src)
 }
 
 func goDeclarations(facts *FileFacts, set *token.FileSet, f *ast.File) []goDecl {
