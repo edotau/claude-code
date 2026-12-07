@@ -69,7 +69,7 @@ func wiringOf(cat event.HookCatalog, raw []byte, binary string) hookWiring {
 
 // reconcileHooks adds missing hook entries and drops unused ones; a layout it cannot write back is left alone.
 func reconcileHooks(ctx context.Context, o Options, s *Step, apply bool) {
-	s.Reason = ownerFile
+	s.Reason, s.Open = ownerFile, nil // the plan's findings are stale once the fresh hook binary is installed
 	target, err := filepath.EvalSymlinks(s.Path) // a linked settings.json stays a link
 	if err != nil {
 		return
