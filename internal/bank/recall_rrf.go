@@ -2,13 +2,11 @@ package bank
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"path"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -28,10 +26,11 @@ const (
 
 // candidate is one note gathered by any ranking, before fusion.
 type candidate struct {
-	hit   memo.RecallHit
-	modNS int64
-	graph int // summed link weights: sym 3, file 2, pkg 1
-	scope int // summed scope weights: repo 2, project 2, keyword 1
+	hit      memo.RecallHit
+	modNS    int64
+	graph    int // summed direct link weights: sym 3, file 2, pkg 1
+	neighbor int // 1-hop graph expansion edges from top recall seeds
+	scope    int // summed scope weights: repo 2, project 2, keyword 1
 }
 
 type lexRow struct {
@@ -51,15 +50,21 @@ type scopeRow struct {
 	kind string
 }
 
-// Recall fuses keyword, code-link, scope and recency rankings in parallel; read-only and safe on the prompt path.
+// Recall fuses keyword, code-link, scope and recency rankings; read-only and safe on the prompt path.
 func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.RecallResult, error) {
 	res := memo.RecallResult{Request: req}
+	weights := req.Weights.Effective()
 	terms := queryTerms(req)
-	lexRows, linkRows, scopeRows, err := s.gatherRecallSignals(ctx, req, terms)
+	lexRows, linkRows, scopeRows, err := s.gatherRecallSignals(ctx, req, terms, weights)
 	if err != nil {
 		return res, err
 	}
 	cands, lex := mergeRecallSignals(lexRows, linkRows, scopeRows, len(terms) == 0)
+	if weights.Graph > 0 && len(cands) > 0 {
+		if err := s.expandNeighbors(ctx, cands, lex); err != nil {
+			return res, err
+		}
+	}
 	dropped, err := s.finish(ctx, req, cands)
 	if err != nil {
 		return res, err
@@ -67,47 +72,34 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 	if dropped > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d notes with stale code citations left out", dropped))
 	}
-	res.Hits = fuse(cands, lex, req.Weights.Effective())
+	res.Hits = fuse(cands, lex, weights)
 	applyRecallBudget(&res, req)
 	return res, nil
 }
 
+// gatherRecallSignals runs enabled read-only queries sequentially on one SQLite connection to avoid goroutine/pool
+// contention (microsecond local queries spend more time in mutex wakeups than query execution).
 func (s *Store) gatherRecallSignals(
-	ctx context.Context, req memo.RecallRequest, terms []string,
-) ([]lexRow, []linkRow, []scopeRow, error) {
-	refs := codeRefs(req)
-	var (
-		lexRows   []lexRow
-		linkRows  []linkRow
-		scopeRows []scopeRow
-		lexErr    error
-		linkErr   error
-		scopeErr  error
-		tasks     [3]func()
-		n         int
-	)
-	if len(terms) > 0 {
-		tasks[n] = func() { lexRows, lexErr = s.lexical(ctx, terms) }
-		n++
+	ctx context.Context, req memo.RecallRequest, terms []string, w memo.RecallWeights,
+) (lexRows []lexRow, linkRows []linkRow, scopeRows []scopeRow, err error) {
+	if w.Lex > 0 && len(terms) > 0 {
+		if lexRows, err = s.lexical(ctx, terms); err != nil {
+			return nil, nil, nil, err
+		}
 	}
-	if len(refs) > 0 {
-		tasks[n] = func() { linkRows, linkErr = s.byLinks(ctx, refs) }
-		n++
+	if w.Graph > 0 {
+		if refs := codeRefs(req); len(refs) > 0 {
+			if linkRows, err = s.byLinks(ctx, refs); err != nil {
+				return nil, nil, nil, err
+			}
+		}
 	}
-	if req.Repo != "" || req.Project != "" || len(terms) > 0 {
-		tasks[n] = func() { scopeRows, scopeErr = s.byScopes(ctx, req, terms) }
-		n++
+	if w.Scope > 0 && (req.Repo != "" || req.Project != "" || len(terms) > 0) {
+		if scopeRows, err = s.byScopes(ctx, req, terms); err != nil {
+			return nil, nil, nil, err
+		}
 	}
-	if n == 0 {
-		return nil, nil, nil, nil
-	}
-	var wg sync.WaitGroup
-	for _, fn := range tasks[1:n] {
-		wg.Go(fn)
-	}
-	tasks[0]()
-	wg.Wait()
-	return lexRows, linkRows, scopeRows, errors.Join(lexErr, linkErr, scopeErr)
+	return lexRows, linkRows, scopeRows, nil
 }
 
 func mergeRecallSignals(
@@ -389,6 +381,8 @@ func fuse(cands map[string]*candidate, lex []string, w memo.RecallWeights) []mem
 	}
 	rank(func(a, b *candidate) bool { return a.graph > b.graph }, func(c *candidate) bool { return c.graph > 0 },
 		func(c *candidate, v float64) { c.hit.GraphScore = w.Graph * v })
+	rank(func(a, b *candidate) bool { return a.neighbor > b.neighbor }, func(c *candidate) bool { return c.neighbor > 0 },
+		func(c *candidate, v float64) { c.hit.GraphScore += 0.5 * w.Graph * v })
 	rank(func(a, b *candidate) bool { return a.scope > b.scope }, func(c *candidate) bool { return c.scope > 0 },
 		func(c *candidate, v float64) { c.hit.ScopeScore = w.Scope * v })
 	rank(func(a, b *candidate) bool { return a.modNS > b.modNS }, func(*candidate) bool { return true },
@@ -422,6 +416,9 @@ var stopwords = map[string]bool{
 	"have": true, "has": true, "not": true, "but": true, "all": true, "any": true, "use": true, "make": true,
 	"let": true, "its": true, "our": true, "out": true, "now": true, "then": true, "there": true, "here": true,
 	"also": true, "just": true, "like": true, "want": true, "need": true, "does": true, "did": true,
+	"thanks": true, "thank": true, "looks": true, "good": true, "great": true, "nice": true, "sure": true,
+	"okay": true, "yep": true, "yeah": true, "nope": true, "done": true, "cool": true, "fine": true,
+	"sounds": true, "alright": true,
 }
 
 // Keywords lowercases the text and keeps distinct words worth ranking by, in order of appearance.

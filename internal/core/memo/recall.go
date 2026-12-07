@@ -70,10 +70,22 @@ type RecallHit struct {
 	Stale        bool      `json:"stale,omitempty"`
 }
 
+// GraphHit is one codegraph symbol or package match returned alongside memory notes when recall includes the graph.
+type GraphHit struct {
+	ID      graph.NodeID     `json:"id"`
+	Kind    graph.NodeKind   `json:"kind"`
+	Name    string           `json:"name"`
+	File    string           `json:"file,omitempty"`
+	Line    int              `json:"line,omitempty"`
+	SymKind graph.SymbolKind `json:"sym_kind,omitempty"`
+	Sig     string           `json:"sig,omitempty"`
+}
+
 // RecallResult holds the ranked hits and budget metadata for a RecallRequest.
 type RecallResult struct {
 	Request         RecallRequest `json:"request"`
 	Hits            []RecallHit   `json:"hits,omitempty"`
+	Graph           []GraphHit    `json:"graph,omitempty"`
 	TotalBytes      int           `json:"total_bytes"`
 	EstimatedTokens int           `json:"estimated_tokens,omitempty"`
 	Truncated       bool          `json:"truncated,omitempty"`
@@ -115,10 +127,12 @@ type SessionForker interface {
 }
 
 // Relevant keeps a hit that a code link ties to the task or that shares two of the query's words (one when the query
-// has one); a repo scope alone is no match: in a note's own repo every candidate has one.
+// has one); a repo scope or 1-hop note neighbor alone is no match without a relevant seed.
 func (h RecallHit) Relevant(words []string) bool {
-	if h.GraphScore > 0 || len(h.MatchedLinks) > 0 {
-		return true
+	for _, l := range h.MatchedLinks {
+		if l.Kind.IsCode() {
+			return true
+		}
 	}
 	text := strings.ToLower(h.Name + " " + h.Description + " " + h.Snippet)
 	n := 0

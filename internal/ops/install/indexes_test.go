@@ -32,31 +32,34 @@ func TestApplyBuildsRecallIndexesOnceThenLeavesThemAlone(t *testing.T) {
 		}
 	}
 	first := indexSteps(install.Apply(t.Context(), opts))
-	if first["memory"].Status != install.Installed || first["guidance"].Status != install.Installed {
-		t.Fatalf("first Apply index steps = %+v, want both installed", first)
+	if first["codegraph"].Status != install.Installed || first["memory"].Status != install.Installed || first["guidance"].Status != install.Installed {
+		t.Fatalf("first Apply index steps = %+v, want all three installed", first)
 	}
 	for _, rel := range []string{"state/memory/memory.db", "memory/MEMORY.md", "state/instruction/guidance.db"} {
 		if _, err := os.Stat(filepath.Join(opts.ConfigDir, filepath.FromSlash(rel))); err != nil {
 			t.Fatalf("after install: %v", err)
 		}
 	}
+	if _, err := os.Stat(first["codegraph"].Path); err != nil {
+		t.Fatalf("codegraph note missing after install: %v", err)
+	}
 	second := indexSteps(install.Apply(t.Context(), opts))
-	if second["memory"].Status != install.Unchanged || second["guidance"].Status != install.Unchanged {
-		t.Fatalf("second Apply index steps = %+v, want both unchanged", second)
+	if second["codegraph"].Status != install.Unchanged || second["memory"].Status != install.Unchanged || second["guidance"].Status != install.Unchanged {
+		t.Fatalf("second Apply index steps = %+v, want all three unchanged", second)
 	}
 	if err := os.WriteFile(note, []byte(text+"- And then resize.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	third := indexSteps(install.Apply(t.Context(), opts))
-	if third["memory"].Status != install.Installed || third["guidance"].Status != install.Unchanged {
-		t.Fatalf("Apply after a note changed = %+v, want memory installed and guidance unchanged", third)
+	if third["codegraph"].Status != install.Unchanged || third["memory"].Status != install.Installed || third["guidance"].Status != install.Unchanged {
+		t.Fatalf("Apply after a note changed = %+v, want memory installed and codegraph/guidance unchanged", third)
 	}
 }
 
 func TestApplyOnAMachineWithNoMemoryYetCreatesAnEmptyBank(t *testing.T) {
 	opts := install.Options{Root: t.TempDir(), BinDir: t.TempDir(), ConfigDir: t.TempDir(), SeedContent: []byte("{}\n")}
 	steps := indexSteps(install.Apply(t.Context(), opts))
-	if steps["memory"].Status == install.Failed || steps["guidance"].Status == install.Failed {
+	if steps["codegraph"].Status == install.Failed || steps["memory"].Status == install.Failed || steps["guidance"].Status == install.Failed {
 		t.Fatalf("index steps on a fresh machine = %+v, want none failed", steps)
 	}
 	if _, err := os.Stat(filepath.Join(opts.ConfigDir, "state", "memory", "memory.db")); err != nil {

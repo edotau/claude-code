@@ -54,6 +54,7 @@ type IndexRow struct {
 	Type        NoteType `json:"type"`
 	Repo        string   `json:"repo,omitempty"`
 	Project     string   `json:"project,omitempty"`
+	Links       []string `json:"links,omitempty"`
 }
 
 // IndexSection groups MEMORY.md pointer rows under one scope heading.

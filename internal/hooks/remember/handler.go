@@ -22,8 +22,8 @@ import (
 // Defaults for the zero fields of Options.
 const (
 	moduleName             = "remember"
-	defaultMaxBytes        = 3000 // shared per-prompt budget (gaps-and-cutover S2)
-	defaultIndexBytes      = 4000
+	defaultMaxBytes        = 2400 // shared per-prompt budget (keeps recall concise)
+	defaultIndexBytes      = 3000
 	defaultLimit           = 5
 	defaultMeditateEvery   = 24 * time.Hour
 	defaultMeditateTimeout = 3 * time.Second

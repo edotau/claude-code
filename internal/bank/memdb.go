@@ -20,6 +20,11 @@ var ErrReadOnlyStore = errors.New("bank: write operation on read-only store")
 // IndexFile is the generated pointer index Claude Code's own memory loader reads.
 const IndexFile = "MEMORY.md"
 
+// isIndexFile reports whether rel is a generated or legacy pointer index rather than a memory note.
+func isIndexFile(rel string) bool {
+	return rel == IndexFile || rel == "index.md" || rel == "catalog.md"
+}
+
 // schemaV1 keys every table by the note's memory-relative path so a moved file keeps its rows (ON UPDATE CASCADE).
 // kind: a note names itself in frontmatter; a bank file sits at the top level; anything else is a record, which gets
 // a fingerprint row only (no search text, no links) so reports and archives cost nothing at recall time.
@@ -60,6 +65,21 @@ CREATE TABLE doc_scopes(
 CREATE INDEX doc_scopes_lookup ON doc_scopes(scope_kind, scope_val);
 `
 
+// schemaV2 tracks link provenance ('note' extracted from note bodies, 'index' migrated from legacy indices) so
+// reindexing a note preserves migrated graph edges.
+const schemaV2 = `
+ALTER TABLE links ADD COLUMN source TEXT NOT NULL DEFAULT 'note';
+CREATE INDEX links_source ON links(source);
+`
+
+// schemaV3 adds partial indexes over active notes and stale links so graph recall and SessionStart stale counts
+// skip archive/report records (~97% of docs rows) instead of scanning the full docs table.
+const schemaV3 = `
+CREATE INDEX IF NOT EXISTS docs_note_name ON docs(name) WHERE kind = 'note';
+CREATE INDEX IF NOT EXISTS docs_note_path ON docs(path) WHERE kind = 'note';
+CREATE INDEX IF NOT EXISTS links_stale ON links(doc) WHERE stale = 1;
+`
+
 // Store satisfies the read and stale-marking contracts so hooks and flows never import this package.
 var (
 	_ memo.Store       = (*Store)(nil)
@@ -85,7 +105,11 @@ func Open(ctx context.Context, memoryDir, dbPath string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	steps := []sqlite.Step{{Version: 1, Name: "bank v1", SQL: schemaV1}}
+	steps := []sqlite.Step{
+		{Version: 1, Name: "bank v1", SQL: schemaV1},
+		{Version: 2, Name: "bank v2 link source", SQL: schemaV2},
+		{Version: 3, Name: "bank v3 partial note and stale indexes", SQL: schemaV3},
+	}
 	if err := sqlite.Migrate(ctx, db, dbPath, steps); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("bank: migrate %s: %w", dbPath, err)

@@ -66,7 +66,7 @@ func (s *Store) reindexHeld(ctx context.Context) (ReindexStats, error) {
 	var changed []indexed
 	seen := map[string]bool{}
 	err = fsx.Walk(s.dir, nil, func(rel string, d fs.DirEntry) error {
-		if d.IsDir() || !strings.HasSuffix(rel, ".md") || rel == IndexFile {
+		if d.IsDir() || !strings.HasSuffix(rel, ".md") || isIndexFile(filepath.ToSlash(rel)) {
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
@@ -184,7 +184,7 @@ func (s *Store) upsertDoc(ctx context.Context, tx *sql.Tx, n indexed) error {
 	}
 	stmts := []stmt{
 		{`DELETE FROM docs_fts WHERE rowid = (SELECT id FROM docs WHERE path = ?)`, []any{n.Path}},
-		{`DELETE FROM links WHERE doc = ?`, []any{n.Path}},
+		{`DELETE FROM links WHERE doc = ? AND source = 'note'`, []any{n.Path}},
 		{`DELETE FROM doc_scopes WHERE doc = ? AND source = 'frontmatter'`, []any{n.Path}},
 	}
 	if n.kind != kindRecord {

@@ -8,12 +8,16 @@ import (
 	"path/filepath"
 
 	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/ops/codegraph"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
-// planIndexes returns the memory and guidance index steps; each step's path is the database it fills.
+// planIndexes returns the codegraph, memory and guidance index steps; each step's path is what it fills.
 func planIndexes(o Options) []Step {
+	repo := paths.RepoName(paths.RepoRootOrDir(o.Root))
 	return []Step{
+		{Kind: KindIndex, Name: "codegraph", Path: filepath.Join(o.ConfigDir, "memory", codegraph.NoteSubdir, repo+".md"), Status: Install},
 		{Kind: KindIndex, Name: "memory", Path: filepath.Join(o.ConfigDir, "state", "memory", "memory.db"), Status: Install},
 		{Kind: KindIndex, Name: "guidance", Path: filepath.Join(o.ConfigDir, "state", "instruction", "guidance.db"), Status: Install},
 	}
@@ -21,10 +25,34 @@ func planIndexes(o Options) []Step {
 
 // buildIndex fills one index; an error is reported on the step, never raised past it.
 func buildIndex(ctx context.Context, o Options, s *Step) error {
-	if s.Name == "memory" {
+	switch s.Name {
+	case "codegraph":
+		return buildCodegraphIndex(ctx, o, s)
+	case "memory":
 		return buildMemoryIndex(ctx, o, s)
+	default:
+		return buildGuidanceIndex(ctx, o, s)
 	}
-	return buildGuidanceIndex(ctx, o, s)
+}
+
+// buildCodegraphIndex syncs the checkout's codegraph DB and updates memory/codegraph/<repo>.md when changed.
+func buildCodegraphIndex(ctx context.Context, o Options, s *Step) error {
+	opts := codegraph.Options{
+		StateDir:    filepath.Join(o.ConfigDir, "state"),
+		MemoryDir:   filepath.Join(o.ConfigDir, "memory"),
+		DBPath:      filepath.Join(o.ConfigDir, "state", "memory", "memory.db"),
+		SkipReindex: true, // buildMemoryIndex runs immediately after and reindexes memory.db + MEMORY.md once
+	}
+	res, err := codegraph.Sync(ctx, opts, o.Root)
+	if err != nil {
+		return err
+	}
+	if !res.Changed {
+		s.Status = Unchanged
+		return nil
+	}
+	s.Reason = fmt.Sprintf("%s (%d pkgs, %d files, %d symbols)", res.NotePath, res.Packages, res.Files, res.Symbols)
+	return nil
 }
 
 // buildMemoryIndex reindexes the notes (an absent directory is created empty) and rewrites MEMORY.md if it changed.
@@ -46,15 +74,22 @@ func buildMemoryIndex(ctx context.Context, o Options, s *Step) (err error) {
 		s.Status, s.Reason = Skipped, "another writer holds the memory bank; run claude-code memory reindex later"
 		return nil
 	}
+	mig, err := store.MigrateIndices(ctx, bank.MigrateOptions{})
+	if err != nil {
+		return err
+	}
 	wrote, err := store.WriteIndex(ctx, bank.DefaultIndexRows)
 	if err != nil {
 		return err
 	}
-	if stats.Changed+stats.Moved+stats.Removed == 0 && !wrote {
+	if stats.Changed+stats.Moved+stats.Removed == 0 && mig.EdgesAdded == 0 && mig.ScopesAdded == 0 && !wrote {
 		s.Status = Unchanged
 		return nil
 	}
 	s.Reason = fmt.Sprintf("%d changed, %d moved, %d removed", stats.Changed, stats.Moved, stats.Removed)
+	if mig.EdgesAdded > 0 || mig.ScopesAdded > 0 {
+		s.Reason += fmt.Sprintf("; migrated +%d edges, +%d scopes", mig.EdgesAdded, mig.ScopesAdded)
+	}
 	if wrote {
 		s.Reason += "; MEMORY.md written"
 	}

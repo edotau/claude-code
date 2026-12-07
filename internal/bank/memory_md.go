@@ -18,6 +18,10 @@ const globalTitle = "Global"
 
 // Index builds the pointer index: one section for notes with no repo or project, then one per repo or project.
 func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
+	noteGraph, err := s.loadNoteGraph(ctx)
+	if err != nil {
+		return memo.NoteIndex{}, err
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.name, d.description, d.type,
 		COALESCE((SELECT group_concat(scope_val, char(10)) FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo'), ''),
 		COALESCE((SELECT group_concat(scope_val, char(10)) FROM doc_scopes WHERE doc = d.path AND scope_kind = 'project'), '')
@@ -45,6 +49,7 @@ func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
 			return memo.NoteIndex{}, err
 		}
 		row.Type = memo.NoteType(typ)
+		row.Links = noteGraph[row.Path]
 		switch {
 		case repos != "":
 			for r := range strings.SplitSeq(repos, "\n") {
@@ -101,6 +106,9 @@ func RenderIndex(idx memo.NoteIndex, maxRows int) string {
 			fmt.Fprintf(&b, "- [%s](%s)", row.Name, row.Path)
 			if row.Description != "" {
 				fmt.Fprintf(&b, " — %s", oneLine(row.Description))
+			}
+			if len(row.Links) > 0 {
+				fmt.Fprintf(&b, " → %s", strings.Join(row.Links, ", "))
 			}
 			b.WriteByte('\n')
 		}

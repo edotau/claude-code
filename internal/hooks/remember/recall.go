@@ -19,29 +19,27 @@ import (
 // safeID matches session ids usable as file names unchanged.
 var safeID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// onPrompt recalls notes ranked by the prompt's keywords and the current repo, within the shared byte budget.
+const maxPromptNeighbors = 2
+
+// onPrompt recalls unseen active notes ranked by the prompt's keywords and repo, adding up to 2 graph neighbors only
+// when a direct hit is relevant. Keeping Limit tight ensures follow-up turns on the same topic converge to 0 bytes.
 func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	words := bank.Keywords(in.TypedPrompt())
 	if len(words) == 0 {
 		return allow(), nil
 	}
 	_, repo := repoOf(in.CWD)
-	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: h.opts.Limit, MaxBytes: h.opts.MaxBytes}
+	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: h.opts.Limit}
 	res, err := h.recall(ctx, req)
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
-	var hits []memo.RecallHit
-	for _, hit := range res.Hits {
-		if hit.Relevant(words) {
-			hits = append(hits, hit)
-		}
-	}
-	res.Hits = h.unseen(in.SessionID, hits)
+	res.Hits = h.unseen(in.SessionID, selectPromptHits(res.Hits, words))
 	return h.offer(in.SessionID, "memory-recall", res, h.opts.MaxBytes)
 }
 
-// onTool injects the notes linked to a repo file the tool reads or edits, each note once per session.
+// onTool injects notes linked to a repo file the tool reads or edits, each note once per session. Disables scope and
+// recency signals so non-linked file reads skip scanning repo notes completely.
 func (h *handler) onTool(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	if !in.IsRead() && !in.IsWrite() {
 		return allow(), nil
@@ -51,12 +49,15 @@ func (h *handler) onTool(ctx context.Context, in event.HookInput) (event.HookDec
 	if !ok {
 		return allow(), nil
 	}
-	req := memo.RecallRequest{Repo: repo, ActivePaths: []string{rel}, Limit: h.opts.Limit, MaxBytes: h.opts.MaxBytes}
+	req := memo.RecallRequest{
+		Repo: repo, ActivePaths: []string{rel}, Limit: h.opts.Limit * 2,
+		Weights: memo.RecallWeights{Scope: -1, Recency: -1},
+	}
 	res, err := h.recall(ctx, req)
 	if err != nil {
 		return allow(), err
 	}
-	res.Hits = h.unseen(in.SessionID, linked(res.Hits))
+	res.Hits = capHits(h.unseen(in.SessionID, linked(res.Hits)), h.opts.Limit)
 	if len(res.Hits) == 0 {
 		return allow(), nil
 	}
@@ -73,26 +74,58 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.Hoo
 	if repo == "" && len(words) == 0 {
 		return allow(), nil
 	}
-	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: subagentLimit, MaxBytes: subagentBytes}
+	req := memo.RecallRequest{Query: strings.Join(words, " "), Repo: repo, Limit: subagentLimit}
 	res, err := h.recall(ctx, req)
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
-	res.Hits = h.unseen(in.SessionID, res.Hits)
+	hits := res.Hits
+	if len(words) > 0 {
+		hits = selectPromptHits(hits, words)
+	}
+	res.Hits = h.unseen(in.SessionID, hits)
 	return h.offer(in.SessionID, "memory-recall", res, subagentBytes)
+}
+
+// selectPromptHits keeps active direct matches first; only if at least one direct match exists does it append up to
+// maxPromptNeighbors 1-hop graph neighbors, excluding archived notes and weak single-word leaks.
+func selectPromptHits(hits []memo.RecallHit, words []string) []memo.RecallHit {
+	var direct, neighbors []memo.RecallHit
+	for _, hit := range hits {
+		if strings.HasPrefix(hit.Path, "archive/") {
+			continue
+		}
+		switch {
+		case hit.Relevant(words):
+			direct = append(direct, hit)
+		case hit.GraphScore > 0 && len(hit.MatchedLinks) > 0:
+			neighbors = append(neighbors, hit)
+		}
+	}
+	if len(direct) == 0 {
+		return nil
+	}
+	return append(direct, capHits(neighbors, maxPromptNeighbors)...)
+}
+
+func capHits(hits []memo.RecallHit, limit int) []memo.RecallHit {
+	if limit > 0 && len(hits) > limit {
+		return hits[:limit]
+	}
+	return hits
 }
 
 // offer records only pointers that fit the rendered block, so unseen notes remain eligible next time.
 func (h *handler) offer(session, tag string, res memo.RecallResult, budget int) (event.HookDecision, error) {
 	res.Notes = nil
-	text := h.render(tag, res, budget)
+	text, shown := h.render(tag, res, budget)
+	if len(shown) == 0 {
+		return allow(), nil
+	}
 	dec := withContext(text)
-	var shown []memo.RecallHit
-	for _, hit := range res.Hits {
-		if strings.Contains(text, h.hitLine(hit)) {
-			shown = append(shown, hit)
-			dec.Items = append(dec.Items, hit.Path)
-		}
+	dec.Items = make([]string, len(shown))
+	for i, hit := range shown {
+		dec.Items[i] = hit.Path
 	}
 	return dec, h.markSeen(session, shown)
 }
@@ -107,7 +140,7 @@ func (h *handler) recall(ctx context.Context, req memo.RecallRequest) (res memo.
 	return store.Recall(ctx, req)
 }
 
-// linked keeps the hits that cite the touched code; repo scope alone would list every repo note.
+// linked keeps the hits that cite the touched code or link directly from a cited note.
 func linked(hits []memo.RecallHit) []memo.RecallHit {
 	var out []memo.RecallHit
 	for _, hit := range hits {
@@ -118,22 +151,22 @@ func linked(hits []memo.RecallHit) []memo.RecallHit {
 	return out
 }
 
-// render formats hits with their match scores inside a tag, stopping before the block exceeds budget bytes.
-func (h *handler) render(tag string, res memo.RecallResult, budget int) string {
+// render formats hits inside a tag, stopping before the block exceeds budget bytes, and returns the included hits.
+func (h *handler) render(tag string, res memo.RecallResult, budget int) (string, []memo.RecallHit) {
 	open, end := "<"+tag+">\n", "Read a note at its path; more: `claude-code memory recall <terms>`\n</"+tag+">"
 	var b strings.Builder
 	b.WriteString(open)
-	shown := 0
+	var shown []memo.RecallHit
 	for _, hit := range res.Hits {
 		line := h.hitLine(hit)
 		if b.Len()+len(line)+len(end) > budget {
 			break
 		}
 		b.WriteString(line)
-		shown++
+		shown = append(shown, hit)
 	}
-	if shown == 0 {
-		return ""
+	if len(shown) == 0 {
+		return "", nil
 	}
 	for _, note := range res.Notes {
 		if line := "- " + note + "\n"; b.Len()+len(line)+len(end) <= budget {
@@ -141,30 +174,23 @@ func (h *handler) render(tag string, res memo.RecallResult, budget int) string {
 		}
 	}
 	b.WriteString(end)
-	return b.String()
+	return b.String(), shown
 }
 
-// hitLine is one pointer: name, absolute path, description and the fused score with its nonzero parts.
+// hitLine is one concise pointer: name, path, truncated description, and minimal link/stale tags.
 func (h *handler) hitLine(hit memo.RecallHit) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "- %s · %s", hit.Name, filepath.Join(h.opts.MemoryDir, filepath.FromSlash(hit.Path)))
 	if hit.Description != "" {
-		fmt.Fprintf(&b, " — %s", textx.Truncate(strings.Join(strings.Fields(hit.Description), " "), 160))
+		fmt.Fprintf(&b, " — %s", textx.Truncate(strings.Join(strings.Fields(hit.Description), " "), 140))
 	}
-	fmt.Fprintf(&b, " (score %.4f", hit.Score)
-	parts := []struct {
-		name string
-		v    float64
-	}{{"lex", hit.LexScore}, {"code", hit.GraphScore}, {"scope", hit.ScopeScore}}
-	for _, p := range parts {
-		if p.v > 0 {
-			fmt.Fprintf(&b, " %s %.4f", p.name, p.v)
-		}
+	if hit.LexScore == 0 && hit.GraphScore > 0 {
+		b.WriteString(" [linked]")
 	}
 	if hit.Stale {
-		b.WriteString(" stale")
+		b.WriteString(" [stale]")
 	}
-	b.WriteString(")\n")
+	b.WriteByte('\n')
 	return b.String()
 }
 

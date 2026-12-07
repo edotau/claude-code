@@ -15,18 +15,18 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// staleScanLimit caps the repo notes SessionStart inspects for stale citations.
-const staleScanLimit = 500
-
 // The rolling session note a new session starts from, and how much of it SessionStart carries.
 const (
 	activeContextFile  = "activeContext.md"
-	activeContextBytes = 3072
+	activeContextBytes = 2048
 )
 
 // onStart injects the repo-scoped MEMORY.md excerpt and a report-only stale count, and marks the excerpt's notes seen.
 func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.HookDecision, err error) {
-	_, repo := repoOf(in.CWD)
+	root, repo := repoOf(in.CWD)
+	if root != "" {
+		h.triggerGraphSync(ctx, root)
+	}
 	var b strings.Builder
 	if raw, readErr := os.ReadFile(filepath.Join(h.opts.MemoryDir, bank.IndexFile)); readErr == nil {
 		if excerpt := strings.TrimRight(indexExcerpt(string(raw), repo, h.opts.IndexBytes), "\n"); excerpt != "" {
@@ -42,8 +42,8 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 		return allow(), err
 	}
 	defer closeStore(store, &err)
-	if store != nil {
-		if n, staleErr := repoStale(ctx, store, repo); staleErr == nil && n > 0 {
+	if store != nil && repo != "" {
+		if n, staleErr := store.RepoStaleCount(ctx, repo); staleErr == nil && n > 0 {
 			fmt.Fprintf(&b, "\n%d %s notes cite links that no longer resolve (report only): "+
 				"`claude-code memory stale`\n", n, repo)
 		}
@@ -146,24 +146,6 @@ func indexExcerpt(raw, repo string, budget int) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
-}
-
-// repoStale counts the repo's notes whose links are marked stale; with no repo it counts nothing.
-func repoStale(ctx context.Context, store *bank.Store, repo string) (int, error) {
-	if repo == "" {
-		return 0, nil
-	}
-	res, err := store.Recall(ctx, memo.RecallRequest{Repo: repo, IncludeStale: true, Limit: staleScanLimit})
-	if err != nil {
-		return 0, err
-	}
-	n := 0
-	for _, hit := range res.Hits {
-		if hit.Stale {
-			n++
-		}
-	}
-	return n, nil
 }
 
 // meditateStatus reports the last meditate pass's stale-link count and whether a pass is due at the next Stop.

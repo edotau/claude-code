@@ -80,6 +80,23 @@ func (s *Store) StaleCount(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// RepoStaleCount counts active notes in repo that have at least one stale citation, using partial indexes directly.
+func (s *Store) RepoStaleCount(ctx context.Context, repo string) (int, error) {
+	if repo == "" {
+		return 0, nil
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(DISTINCT ds.doc)
+		FROM doc_scopes ds
+		JOIN docs d ON d.path = ds.doc AND d.kind = 'note'
+		JOIN links l ON l.doc = ds.doc AND l.stale = 1
+		WHERE ds.scope_kind = 'repo' AND ds.scope_val = ?`, repo).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("bank: count stale repo notes: %w", err)
+	}
+	return n, nil
+}
+
 // staleReason returns why a link does not resolve, or "" when it does or cannot be checked.
 func staleReason(ctx context.Context, resolver graph.Resolver, root string, names map[string]bool, l memo.StaleLink) string {
 	switch {

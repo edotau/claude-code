@@ -67,19 +67,21 @@ type Sessions interface {
 
 // Config wires a Server; Walker, Planner and Sessions are required.
 type Config struct {
-	Addr       string
-	StateDir   string
-	Walker     Walker
-	Planner    Planner
-	Sessions   Sessions
-	Teams      *team.Teams
-	Leases     servers.LeaseManager // C13: the opencode pool, injected; nil when none
-	Workers    WorkerRunner         // persistent RPC worker pool (pi), injected; nil when none
-	Mask       *MaskServer
-	ExeHash    string
-	BuildStamp string
-	MaxBody    int64
-	Logf       func(format string, args ...any)
+	Addr          string
+	StateDir      string
+	Walker        Walker
+	Planner       Planner
+	Sessions      Sessions
+	Teams         *team.Teams
+	Leases        servers.LeaseManager // C13: the opencode pool, injected; nil when none
+	Workers       WorkerRunner         // persistent RPC worker pool (pi), injected; nil when none
+	GraphSync     GraphSyncFunc        // debounced background codegraph+memory sync, injected; nil when none
+	GraphDebounce time.Duration        // quiet window before running a queued graph sync; default 3s
+	Mask          *MaskServer
+	ExeHash       string
+	BuildStamp    string
+	MaxBody       int64
+	Logf          func(format string, args ...any)
 }
 
 // Server is one running daemon.
@@ -88,6 +90,7 @@ type Server struct {
 	started  time.Time
 	ln       net.Listener
 	http     *http.Server
+	graph    *graphScheduler
 	inflight atomic.Int64
 	status   atomic.Value // servers.ServerStatus
 	once     sync.Once
@@ -108,6 +111,9 @@ func New(cfg Config) (*Server, error) {
 		cfg.Logf = func(string, ...any) {}
 	}
 	s := &Server{cfg: cfg}
+	if cfg.GraphSync != nil {
+		s.graph = newGraphScheduler(cfg.GraphSync, cfg.GraphDebounce, cfg.Logf)
+	}
 	s.status.Store(servers.ServerSpawning)
 	return s, nil
 }
@@ -197,6 +203,7 @@ func (s *Server) shutdown() error {
 func (s *Server) cleanup() {
 	s.once.Do(func() {
 		s.status.Store(servers.ServerDown)
+		s.graph.Stop()
 		if s.cfg.Mask != nil {
 			_ = s.cfg.Mask.Close()
 		}
@@ -223,6 +230,10 @@ func (s *Server) Handler() http.Handler {
 		}
 		if r.URL.Path == workerPathPrefix || strings.HasPrefix(r.URL.Path, workerPathPrefix+"/") {
 			s.serveWorkers(w, r)
+			return
+		}
+		if r.URL.Path == graphSyncPath {
+			s.serveGraphSync(w, r)
 			return
 		}
 		profile, dispatch, rest := splitPathTags(r.URL.Path)

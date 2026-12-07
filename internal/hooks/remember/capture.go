@@ -63,6 +63,9 @@ func (h *handler) onCapture(ctx context.Context, in event.HookInput) (event.Hook
 		}
 	}
 	if in.Event == event.Stop {
+		if root, _ := repoOf(in.CWD); root != "" {
+			h.triggerGraphSync(ctx, root)
+		}
 		msg, medErr := h.meditate(ctx, in)
 		err = errors.Join(err, medErr)
 		if msg != "" {

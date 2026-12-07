@@ -17,8 +17,8 @@ func TestPlanAndApplySettingsLifecycle(t *testing.T) {
 		SeedContent: []byte("{\"v\":1}\n"),
 	}
 	steps := install.Apply(t.Context(), opts)
-	if len(steps) != 4 || steps[0].Status != install.Absent || steps[1].Status != install.Installed {
-		t.Fatalf("initial Apply = %+v, want [absent installed] and the two index steps", steps)
+	if len(steps) != 5 || steps[0].Status != install.Absent || steps[1].Status != install.Installed {
+		t.Fatalf("initial Apply = %+v, want [absent installed] and the three index steps", steps)
 	}
 	opts.SeedContent = []byte("{\"v\":2}\n")
 	if steps = install.Apply(t.Context(), opts); steps[1].Status != install.Kept {

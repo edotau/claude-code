@@ -14,6 +14,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/memo"
+	codegraphops "github.com/edotau/claude-code/internal/ops/codegraph"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/codegraph"
@@ -26,7 +27,7 @@ func NewMemoryVerb() verb.Verb {
 }
 
 var memoryValueFlags = []string{
-	"bank", "db", "format", "repo", "project", "path", "limit", "max-bytes", "root", "cwd", "trigger", "max-rows",
+	"bank", "db", "file", "format", "repo", "project", "path", "limit", "max-bytes", "root", "cwd", "trigger", "max-rows",
 	"name", "type", "about", "description",
 }
 
@@ -37,7 +38,9 @@ func memorySpec() verb.Spec {
 		Commands: []verb.Command{
 			{Name: "meditate", Group: "AUDIT", Summary: "report duplicate, stale and MEMORY.md overflow candidates", Run: runMemoryMeditate},
 			{Name: "stale", Group: "AUDIT", Summary: "report stale code and note citations against the code graph", Run: runMemoryStale},
+			{Name: "graph", Group: "INDEX", Summary: "sync a repo's codegraph map into memory/codegraph/<repo>.md and reindex", Run: runMemoryGraph},
 			{Name: "index", Group: "INDEX", Summary: "render or write the repo-sectioned MEMORY.md index", Run: runMemoryIndex},
+			{Name: "migrate", Group: "INDEX", Summary: "build memory graph edges and scopes from existing index files", Run: runMemoryMigrate},
 			{Name: "reindex", Group: "INDEX", Summary: "scan the notes directory and update memory.db and MEMORY.md", Run: runMemoryReindex},
 			{Name: "update", Group: "INDEX", Summary: "reindex, rewrite MEMORY.md and report stale citations", Run: runMemoryUpdate},
 			{Name: "recall", Group: "NOTES", Summary: "search and rank notes by lexical, code-link and scope signals", Run: runMemoryRecall},
@@ -135,10 +138,12 @@ type recallFlags struct {
 	dbPath       string
 	repo         string
 	project      string
+	root         string
 	paths        verb.MultiStringFlag
 	limit        int
 	maxBytes     int
 	includeStale bool
+	withGraph    bool
 	format       string
 }
 
@@ -174,6 +179,11 @@ func runMemoryRecall(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintf(streams.Err, "claude-code memory recall: %v\n", err)
 		return verb.ExitRuntime
 	}
+	if rf.withGraph {
+		if gh, gErr := codegraphops.Lookup(ctx, paths.StateDir(), rf.root, req.Query, req.ActivePaths, rf.limit); gErr == nil {
+			res.Graph = gh
+		}
+	}
 	if rf.format == "json" {
 		return verb.WriteJSONExit(streams, res)
 	}
@@ -188,16 +198,18 @@ func newRecallFlagSet(rf *recallFlags) *flag.FlagSet {
 	fs.StringVar(&rf.dbPath, "db", "", "memory sqlite database path")
 	fs.StringVar(&rf.repo, "repo", "", "filter or boost by repository name")
 	fs.StringVar(&rf.project, "project", "", "filter or boost by project name")
+	fs.StringVar(&rf.root, "root", "", "repository root for --graph lookup (default: current checkout)")
 	fs.Var(&rf.paths, "path", "active file path for code-link recall (repeatable)")
 	fs.IntVar(&rf.limit, "limit", 5, "maximum hits returned")
 	fs.IntVar(&rf.maxBytes, "max-bytes", 0, "maximum byte budget across hits (0 = unlimited)")
 	fs.BoolVar(&rf.includeStale, "include-stale", false, "include notes with stale code citations")
+	fs.BoolVar(&rf.withGraph, "graph", false, "also include live read-only codegraph symbol hits")
 	fs.StringVar(&rf.format, "format", "text", "output format (text|json)")
 	return fs
 }
 
 func formatRecallText(w io.Writer, res memo.RecallResult) {
-	if len(res.Hits) == 0 {
+	if len(res.Hits) == 0 && len(res.Graph) == 0 {
 		fmt.Fprintln(w, "none")
 		formatNotes(w, res.Notes)
 		return
@@ -213,7 +225,42 @@ func formatRecallText(w io.Writer, res memo.RecallResult) {
 			fmt.Fprintf(w, "   %s\n", textx.Truncate(detail, 76))
 		}
 	}
+	for _, g := range res.Graph {
+		loc := g.File
+		if g.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", g.File, g.Line)
+		}
+		fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("graph  %s  %s  %s", g.SymKind, g.Name, loc), 80))
+	}
 	formatNotes(w, res.Notes)
+}
+
+func runMemoryGraph(ctx context.Context, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet("memory graph", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var bankDir, dbPath, rootFlag, format string
+	fs.StringVar(&bankDir, "bank", "", "memory notes directory")
+	fs.StringVar(&dbPath, "db", "", "memory sqlite database path")
+	fs.StringVar(&rootFlag, "root", "", "repository root directory")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
+	if code != -1 {
+		return code
+	}
+	if code := verb.CheckTextJSON(streams, "memory graph", pos, format); code != -1 {
+		return code
+	}
+	memDir, resolvedDB := resolveBankPaths(bankDir, dbPath)
+	res, err := codegraphops.Sync(ctx, codegraphops.Options{StateDir: paths.StateDir(), MemoryDir: memDir, DBPath: resolvedDB}, rootFlag)
+	if err != nil {
+		return verb.FailRuntime(streams, "memory graph", err)
+	}
+	if format == "json" {
+		return verb.WriteJSONExit(streams, res)
+	}
+	fmt.Fprintf(streams.Out, "repo: %s  note: %s  changed: %t  indexed: %t  (%d pkgs, %d files, %d symbols)\n",
+		res.Repo, res.NotePath, res.Changed, res.Indexed, res.Packages, res.Files, res.Symbols)
+	return verb.ExitOK
 }
 
 func runMemoryStale(ctx context.Context, args []string, streams verb.IO) int {
@@ -749,4 +796,46 @@ func formatMeditateText(w io.Writer, r meditateReport) {
 	for _, row := range r.Overflow {
 		fmt.Fprintln(w, textx.Truncate("  overflow "+row.Path, 80))
 	}
+}
+
+func runMemoryMigrate(ctx context.Context, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet("memory migrate", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var bankDir, dbPath, format string
+	var files verb.MultiStringFlag
+	writeIndex := true
+	fs.StringVar(&bankDir, "bank", "", "memory notes directory")
+	fs.StringVar(&dbPath, "db", "", "memory sqlite database path")
+	fs.Var(&files, "file", "existing index file to migrate (repeatable; default: index.md, catalog.md, MEMORY.md)")
+	fs.BoolVar(&writeIndex, "write-index", true, "rewrite MEMORY.md when migration adds edges or scopes")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
+	if code != -1 {
+		return code
+	}
+	if len(pos) > 0 || (format != "text" && format != "json") {
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, ""))
+		return verb.ExitUsage
+	}
+	store, err := openBank(ctx, bankDir, dbPath)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code memory migrate: %v\n", err)
+		return verb.ExitRuntime
+	}
+	defer func() { _ = store.Close() }()
+	if _, err := store.Reindex(ctx); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code memory migrate: %v\n", err)
+		return verb.ExitRuntime
+	}
+	stats, err := store.MigrateIndices(ctx, bank.MigrateOptions{Files: files, WriteIndex: writeIndex})
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code memory migrate: %v\n", err)
+		return verb.ExitRuntime
+	}
+	if format == "json" {
+		return verb.WriteJSONExit(streams, stats)
+	}
+	fmt.Fprintf(streams.Out, "files: %d  entries: %d  aliases: %d  edges: %d (+%d)  scopes: +%d\n",
+		stats.FilesRead, stats.EntriesParsed, stats.AliasesFound, stats.EdgesTotal, stats.EdgesAdded, stats.ScopesAdded)
+	return verb.ExitOK
 }

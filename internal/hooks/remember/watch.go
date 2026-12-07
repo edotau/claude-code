@@ -12,13 +12,18 @@ import (
 	"github.com/edotau/claude-code/internal/core/memo"
 )
 
-// onWrite reindexes the bank and regenerates MEMORY.md after a tool edits a note under memory/; notes are never split.
+// onWrite reindexes the bank after memory/ edits, or triggers a background codegraph sync after repo code edits.
 func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	if !in.IsWrite() {
 		return allow(), nil
 	}
 	rel, ok := relUnder(h.opts.MemoryDir, toolPath(in))
 	if !ok || !strings.HasSuffix(rel, ".md") || rel == bank.IndexFile {
+		if root, _ := repoOf(in.CWD); root != "" {
+			if _, inRepo := relUnder(root, toolPath(in)); inRepo {
+				h.triggerGraphSync(ctx, root)
+			}
+		}
 		return allow(), nil
 	}
 	_, repo := repoOf(in.CWD)

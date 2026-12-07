@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/opencode"
+	"github.com/edotau/claude-code/internal/ops/codegraph"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -43,6 +44,11 @@ func withProxyExtras(
 	if workers, closeWorkers := startDaemonPiPool(cfg.Addr, store, signer); workers != nil {
 		cfg.Workers = workers
 		closers = append(closers, closeWorkers)
+	}
+	stateDir := cfg.StateDir
+	cfg.GraphSync = func(ctx context.Context, root string) error {
+		_, err := codegraph.Sync(ctx, codegraph.Options{StateDir: stateDir}, root)
+		return err
 	}
 	return cfg, func() {
 		for _, fn := range closers {

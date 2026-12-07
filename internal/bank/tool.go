@@ -174,7 +174,9 @@ func (t StaleTool) Call(ctx context.Context, args map[string]any) (map[string]an
 		return nil, err
 	}
 	return callWithStore(ctx, ToolNameStale, t.resolve, func(s memo.Store) (map[string]any, error) {
-		res, err := s.Recall(ctx, memo.RecallRequest{Repo: in.Repo, IncludeStale: true, Limit: 500})
+		res, err := s.Recall(ctx, memo.RecallRequest{
+			Repo: in.Repo, IncludeStale: true, Limit: 500, Weights: memo.RecallWeights{Graph: -1},
+		})
 		if err != nil {
 			return nil, bankToolErr(ToolNameStale, err)
 		}
