@@ -47,7 +47,7 @@ func NewDoctorVerb() Verb {
 }
 
 // doctorValueFlags are the doctor flags that take a value, so subcommand detection skips their argument.
-var doctorValueFlags = []string{"timeout", "format", "limit"}
+var doctorValueFlags = []string{"timeout", "format", "limit", "cell", "runs", "model"}
 
 // doctorAreas are the check groups the help names; each is also the group of at least one check.
 var doctorAreas = []helpRow{
@@ -98,6 +98,9 @@ func runDoctorChecks(ctx context.Context, args []string, streams IO) int {
 	timeout := fs.Duration("timeout", 5*time.Second, "time limit of each check")
 	format := fs.String("format", "text", "output format (text|json)")
 	failures := fs.Bool("failures", false, "list open shared failures")
+	cell := fs.String("cell", "", "with live: sample one cell, <agent>@<provider>/pi, on its own runner and on Pi")
+	runs := fs.Int("runs", 50, "with --cell: Pi runs in the sample (the own runner gets up to 10)")
+	model := fs.String("model", "", "with --cell: the model to sample (default: the route's own)")
 	pos, code := parseFlags(fs, args, streams, doctorSpec().withFlags(fs).help)
 	if code != -1 {
 		return code
@@ -122,7 +125,16 @@ func runDoctorChecks(ctx context.Context, args []string, streams IO) int {
 			return ExitUsage
 		}
 	}
-	out := doctorOutput{Report: doctor.Run(ctx, selected, checkTimeout(fs, pos, *timeout))}
+	limit := checkTimeout(fs, pos, *timeout)
+	if *cell != "" {
+		sample, err := parseLiveSample(*cell, *model, *runs)
+		if err != nil {
+			fmt.Fprintf(streams.Err, "claude-code doctor: %v\n", err)
+			return ExitUsage
+		}
+		selected, limit = sample.checks(limit)
+	}
+	out := doctorOutput{Report: doctor.Run(ctx, selected, limit)}
 	if slices.Contains(pos, "hooks") {
 		stats, err := collectHookStats(observeFiles("telemetry"))
 		if err != nil {

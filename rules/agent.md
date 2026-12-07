@@ -56,6 +56,12 @@ A stage `output` schema (`LaunchSpec.OutputSchema`) on runner `pi` loads a per-r
 `handback` tool takes the schema as parameters; its arguments become `Completion.Answer` (cold launch, never the warm
 pool). Other runners, and a Pi model that skips the tool, return through trailing JSON (`workflow.DecodeHandback`).
 
+**When Pi may be a cell's default runner.** `--runner pi` is opt-in. A cell (agent, provider, model family) gets Pi as
+its default only after `claude-code doctor live --cell <agent>@<provider>/pi --runs 50 [--model M]` reports it
+verified: every Pi run right on read and edit briefs (judged by the answer or the edited file, not the status), no
+Pi run longer than twice the own runner's longest, no silence over 30 s inside a run, and the same record fields.
+The check only reports; a cell that fails keeps its own runner.
+
 ## Abilities and `Bind`
 
 Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, route)` decides who implements one:

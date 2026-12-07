@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,4 +111,245 @@ func selfJSON(ctx context.Context, self string, into any, args ...string) error 
 		return fmt.Errorf("%s %s printed no JSON: %s: %w", args[0], args[1], line, errors.Join(runErr, err))
 	}
 	return nil
+}
+
+const (
+	// sampleBaseline is how many runs the cell's own runner gets: enough to know its longest run.
+	sampleBaseline = 10
+	// sampleQuiet is the longest silence a run may show; a longer one reads to the owner as an idle agent.
+	sampleQuiet = 30 * time.Second
+	// sampleRunTimeout ends one run; a run that needs it has already failed the comparison.
+	sampleRunTimeout = "120s"
+)
+
+// runnerFields are the record fields that describe the runner itself, so they may differ between two runners.
+var runnerFields = []string{"serve"}
+
+// liveSample asks whether one cell behaves on the Pi runner as on its own runner (follow-up plan D6).
+type liveSample struct {
+	agent    route.AgentID
+	provider route.ProviderID
+	model    string
+	runs     int
+}
+
+// sampleJob is one brief on one runner; even numbers read a file, odd ones edit one.
+type sampleJob struct {
+	runner route.Runner
+	n      int
+}
+
+// sampleRun is one job's outcome: ok means the dispatch ended ok and the brief's result is right.
+type sampleRun struct {
+	job    sampleJob
+	ok     bool
+	why    string
+	took   time.Duration
+	quiet  time.Duration // longest silence between two events of the run
+	fields []string      // the record's field names: its shape
+}
+
+// parseLiveSample reads "<agent>@<provider>/pi"; the sample compares that cell's own runner with Pi.
+func parseLiveSample(cell, model string, runs int) (liveSample, error) {
+	pair, runner, _ := strings.Cut(cell, "/")
+	agent, provider, ok := strings.Cut(pair, "@")
+	s := liveSample{agent: route.AgentID(agent), provider: route.ProviderID(provider), model: model, runs: runs}
+	if !ok || runner != string(route.RunnerPi) || !s.agent.Valid() || provider == "" || runs < 1 {
+		return s, fmt.Errorf("invalid --cell %q or --runs %d (want <agent>@<provider>/pi and at least 1 run)", cell, runs)
+	}
+	return s, nil
+}
+
+// checks is the sample as doctor's only check, with a time limit that fits its runs three at a time.
+func (s liveSample) checks(limit time.Duration) ([]doctor.Check, time.Duration) {
+	return []doctor.Check{doctor.NewCheck("live-sample", "live", s.check)},
+		max(limit, time.Duration(s.runs+sampleBaseline)*20*time.Second)
+}
+
+// check runs the briefs in a temp directory and reports each runner, then the comparison; it only reports.
+func (s liveSample) check(ctx context.Context) []doctor.Finding {
+	self, err := os.Executable()
+	if err != nil {
+		return []doctor.Finding{{Status: doctor.StatusFail, Summary: "own binary path unknown", Detail: err.Error()}}
+	}
+	root, err := os.MkdirTemp("", "live-sample-")
+	if err != nil {
+		return []doctor.Finding{{Status: doctor.StatusFail, Summary: "no temp directory for the sample", Detail: err.Error()}}
+	}
+	defer func() { _ = os.RemoveAll(root) }()
+	var jobs []sampleJob
+	for n := range min(s.runs, sampleBaseline) {
+		jobs = append(jobs, sampleJob{n: n})
+	}
+	for n := range s.runs {
+		jobs = append(jobs, sampleJob{runner: route.RunnerPi, n: n})
+	}
+	runs, _ := parallel.Map(ctx, liveWorkers, jobs, func(ctx context.Context, j sampleJob) (sampleRun, error) {
+		return s.run(ctx, self, root, j), nil
+	})
+	own, pi := summarize(runs, ""), summarize(runs, route.RunnerPi)
+	label := string(s.agent) + "@" + string(s.provider)
+	return []doctor.Finding{own.finding(label + " own runner"), pi.finding(label + "/pi"), compareSample(label, own, pi)}
+}
+
+// run writes the fixture, dispatches one brief and checks what came back against it.
+func (s liveSample) run(ctx context.Context, self, root string, j sampleJob) sampleRun {
+	out := sampleRun{job: j}
+	dir := filepath.Join(root, fmt.Sprintf("%s-%d", cmp.Or(string(j.runner), "own"), j.n))
+	token := fmt.Sprintf("alpha%dzulu", 7919*(j.n+3))
+	if err := writeSampleFixture(dir, token); err != nil {
+		out.why = err.Error()
+		return out
+	}
+	brief := "Read facts.txt in the working directory and reply with the value of token only."
+	if j.n%2 == 1 {
+		brief = fmt.Sprintf("Append the line DONE-%d to notes.txt in the working directory, then reply with the single word ok.", j.n)
+	}
+	args := []string{"agents", "dispatch", "--agent", string(s.agent), "--provider", string(s.provider), "--fallback", "none",
+		"--workdir", dir, "--timeout", sampleRunTimeout, "--format", "json"}
+	if s.model != "" {
+		args = append(args, "--model", s.model)
+	}
+	if j.runner != "" {
+		args = append(args, "--runner", string(j.runner))
+	}
+	var res struct {
+		Record     json.RawMessage `json:"record"`
+		Completion struct {
+			Answer string `json:"answer"`
+		} `json:"completion"`
+	}
+	start := time.Now()
+	if err := selfJSON(ctx, self, &res, append(args, "--", brief)...); err != nil {
+		out.why = err.Error()
+		return out
+	}
+	out.took = time.Since(start)
+	var rec subagents.Dispatch
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(res.Record, &rec) != nil || json.Unmarshal(res.Record, &fields) != nil {
+		out.why = "the dispatch record is not readable"
+		return out
+	}
+	out.fields = slices.Sorted(maps.Keys(fields))
+	out.quiet = longestQuiet(filepath.Join(dispatchDir(), string(rec.ID)+".events.jsonl"), rec.Time, out.took)
+	out.ok, out.why = sampleResult(rec, res.Completion.Answer, dir, token, j.n)
+	return out
+}
+
+func writeSampleFixture(dir, token string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "facts.txt"), []byte("colour = green\ntoken = "+token+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("first line\n"), 0o644)
+}
+
+// sampleResult judges one run by what the brief asked for, not by the status alone.
+func sampleResult(rec subagents.Dispatch, answer, dir, token string, n int) (bool, string) {
+	if rec.Status != status.DispatchOK {
+		return false, fmt.Sprintf("run %d ended %s: %s", n, rec.Status, rec.Error)
+	}
+	if n%2 == 0 {
+		if !strings.Contains(answer, token) {
+			return false, fmt.Sprintf("run %d did not answer with the token", n)
+		}
+		return true, ""
+	}
+	notes, err := os.ReadFile(filepath.Join(dir, "notes.txt"))
+	if err != nil || !strings.Contains(string(notes), fmt.Sprintf("DONE-%d", n)) || !strings.Contains(string(notes), "first line") {
+		return false, fmt.Sprintf("run %d did not append its line to notes.txt", n)
+	}
+	return true, ""
+}
+
+// longestQuiet is the longest gap between two events of a run, counting its start and its end.
+func longestQuiet(events string, start time.Time, took time.Duration) time.Duration {
+	f, err := os.Open(events)
+	if err != nil {
+		return took // no event log: the whole run was silent as far as a watcher can tell
+	}
+	defer func() { _ = f.Close() }()
+	last, longest := start, time.Duration(0)
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 4<<20)
+	for sc.Scan() {
+		var ev struct {
+			Timestamp time.Time `json:"timestamp"`
+		}
+		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.Timestamp.IsZero() {
+			continue
+		}
+		longest, last = max(longest, ev.Timestamp.Sub(last)), ev.Timestamp
+	}
+	return max(longest, start.Add(took).Sub(last))
+}
+
+// sampleSummary is one runner's runs taken together.
+type sampleSummary struct {
+	runs, ok       int
+	longest, quiet time.Duration
+	why            string
+	fields         []string // fields every ok run's record carries
+}
+
+func summarize(runs []sampleRun, runner route.Runner) sampleSummary {
+	var s sampleSummary
+	for _, r := range runs {
+		if r.job.runner != runner {
+			continue
+		}
+		s.runs++
+		s.longest, s.quiet = max(s.longest, r.took), max(s.quiet, r.quiet)
+		if !r.ok {
+			s.why = cmp.Or(s.why, r.why)
+			continue
+		}
+		if s.ok++; s.ok == 1 {
+			s.fields = r.fields
+			continue
+		}
+		s.fields = slices.DeleteFunc(slices.Clone(s.fields), func(f string) bool { return !slices.Contains(r.fields, f) })
+	}
+	return s
+}
+
+func (s sampleSummary) finding(label string) doctor.Finding {
+	f := doctor.Finding{Status: doctor.StatusOK, Detail: s.why, Summary: fmt.Sprintf("%s: %d of %d runs right, longest %s, longest silence %s",
+		label, s.ok, s.runs, s.longest.Round(100*time.Millisecond), s.quiet.Round(100*time.Millisecond))}
+	if s.ok != s.runs {
+		f.Status = doctor.StatusWarn
+	}
+	return f
+}
+
+// compareSample applies the owner's criteria: every Pi run right, none slower than twice the own runner's longest,
+// none silent past sampleQuiet, and the same record shape.
+func compareSample(label string, own, pi sampleSummary) doctor.Finding {
+	var misses []string
+	if pi.ok != pi.runs || pi.runs == 0 {
+		misses = append(misses, fmt.Sprintf("%d of %d Pi runs right", pi.ok, pi.runs))
+	}
+	if own.ok == 0 {
+		misses = append(misses, "the own runner gave no right run to compare with")
+	} else if pi.longest > 2*own.longest {
+		misses = append(misses, fmt.Sprintf("longest Pi run %s is over twice the own runner's %s",
+			pi.longest.Round(100*time.Millisecond), own.longest.Round(100*time.Millisecond)))
+	}
+	if pi.quiet > sampleQuiet {
+		misses = append(misses, fmt.Sprintf("a Pi run was silent for %s", pi.quiet.Round(time.Second)))
+	}
+	differ := func(a, b []string) []string {
+		return slices.DeleteFunc(slices.Clone(a), func(f string) bool { return slices.Contains(b, f) || slices.Contains(runnerFields, f) })
+	}
+	if d := append(differ(own.fields, pi.fields), differ(pi.fields, own.fields)...); len(d) > 0 && own.ok > 0 && pi.ok > 0 {
+		misses = append(misses, "record fields differ: "+strings.Join(d, ", "))
+	}
+	if len(misses) > 0 {
+		return doctor.Finding{Status: doctor.StatusWarn, Summary: label + "/pi: not verified as a default runner", Detail: strings.Join(misses, "; ")}
+	}
+	return doctor.Finding{Status: doctor.StatusOK, Summary: fmt.Sprintf("%s/pi: verified on %d runs (every run right, none over twice the own runner, no silence over %s, same record shape)",
+		label, pi.runs, sampleQuiet)}
 }
