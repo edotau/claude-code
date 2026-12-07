@@ -66,6 +66,7 @@ type StageReport struct {
 	Output      any                   `json:"output,omitempty"`
 	Completion  *subagents.Completion `json:"completion,omitempty"`
 	Checks      []subagents.Check     `json:"checks,omitempty"`
+	LimitsHit   []meter.LimitEval     `json:"limits_hit,omitempty"` // report-only limits the dispatch reached; nothing is cut off
 	Workers     []StageReport         `json:"workers,omitempty"`
 	Included    *RunReport            `json:"included,omitempty"`
 	NotRun      bool                  `json:"not_run,omitempty"`

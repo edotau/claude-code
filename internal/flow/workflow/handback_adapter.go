@@ -87,6 +87,7 @@ func (r *execution) agent(ctx context.Context, st skilldoc.Stage, item *Slice) S
 		if result.Model == "" {
 			result.Model = model
 		}
+		result.LimitsHit = limitsReached(spec.Limits, completion)
 		if !schemaFailed(result) || attempt == 1 || ctx.Err() != nil {
 			break
 		}

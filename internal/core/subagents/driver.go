@@ -20,6 +20,7 @@ type LaunchSpec struct {
 	Tools        bool             `json:"tools"`
 	Live         bool             `json:"live"`
 	Budget       meter.BudgetSpec `json:"budget,omitzero"`
+	Limits       []meter.Limit    `json:"limits,omitempty"` // report-only (R40): read after the run, never enforced
 	Abilities    []AbilityPlan    `json:"abilities,omitempty"`
 	Role         BriefRole        `json:"role,omitempty"`
 	SessionID    string           `json:"session_id,omitempty"`

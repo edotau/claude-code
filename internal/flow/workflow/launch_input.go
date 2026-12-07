@@ -16,8 +16,10 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/observe/budget"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/store/statefile"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
@@ -61,6 +63,7 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 		return spec, err
 	}
 	spec.Trace = stageTrace(spec.Trace, st.Key, item)
+	spec.Limits = reportLimits(st.Limits)
 	spec.Tools = spec.Tools || len(st.Uses) > 0 || len(owns) > 0 || len(r.doc.Front.Uses) > 0
 	spec.Prompt, err = r.renderStage(ctx, st, input)
 	if err != nil {
@@ -420,4 +423,32 @@ func contained(root, path string) error {
 		return fmt.Errorf("path escapes root: %s", path)
 	}
 	return nil
+}
+
+// reportLimits copies a stage's limits onto the launch spec as report-only.
+func reportLimits(limits skilldoc.LimitList) []meter.Limit {
+	if len(limits) == 0 {
+		return nil
+	}
+	out := make([]meter.Limit, len(limits))
+	for i, l := range limits {
+		l.Action = meter.ActionReport
+		out[i] = l
+	}
+	return out
+}
+
+// limitsReached reads each dispatch- or stage-scoped limit against the completion's usage and keeps the exceeded ones.
+func limitsReached(limits []meter.Limit, c subagents.Completion) []meter.LimitEval {
+	var hit []meter.LimitEval
+	for _, l := range limits {
+		if l.Scope != meter.ScopeDispatch && l.Scope != meter.ScopeStage {
+			continue
+		}
+		used := budget.Measured(l.Budget, c.Usage, c.Spend)
+		if e := l.Eval(used, time.Time{}, c.At); e.Exceeded {
+			hit = append(hit, e)
+		}
+	}
+	return hit
 }
