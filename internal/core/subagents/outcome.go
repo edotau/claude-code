@@ -18,7 +18,7 @@ type DispatchError struct {
 }
 
 // Error renders the failure as one line.
-func (e DispatchError) Error() string {
+func (e *DispatchError) Error() string {
 	return "dispatch " + string(e.ID) + ": " + string(e.Kind) + ": " + e.Message
 }
 
