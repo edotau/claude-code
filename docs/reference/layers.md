@@ -74,7 +74,7 @@ claude-code graph readme --write
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=5d6d674d2eb2 tree=3599d05fe1af -->
+<!-- graph:structure:begin rules=57f0b817d0dd tree=3599d05fe1af -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -260,59 +260,61 @@ flowchart TB
   L_platform["0 platform ✔<br/>internal/platform · internal/assets"]
   L_main_slim -->|9| L_hooks
   L_main_slim -->|1| L_tools
-  L_main_slim -->|1| L_observe
-  L_main_slim -->|2| L_core
+  L_main_slim -->|2| L_observe
+  L_main_slim -->|3| L_core
   L_main_slim -->|1| L_platform
   L_main -->|1| L_cli
-  L_cli -->|30| L_ops
+  L_cli -->|32| L_ops
   L_cli -->|26| L_flow
-  L_cli -->|16| L_dispatch
+  L_cli -->|18| L_dispatch
   L_cli -->|12| L_driver
-  L_cli -->|29| L_tools
+  L_cli -->|31| L_tools
   L_cli -->|10| L_proxy
-  L_cli -->|40| L_provider
+  L_cli -->|51| L_provider
   L_cli -->|3| L_observe
-  L_cli -->|11| L_store
-  L_cli -->|73| L_core
-  L_cli -->|76| L_platform
+  L_cli -->|12| L_store
+  L_cli -->|90| L_core
+  L_cli -->|83| L_platform
   L_ops -->|2| L_flow
   L_ops -->|1| L_dispatch
   L_ops -->|10| L_tools
   L_ops -->|23| L_provider
-  L_ops -->|4| L_observe
-  L_ops -->|8| L_store
-  L_ops -->|39| L_core
-  L_ops -->|40| L_platform
+  L_ops -->|6| L_observe
+  L_ops -->|9| L_store
+  L_ops -->|45| L_core
+  L_ops -->|42| L_platform
   L_hooks -->|3| L_flow
   L_hooks -->|10| L_tools
   L_hooks -->|1| L_observe
   L_hooks -->|31| L_core
-  L_hooks -->|31| L_platform
-  L_flow -->|9| L_tools
+  L_hooks -->|35| L_platform
+  L_flow -->|10| L_tools
+  L_flow -->|1| L_observe
   L_flow -->|9| L_store
-  L_flow -->|89| L_core
+  L_flow -->|91| L_core
   L_flow -->|42| L_platform
   L_dispatch -->|2| L_proxy
   L_dispatch -->|2| L_provider
   L_dispatch -->|1| L_store
-  L_dispatch -->|58| L_core
+  L_dispatch -->|61| L_core
   L_dispatch -->|11| L_platform
-  L_driver -->|64| L_core
-  L_driver -->|12| L_platform
+  L_driver -->|65| L_core
+  L_driver -->|14| L_platform
   L_tools -->|13| L_store
-  L_tools -->|89| L_core
-  L_tools -->|47| L_platform
+  L_tools -->|91| L_core
+  L_tools -->|49| L_platform
   L_proxy -->|6| L_provider
-  L_proxy -->|76| L_core
+  L_proxy -->|81| L_core
   L_proxy -->|9| L_platform
   L_provider -->|5| L_store
-  L_provider -->|40| L_core
-  L_provider -->|10| L_platform
+  L_provider -->|43| L_core
+  L_provider -->|13| L_platform
   L_observe -->|1| L_store
-  L_observe -->|19| L_core
+  L_observe -->|20| L_core
   L_observe -->|9| L_platform
-  L_store -->|7| L_core
+  L_store -->|8| L_core
   L_store -->|3| L_platform
+  L_core -->|1| L_platform
 ```
 
 <!-- graph:structure:end -->
