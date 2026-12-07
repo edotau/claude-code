@@ -142,6 +142,12 @@ Equally good logins of one hop are picked by least load. When the request names 
 session (`pick.Input.Session`: the proxy client's token, or a continued dispatch's `--session`), the pick is a
 rendezvous hash of session and login instead, so one conversation stays on one login and its prompt cache stays warm.
 
+**Runner defaults.** The routing table may carry `runner_defaults` rows (`table.RunnerDefault`: `agent`, `provider`,
+`family`, `runner`, `evidence`, `verified`). When a request names no runner, a cell with a row leads on that runner:
+it stands in for the pin's runner and takes the tier row's place. A cell without a row, and any request with
+`--runner`, is planned as before. A row is added only for a cell `doctor live --cell` verified (`rules/agent.md`);
+the list ships empty.
+
 The `RoutePlan` explains itself: `hops` in dispatch order (each with `route`, `role`, `reason` and a `trace` of
 `inventory`, `health`, `selection` checks), `skipped` with gate and reason, `reason` when no hop is left, and
 `decided_at`. Dispatch walks `hops` without resolving again.

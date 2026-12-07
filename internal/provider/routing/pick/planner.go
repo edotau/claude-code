@@ -50,6 +50,7 @@ type candidate struct {
 	rank      int
 	group     int
 	readiness int
+	offRunner int // 1 when the cell has a default runner and this is another one; it then sorts after its twin
 	role      route.HopRole
 	source    string
 }
@@ -154,7 +155,20 @@ func (p *planner) primaryPin() (table.Pin, bool) {
 	if pinned && p.poolLocked() && !p.pinInPool(pin) {
 		pin, pinned = table.Pin{}, false
 	}
-	return p.overlayPin(pin), pinned
+	pin = p.overlayPin(pin)
+	if d, ok := p.defaultRunner(pin.Agent, pin.Provider, pin.Model); ok {
+		pin.Runner = d // a verified cell's default stands in for the pin's runner when the request names none
+	}
+	return pin, pinned
+}
+
+// defaultRunner is the cell's verified default runner; none when the request names a runner or the cell has no row.
+func (p *planner) defaultRunner(agent route.AgentID, provider route.ProviderID, model route.ModelID) (route.Runner, bool) {
+	if p.in.Overlay.Runner != "" || model == "" {
+		return "", false
+	}
+	meta, _ := p.in.Catalog.Lookup(model)
+	return p.in.Table.RunnerDefault(agent, provider, meta.Family)
 }
 
 func (p *planner) overlayPin(pin table.Pin) table.Pin {
@@ -452,7 +466,11 @@ func (p *planner) emptyReason() string {
 func (p *planner) order(candidates []candidate) []candidate {
 	pending := slices.Clone(candidates)
 	for i := range pending {
-		pending[i].readiness = p.readiness(pending[i].entry)
+		e := pending[i].entry
+		pending[i].readiness = p.readiness(e)
+		if d, ok := p.defaultRunner(e.Agent, e.Provider, e.Model); ok && d != e.Runner {
+			pending[i].offRunner = 1
+		}
 	}
 	slices.SortStableFunc(pending, compareCandidates)
 	var out []candidate
@@ -472,7 +490,10 @@ func compareCandidates(a, b candidate) int {
 	if a.readiness != b.readiness {
 		return a.readiness - b.readiness
 	}
-	return a.rank - b.rank
+	if a.rank != b.rank {
+		return a.rank - b.rank
+	}
+	return a.offRunner - b.offRunner
 }
 
 func tieEnd(pending []candidate) int {
@@ -480,7 +501,8 @@ func tieEnd(pending []candidate) int {
 	for end < len(pending) &&
 		pending[end].group == pending[0].group &&
 		pending[end].readiness == pending[0].readiness &&
-		pending[end].rank == pending[0].rank {
+		pending[end].rank == pending[0].rank &&
+		pending[end].offRunner == pending[0].offRunner {
 		end++
 	}
 	return end

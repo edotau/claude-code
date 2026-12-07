@@ -29,10 +29,55 @@ type Table struct {
 	tiers     Defaults
 	pins      map[route.AgentID]Pin
 	fallbacks map[route.AgentID][]Pin
+	runners   []RunnerDefault
 	cursor    uint64
 }
 
-// LoadJSON reads {schema, pool, tiers, pins, fallbacks, cursor}; omitted pool means claude.
+// RunnerDefault makes one runner the default for a verified cell (agent, provider, model family) when a request
+// names no runner. A row is added only with its evidence; a cell without a row keeps the agent's own runner.
+type RunnerDefault struct {
+	Agent    route.AgentID    `json:"agent"`
+	Provider route.ProviderID `json:"provider"`
+	Family   string           `json:"family"`
+	Runner   route.Runner     `json:"runner"`
+	Evidence string           `json:"evidence"` // the report that verified the cell
+	Verified string           `json:"verified"` // the date of that report, YYYY-MM-DD
+}
+
+// RunnerDefault answers the default runner of a cell; false when the cell has no row.
+func (t *Table) RunnerDefault(agent route.AgentID, provider route.ProviderID, family string) (route.Runner, bool) {
+	if t == nil {
+		return "", false
+	}
+	for _, d := range t.runners {
+		if d.Agent == agent && d.Provider == provider && d.Family == family {
+			return d.Runner, true
+		}
+	}
+	return "", false
+}
+
+// RunnerDefaults returns every row, in file order.
+func (t *Table) RunnerDefaults() []RunnerDefault {
+	if t == nil {
+		return nil
+	}
+	return slices.Clone(t.runners)
+}
+
+func validateRunnerDefaults(rows []RunnerDefault) error {
+	for _, d := range rows {
+		if !d.Agent.Valid() || d.Provider == "" || d.Family == "" || !d.Runner.Valid() || d.Runner == route.RunnerAuto {
+			return fmt.Errorf("routing table: invalid runner default %+v (want agent, provider, family and a concrete runner)", d)
+		}
+		if d.Evidence == "" || d.Verified == "" {
+			return fmt.Errorf("routing table: runner default %s@%s/%s needs its evidence and date", d.Agent, d.Provider, d.Family)
+		}
+	}
+	return nil
+}
+
+// LoadJSON reads {schema, pool, tiers, pins, fallbacks, runner_defaults, cursor}; omitted pool means claude.
 func LoadJSON(raw []byte) (*Table, error) {
 	var doc struct {
 		Schema    int                     `json:"schema"`
@@ -40,6 +85,7 @@ func LoadJSON(raw []byte) (*Table, error) {
 		Tiers     Defaults                `json:"tiers"`
 		Pins      map[route.AgentID]Pin   `json:"pins"`
 		Fallbacks map[route.AgentID][]Pin `json:"fallbacks"`
+		Runners   []RunnerDefault         `json:"runner_defaults"`
 		Cursor    uint64                  `json:"cursor"`
 	}
 	if len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' {
@@ -60,8 +106,11 @@ func LoadJSON(raw []byte) (*Table, error) {
 	if err := validateDefaults(doc.Tiers); err != nil {
 		return nil, err
 	}
-	t := &Table{pool: doc.Pool, tiers: doc.Tiers, cursor: doc.Cursor, fallbacks: doc.Fallbacks}
+	t := &Table{pool: doc.Pool, tiers: doc.Tiers, cursor: doc.Cursor, fallbacks: doc.Fallbacks, runners: doc.Runners}
 	if err := validateFallbacks(doc.Fallbacks); err != nil {
+		return nil, err
+	}
+	if err := validateRunnerDefaults(doc.Runners); err != nil {
 		return nil, err
 	}
 	return t.WithPins(doc.Pins)

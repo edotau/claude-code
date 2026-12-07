@@ -174,6 +174,9 @@ func observedHealth(state reach.RouteState, now time.Time) (string, string) {
 func (p *planner) tierRank(e reach.ReachEntry) (int, route.Effort, bool) {
 	for i, entry := range p.entries {
 		pin := table.Pin{Agent: entry.Agent, Provider: entry.Provider, Model: p.canonical(entry.Model), Runner: entry.Runner}
+		if d, ok := p.defaultRunner(e.Agent, e.Provider, pin.Model); ok && pin.Runner != "" {
+			pin.Runner = d // the tier row's place belongs to the cell's default runner
+		}
 		if matches(e, pin) {
 			return i, entry.Effort, true
 		}
