@@ -122,7 +122,10 @@ func renderHandoff(f handoffFacts) string {
 	// Commits and decisions are capped apart, so many of one never push the other out of the handoff.
 	section("Work done", append(lastRows(f.commits, handoffRows), lastRows(f.done, handoffRows)...))
 	status := []string{"at " + firstNonBlank(f.head, "(no commit)") + " " + f.at.Format(time.RFC3339)}
-	if f.branch != "" {
+	switch {
+	case f.branch != "" && f.dirty < 0:
+		status = append(status, fmt.Sprintf("branch %s, uncommitted files unknown (git status did not answer)", f.branch))
+	case f.branch != "":
 		status = append(status, fmt.Sprintf("branch %s, %d uncommitted files", f.branch, f.dirty))
 	}
 	section("Status", append(status, "compaction: "+firstNonBlank(f.trigger, "unknown")))
@@ -254,8 +257,12 @@ func gitState(ctx context.Context, cwd, since string) (branch, head string, dirt
 		return strings.TrimSpace(string(res.Stdout))
 	}
 	branch, head = git("rev-parse", "--abbrev-ref", "HEAD"), git("rev-parse", "--short", "HEAD")
-	if status := git("status", "--porcelain"); status != "" {
-		dirty = strings.Count(status, "\n") + 1
+	dirty = -1 // unknown until git status answers: a failed call must not read as a clean tree
+	if res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: []string{"status", "--porcelain"}}); err == nil {
+		dirty = 0
+		if out := strings.TrimSpace(string(res.Stdout)); out != "" {
+			dirty = strings.Count(out, "\n") + 1
+		}
 	}
 	if since != "" {
 		if log := git("log", "--since="+since, "--format=%h %s", "-n", fmt.Sprint(handoffRows)); log != "" {
