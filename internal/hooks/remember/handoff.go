@@ -32,6 +32,7 @@ const (
 type handoffFacts struct {
 	session, task, latest          string
 	files, discoveries, done, next []string
+	commits                        []string // made since the session began, oldest first
 	branch, head, trigger          string
 	dirty                          int
 	at                             time.Time
@@ -86,7 +87,8 @@ func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handof
 	}
 	var commits []string
 	f.branch, f.head, f.dirty, commits = gitState(ctx, in.CWD, sessionStart(head))
-	f.done = append(commits, f.done...) // what landed is the firmest record of work done
+	slices.Reverse(commits) // git lists newest first; every section reads oldest to newest
+	f.commits = commits
 	return f
 }
 
@@ -110,14 +112,15 @@ func renderHandoff(f handoffFacts) string {
 		if len(rows) == 0 {
 			b.WriteString("- none recorded\n")
 		}
-		for _, r := range lastRows(rows, handoffRows) {
+		for _, r := range lastRows(rows, 2*handoffRows) {
 			fmt.Fprintf(&b, "- %s\n", r)
 		}
 	}
 	fmt.Fprintf(&b, "\n## Task\n%s\n", firstNonBlank(f.task, "(no prompt found in the transcript)"))
 	section("Files", f.files)
 	section("Discoveries", f.discoveries)
-	section("Work done", f.done)
+	// Commits and decisions are capped apart, so many of one never push the other out of the handoff.
+	section("Work done", append(lastRows(f.commits, handoffRows), lastRows(f.done, handoffRows)...))
 	status := []string{"at " + firstNonBlank(f.head, "(no commit)") + " " + f.at.Format(time.RFC3339)}
 	if f.branch != "" {
 		status = append(status, fmt.Sprintf("branch %s, %d uncommitted files", f.branch, f.dirty))
