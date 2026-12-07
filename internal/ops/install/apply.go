@@ -35,6 +35,9 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		return
 	case Keep:
 		s.Status = Kept
+		if s.Kind == KindSettings {
+			s.Reason, s.Missing = settingsKept(ctx, o, s.Path)
+		}
 		return
 	}
 	if s.Kind == KindCodesign && prior[len(prior)-1].Status != Installed && prior[len(prior)-1].Status != Replaced {
@@ -49,6 +52,8 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		err = codesign(ctx, o.CodesignID, s)
 	case KindSettings:
 		err = seedSettings(ctx, o, s)
+	case KindIndex:
+		err = buildIndex(ctx, o, s)
 	case KindHooks:
 		err = syncGeminiHooks(o, s)
 	case KindLink:
@@ -63,7 +68,7 @@ func finish(s *Step, err error) {
 		s.Status, s.Reason = Failed, err.Error()
 	case s.Status == Keep:
 		s.Status = Kept
-	case s.Status == Unchanged:
+	case s.Status == Unchanged, s.Status == Skipped:
 	case s.Status == Replace:
 		s.Status = Replaced
 	default:

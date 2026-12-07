@@ -125,7 +125,7 @@ func (ReindexTool) Call(ctx context.Context, _ map[string]any) (map[string]any, 
 	if err != nil {
 		return nil, bankToolErr(ToolNameReindex, err)
 	}
-	wrote, err := store.WriteIndex(ctx, 180)
+	wrote, err := store.WriteIndex(ctx, DefaultIndexRows)
 	if err != nil {
 		return nil, bankToolErr(ToolNameReindex, err)
 	}

@@ -126,6 +126,9 @@ func preserveManualTail(want, existing string) string {
 	return strings.TrimRight(want, "\n") + "\n\n" + existing[idx:]
 }
 
+// DefaultIndexRows keeps MEMORY.md under the host's 200-line cap for a memory index file.
+const DefaultIndexRows = 180
+
 // WriteIndex regenerates MEMORY.md and reports whether its bytes changed; an unchanged file is not rewritten.
 // It takes the bank lock so the file is built from the database as one writer left it; when the context ends
 // while another writer holds the lock it writes nothing and returns false with a nil error.

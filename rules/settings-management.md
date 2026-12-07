@@ -30,6 +30,9 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
   `$HOME/...` (`SeedDocument`). Without the hook binary the seed holds the status line only, and the step says why.
 - **An existing file is never rewritten:** the plan shows `keep  settings.json exists; owner-edited, never rewritten`,
   and the write opens with `O_EXCL`, so a file created in a race is kept too.
+  The step also lists the hook events the file has no entry for (`; no hook entry for: SubagentStart`); report only.
+- After settings, two index steps run: `memory` (`memory.db` and `MEMORY.md`; a missing `memory/` is created empty)
+  and `guidance` (`guidance.db`). Each reports `unchanged` when current; a failure is reported and the links still run.
 - `make install` compiles, then runs `claude-code install` with `INSTALL_DIR` and `CONFIG_DIR` (both default to
   the checkout), so it seeds `settings.json` there when none exists.
 

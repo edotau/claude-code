@@ -210,6 +210,9 @@ func filterActiveInstallRows(rows []installRow) []installRow {
 	for _, r := range rows {
 		switch r.step.Status {
 		case install.Unchanged, install.Kept, install.Keep, install.Skipped:
+			if len(r.step.Missing) > 0 {
+				out = append(out, r) // the owner needs to see which events the file lacks
+			}
 			continue
 		default:
 			out = append(out, r)
@@ -287,6 +290,8 @@ func installLabel(s install.Step, base string) string {
 		return label + " (signature)"
 	case install.KindLink:
 		return label + " -> " + s.Target
+	case install.KindIndex:
+		return s.Name + " index"
 	}
 	if label == "" {
 		return s.Name

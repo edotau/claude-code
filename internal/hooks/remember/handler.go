@@ -24,7 +24,6 @@ const (
 	moduleName             = "remember"
 	defaultMaxBytes        = 3000 // shared per-prompt budget (gaps-and-cutover S2)
 	defaultIndexBytes      = 4000
-	defaultIndexRows       = 180 // keeps MEMORY.md under Claude Code's 200-line context cap
 	defaultLimit           = 5
 	defaultMeditateEvery   = 24 * time.Hour
 	defaultMeditateTimeout = 3 * time.Second
@@ -81,7 +80,7 @@ func withDefaults(o Options) Options {
 		o.IndexBytes = defaultIndexBytes
 	}
 	if o.IndexRows <= 0 {
-		o.IndexRows = defaultIndexRows
+		o.IndexRows = bank.DefaultIndexRows
 	}
 	if o.Limit <= 0 {
 		o.Limit = defaultLimit

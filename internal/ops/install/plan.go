@@ -2,6 +2,7 @@
 package install
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -33,6 +34,7 @@ const (
 	KindBuild    Kind = "build"
 	KindCodesign Kind = "codesign"
 	KindSettings Kind = "settings"
+	KindIndex    Kind = "index"
 	KindHooks    Kind = "hooks"
 	KindLink     Kind = "link"
 )
@@ -45,6 +47,7 @@ type Step struct {
 	Target   string // link target
 	Status   Status
 	Reason   string
+	Missing  []string // hook events an existing settings.json has no entry for
 	Bytes    int64
 	Duration time.Duration
 }
@@ -102,6 +105,7 @@ func Plan(o Options) []Step {
 		steps = append(steps, planBuild(o, b)...)
 	}
 	steps = append(steps, planSettings(o))
+	steps = append(steps, planIndexes(o)...)
 	if hs, ok := planGeminiHooks(o); ok {
 		steps = append(steps, hs)
 	}
@@ -142,13 +146,14 @@ func buildAction(own owner, replace bool) (Status, string) {
 }
 
 // ownerFile is why an existing settings.json stays: only Force rewrites it.
-const ownerFile = "owner's file"
+const ownerFile = "settings.json exists; owner-edited, never rewritten"
 
 func planSettings(o Options) Step {
 	path := filepath.Join(o.ConfigDir, "settings.json")
 	step := Step{Kind: KindSettings, Path: path, Status: Install}
 	if _, err := os.Lstat(path); err == nil {
-		step.Status, step.Reason = Keep, ownerFile
+		step.Status = Keep
+		step.Reason, step.Missing = settingsKept(context.Background(), o, path)
 		if o.Force {
 			step.Status, step.Reason = Replace, "previous file is backed up first"
 		}

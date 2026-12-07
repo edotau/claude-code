@@ -149,19 +149,16 @@ func runClaudeLauncher(ctx context.Context, args []string, streams IO) int {
 	return runLaunch(ctx, "claude", route.AgentClaude, lf, streams)
 }
 
-// pluginDirsEnv is the variable Claude Code reads for plugin folders to load at start.
-const pluginDirsEnv = "CLAUDE_CODE_PLUGIN_DIRS"
-
 // offerMods adds <config dir>/mods to an interactive session's plugin folders; a caller's own value is kept.
 func offerMods(args []string) {
-	if os.Getenv(pluginDirsEnv) != "" || slices.Contains(args, "-p") || slices.Contains(args, "--print") {
+	if os.Getenv(paths.PluginDirsEnv) != "" || slices.Contains(args, "-p") || slices.Contains(args, "--print") {
 		return
 	}
 	dir := filepath.Join(paths.ConfigDir(), "mods")
 	if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "plugin.json")); err != nil {
 		return
 	}
-	if err := os.Setenv(pluginDirsEnv, dir); err != nil {
+	if err := os.Setenv(paths.PluginDirsEnv, dir); err != nil {
 		slog.Warn("mods not offered to the session", "error", err)
 	}
 }
