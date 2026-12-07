@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/store/vault"
 )
@@ -368,6 +369,8 @@ func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchF
 
 // resolveLaunchRoute names the profile's provider, then takes the primary hop of the same plan `gateway resolve` shows.
 func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags) (route.Resolved, error) {
+	// Only a pin-driven launch may leave the pin; a caller's own --provider or --profile keeps the strict plan.
+	pinDriven := lf.usePin && lf.provider == "" && lf.profile == "" && lf.model != ""
 	if lf.profile != "" {
 		reg, err := launchRegistry(ctx, lf.vaultPath)
 		if err != nil {
@@ -377,18 +380,30 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 			return route.Resolved{}, err
 		}
 	}
-	in, err := loadPickInput(ctx, string(agent), resolveFlags{
+	rf := resolveFlags{
 		provider: string(lf.provider), profile: string(lf.profile), model: lf.model,
 		vaultPath: lf.vaultPath, direct: lf.direct,
-	})
+	}
+	in, err := loadPickInput(ctx, string(agent), rf)
 	if err != nil {
 		return route.Resolved{}, err
 	}
 	plan, planErr := pick.Plan(in)
+	widened := false
+	if pinDriven && errors.Is(planErr, models.ErrUnserved) {
+		// The pinned provider does not serve the model; `gateway resolve` widens the same way, and no model is swapped.
+		if wider, werr := planOrWiden(ctx, agent, rf); werr == nil {
+			plan, planErr, widened = wider, nil, true
+		}
+	}
 	hop, ok := plan.Primary()
 	if planErr != nil || !ok {
 		return route.Resolved{}, fmt.Errorf("no route for %s on %s·%s: %s",
 			agent, lf.provider, lf.profile, firstNonEmpty(plan.Reason, errText(planErr), "no hop"))
+	}
+	if widened && hop.Route.Provider == nativeProviderFor(agent) {
+		// The agent's own provider serves it: run on the CLI's own login, as the native binary does, not on a vault key.
+		return route.Resolved{}, nil
 	}
 	return hop.Route, nil
 }
