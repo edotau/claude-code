@@ -3,11 +3,14 @@ package agents
 import (
 	"bytes"
 	"context"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	toolmcp "github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -41,36 +44,105 @@ func TestExecScriptLanguages(t *testing.T) {
 	}
 }
 
-func TestCodemodeMCPServer(t *testing.T) {
-	ctx := context.Background()
+func startUpstreamDemoMCP(t *testing.T, ctx context.Context) mcpConnectFunc {
+	t.Helper()
+	type addIn struct {
+		A int `json:"a" jsonschema:"first addend"`
+		B int `json:"b" jsonschema:"second addend"`
+	}
+	type upperIn struct {
+		Text string `json:"text" jsonschema:"text to uppercase"`
+	}
+	return func(cctx context.Context, _ toolmcp.ServerConfig) (*mcp.ClientSession, error) {
+		srv := mcp.NewServer(&mcp.Implementation{Name: "demo", Version: "1.0.0"}, nil)
+		mcp.AddTool(srv, &mcp.Tool{Name: "add_nums", Description: "Add two integers"},
+			func(_ context.Context, _ *mcp.CallToolRequest, in addIn) (*mcp.CallToolResult, map[string]int, error) {
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "ok"}}}, map[string]int{"sum": in.A + in.B}, nil
+			})
+		mcp.AddTool(srv, &mcp.Tool{Name: "echo_upper", Description: "Uppercase input text"},
+			func(_ context.Context, _ *mcp.CallToolRequest, in upperIn) (*mcp.CallToolResult, map[string]string, error) {
+				out := strings.ToUpper(in.Text)
+				return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: out}}}, map[string]string{"upper": out}, nil
+			})
+		st, ct := mcp.NewInMemoryTransports()
+		ss, err := srv.Connect(cctx, st, nil)
+		if err != nil {
+			return nil, err
+		}
+		t.Cleanup(func() { _ = ss.Close() })
+		return mcp.NewClient(&mcp.Implementation{Name: "hub", Version: "1.0.0"}, nil).Connect(cctx, ct, nil)
+	}
+}
+
+func connectTestCodemodeMCP(t *testing.T, ctx context.Context, hub *codemodeHub) *mcp.ClientSession {
+	t.Helper()
 	st, ct := mcp.NewInMemoryTransports()
-	ss, err := newCodemodeMCPServer().Connect(ctx, st, nil)
+	ss, err := newCodemodeMCPServer(hub).Connect(ctx, st, nil)
 	if err != nil {
 		t.Fatalf("server connect: %v", err)
 	}
-	defer func() { _ = ss.Close() }()
+	t.Cleanup(func() { _ = ss.Close() })
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1.0.0"}, nil).Connect(ctx, ct, nil)
 	if err != nil {
 		t.Fatalf("client connect: %v", err)
 	}
-	defer func() { _ = cs.Close() }()
-	listed, err := cs.ListTools(ctx, nil)
-	if err != nil || len(listed.Tools) != 1 || listed.Tools[0].Name != "run_script" {
-		t.Fatalf("ListTools = (%+v, %v), want [run_script]", listed, err)
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+func TestCodemodeMetaMCPBridgeAndDiscovery(t *testing.T) {
+	ctx := context.Background()
+	cfgs := map[string]toolmcp.ServerConfig{
+		"mcp:demo":     {Name: "mcp:demo", Command: "demo-bin"},
+		"mcp:codemode": {Name: "mcp:codemode", Command: "claude-code", Args: []string{"agents", "codemode", "--mcp"}},
 	}
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "run_script",
-		Arguments: map[string]any{"language": "go", "script": `fmt.Println("mcp-ok")`},
-	})
+	hub := newCodemodeHub(cfgs, startUpstreamDemoMCP(t, ctx))
+	defer func() { _ = hub.Close() }()
+	if names := hub.serverNames(""); !slices.Equal(names, []string{"demo"}) {
+		t.Fatalf("serverNames = %v, want [demo] (self codemode must be filtered)", names)
+	}
+	cs := connectTestCodemodeMCP(t, ctx, hub)
+	listed, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	gotTools := make([]string, 0, len(listed.Tools))
+	for _, tool := range listed.Tools {
+		gotTools = append(gotTools, tool.Name)
+	}
+	slices.Sort(gotTools)
+	if !slices.Equal(gotTools, []string{"describe_tool", "list_tools", "run_script", "search_tools"}) {
+		t.Fatalf("ListTools = %v", gotTools)
+	}
+	assertCallContains(t, ctx, cs, "search_tools", map[string]any{"query": "integers"}, "demo.add_nums")
+	assertCallContains(t, ctx, cs, "describe_tool", map[string]any{"server": "demo", "tool": "add_nums"}, `"first addend"`)
+	assertCallContains(t, ctx, cs, "run_script", map[string]any{
+		"language": "python",
+		"script":   `import codemode; r = codemode.call("demo", "add_nums", {"a": 19, "b": 23}); codemode.store("total", r["sum"]); print("py-sum", r["sum"])`,
+	}, "py-sum 42")
+	assertCallContains(t, ctx, cs, "run_script", map[string]any{
+		"language": "javascript",
+		"script":   `(async () => { const cm = require(process.env.CODEMODE_JS); const n = await cm.load("total"); const u = await cm.call("demo", "echo_upper", { text: "sum-" + n }); console.log(u.upper); })()`,
+	}, "SUM-42")
+	resp, err := http.Get(hub.rpcURL + "/tools")
+	if err != nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated bridge GET = (%v, %v), want 401", resp, err)
+	}
+	_ = resp.Body.Close()
+	var out, errBuf bytes.Buffer
+	if code := runCodemodeMCP(ctx, "none", verb.IO{In: strings.NewReader(""), Out: &out, Err: &errBuf}); code != verb.ExitOK {
+		t.Fatalf("runCodemodeMCP(EOF) = %d (stderr=%q), want 0", code, errBuf.String())
+	}
+}
+
+func assertCallContains(t *testing.T, ctx context.Context, cs *mcp.ClientSession, name string, args map[string]any, want string) {
+	t.Helper()
+	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil || res.IsError || len(res.Content) == 0 {
-		t.Fatalf("CallTool = (%+v, %v)", res, err)
+		t.Fatalf("CallTool(%s) = (%+v, %v)", name, res, err)
 	}
 	tc, ok := res.Content[0].(*mcp.TextContent)
-	if !ok || !strings.Contains(tc.Text, "mcp-ok") {
-		t.Fatalf("CallTool text = %+v, want mcp-ok", res.Content[0])
-	}
-	var out, errBuf bytes.Buffer
-	if code := runCodemodeMCP(ctx, verb.IO{In: strings.NewReader(""), Out: &out, Err: &errBuf}); code != verb.ExitOK {
-		t.Fatalf("runCodemodeMCP(EOF) = %d (stderr=%q), want 0", code, errBuf.String())
+	if !ok || !strings.Contains(tc.Text, want) {
+		t.Fatalf("CallTool(%s) text = %q, want substring %q", name, tc.Text, want)
 	}
 }

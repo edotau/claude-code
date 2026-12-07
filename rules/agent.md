@@ -100,8 +100,9 @@ Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, rou
   `code_mode` and `code_only` need runner `pi` (using Pi's `builtin:codemode` QuickJS sandbox, or a custom `CodeModeExt`).
 - `native`: the route agent's own row (`opencode` enables QuickJS codemode via `OPENCODE_FLAGS=full_codemode`); a named
   agent id binds that agent's row.
-- Multi-language codemode (`bash`, `sh`, `python`, `javascript`, `go`) is also available to any agent via
-  `claude-code agents codemode --mcp` (stdio MCP server exposing `run_script`) or `--exec` (used by `mods/codemode`).
+- Multi-language codemode (`bash`, `sh`, `python`, `javascript`, `go`) and Meta-MCP tool composition are available to
+  any agent via `claude-code agents codemode --mcp` (`run_script`, `list_tools`, `search_tools`, `describe_tool` plus a
+  loopback RPC bridge for `import codemode`, `CODEMODE_JS`, and `--call`/`--store`/`--load`) or `--exec` (`mods/codemode`).
 - A native row binds only when `verified` (live-checked), its runners include the route's, and `direct_only` matches.
 - When nothing fits, the plan has `applied: false` and a reason naming who can; the dispatch still runs without the
   ability. Nothing is substituted.
@@ -182,7 +183,7 @@ claude-code agents trace [<dispatch-id>] [--dir D] [--limit N] [--format tree|js
 claude-code agents dashboard [--tree] [--dir D] [--status S[,S]]... [--owner SESSION] [--detail] [--peer NAME]
   [--format text|json]
 claude-code agents sync
-claude-code agents codemode [on|off|only|status|--exec|--mcp]         # pin CODEMODE, run script, or serve run_script MCP
+claude-code agents codemode [on|off|only|status|--exec|--mcp|--call|--store|--load]
 claude-code agents msg|claims|asks|failures                           # messages, advisory claims, owner asks, failures
 ```
 

@@ -8,6 +8,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,7 +32,9 @@ const (
 	codemodeMCPVersion = "1.0.0"
 	agentsCodemodeLn   = "claude-code agents codemode [on|off|only|status] [--format text|json]\n" +
 		"       claude-code agents codemode --exec < request.json\n" +
-		"       claude-code agents codemode --mcp"
+		"       claude-code agents codemode --mcp [--servers a,b]\n" +
+		"       claude-code agents codemode --call <server>.<tool> ['{\"k\":\"v\"}']\n" +
+		"       claude-code agents codemode --store <key> <json> | --load <key>"
 )
 
 // scriptRequest is one code-mode tool call, sent on stdin by the codemode mod (schema 1) or by MCP clients.
@@ -85,6 +89,11 @@ func runCodemodeExec(ctx context.Context, streams verb.IO) int {
 
 // execScript validates and runs one multi-language script with CODEMODE=on so the PATH shim passes raw output through.
 func execScript(ctx context.Context, req scriptRequest) (scriptResult, error) {
+	return execScriptWithEnv(ctx, req, nil)
+}
+
+// execScriptWithEnv runs one script with CODEMODE=on plus optional bridge env vars from the Meta-MCP hub.
+func execScriptWithEnv(ctx context.Context, req scriptRequest, extraEnv []string) (scriptResult, error) {
 	lang := strings.ToLower(strings.TrimSpace(cmp.Or(req.Language, "bash")))
 	interp, hasInterp := scriptInterpreters[lang]
 	if (!hasInterp && lang != "go") || strings.TrimSpace(req.Script) == "" {
@@ -97,7 +106,7 @@ func execScript(ctx context.Context, req scriptRequest) (scriptResult, error) {
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	started := time.Now()
-	env := append(os.Environ(), codemodeEnv+"=on")
+	env := append(append(os.Environ(), codemodeEnv+"=on"), extraEnv...)
 	var (
 		res proc.Result
 		err error
@@ -199,18 +208,59 @@ type mcpRunScriptArgs struct {
 	TimeoutMS int    `json:"timeout_ms,omitempty" jsonschema:"Wall-clock limit in milliseconds (default 120000, max 600000)"`
 }
 
-// newCodemodeMCPServer exposes multi-language run_script over MCP for any agent (Codex, Copilot, Gemini, Claude).
-func newCodemodeMCPServer() *mcp.Server {
+type mcpListToolsArgs struct {
+	Server string `json:"server,omitempty" jsonschema:"Optional upstream MCP server name to filter by"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum tools to return (default 50)"`
+}
+
+type mcpSearchToolsArgs struct {
+	Query  string `json:"query" jsonschema:"Keywords or tool name to search across upstream MCP servers"`
+	Server string `json:"server,omitempty" jsonschema:"Optional upstream MCP server name to filter by"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"Maximum matching tools to return (default 10)"`
+}
+
+type mcpDescribeToolArgs struct {
+	Server string `json:"server" jsonschema:"Upstream MCP server name from list_tools or search_tools"`
+	Tool   string `json:"tool" jsonschema:"Exact tool name on that server"`
+}
+
+type mcpToolListResult struct {
+	Servers []string              `json:"servers"`
+	Tools   []codemodeToolSummary `json:"tools"`
+	Errors  []string              `json:"errors,omitempty"`
+}
+
+func readOnlyToolAnn(title string) *mcp.ToolAnnotations {
+	no := false
+	return &mcp.ToolAnnotations{Title: title, ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &no}
+}
+
+// newCodemodeMCPServer exposes run_script and progressive MCP discovery/bridging over stdio for any agent.
+func newCodemodeMCPServer(hub *codemodeHub) *mcp.Server {
+	if hub == nil {
+		hub = newCodemodeHub(nil, nil)
+	}
 	s := mcp.NewServer(&mcp.Implementation{Name: codemodeMCPName, Version: codemodeMCPVersion}, nil)
+	registerCodemodeRunTool(s, hub)
+	registerCodemodeDiscoveryTools(s, hub)
+	return s
+}
+
+func registerCodemodeRunTool(s *mcp.Server, hub *codemodeHub) {
 	tool := &mcp.Tool{
 		Name: "run_script",
 		Description: "Run a bash, sh, python, javascript, or go script with raw output (CODEMODE=on, no rtk rewrite). " +
-			"Batch multi-step inspection or file processing in one script and print only what you need.",
+			"Compose upstream MCP tools and session KV via `import codemode` (Python), `require(process.env.CODEMODE_JS)` " +
+			"(Node), or `claude-code agents codemode --call <server>.<tool> '<json>'` / `--store` / `--load` (shell/Go).",
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpRunScriptArgs) (*mcp.CallToolResult, scriptResult, error) {
-		res, err := execScript(ctx, scriptRequest{
+		extraEnv, err := hub.bridgeEnv()
+		if err != nil {
+			return nil, scriptResult{}, err
+		}
+		res, err := execScriptWithEnv(ctx, scriptRequest{
 			Schema: scriptSchema, Language: in.Language, Script: in.Script, TimeoutMS: in.TimeoutMS,
-		})
+		}, extraEnv)
 		if err != nil {
 			return nil, scriptResult{}, err
 		}
@@ -219,17 +269,130 @@ func newCodemodeMCPServer() *mcp.Server {
 			IsError: res.ExitCode != 0,
 		}, res, nil
 	})
-	return s
 }
 
-// runCodemodeMCP serves the run_script MCP tool over stdio until stdin drains or ctx ends.
-func runCodemodeMCP(ctx context.Context, streams verb.IO) int {
+func registerCodemodeDiscoveryTools(s *mcp.Server, hub *codemodeHub) {
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "list_tools",
+		Description: "List configured upstream MCP servers and their tools (names and summaries, without full schemas).",
+		Annotations: readOnlyToolAnn("List Upstream MCP Tools"),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpListToolsArgs) (*mcp.CallToolResult, mcpToolListResult, error) {
+		limit := in.Limit
+		if limit <= 0 {
+			limit = 50
+		}
+		tools, errs := hub.searchTools(ctx, "", in.Server, limit)
+		res := mcpToolListResult{Servers: hub.serverNames(in.Server), Tools: tools, Errors: errs}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: formatToolList(res)}}}, res, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "search_tools",
+		Description: "Search upstream MCP tools by keyword or name before calling describe_tool or invoking from run_script.",
+		Annotations: readOnlyToolAnn("Search Upstream MCP Tools"),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSearchToolsArgs) (*mcp.CallToolResult, mcpToolListResult, error) {
+		tools, errs := hub.searchTools(ctx, in.Query, in.Server, in.Limit)
+		res := mcpToolListResult{Servers: hub.serverNames(in.Server), Tools: tools, Errors: errs}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: formatToolList(res)}}}, res, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "describe_tool",
+		Description: "Return the full JSON input schema and access metadata for one upstream MCP tool.",
+		Annotations: readOnlyToolAnn("Describe Upstream MCP Tool"),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpDescribeToolArgs) (*mcp.CallToolResult, codemodeToolDetail, error) {
+		det, err := hub.describeTool(ctx, in.Server, in.Tool)
+		if err != nil {
+			return nil, codemodeToolDetail{}, err
+		}
+		raw, _ := json.MarshalIndent(det, "", "  ")
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}, det, nil
+	})
+}
+
+func formatToolList(res mcpToolListResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "servers (%d): %s\n", len(res.Servers), cmp.Or(strings.Join(res.Servers, ", "), "none"))
+	for _, t := range res.Tools {
+		if t.Description != "" {
+			fmt.Fprintf(&b, "- %s.%s: %s\n", t.Server, t.Name, t.Description)
+		} else {
+			fmt.Fprintf(&b, "- %s.%s\n", t.Server, t.Name)
+		}
+	}
+	for _, e := range res.Errors {
+		fmt.Fprintf(&b, "[error] %s\n", e)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// runCodemodeMCP serves the Meta-MCP codemode server over stdio until stdin drains or ctx ends.
+func runCodemodeMCP(ctx context.Context, serversCSV string, streams verb.IO) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	err := newCodemodeMCPServer().Run(ctx, graphserve.DrainTransport(ctx, streams.In, streams.Out))
+	cwd, _ := os.Getwd()
+	var only []string
+	if strings.TrimSpace(serversCSV) != "" {
+		only = strings.Split(serversCSV, ",")
+	}
+	hub := newCodemodeHub(loadCodemodeServers(ctx, cwd, only), nil)
+	defer func() { _ = hub.Close() }()
+	err := newCodemodeMCPServer(hub).Run(ctx, graphserve.DrainTransport(ctx, streams.In, streams.Out))
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
 		return verb.FailRuntime(streams, "agents codemode --mcp", err)
 	}
+	return verb.ExitOK
+}
+
+func runCodemodeCall(ctx context.Context, target string, pos []string, streams verb.IO) int {
+	srv, tool, ok := strings.Cut(strings.TrimSpace(target), ".")
+	if !ok || srv == "" || tool == "" {
+		return verb.FailRuntime(streams, "agents codemode --call", errors.New("want <server>.<tool>"))
+	}
+	args := map[string]any{}
+	rawArgs := ""
+	if len(pos) > 0 {
+		rawArgs = strings.TrimSpace(pos[0])
+	}
+	if rawArgs != "" {
+		if err := json.Unmarshal([]byte(rawArgs), &args); err != nil {
+			return verb.FailRuntime(streams, "agents codemode --call", fmt.Errorf("parse json args: %w", err))
+		}
+	}
+	raw, err := invokeBridgeRPC(ctx, http.MethodPost, "/call", map[string]any{"server": srv, "tool": tool, "args": args})
+	if err != nil {
+		return verb.FailRuntime(streams, "agents codemode --call", err)
+	}
+	var env struct {
+		Result json.RawMessage `json:"result"`
+	}
+	if json.Unmarshal(raw, &env) == nil && len(env.Result) > 0 {
+		fmt.Fprintln(streams.Out, string(env.Result))
+		return verb.ExitOK
+	}
+	fmt.Fprintln(streams.Out, strings.TrimSpace(string(raw)))
+	return verb.ExitOK
+}
+
+func runCodemodeKV(ctx context.Context, storeKey, loadKey string, pos []string, streams verb.IO) int {
+	if storeKey != "" {
+		if len(pos) == 0 {
+			return verb.FailRuntime(streams, "agents codemode --store", errors.New("want JSON value argument"))
+		}
+		val := json.RawMessage(strings.TrimSpace(pos[0]))
+		if !json.Valid(val) {
+			quoted, _ := json.Marshal(pos[0])
+			val = quoted
+		}
+		if _, err := invokeBridgeRPC(ctx, http.MethodPost, "/store", map[string]any{"key": storeKey, "value": val}); err != nil {
+			return verb.FailRuntime(streams, "agents codemode --store", err)
+		}
+		fmt.Fprintln(streams.Out, `{"ok":true}`)
+		return verb.ExitOK
+	}
+	raw, err := invokeBridgeRPC(ctx, http.MethodGet, "/load?key="+url.QueryEscape(loadKey), nil)
+	if err != nil {
+		return verb.FailRuntime(streams, "agents codemode --load", err)
+	}
+	fmt.Fprintln(streams.Out, strings.TrimSpace(string(raw)))
 	return verb.ExitOK
 }
 
@@ -247,23 +410,37 @@ func runAgentsCodemode(ctx context.Context, args []string, streams verb.IO) int 
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
 	exec := fs.Bool("exec", false, "run one script request from stdin and print its result as JSON")
-	serveMCP := fs.Bool("mcp", false, "serve multi-language run_script as an MCP server over stdio")
+	serveMCP := fs.Bool("mcp", false, "serve Meta-MCP codemode (run_script + tool discovery) over stdio")
+	servers := fs.String("servers", "", "comma-separated upstream MCP server names to bridge in --mcp mode")
+	callTarget := fs.String("call", "", "call <server>.<tool> through the active CODEMODE_RPC_URL bridge")
+	storeKey := fs.String("store", "", "store a JSON value in the active codemode session KV")
+	loadKey := fs.String("load", "", "load a JSON value from the active codemode session KV")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(agentsCodemodeLn))
 	if code != -1 {
 		return code
 	}
+	if *callTarget != "" {
+		return runCodemodeCall(ctx, *callTarget, pos, streams)
+	}
+	if *storeKey != "" || *loadKey != "" {
+		return runCodemodeKV(ctx, *storeKey, *loadKey, pos, streams)
+	}
 	if *serveMCP || (len(pos) == 1 && pos[0] == "mcp") {
-		return runCodemodeMCP(ctx, streams)
+		return runCodemodeMCP(ctx, *servers, streams)
 	}
 	if *exec || (len(pos) == 1 && pos[0] == "exec") { // the word is the pre-flag spelling
 		return runCodemodeExec(ctx, streams)
 	}
+	return runCodemodePin(ctx, pos, *format, streams)
+}
+
+func runCodemodePin(ctx context.Context, pos []string, format string, streams verb.IO) int {
 	want := "status"
 	if len(pos) == 1 {
 		want = pos[0]
 	}
 	if len(pos) > 1 || !slices.Contains([]string{"on", "off", "only", "status"}, want) ||
-		(*format != "text" && *format != "json") {
+		(format != "text" && format != "json") {
 		verb.UsageLine(agentsCodemodeLn)(streams.Err)
 		return verb.ExitUsage
 	}
@@ -271,7 +448,7 @@ func runAgentsCodemode(ctx context.Context, args []string, streams verb.IO) int 
 	if err != nil {
 		return verb.FailRuntime(streams, "agents codemode", err)
 	}
-	if *format == "json" {
+	if format == "json" {
 		return verb.WriteJSONExit(streams, report)
 	}
 	fmt.Fprintf(streams.Out, "codemode: active=%t  pin=%s  env=%s\n",

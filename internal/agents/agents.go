@@ -51,6 +51,7 @@ var agentsValueFlags = []string{
 	"parent", "session", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
 	"kind", "holder", "agent-id", "subject", "log", "actor", "status", "owner",
+	"servers", "call", "store", "load",
 }
 
 func runAgents(ctx context.Context, args []string, streams verb.IO, sync verb.Handler, tools []verb.Verb) int {

@@ -41,11 +41,11 @@ func DefaultCapabilities() []capability.Capability {
 		{
 			ID:        "mcp:codemode",
 			Kind:      capability.KindMCP,
-			Summary:   "multi-language script runner (bash, sh, python, javascript, go) served over MCP",
+			Summary:   "multi-language script runner (bash, sh, python, javascript, go) and upstream MCP proxy",
 			Command:   harnessBinary,
 			Args:      []string{"agents", "codemode", "--mcp"},
 			Transport: capability.TransportStdio,
-			Tools:     []capability.ToolSpec{{Name: "run_script", Access: capability.AccessWrite}},
+			Tools:     codemodeTools(),
 			Access:    capability.AccessWrite,
 			Enabled:   true,
 		},
@@ -59,6 +59,16 @@ func DefaultCapabilities() []capability.Capability {
 		},
 		placeholder("mcp:web_search", "web search; the overlay supplies the server command or URL"),
 		placeholder("mcp:browser", "browser automation; the overlay supplies the server command or URL"),
+	}
+}
+
+// codemodeTools names the Meta-MCP codemode server's script execution and progressive discovery tools.
+func codemodeTools() []capability.ToolSpec {
+	return []capability.ToolSpec{
+		{Name: "run_script", Access: capability.AccessWrite},
+		{Name: "list_tools", Access: capability.AccessRead, Idempotent: true},
+		{Name: "search_tools", Access: capability.AccessRead, Idempotent: true},
+		{Name: "describe_tool", Access: capability.AccessRead, Idempotent: true},
 	}
 }
 
