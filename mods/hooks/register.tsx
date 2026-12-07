@@ -47,6 +47,7 @@ type Tools = {
   readonly served: Map<string, Served>
   readonly deciders: Set<(call: ToolCall) => ToolVerdict>
   readonly watchers: Set<CallWatcher>
+  readonly taskNotifiers: Set<(taskId: string) => void>
 }
 
 const childInit = (options: RunOptions): { cwd?: string; env?: Record<string, string> } => ({
@@ -126,7 +127,24 @@ const outputOf = (out: unknown): CallOutput => {
   type BashRecord = { readonly stdout?: unknown; readonly stderr?: unknown; readonly backgroundTaskId?: unknown }
   const res = (o.result ?? {}) as BashRecord
   const parts = [res.stdout, res.stderr, o.text].filter((p): p is string => typeof p === 'string' && p !== '')
-  return { text: parts.join('\n'), background: typeof res.backgroundTaskId === 'string' && res.backgroundTaskId !== '' }
+  const bgId = typeof res.backgroundTaskId === 'string' && res.backgroundTaskId !== '' ? res.backgroundTaskId : undefined
+  return bgId !== undefined
+    ? { text: parts.join('\n'), background: true, backgroundTaskId: bgId }
+    : { text: parts.join('\n'), background: false }
+}
+
+const TASK_ID_TAG = /<task-id>([^<\s]+)<\/task-id>/
+
+// Extracts a finished background task id from a task-notification message's text blocks.
+const notificationTaskId = (content: readonly unknown[]): string | undefined => {
+  for (const block of content) {
+    if (block === null || typeof block !== 'object') continue
+    const text = (block as { readonly text?: unknown }).text
+    if (typeof text !== 'string') continue
+    const match = TASK_ID_TAG.exec(text)
+    if (match?.[1] !== undefined) return match[1]
+  }
+  return undefined
 }
 
 // Each watcher sees the call and may hand back what to run on its output; a watcher that throws is skipped alone.
@@ -157,6 +175,13 @@ const watchCall = (tools: Tools, e: CallEvent): ((out: unknown) => void) => {
   }
 }
 
+// Pure map copy adding or deleting one mod's entry; `update` must take each atom const directly for static checks.
+function withKey<T>(all: Record<string, T>, key: string, value: T | null): Record<string, T> {
+  const next = { ...all }
+  if (value === null) delete next[key]
+  else next[key] = value
+  return next
+}
 // Every variable a mod reads; the engine refuses a non-literal name, so each entry spells its own call.
 const envOf = ($: EngineInterface): ReadonlyMap<string, () => Promise<string | undefined>> =>
   new Map([
@@ -173,7 +198,13 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
       stream: (argv, options) => stream($, argv, options),
     },
     env: { get: async name => env.get(name)?.() },
-    session: { id: () => $.session.id() },
+    session: {
+      id: () => $.session.id(),
+      onTaskNotification: listener => {
+        tools.taskNotifiers.add(listener)
+        return { dispose: () => void tools.taskNotifiers.delete(listener) }
+      },
+    },
     commands: {
       register: (spec, runner) => {
         commands.set(spec.name, runner)
@@ -228,21 +259,9 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
       list: async () => (await $.agent.list()).map(a => ({ id: a.id, status: a.status })),
     },
     ui: {
-      // A failed state write only loses one redraw; the next poll writes the band again.
-      setBand: (key, lines) =>
-        void update($, bands, all => {
-          const next: Record<string, readonly string[]> = { ...all }
-          if (lines === null) delete next[key]
-          else next[key] = lines
-          return next
-        }).catch(() => undefined),
+      setBand: (key, lines) => void update($, bands, all => withKey(all, key, lines)).catch(() => undefined),
       setAgentRows: (key, rows) =>
-        void update($, agentRows, all => {
-          const next: Record<string, Readonly<Record<string, string>>> = { ...all }
-          if (rows === null) delete next[key]
-          else next[key] = { ...rows }
-          return next
-        }).catch(() => undefined),
+        void update($, agentRows, all => withKey(all, key, rows === null ? null : { ...rows })).catch(() => undefined),
       notify: text => $.ui.toast(text),
     },
     timers: {
@@ -256,7 +275,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
 
 export const register: Register = on => {
   const commands = new Map<string, Runner>()
-  const tools: Tools = { served: new Map(), deciders: new Set(), watchers: new Set() }
+  const tools: Tools = { served: new Map(), deciders: new Set(), watchers: new Set(), taskNotifiers: new Set() }
   const loaded: Disposable[] = []
 
   // A headless run (`claude -p`, a dispatched leaf) has no prompt to draw above, so it loads no mod and polls nothing.
@@ -325,19 +344,44 @@ export const register: Register = on => {
     )
   })
 
-  // An engine agent that runs a dispatch shows that dispatch as its row's body; a read that finds none for this
-  // agent, or fails, leaves the engine's own text.
+  // Observe task-notification deliveries so mods can clear finished native background Bash tasks.
+  on('session.append', async (_$, e, next) => {
+    if (e.origin.kind === 'task-notification' && tools.taskNotifiers.size > 0) {
+      const taskId = notificationTaskId(e.message.content)
+      if (taskId !== undefined) {
+        for (const notify of tools.taskNotifiers) {
+          try {
+            notify(taskId)
+          } catch {
+            // A broken listener never interferes with message delivery.
+          }
+        }
+      }
+    }
+    return next(e)
+  })
+
+  // Append active subagent dispatches / background tasks as additional rows directly beneath the engine's
+  // native `AgentRow`, leaving the native row intact. A read failure or empty list leaves the row unchanged.
   on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
-    let body: string | undefined
+    let extra: readonly string[] = []
     try {
       const all = await read($, agentRows)
-      body = Object.keys(all)
+      extra = Object.keys(all)
         .sort()
-        .map(key => all[key]?.[e.props.id])
-        .find(text => text !== undefined && text !== '')
+        .flatMap(key => all[key]?.[e.props.id] ?? [])
     } catch {
-      body = undefined
+      extra = []
     }
-    return body === undefined ? next(e) : next({ ...e, props: { ...e.props, body } })
+    if (extra.length === 0) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        {await next(e)}
+        {extra.map((line, i) => (
+          <Text dimColor>{`${i === extra.length - 1 ? '└' : '├'} ● ${line}`}</Text>
+        ))}
+      </Box>
+    )
   })
 }

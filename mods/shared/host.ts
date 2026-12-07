@@ -51,9 +51,13 @@ export type Disposable = { dispose(): void }
 
 // A tool call as a watcher sees it: the call's id, and `agentId` when an engine subagent made it (absent on the
 // main loop). `output` is what the tool printed; `background` is true when the call returned while its command
-// went on running (a backgrounded Bash call).
+// went on running (a backgrounded Bash call), with `backgroundTaskId` naming that task.
 export type WatchedCall = ToolCall & { readonly id: string; readonly agentId?: string }
-export type CallOutput = { readonly text: string; readonly background: boolean }
+export type CallOutput = {
+  readonly text: string
+  readonly background: boolean
+  readonly backgroundTaskId?: string
+}
 export type CallWatcher = (call: WatchedCall) => ((output: CallOutput) => void) | void
 
 // One engine agent of this session: its id, as tool calls and agent rows carry it, and where its loop stands.
@@ -72,6 +76,8 @@ export type Host = {
   }
   readonly session: {
     id(): Promise<string>
+    // Called whenever a background task notification arrives for this session or one of its subagents.
+    onTaskNotification(listener: (taskId: string) => void): Disposable
   }
   readonly commands: {
     register(spec: CommandSpec, run: (args: string) => Promise<CommandResult>): Disposable
@@ -88,9 +94,9 @@ export type Host = {
   readonly ui: {
     // Show (or with null, clear) a named block of status lines; a later call with the same key replaces it.
     setBand(key: string, lines: readonly string[] | null): void
-    // Replace (or with null, give back) the body of engine agents' rows, by agent id; an agent left out keeps the
-    // engine's own text. A later call with the same key replaces the whole set.
-    setAgentRows(key: string, rows: Readonly<Record<string, string>> | null): void
+    // Append (or with null, clear) additional child rows under each engine agent's native `AgentRow`, by agent id.
+    // The native row itself stays untouched; a later call with the same key replaces the whole set.
+    setAgentRows(key: string, rows: Readonly<Record<string, readonly string[]>> | null): void
     notify(text: string): void
   }
   readonly timers: {
