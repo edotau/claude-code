@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 )
@@ -42,7 +43,10 @@ func (h *handler) lintGo(ctx context.Context, session, file string) []string {
 	}
 	res, err := proc.Run(ctx, proc.Spec{Dir: filepath.Dir(file), Name: "gofmt", Args: []string{"-l", file}})
 	if err != nil && res.ExitCode < 0 {
-		return nil
+		if ctx.Err() != nil {
+			return nil // the hook deadline ended the run, not gofmt
+		}
+		return []string{"gofmt: could not run: " + err.Error()}
 	}
 	var lines []string
 	for _, l := range strings.Split(strings.TrimSpace(string(res.Stdout)), "\n") {
@@ -88,7 +92,7 @@ func noteLines(note string) []string {
 // mdsmithRoot returns the nearest directory at or above file that holds .mdsmith.yml, or "".
 func mdsmithRoot(file string) string {
 	bankDir, _ := bank.DefaultPaths()
-	if rel, err := filepath.Rel(bankDir, file); err == nil && filepath.IsLocal(rel) {
+	if inBank, err := fsx.Within(bankDir, file); err == nil && inBank {
 		return "" // memory notes use wikilinks and their own layout; the remember module keeps them
 	}
 	for dir := filepath.Dir(file); ; dir = filepath.Dir(dir) {

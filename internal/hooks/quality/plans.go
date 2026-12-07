@@ -13,41 +13,54 @@ import (
 
 const findingLimit = 6
 
+// editedPath names the file the session wrote, resolving symlinks before ".." so a link's target is the one named.
 func editedPath(in event.HookInput, root string) string {
 	file := in.ToolPath()
 	if file == "" {
 		return ""
 	}
-	if filepath.IsAbs(file) {
-		return filepath.Clean(file)
+	raw := file
+	if !filepath.IsAbs(file) {
+		cwd := in.CWD
+		if cwd == "" {
+			cwd = root
+		} else if !filepath.IsAbs(cwd) {
+			cwd = root + string(filepath.Separator) + cwd
+		}
+		raw = cwd + string(filepath.Separator) + file
 	}
-	cwd := in.CWD
-	if cwd == "" {
-		cwd = root
-	} else if !filepath.IsAbs(cwd) {
-		cwd = filepath.Join(root, cwd)
+	// fsx.Canonical cleans lexically first, so the unclean path goes through EvalSymlinks while it exists.
+	if resolved, err := filepath.EvalSymlinks(raw); err == nil {
+		return resolved
 	}
-	return filepath.Join(cwd, file)
+	// A file gone since the write: resolve its directory, cut by hand because filepath.Dir cleans lexically.
+	if cut := strings.LastIndex(raw, string(filepath.Separator)); cut > 0 {
+		if dir, err := filepath.EvalSymlinks(raw[:cut]); err == nil && filepath.IsLocal(raw[cut+1:]) {
+			return filepath.Join(dir, raw[cut+1:])
+		}
+	}
+	if resolved, err := fsx.Canonical(raw); err == nil {
+		return resolved
+	}
+	return filepath.Clean(raw)
 }
 
-func (h *handler) check(file string) string {
+// check reports plan filing for file and returns the path it now lives at: an archived plan has moved.
+func (h *handler) check(file string) (string, string) {
 	draft, err := fsx.Within(h.plans.Drafts, file)
 	if err != nil {
-		return fmt.Sprintf("Plan filing advisory: cannot locate edited file: %v; edit is unaffected.", err)
+		return fmt.Sprintf("Plan filing advisory: cannot locate edited file: %v; edit is unaffected.", err), file
 	}
 	if draft {
 		return fmt.Sprintf("Plan draft saved under %q. For final filing, use YYYY-MM-DD-<slug>.md under %q "+
-			"and add its README.md row (advisory only).", h.plans.Drafts, h.plans.Plans)
+			"and add its README.md row (advisory only).", h.plans.Drafts, h.plans.Plans), file
 	}
 	inPlans, err := fsx.Within(h.plans.Plans, file)
 	if err != nil {
-		return fmt.Sprintf("Plan filing advisory: cannot locate plans directory: %v; edit is unaffected.", err)
+		return fmt.Sprintf("Plan filing advisory: cannot locate plans directory: %v; edit is unaffected.", err), file
 	}
-	if !inPlans {
-		return ""
-	}
-	if filepath.Base(filepath.Dir(file)) == plan.ArchiveDirName {
-		return ""
+	if !inPlans || filepath.Base(filepath.Dir(file)) == plan.ArchiveDirName {
+		return "", file
 	}
 	var notes []string
 	if filepath.Base(file) != "README.md" && filepath.Ext(file) == ".md" {
@@ -55,13 +68,14 @@ func (h *handler) check(file string) string {
 			notes = append(notes, fmt.Sprintf("Plan archive incomplete: %v", archErr))
 		} else if archived {
 			notes = append(notes, fmt.Sprintf("Plan archived (all tasks complete): %s", dest))
+			file = dest
 		}
 	}
 	findings, err := analyze.CheckPlans(h.root, h.plans.Plans)
 	if lint := planNote(findings, err); lint != "" {
 		notes = append(notes, lint)
 	}
-	return strings.Join(notes, "\n")
+	return strings.Join(notes, "\n"), file
 }
 
 func planNote(findings []analyze.Finding, checkErr error) string {

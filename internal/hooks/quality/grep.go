@@ -1,6 +1,7 @@
 package quality
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/event"
@@ -32,6 +33,15 @@ func endsInGrep(cmd string) bool {
 	segs, err := shell.SplitSegments(cmd)
 	if err != nil || len(segs) == 0 {
 		return false
+	}
+	// Op names the operator after a segment: an && before the last list's grep means an earlier exit 1 skipped it.
+	for _, seg := range slices.Backward(segs[:len(segs)-1]) {
+		if seg.Op == ";" || seg.Op == "\n" || seg.Op == "&" {
+			break
+		}
+		if seg.Op == "&&" {
+			return false
+		}
 	}
 	words := segs[len(segs)-1].Words
 	if len(words) > 0 && words[0] == "rtk" {
