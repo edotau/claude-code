@@ -8,7 +8,7 @@
 // Each stdout line is one JSON event carrying `schema`; lines with an unknown schema or no JSON are skipped,
 // never guessed at. The `dispatch-spawn` band lists every running dispatch this session owns, however it was
 // started (this command, a roster agent, a Bash call), read from
-// `claude-code agents tree --status running --owner <session> --format json`. A row is
+// `claude-code agents dashboard --tree --status running --owner <session> --format json`. A row is
 // `● <roster agent> <model id>: <task> <age>`. The end of a `/dispatch` run is announced with a notice.
 
 import {
@@ -219,7 +219,8 @@ export const bandLines = (
 // every running row and bandLines keeps the ones spawned here.
 export const readRows = async (host: Host, session: string): Promise<Result<readonly TreeRow[]>> => {
   const owner = session !== '' ? ['--owner', session] : []
-  const doc = await runDocument(host, ['agents', 'tree', '--status', 'running', ...owner, '--format', 'json'], TREE_SCHEMAS)
+  const args = ['agents', 'dashboard', '--tree', '--status', 'running', ...owner, '--format', 'json']
+  const doc = await runDocument(host, args, TREE_SCHEMAS)
   return doc.ok ? { ok: true, value: rowsOf(doc.value) } : doc
 }
 

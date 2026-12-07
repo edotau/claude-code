@@ -80,7 +80,7 @@ claude-code gateway resolve opencode --pool databricks
   - [vscode/agents-view](../../vscode/agents-view/package.json) renders live agent dispatches, usage, and session views
     in the VS Code sidebar.
 - **Paired remote devices:** `claude-code remote devices --serve|--list|--revoke|--approve|--connect|--peers` exposes
-  live dispatch status and remote `agents tree|status|wait|msg|dispatch --peer <name>` over Tailscale.
+  live dispatch status and remote `agents dashboard --tree|status|wait|msg|dispatch --peer <name>` over Tailscale.
 - **Workspace settings:** [.vscode/settings.json](../../.vscode/settings.json) pins Python to ruff's `uv` interpreter
   (`~/.local/bin/python3`) and excludes runtime/state directories (`state/`, `projects/`, `session-env/`, `bin/`,
   `backups/`, etc.) from `gopls`, Pylance, Ruff, file watchers, and search.
