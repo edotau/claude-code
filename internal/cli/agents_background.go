@@ -13,7 +13,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -21,6 +23,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/instruction"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -98,6 +102,7 @@ func resolveDispatchTask(df *dispatchFlags, pos []string, streams IO) int {
 			fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 			return ExitUsage
 		}
+		fillBriefRecall(&b, df.workdir, streams.Err)
 		df.briefText = b.Render()
 		if df.role == "" {
 			df.role = string(b.Role)
@@ -116,6 +121,97 @@ func resolveDispatchTask(df *dispatchFlags, pos []string, streams IO) int {
 		return ExitUsage
 	}
 	return -1
+}
+
+// Recall index limits: pointers per kind, note bytes the ranker may spend, and the width of a pointer's reason.
+const (
+	briefRecallMax   = 3
+	briefRecallBytes = 1500
+	briefRecallWhy   = 80
+)
+
+// fillBriefRecall adds pointers to notes and guidance sections when the brief lists none; a failed lookup is a notice.
+func fillBriefRecall(b *subagents.Brief, workdir string, errw io.Writer) {
+	if len(b.Recall) > 0 {
+		return
+	}
+	dir, err := resolveDispatchWorkdir(workdir)
+	if err != nil {
+		fmt.Fprintf(errw, "claude-code agents dispatch: recall skipped: %v (notice only)\n", err)
+		return
+	}
+	notes, err := recallNoteRefs(context.Background(), *b, dir)
+	if err != nil {
+		fmt.Fprintf(errw, "claude-code agents dispatch: recall notes: %v (notice only)\n", err)
+	}
+	guide, err := recallGuidanceRefs(context.Background(), *b)
+	if err != nil {
+		fmt.Fprintf(errw, "claude-code agents dispatch: recall guidance: %v (notice only)\n", err)
+	}
+	b.Recall = append(notes, guide...)
+}
+
+// recallNoteRefs ranks bank notes for the brief's goal and owned paths; no bank database means no notes.
+func recallNoteRefs(ctx context.Context, b subagents.Brief, workdir string) ([]subagents.RecallRef, error) {
+	memDir, dbPath := bank.DefaultPaths()
+	if _, err := os.Stat(dbPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	store, err := bank.OpenReadOnly(memDir, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = store.Close() }()
+	repo := ""
+	if root, rootErr := paths.RepoRoot(workdir); rootErr == nil {
+		repo = paths.RepoName(root)
+	}
+	res, err := store.Recall(ctx, memo.RecallRequest{
+		Query: b.Goal, Repo: repo, ActivePaths: b.Owns, Limit: briefRecallMax, MaxBytes: briefRecallBytes,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var refs []subagents.RecallRef
+	for _, h := range res.Hits {
+		why := []rune(strings.TrimSpace(h.Description))
+		if len(why) > briefRecallWhy {
+			why = why[:briefRecallWhy]
+		}
+		refs = append(refs, subagents.RecallRef{
+			Kind: subagents.RecallNote, Name: h.Name, Path: "memory/" + h.Path, Why: string(why),
+		})
+	}
+	return refs, nil
+}
+
+// recallGuidanceRefs selects the first guidance sections for the brief; it only reads an index that is already built.
+func recallGuidanceRefs(ctx context.Context, b subagents.Brief) ([]subagents.RecallRef, error) {
+	root, dbPath, manifest, err := resolveIndexDefaults("", "", "")
+	if err != nil {
+		return nil, err
+	}
+	idx, err := instruction.OpenReadOnly(ctx, dbPath, manifest)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = idx.Close() }()
+	res, err := idx.Select(ctx, instruction.Request{
+		For: instruction.ForBrief, Text: b.Goal, Paths: b.Owns, Workdir: root,
+	})
+	if err != nil {
+		return nil, err
+	}
+	var refs []subagents.RecallRef
+	for _, h := range res.Hits[:min(len(res.Hits), briefRecallMax)] {
+		refs = append(refs, subagents.RecallRef{
+			Kind: subagents.RecallGuidance, Name: string(h.Section.ID), Path: string(h.Section.Source),
+		})
+	}
+	return refs, nil
 }
 
 // readBrief decodes a brief strictly so a misspelt key is named instead of dropped; "-" reads the command's stdin.

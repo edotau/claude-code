@@ -13,6 +13,9 @@ Context:
 - <[file:symbol] entry point, decision, recalled note or plan path; name files, never paste them>
 Ruled out:
 - <approach tried or rejected, or a fact already checked>
+Recall:
+- note <note name> (<memory/ path of the note>): <why it bears here>
+- guidance <guidance section id> (<file holding the section>)
 Done check: <command whose output proves the goal, and what correct output looks like>
 On block: <what to report on a missing credential, a red check, an unowned file or a missing dependency>
 ```
