@@ -38,6 +38,9 @@ type PoolRequest struct {
 	Schema json.RawMessage `json:"schema,omitempty"`
 	// System is appended to the worker's system prompt for this turn only.
 	System string `json:"system,omitempty"`
+	// Dispatch and Try name the turn on its proxy calls, so their usage rows are traced like a cold run's.
+	Dispatch string `json:"dispatch,omitempty"`
+	Try      int    `json:"try,omitempty"`
 }
 
 // PoolProviderSpec declares one (wire, profile) provider block inside the pool's shared models.json.
@@ -373,7 +376,7 @@ func (p *Pool) executeTurn(
 	return w.streamUntilSettled(ctx, emit)
 }
 
-// prepareTurn runs the worker extension's commands: the turn's handback tool and system text, kept until new_session.
+// prepareTurn runs the worker extension's commands: the turn's handback tool and its setup, kept until new_session.
 func (w *worker) prepareTurn(ctx context.Context, id int64, req PoolRequest) error {
 	if len(req.Schema) > 0 {
 		msg, err := poolHandbackPrompt(req.Schema)
@@ -384,14 +387,14 @@ func (w *worker) prepareTurn(ctx context.Context, id int64, req PoolRequest) err
 			return err
 		}
 	}
-	if req.System == "" {
+	if req.System == "" && req.Dispatch == "" {
 		return nil
 	}
-	msg, err := poolSystemPrompt(req.System)
+	msg, err := poolSetupPrompt(req)
 	if err != nil {
 		return err
 	}
-	return w.control(ctx, map[string]any{"id": fmt.Sprintf("sp-%d", id), "type": "prompt", "message": msg})
+	return w.control(ctx, map[string]any{"id": fmt.Sprintf("su-%d", id), "type": "prompt", "message": msg})
 }
 
 // sessionID asks the worker for the id of its current session.

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strconv"
 
+	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
@@ -48,17 +50,18 @@ const poolHandbackCmd = "handback-schema"
 // poolHandbackFile is the worker extension's name inside the pool's agent directory.
 const poolHandbackFile = "handback.js"
 
-// poolSystemCmd is the worker extension command that appends a system prompt for the current turn.
-const poolSystemCmd = "turn-system"
+// poolSetupCmd is the worker extension command that sets the current turn's system text and trace headers.
+const poolSetupCmd = "turn-setup"
 
 // poolHandbackExt is loaded by every warm worker; a new session drops the turn's tool and system text, so none leaks.
 const poolHandbackExt = `export default function (pi) {
-  let system = "";
+  let turn = {};
   const drop = () => pi.setActiveTools(pi.getActiveTools().filter((t) => t !== "handback"));
-  pi.on("session_start", () => { system = ""; drop(); });
-  pi.on("before_agent_start", (event) => (system ? { systemPrompt: event.systemPrompt + "\n\n" + system } : undefined));
-  pi.registerCommand("` + poolSystemCmd + `", { description: "Append a system prompt for this turn", handler: async (args) => {
-    system = JSON.parse(args);
+  pi.on("session_start", () => { turn = {}; drop(); });
+  pi.on("before_agent_start", (event) => (turn.system ? { systemPrompt: event.systemPrompt + "\n\n" + turn.system } : undefined));
+  pi.on("before_provider_headers", (event) => { Object.assign(event.headers, turn.headers || {}); });
+  pi.registerCommand("` + poolSetupCmd + `", { description: "Set this turn's system text and trace headers", handler: async (args) => {
+    turn = JSON.parse(args);
   } });
   pi.registerCommand("` + poolHandbackCmd + `", { description: "Register handback for this turn", handler: async (args) => {
     pi.registerTool({ ...JSON.parse(args), async execute(_id, params) {
@@ -78,10 +81,17 @@ func poolHandbackPrompt(schema []byte) (string, error) {
 	return "/" + poolHandbackCmd + " " + string(def), nil
 }
 
-// poolSystemPrompt is the RPC prompt that appends text to the system prompt for one turn, as --append-system-prompt does.
-func poolSystemPrompt(text string) (string, error) {
-	enc, err := json.Marshal(text)
-	return "/" + poolSystemCmd + " " + string(enc), err
+// poolSetupPrompt is the RPC prompt for one turn's setup: appended system text and the headers that name its dispatch.
+func poolSetupPrompt(req PoolRequest) (string, error) {
+	setup := struct {
+		System  string            `json:"system,omitempty"`
+		Headers map[string]string `json:"headers,omitempty"`
+	}{System: req.System}
+	if req.Dispatch != "" {
+		setup.Headers = map[string]string{servers.HeaderDispatch: req.Dispatch, servers.HeaderTry: strconv.Itoa(req.Try)}
+	}
+	enc, err := json.Marshal(setup)
+	return "/" + poolSetupCmd + " " + string(enc), err
 }
 
 // writeHandbackExt writes the per-run extension registering handback with schema as its parameters.

@@ -7,6 +7,12 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 )
 
+// A warm worker shares one proxy token across dispatches, so it names the turn's dispatch and try in these headers.
+const (
+	HeaderDispatch = "X-Harness-Dispatch"
+	HeaderTry      = "X-Harness-Try"
+)
+
 // Lease is one use of a leased server, seen from the server side.
 type Lease struct {
 	ID       string         `json:"id"`       // the server's session id

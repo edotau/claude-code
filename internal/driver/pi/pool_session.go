@@ -58,6 +58,8 @@ func startPooled(
 		Tools:    spec.Tools,
 		Schema:   spec.OutputSchema,
 		System:   spec.SystemPrompt,
+		Dispatch: string(spec.Trace.Dispatch),
+		Try:      spec.Try,
 	}
 	go s.run(runCtx, run, req)
 	return s

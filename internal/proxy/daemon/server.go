@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -343,6 +344,22 @@ func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callSha
 	}
 }
 
+// traceOf names the call's dispatch and try: the path tag, else the token's claims, else a warm worker's headers.
+func traceOf(r *http.Request, shape callShape, claims auth.SessionClaims) (ids.DispatchID, int) {
+	if shape.dispatch != "" && string(shape.dispatch) != claims.Dispatch {
+		return shape.dispatch, 0 // a tag naming another dispatch says nothing about this token's try
+	}
+	if claims.Dispatch != "" {
+		return ids.DispatchID(claims.Dispatch), claims.Try
+	}
+	id := ids.DispatchID(r.Header.Get(servers.HeaderDispatch))
+	if !id.IsValid() {
+		return "", 0
+	}
+	try, _ := strconv.Atoi(r.Header.Get(servers.HeaderTry))
+	return id, max(try, 0)
+}
+
 func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionClaims, body []byte) (ladder.Call, PlanInput) {
 	var peek struct {
 		Model  string `json:"model"`
@@ -353,10 +370,7 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 	if shape.wire != route.WireGemini {
 		model, stream = route.ModelID(peek.Model), peek.Stream
 	}
-	dispatch := shape.dispatch
-	if dispatch == "" {
-		dispatch = ids.DispatchID(claims.Dispatch)
-	}
+	dispatch, try := traceOf(r, shape, claims)
 	in := PlanInput{Wire: shape.wire, Model: model, Profile: shape.profile, Claims: claims, Dispatch: dispatch}
 	if s.cfg.Teams != nil {
 		kind := team.Of(team.Facts{Interactive: dispatch == ""})
@@ -364,10 +378,7 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 	}
 	call := ladder.Call{
 		ID: newCallID(), Wire: shape.wire, Body: body, Header: r.Header.Clone(), Stream: stream,
-		Agent: claims.Agent, Dispatch: dispatch, Session: claims.Nonce,
-	}
-	if string(dispatch) == claims.Dispatch { // a path tag naming another dispatch says nothing about this token's try
-		call.Try = claims.Try
+		Agent: claims.Agent, Dispatch: dispatch, Try: try, Session: claims.Nonce,
 	}
 	return call, in
 }
