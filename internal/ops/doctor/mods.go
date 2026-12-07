@@ -7,13 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
-
-// modsTimeout bounds each external check so doctor never hangs on a type checker or a plugin validator.
-const modsTimeout = 90 * time.Second
 
 // Mods checks that <config dir>/mods is a loadable Claude Code plugin and that every mod in it is wired in.
 func Mods(configDir string) Check {
@@ -22,10 +18,21 @@ func Mods(configDir string) Check {
 		if _, err := os.Stat(dir); err != nil {
 			return []Finding{finding(StatusSkip, "no mods folder: "+dir, "", "")}
 		}
-		out := []Finding{modsManifest(dir)}
-		out = append(out, modsWired(dir)...)
-		out = append(out, modsTool(ctx, dir, "tsc", []string{"-p", dir}, ""))
-		return append(out, modsTool(ctx, dir, "claude", []string{"plugin", "validate", dir}, "Validating hooks"))
+		return append([]Finding{modsManifest(dir)}, modsWired(dir)...)
+	})
+}
+
+// ModsTools runs the type checker and the engine's own validator apart from Mods, so a slow tool never hides wiring.
+func ModsTools(configDir string) Check {
+	dir := filepath.Join(configDir, "mods")
+	return NewCheck("mods-tools", "install", func(ctx context.Context) []Finding {
+		if _, err := os.Stat(dir); err != nil {
+			return []Finding{finding(StatusSkip, "no mods folder: "+dir, "", "")}
+		}
+		return []Finding{
+			modsTool(ctx, dir, "tsc", []string{"-p", dir}, ""),
+			modsTool(ctx, dir, "claude", []string{"plugin", "validate", dir}, "Validating hooks"),
+		}
 	})
 }
 
@@ -75,8 +82,6 @@ func modsTool(ctx context.Context, dir, name string, args []string, after string
 	if err != nil {
 		return finding(StatusSkip, name+" not installed; check not run", "", "")
 	}
-	ctx, cancel := context.WithTimeout(ctx, modsTimeout)
-	defer cancel()
 	res, err := proc.Run(ctx, proc.Spec{Dir: dir, Name: bin, Args: args})
 	text := string(res.Stdout) + string(res.Stderr)
 	if after != "" {

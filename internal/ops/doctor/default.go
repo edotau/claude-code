@@ -56,6 +56,7 @@ func Default(o Options) []Check {
 		Prompts(o.SkillsDir),
 		Binaries(o.Binaries),
 		Mods(o.ConfigDir),
+		ModsTools(o.ConfigDir),
 		Proxy(o.ProxyURL, o.ProxyTimeout),
 	}
 }
