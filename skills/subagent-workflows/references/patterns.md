@@ -32,6 +32,8 @@ pre-passes (`review run --no-llm`) short-circuit unnecessary LLM work. Worked ex
   `owns` or workdirs fail before any worker starts, and each slice forks working memory COW (`SessionForker`). A worker
   that ends on its `on_fail` placeholder is recorded `not_run`, never as clean. A failed step is retried up to `on_fail.retry` times (capped at 5) with a 2 s doubling,
   jittered pause (60 s cap) between tries.
+- Stage `limits:` lists report-only caps (`name`, `budget`, `scope` default `stage`, `ceiling`, `warn_at`,
+  `action: report`); `workflow inspect` flags an unknown budget, a non-positive ceiling or any other action.
 
 ### Expert pool
 

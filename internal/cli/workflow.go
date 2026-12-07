@@ -114,6 +114,9 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams IO) int {
 	}
 	rep := inspectWorkflowDoc(doc, defaultWorkflowBuiltins(gb).Handlers())
 	rep.Notes = deadLoginNotes(context.Background(), doc)
+	for _, f := range doc.Validate() {
+		rep.Notes = append(rep.Notes, fmt.Sprintf("%s:%d %s %s %s", f.Path, f.Line, f.Rule, f.Level, f.Msg))
+	}
 	if set, err := loadCapabilities(context.Background()); err == nil {
 		rep.Notes = append(rep.Notes, readOnlyNotes(doc, set)...)
 	}
