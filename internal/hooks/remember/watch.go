@@ -46,14 +46,14 @@ func (h *handler) reindex(ctx context.Context, rel, repo string) (stats bank.Rei
 		return stats, false, false, err
 	}
 	defer closeStore(store, &err)
-	existed, err := store.HasDoc(ctx, rel)
+	known, err := store.KnownNote(ctx, rel)
 	if err != nil {
 		return stats, false, false, err
 	}
 	if stats, err = store.Reindex(ctx); err != nil || stats.Busy {
 		return stats, false, false, err
 	}
-	if !existed && stats.Moved == 0 { // a moved note keeps the scopes it had under its old path
+	if !known { // a moved or copied note keeps the scopes it had under its old path
 		if scoped, err = store.ScopeCreated(ctx, rel, repo); err != nil {
 			return stats, false, false, err
 		}

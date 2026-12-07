@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // Scope sources written outside frontmatter: the owner-reviewed backfill and a note created in a session.
@@ -27,7 +30,8 @@ type ScopeProposal struct {
 	Alias string        `json:"alias"`
 }
 
-// Unscoped lists the notes with no repo or project row; every repo's recall and index show them as Global.
+// Unscoped lists the notes with no repo or project row; every repo's recall and index show them as Global. A note whose
+// frontmatter says `scope: global` is left out: it is Global on purpose and no backfill may scope it.
 func (s *Store) Unscoped(ctx context.Context) ([]memo.IndexRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT path, name, description, type FROM docs d WHERE kind = 'note'
 		AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind IN ('repo','project'))
@@ -46,7 +50,24 @@ func (s *Store) Unscoped(ctx context.Context) ([]memo.IndexRow, error) {
 		r.Type = memo.NoteType(typ)
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(out, func(r memo.IndexRow) bool { return s.markedGlobal(r.Path) }), nil
+}
+
+// markedGlobal reports whether the note file's frontmatter says `scope: global`; an unreadable file is not.
+func (s *Store) markedGlobal(rel string) bool {
+	raw, err := os.ReadFile(filepath.Join(s.dir, rel))
+	if err != nil {
+		return false
+	}
+	fm, _, ok := textx.SplitFrontmatter(string(raw))
+	if !ok {
+		return false
+	}
+	f, _ := parseFrontmatter(fm)
+	return strings.EqualFold(f.Scope, globalScope)
 }
 
 // RepoValues lists the distinct repo names recorded in doc_scopes.
@@ -67,10 +88,15 @@ func (s *Store) RepoValues(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
-// HasDoc reports whether rel is indexed.
-func (s *Store) HasDoc(ctx context.Context, rel string) (bool, error) {
+// KnownNote reports whether rel is indexed, or its bytes match an indexed note so the file is a moved or copied one.
+func (s *Store) KnownNote(ctx context.Context, rel string) (bool, error) {
+	hash := ""
+	if raw, err := os.ReadFile(filepath.Join(s.dir, rel)); err == nil {
+		hash = fsx.SHA256Bytes(raw)
+	}
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM docs WHERE path = ?`, filepath.ToSlash(rel)).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM docs WHERE path = ? OR (hash = ? AND hash != '')`,
+		filepath.ToSlash(rel), hash).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("bank: look up %s: %w", rel, err)
 	}
