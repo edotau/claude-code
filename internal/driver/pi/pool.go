@@ -136,6 +136,7 @@ func WritePoolAgentDir(models []byte) (string, error) {
 type Pool struct {
 	bin        string
 	agentDir   string
+	sessionDir string // where workers keep session files; empty runs every turn without one
 	env        []string
 	maxWorkers int
 
@@ -159,12 +160,12 @@ type worker struct {
 }
 
 // NewPool returns a warm Pi RPC worker pool backed by bin and a shared agentDir.
-func NewPool(bin, agentDir string, env []string, maxWorkers int) *Pool {
+func NewPool(bin, agentDir, sessionDir string, env []string, maxWorkers int) *Pool {
 	if maxWorkers <= 0 {
 		maxWorkers = defaultPiPoolMax
 	}
 	return &Pool{
-		bin: bin, agentDir: agentDir, env: append([]string{}, env...), maxWorkers: maxWorkers,
+		bin: bin, agentDir: agentDir, sessionDir: sessionDir, env: append([]string{}, env...), maxWorkers: maxWorkers,
 		busy: map[*worker]struct{}{},
 	}
 }
@@ -292,7 +293,11 @@ func (p *Pool) retire(w *worker) {
 }
 
 func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker, error) {
-	argv := append([]string{"--mode", "rpc", "--no-session"}, isolation...)
+	argv := []string{"--mode", "rpc", "--no-session"}
+	if p.sessionDir != "" { // each turn's new_session then writes a file a later cold run can continue
+		argv = []string{"--mode", "rpc", "--session-dir", p.sessionDir}
+	}
+	argv = append(argv, isolation...)
 	if !tools {
 		argv = append(argv, "--no-tools")
 	}
@@ -345,7 +350,8 @@ func (p *Pool) executeTurn(
 	}
 	th := map[string]any{"id": fmt.Sprintf("th-%d", id), "type": "set_thinking_level", "level": level}
 	_ = w.control(cctx, th)
-	meta, _ := json.Marshal(map[string]any{"type": "pool_status", "warm": warm})
+	session, _ := w.sessionID(cctx, fmt.Sprintf("gs-%d", id)) // empty when Pi does not say; the turn still runs
+	meta, _ := json.Marshal(map[string]any{"type": "pool_status", "warm": warm, "session": session})
 	if err := emit(meta); err != nil {
 		return false, err
 	}
@@ -353,6 +359,29 @@ func (p *Pool) executeTurn(
 		return false, err
 	}
 	return w.streamUntilSettled(ctx, emit)
+}
+
+// sessionID asks the worker for the id of its current session.
+func (w *worker) sessionID(ctx context.Context, id string) (string, error) {
+	if err := w.writeJSON(map[string]any{"id": id, "type": "get_state"}); err != nil {
+		return "", err
+	}
+	for {
+		line, err := w.readLineCtx(ctx)
+		if err != nil {
+			return "", err
+		}
+		var ev struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+			Data struct {
+				SessionID string `json:"sessionId"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(line, &ev) == nil && ev.Type == "response" && ev.ID == id {
+			return ev.Data.SessionID, nil
+		}
+	}
 }
 
 func (w *worker) writeJSON(cmd map[string]any) error {

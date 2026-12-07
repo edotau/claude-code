@@ -65,15 +65,18 @@ func (s *poolSession) run(ctx context.Context, run PoolRunFunc, req PoolRequest)
 	st := newState()
 	err := run(ctx, req, func(line []byte) error {
 		var meta struct {
-			Type string `json:"type"`
-			Warm bool   `json:"warm"`
+			Type    string `json:"type"`
+			Warm    bool   `json:"warm"`
+			Session string `json:"session"`
 		}
 		if json.Unmarshal(line, &meta) == nil && meta.Type == "pool_status" {
 			kind := "cold"
 			if meta.Warm {
 				kind = "warm"
 			}
-			s.emit(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamStatus, Text: "pi rpc worker: " + kind})
+			st.session = meta.Session // the worker's session for this turn: the id a later --session continues
+			s.emit(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamStatus, Text: "pi rpc worker: " + kind,
+				SessionID: meta.Session})
 			return nil
 		}
 		for _, m := range st.handle(line, time.Now()) {

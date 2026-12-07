@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -131,6 +132,16 @@ func resolveAbilities(plans []subagents.AbilityPlan, ext string) []subagents.Abi
 	return out
 }
 
+// newSessionID is a random UUID (version 4): Pi takes any id and keeps the session file under it.
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("pi: session id: %w", err)
+	}
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
+
 // promptFor names the working directory to a run with tools: without it a model may search from the filesystem root.
 func promptFor(spec subagents.LaunchSpec) string {
 	if !spec.Tools || spec.Workdir == "" {
@@ -147,7 +158,7 @@ func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []stri
 	if spec.Route.Effort != "" {
 		argv = append(argv, "--thinking", string(spec.Route.Effort))
 	}
-	if spec.SessionID != "" && d.opts.SessionDir != "" {
+	if spec.SessionID != "" && d.opts.SessionDir != "" { // Start names every run's session when a directory is set
 		argv = append(argv, "--session-dir", d.opts.SessionDir, "--session-id", spec.SessionID)
 	} else {
 		argv = append(argv, "--no-session")

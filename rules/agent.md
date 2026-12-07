@@ -56,6 +56,10 @@ A stage `output` schema (`LaunchSpec.OutputSchema`) on runner `pi` loads a per-r
 `handback` tool takes the schema as parameters; its arguments become `Completion.Answer` (cold launch, never the warm
 pool). Other runners, and a Pi model that skips the tool, return through trailing JSON (`workflow.DecodeHandback`).
 
+A Pi run keeps a session like the other runners: its record carries `session_id`, the file lives under
+`state/pi/sessions/`, and `--session <id>` from the same working directory continues it (a warm worker's turn and a
+cold run share that directory).
+
 **When Pi may be a cell's default runner.** `--runner pi` is opt-in. A cell (agent, provider, model family) gets Pi as
 its default only after `claude-code doctor live --cell <agent>@<provider>/pi --runs 50 [--model M]` reports it
 verified: every Pi run right on read and edit briefs (judged by the answer or the edited file, not the status), no

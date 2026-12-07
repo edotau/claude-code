@@ -99,6 +99,12 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 			return nil, err
 		}
 	}
+	if spec.SessionID == "" && d.opts.SessionDir != "" { // a run that can be continued needs an id of its own
+		if spec.SessionID, err = newSessionID(); err != nil {
+			_ = os.RemoveAll(dir)
+			return nil, err
+		}
+	}
 	cmd := exec.Command(d.bin, d.buildArgv(spec, ext)...)
 	cmd.Dir = spec.Workdir
 	cmd.Env = append(append([]string{}, spec.Env...), "PI_CODING_AGENT_DIR="+dir, "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1")

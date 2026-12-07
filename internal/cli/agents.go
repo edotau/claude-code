@@ -132,7 +132,7 @@ func newDriverRegistry() (*drivers.Registry, func(), error) {
 	for _, agent := range []route.AgentID{
 		route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
 	} {
-		d, err := pi.New(agent, piBin, pi.Options{KeyEnv: dispatchTokenEnv, PoolRun: piPool, Facts: piFacts})
+		d, err := pi.New(agent, piBin, pi.Options{KeyEnv: dispatchTokenEnv, PoolRun: piPool, Facts: piFacts, SessionDir: piSessionDir()})
 		if err != nil {
 			closeReg()
 			return nil, nil, err

@@ -201,6 +201,7 @@ func (s *session) emit(m subagents.StreamMsg) {
 // read folds Pi's stdout until settle or EOF, then ends the child and records the Completion.
 func (s *session) read(stdout io.Reader) {
 	st := newState()
+	st.session = s.spec.SessionID // RPC mode prints no session line, so the id the run was started under is the record's
 	br := bufio.NewReader(stdout)
 	for {
 		line, err := br.ReadBytes('\n')

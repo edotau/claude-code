@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -59,11 +60,14 @@ func startDaemonPiPool(addr string, store *vault.Store, signer *auth.SessionSign
 	if tok := mintDaemonPoolToken(store, signer); tok != "" {
 		env = append(env, piPoolTokenEnv+"="+tok)
 	}
-	pool := pi.NewPool(resolved, agentDir, env, 4)
+	pool := pi.NewPool(resolved, agentDir, piSessionDir(), env, 4)
 	pool.Warm(paths.ConfigDir(), false)
 	pool.Warm(paths.ConfigDir(), true)
 	return piPoolAdapter{pool: pool}, func() { _ = pool.Close() }
 }
+
+// piSessionDir is where Pi runs keep their session files, warm or cold, so `--session <id>` can continue one.
+func piSessionDir() string { return filepath.Join(paths.StateDir(), "pi", "sessions") }
 
 // piModelFacts are the catalog facts that shape Pi's request for one model; the warm pool and a cold run share them.
 func piModelFacts(cat *models.Catalog, id route.ModelID) pi.PoolModelFacts {
