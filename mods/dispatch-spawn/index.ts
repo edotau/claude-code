@@ -232,10 +232,12 @@ const dispatchSpawn: Mod = host => {
     const mine = new Set([...tracked.values()].map(t => t.id).filter(id => id !== ''))
     const listed = new Set(rows.map(r => r.id))
     const fresh = [...tracked.values()].filter(t => !TERMINAL.includes(t.status) && !listed.has(t.id))
-    const lines = [
+    const all = [
       ...fresh.map(t => `● ${label(t.agent, t.model, t.lastText || t.task)}`),
       ...(failure !== '' ? [readFailure(failure)] : bandLines(rows, session, mine, Date.now())),
     ]
+    // One cap for both sources: several spawns between two polls must not grow the band past MAX_ROWS.
+    const lines = all.length > MAX_ROWS + 1 ? [...all.slice(0, MAX_ROWS), `… ${all.length - MAX_ROWS} more`] : all
     host.ui.setBand(BAND_KEY, lines.length > 0 ? lines : null)
   }
 

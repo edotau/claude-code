@@ -3,9 +3,12 @@ package doctor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -73,12 +76,23 @@ func modsWired(dir string) []Finding {
 			continue // not a mod: shared code, hooks, types
 		}
 		status, summary := StatusOK, "mod loaded by the plugin: "+e.Name()
-		if !strings.Contains(string(src), "'../"+e.Name()+"/index'") {
+		if !modImported(src, e.Name()) {
 			status, summary = StatusWarn, "mod not imported by hooks/register.tsx, so no session loads it: "+e.Name()
 		}
 		out = append(out, finding(status, summary, "", ""))
 	}
 	return out
+}
+
+// modImported reports an import statement for the mod's index outside a line comment, in either quote style.
+func modImported(src []byte, name string) bool {
+	re := regexp.MustCompile(`^\s*import\b[^/]*\bfrom\s+['"]\.\./` + regexp.QuoteMeta(name) + `/index(\.ts)?['"]`)
+	for line := range strings.SplitSeq(string(src), "\n") {
+		if re.MatchString(line) {
+			return true
+		}
+	}
+	return false
 }
 
 // modsTool runs one external checker; after is the heading its own findings start under ("" means all output).
@@ -89,11 +103,14 @@ func modsTool(ctx context.Context, dir, name string, args []string, after string
 	}
 	res, err := proc.Run(ctx, proc.Spec{Dir: dir, Name: bin, Args: args})
 	text := string(res.Stdout) + string(res.Stderr)
-	if after != "" {
-		_, text, _ = strings.Cut(text, after)
-		text, _, _ = strings.Cut(text, "Plugin directory checks") // the submission notes below are not load errors
-	}
 	label := name + " " + strings.Join(args[:len(args)-1], " ")
+	if after != "" {
+		section, rest, found := strings.Cut(text, after)
+		if !found { // the tool stopped before its findings: a launch failure, a cancel or a crash is not "clean"
+			return finding(StatusFail, label+" did not reach "+strconv.Quote(after), firstBad(section+fmt.Sprint(err), true), "")
+		}
+		text, _, _ = strings.Cut(rest, "Plugin directory checks") // the submission notes below are not load errors
+	}
 	if bad := firstBad(text, after == ""); bad != "" || (after == "" && (err != nil || res.ExitCode != 0)) {
 		return finding(StatusFail, label+" reports a problem", bad, "")
 	}
