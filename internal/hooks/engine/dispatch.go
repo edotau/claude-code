@@ -207,6 +207,7 @@ func (r *Runner) fold(
 			Overrun:    sr.run.Overrun,
 			Error:      sr.out.health,
 			Detail:     errorDetail(sr.run.Error),
+			Session:    in.SessionID,
 		})
 	}
 	return res, timings

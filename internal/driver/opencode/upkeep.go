@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -17,10 +18,13 @@ type warmSpec struct {
 
 // fill starts one more warm server for spec when the pool has room; an idle server of another spec makes room.
 func (p *Pool) fill(key string, env []string, dir string) {
-	spec := warmSpec{key: key, env: env, dir: dir}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.busy || p.life.Err() != nil {
+	if warmed, ok := p.warmed[key]; ok {
+		env = warmed // the env Warm chose carries the provider config a bare refill would lack
+	}
+	spec := warmSpec{key: key, env: env, dir: dir}
+	if p.busy || p.asleep || p.life.Err() != nil || time.Now().Before(p.retryAt) {
 		return
 	}
 	same := 0
@@ -48,7 +52,10 @@ func (p *Pool) retireIdleLocked(key string) bool {
 	victim := p.slots[i]
 	victim.status = servers.ServerRetiring
 	p.slots = slices.Delete(p.slots, i, i+1)
-	p.wg.Go(func() { p.note(victim.srv.stop()) })
+	p.wg.Go(func() {
+		old := fmt.Errorf("opencode pool: replaced idle server %s: its spec %s is not the requested %s", victim.tag, victim.key, key)
+		p.note(errors.Join(old, victim.srv.stop()))
+	})
 	return true
 }
 
@@ -59,12 +66,17 @@ func (p *Pool) spawnSlot(spec warmSpec) {
 	p.busy = false
 	if err = errors.Join(err, tagErr); err != nil || p.life.Err() != nil {
 		p.lastErr = err
+		if err != nil {
+			p.failed++
+			p.retryAt = time.Now().Add(min(backoffBase<<min(p.failed-1, 6), backoffMax))
+		}
 		p.mu.Unlock()
 		if srv != nil {
 			p.note(srv.stop())
 		}
 		return
 	}
+	p.failed, p.retryAt = 0, time.Time{}
 	s := &slot{tag: "slot-" + tag, key: spec.key, srv: srv, status: servers.ServerUp, spec: spec}
 	p.slots = append(p.slots, s)
 	p.wg.Go(func() { p.watchExit(s) })
@@ -98,9 +110,35 @@ func (p *Pool) supervise() {
 			return
 		case <-holders.C:
 			p.reapOrphans()
+			p.stopIdle()
 		case <-health.C:
 			p.checkHealth()
 		}
+	}
+}
+
+// wake records a use and lets fill start servers again after an idle stop.
+func (p *Pool) wake() {
+	p.mu.Lock()
+	p.asleep, p.lastUse = false, time.Now()
+	p.mu.Unlock()
+}
+
+// stopIdle stops every warm server once no session has been leased for idleAfter; the next lease starts them again.
+func (p *Pool) stopIdle() {
+	p.mu.Lock()
+	if p.busy || p.asleep || len(p.slots) == 0 || len(p.leases) > 0 || time.Since(p.lastUse) < idleAfter {
+		p.mu.Unlock()
+		return
+	}
+	stopping := p.slots
+	p.slots, p.asleep = nil, true
+	for _, s := range stopping {
+		s.status = servers.ServerRetiring
+	}
+	p.mu.Unlock()
+	for _, s := range stopping {
+		p.note(s.srv.stop())
 	}
 }
 

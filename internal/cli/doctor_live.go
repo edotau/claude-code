@@ -30,9 +30,11 @@ var liveAgents = []route.AgentID{
 	route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
 }
 
+// liveCell is one pair to prove; runner is empty for the route's own runner.
 type liveCell struct {
 	agent    route.AgentID
 	provider route.ProviderID
+	runner   route.Runner
 }
 
 // checkLive dispatches one tiny task through every agent and provider pair that resolves to a route.
@@ -53,8 +55,13 @@ func checkLive(ctx context.Context) []doctor.Finding {
 	var cells []liveCell
 	for _, agent := range liveAgents {
 		for _, provider := range reg.AllProviders() {
-			if !provider.Disabled {
-				cells = append(cells, liveCell{agent: agent, provider: provider.ID})
+			if provider.Disabled {
+				continue
+			}
+			cells = append(cells, liveCell{agent: agent, provider: provider.ID})
+			// The Pi runner is the other way a pooled provider is reached, and it breaks apart from the vendor CLIs.
+			if provider.ID == route.ProviderDatabricks {
+				cells = append(cells, liveCell{agent: agent, provider: provider.ID, runner: route.RunnerPi})
 			}
 		}
 	}
@@ -67,12 +74,16 @@ func checkLive(ctx context.Context) []doctor.Finding {
 // liveFinding runs the task on one cell; a pair the planner has no route for is a skip, not a fault.
 func liveFinding(ctx context.Context, self string, c liveCell) doctor.Finding {
 	label := string(c.agent) + "@" + string(c.provider)
+	args := []string{"agents", "dispatch", "--agent", string(c.agent), "--provider", string(c.provider)}
+	if c.runner != "" {
+		label += "/" + string(c.runner)
+		args = append(args, "--runner", string(c.runner))
+	}
 	var res struct {
 		Record subagents.Dispatch `json:"record"`
 	}
 	start := time.Now()
-	err := selfJSON(ctx, self, &res, "agents", "dispatch", "--agent", string(c.agent), "--provider", string(c.provider),
-		"--timeout", "90s", "--format", "json", "--", liveTask)
+	err := selfJSON(ctx, self, &res, append(args, "--timeout", "90s", "--format", "json", "--", liveTask)...)
 	took := time.Since(start).Round(100 * time.Millisecond)
 	model := res.Record.Route.DisplayModel()
 	switch {

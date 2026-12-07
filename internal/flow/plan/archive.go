@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/status"
@@ -30,7 +31,8 @@ func IsCompletelyTicked(src []byte) (int, bool) {
 	}
 	doc, err := Parse("plan.md", src)
 	if err != nil {
-		return doneBoxes, false
+		// A plan the task parser rejects (an old attribute, two YAML documents) is still done when every box is ticked.
+		return doneBoxes, doneBoxes > 0
 	}
 	if len(doc.Tasks) > 0 {
 		doneTasks := 0
@@ -47,6 +49,18 @@ func IsCompletelyTicked(src []byte) (int, bool) {
 }
 
 func countCheckboxes(raw string) (open, done int) {
+	eachCheckbox(raw, func(ticked bool, _ string) {
+		if ticked {
+			done++
+		} else {
+			open++
+		}
+	})
+	return open, done
+}
+
+// eachCheckbox visits every task checkbox outside a fenced block; line is the whole checkbox line.
+func eachCheckbox(raw string, visit func(ticked bool, line string)) {
 	marker := ""
 	for line := range strings.SplitSeq(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -60,17 +74,10 @@ func countCheckboxes(raw string) (open, done int) {
 			marker = m
 			continue
 		}
-		m := checkbox.FindStringSubmatch(line)
-		if len(m) == 0 {
-			continue
-		}
-		if strings.EqualFold(m[2], "x") {
-			done++
-		} else {
-			open++
+		if m := checkbox.FindStringSubmatch(line); len(m) > 0 {
+			visit(strings.EqualFold(m[2], "x"), trimmed)
 		}
 	}
-	return open, done
 }
 
 // ArchiveFile moves a plan file into <dir>/archive/<base>; a file already under archive/ is left in place.
@@ -91,7 +98,75 @@ func ArchiveFile(path string) (string, error) {
 	if err := os.Rename(clean, dest); err != nil {
 		return "", fmt.Errorf("archive plan %q: %w", clean, err)
 	}
-	return dest, repointIndex(dir, filepath.Base(clean), filepath.Join(ArchiveDirName, filepath.Base(dest)))
+	name, archived := filepath.Base(clean), filepath.Join(ArchiveDirName, filepath.Base(dest))
+	if err := repointIndex(dir, name, archived); err != nil {
+		return dest, err
+	}
+	return dest, repointLinks(dir, name, dest)
+}
+
+// planLink is a relative Markdown link to a .md file, with an optional fragment.
+var planLink = regexp.MustCompile(`\]\(([^)#\s:]+\.md)(#[^)]*)?\)`)
+
+// repointLinks keeps links whole across the move: siblings and archived plans that cite name, and name's own links.
+func repointLinks(dir, name, dest string) error {
+	archiveDir := filepath.Dir(dest)
+	moved := filepath.Base(dest)
+	for _, folder := range []string{dir, archiveDir} {
+		files, err := filepath.Glob(filepath.Join(folder, "*.md"))
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			if err := rewriteLinks(file, func(target string) string {
+				switch {
+				case file == dest:
+					return fromArchive(dir, archiveDir, target)
+				case folder == dir && target == name:
+					return ArchiveDirName + "/" + moved
+				case folder == archiveDir && target == "../"+name:
+					return moved
+				}
+				return target
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// fromArchive rewrites one link of a plan that now sits in the archive: a sibling is one level up, an archived plan beside it.
+func fromArchive(dir, archiveDir, target string) string {
+	if rest, ok := strings.CutPrefix(target, ArchiveDirName+"/"); ok {
+		return rest
+	}
+	if strings.Contains(target, "/") {
+		return target
+	}
+	if _, err := os.Stat(filepath.Join(archiveDir, target)); err == nil {
+		return target
+	}
+	if _, err := os.Stat(filepath.Join(dir, target)); err == nil {
+		return "../" + target
+	}
+	return target
+}
+
+// rewriteLinks maps every relative .md link target in file through to and writes the file only when one changed.
+func rewriteLinks(file string, to func(target string) string) error {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return fmt.Errorf("read plan for link repair: %w", err)
+	}
+	next := planLink.ReplaceAllStringFunc(string(raw), func(link string) string {
+		m := planLink.FindStringSubmatch(link)
+		return "](" + to(m[1]) + m[2] + ")"
+	})
+	if next == string(raw) {
+		return nil
+	}
+	return fsx.WriteAtomic(file, []byte(next), 0o644)
 }
 
 // repointIndex rewrites the README row of an archived plan, so the index never lists a file that has moved.

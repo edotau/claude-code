@@ -74,7 +74,7 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 		return out
 	}
 	out.try.Started = true
-	r.markStarted(spec.Route)
+	r.markStarted(spec.Route, h)
 	st := stream{lastAt: time.Now()}
 	end := r.watch(ctx, h, &st)
 	if ctx.Err() != nil && !end.stopped() {

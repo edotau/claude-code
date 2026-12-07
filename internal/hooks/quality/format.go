@@ -3,6 +3,7 @@ package quality
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -233,15 +234,24 @@ func (h *handler) formatStop(ctx context.Context, in event.HookInput, allow even
 	return allow, nil
 }
 
+// formattable is true for the two kinds a formatter exists for; any other queued file is settled unread.
+func formattable(file string) bool {
+	ext := strings.ToLower(filepath.Ext(file))
+	return ext == ".go" || ext == ".md"
+}
+
 // format runs the formatters once per claimed path and settles every row of that path the same way.
 func (q *queue) format(ctx context.Context) {
-	before := map[string][]byte{}
+	before := map[string][sha256.Size]byte{} // a digest, so a large file is not held for the whole pass
 	keep := map[string]bool{}
 	for _, f := range q.paths {
+		if !formattable(f) {
+			continue
+		}
 		b, err := os.ReadFile(f)
 		switch {
 		case err == nil:
-			before[f] = b
+			before[f] = sha256.Sum256(b)
 		case !os.IsNotExist(err): // only a missing file counts as deleted; any other error keeps the row
 			keep[f] = true
 			q.lines = append(q.lines, "could not read "+f+": "+err.Error())
@@ -252,8 +262,8 @@ func (q *queue) format(ctx context.Context) {
 		keep[f] = true
 	}
 	for _, f := range q.paths {
-		if b, ok := before[f]; ok && !keep[f] {
-			if after, err := os.ReadFile(f); err == nil && !bytes.Equal(after, b) {
+		if sum, ok := before[f]; ok && !keep[f] {
+			if after, err := os.ReadFile(f); err == nil && sha256.Sum256(after) != sum {
 				q.lines = append(q.lines, "formatted "+f)
 			}
 		}
@@ -269,7 +279,7 @@ func (q *queue) format(ctx context.Context) {
 }
 
 // formatFiles runs gofmt -w per Go file and the Markdown fixer per .mdsmith.yml root, settling each run once.
-func formatFiles(ctx context.Context, files []string, exists map[string][]byte) pass {
+func formatFiles(ctx context.Context, files []string, exists map[string][sha256.Size]byte) pass {
 	_, noGofmt := exec.LookPath("gofmt")
 	byRoot := map[string][]string{}
 	var done pass

@@ -11,7 +11,7 @@ paths:
 
 # Agents, Runners, and Drivers
 
-How the harness starts work on a vendor CLI. Design: `plans/claude-code/2026-12-04-schema-drivers-runtime.md`.
+How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/2026-12-04-schema-drivers-runtime.md`.
 
 ## Vocabulary
 
@@ -45,7 +45,7 @@ and reads no credential; `Env` is launch-only and never reaches a record. `Wait`
 | `driver/codex` | codex | `cli` | Vendor CLI |
 | `driver/copilot` | copilot | `sdk` | Copilot Go SDK; no other package imports it |
 | `driver/gemini` | gemini | `cli` | `agy` CLI headless |
-| `driver/opencode` | opencode | `serve`, `cli` | Warm `opencode serve` pool with leased sessions; `opencode run` |
+| `driver/opencode` | opencode | `serve`, `cli` | Warm `opencode serve` pool (stops after 15 min with no session, restarts on the next lease; backoff after a failed spawn) with leased sessions; `opencode run` |
 | `driver/pi` | any agent | `pi` | Pi coding agent over RPC |
 | `dispatch/exec` (`NewHTTP`) | any agent | `http` | One streaming request to the loopback proxy; no vendor CLI |
 
@@ -67,10 +67,11 @@ Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, rou
 
 One attempt at `state/dispatch/<DispatchID>.json`, events beside it: id, trace, status (`running`, `ok`, `failed`,
 `canceled`, `lost`) and error kind; route, requested overlay, `RoutePlan`; budget, limit hit, usage, spend, context;
-ability plans; partial output; session, workdir, PID, owner; launch receipt (env names only); serve lease; changed
-files; duration; translation losses. Credential values are never written. `owner` is the host session that started
-the dispatch (`CLAUDE_CODE_SESSION_ID`) and `description` is the task's first line, scrubbed and cut to 96 characters:
-the two fields a view needs to place a dispatch under its session and name it.
+ability plans; partial output; session, workdir, PID, owner; launch receipt (env names only); serve lease
+(`serve.path` is `leased` on a warm server or `cold` after a warm miss); changed files; duration; translation losses.
+Credential values are never written. `owner` is the host session that started the dispatch (`CLAUDE_CODE_SESSION_ID`)
+and `description` is the task's first line, scrubbed and cut to 96 characters: the two fields a view needs to place a
+dispatch under its session and name it.
 
 ## Mods and the dispatch band (`mods/`)
 

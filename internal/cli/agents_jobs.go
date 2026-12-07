@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
@@ -63,6 +64,23 @@ func lookupDispatches(read tree.ReadResult, want []string) []dispatchRow {
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// msgDispatchTarget turns an @<dispatch id> address into @<agent> (the inbox its holder reads); others pass through.
+func msgDispatchTarget(target string) (string, error) {
+	id := ids.DispatchID(strings.TrimPrefix(target, "@"))
+	if !strings.HasPrefix(target, "@") || !id.IsValid() {
+		return target, nil
+	}
+	dir := dispatchDir()
+	d := lookupDispatches(tree.NewReader(dir).Read(), []string{string(id)})[0].Dispatch
+	if d == nil {
+		return "", fmt.Errorf("no dispatch record %q in %s", id, dir)
+	}
+	if d.Route.Agent != "" {
+		return "@" + string(d.Route.Agent), nil
+	}
+	return "@" + id.Agent(), nil
 }
 
 // settleRunning reports whether any row still runs; a running row whose process is gone is reaped and reads lost.

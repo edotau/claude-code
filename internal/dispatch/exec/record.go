@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -85,9 +86,13 @@ func (r *dispatchRun) save() {
 	r.collect(fsx.WriteAtomic(r.sup.RecordPath(r.rec.ID), data, 0o600))
 }
 
-// markStarted rewrites the running record with the hop that started.
-func (r *dispatchRun) markStarted(hop route.Resolved) {
+// markStarted rewrites the running record with the hop that started and, for a serve run, its lease path.
+func (r *dispatchRun) markStarted(hop route.Resolved, h subagents.SessionHandle) {
 	r.rec.Route = hop
+	if l, ok := h.(interface{ ServeLease() (servers.Lease, bool) }); ok {
+		lease, _ := l.ServeLease()
+		r.rec.Serve = &lease
+	}
 	r.save()
 }
 

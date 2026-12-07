@@ -3,6 +3,7 @@ package skilldoc
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"go.yaml.in/yaml/v4"
 
@@ -20,7 +21,7 @@ type Lifecycle struct {
 type Phase struct {
 	Key      string   `yaml:"key"`
 	Title    string   `yaml:"title"`
-	Workflow string   `yaml:"workflow"`
+	Workflow string   `yaml:"workflow"` // A skill name, or "agent:<name>" / "verb:<path>" for what exists already.
 	Consumes []string `yaml:"consumes"`
 	Produces []string `yaml:"produces"`
 	Optional bool     `yaml:"optional"`
@@ -55,7 +56,7 @@ func (l *Lifecycle) Validate(path string, known func(workflow string) bool) []Fi
 			add(fmt.Sprintf("phase key %q is not a unique slug", p.Key))
 		}
 		seen[p.Key] = true
-		if known != nil && !known(p.Workflow) {
+		if known != nil && !isRef(p.Workflow) && !known(p.Workflow) {
 			add(fmt.Sprintf("phase %q names unknown workflow %q", p.Key, p.Workflow))
 		}
 		for _, k := range append(append([]string{}, p.Consumes...), p.Produces...) {
@@ -65,4 +66,9 @@ func (l *Lifecycle) Validate(path string, known func(workflow string) bool) []Fi
 		}
 	}
 	return out
+}
+
+// isRef reports a phase that points at an existing agent or verb instead of a skill directory (D11).
+func isRef(workflow string) bool {
+	return strings.HasPrefix(workflow, "agent:") || strings.HasPrefix(workflow, "verb:")
 }

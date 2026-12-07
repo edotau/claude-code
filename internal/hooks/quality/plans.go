@@ -2,12 +2,14 @@ package quality
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/flow/plan"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 )
 
@@ -100,4 +102,75 @@ func planNote(findings []analyze.Finding, checkErr error) string {
 		return ""
 	}
 	return "Plan filing advisory (report-only; edit is unaffected):\n" + strings.Join(notes, "\n")
+}
+
+// backlogShown caps the plans named at session start; the count line still covers all of them.
+const backlogShown = 5
+
+// backlog archives every completely ticked plan, then tells the session which active plans still hold open tasks.
+func (h *handler) backlog(allow event.HookDecision) event.HookDecision {
+	h.ensureConfig()
+	if h.err != nil {
+		return allow
+	}
+	var notes []string
+	archived, err := plan.ArchiveCompleted(h.plans.Plans, false)
+	if err != nil && len(archived) == 0 {
+		return allow // no plans directory for this repository: nothing to report
+	}
+	for _, entry := range archived {
+		notes = append(notes, "Plan archived (all tasks complete): "+entry.To)
+		if cited := h.citing(filepath.Base(entry.From)); len(cited) > 0 {
+			notes = append(notes, "It is still cited at its old path by "+strings.Join(cited, ", ")+
+				"; repoint those to "+plan.ArchiveDirName+"/"+filepath.Base(entry.To)+".")
+		}
+	}
+	rows, err := plan.Backlog(h.plans.Plans)
+	if err != nil || len(rows) == 0 {
+		return withNotes(allow, notes, "")
+	}
+	open := 0
+	for _, row := range rows {
+		open += row.Open
+	}
+	summary := fmt.Sprintf("plans: %d open tasks in %d active plans under %s", open, len(rows), h.plans.Plans)
+	notes = append(notes, "Plan backlog (report-only): "+summary+". Oldest first:")
+	for _, row := range rows[:min(backlogShown, len(rows))] {
+		next := textx.Truncate(strings.TrimPrefix(strings.TrimPrefix(row.Next, "- [ ] "), "* [ ] "), 110)
+		if row.Problem != "" {
+			next += " (plan tick cannot read this plan: " + row.Problem + ")"
+		}
+		notes = append(notes, fmt.Sprintf("- %s: %d open, %d done; next: %s", filepath.Base(row.Path), row.Open, row.Done, next))
+	}
+	notes = append(notes, "A task whose work is in the tree is ticked with `claude-code plan tick <file> <id> --sha <commit>`; "+
+		"one that no longer applies with `--strike <why>`; a plan with every task ticked is archived by this hook.")
+	return withNotes(allow, notes, summary)
+}
+
+// withNotes gives the model the notes as context and the owner the one-line summary.
+func withNotes(allow event.HookDecision, notes []string, summary string) event.HookDecision {
+	if len(notes) == 0 {
+		return allow
+	}
+	allow.Action, allow.AdditionalContext, allow.SystemMessage = event.ActionContext, strings.Join(notes, "\n"), summary
+	return allow
+}
+
+// citing lists the root anchors, rules and reference docs that name a plan file; the plans directory repoints itself.
+func (h *handler) citing(name string) []string {
+	var out []string
+	for _, pattern := range []string{"*.md", "rules/*.md", "docs/reference/*.md", "agents/*.md"} {
+		files, err := filepath.Glob(filepath.Join(h.root, pattern))
+		if err != nil {
+			continue // a malformed pattern is a programming error; the note only loses that folder
+		}
+		for _, file := range files {
+			if raw, err := os.ReadFile(file); err == nil && strings.Contains(string(raw), name) {
+				if rel, err := filepath.Rel(h.root, file); err == nil {
+					out = append(out, rel)
+				}
+			}
+		}
+	}
+	return out
 }

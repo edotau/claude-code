@@ -111,7 +111,15 @@ func (d *Driver) acquireLease(
 }
 
 // ServeLease reports the lease this run holds and whether it sits on a warm server.
-func (s *serveRun) ServeLease() (servers.Lease, bool) { return s.grant.Lease, s.grant.Warm }
+// A daemon that predates Lease.Path leaves it empty, so the path comes from the grant's Warm flag.
+func (s *serveRun) ServeLease() (servers.Lease, bool) {
+	l := s.grant.Lease
+	l.Path = servers.PathCold
+	if s.grant.Warm {
+		l.Path = servers.PathLeased
+	}
+	return l, s.grant.Warm
+}
 
 func (s *serveRun) openStream() (io.ReadCloser, error) {
 	req, err := s.srv.request(s.ctx, http.MethodGet, "/api/event", nil)

@@ -98,6 +98,10 @@ func sendCoordMsg(store *coord.Store, a coordMsgArgs, target, text string, strea
 		fmt.Fprintf(streams.Err, "claude-code agents msg: invalid --type %q\n", a.kind)
 		return ExitUsage
 	}
+	target, err := msgDispatchTarget(target)
+	if err != nil {
+		return failRuntime(streams, "agents msg", err)
+	}
 	sent, err := store.SendMessage(subagents.Message{From: a.from, To: target, Type: kind, Text: text})
 	if err != nil {
 		return failRuntime(streams, "agents msg", err)
