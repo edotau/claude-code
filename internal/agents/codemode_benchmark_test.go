@@ -48,8 +48,7 @@ func BenchmarkCodemodeSearchTools100(b *testing.B) {
 	defer func() { _ = hub.Close() }()
 	ctx := context.Background()
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		hits, _ := hub.searchTools(ctx, "callers symbols depth", "", 10)
 		if len(hits) == 0 {
 			b.Fatal("expected hits")
@@ -66,8 +65,7 @@ func BenchmarkCodemodeRPCBridgeCall(b *testing.B) {
 	client := httpx.NewLoopbackClient(0)
 	body := `{"server":"graph","tool":"graph_callers","args":{"a":1}}`
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		req, _ := http.NewRequest(http.MethodPost, hub.rpcURL+"/call", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+hub.rpcToken)
 		req.Header.Set("Content-Type", "application/json")
@@ -85,8 +83,7 @@ func BenchmarkCodemodeKVStoreLoad(b *testing.B) {
 	defer func() { _ = hub.Close() }()
 	val := json.RawMessage(`{"items":[1,2,3,4,5],"cursor":"abc"}`)
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		if err := hub.storeKV("k", val); err != nil {
 			b.Fatal(err)
 		}
@@ -120,8 +117,7 @@ for i in range(20):
 print(n)
 `
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{
 			Name:      "run_script",
 			Arguments: map[string]any{"language": "python", "script": script},
@@ -153,8 +149,7 @@ func BenchmarkCodemodeNodeLoop20Calls(b *testing.B) {
   console.log(res.filter(r => r.ok).length);
 })()`
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{
 			Name:      "run_script",
 			Arguments: map[string]any{"language": "javascript", "script": script},
@@ -185,8 +180,7 @@ res = codemode.call_batch([("graph", "graph_callers", {"i": i}) for i in range(2
 print(sum(1 for r in res if r.get("result", {}).get("ok")))
 `
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{
 			Name:      "run_script",
 			Arguments: map[string]any{"language": "python", "script": script},
