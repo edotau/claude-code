@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -110,10 +109,15 @@ func parseJSON(text string) (wireReview, error) {
 	if err := uniqueJSON(decoder, 0); err != nil {
 		return report, err
 	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return report, errors.New("trailing JSON content")
+	// A vendor CLI may print its final message twice; an exact repeat is one judgment, anything else is ambiguous.
+	doc := strings.TrimSpace(text[:decoder.InputOffset()])
+	for rest := strings.TrimSpace(text[decoder.InputOffset():]); rest != ""; rest = strings.TrimSpace(rest) {
+		var same bool
+		if rest, same = strings.CutPrefix(rest, doc); !same {
+			return report, errors.New("trailing JSON content")
+		}
 	}
-	decoder = json.NewDecoder(strings.NewReader(text))
+	decoder = json.NewDecoder(strings.NewReader(doc))
 	decoder.DisallowUnknownFields()
 	err := decoder.Decode(&report)
 	return report, err
