@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -22,8 +23,21 @@ func Mods(configDir string) Check {
 		if _, err := os.Stat(dir); err != nil {
 			return []Finding{finding(StatusSkip, "no mods folder: "+dir, "", "")}
 		}
-		return append([]Finding{modsManifest(dir)}, modsWired(dir)...)
+		return append([]Finding{modsManifest(dir), modsSession(configDir)}, modsWired(dir)...)
 	})
+}
+
+// modsSession reports whether the session this runs in loads the mods; a session started without the shim has none.
+func modsSession(configDir string) Finding {
+	if os.Getenv("CLAUDE_CODE_SESSION_ID") == "" {
+		return finding(StatusSkip, "not inside a session: whether it loads the mods is not checked", "", "")
+	}
+	if paths.ModsOffered(configDir) {
+		return finding(StatusOK, "this session loads the mods folder", "", "")
+	}
+	shim := filepath.Join(configDir, "bin", "claude")
+	fix := "start the session with " + shim + " (the shim sets CLAUDE_CODE_PLUGIN_DIRS)"
+	return finding(StatusWarn, "this session does not load the mods folder, so the dispatch band is off", "", fix)
 }
 
 // ModsTools runs the type checker and the engine's own validator apart from Mods, so a slow tool never hides wiring.

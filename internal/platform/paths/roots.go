@@ -175,3 +175,17 @@ func canonicalDirectory(dir string) (string, error) {
 	}
 	return resolved, nil
 }
+
+// PluginDirsEnv is the variable the host reads for plugin folders to load at session start.
+const PluginDirsEnv = "CLAUDE_CODE_PLUGIN_DIRS"
+
+// ModsOffered reports that the environment lists <config dir>/mods as a plugin folder, as the bin/claude shim sets it.
+func ModsOffered(configDir string) bool {
+	want := filepath.Join(configDir, "mods")
+	for p := range strings.SplitSeq(os.Getenv(PluginDirsEnv), string(os.PathListSeparator)) {
+		if p != "" && filepath.Clean(p) == want {
+			return true
+		}
+	}
+	return false
+}
