@@ -6,21 +6,22 @@ type HookEvent string
 
 // Hook events handled by the harness.
 const (
-	SessionStart     HookEvent = "SessionStart"
-	UserPromptSubmit HookEvent = "UserPromptSubmit"
-	PreToolUse       HookEvent = "PreToolUse"
-	PostToolUse      HookEvent = "PostToolUse"
-	SubagentStart    HookEvent = "SubagentStart"
-	SubagentStop     HookEvent = "SubagentStop"
-	PreCompact       HookEvent = "PreCompact"
-	Stop             HookEvent = "Stop"
-	Notification     HookEvent = "Notification"
+	SessionStart       HookEvent = "SessionStart"
+	UserPromptSubmit   HookEvent = "UserPromptSubmit"
+	PreToolUse         HookEvent = "PreToolUse"
+	PostToolUse        HookEvent = "PostToolUse"
+	PostToolUseFailure HookEvent = "PostToolUseFailure"
+	SubagentStart      HookEvent = "SubagentStart"
+	SubagentStop       HookEvent = "SubagentStop"
+	PreCompact         HookEvent = "PreCompact"
+	Stop               HookEvent = "Stop"
+	Notification       HookEvent = "Notification"
 )
 
 // IsValid reports a known event; lenient decoding does not reject unknown future events.
 func (e HookEvent) IsValid() bool {
 	switch e {
-	case SessionStart, UserPromptSubmit, PreToolUse, PostToolUse,
+	case SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure,
 		SubagentStart, SubagentStop, PreCompact, Stop, Notification:
 		return true
 	}
