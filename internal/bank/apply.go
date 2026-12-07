@@ -15,8 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
-// Apply holds the bank lock while writing a batch to note files, reindexing, and regenerating MEMORY.md.
-// It handles upsert, append, delete and reindex; prune and distil are jobs that produce such ops, not ops it runs.
+// Apply runs upsert, append, delete and reindex ops under the bank lock, then reindexes and regenerates MEMORY.md.
 func (s *Store) Apply(ctx context.Context, b memo.Batch, maxIndexRows int) (memo.Batch, error) {
 	b.Status = status.JobFailed
 	if err := s.requireWritable(); err != nil {
