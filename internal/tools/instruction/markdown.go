@@ -71,7 +71,7 @@ func splitMarkdown(body, fallback string) []markdownChunk {
 		}
 		level, title := markdownHeading(line)
 		if level == 1 || level == 2 {
-			if strings.TrimSpace(content.String()) != "" {
+			if hasGuidance(content.String()) {
 				current.body = content.String()
 				chunks = append(chunks, current)
 			}
@@ -81,11 +81,27 @@ func splitMarkdown(body, fallback string) []markdownChunk {
 		}
 		content.WriteString(line)
 	}
-	if strings.TrimSpace(content.String()) != "" {
+	if hasGuidance(content.String()) {
 		current.body = content.String()
 		chunks = append(chunks, current)
 	}
 	return chunks
+}
+
+// hasGuidance is false for whitespace and HTML comments alone: a generated-file marker above the H1 is not a section.
+func hasGuidance(text string) bool {
+	for {
+		open := strings.Index(text, "<!--")
+		if open < 0 {
+			break
+		}
+		end := strings.Index(text[open:], "-->")
+		if end < 0 {
+			break
+		}
+		text = text[:open] + text[open+end+3:]
+	}
+	return strings.TrimSpace(text) != ""
 }
 
 func markdownHeading(line string) (int, string) {
