@@ -13,6 +13,8 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/redact"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/store/vault"
 )
 
@@ -112,19 +114,20 @@ func (c *Cache) Do(ctx context.Context, login route.LoginID, slot Slot, mint Min
 		return token, nil
 	}
 	now := c.now()
-	if f, ok := entry.fails[slot.Bind]; ok && now.Before(f.retryAt) {
+	if f, ok := c.remembered(entry, login, slot.Bind); ok && now.Before(f.retryAt) {
 		return Token{}, fmt.Errorf("%w (cooling down after %d failures, retry in %s)",
 			f.err, f.count, f.retryAt.Sub(now).Round(time.Second))
 	}
 	token, err := mint(ctx)
 	if err != nil {
 		if ctx.Err() == nil { // a cancelled caller says nothing about the source
-			entry.fail(login, slot.Bind, err, c.now()) // from the failure, not the start: a slow mint must still wait
+			f := entry.fail(login, slot.Bind, err, c.now()) // from the failure, not the start: a slow mint must still wait
+			c.storeFail(login, slot.Bind, f)
 		}
 		return Token{}, err
 	}
 	slog.Info("auth: credential source ran", "login", login, "bind", bindLabel(slot.Bind))
-	delete(entry.fails, slot.Bind)
+	c.clearFail(entry, login, slot.Bind)
 	entry.set, entry.bind, entry.token = true, slot.Bind, token
 	c.notePersist(c.store(ctx, login, slot, token))
 	return token, nil
@@ -155,6 +158,9 @@ func (c *Cache) drop(ctx context.Context, login route.LoginID, clearFails bool, 
 	entry.set, entry.bind, entry.token = false, "", Token{}
 	if clearFails {
 		entry.fails = nil
+		if c.vault != nil {
+			c.saveFails(failMeta{Login: login})
+		}
 	}
 	if err := persisted(); err != nil {
 		return fmt.Errorf("auth: forget %s: %w", login, err)
@@ -177,7 +183,7 @@ func (c *Cache) ForgetLogin(ctx context.Context, login route.LoginID) error {
 }
 
 // fail remembers err for bind and schedules the next allowed run.
-func (e *cacheEntry) fail(login route.LoginID, bind string, err error, now time.Time) {
+func (e *cacheEntry) fail(login route.LoginID, bind string, err error, now time.Time) failure {
 	if e.fails == nil {
 		e.fails = map[string]failure{}
 	}
@@ -188,6 +194,92 @@ func (e *cacheEntry) fail(login route.LoginID, bind string, err error, now time.
 	e.fails[bind] = failure{err: err, count: count, retryAt: now.Add(wait)}
 	slog.Warn("auth: credential source failed, cooling down", "login", login, "bind", bindLabel(bind),
 		"failures", count, "retry_in", wait.Round(time.Second))
+	return e.fails[bind]
+}
+
+// failMeta is the cache-bucket document of a login's remembered failures, by bind label; it never holds a credential.
+type failMeta struct {
+	Schema int                `json:"schema"`
+	Login  route.LoginID      `json:"login"`
+	Binds  map[string]failRow `json:"binds"`
+}
+
+// failRow is one source's backoff; Error is scrubbed, one line, at most 200 runes.
+type failRow struct {
+	Count   int       `json:"count"`
+	RetryAt time.Time `json:"retry_at"`
+	Error   string    `json:"error"`
+}
+
+func failName(login route.LoginID) string { return "failure/" + string(login) }
+
+// loadFails reads the login's failure document; a missing or unreadable one is empty.
+func (c *Cache) loadFails(login route.LoginID) failMeta {
+	meta := failMeta{Schema: 1, Login: login}
+	if raw, ok, err := c.vault.GetCache(failName(login)); err == nil && ok {
+		_ = json.Unmarshal(raw, &meta)
+	}
+	if meta.Binds == nil {
+		meta.Binds = map[string]failRow{}
+	}
+	return meta
+}
+
+// saveFails writes the document, or removes it once no bind is left.
+func (c *Cache) saveFails(meta failMeta) {
+	var err error
+	if len(meta.Binds) == 0 {
+		if err = c.vault.DeleteCache(failName(meta.Login)); errors.Is(err, vault.ErrNotFound) {
+			err = nil
+		}
+	} else if raw, encErr := json.Marshal(meta); encErr == nil {
+		err = c.vault.SetCache(failName(meta.Login), raw)
+	}
+	if err != nil {
+		c.notePersist(fmt.Errorf("auth: persist failure backoff for %s: %w", meta.Login, err))
+	}
+}
+
+// remembered answers the bind's failure, taking the vault's copy when it ends later: another process wrote it.
+func (c *Cache) remembered(entry *cacheEntry, login route.LoginID, bind string) (failure, bool) {
+	f, ok := entry.fails[bind]
+	if c.vault == nil {
+		return f, ok
+	}
+	row, found := c.loadFails(login).Binds[bindLabel(bind)]
+	if !found || !row.RetryAt.After(f.retryAt) {
+		return f, ok
+	}
+	f = failure{err: errors.New(row.Error), count: row.Count, retryAt: row.RetryAt}
+	if entry.fails == nil {
+		entry.fails = map[string]failure{}
+	}
+	entry.fails[bind] = f
+	return f, true
+}
+
+// storeFail writes the failure beside the token metadata so a process started later waits out the same backoff.
+func (c *Cache) storeFail(login route.LoginID, bind string, f failure) {
+	if c.vault == nil {
+		return
+	}
+	meta := c.loadFails(login)
+	text := strings.Join(strings.Fields(redact.NewScrubber().String(f.err.Error())), " ")
+	meta.Binds[bindLabel(bind)] = failRow{Count: f.count, RetryAt: f.retryAt.UTC(), Error: textx.Truncate(text, 200)}
+	c.saveFails(meta)
+}
+
+// clearFail forgets the bind's failure in memory and in the vault after a success.
+func (c *Cache) clearFail(entry *cacheEntry, login route.LoginID, bind string) {
+	delete(entry.fails, bind)
+	if c.vault == nil {
+		return
+	}
+	meta := c.loadFails(login)
+	if _, ok := meta.Binds[bindLabel(bind)]; ok {
+		delete(meta.Binds, bindLabel(bind))
+		c.saveFails(meta)
+	}
 }
 
 // bindLabel keeps hashed binds (m2m inputs) out of logs; named binds are shown as they are.
