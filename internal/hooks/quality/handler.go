@@ -1,4 +1,4 @@
-// Package quality reports lint and plan filing findings after edits, formats at Stop and explains a grep exit 1.
+// Package quality reports lint and plan findings after edits and the plan backlog at session start; formats at Stop.
 package quality
 
 import (
@@ -63,7 +63,7 @@ func (h *handler) Name() string { return ModuleName }
 func (h *handler) Concurrent() bool { return true }
 
 func (h *handler) Events() []event.HookEvent {
-	return []event.HookEvent{event.PostToolUse, event.PostToolUseFailure, event.Stop}
+	return []event.HookEvent{event.SessionStart, event.PostToolUse, event.PostToolUseFailure, event.Stop}
 }
 
 // Budget lets the engine give the Stop formatter 10 s; 0 keeps the engine default.
@@ -80,6 +80,8 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		return allow, nil
 	}
 	switch in.Event {
+	case event.SessionStart:
+		return h.backlog(allow), nil
 	case event.PostToolUse:
 		return h.afterEdit(ctx, in, allow)
 	case event.PostToolUseFailure:

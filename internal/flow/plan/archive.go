@@ -47,6 +47,18 @@ func IsCompletelyTicked(src []byte) (int, bool) {
 }
 
 func countCheckboxes(raw string) (open, done int) {
+	eachCheckbox(raw, func(ticked bool, _ string) {
+		if ticked {
+			done++
+		} else {
+			open++
+		}
+	})
+	return open, done
+}
+
+// eachCheckbox visits every task checkbox outside a fenced block; line is the whole checkbox line.
+func eachCheckbox(raw string, visit func(ticked bool, line string)) {
 	marker := ""
 	for line := range strings.SplitSeq(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -60,17 +72,10 @@ func countCheckboxes(raw string) (open, done int) {
 			marker = m
 			continue
 		}
-		m := checkbox.FindStringSubmatch(line)
-		if len(m) == 0 {
-			continue
-		}
-		if strings.EqualFold(m[2], "x") {
-			done++
-		} else {
-			open++
+		if m := checkbox.FindStringSubmatch(line); len(m) > 0 {
+			visit(strings.EqualFold(m[2], "x"), trimmed)
 		}
 	}
-	return open, done
 }
 
 // ArchiveFile moves a plan file into <dir>/archive/<base>; a file already under archive/ is left in place.

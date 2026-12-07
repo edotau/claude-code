@@ -50,7 +50,7 @@ Run order is registration order in `cmd/harness-hook/wire.go`; a module runs onl
 | 2 | `guide` | UserPromptSubmit, PreToolUse | Adds matched instruction sections from `tools/instruction` |
 | 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact | Memory |
 | 4 | `spawn` | SubagentStart, SubagentStop, Stop | Adds dispatch context; reports hand-back format |
-| 5 | `quality` | PostToolUse, PostToolUseFailure, Stop | After an edit: lint and plan filing findings; format at Stop |
+| 5 | `quality` | SessionStart, PostToolUse, PostToolUseFailure, Stop | Plan backlog; lint and plan filing; format at Stop |
 | 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps and queued lanes |
 | 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output through `platform/redact` |
 
@@ -79,6 +79,9 @@ per edit (`{"schema":1,"path":...}`, written whole):
   bytes changed in a `systemMessage`. A file the session did not write is not touched; a row the deadline cut off or
   whose file cannot be read goes back for the next `Stop`, and a formatter's own failure is shown once. A claim older
   than 60 s is adopted; a row that cannot be decoded stays and is reported; an old `<session>.files` list is moved in.
+- At `SessionStart` it archives every plan whose tasks are all ticked (`plan.ArchiveCompleted`) and reports the
+  backlog (`plan.Backlog`): open tasks and active plans as a `systemMessage`, and the five oldest plans with their
+  next open task as context, with the `plan tick` forms that close a task. It reports and never holds a session.
 - On `PostToolUseFailure` of a Bash call whose error starts `Exit code 1` and whose last stage is `grep`, `rg` or
   `git grep`, it adds the note that exit 1 means no match.
 - A missing `gofmt` or `mdsmith` is reported once per session and changes nothing.

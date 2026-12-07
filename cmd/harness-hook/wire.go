@@ -55,7 +55,9 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 			remember.New(remember.Options{StateDir: stateDir}),
 			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 		}
-	case event.SessionStart, event.PreCompact:
+	case event.SessionStart:
+		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir}), quality.New(quality.Options{StateDir: stateDir})}
+	case event.PreCompact:
 		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir})}
 	case event.SubagentStart:
 		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir}), spawn.New(spawn.Options{})}
