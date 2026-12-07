@@ -338,7 +338,7 @@ flowchart TB
   L_cli -->|3| L_observe
   L_cli -->|11| L_store
   L_cli -->|72| L_core
-  L_cli -->|75| L_platform
+  L_cli -->|76| L_platform
   L_ops -->|2| L_flow
   L_ops -->|1| L_dispatch
   L_ops -->|10| L_tools
