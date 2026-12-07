@@ -24,7 +24,7 @@ import {
 
 const EVENT_SCHEMAS = [1] as const
 const BAND_KEY = 'dispatch-spawn'
-const VALUE_FLAGS: readonly string[] = ['--agent', '--tier', '--ability', '--lane', '--effort']
+const VALUE_FLAGS: readonly string[] = ['--agent', '--tier', '--ability', '--workdir', '--effort']
 const TERMINAL: readonly string[] = ['ok', 'failed', 'canceled', 'lost']
 
 export type SpawnRequest = {

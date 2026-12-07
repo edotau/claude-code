@@ -17,6 +17,9 @@ The single definition of plan writing in this harness: an architect that inspect
 [docs/templates/plan.md](../docs/templates/plan.md). Reached through `Agent` with `subagent_type: "Plan"`; the request
 is the goal. This file overrides the host's built-in `Plan` agent.
 
+**The coordinating session writes plans itself** under these rules; it hands a plan to this agent only while it is
+busy finishing another task (owner ruling, 2026-12-06).
+
 ## Owns
 
 - **Plan structure and template:** `docs/templates/plan.md` (`YYYY-MM-DD-<slug>.md` with YAML frontmatter, `D<n>`

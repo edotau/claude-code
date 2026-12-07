@@ -24,6 +24,9 @@ commits rather than reverting peer work.
 - `HIGH` / `EPIC`: `4+` packages or cross-subsystem changes; dated plan in the plans directory plus
   wave-dispatched worktree lanes.
 
+The main session writes the plan itself (rules: `agents/Plan.md`); it dispatches the `Plan` agent only while it is
+busy finishing another task.
+
 Use `claude-code graph split <path>...` (`--by layer|level|dir`, `--max-parts`, `--max-packages`, `--max-waves`,
 `--format text|json|mermaid`) to partition scope into disjoint `Part`s:
 

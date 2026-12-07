@@ -28,8 +28,9 @@ allowed-tools: Bash(claude-code review *), Bash(claude-code graph *), Bash(rtk g
 Thin launcher for `skills/evaluate-code/SKILL.md` (`rules/quality.md` -> Completion).
 
 - If `$ARGUMENTS` is `help`, print the usage block above and stop.
-- Otherwise run `claude-code review run` with the forwarded flags (defaulting to single-pass static pre-pass +
-  parallel other-family LLM review + deduped/capped triage).
+- Otherwise run `claude-code review run` with the forwarded flags, never `--fix`: that flag is this command's own
+  and `review run` does not take it (defaulting to single-pass static pre-pass + parallel other-family LLM review +
+  deduped/capped triage).
 - If `--fix` is set and open findings remain, fix them in one batch, record resolutions with
   `claude-code review settle <patch-id> <finding-id> --resolution <res> --reason <why>`, and run one `--final` pass.
 - Report the verdict (`SHIP`, `FIX REQUIRED`, or `BLOCK`), open findings with `file:line` citations, and the stamped

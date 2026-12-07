@@ -77,7 +77,7 @@ for live logs.
 | Leaf | Role |
 | --- | --- |
 | `claude` | General-purpose worker (`agents/claude.md`), used in place of the host's `general-purpose` type. |
-| `Plan` | Design in the `docs/templates/plan.md` shape with YAML task blocks (`agents/Plan.md`). |
+| `Plan` | Plan in the `docs/templates/plan.md` shape (`agents/Plan.md`); only while the main session is busy. |
 | `Implementer` | Writes owned files in one lane; build, vet, `graph check` and a live check: `copilot`, `opencode`. |
 | `Researcher` | Read-only scout: symbols, call graphs, layer boundaries and prior art, cited: `gemini`. |
 | `Reviewer` | Fresh-context review of a diff or plan; `SHIP`, `FIX REQUIRED` or `BLOCK`: `codex`. |
