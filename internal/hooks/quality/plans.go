@@ -2,6 +2,7 @@ package quality
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -119,6 +120,10 @@ func (h *handler) backlog(allow event.HookDecision) event.HookDecision {
 	}
 	for _, entry := range archived {
 		notes = append(notes, "Plan archived (all tasks complete): "+entry.To)
+		if cited := h.citing(filepath.Base(entry.From)); len(cited) > 0 {
+			notes = append(notes, "It is still cited at its old path by "+strings.Join(cited, ", ")+
+				"; repoint those to "+plan.ArchiveDirName+"/"+filepath.Base(entry.To)+".")
+		}
 	}
 	rows, err := plan.Backlog(h.plans.Plans)
 	if err != nil || len(rows) == 0 {
@@ -149,4 +154,23 @@ func withNotes(allow event.HookDecision, notes []string, summary string) event.H
 	}
 	allow.Action, allow.AdditionalContext, allow.SystemMessage = event.ActionContext, strings.Join(notes, "\n"), summary
 	return allow
+}
+
+// citing lists the root anchors, rules and reference docs that name a plan file; the plans directory repoints itself.
+func (h *handler) citing(name string) []string {
+	var out []string
+	for _, pattern := range []string{"*.md", "rules/*.md", "docs/reference/*.md", "agents/*.md"} {
+		files, err := filepath.Glob(filepath.Join(h.root, pattern))
+		if err != nil {
+			continue // a malformed pattern is a programming error; the note only loses that folder
+		}
+		for _, file := range files {
+			if raw, err := os.ReadFile(file); err == nil && strings.Contains(string(raw), name) {
+				if rel, err := filepath.Rel(h.root, file); err == nil {
+					out = append(out, rel)
+				}
+			}
+		}
+	}
+	return out
 }

@@ -9,7 +9,7 @@ paths:
 # Hooks (`.hookd`)
 
 One hook binary, `.hookd` (`cmd/harness-hook`), runs every hook module for one agent hook event. Design:
-`plans/claude-code/2026-12-04-schema-memory-hooks.md`.
+`plans/claude-code/archive/2026-12-04-schema-memory-hooks.md`.
 
 ## Contract
 
