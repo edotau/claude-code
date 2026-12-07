@@ -15,13 +15,14 @@ One hook binary, `.hookd` (`cmd/harness-hook`), runs every hook module for one a
 
 - **Invocation:** `.hookd <Event>` with the agent's hook payload as JSON on stdin.
 - **Listing:** `.hookd --events` prints every event some module declares, one per line: today `SessionStart`,
-  `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SubagentStart`, `SubagentStop`, `PreCompact`, `Stop`.
+  `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SubagentStart`, `SubagentStop`,
+  `PreCompact`, `Stop`.
 - **Registration:** `claude-code install` seeds a new `settings.json` with one `.hookd <Event>` entry per listed
   event; an existing `settings.json` is never rewritten, so add new events there by hand
   (`rules/settings-management.md`).
 - **Always exits 0.** A malformed payload, a module error, a panic or a module past its deadline (500 ms each,
-  `engine.DefaultTimeout`) is skipped, written to stderr as `.hookd: hook <module>: <error>` and recorded in
-  telemetry; the remaining modules still run.
+  `engine.DefaultTimeout`, or the module's own `Budget(event)` when above zero) is skipped, written to stderr as
+  `.hookd: hook <module>: <error>` and recorded in telemetry; the remaining modules still run.
 - **One JSON document on stdout**, written once at the end. A run with no effect prints `{}`.
 - **Hooks never block.** There is no `safety` module, and the reply has no `permissionDecision` field. A module
   returns one of four actions: `allow`, `rewrite`, `context`, `notify` (`internal/core/event`).
@@ -35,13 +36,14 @@ Run order is registration order in `cmd/harness-hook/wire.go`; a module runs onl
 
 | # | Module | Events | Effect |
 | --- | --- | --- | --- |
-| 1 | `rewrite` | PreToolUse | Rewrites Bash commands through `tools/shellwrap` (`rules/rtk.md`) |
+| 1 | `rewrite` | PreToolUse | Rewrites Bash commands through `tools/shellwrap` (`rules/rtk.md`); raises `timeout` |
 | 2 | `guide` | UserPromptSubmit, PreToolUse | Adds matched instruction sections from `tools/instruction` |
 | 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact | Memory |
 | 4 | `spawn` | SubagentStart, SubagentStop, Stop | Adds dispatch context; reports hand-back format |
 | 5 | `filing` | PostToolUse | Reports plan naming and index findings after Write or Edit |
-| 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps and queued lanes |
-| 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output through `platform/redact` |
+| 6 | `quality` | PostToolUse, PostToolUseFailure, Stop | Lint report after an edit, format at Stop, grep exit note |
+| 7 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps and queued lanes |
+| 8 | `mask` | PostToolUse, Stop | Masks secrets in tool output through `platform/redact` |
 
 `remember` injects the memory index and recall, reindexes, captures and meditates (`rules/persistent-memory.md`).
 On `PreCompact` it also writes `memory/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the session's
@@ -51,13 +53,28 @@ that session names the file. At `SubagentStart`, `spawn` shows the leaf the hand
 `last_assistant_message` or, when the report went through the `SubagentHandback` tool, the subagent's own transcript
 (`agent_transcript_path`); that event has no context channel, so its advisory is shown as a `systemMessage`.
 
+`rewrite` also sets the Bash `timeout` for a foreground `claude-code agents dispatch|wait --timeout D` call to
+`min(sum of D + 10 s, 10 min)` when the call's own value is lower. A background call is left alone; under
+`permission_mode: auto` the input is not changed and the value is given as context.
+
+`quality` (`internal/hooks/quality`) keeps the files a session wrote in `state/quality/<session>.files`:
+
+- After `Write`, `Edit` or `MultiEdit` it reports, in at most 10 lines, `gofmt -l` for a `.go` file and the `mdsmith`
+  findings for a `.md` file under a `.mdsmith.yml`. It never formats after an edit: that would change the file under
+  the next `Edit`.
+- At `Stop` (deadline 10 s) it runs `gofmt -w` or `mdsmith fix` on the listed files that still exist, empties the
+  list and names the files whose bytes changed in a `systemMessage`. A file the session did not write is not touched.
+- On `PostToolUseFailure` of a Bash call whose error starts `Exit code 1` and whose last stage is `grep`, `rg` or
+  `git grep`, it adds the note that exit 1 means no match.
+- A missing `gofmt` or `mdsmith` is reported once per session and changes nothing.
+
 ## How results combine (`internal/hooks/engine`)
 
 - Each module sees the tool input as rewritten by the modules before it; on a shared key the later module wins.
 - Context text from all modules shares one 8192-byte budget (`DefaultPromptBudgetBytes`); earlier modules keep their
   bytes and later text is cut on a rune boundary.
 - `updatedInput` is emitted only on PreToolUse, `updatedToolOutput` only on PostToolUse, and `hookSpecificOutput` only
-  for SessionStart, UserPromptSubmit, PreToolUse, PostToolUse and SubagentStart.
+  for SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure and SubagentStart.
 
 ## Authoring a module
 
