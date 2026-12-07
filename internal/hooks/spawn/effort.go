@@ -74,30 +74,43 @@ func lastMessage(raw []byte) string {
 	return ""
 }
 
-// schemaIssue checks the last JSON object of a hand-back against subagents.Handback: ok, absent, or what is wrong.
+// schemaIssue checks a hand-back's final JSON object against subagents.Handback: ok, absent, or what is wrong.
 func schemaIssue(message string) string {
+	object, found := finalObject(message)
+	if !found {
+		return "absent"
+	}
+	strict := json.NewDecoder(strings.NewReader(object))
+	strict.DisallowUnknownFields()
+	var hb subagents.Handback
+	if err := strict.Decode(&hb); err != nil {
+		return strings.TrimPrefix(err.Error(), "json: ")
+	}
+	if !hb.Status.IsValid() {
+		return fmt.Sprintf("status %q is not DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED", hb.Status)
+	}
+	return "ok"
+}
+
+// finalObject returns the outermost JSON object that nothing but a fence or the footer follows.
+func finalObject(message string) (string, bool) {
 	lines := strings.Split(message, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if !strings.HasPrefix(strings.TrimSpace(lines[i]), "{") {
+	for i, line := range lines { // forward, so a pretty-printed object's own nested lines are never the start
+		if !strings.HasPrefix(strings.TrimSpace(line), "{") {
 			continue
 		}
-		object := strings.Join(lines[i:], "\n")
+		rest := strings.Join(lines[i:], "\n")
+		dec := json.NewDecoder(strings.NewReader(rest))
 		var any map[string]json.RawMessage
-		if json.NewDecoder(strings.NewReader(object)).Decode(&any) != nil {
-			continue // not the start of an object; an earlier line may be
+		if dec.Decode(&any) != nil {
+			continue
 		}
-		strict := json.NewDecoder(strings.NewReader(object))
-		strict.DisallowUnknownFields()
-		var hb subagents.Handback
-		if err := strict.Decode(&hb); err != nil {
-			return strings.TrimPrefix(err.Error(), "json: ")
+		end := int(dec.InputOffset())
+		if !strings.Contains(rest[end:], "{") { // a later object means this one was only quoted in the prose
+			return rest[:end], true
 		}
-		if !hb.Status.IsValid() {
-			return fmt.Sprintf("status %q is not DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED", hb.Status)
-		}
-		return "ok"
 	}
-	return "absent"
+	return "", false
 }
 
 func footerIssue(message string) string {
