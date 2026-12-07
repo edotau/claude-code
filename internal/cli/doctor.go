@@ -54,6 +54,7 @@ var doctorAreas = []helpRow{
 	{"agent", "agent CLIs on PATH, their versions and vault agent records"},
 	{"git", "current branch, linked worktrees and stale lane branches"},
 	{"hooks", "settings.json hook entries against the hook binary, a probe of each event, errors and timings"},
+	{"live", "one small dispatch per agent and provider pair that has a route; the one check that starts work"},
 	{"mcp", "Claude Code and Desktop MCP server names and transports"},
 	{"prompts", "skills, rules/manifest.json and agents, commands, rules docs"},
 	{"proxy", "recorded proxy daemon, its /healthz answer and mask.sock"},
@@ -74,7 +75,8 @@ func doctorSpec() subVerbSpec {
 		notes: []string{
 			"With no argument the default checks run; an area, check or group name runs",
 			"only those (for example: doctor hooks, doctor paths vault, doctor network).",
-			"Every check only reads: nothing is fixed, written or started.",
+			"Every check only reads: nothing is fixed, written or started. The one exception is",
+			"live, which starts one small dispatch per route and is never part of bare doctor.",
 		},
 		fallback: runDoctorChecks,
 		bare:     true,
@@ -120,7 +122,7 @@ func runDoctorChecks(ctx context.Context, args []string, streams IO) int {
 			return ExitUsage
 		}
 	}
-	out := doctorOutput{Report: doctor.Run(ctx, selected, *timeout)}
+	out := doctorOutput{Report: doctor.Run(ctx, selected, checkTimeout(fs, pos, *timeout))}
 	if slices.Contains(pos, "hooks") {
 		stats, err := collectHookStats(observeFiles("telemetry"))
 		if err != nil {
@@ -129,6 +131,16 @@ func runDoctorChecks(ctx context.Context, args []string, streams IO) int {
 		out.Telemetry = &stats
 	}
 	return writeDoctorOutput(streams, out, *format)
+}
+
+// checkTimeout gives the live matrix its own limit unless --timeout was passed: its dispatches outlast 5 s.
+func checkTimeout(fs *flag.FlagSet, pos []string, given time.Duration) time.Duration {
+	explicit := false
+	fs.Visit(func(f *flag.Flag) { explicit = explicit || f.Name == "timeout" })
+	if !explicit && slices.Contains(pos, "live") {
+		return liveTimeout
+	}
+	return given
 }
 
 // doctorOutput is the check report; the hooks area adds its timing table, which is not a pass or fail row.
@@ -211,6 +223,7 @@ func doctorAreaChecks(opts doctor.Options) []doctor.Check {
 		doctor.HookWiring(filepath.Join(opts.ConfigDir, "settings.json"), userHome()),
 		doctor.HookProbe(filepath.Join(opts.ConfigDir, "settings.json"), userHome()),
 		doctor.NewCheck("hook-errors", "hooks", checkHookErrors),
+		doctor.NewCheck("live", "live", checkLive),
 		doctor.MCP(doctorMCPSources(opts), opts.RepoRoot),
 		doctor.Repository(opts.RepoRoot),
 		doctor.Secrets(vaultPath, opts.ConfigDir),
