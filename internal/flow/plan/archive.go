@@ -1,12 +1,14 @@
 package plan
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
 // ArchiveDirName is the subdirectory under a plans root holding completely ticked-off plans.
@@ -89,7 +91,25 @@ func ArchiveFile(path string) (string, error) {
 	if err := os.Rename(clean, dest); err != nil {
 		return "", fmt.Errorf("archive plan %q: %w", clean, err)
 	}
-	return dest, nil
+	return dest, repointIndex(dir, filepath.Base(clean), filepath.Join(ArchiveDirName, filepath.Base(dest)))
+}
+
+// repointIndex rewrites the README row of an archived plan, so the index never lists a file that has moved.
+func repointIndex(dir, name, archived string) error {
+	index := filepath.Join(dir, "README.md")
+	raw, err := os.ReadFile(index)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read plan index: %w", err)
+	}
+	archived = filepath.ToSlash(archived)
+	next := strings.ReplaceAll(string(raw), "["+name+"]("+name+")", "["+archived+"]("+archived+")")
+	if next == string(raw) {
+		return nil
+	}
+	return fsx.WriteAtomic(index, []byte(next), 0o644)
 }
 
 // ArchiveSingle checks one plan file and archives it (or computes its archive destination on dry-run).
