@@ -41,9 +41,9 @@ func (h *handler) dispatchContext(ctx context.Context, in event.HookInput) strin
 func (h *handler) handback(ctx context.Context, in event.HookInput) string {
 	message := lastMessage(in.Raw)
 	issue := footerIssue(message)
-	schema := "absent"
+	schema, detail := "absent", ""
 	if in.Event == event.SubagentStop { // a session's own Stop is not a hand-back
-		schema = schemaIssue(message)
+		schema, detail = schemaIssue(message)
 	}
 	// Log shape, not answer text: handbacks may contain private task material.
 	h.logger.InfoContext(ctx, "spawn handback summary", "event", in.Event, "session", in.SessionID,
@@ -53,7 +53,7 @@ func (h *handler) handback(ctx context.Context, in event.HookInput) string {
 	}
 	if issue == "ok" {
 		return fmt.Sprintf("Handback advisory: the JSON object does not match the Handback schema (%s). "+
-			"This does not prevent stopping.", schema)
+			"This does not prevent stopping.", detail)
 	}
 	return fmt.Sprintf("Handback advisory: %s. End with exactly one nonempty UNFIXED: line "+
 		"(%s when nothing remains). This does not prevent stopping.", issue, (subagents.Handback{}).Footer())
@@ -74,22 +74,23 @@ func lastMessage(raw []byte) string {
 	return ""
 }
 
-// schemaIssue checks a hand-back's final JSON object against subagents.Handback: ok, absent, or what is wrong.
-func schemaIssue(message string) string {
+// schemaIssue checks a hand-back's final JSON object against subagents.Handback. The code is a closed word that is
+// safe to log; the detail quotes the reply and goes only into the advisory.
+func schemaIssue(message string) (code, detail string) {
 	object, found := finalObject(message)
 	if !found {
-		return "absent"
+		return "absent", ""
 	}
 	strict := json.NewDecoder(strings.NewReader(object))
 	strict.DisallowUnknownFields()
 	var hb subagents.Handback
 	if err := strict.Decode(&hb); err != nil {
-		return strings.TrimPrefix(err.Error(), "json: ")
+		return "bad_field", strings.TrimPrefix(err.Error(), "json: ")
 	}
 	if !hb.Status.IsValid() {
-		return fmt.Sprintf("status %q is not DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED", hb.Status)
+		return "bad_status", fmt.Sprintf("status %q is not DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED", hb.Status)
 	}
-	return "ok"
+	return "ok", ""
 }
 
 // finalObject is the JSON object a hand-back ends with: only the footer line and a code fence may follow it.
