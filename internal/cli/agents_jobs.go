@@ -282,8 +282,8 @@ func renderDispatchResult(streams IO, res dispatchResult, format string) int {
 		}
 		return code
 	}
-	fmt.Fprintln(streams.Out, truncate80(fmt.Sprintf("dispatch: %s  status: %s  agent: %s  model: %s",
-		d.ID, d.Status, d.Route.Agent, d.Route.Model), 80))
+	fmt.Fprintln(streams.Out, truncate80(fmt.Sprintf("dispatch: %s  status: %s  agent: %s  model: %s%s",
+		d.ID, d.Status, d.Route.Agent, d.Route.Model, exposureNote(d.Route)), 120))
 	if d.Error != "" {
 		writeLine(streams.Out, textx.WrapIndent(fmt.Sprintf("error (%s): %s", d.ErrorKind, d.Error), 80, 2))
 	}

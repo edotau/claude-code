@@ -145,6 +145,23 @@ func (idx *Index) opView(ctx context.Context, q graph.Query, res *graph.Result) 
 	return nil
 }
 
+// opStats adds the per-layer line counts, from the layer view with tests counted, when a rule file exists.
+func (idx *Index) opStats(ctx context.Context, q graph.Query, res *graph.Result) error {
+	if _, ok, err := idx.rules(q.Rules); err != nil || !ok {
+		return err
+	}
+	vq := q
+	vq.Tests, vq.Level, vq.Targets = true, string(graph.ViewLayer), nil
+	if err := idx.opView(ctx, vq, res); err != nil {
+		return err
+	}
+	res.PkgEdges = nil
+	if res.View != nil {
+		res.View.Edges = nil
+	}
+	return nil
+}
+
 // scopeView limits a view to the targeted packages, their files and the edges between them; no targets keeps all.
 func scopeView(scan extract.ImportScan, targets []string) ([]graph.Node, []graph.Node, []graph.PkgEdge) {
 	if len(targets) == 0 {

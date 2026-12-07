@@ -137,13 +137,12 @@ func invalidCell(cell CellSpec, login route.LoginID) string {
 	return ""
 }
 
-// loginBlocked rejects logins whose observed health condemns the credential; unknown or absent health stays in.
+// loginBlocked rejects logins whose recent health condemns the credential; unknown, absent or stale health stays in.
 func loginBlocked(st reach.LoginState, known bool, now time.Time) string {
 	if !known {
 		return ""
 	}
-	switch st.Health {
-	case reach.HealthNeedsLogin, reach.HealthExpired, reach.HealthError, reach.HealthUnconfigured:
+	if st.Condemns(now) || st.Health == reach.HealthUnconfigured {
 		return "login " + string(st.Health)
 	}
 	if !st.ExpiresAt.IsZero() && !now.Before(st.ExpiresAt) {

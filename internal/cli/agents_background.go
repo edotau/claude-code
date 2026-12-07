@@ -15,6 +15,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -240,4 +241,12 @@ func startDispatchStream(
 		return errors.Join(writeErr, enc.Encode(dispatchStreamLine{Schema: 1, Type: "result", ID: res.Record.ID,
 			Status: c.Status, Error: c.Error, Dispatch: &res.Record}))
 	}
+}
+
+// exposureNote labels a route whose child can read the upstream credential; proxy and none add nothing.
+func exposureNote(r route.Resolved) string {
+	if r.Exposure != string(reach.ExposureRealCredential) {
+		return ""
+	}
+	return "  exposure: " + r.Exposure
 }

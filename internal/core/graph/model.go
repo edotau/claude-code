@@ -78,7 +78,9 @@ type Group struct {
 	Packages int    `json:"packages"`
 	Files    int    `json:"files"`
 	Lines    int    `json:"lines"`
-	Built    bool   `json:"built"`
+	// TestLines is the part of Lines that sits in _test.go files.
+	TestLines int  `json:"test_lines,omitempty"`
+	Built     bool `json:"built"`
 }
 
 // GroupEdge is a roll-up edge between two groups; Violation is empty when allowed.

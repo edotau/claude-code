@@ -40,11 +40,12 @@ func writeLine(w io.Writer, s string) {
 func formatSyncText(w io.Writer, res SyncResult) {
 	fmt.Fprintf(w, "parsed: %d  deleted: %d  retyped: %d  pruned_dbs: %d\n",
 		res.ParsedFiles, res.DeletedFiles, res.RetypedPackages, res.PrunedDBs)
-	formatStatsText(w, res.Snapshot, false)
+	formatStatsText(w, graph.Result{Snapshot: res.Snapshot}, false)
 	formatNotes(w, res.Notes)
 }
 
-func formatStatsText(w io.Writer, s graph.Snapshot, showLangs bool) {
+func formatStatsText(w io.Writer, r graph.Result, showLangs bool) {
+	s := r.Snapshot
 	if s.Root != "" {
 		fmt.Fprintf(w, "root: %s\n", s.Root)
 	}
@@ -72,10 +73,25 @@ func formatStatsText(w io.Writer, s graph.Snapshot, showLangs bool) {
 			fmt.Fprintf(w, "  %-12s %d\n", l, s.Langs[graph.Lang(l)])
 		}
 	}
+	formatLayerLines(w, r.View)
+}
+
+// formatLayerLines prints Go lines per layer, non-test beside test, in layers.toml order.
+func formatLayerLines(w io.Writer, v *graph.View) {
+	if v == nil || len(v.Groups) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "lines per layer (current tree):")
+	var code, tests int
+	for _, g := range v.Groups {
+		fmt.Fprintf(w, "  %-12s %7d code  %7d test\n", g.Name, g.Lines-g.TestLines, g.TestLines)
+		code, tests = code+g.Lines-g.TestLines, tests+g.TestLines
+	}
+	fmt.Fprintf(w, "  %-12s %7d code  %7d test\n", "total", code, tests)
 }
 
 var resultTextFormatters = map[graph.Op]func(io.Writer, graph.Result){
-	graph.OpStats:        func(w io.Writer, r graph.Result) { formatStatsText(w, r.Snapshot, len(r.Snapshot.Langs) > 0) },
+	graph.OpStats:        func(w io.Writer, r graph.Result) { formatStatsText(w, r, len(r.Snapshot.Langs) > 0) },
 	graph.OpSymbol:       func(w io.Writer, r graph.Result) { formatNodesText(w, r.Nodes) },
 	graph.OpCallers:      formatNeighbourText,
 	graph.OpCallees:      formatNeighbourText,

@@ -165,6 +165,9 @@ func (b *viewBuilder) countFiles(files []graph.Node) {
 		}
 		b.groups[name].group.Files++
 		b.groups[name].group.Lines += f.Lines
+		if f.IsTest {
+			b.groups[name].group.TestLines += f.Lines
+		}
 	}
 }
 

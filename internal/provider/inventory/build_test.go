@@ -15,7 +15,7 @@ func TestBuildAndNearestModels(t *testing.T) {
 	badLogin := route.ProviderAnthropic.Login("old")
 	logins := map[route.LoginID]reach.LoginState{
 		okLogin:  {Login: okLogin, Provider: route.ProviderDatabricks, Profile: "acct", Health: reach.HealthOK},
-		badLogin: {Login: badLogin, Provider: route.ProviderAnthropic, Profile: "old", Health: reach.HealthExpired},
+		badLogin: {Login: badLogin, Provider: route.ProviderAnthropic, Profile: "old", Health: reach.HealthExpired, UpdatedAt: now},
 	}
 	served := map[route.LoginID][]reach.ServedModel{
 		okLogin: {
