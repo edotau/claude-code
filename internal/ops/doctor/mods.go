@@ -1,0 +1,102 @@
+package doctor
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// modsTimeout bounds each external check so doctor never hangs on a type checker or a plugin validator.
+const modsTimeout = 90 * time.Second
+
+// Mods checks that <config dir>/mods is a loadable Claude Code plugin and that every mod in it is wired in.
+func Mods(configDir string) Check {
+	dir := filepath.Join(configDir, "mods")
+	return NewCheck("mods", "install", func(ctx context.Context) []Finding {
+		if _, err := os.Stat(dir); err != nil {
+			return []Finding{finding(StatusSkip, "no mods folder: "+dir, "", "")}
+		}
+		out := []Finding{modsManifest(dir)}
+		out = append(out, modsWired(dir)...)
+		out = append(out, modsTool(ctx, dir, "tsc", []string{"-p", dir}, ""))
+		return append(out, modsTool(ctx, dir, "claude", []string{"plugin", "validate", dir}, "Validating hooks"))
+	})
+}
+
+func modsManifest(dir string) Finding {
+	path := filepath.Join(dir, ".claude-plugin", "plugin.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return finding(StatusFail, "plugin manifest missing: Claude Code cannot load the mods", err.Error(), "")
+	}
+	var manifest struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil || manifest.Name == "" {
+		return finding(StatusFail, "plugin manifest unreadable or unnamed: "+path, "", "")
+	}
+	return finding(StatusOK, "plugin manifest: "+manifest.Name, "", "")
+}
+
+// modsWired reports a mod folder the hooks module does not import: it exists but no session would load it.
+func modsWired(dir string) []Finding {
+	module := filepath.Join(dir, "hooks", "register.tsx")
+	src, err := os.ReadFile(module)
+	if err != nil {
+		return []Finding{finding(StatusFail, "hooks module missing: "+module, err.Error(), "")}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return []Finding{finding(StatusFail, "mods folder unreadable", err.Error(), "")}
+	}
+	var out []Finding
+	for _, e := range entries {
+		if _, err := os.Stat(filepath.Join(dir, e.Name(), "index.ts")); err != nil {
+			continue // not a mod: shared code, hooks, types
+		}
+		status, summary := StatusOK, "mod loaded by the plugin: "+e.Name()
+		if !strings.Contains(string(src), "'../"+e.Name()+"/index'") {
+			status, summary = StatusWarn, "mod not imported by hooks/register.tsx, so no session loads it: "+e.Name()
+		}
+		out = append(out, finding(status, summary, "", ""))
+	}
+	return out
+}
+
+// modsTool runs one external checker; after is the heading its own findings start under ("" means all output).
+func modsTool(ctx context.Context, dir, name string, args []string, after string) Finding {
+	bin, err := exec.LookPath(name)
+	if err != nil {
+		return finding(StatusSkip, name+" not installed; check not run", "", "")
+	}
+	ctx, cancel := context.WithTimeout(ctx, modsTimeout)
+	defer cancel()
+	res, err := proc.Run(ctx, proc.Spec{Dir: dir, Name: bin, Args: args})
+	text := string(res.Stdout) + string(res.Stderr)
+	if after != "" {
+		_, text, _ = strings.Cut(text, after)
+		text, _, _ = strings.Cut(text, "Plugin directory checks") // the submission notes below are not load errors
+	}
+	label := name + " " + strings.Join(args[:len(args)-1], " ")
+	if bad := firstBad(text, after == ""); bad != "" || (after == "" && (err != nil || res.ExitCode != 0)) {
+		return finding(StatusFail, label+" reports a problem", bad, "")
+	}
+	return finding(StatusOK, label+": clean", "", "")
+}
+
+// firstBad is the first line that marks a problem: a ✘ row, or with anyLine the first non-blank line at all.
+func firstBad(text string, anyLine bool) string {
+	for line := range strings.SplitSeq(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && (anyLine || strings.Contains(line, "✘")) {
+			return line
+		}
+	}
+	return ""
+}
