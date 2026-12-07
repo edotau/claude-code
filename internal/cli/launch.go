@@ -148,10 +148,10 @@ func runClaudeLauncher(ctx context.Context, args []string, streams IO) int {
 	return runLaunch(ctx, "claude", route.AgentClaude, lf, streams)
 }
 
-// offerMods adds <config dir>/mods to an interactive session's plugin folders; a caller's own value is kept.
-// args are the vendor CLI's own: there -p is print, while the launcher's -p (a profile) is already parsed away.
-func offerMods(args []string) {
-	if os.Getenv(paths.PluginDirsEnv) != "" || slices.Contains(args, "-p") || slices.Contains(args, "--print") {
+// offerMods adds <config dir>/mods to every Claude launch's plugin folders; a caller's own value is kept.
+// A print run gets it too: the hooks module itself starts no mod in a session that is not interactive.
+func offerMods() {
+	if os.Getenv(paths.PluginDirsEnv) != "" {
 		return
 	}
 	dir := filepath.Join(paths.ConfigDir(), "mods")
@@ -358,7 +358,7 @@ func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchF
 		return failRuntime(streams, verb, err)
 	}
 	if agent == route.AgentClaude {
-		offerMods(lf.rest) // every Claude launch passes here: the shim and the anthropic, claude and databricks verbs
+		offerMods() // every Claude launch passes here: the shim and the anthropic, claude and databricks verbs
 	}
 	plan, err := launch.Build(target, access, os.Environ())
 	if err != nil {
