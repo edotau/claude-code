@@ -225,10 +225,25 @@ func (p *planner) validateRequestedModel() error {
 	if where := p.servedElsewhere(); where != "" {
 		err = fmt.Errorf("%w; served on %s", err, where)
 	}
+	if task := p.notChatTask(); task != "" {
+		err = fmt.Errorf("%w; it is listed with task %q, which is not a chat endpoint", err, task)
+	}
 	p.plan.Skipped = append(p.plan.Skipped, route.SkipReason{
 		Agent: p.ask.Agent, Gate: "unserved", Reason: err.Error(),
 	})
 	return err
+}
+
+// notChatTask is the listing's task for the requested model when a listing says it is not a chat endpoint.
+func (p *planner) notChatTask() string {
+	for _, listing := range p.in.Inventory.Served {
+		for _, m := range listing {
+			if !m.Chat() && servedMatches(route.ProviderDatabricks, m.ID, p.ask.Model) { // also matches the bare id
+				return m.Task
+			}
+		}
+	}
+	return ""
 }
 
 // servedElsewhere names the inventory routes outside the requested scope that hold the model; it is diagnostic only.
