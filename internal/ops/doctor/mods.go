@@ -99,7 +99,9 @@ func modImported(src []byte, name string) bool {
 	re := regexp.MustCompile(`(?m)^\s*import\s*(?:([^'";]*?)\s*from\s*)?` + target)
 	for _, m := range re.FindAllStringSubmatch(code, -1) {
 		// `import type X` and `import type {X}` are erased; `import type from` is a default import named type.
-		if words := strings.Fields(m[1]); len(words) == 0 || !(words[0] == "type" && len(words) > 1 || strings.HasPrefix(words[0], "type{")) {
+		words := strings.Fields(m[1])
+		typeOnly := (len(words) > 1 && words[0] == "type") || (len(words) > 0 && strings.HasPrefix(words[0], "type{"))
+		if !typeOnly {
 			return true
 		}
 	}
