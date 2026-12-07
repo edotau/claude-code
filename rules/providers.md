@@ -47,12 +47,15 @@ measured against the serving endpoint.
 | `budget` | `enabled` with `budget_tokens`, `disabled` | `adaptive` |
 | `adaptive` | `adaptive`, `disabled` | a token budget |
 | `adaptive_only` | `adaptive`, or no `thinking` field | a token budget, `disabled` |
+| `level` | gemini wire: `thinkingLevel` (`LOW`, `MEDIUM`, `HIGH`) | any `thinkingBudget` |
 
 The proxy fits each Anthropic-wire request to the hop's model (`ladder.Config.Thinking`,
 `anthropic.Codec.FitThinking`): under an adaptive mode `enabled` becomes `adaptive` and the budget is recorded as a
 dropped `thinking.budget_tokens`; under `adaptive_only` a `disabled` field is left out. The Pi pool sets
 `compat.forceAdaptiveThinking` for the same models, so `--effort` reaches the model as `output_config.effort`. A model
-with no mode is relayed unchanged.
+with no mode is relayed unchanged. Under `level` the gemini codec (`gemini.Codec.FitThinking`) replaces a
+`thinkingBudget` with a `thinkingLevel` (up to 2,048 `LOW`, up to 8,192 `MEDIUM`, above `HIGH`; a negative budget
+leaves the level to the model), recorded as a `degraded` loss; `gemini-4-argon` is such a model (measured 2026-12-07).
 
 ### Request limits a model enforces
 

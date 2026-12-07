@@ -100,7 +100,7 @@ func (e Effort) Valid() bool {
 	return false
 }
 
-// ThinkingMode names which Anthropic `thinking` shapes a model accepts; empty is unknown and changes nothing.
+// ThinkingMode names which thinking shapes a model accepts on its wire; empty is unknown and changes nothing.
 type ThinkingMode string
 
 // Thinking modes, each measured against the serving endpoint (HTTP 200 or 400 per shape).
@@ -108,12 +108,13 @@ const (
 	ThinkingBudget       ThinkingMode = "budget"        // enabled with budget_tokens, or disabled; adaptive is rejected
 	ThinkingAdaptive     ThinkingMode = "adaptive"      // adaptive or disabled; a token budget is rejected
 	ThinkingAdaptiveOnly ThinkingMode = "adaptive_only" // adaptive or no field; a budget and disabled are rejected
+	ThinkingLevel        ThinkingMode = "level"         // gemini wire: thinkingLevel only; any thinkingBudget is rejected
 )
 
 // Valid reports a known mode or the empty unknown one.
 func (m ThinkingMode) Valid() bool {
 	switch m {
-	case "", ThinkingBudget, ThinkingAdaptive, ThinkingAdaptiveOnly:
+	case "", ThinkingBudget, ThinkingAdaptive, ThinkingAdaptiveOnly, ThinkingLevel:
 		return true
 	}
 	return false

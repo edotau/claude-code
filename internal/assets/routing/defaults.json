@@ -143,7 +143,7 @@
     {"id": "claude-haiku-4-5", "family": "claude", "wire": "anthropic", "reasoning": true, "thinking": "budget"},
     {"id": "gpt-6-astra", "family": "gpt", "tier": "frontier", "wire": "responses", "context_window": 1050000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
     {"id": "gpt-6-1-sol", "family": "gpt", "tier": "standard", "wire": "responses", "context_window": 1050000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
-    {"id": "gemini-4-argon", "family": "gemini", "tier": "frontier", "wire": "gemini", "context_window": 1048576, "max_output": 65536, "reasoning": true},
+    {"id": "gemini-4-argon", "family": "gemini", "tier": "frontier", "wire": "gemini", "context_window": 1048576, "max_output": 65536, "reasoning": true, "thinking": "level"},
     {"id": "gemini-4-carbon-high", "family": "gemini", "tier": "frontier", "wire": "gemini", "context_window": 1048576, "max_output": 65536, "reasoning": true},
     {"id": "gemini-3-8-flash", "family": "gemini", "tier": "fast", "wire": "gemini", "context_window": 1048576, "max_output": 0, "reasoning": true},
     {"id": "kimi-k3", "family": "kimi", "tier": "standard", "wire": "openai", "context_window": 1048576, "max_output": 131072, "reasoning": true},
