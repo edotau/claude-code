@@ -1,9 +1,18 @@
 package subagents
 
-import "strings"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"text/template"
+
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/route"
+)
 
 // BriefSchema is the version of the Brief shape.
-const BriefSchema = 1
+const BriefSchema = 2
 
 // Labels shared by Render and BriefText, so the text a leaf reads is the text the SubagentStart check reads back.
 const (
@@ -15,12 +24,18 @@ const (
 	labelRecall    = "Recall"
 	labelDoneCheck = "Done check"
 	labelOnBlock   = "On block"
+	labelDispatch  = "Dispatch"
+	labelBase      = "Base"
 	briefReadOnly  = "read-only"
 )
 
-// Brief is the cold-start input of one leaf; the route travels as dispatch flags, never in the brief.
+// Brief is the cold-start input of one leaf; agent and model live in Route.
 type Brief struct {
-	Schema   int       `json:"schema" yaml:"schema"`
+	Schema int            `json:"schema" yaml:"schema"`
+	ID     ids.DispatchID `json:"id,omitempty" yaml:"id"` // stamped before launch
+	Route  route.Overlay  `json:"route,omitzero" yaml:"route"`
+	// Base is the git revision the leaf starts from; its edits are collected as a patch against it.
+	Base     string    `json:"base,omitempty" yaml:"base"`
 	Role     BriefRole `json:"role,omitempty" yaml:"role"`
 	Goal     string    `json:"goal" yaml:"goal"`
 	Owns     []string  `json:"owns,omitempty" yaml:"owns"`
@@ -28,45 +43,90 @@ type Brief struct {
 	Context  []string  `json:"context,omitempty" yaml:"context"`
 	RuledOut []string  `json:"ruled_out,omitempty" yaml:"ruled_out"`
 	// Recall points at the notes and guidance sections found for this brief; a leaf opens the ones it needs.
-	Recall    []RecallRef `json:"recall,omitempty" yaml:"recall"`
-	DoneCheck string      `json:"done_check" yaml:"done_check"`
-	OnBlock   string      `json:"on_block,omitempty" yaml:"on_block"`
+	Recall    []RecallRef      `json:"recall,omitempty" yaml:"recall"`
+	DoneCheck string           `json:"done_check" yaml:"done_check"`
+	OnBlock   string           `json:"on_block,omitempty" yaml:"on_block"`
+	Budget    meter.BudgetSpec `json:"budget,omitzero" yaml:"budget"`
+	Input     json.RawMessage  `json:"input,omitempty" yaml:"-"` // a typed step's input
 }
 
-// Render writes the brief as labelled lines; an empty field is left out, and a read-only brief names no owned path.
-func (b Brief) Render() string {
+// patchContract tells an editing leaf how its work is collected.
+const patchContract = "Edit only inside your working directory. Your edits are collected as a patch against Base; " +
+	"do not write anywhere else. Edit only the paths under Owns. " +
+	"A file you need but do not own is reported in your hand-back, never edited."
+
+// briefTemplate lays the brief out; a required key that is absent fails the execution naming the key.
+const briefTemplate = `Goal: {{.goal}}
+{{with index . "role"}}Role: {{.}}
+{{end}}{{with index . "dispatch"}}Dispatch: {{.}}
+{{end}}{{with index . "base"}}Base: {{.}}
+{{end}}{{if .read_only}}Owns: read-only
+{{else}}Owns:
+{{range .owns}}- {{.}}
+{{end}}{{end}}{{with index . "context"}}Context:
+{{range .}}- {{.}}
+{{end}}{{end}}{{with index . "ruled_out"}}Ruled out:
+{{range .}}- {{.}}
+{{end}}{{end}}{{with index . "recall"}}Recall:
+{{range .}}- {{.}}
+{{end}}{{end}}Done check: {{.done_check}}
+{{with index . "on_block"}}On block: {{.}}
+{{end}}{{with index . "contract"}}
+{{.}}
+{{end}}`
+
+// Render writes the brief as labelled lines; an empty optional field is left out and a missing required one is an error.
+func (b Brief) Render() (string, error) {
+	t, err := template.New("brief").Option("missingkey=error").Parse(briefTemplate)
+	if err != nil {
+		return "", fmt.Errorf("parse brief template: %w", err)
+	}
 	var s strings.Builder
-	line := func(label, value string) {
+	if err := t.Execute(&s, b.fields()); err != nil {
+		if miss := b.Missing(); len(miss) > 0 { // name the fields as the brief labels them, not the template keys
+			return "", fmt.Errorf("brief is missing: %s", strings.Join(miss, ", "))
+		}
+		return "", fmt.Errorf("render brief: %w", err)
+	}
+	return s.String(), nil
+}
+
+// fields is the template's view of the brief: a key is present only when its value is set.
+func (b Brief) fields() map[string]any {
+	m := map[string]any{"read_only": b.ReadOnly}
+	set := func(key, value string) {
 		if value = strings.TrimSpace(value); value != "" {
-			s.WriteString(label + ": " + value + "\n")
+			m[key] = value
 		}
 	}
-	list := func(label string, rows []string) {
-		if len(rows) == 0 {
-			return
+	set("goal", b.Goal)
+	set("role", string(b.Role))
+	set("dispatch", string(b.ID))
+	set("base", b.Base)
+	set("done_check", b.DoneCheck)
+	set("on_block", b.OnBlock)
+	if len(b.Owns) > 0 && !b.ReadOnly {
+		m["owns"] = b.Owns
+	} else if b.ReadOnly {
+		m["owns"] = []string{}
+	}
+	if !b.ReadOnly && strings.TrimSpace(b.Base) != "" {
+		m["contract"] = patchContract
+	}
+	if len(b.Context) > 0 {
+		m["context"] = b.Context
+	}
+	if len(b.RuledOut) > 0 {
+		m["ruled_out"] = b.RuledOut
+	}
+	if len(b.Recall) > 0 {
+		recall := make([]string, 0, len(b.Recall))
+		for _, r := range b.Recall {
+			recall = append(recall, r.String())
 		}
-		s.WriteString(label + ":\n")
-		for _, r := range rows {
-			s.WriteString("- " + r + "\n")
-		}
+		m["recall"] = recall
 	}
-	line(labelGoal, b.Goal) // first, so a dispatch record's description (the task's first line) names the goal
-	line(labelRole, string(b.Role))
-	if b.ReadOnly {
-		line(labelOwns, briefReadOnly)
-	} else {
-		list(labelOwns, b.Owns)
-	}
-	list(labelContext, b.Context)
-	list(labelRuledOut, b.RuledOut)
-	recall := make([]string, 0, len(b.Recall))
-	for _, r := range b.Recall {
-		recall = append(recall, r.String())
-	}
-	list(labelRecall, recall)
-	line(labelDoneCheck, b.DoneCheck)
-	line(labelOnBlock, b.OnBlock)
-	return s.String()
+	return m
 }
 
 // Missing names the fields a leaf cannot act without: the goal, what it may edit, and the check that proves it done.
@@ -107,7 +167,8 @@ func (t BriefText) Brief() Brief {
 		Schema: BriefSchema, Role: BriefRole(strings.ToLower(strings.Join(fields[labelRole], " "))),
 		Goal: strings.Join(fields[labelGoal], " "), Owns: fields[labelOwns], Context: fields[labelContext],
 		RuledOut: fields[labelRuledOut], DoneCheck: strings.Join(fields[labelDoneCheck], "; "),
-		OnBlock: strings.Join(fields[labelOnBlock], " "),
+		OnBlock: strings.Join(fields[labelOnBlock], " "), ID: ids.DispatchID(strings.Join(fields[labelDispatch], " ")),
+		Base: strings.Join(fields[labelBase], " "),
 	}
 	for _, row := range fields[labelRecall] {
 		b.Recall = append(b.Recall, RecallText(row).Ref())
@@ -127,7 +188,7 @@ func (t BriefText) Brief() Brief {
 func (t BriefText) label() (label, value string, ok bool) {
 	line := string(t)
 	lower := strings.ToLower(line)
-	for _, l := range []string{labelRole, labelGoal, labelOwns, labelContext, labelRuledOut, labelRecall, labelDoneCheck, labelOnBlock} {
+	for _, l := range []string{labelRole, labelGoal, labelOwns, labelContext, labelRuledOut, labelRecall, labelDoneCheck, labelOnBlock, labelDispatch, labelBase} {
 		if strings.HasPrefix(lower, strings.ToLower(l)+":") {
 			return l, strings.TrimSpace(line[len(l)+1:]), true
 		}
