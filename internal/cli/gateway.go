@@ -258,12 +258,17 @@ func refreshGitHubServed(
 	acq := auth.NewAcquirer(store, nil)
 	for _, prof := range profiles {
 		login := string(prof.Login())
-		if _, found, fresh := cache.Get(login, now); prof.Disabled || (found && fresh) {
+		entry, found := cache.Entry(login)
+		if prof.Disabled || (found && entry.Fresh(now)) || entry.CoolingDown(now) {
 			continue
 		}
 		listed, err := fetchGitHubServed(ctx, acq, spec, prof)
+		if err != nil && ctx.Err() == nil {
+			failed, _ := cache.PutFailure(login, prof.BaseURL, now)
+			slog.Info("gateway: github model listing failed, cooling down", "login", login, "error", err,
+				"failures", failed.Failures, "retry_at", failed.RetryAt)
+		}
 		if err != nil {
-			slog.Debug("gateway: github model listing unavailable", "login", login, "error", err)
 			continue
 		}
 		_ = cache.PutHost(login, prof.BaseURL, listed, now)

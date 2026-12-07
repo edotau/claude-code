@@ -12,6 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/cli/tui"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/ansi"
+	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
@@ -29,6 +30,7 @@ type modelRow struct {
 	Ready    bool             `json:"ready"`
 	State    string           `json:"state,omitempty"`
 	Fresh    bool             `json:"fresh"`
+	note     string           // listing fetch state for the STATE text, e.g. a failed refresh cooling down
 }
 
 type modelRows struct {
@@ -95,7 +97,7 @@ func servedRows(reg *registry.Registry, provider route.ProviderID, profile route
 				rows = append(rows, modelRow{
 					Provider: spec.ID, Profile: prof.ID, Host: entry.Host, ModelID: catalog,
 					Served: served, Wire: m.Wire, Ready: m.Ready, State: m.State,
-					Fresh: entry.Fresh(now),
+					Fresh: entry.Fresh(now), note: listingNote(entry, now),
 				})
 			}
 		}
@@ -105,6 +107,17 @@ func servedRows(reg *registry.Registry, provider route.ProviderID, profile route
 			string(b.Provider)+"\x00"+string(b.Profile)+"\x00"+string(b.ModelID))
 	})
 	return rows
+}
+
+// listingNote names a failing listing refresh; the cached models stay served until a fetch succeeds.
+func listingNote(entry inventory.ServedEntry, now time.Time) string {
+	if entry.Failures == 0 {
+		return ""
+	}
+	if !entry.CoolingDown(now) {
+		return fmt.Sprintf("listing fetch failed %dx, retry due", entry.Failures)
+	}
+	return fmt.Sprintf("listing fetch failed %dx, retry in %s", entry.Failures, entry.RetryAt.Sub(now).Round(time.Second))
 }
 
 func formatModelRows(w io.Writer, rows []modelRow) {
@@ -122,7 +135,10 @@ func formatModelRows(w io.Writer, rows []modelRow) {
 		case !r.Ready:
 			state = "not ready"
 		}
-		if !r.Fresh {
+		switch {
+		case r.note != "":
+			state += " (" + r.note + ")"
+		case !r.Fresh:
 			state += " (stale listing)"
 		}
 		t.Rows = append(t.Rows, []string{string(r.Provider), string(r.Profile), string(r.ModelID), string(r.Served), string(r.Wire), state})

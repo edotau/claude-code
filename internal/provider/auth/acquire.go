@@ -125,6 +125,13 @@ func NewAcquirer(v *vault.Store, httpClient *http.Client) *Acquirer {
 // Cache exposes the token cache so a caller can drop a login after an upstream rejection.
 func (a *Acquirer) Cache() *Cache { return a.cache }
 
+// On returns a copy that reads through v for one call and shares this Acquirer's tokens and failure backoffs.
+func (a *Acquirer) On(v *vault.Store) *Acquirer {
+	next := *a
+	next.vault, next.cache = v, a.cache.on(v)
+	return &next
+}
+
 // Acquire returns the credential for one profile; the profile's auth kind wins over the provider's.
 func (a *Acquirer) Acquire(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
@@ -319,11 +326,14 @@ func (a *Acquirer) cli(
 	if len(provider.AuthCommand) == 0 {
 		return token, nil
 	}
+	token.ExpiresAt = a.now().Add(commandTTL)
 	// The status command's output is discarded: it may contain account details or tokens.
-	if _, err := runAuthCommand(ctx, provider.AuthCommand); err != nil {
-		return Token{}, fmt.Errorf("auth: %s: cli sign-in check: %w: %w", profile.Login(), err, ErrNeedsLogin)
-	}
-	return token, nil
+	return a.cache.Do(ctx, profile.Login(), Slot{Bind: "cli-status"}, func(ctx context.Context) (Token, error) {
+		if _, err := runAuthCommand(ctx, provider.AuthCommand); err != nil {
+			return Token{}, fmt.Errorf("auth: %s: cli sign-in check: %w: %w", profile.Login(), err, ErrNeedsLogin)
+		}
+		return token, nil
+	})
 }
 
 // vaultFirst returns the first stored secret among names; absence is not an error, a locked vault is.

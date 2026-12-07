@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"math/rand/v2"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,7 +32,11 @@ type Cache struct {
 	vault *vault.Store
 	skew  time.Duration
 	now   func() time.Time
+	state *cacheState
+}
 
+// cacheState is shared by every vault-rebound copy of a Cache, so what one call learns serves the next.
+type cacheState struct {
 	mu         sync.Mutex
 	entries    map[route.LoginID]*cacheEntry
 	persistErr error
@@ -41,7 +48,21 @@ type cacheEntry struct {
 	set   bool
 	bind  string
 	token Token
+	fails map[string]failure // by Slot.Bind: oauth and m2m share a login but back off apart
 }
+
+// failure is a remembered mint error; the source is not run again before retryAt.
+type failure struct {
+	err     error
+	count   int
+	retryAt time.Time
+}
+
+// Mint backoff: 5s doubling per consecutive failure, capped at 2 minutes, plus up to 20% jitter.
+const (
+	backoffStart = 5 * time.Second
+	backoffCap   = 2 * time.Minute
+)
 
 // sealedAccess is the vault secret payload of a persisted token.
 type sealedAccess struct {
@@ -65,7 +86,13 @@ type tokenMeta struct {
 
 // NewCache builds a token cache; a nil vault keeps every token in memory only.
 func NewCache(v *vault.Store, skew time.Duration) *Cache {
-	return &Cache{vault: v, skew: skew, now: time.Now, entries: map[route.LoginID]*cacheEntry{}}
+	state := &cacheState{entries: map[route.LoginID]*cacheEntry{}}
+	return &Cache{vault: v, skew: skew, now: time.Now, state: state}
+}
+
+// on returns a copy that reads and persists through v and shares this cache's tokens and failures.
+func (c *Cache) on(v *vault.Store) *Cache {
+	return &Cache{vault: v, skew: c.skew, now: c.now, state: c.state}
 }
 
 // Do returns the cached token for login, or runs mint once while concurrent callers for that login wait.
@@ -84,10 +111,20 @@ func (c *Cache) Do(ctx context.Context, login route.LoginID, slot Slot, mint Min
 		entry.set, entry.bind, entry.token = true, slot.Bind, token
 		return token, nil
 	}
+	now := c.now()
+	if f, ok := entry.fails[slot.Bind]; ok && now.Before(f.retryAt) {
+		return Token{}, fmt.Errorf("%w (cooling down after %d failures, retry in %s)",
+			f.err, f.count, f.retryAt.Sub(now).Round(time.Second))
+	}
 	token, err := mint(ctx)
 	if err != nil {
+		if ctx.Err() == nil { // a cancelled caller says nothing about the source
+			entry.fail(login, slot.Bind, err, now)
+		}
 		return Token{}, err
 	}
+	slog.Info("auth: credential source ran", "login", login, "bind", bindLabel(slot.Bind))
+	delete(entry.fails, slot.Bind)
 	entry.set, entry.bind, entry.token = true, slot.Bind, token
 	c.notePersist(c.store(ctx, login, slot, token))
 	return token, nil
@@ -95,14 +132,9 @@ func (c *Cache) Do(ctx context.Context, login route.LoginID, slot Slot, mint Min
 
 // Forget drops a login's token from memory and the vault, so the next Do mints again.
 func (c *Cache) Forget(ctx context.Context, login route.LoginID, slot Slot) error {
-	entry := c.entry(login)
-	select {
-	case entry.gate <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
+	if err := c.drop(ctx, login, true); err != nil {
+		return err
 	}
-	defer func() { <-entry.gate }()
-	entry.set, entry.bind, entry.token = false, "", Token{}
 	if c.vault == nil || slot.SecretName == "" {
 		return nil
 	}
@@ -115,26 +147,79 @@ func (c *Cache) Forget(ctx context.Context, login route.LoginID, slot Slot) erro
 	return nil
 }
 
+// drop clears a login's in-memory token, and its failure backoffs when clearFails is set.
+func (c *Cache) drop(ctx context.Context, login route.LoginID, clearFails bool) error {
+	entry := c.entry(login)
+	select {
+	case entry.gate <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-entry.gate }()
+	entry.set, entry.bind, entry.token = false, "", Token{}
+	if clearFails {
+		entry.fails = nil
+	}
+	return nil
+}
+
+// ForgetLogin drops a rejected token and its metadata; a backoff stays, as Remint also follows failed acquires.
+func (c *Cache) ForgetLogin(ctx context.Context, login route.LoginID) error {
+	if err := c.drop(ctx, login, false); err != nil {
+		return err
+	}
+	if c.vault == nil {
+		return nil
+	}
+	// The sealed value stays until the next mint overwrites it; without metadata load misses.
+	if err := c.vault.DeleteCache(metaName(login)); err != nil && !errors.Is(err, vault.ErrNotFound) {
+		return fmt.Errorf("auth: forget %s: %w", login, err)
+	}
+	return nil
+}
+
+// fail remembers err for bind and schedules the next allowed run.
+func (e *cacheEntry) fail(login route.LoginID, bind string, err error, now time.Time) {
+	if e.fails == nil {
+		e.fails = map[string]failure{}
+	}
+	count := e.fails[bind].count + 1
+	wait := backoffStart << min(count-1, 5)
+	wait = min(wait, backoffCap)
+	wait += rand.N(wait/5 + 1)
+	e.fails[bind] = failure{err: err, count: count, retryAt: now.Add(wait)}
+	slog.Warn("auth: credential source failed, cooling down", "login", login, "bind", bindLabel(bind),
+		"failures", count, "retry_in", wait.Round(time.Second))
+}
+
+// bindLabel keeps hashed binds (m2m inputs) out of logs; named binds are shown as they are.
+func bindLabel(bind string) string {
+	if len(bind) == 64 && strings.Trim(bind, "0123456789abcdef") == "" {
+		return "m2m"
+	}
+	return bind
+}
+
 // PersistErr returns the last failure to write a minted token to the vault; the token itself was still served.
 func (c *Cache) PersistErr() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.persistErr
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+	return c.state.persistErr
 }
 
 func (c *Cache) notePersist(err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.persistErr = err
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+	c.state.persistErr = err
 }
 
 func (c *Cache) entry(login route.LoginID) *cacheEntry {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	entry, ok := c.entries[login]
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+	entry, ok := c.state.entries[login]
 	if !ok {
 		entry = &cacheEntry{gate: make(chan struct{}, 1)}
-		c.entries[login] = entry
+		c.state.entries[login] = entry
 	}
 	return entry
 }

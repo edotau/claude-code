@@ -181,7 +181,11 @@ func awaitProxyHealthy(ctx context.Context, stateDir string, pid int) error {
 }
 
 // lazyVault opens the vault per use, one at a time, so the long-lived daemon never holds its exclusive file lock.
-type lazyVault struct{ mu sync.Mutex }
+// acq lives for the daemon's lifetime so a minted token, and a failed source's backoff, outlast one request.
+type lazyVault struct {
+	mu  sync.Mutex
+	acq *auth.Acquirer
+}
 
 func (v *lazyVault) with(ctx context.Context, fn func(*vault.Store) error) error {
 	v.mu.Lock()
@@ -199,10 +203,17 @@ func (v *lazyVault) Acquire(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (token auth.Token, err error) {
 	err = v.with(ctx, func(store *vault.Store) error {
-		token, err = auth.NewAcquirer(store, nil).Acquire(ctx, provider, profile)
+		token, err = v.acq.On(store).Acquire(ctx, provider, profile)
 		return err
 	})
 	return token, err
+}
+
+// Forget satisfies upstream.Forgetter: after a 401/403 the login's token and backoff drop so the replay mints once.
+func (v *lazyVault) Forget(ctx context.Context, login route.LoginID) error {
+	return v.with(ctx, func(store *vault.Store) error {
+		return v.acq.On(store).Cache().ForgetLogin(ctx, login)
+	})
 }
 
 // ListSecrets and GetSecret satisfy daemon.SecretSource for the mask socket.
@@ -256,7 +267,7 @@ func (v *lazyVault) SnapshotSecrets(ctx context.Context, prevStamp string) ([]st
 
 // loadProxyConfig reads the startup facts under one vault open and releases the file before serving.
 func loadProxyConfig(ctx context.Context, addr string) (cfg daemon.Config, closeDeps func(), err error) {
-	lazy := &lazyVault{}
+	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil)}
 	err = lazy.with(ctx, func(store *vault.Store) error {
 		cfg, closeDeps, err = proxyConfig(ctx, store, lazy, addr)
 		return err
@@ -284,7 +295,7 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	if err != nil {
 		return daemon.Config{}, nil, err
 	}
-	caller, err := upstream.NewCaller(upstream.Options{Creds: lazy, Profiles: reg})
+	caller, err := upstream.NewCaller(upstream.Options{Creds: lazy, Forget: lazy.Forget, Profiles: reg})
 	if err != nil {
 		return daemon.Config{}, nil, err
 	}

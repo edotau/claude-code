@@ -19,12 +19,26 @@ const DefaultServedTTL = 24 * time.Hour
 // servedSchema is the only served-cache document version this build reads or writes.
 const servedSchema = 1
 
+// Failed-fetch backoff: 1 minute, doubling per consecutive failure, capped at 5 minutes.
+const (
+	failedFetchStart = time.Minute
+	failedFetchCap   = 5 * time.Minute
+)
+
 // ServedEntry is one cached listing; TTL is the freshness window recorded when the listing was written.
+// Failures and RetryAt record consecutive failed fetches; the old Models stay served meanwhile.
 type ServedEntry struct {
 	Host      string              `json:"host,omitempty"`
 	FetchedAt time.Time           `json:"fetched_at"`
 	TTL       time.Duration       `json:"ttl_ns"`
 	Models    []reach.ServedModel `json:"models"`
+	Failures  int                 `json:"failures,omitempty"`
+	RetryAt   time.Time           `json:"retry_at,omitzero"`
+}
+
+// CoolingDown reports whether a failed fetch asks the caller not to fetch again before RetryAt.
+func (e ServedEntry) CoolingDown(now time.Time) bool {
+	return e.Failures > 0 && now.Before(e.RetryAt)
 }
 
 // Fresh reports whether the listing is still inside its TTL at now; a listing dated in the future is not fresh.
@@ -107,6 +121,30 @@ func (c *ServedCache) PutHost(key, host string, models []reach.ServedModel, now 
 	}
 	doc.Entries[key] = ServedEntry{Host: host, FetchedAt: now.UTC(), TTL: c.ttl, Models: slices.Clone(models)}
 	return c.save(doc)
+}
+
+// PutFailure records a failed fetch under key, keeping any old listing, and returns the updated entry.
+func (c *ServedCache) PutFailure(key, host string, now time.Time) (ServedEntry, error) {
+	if key == "" {
+		return ServedEntry{}, errors.New("put served failure: empty key")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	doc, err := c.load()
+	if errors.Is(err, errCorruptCache) {
+		doc, err = servedDoc{Schema: servedSchema, Entries: make(map[string]ServedEntry)}, nil
+	}
+	if err != nil {
+		return ServedEntry{}, err
+	}
+	entry := doc.Entries[key]
+	if entry.Host == "" {
+		entry.Host = host
+	}
+	entry.Failures++
+	entry.RetryAt = now.UTC().Add(min(failedFetchStart<<min(entry.Failures-1, 3), failedFetchCap))
+	doc.Entries[key] = entry
+	return entry, c.save(doc)
 }
 
 func (c *ServedCache) load() (servedDoc, error) {

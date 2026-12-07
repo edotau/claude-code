@@ -90,8 +90,10 @@ OpenAI-shaped call: 17,529 tokens written on the first call and read on the seco
 - **GitHub listing:** a plan that can reach github re-lists each stale github login through `GET <base_url>/models`
   (`inventory.FetchGitHubModels`) into the served cache under catalog ids. A row is ready when its `policy.state` is
   `enabled` or absent, and its wire comes from `supported_endpoints` (chat, then responses, then messages). A failed
-  fetch keeps the old listing. Any provider with a listing is served-checked, so an unlisted model fails with the
-  nearest served ids.
+  fetch keeps the old listing and is recorded on the entry (`ServedCache.PutFailure`: `failures`, `retry_at`); plans
+  skip the fetch until `retry_at` (1 minute, doubling per failure, capped at 5), and a success clears it.
+  `gateway models` shows `listing fetch failed Nx, retry in …` in STATE. Any provider with a listing is
+  served-checked, so an unlisted model fails with the nearest served ids.
 
 ## Inventory (`internal/provider/inventory`, `internal/core/reach`)
 
