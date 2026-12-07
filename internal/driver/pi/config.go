@@ -131,6 +131,15 @@ func resolveAbilities(plans []subagents.AbilityPlan, ext string) []subagents.Abi
 	return out
 }
 
+// promptFor names the working directory to a run with tools: without it a model may search from the filesystem root.
+func promptFor(spec subagents.LaunchSpec) string {
+	if !spec.Tools || spec.Workdir == "" {
+		return spec.Prompt
+	}
+	return spec.Prompt + "\n\nWorking directory: " + spec.Workdir +
+		". Relative paths resolve against it; search inside it, never from the filesystem root."
+}
+
 // buildArgv is the whole Pi command line; the prompt goes over RPC stdin, never argv.
 func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []string {
 	argv := append([]string{"--mode", "rpc"}, isolation...)

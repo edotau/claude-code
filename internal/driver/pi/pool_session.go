@@ -53,7 +53,7 @@ func startPooled(
 		Provider: PoolProviderName(spec.Route.Wire, spec.Route.Profile),
 		Model:    string(spec.Route.Model),
 		Effort:   string(spec.Route.Effort),
-		Prompt:   spec.Prompt,
+		Prompt:   promptFor(spec),
 		Workdir:  spec.Workdir,
 		Tools:    spec.Tools,
 	}

@@ -84,7 +84,7 @@ func launch(ctx context.Context, cmd *exec.Cmd, dir string, spec subagents.Launc
 		return nil, fmt.Errorf("pi: start %s: %w", cmd.Path, err)
 	}
 	go func() {
-		_ = s.send(context.Background(), map[string]any{"id": "turn-1", "type": "prompt", "message": spec.Prompt})
+		_ = s.send(context.Background(), map[string]any{"id": "turn-1", "type": "prompt", "message": promptFor(spec)})
 	}()
 	go s.watch(ctx)
 	go s.read(stdout)
