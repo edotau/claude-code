@@ -48,11 +48,18 @@ const poolHandbackCmd = "handback-schema"
 // poolHandbackFile is the worker extension's name inside the pool's agent directory.
 const poolHandbackFile = "handback.js"
 
-// poolHandbackExt is loaded by every warm worker. Pi registers a tool after startup and activates it at once; a new
-// session drops it again, so a schema turn never leaks the tool into the next turn.
+// poolSystemCmd is the worker extension command that appends a system prompt for the current turn.
+const poolSystemCmd = "turn-system"
+
+// poolHandbackExt is loaded by every warm worker; a new session drops the turn's tool and system text, so none leaks.
 const poolHandbackExt = `export default function (pi) {
+  let system = "";
   const drop = () => pi.setActiveTools(pi.getActiveTools().filter((t) => t !== "handback"));
-  pi.on("session_start", drop);
+  pi.on("session_start", () => { system = ""; drop(); });
+  pi.on("before_agent_start", (event) => (system ? { systemPrompt: event.systemPrompt + "\n\n" + system } : undefined));
+  pi.registerCommand("` + poolSystemCmd + `", { description: "Append a system prompt for this turn", handler: async (args) => {
+    system = JSON.parse(args);
+  } });
   pi.registerCommand("` + poolHandbackCmd + `", { description: "Register handback for this turn", handler: async (args) => {
     pi.registerTool({ ...JSON.parse(args), async execute(_id, params) {
       return { content: [{ type: "text", text: "Hand-back recorded." }], details: params, terminate: true };
@@ -69,6 +76,12 @@ func poolHandbackPrompt(schema []byte) (string, error) {
 		return "", err
 	}
 	return "/" + poolHandbackCmd + " " + string(def), nil
+}
+
+// poolSystemPrompt is the RPC prompt that appends text to the system prompt for one turn, as --append-system-prompt does.
+func poolSystemPrompt(text string) (string, error) {
+	enc, err := json.Marshal(text)
+	return "/" + poolSystemCmd + " " + string(enc), err
 }
 
 // writeHandbackExt writes the per-run extension registering handback with schema as its parameters.

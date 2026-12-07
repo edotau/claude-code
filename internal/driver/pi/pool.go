@@ -36,6 +36,8 @@ type PoolRequest struct {
 	Tools    bool   `json:"tools"`
 	// Schema is the stage's output JSON Schema; the worker loads handback with it for this turn only.
 	Schema json.RawMessage `json:"schema,omitempty"`
+	// System is appended to the worker's system prompt for this turn only.
+	System string `json:"system,omitempty"`
 }
 
 // PoolProviderSpec declares one (wire, profile) provider block inside the pool's shared models.json.
@@ -358,10 +360,8 @@ func (p *Pool) executeTurn(
 	th := map[string]any{"id": fmt.Sprintf("th-%d", id), "type": "set_thinking_level", "level": level}
 	_ = w.control(cctx, th)
 	session, _ := w.sessionID(cctx, fmt.Sprintf("gs-%d", id)) // empty when Pi does not say; the turn still runs
-	if len(req.Schema) > 0 {
-		if err := w.loadHandback(cctx, id, req.Schema); err != nil {
-			return false, err
-		}
+	if err := w.prepareTurn(cctx, id, req); err != nil {
+		return false, err
 	}
 	meta, _ := json.Marshal(map[string]any{"type": "pool_status", "warm": warm, "session": session})
 	if err := emit(meta); err != nil {
@@ -373,13 +373,25 @@ func (p *Pool) executeTurn(
 	return w.streamUntilSettled(ctx, emit)
 }
 
-// loadHandback runs the worker extension's command, which registers handback with schema until the next new_session.
-func (w *worker) loadHandback(ctx context.Context, id int64, schema []byte) error {
-	msg, err := poolHandbackPrompt(schema)
+// prepareTurn runs the worker extension's commands: the turn's handback tool and system text, kept until new_session.
+func (w *worker) prepareTurn(ctx context.Context, id int64, req PoolRequest) error {
+	if len(req.Schema) > 0 {
+		msg, err := poolHandbackPrompt(req.Schema)
+		if err != nil {
+			return err
+		}
+		if err := w.control(ctx, map[string]any{"id": fmt.Sprintf("hb-%d", id), "type": "prompt", "message": msg}); err != nil {
+			return err
+		}
+	}
+	if req.System == "" {
+		return nil
+	}
+	msg, err := poolSystemPrompt(req.System)
 	if err != nil {
 		return err
 	}
-	return w.control(ctx, map[string]any{"id": fmt.Sprintf("hb-%d", id), "type": "prompt", "message": msg})
+	return w.control(ctx, map[string]any{"id": fmt.Sprintf("sp-%d", id), "type": "prompt", "message": msg})
 }
 
 // sessionID asks the worker for the id of its current session.

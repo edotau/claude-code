@@ -53,8 +53,10 @@ and reads no credential; `Env` is launch-only and never reaches a record. `Wait`
 imports no driver package: the caller builds each driver with its constructor and passes it in.
 
 A stage `output` schema (`LaunchSpec.OutputSchema`) on runner `pi` loads a per-run `-e handback.js` extension whose
-`handback` tool takes the schema as parameters; its arguments become `Completion.Answer` (cold launch, never the warm
-pool). Other runners, and a Pi model that skips the tool, return through trailing JSON (`workflow.DecodeHandback`).
+`handback` tool takes the schema as parameters; its arguments become `Completion.Answer`. On the warm pool the
+worker's own extension does the same per turn: `PoolRequest.Schema` registers `handback` and `PoolRequest.System`
+appends the system prompt (`before_agent_start`), and the next `new_session` drops both. Other runners, and a Pi
+model that skips the tool, return through trailing JSON (`workflow.DecodeHandback`).
 
 A Pi run keeps a session like the other runners: its record carries `session_id`, the file lives under
 `state/pi/sessions/`, and `--session <id>` from the same working directory continues it (a warm worker's turn and a
@@ -93,7 +95,9 @@ jittered; a login already tried in this dispatch is never hit again at once). A 
 other than a stall, a `quota`, `usage`, `schema` or `context` failure and `--fallback none` get no second try, and
 callers with their own retry loop (review, workflow stages, takeover) leave it off. The record's `plan.hops` lists
 every try, `usage` sums them, `answered_usage` holds the last try alone, and `agents result` prints one `try N` line
-each.
+each. A launch's proxy token names its try (`auth.SessionClaims.Try`, from `LaunchSpec.Try`), the proxy writes it on
+the usage row (`meter.UsageRow.Try`), and `claude-code usage --by dispatch` lists each try's share under a dispatch
+that made calls on two or more tries. A warm pooled run's rows name no dispatch, so they carry no try.
 
 ## Mods and the dispatch band (`mods/`)
 
