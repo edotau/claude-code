@@ -95,20 +95,14 @@ func dbxServedCache() *inventory.ServedCache {
 	return inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0)
 }
 
-// servedAsIs is true when a login lists model under its own id and not under mapped: a workspace's own endpoint.
-func servedAsIs(login string, model, mapped route.ModelID) bool {
-	listing, ok, _ := dbxServedCache().Get(login, time.Now())
-	if !ok {
-		return false
-	}
-	asIs := false
+// listedIDs is a login's cached listing as ids; nil when nothing is cached, which proves nothing about its models.
+func listedIDs(login string) []route.ModelID {
+	listing, _, _ := dbxServedCache().Get(login, time.Now())
+	ids := make([]route.ModelID, 0, len(listing))
 	for _, m := range listing {
-		if m.ID == mapped {
-			return false
-		}
-		asIs = asIs || m.ID == model
+		ids = append(ids, m.ID)
 	}
-	return asIs
+	return ids
 }
 
 func runDbxProfiles(ctx context.Context, args []string, streams IO) int {

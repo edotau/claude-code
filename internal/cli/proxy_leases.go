@@ -133,7 +133,7 @@ func addServedModels(store *vault.Store, into map[string]any) {
 	cache := dbxServedCache()
 	now := time.Now().UTC()
 	for _, spec := range reg.AllProviders() {
-		for _, prof := range reg.AllProfiles(spec.ID) {
+		for _, prof := range reg.Accounts(spec.ID) {
 			served, ok, _ := cache.Get(string(spec.ID.Login(prof.ID)), now)
 			if !ok {
 				continue

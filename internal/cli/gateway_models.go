@@ -77,7 +77,7 @@ func servedRows(reg *registry.Registry, provider route.ProviderID, profile route
 		if provider != "" && spec.ID != provider {
 			continue
 		}
-		for _, prof := range reg.AllProfiles(spec.ID) {
+		for _, prof := range reg.Accounts(spec.ID) {
 			if profile != "" && prof.ID != profile {
 				continue
 			}
@@ -85,16 +85,15 @@ func servedRows(reg *registry.Registry, provider route.ProviderID, profile route
 			if !ok {
 				continue
 			}
+			listed := make([]route.ModelID, 0, len(entry.Models))
+			for _, m := range entry.Models {
+				listed = append(listed, m.ID)
+			}
 			for _, m := range entry.Models {
 				catalog := registry.CatalogModel(spec, m.ID)
-				served := registry.ServedModel(spec, catalog)
-				// A prefix provider lists served ids: one without the prefix is a workspace's own endpoint, served as is.
-				if prefix, _ := spec.Options["model_prefix"].(string); prefix != "" && catalog == m.ID {
-					served = m.ID
-				}
 				rows = append(rows, modelRow{
 					Provider: spec.ID, Profile: prof.ID, Host: entry.Host, ModelID: catalog,
-					Served: served, Wire: m.Wire, Ready: m.Ready, State: m.State,
+					Served: registry.ServedIn(spec, catalog, listed), Wire: m.Wire, Ready: m.Ready, State: m.State,
 					Fresh: entry.Fresh(now),
 				})
 			}

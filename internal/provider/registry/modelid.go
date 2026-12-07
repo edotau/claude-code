@@ -1,25 +1,44 @@
 package registry
 
 import (
-	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
-// versionDash is a version written with a dash between two digits ("5-5"); GitHub serves it with a dot ("5.5").
-var versionDash = regexp.MustCompile(`(\d)-(\d)`)
+// versionDots writes every dash between two digits as a dot ("5-5" is served as "5.5", "3-5-1" as "3.5.1").
+func versionDots(id string) string {
+	digit := func(i int) bool { return i >= 0 && i < len(id) && id[i] >= '0' && id[i] <= '9' }
+	out := []byte(id)
+	for i := range out {
+		if out[i] == '-' && digit(i-1) && digit(i+1) {
+			out[i] = '.'
+		}
+	}
+	return string(out)
+}
 
 // ServedModel maps a catalog id to the provider's served id: its model_prefix, or dots under model_version_dots.
 func ServedModel(provider ProviderSpec, model route.ModelID) route.ModelID {
 	if dots, _ := provider.Options["model_version_dots"].(bool); dots {
-		return route.ModelID(versionDash.ReplaceAllString(string(model), "$1.$2"))
+		return route.ModelID(versionDots(string(model)))
 	}
 	prefix, _ := provider.Options["model_prefix"].(string)
 	if prefix == "" || model == "" || strings.HasPrefix(string(model), prefix) {
 		return model
 	}
 	return route.ModelID(prefix) + model
+}
+
+// ServedIn is ServedModel checked against a login's listing: only a prefix can hide a workspace's own endpoint id.
+func ServedIn(provider ProviderSpec, model route.ModelID, listed []route.ModelID) route.ModelID {
+	mapped := ServedModel(provider, model)
+	prefix, _ := provider.Options["model_prefix"].(string)
+	if prefix == "" || mapped == model || slices.Contains(listed, mapped) || !slices.Contains(listed, model) {
+		return mapped
+	}
+	return model
 }
 
 // ModelWire reads the model_wires option (id prefix -> wire); the longest matching prefix wins, false when none does.

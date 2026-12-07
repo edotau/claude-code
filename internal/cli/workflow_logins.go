@@ -98,8 +98,8 @@ func routeLoginProblem(
 			return "profile is not in the registry"
 		}
 		profiles = []registry.ProfileSpec{prof}
-	} else if profiles = reg.AllProfiles(r.Provider); len(profiles) == 0 {
-		profiles = []registry.ProfileSpec{spec.SelfProfile()}
+	} else {
+		profiles = reg.Accounts(r.Provider)
 	}
 	var why string
 	for _, prof := range profiles {

@@ -92,9 +92,13 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   dispatch was started. Rows are newest first, at most 8, then `… <n> more`; a `/dispatch` spawn the tree does not list
   yet comes first, with no age. When the read fails the band shows `dispatch: could not read the tree: <reason>`.
 - **Row:** `● <roster agent> <served model id>: <task> <age>`, for example
-  `● opencode databricks-claude-sonnet-5-5: Goal: the rewrite hook ... 3m05s`. The model is the route's `served` id
-  (the id the provider serves it under, so the provider shows), the task is the record's `description` clipped to 80
-  characters, and the age since the record's `time` reads `42s`, `3m05s` or `1h02m`.
+  `● opencode databricks-claude-sonnet-5-5: Goal: the rewrite hook raises… 3m05s`. The roster agent and the model
+  identify the row: the model is the route's `served` id (the id the provider serves it under, so the provider
+  shows). The task is only a clip of the record's `description`, 32 characters, enough to tell two rows apart; the
+  age since the record's `time` reads `42s`, `3m05s` or `1h02m`.
+- **Agent tool labels:** the host already shows the roster agent type, so a subagent's `description` is the served
+  model id and a few words (`databricks-claude-opus-5-5: proxy cooldowns`), never the agent name again or the
+  whole task.
 
 ## Commands
 

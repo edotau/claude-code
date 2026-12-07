@@ -88,9 +88,9 @@ func (r *dispatchRun) save() {
 
 // markStarted rewrites the running record with the hop that started and, for a serve run, its lease path.
 func (r *dispatchRun) markStarted(hop route.Resolved, h subagents.SessionHandle) {
-	r.rec.Route = hop
+	r.rec.Route, r.rec.Serve = hop, nil // an earlier hop's lease does not describe this one
 	if l, ok := h.(interface{ ServeLease() (servers.Lease, bool) }); ok {
-		lease, _ := l.ServeLease()
+		lease, _ := l.ServeLease() // the flag says warm; a cold lease is recorded too, with path "cold"
 		r.rec.Serve = &lease
 	}
 	r.save()

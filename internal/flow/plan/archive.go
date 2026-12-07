@@ -136,21 +136,22 @@ func repointLinks(dir, name, dest string) error {
 	return nil
 }
 
-// fromArchive rewrites one link of a plan that now sits in the archive: a sibling is one level up, an archived plan beside it.
+// fromArchive rebases one link of a plan now in the archive: a bare name archived beside it stays, the rest move up.
 func fromArchive(dir, archiveDir, target string) string {
 	if rest, ok := strings.CutPrefix(target, ArchiveDirName+"/"); ok {
 		return rest
 	}
-	if strings.Contains(target, "/") {
+	if _, err := os.Stat(filepath.Join(archiveDir, target)); err == nil && !strings.Contains(target, "/") {
 		return target
 	}
-	if _, err := os.Stat(filepath.Join(archiveDir, target)); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, target)); err != nil {
 		return target
 	}
-	if _, err := os.Stat(filepath.Join(dir, target)); err == nil {
-		return "../" + target
+	rel, err := filepath.Rel(archiveDir, filepath.Join(dir, target))
+	if err != nil {
+		return target
 	}
-	return target
+	return filepath.ToSlash(rel)
 }
 
 // rewriteLinks maps every relative .md link target in file through to and writes the file only when one changed.

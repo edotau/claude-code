@@ -186,10 +186,7 @@ func listProviderRows(reg *registry.Registry, filter string, all bool) []provide
 	}
 	rows := []providerRow{}
 	for _, spec := range reg.AllProviders() {
-		profiles := reg.AllProfiles(spec.ID)
-		if len(profiles) == 0 {
-			profiles = []registry.ProfileSpec{spec.SelfProfile()}
-		}
+		profiles := reg.Accounts(spec.ID)
 		for _, prof := range profiles {
 			row := providerRow{Provider: spec.ID, Profile: prof.ID, Auth: string(prof.Auth), Billing: string(prof.Billing),
 				BaseURL: prof.BaseURL, Disabled: spec.Disabled || prof.Disabled, Source: cmpOr(source[spec.ID], "default")}
