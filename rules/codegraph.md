@@ -5,7 +5,7 @@ paths:
   - internal/core/graph/**
   - internal/tools/codegraph/**
   - internal/cli/graph.go
-  - internal/cli/wire.go
+  - internal/cli/backend.go
 ---
 
 # Codegraph (`claude-code graph`)

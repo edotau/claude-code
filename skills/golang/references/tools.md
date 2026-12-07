@@ -35,7 +35,7 @@ constructors and passed to `NewApp` (`internal/cli/root.go`), each parsing its o
 
 ### Signals and cancellation
 
-`signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)` (as in `internal/cli/proxy.go`) returns a context and a
+`signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)` (as in `internal/gateway/proxy.go`) returns a context and a
 `stop`. Call `stop` once the context is cancelled so a second Ctrl-C terminates a stuck process. Shutdown work needs a
 fresh bounded context, not the cancelled signal context ([services.md](services.md#graceful-shutdown)).
 

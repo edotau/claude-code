@@ -9,11 +9,12 @@ import (
 
 	"github.com/edotau/claude-code/internal/ops/remote"
 	"github.com/edotau/claude-code/internal/platform/shell"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 // NewTailscaleVerb returns the top-level "tailscale" verb: this box's tailnet status and routing switches.
-func NewTailscaleVerb() Verb {
-	return Verb{
+func NewTailscaleVerb() verb.Verb {
+	return verb.Verb{
 		Name:    "tailscale",
 		Summary: "this box's tailnet status; list machines; exit node, route and subnet switches",
 		Run:     runTailscale,
@@ -22,7 +23,7 @@ func NewTailscaleVerb() Verb {
 
 func tailscaleUsage(fs *flag.FlagSet) func(io.Writer) {
 	return func(w io.Writer) {
-		writeHelpPage(w, "tailscale", []string{"[<mode flag>] [flags]"}, flagItems(flagRows(fs)), []string{
+		verb.WriteHelpPage(w, "tailscale", []string{"[<mode flag>] [flags]"}, verb.FlagItems(verb.FlagRows(fs)), []string{
 			"Bare prints this box's tailnet status; one mode flag picks another action.",
 		})
 	}
@@ -33,7 +34,7 @@ type tailscaleArgs struct {
 	exitNode, route, subnet, format          string
 }
 
-func runTailscale(ctx context.Context, args []string, streams IO) int {
+func runTailscale(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("tailscale", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var a tailscaleArgs
@@ -45,14 +46,14 @@ func runTailscale(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&a.route, "route", "", "<peer>|off: route this box's traffic through a peer")
 	fs.StringVar(&a.subnet, "subnet", "", "<cidr>[,...]|off: advertise these LAN routes, or none")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, tailscaleUsage(fs))
+	pos, code := verb.ParseFlags(fs, args, streams, tailscaleUsage(fs))
 	if code != -1 {
 		return code
 	}
 	// A bool flag counts only when true: `--connect=false` must not pick the connect action.
 	set := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { set[f.Name] = !isBoolFlag(f) || f.Value.String() == "true" })
-	if msg := tailscaleConflict(set, len(pos)); msg != "" {
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = !verb.IsBoolFlag(f) || f.Value.String() == "true" })
+	if msg := remote.TailscaleConflict(set, len(pos)); msg != "" {
 		return tailscaleUsageErr(streams, msg)
 	}
 	if a.format != "text" && a.format != "json" {
@@ -62,72 +63,36 @@ func runTailscale(ctx context.Context, args []string, streams IO) int {
 	switch {
 	case set["machines"]:
 		return writeMachines(ctx, c, "tailscale", a.format, streams)
-	case len(modeFlags(set)) == 0:
+	case len(remote.ModeFlags(set)) == 0:
 		return tailscaleStatus(ctx, c, a, streams)
 	}
 	return tailscaleAction(ctx, c, a, set, streams)
 }
 
-// modeFlags lists the mode flags given, in a stable order.
-func modeFlags(set map[string]bool) []string {
-	var out []string
-	for _, n := range []string{"machines", "connect", "exit-node", "route", "subnet"} {
-		if set[n] {
-			out = append(out, "--"+n)
-		}
-	}
-	return out
-}
-
-func tailscaleConflict(set map[string]bool, positional int) string {
-	modes := modeFlags(set)
-	readOnly := len(modes) == 0 || set["machines"]
-	switch {
-	case positional > 0:
-		return "unexpected argument"
-	case len(modes) > 1:
-		return "choose one mode flag, got " + strings.Join(modes, " and ")
-	case set["format"] && !readOnly:
-		return "--format applies only to status and --machines"
-	case set["dry-run"] && readOnly:
-		return "--dry-run applies only to --connect, --exit-node, --route and --subnet"
-	case set["advertise-exit"] && !set["connect"]:
-		return "--advertise-exit needs --connect"
-	}
-	return ""
-}
-
-func tailscaleUsageErr(streams IO, msg string) int {
+func tailscaleUsageErr(streams verb.IO, msg string) int {
 	fmt.Fprintf(streams.Err, "claude-code tailscale: %s\n\n", msg)
-	paintUsage(streams.Err, usageLine("claude-code tailscale [<mode flag>] [flags]"))
-	return ExitUsage
+	verb.PaintUsage(streams.Err, verb.UsageLine("claude-code tailscale [<mode flag>] [flags]"))
+	return verb.ExitUsage
 }
 
-func tailscaleStatus(ctx context.Context, c *remote.Client, a tailscaleArgs, streams IO) int {
+func tailscaleStatus(ctx context.Context, c *remote.Client, a tailscaleArgs, streams verb.IO) int {
 	st, err := c.Status(ctx)
 	if err != nil {
-		return failRuntime(streams, "tailscale", err)
+		return verb.FailRuntime(streams, "tailscale", err)
 	}
 	if a.format == "json" {
-		return writeJSONExit(streams, st)
+		return verb.WriteJSONExit(streams, st)
 	}
 	w := streams.Out
 	fmt.Fprintf(w, "name:     %s\n", st.Name)
 	fmt.Fprintf(w, "address:  %s\n", strings.Join(st.Addresses, ", "))
 	fmt.Fprintf(w, "online:   %t (%s)\n", st.Online, st.Backend)
-	fmt.Fprintf(w, "exit via: %s\n", orNone(st.ExitNode))
-	fmt.Fprintf(w, "routes:   %s\n", orNone(strings.Join(st.AdvertisedRoutes, ", ")))
+	fmt.Fprintf(w, "exit via: %s\n", remote.OrNone(st.ExitNode))
+	fmt.Fprintf(w, "routes:   %s\n", remote.OrNone(strings.Join(st.AdvertisedRoutes, ", ")))
 	if st.Warning != "" {
 		fmt.Fprintf(streams.Err, "claude-code tailscale: %s\n", st.Warning)
 	}
-	return ExitOK
-}
-
-func orNone(s string) string {
-	if s == "" {
-		return "none"
-	}
-	return s
+	return verb.ExitOK
 }
 
 // tailscaleArgv builds the tailscale arguments for the one action flag given; every error is a bad flag value.
@@ -144,7 +109,7 @@ func tailscaleArgv(a tailscaleArgs, set map[string]bool, machines []remote.Machi
 		}
 		return nil, fmt.Errorf("invalid --exit-node %q (want on|off)", a.exitNode)
 	case set["route"]:
-		return tailscaleRouteArgv(a.route, machines)
+		return remote.TailscaleRouteArgv(a.route, machines)
 	}
 	switch a.subnet {
 	case "off":
@@ -159,30 +124,12 @@ func tailscaleArgv(a tailscaleArgs, set map[string]bool, machines []remote.Machi
 	return remote.SubnetArgs(cidrs), nil
 }
 
-func tailscaleRouteArgv(peer string, machines []remote.Machine) ([]string, error) {
-	switch peer {
-	case "off":
-		return remote.RouteArgs(""), nil
-	case "":
-		// An empty value (an unset shell variable) must not match a nameless node or read as "off".
-		return nil, fmt.Errorf("--route needs a peer name or off")
-	}
-	m, err := findMachine(machines, peer)
-	if err != nil {
-		return nil, err
-	}
-	if m.Self {
-		return nil, fmt.Errorf("%q is this machine; pick a peer", peer)
-	}
-	return remote.RouteArgs(m.DNSName), nil
-}
-
-func tailscaleAction(ctx context.Context, c *remote.Client, a tailscaleArgs, set map[string]bool, streams IO) int {
+func tailscaleAction(ctx context.Context, c *remote.Client, a tailscaleArgs, set map[string]bool, streams verb.IO) int {
 	var machines []remote.Machine
 	if set["route"] && a.route != "off" && a.route != "" {
 		var err error
 		if machines, err = c.Machines(ctx); err != nil {
-			return failRuntime(streams, "tailscale", err)
+			return verb.FailRuntime(streams, "tailscale", err)
 		}
 	}
 	args, err := tailscaleArgv(a, set, machines)
@@ -191,14 +138,14 @@ func tailscaleAction(ctx context.Context, c *remote.Client, a tailscaleArgs, set
 	}
 	argv, err := c.Command(args)
 	if err != nil {
-		return failRuntime(streams, "tailscale", err)
+		return verb.FailRuntime(streams, "tailscale", err)
 	}
 	fmt.Fprintln(streams.Out, shell.Join(argv))
 	if a.dryRun {
-		return ExitOK
+		return verb.ExitOK
 	}
 	if err := c.Apply(ctx, args, remote.Streams{Stdout: streams.Out, Stderr: streams.Err}); err != nil {
-		return failRuntime(streams, "tailscale", err)
+		return verb.FailRuntime(streams, "tailscale", err)
 	}
-	return ExitOK
+	return verb.ExitOK
 }

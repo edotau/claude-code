@@ -1,31 +1,37 @@
 package cli
 
 import (
-	"bytes"
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"go/parser"
-	"go/token"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
-	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/agents"
+	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/flow/lane/gitx"
+	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
-	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/tools/analyze"
-	"github.com/edotau/claude-code/internal/tools/codegraph/extract"
+	"github.com/edotau/claude-code/internal/flow/review/loop"
+	"github.com/edotau/claude-code/internal/flow/workflow"
+	"github.com/edotau/claude-code/internal/gateway"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/provider/routing/pick"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 // NewReviewVerb returns the top-level "review" verb: patch assembly, single-pass review, and finding settlement.
-func NewReviewVerb() Verb {
-	return specVerb("assemble a review diff; run single-pass static+LLM review; settle findings", reviewSpec)
+func NewReviewVerb() verb.Verb {
+	return verb.FromSpec("assemble a review diff; run single-pass static+LLM review; settle findings", reviewSpec)
 }
 
 var reviewValueFlags = []string{
@@ -34,60 +40,50 @@ var reviewValueFlags = []string{
 	"resolution", "cite", "reason",
 }
 
-func reviewSpec() subVerbSpec {
-	return subVerbSpec{
-		name:       "review",
-		valueFlags: reviewValueFlags,
-		commands: []command{
-			{name: "diff", group: "INPUT", summary: "list the committed file diffs, patch id and reviewer shards", run: runReviewDiff},
-			{name: "simplify", group: "INPUT", summary: "report size, nesting, comment and Markdown findings on files", run: runReviewSimplify},
-			{name: "run", group: "REVIEW", summary: "static pre-pass plus other-family reviewers; prints the ledger", run: runReviewLoop, alias: "loop"},
-			{name: "settle", group: "REVIEW", summary: "record a resolution for one open finding in the review ledger", run: runReviewSettle},
+func reviewSpec() verb.Spec {
+	return verb.Spec{
+		Name:       "review",
+		ValueFlags: reviewValueFlags,
+		Commands: []verb.Command{
+			{Name: "diff", Group: "INPUT", Summary: "list the committed file diffs, patch id and reviewer shards", Run: runReviewDiff},
+			{Name: "simplify", Group: "INPUT", Summary: "report size, nesting, comment and Markdown findings on files", Run: runReviewSimplify},
+			{Name: "run", Group: "REVIEW", Summary: "static pre-pass plus other-family reviewers; prints the ledger", Run: runReviewLoop, Alias: "loop"},
+			{Name: "settle", Group: "REVIEW", Summary: "record a resolution for one open finding in the review ledger", Run: runReviewSettle},
 		},
 	}
 }
 
-type reviewDiffReport struct {
-	Repo    string              `json:"repo"`
-	Base    string              `json:"base"`
-	Head    string              `json:"head"`
-	PatchID string              `json:"patch_id"`
-	Files   []diff.FileDiff     `json:"files"`
-	Shards  []diff.DiffShard    `json:"shards"`
-	Context *diff.ReviewContext `json:"context,omitempty"`
-}
-
-func runReviewDiff(ctx context.Context, args []string, streams IO) int {
+func runReviewDiff(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("review diff", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	repo := fs.String("repo", "", "repository (default: the current checkout)")
 	withContext := fs.Bool("context", false, "add graph context per file")
 	shardBytes := fs.Int("shard-bytes", diff.DefaultShardBytes, "patch bytes per reviewer shard")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<base>..<head>"))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "<base>..<head>"))
 	if code != -1 {
 		return code
 	}
 	base, head, ok := strings.Cut(strings.Join(pos, ""), "..")
 	if len(pos) != 1 || !ok || base == "" || head == "" || (*format != "text" && *format != "json") {
-		paintUsage(streams.Err, subUsage(fs, "<base>..<head>"))
-		return ExitUsage
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "<base>..<head>"))
+		return verb.ExitUsage
 	}
-	seed := reviewDiffReport{Repo: *repo, Base: base, Head: head}
+	seed := loop.DiffReport{Repo: *repo, Base: base, Head: head}
 	report, err := buildReviewDiff(ctx, seed, *withContext, *shardBytes)
 	if err != nil {
-		return failRuntime(streams, "review diff", err)
+		return verb.FailRuntime(streams, "review diff", err)
 	}
 	if *format == "json" {
-		return writeJSONExit(streams, report)
+		return verb.WriteJSONExit(streams, report)
 	}
 	formatReviewDiffText(streams.Out, report)
-	return ExitOK
+	return verb.ExitOK
 }
 
 func buildReviewDiff(
-	ctx context.Context, r reviewDiffReport, withContext bool, shardBytes int,
-) (reviewDiffReport, error) {
+	ctx context.Context, r loop.DiffReport, withContext bool, shardBytes int,
+) (loop.DiffReport, error) {
 	repo, err := planRepoRoot(r.Repo)
 	if err != nil {
 		return r, err
@@ -108,23 +104,23 @@ func buildReviewDiff(
 	} else if r.Files, err = diff.Collect(ctx, repo, r.Base, r.Head); err != nil {
 		return r, err
 	}
-	r.Files = nonNilSlice(r.Files)
-	r.Shards = nonNilSlice(diff.Shard(r.Files, shardBytes))
+	r.Files = verb.NonNilSlice(r.Files)
+	r.Shards = verb.NonNilSlice(diff.Shard(r.Files, shardBytes))
 	return r, nil
 }
 
-func formatReviewDiffText(w io.Writer, r reviewDiffReport) {
-	fmt.Fprintln(w, truncate80(fmt.Sprintf("%s..%s  patch: %s", r.Base, r.Head, r.PatchID), 80))
+func formatReviewDiffText(w io.Writer, r loop.DiffReport) {
+	fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("%s..%s  patch: %s", r.Base, r.Head, r.PatchID), 80))
 	added, removed := 0, 0
 	for i, f := range r.Files {
 		added, removed = added+f.Added, removed+f.Removed
-		path := firstNonEmpty(f.NewPath, f.OldPath)
+		path := cmp.Or(f.NewPath, f.OldPath)
 		line := fmt.Sprintf("  %s %-44s +%d -%d", f.Status, path, f.Added, f.Removed)
 		if r.Context != nil {
 			fc := r.Context.Files[i]
 			line += fmt.Sprintf("  callers=%d impl=%d", len(fc.Callers), len(fc.Implementers))
 		}
-		fmt.Fprintln(w, truncate80(line, 80))
+		fmt.Fprintln(w, textx.Truncate(line, 80))
 	}
 	fmt.Fprintf(w, "files: %d  +%d -%d  shards: %d\n", len(r.Files), added, removed, len(r.Shards))
 	if r.Context != nil {
@@ -132,144 +128,553 @@ func formatReviewDiffText(w io.Writer, r reviewDiffReport) {
 	}
 }
 
-func formatReviewText(w io.Writer, review subagents.Review) {
-	head := fmt.Sprintf("review %s  %s..%s  bar: %s", review.ID, review.Base, review.Head, review.Bar)
-	fmt.Fprintln(w, truncate80(head, 80))
-	for _, round := range review.Rounds {
-		fmt.Fprintf(w, "round %d: %s  reviewers: %d  findings: %d\n",
-			round.N, round.Verdict, len(round.Reviewers), len(round.Findings))
-		for _, rr := range round.Reviewers {
-			line := fmt.Sprintf("  reviewer %-12s %-8s %s", rr.Step, rr.Status, rr.Route.Model)
-			fmt.Fprintln(w, truncate80(line, 80))
-		}
-		for _, f := range round.Findings {
-			line := fmt.Sprintf("  %-8s %s:%d  %s", f.Severity, f.File, f.Line, f.Claim)
-			fmt.Fprintln(w, truncate80(line, 80))
-		}
-	}
-}
-
-// reviewFamilyAgents maps a reviewer family to the agent whose default route serves that family.
-var reviewFamilyAgents = map[string]route.AgentID{
-	"claude": route.AgentClaude,
-	"gpt":    route.AgentCodex,
-	"gemini": route.AgentGemini,
-}
-
 const reviewSimplifyLine = "claude-code review simplify [<paths>...] [--base REF] [--repo R] [--format text|json]"
 
-// simplifyReport is report-only: the files checked and every cap, nesting, comment and Markdown finding.
-type simplifyReport struct {
-	Repo     string            `json:"repo"`
-	Base     string            `json:"base,omitempty"`
-	Files    []string          `json:"files"`
-	Findings []analyze.Finding `json:"findings"`
-}
-
 // runReviewSimplify checks named paths, or every file changed since the merge base with --base (tree included).
-func runReviewSimplify(ctx context.Context, args []string, streams IO) int {
+func runReviewSimplify(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("review simplify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	base := fs.String("base", "main", "compare the working tree with the merge base of this ref and HEAD")
 	repo := fs.String("repo", "", "repository (default: the current checkout)")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, usageLine(reviewSimplifyLine))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(reviewSimplifyLine))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "review simplify", nil, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "review simplify", nil, *format); code != -1 {
 		return code
 	}
 	root, err := planRepoRoot(*repo)
 	if err != nil {
-		return failRuntime(streams, "review simplify", err)
+		return verb.FailRuntime(streams, "review simplify", err)
 	}
-	report := simplifyReport{Repo: root, Files: pos}
+	report := loop.SimplifyReport{Repo: root, Files: pos}
 	if len(pos) == 0 {
 		report.Base = *base
-		if report.Files, err = changedSinceBase(ctx, root, *base); err != nil {
-			return failRuntime(streams, "review simplify", err)
+		if report.Files, err = loop.ChangedSinceBase(ctx, root, *base); err != nil {
+			return verb.FailRuntime(streams, "review simplify", err)
 		}
 	}
-	report.Files = nonNilSlice(report.Files)
-	if report.Findings, err = simplifyFindings(ctx, root, report.Files); err != nil {
-		return failRuntime(streams, "review simplify", err)
+	report.Files = verb.NonNilSlice(report.Files)
+	if report.Findings, err = loop.SimplifyFindings(ctx, root, report.Files); err != nil {
+		return verb.FailRuntime(streams, "review simplify", err)
 	}
-	report.Findings = nonNilSlice(report.Findings)
+	report.Findings = verb.NonNilSlice(report.Findings)
 	if *format == "json" {
-		return writeJSONExit(streams, report)
+		return verb.WriteJSONExit(streams, report)
 	}
 	fmt.Fprintf(streams.Out, "files: %d  findings: %d\n", len(report.Files), len(report.Findings))
 	for _, f := range report.Findings {
 		line := fmt.Sprintf("  %s:%d  %s [%s] %s", f.File, f.Line, f.Rule, f.Severity, f.Message)
-		fmt.Fprintln(streams.Out, truncate80(line, 80))
+		fmt.Fprintln(streams.Out, textx.Truncate(line, 80))
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
-// changedSinceBase lists tracked files that differ between the merge base and the working tree.
-func changedSinceBase(ctx context.Context, repo, base string) ([]string, error) {
-	mb, err := gitx.MergeBase(ctx, repo, base, "HEAD")
+type reviewLoopArgs struct {
+	cfg         loop.Config
+	bar         string
+	level       string
+	reviewers   int
+	familiesCSV string
+	focusCSV    string
+	format      string
+}
+
+func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
+	fs := flag.NewFlagSet("review run", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&a.cfg.Base, "base", "", "base commit (default: merge-base with main, else HEAD~1)")
+	fs.StringVar(&a.cfg.Head, "head", "HEAD", "head commit (default: HEAD)")
+	fs.StringVar(&a.cfg.AuthorFamily, "author-family", "", "author model family (default: claude)")
+	fs.IntVar(&a.cfg.Rounds, "rounds", 1, "review rounds, 1..3 (default 1)")
+	fs.StringVar(&a.bar, "bar", "", "fix bar severity (CRITICAL|HIGH|MEDIUM|LOW)")
+	fs.StringVar(&a.level, "level", "", "alias for --bar (CRITICAL|HIGH+|MEDIUM+|all)")
+	fs.IntVar(&a.cfg.MaxFindings, "max-findings", loop.DefaultMaxFindings, "cap triaged findings (0 = uncapped)")
+	fs.IntVar(&a.reviewers, "reviewers", 0, "number of other-family reviewers (default 1, 2 on security paths)")
+	fs.StringVar(&a.familiesCSV, "families", "", "comma-separated reviewer families (e.g. gpt,gemini)")
+	fs.StringVar(&a.focusCSV, "focus", "", "comma-separated lenses (correctness,bugs,security,perf,simplify,robustness)")
+	fs.BoolVar(&a.cfg.NoLLM, "no-llm", false, "run pure-Go static pre-pass only without LLM reviewers")
+	fs.BoolVar(&a.cfg.FinalPhase, "final", false, "run the one final verification round")
+	fs.StringVar(&a.cfg.Repo, "repo", "", "repository (default: the current checkout)")
+	fs.StringVar(&a.format, "format", "text", "output format (text|tree|json|stream)")
+	return fs
+}
+
+func runReviewLoop(ctx context.Context, args []string, streams verb.IO) int {
+	var a reviewLoopArgs
+	fs := newReviewLoopFlagSet(&a)
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
+	if code != -1 {
+		return code
+	}
+	sev, err := loop.ParseSeverityBar(a.bar, a.level)
+	if err != nil || len(pos) > 0 || (a.format != "text" && a.format != "tree" && a.format != "json" && a.format != "stream") {
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, ""))
+		return verb.ExitUsage
+	}
+	a.cfg.Bar = sev
+	a.cfg.Families = verb.SplitCSV(a.familiesCSV)
+	a.cfg.Focus = verb.SplitCSV(a.focusCSV)
+	if a.format == "stream" {
+		a.cfg.OnEvent = loop.NewStreamEmitter(streams.Out)
+	}
+	review, err := execReviewLoop(ctx, a.cfg, a.reviewers)
 	if err != nil {
-		return nil, err
+		return verb.FailRuntime(streams, "review", err)
 	}
-	return proc.GitNUL(ctx, repo, "--no-optional-locks", "diff", "--name-only", "-z",
-		"--no-ext-diff", "--no-textconv", mb, "--")
+	return finishReviewOutput(streams, a.format, review)
 }
 
-// simplifyFindings runs the codegraph Go quality caps per Go file and the Markdown checks over the .md files.
-func simplifyFindings(ctx context.Context, repo string, files []string) ([]analyze.Finding, error) {
-	var findings []analyze.Finding
-	var markdown []string
-	for _, file := range files {
-		abs := file
-		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(repo, file)
+func finishReviewOutput(streams verb.IO, format string, review subagents.Review) int {
+	switch format {
+	case "json":
+		if code := verb.WriteJSONExit(streams, review); code != verb.ExitOK {
+			return code
 		}
-		switch {
-		case strings.HasSuffix(file, ".go"):
-			found, err := goQualityFindings(repo, abs)
-			if err != nil {
-				return findings, err
-			}
-			findings = append(findings, found...)
-		case strings.HasSuffix(file, ".md"):
-			if _, err := os.Stat(abs); err == nil {
-				markdown = append(markdown, abs)
-			}
-		}
+	case "stream":
+		loop.WriteStreamFinal(streams.Out, review)
+	case "tree":
+		workflow.RenderReviewTree(streams.Out, review)
+	default:
+		loop.FormatText(streams.Out, review)
 	}
-	if len(markdown) == 0 {
-		return findings, nil
+	if n := len(review.Rounds); n == 0 || review.Rounds[n-1].Verdict != status.ReviewShip {
+		return verb.ExitRuntime
 	}
-	md, err := analyze.CheckMarkdown(ctx, repo, markdown, "")
-	return append(findings, md...), err
+	return verb.ExitOK
 }
 
-// goQualityFindings skips a deleted file; a parse error still reports what the partial syntax tree shows.
-func goQualityFindings(repo, abs string) ([]analyze.Finding, error) {
-	src, err := os.ReadFile(abs)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+func execReviewLoop(ctx context.Context, cfg loop.Config, wantReviewers int) (subagents.Review, error) {
+	return execReviewLoopWith(ctx, cfg, wantReviewers, nil, nil)
+}
+
+func execReviewLoopWith(
+	ctx context.Context, cfg loop.Config, wantReviewers int, gb GraphBackend, pre *loop.Preflight,
+) (subagents.Review, error) {
+	repo, err := planRepoRoot(cfg.Repo)
 	if err != nil {
-		return nil, err
+		return subagents.Review{}, err
 	}
-	rel, err := filepath.Rel(repo, abs)
+	if gb == nil {
+		gb = defaultGraphBackend()
+	}
+	var files []string
+	if pre != nil && pre.Repo == repo && pre.Base == cfg.Base && pre.Head == cfg.Head {
+		files = pre.Files
+		cfg.StaticFindings = pre.StaticFindings
+		if cfg.AuthorFamily == "" {
+			cfg.AuthorFamily = cmp.Or(os.Getenv("HARNESS_AUTHOR_FAMILY"), "claude")
+		}
+	} else {
+		cfg, files, err = loop.ResolveDefaults(ctx, repo, cfg)
+		if err != nil {
+			return subagents.Review{}, err
+		}
+		cfg.StaticFindings = collectStaticReviewFindings(ctx, repo, files, gb, cfg.OnEvent)
+	}
+	cfg.Repo, cfg.StateDir, cfg.Querier = repo, paths.StateDir(), gb
+	if cfg.NoLLM {
+		return loop.Run(ctx, cfg)
+	}
+	reg, closeReg, err := agents.NewDriverRegistry()
 	if err != nil {
-		rel = abs
+		return subagents.Review{}, err
 	}
-	rel = filepath.ToSlash(rel)
-	fset := token.NewFileSet()
-	f, _ := parser.ParseFile(fset, rel, src, parser.ParseComments)
-	lines := bytes.Count(src, []byte("\n"))
-	if len(src) > 0 && !bytes.HasSuffix(src, []byte("\n")) {
-		lines++
+	defer closeReg()
+	want := loop.ResolveReviewerCount(wantReviewers, cfg.Families, files)
+	disp, reachable, err := newReviewDispatcher(ctx, reg, cfg.AuthorFamily, cfg.Families, want)
+	if err != nil {
+		return subagents.Review{}, err
 	}
-	var out []analyze.Finding
-	for _, q := range extract.AnalyzeGoQuality(rel, fset, f, lines, strings.HasSuffix(rel, "_test.go")) {
-		out = append(out, analyze.Finding{File: q.File, Line: q.Line, EndLine: q.EndLine, Rule: q.Rule,
-			Severity: status.Severity(q.Severity), Message: q.Message})
+	cfg.Families, cfg.Exec = reachable, disp
+	return loop.Run(ctx, cfg)
+}
+
+// collectStaticReviewFindings runs quality caps, Markdown lint, and layer checks concurrently on changed files.
+func collectStaticReviewFindings(
+	ctx context.Context, repo string, files []string, gb GraphBackend, emit func(loop.ReviewEvent),
+) []subagents.Finding {
+	started := time.Now()
+	var (
+		wg       sync.WaitGroup
+		simpOut  []subagents.Finding
+		layerOut []subagents.Finding
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		raw, err := loop.SimplifyFindings(ctx, repo, files)
+		if err != nil {
+			simpOut = append(simpOut, subagents.Finding{
+				Severity: status.SeverityMedium, File: repo, Line: 1,
+				Claim: fmt.Sprintf("[static:simplify] check failed: %v", err),
+			})
+			return
+		}
+		for _, f := range raw {
+			simpOut = append(simpOut, subagents.Finding{
+				Severity: loop.NormalizeStaticSeverity(f.Severity),
+				File:     f.File, Line: max(f.Line, 1),
+				Claim: fmt.Sprintf("[%s] %s", f.Rule, f.Message),
+			})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		layerOut = collectLayerViolations(ctx, repo, files, gb)
+	}()
+	wg.Wait()
+	out := append(simpOut, layerOut...)
+	if emit != nil {
+		emit(loop.ReviewEvent{
+			Kind: "static_done", Stage: "static", Findings: len(out),
+			ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond), At: time.Now().UTC(),
+		})
+	}
+	return out
+}
+
+// reviewDispatcher reuses pre-resolved plans across all concurrent shard calls and applies strict JSON Schema.
+type reviewDispatcher struct {
+	reg   *drivers.Registry
+	plans map[string]loop.HoistedPlan
+}
+
+func newReviewDispatcher(
+	ctx context.Context, reg *drivers.Registry, author string, explicit []string, want int,
+) (reviewDispatcher, []string, error) {
+	candidates := explicit
+	if len(candidates) == 0 {
+		candidates = []string{"gpt", "gemini", "claude"}
+	}
+	plans := map[string]loop.HoistedPlan{}
+	var reachable, failures []string
+	normAuthor := loop.NormalizeFamily(author)
+	for _, fam := range candidates {
+		norm := loop.NormalizeFamily(fam)
+		if norm == "" || norm == normAuthor {
+			continue
+		}
+		agent, ok := loop.FamilyAgents[norm]
+		if !ok {
+			failures = append(failures, fmt.Sprintf("%s: unknown family", norm))
+			continue
+		}
+		in, err := gateway.LoadPickInput(ctx, string(agent), gateway.ResolveFlags{Task: "code review"})
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", norm, err))
+			continue
+		}
+		plan, err := pick.Plan(in)
+		if err != nil || len(plan.Hops) == 0 {
+			failures = append(failures, fmt.Sprintf("%s: no reachable route", norm))
+			continue
+		}
+		plans[norm] = loop.HoistedPlan{Plan: plan, Catalog: in.Catalog}
+		reachable = append(reachable, norm)
+		if want > 0 && len(reachable) >= want {
+			break
+		}
+	}
+	if len(reachable) == 0 {
+		return reviewDispatcher{}, nil, fmt.Errorf("no reachable reviewer families (%s)", strings.Join(failures, "; "))
+	}
+	return reviewDispatcher{reg: reg, plans: plans}, reachable, nil
+}
+
+func (d reviewDispatcher) RunReview(ctx context.Context, p loop.ReviewPrompt) (loop.ReviewOutput, error) {
+	hoisted, ok := d.plans[p.Family]
+	if !ok {
+		return loop.ReviewOutput{}, fmt.Errorf("no hoisted plan for reviewer family %q", p.Family)
+	}
+	prompt := p.Instructions + "\n\n" + p.Context
+	ctx, cancel := context.WithTimeout(ctx, loop.ReviewerTime(hoisted.Plan))
+	defer cancel()
+	res, err := agents.RunDispatch(ctx, d.reg, agents.DispatchRun{
+		Plan: hoisted.Plan, Workdir: p.Repo, Prompt: prompt, OutputSchema: loop.ReviewOutputSchema(),
+	})
+	if err != nil {
+		return loop.ReviewOutput{}, err
+	}
+	out := loop.ReviewOutput{
+		Text: res.Completion.Answer, Route: res.Completion.Route, Dispatch: res.Record.ID,
+		Partial: res.Completion.Status != status.DispatchOK,
+	}
+	if hoisted.Catalog != nil {
+		if meta, ok := hoisted.Catalog.Lookup(out.Route.Model); ok {
+			out.Family = meta.Family
+		}
+	}
+	if out.Partial && res.Completion.Error != "" {
+		return out, fmt.Errorf("review dispatch %s: %s", res.Record.ID, res.Completion.Error)
 	}
 	return out, nil
+}
+
+const reviewSettleLine = "claude-code review settle <patch-id> <finding-id> --resolution fix|contest|escalate|techdebt [--cite file:line] --reason <text> [--format text|json]"
+
+func runReviewSettle(_ context.Context, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet("review settle", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	res := fs.String("resolution", "", "resolution (fix|contest|escalate|techdebt)")
+	cite := fs.String("cite", "", "repository-relative file:line citation (required for contest)")
+	reason := fs.String("reason", "", "non-empty justification for this resolution")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(reviewSettleLine))
+	if code != -1 {
+		return code
+	}
+	if len(pos) != 2 || *res == "" || (*format != "text" && *format != "json") {
+		verb.PaintUsage(streams.Err, verb.UsageLine(reviewSettleLine))
+		return verb.ExitUsage
+	}
+	settled, err := loop.SettleInLedger(paths.StateDir(), pos[0], pos[1], status.Resolution(*res), *cite, *reason)
+	if err != nil {
+		return verb.FailRuntime(streams, "review settle", err)
+	}
+	if *format == "json" {
+		return verb.WriteJSONExit(streams, settled)
+	}
+	fmt.Fprintf(streams.Out, "settled %s [%s] %s (%s)\n", settled.ID, settled.Severity, settled.Resolution, settled.Reason)
+	return verb.ExitOK
+}
+
+// stringList decodes either a JSON string array or a comma-separated string.
+type stringList []string
+
+func (s *stringList) UnmarshalJSON(data []byte) error {
+	var arr []string
+	if err := json.Unmarshal(data, &arr); err == nil {
+		*s = arr
+		return nil
+	}
+	var raw string
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*s = verb.SplitCSV(raw)
+	return nil
+}
+
+type reviewScopeIn struct {
+	Repo         string     `json:"repo"`
+	Base         string     `json:"base"`
+	Head         string     `json:"head"`
+	AuthorFamily string     `json:"author_family"`
+	Reviewers    int        `json:"reviewers"`
+	Families     stringList `json:"families"`
+}
+
+type reviewRunIn struct {
+	Repo         string     `json:"repo"`
+	Base         string     `json:"base"`
+	Head         string     `json:"head"`
+	AuthorFamily string     `json:"author_family"`
+	Bar          string     `json:"bar"`
+	Level        string     `json:"level"`
+	MaxFindings  int        `json:"max_findings"`
+	Reviewers    int        `json:"reviewers"`
+	Families     stringList `json:"families"`
+	Focus        stringList `json:"focus"`
+	Rounds       int        `json:"rounds"`
+	NoLLM        bool       `json:"no_llm"`
+	Final        bool       `json:"final"`
+}
+
+func registerReviewBuiltins(reg *workflow.Registry, gb GraphBackend) {
+	cache := loop.NewPreflightCache()
+	workflow.RegisterTyped(reg, "review.scope", "compute patch id, changed files, static pre-pass findings, and reviewers",
+		func(ctx context.Context, in reviewScopeIn) (loop.ScopeOut, error) {
+			return runReviewScopeBuiltin(ctx, in, gb, cache)
+		})
+	workflow.RegisterTyped(reg, "review.triage", "deduplicate, severity-filter, and cap review findings into one verdict",
+		runReviewTriageBuiltin)
+	workflow.RegisterTyped(reg, "review.stamp", "write advisory refs/lanes-review/<patch-id> receipt for a SHIP ledger",
+		runReviewStampBuiltin)
+	workflow.RegisterTyped(reg, "review.run", "run single-pass static pre-pass + parallel other-family review",
+		func(ctx context.Context, in reviewRunIn) (loop.RunOut, error) {
+			return runReviewRunBuiltin(ctx, in, gb, cache)
+		})
+}
+
+func runReviewScopeBuiltin(
+	ctx context.Context, in reviewScopeIn, gb GraphBackend, cache *loop.PreflightCache,
+) (loop.ScopeOut, error) {
+	repo, err := resolveRepoOrErr(in.Repo)
+	if err != nil {
+		return loop.ScopeOut{}, err
+	}
+	cfg, files, err := loop.ResolveDefaults(ctx, repo, loop.Config{
+		Repo: repo, Base: in.Base, Head: in.Head, AuthorFamily: in.AuthorFamily, Families: in.Families,
+	})
+	if err != nil {
+		return loop.ScopeOut{}, err
+	}
+	key, headSHA := loop.PreflightCacheKey(ctx, repo, cfg.Base, cfg.Head)
+	if cached := cache.Get(key); cached != nil {
+		return scopeOutFromPreflight(cached, in, cfg.AuthorFamily), nil
+	}
+	var (
+		wg      sync.WaitGroup
+		patchID string
+		patchEr error
+		static  []subagents.Finding
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		patchID, patchEr = diff.PatchID(ctx, repo, cfg.Base, cfg.Head)
+	}()
+	go func() {
+		defer wg.Done()
+		static = verb.NonNilSlice(collectStaticReviewFindings(ctx, repo, files, gb, nil))
+	}()
+	wg.Wait()
+	if patchEr != nil {
+		return loop.ScopeOut{}, patchEr
+	}
+	pre := &loop.Preflight{
+		Repo: repo, Base: cfg.Base, Head: cfg.Head, HeadSHA: headSHA,
+		PatchID: patchID, Files: verb.NonNilSlice(files), StaticFindings: static,
+	}
+	cache.Put(key, pre)
+	return scopeOutFromPreflight(pre, in, cfg.AuthorFamily), nil
+}
+
+func scopeOutFromPreflight(pre *loop.Preflight, in reviewScopeIn, author string) loop.ScopeOut {
+	want := loop.ResolveReviewerCount(in.Reviewers, in.Families, pre.Files)
+	reviewers := verb.NonNilSlice(loop.SelectScopeReviewers(in.Families, author, want))
+	return loop.ScopeOut{
+		PatchID: pre.PatchID, Base: pre.Base, Head: pre.Head,
+		Files: pre.Files, Reviewers: reviewers, StaticFindings: pre.StaticFindings,
+	}
+}
+
+func runReviewTriageBuiltin(_ context.Context, in loop.TriageIn) (loop.TriageOut, error) {
+	bar, err := loop.ParseSeverityBar(in.Bar, in.Level)
+	if err != nil {
+		return loop.TriageOut{}, err
+	}
+	maxF := in.MaxFindings
+	if maxF == 0 {
+		maxF = loop.DefaultMaxFindings
+	}
+	triaged := verb.NonNilSlice(loop.Triage(in.Findings, bar, maxF))
+	verdict, open := loop.VerdictFromFindings(triaged, bar)
+	stop := "clean"
+	if open > 0 {
+		stop = "handover"
+	}
+	return loop.TriageOut{
+		Verdict: verdict, Findings: triaged, OpenCount: open, Stop: stop,
+		Converged: verdict == string(status.ReviewShip) && open == 0,
+	}, nil
+}
+
+func runReviewStampBuiltin(ctx context.Context, in loop.StampIn) (loop.StampOut, error) {
+	repo, err := resolveRepoOrErr(in.Repo)
+	if err != nil {
+		return loop.StampOut{}, err
+	}
+	if strings.TrimSpace(in.PatchID) == "" {
+		return loop.StampOut{}, errors.New("review.stamp requires patch_id")
+	}
+	ref, err := loop.Stamp(ctx, paths.StateDir(), repo, in.PatchID)
+	if err != nil {
+		return loop.StampOut{}, err
+	}
+	return loop.StampOut{Ref: ref, PatchID: in.PatchID, Verdict: string(status.ReviewShip)}, nil
+}
+
+func runReviewRunBuiltin(
+	ctx context.Context, in reviewRunIn, gb GraphBackend, cache *loop.PreflightCache,
+) (loop.RunOut, error) {
+	bar, err := loop.ParseSeverityBar(in.Bar, in.Level)
+	if err != nil {
+		return loop.RunOut{}, err
+	}
+	maxF := in.MaxFindings
+	if maxF == 0 {
+		maxF = loop.DefaultMaxFindings
+	}
+	cfg := loop.Config{
+		Repo: in.Repo, Base: in.Base, Head: in.Head, AuthorFamily: in.AuthorFamily,
+		Bar: bar, MaxFindings: maxF, Families: in.Families, Focus: in.Focus,
+		Rounds: in.Rounds, NoLLM: in.NoLLM, FinalPhase: in.Final,
+		ReviewerTimeout: loop.ReviewerTimeSlow, // the longest typed reviewer time; RunReview applies each agent's own
+		Limiter:         workflow.LimiterFromContext(ctx),
+		OnEvent: func(ev loop.ReviewEvent) {
+			workflow.EmitEvent(ctx, workflow.StreamEvent{
+				Kind:      workflow.EventStageDelta,
+				Stage:     cmp.Or(ev.Stage, "review"),
+				Delta:     loop.FormatEventDelta(ev),
+				ElapsedMS: ev.ElapsedMS,
+				Error:     ev.Error,
+				At:        ev.At,
+			})
+		},
+	}
+	var pre *loop.Preflight
+	if repo, repoErr := resolveRepoOrErr(in.Repo); repoErr == nil && in.Base != "" {
+		key, _ := loop.PreflightCacheKey(ctx, repo, in.Base, in.Head)
+		pre = cache.Get(key)
+	}
+	review, err := execReviewLoopWith(ctx, cfg, in.Reviewers, gb, pre)
+	if err != nil {
+		return loop.RunOut{}, err
+	}
+	return buildReviewRunOut(review), nil
+}
+
+func buildReviewRunOut(review subagents.Review) loop.RunOut {
+	out := loop.RunOut{
+		ID: string(review.ID), Verdict: string(status.ReviewUnjudged),
+		Findings: []subagents.Finding{}, Review: review,
+	}
+	if n := len(review.Rounds); n > 0 {
+		last := review.Rounds[n-1]
+		out.PatchID = last.ReviewedPatchID
+		out.Verdict = string(last.Verdict)
+		out.Findings = verb.NonNilSlice(last.Findings)
+		for _, f := range last.Findings {
+			if loop.IsOpenFinding(f) && f.Severity.AtLeast(review.Bar) {
+				out.OpenCount++
+			}
+		}
+		out.Converged = out.Verdict == string(status.ReviewShip) && out.OpenCount == 0
+	}
+	return out
+}
+
+func collectLayerViolations(ctx context.Context, repo string, files []string, gb GraphBackend) []subagents.Finding {
+	if gb == nil || len(files) == 0 {
+		return nil
+	}
+	res, err := gb.Query(ctx, graph.Query{Op: graph.OpCheck, Root: repo}.Normalized())
+	if err != nil {
+		return []subagents.Finding{{
+			Severity: status.SeverityMedium, File: repo, Line: 1,
+			Claim: fmt.Sprintf("[static:layers] check failed: %v", err),
+		}}
+	}
+	if res.Check == nil {
+		return nil
+	}
+	changed := map[string]bool{}
+	for _, f := range files {
+		changed[filepath.ToSlash(f)] = true
+	}
+	var out []subagents.Finding
+	for _, v := range res.Check.Violations {
+		rel := filepath.ToSlash(v.File)
+		if rel != "" && !changed[rel] {
+			continue
+		}
+		out = append(out, subagents.Finding{
+			Severity: status.SeverityHigh, File: cmp.Or(rel, string(v.From)), Line: max(v.Line, 1),
+			Claim: fmt.Sprintf("[layer:%s] %s (%s) -> %s (%s)", v.Kind, v.From, v.FromLayer, v.To, v.ToLayer),
+		})
+	}
+	return out
 }

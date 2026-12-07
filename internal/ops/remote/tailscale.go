@@ -167,3 +167,57 @@ func ParseCIDRs(list string) ([]string, error) {
 	}
 	return out, nil
 }
+
+// ModeFlags lists the mode flags given, in a stable order.
+func ModeFlags(set map[string]bool) []string {
+	var out []string
+	for _, n := range []string{"machines", "connect", "exit-node", "route", "subnet"} {
+		if set[n] {
+			out = append(out, "--"+n)
+		}
+	}
+	return out
+}
+
+func TailscaleConflict(set map[string]bool, positional int) string {
+	modes := ModeFlags(set)
+	readOnly := len(modes) == 0 || set["machines"]
+	switch {
+	case positional > 0:
+		return "unexpected argument"
+	case len(modes) > 1:
+		return "choose one mode flag, got " + strings.Join(modes, " and ")
+	case set["format"] && !readOnly:
+		return "--format applies only to status and --machines"
+	case set["dry-run"] && readOnly:
+		return "--dry-run applies only to --connect, --exit-node, --route and --subnet"
+	case set["advertise-exit"] && !set["connect"]:
+		return "--advertise-exit needs --connect"
+	}
+	return ""
+}
+
+func OrNone(s string) string {
+	if s == "" {
+		return "none"
+	}
+	return s
+}
+
+func TailscaleRouteArgv(peer string, machines []Machine) ([]string, error) {
+	switch peer {
+	case "off":
+		return RouteArgs(""), nil
+	case "":
+		// An empty value (an unset shell variable) must not match a nameless node or read as "off".
+		return nil, fmt.Errorf("--route needs a peer name or off")
+	}
+	m, err := findMachine(machines, peer)
+	if err != nil {
+		return nil, err
+	}
+	if m.Self {
+		return nil, fmt.Errorf("%q is this machine; pick a peer", peer)
+	}
+	return RouteArgs(m.DNSName), nil
+}

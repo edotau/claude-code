@@ -172,7 +172,7 @@ Apply these repo-wide strategies across `internal/flow/workflow`, `internal/flow
 - **Early exit & cheap pre-passes:** return `workflow.ErrEarlyExit` from a handler when a fast lookup or check settles
   the outcome and downstream stages can be skipped cleanly; gate expensive LLM stages behind pure-Go pre-passes
   (`review run --no-llm`, `when:` guards).
-- **Tool optimization (`internal/tools/toolset`, `internal/cli/workflow_mcp.go`):**
+- **Tool optimization (`internal/tools/toolset`, `internal/flow/workflow/mcp.go`):**
   - Register heavy tools with `RegisterLazy(spec, loader)` (per-entry single-flight init) so `List()`/`Names()`/`Spec()`
     stay cheap. Mount MCP servers lazily only when declared in `uses: [mcp:<name>]`; initialize driver registries
     lazily on first agent stage.

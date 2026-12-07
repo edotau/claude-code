@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/ansi"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 // The binary is ${COMP_WORDS[@]:0:1}, not [0]: zsh arrays start at 1 and only the slice form is 0-based in both.
@@ -39,23 +40,23 @@ var (
 // withCompletion registers the completion and __complete verbs in byName only, so menus skip both.
 func (a *App) withCompletion() *App {
 	return a.withHidden(
-		Verb{Name: "completion", Summary: "print or install shell completion (bash|zsh)", Run: runCompletion},
-		Verb{Name: "__complete", Summary: "print completion candidates", Run: a.runComplete},
+		verb.Verb{Name: "completion", Summary: "print or install shell completion (bash|zsh)", Run: runCompletion},
+		verb.Verb{Name: "__complete", Summary: "print completion candidates", Run: a.runComplete},
 	)
 }
 
-func runCompletion(_ context.Context, args []string, streams IO) int {
+func runCompletion(_ context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("completion", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	install := fs.Bool("install", false, "write the bash script under XDG_DATA_HOME")
-	pos, code := parseFlags(fs, args, streams, usageLine("claude-code completion [bash|zsh] [--install]"))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine("claude-code completion [bash|zsh] [--install]"))
 	if code != -1 {
 		return code
 	}
 	shell := "bash"
 	if len(pos) > 1 || (len(pos) == 1 && pos[0] != "bash" && pos[0] != "zsh") {
 		fmt.Fprintf(streams.Err, "claude-code completion: want bash or zsh, got %q\n", pos)
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	if len(pos) == 1 {
 		shell = pos[0]
@@ -65,43 +66,43 @@ func runCompletion(_ context.Context, args []string, streams IO) int {
 	}
 	if shell == "zsh" {
 		fmt.Fprint(streams.Out, zshCompletionScript)
-		return ExitOK
+		return verb.ExitOK
 	}
 	fmt.Fprint(streams.Out, bashCompletionScript)
-	return ExitOK
+	return verb.ExitOK
 }
 
 // installCompletion writes the bash script where bash-completion loads it; it never touches an rc file.
-func installCompletion(streams IO) int {
+func installCompletion(streams verb.IO) int {
 	base := os.Getenv("XDG_DATA_HOME")
 	if base == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return failRuntime(streams, "completion", err)
+			return verb.FailRuntime(streams, "completion", err)
 		}
 		base = filepath.Join(home, ".local", "share")
 	}
 	path := filepath.Join(base, "bash-completion", "completions", "claude-code")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return failRuntime(streams, "completion", err)
+		return verb.FailRuntime(streams, "completion", err)
 	}
 	if err := os.WriteFile(path, []byte(bashCompletionScript), 0o644); err != nil {
-		return failRuntime(streams, "completion", err)
+		return verb.FailRuntime(streams, "completion", err)
 	}
 	fmt.Fprintf(streams.Out, "wrote %s\n", path)
 	fmt.Fprintln(streams.Out, "zsh: add this line to ~/.zshrc yourself: source <(claude-code completion zsh)")
-	return ExitOK
+	return verb.ExitOK
 }
 
 // runComplete always exits 0: a completion must never print an error into the prompt.
-func (a *App) runComplete(ctx context.Context, args []string, streams IO) int {
+func (a *App) runComplete(ctx context.Context, args []string, streams verb.IO) int {
 	if len(args) == 0 {
 		args = []string{""}
 	}
 	for _, c := range a.candidates(ctx, args[:len(args)-1], args[len(args)-1]) {
 		fmt.Fprintln(streams.Out, c)
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
 // candidates lists names or flags for cur given the words typed before it.
@@ -175,7 +176,7 @@ func (a *App) helpCandidates(ctx context.Context, prev []string, flags bool) []s
 // helpText runs path with -h in-process (empty stdin, stderr dropped) and strips colour a forced theme may add.
 func (a *App) helpText(ctx context.Context, path []string) string {
 	var buf bytes.Buffer
-	a.Run(ctx, append(slices.Clone(path), "-h"), IO{In: strings.NewReader(""), Out: &buf, Err: io.Discard})
+	a.Run(ctx, append(slices.Clone(path), "-h"), verb.IO{In: strings.NewReader(""), Out: &buf, Err: io.Discard})
 	return ansi.Strip(buf.String())
 }
 

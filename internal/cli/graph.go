@@ -12,14 +12,16 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 // NewGraphVerb returns the top-level "graph" verb bound to gb.
-func NewGraphVerb(gb GraphBackend) Verb {
+func NewGraphVerb(gb GraphBackend) verb.Verb {
 	if gb == nil {
 		gb = defaultGraphBackend()
 	}
-	return specVerb("query and check the repository code graph", func() subVerbSpec { return graphSpec(gb) })
+	return verb.FromSpec("query and check the repository code graph", func() verb.Spec { return graphSpec(gb) })
 }
 
 type graphGlobalFlags struct {
@@ -34,37 +36,37 @@ type graphGlobalFlags struct {
 
 var graphGlobalValueFlags = []string{"root", "format", "sync", "limit"}
 
-type graphSubHandler func(ctx context.Context, gb GraphBackend, args []string, streams IO) int
+type graphSubHandler func(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int
 
-func graphSpec(gb GraphBackend) subVerbSpec {
-	on := func(fn graphSubHandler) subVerbHandler {
-		return func(ctx context.Context, args []string, streams IO) int { return fn(ctx, gb, args, streams) }
+func graphSpec(gb GraphBackend) verb.Spec {
+	on := func(fn graphSubHandler) verb.Handler {
+		return func(ctx context.Context, args []string, streams verb.IO) int { return fn(ctx, gb, args, streams) }
 	}
-	return subVerbSpec{
-		name:       "graph",
-		valueFlags: graphGlobalValueFlags,
-		commands: []command{
-			{name: "check", group: "ANALYSIS", summary: "check layer rules and static quality", run: on(runGraphCheck)},
-			{name: "chunks", group: "ANALYSIS", summary: "slice packages into declaration-aligned reading chunks", run: on(runGraphChunks)},
-			{name: "cycles", group: "ANALYSIS", summary: "find dependency cycles", run: on(runGraphCycles)},
-			{name: "impact", group: "ANALYSIS", summary: "compute blast radius for targets or --diff", run: on(runGraphImpact)},
-			{name: "overlaps", group: "ANALYSIS", summary: "find indirect overlaps between task ownership sets", run: on(runGraphOverlaps)},
-			{name: "split", group: "ANALYSIS", summary: "partition scope into dependency-ordered waves", run: on(runGraphSplit)},
-			{name: "query", group: "INDEX", summary: "run a JSON Query from stdin and print Result JSON", run: on(runGraphQuery)},
-			{name: "readme", group: "INDEX", summary: "render, write or check the generated package and layer map", run: on(runGraphReadme)},
-			{name: "serve", group: "INDEX", summary: "run the MCP server (--mcp)", run: on(runGraphServe)},
-			{name: "stats", group: "INDEX", summary: "show snapshot counts and language breakdown", run: on(runGraphStats)},
-			{name: "sync", group: "INDEX", summary: "synchronize the codegraph index", run: on(runGraphSync)},
-			{name: "callees", group: "QUERY", summary: "list callees of target symbols", run: on(runGraphCallees)},
-			{name: "callers", group: "QUERY", summary: "list callers of target symbols", run: on(runGraphCallers)},
-			{name: "dependencies", group: "QUERY", summary: "list packages imported by targets", run: on(runGraphDependencies)},
-			{name: "dependents", group: "QUERY", summary: "list packages or files importing targets", run: on(runGraphDependents)},
-			{name: "implementers", group: "QUERY", summary: "list types implementing an interface or vice versa", run: on(runGraphImplementers)},
-			{name: "pkgs", group: "QUERY", summary: "list package-to-package import edges", run: on(runGraphPkgs)},
-			{name: "symbol", group: "QUERY", summary: "resolve symbols by name or id", run: on(runGraphSymbol)},
-			{name: "view", group: "QUERY", summary: "render grouped graph view", run: on(runGraphView)},
+	return verb.Spec{
+		Name:       "graph",
+		ValueFlags: graphGlobalValueFlags,
+		Commands: []verb.Command{
+			{Name: "check", Group: "ANALYSIS", Summary: "check layer rules and static quality", Run: on(runGraphCheck)},
+			{Name: "chunks", Group: "ANALYSIS", Summary: "slice packages into declaration-aligned reading chunks", Run: on(runGraphChunks)},
+			{Name: "cycles", Group: "ANALYSIS", Summary: "find dependency cycles", Run: on(runGraphCycles)},
+			{Name: "impact", Group: "ANALYSIS", Summary: "compute blast radius for targets or --diff", Run: on(runGraphImpact)},
+			{Name: "overlaps", Group: "ANALYSIS", Summary: "find indirect overlaps between task ownership sets", Run: on(runGraphOverlaps)},
+			{Name: "split", Group: "ANALYSIS", Summary: "partition scope into dependency-ordered waves", Run: on(runGraphSplit)},
+			{Name: "query", Group: "INDEX", Summary: "run a JSON Query from stdin and print Result JSON", Run: on(runGraphQuery)},
+			{Name: "readme", Group: "INDEX", Summary: "render, write or check the generated package and layer map", Run: on(runGraphReadme)},
+			{Name: "serve", Group: "INDEX", Summary: "run the MCP server (--mcp)", Run: on(runGraphServe)},
+			{Name: "stats", Group: "INDEX", Summary: "show snapshot counts and language breakdown", Run: on(runGraphStats)},
+			{Name: "sync", Group: "INDEX", Summary: "synchronize the codegraph index", Run: on(runGraphSync)},
+			{Name: "callees", Group: "QUERY", Summary: "list callees of target symbols", Run: on(runGraphCallees)},
+			{Name: "callers", Group: "QUERY", Summary: "list callers of target symbols", Run: on(runGraphCallers)},
+			{Name: "dependencies", Group: "QUERY", Summary: "list packages imported by targets", Run: on(runGraphDependencies)},
+			{Name: "dependents", Group: "QUERY", Summary: "list packages or files importing targets", Run: on(runGraphDependents)},
+			{Name: "implementers", Group: "QUERY", Summary: "list types implementing an interface or vice versa", Run: on(runGraphImplementers)},
+			{Name: "pkgs", Group: "QUERY", Summary: "list package-to-package import edges", Run: on(runGraphPkgs)},
+			{Name: "symbol", Group: "QUERY", Summary: "resolve symbols by name or id", Run: on(runGraphSymbol)},
+			{Name: "view", Group: "QUERY", Summary: "render grouped graph view", Run: on(runGraphView)},
 		},
-		flags: flagRows(newGraphFlagSet("", new(graphGlobalFlags))),
+		Flags: verb.FlagRows(newGraphFlagSet("", new(graphGlobalFlags))),
 	}
 }
 
@@ -96,7 +98,7 @@ func finalizeGlobalFlags(g *graphGlobalFlags, allowedFormats []string, errOut io
 		fmt.Fprintf(errOut, "claude-code graph: --limit must be >= 0\n")
 		return false
 	}
-	g.root = resolveRepoRoot(g.rootFlag)
+	g.root = paths.RepoRootOrDir(g.rootFlag)
 	return true
 }
 
@@ -122,7 +124,7 @@ func baseQuery(g graphGlobalFlags, op graph.Op) graph.Query {
 	}
 }
 
-func runGraphSync(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphSync(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("sync", &g)
 	var full, syntaxOnly, noHistory bool
@@ -137,7 +139,7 @@ func runGraphSync(ctx context.Context, gb GraphBackend, args []string, streams I
 	}
 	if len(pos) > 0 {
 		fmt.Fprintf(streams.Err, "claude-code graph sync: unexpected arguments: %v\n", pos)
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	res, err := gb.Sync(ctx, SyncOpts{
 		Root:       g.root,
@@ -147,16 +149,16 @@ func runGraphSync(ctx context.Context, gb GraphBackend, args []string, streams I
 	})
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph sync: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	if g.format == "json" {
-		return writeJSONExit(streams, res)
+		return verb.WriteJSONExit(streams, res)
 	}
 	formatSyncText(streams.Out, res)
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runGraphStats(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphStats(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("stats", &g)
 	var langs bool
@@ -169,21 +171,21 @@ func runGraphStats(ctx context.Context, gb GraphBackend, args []string, streams 
 	}
 	if len(pos) > 0 {
 		fmt.Fprintf(streams.Err, "claude-code graph stats: unexpected arguments: %v\n", pos)
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	res, err := gb.Query(ctx, baseQuery(g, graph.OpStats))
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph stats: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	if g.format == "json" {
-		return writeJSONExit(streams, res)
+		return verb.WriteJSONExit(streams, res)
 	}
 	formatStatsText(streams.Out, res, langs)
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runGraphSymbol(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphSymbol(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("symbol", &g)
 	var kindRaw string
@@ -196,11 +198,11 @@ func runGraphSymbol(ctx context.Context, gb GraphBackend, args []string, streams
 	}
 	if len(pos) == 0 {
 		fmt.Fprintln(streams.Err, "claude-code graph symbol: at least one <name or id> is required")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	if kindRaw != "" && !validSymbolKind(kindRaw) {
 		fmt.Fprintf(streams.Err, "claude-code graph symbol: invalid --kind %q\n", kindRaw)
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	q := baseQuery(g, graph.OpSymbol)
 	q.Targets = pos
@@ -208,7 +210,7 @@ func runGraphSymbol(ctx context.Context, gb GraphBackend, args []string, streams
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 
-func runGraphCallers(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphCallers(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("callers", &g)
 	depth := 1
@@ -223,11 +225,11 @@ func runGraphCallers(ctx context.Context, gb GraphBackend, args []string, stream
 	}
 	if len(pos) == 0 {
 		fmt.Fprintln(streams.Err, "claude-code graph callers: at least one <symbol> is required")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	tier, ok := parseTier(minTier, depth, streams.Err)
 	if !ok {
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	q := baseQuery(g, graph.OpCallers)
 	q.Targets = pos
@@ -237,7 +239,7 @@ func runGraphCallers(ctx context.Context, gb GraphBackend, args []string, stream
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 
-func runGraphCallees(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphCallees(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("callees", &g)
 	depth := 1
@@ -254,11 +256,11 @@ func runGraphCallees(ctx context.Context, gb GraphBackend, args []string, stream
 	}
 	if len(pos) == 0 {
 		fmt.Fprintln(streams.Err, "claude-code graph callees: at least one <symbol> is required")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	tier, ok := parseTier(minTier, depth, streams.Err)
 	if !ok {
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	q := baseQuery(g, graph.OpCallees)
 	q.Targets = pos
@@ -269,7 +271,7 @@ func runGraphCallees(ctx context.Context, gb GraphBackend, args []string, stream
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 
-func runGraphImplementers(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphImplementers(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("implementers", &g)
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
@@ -279,7 +281,7 @@ func runGraphImplementers(ctx context.Context, gb GraphBackend, args []string, s
 	}
 	if len(pos) == 0 {
 		fmt.Fprintln(streams.Err, "claude-code graph implementers: at least one <interface or type> is required")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	q := baseQuery(g, graph.OpImplementers)
 	q.Targets = pos
@@ -288,7 +290,7 @@ func runGraphImplementers(ctx context.Context, gb GraphBackend, args []string, s
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 
-func runGraphDependents(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphDependents(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("dependents", &g)
 	depth := 1
@@ -301,7 +303,7 @@ func runGraphDependents(ctx context.Context, gb GraphBackend, args []string, str
 	}
 	if len(pos) == 0 || depth < 0 {
 		fmt.Fprintln(streams.Err, "claude-code graph dependents: require <path or pkg>... and --depth >= 0")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	q := baseQuery(g, graph.OpDependents)
 	q.Targets = pos
@@ -310,7 +312,7 @@ func runGraphDependents(ctx context.Context, gb GraphBackend, args []string, str
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 
-func runGraphDependencies(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphDependencies(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("dependencies", &g)
 	depth := 1
@@ -325,7 +327,7 @@ func runGraphDependencies(ctx context.Context, gb GraphBackend, args []string, s
 	}
 	if len(pos) == 0 || depth < 0 {
 		fmt.Fprintln(streams.Err, "claude-code graph dependencies: require <path or pkg>... and --depth >= 0")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	q := baseQuery(g, graph.OpDependencies)
 	q.Targets = pos
@@ -335,7 +337,7 @@ func runGraphDependencies(ctx context.Context, gb GraphBackend, args []string, s
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 
-func runGraphImpact(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphImpact(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("impact", &g)
 	var diff string
@@ -353,7 +355,7 @@ func runGraphImpact(ctx context.Context, gb GraphBackend, args []string, streams
 	}
 	if (len(pos) == 0 && diff == "") || depth < 0 {
 		fmt.Fprintln(streams.Err, "claude-code graph impact: provide <target>... or --diff <rev> with --depth >= 0")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	q := baseQuery(g, graph.OpImpact)
 	q.Targets = pos
@@ -366,18 +368,18 @@ func runGraphImpact(ctx context.Context, gb GraphBackend, args []string, streams
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 
-func execImpactWithNotes(ctx context.Context, gb GraphBackend, q graph.Query, format string, streams IO) int {
+func execImpactWithNotes(ctx context.Context, gb GraphBackend, q graph.Query, format string, streams verb.IO) int {
 	res, err := gb.Query(ctx, q)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph impact: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	rows, err := gb.NotesFor(ctx, impactNodeIDs(res))
 	if errors.Is(err, os.ErrNotExist) {
 		fmt.Fprintln(streams.Err, "claude-code graph impact: memory index not found; build it with claude-code memory reindex")
 	} else if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph impact: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	notes := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -389,7 +391,7 @@ func execImpactWithNotes(ctx context.Context, gb GraphBackend, q graph.Query, fo
 	}
 	if format == "json" {
 		// Override omitempty only here so an opted-in lookup always yields a notes array.
-		return writeJSONExit(streams, struct {
+		return verb.WriteJSONExit(streams, struct {
 			graph.Result
 			Notes []string `json:"notes"`
 		}{res, append(append([]string{}, res.Notes...), notes...)})
@@ -397,7 +399,7 @@ func execImpactWithNotes(ctx context.Context, gb GraphBackend, q graph.Query, fo
 	formatResultText(streams.Out, res)
 	fmt.Fprintln(streams.Out, "notes:")
 	formatNotes(streams.Out, notes)
-	return ExitOK
+	return verb.ExitOK
 }
 
 func impactNodeIDs(res graph.Result) []graph.NodeID {
@@ -413,7 +415,7 @@ func impactNodeIDs(res graph.Result) []graph.NodeID {
 	return slices.DeleteFunc(slices.Compact(nodes), func(id graph.NodeID) bool { return id == "" })
 }
 
-func runGraphCycles(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphCycles(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("cycles", &g)
 	level := "package"
@@ -426,7 +428,7 @@ func runGraphCycles(ctx context.Context, gb GraphBackend, args []string, streams
 	}
 	if !slices.Contains([]string{"package", "dir", "layer", "symbol"}, level) {
 		fmt.Fprintf(streams.Err, "claude-code graph cycles: invalid --level %q (want package|dir|layer|symbol)\n", level)
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	q := baseQuery(g, graph.OpCycles)
 	q.Targets = pos
@@ -434,7 +436,7 @@ func runGraphCycles(ctx context.Context, gb GraphBackend, args []string, streams
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 
-func runGraphCheck(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphCheck(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("check", &g)
 	var rulesFlag string
@@ -451,7 +453,7 @@ func runGraphCheck(ctx context.Context, gb GraphBackend, args []string, streams 
 	rulesPath, cleanup, err := resolveRulesArg(rulesFlag, streams.In)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph check: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	defer cleanup()
 
@@ -462,22 +464,22 @@ func runGraphCheck(ctx context.Context, gb GraphBackend, args []string, streams 
 	res, err := gb.Query(ctx, q)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph check: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	if g.format == "json" {
-		if code := writeJSONExit(streams, res); code != ExitOK {
+		if code := verb.WriteJSONExit(streams, res); code != verb.ExitOK {
 			return code
 		}
 	} else {
 		renderCheckOutput(streams.Out, gb, res, waived)
 	}
 	if exitCode && (res.Check == nil || !res.Check.Clean) {
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runGraphPkgs(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphPkgs(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("pkgs", &g)
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json", "edges"}, streams,
@@ -492,21 +494,21 @@ func runGraphPkgs(ctx context.Context, gb GraphBackend, args []string, streams I
 	res, err := gb.Query(ctx, q)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph pkgs: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	switch g.format {
 	case "json":
-		return writeJSONExit(streams, res)
+		return verb.WriteJSONExit(streams, res)
 	case "edges":
 		formatPkgEdgesRaw(streams.Out, res)
-		return ExitOK
+		return verb.ExitOK
 	default:
 		formatPkgEdgesText(streams.Out, res)
-		return ExitOK
+		return verb.ExitOK
 	}
 }
 
-func runGraphView(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphView(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("view", &g)
 	level := string(graph.ViewLayer)
@@ -521,12 +523,12 @@ func runGraphView(ctx context.Context, gb GraphBackend, args []string, streams I
 	}
 	if !slices.Contains([]string{"layer", "dir", "package", "level"}, level) {
 		fmt.Fprintf(streams.Err, "claude-code graph view: invalid --level %q (want layer|dir|package|level)\n", level)
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	rulesPath, cleanup, err := resolveRulesArg(rulesFlag, streams.In)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph view: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	defer cleanup()
 
@@ -537,15 +539,15 @@ func runGraphView(ctx context.Context, gb GraphBackend, args []string, streams I
 	res, err := gb.Query(ctx, q)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph view: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	if g.format == "json" {
-		return writeJSONExit(streams, res)
+		return verb.WriteJSONExit(streams, res)
 	}
 	return renderViewOutput(streams, gb, res, g.format)
 }
 
-func runGraphSplit(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphSplit(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("split", &g)
 	var by, rulesFlag string
@@ -563,12 +565,12 @@ func runGraphSplit(ctx context.Context, gb GraphBackend, args []string, streams 
 	}
 	if by != "" && !slices.Contains([]string{"layer", "level", "dir"}, by) {
 		fmt.Fprintf(streams.Err, "claude-code graph split: invalid --by %q (want layer|level|dir)\n", by)
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	rulesPath, cleanup, err := resolveRulesArg(rulesFlag, streams.In)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph split: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	defer cleanup()
 
@@ -582,31 +584,31 @@ func runGraphSplit(ctx context.Context, gb GraphBackend, args []string, streams 
 	return execSplitAndRender(ctx, gb, q, g.format, streams)
 }
 
-func execSplitAndRender(ctx context.Context, gb GraphBackend, q graph.Query, format string, streams IO) int {
+func execSplitAndRender(ctx context.Context, gb GraphBackend, q graph.Query, format string, streams verb.IO) int {
 	res, err := gb.Query(ctx, q)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph split: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	switch format {
 	case "json":
-		return writeJSONExit(streams, res)
+		return verb.WriteJSONExit(streams, res)
 	case "mermaid":
 		if res.Split != nil {
 			out := gb.RenderSplitMermaid(*res.Split)
 			if out == "" {
 				out = formatSplitMermaid(*res.Split)
 			}
-			writeLine(streams.Out, out)
+			verb.WriteLine(streams.Out, out)
 		}
-		return ExitOK
+		return verb.ExitOK
 	default:
 		formatSplitText(streams.Out, res)
-		return ExitOK
+		return verb.ExitOK
 	}
 }
 
-func runGraphOverlaps(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphOverlaps(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("overlaps", &g)
 	var tasksFlag string
@@ -621,12 +623,12 @@ func runGraphOverlaps(ctx context.Context, gb GraphBackend, args []string, strea
 	}
 	if tasksFlag == "" || len(pos) > 0 || depth < 0 {
 		fmt.Fprintln(streams.Err, "claude-code graph overlaps: require --tasks <file|-> and --depth >= 0")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	tasks, err := loadTasksArg(tasksFlag, streams.In)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph overlaps: %v\n", err)
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	q := baseQuery(g, graph.OpOverlaps)
 	q.Tasks = tasks
@@ -634,7 +636,7 @@ func runGraphOverlaps(ctx context.Context, gb GraphBackend, args []string, strea
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 
-func runGraphChunks(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphChunks(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("chunks", &g)
 	targetLines := 1500
@@ -647,7 +649,7 @@ func runGraphChunks(ctx context.Context, gb GraphBackend, args []string, streams
 	}
 	if targetLines <= 0 {
 		fmt.Fprintln(streams.Err, "claude-code graph chunks: --target-lines must be > 0")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	q := baseQuery(g, graph.OpChunks)
 	q.Targets = pos
@@ -658,7 +660,7 @@ func runGraphChunks(ctx context.Context, gb GraphBackend, args []string, streams
 // structureDoc holds the generated package tree and layer graph; the README only links to it.
 const structureDoc = "docs/reference/layers.md"
 
-func runGraphReadme(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphReadme(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("readme", &g)
 	var writeFlag, checkFlag bool
@@ -676,12 +678,12 @@ func runGraphReadme(ctx context.Context, gb GraphBackend, args []string, streams
 	}
 	if len(pos) > 0 || (writeFlag && checkFlag) {
 		fmt.Fprintln(streams.Err, "claude-code graph readme: unexpected arguments or mutually exclusive --write and --check")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	rulesPath, cleanup, err := resolveRulesArg(rulesFlag, streams.In)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph readme: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	defer cleanup()
 
@@ -694,27 +696,27 @@ func runGraphReadme(ctx context.Context, gb GraphBackend, args []string, streams
 	})
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph readme: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	return finishGraphReadme(streams, res, g.format, fileFlag, writeFlag, checkFlag)
 }
 
-func finishGraphReadme(streams IO, res ReadmeResult, format, fileFlag string, writeFlag, checkFlag bool) int {
+func finishGraphReadme(streams verb.IO, res ReadmeResult, format, fileFlag string, writeFlag, checkFlag bool) int {
 	if format == "json" {
-		if code := writeJSONExit(streams, res); code != ExitOK {
+		if code := verb.WriteJSONExit(streams, res); code != verb.ExitOK {
 			return code
 		}
 		if checkFlag && !res.Equal {
-			return ExitRuntime
+			return verb.ExitRuntime
 		}
-		return ExitOK
+		return verb.ExitOK
 	}
 	if checkFlag {
 		formatReadmeCheckText(streams.Out, res)
 		if !res.Equal {
-			return ExitRuntime
+			return verb.ExitRuntime
 		}
-		return ExitOK
+		return verb.ExitOK
 	}
 	if writeFlag {
 		if res.Changed {
@@ -722,13 +724,13 @@ func finishGraphReadme(streams IO, res ReadmeResult, format, fileFlag string, wr
 		} else {
 			fmt.Fprintf(streams.Out, "%s unchanged\n", fileFlag)
 		}
-		return ExitOK
+		return verb.ExitOK
 	}
-	writeLine(streams.Out, res.Rendered)
-	return ExitOK
+	verb.WriteLine(streams.Out, res.Rendered)
+	return verb.ExitOK
 }
 
-func runGraphQuery(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphQuery(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("query", &g)
 	// query always answers JSON, so that is its default and its only accepted format.
@@ -740,18 +742,18 @@ func runGraphQuery(ctx context.Context, gb GraphBackend, args []string, streams 
 	}
 	if len(pos) > 0 {
 		fmt.Fprintf(streams.Err, "claude-code graph query: unexpected arguments: %v\n", pos)
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	var q graph.Query
 	dec := json.NewDecoder(streams.In)
 	if err := dec.Decode(&q); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph query: decode query JSON: %v\n", err)
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	if q.Rules == "-" {
 		// Standard input already carried the query, so there is nothing left to read a rule file from.
 		fmt.Fprintln(streams.Err, `claude-code graph query: "rules": "-" is not supported; pass a rule file path`)
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	if q.Root == "" {
 		q.Root = g.root
@@ -760,12 +762,12 @@ func runGraphQuery(ctx context.Context, gb GraphBackend, args []string, streams 
 	res, err := gb.Query(ctx, q)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph query: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
-	return writeJSONExit(streams, res)
+	return verb.WriteJSONExit(streams, res)
 }
 
-func runGraphServe(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
+func runGraphServe(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("serve", &g)
 	var mcpFlag bool
@@ -778,26 +780,26 @@ func runGraphServe(ctx context.Context, gb GraphBackend, args []string, streams 
 	}
 	if !mcpFlag || len(pos) > 0 {
 		fmt.Fprintln(streams.Err, "claude-code graph serve: --mcp is required and takes no positional arguments")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	if err := gb.ServeMCP(ctx, g.root, streams.In, streams.Out); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph serve: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
-func execQueryAndRender(ctx context.Context, gb GraphBackend, q graph.Query, format string, streams IO) int {
+func execQueryAndRender(ctx context.Context, gb GraphBackend, q graph.Query, format string, streams verb.IO) int {
 	res, err := gb.Query(ctx, q)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph %s: %v\n", q.Op, err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	if format == "json" {
-		return writeJSONExit(streams, res)
+		return verb.WriteJSONExit(streams, res)
 	}
 	formatResultText(streams.Out, res)
-	return ExitOK
+	return verb.ExitOK
 }
 
 func parseGraphSubFlags(
@@ -805,87 +807,19 @@ func parseGraphSubFlags(
 	g *graphGlobalFlags,
 	args []string,
 	allowedFormats []string,
-	streams IO,
+	streams verb.IO,
 	usageLine string,
 ) ([]string, int) {
-	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
 		fmt.Fprintln(w, usageLine)
 	})
 	if code != -1 {
 		return nil, code
 	}
 	if !finalizeGlobalFlags(g, allowedFormats, streams.Err) {
-		return nil, ExitUsage
+		return nil, verb.ExitUsage
 	}
 	return pos, -1
-}
-
-// extractSubcommand finds the first non-flag token while skipping values of known value flags.
-func extractSubcommand(args []string, valueFlags []string) (sub string, rest []string, help bool) {
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			break
-		}
-		if arg == "-h" || arg == "--help" {
-			help = true
-			continue
-		}
-		if arg != "-" && strings.HasPrefix(arg, "-") {
-			if !strings.Contains(arg, "=") && slices.Contains(valueFlags, strings.TrimLeft(arg, "-")) {
-				i++
-			}
-			continue
-		}
-		rest = make([]string, 0, len(args)-1)
-		rest = append(rest, args[:i]...)
-		rest = append(rest, args[i+1:]...)
-		return arg, rest, help
-	}
-	return "", args, help
-}
-
-// reorderFlags moves flags ahead of positional arguments so flags work before or after targets.
-func reorderFlags(fs *flag.FlagSet, args []string) []string {
-	var flagArgs, posArgs []string
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			posArgs = append(posArgs, args[i+1:]...)
-			break
-		}
-		if arg == "-" || !strings.HasPrefix(arg, "-") {
-			posArgs = append(posArgs, arg)
-			continue
-		}
-		flagArgs = append(flagArgs, arg)
-		if strings.Contains(arg, "=") {
-			continue
-		}
-		f := fs.Lookup(strings.TrimLeft(arg, "-"))
-		if f == nil || isBoolFlag(f) {
-			continue
-		}
-		if i+1 < len(args) {
-			i++
-			flagArgs = append(flagArgs, args[i])
-		}
-	}
-	if len(posArgs) == 0 {
-		return flagArgs
-	}
-	out := make([]string, 0, len(flagArgs)+1+len(posArgs))
-	out = append(out, flagArgs...)
-	out = append(out, "--")
-	out = append(out, posArgs...)
-	return out
-}
-
-func isBoolFlag(f *flag.Flag) bool {
-	if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok {
-		return bf.IsBoolFlag()
-	}
-	return false
 }
 
 func validSymbolKind(raw string) bool {

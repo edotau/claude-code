@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"slices"
@@ -10,32 +9,8 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/verb"
 )
-
-func writeJSON(w io.Writer, v any) error {
-	enc := json.NewEncoder(w)
-	enc.SetEscapeHTML(false)
-	return enc.Encode(v)
-}
-
-func writeJSONExit(streams IO, v any) int {
-	if err := writeJSON(streams.Out, v); err != nil {
-		fmt.Fprintf(streams.Err, "claude-code: encode json: %v\n", err)
-		return ExitRuntime
-	}
-	return ExitOK
-}
-
-func writeLine(w io.Writer, s string) {
-	if s == "" {
-		return
-	}
-	if strings.HasSuffix(s, "\n") {
-		_, _ = io.WriteString(w, s)
-		return
-	}
-	_, _ = io.WriteString(w, s+"\n")
-}
 
 func formatSyncText(w io.Writer, res SyncResult) {
 	fmt.Fprintf(w, "parsed: %d  deleted: %d  retyped: %d  pruned_dbs: %d\n",
@@ -117,13 +92,13 @@ func formatResultText(w io.Writer, res graph.Result) {
 
 func formatCheckResultText(w io.Writer, res graph.Result) {
 	if res.Check != nil {
-		writeLine(w, formatCheckReport(*res.Check, false))
+		verb.WriteLine(w, formatCheckReport(*res.Check, false))
 	}
 }
 
 func formatViewResultText(w io.Writer, res graph.Result) {
 	if res.View != nil {
-		writeLine(w, formatViewFallback(*res.View, "text"))
+		verb.WriteLine(w, formatViewFallback(*res.View, "text"))
 	}
 }
 
@@ -146,7 +121,7 @@ func formatNodesText(w io.Writer, nodes []graph.Node) {
 		}
 		fmt.Fprintf(w, "%-10s %s  %s\n", kind, n.ID, loc)
 		if n.Sig != "" {
-			fmt.Fprintf(w, "  %s\n", truncate80(n.Sig, 78))
+			fmt.Fprintf(w, "  %s\n", textx.Truncate(n.Sig, 78))
 		}
 	}
 }
@@ -207,7 +182,7 @@ func renderCheckOutput(w io.Writer, gb GraphBackend, res graph.Result, showWaive
 	if rendered == "" {
 		rendered = formatCheckReport(*res.Check, showWaived)
 	}
-	writeLine(w, rendered)
+	verb.WriteLine(w, rendered)
 }
 
 func formatCheckReport(r graph.CheckReport, showWaived bool) string {
@@ -279,20 +254,20 @@ func formatPkgEdgesText(w io.Writer, res graph.Result) {
 	}
 }
 
-func renderViewOutput(streams IO, gb GraphBackend, res graph.Result, format string) int {
+func renderViewOutput(streams verb.IO, gb GraphBackend, res graph.Result, format string) int {
 	if res.View == nil {
-		return ExitOK
+		return verb.ExitOK
 	}
 	rendered, err := gb.RenderView(*res.View, format)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code graph view: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	if rendered == "" {
 		rendered = formatViewFallback(*res.View, format)
 	}
-	writeLine(streams.Out, rendered)
-	return ExitOK
+	verb.WriteLine(streams.Out, rendered)
+	return verb.ExitOK
 }
 
 func formatViewFallback(v graph.View, format string) string {
@@ -436,8 +411,4 @@ func formatNotes(w io.Writer, notes []string) {
 	for _, n := range notes {
 		fmt.Fprintf(w, "note: %s\n", n)
 	}
-}
-
-func truncate80(s string, limit int) string {
-	return textx.Truncate(s, limit)
 }

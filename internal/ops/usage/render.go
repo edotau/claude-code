@@ -3,8 +3,10 @@ package usage
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/platform/ansi"
@@ -181,4 +183,79 @@ func FormatTraceJSON(report TraceReport) ([]byte, error) {
 		return nil, fmt.Errorf("usage: marshal trace report: %w", err)
 	}
 	return append(data, '\n'), nil
+}
+
+// ParseSince accepts "Nd" (N days before now, at local midnight) or an ISO date "YYYY-MM-DD".
+func ParseSince(raw string, now time.Time) (time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	if days, ok := strings.CutSuffix(raw, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n <= 0 {
+			return time.Time{}, fmt.Errorf("invalid --since %q (want Nd or YYYY-MM-DD)", raw)
+		}
+		y, m, d := now.AddDate(0, 0, -n).Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, now.Location()).UTC(), nil
+	}
+	t, err := time.ParseInLocation("2006-01-02", raw, now.Location())
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalid --since %q (want Nd or YYYY-MM-DD)", raw)
+	}
+	return t.UTC(), nil
+}
+
+// TraceRowCap bounds how many ledger rows one --by report sums.
+const TraceRowCap = 1_000_000
+
+// ParseLimit reads "tokens=N", "output=N" or "spend=USD" into a report-only limit over dim; empty means none.
+func ParseLimit(raw string, dim GroupDimension) (*meter.Limit, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	name, val, ok := strings.Cut(raw, "=")
+	budget := meter.Budget(name)
+	n, err := strconv.ParseFloat(val, 64)
+	known := budget == meter.BudgetTokens || budget == meter.BudgetOutput || budget == meter.BudgetSpend
+	if budget == meter.BudgetSpend {
+		n *= float64(meter.MicrosPerUSD)
+	}
+	// The ceiling is whole units: a fraction below one, NaN, an infinity or a value past int64 names no limit.
+	if !ok || err != nil || !known || !(n >= 1 && n < 1<<62) {
+		return nil, fmt.Errorf("invalid --limit %q (want tokens=N, output=N or spend=USD)", raw)
+	}
+	return &meter.Limit{Name: "usage --limit", Budget: budget, Scope: ScopeOf(dim), Ceiling: int64(n),
+		Action: meter.ActionReport}, nil
+}
+
+// WriteReached lists the groups at or past a limit; it only reports.
+func WriteReached(w io.Writer, groups []GroupRow) {
+	for _, g := range groups {
+		e := g.Limit
+		switch {
+		case e == nil:
+		case e.Exceeded:
+			fmt.Fprintf(w, "reached: %s %s used %d of %d %s (%.0f%%)\n", g.Dimension, g.Key, e.Used,
+				e.Limit.Ceiling, e.Limit.Budget.Unit(), e.Pct)
+		case e.Warning:
+			fmt.Fprintf(w, "near: %s %s used %d of %d %s (%.0f%%)\n", g.Dimension, g.Key, e.Used,
+				e.Limit.Ceiling, e.Limit.Budget.Unit(), e.Pct)
+		}
+	}
+}
+
+// WriteRefreshNote says when a report refreshed the import first, and when it could not finish.
+func WriteRefreshNote(w io.Writer, r *Refresh) {
+	if r == nil || !r.Ran {
+		return
+	}
+	age := "never synced before"
+	if !r.LastSync.IsZero() {
+		age = "last sync " + time.Since(r.LastSync).Round(time.Minute).String() + " ago"
+	}
+	fmt.Fprintf(w, "refreshed import (%s): %d rows from %d files\n", age, r.Summary.RowsImported, r.Summary.FilesUpdated)
+	switch {
+	case r.TimedOut:
+		fmt.Fprintf(w, "import refresh stopped at %s; run 'claude-code usage sync' to finish\n", RefreshBudget)
+	case r.Error != "":
+		fmt.Fprintf(w, "import refresh failed: %s\n", r.Error)
+	}
 }

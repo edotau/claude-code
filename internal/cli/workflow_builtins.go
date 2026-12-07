@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -25,13 +26,12 @@ import (
 	"github.com/edotau/claude-code/internal/tools/browser"
 	"github.com/edotau/claude-code/internal/tools/toolset"
 	"github.com/edotau/claude-code/internal/tools/web"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 const (
-	webCacheTTL       = 5 * time.Minute
-	sharedToolTimeout = 30 * time.Second
-	sharedToolMaxConc = 8
-	sharedToolCacheN  = 128
+	webCacheTTL      = 5 * time.Minute
+	sharedToolCacheN = 128
 )
 
 var (
@@ -43,8 +43,8 @@ var (
 func sharedToolRegistry() *toolset.Registry {
 	sharedToolsOnce.Do(func() {
 		reg := toolset.NewRegistry(
-			toolset.WithTimeout(sharedToolTimeout),
-			toolset.WithMaxConcurrentTools(sharedToolMaxConc),
+			toolset.WithTimeout(workflow.SharedToolTimeout),
+			toolset.WithMaxConcurrentTools(workflow.SharedToolMaxConc),
 			toolset.WithToolCaching(webCacheTTL, sharedToolCacheN),
 			toolset.WithMiddleware(toolset.WithRetry(2, 200*time.Millisecond)),
 		)
@@ -113,7 +113,7 @@ func (providerWebSearchTool) InputSchema() map[string]any {
 }
 func (t providerWebSearchTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
 	provider, _ := args["provider"].(string)
-	searcher, err := t.pool.get(ctx, provider)
+	searcher, err := t.pool.Get(ctx, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func (providerWebResearchTool) InputSchema() map[string]any {
 }
 func (t providerWebResearchTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
 	provider, _ := args["provider"].(string)
-	searcher, err := t.pool.get(ctx, provider)
+	searcher, err := t.pool.Get(ctx, provider)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +277,7 @@ func registerGraphBuiltins(reg *workflow.Registry, gb GraphBackend) {
 			if err != nil {
 				return graphImpactOut{}, err
 			}
-			return graphImpactOut{Hits: nonNilSlice(res.Hits), Unresolved: res.Unresolved, Notes: res.Notes}, nil
+			return graphImpactOut{Hits: verb.NonNilSlice(res.Hits), Unresolved: res.Unresolved, Notes: res.Notes}, nil
 		})
 	registerGraphCheckBuiltins(reg, gb)
 }
@@ -286,7 +286,7 @@ func buildSplitOut(sp *graph.Split) graphSplitOut {
 	if sp == nil {
 		return graphSplitOut{Parts: []graph.Part{}, Slices: []workflow.Slice{}}
 	}
-	parts := nonNilSlice(sp.Parts)
+	parts := verb.NonNilSlice(sp.Parts)
 	slices := make([]workflow.Slice, 0, len(parts))
 	for _, part := range parts {
 		slices = append(slices, workflow.Slice{
@@ -311,7 +311,7 @@ func registerGraphCheckBuiltins(reg *workflow.Registry, gb GraphBackend) {
 			if err != nil {
 				return graphOverlapsOut{}, err
 			}
-			ov := nonNilSlice(res.Overlaps)
+			ov := verb.NonNilSlice(res.Overlaps)
 			return graphOverlapsOut{Overlaps: ov, Count: len(ov)}, nil
 		})
 	workflow.RegisterTyped(reg, "graph.check", "verify downward layer rules against layers.toml",
@@ -341,7 +341,7 @@ func registerGraphCheckBuiltins(reg *workflow.Registry, gb GraphBackend) {
 			if err != nil {
 				return graphChunksOut{}, err
 			}
-			ch := nonNilSlice(res.Chunks)
+			ch := verb.NonNilSlice(res.Chunks)
 			return graphChunksOut{Chunks: ch, Count: len(ch)}, nil
 		})
 }
@@ -425,7 +425,7 @@ func registerLaneBuiltins(reg *workflow.Registry) {
 		})
 	workflow.RegisterTyped(reg, "lane.gate", "run build and vet readiness gate inside a lane worktree",
 		func(ctx context.Context, in laneGateIn) (laneGateOut, error) {
-			dir := firstNonEmpty(in.WorktreeDir, in.Dir)
+			dir := cmp.Or(in.WorktreeDir, in.Dir)
 			if dir == "" {
 				return laneGateOut{}, errors.New("lane.gate requires worktree_dir")
 			}
@@ -470,7 +470,7 @@ func registerLaneTrainAndSweep(reg *workflow.Registry) {
 				return laneSweepOut{}, err
 			}
 			return laneSweepOut{
-				Removed: nonNilSlice(rep.Removed), Branches: nonNilSlice(rep.Branches), Skipped: len(rep.Skipped),
+				Removed: verb.NonNilSlice(rep.Removed), Branches: verb.NonNilSlice(rep.Branches), Skipped: len(rep.Skipped),
 			}, nil
 		})
 }
@@ -499,7 +499,7 @@ type webSearcherPool struct {
 	entries map[string]web.Searcher
 }
 
-func (p *webSearcherPool) get(ctx context.Context, provider string) (web.Searcher, error) {
+func (p *webSearcherPool) Get(ctx context.Context, provider string) (web.Searcher, error) {
 	key := strings.ToLower(strings.TrimSpace(provider))
 	if key == "" {
 		key = "auto"
@@ -547,7 +547,7 @@ func registerPlanBuiltins(reg *workflow.Registry) {
 			if err != nil {
 				return planArchiveOut{}, err
 			}
-			entries = nonNilSlice(entries)
+			entries = verb.NonNilSlice(entries)
 			return planArchiveOut{Archived: entries, Count: len(entries)}, nil
 		})
 }

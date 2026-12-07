@@ -244,9 +244,10 @@ dirs  = ["internal/ops/**"]
 about = "doctor, setup, configure, install, usage reports, statusline, editor sync; remote devices (nice to have)"
 
 [[layer]]
-name  = "cli"
-dirs  = ["internal/cli/**"]
-about = "verb table, flag parsing, interactive menu and TUI only"
+name   = "cli"
+dirs   = ["internal/cli/**", "internal/verb/**", "internal/gateway/**", "internal/agents/**"]
+about  = "verb table, flag parsing, interactive menu and TUI; the verb kit and the gateway and agents verb packages"
+within = "free"
 
 [[layer]]
 name  = "main"
@@ -267,7 +268,7 @@ reach = "any-lower"
 [[surface]]
 name   = "agent-views"
 when   = ["internal/dispatch/**", "internal/core/subagents/**", "internal/core/event/stream.go",
-          "internal/cli/agents*.go", "internal/flow/coord/**"]
+          "internal/agents/**", "internal/flow/coord/**"]
 verify = ["mods/dispatch-spawn/**", "mods/agents-chat/**", "mods/codemode/**", "mods/shared/**", "mods/hooks/**",
           "vscode/agents-view/**"]
 run    = ["tsc -p mods", "claude plugin validate mods", "node --test vscode/agents-view/test",
@@ -284,8 +285,9 @@ why    = "/usage, the status line and the VS Code Usage panel read the usage rep
 [[surface]]
 name   = "databricks-editors"
 when   = ["internal/ops/databricks/**", "internal/provider/**", "internal/assets/providers/**",
-          "internal/assets/routing/**", "internal/cli/databricks.go", "internal/cli/configure_vscode_models.go"]
-verify = ["internal/ops/vscode/**", "internal/cli/configure_vscode_models.go", "internal/cli/configure_models_check.go",
+          "internal/assets/routing/**", "internal/gateway/databricks.go", "internal/cli/configure.go",
+          "internal/ops/configure/vscode.go"]
+verify = ["internal/ops/vscode/**", "internal/cli/configure.go", "internal/ops/configure/vscode.go", "internal/ops/configure/models.go",
           "vscode/databricks-models/**"]
 run    = ["claude-code configure vscode", "claude-code databricks check --all", "node --test vscode/databricks-models/test"]
 why    = "the VS Code Copilot chat model picker is built from the Databricks profiles and served models"

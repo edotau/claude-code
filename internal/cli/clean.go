@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 // Ages past which an untouched file counts as left behind; a writer finishes a temp file in seconds.
@@ -30,8 +31,8 @@ const (
 var cleanKeep = []string{".db", ".db-wal", ".db-shm", ".jsonl", ".lock"}
 
 // NewCleanVerb returns the top-level "clean" verb that sweeps stale temporary state.
-func NewCleanVerb() Verb {
-	return Verb{
+func NewCleanVerb() verb.Verb {
+	return verb.Verb{
 		Name:    "clean",
 		Summary: "sweep stale temp, socket, pid and cache state",
 		Run:     runClean,
@@ -55,7 +56,7 @@ type cleanReport struct {
 
 func cleanUsage(fs *flag.FlagSet) func(io.Writer) {
 	return func(w io.Writer) {
-		writeHelpPage(w, "clean", []string{"[flags]"}, flagItems(flagRows(fs)), []string{
+		verb.WriteHelpPage(w, "clean", []string{"[flags]"}, verb.FlagItems(verb.FlagRows(fs)), []string{
 			"Sweeps under the state directory: temp files older than 1h, sockets with",
 			"no listener, pid files of dead processes, cache files older than 7 days.",
 			"Databases, ledgers and lock files are never removed.",
@@ -63,26 +64,26 @@ func cleanUsage(fs *flag.FlagSet) func(io.Writer) {
 	}
 }
 
-func runClean(_ context.Context, args []string, streams IO) int {
+func runClean(_ context.Context, args []string, streams verb.IO) int {
 	flags := flag.NewFlagSet("clean", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	dryRun := flags.Bool("dry-run", false, "list candidates without deleting")
 	format := flags.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(flags, args, streams, cleanUsage(flags))
+	pos, code := verb.ParseFlags(flags, args, streams, cleanUsage(flags))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "clean", pos, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "clean", pos, *format); code != -1 {
 		return code
 	}
 	stateDir := paths.StateDir()
 	found, err := cleanCandidates(stateDir, time.Now())
 	if err != nil {
-		return failRuntime(streams, "clean", err)
+		return verb.FailRuntime(streams, "clean", err)
 	}
 	report, exit := sweepCandidates(stateDir, found, *dryRun)
 	if *format == "json" {
-		if jsonCode := writeJSONExit(streams, report); jsonCode != ExitOK {
+		if jsonCode := verb.WriteJSONExit(streams, report); jsonCode != verb.ExitOK {
 			return jsonCode
 		}
 		return exit
@@ -94,13 +95,13 @@ func runClean(_ context.Context, args []string, streams IO) int {
 // sweepCandidates totals the candidates and, unless dryRun, removes each; one failed removal exits runtime.
 func sweepCandidates(stateDir string, found []cleanCandidate, dryRun bool) (cleanReport, int) {
 	report := cleanReport{StateDir: stateDir, DryRun: dryRun, Candidates: make([]cleanCandidate, 0, len(found))}
-	exit := ExitOK
+	exit := verb.ExitOK
 	for _, c := range found {
 		report.Bytes += c.Bytes
 		if !dryRun {
 			err := os.Remove(filepath.Join(stateDir, c.Path))
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				c.Error, exit = err.Error(), ExitRuntime
+				c.Error, exit = err.Error(), verb.ExitRuntime
 			} else {
 				report.Removed++
 			}

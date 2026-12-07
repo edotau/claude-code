@@ -1,67 +1,31 @@
-// Package cli implements verb dispatch, flag parsing, and text/JSON formatting.
+// Package cli is the verb table: it wires every verb into one App and holds the verbs with no package of their own.
 package cli
 
 import (
-	"bytes"
 	"context"
 	"flag"
 	"fmt"
 	"io"
-	"strings"
 
-	"github.com/edotau/claude-code/internal/cli/menu"
-	"github.com/edotau/claude-code/internal/cli/tui"
-	"github.com/edotau/claude-code/internal/platform/ansi"
+	"github.com/edotau/claude-code/internal/agents"
+	"github.com/edotau/claude-code/internal/gateway"
+	"github.com/edotau/claude-code/internal/ops/remote"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/verb/menu"
+	"github.com/edotau/claude-code/internal/verb/tui"
 )
-
-// Exit codes returned by CLI verbs.
-const (
-	ExitOK      = 0
-	ExitRuntime = 1
-	ExitUsage   = 2
-)
-
-// IO bundles standard streams for a CLI invocation so verbs avoid global stdio.
-type IO struct {
-	In  io.Reader
-	Out io.Writer
-	Err io.Writer
-	// usageFix rewrites a subcommand's help text: under agents a tool's subcommand is spelled as a mode flag.
-	usageFix func(string) string
-}
-
-func (s IO) normalized() IO {
-	if s.In == nil {
-		s.In = strings.NewReader("")
-	}
-	if s.Out == nil {
-		s.Out = io.Discard
-	}
-	if s.Err == nil {
-		s.Err = io.Discard
-	}
-	return s
-}
-
-// Verb is one top-level CLI command registered explicitly on App.
-type Verb struct {
-	Name    string
-	Summary string
-	Run     func(ctx context.Context, args []string, io IO) int
-	spec    func() subVerbSpec // set by specVerb; agents lists such a verb one level down, as mode flags
-}
 
 // App holds the explicit top-level verb table.
 type App struct {
-	verbs  []Verb
-	byName map[string]Verb
+	verbs  []verb.Verb
+	byName map[string]verb.Verb
 }
 
 // NewApp constructs an App with an explicit list of verbs.
-func NewApp(verbs ...Verb) *App {
-	byName := make(map[string]Verb, len(verbs))
-	list := make([]Verb, 0, len(verbs))
+func NewApp(verbs ...verb.Verb) *App {
+	byName := make(map[string]verb.Verb, len(verbs))
+	list := make([]verb.Verb, 0, len(verbs))
 	for _, v := range verbs {
 		if _, exists := byName[v.Name]; !exists {
 			list = append(list, v)
@@ -77,7 +41,7 @@ func DefaultApp(gb GraphBackend) *App {
 		gb = defaultGraphBackend()
 	}
 	// tools are the verbs agents, dispatch and hooks call: `agents <verb>` runs them and the owner's menu leaves them out.
-	tools := []Verb{
+	tools := []verb.Verb{
 		NewGraphVerb(gb),
 		NewIndexVerb(),
 		NewMemoryVerb(),
@@ -87,10 +51,10 @@ func DefaultApp(gb GraphBackend) *App {
 		NewWorkflowVerb(gb),
 		NewWorktreeVerb(),
 	}
-	return NewApp(append(NewLaunchVerbs(),
-		NewVaultVerb(),
-		NewGatewayVerb(newProxyController()),
-		NewDatabricksVerb(),
+	return NewApp(append(gateway.NewLaunchVerbs(),
+		gateway.NewVaultVerb(),
+		gateway.NewGatewayVerb(gateway.NewProxyController()),
+		gateway.NewDatabricksVerb(),
 		NewUsageVerb(),
 		NewDoctorVerb(),
 		NewInstallVerb(),
@@ -99,11 +63,11 @@ func DefaultApp(gb GraphBackend) *App {
 		NewNetworkVerb(),
 		NewCleanVerb(),
 		NewTailscaleVerb(),
-	)...).withHidden(append(tools, NewAgentsVerb(tools...), NewStatuslineVerb())...).withCompletion()
+	)...).withHidden(append(tools, agents.NewVerb(runAgentsSync, tools...), NewStatuslineVerb())...).withCompletion()
 }
 
 // withHidden registers verbs that run by name but stay off -h, the menu and top-level completion.
-func (a *App) withHidden(verbs ...Verb) *App {
+func (a *App) withHidden(verbs ...verb.Verb) *App {
 	for _, v := range verbs {
 		a.byName[v.Name] = v
 	}
@@ -113,17 +77,17 @@ func (a *App) withHidden(verbs ...Verb) *App {
 // Main runs the default CLI application with the given streams.
 func Main(ctx context.Context, args []string, in io.Reader, out, errOut io.Writer) int {
 	app := DefaultApp(defaultGraphBackend())
-	return app.Run(ctx, args, IO{In: in, Out: out, Err: errOut})
+	return app.Run(ctx, args, verb.IO{In: in, Out: out, Err: errOut})
 }
 
 // Run dispatches args to the matching verb or handles top-level help and version.
-func (a *App) Run(ctx context.Context, args []string, streams IO) int {
-	streams = streams.normalized()
+func (a *App) Run(ctx context.Context, args []string, streams verb.IO) int {
+	streams = streams.Normalized()
 	if len(args) == 0 {
 		a.printUsage(streams.Out)
-		return ExitOK
+		return verb.ExitOK
 	}
-	if route, host, rest, ok := peelRoute(args); ok {
+	if route, host, rest, ok := remote.PeelRoute(args); ok {
 		return a.runRouted(ctx, route, host, rest, streams)
 	}
 	first := args[0]
@@ -135,7 +99,7 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 			}
 		}
 		a.printUsage(streams.Out)
-		return ExitOK
+		return verb.ExitOK
 	case "menu", "--menu":
 		return a.runMenu(ctx, first == "--menu", args[1:], streams)
 	case "theme":
@@ -150,22 +114,15 @@ func (a *App) Run(ctx context.Context, args []string, streams IO) int {
 			stamp = "dev"
 		}
 		fmt.Fprintf(streams.Out, "claude-code %s\n", stamp)
-		return ExitOK
+		return verb.ExitOK
 	}
-	verb, ok := a.byName[first]
+	v, ok := a.byName[first]
 	if !ok {
 		fmt.Fprintf(streams.Err, "claude-code: unknown command %q\n\n", first)
 		a.printUsage(streams.Err)
-		return ExitUsage
+		return verb.ExitUsage
 	}
-	return verb.Run(ctx, args[1:], streams)
-}
-
-// paintUsage writes one usage page to w in w's theme; every verb's help and usage error goes through it.
-func paintUsage(w io.Writer, usage func(io.Writer)) {
-	var page bytes.Buffer
-	usage(&page)
-	_, _ = io.WriteString(w, ansi.ThemeFor(w).Help(page.String())) // help output has no fallback channel
+	return v.Run(ctx, args[1:], streams)
 }
 
 // menuItems lists the visible verbs in catalog order, the owner's by-importance order; hidden verbs are left out.
@@ -188,7 +145,7 @@ func (a *App) menuItems() []menu.Item {
 }
 
 // runMenu prints the grouped command menu; `--menu` (prompt true) or --pick prompts for one and runs it.
-func (a *App) runMenu(ctx context.Context, prompt bool, args []string, streams IO) int {
+func (a *App) runMenu(ctx context.Context, prompt bool, args []string, streams verb.IO) int {
 	if prompt {
 		return a.pickFromMenu(ctx, args, streams)
 	}
@@ -196,30 +153,30 @@ func (a *App) runMenu(ctx context.Context, prompt bool, args []string, streams I
 	fs.SetOutput(io.Discard)
 	pick := fs.Bool("pick", false, "prompt for a command and run it")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, usageLine("claude-code menu [--pick] [--format text|json]"))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine("claude-code menu [--pick] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
 	if *pick {
 		return a.pickFromMenu(ctx, pos, streams)
 	}
-	if code := checkTextJSON(streams, "menu", pos, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "menu", pos, *format); code != -1 {
 		return code
 	}
 	items := a.menuItems()
 	if *format == "json" {
-		return writeJSONExit(streams, menu.ByGroup(items))
+		return verb.WriteJSONExit(streams, menu.ByGroup(items))
 	}
 	screen := tui.NewScreen(streams.Out)
-	writeLine(streams.Out, menu.RenderWithTheme(items, screen.Width, screen.Theme()))
-	return ExitOK
+	verb.WriteLine(streams.Out, menu.RenderWithTheme(items, screen.Width, screen.Theme()))
+	return verb.ExitOK
 }
 
 // pickFromMenu is the --menu fallback: a numbered prompt, then the chosen verb runs with the remaining args.
-func (a *App) pickFromMenu(ctx context.Context, rest []string, streams IO) int {
+func (a *App) pickFromMenu(ctx context.Context, rest []string, streams verb.IO) int {
 	chosen, err := menu.Choose(streams.In, streams.Out, "Command", a.menuItems())
 	if err != nil {
-		return failRuntime(streams, "menu", err)
+		return verb.FailRuntime(streams, "menu", err)
 	}
 	if len(rest) == 0 {
 		rest = []string{"-h"}
@@ -241,5 +198,24 @@ func (a *App) printUsage(w io.Writer) {
 		fmt.Fprintf(w, "       %s %-22s  %s\n", theme.Cyan("claude-code"), row[0], theme.Dim(row[1]))
 	}
 	fmt.Fprintln(w)
-	writeLine(w, menu.RenderWithTheme(a.menuItems(), screen.Width, theme))
+	verb.WriteLine(w, menu.RenderWithTheme(a.menuItems(), screen.Width, theme))
+}
+
+// hasVerbPath reports whether words ("claude-code worktree land") name a registered verb and subcommand.
+func (a *App) hasVerbPath(words []string) bool {
+	if len(words) < 2 || words[0] != "claude-code" || len(words) > 3 {
+		return false
+	}
+	v, ok := a.byName[words[1]]
+	if !ok {
+		return false
+	}
+	if len(words) == 2 {
+		return true
+	}
+	if v.Spec == nil {
+		return false
+	}
+	_, ok = v.Spec().Find(words[2])
+	return ok
 }

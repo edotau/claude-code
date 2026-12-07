@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -113,4 +114,107 @@ func (c *Client) tailscaleBinary() (string, error) {
 		return "", fmt.Errorf("look for %s: %w", macAppCLI, err)
 	}
 	return "", errors.New("tailscale binary not found on PATH or at " + macAppCLI)
+}
+
+func MachineNotes(m Machine) string {
+	var notes []string
+	if m.Self {
+		notes = append(notes, "self")
+	}
+	if m.ExitNode {
+		notes = append(notes, "exit-node")
+	}
+	return strings.Join(notes, ",")
+}
+
+// findMachine matches host against a machine's short or MagicDNS name.
+func findMachine(machines []Machine, host string) (Machine, error) {
+	for _, m := range machines {
+		if strings.EqualFold(m.Name, host) || strings.EqualFold(m.DNSName, host) {
+			return m, nil
+		}
+	}
+	return Machine{}, fmt.Errorf("no tailnet machine named %q (see 'claude-code remote machines')", host)
+}
+
+func LookupMachine(ctx context.Context, c *Client, host string) (Machine, error) {
+	machines, err := c.Machines(ctx)
+	if err != nil {
+		return Machine{}, err
+	}
+	return findMachine(machines, host)
+}
+
+// ProbeTargets returns the named machines, or every online peer when none is named.
+func ProbeTargets(machines []Machine, hosts []string) ([]Machine, error) {
+	if len(hosts) == 0 {
+		var out []Machine
+		for _, m := range machines {
+			if m.Online && !m.Self {
+				out = append(out, m)
+			}
+		}
+		return out, nil
+	}
+	out := make([]Machine, 0, len(hosts))
+	for _, host := range hosts {
+		m, err := findMachine(machines, host)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// ProbeMachines probes all targets at once; each probe is bounded by the client's connect timeout.
+func ProbeMachines(ctx context.Context, c *Client, targets []Machine) []ProbeResult {
+	results := make([]ProbeResult, len(targets))
+	var wg sync.WaitGroup
+	for i, m := range targets {
+		wg.Go(func() { results[i] = c.Probe(ctx, m) })
+	}
+	wg.Wait()
+	return results
+}
+
+type Command func(c *Client, m Machine, argv []string, s Streams) (Result, error)
+
+// Leading global flags that route a whole invocation through a tailnet machine.
+const (
+	RouteHost   = "host"   // run the far side's claude-code with the remaining args
+	routeRemote = "remote" // run here with outbound traffic leaving through the machine
+)
+
+// PeelRoute splits a leading `--host <h>` / `--remote <h>` (or `=<h>`) off args; host is "" when the value is absent.
+func PeelRoute(args []string) (route, host string, rest []string, ok bool) {
+	for _, name := range []string{RouteHost, routeRemote} {
+		flagName := "--" + name
+		if value, found := strings.CutPrefix(args[0], flagName+"="); found {
+			return name, value, args[1:], true
+		}
+		if args[0] != flagName {
+			continue
+		}
+		if len(args) < 2 {
+			return name, "", nil, true
+		}
+		return name, args[1], args[2:], true
+	}
+	return "", "", nil, false
+}
+
+// ProxyThrough points this process and its children at the tunnel; a tailnet exit node opened no endpoint.
+func ProxyThrough(tunnel *Tunnel) error {
+	if len(tunnel.Runtime.Endpoints) == 0 {
+		return nil
+	}
+	// socks5h resolves names on the far side, so lookups leave through the machine too.
+	proxy := "socks5h://" + tunnel.Runtime.Endpoints[0].Addr
+	for _, name := range []string{"ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"} {
+		if err := os.Setenv(name, proxy); err != nil {
+			return fmt.Errorf("set %s: %w", name, err)
+		}
+	}
+	return nil
 }

@@ -67,7 +67,7 @@
         "internal/core/graph/**",
         "internal/tools/codegraph/**",
         "internal/cli/graph.go",
-        "internal/cli/wire.go",
+        "internal/cli/backend.go",
         "docs/reference/layers.md"
       ]
     },
@@ -83,8 +83,8 @@
         "internal/ops/doctor/**",
         "internal/platform/redact/**",
         "internal/core/reach/**",
-        "internal/cli/vault.go",
-        "internal/cli/gateway.go"
+        "internal/gateway/vault.go",
+        "internal/gateway/gateway.go"
       ]
     },
     "rules/persistent-memory.md": {
@@ -140,7 +140,7 @@
         "internal/assets/routing/**",
         "internal/assets/capabilities/**",
         "internal/assets/prices/**",
-        "internal/cli/gateway.go",
+        "internal/gateway/gateway.go",
         "internal/ops/databricks/**"
       ]
     },
@@ -178,7 +178,7 @@
         "internal/dispatch/**",
         "agents/**",
         "mods/**",
-        "internal/cli/agents.go"
+        "internal/agents/agents.go"
       ]
     },
     "rules/documentation.md": {

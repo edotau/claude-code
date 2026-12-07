@@ -92,6 +92,23 @@ func RepoRoot(cwd string) (string, error) {
 	}
 }
 
+// RepoRootOrDir is the git root above dir; outside a repository it is dir made absolute, else the working directory.
+func RepoRootOrDir(dir string) string {
+	if root, err := RepoRoot(dir); err == nil {
+		return root
+	}
+	if dir != "" {
+		if abs, err := filepath.Abs(dir); err == nil {
+			return abs
+		}
+		return dir
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		return cwd
+	}
+	return "."
+}
+
 func hasGitMarker(dir string) (bool, error) {
 	entry, err := os.Stat(filepath.Join(dir, ".git"))
 	if errors.Is(err, os.ErrNotExist) {

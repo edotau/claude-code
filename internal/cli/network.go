@@ -8,9 +8,12 @@ import (
 	"os"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/gateway"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/browser"
 	"github.com/edotau/claude-code/internal/tools/toolset"
 	"github.com/edotau/claude-code/internal/tools/web"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 // Search API key names in environment and vault (ordered fallback: Tavily then Brave).
@@ -20,8 +23,8 @@ const (
 )
 
 // NewNetworkVerb returns the top-level "network" verb for web search, page fetch and browsers.
-func NewNetworkVerb() Verb {
-	return Verb{
+func NewNetworkVerb() verb.Verb {
+	return verb.Verb{
 		Name:    "network",
 		Summary: "web search, research, page fetch and browser open/status",
 		Run:     runNetwork,
@@ -33,21 +36,21 @@ var networkValueFlags = []string{
 	"provider", "fetch-top", "page-bytes",
 }
 
-func runNetwork(ctx context.Context, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, networkSpec())
+func runNetwork(ctx context.Context, args []string, streams verb.IO) int {
+	return verb.Dispatch(ctx, args, streams, networkSpec())
 }
 
-func networkSpec() subVerbSpec {
-	return subVerbSpec{
-		name:       "network",
-		valueFlags: networkValueFlags,
-		commands: []command{
-			{name: "browser", group: "PAGES", summary: "open a URL, list installed browsers, or probe DevTools", run: runNetworkBrowser},
-			{name: "fetch", group: "PAGES", args: "<url>", summary: "fetch a page as plain text", run: runNetworkFetch},
-			{name: "research", group: "SEARCH", args: "<query>", summary: "search, then fetch the top pages in parallel", run: runNetworkResearch},
-			{name: "websearch", group: "SEARCH", args: "<query>", summary: "search the web", run: runNetworkSearch, alias: "search"},
+func networkSpec() verb.Spec {
+	return verb.Spec{
+		Name:       "network",
+		ValueFlags: networkValueFlags,
+		Commands: []verb.Command{
+			{Name: "browser", Group: "PAGES", Summary: "open a URL, list installed browsers, or probe DevTools", Run: runNetworkBrowser},
+			{Name: "fetch", Group: "PAGES", Args: "<url>", Summary: "fetch a page as plain text", Run: runNetworkFetch},
+			{Name: "research", Group: "SEARCH", Args: "<query>", Summary: "search, then fetch the top pages in parallel", Run: runNetworkResearch},
+			{Name: "websearch", Group: "SEARCH", Args: "<query>", Summary: "search the web", Run: runNetworkSearch, Alias: "search"},
 		},
-		notes: []string{"Reads " + tavilyKeyName + " and " + braveKeyName + " from the environment, then the vault."},
+		Notes: []string{"Reads " + tavilyKeyName + " and " + braveKeyName + " from the environment, then the vault."},
 	}
 }
 
@@ -58,12 +61,12 @@ func networkFlags(name string) (*flag.FlagSet, *string) {
 	return fs, fs.String("format", "text", "output format (text|json)")
 }
 
-func failWebError(streams IO, verb string, err error) int {
+func failWebError(streams verb.IO, cmd string, err error) int {
 	if sug := toolset.SuggestionOf(err); sug != "" {
-		fmt.Fprintf(streams.Err, "claude-code %s: %v (hint: %s)\n", verb, err, sug)
-		return ExitRuntime
+		fmt.Fprintf(streams.Err, "claude-code %s: %v (hint: %s)\n", cmd, err, sug)
+		return verb.ExitRuntime
 	}
-	return failRuntime(streams, verb, err)
+	return verb.FailRuntime(streams, cmd, err)
 }
 
 // buildWebSearcher reads Tavily and Brave keys (env first, then one vault open) and builds an ordered Chain.
@@ -96,7 +99,7 @@ func lookupSearchKeys(ctx context.Context) (tavily, brave string) {
 	if tavily != "" && brave != "" {
 		return tavily, brave
 	}
-	store, err := openVaultStore(ctx, "")
+	store, err := gateway.OpenVaultStore(ctx, "")
 	if err != nil {
 		return tavily, brave
 	}
@@ -114,7 +117,7 @@ func lookupSearchKeys(ctx context.Context) (tavily, brave string) {
 	return tavily, brave
 }
 
-func runNetworkSearch(ctx context.Context, args []string, streams IO) int {
+func runNetworkSearch(ctx context.Context, args []string, streams verb.IO) int {
 	fs, format := networkFlags("websearch")
 	maxResults := fs.Int("max", web.DefaultMaxResults, "maximum results")
 	topic := fs.String("topic", web.DefaultTopic, "search topic (general|news)")
@@ -123,39 +126,39 @@ func runNetworkSearch(ctx context.Context, args []string, streams IO) int {
 	excludeDom := fs.String("exclude-domain", "", "comma-separated domains to exclude")
 	answer := fs.Bool("answer", false, "request synthesized answer when provider supports it")
 	provider := fs.String("provider", "auto", "provider selection (auto|tavily|brave)")
-	pos, code := parseFlags(fs, args, streams, networkSpec().usage("websearch"))
+	pos, code := verb.ParseFlags(fs, args, streams, networkSpec().Usage("websearch"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "network websearch", nil, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "network websearch", nil, *format); code != -1 {
 		return code
 	}
 	query := strings.TrimSpace(strings.Join(pos, " "))
 	if query == "" || *maxResults <= 0 {
 		fmt.Fprintln(streams.Err, "claude-code network websearch: need a <query> and --max above 0")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	searcher, err := buildWebSearcher(ctx, *provider)
 	if err != nil {
-		return failRuntime(streams, "network websearch", err)
+		return verb.FailRuntime(streams, "network websearch", err)
 	}
 	req := web.SearchRequest{
 		Query: query, MaxResults: *maxResults, Topic: *topic, Depth: *depth,
-		IncludeDomains: splitCSV(*includeDom), ExcludeDomains: splitCSV(*excludeDom), IncludeAnswer: *answer,
+		IncludeDomains: verb.SplitCSV(*includeDom), ExcludeDomains: verb.SplitCSV(*excludeDom), IncludeAnswer: *answer,
 	}
 	resp, err := searcher.Search(ctx, req)
 	if err != nil {
 		return failWebError(streams, "network websearch", err)
 	}
 	if *format == "json" {
-		resp.Results = nonNilSlice(resp.Results)
-		return writeJSONExit(streams, resp)
+		resp.Results = verb.NonNilSlice(resp.Results)
+		return verb.WriteJSONExit(streams, resp)
 	}
 	printSearchText(streams.Out, resp)
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runNetworkResearch(ctx context.Context, args []string, streams IO) int {
+func runNetworkResearch(ctx context.Context, args []string, streams verb.IO) int {
 	fs, format := networkFlags("research")
 	maxResults := fs.Int("max", web.DefaultMaxResults, "maximum search results")
 	fetchTop := fs.Int("fetch-top", web.DefaultResearchFetchTop, "number of top URLs to fetch in parallel")
@@ -166,37 +169,37 @@ func runNetworkResearch(ctx context.Context, args []string, streams IO) int {
 	excludeDom := fs.String("exclude-domain", "", "comma-separated domains to exclude")
 	answer := fs.Bool("answer", true, "request synthesized answer")
 	provider := fs.String("provider", "auto", "provider selection (auto|tavily|brave)")
-	pos, code := parseFlags(fs, args, streams, networkSpec().usage("research"))
+	pos, code := verb.ParseFlags(fs, args, streams, networkSpec().Usage("research"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "network research", nil, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "network research", nil, *format); code != -1 {
 		return code
 	}
 	query := strings.TrimSpace(strings.Join(pos, " "))
 	if query == "" || *maxResults <= 0 {
 		fmt.Fprintln(streams.Err, "claude-code network research: need a <query> and --max above 0")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	searcher, err := buildWebSearcher(ctx, *provider)
 	if err != nil {
-		return failRuntime(streams, "network research", err)
+		return verb.FailRuntime(streams, "network research", err)
 	}
 	resp, err := web.Research(ctx, searcher, nil, web.ResearchRequest{
 		Search: web.SearchRequest{
 			Query: query, MaxResults: *maxResults, Topic: *topic, Depth: *depth,
-			IncludeDomains: splitCSV(*includeDom), ExcludeDomains: splitCSV(*excludeDom), IncludeAnswer: *answer,
+			IncludeDomains: verb.SplitCSV(*includeDom), ExcludeDomains: verb.SplitCSV(*excludeDom), IncludeAnswer: *answer,
 		},
 		FetchTop: *fetchTop, MaxPageBytes: *pageBytes,
 	})
 	if err != nil {
-		return failRuntime(streams, "network research", err)
+		return verb.FailRuntime(streams, "network research", err)
 	}
 	if *format == "json" {
-		return writeJSONExit(streams, resp)
+		return verb.WriteJSONExit(streams, resp)
 	}
 	printResearchText(streams.Out, resp)
-	return ExitOK
+	return verb.ExitOK
 }
 
 func printResearchText(w io.Writer, resp web.ResearchResponse) {
@@ -204,11 +207,11 @@ func printResearchText(w io.Writer, resp web.ResearchResponse) {
 		fmt.Fprintf(w, "%s\n\n", resp.Answer)
 	}
 	for i, item := range resp.Pages {
-		fmt.Fprintf(w, "%d. %s\n   %s\n", i+1, oneLine(item.Hit.Title), item.Hit.URL)
+		fmt.Fprintf(w, "%d. %s\n   %s\n", i+1, verb.OneLine(item.Hit.Title), item.Hit.URL)
 		if item.Page != nil && item.Page.Content != "" {
-			fmt.Fprintf(w, "   %s\n", truncate80(oneLine(item.Page.Content), 120))
+			fmt.Fprintf(w, "   %s\n", textx.Truncate(verb.OneLine(item.Page.Content), 120))
 		} else if item.Error != "" {
-			fmt.Fprintf(w, "   [fetch error: %s]\n", oneLine(item.Error))
+			fmt.Fprintf(w, "   [fetch error: %s]\n", verb.OneLine(item.Error))
 		}
 	}
 }
@@ -221,101 +224,101 @@ func printSearchText(w io.Writer, resp web.SearchResponse) {
 		fmt.Fprintln(w, "no results")
 	}
 	for i, hit := range resp.Results {
-		fmt.Fprintf(w, "%d. %s\n   %s\n", i+1, oneLine(hit.Title), hit.URL)
-		if snippet := oneLine(hit.Content); snippet != "" {
-			fmt.Fprintf(w, "   %s\n", truncate80(snippet, 77))
+		fmt.Fprintf(w, "%d. %s\n   %s\n", i+1, verb.OneLine(hit.Title), hit.URL)
+		if snippet := verb.OneLine(hit.Content); snippet != "" {
+			fmt.Fprintf(w, "   %s\n", textx.Truncate(snippet, 77))
 		}
 	}
 }
 
-func runNetworkFetch(ctx context.Context, args []string, streams IO) int {
+func runNetworkFetch(ctx context.Context, args []string, streams verb.IO) int {
 	fs, format := networkFlags("fetch")
-	pos, code := parseFlags(fs, args, streams, networkSpec().usage("fetch"))
+	pos, code := verb.ParseFlags(fs, args, streams, networkSpec().Usage("fetch"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "network fetch", nil, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "network fetch", nil, *format); code != -1 {
 		return code
 	}
 	if len(pos) != 1 {
 		fmt.Fprintln(streams.Err, "usage: claude-code network fetch <url> [--format text|json]")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	page, err := web.Fetch(ctx, nil, pos[0], 0)
 	if err != nil {
-		return failRuntime(streams, "network fetch", err)
+		return verb.FailRuntime(streams, "network fetch", err)
 	}
 	if *format == "json" {
-		return writeJSONExit(streams, page)
+		return verb.WriteJSONExit(streams, page)
 	}
 	if page.Title != "" {
 		fmt.Fprintf(streams.Out, "%s\n%s\n\n", page.Title, page.URL)
 	}
-	writeLine(streams.Out, page.Content)
+	verb.WriteLine(streams.Out, page.Content)
 	if page.Truncated {
 		fmt.Fprintln(streams.Err, "note: content truncated at the size cap")
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runNetworkBrowser(ctx context.Context, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, browserSpec())
+func runNetworkBrowser(ctx context.Context, args []string, streams verb.IO) int {
+	return verb.Dispatch(ctx, args, streams, browserSpec())
 }
 
-func browserSpec() subVerbSpec {
-	return subVerbSpec{
-		name:       "network browser",
-		modes:      true,
-		valueFlags: networkValueFlags,
-		commands: []command{
-			{name: "open", group: "ACTIONS", args: "<url>", summary: "open a URL in a browser", run: runBrowserOpen},
-			{name: "probe", group: "ACTIONS", summary: "check the local DevTools endpoint", run: runBrowserProbe},
-			{name: "status", group: "ACTIONS", summary: "list installed browsers; the default", run: runBrowserStatus},
+func browserSpec() verb.Spec {
+	return verb.Spec{
+		Name:       "network browser",
+		Modes:      true,
+		ValueFlags: networkValueFlags,
+		Commands: []verb.Command{
+			{Name: "open", Group: "ACTIONS", Args: "<url>", Summary: "open a URL in a browser", Run: runBrowserOpen},
+			{Name: "probe", Group: "ACTIONS", Summary: "check the local DevTools endpoint", Run: runBrowserProbe},
+			{Name: "status", Group: "ACTIONS", Summary: "list installed browsers; the default", Run: runBrowserStatus},
 		},
-		fallback: runBrowserStatus,
+		Fallback: runBrowserStatus,
 	}
 }
 
-func runBrowserOpen(ctx context.Context, args []string, streams IO) int {
+func runBrowserOpen(ctx context.Context, args []string, streams verb.IO) int {
 	fs, format := networkFlags("browser --open")
 	path := fs.String("browser", "", "browser binary (default: the system browser)")
-	pos, code := parseFlags(fs, args, streams, browserSpec().usage("open"))
+	pos, code := verb.ParseFlags(fs, args, streams, browserSpec().Usage("open"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "network browser --open", nil, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "network browser --open", nil, *format); code != -1 {
 		return code
 	}
 	if len(pos) != 1 {
 		fmt.Fprintln(streams.Err, "usage: claude-code network browser --open <url> [--browser <path>]")
-		return ExitUsage
+		return verb.ExitUsage
 	}
 	if err := browser.OpenURL(ctx, pos[0], *path); err != nil {
-		return failRuntime(streams, "network browser --open", err)
+		return verb.FailRuntime(streams, "network browser --open", err)
 	}
 	if *format == "json" {
-		return writeJSONExit(streams, map[string]string{"opened": pos[0]})
+		return verb.WriteJSONExit(streams, map[string]string{"opened": pos[0]})
 	}
 	fmt.Fprintf(streams.Out, "opened %s\n", pos[0])
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runBrowserStatus(ctx context.Context, args []string, streams IO) int {
+func runBrowserStatus(ctx context.Context, args []string, streams verb.IO) int {
 	fs, format := networkFlags("browser --status")
-	pos, code := parseFlags(fs, args, streams, browserSpec().usage("status"))
+	pos, code := verb.ParseFlags(fs, args, streams, browserSpec().Usage("status"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "network browser --status", pos, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "network browser --status", pos, *format); code != -1 {
 		return code
 	}
 	found := browser.Detect(ctx)
 	if *format == "json" {
-		return writeJSONExit(streams, nonNilSlice(found))
+		return verb.WriteJSONExit(streams, verb.NonNilSlice(found))
 	}
 	if len(found) == 0 {
 		fmt.Fprintln(streams.Out, "no browsers found")
-		return ExitOK
+		return verb.ExitOK
 	}
 	fmt.Fprintf(streams.Out, "%-10s %-8s %-5s %s\n", "NAME", "DEFAULT", "CDP", "PATH")
 	for _, b := range found {
@@ -324,33 +327,33 @@ func runBrowserStatus(ctx context.Context, args []string, streams IO) int {
 			cdp = fmt.Sprintf("%t", b.CDPAvailable)
 		}
 		line := fmt.Sprintf("%-10s %-8t %-5s %s", b.Name, b.Default, cdp, b.Path)
-		fmt.Fprintln(streams.Out, truncate80(line, 80))
+		fmt.Fprintln(streams.Out, textx.Truncate(line, 80))
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runBrowserProbe(ctx context.Context, args []string, streams IO) int {
+func runBrowserProbe(ctx context.Context, args []string, streams verb.IO) int {
 	fs, format := networkFlags("browser --probe")
 	port := fs.Int("port", browser.CDPPortFromEnv(), "DevTools port")
-	pos, code := parseFlags(fs, args, streams, browserSpec().usage("probe"))
+	pos, code := verb.ParseFlags(fs, args, streams, browserSpec().Usage("probe"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "network browser --probe", pos, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "network browser --probe", pos, *format); code != -1 {
 		return code
 	}
 	version, ok := browser.ProbeCDP(ctx, *port)
 	if *format == "json" {
 		out := map[string]any{"port": *port, "available": ok, "version": version}
-		if jsonCode := writeJSONExit(streams, out); jsonCode != ExitOK {
+		if jsonCode := verb.WriteJSONExit(streams, out); jsonCode != verb.ExitOK {
 			return jsonCode
 		}
 	} else if ok {
 		fmt.Fprintf(streams.Out, "cdp up on 127.0.0.1:%d %s\n", *port, version.Browser)
 	}
 	if !ok {
-		return failRuntime(streams, "network browser --probe",
+		return verb.FailRuntime(streams, "network browser --probe",
 			fmt.Errorf("no DevTools endpoint on 127.0.0.1:%d", *port))
 	}
-	return ExitOK
+	return verb.ExitOK
 }

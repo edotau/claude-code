@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 func DefaultManifest() Manifest {
@@ -125,4 +128,30 @@ func (idx *Index) budget(req Request) (Budget, error) {
 		return b, fmt.Errorf("instruction: negative byte budget")
 	}
 	return b, nil
+}
+
+// ResolveDefaults fills empty index flags: the checkout or config dir as root, the state database, the root's manifest.
+func ResolveDefaults(rootFlag, dbFlag, manifestFlag string) (root, dbPath string, manifest Manifest, err error) {
+	root = paths.RepoRootOrDir(rootFlag)
+	if rootFlag == "" {
+		if _, statErr := os.Stat(filepath.Join(root, "CLAUDE.md")); statErr != nil {
+			if cfg := paths.ConfigDir(); cfg != "" {
+				if _, cfgErr := os.Stat(filepath.Join(cfg, "CLAUDE.md")); cfgErr == nil {
+					root = cfg
+				}
+			}
+		}
+	}
+	if dbPath = dbFlag; dbPath == "" {
+		dbPath = filepath.Join(paths.StateDir(), "instruction", "guidance.db")
+	}
+	if manifestFlag != "" {
+		manifest, err = LoadManifest(manifestFlag)
+		return root, dbPath, manifest, err
+	}
+	// A root without a readable rules/manifest.json is indexed under the default manifest.
+	if manifest, err = LoadManifest(filepath.Join(root, "rules", "manifest.json")); err != nil {
+		manifest, err = DefaultManifest(), nil
+	}
+	return root, dbPath, manifest, err
 }

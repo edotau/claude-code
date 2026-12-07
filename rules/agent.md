@@ -6,7 +6,7 @@ paths:
   - "internal/dispatch/**"
   - "agents/**"
   - "mods/**"
-  - "internal/cli/agents.go"
+  - "internal/agents/agents.go"
 ---
 
 # Agents, Runners, and Drivers

@@ -8,16 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/edotau/claude-code/internal/ops/install"
-	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 // NewInstallVerb returns the top-level "install" verb: build, install the binaries, seed settings, link.
-func NewInstallVerb() Verb {
-	return Verb{
+func NewInstallVerb() verb.Verb {
+	return verb.Verb{
 		Name:    "install",
 		Summary: "build and install the binaries, seed settings, create links",
 		Run:     runInstall,
@@ -97,27 +96,27 @@ func fillInstallDefaults(a *installArgs) error {
 	return nil
 }
 
-func runInstall(ctx context.Context, args []string, streams IO) int {
+func runInstall(ctx context.Context, args []string, streams verb.IO) int {
 	var a installArgs
-	pos, code := parseFlags(newInstallFlagSet(&a), args, streams, usageLine(installLine))
+	pos, code := verb.ParseFlags(newInstallFlagSet(&a), args, streams, verb.UsageLine(installLine))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "install", pos, a.format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "install", pos, a.format); code != -1 {
 		return code
 	}
 	if err := fillInstallDefaults(&a); err != nil {
-		return failRuntime(streams, "install", err)
+		return verb.FailRuntime(streams, "install", err)
 	}
 	steps := installSteps(ctx, a)
-	exit := ExitOK
+	exit := verb.ExitOK
 	for _, s := range steps {
 		if s.Status == install.Failed {
-			exit = ExitRuntime
+			exit = verb.ExitRuntime
 		}
 	}
 	if a.format == "json" {
-		if jsonCode := writeJSONExit(streams, nonNilSlice(steps)); jsonCode != ExitOK {
+		if jsonCode := verb.WriteJSONExit(streams, verb.NonNilSlice(steps)); jsonCode != verb.ExitOK {
 			return jsonCode
 		}
 		return exit
@@ -138,15 +137,9 @@ func installSteps(ctx context.Context, a installArgs) []install.Step {
 	return install.Apply(ctx, a.opts)
 }
 
-// installRow is one printed line: steps of a kind that ended the same way in one directory share it.
-type installRow struct {
-	step  install.Step
-	label string
-}
-
 // formatInstallText prints a compact status summary and changed/failed rows (all rows with --verbose or --dry-run).
 func formatInstallText(w io.Writer, steps []install.Step, a installArgs) {
-	base := installBase(steps)
+	base := install.Base(steps)
 	head := "install " + base
 	if a.opts.Force {
 		head += " (force)"
@@ -154,185 +147,61 @@ func formatInstallText(w io.Writer, steps []install.Step, a installArgs) {
 	if a.dryRun {
 		head += " (dry run)"
 	}
-	fmt.Fprintf(w, "%s: %s\n", head, summarizeInstallSteps(steps))
-	rows := installRows(steps, base)
+	fmt.Fprintf(w, "%s: %s\n", head, install.SummarizeSteps(steps))
+	rows := install.Rows(steps, base)
 	if !a.verbose && !a.dryRun {
-		rows = filterActiveInstallRows(rows)
+		rows = install.FilterActiveRows(rows)
 	}
 	width := 0
 	for _, r := range rows {
-		width = max(width, len(r.label))
+		width = max(width, len(r.Label))
 	}
 	for _, r := range rows {
-		writeInstallRow(w, r, base, width)
+		install.WriteRow(w, r, base, width)
 	}
 }
 
-func summarizeInstallSteps(steps []install.Step) string {
-	var changed, unchanged, kept, skipped, failed int
-	var total time.Duration
-	for _, s := range steps {
-		total += s.Duration
-		switch s.Status {
-		case install.Installed, install.Replaced, install.Install, install.Replace:
-			changed++
-		case install.Unchanged:
-			unchanged++
-		case install.Kept, install.Keep:
-			kept++
-		case install.Skipped:
-			skipped++
-		case install.Failed:
-			failed++
-		}
-	}
-	var parts []string
-	for _, kv := range []struct {
-		n int
-		k string
-	}{{changed, "changed"}, {unchanged, "unchanged"}, {kept, "kept"}, {skipped, "skipped"}, {failed, "failed"}} {
-		if kv.n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", kv.n, kv.k))
-		}
-	}
-	if total >= time.Millisecond {
-		parts = append(parts, total.Round(time.Millisecond).String())
-	}
-	verdict := "ok"
-	if failed > 0 {
-		verdict = "FAILED"
-	}
-	return fmt.Sprintf("%s (%s)", verdict, strings.Join(parts, ", "))
-}
+const agentsSyncLine = "claude-code agents sync [--dry-run] [--replace] [--format text|json]"
 
-func filterActiveInstallRows(rows []installRow) []installRow {
-	var out []installRow
-	for _, r := range rows {
-		switch r.step.Status {
-		case install.Unchanged, install.Kept, install.Keep, install.Skipped:
-			if len(r.step.Open) > 0 {
-				out = append(out, r) // the owner needs to see the hook wiring this run left open
-			}
-			continue
-		default:
-			out = append(out, r)
-		}
+// runAgentsSync links each skill directory of the config checkout into ~/.agents/skills, which every vendor reads.
+func runAgentsSync(ctx context.Context, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet("agents sync", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dryRun := fs.Bool("dry-run", false, "print the planned links, change nothing")
+	replace := fs.Bool("replace", false, "replace links that belong to another install")
+	verbose := fs.Bool("verbose", false, "list unchanged and kept skill symlinks")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(agentsSyncLine))
+	if code != -1 {
+		return code
 	}
-	return out
-}
-
-func writeInstallRow(w io.Writer, r installRow, base string, width int) {
-	line := fmt.Sprintf("  %-9s  %-*s", r.step.Status, width, r.label)
-	if r.step.Duration >= time.Millisecond {
-		line += "  " + r.step.Duration.Round(time.Millisecond).String()
+	if code := verb.CheckTextJSON(streams, "agents sync", pos, *format); code != -1 {
+		return code
 	}
-	line = strings.TrimRight(line, " ")
-	note := strings.ReplaceAll(r.step.Reason, base+string(filepath.Separator), "")
-	switch {
-	case note == "":
-	case len(line)+2+len(note) <= 80:
-		line += "  " + note
-	default:
-		line += "\n             " + note
-	}
-	fmt.Fprintln(w, line)
-}
-
-// installRows folds neighbours that say the same thing (kind, outcome, note, directory) into one row of names.
-func installRows(steps []install.Step, base string) []installRow {
-	var rows []installRow
-	for _, s := range steps {
-		if n := len(rows) - 1; n >= 0 && sameOutcome(rows[n].step, s) {
-			rows[n].label += " " + filepath.Base(s.Path)
-			rows[n].step.Duration += s.Duration
-			continue
-		}
-		rows = append(rows, installRow{step: s, label: installLabel(s, base)})
-	}
-	return rows
-}
-
-func sameOutcome(a, b install.Step) bool {
-	return a.Kind == b.Kind && a.Kind != install.KindLink && a.Status == b.Status && a.Status != install.Failed &&
-		a.Reason == b.Reason && filepath.Dir(a.Path) == filepath.Dir(b.Path)
-}
-
-// installBase is the deepest directory holding every step's path, so rows need not repeat it.
-func installBase(steps []install.Step) string {
-	base := ""
-	for _, s := range steps {
-		if s.Path == "" {
-			continue
-		}
-		dir := filepath.Dir(s.Path)
-		if base == "" {
-			base = dir
-		}
-		for base != dir && !strings.HasPrefix(dir, base+string(filepath.Separator)) {
-			parent := filepath.Dir(base)
-			if parent == base {
-				break
-			}
-			base = parent
-		}
-	}
-	return base
-}
-
-// installLabel names a step by its path below base; signing and links say what they are.
-func installLabel(s install.Step, base string) string {
-	label := s.Path
-	if rel, err := filepath.Rel(base, s.Path); err == nil && base != "" && s.Path != "" {
-		label = rel
-	}
-	switch s.Kind {
-	case install.KindCodesign:
-		return label + " (signature)"
-	case install.KindLink:
-		return label + " -> " + s.Target
-	case install.KindIndex:
-		return s.Name + " index"
-	}
-	if label == "" {
-		return s.Name
-	}
-	return label
-}
-
-const geminiRulesHeader = "<!-- GENERATED by claude-code agents sync — edit ~/.claude/CLAUDE.md, then re-run. -->\n\n" +
-	"Paths below are relative to `~/.claude`. Read deeper rules on demand from `~/.claude/rules/`\n" +
-	"(`principles.md`, `quality.md`, `rtk.md`, `standing-requirements.md`, `testing-guidelines.md`).\n\n" +
-	"- **Peer messages:** at turn start/end run `claude-code agents msg --from <agent>`; reply with\n" +
-	"  `claude-code agents msg @<sender> \"<text>\" --from <agent>`.\n" +
-	"- **Shell output (`rtk`):** prefix model-read shell commands (`git`, `gh`, `go`, `rg`, `find`, `ls`, `make`,\n" +
-	"  `curl`, `stat`, `jq`) with `rtk`; keep `claude-code`, `git grep`, and `gofmt -l` bare.\n\n"
-
-// syncGeminiRules projects the rebuilt CLAUDE.md into ~/.gemini/GEMINI.md when ~/.gemini exists.
-func syncGeminiRules(root string, dryRun bool) *install.Step {
-	home, err := os.UserHomeDir()
+	root := paths.ConfigDir()
+	links, err := install.SkillLinks(root)
 	if err != nil {
-		return nil
+		return verb.FailRuntime(streams, "agents sync", err)
 	}
-	geminiDir := filepath.Join(home, ".gemini")
-	if info, err := os.Stat(geminiDir); err != nil || !info.IsDir() {
-		return nil
+	steps := install.PlanLinks(root, links, *replace)
+	if !*dryRun {
+		steps = install.ApplyLinks(ctx, root, links, *replace)
 	}
-	src, err := os.ReadFile(filepath.Join(root, "CLAUDE.md"))
-	if err != nil {
-		return &install.Step{Name: "gemini-rules", Path: filepath.Join(geminiDir, "GEMINI.md"), Status: install.Failed, Reason: err.Error()}
+	if step := install.SyncGeminiRules(root, *dryRun); step != nil {
+		steps = append(steps, *step)
 	}
-	dst := filepath.Join(geminiDir, "GEMINI.md")
-	want := geminiRulesHeader + string(src)
-	prev, readErr := os.ReadFile(dst)
-	if readErr == nil && string(prev) == want {
-		return &install.Step{Name: "gemini-rules", Path: dst, Status: install.Unchanged}
+	exit := verb.ExitOK
+	for _, s := range steps {
+		if s.Status == install.Failed {
+			exit = verb.ExitRuntime
+		}
 	}
-	reason := fmt.Sprintf("%d -> %d bytes", len(prev), len(want))
-	if dryRun {
-		return &install.Step{Name: "gemini-rules", Path: dst, Status: install.Replace, Reason: reason}
+	if *format == "json" {
+		if jsonCode := verb.WriteJSONExit(streams, verb.NonNilSlice(steps)); jsonCode != verb.ExitOK {
+			return jsonCode
+		}
+		return exit
 	}
-	if err := fsx.WriteAtomic(dst, []byte(want), 0o644); err != nil {
-		return &install.Step{Name: "gemini-rules", Path: dst, Status: install.Failed, Reason: err.Error()}
-	}
-	return &install.Step{Name: "gemini-rules", Path: dst, Status: install.Replaced, Reason: reason}
+	formatInstallText(streams.Out, steps, installArgs{dryRun: *dryRun, verbose: *verbose})
+	return exit
 }

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/capability"
+	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,7 +16,7 @@ import (
 
 func TestWorkflowLazyMCPMounting(t *testing.T) {
 	noMCP := &skilldoc.Doc{Name: "plain", Front: skilldoc.Frontmatter{Uses: []string{"cli:graph"}}}
-	if got := collectRequestedMCPServers(noMCP); len(got) != 0 {
+	if got := workflow.RequestedMCPServers(noMCP); len(got) != 0 {
 		t.Fatalf("collectRequestedMCPServers(noMCP) = %v, want empty", got)
 	}
 	base := sharedToolRegistry()
@@ -45,7 +46,7 @@ func TestWorkflowLazyMCPMounting(t *testing.T) {
 		}},
 	}
 	want := []string{"mcp:graph", "mcp:custom"}
-	if got := collectRequestedMCPServers(withMCP); !reflect.DeepEqual(got, want) {
+	if got := workflow.RequestedMCPServers(withMCP); !reflect.DeepEqual(got, want) {
 		t.Fatalf("collectRequestedMCPServers = %v, want %v", got, want)
 	}
 	verifyInMemoryMCPMount(t, base)
@@ -70,7 +71,7 @@ func verifyInMemoryMCPMount(t *testing.T, base capability.ToolInvoker) {
 	connect := func(ctx context.Context, _ mcp.ServerConfig) (*sdkmcp.ClientSession, error) {
 		return sdkmcp.NewClient(&sdkmcp.Implementation{Name: "cli", Version: "1.0.0"}, nil).Connect(ctx, ct, nil)
 	}
-	inv, closeMCP := mountMCPServers(t.Context(), []mcp.ServerConfig{{Name: "mcp:test"}}, base, connect)
+	inv, closeMCP := workflow.MountMCPServers(t.Context(), []mcp.ServerConfig{{Name: "mcp:test"}}, base, connect)
 	defer closeMCP()
 	out, err := inv.CallTool(t.Context(), "ping_echo", map[string]any{"msg": "hi"})
 	if err != nil || out["echo"] != "hi" {

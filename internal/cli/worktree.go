@@ -18,27 +18,28 @@ import (
 	"github.com/edotau/claude-code/internal/flow/lane/sweep"
 	"github.com/edotau/claude-code/internal/flow/lane/train"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 // NewWorktreeVerb returns the top-level "worktree" verb: lane create, status, commit, enqueue, land, remove, sweep.
-func NewWorktreeVerb() Verb {
-	return specVerb("create, commit, land, and clean worktree lanes", worktreeSpec)
+func NewWorktreeVerb() verb.Verb {
+	return verb.FromSpec("create, commit, land, and clean worktree lanes", worktreeSpec)
 }
 
 var worktreeValueFlags = []string{"format", "base", "parent", "root", "lane", "m", "author", "target", "gate-cmd"}
 
-func worktreeSpec() subVerbSpec {
-	return subVerbSpec{
-		name:       "worktree",
-		valueFlags: worktreeValueFlags,
-		commands: []command{
-			{name: "commit", group: "LANES", summary: "commit every change in the lane; AI-attribution footers are rejected", run: runWorktreeCommit},
-			{name: "create", group: "LANES", summary: "add a linked worktree on a new branch and record the lane", run: runWorktreeCreate},
-			{name: "remove", group: "LANES", summary: "delete the lane's worktree, branch and refs", run: runWorktreeRemove},
-			{name: "status", group: "LANES", summary: "list lanes with ahead, behind, dirty and queued state", run: runWorktreeStatus, alias: "list"},
-			{name: "sweep", group: "LANES", summary: "remove merged worktrees whose recorded owner process is dead", run: runWorktreeSweep, alias: "clean"},
-			{name: "enqueue", group: "TRAIN", summary: "queue the lane's branch tip on the merge train", run: runWorktreeEnqueue},
-			{name: "land", group: "TRAIN", summary: "queue a lane if given, then run the merge train", run: runWorktreeLand},
+func worktreeSpec() verb.Spec {
+	return verb.Spec{
+		Name:       "worktree",
+		ValueFlags: worktreeValueFlags,
+		Commands: []verb.Command{
+			{Name: "commit", Group: "LANES", Summary: "commit every change in the lane; AI-attribution footers are rejected", Run: runWorktreeCommit},
+			{Name: "create", Group: "LANES", Summary: "add a linked worktree on a new branch and record the lane", Run: runWorktreeCreate},
+			{Name: "remove", Group: "LANES", Summary: "delete the lane's worktree, branch and refs", Run: runWorktreeRemove},
+			{Name: "status", Group: "LANES", Summary: "list lanes with ahead, behind, dirty and queued state", Run: runWorktreeStatus, Alias: "list"},
+			{Name: "sweep", Group: "LANES", Summary: "remove merged worktrees whose recorded owner process is dead", Run: runWorktreeSweep, Alias: "clean"},
+			{Name: "enqueue", Group: "TRAIN", Summary: "queue the lane's branch tip on the merge train", Run: runWorktreeEnqueue},
+			{Name: "land", Group: "TRAIN", Summary: "queue a lane if given, then run the merge train", Run: runWorktreeLand},
 		},
 	}
 }
@@ -51,7 +52,7 @@ type worktreeArgs struct {
 }
 
 // parseWorktree parses fs (adding --format when withFormat), wants exactly n positionals unless n < 0; -1 means ok.
-func parseWorktree(fs *flag.FlagSet, args []string, streams IO, n int, withFormat bool) (worktreeArgs, int) {
+func parseWorktree(fs *flag.FlagSet, args []string, streams verb.IO, n int, withFormat bool) (worktreeArgs, int) {
 	positionals := "[<lane>]"
 	if n > 0 {
 		positionals = "<lane>"
@@ -61,31 +62,31 @@ func parseWorktree(fs *flag.FlagSet, args []string, streams IO, n int, withForma
 	if withFormat {
 		fs.StringVar(&parsed.format, "format", "text", "output format (text|json)")
 	}
-	pos, code := parseFlags(fs, args, streams, subUsage(fs, positionals))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, positionals))
 	if code != -1 {
 		return parsed, code
 	}
 	if n >= 0 && len(pos) != n {
 		fmt.Fprintf(streams.Err, "claude-code %s: want %d argument(s), got %q\n\n", fs.Name(), n, pos)
-		paintUsage(streams.Err, subUsage(fs, positionals))
-		return parsed, ExitUsage
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, positionals))
+		return parsed, verb.ExitUsage
 	}
-	if code := checkTextJSON(streams, fs.Name(), nil, parsed.format); code != -1 {
+	if code := verb.CheckTextJSON(streams, fs.Name(), nil, parsed.format); code != -1 {
 		return parsed, code
 	}
 	repo, err := paths.RepoRoot("")
 	if err != nil {
-		return parsed, failRuntime(streams, fs.Name(), err)
+		return parsed, verb.FailRuntime(streams, fs.Name(), err)
 	}
 	parsed.pos, parsed.repo = pos, repo
 	return parsed, -1
 }
 
-func runWorktreeCreate(ctx context.Context, args []string, streams IO) int {
+func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree create", flag.ContinueOnError)
 	base := fs.String("base", "", "revision the lane branch starts at (default: the current branch)")
 	root := fs.String("root", "", "directory holding lane worktrees (default: ~/worktrees/<repo>)")
-	var parents multiStringFlag
+	var parents verb.MultiStringFlag
 	fs.Var(&parents, "parent", "lane this lane is stacked on (repeatable)")
 	parsed, code := parseWorktree(fs, args, streams, 1, true)
 	if code != -1 {
@@ -97,17 +98,17 @@ func runWorktreeCreate(ctx context.Context, args []string, streams IO) int {
 	}
 	lane, err := manager.Create(ctx, opts)
 	if err != nil {
-		return failRuntime(streams, "worktree create", err)
+		return verb.FailRuntime(streams, "worktree create", err)
 	}
 	if parsed.format == "json" {
-		return writeJSONExit(streams, lane)
+		return verb.WriteJSONExit(streams, lane)
 	}
 	fmt.Fprintf(streams.Out, "created lane %s\n  path:   %s\n  branch: %s\n  target: %s\n  base:   %s\n",
 		lane.Name, lane.Path, lane.Branch, lane.Target, lane.Base)
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runWorktreeStatus(ctx context.Context, args []string, streams IO) int {
+func runWorktreeStatus(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree status", flag.ContinueOnError)
 	only := fs.String("lane", "", "show only this lane")
 	parsed, code := parseWorktree(fs, args, streams, 0, true)
@@ -116,7 +117,7 @@ func runWorktreeStatus(ctx context.Context, args []string, streams IO) int {
 	}
 	states, err := manager.Inspect(ctx, parsed.repo)
 	if err != nil {
-		return failRuntime(streams, "worktree status", err)
+		return verb.FailRuntime(streams, "worktree status", err)
 	}
 	rows := make([]manager.State, 0, len(states))
 	for _, state := range states {
@@ -125,16 +126,16 @@ func runWorktreeStatus(ctx context.Context, args []string, streams IO) int {
 		}
 	}
 	if *only != "" && len(rows) == 0 {
-		return failRuntime(streams, "worktree status", fmt.Errorf("no lane named %q", *only))
+		return verb.FailRuntime(streams, "worktree status", fmt.Errorf("no lane named %q", *only))
 	}
 	if parsed.format == "json" {
-		return writeJSONExit(streams, rows)
+		return verb.WriteJSONExit(streams, rows)
 	}
 	fmt.Fprintf(streams.Out, "%d lanes\n", len(rows))
 	for _, state := range rows {
 		writeLaneState(streams.Out, state)
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
 func writeLaneState(w io.Writer, state manager.State) {
@@ -152,7 +153,7 @@ func writeLaneState(w io.Writer, state manager.State) {
 	}
 }
 
-func runWorktreeCommit(ctx context.Context, args []string, streams IO) int {
+func runWorktreeCommit(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree commit", flag.ContinueOnError)
 	msg := fs.String("m", "", "commit message")
 	author := fs.String("author", "", "commit author as \"Name <email>\" (default: git config)")
@@ -169,17 +170,17 @@ func runWorktreeCommit(ctx context.Context, args []string, streams IO) int {
 		err = setCommitAuthor(*author)
 	}
 	if err != nil {
-		return failRuntime(streams, "worktree commit", err)
+		return verb.FailRuntime(streams, "worktree commit", err)
 	}
 	head, err := manager.Commit(ctx, lane.Path, *msg)
 	if err != nil {
-		return failRuntime(streams, "worktree commit", err)
+		return verb.FailRuntime(streams, "worktree commit", err)
 	}
 	if parsed.format == "json" {
-		return writeJSONExit(streams, map[string]string{"lane": name, "commit": head})
+		return verb.WriteJSONExit(streams, map[string]string{"lane": name, "commit": head})
 	}
 	fmt.Fprintf(streams.Out, "%s: committed %s\n", name, head)
-	return ExitOK
+	return verb.ExitOK
 }
 
 // setCommitAuthor exports the author to git through this process's environment, which manager.Commit's git inherits.
@@ -215,7 +216,7 @@ func enqueueLane(ctx context.Context, repo, lane, target string) (refs.QueueEntr
 	return refs.QueueEntry{Ref: ref, TipOID: tip}, err
 }
 
-func runWorktreeEnqueue(ctx context.Context, args []string, streams IO) int {
+func runWorktreeEnqueue(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree enqueue", flag.ContinueOnError)
 	target := fs.String("target", "", "branch to land on (default: the lane's recorded target)")
 	parsed, code := parseWorktree(fs, args, streams, 1, true)
@@ -224,17 +225,17 @@ func runWorktreeEnqueue(ctx context.Context, args []string, streams IO) int {
 	}
 	entry, err := enqueueLane(ctx, parsed.repo, parsed.pos[0], strings.TrimPrefix(*target, "refs/heads/"))
 	if err != nil {
-		return failRuntime(streams, "worktree enqueue", err)
+		return verb.FailRuntime(streams, "worktree enqueue", err)
 	}
 	if parsed.format == "json" {
-		return writeJSONExit(streams, entry)
+		return verb.WriteJSONExit(streams, entry)
 	}
 	fmt.Fprintf(streams.Out, "%s: queued %s onto %s\n  ref: %s\n", parsed.pos[0], entry.TipOID, entry.Ref.Target(),
 		entry.Ref)
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runWorktreeLand(ctx context.Context, args []string, streams IO) int {
+func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree land", flag.ContinueOnError)
 	target := fs.String("target", "", "branch to land on (default: the lane's target, else main)")
 	gateCmd := fs.String("gate-cmd", "", "shell command replacing the go build and go vet gate")
@@ -243,8 +244,8 @@ func runWorktreeLand(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(parsed.pos) > 1 {
-		paintUsage(streams.Err, subUsage(fs, "[<lane>]"))
-		return ExitUsage
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "[<lane>]"))
+		return verb.ExitUsage
 	}
 	opts := train.Options{Repo: parsed.repo, Target: strings.TrimPrefix(*target, "refs/heads/"), Gate: *gateCmd}
 	lane := ""
@@ -252,18 +253,18 @@ func runWorktreeLand(ctx context.Context, args []string, streams IO) int {
 		lane = parsed.pos[0]
 		entry, err := enqueueLane(ctx, parsed.repo, lane, opts.Target)
 		if err != nil {
-			return failRuntime(streams, "worktree land", err)
+			return verb.FailRuntime(streams, "worktree land", err)
 		}
 		opts.Target = entry.Ref.Target()
 	}
 	result, err := train.Run(ctx, opts)
 	if parsed.format == "json" {
-		_ = writeJSON(streams.Out, result)
+		_ = verb.WriteJSON(streams.Out, result)
 	} else {
 		writeLandResult(streams.Out, result)
 	}
 	if err != nil {
-		return failRuntime(streams, "worktree land", err)
+		return verb.FailRuntime(streams, "worktree land", err)
 	}
 	return landExit(result, lane)
 }
@@ -272,10 +273,10 @@ func runWorktreeLand(ctx context.Context, args []string, streams IO) int {
 func landExit(result train.Result, lane string) int {
 	for _, receipt := range result.Ejected {
 		if lane != "" && string(receipt.Lane) == lane {
-			return ExitRuntime
+			return verb.ExitRuntime
 		}
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
 func writeLandResult(w io.Writer, result train.Result) {
@@ -305,7 +306,7 @@ func writeLandResult(w io.Writer, result train.Result) {
 	}
 }
 
-func runWorktreeRemove(ctx context.Context, args []string, streams IO) int {
+func runWorktreeRemove(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree remove", flag.ContinueOnError)
 	force := fs.Bool("force", false, "remove a dirty worktree and an unmerged branch")
 	parsed, code := parseWorktree(fs, args, streams, 1, false)
@@ -313,13 +314,13 @@ func runWorktreeRemove(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if err := manager.Remove(ctx, parsed.repo, parsed.pos[0], *force); err != nil {
-		return failRuntime(streams, "worktree remove", err)
+		return verb.FailRuntime(streams, "worktree remove", err)
 	}
 	fmt.Fprintf(streams.Out, "removed lane %s\n", parsed.pos[0])
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runWorktreeSweep(ctx context.Context, args []string, streams IO) int {
+func runWorktreeSweep(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree sweep", flag.ContinueOnError)
 	dryRun := fs.Bool("dry-run", false, "report what would be removed without removing it")
 	parsed, code := parseWorktree(fs, args, streams, 0, true)
@@ -328,33 +329,33 @@ func runWorktreeSweep(ctx context.Context, args []string, streams IO) int {
 	}
 	report, err := sweep.Sweep(ctx, parsed.repo, sweep.Options{DryRun: *dryRun})
 	if parsed.format == "json" {
-		report.Removed, report.Branches = nonNilSlice(report.Removed), nonNilSlice(report.Branches)
-		report.Skipped = nonNilSlice(report.Skipped)
-		_ = writeJSON(streams.Out, report)
+		report.Removed, report.Branches = verb.NonNilSlice(report.Removed), verb.NonNilSlice(report.Branches)
+		report.Skipped = verb.NonNilSlice(report.Skipped)
+		_ = verb.WriteJSON(streams.Out, report)
 	} else {
 		writeSweepReport(streams.Out, report)
 	}
 	if err != nil {
-		return failRuntime(streams, "worktree sweep", err)
+		return verb.FailRuntime(streams, "worktree sweep", err)
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
 func writeSweepReport(w io.Writer, report sweep.Report) {
-	verb := "removed"
+	did := "removed"
 	if report.DryRun {
-		verb = "would remove"
+		did = "would remove"
 	}
-	fmt.Fprintf(w, "%s %d worktrees, %d branches; kept %d\n", verb, len(report.Removed), len(report.Branches),
+	fmt.Fprintf(w, "%s %d worktrees, %d branches; kept %d\n", did, len(report.Removed), len(report.Branches),
 		len(report.Skipped))
 	for _, path := range report.Removed {
-		fmt.Fprintf(w, "  %s %s\n", verb, path)
+		fmt.Fprintf(w, "  %s %s\n", did, path)
 	}
 	for _, branch := range report.Branches {
-		fmt.Fprintf(w, "  %s branch %s\n", verb, branch)
+		fmt.Fprintf(w, "  %s branch %s\n", did, branch)
 	}
 	for _, skipped := range report.Skipped {
 		fmt.Fprintf(w, "  kept %s: %s\n", skipped.Path, skipped.Reason)
 	}
-	writeLine(w, report.Pruned)
+	verb.WriteLine(w, report.Pruned)
 }

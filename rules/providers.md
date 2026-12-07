@@ -8,7 +8,7 @@ paths:
   - "internal/assets/routing/**"
   - "internal/assets/capabilities/**"
   - "internal/assets/prices/**"
-  - "internal/cli/gateway.go"
+  - "internal/gateway/gateway.go"
   - "internal/ops/databricks/**"
 ---
 
@@ -37,7 +37,7 @@ and routing table), `capabilities/` (read by `internal/tools/toolset`) and `pric
 
 1. The vault overlay of that name (`providers`, `models`, `routing`).
 2. The embedded asset.
-3. The built-in Go table (`registry.builtinDefaults`, `defaultModelRows` and `defaultRoutingTable` in `internal/cli`).
+3. The built-in Go table (`registry.builtinDefaults`, `defaultModelRows` and `defaultRoutingTable` in `internal/gateway`).
 
 A catalog row may carry `thinking` (`route.ThinkingMode`): which Anthropic `thinking` shapes the model accepts, as
 measured against the serving endpoint.

@@ -1,0 +1,178 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/driver/pi"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
+	"github.com/edotau/claude-code/internal/proxy/daemon"
+	"github.com/edotau/claude-code/internal/store/vault"
+)
+
+const piPoolTokenEnv = "PI_POOL_TOKEN"
+
+type piPoolAdapter struct{ pool *pi.Pool }
+
+func (a piPoolAdapter) RunStream(
+	ctx context.Context, raw json.RawMessage, onLine func(line []byte) error,
+) (bool, error) {
+	var req pi.PoolRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return false, err
+	}
+	return a.pool.Run(ctx, req, onLine)
+}
+
+func (a piPoolAdapter) Stats() daemon.WorkerStats {
+	st := a.pool.Stats()
+	return daemon.WorkerStats{Workers: st.Workers, Busy: st.Busy, Hits: st.Hits, Misses: st.Misses}
+}
+
+func startDaemonPiPool(addr string, store *vault.Store, signer *auth.SessionSigner) (daemon.WorkerRunner, func()) {
+	resolved, err := exec.LookPath(VendorBin(PiBinName))
+	if err != nil {
+		return nil, func() {}
+	}
+	if addr == "" {
+		addr = DefaultProxyAddr
+	}
+	specs := buildPiPoolSpecs(addr, store)
+	modelsBytes, err := pi.BuildPoolModelsJSON(piPoolTokenEnv, specs)
+	if err != nil {
+		return nil, func() {}
+	}
+	agentDir, err := pi.WritePoolAgentDir(modelsBytes)
+	if err != nil {
+		return nil, func() {}
+	}
+	env := os.Environ()
+	if tok := mintDaemonPoolToken(store, signer); tok != "" {
+		env = append(env, piPoolTokenEnv+"="+tok)
+	}
+	pool := pi.NewPool(resolved, agentDir, PiSessionDir(), env, 4)
+	pool.Warm(paths.ConfigDir(), false)
+	pool.Warm(paths.ConfigDir(), true)
+	return piPoolAdapter{pool: pool}, func() { _ = pool.Close() }
+}
+
+// PiSessionDir is where Pi runs keep their session files, warm or cold, so `--session <id>` can continue one.
+func PiSessionDir() string { return filepath.Join(paths.StateDir(), "pi", "sessions") }
+
+// piModelFacts are the catalog facts that shape Pi's request for one model; the warm pool and a cold run share them.
+func piModelFacts(cat *models.Catalog, id route.ModelID) pi.PoolModelFacts {
+	meta, _ := cat.Lookup(id)
+	return pi.PoolModelFacts{Thinking: meta.Thinking, MinEffort: meta.MinEffort, NoStore: meta.NoStore}
+}
+
+// ColdPiFacts reads the catalog once, and only when a cold Pi run asks for a model's facts.
+func ColdPiFacts() func(route.ModelID) pi.PoolModelFacts {
+	catalog := sync.OnceValue(func() *models.Catalog {
+		store, err := OpenVaultStore(context.Background(), "")
+		if err != nil {
+			return nil
+		}
+		defer func() { _ = store.Close() }()
+		cat, _ := LoadModelCatalog(store)
+		return cat
+	})
+	return func(id route.ModelID) pi.PoolModelFacts { return piModelFacts(catalog(), id) }
+}
+
+func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
+	reg, err := LoadProviderRegistry(store)
+	if err != nil {
+		return nil
+	}
+	cat, err := LoadModelCatalog(store)
+	if err != nil {
+		return nil
+	}
+	allModels := collectPoolModels(store, cat)
+	if len(allModels) == 0 {
+		return nil
+	}
+	facts := map[string]pi.PoolModelFacts{}
+	for _, id := range allModels {
+		if _, ok := cat.Lookup(route.ModelID(id)); ok {
+			facts[id] = piModelFacts(cat, route.ModelID(id))
+		}
+	}
+	wires := []route.Wire{route.WireAnthropic, route.WireResponses, route.WireOpenAI, route.WireGemini}
+	var out []pi.PoolProviderSpec
+	for _, spec := range reg.AllProviders() {
+		if spec.Disabled {
+			continue
+		}
+		for _, prof := range reg.AllProfiles(spec.ID) {
+			if prof.Disabled {
+				continue
+			}
+			for _, w := range wires {
+				base := launch.ProxyBase(addr, prof.ID)
+				if w == route.WireOpenAI || w == route.WireResponses {
+					base += "/v1"
+				}
+				out = append(out, pi.PoolProviderSpec{Wire: w, Profile: prof.ID, BaseURL: base, Models: allModels, Facts: facts})
+			}
+		}
+	}
+	return out
+}
+
+func collectPoolModels(store *vault.Store, cat interface{ IDs() []route.ModelID }) []string {
+	set := map[string]any{}
+	for _, id := range cat.IDs() {
+		set[string(id)] = struct{}{}
+	}
+	addServedModels(store, set)
+	out := make([]string, 0, len(set))
+	for id := range set {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// DaemonPiPoolRun returns a PoolRunFunc backed by the running proxy daemon's warm Pi pool; nil falls back to cold Pi.
+func DaemonPiPoolRun(ctx context.Context) pi.PoolRunFunc {
+	st, err := proxyController{}.lifecycle().Status(ctx)
+	if err != nil || !st.Healthy || st.Health == nil || st.Health.Addr == "" {
+		return nil
+	}
+	store, err := OpenVaultStore(ctx, "")
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = store.Close() }()
+	minter, err := proxyMinter(ctx, store)
+	if err != nil {
+		return nil
+	}
+	profiles, err := clientTokenProfiles(store, "")
+	if err != nil {
+		return nil
+	}
+	tok, err := minter.Mint(auth.SessionClaims{
+		Profiles:  profiles,
+		ExpiresAt: time.Now().Add(clientTokenTTL).Unix(),
+		Agent:     route.AgentClaude,
+	})
+	if err != nil {
+		return nil
+	}
+	client := daemon.NewWorkerClient(st.Health.Addr, tok)
+	return func(ctx context.Context, req pi.PoolRequest, onLine func(line []byte) error) error {
+		return client.RunStream(ctx, req, onLine)
+	}
+}

@@ -2,39 +2,39 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/ops/templates"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/instruction"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 // NewIndexVerb returns the top-level "index" verb backed by internal/tools/instruction.
-func NewIndexVerb() Verb {
-	return specVerb("build and search the section-level instruction index", indexSpec)
+func NewIndexVerb() verb.Verb {
+	return verb.FromSpec("build and search the section-level instruction index", indexSpec)
 }
 
 var indexValueFlags = []string{"root", "db", "manifest", "format", "path", "command", "max-bytes"}
 
-func indexSpec() subVerbSpec {
-	return subVerbSpec{
-		name:       "index",
-		valueFlags: indexValueFlags,
-		commands: []command{
-			{name: "build", group: "INDEX", summary: "parse and index the files the manifest sources name", run: runIndexBuild},
-			{name: "search", group: "INDEX", summary: "select and rank instruction sections within a byte budget", run: runIndexSearch},
-			{name: "templates", group: "INDEX", summary: "write or check docs/templates/*.md, rendered from the Go types", run: runIndexTemplates},
+func indexSpec() verb.Spec {
+	return verb.Spec{
+		Name:       "index",
+		ValueFlags: indexValueFlags,
+		Commands: []verb.Command{
+			{Name: "build", Group: "INDEX", Summary: "parse and index the files the manifest sources name", Run: runIndexBuild},
+			{Name: "search", Group: "INDEX", Summary: "select and rank instruction sections within a byte budget", Run: runIndexSearch},
+			{Name: "templates", Group: "INDEX", Summary: "write or check docs/templates/*.md, rendered from the Go types", Run: runIndexTemplates},
 		},
 	}
 }
 
-func runIndexTemplates(_ context.Context, args []string, streams IO) int {
+func runIndexTemplates(_ context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("index templates", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var root, format string
@@ -43,21 +43,21 @@ func runIndexTemplates(_ context.Context, args []string, streams IO) int {
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 	fs.BoolVar(&write, "write", false, "write changed templates")
 	fs.BoolVar(&check, "check", false, "report template drift (default)")
-	pos, code := parseFlags(fs, args, streams, subUsage(fs, ""))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
 	if code != -1 {
 		return code
 	}
 	if len(pos) != 0 || (write && check) || (format != "text" && format != "json") {
-		paintUsage(streams.Err, subUsage(fs, ""))
-		return ExitUsage
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, ""))
+		return verb.ExitUsage
 	}
-	dir := filepath.Join(resolveRepoRoot(root), "docs", "templates")
+	dir := filepath.Join(paths.RepoRootOrDir(root), "docs", "templates")
 	if write {
 		return writeIndexTemplates(dir, format, streams)
 	}
 	drift := templates.Check(dir)
 	if format == "json" {
-		return writeJSONExit(streams, map[string]any{"files": len(templates.Render()), "drift": drift})
+		return verb.WriteJSONExit(streams, map[string]any{"files": len(templates.Render()), "drift": drift})
 	}
 	for _, d := range drift {
 		fmt.Fprintf(streams.Out, "drift: docs/templates/%s: %s\n", d.Name, d.Reason)
@@ -65,64 +65,30 @@ func runIndexTemplates(_ context.Context, args []string, streams IO) int {
 	if len(drift) == 0 {
 		fmt.Fprintf(streams.Out, "templates: %d files, no drift\n", len(templates.Render()))
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
-func writeIndexTemplates(dir, format string, streams IO) int {
+func writeIndexTemplates(dir, format string, streams verb.IO) int {
 	changed, err := templates.Write(dir)
 	if format == "json" {
 		if err != nil { // a failed write is a runtime error; only drift is report-only
-			return failRuntime(streams, "index templates", err)
+			return verb.FailRuntime(streams, "index templates", err)
 		}
-		return writeJSONExit(streams, map[string]any{"changed": changed})
+		return verb.WriteJSONExit(streams, map[string]any{"changed": changed})
 	}
 	for _, name := range changed {
 		fmt.Fprintf(streams.Out, "wrote: docs/templates/%s\n", name)
 	}
 	if err != nil {
-		return failRuntime(streams, "index templates", err)
+		return verb.FailRuntime(streams, "index templates", err)
 	}
 	if len(changed) == 0 {
 		fmt.Fprintln(streams.Out, "templates: nothing changed")
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
-func resolveIndexDefaults(rootFlag, dbFlag, manifestFlag string) (string, string, instruction.Manifest, error) {
-	root := resolveRepoRoot(rootFlag)
-	if rootFlag == "" {
-		if _, err := os.Stat(filepath.Join(root, "CLAUDE.md")); err != nil {
-			if cfg := paths.ConfigDir(); cfg != "" {
-				if _, cfgErr := os.Stat(filepath.Join(cfg, "CLAUDE.md")); cfgErr == nil {
-					root = cfg
-				}
-			}
-		}
-	}
-	dbPath := dbFlag
-	if dbPath == "" {
-		dbPath = filepath.Join(paths.StateDir(), "instruction", "guidance.db")
-	}
-	manifest, err := loadInstructionManifest(root, manifestFlag)
-	return root, dbPath, manifest, err
-}
-
-func loadInstructionManifest(root, manifestFlag string) (instruction.Manifest, error) {
-	if manifestFlag != "" {
-		return instruction.LoadManifest(manifestFlag)
-	}
-	candidate := filepath.Join(root, "rules", "manifest.json")
-	m, err := instruction.LoadManifest(candidate)
-	if err == nil {
-		return m, nil
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return instruction.DefaultManifest(), nil
-	}
-	return instruction.DefaultManifest(), nil
-}
-
-func runIndexBuild(ctx context.Context, args []string, streams IO) int {
+func runIndexBuild(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("index build", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var rootFlag, dbFlag, manifestFlag, format string
@@ -131,7 +97,7 @@ func runIndexBuild(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&manifestFlag, "manifest", "", "instruction manifest.json path")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
-	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
+	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
 		fmt.Fprintln(w, "usage: claude-code index build [--root <dir>] [--db <path>] [--manifest <path>] [--format text|json]")
 	})
 	if code != -1 {
@@ -139,12 +105,12 @@ func runIndexBuild(ctx context.Context, args []string, streams IO) int {
 	}
 	if len(pos) > 0 || (format != "text" && format != "json") {
 		fmt.Fprintln(streams.Err, "claude-code index build: unexpected arguments or invalid --format")
-		return ExitUsage
+		return verb.ExitUsage
 	}
-	root, dbPath, manifest, err := resolveIndexDefaults(rootFlag, dbFlag, manifestFlag)
+	root, dbPath, manifest, err := instruction.ResolveDefaults(rootFlag, dbFlag, manifestFlag)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code index build: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	return execIndexBuild(ctx, root, dbPath, manifest, format, streams)
 }
@@ -154,22 +120,22 @@ func execIndexBuild(
 	root, dbPath string,
 	manifest instruction.Manifest,
 	format string,
-	streams IO,
+	streams verb.IO,
 ) int {
 	idx, err := instruction.Open(ctx, root, dbPath, manifest)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code index build: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	defer func() { _ = idx.Close() }()
 
 	stats, err := idx.Build(ctx)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code index build: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	if format == "json" {
-		return writeJSONExit(streams, map[string]any{
+		return verb.WriteJSONExit(streams, map[string]any{
 			"files":      stats.Files,
 			"sections":   stats.Sections,
 			"read":       stats.Read,
@@ -180,38 +146,38 @@ func execIndexBuild(
 	}
 	fmt.Fprintf(streams.Out, "files: %d  sections: %d  read: %d  unchanged: %d  removed: %d\n",
 		stats.Files, stats.Sections, stats.Read, stats.Unchanged, stats.Removed)
-	return ExitOK
+	return verb.ExitOK
 }
 
 type indexSearchFlags struct {
 	rootFlag     string
 	dbFlag       string
 	manifestFlag string
-	paths        multiStringFlag
+	paths        verb.MultiStringFlag
 	command      string
 	maxBytes     int
 	format       string
 }
 
-func runIndexSearch(ctx context.Context, args []string, streams IO) int {
+func runIndexSearch(ctx context.Context, args []string, streams verb.IO) int {
 	var sf indexSearchFlags
 	fs := newIndexSearchFlagSet(&sf)
-	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<query...>"))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "<query...>"))
 	if code != -1 {
 		return code
 	}
 	if (sf.format != "text" && sf.format != "json") || sf.maxBytes < 0 {
-		paintUsage(streams.Err, subUsage(fs, "<query...>"))
-		return ExitUsage
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "<query...>"))
+		return verb.ExitUsage
 	}
 	if len(pos) == 0 && len(sf.paths) == 0 && sf.command == "" {
 		fmt.Fprintln(streams.Err, "claude-code index search: require <query...>, --path, or --command")
-		return ExitUsage
+		return verb.ExitUsage
 	}
-	root, dbPath, manifest, err := resolveIndexDefaults(sf.rootFlag, sf.dbFlag, sf.manifestFlag)
+	root, dbPath, manifest, err := instruction.ResolveDefaults(sf.rootFlag, sf.dbFlag, sf.manifestFlag)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code index search: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	return execIndexSearch(ctx, root, dbPath, manifest, pos, sf, streams)
 }
@@ -235,12 +201,12 @@ func execIndexSearch(
 	manifest instruction.Manifest,
 	pos []string,
 	sf indexSearchFlags,
-	streams IO,
+	streams verb.IO,
 ) int {
 	idx, err := openSearchIndex(ctx, root, dbPath, manifest)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code index search: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	defer func() { _ = idx.Close() }()
 
@@ -257,13 +223,13 @@ func execIndexSearch(
 	res, err := idx.Select(ctx, req)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code index search: %v\n", err)
-		return ExitRuntime
+		return verb.ExitRuntime
 	}
 	if sf.format == "json" {
-		return writeJSONExit(streams, res)
+		return verb.WriteJSONExit(streams, res)
 	}
 	formatIndexSearchText(streams.Out, res)
-	return ExitOK
+	return verb.ExitOK
 }
 
 func openSearchIndex(ctx context.Context, root, dbPath string, manifest instruction.Manifest) (*instruction.Index, error) {
@@ -293,6 +259,6 @@ func formatIndexSearchText(w io.Writer, res instruction.Result) {
 			cut = " [cut]"
 		}
 		line := fmt.Sprintf("  %d. [%.2f] %s (%s)%s", h.Rank, h.Score, h.Section.ID, h.Reason, cut)
-		fmt.Fprintln(w, truncate80(line, 80))
+		fmt.Fprintln(w, textx.Truncate(line, 80))
 	}
 }

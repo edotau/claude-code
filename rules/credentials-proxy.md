@@ -8,8 +8,8 @@ paths:
   - "internal/ops/**"
   - "internal/platform/redact/**"
   - "internal/core/reach/**"
-  - "internal/cli/vault.go"
-  - "internal/cli/gateway.go"
+  - "internal/gateway/vault.go"
+  - "internal/gateway/gateway.go"
 ---
 
 # Credentials, Vault, and Loopback Proxy

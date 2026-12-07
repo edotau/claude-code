@@ -9,27 +9,30 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/flow/plan"
+	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/analyze"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 // NewPlanVerb returns the top-level "plan" verb: ready tasks, plan lint and task ticks.
-func NewPlanVerb() Verb {
-	return specVerb("list ready plan tasks, lint plans/, tick a task", planSpec)
+func NewPlanVerb() verb.Verb {
+	return verb.FromSpec("list ready plan tasks, lint plans/, tick a task", planSpec)
 }
 
 var planValueFlags = []string{"format", "sha", "strike", "plans-dir", "root"}
 
-func planSpec() subVerbSpec {
-	return subVerbSpec{
-		name:       "plan",
-		valueFlags: planValueFlags,
-		commands: []command{
-			{name: "archive", group: "PLANS", summary: "move completely ticked-off plans into <plans-dir>/archive/", run: runPlanArchive},
-			{name: "lint", group: "PLANS", summary: "report plan naming and index findings (never fails on findings)", run: runPlanLint},
-			{name: "paths", group: "PLANS", summary: "print the resolved plans and drafts directories and their sources", run: runPlanPaths},
-			{name: "ready", group: "TASKS", summary: "list tasks whose dependencies are done, in declaration order", run: runPlanReady},
-			{name: "tick", group: "TASKS", summary: "mark a task in progress, done with a commit, or canceled", run: runPlanTick},
+func planSpec() verb.Spec {
+	return verb.Spec{
+		Name:       "plan",
+		ValueFlags: planValueFlags,
+		Commands: []verb.Command{
+			{Name: "archive", Group: "PLANS", Summary: "move completely ticked-off plans into <plans-dir>/archive/", Run: runPlanArchive},
+			{Name: "lint", Group: "PLANS", Summary: "report plan naming and index findings (never fails on findings)", Run: runPlanLint},
+			{Name: "paths", Group: "PLANS", Summary: "print the resolved plans and drafts directories and their sources", Run: runPlanPaths},
+			{Name: "ready", Group: "TASKS", Summary: "list tasks whose dependencies are done, in declaration order", Run: runPlanReady},
+			{Name: "tick", Group: "TASKS", Summary: "mark a task in progress, done with a commit, or canceled", Run: runPlanTick},
 		},
 	}
 }
@@ -44,21 +47,21 @@ type planTaskRow struct {
 	Line   int    `json:"line"`
 }
 
-func runPlanReady(_ context.Context, args []string, streams IO) int {
+func runPlanReady(_ context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("plan ready", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<file>"))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "<file>"))
 	if code != -1 {
 		return code
 	}
 	if len(pos) != 1 || (*format != "text" && *format != "json") {
-		paintUsage(streams.Err, subUsage(fs, "<file>"))
-		return ExitUsage
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "<file>"))
+		return verb.ExitUsage
 	}
 	doc, err := plan.Read(pos[0])
 	if err != nil {
-		return failRuntime(streams, "plan ready", err)
+		return verb.FailRuntime(streams, "plan ready", err)
 	}
 	ready := plan.Ready(doc)
 	rows := make([]planTaskRow, 0, len(ready))
@@ -69,43 +72,43 @@ func runPlanReady(_ context.Context, args []string, streams IO) int {
 		})
 	}
 	if *format == "json" {
-		return writeJSONExit(streams, rows)
+		return verb.WriteJSONExit(streams, rows)
 	}
 	fmt.Fprintf(streams.Out, "%s: %d of %d tasks ready\n", doc.ID, len(rows), len(doc.Tasks))
 	for _, r := range rows {
-		fmt.Fprintln(streams.Out, truncate80(fmt.Sprintf("  %-12s %s", r.ID, r.Title), 80))
+		fmt.Fprintln(streams.Out, textx.Truncate(fmt.Sprintf("  %-12s %s", r.ID, r.Title), 80))
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runPlanLint(ctx context.Context, args []string, streams IO) int {
+func runPlanLint(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("plan lint", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	plansDir := fs.String("plans-dir", "", "plans directory override")
 	root := fs.String("root", "", "checkout root (default: the current checkout)")
 	verbose := fs.Bool("verbose", false, "list every finding instead of a compact status summary")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, subUsage(fs, ""))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "plan lint", pos, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "plan lint", pos, *format); code != -1 {
 		return code
 	}
 	repoRoot, err := planRepoRoot(*root)
 	if err != nil {
-		return failRuntime(streams, "plan lint", err)
+		return verb.FailRuntime(streams, "plan lint", err)
 	}
 	resolved := resolvePlanPaths(ctx, repoRoot, *plansDir)
 	findings, err := analyze.CheckPlans(repoRoot, resolved.Plans)
 	if err != nil {
-		return failRuntime(streams, "plan lint", err)
+		return verb.FailRuntime(streams, "plan lint", err)
 	}
 	if *format == "json" {
-		return writeJSONExit(streams, nonNilSlice(findings))
+		return verb.WriteJSONExit(streams, verb.NonNilSlice(findings))
 	}
 	printPlanLintText(streams.Out, resolved.Plans, findings, *verbose)
-	return ExitOK
+	return verb.ExitOK
 }
 
 func printPlanLintText(w io.Writer, plansPath string, findings []analyze.Finding, verbose bool) {
@@ -132,7 +135,7 @@ func printPlanLintText(w io.Writer, plansPath string, findings []analyze.Finding
 			continue
 		}
 		line := fmt.Sprintf("  %s:%d  %s [%s] %s", f.File, f.Line, f.Rule, f.Severity, f.Message)
-		fmt.Fprintln(w, truncate80(line, 80))
+		fmt.Fprintln(w, textx.Truncate(line, 80))
 	}
 	if !verbose && (med > 0 || low > 0) {
 		fmt.Fprintln(w, "  (pass --verbose to list medium/low findings)")
@@ -142,37 +145,37 @@ func printPlanLintText(w io.Writer, plansPath string, findings []analyze.Finding
 // resolvePlanPaths reads the vault env when a vault opens; a missing vault leaves flag, env and default sources.
 func resolvePlanPaths(ctx context.Context, repoRoot, flagPlans string) paths.PlansPaths {
 	var vaultEnv map[string]string
-	if store, err := openVaultStore(ctx, ""); err == nil {
+	if store, err := gateway.OpenVaultStore(ctx, ""); err == nil {
 		vaultEnv, _ = store.AllEnv()
 		_ = store.Close()
 	}
 	return paths.ResolvePlans(repoRoot, flagPlans, "", vaultEnv)
 }
 
-func runPlanPaths(ctx context.Context, args []string, streams IO) int {
+func runPlanPaths(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("plan paths", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	plansDir := fs.String("plans-dir", "", "plans directory override")
 	root := fs.String("root", "", "checkout root (default: the current checkout)")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, subUsage(fs, ""))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "plan paths", pos, *format); code != -1 {
+	if code := verb.CheckTextJSON(streams, "plan paths", pos, *format); code != -1 {
 		return code
 	}
 	repoRoot, err := planRepoRoot(*root)
 	if err != nil {
-		return failRuntime(streams, "plan paths", err)
+		return verb.FailRuntime(streams, "plan paths", err)
 	}
 	resolved := resolvePlanPaths(ctx, repoRoot, *plansDir)
 	if *format == "json" {
-		return writeJSONExit(streams, resolved)
+		return verb.WriteJSONExit(streams, resolved)
 	}
 	fmt.Fprintf(streams.Out, "plans:  %s (%s)\n", resolved.Plans, resolved.PlansSource)
 	fmt.Fprintf(streams.Out, "drafts: %s (%s)\n", resolved.Drafts, resolved.DraftsSource)
-	return ExitOK
+	return verb.ExitOK
 }
 
 func planRepoRoot(flagRoot string) (string, error) {
@@ -189,22 +192,22 @@ func planRepoRoot(flagRoot string) (string, error) {
 	return cwd, nil
 }
 
-func runPlanTick(_ context.Context, args []string, streams IO) int {
+func runPlanTick(_ context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("plan tick", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	sha := fs.String("sha", "", "commit that completed the task (marks it done)")
 	strike := fs.String("strike", "", "why the task is canceled")
 	noArchive := fs.Bool("no-archive", false, "keep the plan in place even if all tasks are ticked")
-	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<file> <id>"))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "<file> <id>"))
 	if code != -1 {
 		return code
 	}
 	if len(pos) != 2 || (*sha != "" && *strike != "") {
-		paintUsage(streams.Err, subUsage(fs, "<file> <id>"))
-		return ExitUsage
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "<file> <id>"))
+		return verb.ExitUsage
 	}
 	if err := plan.Tick(pos[0], pos[1], *sha, *strike); err != nil {
-		return failRuntime(streams, "plan tick", err)
+		return verb.FailRuntime(streams, "plan tick", err)
 	}
 	state := "in progress"
 	switch {
@@ -216,45 +219,45 @@ func runPlanTick(_ context.Context, args []string, streams IO) int {
 	fmt.Fprintf(streams.Out, "%s: task %s marked %s\n", pos[0], pos[1], state)
 	if !*noArchive && (*sha != "" || *strike != "") {
 		if dest, archived, err := plan.ArchiveIfComplete(pos[0]); err != nil {
-			return failRuntime(streams, "plan tick", err)
+			return verb.FailRuntime(streams, "plan tick", err)
 		} else if archived {
 			fmt.Fprintf(streams.Out, "archived -> %s\n", dest)
 		}
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
-func runPlanArchive(ctx context.Context, args []string, streams IO) int {
+func runPlanArchive(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("plan archive", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	plansDir := fs.String("plans-dir", "", "plans directory override")
 	root := fs.String("root", "", "checkout root (default: the current checkout)")
 	dryRun := fs.Bool("dry-run", false, "report completed plans without moving them")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, subUsage(fs, "[<file>]"))
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "[<file>]"))
 	if code != -1 {
 		return code
 	}
 	if len(pos) > 1 || (*format != "text" && *format != "json") {
-		paintUsage(streams.Err, subUsage(fs, "[<file>]"))
-		return ExitUsage
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "[<file>]"))
+		return verb.ExitUsage
 	}
 	entries, err := archivePlanTargets(ctx, pos, *root, *plansDir, *dryRun)
 	if err != nil {
-		return failRuntime(streams, "plan archive", err)
+		return verb.FailRuntime(streams, "plan archive", err)
 	}
 	if *format == "json" {
-		return writeJSONExit(streams, nonNilSlice(entries))
+		return verb.WriteJSONExit(streams, verb.NonNilSlice(entries))
 	}
-	verb := "archived"
+	did := "archived"
 	if *dryRun {
-		verb = "would archive"
+		did = "would archive"
 	}
-	fmt.Fprintf(streams.Out, "%s %d completed plan(s)\n", verb, len(entries))
+	fmt.Fprintf(streams.Out, "%s %d completed plan(s)\n", did, len(entries))
 	for _, e := range entries {
 		fmt.Fprintf(streams.Out, "  %s -> %s (%d done)\n", e.From, e.To, e.Done)
 	}
-	return ExitOK
+	return verb.ExitOK
 }
 
 func archivePlanTargets(ctx context.Context, pos []string, root, plansDir string, dryRun bool) ([]plan.ArchiveEntry, error) {

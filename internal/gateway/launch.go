@@ -1,0 +1,649 @@
+package gateway
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
+	"github.com/edotau/claude-code/internal/provider/routing/pick"
+	"github.com/edotau/claude-code/internal/store/vault"
+	"github.com/edotau/claude-code/internal/verb"
+)
+
+// lookVendor skips <config dir>/bin on PATH: the legacy install's claude shim there re-enters the legacy launcher.
+func lookVendor(name string) (string, error) {
+	shimDir := filepath.Join(paths.ConfigDir(), "bin")
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) || filepath.Clean(dir) == shimDir { // relative dirs keep exec.LookPath's ErrDot refusal
+			continue
+		}
+		path, err := exec.LookPath(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		if real, err := filepath.EvalSymlinks(path); err == nil && filepath.Dir(real) == shimDir {
+			continue // a link elsewhere that resolves to the shim
+		}
+		return path, nil
+	}
+	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
+}
+
+// launchSpec is one launcher verb: the agent it starts and the provider it is fixed to, if any.
+type launchSpec struct {
+	verb     string
+	agent    route.AgentID
+	provider route.ProviderID
+	summary  string
+}
+
+// NewLaunchVerbs returns the interactive launchers; each runs a vendor CLI on its own login or a resolved route.
+func NewLaunchVerbs() []verb.Verb {
+	specs := []launchSpec{
+		{"anthropic", route.AgentClaude, route.ProviderAnthropic, "start Claude Code on Anthropic or an Anthropic profile"},
+		{"claude", route.AgentClaude, "", "start Claude Code on its own login or a provider profile"},
+		{"codex", route.AgentCodex, "", "start the Codex CLI on its own login or a provider profile"},
+		{"copilot", route.AgentCopilot, "", "start the Copilot CLI on its own login or a provider profile"},
+		{"gemini", route.AgentGemini, "", "start agy (Gemini) on its own login or a provider profile"},
+		{"opencode", route.AgentOpencode, "", "start OpenCode on its own login or a provider profile"},
+	}
+	verbs := make([]verb.Verb, 0, len(specs))
+	for _, s := range specs {
+		verbs = append(verbs, verb.Verb{Name: s.verb, Summary: s.summary,
+			Run: func(ctx context.Context, args []string, streams verb.IO) int {
+				return runLaunchVerb(ctx, s, args, streams)
+			}})
+	}
+	return verbs
+}
+
+func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams verb.IO) int {
+	if s.verb == "claude" && len(args) > 0 && args[0] == "--launcher" {
+		return runClaudeLauncher(ctx, args[1:], streams)
+	}
+	lf, help, err := parseLaunchArgs(args)
+	if help {
+		verb.PaintUsage(streams.Out, func(w io.Writer) { printLaunchUsage(w, s) })
+		return verb.ExitOK
+	}
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", s.verb, err)
+		verb.PaintUsage(streams.Err, func(w io.Writer) { printLaunchUsage(w, s) })
+		return verb.ExitUsage
+	}
+	if s.provider != "" && lf.provider == "" && lf.profile != "" {
+		lf.provider = s.provider
+	}
+	return runLaunch(ctx, s.verb, s.agent, lf, streams)
+}
+
+// runDbxLaunch is the bare `databricks [MODEL] [flags] [-- args]` form: Claude Code on a Databricks profile.
+func runDbxLaunch(ctx context.Context, args []string, streams verb.IO) int {
+	var model string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		model, args = args[0], args[1:]
+	}
+	lf, help, err := parseLaunchArgs(args)
+	if help {
+		verb.PaintUsage(streams.Out, dbxSpec().Help)
+		return verb.ExitOK
+	}
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code databricks: %v\n", err)
+		verb.PaintUsage(streams.Err, dbxSpec().Help)
+		return verb.ExitUsage
+	}
+	if lf.desktop {
+		return runDbxDesktopSession(ctx, string(lf.profile), streams)
+	}
+	if model != "" {
+		lf.model = model
+	}
+	lf.provider = route.ProviderDatabricks
+	if lf.profile == "" {
+		profile, err := firstDbxProfile(ctx, lf.vaultPath)
+		if err != nil {
+			return verb.FailRuntime(streams, "databricks", err)
+		}
+		lf.profile = profile
+	}
+	return runLaunch(ctx, "databricks", route.AgentClaude, lf, streams)
+}
+
+// nativeClaudeSubcommands manage install, auth or IDE probes without calling a model.
+var nativeClaudeSubcommands = []string{
+	"auth", "workspace-trust", "update", "upgrade", "install",
+	"doctor", "setup-token", "mcp", "plugin", "plugins",
+}
+
+// runClaudeLauncher handles bin/claude (`claude --launcher`): VS Code's process wrapper and shell shim.
+func runClaudeLauncher(ctx context.Context, args []string, streams verb.IO) int {
+	native, args := takeNativeClaude(args)
+	if isNativeClaudeSubcommand(args) {
+		return execNativeClaude(native, args, streams)
+	}
+	lf, help, err := parseLaunchArgs(args)
+	if help {
+		return execNativeClaude(native, args, streams)
+	}
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code claude: %v\n", err)
+		return verb.ExitUsage
+	}
+	lf.nativeBin = native
+	lf.usePin = true
+	return runLaunch(ctx, "claude", route.AgentClaude, lf, streams)
+}
+
+// offerMods adds <config dir>/mods to every Claude launch's plugin folders; a caller's own value is kept.
+// A print run gets it too: the hooks module itself starts no mod in a session that is not interactive.
+func offerMods() {
+	if os.Getenv(paths.PluginDirsEnv) != "" {
+		return
+	}
+	dir := filepath.Join(paths.ConfigDir(), "mods")
+	if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "plugin.json")); err != nil {
+		return
+	}
+	if err := os.Setenv(paths.PluginDirsEnv, dir); err != nil {
+		slog.Warn("mods not offered to the session", "error", err)
+	}
+}
+
+// takeNativeClaude peels a leading absolute path to a native claude executable passed by VS Code's wrapper.
+func takeNativeClaude(args []string) (string, []string) {
+	if len(args) == 0 || !filepath.IsAbs(args[0]) {
+		return "", args
+	}
+	if strings.TrimSuffix(filepath.Base(args[0]), ".exe") != "claude" {
+		return "", args
+	}
+	shimDir := filepath.Clean(filepath.Join(paths.ConfigDir(), "bin"))
+	if filepath.Clean(filepath.Dir(args[0])) == shimDir {
+		return "", args
+	}
+	if real, err := filepath.EvalSymlinks(args[0]); err == nil && filepath.Clean(filepath.Dir(real)) == shimDir {
+		return "", args
+	}
+	fi, err := os.Stat(args[0])
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode()&0o111 == 0 {
+		return "", args
+	}
+	return args[0], args[1:]
+}
+
+// isNativeClaudeSubcommand reports whether args invoke a non-model claude subcommand or version/help probe.
+func isNativeClaudeSubcommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "--version", "-v", "--help", "-h":
+		return true
+	}
+	for i := 0; i < len(args); i++ {
+		name, _, hasVal := strings.Cut(args[i], "=")
+		switch name {
+		case "--setting-sources", "--debug-file":
+			if !hasVal {
+				i++
+			}
+		case "--debug", "-d", "--verbose":
+			continue
+		default:
+			return slices.Contains(nativeClaudeSubcommands, args[i])
+		}
+	}
+	return false
+}
+
+func execNativeClaude(native string, args []string, streams verb.IO) int {
+	if native == "" {
+		var err error
+		if native, err = lookVendor("claude"); err != nil {
+			return verb.FailRuntime(streams, "claude", fmt.Errorf("vendor CLI %q not found on PATH", "claude"))
+		}
+	}
+	argv := append([]string{native}, args...)
+	return verb.FailRuntime(streams, "claude", syscall.Exec(native, argv, os.Environ()))
+}
+
+func hasAgentPin(ctx context.Context, agent route.AgentID, vaultPath string) bool {
+	store, err := OpenVaultStore(ctx, vaultPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = store.Close() }()
+	rec, err := LoadAgentRecords(store)
+	if err != nil {
+		return false
+	}
+	pin, ok := rec.Agents[agent]
+	return ok && (pin.Provider != "" || pin.Profile != "")
+}
+
+// launchFlags are the launcher's own flags; rest goes to the vendor CLI untouched.
+type launchFlags struct {
+	provider  route.ProviderID
+	profile   route.ProfileID
+	model     string
+	vaultPath string
+	direct    bool
+	dryRun    bool
+	desktop   bool
+	nativeBin string
+	usePin    bool
+	rest      []string
+}
+
+// parseLaunchArgs reads launcher flags up to "--" or the first argument it does not own, which starts the passthrough.
+func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
+	for i := 0; i < len(args); i++ {
+		name, value, hasValue := strings.Cut(args[i], "=")
+		switch name {
+		case "--":
+			lf.rest = args[i+1:]
+			return lf, false, nil
+		case "-h", "--help":
+			return lf, true, nil
+		case "--dry-run", "--direct", "--desktop":
+			on, err := launchBool(name, value, hasValue)
+			if err != nil {
+				return lf, false, err
+			}
+			switch name {
+			case "--direct":
+				lf.direct = on
+			case "--desktop":
+				lf.desktop = on
+			default:
+				lf.dryRun = on
+			}
+		case "--provider", "--profile", "-p", "--model", "--vault":
+			if !hasValue {
+				if i+1 >= len(args) {
+					return lf, false, fmt.Errorf("%s needs a value", name)
+				}
+				i++
+				value = args[i]
+			}
+			lf.set(name, value)
+		default:
+			lf.rest = args[i:]
+			return lf, false, nil
+		}
+	}
+	return lf, false, nil
+}
+
+// launchBool reads a bare boolean flag as true and --flag=<bool> as written.
+func launchBool(name, value string, hasValue bool) (bool, error) {
+	if !hasValue {
+		return true, nil
+	}
+	on, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s=%q: want true or false", name, value)
+	}
+	return on, nil
+}
+
+func (lf *launchFlags) set(name, value string) {
+	switch name {
+	case "--provider":
+		lf.provider = route.ProviderID(value)
+	case "--profile", "-p":
+		lf.profile = route.ProfileID(value)
+	case "--model":
+		lf.model = value
+	case "--vault":
+		lf.vaultPath = value
+	}
+}
+
+// directForVault sends a --vault launch direct: the proxy daemon reads profiles and credentials from the default vault.
+func directForVault(lf launchFlags, errOut io.Writer) launchFlags {
+	if lf.vaultPath == "" || lf.direct || DefaultVaultPath(lf.vaultPath) == DefaultVaultPath("") {
+		return lf
+	}
+	fmt.Fprintln(errOut, "note: --vault routes direct; the proxy daemon reads only the default vault")
+	lf.direct = true
+	return lf
+}
+
+// runLaunch resolves the target, builds the plan and either prints it (--dry-run) or execs the vendor CLI.
+func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchFlags, streams verb.IO) int {
+	target := launch.Target{Agent: agent, Model: lf.model, Args: lf.rest}
+	lf = directForVault(lf, streams.Err)
+	if lf.provider != "" || lf.profile != "" || (lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath)) {
+		r, err := resolveLaunchRoute(ctx, agent, lf)
+		if err != nil {
+			return verb.FailRuntime(streams, name, err)
+		}
+		target.Route = r
+	}
+	bin := launch.VendorBin(agent)
+	path, lookErr := lf.nativeBin, error(nil)
+	if path == "" {
+		path, lookErr = lookVendor(bin)
+	}
+	target.Bin = path
+	if lookErr != nil {
+		target.Bin = bin
+	}
+	if lf.dryRun {
+		return printLaunchDryRun(ctx, streams, target, lookErr, lf.vaultPath)
+	}
+	if lookErr != nil {
+		return verb.FailRuntime(streams, name, fmt.Errorf("vendor CLI %q not found on PATH", bin))
+	}
+	access, err := launchAccess(ctx, target.Route, lf.vaultPath, "", 0)
+	if err != nil {
+		return verb.FailRuntime(streams, name, err)
+	}
+	if target.CapEnv, err = capabilityEnv(ctx, agent, route.RunnerCLI, lf.vaultPath); err != nil {
+		return verb.FailRuntime(streams, name, err)
+	}
+	if agent == route.AgentClaude {
+		offerMods() // every Claude launch passes here: the shim and the anthropic, claude and databricks verbs
+	}
+	plan, err := launch.Build(target, access, os.Environ())
+	if err != nil {
+		return verb.FailRuntime(streams, name, err)
+	}
+	return verb.FailRuntime(streams, name, syscall.Exec(plan.Bin, plan.Argv, plan.Env))
+}
+
+// resolveLaunchRoute names the profile's provider, then takes the primary hop of the same plan `gateway resolve` shows.
+func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags) (route.Resolved, error) {
+	// Only a pin-driven launch may leave the pin; a caller's own --provider or --profile keeps the strict plan.
+	pinDriven := lf.usePin && lf.provider == "" && lf.profile == "" && lf.model != ""
+	if lf.profile != "" {
+		reg, err := launchRegistry(ctx, lf.vaultPath)
+		if err != nil {
+			return route.Resolved{}, err
+		}
+		if lf.provider, err = launch.FindProfile(reg, lf.provider, lf.profile); err != nil {
+			return route.Resolved{}, err
+		}
+	}
+	rf := ResolveFlags{
+		Provider: string(lf.provider), Profile: string(lf.profile), Model: lf.model,
+		VaultPath: lf.vaultPath, Direct: lf.direct,
+	}
+	in, err := LoadPickInput(ctx, string(agent), rf)
+	if err != nil {
+		return route.Resolved{}, err
+	}
+	plan, planErr := pick.Plan(in)
+	widened := false
+	if pinDriven && errors.Is(planErr, models.ErrUnserved) {
+		// The pinned provider does not serve the model; `gateway resolve` widens the same way, and no model is swapped.
+		if wider, werr := planOrWiden(ctx, agent, rf); werr == nil {
+			plan, planErr, widened = wider, nil, true
+		}
+	}
+	hop, ok := plan.Primary()
+	if planErr != nil || !ok {
+		return route.Resolved{}, fmt.Errorf("no route for %s on %s·%s: %s",
+			agent, lf.provider, lf.profile, cmp.Or(plan.Reason, errText(planErr), "no hop"))
+	}
+	if widened && hop.Route.Provider == nativeProviderFor(agent) {
+		// The agent's own provider serves it: run on the CLI's own login, as the native binary does, not on a vault key.
+		return route.Resolved{}, nil
+	}
+	return hop.Route, nil
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// findProfileProvider resolves the provider owning profile from the default vault's registry.
+func findProfileProvider(ctx context.Context, profile route.ProfileID) (route.ProviderID, bool) {
+	reg, err := launchRegistry(ctx, "")
+	if err != nil {
+		return "", false
+	}
+	prov, err := launch.FindProfile(reg, "", profile)
+	return prov, err == nil
+}
+
+// launchRegistry reads the provider table; the vault is optional here and closed before routing reopens it.
+func launchRegistry(ctx context.Context, vaultPath string) (*registry.Registry, error) {
+	store, err := OpenVaultStore(ctx, vaultPath)
+	if err != nil {
+		store = nil
+	} else {
+		defer func() { _ = store.Close() }()
+	}
+	return LoadProviderRegistry(store)
+}
+
+func firstDbxProfile(ctx context.Context, vaultPath string) (route.ProfileID, error) {
+	reg, err := launchRegistry(ctx, vaultPath)
+	if err != nil {
+		return "", err
+	}
+	profiles := reg.DatabricksProfiles()
+	if len(profiles) == 0 {
+		// Routing reads registry profiles only; a ~/.databrickscfg section becomes one through import.
+		return "", errors.New("no Databricks profile in the provider registry; add yours with " +
+			"`claude-code databricks import ~/.databrickscfg --apply`")
+	}
+	return profiles[0].ID, nil
+}
+
+// launchAccess mints a proxy session token or acquires a direct credential; an own-login launch needs neither.
+func launchAccess(ctx context.Context, r route.Resolved, vaultPath, dispatch string, try int) (launch.Access, error) {
+	if r.Provider == "" {
+		return launch.Access{}, nil
+	}
+	var proxyAddr string
+	if r.ViaProxy {
+		// The daemon opens the vault as it starts; start it before this process holds the vault's file lock.
+		addr, err := ensureProxy(ctx)
+		if err != nil {
+			return launch.Access{}, fmt.Errorf("proxy: %w", err)
+		}
+		proxyAddr = addr
+	}
+	store, err := OpenVaultStore(ctx, vaultPath)
+	if err != nil {
+		return launch.Access{}, fmt.Errorf("open vault: %w", err)
+	}
+	defer func() { _ = store.Close() }()
+	reg, err := LoadProviderRegistry(store)
+	if err != nil {
+		return launch.Access{}, err
+	}
+	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil), Dispatch: dispatch, Try: try}
+	if r.ViaProxy {
+		if src.Minter, err = proxyMinter(ctx, store); err != nil {
+			return launch.Access{}, err
+		}
+		src.ProxyRoot = proxyAddr
+	}
+	return launch.Resolve(ctx, r, src)
+}
+
+// proxyMinter signs with the same router secret the daemon verifies with.
+func proxyMinter(ctx context.Context, store *vault.Store) (launch.Minter, error) {
+	secret, err := auth.LoadRouterSecret(ctx, store)
+	if err != nil {
+		return nil, fmt.Errorf("router secret: %w", err)
+	}
+	return auth.NewSessionSigner(secret)
+}
+
+func ensureProxy(ctx context.Context) (string, error) {
+	life := proxyController{}.lifecycle()
+	st, err := life.Status(ctx)
+	if err != nil {
+		return "", err
+	}
+	if !st.Healthy {
+		if err := startProxyDaemon(ctx); err != nil {
+			return "", err
+		}
+		if st, err = life.Status(ctx); err != nil {
+			return "", err
+		}
+	}
+	if st.Health == nil || st.Health.Addr == "" {
+		return "", errors.New("daemon answered /healthz without an address")
+	}
+	return st.Health.Addr, nil
+}
+
+// printLaunchDryRun shows the label, argv and env names; it mints nothing and starts nothing.
+func printLaunchDryRun(ctx context.Context, streams verb.IO, t launch.Target, lookErr error, vaultPath string) int {
+	path, base := dryRunPath(ctx, t.Route, vaultPath)
+	plan, err := launch.Build(t, launch.Access{BaseURL: base}, os.Environ())
+	if err != nil {
+		return verb.FailRuntime(streams, "launch", err)
+	}
+	w := streams.Out
+	fmt.Fprintln(w, plan.Label)
+	fmt.Fprintf(w, "path: %s\n", path)
+	bin := plan.Bin
+	if lookErr != nil {
+		bin += " (not found on PATH)"
+	}
+	fmt.Fprintf(w, "bin: %s\n", bin)
+	fmt.Fprintf(w, "argv: %s\n", strings.Join(plan.Argv, " "))
+	fmt.Fprintf(w, "env set: %s\n", namesOrDash(plan.Set))
+	fmt.Fprintf(w, "env unset: %s\n", namesOrDash(plan.Unset))
+	return verb.ExitOK
+}
+
+// dryRunPath describes how the child reaches its model and the base URL it would get, without minting or starting.
+func dryRunPath(ctx context.Context, r route.Resolved, vaultPath string) (text, base string) {
+	switch {
+	case r.Provider == "":
+		return "own login (no route env)", ""
+	case !r.ViaProxy:
+		if reg, err := launchRegistry(ctx, vaultPath); err == nil {
+			if prov, prof, ok := reg.Profile(r.Provider, r.Profile); ok {
+				base, _ = registry.Endpoint(r, prov, prof) // an unusable base shows as empty; launch reports the error
+			}
+		}
+		return fmt.Sprintf("direct %s (%s; credential acquired at launch)", base, r.Exposure), base
+	}
+	st, err := proxyController{}.lifecycle().Status(ctx)
+	if err == nil && st.Healthy && st.Health != nil {
+		base = launch.ProxyBase(st.Health.Addr, r.Profile)
+		return "proxy " + base + " (running; token minted at launch)", base
+	}
+	base = launch.ProxyBase(DefaultProxyAddr, r.Profile)
+	return "proxy " + base + " (not running; started at launch)", base
+}
+
+func namesOrDash(names []string) string {
+	if len(names) == 0 {
+		return "-"
+	}
+	return strings.Join(names, " ")
+}
+
+func printLaunchUsage(w io.Writer, s launchSpec) {
+	verb.WriteHelpPage(w, s.verb, []string{"[flags] [--] [args...]"}, verb.FlagItems(launchFlagRows(false)), []string{
+		"With no --profile or --provider the vendor CLI runs on its own login. With one,",
+		"the route comes from the same plan as `gateway resolve`, through the loopback",
+		"proxy or direct as the route says. The first argument the launcher does not own,",
+		"or everything after --, goes to the vendor CLI.",
+	})
+}
+
+// launchFlagRows lists the launcher's own flags; they are parsed by hand, so no flag.FlagSet can list them.
+func launchFlagRows(desktop bool) []verb.HelpRow {
+	rows := []verb.HelpRow{
+		{Name: "--direct", Summary: "skip the proxy and hand the vendor CLI the provider credential"},
+		{Name: "--dry-run", Summary: "print the label, argv and env var names it would set; never values"},
+		{Name: "--model", Summary: "plain model id or alias"},
+		{Name: "--profile", Summary: "provider profile to route through (short: -p)"},
+		{Name: "--provider", Summary: "provider that owns the profile"},
+		{Name: "--vault", Summary: "vault database path"},
+	}
+	if desktop {
+		rows = append(rows, verb.HelpRow{Name: "--desktop", Summary: "start Claude Desktop on the profile instead of Claude Code"})
+	}
+	return rows
+}
+
+// PrepareDispatchHop gives a routed hop the access a launch gets: proxy token or credential, env, and its endpoint.
+func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagents.LaunchSpec, error) {
+	r := spec.Route
+	access, err := launchAccess(ctx, r, "", string(spec.Trace.Dispatch), spec.Try)
+	if err != nil {
+		return spec, err
+	}
+	target := launch.Target{Agent: r.Agent, Route: r}
+	// A capability's secret is an extra for the child: one that cannot be read is reported and the dispatch still runs.
+	if target.CapEnv, err = capabilityEnv(ctx, r.Agent, r.Runner, ""); err != nil {
+		slog.Warn("dispatch: capability secrets not delivered", "error", err)
+		target.CapEnv = nil
+	}
+	plan, err := launch.Build(target, access, spec.Env)
+	if err != nil {
+		return spec, err
+	}
+	spec.Env = plan.Env
+	if access.Token != "" { // pi reads its key from this one name instead of guessing among the inherited *_TOKEN vars
+		spec.Env = append(spec.Env, DispatchTokenEnv+"="+access.Token)
+	}
+	spec.Route.Endpoint = launch.AgentEndpoint(r, access)
+	return spec, nil
+}
+
+// OpencodeProvider names the opencode provider for a hop: the inline config launch writes when it routes elsewhere.
+func OpencodeProvider(r route.Resolved) string {
+	if r.ViaProxy || r.Endpoint != "" {
+		return launch.ProxyProvider
+	}
+	return string(r.Provider)
+}
+
+// WithProfileProvider fills the provider a bare --profile belongs to, the same lookup the launchers make.
+func WithProfileProvider(ctx context.Context, rf ResolveFlags) ResolveFlags {
+	if rf.Profile != "" && rf.Provider == "" {
+		if prov, ok := findProfileProvider(ctx, route.ProfileID(rf.Profile)); ok {
+			rf.Provider = string(prov)
+		}
+	}
+	return rf
+}
+
+// DispatchTokenEnv carries a dispatch hop's proxy token or credential to the pi runner.
+const DispatchTokenEnv = "CLAUDE_CODE_DISPATCH_TOKEN"
+
+// PiBinName is the executable name of the Pi runner (pi is a runner, never an agent).
+const PiBinName = "pi"
+
+// VendorBin resolves a vendor binary on PATH because drivers never search; a miss keeps the bare name.
+func VendorBin(name string) string {
+	if p, err := lookVendor(name); err == nil {
+		return p
+	}
+	return name
+}
