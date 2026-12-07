@@ -293,7 +293,7 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	if tracker, err := quota.NewTracker(filepath.Join(provDir, "quota.json")); err == nil {
 		walkerCfg.Quota = tracker
 	}
-	walker, err := ladder.NewWalker(walkerCfg)
+	walker, err := ladder.NewWalker(withModelFacts(walkerCfg, store))
 	if err != nil {
 		closeDeps()
 		return daemon.Config{}, nil, err
@@ -311,6 +311,17 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 func maskSockPath() string { return filepath.Join(paths.StateDir(), "mask.sock") }
 
 // servedModel maps a hop's catalog model to the id its provider serves, through the one registry mapping.
+// withModelFacts wires the catalog's output cap and schema keywords; an unreadable catalog relays requests as sent.
+func withModelFacts(cfg ladder.Config, store *vault.Store) ladder.Config {
+	cat, err := loadModelCatalog(store)
+	if err != nil {
+		return cfg
+	}
+	cfg.MaxOutput = func(t route.Resolved) int { return cat.MaxOutput(t.Model) }
+	cfg.SchemaDrop = func(t route.Resolved) []string { return cat.SchemaDrop(t.Model) }
+	return cfg
+}
+
 func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 	return func(t route.Resolved) route.ModelID {
 		prov, _, _ := reg.Profile(t.Provider, t.Profile)

@@ -147,6 +147,15 @@
     {"id": "gemini-4-carbon-high", "family": "gemini", "tier": "frontier", "wire": "gemini", "context_window": 1048576, "max_output": 65536, "reasoning": true},
     {"id": "gemini-3-8-flash", "family": "gemini", "tier": "fast", "wire": "gemini", "context_window": 1048576, "max_output": 0, "reasoning": true},
     {"id": "kimi-k3", "family": "kimi", "tier": "standard", "wire": "openai", "context_window": 1048576, "max_output": 131072, "reasoning": true},
-    {"id": "glm-5-3", "family": "glm", "tier": "standard", "wire": "openai", "context_window": 1048576, "max_output": 131072, "reasoning": true}
+    {"id": "glm-5-3", "family": "glm", "tier": "standard", "wire": "openai", "context_window": 1048576, "max_output": 131072, "reasoning": true},
+    {"id": "gemma-3-12b", "family": "gemma", "wire": "openai", "max_output": 8192, "reasoning": false, "schema_drop": ["pattern", "format", "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"]},
+    {"id": "gpt-oss-20b", "family": "gpt", "wire": "openai", "max_output": 25000, "reasoning": false},
+    {"id": "grok-4-6", "family": "grok", "wire": "openai", "max_output": 524288, "reasoning": false},
+    {"id": "grok-4-7", "family": "grok", "wire": "openai", "max_output": 524288, "reasoning": false},
+    {"id": "llama-4-maverick", "family": "llama", "wire": "openai", "max_output": 8192, "reasoning": false, "schema_drop": ["pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"]},
+    {"id": "meta-llama-3-1-8b-instruct", "family": "llama", "wire": "openai", "max_output": 8192, "reasoning": false, "schema_drop": ["pattern", "format"]},
+    {"id": "meta-llama-3-3-70b-instruct", "family": "llama", "wire": "openai", "max_output": 8192, "reasoning": false, "schema_drop": ["pattern", "format"]},
+    {"id": "qwen3-next-80b-a3b-instruct", "family": "qwen", "wire": "openai", "max_output": 10000, "reasoning": true, "schema_drop": ["pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"]},
+    {"id": "qwen35-122b-a10b", "family": "qwen", "wire": "openai", "max_output": 25000, "reasoning": true}
   ]
 }
