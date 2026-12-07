@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/ops/doctor"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/provider/routing/table"
 )
 
 const (
@@ -36,11 +37,23 @@ var liveAgents = []route.AgentID{
 	route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
 }
 
-// liveCell is one pair to prove; runner is empty for the route's own runner.
+// liveCell is one pair to prove; runner is empty for the route's own runner, named by own where a default replaces it.
 type liveCell struct {
 	agent    route.AgentID
 	provider route.ProviderID
 	runner   route.Runner
+	own      route.Runner
+}
+
+// ownRunner is the agent's pinned runner where a runner default would replace it; "" leaves the choice to the planner.
+func ownRunner(tbl *table.Table, agent route.AgentID, provider route.ProviderID) route.Runner {
+	replaced := slices.ContainsFunc(tbl.RunnerDefaults(), func(d table.RunnerDefault) bool {
+		return d.Agent == agent && d.Provider == provider
+	})
+	if pin, ok := tbl.Pin(agent); ok && replaced {
+		return pin.Runner
+	}
+	return ""
 }
 
 // checkLive dispatches one tiny task through every agent and provider pair that resolves to a route.
@@ -54,7 +67,8 @@ func checkLive(ctx context.Context) []doctor.Finding {
 		return []doctor.Finding{{Status: doctor.StatusFail, Summary: "vault unreadable", Detail: err.Error()}}
 	}
 	reg, err := loadProviderRegistry(store)
-	_ = store.Close() // the registry is a copy; a close error cannot change the cells
+	tbl, _ := loadRoutingTable(store) // nil without a table: every cell then keeps the planner's runner
+	_ = store.Close()                 // the registry is a copy; a close error cannot change the cells
 	if err != nil {
 		return []doctor.Finding{{Status: doctor.StatusFail, Summary: "provider registry unreadable", Detail: err.Error()}}
 	}
@@ -64,7 +78,7 @@ func checkLive(ctx context.Context) []doctor.Finding {
 			if provider.Disabled {
 				continue
 			}
-			cells = append(cells, liveCell{agent: agent, provider: provider.ID})
+			cells = append(cells, liveCell{agent: agent, provider: provider.ID, own: ownRunner(tbl, agent, provider.ID)})
 			// The Pi runner is the other way a pooled provider is reached, and it breaks apart from the vendor CLIs.
 			if provider.ID == route.ProviderDatabricks {
 				cells = append(cells, liveCell{agent: agent, provider: provider.ID, runner: route.RunnerPi})
@@ -83,7 +97,9 @@ func liveFinding(ctx context.Context, self string, c liveCell) doctor.Finding {
 	args := []string{"agents", "dispatch", "--agent", string(c.agent), "--provider", string(c.provider)}
 	if c.runner != "" {
 		label += "/" + string(c.runner)
-		args = append(args, "--runner", string(c.runner))
+	}
+	if runner := cmp.Or(c.runner, c.own); runner != "" {
+		args = append(args, "--runner", string(runner))
 	}
 	var res struct {
 		Record subagents.Dispatch `json:"record"`
@@ -137,6 +153,7 @@ type liveSample struct {
 // sampleJob is one brief on one runner; even numbers read a file, odd ones edit one.
 type sampleJob struct {
 	runner route.Runner
+	own    bool // a baseline run on the cell's own runner
 	n      int
 }
 
@@ -191,9 +208,15 @@ func (s liveSample) check(ctx context.Context) []doctor.Finding {
 		return []doctor.Finding{{Status: doctor.StatusFail, Summary: "no temp directory for the sample", Detail: err.Error()}}
 	}
 	defer func() { _ = os.RemoveAll(root) }()
+	var own route.Runner // named, so the baseline stays on the vendor runner once pi is the cell's default
+	if store, err := openVaultStore(ctx, ""); err == nil {
+		tbl, _ := loadRoutingTable(store)
+		_ = store.Close()
+		own = ownRunner(tbl, s.agent, s.provider)
+	}
 	var jobs []sampleJob
 	for n := range min(s.runs, sampleBaseline) {
-		jobs = append(jobs, sampleJob{n: n})
+		jobs = append(jobs, sampleJob{runner: own, own: true, n: n})
 	}
 	for n := range s.runs {
 		jobs = append(jobs, sampleJob{runner: route.RunnerPi, n: n})
@@ -201,15 +224,15 @@ func (s liveSample) check(ctx context.Context) []doctor.Finding {
 	runs, _ := parallel.Map(ctx, liveWorkers, jobs, func(ctx context.Context, j sampleJob) (sampleRun, error) {
 		return s.run(ctx, self, root, j), nil
 	})
-	own, pi := summarize(runs, ""), summarize(runs, route.RunnerPi)
+	base, pi := summarize(runs, true), summarize(runs, false)
 	label := string(s.agent) + "@" + string(s.provider)
-	return []doctor.Finding{own.finding(label + " own runner"), pi.finding(label + "/pi"), compareSample(label, own, pi)}
+	return []doctor.Finding{base.finding(label + " own runner"), pi.finding(label + "/pi"), compareSample(label, base, pi)}
 }
 
 // run writes the fixture, dispatches one brief and checks what came back against it.
 func (s liveSample) run(ctx context.Context, self, root string, j sampleJob) sampleRun {
 	out := sampleRun{job: j}
-	dir := filepath.Join(root, fmt.Sprintf("%s-%d", cmp.Or(string(j.runner), "own"), j.n))
+	dir := filepath.Join(root, fmt.Sprintf("%s-%t-%d", cmp.Or(string(j.runner), "own"), j.own, j.n))
 	token := fmt.Sprintf("alpha%dzulu", 7919*(j.n+3))
 	if err := writeSampleFixture(dir, token); err != nil {
 		out.why = err.Error()
@@ -309,10 +332,10 @@ type sampleSummary struct {
 	fields         []string // fields every ok run's record carries
 }
 
-func summarize(runs []sampleRun, runner route.Runner) sampleSummary {
+func summarize(runs []sampleRun, own bool) sampleSummary {
 	var s sampleSummary
 	for _, r := range runs {
-		if r.job.runner != runner {
+		if r.job.own != own {
 			continue
 		}
 		s.runs++

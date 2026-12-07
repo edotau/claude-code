@@ -344,7 +344,7 @@ func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callSha
 	}
 }
 
-// traceOf names the call's dispatch, try and agent: the path tag, else the token's claims, else a warm worker's headers.
+// traceOf names the call's dispatch, try and agent: the path tag, else the token's claims, else a warm worker's header.
 func traceOf(r *http.Request, shape callShape, claims auth.SessionClaims) (ids.DispatchID, int, route.AgentID) {
 	if shape.dispatch != "" && string(shape.dispatch) != claims.Dispatch {
 		return shape.dispatch, 0, claims.Agent // a tag naming another dispatch says nothing about this token's try
