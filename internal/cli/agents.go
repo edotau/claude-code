@@ -88,16 +88,15 @@ func agentsSpec() subVerbSpec {
 			{name: "tail", group: "DISPATCH", summary: "stream a dispatch's typed events log", run: runAgentsTail},
 			{name: "wait", group: "DISPATCH", summary: "wait for dispatches to finish", run: runAgentsWait},
 			{name: "abilities", group: "QUEUE", summary: "list every agent's abilities and the harness implementations", run: runAgentsAbilities},
-			{name: "dashboard", group: "QUEUE", summary: "live panels: dispatches, lanes and land queue, proxy, vault, usage", run: runAgentsDashboard},
+			{name: "dashboard", group: "QUEUE", summary: "live agents panels; --tree prints the dispatch tree alone", run: runAgentsDashboard},
 			{name: "status", group: "QUEUE", summary: "list dispatch records; --reap marks dead running ones", run: runAgentsStatus},
 			{name: "trace", group: "QUEUE", summary: "render a span tree with durations and token totals", run: runAgentsTrace},
-			{name: "tree", group: "QUEUE", summary: "print the dispatch tree from the dispatch records", run: runAgentsTree},
 			{name: "codemode", group: "SETUP", summary: "show or pin CODEMODE in the vault", run: runAgentsCodemode},
 			{name: "sync", group: "SETUP", summary: "link every skill into ~/.agents/skills", run: runAgentsSync},
 		},
 		flags: []helpRow{
 			{"--format", "output format: text or json"},
-			{"--peer", "run tree, status, wait, msg or dispatch on a paired remote host"},
+			{"--peer", "run dashboard --tree, status, wait, msg or dispatch on a paired remote host"},
 		},
 	}
 }
@@ -309,38 +308,6 @@ func treeKeep(statuses statusFlag, owner string) func(*subagents.Dispatch) bool 
 	}
 }
 
-const agentsTreeLine = "claude-code agents tree [--dir D] [--status S[,S]]... [--owner SESSION] [--format text|json]"
-
-func runAgentsTree(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("agents tree", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	dir := fs.String("dir", dispatchDir(), "dispatch record directory")
-	format := fs.String("format", "text", "output format (text|json)")
-	var statuses statusFlag
-	fs.Var(&statuses, "status", "status to keep: "+joinStatuses(dispatchStatuses)+", repeatable")
-	owner := fs.String("owner", "", "keep rows whose owner is this host session ID")
-	pos, code := parseFlags(fs, args, streams, usageLine(agentsTreeLine))
-	if code != -1 {
-		return code
-	}
-	if code := checkTextJSON(streams, "agents tree", pos, *format); code != -1 {
-		return code
-	}
-	built := tree.Build(tree.NewReader(*dir).Read())
-	if len(statuses) > 0 || *owner != "" {
-		built = tree.Filter(built, treeKeep(statuses, *owner))
-	}
-	if *format == "json" {
-		return writeJSONExit(streams, built)
-	}
-	if len(built.Groups) == 0 {
-		fmt.Fprintln(streams.Out, "no dispatches recorded")
-		return ExitOK
-	}
-	writeLine(streams.Out, tree.FormatText(built, time.Now()))
-	return ExitOK
-}
-
 type agentsStatusReport struct {
 	Records []tree.Record `json:"records"`
 	Issues  []tree.Issue  `json:"issues,omitempty"`
@@ -388,9 +355,7 @@ func formatAgentsStatusText(w io.Writer, report agentsStatusReport) {
 			fmt.Fprintln(w, truncate80(fmt.Sprintf("%s  unreadable: %s", filepath.Base(rec.File), rec.Error), 80))
 			continue
 		}
-		d := rec.Dispatch
-		line := fmt.Sprintf("%-30s %-9s %-9s %s", d.ID, d.Status, d.Route.Agent, d.Route.Model)
-		fmt.Fprintln(w, truncate80(line, 80))
+		formatAgentsStatusRow(w, rec.Dispatch)
 	}
 	for _, issue := range report.Issues {
 		fmt.Fprintln(w, truncate80(fmt.Sprintf("issue %s: %s", filepath.Base(issue.File), issue.Reason), 80))

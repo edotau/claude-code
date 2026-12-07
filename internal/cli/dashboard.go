@@ -33,22 +33,53 @@ const (
 	maxSessionEntries = 10
 )
 
-func runAgentsDashboard(ctx context.Context, args []string, streams IO) int {
+const agentsDashboardLine = "claude-code agents dashboard [--tree] [--status S[,S]]... [--owner SESSION] [--detail] " +
+	"[--interval D] [--dir D] [--peer NAME] [--format text|json]"
+
+type dashboardFlags struct {
+	dir, format, owner string
+	interval           time.Duration
+	tree, detail       bool
+	statuses           statusFlag
+}
+
+func parseDashboardFlags(args []string, streams IO) (dashboardFlags, int) {
+	var f dashboardFlags
 	fs := flag.NewFlagSet("agents dashboard", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	dir := fs.String("dir", dispatchDir(), "dispatch record directory")
-	interval := fs.Duration("interval", 2*time.Second, "refresh interval")
-	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams,
-		usageLine("claude-code agents dashboard [--interval D] [--dir D] [--format text|json]"))
+	fs.StringVar(&f.dir, "dir", dispatchDir(), "dispatch record directory")
+	fs.StringVar(&f.format, "format", "text", "output format (text|json)")
+	fs.StringVar(&f.owner, "owner", "", "keep this host session's dispatches")
+	fs.DurationVar(&f.interval, "interval", 2*time.Second, "refresh interval")
+	fs.BoolVar(&f.tree, "tree", false, "print only the dispatch tree once")
+	fs.BoolVar(&f.detail, "detail", false, "show dispatch details")
+	fs.Var(&f.statuses, "status", "status to keep: "+joinStatuses(dispatchStatuses))
+	pos, code := parseFlags(fs, args, streams, usageLine(agentsDashboardLine))
+	if code != -1 {
+		return f, code
+	}
+	if code = checkTextJSON(streams, "agents dashboard", pos, f.format); code != -1 {
+		return f, code
+	}
+	filtered := false
+	fs.Visit(func(flag *flag.Flag) { filtered = filtered || flag.Name == "status" || flag.Name == "owner" })
+	if filtered && !f.tree {
+		fmt.Fprintln(streams.Err, "claude-code agents dashboard: --status and --owner require --tree")
+		return f, ExitUsage
+	}
+	return f, -1
+}
+
+func runAgentsDashboard(ctx context.Context, args []string, streams IO) int {
+	f, code := parseDashboardFlags(args, streams)
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "agents dashboard", pos, *format); code != -1 {
-		return code
+	if f.tree {
+		return renderDashboardTree(streams, tree.Build(tree.NewReader(f.dir).Read()), f)
 	}
-	fetch := func(ctx context.Context) (tui.Snapshot, error) { return dashboardSnapshot(ctx, *dir), nil }
-	if *format == "json" {
+	fetch := func(ctx context.Context) (tui.Snapshot, error) { return dashboardSnapshot(ctx, f.dir), nil }
+	if f.format == "json" {
 		snap, _ := fetch(ctx)
 		return writeJSONExit(streams, snap)
 	}
@@ -60,7 +91,7 @@ func runAgentsDashboard(ctx context.Context, args []string, streams IO) int {
 	} else {
 		ctx, stop := cancelOnSignal(ctx)
 		defer stop()
-		err = board.RunInteractive(ctx, streams.In, *interval, fetch, followDispatchOutput(*dir))
+		err = board.RunInteractive(ctx, streams.In, f.interval, fetch, followDispatchOutput(f.dir))
 	}
 	if err != nil {
 		return failRuntime(streams, "agents dashboard", err)
@@ -74,6 +105,8 @@ func dashboardSnapshot(ctx context.Context, dir string) tui.Snapshot {
 	snap := tui.Snapshot{UpdatedAt: now}
 	read := tree.NewReader(dir).Read()
 	snap.Dispatches = dashboardDispatches(read, now)
+	selected := dashboardTree(tree.Build(read))
+	snap.DispatchTree = &selected
 	for _, issue := range read.Issues {
 		snap.Health.Notes = append(snap.Health.Notes, "dispatch records: "+issue.Reason)
 	}
@@ -106,7 +139,17 @@ func dashboardVaultStatus(health *tui.HealthState) string {
 
 // dashboardDispatches flattens the parent/child tree: every running tree first, then newest finished roots.
 func dashboardDispatches(read tree.ReadResult, now time.Time) []tui.DispatchRow {
-	built := tree.Build(read)
+	built := dashboardTree(tree.Build(read))
+	var out []tui.DispatchRow
+	for _, g := range built.Groups {
+		for _, root := range g.Roots {
+			out = appendTreeRows(out, root, now)
+		}
+	}
+	return out
+}
+
+func dashboardTree(built tree.Tree) tree.Tree {
 	var running, done []*tree.Node
 	for _, g := range built.Groups {
 		for _, root := range g.Roots {
@@ -123,11 +166,25 @@ func dashboardDispatches(read tree.ReadResult, now time.Time) []tui.DispatchRow 
 	if len(done) > dashboardRecent {
 		done = done[:dashboardRecent]
 	}
-	var out []tui.DispatchRow
-	for _, root := range append(running, done...) {
-		out = appendTreeRows(out, root, now)
+	built.Groups = []tree.Group{{Roots: append(running, done...)}}
+	return built
+}
+
+func renderDashboardTree(streams IO, built tree.Tree, f dashboardFlags) int {
+	filtered := len(f.statuses) > 0 || f.owner != ""
+	if filtered {
+		built = tree.Filter(built, treeKeep(f.statuses, f.owner))
 	}
-	return out
+	if f.format == "json" {
+		return writeJSONExit(streams, built)
+	}
+	if !filtered {
+		built = dashboardTree(built)
+	}
+	view := tree.View{Theme: ansi.ThemeNamed(streams.Out, ansi.MinimalGradient),
+		Width: tui.NewDashboard(streams.Out).Width, Detail: f.detail, Now: time.Now()}
+	writeLine(streams.Out, tree.Render(built, view))
+	return ExitOK
 }
 
 func compareNodeNewest(a, b *tree.Node) int {

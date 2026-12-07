@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 )
@@ -42,8 +43,25 @@ func runAgentsTrace(_ context.Context, args []string, streams IO) int {
 		fmt.Fprintln(streams.Out, "no matching dispatches recorded")
 		return ExitOK
 	}
-	ansi.RenderSpanTree(streams.Out, ansi.ThemeFor(streams.Out), roots)
+	ansi.RenderSpanTree(streams.Out, ansi.ThemeNamed(streams.Out, ansi.MinimalGradient), roots)
 	return ExitOK
+}
+
+func formatAgentsStatusRow(w io.Writer, d *subagents.Dispatch) {
+	theme := ansi.ThemeNamed(w, ansi.MinimalGradient)
+	role, marker := ansi.RoleMuted, "−"
+	switch d.Status {
+	case status.DispatchRunning:
+		role, marker = ansi.RoleRunning, "●"
+	case status.DispatchOK:
+		role, marker = ansi.RoleOK, "✔"
+	case status.DispatchFailed, status.DispatchLost:
+		role, marker = ansi.RoleFail, "✘"
+	}
+	prefix := fmt.Sprintf("%-30s %-9s %-9s ", d.ID, d.Status, d.Route.Agent)
+	model := truncate80(string(d.Route.Model), max(1, 78-ansi.VisibleLen(prefix)))
+	fmt.Fprintf(w, "%s %-30s %s %-9s %s\n", theme.Role(role, marker), d.ID,
+		theme.Role(role, fmt.Sprintf("%-9s", d.Status)), d.Route.Agent, theme.Role(ansi.RoleModel, model))
 }
 
 func buildDispatchTraceSpans(built tree.Tree, filterID string, limit int, now time.Time) []*ansi.SpanNode {
