@@ -13,6 +13,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/shell"
 )
 
 // hookWiring is what settings.json and the installed hook binary disagree on, as far as install repairs it.
@@ -69,7 +70,7 @@ func wiringOf(cat event.HookCatalog, raw []byte, binary string) hookWiring {
 
 // reconcileHooks adds missing hook entries and drops unused ones; a layout it cannot write back is left alone.
 func reconcileHooks(ctx context.Context, o Options, s *Step, apply bool) {
-	s.Reason, s.Open = ownerFile, nil // the plan's findings are stale once the fresh hook binary is installed
+	s.Reason, s.Open = ownerFile, nil            // the plan's findings are stale once the fresh hook binary is installed
 	target, err := filepath.EvalSymlinks(s.Path) // a linked settings.json stays a link
 	if err != nil {
 		return
@@ -136,6 +137,10 @@ func editHooks(raw []byte, cat event.HookCatalog, w hookWiring, hook string) ([]
 		declared[string(ev.Event)] = true
 	}
 	stale := func(command string) bool {
+		segments, err := shell.SplitSegments(command)
+		if err != nil || len(segments) != 1 {
+			return false // a compound command also runs the owner's own work, so it stays and is reported
+		}
 		arg, runs := event.SettingsHook{Command: command}.EventArg(filepath.Base(hook))
 		return runs && !declared[arg]
 	}
