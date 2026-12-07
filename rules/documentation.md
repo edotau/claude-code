@@ -23,7 +23,7 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
 | Handoff | `memory/handoffs/YYYY-MM-DD-<topic>.md` | Session or compaction handoff |
 | Topic note | `memory/<type>/<name>.md` with frontmatter | Layout and format: `rules/persistent-memory.md` |
 | Reference | `docs/reference/<topic>.md` | Stable facts a reader looks up (`docs/reference/layers.md`) |
-| Template | `docs/templates/<kind>.md` | Shapes to copy (`docs/templates/plan.md`) |
+| Template | `docs/templates/<kind>.md` | Shapes to copy; all but `plan.md` are generated (see below) |
 | Root anchor | `README.md`, `CLAUDE.md`, `AGENTS.md` | Repository root only |
 
 ## Plans and drafts are filed by repository
@@ -45,6 +45,14 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
 claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]
 claude-code plan lint [--plans-dir D] [--root R] [--format text|json]
 ```
+
+## Templates are generated
+
+`claude-code index templates --write` (run by `make generate`) renders `docs/templates/{handback,handoff,note,brief,
+report}.md` and their `README.md` index from the Go values the harness uses at run time (`internal/ops/templates`);
+edit the Go source, never the file. `claude-code index templates --check` lists drift and exits 0. `plan.md` is the
+one hand-written template. The guidance index reads `docs/templates/*.md` (`rules/manifest.json` `sources`), so a
+template is injected when a task writes or dispatches its shape.
 
 ## Memory bank documents
 

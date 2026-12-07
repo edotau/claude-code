@@ -57,10 +57,13 @@ Run order is registration order in `cmd/harness-hook/wire.go`; a module runs onl
 `remember` injects the memory index and recall, reindexes, captures and meditates (`rules/persistent-memory.md`).
 On `PreCompact` it also writes `memory/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the session's
 commits, branch state, latest prompt) and appends a row to `state/memory/compactions.jsonl`; the next `SessionStart` of
-that session names the file. At `SubagentStart`, `spawn` shows the leaf the hand-back JSON shape, marshalled from
-`subagents.Handback`. At `SubagentStop` it checks the hand-back's footer and JSON object, reading the payload's
-`last_assistant_message` or, when the report went through the `SubagentHandback` tool, the subagent's own transcript
-(`agent_transcript_path`); that event has no context channel, so its advisory is shown as a `systemMessage`.
+that session names the file. After a write under `memory/reports/` it names the report sections the file lacks
+(`memo.Report.MissingIn`) as a notice. At `SubagentStart`, `spawn` shows the leaf the hand-back JSON shape,
+marshalled from `subagents.Handback`, and names the brief fields a prompt of 40 characters or more lacks
+(`subagents.BriefText.Brief().Missing`: goal, owns or read-only, done check) as context. At `SubagentStop` it checks
+the hand-back's footer and JSON object, reading the payload's `last_assistant_message` or, when the report went
+through the `SubagentHandback` tool, the subagent's own transcript (`agent_transcript_path`); that event has no
+context channel, so its advisory is shown as a `systemMessage`.
 
 `rewrite` also sets the Bash `timeout` for a foreground `claude-code agents dispatch|wait --timeout D` call to
 `min(sum of D + 10 s, 10 min)` when the call's own value is lower. A background call is left alone; under
