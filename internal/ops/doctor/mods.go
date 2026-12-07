@@ -85,11 +85,20 @@ func modsWired(dir string) []Finding {
 	return out
 }
 
-// modImported reports an import statement for the mod's index outside a line comment, in either quote style.
+// blockComment and lineComment are stripped before imports are read, so a commented-out import does not count.
+var (
+	blockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	lineComment  = regexp.MustCompile(`(?m)^\s*//.*$`)
+)
+
+// modImported reports a runtime import of the mod's index: default, named, namespace or side-effect, on one line or
+// several; `import type` loads nothing.
 func modImported(src []byte, name string) bool {
-	re := regexp.MustCompile(`^\s*import\b[^/]*\bfrom\s+['"]\.\./` + regexp.QuoteMeta(name) + `/index(\.ts)?['"]`)
-	for line := range strings.SplitSeq(string(src), "\n") {
-		if re.MatchString(line) {
+	code := lineComment.ReplaceAllString(blockComment.ReplaceAllString(string(src), ""), "")
+	target := `['"]\.\./` + regexp.QuoteMeta(name) + `/index(\.ts)?['"]`
+	re := regexp.MustCompile(`(?m)^\s*import\s*(?:([^'";]*?)\s*from\s*)?` + target)
+	for _, m := range re.FindAllStringSubmatch(code, -1) {
+		if clause := strings.TrimSpace(m[1]); clause != "type" && !strings.HasPrefix(clause, "type ") && !strings.HasPrefix(clause, "type{") {
 			return true
 		}
 	}

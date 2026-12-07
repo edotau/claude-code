@@ -84,7 +84,7 @@ func (l *Lifecycle) Validate(path string, known func(workflow string) bool) []Fi
 func KnownWorkflow(root string, verb func(words []string) bool) func(workflow string) bool {
 	return func(workflow string) bool {
 		if name, ok := strings.CutPrefix(workflow, "agent:"); ok {
-			return name != "" && fileExists(filepath.Join(root, "agents", name+".md"))
+			return filepath.Base(name) == name && name != "." && fileExists(filepath.Join(root, "agents", name+".md"))
 		}
 		if path, ok := strings.CutPrefix(workflow, "verb:"); ok {
 			return verb != nil && verb(strings.Fields(path))

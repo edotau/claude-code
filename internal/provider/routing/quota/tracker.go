@@ -213,6 +213,7 @@ func (t *Tracker) RecordSuccess(login route.LoginID, model route.ModelID, now ti
 	if t == nil {
 		return nil
 	}
+	_ = t.Refresh() // another process may have written the hold; an unreadable file leaves the last snapshot
 	t.mu.RLock()
 	held := clearable(t.state, login, model)
 	t.mu.RUnlock()

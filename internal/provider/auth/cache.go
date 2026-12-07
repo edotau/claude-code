@@ -119,7 +119,7 @@ func (c *Cache) Do(ctx context.Context, login route.LoginID, slot Slot, mint Min
 	token, err := mint(ctx)
 	if err != nil {
 		if ctx.Err() == nil { // a cancelled caller says nothing about the source
-			entry.fail(login, slot.Bind, err, now)
+			entry.fail(login, slot.Bind, err, c.now()) // from the failure, not the start: a slow mint must still wait
 		}
 		return Token{}, err
 	}
@@ -132,23 +132,19 @@ func (c *Cache) Do(ctx context.Context, login route.LoginID, slot Slot, mint Min
 
 // Forget drops a login's token from memory and the vault, so the next Do mints again.
 func (c *Cache) Forget(ctx context.Context, login route.LoginID, slot Slot) error {
-	if err := c.drop(ctx, login, true); err != nil {
-		return err
-	}
-	if c.vault == nil || slot.SecretName == "" {
-		return nil
-	}
-	if err := c.vault.DeleteCache(metaName(login)); err != nil {
-		return fmt.Errorf("auth: forget %s: %w", login, err)
-	}
-	if err := c.vault.DeleteSecret(ctx, slot.SecretName); err != nil {
-		return fmt.Errorf("auth: forget %s: %w", login, err)
-	}
-	return nil
+	return c.drop(ctx, login, true, func() error {
+		if c.vault == nil || slot.SecretName == "" {
+			return nil
+		}
+		if err := c.vault.DeleteCache(metaName(login)); err != nil {
+			return err
+		}
+		return c.vault.DeleteSecret(ctx, slot.SecretName)
+	})
 }
 
-// drop clears a login's in-memory token, and its failure backoffs when clearFails is set.
-func (c *Cache) drop(ctx context.Context, login route.LoginID, clearFails bool) error {
+// drop clears a login's token in memory and through persisted, both under the login's gate so no Do reloads between.
+func (c *Cache) drop(ctx context.Context, login route.LoginID, clearFails bool, persisted func() error) error {
 	entry := c.entry(login)
 	select {
 	case entry.gate <- struct{}{}:
@@ -160,22 +156,24 @@ func (c *Cache) drop(ctx context.Context, login route.LoginID, clearFails bool) 
 	if clearFails {
 		entry.fails = nil
 	}
+	if err := persisted(); err != nil {
+		return fmt.Errorf("auth: forget %s: %w", login, err)
+	}
 	return nil
 }
 
 // ForgetLogin drops a rejected token and its metadata; a backoff stays, as Remint also follows failed acquires.
 func (c *Cache) ForgetLogin(ctx context.Context, login route.LoginID) error {
-	if err := c.drop(ctx, login, false); err != nil {
-		return err
-	}
-	if c.vault == nil {
+	return c.drop(ctx, login, false, func() error {
+		if c.vault == nil {
+			return nil
+		}
+		// The sealed value stays until the next mint overwrites it; without metadata load misses.
+		if err := c.vault.DeleteCache(metaName(login)); err != nil && !errors.Is(err, vault.ErrNotFound) {
+			return err
+		}
 		return nil
-	}
-	// The sealed value stays until the next mint overwrites it; without metadata load misses.
-	if err := c.vault.DeleteCache(metaName(login)); err != nil && !errors.Is(err, vault.ErrNotFound) {
-		return fmt.Errorf("auth: forget %s: %w", login, err)
-	}
-	return nil
+	})
 }
 
 // fail remembers err for bind and schedules the next allowed run.

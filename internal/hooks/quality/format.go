@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -39,7 +40,7 @@ func (h *handler) queueDir(session string) string {
 	return filepath.Join(h.stateRoot(), "quality", sessionSlug(session)+".q")
 }
 
-// enqueue writes one whole row file per edit, so no writer ever appends to a file another process reads.
+// enqueue writes the path's one row file whole: a path has one row, so the rename that claims it is exclusive per path.
 func (h *handler) enqueue(session, file string) error {
 	row, err := json.Marshal(queued{Schema: queueSchema, Path: file})
 	if err != nil {
@@ -49,13 +50,8 @@ func (h *handler) enqueue(session, file string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	// The pid separates processes; bumping the nanos separates rows one process writes in the same tick.
-	for nanos := time.Now().UnixNano(); ; nanos++ {
-		name := filepath.Join(dir, fmt.Sprintf("%d-%d%s", nanos, os.Getpid(), rowExt))
-		if _, err := os.Lstat(name); err != nil {
-			return fsx.WriteAtomic(name, row, 0o644)
-		}
-	}
+	sum := sha256.Sum256([]byte(file))
+	return fsx.WriteAtomic(filepath.Join(dir, hex.EncodeToString(sum[:8])+rowExt), row, 0o644)
 }
 
 // claim is one row this Stop owns: taken is its current name, row the queued name it returns to.
@@ -82,10 +78,11 @@ func claimRows(dir string) queue {
 		return q
 	}
 	mine := takenMark + strconv.Itoa(os.Getpid())
+	busy := liveClaims(entries)
 	for _, e := range entries {
 		base, ok := claimable(e)
-		if !ok {
-			continue
+		if !ok || (busy[base] && strings.HasSuffix(e.Name(), rowExt)) {
+			continue // a Stop still formatting this path keeps it; the row written meanwhile waits for the next Stop
 		}
 		c := claim{taken: filepath.Join(dir, base+mine), row: filepath.Join(dir, base+rowExt)}
 		if q.take(filepath.Join(dir, e.Name()), c) {
@@ -93,6 +90,18 @@ func claimRows(dir string) queue {
 		}
 	}
 	return q
+}
+
+// liveClaims are the row names another Stop holds right now: a claim younger than staleClaim.
+func liveClaims(entries []os.DirEntry) map[string]bool {
+	live := map[string]bool{}
+	for _, e := range entries {
+		base, _, ok := strings.Cut(e.Name(), takenMark)
+		if info, err := e.Info(); ok && err == nil && time.Since(info.ModTime()) <= staleClaim {
+			live[base] = true
+		}
+	}
+	return live
 }
 
 // claimable returns a row's base name when it is queued, or claimed by a Stop older than staleClaim.

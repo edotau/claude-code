@@ -82,7 +82,11 @@ func (s *Store) Follow(ctx context.Context) (indexed int, err error) {
 	if s.logPath == "" {
 		return 0, nil
 	}
-	for _, file := range s.logFiles() {
+	files, err := s.logFiles()
+	if err != nil {
+		return 0, err
+	}
+	for _, file := range files {
 		n, err := s.followFile(ctx, file)
 		indexed += n
 		if err != nil {

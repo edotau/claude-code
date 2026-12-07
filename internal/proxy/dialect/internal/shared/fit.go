@@ -80,7 +80,7 @@ func DropSchemaKeywords(body []byte, drop []string, wire route.Wire) ([]byte, lo
 }
 
 // schemaMaps hold property names, not keywords: their keys stay and each value is a schema.
-var schemaMaps = []string{"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}
+var schemaMaps = []string{"properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"}
 
 // instanceData hold example values, not schemas; a key inside them is never a keyword.
 var instanceData = []string{"enum", "const", "default", "examples", "required"}

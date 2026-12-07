@@ -136,16 +136,13 @@ func repointLinks(dir, name, dest string) error {
 	return nil
 }
 
-// fromArchive rebases one link of a plan now in the archive: a bare name archived beside it stays, the rest move up.
+// fromArchive rebases one link of a plan now in the archive; the target it had from its old directory wins.
 func fromArchive(dir, archiveDir, target string) string {
 	if rest, ok := strings.CutPrefix(target, ArchiveDirName+"/"); ok {
 		return rest
 	}
-	if _, err := os.Stat(filepath.Join(archiveDir, target)); err == nil && !strings.Contains(target, "/") {
-		return target
-	}
 	if _, err := os.Stat(filepath.Join(dir, target)); err != nil {
-		return target
+		return target // nothing there before the move: a plan archived beside this one, or a link already broken
 	}
 	rel, err := filepath.Rel(archiveDir, filepath.Join(dir, target))
 	if err != nil {

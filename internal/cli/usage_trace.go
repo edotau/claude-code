@@ -39,6 +39,9 @@ func runUsageBy(ctx context.Context, store *ledger.Store, f ledger.Filter, a usa
 	if err != nil {
 		return failRuntime(streams, "usage", err)
 	}
+	if len(rows) >= usageTraceRowCap { // totals over a cut window are understated, so say it was cut
+		fmt.Fprintf(streams.Err, "claude-code usage: only the newest %d rows were read; narrow the window for full totals\n", usageTraceRowCap)
+	}
 	groups := usage.RollupByTrace(rows, dim, dispatchTraces(), limit)
 	zone := usage.ZoneName(f.Zone, time.Now())
 	if a.format == "json" {

@@ -30,12 +30,15 @@ func (s *Store) appendPath(ts time.Time) string {
 }
 
 // logFiles lists the single-file ledger first, then every yearly file in year order, so old ledgers keep reading.
-func (s *Store) logFiles() []logFile {
+func (s *Store) logFiles() ([]logFile, error) {
 	files := []logFile{{path: s.logPath, source: LedgerCursorSource}}
 	ext := filepath.Ext(s.logPath)
 	stem := strings.TrimSuffix(s.logPath, ext)
 	// The directory is read, not globbed: a path holding "[" or "*" would never match its own pattern.
-	entries, _ := os.ReadDir(filepath.Dir(s.logPath))
+	entries, err := os.ReadDir(filepath.Dir(s.logPath))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("ledger: list yearly files: %w", err) // a skipped year would index as if it were empty
+	}
 	var yearly []string
 	for _, e := range entries {
 		year, isYearly := strings.CutPrefix(strings.TrimSuffix(e.Name(), ext), filepath.Base(stem)+"-")
@@ -47,5 +50,5 @@ func (s *Store) logFiles() []logFile {
 	for _, path := range yearly {
 		files = append(files, logFile{path: path, source: LedgerCursorSource + ":" + filepath.Base(path)})
 	}
-	return files
+	return files, nil
 }
