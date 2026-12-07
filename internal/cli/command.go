@@ -44,6 +44,7 @@ type subVerbSpec struct {
 	notes      []string
 	valueFlags []string
 	fallback   subVerbHandler // runs when no subcommand is named (nil = usage error)
+	base       string         // the verb's own name when this spec was placed under another (see under)
 	bare       bool           // the fallback is the verb's own flag form: it takes every other word and prints -h
 	modes      bool           // commands are picked by --name: below a subcommand there are only flags
 }
@@ -62,7 +63,7 @@ func specVerb(summary string, spec func() subVerbSpec) Verb {
 
 // under is the spec one level below parent: its commands are picked by mode flags, as nothing nests deeper.
 func (s subVerbSpec) under(parent string) subVerbSpec {
-	s.name, s.modes, s.synopsis = parent+" "+s.name, true, nil
+	s.base, s.name, s.modes, s.synopsis = s.name, parent+" "+s.name, true, nil
 	return s
 }
 
@@ -76,6 +77,9 @@ func (s subVerbSpec) find(name string) (subVerbHandler, bool) {
 }
 
 func dispatchSubVerb(ctx context.Context, args []string, streams IO, s subVerbSpec) int {
+	if s.base != "" { // the handlers name themselves by the verb's own spelling; show this level's instead
+		streams.usageFix = s.respell
+	}
 	if s.modes {
 		if run, rest, ok := s.takeMode(args); ok {
 			return run(ctx, rest, streams)
@@ -98,6 +102,27 @@ func dispatchSubVerb(ctx context.Context, args []string, streams IO, s subVerbSp
 	}
 	paintUsage(streams.Err, s.help)
 	return ExitUsage
+}
+
+// respell turns "claude-code graph check" into "claude-code agents graph --check" for every command of the spec.
+func (s subVerbSpec) respell(text string) string {
+	pairs := make([]string, 0, 2*len(s.commands))
+	for _, c := range s.commands {
+		pairs = append(pairs, "claude-code "+s.base+" "+c.name, "claude-code "+s.name+" --"+c.name)
+	}
+	return strings.NewReplacer(pairs...).Replace(text)
+}
+
+// fixUsage applies the stream's usage rewrite, if any, to a help page before it is painted.
+func (s IO) fixUsage(usage func(io.Writer)) func(io.Writer) {
+	if s.usageFix == nil {
+		return usage
+	}
+	return func(w io.Writer) {
+		var page strings.Builder
+		usage(&page)
+		_, _ = io.WriteString(w, s.usageFix(page.String())) // help output has no fallback channel
+	}
 }
 
 // usage is one subcommand's usage line, built from its row; an unknown name gets the verb page.

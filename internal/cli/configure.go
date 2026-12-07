@@ -131,7 +131,7 @@ func parseConfigure(name string, args []string, streams IO) (configureArgs, []st
 	fs.BoolVar(&a.models, "models", false, "print Databricks VS Code chat models JSON")
 	fs.BoolVar(&a.snapshot, "snapshot", false, "history: save a settings snapshot")
 	fs.BoolVar(&a.diff, "diff", false, "history: diff settings.json against the latest snapshot")
-	pos, code := parseFlags(fs, args, streams, configureSpec().usage(name))
+	pos, code := parseFlags(fs, args, streams, configureUsage(name, fs))
 	if code != -1 {
 		return a, nil, code
 	}
@@ -140,6 +140,34 @@ func parseConfigure(name string, args []string, streams IO) (configureArgs, []st
 		return a, nil, ExitUsage
 	}
 	return a, pos, -1
+}
+
+// configurePageFlags names the shared flags each page reads: -h lists only these, the parser accepts them all.
+var configurePageFlags = map[string][]string{
+	"agents": {"agent", "dry-run"}, "backup": {"out", "path"}, "databricks": {"all"},
+	"fmt": {"check", "out", "path"}, "history": {"diff", "out", "path", "snapshot"}, "models": {"all", "check"},
+	"provider": {"all", "check"}, "restore": {"out", "path"}, "revert": {"dry-run"}, "routing": {"dry-run"},
+	"vscode": {"apply", "models", "picker-key"},
+}
+
+// configureUsage is one page's help: its usage line and, of the shared flag set, the flags that page reads.
+func configureUsage(name string, fs *flag.FlagSet) func(io.Writer) {
+	return func(w io.Writer) {
+		var rows []helpRow
+		for _, r := range flagRows(fs) {
+			flagName := strings.TrimPrefix(r.name, "--")
+			if flagName == "format" || slices.Contains(configurePageFlags[name], flagName) {
+				rows = append(rows, r)
+			}
+		}
+		args := ""
+		for _, cmd := range configureSpec().commands {
+			if cmd.name == name {
+				args = cmd.args
+			}
+		}
+		writeHelpPage(w, "configure "+name, []string{strings.TrimSpace(args + " [flags]")}, flagItems(rows), nil)
+	}
 }
 
 // withEditor opens the vault, runs fn with a configure.Editor on it and renders the result.

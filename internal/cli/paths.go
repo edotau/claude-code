@@ -85,11 +85,11 @@ func parseFlags(fs *flag.FlagSet, args []string, streams IO, usage func(io.Write
 	reordered := reorderFlags(fs, args)
 	if err := fs.Parse(reordered); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			paintUsage(streams.Out, flagPage(fs, usage))
+			paintUsage(streams.Out, streams.fixUsage(flagPage(fs, usage)))
 			return nil, ExitOK
 		}
 		fmt.Fprintf(streams.Err, "claude-code %s: %v\n\n", fs.Name(), err)
-		paintUsage(streams.Err, usage)
+		paintUsage(streams.Err, streams.fixUsage(usage))
 		return nil, ExitUsage
 	}
 	return fs.Args(), -1

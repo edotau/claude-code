@@ -27,6 +27,8 @@ type IO struct {
 	In  io.Reader
 	Out io.Writer
 	Err io.Writer
+	// usageFix rewrites a subcommand's help text: under agents a tool's subcommand is spelled as a mode flag.
+	usageFix func(string) string
 }
 
 func (s IO) normalized() IO {
