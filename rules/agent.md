@@ -23,6 +23,27 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
   host's built-in `Plan` agent, and `codex.md`, `copilot.md`, `gemini.md`, `opencode.md` are thin vendor wrappers.
   A wrapper only forwards a brief, so it sets `omitClaudeMd: true` and starts without the host's `CLAUDE.md` files.
 
+## Which provider runs a subagent
+
+| Launch path | Provider and profile | What picks the model |
+| --- | --- | --- |
+| In-context subagent (the host's `Agent` tool: `claude`, `Plan`, a wrapper's own loop) | The host session's, always | `model:` in `agents/<name>.md` or the tool's `model`: a tier on that provider |
+| Dispatched leaf (`claude-code agents dispatch`) | The gateway planner's route: the agent's pin, or `--pool`, `--provider`, `--profile` | `--model` or `--tier`, else the route's |
+
+- A first-party session (its environment has no `ANTHROPIC_BASE_URL`) runs every in-context subagent on Anthropic,
+  whatever other providers are signed in. A session launched on a profile through the loopback proxy runs them on
+  that profile.
+- A dispatch never inherits the host session's provider, so any session reaches any signed-in provider.
+  `claude-code gateway resolve <agent> [--pool P]` prints the route a dispatch would take.
+- Work that must run on another provider than the host's goes through `agents dispatch`: from Bash with
+  `--background`, or through a roster agent that relays it (`agents/claude.md` → Relay Dispatch; the four wrappers
+  always dispatch). Name the pool, provider or profile in the request and the agent passes it as a flag.
+- Owner default (2026-12-07): fan-out leaves run on Databricks models. In a session whose provider is not
+  Databricks, fan out with `agents dispatch --pool databricks` or have the `claude` agent relay; an in-context leaf
+  there runs on the host's provider.
+- To see what ran: `claude-code agents dashboard --tree --status running` lists each leaf's served model id and
+  `provider·profile`.
+
 ## The one contract (`internal/core/subagents`)
 
 Every driver implements `Driver`:
