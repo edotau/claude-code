@@ -43,7 +43,7 @@ func TestDriverNewConfigAndArgv(t *testing.T) {
 	argv := d.buildArgv(subagents.LaunchSpec{
 		Route: route.Resolved{Model: "fixture-m", Effort: route.EffortLow}, SessionID: "s1",
 		Abilities: []subagents.AbilityPlan{{Ability: subagents.AbilityCodeOnly, Used: subagents.ViaHarness}},
-	})
+	}, "")
 	for _, want := range []string{"--mode", "rpc", "--model", "fixture-m", "--thinking", "low", "--session-id", "s1", "-e", "/ext/code.ts", "--no-builtin-tools"} {
 		if !slices.Contains(argv, want) {
 			t.Fatalf("buildArgv missing %q: %v", want, argv)

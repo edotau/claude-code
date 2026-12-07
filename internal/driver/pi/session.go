@@ -250,7 +250,7 @@ func (s *session) finish(st *state) {
 	comp := subagents.Completion{Trace: s.spec.Trace, Status: stat, ErrorKind: kind, Error: msg, Route: s.spec.Route,
 		Budget: s.spec.Budget, Usage: st.usage, Abilities: s.plans, At: time.Now()}
 	if stat == status.DispatchOK {
-		comp.Answer = st.text.String()
+		comp.Answer = st.answer()
 	} else {
 		comp.PartialOutput = st.partial()
 		s.emit(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamError, Text: msg})

@@ -26,7 +26,10 @@ type event struct {
 	Reason       string          `json:"reason"`
 	ErrorMessage string          `json:"errorMessage"`
 	FinalError   string          `json:"finalError"`
-	Message      *struct {
+	Result       *struct {
+		Details json.RawMessage `json:"details"`
+	} `json:"result"`
+	Message *struct {
 		Role         string          `json:"role"`
 		StopReason   string          `json:"stopReason"`
 		ErrorMessage string          `json:"errorMessage"`
@@ -56,6 +59,7 @@ type state struct {
 	rejected       string
 	session        string
 	usage          meter.Usage
+	handback       json.RawMessage // arguments of the last successful handback call, after Pi's validation
 }
 
 func newState() *state { return &state{open: map[string]bool{}} }
@@ -94,6 +98,9 @@ func (s *state) apply(ev event) []subagents.StreamMsg {
 		return []subagents.StreamMsg{{Kind: subagents.StreamToolUse, ToolName: ev.ToolName, Text: clip(string(ev.Args), 200)}}
 	case "tool_execution_end":
 		delete(s.open, ev.ToolCallID)
+		if ev.ToolName == handbackTool && !ev.IsError && ev.Result != nil && json.Valid(ev.Result.Details) {
+			s.handback = ev.Result.Details
+		}
 		return []subagents.StreamMsg{{Kind: subagents.StreamToolResult, ToolName: ev.ToolName, Text: toolOutcome(ev.IsError)}}
 	case "auto_retry_start", "compaction_start", "compaction_end", "auto_retry_end":
 		return []subagents.StreamMsg{{Kind: subagents.StreamStatus, Text: strings.TrimSpace(ev.Type + " " + ev.Reason + ev.ErrorMessage + ev.FinalError)}}
@@ -200,6 +207,14 @@ func clip(s string, n int) string {
 	return s[:n] + "..."
 }
 
+// answer is the handback call's arguments when the model made one, else the streamed text with its trailing JSON.
+func (s *state) answer() string {
+	if s.handback != nil {
+		return string(s.handback)
+	}
+	return s.text.String()
+}
+
 // partial is the text and reasoning streamed so far, kept on any cutoff.
 func (s *state) partial() string {
 	if s.thinking.Len() == 0 {
@@ -221,7 +236,7 @@ func (s *state) verdict() (status.DispatchStatus, status.ErrorKind, string) {
 		return status.DispatchFailed, status.ErrFatal, "pi settled without an assistant message"
 	case s.stop == "error":
 		return status.DispatchFailed, classify(s.errMsg), clip(s.errMsg, 500)
-	case s.stop != "stop":
+	case s.stop != "stop" && (s.stop != "toolUse" || s.handback == nil): // a terminating handback ends on toolUse
 		return status.DispatchFailed, status.ErrFatal, fmt.Sprintf("pi last stop reason %q, want stop", s.stop)
 	case len(s.open) > 0:
 		return status.DispatchFailed, status.ErrFatal, fmt.Sprintf("%d tool call(s) still open at settle", len(s.open))

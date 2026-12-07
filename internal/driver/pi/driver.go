@@ -87,7 +87,14 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(d.bin, d.buildArgv(spec)...)
+	var ext string
+	if len(spec.OutputSchema) > 0 {
+		if ext, err = writeHandbackExt(dir, spec.OutputSchema); err != nil {
+			_ = os.RemoveAll(dir)
+			return nil, err
+		}
+	}
+	cmd := exec.Command(d.bin, d.buildArgv(spec, ext)...)
 	cmd.Dir = spec.Workdir
 	cmd.Env = append(append([]string{}, spec.Env...), "PI_CODING_AGENT_DIR="+dir, "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1")
 	s, err := launch(ctx, cmd, dir, spec, resolveAbilities(spec.Abilities, d.opts.CodeModeExt))

@@ -52,6 +52,10 @@ and reads no credential; `Env` is launch-only and never reaches a record. `Wait`
 `driver/registry.New(drivers...)` indexes drivers by agent and runner; two drivers for one pair is an error. It
 imports no driver package: the caller builds each driver with its constructor and passes it in.
 
+A stage `output` schema (`LaunchSpec.OutputSchema`) on runner `pi` loads a per-run `-e handback.js` extension whose
+`handback` tool takes the schema as parameters; its arguments become `Completion.Answer` (cold launch, never the warm
+pool). Other runners, and a Pi model that skips the tool, return through trailing JSON (`workflow.DecodeHandback`).
+
 ## Abilities and `Bind`
 
 Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, route)` decides who implements one:
