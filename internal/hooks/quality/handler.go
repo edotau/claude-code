@@ -3,7 +3,6 @@ package quality
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,15 +139,4 @@ func (h *handler) missing(session, tool string) string {
 	}
 	_ = f.Close()
 	return tool + " is not installed; the quality hook skips its checks and formatting for it."
-}
-
-// rawError reads the payload's top-level error string; HookInput has no field for it.
-func rawError(raw []byte) string {
-	var p struct {
-		Error string `json:"error"`
-	}
-	if json.Unmarshal(raw, &p) != nil {
-		return ""
-	}
-	return p.Error
 }

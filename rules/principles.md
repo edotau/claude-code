@@ -49,6 +49,15 @@ Core engineering and communication principles for the `claude-code` harness.
   caller input rather than hardcoding profile or host names.
 - **Typed over composed** — pass typed structs, enums, and `NodeID` / `StageKey` identifiers (`internal/core/*`) and
   let Go construct paths, argv slices, and state records.
+- **Schemas first** — an agentic call's input and output (hook payload and reply, brief and hand-back, dispatch
+  record, model request field, provider or model quirk) gets a Go type with a `schema` version in `internal/core/*`
+  before the code that uses it. Read a payload through its type, never by parsing raw bytes where it is used; a
+  missing field is added to the type. Behaviour that must hold every time is Go against that type, not prose in a
+  rule or brief. The types follow [AgenticGoKit `internal/`](https://github.com/AgenticGoKit/AgenticGoKit/tree/master/internal)
+  shapes, reimplemented for this harness; look there before inventing one.
+- **Feedback becomes a hook** — a correction or repeated review finding that a program can check or apply is
+  considered for a hook module first (`rules/hooks.md` → Authoring a module); it reports or rewrites and never
+  blocks. Prose guidance is what remains when no program can do it.
 - **Single route overlay schema** — launch overlays and dispatch `route` blocks share `internal/core/route.Overlay`
   (`agent`, `provider`, `profile`, `model`, `runner`, `tier`, `effort`, `pool`, `fallback`, `direct`, `env`).
 - **Goal-driven verification** — define done as an observable `go build ./...`, `go vet ./...`,

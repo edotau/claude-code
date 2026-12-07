@@ -32,3 +32,4 @@ made there first. Sources: `plans/claude-code/2026-12-04-rulings.md` (R),
 22. **Memory upkeep is automated by hooks;** notes are never split by length (R §Scope and method).
 23. **Old state is not migrated by default;** decided per feature (R §Scope and method).
 24. **When unclear and the owner is idle:** keep the old behaviour in the new types (R §Default when unclear).
+25. **Typed schemas first; feedback becomes a hook:** agentic inputs and outputs get Go types (R §Design rulings).

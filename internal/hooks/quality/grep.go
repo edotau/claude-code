@@ -11,7 +11,7 @@ const grepNoMatch = "Exit code 1 from grep, rg or git grep means no match was fo
 
 // grepNote adds the no-match context when a failed Bash call ended in a grep-like stage that exited 1.
 func grepNote(in event.HookInput, allow event.HookDecision) event.HookDecision {
-	if in.ToolName != "Bash" || !exitCodeOne(in.Raw) {
+	if in.ToolName != "Bash" || !exitCodeOne(in.Error) {
 		return allow
 	}
 	cmd, _ := in.ToolCommand()
@@ -22,8 +22,7 @@ func grepNote(in event.HookInput, allow event.HookDecision) event.HookDecision {
 	return allow
 }
 
-func exitCodeOne(raw []byte) bool {
-	text := rawError(raw)
+func exitCodeOne(text string) bool {
 	first, _, _ := strings.Cut(text, "\n")
 	return strings.TrimSpace(first) == "Exit code 1"
 }

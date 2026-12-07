@@ -63,7 +63,12 @@ func captureInput(t *testing.T, text string) event.HookInput {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return event.HookInput{Event: event.PreCompact, SessionID: "fixture-session", Raw: raw}
+	var in event.HookInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		t.Fatal(err)
+	}
+	in.Event, in.SessionID = event.PreCompact, "fixture-session"
+	return in
 }
 
 func seedPublicCandidateFile(t *testing.T, path string) {

@@ -73,7 +73,7 @@ func (h *handler) onCapture(ctx context.Context, in event.HookInput) (event.Hook
 // capture scans recent assistant text for DECISION/BUG/NEXT/NOTE lines and appends the new ones.
 func (h *handler) capture(in event.HookInput) (int, error) {
 	texts := assistantTexts(in.TranscriptPath, in.Event == event.Stop)
-	if last := lastAssistant(in.Raw); last != "" {
+	if last := in.LastAssistantMessage; last != "" {
 		texts = append(texts, last)
 	}
 	_, repo := repoOf(in.CWD)
@@ -165,18 +165,4 @@ func contentText(raw json.RawMessage) string {
 		}
 	}
 	return strings.Join(parts, "\n")
-}
-
-// lastAssistant reads the final reply some agents put on the Stop payload itself.
-func lastAssistant(raw []byte) string {
-	var fields map[string]any
-	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
-		return ""
-	}
-	for _, key := range []string{"last_assistant_message", "lastAssistantMessage"} {
-		if s, ok := fields[key].(string); ok {
-			return s
-		}
-	}
-	return ""
 }

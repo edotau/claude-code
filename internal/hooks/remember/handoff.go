@@ -66,7 +66,7 @@ func (h *handler) writeHandoff(ctx context.Context, in event.HookInput) (string,
 }
 
 func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handoffFacts {
-	f := handoffFacts{session: in.SessionID, at: h.opts.Now(), trigger: rawField(in.Raw, "trigger")}
+	f := handoffFacts{session: in.SessionID, at: h.opts.Now(), trigger: in.Trigger}
 	scrub := func(s string) string { return textx.Truncate(h.opts.Scrubber.String(oneLine(s)), handoffText) }
 	head := transcriptRows(headText(in.TranscriptPath, handoffHead))
 	if first := typedPrompts(head); len(first) > 0 {
@@ -290,15 +290,6 @@ func headText(path string, limit int64) string {
 		}
 	}
 	return text
-}
-
-func rawField(raw []byte, key string) string {
-	var fields map[string]any
-	if json.Unmarshal(raw, &fields) != nil {
-		return ""
-	}
-	s, _ := fields[key].(string)
-	return s
 }
 
 func appendUnique(list []string, items ...string) []string {

@@ -1,7 +1,6 @@
 package claims
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -32,7 +31,7 @@ func (h *handler) claim(in event.HookInput) string {
 	}
 	claim := subagents.Claim{
 		Kind: subagents.ClaimFile, Subject: subject,
-		Holder: fmt.Sprintf("%d:%s", h.ownerPID, in.SessionID), AgentID: agentID(in.Raw), OwnerStart: ownerStart,
+		Holder: fmt.Sprintf("%d:%s", h.ownerPID, in.SessionID), AgentID: in.AgentID, OwnerStart: ownerStart,
 	}
 	peers, err := h.store.Claim(claim)
 	if err != nil {
@@ -52,20 +51,6 @@ func (h *handler) subject(cwd, file string) (string, error) {
 		file = filepath.Join(cwd, file)
 	}
 	return fsx.Canonical(file)
-}
-
-func agentID(raw []byte) string {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return ""
-	}
-	for _, key := range []string{"agent_id", "agentId"} {
-		var value string
-		if json.Unmarshal(fields[key], &value) == nil && value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func overlapNote(subject string, claims []subagents.Claim) string {

@@ -12,9 +12,16 @@ type HookInput struct {
 	ToolName       string         `json:"tool_name,omitempty"`
 	ToolInput      map[string]any `json:"tool_input,omitempty"`
 	ToolResponse   any            `json:"tool_response,omitempty"`
+	Error          string         `json:"error,omitempty"`           // PostToolUseFailure: the tool's failure text
+	PermissionMode string         `json:"permission_mode,omitempty"` // default, acceptEdits, plan, auto, ...
 	AgentName      string         `json:"agent_name,omitempty"`
-	Model          string         `json:"model,omitempty"`
-	Raw            []byte         `json:"-"`
+	AgentID        string         `json:"agent_id,omitempty"`
+	// AgentTranscriptPath is the subagent's own transcript, which holds a report sent through a tool.
+	AgentTranscriptPath  string `json:"agent_transcript_path,omitempty"`
+	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
+	Trigger              string `json:"trigger,omitempty"` // PreCompact: manual or auto
+	Model                string `json:"model,omitempty"`
+	Raw                  []byte `json:"-"`
 }
 
 // UnmarshalJSON accepts agent key aliases; invalid JSON leaves in unchanged, while null decodes to an empty input.
@@ -24,17 +31,23 @@ func (in *HookInput) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	next := HookInput{
-		Event:          HookEvent(fields.text("hook_event_name", "hookEventName", "event")),
-		SessionID:      fields.text("session_id", "sessionId", "conversationId"),
-		CWD:            fields.cwd(),
-		TranscriptPath: fields.text("transcript_path", "transcriptPath"),
-		Prompt:         fields.text("prompt"),
-		ToolName:       fields.text("tool_name", "toolName"),
-		ToolInput:      fields.object("tool_input", "toolArgs"),
-		ToolResponse:   fields.value("tool_response", "toolResult", "tool_output", "toolOutput"),
-		AgentName:      fields.text("agent_name", "agentName", "agent_type", "agentType"),
-		Model:          fields.text("model"),
-		Raw:            append([]byte(nil), data...),
+		Event:                HookEvent(fields.text("hook_event_name", "hookEventName", "event")),
+		SessionID:            fields.text("session_id", "sessionId", "conversationId"),
+		CWD:                  fields.cwd(),
+		TranscriptPath:       fields.text("transcript_path", "transcriptPath"),
+		Prompt:               fields.text("prompt"),
+		ToolName:             fields.text("tool_name", "toolName"),
+		ToolInput:            fields.object("tool_input", "toolArgs"),
+		ToolResponse:         fields.value("tool_response", "toolResult", "tool_output", "toolOutput"),
+		AgentID:              fields.text("agent_id", "agentId"),
+		AgentTranscriptPath:  fields.text("agent_transcript_path", "agentTranscriptPath"),
+		LastAssistantMessage: fields.text("last_assistant_message", "lastAssistantMessage"),
+		Trigger:              fields.text("trigger"),
+		Error:                fields.text("error"),
+		PermissionMode:       fields.text("permission_mode", "permissionMode"),
+		AgentName:            fields.text("agent_name", "agentName", "agent_type", "agentType"),
+		Model:                fields.text("model"),
+		Raw:                  append([]byte(nil), data...),
 	}
 	call := hookFields(fields.object("toolCall"))
 	if next.ToolName == "" {

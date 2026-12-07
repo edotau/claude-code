@@ -1,7 +1,6 @@
 package rewrite
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -32,7 +31,7 @@ func planTimeout(in event.HookInput, cmd string) timeoutPlan {
 	if !ok || want <= callTimeout(in.ToolInput) {
 		return timeoutPlan{}
 	}
-	if permissionMode(in.Raw) == "auto" {
+	if in.PermissionMode == "auto" {
 		return timeoutPlan{Advice: fmt.Sprintf(
 			"rewrite: this call needs Bash timeout %d ms; set it or use run_in_background", want.Milliseconds())}
 	}
@@ -105,14 +104,4 @@ func callTimeout(toolInput map[string]any) time.Duration {
 		return time.Duration(ms * float64(time.Millisecond))
 	}
 	return bashDefaultTimeout
-}
-
-func permissionMode(raw []byte) string {
-	var doc struct {
-		PermissionMode string `json:"permission_mode"`
-	}
-	if json.Unmarshal(raw, &doc) != nil {
-		return ""
-	}
-	return doc.PermissionMode
 }

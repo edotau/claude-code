@@ -50,13 +50,24 @@ func TestSpawnDispatchContextAndRecall(t *testing.T) {
 	}
 }
 
+// payload decodes a hook payload the way .hookd does, so the typed fields are filled from real bytes.
+func payload(t *testing.T, ev event.HookEvent, raw string) event.HookInput {
+	t.Helper()
+	var in event.HookInput
+	if err := json.Unmarshal([]byte(raw), &in); err != nil {
+		t.Fatal(err)
+	}
+	in.Event = ev
+	return in
+}
+
 func TestSpawnHandbackFooterValidation(t *testing.T) {
 	h := spawn.New(spawn.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	ctx := context.Background()
 
 	valid := []event.HookInput{
-		{Event: event.Stop, Raw: []byte(`{"last_assistant_message":"Completed task.\nUNFIXED: none"}`)},
-		{Event: event.SubagentStop, Raw: []byte(`{"lastAssistantMessage":"Completed task.\nUNFIXED: follow-up item"}`)},
+		payload(t, event.Stop, `{"last_assistant_message":"Completed task.\nUNFIXED: none"}`),
+		payload(t, event.SubagentStop, `{"lastAssistantMessage":"Completed task.\nUNFIXED: follow-up item"}`),
 	}
 	for _, in := range valid {
 		dec, err := h.Handle(ctx, in)
@@ -72,7 +83,7 @@ func TestSpawnHandbackFooterValidation(t *testing.T) {
 		`{"last_assistant_message":"UNFIXED: a\nUNFIXED: b"}`,
 	}
 	for _, raw := range invalid {
-		dec, err := h.Handle(ctx, event.HookInput{Event: event.SubagentStop, Raw: []byte(raw)})
+		dec, err := h.Handle(ctx, payload(t, event.SubagentStop, raw))
 		if err != nil || dec.Action != event.ActionContext || !strings.Contains(dec.AdditionalContext, "UNFIXED:") {
 			t.Fatalf("invalid handback(%s) = %+v, %v; want advisory mentioning UNFIXED:", raw, dec, err)
 		}
@@ -98,14 +109,14 @@ func TestSpawnHandbackSchema(t *testing.T) {
 	}
 	for _, tc := range cases {
 		raw, _ := json.Marshal(map[string]string{"last_assistant_message": tc.message})
-		dec, err := h.Handle(context.Background(), event.HookInput{Event: event.SubagentStop, Raw: raw})
+		dec, err := h.Handle(context.Background(), payload(t, event.SubagentStop, string(raw)))
 		if err != nil || !strings.Contains(dec.AdditionalContext, tc.want) || (tc.want == "") != (dec.AdditionalContext == "") {
 			t.Errorf("%s: advisory = %q (%v), want it to mention %q", tc.name, dec.AdditionalContext, err, tc.want)
 		}
 	}
 	// A session's own Stop is not a hand-back: the same bad object stays silent there.
 	raw, _ := json.Marshal(map[string]string{"last_assistant_message": `{"status":"FINISHED"}` + "\nUNFIXED: none"})
-	if dec, _ := h.Handle(context.Background(), event.HookInput{Event: event.Stop, Raw: raw}); dec.AdditionalContext != "" {
+	if dec, _ := h.Handle(context.Background(), payload(t, event.Stop, string(raw))); dec.AdditionalContext != "" {
 		t.Errorf("Stop got a schema advisory: %q", dec.AdditionalContext)
 	}
 }

@@ -81,6 +81,9 @@ that session names the file. At `SubagentStart`, `spawn` shows the leaf the hand
 1. Create one package `internal/hooks/<name>` with `New(Options) event.HookHandler`; implement `Name()`, `Events()`
    and `Handle(ctx, in) (event.HookDecision, error)`.
 2. Return `event.ActionAllow` with no effect when the event does not concern the module; honour `ctx` cancellation.
+   Read the payload through `event.HookInput`'s typed fields (`Error`, `PermissionMode`, `AgentID`,
+   `AgentTranscriptPath`, `LastAssistantMessage`, `Trigger`, the tool fields); a field a module needs is added to
+   `HookInput` and its decoder, never parsed from `Raw` inside the module (`rules/principles.md` → Schemas first).
 3. Register it explicitly in `defaultHandlers` in `cmd/harness-hook/wire.go` at the position it must run; no
    blank-import registration.
 4. Report problems as context or `systemMessage`; never add a deny, ask, block or wait (`rules/principles.md`).

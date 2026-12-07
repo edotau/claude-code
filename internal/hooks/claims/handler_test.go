@@ -46,7 +46,7 @@ func TestClaimOverlapAndIsolation(t *testing.T) {
 	}
 	editB := event.HookInput{
 		Event: event.PreToolUse, ToolName: "Write", SessionID: "sess-b",
-		ToolInput: map[string]any{"file_path": target}, Raw: []byte(`{"agent_id":"worker-1"}`),
+		ToolInput: map[string]any{"file_path": target}, AgentID: "worker-1",
 	}
 	dec, err = h.Handle(ctx, editB)
 	if err != nil || dec.Action != event.ActionContext || !strings.Contains(dec.AdditionalContext, "sess-a") {

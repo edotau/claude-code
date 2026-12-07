@@ -63,7 +63,7 @@ func handbackShape() string {
 }
 
 func (h *handler) handback(ctx context.Context, in event.HookInput) string {
-	message := lastMessage(in.Raw)
+	message := lastMessage(in)
 	issue := footerIssue(message)
 	schema, detail := "absent", ""
 	if in.Event == event.SubagentStop { // a session's own Stop is not a hand-back
@@ -84,23 +84,13 @@ func (h *handler) handback(ctx context.Context, in event.HookInput) string {
 }
 
 // Decode fields individually so one wrong-typed extension does not hide a usable last message.
-func lastMessage(raw []byte) string {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return ""
-	}
-	for _, key := range []string{"last_assistant_message", "lastAssistantMessage"} {
-		var text string
-		if json.Unmarshal(fields[key], &text) == nil && strings.TrimSpace(text) != "" {
-			return strings.TrimSpace(text)
-		}
+func lastMessage(in event.HookInput) string {
+	if text := strings.TrimSpace(in.LastAssistantMessage); text != "" {
+		return text
 	}
 	// A report sent through the SubagentHandback tool leaves that field empty; the subagent's transcript holds it.
-	for _, key := range []string{"agent_transcript_path", "agentTranscriptPath"} {
-		var path string
-		if json.Unmarshal(fields[key], &path) == nil && path != "" {
-			return transcriptHandback(fsx.Tail(path, handbackTail))
-		}
+	if in.AgentTranscriptPath != "" {
+		return transcriptHandback(fsx.Tail(in.AgentTranscriptPath, handbackTail))
 	}
 	return ""
 }
