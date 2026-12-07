@@ -51,7 +51,7 @@ func NewAgentsVerb(tools ...Verb) Verb {
 
 var agentsValueFlags = []string{
 	"agent", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
-	"ability", "format", "dir", "workdir", "timeout", "role", "parent", "session", "vault",
+	"ability", "format", "dir", "workdir", "timeout", "role", "brief", "parent", "session", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
 	"kind", "holder", "agent-id", "subject", "log", "actor", "status", "owner",
 }
@@ -421,6 +421,8 @@ type dispatchFlags struct {
 	agent      string
 	workdir    string
 	role       string
+	brief      string
+	briefText  string
 	parent     string
 	session    string
 	dispatchID string
@@ -433,7 +435,7 @@ type dispatchFlags struct {
 
 const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M]\n" +
 	"       [--runner R] [--tier T] [--effort E] [--pool P] [--fallback M] [--role R]\n" +
-	"       [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
+	"       [--brief <file|->] [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
 	"       [--tools=true|false] [--workdir D] [--ability K[=V]]... [--dry-run]\n" +
 	"       [--format text|json|stream] -- <task|->"
 
@@ -452,6 +454,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.rf.vaultPath, "vault", "", "vault database path")
 	fs.BoolVar(&df.rf.direct, "direct", false, "require direct credential exposure")
 	fs.StringVar(&df.role, "role", "", "dispatch role label")
+	fs.StringVar(&df.brief, "brief", "", "typed brief (YAML or JSON file, or - for stdin); its rendering is the task text")
 	fs.StringVar(&df.parent, "parent", "", "parent dispatch ID (default: CLAUDE_CODE_DISPATCH_ID)")
 	fs.StringVar(&df.session, "session", "", "resume an existing vendor session ID")
 	fs.StringVar(&df.dispatchID, "dispatch-id", "", "internal: pre-assigned dispatch ID")
@@ -492,14 +495,8 @@ func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
 	if code != -1 {
 		return code
 	}
-	task, err := readDispatchTask(pos, streams.In)
-	if err != nil {
-		return failRuntime(streams, "agents dispatch", err)
-	}
-	df.rf.task = task
-	if f := df.rf.format; df.rf.task == "" || (f != "text" && f != "json" && f != dispatchStream) {
-		usageLine(agentsDispatchLine)(streams.Err)
-		return ExitUsage
+	if code := resolveDispatchTask(&df, pos, streams); code != -1 {
+		return code
 	}
 	warnSelfRelay(streams.Err, df.agent)
 	df.rf.session = df.session // a continued session keeps its login; a new dispatch is spread by load
@@ -515,7 +512,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
 	defer closeReg()
 	preview := bindAbilities(ctx, reg, plan, df)
 	if df.dryRun {
-		return renderDispatchPreview(streams, preview, planErr, df.rf.format)
+		return renderDryRun(streams, preview, planErr, df)
 	}
 	if planErr != nil || len(plan.Hops) == 0 {
 		return failRuntime(streams, "agents dispatch", fmt.Errorf("no route: %s", firstNonEmpty(plan.Reason, "no hop")))
@@ -527,6 +524,15 @@ func runAgentsDispatch(ctx context.Context, args []string, streams IO) int {
 		return launchBackgroundDispatch(streams, preview, df)
 	}
 	return execDispatch(ctx, streams, reg, preview, df)
+}
+
+// renderDryRun adds the rendered brief to the text preview so it can be read without starting a driver.
+func renderDryRun(streams IO, preview dispatchPreview, planErr error, df dispatchFlags) int {
+	code := renderDispatchPreview(streams, preview, planErr, df.rf.format)
+	if df.briefText != "" && df.rf.format == "text" {
+		fmt.Fprintf(streams.Out, "brief:\n%s", df.briefText)
+	}
+	return code
 }
 
 // bindAbilities binds each asked ability on the primary hop and resolves the route of any other-agent via.

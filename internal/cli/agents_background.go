@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
+	"go.yaml.in/yaml/v4"
 )
 
 const (
@@ -87,6 +88,66 @@ func readDispatchTask(pos []string, in io.Reader) (string, error) {
 		return strings.TrimSpace(string(raw)), nil
 	}
 	return strings.TrimSpace(strings.Join(pos, " ")), nil
+}
+
+// resolveDispatchTask sets the task text from --brief and the positional text; it returns -1 when the run may go on.
+func resolveDispatchTask(df *dispatchFlags, pos []string, streams IO) int {
+	if df.brief != "" {
+		b, err := readBrief(df.brief, streams.In)
+		if err != nil {
+			fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
+			return ExitUsage
+		}
+		df.briefText = b.Render()
+		if df.role == "" {
+			df.role = string(b.Role)
+		}
+		if miss := b.Missing(); len(miss) > 0 { // a notice only: R40 never blocks a dispatch on a finding
+			fmt.Fprintf(streams.Err, "claude-code agents dispatch: brief is missing: %s (notice only)\n", strings.Join(miss, ", "))
+		}
+	}
+	task, err := readDispatchTask(pos, streams.In)
+	if err != nil {
+		return failRuntime(streams, "agents dispatch", err)
+	}
+	df.rf.task = strings.TrimSpace(strings.Join([]string{df.briefText, task}, "\n\n"))
+	if f := df.rf.format; df.rf.task == "" || (f != "text" && f != "json" && f != dispatchStream) {
+		usageLine(agentsDispatchLine)(streams.Err)
+		return ExitUsage
+	}
+	return -1
+}
+
+// readBrief decodes a brief strictly so a misspelt key is named instead of dropped; "-" reads the command's stdin.
+func readBrief(path string, in io.Reader) (subagents.Brief, error) {
+	var b subagents.Brief
+	name := path
+	if path == "-" {
+		name = "stdin"
+	} else {
+		f, err := os.Open(path)
+		if err != nil {
+			return b, fmt.Errorf("--brief %s: %w", name, err)
+		}
+		defer func() { _ = f.Close() }()
+		in = f
+	}
+	dec := yaml.NewDecoder(in)
+	dec.KnownFields(true)
+	if err := dec.Decode(&b); err != nil {
+		return b, fmt.Errorf("--brief %s: %w", name, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return b, fmt.Errorf("--brief %s: want one YAML document", name)
+	}
+	if b.Role != "" && !b.Role.IsValid() {
+		return b, fmt.Errorf("--brief %s: invalid role %q", name, b.Role)
+	}
+	if b.Schema == 0 {
+		b.Schema = subagents.BriefSchema
+	}
+	return b, nil
 }
 
 func resolveDispatchWorkdir(dir string) (string, error) {

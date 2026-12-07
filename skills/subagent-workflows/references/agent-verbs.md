@@ -99,7 +99,7 @@ Check `claude-code <verb> <subcommand> -h` for exact arguments; the commands bel
 claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile P]
        [--model M] [--runner R] [--tier T] [--effort E] [--pool P] [--fallback F]
        [--direct] [--role R] [--session ID] [--timeout D] [--tools=true|false]
-       [--ability K[=V]]... [--workdir D] [--peer NAME] [--dry-run]
+       [--ability K[=V]]... [--workdir D] [--brief <file|->] [--peer NAME] [--dry-run]
        [--format text|json] -- <task>
 ```
 
