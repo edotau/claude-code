@@ -6,10 +6,10 @@ description: >-
   --agent claude to run on another provider or pool. Use it wherever a general-purpose subagent is wanted; planning
   belongs to the Plan agent.
 color: blue
-tools: [Read, Grep, Glob, Write, Edit, Bash, WebFetch, WebSearch]
+disallowedTools: [Agent]
 uses: [cli:graph, mcp:graph, cli:rg]
 model: sonnet
-maxTurns: 250
+maxTurns: 500
 ---
 
 # claude

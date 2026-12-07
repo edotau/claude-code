@@ -19,9 +19,11 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
 - **Runner:** how an agent is executed: `cli`, `pi`, `serve`, `sdk`, `http` (`route.Runner`; `auto` is request-only).
 - **`pi` is a runner, never an agent.** A Pi driver is built for one agent and reports that agent.
 - `coworker` is retired: no agent, runner or driver carries the name.
-- `agents/*.md` is the subagent roster: `claude.md` is the general-purpose in-context worker, `Plan.md` overrides the
-  host's built-in `Plan` agent, and `codex.md`, `copilot.md`, `gemini.md`, `opencode.md` are thin vendor wrappers.
-  A wrapper only forwards a brief, so it sets `omitClaudeMd: true` and starts without the host's `CLAUDE.md` files.
+- `agents/*.md` is the subagent roster: `claude.md` is the general-purpose in-context worker, `Plan.md` and `Explore.md`
+  override the host's built-in `Plan` and `Explore` agents, and `codex.md`, `copilot.md`, `gemini.md`, `opencode.md` are
+  thin vendor wrappers. In-context agents use `disallowedTools:` rather than an exclusive `tools:` allowlist so they
+  inherit MCP tools, `Skill`, `ToolSearch`, and `TodoWrite`. Each thin wrapper keeps `tools: [Bash]`, `model: haiku`,
+  and `omitClaudeMd: true` because it only runs the forwarding `Bash` turn.
 
 ## Which provider runs a subagent
 
@@ -35,6 +37,10 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
   that profile.
 - A dispatch never inherits the host session's provider, so any session reaches any signed-in provider.
   `claude-code gateway resolve <agent> [--pool P]` prints the route a dispatch would take.
+- Thin wrapper frontmatter (`model: haiku`, `tools: [Bash]`) governs only the wrapper's outer forwarding turn, never the
+  dispatched target's model or tools: `claude-code gateway` picks the target model (override with `--pool native` /
+  `--provider google`, `--pool databricks`, `--tier deep|frontier`, or `--model <id>`), and dispatches run with full
+  native tools (`--tools=true` default).
 - Work that must run on another provider than the host's goes through `agents dispatch`: from Bash with
   `--background`, or through a roster agent that relays it (`agents/claude.md` → Relay Dispatch; the four wrappers
   always dispatch). Name the pool, provider or profile in the request and the agent passes it as a flag.

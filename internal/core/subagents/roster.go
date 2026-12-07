@@ -9,18 +9,20 @@ import (
 
 // RosterEntry is the typed frontmatter contract of one agents/<name>.md roster definition.
 type RosterEntry struct {
-	Name        string   `yaml:"name" json:"name"`
-	Description string   `yaml:"description" json:"description"`
-	Color       string   `yaml:"color" json:"color,omitempty"`
-	Tools       []string `yaml:"tools" json:"tools,omitempty"`
-	Uses        []string `yaml:"uses" json:"uses,omitempty"`
-	Model       string   `yaml:"model" json:"model,omitempty"`
-	Provider    string   `yaml:"provider" json:"provider,omitempty"`
-	Pool        string   `yaml:"pool" json:"pool,omitempty"`
-	MaxTurns    int      `yaml:"maxTurns" json:"max_turns,omitempty"`
-	MaxParallel int      `yaml:"maxParallel" json:"max_parallel,omitempty"`
-	ReadOnly    bool     `yaml:"readOnly" json:"read_only,omitempty"`
-	Path        string   `yaml:"-" json:"path,omitempty"`
+	Name            string   `yaml:"name" json:"name"`
+	Description     string   `yaml:"description" json:"description"`
+	Color           string   `yaml:"color" json:"color,omitempty"`
+	Tools           []string `yaml:"tools" json:"tools,omitempty"`
+	DisallowedTools []string `yaml:"disallowedTools" json:"disallowed_tools,omitempty"`
+	Uses            []string `yaml:"uses" json:"uses,omitempty"`
+	Model           string   `yaml:"model" json:"model,omitempty"`
+	Provider        string   `yaml:"provider" json:"provider,omitempty"`
+	Pool            string   `yaml:"pool" json:"pool,omitempty"`
+	MaxTurns        int      `yaml:"maxTurns" json:"max_turns,omitempty"`
+	MaxParallel     int      `yaml:"maxParallel" json:"max_parallel,omitempty"`
+	ReadOnly        bool     `yaml:"readOnly" json:"read_only,omitempty"`
+	OmitClaudeMd    bool     `yaml:"omitClaudeMd" json:"omit_claude_md,omitempty"`
+	Path            string   `yaml:"-" json:"path,omitempty"`
 }
 
 // Validate checks a roster entry's required fields and typed bounds, returning human-readable problems.
@@ -51,7 +53,7 @@ func (r RosterEntry) ApplyDefaults(b *Brief) {
 			b.Route.Agent = ag
 		}
 	}
-	if b.Route.Model == "" && r.Model != "" {
+	if b.Route.Model == "" && r.Model != "" && !r.OmitClaudeMd && !strings.EqualFold(strings.TrimSpace(r.Model), "inherit") {
 		b.Route.Model = route.ModelID(r.Model)
 	}
 	if b.Route.Provider == "" && r.Provider != "" {

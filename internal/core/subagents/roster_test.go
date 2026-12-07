@@ -25,4 +25,10 @@ func TestRosterValidateAndApplyDefaults(t *testing.T) {
 	if explicit.Route.Model != "opus" || explicit.ReadOnly {
 		t.Fatalf("ApplyDefaults overwrote explicit caller fields: %+v", explicit)
 	}
+	wrapper := RosterEntry{Name: "gemini", Description: "Wrapper", Model: "haiku", OmitClaudeMd: true}
+	var wb Brief
+	wrapper.ApplyDefaults(&wb)
+	if wb.Route.Agent != route.AgentGemini || wb.Route.Model != "" {
+		t.Fatalf("wrapper ApplyDefaults leaked wrapper model: %+v", wb)
+	}
 }

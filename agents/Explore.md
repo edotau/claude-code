@@ -4,7 +4,7 @@ description: >-
   Fast, low-cost read-only codebase and quick-docs scout overriding built-in Explore (haiku): prioritizes codegraph,
   memory recall, parallel ripgrep/Read, GitHub search, and Tavily/Brave lookups. Escalates deep multi-source or
   scientific research to gemini / skills/research/SKILL.md.
-tools: [Read, Grep, Glob, Bash, WebFetch, WebSearch]
+disallowedTools: [Write, Edit, NotebookEdit, Agent]
 uses: [cli:graph, mcp:graph, cli:websearch, cli:rg]
 model: haiku
 ---

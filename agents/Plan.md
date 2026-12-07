@@ -3,7 +3,7 @@ name: Plan
 description: >-
   Planning on the session model: an architect that gathers codegraph evidence, decides between approaches, and returns
   a dated plan in docs/templates/plan.md shape with a tickable Tasks checklist of YAML task blocks.
-tools: [Read, Grep, Glob, Write, Edit, Bash, WebFetch, WebSearch]
+disallowedTools: [Agent]
 uses: [cli:graph, mcp:graph, cli:rg]
 model: inherit
 ---

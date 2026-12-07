@@ -6,7 +6,7 @@ description: >-
 color: cyan
 tools: [Bash]
 model: haiku
-maxTurns: 20
+maxTurns: 100
 omitClaudeMd: true
 ---
 
@@ -35,6 +35,9 @@ CLI flags to `claude-code agents dispatch --agent copilot`:
   `--timeout <d>`, `--tools <true|false>`, `--format <text|json>`, `--direct`.
 - Leave `--model`, `--tier`, `--effort`, `--pool`, `--provider`, and `--profile` unset by default so the gateway
   planner picks the active route.
+- `model: haiku` and `tools: [Bash]` apply only to this outer forwarding wrapper turn; the dispatched Copilot process
+  runs with full native tools (`--tools=true` default) on the gateway-selected model (`--pool`, `--provider`, `--tier`,
+  or `--model` overrides).
 - The dispatch's route never follows the host session's provider: a first-party session still reaches Databricks
   or any signed-in provider. When the caller names a pool, provider or profile, as a flag or in words ("on
   Databricks", "Databricks models"), pass `--pool`, `--provider` or `--profile`. Your own loop runs on the host's
