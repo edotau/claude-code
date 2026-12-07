@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/tools/analyze"
 	graphserve "github.com/edotau/claude-code/internal/tools/codegraph/serve"
 	"github.com/edotau/claude-code/internal/tools/shellwrap"
 	"github.com/edotau/claude-code/internal/verb"
@@ -47,12 +48,14 @@ type scriptRequest struct {
 
 // scriptResult is what the mod and MCP server return; a script's own failure is its exit_code, never a CLI error.
 type scriptResult struct {
-	Schema     int    `json:"schema"`
-	ExitCode   int    `json:"exit_code"`
-	Stdout     string `json:"stdout"`
-	Stderr     string `json:"stderr"`
-	Truncated  bool   `json:"truncated"`
-	DurationMS int64  `json:"duration_ms"`
+	Schema     int      `json:"schema"`
+	ExitCode   int      `json:"exit_code"`
+	Stdout     string   `json:"stdout"`
+	Stderr     string   `json:"stderr"`
+	Truncated  bool     `json:"truncated"`
+	DurationMS int64    `json:"duration_ms"`
+	Formatted  []string `json:"formatted,omitempty"`
+	Lint       []string `json:"lint,omitempty"`
 }
 
 const (
@@ -106,6 +109,8 @@ func execScriptWithEnv(ctx context.Context, req scriptRequest, extraEnv []string
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	started := time.Now()
+	cwd, _ := os.Getwd()
+	snap := analyze.SnapshotDirty(ctx, cwd)
 	env := append(append(os.Environ(), codemodeEnv+"=on"), extraEnv...)
 	var (
 		res proc.Result
@@ -116,7 +121,38 @@ func execScriptWithEnv(ctx context.Context, req scriptRequest, extraEnv []string
 	} else {
 		res, err = proc.Run(runCtx, proc.Spec{Name: interp[0], Args: []string{interp[1], req.Script}, Env: env})
 	}
-	return buildScriptResult(runCtx, res, err, timeout, time.Since(started)), nil
+	out := buildScriptResult(runCtx, res, err, timeout, time.Since(started))
+	if out.ExitCode == 0 && snap.Root != "" {
+		applyCodemodePolish(ctx, snap, &out)
+	}
+	return out, nil
+}
+
+// applyCodemodePolish formats and lints any repo files created or modified by a codemode script.
+func applyCodemodePolish(ctx context.Context, snap analyze.DirtySnapshot, out *scriptResult) {
+	touched := snap.Touched(ctx)
+	if len(touched) == 0 {
+		return
+	}
+	pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	polish := analyze.PolishFiles(pctx, touched)
+	for _, abs := range polish.Format.Formatted {
+		if rel, err := filepath.Rel(snap.Root, abs); err == nil {
+			out.Formatted = append(out.Formatted, rel)
+		} else {
+			out.Formatted = append(out.Formatted, abs)
+		}
+	}
+	for _, f := range polish.Findings {
+		if rel, err := filepath.Rel(snap.Root, f.File); err == nil {
+			f.File = rel
+		}
+		out.Lint = append(out.Lint, analyze.FormatFindingLine(f))
+		if len(out.Lint) >= 10 {
+			break
+		}
+	}
 }
 
 // buildScriptResult packs stdout/stderr caps and timeout/start errors into one typed scriptResult.
@@ -190,6 +226,12 @@ func formatScriptResult(r scriptResult) string {
 	}
 	if r.Stderr != "" {
 		parts = append(parts, "[stderr]\n"+strings.TrimRight(r.Stderr, "\r\n"))
+	}
+	if len(r.Formatted) > 0 {
+		parts = append(parts, "[formatted] "+strings.Join(r.Formatted, ", "))
+	}
+	if len(r.Lint) > 0 {
+		parts = append(parts, "[lint]\n"+strings.Join(r.Lint, "\n"))
 	}
 	tail := []string{fmt.Sprintf("exit %d", r.ExitCode)}
 	if r.DurationMS > 0 {

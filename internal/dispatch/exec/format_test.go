@@ -10,6 +10,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/tools/analyze"
 )
 
 func TestFormatTouchedOnlyFormatsDispatchEdits(t *testing.T) {
@@ -41,7 +42,7 @@ func TestFormatTouchedOnlyFormatsDispatchEdits(t *testing.T) {
 		log:  logFile,
 	}
 	ctx := context.Background()
-	r.gitRoot, r.beforeFiles = r.snapshotDirty(ctx)
+	r.dirtySnap = analyze.SnapshotDirty(ctx, repo)
 	// Simulate a dispatched agent creating a new messy Go file during its run.
 	newFile := filepath.Join(repo, "new.go")
 	if err := os.WriteFile(newFile, []byte("package p\nfunc   Added( a int )int{return a+1}\n"), 0o644); err != nil {

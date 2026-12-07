@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/redact"
+	"github.com/edotau/claude-code/internal/tools/analyze"
 )
 
 // RecordSchema is the dispatch record version written to <dir>/<DispatchID>.json.
@@ -96,16 +97,15 @@ type Result struct {
 
 // dispatchRun holds the state of one Run call.
 type dispatchRun struct {
-	sup         *Supervisor
-	spec        subagents.LaunchSpec
-	rec         subagents.Dispatch
-	log         *os.File
-	scrub       *redact.Scrubber // nil when the dispatch has nothing to mask
-	deadline    time.Time
-	lastSaved   time.Time
-	gitRoot     string
-	beforeFiles map[string]fileStamp
-	ioErrs      []error
+	sup       *Supervisor
+	spec      subagents.LaunchSpec
+	rec       subagents.Dispatch
+	log       *os.File
+	scrub     *redact.Scrubber // nil when the dispatch has nothing to mask
+	deadline  time.Time
+	lastSaved time.Time
+	dirtySnap analyze.DirtySnapshot
+	ioErrs    []error
 }
 
 // Run supervises spec over hops in order; its error reports record I/O only, and Result is valid either way.
@@ -133,7 +133,7 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 	}
 	r.save()
 	if spec.Tools && spec.Workdir != "" {
-		r.gitRoot, r.beforeFiles = r.snapshotDirty(ctx)
+		r.dirtySnap = analyze.SnapshotDirty(ctx, spec.Workdir)
 	}
 	out, tries := r.walk(ctx, hops)
 	out, tries = r.settleAnswer(ctx, out, tries)

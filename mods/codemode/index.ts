@@ -66,6 +66,8 @@ export type ScriptResult = {
   readonly stderr: string
   readonly truncated: boolean
   readonly durationMs: number
+  readonly formatted: readonly string[]
+  readonly lint: readonly string[]
 }
 
 export const TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
@@ -96,18 +98,25 @@ export const requestOf = (input: unknown, ability: Ability, session: string): Re
   }
 }
 
+const strList = (v: unknown): readonly string[] =>
+  Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0) : []
+
 export const resultOf = (doc: JsonObject): ScriptResult => ({
   exitCode: num(doc['exit_code'], -1),
   stdout: str(doc['stdout']),
   stderr: str(doc['stderr']),
   truncated: bool(doc['truncated']),
   durationMs: num(doc['duration_ms']),
+  formatted: strList(doc['formatted']),
+  lint: strList(doc['lint']),
 })
 
 export const formatResult = (r: ScriptResult): string => {
   const parts: string[] = []
   if (r.stdout) parts.push(r.stdout.trimEnd())
   if (r.stderr) parts.push(`[stderr]\n${r.stderr.trimEnd()}`)
+  if (r.formatted.length > 0) parts.push(`[formatted] ${r.formatted.join(', ')}`)
+  if (r.lint.length > 0) parts.push(`[lint]\n${r.lint.join('\n')}`)
   const tail = [`exit ${r.exitCode}`]
   if (r.durationMs > 0) tail.push(`${r.durationMs}ms`)
   if (r.truncated) tail.push('output truncated')

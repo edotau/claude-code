@@ -3,90 +3,72 @@ package exec
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 )
 
 const formatWait = 5 * time.Second
 
-type fileStamp struct {
-	modTime time.Time
-	size    int64
-}
-
-// snapshotDirty records the git root and (mtime, size) of already-dirty files before the dispatch runs.
-func (r *dispatchRun) snapshotDirty(ctx context.Context) (string, map[string]fileStamp) {
-	if r.spec.Workdir == "" {
-		return "", nil
-	}
-	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitWait)
-	defer cancel()
-	out, err := proc.Git(gctx, r.spec.Workdir, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return "", nil
-	}
-	root := strings.TrimSpace(out)
-	if root == "" {
-		return "", nil
-	}
-	files := r.changed(ctx)
-	stamps := make(map[string]fileStamp, len(files))
-	for _, rel := range files {
-		abs := filepath.Join(root, rel)
-		if info, err := os.Stat(abs); err == nil && !info.IsDir() {
-			stamps[abs] = fileStamp{modTime: info.ModTime(), size: info.Size()}
-		}
-	}
-	return root, stamps
-}
-
-// formatTouched formats only files created or modified during this dispatch, never pre-existing dirty files.
+// formatTouched formats and lints only files created or modified during this dispatch, never pre-existing dirty files.
 func (r *dispatchRun) formatTouched(ctx context.Context, agent route.AgentID, changed []string) {
-	if !r.spec.Tools || r.gitRoot == "" || len(changed) == 0 || agent == route.AgentOpencode {
-		return // OpenCode formats edited files natively
+	if !r.spec.Tools || r.dirtySnap.Root == "" || len(changed) == 0 {
+		return
 	}
-	var touched []string
-	for _, rel := range changed {
-		abs := filepath.Join(r.gitRoot, rel)
-		if !analyze.Formattable(abs) {
-			continue
-		}
-		info, err := os.Stat(abs)
-		if err != nil || info.IsDir() {
-			continue
-		}
-		prev, existed := r.beforeFiles[abs]
-		if !existed || !info.ModTime().Equal(prev.modTime) || info.Size() != prev.size {
-			touched = append(touched, abs)
-		}
-	}
+	touched := r.dirtySnap.TouchedFromRel(changed)
 	if len(touched) == 0 {
 		return
 	}
 	fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), formatWait)
 	defer cancel()
-	res := analyze.FormatFiles(fctx, touched)
-	if len(res.Formatted) == 0 {
-		return
+	var res analyze.PolishResult
+	if agent == route.AgentOpencode { // OpenCode formats edited files natively; still run repo lint checks
+		res.Findings = analyze.LintFiles(fctx, touched)
+	} else {
+		res = analyze.PolishFiles(fctx, touched)
 	}
-	relNames := make([]string, 0, len(res.Formatted))
-	for _, abs := range res.Formatted {
-		if rel, err := filepath.Rel(r.gitRoot, abs); err == nil {
-			relNames = append(relNames, rel)
+	r.emitPolishNotes(res)
+}
+
+func (r *dispatchRun) emitPolishNotes(res analyze.PolishResult) {
+	if len(res.Format.Formatted) > 0 {
+		rels := relPaths(r.dirtySnap.Root, res.Format.Formatted)
+		r.appendEvent(subagents.StreamMsg{
+			Timestamp: time.Now(),
+			Kind:      subagents.StreamStatus,
+			Text:      fmt.Sprintf("formatted %d file(s): %s", len(rels), strings.Join(rels, ", ")),
+		})
+	}
+	if len(res.Findings) > 0 {
+		limit := min(len(res.Findings), 5)
+		lines := make([]string, limit)
+		for i := range limit {
+			f := res.Findings[i]
+			if rel, err := filepath.Rel(r.dirtySnap.Root, f.File); err == nil {
+				f.File = rel
+			}
+			lines[i] = analyze.FormatFindingLine(f)
+		}
+		r.appendEvent(subagents.StreamMsg{
+			Timestamp: time.Now(),
+			Kind:      subagents.StreamStatus,
+			Text:      fmt.Sprintf("lint (%d): %s", len(res.Findings), strings.Join(lines, "; ")),
+		})
+	}
+}
+
+func relPaths(root string, paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, abs := range paths {
+		if rel, err := filepath.Rel(root, abs); err == nil {
+			out = append(out, rel)
 		} else {
-			relNames = append(relNames, abs)
+			out = append(out, abs)
 		}
 	}
-	r.appendEvent(subagents.StreamMsg{
-		Timestamp: time.Now(),
-		Kind:      subagents.StreamStatus,
-		Text:      fmt.Sprintf("formatted %d file(s): %s", len(relNames), strings.Join(relNames, ", ")),
-	})
+	return out
 }
