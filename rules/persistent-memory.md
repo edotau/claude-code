@@ -133,7 +133,7 @@ to invoke a command:
 ```bash
 claude-code memory init [--root <dir>] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory reindex [--bank <dir>] [--db <path>] [--write-index] [--format text|json]
-claude-code memory recall [query...] [--repo R] [--project P] [--path P]... [--graph] [--root <dir>] [--limit N] [--max-bytes N] [--include-stale] [--format text|json]
+claude-code memory recall [query...] [--repo R] [--project P] [--path P]... [--graph] [--semantic] [--root <dir>] [--limit N] [--max-bytes N] [--include-stale] [--format text|json]
 claude-code memory graph [--root <dir>] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory migrate [--apply] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory stale [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]

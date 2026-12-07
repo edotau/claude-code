@@ -142,12 +142,17 @@ func newSessionID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
-// promptFor names the working directory to a run with tools: without it a model may search from the filesystem root.
+// promptFor prepares a prompt for Pi RPC: leading `/` is prefixed so Pi does not treat user text as a slash command,
+// and runs with tools are told their working directory so models do not search from the filesystem root.
 func promptFor(spec subagents.LaunchSpec) string {
-	if !spec.Tools || spec.Workdir == "" {
-		return spec.Prompt
+	p := spec.Prompt
+	if strings.HasPrefix(strings.TrimLeft(p, " \t"), "/") {
+		p = "Task:\n" + p
 	}
-	return spec.Prompt + "\n\nWorking directory: " + spec.Workdir +
+	if !spec.Tools || spec.Workdir == "" {
+		return p
+	}
+	return p + "\n\nWorking directory: " + spec.Workdir +
 		". Relative paths resolve against it; search inside it, never from the filesystem root."
 }
 

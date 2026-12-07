@@ -109,6 +109,9 @@ func summarizeFanOut(key string, results []StageReport) StageReport {
 }
 
 func decodeSlices(value any) ([]Slice, error) {
+	if direct, ok := decodeDirectSlices(value); ok {
+		return finalizeSlices(direct)
+	}
 	raw, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
@@ -125,9 +128,34 @@ func decodeSlices(value any) ([]Slice, error) {
 		} else if err := json.Unmarshal(node, &out[i]); err != nil {
 			return nil, err
 		}
+		if out[i].Key == "" {
+			out[i].Key = "slice-" + textx.ShortHash(node, 12)
+		}
+	}
+	return finalizeSlices(out)
+}
+
+func decodeDirectSlices(value any) ([]Slice, bool) {
+	switch v := value.(type) {
+	case []Slice:
+		return slices.Clone(v), true
+	case []string:
+		out := make([]Slice, len(v))
+		for i, name := range v {
+			out[i] = Slice{Dir: name, Key: "slice-" + textx.ShortHash([]byte(`"`+name+`"`), 12)}
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func finalizeSlices(out []Slice) ([]Slice, error) {
+	for i := range out {
 		item := &out[i]
 		if item.Key == "" {
-			item.Key = "slice-" + textx.ShortHash(node, 12)
+			raw, _ := json.Marshal(item)
+			item.Key = "slice-" + textx.ShortHash(raw, 12)
 		}
 		if !ids.StepKey(item.Key).IsValid() {
 			return nil, fmt.Errorf("invalid fan-out key %q", item.Key)
@@ -137,14 +165,15 @@ func decodeSlices(value any) ([]Slice, error) {
 }
 
 func (r *execution) prepareSlices(st skilldoc.Stage, items []Slice) ([]Slice, error) {
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(items))
+	canon := make(map[string]string, 4)
 	for i := range items {
 		item := &items[i]
 		if seen[item.Key] {
 			return nil, fmt.Errorf("duplicate fan-out key %s", item.Key)
 		}
 		seen[item.Key] = true
-		prepared, err := r.prepareSlice(st, *item)
+		prepared, err := r.prepareSlice(st, *item, canon)
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +187,7 @@ func (r *execution) prepareSlices(st skilldoc.Stage, items []Slice) ([]Slice, er
 	return items, nil
 }
 
-func (r *execution) prepareSlice(st skilldoc.Stage, item Slice) (Slice, error) {
+func (r *execution) prepareSlice(st skilldoc.Stage, item Slice, canon map[string]string) (Slice, error) {
 	if item.Workdir == "" && item.Dir != "" {
 		if err := localPath(item.Dir); err != nil {
 			return item, err
@@ -168,11 +197,22 @@ func (r *execution) prepareSlice(st skilldoc.Stage, item Slice) (Slice, error) {
 	if item.Workdir == "" {
 		item.Workdir = r.base.Workdir
 	}
-	canonical, err := fsx.Canonical(item.Workdir)
-	if err != nil {
-		return item, err
+	canonical, ok := canon[item.Workdir]
+	if !ok {
+		var err error
+		if canonical, err = fsx.Canonical(item.Workdir); err != nil {
+			return item, err
+		}
+		canon[item.Workdir] = canonical
 	}
 	item.Workdir = canonical
+	if len(item.Owns) == 0 && len(st.Owns) == 0 {
+		if !st.ReadOnly {
+			return item, fmt.Errorf("worker %s needs owns", item.Key)
+		}
+		return item, nil
+	}
+	var err error
 	child := r.forSlice(item)
 	if len(item.Owns) == 0 {
 		item.Owns, err = child.resolveOwns(st)

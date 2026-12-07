@@ -23,30 +23,37 @@ func validateGlob(pattern string) error {
 
 // Component-wise doublestars include zero directories, unlike filepath.Match.
 func globMatch(pattern, value string) bool {
-	p := strings.Split(strings.TrimPrefix(pattern, "./"), "/")
-	v := strings.Split(strings.TrimPrefix(value, "./"), "/")
-	memo, visited := map[[2]int]bool{}, map[[2]int]bool{}
-	var match func(int, int) bool
-	match = func(i, j int) bool {
-		key := [2]int{i, j}
-		if visited[key] {
-			return memo[key]
-		}
-		visited[key] = true
-		ok := false
-		switch {
-		case i == len(p):
-			ok = j == len(v)
-		case p[i] == "**":
-			ok = match(i+1, j) || (j < len(v) && match(i, j+1))
-		case j < len(v):
-			hit, err := path.Match(p[i], v[j])
-			ok = err == nil && hit && match(i+1, j+1)
-		}
-		memo[key] = ok
-		return ok
+	pattern = strings.TrimPrefix(pattern, "./")
+	value = strings.TrimPrefix(value, "./")
+	if !strings.ContainsAny(pattern, "*?[") {
+		return value == pattern
 	}
-	return match(0, 0)
+	if prefix, ok := strings.CutSuffix(pattern, "/**"); ok && !strings.ContainsAny(prefix, "*?[") {
+		return value == prefix || strings.HasPrefix(value, prefix+"/")
+	}
+	if rest, ok := strings.CutPrefix(pattern, "**/"); ok && !strings.Contains(rest, "/") {
+		hit, err := path.Match(rest, path.Base(value))
+		return err == nil && hit
+	}
+	return globMatchSegments(strings.Split(pattern, "/"), strings.Split(value, "/"))
+}
+
+func globMatchSegments(p, v []string) bool {
+	cols := len(v) + 1
+	dp := make([]bool, (len(p)+1)*cols)
+	dp[len(p)*cols+len(v)] = true
+	for i := len(p) - 1; i >= 0; i-- {
+		for j := len(v); j >= 0; j-- {
+			switch {
+			case p[i] == "**":
+				dp[i*cols+j] = dp[(i+1)*cols+j] || (j < len(v) && dp[i*cols+j+1])
+			case j < len(v):
+				hit, err := path.Match(p[i], v[j])
+				dp[i*cols+j] = err == nil && hit && dp[(i+1)*cols+j+1]
+			}
+		}
+	}
+	return dp[0]
 }
 
 func anyGlob(patterns []string, value string) bool {

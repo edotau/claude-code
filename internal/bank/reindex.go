@@ -106,6 +106,50 @@ func (s *Store) reindexHeld(ctx context.Context) (ReindexStats, error) {
 	return stats, err
 }
 
+// syncPathsHeld updates only paths touched by Apply, avoiding a full directory walk on single-note writes.
+func (s *Store) syncPathsHeld(ctx context.Context, paths []string) (ReindexStats, error) {
+	start := s.now()
+	seen := make(map[string]bool, len(paths))
+	var toUpsert []indexed
+	var toDelete []string
+	for _, rel := range paths {
+		if seen[rel] || isIndexFile(rel) {
+			continue
+		}
+		seen[rel] = true
+		abs := filepath.Join(s.dir, filepath.FromSlash(rel))
+		info, err := os.Stat(abs)
+		if errors.Is(err, os.ErrNotExist) {
+			toDelete = append(toDelete, rel)
+			continue
+		}
+		if err != nil {
+			return ReindexStats{}, fmt.Errorf("bank: stat %s: %w", rel, err)
+		}
+		raw, err := os.ReadFile(abs)
+		if err != nil {
+			return ReindexStats{}, fmt.Errorf("bank: read %s: %w", rel, err)
+		}
+		toUpsert = append(toUpsert, parseNote(rel, raw, info))
+	}
+	stats := ReindexStats{Scanned: len(seen), Changed: len(toUpsert), Removed: len(toDelete)}
+	err := sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
+		for _, p := range toDelete {
+			if err := deleteDoc(ctx, tx, p); err != nil {
+				return err
+			}
+		}
+		for _, n := range toUpsert {
+			if err := s.upsertDoc(ctx, tx, n); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	stats.Elapsed = s.now().Sub(start)
+	return stats, err
+}
+
 // checkpointAfter is how many changed files make a pass fold its write-ahead log back into the database.
 const checkpointAfter = 100
 

@@ -40,9 +40,12 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 		}
 		return
 	}
-	if s.Kind == KindCodesign && prior[len(prior)-1].Status != Installed && prior[len(prior)-1].Status != Replaced {
-		s.Status, s.Reason = Skipped, "binary "+string(prior[len(prior)-1].Status)
-		return
+	if s.Kind == KindCodesign {
+		// planBuild always puts a codesign step directly after its build step.
+		if bin := prior[len(prior)-1].Status; bin != Installed && bin != Replaced {
+			s.Status, s.Reason = Skipped, "binary "+string(bin)
+			return
+		}
 	}
 	var err error
 	switch s.Kind {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
@@ -193,6 +194,11 @@ func (h *handler) buildRequest(in event.HookInput) (instruction.Request, bool) {
 		return instruction.Request{}, false
 	}
 	if req.Text == "" && len(req.Paths) == 0 && req.Command == "" {
+		return instruction.Request{}, false
+	}
+	// Conversational prompts with no keywords, paths, or command match nothing; skip opening SQLite and seen cache.
+	if req.For == instruction.ForPrompt && len(req.Paths) == 0 && req.Command == "" &&
+		!strings.Contains(req.Text, "/") && len(textx.Keywords(req.Text, 1)) == 0 {
 		return instruction.Request{}, false
 	}
 	return req, true

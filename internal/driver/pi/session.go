@@ -207,6 +207,7 @@ func (s *session) read(stdout io.Reader) {
 	for {
 		line, err := br.ReadBytes('\n')
 		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+			s.cancelExtensionDialog(trimmed)
 			st.handleEach(trimmed, time.Now(), coal.push)
 		}
 		if err != nil || st.settled {
@@ -217,6 +218,24 @@ func (s *session) read(stdout io.Reader) {
 	s.closeStdin() // stdin EOF is Pi's request for an orderly exit
 	s.reap()
 	s.finish(st)
+}
+
+func (s *session) cancelExtensionDialog(line []byte) {
+	if !bytes.Contains(line, []byte(`"extension_ui_request"`)) {
+		return
+	}
+	var req struct {
+		Type   string `json:"type"`
+		ID     string `json:"id"`
+		Method string `json:"method"`
+	}
+	if json.Unmarshal(line, &req) == nil && req.Type == "extension_ui_request" && isDialogUIMethod(req.Method) && req.ID != "" {
+		go func(id string) {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			_ = s.send(ctx, map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
+		}(req.ID)
+	}
 }
 
 // reap waits for the child, killing the whole group when it outlives the grace.

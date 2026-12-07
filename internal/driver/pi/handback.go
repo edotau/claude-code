@@ -57,38 +57,42 @@ const poolSetupCmd = "turn-setup"
 const poolHandbackExt = `export default function (pi) {
   let turn = {};
   const drop = () => pi.setActiveTools(pi.getActiveTools().filter((t) => t !== "handback"));
-  pi.on("session_start", () => { turn = {}; drop(); });
-  pi.on("before_agent_start", (event) => (turn.system ? { systemPrompt: event.systemPrompt + "\n\n" + turn.system } : undefined));
-  pi.on("before_provider_headers", (event) => { Object.assign(event.headers, turn.headers || {}); });
-  pi.registerCommand("` + poolSetupCmd + `", { description: "Set this turn's system text and trace headers", handler: async (args) => {
-    turn = JSON.parse(args);
-  } });
-  pi.registerCommand("` + poolHandbackCmd + `", { description: "Register handback for this turn", handler: async (args) => {
-    pi.registerTool({ ...JSON.parse(args), async execute(_id, params) {
+  const registerHandback = (def) => {
+    pi.registerTool({ ...def, async execute(_id, params) {
       return { content: [{ type: "text", text: "Hand-back recorded." }], details: params, terminate: true };
     } });
     pi.setActiveTools([...new Set([...pi.getActiveTools(), "handback"])]);
+  };
+  pi.on("session_start", () => { turn = {}; drop(); });
+  pi.on("before_agent_start", (event) => (turn.system ? { systemPrompt: event.systemPrompt + "\n\n" + turn.system } : undefined));
+  pi.on("before_provider_headers", (event) => { Object.assign(event.headers, turn.headers || {}); });
+  pi.registerCommand("` + poolSetupCmd + `", { description: "Set this turn's system text, trace headers, and optional handback schema", handler: async (args) => {
+    const cfg = JSON.parse(args);
+    turn = { system: cfg.system, headers: cfg.headers };
+    if (cfg.handback) registerHandback(cfg.handback);
+  } });
+  pi.registerCommand("` + poolHandbackCmd + `", { description: "Register handback for this turn", handler: async (args) => {
+    registerHandback(JSON.parse(args));
   } });
 }
 `
 
-// poolHandbackPrompt is the RPC prompt that makes handback available for one turn with the given schema.
-func poolHandbackPrompt(schema []byte) (string, error) {
-	def, err := newHandbackDef(schema)
-	if err != nil {
-		return "", err
-	}
-	return "/" + poolHandbackCmd + " " + string(def), nil
-}
-
-// poolSetupPrompt is the RPC prompt for one turn's setup: appended system text and the headers that name its dispatch.
+// poolSetupPrompt builds one /turn-setup RPC prompt carrying system text, trace headers, and optional handback.
 func poolSetupPrompt(req PoolRequest) (string, error) {
 	setup := struct {
-		System  string            `json:"system,omitempty"`
-		Headers map[string]string `json:"headers,omitempty"`
+		System   string            `json:"system,omitempty"`
+		Headers  map[string]string `json:"headers,omitempty"`
+		Handback json.RawMessage   `json:"handback,omitempty"`
 	}{System: req.System}
 	if req.Dispatch != "" {
 		setup.Headers = map[string]string{servers.HeaderDispatch: req.Dispatch, servers.HeaderTry: strconv.Itoa(req.Try)}
+	}
+	if len(req.Schema) > 0 {
+		def, err := newHandbackDef(req.Schema)
+		if err != nil {
+			return "", err
+		}
+		setup.Handback = def
 	}
 	enc, err := json.Marshal(setup)
 	return "/" + poolSetupCmd + " " + string(enc), err

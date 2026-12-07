@@ -27,9 +27,11 @@ func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
 	if err != nil {
 		return memo.NoteIndex{}, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.name, d.description, d.type,
-		COALESCE((SELECT group_concat(scope_val, char(10)) FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo'), ''),
-		COALESCE((SELECT group_concat(scope_val, char(10)) FROM doc_scopes WHERE doc = d.path AND scope_kind = 'project'), '')
+	reposByDoc, projsByDoc, err := s.loadIndexScopes(ctx)
+	if err != nil {
+		return memo.NoteIndex{}, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.name, d.description, d.type
 		FROM docs d WHERE d.kind <> 'record' AND d.path NOT LIKE 'archive/%'
 		ORDER BY d.pinned DESC,
 		  (d.path LIKE 'codegraph/%') DESC,
@@ -44,15 +46,38 @@ func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
 	reportCounts := map[string]int{}
 	for rows.Next() {
 		var row memo.IndexRow
-		var typ, repos, projects string
-		if err := rows.Scan(&row.Path, &row.Name, &row.Description, &typ, &repos, &projects); err != nil {
+		var typ string
+		if err := rows.Scan(&row.Path, &row.Name, &row.Description, &typ); err != nil {
 			return memo.NoteIndex{}, err
 		}
 		row.Type = memo.NoteType(typ)
 		row.Links = noteGraph[row.Path]
-		placeIndexRow(sections, reportCounts, row, repos, projects)
+		placeIndexRow(sections, reportCounts, row, reposByDoc[row.Path], projsByDoc[row.Path])
 	}
 	return memo.NoteIndex{GeneratedAt: s.now().UTC(), Sections: orderSections(sections)}, rows.Err()
+}
+
+// loadIndexScopes fetches repo and project scopes in one indexed pass, replacing two correlated subqueries per doc.
+func (s *Store) loadIndexScopes(ctx context.Context) (repos, projects map[string][]string, err error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT doc, scope_kind, scope_val FROM doc_scopes WHERE scope_kind IN ('repo', 'project')`)
+	if err != nil {
+		return nil, nil, fmt.Errorf("bank: read index scopes: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	repos, projects = map[string][]string{}, map[string][]string{}
+	for rows.Next() {
+		var doc, kind, val string
+		if err := rows.Scan(&doc, &kind, &val); err != nil {
+			return nil, nil, err
+		}
+		if kind == "repo" {
+			repos[doc] = append(repos[doc], val)
+		} else {
+			projects[doc] = append(projects[doc], val)
+		}
+	}
+	return repos, projects, rows.Err()
 }
 
 func isReportRow(row memo.IndexRow) bool {
@@ -61,7 +86,7 @@ func isReportRow(row memo.IndexRow) bool {
 
 func placeIndexRow(
 	sections map[string]*memo.IndexSection, reportCounts map[string]int,
-	row memo.IndexRow, repos, projects string,
+	row memo.IndexRow, repos, projects []string,
 ) {
 	isRep := isReportRow(row)
 	add := func(title string, kind memo.ScopeKind, r memo.IndexRow) {
@@ -82,13 +107,13 @@ func placeIndexRow(
 		sec.Rows = append(sec.Rows, r)
 	}
 	switch {
-	case repos != "":
-		for r := range strings.SplitSeq(repos, "\n") {
+	case len(repos) > 0:
+		for _, r := range repos {
 			row.Repo = r
 			add(r, memo.ScopeRepo, row)
 		}
-	case projects != "":
-		for p := range strings.SplitSeq(projects, "\n") {
+	case len(projects) > 0:
+		for _, p := range projects {
 			row.Project = p
 			add(p, memo.ScopeProject, row)
 		}

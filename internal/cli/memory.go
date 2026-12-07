@@ -14,6 +14,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/dbsqlx"
 	codegraphops "github.com/edotau/claude-code/internal/ops/codegraph"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
@@ -145,6 +146,7 @@ type recallFlags struct {
 	maxBytes     int
 	includeStale bool
 	withGraph    bool
+	withSemantic bool
 	format       string
 }
 
@@ -175,10 +177,17 @@ func runMemoryRecall(ctx context.Context, args []string, streams verb.IO) int {
 		MaxBytes:     rf.maxBytes,
 		IncludeStale: rf.includeStale,
 	}
+	var semNote string
+	if rf.withSemantic && strings.TrimSpace(req.Query) != "" {
+		req.SemanticHits, semNote = runSemanticSignal(ctx, store, req.Query, max(rf.limit*2, 10))
+	}
 	res, err := store.Recall(ctx, req)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code memory recall: %v\n", err)
 		return verb.ExitRuntime
+	}
+	if semNote != "" {
+		res.Notes = append(res.Notes, semNote)
 	}
 	if rf.withGraph {
 		if gh, gErr := codegraphops.Lookup(ctx, paths.StateDir(), rf.root, req.Query, req.ActivePaths, rf.limit); gErr == nil {
@@ -190,6 +199,42 @@ func runMemoryRecall(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	formatRecallText(streams.Out, res)
 	return verb.ExitOK
+}
+
+func runSemanticSignal(ctx context.Context, store *bank.Store, query string, limit int) ([]string, string) {
+	_, embedCfg, ok := dbsqlx.ProbeLocalEmbedder(ctx)
+	if !ok {
+		return nil, "semantic recall skipped: no local embedding endpoint (Magnitude/Ollama/llama.cpp or CLAUDE_EMBED_*)"
+	}
+	idx, err := store.Index(ctx)
+	if err != nil {
+		return nil, "semantic recall skipped: " + err.Error()
+	}
+	var docs []memo.Document
+	seen := map[string]bool{}
+	for _, sec := range idx.Sections {
+		for _, row := range sec.Rows {
+			if seen[row.Path] {
+				continue
+			}
+			seen[row.Path] = true
+			docs = append(docs, memo.Document{
+				ID:      row.Path,
+				Title:   row.Name,
+				Content: row.Name + " — " + row.Description,
+			})
+		}
+	}
+	cfg := memo.BackendConfig{
+		Provider:   memo.ProviderKind(strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER"))),
+		Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
+		Embedding:  embedCfg,
+	}
+	hits, err := dbsqlx.SemanticRank(ctx, cfg, docs, query, limit)
+	if err != nil {
+		return nil, "semantic recall skipped: " + err.Error()
+	}
+	return hits, ""
 }
 
 func newRecallFlagSet(rf *recallFlags) *flag.FlagSet {
@@ -205,6 +250,7 @@ func newRecallFlagSet(rf *recallFlags) *flag.FlagSet {
 	fs.IntVar(&rf.maxBytes, "max-bytes", 0, "maximum byte budget across hits (0 = unlimited)")
 	fs.BoolVar(&rf.includeStale, "include-stale", false, "include notes with stale code citations")
 	fs.BoolVar(&rf.withGraph, "graph", false, "also include live read-only codegraph symbol hits")
+	fs.BoolVar(&rf.withSemantic, "semantic", false, "fuse semantic similarity from local qwen/jev/Ollama embedder via dbsqlx")
 	fs.StringVar(&rf.format, "format", "text", "output format (text|json)")
 	return fs
 }

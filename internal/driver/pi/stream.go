@@ -1,8 +1,10 @@
 package pi
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,19 +15,23 @@ import (
 
 // event is one JSONL record of `pi --mode rpc`; only the fields the parser reads are decoded.
 type event struct {
-	Type         string          `json:"type"`
-	ID           string          `json:"id"`
-	Aborted      bool            `json:"aborted"`
-	ToolCallID   string          `json:"toolCallId"`
-	ToolName     string          `json:"toolName"`
-	Args         json.RawMessage `json:"args"`
-	IsError      bool            `json:"isError"`
-	Command      string          `json:"command"`
-	Success      *bool           `json:"success"`
-	Error        string          `json:"error"`
-	Reason       string          `json:"reason"`
-	ErrorMessage string          `json:"errorMessage"`
-	FinalError   string          `json:"finalError"`
+	Type       string          `json:"type"`
+	ID         string          `json:"id"`
+	Aborted    bool            `json:"aborted"`
+	ToolCallID string          `json:"toolCallId"`
+	ToolName   string          `json:"toolName"`
+	Args       json.RawMessage `json:"args"`
+	IsError    bool            `json:"isError"`
+	Command    string          `json:"command"`
+	Method     string          `json:"method"`
+	Success    *bool           `json:"success"`
+	Data       struct {
+		Disposition string `json:"disposition"`
+	} `json:"data"`
+	Error        string `json:"error"`
+	Reason       string `json:"reason"`
+	ErrorMessage string `json:"errorMessage"`
+	FinalError   string `json:"finalError"`
 	Result       *struct {
 		Details json.RawMessage `json:"details"`
 	} `json:"result"`
@@ -37,8 +43,8 @@ type event struct {
 		Content      textOrBlocks `json:"content"`
 	} `json:"message"`
 	Update struct {
-		Type  string       `json:"type"`
-		Delta textOrBlocks `json:"delta"`
+		Type  string `json:"type"`
+		Delta string `json:"delta"`
 	} `json:"assistantMessageEvent"`
 }
 
@@ -47,7 +53,16 @@ type event struct {
 type textOrBlocks string
 
 func (t *textOrBlocks) UnmarshalJSON(raw []byte) error {
-	if len(raw) >= 2 && raw[0] == '"' {
+	if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+		inner := raw[1 : len(raw)-1]
+		if bytes.IndexByte(inner, '\\') < 0 {
+			*t = textOrBlocks(inner)
+			return nil
+		}
+		if s, err := strconv.Unquote(string(raw)); err == nil {
+			*t = textOrBlocks(s)
+			return nil
+		}
 		var s string
 		if err := json.Unmarshal(raw, &s); err != nil {
 			return err
@@ -76,6 +91,7 @@ type piUsage struct {
 
 // state folds one run's events into the facts the success rule needs; it never reads the exit code.
 type state struct {
+	ev             event // reused across JSONL lines so json.Unmarshal does not heap-allocate a struct per line
 	text, thinking strings.Builder
 	msgDeltas      bool // the current assistant message streamed text deltas
 	open           map[string]bool
@@ -100,11 +116,11 @@ func (s *state) handle(line []byte, now time.Time) []subagents.StreamMsg {
 
 // handleEach folds one raw line and passes each normalized message to emit with zero intermediate slice allocations.
 func (s *state) handleEach(line []byte, now time.Time, emit func(subagents.StreamMsg)) {
-	var ev event
-	if err := json.Unmarshal(line, &ev); err != nil {
+	s.ev = event{}
+	if err := json.Unmarshal(line, &s.ev); err != nil {
 		return // a non-JSON line is diagnostics, not protocol
 	}
-	switch ev.Type {
+	switch s.ev.Type {
 	case "agent_start", "turn_start", "message_start", "message_update", "tool_execution_start", "auto_retry_start":
 		s.settled = false // work after a settle voids it; only a later agent_settled settles the run
 	}
@@ -118,7 +134,7 @@ func (s *state) handleEach(line []byte, now time.Time, emit func(subagents.Strea
 		}
 		emit(m)
 	}
-	s.applyEach(&ev, send)
+	s.applyEach(&s.ev, send)
 }
 
 func (s *state) applyEach(ev *event, send func(subagents.StreamMsg)) {
@@ -156,22 +172,38 @@ func toolOutcome(isErr bool) string {
 	return "ok"
 }
 
-// response handles the prompt acknowledgement; a rejected prompt never settles.
+// isDialogUIMethod reports whether an extension_ui_request blocks Pi until extension_ui_response arrives.
+func isDialogUIMethod(method string) bool {
+	switch method {
+	case "select", "confirm", "input", "editor":
+		return true
+	}
+	return false
+}
+
+// response handles the prompt acknowledgement; a rejected prompt never settles, and "handled" emits no agent_settled.
 func (s *state) response(ev *event, send func(subagents.StreamMsg)) {
-	if ev.Command != "prompt" || ev.Success == nil || *ev.Success {
+	if ev.Command != "prompt" {
 		return
 	}
-	s.rejected = ev.Error
-	if s.rejected == "" {
-		s.rejected = "pi rpc prompt rejected"
+	if ev.Success != nil && !*ev.Success {
+		s.rejected = ev.Error
+		if s.rejected == "" {
+			s.rejected = "pi rpc prompt rejected"
+		}
+		send(subagents.StreamMsg{Kind: subagents.StreamError, Text: s.rejected})
+		return
 	}
-	send(subagents.StreamMsg{Kind: subagents.StreamError, Text: s.rejected})
+	if ev.ID == "turn-1" && ev.Data.Disposition == "handled" {
+		s.settled = true
+		send(subagents.StreamMsg{Kind: subagents.StreamDone, Text: "handled"})
+	}
 }
 
 func (s *state) update(ev *event, send func(subagents.StreamMsg)) {
 	switch ev.Update.Type {
 	case "text_delta":
-		d := string(ev.Update.Delta)
+		d := ev.Update.Delta
 		if d != "" && !s.msgDeltas {
 			s.sep()
 		}
@@ -179,7 +211,7 @@ func (s *state) update(ev *event, send func(subagents.StreamMsg)) {
 		s.text.WriteString(d)
 		send(subagents.StreamMsg{Kind: subagents.StreamText, Text: d})
 	case "thinking_delta":
-		d := string(ev.Update.Delta)
+		d := ev.Update.Delta
 		s.thinking.WriteString(d)
 		send(subagents.StreamMsg{Kind: subagents.StreamThinking, Text: d})
 	}
@@ -314,13 +346,13 @@ func classify(msg string) status.ErrorKind {
 	switch {
 	case has("401", "403", "unauthorized", "forbidden", "api key"):
 		return status.ErrAuth
-	case has("429", "rate limit", "rate_limit"):
+	case has("429", "rate limit", "rate_limit", "too many requests", "resource_exhausted"):
 		return status.ErrRateLimit
 	case has("quota", "insufficient", "billing"):
 		return status.ErrQuota
 	case has("context length", "context window", "too long", "maximum context"):
 		return status.ErrContext
-	case has("timeout", "timed out", "500", "502", "503", "504", "overloaded", "connection", "econn"):
+	case has("timeout", "timed out", "500", "502", "503", "504", "529", "overloaded", "connection", "econn", "reset by peer", "broken pipe", "eof"):
 		return status.ErrTransient
 	}
 	return status.ErrFatal

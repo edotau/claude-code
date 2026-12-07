@@ -54,9 +54,11 @@ type PoolProviderSpec struct {
 
 // PoolModelFacts are the catalog facts that change the request body Pi sends for one model.
 type PoolModelFacts struct {
-	Thinking  route.ThinkingMode // adaptive: Pi sends effort and never a token budget
-	MinEffort route.Effort       // levels below it are unsupported, so Pi clamps up instead of sending effort "none"
-	NoStore   bool               // the chat endpoint answers 400 to `store`
+	Thinking      route.ThinkingMode // adaptive: Pi sends effort and never a token budget
+	MinEffort     route.Effort       // levels below it are unsupported, so Pi clamps up instead of sending effort "none"
+	NoStore       bool               // the chat endpoint answers 400 to `store`
+	ContextWindow int                // model context window in tokens; 0 uses Pi's default (128k)
+	MaxTokens     int                // model max output tokens; 0 uses Pi's default (16k)
 }
 
 // PoolStats reports live pool occupancy and hit/miss counters.
@@ -106,6 +108,12 @@ var piLevels = []string{"off", string(route.EffortMinimal), string(route.EffortL
 // poolModel is one models.json entry shaped by the model's catalog facts for the provider's wire.
 func poolModel(wire route.Wire, id string, f PoolModelFacts) map[string]any {
 	model := map[string]any{"id": id, "reasoning": true}
+	if f.ContextWindow > 0 {
+		model["contextWindow"] = f.ContextWindow
+	}
+	if f.MaxTokens > 0 {
+		model["maxTokens"] = f.MaxTokens
+	}
 	compat := map[string]any{}
 	if wire == route.WireAnthropic && f.Thinking.Adaptive() {
 		compat["forceAdaptiveThinking"] = true
@@ -161,13 +169,19 @@ type Pool struct {
 	wg     sync.WaitGroup
 }
 
+type workerLine struct {
+	line []byte
+	err  error
+}
+
 type worker struct {
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
-	br    *bufio.Reader
-	cwd   string
-	tools bool
-	dead  atomic.Bool
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	lines  chan workerLine
+	stderr tail
+	cwd    string
+	tools  bool
+	dead   atomic.Bool
 }
 
 // NewPool returns a warm Pi RPC worker pool backed by bin and a shared agentDir.
@@ -329,15 +343,33 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 	if err != nil {
 		return nil, fmt.Errorf("pi pool: stdout: %w", err)
 	}
+	w := &worker{cmd: cmd, stdin: stdin, lines: make(chan workerLine, 64), cwd: canonicalDir(cwd), tools: tools}
+	cmd.Stderr = &w.stderr
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("pi pool: start: %w", err)
 	}
-	w := &worker{cmd: cmd, stdin: stdin, br: bufio.NewReader(stdout), cwd: canonicalDir(cwd), tools: tools}
+	go w.readLoop(stdout)
 	if err := w.control(ctx, map[string]any{"id": "init", "type": "get_state"}); err != nil {
+		msg := w.stderr.String()
 		w.stop()
+		if msg != "" {
+			return nil, fmt.Errorf("pi pool: warmup: %w (stderr: %s)", err, msg)
+		}
 		return nil, fmt.Errorf("pi pool: warmup: %w", err)
 	}
 	return w, nil
+}
+
+func (w *worker) readLoop(stdout io.Reader) {
+	defer close(w.lines)
+	br := bufio.NewReader(stdout)
+	for {
+		line, err := br.ReadBytes('\n')
+		w.lines <- workerLine{line: bytes.TrimSpace(line), err: err}
+		if err != nil {
+			return
+		}
+	}
 }
 
 func (p *Pool) executeTurn(
@@ -376,18 +408,9 @@ func (p *Pool) executeTurn(
 	return w.streamUntilSettled(ctx, emit)
 }
 
-// prepareTurn runs the worker extension's commands: the turn's handback tool and its setup, kept until new_session.
+// prepareTurn sends one combined /turn-setup command for system text, trace headers, and optional handback schema.
 func (w *worker) prepareTurn(ctx context.Context, id int64, req PoolRequest) error {
-	if len(req.Schema) > 0 {
-		msg, err := poolHandbackPrompt(req.Schema)
-		if err != nil {
-			return err
-		}
-		if err := w.control(ctx, map[string]any{"id": fmt.Sprintf("hb-%d", id), "type": "prompt", "message": msg}); err != nil {
-			return err
-		}
-	}
-	if req.System == "" && req.Dispatch == "" {
+	if len(req.Schema) == 0 && req.System == "" && req.Dispatch == "" {
 		return nil
 	}
 	msg, err := poolSetupPrompt(req)
@@ -461,6 +484,8 @@ func (w *worker) streamUntilSettled(ctx context.Context, emit func([]byte) error
 		if err != nil {
 			if ctx.Err() != nil {
 				_ = w.writeJSON(map[string]any{"type": "abort"})
+			} else if msg := w.stderr.String(); msg != "" {
+				err = fmt.Errorf("%w (stderr: %s)", err, msg)
 			}
 			return false, err
 		}
@@ -468,35 +493,46 @@ func (w *worker) streamUntilSettled(ctx context.Context, emit func([]byte) error
 			_ = w.writeJSON(map[string]any{"type": "abort"})
 			return false, err
 		}
-		var ev struct {
-			Type    string `json:"type"`
-			ID      string `json:"id"`
-			Success *bool  `json:"success"`
-		}
-		if json.Unmarshal(line, &ev) != nil {
-			continue
-		}
-		if ev.Type == "agent_settled" {
-			return true, nil
-		}
-		if ev.Type == "response" && ev.ID == "turn-1" && ev.Success != nil && !*ev.Success {
+		if done := w.inspectStreamLine(line); done {
 			return true, nil
 		}
 	}
 }
 
-func (w *worker) readLineCtx(ctx context.Context) ([]byte, error) {
-	type res struct {
-		line []byte
-		err  error
+// inspectStreamLine cancels blocking extension UI dialogs and reports whether the turn has settled.
+func (w *worker) inspectStreamLine(line []byte) bool {
+	var ev struct {
+		Type    string `json:"type"`
+		ID      string `json:"id"`
+		Method  string `json:"method"`
+		Success *bool  `json:"success"`
+		Data    struct {
+			Disposition string `json:"disposition"`
+		} `json:"data"`
 	}
-	ch := make(chan res, 1)
-	go func() {
-		line, err := w.br.ReadBytes('\n')
-		ch <- res{bytes.TrimSpace(line), err}
-	}()
+	if json.Unmarshal(line, &ev) != nil {
+		return false
+	}
+	if ev.Type == "extension_ui_request" && isDialogUIMethod(ev.Method) && ev.ID != "" {
+		_ = w.writeJSON(map[string]any{"type": "extension_ui_response", "id": ev.ID, "cancelled": true})
+		return false
+	}
+	if ev.Type == "agent_settled" {
+		return true
+	}
+	if ev.Type == "response" && ev.ID == "turn-1" {
+		return (ev.Success != nil && !*ev.Success) || ev.Data.Disposition == "handled"
+	}
+	return false
+}
+
+func (w *worker) readLineCtx(ctx context.Context) ([]byte, error) {
 	select {
-	case r := <-ch:
+	case r, ok := <-w.lines:
+		if !ok {
+			w.dead.Store(true)
+			return nil, io.EOF
+		}
 		if r.err != nil {
 			w.dead.Store(true)
 		}

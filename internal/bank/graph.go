@@ -37,10 +37,12 @@ func (s *Store) expandNeighbors(ctx context.Context, cands map[string]*candidate
 	for _, p := range seeds {
 		seedSet[p] = true
 	}
+	seen := make(map[neighborEdge]bool, len(edges))
 	for _, e := range edges {
-		if seedSet[e.doc] {
+		if seedSet[e.doc] || seen[e] {
 			continue
 		}
+		seen[e] = true
 		c := get(cands, e.doc)
 		c.neighbor++
 		c.hit.MatchedLinks = append(c.hit.MatchedLinks, memo.LinkRef{
@@ -75,44 +77,198 @@ func topSeeds(cands map[string]*candidate, lex []string) []string {
 	return seeds
 }
 
-// queryNeighborEdges finds notes linked to or from seeds via wikilinks (kind='note') or shared pkg/file/sym refs.
-// Separate equality branches hit docs_note_name/docs_note_path partial indexes instead of scanning archive records.
+// queryNeighborEdges finds notes linked to or from seeds via wikilinks (kind='note') or shared pkg/file/sym refs
+// using direct indexed lookups (no 7-way UNION or CROSS JOIN self-join).
 func (s *Store) queryNeighborEdges(ctx context.Context, seeds []string) ([]neighborEdge, error) {
-	m := marks(len(seeds))
-	args := make([]any, 0, len(seeds)*7)
-	for range 7 {
-		for _, p := range seeds {
-			args = append(args, p)
+	seedSet := make(map[string]bool, len(seeds))
+	for _, p := range seeds {
+		seedSet[p] = true
+	}
+	outNotes, codeTargets, err := s.loadSeedLinks(ctx, seeds)
+	if err != nil {
+		return nil, err
+	}
+	seedTargets, nameByTarget, err := s.loadSeedTargets(ctx, seeds)
+	if err != nil {
+		return nil, err
+	}
+	var out []neighborEdge
+	if len(outNotes) > 0 {
+		edges, err := s.queryOutgoingNotes(ctx, outNotes, seedSet)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, edges...)
+	}
+	if len(seedTargets) > 0 {
+		edges, err := s.queryIncomingNotes(ctx, seedTargets, nameByTarget, seedSet)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, edges...)
+	}
+	if len(codeTargets) > 0 {
+		edges, err := s.queryCoCitedCode(ctx, codeTargets, seedSet)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, edges...)
+	}
+	return out, nil
+}
+
+type codeTarget struct {
+	kind, target string
+}
+
+func (s *Store) loadSeedLinks(ctx context.Context, seeds []string) (map[string][]string, []codeTarget, error) {
+	args := make([]any, len(seeds))
+	for i, p := range seeds {
+		args[i] = p
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT doc, kind, target FROM links WHERE doc IN (`+marks(len(seeds))+`)`, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("bank: seed links: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	outNotes := map[string][]string{}
+	seenCode := map[codeTarget]bool{}
+	var code []codeTarget
+	for rows.Next() {
+		var doc, kind, target string
+		if err := rows.Scan(&doc, &kind, &target); err != nil {
+			return nil, nil, err
+		}
+		switch kind {
+		case "note":
+			outNotes[target] = append(outNotes[target], doc)
+		case "pkg", "file", "sym":
+			ct := codeTarget{kind: kind, target: target}
+			if !seenCode[ct] {
+				seenCode[ct] = true
+				code = append(code, ct)
+			}
 		}
 	}
-	query := `
-		SELECT d.path, 'note', l.doc FROM links l JOIN docs d ON d.kind = 'note' AND d.path = l.target
-		 WHERE l.kind = 'note' AND d.path NOT LIKE 'archive/%' AND l.doc IN (` + m + `)
-		UNION
-		SELECT d.path, 'note', l.doc FROM links l JOIN docs d ON d.kind = 'note' AND d.name = l.target
-		 WHERE l.kind = 'note' AND d.path NOT LIKE 'archive/%' AND l.doc IN (` + m + `)
-		UNION
-		SELECT d.path, 'note', l.doc FROM links l JOIN docs d ON d.kind = 'note' AND d.path = l.target || '.md'
-		 WHERE l.kind = 'note' AND d.path NOT LIKE 'archive/%' AND l.doc IN (` + m + `)
-		UNION
-		SELECT l.doc, 'note', sd.name FROM docs sd JOIN links l ON l.kind = 'note' AND l.target = sd.name
-		  JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' AND ld.path NOT LIKE 'archive/%' WHERE sd.path IN (` + m + `)
-		UNION
-		SELECT l.doc, 'note', sd.name FROM docs sd JOIN links l ON l.kind = 'note' AND l.target = sd.path
-		  JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' AND ld.path NOT LIKE 'archive/%' WHERE sd.path IN (` + m + `)
-		UNION
-		SELECT l.doc, 'note', sd.name FROM docs sd JOIN links l ON l.kind = 'note' AND l.target = substr(sd.path, 1, length(sd.path)-3)
-		  JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' AND ld.path NOT LIKE 'archive/%' WHERE sd.path IN (` + m + `)
-		UNION
-		SELECT l2.doc, l2.kind, l2.target
-		  FROM links l1
-		  CROSS JOIN links l2 ON l2.kind = l1.kind AND l2.target = l1.target AND l2.doc <> l1.doc
-		  JOIN docs ld2 ON ld2.path = l2.doc AND ld2.kind = 'note' AND ld2.path NOT LIKE 'archive/%'
-		 WHERE l1.doc IN (` + m + `) AND l1.kind IN ('pkg', 'file', 'sym')
-		LIMIT 64`
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	return outNotes, code, rows.Err()
+}
+
+func (s *Store) loadSeedTargets(ctx context.Context, seeds []string) ([]string, map[string]string, error) {
+	args := make([]any, len(seeds))
+	for i, p := range seeds {
+		args[i] = p
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT path, name FROM docs WHERE path IN (`+marks(len(seeds))+`)`, args...)
 	if err != nil {
-		return nil, fmt.Errorf("bank: neighbor recall: %w", err)
+		return nil, nil, fmt.Errorf("bank: seed names: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	nameByTarget := make(map[string]string, len(seeds)*3)
+	var targets []string
+	add := func(t, name string) {
+		if t != "" && nameByTarget[t] == "" {
+			nameByTarget[t] = name
+			targets = append(targets, t)
+		}
+	}
+	for rows.Next() {
+		var p, name string
+		if err := rows.Scan(&p, &name); err != nil {
+			return nil, nil, err
+		}
+		add(name, name)
+		add(p, name)
+		add(strings.TrimSuffix(p, ".md"), name)
+	}
+	return targets, nameByTarget, rows.Err()
+}
+
+func (s *Store) queryOutgoingNotes(ctx context.Context, outNotes map[string][]string, seedSet map[string]bool) ([]neighborEdge, error) {
+	names := make([]string, 0, len(outNotes))
+	paths := make([]string, 0, len(outNotes)*2)
+	for t := range outNotes {
+		names = append(names, t)
+		paths = append(paths, t)
+		if !strings.HasSuffix(t, ".md") {
+			paths = append(paths, t+".md")
+		}
+	}
+	args := make([]any, 0, len(names)+len(paths))
+	for _, n := range names {
+		args = append(args, n)
+	}
+	for _, p := range paths {
+		args = append(args, p)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT path, name FROM docs
+		WHERE kind = 'note' AND path NOT LIKE 'archive/%'
+		  AND (name IN (`+marks(len(names))+`) OR path IN (`+marks(len(paths))+`))`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("bank: outgoing neighbors: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []neighborEdge
+	for rows.Next() {
+		var p, name string
+		if err := rows.Scan(&p, &name); err != nil {
+			return nil, err
+		}
+		if seedSet[p] {
+			continue
+		}
+		for _, key := range []string{name, p, strings.TrimSuffix(p, ".md")} {
+			for _, src := range outNotes[key] {
+				out = append(out, neighborEdge{doc: p, kind: "note", target: src})
+			}
+		}
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) queryIncomingNotes(ctx context.Context, targets []string, nameByTarget map[string]string, seedSet map[string]bool) ([]neighborEdge, error) {
+	args := make([]any, 0, len(targets)+len(seedSet))
+	for _, t := range targets {
+		args = append(args, t)
+	}
+	for p := range seedSet {
+		args = append(args, p)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT l.doc, l.target FROM links l
+		JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' AND ld.path NOT LIKE 'archive/%'
+		WHERE l.kind = 'note' AND l.target IN (`+marks(len(targets))+`)
+		  AND l.doc NOT IN (`+marks(len(seedSet))+`)
+		ORDER BY l.doc LIMIT 32`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("bank: incoming neighbors: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []neighborEdge
+	for rows.Next() {
+		var doc, target string
+		if err := rows.Scan(&doc, &target); err != nil {
+			return nil, err
+		}
+		out = append(out, neighborEdge{doc: doc, kind: "note", target: nameByTarget[target]})
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) queryCoCitedCode(ctx context.Context, code []codeTarget, seedSet map[string]bool) ([]neighborEdge, error) {
+	clauses := make([]string, len(code))
+	args := make([]any, 0, len(code)*2+len(seedSet))
+	for i, ct := range code {
+		clauses[i] = "(l.kind = ? AND l.target = ?)"
+		args = append(args, ct.kind, ct.target)
+	}
+	for p := range seedSet {
+		args = append(args, p)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT l.doc, l.kind, l.target FROM links l
+		JOIN docs ld ON ld.path = l.doc AND ld.kind = 'note' AND ld.path NOT LIKE 'archive/%'
+		WHERE (`+strings.Join(clauses, " OR ")+`) AND l.doc NOT IN (`+marks(len(seedSet))+`)
+		ORDER BY l.doc LIMIT 32`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("bank: co-cited neighbors: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out []neighborEdge
@@ -133,17 +289,16 @@ func (s *Store) loadNoteGraph(ctx context.Context) (map[string][]string, error) 
 		  JOIN docs src ON src.path = l.doc AND src.kind = 'note' AND src.path NOT LIKE 'archive/%'
 		  JOIN docs d ON d.kind = 'note' AND d.path = l.target AND d.path NOT LIKE 'archive/%'
 		 WHERE l.kind = 'note' AND l.doc <> d.path
-		UNION
+		UNION ALL
 		SELECT l.doc, d.name FROM links l
 		  JOIN docs src ON src.path = l.doc AND src.kind = 'note' AND src.path NOT LIKE 'archive/%'
 		  JOIN docs d ON d.kind = 'note' AND d.name = l.target AND d.path NOT LIKE 'archive/%'
 		 WHERE l.kind = 'note' AND l.doc <> d.path
-		UNION
+		UNION ALL
 		SELECT l.doc, d.name FROM links l
 		  JOIN docs src ON src.path = l.doc AND src.kind = 'note' AND src.path NOT LIKE 'archive/%'
 		  JOIN docs d ON d.kind = 'note' AND d.path = l.target || '.md' AND d.path NOT LIKE 'archive/%'
-		 WHERE l.kind = 'note' AND l.doc <> d.path
-		 ORDER BY 1, 2`)
+		 WHERE l.kind = 'note' AND l.doc <> d.path`)
 	if err != nil {
 		return nil, fmt.Errorf("bank: read index links: %w", err)
 	}
@@ -154,8 +309,14 @@ func (s *Store) loadNoteGraph(ctx context.Context) (map[string][]string, error) 
 		if err := rows.Scan(&doc, &name); err != nil {
 			return nil, err
 		}
-		if len(out[doc]) < indexLinksCap && name != strings.TrimSuffix(path.Base(doc), ".md") {
+		if name != strings.TrimSuffix(path.Base(doc), ".md") && !slices.Contains(out[doc], name) {
 			out[doc] = append(out[doc], name)
+		}
+	}
+	for doc, names := range out {
+		slices.Sort(names)
+		if len(names) > indexLinksCap {
+			out[doc] = names[:indexLinksCap]
 		}
 	}
 	return out, rows.Err()

@@ -26,12 +26,25 @@ func (s *Store) Apply(ctx context.Context, b memo.Batch, maxIndexRows int) (memo
 		return b, err
 	}
 	defer release()
+	var fullReindex bool
+	var touched []string
 	for _, op := range b.Ops {
-		if err := s.applyOp(op); err != nil {
+		rel, err := s.applyOp(op)
+		if err != nil {
 			return b, err
 		}
+		if op.Kind == memo.OpReindex {
+			fullReindex = true
+		} else if rel != "" {
+			touched = append(touched, rel)
+		}
 	}
-	stats, err := s.reindexHeld(ctx)
+	var stats ReindexStats
+	if fullReindex {
+		stats, err = s.reindexHeld(ctx)
+	} else {
+		stats, err = s.syncPathsHeld(ctx, touched)
+	}
 	if err != nil {
 		return b, err
 	}
@@ -45,8 +58,8 @@ func (s *Store) Apply(ctx context.Context, b memo.Batch, maxIndexRows int) (memo
 	return b, nil
 }
 
-// applyOp performs one file change inside the notes directory.
-func (s *Store) applyOp(op memo.Op) error {
+// applyOp performs one file change inside the notes directory and returns the touched relative path.
+func (s *Store) applyOp(op memo.Op) (string, error) {
 	rel := op.Path
 	if rel == "" && op.Note != nil {
 		rel = op.Note.Path
@@ -55,27 +68,27 @@ func (s *Store) applyOp(op memo.Op) error {
 		rel = op.Entry.Path
 	}
 	if op.Kind == memo.OpReindex {
-		return nil
+		return "", nil
 	}
 	target := filepath.Join(s.dir, filepath.FromSlash(rel))
 	if in, err := fsx.Within(s.dir, target); rel == "" || err != nil || !in || !strings.HasSuffix(rel, ".md") {
-		return fmt.Errorf("bank: %s %q: the path must be a .md file inside the notes directory", op.Kind, rel)
+		return "", fmt.Errorf("bank: %s %q: the path must be a .md file inside the notes directory", op.Kind, rel)
 	}
 	switch {
 	case op.Kind == memo.OpUpsert && op.Note != nil:
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return fmt.Errorf("bank: %w", err)
+			return "", fmt.Errorf("bank: %w", err)
 		}
-		return fsx.WriteAtomic(target, []byte(RenderNote(*op.Note)), 0o644)
+		return filepath.ToSlash(rel), fsx.WriteAtomic(target, []byte(RenderNote(*op.Note)), 0o644)
 	case op.Kind == memo.OpAppend && op.Entry != nil:
-		return appendEntry(target, *op.Entry)
+		return filepath.ToSlash(rel), appendEntry(target, *op.Entry)
 	case op.Kind == memo.OpDelete:
 		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("bank: delete %s: %w", rel, err)
+			return "", fmt.Errorf("bank: delete %s: %w", rel, err)
 		}
-		return nil
+		return filepath.ToSlash(rel), nil
 	}
-	return fmt.Errorf("bank: %s on %q is not something Apply runs", op.Kind, rel)
+	return "", fmt.Errorf("bank: %s on %q is not something Apply runs", op.Kind, rel)
 }
 
 // appendEntry adds an entry to the end of a bank file: a titled entry as a section, an untitled one as a bullet.

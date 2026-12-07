@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/memo"
@@ -25,11 +26,9 @@ const (
 	maxEmbedRespBytes    = 8 << 20
 )
 
-// NewEmbedder constructs an embedding service for cfg (dummy, openai-compatible, or ollama).
+// NewEmbedder constructs an embedding service for cfg (dummy, openai-compatible/qwen/jev/magnitude, or ollama).
+// Passing dims <= 0 lets HTTP embedders infer vector dimensions from the first response instead of hardcoding 1536.
 func NewEmbedder(cfg memo.EmbeddingConfig, dims int) (memo.Embedder, error) {
-	if dims <= 0 {
-		dims = 1536
-	}
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = 30 * time.Second
@@ -40,8 +39,11 @@ func NewEmbedder(cfg memo.EmbeddingConfig, dims int) (memo.Embedder, error) {
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.Provider)) {
 	case "", "dummy", "local":
+		if dims <= 0 {
+			dims = 1536
+		}
 		return dummyEmbedder{dims: dims}, nil
-	case "openai", "openai-compatible", "databricks", "magnitude":
+	case "openai", "openai-compatible", "databricks", "magnitude", "qwen", "jev", "llama.cpp":
 		return newOpenAIEmbedder(cfg, dims, batch, timeout), nil
 	case "ollama":
 		return newOllamaEmbedder(cfg, dims, timeout), nil
@@ -115,7 +117,7 @@ type openAIEmbedder struct {
 	endpoint string
 	model    string
 	apiKey   string
-	dims     int
+	dims     atomic.Int64
 	batch    int
 }
 
@@ -136,17 +138,25 @@ func newOpenAIEmbedder(cfg memo.EmbeddingConfig, dims, batch int, timeout time.D
 	if model == "" {
 		model = "text-embedding-3-small"
 	}
-	return &openAIEmbedder{
+	e := &openAIEmbedder{
 		client:   httpx.NewClient(httpx.Options{Timeout: timeout}),
 		endpoint: endpoint,
 		model:    model,
 		apiKey:   key,
-		dims:     dims,
 		batch:    batch,
 	}
+	if dims > 0 {
+		e.dims.Store(int64(dims))
+	}
+	return e
 }
 
-func (e *openAIEmbedder) Dimensions() int { return e.dims }
+func (e *openAIEmbedder) Dimensions() int {
+	if d := int(e.dims.Load()); d > 0 {
+		return d
+	}
+	return 1536
+}
 
 func (e *openAIEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
 	vecs, err := e.EmbedBatch(ctx, []string{text})
@@ -197,7 +207,11 @@ func (e *openAIEmbedder) requestBatch(ctx context.Context, texts []string) ([][]
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("dbsqlx: embed status %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
-	return decodeOpenAIEmbeddings(raw, len(texts))
+	vecs, err := decodeOpenAIEmbeddings(raw, len(texts))
+	if err == nil && len(vecs) > 0 && len(vecs[0]) > 0 {
+		e.dims.CompareAndSwap(0, int64(len(vecs[0])))
+	}
+	return vecs, err
 }
 
 func decodeOpenAIEmbeddings(raw []byte, want int) ([][]float32, error) {
@@ -228,7 +242,7 @@ type ollamaEmbedder struct {
 	client   *http.Client
 	endpoint string
 	model    string
-	dims     int
+	dims     atomic.Int64
 }
 
 func newOllamaEmbedder(cfg memo.EmbeddingConfig, dims int, timeout time.Duration) *ollamaEmbedder {
@@ -244,15 +258,23 @@ func newOllamaEmbedder(cfg memo.EmbeddingConfig, dims int, timeout time.Duration
 	if model == "" {
 		model = "nomic-embed-text"
 	}
-	return &ollamaEmbedder{
+	e := &ollamaEmbedder{
 		client:   httpx.NewClient(httpx.Options{Timeout: timeout}),
 		endpoint: endpoint,
 		model:    model,
-		dims:     dims,
 	}
+	if dims > 0 {
+		e.dims.Store(int64(dims))
+	}
+	return e
 }
 
-func (e *ollamaEmbedder) Dimensions() int { return e.dims }
+func (e *ollamaEmbedder) Dimensions() int {
+	if d := int(e.dims.Load()); d > 0 {
+		return d
+	}
+	return 1536
+}
 
 func (e *ollamaEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
 	payload, err := json.Marshal(map[string]any{"model": e.model, "prompt": text})
@@ -285,6 +307,7 @@ func (e *ollamaEmbedder) Embed(ctx context.Context, text string) ([]float32, err
 	if len(out.Embedding) == 0 {
 		return nil, errors.New("dbsqlx: ollama returned empty embedding")
 	}
+	e.dims.CompareAndSwap(0, int64(len(out.Embedding)))
 	return out.Embedding, nil
 }
 

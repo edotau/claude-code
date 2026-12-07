@@ -15,6 +15,7 @@ import (
 const (
 	sectionColumns  = `s.id,s.source,s.heading,s.title,s.body,s.paths,s.scope`
 	maxLexicalTerms = 16
+	lexicalRowLimit = 40
 )
 
 func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
@@ -33,12 +34,12 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 	candidates := map[SectionID]Hit{}
 	// PreToolUse drops lexical-only hits and triggers ignore lexical rank, so skip FTS on path/trigger-only tool calls.
 	if runLexical(req, paths) {
-		if err := lexical(ctx, idx.db, req, candidates); err != nil {
+		if err := lexical(ctx, idx.db, req, len(paths) > 0, candidates); err != nil {
 			return result, err
 		}
 	}
 	if len(paths) > 0 || len(triggers) > 0 {
-		if err := scoped(ctx, idx.db, paths, triggers, candidates); err != nil {
+		if err := scoped(ctx, idx.db, paths, triggers, req.Exclude, candidates); err != nil {
 			return result, err
 		}
 	}
@@ -67,7 +68,7 @@ func lexicalTerms(req Request) []string {
 	return textx.Keywords(req.Text, maxLexicalTerms)
 }
 
-func lexical(ctx context.Context, db *sql.DB, req Request, candidates map[SectionID]Hit) error {
+func lexical(ctx context.Context, db *sql.DB, req Request, needPaths bool, candidates map[SectionID]Hit) error {
 	terms := lexicalTerms(req)
 	if len(terms) == 0 {
 		return nil
@@ -78,19 +79,30 @@ func lexical(ctx context.Context, db *sql.DB, req Request, candidates map[Sectio
 	}
 	query := `SELECT ` + sectionColumns + `, -bm25(instruction_fts,8.0,1.0)
 		FROM instruction_fts JOIN instruction_sections s ON s.num=instruction_fts.rowid
-		WHERE instruction_fts MATCH ?`
-	rows, err := db.QueryContext(ctx, query, strings.Join(quoted, " OR "))
+		WHERE instruction_fts MATCH ?
+		ORDER BY bm25(instruction_fts,8.0,1.0) LIMIT ?`
+	rows, err := db.QueryContext(ctx, query, strings.Join(quoted, " OR "), lexicalRowLimit)
 	if err != nil {
 		return err
 	}
-	return collect(rows, candidates, true)
+	return collect(rows, candidates, true, needPaths)
 }
 
-func scoped(ctx context.Context, db *sql.DB, paths []string, triggers map[SectionID]int, candidates map[SectionID]Hit) error {
+func scoped(ctx context.Context, db *sql.DB, paths []string, triggers map[SectionID]int, exclude []SectionID, candidates map[SectionID]Hit) error {
 	var clauses []string
 	var args []any
 	if len(paths) > 0 {
-		clauses = append(clauses, `s.paths <> '[]'`)
+		sources, err := matchedSources(ctx, db, paths)
+		if err != nil {
+			return err
+		}
+		if len(sources) > 0 {
+			marks := strings.TrimSuffix(strings.Repeat("?,", len(sources)), ",")
+			clauses = append(clauses, `s.source IN (`+marks+`)`)
+			for _, src := range sources {
+				args = append(args, src)
+			}
+		}
 	}
 	if len(triggers) > 0 {
 		ids := make([]SectionID, 0, len(triggers))
@@ -107,14 +119,51 @@ func scoped(ctx context.Context, db *sql.DB, paths []string, triggers map[Sectio
 	if len(clauses) == 0 {
 		return nil
 	}
-	rows, err := db.QueryContext(ctx, `SELECT `+sectionColumns+`, 0.0 FROM instruction_sections s WHERE `+strings.Join(clauses, " OR "), args...)
+	where := "(" + strings.Join(clauses, " OR ") + ")"
+	if len(exclude) > 0 && len(exclude) <= 128 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(exclude)), ",")
+		where += ` AND s.id NOT IN (` + marks + `)`
+		for _, id := range exclude {
+			args = append(args, string(id))
+		}
+	}
+	rows, err := db.QueryContext(ctx, `SELECT `+sectionColumns+`, 0.0 FROM instruction_sections s WHERE `+where, args...)
 	if err != nil {
 		return err
 	}
-	return collect(rows, candidates, false)
+	return collect(rows, candidates, false, len(paths) > 0)
 }
 
-func collect(rows *sql.Rows, candidates map[SectionID]Hit, lexical bool) (err error) {
+// matchedSources filters path-scoped files by glob before loading section bodies on PreToolUse.
+func matchedSources(ctx context.Context, db *sql.DB, paths []string) (out []string, err error) {
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT source, paths FROM instruction_sections WHERE paths <> '[]'`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	seen := map[string]bool{}
+	for rows.Next() {
+		var src, raw string
+		if err := rows.Scan(&src, &raw); err != nil {
+			return nil, err
+		}
+		if seen[src] {
+			continue
+		}
+		var globs []string
+		if err := json.Unmarshal([]byte(raw), &globs); err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(paths, func(p string) bool { return anyGlob(globs, p) }) {
+			seen[src] = true
+			out = append(out, src)
+		}
+	}
+	slices.Sort(out)
+	return out, rows.Err()
+}
+
+func collect(rows *sql.Rows, candidates map[SectionID]Hit, lexical, needPaths bool) (err error) {
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	for rows.Next() {
 		var hit Hit
@@ -123,7 +172,7 @@ func collect(rows *sql.Rows, candidates map[SectionID]Hit, lexical bool) (err er
 		if err := rows.Scan(&s.ID, &s.Source, &s.Heading, &s.Title, &s.Body, &paths, &s.Scope, &hit.Score); err != nil {
 			return err
 		}
-		if paths != "" && paths != "[]" {
+		if needPaths && paths != "" && paths != "[]" {
 			if err := json.Unmarshal([]byte(paths), &s.Paths); err != nil {
 				return err
 			}

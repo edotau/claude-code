@@ -61,6 +61,13 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 		return res, err
 	}
 	cands, lex := mergeRecallSignals(lexRows, linkRows, scopeRows, len(terms) == 0)
+	if weights.Semantic > 0 {
+		for _, p := range req.SemanticHits {
+			if p != "" {
+				get(cands, p)
+			}
+		}
+	}
 	if weights.Graph > 0 && len(cands) > 0 {
 		if err := s.expandNeighbors(ctx, cands, lex); err != nil {
 			return res, err
@@ -73,7 +80,7 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 	if dropped > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d notes with stale code citations left out", dropped))
 	}
-	res.Hits = fuse(cands, lex, weights)
+	res.Hits = fuse(cands, lex, req.SemanticHits, weights)
 	applyRecallBudget(&res, req)
 	return res, nil
 }
@@ -349,18 +356,8 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 	if len(cands) == 0 {
 		return 0, nil
 	}
-	args := make([]any, 0, len(cands)+3)
-	args = append(args, req.Repo, req.Repo, req.Project)
-	for p := range cands {
-		args = append(args, p)
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.name, d.description, d.type, d.mod_ns,
-		EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
-		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
-		  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
-		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
-		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'project' AND scope_val = ?)
-		FROM docs d WHERE d.kind = 'note' AND d.path IN (`+marks(len(cands))+`)`, args...)
+	query, args := finishQuery(req, cands, boostScope)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("bank: read recalled notes: %w", err)
 	}
@@ -394,6 +391,34 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 	return stale, rows.Err()
 }
 
+func finishQuery(req memo.RecallRequest, cands map[string]*candidate, boostScope bool) (string, []any) {
+	if !boostScope {
+		args := make([]any, 0, len(cands)+1)
+		args = append(args, req.Repo)
+		for p := range cands {
+			args = append(args, p)
+		}
+		return `SELECT d.path, d.name, d.description, d.type, d.mod_ns,
+			EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
+			EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
+			  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
+			0, 0
+			FROM docs d WHERE d.kind = 'note' AND d.path IN (` + marks(len(cands)) + `)`, args
+	}
+	args := make([]any, 0, len(cands)+3)
+	args = append(args, req.Repo, req.Repo, req.Project)
+	for p := range cands {
+		args = append(args, p)
+	}
+	return `SELECT d.path, d.name, d.description, d.type, d.mod_ns,
+		EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
+		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
+		  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
+		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
+		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'project' AND scope_val = ?)
+		FROM docs d WHERE d.kind = 'note' AND d.path IN (` + marks(len(cands)) + `)`, args
+}
+
 func scopeBoost(req memo.RecallRequest, matchRepo, matchProj bool) int {
 	n := 0
 	if req.Repo != "" && matchRepo {
@@ -405,8 +430,8 @@ func scopeBoost(req memo.RecallRequest, matchRepo, matchProj bool) int {
 	return n
 }
 
-// fuse turns the four rankings into one weighted RRF score per note and returns the hits best first.
-func fuse(cands map[string]*candidate, lex []string, w memo.RecallWeights) []memo.RecallHit {
+// fuse turns the recall rankings into one weighted RRF score per note and returns the hits best first.
+func fuse(cands map[string]*candidate, lex, sem []string, w memo.RecallWeights) []memo.RecallHit {
 	now := time.Now()
 	all := make([]*candidate, 0, len(cands))
 	for _, c := range cands {
@@ -428,6 +453,13 @@ func fuse(cands map[string]*candidate, lex []string, w memo.RecallWeights) []mem
 			c.hit.LexScore = w.Lex / (rrfK + float64(i+1))
 		}
 	}
+	if w.Semantic > 0 {
+		for i, p := range sem {
+			if c := cands[p]; c != nil && c.hit.SemanticScore == 0 {
+				c.hit.SemanticScore = w.Semantic / (rrfK + float64(i+1))
+			}
+		}
+	}
 	rank(func(a, b *candidate) bool { return a.graph > b.graph }, func(c *candidate) bool { return c.graph > 0 },
 		func(c *candidate, v float64) { c.hit.GraphScore = w.Graph * v })
 	rank(func(a, b *candidate) bool { return a.neighbor > b.neighbor }, func(c *candidate) bool { return c.neighbor > 0 },
@@ -438,7 +470,8 @@ func fuse(cands map[string]*candidate, lex []string, w memo.RecallWeights) []mem
 		func(c *candidate, v float64) { c.hit.RecencyScore = w.Recency * v * recencyDecay(c.modNS, now) })
 	hits := make([]memo.RecallHit, 0, len(all))
 	for _, c := range all {
-		c.hit.Score = (c.hit.LexScore + c.hit.GraphScore + c.hit.ScopeScore + c.hit.RecencyScore) * typeScale(c.typ)
+		sum := c.hit.LexScore + c.hit.GraphScore + c.hit.ScopeScore + c.hit.SemanticScore + c.hit.RecencyScore
+		c.hit.Score = sum * typeScale(c.typ)
 		hits = append(hits, c.hit)
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })

@@ -87,15 +87,17 @@ func (l *leaf[In, Out]) launch(parent context.Context, brief subagents.Brief) (r
 	if h.Before != nil {
 		h.Before(ctx, brief.ID, copyBrief(brief))
 	}
-	defer func() {
-		o := outcome(res, brief.ID)
-		if o.Err != nil && h.Error != nil {
-			h.Error(ctx, brief.ID, *o.Err)
-		}
-		if h.After != nil {
-			h.After(ctx, brief.ID, o)
-		}
-	}()
+	if h.Error != nil || h.After != nil {
+		defer func() {
+			o := outcome(res, brief.ID)
+			if o.Err != nil && h.Error != nil {
+				h.Error(ctx, brief.ID, *o.Err)
+			}
+			if h.After != nil {
+				h.After(ctx, brief.ID, o)
+			}
+		}()
+	}
 	return l.attempt(ctx, brief)
 }
 

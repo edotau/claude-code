@@ -10,11 +10,12 @@ import (
 // RecallWeights tunes the relative contribution of each recall signal.
 // Zero fields fall back to default RRF weights; negative values explicitly disable that signal (0.0).
 type RecallWeights struct {
-	Lex     float64 `json:"lex,omitempty"`
-	Graph   float64 `json:"graph,omitempty"`
-	Scope   float64 `json:"scope,omitempty"`
-	Recency float64 `json:"recency,omitempty"`
-	Session float64 `json:"session,omitempty"`
+	Lex      float64 `json:"lex,omitempty"`
+	Graph    float64 `json:"graph,omitempty"`
+	Scope    float64 `json:"scope,omitempty"`
+	Semantic float64 `json:"semantic,omitempty"`
+	Recency  float64 `json:"recency,omitempty"`
+	Session  float64 `json:"session,omitempty"`
 }
 
 // Effective resolves defaults (0 -> default) and explicit signal disabling (<0 -> 0.0).
@@ -29,11 +30,12 @@ func (w RecallWeights) Effective() RecallWeights {
 		return v
 	}
 	return RecallWeights{
-		Lex:     resolve(w.Lex, 1.0),
-		Graph:   resolve(w.Graph, 1.0),
-		Scope:   resolve(w.Scope, 0.5),
-		Recency: resolve(w.Recency, 0.25),
-		Session: resolve(w.Session, 0.75),
+		Lex:      resolve(w.Lex, 1.0),
+		Graph:    resolve(w.Graph, 1.0),
+		Scope:    resolve(w.Scope, 0.5),
+		Semantic: resolve(w.Semantic, 0.75),
+		Recency:  resolve(w.Recency, 0.25),
+		Session:  resolve(w.Session, 0.75),
 	}
 }
 
@@ -46,6 +48,7 @@ type RecallRequest struct {
 	ActivePaths   []string       `json:"active_paths,omitempty"`
 	ActiveSymbols []graph.NodeID `json:"active_symbols,omitempty"`
 	Keywords      []string       `json:"keywords,omitempty"`
+	SemanticHits  []string       `json:"semantic_hits,omitempty"`
 	Limit         int            `json:"limit,omitempty"`
 	MaxBytes      int            `json:"max_bytes,omitempty"`
 	MaxTokens     int            `json:"max_tokens,omitempty"`
@@ -55,19 +58,20 @@ type RecallRequest struct {
 
 // RecallHit is one ranked memory note or entry returned by a recall query.
 type RecallHit struct {
-	DocID        DocID     `json:"doc_id"`
-	Path         string    `json:"path"`
-	Name         string    `json:"name"`
-	Description  string    `json:"description,omitempty"`
-	Snippet      string    `json:"snippet,omitempty"`
-	Score        float64   `json:"score"`
-	LexScore     float64   `json:"lex_score,omitempty"`
-	GraphScore   float64   `json:"graph_score,omitempty"`
-	ScopeScore   float64   `json:"scope_score,omitempty"`
-	RecencyScore float64   `json:"recency_score,omitempty"`
-	SessionScore float64   `json:"session_score,omitempty"`
-	MatchedLinks []LinkRef `json:"matched_links,omitempty"`
-	Stale        bool      `json:"stale,omitempty"`
+	DocID         DocID     `json:"doc_id"`
+	Path          string    `json:"path"`
+	Name          string    `json:"name"`
+	Description   string    `json:"description,omitempty"`
+	Snippet       string    `json:"snippet,omitempty"`
+	Score         float64   `json:"score"`
+	LexScore      float64   `json:"lex_score,omitempty"`
+	GraphScore    float64   `json:"graph_score,omitempty"`
+	ScopeScore    float64   `json:"scope_score,omitempty"`
+	SemanticScore float64   `json:"semantic_score,omitempty"`
+	RecencyScore  float64   `json:"recency_score,omitempty"`
+	SessionScore  float64   `json:"session_score,omitempty"`
+	MatchedLinks  []LinkRef `json:"matched_links,omitempty"`
+	Stale         bool      `json:"stale,omitempty"`
 }
 
 // GraphHit is one codegraph symbol or package match returned alongside memory notes when recall includes the graph.

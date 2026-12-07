@@ -72,7 +72,13 @@ func PiSessionDir() string { return filepath.Join(paths.StateDir(), "pi", "sessi
 // piModelFacts are the catalog facts that shape Pi's request for one model; the warm pool and a cold run share them.
 func piModelFacts(cat *models.Catalog, id route.ModelID) pi.PoolModelFacts {
 	meta, _ := cat.Lookup(id)
-	return pi.PoolModelFacts{Thinking: meta.Thinking, MinEffort: meta.MinEffort, NoStore: meta.NoStore}
+	return pi.PoolModelFacts{
+		Thinking:      meta.Thinking,
+		MinEffort:     meta.MinEffort,
+		NoStore:       meta.NoStore,
+		ContextWindow: meta.ContextWindow,
+		MaxTokens:     meta.MaxOutput,
+	}
 }
 
 // ColdPiFacts reads the catalog once, and only when a cold Pi run asks for a model's facts.
