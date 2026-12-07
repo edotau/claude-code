@@ -15,6 +15,7 @@ type Lease struct {
 	Slot     string         `json:"slot"`     // the warm server's tag; empty for a cold per-run server
 	Holder   Holder         `json:"holder"`   // the leasing process; its exit frees the lease
 	Status   LeaseStatus    `json:"status"`
+	Path     LeasePath      `json:"path,omitempty"` // leased on a warm server, or cold after a warm miss
 }
 
 // LeaseRequest asks for a guarded server session for one run.

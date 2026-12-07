@@ -153,6 +153,18 @@ func (s LeaseStatus) IsValid() bool {
 	return s == LeaseLeased || s == LeaseReleased || s == LeaseDropped || s == LeaseOrphaned
 }
 
+// LeasePath says which server a lease sits on: a warm pooled one or a cold per-run one.
+type LeasePath string
+
+// Lease paths.
+const (
+	PathLeased LeasePath = "leased" // a seat on a warm pooled server
+	PathCold   LeasePath = "cold"   // a per-run server started for this lease
+)
+
+// IsValid reports one of the two values.
+func (p LeasePath) IsValid() bool { return p == PathLeased || p == PathCold }
+
 // TargetKind says where a command or dispatch runs.
 type TargetKind string
 
