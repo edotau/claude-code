@@ -50,7 +50,7 @@ Run order is registration order in `cmd/harness-hook/wire.go`; a module runs onl
 | 2 | `guide` | UserPromptSubmit, PreToolUse, InstructionsLoaded | Adds matched sections; records host-loaded files |
 | 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact | Memory |
 | 4 | `spawn` | SubagentStart, SubagentStop, Stop | Adds dispatch context; reports hand-back format |
-| 5 | `quality` | SessionStart, PostToolUse, PostToolUseFailure, Stop | Plan backlog; lint and plan filing; format at Stop |
+| 5 | `quality` | SessionStart, PostToolUse, PostToolUseFailure, Stop | Plan backlog; immediate format+lint on edit; Stop fallback |
 | 6 | `claims` | PreToolUse, PostToolUse, UserPromptSubmit | Reports file ownership overlaps and queued lanes |
 | 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output through `platform/redact` |
 
@@ -75,24 +75,22 @@ rewrite is likewise given as context only, because an input change voids auto mo
 `quality` (`internal/hooks/quality`) keeps the files a session wrote in `state/quality/<session>.q/`, one row file
 per path, named by a hash of the path (`{"schema":1,"path":...}`, written whole, so a later edit replaces it):
 
-- After a write tool (`event.HookInput.IsWrite`) it reports, in at most 10 lines, `gofmt -l` for a `.go` file and the
-  `mdsmith` findings for a `.md` file under a `.mdsmith.yml`. It never formats after an edit: that would change the
-  file under the next `Edit`.
+- After a write tool (`event.HookInput.IsWrite`) it runs `analyze.PolishFiles` (1.5 s budget): built-in formatting for
+  `.go` (`go/format`) and `.md` (`mdsmith` under `.mdsmith.yml`), plus opportunistic formatting when installed for
+  `.py` (`ruff`/`black`), `.sh`/`.bash` (`shfmt`), `.rs` (`rustfmt`), and config-gated `.ts`/`.js`/`.css`/`.html`
+  (`biome`/`prettier`) and `.toml` (`taplo`). It then reports up to 10 repo lint findings (Go quality caps, `bash -n`,
+  `json.Valid`, `mdsmith`, `ruff`). Any file locked or past the 1.5 s budget is queued in `state/quality/<session>.q/`.
 - The same pass reports plan filing: a draft saved under the drafts directory, a misnamed plan, an index row with no
   file, and a finished plan it moved to the archive (`plans.go`; the one module that reports on a file after an edit).
-- At `Stop` (deadline 10 s, formatters end 3 s earlier) it claims each row by renaming it to `.taken-<pid>`, runs
-  `gofmt -w` or `mdsmith fix` once per path that still exists, removes the settled rows and names the files whose
-  bytes changed in a `systemMessage`. A file the session did not write is not touched; a row the deadline cut off or
-  whose file cannot be read goes back for the next `Stop`, and a formatter's own failure is shown once. A claim older
-  than 60 s is adopted, with the row written since; a row that cannot be decoded stays and is reported; an old
-  `<session>.files` list is moved in. Each file is formatted under a non-waiting lock on the file itself
-  (`fsx.TryLock`), so two `Stop`s never format one file at once: the one that finds it locked leaves the row.
+- At `Stop` (deadline 10 s, formatters end 3 s earlier) it claims any queued rows by renaming each to `.taken-<pid>`,
+  runs `analyze.FormatFiles` once per existing path, removes settled rows, and reports changed files in a
+  `systemMessage`. Locked or deadline-cut rows stay queued for the next `Stop`; stale claims (> 60 s) are adopted.
 - At `SessionStart` it archives every plan whose tasks are all ticked (`plan.ArchiveCompleted`) and reports the
   backlog (`plan.Backlog`): open tasks and active plans as a `systemMessage`, and the five oldest plans with their
   next open task as context, with the `plan tick` forms that close a task. It reports and never holds a session.
 - On `PostToolUseFailure` of a Bash call whose error starts `Exit code 1` and whose last stage is `grep`, `rg` or
   `git grep`, it adds the note that exit 1 means no match.
-- A missing `gofmt` or `mdsmith` is reported once per session and changes nothing.
+- Missing external formatters/linters are silent no-ops (`mdsmith` absence is reported once per session).
 - A note in the memory bank is neither linted nor formatted: it uses wikilinks and `remember` keeps it.
 
 ## How results combine (`internal/hooks/engine`)

@@ -66,14 +66,12 @@ Every request that reaches dispatch runs these four in order. Go computes what i
 | Plan waves | plan task lines (`claude-code plan ready <plan>`) | steps are known up front |
 | Typed workflow | `SKILL.md` stages or `internal/flow/workflow` | `Sequential`/`Parallel`/`DAG` + `loop:` + `fan_out` |
 
-Use `claude-code agents dispatch [--brief <f>]... [--wave <a,b>]... [--mode fan-out|tournament]
-[--policy fail-fast|collect-all|best-effort] [--min-success N] [--provider-slots databricks=2] [--role <name>]
-[--format text|json|stream]` for typed Go fan-out, multi-wave, quorum, and tournament runs (with automatic roster
-defaults and single-pass consolidation), `claude-code workflow builtins|inspect|run|eval <skill> [--var k=v]
-[--parallel-policy all|fail_fast|best_effort] [--concurrency N] [--format stream --text-only --buffer-size N
---flush-interval D] [--timeout D] [--auto-memory] [--session ID]` (Go builtins: `graph.*`, `lane.*`, `plan.*`,
-`review.*`; tools: `web.*`, `memory.*`, `browser.*`, `analyze.*`; shared `memo.Store` + COW `WorkingMemory`), and
-`claude-code agents tail [-f] [--text-only] [--tools] <id>` for live logs.
+Use `claude-code agents dispatch` (`--brief`, `--wave`, `--mode fan-out|tournament`, `--policy`, `--min-success`,
+`--provider-slots`, `--role`, `--ability code_mode|code_only`, `--format text|json|stream`) for typed Go fan-out,
+multi-wave, quorum, and tournament runs (auto-formatting and linting newly edited files on finish), `claude-code
+workflow builtins|inspect|run|eval <skill>` (Go builtins `graph.*`, `lane.*`, `plan.*`, `review.*`, `web.*`,
+`memory.*`, `browser.*`, `analyze.*`, shared `memo.Store` + COW `WorkingMemory`), and `claude-code agents tail [-f]`
+for live logs.
 
 ## Leaf types
 
@@ -107,34 +105,27 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 
 ### Phase 1: prepare — Handoff contract
 
-Split until files would overlap or one leaf would depend on another's result. Field rules, templates and report
-format: [prompts.md](references/prompts.md) → Handoff contract details.
-
-- **Brief (in) and Report (out):** a cold-start brief with goal, owned paths, context, what is ruled out, the done
-  check and the report format; the report is a `Handback` JSON object ending with an `UNFIXED:` line. Reviewers get
-  the diff and the spec, never the author's own report.
-- **Ownership:** one writer per file, split by directory; leaves stay terminal; shared root files (`go.mod`,
-  `Makefile`, `CLAUDE.md`, `README.md`, `internal/cli/root.go`) stay with the main session.
+- **Brief & Report:** cold-start brief (goal, owned paths, context, exclusions, done check, `Handback` JSON +
+  `UNFIXED:`). Reviewers get only the diff and spec, never the author's report ([prompts.md](references/prompts.md)).
+- **Ownership:** one writer per file, split by directory; leaves stay terminal; root files (`go.mod`, `Makefile`,
+  `CLAUDE.md`, `README.md`, `internal/cli/root.go`) stay with the main session.
 
 ### Phase 2: dispatch — concurrency and owner layer
 
-- **Concurrency & efficiency:** start every part of a ready wave together and refill on each hand-back. A workflow
-  `kind: fan_out` step runs up to `max_parallel` workers (default 5), verifies disjoint `owns`/workdirs before starting,
-  and isolates working memory per slice via COW `SessionForker`. Right-size `--tier`, batch small read-only asks, and
-  prefer `--parallel-policy fail_fast` when one failure invalidates siblings ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency)).
-- **Databricks arm / pool / models:** whenever the prompt names the Databricks arm, Databricks pool, or Databricks
-  models (or for standing subagent fan-out in a first-party session), dispatch via
-  `claude-code agents dispatch --pool databricks` (not bare `Agent` leaves) so every leaf uses a model served on
-  Databricks `/serving-endpoints` (never AI Gateway or first-party pins). Confirm the resolved serving-endpoint model
-  with `claude-code gateway resolve <agent> --pool databricks` and cap workspace fan-out with
-  `--provider-slots databricks=2` when launching wide waves.
+- **Concurrency:** start ready-wave parts together and refill on hand-back. `kind: fan_out` runs up to `max_parallel`
+  (default 5), verifies disjoint `owns`, and forks memory via COW `SessionForker`. Right-size `--tier`, batch read-only
+  asks, and use `--parallel-policy fail_fast` when one failure invalidates siblings
+  ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency)).
+- **Databricks pool:** when the prompt names Databricks (or for standing subagent fan-out in a first-party session),
+  dispatch via `claude-code agents dispatch --pool databricks` so every leaf uses `/serving-endpoints` (never AI
+  Gateway or first-party pins). Confirm with `gateway resolve <agent> --pool databricks`; cap wide waves with
+  `--provider-slots databricks=2`.
 - **One lane per task:** each writing leaf works in its own linked worktree (`rules/workflow-tree.md` → Worktree
   Lanes). Reviewers come from a model family other than the author's: `claude-code review run`.
-- **Owner layer:** a contract (`internal/dispatch/contract`) records the unit, its owned paths, limits and holders;
-  only the owning session closes it, never the dispatch's own hand-back
-  ([lane-orchestrator.md](references/lane-orchestrator.md) → Owner layer).
-- **Coordination:** `claude-code agents claims --add|--ls` records and lists advisory claims; tell a live holder about
-  an overlap with `agents msg @<agent> "<text>" --from <you>`.
+- **Owner layer:** a contract (`internal/dispatch/contract`) records the unit, owned paths, limits, and holders; only
+  the owning session closes it, never the dispatch's hand-back ([lane-orchestrator.md](references/lane-orchestrator.md)).
+- **Coordination:** `claude-code agents claims --add|--ls` manages advisory claims; notify live holders via
+  `agents msg @<agent> "<text>" --from <you>`.
 
 ### Phase 3: integrate & Phase 4: finish
 

@@ -1,4 +1,4 @@
-// Package quality reports lint and plan findings after edits and the plan backlog at session start; formats at Stop.
+// Package quality formats and lints edited files on PostToolUse (queuing busy/slow files for Stop) and checks plans.
 package quality
 
 import (

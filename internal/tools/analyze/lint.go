@@ -185,6 +185,17 @@ func FormatFindingLine(f Finding) string {
 	return fmt.Sprintf("%s %s %s", f.File, f.Rule, f.Message)
 }
 
+// RelPath returns path relative to root when possible, else path unchanged.
+func RelPath(root, path string) string {
+	if root == "" {
+		return path
+	}
+	if rel, err := filepath.Rel(root, path); err == nil {
+		return rel
+	}
+	return path
+}
+
 // LintFiles runs fast report-only per-file repo checks (Go caps, bash -n, JSON, mdsmith, ruff).
 func LintFiles(ctx context.Context, files []string) []Finding {
 	var all []Finding

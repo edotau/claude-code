@@ -3,7 +3,6 @@ package exec
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -36,7 +35,10 @@ func (r *dispatchRun) formatTouched(ctx context.Context, agent route.AgentID, ch
 
 func (r *dispatchRun) emitPolishNotes(res analyze.PolishResult) {
 	if len(res.Format.Formatted) > 0 {
-		rels := relPaths(r.dirtySnap.Root, res.Format.Formatted)
+		rels := make([]string, len(res.Format.Formatted))
+		for i, abs := range res.Format.Formatted {
+			rels[i] = analyze.RelPath(r.dirtySnap.Root, abs)
+		}
 		r.appendEvent(subagents.StreamMsg{
 			Timestamp: time.Now(),
 			Kind:      subagents.StreamStatus,
@@ -48,9 +50,7 @@ func (r *dispatchRun) emitPolishNotes(res analyze.PolishResult) {
 		lines := make([]string, limit)
 		for i := range limit {
 			f := res.Findings[i]
-			if rel, err := filepath.Rel(r.dirtySnap.Root, f.File); err == nil {
-				f.File = rel
-			}
+			f.File = analyze.RelPath(r.dirtySnap.Root, f.File)
 			lines[i] = analyze.FormatFindingLine(f)
 		}
 		r.appendEvent(subagents.StreamMsg{
@@ -59,16 +59,4 @@ func (r *dispatchRun) emitPolishNotes(res analyze.PolishResult) {
 			Text:      fmt.Sprintf("lint (%d): %s", len(res.Findings), strings.Join(lines, "; ")),
 		})
 	}
-}
-
-func relPaths(root string, paths []string) []string {
-	out := make([]string, 0, len(paths))
-	for _, abs := range paths {
-		if rel, err := filepath.Rel(root, abs); err == nil {
-			out = append(out, rel)
-		} else {
-			out = append(out, abs)
-		}
-	}
-	return out
 }

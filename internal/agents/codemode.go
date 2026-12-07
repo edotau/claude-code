@@ -140,16 +140,10 @@ func applyCodemodePolish(ctx context.Context, cwd string, since time.Time, out *
 	defer cancel()
 	polish := analyze.PolishFiles(pctx, touched)
 	for _, abs := range polish.Format.Formatted {
-		if rel, err := filepath.Rel(root, abs); err == nil {
-			out.Formatted = append(out.Formatted, rel)
-		} else {
-			out.Formatted = append(out.Formatted, abs)
-		}
+		out.Formatted = append(out.Formatted, analyze.RelPath(root, abs))
 	}
 	for _, f := range polish.Findings {
-		if rel, err := filepath.Rel(root, f.File); err == nil {
-			f.File = rel
-		}
+		f.File = analyze.RelPath(root, f.File)
 		out.Lint = append(out.Lint, analyze.FormatFindingLine(f))
 		if len(out.Lint) >= 10 {
 			break
@@ -293,9 +287,10 @@ func newCodemodeMCPServer(hub *codemodeHub) *mcp.Server {
 func registerCodemodeRunTool(s *mcp.Server, hub *codemodeHub) {
 	tool := &mcp.Tool{
 		Name: "run_script",
-		Description: "Run a bash, sh, python, javascript, or go script with raw output (CODEMODE=on, no rtk rewrite). " +
-			"Compose upstream MCP tools and session KV via `import codemode` (Python), `require(process.env.CODEMODE_JS)` " +
-			"(Node), or `claude-code agents codemode --call <server>.<tool> '<json>'` / `--store` / `--load` (shell/Go).",
+		Description: "Run a bash, sh, python, javascript, or go script with raw output (CODEMODE=on, no rtk rewrite); " +
+			"edited repo files are auto-formatted and linted. Compose upstream MCP tools and session KV via " +
+			"`import codemode` (`call`/`call_batch`/`store`/`load`), `require(process.env.CODEMODE_JS)` (`call`/`callBatch`), " +
+			"or `claude-code agents codemode --call <server>.<tool> '<json>'` / `--store` / `--load`.",
 	}
 	mcp.AddTool(s, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpRunScriptArgs) (*mcp.CallToolResult, scriptResult, error) {
 		extraEnv, err := hub.bridgeEnv()
