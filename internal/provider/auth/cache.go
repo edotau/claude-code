@@ -27,6 +27,8 @@ type Slot struct {
 	Bind string
 	// SecretName is the sealed vault secret that persists the value; empty keeps the token in memory only.
 	SecretName string
+	// LoginHold is how long the source rests after a failure only a new sign-in can fix; zero uses the usual backoff.
+	LoginHold time.Duration
 }
 
 // Cache holds minted tokens per login in memory and, for slots that name a secret, in the vault.
@@ -125,7 +127,7 @@ func (c *Cache) Do(ctx context.Context, login route.LoginID, slot Slot, mint Min
 		case errors.Is(err, ErrNoCredential) && errors.Is(err, ErrNeedsLogin):
 			c.clearFail(entry, login, slot.Bind) // no sign-in is stored: no source ran, so nothing failed or cools down
 		default:
-			f := entry.fail(login, slot.Bind, err, c.now()) // from the failure, not the start: a slow mint must still wait
+			f := entry.fail(login, slot, err, c.now()) // from the failure, not the start: a slow mint must still wait
 			c.storeFail(login, slot.Bind, f)
 		}
 		return Token{}, err
@@ -186,12 +188,19 @@ func (c *Cache) ForgetLogin(ctx context.Context, login route.LoginID) error {
 	})
 }
 
-// fail remembers err for bind and schedules the next allowed run.
-func (e *cacheEntry) fail(login route.LoginID, bind string, err error, now time.Time) failure {
+// fail remembers err for the slot's bind and schedules the next allowed run.
+func (e *cacheEntry) fail(login route.LoginID, slot Slot, err error, now time.Time) failure {
 	if e.fails == nil {
 		e.fails = map[string]failure{}
 	}
+	bind := slot.Bind
 	count := e.fails[bind].count + 1
+	if slot.LoginHold > 0 && errors.Is(err, ErrNeedsLogin) { // retrying cannot help; a sign-in clears the hold at once
+		e.fails[bind] = failure{err: err, count: count, retryAt: now.Add(slot.LoginHold)}
+		slog.Info("auth: sign-in needed, source rests until one is stored", "login", login, "bind", bindLabel(bind),
+			"rest", slot.LoginHold, "error", failText(err))
+		return e.fails[bind]
+	}
 	wait := backoffStart << min(count-1, 5)
 	wait = min(wait, backoffCap)
 	wait += rand.N(wait/5 + 1)
@@ -244,15 +253,19 @@ func (c *Cache) saveFails(meta failMeta) {
 	}
 }
 
-// remembered answers the bind's failure, taking the vault's copy when it ends later: another process wrote it.
+// remembered answers the bind's failure; with a vault its row decides, so another process's failure or sign-in shows.
 func (c *Cache) remembered(entry *cacheEntry, login route.LoginID, bind string) (failure, bool) {
 	f, ok := entry.fails[bind]
 	if c.vault == nil {
 		return f, ok
 	}
 	row, found := c.loadFails(login).Binds[bindLabel(bind)]
-	if !found || !row.RetryAt.After(f.retryAt) {
-		return f, ok
+	if !found {
+		delete(entry.fails, bind) // cleared elsewhere: a success, or a sign-in's Forget
+		return failure{}, false
+	}
+	if ok && f.retryAt.Equal(row.RetryAt) {
+		return f, true // this process's own failure: keep its wrapped error
 	}
 	f = failure{err: errors.New(row.Error), count: row.Count, retryAt: row.RetryAt}
 	if entry.fails == nil {

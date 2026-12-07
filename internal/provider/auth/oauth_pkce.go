@@ -99,12 +99,15 @@ func (a *Acquirer) LoginPaste(
 	return oauthToken(provider, profile, sealed), nil
 }
 
+// signInRest: a refused refresh token stays refused, so the endpoint is not asked again for this long (or a sign-in).
+const signInRest = time.Hour
+
 // oauth serves the sealed access token while it is valid, else rotates it with the refresh token.
 func (a *Acquirer) oauth(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
 	login := profile.Login()
-	return a.cache.Do(ctx, login, Slot{Bind: "oauth"}, func(ctx context.Context) (Token, error) {
+	return a.cache.Do(ctx, login, Slot{Bind: "oauth", LoginHold: signInRest}, func(ctx context.Context) (Token, error) {
 		sealed, err := a.readOAuth(ctx, profile)
 		if err != nil {
 			return Token{}, err
