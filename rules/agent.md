@@ -76,8 +76,8 @@ the two fields a view needs to place a dispatch under its session and name it.
 
 `mods/` is one Claude Code plugin, `harness-mods` (`mods/.claude-plugin/plugin.json`, `mods/hooks/register.tsx`).
 Each mod is written against the `Host` type of `mods/shared/host.ts` and reads only the CLI's versioned JSON;
-`register.tsx` is the one file that binds `Host` to the engine, and its `MODS` list names the mods it loads
-(`dispatch-spawn` today; a mod joins the list once it is checked live).
+`register.tsx` is the one file that binds `Host` to the engine, and its `MODS` list names the mods it loads:
+`dispatch-spawn`, `agents-chat`, `codemode` and `slash-usage`.
 
 - **Loading:** `claude-code claude --launcher` (the `bin/claude` shim) sets `CLAUDE_CODE_PLUGIN_DIRS` to
   `<config dir>/mods` for an interactive session. A value the caller set is kept, and `-p`/`--print` runs get none;
