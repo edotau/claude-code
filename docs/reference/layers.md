@@ -74,7 +74,7 @@ claude-code graph readme --write
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=b770c8b86171 tree=ca3af517ab52 -->
+<!-- graph:structure:begin rules=b770c8b86171 tree=87a568872daa -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -187,6 +187,7 @@ layers.toml (lowest rank first; [x] = holds code)
 ├── flow  rank 9  orders, stages, gates, plans, lanes, merge train, review loop
 │   └── [x] internal/flow/**
 │       ├── [x] internal/flow/coord/
+│       ├── [x] internal/flow/lane/collect/
 │       ├── [x] internal/flow/lane/gate/
 │       ├── [x] internal/flow/lane/gitx/
 │       ├── [x] internal/flow/lane/manager/
@@ -196,6 +197,7 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/flow/lane/sweep/
 │       ├── [x] internal/flow/lane/train/
 │       ├── [x] internal/flow/order/
+│       ├── [x] internal/flow/pattern/
 │       ├── [x] internal/flow/plan/
 │       ├── [x] internal/flow/review/diff/
 │       ├── [x] internal/flow/review/loop/
@@ -278,7 +280,7 @@ flowchart TB
   L_cli -->|26| L_tools
   L_cli -->|10| L_proxy
   L_cli -->|41| L_provider
-  L_cli -->|3| L_observe
+  L_cli -->|2| L_observe
   L_cli -->|13| L_store
   L_cli -->|71| L_core
   L_cli -->|83| L_platform
@@ -287,7 +289,7 @@ flowchart TB
   L_ops -->|1| L_dispatch
   L_ops -->|14| L_tools
   L_ops -->|30| L_provider
-  L_ops -->|8| L_observe
+  L_ops -->|9| L_observe
   L_ops -->|11| L_store
   L_ops -->|56| L_core
   L_ops -->|54| L_platform
@@ -300,12 +302,12 @@ flowchart TB
   L_flow -->|3| L_provider
   L_flow -->|1| L_observe
   L_flow -->|9| L_store
-  L_flow -->|102| L_core
-  L_flow -->|49| L_platform
+  L_flow -->|126| L_core
+  L_flow -->|50| L_platform
   L_dispatch -->|2| L_proxy
   L_dispatch -->|2| L_provider
   L_dispatch -->|1| L_store
-  L_dispatch -->|62| L_core
+  L_dispatch -->|65| L_core
   L_dispatch -->|14| L_platform
   L_driver -->|65| L_core
   L_driver -->|14| L_platform
@@ -319,8 +321,8 @@ flowchart TB
   L_provider -->|43| L_core
   L_provider -->|13| L_platform
   L_observe -->|1| L_store
-  L_observe -->|20| L_core
-  L_observe -->|9| L_platform
+  L_observe -->|22| L_core
+  L_observe -->|10| L_platform
   L_store -->|8| L_core
   L_store -->|3| L_platform
   L_core -->|1| L_platform

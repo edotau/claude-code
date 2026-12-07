@@ -75,7 +75,7 @@ const briefTemplate = `Goal: {{.goal}}
 {{.}}
 {{end}}`
 
-// Render writes the brief as labelled lines; an empty optional field is left out and a missing required one is an error.
+// Render writes the brief as labelled lines; empty optional fields are omitted and missing required fields error.
 func (b Brief) Render() (string, error) {
 	t, err := template.New("brief").Option("missingkey=error").Parse(briefTemplate)
 	if err != nil {

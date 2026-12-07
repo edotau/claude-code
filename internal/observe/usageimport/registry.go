@@ -51,12 +51,13 @@ func SyncAll(
 	if norms == nil {
 		norms = DefaultNormalizers()
 	}
+	sessions := LoadSessionIndex("")
 	var stats SyncStats
 	for _, norm := range norms {
 		if norm == nil {
 			continue
 		}
-		if err := syncNormalizer(ctx, norm, getCursor, save, &stats); err != nil {
+		if err := syncNormalizer(ctx, norm, sessions, getCursor, save, &stats); err != nil {
 			return stats, err
 		}
 	}
@@ -66,6 +67,7 @@ func SyncAll(
 func syncNormalizer(
 	ctx context.Context,
 	norm Normalizer,
+	sessions SessionIndex,
 	getCursor func(path string) Cursor,
 	save func(rows []meter.UsageRow, c Cursor) error,
 	stats *SyncStats,
@@ -78,7 +80,7 @@ func syncNormalizer(
 		return fmt.Errorf("discover %s: %w", norm.Name(), err)
 	}
 	for _, path := range files {
-		if err := syncOneFile(ctx, norm, path, getCursor, save, stats); err != nil {
+		if err := syncOneFile(ctx, norm, sessions, path, getCursor, save, stats); err != nil {
 			return err
 		}
 	}
@@ -88,6 +90,7 @@ func syncNormalizer(
 func syncOneFile(
 	ctx context.Context,
 	norm Normalizer,
+	sessions SessionIndex,
 	path string,
 	getCursor func(path string) Cursor,
 	save func(rows []meter.UsageRow, c Cursor) error,
@@ -115,6 +118,9 @@ func syncOneFile(
 	res, err := norm.ParseFile(ctx, path, cur.Offset)
 	if err != nil {
 		return fmt.Errorf("parse %s %q: %w", norm.Name(), path, err)
+	}
+	for i := range res.Rows {
+		sessions.Apply(&res.Rows[i])
 	}
 	stats.Skipped += res.Skipped
 	next := Cursor{Path: path, Offset: res.NextOffset, MtimeNS: res.MtimeNS}
