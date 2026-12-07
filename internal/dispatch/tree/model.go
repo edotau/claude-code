@@ -5,6 +5,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // Node.Root is derived because subagents.Trace has no root field; Trace retains the authored parent and work IDs.
@@ -158,4 +159,75 @@ func setRoots(roots []*Node) {
 			queue = append(queue, child)
 		}
 	}
+}
+
+const (
+	noRepository = "no repository"
+	noSession    = "no session"
+)
+
+// sessionBlock is the dispatch trees one owner session started in one repository.
+type sessionBlock struct {
+	label string
+	roots []*Node
+}
+
+type repoBlock struct {
+	name     string
+	sessions []*sessionBlock
+}
+
+// blocks groups the roots by repository then owner session, each in the order first seen; a subtree follows its root.
+func blocks(t Tree) []*repoBlock {
+	var repos []*repoBlock
+	byRepo := map[string]*repoBlock{}
+	bySession := map[[2]string]*sessionBlock{}
+	names := map[string]string{}
+	for _, group := range t.Groups {
+		for _, root := range group.Roots {
+			if root == nil || root.Dispatch == nil {
+				continue
+			}
+			name := repoNameOf(root.Dispatch.CWD, names)
+			repo, ok := byRepo[name]
+			if !ok {
+				repo = &repoBlock{name: name}
+				byRepo[name] = repo
+				repos = append(repos, repo)
+			}
+			key := [2]string{name, root.Dispatch.Owner}
+			session, ok := bySession[key]
+			if !ok {
+				session = &sessionBlock{label: sessionLabel(root.Dispatch.Owner)}
+				bySession[key] = session
+				repo.sessions = append(repo.sessions, session)
+			}
+			session.roots = append(session.roots, root)
+		}
+	}
+	return repos
+}
+
+// repoNameOf names the repository holding cwd; names caches the answer because each lookup reads the disk.
+func repoNameOf(cwd string, names map[string]string) string {
+	if cwd == "" {
+		return noRepository
+	}
+	if name, ok := names[cwd]; ok {
+		return name
+	}
+	name := noRepository
+	if root, err := paths.RepoRoot(cwd); err == nil {
+		name = field(paths.RepoName(root))
+	}
+	names[cwd] = name
+	return name
+}
+
+func sessionLabel(owner string) string {
+	if owner == "" {
+		return noSession
+	}
+	runes := []rune(field(owner))
+	return "session " + string(runes[:min(8, len(runes))])
 }
