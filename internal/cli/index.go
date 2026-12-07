@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/ops/templates"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
@@ -26,10 +27,65 @@ func indexSpec() subVerbSpec {
 		name:       "index",
 		valueFlags: indexValueFlags,
 		commands: []command{
-			{name: "build", group: "INDEX", summary: "parse and index CLAUDE.md, rules/*.md and skills/*/SKILL.md", run: runIndexBuild},
+			{name: "build", group: "INDEX", summary: "parse and index the files the manifest sources name", run: runIndexBuild},
 			{name: "search", group: "INDEX", summary: "select and rank instruction sections within a byte budget", run: runIndexSearch},
+			{name: "templates", group: "INDEX", summary: "write or check docs/templates/*.md, rendered from the Go types", run: runIndexTemplates},
 		},
 	}
+}
+
+func runIndexTemplates(_ context.Context, args []string, streams IO) int {
+	fs := flag.NewFlagSet("index templates", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var root, format string
+	var write, check bool
+	fs.StringVar(&root, "root", "", "repository root directory")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+	fs.BoolVar(&write, "write", false, "write changed templates")
+	fs.BoolVar(&check, "check", false, "report template drift (default)")
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, ""))
+	if code != -1 {
+		return code
+	}
+	if len(pos) != 0 || (write && check) || (format != "text" && format != "json") {
+		paintUsage(streams.Err, subUsage(fs, ""))
+		return ExitUsage
+	}
+	dir := filepath.Join(resolveRepoRoot(root), "docs", "templates")
+	if write {
+		return writeIndexTemplates(dir, format, streams)
+	}
+	drift := templates.Check(dir)
+	if format == "json" {
+		return writeJSONExit(streams, map[string]any{"files": len(templates.Render()), "drift": drift})
+	}
+	for _, d := range drift {
+		fmt.Fprintf(streams.Out, "drift: docs/templates/%s: %s\n", d.Name, d.Reason)
+	}
+	if len(drift) == 0 {
+		fmt.Fprintf(streams.Out, "templates: %d files, no drift\n", len(templates.Render()))
+	}
+	return ExitOK
+}
+
+func writeIndexTemplates(dir, format string, streams IO) int {
+	changed, err := templates.Write(dir)
+	if format == "json" {
+		if err != nil { // a failed write is a runtime error; only drift is report-only
+			return failRuntime(streams, "index templates", err)
+		}
+		return writeJSONExit(streams, map[string]any{"changed": changed})
+	}
+	for _, name := range changed {
+		fmt.Fprintf(streams.Out, "wrote: docs/templates/%s\n", name)
+	}
+	if err != nil {
+		return failRuntime(streams, "index templates", err)
+	}
+	if len(changed) == 0 {
+		fmt.Fprintln(streams.Out, "templates: nothing changed")
+	}
+	return ExitOK
 }
 
 func resolveIndexDefaults(rootFlag, dbFlag, manifestFlag string) (string, string, instruction.Manifest, error) {
