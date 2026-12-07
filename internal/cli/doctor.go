@@ -16,7 +16,6 @@ import (
 	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/observe/audit"
-	"github.com/edotau/claude-code/internal/observe/telemetry"
 	"github.com/edotau/claude-code/internal/ops/doctor"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -100,8 +99,10 @@ func runDoctorChecks(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	opts := doctorOptions()
 	selected := doctorChecks(opts)
+	hookTelemetry := doctor.NewHookTelemetry(doctor.ObserveFiles("telemetry"),
+		filepath.Join(paths.ConfigDir(), "bin", ".hookd"))
 	if len(pos) > 0 {
-		all := append(slices.Clone(selected), doctorAreaChecks(opts)...)
+		all := append(slices.Clone(selected), doctorAreaChecks(opts, hookTelemetry)...)
 		if len(pos) == 1 && pos[0] == "list" {
 			return listDoctorChecks(streams, all, len(selected), *format)
 		}
@@ -119,7 +120,7 @@ func runDoctorChecks(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	out := doctor.Output{Report: doctor.Run(ctx, selected, limit)}
 	if slices.Contains(pos, "hooks") {
-		stats, err := collectHookStats(doctor.ObserveFiles("telemetry"))
+		stats, err := hookTelemetry.Report()
 		if err != nil {
 			return verb.FailRuntime(streams, "doctor hooks", err)
 		}
@@ -199,7 +200,7 @@ func doctorChecks(opts doctor.Options) []doctor.Check {
 }
 
 // doctorAreaChecks are the checks bare doctor leaves out; naming their area, group or check runs them.
-func doctorAreaChecks(opts doctor.Options) []doctor.Check {
+func doctorAreaChecks(opts doctor.Options, hookTelemetry *doctor.HookTelemetry) []doctor.Check {
 	vaultPath := gateway.DefaultVaultPath("")
 	checks := []doctor.Check{
 		doctor.NewCheck("hooks", "hooks", func(ctx context.Context) []doctor.Finding {
@@ -211,7 +212,7 @@ func doctorAreaChecks(opts doctor.Options) []doctor.Check {
 		}),
 		doctor.HookWiring(filepath.Join(opts.ConfigDir, "settings.json"), doctor.UserHome()),
 		doctor.HookProbe(filepath.Join(opts.ConfigDir, "settings.json"), doctor.UserHome()),
-		doctor.NewCheck("hook-errors", "hooks", doctor.CheckHookErrors),
+		doctor.NewCheck("hook-errors", "hooks", hookTelemetry.Errors),
 		doctor.NewCheck("live", "live", checkLive),
 		doctor.MCP(doctor.MCPSources(opts), opts.RepoRoot, gateway.DeclaredCapabilities()),
 		doctor.Repository(opts.RepoRoot),
@@ -261,46 +262,6 @@ func formatDoctorText(w io.Writer, report doctor.Report) {
 		theme.OK("ok:"), t[doctor.StatusOK], theme.Warn("warn:"), t[doctor.StatusWarn],
 		theme.Err("fail:"), t[doctor.StatusFail], theme.Dim("skip:"), t[doctor.StatusSkip],
 		theme.Dim(fmt.Sprintf("(%d checks, %s)", len(report.Runs), report.Elapsed.Round(time.Millisecond))))
-}
-
-// collectHookStats keeps raw samples across day files so percentiles are exact, not merged per-file estimates.
-func collectHookStats(files []string) (doctor.HooksReport, error) {
-	rep := doctor.HooksReport{Files: verb.NonNilSlice(files), Hooks: []*doctor.HookStat{}}
-	groups := map[[2]string]*doctor.HookStat{}
-	sessions := map[string]*doctor.SessionStat{}
-	for _, path := range files {
-		bad, err := doctor.ScanJSONL(path, func(raw []byte) bool {
-			var e telemetry.Event
-			if json.Unmarshal(raw, &e) != nil {
-				return false
-			}
-			if e.Kind == "hook" {
-				var extra struct {
-					Items []string `json:"items"`
-				}
-				_ = json.Unmarshal(raw, &extra)
-				doctor.AddHookSample(groups, e)
-				doctor.AddSessionSample(sessions, e, extra.Items)
-			}
-			return true
-		})
-		if err != nil {
-			return rep, err
-		}
-		rep.Malformed += bad
-	}
-	for _, st := range groups {
-		slices.Sort(st.Ms)
-		st.Count, st.P50MS, st.P95MS = len(st.Ms), doctor.NearestRank(st.Ms, 50), doctor.NearestRank(st.Ms, 95)
-		rep.Hooks = append(rep.Hooks, st)
-	}
-	slices.SortFunc(rep.Hooks, func(a, b *doctor.HookStat) int {
-		if a.Event != b.Event {
-			return strings.Compare(a.Event, b.Event)
-		}
-		return strings.Compare(a.Module, b.Module)
-	})
-	return doctor.SummarizeSessions(rep, sessions), nil
 }
 
 func formatHooksText(w io.Writer, rep doctor.HooksReport) {
