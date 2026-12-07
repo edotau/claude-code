@@ -11,7 +11,8 @@ first; idle sessions older than 24 h sit behind "Show older").
 - Dispatches (`agents dispatch`): task, route, usage, log tail; Show result and Cancel actions.
 - Background shells: command and the last 40 lines of output.
 
-Data comes from `claude-code agents tree --format json`, polled only while the view is visible.
+Data comes from `claude-code agents dashboard --tree --format json`, polled only while the view is
+visible.
 
 ## Usage
 

@@ -81,7 +81,7 @@ Check `claude-code <verb> <subcommand> -h` for exact arguments; the commands bel
 | `agents wait\|result\|cancel <id>...` | Wait for, inspect, or stop background dispatches (`--timeout D`). |
 | `agents tail [-f] [--text-only] [--tools] <id>` | Stream a dispatch's typed events log. |
 | `agents status [--reap] [--dir D] [--peer P]` | List dispatch records; `--reap` marks dead `running` records `lost`. |
-| `agents tree\|trace [--dir D] [--peer P]` | Dispatch hierarchy (`tree`) or timed span tree with token totals (`trace`). |
+| `agents dashboard --tree` / `agents trace [--dir D] [--peer P]` | Dispatch hierarchy (`dashboard --tree`) or timed span tree with token totals (`trace`). |
 | `agents abilities\|dashboard\|sync\|codemode` | Abilities, live TUI dashboard, skill sync, code mode. |
 | `agents msg\|claims\|asks\|failures` | Messages, advisory claims, owner asks, shared failures. |
 | `workflow builtins\|inspect\|run\|eval` | List builtins/tools, check stage bindings, execute/stream skills, run evals. |
@@ -108,7 +108,8 @@ claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile
 - Tools are on by default (`--tools=true`); the task text is the whole prompt, so put the full brief in it.
 - Without `--background`, `dispatch` runs in the foreground, prints `dispatch: <id> status: <s> hop: <n> of <m>` plus
   the answer or partial output, and exits non-zero unless status is `ok`. `--format json` prints `record`, `completion`,
-  `hop`, and `tries`. Report the recorded `route` and `reported_model`; confirm child dispatches with `agents tree`.
+  `hop`, and `tries`. Report the recorded `route` and `reported_model`;
+  confirm child dispatches with `agents dashboard --tree`.
 
 ## Performance and route efficiency
 

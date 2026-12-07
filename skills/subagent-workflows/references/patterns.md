@@ -59,8 +59,8 @@ finder claim -> blind re-derivation from file:line + symptom -> reproduced | dro
 main -> explore -> plan -> parallel leaves -> review -> land
 ```
 
-- Ownership: `../SKILL.md` → Handoff contract. Run state: `claude-code agents tree` and `agents status`; proof an
-  agent ran is its dispatch record (`route`, `plan.hops`, `status`).
+- Ownership: `../SKILL.md` → Handoff contract. Run state: `claude-code agents dashboard --tree` and
+  `agents status`; proof an agent ran is its dispatch record (`route`, `plan.hops`, `status`).
 
 ### Sequential plan and tournament
 

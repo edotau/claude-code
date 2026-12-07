@@ -87,7 +87,7 @@ class AgentsViewProvider {
     if (!plan.run) return;
     this.busy = true;
     try {
-      const tree = JSON.parse(await run(['agents', 'tree', '--format', 'json']));
+      const tree = JSON.parse(await run(['agents', 'dashboard', '--tree', '--format', 'json']));
       const next = buildModel(tree, Date.now());
       const d = diffModel(this.model, next);
       this.model = next;

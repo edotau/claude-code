@@ -118,9 +118,10 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   since no `session.start` follows. Mods read `CLAUDE_CODE_BIN`, `CLAUDE_CODE_AGENT` and `CODEMODE`; a name missing
   from `envOf` in `register.tsx` reads as unset.
 - **Band:** `dispatch-spawn` draws one dim row above the prompt per running dispatch whose record's `owner` is this
-  session, read every 5 s from `claude-code agents tree --status running --owner <session> --format json`, however the
-  dispatch was started. Rows are newest first, at most 8, then `… <n> more`; a `/dispatch` spawn the tree does not list
-  yet comes first, with no age. When the read fails the band shows `dispatch: could not read the tree: <reason>`.
+  session, read every 5 s from `claude-code agents dashboard --tree --status running --owner <session> --format json`,
+  however the dispatch was started. Rows are newest first, at most 8, then `… <n> more`; a `/dispatch` spawn the tree
+  does not list yet comes first, with no age. When the read fails the band shows
+  `dispatch: could not read the tree: <reason>`.
 - **Row:** `● <roster agent> <served model id>: <task> <age>`, for example
   `● opencode databricks-claude-sonnet-5-5: Goal: the rewrite hook raises… 3m05s`. The roster agent and the model
   identify the row: the model is the route's `served` id (the id the provider serves it under, so the provider
@@ -142,12 +143,15 @@ claude-code agents tail [-f] [--text-only] [--tools] <id>
 claude-code agents result [--format text|json] <id>
 claude-code agents cancel [--timeout D] <id>...
 claude-code agents status [--reap] [--dir D] [--peer NAME] [--format text|json]
-claude-code agents tree [--dir D] [--status S[,S]]... [--owner SESSION] [--peer NAME] [--format text|json]
-                                                                      # a row matching both filters keeps its subtree and ancestors
 claude-code agents trace [<dispatch-id>] [--dir D] [--limit N] [--format tree|json]
-claude-code agents dashboard|sync|codemode
+claude-code agents dashboard [--tree] [--dir D] [--status S[,S]]... [--owner SESSION] [--detail] [--peer NAME]
+  [--format text|json]
+claude-code agents sync|codemode
 claude-code agents msg|claims|asks|failures                           # messages, advisory claims, owner asks, failures
 ```
+
+`agents dashboard` is the one agents view (dispatch tree, sessions, lanes, proxy and vault, usage); `--tree` prints the
+dispatch tree alone, and a row matching both `--status` and `--owner` keeps its subtree and ancestors.
 
 `--dry-run` prints the resolved route plan and ability plans without starting a driver. `--peer <name>` targets a paired
 remote host configured via `claude-code remote devices --connect`.
