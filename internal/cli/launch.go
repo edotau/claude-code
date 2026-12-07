@@ -135,7 +135,6 @@ func runClaudeLauncher(ctx context.Context, args []string, streams IO) int {
 	if isNativeClaudeSubcommand(args) {
 		return execNativeClaude(native, args, streams)
 	}
-	offerMods(args)
 	lf, help, err := parseLaunchArgs(args)
 	if help {
 		return execNativeClaude(native, args, streams)
@@ -150,6 +149,7 @@ func runClaudeLauncher(ctx context.Context, args []string, streams IO) int {
 }
 
 // offerMods adds <config dir>/mods to an interactive session's plugin folders; a caller's own value is kept.
+// args are the vendor CLI's own: there -p is print, while the launcher's -p (a profile) is already parsed away.
 func offerMods(args []string) {
 	if os.Getenv(paths.PluginDirsEnv) != "" || slices.Contains(args, "-p") || slices.Contains(args, "--print") {
 		return
@@ -356,6 +356,9 @@ func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchF
 	}
 	if target.CapEnv, err = capabilityEnv(ctx, agent, route.RunnerCLI, lf.vaultPath); err != nil {
 		return failRuntime(streams, verb, err)
+	}
+	if agent == route.AgentClaude {
+		offerMods(lf.rest) // every Claude launch passes here: the shim and the anthropic, claude and databricks verbs
 	}
 	plan, err := launch.Build(target, access, os.Environ())
 	if err != nil {

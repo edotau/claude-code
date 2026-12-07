@@ -27,7 +27,7 @@ func Mods(configDir string) Check {
 	})
 }
 
-// modsSession reports whether the session this runs in loads the mods; a session started without the shim has none.
+// modsSession reports whether the session this runs in loads the mods; one started by the native binary has none.
 func modsSession(configDir string) Finding {
 	if os.Getenv("CLAUDE_CODE_SESSION_ID") == "" {
 		return finding(StatusSkip, "not inside a session: whether it loads the mods is not checked", "", "")
@@ -36,7 +36,8 @@ func modsSession(configDir string) Finding {
 		return finding(StatusOK, "this session loads the mods folder", "", "")
 	}
 	shim := filepath.Join(configDir, "bin", "claude")
-	fix := "start the session with " + shim + " (the shim sets CLAUDE_CODE_PLUGIN_DIRS)"
+	fix := "start the session with `claude-code anthropic|claude|databricks` or " + shim +
+		" (each sets CLAUDE_CODE_PLUGIN_DIRS)"
 	return finding(StatusWarn, "this session does not load the mods folder, so the dispatch band is off", "", fix)
 }
 
