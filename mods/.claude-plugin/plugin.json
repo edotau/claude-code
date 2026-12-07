@@ -1,0 +1,6 @@
+{
+  "name": "harness-mods",
+  "version": "0.1.0",
+  "description": "Loads the claude-code harness mods; dispatch-spawn lists the session's running dispatches above the prompt",
+  "types": "./types/index.d.ts"
+}

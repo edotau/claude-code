@@ -6,16 +6,21 @@
 //   /dispatch cancel <id>                                                     stop one
 //
 // Each stdout line is one JSON event carrying `schema`; lines with an unknown schema or no JSON are skipped,
-// never guessed at. Progress is shown in the `dispatch-spawn` band and the end is announced with a notice.
+// never guessed at. The `dispatch-spawn` band lists every running dispatch this session owns, however it was
+// started (this command, a roster agent, a Bash call), read from `claude-code agents tree --format json`. A row is
+// `<roster agent> <model id>: <task>`. The end of a `/dispatch` run is announced with a notice.
 
 import {
+  arr,
   cliBinary,
   disposeAll,
   errorText,
   isObject,
   num,
   parseDocument,
+  runDocument,
   str,
+  type Host,
   type JsonObject,
   type Mod,
   type Result,
@@ -23,7 +28,10 @@ import {
 } from '../shared/host'
 
 const EVENT_SCHEMAS = [1] as const
+const TREE_SCHEMAS = [1] as const
 const BAND_KEY = 'dispatch-spawn'
+const POLL_MS = 5_000
+const MAX_ROWS = 8
 const VALUE_FLAGS: readonly string[] = ['--agent', '--tier', '--ability', '--workdir', '--effort']
 const TERMINAL: readonly string[] = ['ok', 'failed', 'canceled', 'lost']
 
@@ -118,20 +126,124 @@ const apply = (t: Tracked, e: DispatchEvent): void => {
 
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
+// The one label form: the roster agent, then the model id, a colon and what the dispatch is doing.
+export const label = (agent: string, model: string, what: string): string =>
+  `${agent || '?'} ${model || '?'}: ${clip(what.replace(/\s+/g, ' ').trim(), 80)}`
+
 export const describe = (t: Tracked): string => {
-  const who = [t.agent, t.model].filter(p => p !== '').join('/')
-  const head = `${t.id || t.key} ${t.status}${who ? ` ${who}` : ''}${t.tokensOut > 0 ? ` ${t.tokensOut} out` : ''}`
-  return t.lastText ? `${head} — ${clip(t.lastText, 80)}` : `${head} — ${clip(t.task, 80)}`
+  const out = t.tokensOut > 0 ? ` ${t.tokensOut} out` : ''
+  return `${label(t.agent, t.model, t.lastText || t.task)} [${t.id || t.key} ${t.status}${out}]`
+}
+
+// One running dispatch from the tree document; `owner` is the host session that started it.
+export type TreeRow = {
+  readonly id: string
+  readonly status: string
+  readonly agent: string
+  readonly model: string
+  readonly description: string
+  readonly owner: string
+  readonly startedAt: number // epoch ms; 0 when the record has no time
+}
+
+const rowOf = (node: JsonObject): TreeRow | null => {
+  const d = node['dispatch']
+  if (!isObject(d)) return null
+  const route = isObject(d['route']) ? d['route'] : {}
+  const ms = Date.parse(str(d['time']))
+  return {
+    id: str(d['id']),
+    status: str(d['status']),
+    agent: str(route['agent']),
+    model: str(route['model']) || str(d['reported_model']),
+    description: str(d['description']),
+    owner: str(d['owner']),
+    startedAt: Number.isNaN(ms) ? 0 : ms,
+  }
+}
+
+const walk = (node: unknown, out: TreeRow[]): void => {
+  if (!isObject(node)) return
+  const row = rowOf(node)
+  if (row) out.push(row)
+  for (const child of arr(node['children'])) walk(child, out)
+}
+
+// Every dispatch in the tree document, depth first; the document is the only input.
+export const rowsOf = (doc: JsonObject): readonly TreeRow[] => {
+  const rows: TreeRow[] = []
+  for (const group of arr(doc['groups'])) {
+    if (!isObject(group)) continue
+    for (const root of arr(group['roots'])) walk(root, rows)
+  }
+  return rows
+}
+
+export const formatAge = (ms: number): string => {
+  if (ms <= 0) return ''
+  const s = Math.floor(ms / 1000)
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  return m < 60 ? `${m}m${String(s % 60).padStart(2, '0')}s` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}m`
+}
+
+// The band: the running dispatches this session owns or started here, newest first, capped at MAX_ROWS.
+// `now` is explicit so the same rows always render the same text.
+export const bandLines = (
+  rows: readonly TreeRow[],
+  session: string,
+  mine: ReadonlySet<string>,
+  now: number,
+): readonly string[] => {
+  const live = rows
+    .filter(r => r.status === 'running' && (mine.has(r.id) || (session !== '' && r.owner === session)))
+    .sort((a, b) => b.startedAt - a.startedAt)
+  const lines = live.slice(0, MAX_ROWS).map(r => {
+    const age = r.startedAt > 0 ? ` ${formatAge(now - r.startedAt)}` : ''
+    return `● ${label(r.agent, r.model, r.description || r.id)}${age}`
+  })
+  return live.length > MAX_ROWS ? [...lines, `… ${live.length - MAX_ROWS} more`] : lines
+}
+
+export const readRows = async (host: Host): Promise<readonly TreeRow[]> => {
+  const doc = await runDocument(host, ['agents', 'tree', '--format', 'json'], TREE_SCHEMAS)
+  return doc.ok ? rowsOf(doc.value) : []
 }
 
 const dispatchSpawn: Mod = host => {
   const tracked = new Map<string, Tracked>()
   let counter = 0
+  let rows: readonly TreeRow[] = []
+  let session = ''
+  let polling = false
 
+  // A spawn the tree has not listed yet still gets a row, so `/dispatch` shows at once.
   const redraw = (): void => {
-    const running = [...tracked.values()].filter(t => !TERMINAL.includes(t.status))
-    host.ui.setBand(BAND_KEY, running.length > 0 ? running.map(describe) : null)
+    const mine = new Set([...tracked.values()].map(t => t.id).filter(id => id !== ''))
+    const listed = new Set(rows.map(r => r.id))
+    const fresh = [...tracked.values()].filter(t => !TERMINAL.includes(t.status) && !listed.has(t.id))
+    const lines = [
+      ...fresh.map(t => `● ${label(t.agent, t.model, t.lastText || t.task)}`),
+      ...bandLines(rows, session, mine, Date.now()),
+    ]
+    host.ui.setBand(BAND_KEY, lines.length > 0 ? lines : null)
   }
+
+  const poll = async (): Promise<void> => {
+    if (polling) return
+    polling = true
+    try {
+      if (session === '') session = await host.session.id()
+      rows = await readRows(host)
+    } catch {
+      rows = []
+    } finally {
+      polling = false
+    }
+    redraw()
+  }
+  const poller = host.timers.every(POLL_MS, () => void poll())
+  void poll()
 
   const follow = async (t: Tracked): Promise<void> => {
     try {
@@ -215,7 +327,7 @@ const dispatchSpawn: Mod = host => {
     },
   }
 
-  return disposeAll([command, cancelAll])
+  return disposeAll([command, poller, cancelAll])
 }
 
 export default dispatchSpawn

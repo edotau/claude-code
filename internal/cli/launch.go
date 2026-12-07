@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,6 +134,7 @@ func runClaudeLauncher(ctx context.Context, args []string, streams IO) int {
 	if isNativeClaudeSubcommand(args) {
 		return execNativeClaude(native, args, streams)
 	}
+	offerMods(args)
 	lf, help, err := parseLaunchArgs(args)
 	if help {
 		return execNativeClaude(native, args, streams)
@@ -144,6 +146,23 @@ func runClaudeLauncher(ctx context.Context, args []string, streams IO) int {
 	lf.nativeBin = native
 	lf.usePin = true
 	return runLaunch(ctx, "claude", route.AgentClaude, lf, streams)
+}
+
+// pluginDirsEnv is the variable Claude Code reads for plugin folders to load at start.
+const pluginDirsEnv = "CLAUDE_CODE_PLUGIN_DIRS"
+
+// offerMods adds <config dir>/mods to an interactive session's plugin folders; a caller's own value is kept.
+func offerMods(args []string) {
+	if os.Getenv(pluginDirsEnv) != "" || slices.Contains(args, "-p") || slices.Contains(args, "--print") {
+		return
+	}
+	dir := filepath.Join(paths.ConfigDir(), "mods")
+	if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "plugin.json")); err != nil {
+		return
+	}
+	if err := os.Setenv(pluginDirsEnv, dir); err != nil {
+		slog.Warn("mods not offered to the session", "error", err)
+	}
 }
 
 // takeNativeClaude peels a leading absolute path to a native claude executable passed by VS Code's wrapper.

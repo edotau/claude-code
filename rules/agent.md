@@ -72,6 +72,21 @@ files; duration; translation losses. Credential values are never written. `owner
 the dispatch (`CLAUDE_CODE_SESSION_ID`) and `description` is the task's first line, scrubbed and cut to 96 characters:
 the two fields a view needs to place a dispatch under its session and name it.
 
+## Mods and the dispatch band (`mods/`)
+
+`mods/` is one Claude Code plugin, `harness-mods` (`mods/.claude-plugin/plugin.json`, `mods/hooks/register.tsx`).
+Each mod is written against the `Host` type of `mods/shared/host.ts` and reads only the CLI's versioned JSON;
+`register.tsx` is the one file that binds `Host` to the engine, and its `MODS` list names the mods it loads
+(`dispatch-spawn` today; a mod joins the list once it is checked live).
+
+- **Loading:** `claude-code claude --launcher` (the `bin/claude` shim) sets `CLAUDE_CODE_PLUGIN_DIRS` to
+  `<config dir>/mods` for an interactive session. A value the caller set is kept, and `-p`/`--print` runs get none;
+  a headless session that loads the plugin anyway starts no mod.
+- **Band:** `dispatch-spawn` draws one row above the prompt per running dispatch whose record's `owner` is this
+  session, read from `claude-code agents tree --format json` every 5 s, however the dispatch was started.
+- **Label:** `<roster agent> <model id>: <task>`, for example `opencode claude-sonnet-5-5: Goal: the rewrite hook ...`.
+  The task is the record's `description`.
+
 ## Commands
 
 ```bash
