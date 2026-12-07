@@ -47,12 +47,19 @@ type transcriptLine struct {
 	} `json:"message"`
 }
 
-// onCapture appends the turn's tagged learnings to candidates.jsonl, then runs an overdue meditate pass on Stop.
+// onCapture appends tagged learnings to candidates.jsonl; PreCompact also writes a handoff, Stop may meditate.
 func (h *handler) onCapture(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	n, err := h.capture(in)
 	var msgs []string
 	if n > 0 {
 		msgs = append(msgs, fmt.Sprintf("memory: captured %d tagged learnings for reflection", n))
+	}
+	if in.Event == event.PreCompact { // the context is about to be cut: leave the session a handoff to resume from
+		path, hoErr := h.writeHandoff(ctx, in)
+		err = errors.Join(err, hoErr)
+		if path != "" {
+			msgs = append(msgs, "memory: handoff written to "+path)
+		}
 	}
 	if in.Event == event.Stop {
 		msg, medErr := h.meditate(ctx, in)

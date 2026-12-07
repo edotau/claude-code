@@ -36,6 +36,9 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 		}
 	}
 	b.WriteString(h.meditateStatus())
+	if path := h.sessionHandoff(in.SessionID); path != "" { // set when this session was compacted before
+		fmt.Fprintf(&b, "\nHandoff for this session, written before its last compaction: %s\n", path)
+	}
 	if b.Len() == 0 {
 		return allow(), nil
 	}

@@ -1,0 +1,301 @@
+package remember
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textx"
+)
+
+// Bounds on what one handoff reads and keeps, so a long session cannot stall the PreCompact hook.
+const (
+	handoffTail     = 1 << 20  // transcript bytes read from the end
+	handoffHead     = 64 << 10 // transcript bytes read from the start, for the first prompt
+	handoffText     = 400      // runes kept of one prompt
+	handoffRows     = 20       // rows kept per section
+	handoffGitWait  = 300 * time.Millisecond
+	handoffsDir     = "handoffs"
+	compactionsFile = "compactions.jsonl"
+)
+
+// handoffFacts is what a compaction handoff is built from; text fields are already scrubbed.
+type handoffFacts struct {
+	session, task, latest          string
+	files, discoveries, done, next []string
+	branch, head, trigger          string
+	dirty                          int
+	at                             time.Time
+}
+
+// handoffRow is the part of one transcript JSONL row a handoff reads.
+type handoffRow struct {
+	Type      string `json:"type"`
+	Timestamp string `json:"timestamp"`
+	Message   struct {
+		Role    string          `json:"role"`
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+}
+
+// writeHandoff writes memory/handoffs/<date>-session-<id8>.md before a compaction and logs the compaction.
+func (h *handler) writeHandoff(ctx context.Context, in event.HookInput) (string, error) {
+	facts := h.collectHandoff(ctx, in)
+	name := facts.at.Format("2006-01-02") + "-session-" + sessionSlug(in.SessionID) + ".md"
+	path := filepath.Join(h.opts.MemoryDir, handoffsDir, name)
+	if err := fsx.WriteAtomic(path, []byte(renderHandoff(facts)), 0o600); err != nil {
+		return "", fmt.Errorf("write handoff: %w", err)
+	}
+	row, err := json.Marshal(map[string]string{
+		"at": facts.at.UTC().Format(time.RFC3339), "session": in.SessionID, "trigger": facts.trigger, "handoff": name,
+	})
+	if err != nil {
+		return path, err
+	}
+	return path, appendPrivate(h.memState(compactionsFile), row)
+}
+
+func (h *handler) collectHandoff(ctx context.Context, in event.HookInput) handoffFacts {
+	f := handoffFacts{session: in.SessionID, at: h.opts.Now(), trigger: rawField(in.Raw, "trigger")}
+	scrub := func(s string) string { return textx.Truncate(h.opts.Scrubber.String(oneLine(s)), handoffText) }
+	head := transcriptRows(headText(in.TranscriptPath, handoffHead))
+	if first := typedPrompts(head); len(first) > 0 {
+		f.task = scrub(first[0])
+	}
+	rows := transcriptRows(tailText(in.TranscriptPath, handoffTail)) // parsed once: the tail is the costly read
+	if prompts := typedPrompts(rows); len(prompts) > 0 {
+		f.latest = scrub(prompts[len(prompts)-1])
+	}
+	for _, row := range rows {
+		f.files = appendUnique(f.files, editedFiles(row.Message.Content)...)
+		if row.Message.Role != "assistant" && row.Type != "assistant" {
+			continue
+		}
+		for _, m := range tagLine.FindAllStringSubmatch(contentText(row.Message.Content), -1) {
+			f.addTagged(m[1], scrub(m[2]))
+		}
+	}
+	var commits []string
+	f.branch, f.head, f.dirty, commits = gitState(ctx, in.CWD, sessionStart(head))
+	f.done = append(commits, f.done...) // what landed is the firmest record of work done
+	return f
+}
+
+// addTagged files one tagged line under the section the old handoff used for it.
+func (f *handoffFacts) addTagged(tag, text string) {
+	switch tag {
+	case "DECISION":
+		f.done = appendUnique(f.done, text)
+	case "NEXT":
+		f.next = appendUnique(f.next, text)
+	default: // NOTE and BUG
+		f.discoveries = appendUnique(f.discoveries, text)
+	}
+}
+
+func renderHandoff(f handoffFacts) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "<!-- session: %s -->\n# Session %s handoff\n", f.session, f.session)
+	section := func(title string, rows []string) {
+		fmt.Fprintf(&b, "\n## %s\n", title)
+		if len(rows) == 0 {
+			b.WriteString("- none recorded\n")
+		}
+		for _, r := range lastRows(rows, handoffRows) {
+			fmt.Fprintf(&b, "- %s\n", r)
+		}
+	}
+	fmt.Fprintf(&b, "\n## Task\n%s\n", firstNonBlank(f.task, "(no prompt found in the transcript)"))
+	section("Files", f.files)
+	section("Discoveries", f.discoveries)
+	section("Work done", f.done)
+	status := []string{"at " + firstNonBlank(f.head, "(no commit)") + " " + f.at.Format(time.RFC3339)}
+	if f.branch != "" {
+		status = append(status, fmt.Sprintf("branch %s, %d uncommitted files", f.branch, f.dirty))
+	}
+	section("Status", append(status, "compaction: "+firstNonBlank(f.trigger, "unknown")))
+	next := slices.Clone(f.next)
+	if f.latest != "" && f.latest != f.task {
+		next = append(next, "latest request: "+f.latest)
+	}
+	section("Next", next)
+	return b.String()
+}
+
+// sessionHandoff is the newest handoff written for this session, or "" when there is none.
+func (h *handler) sessionHandoff(session string) string {
+	if session == "" {
+		return ""
+	}
+	matches, _ := filepath.Glob(filepath.Join(h.opts.MemoryDir, handoffsDir, "*-session-"+sessionSlug(session)+".md"))
+	if len(matches) == 0 {
+		return ""
+	}
+	slices.Sort(matches) // names start with the date, so the last one is the newest
+	return matches[len(matches)-1]
+}
+
+// sessionSlug is the first eight file-safe characters of a session id, as the old handoff files were named.
+func sessionSlug(session string) string {
+	var b strings.Builder
+	for _, r := range session {
+		if b.Len() == 8 {
+			break
+		}
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return firstNonBlank(b.String(), "unknown")
+}
+
+func transcriptRows(text string) []handoffRow {
+	var rows []handoffRow
+	for raw := range strings.SplitSeq(text, "\n") {
+		var row handoffRow
+		if json.Unmarshal([]byte(raw), &row) == nil {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+// typedPrompts returns what the user typed: a typed prompt is a plain string, while tool results and injected
+// reminders arrive as content blocks.
+func typedPrompts(rows []handoffRow) []string {
+	var out []string
+	for _, row := range rows {
+		if row.Message.Role != "user" && row.Type != "user" {
+			continue
+		}
+		var text string
+		if json.Unmarshal(row.Message.Content, &text) == nil && strings.TrimSpace(text) != "" {
+			out = append(out, text)
+		}
+	}
+	return out
+}
+
+// sessionStart is the first row's timestamp, the lower bound for "commits made in this session".
+func sessionStart(head []handoffRow) string {
+	for _, row := range head {
+		if row.Timestamp != "" {
+			return row.Timestamp
+		}
+	}
+	return ""
+}
+
+// editedFiles lists the file paths of Edit and Write tool calls in one message.
+func editedFiles(raw json.RawMessage) []string {
+	var blocks []struct {
+		Type  string `json:"type"`
+		Name  string `json:"name"`
+		Input struct {
+			FilePath string `json:"file_path"`
+		} `json:"input"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return nil
+	}
+	var out []string
+	for _, b := range blocks {
+		if b.Type == "tool_use" && (b.Name == "Edit" || b.Name == "Write") && b.Input.FilePath != "" {
+			out = append(out, b.Input.FilePath)
+		}
+	}
+	return out
+}
+
+// gitState reads the branch, short HEAD, dirty file count and the commits made since the session began; a slow or
+// missing git yields empty values.
+func gitState(ctx context.Context, cwd, since string) (branch, head string, dirty int, commits []string) {
+	root, _ := repoOf(cwd)
+	if root == "" {
+		return "", "", 0, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, handoffGitWait)
+	defer cancel()
+	git := func(args ...string) string {
+		res, err := proc.Run(ctx, proc.Spec{Dir: root, Name: "git", Args: args})
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(res.Stdout))
+	}
+	branch, head = git("rev-parse", "--abbrev-ref", "HEAD"), git("rev-parse", "--short", "HEAD")
+	if status := git("status", "--porcelain"); status != "" {
+		dirty = strings.Count(status, "\n") + 1
+	}
+	if since != "" {
+		if log := git("log", "--since="+since, "--format=%h %s", "-n", fmt.Sprint(handoffRows)); log != "" {
+			commits = strings.Split(log, "\n")
+		}
+	}
+	return branch, head, dirty, commits
+}
+
+// headText reads at most limit leading bytes of a file, dropping a cut last line; a missing file reads as "".
+func headText(path string, limit int64) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	buf, err := io.ReadAll(io.LimitReader(f, limit))
+	if err != nil {
+		return ""
+	}
+	text := string(buf)
+	if int64(len(buf)) == limit {
+		if i := strings.LastIndexByte(text, '\n'); i >= 0 {
+			text = text[:i]
+		}
+	}
+	return text
+}
+
+func rawField(raw []byte, key string) string {
+	var fields map[string]any
+	if json.Unmarshal(raw, &fields) != nil {
+		return ""
+	}
+	s, _ := fields[key].(string)
+	return s
+}
+
+func appendUnique(list []string, items ...string) []string {
+	for _, it := range items {
+		if it != "" && !slices.Contains(list, it) {
+			list = append(list, it)
+		}
+	}
+	return list
+}
+
+func lastRows(rows []string, n int) []string {
+	if len(rows) <= n {
+		return rows
+	}
+	return rows[len(rows)-n:]
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func firstNonBlank(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
