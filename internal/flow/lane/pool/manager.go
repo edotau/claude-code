@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/flow/lane/gitx"
@@ -168,8 +169,15 @@ func (m *Manager) load(ctx context.Context) (snapshot, string, error) {
 		zero, err := refs.ZeroOID(ctx, m.repo)
 		return snapshot{Schema: 1, Root: m.options.Root}, zero, err
 	}
-	if state.Schema != 1 || state.Root != m.options.Root {
-		return state, oid, errors.New("pool state schema or root differs from this manager")
+	if state.Schema != 1 {
+		return state, oid, errors.New("pool state schema differs from this manager")
+	}
+	if state.Root != m.options.Root {
+		// The lane root moved (a repository renamed, a new resolver): an idle pool starts over under the new root.
+		if slices.ContainsFunc(state.Slots, func(s Slot) bool { return s.State != "idle" }) {
+			return state, oid, fmt.Errorf("pool state belongs to root %q, where a slot is still active", state.Root)
+		}
+		return snapshot{Schema: 1, Root: m.options.Root}, oid, nil
 	}
 	for _, slot := range state.Slots {
 		if err := m.validateSlot(slot); err != nil {
