@@ -24,7 +24,7 @@ type opFunc func(*Index, context.Context, graph.Query, *graph.Result) error
 
 func opTable() map[graph.Op]opFunc {
 	return map[graph.Op]opFunc{
-		graph.OpStats:        func(*Index, context.Context, graph.Query, *graph.Result) error { return nil },
+		graph.OpStats:        (*Index).opStats,
 		graph.OpSymbol:       (*Index).opSymbol,
 		graph.OpCallers:      (*Index).opCalls,
 		graph.OpCallees:      (*Index).opCalls,

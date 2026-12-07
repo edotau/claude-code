@@ -179,7 +179,7 @@ func runGraphStats(ctx context.Context, gb GraphBackend, args []string, streams 
 	if g.format == "json" {
 		return writeJSONExit(streams, res)
 	}
-	formatStatsText(streams.Out, res.Snapshot, langs)
+	formatStatsText(streams.Out, res, langs)
 	return ExitOK
 }
 

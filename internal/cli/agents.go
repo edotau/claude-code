@@ -642,8 +642,8 @@ func execDispatch(
 		return code
 	}
 	c := res.Completion
-	fmt.Fprintf(streams.Out, "dispatch: %s  status: %s  hop: %d of %d\n",
-		res.Record.ID, c.Status, res.Hop, len(preview.Plan.Hops))
+	fmt.Fprintf(streams.Out, "dispatch: %s  status: %s  hop: %d of %d%s\n",
+		res.Record.ID, c.Status, res.Hop, len(preview.Plan.Hops), exposureNote(res.Record.Route))
 	if c.Error != "" {
 		writeLine(streams.Out, textx.WrapIndent(fmt.Sprintf("error (%s): %s", c.ErrorKind, c.Error), 80, 2))
 	}

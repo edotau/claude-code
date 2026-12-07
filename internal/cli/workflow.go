@@ -82,6 +82,7 @@ type workflowInspectReport struct {
 	Dir     string                 `json:"dir,omitempty"`
 	Stages  []workflowStageInspect `json:"stages"`
 	Missing []string               `json:"missing_builtins,omitempty"`
+	Notes   []string               `json:"notes,omitempty"` // informational; inspect still exits 0
 }
 
 type workflowStageInspect struct {
@@ -112,6 +113,7 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams IO) int {
 		return failRuntime(streams, "workflow inspect", err)
 	}
 	rep := inspectWorkflowDoc(doc, defaultWorkflowBuiltins(gb).Handlers())
+	rep.Notes = deadLoginNotes(context.Background(), doc)
 	if *format == "json" {
 		return writeJSONExit(streams, rep)
 	}
@@ -126,6 +128,9 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams IO) int {
 			}
 		}
 		fmt.Fprintf(streams.Out, "  %-16s %-8s %s%s\n", st.Key, st.Kind, st.Use, mark)
+	}
+	for _, n := range rep.Notes {
+		fmt.Fprintf(streams.Out, "note: %s\n", n)
 	}
 	return ExitOK
 }

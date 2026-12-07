@@ -30,3 +30,20 @@ type LoginState struct {
 	Routes    map[route.RouteID]RouteState `json:"routes,omitempty"`
 	UpdatedAt time.Time                    `json:"updated_at"`
 }
+
+// CondemnHold is how long a needs_login, expired or error observation keeps a login out.
+const CondemnHold = 10 * time.Minute
+
+// Condemns reports whether the stored health still holds the login out; a stale mark or renewed token retries.
+func (s LoginState) Condemns(now time.Time) bool {
+	switch s.Health {
+	case HealthNeedsLogin, HealthExpired, HealthError:
+	default:
+		return false
+	}
+	if now.Sub(s.UpdatedAt) >= CondemnHold {
+		return false
+	}
+	// An expired mark beside an expiry still ahead means the token was replaced after the mark.
+	return s.Health != HealthExpired || !now.Before(s.ExpiresAt)
+}
