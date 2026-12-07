@@ -32,6 +32,8 @@ type command struct {
 	summary string
 	run     subVerbHandler
 	alias   string // second spelling for the same handler; never listed
+	// unlisted routes a spelling that programs already running still call, and keeps it off the help page.
+	unlisted bool
 }
 
 // subVerbSpec is one verb's page: its help, dispatch table and completion all come from this one value.
@@ -174,6 +176,9 @@ func (s subVerbSpec) help(w io.Writer) {
 func (s subVerbSpec) items() []menu.Item {
 	items := slices.Clone(s.rows)
 	for _, c := range s.commands {
+		if c.unlisted {
+			continue
+		}
 		name := c.name
 		if s.modes {
 			name = "--" + name
