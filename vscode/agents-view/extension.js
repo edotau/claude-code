@@ -1,16 +1,13 @@
 'use strict';
 const vscode = require('vscode');
-const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
-const { buildModel, diffModel, findAgent, planTick, shouldPost, detailPlan, stepId } = require('./lib/model');
+const { buildModel, diffModel, planTick, shouldPost, detailPlan, detailMessage } = require('./lib/model');
 const { UsageViewProvider, USAGE_VIEW_ID } = require('./lib/usage-view');
 
 const VIEW_ID = 'agentsView.tasks';
-const TAIL_LINES = 40;
-const TAIL_BYTES = 64 * 1024;
 let OUTPUT = null;
 
 function cfg() {
@@ -23,26 +20,10 @@ function cfg() {
 function run(args, timeout) {
   return new Promise((resolve, reject) => {
     execFile(cfg().bin, args, { timeout: timeout || 15000, maxBuffer: 32 * 1024 * 1024 }, (err, out, errOut) => {
-      if (err) reject(new Error((errOut || err.message).trim()));
+      if (err) reject(Object.assign(new Error((errOut || err.message).trim()), { stdout: out }));
       else resolve(out);
     });
   });
-}
-
-function tailFile(file, lines) {
-  let fd;
-  try {
-    fd = fs.openSync(file, 'r');
-    const size = fs.fstatSync(fd).size;
-    const len = Math.min(size, TAIL_BYTES);
-    const buf = Buffer.alloc(len);
-    fs.readSync(fd, buf, 0, len, size - len);
-    return buf.toString('utf8').split('\n').filter((l, i, a) => l || i < a.length - 1).slice(-lines).join('\n');
-  } catch (e) {
-    return '(unreadable: ' + e.message + ')';
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
-  }
 }
 
 class AgentsViewProvider {
@@ -58,8 +39,6 @@ class AgentsViewProvider {
     this.loading = new Set();
     this.lastDetail = new Map();
     this.lastError = '';
-    this.loadingSess = new Set();
-    this.queued = new Map();
   }
 
   resolveWebviewView(view) {
@@ -129,9 +108,7 @@ class AgentsViewProvider {
 
   // Expanded tasks that changed or are still running get their detail re-read each tick.
   refreshDetails(changedIds) {
-    const plan = detailPlan(this.tasks, this.expanded, new Set(changedIds));
-    for (const id of plan.others) this.loadDetail(id);
-    for (const [sid, ids] of plan.sessions) this.loadSession(sid, ids);
+    for (const id of detailPlan(this.tasks, this.expanded, new Set(changedIds))) this.loadDetail(id);
   }
 
   updateStatus(n) {
@@ -140,10 +117,19 @@ class AgentsViewProvider {
     if (n > 0) this.status.show(); else this.status.hide();
   }
 
-  async readDetail(id, e) {
-    const t = e.task;
-    const file = t.kind === 'shell' ? t.output : t.log;
-    return { type: 'detail', id, text: file ? tailFile(file, TAIL_LINES) : '' };
+  // `agents result` exits non-zero for a dispatch that did not end ok but still prints its record on stdout.
+  async readDetail(id) {
+    const json = async (args) => {
+      try { return JSON.parse(await run(args)); } catch (err) { if (err.stdout) return JSON.parse(err.stdout); throw err; }
+    };
+    const [res, events] = await Promise.all([
+      json(['agents', 'result', id, '--format', 'json']),
+      run(['agents', 'tail', id, '--format', 'json']).then(
+        (out) => out.split('\n').filter(Boolean).map((l) => JSON.parse(l)),
+        () => [],
+      ),
+    ]);
+    return detailMessage(id, res, events);
   }
 
   postDetail(msg, force) {
@@ -151,45 +137,15 @@ class AgentsViewProvider {
     if (force || this.lastDetail.get(msg.id) !== key) { this.lastDetail.set(msg.id, key); this.post(msg); }
   }
 
-  // One detail command per session; requests arriving meanwhile are queued and re-run after it.
-  async loadSession(sid, ids, force) {
-    if (this.loadingSess.has(sid)) {
-      const q = this.queued.get(sid) || new Map();
-      for (const id of ids) q.set(id, q.get(id) || !!force);
-      this.queued.set(sid, q);
-      return;
-    }
-    this.loadingSess.add(sid);
-    try {
-      let raw = {};
-      let error = '';
-      try {
-        const tree = JSON.parse(await run(['agents', 'tree', '--detail', '--session', sid, '--format', 'json']));
-        raw = (tree.sessions || []).find((x) => x.id === sid) || {};
-      } catch (err) { error = err.message; }
-      for (const id of ids) {
-        const a = findAgent(raw, id);
-        const steps = (a.steps || []).map((s, i) => ({ ...s, key: stepId(id, i, s) }));
-        this.postDetail(error ? { type: 'detail', id, error } : { type: 'detail', id, steps, result: a.result || '' }, force);
-      }
-    } finally {
-      this.loadingSess.delete(sid);
-      const q = this.queued.get(sid);
-      this.queued.delete(sid);
-      if (q) this.loadSession(sid, [...q.keys()], [...q.values()].some(Boolean));
-    }
-  }
-
   // Posts only when the content differs from the last post; one load per task at a time.
   async loadDetail(id, force) {
     const e = this.tasks.get(id);
     if (!e) return;
-    if (e.task.kind === 'subagent' || e.task.kind === 'workflow') return this.loadSession(e.sid, [id], force);
     if (this.loading.has(id)) return;
     this.loading.add(id);
     try {
       let msg;
-      try { msg = await this.readDetail(id, e); } catch (err) { msg = { type: 'detail', id, error: err.message }; }
+      try { msg = await this.readDetail(id); } catch (err) { msg = { type: 'detail', id, error: err.message }; }
       this.postDetail(msg, force);
     } finally {
       this.loading.delete(id);

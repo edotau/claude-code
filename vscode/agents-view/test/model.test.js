@@ -1,31 +1,34 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { mapStatus, buildModel, diffModel, formatElapsed, findAgent, planTick, shouldPost, detailPlan, stepId, dispatchTask } = require('../lib/model');
+const { mapStatus, buildModel, diffModel, formatElapsed, planTick, shouldPost, detailPlan, stepId, dispatchTask } = require('../lib/model');
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
+const row = (id, owner, status, time, extra) => ({ depth: 0, dispatch: {
+  id, owner, status, time, route: { agent: 'claude', provider: 'databricks', profile: 'dev', model: 'claude-sonnet-5-5' },
+  description: 'do it', ...extra } });
 const tree = {
-  sessions: [
-    { id: 'old', status: 'idle', updated: '2026-11-20T00:00:00Z', subagents: [] },
-    { id: 'rec', status: 'idle', updated: '2026-11-29T10:00:00Z', subagents: [] },
-    { id: 'live', status: 'active', live: true, updated: '2026-11-29T11:00:00Z',
-      subagents: [{ id: 'a', type: 'claude', description: 'databricks-claude-sonnet-5-5: do it', status: 'running' }],
-      shells: [{ id: 's', command: 'make', status: 'killed' }] },
-  ],
+  schema: 1,
+  groups: [{ roots: [
+    row('o1', 'old', 'ok', '2026-11-20T00:00:00Z', { duration_ms: 1000 }),
+    row('r1', 'rec', 'ok', '2026-11-29T10:00:00Z', { duration_ms: 1000 }),
+    row('a', 'live', 'running', '2026-11-29T11:00:00Z'),
+    row('s', 'live', 'failed', '2026-11-29T11:00:00Z', { duration_ms: 1000 }),
+  ] }],
 };
 
 test('status mapping', () => {
   assert.deepEqual(['running', 'finished', 'failed', 'stale', 'x'].map(mapStatus), ['running', 'ok', 'error', 'stale', 'unknown']);
 });
 
-test('grouping: live first, old hidden flag, model split', () => {
+test('grouping: live first, old hidden flag, full model id in the label', () => {
   const m = buildModel(tree, NOW);
   assert.deepEqual(m.sessions.map((s) => s.id), ['live', 'rec', 'old']);
   assert.deepEqual(m.sessions.map((s) => s.older), [false, false, true]);
   assert.equal(m.running, 1);
   const t = m.sessions[0].tasks;
   assert.equal(t[0].model, 'databricks-claude-sonnet-5-5');
-  assert.equal(t[0].description, 'do it');
+  assert.equal(t[0].description, 'claude databricks-claude-sonnet-5-5: do it');
   assert.equal(t[1].status, 'error');
 });
 
@@ -33,19 +36,17 @@ test('diff reports only changed ids', () => {
   const a = buildModel(tree, NOW);
   assert.equal(diffModel(a, buildModel(tree, NOW)).changed, false);
   const t2 = JSON.parse(JSON.stringify(tree));
-  t2.sessions[2].subagents[0].status = 'finished';
+  t2.groups[0].roots[2].dispatch.status = 'ok';
   const d = diffModel(a, buildModel(t2, NOW));
   assert.deepEqual(d, { changed: true, ids: ['a'] });
 });
 
-test('workflow phase agents are tasks and count as running', () => {
-  const t = { sessions: [{ id: 'w', live: true, workflows: [{ id: 'wf', name: 'build', phases: [
-    { name: 'impl', agents: [{ id: 'x1', description: 'edit', status: 'running' }] }] }] }] };
+test('child dispatches are tasks of their owner and count as running', () => {
+  const child = { ...row('x1', 'w', 'running', '2026-11-29T11:30:00Z'), depth: 1 };
+  const t = { schema: 1, groups: [{ roots: [{ ...row('p1', 'w', 'running', '2026-11-29T11:00:00Z'), children: [child] }] }] };
   const m = buildModel(t, NOW);
-  assert.equal(m.running, 1);
-  assert.equal(m.sessions[0].tasks[0].kind, 'workflow');
-  assert.equal(m.sessions[0].tasks[0].description, 'build / impl: edit');
-  assert.equal(findAgent(t.sessions[0], 'x1').id, 'x1');
+  assert.equal(m.running, 2);
+  assert.deepEqual(m.sessions[0].tasks.map((x) => [x.id, x.kind, x.depth]), [['p1', 'dispatch', 0], ['x1', 'dispatch', 1]]);
 });
 
 test('forced tick during a busy tick is kept pending', () => {
@@ -64,15 +65,11 @@ test('an unchanged model still posts to clear an earlier error', () => {
   assert.equal(shouldPost(true, false, ''), true);
 });
 
-test('detail plan: one entry per session for expanded subagents, files separate', () => {
-  const task = (kind, status) => ({ task: { kind, status }, sid: kind === 'dispatch' ? 'd' : 's1' });
-  const tasks = new Map([['a', task('subagent', 'running')], ['b', task('workflow', 'ok')],
-    ['c', task('subagent', 'running')], ['e', { task: { kind: 'subagent', status: 'ok' }, sid: 's2' }],
-    ['f', task('dispatch', 'running')]]);
-  const expanded = new Map([['a', true], ['b', true], ['e', true], ['f', true]]);
-  const p = detailPlan(tasks, expanded, new Set(['b']));
-  assert.deepEqual([...p.sessions], [['s1', ['a', 'b']]]);
-  assert.deepEqual(p.others, ['f']);
+test('detail plan: expanded rows that changed or are still running', () => {
+  const task = (status) => ({ task: { kind: 'dispatch', status }, sid: 's1' });
+  const tasks = new Map([['a', task('running')], ['b', task('ok')], ['c', task('running')], ['e', task('ok')]]);
+  const expanded = new Map([['a', true], ['b', true], ['e', true]]);
+  assert.deepEqual(detailPlan(tasks, expanded, new Set(['b'])), ['a', 'b']);
 });
 
 test('step id keys on seq so a sliding window keeps surviving keys', () => {
