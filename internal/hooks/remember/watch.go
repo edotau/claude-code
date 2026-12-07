@@ -3,10 +3,13 @@ package remember
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/memo"
 )
 
 // onWrite reindexes the bank and regenerates MEMORY.md after a tool edits a note under memory/; notes are never split.
@@ -23,18 +26,39 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 	if err != nil {
 		return allow(), err
 	}
-	if stats.Changed+stats.Moved+stats.Removed == 0 && !wrote {
-		return allow(), nil
+	var msgs []string
+	if stats.Changed+stats.Moved+stats.Removed > 0 || wrote {
+		msg := fmt.Sprintf("memory: reindexed %s (%d changed, %d moved, %d removed)", rel, stats.Changed, stats.Moved,
+			stats.Removed)
+		if scoped {
+			msg += "; scoped to repo " + repo + " (frontmatter `scope: global` keeps a note in every repo)"
+		}
+		if wrote {
+			msg += "; MEMORY.md regenerated"
+		}
+		msgs = append(msgs, msg)
 	}
-	msg := fmt.Sprintf("memory: reindexed %s (%d changed, %d moved, %d removed)", rel, stats.Changed, stats.Moved,
-		stats.Removed)
-	if scoped {
-		msg += "; scoped to repo " + repo + " (frontmatter `scope: global` keeps a note in every repo)"
+	if notice := h.reportNotice(rel); notice != "" {
+		msgs = append(msgs, notice)
 	}
-	if wrote {
-		msg += "; MEMORY.md regenerated"
+	return notify(strings.Join(msgs, "; ")), nil
+}
+
+// reportNotice names the memo.Report sections a file under reports/ lacks; it never changes or rejects the file.
+func (h *handler) reportNotice(rel string) string {
+	if !strings.HasPrefix(rel, "reports/") {
+		return ""
 	}
-	return notify(msg), nil
+	raw, err := os.ReadFile(filepath.Join(h.opts.MemoryDir, filepath.FromSlash(rel)))
+	if err != nil {
+		return ""
+	}
+	missing := memo.Report{}.MissingIn(string(raw))
+	if len(missing) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("memory: report %s has no %s section (shape: docs/templates/report.md); notice only",
+		rel, strings.Join(missing, ", "))
 }
 
 // reindex opens the bank read-write, brings it in line with the files, gives a note this write created the session's
