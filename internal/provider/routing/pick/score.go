@@ -267,11 +267,13 @@ func resolve(c candidate, tier route.Tier) route.Resolved {
 	if e.Exposure == reach.ExposureProxy {
 		surface = route.SurfaceProxy
 	}
-	return route.Resolved{Agent: e.Agent, Provider: e.Provider, Profile: e.Profile,
+	r := route.Resolved{Agent: e.Agent, Provider: e.Provider, Profile: e.Profile,
 		Login: e.Provider.Login(e.Profile), Model: e.Model, Wire: e.Wire, Runner: e.Runner,
 		Surface: surface, Tier: tier, Effort: c.effort, Exposure: string(e.Exposure),
 		ViaProxy: e.Exposure == reach.ExposureProxy, Direct: e.Exposure == reach.ExposureRealCredential,
 	}
+	r.Served = route.ModelID(r.DisplayModel())
+	return r
 }
 
 func (p *planner) explainMissing() {

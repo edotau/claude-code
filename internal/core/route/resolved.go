@@ -9,6 +9,7 @@ type Resolved struct {
 	Profile  ProfileID  `json:"profile"`
 	Login    LoginID    `json:"login"`
 	Model    ModelID    `json:"model"`
+	Served   ModelID    `json:"served,omitempty"` // the id the provider serves Model under, for labels and logs
 	Wire     Wire       `json:"wire"`
 	Runner   Runner     `json:"runner"`
 	Surface  Surface    `json:"surface"`
@@ -51,6 +52,9 @@ func (r Resolved) ID() RouteID {
 
 // DisplayModel returns the full provider-served model id for logs and UI (e.g. databricks-claude-opus-5-5).
 func (r Resolved) DisplayModel() string {
+	if r.Served != "" {
+		return string(r.Served)
+	}
 	m := string(r.Model)
 	if m == "" || r.Provider != ProviderDatabricks || strings.HasPrefix(m, "databricks-") {
 		return m

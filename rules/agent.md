@@ -84,8 +84,9 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   a headless session that loads the plugin anyway starts no mod.
 - **Band:** `dispatch-spawn` draws one row above the prompt per running dispatch whose record's `owner` is this
   session, read from `claude-code agents tree --format json` every 5 s, however the dispatch was started.
-- **Label:** `<roster agent> <model id>: <task>`, for example `opencode claude-sonnet-5-5: Goal: the rewrite hook ...`.
-  The task is the record's `description`.
+- **Label:** `<roster agent> <served model id>: <task>`, for example
+  `opencode databricks-claude-sonnet-5-5: Goal: the rewrite hook ...`. The model is the route's `served` id (the id the
+  provider serves it under, so the provider shows), and the task is the record's `description`.
 
 ## Commands
 
