@@ -1,17 +1,143 @@
 # claude-code
 
-Ground-up rebuild of the `claude-code` multi-agent harness (`github.com/edotau/claude-code`): three Go binaries
-(`claude-code`, `.hookd` <= 27 MiB, `.rtkwrap` < 5 ms) across 14 strict downward layers (`0 platform` .. `13 cmd`),
-a unified codegraph and shared `memory/` bank, provider routing and loopback proxy, multi-CLI drivers, parallel
-worktree lanes, and prompt assets.
+A multi-agent harness and `~/.claude` configuration repository for
+[Claude Code](https://docs.anthropic.com/en/docs/claude-code), Codex, Gemini (`agy`), GitHub Copilot, and OpenCode.
+It pairs three fast Go binaries (`claude-code`, `.hookd`, `.rtkwrap`) with shared rules, skills, slash commands,
+themes, VS Code extensions, and a cross-workspace memory bank.
 
-## Status
+What it adds on top of stock agent CLIs:
 
-Features 0–11 built and live-verified across all 14 layers (`0 platform` .. `13 cmd`) and all 3 binaries
-(`bin/claude-code`, `bin/.hookd` 16.5 MiB <= 27 MiB, `bin/.rtkwrap` 2.7 MiB). Zero test files while awaiting owner
-sign-off to begin test suites.
+- **Providers, vault, and loopback proxy**: route Anthropic, Databricks, OpenAI, GitHub Copilot, Google, or custom
+  endpoints using an encrypted local vault (`state/vault-v1.db`) and a loopback proxy (`127.0.0.1:18765`) with dialect
+  translation, workspace account binding, and automatic failover.
+- **Interactive launchers and multi-agent dispatch**: start vendor CLIs through one registry
+  (`claude-code claude|codex|gemini|copilot|opencode|databricks|anthropic`), or fan out headless tasks across model
+  tiers and pools (`claude-code agents dispatch`) with `pi` as a fast RPC runner.
+- **Codegraph, workflows, and worktree lanes**: query repository structure and blast radius (`claude-code graph`), run
+  declarative `SKILL.md` DAG workflows (`claude-code workflow`), isolate parallel edits in git worktree lanes
+  (`claude-code worktree`), and run single-pass static + LLM reviews (`claude-code review`).
+- **Shared memory, hooks, and statusline**: one `memory/` bank shared across workspaces with hybrid search and
+  stale-citation checks, lightweight report-only hooks (`.hookd`) for output masking, guidance, shell rewriting
+  (`.rtkwrap`), and recall, plus a compact statusline.
+- **Editors, themes, and remote devices**: VS Code extensions for Databricks model picking and live agent views, synced
+  themes across OpenCode, Copilot, Gemini, and Ghostty, and Tailscale remote execution (`--host`, `--remote`, `--peer`).
 
-## Structure
+## Setup
+
+Requires macOS or Linux (Windows via WSL), `git`, `make`, and `curl`. Go and `tsc` are installed automatically under
+`~/.local` by `make bootstrap` if they are not already on `PATH`.
+
+### Fresh machine (one-command bootstrap)
+
+```bash
+git clone https://github.com/edotau/claude-code ~/.claude
+cd ~/.claude
+make bootstrap
+```
+
+`make bootstrap` is idempotent and safe to re-run to repair a setup. In order, it:
+
+1. Installs pinned Go and `tsc` if missing (`make toolchain`) and adds `~/.claude/bin` to your shell `PATH`
+   (`make setup-env`).
+2. Creates a local `claude-code-local` signing identity once per Mac (`make codesign-cert`) so LaunchAgents stay stable
+   across rebuilds.
+3. Builds and installs `bin/claude-code`, `bin/.hookd`, `bin/.rtkwrap`, and `bin/rtk`, seeds `settings.json` only if
+   absent, syncs Gemini hooks, rebuilds the instruction index, and restarts the proxy if the binary changed
+   (`make install`).
+4. Links skills into `~/.agents/skills/` and generates `~/.gemini/GEMINI.md` (`claude-code agents sync --replace`).
+5. Applies themes across OpenCode, Copilot, Gemini, and Ghostty (`claude-code configure theme --apply`), links the VS
+   Code extensions (`make setup-vscode`), ensures the Codex app-server daemon is running (`make setup-codex`), and
+   starts the loopback proxy (`claude-code gateway proxy`).
+6. Runs `claude-code doctor` and `claude-code configure models --check` to report overall health and routing readiness.
+
+For day-to-day rebuilds after pulling or editing Go code, run `make install` instead of a full bootstrap. Preview what
+install will touch with `claude-code install --dry-run`.
+
+### Credentials and personal settings
+
+- **Guided configuration**: run `claude-code configure` on a terminal to inspect or edit providers, Databricks
+  profiles, agent routing, model pins, themes, and editor links.
+- **Encrypted vault**: store API keys and environment overrides with `claude-code vault set`. Secrets live only in
+  `state/vault-v1.db` or a provider's `auth.command`, never in `settings.json`, plain files, commits, or logs.
+- **Machine-local `settings.json`**: `settings.json` is gitignored and owned by each machine. `make install` never
+  overwrites an existing one; use `claude-code configure history` or `claude-code configure restore` to snapshot or
+  roll back changes (`FORCE=1 make install` resets everything after writing a backup).
+
+For every agent's config paths, Databricks workspace setup, VS Code skill deduplication, and troubleshooting commands,
+see [docs/reference/setup.md](docs/reference/setup.md) and [rules/settings-management.md](rules/settings-management.md).
+
+### Quick tour
+
+```bash
+claude-code --menu                                      # interactive command picker
+claude-code doctor                                      # verify binaries, vault, proxy, hooks, prompts, remotes
+claude-code configure models --check                    # verify provider logins and discovered models
+claude-code claude                                      # launch Claude Code (also: codex, gemini, copilot, opencode)
+claude-code databricks                                  # launch Claude Code on a Databricks workspace profile
+claude-code gateway resolve opencode --pool databricks  # inspect the resolved route without launching
+claude-code agents dispatch -- "Review this branch."    # dispatch a task across ready tier slots
+claude-code agents dashboard                            # live view of dispatches, lanes, proxy, vault, usage
+claude-code workflow run evaluate-code --format tree    # run a declarative SKILL.md workflow
+claude-code memory search <terms>                       # search the shared memory bank
+claude-code graph stats                                 # inspect the repository codegraph
+```
+
+Every verb supports `-h`, and `claude-code -h` prints the grouped command list.
+
+## Repository Overview
+
+This repository **is** `~/.claude` (or can be developed in a separate checkout before installing). It combines the Go
+harness, prompt assets, editor extensions, themes, and container tooling alongside untracked local state.
+
+### Directory map
+
+| Path | Tracked | Holds |
+| --- | --- | --- |
+| `cmd/` | Yes | Entry points for the 3 binaries: `claude-code`, `harness-hook` (`.hookd`), and `rtkwrap` (`.rtkwrap`) |
+| `internal/` | Yes | All Go packages across 14 strict downward layers (`platform` at rank 0 through `cli` at rank 12) |
+| `agents/` | Yes | Thin cross-agent subagent wrappers (`claude`, `codex`, `copilot`, `gemini`, `opencode`) |
+| `commands/` | Yes | Slash-command definitions (`/graph`, `/memory`, `/plan`, `/review`) |
+| `rules/` | Yes | Harness standards and guidance indexed by [rules/manifest.json](rules/manifest.json) |
+| `skills/` | Yes | Reusable on-demand skills and declarative workflow specs (`SKILL.md`), synced to `~/.agents/skills/` |
+| `mods/` | Yes | TypeScript extensions (`agents-chat`, `codemode`, `dispatch-spawn`, `slash-usage`) |
+| `vscode/` | Yes | VS Code extensions: [databricks-models](vscode/databricks-models/README.md) and [agents-view](vscode/agents-view/README.md) |
+| `theme/` | Yes | Shared color palette and themes for OpenCode, Copilot, Gemini, Ghostty, and statusline ([theme/README.md](theme/README.md)) |
+| `container/` | Yes | Ubuntu and nested-Podman container image scripts (`make image`, `make image-audit`) |
+| `docs/` | Yes | Reference documentation ([docs/README.md](docs/README.md)) and plan template |
+| `memory/` | Local repo | Shared Markdown + SQLite memory bank across workspaces (never pushed with project repos) |
+| `plans/` | Local | Dated design plans (`YYYY-MM-DD-<slug>.md`), filed per repo name (`claude-code paths plans`) |
+| `state/`, `settings.json` | Untracked | Encrypted vault (`state/vault-v1.db`), runtime sockets/logs, and machine-local Claude settings |
+
+### How the pieces fit
+
+- **Three Go binaries**:
+  - `bin/claude-code` — the full CLI, loopback proxy daemon, codegraph, workflow engine, and setup tooling.
+  - `bin/.hookd` — slim standalone hook binary (`<= 27 MiB`), built without `internal/cli` or vendor SDKs so hook
+    invocations stay fast and lightweight.
+  - `bin/.rtkwrap` — minimal shell-rewriting shim (`< 5 ms`) that routes read-heavy CLI commands through `rtk`.
+- **Providers, routing, and proxy**: a *provider* is an endpoint platform, a *profile* is an account on it, and a
+  *model* is a plain ID or alias with no route prefix. Group 1 CLIs (`claude`, `codex`, `gemini`) stay family-locked on
+  Databricks and widen unserved models back to their native provider; Group 2 surfaces (`opencode`, `copilot`, and the
+  `pi` runner) discover all `READY` chat endpoints across workspaces. See
+  [docs/reference/core-concepts.md](docs/reference/core-concepts.md) and [rules/providers.md](rules/providers.md).
+- **Hooks without a blocking safety gate**: hook modules (`rewrite`, `guide`, `remember`, `spawn`, `filing`, `claims`,
+  `mask`) report findings, inject memory and guidance, track advisory file claims, and mask secrets in output without
+  blocking, denying, or stalling sessions. See [rules/hooks.md](rules/hooks.md).
+- **14-layer downward architecture**: Go packages live under `internal/` and `cmd/` according to machine-readable rules
+  in [internal/assets/layers.toml](internal/assets/layers.toml):
+  - Imports flow strictly downward (`higher rank -> lower rank`); same-rank units are isolated except `core` (rank 1).
+  - `platform` (rank 0) and `core` (rank 1) use the Go standard library only; `core` holds pure types and interfaces.
+  - Third-party modules are allowed from `store` (rank 2) upward, with explicit constructor wiring (no blank imports).
+  - `claude-code graph check` reports layer, complexity, and comment findings without blocking builds. See
+    [docs/reference/layers.md](docs/reference/layers.md).
+
+### Package and layer map
+
+The Go package tree and layer dependency graph below are generated from
+[internal/assets/layers.toml](internal/assets/layers.toml) and the working tree (`make docs WHAT=structure FIX=1`).
+
+<details>
+<summary>Expand full 14-layer package tree and Mermaid dependency graph</summary>
 
 <!-- graph:structure:begin rules=f1b03ebe04e0 tree=0b7b630a0cb7 -->
 ```text
@@ -254,42 +380,28 @@ flowchart TB
 ```
 <!-- graph:structure:end -->
 
-## Layer rules
+</details>
 
-Machine-readable rules live in [internal/assets/layers.toml](internal/assets/layers.toml) and match
-[plans/claude-code/2026-12-04-directory-structure.md](plans/claude-code/2026-12-04-directory-structure.md):
-
-- Imports go strictly downward (`higher rank -> lower rank`); same-rank directories are isolated unless `within = "free"` (`core`).
-- `platform` (rank 0) and `core` (rank 1) use the Go standard library only; `core` holds types and interfaces only.
-- Third-party modules are allowed from rank 2 (`store`) upward.
-- Three binaries share rank 13: `cmd/claude-code` (`reach = "next-lower"` -> `cli`), `cmd/harness-hook` (<= 27 MiB), and `cmd/rtkwrap` (< 5 ms).
-- No duplicate directory or file names; no stdlib-colliding package names; explicit constructor wiring only (no blank imports).
-- `claude-code graph check` reports violations, folded Go complexity/comment checks, and local blank imports without blocking builds (R40).
-
-## Build and run
+## Development
 
 ```bash
-make compile          # build the three binaries under bin/ (no install)
-make install          # compile, install into INSTALL_DIR, seed settings.json if absent
-make lint             # check only: gofmt, vet, graph check, shell, help width, plans
-make audit            # lint plus vulnerability and prompt checks
-make vet              # go vet ./...
-make docs             # reports generated in Go: README structure, plan index, graph findings
-make docs WHAT=plan,graph             # only those kinds (structure, plan, graph)
-make docs WHAT=structure FIX=1        # rewrite the Structure section from layers.toml and the tree
+make compile                        # build the three binaries under bin/ (no install)
+make install                        # compile, install into INSTALL_DIR, seed settings.json if absent
+make test                           # go test -race -count=1 ./... (PKGS=... TEST_FLAGS=...)
+make bench                          # go test -bench=. -benchmem on workflow, toolset, and bank
+make lint                           # read-only checks: gofmt, vet, graph check, shell, help width, plans
+make audit                          # full pre-push gate: lint, vulnerability check, prompt and plan checks
+make format                         # refresh gofmt, settings, memory index, README structure, graph, skills
+make docs                           # check README structure, plan index, and graph findings (WHAT=... FIX=1)
+make image-audit                    # run make audit inside a fresh Ubuntu container
+make help                           # list all Makefile targets
 ```
 
-## Verification
+Standard verification order for changes: `go build ./...`, `go vet ./...`, `claude-code graph check`, live verification
+on real input, and `make test`.
 
-No test files, test functions, fixtures, or test helpers are written while building a feature. Each feature is
-verified with `go build ./...`, `go vet ./...`, `claude-code graph check`, and live checks on real input; tests are
-considered only after the whole feature finishes and the owner approves adding them.
+## Further reading
 
-## What was brought over
-
-| File | Edit-pass date | Notes |
-| --- | --- | --- |
-| `AGENTS.md` | 2026-12-04 | Brought over after edit pass matching greenfield `CLAUDE.md` |
-| `CLAUDE.md` | 2026-12-04 | Rewritten as short greenfield index; removed test rules, safety gate, retired names, old paths |
-| `Makefile` | 2026-12-04 | Rewritten for 3 binaries (dropped `goanalyze`), no test target yet, added `structure` and `plans-check` |
-| `plans/claude-code/` | 2026-12-04 | Approved design records and handoff plan, filed by repository name |
+- [docs/README.md](docs/README.md) — index of reference docs (`setup.md`, `core-concepts.md`, `layers.md`) and templates
+- [CLAUDE.md](CLAUDE.md) — concise contributor index, vocabulary, and hard rules
+- [AGENTS.md](AGENTS.md) — entry point for non-Claude agents working in this repo
