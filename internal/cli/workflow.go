@@ -114,6 +114,9 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams IO) int {
 	}
 	rep := inspectWorkflowDoc(doc, defaultWorkflowBuiltins(gb).Handlers())
 	rep.Notes = deadLoginNotes(context.Background(), doc)
+	if set, err := loadCapabilities(context.Background()); err == nil {
+		rep.Notes = append(rep.Notes, readOnlyNotes(doc, set)...)
+	}
 	if *format == "json" {
 		return writeJSONExit(streams, rep)
 	}

@@ -356,6 +356,9 @@ func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchF
 	if err != nil {
 		return failRuntime(streams, verb, err)
 	}
+	if target.CapEnv, err = capabilityEnv(ctx, agent, lf.vaultPath); err != nil {
+		return failRuntime(streams, verb, err)
+	}
 	plan, err := launch.Build(target, access, os.Environ())
 	if err != nil {
 		return failRuntime(streams, verb, err)

@@ -33,7 +33,7 @@ func TestWorkflowLazyMCPMounting(t *testing.T) {
 		[]byte(`{"mcpServers":{"repo_srv":{"command":"echo","args":["ok"]}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if cfgs := resolveWorkflowMCPConfigs([]string{"mcp:repo_srv"}, repoDir); len(cfgs) != 1 || cfgs[0].Command != "echo" {
+	if cfgs := resolveWorkflowMCPConfigs(context.Background(), []string{"mcp:repo_srv"}, repoDir); len(cfgs) != 1 || cfgs[0].Command != "echo" {
 		t.Fatalf("resolveWorkflowMCPConfigs(workdir) = %+v, want repo_srv", cfgs)
 	}
 	withMCP := &skilldoc.Doc{

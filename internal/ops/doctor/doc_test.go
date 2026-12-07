@@ -72,7 +72,7 @@ func TestBinariesDocumentsAndMCPChecks(t *testing.T) {
 	mcpRep := doctor.Run(t.Context(), []doctor.Check{doctor.MCP([]doctor.MCPSource{
 		{Name: "cfg", Path: mcpPath},
 		{Name: "missing", Path: filepath.Join(dir, "none.json")},
-	}, dir)}, time.Second)
+	}, dir, nil)}, time.Second)
 	if mcpRep.Totals[doctor.StatusOK] != 1 || mcpRep.Totals[doctor.StatusWarn] != 1 || mcpRep.Totals[doctor.StatusSkip] != 1 {
 		t.Fatalf("MCP totals = %+v, want ok=1 warn=1 skip=1", mcpRep.Totals)
 	}

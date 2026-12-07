@@ -224,7 +224,7 @@ func doctorAreaChecks(opts doctor.Options) []doctor.Check {
 		doctor.HookProbe(filepath.Join(opts.ConfigDir, "settings.json"), userHome()),
 		doctor.NewCheck("hook-errors", "hooks", checkHookErrors),
 		doctor.NewCheck("live", "live", checkLive),
-		doctor.MCP(doctorMCPSources(opts), opts.RepoRoot),
+		doctor.MCP(doctorMCPSources(opts), opts.RepoRoot, declaredCapabilities()),
 		doctor.Repository(opts.RepoRoot),
 		doctor.Secrets(vaultPath, opts.ConfigDir),
 		doctor.Documents(opts.ConfigDir),

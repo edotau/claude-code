@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -126,4 +128,28 @@ func profileLoginProblem(
 		return "no credential stored"
 	}
 	return ""
+}
+
+// readOnlyNotes names each read_only stage that uses a capability able to write (D9); it informs and never stops a run.
+func readOnlyNotes(doc *skilldoc.Doc, set capability.Set) []string {
+	var notes []string
+	var walk func(stages []skilldoc.Stage)
+	walk = func(stages []skilldoc.Stage) {
+		for _, st := range stages {
+			for _, id := range st.Uses {
+				if c, ok := set.ByID(id); ok && st.ReadOnly && canWrite(c) {
+					notes = append(notes, fmt.Sprintf("stage %s is read_only but uses %s, which can write", st.Key, id))
+				}
+			}
+			walk(st.Steps)
+		}
+	}
+	walk(doc.Stages)
+	return notes
+}
+
+// canWrite reports a declared write or exec effect on the capability or on any of its tools.
+func canWrite(c capability.Capability) bool {
+	writes := func(a capability.Access) bool { return a == capability.AccessWrite || a == capability.AccessExec }
+	return writes(c.Access) || slices.ContainsFunc(c.Tools, func(t capability.ToolSpec) bool { return writes(t.Access) })
 }

@@ -44,6 +44,26 @@ func Load(defaults []capability.Capability, overlayJSON []byte) (capability.Set,
 	return capability.Set{Schema: Schema, Items: rows}, nil
 }
 
+// OverlayName is the vault overlay that carries the capability overlay document.
+const OverlayName = "capabilities"
+
+// OverlayReader is the part of the vault store LoadFromVault needs; *vault.Store satisfies it.
+type OverlayReader interface {
+	GetOverlay(name string) ([]byte, bool, error)
+}
+
+// LoadFromVault reads the "capabilities" overlay from the vault; a nil reader or a missing overlay means none.
+func LoadFromVault(defaults []capability.Capability, store OverlayReader) (capability.Set, error) {
+	if store == nil {
+		return Load(defaults, nil)
+	}
+	overlay, _, err := store.GetOverlay(OverlayName)
+	if err != nil {
+		return capability.Set{}, fmt.Errorf("toolset: read overlay %q: %w", OverlayName, err)
+	}
+	return Load(defaults, overlay)
+}
+
 // baseRows copies and validates the defaults, refusing duplicate ids rather than keeping either silently.
 func baseRows(defaults []capability.Capability) ([]capability.Capability, error) {
 	rows := make([]capability.Capability, 0, len(defaults))

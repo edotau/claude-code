@@ -9,6 +9,8 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/edotau/claude-code/internal/core/capability"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/mcp"
@@ -27,7 +29,7 @@ func mountWorkflowMCPTools(
 	if len(requested) == 0 {
 		return base, func() {}
 	}
-	cfgs := resolveWorkflowMCPConfigs(requested, workdir)
+	cfgs := resolveWorkflowMCPConfigs(ctx, requested, workdir)
 	if len(cfgs) == 0 {
 		return base, func() {}
 	}
@@ -63,13 +65,9 @@ func collectRequestedMCPServers(doc *skilldoc.Doc) []string {
 	return out
 }
 
-func resolveWorkflowMCPConfigs(requested []string, workdir string) []mcp.ServerConfig {
+func resolveWorkflowMCPConfigs(ctx context.Context, requested []string, workdir string) []mcp.ServerConfig {
 	byID := map[string]mcp.ServerConfig{}
-	var overlay []byte
-	if raw, err := os.ReadFile(filepath.Join(paths.ConfigDir(), "capabilities.json")); err == nil {
-		overlay = raw
-	}
-	if set, err := toolset.Load(toolset.DefaultCapabilities(), overlay); err == nil {
+	if set, err := loadCapabilities(ctx); err == nil {
 		for _, item := range set.Items {
 			if item.Kind == capability.KindMCP && item.Enabled {
 				byID[item.ID] = mcp.FromCapability(item)
@@ -192,4 +190,45 @@ func (c chainedToolInvoker) CallTool(ctx context.Context, name string, args map[
 		return c.fallback.CallTool(ctx, name, args)
 	}
 	return nil, &capability.ToolError{Code: capability.ErrNotFound, Tool: name, Message: "tool not found"}
+}
+
+// capabilityEnv resolves the vault secrets the applicable capabilities declare for a CLI launch of agent;
+// a vault that cannot be opened only matters when a capability declares a secret.
+func capabilityEnv(ctx context.Context, agent route.AgentID, vaultPath string) ([]string, error) {
+	store, err := openVaultStore(ctx, vaultPath)
+	if err != nil {
+		store = nil
+	} else {
+		defer func() { _ = store.Close() }()
+	}
+	var overlays toolset.OverlayReader
+	var secrets launch.SecretReader
+	if store != nil {
+		overlays, secrets = store, store
+	}
+	set, err := toolset.LoadFromVault(toolset.DefaultCapabilities(), overlays)
+	if err != nil {
+		return nil, err
+	}
+	return launch.CapEnv(ctx, set, agent, route.RunnerCLI, secrets)
+}
+
+// loadCapabilities merges the built-ins with the vault overlay; a vault that will not open means no overlay.
+func loadCapabilities(ctx context.Context) (capability.Set, error) {
+	store, closeStore := optionalVault(ctx)
+	defer closeStore()
+	var overlays toolset.OverlayReader // a typed nil *vault.Store must not reach the interface
+	if store != nil {
+		overlays = store
+	}
+	return toolset.LoadFromVault(toolset.DefaultCapabilities(), overlays)
+}
+
+// declaredCapabilities is the set the doctor MCP check compares vendor files against; nil when it cannot load.
+func declaredCapabilities() *capability.Set {
+	set, err := loadCapabilities(context.Background())
+	if err != nil {
+		return nil
+	}
+	return &set
 }

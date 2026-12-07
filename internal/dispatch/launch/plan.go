@@ -17,11 +17,12 @@ import (
 
 // Target is one launch; a zero Route means the vendor CLI runs on its own login.
 type Target struct {
-	Agent route.AgentID
-	Route route.Resolved
-	Model string   // own-login model as typed; routed launches use Route.Model
-	Bin   string   // vendor binary path or bare name
-	Args  []string // passed through to the vendor CLI after the plan's own flags
+	Agent  route.AgentID
+	Route  route.Resolved
+	Model  string   // own-login model as typed; routed launches use Route.Model
+	Bin    string   // vendor binary path or bare name
+	Args   []string // passed through to the vendor CLI after the plan's own flags
+	CapEnv []string // NAME=value pairs from CapEnv; values are secrets and are never printed
 }
 
 // Routed reports whether the launch runs on a resolved provider route rather than the vendor's own login.
@@ -85,6 +86,10 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 	w, err := routeWiring(t, a, parent)
 	if err != nil {
 		return Plan{}, err
+	}
+	for _, kv := range t.CapEnv {
+		name, value, _ := strings.Cut(kv, "=")
+		w.vars = append(w.vars, envVar{name, value})
 	}
 	set := make([]string, 0, len(w.vars))
 	for _, v := range w.vars {

@@ -2,6 +2,7 @@ package capability
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
 )
@@ -45,4 +46,21 @@ func (c Capability) AppliesTo(agent route.AgentID, runner route.Runner) bool {
 		return slices.Contains(c.Runners, runner)
 	}
 	return c.Kind.defaultRunner(runner)
+}
+
+// SecretPrefix marks an Env value that names a vault secret (`@secret:<NAME>`) instead of holding a value.
+const SecretPrefix = "@secret:"
+
+// SecretRefs maps each Env name whose value is a vault reference to the secret's name; values never appear here.
+func (c Capability) SecretRefs() map[string]string {
+	var refs map[string]string
+	for env, v := range c.Env {
+		if name, ok := strings.CutPrefix(v, SecretPrefix); ok && name != "" {
+			if refs == nil {
+				refs = map[string]string{}
+			}
+			refs[env] = name
+		}
+	}
+	return refs
 }

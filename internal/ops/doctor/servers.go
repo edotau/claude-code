@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
@@ -17,21 +18,22 @@ type MCPSource struct {
 	Path string
 }
 
-// MCP inventories configuration only; it never connects to or starts a server.
-func MCP(sources []MCPSource, repo string) Check {
+// MCP inventories configuration only; it never connects to or starts a server. A non-nil set also reports
+// servers and allowed tools that no capability declares.
+func MCP(sources []MCPSource, repo string, set *capability.Set) Check {
 	return NewCheck("mcp", "mcp", func(ctx context.Context) []Finding {
 		var out []Finding
 		for _, source := range sources {
 			if ctx.Err() != nil {
 				return append(out, finding(StatusSkip, "MCP inventory canceled", "", ""))
 			}
-			out = append(out, mcpFile(source, repo)...)
+			out = append(out, mcpFile(source, repo, set)...)
 		}
 		return out
 	})
 }
 
-func mcpFile(source MCPSource, repo string) []Finding {
+func mcpFile(source MCPSource, repo string, set *capability.Set) []Finding {
 	raw, err := os.ReadFile(source.Path)
 	if os.IsNotExist(err) {
 		return []Finding{finding(StatusSkip, source.Name+": not configured", "", "")}
@@ -40,13 +42,18 @@ func mcpFile(source MCPSource, repo string) []Finding {
 		return []Finding{finding(StatusWarn, source.Name+": config unreadable", "", "")}
 	}
 	var doc struct {
-		Servers  map[string]json.RawMessage `json:"mcpServers"`
-		Projects map[string]json.RawMessage `json:"projects"`
+		Servers     map[string]json.RawMessage `json:"mcpServers"`
+		Projects    map[string]json.RawMessage `json:"projects"`
+		Permissions struct {
+			Allow []string `json:"allow"`
+		} `json:"permissions"`
 	}
 	if json.Unmarshal(raw, &doc) != nil {
 		return []Finding{finding(StatusWarn, source.Name+": config does not decode", "", "")}
 	}
 	out := mcpEntries(source.Name, doc.Servers)
+	out = append(out, undeclaredServers(source.Name, doc.Servers, set)...)
+	out = append(out, undeclaredTools(source.Name, doc.Permissions.Allow, set)...)
 	if project, ok := doc.Projects[repo]; ok {
 		var local struct {
 			Servers map[string]json.RawMessage `json:"mcpServers"`
@@ -55,6 +62,7 @@ func mcpFile(source MCPSource, repo string) []Finding {
 			return append(out, finding(StatusWarn, source.Name+": project MCP config does not decode", "", ""))
 		}
 		out = append(out, mcpEntries(source.Name+" project", local.Servers)...)
+		out = append(out, undeclaredServers(source.Name+" project", local.Servers, set)...)
 	}
 	return out
 }
