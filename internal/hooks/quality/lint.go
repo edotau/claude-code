@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 )
@@ -83,6 +84,10 @@ func noteLines(note string) []string {
 
 // mdsmithRoot returns the nearest directory at or above file that holds .mdsmith.yml, or "".
 func mdsmithRoot(file string) string {
+	bankDir, _ := bank.DefaultPaths()
+	if rel, err := filepath.Rel(bankDir, file); err == nil && filepath.IsLocal(rel) {
+		return "" // memory notes use wikilinks and their own layout; the remember module keeps them
+	}
 	for dir := filepath.Dir(file); ; dir = filepath.Dir(dir) {
 		if _, err := os.Stat(filepath.Join(dir, mdsmithConf)); err == nil {
 			return dir

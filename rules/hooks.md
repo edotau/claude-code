@@ -67,6 +67,7 @@ that session names the file. At `SubagentStart`, `spawn` shows the leaf the hand
 - On `PostToolUseFailure` of a Bash call whose error starts `Exit code 1` and whose last stage is `grep`, `rg` or
   `git grep`, it adds the note that exit 1 means no match.
 - A missing `gofmt` or `mdsmith` is reported once per session and changes nothing.
+- A note in the memory bank is neither linted nor formatted: it uses wikilinks and `remember` keeps it.
 
 ## How results combine (`internal/hooks/engine`)
 
