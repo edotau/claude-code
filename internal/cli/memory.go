@@ -22,9 +22,6 @@ func NewMemoryVerb() Verb {
 	return specVerb("reindex, recall, and audit the Markdown memory bank", memorySpec)
 }
 
-// defaultIndexMaxRows keeps MEMORY.md under Claude Code's 200-line session context cap.
-const defaultIndexMaxRows = 180
-
 var memoryValueFlags = []string{
 	"bank", "db", "format", "repo", "project", "path", "limit", "max-bytes", "root", "cwd", "trigger", "max-rows",
 	"name", "type", "about", "description",
@@ -108,7 +105,7 @@ func execMemoryReindex(ctx context.Context, store *bank.Store, writeIndex bool, 
 	}
 	var indexChanged bool
 	if writeIndex {
-		if indexChanged, err = store.WriteIndex(ctx, defaultIndexMaxRows); err != nil {
+		if indexChanged, err = store.WriteIndex(ctx, bank.DefaultIndexRows); err != nil {
 			fmt.Fprintf(streams.Err, "claude-code memory reindex: %v\n", err)
 			return ExitRuntime
 		}
@@ -616,7 +613,7 @@ func runMemoryUpdate(ctx context.Context, args []string, streams IO) int {
 	}
 	report := memoryUpdateReport{Indexed: stats.Changed, Unchanged: max(0, stats.Scanned-stats.Changed),
 		Moved: stats.Moved, Removed: stats.Removed}
-	if report.IndexWritten, err = store.WriteIndex(ctx, defaultIndexMaxRows); err != nil {
+	if report.IndexWritten, err = store.WriteIndex(ctx, bank.DefaultIndexRows); err != nil {
 		return failRuntime(streams, "memory update", err)
 	}
 	svc := codegraph.NewService(paths.StateDir())
