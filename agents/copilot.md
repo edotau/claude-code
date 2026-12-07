@@ -35,6 +35,10 @@ CLI flags to `claude-code agents dispatch --agent copilot`:
   `--timeout <d>`, `--tools <true|false>`, `--format <text|json>`, `--direct`.
 - Leave `--model`, `--tier`, `--effort`, `--pool`, `--provider`, and `--profile` unset by default so the gateway
   planner picks the active route.
+- The dispatch's route never follows the host session's provider: a first-party session still reaches Databricks
+  or any signed-in provider. When the caller names a pool, provider or profile, as a flag or in words ("on
+  Databricks", "Databricks models"), pass `--pool`, `--provider` or `--profile`. Your own loop runs on the host's
+  provider and does none of the work (`rules/agent.md` → Which provider runs a subagent).
 - Preserve the brief text as-is after stripping routing flags.
 - **Bounded / quick tasks** (default unless `--background` is requested or the task is open-ended): run one foreground
   Bash call:

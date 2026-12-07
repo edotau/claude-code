@@ -2,8 +2,9 @@
 name: claude
 description: >-
   General-purpose worker (claude): implements, researches, simplifies and reviews one scoped task in-context as a
-  terminal leaf on Sonnet by default, or relays it via claude-code agents dispatch --agent claude. Use it wherever a
-  general-purpose subagent is wanted; planning belongs to the Plan agent.
+  terminal leaf on the host session's provider (Sonnet by default), or relays it via claude-code agents dispatch
+  --agent claude to run on another provider or pool. Use it wherever a general-purpose subagent is wanted; planning
+  belongs to the Plan agent.
 color: blue
 tools: [Read, Grep, Glob, Write, Edit, Bash, WebFetch, WebSearch]
 uses: [cli:graph, mcp:graph, cli:rg]
@@ -29,6 +30,11 @@ unless the brief names one. A task too large for one leaf is reported as such, w
   the current diff against `git merge-base HEAD main`.
 - **Headless:** `claude-code agents dispatch --agent claude` (the default agent). Flags:
   `skills/subagent-workflows/references/agent-verbs.md` → Headless `dispatch` flags.
+- **Provider:** in-context you run on the host session's provider and profile; `model:` picks a tier there, never a
+  provider. A first-party session (`ANTHROPIC_BASE_URL` is unset) runs you on Anthropic whatever else is signed in.
+  A dispatch takes the gateway planner's route instead (`claude-code gateway resolve claude [--pool P]`), so work
+  that must run on another provider or pool is relayed (Relay Dispatch); `rules/agent.md` → Which provider runs a
+  subagent.
 
 ## Owns
 
@@ -106,12 +112,17 @@ its lenses, and report in its format.
 Dispatched with no `Plan` agent to hand to: run `skills/problem-solving/SKILL.md` Steps 0–3 and write the plan in the
 `docs/templates/plan.md` shape under the rules in `agents/Plan.md`. At the top level, design is `Plan`'s.
 
-## Relay Dispatch (optional)
+## Relay Dispatch
 
-Only when running from another agent (not already on `claude`, and `$CLAUDE_CODE_DISPATCH_ID` does not end with
-`-claude`) or when the brief explicitly requests a routed `claude` dispatch (for example `--runner pi`, `--tier`,
-`--pool`, `--model`, `--tools`, `--format`, or `--provider`/`--profile`), forward via
-`claude-code agents dispatch --agent claude`:
+Forward via `claude-code agents dispatch --agent claude` in these cases only, and never when
+`$CLAUDE_CODE_DISPATCH_ID` ends with `-claude` (you are then the dispatched leaf: do the work):
+
+- You run from another agent, not already on `claude`.
+- The brief asks for a routed `claude` dispatch by flag (for example `--runner pi`, `--tier`, `--pool`, `--model`,
+  `--tools`, `--format`, or `--provider`/`--profile`).
+- The brief says in words that the work runs on another provider or pool than the host session's ("on Databricks",
+  "Databricks models"): pass the matching `--pool`, `--provider` or `--profile`. In-context you cannot leave the
+  host's provider, so doing the work yourself would run it on the wrong one.
 
 - Forward only explicitly requested flags: `--workdir <dir>`, `--model <id>`, `--tier <fast|standard|deep|frontier>`,
   `--effort <minimal|low|medium|high|xhigh>`, `--pool <auto|claude|native|hybrid|databricks>`, `--fallback <mode>`,
