@@ -28,7 +28,7 @@ made there first. Sources: `plans/claude-code/2026-12-04-rulings.md` (R),
 18. **Availability is a closed list** from valid credentials and served models (R §Design rulings).
 19. **Tailscale is the remote engine:** remote runs and Databricks reach ride ssh over the tailnet (R §Design rulings).
 20. **Pairing, devices and network are nice to have,** outside the core (R §Design rulings; D F11).
-21. **Abilities default to the harness's own** (`plans/claude-code/2026-12-04-schema-drivers-runtime.md` §6).
+21. **Abilities default to the harness's own** (`plans/claude-code/archive/2026-12-04-schema-drivers-runtime.md` §6).
 22. **Memory upkeep is automated by hooks;** notes are never split by length (R §Scope and method).
 23. **Old state is not migrated by default;** decided per feature (R §Scope and method).
 24. **When unclear and the owner is idle:** keep the old behaviour in the new types (R §Default when unclear).

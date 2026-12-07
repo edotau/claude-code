@@ -11,7 +11,7 @@ paths:
 
 # Agents, Runners, and Drivers
 
-How the harness starts work on a vendor CLI. Design: `plans/claude-code/2026-12-04-schema-drivers-runtime.md`.
+How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/2026-12-04-schema-drivers-runtime.md`.
 
 ## Vocabulary
 
