@@ -42,6 +42,7 @@ var gradients = map[string][]uint32{
 	"aurora":           {0x3AA6FF, 0x46D9B5, 0xFFD166, 0xFF6B9D},
 	"ocean":            {0x2EC5CE, 0x3A86FF, 0x5E60CE, 0x7400B8},
 	"sunset":           {0xFFB454, 0xFF7A5C, 0xE5446D, 0x9D4EDD},
+	"minimal":          {0x9CC09F, 0xEED49F, 0xF5A97F, 0x8AADF4, 0xE89B9E, 0xA6DA95},
 }
 
 // GradientNames lists every named ramp, sorted.

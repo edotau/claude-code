@@ -7,8 +7,10 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/ansi"
 )
 
 // FormatText takes the clock explicitly so running durations do not make snapshots nondeterministic.
@@ -83,4 +85,38 @@ func field(value string) string {
 		}
 		return r
 	}, value)
+}
+
+// View is how a tree is drawn: the colours, the columns available, and whether a row carries its id, role and runner.
+type View struct {
+	Theme  ansi.Theme
+	Width  int // columns available; 0 means unbounded, as when piped
+	Detail bool
+	Now    time.Time
+}
+
+// Line is one drawn row; ID is empty for a heading, so an interactive view knows which rows can be selected.
+type Line struct {
+	Text  string
+	ID    ids.DispatchID
+	Depth int
+}
+
+// Render is Lines joined, one row a line.
+func Render(t Tree, v View) string {
+	var b strings.Builder
+	for _, line := range Lines(t, v) {
+		b.WriteString(line.Text)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// Lines draws the tree for a view.
+func Lines(t Tree, v View) []Line {
+	var lines []Line
+	for row := range strings.SplitSeq(strings.TrimRight(FormatText(t, v.Now), "\n"), "\n") {
+		lines = append(lines, Line{Text: row})
+	}
+	return lines
 }
