@@ -40,35 +40,6 @@ func UserHome() string {
 	return home
 }
 
-// CheckHookErrors counts module errors recorded since the installed hook binary was built; older rows are history.
-func CheckHookErrors(context.Context) []Finding {
-	hookd := filepath.Join(paths.ConfigDir(), "bin", ".hookd")
-	info, err := os.Stat(hookd)
-	if err != nil {
-		return []Finding{{Status: StatusSkip, Summary: "hook binary not installed", Detail: hookd}}
-	}
-	built := info.ModTime()
-	var out []Finding
-	for _, file := range ObserveFiles("telemetry") {
-		faults, err := telemetry.NewRecorder(file).HookFaults(built)
-		if err != nil {
-			out = append(out, Finding{Status: StatusWarn, Summary: "telemetry unreadable: " + file, Detail: err.Error()})
-		}
-		for _, f := range faults {
-			out = append(out, Finding{
-				Status:  StatusWarn,
-				Summary: fmt.Sprintf("%s %s: %s at %s", f.SubKind, f.Name, f.Error, f.Timestamp.Local().Format("01-02 15:04:05")),
-				Detail:  f.Detail,
-			})
-		}
-	}
-	if len(out) == 0 {
-		summary := "no module errors since the hook binary was built, " + built.Local().Format("01-02 15:04")
-		return []Finding{{Status: StatusOK, Summary: summary}}
-	}
-	return out
-}
-
 // MCPSources lists every file that can declare an MCP server, Claude Desktop's included.
 func MCPSources(opts Options) []MCPSource {
 	sources := []MCPSource{

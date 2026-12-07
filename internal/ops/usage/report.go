@@ -76,11 +76,7 @@ func Report(ctx context.Context, ledgerStore *ledger.Store, filter ledger.Filter
 	if ledgerStore == nil {
 		return CostReport{}, errors.New("usage: nil ledger store")
 	}
-	rollups, err := ledgerStore.Rollups(ctx, filter)
-	if err != nil {
-		return CostReport{}, err
-	}
-	totUsage, totSpend, err := ledgerStore.Totals(ctx, filter)
+	rollups, totUsage, totSpend, err := ledgerStore.RollupsTotals(ctx, filter)
 	if err != nil {
 		return CostReport{}, err
 	}
