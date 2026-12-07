@@ -328,7 +328,7 @@ func TestDatabricksMultiDispatchSpreadAcrossModelsAndProfiles(t *testing.T) {
 	seenProfiles := map[route.ProfileID]int{}
 	seenModels := map[route.ModelID]int{}
 	seenAgents := map[route.AgentID]int{}
-	for i := uint64(0); i < 4; i++ {
+	for i := range uint64(4) {
 		plan, err := Plan(Input{
 			Overlay:   route.Overlay{Pool: route.PoolDatabricks, Tier: route.TierStandard},
 			Inventory: inv, Catalog: cat, Table: tbl.WithCursor(i), Slots: sm, Now: now,

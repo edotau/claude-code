@@ -117,7 +117,7 @@ func readMeta(ctx context.Context, db dbtx) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read meta: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	meta := make(map[string]string)
 	for rows.Next() {
 		var key, value string
@@ -146,7 +146,7 @@ func queryRows(ctx context.Context, db dbtx, query string, args []any, fn func(*
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		if err := fn(rows); err != nil {
 			return err

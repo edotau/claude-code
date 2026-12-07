@@ -22,7 +22,7 @@ type markdownChunk struct {
 
 func parseSections(source, raw string) ([]Section, error) {
 	if !utf8.ValidString(raw) {
-		return nil, fmt.Errorf("Markdown is not UTF-8")
+		return nil, fmt.Errorf("input is not UTF-8 Markdown")
 	}
 	fm, body, _ := textx.SplitFrontmatter(raw)
 	var meta markdownMeta

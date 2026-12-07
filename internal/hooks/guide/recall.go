@@ -386,7 +386,7 @@ func parseSeenBytes(raw []byte) []instruction.SectionID {
 		return cache.Sections
 	}
 	var out []instruction.SectionID
-	for _, line := range strings.Split(string(raw), "\n") {
+	for line := range strings.SplitSeq(string(raw), "\n") {
 		if trimmed := strings.TrimSpace(line); trimmed != "" && !strings.HasPrefix(trimmed, "{") {
 			out = append(out, instruction.SectionID(trimmed))
 		}

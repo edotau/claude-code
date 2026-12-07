@@ -82,8 +82,8 @@ func TestEnumsAndStreamEnvelopeJSON(t *testing.T) {
 	}
 
 	env := event.StreamEnvelope{
-		Schema:    event.StreamSchema,
-		StreamMsg: subagents.StreamMsg{Kind: subagents.StreamText, Text: "hi", Raw: []byte("secret-raw")},
+		Schema: event.StreamSchema,
+		Kind:   subagents.StreamText, Text: "hi", Raw: []byte("secret-raw"),
 	}
 	raw, err := json.Marshal(env)
 	if err != nil {

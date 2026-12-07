@@ -186,7 +186,7 @@ func subcommandNames(help, under string) []string {
 		names = strings.Split(m[1], "|")
 	}
 	row := tableRow
-	for _, line := range strings.Split(help, "\n") {
+	for line := range strings.SplitSeq(help, "\n") {
 		switch {
 		case strings.HasPrefix(line, "Subcommands:"):
 			row = subcommandLine

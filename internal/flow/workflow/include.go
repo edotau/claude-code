@@ -87,8 +87,7 @@ func (r *execution) include(ctx context.Context, st skilldoc.Stage) StageReport 
 	report, err := r.engine.runDoc(subCtx, doc, inputs, base, r.exec, r.stack, nextPath, nextDepth, r.schemas)
 	result := StageReport{Key: st.Key, Status: report.Status, Output: report.Outputs, Included: &report}
 	if err != nil {
-		var existing *SubWorkflowError
-		if !errors.As(err, &existing) {
+		if _, ok := errors.AsType[*SubWorkflowError](err); !ok {
 			err = &SubWorkflowError{
 				Path:      nextPath,
 				Stage:     st.Key,

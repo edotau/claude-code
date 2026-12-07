@@ -18,8 +18,8 @@ var ErrNoCertificates = errors.New("no PEM certificates found in bundle")
 type BundleInfo struct {
 	Path           string    `json:"path"`
 	CertCount      int       `json:"cert_count"`
-	EarliestExpiry time.Time `json:"earliest_expiry,omitempty"`
-	ModTime        time.Time `json:"mod_time,omitempty"`
+	EarliestExpiry time.Time `json:"earliest_expiry"`
+	ModTime        time.Time `json:"mod_time"`
 	Expired        int       `json:"expired"`
 }
 

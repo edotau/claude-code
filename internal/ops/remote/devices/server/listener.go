@@ -136,8 +136,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	errs := make(chan error, len(s.listeners))
 	var wg sync.WaitGroup
 	for _, l := range s.listeners {
-		wg.Add(1)
-		go func() { defer wg.Done(); errs <- s.http.Serve(l) }()
+		wg.Go(func() { errs <- s.http.Serve(l) })
 	}
 	err := <-errs
 	_ = s.Close()

@@ -191,7 +191,8 @@ func writeDirs(sb *strings.Builder, prefix string, dirs []treeDir) {
 		if d.about != "" {
 			line += "  " + d.about
 		}
-		sb.WriteString(line + "\n")
+		sb.WriteString(line)
+		sb.WriteString("\n")
 	}
 }
 
@@ -227,7 +228,8 @@ func structureMermaid(layers []treeLayer, v graph.View) string {
 		if !fromOK || !toOK {
 			continue
 		}
-		sb.WriteString(mermaidEdge(from, to, e) + "\n")
+		sb.WriteString(mermaidEdge(from, to, e))
+		sb.WriteString("\n")
 		if e.Violation != "" {
 			red = append(red, link)
 		}

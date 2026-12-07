@@ -120,7 +120,7 @@ func parseJSONLFile(
 	if err != nil {
 		return ParseResult{}, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	size := info.Size()
 	mtimeNS := info.ModTime().UnixNano()

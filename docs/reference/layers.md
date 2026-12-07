@@ -286,8 +286,8 @@ flowchart TB
   L_hooks -->|3| L_flow
   L_hooks -->|7| L_tools
   L_hooks -->|1| L_observe
-  L_hooks -->|27| L_core
-  L_hooks -->|25| L_platform
+  L_hooks -->|28| L_core
+  L_hooks -->|26| L_platform
   L_flow -->|9| L_tools
   L_flow -->|9| L_store
   L_flow -->|89| L_core

@@ -173,7 +173,7 @@ func (d *Dashboard) formatInteractive(state *interactiveState, detailFn DetailFu
 
 func outputFollowPanel(id, body string) Panel {
 	var rows []string
-	for _, line := range strings.Split(strings.TrimSpace(body), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(body), "\n") {
 		if line != "" {
 			rows = append(rows, line)
 		}

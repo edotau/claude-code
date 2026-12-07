@@ -143,7 +143,7 @@ func isEnvAssign(word string) bool {
 	if eq <= 0 {
 		return false
 	}
-	for i := 0; i < eq; i++ {
+	for i := range eq {
 		c := word[i]
 		if i == 0 && !isIdentStart(c) {
 			return false

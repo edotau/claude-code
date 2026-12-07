@@ -167,7 +167,7 @@ func verifyWorkflowCLI(t *testing.T) {
 		t.Fatalf("invalid parallel-policy = %d, want ExitUsage", code)
 	}
 	var sawDone bool
-	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out.String()), "\n") {
 		var ev workflow.StreamEvent
 		if err := json.Unmarshal([]byte(line), &ev); err != nil || ev.Output != nil {
 			t.Fatalf("bad stream event %q: err=%v ev=%+v", line, err, ev)

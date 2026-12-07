@@ -64,8 +64,8 @@ func candidateKeys(ref, module string) []string {
 // symbolsNamed matches Name, Recv.Name or pkgname.Name; headings never answer a bare code name.
 func (idx *Index) symbolsNamed(ctx context.Context, ref string) []nodeRow {
 	qualifier, name := "", ref
-	if i := strings.LastIndex(ref, "."); i >= 0 {
-		qualifier, name = ref[:i], ref[i+1:]
+	if before, after, ok := strings.CutLast(ref, "."); ok {
+		qualifier, name = before, after
 	}
 	if name == "" || strings.Contains(qualifier, "/") {
 		return nil

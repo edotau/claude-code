@@ -30,7 +30,7 @@ func AliveContext(_ context.Context, pid int, start string) bool {
 func prepareCommand(cmd *exec.Cmd) {}
 
 // Non-Unix systems have no portable stdlib process-group signal operation.
-func signalProcessGroup(process *os.Process, force bool) error {
+func signalProcessGroup(process *os.Process, _ bool) error {
 	err := process.Kill()
 	if errors.Is(err, os.ErrProcessDone) {
 		return nil

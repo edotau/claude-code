@@ -177,10 +177,10 @@ func TestReject(t *testing.T) {
 
 	// Oversized: one line past the cap, never terminated and never half-closed, so only the cap can end the read.
 	conn = dial(t, session.Path())
-	wrote := make(chan error, 1)
+	wrote := make(chan struct{})
 	go func() {
-		_, err := conn.Write(bytes.Repeat([]byte("x"), requestBytes+1))
-		wrote <- err
+		_, _ = conn.Write(bytes.Repeat([]byte("x"), requestBytes+1))
+		close(wrote)
 	}()
 	expectHangup(t, "oversized", conn)
 	<-wrote // the write ends with the server's close, whether or not every byte landed

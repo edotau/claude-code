@@ -155,7 +155,7 @@ func ConnectArgs(advertiseExit bool) []string {
 // ParseCIDRs splits a comma list; like tailscale it refuses host bits, so a mistyped mask is not advertised.
 func ParseCIDRs(list string) ([]string, error) {
 	var out []string
-	for _, raw := range strings.Split(list, ",") {
+	for raw := range strings.SplitSeq(list, ",") {
 		p, err := netip.ParsePrefix(strings.TrimSpace(raw))
 		if err != nil {
 			return nil, fmt.Errorf("invalid CIDR %q (want e.g. 192.168.1.0/24)", raw)

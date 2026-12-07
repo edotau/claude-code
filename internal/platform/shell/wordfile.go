@@ -31,7 +31,7 @@ func (w WordSet) Sorted() []string {
 // ParseWordFile strips inline '#' comments before trimming so trailing annotations do not pollute entries.
 func ParseWordFile(raw string) WordSet {
 	set := make(WordSet)
-	for _, line := range strings.Split(raw, "\n") {
+	for line := range strings.SplitSeq(raw, "\n") {
 		if idx := strings.IndexByte(line, '#'); idx >= 0 {
 			line = line[:idx]
 		}

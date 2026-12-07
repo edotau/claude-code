@@ -61,7 +61,7 @@ func APIGet(
 	if err != nil {
 		return APIResult{}, fmt.Errorf("databricks: GET %s: %w", path, httpx.SafeError(err))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, apiMaxBytes))
 	if err != nil {
 		return APIResult{}, fmt.Errorf("databricks: read response: %w", httpx.SafeError(err))

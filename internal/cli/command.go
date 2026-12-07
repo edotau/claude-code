@@ -259,7 +259,7 @@ func flagPage(fs *flag.FlagSet, usage func(io.Writer)) func(io.Writer) {
 // usageWithoutFlags rewrites a usage block for a page that lists FLAGS: inline optional flags become "[flags]".
 func usageWithoutFlags(block string) string {
 	var forms []string // one entry per command form; a continuation line joins the form above it
-	for _, line := range strings.Split(strings.TrimRight(block, "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(block, "\n"), "\n") {
 		text := strings.TrimSpace(strings.TrimPrefix(line, "usage:"))
 		if strings.HasPrefix(text, "claude-code") || len(forms) == 0 {
 			forms = append(forms, text)
@@ -282,7 +282,9 @@ func usageWithoutFlags(block string) string {
 		}
 		form = strings.Join(slices.Insert(words, at, "[flags]"), " ")
 		lines := strings.Split(textx.Wrap(form, helpWidth-len(label)), "\n")
-		out.WriteString(label + strings.Join(lines, "\n       ") + "\n")
+		out.WriteString(label)
+		out.WriteString(strings.Join(lines, "\n       "))
+		out.WriteString("\n")
 	}
 	return out.String()
 }

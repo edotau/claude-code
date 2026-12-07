@@ -56,7 +56,7 @@ func TestBuildAndSelectRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	defer idx.Close()
+	defer func() { _ = idx.Close() }()
 	if first, err := idx.Build(ctx); err != nil || first.Files != 2 || first.Read != 2 || first.Sections != 3 {
 		t.Fatalf("first Build = (%+v, %v), want 2 files, 2 read, 3 sections", first, err)
 	}
@@ -67,7 +67,7 @@ func TestBuildAndSelectRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenReadOnly: %v", err)
 	}
-	defer ro.Close()
+	defer func() { _ = ro.Close() }()
 	lex, err := ro.Select(ctx, instruction.Request{For: instruction.ForPrompt, Text: "verification", Budget: &instruction.Budget{Bytes: 90}})
 	if err != nil || len(lex.Hits) != 1 || lex.UsedBytes > 90 || !strings.Contains(lex.Block, "<system-guidance>") {
 		t.Fatalf("lexical Select = (%+v, %v)", lex, err)

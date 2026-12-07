@@ -526,7 +526,10 @@ func tomlTableBlock(path []string, m map[string]any) (string, error) {
 	}
 	var b strings.Builder
 	if scalars != "" || len(subs) == 0 {
-		b.WriteString("[" + tomlKey(path) + "]\n" + scalars)
+		b.WriteString("[")
+		b.WriteString(tomlKey(path))
+		b.WriteString("]\n")
+		b.WriteString(scalars)
 	}
 	for _, k := range subs {
 		sub, err := tomlTableBlock(child(path, k), m[k].(map[string]any))
@@ -554,7 +557,10 @@ func tomlTableBody(m map[string]any) (string, []string, error) {
 		if err != nil {
 			return "", nil, err
 		}
-		b.WriteString(tomlKey([]string{k}) + " = " + text + "\n")
+		b.WriteString(tomlKey([]string{k}))
+		b.WriteString(" = ")
+		b.WriteString(text)
+		b.WriteString("\n")
 	}
 	return b.String(), subs, nil
 }

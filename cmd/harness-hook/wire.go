@@ -16,11 +16,6 @@ import (
 	"github.com/edotau/claude-code/internal/observe/telemetry"
 )
 
-// wireRunner builds the runner with engine defaults and a day-file recorder under the state directory.
-func wireRunner(stateDir string) *engine.Runner {
-	return wireRunnerForEvent(stateDir, "", "")
-}
-
 // wireRunnerForEvent builds only the handlers registered for ev, avoiding unused init work per invocation.
 func wireRunnerForEvent(stateDir, agent string, ev event.HookEvent) *engine.Runner {
 	opts := engine.Options{Telemetry: telemetry.NewRecorder(telemetryPath(stateDir, time.Now()))}

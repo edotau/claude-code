@@ -56,7 +56,7 @@ type Document struct {
 	Metadata   map[string]any `json:"metadata,omitempty"`
 	Tags       []string       `json:"tags,omitempty"`
 	CreatedAt  time.Time      `json:"created_at"`
-	UpdatedAt  time.Time      `json:"updated_at,omitempty"`
+	UpdatedAt  time.Time      `json:"updated_at"`
 	ChunkIndex int            `json:"chunk_index,omitempty"`
 	ChunkTotal int            `json:"chunk_total,omitempty"`
 }

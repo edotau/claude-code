@@ -81,7 +81,7 @@ func build(ctx context.Context, o Options, s *Step) error {
 		goCmd = "go"
 	}
 	staging := filepath.Join(o.BinDir, "."+s.Name+".staging")
-	defer os.Remove(staging)
+	defer func() { _ = os.Remove(staging) }()
 	// Seeded with the installed binary, go finds the output up to date and skips the link, most of the build time.
 	reuse := s.Status == Replace && !o.Force
 	if reuse {

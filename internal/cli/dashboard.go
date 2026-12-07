@@ -152,12 +152,7 @@ func treeHasRunning(n *tree.Node) bool {
 	if n.Dispatch != nil && n.Dispatch.Status == status.DispatchRunning {
 		return true
 	}
-	for _, child := range n.Children {
-		if treeHasRunning(child) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(n.Children, treeHasRunning)
 }
 
 func appendTreeRows(out []tui.DispatchRow, n *tree.Node, now time.Time) []tui.DispatchRow {

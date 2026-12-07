@@ -33,7 +33,7 @@ func baseTemplate(r route.Resolved, provider ProviderSpec, profile ProfileSpec) 
 		return r.Endpoint, host
 	}
 	// A bare-host profile base fills a {host} template (an imported workspace); otherwise it is the endpoint.
-	if profile.BaseURL != "" && !(bareHost(profile.BaseURL) && strings.Contains(provider.BaseURL, "{host}")) {
+	if profile.BaseURL != "" && (!bareHost(profile.BaseURL) || !strings.Contains(provider.BaseURL, "{host}")) {
 		return profile.BaseURL, host
 	}
 	if profile.BaseURL != "" {

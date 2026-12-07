@@ -189,7 +189,7 @@ func (s *Store) lexical(ctx context.Context, terms []string) ([]lexRow, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bank: keyword recall: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []lexRow
 	for rows.Next() {
 		var p, snip string
@@ -260,7 +260,7 @@ func (s *Store) byLinks(ctx context.Context, refs []string) ([]linkRow, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bank: code-link recall: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []linkRow
 	for rows.Next() {
 		var r linkRow
@@ -301,7 +301,7 @@ func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []st
 	if err != nil {
 		return nil, fmt.Errorf("bank: scope recall: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []scopeRow
 	for rows.Next() {
 		var r scopeRow
@@ -333,7 +333,7 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 	if err != nil {
 		return 0, fmt.Errorf("bank: read recalled notes: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	kept := map[string]bool{}
 	for rows.Next() {
 		var p string

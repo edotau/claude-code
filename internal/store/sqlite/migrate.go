@@ -96,7 +96,7 @@ func Snapshot(ctx context.Context, src, dst string) error {
 	if err != nil {
 		return fmt.Errorf("sqlite: open %s: %w", src, err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", dst); err != nil {
 		return fmt.Errorf("sqlite: snapshot %s into %s: %w", src, dst, err)
 	}
@@ -109,7 +109,7 @@ func backup(ctx context.Context, dbPath string, latest int) error {
 	if err != nil {
 		return fmt.Errorf("sqlite: backup dir: %w", err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	temp := filepath.Join(dir, "snapshot.db")
 	if err := Snapshot(ctx, dbPath, temp); err != nil {
 		return err
@@ -132,6 +132,6 @@ func snapshotVersion(ctx context.Context, path string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer copied.Close()
+	defer func() { _ = copied.Close() }()
 	return UserVersion(ctx, copied)
 }

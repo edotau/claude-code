@@ -146,7 +146,7 @@ func list(v any) []string {
 
 // firstHeading returns the text of the first Markdown heading, the fallback description of a bank file.
 func firstHeading(body string) string {
-	for _, line := range strings.Split(body, "\n") {
+	for line := range strings.SplitSeq(body, "\n") {
 		if strings.HasPrefix(line, "#") {
 			return strings.TrimSpace(strings.TrimLeft(line, "#"))
 		}

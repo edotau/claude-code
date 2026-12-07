@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -63,12 +64,7 @@ func prefixed(key string, checks []check) []check {
 }
 
 func oneOf(val string, set ...string) bool {
-	for _, x := range set {
-		if val == x {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(set, val)
 }
 
 // kindRules checks the keys each kind requires or forbids.
@@ -113,7 +109,7 @@ func agentChecks(s Stage) []check {
 		{!oneOf(string(s.Performer), "root", "worker", "scout"), "needs performer root, worker or scout"},
 		{fan && s.Over == "", "fan_out needs over"},
 		{!fan && (s.Over != "" || s.MaxParallel != 0), "agent takes no over or max_parallel"},
-		{len(s.Steps) > 0 && !(fan && s.Performer == PerformerWorker), "only a fan_out with performer worker holds steps"},
+		{len(s.Steps) > 0 && (!fan || s.Performer != PerformerWorker), "only a fan_out with performer worker holds steps"},
 		{!oneOf(s.Context, "", "session", "fresh"), "context must be session or fresh"},
 		{!oneOf(s.Order, "", "declared", "post_order"), "order must be declared or post_order"},
 	}

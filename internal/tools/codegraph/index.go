@@ -212,7 +212,7 @@ func dbRoot(ctx context.Context, path string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	version, err := sqlite.UserVersion(ctx, db)
 	if err != nil || version != resultSchema {
 		return "", false
@@ -234,7 +234,7 @@ func copyDB(ctx context.Context, src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	temp := filepath.Join(dir, "seed.db")
 	if err := sqlite.Snapshot(ctx, src, temp); err != nil {
 		return err

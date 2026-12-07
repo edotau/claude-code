@@ -70,7 +70,7 @@ func (c *MaskClient) Mask(ctx context.Context, text string) (MaskResult, error) 
 	if err != nil {
 		return fallback, fmt.Errorf("mask request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fallback, fmt.Errorf("mask response status: %d", resp.StatusCode)
 	}

@@ -207,6 +207,7 @@ func scanLines(r io.Reader, out chan<- []byte, quit <-chan struct{}) {
 			return
 		}
 	}
+	_ = sc.Err() // a read error ends the stream like EOF: the closed channel is the only signal the caller takes
 }
 
 func (s *serveRun) handleLine(line []byte) bool {

@@ -20,7 +20,9 @@ func FormatText(tree Tree, now time.Time) string {
 		if label == "" {
 			label = "standalone"
 		}
-		out.WriteString("run " + field(label) + "\n")
+		out.WriteString("run ")
+		out.WriteString(field(label))
+		out.WriteString("\n")
 		writeNodes(&out, group.Roots, now)
 	}
 	return out.String()

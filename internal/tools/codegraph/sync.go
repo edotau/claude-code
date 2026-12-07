@@ -213,15 +213,13 @@ func (idx *Index) scanFiles(ctx context.Context, plan syncPlan) ([]fileScan, err
 	jobs := make(chan int)
 	var wg sync.WaitGroup
 	for range max(1, runtime.GOMAXPROCS(0)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for i := range jobs {
 				if !scans[i].gone && ctx.Err() == nil {
 					idx.scanOne(ctx, plan, &scans[i])
 				}
 			}
-		}()
+		})
 	}
 	for i := range scans {
 		jobs <- i

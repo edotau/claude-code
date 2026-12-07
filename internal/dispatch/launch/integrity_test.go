@@ -149,8 +149,8 @@ func startTestDaemon(t *testing.T, planner *daemonTestPlanner) string {
 		t.Fatalf("daemon.Listen: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(ctx) }()
+	done := make(chan struct{})
+	go func() { _ = srv.Serve(ctx); close(done) }() // Serve ends with the cancel below; its error says only that
 	t.Cleanup(func() { cancel(); <-done })
 	// Poll /healthz so tests never race Serve's transition to ServerUp.
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {

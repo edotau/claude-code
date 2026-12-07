@@ -89,7 +89,7 @@ func checkRedirect(t *testing.T, client *http.Client, home string, code int, tc 
 	before := finals.Load()
 	resp, err := client.Do(req)
 	if resp != nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 	arrived := finals.Load() - before
 	if tc.allowed {
@@ -120,7 +120,7 @@ func TestWithSameOriginRedirectsKeepsCallerPolicy(t *testing.T) {
 	}
 	resp, err := guarded.Get(fmt.Sprintf("%s/redirect?code=%d&to=%s", home.URL, http.StatusTemporaryRedirect, url.QueryEscape("/final")))
 	if resp != nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 	if err == nil || !strings.Contains(err.Error(), "caller policy stops here") || asked != 1 {
 		t.Fatalf("err = %v, caller policy asked %d times; want its refusal, once", err, asked)

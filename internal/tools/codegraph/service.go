@@ -85,7 +85,7 @@ func (s *Service) Resolve(ctx context.Context, root, ref string) (graph.Node, bo
 	if err != nil {
 		return graph.Node{}, false
 	}
-	defer idx.Close()
+	defer func() { _ = idx.Close() }()
 	return idx.Resolve(ctx, root, ref)
 }
 

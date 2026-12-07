@@ -98,17 +98,17 @@ func TestPeerUID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListenUnix: %v", err)
 	}
-	defer ln.Close()
+	defer func() { _ = ln.Close() }()
 	client, err := net.DialUnix("unix", nil, addr)
 	if err != nil {
 		t.Fatalf("DialUnix: %v", err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	server, err := ln.AcceptUnix()
 	if err != nil {
 		t.Fatalf("AcceptUnix: %v", err)
 	}
-	defer server.Close()
+	defer func() { _ = server.Close() }()
 	uid, err := proc.PeerUID(server)
 	if err != nil || uid != os.Getuid() {
 		t.Fatalf("PeerUID = (%d, %v), want (%d, nil)", uid, err, os.Getuid())

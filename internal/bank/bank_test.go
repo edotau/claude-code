@@ -569,8 +569,7 @@ func BenchmarkRecall(b *testing.B) {
 	}
 	req := memo.RecallRequest{Query: "cache", Repo: "alpha", SessionID: "bench-session", Limit: 10}
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		res, err := wm.Recall(ctx, req)
 		if err != nil || !hasSessionHit(res.Hits) {
 			b.Fatalf("Recall: hits=%d session hit=%t err=%v", len(res.Hits), hasSessionHit(res.Hits), err)

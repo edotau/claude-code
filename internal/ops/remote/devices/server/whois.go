@@ -68,22 +68,22 @@ type whoisReply struct {
 
 func (reply whoisReply) identity(ip netip.Addr) (Identity, error) {
 	if reply.Node == nil || reply.Node.StableID == "" {
-		return Identity{}, errors.New("Tailscale did not identify a node")
+		return Identity{}, errors.New("no node identified by Tailscale")
 	}
 	// Use node addresses, not AllowedIPs: a routed subnet must not impersonate its router.
 	if !hasAddress(reply.Node.Addresses, ip) {
-		return Identity{}, errors.New("Tailscale identity does not own the socket peer address")
+		return Identity{}, errors.New("socket peer address is not owned by the Tailscale identity")
 	}
 	identity := Identity{Node: reply.Node.StableID}
 	if len(reply.Node.Tags) != 0 {
 		return identity, nil
 	}
 	if reply.UserProfile == nil || reply.UserProfile.ID != reply.Node.User {
-		return Identity{}, errors.New("Tailscale did not identify the node's user")
+		return Identity{}, errors.New("node's user not identified by Tailscale")
 	}
 	user, err := strconv.ParseUint(string(reply.UserProfile.ID), 10, 64)
 	if err != nil || user == 0 {
-		return Identity{}, errors.New("Tailscale returned an invalid user id")
+		return Identity{}, errors.New("invalid user id from Tailscale")
 	}
 	identity.User = strconv.FormatUint(user, 10)
 	return identity, nil
@@ -112,7 +112,7 @@ func tailscale(ctx context.Context, args ...string) ([]byte, error) {
 	defer cancel()
 	out, err := tailnet.Read(ctx, args...)
 	if err != nil {
-		return nil, fmt.Errorf("Tailscale CLI unavailable: %w", err)
+		return nil, fmt.Errorf("tailscale CLI unavailable: %w", err)
 	}
 	return out, nil
 }

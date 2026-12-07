@@ -2,9 +2,6 @@
 package databricks
 
 import (
-	"errors"
-	"fmt"
-	"maps"
 	"net/url"
 	"strings"
 
@@ -137,36 +134,6 @@ func authFromSection(section auth.DBXSection) reach.AuthKind {
 	return reach.AuthOAuth
 }
 
-// resolved is one profile ready for credential acquisition.
-type resolved struct {
-	provider registry.ProviderSpec
-	profile  registry.ProfileSpec
-	section  auth.DBXSection
-	name     string
-	host     string
-}
-
-// resolveProfile joins the named config section with its registry row; hostOverride wins when non-empty.
-func resolveProfile(cfg auth.DBXConfig, reg *registry.Registry, name, hostOverride string) (resolved, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return resolved{}, errors.New("databricks: empty profile name")
-	}
-	section, inConfig := cfg.Section(name)
-	provider, profile, inRegistry := registryProfile(reg, name)
-	if !inConfig && !inRegistry && hostOverride == "" {
-		return resolved{}, fmt.Errorf("databricks: profile %q is in neither the config file nor the registry", name)
-	}
-	if !inRegistry {
-		profile = registry.ProfileSpec{ID: route.ProfileID(name), Provider: route.ProviderDatabricks}
-	}
-	profile = fillProfile(profile, section, name)
-	host := firstNonEmpty(normalizeHost(hostOverride), normalizeHost(profile.WorkspaceHost),
-		normalizeHost(profile.BaseURL), normalizeHost(section.Host))
-	profile.WorkspaceHost = host
-	return resolved{provider: provider, profile: profile, section: section, name: name, host: host}, nil
-}
-
 // registryProfile finds the registry row whose id or cli_profile equals name; the provider row is always returned.
 func registryProfile(reg *registry.Registry, name string) (registry.ProviderSpec, registry.ProfileSpec, bool) {
 	fallback := registry.ProviderSpec{ID: route.ProviderDatabricks, Auth: reach.AuthM2M, Billing: meter.BillingAPI}
@@ -183,29 +150,6 @@ func registryProfile(reg *registry.Registry, name string) (registry.ProviderSpec
 		}
 	}
 	return provider, registry.ProfileSpec{}, false
-}
-
-// fillProfile sets the auth kind, config section and client-id secret name the acquirer needs.
-func fillProfile(profile registry.ProfileSpec, section auth.DBXSection, name string) registry.ProfileSpec {
-	profile = profile.Clone()
-	if profile.Provider == "" {
-		profile.Provider = route.ProviderDatabricks
-	}
-	if profile.Auth == "" {
-		profile.Auth = authFromSection(section)
-	}
-	if profile.ClientIDSecret == "" {
-		profile.ClientIDSecret = registry.SecretName(profile.Provider, profile.ID, suffixClientID)
-	}
-	if string(profile.ID) != name {
-		options := maps.Clone(profile.Options)
-		if options == nil {
-			options = map[string]any{}
-		}
-		options[optCLIProfile] = name
-		profile.Options = options
-	}
-	return profile
 }
 
 // normalizeHost returns "https://host[:port]"; a bare host gains the https scheme and paths are dropped.

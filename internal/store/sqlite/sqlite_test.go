@@ -130,7 +130,7 @@ func TestOpenReadOnlyContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenReadOnlyContext: %v", err)
 	}
-	defer ro.Close()
+	defer func() { _ = ro.Close() }()
 	if n := countNotes(t, ro); n != 1 {
 		t.Fatalf("reader sees %d notes; want 1", n)
 	}

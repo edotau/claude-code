@@ -109,9 +109,7 @@ func Plan(path string, desired Desired) (ChangePlan, error) {
 
 func desiredValues(desired Desired) (map[string]any, error) {
 	values := make(map[string]any, len(desired.Settings)+len(desired.Remove)+1)
-	for key, value := range desired.Settings {
-		values[key] = value
-	}
+	maps.Copy(values, desired.Settings)
 	if desired.Models != nil {
 		if desired.PickerKey == "" {
 			return nil, errors.New("vscode: picker key is required with models")

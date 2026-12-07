@@ -123,7 +123,7 @@ func (c *WorkerClient) RunStream(ctx context.Context, req any, onLine func(line 
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return errors.New("daemon workers: " + strings.TrimSpace(string(msg)))

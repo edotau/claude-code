@@ -61,7 +61,7 @@ type Input struct {
 	Model          ModelInput         `json:"model"`
 	Workspace      WorkspaceInput     `json:"workspace"`
 	ContextWindow  ContextWindowInput `json:"context_window"`
-	Cost           CostInput          `json:"cost,omitempty"`
+	Cost           CostInput          `json:"cost"`
 	RateLimits     RateLimitsInput    `json:"rate_limits"`
 }
 

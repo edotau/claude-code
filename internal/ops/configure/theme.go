@@ -202,7 +202,7 @@ func mergeLines(have, src []byte) []byte {
 	}
 	var order []string
 	lines := map[string][]string{}
-	for _, line := range strings.Split(strings.TrimRight(string(src), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(string(src), "\n"), "\n") {
 		key := lineKey(line)
 		if key == "" {
 			continue
@@ -214,7 +214,7 @@ func mergeLines(have, src []byte) []byte {
 	}
 	var out []string
 	placed := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimRight(string(have), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimRight(string(have), "\n"), "\n") {
 		key := lineKey(line)
 		switch themed, ok := lines[key]; {
 		case !ok:
@@ -386,8 +386,8 @@ func saveThemeBackup(dir string, n int, target string, data []byte) (string, err
 // ThemeRevert restores each backed-up target and removes each target that apply created.
 func ThemeRevert(result ThemeResult) error {
 	var errs []error
-	for i := len(result.Backups) - 1; i >= 0; i-- {
-		b := result.Backups[i]
+	for _, b := range slices.Backward(result.Backups) {
+
 		if !b.Existed {
 			if err := os.Remove(b.Target); err != nil && !errors.Is(err, os.ErrNotExist) {
 				errs = append(errs, err)

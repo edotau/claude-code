@@ -66,7 +66,7 @@ func (l *Log) ReadFrom(offset int64, fn func(row meter.UsageRow, nextOffset int6
 		}
 		return offset, fmt.Errorf("ledger: open log %q: %w", l.path, err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	info, err := file.Stat()
 	if err != nil {

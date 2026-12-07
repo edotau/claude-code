@@ -3,6 +3,7 @@ package bank
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -29,14 +30,14 @@ func (s *Store) CheckStale(ctx context.Context, resolver graph.Resolver, root st
 		var l memo.StaleLink
 		var kind string
 		if err := rows.Scan(&l.Path, &kind, &l.Ref.Target, &l.Line); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		l.DocID, l.Ref.Kind, l.Ref.SourceDoc, l.Ref.Line = memo.DocID(l.Path), memo.LinkKind(kind), memo.DocID(l.Path), l.Line
 		all = append(all, l)
 	}
-	if err := rows.Close(); err != nil {
-		return nil, err
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, fmt.Errorf("bank: read links: %w", err)
 	}
 	reasons, err := parallel.Map(ctx, 4, all, func(c context.Context, l memo.StaleLink) (string, error) {
 		return staleReason(c, resolver, root, names, l), nil
@@ -100,7 +101,7 @@ func (s *Store) noteNames(ctx context.Context) (map[string]bool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bank: read note names: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]bool{}
 	for rows.Next() {
 		var p, name string
@@ -144,7 +145,7 @@ func (s *Store) NotesFor(ctx context.Context, refs []graph.NodeID) ([]memo.Index
 	if err != nil {
 		return nil, fmt.Errorf("bank: notes for code: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []memo.IndexRow
 	for rows.Next() {
 		var row memo.IndexRow

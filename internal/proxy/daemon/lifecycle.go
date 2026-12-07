@@ -140,7 +140,7 @@ func (l *Lifecycle) health(ctx context.Context, rt servers.ServerRuntime) (Healt
 	if err != nil {
 		return Health{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var h Health
 	if err := json.NewDecoder(resp.Body).Decode(&h); err != nil {
 		return Health{}, err

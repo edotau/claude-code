@@ -81,7 +81,7 @@ func (n *OpencodeNormalizer) parseJSONOrJSONL(ctx context.Context, path string, 
 	if err != nil {
 		return ParseResult{}, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	// No offset shortcut: a document is rewritten in place, so the same size can hold new counts.
 	size := info.Size()

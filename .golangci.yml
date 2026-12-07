@@ -1,0 +1,10 @@
+# golangci-lint v2 config: the default linters (errcheck, govet, ineffassign, staticcheck, unused), one exception.
+version: "2"
+linters:
+  settings:
+    errcheck:
+      # Prints to the CLI's own output streams and to in-memory builders: a failed write leaves nothing to recover.
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln

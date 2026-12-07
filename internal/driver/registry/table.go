@@ -3,7 +3,7 @@ package registry
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -47,7 +47,7 @@ func New(drivers ...subagents.Driver) (*Registry, error) {
 			g.byKey[k] = d
 		}
 	}
-	sort.Slice(g.agents, func(i, j int) bool { return g.agents[i] < g.agents[j] })
+	slices.Sort(g.agents)
 	return g, nil
 }
 

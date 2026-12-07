@@ -301,7 +301,7 @@ func withModel(body []byte, wire route.Wire, model route.ModelID) []byte {
 }
 
 func relayBuffered(src, dst dialect.Codec, resp *upstream.Response, out *clientWriter) (meter.Usage, loss.Report, *upstream.CallError) {
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBufferedBody+1))
 	if err != nil {
 		return meter.Usage{}, loss.Report{}, upstream.AsCallError(err)

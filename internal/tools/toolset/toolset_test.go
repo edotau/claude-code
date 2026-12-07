@@ -159,13 +159,11 @@ func TestRegistryLazyLoader(t *testing.T) {
 	}
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if out, err := reg.CallTool(context.Background(), "demo.lazy", nil); err != nil || out["ok"] != true {
 				t.Errorf("CallTool(demo.lazy) = (%v, %v)", out, err)
 			}
-		}()
+		})
 	}
 	<-entered
 	close(release)

@@ -64,7 +64,7 @@ func (j *JevClient) Classify(ctx context.Context, task string) (route.Tier, erro
 	if err != nil {
 		return "", fmt.Errorf("jev unavailable: %w", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("jev returned HTTP %d", response.StatusCode)
 	}

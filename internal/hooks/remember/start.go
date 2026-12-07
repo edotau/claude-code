@@ -21,7 +21,8 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 	var b strings.Builder
 	if raw, readErr := os.ReadFile(filepath.Join(h.opts.MemoryDir, bank.IndexFile)); readErr == nil {
 		if excerpt := strings.TrimRight(indexExcerpt(string(raw), repo, h.opts.IndexBytes), "\n"); excerpt != "" {
-			b.WriteString(excerpt + "\n")
+			b.WriteString(excerpt)
+			b.WriteString("\n")
 		}
 	}
 	store, err := h.openRead()

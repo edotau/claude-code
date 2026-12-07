@@ -53,24 +53,30 @@ type CallError struct {
 // Error renders kind, reason, coordinates and status on one line.
 func (e *CallError) Error() string {
 	var b strings.Builder
-	b.WriteString("upstream " + string(e.Kind))
+	b.WriteString("upstream ")
+	b.WriteString(string(e.Kind))
 	if e.Reason != "" {
-		b.WriteString("/" + e.Reason)
+		b.WriteString("/")
+		b.WriteString(e.Reason)
 	}
 	if e.Login != "" {
-		b.WriteString(" " + string(e.Login))
+		b.WriteString(" ")
+		b.WriteString(string(e.Login))
 	}
 	if e.Model != "" {
-		b.WriteString(" " + string(e.Model))
+		b.WriteString(" ")
+		b.WriteString(string(e.Model))
 	}
 	if e.StatusCode != 0 {
 		fmt.Fprintf(&b, ": HTTP %d", e.StatusCode)
 	}
 	if e.Message != "" {
-		b.WriteString(": " + e.Message)
+		b.WriteString(": ")
+		b.WriteString(e.Message)
 	}
 	if e.Cause != nil {
-		b.WriteString(": " + e.Cause.Error())
+		b.WriteString(": ")
+		b.WriteString(e.Cause.Error())
 	}
 	return b.String()
 }

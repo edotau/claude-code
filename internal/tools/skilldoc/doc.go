@@ -109,7 +109,7 @@ type StringList []string
 // UnmarshalYAML accepts a scalar (split on commas) or a sequence of scalars.
 func (s *StringList) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.ScalarNode {
-		for _, p := range strings.Split(n.Value, ",") {
+		for p := range strings.SplitSeq(n.Value, ",") {
 			if p = strings.TrimSpace(p); p != "" {
 				*s = append(*s, p)
 			}

@@ -30,9 +30,6 @@ func NewUsageVerb() Verb {
 
 var usageValueFlags = []string{"since", "agent", "provider", "format"}
 
-const usageReportLine = "claude-code usage [--since 7d|30d|YYYY-MM-DD] [--cost] [--agent A]" +
-	" [--provider P] [--format text|json]"
-
 func runUsage(ctx context.Context, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, usageSpec())
 }

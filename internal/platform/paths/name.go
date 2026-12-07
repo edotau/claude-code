@@ -37,7 +37,7 @@ func originName(configPath string) string {
 		return ""
 	}
 	inOrigin := false
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
 			inOrigin = line == `[remote "origin"]`

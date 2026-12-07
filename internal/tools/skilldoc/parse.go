@@ -1,6 +1,7 @@
 package skilldoc
 
 import (
+	"fmt"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -97,7 +98,7 @@ func scan(body string, offset int) scanned {
 				blocks = append(blocks, open)
 				code.Reset()
 			} else {
-				code.WriteString(line + "\n")
+				fmt.Fprintln(&code, line)
 			}
 			addBody(cur, line)
 			continue
@@ -114,7 +115,7 @@ func scan(body string, offset int) scanned {
 		}
 		addBody(cur, line)
 		if cur != nil {
-			prose.WriteString(line + "\n")
+			fmt.Fprintln(&prose, line)
 		}
 	}
 	flush()

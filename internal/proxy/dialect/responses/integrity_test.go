@@ -110,7 +110,7 @@ func TestStreamRoundTripAndTruncation(t *testing.T) {
 		t.Fatalf("stream mismatch: text=%q tool=%q args=%q stop=%q usage=%+v", text, tool, args, stop, gotUsage)
 	}
 	trunc := c.NewStreamDecoder(strings.NewReader("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\",\"status\":\"in_progress\"}}\n\n"))
-	defer trunc.Close()
+	defer func() { _ = trunc.Close() }()
 	if _, err := trunc.Next(); err != nil {
 		t.Fatalf("truncated event: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestStreamRoundTripAndTruncation(t *testing.T) {
 func readStream(t *testing.T, c *responses.Codec, sse string) (text, tool, args string, stop msg.StopReason, usage meter.Usage) {
 	t.Helper()
 	dec := c.NewStreamDecoder(strings.NewReader(sse))
-	defer dec.Close()
+	defer func() { _ = dec.Close() }()
 	for ev, err := dec.Next(); !errors.Is(err, io.EOF); ev, err = dec.Next() {
 		if err != nil {
 			t.Fatalf("Next: %v", err)

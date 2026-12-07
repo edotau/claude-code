@@ -24,15 +24,13 @@ func TestMessagesMonotonicAcrossConcurrentSenders(t *testing.T) {
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range workers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			<-start
 			msg, err := store.SendMessage(subagents.Message{From: "worker", To: "@reader", Text: fmt.Sprint(i + 3)})
 			if err != nil || msg.Seq < 3 || int64(msg.ID.Seq()) != msg.Seq {
 				t.Errorf("concurrent SendMessage = %+v, %v", msg, err)
 			}
-		}()
+		})
 	}
 	close(start)
 	wg.Wait()

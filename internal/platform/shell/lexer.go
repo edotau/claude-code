@@ -412,9 +412,10 @@ func findBalancedClose(s string, i int, open, closeByte byte, errUnclosed error)
 			i = next
 			continue
 		}
-		if s[i] == open {
+		switch s[i] {
+		case open:
 			depth++
-		} else if s[i] == closeByte {
+		case closeByte:
 			depth--
 			if depth == 0 {
 				return i + 1, nil

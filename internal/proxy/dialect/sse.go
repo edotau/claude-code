@@ -100,7 +100,7 @@ func (t *StreamTap) Finish() error {
 
 func (t *StreamTap) run(dec StreamDecoder, pr *io.PipeReader, observe func(msg.StreamEvent)) {
 	defer close(t.done)
-	defer pr.Close()
+	defer func() { _ = pr.Close() }()
 	defer func() { t.err = errors.Join(t.err, dec.Close()) }()
 	stopped := false
 	for {

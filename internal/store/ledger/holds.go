@@ -109,7 +109,7 @@ ORDER BY created_at ASC, id ASC`
 	if err != nil {
 		return nil, fmt.Errorf("ledger: query active holds: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []meter.Hold
 	for rows.Next() {

@@ -108,7 +108,7 @@ func (s *Store) loadStats(ctx context.Context) (map[string]docStat, error) {
 	if err != nil {
 		return nil, fmt.Errorf("bank: read docs: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := map[string]docStat{}
 	for rows.Next() {
 		var p string

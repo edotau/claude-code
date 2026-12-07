@@ -43,7 +43,8 @@ func RenderText(v graph.View) string {
 		if e.Violation != "" {
 			line += "  !" + string(e.Violation)
 		}
-		sb.WriteString(clip(line, textWidth) + "\n")
+		sb.WriteString(clip(line, textWidth))
+		sb.WriteString("\n")
 	}
 	return sb.String()
 }
@@ -84,7 +85,8 @@ func RenderMermaid(v graph.View) string {
 		if !fromOK || !toOK {
 			continue
 		}
-		sb.WriteString(mermaidEdge(from, to, e) + "\n")
+		sb.WriteString(mermaidEdge(from, to, e))
+		sb.WriteString("\n")
 		if e.Violation != "" {
 			red = append(red, link)
 		}
@@ -153,7 +155,8 @@ func dotEscape(s string) string {
 // RenderCheckText prints the banner, counts by kind, top targets, one row per violation and a quality summary.
 func RenderCheckText(r graph.CheckReport, showWaived bool) string {
 	var sb strings.Builder
-	sb.WriteString(checkBanner(r) + "\n")
+	sb.WriteString(checkBanner(r))
+	sb.WriteString("\n")
 	writeByKind(&sb, r.ByKind)
 	writeTargets(&sb, r.ByTarget)
 	writeRows(&sb, "violations", r.Violations, false)
@@ -201,7 +204,8 @@ func writeTargets(sb *strings.Builder, targets []graph.TargetCount) {
 			fmt.Fprintf(sb, "  ... %d more\n", len(targets)-topTargets)
 			break
 		}
-		sb.WriteString(clip(fmt.Sprintf("  %5d  %s", t.Sites, t.To), textWidth) + "\n")
+		sb.WriteString(clip(fmt.Sprintf("  %5d  %s", t.Sites, t.To), textWidth))
+		sb.WriteString("\n")
 	}
 }
 
@@ -217,9 +221,11 @@ func writeRows(sb *strings.Builder, title string, viols []graph.Violation, waive
 	}
 	fmt.Fprintf(sb, "\n%s\n", title)
 	for _, v := range rows {
-		sb.WriteString(clip(fmt.Sprintf("  %-12s %s", v.Kind, violationPair(v)), textWidth) + "\n")
+		sb.WriteString(clip(fmt.Sprintf("  %-12s %s", v.Kind, violationPair(v)), textWidth))
+		sb.WriteString("\n")
 		if detail := violationDetail(v); detail != "" {
-			sb.WriteString(clip("      "+detail, textWidth) + "\n")
+			sb.WriteString(clip("      "+detail, textWidth))
+			sb.WriteString("\n")
 		}
 	}
 }
@@ -268,10 +274,12 @@ func writeQuality(sb *strings.Builder, findings []graph.QualityFinding) {
 	sort.Strings(keys)
 	fmt.Fprintf(sb, "\nquality (%d findings)\n", len(findings))
 	for _, k := range keys {
-		sb.WriteString(clip(fmt.Sprintf("  %5d  %s", counts[k], k), textWidth) + "\n")
+		sb.WriteString(clip(fmt.Sprintf("  %5d  %s", counts[k], k), textWidth))
+		sb.WriteString("\n")
 	}
 	for _, f := range findings {
 		row := fmt.Sprintf("  %s %s  %s:%d  %s", f.Severity, f.Rule, f.File, f.Line, f.Message)
-		sb.WriteString(clip(row, textWidth) + "\n")
+		sb.WriteString(clip(row, textWidth))
+		sb.WriteString("\n")
 	}
 }

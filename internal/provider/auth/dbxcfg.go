@@ -54,7 +54,7 @@ func LoadDatabricksConfig(path string) (DBXConfig, error) {
 	if err != nil {
 		return DBXConfig{}, fmt.Errorf("auth: open databricks config: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	return ParseDatabricksConfig(file)
 }
 

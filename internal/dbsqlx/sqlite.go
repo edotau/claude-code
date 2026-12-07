@@ -236,7 +236,7 @@ func (s *SQLiteBackend) copySessionRows(ctx context.Context, tx *sql.Tx, src, ds
 		}
 		copied = append(copied, r)
 	}
-	if err := rows.Close(); err != nil {
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
 	for _, r := range copied {

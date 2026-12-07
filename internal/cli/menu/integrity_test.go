@@ -53,7 +53,7 @@ func TestRenderRespectsWidthAndWrite(t *testing.T) {
 	for _, width := range []int{32, 200} {
 		limit := min(width, MaxWidth)
 		rendered := Render(items, width, false)
-		for _, line := range strings.Split(strings.TrimRight(rendered, "\n"), "\n") {
+		for line := range strings.SplitSeq(strings.TrimRight(rendered, "\n"), "\n") {
 			if n := utf8.RuneCountInString(line); n > limit {
 				t.Errorf("width=%d: line len %d exceeds %d: %q", width, n, limit, line)
 			}

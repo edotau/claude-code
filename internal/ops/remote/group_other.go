@@ -11,7 +11,7 @@ import (
 func setGroup(cmd *exec.Cmd) {}
 
 // Without process groups only ssh itself is ended.
-func signalGroup(p *os.Process, force bool) error {
+func signalGroup(p *os.Process, _ bool) error {
 	err := p.Kill()
 	if errors.Is(err, os.ErrProcessDone) {
 		return nil

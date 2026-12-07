@@ -62,7 +62,7 @@ ORDER BY day DESC, provider ASC, profile ASC, model ASC, agent ASC, billing ASC`
 	if err != nil {
 		return nil, fmt.Errorf("ledger: query rollups: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []meter.Rollup
 	for rows.Next() {
@@ -208,7 +208,7 @@ LIMIT ?`
 	if err != nil {
 		return nil, fmt.Errorf("ledger: query recent: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []meter.UsageRow
 	for rows.Next() {

@@ -308,8 +308,8 @@ func (w *WorkingMemory) loadSessionChain(sid string) ([]memo.Entry, error) {
 	// Append oldest ancestor first so child entries appear newest and take precedence.
 	var combined []memo.Entry
 	seenID := map[memo.EntryID]bool{}
-	for i := len(chain) - 1; i >= 0; i-- {
-		part, err := w.loadOwnSession(chain[i])
+	for _, c := range slices.Backward(chain) {
+		part, err := w.loadOwnSession(c)
 		if err != nil {
 			return nil, err
 		}
@@ -451,10 +451,10 @@ func rankSessionEntries(entries []memo.Entry, req memo.RecallRequest) []memo.Rec
 		order int
 	}
 	var matched []scored
-	for i := len(entries) - 1; i >= 0; i-- {
-		m := scoreSessionEntry(entries[i], terms, req.ActivePaths)
+	for i, entry := range slices.Backward(entries) {
+		m := scoreSessionEntry(entry, terms, req.ActivePaths)
 		if len(terms) == 0 || m > 0 {
-			matched = append(matched, scored{entry: entries[i], match: m, order: len(entries) - i})
+			matched = append(matched, scored{entry: entry, match: m, order: len(entries) - i})
 		}
 	}
 	// Rank lexically first so session entries share the bank's RRF scale (weight / (rrfK + rank)).

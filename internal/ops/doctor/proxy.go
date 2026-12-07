@@ -24,7 +24,7 @@ func Proxy(baseURL string, timeout time.Duration) Check {
 		if err != nil {
 			return []Finding{finding(StatusWarn, "proxy not reachable: "+baseURL, err.Error(), "")}
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 		if resp.StatusCode >= 400 {
 			return []Finding{finding(StatusWarn, fmt.Sprintf("proxy health answered %d", resp.StatusCode), baseURL, "")}

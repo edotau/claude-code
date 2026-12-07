@@ -27,8 +27,7 @@ func BenchmarkDAG(b *testing.B) {
 	eng := &workflow.Engine{Builtins: handlers, Concurrency: 4}
 	ctx := b.Context()
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		rep, err := eng.Run(ctx, doc, nil, nil)
 		if err != nil || rep.Status != status.WorkPassed {
 			b.Fatalf("Run: %+v, %v", rep, err)
@@ -60,8 +59,7 @@ func BenchmarkFanOut(b *testing.B) {
 	ctx := b.Context()
 	vars := workflow.Vars{"items": items}
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		rep, err := eng.Run(ctx, doc, vars, nil)
 		if err != nil || rep.Status != status.WorkPassed {
 			b.Fatalf("FanOut: %+v, %v", rep, err)
@@ -81,8 +79,7 @@ func BenchmarkStreamTextOnly(b *testing.B) {
 	eng := &workflow.Engine{Builtins: handlers}
 	ctx := b.Context()
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		stream := eng.RunStream(ctx, doc, nil, nil, workflow.WithTextOnly(), workflow.WithBufferSize(16))
 		for range stream.Chunks() {
 		}
@@ -105,8 +102,7 @@ func BenchmarkFailFastCancel(b *testing.B) {
 	eng := &workflow.Engine{Builtins: h, Concurrency: 2, ParallelPolicy: workflow.ParallelFailFast}
 	ctx := b.Context()
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+	for b.Loop() {
 		if _, err := eng.Run(ctx, doc, nil, nil); err == nil {
 			b.Fatal("expected fail-fast error")
 		}

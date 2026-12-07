@@ -154,7 +154,7 @@ func (a *Acquirer) postToken(
 	if err != nil {
 		return tokenReply{}, fmt.Errorf("token endpoint: %w", httpx.SafeError(err))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenBody))
 	if err != nil {
 		return tokenReply{}, fmt.Errorf("token endpoint: read reply: %w", httpx.SafeError(err))

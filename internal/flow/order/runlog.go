@@ -134,7 +134,7 @@ func (s *RunStore) replay() (RunStatus, error) {
 	if err := s.repairTail(); err != nil {
 		return out, err
 	}
-	err := statefile.ScanJSONL[Transition](filepath.Join(s.dir, "log.jsonl"), func(e Transition) error { return fold(&out, e) })
+	err := statefile.ScanJSONL(filepath.Join(s.dir, "log.jsonl"), func(e Transition) error { return fold(&out, e) })
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	}

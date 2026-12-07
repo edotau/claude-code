@@ -95,7 +95,7 @@ func TestStreamRoundTripAndTruncation(t *testing.T) {
 	}
 	_ = enc.Close()
 	dec := c.NewStreamDecoder(bytes.NewReader(buf.Bytes()))
-	defer dec.Close()
+	defer func() { _ = dec.Close() }()
 	var text string
 	var stop msg.StopReason
 	var usage meter.Usage
@@ -115,7 +115,7 @@ func TestStreamRoundTripAndTruncation(t *testing.T) {
 		t.Fatalf("stream mismatch: text=%q stop=%q usage=%+v", text, stop, usage)
 	}
 	trunc := c.NewStreamDecoder(strings.NewReader("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\"}}\n\n"))
-	defer trunc.Close()
+	defer func() { _ = trunc.Close() }()
 	if _, err := trunc.Next(); err != nil {
 		t.Fatalf("first truncated event: %v", err)
 	}

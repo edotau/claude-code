@@ -148,8 +148,8 @@ func findOpenFinding(ledger Ledger, findingID string) (subagents.Finding, bool) 
 		already[string(f.ID)] = true
 		already[string(f.Key)] = true
 	}
-	for i := len(ledger.Rounds) - 1; i >= 0; i-- {
-		for _, f := range ledger.Rounds[i].Findings {
+	for _, round := range slices.Backward(ledger.Rounds) {
+		for _, f := range round.Findings {
 			if f.Resolution != status.ResolutionOpen {
 				continue
 			}

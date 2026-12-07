@@ -136,6 +136,7 @@ func scanListening(r io.Reader, out chan<- string) {
 			sent = true
 		}
 	}
+	_ = sc.Err() // stdout is only drained here; the caller's own wait reports a server that never listened
 }
 
 // stop ends the server's whole process group: TERM, then KILL after a short grace.
@@ -194,7 +195,7 @@ func (s *server) call(ctx context.Context, method, path string, body, out any) e
 	if err != nil {
 		return fmt.Errorf("opencode %s %s: %w", method, path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, replyMax))
 	if err != nil {
 		return fmt.Errorf("opencode %s %s: read: %w", method, path, err)
@@ -306,7 +307,7 @@ func (s *server) deleteSession(id string) error {
 	if err != nil {
 		return fmt.Errorf("opencode DELETE %s: %w", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	// a 404 confirms the session is already gone, so the server need not be retired
 	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotFound {
 		return nil

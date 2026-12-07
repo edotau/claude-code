@@ -154,10 +154,14 @@ func (w *Writer) Raw(event, data string) error {
 	}
 	var text strings.Builder
 	if event != "" {
-		text.WriteString("event: " + event + "\n")
+		text.WriteString("event: ")
+		text.WriteString(event)
+		text.WriteString("\n")
 	}
 	for line := range strings.SplitSeq(data, "\n") {
-		text.WriteString("data: " + line + "\n")
+		text.WriteString("data: ")
+		text.WriteString(line)
+		text.WriteString("\n")
 	}
 	text.WriteByte('\n')
 	n, err := io.WriteString(w.target, text.String())

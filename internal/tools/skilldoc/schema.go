@@ -67,7 +67,7 @@ func typeSchema(expr string) *jsonschema.Schema {
 	}
 	if strings.Contains(expr, "|") {
 		var enum []any
-		for _, v := range strings.Split(expr, "|") {
+		for v := range strings.SplitSeq(expr, "|") {
 			enum = append(enum, strings.TrimSpace(v))
 		}
 		return &jsonschema.Schema{Enum: enum}

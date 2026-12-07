@@ -25,7 +25,7 @@ func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
 	if err != nil {
 		return memo.NoteIndex{}, fmt.Errorf("bank: read index rows: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	sections := map[string]*memo.IndexSection{}
 	add := func(title string, kind memo.ScopeKind, row memo.IndexRow) {
 		sec := sections[title]
@@ -47,12 +47,12 @@ func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
 		row.Type = memo.NoteType(typ)
 		switch {
 		case repos != "":
-			for _, r := range strings.Split(repos, "\n") {
+			for r := range strings.SplitSeq(repos, "\n") {
 				row.Repo = r
 				add(r, memo.ScopeRepo, row)
 			}
 		case projects != "":
-			for _, p := range strings.Split(projects, "\n") {
+			for p := range strings.SplitSeq(projects, "\n") {
 				row.Project = p
 				add(p, memo.ScopeProject, row)
 			}

@@ -130,7 +130,7 @@ func (c *Caller) DoBuffered(ctx context.Context, req Request, limit int64) ([]by
 	if err != nil {
 		return nil, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
 		return nil, resp.Header, AsCallError(err)
@@ -159,7 +159,7 @@ func (c *Caller) send(hreq *http.Request, t route.Resolved) (*Response, error) {
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return &Response{StatusCode: resp.StatusCode, Header: resp.Header, Body: resp.Body}, nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody))
 	ce := Classify(resp.StatusCode, body, resp.Header, c.now())
 	ce.Login, ce.Model = t.Login, t.Model
@@ -179,7 +179,7 @@ var databricksRejectedBetas = map[string]bool{
 func dropRejectedBetas(h http.Header) {
 	var kept []string
 	for _, v := range h.Values("anthropic-beta") {
-		for _, b := range strings.Split(v, ",") {
+		for b := range strings.SplitSeq(v, ",") {
 			if b = strings.TrimSpace(b); b != "" && !databricksRejectedBetas[b] {
 				kept = append(kept, b)
 			}

@@ -78,12 +78,12 @@ type UsageState struct {
 // Snapshot holds one complete multi-panel dashboard state.
 type Snapshot struct {
 	Title      string        `json:"title,omitempty"`
-	UpdatedAt  time.Time     `json:"updated_at,omitempty"`
+	UpdatedAt  time.Time     `json:"updated_at"`
 	Sessions   []SessionRow  `json:"sessions,omitempty"`
 	Dispatches []DispatchRow `json:"dispatches,omitempty"`
 	Lanes      []LaneRow     `json:"lanes,omitempty"`
-	Health     HealthState   `json:"health,omitempty"`
-	Usage      UsageState    `json:"usage,omitempty"`
+	Health     HealthState   `json:"health"`
+	Usage      UsageState    `json:"usage"`
 	Panels     []Panel       `json:"panels,omitempty"`
 }
 

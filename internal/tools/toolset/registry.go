@@ -257,9 +257,9 @@ func (r *Registry) CallTool(ctx context.Context, name string, args map[string]an
 	spec, hasSpec := r.Spec(strings.TrimSpace(name))
 	ctx = withSpecRetryAllowed(ctx, hasSpec && isRetryEligibleSpec(spec))
 	call := r.invoke
-	for i := len(r.middleware) - 1; i >= 0; i-- {
-		if r.middleware[i] != nil {
-			call = r.middleware[i](call)
+	for _, wrap := range slices.Backward(r.middleware) {
+		if wrap != nil {
+			call = wrap(call)
 		}
 	}
 	return call(ctx, name, args)
@@ -522,8 +522,7 @@ func marshalResultMap(name string, out any) (map[string]any, error) {
 }
 
 func wrapToolError(tool string, err error) error {
-	var te *capability.ToolError
-	if errors.As(err, &te) {
+	if te, ok := errors.AsType[*capability.ToolError](err); ok {
 		if te.Tool == "" {
 			cp := *te
 			cp.Tool = tool
@@ -546,8 +545,7 @@ func IsToolError(err error) bool {
 
 // IsRetryable reports whether err is a retryable ToolError or deadline exceeded.
 func IsRetryable(err error) bool {
-	var te *capability.ToolError
-	if errors.As(err, &te) {
+	if te, ok := errors.AsType[*capability.ToolError](err); ok {
 		return te.Retryable()
 	}
 	return errors.Is(err, context.DeadlineExceeded)
@@ -561,8 +559,7 @@ func ErrorCodeOf(err error) capability.ErrorCode {
 	if err == nil {
 		return ""
 	}
-	var te *capability.ToolError
-	if errors.As(err, &te) {
+	if te, ok := errors.AsType[*capability.ToolError](err); ok {
 		return te.Code
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -573,8 +570,7 @@ func ErrorCodeOf(err error) capability.ErrorCode {
 
 // SuggestionOf returns the recovery suggestion attached to a ToolError, if any.
 func SuggestionOf(err error) string {
-	var te *capability.ToolError
-	if errors.As(err, &te) {
+	if te, ok := errors.AsType[*capability.ToolError](err); ok {
 		return te.Suggestion
 	}
 	return ""

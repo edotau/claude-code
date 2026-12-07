@@ -172,7 +172,7 @@ func helpOf(t *testing.T, app *App, path ...string) string {
 func pageRows(page string) (headings []string, rows map[string][]string) {
 	rows = map[string][]string{}
 	heading := ""
-	for _, line := range strings.Split(page, "\n") {
+	for line := range strings.SplitSeq(page, "\n") {
 		switch {
 		case line == "" || strings.HasPrefix(line, "usage:"):
 		case line[0] != ' ' && strings.ToUpper(line) == line && strings.ContainsAny(line, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"):

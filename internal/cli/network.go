@@ -58,11 +58,6 @@ func networkFlags(name string) (*flag.FlagSet, *string) {
 	return fs, fs.String("format", "text", "output format (text|json)")
 }
 
-// callWebTool invokes a registered web tool through the shared toolset.Registry (bounded, cached, retried).
-func callWebTool(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
-	return sharedToolRegistry().CallTool(ctx, name, args)
-}
-
 func failWebError(streams IO, verb string, err error) int {
 	if sug := toolset.SuggestionOf(err); sug != "" {
 		fmt.Fprintf(streams.Err, "claude-code %s: %v (hint: %s)\n", verb, err, sug)

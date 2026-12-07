@@ -205,7 +205,7 @@ func (s *Store) load() (registry, bool, error) {
 	if err != nil {
 		return doc, false, fmt.Errorf("open paired devices: %w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
 		return doc, false, err
