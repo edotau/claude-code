@@ -217,7 +217,7 @@ SELECT
 	COALESCE(usd_micros, 0), COALESCE(shadow_micros, 0),
 	COALESCE(run_id, ''), COALESCE(dispatch_id, ''), COALESCE(session_id, ''),
 	COALESCE(duration_ms, 0), COALESCE(tries_json, ''), COALESCE(losses_json, ''),
-	COALESCE(price_ref, ''), COALESCE(estimated, 0)
+	COALESCE(price_ref, ''), COALESCE(estimated, 0), COALESCE(try, 0)
 FROM usage_rows` + where + `
 ORDER BY ts DESC, id DESC
 LIMIT ?`
@@ -255,7 +255,7 @@ func scanUsageRow(rows *sql.Rows) (meter.UsageRow, error) {
 		&usdMicros, &shadowMicros,
 		&runID, &dispatchID, &row.SessionID,
 		&row.DurationMS, &triesJSON, &lossesJSON,
-		&priceRef, &estimated,
+		&priceRef, &estimated, &row.Try,
 	)
 	if err != nil {
 		return meter.UsageRow{}, fmt.Errorf("ledger: scan usage row: %w", err)

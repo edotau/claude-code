@@ -9,7 +9,7 @@ import (
 )
 
 // sqliteSchemaVersion numbers the index layout; it moves independently of the UsageRow SchemaVersion.
-const sqliteSchemaVersion = 2
+const sqliteSchemaVersion = 3
 
 const schemaV1 = `
 CREATE TABLE IF NOT EXISTS usage_rows (
@@ -70,9 +70,14 @@ var schemaSteps = []sqlite.Step{
 	},
 	{
 		// Added as a step, not in schemaV1: an index already at version 1 never re-runs its CREATE TABLE.
-		Version: sqliteSchemaVersion,
+		Version: 2,
 		Name:    "usage_rows_price_ref_estimated",
 		SQL:     "ALTER TABLE usage_rows ADD COLUMN price_ref TEXT;\nALTER TABLE usage_rows ADD COLUMN estimated INTEGER;",
+	},
+	{
+		Version: sqliteSchemaVersion,
+		Name:    "usage_rows_try",
+		SQL:     "ALTER TABLE usage_rows ADD COLUMN try INTEGER;",
 	},
 }
 

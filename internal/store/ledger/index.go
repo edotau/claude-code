@@ -20,8 +20,8 @@ const rowColumnsSQL = ` (
 	id, ts, day, source, agent, provider, profile, model, billing,
 	input_tokens, output_tokens, cache_read, cache_write, reasoning, requests,
 	usd_micros, shadow_micros, run_id, dispatch_id, session_id, duration_ms,
-	tries_json, losses_json, price_ref, estimated
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+	tries_json, losses_json, price_ref, estimated, try
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 // insertIgnoreRowSQL serves the append log, live and replayed: the first row under an id is the row.
 const insertIgnoreRowSQL = `INSERT OR IGNORE INTO usage_rows` + rowColumnsSQL
@@ -52,7 +52,8 @@ ON CONFLICT(id) DO UPDATE SET
 	tries_json = excluded.tries_json,
 	losses_json = excluded.losses_json,
 	price_ref = excluded.price_ref,
-	estimated = excluded.estimated
+	estimated = excluded.estimated,
+	try = excluded.try
 `
 
 // AppendAndIndex indexes row and appends it to the JSONL log in one transaction. An id is immutable: a row whose id
@@ -238,6 +239,7 @@ func rowArgs(row meter.UsageRow) ([]any, error) {
 		lossesJSON,
 		row.Spend.PriceRef,
 		row.Spend.Estimated,
+		row.Try,
 	}, nil
 }
 
