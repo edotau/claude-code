@@ -20,7 +20,8 @@ func Tail(path string, limit int64) string {
 	}
 	offset := max(0, info.Size()-limit)
 	if offset == 0 {
-		buf, err := io.ReadAll(f)
+		// Bounded by the size just read, so a file growing under the read still returns at most limit bytes.
+		buf, err := io.ReadAll(io.NewSectionReader(f, 0, info.Size()))
 		if err != nil {
 			return ""
 		}
