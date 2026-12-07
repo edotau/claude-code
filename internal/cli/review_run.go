@@ -405,6 +405,8 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p loop.ReviewPrompt) (l
 		return loop.ReviewOutput{}, fmt.Errorf("no hoisted plan for reviewer family %q", p.Family)
 	}
 	prompt := p.Instructions + "\n\n" + p.Context
+	ctx, cancel := context.WithTimeout(ctx, reviewerTime(hoisted.plan))
+	defer cancel()
 	res, err := runDispatch(ctx, d.reg, dispatchRun{
 		plan: hoisted.plan, workdir: p.Repo, prompt: prompt, outputSchema: loop.ReviewOutputSchema(),
 	})
@@ -424,6 +426,19 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p loop.ReviewPrompt) (l
 		return out, fmt.Errorf("review dispatch %s: %s", res.Record.ID, res.Completion.Error)
 	}
 	return out, nil
+}
+
+// Reviewer time by the agent that leads the plan: opencode on Databricks was cut at 3 min in 51 of 137 runs (D2).
+const (
+	reviewerTimeDefault  = 3 * time.Minute
+	reviewerTimeOpencode = 5 * time.Minute
+)
+
+func reviewerTime(plan route.RoutePlan) time.Duration {
+	if len(plan.Hops) > 0 && plan.Hops[0].Route.Agent == route.AgentOpencode {
+		return reviewerTimeOpencode
+	}
+	return reviewerTimeDefault
 }
 
 const reviewSettleLine = "claude-code review settle <patch-id> <finding-id> --resolution fix|contest|escalate|techdebt [--cite file:line] --reason <text> [--format text|json]"
