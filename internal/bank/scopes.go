@@ -134,7 +134,7 @@ func ProposeScopes(notes []memo.IndexRow, repos []string, current string) []Scop
 	for _, n := range notes {
 		text := strings.ToLower(n.Path + " " + n.Name + " " + n.Description)
 		for _, a := range aliases {
-			if !hasWord(text, a.alias) {
+			if !hasWord(text, strings.ToLower(a.alias)) { // folder names may carry capitals; the note text is lowered
 				continue
 			}
 			sc := memo.DocScope{DocID: memo.DocID(n.Path), Kind: memo.ScopeRepo, Value: a.repo, Source: SourceManual}
