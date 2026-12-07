@@ -19,33 +19,28 @@ type GroupSection struct {
 	Items []Item `json:"items"`
 }
 
-// DefaultItems returns the canonical grouped CLI command catalog in display order.
+// DefaultItems returns the owner-facing command catalog in display order; agent-facing verbs list under `agents -h`.
 func DefaultItems() []Item {
 	return []Item{
-		{Group: "PROVIDERS & AUTH", Command: "databricks", Summary: "Databricks profiles, check and login"},
-		{Group: "PROVIDERS & AUTH", Command: "vault", Summary: "sealed secrets, env pins and overlays"},
-		{Group: "PROVIDERS & AUTH", Command: "gateway", Summary: "resolve model routes and loopback proxy"},
-		{Group: "AGENTS & COORDINATION", Command: "agents", Summary: "abilities, dispatch tree and task dispatch"},
-		{Group: "AGENTS & COORDINATION", Command: "coord", Summary: "agent messages, claims, asks and failures"},
-		{Group: "AGENTS & COORDINATION", Command: "remote", Summary: "list, probe and run commands over tailnet ssh"},
-		{Group: "CODEGRAPH & WORKFLOWS", Command: "graph", Summary: "code graph sync, impact, callers, split, check"},
-		{Group: "CODEGRAPH & WORKFLOWS", Command: "workflow", Summary: "run typed skill workflows, stream stages and list builtins"},
-		{Group: "CODEGRAPH & WORKFLOWS", Command: "plan", Summary: "list ready plan tasks, lint plans, tick a task"},
-		{Group: "CODEGRAPH & WORKFLOWS", Command: "worktree", Summary: "create, commit, land and sweep worktree lanes"},
-		{Group: "CODEGRAPH & WORKFLOWS", Command: "review", Summary: "assemble review diffs and run review loops"},
-		{Group: "MEMORY & INDEX", Command: "memory", Summary: "reindex, recall and audit the memory bank"},
-		{Group: "MEMORY & INDEX", Command: "index", Summary: "build and search the instruction/skill index"},
-		{Group: "DIAGNOSTICS & USAGE", Command: "doctor", Summary: "read-only health checks (paths, vault, mask)"},
-		{Group: "DIAGNOSTICS & USAGE", Command: "usage", Summary: "token/cost ledger reports and transcript sync"},
-		{Group: "DIAGNOSTICS & USAGE", Command: "failures", Summary: "list, report, claim and close shared failures"},
-		{Group: "DIAGNOSTICS & USAGE", Command: "clean", Summary: "sweep stale temp, socket, pid and cache state"},
-		{Group: "DIAGNOSTICS & USAGE", Command: "statusline", Summary: "render Claude Code statusline from stdin JSON"},
-		{Group: "DIAGNOSTICS & USAGE", Command: "paths", Summary: "resolve repository, plans and drafts paths"},
-		{Group: "SETUP & ENVIRONMENT", Command: "install", Summary: "build binaries, seed settings and create links"},
-		{Group: "SETUP & ENVIRONMENT", Command: "configure", Summary: "settings fmt/backup/restore, theme, editors"},
-		{Group: "SETUP & ENVIRONMENT", Command: "network", Summary: "web search, page fetch and browser open/status"},
-		{Group: "SETUP & ENVIRONMENT", Command: "menu", Summary: "grouped command menu (--menu or --pick prompts)"},
-		{Group: "SETUP & ENVIRONMENT", Command: "version", Summary: "print build version"},
+		{Group: "PROVIDERS", Command: "anthropic", Summary: "start Claude Code on Anthropic or an Anthropic profile"},
+		{Group: "PROVIDERS", Command: "databricks", Summary: "Databricks profiles, check and login"},
+		{Group: "PROVIDERS", Command: "agents", Summary: "abilities, dispatch tree, task dispatch and agent tools"},
+		{Group: "AGENTS", Command: "claude", Summary: "start Claude Code on its own login or a provider profile"},
+		{Group: "AGENTS", Command: "codex", Summary: "start the Codex CLI on its own login or a provider profile"},
+		{Group: "AGENTS", Command: "copilot", Summary: "start the Copilot CLI on its own login or a provider profile"},
+		{Group: "AGENTS", Command: "gemini", Summary: "start agy (Gemini) on its own login or a provider profile"},
+		{Group: "AGENTS", Command: "opencode", Summary: "start OpenCode on its own login or a provider profile"},
+		{Group: "AUTH", Command: "gateway", Summary: "resolve model routes and loopback proxy"},
+		{Group: "AUTH", Command: "network", Summary: "web search, page fetch and browser open/status"},
+		{Group: "AUTH", Command: "remote", Summary: "list, probe and run commands over tailnet ssh"},
+		{Group: "AUTH", Command: "tailscale", Summary: "tailnet status, machines, exit node and routes"},
+		{Group: "AUTH", Command: "vault", Summary: "sealed secrets, env pins and overlays"},
+		{Group: "SESSION", Command: "clean", Summary: "sweep stale temp, socket, pid and cache state"},
+		{Group: "SESSION", Command: "worktree", Summary: "create, commit, land and sweep worktree lanes"},
+		{Group: "DIAGNOSTICS", Command: "doctor", Summary: "read-only health checks (paths, vault, mask)"},
+		{Group: "DIAGNOSTICS", Command: "usage", Summary: "token/cost ledger reports and transcript sync"},
+		{Group: "SETTINGS", Command: "configure", Summary: "settings fmt/backup/restore, theme, editors"},
+		{Group: "SETTINGS", Command: "install", Summary: "build binaries, seed settings and create links"},
 	}
 }
 

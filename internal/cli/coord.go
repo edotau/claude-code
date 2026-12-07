@@ -14,41 +14,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// NewCoordVerb returns the top-level "coord" verb for messages, claims, asks and failures.
-func NewCoordVerb() Verb {
-	return Verb{
-		Name:    "coord",
-		Summary: "agent messages, advisory claims, asks and failures",
-		Run:     runCoord,
-	}
-}
-
+// coordValueFlags are the value flags of the agents msg, claims, asks and failures subcommands.
 var coordValueFlags = []string{
 	"from", "format", "type", "limit", "kind", "holder", "agent-id", "session", "subject", "log", "actor", "to", "text",
-}
-
-func runCoord(ctx context.Context, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
-		name:       "coord",
-		valueFlags: coordValueFlags,
-		subs: map[string]subVerbHandler{
-			"msg":      runCoordMsg,
-			"claims":   runCoordClaims,
-			"asks":     runCoordAsks,
-			"failures": runCoordFailures,
-		},
-		usage: printCoordUsage,
-	})
-}
-
-func printCoordUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code coord <subcommand> [flags] [args]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  msg       send (@to|#room text), read unread, or show history")
-	fmt.Fprintln(w, "  claims    add|rm|ls advisory file, order and lane claims")
-	fmt.Fprintln(w, "  asks      post|resolve|ls owner asks")
-	fmt.Fprintln(w, "  failures  record|claim|resolve|ls shared failures")
 }
 
 func openCoordStore() *coord.Store {
@@ -66,7 +34,7 @@ type coordMsgArgs struct {
 }
 
 func runCoordMsg(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("coord msg", flag.ContinueOnError)
+	fs := flag.NewFlagSet("agents msg", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var a coordMsgArgs
 	fs.StringVar(&a.from, "from", "", "sender (send) or reader (unread) agent handle")
@@ -76,11 +44,11 @@ func runCoordMsg(_ context.Context, args []string, streams IO) int {
 	fs.StringVar(&a.text, "text", "", "message text, same as the trailing positionals; may start with a dash")
 	fs.IntVar(&a.limit, "limit", 20, "history size when only a target is given")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code coord msg [@to|#room] [text...|-] [--to T] [--text S] --from <agent> [--type T] [--format text|json]"))
+		"claude-code agents msg [@to|#room] [text...|-] [--to T] [--text S] --from <agent> [--type T] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "coord msg", nil, a.format); code != -1 {
+	if code := checkTextJSON(streams, "agents msg", nil, a.format); code != -1 {
 		return code
 	}
 	store := openCoordStore()
@@ -94,7 +62,7 @@ func runCoordMsg(_ context.Context, args []string, streams IO) int {
 	if text == "-" {
 		raw, err := io.ReadAll(io.LimitReader(streams.In, 1<<20))
 		if err != nil {
-			return failRuntime(streams, "coord msg", err)
+			return failRuntime(streams, "agents msg", err)
 		}
 		text = strings.TrimSpace(string(raw))
 	}
@@ -103,12 +71,12 @@ func runCoordMsg(_ context.Context, args []string, streams IO) int {
 		return sendCoordMsg(store, a, target, text, streams)
 	case target != "":
 		msgs, err := store.History(target, a.limit)
-		return renderCoordMsgs(streams, "coord msg", msgs, err, a.format)
+		return renderCoordMsgs(streams, "agents msg", msgs, err, a.format)
 	case a.from != "":
 		msgs, err := store.Unread(a.from)
-		return renderCoordMsgs(streams, "coord msg", msgs, err, a.format)
+		return renderCoordMsgs(streams, "agents msg", msgs, err, a.format)
 	}
-	fmt.Fprintln(streams.Err, "claude-code coord msg: need --from to read, or a target and text to send")
+	fmt.Fprintln(streams.Err, "claude-code agents msg: need --from to read, or a target and text to send")
 	return ExitUsage
 }
 
@@ -122,17 +90,17 @@ func splitCoordTarget(pos []string) (target, text string) {
 
 func sendCoordMsg(store *coord.Store, a coordMsgArgs, target, text string, streams IO) int {
 	if strings.TrimSpace(a.from) == "" {
-		fmt.Fprintln(streams.Err, "claude-code coord msg: --from is required to send")
+		fmt.Fprintln(streams.Err, "claude-code agents msg: --from is required to send")
 		return ExitUsage
 	}
 	kind := subagents.MessageType(a.kind)
 	if !kind.IsValid() {
-		fmt.Fprintf(streams.Err, "claude-code coord msg: invalid --type %q\n", a.kind)
+		fmt.Fprintf(streams.Err, "claude-code agents msg: invalid --type %q\n", a.kind)
 		return ExitUsage
 	}
 	sent, err := store.SendMessage(subagents.Message{From: a.from, To: target, Type: kind, Text: text})
 	if err != nil {
-		return failRuntime(streams, "coord msg", err)
+		return failRuntime(streams, "agents msg", err)
 	}
 	if a.format == "json" {
 		return writeJSONExit(streams, sent)
@@ -167,7 +135,7 @@ func renderCoordMsgs(streams IO, cmd string, msgs []subagents.Message, err error
 
 func runCoordClaims(ctx context.Context, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
-		name:       "coord claims",
+		name:       "agents claims",
 		valueFlags: coordValueFlags,
 		subs: map[string]subVerbHandler{
 			"add": runCoordClaimAdd,
@@ -175,13 +143,13 @@ func runCoordClaims(ctx context.Context, args []string, streams IO) int {
 			"ls":  runCoordClaimLs,
 		},
 		fallback: runCoordClaimLs,
-		usage: usageLine("claude-code coord claims [add <subject> [--kind file|order|lane] [--holder H]" +
+		usage: usageLine("claude-code agents claims [add <subject> [--kind file|order|lane] [--holder H]" +
 			" | rm <id> | ls] [--format text|json]"),
 	})
 }
 
 func runCoordClaimAdd(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("coord claims add", flag.ContinueOnError)
+	fs := flag.NewFlagSet("agents claims add", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var kind, holder, agentID, format string
 	fs.StringVar(&kind, "kind", "file", "claim kind (file|order|lane)")
@@ -189,15 +157,15 @@ func runCoordClaimAdd(_ context.Context, args []string, streams IO) int {
 	fs.StringVar(&agentID, "agent-id", "", "opaque subagent or dispatch id")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code coord claims add <subject>... [--kind file|order|lane] [--holder H] [--format text|json]"))
+		"claude-code agents claims add <subject>... [--kind file|order|lane] [--holder H] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "coord claims add", nil, format); code != -1 {
+	if code := checkTextJSON(streams, "agents claims add", nil, format); code != -1 {
 		return code
 	}
 	if len(pos) == 0 {
-		fmt.Fprintln(streams.Err, "claude-code coord claims add: missing <subject>")
+		fmt.Fprintln(streams.Err, "claude-code agents claims add: missing <subject>")
 		return ExitUsage
 	}
 	store := openCoordStore()
@@ -206,7 +174,7 @@ func runCoordClaimAdd(_ context.Context, args []string, streams IO) int {
 		c := subagents.Claim{Kind: subagents.ClaimKind(kind), Subject: subject, Holder: holder, AgentID: agentID}
 		found, err := store.Claim(c)
 		if err != nil {
-			return failRuntime(streams, "coord claims add", err)
+			return failRuntime(streams, "agents claims add", err)
 		}
 		conflicts = append(conflicts, found...)
 	}
@@ -221,24 +189,24 @@ func runCoordClaimAdd(_ context.Context, args []string, streams IO) int {
 }
 
 func runCoordClaimRm(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("coord claims rm", flag.ContinueOnError)
+	fs := flag.NewFlagSet("agents claims rm", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, usageLine("claude-code coord claims rm <id>... [--format text|json]"))
+	pos, code := parseFlags(fs, args, streams, usageLine("claude-code agents claims rm <id>... [--format text|json]"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "coord claims rm", nil, *format); code != -1 {
+	if code := checkTextJSON(streams, "agents claims rm", nil, *format); code != -1 {
 		return code
 	}
 	if len(pos) == 0 {
-		fmt.Fprintln(streams.Err, "claude-code coord claims rm: missing <id>")
+		fmt.Fprintln(streams.Err, "claude-code agents claims rm: missing <id>")
 		return ExitUsage
 	}
 	store := openCoordStore()
 	for _, id := range pos {
 		if err := store.Release(id); err != nil {
-			return failRuntime(streams, "coord claims rm", err)
+			return failRuntime(streams, "agents claims rm", err)
 		}
 	}
 	if *format == "json" {
@@ -249,13 +217,13 @@ func runCoordClaimRm(_ context.Context, args []string, streams IO) int {
 }
 
 func runCoordClaimLs(_ context.Context, args []string, streams IO) int {
-	format, code := parseCoordListFlags("coord claims ls", args, streams, nil)
+	format, code := parseCoordListFlags("agents claims ls", args, streams, nil)
 	if code != -1 {
 		return code
 	}
 	claims, err := openCoordStore().Active()
 	if err != nil {
-		return failRuntime(streams, "coord claims ls", err)
+		return failRuntime(streams, "agents claims ls", err)
 	}
 	if format == "json" {
 		return writeJSONExit(streams, map[string]any{"claims": nonNilSlice(claims)})
@@ -277,7 +245,7 @@ func formatCoordClaim(c subagents.Claim) string {
 
 func runCoordAsks(ctx context.Context, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
-		name:       "coord asks",
+		name:       "agents asks",
 		valueFlags: coordValueFlags,
 		subs: map[string]subVerbHandler{
 			"post":    runCoordAskPost,
@@ -285,32 +253,32 @@ func runCoordAsks(ctx context.Context, args []string, streams IO) int {
 			"ls":      runCoordAskLs,
 		},
 		fallback: runCoordAskLs,
-		usage: usageLine("claude-code coord asks [post <text> [--session S] | resolve <id> [note]" +
+		usage: usageLine("claude-code agents asks [post <text> [--session S] | resolve <id> [note]" +
 			" | ls [--all]] [--format text|json]"),
 	})
 }
 
 func runCoordAskPost(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("coord asks post", flag.ContinueOnError)
+	fs := flag.NewFlagSet("agents asks post", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	session := fs.String("session", "", "session slug owning the ask")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code coord asks post <text...> [--session S] [--format text|json]"))
+		"claude-code agents asks post <text...> [--session S] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "coord asks post", nil, *format); code != -1 {
+	if code := checkTextJSON(streams, "agents asks post", nil, *format); code != -1 {
 		return code
 	}
 	text := strings.TrimSpace(strings.Join(pos, " "))
 	if text == "" {
-		fmt.Fprintln(streams.Err, "claude-code coord asks post: missing <text>")
+		fmt.Fprintln(streams.Err, "claude-code agents asks post: missing <text>")
 		return ExitUsage
 	}
 	ask, err := openCoordStore().OpenAsk(subagents.Ask{Session: *session, Text: text})
 	if err != nil {
-		return failRuntime(streams, "coord asks post", err)
+		return failRuntime(streams, "agents asks post", err)
 	}
 	if *format == "json" {
 		return writeJSONExit(streams, ask)
@@ -320,24 +288,24 @@ func runCoordAskPost(_ context.Context, args []string, streams IO) int {
 }
 
 func runCoordAskResolve(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("coord asks resolve", flag.ContinueOnError)
+	fs := flag.NewFlagSet("agents asks resolve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code coord asks resolve <id> [note...] [--format text|json]"))
+		"claude-code agents asks resolve <id> [note...] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "coord asks resolve", nil, *format); code != -1 {
+	if code := checkTextJSON(streams, "agents asks resolve", nil, *format); code != -1 {
 		return code
 	}
 	if len(pos) == 0 {
-		fmt.Fprintln(streams.Err, "claude-code coord asks resolve: missing <id>")
+		fmt.Fprintln(streams.Err, "claude-code agents asks resolve: missing <id>")
 		return ExitUsage
 	}
 	id := ids.AskID(pos[0])
 	if err := openCoordStore().ResolveAsk(id, strings.Join(pos[1:], " ")); err != nil {
-		return failRuntime(streams, "coord asks resolve", err)
+		return failRuntime(streams, "agents asks resolve", err)
 	}
 	if *format == "json" {
 		return writeJSONExit(streams, map[string]any{"resolved": id})
@@ -348,13 +316,13 @@ func runCoordAskResolve(_ context.Context, args []string, streams IO) int {
 
 func runCoordAskLs(_ context.Context, args []string, streams IO) int {
 	var all bool
-	format, code := parseCoordListFlags("coord asks ls", args, streams, &all)
+	format, code := parseCoordListFlags("agents asks ls", args, streams, &all)
 	if code != -1 {
 		return code
 	}
 	asks, err := openCoordStore().ListAsks(!all)
 	if err != nil {
-		return failRuntime(streams, "coord asks ls", err)
+		return failRuntime(streams, "agents asks ls", err)
 	}
 	if format == "json" {
 		return writeJSONExit(streams, map[string]any{"asks": nonNilSlice(asks)})
@@ -371,25 +339,10 @@ func runCoordAskLs(_ context.Context, args []string, streams IO) int {
 
 // --- coord failures ---
 
+// runCoordFailures is the failure board; report/done are aliases of record/resolve, `doctor --failures` lists it too.
 func runCoordFailures(ctx context.Context, args []string, streams IO) int {
-	return runFailures(ctx, "coord failures", args, streams)
-}
-
-// NewFailuresVerb exposes the shared failure board at top level; `coord failures` stays the same handler.
-func NewFailuresVerb() Verb {
-	return Verb{
-		Name:    "failures",
-		Summary: "list, report, claim and close shared failures",
-		Run: func(ctx context.Context, args []string, streams IO) int {
-			return runFailures(ctx, "failures", args, streams)
-		},
-	}
-}
-
-// runFailures serves both spellings; report/done are the top-level names for record/resolve.
-func runFailures(ctx context.Context, name string, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
-		name:       name,
+		name:       "agents failures",
 		valueFlags: coordValueFlags,
 		subs: map[string]subVerbHandler{
 			"record":  runCoordFailRecord,
@@ -401,7 +354,8 @@ func runFailures(ctx context.Context, name string, args []string, streams IO) in
 		},
 		fallback: runCoordFailLs,
 		usage: func(w io.Writer) {
-			fmt.Fprintf(w, "Usage: claude-code %s <subcommand> [--format text|json]\n\n", name)
+			fmt.Fprintln(w, "Usage: claude-code agents failures <subcommand> [--format text|json]")
+			fmt.Fprintln(w)
 			fmt.Fprintln(w, "Subcommands:")
 			fmt.Fprintln(w, "  ls [--all]                        list open (or all) failures; the default")
 			fmt.Fprintln(w, "  report <summary> --kind K --subject S [--log L]  record one (alias: record)")
@@ -412,7 +366,7 @@ func runFailures(ctx context.Context, name string, args []string, streams IO) in
 }
 
 func runCoordFailRecord(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("coord failures record", flag.ContinueOnError)
+	fs := flag.NewFlagSet("agents failures record", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var f subagents.Failure
 	var kind, format string
@@ -421,22 +375,22 @@ func runCoordFailRecord(_ context.Context, args []string, streams IO) int {
 	fs.StringVar(&f.Log, "log", "", "log excerpt or path")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code coord failures record <summary...> [--kind K] [--subject S] [--log L] [--format text|json]"))
+		"claude-code agents failures record <summary...> [--kind K] [--subject S] [--log L] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "coord failures record", nil, format); code != -1 {
+	if code := checkTextJSON(streams, "agents failures record", nil, format); code != -1 {
 		return code
 	}
 	f.Kind = subagents.FailureKind(kind)
 	f.Summary = strings.TrimSpace(strings.Join(pos, " "))
 	if f.Summary == "" || !f.Kind.IsValid() {
-		fmt.Fprintln(streams.Err, "claude-code coord failures record: missing <summary> or invalid --kind")
+		fmt.Fprintln(streams.Err, "claude-code agents failures record: missing <summary> or invalid --kind")
 		return ExitUsage
 	}
 	rec, err := openCoordStore().RecordFailure(f)
 	if err != nil {
-		return failRuntime(streams, "coord failures record", err)
+		return failRuntime(streams, "agents failures record", err)
 	}
 	if format == "json" {
 		return writeJSONExit(streams, rec)
@@ -446,24 +400,24 @@ func runCoordFailRecord(_ context.Context, args []string, streams IO) int {
 }
 
 func runCoordFailClaim(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("coord failures claim", flag.ContinueOnError)
+	fs := flag.NewFlagSet("agents failures claim", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	actor := fs.String("actor", "", "agent or dispatch id taking the failure")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code coord failures claim <id> --actor A [--format text|json]"))
+		"claude-code agents failures claim <id> --actor A [--format text|json]"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "coord failures claim", nil, *format); code != -1 {
+	if code := checkTextJSON(streams, "agents failures claim", nil, *format); code != -1 {
 		return code
 	}
 	if len(pos) != 1 || strings.TrimSpace(*actor) == "" {
-		fmt.Fprintln(streams.Err, "claude-code coord failures claim: need exactly one <id> and --actor")
+		fmt.Fprintln(streams.Err, "claude-code agents failures claim: need exactly one <id> and --actor")
 		return ExitUsage
 	}
 	if err := openCoordStore().ClaimFailure(pos[0], *actor); err != nil {
-		return failRuntime(streams, "coord failures claim", err)
+		return failRuntime(streams, "agents failures claim", err)
 	}
 	if *format == "json" {
 		return writeJSONExit(streams, map[string]any{"claimed": pos[0], "actor": *actor})
@@ -473,23 +427,23 @@ func runCoordFailClaim(_ context.Context, args []string, streams IO) int {
 }
 
 func runCoordFailResolve(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("coord failures resolve", flag.ContinueOnError)
+	fs := flag.NewFlagSet("agents failures resolve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := parseFlags(fs, args, streams, usageLine(
-		"claude-code coord failures resolve <id> [note...] [--format text|json]"))
+		"claude-code agents failures resolve <id> [note...] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "coord failures resolve", nil, *format); code != -1 {
+	if code := checkTextJSON(streams, "agents failures resolve", nil, *format); code != -1 {
 		return code
 	}
 	if len(pos) == 0 {
-		fmt.Fprintln(streams.Err, "claude-code coord failures resolve: missing <id>")
+		fmt.Fprintln(streams.Err, "claude-code agents failures resolve: missing <id>")
 		return ExitUsage
 	}
 	if err := openCoordStore().ResolveFailure(pos[0], strings.Join(pos[1:], " ")); err != nil {
-		return failRuntime(streams, "coord failures resolve", err)
+		return failRuntime(streams, "agents failures resolve", err)
 	}
 	if *format == "json" {
 		return writeJSONExit(streams, map[string]any{"resolved": pos[0]})
@@ -500,13 +454,13 @@ func runCoordFailResolve(_ context.Context, args []string, streams IO) int {
 
 func runCoordFailLs(_ context.Context, args []string, streams IO) int {
 	var all bool
-	format, code := parseCoordListFlags("coord failures ls", args, streams, &all)
+	format, code := parseCoordListFlags("agents failures ls", args, streams, &all)
 	if code != -1 {
 		return code
 	}
 	failures, err := openCoordStore().ListFailures(!all)
 	if err != nil {
-		return failRuntime(streams, "coord failures ls", err)
+		return failRuntime(streams, "agents failures ls", err)
 	}
 	if format == "json" {
 		return writeJSONExit(streams, map[string]any{"failures": nonNilSlice(failures)})

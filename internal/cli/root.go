@@ -73,31 +73,39 @@ func DefaultApp(gb GraphBackend) *App {
 	if gb == nil {
 		gb = defaultGraphBackend()
 	}
-	return NewApp(append(NewLaunchVerbs(),
-		NewPathsVerb(),
+	// tools are the verbs agents, dispatch and hooks call: `agents <verb>` runs them and the owner's menu leaves them out.
+	tools := []Verb{
 		NewGraphVerb(gb),
+		NewIndexVerb(),
+		NewMemoryVerb(),
+		NewPathsVerb(),
+		NewPlanVerb(),
+		NewReviewVerb(),
+		NewWorkflowVerb(gb),
+	}
+	return NewApp(append(NewLaunchVerbs(),
 		NewVaultVerb(),
 		NewGatewayVerb(newProxyController()),
-		NewMemoryVerb(),
-		NewIndexVerb(),
 		NewDatabricksVerb(),
 		NewUsageVerb(),
-		NewStatuslineVerb(),
-		NewCoordVerb(),
 		NewDoctorVerb(),
 		NewInstallVerb(),
 		NewConfigureVerb(),
 		NewRemoteVerb(),
-		NewAgentsVerb(),
-		NewPlanVerb(),
-		NewWorkflowVerb(gb),
+		NewAgentsVerb(tools...),
 		NewWorktreeVerb(),
-		NewReviewVerb(),
 		NewNetworkVerb(),
 		NewCleanVerb(),
-		NewFailuresVerb(),
 		NewTailscaleVerb(),
-	)...).withCompletion()
+	)...).withHidden(append(tools, NewStatuslineVerb())...).withCompletion()
+}
+
+// withHidden registers verbs that run by name but stay off -h, the menu and top-level completion.
+func (a *App) withHidden(verbs ...Verb) *App {
+	for _, v := range verbs {
+		a.byName[v.Name] = v
+	}
+	return a
 }
 
 // Main runs the default CLI application with the given streams.
@@ -158,25 +166,19 @@ func paintUsage(w io.Writer, usage func(io.Writer)) {
 	_, _ = io.WriteString(w, ansi.ThemeFor(w).Help(page.String())) // help output has no fallback channel
 }
 
-// menuItems orders registered verbs by the menu catalog; includeBuiltins appends menu/version for help.
-func (a *App) menuItems(includeBuiltins bool) []menu.Item {
-	catalog := menu.DefaultItems()
-	seen := make(map[string]bool, len(a.verbs)+2)
-	items := make([]menu.Item, 0, len(a.verbs)+2)
-	for _, cat := range catalog {
+// menuItems orders the visible verbs by the menu catalog; hidden verbs (withHidden) are in neither list.
+func (a *App) menuItems() []menu.Item {
+	seen := make(map[string]bool, len(a.verbs))
+	items := make([]menu.Item, 0, len(a.verbs))
+	for _, cat := range menu.DefaultItems() {
 		if v, ok := a.byName[cat.Command]; ok {
 			items = append(items, menu.Item{Group: cat.Group, Command: v.Name, Summary: v.Summary})
 			seen[v.Name] = true
-			continue
-		}
-		if includeBuiltins && (cat.Command == "menu" || cat.Command == "version") {
-			items = append(items, cat)
-			seen[cat.Command] = true
 		}
 	}
-	// Uncataloged verbs stay out of -h and the printed menu; the picker keeps them.
+	// A visible verb missing from the catalog still lists, under the default group, so none drops out by accident.
 	for _, v := range a.verbs {
-		if !includeBuiltins && !seen[v.Name] {
+		if !seen[v.Name] {
 			items = append(items, menu.Item{Command: v.Name, Summary: v.Summary})
 		}
 	}
@@ -202,7 +204,7 @@ func (a *App) runMenu(ctx context.Context, prompt bool, args []string, streams I
 	if code := checkTextJSON(streams, "menu", pos, *format); code != -1 {
 		return code
 	}
-	items := a.menuItems(false)
+	items := a.menuItems()
 	if *format == "json" {
 		return writeJSONExit(streams, menu.ByGroup(items))
 	}
@@ -213,7 +215,7 @@ func (a *App) runMenu(ctx context.Context, prompt bool, args []string, streams I
 
 // pickFromMenu is the --menu fallback: a numbered prompt, then the chosen verb runs with the remaining args.
 func (a *App) pickFromMenu(ctx context.Context, rest []string, streams IO) int {
-	chosen, err := menu.Choose(streams.In, streams.Out, "Command", a.menuItems(false))
+	chosen, err := menu.Choose(streams.In, streams.Out, "Command", a.menuItems())
 	if err != nil {
 		return failRuntime(streams, "menu", err)
 	}
@@ -236,5 +238,5 @@ func (a *App) printUsage(w io.Writer) {
 		fmt.Fprintf(w, "       %s %-22s  %s\n", theme.Cyan("claude-code"), row[0], theme.Dim(row[1]))
 	}
 	fmt.Fprintln(w)
-	writeLine(w, menu.RenderWithTheme(a.menuItems(true), screen.Width, theme))
+	writeLine(w, menu.RenderWithTheme(a.menuItems(), screen.Width, theme))
 }

@@ -1,4 +1,4 @@
-// agents-chat: read peer messages through `claude-code coord msg --from <agent> --format json` and send them with
+// agents-chat: read peer messages through `claude-code agents msg --from <agent> --format json` and send them with
 // `--to <target> --text <text>` added; the flags keep a text that starts with a dash from parsing as a flag.
 //
 //   /chat                     read new messages addressed to this agent (and its rooms)
@@ -84,7 +84,7 @@ export const agentName = async (host: Host): Promise<string> => {
 }
 
 export const readMessages = async (host: Host, from: string): Promise<Result<readonly ChatMessage[]>> => {
-  const doc = await runDocument(host, ['coord', 'msg', '--from', from, '--format', 'json'], MSG_SCHEMAS)
+  const doc = await runDocument(host, ['agents', 'msg', '--from', from, '--format', 'json'], MSG_SCHEMAS)
   return doc.ok ? { ok: true, value: messagesOf(doc.value) } : doc
 }
 
@@ -94,7 +94,7 @@ export const sendMessage = async (
   to: string,
   text: string,
 ): Promise<Result<readonly ChatMessage[]>> => {
-  const args = ['coord', 'msg', '--from', from, '--to', to, '--text', text, '--format', 'json']
+  const args = ['agents', 'msg', '--from', from, '--to', to, '--text', text, '--format', 'json']
   const doc = await runDocument(host, args, MSG_SCHEMAS)
   return doc.ok ? { ok: true, value: messagesOf(doc.value) } : doc
 }

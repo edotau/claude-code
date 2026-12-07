@@ -36,14 +36,12 @@ var (
 	flagToken      = regexp.MustCompile(`--[a-z][a-z0-9-]*`)
 )
 
-// withCompletion registers the visible completion verb and the hidden __complete verb (byName only, so menus skip it).
+// withCompletion registers the completion and __complete verbs in byName only, so menus skip both.
 func (a *App) withCompletion() *App {
-	vis := Verb{Name: "completion", Summary: "print or install shell completion (bash|zsh)", Run: runCompletion}
-	hidden := Verb{Name: "__complete", Summary: "print completion candidates", Run: a.runComplete}
-	a.verbs = append(a.verbs, vis)
-	a.byName[vis.Name] = vis
-	a.byName[hidden.Name] = hidden
-	return a
+	return a.withHidden(
+		Verb{Name: "completion", Summary: "print or install shell completion (bash|zsh)", Run: runCompletion},
+		Verb{Name: "__complete", Summary: "print completion candidates", Run: a.runComplete},
+	)
 }
 
 func runCompletion(_ context.Context, args []string, streams IO) int {

@@ -63,6 +63,7 @@ var doctorAreas = []helpRow{
 func printDoctorUsage(w io.Writer) {
 	writeVerbHelp(w, "claude-code doctor", []string{
 		"[<area|check|group>...] [--timeout 5s] [--format text|json]",
+		"--failures [--format text|json]",
 		"audit [--limit N] [--format text|json]",
 	}, []helpSection{
 		{"Areas", doctorAreas},
@@ -72,6 +73,7 @@ func printDoctorUsage(w io.Writer) {
 		}},
 		{"Flags", []helpRow{
 			{"--timeout", "time limit of each check (default 5s)"},
+			{"--failures", "list open shared failures (report, claim, done: agents failures)"},
 			{"--format", "output format: text or json"},
 		}},
 	}, []string{
@@ -94,12 +96,16 @@ func runDoctorChecks(ctx context.Context, args []string, streams IO) int {
 	fs.SetOutput(io.Discard)
 	timeout := fs.Duration("timeout", 5*time.Second, "time limit of each check")
 	format := fs.String("format", "text", "output format (text|json)")
+	failures := fs.Bool("failures", false, "list open shared failures")
 	pos, code := parseFlags(fs, args, streams, printDoctorUsage)
 	if code != -1 {
 		return code
 	}
 	if code := checkTextJSON(streams, "doctor", nil, *format); code != -1 {
 		return code
+	}
+	if *failures {
+		return runCoordFailLs(ctx, []string{"--format", *format}, streams)
 	}
 	opts := doctorOptions()
 	selected := doctorChecks(opts)

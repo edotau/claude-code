@@ -82,7 +82,8 @@ Check `claude-code <verb> <subcommand> -h` for exact arguments; the commands bel
 | `agents tail [-f] [--text-only] [--tools] <id>` | Stream a dispatch's typed events log. |
 | `agents status [--reap] [--dir D] [--peer P]` | List dispatch records; `--reap` marks dead `running` records `lost`. |
 | `agents tree\|trace [--dir D] [--peer P]` | Dispatch hierarchy (`tree`) or timed span tree with token totals (`trace`). |
-| `agents abilities\|dashboard\|msg\|sync\|codemode` | Abilities, live TUI dashboard, peer messages, skill sync, code mode. |
+| `agents abilities\|dashboard\|sync\|codemode` | Abilities, live TUI dashboard, skill sync, code mode. |
+| `agents msg\|claims\|asks\|failures` | Messages, advisory claims, owner asks, shared failures. |
 | `workflow builtins\|inspect\|run\|eval` | List builtins/tools, check stage bindings, execute/stream skills, run evals. |
 | `gateway resolve <agent> [--task "..."]` | Preview the lead hop, why it won and why other candidates were skipped. |
 | `doctor` | Diagnose path, vault, proxy and remote reachability problems when a route fails. |
@@ -90,7 +91,6 @@ Check `claude-code <verb> <subcommand> -h` for exact arguments; the commands bel
 | `memory recall <terms> [--path P] [--max-bytes N]` | Rank memory notes for a brief's context within a byte budget. |
 | `plan ready\|tick\|lint` | Ready wave tasks, tick progress/commit/strike, lint naming and index. |
 | `review run\|settle\|diff\|simplify` | Single-pass static+LLM review, finding settlement, diff shards, static checks. |
-| `coord msg\|claims\|asks\|failures` | Messages, advisory claims, owner asks, shared failures. |
 | `remote devices serve\|list\|revoke\|approve\|connect\|peers` | Pair and manage remote hosts reachable via `agents ... --peer <name>`. |
 
 ## Headless `dispatch` flags

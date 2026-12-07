@@ -37,12 +37,14 @@ const piBinName = "pi"
 // dispatchStampLayout is the UTC stamp of ids.DispatchID ("<stamp>-<agent>").
 const dispatchStampLayout = "20060102T150405.000"
 
-// NewAgentsVerb returns the top-level "agents" verb: abilities listing, dispatch tree and dispatch.
-func NewAgentsVerb() Verb {
+// NewAgentsVerb returns the top-level "agents" verb; tools are the agent-facing verbs it also runs as subcommands.
+func NewAgentsVerb(tools ...Verb) Verb {
 	return Verb{
 		Name:    "agents",
 		Summary: "list abilities, inspect the dispatch tree, dispatch a task",
-		Run:     runAgents,
+		Run: func(ctx context.Context, args []string, streams IO) int {
+			return runAgents(ctx, args, streams, tools)
+		},
 	}
 }
 
@@ -50,36 +52,48 @@ var agentsValueFlags = []string{
 	"agent", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
 	"ability", "format", "dir", "workdir", "timeout", "role", "parent", "session", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
+	"kind", "holder", "agent-id", "subject", "log", "actor",
 }
 
-func runAgents(ctx context.Context, args []string, streams IO) int {
+func runAgents(ctx context.Context, args []string, streams IO, tools []Verb) int {
 	if peer, rest := splitPeerFlag(args); peer != "" && len(rest) > 0 {
 		return runAgentsPeer(ctx, rest[0], peer, rest[1:], streams)
+	}
+	subs := agentsSubVerbs()
+	for _, t := range tools {
+		subs[t.Name] = t.Run
 	}
 	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
 		name:       "agents",
 		valueFlags: agentsValueFlags,
-		subs: map[string]subVerbHandler{
-			"abilities": runAgentsAbilities,
-			"tree":      runAgentsTree,
-			"trace":     runAgentsTrace,
-			"status":    runAgentsStatus,
-			"dashboard": runAgentsDashboard,
-			"dispatch":  runAgentsDispatch,
-			"ask":       runAgentsDispatch,
-			"wait":      runAgentsWait,
-			"tail":      runAgentsTail,
-			"result":    runAgentsResult,
-			"cancel":    runAgentsCancel,
-			"msg":       runCoordMsg,
-			"sync":      runAgentsSync,
-			"codemode":  runAgentsCodemode,
-		},
-		usage: printAgentsUsage,
+		subs:       subs,
+		usage:      func(w io.Writer) { printAgentsUsage(w, tools) },
 	})
 }
 
-func printAgentsUsage(w io.Writer) {
+func agentsSubVerbs() map[string]subVerbHandler {
+	return map[string]subVerbHandler{
+		"abilities": runAgentsAbilities,
+		"tree":      runAgentsTree,
+		"trace":     runAgentsTrace,
+		"status":    runAgentsStatus,
+		"dashboard": runAgentsDashboard,
+		"dispatch":  runAgentsDispatch,
+		"ask":       runAgentsDispatch,
+		"wait":      runAgentsWait,
+		"tail":      runAgentsTail,
+		"result":    runAgentsResult,
+		"cancel":    runAgentsCancel,
+		"msg":       runCoordMsg,
+		"claims":    runCoordClaims,
+		"asks":      runCoordAsks,
+		"failures":  runCoordFailures,
+		"sync":      runAgentsSync,
+		"codemode":  runAgentsCodemode,
+	}
+}
+
+func printAgentsUsage(w io.Writer, tools []Verb) {
 	fmt.Fprintln(w, "Usage: claude-code agents <subcommand> [flags]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Subcommands:")
@@ -93,9 +107,15 @@ func printAgentsUsage(w io.Writer) {
 	fmt.Fprintln(w, "  tail       stream a dispatch's typed events log: tail [-f] [--text-only] [--tools] <id>")
 	fmt.Fprintln(w, "  result     print a dispatch's record and streamed output: result <id>")
 	fmt.Fprintln(w, "  cancel     signal running dispatches to stop: cancel [--timeout D] <id>...")
-	fmt.Fprintln(w, "  msg        send or read agent messages (same as coord msg)")
+	fmt.Fprintln(w, "  msg        send (@to|#room text), read unread, or show history")
+	fmt.Fprintln(w, "  claims     add|rm|ls advisory file, order and lane claims")
+	fmt.Fprintln(w, "  asks       post|resolve|ls owner asks")
+	fmt.Fprintln(w, "  failures   record|claim|resolve|ls shared failures")
 	fmt.Fprintln(w, "  sync       link every skill into ~/.agents/skills: sync [--dry-run] [--replace]")
 	fmt.Fprintln(w, "  codemode   show or pin CODEMODE in the vault: codemode [on|off|only|status]")
+	for _, t := range tools {
+		fmt.Fprintf(w, "  %-9s  %s\n", t.Name, t.Summary)
+	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Flags: [--format text|json] [--peer <name>: tree, status, wait, msg, dispatch on a remote devices host]")
 }

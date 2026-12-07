@@ -82,7 +82,8 @@ claude-code agents result [--format text|json] <id>
 claude-code agents cancel [--timeout D] <id>...
 claude-code agents status [--reap] [--dir D] [--peer NAME] [--format text|json]
 claude-code agents tree|trace [--dir D] [--peer NAME] [--format text|json]
-claude-code agents dashboard|msg|sync|codemode
+claude-code agents dashboard|sync|codemode
+claude-code agents msg|claims|asks|failures                           # messages, advisory claims, owner asks, failures
 ```
 
 `--dry-run` prints the resolved route plan and ability plans without starting a driver. `--peer <name>` targets a paired
