@@ -20,6 +20,7 @@ type Event struct {
 	SubKind    string                `json:"sub_kind,omitempty"`
 	ElapsedMS  float64               `json:"elapsed_ms"`
 	Bytes      int                   `json:"bytes"`
+	Items      []string              `json:"items,omitempty"` // section ids or note names offered; optional, schema stays 1
 	Overrun    bool                  `json:"overrun,omitempty"`
 	Error      string                `json:"error,omitempty"`   // Sanitized diagnostic text, never credentials.
 	Detail     string                `json:"detail,omitempty"`  // A hook error's scrubbed, bounded message.
@@ -38,6 +39,7 @@ type HookTiming struct {
 	Event      string
 	ElapsedMS  float64
 	BytesAdded int
+	Items      []string
 	Overrun    bool
 	Error      string
 	Detail     string
@@ -75,7 +77,7 @@ func (r *Recorder) RecordHooks(hooks []HookTiming) error {
 func hookEvent(h HookTiming) Event {
 	return Event{
 		Kind: "hook", Name: h.Module, SubKind: h.Event, ElapsedMS: h.ElapsedMS,
-		Bytes: h.BytesAdded, Overrun: h.Overrun, Error: h.Error, Detail: h.Detail, Session: h.Session, Repo: h.Repo,
+		Bytes: h.BytesAdded, Items: h.Items, Overrun: h.Overrun, Error: h.Error, Detail: h.Detail, Session: h.Session, Repo: h.Repo,
 	}
 }
 

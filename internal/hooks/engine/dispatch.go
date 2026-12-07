@@ -54,6 +54,7 @@ type Run struct {
 	Module    string
 	ElapsedMS float64
 	Bytes     int
+	Items     []string // what the module's context named; copied from its decision
 	Overrun   bool
 	Panicked  bool
 	Error     string
@@ -203,6 +204,7 @@ func (r *Runner) fold(
 ) (Result, []telemetry.HookTiming) {
 	if sr.out.health == "" {
 		res, sr.run.Bytes = mergeDecision(res, sr.out.decision, in.ToolInput, r.promptBudgetBytes)
+		sr.run.Items = sr.out.decision.Items
 	}
 	res.Runs = append(slices.Clone(res.Runs), sr.run)
 	if r.telemetry != nil {
@@ -211,6 +213,7 @@ func (r *Runner) fold(
 			Event:      string(in.Event),
 			ElapsedMS:  sr.run.ElapsedMS,
 			BytesAdded: sr.run.Bytes,
+			Items:      sr.run.Items,
 			Overrun:    sr.run.Overrun,
 			Error:      sr.out.health,
 			Detail:     errorDetail(sr.run.Error),

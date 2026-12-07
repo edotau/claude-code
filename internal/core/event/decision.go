@@ -27,6 +27,8 @@ type HookDecision struct {
 	MaskedOutput      any            `json:"masked_output,omitempty"` // replacement model-visible tool output
 	Module            string         `json:"module,omitempty"`
 	ElapsedMS         float64        `json:"elapsed_ms"`
+	// Items names what AdditionalContext offers (section ids, note names), never its text; telemetry counts repeats by it.
+	Items []string `json:"items,omitempty"`
 }
 
 // HookHandler declares one module; callers isolate failures and continue without a safety gate.

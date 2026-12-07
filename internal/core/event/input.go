@@ -20,8 +20,11 @@ type HookInput struct {
 	AgentTranscriptPath  string `json:"agent_transcript_path,omitempty"`
 	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
 	Trigger              string `json:"trigger,omitempty"` // PreCompact: manual or auto
-	Model                string `json:"model,omitempty"`
-	Raw                  []byte `json:"-"`
+	// FilePath and LoadReason are InstructionsLoaded fields: the file the host loaded and session_start, compact, ...
+	FilePath   string `json:"file_path,omitempty"`
+	LoadReason string `json:"load_reason,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Raw        []byte `json:"-"`
 }
 
 // UnmarshalJSON accepts agent key aliases; invalid JSON leaves in unchanged, while null decodes to an empty input.
@@ -43,6 +46,8 @@ func (in *HookInput) UnmarshalJSON(data []byte) error {
 		AgentTranscriptPath:  fields.text("agent_transcript_path", "agentTranscriptPath"),
 		LastAssistantMessage: fields.text("last_assistant_message", "lastAssistantMessage"),
 		Trigger:              fields.text("trigger"),
+		FilePath:             fields.text("file_path"),
+		LoadReason:           fields.text("load_reason"),
 		Error:                fields.text("error"),
 		PermissionMode:       fields.text("permission_mode", "permissionMode"),
 		AgentName:            fields.text("agent_name", "agentName", "agent_type", "agentType"),

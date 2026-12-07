@@ -93,3 +93,25 @@ func (in HookInput) ToolCommand() (string, string) {
 	}
 	return "", ""
 }
+
+// TypedPrompt is the prompt without host-written blocks; "" means a background event, not something a person asked.
+func (in HookInput) TypedPrompt() string {
+	text := in.Prompt
+	// The host wraps its own text in these tags when it submits a prompt no person typed.
+	for _, tag := range []string{"system-reminder", "task-notification"} {
+		open, end := "<"+tag, "</"+tag+">"
+		for {
+			i := strings.Index(text, open)
+			if i < 0 {
+				break
+			}
+			j := strings.Index(text[i:], end)
+			if j < 0 {
+				text = text[:i] // an unclosed block runs to the end of the prompt
+				break
+			}
+			text = text[:i] + text[i+j+len(end):]
+		}
+	}
+	return strings.TrimSpace(text)
+}

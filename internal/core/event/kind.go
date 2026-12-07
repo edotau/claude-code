@@ -16,13 +16,15 @@ const (
 	PreCompact         HookEvent = "PreCompact"
 	Stop               HookEvent = "Stop"
 	Notification       HookEvent = "Notification"
+	// InstructionsLoaded is observe-only: the host tells which instruction file it loaded itself, and why.
+	InstructionsLoaded HookEvent = "InstructionsLoaded"
 )
 
 // IsValid reports a known event; lenient decoding does not reject unknown future events.
 func (e HookEvent) IsValid() bool {
 	switch e {
 	case SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure,
-		SubagentStart, SubagentStop, PreCompact, Stop, Notification:
+		SubagentStart, SubagentStop, PreCompact, Stop, Notification, InstructionsLoaded:
 		return true
 	}
 	return false
