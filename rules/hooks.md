@@ -69,7 +69,8 @@ context channel, so its advisory is shown as a `systemMessage`.
 
 `rewrite` also sets the Bash `timeout` for a foreground `claude-code agents dispatch|wait --timeout D` call to
 `min(sum of D + 10 s, 10 min)` when the call's own value is lower. A background call is left alone; under
-`permission_mode: auto` the input is not changed and the value is given as context.
+`permission_mode: auto` the input is not changed and the value is given as context. Under that mode the command
+rewrite is likewise given as context only, because an input change voids auto mode's review of the call.
 
 `quality` (`internal/hooks/quality`) keeps the files a session wrote in `state/quality/<session>.q/`, one row file
 per path, named by a hash of the path (`{"schema":1,"path":...}`, written whole, so a later edit replaces it):
