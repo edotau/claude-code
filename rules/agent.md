@@ -166,7 +166,8 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
 claude-code agents abilities [--format text|json]                    # native rows per agent plus the harness row
 claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile P] [--model M] [--runner R]
   [--tier T] [--effort E] [--pool P] [--fallback F] [--direct] [--role R] [--session ID] [--timeout D]
-  [--ability K[=V]]... [--workdir D] [--brief <file|->] [--peer NAME] [--dry-run] [--format text|json] -- <task>
+  [--ability K[=V]]... [--workdir D] [--brief <file|->]... [--policy fail-fast|collect-all] [--collector D]
+  [--peer NAME] [--dry-run] [--format text|json] -- <task>
 claude-code agents wait [--timeout D] [--peer NAME] <id>...
 claude-code agents tail [-f] [--text-only] [--tools] <id>
 claude-code agents result [--format text|json] <id>
