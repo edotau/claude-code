@@ -77,7 +77,7 @@ func Lines(t Tree, v View) []Line {
 	for _, repo := range blocks(t) {
 		lines = append(lines, dr.heading(cell{{repo.name, ansi.RoleAgent}}))
 		for _, s := range repo.sessions {
-			lines = append(lines, dr.heading(cell{{"  ", plain}, {s.label, ansi.RoleRule}}))
+			lines = append(lines, dr.heading(cell{{"  ", plain}, {s.label, ansi.RoleMuted}}))
 			lines = append(lines, dr.block(s.roots)...)
 		}
 	}
@@ -215,7 +215,7 @@ func (dr drawer) row(n *Node, lead string) row {
 		if d.Status == status.DispatchRunning {
 			return r
 		}
-		return ansi.RoleMuted
+		return plain // a finished row reads in the terminal's own colour: legible, while running rows keep theirs
 	}
 	text := func(s string, r ansi.Role) cell {
 		if s == "" {
@@ -228,9 +228,9 @@ func (dr drawer) row(n *Node, lead string) row {
 		{" ", plain}, {field(string(d.Route.Agent)), body(ansi.RoleAgent)}}
 	out.cells[colModel] = text(field(string(servedModel(d))), body(ansi.RoleModel))
 	out.cells[colProvider] = text(field(string(d.Route.Provider))+"·"+field(string(d.Route.Profile)), body(ansi.RoleProvider))
-	out.cells[colTokens] = text(tokensText(d), body(ansi.RoleMuted))
-	out.cells[colAge] = text(ageText(d, dr.now), body(ansi.RoleMuted))
-	out.cells[colElapsed] = text(elapsedText(d, dr.now), body(ansi.RoleMuted))
+	out.cells[colTokens] = text(tokensText(d), ansi.RoleMuted)
+	out.cells[colAge] = text(ageText(d, dr.now), ansi.RoleMuted)
+	out.cells[colElapsed] = text(elapsedText(d, dr.now), ansi.RoleMuted)
 	if dr.v.Detail {
 		out.cells[colID] = text(field(string(d.ID)), ansi.RoleMuted)
 		out.cells[colRole] = text(field(string(d.Role)), ansi.RoleMuted)

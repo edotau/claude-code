@@ -151,7 +151,7 @@ claude-code agents msg|claims|asks|failures                           # messages
 ```
 
 `agents dashboard` is the one agents view (dispatch tree, sessions, lanes, proxy and vault, usage); `--tree` prints the
-dispatch tree alone, and a row matching both `--status` and `--owner` keeps its subtree and ancestors.
+dispatch tree alone (`--status` or `--owner` imply it), and a row matching both keeps its subtree and ancestors.
 
 `--dry-run` prints the resolved route plan and ability plans without starting a driver. `--peer <name>` targets a paired
 remote host configured via `claude-code remote devices --connect`.

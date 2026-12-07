@@ -61,12 +61,8 @@ func parseDashboardFlags(args []string, streams IO) (dashboardFlags, int) {
 	if code = checkTextJSON(streams, "agents dashboard", pos, f.format); code != -1 {
 		return f, code
 	}
-	filtered := false
-	fs.Visit(func(flag *flag.Flag) { filtered = filtered || flag.Name == "status" || flag.Name == "owner" })
-	if filtered && !f.tree {
-		fmt.Fprintln(streams.Err, "claude-code agents dashboard: --status and --owner require --tree")
-		return f, ExitUsage
-	}
+	// A filter only makes sense on the dispatch tree, so asking for one is asking for the tree.
+	fs.Visit(func(flag *flag.Flag) { f.tree = f.tree || flag.Name == "status" || flag.Name == "owner" })
 	return f, -1
 }
 
@@ -189,8 +185,27 @@ func renderDashboardTree(streams IO, built tree.Tree, f dashboardFlags) int {
 	}
 	view := tree.View{Theme: ansi.ThemeNamed(streams.Out, ansi.MinimalGradient),
 		Width: tui.NewDashboard(streams.Out).Width, Detail: f.detail, Now: time.Now()}
-	writeLine(streams.Out, tree.Render(built, view))
+	text := tree.Render(built, view)
+	if text == "" { // an empty answer is still an answer: say what was asked for and found none
+		text = view.Theme.Role(ansi.RoleMuted, noDispatches(f))
+	}
+	writeLine(streams.Out, text)
 	return ExitOK
+}
+
+// noDispatches words the empty tree by the filter that emptied it.
+func noDispatches(f dashboardFlags) string {
+	var by []string
+	if len(f.statuses) > 0 {
+		by = append(by, "status "+joinStatuses(f.statuses))
+	}
+	if f.owner != "" {
+		by = append(by, "owner "+f.owner)
+	}
+	if len(by) == 0 {
+		return "no dispatches recorded"
+	}
+	return "no dispatches with " + strings.Join(by, " and ")
 }
 
 func compareNodeNewest(a, b *tree.Node) int {
