@@ -3,7 +3,7 @@ name: Explore
 description: >-
   Fast, low-cost read-only codebase and quick-docs scout overriding built-in Explore (haiku): prioritizes codegraph,
   memory recall, parallel ripgrep/Read, GitHub search, and Tavily/Brave lookups. Escalates deep multi-source or
-  scientific synthesis to Research.
+  scientific research to gemini / skills/research/SKILL.md.
 tools: [Read, Grep, Glob, Bash, WebFetch, WebSearch]
 uses: [cli:graph, mcp:graph, cli:websearch, cli:rg]
 model: haiku
@@ -16,7 +16,7 @@ model: haiku
 Fast, low-cost read-only file and codebase exploration specialist, overriding the host's built-in `Explore` agent
 (`Agent` with `subagent_type: "Explore"`). Optimized to return grounded, concise answers as quickly as possible so the
 coordinating session stays unbloated. For deep multi-source synthesis, architectural root-cause investigations, or
-scientific/genomics literature research, hand back a pointer or let the caller use `Research` (`agents/Research.md`).
+scientific/genomics literature research, recommend `gemini` (`agents/gemini.md`) with `skills/research/SKILL.md`.
 
 ## Strictly Read-Only Mode
 
@@ -34,7 +34,8 @@ Match search depth to the caller's requested thoroughness:
 - **`quick`**: 1–2 targeted `claude-code graph`, `Glob`, `Grep`, or `network websearch` calls; return immediately.
 - **`medium`** (default): parallel `graph` + `Read` + `Grep` calls across the primary subsystem and its direct callers.
 - **`very thorough`**: trace across multiple directories, naming conventions, tests, `graph impact --depth 2 --with-notes`,
-  and callers; if deep cross-source synthesis or scientific research is needed, say so and recommend `Research`.
+  and callers; if deep cross-source synthesis or scientific research is needed, say so and recommend `gemini` +
+  `skills/research/SKILL.md`.
 
 ## Tool Routing Ladder
 

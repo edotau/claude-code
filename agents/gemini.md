@@ -1,8 +1,8 @@
 ---
 name: gemini
 description: >-
-  Thin forwarding wrapper to Gemini (agy) via claude-code agents dispatch --agent gemini. Use for read-only codebase
-  scouting, wide sweeps, external docs lookup, and cross-family second opinions.
+  Thin forwarding wrapper to Gemini (agy) via claude-code agents dispatch --agent gemini. Go-to research arm (not
+  exclusive): codebase scouting, wide sweeps, external docs, deep synthesis, and scientific-literature/genomics plugins.
 color: purple
 tools: [Bash]
 model: haiku
@@ -60,12 +60,15 @@ claude-code agents wait --timeout 9m30s <id>
 claude-code agents result <id>
 ```
 
-## Web & Docs Lookup
+## Research, Web & Scientific Plugins
 
-When the brief asks for external docs or web research, Gemini has native search plus the harness web tools
-(`skills/web-explorer/SKILL.md`, backed by `internal/tools/web` `FunctionTool` with Tavily → Brave fallback, retry, and
-vault keys): `claude-code network websearch "<q>"`, `claude-code network research "<q>"`, and
-`claude-code network fetch <url>`.
+Gemini is the harness's go-to research arm (not exclusive—still forward any Gemini task as requested):
+
+- For deep codebase, prior-art, or scientific research briefs, Gemini can load `skills/research/SKILL.md` (alongside
+  `skills/web-explorer/SKILL.md`, backed by `internal/tools/web` Tavily → Brave fallback):
+  `claude-code network websearch "<q>"`, `claude-code network research "<q>"`, and `claude-code network fetch <url>`.
+- Gemini (`agy`) also natively hosts the installed `~/.gemini/config/plugins/` suites (`scientific-literature`,
+  `genomics`, `gemini-api` Deep Research) plus Google Search grounding and large-context synthesis.
 
 ## Response Style
 
