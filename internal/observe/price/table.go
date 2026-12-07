@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -125,6 +126,9 @@ func (t *Table) ComputeSpend(provider, model string, billing meter.Billing, u me
 		return meter.Spend{Billing: billing, Estimated: !u.IsZero() && billing != meter.BillingFree}
 	}
 	ref := "table:" + row.Provider + "/" + row.Model + "@" + row.EffectiveFrom.Format(meter.DayLayout)
+	if tier, ok := row.TierFor(u); ok {
+		ref += "#>" + strconv.FormatInt(tier.AbovePromptTokens, 10)
+	}
 	return row.Spend(u, billing, ref)
 }
 
@@ -164,6 +168,23 @@ func validateRow(row meter.PriceRow) error {
 		row.CacheWritePerMTok, row.ReasoningPerMTok} {
 		if rate < 0 {
 			return errors.New("rates must not be negative")
+		}
+	}
+	return validateTiers(row.Tiers)
+}
+
+func validateTiers(tiers []meter.PriceTier) error {
+	var prev int64
+	for _, t := range tiers {
+		if t.AbovePromptTokens <= prev {
+			return errors.New("tiers must have ascending above_prompt_tokens greater than 0")
+		}
+		prev = t.AbovePromptTokens
+		for _, rate := range []meter.MicroUSD{t.InputPerMTok, t.OutputPerMTok, t.CacheReadPerMTok,
+			t.CacheWritePerMTok, t.ReasoningPerMTok} {
+			if rate < 0 {
+				return errors.New("tier rates must not be negative")
+			}
 		}
 	}
 	return nil

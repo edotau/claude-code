@@ -26,6 +26,17 @@ type Filter struct {
 	Model    string
 	Billing  meter.Billing
 	Source   meter.Source
+	// Zone is the zone whose calendar days Rollups groups by; nil keeps the stored UTC day.
+	Zone *time.Location
+}
+
+// dayBucketSQL is the stored UTC day, or a quarter-hour bucket when days are regrouped in another zone: every zone
+// offset is a whole number of quarter hours, so a bucket never straddles a local midnight.
+func dayBucketSQL(zone *time.Location) string {
+	if zone == nil || zone == time.UTC {
+		return "day"
+	}
+	return "substr(ts, 1, 14) || CAST(CAST(substr(ts, 15, 2) AS INTEGER) / 15 AS TEXT)"
 }
 
 // Rollups groups matching usage rows by (day, agent, provider, profile, model, billing).
@@ -34,9 +45,10 @@ func (s *Store) Rollups(ctx context.Context, f Filter) ([]meter.Rollup, error) {
 		return nil, errors.New("ledger: nil store")
 	}
 	where, args := buildWhere(f)
+	bucket := dayBucketSQL(f.Zone)
 	query := `
 SELECT
-	day,
+	` + bucket + ` AS bucket,
 	COALESCE(agent, ''),
 	COALESCE(provider, ''),
 	COALESCE(profile, ''),
@@ -55,8 +67,8 @@ SELECT
 	CASE WHEN COUNT(DISTINCT NULLIF(price_ref, '')) = 1 THEN MAX(price_ref) ELSE '' END,
 	COALESCE(MAX(estimated), 0)
 FROM usage_rows` + where + `
-GROUP BY day, agent, provider, profile, model, billing
-ORDER BY day DESC, provider ASC, profile ASC, model ASC, agent ASC, billing ASC`
+GROUP BY bucket, agent, provider, profile, model, billing
+ORDER BY bucket DESC, provider ASC, profile ASC, model ASC, agent ASC, billing ASC`
 
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -72,7 +84,10 @@ ORDER BY day DESC, provider ASC, profile ASC, model ASC, agent ASC, billing ASC`
 		}
 		out = append(out, ru)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return regroupDays(out, f.Zone), nil
 }
 
 func scanRollup(rows *sql.Rows) (meter.Rollup, error) {

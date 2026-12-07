@@ -31,7 +31,7 @@ func NewUsageVerb() Verb {
 	}
 }
 
-var usageValueFlags = []string{"since", "agent", "provider", "format"}
+var usageValueFlags = []string{"since", "agent", "provider", "format", "by", "limit"}
 
 func runUsage(ctx context.Context, args []string, streams IO) int {
 	return dispatchSubVerb(ctx, args, streams, usageSpec())
@@ -62,7 +62,8 @@ func openUsageLedger(ctx context.Context) (*ledger.Store, error) {
 
 type usageReportArgs struct {
 	since, agent, provider, format string
-	cost                           bool
+	by, limit                      string
+	cost, noRefresh                bool
 }
 
 func runUsageReport(ctx context.Context, args []string, streams IO) int {
@@ -74,6 +75,9 @@ func runUsageReport(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&a.agent, "agent", "", "filter by agent")
 	fs.StringVar(&a.provider, "provider", "", "filter by provider")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
+	fs.StringVar(&a.by, "by", "", "sum above the dispatch: run, order, stage or dispatch")
+	fs.StringVar(&a.limit, "limit", "", "with --by, report groups against tokens=N, output=N or spend=USD (report only)")
+	fs.BoolVar(&a.noRefresh, "no-refresh", false, "do not import new agent sessions before reporting")
 	pos, code := parseFlags(fs, args, streams, usageSpec().withFlags(fs).help)
 	if code != -1 {
 		return code
@@ -91,11 +95,20 @@ func runUsageReport(ctx context.Context, args []string, streams IO) int {
 		return failRuntime(streams, "usage", err)
 	}
 	defer func() { _ = store.Close() }()
-	filter := ledger.Filter{Since: since, Agent: a.agent, Provider: a.provider}
+	var refresh *usage.Refresh
+	if !a.noRefresh {
+		r := usage.RefreshIfStale(ctx, store, usagePriceTable(), time.Now())
+		refresh = &r
+	}
+	filter := ledger.Filter{Since: since, Agent: a.agent, Provider: a.provider, Zone: time.Local}
+	if a.by != "" {
+		return runUsageBy(ctx, store, filter, a, refresh, streams)
+	}
 	report, err := usage.Report(ctx, store, filter)
 	if err != nil {
 		return failRuntime(streams, "usage", err)
 	}
+	report.Refresh = refresh
 	return renderUsageReport(streams, report, a)
 }
 
@@ -108,9 +121,10 @@ func renderUsageReport(streams IO, report usage.CostReport, a usageReportArgs) i
 		_, _ = streams.Out.Write(data)
 		return ExitOK
 	}
-	fmt.Fprintf(streams.Out, "since %s  calls: %d  billed: %s  shadow: %s\n",
+	writeRefreshNote(streams.Out, report.Refresh)
+	fmt.Fprintf(streams.Out, "since %s  calls: %d  billed: %s  shadow: %s  days in %s\n",
 		report.Since.Local().Format("2006-01-02"), report.Usage.Requests,
-		report.BilledMicros.FormatUSD(), report.ShadowMicros.FormatUSD())
+		report.BilledMicros.FormatUSD(), report.ShadowMicros.FormatUSD(), report.Zone)
 	if len(report.Rollups) == 0 {
 		fmt.Fprintln(streams.Out, "no usage recorded (run 'claude-code usage sync')")
 		return ExitOK
@@ -157,11 +171,7 @@ func runUsageSync(ctx context.Context, args []string, streams IO) int {
 		return failRuntime(streams, "usage sync", err)
 	}
 	defer func() { _ = store.Close() }()
-	table, err := price.LoadJSON(assets.PriceDefaults())
-	if err != nil {
-		table = nil // usage.Sync falls back to price.DefaultTable
-	}
-	summary, err := usage.Sync(ctx, store, table, nil)
+	summary, err := usage.Sync(ctx, store, usagePriceTable(), nil)
 	if err != nil {
 		return failRuntime(streams, "usage sync", err)
 	}
@@ -189,9 +199,14 @@ func profileBilling(reg *registry.Registry) func(route.LoginID) meter.Billing {
 
 // usageSettler stamps the embedded list price on each proxy row before it reaches the ledger.
 func usageSettler(sink price.Sink) price.Settler {
+	return price.Settler{Next: sink, Table: usagePriceTable()}
+}
+
+// usagePriceTable is the embedded list-price table, or the built-in one when the embedded file does not load.
+func usagePriceTable() *price.Table {
 	table, err := price.LoadJSON(assets.PriceDefaults())
 	if err != nil {
-		table = price.DefaultTable()
+		return price.DefaultTable()
 	}
-	return price.Settler{Next: sink, Table: table}
+	return table
 }

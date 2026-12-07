@@ -61,7 +61,7 @@ func Sync(
 			return saveErr
 		},
 	)
-	return SyncSummary{
+	summary := SyncSummary{
 		Schema:        SyncSchemaVersion,
 		LedgerIndexed: indexed,
 		FilesScanned:  stats.FilesScanned,
@@ -69,7 +69,11 @@ func Sync(
 		RowsImported:  stats.RowsImported,
 		RowsPriced:    rowsPriced,
 		Skipped:       stats.Skipped,
-	}, err
+	}
+	if err == nil { // a run that finished is what RefreshIfStale measures age from
+		err = ledgerStore.SetCursor(ctx, ledger.Cursor{Source: SyncCursorSource, UpdatedAt: time.Now().UTC()})
+	}
+	return summary, err
 }
 
 func loadImportCursor(ctx context.Context, store *ledger.Store, path string) usageimport.Cursor {

@@ -29,14 +29,15 @@ const (
 
 // GroupRow holds aggregated token usage and billed vs shadow spend for one group key.
 type GroupRow struct {
-	Dimension    GroupDimension `json:"dimension"`
-	Key          string         `json:"key"`
-	Usage        meter.Usage    `json:"usage"`
-	Spend        meter.Spend    `json:"spend"`
-	BilledMicros meter.MicroUSD `json:"billed_micros"`
-	ShadowMicros meter.MicroUSD `json:"shadow_micros"`
-	BilledUSD    string         `json:"billed_usd"`
-	ShadowUSD    string         `json:"shadow_usd"`
+	Dimension    GroupDimension   `json:"dimension"`
+	Key          string           `json:"key"`
+	Usage        meter.Usage      `json:"usage"`
+	Spend        meter.Spend      `json:"spend"`
+	BilledMicros meter.MicroUSD   `json:"billed_micros"`
+	ShadowMicros meter.MicroUSD   `json:"shadow_micros"`
+	BilledUSD    string           `json:"billed_usd"`
+	ShadowUSD    string           `json:"shadow_usd"`
+	Limit        *meter.LimitEval `json:"limit,omitempty"` // trace groups only: reading against a limit, report only
 }
 
 // CostReport is the structured result of a usage and cost query (schema: 1).
@@ -45,6 +46,8 @@ type CostReport struct {
 	GeneratedAt  time.Time      `json:"generated_at"`
 	Since        time.Time      `json:"since,omitzero"`
 	Until        time.Time      `json:"until,omitzero"`
+	Zone         string         `json:"zone,omitempty"` // the zone whose calendar days ByDay and Rollups use
+	Refresh      *Refresh       `json:"refresh,omitempty"`
 	Usage        meter.Usage    `json:"usage"`
 	Spend        meter.Spend    `json:"spend"`
 	BilledMicros meter.MicroUSD `json:"billed_micros"`
@@ -81,6 +84,7 @@ func Report(ctx context.Context, ledgerStore *ledger.Store, filter ledger.Filter
 		GeneratedAt:  time.Now().UTC(),
 		Since:        filter.Since,
 		Until:        filter.Until,
+		Zone:         ZoneName(filter.Zone, time.Now()),
 		Usage:        totUsage,
 		Spend:        totSpend,
 		BilledMicros: billed,
@@ -174,4 +178,12 @@ func sortGroupRows(rows []GroupRow, dim GroupDimension) {
 			strings.Compare(a.Key, b.Key),
 		)
 	})
+}
+
+// ZoneName names zone as an abbreviation with its UTC offset at now ("EST -0500"); nil is UTC.
+func ZoneName(zone *time.Location, now time.Time) string {
+	if zone == nil {
+		zone = time.UTC
+	}
+	return now.In(zone).Format("MST -0700")
 }

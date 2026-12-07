@@ -97,19 +97,57 @@ func (a label) merge(b, fallback label) label {
 
 // PriceRow is one effective-dated price; every rate is micro-USD per million tokens.
 type PriceRow struct {
-	Model             string    `json:"model"`
-	Provider          string    `json:"provider"`
-	EffectiveFrom     time.Time `json:"effective_from"`
-	InputPerMTok      MicroUSD  `json:"input"`
-	OutputPerMTok     MicroUSD  `json:"output"`
-	CacheReadPerMTok  MicroUSD  `json:"cache_read,omitempty"`
-	CacheWritePerMTok MicroUSD  `json:"cache_write,omitempty"`
-	ReasoningPerMTok  MicroUSD  `json:"reasoning,omitempty"` // 0 = reasoning is priced as output
-	Currency          string    `json:"currency,omitempty"`  // "" or "USD"
+	Model             string      `json:"model"`
+	Provider          string      `json:"provider"`
+	EffectiveFrom     time.Time   `json:"effective_from"`
+	InputPerMTok      MicroUSD    `json:"input"`
+	OutputPerMTok     MicroUSD    `json:"output"`
+	CacheReadPerMTok  MicroUSD    `json:"cache_read,omitempty"`
+	CacheWritePerMTok MicroUSD    `json:"cache_write,omitempty"`
+	ReasoningPerMTok  MicroUSD    `json:"reasoning,omitempty"` // 0 = reasoning is priced as output
+	Currency          string      `json:"currency,omitempty"`  // "" or "USD"
+	Tiers             []PriceTier `json:"tiers,omitempty"`     // ascending by threshold; the base rates are the fallback
+}
+
+// PriceTier holds the rates of a call whose prompt is larger than AbovePromptTokens; they replace the base rates whole.
+type PriceTier struct {
+	AbovePromptTokens int64    `json:"above_prompt_tokens"`
+	InputPerMTok      MicroUSD `json:"input"`
+	OutputPerMTok     MicroUSD `json:"output"`
+	CacheReadPerMTok  MicroUSD `json:"cache_read,omitempty"`
+	CacheWritePerMTok MicroUSD `json:"cache_write,omitempty"`
+	ReasoningPerMTok  MicroUSD `json:"reasoning,omitempty"`
+}
+
+// TierFor returns the tier u's prompt size selects. Only a single call (Requests == 1) has a prompt size of its own:
+// a summed row crosses no threshold, so it keeps the base rates.
+func (p PriceRow) TierFor(u Usage) (PriceTier, bool) {
+	if u.Requests != 1 {
+		return PriceTier{}, false
+	}
+	prompt := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
+	var chosen PriceTier
+	found := false
+	for _, t := range p.Tiers {
+		if prompt > t.AbovePromptTokens && (!found || t.AbovePromptTokens > chosen.AbovePromptTokens) {
+			chosen, found = t, true
+		}
+	}
+	return chosen, found
+}
+
+// atTier returns p with the tier's rates in place of the base rates.
+func (p PriceRow) atTier(t PriceTier) PriceRow {
+	p.InputPerMTok, p.OutputPerMTok, p.CacheReadPerMTok = t.InputPerMTok, t.OutputPerMTok, t.CacheReadPerMTok
+	p.CacheWritePerMTok, p.ReasoningPerMTok, p.Tiers = t.CacheWritePerMTok, t.ReasoningPerMTok, nil
+	return p
 }
 
 // Cost prices u exactly: products are summed in micro-micro-USD and divided once, rounded half up.
 func (p PriceRow) Cost(u Usage) MicroUSD {
+	if t, ok := p.TierFor(u); ok {
+		p = p.atTier(t)
+	}
 	reasoningRate := p.ReasoningPerMTok
 	if reasoningRate == 0 {
 		reasoningRate = p.OutputPerMTok

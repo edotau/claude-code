@@ -1,0 +1,97 @@
+package usage
+
+import (
+	"cmp"
+	"slices"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/meter"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/observe/budget"
+)
+
+// Trace dimensions: usage summed above the dispatch, by the trace ids of the dispatch record.
+const (
+	GroupByRun      GroupDimension = "run"
+	GroupByOrder    GroupDimension = "order"
+	GroupByStage    GroupDimension = "stage"
+	GroupByDispatch GroupDimension = "dispatch"
+)
+
+// untraced keys the rows no dispatch record names (transcript imports, standalone calls).
+const untraced = "(untraced)"
+
+// TraceLookup returns the trace of a dispatch; ok is false when no record names it.
+type TraceLookup func(ids.DispatchID) (subagents.Trace, bool)
+
+// ScopeOf is the limit scope a trace dimension counts over.
+func ScopeOf(dim GroupDimension) meter.LimitScope {
+	return meter.LimitScope(dim)
+}
+
+// RollupByTrace sums rows per run, order, stage or dispatch. A non-nil limit is read against every group (report only:
+// the reading is attached as GroupRow.Limit and nothing is stopped).
+func RollupByTrace(rows []meter.UsageRow, dim GroupDimension, lookup TraceLookup, limit *meter.Limit) []GroupRow {
+	index := make(map[string]int)
+	out := make([]GroupRow, 0)
+	for _, row := range rows {
+		key := traceKey(row, dim, lookup)
+		i, ok := index[key]
+		if !ok {
+			i = len(out)
+			index[key] = i
+			out = append(out, GroupRow{Dimension: dim, Key: key})
+		}
+		g := &out[i]
+		g.Usage = g.Usage.Add(row.Usage)
+		g.Spend = g.Spend.Add(row.Spend)
+		b, s := splitRollupSpend(meter.Rollup{Key: meter.RollupKey{Billing: row.Billing}, Spend: row.Spend})
+		g.BilledMicros += b
+		g.ShadowMicros += s
+	}
+	for i := range out {
+		out[i].BilledUSD, out[i].ShadowUSD = out[i].BilledMicros.FormatUSD(), out[i].ShadowMicros.FormatUSD()
+		if limit != nil {
+			used := budget.Measured(limit.Budget, out[i].Usage, meter.Spend{USDMicros: out[i].BilledMicros})
+			eval := limit.Eval(used, time.Time{}, time.Time{})
+			out[i].Limit = &eval
+		}
+	}
+	slices.SortFunc(out, func(a, b GroupRow) int {
+		return cmp.Or(cmp.Compare(b.BilledMicros, a.BilledMicros), cmp.Compare(b.Usage.TotalTokens(), a.Usage.TotalTokens()),
+			cmp.Compare(a.Key, b.Key))
+	})
+	return out
+}
+
+func traceKey(row meter.UsageRow, dim GroupDimension, lookup TraceLookup) string {
+	var trace subagents.Trace
+	if lookup != nil {
+		trace, _ = lookup(row.Dispatch)
+	}
+	var key string
+	switch dim {
+	case GroupByRun:
+		key = string(cmp.Or(trace.Run, row.Run))
+	case GroupByOrder:
+		key = string(trace.Order)
+	case GroupByStage:
+		key = string(trace.Stage)
+	default:
+		key = string(row.Dispatch)
+	}
+	return cmp.Or(key, untraced)
+}
+
+// TraceReportSchemaVersion is the JSON schema version of TraceReport.
+const TraceReportSchemaVersion = 1
+
+// TraceReport is the structured result of usage --by (schema: 1).
+type TraceReport struct {
+	Schema  int            `json:"schema"`
+	By      GroupDimension `json:"by"`
+	Zone    string         `json:"zone"`
+	Groups  []GroupRow     `json:"groups"`
+	Refresh *Refresh       `json:"refresh,omitempty"`
+}
