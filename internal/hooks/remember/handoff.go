@@ -172,20 +172,38 @@ func transcriptRows(text string) []handoffRow {
 	return rows
 }
 
-// typedPrompts returns what the user typed: a typed prompt is a plain string, while tool results and injected
-// reminders arrive as content blocks.
+// typedPrompts returns what the user typed: a plain string, or the text blocks of a message sent with an image.
+// A row that carries a tool result is the harness answering a tool call, never a prompt.
 func typedPrompts(rows []handoffRow) []string {
 	var out []string
 	for _, row := range rows {
 		if row.Message.Role != "user" && row.Type != "user" {
 			continue
 		}
-		var text string
-		if json.Unmarshal(row.Message.Content, &text) == nil && strings.TrimSpace(text) != "" {
+		if text := promptText(row.Message.Content); strings.TrimSpace(text) != "" {
 			out = append(out, text)
 		}
 	}
 	return out
+}
+
+func promptText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return ""
+	}
+	for _, b := range blocks {
+		if b.Type == "tool_result" {
+			return ""
+		}
+	}
+	return contentText(raw)
 }
 
 // sessionStart is the first row's timestamp, the lower bound for "commits made in this session".
