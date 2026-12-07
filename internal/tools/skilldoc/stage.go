@@ -1,12 +1,14 @@
 package skilldoc
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
@@ -65,6 +67,7 @@ type Stage struct {
 	Holds       []string          `yaml:"holds"`
 	Timeout     time.Duration     `yaml:"timeout"`
 	AutoMemory  bool              `yaml:"auto_memory"`
+	Limits      LimitList         `yaml:"limits"`
 
 	Cond  *When  `yaml:"-"` // parsed When; nil when absent
 	Prose string `yaml:"-"` // the performer's prompt: section text outside fenced blocks
@@ -85,6 +88,37 @@ type OnFail struct {
 	Text      string `yaml:"text"`
 	Stage     string `yaml:"stage"`
 	MaxRounds int    `yaml:"max_rounds"`
+}
+
+// LimitList is a stage's report-only caps; meter.Limit has JSON tags only, so yaml decodes through stageLimit.
+type LimitList []meter.Limit
+
+// stageLimit is the yaml shape of one meter.Limit.
+type stageLimit struct {
+	Name     string            `yaml:"name"`
+	Budget   meter.Budget      `yaml:"budget"`
+	Scope    meter.LimitScope  `yaml:"scope"`
+	Provider string            `yaml:"provider"`
+	Profile  string            `yaml:"profile"`
+	Ceiling  int64             `yaml:"ceiling"`
+	WarnAt   int64             `yaml:"warn_at"`
+	Action   meter.LimitAction `yaml:"action"`
+}
+
+// UnmarshalYAML decodes strictly (Node.Load does not inherit the outer KnownFields); empty action is report.
+func (l *LimitList) UnmarshalYAML(n *yaml.Node) error {
+	var raw []stageLimit
+	if err := n.Load(&raw, yaml.WithKnownFields()); err != nil {
+		return err
+	}
+	out := make(LimitList, len(raw))
+	for i, r := range raw {
+		out[i] = meter.Limit{Name: r.Name, Budget: r.Budget, Scope: cmp.Or(r.Scope, meter.ScopeStage),
+			Provider: r.Provider, Profile: r.Profile, Ceiling: r.Ceiling, WarnAt: r.WarnAt,
+			Action: cmp.Or(r.Action, meter.ActionReport), Source: "stage"}
+	}
+	*l = out
+	return nil
 }
 
 // readStages turns each Step section's single yaml block into a Stage.

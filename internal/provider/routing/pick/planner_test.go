@@ -479,3 +479,19 @@ func TestDatabricksServedNotReadyAndAutoFallbackCatalog(t *testing.T) {
 		t.Fatalf("picked %s; want healthy ready databricks profile other than dev/qa/empty/cold", r.ID())
 	}
 }
+
+// A session's login does not depend on the order candidates arrive in, and sessions spread over the logins.
+func TestStickyLoginIsStableAndSpreads(t *testing.T) {
+	logins := []route.LoginID{"databricks·dev", "databricks·prod", "databricks·lab"}
+	seen := map[route.LoginID]bool{}
+	for _, session := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"} {
+		first := stickyLogin(session, logins)
+		if again := stickyLogin(session, []route.LoginID{logins[2], logins[0], logins[1]}); again != first {
+			t.Fatalf("session %s moved from %s to %s when the order changed", session, first, again)
+		}
+		seen[first] = true
+	}
+	if len(seen) != len(logins) {
+		t.Fatalf("12 sessions reached %d of %d logins", len(seen), len(logins))
+	}
+}

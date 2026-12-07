@@ -52,6 +52,18 @@ func (v *validator) stage(s Stage, keys map[string]bool, before []Stage) {
 	if !s.Route.Valid() || s.MaxParallel < 0 {
 		v.add(s.Line, "stage-kind", LevelMedium, "step %q has an invalid route selector or max_parallel", s.Key)
 	}
+	v.limits(s)
+}
+
+// limits reports a limit with an unknown budget or scope, a non-positive ceiling, or an action other than report.
+func (v *validator) limits(s Stage) {
+	for _, l := range s.Limits {
+		if !l.Budget.Writable() || !l.Scope.Valid() || l.Ceiling <= 0 || !l.Action.Valid() {
+			v.add(s.Line, "stage-limit", LevelMedium,
+				"step %q limit %q needs a known budget and scope, ceiling > 0 and action report (got %q, %q, %d, %q)",
+				s.Key, l.Name, l.Budget, l.Scope, l.Ceiling, l.Action)
+		}
+	}
 }
 
 // prefixed names the step in each check message.
