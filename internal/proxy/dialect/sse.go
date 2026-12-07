@@ -23,6 +23,17 @@ func TranslateStream(src, dst Codec, r io.Reader, w io.Writer) (rep loss.Report,
 	if src.Wire() == dst.Wire() {
 		return rep, relaySameWire(src, r, w)
 	}
+	return recodeStream(src, dst, r, w)
+}
+
+// NormalizeStream decodes a stream and writes it again on its own wire (see NormalizeResponse).
+func NormalizeStream(c Codec, r io.Reader, w io.Writer) (loss.Report, error) {
+	rep, err := recodeStream(c, c, r, w)
+	shared.Note(&rep, c.Wire(), "stream.content", loss.Degraded, "reply written again in the wire's plain shape")
+	return rep, err
+}
+
+func recodeStream(src, dst Codec, r io.Reader, w io.Writer) (rep loss.Report, err error) {
 	dec, enc := src.NewStreamDecoder(r), dst.NewStreamEncoder(w)
 	defer func() {
 		rep = rep.With(StreamLosses(dec).Items...).With(StreamLosses(enc).Items...)

@@ -67,6 +67,11 @@ facts only and no tier ask selects it. Facts, each measured as HTTP 200 or 400 a
 - `min_effort` / `no_store`: the warm Pi pool's models.json marks levels below `min_effort` unsupported
   (`thinkingLevelMap`, so Pi clamps up instead of sending effort `none`) and sets `compat.supportsStore: false` for
   `no_store` chat models (`pi.PoolModelFacts`, `poolModel`).
+- `content_parts`: the chat endpoint answers with `content` as an array of typed parts (`reasoning` with `summary`
+  entries, `text`) where clients expect a string. For a same-wire reply the proxy decodes it and writes it again
+  (`ladder.Config.ContentParts`, `dialect.NormalizeResponse` / `NormalizeStream`): text parts become the `content`
+  string and reasoning summaries become `reasoning_content`, recorded as one `degraded` loss. The openai decoder
+  reads the parts shape for every model, so a translated reply needs no fact.
 
 A request without the field, a model without the fact, or a model without a row is relayed unchanged.
 

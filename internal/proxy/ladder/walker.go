@@ -72,6 +72,8 @@ type Config struct {
 	MaxOutput func(route.Resolved) int
 	// SchemaDrop names tool-schema keywords a hop's model rejects (ModelMeta.SchemaDrop); nil changes nothing.
 	SchemaDrop func(route.Resolved) []string
+	// ContentParts says a hop's model answers with content as typed parts (ModelMeta.ContentParts); nil relays as sent.
+	ContentParts func(route.Resolved) bool
 }
 
 // Walker serves calls; it is safe for concurrent use.
@@ -330,10 +332,11 @@ func (w *Walker) exchange(
 	var usage meter.Usage
 	var relayed loss.Report
 	var ce *upstream.CallError
+	plain := src.Wire() == dst.Wire() && w.cfg.ContentParts != nil && w.cfg.ContentParts(target)
 	if call.Stream {
-		usage, relayed, ce = relayStream(ctx, src, dst, resp, out)
+		usage, relayed, ce = relayStream(ctx, src, dst, resp, out, plain)
 	} else {
-		usage, relayed, ce = relayBuffered(src, dst, resp, out)
+		usage, relayed, ce = relayBuffered(src, dst, resp, out, plain)
 	}
 	res.Usage = mergeUsage(res.Usage, usage)
 	return ce, resp.StatusCode, rep.With(relayed.Items...)
@@ -396,7 +399,10 @@ func withModel(body []byte, wire route.Wire, model route.ModelID) []byte {
 	return out
 }
 
-func relayBuffered(src, dst dialect.Codec, resp *upstream.Response, out *clientWriter) (meter.Usage, loss.Report, *upstream.CallError) {
+// relayBuffered relays one whole reply; plain writes a same-wire reply again in the wire's plain shape.
+func relayBuffered(
+	src, dst dialect.Codec, resp *upstream.Response, out *clientWriter, plain bool,
+) (meter.Usage, loss.Report, *upstream.CallError) {
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBufferedBody+1))
 	if err != nil {
@@ -410,6 +416,9 @@ func relayBuffered(src, dst dialect.Codec, resp *upstream.Response, out *clientW
 		usage = decoded.Usage
 	}
 	body, rep, err := dialect.TranslateResponse(dst, src, data)
+	if plain && resp.StatusCode < 300 {
+		body, rep, err = dialect.NormalizeResponse(dst, data)
+	}
 	if err != nil {
 		return usage, rep, &upstream.CallError{Kind: upstream.ErrUpstream, Reason: "translate_response", Cause: err}
 	}

@@ -21,9 +21,10 @@ type ModelMeta struct {
 	MaxOutput     int                `json:"max_output,omitempty"`
 	Reasoning     bool               `json:"reasoning"`
 	Thinking      route.ThinkingMode `json:"thinking,omitempty"`
-	SchemaDrop    []string           `json:"schema_drop,omitempty"` // tool-schema keywords the endpoint rejects with 400
-	MinEffort     route.Effort       `json:"min_effort,omitempty"`  // lowest reasoning effort accepted; "none" is a 400
-	NoStore       bool               `json:"no_store,omitempty"`    // the chat endpoint rejects the `store` field with 400
+	SchemaDrop    []string           `json:"schema_drop,omitempty"`   // tool-schema keywords the endpoint rejects with 400
+	MinEffort     route.Effort       `json:"min_effort,omitempty"`    // lowest reasoning effort accepted; "none" is a 400
+	NoStore       bool               `json:"no_store,omitempty"`      // the chat endpoint rejects the `store` field with 400
+	ContentParts  bool               `json:"content_parts,omitempty"` // the chat endpoint answers with content as typed parts
 	Aliases       []string           `json:"aliases,omitempty"`
 }
 
@@ -152,6 +153,12 @@ func (c *Catalog) MaxOutput(id route.ModelID) int {
 func (c *Catalog) SchemaDrop(id route.ModelID) []string {
 	row, _ := c.Lookup(id)
 	return row.SchemaDrop
+}
+
+// ContentParts says whether a model's chat reply carries content as typed parts; false for an unknown model.
+func (c *Catalog) ContentParts(id route.ModelID) bool {
+	row, _ := c.Lookup(id)
+	return row.ContentParts
 }
 
 // IDs returns canonical model IDs in lexical order.

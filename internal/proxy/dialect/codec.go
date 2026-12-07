@@ -59,6 +59,17 @@ func TranslateResponse(src, dst Codec, raw []byte) ([]byte, loss.Report, error) 
 	if src.Wire() == dst.Wire() {
 		return raw, loss.Report{}, nil
 	}
+	return recodeResponse(src, dst, raw)
+}
+
+// NormalizeResponse decodes a reply and writes it again on its own wire, for a model whose reply shape clients reject.
+func NormalizeResponse(c Codec, raw []byte) ([]byte, loss.Report, error) {
+	out, rep, err := recodeResponse(c, c, raw)
+	shared.Note(&rep, c.Wire(), "response.content", loss.Degraded, "reply written again in the wire's plain shape")
+	return out, rep, err
+}
+
+func recodeResponse(src, dst Codec, raw []byte) ([]byte, loss.Report, error) {
 	resp, rep, err := src.DecodeResponse(raw)
 	if err != nil {
 		return nil, rep, err

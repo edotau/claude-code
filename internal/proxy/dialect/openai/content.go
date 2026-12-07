@@ -39,6 +39,9 @@ func decodePart(raw json.RawMessage) (msg.ContentPart, error) {
 		Image struct {
 			URL string `json:"url"`
 		} `json:"image_url"`
+		Summary []struct {
+			Text string `json:"text"`
+		} `json:"summary"`
 	}
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return msg.ContentPart{}, err
@@ -51,6 +54,13 @@ func decodePart(raw json.RawMessage) (msg.ContentPart, error) {
 	case "image_url":
 		p.Kind = msg.PartImage
 		shared.ReadImageURL(&p, b.Image.URL)
+	case "reasoning":
+		// Some chat endpoints answer with typed parts: reasoning carries its text in summary entries.
+		p.Kind = msg.PartThinking
+		p.Thinking = b.Text
+		for _, s := range b.Summary {
+			p.Thinking += s.Text
+		}
 	default:
 		p.Kind = msg.PartRaw
 	}

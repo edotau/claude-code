@@ -156,6 +156,6 @@
     {"id": "meta-llama-3-1-8b-instruct", "family": "llama", "wire": "openai", "max_output": 8192, "reasoning": false, "no_store": true, "schema_drop": ["pattern", "format"]},
     {"id": "meta-llama-3-3-70b-instruct", "family": "llama", "wire": "openai", "max_output": 8192, "reasoning": false, "no_store": true, "schema_drop": ["pattern", "format"]},
     {"id": "qwen3-next-80b-a3b-instruct", "family": "qwen", "wire": "openai", "max_output": 10000, "reasoning": true, "no_store": true, "schema_drop": ["pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"]},
-    {"id": "qwen35-122b-a10b", "family": "qwen", "wire": "openai", "max_output": 25000, "reasoning": true, "no_store": true}
+    {"id": "qwen35-122b-a10b", "family": "qwen", "wire": "openai", "max_output": 25000, "reasoning": true, "no_store": true, "content_parts": true}
   ]
 }

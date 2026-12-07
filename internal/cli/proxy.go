@@ -338,6 +338,7 @@ func withModelFacts(cfg ladder.Config, store *vault.Store) ladder.Config {
 	}
 	cfg.MaxOutput = func(t route.Resolved) int { return cat.MaxOutput(t.Model) }
 	cfg.SchemaDrop = func(t route.Resolved) []string { return cat.SchemaDrop(t.Model) }
+	cfg.ContentParts = func(t route.Resolved) bool { return cat.ContentParts(t.Model) }
 	return cfg
 }
 

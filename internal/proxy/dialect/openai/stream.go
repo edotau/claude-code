@@ -70,6 +70,8 @@ func (s *streamReader) delta(t turn) []msg.StreamEvent {
 		if json.Unmarshal(t.Content, &text) == nil {
 			s.blocks[0] = true
 			out = append(out, msg.StreamEvent{Kind: msg.EventTextDelta, Index: 0, Text: text})
+		} else {
+			out = append(out, s.parts(t.Content)...)
 		}
 	}
 	if t.Reasoning != "" {
@@ -83,6 +85,27 @@ func (s *streamReader) delta(t turn) []msg.StreamEvent {
 	}
 	for _, c := range t.Calls {
 		out = append(out, s.tool(c)...)
+	}
+	return out
+}
+
+// parts reads a delta whose content is an array of typed parts; a part that is neither text nor reasoning is skipped.
+func (s *streamReader) parts(raw json.RawMessage) []msg.StreamEvent {
+	parts, err := shared.TextParts(raw, decodePart)
+	if err != nil {
+		shared.Note(s.rep, wire, "stream.content", loss.Dropped, "content delta is neither a string nor parts")
+		return nil
+	}
+	out := []msg.StreamEvent{}
+	for _, p := range parts {
+		switch {
+		case p.Kind == msg.PartText && p.Text != "":
+			s.blocks[0] = true
+			out = append(out, msg.StreamEvent{Kind: msg.EventTextDelta, Index: 0, Text: p.Text})
+		case p.Kind == msg.PartThinking && p.Thinking != "":
+			s.blocks[1] = true
+			out = append(out, msg.StreamEvent{Kind: msg.EventThinkingDelta, Index: 1, Thinking: p.Thinking})
+		}
 	}
 	return out
 }

@@ -76,7 +76,7 @@ func (c *clientWriter) Flush() error {
 
 // relayStream pipes one upstream SSE body to the client in its wire; cancel or a client write error settles partial.
 func relayStream(
-	ctx context.Context, src, dst dialect.Codec, resp *upstream.Response, out *clientWriter,
+	ctx context.Context, src, dst dialect.Codec, resp *upstream.Response, out *clientWriter, plain bool,
 ) (meter.Usage, loss.Report, *upstream.CallError) {
 	var usage meter.Usage
 	tap := dialect.NewStreamTap(dst, resp.Body, func(ev msg.StreamEvent) {
@@ -87,7 +87,13 @@ func relayStream(
 	out.Header().Set("Content-Type", "text/event-stream")
 	out.Header().Set("Cache-Control", "no-cache")
 	out.WriteHeader(resp.StatusCode)
-	rep, err := dialect.TranslateStream(dst, src, tap, out)
+	var rep loss.Report
+	var err error
+	if plain {
+		rep, err = dialect.NormalizeStream(dst, tap, out)
+	} else {
+		rep, err = dialect.TranslateStream(dst, src, tap, out)
+	}
 	closeErr := resp.Body.Close()
 	err = errors.Join(err, tap.Finish(), closeErr)
 	if ctx.Err() != nil || out.err != nil {

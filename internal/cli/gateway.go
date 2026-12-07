@@ -371,7 +371,7 @@ func defaultModelRows() []models.ModelMeta {
 		{ID: "meta-llama-3-1-8b-instruct", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format"}},
 		{ID: "meta-llama-3-3-70b-instruct", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format"}},
 		{ID: "qwen3-next-80b-a3b-instruct", Family: "qwen", Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 10000, SchemaDrop: []string{"pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"}},
-		{ID: "qwen35-122b-a10b", Family: "qwen", Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 25000},
+		{ID: "qwen35-122b-a10b", Family: "qwen", Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 25000, ContentParts: true},
 	}
 }
 
