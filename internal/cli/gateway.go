@@ -393,7 +393,7 @@ func baseRoutingTable(store *vault.Store) (*table.Table, error) {
 	if store != nil {
 		if raw, ok, err := store.GetOverlay("routing"); err == nil && ok {
 			if tbl, err := table.LoadJSON(raw); err == nil {
-				return tbl, nil
+				return shippedRunnerDefaults(tbl), nil
 			}
 		}
 	}
@@ -401,6 +401,21 @@ func baseRoutingTable(store *vault.Store) (*table.Table, error) {
 		return tbl, nil
 	}
 	return defaultRoutingTable()
+}
+
+// shippedRunnerDefaults: an overlay naming no runner_defaults inherits the build's measured rows; its own list wins.
+func shippedRunnerDefaults(tbl *table.Table) *table.Table {
+	if tbl.RunnerDefaults() != nil {
+		return tbl
+	}
+	shipped, err := table.LoadJSON(assets.RoutingDefaults())
+	if err != nil {
+		return tbl
+	}
+	if next, err := tbl.WithRunnerDefaults(shipped.RunnerDefaults()); err == nil {
+		return next
+	}
+	return tbl
 }
 
 func defaultRoutingTable() (*table.Table, error) {

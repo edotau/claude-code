@@ -157,8 +157,11 @@ rendezvous hash of session and login instead, so one conversation stays on one l
 **Runner defaults.** The routing table may carry `runner_defaults` rows (`table.RunnerDefault`: `agent`, `provider`,
 `family`, `runner`, `evidence`, `verified`). When a request names no runner, a cell with a row leads on that runner:
 it stands in for the pin's runner and takes the tier row's place. A cell without a row, and any request with
-`--runner`, is planned as before. A row is added only for a cell `doctor live --cell` verified (`rules/agent.md`);
-the list ships empty.
+`--runner`, is planned as before. A row is added only for a cell `doctor live --cell` verified (`rules/agent.md`).
+The shipped rows (2026-12-07, `memory/reports/2026-12-07-pi-cell-sample.md`) make `pi` the default on Databricks
+for `claude`, `copilot` and `opencode` on family `claude`, `codex` on `gpt` and `gemini` on `gemini`. A vault
+`routing` overlay that names no `runner_defaults` inherits the shipped rows; one with its own list, even `[]`, keeps
+it (`shippedRunnerDefaults`).
 
 The `RoutePlan` explains itself: `hops` in dispatch order (each with `route`, `role`, `reason` and a `trace` of
 `inventory`, `health`, `selection` checks), `skipped` with gate and reason, `reason` when no hop is left, and

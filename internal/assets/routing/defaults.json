@@ -10,6 +10,13 @@
     "gemini":   {"agent": "gemini",   "provider": "google",     "model": "gemini-4-argon",    "runner": "cli"},
     "opencode": {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve"}
   },
+  "runner_defaults": [
+    {"agent": "claude", "provider": "databricks", "family": "claude", "runner": "pi", "evidence": "memory/reports/2026-12-07-pi-cell-sample.md", "verified": "2026-12-07"},
+    {"agent": "codex", "provider": "databricks", "family": "gpt", "runner": "pi", "evidence": "memory/reports/2026-12-07-pi-cell-sample.md", "verified": "2026-12-07"},
+    {"agent": "copilot", "provider": "databricks", "family": "claude", "runner": "pi", "evidence": "memory/reports/2026-12-07-pi-cell-sample.md", "verified": "2026-12-07"},
+    {"agent": "gemini", "provider": "databricks", "family": "gemini", "runner": "pi", "evidence": "memory/reports/2026-12-07-pi-cell-sample.md", "verified": "2026-12-07"},
+    {"agent": "opencode", "provider": "databricks", "family": "claude", "runner": "pi", "evidence": "memory/reports/2026-12-07-pi-cell-sample.md", "verified": "2026-12-07"}
+  ],
   "tiers": {
     "fast": {
       "claude": [

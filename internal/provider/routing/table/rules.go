@@ -57,7 +57,17 @@ func (t *Table) RunnerDefault(agent route.AgentID, provider route.ProviderID, fa
 	return "", false
 }
 
-// RunnerDefaults returns every row, in file order.
+// WithRunnerDefaults returns a copy that carries rows; the receiver is unchanged.
+func (t *Table) WithRunnerDefaults(rows []RunnerDefault) (*Table, error) {
+	if err := validateRunnerDefaults(rows); err != nil {
+		return nil, err
+	}
+	next := *t
+	next.runners = slices.Clone(rows)
+	return &next, nil
+}
+
+// RunnerDefaults returns every row, in file order; nil when the table's source named none (an empty list is not nil).
 func (t *Table) RunnerDefaults() []RunnerDefault {
 	if t == nil {
 		return nil
