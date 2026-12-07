@@ -82,6 +82,7 @@ func DefaultApp(gb GraphBackend) *App {
 		NewPlanVerb(),
 		NewReviewVerb(),
 		NewWorkflowVerb(gb),
+		NewWorktreeVerb(),
 	}
 	return NewApp(append(NewLaunchVerbs(),
 		NewVaultVerb(),
@@ -92,12 +93,10 @@ func DefaultApp(gb GraphBackend) *App {
 		NewInstallVerb(),
 		NewConfigureVerb(),
 		NewRemoteVerb(),
-		NewAgentsVerb(tools...),
-		NewWorktreeVerb(),
 		NewNetworkVerb(),
 		NewCleanVerb(),
 		NewTailscaleVerb(),
-	)...).withHidden(append(tools, NewStatuslineVerb())...).withCompletion()
+	)...).withHidden(append(tools, NewAgentsVerb(tools...), NewStatuslineVerb())...).withCompletion()
 }
 
 // withHidden registers verbs that run by name but stay off -h, the menu and top-level completion.
@@ -232,6 +231,7 @@ func (a *App) printUsage(w io.Writer) {
 	for _, row := range [][2]string{
 		{"<command> -h", "per-command help"},
 		{"--menu", "interactive command picker"},
+		{"agents -h", "commands for agent sessions"},
 		{"--host <h> <command>", "run on tailnet host <h>"},
 		{"--remote <h> <command>", "run here, egress through <h>"},
 	} {
