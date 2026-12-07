@@ -26,12 +26,13 @@ const (
 	NoteReference NoteType = "reference"
 	NotePrinciple NoteType = "principle"
 	NoteTopic     NoteType = "topic"
+	NoteReport    NoteType = "report"
 )
 
-// IsValid reports whether t is one of the six defined note types.
+// IsValid reports whether t is one of the seven defined note types.
 func (t NoteType) IsValid() bool {
 	switch t {
-	case NoteUser, NoteFeedback, NoteProject, NoteReference, NotePrinciple, NoteTopic:
+	case NoteUser, NoteFeedback, NoteProject, NoteReference, NotePrinciple, NoteTopic, NoteReport:
 		return true
 	}
 	return false

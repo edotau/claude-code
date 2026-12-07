@@ -131,7 +131,7 @@ type Order struct {
 	BaseRef  string            `json:"base_ref,omitempty"`
 	Verify   string            `json:"verify,omitempty"`
 	Findings string            `json:"findings,omitempty"`
-	Brief    string            `json:"brief,omitempty"`
+	Brief    *Brief            `json:"brief,omitempty"`
 	Manual   bool              `json:"manual,omitempty"`
 	Inline   bool              `json:"inline,omitempty"`
 }

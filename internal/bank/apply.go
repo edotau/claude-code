@@ -96,6 +96,15 @@ func appendEntry(target string, e memo.Entry) error {
 	return fsx.WriteAtomic(target, []byte(text), 0o644)
 }
 
+// NoteExample renders placeholder content with RenderNote, so the template is the layout Apply writes.
+func NoteExample(f memo.Frontmatter) string {
+	return RenderNote(memo.Note{
+		Frontmatter: f,
+		Body:        "# <title>\n\n- <one fact per bullet; link related notes as [[note-name]]>\n",
+		CodeLinks:   []memo.LinkRef{{Kind: memo.LinkPkg, Target: "<dir>"}, {Kind: memo.LinkSym, Target: "<pkg>.<Name>"}},
+	})
+}
+
 // RenderNote writes a note in the native layout: name and description on top, everything else under metadata.
 func RenderNote(n memo.Note) string {
 	f := n.Frontmatter

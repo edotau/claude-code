@@ -25,7 +25,7 @@ func (h *handler) dispatchContext(ctx context.Context, in event.HookInput) strin
 	h.logger.InfoContext(ctx, "spawn dispatch brief", "session", in.SessionID, "agent", in.AgentName,
 		"prompt_chars", utf8.RuneCountInString(in.Prompt))
 	note := "Dispatch context: recall relevant decisions and the assigned scope before editing. " +
-		"Report changed files and verification evidence as one JSON object of this shape: " + handbackShape() +
+		"Report changed files and verification evidence as one JSON object of this shape: " + HandbackShape() +
 		" End the handback with UNFIXED: none or UNFIXED: <items>. This reminder is advisory."
 	if h.recall == nil || ctx.Err() != nil {
 		return note
@@ -45,8 +45,8 @@ func (h *handler) dispatchContext(ctx context.Context, in event.HookInput) strin
 	return note + "\n\n" + recall
 }
 
-// handbackShape is marshalled from subagents.Handback, so the shape a leaf is shown is the one SubagentStop checks.
-func handbackShape() string {
+// HandbackShape is marshalled from subagents.Handback, so the shape a leaf is shown is the one SubagentStop checks.
+func HandbackShape() string {
 	var b strings.Builder
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false) // the placeholders use angle brackets; escaped they read as \u003c

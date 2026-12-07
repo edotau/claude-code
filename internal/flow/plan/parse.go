@@ -44,7 +44,7 @@ type Task struct {
 	Flow       string            `yaml:"flow"`
 	Verify     string            `yaml:"verify"`
 	Findings   string            `yaml:"findings"`
-	Brief      string            `yaml:"brief"`
+	Brief      *taskBrief        `yaml:"brief"`
 	Manual     bool              `yaml:"manual"`
 	Inline     bool              `yaml:"inline"`
 	SHA        string            `yaml:"sha"`
@@ -66,7 +66,27 @@ func (t Task) Order() subagents.Order {
 	}
 	return subagents.Order{Key: t.ID, Title: t.Title, Owns: t.Owns, After: dependencies(t),
 		Gates: t.Gates, Hold: t.Hold, Flow: t.Flow, Route: r, Status: t.Status, Verify: t.Verify,
-		Findings: t.Findings, Brief: t.Brief, Manual: t.Manual, Inline: t.Inline}
+		Findings: t.Findings, Brief: (*subagents.Brief)(t.Brief), Manual: t.Manual, Inline: t.Inline}
+}
+
+// taskBrief decodes a task's brief: a mapping is a subagents.Brief; a scalar, as older plans wrote it, is its goal.
+type taskBrief subagents.Brief
+
+// UnmarshalYAML keeps unknown brief keys an error, as the task block around it does.
+func (b *taskBrief) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*b = taskBrief{Schema: subagents.BriefSchema, Goal: strings.TrimSpace(n.Value)}
+		return nil
+	}
+	var brief subagents.Brief
+	if err := strictNode(n, &brief); err != nil {
+		return err
+	}
+	if brief.Schema == 0 {
+		brief.Schema = subagents.BriefSchema
+	}
+	*b = taskBrief(brief)
+	return nil
 }
 
 // PlanDoc is definition plus the human-readable status projection.

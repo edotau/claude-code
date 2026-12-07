@@ -109,6 +109,17 @@ func (f *handoffFacts) addTagged(tag, text string) {
 	}
 }
 
+// HandoffExample renders placeholder facts with renderHandoff, so the template is the shape PreCompact writes.
+func HandoffExample() string {
+	return renderHandoff(handoffFacts{
+		session: "<session id>", repo: "<repo>", task: "<first prompt>", latest: "<latest prompt>",
+		files: []string{"<edited file>"}, discoveries: []string{"<NOTE or BUG line>"},
+		done: []string{"<DECISION line>"}, next: []string{"<NEXT line>"}, commits: []string{"<sha> <subject>"},
+		branch: "<branch>", head: "<sha>", trigger: "<auto|manual>",
+		at: time.Date(2006, 1, 2, 15, 4, 5, 0, time.UTC), // fixed, so the generated template never drifts by date
+	})
+}
+
 func renderHandoff(f handoffFacts) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "<!-- session: %s -->\n", f.session)
