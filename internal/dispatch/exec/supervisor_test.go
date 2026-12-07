@@ -10,6 +10,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -162,5 +163,36 @@ func TestRunCancelDoesNotDeadlock(t *testing.T) {
 	}
 	if res.Record.Status != status.DispatchCanceled || res.Record.FailKind != status.FailCanceled || len(res.Tries) != 1 {
 		t.Fatalf("record = %s/%s tries=%d, want one canceled hop", res.Record.Status, res.Record.FailKind, len(res.Tries))
+	}
+}
+
+// A failed standalone dispatch runs once more and its usage counts both tries; a step-owned or canceled one does not.
+func TestRunRetriesAOneHopDispatchOnce(t *testing.T) {
+	failed := subagents.Completion{Status: status.DispatchFailed, ErrorKind: status.ErrTransient, Error: "upstream closed"}
+	used := meter.Usage{InputTokens: 10, OutputTokens: 2}
+	run := func(trace subagents.Trace, comp subagents.Completion, retry bool) Result {
+		t.Helper()
+		sup := New(t.TempDir(), fakeDriver{session: newFake(comp, subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &used})}, nil).WithRetry(retry)
+		sup.pause = 0 // the wait itself is checked live; here only the number of tries matters
+		return runFake(t, context.Background(), sup, subagents.LaunchSpec{Trace: trace})
+	}
+	standalone := subagents.Trace{Dispatch: dispatchID}
+	res := run(standalone, failed, true)
+	if len(res.Tries) != 2 || res.Hop != 2 || res.Record.Status != status.DispatchFailed {
+		t.Fatalf("retry on: tries=%d hop=%d status=%s", len(res.Tries), res.Hop, res.Record.Status)
+	}
+	if res.Record.Usage.InputTokens != res.Tries[0].Usage.InputTokens+res.Tries[1].Usage.InputTokens {
+		t.Fatalf("record usage %+v is not the sum of the tries %+v", res.Record.Usage, res.Tries)
+	}
+	for name, got := range map[string]Result{
+		"retry off":         run(standalone, failed, false),
+		"owned by a step":   run(subagents.Trace{Dispatch: dispatchID, Step: "review#1"}, failed, true),
+		"a request error":   run(standalone, subagents.Completion{Status: status.DispatchFailed, ErrorKind: status.ErrUsage, Error: "bad flag"}, true),
+		"a quota hold":      run(standalone, subagents.Completion{Status: status.DispatchFailed, ErrorKind: status.ErrQuota, Error: "quota"}, true),
+		"a finished answer": run(standalone, subagents.Completion{Status: status.DispatchOK, Answer: "done"}, true),
+	} {
+		if len(got.Tries) != 1 {
+			t.Errorf("%s: %d tries, want 1", name, len(got.Tries))
+		}
 	}
 }

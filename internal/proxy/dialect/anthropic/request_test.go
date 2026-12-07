@@ -42,3 +42,51 @@ func TestRequestRoundTripAndErrors(t *testing.T) {
 		}
 	}
 }
+
+// A translated request names no breakpoint, so the encoder marks the prefix end and the last turn; a caller's own stay.
+func TestEncodeRequestAddsCacheBreakpoints(t *testing.T) {
+	c := anthropic.New()
+	user := func(text string, cache string) msg.Message {
+		return msg.Message{Role: msg.RoleUser, Parts: []msg.ContentPart{{Kind: msg.PartText, Text: text, CacheControl: cache}}}
+	}
+	type doc struct {
+		System []struct {
+			Cache json.RawMessage `json:"cache_control"`
+		} `json:"system"`
+		Tools []struct {
+			Cache json.RawMessage `json:"cache_control"`
+		} `json:"tools"`
+		Messages []struct {
+			Content []struct {
+				Cache json.RawMessage `json:"cache_control"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	encode := func(req msg.Request) doc {
+		t.Helper()
+		raw, _, err := c.EncodeRequest(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d doc
+		if err := json.Unmarshal(raw, &d); err != nil {
+			t.Fatalf("decode %s: %v", raw, err)
+		}
+		return d
+	}
+	tools := []msg.ToolDef{{Name: "sum", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+	sys := []msg.ContentPart{{Kind: msg.PartText, Text: "sys"}}
+
+	d := encode(msg.Request{Model: "m", System: sys, Tools: tools, Messages: []msg.Message{user("a", ""), user("b", "")}})
+	if d.System[0].Cache == nil || d.Tools[0].Cache != nil || d.Messages[0].Content[0].Cache != nil || d.Messages[1].Content[0].Cache == nil {
+		t.Fatalf("with a system prompt: %+v", d)
+	}
+	d = encode(msg.Request{Model: "m", Tools: tools, Messages: []msg.Message{user("a", "")}})
+	if d.Tools[0].Cache == nil || d.Messages[0].Content[0].Cache == nil {
+		t.Fatalf("without a system prompt the tools end is marked: %+v", d)
+	}
+	d = encode(msg.Request{Model: "m", System: sys, Messages: []msg.Message{user("a", "ephemeral"), user("b", "")}})
+	if d.System[0].Cache != nil || d.Messages[1].Content[0].Cache != nil || d.Messages[0].Content[0].Cache == nil {
+		t.Fatalf("a caller's own breakpoints are left as sent: %+v", d)
+	}
+}

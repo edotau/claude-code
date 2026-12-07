@@ -102,3 +102,47 @@ func TestValidationAndBadFiles(t *testing.T) {
 		}
 	}
 }
+
+// A failing key is held a little longer each time, a burst inside one hold counts once, and a success clears it.
+func TestRecordFailureBacksOffAndSuccessClears(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	tr, err := NewTracker("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := route.ProviderOpenAI.Login("acct")
+	hold := func(at time.Time) time.Duration {
+		t.Helper()
+		if err := tr.RecordFailure(login, "gpt-5", 0, at); err != nil {
+			t.Fatal(err)
+		}
+		ok, until := tr.Available(login, "gpt-5", at)
+		if ok {
+			t.Fatalf("no hold after a failure at %s", at)
+		}
+		return until.Sub(at)
+	}
+	first := hold(now)
+	if burst := hold(now.Add(time.Millisecond)); burst > 2*time.Second {
+		t.Fatalf("a second failure inside the hold counted as a new strike: %s then %s", first, burst)
+	}
+	second := hold(now.Add(3 * time.Second)) // past the first hold, inside the window that keeps the strike count
+	if first <= 0 || first > 2*time.Second || second <= 2*time.Second || second > 4*time.Second {
+		t.Fatalf("holds = %s then %s, want up to 2s then up to 4s", first, second)
+	}
+	if ok, _ := tr.Available(login, "other-model", now); !ok {
+		t.Fatal("a failing model must not hold the login's other models")
+	}
+	if err := tr.RecordFailure(login, "gpt-5", 90*time.Second, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, until := tr.Available(login, "gpt-5", now.Add(time.Minute)); ok || until.Sub(now.Add(time.Minute)) != 90*time.Second {
+		t.Fatalf("an upstream Retry-After longer than the backoff wins: until=%s", until)
+	}
+	if err := tr.RecordSuccess(login, "gpt-5", now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := tr.Available(login, "gpt-5", now.Add(2*time.Minute)); !ok {
+		t.Fatal("a success must clear the failure hold")
+	}
+}

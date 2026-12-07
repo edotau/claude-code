@@ -35,3 +35,16 @@ func TestValidateReportRequiresConsistentJudgment(t *testing.T) {
 		})
 	}
 }
+
+// A vendor CLI may print its final message twice; the same verdict twice is one judgment, two verdicts are none.
+func TestParseAcceptsARepeatedVerdictOnly(t *testing.T) {
+	const ship = `{"findings":[],"verdict":"SHIP"}`
+	if _, verdict, err := Parse(ship + "\n" + ship + "\n"); err != nil || verdict != status.ReviewShip {
+		t.Fatalf("repeated verdict: %q, %v", verdict, err)
+	}
+	for _, text := range []string{ship + "\n" + `{"findings":[],"verdict":"BLOCK"}`, ship + " trailing words"} {
+		if _, _, err := Parse(text); err == nil {
+			t.Errorf("Parse(%q) succeeded, want the trailing content refused", text)
+		}
+	}
+}
