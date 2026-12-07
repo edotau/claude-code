@@ -7,6 +7,7 @@ color: cyan
 tools: [Bash]
 model: haiku
 maxTurns: 20
+omitClaudeMd: true
 ---
 
 # Copilot

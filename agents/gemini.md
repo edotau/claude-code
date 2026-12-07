@@ -7,6 +7,7 @@ color: purple
 tools: [Bash]
 model: haiku
 maxTurns: 20
+omitClaudeMd: true
 ---
 
 # Gemini
