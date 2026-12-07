@@ -3,6 +3,8 @@ package skilldoc
 import (
 	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -19,12 +21,12 @@ type Lifecycle struct {
 
 // Phase is one lifecycle step; consumes describes order and is never enforced.
 type Phase struct {
-	Key      string   `yaml:"key"`
-	Title    string   `yaml:"title"`
-	Workflow string   `yaml:"workflow"` // A skill name, or "agent:<name>" / "verb:<path>" for what exists already.
-	Consumes []string `yaml:"consumes"`
-	Produces []string `yaml:"produces"`
-	Optional bool     `yaml:"optional"`
+	Key      string   `yaml:"key" json:"key"`
+	Title    string   `yaml:"title" json:"title,omitempty"`
+	Workflow string   `yaml:"workflow" json:"workflow"` // A skill name, or "agent:<name>" / "verb:<path>" for what exists already.
+	Consumes []string `yaml:"consumes" json:"consumes,omitempty"`
+	Produces []string `yaml:"produces" json:"produces,omitempty"`
+	Optional bool     `yaml:"optional" json:"optional,omitempty"`
 }
 
 // ArtifactKinds are the values of consumes and produces.
@@ -44,19 +46,20 @@ func ParseLifecycle(src []byte) (*Lifecycle, error) {
 	return &l, nil
 }
 
-// Validate reports duplicate or malformed keys, unknown artifact kinds and workflows that known rejects.
+// Validate reports duplicate or malformed keys, unknown artifact kinds, workflows that known rejects, and
+// consumed kinds no earlier phase produces; known nil skips the workflow check.
 func (l *Lifecycle) Validate(path string, known func(workflow string) bool) []Finding {
 	var out []Finding
 	add := func(msg string) {
 		out = append(out, Finding{Path: path, Rule: "lifecycle", Level: LevelMedium, Msg: msg})
 	}
-	seen := map[string]bool{}
+	seen, made := map[string]bool{}, map[string]bool{}
 	for _, p := range l.Phases {
 		if !textx.ValidSlug(p.Key) || seen[p.Key] {
 			add(fmt.Sprintf("phase key %q is not a unique slug", p.Key))
 		}
 		seen[p.Key] = true
-		if known != nil && !isRef(p.Workflow) && !known(p.Workflow) {
+		if known != nil && !known(p.Workflow) {
 			add(fmt.Sprintf("phase %q names unknown workflow %q", p.Key, p.Workflow))
 		}
 		for _, k := range append(append([]string{}, p.Consumes...), p.Produces...) {
@@ -64,11 +67,33 @@ func (l *Lifecycle) Validate(path string, known func(workflow string) bool) []Fi
 				add(fmt.Sprintf("phase %q names unknown artifact kind %q", p.Key, k))
 			}
 		}
+		for _, k := range p.Consumes {
+			if ArtifactKinds[k] && !made[k] {
+				add(fmt.Sprintf("phase %q consumes %q that no earlier phase produces", p.Key, k))
+			}
+		}
+		for _, k := range p.Produces {
+			made[k] = true
+		}
 	}
 	return out
 }
 
-// isRef reports a phase that points at an existing agent or verb instead of a skill directory (D11).
-func isRef(workflow string) bool {
-	return strings.HasPrefix(workflow, "agent:") || strings.HasPrefix(workflow, "verb:")
+// KnownWorkflow resolves a phase workflow under root: skills/<name>/SKILL.md, agents/<name>.md, or a verb path
+// that verb accepts (its words after "verb:"); verb nil rejects every verb.
+func KnownWorkflow(root string, verb func(words []string) bool) func(workflow string) bool {
+	return func(workflow string) bool {
+		if name, ok := strings.CutPrefix(workflow, "agent:"); ok {
+			return name != "" && fileExists(filepath.Join(root, "agents", name+".md"))
+		}
+		if path, ok := strings.CutPrefix(workflow, "verb:"); ok {
+			return verb != nil && verb(strings.Fields(path))
+		}
+		return textx.ValidSlug(workflow) && fileExists(filepath.Join(root, "skills", workflow, "SKILL.md"))
+	}
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }

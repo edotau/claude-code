@@ -13,6 +13,8 @@ paths:
 ## Workflow
 
 Classify -> review -> intel -> research + plan -> refine -> dispatch -> lane gate -> land -> clean/push.
+The source of this line is `skills/lifecycle.yaml` (each phase's workflow and the artifact kinds it consumes and
+produces); `claude-code workflow inspect` prints it as a table with its findings (`--lifecycle <file>` checks a copy).
 Skip phases outside the request; an edit-only or review-only request authorizes no commit. Fix post-land issues in new
 commits rather than reverting peer work.
 

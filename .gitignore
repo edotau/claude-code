@@ -111,6 +111,7 @@ __pycache__/
 !/skills/tailscale
 !/skills/using-git-worktrees
 !/skills/web-explorer
+!/skills/lifecycle.yaml
 
 # Editors / OS / local caches
 .idea/

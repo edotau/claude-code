@@ -40,7 +40,7 @@ func NewWorkflowVerb(gb GraphBackend) Verb {
 
 var workflowValueFlags = []string{
 	"format", "var", "workdir", "concurrency", "mode", "compare", "max-iter", "until",
-	"timeout", "buffer-size", "flush-interval", "session", "parallel-policy",
+	"timeout", "buffer-size", "flush-interval", "session", "parallel-policy", "lifecycle",
 }
 
 func workflowSpec(gb GraphBackend) subVerbSpec {
@@ -49,7 +49,7 @@ func workflowSpec(gb GraphBackend) subVerbSpec {
 		valueFlags: workflowValueFlags,
 		commands: []command{
 			{name: "builtins", group: "CATALOG", summary: "list registered typed workflow builtins", run: func(ctx context.Context, a []string, s IO) int { return runWorkflowBuiltins(gb, a, s) }},
-			{name: "inspect", group: "CATALOG", summary: "parse a workflow skill and check its builtin bindings", run: func(ctx context.Context, a []string, s IO) int { return runWorkflowInspect(gb, a, s) }},
+			{name: "inspect", group: "CATALOG", summary: "check a workflow skill's builtins, or skills/lifecycle.yaml", run: func(ctx context.Context, a []string, s IO) int { return runWorkflowInspect(gb, a, s) }},
 			{name: "eval", group: "RUN", summary: "run scenarios.yaml evals and compare metrics against the baseline", run: func(ctx context.Context, a []string, s IO) int { return runWorkflowEval(ctx, gb, a, s) }},
 			{name: "run", group: "RUN", summary: "execute a typed skill workflow; --max-iter and --until override its loop", run: func(ctx context.Context, a []string, s IO) int { return runWorkflowRun(ctx, gb, a, s) }},
 		},
@@ -97,16 +97,20 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams IO) int {
 	fs := flag.NewFlagSet("workflow inspect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<skill|path>"))
+	lifecycle := fs.String("lifecycle", "", "lifecycle file to print and check (no <skill|path>: skills/lifecycle.yaml)")
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, "[<skill|path>]"))
 	if code != -1 {
 		return code
 	}
-	if len(pos) != 1 {
-		fmt.Fprintln(streams.Err, "usage: claude-code workflow inspect <skill|path> [--format text|json]")
+	if len(pos) > 1 || (len(pos) == 1 && *lifecycle != "") {
+		fmt.Fprintln(streams.Err, "usage: claude-code workflow inspect [<skill|path> | --lifecycle <file>] [--format text|json]")
 		return ExitUsage
 	}
 	if code := checkTextJSON(streams, "workflow inspect", nil, *format); code != -1 {
 		return code
+	}
+	if len(pos) == 0 {
+		return runLifecycleInspect(gb, *lifecycle, *format, streams)
 	}
 	doc, err := loadWorkflowDoc(pos[0])
 	if err != nil {

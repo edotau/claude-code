@@ -1,0 +1,55 @@
+# The one list of workflow phases (rules/workflow-tree.md → Workflow). Print and check: claude-code workflow inspect
+schema: 1
+name: claude-code
+phases:
+  - key: classify
+    title: Classify scope and recall memory
+    workflow: problem-solving
+    produces: [task-brief]
+  - key: review
+    title: Review the current code and request
+    workflow: evaluate-code
+    consumes: [task-brief]
+    produces: [report]
+    optional: true
+  - key: intel
+    title: Map blast radius and split scope
+    workflow: codegraph
+    consumes: [task-brief]
+    produces: [context-brief]
+  - key: research
+    title: Look up external docs
+    workflow: web-explorer
+    consumes: [task-brief]
+    produces: [research]
+    optional: true
+  - key: plan
+    title: Write the dated plan
+    workflow: agent:Plan
+    consumes: [task-brief, context-brief]
+    produces: [plan]
+  - key: refine
+    title: Vet the plan
+    workflow: evaluate-code
+    consumes: [plan]
+    produces: [plan, review-ledger]
+  - key: dispatch
+    title: Brief and dispatch lanes
+    workflow: subagent-workflows
+    consumes: [plan]
+    produces: [brief, diff]
+  - key: lane-gate
+    title: Build, vet and review-loop each lane
+    workflow: using-git-worktrees
+    consumes: [diff]
+    produces: [review-ledger, report]
+  - key: land
+    title: Land test and fast-forward
+    workflow: verb:claude-code worktree land
+    consumes: [diff, review-ledger]
+    produces: [commit, test-result]
+  - key: clean-push
+    title: Sweep lanes and push
+    workflow: using-git-worktrees
+    consumes: [commit]
+    produces: [report]
