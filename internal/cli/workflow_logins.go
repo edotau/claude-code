@@ -103,6 +103,10 @@ func routeLoginProblem(
 	}
 	var why string
 	for _, prof := range profiles {
+		if spec.Disabled || prof.Disabled {
+			why = cmp.Or(why, "login is disabled") // a disabled login is no usable candidate, whatever its auth mode
+			continue
+		}
 		if why = profileLoginProblem(ctx, acq, logins, spec, prof); why == "" {
 			return ""
 		}

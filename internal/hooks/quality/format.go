@@ -78,30 +78,37 @@ func claimRows(dir string) queue {
 		return q
 	}
 	mine := takenMark + strconv.Itoa(os.Getpid())
-	busy := liveClaims(entries)
+	held := claimedBases(entries)
 	for _, e := range entries {
 		base, ok := claimable(e)
-		if !ok || (busy[base] && strings.HasSuffix(e.Name(), rowExt)) {
-			continue // a Stop still formatting this path keeps it; the row written meanwhile waits for the next Stop
+		queued := strings.HasSuffix(e.Name(), rowExt)
+		if !ok || (queued && held[base]) {
+			continue // a path with a claim, live or stale, belongs to the Stop that holds or adopts that claim
 		}
 		c := claim{taken: filepath.Join(dir, base+mine), row: filepath.Join(dir, base+rowExt)}
-		if q.take(filepath.Join(dir, e.Name()), c) {
-			q.load(c)
+		if !q.take(filepath.Join(dir, e.Name()), c) {
+			continue
+		}
+		q.load(c)
+		if !queued { // adopting a stale claim also takes the row written since, so one Stop owns the path
+			again := claim{taken: c.taken + "-row", row: c.row}
+			if _, err := os.Lstat(c.row); err == nil && q.take(c.row, again) {
+				q.load(again)
+			}
 		}
 	}
 	return q
 }
 
-// liveClaims are the row names another Stop holds right now: a claim younger than staleClaim.
-func liveClaims(entries []os.DirEntry) map[string]bool {
-	live := map[string]bool{}
+// claimedBases are the row names under a claim, live or stale: only the claim's holder or adopter takes their rows.
+func claimedBases(entries []os.DirEntry) map[string]bool {
+	held := map[string]bool{}
 	for _, e := range entries {
-		base, _, ok := strings.Cut(e.Name(), takenMark)
-		if info, err := e.Info(); ok && err == nil && time.Since(info.ModTime()) <= staleClaim {
-			live[base] = true
+		if base, _, ok := strings.Cut(e.Name(), takenMark); ok {
+			held[base] = true
 		}
 	}
-	return live
+	return held
 }
 
 // claimable returns a row's base name when it is queued, or claimed by a Stop older than staleClaim.

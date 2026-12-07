@@ -30,11 +30,14 @@ type Filter struct {
 	Zone *time.Location
 }
 
-// dayBucketSQL is the stored UTC day, or a quarter-hour bucket when days are regrouped in another zone: every zone
-// offset is a whole number of quarter hours, so a bucket never straddles a local midnight.
+// dayBucketSQL is the stored UTC day, or a bucket no local midnight can split when days are regrouped in another
+// zone: a quarter hour for the usual offsets, one minute for a zone whose offset is not a whole quarter hour.
 func dayBucketSQL(zone *time.Location) string {
 	if zone == nil || zone == time.UTC {
 		return "day"
+	}
+	if _, offset := time.Now().In(zone).Zone(); offset%900 != 0 {
+		return "substr(ts, 1, 16)"
 	}
 	return "substr(ts, 1, 14) || CAST(CAST(substr(ts, 15, 2) AS INTEGER) / 15 AS TEXT)"
 }

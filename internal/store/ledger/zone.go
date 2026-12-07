@@ -34,8 +34,12 @@ func regroupDays(in []meter.Rollup, zone *time.Location) []meter.Rollup {
 	return out
 }
 
-// zoneDay maps a "YYYY-MM-DDTHH:Q" bucket (Q is the quarter of the hour) to its calendar day in zone.
+// zoneDay maps a "YYYY-MM-DDTHH:Q" bucket (Q is the quarter of the hour) or a "YYYY-MM-DDTHH:MM" minute bucket to
+// its calendar day in zone.
 func zoneDay(bucket string, zone *time.Location) string {
+	if minute, err := time.Parse("2006-01-02T15:04", bucket); err == nil {
+		return minute.In(zone).Format(meter.DayLayout)
+	}
 	if len(bucket) != 15 {
 		return bucket
 	}

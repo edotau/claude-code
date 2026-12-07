@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -122,9 +123,9 @@ func repointLinks(dir, name, dest string) error {
 				switch {
 				case file == dest:
 					return fromArchive(dir, archiveDir, target)
-				case folder == dir && target == name:
+				case folder == dir && path.Clean(target) == name: // "./name" is the same sibling
 					return ArchiveDirName + "/" + moved
-				case folder == archiveDir && target == "../"+name:
+				case folder == archiveDir && path.Clean(target) == "../"+name:
 					return moved
 				}
 				return target

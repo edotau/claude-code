@@ -163,7 +163,7 @@ func (r *dispatchRun) cooldown(ctx context.Context, next route.Resolved, tries [
 	n, last := 0, tries[len(tries)-1]
 	for _, t := range tries {
 		if t.Route.Login == next.Login {
-			n++
+			n, last = n+1, t // the wait follows what this login last failed with, not another login's error
 		}
 	}
 	if n == 0 || r.sup.pause <= 0 {

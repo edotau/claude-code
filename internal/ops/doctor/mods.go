@@ -98,7 +98,8 @@ func modImported(src []byte, name string) bool {
 	target := `['"]\.\./` + regexp.QuoteMeta(name) + `/index(\.ts)?['"]`
 	re := regexp.MustCompile(`(?m)^\s*import\s*(?:([^'";]*?)\s*from\s*)?` + target)
 	for _, m := range re.FindAllStringSubmatch(code, -1) {
-		if clause := strings.TrimSpace(m[1]); clause != "type" && !strings.HasPrefix(clause, "type ") && !strings.HasPrefix(clause, "type{") {
+		// `import type X` and `import type {X}` are erased; `import type from` is a default import named type.
+		if words := strings.Fields(m[1]); len(words) == 0 || !(words[0] == "type" && len(words) > 1 || strings.HasPrefix(words[0], "type{")) {
 			return true
 		}
 	}

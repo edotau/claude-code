@@ -7,13 +7,13 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
-// versionDots writes every dash between two digits as a dot ("5-5" is served as "5.5", "3-5-1" as "3.5.1").
-func versionDots(id string) string {
+// versionSep rewrites every from between two digits as to: "5-5" is served as "5.5" and "3-5-1" as "3.5.1", and back.
+func versionSep(id string, from, to byte) string {
 	digit := func(i int) bool { return i >= 0 && i < len(id) && id[i] >= '0' && id[i] <= '9' }
 	out := []byte(id)
 	for i := range out {
-		if out[i] == '-' && digit(i-1) && digit(i+1) {
-			out[i] = '.'
+		if out[i] == from && digit(i-1) && digit(i+1) {
+			out[i] = to
 		}
 	}
 	return string(out)
@@ -22,7 +22,7 @@ func versionDots(id string) string {
 // ServedModel maps a catalog id to the provider's served id: its model_prefix, or dots under model_version_dots.
 func ServedModel(provider ProviderSpec, model route.ModelID) route.ModelID {
 	if dots, _ := provider.Options["model_version_dots"].(bool); dots {
-		return route.ModelID(versionDots(string(model)))
+		return route.ModelID(versionSep(string(model), '-', '.'))
 	}
 	prefix, _ := provider.Options["model_prefix"].(string)
 	if prefix == "" || model == "" || strings.HasPrefix(string(model), prefix) {
@@ -58,7 +58,7 @@ func ModelWire(provider ProviderSpec, model route.ModelID) (route.Wire, bool) {
 // CatalogModel is ServedModel's inverse; a served id without the prefix is a workspace's own endpoint and stays as is.
 func CatalogModel(provider ProviderSpec, served route.ModelID) route.ModelID {
 	if dots, _ := provider.Options["model_version_dots"].(bool); dots {
-		return route.ModelID(strings.ReplaceAll(string(served), ".", "-"))
+		return route.ModelID(versionSep(string(served), '.', '-')) // only version dots: "model.v1" keeps its dot
 	}
 	prefix, _ := provider.Options["model_prefix"].(string)
 	rest, ok := strings.CutPrefix(string(served), prefix)

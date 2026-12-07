@@ -190,6 +190,9 @@ func (t *Tracker) RecordHeaders(login route.LoginID, model route.ModelID, header
 func (t *Tracker) RecordFailure(login route.LoginID, model route.ModelID, retryAfter time.Duration, now time.Time) error {
 	return t.mutate(login, model, now, func(state *Snapshot) bool {
 		prev := state.Holds[login][model]
+		if prev.Until.After(now) && prev.Reason != ReasonFailure && prev.Reason != ReasonAuth {
+			return false // the provider's own hold already covers the key; a success must not clear it as ours
+		}
 		strikes := 1
 		if prev.Reason == ReasonFailure && !now.After(prev.Until.Add(failureMax)) {
 			strikes = prev.Strikes + 1

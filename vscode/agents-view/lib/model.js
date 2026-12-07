@@ -109,6 +109,7 @@ function toolArg(text) {
 }
 
 // Events log (tail --format json lines) -> panel steps: a tool_result joins its tool call, text chunks coalesce.
+// seq is the event's index in the whole append-only log: readDetail tails every line each poll, never a window.
 function eventSteps(events) {
   const steps = [];
   let open = null;
