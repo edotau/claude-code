@@ -87,6 +87,11 @@ func newCodemodeHub(cfgs map[string]mcp.ServerConfig, connect mcpConnectFunc) *c
 			continue
 		}
 		cfg.Name = short
+		if cfg.Command == "claude-code" {
+			if exe, err := os.Executable(); err == nil && exe != "" {
+				cfg.Command = exe
+			}
+		}
 		clean[short] = cfg
 	}
 	return &codemodeHub{connect: connect, configs: clean, conns: map[string]*upstreamConn{}, kv: map[string]json.RawMessage{}}

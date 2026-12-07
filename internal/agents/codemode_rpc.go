@@ -191,7 +191,7 @@ func invokeBridgeRPC(ctx context.Context, method, path string, payload any) ([]b
 	return raw, nil
 }
 
-const codemodePyHelper = `import json, os, urllib.parse, urllib.request
+const codemodePyHelper = `import json, os, urllib.error, urllib.parse, urllib.request
 
 def _req(method, path, body=None):
     url = os.environ["CODEMODE_RPC_URL"].rstrip("/") + path
@@ -201,8 +201,11 @@ def _req(method, path, body=None):
         headers["Content-Type"] = "application/json"
         data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    with urllib.request.urlopen(req) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"HTTP {e.code}: {e.read().decode('utf-8', 'replace').strip()}") from None
 
 def call(server, tool, args=None):
     return _req("POST", "/call", {"server": server, "tool": tool, "args": args or {}})["result"]
