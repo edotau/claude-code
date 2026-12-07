@@ -100,6 +100,7 @@ func sessionConfig(spec subagents.LaunchSpec) *sdk.SessionConfig {
 		Streaming:             &stream,
 		OnPermissionRequest:   sdk.PermissionHandler.ApproveAll,
 		TrustWorkingDirectory: sdk.WorkingDirectoryTrustSession,
+		Provider:              envProvider(spec.Env),
 	}
 	if !spec.Tools {
 		cfg.AvailableTools = []string{}
@@ -108,4 +109,28 @@ func sessionConfig(spec subagents.LaunchSpec) *sdk.SessionConfig {
 		cfg.SystemMessage = &sdk.SystemMessageConfig{Mode: "append", Content: spec.SystemPrompt}
 	}
 	return cfg
+}
+
+// envProvider lifts the COPILOT_PROVIDER_* route into the session: runtime 1.0.121+ ignores them for SDK sessions.
+func envProvider(env []string) *sdk.ProviderConfig {
+	get := func(key string) string {
+		val := ""
+		for _, kv := range env {
+			if after, ok := strings.CutPrefix(kv, key+"="); ok {
+				val = after
+			}
+		}
+		return val
+	}
+	base := get("COPILOT_PROVIDER_BASE_URL")
+	if base == "" {
+		return nil
+	}
+	return &sdk.ProviderConfig{
+		Type:        get("COPILOT_PROVIDER_TYPE"),
+		WireAPI:     get("COPILOT_PROVIDER_WIRE_API"),
+		BaseURL:     base,
+		APIKey:      get("COPILOT_PROVIDER_API_KEY"),
+		BearerToken: get("COPILOT_PROVIDER_BEARER_TOKEN"),
+	}
 }
