@@ -118,5 +118,12 @@ to invoke a command:
 claude-code memory reindex [--bank <dir>] [--db <path>] [--write-index] [--format text|json]
 claude-code memory recall [query...] [--repo R] [--project P] [--path P]... [--limit N] [--max-bytes N] [--include-stale] [--format text|json]
 claude-code memory stale [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
-claude-code memory index [--write] [--bank <dir>] [--db <path>] [--max-rows N] [--format text|json]
+claude-code memory index [--write] [--scopes [--apply]] [--bank <dir>] [--db <path>] [--max-rows N] [--format text|json]
+claude-code memory meditate [--dry-run] [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
+claude-code memory update [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
+claude-code memory remember <text...|-> [--name N] [--type T] [--description D] [--about kind:target]... [--format text|json]
+claude-code memory search <query...> [--limit N] [--bank <dir>] [--db <path>] [--format text|json]
 ```
+
+There is no `/memory` slash command of the harness's own (the host's built-in `/memory` is left free); agents run
+these verbs, and `claude-code memory -h` is the current list.
