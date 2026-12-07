@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -87,6 +90,9 @@ type reviewResult struct {
 
 // Run stops on open findings so the main session can fix them, then request one FinalPhase verification round.
 func Run(ctx context.Context, cfg Config) (subagents.Review, error) {
+	// An interrupt must cancel ctx, not kill the process, so each reviewer dispatch records canceled instead of lost.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	cfg, err := prepare(ctx, cfg)
 	if err != nil {
 		return subagents.Review{}, err

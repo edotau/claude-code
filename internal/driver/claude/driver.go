@@ -4,10 +4,14 @@ package claude
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -60,25 +64,46 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 		return nil, err
 	}
 	args, env := buildArgs(spec)
-	var stdin io.Reader
-	if len(spec.Prompt) > stdinThreshold {
-		stdin = strings.NewReader(spec.Prompt)
-	} else {
+	if len(spec.Prompt) <= stdinThreshold {
 		args = append(args, "--", spec.Prompt)
 	}
-	cmd := exec.Command(d.bin, args...)
-	cmd.Dir, cmd.Env, cmd.Stdin = spec.Workdir, env, stdin
+	cmd, out, stderr, err := d.startOnce(spec, args, env)
+	if errors.Is(err, fs.ErrNotExist) {
+		// The vendor updater swaps the symlink non-atomically; the new target appears within moments.
+		time.Sleep(startRetryDelay)
+		cmd, out, stderr, err = d.startOnce(spec, args, env)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return newSession(ctx, spec, cmd, out, stderr), nil
+}
+
+// startRetryDelay is the one pause before re-resolving a binary that vanished mid-update (H8 caps it at 200 ms).
+const startRetryDelay = 100 * time.Millisecond
+
+// startOnce resolves d.bin's symlink to its current target and starts it; an exec.Cmd cannot be started twice.
+func (d *Driver) startOnce(spec subagents.LaunchSpec, args, env []string) (*exec.Cmd, io.ReadCloser, *tailBuffer, error) {
+	bin := d.bin
+	if target, err := filepath.EvalSymlinks(bin); err == nil {
+		bin = target
+	}
+	cmd := exec.Command(bin, args...)
+	cmd.Dir, cmd.Env = spec.Workdir, env
+	if len(spec.Prompt) > stdinThreshold {
+		cmd.Stdin = strings.NewReader(spec.Prompt)
+	}
 	groupAttr(cmd)
 	stderr := &tailBuffer{max: 2048}
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, fmt.Errorf("claude stdout pipe: %w", err)
+		return nil, nil, nil, fmt.Errorf("claude stdout pipe: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start claude: %w", err)
+		return nil, nil, nil, fmt.Errorf("start claude: %w", err)
 	}
-	return newSession(ctx, spec, cmd, out, stderr), nil
+	return cmd, out, stderr, nil
 }
 
 // buildArgs maps the spec to flags; env is a copy, non-nil so an empty Env stays empty instead of inheriting.

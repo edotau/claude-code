@@ -205,11 +205,37 @@ func (p *planner) validateRequestedModel() error {
 			return nil
 		}
 	}
-	err := models.Unserved(p.ask.Model, served)
+	var err error = models.Unserved(p.ask.Model, served)
+	if where := p.servedElsewhere(); where != "" {
+		err = fmt.Errorf("%w; served on %s", err, where)
+	}
 	p.plan.Skipped = append(p.plan.Skipped, route.SkipReason{
 		Agent: p.ask.Agent, Gate: "unserved", Reason: err.Error(),
 	})
 	return err
+}
+
+// servedElsewhere names the inventory routes outside the requested scope that hold the model; it is diagnostic only.
+func (p *planner) servedElsewhere() string {
+	const shown = 4
+	var routes []string
+	for _, entry := range p.in.Inventory.Entries {
+		if !validEntry(entry) || entry.Model != p.ask.Model {
+			continue
+		}
+		name := string(entry.Provider.Login(entry.Profile))
+		if p.ask.Agent != "" && entry.Agent != p.ask.Agent {
+			name = string(entry.Agent) + "@" + name
+		}
+		if !slices.Contains(routes, name) {
+			routes = append(routes, name)
+		}
+	}
+	slices.Sort(routes)
+	if len(routes) > shown {
+		routes = append(routes[:shown], fmt.Sprintf("%d more", len(routes)-shown))
+	}
+	return strings.Join(routes, ", ")
 }
 
 func (p *planner) collect() ([]candidate, []candidate) {

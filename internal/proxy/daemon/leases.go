@@ -64,7 +64,10 @@ func (s *Server) handleAcquireLease(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(grant)
+	if err := json.NewEncoder(w).Encode(grant); err != nil {
+		// The caller never saw the grant, so nobody would release it; the request context may already be canceled.
+		_ = s.cfg.Leases.Release(context.WithoutCancel(r.Context()), grant.Lease.Lease, true)
+	}
 }
 
 func (s *Server) handleReleaseLease(w http.ResponseWriter, r *http.Request, tag string) {
