@@ -83,6 +83,7 @@ func (c proxyController) Stop(ctx context.Context) error {
 // Restart replaces the daemon; with ifChanged it acts only when a live daemon's executable hash differs.
 func (c proxyController) Restart(ctx context.Context, ifChanged bool) (string, error) {
 	life := c.lifecycle()
+	st, err := life.Status(ctx)
 	if !ifChanged {
 		if err := life.Stop(ctx); err != nil {
 			return "", err
@@ -90,9 +91,8 @@ func (c proxyController) Restart(ctx context.Context, ifChanged bool) (string, e
 		if err := startProxyDaemon(ctx); err != nil {
 			return "", err
 		}
-		return "restarted", nil
+		return restartedNote(st), nil
 	}
-	st, err := life.Status(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -108,9 +108,17 @@ func (c proxyController) Restart(ctx context.Context, ifChanged bool) (string, e
 		return "", err
 	}
 	if acted {
-		return "restarted", nil
+		return restartedNote(st), nil
 	}
 	return "unchanged", nil
+}
+
+// restartedNote says what the old daemon took with it: a warm server's sessions end with their daemon.
+func restartedNote(old daemon.Status) string {
+	if old.Health == nil || old.Health.Leases == 0 {
+		return "restarted"
+	}
+	return fmt.Sprintf("restarted; %d warm-server leases ended with the old daemon, their dispatches fail", old.Health.Leases)
 }
 
 func formatProxyStatus(st daemon.Status) string {
@@ -123,8 +131,8 @@ func formatProxyStatus(st daemon.Status) string {
 		return fmt.Sprintf("proxy: pid %d alive, /healthz not answering", st.State.PID)
 	}
 	h := st.Health
-	return fmt.Sprintf("proxy: up  pid=%d  addr=%s  uptime=%ds  sessions=%d  inflight=%d",
-		h.PID, h.Addr, h.UptimeS, h.Sessions, h.Inflight)
+	return fmt.Sprintf("proxy: up  pid=%d  addr=%s  uptime=%ds  sessions=%d  inflight=%d  leases=%d",
+		h.PID, h.Addr, h.UptimeS, h.Sessions, h.Inflight, h.Leases)
 }
 
 // startProxyDaemon spawns `gateway proxy --serve` in its own session and waits for a healthy /healthz.
