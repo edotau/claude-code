@@ -74,7 +74,7 @@ claude-code graph readme --write
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=57f0b817d0dd tree=3599d05fe1af -->
+<!-- graph:structure:begin rules=57f0b817d0dd tree=7d5fa1b90640 -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -224,6 +224,7 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/ops/remote/devices/proto/
 │       ├── [x] internal/ops/remote/devices/server/
 │       ├── [x] internal/ops/statusline/
+│       ├── [x] internal/ops/templates/
 │       ├── [x] internal/ops/usage/
 │       └── [x] internal/ops/vscode/
 ├── cli  rank 12  verb table, flag parsing, interactive menu and TUI only
@@ -264,7 +265,7 @@ flowchart TB
   L_main_slim -->|3| L_core
   L_main_slim -->|1| L_platform
   L_main -->|1| L_cli
-  L_cli -->|32| L_ops
+  L_cli -->|33| L_ops
   L_cli -->|26| L_flow
   L_cli -->|18| L_dispatch
   L_cli -->|12| L_driver
@@ -275,18 +276,19 @@ flowchart TB
   L_cli -->|12| L_store
   L_cli -->|90| L_core
   L_cli -->|83| L_platform
+  L_ops -->|2| L_hooks
   L_ops -->|2| L_flow
   L_ops -->|1| L_dispatch
-  L_ops -->|10| L_tools
+  L_ops -->|11| L_tools
   L_ops -->|23| L_provider
   L_ops -->|6| L_observe
   L_ops -->|9| L_store
-  L_ops -->|45| L_core
-  L_ops -->|42| L_platform
+  L_ops -->|47| L_core
+  L_ops -->|43| L_platform
   L_hooks -->|3| L_flow
   L_hooks -->|10| L_tools
   L_hooks -->|1| L_observe
-  L_hooks -->|31| L_core
+  L_hooks -->|32| L_core
   L_hooks -->|35| L_platform
   L_flow -->|10| L_tools
   L_flow -->|1| L_observe
