@@ -26,10 +26,6 @@ overrides:
     rules:
       empty-section-body: false
       heading-increment: false
-  - glob: ["docs/templates/examples/memory/*.md"] # generated verbatim: MEMORY.md/index.md have no H1 and no blanks
-    rules:
-      line-length: false
-      heading-increment: false
       blank-line-around-headings: false
       blank-line-around-lists: false
       code-block-style: false
