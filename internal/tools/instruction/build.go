@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +25,7 @@ func (idx *Index) Build(ctx context.Context) (BuildStats, error) {
 	start := time.Now()
 	var stats BuildStats
 	err := sqlite.WithTx(ctx, idx.db, func(tx *sql.Tx) error {
-		files, err := discover(idx.root)
+		files, err := discover(idx.root, idx.manifest.Sources)
 		if err != nil {
 			return err
 		}
@@ -57,32 +58,69 @@ func (idx *Index) Build(ctx context.Context) (BuildStats, error) {
 	return stats, err
 }
 
-func discover(root string) (map[string]fileStamp, error) {
+// An index without a manifest keeps the three trees the harness has always indexed.
+var defaultSources = []SourceSpec{{Glob: "CLAUDE.md"}, {Glob: "rules/*.md"}, {Glob: "skills/*/SKILL.md"}}
+
+func discover(root string, sources []SourceSpec) (map[string]fileStamp, error) {
 	if info, err := os.Stat(root); err != nil || !info.IsDir() {
 		if err == nil {
 			err = fmt.Errorf("not a directory")
 		}
 		return nil, fmt.Errorf("instruction root %s: %w", root, err)
 	}
-	candidates := []string{"CLAUDE.md"}
-	for _, dir := range []string{"rules", "skills"} {
-		entries, err := os.ReadDir(filepath.Join(root, dir))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
+	if len(sources) == 0 {
+		sources = defaultSources
+	}
+	var candidates []string
+	for _, spec := range sources {
+		matches, err := expandGlob(root, spec.Glob)
 		if err != nil {
 			return nil, err
 		}
-		for _, e := range entries {
-			if dir == "skills" && (e.IsDir() || e.Type()&os.ModeSymlink != 0) {
-				candidates = append(candidates, dir+"/"+e.Name()+"/SKILL.md")
-			}
-			if dir == "rules" && !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
-				candidates = append(candidates, dir+"/"+e.Name())
+		for _, m := range matches {
+			if !anyGlob(spec.Exclude, m) {
+				candidates = append(candidates, m)
 			}
 		}
 	}
 	return statCandidates(root, candidates)
+}
+
+// Only a glob with a doublestar needs a walk; DirFS stat follows a symlinked skill directory as the old listing did.
+func expandGlob(root, pattern string) ([]string, error) {
+	var matches []string
+	if !strings.Contains(pattern, "**") {
+		found, err := fs.Glob(os.DirFS(root), pattern)
+		matches = found
+		if err != nil {
+			return nil, err
+		}
+	} else if err := walkGlob(root, pattern, &matches); err != nil {
+		return nil, err
+	}
+	kept := matches[:0]
+	for _, m := range matches {
+		if info, err := os.Stat(filepath.Join(root, m)); err != nil || !info.IsDir() {
+			kept = append(kept, m)
+		}
+	}
+	return kept, nil
+}
+
+func walkGlob(root, pattern string, matches *[]string) error {
+	return filepath.WalkDir(root, func(name string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == ".git" {
+			return filepath.SkipDir
+		}
+		rel, err := filepath.Rel(root, name)
+		if err == nil && !d.IsDir() && globMatch(pattern, filepath.ToSlash(rel)) {
+			*matches = append(*matches, filepath.ToSlash(rel))
+		}
+		return err
+	})
 }
 
 func statCandidates(root string, candidates []string) (map[string]fileStamp, error) {
