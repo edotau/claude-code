@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -13,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/driver/pi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
 	"github.com/edotau/claude-code/internal/store/vault"
 )
@@ -63,6 +65,26 @@ func startDaemonPiPool(addr string, store *vault.Store, signer *auth.SessionSign
 	return piPoolAdapter{pool: pool}, func() { _ = pool.Close() }
 }
 
+// piModelFacts are the catalog facts that shape Pi's request for one model; the warm pool and a cold run share them.
+func piModelFacts(cat *models.Catalog, id route.ModelID) pi.PoolModelFacts {
+	meta, _ := cat.Lookup(id)
+	return pi.PoolModelFacts{Thinking: meta.Thinking, MinEffort: meta.MinEffort, NoStore: meta.NoStore}
+}
+
+// coldPiFacts reads the catalog once, and only when a cold Pi run asks for a model's facts.
+func coldPiFacts() func(route.ModelID) pi.PoolModelFacts {
+	catalog := sync.OnceValue(func() *models.Catalog {
+		store, err := openVaultStore(context.Background(), "")
+		if err != nil {
+			return nil
+		}
+		defer func() { _ = store.Close() }()
+		cat, _ := loadModelCatalog(store)
+		return cat
+	})
+	return func(id route.ModelID) pi.PoolModelFacts { return piModelFacts(catalog(), id) }
+}
+
 func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 	reg, err := loadProviderRegistry(store)
 	if err != nil {
@@ -78,8 +100,8 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 	}
 	facts := map[string]pi.PoolModelFacts{}
 	for _, id := range allModels {
-		if meta, ok := cat.Lookup(route.ModelID(id)); ok {
-			facts[id] = pi.PoolModelFacts{Thinking: meta.Thinking, MinEffort: meta.MinEffort, NoStore: meta.NoStore}
+		if _, ok := cat.Lookup(route.ModelID(id)); ok {
+			facts[id] = piModelFacts(cat, route.ModelID(id))
 		}
 	}
 	wires := []route.Wire{route.WireAnthropic, route.WireResponses, route.WireOpenAI, route.WireGemini}

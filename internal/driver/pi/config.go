@@ -26,7 +26,7 @@ var piAPI = map[route.Wire]string{
 }
 
 // modelsJSON names the endpoint and the key variable by NAME; the key value never enters a file.
-func modelsJSON(r route.Resolved, keyEnv string) ([]byte, error) {
+func modelsJSON(r route.Resolved, keyEnv string, facts PoolModelFacts) ([]byte, error) {
 	api, ok := piAPI[r.Wire]
 	if !ok {
 		return nil, fmt.Errorf("pi: wire %q has no Pi api", r.Wire)
@@ -39,7 +39,8 @@ func modelsJSON(r route.Resolved, keyEnv string) ([]byte, error) {
 	if keyEnv != "" {
 		key = "$" + keyEnv
 	}
-	model := map[string]any{"id": string(r.Model), "reasoning": r.Effort != ""}
+	model := poolModel(r.Wire, string(r.Model), facts) // the cold run sends what the warm pool would for this model
+	model["reasoning"] = r.Effort != ""
 	prov := map[string]any{"baseUrl": base, "api": api, "apiKey": key, "models": []any{model}}
 	return json.MarshalIndent(map[string]any{"providers": map[string]any{providerName: prov}}, "", " ")
 }

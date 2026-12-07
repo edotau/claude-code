@@ -22,7 +22,7 @@ func TestDriverNewConfigAndArgv(t *testing.T) {
 	}
 	raw, err := modelsJSON(route.Resolved{
 		Wire: route.WireGemini, Endpoint: "https://devhost/gemini/", Model: "fixture-gem", Effort: route.EffortHigh,
-	}, "GEMINI_API_KEY")
+	}, "GEMINI_API_KEY", PoolModelFacts{})
 	if err != nil {
 		t.Fatalf("modelsJSON: %v", err)
 	}
@@ -34,7 +34,7 @@ func TestDriverNewConfigAndArgv(t *testing.T) {
 	if prov["baseUrl"] != "https://devhost/gemini/v1beta" || prov["apiKey"] != "$GEMINI_API_KEY" {
 		t.Fatalf("provider config = %+v, want /v1beta suffix and env-var reference", prov)
 	}
-	if _, err := modelsJSON(route.Resolved{Wire: "unknown", Endpoint: "https://devhost"}, ""); err == nil {
+	if _, err := modelsJSON(route.Resolved{Wire: "unknown", Endpoint: "https://devhost"}, "", PoolModelFacts{}); err == nil {
 		t.Fatal("modelsJSON with unknown wire succeeded, want error")
 	}
 	if got := keyEnvName("", []string{"PATH=/bin", "CUSTOM_AUTH_TOKEN=opaque-val"}); got != "CUSTOM_AUTH_TOKEN" {

@@ -18,12 +18,13 @@ import (
 
 // Options tune one driver; every field may be empty.
 type Options struct {
-	CodeModeExt string        // path of the harness code-mode extension; empty leaves code-mode plans unapplied
-	HealthWait  time.Duration // how long Start waits for the endpoint to answer; 0 tries once
-	KeyEnv      string        // name of the credential variable in LaunchSpec.Env; empty picks the first key-like name
-	RunRoot     string        // parent of the private per-run directories; empty uses the system temp dir
-	SessionDir  string        // where a named session persists; empty runs every session ephemeral
-	PoolRun     PoolRunFunc   // optional warm Pi RPC worker pool client hosted by the proxy daemon
+	CodeModeExt string                             // path of the harness code-mode extension; empty leaves code-mode plans unapplied
+	HealthWait  time.Duration                      // how long Start waits for the endpoint to answer; 0 tries once
+	KeyEnv      string                             // name of the credential variable in LaunchSpec.Env; empty picks the first key-like name
+	RunRoot     string                             // parent of the private per-run directories; empty uses the system temp dir
+	SessionDir  string                             // where a named session persists; empty runs every session ephemeral
+	PoolRun     PoolRunFunc                        // optional warm Pi RPC worker pool client hosted by the proxy daemon
+	Facts       func(route.ModelID) PoolModelFacts // catalog facts for a cold run's models.json; nil means none
 }
 
 // Driver launches Pi for one agent.
@@ -76,7 +77,11 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 		return startPooled(ctx, spec, d.opts.PoolRun, resolveAbilities(spec.Abilities, d.opts.CodeModeExt)), nil
 	}
 	keyEnv := keyEnvName(d.opts.KeyEnv, spec.Env)
-	models, err := modelsJSON(spec.Route, keyEnv)
+	var facts PoolModelFacts
+	if d.opts.Facts != nil {
+		facts = d.opts.Facts(spec.Route.Model)
+	}
+	models, err := modelsJSON(spec.Route, keyEnv, facts)
 	if err != nil {
 		return nil, err
 	}

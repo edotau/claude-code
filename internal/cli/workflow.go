@@ -103,7 +103,7 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) > 1 || (len(pos) == 1 && *lifecycle != "") {
-		fmt.Fprintln(streams.Err, "usage: claude-code workflow inspect [<skill|path> | --lifecycle <file>] [--format text|json]")
+		paintUsage(streams.Err, subUsage(fs, "[<skill|path>]"))
 		return ExitUsage
 	}
 	if code := checkTextJSON(streams, "workflow inspect", nil, *format); code != -1 {
@@ -127,7 +127,12 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams IO) int {
 	if *format == "json" {
 		return writeJSONExit(streams, rep)
 	}
-	fmt.Fprintf(streams.Out, "%s (%d stages)\n", rep.Name, len(rep.Stages))
+	writeWorkflowInspect(streams.Out, rep)
+	return ExitOK
+}
+
+func writeWorkflowInspect(w io.Writer, rep workflowInspectReport) {
+	fmt.Fprintf(w, "%s (%d stages)\n", rep.Name, len(rep.Stages))
 	for _, st := range rep.Stages {
 		mark := ""
 		if st.Kind == string(skilldoc.StageBuiltin) {
@@ -137,12 +142,11 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams IO) int {
 				mark = " [missing]"
 			}
 		}
-		fmt.Fprintf(streams.Out, "  %-16s %-8s %s%s\n", st.Key, st.Kind, st.Use, mark)
+		fmt.Fprintf(w, "  %-16s %-8s %s%s\n", st.Key, st.Kind, st.Use, mark)
 	}
 	for _, n := range rep.Notes {
-		fmt.Fprintf(streams.Out, "note: %s\n", n)
+		fmt.Fprintf(w, "note: %s\n", n)
 	}
-	return ExitOK
 }
 
 func inspectWorkflowDoc(doc *skilldoc.Doc, builtins map[string]workflow.Handler) workflowInspectReport {
