@@ -192,9 +192,8 @@ func (c chainedToolInvoker) CallTool(ctx context.Context, name string, args map[
 	return nil, &capability.ToolError{Code: capability.ErrNotFound, Tool: name, Message: "tool not found"}
 }
 
-// capabilityEnv resolves the vault secrets the applicable capabilities declare for a CLI launch of agent;
-// a vault that cannot be opened only matters when a capability declares a secret.
-func capabilityEnv(ctx context.Context, agent route.AgentID, vaultPath string) ([]string, error) {
+// capabilityEnv resolves the vault secrets the applicable capabilities declare for a launch of agent on runner.
+func capabilityEnv(ctx context.Context, agent route.AgentID, runner route.Runner, vaultPath string) ([]string, error) {
 	store, err := openVaultStore(ctx, vaultPath)
 	if err != nil {
 		store = nil
@@ -210,7 +209,7 @@ func capabilityEnv(ctx context.Context, agent route.AgentID, vaultPath string) (
 	if err != nil {
 		return nil, err
 	}
-	return launch.CapEnv(ctx, set, agent, route.RunnerCLI, secrets)
+	return launch.CapEnv(ctx, set, agent, runner, secrets)
 }
 
 // loadCapabilities merges the built-ins with the vault overlay; a vault that will not open means no overlay.

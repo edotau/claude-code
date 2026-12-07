@@ -14,8 +14,7 @@ type SecretReader interface {
 	GetSecret(ctx context.Context, name string) (string, error)
 }
 
-// CapEnv resolves the vault references (`@secret:<NAME>`) of every capability that applies to the agent and runner
-// into NAME=value pairs for the child's own environment; D7 (a). A missing secret is an error naming the secret.
+// CapEnv resolves each applicable capability's `@secret:<NAME>` references into NAME=value pairs for the child only.
 func CapEnv(ctx context.Context, set capability.Set, agent route.AgentID, runner route.Runner, secrets SecretReader) ([]string, error) {
 	byEnv := map[string]string{}
 	for _, c := range set.For(agent, runner) {

@@ -356,7 +356,7 @@ func runLaunch(ctx context.Context, verb string, agent route.AgentID, lf launchF
 	if err != nil {
 		return failRuntime(streams, verb, err)
 	}
-	if target.CapEnv, err = capabilityEnv(ctx, agent, lf.vaultPath); err != nil {
+	if target.CapEnv, err = capabilityEnv(ctx, agent, route.RunnerCLI, lf.vaultPath); err != nil {
 		return failRuntime(streams, verb, err)
 	}
 	plan, err := launch.Build(target, access, os.Environ())
@@ -579,7 +579,13 @@ func prepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 	if err != nil {
 		return spec, err
 	}
-	plan, err := launch.Build(launch.Target{Agent: r.Agent, Route: r}, access, spec.Env)
+	target := launch.Target{Agent: r.Agent, Route: r}
+	// A capability's secret is an extra for the child: one that cannot be read is reported and the dispatch still runs.
+	if target.CapEnv, err = capabilityEnv(ctx, r.Agent, r.Runner, ""); err != nil {
+		slog.Warn("dispatch: capability secrets not delivered", "error", err)
+		target.CapEnv = nil
+	}
+	plan, err := launch.Build(target, access, spec.Env)
 	if err != nil {
 		return spec, err
 	}
