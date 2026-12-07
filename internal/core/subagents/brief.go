@@ -47,8 +47,8 @@ func (b Brief) Render() string {
 			s.WriteString("- " + r + "\n")
 		}
 	}
+	line(labelGoal, b.Goal) // first, so a dispatch record's description (the task's first line) names the goal
 	line(labelRole, string(b.Role))
-	line(labelGoal, b.Goal)
 	if b.ReadOnly {
 		line(labelOwns, briefReadOnly)
 	} else {
