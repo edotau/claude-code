@@ -98,9 +98,7 @@ func runDoctorChecks(ctx context.Context, args []string, streams IO) int {
 	timeout := fs.Duration("timeout", 5*time.Second, "time limit of each check")
 	format := fs.String("format", "text", "output format (text|json)")
 	failures := fs.Bool("failures", false, "list open shared failures")
-	cell := fs.String("cell", "", "with live: sample one cell, <agent>@<provider>/pi, on its own runner and on Pi")
-	runs := fs.Int("runs", 50, "with --cell: Pi runs in the sample (the own runner gets up to 10)")
-	model := fs.String("model", "", "with --cell: the model to sample (default: the route's own)")
+	sample := liveSampleFlags(fs)
 	pos, code := parseFlags(fs, args, streams, doctorSpec().withFlags(fs).help)
 	if code != -1 {
 		return code
@@ -125,14 +123,10 @@ func runDoctorChecks(ctx context.Context, args []string, streams IO) int {
 			return ExitUsage
 		}
 	}
-	limit := checkTimeout(fs, pos, *timeout)
-	if *cell != "" {
-		sample, err := parseLiveSample(*cell, *model, *runs)
-		if err != nil {
-			fmt.Fprintf(streams.Err, "claude-code doctor: %v\n", err)
-			return ExitUsage
-		}
-		selected, limit = sample.checks(limit)
+	selected, limit, err := sample(selected, checkTimeout(fs, pos, *timeout))
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code doctor: %v\n", err)
+		return ExitUsage
 	}
 	out := doctorOutput{Report: doctor.Run(ctx, selected, limit)}
 	if slices.Contains(pos, "hooks") {

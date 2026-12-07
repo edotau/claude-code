@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"maps"
 	"os"
@@ -160,10 +161,23 @@ func parseLiveSample(cell, model string, runs int) (liveSample, error) {
 	return s, nil
 }
 
-// checks is the sample as doctor's only check, with a time limit that fits its runs three at a time.
-func (s liveSample) checks(limit time.Duration) ([]doctor.Check, time.Duration) {
-	return []doctor.Check{doctor.NewCheck("live-sample", "live", s.check)},
-		max(limit, time.Duration(s.runs+sampleBaseline)*20*time.Second)
+// liveSampleFlags registers --cell, --runs and --model; the returned func swaps the selected checks for the sample
+// when --cell was given, with a time limit that fits its runs three at a time.
+func liveSampleFlags(fs *flag.FlagSet) func([]doctor.Check, time.Duration) ([]doctor.Check, time.Duration, error) {
+	cell := fs.String("cell", "", "with live: sample one cell, <agent>@<provider>/pi, on its own runner and on Pi")
+	runs := fs.Int("runs", 50, "with --cell: Pi runs in the sample (the own runner gets up to 10)")
+	model := fs.String("model", "", "with --cell: the model to sample (default: the route's own)")
+	return func(selected []doctor.Check, limit time.Duration) ([]doctor.Check, time.Duration, error) {
+		if *cell == "" {
+			return selected, limit, nil
+		}
+		s, err := parseLiveSample(*cell, *model, *runs)
+		if err != nil {
+			return nil, 0, err
+		}
+		return []doctor.Check{doctor.NewCheck("live-sample", "live", s.check)},
+			max(limit, time.Duration(s.runs+sampleBaseline)*20*time.Second), nil
+	}
 }
 
 // check runs the briefs in a temp directory and reports each runner, then the comparison; it only reports.
