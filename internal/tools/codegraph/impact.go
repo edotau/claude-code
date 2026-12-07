@@ -20,17 +20,19 @@ type lineRange struct{ start, end int }
 // opImpact is the blast radius of targets or of a diff: imports, then calls/references/implements, then history.
 func (idx *Index) opImpact(ctx context.Context, q graph.Query, res *graph.Result) error {
 	var starts []nodeRow
+	changed := q.Targets
 	var err error
 	if q.Diff != "" {
-		starts, res.Unresolved, err = idx.diffTargets(ctx, q.Diff)
+		starts, res.Unresolved, changed, err = idx.diffTargets(ctx, q.Diff)
 		if err != nil {
 			return err
 		}
 	} else {
 		starts, res.Unresolved = idx.resolveTargets(ctx, q.Targets, q.Tests)
 	}
+	// A surface also matches a path the index does not hold (an asset, a mod), so the paths as given count too.
 	if rules, ok := idx.fileRules(); ok {
-		res.Surfaces = layers.SurfacesFor(rules, startPaths(starts))
+		res.Surfaces = layers.SurfacesFor(rules, append(startPaths(starts), changed...))
 	}
 	walk := &impactWalk{idx: idx, q: q, seen: make(map[int64]bool), tier: make(map[int64]graph.Tier)}
 	if err := walk.run(ctx, starts); err != nil {
@@ -203,21 +205,19 @@ func (w *impactWalk) history(ctx context.Context, files []int64) error {
 }
 
 // diffTargets maps a revision range to the symbols its hunks touch; a file with no touched symbol stands for itself.
-func (idx *Index) diffTargets(ctx context.Context, rev string) ([]nodeRow, []string, error) {
+func (idx *Index) diffTargets(ctx context.Context, rev string) (starts []nodeRow, unresolved, names []string, err error) {
 	if strings.HasPrefix(rev, "-") {
-		return nil, nil, fmt.Errorf("invalid revision range %q", rev)
+		return nil, nil, nil, fmt.Errorf("invalid revision range %q", rev)
 	}
-	names, err := proc.GitNUL(ctx, idx.root, diffArgs("--name-only", "-z", rev, "--")...)
+	names, err = proc.GitNUL(ctx, idx.root, diffArgs("--name-only", "-z", rev, "--")...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	patch, err := proc.Git(ctx, idx.root, diffArgs("-U0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", rev, "--")...)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	ranges := hunkRanges(patch)
-	var starts []nodeRow
-	var unresolved []string
 	for _, name := range names {
 		file, ok := idx.nodeByKey(ctx, "file:"+name)
 		if !ok {
@@ -226,14 +226,14 @@ func (idx *Index) diffTargets(ctx context.Context, rev string) ([]nodeRow, []str
 		}
 		touched, err := idx.touchedSymbols(ctx, file, ranges[name])
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if len(touched) == 0 {
 			touched = []nodeRow{file}
 		}
 		starts = append(starts, touched...)
 	}
-	return starts, unresolved, nil
+	return starts, unresolved, names, nil
 }
 
 // diffArgs builds a git diff that runs no configured external diff or textconv helper and reports renames as edits.
