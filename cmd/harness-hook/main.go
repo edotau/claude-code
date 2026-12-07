@@ -95,8 +95,8 @@ func warn(stderr io.Writer, format string, args ...any) {
 
 // canonicalEvents mirrors the engine's known-event order, which the engine does not export.
 var canonicalEvents = []event.HookEvent{
-	event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse, event.SubagentStart,
-	event.SubagentStop, event.PreCompact, event.Stop, event.Notification,
+	event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse, event.PostToolUseFailure,
+	event.SubagentStart, event.SubagentStop, event.PreCompact, event.Stop, event.Notification,
 }
 
 // printEvents lists, one per line, the events at least one handler declares; install seeds settings.json from it.

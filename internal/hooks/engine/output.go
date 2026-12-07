@@ -105,7 +105,8 @@ func specificFor(res Result) (specificOutput, bool) {
 
 func acceptsSpecific(ev event.HookEvent) bool {
 	switch ev {
-	case event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse, event.SubagentStart:
+	case event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse, event.PostToolUseFailure,
+		event.SubagentStart:
 		return true
 	}
 	return false

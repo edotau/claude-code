@@ -244,9 +244,23 @@ type outcome struct {
 	panicked bool
 }
 
+// budgeted is a module that states its own deadline for an event; zero keeps the runner's.
+type budgeted interface {
+	Budget(ev event.HookEvent) time.Duration
+}
+
+func (r *Runner) budget(h event.HookHandler, ev event.HookEvent) time.Duration {
+	if b, ok := h.(budgeted); ok {
+		if d := b.Budget(ev); d > 0 {
+			return d
+		}
+	}
+	return r.timeout
+}
+
 // invoke abandons a handler that ignores its deadline; the buffered channel lets that goroutine finish unobserved.
 func (r *Runner) invoke(ctx context.Context, h event.HookHandler, in event.HookInput) outcome {
-	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	ctx, cancel := context.WithTimeout(ctx, r.budget(h, in.Event))
 	defer cancel()
 	done := make(chan outcome, 1)
 	go func() {

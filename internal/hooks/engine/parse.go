@@ -12,8 +12,8 @@ import (
 
 // knownEvents lets argv spellings such as copilot's "preToolUse" resolve to the canonical name.
 var knownEvents = []event.HookEvent{
-	event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse, event.SubagentStart,
-	event.SubagentStop, event.PreCompact, event.Stop, event.Notification,
+	event.SessionStart, event.UserPromptSubmit, event.PreToolUse, event.PostToolUse, event.PostToolUseFailure,
+	event.SubagentStart, event.SubagentStop, event.PreCompact, event.Stop, event.Notification,
 }
 
 // ParseInput always returns a usable input: bad JSON yields an error plus an input holding only Event and Raw.
@@ -47,7 +47,7 @@ func canonicalEvent(name event.HookEvent) event.HookEvent {
 
 // shapeForEvent gives tool events a non-nil ToolInput so handlers and rewrites can index it without a nil check.
 func shapeForEvent(in event.HookInput) event.HookInput {
-	isToolEvent := in.Event == event.PreToolUse || in.Event == event.PostToolUse
+	isToolEvent := in.Event == event.PreToolUse || in.Event == event.PostToolUse || in.Event == event.PostToolUseFailure
 	if isToolEvent && in.ToolInput == nil {
 		in.ToolInput = map[string]any{}
 	}
