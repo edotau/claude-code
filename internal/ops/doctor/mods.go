@@ -29,8 +29,13 @@ func ModsTools(configDir string) Check {
 		if _, err := os.Stat(dir); err != nil {
 			return []Finding{finding(StatusSkip, "no mods folder: "+dir, "", "")}
 		}
+		typecheck := finding(StatusSkip, "tsc not run: the engine has not written .claude-plugin/types yet", "", "")
+		// tsconfig.json covers hooks/register.tsx, which types against the declarations the engine writes on load.
+		if _, err := os.Stat(filepath.Join(dir, ".claude-plugin", "types", "claude-code", "index.d.ts")); err == nil {
+			typecheck = modsTool(ctx, dir, "tsc", []string{"-p", dir}, "")
+		}
 		return []Finding{
-			modsTool(ctx, dir, "tsc", []string{"-p", dir}, ""),
+			typecheck,
 			modsTool(ctx, dir, "claude", []string{"plugin", "validate", dir}, "Validating hooks"),
 		}
 	})

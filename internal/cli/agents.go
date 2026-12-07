@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,7 +53,7 @@ var agentsValueFlags = []string{
 	"agent", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
 	"ability", "format", "dir", "workdir", "timeout", "role", "parent", "session", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
-	"kind", "holder", "agent-id", "subject", "log", "actor",
+	"kind", "holder", "agent-id", "subject", "log", "actor", "status", "owner",
 }
 
 func runAgents(ctx context.Context, args []string, streams IO, tools []Verb) int {
@@ -272,12 +273,52 @@ func joinRunners(runners []route.Runner) string {
 	return strings.Join(parts, ",")
 }
 
+var dispatchStatuses = []status.DispatchStatus{
+	status.DispatchRunning, status.DispatchOK, status.DispatchFailed, status.DispatchCanceled, status.DispatchLost,
+}
+
+// statusFlag is a repeatable, comma-separated --status; Set refuses a value outside the record status enum.
+type statusFlag []status.DispatchStatus
+
+func (f *statusFlag) String() string { return fmt.Sprint(*f) }
+
+func (f *statusFlag) Set(raw string) error {
+	for part := range strings.SplitSeq(raw, ",") {
+		s := status.DispatchStatus(strings.TrimSpace(part))
+		if !s.IsValid() {
+			return fmt.Errorf("invalid status %q (want %s)", s, joinStatuses(dispatchStatuses))
+		}
+		*f = append(*f, s)
+	}
+	return nil
+}
+
+func joinStatuses(list []status.DispatchStatus) string {
+	parts := make([]string, len(list))
+	for i, s := range list {
+		parts[i] = string(s)
+	}
+	return strings.Join(parts, "|")
+}
+
+// treeKeep matches a record on every given filter; an empty filter matches all.
+func treeKeep(statuses statusFlag, owner string) func(*subagents.Dispatch) bool {
+	return func(d *subagents.Dispatch) bool {
+		return (len(statuses) == 0 || slices.Contains(statuses, d.Status)) && (owner == "" || d.Owner == owner)
+	}
+}
+
+const agentsTreeLine = "claude-code agents tree [--dir D] [--status S[,S]]... [--owner SESSION] [--format text|json]"
+
 func runAgentsTree(_ context.Context, args []string, streams IO) int {
 	fs := flag.NewFlagSet("agents tree", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	dir := fs.String("dir", dispatchDir(), "dispatch record directory")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, usageLine("claude-code agents tree [--dir D] [--format text|json]"))
+	var statuses statusFlag
+	fs.Var(&statuses, "status", "status to keep: "+joinStatuses(dispatchStatuses)+", repeatable")
+	owner := fs.String("owner", "", "keep rows whose owner is this host session ID")
+	pos, code := parseFlags(fs, args, streams, usageLine(agentsTreeLine))
 	if code != -1 {
 		return code
 	}
@@ -285,6 +326,9 @@ func runAgentsTree(_ context.Context, args []string, streams IO) int {
 		return code
 	}
 	built := tree.Build(tree.NewReader(*dir).Read())
+	if len(statuses) > 0 || *owner != "" {
+		built = tree.Filter(built, treeKeep(statuses, *owner))
+	}
 	if *format == "json" {
 		return writeJSONExit(streams, built)
 	}
