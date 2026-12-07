@@ -202,18 +202,18 @@ func (s *session) emit(m subagents.StreamMsg) {
 func (s *session) read(stdout io.Reader) {
 	st := newState()
 	st.session = s.spec.SessionID // RPC mode prints no session line, so the id the run was started under is the record's
+	coal := deltaCoalescer{emit: s.emit}
 	br := bufio.NewReader(stdout)
 	for {
 		line, err := br.ReadBytes('\n')
-		if len(bytes.TrimSpace(line)) > 0 {
-			for _, m := range st.handle(bytes.TrimSpace(line), time.Now()) {
-				s.emit(m)
-			}
+		if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+			st.handleEach(trimmed, time.Now(), coal.push)
 		}
 		if err != nil || st.settled {
 			break
 		}
 	}
+	coal.flush()
 	s.closeStdin() // stdin EOF is Pi's request for an orderly exit
 	s.reap()
 	s.finish(st)

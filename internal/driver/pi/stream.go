@@ -30,16 +30,43 @@ type event struct {
 		Details json.RawMessage `json:"details"`
 	} `json:"result"`
 	Message *struct {
-		Role         string          `json:"role"`
-		StopReason   string          `json:"stopReason"`
-		ErrorMessage string          `json:"errorMessage"`
-		Usage        piUsage         `json:"usage"`
-		Content      json.RawMessage `json:"content"`
+		Role         string       `json:"role"`
+		StopReason   string       `json:"stopReason"`
+		ErrorMessage string       `json:"errorMessage"`
+		Usage        piUsage      `json:"usage"`
+		Content      textOrBlocks `json:"content"`
 	} `json:"message"`
-	Update *struct {
-		Type  string          `json:"type"`
-		Delta json.RawMessage `json:"delta"`
+	Update struct {
+		Type  string       `json:"type"`
+		Delta textOrBlocks `json:"delta"`
 	} `json:"assistantMessageEvent"`
+}
+
+// textOrBlocks decodes either a plain JSON string (99.9% of Pi deltas) or an array of {type, text} blocks in one pass
+// without an intermediate json.RawMessage copy.
+type textOrBlocks string
+
+func (t *textOrBlocks) UnmarshalJSON(raw []byte) error {
+	if len(raw) >= 2 && raw[0] == '"' {
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return err
+		}
+		*t = textOrBlocks(s)
+		return nil
+	}
+	var blocks []struct{ Type, Text string }
+	if json.Unmarshal(raw, &blocks) != nil {
+		return nil
+	}
+	var b strings.Builder
+	for _, bl := range blocks {
+		if bl.Type == "text" {
+			b.WriteString(bl.Text)
+		}
+	}
+	*t = textOrBlocks(b.String())
+	return nil
 }
 
 // piUsage is one assistant message's usage; output already counts reasoning.
@@ -66,51 +93,60 @@ func newState() *state { return &state{open: map[string]bool{}} }
 
 // handle folds one raw line and returns the normalized messages it produced.
 func (s *state) handle(line []byte, now time.Time) []subagents.StreamMsg {
+	var out []subagents.StreamMsg
+	s.handleEach(line, now, func(m subagents.StreamMsg) { out = append(out, m) })
+	return out
+}
+
+// handleEach folds one raw line and passes each normalized message to emit with zero intermediate slice allocations.
+func (s *state) handleEach(line []byte, now time.Time, emit func(subagents.StreamMsg)) {
 	var ev event
 	if err := json.Unmarshal(line, &ev); err != nil {
-		return nil // a non-JSON line is diagnostics, not protocol
+		return // a non-JSON line is diagnostics, not protocol
 	}
 	switch ev.Type {
 	case "agent_start", "turn_start", "message_start", "message_update", "tool_execution_start", "auto_retry_start":
 		s.settled = false // work after a settle voids it; only a later agent_settled settles the run
 	}
-	msgs := s.apply(ev)
-	for i := range msgs {
-		msgs[i].Timestamp, msgs[i].Raw = now, line
-		if msgs[i].SessionID == "" {
-			msgs[i].SessionID = s.session
+	send := func(m subagents.StreamMsg) {
+		m.Timestamp = now
+		if m.Kind != subagents.StreamText && m.Kind != subagents.StreamThinking {
+			m.Raw = line
 		}
+		if m.SessionID == "" {
+			m.SessionID = s.session
+		}
+		emit(m)
 	}
-	return msgs
+	s.applyEach(&ev, send)
 }
 
-func (s *state) apply(ev event) []subagents.StreamMsg {
+func (s *state) applyEach(ev *event, send func(subagents.StreamMsg)) {
 	switch ev.Type {
 	case "session":
 		s.session = ev.ID
-		return []subagents.StreamMsg{{Kind: subagents.StreamStatus, Text: "session started"}}
+		send(subagents.StreamMsg{Kind: subagents.StreamStatus, Text: "session started"})
 	case "message_update":
-		return s.update(ev)
+		s.update(ev, send)
 	case "message_end":
-		return s.messageEnd(ev)
+		s.messageEnd(ev, send)
 	case "tool_execution_start":
 		s.open[ev.ToolCallID] = true
-		return []subagents.StreamMsg{{Kind: subagents.StreamToolUse, ToolName: ev.ToolName, Text: clip(string(ev.Args), 200)}}
+		send(subagents.StreamMsg{Kind: subagents.StreamToolUse, ToolName: ev.ToolName, Text: clip(string(ev.Args), 200)})
 	case "tool_execution_end":
 		delete(s.open, ev.ToolCallID)
 		if ev.ToolName == handbackTool && !ev.IsError && ev.Result != nil && json.Valid(ev.Result.Details) {
 			s.handback = ev.Result.Details
 		}
-		return []subagents.StreamMsg{{Kind: subagents.StreamToolResult, ToolName: ev.ToolName, Text: toolOutcome(ev.IsError)}}
+		send(subagents.StreamMsg{Kind: subagents.StreamToolResult, ToolName: ev.ToolName, Text: toolOutcome(ev.IsError)})
 	case "auto_retry_start", "compaction_start", "compaction_end", "auto_retry_end":
-		return []subagents.StreamMsg{{Kind: subagents.StreamStatus, Text: strings.TrimSpace(ev.Type + " " + ev.Reason + ev.ErrorMessage + ev.FinalError)}}
+		send(subagents.StreamMsg{Kind: subagents.StreamStatus, Text: strings.TrimSpace(ev.Type + " " + ev.Reason + ev.ErrorMessage + ev.FinalError)})
 	case "response":
-		return s.response(ev)
+		s.response(ev, send)
 	case "agent_settled":
 		s.settled, s.aborted = true, ev.Aborted
-		return []subagents.StreamMsg{{Kind: subagents.StreamDone, Text: "settled"}}
+		send(subagents.StreamMsg{Kind: subagents.StreamDone, Text: "settled"})
 	}
-	return nil
 }
 
 func toolOutcome(isErr bool) string {
@@ -121,49 +157,44 @@ func toolOutcome(isErr bool) string {
 }
 
 // response handles the prompt acknowledgement; a rejected prompt never settles.
-func (s *state) response(ev event) []subagents.StreamMsg {
+func (s *state) response(ev *event, send func(subagents.StreamMsg)) {
 	if ev.Command != "prompt" || ev.Success == nil || *ev.Success {
-		return nil
+		return
 	}
 	s.rejected = ev.Error
 	if s.rejected == "" {
 		s.rejected = "pi rpc prompt rejected"
 	}
-	return []subagents.StreamMsg{{Kind: subagents.StreamError, Text: s.rejected}}
+	send(subagents.StreamMsg{Kind: subagents.StreamError, Text: s.rejected})
 }
 
-func (s *state) update(ev event) []subagents.StreamMsg {
-	if ev.Update == nil {
-		return nil
-	}
+func (s *state) update(ev *event, send func(subagents.StreamMsg)) {
 	switch ev.Update.Type {
 	case "text_delta":
-		d := deltaText(ev.Update.Delta)
+		d := string(ev.Update.Delta)
 		if d != "" && !s.msgDeltas {
 			s.sep()
 		}
 		s.msgDeltas = s.msgDeltas || d != ""
 		s.text.WriteString(d)
-		return []subagents.StreamMsg{{Kind: subagents.StreamText, Text: d}}
+		send(subagents.StreamMsg{Kind: subagents.StreamText, Text: d})
 	case "thinking_delta":
-		d := deltaText(ev.Update.Delta)
+		d := string(ev.Update.Delta)
 		s.thinking.WriteString(d)
-		return []subagents.StreamMsg{{Kind: subagents.StreamThinking, Text: d}}
+		send(subagents.StreamMsg{Kind: subagents.StreamThinking, Text: d})
 	}
-	return nil
 }
 
-func (s *state) messageEnd(ev event) []subagents.StreamMsg {
+func (s *state) messageEnd(ev *event, send func(subagents.StreamMsg)) {
 	m := ev.Message
 	if m == nil || m.Role != "assistant" {
-		return nil
+		return
 	}
-	var out []subagents.StreamMsg
 	if !s.msgDeltas { // some providers send the text only on message_end
-		if t := deltaText(m.Content); t != "" {
+		if t := string(m.Content); t != "" {
 			s.sep()
 			s.text.WriteString(t)
-			out = append(out, subagents.StreamMsg{Kind: subagents.StreamText, Text: t})
+			send(subagents.StreamMsg{Kind: subagents.StreamText, Text: t})
 		}
 	}
 	s.msgDeltas, s.sawAssistant = false, true
@@ -171,7 +202,7 @@ func (s *state) messageEnd(ev event) []subagents.StreamMsg {
 	u := meter.Usage{InputTokens: m.Usage.Input, OutputTokens: m.Usage.Output, CacheReadTokens: m.Usage.CacheRead,
 		CacheWriteTokens: m.Usage.CacheWrite, ReasoningTokens: m.Usage.Reasoning, Requests: 1}
 	s.usage = s.usage.Add(u)
-	return append(out, subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &u})
+	send(subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &u})
 }
 
 // sep separates one assistant message's text from the previous message's.
@@ -181,23 +212,48 @@ func (s *state) sep() {
 	}
 }
 
-// deltaText reads a string or an array of text blocks, the two shapes Pi sends.
-func deltaText(raw json.RawMessage) string {
-	var str string
-	if json.Unmarshal(raw, &str) == nil {
-		return str
+const (
+	piDeltaFlushWindow = 40 * time.Millisecond
+	piDeltaFlushBytes  = 512
+)
+
+// deltaCoalescer merges consecutive StreamText or StreamThinking deltas before sending onto the session channel,
+// flushing immediately before any non-delta event or when the flush window/size threshold is reached.
+type deltaCoalescer struct {
+	emit func(subagents.StreamMsg)
+	buf  subagents.StreamMsg
+	text strings.Builder
+	at   time.Time
+}
+
+func (c *deltaCoalescer) push(m subagents.StreamMsg) {
+	if m.Kind != subagents.StreamText && m.Kind != subagents.StreamThinking {
+		c.flush()
+		c.emit(m)
+		return
 	}
-	var blocks []struct{ Type, Text string }
-	if json.Unmarshal(raw, &blocks) != nil {
-		return ""
+	if c.buf.Kind != "" && c.buf.Kind != m.Kind {
+		c.flush()
 	}
-	var b strings.Builder
-	for _, bl := range blocks {
-		if bl.Type == "text" {
-			b.WriteString(bl.Text)
-		}
+	if c.buf.Kind == "" {
+		c.buf = subagents.StreamMsg{Kind: m.Kind, Timestamp: m.Timestamp, SessionID: m.SessionID}
+		c.at = m.Timestamp
 	}
-	return b.String()
+	c.text.WriteString(m.Text)
+	if c.text.Len() >= piDeltaFlushBytes || m.Timestamp.Sub(c.at) >= piDeltaFlushWindow {
+		c.flush()
+	}
+}
+
+func (c *deltaCoalescer) flush() {
+	if c.buf.Kind == "" {
+		return
+	}
+	c.buf.Text = c.text.String()
+	msg := c.buf
+	c.buf = subagents.StreamMsg{}
+	c.text.Reset()
+	c.emit(msg)
 }
 
 func clip(s string, n int) string {

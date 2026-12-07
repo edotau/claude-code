@@ -21,8 +21,11 @@ import (
 
 const (
 	streamSilence = 45 * time.Second // the event stream sends heartbeats; this long without a byte is a dropped stream
+	toolSilence   = 5 * time.Minute  // active tool calls (builds, test suites) may stay quiet past streamSilence
 	lineMax       = 8 << 20          // largest single event line accepted
 )
+
+var sseDataPrefix = []byte("data: ")
 
 // serveRun is one prompt on a leased session, followed through the server's event stream.
 type serveRun struct {
@@ -185,20 +188,24 @@ func (s *serveRun) leaseNote() string {
 // readStream handles events until the run ends (true) or the stream ends, goes silent or the run is stopped.
 func (s *serveRun) readStream(body io.ReadCloser) bool {
 	lines, quit := make(chan []byte), make(chan struct{})
-	defer func() { close(quit); s.note(body.Close()) }()
+	defer func() { s.flushPending(); close(quit); s.note(body.Close()) }()
 	go scanLines(body, lines, quit)
-	timer := time.NewTimer(streamSilence)
+	timer := time.NewTimer(s.silenceWindow())
 	defer timer.Stop()
+	flush := time.NewTicker(deltaFlushWindow)
+	defer flush.Stop()
 	for {
 		select {
 		case line, ok := <-lines:
 			if !ok {
 				return false
 			}
-			timer.Reset(streamSilence)
+			timer.Reset(s.silenceWindow())
 			if s.handleLine(line) {
 				return true
 			}
+		case <-flush.C:
+			s.flushPending()
 		case <-timer.C:
 			return false
 		case <-s.ctx.Done():
@@ -207,13 +214,24 @@ func (s *serveRun) readStream(body io.ReadCloser) bool {
 	}
 }
 
+func (s *serveRun) silenceWindow() time.Duration {
+	if len(s.tools) > 0 {
+		return toolSilence
+	}
+	return streamSilence
+}
+
 func scanLines(r io.Reader, out chan<- []byte, quit <-chan struct{}) {
 	defer close(out)
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), lineMax)
 	for sc.Scan() {
+		raw := sc.Bytes()
+		if !bytes.HasPrefix(raw, sseDataPrefix) {
+			continue // skip SSE keep-alives, blank separators, and event headers without cloning
+		}
 		select {
-		case out <- bytes.Clone(sc.Bytes()):
+		case out <- bytes.Clone(raw):
 		case <-quit:
 			return
 		}
@@ -269,9 +287,24 @@ func (s *serveRun) handleProgress(ev serveEvent, raw []byte) {
 		s.tools[ev.Data.ID] = ev.Data.Name
 	default:
 		if kind, ok := passKinds[ev.Type]; ok {
-			s.emit(subagents.StreamMsg{Kind: kind, Text: toolText(ev),
-				ToolName: firstOf(ev.Data.Name, ev.Data.Tool, s.tools[ev.Data.ID]), Raw: raw})
+			toolName := firstOf(ev.Data.Name, ev.Data.Tool, s.tools[ev.Data.ID])
+			s.trackTool(ev.Type, ev.Data.ID, toolName)
+			s.emit(subagents.StreamMsg{Kind: kind, Text: toolText(ev), ToolName: toolName, Raw: raw})
 		}
+	}
+}
+
+func (s *serveRun) trackTool(evType, id, name string) {
+	switch evType {
+	case "session.tool.called":
+		if id != "" {
+			if s.tools == nil {
+				s.tools = map[string]string{}
+			}
+			s.tools[id] = name
+		}
+	case "session.tool.success", "session.tool.failed":
+		delete(s.tools, id)
 	}
 }
 

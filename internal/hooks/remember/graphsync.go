@@ -18,6 +18,8 @@ const (
 	graphPingTimeout = 50 * time.Millisecond
 )
 
+var graphHTTPClient = &http.Client{Timeout: graphPingTimeout}
+
 // triggerGraphSync asks the running loopback proxy daemon to enqueue a debounced background codegraph+memory sync
 // for root. It is best-effort and bounded to 50 ms so hooks never stall when the daemon is stopped or busy.
 func (h *handler) triggerGraphSync(ctx context.Context, root string) {
@@ -41,7 +43,7 @@ func (h *handler) triggerGraphSync(ctx context.Context, root string) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: graphPingTimeout}).Do(req)
+	resp, err := graphHTTPClient.Do(req)
 	if err == nil {
 		_ = resp.Body.Close()
 	}

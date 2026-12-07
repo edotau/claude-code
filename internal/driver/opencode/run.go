@@ -15,23 +15,30 @@ import (
 )
 
 // eventBuffer lets a reader run ahead of a slow consumer without blocking on every delta.
-const eventBuffer = 256
+const (
+	eventBuffer      = 256
+	deltaFlushWindow = 40 * time.Millisecond
+	deltaFlushBytes  = 512
+)
 
 // run is shared runner state; only the reader goroutine emits and finishes, others flag cancel or close.
 type run struct {
-	spec      subagents.LaunchSpec
-	events    chan subagents.StreamMsg
-	closed    chan struct{} // Close was called: unblocks a send nobody will read
-	closeOnce sync.Once
-	done      chan struct{}
-	comp      subagents.Completion
-	text      strings.Builder
-	reasoning strings.Builder
-	usage     meter.Usage
-	canceled  atomic.Bool
-	sessionID string
-	errMu     sync.Mutex
-	bgErr     error
+	spec        subagents.LaunchSpec
+	events      chan subagents.StreamMsg
+	closed      chan struct{} // Close was called: unblocks a send nobody will read
+	closeOnce   sync.Once
+	done        chan struct{}
+	comp        subagents.Completion
+	text        strings.Builder
+	reasoning   strings.Builder
+	pendingKind string
+	pending     strings.Builder
+	pendingAt   time.Time
+	usage       meter.Usage
+	canceled    atomic.Bool
+	sessionID   string
+	errMu       sync.Mutex
+	bgErr       error
 }
 
 func newRun(spec subagents.LaunchSpec) *run {
@@ -39,8 +46,13 @@ func newRun(spec subagents.LaunchSpec) *run {
 		done: make(chan struct{})}
 }
 
-// emit sends one event; it never blocks past Close.
+// emit flushes any buffered delta and sends one event; it never blocks past Close.
 func (r *run) emit(msg subagents.StreamMsg) {
+	r.flushPending()
+	r.send(msg)
+}
+
+func (r *run) send(msg subagents.StreamMsg) {
 	if msg.Timestamp.IsZero() {
 		msg.Timestamp = time.Now()
 	}
@@ -57,15 +69,43 @@ func (r *run) emitKind(kind, text string, raw []byte) {
 	r.emit(subagents.StreamMsg{Kind: kind, Text: text, Raw: raw})
 }
 
-// addText and addThinking both stream and keep the delta, so a cutoff can return what had arrived.
-func (r *run) addText(delta string, raw []byte) {
-	r.text.WriteString(delta)
-	r.emitKind(subagents.StreamText, delta, raw)
+// queueDelta coalesces consecutive text or reasoning deltas within deltaFlushWindow / deltaFlushBytes.
+func (r *run) queueDelta(kind, delta string) {
+	if delta == "" {
+		return
+	}
+	if r.pendingKind != "" && r.pendingKind != kind {
+		r.flushPending()
+	}
+	if r.pendingKind == "" {
+		r.pendingKind = kind
+		r.pendingAt = time.Now()
+	}
+	r.pending.WriteString(delta)
+	if r.pending.Len() >= deltaFlushBytes || time.Since(r.pendingAt) >= deltaFlushWindow {
+		r.flushPending()
+	}
 }
 
-func (r *run) addThinking(delta string, raw []byte) {
+func (r *run) flushPending() {
+	if r.pendingKind == "" {
+		return
+	}
+	kind, text := r.pendingKind, r.pending.String()
+	r.pendingKind = ""
+	r.pending.Reset()
+	r.send(subagents.StreamMsg{Kind: kind, Text: text})
+}
+
+// addText and addThinking both stream (coalesced) and keep the delta, so a cutoff can return what had arrived.
+func (r *run) addText(delta string, _ []byte) {
+	r.text.WriteString(delta)
+	r.queueDelta(subagents.StreamText, delta)
+}
+
+func (r *run) addThinking(delta string, _ []byte) {
 	r.reasoning.WriteString(delta)
-	r.emitKind(subagents.StreamThinking, delta, raw)
+	r.queueDelta(subagents.StreamThinking, delta)
 }
 
 func (r *run) addUsage(u meter.Usage, raw []byte) {

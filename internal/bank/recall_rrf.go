@@ -17,7 +17,7 @@ import (
 // Reciprocal rank fusion: each ranking adds weight/(rrfK+rank). Recency only orders notes another ranking found.
 const (
 	rrfK         = 60.0
-	lexLimit     = 50
+	lexLimit     = 30
 	defaultLimit = 5
 	maxTerms     = 24
 	// recencyHalfLifeHours is 30 days, matching hotWindowDays; decay only reorders and never archives a note.
@@ -65,7 +65,7 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 			return res, err
 		}
 	}
-	dropped, err := s.finish(ctx, req, cands)
+	dropped, err := s.finish(ctx, req, cands, len(terms) > 0 && weights.Scope > 0)
 	if err != nil {
 		return res, err
 	}
@@ -94,9 +94,17 @@ func (s *Store) gatherRecallSignals(
 			}
 		}
 	}
-	if w.Scope > 0 && (req.Repo != "" || req.Project != "" || len(terms) > 0) {
-		if scopeRows, err = s.byScopes(ctx, req, terms); err != nil {
-			return nil, nil, nil, err
+	if w.Scope > 0 {
+		// When query terms exist, repo/project scope boosts are folded into finish() over the small candidate set,
+		// avoiding scanning every repo-scoped note in the bank only to discard non-matching ones.
+		if len(terms) > 0 {
+			if scopeRows, err = s.byKeywordScopes(ctx, terms); err != nil {
+				return nil, nil, nil, err
+			}
+		} else if req.Repo != "" || req.Project != "" {
+			if scopeRows, err = s.byScopes(ctx, req, nil); err != nil {
+				return nil, nil, nil, err
+			}
 		}
 	}
 	return lexRows, linkRows, scopeRows, nil
@@ -309,22 +317,48 @@ func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []st
 	return out, rows.Err()
 }
 
-// finish fills each candidate's name, description and age, and drops other repos' notes and, unless asked, stale ones.
-func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[string]*candidate) (stale int, err error) {
+// byKeywordScopes loads keyword-matched scope rows when query terms exist (repo/project boosts run in finish).
+func (s *Store) byKeywordScopes(ctx context.Context, terms []string) ([]scopeRow, error) {
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	args := make([]any, len(terms))
+	for i, t := range terms {
+		args[i] = t
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT doc, scope_kind FROM doc_scopes WHERE scope_kind = 'keyword' AND scope_val IN (`+marks(len(terms))+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("bank: keyword scope recall: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []scopeRow
+	for rows.Next() {
+		var r scopeRow
+		if err := rows.Scan(&r.doc, &r.kind); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// finish fills candidate metadata, optional repo/project scope boosts, and drops foreign-repo or stale notes.
+func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[string]*candidate, boostScope bool) (stale int, err error) {
 	if len(cands) == 0 {
 		return 0, nil
 	}
-	args := make([]any, 0, len(cands)+1)
-	args = append(args, req.Repo)
+	args := make([]any, 0, len(cands)+3)
+	args = append(args, req.Repo, req.Repo, req.Project)
 	for p := range cands {
 		args = append(args, p)
 	}
-	var scratch memo.RecallHit
-	var modNS int64
 	rows, err := s.db.QueryContext(ctx, `SELECT d.path, d.name, d.description, d.mod_ns,
 		EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
 		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
-		  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?)
+		  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
+		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
+		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'project' AND scope_val = ?)
 		FROM docs d WHERE d.kind = 'note' AND d.path IN (`+marks(len(cands))+`)`, args...)
 	if err != nil {
 		return 0, fmt.Errorf("bank: read recalled notes: %w", err)
@@ -332,18 +366,21 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 	defer func() { _ = rows.Close() }()
 	kept := map[string]bool{}
 	for rows.Next() {
-		var p string
-		var isStale, otherRepo bool
-		if err := rows.Scan(&p, &scratch.Name, &scratch.Description, &modNS, &isStale, &otherRepo); err != nil {
+		var p, name, desc string
+		var modNS int64
+		var isStale, otherRepo, matchRepo, matchProj bool
+		if err := rows.Scan(&p, &name, &desc, &modNS, &isStale, &otherRepo, &matchRepo, &matchProj); err != nil {
 			return 0, err
 		}
 		have := cands[p]
-		have.hit.Name, have.hit.Description, have.modNS, have.hit.Stale = scratch.Name, scratch.Description, modNS, isStale
+		have.hit.Name, have.hit.Description, have.modNS, have.hit.Stale = name, desc, modNS, isStale
+		if boostScope {
+			have.scope += scopeBoost(req, matchRepo, matchProj)
+		}
 		kept[p] = true
-		switch {
-		case otherRepo && req.Repo != "":
+		if otherRepo && req.Repo != "" {
 			delete(cands, p)
-		case isStale && !req.IncludeStale:
+		} else if isStale && !req.IncludeStale {
 			delete(cands, p)
 			stale++
 		}
@@ -354,6 +391,17 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 		}
 	}
 	return stale, rows.Err()
+}
+
+func scopeBoost(req memo.RecallRequest, matchRepo, matchProj bool) int {
+	n := 0
+	if req.Repo != "" && matchRepo {
+		n += 2
+	}
+	if req.Project != "" && matchProj {
+		n += 2
+	}
+	return n
 }
 
 // fuse turns the four rankings into one weighted RRF score per note and returns the hits best first.

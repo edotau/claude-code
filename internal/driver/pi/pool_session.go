@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 )
+
+var poolStatusMarker = []byte(`"pool_status"`)
 
 // PoolRunFunc executes one pooled Pi RPC request and streams raw JSONL records to onLine.
 type PoolRunFunc func(ctx context.Context, req PoolRequest, onLine func(line []byte) error) error
@@ -67,27 +70,16 @@ func startPooled(
 
 func (s *poolSession) run(ctx context.Context, run PoolRunFunc, req PoolRequest) {
 	st := newState()
+	coal := deltaCoalescer{emit: s.emit}
 	err := run(ctx, req, func(line []byte) error {
-		var meta struct {
-			Type    string `json:"type"`
-			Warm    bool   `json:"warm"`
-			Session string `json:"session"`
-		}
-		if json.Unmarshal(line, &meta) == nil && meta.Type == "pool_status" {
-			kind := "cold"
-			if meta.Warm {
-				kind = "warm"
-			}
-			st.session = meta.Session // the worker's session for this turn: the id a later --session continues
-			s.emit(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamStatus, Text: "pi rpc worker: " + kind,
-				SessionID: meta.Session})
+		if msg, ok := tryPoolStatus(line, st); ok {
+			coal.push(msg)
 			return nil
 		}
-		for _, m := range st.handle(line, time.Now()) {
-			s.emit(m)
-		}
+		st.handleEach(line, time.Now(), coal.push)
 		return nil
 	})
+	coal.flush()
 	if err != nil && ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			s.markCause(status.ErrTimeout)
@@ -96,6 +88,28 @@ func (s *poolSession) run(ctx context.Context, run PoolRunFunc, req PoolRequest)
 		}
 	}
 	s.finish(st, err)
+}
+
+func tryPoolStatus(line []byte, st *state) (subagents.StreamMsg, bool) {
+	if !bytes.Contains(line, poolStatusMarker) {
+		return subagents.StreamMsg{}, false
+	}
+	var meta struct {
+		Type    string `json:"type"`
+		Warm    bool   `json:"warm"`
+		Session string `json:"session"`
+	}
+	if json.Unmarshal(line, &meta) != nil || meta.Type != "pool_status" {
+		return subagents.StreamMsg{}, false
+	}
+	kind := "cold"
+	if meta.Warm {
+		kind = "warm"
+	}
+	st.session = meta.Session // the worker's session for this turn: the id a later --session continues
+	return subagents.StreamMsg{
+		Timestamp: time.Now(), Kind: subagents.StreamStatus, Text: "pi rpc worker: " + kind, SessionID: meta.Session,
+	}, true
 }
 
 func (s *poolSession) finish(st *state, runErr error) {
