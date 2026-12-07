@@ -95,8 +95,9 @@ to invoke a command:
    touched or owned paths.
 3. **PostToolUse (`Edit|Write` on `memory/**`):** incrementally reindexes changed notes into `state/memory/memory.db`
    and atomically rewrites `memory/MEMORY.md`.
-4. **Stop / PreCompact / SessionEnd (`reflect`):** extracts durable decisions, codebase gotchas, and feedback into
-   `memory/` with verified `pkg:`/`file:`/`sym:` links.
+4. **Stop / PreCompact (capture):** appends the turn's lines tagged `DECISION`, `BUG`, `NEXT` or `NOTE` to
+   `state/memory/candidates.jsonl` for reflection. `PreCompact` also writes the session's handoff to
+   `memory/handoffs/<date>-session-<id8>.md`, and the session's next `SessionStart` names that file.
 5. **Periodic consolidation (`meditate`):** checks stale citations against `codegraph`, merges exact duplicates, and
    rotates `sessionHistory.md` overflow to `archive/` without ever splitting notes by length.
 

@@ -26,7 +26,8 @@ One hook binary, `.hookd` (`cmd/harness-hook`), runs every hook module for one a
 - **Hooks never block.** There is no `safety` module, and the reply has no `permissionDecision` field. A module
   returns one of four actions: `allow`, `rewrite`, `context`, `notify` (`internal/core/event`).
 - **Telemetry:** one row per module run (elapsed ms, context bytes added, overrun, health word) in
-  `state/telemetry/telemetry-YYYYMMDD.jsonl`; raw error text is not stored.
+  `state/telemetry/telemetry-YYYYMMDD.jsonl`. A failed run also keeps a `detail`: its error message with secrets
+  scrubbed, on one line, at most 200 characters; `claude-code doctor hooks` prints the latest one per module.
 
 ## Modules and events
 
@@ -43,6 +44,10 @@ Run order is registration order in `cmd/harness-hook/wire.go`; a module runs onl
 | 7 | `mask` | PostToolUse, Stop | Masks secrets in tool output through `platform/redact` |
 
 `remember` injects the memory index and recall, reindexes, captures and meditates (`rules/persistent-memory.md`).
+On `PreCompact` it also writes `memory/handoffs/<date>-session-<id8>.md` (first prompt, edited files, the session's
+commits, branch state, latest prompt) and appends a row to `state/memory/compactions.jsonl`; the next `SessionStart` of
+that session names the file. `spawn` checks a hand-back's footer and JSON object at `SubagentStop`; that event has no
+context channel, so its advisory is shown as a `systemMessage`.
 
 ## How results combine (`internal/hooks/engine`)
 
