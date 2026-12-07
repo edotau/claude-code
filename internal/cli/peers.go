@@ -327,15 +327,14 @@ func peerDispatch(ctx context.Context, c *client.Client, args []string, streams 
 	if code != -1 {
 		return code
 	}
-	task, err := readDispatchTask(pos, streams.In)
-	if err != nil {
-		return failRuntime(streams, "agents dispatch", err)
+	if code := resolveDispatchTask(&df, pos, streams); code != -1 {
+		return code
 	}
-	if task == "" || (df.rf.format != "text" && df.rf.format != "json") {
+	if df.rf.format == dispatchStream { // a peer returns one reply, not an event stream
 		usageLine(agentsDispatchLine)(streams.Err)
 		return ExitUsage
 	}
-	params := buildPeerDispatchParams(fs, df, task)
+	params := buildPeerDispatchParams(fs, df, df.rf.task)
 	if df.dryRun {
 		var preview dispatchPreview
 		if err := c.Call(ctx, "dispatches.start", newRequestID(), params, &preview); err != nil {
