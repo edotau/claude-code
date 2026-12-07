@@ -76,7 +76,7 @@ func resolveVSCodeProxyAddr(ctx context.Context) string {
 func buildVSCodeProfileModels(served []reach.ServedModel, cat *models.Catalog) []vscodeModelRecord {
 	var rows []vscodeModelRecord
 	for _, m := range served {
-		if !m.Ready {
+		if !m.Ready || !m.Chat() { // a non-chat endpoint cannot answer a picker request
 			continue
 		}
 		wirePath := vscodeWirePath(m.Wire)

@@ -120,7 +120,11 @@ func (c *Cache) Do(ctx context.Context, login route.LoginID, slot Slot, mint Min
 	}
 	token, err := mint(ctx)
 	if err != nil {
-		if ctx.Err() == nil { // a cancelled caller says nothing about the source
+		switch {
+		case ctx.Err() != nil: // a cancelled caller says nothing about the source
+		case errors.Is(err, ErrNoCredential) && errors.Is(err, ErrNeedsLogin):
+			c.clearFail(entry, login, slot.Bind) // no sign-in is stored: no source ran, so nothing failed or cools down
+		default:
 			f := entry.fail(login, slot.Bind, err, c.now()) // from the failure, not the start: a slow mint must still wait
 			c.storeFail(login, slot.Bind, f)
 		}
@@ -193,7 +197,7 @@ func (e *cacheEntry) fail(login route.LoginID, bind string, err error, now time.
 	wait += rand.N(wait/5 + 1)
 	e.fails[bind] = failure{err: err, count: count, retryAt: now.Add(wait)}
 	slog.Warn("auth: credential source failed, cooling down", "login", login, "bind", bindLabel(bind),
-		"failures", count, "retry_in", wait.Round(time.Second))
+		"failures", count, "retry_in", wait.Round(time.Second), "error", failText(err))
 	return e.fails[bind]
 }
 
@@ -258,14 +262,18 @@ func (c *Cache) remembered(entry *cacheEntry, login route.LoginID, bind string) 
 	return f, true
 }
 
+// failText is the error as it may be logged and stored: scrubbed, one line, at most 200 runes.
+func failText(err error) string {
+	return textx.Truncate(strings.Join(strings.Fields(redact.NewScrubber().String(err.Error())), " "), 200)
+}
+
 // storeFail writes the failure beside the token metadata so a process started later waits out the same backoff.
 func (c *Cache) storeFail(login route.LoginID, bind string, f failure) {
 	if c.vault == nil {
 		return
 	}
 	meta := c.loadFails(login)
-	text := strings.Join(strings.Fields(redact.NewScrubber().String(f.err.Error())), " ")
-	meta.Binds[bindLabel(bind)] = failRow{Count: f.count, RetryAt: f.retryAt.UTC(), Error: textx.Truncate(text, 200)}
+	meta.Binds[bindLabel(bind)] = failRow{Count: f.count, RetryAt: f.retryAt.UTC(), Error: failText(f.err)}
 	c.saveFails(meta)
 }
 
