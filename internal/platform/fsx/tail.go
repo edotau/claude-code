@@ -6,7 +6,8 @@ import (
 	"strings"
 )
 
-// Tail reads at most limit trailing bytes of a file, dropping a cut first line; an unreadable file reads as "".
+// Tail reads at most limit trailing bytes of a file as whole lines: a first line the window cuts is dropped, one
+// that starts exactly at the window is kept. An unreadable file reads as "".
 func Tail(path string, limit int64) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -18,15 +19,25 @@ func Tail(path string, limit int64) string {
 		return ""
 	}
 	offset := max(0, info.Size()-limit)
-	buf, err := io.ReadAll(io.NewSectionReader(f, offset, info.Size()-offset))
-	if err != nil {
+	if offset == 0 {
+		buf, err := io.ReadAll(f)
+		if err != nil {
+			return ""
+		}
+		return string(buf)
+	}
+	// One byte before the window tells whether the window starts on a line boundary.
+	buf, err := io.ReadAll(io.NewSectionReader(f, offset-1, info.Size()-offset+1))
+	if err != nil || len(buf) == 0 {
 		return ""
 	}
-	text := string(buf)
-	if offset > 0 {
-		if i := strings.IndexByte(text, '\n'); i >= 0 {
-			text = text[i+1:]
-		}
+	text := string(buf[1:])
+	if buf[0] == '\n' {
+		return text
 	}
-	return text
+	_, rest, found := strings.Cut(text, "\n")
+	if !found {
+		return "" // the whole window is the middle of one line
+	}
+	return rest
 }

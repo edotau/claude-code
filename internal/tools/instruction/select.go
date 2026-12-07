@@ -141,9 +141,9 @@ func scoreHit(hit Hit, paths []string, trigger int) Hit {
 			}
 		}
 	}
-	if trigger > 0 {
-		hit.Reason = "trigger"
-		hit.Score += triggerBonus - float64(pathBonus*(trigger-1)) // listed order beats any lexical or path gain
+	if trigger > 0 { // the manifest's listed order alone ranks a triggered section: no path, word or priority gain moves it
+		hit.Reason, hit.Score = "trigger", triggerBonus-float64(trigger)
+		return hit
 	}
 	hit.Score *= float64(hit.Section.Priority) / 100
 	return hit

@@ -139,15 +139,15 @@ func commandForms(words []string) [][]string {
 		return nil
 	}
 	named := func(w []string) []string { return append([]string{path.Base(w[0])}, w[1:]...) }
-	forms := [][]string{named(words)}
-	if forms[0][0] != "rtk" || len(words) < 2 {
+	forms := [][]string{words, named(words)} // as typed first: a trigger may name a tool by its full path
+	if path.Base(words[0]) != "rtk" || len(words) < 2 {
 		return forms
 	}
 	inner := words[1:]
 	if inner[0] == "bypass" && len(inner) > 1 {
 		inner = inner[1:]
 	}
-	return append(forms, named(inner))
+	return append(forms, inner, named(inner))
 }
 
 func (idx *Index) inScope(s Section, workdir string) bool {
