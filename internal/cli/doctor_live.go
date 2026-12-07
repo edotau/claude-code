@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -50,8 +51,14 @@ func ownRunner(tbl *table.Table, agent route.AgentID, provider route.ProviderID)
 	replaced := slices.ContainsFunc(tbl.RunnerDefaults(), func(d table.RunnerDefault) bool {
 		return d.Agent == agent && d.Provider == provider
 	})
-	if pin, ok := tbl.Pin(agent); ok && replaced {
-		return pin.Runner
+	if !replaced {
+		return ""
+	}
+	shipped, _ := table.LoadJSON(assets.RoutingDefaults()) // a stored pin may name no runner; the shipped pin does
+	for _, t := range []*table.Table{tbl, shipped} {
+		if pin, ok := t.Pin(agent); ok && pin.Runner != "" {
+			return pin.Runner
+		}
 	}
 	return ""
 }
