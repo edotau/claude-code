@@ -38,6 +38,7 @@ settings.json
 /sessions/
 /settings.json.bak
 /settings.json.lock
+/.oauth_refresh.lock*
 /shell-snapshots/
 /skills/dbx-expert/references/local/
 /skills/synced/
