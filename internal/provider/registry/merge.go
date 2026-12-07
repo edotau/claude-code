@@ -103,6 +103,7 @@ func changedFields(base, over ProviderSpec) []string {
 	add("base_url", base.BaseURL, over.BaseURL)
 	add("auth", base.Auth, over.Auth)
 	add("auth_command", base.AuthCommand, over.AuthCommand)
+	add("account_command", base.AccountCommand, over.AccountCommand)
 	add("env_key", base.EnvKey, over.EnvKey)
 	add("billing", base.Billing, over.Billing)
 	add("models", base.Models, over.Models)

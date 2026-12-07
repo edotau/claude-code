@@ -16,20 +16,22 @@ const SchemaVersion = 1
 
 // ProviderSpec is one endpoint platform row; profiles inherit its BaseURL, Auth and Billing when theirs are empty.
 type ProviderSpec struct {
-	ID          route.ProviderID                `json:"id"`
-	Name        string                          `json:"name,omitempty"`
-	Wire        route.Wire                      `json:"wire,omitempty"`
-	Surface     route.Surface                   `json:"surface,omitempty"`
-	BaseURL     string                          `json:"base_url,omitempty"`
-	Auth        reach.AuthKind                  `json:"auth,omitempty"`
-	AuthCommand []string                        `json:"auth_command,omitempty"`
-	EnvKey      string                          `json:"env_key,omitempty"`
-	Billing     meter.Billing                   `json:"billing,omitempty"`
-	Profiles    map[route.ProfileID]ProfileSpec `json:"profiles,omitempty"`
-	Models      []string                        `json:"models,omitempty"`
-	Disabled    bool                            `json:"disabled,omitempty"`
-	LastResort  bool                            `json:"last_resort,omitempty"`
-	Options     map[string]any                  `json:"options,omitempty"`
+	ID          route.ProviderID `json:"id"`
+	Name        string           `json:"name,omitempty"`
+	Wire        route.Wire       `json:"wire,omitempty"`
+	Surface     route.Surface    `json:"surface,omitempty"`
+	BaseURL     string           `json:"base_url,omitempty"`
+	Auth        reach.AuthKind   `json:"auth,omitempty"`
+	AuthCommand []string         `json:"auth_command,omitempty"`
+	// AccountCommand prints one account's token; "{account}" in an argument is the profile's Account.
+	AccountCommand []string                        `json:"account_command,omitempty"`
+	EnvKey         string                          `json:"env_key,omitempty"`
+	Billing        meter.Billing                   `json:"billing,omitempty"`
+	Profiles       map[route.ProfileID]ProfileSpec `json:"profiles,omitempty"`
+	Models         []string                        `json:"models,omitempty"`
+	Disabled       bool                            `json:"disabled,omitempty"`
+	LastResort     bool                            `json:"last_resort,omitempty"`
+	Options        map[string]any                  `json:"options,omitempty"`
 }
 
 // ProfileSpec is one account on a provider; the secret fields hold vault names, never values.
@@ -60,6 +62,7 @@ func (p ProfileSpec) Clone() ProfileSpec {
 // Clone returns a copy that shares no map or slice with the receiver.
 func (p ProviderSpec) Clone() ProviderSpec {
 	p.AuthCommand = slices.Clone(p.AuthCommand)
+	p.AccountCommand = slices.Clone(p.AccountCommand)
 	p.Models = slices.Clone(p.Models)
 	p.Options = cloneOptions(p.Options)
 	if p.Profiles != nil {

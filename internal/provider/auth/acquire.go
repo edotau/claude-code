@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"slices"
@@ -253,11 +254,47 @@ func staticNames(provider registry.ProviderSpec, profile registry.ProfileSpec) [
 	return names
 }
 
-// cli reports the agent's own sign-in: a stored headless token when one exists, else the status command's verdict.
+// accountToken runs the provider's account command for a profile bound to an account; ok is false when unbound.
+func (a *Acquirer) accountToken(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec, token Token,
+) (Token, bool, error) {
+	account := strings.TrimSpace(profile.Account)
+	if account == "" || len(provider.AccountCommand) == 0 {
+		return Token{}, false, nil
+	}
+	if strings.HasPrefix(account, "-") {
+		return Token{}, true, fmt.Errorf("auth: %s: account %q would be read as a flag", profile.Login(), account)
+	}
+	argv := make([]string, len(provider.AccountCommand))
+	for i, arg := range provider.AccountCommand {
+		argv[i] = strings.ReplaceAll(arg, "{account}", account)
+	}
+	bound, err := a.cache.Do(ctx, profile.Login(), Slot{Bind: "account:" + account}, func(ctx context.Context) (Token, error) {
+		out, err := runAuthCommand(ctx, argv)
+		if err == nil && out == "" {
+			err = ErrNoCredential
+		}
+		if err != nil {
+			return Token{}, fmt.Errorf("auth: %s: account %q: %w", profile.Login(), account, err)
+		}
+		token.Value, token.Source, token.ExpiresAt = out, SourceCommand, a.now().Add(commandTTL)
+		return token, nil
+	})
+	return bound, true, err
+}
+
+// cli reports the agent's own sign-in: its account's token, a stored headless token, else the status command.
 func (a *Acquirer) cli(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
 	token := newToken(provider, profile, IdentityUser)
+	bound, isBound, err := a.accountToken(ctx, provider, profile, token)
+	if isBound && err == nil {
+		return bound, nil
+	}
+	if isBound { // a generic token names no account; it is used, and the account's own failure is shown
+		slog.Warn("auth: account token unavailable, using the provider's generic sources", "error", err)
+	}
 	var names []string
 	for _, name := range []string{profile.SecretName, provider.EnvKey} {
 		if name != "" && !slices.Contains(names, name) {
