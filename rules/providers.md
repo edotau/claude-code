@@ -16,7 +16,7 @@ paths:
 
 How a model request becomes an ordered list of routes. Credentials, exposure labels and the proxy:
 `rules/credentials-proxy.md`. Design: `plans/claude-code/2026-12-04-schema-proxy-router.md` and
-`plans/claude-code/2026-12-04-schema-access.md`.
+`plans/claude-code/archive/2026-12-04-schema-access.md`.
 
 ## Registry (`internal/provider/registry`)
 
