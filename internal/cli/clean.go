@@ -21,10 +21,9 @@ import (
 
 // Ages past which an untouched file counts as left behind; a writer finishes a temp file in seconds.
 const (
-	cleanTempAge    = time.Hour
-	cleanCacheAge   = 7 * 24 * time.Hour
-	cleanDialWait   = 300 * time.Millisecond
-	cleanUsageShort = "claude-code clean [--dry-run] [--format text|json]"
+	cleanTempAge  = time.Hour
+	cleanCacheAge = 7 * 24 * time.Hour
+	cleanDialWait = 300 * time.Millisecond
 )
 
 // cleanKeep lists suffixes never swept: databases, ledgers and lock files (flock holders leave mtime old).
@@ -54,13 +53,14 @@ type cleanReport struct {
 	Removed    int              `json:"removed"`
 }
 
-func printCleanUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: "+cleanUsageShort)
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Sweeps under the state directory: temp files older than 1h, sockets with")
-	fmt.Fprintln(w, "no listener, pid files of dead processes, cache files older than 7 days.")
-	fmt.Fprintln(w, "Databases, ledgers and lock files are never removed.")
-	fmt.Fprintln(w, "--dry-run lists candidates and byte totals without deleting.")
+func cleanUsage(fs *flag.FlagSet) func(io.Writer) {
+	return func(w io.Writer) {
+		writeHelpPage(w, "clean", []string{"[flags]"}, flagItems(flagRows(fs)), []string{
+			"Sweeps under the state directory: temp files older than 1h, sockets with",
+			"no listener, pid files of dead processes, cache files older than 7 days.",
+			"Databases, ledgers and lock files are never removed.",
+		})
+	}
 }
 
 func runClean(_ context.Context, args []string, streams IO) int {
@@ -68,7 +68,7 @@ func runClean(_ context.Context, args []string, streams IO) int {
 	flags.SetOutput(io.Discard)
 	dryRun := flags.Bool("dry-run", false, "list candidates without deleting")
 	format := flags.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(flags, args, streams, printCleanUsage)
+	pos, code := parseFlags(flags, args, streams, cleanUsage(flags))
 	if code != -1 {
 		return code
 	}

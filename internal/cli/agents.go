@@ -59,65 +59,46 @@ func runAgents(ctx context.Context, args []string, streams IO, tools []Verb) int
 	if peer, rest := splitPeerFlag(args); peer != "" && len(rest) > 0 {
 		return runAgentsPeer(ctx, rest[0], peer, rest[1:], streams)
 	}
-	subs := agentsSubVerbs()
+	spec := agentsSpec()
 	for _, t := range tools {
-		subs[t.Name] = t.Run
+		run := t.Run
+		if t.spec != nil {
+			run = func(ctx context.Context, a []string, s IO) int {
+				return dispatchSubVerb(ctx, a, s, t.spec().under("agents"))
+			}
+		}
+		spec.commands = append(spec.commands, command{name: t.Name, group: "TOOLS", summary: t.Summary, run: run})
 	}
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+	return dispatchSubVerb(ctx, args, streams, spec)
+}
+
+func agentsSpec() subVerbSpec {
+	return subVerbSpec{
 		name:       "agents",
 		valueFlags: agentsValueFlags,
-		subs:       subs,
-		usage:      func(w io.Writer) { printAgentsUsage(w, tools) },
-	})
-}
-
-func agentsSubVerbs() map[string]subVerbHandler {
-	return map[string]subVerbHandler{
-		"abilities": runAgentsAbilities,
-		"tree":      runAgentsTree,
-		"trace":     runAgentsTrace,
-		"status":    runAgentsStatus,
-		"dashboard": runAgentsDashboard,
-		"dispatch":  runAgentsDispatch,
-		"ask":       runAgentsDispatch,
-		"wait":      runAgentsWait,
-		"tail":      runAgentsTail,
-		"result":    runAgentsResult,
-		"cancel":    runAgentsCancel,
-		"msg":       runCoordMsg,
-		"claims":    runCoordClaims,
-		"asks":      runCoordAsks,
-		"failures":  runCoordFailures,
-		"sync":      runAgentsSync,
-		"codemode":  runAgentsCodemode,
+		commands: []command{
+			{name: "asks", group: "BOARD", summary: "post, resolve or list owner asks", run: runCoordAsks},
+			{name: "claims", group: "BOARD", summary: "add, remove or list advisory file, order and lane claims", run: runCoordClaims},
+			{name: "failures", group: "BOARD", summary: "report, claim, close or list shared failures", run: runCoordFailures},
+			{name: "msg", group: "BOARD", summary: "send (@to|#room text), read unread, or show history", run: runCoordMsg},
+			{name: "cancel", group: "DISPATCH", summary: "signal running dispatches to stop", run: runAgentsCancel},
+			{name: "dispatch", group: "DISPATCH", summary: "resolve a route, bind abilities and run a task", run: runAgentsDispatch, alias: "ask"},
+			{name: "result", group: "DISPATCH", summary: "print a dispatch's record and streamed output", run: runAgentsResult},
+			{name: "tail", group: "DISPATCH", summary: "stream a dispatch's typed events log", run: runAgentsTail},
+			{name: "wait", group: "DISPATCH", summary: "wait for dispatches to finish", run: runAgentsWait},
+			{name: "abilities", group: "INSPECT", summary: "list every agent's abilities and the harness implementations", run: runAgentsAbilities},
+			{name: "dashboard", group: "INSPECT", summary: "live panels: dispatches, lanes and land queue, proxy, vault, usage", run: runAgentsDashboard},
+			{name: "status", group: "INSPECT", summary: "list dispatch records; --reap marks dead running ones", run: runAgentsStatus},
+			{name: "trace", group: "INSPECT", summary: "render a span tree with durations and token totals", run: runAgentsTrace},
+			{name: "tree", group: "INSPECT", summary: "print the dispatch tree from the dispatch records", run: runAgentsTree},
+			{name: "codemode", group: "SETUP", summary: "show or pin CODEMODE in the vault", run: runAgentsCodemode},
+			{name: "sync", group: "SETUP", summary: "link every skill into ~/.agents/skills", run: runAgentsSync},
+		},
+		flags: []helpRow{
+			{"--format", "output format: text or json"},
+			{"--peer", "run tree, status, wait, msg or dispatch on a paired remote host"},
+		},
 	}
-}
-
-func printAgentsUsage(w io.Writer, tools []Verb) {
-	fmt.Fprintln(w, "Usage: claude-code agents <subcommand> [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  abilities  list every agent's abilities and the harness implementations")
-	fmt.Fprintln(w, "  tree       print the dispatch tree from the dispatch records")
-	fmt.Fprintln(w, "  trace      render a visual span tree with durations and token totals: trace [<id>]")
-	fmt.Fprintln(w, "  status     list dispatch records; --reap marks dead running ones")
-	fmt.Fprintln(w, "  dashboard  live panels: dispatches, lanes and land queue, proxy, vault, usage")
-	fmt.Fprintln(w, "  dispatch   resolve a route, bind abilities and run a task (alias: ask)")
-	fmt.Fprintln(w, "  wait       wait for dispatches to finish: wait [--timeout D] <id>...")
-	fmt.Fprintln(w, "  tail       stream a dispatch's typed events log: tail [-f] [--text-only] [--tools] <id>")
-	fmt.Fprintln(w, "  result     print a dispatch's record and streamed output: result <id>")
-	fmt.Fprintln(w, "  cancel     signal running dispatches to stop: cancel [--timeout D] <id>...")
-	fmt.Fprintln(w, "  msg        send (@to|#room text), read unread, or show history")
-	fmt.Fprintln(w, "  claims     add|rm|ls advisory file, order and lane claims")
-	fmt.Fprintln(w, "  asks       post|resolve|ls owner asks")
-	fmt.Fprintln(w, "  failures   record|claim|resolve|ls shared failures")
-	fmt.Fprintln(w, "  sync       link every skill into ~/.agents/skills: sync [--dry-run] [--replace]")
-	fmt.Fprintln(w, "  codemode   show or pin CODEMODE in the vault: codemode [on|off|only|status]")
-	for _, t := range tools {
-		fmt.Fprintf(w, "  %-9s  %s\n", t.Name, t.Summary)
-	}
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Flags: [--format text|json] [--peer <name>: tree, status, wait, msg, dispatch on a remote devices host]")
 }
 
 func dispatchDir() string { return filepath.Join(paths.StateDir(), "dispatch") }

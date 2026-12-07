@@ -139,7 +139,7 @@ func runConfigureProvider(ctx context.Context, args []string, streams IO) int {
 	}
 	names, pairs := splitAssignments(pos)
 	if len(names) > 1 || (len(pairs) > 0 && len(names) != 1) {
-		fmt.Fprintln(streams.Err, "Usage: claude-code configure provider [--all] [<profile>]"+
+		fmt.Fprintln(streams.Err, "usage: claude-code configure provider [--all] [<profile>]"+
 			" [<name> provider=<p> base_url=<u> ...] [--check] [--format text|json]")
 		return ExitUsage
 	}
@@ -370,7 +370,7 @@ func runConfigureAgents(ctx context.Context, args []string, streams IO) int {
 		a.agent, names = names[0], nil
 	}
 	if len(names) > 0 || (len(pairs) > 0 && (a.agent == "" || a.agent == "all")) {
-		fmt.Fprintln(streams.Err, "Usage: claude-code configure agents [<agent> key=value...]"+
+		fmt.Fprintln(streams.Err, "usage: claude-code configure agents [<agent> key=value...]"+
 			" [--agent <name|all>] [--dry-run] [--format text|json]")
 		return ExitUsage
 	}
@@ -531,7 +531,7 @@ func runConfigureRouting(ctx context.Context, args []string, streams IO) int {
 	}
 	names, pairs := splitAssignments(pos)
 	if len(names) > 0 {
-		fmt.Fprintln(streams.Err, "Usage: claude-code configure routing [<key>=<value>...] [--dry-run] [--format text|json]")
+		fmt.Fprintln(streams.Err, "usage: claude-code configure routing [<key>=<value>...] [--dry-run] [--format text|json]")
 		fmt.Fprintln(streams.Err, "  keys are dotted paths: pool=auto  cursor=0  pins.claude.model=claude-opus-5-5")
 		return ExitUsage
 	}

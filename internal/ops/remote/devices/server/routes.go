@@ -193,7 +193,7 @@ func secureHeaders(w http.ResponseWriter) {
 func (s *Server) admissionFailure(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, devices.ErrPending):
-		fail(w, http.StatusUnauthorized, "approval_pending", "waiting for the host: claude-code remote devices approve <id>")
+		fail(w, http.StatusUnauthorized, "approval_pending", "waiting for the host: claude-code remote devices --approve <id>")
 	case errors.Is(err, errLoopbackToken):
 		fail(w, http.StatusUnauthorized, "unauthorized", "loopback: send the harness session token (cct_) as the bearer")
 	case errors.Is(err, errLoopback):
@@ -209,9 +209,9 @@ func (s *Server) admissionFailure(w http.ResponseWriter, err error) {
 func (s *Server) admitHint() string {
 	switch s.config.Level {
 	case proto.Always:
-		return "level always: POST /approve, then the host runs claude-code remote devices approve <id>"
+		return "level always: POST /approve, then the host runs claude-code remote devices --approve <id>"
 	case proto.Cached:
-		return "level cached: redeem a link from claude-code remote devices serve on the host"
+		return "level cached: redeem a link from claude-code remote devices --serve on the host"
 	}
 	return "level tailnet: only the host's own Tailscale user is admitted without a paired device token"
 }

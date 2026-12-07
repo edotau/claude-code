@@ -25,11 +25,7 @@ import (
 
 // NewReviewVerb returns the top-level "review" verb: patch assembly, single-pass review, and finding settlement.
 func NewReviewVerb() Verb {
-	return Verb{
-		Name:    "review",
-		Summary: "assemble a review diff; run single-pass static+LLM review; settle findings",
-		Run:     runReview,
-	}
+	return specVerb("assemble a review diff; run single-pass static+LLM review; settle findings", reviewSpec)
 }
 
 var reviewValueFlags = []string{
@@ -38,39 +34,17 @@ var reviewValueFlags = []string{
 	"resolution", "cite", "reason",
 }
 
-func runReview(ctx context.Context, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+func reviewSpec() subVerbSpec {
+	return subVerbSpec{
 		name:       "review",
 		valueFlags: reviewValueFlags,
-		subs: map[string]subVerbHandler{
-			"diff":     runReviewDiff,
-			"loop":     runReviewLoop,
-			"run":      runReviewLoop,
-			"simplify": runReviewSimplify,
-			"settle":   runReviewSettle,
+		commands: []command{
+			{name: "diff", group: "INPUT", summary: "list the committed file diffs, patch id and reviewer shards", run: runReviewDiff},
+			{name: "simplify", group: "INPUT", summary: "report size, nesting, comment and Markdown findings on files", run: runReviewSimplify},
+			{name: "run", group: "REVIEW", summary: "static pre-pass plus other-family reviewers; prints the ledger", run: runReviewLoop, alias: "loop"},
+			{name: "settle", group: "REVIEW", summary: "record a resolution for one open finding in the review ledger", run: runReviewSettle},
 		},
-		usage: printReviewUsage,
-	})
-}
-
-func printReviewUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code review <subcommand> [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  run|loop [--base B] [--head H] [--level CRITICAL|HIGH+|MEDIUM+|all]")
-	fmt.Fprintln(w, "           [--max-findings N] [--reviewers N] [--families F,...] [--focus L,...]")
-	fmt.Fprintln(w, "           [--no-llm] [--rounds N] [--final] [--author-family F] [--repo R]")
-	fmt.Fprintln(w, "      run static pre-pass + parallel other-family reviewers and print the ledger")
-	fmt.Fprintln(w, "  settle <patch-id> <finding-id> --resolution fix|contest|escalate|techdebt")
-	fmt.Fprintln(w, "         [--cite file:line] --reason <text>")
-	fmt.Fprintln(w, "      record a resolution for one open finding in the review ledger")
-	fmt.Fprintln(w, "  diff <base>..<head> [--context] [--shard-bytes N] [--repo R]")
-	fmt.Fprintln(w, "      list the committed file diffs, patch id and reviewer shards;")
-	fmt.Fprintln(w, "      --context adds graph callers, implementers and layer findings")
-	fmt.Fprintln(w, "  simplify [<paths>...] [--base REF] [--repo R]")
-	fmt.Fprintln(w, "      report size, nesting, comment and Markdown findings on named or changed files")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Flags: [--format text|tree|json|stream]")
+	}
 }
 
 type reviewDiffReport struct {
@@ -90,13 +64,13 @@ func runReviewDiff(ctx context.Context, args []string, streams IO) int {
 	withContext := fs.Bool("context", false, "add graph context per file")
 	shardBytes := fs.Int("shard-bytes", diff.DefaultShardBytes, "patch bytes per reviewer shard")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, printReviewUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<base>..<head>"))
 	if code != -1 {
 		return code
 	}
 	base, head, ok := strings.Cut(strings.Join(pos, ""), "..")
 	if len(pos) != 1 || !ok || base == "" || head == "" || (*format != "text" && *format != "json") {
-		paintUsage(streams.Err, printReviewUsage)
+		paintUsage(streams.Err, subUsage(fs, "<base>..<head>"))
 		return ExitUsage
 	}
 	seed := reviewDiffReport{Repo: *repo, Base: base, Head: head}

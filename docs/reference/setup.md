@@ -22,7 +22,7 @@ make bootstrap
 5. `claude-code agents sync --replace` — links all harness skills into `~/.agents/skills/` and generates compact
    `~/.gemini/GEMINI.md` from [CLAUDE.md](../../CLAUDE.md).
 6. `claude-code configure theme --apply` — applies [theme/](../../theme/README.md) across OpenCode, Copilot, Gemini,
-   and Ghostty (with automatic backups for `configure theme revert`).
+   and Ghostty (with automatic backups for `configure theme --revert`).
 7. `make setup-vscode` — stages per-profile `[PROFILE] - DBX` tabs for
    [vscode/databricks-models](../../vscode/databricks-models/package.json), links it and
    [vscode/agents-view](../../vscode/agents-view/package.json) into existing VS Code extensions directories, and prunes
@@ -79,7 +79,7 @@ claude-code gateway resolve opencode --pool databricks
     the local proxy.
   - [vscode/agents-view](../../vscode/agents-view/package.json) renders live agent dispatches, usage, and session views
     in the VS Code sidebar.
-- **Paired remote devices:** `claude-code remote devices serve|list|revoke|approve|connect|peers` exposes live dispatch
+- **Paired remote devices:** `claude-code remote devices --serve|--list|--revoke|--approve|--connect|--peers` exposes live dispatch
   status and remote `agents tree|status|wait|msg|dispatch --peer <name>` over Tailscale.
 - **Workspace settings:** [.vscode/settings.json](../../.vscode/settings.json) pins Python to ruff's `uv` interpreter
   (`~/.local/bin/python3`) and excludes runtime/state directories (`state/`, `projects/`, `session-env/`, `bin/`,

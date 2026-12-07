@@ -28,42 +28,30 @@ func NewVaultVerb() Verb {
 
 var vaultValueFlags = []string{"path", "format", "from", "names"}
 
-type vaultSubHandler func(ctx context.Context, args []string, streams IO) int
-
-var vaultSubcommands = map[string]vaultSubHandler{
-	"init":          runVaultInit,
-	"set":           runVaultSet,
-	"get":           runVaultGet,
-	"rm":            runVaultRM,
-	"ls":            runVaultLS,
-	"overlay":       runVaultOverlay,
-	"rotate-key":    runVaultRotateKey,
-	"import":        runVaultImport,
-	"export":        runVaultExport,
-	"rotate-secret": runVaultRotateSecret,
+func runVault(ctx context.Context, args []string, streams IO) int {
+	return dispatchSubVerb(ctx, args, streams, vaultSpec())
 }
 
-func runVault(ctx context.Context, args []string, streams IO) int {
-	sub, rest, help := extractSubcommand(args, vaultValueFlags)
-	if sub == "" {
-		if help {
-			paintUsage(streams.Out, printVaultUsage)
-			return ExitOK
-		}
+func vaultSpec() subVerbSpec {
+	return subVerbSpec{
+		name:       "vault",
+		synopsis:   []string{"[<subcommand>] [flags] [args]", "<subcommand> -h"},
+		valueFlags: vaultValueFlags,
+		commands: []command{
+			{name: "get", group: "ENTRIES", summary: "read a secret or --env value", run: runVaultGet},
+			{name: "ls", group: "ENTRIES", summary: "list secrets, env, overlay and backups; the default", run: runVaultLS},
+			{name: "rm", group: "ENTRIES", summary: "remove a secret or --env value", run: runVaultRM},
+			{name: "set", group: "ENTRIES", summary: "seal a secret or set an --env value", run: runVaultSet},
+			{name: "init", group: "KEYS", summary: "initialize the vault database and root key", run: runVaultInit},
+			{name: "rotate-key", group: "KEYS", summary: "mint a new key generation and re-seal all secrets", run: runVaultRotateKey},
+			{name: "rotate-secret", group: "KEYS", summary: "replace one secret's value", run: runVaultRotateSecret},
+			{name: "overlay", group: "OVERLAYS", summary: "get, set or remove a named JSON overlay", run: runVaultOverlay},
+			{name: "export", group: "TRANSFER", summary: "write entries to a new vault database that import accepts", run: runVaultExport},
+			{name: "import", group: "TRANSFER", summary: "copy entries from another vault database", run: runVaultImport},
+		},
 		// Bare vault (or flags only, e.g. --format json) lists every bucket, as the old harness did.
-		return runVaultLS(ctx, rest, streams)
+		fallback: runVaultLS,
 	}
-	if sub == "help" {
-		paintUsage(streams.Out, printVaultUsage)
-		return ExitOK
-	}
-	fn, ok := vaultSubcommands[sub]
-	if !ok {
-		fmt.Fprintf(streams.Err, "claude-code vault: unknown subcommand %q\n\n", sub)
-		paintUsage(streams.Err, printVaultUsage)
-		return ExitUsage
-	}
-	return fn(ctx, rest, streams)
 }
 
 func defaultVaultPath(flagPath string) string {
@@ -85,7 +73,7 @@ func runVaultInit(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code vault init [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code vault init [--path <db>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -135,7 +123,7 @@ func runVaultSet(ctx context.Context, args []string, streams IO) int {
 	fs.BoolVar(&envBucket, "env", false, "store in non-secret env bucket")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code vault set <NAME> [VALUE] [--env] [--path <db>]")
+		fmt.Fprintln(w, "usage: claude-code vault set <NAME> [VALUE] [--env] [--path <db>]")
 	})
 	if code != -1 {
 		return code
@@ -196,7 +184,7 @@ func runVaultGet(ctx context.Context, args []string, streams IO) int {
 	fs.BoolVar(&envBucket, "env", false, "read from non-secret env bucket")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code vault get <NAME> [--env] [--path <db>]")
+		fmt.Fprintln(w, "usage: claude-code vault get <NAME> [--env] [--path <db>]")
 	})
 	if code != -1 {
 		return code
@@ -250,7 +238,7 @@ func runVaultRM(ctx context.Context, args []string, streams IO) int {
 	fs.BoolVar(&envBucket, "env", false, "remove from non-secret env bucket")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code vault rm <NAME> [--env] [--path <db>]")
+		fmt.Fprintln(w, "usage: claude-code vault rm <NAME> [--env] [--path <db>]")
 	})
 	if code != -1 {
 		return code
@@ -287,7 +275,7 @@ func runVaultLS(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code vault ls [secrets|env|overlay|backups] [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code vault ls [secrets|env|overlay|backups] [--path <db>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -447,30 +435,39 @@ func nonNilStrings(s []string) []string {
 }
 
 func runVaultOverlay(ctx context.Context, args []string, streams IO) int {
-	action, rest, help := extractSubcommand(args, []string{"path", "format"})
-	if action == "" {
-		if help {
-			paintUsage(streams.Out, printVaultOverlayUsage)
-			return ExitOK
-		}
-		paintUsage(streams.Err, printVaultOverlayUsage)
-		return ExitUsage
-	}
-	fs := flag.NewFlagSet("vault overlay "+action, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var dbPath string
-	fs.StringVar(&dbPath, "path", "", "vault database path")
+	return dispatchSubVerb(ctx, args, streams, overlaySpec())
+}
 
-	pos, code := parseFlags(fs, rest, streams, printVaultOverlayUsage)
-	if code != -1 {
-		return code
+func overlaySpec() subVerbSpec {
+	return subVerbSpec{
+		name:       "vault overlay",
+		modes:      true,
+		valueFlags: []string{"path", "format"},
+		commands: []command{
+			{name: "get", group: "ACTIONS", args: "<NAME>", summary: "print a named overlay's JSON", run: overlayAction("get")},
+			{name: "rm", group: "ACTIONS", args: "<NAME>", summary: "remove a named overlay", run: overlayAction("rm")},
+			{name: "set", group: "ACTIONS", args: "<NAME> [JSON]", summary: "store a named overlay from JSON or stdin", run: overlayAction("set")},
+		},
 	}
-	return dispatchVaultOverlay(ctx, action, dbPath, pos, streams)
+}
+
+func overlayAction(action string) subVerbHandler {
+	return func(ctx context.Context, args []string, streams IO) int {
+		fs := flag.NewFlagSet("vault overlay --"+action, flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		var dbPath string
+		fs.StringVar(&dbPath, "path", "", "vault database path")
+		pos, code := parseFlags(fs, args, streams, overlaySpec().usage(action))
+		if code != -1 {
+			return code
+		}
+		return dispatchVaultOverlay(ctx, action, dbPath, pos, streams)
+	}
 }
 
 func dispatchVaultOverlay(ctx context.Context, action, dbPath string, pos []string, streams IO) int {
 	if len(pos) < 1 || (action != "set" && len(pos) > 1) || len(pos) > 2 {
-		paintUsage(streams.Err, printVaultOverlayUsage)
+		paintUsage(streams.Err, overlaySpec().usage(action))
 		return ExitUsage
 	}
 	store, err := openVaultStore(ctx, dbPath)
@@ -487,7 +484,7 @@ func dispatchVaultOverlay(ctx context.Context, action, dbPath string, pos []stri
 		return execOverlaySet(store, pos, streams)
 	case "rm":
 		if err := store.DeleteOverlay(pos[0]); err != nil {
-			fmt.Fprintf(streams.Err, "claude-code vault overlay rm: %v\n", err)
+			fmt.Fprintf(streams.Err, "claude-code vault overlay --rm: %v\n", err)
 			return ExitRuntime
 		}
 		fmt.Fprintf(streams.Out, "removed overlay %s\n", pos[0])
@@ -539,7 +536,7 @@ func runVaultRotateKey(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code vault rotate-key [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code vault rotate-key [--path <db>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -591,7 +588,7 @@ func runVaultImport(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&envFile, "env-file", "", "seal every NAME=value line of a .env file as a secret")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code vault import --from <src-vault.db> [--names a,b] [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code vault import --from <src-vault.db> [--names a,b] [--path <db>] [--format text|json]")
 		fmt.Fprintln(w, "       claude-code vault import --env-file <.env> [--path <db>]")
 	})
 	if code != -1 {
@@ -708,7 +705,7 @@ func runVaultExport(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code vault export --out <new-vault.db> [--names a,b] [--path <db>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code vault export --out <new-vault.db> [--names a,b] [--path <db>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -759,7 +756,7 @@ func runVaultRotateSecret(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&dbPath, "path", "", "vault database path")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code vault rotate-secret <NAME> [VALUE] [--path <db>]")
+		fmt.Fprintln(w, "usage: claude-code vault rotate-secret <NAME> [VALUE] [--path <db>]")
 	})
 	if code != -1 {
 		return code
@@ -799,27 +796,4 @@ func splitCSV(raw string) []string {
 		}
 	}
 	return out
-}
-
-func printVaultUsage(w io.Writer) {
-	writeVerbHelp(w, "claude-code vault", []string{
-		"[<subcommand>] [flags] [args]",
-	}, []helpSection{{"Subcommands", []helpRow{
-		{"ls", "list secrets, env, overlay, backups (default with no subcommand)"},
-		{"init", "initialize vault database and root key"},
-		{"set", "seal a secret or set an --env value"},
-		{"get", "read a secret or --env value"},
-		{"rm", "remove a secret or --env value"},
-		{"overlay", "get, set, or rm a named JSON overlay"},
-		{"rotate-key", "mint a new key generation and re-seal all secrets"},
-		{"rotate-secret", "replace one secret's value"},
-		{"import", "copy entries from another vault database"},
-		{"export", "write entries to a new vault database that import accepts"},
-	}}}, []string{
-		"Run 'claude-code vault <subcommand> -h' for subcommand flags.",
-	})
-}
-
-func printVaultOverlayUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code vault overlay <get|set|rm> <NAME> [JSON] [--path <db>]")
 }

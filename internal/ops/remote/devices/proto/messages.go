@@ -160,7 +160,7 @@ type ApprovalRequest struct {
 	Name   string `json:"name"`
 }
 
-// ApprovalTicket returns a connection token once; it admits nothing until the host runs remote devices approve.
+// ApprovalTicket returns a connection token once; it admits nothing until the host runs remote devices --approve.
 type ApprovalTicket struct {
 	Schema    int       `json:"schema"`
 	ID        string    `json:"id"`

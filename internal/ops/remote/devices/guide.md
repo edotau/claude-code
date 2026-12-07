@@ -1,6 +1,6 @@
 # Remote devices (Tailscale pairing)
 
-`claude-code remote devices serve|list|revoke` (`internal/cli/devices.go`) wires these packages. It has no alternate
+`claude-code remote devices --serve|--list|--revoke` (`internal/cli/devices.go`) wires these packages. It has no alternate
 transport, embedded tailnet node, loopback listener, discovery service, or
 remote execution API.
 

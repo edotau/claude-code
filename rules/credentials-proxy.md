@@ -36,7 +36,7 @@ claude-code vault set <NAME> [VALUE] [--env]
 claude-code vault get <NAME> [--env]
 claude-code vault rm <NAME> [--env]
 claude-code vault ls [secrets|env|overlay|backups] [--format text|json]
-claude-code vault overlay <get|set|rm> <NAME> [JSON]
+claude-code vault overlay <--get|--set|--rm> <NAME> [JSON]
 claude-code vault rotate-key [--format text|json]
 claude-code vault import --from <src-vault.db> [--names a,b]
 ```

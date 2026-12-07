@@ -34,13 +34,8 @@ func NewWorkflowVerb(gb GraphBackend) Verb {
 	if gb == nil {
 		gb = defaultGraphBackend()
 	}
-	return Verb{
-		Name:    "workflow",
-		Summary: "run typed skill workflows, stream stages, and list registered builtins",
-		Run: func(ctx context.Context, args []string, streams IO) int {
-			return runWorkflow(ctx, gb, args, streams)
-		},
-	}
+	return specVerb("run typed skill workflows, stream stages, and list registered builtins",
+		func() subVerbSpec { return workflowSpec(gb) })
 }
 
 var workflowValueFlags = []string{
@@ -48,37 +43,24 @@ var workflowValueFlags = []string{
 	"timeout", "buffer-size", "flush-interval", "session", "parallel-policy",
 }
 
-func runWorkflow(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+func workflowSpec(gb GraphBackend) subVerbSpec {
+	return subVerbSpec{
 		name:       "workflow",
 		valueFlags: workflowValueFlags,
-		subs: map[string]subVerbHandler{
-			"builtins": func(ctx context.Context, a []string, s IO) int { return runWorkflowBuiltins(gb, a, s) },
-			"inspect":  func(ctx context.Context, a []string, s IO) int { return runWorkflowInspect(gb, a, s) },
-			"run":      func(ctx context.Context, a []string, s IO) int { return runWorkflowRun(ctx, gb, a, s) },
-			"eval":     func(ctx context.Context, a []string, s IO) int { return runWorkflowEval(ctx, gb, a, s) },
+		commands: []command{
+			{name: "builtins", group: "CATALOG", summary: "list registered typed workflow builtins", run: func(ctx context.Context, a []string, s IO) int { return runWorkflowBuiltins(gb, a, s) }},
+			{name: "inspect", group: "CATALOG", summary: "parse a workflow skill and check its builtin bindings", run: func(ctx context.Context, a []string, s IO) int { return runWorkflowInspect(gb, a, s) }},
+			{name: "eval", group: "RUN", summary: "run scenarios.yaml evals and compare metrics against the baseline", run: func(ctx context.Context, a []string, s IO) int { return runWorkflowEval(ctx, gb, a, s) }},
+			{name: "run", group: "RUN", summary: "execute a typed skill workflow; --max-iter and --until override its loop", run: func(ctx context.Context, a []string, s IO) int { return runWorkflowRun(ctx, gb, a, s) }},
 		},
-		usage: printWorkflowUsage,
-	})
-}
-
-func printWorkflowUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code workflow <subcommand> [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  builtins [--format text|json]                 list registered typed workflow builtins")
-	fmt.Fprintln(w, "  inspect <skill|path> [--format text|json]     parse a workflow skill and check builtin bindings")
-	fmt.Fprintln(w, "  run <skill|path> [--var k=v]... [--max-iter N] [--until EXPR] [--format text|tree|json|stream]")
-	fmt.Fprintln(w, "                                                execute a typed skill workflow (--max-iter/--until override doc loop)")
-	fmt.Fprintln(w, "  eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
-	fmt.Fprintln(w, "                                                run scenarios.yaml evals and compare metrics against baseline")
+	}
 }
 
 func runWorkflowBuiltins(gb GraphBackend, args []string, streams IO) int {
 	fs := flag.NewFlagSet("workflow builtins", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, printWorkflowUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, ""))
 	if code != -1 {
 		return code
 	}
@@ -114,12 +96,12 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams IO) int {
 	fs := flag.NewFlagSet("workflow inspect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, printWorkflowUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<skill|path>"))
 	if code != -1 {
 		return code
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(streams.Err, "Usage: claude-code workflow inspect <skill|path> [--format text|json]")
+		fmt.Fprintln(streams.Err, "usage: claude-code workflow inspect <skill|path> [--format text|json]")
 		return ExitUsage
 	}
 	if code := checkTextJSON(streams, "workflow inspect", nil, *format); code != -1 {
@@ -197,7 +179,7 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.StringVar(&opts.parallelPolicy, "parallel-policy", "", "parallel failure policy (all|fail_fast|best_effort); empty uses the doc")
 	var rawVars multiStringFlag
 	fs.Var(&rawVars, "var", "input variable as key=value (repeatable; JSON literals parsed)")
-	pos, code := parseFlags(fs, args, streams, printWorkflowUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<skill|path>"))
 	if code != -1 {
 		return code
 	}
@@ -217,7 +199,7 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 
 func validateWorkflowRunArgs(pos []string, opts *workflowRunOpts, streams IO) int {
 	if len(pos) != 1 {
-		fmt.Fprintln(streams.Err, "Usage: claude-code workflow run <skill|path> [--var k=v]... [--max-iter N] [--until EXPR] [--format text|tree|json|stream]")
+		fmt.Fprintln(streams.Err, "usage: claude-code workflow run <skill|path> [--var k=v]... [--max-iter N] [--until EXPR] [--format text|tree|json|stream]")
 		return ExitUsage
 	}
 	if opts.format != "text" && opts.format != "tree" && opts.format != "json" && opts.format != "stream" {

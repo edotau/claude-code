@@ -1,0 +1,256 @@
+package cli
+
+import (
+	"cmp"
+	"context"
+	"flag"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/cli/menu"
+)
+
+// flagsGroup always lists last on a page; every other group sorts by name.
+const flagsGroup = "FLAGS"
+
+// helpWidth is the widest a help line gets before colour is added.
+const helpWidth = 80
+
+// helpRow is one flag line of a help page.
+type helpRow struct{ name, summary string }
+
+type subVerbHandler func(ctx context.Context, args []string, streams IO) int
+
+// command is one subcommand row of a verb: where it lists, what it says and what runs it.
+type command struct {
+	name    string
+	group   string // one-word heading the row lists under
+	args    string // positionals after the name, shown on the subcommand's own page
+	summary string
+	run     subVerbHandler
+	alias   string // second spelling for the same handler; never listed
+}
+
+// subVerbSpec is one verb's page: its help, dispatch table and completion all come from this one value.
+type subVerbSpec struct {
+	name       string      // the words after claude-code: "vault", "agents claims"
+	synopsis   []string    // usage lines after the name; empty means the generated one
+	commands   []command   // one level only; below it a spec sets modes
+	rows       []menu.Item // listed rows that are arguments, not subcommands (doctor's areas)
+	flags      []helpRow   // FLAGS rows no flag.FlagSet at this level declares
+	notes      []string
+	valueFlags []string
+	fallback   subVerbHandler // runs when no subcommand is named (nil = usage error)
+	bare       bool           // the fallback is the verb's own flag form: it takes every other word and prints -h
+	modes      bool           // commands are picked by --name: below a subcommand there are only flags
+}
+
+// specVerb is the verb whose help, dispatch and completion all come from spec.
+func specVerb(summary string, spec func() subVerbSpec) Verb {
+	return Verb{
+		Name:    spec().name,
+		Summary: summary,
+		Run: func(ctx context.Context, args []string, streams IO) int {
+			return dispatchSubVerb(ctx, args, streams, spec())
+		},
+		spec: spec,
+	}
+}
+
+// under is the spec one level below parent: its commands are picked by mode flags, as nothing nests deeper.
+func (s subVerbSpec) under(parent string) subVerbSpec {
+	s.name, s.modes, s.synopsis = parent+" "+s.name, true, nil
+	return s
+}
+
+func (s subVerbSpec) find(name string) (subVerbHandler, bool) {
+	for _, c := range s.commands {
+		if name != "" && (c.name == name || c.alias == name) {
+			return c.run, true
+		}
+	}
+	return nil, false
+}
+
+func dispatchSubVerb(ctx context.Context, args []string, streams IO, s subVerbSpec) int {
+	if s.modes {
+		if run, rest, ok := s.takeMode(args); ok {
+			return run(ctx, rest, streams)
+		}
+	}
+	sub, rest, help := extractSubcommand(args, s.valueFlags)
+	run, known := s.find(sub)
+	switch {
+	case known: // at a modes level this is the pre-flag spelling, run instead of refused
+		return run(ctx, rest, streams)
+	case help && s.bare && sub == "":
+		return s.fallback(ctx, args, streams)
+	case sub == "help" || help:
+		paintUsage(streams.Out, s.help)
+		return ExitOK
+	case s.fallback != nil && (sub == "" || s.modes || s.bare):
+		return s.fallback(ctx, args, streams)
+	case sub != "":
+		fmt.Fprintf(streams.Err, "claude-code %s: unknown subcommand %q\n\n", s.name, sub)
+	}
+	paintUsage(streams.Err, s.help)
+	return ExitUsage
+}
+
+// usage is one subcommand's usage line, built from its row; an unknown name gets the verb page.
+func (s subVerbSpec) usage(name string) func(io.Writer) {
+	for _, c := range s.commands {
+		if c.name != name {
+			continue
+		}
+		if s.modes {
+			name = "--" + name
+		}
+		return usageLine(strings.TrimSpace("claude-code " + s.name + " " + name + " " + c.args))
+	}
+	return s.help
+}
+
+// takeMode finds the first --name that picks a command and returns its handler with that flag removed.
+func (s subVerbSpec) takeMode(args []string) (subVerbHandler, []string, bool) {
+	for i, arg := range args {
+		if arg == "--" {
+			break
+		}
+		name, isFlag := strings.CutPrefix(arg, "--")
+		run, ok := s.find(name)
+		if !ok || !isFlag {
+			continue
+		}
+		// `graph --sync skip` is the value flag, `graph --sync` the subcommand: a value follows only the flag.
+		if slices.Contains(s.valueFlags, name) && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+			continue
+		}
+		return run, slices.Concat(args[:i], args[i+1:]), true
+	}
+	return nil, nil, false
+}
+
+// help writes the page in the main menu's layout: usage lines, grouped rows A to Z, then notes.
+func (s subVerbSpec) help(w io.Writer) {
+	synopsis := s.synopsis
+	if len(synopsis) == 0 {
+		synopsis = []string{"<subcommand> [flags]", "<subcommand> -h"}
+		if s.modes {
+			synopsis = []string{"[<mode flag>] [flags] [args]"}
+		}
+	}
+	writeHelpPage(w, s.name, synopsis, s.items(), s.notes)
+}
+
+func (s subVerbSpec) items() []menu.Item {
+	items := slices.Clone(s.rows)
+	for _, c := range s.commands {
+		name := c.name
+		if s.modes {
+			name = "--" + name
+		}
+		items = append(items, menu.Item{Group: c.group, Command: name, Summary: c.summary})
+	}
+	return append(items, flagItems(s.flags)...)
+}
+
+func flagItems(rows []helpRow) []menu.Item { return groupItems(flagsGroup, rows) }
+
+// groupItems lists rows under one heading.
+func groupItems(group string, rows []helpRow) []menu.Item {
+	items := make([]menu.Item, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, menu.Item{Group: group, Command: r.name, Summary: r.summary})
+	}
+	return items
+}
+
+// writeHelpPage is the one layout of every help page below the main menu; plain text, painted by paintUsage.
+func writeHelpPage(w io.Writer, name string, synopsis []string, items []menu.Item, notes []string) {
+	for i, line := range synopsis {
+		label := "usage:"
+		if i > 0 {
+			label = "      "
+		}
+		fmt.Fprintln(w, strings.TrimRight(fmt.Sprintf("%s claude-code %s %s", label, name, line), " "))
+	}
+	if len(items) > 0 {
+		fmt.Fprintln(w)
+		_, _ = io.WriteString(w, menu.Render(sortItems(items), helpWidth, false)) // help output has no fallback channel
+	}
+	if len(notes) > 0 {
+		fmt.Fprintln(w)
+	}
+	for _, n := range notes {
+		fmt.Fprintln(w, n)
+	}
+}
+
+// sortItems orders groups A to Z with FLAGS last, and the rows of each group A to Z; headings go upper case.
+func sortItems(items []menu.Item) []menu.Item {
+	out := slices.Clone(items)
+	for i := range out {
+		out[i].Group = strings.ToUpper(cmp.Or(out[i].Group, menu.DefaultGroup))
+	}
+	group := func(it menu.Item) string {
+		if it.Group == flagsGroup {
+			return "\xff" // after every heading
+		}
+		return it.Group
+	}
+	name := func(it menu.Item) string { return strings.TrimLeft(it.Command, "-") }
+	slices.SortStableFunc(out, func(a, b menu.Item) int {
+		return cmp.Or(cmp.Compare(group(a), group(b)), cmp.Compare(name(a), name(b)))
+	})
+	return out
+}
+
+// withFlags is the page with fs's flags as its FLAGS group: the bare form of a verb lists what it really parses.
+func (s subVerbSpec) withFlags(fs *flag.FlagSet) subVerbSpec {
+	s.flags = flagRows(fs)
+	return s
+}
+
+// flagPage adds the FLAGS group read from fs to a usage line, so no subcommand page lists its flags by hand.
+func flagPage(fs *flag.FlagSet, usage func(io.Writer)) func(io.Writer) {
+	return func(w io.Writer) {
+		var page strings.Builder
+		usage(&page)
+		_, _ = io.WriteString(w, page.String()) // help output has no fallback channel
+		if strings.Contains(page.String(), "\n"+flagsGroup+"\n") {
+			return // the page already lists its flags
+		}
+		if items := flagItems(flagRows(fs)); len(items) > 0 {
+			fmt.Fprintln(w)
+			_, _ = io.WriteString(w, menu.Render(sortItems(items), helpWidth, false)) // help has no fallback channel
+		}
+	}
+}
+
+// flagRows lists a FlagSet's flags as FLAGS rows, for a page whose subcommands all share them.
+func flagRows(fs *flag.FlagSet) []helpRow {
+	var rows []helpRow
+	fs.VisitAll(func(f *flag.Flag) { rows = append(rows, helpRow{"--" + f.Name, flagSummary(f)}) })
+	return rows
+}
+
+// flagSummary is the flag's usage text plus its default when that default says something.
+func flagSummary(f *flag.Flag) string {
+	switch f.DefValue {
+	case "", "0", "false", "0s", "[]":
+		return f.Usage
+	}
+	return fmt.Sprintf("%s (default %s)", f.Usage, f.DefValue)
+}
+
+// subUsage is a subcommand's usage line: the FlagSet's name is its path and args are its positionals.
+func subUsage(fs *flag.FlagSet, args string) func(io.Writer) {
+	return usageLine(strings.TrimSpace("claude-code " + fs.Name() + " " + args))
+}
+
+func usageLine(line string) func(io.Writer) {
+	return func(w io.Writer) { fmt.Fprintln(w, "usage: "+line) }
+}

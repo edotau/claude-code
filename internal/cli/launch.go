@@ -74,12 +74,12 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams IO)
 	}
 	lf, help, err := parseLaunchArgs(args)
 	if help {
-		printLaunchUsage(streams.Out, s)
+		paintUsage(streams.Out, func(w io.Writer) { printLaunchUsage(w, s) })
 		return ExitOK
 	}
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", s.verb, err)
-		printLaunchUsage(streams.Err, s)
+		paintUsage(streams.Err, func(w io.Writer) { printLaunchUsage(w, s) })
 		return ExitUsage
 	}
 	if s.provider != "" && lf.provider == "" && lf.profile != "" {
@@ -96,12 +96,12 @@ func runDbxLaunch(ctx context.Context, args []string, streams IO) int {
 	}
 	lf, help, err := parseLaunchArgs(args)
 	if help {
-		paintUsage(streams.Out, printDbxLaunchUsage)
+		paintUsage(streams.Out, dbxSpec().help)
 		return ExitOK
 	}
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code databricks: %v\n", err)
-		paintUsage(streams.Err, printDbxLaunchUsage)
+		paintUsage(streams.Err, dbxSpec().help)
 		return ExitUsage
 	}
 	if lf.desktop {
@@ -526,19 +526,28 @@ func namesOrDash(names []string) string {
 }
 
 func printLaunchUsage(w io.Writer, s launchSpec) {
-	fmt.Fprintf(w, "Usage: claude-code %s [--profile P] [--provider P] [--model M] [--direct] [--dry-run] [--] [args...]\n\n",
-		s.verb)
-	fmt.Fprintf(w, "%s: %s.\n", s.verb, s.summary)
-	fmt.Fprintln(w, "No --profile/--provider: the vendor CLI runs on its own login. With one, the route comes from the")
-	fmt.Fprintln(w, "same plan as `gateway resolve`, through the loopback proxy or direct as the route says.")
-	fmt.Fprintln(w, "The first argument the launcher does not own, or everything after --, goes to the vendor CLI.")
-	fmt.Fprintln(w, "--dry-run prints the label, argv and the names of the env vars it would set; never values.")
+	writeHelpPage(w, s.verb, []string{"[flags] [--] [args...]"}, flagItems(launchFlagRows(false)), []string{
+		"With no --profile or --provider the vendor CLI runs on its own login. With one,",
+		"the route comes from the same plan as `gateway resolve`, through the loopback",
+		"proxy or direct as the route says. The first argument the launcher does not own,",
+		"or everything after --, goes to the vendor CLI.",
+	})
 }
 
-func printDbxLaunchUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code databricks [MODEL] [-p|--profile P] [--model M] [--desktop] [--dry-run] [--] [args...]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Start Claude Code (or Claude Desktop with --desktop) on a Databricks profile, through the proxy.")
+// launchFlagRows lists the launcher's own flags; they are parsed by hand, so no flag.FlagSet can list them.
+func launchFlagRows(desktop bool) []helpRow {
+	rows := []helpRow{
+		{"--direct", "skip the proxy and hand the vendor CLI the provider credential"},
+		{"--dry-run", "print the label, argv and env var names it would set; never values"},
+		{"--model", "plain model id or alias"},
+		{"--profile", "provider profile to route through (short: -p)"},
+		{"--provider", "provider that owns the profile"},
+		{"--vault", "vault database path"},
+	}
+	if desktop {
+		rows = append(rows, helpRow{"--desktop", "start Claude Desktop on the profile instead of Claude Code"})
+	}
+	return rows
 }
 
 // prepareDispatchHop gives a routed hop the access a launch gets: proxy token or credential, env, and its endpoint.

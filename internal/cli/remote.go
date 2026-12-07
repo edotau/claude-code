@@ -27,35 +27,23 @@ func NewRemoteVerb() Verb {
 var remoteValueFlags = []string{"format", "timeout"}
 
 func runRemote(ctx context.Context, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
-		name:       "remote",
-		valueFlags: remoteValueFlags,
-		subs: map[string]subVerbHandler{
-			"machines": runRemoteMachines,
-			"probe":    runRemoteProbe,
-			"run":      runRemoteRun,
-			"harness":  runRemoteHarness,
-			"attach":   runRemoteAttach,
-			"egress":   runRemoteEgress,
-			"devices":  runRemoteDevices,
-		},
-		usage: printRemoteUsage,
-	})
+	return dispatchSubVerb(ctx, args, streams, remoteSpec())
 }
 
-func printRemoteUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code remote <subcommand> [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  machines                 list this node and its tailnet peers")
-	fmt.Fprintln(w, "  probe [<host>...]        check ssh on the named or all online peers")
-	fmt.Fprintln(w, "  run <host> -- <cmd...>   run a command on a machine")
-	fmt.Fprintln(w, "  harness <host> -- <args> run the far side's claude-code with args")
-	fmt.Fprintln(w, "  attach <host> <session>  attach this terminal to a remote tmux session")
-	fmt.Fprintln(w, "  egress <host>            open a SOCKS5 tunnel out through a machine")
-	fmt.Fprintln(w, "  devices serve|list|revoke  serve status to paired devices; manage them")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Flags: [--timeout 5s] [--format text|json]")
+func remoteSpec() subVerbSpec {
+	return subVerbSpec{
+		name:       "remote",
+		valueFlags: remoteValueFlags,
+		commands: []command{
+			{name: "devices", group: "DEVICES", summary: "serve status to paired devices; pair, approve and list them", run: runRemoteDevices},
+			{name: "attach", group: "RUN", args: "<host> <session>", summary: "attach this terminal to a remote tmux session", run: runRemoteAttach},
+			{name: "harness", group: "RUN", args: "<host> -- <args>", summary: "run the far side's claude-code with args", run: runRemoteHarness},
+			{name: "run", group: "RUN", args: "<host> -- <cmd...>", summary: "run a command on a machine", run: runRemoteRun},
+			{name: "egress", group: "TAILNET", args: "<host>", summary: "open a SOCKS5 tunnel out through a machine", run: runRemoteEgress},
+			{name: "machines", group: "TAILNET", summary: "list this node and its tailnet peers", run: runRemoteMachines},
+			{name: "probe", group: "TAILNET", args: "[<host>...]", summary: "check ssh on the named or all online peers", run: runRemoteProbe},
+		},
+	}
 }
 
 // remoteArgs holds the flags every remote subcommand shares.
@@ -75,7 +63,7 @@ func parseRemote(name string, args []string, streams IO) (remoteArgs, []string, 
 	var a remoteArgs
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
 	fs.DurationVar(&a.timeout, "timeout", 0, "ssh connect timeout (default 5s)")
-	pos, code := parseFlags(fs, args, streams, printRemoteUsage)
+	pos, code := parseFlags(fs, args, streams, remoteSpec().usage(name))
 	if code != -1 {
 		return a, nil, code
 	}
@@ -92,7 +80,7 @@ func runRemoteMachines(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) > 0 {
-		paintUsage(streams.Err, printRemoteUsage)
+		paintUsage(streams.Err, remoteSpec().usage("machines"))
 		return ExitUsage
 	}
 	return writeMachines(ctx, a.client(), "remote machines", a.format, streams)
@@ -248,7 +236,7 @@ func runRemoteCommand(ctx context.Context, name string, args []string, streams I
 		return code
 	}
 	if len(pos) < 2 {
-		fmt.Fprintf(streams.Err, "Usage: claude-code remote %s <host> -- <args...>\n", name)
+		fmt.Fprintf(streams.Err, "usage: claude-code remote %s <host> -- <args...>\n", name)
 		return ExitUsage
 	}
 	c := a.client()
@@ -266,7 +254,7 @@ func runRemoteAttach(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) != 2 {
-		fmt.Fprintln(streams.Err, "Usage: claude-code remote attach <host> <session>")
+		fmt.Fprintln(streams.Err, "usage: claude-code remote attach <host> <session>")
 		return ExitUsage
 	}
 	c := a.client()
@@ -288,7 +276,7 @@ func runRemoteEgress(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(streams.Err, "Usage: claude-code remote egress <host> [--format text|json]")
+		fmt.Fprintln(streams.Err, "usage: claude-code remote egress <host> [--format text|json]")
 		return ExitUsage
 	}
 	c := a.client()
@@ -349,7 +337,7 @@ func peelRoute(args []string) (route, host string, rest []string, ok bool) {
 func (a *App) runRouted(ctx context.Context, route, host string, rest []string, streams IO) int {
 	cmd := "--" + route
 	if host == "" || len(rest) == 0 {
-		fmt.Fprintf(streams.Err, "Usage: claude-code %s <host> <command> [args...]\n", cmd)
+		fmt.Fprintf(streams.Err, "usage: claude-code %s <host> <command> [args...]\n", cmd)
 		return ExitUsage
 	}
 	c := remote.New(remote.Options{})

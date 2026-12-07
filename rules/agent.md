@@ -87,4 +87,4 @@ claude-code agents msg|claims|asks|failures                           # messages
 ```
 
 `--dry-run` prints the resolved route plan and ability plans without starting a driver. `--peer <name>` targets a paired
-remote host configured via `claude-code remote devices connect`.
+remote host configured via `claude-code remote devices --connect`.

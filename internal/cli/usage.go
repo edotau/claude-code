@@ -34,21 +34,21 @@ const usageReportLine = "claude-code usage [--since 7d|30d|YYYY-MM-DD] [--cost] 
 	" [--provider P] [--format text|json]"
 
 func runUsage(ctx context.Context, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
-		name:       "usage",
-		valueFlags: usageValueFlags,
-		subs:       map[string]subVerbHandler{"sync": runUsageSync},
-		fallback:   runUsageReport,
-		usage:      printUsageVerbUsage,
-	})
+	return dispatchSubVerb(ctx, args, streams, usageSpec())
 }
 
-func printUsageVerbUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: "+usageReportLine)
-	fmt.Fprintln(w, "       claude-code usage sync [--format text|json]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "  (default)  report tokens by agent; --cost shows the per-day cost table")
-	fmt.Fprintln(w, "  sync       index the ledger log and import agent session usage")
+func usageSpec() subVerbSpec {
+	return subVerbSpec{
+		name:       "usage",
+		synopsis:   []string{"[flags]", "sync [flags]"},
+		valueFlags: usageValueFlags,
+		commands: []command{
+			{name: "sync", group: "LEDGER", summary: "index the ledger log and import agent session usage", run: runUsageSync},
+		},
+		notes:    []string{"Bare, reports tokens by agent; --cost shows the per-day cost table."},
+		fallback: runUsageReport,
+		bare:     true,
+	}
 }
 
 // openUsageLedger opens (or creates) the usage ledger under <StateDir>/usage/.
@@ -74,7 +74,7 @@ func runUsageReport(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&a.agent, "agent", "", "filter by agent")
 	fs.StringVar(&a.provider, "provider", "", "filter by provider")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, printUsageVerbUsage)
+	pos, code := parseFlags(fs, args, streams, usageSpec().withFlags(fs).help)
 	if code != -1 {
 		return code
 	}

@@ -20,18 +20,12 @@ func NewTailscaleVerb() Verb {
 	}
 }
 
-func printTailscaleUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code tailscale [<mode flag>] [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Bare prints this box's tailnet status; at most one mode flag picks another action.")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "  --machines              list tailnet machines")
-	fmt.Fprintln(w, "  --connect               join the tailnet (tailscale up); --advertise-exit also offers an exit node")
-	fmt.Fprintln(w, "  --exit-node on|off      advertise or stop advertising this box as an exit node")
-	fmt.Fprintln(w, "  --route <peer>|off      send this box's traffic through a peer, or back to direct")
-	fmt.Fprintln(w, "  --subnet <cidr>[,...]|off  advertise exactly these LAN routes, or withdraw them")
-	fmt.Fprintln(w, "  --dry-run               print the tailscale command and run nothing")
-	fmt.Fprintln(w, "  --format text|json      on status and --machines")
+func tailscaleUsage(fs *flag.FlagSet) func(io.Writer) {
+	return func(w io.Writer) {
+		writeHelpPage(w, "tailscale", []string{"[<mode flag>] [flags]"}, flagItems(flagRows(fs)), []string{
+			"Bare prints this box's tailnet status; one mode flag picks another action.",
+		})
+	}
 }
 
 type tailscaleArgs struct {
@@ -43,15 +37,15 @@ func runTailscale(ctx context.Context, args []string, streams IO) int {
 	fs := flag.NewFlagSet("tailscale", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var a tailscaleArgs
-	fs.BoolVar(&a.machines, "machines", false, "")
-	fs.BoolVar(&a.connect, "connect", false, "")
-	fs.BoolVar(&a.advertiseExit, "advertise-exit", false, "")
-	fs.BoolVar(&a.dryRun, "dry-run", false, "")
-	fs.StringVar(&a.exitNode, "exit-node", "", "")
-	fs.StringVar(&a.route, "route", "", "")
-	fs.StringVar(&a.subnet, "subnet", "", "")
-	fs.StringVar(&a.format, "format", "text", "")
-	pos, code := parseFlags(fs, args, streams, printTailscaleUsage)
+	fs.BoolVar(&a.machines, "machines", false, "list tailnet machines")
+	fs.BoolVar(&a.connect, "connect", false, "join the tailnet (tailscale up)")
+	fs.BoolVar(&a.advertiseExit, "advertise-exit", false, "with --connect, also offer this box as an exit node")
+	fs.BoolVar(&a.dryRun, "dry-run", false, "print the tailscale command and run nothing")
+	fs.StringVar(&a.exitNode, "exit-node", "", "on|off: advertise this box as an exit node, or stop")
+	fs.StringVar(&a.route, "route", "", "<peer>|off: route this box's traffic through a peer")
+	fs.StringVar(&a.subnet, "subnet", "", "<cidr>[,...]|off: advertise these LAN routes, or none")
+	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
+	pos, code := parseFlags(fs, args, streams, tailscaleUsage(fs))
 	if code != -1 {
 		return code
 	}
@@ -105,7 +99,7 @@ func tailscaleConflict(set map[string]bool, positional int) string {
 
 func tailscaleUsageErr(streams IO, msg string) int {
 	fmt.Fprintf(streams.Err, "claude-code tailscale: %s\n\n", msg)
-	paintUsage(streams.Err, printTailscaleUsage)
+	paintUsage(streams.Err, usageLine("claude-code tailscale [<mode flag>] [flags]"))
 	return ExitUsage
 }
 

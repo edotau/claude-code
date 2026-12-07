@@ -4,7 +4,7 @@ package menu
 import "strings"
 
 // DefaultGroup is used when an Item omits an explicit group heading.
-const DefaultGroup = "Commands"
+const DefaultGroup = "COMMANDS"
 
 // Item describes one selectable or printable CLI command entry.
 type Item struct {
@@ -19,7 +19,7 @@ type GroupSection struct {
 	Items []Item `json:"items"`
 }
 
-// DefaultItems returns the owner-facing command catalog in display order; agent-facing verbs list under `agents -h`.
+// DefaultItems is the owner-facing catalog in display order: groups by importance, never sorted A to Z.
 func DefaultItems() []Item {
 	return []Item{
 		{Group: "PROVIDERS", Command: "anthropic", Summary: "start Claude Code on Anthropic or an Anthropic profile"},

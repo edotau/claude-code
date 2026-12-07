@@ -124,7 +124,7 @@ format: [prompts.md](references/prompts.md) → Handoff contract details.
 - **Owner layer:** a contract (`internal/dispatch/contract`) records the unit, its owned paths, limits and holders;
   only the owning session closes it, never the dispatch's own hand-back
   ([lane-orchestrator.md](references/lane-orchestrator.md) → Owner layer).
-- **Coordination:** `claude-code agents claims add|ls` records and lists advisory claims; tell a live holder about
+- **Coordination:** `claude-code agents claims --add|--ls` records and lists advisory claims; tell a live holder about
   an overlap with `agents msg @<agent> "<text>" --from <you>`.
 
 ### Phase 3: integrate & Phase 4: finish

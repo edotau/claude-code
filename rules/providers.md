@@ -22,7 +22,7 @@ How a model request becomes an ordered list of routes. Credentials, exposure lab
 
 - **Rows:** one `ProviderSpec` per provider (`anthropic`, `databricks`, `github`, `google`, `magnitude`, `openai`);
   each holds `ProfileSpec` accounts keyed by profile id. A provider with no profile rows acts as its own profile.
-- **Overlay:** the vault overlay `providers` (`claude-code vault overlay set providers '<json>'`) replaces a default
+- **Overlay:** the vault overlay `providers` (`claude-code vault overlay --set providers '<json>'`) replaces a default
   row by provider id and merges profiles by id; set `disabled: true` to drop a default profile. Profiles inherit the
   provider's `base_url`, `auth` and `billing` when theirs are empty.
 - **Secret fields hold vault names, never values.** Default name: `<PROVIDER>[_<PROFILE>]_<SUFFIX>` (`SecretName`).
@@ -73,7 +73,7 @@ provider id stays valid.
 ```bash
 claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--runner R] [--tier T]
   [--effort E] [--pool P] [--fallback none|pin|agents|all] [--direct] [--task "..."] [--format text|json]
-claude-code vault overlay <get|set|rm> <providers|models|routing> [JSON]
+claude-code vault overlay <--get|--set|--rm> <providers|models|routing> [JSON]
 claude-code databricks profiles | check [--profile P | --all] | login [--profile P] [--user]
 claude-code doctor credentials                             # read-only credential health
 ```

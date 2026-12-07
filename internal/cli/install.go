@@ -24,9 +24,7 @@ func NewInstallVerb() Verb {
 	}
 }
 
-const installLine = "claude-code install [--dry-run] [--force] [--bin-dir D] [--replace] [--root R]\n" +
-	"       [--config-dir C] [--codesign ID] [--link PATH=TARGET]... [--links-only]\n" +
-	"       [--format text|json]"
+const installLine = "claude-code install [flags]"
 
 // linkFlag collects --link PATH=TARGET pairs; the caller, not the package, decides which links exist.
 type linkFlag []install.Link

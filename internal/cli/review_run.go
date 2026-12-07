@@ -38,7 +38,7 @@ type reviewLoopArgs struct {
 }
 
 func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
-	fs := flag.NewFlagSet("review loop", flag.ContinueOnError)
+	fs := flag.NewFlagSet("review run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&a.cfg.Base, "base", "", "base commit (default: merge-base with main, else HEAD~1)")
 	fs.StringVar(&a.cfg.Head, "head", "HEAD", "head commit (default: HEAD)")
@@ -78,13 +78,14 @@ func parseSeverityBar(bar, level string) (status.Severity, error) {
 
 func runReviewLoop(ctx context.Context, args []string, streams IO) int {
 	var a reviewLoopArgs
-	pos, code := parseFlags(newReviewLoopFlagSet(&a), args, streams, printReviewUsage)
+	fs := newReviewLoopFlagSet(&a)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, ""))
 	if code != -1 {
 		return code
 	}
 	sev, err := parseSeverityBar(a.bar, a.level)
 	if err != nil || len(pos) > 0 || (a.format != "text" && a.format != "tree" && a.format != "json" && a.format != "stream") {
-		paintUsage(streams.Err, printReviewUsage)
+		paintUsage(streams.Err, subUsage(fs, ""))
 		return ExitUsage
 	}
 	a.cfg.Bar = sev

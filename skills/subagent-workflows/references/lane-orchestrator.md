@@ -82,7 +82,7 @@ ready row in one message.
   same package, behaviour unchanged) so they run in parallel; if not worth it, show that file's queue and length.
 - **File queue:** past 2 queued items on one file, start a second leaf on a different file instead of a third item.
 - **Know what leaves hold:** every report lists the files actually changed; while a leaf runs,
-  `git -C <lane> status --short`, `claude-code agents claims ls` and `claude-code agents tree` show what is dirty, who
+  `git -C <lane> status --short`, `claude-code agents claims --ls` and `claude-code agents tree` show what is dirty, who
   claims it and what is running.
 - **Checks occupy the tree, not the dispatcher:** while a long build or live check runs, keep dispatching reads and
   work in other lanes; hold only the commits.

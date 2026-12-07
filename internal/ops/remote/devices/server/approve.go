@@ -32,7 +32,7 @@ func (s *Server) requestApproval(request proto.ApprovalRequest, identity Identit
 		return proto.ApprovalTicket{}, err
 	}
 	if s.config.Notify != nil {
-		s.config.Notify(fmt.Sprintf("approval requested by %q (%s scope): claude-code remote devices approve %s",
+		s.config.Notify(fmt.Sprintf("approval requested by %q (%s scope): claude-code remote devices --approve %s",
 			name, scope, id))
 	}
 	return proto.ApprovalTicket{Schema: proto.Schema, ID: id, Token: token, ExpiresAt: approval.Expires}, nil

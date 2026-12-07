@@ -15,44 +15,23 @@ import (
 
 // NewPlanVerb returns the top-level "plan" verb: ready tasks, plan lint and task ticks.
 func NewPlanVerb() Verb {
-	return Verb{
-		Name:    "plan",
-		Summary: "list ready plan tasks, lint plans/, tick a task",
-		Run:     runPlan,
-	}
+	return specVerb("list ready plan tasks, lint plans/, tick a task", planSpec)
 }
 
 var planValueFlags = []string{"format", "sha", "strike", "plans-dir", "root"}
 
-func runPlan(ctx context.Context, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+func planSpec() subVerbSpec {
+	return subVerbSpec{
 		name:       "plan",
 		valueFlags: planValueFlags,
-		subs: map[string]subVerbHandler{
-			"ready":   runPlanReady,
-			"lint":    runPlanLint,
-			"tick":    runPlanTick,
-			"archive": runPlanArchive,
-			"paths":   runPlanPaths,
+		commands: []command{
+			{name: "archive", group: "PLANS", summary: "move completely ticked-off plans into <plans-dir>/archive/", run: runPlanArchive},
+			{name: "lint", group: "PLANS", summary: "report plan naming and index findings (never fails on findings)", run: runPlanLint},
+			{name: "paths", group: "PLANS", summary: "print the resolved plans and drafts directories and their sources", run: runPlanPaths},
+			{name: "ready", group: "TASKS", summary: "list tasks whose dependencies are done, in declaration order", run: runPlanReady},
+			{name: "tick", group: "TASKS", summary: "mark a task in progress, done with a commit, or canceled", run: runPlanTick},
 		},
-		usage: printPlanUsage,
-	})
-}
-
-func printPlanUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code plan <subcommand> [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  ready <file> [--format text|json]")
-	fmt.Fprintln(w, "      list tasks whose dependencies are done, in declaration order")
-	fmt.Fprintln(w, "  lint [--plans-dir D] [--root R] [--format text|json]")
-	fmt.Fprintln(w, "      report plan naming and index findings (never fails on findings)")
-	fmt.Fprintln(w, "  tick <file> <id> [--sha S | --strike WHY] [--no-archive]")
-	fmt.Fprintln(w, "      mark a task in progress, done with a commit, or canceled; auto-archives when complete")
-	fmt.Fprintln(w, "  archive [<file>] [--plans-dir D] [--root R] [--dry-run] [--format text|json]")
-	fmt.Fprintln(w, "      move completely ticked-off plans into <plans-dir>/archive/")
-	fmt.Fprintln(w, "  paths [--plans-dir D] [--root R] [--format text|json]")
-	fmt.Fprintln(w, "      print the resolved plans and drafts directories and where each came from")
+	}
 }
 
 // planTaskRow is the JSON projection of a ready task; plan.Task itself carries only YAML tags.
@@ -69,12 +48,12 @@ func runPlanReady(_ context.Context, args []string, streams IO) int {
 	fs := flag.NewFlagSet("plan ready", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, printPlanUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<file>"))
 	if code != -1 {
 		return code
 	}
 	if len(pos) != 1 || (*format != "text" && *format != "json") {
-		paintUsage(streams.Err, printPlanUsage)
+		paintUsage(streams.Err, subUsage(fs, "<file>"))
 		return ExitUsage
 	}
 	doc, err := plan.Read(pos[0])
@@ -106,7 +85,7 @@ func runPlanLint(ctx context.Context, args []string, streams IO) int {
 	root := fs.String("root", "", "checkout root (default: the current checkout)")
 	verbose := fs.Bool("verbose", false, "list every finding instead of a compact status summary")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, printPlanUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, ""))
 	if code != -1 {
 		return code
 	}
@@ -176,7 +155,7 @@ func runPlanPaths(ctx context.Context, args []string, streams IO) int {
 	plansDir := fs.String("plans-dir", "", "plans directory override")
 	root := fs.String("root", "", "checkout root (default: the current checkout)")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, printPlanUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, ""))
 	if code != -1 {
 		return code
 	}
@@ -216,12 +195,12 @@ func runPlanTick(_ context.Context, args []string, streams IO) int {
 	sha := fs.String("sha", "", "commit that completed the task (marks it done)")
 	strike := fs.String("strike", "", "why the task is canceled")
 	noArchive := fs.Bool("no-archive", false, "keep the plan in place even if all tasks are ticked")
-	pos, code := parseFlags(fs, args, streams, printPlanUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<file> <id>"))
 	if code != -1 {
 		return code
 	}
 	if len(pos) != 2 || (*sha != "" && *strike != "") {
-		paintUsage(streams.Err, printPlanUsage)
+		paintUsage(streams.Err, subUsage(fs, "<file> <id>"))
 		return ExitUsage
 	}
 	if err := plan.Tick(pos[0], pos[1], *sha, *strike); err != nil {
@@ -252,12 +231,12 @@ func runPlanArchive(ctx context.Context, args []string, streams IO) int {
 	root := fs.String("root", "", "checkout root (default: the current checkout)")
 	dryRun := fs.Bool("dry-run", false, "report completed plans without moving them")
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, printPlanUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, "[<file>]"))
 	if code != -1 {
 		return code
 	}
 	if len(pos) > 1 || (*format != "text" && *format != "json") {
-		paintUsage(streams.Err, printPlanUsage)
+		paintUsage(streams.Err, subUsage(fs, "[<file>]"))
 		return ExitUsage
 	}
 	entries, err := archivePlanTargets(ctx, pos, *root, *plansDir, *dryRun)

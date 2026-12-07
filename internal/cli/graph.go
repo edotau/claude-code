@@ -19,13 +19,7 @@ func NewGraphVerb(gb GraphBackend) Verb {
 	if gb == nil {
 		gb = defaultGraphBackend()
 	}
-	return Verb{
-		Name:    "graph",
-		Summary: "query and check the repository code graph",
-		Run: func(ctx context.Context, args []string, streams IO) int {
-			return runGraph(ctx, gb, args, streams)
-		},
-	}
+	return specVerb("query and check the repository code graph", func() subVerbSpec { return graphSpec(gb) })
 }
 
 type graphGlobalFlags struct {
@@ -40,55 +34,38 @@ type graphGlobalFlags struct {
 
 var graphGlobalValueFlags = []string{"root", "format", "sync", "limit"}
 
-func runGraph(ctx context.Context, gb GraphBackend, args []string, streams IO) int {
-	sub, rest, help := extractSubcommand(args, graphGlobalValueFlags)
-	if sub == "" {
-		if help {
-			paintUsage(streams.Out, printGraphUsage)
-			return ExitOK
-		}
-		paintUsage(streams.Err, printGraphUsage)
-		return ExitUsage
-	}
-	if sub == "help" {
-		paintUsage(streams.Out, printGraphUsage)
-		return ExitOK
-	}
-	return dispatchGraphSubcommand(ctx, gb, sub, rest, streams)
-}
-
 type graphSubHandler func(ctx context.Context, gb GraphBackend, args []string, streams IO) int
 
-var graphSubcommands = map[string]graphSubHandler{
-	"sync":         runGraphSync,
-	"stats":        runGraphStats,
-	"symbol":       runGraphSymbol,
-	"callers":      runGraphCallers,
-	"callees":      runGraphCallees,
-	"implementers": runGraphImplementers,
-	"dependents":   runGraphDependents,
-	"dependencies": runGraphDependencies,
-	"impact":       runGraphImpact,
-	"cycles":       runGraphCycles,
-	"check":        runGraphCheck,
-	"pkgs":         runGraphPkgs,
-	"view":         runGraphView,
-	"split":        runGraphSplit,
-	"overlaps":     runGraphOverlaps,
-	"chunks":       runGraphChunks,
-	"readme":       runGraphReadme,
-	"query":        runGraphQuery,
-	"serve":        runGraphServe,
-}
-
-func dispatchGraphSubcommand(ctx context.Context, gb GraphBackend, sub string, args []string, streams IO) int {
-	fn, ok := graphSubcommands[sub]
-	if !ok {
-		fmt.Fprintf(streams.Err, "claude-code graph: unknown subcommand %q\n\n", sub)
-		paintUsage(streams.Err, printGraphUsage)
-		return ExitUsage
+func graphSpec(gb GraphBackend) subVerbSpec {
+	on := func(fn graphSubHandler) subVerbHandler {
+		return func(ctx context.Context, args []string, streams IO) int { return fn(ctx, gb, args, streams) }
 	}
-	return fn(ctx, gb, args, streams)
+	return subVerbSpec{
+		name:       "graph",
+		valueFlags: graphGlobalValueFlags,
+		commands: []command{
+			{name: "check", group: "ANALYSIS", summary: "check layer rules and static quality", run: on(runGraphCheck)},
+			{name: "chunks", group: "ANALYSIS", summary: "slice packages into declaration-aligned reading chunks", run: on(runGraphChunks)},
+			{name: "cycles", group: "ANALYSIS", summary: "find dependency cycles", run: on(runGraphCycles)},
+			{name: "impact", group: "ANALYSIS", summary: "compute blast radius for targets or --diff", run: on(runGraphImpact)},
+			{name: "overlaps", group: "ANALYSIS", summary: "find indirect overlaps between task ownership sets", run: on(runGraphOverlaps)},
+			{name: "split", group: "ANALYSIS", summary: "partition scope into dependency-ordered waves", run: on(runGraphSplit)},
+			{name: "query", group: "INDEX", summary: "run a JSON Query from stdin and print Result JSON", run: on(runGraphQuery)},
+			{name: "readme", group: "INDEX", summary: "render, write or check the README structure section", run: on(runGraphReadme)},
+			{name: "serve", group: "INDEX", summary: "run the MCP server (--mcp)", run: on(runGraphServe)},
+			{name: "stats", group: "INDEX", summary: "show snapshot counts and language breakdown", run: on(runGraphStats)},
+			{name: "sync", group: "INDEX", summary: "synchronize the codegraph index", run: on(runGraphSync)},
+			{name: "callees", group: "QUERY", summary: "list callees of target symbols", run: on(runGraphCallees)},
+			{name: "callers", group: "QUERY", summary: "list callers of target symbols", run: on(runGraphCallers)},
+			{name: "dependencies", group: "QUERY", summary: "list packages imported by targets", run: on(runGraphDependencies)},
+			{name: "dependents", group: "QUERY", summary: "list packages or files importing targets", run: on(runGraphDependents)},
+			{name: "implementers", group: "QUERY", summary: "list types implementing an interface or vice versa", run: on(runGraphImplementers)},
+			{name: "pkgs", group: "QUERY", summary: "list package-to-package import edges", run: on(runGraphPkgs)},
+			{name: "symbol", group: "QUERY", summary: "resolve symbols by name or id", run: on(runGraphSymbol)},
+			{name: "view", group: "QUERY", summary: "render grouped graph view", run: on(runGraphView)},
+		},
+		flags: flagRows(newGraphFlagSet("", new(graphGlobalFlags))),
+	}
 }
 
 func newGraphFlagSet(sub string, g *graphGlobalFlags) *flag.FlagSet {
@@ -154,7 +131,7 @@ func runGraphSync(ctx context.Context, gb GraphBackend, args []string, streams I
 	fs.BoolVar(&noHistory, "no-history", false, "skip git co-change history scan")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph sync [--full] [--syntax-only] [--no-history] [--root <dir>] [--format text|json]")
+		"usage: claude-code graph sync [--full] [--syntax-only] [--no-history] [--root <dir>] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -186,7 +163,7 @@ func runGraphStats(ctx context.Context, gb GraphBackend, args []string, streams 
 	fs.BoolVar(&langs, "langs", false, "show per-language file counts")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph stats [--langs] [--root <dir>] [--format text|json]")
+		"usage: claude-code graph stats [--langs] [--root <dir>] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -213,7 +190,7 @@ func runGraphSymbol(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.StringVar(&kindRaw, "kind", "", "filter by symbol kind (func|method|type|interface|const|var|heading)")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph symbol <name or id>... [--kind <kind>] [--format text|json]")
+		"usage: claude-code graph symbol <name or id>... [--kind <kind>] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -240,7 +217,7 @@ func runGraphCallers(ctx context.Context, gb GraphBackend, args []string, stream
 	fs.StringVar(&minTier, "min-tier", string(graph.TierInferred), "minimum confidence tier (exact|extracted|inferred|ambiguous)")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph callers <symbol>... [--depth <n>] [--min-tier <tier>] [--format text|json]")
+		"usage: claude-code graph callers <symbol>... [--depth <n>] [--min-tier <tier>] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -271,7 +248,7 @@ func runGraphCallees(ctx context.Context, gb GraphBackend, args []string, stream
 	fs.BoolVar(&sideEffects, "side-effects", false, "filter callees to stdlib I/O side-effect packages")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph callees <symbol>... [--depth <n>] [--min-tier <tier>] [--side-effects] [--format text|json]")
+		"usage: claude-code graph callees <symbol>... [--depth <n>] [--min-tier <tier>] [--side-effects] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -296,7 +273,7 @@ func runGraphImplementers(ctx context.Context, gb GraphBackend, args []string, s
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("implementers", &g)
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph implementers <interface or type>... [--format text|json]")
+		"usage: claude-code graph implementers <interface or type>... [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -318,7 +295,7 @@ func runGraphDependents(ctx context.Context, gb GraphBackend, args []string, str
 	fs.IntVar(&depth, "depth", 1, "traversal depth (0 = unbounded)")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph dependents <path or pkg>... [--depth <n>] [--format text|json]")
+		"usage: claude-code graph dependents <path or pkg>... [--depth <n>] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -342,7 +319,7 @@ func runGraphDependencies(ctx context.Context, gb GraphBackend, args []string, s
 	fs.BoolVar(&external, "external", false, "include external and stdlib packages")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph dependencies <path or pkg>... [--depth <n>] [--external] [--format text|json]")
+		"usage: claude-code graph dependencies <path or pkg>... [--depth <n>] [--external] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -370,7 +347,7 @@ func runGraphImpact(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.BoolVar(&noHistory, "no-history", false, "exclude co_change edges")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph impact [<target>...] [--diff <rev>] [--depth <n>] [--no-history] [--with-notes] [--format text|json]")
+		"usage: claude-code graph impact [<target>...] [--diff <rev>] [--depth <n>] [--no-history] [--with-notes] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -443,7 +420,7 @@ func runGraphCycles(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.StringVar(&level, "level", "package", "cycle granularity (package|dir|layer|symbol)")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph cycles [--level package|dir|layer|symbol] [--format text|json]")
+		"usage: claude-code graph cycles [--level package|dir|layer|symbol] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -467,7 +444,7 @@ func runGraphCheck(ctx context.Context, gb GraphBackend, args []string, streams 
 	fs.BoolVar(&exitCode, "exit-code", false, "exit 1 when check report is not clean")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph check [--rules <file|->] [--waived] [--exit-code] [--format text|json]")
+		"usage: claude-code graph check [--rules <file|->] [--waived] [--exit-code] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -504,7 +481,7 @@ func runGraphPkgs(ctx context.Context, gb GraphBackend, args []string, streams I
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("pkgs", &g)
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json", "edges"}, streams,
-		"Usage: claude-code graph pkgs [<path>...] [--format text|json|edges]")
+		"usage: claude-code graph pkgs [<path>...] [--format text|json|edges]")
 	if code != -1 {
 		return code
 	}
@@ -538,7 +515,7 @@ func runGraphView(ctx context.Context, gb GraphBackend, args []string, streams I
 	fs.StringVar(&rulesFlag, "rules", "", "layer rules file path or '-' for stdin")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json", "mermaid", "dot"}, streams,
-		"Usage: claude-code graph view [--level layer|dir|package|level] [--rules <file|->] [--format text|json|mermaid|dot]")
+		"usage: claude-code graph view [--level layer|dir|package|level] [--rules <file|->] [--format text|json|mermaid|dot]")
 	if code != -1 {
 		return code
 	}
@@ -580,7 +557,7 @@ func runGraphSplit(ctx context.Context, gb GraphBackend, args []string, streams 
 	fs.StringVar(&rulesFlag, "rules", "", "layer rules file path or '-' for stdin")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json", "mermaid"}, streams,
-		"Usage: claude-code graph split [<path>...] [--by layer|level|dir] [--max-parts <n>] [--max-packages <n>] [--max-waves <n>] [--rules <file|->] [--format text|json|mermaid]")
+		"usage: claude-code graph split [<path>...] [--by layer|level|dir] [--max-parts <n>] [--max-packages <n>] [--max-waves <n>] [--rules <file|->] [--format text|json|mermaid]")
 	if code != -1 {
 		return code
 	}
@@ -638,7 +615,7 @@ func runGraphOverlaps(ctx context.Context, gb GraphBackend, args []string, strea
 	fs.IntVar(&depth, "depth", 1, "traversal depth (0 = unbounded)")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph overlaps --tasks <file|-> [--depth <n>] [--format text|json]")
+		"usage: claude-code graph overlaps --tasks <file|-> [--depth <n>] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -664,7 +641,7 @@ func runGraphChunks(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.IntVar(&targetLines, "target-lines", 1500, "target lines per chunk")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph chunks [<path>...] [--target-lines <n>] [--format text|json]")
+		"usage: claude-code graph chunks [<path>...] [--target-lines <n>] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -690,7 +667,7 @@ func runGraphReadme(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.StringVar(&rulesFlag, "rules", "", "layer rules file path or '-' for stdin")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph readme [--write|--check] [--file README.md] [--rules <file|->] [--format text|json]")
+		"usage: claude-code graph readme [--write|--check] [--file README.md] [--rules <file|->] [--format text|json]")
 	if code != -1 {
 		return code
 	}
@@ -754,7 +731,7 @@ func runGraphQuery(ctx context.Context, gb GraphBackend, args []string, streams 
 	// query always answers JSON, so that is its default and its only accepted format.
 	_ = fs.Set("format", "json")
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"json"}, streams,
-		"Usage: claude-code graph query [--root <dir>] [--format json] < query.json")
+		"usage: claude-code graph query [--root <dir>] [--format json] < query.json")
 	if code != -1 {
 		return code
 	}
@@ -792,7 +769,7 @@ func runGraphServe(ctx context.Context, gb GraphBackend, args []string, streams 
 	fs.BoolVar(&mcpFlag, "mcp", false, "serve MCP over stdio")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"Usage: claude-code graph serve --mcp [--root <dir>]")
+		"usage: claude-code graph serve --mcp [--root <dir>]")
 	if code != -1 {
 		return code
 	}

@@ -19,11 +19,7 @@ import (
 
 // NewMemoryVerb returns the top-level "memory" verb backed by internal/bank.
 func NewMemoryVerb() Verb {
-	return Verb{
-		Name:    "memory",
-		Summary: "reindex, recall, and audit the Markdown memory bank",
-		Run:     runMemory,
-	}
+	return specVerb("reindex, recall, and audit the Markdown memory bank", memorySpec)
 }
 
 // defaultIndexMaxRows keeps MEMORY.md under Claude Code's 200-line session context cap.
@@ -34,40 +30,26 @@ var memoryValueFlags = []string{
 	"name", "type", "about", "description",
 }
 
-type memorySubHandler func(ctx context.Context, args []string, streams IO) int
-
-var memorySubcommands = map[string]memorySubHandler{
-	"reindex":  runMemoryReindex,
-	"recall":   runMemoryRecall,
-	"stale":    runMemoryStale,
-	"index":    runMemoryIndex,
-	"search":   runMemorySearch,
-	"remember": runMemoryRemember,
-	"update":   runMemoryUpdate,
-	"meditate": runMemoryMeditate,
-}
-
-func runMemory(ctx context.Context, args []string, streams IO) int {
-	sub, rest, help := extractSubcommand(args, memoryValueFlags)
-	if sub == "" {
-		if help {
-			paintUsage(streams.Out, printMemoryUsage)
-			return ExitOK
-		}
-		paintUsage(streams.Err, printMemoryUsage)
-		return ExitUsage
+func memorySpec() subVerbSpec {
+	return subVerbSpec{
+		name:       "memory",
+		valueFlags: memoryValueFlags,
+		commands: []command{
+			{name: "meditate", group: "AUDIT", summary: "report duplicate, stale and MEMORY.md overflow candidates", run: runMemoryMeditate},
+			{name: "stale", group: "AUDIT", summary: "report stale code and note citations against the code graph", run: runMemoryStale},
+			{name: "index", group: "INDEX", summary: "render or write the repo-sectioned MEMORY.md index", run: runMemoryIndex},
+			{name: "reindex", group: "INDEX", summary: "scan the notes directory and update memory.db and MEMORY.md", run: runMemoryReindex},
+			{name: "update", group: "INDEX", summary: "reindex, rewrite MEMORY.md and report stale citations", run: runMemoryUpdate},
+			{name: "recall", group: "NOTES", summary: "search and rank notes by lexical, code-link and scope signals", run: runMemoryRecall},
+			{name: "remember", group: "NOTES", summary: "save a note and reindex", run: runMemoryRemember},
+			{name: "search", group: "NOTES", summary: "ranked note search", run: runMemorySearch},
+		},
+		flags: []helpRow{
+			{"--bank", "memory bank directory"},
+			{"--db", "memory database path"},
+			{"--format", "output format: text or json"},
+		},
 	}
-	if sub == "help" {
-		paintUsage(streams.Out, printMemoryUsage)
-		return ExitOK
-	}
-	fn, ok := memorySubcommands[sub]
-	if !ok {
-		fmt.Fprintf(streams.Err, "claude-code memory: unknown subcommand %q\n\n", sub)
-		paintUsage(streams.Err, printMemoryUsage)
-		return ExitUsage
-	}
-	return fn(ctx, rest, streams)
 }
 
 func resolveBankPaths(bankFlag, dbFlag string) (string, string) {
@@ -100,7 +82,7 @@ func runMemoryReindex(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code memory reindex [--bank <dir>] [--db <path>] [--write-index] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code memory reindex [--bank <dir>] [--db <path>] [--write-index] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -176,12 +158,12 @@ type recallFlags struct {
 func runMemoryRecall(ctx context.Context, args []string, streams IO) int {
 	var rf recallFlags
 	fs := newRecallFlagSet(&rf)
-	pos, code := parseFlags(fs, args, streams, printMemoryRecallUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, "[query...]"))
 	if code != -1 {
 		return code
 	}
 	if (rf.format != "text" && rf.format != "json") || rf.limit < 0 || rf.maxBytes < 0 {
-		paintUsage(streams.Err, printMemoryRecallUsage)
+		paintUsage(streams.Err, subUsage(fs, "[query...]"))
 		return ExitUsage
 	}
 	store, err := openBank(ctx, rf.bankDir, rf.dbPath)
@@ -257,7 +239,7 @@ func runMemoryStale(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code memory stale [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code memory stale [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -317,7 +299,7 @@ func runMemoryIndex(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code memory index [--write] [--bank <dir>] [--db <path>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code memory index [--write] [--bank <dir>] [--db <path>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -369,27 +351,6 @@ func execMemoryIndex(
 	}
 	writeLine(streams.Out, bank.RenderIndex(idx, maxRows))
 	return ExitOK
-}
-
-func printMemoryUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code memory <subcommand> [flags] [args]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  reindex      scan notes directory and update memory.db + MEMORY.md")
-	fmt.Fprintln(w, "  recall       search and rank notes by lexical, code-link, and scope signals")
-	fmt.Fprintln(w, "  stale        report stale code and note citations against the code graph")
-	fmt.Fprintln(w, "  index        render or write the repo-sectioned MEMORY.md index")
-	fmt.Fprintln(w, "  search       ranked note search: search <query...> [--limit N]")
-	fmt.Fprintln(w, "  remember     save a note and reindex: remember <text|-> [--name N] [--type T]")
-	fmt.Fprintln(w, "  update       reindex, rewrite MEMORY.md and report stale citations")
-	fmt.Fprintln(w, "  meditate     report duplicate, stale and MEMORY.md overflow candidates [--dry-run]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Flags: [--bank <dir>] [--db <path>] [--format text|json]")
-}
-
-func printMemoryRecallUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code memory recall [query...] [--repo R] [--project P] [--path P]...")
-	fmt.Fprintln(w, "       [--limit N] [--max-bytes N] [--include-stale] [--format text|json]")
 }
 
 // bankFlags are the --bank, --db and --format flags every memory subcommand shares.

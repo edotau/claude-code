@@ -30,46 +30,34 @@ func NewDatabricksVerb() Verb {
 var dbxValueFlags = []string{"profile", "p", "format", "port", "vault", "config", "remote", "out", "auth"}
 
 func runDatabricks(ctx context.Context, args []string, streams IO) int {
-	spec := subVerbSpec{
-		name:       "databricks",
-		valueFlags: dbxValueFlags,
-		subs: map[string]subVerbHandler{
-			"profiles": runDbxProfiles,
-			"check":    runDbxCheck,
-			"login":    runDbxLogin,
-			"open-url": runDbxOpenURL,
-			"api":      runDbxAPI,
-			"token":    runDbxToken,
-			"export":   runDbxExport,
-			"import":   runDbxImport,
-		},
-		usage:    printDbxUsage,
-		fallback: runDbxLaunch,
-	}
+	spec := dbxSpec()
 	// A first word that is no subcommand is the model of a launch: `databricks claude-opus-5-5`.
 	sub, _, help := extractSubcommand(args, dbxValueFlags)
-	if sub != "" && sub != "help" && !help && spec.subs[sub] == nil {
+	if _, known := spec.find(sub); sub != "" && sub != "help" && !help && !known {
 		return runDbxLaunch(ctx, args, streams)
 	}
 	return dispatchSubVerb(ctx, args, streams, spec)
 }
 
-func printDbxUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code databricks [MODEL] [-p|--profile P] [--desktop] [--dry-run] [-- claude args]")
-	fmt.Fprintln(w, "       claude-code databricks <subcommand> [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Bare, or with a MODEL, launches Claude Code (or Claude Desktop with --desktop) on a Databricks profile.")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  profiles  list profiles from ~/.databrickscfg and the registry")
-	fmt.Fprintln(w, "  check     probe credentials and serving endpoints [--profile P | --all]")
-	fmt.Fprintln(w, "  login     sign in: user OAuth or SP check [--profile P] [--user]")
-	fmt.Fprintln(w, "            from a box with no browser: --no-browser | --paste | --remote HOST")
-	fmt.Fprintln(w, "  open-url  open an https sign-in URL in this machine's browser")
-	fmt.Fprintln(w, "  api       GET a workspace /api/ path as JSON: api /api/<path> [--profile P]")
-	fmt.Fprintln(w, "  token     fetch a token, print fingerprint and expiry [--auth K] [--copy]")
-	fmt.Fprintln(w, "  export    write known profiles as .databrickscfg text [--out FILE]")
-	fmt.Fprintln(w, "  import    add the profiles of a .databrickscfg file: import <file> [--apply]")
+func dbxSpec() subVerbSpec {
+	return subVerbSpec{
+		name:       "databricks",
+		synopsis:   []string{"[MODEL] [flags] [-- claude args]", "<subcommand> [flags]", "<subcommand> -h"},
+		valueFlags: dbxValueFlags,
+		commands: []command{
+			{name: "api", group: "WORKSPACE", args: "/api/<path>", summary: "GET a workspace /api/ path as JSON", run: runDbxAPI},
+			{name: "check", group: "AUTH", summary: "probe credentials and serving endpoints", run: runDbxCheck},
+			{name: "login", group: "AUTH", summary: "sign in: user OAuth or service-principal check", run: runDbxLogin},
+			{name: "open-url", group: "AUTH", args: "<url>", summary: "open an https sign-in URL in this machine's browser", run: runDbxOpenURL},
+			{name: "token", group: "AUTH", summary: "fetch a token, print its fingerprint and expiry", run: runDbxToken},
+			{name: "export", group: "PROFILES", summary: "write known profiles as .databrickscfg text", run: runDbxExport},
+			{name: "import", group: "PROFILES", args: "<file>", summary: "add the profiles of a .databrickscfg file", run: runDbxImport},
+			{name: "profiles", group: "PROFILES", summary: "list profiles from ~/.databrickscfg and the registry", run: runDbxProfiles},
+		},
+		flags:    launchFlagRows(true),
+		notes:    []string{"Bare, or with a MODEL, starts Claude Code on a Databricks profile."},
+		fallback: runDbxLaunch,
+	}
 }
 
 // dbxEnv is the vault (nil when unavailable and optional) and provider registry a subcommand needs.

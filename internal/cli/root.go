@@ -47,6 +47,7 @@ type Verb struct {
 	Name    string
 	Summary string
 	Run     func(ctx context.Context, args []string, io IO) int
+	spec    func() subVerbSpec // set by specVerb; agents lists such a verb one level down, as mode flags
 }
 
 // App holds the explicit top-level verb table.
@@ -165,7 +166,7 @@ func paintUsage(w io.Writer, usage func(io.Writer)) {
 	_, _ = io.WriteString(w, ansi.ThemeFor(w).Help(page.String())) // help output has no fallback channel
 }
 
-// menuItems orders the visible verbs by the menu catalog; hidden verbs (withHidden) are in neither list.
+// menuItems lists the visible verbs in catalog order, the owner's by-importance order; hidden verbs are left out.
 func (a *App) menuItems() []menu.Item {
 	seen := make(map[string]bool, len(a.verbs))
 	items := make([]menu.Item, 0, len(a.verbs))

@@ -34,35 +34,21 @@ var networkValueFlags = []string{
 }
 
 func runNetwork(ctx context.Context, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
-		name:       "network",
-		valueFlags: networkValueFlags,
-		subs: map[string]subVerbHandler{
-			"websearch": runNetworkSearch,
-			"search":    runNetworkSearch,
-			"research":  runNetworkResearch,
-			"fetch":     runNetworkFetch,
-			"browser":   runNetworkBrowser,
-		},
-		usage: printNetworkUsage,
-	})
+	return dispatchSubVerb(ctx, args, streams, networkSpec())
 }
 
-func printNetworkUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code network <subcommand> [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  websearch <query> [flags]     search the web (alias: search)")
-	fmt.Fprintln(w, "  research <query> [flags]      search + parallel fetch top pages")
-	fmt.Fprintln(w, "  fetch <url>                   fetch a page as plain text")
-	fmt.Fprintln(w, "  browser open <url> [--browser <path>]  open a URL in a browser")
-	fmt.Fprintln(w, "  browser status                list installed browsers")
-	fmt.Fprintln(w, "  browser probe [--port N]      check the local DevTools endpoint")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Search flags: [--max N] [--topic general|news] [--depth basic|advanced] [--answer]")
-	fmt.Fprintln(w, "              [--include-domain d1,d2] [--exclude-domain d1,d2] [--provider auto|tavily|brave]")
-	fmt.Fprintln(w, "Flags: [--format text|json]")
-	fmt.Fprintln(w, "Reads "+tavilyKeyName+" and "+braveKeyName+" from the environment, then the vault.")
+func networkSpec() subVerbSpec {
+	return subVerbSpec{
+		name:       "network",
+		valueFlags: networkValueFlags,
+		commands: []command{
+			{name: "browser", group: "PAGES", summary: "open a URL, list installed browsers, or probe DevTools", run: runNetworkBrowser},
+			{name: "fetch", group: "PAGES", args: "<url>", summary: "fetch a page as plain text", run: runNetworkFetch},
+			{name: "research", group: "SEARCH", args: "<query>", summary: "search, then fetch the top pages in parallel", run: runNetworkResearch},
+			{name: "websearch", group: "SEARCH", args: "<query>", summary: "search the web", run: runNetworkSearch, alias: "search"},
+		},
+		notes: []string{"Reads " + tavilyKeyName + " and " + braveKeyName + " from the environment, then the vault."},
+	}
 }
 
 // networkFlags builds a flag set carrying the --format flag every network subcommand shares.
@@ -142,7 +128,7 @@ func runNetworkSearch(ctx context.Context, args []string, streams IO) int {
 	excludeDom := fs.String("exclude-domain", "", "comma-separated domains to exclude")
 	answer := fs.Bool("answer", false, "request synthesized answer when provider supports it")
 	provider := fs.String("provider", "auto", "provider selection (auto|tavily|brave)")
-	pos, code := parseFlags(fs, args, streams, printNetworkUsage)
+	pos, code := parseFlags(fs, args, streams, networkSpec().usage("websearch"))
 	if code != -1 {
 		return code
 	}
@@ -185,7 +171,7 @@ func runNetworkResearch(ctx context.Context, args []string, streams IO) int {
 	excludeDom := fs.String("exclude-domain", "", "comma-separated domains to exclude")
 	answer := fs.Bool("answer", true, "request synthesized answer")
 	provider := fs.String("provider", "auto", "provider selection (auto|tavily|brave)")
-	pos, code := parseFlags(fs, args, streams, printNetworkUsage)
+	pos, code := parseFlags(fs, args, streams, networkSpec().usage("research"))
 	if code != -1 {
 		return code
 	}
@@ -249,7 +235,7 @@ func printSearchText(w io.Writer, resp web.SearchResponse) {
 
 func runNetworkFetch(ctx context.Context, args []string, streams IO) int {
 	fs, format := networkFlags("fetch")
-	pos, code := parseFlags(fs, args, streams, printNetworkUsage)
+	pos, code := parseFlags(fs, args, streams, networkSpec().usage("fetch"))
 	if code != -1 {
 		return code
 	}
@@ -257,7 +243,7 @@ func runNetworkFetch(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(streams.Err, "Usage: claude-code network fetch <url> [--format text|json]")
+		fmt.Fprintln(streams.Err, "usage: claude-code network fetch <url> [--format text|json]")
 		return ExitUsage
 	}
 	page, err := web.Fetch(ctx, nil, pos[0], 0)
@@ -278,34 +264,39 @@ func runNetworkFetch(ctx context.Context, args []string, streams IO) int {
 }
 
 func runNetworkBrowser(ctx context.Context, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+	return dispatchSubVerb(ctx, args, streams, browserSpec())
+}
+
+func browserSpec() subVerbSpec {
+	return subVerbSpec{
 		name:       "network browser",
+		modes:      true,
 		valueFlags: networkValueFlags,
-		subs: map[string]subVerbHandler{
-			"open":   runBrowserOpen,
-			"status": runBrowserStatus,
-			"probe":  runBrowserProbe,
+		commands: []command{
+			{name: "open", group: "ACTIONS", args: "<url>", summary: "open a URL in a browser", run: runBrowserOpen},
+			{name: "probe", group: "ACTIONS", summary: "check the local DevTools endpoint", run: runBrowserProbe},
+			{name: "status", group: "ACTIONS", summary: "list installed browsers; the default", run: runBrowserStatus},
 		},
-		usage: printNetworkUsage,
-	})
+		fallback: runBrowserStatus,
+	}
 }
 
 func runBrowserOpen(ctx context.Context, args []string, streams IO) int {
-	fs, format := networkFlags("browser open")
+	fs, format := networkFlags("browser --open")
 	path := fs.String("browser", "", "browser binary (default: the system browser)")
-	pos, code := parseFlags(fs, args, streams, printNetworkUsage)
+	pos, code := parseFlags(fs, args, streams, browserSpec().usage("open"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "network browser open", nil, *format); code != -1 {
+	if code := checkTextJSON(streams, "network browser --open", nil, *format); code != -1 {
 		return code
 	}
 	if len(pos) != 1 {
-		fmt.Fprintln(streams.Err, "Usage: claude-code network browser open <url> [--browser <path>]")
+		fmt.Fprintln(streams.Err, "usage: claude-code network browser --open <url> [--browser <path>]")
 		return ExitUsage
 	}
 	if err := browser.OpenURL(ctx, pos[0], *path); err != nil {
-		return failRuntime(streams, "network browser open", err)
+		return failRuntime(streams, "network browser --open", err)
 	}
 	if *format == "json" {
 		return writeJSONExit(streams, map[string]string{"opened": pos[0]})
@@ -315,12 +306,12 @@ func runBrowserOpen(ctx context.Context, args []string, streams IO) int {
 }
 
 func runBrowserStatus(ctx context.Context, args []string, streams IO) int {
-	fs, format := networkFlags("browser status")
-	pos, code := parseFlags(fs, args, streams, printNetworkUsage)
+	fs, format := networkFlags("browser --status")
+	pos, code := parseFlags(fs, args, streams, browserSpec().usage("status"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "network browser status", pos, *format); code != -1 {
+	if code := checkTextJSON(streams, "network browser --status", pos, *format); code != -1 {
 		return code
 	}
 	found := browser.Detect(ctx)
@@ -344,13 +335,13 @@ func runBrowserStatus(ctx context.Context, args []string, streams IO) int {
 }
 
 func runBrowserProbe(ctx context.Context, args []string, streams IO) int {
-	fs, format := networkFlags("browser probe")
+	fs, format := networkFlags("browser --probe")
 	port := fs.Int("port", browser.CDPPortFromEnv(), "DevTools port")
-	pos, code := parseFlags(fs, args, streams, printNetworkUsage)
+	pos, code := parseFlags(fs, args, streams, browserSpec().usage("probe"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "network browser probe", pos, *format); code != -1 {
+	if code := checkTextJSON(streams, "network browser --probe", pos, *format); code != -1 {
 		return code
 	}
 	version, ok := browser.ProbeCDP(ctx, *port)
@@ -363,7 +354,7 @@ func runBrowserProbe(ctx context.Context, args []string, streams IO) int {
 		fmt.Fprintf(streams.Out, "cdp up on 127.0.0.1:%d %s\n", *port, version.Browser)
 	}
 	if !ok {
-		return failRuntime(streams, "network browser probe",
+		return failRuntime(streams, "network browser --probe",
 			fmt.Errorf("no DevTools endpoint on 127.0.0.1:%d", *port))
 	}
 	return ExitOK

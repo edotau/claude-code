@@ -14,29 +14,18 @@ import (
 
 // NewPathsVerb returns the top-level "paths" verb.
 func NewPathsVerb() Verb {
-	return Verb{
-		Name:    "paths",
-		Summary: "resolve repository, plans, and drafts paths",
-		Run:     runPaths,
-	}
+	return specVerb("resolve repository, plans, and drafts paths", pathsSpec)
 }
 
-func runPaths(_ context.Context, args []string, streams IO) int {
-	sub, rest, help := extractSubcommand(args, []string{"plans-dir", "drafts-dir", "root", "format"})
-	if sub == "" {
-		if help {
-			paintUsage(streams.Out, printPathsUsage)
-			return ExitOK
-		}
-		paintUsage(streams.Err, printPathsUsage)
-		return ExitUsage
+func pathsSpec() subVerbSpec {
+	return subVerbSpec{
+		name:       "paths",
+		valueFlags: []string{"plans-dir", "drafts-dir", "root", "format"},
+		commands: []command{
+			{name: "plans", group: "PLANS", summary: "print resolved plans and drafts directories and their source",
+				run: func(_ context.Context, a []string, s IO) int { return runPathsPlans(a, s) }},
+		},
 	}
-	if sub != "plans" {
-		fmt.Fprintf(streams.Err, "claude-code paths: unknown subcommand %q\n\n", sub)
-		paintUsage(streams.Err, printPathsUsage)
-		return ExitUsage
-	}
-	return runPathsPlans(rest, streams)
 }
 
 func runPathsPlans(args []string, streams IO) int {
@@ -48,7 +37,7 @@ func runPathsPlans(args []string, streams IO) int {
 	fs.StringVar(&flagRoot, "root", "", "repository root directory")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
-	pos, code := parseFlags(fs, args, streams, printPathsPlansUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, ""))
 	if code != -1 {
 		return code
 	}
@@ -96,7 +85,7 @@ func parseFlags(fs *flag.FlagSet, args []string, streams IO, usage func(io.Write
 	reordered := reorderFlags(fs, args)
 	if err := fs.Parse(reordered); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			paintUsage(streams.Out, usage)
+			paintUsage(streams.Out, flagPage(fs, usage))
 			return nil, ExitOK
 		}
 		fmt.Fprintf(streams.Err, "claude-code %s: %v\n\n", fs.Name(), err)
@@ -104,15 +93,4 @@ func parseFlags(fs *flag.FlagSet, args []string, streams IO, usage func(io.Write
 		return nil, ExitUsage
 	}
 	return fs.Args(), -1
-}
-
-func printPathsUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code paths <subcommand> [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  plans        print resolved plans and drafts directories and their source")
-}
-
-func printPathsPlansUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]")
 }

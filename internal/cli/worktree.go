@@ -22,52 +22,25 @@ import (
 
 // NewWorktreeVerb returns the top-level "worktree" verb: lane create, status, commit, enqueue, land, remove, sweep.
 func NewWorktreeVerb() Verb {
-	return Verb{
-		Name:    "worktree",
-		Summary: "create, commit, land, and clean worktree lanes",
-		Run:     runWorktree,
-	}
+	return specVerb("create, commit, land, and clean worktree lanes", worktreeSpec)
 }
 
 var worktreeValueFlags = []string{"format", "base", "parent", "root", "lane", "m", "author", "target", "gate-cmd"}
 
-func runWorktree(ctx context.Context, args []string, streams IO) int {
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
+func worktreeSpec() subVerbSpec {
+	return subVerbSpec{
 		name:       "worktree",
 		valueFlags: worktreeValueFlags,
-		subs: map[string]subVerbHandler{
-			"create":  runWorktreeCreate,
-			"status":  runWorktreeStatus,
-			"commit":  runWorktreeCommit,
-			"enqueue": runWorktreeEnqueue,
-			"land":    runWorktreeLand,
-			"remove":  runWorktreeRemove,
-			"sweep":   runWorktreeSweep,
-			"list":    runWorktreeStatus,
-			"clean":   runWorktreeSweep,
+		commands: []command{
+			{name: "commit", group: "LANES", summary: "commit every change in the lane; AI-attribution footers are rejected", run: runWorktreeCommit},
+			{name: "create", group: "LANES", summary: "add a linked worktree on a new branch and record the lane", run: runWorktreeCreate},
+			{name: "remove", group: "LANES", summary: "delete the lane's worktree, branch and refs", run: runWorktreeRemove},
+			{name: "status", group: "LANES", summary: "list lanes with ahead, behind, dirty and queued state", run: runWorktreeStatus, alias: "list"},
+			{name: "sweep", group: "LANES", summary: "remove merged worktrees whose recorded owner process is dead", run: runWorktreeSweep, alias: "clean"},
+			{name: "enqueue", group: "TRAIN", summary: "queue the lane's branch tip on the merge train", run: runWorktreeEnqueue},
+			{name: "land", group: "TRAIN", summary: "queue a lane if given, then run the merge train", run: runWorktreeLand},
 		},
-		usage: printWorktreeUsage,
-	})
-}
-
-func printWorktreeUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code worktree <subcommand> [flags]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  create <lane> [--base REF] [--parent LANE]... [--root DIR] [--format text|json]")
-	fmt.Fprintln(w, "      add a linked worktree on a new branch and record the lane")
-	fmt.Fprintln(w, "  status [--lane NAME] [--format text|json]")
-	fmt.Fprintln(w, "      list lanes with ahead, behind, dirty and queued state (alias: list)")
-	fmt.Fprintln(w, "  commit <lane> -m MSG [--author \"Name <email>\"] [--format text|json]")
-	fmt.Fprintln(w, "      commit every change in the lane; AI-attribution footers are rejected")
-	fmt.Fprintln(w, "  enqueue <lane> [--target BRANCH] [--format text|json]")
-	fmt.Fprintln(w, "      queue the lane's branch tip on the merge train")
-	fmt.Fprintln(w, "  land [<lane>] [--target BRANCH] [--gate-cmd CMD] [--format text|json]")
-	fmt.Fprintln(w, "      queue <lane> if given, then run the merge train (default gate: go build and go vet)")
-	fmt.Fprintln(w, "  remove <lane> [--force]")
-	fmt.Fprintln(w, "      delete the lane's worktree, branch and refs; --force drops dirty or unmerged work")
-	fmt.Fprintln(w, "  sweep [--dry-run] [--format text|json]")
-	fmt.Fprintln(w, "      remove merged worktrees whose recorded owner process is dead (alias: clean)")
+	}
 }
 
 // worktreeArgs is the parsed shape every subcommand shares: positionals, the output format and the checkout.
@@ -79,18 +52,22 @@ type worktreeArgs struct {
 
 // parseWorktree parses fs (adding --format when withFormat), wants exactly n positionals unless n < 0; -1 means ok.
 func parseWorktree(fs *flag.FlagSet, args []string, streams IO, n int, withFormat bool) (worktreeArgs, int) {
+	positionals := "[<lane>]"
+	if n > 0 {
+		positionals = "<lane>"
+	}
 	fs.SetOutput(io.Discard)
 	parsed := worktreeArgs{format: "text"}
 	if withFormat {
 		fs.StringVar(&parsed.format, "format", "text", "output format (text|json)")
 	}
-	pos, code := parseFlags(fs, args, streams, printWorktreeUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, positionals))
 	if code != -1 {
 		return parsed, code
 	}
 	if n >= 0 && len(pos) != n {
 		fmt.Fprintf(streams.Err, "claude-code %s: want %d argument(s), got %q\n\n", fs.Name(), n, pos)
-		paintUsage(streams.Err, printWorktreeUsage)
+		paintUsage(streams.Err, subUsage(fs, positionals))
 		return parsed, ExitUsage
 	}
 	if code := checkTextJSON(streams, fs.Name(), nil, parsed.format); code != -1 {
@@ -266,7 +243,7 @@ func runWorktreeLand(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(parsed.pos) > 1 {
-		paintUsage(streams.Err, printWorktreeUsage)
+		paintUsage(streams.Err, subUsage(fs, "[<lane>]"))
 		return ExitUsage
 	}
 	opts := train.Options{Repo: parsed.repo, Target: strings.TrimPrefix(*target, "refs/heads/"), Gate: *gateCmd}

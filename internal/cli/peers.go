@@ -25,10 +25,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-const devicesConnectLine = "claude-code remote devices connect <name> <host|pairing-link> [--port N] [--approve] [--name D]"
+const devicesConnectLine = "claude-code remote devices --connect <name> <host|pairing-link> [--port N] [--approve] [--name D]"
 
 func runDevicesConnect(ctx context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("remote devices connect", flag.ContinueOnError)
+	fs := flag.NewFlagSet("remote devices --connect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	port := fs.Int("port", server.DefaultPort, "the host's devices port")
 	approve := fs.Bool("approve", false, "ask the host for an always-level approval")
@@ -43,21 +43,21 @@ func runDevicesConnect(ctx context.Context, args []string, streams IO) int {
 	}
 	base, pairCode, err := peerTarget(ctx, pos[1], *port)
 	if err != nil {
-		return failRuntime(streams, "remote devices connect", err)
+		return failRuntime(streams, "remote devices --connect", err)
 	}
 	peer := devices.Peer{Name: pos[0], URL: base}
 	token, note, err := peerCredential(ctx, client.New(base, ""), pairCode, *approve, *device)
 	if err != nil {
-		return failRuntime(streams, "remote devices connect", err)
+		return failRuntime(streams, "remote devices --connect", err)
 	}
 	if token != "" {
 		if err := storePeerToken(ctx, peer.Name, token); err != nil {
-			return failRuntime(streams, "remote devices connect", err)
+			return failRuntime(streams, "remote devices --connect", err)
 		}
 		peer.HasToken = true
 	}
 	if err := devices.SavePeer(paths.StateDir(), peer); err != nil {
-		return failRuntime(streams, "remote devices connect", err)
+		return failRuntime(streams, "remote devices --connect", err)
 	}
 	fmt.Fprintf(streams.Out, "peer %s -> %s: %s\n", peer.Name, peer.URL, note)
 	return ExitOK
@@ -77,7 +77,7 @@ func peerCredential(ctx context.Context, c *client.Client, pairCode string, appr
 		if err != nil {
 			return "", "", err
 		}
-		return ticket.Token, "on the host run: claude-code remote devices approve " + ticket.ID, nil
+		return ticket.Token, "on the host run: claude-code remote devices --approve " + ticket.ID, nil
 	}
 	st, err := c.Status(ctx)
 	if err != nil {
@@ -123,25 +123,25 @@ func defaultDeviceName() string {
 }
 
 func runDevicesPeers(_ context.Context, args []string, streams IO) int {
-	fs := flag.NewFlagSet("remote devices peers", flag.ContinueOnError)
+	fs := flag.NewFlagSet("remote devices --peers", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
-	pos, code := parseFlags(fs, args, streams, printDevicesUsage)
+	pos, code := parseFlags(fs, args, streams, devicesSpec().usage("peers"))
 	if code != -1 {
 		return code
 	}
-	if code := checkTextJSON(streams, "remote devices peers", pos, *format); code != -1 {
+	if code := checkTextJSON(streams, "remote devices --peers", pos, *format); code != -1 {
 		return code
 	}
 	peers, err := devices.LoadPeers(paths.StateDir())
 	if err != nil {
-		return failRuntime(streams, "remote devices peers", err)
+		return failRuntime(streams, "remote devices --peers", err)
 	}
 	if *format == "json" {
 		return writeJSONExit(streams, peers)
 	}
 	if len(peers) == 0 {
-		fmt.Fprintln(streams.Out, "no peers (run 'claude-code remote devices connect <name> <host>')")
+		fmt.Fprintln(streams.Out, "no peers (run 'claude-code remote devices --connect <name> <host>')")
 	}
 	for _, p := range peers {
 		fmt.Fprintf(streams.Out, "%-20s %-28s token=%t\n", p.Name, p.URL, p.HasToken)

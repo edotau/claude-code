@@ -84,8 +84,8 @@ in `internal/assets/providers/defaults.json` points at `http://127.0.0.1:{port}/
    row with the same ID. Write every field:
 
    ```sh
-   claude-code vault overlay get providers   # merge with anything already there
-   claude-code vault overlay set providers '{"schema":1,"providers":{"magnitude":{"name":"Magnitude",
+   claude-code vault overlay --get providers   # merge with anything already there
+   claude-code vault overlay --set providers '{"schema":1,"providers":{"magnitude":{"name":"Magnitude",
      "wire":"openai","surface":"direct","base_url":"http://127.0.0.1:10100/inference/v1",
      "auth":"none","billing":"free","last_resort":true}}}'
    ```

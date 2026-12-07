@@ -33,12 +33,12 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 	verbose := fs.Bool("verbose", false, "expand passing scenario stage trees")
 	workdir := fs.String("workdir", "", "working directory (default: repo root)")
 	format := fs.String("format", "tree", "output format (tree|text|json|md)")
-	pos, code := parseFlags(fs, args, streams, printWorkflowUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<skill|all>"))
 	if code != -1 {
 		return code
 	}
 	if len(pos) != 1 || !validEvalFormat(*format) || (*compare != "last" && *compare != "none") {
-		fmt.Fprintln(streams.Err, "Usage: claude-code workflow eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
+		fmt.Fprintln(streams.Err, "usage: claude-code workflow eval <skill|all> [--mode replay|live|all] [--compare last|none] [--format tree|text|json|md]")
 		return ExitUsage
 	}
 	docs, err := resolveEvalDocs(pos[0])

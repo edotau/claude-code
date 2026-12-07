@@ -109,9 +109,9 @@ func (a *App) candidates(ctx context.Context, prev []string, cur string) []strin
 	var pool []string
 	switch {
 	case len(prev) == 0:
-		pool = append(a.verbNames(), "help", "menu", "version")
+		pool = append(a.verbPool(cur), "help", "menu", "version")
 	case prev[0] == "help" && len(prev) == 1:
-		pool = a.verbNames()
+		pool = a.verbPool(cur)
 	default:
 		pool = a.helpCandidates(ctx, prev, strings.HasPrefix(cur, "-"))
 	}
@@ -125,10 +125,19 @@ func (a *App) candidates(ctx context.Context, prev []string, cur string) []strin
 	return slices.Compact(out)
 }
 
-func (a *App) verbNames() []string {
-	names := make([]string, 0, len(a.verbs)+3)
+// verbPool is the menu verbs, plus the hidden ones once a prefix is typed, so `ag<TAB>` finds agents, not files.
+func (a *App) verbPool(cur string) []string {
+	names := make([]string, 0, len(a.byName)+3)
 	for _, v := range a.verbs {
 		names = append(names, v.Name)
+	}
+	if cur == "" {
+		return names
+	}
+	for name := range a.byName {
+		if !strings.HasPrefix(name, "__") {
+			names = append(names, name)
+		}
 	}
 	return names
 }

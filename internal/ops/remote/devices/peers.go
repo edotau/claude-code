@@ -58,7 +58,7 @@ func FindPeer(stateDir, name string) (Peer, error) {
 			return p, nil
 		}
 	}
-	return Peer{}, fmt.Errorf("no peer %q (run claude-code remote devices connect %s)", name, name)
+	return Peer{}, fmt.Errorf("no peer %q (run claude-code remote devices --connect %s)", name, name)
 }
 
 // SavePeer adds or replaces one record by name.

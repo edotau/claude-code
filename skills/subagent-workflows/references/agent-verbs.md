@@ -91,7 +91,7 @@ Check `claude-code <verb> <subcommand> -h` for exact arguments; the commands bel
 | `memory recall <terms> [--path P] [--max-bytes N]` | Rank memory notes for a brief's context within a byte budget. |
 | `plan ready\|tick\|lint` | Ready wave tasks, tick progress/commit/strike, lint naming and index. |
 | `review run\|settle\|diff\|simplify` | Single-pass static+LLM review, finding settlement, diff shards, static checks. |
-| `remote devices serve\|list\|revoke\|approve\|connect\|peers` | Pair and manage remote hosts reachable via `agents ... --peer <name>`. |
+| `remote devices --serve\|--list\|--revoke\|--approve\|--connect\|--peers` | Pair and manage remote hosts reachable via `agents ... --peer <name>`. |
 
 ## Headless `dispatch` flags
 

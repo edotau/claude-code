@@ -16,37 +16,19 @@ import (
 
 // NewIndexVerb returns the top-level "index" verb backed by internal/tools/instruction.
 func NewIndexVerb() Verb {
-	return Verb{
-		Name:    "index",
-		Summary: "build and search the section-level instruction index",
-		Run:     runIndex,
-	}
+	return specVerb("build and search the section-level instruction index", indexSpec)
 }
 
 var indexValueFlags = []string{"root", "db", "manifest", "format", "path", "command", "max-bytes"}
 
-func runIndex(ctx context.Context, args []string, streams IO) int {
-	sub, rest, help := extractSubcommand(args, indexValueFlags)
-	if sub == "" {
-		if help {
-			paintUsage(streams.Out, printIndexUsage)
-			return ExitOK
-		}
-		paintUsage(streams.Err, printIndexUsage)
-		return ExitUsage
-	}
-	switch sub {
-	case "help":
-		paintUsage(streams.Out, printIndexUsage)
-		return ExitOK
-	case "build":
-		return runIndexBuild(ctx, rest, streams)
-	case "search":
-		return runIndexSearch(ctx, rest, streams)
-	default:
-		fmt.Fprintf(streams.Err, "claude-code index: unknown subcommand %q\n\n", sub)
-		paintUsage(streams.Err, printIndexUsage)
-		return ExitUsage
+func indexSpec() subVerbSpec {
+	return subVerbSpec{
+		name:       "index",
+		valueFlags: indexValueFlags,
+		commands: []command{
+			{name: "build", group: "INDEX", summary: "parse and index CLAUDE.md, rules/*.md and skills/*/SKILL.md", run: runIndexBuild},
+			{name: "search", group: "INDEX", summary: "select and rank instruction sections within a byte budget", run: runIndexSearch},
+		},
 	}
 }
 
@@ -94,7 +76,7 @@ func runIndexBuild(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
 
 	pos, code := parseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "Usage: claude-code index build [--root <dir>] [--db <path>] [--manifest <path>] [--format text|json]")
+		fmt.Fprintln(w, "usage: claude-code index build [--root <dir>] [--db <path>] [--manifest <path>] [--format text|json]")
 	})
 	if code != -1 {
 		return code
@@ -158,12 +140,12 @@ type indexSearchFlags struct {
 func runIndexSearch(ctx context.Context, args []string, streams IO) int {
 	var sf indexSearchFlags
 	fs := newIndexSearchFlagSet(&sf)
-	pos, code := parseFlags(fs, args, streams, printIndexSearchUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<query...>"))
 	if code != -1 {
 		return code
 	}
 	if (sf.format != "text" && sf.format != "json") || sf.maxBytes < 0 {
-		paintUsage(streams.Err, printIndexSearchUsage)
+		paintUsage(streams.Err, subUsage(fs, "<query...>"))
 		return ExitUsage
 	}
 	if len(pos) == 0 && len(sf.paths) == 0 && sf.command == "" {
@@ -257,17 +239,4 @@ func formatIndexSearchText(w io.Writer, res instruction.Result) {
 		line := fmt.Sprintf("  %d. [%.2f] %s (%s)%s", h.Rank, h.Score, h.Section.ID, h.Reason, cut)
 		fmt.Fprintln(w, truncate80(line, 80))
 	}
-}
-
-func printIndexUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code index <subcommand> [flags] [args]")
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Subcommands:")
-	fmt.Fprintln(w, "  build        parse and index CLAUDE.md, rules/*.md, and skills/*/SKILL.md")
-	fmt.Fprintln(w, "  search       select and rank instruction sections within a byte budget")
-}
-
-func printIndexSearchUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code index search <query...> [--path <file>] [--command <cmd>]")
-	fmt.Fprintln(w, "       [--max-bytes N] [--root <dir>] [--db <path>] [--manifest <path>] [--format text|json]")
 }

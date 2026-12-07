@@ -51,26 +51,21 @@ var gatewayValueFlags = []string{
 }
 
 func runGateway(ctx context.Context, proxy ProxyController, args []string, streams IO) int {
-	sub, rest, help := extractSubcommand(args, gatewayValueFlags)
-	if sub == "" {
-		if help {
-			paintUsage(streams.Out, printGatewayUsage)
-			return ExitOK
-		}
-		return runGatewayDefault(ctx, proxy, rest, streams)
-	}
-	switch sub {
-	case "help":
-		paintUsage(streams.Out, printGatewayUsage)
-		return ExitOK
-	case "resolve":
-		return runGatewayResolve(ctx, rest, streams)
-	case "proxy":
-		return runGatewayProxy(ctx, proxy, rest, streams)
-	default:
-		fmt.Fprintf(streams.Err, "claude-code gateway: unknown subcommand %q\n\n", sub)
-		paintUsage(streams.Err, printGatewayUsage)
-		return ExitUsage
+	return dispatchSubVerb(ctx, args, streams, gatewaySpec(proxy))
+}
+
+func gatewaySpec(proxy ProxyController) subVerbSpec {
+	return subVerbSpec{
+		name:       "gateway",
+		synopsis:   []string{"[flags]", "<subcommand> [flags]", "<subcommand> -h"},
+		valueFlags: gatewayValueFlags,
+		commands: []command{
+			{name: "proxy", group: "PROXY", summary: "serve, stop, restart or report the loopback model proxy", run: func(ctx context.Context, a []string, s IO) int { return runGatewayProxy(ctx, proxy, a, s) }},
+			{name: "resolve", group: "ROUTES", args: "<agent>", summary: "resolve an explainable route plan for an agent", run: runGatewayResolve},
+		},
+		notes:    []string{"Bare, resolves the route for --agent, then prints the proxy status."},
+		fallback: func(ctx context.Context, a []string, s IO) int { return runGatewayDefault(ctx, proxy, a, s) },
+		bare:     true,
 	}
 }
 
@@ -93,12 +88,12 @@ type resolveFlags struct {
 func runGatewayResolve(ctx context.Context, args []string, streams IO) int {
 	var rf resolveFlags
 	fs := newResolveFlagSet("gateway resolve", &rf)
-	pos, code := parseFlags(fs, args, streams, printGatewayResolveUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, "<agent>"))
 	if code != -1 {
 		return code
 	}
 	if len(pos) != 1 || (rf.format != "text" && rf.format != "json") {
-		paintUsage(streams.Err, printGatewayResolveUsage)
+		paintUsage(streams.Err, subUsage(fs, "<agent>"))
 		return ExitUsage
 	}
 	plan, planErr := planOrWiden(ctx, route.AgentID(pos[0]), rf)
@@ -116,7 +111,7 @@ func runGatewayDefault(ctx context.Context, proxy ProxyController, args []string
 	var rf resolveFlags
 	fs := newResolveFlagSet("gateway", &rf)
 	agent := fs.String("agent", string(route.AgentClaude), "agent whose route is resolved")
-	pos, code := parseFlags(fs, args, streams, printGatewayUsage)
+	pos, code := parseFlags(fs, args, streams, gatewaySpec(proxy).withFlags(fs).help)
 	if code != -1 {
 		return code
 	}
@@ -627,12 +622,12 @@ func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, 
 	fs.StringVar(&profile, "profile", "", "scope --client-token to this profile")
 	fs.BoolVar(&secret, "secret", false, "print the raw token (with --client-token)")
 
-	pos, code := parseFlags(fs, args, streams, printGatewayProxyUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, ""))
 	if code != -1 {
 		return code
 	}
 	if len(pos) > 0 || countTrue(serve, status, stop, restart, clientToken != "") > 1 || (ifChanged && !restart) {
-		paintUsage(streams.Err, printGatewayProxyUsage)
+		paintUsage(streams.Err, subUsage(fs, ""))
 		return ExitUsage
 	}
 	if clientToken != "" {
@@ -681,35 +676,4 @@ func countTrue(vals ...bool) int {
 		}
 	}
 	return n
-}
-
-func printGatewayUsage(w io.Writer) {
-	writeVerbHelp(w, "claude-code gateway", []string{
-		"[--agent A] [--model M] [--profile P] [--provider P]",
-		"resolve <agent> [flags]",
-		"proxy --status|--serve|--stop|--restart [flags]",
-	}, []helpSection{
-		{"Subcommands", []helpRow{
-			{"(none)", "resolve the route for --agent (default claude), then proxy status"},
-			{"resolve", "resolve an explainable RoutePlan for an agent"},
-			{"proxy", "manage the loopback model proxy daemon"},
-		}},
-		{"Flags", []helpRow{
-			{"--agent", "agent to route (claude|codex|gemini|copilot|opencode)"},
-			{"--model", "plain model ID or alias"},
-			{"--profile", "target profile ID"},
-			{"--provider", "target provider ID"},
-			{"--format", "output format: text or json"},
-		}},
-	}, []string{"Run 'claude-code gateway <subcommand> -h' for subcommand flags."})
-}
-
-func printGatewayResolveUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M]")
-	fmt.Fprintln(w, "       [--runner R] [--tier T] [--effort E] [--fallback F] [--task \"...\"] [--format text|json]")
-}
-
-func printGatewayProxyUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: claude-code gateway proxy [--serve] [--addr 127.0.0.1:18765] [--status] [--stop] [--restart] [--if-changed]")
-	fmt.Fprintln(w, "       claude-code gateway proxy --client-token NAME [--profile P] [--secret]")
 }

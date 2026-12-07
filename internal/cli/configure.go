@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/cli/menu"
-	"github.com/edotau/claude-code/internal/cli/tui"
 	"github.com/edotau/claude-code/internal/ops/configure"
 	"github.com/edotau/claude-code/internal/ops/desktop"
 	"github.com/edotau/claude-code/internal/ops/vscode"
@@ -36,86 +35,56 @@ func NewConfigureVerb() Verb {
 
 var configureValueFlags = []string{"path", "out", "format", "picker-key", "vault", "dir", "agent", "profile", "root"}
 
-// configurePage is one guided page: its menu group, argument synopsis, summary and handler.
-type configurePage struct {
-	group, name, args, summary string
-	run                        subVerbHandler
-}
-
-const (
-	groupProfiles   = "PROFILES & ROUTING"
-	groupAppearance = "APPEARANCE & EDITORS"
-	groupSettings   = "SETTINGS & BACKUPS"
-)
-
-// configurePages is a function, not a variable: the handlers print usage, which reads this list.
-func configurePages() []configurePage {
-	return []configurePage{
-		{groupProfiles, "provider", "[--all] [<profile>] [<name> provider=<p> k=v...] [--check]",
-			"list or edit provider and profile rows", runConfigureProvider},
-		{groupProfiles, "agents", "[<agent> k=v...] [--agent <name|all>] [--dry-run]",
-			"show or set per-agent routing and model pins", runConfigureAgents},
-		{groupProfiles, "models", "", "list pinned models and the model catalog", runConfigureModels},
-		{groupProfiles, "routing", "[<key>=<value>...] [--dry-run]",
-			"show or set routing pool, pins and tiers", runConfigureRouting},
-		{groupProfiles, "databricks", "[--all]", "Databricks profiles and sign-in state", runConfigureDatabricks},
-		{groupAppearance, "theme", "[apply|revert] [--dry-run] [--dir D]",
-			"plan, apply or revert theme files", runConfigureTheme},
-		{groupAppearance, "vscode", "[--picker-key K [--apply]]",
-			"locate VS Code settings; plan or write the picker", runConfigureVSCode},
-		{groupAppearance, "desktop", "", "list Claude Desktop MCP servers, or configure/revert its gateway profile", runConfigureDesktop},
-		{groupSettings, "fmt", "[--check] [--path F] [--out F]",
-			"reformat settings.json (whitespace only)", runConfigureFmt},
-		{groupSettings, "history", "[snapshot|log|diff] [--path F]",
-			"save, list or diff settings snapshots", runConfigureHistory},
-		{groupSettings, "backup", "[--path F]", "snapshot settings.json into the vault", runConfigureBackup},
-		{groupSettings, "restore", "[<id>] [--path F] [--out F]", "list snapshots, or restore one", runConfigureRestore},
-		{groupSettings, "revert", "[--dry-run]",
-			"undo the latest theme/editor apply, else restore a snapshot", runConfigureRevert},
-		{groupSettings, "show", "", "list stored vault overlays and their sizes", runConfigureShow},
-		{groupSettings, "remote", "", "tailnet machines and ssh reachability (read-only)", runConfigureRemote},
+// configureSpec is a function, not a variable: the handlers print usage, which reads this list.
+func configureSpec() subVerbSpec {
+	return subVerbSpec{
+		name:       "configure",
+		synopsis:   []string{"[<page>] [flags]", "<page> -h"},
+		valueFlags: configureValueFlags,
+		commands: []command{
+			{name: "desktop", group: "EDITORS", summary: "list Claude Desktop MCP servers, or set its gateway profile", run: runConfigureDesktop},
+			{name: "theme", group: "EDITORS", summary: "plan, apply or revert theme files", run: runConfigureTheme},
+			{name: "vscode", group: "EDITORS", summary: "locate VS Code settings; plan or write the picker", run: runConfigureVSCode},
+			{name: "agents", group: "ROUTING", args: "[<agent> k=v...]", summary: "show or set per-agent routing and model pins", run: runConfigureAgents},
+			{name: "databricks", group: "ROUTING", summary: "Databricks profiles and sign-in state", run: runConfigureDatabricks},
+			{name: "models", group: "ROUTING", summary: "list pinned models and the model catalog", run: runConfigureModels},
+			{name: "provider", group: "ROUTING", args: "[<profile>] [<name> provider=<p> k=v...]", summary: "list or edit provider and profile rows", run: runConfigureProvider},
+			{name: "remote", group: "ROUTING", summary: "tailnet machines and ssh reachability (read-only)", run: runConfigureRemote},
+			{name: "routing", group: "ROUTING", args: "[<key>=<value>...]", summary: "show or set routing pool, pins and tiers", run: runConfigureRouting},
+			{name: "backup", group: "SETTINGS", summary: "snapshot settings.json into the vault", run: runConfigureBackup},
+			{name: "fmt", group: "SETTINGS", summary: "reformat settings.json (whitespace only)", run: runConfigureFmt},
+			{name: "history", group: "SETTINGS", summary: "save, list or diff settings snapshots", run: runConfigureHistory},
+			{name: "restore", group: "SETTINGS", args: "[<id>]", summary: "list snapshots, or restore one", run: runConfigureRestore},
+			{name: "revert", group: "SETTINGS", summary: "undo the latest theme/editor apply, else restore a snapshot", run: runConfigureRevert},
+			{name: "show", group: "SETTINGS", summary: "list stored vault overlays and their sizes", run: runConfigureShow},
+		},
+		notes:    []string{"Bare on a terminal opens the guided page menu."},
+		fallback: runConfigureGuided,
 	}
 }
 
 func runConfigure(ctx context.Context, args []string, streams IO) int {
-	pages := configurePages()
-	subs := make(map[string]subVerbHandler, len(pages))
-	for _, p := range pages {
-		subs[p.name] = p.run
-	}
-	return dispatchSubVerb(ctx, args, streams, subVerbSpec{
-		name:       "configure",
-		valueFlags: configureValueFlags,
-		subs:       subs,
-		fallback:   runConfigureGuided,
-		usage:      printConfigureUsage,
-	})
+	return dispatchSubVerb(ctx, args, streams, configureSpec())
 }
 
 // runConfigureGuided opens the page menu on a terminal; without one (or with stray flags) it prints the help.
 func runConfigureGuided(ctx context.Context, args []string, streams IO) int {
 	if len(args) > 0 || !ansi.IsTTY(streams.Out) {
-		paintUsage(streams.Out, printConfigureUsage)
+		paintUsage(streams.Out, configureSpec().help)
 		return ExitOK
 	}
-	pages := configurePages()
-	items := make([]menu.Item, 0, len(pages))
-	for _, p := range pages {
-		items = append(items, menu.Item{Group: p.group, Command: p.name, Summary: p.summary})
-	}
-	chosen, err := menu.Choose(streams.In, streams.Out, "Configure", items)
+	spec := configureSpec()
+	chosen, err := menu.Choose(streams.In, streams.Out, "Configure", sortItems(spec.items()))
 	if errors.Is(err, menu.ErrNoInput) {
-		paintUsage(streams.Out, printConfigureUsage)
+		paintUsage(streams.Out, configureSpec().help)
 		return ExitOK
 	}
 	if err != nil {
 		return failRuntime(streams, "configure", err)
 	}
 	fmt.Fprintln(streams.Out)
-	for _, p := range pages {
-		if p.name == chosen.Command {
-			return p.run(ctx, guidedArgs(p.name), streams)
-		}
+	if run, ok := spec.find(chosen.Command); ok {
+		return run(ctx, guidedArgs(chosen.Command), streams)
 	}
 	return ExitOK
 }
@@ -126,25 +95,6 @@ func guidedArgs(page string) []string {
 		return []string{"--dry-run"}
 	}
 	return nil
-}
-
-// printConfigureUsage renders the grouped help; every line stays within 80 columns before colour is added.
-func printConfigureUsage(w io.Writer) {
-	theme := tui.NewScreen(w).Theme()
-	fmt.Fprintf(w, "%s %s %s\n", theme.Bold("usage:"), theme.Cyan("claude-code configure"), "[<page>] [flags]")
-	fmt.Fprintf(w, "       %s  %s\n", theme.Cyan("claude-code configure"), theme.Dim("guided menu on a terminal"))
-	group := ""
-	for _, p := range configurePages() {
-		if p.group != group {
-			group = p.group
-			fmt.Fprintf(w, "\n%s\n", theme.Heading(group))
-		}
-		fmt.Fprintf(w, "  %s  %s\n", theme.Cyan(fmt.Sprintf("%-10s", p.name)), truncate80(p.summary, 66))
-		if p.args != "" {
-			fmt.Fprintf(w, "              %s\n", theme.Dim(truncate80(p.args, 66)))
-		}
-	}
-	fmt.Fprintf(w, "\n%s %s\n", theme.Bold("flags:"), "[--format text|json] on every page; -h prints this help")
 }
 
 // configureArgs holds the flags the configure subcommands share.
@@ -159,6 +109,8 @@ type configureArgs struct {
 	check     bool
 	dryRun    bool
 	models    bool
+	snapshot  bool
+	diff      bool
 }
 
 // parseConfigure parses the shared flags; code is -1 when the caller should continue.
@@ -177,7 +129,9 @@ func parseConfigure(name string, args []string, streams IO) (configureArgs, []st
 	fs.BoolVar(&a.check, "check", false, "verify without writing")
 	fs.BoolVar(&a.dryRun, "dry-run", false, "preview without writing")
 	fs.BoolVar(&a.models, "models", false, "print Databricks VS Code chat models JSON")
-	pos, code := parseFlags(fs, args, streams, printConfigureUsage)
+	fs.BoolVar(&a.snapshot, "snapshot", false, "history: save a settings snapshot")
+	fs.BoolVar(&a.diff, "diff", false, "history: diff settings.json against the latest snapshot")
+	pos, code := parseFlags(fs, args, streams, configureSpec().usage(name))
 	if code != -1 {
 		return a, nil, code
 	}
@@ -321,7 +275,7 @@ func runConfigureRestore(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	if len(pos) > 1 {
-		paintUsage(streams.Err, printConfigureUsage)
+		paintUsage(streams.Err, configureSpec().help)
 		return ExitUsage
 	}
 	if len(pos) == 0 {
@@ -340,8 +294,13 @@ func runConfigureHistory(ctx context.Context, args []string, streams IO) int {
 		return code
 	}
 	action := "log"
-	if len(pos) == 1 {
+	switch {
+	case len(pos) == 1: // the pre-flag spelling: history snapshot|log|diff
 		action = pos[0]
+	case a.snapshot:
+		action = "snapshot"
+	case a.diff:
+		action = "diff"
 	}
 	switch {
 	case len(pos) > 1:
@@ -354,7 +313,7 @@ func runConfigureHistory(ctx context.Context, args []string, streams IO) int {
 			func(store *vault.Store) (historyDiff, error) { return diffLatestSnapshot(store, a.path) },
 			formatHistoryDiff)
 	}
-	fmt.Fprintln(streams.Err, "Usage: claude-code configure history [snapshot|log|diff] [--path F] [--format text|json]")
+	fmt.Fprintln(streams.Err, "usage: claude-code configure history [--snapshot|--diff] [--path F] [--format text|json]")
 	return ExitUsage
 }
 
@@ -395,7 +354,7 @@ func diffLatestSnapshot(store *vault.Store, path string) (historyDiff, error) {
 		return historyDiff{}, err
 	}
 	if len(ids) == 0 {
-		return historyDiff{}, errors.New("no settings snapshots (run 'claude-code configure history snapshot')")
+		return historyDiff{}, errors.New("no settings snapshots (run 'claude-code configure history --snapshot')")
 	}
 	latest := ids[len(ids)-1]
 	before, err := store.GetSettingsBackup(latest)
@@ -651,7 +610,7 @@ func runConfigureVSCode(ctx context.Context, args []string, streams IO) int {
 		return runConfigureVSCodeModels(ctx, streams)
 	}
 	if len(pos) > 0 || (a.apply && a.pickerKey == "") {
-		fmt.Fprintln(streams.Err, "Usage: claude-code configure vscode [--models | --picker-key K [--apply]] [--format text|json]")
+		fmt.Fprintln(streams.Err, "usage: claude-code configure vscode [--models | --picker-key K [--apply]] [--format text|json]")
 		return ExitUsage
 	}
 	targets, err := vscodeTargets(ctx, a)
@@ -851,7 +810,8 @@ func runConfigureTheme(ctx context.Context, args []string, streams IO) int {
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
 	fs.BoolVar(&a.dryRun, "dry-run", false, "plan edits without writing files")
 	fs.BoolVar(&a.apply, "apply", false, "write planned theme edits")
-	pos, code := parseFlags(fs, args, streams, printConfigureUsage)
+	revert := fs.Bool("revert", false, "undo the latest theme apply")
+	pos, code := parseFlags(fs, args, streams, configureSpec().usage("theme"))
 	if code != -1 {
 		return code
 	}
@@ -864,7 +824,7 @@ func runConfigureTheme(ctx context.Context, args []string, streams IO) int {
 		fmt.Fprintf(streams.Err, "claude-code configure theme: invalid --format %q (want text|json)\n", a.format)
 		return ExitUsage
 	}
-	if action == "revert" {
+	if *revert || action == "revert" {
 		return revertThemeApply(ctx, streams, a)
 	}
 	write := (a.apply || action == "apply") && !a.dryRun
@@ -875,7 +835,7 @@ func revertThemeApply(ctx context.Context, streams IO, a configureArgs) int {
 	return withVault(ctx, streams, a, func(store *vault.Store) (revertReport, error) {
 		report, found, err := revertApplied(store, []string{revertTheme}, a.dryRun)
 		if err == nil && !found {
-			err = errors.New("no theme backup to revert (run 'claude-code configure theme apply')")
+			err = errors.New("no theme backup to revert (run 'claude-code configure theme --apply')")
 		}
 		return report, err
 	}, formatRevertText)

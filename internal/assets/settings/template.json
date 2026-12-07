@@ -7,7 +7,12 @@
     "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "80",
     "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
     "CLAUDE_CODE_SCROLL_SPEED": "2",
-    "RTK_SUPPRESS_HOOK_WARNING": "1"
+    "RTK_SUPPRESS_HOOK_WARNING": "1",
+    "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
+    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "72",
+    "CLAUDE_CODE_NO_FLICKER": "1",
+    "ENABLE_PROMPT_CACHING_1H": "1",
+    "ENABLE_TOOL_SEARCH": "1"
   },
   "attribution": {
     "commit": "",
@@ -23,6 +28,8 @@
       "Bash(gofmt -l *)",
       "Bash(make *)",
       "Bash(rtk *)",
+      "Bash(scp *)",
+      "Bash(ssh *)",
       "Edit",
       "Read",
       "WebFetch",
@@ -54,5 +61,36 @@
   "skipWorkflowUsageWarning": true,
   "useAutoModeDuringPlan": true,
   "outputStyle": "Concise",
-  "tui": "fullscreen"
+  "tui": "fullscreen",
+  "disableClaudeAiConnectors": true,
+  "enabledPlugins": {
+    "gopls-lsp@claude-plugins-official": true
+  },
+  "spinnerTipsEnabled": false,
+  "modelSettings": {
+    "claude-opus-5-5": {
+      "autoCompactWindow": 1000000
+    },
+    "claude-fable-5-2": {
+      "effortLevel": "high",
+      "autoCompactWindow": 1000000
+    },
+    "claude-sonnet-5-5": {
+      "autoCompactWindow": 1000000
+    },
+    "claude-haiku-5-5": {
+      "autoCompactWindow": 1000000
+    }
+  },
+  "awaySummaryEnabled": false,
+  "askUserQuestionTimeout": "5m",
+  "prefersReducedMotion": true,
+  "skipDangerousModePermissionPrompt": false,
+  "theme": "auto",
+  "idleCompaction": false,
+  "autoScrollEnabled": true,
+  "remoteControlAtStartup": true,
+  "inputNeededNotifEnabled": true,
+  "agentPushNotifEnabled": true,
+  "autoConnectIde": false
 }

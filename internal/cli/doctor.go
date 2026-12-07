@@ -60,35 +60,34 @@ var doctorAreas = []helpRow{
 	{"secrets", "vault secret and env names, credential-like file names"},
 }
 
-func printDoctorUsage(w io.Writer) {
-	writeVerbHelp(w, "claude-code doctor", []string{
-		"[<area|check|group>...] [--timeout 5s] [--format text|json]",
-		"--failures [--format text|json]",
-		"audit [--limit N] [--format text|json]",
-	}, []helpSection{
-		{"Areas", doctorAreas},
-		{"Subcommands", []helpRow{
-			{"list", "print every check, its group and whether bare doctor runs it"},
-			{"audit", "recent typed audit records (default --limit 20)"},
-		}},
-		{"Flags", []helpRow{
-			{"--timeout", "time limit of each check (default 5s)"},
-			{"--failures", "list open shared failures (report, claim, done: agents failures)"},
-			{"--format", "output format: text or json"},
-		}},
-	}, []string{
-		"With no argument the default checks run; an area, check or group name runs",
-		"only those (for example: doctor hooks, doctor paths vault, doctor network).",
-		"Every check only reads: nothing is fixed, written or started.",
-	})
+func doctorSpec() subVerbSpec {
+	return subVerbSpec{
+		name:       "doctor",
+		synopsis:   []string{"[<area|check|group>...] [flags]", "audit|list [flags]"},
+		valueFlags: doctorValueFlags,
+		rows:       groupItems("AREAS", doctorAreas),
+		commands: []command{
+			{name: "audit", group: "REPORTS", summary: "recent typed audit records",
+				run: func(_ context.Context, a []string, s IO) int { return runDoctorAudit(a, s) }},
+			{name: "list", group: "REPORTS", summary: "print every check, its group and whether bare doctor runs it", run: runDoctorList},
+		},
+		notes: []string{
+			"With no argument the default checks run; an area, check or group name runs",
+			"only those (for example: doctor hooks, doctor paths vault, doctor network).",
+			"Every check only reads: nothing is fixed, written or started.",
+		},
+		fallback: runDoctorChecks,
+		bare:     true,
+	}
 }
 
-// runDoctor routes the report-style subcommand; everything else is an area, check or group selection.
+// runDoctor routes the report-style subcommands; everything else is an area, check or group selection.
 func runDoctor(ctx context.Context, args []string, streams IO) int {
-	if sub, rest, _ := extractSubcommand(args, doctorValueFlags); sub == "audit" {
-		return runDoctorAudit(rest, streams)
-	}
-	return runDoctorChecks(ctx, args, streams)
+	return dispatchSubVerb(ctx, args, streams, doctorSpec())
+}
+
+func runDoctorList(ctx context.Context, args []string, streams IO) int {
+	return runDoctorChecks(ctx, append([]string{"list"}, args...), streams)
 }
 
 func runDoctorChecks(ctx context.Context, args []string, streams IO) int {
@@ -97,7 +96,7 @@ func runDoctorChecks(ctx context.Context, args []string, streams IO) int {
 	timeout := fs.Duration("timeout", 5*time.Second, "time limit of each check")
 	format := fs.String("format", "text", "output format (text|json)")
 	failures := fs.Bool("failures", false, "list open shared failures")
-	pos, code := parseFlags(fs, args, streams, printDoctorUsage)
+	pos, code := parseFlags(fs, args, streams, doctorSpec().withFlags(fs).help)
 	if code != -1 {
 		return code
 	}
@@ -413,46 +412,6 @@ func formatDoctorText(w io.Writer, report doctor.Report) {
 		theme.Dim(fmt.Sprintf("(%d checks, %s)", len(report.Runs), report.Elapsed.Round(time.Millisecond))))
 }
 
-// helpRow is one command or flag line of a colored verb help screen.
-type helpRow struct{ name, summary string }
-
-// helpSection is a heading over its rows.
-type helpSection struct {
-	title string
-	rows  []helpRow
-}
-
-const (
-	helpWidth   = 80
-	helpNameCol = 12
-)
-
-// writeVerbHelp themes help by w's TTY/NO_COLOR policy; text is cut before painting so no line passes 80 columns.
-func writeVerbHelp(w io.Writer, prog string, usages []string, sections []helpSection, notes []string) {
-	theme := tui.NewScreen(w).Theme()
-	room := helpWidth - len("usage: ") - len(prog) - 1
-	for i, u := range usages {
-		label := "usage:"
-		if i > 0 {
-			label = "      "
-		}
-		fmt.Fprintf(w, "%s %s %s\n", theme.Bold(label), theme.Cyan(prog), truncate80(u, room))
-	}
-	for _, sec := range sections {
-		fmt.Fprintf(w, "\n%s\n", theme.Heading(sec.title+":"))
-		for _, r := range sec.rows {
-			name := fmt.Sprintf("%-*s", helpNameCol, r.name)
-			fmt.Fprintf(w, "  %s %s\n", theme.Cyan(name), truncate80(r.summary, helpWidth-3-len(name)))
-		}
-	}
-	if len(notes) > 0 {
-		fmt.Fprintln(w)
-	}
-	for _, n := range notes {
-		fmt.Fprintln(w, theme.Dim("  "+truncate80(n, helpWidth-2)))
-	}
-}
-
 // observeFiles lists <state>/<kind>/*.jsonl and <state>/observe/<kind>/*.jsonl, the day-file layouts writers use.
 func observeFiles(kind string) []string {
 	var out []string
@@ -585,7 +544,7 @@ func runDoctorAudit(args []string, streams IO) int {
 	fs.SetOutput(io.Discard)
 	format := fs.String("format", "text", "output format (text|json)")
 	limit := fs.Int("limit", 20, "most recent records to show (0 = all)")
-	pos, code := parseFlags(fs, args, streams, printDoctorUsage)
+	pos, code := parseFlags(fs, args, streams, subUsage(fs, ""))
 	if code != -1 {
 		return code
 	}

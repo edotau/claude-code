@@ -54,7 +54,7 @@ Overlays change harness defaults without editing embedded assets. Kinds: `provid
 - `configure.Editor.StoreOverlay` takes YAML and decodes it strictly: an unknown key, a wrong type or trailing
   documents fail with a line and path, and the error never echoes the value. It validates before its one write; an
   identical edit writes nothing. `RenderOverlay` shows only the stored override, never merged defaults.
-- Read or replace raw JSON with `claude-code vault overlay <get|set|rm> <NAME> [JSON]`.
+- Read or replace raw JSON with `claude-code vault overlay <--get|--set|--rm> <NAME> [JSON]`.
 
 ## VS Code (`claude-code configure vscode`, `internal/ops/vscode`)
 

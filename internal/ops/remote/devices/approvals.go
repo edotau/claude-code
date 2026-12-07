@@ -81,7 +81,7 @@ func (s *Store) AddApproval(a Approval) error {
 	})
 }
 
-// Approve is host-local only: the remote devices approve verb, never an HTTP route.
+// Approve is host-local only: the remote devices --approve verb, never an HTTP route.
 func (s *Store) Approve(id string) (Approval, error) {
 	var result Approval
 	err := s.transact(func(doc *registry) (bool, error) {
