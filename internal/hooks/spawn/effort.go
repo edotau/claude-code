@@ -92,22 +92,23 @@ func schemaIssue(message string) string {
 	return "ok"
 }
 
-// finalObject returns the outermost JSON object that nothing but a fence or the footer follows.
+// finalObject is the JSON object a hand-back ends with: only the footer line and a code fence may follow it.
 func finalObject(message string) (string, bool) {
-	lines := strings.Split(message, "\n")
-	for i, line := range lines { // forward, so a pretty-printed object's own nested lines are never the start
+	body := strings.TrimSpace(message)
+	if i := strings.LastIndex(body, "\n"); i >= 0 && strings.HasPrefix(strings.TrimSpace(body[i+1:]), "UNFIXED:") {
+		body = strings.TrimSpace(body[:i])
+	}
+	body = strings.TrimSpace(strings.TrimSuffix(body, "```"))
+	lines := strings.Split(body, "\n")
+	for i, line := range lines { // forward, so the outermost object is tried before its own nested lines
 		if !strings.HasPrefix(strings.TrimSpace(line), "{") {
 			continue
 		}
 		rest := strings.Join(lines[i:], "\n")
 		dec := json.NewDecoder(strings.NewReader(rest))
 		var any map[string]json.RawMessage
-		if dec.Decode(&any) != nil {
-			continue
-		}
-		end := int(dec.InputOffset())
-		if !strings.Contains(rest[end:], "{") { // a later object means this one was only quoted in the prose
-			return rest[:end], true
+		if dec.Decode(&any) == nil && strings.TrimSpace(rest[dec.InputOffset():]) == "" {
+			return rest, true // an object quoted earlier in the prose never ends where the hand-back ends
 		}
 	}
 	return "", false
