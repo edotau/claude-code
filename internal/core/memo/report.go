@@ -23,7 +23,9 @@ func (r Report) Render() string {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString("## " + r.Sections()[i] + "\n")
+		b.WriteString("## ")
+		b.WriteString(r.Sections()[i])
+		b.WriteByte('\n')
 		if text = strings.TrimSpace(text); text != "" {
 			b.WriteString("\n" + text + "\n")
 		}

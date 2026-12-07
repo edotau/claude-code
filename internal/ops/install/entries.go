@@ -65,14 +65,17 @@ func writeObject(ms []member, unit string, depth int) []byte {
 	var b bytes.Buffer
 	b.WriteString("{\n")
 	for i, m := range ms {
-		b.WriteString(strings.Repeat(unit, depth+1) + string(encode(m.key, "", "")) + ": ")
+		b.WriteString(strings.Repeat(unit, depth+1))
+		b.Write(encode(m.key, "", ""))
+		b.WriteString(": ")
 		b.Write(m.val)
 		if i < len(ms)-1 {
 			b.WriteByte(',')
 		}
 		b.WriteByte('\n')
 	}
-	b.WriteString(strings.Repeat(unit, depth) + "}")
+	b.WriteString(strings.Repeat(unit, depth))
+	b.WriteByte('}')
 	return b.Bytes()
 }
 
@@ -91,7 +94,8 @@ func writeArray(es []json.RawMessage, unit string, depth int) []byte {
 		}
 		b.WriteByte('\n')
 	}
-	b.WriteString(strings.Repeat(unit, depth) + "]")
+	b.WriteString(strings.Repeat(unit, depth))
+	b.WriteByte(']')
 	return b.Bytes()
 }
 
