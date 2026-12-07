@@ -74,7 +74,8 @@ func hookEvent(event string, groups []hookGroup, configDir, home, stamp string) 
 func hookBinary(label, command, configDir, home, stamp string) []Finding {
 	program, ok := staticProgram(command, configDir, home)
 	if !ok {
-		return []Finding{finding(StatusWarn, label+": cannot resolve a static binary", "command not executed", "")}
+		// A shell one-liner belongs to another tool; it is not a harness hook, so it is skipped, not a warning.
+		return []Finding{finding(StatusSkip, label+": external shell hook, not inspected", "command not executed", "")}
 	}
 	if program == "" || strings.ContainsAny(program, "$`\r\n") {
 		return []Finding{finding(StatusWarn, label+": binary is empty or dynamic", "", "")}

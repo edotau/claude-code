@@ -77,7 +77,12 @@ func (idx *Index) requestScope(req Request) ([]string, map[SectionID]bool, error
 	}
 	segments, err := shell.SplitSegments(command)
 	if err != nil {
-		return nil, nil, err
+		// A heredoc body or prose with an apostrophe does not lex; the first line still names the commands, and
+		// failing here would drop the guidance for the whole call.
+		first, _, _ := strings.Cut(command, "\n")
+		if segments, err = shell.SplitSegments(first); err != nil {
+			segments = nil
+		}
 	}
 	for _, segment := range segments {
 		paths = append(paths, segment.Words...)

@@ -432,7 +432,9 @@ type hookStat struct {
 	P95MS  float64 `json:"p95_ms"`
 	Bytes  int     `json:"context_bytes"`
 	Errors int     `json:"errors"`
-	ms     []float64
+	// LastError is the most recent failure's time and scrubbed detail; empty when none carried one.
+	LastError string `json:"last_error,omitempty"`
+	ms        []float64
 }
 
 type hooksReport struct {
@@ -486,6 +488,9 @@ func addHookSample(groups map[[2]string]*hookStat, e telemetry.Event) {
 	st.Bytes += e.Bytes
 	if e.Error != "" {
 		st.Errors++
+		if e.Detail != "" { // rows are read oldest first, so the last one kept is the most recent
+			st.LastError = e.Timestamp.Local().Format("01-02 15:04") + "  " + e.Detail
+		}
 	}
 }
 
@@ -530,6 +535,11 @@ func formatHooksText(w io.Writer, rep hooksReport) {
 			strconv.Itoa(h.Bytes), strconv.Itoa(h.Errors)})
 	}
 	writeLine(w, t.Render())
+	for _, h := range rep.Hooks {
+		if h.LastError != "" {
+			fmt.Fprintln(w, truncate80(fmt.Sprintf("last error  %s %s  %s", h.Event, h.Module, h.LastError), 160))
+		}
+	}
 	fmt.Fprintln(w, theme.Dim(fmt.Sprintf("%d files, %d malformed lines skipped", len(rep.Files), rep.Malformed)))
 }
 

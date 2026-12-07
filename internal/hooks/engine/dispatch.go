@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/observe/telemetry"
+	"github.com/edotau/claude-code/internal/platform/redact"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // ConcurrentHandler marks a handler that never mutates ToolInput, so it may run in parallel with siblings.
@@ -203,9 +206,23 @@ func (r *Runner) fold(
 			BytesAdded: sr.run.Bytes,
 			Overrun:    sr.run.Overrun,
 			Error:      sr.out.health,
+			Detail:     errorDetail(sr.run.Error),
 		})
 	}
 	return res, timings
+}
+
+// detailLimit bounds an error message kept in telemetry: enough to name the cause, too short to carry a payload.
+const detailLimit = 200
+
+var detailScrubber = redact.NewScrubber()
+
+// errorDetail is a hook error made safe to store: secrets scrubbed, one line, at most detailLimit runes.
+func errorDetail(msg string) string {
+	if msg == "" {
+		return ""
+	}
+	return textx.Truncate(strings.Join(strings.Fields(detailScrubber.String(msg)), " "), detailLimit)
 }
 
 // describe guards Name and Events because a panic in handler metadata must not stop the remaining handlers.
