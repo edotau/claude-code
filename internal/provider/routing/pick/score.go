@@ -146,8 +146,10 @@ func loginHealth(login route.LoginID, state reach.LoginState, now time.Time) (st
 	if id == "" {
 		id = login
 	}
-	switch state.Health {
-	case "", reach.HealthOK, reach.HealthUnknown:
+	switch {
+	case state.Health == "", state.Health == reach.HealthOK, state.Health == reach.HealthUnknown:
+	// A login error mark ends with inventory's condemn hold, so the login is tried again without a manual check.
+	case state.Health == reach.HealthError && now.Sub(state.UpdatedAt) >= reach.CondemnHold:
 	default:
 		return "login", fmt.Sprintf("login %s is %s", id, state.Health)
 	}
