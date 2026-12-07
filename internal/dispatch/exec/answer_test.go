@@ -20,9 +20,9 @@ type scriptDriver struct {
 	session string
 }
 
-func (d *scriptDriver) Agent() route.AgentID                 { return route.AgentClaude }
-func (d *scriptDriver) Runners() []route.Runner              { return []route.Runner{route.RunnerCLI} }
-func (d *scriptDriver) Abilities() []subagents.AbilityRow    { return nil }
+func (d *scriptDriver) Agent() route.AgentID                    { return route.AgentClaude }
+func (d *scriptDriver) Runners() []route.Runner                 { return []route.Runner{route.RunnerCLI} }
+func (d *scriptDriver) Abilities() []subagents.AbilityRow       { return nil }
 func (d *scriptDriver) Version(context.Context) (string, error) { return "test", nil }
 
 func (d *scriptDriver) Start(_ context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
