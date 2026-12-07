@@ -113,13 +113,14 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if err != nil || len(res.Hits) == 0 {
 		return allow, err
 	}
-	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes)
+	more := moreLines(res.Capped) // reserved inside the budget, so the pointer lines never push a block past it
+	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes-len(more))
 	if block == "" || len(injected) == 0 {
 		return allow, nil
 	}
 	// A capped section counts as offered: the pointer line names its file, and the next call must not drain the rest.
 	_ = instruction.RecordSeen(h.stateDir, session, append(slices.Clone(injected), res.Capped...))
-	block = strings.TrimSuffix(block, blockClose) + moreLines(res.Capped) + blockClose
+	block = strings.TrimSuffix(block, blockClose) + more + blockClose
 	items := make([]string, len(injected))
 	for i, id := range injected {
 		items[i] = string(id)

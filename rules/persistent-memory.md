@@ -95,7 +95,8 @@ to invoke a command:
 2. **UserPromptSubmit & SubagentStart:** runs read-only RRF recall (`OpenReadOnly`), deduplicated per session
    across prompt, tool and subagent recall. Prompt recall uses only typed text; background notifications add nothing.
    Prompt hits need two keywords (one for a single-keyword prompt) in their name, description or snippet, or a code
-   link to the task; a repo scope alone is no match. A subagent prompt already carrying a recall index adds nothing. Recall injects pointers only.
+   link to the task; a repo scope alone is no match. A subagent prompt already carrying a recall index adds
+   nothing. Recall injects pointers only.
 3. **PostToolUse (`Edit|Write` on `memory/**`):** incrementally reindexes changed notes into `state/memory/memory.db`
    and atomically rewrites `memory/MEMORY.md`.
 4. **Stop / PreCompact (capture):** appends the turn's lines tagged `DECISION`, `BUG`, `NEXT` or `NOTE` to
