@@ -33,7 +33,7 @@ func canUsePool(d *Driver, spec subagents.LaunchSpec) bool {
 	if d.opts.PoolRun == nil || !spec.Route.ViaProxy || spec.Route.Profile == "" {
 		return false
 	}
-	if spec.SessionID != "" || spec.SystemPrompt != "" {
+	if spec.SessionID != "" || spec.SystemPrompt != "" || len(spec.OutputSchema) > 0 { // warm workers load no per-run handback tool
 		return false
 	}
 	_, bound := codeAbility(spec.Abilities)
@@ -109,7 +109,7 @@ func (s *poolSession) finish(st *state, runErr error) {
 		Route: s.spec.Route, Budget: s.spec.Budget, Usage: st.usage, Abilities: s.plans, At: time.Now(),
 	}
 	if stat == status.DispatchOK {
-		comp.Answer = st.text.String()
+		comp.Answer = st.answer()
 	} else {
 		comp.PartialOutput = st.partial()
 		s.emit(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamError, Text: msg})

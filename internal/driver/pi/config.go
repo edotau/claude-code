@@ -131,7 +131,7 @@ func resolveAbilities(plans []subagents.AbilityPlan, ext string) []subagents.Abi
 }
 
 // buildArgv is the whole Pi command line; the prompt goes over RPC stdin, never argv.
-func (d *Driver) buildArgv(spec subagents.LaunchSpec) []string {
+func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []string {
 	argv := append([]string{"--mode", "rpc"}, isolation...)
 	argv = append(argv, "--provider", providerName, "--model", string(spec.Route.Model))
 	if spec.Route.Effort != "" {
@@ -145,6 +145,9 @@ func (d *Driver) buildArgv(spec subagents.LaunchSpec) []string {
 	if spec.SystemPrompt != "" {
 		argv = append(argv, "--append-system-prompt", spec.SystemPrompt)
 	}
+	if handbackExt != "" {
+		argv = append(argv, "-e", handbackExt)
+	}
 	code, bound := codeAbility(spec.Abilities)
 	switch {
 	case bound && d.opts.CodeModeExt != "":
@@ -152,6 +155,8 @@ func (d *Driver) buildArgv(spec subagents.LaunchSpec) []string {
 		if code == subagents.AbilityCodeOnly {
 			argv = append(argv, "--no-builtin-tools")
 		}
+	case !spec.Tools && handbackExt != "": // --no-tools would also disable the handback extension tool
+		argv = append(argv, "--no-builtin-tools")
 	case !spec.Tools:
 		argv = append(argv, "--no-tools")
 	}
