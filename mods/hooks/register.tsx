@@ -4,16 +4,35 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
+import agentsChat from '../agents-chat/index'
+import codemode from '../codemode/index'
 import dispatchSpawn from '../dispatch-spawn/index'
-import type { CommandResult, Disposable, Host, Mod, ProcessResult, RunOptions, StreamHandle } from '../shared/host'
+import slashUsage from '../slash-usage/index'
+import type {
+  CommandResult,
+  Disposable,
+  Host,
+  Mod,
+  ProcessResult,
+  RunOptions,
+  StreamHandle,
+  ToolCall,
+  ToolVerdict,
+} from '../shared/host'
+import { errorText } from '../shared/host'
 import type { Bands } from '../types'
 
 const bands = atom({ plugin: 'harness-mods', key: 'bands' } as const, {} as Bands)
 
-// The mods this plugin loads. A mod is added here once it has been checked live in a session.
-const MODS: readonly Mod[] = [dispatchSpawn]
+// The mods this plugin loads, in load order.
+const MODS: readonly Mod[] = [dispatchSpawn, agentsChat, codemode, slashUsage]
 
 type Runner = (args: string) => Promise<CommandResult>
+
+// What the hooks in `register` consult: runners by command name, tools by the name the engine lists them under
+// (the spec's own name kept beside it, which is what a mod's interceptor sees), and the live interceptors.
+type Served = { readonly name: string; readonly run: (input: unknown) => Promise<CommandResult> }
+type Tools = { readonly served: Map<string, Served>; readonly deciders: Set<(call: ToolCall) => ToolVerdict> }
 
 const childInit = (options: RunOptions): { cwd?: string; env?: Record<string, string> } => ({
   ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
@@ -69,11 +88,13 @@ const stream = ($: EngineInterface, argv: readonly string[], options: RunOptions
   }
 }
 
-const unbound = (what: string): never => {
-  throw new Error(`harness-mods: ${what} is not bound to Claude Code yet`)
+// A tool call's arguments are the event's fields beside the three the engine reserves.
+const callOf = (tools: Tools, e: { readonly tool: string }): ToolCall => {
+  const { tool, tool_use_id: _id, agentId: _agent, ...input } = e as Record<string, unknown> & { readonly tool: string }
+  return { name: tools.served.get(tool)?.name ?? tool, input }
 }
 
-const hostOf = ($: EngineInterface, commands: Map<string, Runner>): Host => ({
+const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools): Host => ({
   process: {
     run: (argv, options) => run($, argv, options),
     stream: (argv, options) => stream($, argv, options),
@@ -94,8 +115,32 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>): Host => ({
     },
   },
   tools: {
-    register: () => unbound('tools.register'),
-    intercept: () => unbound('tools.intercept'),
+    register: (spec, runner) => {
+      const registered = $.tool
+        .register({ name: spec.name, description: spec.description, inputSchema: { ...spec.inputSchema }, isDeferred: false })
+        .then(
+          r => {
+            tools.served.set(r.tool, { name: spec.name, run: runner })
+            return r
+          },
+          err => {
+            $.ui.toast(`harness-mods: tool ${spec.name} was not registered (${errorText(err)})`)
+            return null
+          },
+        )
+      return {
+        dispose: () =>
+          void registered.then(r => {
+            if (r === null) return
+            tools.served.delete(r.tool)
+            return r.dispose()
+          }),
+      }
+    },
+    intercept: decide => {
+      tools.deciders.add(decide)
+      return { dispose: () => void tools.deciders.delete(decide) }
+    },
   },
   ui: {
     setBand: (key, lines) =>
@@ -117,12 +162,13 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>): Host => ({
 
 export const register: Register = on => {
   const commands = new Map<string, Runner>()
+  const tools: Tools = { served: new Map(), deciders: new Set() }
   const loaded: Disposable[] = []
 
   // A headless run (`claude -p`, a dispatched leaf) has no prompt to draw above, so it loads no mod and polls nothing.
   on('session.start', async ($, e, next) => {
     if (!e.isInteractive) return next(e)
-    const host = hostOf($, commands)
+    const host = hostOf($, commands, tools)
     for (const mod of MODS) loaded.push(await mod(host))
     return next(e)
   })
@@ -135,6 +181,25 @@ export const register: Register = on => {
   on('command.run', async ($, e, next) => {
     const runner = commands.get(e.command)
     return runner ? runner(e.args) : next(e)
+  })
+
+  // A refusal from a mod's interceptor reaches the model as the tool's error text. A guard that throws is skipped
+  // by the engine and the call goes through: a broken check never blocks (R40).
+  on('tool.call', async ($, e, next) => {
+    const call = callOf(tools, e)
+    for (const decide of tools.deciders) {
+      const verdict = decide(call)
+      if (!verdict.allow) return { deny: verdict.reason }
+    }
+    return next(e)
+  })
+
+  // Serves the tools a mod registered, after the permission check.
+  on('tool.run', async ($, e, next) => {
+    const served = tools.served.get(e.tool)
+    if (!served) return next(e)
+    const out = await served.run(callOf(tools, e).input)
+    return { result: out.text, content: [{ type: 'text', text: out.text }] }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
