@@ -346,6 +346,15 @@ func defaultModelRows() []models.ModelMeta {
 		{ID: "gemini-3-8-flash", Family: "gemini", Tier: route.TierFast, Wire: route.WireGemini, Reasoning: true},
 		{ID: "kimi-k3", Family: "kimi", Tier: route.TierStandard, Wire: route.WireOpenAI, Reasoning: true},
 		{ID: "glm-5-3", Family: "glm", Tier: route.TierStandard, Wire: route.WireOpenAI, Reasoning: true},
+		{ID: "gemma-3-12b", Family: "gemma", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format", "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"}},
+		{ID: "gpt-oss-20b", Family: "gpt", Wire: route.WireOpenAI, MaxOutput: 25000},
+		{ID: "grok-4-6", Family: "grok", Wire: route.WireOpenAI, MaxOutput: 524288},
+		{ID: "grok-4-7", Family: "grok", Wire: route.WireOpenAI, MaxOutput: 524288},
+		{ID: "llama-4-maverick", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"}},
+		{ID: "meta-llama-3-1-8b-instruct", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format"}},
+		{ID: "meta-llama-3-3-70b-instruct", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format"}},
+		{ID: "qwen3-next-80b-a3b-instruct", Family: "qwen", Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 10000, SchemaDrop: []string{"pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"}},
+		{ID: "qwen35-122b-a10b", Family: "qwen", Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 25000},
 	}
 }
 

@@ -333,7 +333,13 @@ func withModelFacts(cfg ladder.Config, store *vault.Store) ladder.Config {
 func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 	return func(t route.Resolved) route.ModelID {
 		prov, _, _ := reg.Profile(t.Provider, t.Profile)
-		return registry.ServedModel(prov, t.Model)
+		mapped := registry.ServedModel(prov, t.Model)
+		// Only a prefix can collide with a workspace's own endpoint name; a listing under catalog ids says nothing here.
+		if prefix, _ := prov.Options["model_prefix"].(string); prefix != "" && mapped != t.Model &&
+			servedAsIs(string(t.Provider.Login(t.Profile)), t.Model, mapped) {
+			return t.Model
+		}
+		return mapped
 	}
 }
 

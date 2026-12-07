@@ -7,6 +7,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	dbx "github.com/edotau/claude-code/internal/ops/databricks"
@@ -92,6 +93,22 @@ func (e dbxEnv) close() {
 
 func dbxServedCache() *inventory.ServedCache {
 	return inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0)
+}
+
+// servedAsIs is true when a login lists model under its own id and not under mapped: a workspace's own endpoint.
+func servedAsIs(login string, model, mapped route.ModelID) bool {
+	listing, ok, _ := dbxServedCache().Get(login, time.Now())
+	if !ok {
+		return false
+	}
+	asIs := false
+	for _, m := range listing {
+		if m.ID == mapped {
+			return false
+		}
+		asIs = asIs || m.ID == model
+	}
+	return asIs
 }
 
 func runDbxProfiles(ctx context.Context, args []string, streams IO) int {
