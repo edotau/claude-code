@@ -146,3 +146,41 @@ func TestRecordFailureBacksOffAndSuccessClears(t *testing.T) {
 		t.Fatal("a success must clear the failure hold")
 	}
 }
+
+// The harness's own backoff and the provider's hold share a key without replacing each other, across processes.
+func TestOwnBackoffAndProviderHoldStayApart(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "quota.json")
+	login := route.ProviderOpenAI.Login("acct")
+	writer, err := NewTracker(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdr := make(http.Header)
+	hdr.Set("Retry-After", "30")
+	if err := writer.Record429(login, "gpt-5", hdr, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.RecordFailure(login, "gpt-5", 60*time.Second, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.RecordAuthFailure(login, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := NewTracker(path) // another process: it must read a hold that has only the harness's own part
+	if err != nil {
+		t.Fatalf("a second tracker cannot read the state: %v", err)
+	}
+	if ok, until := reader.Available(login, "gpt-5", now.Add(2*time.Second)); ok || until.Before(now.Add(5*time.Minute)) {
+		t.Fatalf("before the success: available=%v until=%s, want held by the auth backoff", ok, until)
+	}
+	if err := reader.RecordSuccess(login, "gpt-5", now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, until := reader.Available(login, "gpt-5", now.Add(3*time.Second)); ok || !until.Equal(now.Add(30*time.Second)) {
+		t.Fatalf("after the success: available=%v until=%s, want the provider's 30 s hold alone", ok, until)
+	}
+	if ok, _ := reader.Available(login, "gpt-5", now.Add(31*time.Second)); !ok {
+		t.Fatal("the provider's hold must end by itself")
+	}
+}
