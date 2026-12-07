@@ -56,18 +56,19 @@ that session names the file. At `SubagentStart`, `spawn` shows the leaf the hand
 `min(sum of D + 10 s, 10 min)` when the call's own value is lower. A background call is left alone; under
 `permission_mode: auto` the input is not changed and the value is given as context.
 
-`quality` (`internal/hooks/quality`) keeps the files a session wrote in `state/quality/<session>.files`, one JSON
-row per file (`{"schema":1,"path":...}`):
+`quality` (`internal/hooks/quality`) keeps the files a session wrote in `state/quality/<session>.q/`, one row file
+per edit (`{"schema":1,"path":...}`, written whole):
 
 - After a write tool (`event.HookInput.IsWrite`) it reports, in at most 10 lines, `gofmt -l` for a `.go` file and the
   `mdsmith` findings for a `.md` file under a `.mdsmith.yml`. It never formats after an edit: that would change the
   file under the next `Edit`.
 - The same pass reports plan filing: a draft saved under the drafts directory, a misnamed plan, an index row with no
   file, and a finished plan it moved to the archive (`plans.go`; the one module that reports on a file after an edit).
-- At `Stop` (deadline 10 s) it runs `gofmt -w` or `mdsmith fix` on the listed files that still exist, empties the
-  list and names the files whose bytes changed in a `systemMessage`. A file the session did not write is not touched;
-  a file the deadline cut off stays listed for the next `Stop`, and a formatter's own failure is shown once. `Stop`
-  first renames the list aside (`<session>.files.stop-<n>`), so an edit made meanwhile appends to a fresh list.
+- At `Stop` (deadline 10 s, formatters end 3 s earlier) it claims each row by renaming it to `.taken-<pid>`, runs
+  `gofmt -w` or `mdsmith fix` once per path that still exists, removes the settled rows and names the files whose
+  bytes changed in a `systemMessage`. A file the session did not write is not touched; a row the deadline cut off or
+  whose file cannot be read goes back for the next `Stop`, and a formatter's own failure is shown once. A claim older
+  than 60 s is adopted; a row that cannot be decoded stays and is reported; an old `<session>.files` list is moved in.
 - On `PostToolUseFailure` of a Bash call whose error starts `Exit code 1` and whose last stage is `grep`, `rg` or
   `git grep`, it adds the note that exit 1 means no match.
 - A missing `gofmt` or `mdsmith` is reported once per session and changes nothing.

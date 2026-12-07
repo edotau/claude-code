@@ -101,14 +101,17 @@ func (h *handler) afterEdit(ctx context.Context, in event.HookInput, allow event
 	if file == "" {
 		return allow, nil
 	}
+	// The plan check runs first: an archived plan is queued and linted under its new path.
+	planNote := fmt.Sprintf("Plan filing advisory: configuration unavailable: %v; edit is unaffected.", h.err)
+	if h.err == nil {
+		planNote, file = h.check(file)
+	}
 	if err := h.enqueue(in.SessionID, file); err != nil {
 		return allow, err
 	}
 	notes := h.lint(ctx, in.SessionID, file)
-	if h.err != nil {
-		notes = append(notes, fmt.Sprintf("Plan filing advisory: configuration unavailable: %v; edit is unaffected.", h.err))
-	} else if note := h.check(file); note != "" {
-		notes = append(notes, note)
+	if planNote != "" {
+		notes = append(notes, planNote)
 	}
 	if len(notes) == 0 {
 		return allow, nil
@@ -131,10 +134,6 @@ func sessionSlug(id string) string {
 		return "unknown"
 	}
 	return s
-}
-
-func (h *handler) listPath(session string) string {
-	return filepath.Join(h.stateRoot(), "quality", sessionSlug(session)+".files")
 }
 
 // missing returns a note the first time a session finds tool absent, and "" afterwards.
