@@ -2,6 +2,7 @@ package rewrite
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,7 +25,7 @@ type timeoutPlan struct {
 
 // planTimeout decides whether a foreground dispatch/wait call needs a larger Bash timeout.
 func planTimeout(in event.HookInput, cmd string) timeoutPlan {
-	if bg, _ := in.ToolInput["run_in_background"].(bool); bg {
+	if runsInBackground(in.ToolInput) {
 		return timeoutPlan{}
 	}
 	want, ok := wantedTimeout(cmd)
@@ -59,39 +60,50 @@ func wantedTimeout(cmd string) (time.Duration, bool) {
 }
 
 // segmentTimeout reads --timeout from one `claude-code agents dispatch|wait` segment; a background dispatch is skipped.
+// A wait with no --timeout (CLI default 30m) or --timeout 0 (no limit) wants the Bash maximum.
 func segmentTimeout(words []string) (time.Duration, bool) {
-	if len(words) > 0 && words[0] == "rtk" {
-		words = words[1:]
+	u := shell.Unwrap(words)
+	if u.Base == "rtk" {
+		u = shell.Unwrap(u.Args)
 	}
-	if len(words) < 3 || !isClaudeCode(words[0]) || words[1] != "agents" {
+	if len(u.Args) < 2 || !isClaudeCode(u.Program) || u.Args[0] != "agents" {
 		return 0, false
 	}
-	verb, args := words[2], words[3:]
+	verb, args := u.Args[1], u.Args[2:]
 	if verb != "dispatch" && verb != "wait" {
 		return 0, false
 	}
 	var timeout time.Duration
-	found := false
+	seen, valid := false, false
+scan:
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--":
-			return timeout, found
+			break scan
 		case verb == "dispatch" && arg == "--background":
 			return 0, false
 		case arg == "--timeout" && i+1 < len(args):
-			timeout, found = parseTimeout(args[i+1])
+			timeout, valid = parseTimeout(args[i+1])
+			seen = true
 			i++
 		case strings.HasPrefix(arg, "--timeout="):
-			timeout, found = parseTimeout(strings.TrimPrefix(arg, "--timeout="))
+			timeout, valid = parseTimeout(strings.TrimPrefix(arg, "--timeout="))
+			seen = true
 		}
 	}
-	return timeout, found
+	switch {
+	case seen && !valid:
+		return 0, false
+	case verb == "wait" && (!seen || timeout == 0):
+		return bashMaxTimeout, true
+	}
+	return timeout, timeout > 0
 }
 
 func parseTimeout(v string) (time.Duration, bool) {
 	d, err := time.ParseDuration(v)
-	return d, err == nil && d > 0
+	return d, err == nil && d >= 0
 }
 
 func isClaudeCode(word string) bool {
@@ -100,8 +112,27 @@ func isClaudeCode(word string) bool {
 
 // callTimeout is the call's own Bash timeout; absent or malformed reads as the 2-minute default.
 func callTimeout(toolInput map[string]any) time.Duration {
-	if ms, ok := toolInput["timeout"].(float64); ok && ms > 0 {
-		return time.Duration(ms * float64(time.Millisecond))
+	switch v := toolInput["timeout"].(type) {
+	case float64:
+		if v > 0 {
+			return time.Duration(v * float64(time.Millisecond))
+		}
+	case string:
+		if ms, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && ms > 0 {
+			return time.Duration(ms * float64(time.Millisecond))
+		}
 	}
 	return bashDefaultTimeout
+}
+
+// runsInBackground reads run_in_background as a boolean or a boolean string.
+func runsInBackground(toolInput map[string]any) bool {
+	switch v := toolInput["run_in_background"].(type) {
+	case bool:
+		return v
+	case string:
+		bg, _ := strconv.ParseBool(strings.TrimSpace(v))
+		return bg
+	}
+	return false
 }
