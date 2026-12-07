@@ -22,6 +22,20 @@ func ServedModel(provider ProviderSpec, model route.ModelID) route.ModelID {
 	return route.ModelID(prefix) + model
 }
 
+// ModelWire reads the model_wires option (id prefix -> wire); the longest matching prefix wins, false when none does.
+func ModelWire(provider ProviderSpec, model route.ModelID) (route.Wire, bool) {
+	table, _ := provider.Options["model_wires"].(map[string]any)
+	best, wire := -1, route.Wire("")
+	for prefix, value := range table {
+		w, ok := value.(string)
+		if !ok || !route.Wire(w).Valid() || len(prefix) <= best || !strings.HasPrefix(string(model), prefix) {
+			continue
+		}
+		best, wire = len(prefix), route.Wire(w)
+	}
+	return wire, best >= 0
+}
+
 // CatalogModel is ServedModel's inverse; a served id without the prefix is a workspace's own endpoint and stays as is.
 func CatalogModel(provider ProviderSpec, served route.ModelID) route.ModelID {
 	if dots, _ := provider.Options["model_version_dots"].(bool); dots {

@@ -18,8 +18,9 @@ func mergeProviders(defaults, overlay []ProviderSpec) map[route.ProviderID]Provi
 	for _, spec := range overlay {
 		row := spec.Clone()
 		if base, ok := merged[spec.ID]; ok {
-			row.Profiles = mergeProfiles(base.Profiles, row.Profiles)
-			row.Options = mergeOptions(base.Options, row.Options)
+			row.Profiles = mergeKeys(base.Profiles, row.Profiles)
+			row.Options = mergeKeys(base.Options, row.Options)
+			row.Headers = mergeKeys(base.Headers, row.Headers)
 		}
 		merged[spec.ID] = row
 	}
@@ -29,18 +30,8 @@ func mergeProviders(defaults, overlay []ProviderSpec) map[route.ProviderID]Provi
 	return merged
 }
 
-// mergeProfiles replaces profiles by ID; an overlay removes a default profile by marking it disabled.
-func mergeProfiles(base, over map[route.ProfileID]ProfileSpec) map[route.ProfileID]ProfileSpec {
-	if len(base) == 0 {
-		return over
-	}
-	out := maps.Clone(base)
-	maps.Copy(out, over)
-	return out
-}
-
-// mergeOptions keeps default option keys the overlay row omits (an import's row predates wire_paths, say).
-func mergeOptions(base, over map[string]any) map[string]any {
+// mergeKeys keeps default keys an overlay row omits (an import predates wire_paths); a disabled profile removes one.
+func mergeKeys[K comparable, V any](base, over map[K]V) map[K]V {
 	if len(base) == 0 {
 		return over
 	}
@@ -104,6 +95,7 @@ func changedFields(base, over ProviderSpec) []string {
 	add("auth", base.Auth, over.Auth)
 	add("auth_command", base.AuthCommand, over.AuthCommand)
 	add("account_command", base.AccountCommand, over.AccountCommand)
+	add("headers", base.Headers, over.Headers)
 	add("env_key", base.EnvKey, over.EnvKey)
 	add("billing", base.Billing, over.Billing)
 	add("models", base.Models, over.Models)

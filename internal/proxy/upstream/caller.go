@@ -116,6 +116,9 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	if provider.ID == route.ProviderDatabricks {
 		dropRejectedBetas(hreq.Header)
 	}
+	for name, value := range provider.Headers {
+		hreq.Header.Set(name, value)
+	}
 	hreq.Header.Set("Content-Type", "application/json")
 	if req.Stream {
 		hreq.Header.Set("Accept", "text/event-stream")

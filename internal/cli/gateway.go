@@ -3,11 +3,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
@@ -207,7 +210,9 @@ func loadPickInput(ctx context.Context, agent string, rf resolveFlags) (pick.Inp
 	provStateDir := filepath.Join(paths.StateDir(), "providers")
 	qt, _ := quota.NewTracker(filepath.Join(provStateDir, "quota.json"))
 	sm, _ := slots.NewManager(provStateDir, slots.DefaultPerLoginCap)
-	inv := buildGatewayInventory(reg, cat, provStateDir, now, inventoryFilterFor(agent, rf))
+	filter := inventoryFilterFor(agent, rf)
+	refreshGitHubServed(ctx, store, reg, filter, provStateDir, now)
+	inv := buildGatewayInventory(reg, cat, provStateDir, now, filter)
 
 	return pick.Input{
 		Overlay: route.Overlay{
@@ -230,6 +235,63 @@ func loadPickInput(ctx context.Context, agent string, rf resolveFlags) (pick.Inp
 		Slots:     sm,
 		Now:       now,
 	}, nil
+}
+
+// githubListTimeout bounds one /models fetch so an unreachable API costs a plan at most this long.
+const githubListTimeout = 5 * time.Second
+
+// refreshGitHubServed re-lists each enabled github login whose cached listing is stale; a failure keeps the old one.
+func refreshGitHubServed(
+	ctx context.Context, store *vault.Store, reg *registry.Registry, filter inventoryFilter,
+	provStateDir string, now time.Time,
+) {
+	spec, ok := reg.Provider(route.ProviderGitHub)
+	if !ok || spec.Disabled || !filter.reaches(spec.ID) {
+		return
+	}
+	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
+	profiles := reg.AllProfiles(spec.ID)
+	if len(profiles) == 0 {
+		profiles = []registry.ProfileSpec{spec.SelfProfile()}
+	}
+	acq := auth.NewAcquirer(store, nil)
+	for _, prof := range profiles {
+		login := string(prof.Login())
+		if _, found, fresh := cache.Get(login, now); prof.Disabled || (found && fresh) {
+			continue
+		}
+		listed, err := fetchGitHubServed(ctx, acq, spec, prof)
+		if err != nil {
+			slog.Debug("gateway: github model listing unavailable", "login", login, "error", err)
+			continue
+		}
+		_ = cache.PutHost(login, prof.BaseURL, listed, now)
+	}
+}
+
+// fetchGitHubServed lists one login's models under catalog ids, so served checks compare like with like.
+func fetchGitHubServed(
+	ctx context.Context, acq *auth.Acquirer, spec registry.ProviderSpec, prof registry.ProfileSpec,
+) ([]reach.ServedModel, error) {
+	ctx, cancel := context.WithTimeout(ctx, githubListTimeout)
+	defer cancel()
+	tok, err := acq.Acquire(ctx, spec, prof)
+	if err != nil {
+		return nil, err
+	}
+	if tok.Value == "" {
+		return nil, errors.New("no token to list models with")
+	}
+	listed, err := inventory.FetchGitHubModels(ctx, nil, prof.BaseURL, tok.Value, spec.Headers)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]reach.ServedModel, 0, len(listed))
+	for _, m := range listed {
+		m.ID = registry.CatalogModel(spec, m.ID)
+		out = append(out, m)
+	}
+	return out, nil
 }
 
 func loadProviderRegistry(store *vault.Store) (*registry.Registry, error) {
@@ -372,6 +434,14 @@ func inventoryFilterFor(agent string, rf resolveFlags) inventoryFilter {
 	return f
 }
 
+// reaches reports whether the filter keeps any cell of provider p.
+func (f inventoryFilter) reaches(p route.ProviderID) bool {
+	if f.provider != "" && f.provider != p {
+		return false
+	}
+	return f.agent == "" || slices.Contains(agentsForProvider(p), f.agent)
+}
+
 func buildGatewayInventory(
 	reg *registry.Registry,
 	cat *models.Catalog,
@@ -425,8 +495,8 @@ func appendProviderCells(
 			served[login] = models
 		}
 		modelIDs := modelsForProvider(spec, served[login], cat)
-		byWire := groupModelsByWire(spec, modelIDs, cat)
-		requireServed := spec.ID == route.ProviderDatabricks && len(served[login]) > 0
+		byWire := groupModelsByWire(spec, modelIDs, served[login], cat)
+		requireServed := len(served[login]) > 0
 		for _, agent := range agentsForProvider(spec.ID) {
 			if filter.agent != "" && agent != filter.agent {
 				continue
@@ -462,16 +532,18 @@ type wireGroup struct {
 	models []route.ModelID
 }
 
-// groupModelsByWire splits multi-wire providers (such as Databricks) by catalog wire or model prefix.
-func groupModelsByWire(spec registry.ProviderSpec, ids []route.ModelID, cat *models.Catalog) []wireGroup {
-	defWire := wireForProvider(spec)
-	if spec.ID != route.ProviderDatabricks {
-		return []wireGroup{{wire: defWire, models: ids}}
+// groupModelsByWire splits a provider's models by wire; see modelWire for the order of sources.
+func groupModelsByWire(
+	spec registry.ProviderSpec, ids []route.ModelID, listed []reach.ServedModel, cat *models.Catalog,
+) []wireGroup {
+	listedWire := make(map[route.ModelID]route.Wire, len(listed))
+	for _, m := range listed {
+		listedWire[registry.CatalogModel(spec, m.ID)] = m.Wire
 	}
 	order := []route.Wire{}
 	groups := map[route.Wire][]route.ModelID{}
 	for _, id := range ids {
-		w := inferDatabricksWire(id, cat)
+		w := modelWire(spec, id, listedWire[id], cat)
 		if _, seen := groups[w]; !seen {
 			order = append(order, w)
 		}
@@ -482,6 +554,20 @@ func groupModelsByWire(spec registry.ProviderSpec, ids []route.ModelID, cat *mod
 		out = append(out, wireGroup{wire: w, models: groups[w]})
 	}
 	return out
+}
+
+// modelWire: Databricks infers catalog-first; others take the listed wire, then model_wires, then the provider wire.
+func modelWire(spec registry.ProviderSpec, id route.ModelID, listed route.Wire, cat *models.Catalog) route.Wire {
+	if spec.ID == route.ProviderDatabricks {
+		return inferDatabricksWire(id, cat)
+	}
+	if listed.Valid() {
+		return listed
+	}
+	if w, ok := registry.ModelWire(spec, id); ok {
+		return w
+	}
+	return wireForProvider(spec)
 }
 
 func inferDatabricksWire(id route.ModelID, cat *models.Catalog) route.Wire {

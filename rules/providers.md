@@ -54,6 +54,20 @@ dropped `thinking.budget_tokens`; under `adaptive_only` a `disabled` field is le
 `compat.forceAdaptiveThinking` for the same models, so `--effort` reaches the model as `output_config.effort`. A model
 with no mode is relayed unchanged.
 
+## Per-model wires, request headers and the GitHub listing
+
+- **`model_wires` option:** maps a model id prefix to a wire (github: `gpt-` and `grok-` -> `responses`); the longest
+  prefix wins (`registry.ModelWire`). `groupModelsByWire` takes a served listing's wire first, then `model_wires`, then
+  the provider `wire`. Databricks keeps its own catalog-first inference.
+- **`headers` field:** non-secret request headers that `internal/proxy/upstream` sends on every call to the provider;
+  the overlay merges them by name, like `options`. The github row sets `Copilot-Integration-Id` and `Editor-Version`,
+  without which Gemini models answer `model_not_available_for_integrator`.
+- **GitHub listing:** a plan that can reach github re-lists each stale github login through `GET <base_url>/models`
+  (`inventory.FetchGitHubModels`) into the served cache under catalog ids. A row is ready when its `policy.state` is
+  `enabled` or absent, and its wire comes from `supported_endpoints` (chat, then responses, then messages). A failed
+  fetch keeps the old listing. Any provider with a listing is served-checked, so an unlisted model fails with the
+  nearest served ids.
+
 ## Inventory (`internal/provider/inventory`, `internal/core/reach`)
 
 Availability is a closed list: `inventory.Build` crosses provider, profile, agent, runner and model into cells and

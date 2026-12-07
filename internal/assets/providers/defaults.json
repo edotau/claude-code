@@ -58,9 +58,15 @@
       "base_url": "https://api.githubcopilot.com",
       "auth": "cli",
       "account_command": ["gh", "auth", "token", "--user", "{account}"],
+      "headers": {"Copilot-Integration-Id": "copilot-developer-cli", "Editor-Version": "vscode/1.99.0"},
       "env_key": "COPILOT_GITHUB_TOKEN",
       "billing": "subscription",
-      "options": {"agents": ["copilot", "opencode"], "runners": ["sdk", "cli"], "model_version_dots": true}
+      "options": {
+        "agents": ["copilot", "opencode"],
+        "runners": ["sdk", "cli"],
+        "model_version_dots": true,
+        "model_wires": {"gpt-": "responses", "grok-": "responses"}
+      }
     },
     "magnitude": {
       "id": "magnitude",

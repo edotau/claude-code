@@ -105,36 +105,42 @@ func fetchDatabricksPage(
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return dbxListing{}, listingStatusError(resp)
+		return dbxListing{}, listingStatusError(resp, route.ProviderDatabricks, "list serving endpoints")
 	}
-	return decodeListing(resp.Body)
+	var page dbxListing
+	err = decodeListing(resp.Body, route.ProviderDatabricks, &page)
+	return page, err
 }
 
 func dbxError(kind status.ErrorKind, message string, cause error) *ReachError {
-	return &ReachError{Kind: kind, Provider: route.ProviderDatabricks, Message: message, Cause: cause}
+	return listingError(route.ProviderDatabricks, kind, message, cause)
 }
 
-func listingStatusError(resp *http.Response) error {
+func listingError(provider route.ProviderID, kind status.ErrorKind, message string, cause error) *ReachError {
+	return &ReachError{Kind: kind, Provider: provider, Message: message, Cause: cause}
+}
+
+func listingStatusError(resp *http.Response, provider route.ProviderID, what string) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, errBodyBytes))
 	reachErr := NewHTTPError(resp.StatusCode, body, resp.Header.Get("Retry-After"), time.Now())
-	reachErr.Provider = route.ProviderDatabricks
-	reachErr.Message = "list serving endpoints: " + reachErr.Message
+	reachErr.Provider = provider
+	reachErr.Message = what + ": " + reachErr.Message
 	return reachErr
 }
 
-func decodeListing(body io.Reader) (dbxListing, error) {
+// decodeListing reads one bounded JSON listing page into page.
+func decodeListing(body io.Reader, provider route.ProviderID, page any) error {
 	raw, err := io.ReadAll(io.LimitReader(body, maxListingBytes+1))
 	if err != nil {
-		return dbxListing{}, dbxError(ClassifyTransport(err), "read listing", httpx.SafeError(err))
+		return listingError(provider, ClassifyTransport(err), "read listing", httpx.SafeError(err))
 	}
 	if len(raw) > maxListingBytes {
-		return dbxListing{}, fmt.Errorf("list databricks serving endpoints: response exceeds %d bytes", maxListingBytes)
+		return fmt.Errorf("list %s models: response exceeds %d bytes", provider, maxListingBytes)
 	}
-	var page dbxListing
-	if err := json.Unmarshal(raw, &page); err != nil {
-		return dbxListing{}, dbxError(status.ErrSchema, "invalid JSON listing", nil)
+	if err := json.Unmarshal(raw, page); err != nil {
+		return listingError(provider, status.ErrSchema, "invalid JSON listing", nil)
 	}
-	return page, nil
+	return nil
 }
 
 // appendEndpoints keeps chat-capable endpoints with valid model names; embeddings and malformed names are dropped.
