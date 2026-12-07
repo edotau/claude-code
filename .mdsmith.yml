@@ -22,14 +22,6 @@ ignore:
   - "telemetry/**"
   - "transcripts/**"
 overrides:
-  - glob: [".github/**/*.md"] # GitHub forms: title is front matter, sections hold only HTML-comment prompts
-    rules:
-      empty-section-body: false
-      heading-increment: false
-      blank-line-around-headings: false
-      blank-line-around-lists: false
-      code-block-style: false
-      no-undefined-reference-labels: false
   - glob: ["memory/**/*.md"] # live memory store is generated: 4-space records, one-line entries
     rules:
       code-block-style: false
