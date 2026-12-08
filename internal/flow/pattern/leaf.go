@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -211,9 +212,17 @@ func (l *leaf[In, Out]) decode(raw json.RawMessage) (Out, error) {
 	return out, nil
 }
 
+// closedTypes are string types with a fixed set of values; reflection alone would let a leaf write any word.
+var closedTypes = map[reflect.Type]*jsonschema.Schema{
+	reflect.TypeFor[status.HandbackStatus](): {Type: "string", Enum: []any{
+		string(status.HandbackDone), string(status.HandbackWithConcerns),
+		string(status.HandbackNeedsContext), string(status.HandbackBlocked),
+	}},
+}
+
 // outputSchema derives the JSON Schema of Out from its Go type.
 func outputSchema[Out any]() ([]byte, *jsonschema.Resolved, error) {
-	s, err := jsonschema.For[Out](nil)
+	s, err := jsonschema.For[Out](&jsonschema.ForOptions{TypeSchemas: closedTypes})
 	if err != nil {
 		return nil, nil, fmt.Errorf("pattern: output schema: %w", err)
 	}

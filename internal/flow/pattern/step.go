@@ -33,6 +33,7 @@ type Result[Out any] struct {
 	// Leaves lists every leaf under the step in plan order, failures included.
 	Leaves        []subagents.LeafOutcome  `json:"leaves"`
 	Consolidation *subagents.Consolidation `json:"consolidation,omitempty"`
+	Loop          *subagents.LoopOutcome   `json:"loop,omitempty"` // set by a loop step: why it ended, after how many rounds
 }
 
 // Step is the one entry point; every pattern returns a Step, so patterns compose.
@@ -102,7 +103,7 @@ func clone[T any](v T) (T, error) {
 func recast[Out, X any](r Result[X]) Result[Out] {
 	return Result[Out]{
 		ID: r.ID, Status: r.Status, Done: r.Done, Patch: r.Patch, Touched: r.Touched, Err: r.Err,
-		Leaves: r.Leaves, Consolidation: r.Consolidation,
+		Leaves: r.Leaves, Consolidation: r.Consolidation, Loop: r.Loop,
 	}
 }
 

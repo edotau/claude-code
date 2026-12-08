@@ -26,6 +26,9 @@ const stateRef = "refs/lanes-pool/state"
 // ErrBusy is an immediate capacity or CAS-contention answer, never a request to wait on another agent.
 var ErrBusy = errors.New("lane pool busy")
 
+// ErrFull is an ErrBusy no wait can clear: no slot is in use, and every idle one holds uncommitted work or is locked.
+var ErrFull = fmt.Errorf("%w: no pool worktree is free and none is in use", ErrBusy)
+
 // Options bounds this manager's requests. Root defaults to ~/worktrees/<repo>; SeedDir is optional.
 type Options struct {
 	Root      string
@@ -236,6 +239,9 @@ func (m *Manager) available(ctx context.Context, state *snapshot, weight int) (i
 		}
 	}
 	if len(state.Slots) >= m.options.Slots {
+		if activeWeight(state) == 0 { // the pool never cleans a worktree, so nothing here will free one
+			return 0, fmt.Errorf("%w: all %d under %s hold uncommitted work", ErrFull, len(state.Slots), m.options.Root)
+		}
 		return 0, ErrBusy
 	}
 	token, err := newToken()

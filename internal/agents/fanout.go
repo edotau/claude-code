@@ -3,6 +3,7 @@ package agents
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -63,6 +64,7 @@ type fanOutReport struct {
 	Output        subagents.Handback       `json:"output"`
 	Leaves        []subagents.LeafOutcome  `json:"leaves"`
 	Consolidation *subagents.Consolidation `json:"consolidation,omitempty"`
+	Loop          *subagents.LoopOutcome   `json:"loop,omitempty"`
 	CheckoutDrift []string                 `json:"checkout_drift,omitempty"`
 	Error         *subagents.DispatchError `json:"error,omitempty"`
 }
@@ -74,8 +76,12 @@ func runMultiBriefDispatch(ctx context.Context, streams verb.IO, df dispatchFlag
 		return verb.ExitUsage
 	}
 	mode := cmp.Or(strings.TrimSpace(df.mode), "fan-out")
-	if mode != "fan-out" && mode != "tournament" {
-		fmt.Fprintf(streams.Err, "claude-code agents dispatch: invalid --mode %q (want fan-out|tournament)\n", mode)
+	if mode != "fan-out" && mode != "tournament" && mode != loopMode {
+		fmt.Fprintf(streams.Err, "claude-code agents dispatch: invalid --mode %q (want fan-out|tournament|loop)\n", mode)
+		return verb.ExitUsage
+	}
+	if err := checkLoopFlags(df, mode); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
 	}
 	provSlots, err := parseProviderSlots(df.providerSlots)
@@ -316,10 +322,10 @@ func execMultiBrief(
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
-	res, runErr := runPatternMode(ctx, runner, mgr, df, mode, policy, repoRoot, base, waveGroups, flat)
+	res, runErr := runPatternMode(ctx, runner, mgr, df, mode, policy, base, waveGroups, flat)
 	report := fanOutReport{
 		Status: res.Status, Policy: policy, Base: base, Output: res.Output,
-		Leaves: res.Leaves, Consolidation: res.Consolidation, Error: res.Err,
+		Leaves: res.Leaves, Consolidation: res.Consolidation, Loop: res.Loop, Error: res.Err,
 		CheckoutDrift: checkoutDrift(ctx, repoRoot, beforeDirty),
 	}
 	return writeFanOutReport(streams, df.rf.Format, report, runErr)
@@ -327,7 +333,7 @@ func execMultiBrief(
 
 func runPatternMode(
 	ctx context.Context, runner *pattern.Runner, mgr *pool.Manager, df dispatchFlags,
-	mode string, policy pattern.Policy, repoRoot, base string,
+	mode string, policy pattern.Policy, base string,
 	waveGroups [][]subagents.Brief, flat []subagents.Brief,
 ) (pattern.Result[subagents.Handback], error) {
 	if mode == "tournament" {
@@ -337,7 +343,9 @@ func runPatternMode(
 		}
 		return step.Run(ctx, pattern.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
 	}
-	opts := pattern.Options[subagents.Handback]{Policy: policy, MinSuccess: df.minSuccess, Merge: mergeHandbacks}
+	opts := pattern.Options[subagents.Handback]{
+		Policy: policy, MinSuccess: df.minSuccess, Merge: mergeHandbacks, Timeout: df.fanOutTimeout,
+	}
 	if anyWritable(flat) {
 		opts.Consolidate = fanOutConsolidator(mgr, df.collector, base)
 	}
@@ -347,25 +355,101 @@ func runPatternMode(
 		if err != nil {
 			return pattern.Result[subagents.Handback]{Status: status.ResultFailed}, err
 		}
+		if mode == loopMode {
+			fan = pattern.LoopWith(fan, dispatchLoopOptions(df))
+		}
 		return fan.Run(ctx, pattern.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
 	}
 	waves := make([]pattern.Wave[subagents.Handback], len(waveGroups))
 	for i, g := range waveGroups {
 		waves[i] = pattern.Wave[subagents.Handback]{Name: fmt.Sprintf("wave-%d", i+1), Steps: leafHandbackSteps(runner, g)}
 	}
-	wstep, err := pattern.Waves(runner, pattern.WaveOptions[subagents.Handback]{
-		FanOut: opts,
-		NextBase: func(ctx context.Context, _ int, _ pattern.Result[subagents.Handback]) (string, error) {
-			if repoRoot == "" {
-				return "", nil
-			}
-			return gitx.RevParse(ctx, repoRoot, "HEAD^{commit}")
-		},
-	}, waves...)
+	wstep, err := pattern.Waves(runner, pattern.WaveOptions[subagents.Handback]{FanOut: opts, NextBase: consolidatedTip}, waves...)
 	if err != nil {
 		return pattern.Result[subagents.Handback]{Status: status.ResultFailed}, err
 	}
 	return wstep.Run(ctx, pattern.Brief[subagents.Handback]{Brief: subagents.Brief{Base: base}})
+}
+
+// The loop mode of agents dispatch: its --mode value and the rounds it runs when --max-iter is not given.
+const (
+	loopMode          = "loop"
+	defaultLoopRounds = 3
+)
+
+// checkLoopFlags reports what --mode loop cannot run with, before any brief is launched.
+func checkLoopFlags(df dispatchFlags, mode string) error {
+	if mode != loopMode {
+		return nil
+	}
+	if len(df.waves) > 0 || len(df.briefs) == 0 {
+		return errors.New("--mode loop takes one or more --brief and no --wave")
+	}
+	if df.maxIter < 1 {
+		return fmt.Errorf("--max-iter %d is below 1", df.maxIter)
+	}
+	if strings.TrimSpace(df.until) == "" {
+		return nil
+	}
+	if _, err := skilldoc.ParseWhen(df.until); err != nil {
+		return fmt.Errorf("--until %q: %w", df.until, err)
+	}
+	return nil
+}
+
+// consolidatedTip is the next wave's or round's base: the commit the last consolidation ended on, when one ran.
+// The collector is a worktree of its own, so the checkout's HEAD never holds what the leaves before wrote.
+func consolidatedTip(_ context.Context, _ int, prev pattern.Result[subagents.Handback]) (string, error) {
+	if c := prev.Consolidation; c != nil {
+		return c.Tip, nil
+	}
+	return "", nil
+}
+
+// collectorBase is the revision a round's patches were made against; fallback is the run's first base.
+func collectorBase(parts []pattern.Part, fallback string) string {
+	for _, p := range parts {
+		if !p.Brief.ReadOnly && p.Brief.Base != "" {
+			return p.Brief.Base
+		}
+	}
+	return fallback
+}
+
+// dispatchLoopOptions turns the loop flags into the pattern's options; a round that wrote hands its tip to the next.
+func dispatchLoopOptions(df dispatchFlags) pattern.LoopOptions[subagents.Handback] {
+	opts := pattern.LoopOptions[subagents.Handback]{Bound: df.maxIter, Timeout: df.loopTimeout, NextBase: consolidatedTip}
+	until, err := skilldoc.ParseWhen(df.until)
+	hasUntil := err == nil && strings.TrimSpace(df.until) != ""
+	// The typed hand-back's done ends the loop: Result.Done is lost when a leaf writes a status word of its own.
+	opts.Until = func(round int, res pattern.Result[subagents.Handback]) (bool, error) {
+		if res.Output.Done || !hasUntil {
+			return res.Output.Done, nil
+		}
+		return until.Eval(handbackScope(round, res.Output))
+	}
+	return opts
+}
+
+// handbackScope is what --until reads: the round's hand-back fields a When can compare, and the round number.
+func handbackScope(round int, h subagents.Handback) skilldoc.MapScope {
+	return skilldoc.MapScope{
+		"round": round, "status": string(h.Status), "done": h.Done, "summary": h.Summary,
+		"unfixed_count": len(h.Unfixed), "files_count": len(h.Files),
+	}
+}
+
+// stepTail hands a leaf the hand-back of the round or wave before it, and tells a looped leaf how the loop ends.
+func stepTail(input json.RawMessage, looped bool) string {
+	tail := ""
+	if looped {
+		tail = "\nThis brief runs in a loop: it is sent again with your hand-back until you set done to true in it.\n"
+	}
+	var prev subagents.Handback
+	if json.Unmarshal(input, &prev) != nil || (prev.Status == "" && prev.Summary == "") {
+		return tail // the first round or wave has nothing before it
+	}
+	return tail + "\nPrevious step's hand-back (JSON); continue from it:\n" + string(input) + "\n"
 }
 
 func leafHandbackSteps(runner *pattern.Runner, briefs []subagents.Brief) []pattern.Step[subagents.Handback, subagents.Handback] {
@@ -402,8 +486,8 @@ func acquirePoolLease(ctx context.Context, mgr *pool.Manager, rev string) (*pool
 		if err == nil {
 			return lease, nil
 		}
-		if !errors.Is(err, pool.ErrBusy) {
-			return nil, err
+		if errors.Is(err, pool.ErrFull) || !errors.Is(err, pool.ErrBusy) {
+			return nil, err // a full pool frees no slot by waiting; only a slot in use is worth the wait
 		}
 		select {
 		case <-ctx.Done():
@@ -423,6 +507,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 		if err != nil {
 			return subagents.Completion{}, err
 		}
+		prompt += stepTail(b.Input, strings.TrimSpace(df.mode) == loopMode)
 		dir := cmp.Or(workdir, fallbackDir)
 		res, runErr := RunDispatch(ctx, reg, DispatchRun{
 			Plan: plan, Workdir: dir, Prompt: prompt, role: b.Role,
@@ -464,7 +549,7 @@ func fanOutConsolidator(mgr *pool.Manager, collectorDir, base string) func(conte
 			if mgr == nil {
 				return subagents.Consolidation{}, errors.New("collector worktree requires a git repo")
 			}
-			lease, err := acquirePoolLease(ctx, mgr, base)
+			lease, err := acquirePoolLease(ctx, mgr, collectorBase(parts, base))
 			if err != nil {
 				return subagents.Consolidation{}, fmt.Errorf("lease collector: %w", err)
 			}
@@ -553,6 +638,9 @@ func writeFanOutReport(streams verb.IO, format string, report fanOutReport, runE
 		return code
 	}
 	fmt.Fprintf(streams.Out, "fan-out: status=%s  policy=%s  leaves=%d\n", report.Status, report.Policy, len(report.Leaves))
+	if l := report.Loop; l != nil {
+		fmt.Fprintf(streams.Out, "loop: exit=%s  rounds=%d\n", l.Exit, l.Rounds)
+	}
 	if c := report.Consolidation; c != nil {
 		fmt.Fprintf(streams.Out, "consolidation: status=%s  base=%s  tip=%s\n", c.Status, shortSHA(c.Base), shortSHA(c.Tip))
 		for _, l := range c.Leaves {

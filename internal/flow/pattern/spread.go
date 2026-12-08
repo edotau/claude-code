@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -41,6 +42,9 @@ type Options[Out any] struct {
 	Merge func(a, b Out) (Out, error)
 	// Consolidate runs once after the merge when set, with one Part per member in plan order.
 	Consolidate func(ctx context.Context, parts []Part) (subagents.Consolidation, error)
+	// Timeout is the wall clock the members share; one still running then is canceled and fails, the rest are kept.
+	// The merge and the consolidator run after it, so finished members are still merged; zero leaves it to ctx.
+	Timeout time.Duration
 }
 
 // MergeError says the merge of member Index into the members before it failed.
@@ -167,6 +171,11 @@ func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, rawIn
 	}
 	results := make([]Result[Out], len(f.steps))
 	errs := make([]error, len(f.steps))
+	if f.opts.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, f.opts.Timeout)
+		defer cancel()
+	}
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(min(len(f.steps), f.r.cfg.Slots)) // members mostly wait on leaf slots; more goroutines buy nothing
 	for i, step := range f.steps {
@@ -304,7 +313,11 @@ func (f *fanOut[In, Out]) part(i int, run subagents.Brief, input In, r Result[Ou
 		o.Apply = status.ApplyEmpty
 	}
 	o.Index = i
-	return Part{Brief: copyBrief(f.specs[i]), Outcome: o, Patch: r.Patch, Rerun: f.rerun(i, run, input)}
+	brief := copyBrief(f.specs[i])
+	if run.Base != "" {
+		brief.Base = run.Base // the base the member ran on and its patch is against, as Leaf takes it
+	}
+	return Part{Brief: brief, Outcome: o, Patch: r.Patch, Rerun: f.rerun(i, run, input)}
 }
 
 // rerun dispatches member i again on base, with a fresh copy of the input and a fresh dispatch id.

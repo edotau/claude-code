@@ -63,3 +63,9 @@ type Consolidation struct {
 	// Formatted lists the paths the format step changed, committed as the consolidator's own change.
 	Formatted []string `json:"formatted,omitempty"`
 }
+
+// LoopOutcome says how a bounded loop of dispatches ended and how many rounds it ran.
+type LoopOutcome struct {
+	Exit   status.LoopExit `json:"exit"`
+	Rounds int             `json:"rounds"`
+}

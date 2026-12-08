@@ -375,6 +375,10 @@ type dispatchFlags struct {
 	mode          string
 	policy        string
 	minSuccess    int
+	maxIter       int
+	until         string
+	loopTimeout   time.Duration
+	fanOutTimeout time.Duration
 	providerSlots string
 	collector     string
 	briefText     string
@@ -390,7 +394,8 @@ type dispatchFlags struct {
 
 const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M]\n" +
 	"       [--runner R] [--tier T] [--effort E] [--pool P] [--fallback M] [--role R]\n" +
-	"       [--brief <file|->]... [--wave <a,b>]... [--mode fan-out|tournament]\n" +
+	"       [--brief <file|->]... [--wave <a,b>]... [--mode fan-out|tournament|loop]\n" +
+	"       [--max-iter N] [--until EXPR] [--loop-timeout D] [--fanout-timeout D]\n" +
 	"       [--policy fail-fast|collect-all|best-effort] [--min-success N]\n" +
 	"       [--provider-slots P=N,...] [--collector D]\n" +
 	"       [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
@@ -414,7 +419,12 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.role, "role", "", "dispatch role label (inherits agents/<role>.md defaults when present)")
 	fs.Var(&df.briefs, "brief", "typed brief (YAML or JSON file, or - for stdin); repeat to fan out and consolidate")
 	fs.Var(&df.waves, "wave", "comma-separated brief files for one wave (repeatable; runs waves sequentially)")
-	fs.StringVar(&df.mode, "mode", "fan-out", "multi-brief mode (fan-out|tournament)")
+	fs.StringVar(&df.mode, "mode", "fan-out", "brief mode (fan-out|tournament|loop); loop repeats the briefs on their own hand-back")
+	fs.IntVar(&df.maxIter, "max-iter", defaultLoopRounds, "most rounds under --mode loop")
+	fs.StringVar(&df.until, "until", "", "end --mode loop when this holds on a round's hand-back (e.g. 'unfixed_count == 0')")
+	fs.DurationVar(&df.loopTimeout, "loop-timeout", 0, "wall-clock limit for all rounds under --mode loop (0 = none)")
+	fs.DurationVar(&df.fanOutTimeout, "fanout-timeout", 0,
+		"wall-clock limit the leaves of one fan-out share (each wave, each loop round); finished leaves are kept (0 = none)")
 	fs.StringVar(&df.policy, "policy", "fail-fast", "multi-brief policy (fail-fast|collect-all|best-effort)")
 	fs.IntVar(&df.minSuccess, "min-success", 0, "minimum succeeded leaves required under --policy best-effort")
 	fs.StringVar(&df.providerSlots, "provider-slots", "", "per-provider concurrency caps (e.g. databricks=2,anthropic=4)")
@@ -448,7 +458,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 	if code != -1 {
 		return code
 	}
-	if len(df.briefs) >= 2 || len(df.waves) > 0 {
+	if len(df.briefs) >= 2 || len(df.waves) > 0 || strings.TrimSpace(df.mode) == loopMode {
 		return runMultiBriefDispatch(ctx, streams, df)
 	}
 	if code := resolveDispatchTask(&df, pos, streams); code != -1 {

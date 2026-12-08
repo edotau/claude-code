@@ -99,7 +99,7 @@ func (o JobOutcome) IsValid() bool {
 	return o == OutcomeChanged || o == OutcomeUnchanged || o == OutcomeFallback
 }
 
-// LoopExit says why a doc-configured workflow loop terminated.
+// LoopExit says why a workflow loop or a pattern loop terminated.
 type LoopExit string
 
 // Loop exit reasons.
