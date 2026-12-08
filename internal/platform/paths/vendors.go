@@ -36,6 +36,22 @@ func OpencodeConfigDir() string {
 	return vendorHome("", ".config", "opencode")
 }
 
+func AntigravityConfigDir() string {
+	return filepath.Join(GeminiDir(), "config")
+}
+
+func CursorDir() string {
+	return vendorHome("CURSOR_CONFIG_DIR", ".cursor")
+}
+
+func PiDir() string {
+	return vendorHome("PI_CODING_AGENT_DIR", ".pi", "agent")
+}
+
+func AgentsSkillsDir() string {
+	return vendorHome("", ".agents", "skills")
+}
+
 func vendorHome(envName string, parts ...string) string {
 	if envName != "" {
 		if dir := os.Getenv(envName); dir != "" {

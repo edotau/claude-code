@@ -29,9 +29,19 @@ type MCPServer struct {
 	Transport string            `json:"transport,omitempty"`
 	Command   string            `json:"command,omitempty"`
 	Args      []string          `json:"args,omitempty"`
+	Cwd       string            `json:"cwd,omitempty"`
 	URL       string            `json:"url,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
 	Env       map[string]string `json:"env,omitempty"`
+	Variables []MCPVariable     `json:"variables,omitempty"`
 	Disabled  bool              `json:"disabled,omitempty"`
+}
+
+// MCPVariable declares a placeholder referenced as ${Name} in an MCP server definition.
+type MCPVariable struct {
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // HookRule is one command hook; Timeout is in the vendor's own unit (seconds, or milliseconds for gemini).

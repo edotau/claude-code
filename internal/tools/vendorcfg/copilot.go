@@ -52,7 +52,9 @@ func copilotServerDecode(name string, m map[string]any) MCPServer {
 		Transport: str(m, "type"),
 		Command:   str(m, "command"),
 		Args:      stringList(m["args"]),
+		Cwd:       str(m, "cwd"),
 		URL:       str(m, "url"),
+		Headers:   stringMap(m["headers"]),
 		Env:       stringMap(m["env"]),
 	}
 	switch s.Transport {
@@ -73,7 +75,9 @@ func copilotServerEncode(prev map[string]any, s MCPServer) (map[string]any, []lo
 		"type":    orNil(kind),
 		"command": orNil(s.Command),
 		"args":    anyList(s.Args),
+		"cwd":     orNil(s.Cwd),
 		"url":     orNil(s.URL),
+		"headers": anyMap(s.Headers),
 		"env":     anyMap(s.Env),
 	})
 	if _, ok := m["tools"]; !ok {

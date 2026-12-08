@@ -19,10 +19,14 @@ func NewRegistry() *Registry {
 	return &Registry{codecs: map[string]Codec{}}
 }
 
-// DefaultRegistry returns a registry holding the six vendor codecs.
+// DefaultRegistry returns a registry holding all built-in vendor codecs.
 func DefaultRegistry() *Registry {
 	r := NewRegistry()
-	for _, c := range []Codec{NewClaude(), NewCodex(), NewCopilot(), NewGemini(), NewOpencode(), NewPi()} {
+	codecs := []Codec{
+		NewClaude(), NewCodex(), NewCopilot(), NewGemini(), NewOpencode(), NewPi(),
+		NewAntigravity(), NewCursor(), NewClaudeDesktop(), NewVSCode(),
+	}
+	for _, c := range codecs {
 		r.codecs[c.Name()] = c
 		r.names = append(r.names, c.Name())
 	}

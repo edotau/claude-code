@@ -89,7 +89,9 @@ func codexServerDecode(name string, m map[string]any) MCPServer {
 		Name:    name,
 		Command: str(m, "command"),
 		Args:    stringList(m["args"]),
+		Cwd:     str(m, "cwd"),
 		URL:     str(m, "url"),
+		Headers: codexDecodeHeaders(m),
 		Env:     stringMap(m["env"]),
 	}
 	s.Transport = inferTransport(s.Command, s.URL)
@@ -99,17 +101,41 @@ func codexServerDecode(name string, m map[string]any) MCPServer {
 	return s
 }
 
+func codexDecodeHeaders(m map[string]any) map[string]string {
+	out := stringMap(m["http_headers"])
+	for k, envName := range stringMap(m["env_http_headers"]) {
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[k] = "${" + envName + "}"
+	}
+	if tok := str(m, "bearer_token_env_var"); tok != "" {
+		if out == nil {
+			out = map[string]string{}
+		}
+		if _, exists := out["Authorization"]; !exists {
+			out["Authorization"] = "Bearer ${" + tok + "}"
+		}
+	}
+	return out
+}
+
 func codexServerEncode(prev map[string]any, s MCPServer) (map[string]any, []loss.Loss) {
 	var enabled any
 	if s.Disabled {
 		enabled = false
 	}
+	httpHeaders, envHeaders, bearerVar := codexSplitHeaders(s.Headers)
 	m := merged(prev, map[string]any{
-		"command": orNil(s.Command),
-		"args":    anyList(s.Args),
-		"url":     orNil(s.URL),
-		"env":     anyMap(s.Env),
-		"enabled": enabled,
+		"command":              orNil(s.Command),
+		"args":                 anyList(s.Args),
+		"cwd":                  orNil(s.Cwd),
+		"url":                  orNil(s.URL),
+		"http_headers":         anyMap(httpHeaders),
+		"env_http_headers":     anyMap(envHeaders),
+		"bearer_token_env_var": orNil(bearerVar),
+		"env":                  anyMap(s.Env),
+		"enabled":              enabled,
 	})
 	var items []loss.Loss
 	if s.Transport == TransportSSE {
@@ -117,4 +143,28 @@ func codexServerEncode(prev map[string]any, s MCPServer) (map[string]any, []loss
 		items = append(items, serverLoss(s, "transport", loss.Degraded, detail))
 	}
 	return m, items
+}
+
+func codexSplitHeaders(headers map[string]string) (literal, envRef map[string]string, bearerVar string) {
+	for k, v := range headers {
+		norm, _ := NormalizePlaceholders(v)
+		if k == "Authorization" {
+			if bv := BearerEnvVar(norm); bv != "" {
+				bearerVar = bv
+				continue
+			}
+		}
+		if envName := singleVarName(norm); envName != "" {
+			if envRef == nil {
+				envRef = map[string]string{}
+			}
+			envRef[k] = envName
+			continue
+		}
+		if literal == nil {
+			literal = map[string]string{}
+		}
+		literal[k] = v
+	}
+	return literal, envRef, bearerVar
 }

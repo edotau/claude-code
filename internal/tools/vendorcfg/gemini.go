@@ -70,6 +70,8 @@ func geminiServerDecode(name string, m map[string]any) MCPServer {
 		Name:    name,
 		Command: str(m, "command"),
 		Args:    stringList(m["args"]),
+		Cwd:     str(m, "cwd"),
+		Headers: stringMap(m["headers"]),
 		Env:     stringMap(m["env"]),
 	}
 	switch {
@@ -87,6 +89,8 @@ func geminiServerEncode(prev map[string]any, s MCPServer) (map[string]any, []los
 	fields := map[string]any{
 		"command": orNil(s.Command),
 		"args":    anyList(s.Args),
+		"cwd":     orNil(s.Cwd),
+		"headers": anyMap(s.Headers),
 		"env":     anyMap(s.Env),
 		"url":     nil,
 		"httpUrl": nil,

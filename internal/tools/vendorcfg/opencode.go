@@ -89,9 +89,14 @@ func opencodeProvider(tree map[string]any, cur, next Config) []loss.Loss {
 }
 
 func opencodeServerDecode(name string, m map[string]any) MCPServer {
-	s := MCPServer{Name: name, URL: str(m, "url"), Env: stringMap(m["environment"])}
+	s := MCPServer{
+		Name:    name,
+		URL:     str(m, "url"),
+		Headers: NormalizeStringMap(stringMap(m["headers"])),
+		Env:     NormalizeStringMap(stringMap(m["environment"])),
+	}
 	if argv := stringList(m["command"]); len(argv) > 0 {
-		s.Command, s.Args = argv[0], argv[1:]
+		s.Command, s.Args = argv[0], NormalizeStringSlice(argv[1:])
 	}
 	switch str(m, "type") {
 	case "local":
@@ -115,13 +120,23 @@ func opencodeServerEncode(prev map[string]any, s MCPServer) (map[string]any, []l
 	if s.Disabled {
 		enabled = false
 	}
-	fields := map[string]any{"enabled": enabled, "url": orNil(s.URL), "environment": anyMap(s.Env), "command": nil}
+	fields := map[string]any{
+		"enabled":     enabled,
+		"url":         orNil(FormatPlaceholders(s.URL, "{env:%s}")),
+		"headers":     anyMap(FormatStringMap(s.Headers, "{env:%s}")),
+		"environment": anyMap(FormatStringMap(s.Env, "{env:%s}")),
+		"command":     nil,
+	}
 	var items []loss.Loss
 	if s.Command != "" {
 		fields["type"] = "local"
-		fields["command"] = anyList(append([]string{s.Command}, s.Args...))
+		argv := append([]string{s.Command}, FormatStringSlice(s.Args, "{env:%s}")...)
+		fields["command"] = anyList(argv)
 	} else {
 		fields["type"] = "remote"
+	}
+	if s.Cwd != "" {
+		items = append(items, serverLoss(s, "cwd", loss.Dropped, "opencode mcp entries carry no cwd"))
 	}
 	if s.Transport == TransportSSE {
 		items = append(items, serverLoss(s, "transport", loss.Degraded, "opencode remote servers negotiate the transport"))
