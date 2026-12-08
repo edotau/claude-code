@@ -78,10 +78,45 @@ export type MessageLabeller = (row: MessageRow) => string | undefined
 // A registered tool; `registered` settles false when the host refused it, so a mod can skip what depends on it.
 export type ToolHandle = Disposable & { readonly registered: Promise<boolean> }
 
+// The prompt box: the draft and the caret's offset into it, in UTF-16 code units.
+export type PromptBox = { readonly text: string; readonly cursor: number }
+// A change of the box and who made it: the person's edit, an engine write no edit carried (an image paste lands
+// so), the box emptied (a submit, `/clear`), or a recall, undo or plugin fill.
+export type PromptChange = PromptBox & { readonly by: 'person' | 'engine' | 'clear' | 'other' }
+
+// A child's whole stdout as bytes, for output that is not text; `isCut` when it passed `maxBytes`.
+export type BytesResult = { readonly exitCode: number; readonly bytes: Uint8Array; readonly isCut: boolean }
+export type BytesOptions = { readonly timeoutMs?: number; readonly maxBytes?: number }
+
+export type FileEntry = { readonly name: string; readonly kind: 'file' | 'dir' | 'other'; readonly mtimeMs: number }
+
+// One picture shown beside or above the prompt without the keyboard; with no `file` only `alt` is drawn.
+// `file` is an absolute path to a whole PNG of `width` x `height` pixels.
+export type Picture = {
+  readonly title: string
+  readonly alt: string
+  readonly file?: string
+  readonly width: number
+  readonly height: number
+}
+
 export type Host = {
   readonly process: {
     run(argv: readonly string[], options?: RunOptions): Promise<ProcessResult>
     stream(argv: readonly string[], options?: RunOptions): StreamHandle
+    bytes(argv: readonly string[], options?: BytesOptions): Promise<BytesResult>
+  }
+  readonly files: {
+    // Creates the file's directories as needed.
+    write(path: string, bytes: Uint8Array): Promise<void>
+    // One file or one empty directory.
+    remove(path: string): Promise<void>
+    // An empty list when the directory is missing.
+    list(dir: string): Promise<readonly FileEntry[]>
+  }
+  readonly prompt: {
+    read(): Promise<PromptBox>
+    watch(listener: (change: PromptChange) => void): Disposable
   }
   readonly env: {
     get(name: string): Promise<string | undefined>
@@ -112,6 +147,8 @@ export type Host = {
     // Labels the one-line row of a message another agent sent; the expanded row is always the engine's own.
     labelMessages(labeller: MessageLabeller): Disposable
     notify(text: string): void
+    // Shows (or with null, hides) the one picture; a later call replaces it. Never takes the keyboard.
+    setPicture(picture: Picture | null): void
   }
   readonly timers: {
     every(ms: number, tick: () => void): Disposable

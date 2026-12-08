@@ -2,13 +2,17 @@
 // engine interface. A mod knows nothing of the engine; this file is the only one that imports 'claude-code'.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, RenderInput } from 'claude-code'
 
 import agentsChat from '../agents-chat/index'
 import codemode from '../codemode/index'
 import dispatchSpawn from '../dispatch-spawn/index'
+import imagePeek from '../image-peek/index'
 import slashUsage from '../slash-usage/index'
+import { decodeBase64, encodeBase64, joinBytes } from '../shared/base64'
 import type {
+  BytesOptions,
+  BytesResult,
   CallOutput,
   CallWatcher,
   CommandResult,
@@ -17,7 +21,9 @@ import type {
   MessageLabeller,
   MessageRow,
   Mod,
+  Picture,
   ProcessResult,
+  PromptChange,
   RunOptions,
   StreamHandle,
   ToolCall,
@@ -35,6 +41,7 @@ const MODS: readonly (readonly [string, Mod])[] = [
   ['agents-chat', agentsChat],
   ['codemode', codemode],
   ['slash-usage', slashUsage],
+  ['image-peek', imagePeek],
 ]
 
 // Ends that leave the process and this plugin running (a new conversation follows), so the mods stay loaded.
@@ -51,7 +58,13 @@ type Tools = {
   readonly watchers: Set<CallWatcher>
   readonly taskNotifiers: Set<(taskId: string) => void>
   readonly labellers: Set<MessageLabeller>
+  readonly promptWatchers: Set<(change: PromptChange) => void>
+  readonly view: View
 }
+
+// The one picture a mod shows: `docked` while the pane draws it, `dismissed` once the person closed that pane.
+type View = { picture: Picture | null; docked: boolean; dismissed: Picture | null; queue: Promise<void> }
+const PICTURE_PANE = 'image-peek'
 
 const childInit = (options: RunOptions): { cwd?: string; env?: Record<string, string> } => ({
   ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
@@ -115,6 +128,33 @@ const stream = ($: EngineInterface, argv: readonly string[], options: RunOptions
           $.process.signal({ token, signal: 'SIGTERM', to: 'child' }).catch(() => $.process.close({ token })),
         )
         .catch(() => undefined),
+  }
+}
+
+// A child's stdout as bytes; past `maxBytes` the child is closed and the result says it was cut.
+const bytes = async ($: EngineInterface, argv: readonly string[], options: BytesOptions = {}): Promise<BytesResult> => {
+  const max = options.maxBytes ?? Number.MAX_SAFE_INTEGER
+  const { token } = await $.process.open({ argv })
+  const close = (): void => void $.process.close({ token }).catch(() => undefined)
+  const timer = $.clock.after(options.timeoutMs ?? 30_000, close)
+  const parts: Uint8Array[] = []
+  let size = 0
+  try {
+    await $.process.end({ token })
+    for (;;) {
+      const piece = await $.process.read({ token, as: 'bytes' })
+      if ('exit' in piece) return { exitCode: piece.exit.code ?? 1, bytes: joinBytes(parts), isCut: false }
+      if (!('base64' in piece) || piece.stream !== 'stdout') continue
+      const part = decodeBase64(piece.base64)
+      size += part.length
+      if (size > max) {
+        close()
+        return { exitCode: 1, bytes: new Uint8Array(0), isCut: true }
+      }
+      parts.push(part)
+    }
+  } finally {
+    timer.cancel()
   }
 }
 
@@ -204,7 +244,78 @@ const envOf = ($: EngineInterface): ReadonlyMap<string, () => Promise<string | u
     ['CLAUDE_CODE_BIN', () => $.env.get('CLAUDE_CODE_BIN')],
     ['CLAUDE_CODE_AGENT', () => $.env.get('CLAUDE_CODE_AGENT')],
     ['CODEMODE', () => $.env.get('CODEMODE')],
+    ['TMPDIR', () => $.env.get('TMPDIR')],
+    ['XDG_RUNTIME_DIR', () => $.env.get('XDG_RUNTIME_DIR')],
+    ['WAYLAND_DISPLAY', () => $.env.get('WAYLAND_DISPLAY')],
+    ['DISPLAY', () => $.env.get('DISPLAY')],
+    ['TERM', () => $.env.get('TERM')],
+    ['TERM_PROGRAM', () => $.env.get('TERM_PROGRAM')],
+    ['GHOSTTY_RESOURCES_DIR', () => $.env.get('GHOSTTY_RESOURCES_DIR')],
+    ['KITTY_WINDOW_ID', () => $.env.get('KITTY_WINDOW_ID')],
+    ['CLAUDE_CODE_FORCE_TERMINAL_IMAGES', () => $.env.get('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')],
   ])
+
+// Each listener sees every change; one that throws is skipped alone.
+const tellAll = (listeners: ReadonlySet<(change: PromptChange) => void>, change: PromptChange): void => {
+  for (const listener of listeners) {
+    try {
+      listener(change)
+    } catch {
+      // A broken listener never interferes with the prompt box.
+    }
+  }
+}
+
+const filesOf = ($: EngineInterface): Host['files'] => ({
+  write: (path, data) => $.fs.write(path, { base64: encodeBase64(data) }),
+  remove: path => $.fs.remove(path),
+  list: async dir =>
+    (await $.fs.list(dir).catch(() => [])).map(f => ({ name: f.name, kind: f.kind, mtimeMs: f.mtimeMs })),
+})
+
+// A pane is tried for a drawable picture; where none is placed (narrow, or unasked below 144 columns) it is closed
+// so it never pops up later, and the picture is drawn above the prompt instead. No open asks for the keyboard.
+const placePicture = async ($: EngineInterface, view: View, picture: Picture | null): Promise<void> => {
+  if (view.picture !== picture) return
+  view.docked = false
+  if (picture?.file !== undefined) {
+    const columns = Math.min(80, Math.max(24, Math.round((picture.width / picture.height) * 40)))
+    view.docked = (await $.ui.open({ id: PICTURE_PANE, title: picture.title, columns })).isPlaced
+  }
+  if (!view.docked) await $.ui.close({ id: PICTURE_PANE })
+  $.ui.invalidate('ui.render')
+}
+
+const setPicture = ($: EngineInterface, view: View, picture: Picture | null): void => {
+  view.picture = picture
+  view.dismissed = null
+  view.queue = view.queue.then(() => placePicture($, view, picture)).catch(() => undefined)
+}
+
+// Fits the picture in the box at its aspect; a terminal cell is about twice as tall as it is wide.
+const fitCells = (picture: Picture, columns: number, rows: number): { columns: number; rows: number } => {
+  const clamp = (n: number): number => Math.max(1, Math.min(255, Math.floor(n)))
+  const scale = Math.min(clamp(columns) / picture.width, (clamp(rows) * 2) / picture.height)
+  return { columns: clamp(picture.width * scale), rows: clamp((picture.height * scale) / 2) }
+}
+
+// The picture's one text line, then the image under it where it has a file and room for two rows.
+const pictureTree = (
+  $: EngineInterface,
+  e: RenderInput<'Pane' | 'AbovePrompt', 'terminal'>,
+  picture: Picture,
+  room: { readonly columns: number; readonly rows: number },
+): JSX.Element => {
+  const { Box, Text, Image } = $.ui.resolve(e)
+  if (picture.file === undefined || room.rows < 2) return <Text dimColor>{picture.alt}</Text>
+  const size = fitCells(picture, room.columns, room.rows - 1)
+  return (
+    <Box flexDirection="column" flexShrink={0}>
+      <Text dimColor>{picture.alt}</Text>
+      <Image key="picture" source={{ file: picture.file, format: 'png' }} {...size} alt={picture.alt} />
+    </Box>
+  )
+}
 
 const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools): Host => {
   const env = envOf($)
@@ -212,6 +323,18 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
     process: {
       run: (argv, options) => run($, argv, options),
       stream: (argv, options) => stream($, argv, options),
+      bytes: (argv, options) => bytes($, argv, options),
+    },
+    files: filesOf($),
+    prompt: {
+      read: async () => {
+        const box = await $.prompt.read()
+        return { text: box.text, cursor: box.cursor }
+      },
+      watch: listener => {
+        tools.promptWatchers.add(listener)
+        return { dispose: () => void tools.promptWatchers.delete(listener) }
+      },
     },
     env: { get: async name => env.get(name)?.() },
     session: {
@@ -290,6 +413,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         return { dispose: () => void tools.labellers.delete(labeller) }
       },
       notify: text => $.ui.toast(text),
+      setPicture: picture => setPicture($, tools.view, picture),
     },
     timers: {
       every: (ms, tick) => {
@@ -308,6 +432,8 @@ export const register: Register = on => {
     watchers: new Set(),
     taskNotifiers: new Set(),
     labellers: new Set(),
+    promptWatchers: new Set(),
+    view: { picture: null, docked: false, dismissed: null, queue: Promise.resolve() },
   }
   const loaded: Disposable[] = []
 
@@ -361,20 +487,60 @@ export const register: Register = on => {
     return { result: out.text, content: [{ type: 'text', text: out.text }] }
   })
 
+  // The band's lines, then a picture no pane holds: drawn on a terminal, its text line on any other surface.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const all = await read($, bands)
     const lines = Object.keys(all)
       .sort()
       .flatMap(key => all[key] ?? [])
-    if (e.props.hasSurvey || lines.length === 0) return next(e)
+    const view = tools.view
+    const picture = !view.docked && view.picture !== view.dismissed ? view.picture : null
+    if (e.props.hasSurvey || (lines.length === 0 && picture === null)) return next(e)
     const { Box, Text } = $.ui.resolve(e)
+    const room = { columns: e.props.bodyColumns, rows: Math.min(16, e.props.maxRows - lines.length) }
+    const tree = (p: Picture): JSX.Element =>
+      e.surface === 'terminal' ? pictureTree($, e, p, room) : <Text dimColor>{p.alt}</Text>
+    const drawn = picture === null ? [] : [tree(picture)]
     return (
       <Box flexDirection="column">
         {lines.map(line => (
           <Text dimColor>{line}</Text>
         ))}
+        {drawn}
       </Box>
     )
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PICTURE_PANE }, async ($, e, next) => {
+    const picture = tools.view.picture
+    if (picture === null || e.surface !== 'terminal') return next(e)
+    return pictureTree($, e, picture, { columns: e.props.bodyColumns, rows: e.props.scroll.bodyRows })
+  })
+
+  // A pane the person closed stays closed, inline too, until the caret picks another picture.
+  on('ui.close', { id: PICTURE_PANE }, async (_$, e, next) => {
+    if (e.origin.kind === 'person') {
+      tools.view.docked = false
+      tools.view.dismissed = tools.view.picture
+    }
+    return next(e)
+  })
+
+  // Every edit and caret move of the person's, as the box stands after it.
+  on('prompt.edit', async (_$, e, next) => {
+    const box = await next(e)
+    const change = { text: box.text, cursor: box.cursor, by: 'person' } as const
+    if (tools.promptWatchers.size > 0) tellAll(tools.promptWatchers, change)
+    return box
+  })
+
+  // Changes no edit carried; an image paste is the engine's, so it arrives here as `engine`.
+  on('prompt.change', async (_$, e, next) => {
+    const out = await next(e)
+    const kind = e.origin.kind
+    const by = kind === 'engine' ? 'engine' : kind === 'clear' ? 'clear' : 'other'
+    if (tools.promptWatchers.size > 0) tellAll(tools.promptWatchers, { text: e.text, cursor: e.cursor, by })
+    return out
   })
 
   // Observe task-notification deliveries so mods can clear finished native background Bash tasks.
