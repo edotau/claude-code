@@ -208,15 +208,14 @@ claude-code agents codemode [on|off|only|status|--exec|--mcp|--call|--store|--lo
 claude-code agents msg|claims|asks|failures                           # messages, advisory claims, owner asks, failures
 ```
 
-`agents dashboard` is the one agents view (dispatch tree, sessions, lanes, proxy and vault, usage); `--tree` prints the
-dispatch tree alone (`--status` or `--owner` imply it), and a row matching both keeps its subtree and ancestors.
 `agents dispatch --pool-role middle|leaf` runs the dispatch as a tier of the active agent pool: the tier's route
 (`opencode` on `serve` for the middle, runner `pi` on the Databricks pool at tier `fast` for a leaf) fills every route
 flag the call leaves unset, and the roster's default model is not applied. With two or more `--brief` files and
 `--pool-role leaf` the fan-out runs at most the leaf tier's `max_workers` leaves at once, tries a failed leaf once
 more after the cooldown, and, when the tier sets `spread_profiles`, counts each running leaf against its login so
-the next leaf is planned on the least loaded one. Each leaf record carries `trace.parent`, so
-`agents trace <middle id>` lists a middle's leaves and their answers after a restart.
+the next leaf is planned on the least loaded one. The report's `leaves` rows each carry the leaf's own `handback`.
+Each leaf record carries `trace.parent`, so `agents trace <middle id>` lists a middle's leaves after a restart and
+`agents result <leaf id>` prints each answer.
 
 A dispatch counts its depth: `CLAUDE_CODE_DISPATCH_DEPTH` travels with `CLAUDE_CODE_DISPATCH_ID`, a root session's
 dispatch is depth 1, and the record keeps it as `trace.depth`. A dispatch deeper than the pool's `max_depth` (3) is
@@ -224,6 +223,8 @@ reported on stderr and still runs, as a leaf: its `fan_out` plan reads `applied:
 
 
 `agents dispatch --mode loop --brief <file>...` sends the briefs again on their own hand-back until it carries
+`agents dashboard` is the one agents view (dispatch tree, sessions, lanes, proxy and vault, usage); `--tree` prints the
+dispatch tree alone (`--status` or `--owner` imply it), and a row matching both keeps its subtree and ancestors.
 `done: true`, `--until <When>` holds (`round`, `status`, `done`, `summary`, `unfixed_count`, `files_count`), or
 `--max-iter` rounds ran (default 3); `--loop-timeout D` bounds all rounds. The report's `loop` gives the exit
 (`status.LoopExit`) and the round count. A later round or `--wave` gets the hand-back before it at the end of its

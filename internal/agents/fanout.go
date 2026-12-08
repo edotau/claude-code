@@ -181,16 +181,14 @@ func applyPoolRole(df *dispatchFlags) error {
 }
 
 func applyDispatchRoster(df *dispatchFlags) {
-	agentsDir := defaultAgentsDir(df.agentsDir)
-	if entry := lookupRosterRole(agentsDir, cmp.Or(strings.TrimSpace(df.agentType), strings.TrimSpace(df.role))); entry != nil {
+	if entry := rosterEntry(*df, defaultAgentsDir(df.agentsDir)); entry != nil {
 		df.agentType = strings.TrimSpace(entry.Name)
 		if df.agent == "" {
 			if ag := route.AgentID(strings.ToLower(strings.TrimSpace(entry.Name))); ag.Valid() {
 				df.agent = string(ag)
 			}
 		}
-		rosterModel := df.poolRole == "" && !entry.OmitClaudeMd // a pool tier names its own model or tier
-		if df.rf.Model == "" && entry.Model != "" && rosterModel && !strings.EqualFold(strings.TrimSpace(entry.Model), "inherit") {
+		if df.rf.Model == "" && entry.Model != "" && !entry.OmitClaudeMd && !strings.EqualFold(strings.TrimSpace(entry.Model), "inherit") {
 			df.rf.Model = entry.Model
 		}
 		if df.rf.Provider == "" && entry.Provider != "" {
@@ -204,7 +202,7 @@ func applyDispatchRoster(df *dispatchFlags) {
 }
 
 func loadMultiBriefGroups(df dispatchFlags, agentsDir, workdir string, streams verb.IO) ([][]subagents.Brief, []subagents.Brief, error) {
-	roster := lookupRosterRole(agentsDir, cmp.Or(strings.TrimSpace(df.agentType), strings.TrimSpace(df.role)))
+	roster := rosterEntry(df, agentsDir)
 	if len(df.waves) > 0 {
 		groups := make([][]subagents.Brief, len(df.waves))
 		var flat []subagents.Brief
@@ -231,6 +229,14 @@ func loadMultiBriefGroups(df dispatchFlags, agentsDir, workdir string, streams v
 	}
 	applyRosterGroup(agentsDir, roster, df.agentType, g)
 	return [][]subagents.Brief{g}, g, nil
+}
+
+// rosterEntry is the roster row whose defaults fill the dispatch; a pool tier (--pool-role) stands in for it.
+func rosterEntry(df dispatchFlags, agentsDir string) *subagents.RosterEntry {
+	if df.poolRole != "" {
+		return nil
+	}
+	return lookupRosterRole(agentsDir, cmp.Or(strings.TrimSpace(df.agentType), strings.TrimSpace(df.role)))
 }
 
 func lookupRosterRole(agentsDir, role string) *subagents.RosterEntry {

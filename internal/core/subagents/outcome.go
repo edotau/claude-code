@@ -44,8 +44,9 @@ type LeafOutcome struct {
 	Apply      status.ApplyStatus  `json:"apply"`
 	Route      route.Resolved      `json:"route"`
 	Usage      meter.Usage         `json:"usage"`
-	Touched    []string            `json:"touched,omitempty"` // paths the patch changed
-	Outside    []string            `json:"outside,omitempty"` // changed paths the leaf does not own
+	Handback   *Handback           `json:"handback,omitempty"` // the leaf's own hand-back, so a coordinator can tell leaves apart
+	Touched    []string            `json:"touched,omitempty"`  // paths the patch changed
+	Outside    []string            `json:"outside,omitempty"`  // changed paths the leaf does not own
 	Conflict   *MergeConflict      `json:"conflict,omitempty"`
 	Err        *DispatchError      `json:"err,omitempty"`
 	Redispatch ids.DispatchID      `json:"redispatch,omitempty"` // the retry that replaced this leaf

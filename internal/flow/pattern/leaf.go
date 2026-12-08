@@ -248,7 +248,7 @@ func succeeded[Out any](id ids.DispatchID, c subagents.Completion, out Out, patc
 		}
 	}
 	touched := touchedPaths(patch)
-	o := subagents.LeafOutcome{ID: id, Status: st, Route: c.Route, Usage: c.Usage, Touched: touched}
+	o := subagents.LeafOutcome{ID: id, Status: st, Route: c.Route, Usage: c.Usage, Handback: c.Handback, Touched: touched}
 	if patch == "" {
 		o.Apply = status.ApplyEmpty // a non-empty patch has no apply status until the consolidator applies it
 	}
