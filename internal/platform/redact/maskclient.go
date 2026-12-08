@@ -1,52 +1,39 @@
 package redact
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 )
 
 const defaultMaskTimeout = 250 * time.Millisecond
 const maxMaskResponseBytes = 8 * 1024 * 1024
+const maxMaskHeaderBytes = 64 * 1024
 
 type MaskResult struct {
 	Text   string `json:"text"`
 	Masked int    `json:"masked"`
 }
 
-// The client owns its transport and can be shared by concurrent hook calls.
+// The client holds only the socket path; each call is one short connection, so it is safe to share.
 type MaskClient struct {
-	client *http.Client
+	sock    string
+	timeout time.Duration
 }
 
 func NewMaskClient(sockPath string, timeout time.Duration) *MaskClient {
 	if timeout <= 0 {
 		timeout = defaultMaskTimeout
 	}
-	dialer := &net.Dialer{Timeout: timeout}
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return dialer.DialContext(ctx, "unix", sockPath)
-		},
-		ResponseHeaderTimeout: timeout,
-		IdleConnTimeout:       30 * time.Second,
-		MaxIdleConns:          1,
-		MaxIdleConnsPerHost:   1,
-	}
-	return &MaskClient{client: &http.Client{
-		Transport: transport,
-		Timeout:   timeout,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}}
+	return &MaskClient{sock: sockPath, timeout: timeout}
 }
 
 // Mask always preserves the input on failure; an absent socket is a normal, error-free fallback.
@@ -58,31 +45,59 @@ func (c *MaskClient) Mask(ctx context.Context, text string) (MaskResult, error) 
 	if err != nil {
 		return fallback, fmt.Errorf("encode mask request: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unix/mask", bytes.NewReader(payload))
-	if err != nil {
-		return fallback, fmt.Errorf("create mask request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.client.Do(req)
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.sock)
 	if errors.Is(err, os.ErrNotExist) {
 		return fallback, nil
 	}
 	if err != nil {
 		return fallback, fmt.Errorf("mask request: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return fallback, fmt.Errorf("mask response status: %d", resp.StatusCode)
+	defer func() { _ = conn.Close() }()
+	// Expiry and cancellation both end the blocked read or write through the connection's deadline.
+	defer context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })()
+	status, body, err := postJSON(conn, "/mask", payload)
+	if err != nil {
+		return fallback, fmt.Errorf("mask request: %w", err)
 	}
-	result, err := decodeMaskResponse(resp.Body)
+	if status != 200 {
+		return fallback, fmt.Errorf("mask response status: %d", status)
+	}
+	result, err := decodeMaskResponse(body)
 	if err != nil {
 		return fallback, err
 	}
 	return result, nil
 }
 
-func (c *MaskClient) CloseIdleConnections() {
-	c.client.CloseIdleConnections()
+// postJSON speaks HTTP/1.0 by hand: its reply is never chunked and ends at close, and net/http would add 3 MB and
+// about 1 ms to every hook start for this one local call.
+func postJSON(conn net.Conn, path string, payload []byte) (int, io.Reader, error) {
+	head := fmt.Sprintf("POST %s HTTP/1.0\r\nHost: unix\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n",
+		path, len(payload))
+	if _, err := conn.Write(append([]byte(head), payload...)); err != nil {
+		return 0, nil, err
+	}
+	r := bufio.NewReader(io.LimitReader(conn, maxMaskResponseBytes+maxMaskHeaderBytes))
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return 0, nil, err
+	}
+	fields := strings.Fields(line)
+	if len(fields) < 2 || !strings.HasPrefix(fields[0], "HTTP/") {
+		return 0, nil, errors.New("malformed status line")
+	}
+	status, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return 0, nil, errors.New("malformed status line")
+	}
+	for line != "\r\n" && line != "\n" {
+		if line, err = r.ReadString('\n'); err != nil {
+			return 0, nil, err
+		}
+	}
+	return status, r, nil
 }
 
 func decodeMaskResponse(body io.Reader) (MaskResult, error) {

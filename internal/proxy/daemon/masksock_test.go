@@ -107,7 +107,6 @@ func TestMaskSocket(t *testing.T) {
 	vault := &fakeVault{secrets: map[string]string{"PLAIN_FIXTURE": plainSecret, "OAUTH_FIXTURE": envelope(t, accessToken)}}
 	path := serveMask(t, vault)
 	client := redact.NewMaskClient(path, 5*time.Second)
-	t.Cleanup(client.CloseIdleConnections)
 	ctx := context.Background()
 	if !admitsPeers(t, client, path) {
 		return

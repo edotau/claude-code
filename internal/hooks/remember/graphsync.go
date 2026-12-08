@@ -1,10 +1,11 @@
 package remember
 
 import (
-	"bytes"
+	"bufio"
 	"context"
 	"encoding/json"
-	"net/http"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,8 +19,6 @@ const (
 	graphSyncPath    = "/_graph/sync"
 	graphPingTimeout = 50 * time.Millisecond
 )
-
-var graphHTTPClient = &http.Client{Timeout: graphPingTimeout}
 
 // triggerGraphSync asks the running loopback proxy daemon to enqueue a debounced background codegraph+memory sync
 // for root. It is best-effort and bounded to 50 ms so hooks never stall when the daemon is stopped or busy.
@@ -39,14 +38,19 @@ func (h *handler) triggerGraphSync(ctx context.Context, root string) {
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, graphPingTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, "http://"+addr+graphSyncPath, bytes.NewReader(body))
+	conn, err := (&net.Dialer{}).DialContext(reqCtx, "tcp", addr)
 	if err != nil {
 		return
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := graphHTTPClient.Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
+	defer func() { _ = conn.Close() }()
+	if deadline, ok := reqCtx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	// HTTP/1.0 by hand: net/http would add 3 MB and about 1 ms to every hook start for this one best-effort ping.
+	head := fmt.Sprintf("POST %s HTTP/1.0\r\nHost: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n",
+		graphSyncPath, addr, len(body))
+	if _, err := conn.Write(append([]byte(head), body...)); err == nil {
+		_, _ = bufio.NewReader(conn).ReadString('\n') // the status line: the daemon has taken the request
 	}
 }
 

@@ -406,7 +406,6 @@ func checkMask(ctx context.Context) []doctor.Finding {
 		})
 	}
 	client := redact.NewMaskClient(sock, doctor.MaskProbeTimeout)
-	defer client.CloseIdleConnections()
 	res, err := client.Mask(ctx, sample)
 	f := doctor.Finding{Status: doctor.StatusOK, Summary: "mask.sock masks a token-shaped sample", Detail: sock}
 	switch {
