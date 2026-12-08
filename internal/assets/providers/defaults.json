@@ -75,7 +75,7 @@
       "billing": "subscription",
       "options": {
         "agents": ["copilot", "opencode"],
-        "runners": ["sdk", "cli"],
+        "runners": ["sdk", "cli", "pi"],
         "model_version_dots": true,
         "model_wires": {"gpt-": "responses", "grok-": "responses"}
       }

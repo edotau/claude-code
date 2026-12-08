@@ -499,12 +499,23 @@ func appendAgentCells(
 			}
 			cells = append(cells, inventory.CellSpec{
 				Agent: agent, Provider: spec.ID, Profile: prof.ID, Login: login,
-				Wire: wg.wire, Runner: runner, Direct: spec.Surface == route.SurfaceDirect && speaksWire(agent, runner, wg.wire),
+				Wire: wg.wire, Runner: runner, Direct: directEligible(spec, prof, agent, runner, wg.wire),
 				Models: eligible, RequireServed: requireServed,
 			})
 		}
 	}
 	return cells
+}
+
+// directEligible is true when a direct-surface provider can be dialed without the proxy; pi on CLI-auth profiles
+// (such as Anthropic subscription OAuth) routes via the proxy so the proxy attaches the required auth headers.
+func directEligible(
+	spec registry.ProviderSpec, prof registry.ProfileSpec, agent route.AgentID, runner route.Runner, wire route.Wire,
+) bool {
+	if spec.Surface != route.SurfaceDirect || !speaksWire(agent, runner, wire) {
+		return false
+	}
+	return !(runner == route.RunnerPi && prof.Auth == reach.AuthCLI)
 }
 
 // speaksWire is false for a vendor CLI that only sends OpenAI shapes on another wire: it needs the proxy to translate.
@@ -622,22 +633,13 @@ func agentsForProvider(p route.ProviderID) []route.AgentID {
 	}
 }
 
-func runnersFor(agent route.AgentID, p route.ProviderID) []route.Runner {
+func runnersFor(agent route.AgentID, _ route.ProviderID) []route.Runner {
 	switch agent {
 	case route.AgentCopilot:
-		if p == route.ProviderGitHub {
-			return []route.Runner{route.RunnerSDK}
-		}
 		return []route.Runner{route.RunnerSDK, route.RunnerPi}
 	case route.AgentOpencode:
-		if p == route.ProviderGitHub {
-			return []route.Runner{route.RunnerServe, route.RunnerCLI}
-		}
 		return []route.Runner{route.RunnerServe, route.RunnerCLI, route.RunnerPi}
 	default:
-		if p == route.ProviderGitHub {
-			return []route.Runner{route.RunnerCLI}
-		}
 		return []route.Runner{route.RunnerCLI, route.RunnerPi}
 	}
 }
