@@ -17,8 +17,6 @@ import (
 // ModuleName identifies the Bash rewrite hook module.
 const ModuleName = "rewrite"
 
-const codemodeEnv = "CODEMODE"
-
 // Options configures the Bash PreToolUse rewrite handler.
 type Options struct {
 	StateDir string // state root for session codemode files; defaults to paths.StateDir()
