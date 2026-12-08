@@ -3,7 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"go/build"
+	"go/parser"
+	"go/token"
+	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -31,4 +37,59 @@ func TestTelemetryPathAndFailOpenRun(t *testing.T) {
 	if !json.Valid(out.Bytes()) {
 		t.Errorf("fail-open stdout is not valid JSON: %q", out.String())
 	}
+}
+
+const modulePath = "github.com/edotau/claude-code"
+
+// The hook starts once per event: net/http alone added 3 MB and about 1 ms to every start, so it stays out.
+func TestHookBinaryLinksNoHTTP(t *testing.T) {
+	seen := map[string]string{}
+	importers(t, filepath.Join("..", ".."), modulePath+"/cmd/harness-hook", seen)
+	if _, ok := seen[modulePath+"/internal/hooks/remember"]; !ok {
+		t.Fatal("the walk did not reach the hook modules")
+	}
+	for _, heavy := range []string{"net/http", "crypto/tls"} {
+		if by, ok := seen[heavy]; ok {
+			t.Errorf("%s imports %s, which the hook binary must not link", by, heavy)
+		}
+	}
+}
+
+// importers records, for every package the files built on this platform import, the package that imports it first.
+func importers(t *testing.T, root, pkg string, seen map[string]string) {
+	t.Helper()
+	dir := packageDir(root, pkg)
+	entries, _ := os.ReadDir(dir) // a third-party module is in neither tree and is not followed
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		if ok, _ := build.Default.MatchFile(dir, name); !ok {
+			continue
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range file.Imports {
+			path, _ := strconv.Unquote(spec.Path.Value)
+			if _, done := seen[path]; !done {
+				seen[path] = pkg
+				importers(t, root, path, seen)
+			}
+		}
+	}
+}
+
+// packageDir maps an import path to its source: this repository, the standard library, or its vendored packages.
+func packageDir(root, pkg string) string {
+	if rel, ok := strings.CutPrefix(pkg, modulePath+"/"); ok {
+		return filepath.Join(root, rel)
+	}
+	std := filepath.Join(runtime.GOROOT(), "src", pkg)
+	if _, err := os.Stat(std); err != nil {
+		return filepath.Join(runtime.GOROOT(), "src", "vendor", pkg)
+	}
+	return std
 }
