@@ -40,7 +40,7 @@ func FormatText(w io.Writer, review subagents.Review) {
 		fmt.Fprintf(w, "round %d: %s  reviewers: %d  findings: %d\n",
 			round.N, round.Verdict, len(round.Reviewers), len(round.Findings))
 		for _, rr := range round.Reviewers {
-			line := fmt.Sprintf("  reviewer %-12s %-8s %s", rr.Step, rr.Status, rr.Route.Model)
+			line := fmt.Sprintf("  reviewer %-12s %-8s %s", rr.Step, rr.Status, rr.Route.DisplayModel())
 			fmt.Fprintln(w, textx.Truncate(line, 80))
 		}
 		for _, f := range round.Findings {

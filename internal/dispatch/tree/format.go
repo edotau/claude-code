@@ -251,7 +251,7 @@ func (dr drawer) row(n *Node, lead string) row {
 	out := row{id: d.ID, depth: n.Depth}
 	out.cells[colLead] = cell{{indent, plain}, {lead, ansi.RoleRule}, {glyph(d.Status), markerRole(d.Status)},
 		{" ", plain}, {field(string(d.Route.Agent)), body(ansi.RoleAgent)}}
-	out.cells[colModel] = text(field(string(servedModel(d))), body(ansi.RoleModel))
+	out.cells[colModel] = text(field(d.Route.DisplayModel()), body(ansi.RoleModel))
 	out.cells[colProvider] = text(field(string(d.Route.Provider))+"·"+field(string(d.Route.Profile)), body(ansi.RoleProvider))
 	out.cells[colTokens] = text(tokensText(d), ansi.RoleMuted)
 	out.cells[colAge] = text(ageText(d, dr.now), ansi.RoleMuted)
@@ -262,13 +262,6 @@ func (dr drawer) row(n *Node, lead string) row {
 		out.cells[colRunner] = text(field(string(d.Route.Runner)), ansi.RoleMuted)
 	}
 	return out
-}
-
-func servedModel(d *subagents.Dispatch) string {
-	if d.Route.Served != "" {
-		return string(d.Route.Served)
-	}
-	return string(d.Route.Model)
 }
 
 func markerRole(s status.DispatchStatus) ansi.Role {

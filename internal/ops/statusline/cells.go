@@ -154,7 +154,7 @@ func profileProvider(profile string) route.ProviderID {
 }
 
 // modelSegment is the payload's model id without a [1m] tag; else the display name.
-// A Databricks profile serves Claude as databricks-claude-<id>, shown as databricks-<id>.
+// A Databricks profile serves Claude as databricks-claude-<id>, shown in full.
 func modelSegment(in Input, databricks bool) string {
 	id := strings.TrimSuffix(strings.TrimSpace(in.Model.ID), "[1m]")
 	if id == "" {
@@ -164,10 +164,8 @@ func modelSegment(in Input, databricks bool) string {
 		}
 		return strings.TrimSpace(strings.ReplaceAll(name, " (1M context)", ""))
 	}
-	if rest, ok := strings.CutPrefix(id, "databricks-claude-"); ok {
-		id = "databricks-" + rest
-	} else if rest, ok := strings.CutPrefix(id, "claude-"); ok && databricks {
-		id = "databricks-" + rest
+	if databricks && strings.HasPrefix(id, "claude-") {
+		id = "databricks-" + id
 	}
 	return id
 }

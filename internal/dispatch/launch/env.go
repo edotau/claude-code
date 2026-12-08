@@ -17,6 +17,9 @@ import (
 // ProxyProvider is the provider id the codex and opencode configs give the routed endpoint.
 const ProxyProvider = "claude-code"
 
+// defaultClaudeModel is the main model an own-login Claude launch gets when no --model is given.
+const defaultClaudeModel = "opus"
+
 type envVar struct{ name, value string }
 
 // wiring is what a route adds to a launch: env to set, names to drop, and flags ahead of the passthrough args.
@@ -32,6 +35,9 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 		// A shell left over from a routed session must not steer an own-login launch onto that route.
 		unset := append(slices.Clone(routeEnv[t.Agent]), servingEnv[t.Agent]...)
 		w := wiring{flags: ownLoginFlags(t.Agent, t.Model), unset: unset}
+		if t.Agent == route.AgentClaude && t.Model == "" && envLookup(parent, "ANTHROPIC_MODEL") == "" {
+			w.vars = []envVar{{"ANTHROPIC_MODEL", defaultClaudeModel}} // a caller's own ANTHROPIC_MODEL is kept
+		}
 		if t.Agent == route.AgentOpencode {
 			return appendOpencodeTheme(w, parent)
 		}

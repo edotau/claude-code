@@ -80,7 +80,7 @@ func Label(t Target) string {
 		return fmt.Sprintf("%s → %s·own-login/%s", t.Agent, ownLogin[t.Agent], model)
 	}
 	r := t.Route
-	return fmt.Sprintf("%s → %s·%s/%s", t.Agent, r.Provider, r.Profile, r.Model)
+	return fmt.Sprintf("%s → %s·%s/%s", t.Agent, r.Provider, r.Profile, r.DisplayModel())
 }
 
 // Build returns the exec plan; parent is the launching process's environment.
@@ -104,6 +104,9 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 	argv := append([]string{t.Bin}, w.flags...)
 	argv = append(argv, t.Args...)
 	slices.Sort(set)
+	if model := envLookup(env, "ANTHROPIC_MODEL"); !t.Routed() && t.Agent == route.AgentClaude && t.Model == "" {
+		t.Model = model // the label names the model the launch runs on: the default, or the caller's own
+	}
 	return Plan{Label: Label(t), Bin: t.Bin, Argv: argv, Env: env, Set: set, Unset: w.unset}, nil
 }
 

@@ -216,6 +216,13 @@ func (p *planner) canonical(id route.ModelID) route.ModelID {
 	if plain, ok := p.spelled[id]; ok {
 		return plain
 	}
+	// An unlisted databricks- spelling is its catalog id; a versionless one (claude-opus) is its family alias (opus).
+	plain := strings.TrimPrefix(string(id), "databricks-")
+	for _, name := range []string{plain, strings.TrimPrefix(plain, "claude-")} {
+		if resolved, ok := p.in.Catalog.Canonical(name); ok {
+			return resolved
+		}
+	}
 	return id
 }
 

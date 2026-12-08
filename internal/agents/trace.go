@@ -62,7 +62,7 @@ func formatAgentsStatusRow(w io.Writer, d *subagents.Dispatch) {
 		role, marker = ansi.RoleFail, "✘"
 	}
 	prefix := fmt.Sprintf("%-30s %-9s %-9s ", d.ID, d.Status, d.Route.Agent)
-	model := textx.Truncate(string(d.Route.Model), max(1, 78-ansi.VisibleLen(prefix)))
+	model := textx.Truncate(d.Route.DisplayModel(), max(1, 78-ansi.VisibleLen(prefix)))
 	fmt.Fprintf(w, "%s %-30s %s %-9s %s\n", theme.Role(role, marker), d.ID,
 		theme.Role(role, fmt.Sprintf("%-9s", d.Status)), d.Route.Agent, theme.Role(ansi.RoleModel, model))
 }
@@ -106,7 +106,7 @@ func dispatchNodeSpan(n *tree.Node, now time.Time) *ansi.SpanNode {
 	}
 	kind := cmp.Or(string(d.Route.Agent), "agent")
 	if d.Route.Model != "" {
-		kind += "[" + string(d.Route.Model) + "]"
+		kind += "[" + d.Route.DisplayModel() + "]"
 	}
 	detail := fmt.Sprintf("in:%d out:%d", d.Usage.InputTokens, d.Usage.OutputTokens)
 	if d.Route.Runner != "" {

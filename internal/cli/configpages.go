@@ -244,10 +244,15 @@ func formatAgentsText(w io.Writer, report configure.AgentsReport) {
 	writeTable(w, []string{"AGENT", "PROVIDER", "PROFILE", "MODEL", "RUNNER", "EFFORT", "SOURCE"}, pinRows(report.Agents))
 }
 
+// servedID is the id a table shows for a configured model: the provider's served spelling, not the catalog's.
+func servedID(p route.ProviderID, m route.ModelID) string {
+	return route.Resolved{Provider: p, Model: m}.DisplayModel()
+}
+
 func pinRows(agents []configure.AgentRow) [][]string {
 	rows := make([][]string, 0, len(agents))
 	for _, r := range agents {
-		rows = append(rows, []string{string(r.Agent), string(r.Provider), gateway.DbxOrDash(string(r.Profile)), string(r.Model),
+		rows = append(rows, []string{string(r.Agent), string(r.Provider), gateway.DbxOrDash(string(r.Profile)), servedID(r.Provider, r.Model),
 			gateway.DbxOrDash(string(r.Runner)), gateway.DbxOrDash(string(r.Effort)), r.Source})
 	}
 	return rows
@@ -296,7 +301,7 @@ func formatRoutingText(w io.Writer, report configure.RoutingReport) {
 		for _, pool := range slices.Sorted(maps.Keys(doc.Tiers[tier])) {
 			for i, e := range doc.Tiers[tier][pool] {
 				rows = append(rows, []string{string(tier), string(pool), fmt.Sprint(i + 1), string(e.Agent),
-					string(e.Provider), string(e.Model)})
+					string(e.Provider), servedID(e.Provider, e.Model)})
 			}
 		}
 	}
@@ -353,7 +358,7 @@ func buildModelsReport(store *vault.Store) (configure.ModelsReport, error) {
 func formatModelsText(w io.Writer, report configure.ModelsReport) {
 	pins := make([][]string, 0, len(report.Pins))
 	for _, p := range report.Pins {
-		pins = append(pins, []string{string(p.Agent), string(p.Provider), gateway.DbxOrDash(string(p.Profile)), string(p.Model)})
+		pins = append(pins, []string{string(p.Agent), string(p.Provider), gateway.DbxOrDash(string(p.Profile)), servedID(p.Provider, p.Model)})
 	}
 	writeTable(w, []string{"PINNED AGENT", "PROVIDER", "PROFILE", "MODEL"}, pins)
 	fmt.Fprintln(w)

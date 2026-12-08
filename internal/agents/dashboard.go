@@ -256,7 +256,7 @@ func dispatchRowOf(d *subagents.Dispatch, depth int, now time.Time) tui.Dispatch
 	return tui.DispatchRow{
 		ID: string(d.ID), Agent: string(d.Route.Agent), Provider: string(d.Route.Provider),
 		Profile: string(d.Route.Profile), Runner: string(d.Route.Runner), Role: string(d.Role),
-		Model: string(d.Route.Model), Status: st, Tokens: d.Usage.TotalTokens(),
+		Model: d.Route.DisplayModel(), Status: st, Tokens: d.Usage.TotalTokens(),
 		Duration: dur.String(), Depth: depth, Error: d.Error,
 	}
 }

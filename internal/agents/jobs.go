@@ -293,13 +293,13 @@ func renderDispatchResult(streams verb.IO, res dispatchResult, format string) in
 		return code
 	}
 	fmt.Fprintln(streams.Out, textx.Truncate(fmt.Sprintf("dispatch: %s  status: %s  agent: %s  model: %s%s",
-		d.ID, d.Status, d.Route.Agent, d.Route.Model, exposureNote(d.Route)), 120))
+		d.ID, d.Status, d.Route.Agent, d.Route.DisplayModel(), exposureNote(d.Route)), 120))
 	if d.Error != "" {
 		verb.WriteLine(streams.Out, textx.WrapIndent(fmt.Sprintf("error (%s): %s", d.ErrorKind, d.Error), 80, 2))
 	}
 	if d.Plan != nil && len(d.Plan.Hops) > 1 { // a relay's hand-back is this text, so the tries must be in it
 		for _, h := range d.Plan.Hops {
-			fmt.Fprintf(streams.Out, "  try %d: %s·%s %s: %s\n", h.N, h.Route.Provider, h.Route.Profile, h.Route.Model, h.Reason)
+			fmt.Fprintf(streams.Out, "  try %d: %s·%s %s: %s\n", h.N, h.Route.Provider, h.Route.Profile, h.Route.DisplayModel(), h.Reason)
 		}
 	}
 	verb.WriteLine(streams.Out, res.Output)
@@ -357,7 +357,7 @@ func launchBackgroundDispatch(streams verb.IO, preview dispatchPreview, df dispa
 	_ = cmd.Process.Release()
 	waitForDispatchRecord(filepath.Join(dir, string(id)+".json"), bgRecordWait)
 	rep := bgDispatchReport{
-		ID: id, Agent: primary.Route.Agent, Model: primary.Route.Model,
+		ID: id, Agent: primary.Route.Agent, Model: primary.Route.Served,
 		Status: "running", PID: pid, LogPath: logPath,
 	}
 	return writeBGReport(streams, rep, df.rf.Format)

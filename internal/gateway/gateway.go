@@ -695,8 +695,9 @@ func formatRoutePlanText(w io.Writer, plan route.RoutePlan, verbose bool) {
 func FormatRouteHopsText(w io.Writer, hops []route.Hop) {
 	for _, hop := range hops {
 		r := hop.Route
+		shown := r.Provider.Login(r.Profile).Route(r.Agent, route.ModelID(r.DisplayModel())) // the served id, not the catalog's
 		line := fmt.Sprintf("  %d. [%s] %s  wire=%s runner=%s surface=%s",
-			hop.N, hop.Role, r.ID(), r.Wire, r.Runner, r.Surface)
+			hop.N, hop.Role, shown, r.Wire, r.Runner, r.Surface)
 		fmt.Fprintln(w, textx.Truncate(line, 80))
 		if hop.Reason != "" {
 			fmt.Fprintf(w, "     reason: %s\n", textx.Truncate(hop.Reason, 64))

@@ -119,6 +119,13 @@ export const formatAge = (ms: number): string => {
 const withAge = (text: string, startedAt: number, now: number): string =>
   startedAt > 0 ? `${text} ${formatAge(now - startedAt)}` : text
 
+// A record written before routes carried `served` shows Databricks' own spelling, as route.DisplayModel does.
+const servedId = (route: JsonObject): string => {
+  const model = str(route['model'])
+  const bare = model && str(route['provider']) === 'databricks' && !model.startsWith('databricks-')
+  return str(route['served']) || (bare ? `databricks-${model}` : model)
+}
+
 // The served model id and a clip of the task: a label's part after the roster agent.
 export const detail = (model: string, what: string): string => {
   const task = clip(squash(what), TASK_CLIP)
@@ -184,7 +191,7 @@ export const eventOf = (line: string): DispatchEvent | null => {
     id: str(d['id']) || str(e['id']),
     status: str(d['status']) || str(e['status']),
     agent: str(route['agent']),
-    model: str(route['served']) || str(route['model']),
+    model: servedId(route),
     tokensOut: num(usage['output_tokens']),
     text: str(e['text']),
     error: str(d['error']) || str(e['error']),
@@ -211,7 +218,7 @@ const walkTree = (node: unknown, out: TreeRow[]): void => {
       id: str(d['id']),
       status: str(d['status']),
       agent: str(route['agent']),
-      model: str(route['served']) || str(route['model']) || str(d['reported_model']),
+      model: servedId(route) || str(d['reported_model']),
       description: str(d['description']),
       owner: str(d['owner']),
       startedAt: Number.isNaN(ms) ? 0 : ms,
