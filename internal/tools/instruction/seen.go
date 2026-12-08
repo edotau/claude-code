@@ -68,7 +68,8 @@ func RecordSeen(stateDir, session string, added []SectionID) error {
 	if err != nil {
 		return err
 	}
-	return fsx.WriteAtomic(path, append(data, '\n'), 0o600)
+	// Session-local and rebuilt by offering again, so no fsync: on darwin F_FULLFSYNC costs milliseconds per tool call.
+	return fsx.WriteAtomicNoSync(path, append(data, '\n'), 0o600)
 }
 
 // ClearSeen forgets what the session was offered: after a compaction the model no longer has any of it.

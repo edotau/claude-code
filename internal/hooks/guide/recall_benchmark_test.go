@@ -64,6 +64,62 @@ func BenchmarkGuideHandlePreToolPath(b *testing.B) {
 	}
 }
 
+// openRepoGuideHandler indexes this repository's own rules and skills, so timings follow the real corpus size.
+func openRepoGuideHandler(b *testing.B) (event.HookHandler, string) {
+	b.Helper()
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		b.Fatal(err)
+	}
+	m, err := instruction.LoadManifest(filepath.Join(root, "rules", "manifest.json"))
+	if err != nil {
+		m = instruction.DefaultManifest()
+	}
+	tmp := b.TempDir()
+	dbPath := filepath.Join(tmp, "guidance.db")
+	idx, err := instruction.Open(b.Context(), root, dbPath, m)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := idx.Build(b.Context()); err != nil {
+		_ = idx.Close()
+		b.Fatal(err)
+	}
+	_ = idx.Close()
+	return guide.New(guide.Options{StateDir: tmp, ConfigDir: root, DBPath: dbPath, Manifest: &m}), root
+}
+
+// A fresh session each pass measures the unseen path: select, render and record what was offered.
+func BenchmarkGuideRepoPreToolUnseen(b *testing.B) {
+	h, root := openRepoGuideHandler(b)
+	in := event.HookInput{Event: event.PreToolUse, CWD: root, ToolName: "Read",
+		ToolInput: map[string]any{"file_path": filepath.Join(root, "internal/hooks/engine/dispatch.go")}}
+	b.ReportAllocs()
+	n := 0
+	for b.Loop() {
+		n++
+		in.SessionID = fmt.Sprintf("bench-unseen-%d", n)
+		if _, err := h.Handle(b.Context(), in); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkGuideRepoPromptUnseen(b *testing.B) {
+	h, root := openRepoGuideHandler(b)
+	in := event.HookInput{Event: event.UserPromptSubmit, CWD: root,
+		Prompt: "run benchmarks on the memory recall and hook dispatch paths and implement improvements"}
+	b.ReportAllocs()
+	n := 0
+	for b.Loop() {
+		n++
+		in.SessionID = fmt.Sprintf("bench-prompt-%d", n)
+		if _, err := h.Handle(b.Context(), in); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkGuideHandlePromptAck(b *testing.B) {
 	h, root := openBenchGuideHandler(b)
 	in := event.HookInput{Event: event.UserPromptSubmit, SessionID: "bench-ack", CWD: root, Prompt: "ok thanks looks good"}
