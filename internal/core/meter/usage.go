@@ -81,6 +81,7 @@ type UsageRow struct {
 	Timestamp  time.Time      `json:"at"` // when the call settled, UTC
 	Source     Source         `json:"source"`
 	Agent      string         `json:"agent,omitempty"`
+	AgentType  string         `json:"agent_type,omitempty"` // proxy rows of a warm worker's turn: the roster agent type
 	Provider   string         `json:"provider"`
 	Profile    string         `json:"profile"`
 	Model      string         `json:"model"`

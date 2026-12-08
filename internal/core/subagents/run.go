@@ -40,6 +40,7 @@ type Trace struct {
 	Step       ids.StepID     `json:"step,omitempty"`
 	Dispatch   ids.DispatchID `json:"dispatch,omitempty"`
 	Parent     ids.DispatchID `json:"parent,omitempty"`
+	Depth      int            `json:"depth,omitempty"` // dispatches above this one plus one; 1 is started by a root session
 	Lane       ids.LaneName   `json:"lane,omitempty"`
 	TakeoverOf ids.DispatchID `json:"takeover_of,omitempty"`
 }

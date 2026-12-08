@@ -39,6 +39,8 @@ type Stage struct {
 	Kind        StageKind         `yaml:"kind"`
 	Use         string            `yaml:"use"`
 	Performer   Performer         `yaml:"performer"`
+	AgentType   string            `yaml:"agent_type"`
+	PoolRole    route.PoolRole    `yaml:"pool_role"`
 	Context     string            `yaml:"context"`
 	Material    []ArtifactRef     `yaml:"material"`
 	Rubric      string            `yaml:"rubric"`

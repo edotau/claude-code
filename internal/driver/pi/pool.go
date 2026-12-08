@@ -16,12 +16,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/logx"
 )
 
 const (
-	defaultPiPoolMax  = 4
+	defaultPiPoolMax  = 12
 	workerReadyWait   = 15 * time.Second
 	workerControlWait = 5 * time.Second
 )
@@ -38,11 +40,21 @@ type PoolRequest struct {
 	Schema json.RawMessage `json:"schema,omitempty"`
 	// System is appended to the worker's system prompt for this turn only.
 	System string `json:"system,omitempty"`
-	// Dispatch and Try name the turn on its proxy calls, so their usage rows are traced like a cold run's.
-	Dispatch string `json:"dispatch,omitempty"`
-	Try      int    `json:"try,omitempty"`
+	// Dispatch, AgentType, and Try trace proxy calls like a cold run.
+	Dispatch  string `json:"dispatch,omitempty"`
+	AgentType string `json:"agent_type,omitempty"`
+	Try       int    `json:"try,omitempty"`
 	// CodeMode is "on" to activate Pi's built-in codemode tool for this turn only.
 	CodeMode string `json:"codemode,omitempty"`
+	// Session is the id of an earlier turn's session to continue; empty starts a fresh one.
+	Session string `json:"session,omitempty"`
+}
+
+func (r PoolRequest) logValue() logx.Dispatch {
+	return logx.Dispatch{
+		AgentType: r.AgentType, Agent: ids.DispatchID(r.Dispatch).Agent(), Model: r.Model, Provider: r.Provider,
+		Runner: "pi", ID: r.Dispatch,
+	}
 }
 
 // PoolProviderSpec declares one (wire, profile) provider block inside the pool's shared models.json.
@@ -105,7 +117,7 @@ func BuildPoolModelsJSON(keyEnv string, specs []PoolProviderSpec) ([]byte, error
 
 // piLevels is Pi's thinking scale, lowest first; "off" is what the pool sets for a request without an effort.
 var piLevels = []string{"off", string(route.EffortMinimal), string(route.EffortLow), string(route.EffortMedium),
-	string(route.EffortHigh), string(route.EffortXHigh)}
+	string(route.EffortHigh), string(route.EffortXHigh), "max"}
 
 // poolModel is one models.json entry shaped by the model's catalog facts for the provider's wire.
 func poolModel(wire route.Wire, id string, f PoolModelFacts) map[string]any {
@@ -153,6 +165,13 @@ func WritePoolAgentDir(models []byte) (string, error) {
 	return dir, nil
 }
 
+// PoolOptions tunes warm floor, idle worker reaping, and structured logging for a Pool.
+type PoolOptions struct {
+	WarmFloor int
+	IdleTTL   time.Duration
+	Logger    *logx.Logger
+}
+
 // Pool manages pre-warmed `pi --mode rpc --no-session` workers for instant dispatch reuse.
 type Pool struct {
 	bin        string
@@ -160,9 +179,13 @@ type Pool struct {
 	sessionDir string // where workers keep session files; empty runs every turn without one
 	env        []string
 	maxWorkers int
+	warmFloor  int
+	idleTTL    time.Duration
+	logger     *logx.Logger
 
 	mu     sync.Mutex
 	closed bool
+	done   chan struct{} // closed by Close; ends trimLoop
 	idle   []*worker
 	busy   map[*worker]struct{}
 	hits   atomic.Int64
@@ -177,23 +200,56 @@ type workerLine struct {
 }
 
 type worker struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	lines  chan workerLine
-	stderr tail
-	cwd    string
-	tools  bool
-	dead   atomic.Bool
+	cmd      *exec.Cmd
+	stdin    io.WriteCloser
+	lines    chan workerLine
+	stderr   tail
+	cwd      string
+	tools    bool
+	lastUsed time.Time
+	dead     atomic.Bool
 }
 
-// NewPool returns a warm Pi RPC worker pool backed by bin and a shared agentDir.
-func NewPool(bin, agentDir, sessionDir string, env []string, maxWorkers int) *Pool {
+// NewPool returns a warm Pi RPC worker pool backed by bin and a shared agentDir, configured with opts.
+func NewPool(bin, agentDir, sessionDir string, env []string, maxWorkers int, opts PoolOptions) *Pool {
 	if maxWorkers <= 0 {
 		maxWorkers = defaultPiPoolMax
 	}
-	return &Pool{
-		bin: bin, agentDir: agentDir, sessionDir: sessionDir, env: append([]string{}, env...), maxWorkers: maxWorkers,
-		busy: map[*worker]struct{}{},
+	floor := max(opts.WarmFloor, 0)
+	if floor > maxWorkers {
+		floor = maxWorkers
+	}
+	logger := opts.Logger
+	if logger == nil {
+		logger = logx.Default().Component("pi.pool")
+	}
+	p := &Pool{
+		bin: bin, agentDir: agentDir, sessionDir: sessionDir, env: append([]string{}, env...),
+		maxWorkers: maxWorkers, warmFloor: floor, idleTTL: opts.IdleTTL, logger: logger,
+		busy: map[*worker]struct{}{}, done: make(chan struct{}),
+	}
+	if p.idleTTL > 0 {
+		p.wg.Add(1)
+		go p.trimLoop()
+	}
+	return p
+}
+
+// trimLoop reaps expired idle workers on a timer: acquire and release alone never run in a pool that went quiet.
+func (p *Pool) trimLoop() {
+	defer p.wg.Done()
+	tick := time.NewTicker(max(p.idleTTL/4, time.Second))
+	defer tick.Stop()
+	for {
+		select {
+		case <-p.done:
+			return
+		case now := <-tick.C:
+			p.mu.Lock()
+			expired := p.takeExpiredIdleLocked(now)
+			p.mu.Unlock()
+			stopWorkers(expired)
+		}
 	}
 }
 
@@ -212,6 +268,7 @@ func (p *Pool) Warm(cwd string, tools bool) {
 		defer cancel()
 		w, err := p.spawnWorker(ctx, cwd, tools)
 		if err != nil {
+			p.logger.Warn("warm worker spawn failed", "cwd", cwd, "tools", tools, "error", err)
 			return
 		}
 		p.returnIdle(w)
@@ -244,12 +301,16 @@ func (p *Pool) Run(ctx context.Context, req PoolRequest, emit func(line []byte) 
 	} else {
 		p.misses.Add(1)
 	}
+	turnLog := p.logger.DispatchAttrs(req.logValue()).With("try", req.Try, "warm", warm)
+	turnLog.Debug("pi turn started")
 	clean, runErr := p.executeTurn(ctx, w, req, warm, emit)
 	if clean {
 		p.release(w)
+		turnLog.Debug("pi turn finished", "error", runErr)
 	} else {
 		p.retire(w)
 		p.Warm(w.cwd, w.tools)
+		turnLog.Warn("pi worker retired after turn", "error", runErr)
 	}
 	return warm, runErr
 }
@@ -261,6 +322,8 @@ func (p *Pool) acquire(ctx context.Context, cwd string, tools bool) (*worker, bo
 		p.mu.Unlock()
 		return nil, false, errors.New("pi pool: closed")
 	}
+	expired := p.takeExpiredIdleLocked(time.Now())
+	var picked *worker
 	for i, w := range p.idle {
 		if w.tools != tools || w.dead.Load() {
 			continue
@@ -270,10 +333,14 @@ func (p *Pool) acquire(ctx context.Context, cwd string, tools bool) (*worker, bo
 		}
 		p.idle = append(p.idle[:i], p.idle[i+1:]...)
 		p.busy[w] = struct{}{}
-		p.mu.Unlock()
-		return w, true, nil
+		picked = w
+		break
 	}
 	p.mu.Unlock()
+	stopWorkers(expired)
+	if picked != nil {
+		return picked, true, nil
+	}
 	w, err := p.spawnWorker(ctx, wantDir, tools)
 	if err != nil {
 		return nil, false, err
@@ -297,8 +364,11 @@ func (p *Pool) release(w *worker) {
 		w.stop()
 		return
 	}
+	w.lastUsed = time.Now()
 	p.idle = append(p.idle, w)
+	expired := p.takeExpiredIdleLocked(w.lastUsed)
 	p.mu.Unlock()
+	stopWorkers(expired)
 }
 
 func (p *Pool) returnIdle(w *worker) {
@@ -308,8 +378,31 @@ func (p *Pool) returnIdle(w *worker) {
 		w.stop()
 		return
 	}
+	w.lastUsed = time.Now()
 	p.idle = append(p.idle, w)
 	p.mu.Unlock()
+}
+
+func (p *Pool) takeExpiredIdleLocked(now time.Time) []*worker {
+	if p.idleTTL <= 0 || len(p.idle) <= p.warmFloor {
+		return nil
+	}
+	var keep, drop []*worker
+	for _, w := range p.idle {
+		if len(p.idle)-len(drop) > p.warmFloor && !w.lastUsed.IsZero() && now.Sub(w.lastUsed) >= p.idleTTL {
+			drop = append(drop, w)
+			continue
+		}
+		keep = append(keep, w)
+	}
+	p.idle = keep
+	return drop
+}
+
+func stopWorkers(list []*worker) {
+	for _, w := range list {
+		w.stop()
+	}
 }
 
 func (p *Pool) retire(w *worker) {
@@ -347,7 +440,7 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 	if err != nil {
 		return nil, fmt.Errorf("pi pool: stdout: %w", err)
 	}
-	w := &worker{cmd: cmd, stdin: stdin, lines: make(chan workerLine, 64), cwd: canonicalDir(cwd), tools: tools}
+	w := &worker{cmd: cmd, stdin: stdin, lines: make(chan workerLine, 64), cwd: canonicalDir(cwd), tools: tools, lastUsed: time.Now()}
 	cmd.Stderr = &w.stderr
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("pi pool: start: %w", err)
@@ -382,7 +475,7 @@ func (p *Pool) executeTurn(
 	id := p.seq.Add(1)
 	cctx, cancel := context.WithTimeout(ctx, workerControlWait)
 	defer cancel()
-	if err := w.control(cctx, map[string]any{"id": fmt.Sprintf("ns-%d", id), "type": "new_session"}); err != nil {
+	if err := w.openSession(cctx, id, p.sessionDir, req.Session); err != nil {
 		return false, err
 	}
 	sm := map[string]any{
@@ -397,7 +490,9 @@ func (p *Pool) executeTurn(
 		level = "off"
 	}
 	th := map[string]any{"id": fmt.Sprintf("th-%d", id), "type": "set_thinking_level", "level": level}
-	_ = w.control(cctx, th)
+	if err := w.control(cctx, th); err != nil {
+		p.logger.DispatchAttrs(req.logValue()).Warn("pi set_thinking_level failed", "level", level, "error", err)
+	}
 	session, _ := w.sessionID(cctx, fmt.Sprintf("gs-%d", id)) // empty when Pi does not say; the turn still runs
 	if err := w.prepareTurn(cctx, id, req); err != nil {
 		return false, err
@@ -412,9 +507,21 @@ func (p *Pool) executeTurn(
 	return w.streamUntilSettled(ctx, emit)
 }
 
+// openSession starts a fresh session, or loads the file of the session this turn continues.
+func (w *worker) openSession(ctx context.Context, id int64, dir, session string) error {
+	if session == "" {
+		return w.control(ctx, map[string]any{"id": fmt.Sprintf("ns-%d", id), "type": "new_session"})
+	}
+	path := sessionFile(dir, session)
+	if path == "" {
+		return fmt.Errorf("pi pool: no session file for %q", session)
+	}
+	return w.control(ctx, map[string]any{"id": fmt.Sprintf("ss-%d", id), "type": "switch_session", "sessionPath": path})
+}
+
 // prepareTurn sends one combined /turn-setup command for system text, trace headers, codemode, and handback schema.
 func (w *worker) prepareTurn(ctx context.Context, id int64, req PoolRequest) error {
-	if len(req.Schema) == 0 && req.System == "" && req.Dispatch == "" && req.CodeMode == "" {
+	if len(req.Schema) == 0 && req.System == "" && req.Dispatch == "" && req.CodeMode == "" && req.AgentType == "" {
 		return nil
 	}
 	msg, err := poolSetupPrompt(req)
@@ -469,14 +576,24 @@ func (w *worker) control(ctx context.Context, cmd map[string]any) error {
 		var ev struct {
 			Type    string `json:"type"`
 			ID      string `json:"id"`
+			Method  string `json:"method"`
 			Success *bool  `json:"success"`
 			Error   string `json:"error"`
+			Data    struct {
+				Cancelled bool `json:"cancelled"`
+			} `json:"data"`
 		}
-		if json.Unmarshal(line, &ev) != nil || ev.Type != "response" || ev.ID != wantID {
+		if json.Unmarshal(line, &ev) != nil {
+			continue
+		}
+		if w.cancelDialog(ev.Type, ev.Method, ev.ID) || ev.Type != "response" || ev.ID != wantID {
 			continue
 		}
 		if ev.Success != nil && !*ev.Success {
 			return fmt.Errorf("pi rpc %s: %s", cmd["type"], ev.Error)
+		}
+		if ev.Data.Cancelled { // an extension vetoed the session change: the worker still holds the last turn's session
+			return fmt.Errorf("pi rpc %s: cancelled by an extension", cmd["type"])
 		}
 		return nil
 	}
@@ -503,6 +620,14 @@ func (w *worker) streamUntilSettled(ctx context.Context, emit func([]byte) error
 	}
 }
 
+func (w *worker) cancelDialog(typ, method, id string) bool {
+	if typ == "extension_ui_request" && isDialogUIMethod(method) && id != "" {
+		_ = w.writeJSON(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
+		return true
+	}
+	return false
+}
+
 // inspectStreamLine cancels blocking extension UI dialogs and reports whether the turn has settled.
 func (w *worker) inspectStreamLine(line []byte) bool {
 	var ev struct {
@@ -517,8 +642,7 @@ func (w *worker) inspectStreamLine(line []byte) bool {
 	if json.Unmarshal(line, &ev) != nil {
 		return false
 	}
-	if ev.Type == "extension_ui_request" && isDialogUIMethod(ev.Method) && ev.ID != "" {
-		_ = w.writeJSON(map[string]any{"type": "extension_ui_response", "id": ev.ID, "cancelled": true})
+	if w.cancelDialog(ev.Type, ev.Method, ev.ID) {
 		return false
 	}
 	if ev.Type == "agent_settled" {
@@ -569,6 +693,9 @@ func (w *worker) stop() {
 // Close stops every idle and active worker and removes the shared agent directory.
 func (p *Pool) Close() error {
 	p.mu.Lock()
+	if !p.closed {
+		close(p.done)
+	}
 	p.closed = true
 	idle := p.idle
 	p.idle = nil

@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/pi"
+	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
@@ -60,10 +61,24 @@ func startDaemonPiPool(addr string, store *vault.Store, signer *auth.SessionSign
 	if tok := mintDaemonPoolToken(store, signer); tok != "" {
 		env = append(env, piPoolTokenEnv+"="+tok)
 	}
-	pool := pi.NewPool(resolved, agentDir, PiSessionDir(), env, 4)
+	topo := activePoolTopology(store)
+	pool := pi.NewPool(resolved, agentDir, PiSessionDir(), env, topo.Leaf.EffectiveMaxWorkers(12), pi.PoolOptions{
+		WarmFloor: topo.Leaf.WarmWorkers,
+		IdleTTL:   topo.Leaf.IdleTTL(),
+		Logger:    logx.Default().Component("pi.pool"),
+	})
 	pool.Warm(paths.ConfigDir(), false)
 	pool.Warm(paths.ConfigDir(), true)
 	return piPoolAdapter{pool: pool}, func() { _ = pool.Close() }
+}
+
+func activePoolTopology(store *vault.Store) route.PoolTopology {
+	tbl, err := LoadRoutingTable(store)
+	if err != nil {
+		return route.PoolTopology{}
+	}
+	topo, _ := tbl.PoolTopology("")
+	return topo
 }
 
 // PiSessionDir is where Pi runs keep their session files, warm or cold, so `--session <id>` can continue one.

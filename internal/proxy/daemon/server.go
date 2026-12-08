@@ -413,6 +413,9 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 		ID: newCallID(), Wire: shape.wire, Body: body, Header: r.Header.Clone(), Stream: stream,
 		Agent: agent, Dispatch: dispatch, Try: try, Session: claims.Nonce,
 	}
+	if claims.Dispatch == "" && dispatch != "" { // the same warm-worker headers that named the dispatch
+		call.AgentType = strings.TrimSpace(r.Header.Get(servers.HeaderAgentType))
+	}
 	return call, in
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -26,6 +27,8 @@ type Options struct {
 	Leases servers.LeaseManager
 	// Provider names opencode's provider id for a route; nil means the route's provider name. "" is unmappable.
 	Provider func(route.Resolved) string
+	// Logger receives structured driver and pool lifecycle logs; nil falls back to logx.Default().
+	Logger *logx.Logger
 }
 
 // Driver runs opencode on the serve runner (a leased session) or the cli runner (`opencode run`).
@@ -34,6 +37,7 @@ type Driver struct {
 	pool     *Pool
 	leases   servers.LeaseManager
 	provider func(route.Resolved) string
+	logger   *logx.Logger
 	mu       sync.Mutex
 	version  string // cached after the first successful probe
 }
@@ -52,7 +56,14 @@ func (e startError) Kind() status.ErrorKind { return e.kind }
 
 // New returns a driver for the opencode binary at bin; Close stops every server it started.
 func New(bin string, opts Options) *Driver {
-	return &Driver{bin: bin, pool: NewPool(bin, opts.PoolSize), leases: opts.Leases, provider: opts.Provider}
+	logger := opts.Logger
+	if logger == nil {
+		logger = logx.Default().Component("opencode")
+	}
+	return &Driver{
+		bin: bin, pool: NewPool(bin, opts.PoolSize).WithLogger(logger),
+		leases: opts.Leases, provider: opts.Provider, logger: logger,
+	}
 }
 
 // modelRef is opencode's provider/model pair for r; nil (opencode's default) only when r names no model.

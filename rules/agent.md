@@ -92,6 +92,13 @@ A Pi run keeps a session like the other runners: its record carries `session_id`
 `state/pi/sessions/`, and `--session <id>` from the same working directory continues it (a warm worker's turn and a
 cold run share that directory).
 
+The daemon's warm Pi pool reads its bounds from the active agent pool's leaf tier (`agent_pools`,
+`rules/providers.md`): at most `max_workers` workers (12), and a worker idle for `idle_ttl_seconds` (600) is stopped
+by a timer until `warm_workers` (2) are left. A burst above the cap still starts a worker for each turn and stops
+the extra ones on release. A pooled turn with `--session <id>` loads that session's file through Pi's
+`switch_session` when the file exists; an id with no file starts cold under that id. A session change an extension
+cancels fails the turn. `Steer` is not supported on a pooled turn.
+
 **When Pi may be a cell's default runner.** `--runner pi` is opt-in. A cell (agent, provider, model family) gets Pi as
 its default only after `claude-code doctor live --cell <agent>@<provider>/pi --runs 50 [--model M]` reports it
 verified: every Pi run right on read and edit briefs (judged by the answer or the edited file, not the status), no
@@ -187,7 +194,7 @@ claude-code agents abilities [--format text|json]                    # native ro
 claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile P] [--model M] [--runner R]
   [--tier T] [--effort E] [--pool P] [--fallback F] [--direct] [--role R] [--session ID] [--timeout D]
   [--ability K[=V]]... [--workdir D] [--brief <file|->]... [--policy fail-fast|collect-all] [--collector D]
-  [--peer NAME] [--dry-run] [--format text|json] -- <task>
+  [--pool-role middle|leaf] [--peer NAME] [--dry-run] [--format text|json] -- <task>
 claude-code agents wait [--timeout D] [--peer NAME] <id>...
 claude-code agents tail [-f] [--text-only] [--tools] <id>
 claude-code agents result [--format text|json] <id>
@@ -203,6 +210,18 @@ claude-code agents msg|claims|asks|failures                           # messages
 
 `agents dashboard` is the one agents view (dispatch tree, sessions, lanes, proxy and vault, usage); `--tree` prints the
 dispatch tree alone (`--status` or `--owner` imply it), and a row matching both keeps its subtree and ancestors.
+`agents dispatch --pool-role middle|leaf` runs the dispatch as a tier of the active agent pool: the tier's route
+(`opencode` on `serve` for the middle, runner `pi` on the Databricks pool at tier `fast` for a leaf) fills every route
+flag the call leaves unset, and the roster's default model is not applied. With two or more `--brief` files and
+`--pool-role leaf` the fan-out runs at most the leaf tier's `max_workers` leaves at once, tries a failed leaf once
+more after the cooldown, and, when the tier sets `spread_profiles`, counts each running leaf against its login so
+the next leaf is planned on the least loaded one. Each leaf record carries `trace.parent`, so
+`agents trace <middle id>` lists a middle's leaves and their answers after a restart.
+
+A dispatch counts its depth: `CLAUDE_CODE_DISPATCH_DEPTH` travels with `CLAUDE_CODE_DISPATCH_ID`, a root session's
+dispatch is depth 1, and the record keeps it as `trace.depth`. A dispatch deeper than the pool's `max_depth` (3) is
+reported on stderr and still runs, as a leaf: its `fan_out` plan reads `applied: false` with the reason.
+
 
 `agents dispatch --mode loop --brief <file>...` sends the briefs again on their own hand-back until it carries
 `done: true`, `--until <When>` holds (`round`, `status`, `done`, `summary`, `unfixed_count`, `files_count`), or

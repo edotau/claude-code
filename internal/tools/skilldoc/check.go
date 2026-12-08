@@ -52,6 +52,9 @@ func (v *validator) stage(s Stage, keys map[string]bool, before []Stage) {
 	if !s.Route.Valid() || s.MaxParallel < 0 {
 		v.add(s.Line, "stage-kind", LevelMedium, "step %q has an invalid route selector or max_parallel", s.Key)
 	}
+	if s.PoolRole != "" && !s.PoolRole.Valid() {
+		v.add(s.Line, "stage-kind", LevelMedium, "step %q has invalid pool_role %q (want middle or leaf)", s.Key, s.PoolRole)
+	}
 	v.limits(s)
 }
 

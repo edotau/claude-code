@@ -35,6 +35,7 @@ type DetachedStart struct {
 	Args    []string       `json:"args"`
 	Owner   string         `json:"owner,omitempty"`
 	Parent  ids.DispatchID `json:"parent,omitempty"`
+	Depth   int            `json:"depth,omitempty"` // the asking process's dispatch depth; the child counts one more
 }
 
 // DetachedInfo summarizes one daemon-owned background dispatch.

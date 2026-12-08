@@ -151,6 +151,35 @@ func defaultAgentsDir(dir string) string {
 	return cmp.Or(strings.TrimSpace(dir), filepath.Join(paths.ConfigDir(), "agents"))
 }
 
+// applyPoolRole fills unset route flags from the active agent pool's tier, so one flag launches a middle or a leaf.
+func applyPoolRole(df *dispatchFlags) error {
+	role := route.PoolRole(strings.TrimSpace(df.poolRole))
+	if role == "" {
+		return nil
+	}
+	if !role.Valid() {
+		return fmt.Errorf("invalid --pool-role %q (want middle|leaf)", df.poolRole)
+	}
+	topo, err := gateway.ResolvePoolTopology(nil, "")
+	if err != nil {
+		return err
+	}
+	tier := topo.Tier(role)
+	rf := &df.rf
+	ov := tier.EffectiveOverlay(route.Overlay{
+		Agent: route.AgentID(df.agent), Provider: route.ProviderID(rf.Provider), Profile: route.ProfileID(rf.Profile),
+		Model: route.ModelID(rf.Model), Runner: route.Runner(rf.Runner), Tier: route.Tier(rf.Tier),
+		Effort: route.Effort(rf.Effort), Pool: route.Pool(rf.Pool), Fallback: route.FallbackMode(rf.Fallback),
+	})
+	df.agent, df.agentType = string(ov.Agent), cmp.Or(df.agentType, tier.AgentType)
+	rf.Provider, rf.Profile, rf.Model, rf.Runner = string(ov.Provider), string(ov.Profile), string(ov.Model), string(ov.Runner)
+	rf.Tier, rf.Effort, rf.Pool, rf.Fallback = string(ov.Tier), string(ov.Effort), string(ov.Pool), string(ov.Fallback)
+	if role == route.PoolRoleLeaf {
+		df.leafTier = tier
+	}
+	return nil
+}
+
 func applyDispatchRoster(df *dispatchFlags) {
 	agentsDir := defaultAgentsDir(df.agentsDir)
 	if entry := lookupRosterRole(agentsDir, cmp.Or(strings.TrimSpace(df.agentType), strings.TrimSpace(df.role))); entry != nil {
@@ -160,7 +189,8 @@ func applyDispatchRoster(df *dispatchFlags) {
 				df.agent = string(ag)
 			}
 		}
-		if df.rf.Model == "" && entry.Model != "" && !entry.OmitClaudeMd && !strings.EqualFold(strings.TrimSpace(entry.Model), "inherit") {
+		rosterModel := df.poolRole == "" && !entry.OmitClaudeMd // a pool tier names its own model or tier
+		if df.rf.Model == "" && entry.Model != "" && rosterModel && !strings.EqualFold(strings.TrimSpace(entry.Model), "inherit") {
 			df.rf.Model = entry.Model
 		}
 		if df.rf.Provider == "" && entry.Provider != "" {
@@ -347,6 +377,7 @@ func execMultiBrief(
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
 	runner, err := pattern.New(pattern.Config{
+		Slots:         df.leafTier.MaxWorkers,
 		ProviderSlots: provSlots,
 		Hooks:         fanOutStreamHooks(df.rf.Format, streams.Out),
 		Launch:        fanOutLauncher(reg, df, workdir),
@@ -533,8 +564,21 @@ func acquirePoolLease(ctx context.Context, mgr *pool.Manager, rev string) (*pool
 }
 
 func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string) pattern.LaunchFunc {
+	leaf := df.leafTier.AgentType != ""
+	planning := make(chan struct{}, 1) // a spread leaf plans and takes its login slot in one step, so the next plan sees it
 	return func(ctx context.Context, b subagents.Brief, workdir string, schema []byte) (subagents.Completion, error) {
+		if df.leafTier.SpreadProfiles {
+			planning <- struct{}{}
+		}
 		plan, err := resolveBriefRoute(ctx, b, df)
+		release := func() {}
+		if df.leafTier.SpreadProfiles {
+			if hop, ok := plan.Primary(); ok {
+				release = gateway.HoldLoginSlot(hop.Route.Provider.Login(hop.Route.Profile))
+			}
+			<-planning
+		}
+		defer release()
 		if err != nil || len(plan.Hops) == 0 {
 			return subagents.Completion{}, fmt.Errorf("no route: %s", cmp.Or(plan.Reason, errString(err)))
 		}
@@ -548,7 +592,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 			Plan: plan, Workdir: dir, Prompt: prompt, agentType: b.AgentType, role: b.Role,
 			parent: idsOrEnv(df.parent), dispatchID: b.ID,
 			timeout: cmp.Or(b.Budget.Deadline, df.timeout), tools: df.tools,
-			OutputSchema: schema, retry: plan.Request.Overlay.Fallback != route.FallbackNone,
+			OutputSchema: schema, retry: leaf || plan.Request.Overlay.Fallback != route.FallbackNone,
 		})
 		if runErr != nil && res.Completion.Status == "" {
 			return res.Completion, runErr

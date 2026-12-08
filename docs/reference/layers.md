@@ -75,7 +75,7 @@ claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegr
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=9a03ea9f52d4 tree=5cc2ef4070bb -->
+<!-- graph:structure:begin rules=6f48aef864a7 tree=a6bac6979719 -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -91,7 +91,8 @@ layers.toml (lowest rank first; [x] = holds code)
 │   │   ├── [x] internal/platform/redact/  secret masking and redaction writers
 │   │   ├── [x] internal/platform/shell/  command lexer and word sets
 │   │   ├── [x] internal/platform/host/  clipboard, launchd plist helpers (OS-specific, stdlib only)
-│   │   └── [x] internal/platform/jev/  loopback Open-Jev /v1/systemone client, typed primitives, decision contracts
+│   │   ├── [x] internal/platform/jev/  loopback Open-Jev /v1/systemone client, typed primitives, decision contracts
+│   │   └── [x] internal/platform/logx/  structured slog wrapper, level control, and canonical agent/dispatch log attributes
 │   └── [x] internal/assets/**
 │       └── [x] internal/assets/  embedded data (defaults, templates, rule files)
 ├── core  rank 1  types and interfaces only; standard library only
@@ -281,13 +282,13 @@ flowchart TB
   L_cli -->|28| L_flow
   L_cli -->|22| L_dispatch
   L_cli -->|13| L_driver
-  L_cli -->|33| L_tools
+  L_cli -->|34| L_tools
   L_cli -->|11| L_proxy
   L_cli -->|43| L_provider
   L_cli -->|2| L_observe
   L_cli -->|13| L_store
-  L_cli -->|80| L_core
-  L_cli -->|90| L_platform
+  L_cli -->|81| L_core
+  L_cli -->|94| L_platform
   L_ops -->|2| L_hooks
   L_ops -->|2| L_flow
   L_ops -->|1| L_dispatch
@@ -306,16 +307,16 @@ flowchart TB
   L_flow -->|3| L_provider
   L_flow -->|2| L_observe
   L_flow -->|9| L_store
-  L_flow -->|139| L_core
-  L_flow -->|53| L_platform
+  L_flow -->|141| L_core
+  L_flow -->|55| L_platform
   L_dispatch -->|2| L_tools
   L_dispatch -->|3| L_proxy
   L_dispatch -->|2| L_provider
   L_dispatch -->|1| L_store
   L_dispatch -->|73| L_core
   L_dispatch -->|17| L_platform
-  L_driver -->|65| L_core
-  L_driver -->|14| L_platform
+  L_driver -->|66| L_core
+  L_driver -->|18| L_platform
   L_tools -->|13| L_store
   L_tools -->|101| L_core
   L_tools -->|65| L_platform

@@ -41,13 +41,7 @@ func (r *execution) fanOut(ctx context.Context, st skilldoc.Stage) StageReport {
 	if err != nil {
 		return failedStage(st.Key, err, false)
 	}
-	cap := st.MaxParallel
-	if cap <= 0 {
-		cap = r.engine.Concurrency
-	}
-	if cap <= 0 {
-		cap = 5
-	}
+	cap := r.fanOutConcurrency(st)
 	fanCtx, cancelFan := context.WithCancelCause(ctx)
 	defer cancelFan(nil)
 	results, _ := parallel.Map(context.WithoutCancel(fanCtx), cap, items, func(_ context.Context, item Slice) (StageReport, error) {
@@ -76,6 +70,20 @@ func (r *execution) fanOut(ctx context.Context, st skilldoc.Stage) StageReport {
 		}
 	}
 	return res
+}
+
+func (r *execution) fanOutConcurrency(st skilldoc.Stage) int {
+	cap := st.MaxParallel
+	if cap <= 0 {
+		cap = r.engine.Concurrency
+	}
+	if cap <= 0 && r.engine.Pool != nil {
+		cap = r.engine.Pool.Leaf.EffectiveMaxWorkers(5)
+	}
+	if cap <= 0 {
+		cap = 5
+	}
+	return cap
 }
 
 func summarizeFanOut(key string, results []StageReport) StageReport {

@@ -171,6 +171,16 @@ for `claude`, `copilot` and `opencode` on family `claude`, `codex` on `gpt` and 
 `routing` overlay that names no `runner_defaults` inherits the shipped rows; one with its own list, even `[]`, keeps
 it (`shippedRunnerDefaults`).
 
+**Agent pools.** The routing document may carry `agent_pools` (`route.PoolCatalog`): a `default` profile name and
+`profiles`, each a `route.PoolTopology` with a `middle` and a `leaf` tier (`agent_type`, `route` overlay,
+`warm_workers`, `max_workers`, `idle_ttl_seconds`, `spread_profiles`, `capabilities`), `max_depth` and
+`cooldown_ms`. The shipped `opencode-pi` profile puts the middle on `opencode` / `databricks` / `claude-sonnet-5-5`
+/ `serve` and the leaf on runner `pi`, pool `databricks`, tier `fast`. A vault `routing` overlay with no
+`agent_pools` inherits the shipped one (`gateway.ResolvePoolTopology`). Readers: the daemon's Pi and opencode pools
+(worker bounds), `agents dispatch --pool-role` and a workflow stage's `pool_role` (the tier's route), and the
+dispatch depth report (`rules/agent.md`). Pool and driver log lines (`internal/platform/logx`, text, level info and
+above) go to the process's stderr: for the daemon that is `state/proxy.log`.
+
 The `RoutePlan` explains itself: `hops` in dispatch order (each with `route`, `role`, `reason` and a `trace` of
 `inventory`, `health`, `selection` checks), `skipped` with gate and reason, `reason` when no hop is left, and
 `decided_at`. Dispatch walks `hops` without resolving again.

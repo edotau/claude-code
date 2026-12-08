@@ -96,6 +96,7 @@ func launchViaDaemon(
 		ID: id, Agent: primary.Route.Agent, Model: primary.Route.Model,
 		Workdir: workdir, Task: df.rf.Task, Args: childArgs,
 		Owner: HostSession(), Parent: ids.DispatchID(cmp.Or(df.parent, os.Getenv(DispatchIDEnv))),
+		Depth: DispatchDepth(),
 	})
 	if err != nil {
 		return bgDispatchReport{}, false

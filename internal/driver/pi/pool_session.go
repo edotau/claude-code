@@ -2,9 +2,12 @@ package pi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,8 +39,8 @@ func canUsePool(d *Driver, spec subagents.LaunchSpec) bool {
 	if d.opts.PoolRun == nil || !spec.Route.ViaProxy || spec.Route.Profile == "" {
 		return false
 	}
-	if spec.SessionID != "" {
-		return false
+	if spec.SessionID != "" && sessionFile(d.opts.SessionDir, spec.SessionID) == "" {
+		return false // no file yet: a cold run starts the session under this id
 	}
 	code, bound := codeAbility(spec.Abilities)
 	if !bound {
@@ -60,17 +63,19 @@ func startPooled(
 		codeMode = "on"
 	}
 	req := PoolRequest{
-		Provider: PoolProviderName(spec.Route.Wire, spec.Route.Profile),
-		Model:    string(spec.Route.Model),
-		Effort:   string(spec.Route.Effort),
-		Prompt:   promptFor(spec),
-		Workdir:  spec.Workdir,
-		Tools:    spec.Tools,
-		Schema:   spec.OutputSchema,
-		System:   spec.SystemPrompt,
-		Dispatch: string(spec.Trace.Dispatch),
-		Try:      spec.Try,
-		CodeMode: codeMode,
+		Provider:  PoolProviderName(spec.Route.Wire, spec.Route.Profile),
+		Model:     string(spec.Route.Model),
+		Effort:    string(spec.Route.Effort),
+		Prompt:    promptFor(spec),
+		Workdir:   spec.Workdir,
+		Tools:     spec.Tools,
+		Schema:    spec.OutputSchema,
+		System:    spec.SystemPrompt,
+		Dispatch:  string(spec.Trace.Dispatch),
+		AgentType: cmp.Or(strings.TrimSpace(spec.AgentType), string(spec.Route.Agent)),
+		Try:       spec.Try,
+		CodeMode:  codeMode,
+		Session:   spec.SessionID,
 	}
 	go s.run(runCtx, run, req)
 	return s
@@ -96,6 +101,18 @@ func (s *poolSession) run(ctx context.Context, run PoolRunFunc, req PoolRequest)
 		}
 	}
 	s.finish(st, err)
+}
+
+// sessionFile returns the file Pi keeps session id in under dir ("<time>_<id>.jsonl"), or "" when there is none.
+func sessionFile(dir, id string) string {
+	if dir == "" || id == "" || strings.ContainsAny(id, `/\*?[`) {
+		return ""
+	}
+	found, _ := filepath.Glob(filepath.Join(dir, "*_"+id+".jsonl"))
+	if len(found) == 0 {
+		return ""
+	}
+	return found[len(found)-1]
 }
 
 func tryPoolStatus(line []byte, st *state) (subagents.StreamMsg, bool) {

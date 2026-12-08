@@ -39,8 +39,9 @@ func NewWorkflowVerb(gb GraphBackend) verb.Verb {
 }
 
 var workflowValueFlags = []string{
-	"format", "var", "workdir", "agents-dir", "agent-type", "concurrency", "mode", "compare", "max-iter", "until",
-	"timeout", "buffer-size", "flush-interval", "session", "parallel-policy", "lifecycle",
+	"format", "var", "workdir", "agents-dir", "agent-type", "pool-profile", "concurrency", "max-depth", "mode",
+	"compare", "max-iter", "until", "timeout", "buffer-size", "flush-interval", "session", "parallel-policy",
+	"lifecycle",
 }
 
 func workflowSpec(gb GraphBackend) verb.Spec {
@@ -143,7 +144,9 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 	fs.StringVar(&opts.Workdir, "workdir", "", "working directory (default: repo root or cwd)")
 	fs.StringVar(&opts.AgentsDir, "agents-dir", "", "roster directory of <agent>.md definitions (default: <config>/agents)")
 	fs.StringVar(&opts.AgentType, "agent-type", "", "default roster agent type for agent stages")
+	fs.StringVar(&opts.PoolProfile, "pool-profile", "", "agent pool profile name (default: active agent_pools default)")
 	fs.IntVar(&opts.Concurrency, "concurrency", 5, "max concurrent stages")
+	fs.IntVar(&opts.MaxDepth, "max-depth", 0, "max nested workflow include depth (0 = 10)")
 	fs.IntVar(&opts.MaxIter, "max-iter", 0, "override doc loop.max_iter (0 = use doc; 1 = force single pass)")
 	fs.StringVar(&opts.Until, "until", "", "append exit-loop When condition (e.g. 'review.open_count == 0')")
 	fs.DurationVar(&opts.Timeout, "timeout", 0, "wall-clock timeout for workflow execution")
@@ -182,6 +185,10 @@ func validateWorkflowRunArgs(pos []string, opts *workflow.RunOpts, streams verb.
 		fmt.Fprintf(streams.Err, "claude-code workflow run: unsupported --format %q (want text|tree|json|stream)\n", opts.Format)
 		return verb.ExitUsage
 	}
+	if opts.MaxDepth < 0 {
+		fmt.Fprintf(streams.Err, "claude-code workflow run: invalid --max-depth %d (must be >= 0)\n", opts.MaxDepth)
+		return verb.ExitUsage
+	}
 	switch workflow.ParallelPolicy(opts.ParallelPolicy) {
 	case "", workflow.ParallelAllMustPass, workflow.ParallelFailFast, workflow.ParallelBestEffort:
 	default:
@@ -206,11 +213,17 @@ func executeWorkflowDoc(
 	if strings.TrimSpace(opts.Session) != "" {
 		ctx = workflow.WithSession(ctx, opts.Session)
 	}
+	pool, err := gateway.ResolvePoolTopology(nil, opts.PoolProfile)
+	if err != nil {
+		return verb.FailRuntime(streams, "workflow run", err)
+	}
 	agentsDir := cmp.Or(strings.TrimSpace(opts.AgentsDir), filepath.Join(paths.ConfigDir(), "agents"))
 	eng := &workflow.Engine{
 		Base:           subagents.LaunchSpec{Workdir: workdir, Owner: agents.HostSession(), AgentType: strings.TrimSpace(opts.AgentType)},
 		AgentsDir:      agentsDir,
 		Concurrency:    opts.Concurrency,
+		MaxDepth:       opts.MaxDepth,
+		Pool:           pool,
 		ParallelPolicy: workflow.ParallelPolicy(opts.ParallelPolicy),
 		Timeout:        opts.Timeout,
 		AutoMemory:     opts.AutoMemory,
@@ -273,7 +286,7 @@ func (e *cliStepExecutor) RunStepStream(
 		spec.Trace.Dispatch = agents.NewDispatchID(spec.Route.Agent, time.Now())
 	}
 	if len(spec.Env) == 0 {
-		spec.Env = append(os.Environ(), agents.DispatchIDEnv+"="+string(spec.Trace.Dispatch))
+		spec.Env, spec.Trace.Depth = agents.ChildEnv(spec.Trace.Dispatch)
 	}
 	var sink dispatchexec.Sink
 	var finished atomic.Bool

@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -87,6 +88,15 @@ func (r *execution) agent(ctx context.Context, st skilldoc.Stage, item *Slice) S
 		if result.Model == "" {
 			result.Model = model
 		}
+		if result.AgentType == "" {
+			result.AgentType = spec.AgentType
+		}
+		if result.Provider == "" {
+			result.Provider = cmp.Or(string(completion.Route.Provider), string(spec.Route.Provider))
+		}
+		if result.Runner == "" {
+			result.Runner = cmp.Or(string(completion.Route.Runner), string(spec.Route.Runner))
+		}
 		result.LimitsHit = limitsReached(spec.Limits, completion)
 		if !schemaFailed(result) || attempt == 1 || ctx.Err() != nil {
 			break
@@ -100,40 +110,40 @@ func (r *execution) runAgentStep(ctx context.Context, stageKey, model string, sp
 	if r.engine.OnEvent != nil {
 		if sse, ok := r.exec.(subagents.StreamStepExecutor); ok {
 			return sse.RunStepStream(ctx, spec, func(msg subagents.StreamMsg) {
-				r.forwardDriverMsg(stageKey, model, msg)
+				r.forwardDriverMsg(stageKey, spec.AgentType, string(spec.Route.Runner), model, msg)
 			})
 		}
 	}
 	return r.exec.RunStep(ctx, spec)
 }
 
-func (r *execution) forwardDriverMsg(stageKey, model string, msg subagents.StreamMsg) {
+func (r *execution) forwardDriverMsg(stageKey, agentType, runner, model string, msg subagents.StreamMsg) {
 	switch msg.Kind {
 	case subagents.StreamText:
 		if msg.Text != "" {
-			r.emit(StreamEvent{Kind: EventStageDelta, Stage: stageKey, Model: model, Delta: msg.Text, At: msg.Timestamp})
+			r.emit(StreamEvent{Kind: EventStageDelta, Stage: stageKey, AgentType: agentType, Runner: runner, Model: model, Delta: msg.Text, At: msg.Timestamp})
 		}
 	case subagents.StreamThinking:
 		if msg.Text != "" {
-			r.emit(StreamEvent{Kind: EventStageThinking, Stage: stageKey, Model: model, Delta: msg.Text, At: msg.Timestamp})
+			r.emit(StreamEvent{Kind: EventStageThinking, Stage: stageKey, AgentType: agentType, Runner: runner, Model: model, Delta: msg.Text, At: msg.Timestamp})
 		}
 	case subagents.StreamUsage:
 		if msg.Usage != nil {
 			u := *msg.Usage
-			r.emit(StreamEvent{Kind: EventStageUsage, Stage: stageKey, Model: model, Usage: &u, At: msg.Timestamp})
+			r.emit(StreamEvent{Kind: EventStageUsage, Stage: stageKey, AgentType: agentType, Runner: runner, Model: model, Usage: &u, At: msg.Timestamp})
 		}
 	case subagents.StreamStatus:
 		if msg.Text != "" {
-			r.emit(StreamEvent{Kind: EventStageStatus, Stage: stageKey, Model: model, Delta: msg.Text, At: msg.Timestamp})
+			r.emit(StreamEvent{Kind: EventStageStatus, Stage: stageKey, AgentType: agentType, Runner: runner, Model: model, Delta: msg.Text, At: msg.Timestamp})
 		}
 	case subagents.StreamError:
 		if msg.Text != "" {
-			r.emit(StreamEvent{Kind: EventStageError, Stage: stageKey, Model: model, Error: msg.Text, At: msg.Timestamp})
+			r.emit(StreamEvent{Kind: EventStageError, Stage: stageKey, AgentType: agentType, Runner: runner, Model: model, Error: msg.Text, At: msg.Timestamp})
 		}
 	case subagents.StreamToolUse:
-		r.emit(StreamEvent{Kind: EventToolCall, Stage: stageKey, Model: model, ToolName: msg.ToolName, At: msg.Timestamp})
+		r.emit(StreamEvent{Kind: EventToolCall, Stage: stageKey, AgentType: agentType, Runner: runner, Model: model, ToolName: msg.ToolName, At: msg.Timestamp})
 	case subagents.StreamToolResult:
-		r.emit(StreamEvent{Kind: EventToolResult, Stage: stageKey, Model: model, ToolName: msg.ToolName, At: msg.Timestamp})
+		r.emit(StreamEvent{Kind: EventToolResult, Stage: stageKey, AgentType: agentType, Runner: runner, Model: model, ToolName: msg.ToolName, At: msg.Timestamp})
 	}
 }
 

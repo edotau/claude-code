@@ -10,14 +10,18 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
+	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
@@ -307,6 +311,38 @@ func renderDispatchResult(streams verb.IO, res dispatchResult, format string) in
 }
 
 func DispatchDir() string { return filepath.Join(paths.StateDir(), "dispatch") }
+
+// DispatchDepth is the depth of the dispatch this process runs inside; 0 in a root session.
+func DispatchDepth() int {
+	n, _ := strconv.Atoi(strings.TrimSpace(os.Getenv(DispatchDepthEnv)))
+	return max(n, 0)
+}
+
+// ChildEnv is this process's environment for a dispatch it starts, naming the child's id and depth.
+func ChildEnv(id ids.DispatchID) ([]string, int) {
+	depth := DispatchDepth() + 1
+	return append(os.Environ(), DispatchIDEnv+"="+string(id), DispatchDepthEnv+"="+strconv.Itoa(depth)), depth
+}
+
+// capDepth reports a dispatch nested past the pool's max_depth and runs it as a leaf: its fan_out is not applied.
+func capDepth(plans []subagents.AbilityPlan, depth int, errw io.Writer) []subagents.AbilityPlan {
+	if depth <= 1 { // a root session's own dispatch is never past the cap; skip the table read
+		return plans
+	}
+	topo, err := gateway.ResolvePoolTopology(nil, "")
+	if err != nil || topo == nil || depth <= topo.EffectiveMaxDepth() {
+		return plans
+	}
+	why := fmt.Sprintf("dispatch depth %d is past agent_pools max_depth %d", depth, topo.EffectiveMaxDepth())
+	fmt.Fprintf(errw, "claude-code agents dispatch: %s; it runs as a leaf\n", why)
+	out := slices.Clone(plans)
+	for i := range out {
+		if out[i].Ability == subagents.AbilityFanOut && out[i].Applied {
+			out[i].Applied, out[i].Reason = false, why
+		}
+	}
+	return out
+}
 
 // WarnSelfRelay emits a report-only warning when an active dispatch relays back to its own agent (R40: never blocks).
 func WarnSelfRelay(w io.Writer, agent string) {

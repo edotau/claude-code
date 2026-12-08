@@ -364,19 +364,57 @@ func baseRoutingTable(store *vault.Store) (*table.Table, error) {
 	return defaultRoutingTable()
 }
 
-// shippedRunnerDefaults: an overlay naming no runner_defaults inherits the build's measured rows; its own list wins.
+// shippedRunnerDefaults: an overlay naming no runner_defaults or agent_pools inherits the build's shipped rows.
 func shippedRunnerDefaults(tbl *table.Table) *table.Table {
-	if tbl.RunnerDefaults() != nil {
+	needRunners := tbl.RunnerDefaults() == nil
+	needPools := tbl.Pools().IsZero()
+	if !needRunners && !needPools {
 		return tbl
 	}
 	shipped, err := table.LoadJSON(assets.RoutingDefaults())
 	if err != nil {
 		return tbl
 	}
-	if next, err := tbl.WithRunnerDefaults(shipped.RunnerDefaults()); err == nil {
-		return next
+	if needRunners {
+		if next, err := tbl.WithRunnerDefaults(shipped.RunnerDefaults()); err == nil {
+			tbl = next
+		}
+	}
+	if needPools {
+		if next, err := tbl.WithPools(shipped.Pools()); err == nil {
+			tbl = next
+		}
 	}
 	return tbl
+}
+
+// HoldLoginSlot counts one running dispatch against login until release, so the next plan picks a less loaded login.
+func HoldLoginSlot(login route.LoginID) (release func()) {
+	sm, err := slots.NewManager(filepath.Join(paths.StateDir(), "providers"), slots.DefaultPerLoginCap)
+	if err != nil {
+		return func() {} // without the slot file the leaf still runs; only the spread is lost
+	}
+	slot, err := sm.Acquire(slots.Slot{Login: login})
+	if err != nil {
+		return func() {}
+	}
+	return func() { _ = sm.Release(slot.ID) }
+}
+
+// ResolvePoolTopology returns the named agent pool topology (the default when profile is blank), else the shipped one.
+func ResolvePoolTopology(store *vault.Store, profile string) (*route.PoolTopology, error) {
+	profile = strings.TrimSpace(profile)
+	tbl, _ := LoadRoutingTable(store)
+	shipped, _ := table.LoadJSON(assets.RoutingDefaults())
+	for _, t := range []*table.Table{tbl, shipped} {
+		if topo, ok := t.PoolTopology(profile); ok && topo.Valid() {
+			return &topo, nil
+		}
+	}
+	if profile != "" {
+		return nil, fmt.Errorf("pool profile %q not found", profile)
+	}
+	return nil, nil
 }
 
 func defaultRoutingTable() (*table.Table, error) {

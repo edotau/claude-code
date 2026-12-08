@@ -31,6 +31,7 @@ type Table struct {
 	pins       map[route.AgentID]Pin
 	fallbacks  map[route.AgentID][]Pin
 	runners    []RunnerDefault
+	pools      route.PoolCatalog
 	cursor     uint64
 }
 
@@ -88,7 +89,7 @@ func validateRunnerDefaults(rows []RunnerDefault) error {
 	return nil
 }
 
-// LoadJSON reads {schema, pool, tiers, pins, fallbacks, runner_defaults, cursor}; omitted pool means claude.
+// LoadJSON reads {schema, pool, tiers, pins, fallbacks, runner_defaults, agent_pools, cursor}.
 func LoadJSON(raw []byte) (*Table, error) {
 	var doc struct {
 		Schema     int                     `json:"schema"`
@@ -98,6 +99,7 @@ func LoadJSON(raw []byte) (*Table, error) {
 		Pins       map[route.AgentID]Pin   `json:"pins"`
 		Fallbacks  map[route.AgentID][]Pin `json:"fallbacks"`
 		Runners    []RunnerDefault         `json:"runner_defaults"`
+		Pools      route.PoolCatalog       `json:"agent_pools"`
 		Cursor     uint64                  `json:"cursor"`
 	}
 	if len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' {
@@ -118,9 +120,12 @@ func LoadJSON(raw []byte) (*Table, error) {
 	if err := validateDefaults(doc.Tiers); err != nil {
 		return nil, err
 	}
+	if !doc.Pools.Valid() {
+		return nil, errors.New("routing table: invalid agent_pools topology")
+	}
 	t := &Table{
 		pool: doc.Pool, classifier: slices.Clone(doc.Classifier),
-		tiers: doc.Tiers, cursor: doc.Cursor, fallbacks: doc.Fallbacks, runners: doc.Runners,
+		tiers: doc.Tiers, cursor: doc.Cursor, fallbacks: doc.Fallbacks, runners: doc.Runners, pools: doc.Pools.Clone(),
 	}
 	if err := validateFallbacks(doc.Fallbacks); err != nil {
 		return nil, err
@@ -129,6 +134,32 @@ func LoadJSON(raw []byte) (*Table, error) {
 		return nil, err
 	}
 	return t.WithPins(doc.Pins)
+}
+
+// Pools returns a deep copy of the configured pool catalog.
+func (t *Table) Pools() route.PoolCatalog {
+	if t == nil {
+		return route.PoolCatalog{}
+	}
+	return t.pools.Clone()
+}
+
+// PoolTopology looks up name (or the catalog default when empty).
+func (t *Table) PoolTopology(name string) (route.PoolTopology, bool) {
+	if t == nil {
+		return route.PoolTopology{}, false
+	}
+	return t.pools.Lookup(name)
+}
+
+// WithPools returns a copy of t carrying catalog; the receiver is unchanged.
+func (t *Table) WithPools(c route.PoolCatalog) (*Table, error) {
+	if !c.Valid() {
+		return nil, errors.New("routing table: invalid agent_pools topology")
+	}
+	next := *t
+	next.pools = c.Clone()
+	return &next, nil
 }
 
 func validateDefaults(defaults Defaults) error {

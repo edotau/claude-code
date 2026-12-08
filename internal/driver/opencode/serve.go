@@ -3,6 +3,7 @@ package opencode
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
@@ -69,16 +71,22 @@ func (d *Driver) startServe(ctx context.Context, spec subagents.LaunchSpec, mode
 	if err != nil {
 		return nil, err
 	}
+	agentType := cmp.Or(strings.TrimSpace(spec.AgentType), string(spec.Route.Agent), "opencode")
 	opts := sessionOpts{ID: spec.SessionID, Cold: spec.SessionID != "", Model: model,
-		Permissions: toolRules(spec.Tools), Title: "claude-code " + string(spec.Trace.Dispatch)}
+		Permissions: toolRules(spec.Tools), Title: agentType + " " + string(spec.Trace.Dispatch)}
 	rawOpts, err := json.Marshal(opts)
 	if err != nil {
 		return nil, err
 	}
 	req := servers.LeaseRequest{
-		Dispatch: spec.Trace.Dispatch, Bin: d.bin, Dir: spec.Workdir, Env: env, Holder: holder, Session: rawOpts,
+		Dispatch: spec.Trace.Dispatch, AgentType: agentType, Bin: d.bin, Dir: spec.Workdir, Env: env, Holder: holder, Session: rawOpts,
 	}
 	mgr, grant, err := d.acquireLease(ctx, req, opts)
+	d.logger.DispatchAttrs(logx.Dispatch{
+		AgentType: agentType, Agent: string(spec.Route.Agent), Model: spec.Route.DisplayModel(),
+		Provider: string(spec.Route.Provider), Profile: string(spec.Route.Profile), Runner: string(spec.Route.Runner),
+		ID: string(spec.Trace.Dispatch),
+	}).Debug("opencode serve start", "warm", grant.Warm, "error", err)
 	if err != nil {
 		return nil, err
 	}

@@ -31,6 +31,8 @@ type StageEvent struct {
 	Kind         string
 	Workflow     string
 	Stage        string
+	AgentType    string
+	Runner       string
 	Model        string
 	Path         []string
 	Depth        int
@@ -202,6 +204,12 @@ func stageAttrs(ev StageEvent) []SpanAttr {
 	attrs := baseAttrs(ev)
 	if ev.Stage != "" {
 		attrs = append(attrs, SpanAttr{Key: "workflow.stage", Value: ev.Stage})
+	}
+	if ev.AgentType != "" {
+		attrs = append(attrs, SpanAttr{Key: "agent.type", Value: ev.AgentType})
+	}
+	if ev.Runner != "" {
+		attrs = append(attrs, SpanAttr{Key: "agent.runner", Value: ev.Runner})
 	}
 	if ev.Model != "" {
 		attrs = append(attrs, SpanAttr{Key: "llm.model", Value: ev.Model})

@@ -92,8 +92,15 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 		CodeMode string            `json:"codemode,omitempty"`
 		Handback json.RawMessage   `json:"handback,omitempty"`
 	}{System: req.System, CodeMode: req.CodeMode}
-	if req.Dispatch != "" {
-		setup.Headers = map[string]string{servers.HeaderDispatch: req.Dispatch, servers.HeaderTry: strconv.Itoa(req.Try)}
+	if req.Dispatch != "" || req.AgentType != "" {
+		setup.Headers = map[string]string{}
+		if req.Dispatch != "" {
+			setup.Headers[servers.HeaderDispatch] = req.Dispatch
+			setup.Headers[servers.HeaderTry] = strconv.Itoa(req.Try)
+		}
+		if req.AgentType != "" {
+			setup.Headers[servers.HeaderAgentType] = req.AgentType
+		}
 	}
 	if len(req.Schema) > 0 {
 		def, err := newHandbackDef(req.Schema)

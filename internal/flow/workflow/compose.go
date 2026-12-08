@@ -33,10 +33,13 @@ type Step struct {
 	Use        string
 	Include    string
 	Prose      string
+	AgentType  string
+	PoolRole   route.PoolRole
 	ReadOnly   bool
 	Route      route.Overlay
 	Timeout    time.Duration
 	AutoMemory bool
+	Uses       []string
 	Handler    Handler
 	Needs      []string
 	When       string
@@ -105,8 +108,10 @@ func DAG(name string, steps ...Step) (*skilldoc.Doc, map[string]Handler) {
 		}
 		st := skilldoc.Stage{
 			Key: s.Key, Kind: kind, Use: use, Include: s.Include, Prose: s.Prose,
+			AgentType: s.AgentType, PoolRole: s.PoolRole,
 			ReadOnly: s.ReadOnly, Route: s.Route, Timeout: s.Timeout, AutoMemory: s.AutoMemory,
-			Needs: slices.Clone(s.Needs), When: s.When, InputFrom: maps.Clone(s.InputFrom), OnFail: s.OnFail,
+			Uses: slices.Clone(s.Uses), Needs: slices.Clone(s.Needs), When: s.When,
+			InputFrom: maps.Clone(s.InputFrom), OnFail: s.OnFail,
 		}
 		if s.When != "" {
 			if w, err := skilldoc.ParseWhen(s.When); err == nil {

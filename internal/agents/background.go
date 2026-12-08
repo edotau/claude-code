@@ -31,7 +31,9 @@ import (
 
 const (
 	DispatchIDEnv = "CLAUDE_CODE_DISPATCH_ID"
-	bgRecordWait  = 2 * time.Second
+	// DispatchDepthEnv is the depth of the dispatch DispatchIDEnv names; a root session has neither.
+	DispatchDepthEnv = "CLAUDE_CODE_DISPATCH_DEPTH"
+	bgRecordWait     = 2 * time.Second
 )
 
 // DispatchRun is one supervised task: the plan's hops in order, in workdir, with this process's environment.
@@ -67,11 +69,11 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 	if parent == "" {
 		parent = ids.DispatchID(strings.TrimSpace(os.Getenv(DispatchIDEnv)))
 	}
-	env := append(os.Environ(), DispatchIDEnv+"="+string(id))
+	env, depth := ChildEnv(id)
 	spec := subagents.LaunchSpec{
-		Trace: subagents.Trace{Dispatch: id, Parent: parent}, Route: hops[0],
+		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth}, Route: hops[0],
 		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.tools,
-		Abilities: run.abilities, AgentType: cmp.Or(run.agentType, string(hops[0].Agent)),
+		Abilities: capDepth(run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.agentType, string(hops[0].Agent)),
 		Role: run.role, SessionID: run.sessionID,
 		Owner:        HostSession(),
 		OutputSchema: run.OutputSchema,

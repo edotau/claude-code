@@ -91,6 +91,8 @@ type Call struct {
 	Dispatch ids.DispatchID
 	Try      int // the dispatch's try the caller's token names; 0 when unknown
 	Session  string
+	// AgentType is the roster agent type a warm worker names for the turn; empty when the caller sent none.
+	AgentType string
 }
 
 // Result is what the walk did; the same facts are on the ledger row.
@@ -486,7 +488,7 @@ func (w *Walker) settle(ctx context.Context, call Call, res Result, out *clientW
 	at := w.cfg.Now()
 	row := meter.UsageRow{
 		Schema: 1, ID: "proxy:" + call.ID, Timestamp: at.UTC(), Source: meter.SourceProxy,
-		Agent: string(call.Agent), Billing: meter.BillingUnknown, Usage: res.Usage,
+		Agent: string(call.Agent), AgentType: call.AgentType, Billing: meter.BillingUnknown, Usage: res.Usage,
 		Dispatch: call.Dispatch, Try: call.Try, SessionID: call.Session,
 		DurationMS: at.Sub(start).Milliseconds(), Tries: res.Tries, Losses: res.Losses,
 	}

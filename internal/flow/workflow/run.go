@@ -56,7 +56,9 @@ type RunOpts struct {
 	Workdir        string
 	AgentsDir      string
 	AgentType      string
+	PoolProfile    string
 	Concurrency    int
+	MaxDepth       int
 	MaxIter        int
 	Until          string
 	Format         string

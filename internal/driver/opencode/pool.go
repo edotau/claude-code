@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/servers"
+	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -53,6 +54,7 @@ type Pool struct {
 	life    context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
+	logger  *logx.Logger
 }
 
 // slot is one warm server; it seats one session at a time.
@@ -84,8 +86,21 @@ func NewPool(bin string, size int) *Pool {
 		size = defaultPoolSize
 	}
 	life, cancel := context.WithCancel(context.Background())
-	p := &Pool{bin: bin, size: size, leases: map[string]*held{}, warmed: map[string][]string{}, life: life, cancel: cancel}
+	p := &Pool{
+		bin: bin, size: size, leases: map[string]*held{}, warmed: map[string][]string{},
+		life: life, cancel: cancel, logger: logx.Default().Component("opencode.pool"),
+	}
 	p.wg.Go(p.supervise)
+	return p
+}
+
+// WithLogger sets the structured logger used for lease lifecycle events and returns p.
+func (p *Pool) WithLogger(l *logx.Logger) *Pool {
+	if p != nil && l != nil {
+		p.mu.Lock()
+		p.logger = l
+		p.mu.Unlock()
+	}
 	return p
 }
 
@@ -197,18 +212,21 @@ func (p *Pool) grant(req servers.LeaseRequest, sid string, srv *server, s *slot)
 		return servers.LeaseGrant{}, errors.Join(err, p.drop(&held{srv: srv, slot: s, rec: servers.Lease{ID: sid}}))
 	}
 	h := &held{srv: srv, slot: s, rec: servers.Lease{ID: sid, Lease: "lease-" + tag, Dispatch: req.Dispatch,
-		Holder: req.Holder, Status: servers.LeaseLeased}}
+		AgentType: req.AgentType, Holder: req.Holder, Status: servers.LeaseLeased}}
 	h.rec.Path = servers.PathCold
 	if s != nil {
 		h.rec.Slot, h.rec.Path = s.tag, servers.PathLeased
 	}
 	p.mu.Lock()
+	logger := p.logger
 	if p.life.Err() != nil {
 		p.mu.Unlock() // Close already took the leases; this one would outlive the pool
 		return servers.LeaseGrant{}, errors.Join(errClosed, p.free(h))
 	}
 	p.leases[h.rec.Lease] = h
 	p.mu.Unlock()
+	logger.DispatchAttrs(logx.Dispatch{AgentType: req.AgentType, Agent: "opencode", Runner: "serve", ID: string(req.Dispatch)}).
+		Debug("opencode lease granted", "lease", h.rec.Lease, "warm", s != nil, "slot", h.rec.Slot)
 	return servers.LeaseGrant{Lease: h.rec, Base: srv.base, Password: srv.password, Warm: s != nil}, nil
 }
 

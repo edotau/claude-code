@@ -20,6 +20,8 @@ func BridgeEvents(ctx context.Context, tracer telemetry.Tracer) (onEvent func(St
 			Kind:         string(ev.Kind),
 			Workflow:     ev.Workflow,
 			Stage:        ev.Stage,
+			AgentType:    ev.AgentType,
+			Runner:       ev.Runner,
 			Model:        ev.Model,
 			Path:         ev.Path,
 			Depth:        ev.Depth,

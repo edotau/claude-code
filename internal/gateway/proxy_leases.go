@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/opencode"
 	"github.com/edotau/claude-code/internal/ops/codegraph"
+	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -83,7 +84,9 @@ func startDaemonOpencodePool(addr string, store *vault.Store, signer *auth.Sessi
 	if tok := mintDaemonPoolToken(store, signer); tok != "" {
 		env = append(env, "OPENCODE_API_KEY="+tok)
 	}
-	pool := opencode.NewPool(resolved, 0)
+	topo := activePoolTopology(store)
+	pool := opencode.NewPool(resolved, topo.Middle.EffectiveMaxWorkers(2)).
+		WithLogger(logx.Default().Component("opencode.pool"))
 	pool.Warm(env, paths.ConfigDir())
 	return pool
 }

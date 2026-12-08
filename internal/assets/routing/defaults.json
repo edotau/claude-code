@@ -20,6 +20,33 @@
     {"agent": "opencode", "provider": "databricks", "family": "claude", "runner": "pi", "evidence": "memory/reports/2026-12-07-pi-cell-sample.md", "verified": "2026-12-07"},
     {"agent": "opencode", "provider": "github", "family": "claude", "runner": "pi", "evidence": "memory/reports/2026-12-08-pi-github-cell-sample.md", "verified": "2026-12-08"}
   ],
+  "agent_pools": {
+    "default": "opencode-pi",
+    "profiles": {
+      "opencode-pi": {
+        "name": "opencode-pi",
+        "middle": {
+          "agent_type": "opencode",
+          "route": {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve", "tier": "standard"},
+          "warm_workers": 2,
+          "max_workers": 4,
+          "idle_ttl_seconds": 900,
+          "capabilities": ["code_mode", "fan_out"]
+        },
+        "leaf": {
+          "agent_type": "claude",
+          "route": {"runner": "pi", "pool": "databricks", "tier": "fast"},
+          "warm_workers": 2,
+          "max_workers": 12,
+          "idle_ttl_seconds": 600,
+          "spread_profiles": true,
+          "capabilities": ["code_mode"]
+        },
+        "max_depth": 3,
+        "cooldown_ms": 2000
+      }
+    }
+  },
   "tiers": {
     "fast": {
       "claude": [

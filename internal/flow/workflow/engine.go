@@ -2,6 +2,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/flow/order"
+	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
@@ -47,9 +49,11 @@ type Engine struct {
 	StageTimeout   time.Duration
 	RetryBackoff   time.Duration // first pause between tries of one stage; 0 is 2s, negative is none
 	MaxDepth       int
+	Pool           *route.PoolTopology
 	AutoMemory     bool
 	Memory         memo.Store
 	Tools          capability.ToolInvoker
+	Logger         *logx.Logger
 	OnEvent        func(StreamEvent)
 	Resolve        func(context.Context, route.Overlay) (route.Resolved, error)
 	Load           func(context.Context, string) (*skilldoc.Doc, error)
@@ -65,6 +69,9 @@ type Engine struct {
 type StageReport struct {
 	Key           string                   `json:"key"`
 	Status        status.WorkStatus        `json:"status"`
+	AgentType     string                   `json:"agent_type,omitempty"`
+	Provider      string                   `json:"provider,omitempty"`
+	Runner        string                   `json:"runner,omitempty"`
 	Model         string                   `json:"model,omitempty"`
 	DurationMS    float64                  `json:"duration_ms,omitempty"`
 	Output        any                      `json:"output,omitempty"`
@@ -147,6 +154,12 @@ func (e *Engine) runNested(
 	bounded := &order.BoundedExecutor{Executor: exec, Concurrency: cap}
 	configured := *e
 	configured.Concurrency = cap
+	if configured.Logger == nil {
+		configured.Logger = logx.Default().Component("workflow")
+	}
+	if configured.Pool != nil && configured.RetryBackoff == 0 {
+		configured.RetryBackoff = configured.Pool.Cooldown()
+	}
 	if len(configured.Roster) == 0 && strings.TrimSpace(configured.AgentsDir) != "" {
 		entries, _ := skilldoc.LoadRoster(strings.TrimSpace(configured.AgentsDir))
 		configured.Roster = subagents.Roster(entries)
@@ -566,7 +579,11 @@ func (r *execution) runStage(ctx context.Context, st skilldoc.Stage) StageReport
 		return rep
 	}
 	started := time.Now()
-	r.emit(StreamEvent{Kind: EventStageStart, Stage: st.Key})
+	r.emit(StreamEvent{
+		Kind:      EventStageStart,
+		Stage:     st.Key,
+		AgentType: cmp.Or(st.AgentType, string(st.Route.Agent)),
+	})
 	sctx, cancel := r.stageContext(ctx, st)
 	defer cancel()
 	var result StageReport
@@ -578,17 +595,24 @@ func (r *execution) runStage(ctx context.Context, st skilldoc.Stage) StageReport
 		}
 	}
 	result = applyPlaceholder(st, result, sctx, r.parallelPolicy())
+	return r.finalizeStage(ctx, st, result, started)
+}
+
+func (r *execution) finalizeStage(
+	ctx context.Context, st skilldoc.Stage, result StageReport, started time.Time,
+) StageReport {
 	if result.Status == status.WorkPassed && !result.NotRun {
 		r.recordStageMemory(ctx, st, result)
 	}
-	elapsed := float64(time.Since(started)) / float64(time.Millisecond)
-	result.DurationMS = elapsed
+	result.DurationMS = float64(time.Since(started)) / float64(time.Millisecond)
 	r.emit(StreamEvent{
 		Kind:      EventStageComplete,
 		Stage:     st.Key,
+		AgentType: result.AgentType,
+		Runner:    result.Runner,
 		Model:     result.Model,
 		Status:    result.Status,
-		ElapsedMS: elapsed,
+		ElapsedMS: result.DurationMS,
 		Output:    result.Output,
 		Error:     result.Error,
 	})

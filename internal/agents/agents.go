@@ -52,6 +52,7 @@ var agentsValueFlags = []string{
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
 	"kind", "holder", "agent-id", "subject", "log", "actor", "status", "owner",
 	"servers", "call", "store", "load",
+	"scope", "conflict", "plugin-name", "rollback",
 }
 
 func runAgents(ctx context.Context, args []string, streams verb.IO, sync verb.Handler, tools []verb.Verb) int {
@@ -383,6 +384,8 @@ type dispatchFlags struct {
 	fanOutTimeout time.Duration
 	providerSlots string
 	collector     string
+	poolRole      string
+	leafTier      route.TierPoolSpec // set by --pool-role leaf: the fan-out's cap, retry and profile spread
 	briefText     string
 	parent        string
 	session       string
@@ -400,7 +403,7 @@ const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider 
 	"       [--brief <file|->]... [--wave <a,b>]... [--mode fan-out|tournament|loop]\n" +
 	"       [--max-iter N] [--until EXPR] [--loop-timeout D] [--fanout-timeout D]\n" +
 	"       [--policy fail-fast|collect-all|best-effort] [--min-success N]\n" +
-	"       [--provider-slots P=N,...] [--collector D]\n" +
+	"       [--provider-slots P=N,...] [--pool-role middle|leaf] [--collector D]\n" +
 	"       [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
 	"       [--tools=true|false] [--workdir D] [--context NAME]... [--ability K[=V]]...\n" +
 	"       [--dry-run] [--format text|json|stream] -- <task|->"
@@ -434,6 +437,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.IntVar(&df.minSuccess, "min-success", 0, "minimum succeeded leaves required under --policy best-effort")
 	fs.StringVar(&df.providerSlots, "provider-slots", "", "per-provider concurrency caps (e.g. databricks=2,anthropic=4)")
 	fs.StringVar(&df.collector, "collector", "", "clean collector worktree path for multi-brief consolidation")
+	fs.StringVar(&df.poolRole, "pool-role", "", "run as a tier of the active agent pool (middle|leaf); its route fills unset route flags")
 	fs.StringVar(&df.parent, "parent", "", "parent dispatch ID (default: CLAUDE_CODE_DISPATCH_ID)")
 	fs.StringVar(&df.session, "session", "", "resume an existing vendor session ID")
 	fs.StringVar(&df.dispatchID, "dispatch-id", "", "internal: pre-assigned dispatch ID")
@@ -464,6 +468,10 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 		return code
 	}
 	if len(df.briefs) >= 2 || len(df.waves) > 0 || strings.TrimSpace(df.mode) == loopMode {
+	if err := applyPoolRole(&df); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
+		return verb.ExitUsage
+	}
 		return runMultiBriefDispatch(ctx, streams, df)
 	}
 	if code := resolveDispatchTask(&df, pos, streams); code != -1 {
