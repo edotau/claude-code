@@ -15,7 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
-// The seen store is one file per session: the sections already offered, by a hook or by the host loading the file.
+// The seen store is one file per context window (a session, or one subagent in it): what it was already offered.
 const (
 	seenSchema = 1
 	seenMax    = 512 // newest ids kept; an older one may be offered again in a very long session
@@ -25,7 +25,9 @@ const (
 type seenFile struct {
 	Schema   int         `json:"schema"`
 	Session  string      `json:"session"`
-	Sections []SectionID `json:"sections"`
+	Sections []SectionID `json:"sections"`          // offered by a hook
+	Loaded   []SectionID `json:"loaded,omitempty"`  // in files the host loaded itself
+	Prompts  int         `json:"prompts,omitempty"` // prompts recall was asked for in this window
 }
 
 // SeenPath is the session's seen file under the state directory, or "" when either is unknown.
@@ -36,40 +38,75 @@ func SeenPath(stateDir, session string) string {
 	return filepath.Join(stateDir, seenDir, seenName(session))
 }
 
-// LoadSeen returns the sections already offered in the session; a missing or unreadable file reads as none.
-func LoadSeen(stateDir, session string) []SectionID {
-	raw, err := os.ReadFile(SeenPath(stateDir, session))
-	if err != nil {
-		return nil
-	}
+// readSeen reads a window's file; a missing or unreadable one reads as empty.
+func readSeen(stateDir, window string) seenFile {
 	var file seenFile
-	if json.Unmarshal(raw, &file) != nil {
-		return nil
+	if raw, err := os.ReadFile(SeenPath(stateDir, window)); err == nil && json.Unmarshal(raw, &file) != nil {
+		return seenFile{}
 	}
-	return file.Sections
+	return file
 }
 
-// RecordSeen adds ids to the session's seen file, keeping the newest seenMax; a session with no id records nothing.
-func RecordSeen(stateDir, session string, added []SectionID) error {
-	path := SeenPath(stateDir, session)
-	if path == "" || len(added) == 0 {
-		return nil
-	}
-	merged := LoadSeen(stateDir, session)
-	for _, id := range added {
-		if id != "" && !slices.Contains(merged, id) {
-			merged = append(merged, id)
-		}
-	}
-	if len(merged) > seenMax {
-		merged = merged[len(merged)-seenMax:]
-	}
-	data, err := json.Marshal(seenFile{Schema: seenSchema, Session: strings.TrimSpace(session), Sections: merged})
+func writeSeen(stateDir, window string, file seenFile) error {
+	file.Schema, file.Session = seenSchema, strings.TrimSpace(window)
+	data, err := json.Marshal(file)
 	if err != nil {
 		return err
 	}
 	// Session-local and rebuilt by offering again, so no fsync: on darwin F_FULLFSYNC costs milliseconds per tool call.
-	return fsx.WriteAtomicNoSync(path, append(data, '\n'), 0o600)
+	return fsx.WriteAtomicNoSync(SeenPath(stateDir, window), append(data, '\n'), 0o600)
+}
+
+// merged appends the new ids and keeps the newest seenMax.
+func merged(have, added []SectionID) []SectionID {
+	for _, id := range added {
+		if id != "" && !slices.Contains(have, id) {
+			have = append(have, id)
+		}
+	}
+	return have[max(len(have)-seenMax, 0):]
+}
+
+// LoadSeen returns what the window already has: sections a hook offered and sections of files the host loaded.
+func LoadSeen(stateDir, window string) []SectionID {
+	file := readSeen(stateDir, window)
+	return append(slices.Clone(file.Sections), file.Loaded...)
+}
+
+// LoadedIn returns only the sections of files the host loaded: a subagent of the session was given those files too.
+func LoadedIn(stateDir, window string) []SectionID {
+	return readSeen(stateDir, window).Loaded
+}
+
+// RecordSeen adds ids a hook offered to the window's file; a window with no key records nothing.
+func RecordSeen(stateDir, window string, added []SectionID) error {
+	if SeenPath(stateDir, window) == "" || len(added) == 0 {
+		return nil
+	}
+	file := readSeen(stateDir, window)
+	file.Sections = merged(file.Sections, added)
+	return writeSeen(stateDir, window, file)
+}
+
+// RecordLoaded adds the sections of a file the host loaded, kept apart so a subagent's window can skip them as well.
+func RecordLoaded(stateDir, window string, added []SectionID) error {
+	if SeenPath(stateDir, window) == "" || len(added) == 0 {
+		return nil
+	}
+	file := readSeen(stateDir, window)
+	file.Loaded = merged(file.Loaded, added)
+	return writeSeen(stateDir, window, file)
+}
+
+// NotePrompt counts a prompt recall was asked for and reports whether it is the window's first: a task starts there.
+func NotePrompt(stateDir, window string) bool {
+	if SeenPath(stateDir, window) == "" {
+		return true
+	}
+	file := readSeen(stateDir, window)
+	file.Prompts++
+	_ = writeSeen(stateDir, window, file) // a lost count only makes the next prompt a first one again
+	return file.Prompts == 1
 }
 
 // ClearSeen forgets what the session was offered: after a compaction the model no longer has any of it.

@@ -24,6 +24,9 @@ import (
 // ModuleName identifies the instruction guidance hook module.
 const ModuleName = "guide"
 
+// laterPromptFloor leaves weak word matches out after a window's first prompt when no Jev client judges the hits.
+const laterPromptFloor = 5
+
 const (
 	blockOpen      = "<system-guidance>\n"
 	blockClose     = "\n</system-guidance>"
@@ -93,6 +96,28 @@ func sessionKey(in event.HookInput) string {
 	return "ppid-" + strconv.Itoa(os.Getppid()) + "-" + hex.EncodeToString(sum[:4])
 }
 
+// windowKey names one context window: the session, and the subagent in it when the call is a subagent's.
+func windowKey(in event.HookInput) string {
+	if agent := strings.TrimSpace(in.AgentID); agent != "" {
+		return sessionKey(in) + "-agent-" + agent
+	}
+	return sessionKey(in)
+}
+
+// scope excludes what the window already has (for a subagent, also the files the host loaded) and returns its key.
+// A window's first prompt starts the task and recalls in full; a later one keeps mapped hits and strong matches.
+func (h *handler) scope(in event.HookInput, req *instruction.Request) string {
+	window := windowKey(in)
+	req.Exclude = instruction.LoadSeen(h.stateDir, window)
+	if session := sessionKey(in); session != window {
+		req.Exclude = append(req.Exclude, instruction.LoadedIn(h.stateDir, session)...)
+	}
+	if in.Event == event.UserPromptSubmit && !instruction.NotePrompt(h.stateDir, window) && h.jev == nil {
+		req.Floor = laterPromptFloor
+	}
+	return window
+}
+
 // Handle queries the read-only instruction index and returns matched sections with scores.
 func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
@@ -109,8 +134,7 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	}
 	defer func() { _ = idx.Close() }()
 
-	session := sessionKey(in)
-	req.Exclude = instruction.LoadSeen(h.stateDir, session)
+	window := h.scope(in, &req)
 	res, err := idx.Select(ctx, req)
 	if err == nil && in.Event == event.PreToolUse {
 		res.Hits = mapped(res.Hits)
@@ -130,7 +154,7 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		return allow, nil
 	}
 	// A capped section counts as offered: the pointer line names its file, and the next call must not drain the rest.
-	_ = instruction.RecordSeen(h.stateDir, session, append(slices.Clone(injected), res.Capped...))
+	_ = instruction.RecordSeen(h.stateDir, window, append(slices.Clone(injected), res.Capped...))
 	block = strings.TrimSuffix(block, blockClose) + more + blockClose
 	items := make([]string, len(injected))
 	for i, id := range injected {
@@ -181,7 +205,7 @@ func (h *handler) recordLoaded(ctx context.Context, in event.HookInput) error {
 	if err != nil {
 		return err
 	}
-	return instruction.RecordSeen(h.stateDir, sessionKey(in), ids)
+	return instruction.RecordLoaded(h.stateDir, windowKey(in), ids)
 }
 
 func (h *handler) buildRequest(in event.HookInput) (instruction.Request, bool) {
