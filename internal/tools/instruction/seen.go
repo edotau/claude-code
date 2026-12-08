@@ -27,7 +27,7 @@ type seenFile struct {
 	Session  string      `json:"session"`
 	Sections []SectionID `json:"sections"`          // offered by a hook
 	Loaded   []SectionID `json:"loaded,omitempty"`  // in files the host loaded itself
-	Prompts  int         `json:"prompts,omitempty"` // prompts recall was asked for in this window
+	Prompts  int         `json:"prompts,omitempty"` // prompts of this window that were given a recall block
 }
 
 // SeenPath is the session's seen file under the state directory, or "" when either is unknown.
@@ -98,15 +98,19 @@ func RecordLoaded(stateDir, window string, added []SectionID) error {
 	return writeSeen(stateDir, window, file)
 }
 
-// NotePrompt counts a prompt recall was asked for and reports whether it is the window's first: a task starts there.
-func NotePrompt(stateDir, window string) bool {
+// PromptsIn is how many prompts of the window were given a recall block; zero means its task has not started.
+func PromptsIn(stateDir, window string) int {
+	return readSeen(stateDir, window).Prompts
+}
+
+// NotePrompt counts a prompt that was given a recall block; one that was offered nothing does not start the task.
+func NotePrompt(stateDir, window string) error {
 	if SeenPath(stateDir, window) == "" {
-		return true
+		return nil
 	}
 	file := readSeen(stateDir, window)
 	file.Prompts++
-	_ = writeSeen(stateDir, window, file) // a lost count only makes the next prompt a first one again
-	return file.Prompts == 1
+	return writeSeen(stateDir, window, file)
 }
 
 // ClearSeen forgets what the session was offered: after a compaction the model no longer has any of it.

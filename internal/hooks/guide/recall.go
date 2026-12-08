@@ -105,17 +105,25 @@ func windowKey(in event.HookInput) string {
 }
 
 // scope excludes what the window already has (for a subagent, also the files the host loaded) and returns its key.
-// A window's first prompt starts the task and recalls in full; a later one keeps mapped hits and strong matches.
+// The first prompt given a block starts the task and recalls in full; a later one keeps mapped and strong matches.
 func (h *handler) scope(in event.HookInput, req *instruction.Request) string {
 	window := windowKey(in)
 	req.Exclude = instruction.LoadSeen(h.stateDir, window)
 	if session := sessionKey(in); session != window {
 		req.Exclude = append(req.Exclude, instruction.LoadedIn(h.stateDir, session)...)
 	}
-	if in.Event == event.UserPromptSubmit && !instruction.NotePrompt(h.stateDir, window) && h.jev == nil {
+	if in.Event == event.UserPromptSubmit && h.jev == nil && instruction.PromptsIn(h.stateDir, window) > 0 {
 		req.Floor = laterPromptFloor
 	}
 	return window
+}
+
+// record marks what was offered and, for a prompt, that the window's task has started.
+func (h *handler) record(in event.HookInput, window string, ids []instruction.SectionID) {
+	_ = instruction.RecordSeen(h.stateDir, window, ids)
+	if in.Event == event.UserPromptSubmit {
+		_ = instruction.NotePrompt(h.stateDir, window)
+	}
 }
 
 // Handle queries the read-only instruction index and returns matched sections with scores.
@@ -154,7 +162,7 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		return allow, nil
 	}
 	// A capped section counts as offered: the pointer line names its file, and the next call must not drain the rest.
-	_ = instruction.RecordSeen(h.stateDir, window, append(slices.Clone(injected), res.Capped...))
+	h.record(in, window, append(slices.Clone(injected), res.Capped...))
 	block = strings.TrimSuffix(block, blockClose) + more + blockClose
 	items := make([]string, len(injected))
 	for i, id := range injected {
