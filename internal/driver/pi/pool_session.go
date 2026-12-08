@@ -76,6 +76,7 @@ func startPooled(
 		Try:       spec.Try,
 		CodeMode:  codeMode,
 		Session:   spec.SessionID,
+		Depth:     spec.Trace.Depth,
 	}
 	go s.run(runCtx, run, req)
 	return s
@@ -109,10 +110,13 @@ func sessionFile(dir, id string) string {
 		return ""
 	}
 	found, _ := filepath.Glob(filepath.Join(dir, "*_"+id+".jsonl"))
-	if len(found) == 0 {
-		return ""
+	for _, path := range found {
+		// The time stamp holds no underscore, so everything after the first one must be the whole id.
+		if _, rest, ok := strings.Cut(filepath.Base(path), "_"); ok && rest == id+".jsonl" {
+			return path
+		}
 	}
-	return found[len(found)-1]
+	return ""
 }
 
 func tryPoolStatus(line []byte, st *state) (subagents.StreamMsg, bool) {

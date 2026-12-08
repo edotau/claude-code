@@ -60,7 +60,7 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 		return spec, err
 	}
 	overlay := mergeOverlay(r.doc.Front.Route, st.Route)
-	r.applyPoolTier(&st, &overlay, &spec)
+	caps := r.applyPoolTier(st, &overlay, &spec)
 	if entry, ok := r.resolveRoster(st, overlay, spec); ok {
 		applyRosterOverlay(entry, &overlay, &st, &spec)
 		if spec.AgentType == "" {
@@ -71,6 +71,7 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 	if err != nil {
 		return spec, err
 	}
+	caps.ApplyToSpec(&spec)
 	spec.AgentType = cmp.Or(strings.TrimSpace(st.AgentType), spec.AgentType, string(spec.Route.Agent))
 	spec.Trace = stageTrace(spec.Trace, st.Key, item)
 	r.logRoute(ctx, st.Key, spec)
@@ -157,22 +158,20 @@ func (r *execution) outputContract(st skilldoc.Stage, spec subagents.LaunchSpec,
 	return spec, nil
 }
 
-func (r *execution) applyPoolTier(st *skilldoc.Stage, overlay *route.Overlay, spec *subagents.LaunchSpec) {
+// applyPoolTier puts the stage's pool tier under its overlay; its capabilities are applied once the route is known.
+func (r *execution) applyPoolTier(st skilldoc.Stage, overlay *route.Overlay, spec *subagents.LaunchSpec) AgentCapabilities {
 	if r.engine.Pool == nil || st.PoolRole == "" {
-		return
+		return AgentCapabilities{}
 	}
 	tier := r.engine.Pool.Tier(st.PoolRole)
 	if !tier.Valid() {
-		return
+		return AgentCapabilities{}
 	}
 	*overlay = tier.EffectiveOverlay(*overlay)
 	if spec.AgentType == "" {
 		spec.AgentType = strings.TrimSpace(tier.AgentType)
 	}
-	caps := AgentConfigFromTier(st.PoolRole, tier).Capabilities
-	caps.ApplyToSpec(spec)
-	st.ReadOnly = st.ReadOnly || caps.ReadOnly
-	st.AutoMemory = st.AutoMemory || caps.AutoMemory
+	return AgentConfigFromTier(st.PoolRole, tier).Capabilities
 }
 
 func (r *execution) logRoute(ctx context.Context, stageKey string, spec subagents.LaunchSpec) {

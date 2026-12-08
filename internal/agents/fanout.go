@@ -152,7 +152,7 @@ func defaultAgentsDir(dir string) string {
 }
 
 // applyPoolRole fills unset route flags from the active agent pool's tier, so one flag launches a middle or a leaf.
-func applyPoolRole(df *dispatchFlags) error {
+func applyPoolRole(ctx context.Context, df *dispatchFlags) error {
 	role := route.PoolRole(strings.TrimSpace(df.poolRole))
 	if role == "" {
 		return nil
@@ -160,9 +160,12 @@ func applyPoolRole(df *dispatchFlags) error {
 	if !role.Valid() {
 		return fmt.Errorf("invalid --pool-role %q (want middle|leaf)", df.poolRole)
 	}
-	topo, err := gateway.ResolvePoolTopology(nil, "")
+	topo, err := gateway.PoolTopologyFor(ctx, df.rf.VaultPath, "")
 	if err != nil {
 		return err
+	}
+	if topo == nil {
+		return errors.New("--pool-role: the routing table has no agent_pools default")
 	}
 	tier := topo.Tier(role)
 	rf := &df.rf

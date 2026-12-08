@@ -77,9 +77,6 @@ func (r *execution) fanOutConcurrency(st skilldoc.Stage) int {
 	if cap <= 0 {
 		cap = r.engine.Concurrency
 	}
-	if cap <= 0 && r.engine.Pool != nil {
-		cap = r.engine.Pool.Leaf.EffectiveMaxWorkers(5)
-	}
 	if cap <= 0 {
 		cap = 5
 	}

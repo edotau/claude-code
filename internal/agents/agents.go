@@ -468,7 +468,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 	if code != -1 {
 		return code
 	}
-	if err := applyPoolRole(&df); err != nil {
+	if err := applyPoolRole(ctx, &df); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
 	}

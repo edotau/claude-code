@@ -220,8 +220,9 @@ Each leaf record carries `trace.parent`, so `agents trace <middle id>` lists a m
 `agents result <leaf id>` prints each answer.
 
 A dispatch counts its depth: `CLAUDE_CODE_DISPATCH_DEPTH` travels with `CLAUDE_CODE_DISPATCH_ID`, a root session's
-dispatch is depth 1, and the record keeps it as `trace.depth`. A dispatch deeper than the pool's `max_depth` (3) is
-reported on stderr and still runs, as a leaf: its `fan_out` plan reads `applied: false` with the reason.
+dispatch is depth 1, and the record keeps it as `trace.depth`. A warm Pi worker sets both for the turn it runs. A
+dispatch deeper than the pool's `max_depth` (3) is reported on stderr and still runs, as a leaf: its `fan_out` plan
+reads `applied: false` with the reason.
 
 `agents dashboard` is the one agents view (dispatch tree, sessions, lanes, proxy and vault, usage); `--tree` prints the
 dispatch tree alone (`--status` or `--owner` imply it), and a row matching both keeps its subtree and ancestors.

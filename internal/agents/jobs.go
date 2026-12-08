@@ -324,12 +324,12 @@ func ChildEnv(id ids.DispatchID) ([]string, int) {
 	return append(os.Environ(), DispatchIDEnv+"="+string(id), DispatchDepthEnv+"="+strconv.Itoa(depth)), depth
 }
 
-// capDepth reports a dispatch nested past the pool's max_depth and runs it as a leaf: its fan_out is not applied.
-func capDepth(plans []subagents.AbilityPlan, depth int, errw io.Writer) []subagents.AbilityPlan {
+// CapDepth reports a dispatch nested past the pool's max_depth and runs it as a leaf: its fan_out is not applied.
+func CapDepth(ctx context.Context, plans []subagents.AbilityPlan, depth int, errw io.Writer) []subagents.AbilityPlan {
 	if depth <= 1 { // a root session's own dispatch is never past the cap; skip the table read
 		return plans
 	}
-	topo, err := gateway.ResolvePoolTopology(nil, "")
+	topo, err := gateway.PoolTopologyFor(ctx, "", "")
 	if err != nil || topo == nil || depth <= topo.EffectiveMaxDepth() {
 		return plans
 	}

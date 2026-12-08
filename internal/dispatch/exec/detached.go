@@ -99,9 +99,9 @@ func detachedChildEnv(req daemon.DetachedStart) []string {
 		env = setEnv(env, "CLAUDE_CODE_SESSION_ID", req.Owner)
 	}
 	if req.Parent != "" {
-		env = setEnv(env, "CLAUDE_CODE_DISPATCH_ID", string(req.Parent))
+		env = setEnv(env, subagents.DispatchIDEnv, string(req.Parent))
 	}
-	env = setEnv(env, "CLAUDE_CODE_DISPATCH_DEPTH", strconv.Itoa(req.Depth)) // the daemon's own depth is not the asker's
+	env = setEnv(env, subagents.DispatchDepthEnv, strconv.Itoa(req.Depth)) // the daemon's own depth is not the asker's
 	return env
 }
 

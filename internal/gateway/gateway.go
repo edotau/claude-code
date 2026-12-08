@@ -401,6 +401,17 @@ func HoldLoginSlot(login route.LoginID) (release func()) {
 	return func() { _ = sm.Release(slot.ID) }
 }
 
+// PoolTopologyFor is ResolvePoolTopology over the vault at vaultPath (the default one when empty), so a routing
+// overlay's agent_pools reaches every caller the daemon's own pools read it for.
+func PoolTopologyFor(ctx context.Context, vaultPath, profile string) (*route.PoolTopology, error) {
+	store, err := OpenVaultStore(ctx, vaultPath)
+	if err != nil {
+		return ResolvePoolTopology(nil, profile) // no vault: the shipped pools
+	}
+	defer func() { _ = store.Close() }()
+	return ResolvePoolTopology(store, profile)
+}
+
 // ResolvePoolTopology returns the named agent pool topology (the default when profile is blank), else the shipped one.
 func ResolvePoolTopology(store *vault.Store, profile string) (*route.PoolTopology, error) {
 	profile = strings.TrimSpace(profile)

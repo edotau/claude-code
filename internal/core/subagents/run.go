@@ -33,6 +33,12 @@ func (r BriefRole) IsValid() bool {
 }
 
 // Trace uses full path IDs; standalone dispatches may omit the run, order, stage and step.
+// The environment a dispatch's child processes carry: the dispatch they run inside and its depth.
+const (
+	DispatchIDEnv    = "CLAUDE_CODE_DISPATCH_ID"
+	DispatchDepthEnv = "CLAUDE_CODE_DISPATCH_DEPTH"
+)
+
 type Trace struct {
 	Run        ids.RunID      `json:"run,omitempty"`
 	Order      ids.OrderID    `json:"order,omitempty"`

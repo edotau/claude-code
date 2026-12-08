@@ -150,6 +150,9 @@ func (e *Engine) runNested(
 	cap := max(1, e.Concurrency)
 	if e.Concurrency <= 0 {
 		cap = 5
+		if e.Pool != nil {
+			cap = e.Pool.Leaf.EffectiveMaxWorkers(5)
+		}
 	}
 	bounded := &order.BoundedExecutor{Executor: exec, Concurrency: cap}
 	configured := *e

@@ -213,7 +213,7 @@ func executeWorkflowDoc(
 	if strings.TrimSpace(opts.Session) != "" {
 		ctx = workflow.WithSession(ctx, opts.Session)
 	}
-	pool, err := gateway.ResolvePoolTopology(nil, opts.PoolProfile)
+	pool, err := gateway.PoolTopologyFor(ctx, "", opts.PoolProfile)
 	if err != nil {
 		return verb.FailRuntime(streams, "workflow run", err)
 	}
@@ -287,6 +287,7 @@ func (e *cliStepExecutor) RunStepStream(
 	}
 	if len(spec.Env) == 0 {
 		spec.Env, spec.Trace.Depth = agents.ChildEnv(spec.Trace.Dispatch)
+		spec.Abilities = agents.CapDepth(ctx, spec.Abilities, spec.Trace.Depth, os.Stderr)
 	}
 	var sink dispatchexec.Sink
 	var finished atomic.Bool

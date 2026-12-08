@@ -48,6 +48,8 @@ type PoolRequest struct {
 	CodeMode string `json:"codemode,omitempty"`
 	// Session is the id of an earlier turn's session to continue; empty starts a fresh one.
 	Session string `json:"session,omitempty"`
+	// Depth is the dispatch's depth; with Dispatch it is the environment the turn's child processes get.
+	Depth int `json:"depth,omitempty"`
 }
 
 func (r PoolRequest) logValue() logx.Dispatch {

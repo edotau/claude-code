@@ -30,9 +30,9 @@ import (
 )
 
 const (
-	DispatchIDEnv = "CLAUDE_CODE_DISPATCH_ID"
+	DispatchIDEnv = subagents.DispatchIDEnv
 	// DispatchDepthEnv is the depth of the dispatch DispatchIDEnv names; a root session has neither.
-	DispatchDepthEnv = "CLAUDE_CODE_DISPATCH_DEPTH"
+	DispatchDepthEnv = subagents.DispatchDepthEnv
 	bgRecordWait     = 2 * time.Second
 )
 
@@ -73,7 +73,7 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 	spec := subagents.LaunchSpec{
 		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth}, Route: hops[0],
 		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.tools,
-		Abilities: capDepth(run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.agentType, string(hops[0].Agent)),
+		Abilities: CapDepth(ctx, run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.agentType, string(hops[0].Agent)),
 		Role: run.role, SessionID: run.sessionID,
 		Owner:        HostSession(),
 		OutputSchema: run.OutputSchema,

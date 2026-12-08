@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/edotau/claude-code/internal/core/servers"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
@@ -57,6 +58,7 @@ const poolSetupCmd = "turn-setup"
 const poolHandbackExt = `export default function (pi) {
   let turn = {};
   const drop = () => {
+    for (const name of Object.keys(turn.env || {})) delete process.env[name];
     delete process.env.CODEMODE;
     pi.setActiveTools(pi.getActiveTools().filter((t) => t !== "handback" && t !== "codemode"));
   };
@@ -66,12 +68,13 @@ const poolHandbackExt = `export default function (pi) {
     } });
     pi.setActiveTools([...new Set([...pi.getActiveTools(), "handback"])]);
   };
-  pi.on("session_start", () => { turn = {}; drop(); });
+  pi.on("session_start", () => { drop(); turn = {}; });
   pi.on("before_agent_start", (event) => (turn.system ? { systemPrompt: event.systemPrompt + "\n\n" + turn.system } : undefined));
   pi.on("before_provider_headers", (event) => { Object.assign(event.headers, turn.headers || {}); });
   pi.registerCommand("` + poolSetupCmd + `", { description: "Set this turn's system text, trace headers, codemode, and optional handback schema", handler: async (args) => {
     const cfg = JSON.parse(args);
-    turn = { system: cfg.system, headers: cfg.headers };
+    turn = { system: cfg.system, headers: cfg.headers, env: cfg.env || {} };
+    Object.assign(process.env, turn.env);
     if (cfg.codemode === "on") {
       process.env.CODEMODE = "on";
       pi.setActiveTools([...new Set([...pi.getActiveTools(), "codemode"])]);
@@ -89,6 +92,7 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 	setup := struct {
 		System   string            `json:"system,omitempty"`
 		Headers  map[string]string `json:"headers,omitempty"`
+		Env      map[string]string `json:"env,omitempty"` // set in the worker for this turn, so a child dispatch names its parent
 		CodeMode string            `json:"codemode,omitempty"`
 		Handback json.RawMessage   `json:"handback,omitempty"`
 	}{System: req.System, CodeMode: req.CodeMode}
@@ -97,6 +101,9 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 		if req.Dispatch != "" {
 			setup.Headers[servers.HeaderDispatch] = req.Dispatch
 			setup.Headers[servers.HeaderTry] = strconv.Itoa(req.Try)
+			setup.Env = map[string]string{
+				subagents.DispatchIDEnv: req.Dispatch, subagents.DispatchDepthEnv: strconv.Itoa(req.Depth),
+			}
 		}
 		if req.AgentType != "" {
 			setup.Headers[servers.HeaderAgentType] = req.AgentType
