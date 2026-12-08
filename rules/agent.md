@@ -160,11 +160,14 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   still load. `session.end` disposes the mods only when the process stops; `clear`, `resume` and `logout` keep them,
   since no `session.start` follows. Mods read `CLAUDE_CODE_BIN`, `CLAUDE_CODE_AGENT` and `CODEMODE`; a name missing
   from `envOf` in `register.tsx` reads as unset.
-- **Band:** `dispatch-spawn` draws one dim row above the prompt per running dispatch whose record's `owner` is this
-  session, read every 5 s from `claude-code agents dashboard --tree --status running --owner <session> --format json`,
-  however the dispatch was started. Rows are newest first, at most 8, then `… <n> more`; a `/dispatch` spawn the tree
-  does not list yet comes first, with no age. When the read fails the band shows
-  `dispatch: could not read the tree: <reason>`. A dispatch shown in an engine agent's row is left out of the band.
+- **Band:** `dispatch-spawn` draws one dim row under the status line, next to the engine's own agent rows, per
+  running dispatch whose record's `owner` is this session, read every 5 s from
+  `claude-code agents dashboard --tree --status running --owner <session> --format json`, however the dispatch was
+  started. Rows are newest first, at most 8, then `… <n> more`; a `/dispatch` spawn the tree does not list yet comes
+  first, with no age. The status line gives a mod five rows at most, its own text among them, so rows past that
+  fold into `… <n> more` too. Where it has no row to spare, and on a surface with no status line, the rows are drawn
+  above the prompt instead. When the read fails the band shows `dispatch: could not read the tree: <reason>`. A
+  dispatch shown in an engine agent's row is left out of the band.
 - **Agent rows:** each active dispatch or native background Bash task an engine subagent started is appended as its
   own child row (`├ ● …` / `└ ● …`) directly beneath that subagent's native `AgentRow` (`<Box flexDirection="column">`
   wrapping `await next(e)`), keeping the native row intact; linked dispatches are omitted from the band. Dispatches

@@ -148,7 +148,7 @@ export type Host = {
     list(): Promise<readonly AgentState[]>
   }
   readonly ui: {
-    // Show (or with null, clear) a named block of status lines; a later call with the same key replaces it.
+    // Show (or with null, clear) a named block of lines under the status line; the same key replaces it.
     setBand(key: string, lines: readonly string[] | null): void
     // Append (or with null, clear) additional child rows under each engine agent's native `AgentRow`, by agent id.
     // The native row itself stays untouched; a later call with the same key replaces the whole set.

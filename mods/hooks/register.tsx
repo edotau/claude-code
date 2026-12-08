@@ -63,6 +63,8 @@ type Tools = {
   readonly inputRewrites: Set<TextRewrite>
   readonly submitRewrites: Set<TextRewrite>
   readonly view: View
+  // Where the band's lines are drawn: under the status line while it has a row to spare, else above the prompt.
+  readonly band: { underStatus: boolean }
 }
 
 // The one picture a mod shows: `docked` while the pane draws it, `dismissed` once the person closed that pane.
@@ -341,6 +343,12 @@ const pictureTree = (
   )
 }
 
+// Every band's lines, in key order.
+const bandLinesOf = (all: Bands): readonly string[] =>
+  Object.keys(all)
+    .sort()
+    .flatMap(key => all[key] ?? [])
+
 const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools): Host => {
   const env = envOf($)
   return {
@@ -468,6 +476,7 @@ export const register: Register = on => {
     inputRewrites: new Set(),
     submitRewrites: new Set(),
     view: { picture: null, docked: false, dismissed: null, queue: Promise.resolve() },
+    band: { underStatus: true },
   }
   const loaded: Disposable[] = []
 
@@ -521,12 +530,33 @@ export const register: Register = on => {
     return { result: out.text, content: [{ type: 'text', text: out.text }] }
   })
 
-  // The band's lines, then a picture no pane holds: drawn on a terminal, its text line on any other surface.
+  // The band's lines go under the status line, beside the engine's own agent rows, while a row is to spare there.
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    const lines = bandLinesOf(await read($, bands))
+    const own = e.props.text === null ? 0 : e.props.text.split('\n').length
+    const room = Math.max(0, e.props.maxRows - own)
+    if (room > 0 !== tools.band.underStatus) {
+      tools.band.underStatus = room > 0
+      $.ui.invalidate('ui.render') // the band above the prompt takes the lines up, or hands them back
+    }
+    if (lines.length === 0 || room === 0) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    const shown = lines.length > room ? [...lines.slice(0, room - 1), `… ${lines.length - room + 1} more`] : lines
+    return (
+      <Box flexDirection="column">
+        {await next(e)}
+        {shown.map(line => (
+          <Text dimColor>{line}</Text>
+        ))}
+      </Box>
+    )
+  })
+
+  // The band's lines where the status line has no row for them (and on a surface with no status line), then a
+  // picture no pane holds: drawn on a terminal, its text line on any other surface.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const all = await read($, bands)
-    const lines = Object.keys(all)
-      .sort()
-      .flatMap(key => all[key] ?? [])
+    const all = bandLinesOf(await read($, bands))
+    const lines = e.surface === 'terminal' && tools.band.underStatus ? [] : all
     const view = tools.view
     const picture = !view.docked && view.picture !== view.dismissed ? view.picture : null
     if (e.props.hasSurvey || (lines.length === 0 && picture === null)) return next(e)

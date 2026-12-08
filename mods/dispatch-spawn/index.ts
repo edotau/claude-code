@@ -1,5 +1,5 @@
 // dispatch-spawn: spawn background dispatches from `/dispatch`, show running dispatches owned by this session
-// in the `AbovePrompt` band, and append each subagent's active dispatches and native background Bash tasks as
+// in the band under the status line, and append each subagent's active dispatches and native background Bash tasks as
 // additional child rows directly under that subagent's native `AgentRow`.
 //
 //   /dispatch [--agent <id>] [--tier <t>] [--ability <a>[=<via>]]... <task>   start one in the background
