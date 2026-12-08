@@ -77,13 +77,24 @@ func readVendorMCP(env Env, reg *vendorcfg.Registry, v Vendor, opts Options) ([]
 		if err != nil {
 			return nil, rep, err
 		}
-		rep = rep.With(r.Items...)
+		rep = rep.With(mcpLosses(r).Items...)
 		for _, srv := range cfg.MCPServers {
 			srv.Cwd = resolveServerCwd(srv.Cwd, env, sc)
 			out = append(out, MCPItem{Source: v, Scope: sc, Server: srv})
 		}
 	}
 	return out, rep, nil
+}
+
+// mcpLosses keeps what a whole-config pass lost about MCP servers or the file's comments; other keys are not migrated.
+func mcpLosses(rep loss.Report) loss.Report {
+	var out loss.Report
+	for _, it := range rep.Items {
+		if it.Kind == loss.CommentLost || strings.HasPrefix(it.Path, "mcp_servers") {
+			out.Items = append(out.Items, it)
+		}
+	}
+	return out
 }
 
 func readVendorConfig(env Env, reg *vendorcfg.Registry, v Vendor) (*vendorcfg.Config, loss.Report, error) {

@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -107,7 +108,10 @@ func planTargetMCP(env Env, reg *vendorcfg.Registry, target Vendor, items []MCPI
 	if err != nil {
 		return nil, rep, err
 	}
-	rep = rep.With(extraLoss...)
+	rep = mcpLosses(rep).With(extraLoss...)
+	if existed && bytes.Equal(encoded, existing) {
+		return nil, rep, nil // every server is already there; no write to plan
+	}
 	return []FileOp{{
 		Vendor:  target,
 		Kind:    KindMCP,
@@ -141,6 +145,7 @@ func mergeMCPServers(existing []vendorcfg.MCPServer, incoming []MCPItem, target 
 		if _, exists := byName[srv.Name]; exists {
 			switch policy {
 			case ConflictSkip:
+				items = append(items, keptExisting(target, "mcp_servers."+srv.Name))
 				continue
 			case ConflictPrefix:
 				srv.Name = string(inc.Source) + "-" + srv.Name
@@ -178,16 +183,14 @@ func planTargetSkills(env Env, target Vendor, skills []Skill, opts Options) ([]F
 	for _, s := range skills {
 		name := s.Name
 		dstDir := filepath.Join(dir, name)
-		if dirExists(dstDir) {
-			switch policy {
-			case ConflictSkip:
-				continue
-			case ConflictPrefix:
-				name = string(s.Source) + "-" + name
-				s.Name = name
-				dstDir = filepath.Join(dir, name)
-			case ConflictReplace:
-			}
+		if kept, ok := skillKept(env, target, name, dstDir, policy); ok {
+			items = append(items, kept)
+			continue
+		}
+		if dirExists(dstDir) && policy == ConflictPrefix {
+			name = string(s.Source) + "-" + name
+			s.Name = name
+			dstDir = filepath.Join(dir, name)
 		}
 		if opts.LinkSkills && target != VendorAntigravity && s.Dir != "" {
 			ops = append(ops, FileOp{
@@ -216,6 +219,20 @@ func planTargetSkills(env Env, target Vendor, skills []Skill, opts Options) ([]F
 	return ops, items
 }
 
+// skillKept names why a skill is left alone: codex also reads the shared directory, or the skip policy holds.
+func skillKept(env Env, target Vendor, name, dstDir string, policy ConflictPolicy) (loss.Loss, bool) {
+	if target == VendorCodex && dirExists(filepath.Join(env.AgentsSkills, name)) {
+		return loss.Loss{
+			Vendor: string(target), Path: "skills." + name, Kind: loss.NotWritten,
+			Detail: "codex already reads it from the shared ~/.agents/skills",
+		}, true
+	}
+	if dirExists(dstDir) && policy == ConflictSkip {
+		return keptExisting(target, "skills."+name), true
+	}
+	return loss.Loss{}, false
+}
+
 func planTargetCommands(env Env, target Vendor, cmds []Command, opts Options) ([]FileOp, []loss.Loss, error) {
 	if target == VendorAntigravity || target == VendorCursor {
 		return planCommandsAsSkills(env, target, cmds, opts)
@@ -233,6 +250,7 @@ func planTargetCommands(env Env, target Vendor, cmds []Command, opts Options) ([
 			return commandTargetPath(target, dir, n)
 		})
 		if skip {
+			items = append(items, keptExisting(target, "commands."+c.Name))
 			continue
 		}
 		c.Name = name
@@ -318,6 +336,7 @@ func planTargetSubagents(env Env, target Vendor, agents []Subagent, opts Options
 		if fileExists(p) {
 			switch policy {
 			case ConflictSkip:
+				items = append(items, keptExisting(target, "agents."+name))
 				continue
 			case ConflictPrefix:
 				name = string(a.Source) + "-" + name
@@ -363,7 +382,40 @@ func planTargetRules(env Env, target Vendor, rules []Rule, opts Options) ([]File
 			ops = append(ops, *op)
 		}
 	}
-	return ops, items
+	return mergeGlobalRules(ops, globalPath), items
+}
+
+// keptExisting reports an entry the skip policy left alone, so a plan never leaves one out silently.
+func keptExisting(target Vendor, path string) loss.Loss {
+	return loss.Loss{
+		Vendor: string(target), Path: path, Kind: loss.NotWritten,
+		Detail: "already in the target (--conflict prefix or replace writes it)",
+	}
+}
+
+// mergeGlobalRules folds every rule bound for the one global instructions file into a single write, in rule order.
+func mergeGlobalRules(ops []FileOp, globalPath string) []FileOp {
+	if globalPath == "" {
+		return ops
+	}
+	out := make([]FileOp, 0, len(ops))
+	at := -1
+	for _, op := range ops {
+		if op.Path != globalPath {
+			out = append(out, op)
+			continue
+		}
+		if at < 0 {
+			at = len(out)
+			out = append(out, op)
+			continue
+		}
+		merged := out[at]
+		merged.Content = append(append(slices.Clone(merged.Content), '\n'), op.Content...)
+		merged.Bytes, merged.Summary = len(merged.Content), "global instructions, always-on rules merged"
+		out[at] = merged
+	}
+	return out
 }
 
 func planOneRule(target Vendor, r Rule, scopedDir, globalPath string, opts Options) (*FileOp, []loss.Loss) {
@@ -372,7 +424,7 @@ func planOneRule(target Vendor, r Rule, scopedDir, globalPath string, opts Optio
 			return ruleTargetPath(target, scopedDir, n)
 		})
 		if skip {
-			return nil, nil
+			return nil, []loss.Loss{keptExisting(target, "rules."+r.Name)}
 		}
 		r.Name = name
 		raw, lost := RenderRule(target, r)
@@ -386,7 +438,7 @@ func planOneRule(target Vendor, r Rule, scopedDir, globalPath string, opts Optio
 	}
 	if globalPath != "" && (r.Trigger == TriggerAlwaysOn || opts.FlattenRules) {
 		if fileExists(globalPath) && opts.effectiveConflict() == ConflictSkip {
-			return nil, nil
+			return nil, []loss.Loss{keptExisting(target, "rules."+r.Name)}
 		}
 		raw, lost := RenderRule(target, r)
 		return &FileOp{
@@ -397,7 +449,7 @@ func planOneRule(target Vendor, r Rule, scopedDir, globalPath string, opts Optio
 	}
 	return nil, []loss.Loss{{
 		Vendor: string(target), Path: "rules." + r.Name, Kind: loss.Dropped,
-		Detail: "target has no scoped rules directory (pass FlattenRules to inline always_on rules)",
+		Detail: "target has no scoped rules directory (--flatten-rules inlines always-on rules)",
 	}}
 }
 

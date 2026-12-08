@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -99,9 +100,12 @@ func Plan(env Env, opts Options) (PlanResult, error) {
 }
 
 type rollbackEntry struct {
-	Target  string `json:"target"`
-	Backup  string `json:"backup,omitempty"` // empty means Target was newly created and should be removed
-	Created bool   `json:"created"`
+	Target  string      `json:"target"`
+	Backup  string      `json:"backup,omitempty"` // empty means Target was newly created and should be removed
+	Created bool        `json:"created"`
+	Mode    os.FileMode `json:"mode,omitempty"` // the replaced file's permission bits, restored with it
+	Link    string      `json:"link,omitempty"` // where a replaced symlink pointed
+	Dirs    []string    `json:"dirs,omitempty"` // parent directories this run created, deepest first
 }
 
 type rollbackManifest struct {
@@ -123,7 +127,7 @@ func Apply(plan PlanResult, backupRoot string) (ApplyResult, error) {
 			return ApplyResult{}, err
 		}
 		manifest.Entries = append(manifest.Entries, entry)
-		if err := applyOneOp(op); err != nil {
+		if err := applyOneOp(op, entry.Mode); err != nil {
 			return ApplyResult{}, err
 		}
 		appliedPaths = append(appliedPaths, op.Path)
@@ -144,12 +148,16 @@ func Apply(plan PlanResult, backupRoot string) (ApplyResult, error) {
 func backupTarget(target, backupDir string, idx int) (rollbackEntry, error) {
 	info, err := os.Lstat(target)
 	if os.IsNotExist(err) {
-		return rollbackEntry{Target: target, Created: true}, nil
+		return rollbackEntry{Target: target, Created: true, Dirs: missingParents(target)}, nil
 	}
 	if err != nil {
 		return rollbackEntry{}, err
 	}
-	if info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+	if info.Mode()&os.ModeSymlink != 0 {
+		link, err := os.Readlink(target)
+		return rollbackEntry{Target: target, Link: link}, err
+	}
+	if info.IsDir() {
 		return rollbackEntry{Target: target, Created: false}, nil
 	}
 	raw, err := os.ReadFile(target)
@@ -157,16 +165,29 @@ func backupTarget(target, backupDir string, idx int) (rollbackEntry, error) {
 		return rollbackEntry{}, err
 	}
 	dst := filepath.Join(backupDir, fmt.Sprintf("%03d_%s", idx, filepath.Base(target)))
-	if err := fsx.WriteAtomic(dst, raw, 0o644); err != nil {
+	// A vendor config may hold literal tokens, so its backup is owner-only whatever the source's mode.
+	if err := fsx.WriteAtomic(dst, raw, 0o600); err != nil {
 		return rollbackEntry{}, err
 	}
-	return rollbackEntry{Target: target, Backup: dst, Created: false}, nil
+	return rollbackEntry{Target: target, Backup: dst, Created: false, Mode: info.Mode().Perm()}, nil
 }
 
-func applyOneOp(op FileOp) error {
+// missingParents lists target's parent directories that do not exist yet, deepest first.
+func missingParents(target string) []string {
+	var dirs []string
+	for dir := filepath.Dir(target); ; dir = filepath.Dir(dir) {
+		if _, err := os.Lstat(dir); err == nil || dir == filepath.Dir(dir) {
+			return dirs
+		}
+		dirs = append(dirs, dir)
+	}
+}
+
+// applyOneOp keeps a replaced file's permission bits (existing is zero for a new file).
+func applyOneOp(op FileOp, existing os.FileMode) error {
 	switch op.Action {
 	case OpWrite:
-		return fsx.WriteAtomic(op.Path, op.Content, 0o644)
+		return fsx.WriteAtomic(op.Path, op.Content, cmp.Or(existing, 0o644))
 	case OpSymlink:
 		if err := os.MkdirAll(filepath.Dir(op.Path), 0o755); err != nil {
 			return err
@@ -221,23 +242,32 @@ func Rollback(backupDir string) error {
 		return fmt.Errorf("parse rollback manifest: %w", err)
 	}
 	for i := len(manifest.Entries) - 1; i >= 0; i-- {
-		e := manifest.Entries[i]
-		if e.Created {
-			if strings.TrimSpace(e.Target) != "" {
-				_ = os.RemoveAll(e.Target)
-			}
-			continue
-		}
-		if e.Backup == "" {
-			continue
-		}
-		data, err := os.ReadFile(e.Backup)
-		if err != nil {
-			return err
-		}
-		if err := fsx.WriteAtomic(e.Target, data, 0o644); err != nil {
+		if err := rollbackOne(manifest.Entries[i]); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func rollbackOne(e rollbackEntry) error {
+	switch {
+	case e.Created:
+		if strings.TrimSpace(e.Target) != "" {
+			_ = os.RemoveAll(e.Target)
+		}
+		for _, dir := range e.Dirs {
+			_ = os.Remove(dir) // fails on a directory that gained other content, which is then kept
+		}
+		return nil
+	case e.Link != "":
+		_ = os.Remove(e.Target)
+		return os.Symlink(e.Link, e.Target)
+	case e.Backup == "":
+		return nil
+	}
+	data, err := os.ReadFile(e.Backup)
+	if err != nil {
+		return err
+	}
+	return fsx.WriteAtomic(e.Target, data, cmp.Or(e.Mode, 0o644))
 }

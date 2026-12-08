@@ -205,6 +205,8 @@ claude-code agents dashboard [--tree] [--dir D] [--status S[,S]]... [--owner SES
   [--format text|json]
 claude-code agents sync [--agent all|codex|copilot|gemini|opencode] [--dry-run] [--replace]  # skills, hook files
 claude-code agents codemode [on|off|only|status|--exec|--mcp|--call|--store|--load]
+claude-code agents migrate --discover | --from A[,B|all] --to C[,D|all] [--kind K,...] [--scope user|workspace|both]
+  [--conflict skip|prefix|replace] [--plugin-name N] [--link] [--flatten-rules] [--bridge-sse] [--apply] | --rollback RUN
 claude-code agents msg|claims|asks|failures                           # messages, advisory claims, owner asks, failures
 ```
 
