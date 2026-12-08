@@ -144,33 +144,56 @@ func orderSections(sections map[string]*memo.IndexSection) []memo.IndexSection {
 // RenderIndex writes the index as Markdown. maxRows > 0 keeps each section's share of that many rows, pinned and
 // newest first, and ends a cut section with a count of what was left out; 0 keeps every row.
 func RenderIndex(idx memo.NoteIndex, maxRows int) string {
+	var b strings.Builder
+	renderIndex(&b, idx, maxRows)
+	return b.String()
+}
+
+// renderIndex accepts a sized builder so repeated writes can reuse the previous output size estimate.
+func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows int) {
 	total := 0
 	for _, sec := range idx.Sections {
 		total += len(sec.Rows)
 	}
-	var b strings.Builder
 	b.WriteString("# Memory\n")
 	for _, sec := range idx.Sections {
 		keep := len(sec.Rows)
 		if maxRows > 0 && total > maxRows {
 			keep = max(1, len(sec.Rows)*maxRows/total)
 		}
-		fmt.Fprintf(&b, "\n## %s\n\n", sec.Title)
+		b.WriteString("\n## ")
+		b.WriteString(sec.Title)
+		b.WriteString("\n\n")
 		for _, row := range sec.Rows[:keep] {
-			fmt.Fprintf(&b, "- [%s](%s)", row.Name, row.Path)
-			if row.Description != "" {
-				fmt.Fprintf(&b, " — %s", textx.Truncate(oneLine(row.Description), maxIndexDesc))
-			}
-			if len(row.Links) > 0 {
-				fmt.Fprintf(&b, " → %s", strings.Join(row.Links, ", "))
-			}
-			b.WriteByte('\n')
+			renderIndexRow(b, row)
 		}
 		if left := len(sec.Rows) - keep; left > 0 {
-			fmt.Fprintf(&b, "- %d more: `claude-code memory recall <terms>`\n", left)
+			fmt.Fprintf(b, "- %d more: `claude-code memory recall <terms>`\n", left)
 		}
 	}
-	return b.String()
+}
+
+// renderIndexRow avoids format argument allocations for the common pointer rows.
+func renderIndexRow(b *strings.Builder, row memo.IndexRow) {
+	b.WriteString("- [")
+	b.WriteString(row.Name)
+	b.WriteString("](")
+	b.WriteString(row.Path)
+	b.WriteByte(')')
+	if row.Description != "" {
+		b.WriteString(" — ")
+		b.WriteString(textx.Truncate(oneLine(row.Description), maxIndexDesc))
+	}
+	if len(row.Links) > 0 {
+		b.WriteString(" → ")
+		for i, link := range row.Links {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(link)
+		}
+	}
+	b.WriteByte('\n')
 }
 
 // oneLine folds a description onto one line so a pointer never spans two.
@@ -212,9 +235,13 @@ func (s *Store) writeIndexHeld(ctx context.Context, maxRows int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	want := RenderIndex(idx, maxRows)
 	target := filepath.Join(s.dir, IndexFile)
-	if have, err := os.ReadFile(target); err == nil {
+	have, readErr := os.ReadFile(target)
+	var b strings.Builder
+	b.Grow(len(have))
+	renderIndex(&b, idx, maxRows)
+	want := b.String()
+	if readErr == nil {
 		want = preserveManualTail(want, string(have))
 		if string(have) == want {
 			return false, nil

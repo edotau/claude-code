@@ -121,7 +121,7 @@ func (s *Store) gatherRecallSignals(
 func mergeRecallSignals(
 	lexRows []lexRow, linkRows []linkRow, scopeRows []scopeRow, noTerms bool,
 ) (map[string]*candidate, []string) {
-	cands := map[string]*candidate{}
+	cands := make(map[string]*candidate, len(lexRows)+len(linkRows)+len(scopeRows))
 	lex := make([]string, 0, len(lexRows))
 	for _, r := range lexRows {
 		get(cands, r.path).hit.Snippet = r.snippet
@@ -202,7 +202,7 @@ func (s *Store) lexical(ctx context.Context, terms []string) ([]lexRow, error) {
 		return nil, fmt.Errorf("bank: keyword recall: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var out []lexRow
+	out := make([]lexRow, 0, lexLimit)
 	for rows.Next() {
 		var p, snip string
 		if err := rows.Scan(&p, &snip); err != nil {
@@ -362,7 +362,7 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 		return 0, fmt.Errorf("bank: read recalled notes: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	kept := map[string]bool{}
+	kept := make(map[string]bool, len(cands))
 	for rows.Next() {
 		var p, name, desc, typ string
 		var modNS int64

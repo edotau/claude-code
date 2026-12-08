@@ -53,7 +53,7 @@ func (s *Store) expandNeighbors(ctx context.Context, cands map[string]*candidate
 }
 
 func topSeeds(cands map[string]*candidate, lex []string) []string {
-	var seeds []string
+	seeds := make([]string, 0, min(neighborSeedLimit, len(cands)))
 	add := func(p string) {
 		if len(seeds) < neighborSeedLimit && !slices.Contains(seeds, p) {
 			seeds = append(seeds, p)
@@ -62,7 +62,7 @@ func topSeeds(cands map[string]*candidate, lex []string) []string {
 	for _, p := range lex {
 		add(p)
 	}
-	var direct []*candidate
+	direct := make([]*candidate, 0, len(cands))
 	for _, c := range cands {
 		if c.graph > 0 {
 			direct = append(direct, c)
@@ -164,7 +164,7 @@ func (s *Store) loadSeedTargets(ctx context.Context, seeds []string) ([]string, 
 	}
 	defer func() { _ = rows.Close() }()
 	nameByTarget := make(map[string]string, len(seeds)*3)
-	var targets []string
+	targets := make([]string, 0, len(seeds)*3)
 	add := func(t, name string) {
 		if t != "" && nameByTarget[t] == "" {
 			nameByTarget[t] = name
@@ -242,7 +242,7 @@ func (s *Store) queryIncomingNotes(ctx context.Context, targets []string, nameBy
 		return nil, fmt.Errorf("bank: incoming neighbors: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var out []neighborEdge
+	out := make([]neighborEdge, 0, 32)
 	for rows.Next() {
 		var doc, target string
 		if err := rows.Scan(&doc, &target); err != nil {
@@ -271,7 +271,7 @@ func (s *Store) queryCoCitedCode(ctx context.Context, code []codeTarget, seedSet
 		return nil, fmt.Errorf("bank: co-cited neighbors: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var out []neighborEdge
+	out := make([]neighborEdge, 0, 32)
 	for rows.Next() {
 		var e neighborEdge
 		if err := rows.Scan(&e.doc, &e.kind, &e.target); err != nil {

@@ -35,7 +35,6 @@ type stmt struct {
 // docStat is the stored fingerprint of one indexed file.
 type docStat struct {
 	size, modNS int64
-	hash        string
 }
 
 // errBusy says the bank lock stayed held until the caller's context ended.
@@ -63,10 +62,30 @@ func (s *Store) reindexHeld(ctx context.Context) (ReindexStats, error) {
 	if err != nil {
 		return ReindexStats{}, err
 	}
+	changed, seen, err := s.scanNotes(have)
+	if err != nil {
+		return ReindexStats{}, fmt.Errorf("bank: walk %s: %w", s.dir, err)
+	}
+	stats := ReindexStats{Scanned: len(seen), Changed: len(changed)}
+	err = ctx.Err()
+	if len(changed) != 0 || len(seen) != len(have) {
+		err = sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
+			return s.applyIndex(ctx, tx, have, seen, changed, &stats)
+		})
+	}
+	if err == nil && stats.Changed+stats.Moved+stats.Removed > checkpointAfter {
+		_, err = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	}
+	stats.Elapsed = s.now().Sub(start)
+	return stats, err
+}
+
+// scanNotes retains metadata checks so same-size edits still invalidate the index.
+func (s *Store) scanNotes(have map[string]docStat) ([]indexed, map[string]bool, error) {
 	var changed []indexed
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(have))
 	// Skip archive, legacy worktrees, and nested report bundles so memory.db stays focused on active notes.
-	err = fsx.Walk(s.dir, []string{"archive", "worktrees"}, func(rel string, d fs.DirEntry) error {
+	err := fsx.Walk(s.dir, []string{"archive", "worktrees"}, func(rel string, d fs.DirEntry) error {
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
 			if strings.HasPrefix(rel, "reports/") {
@@ -92,18 +111,7 @@ func (s *Store) reindexHeld(ctx context.Context) (ReindexStats, error) {
 		changed = append(changed, parseNote(rel, raw, info))
 		return nil
 	})
-	if err != nil {
-		return ReindexStats{}, fmt.Errorf("bank: walk %s: %w", s.dir, err)
-	}
-	stats := ReindexStats{Scanned: len(seen), Changed: len(changed)}
-	err = sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
-		return s.applyIndex(ctx, tx, have, seen, changed, &stats)
-	})
-	if err == nil && stats.Changed+stats.Moved+stats.Removed > checkpointAfter {
-		_, err = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`) // a bulk pass leaves a log as large as the data
-	}
-	stats.Elapsed = s.now().Sub(start)
-	return stats, err
+	return changed, seen, err
 }
 
 // syncPathsHeld updates only paths touched by Apply, avoiding a full directory walk on single-note writes.
@@ -155,16 +163,16 @@ const checkpointAfter = 100
 
 // loadStats reads every indexed file's fingerprint.
 func (s *Store) loadStats(ctx context.Context) (map[string]docStat, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT path, size, mod_ns, hash FROM docs`)
+	rows, err := s.db.QueryContext(ctx, `SELECT path, size, mod_ns FROM docs`)
 	if err != nil {
 		return nil, fmt.Errorf("bank: read docs: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	out := map[string]docStat{}
+	var p string
+	var st docStat
 	for rows.Next() {
-		var p string
-		var st docStat
-		if err := rows.Scan(&p, &st.size, &st.modNS, &st.hash); err != nil {
+		if err := rows.Scan(&p, &st.size, &st.modNS); err != nil {
 			return nil, err
 		}
 		out[p] = st
@@ -175,11 +183,9 @@ func (s *Store) loadStats(ctx context.Context) (map[string]docStat, error) {
 // applyIndex renames moved files (same bytes, new path), drops vanished ones and upserts the changed ones.
 func (s *Store) applyIndex(ctx context.Context, tx *sql.Tx, have map[string]docStat, seen map[string]bool,
 	changed []indexed, stats *ReindexStats) error {
-	gone := map[string][]string{} // hash -> old paths of files no longer on disk
-	for p, st := range have {
-		if !seen[p] {
-			gone[st.hash] = append(gone[st.hash], p)
-		}
+	gone, err := missingHashes(ctx, tx, have, seen)
+	if err != nil {
+		return err
 	}
 	for _, n := range changed {
 		olds := gone[n.Hash]
@@ -207,6 +213,31 @@ func (s *Store) applyIndex(ctx context.Context, tx *sql.Tx, have map[string]docS
 		}
 	}
 	return nil
+}
+
+// missingHashes only reads hashes for vanished paths because unchanged files cannot be moves.
+func missingHashes(ctx context.Context, tx *sql.Tx, have map[string]docStat, seen map[string]bool) (map[string][]string, error) {
+	gone := make(map[string][]string)
+	var query *sql.Stmt
+	for p := range have {
+		if seen[p] {
+			continue
+		}
+		if query == nil {
+			var err error
+			query, err = tx.PrepareContext(ctx, `SELECT hash FROM docs WHERE path = ?`)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = query.Close() }()
+		}
+		var hash string
+		if err := query.QueryRowContext(ctx, p).Scan(&hash); err != nil {
+			return nil, err
+		}
+		gone[hash] = append(gone[hash], p)
+	}
+	return gone, nil
 }
 
 // deleteDoc removes a note's rows; links and scopes follow by cascade.
