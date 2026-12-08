@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/instruction"
@@ -37,6 +38,7 @@ type Options struct {
 	ManifestPath string                // explicit manifest path; defaults to <ConfigDir>/rules/manifest.json
 	Manifest     *instruction.Manifest // optional preloaded manifest
 	MaxBytes     int                   // byte budget per call; 0 uses the manifest's budget for the request kind
+	Jev          *jev.Client           // optional Open-Jev client for two-stage disclosure; nil disables
 }
 
 type handler struct {
@@ -46,6 +48,7 @@ type handler struct {
 	manifestPath string
 	manifest     *instruction.Manifest
 	maxBytes     int
+	jev          *jev.Client
 }
 
 // New constructs the UserPromptSubmit, PreToolUse and InstructionsLoaded instruction guidance handler.
@@ -65,6 +68,7 @@ func New(opts Options) event.HookHandler {
 		manifestPath: strings.TrimSpace(opts.ManifestPath),
 		manifest:     opts.Manifest,
 		maxBytes:     max(opts.MaxBytes, 0),
+		jev:          opts.Jev,
 	}
 }
 
@@ -113,6 +117,12 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	}
 	if err != nil || len(res.Hits) == 0 {
 		return allow, err
+	}
+	if in.Event == event.UserPromptSubmit && h.jev != nil && len(res.Hits) > 1 {
+		res.Hits = rerankHits(ctx, h.jev, req.Text, res.Hits)
+		if len(res.Hits) == 0 {
+			return allow, nil
+		}
 	}
 	more := moreLines(res.Capped) // reserved inside the budget, so the pointer lines never push a block past it
 	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes-len(more))

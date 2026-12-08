@@ -59,5 +59,6 @@ func Default(o Options) []Check {
 		Mods(o.ConfigDir),
 		ModsTools(o.ConfigDir),
 		Proxy(o.ProxyURL, o.ProxyTimeout),
+		Decisions(""),
 	}
 }

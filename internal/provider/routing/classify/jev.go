@@ -1,97 +1,177 @@
 package classify
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
+	"math"
+	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
-	"github.com/edotau/claude-code/internal/platform/httpx"
+	"github.com/edotau/claude-code/internal/platform/jev"
 )
 
-const JevTimeout = 400 * time.Millisecond
-const DefaultJevEndpoint = "http://127.0.0.1:11401/classify"
+const (
+	// JevTimeout bounds per-call System One routing classification so callers fail open quickly.
+	JevTimeout = 600 * time.Millisecond
+	// DefaultJevEndpoint is the loopback Open-Jev System One decision endpoint.
+	DefaultJevEndpoint = jev.DefaultEndpoint
+)
+
+var routingFeatureNames = []string{
+	"multi_package_arch",
+	"subtle_bug_or_concurrency",
+	"ambiguous_design",
+	"high_blast_radius",
+	"mechanical_edit",
+}
+
+var loadRoutingContract = sync.OnceValues(func() (jev.Contract, error) {
+	reg, err := jev.LoadRegistry(assets.DecisionDefaults())
+	if err != nil {
+		return jev.Contract{}, err
+	}
+	c, ok := reg.Contracts["routing"]
+	if !ok {
+		return jev.Contract{}, errors.New("jev: missing routing contract")
+	}
+	return c, nil
+})
+
+// JevVerdict holds the calibrated System One routing outcome and diagnostic probabilities.
+type JevVerdict struct {
+	Tier       route.Tier
+	Confidence float64
+	TopProb    float64
+	Margin     float64
+	Features   map[string]float64
+	Accepted   bool // true if direct choice or composite features crossed threshold; false = low confidence
+}
 
 // JevClient is explicitly wired and loopback-only; no ambient environment variable enables it.
 type JevClient struct {
-	endpoint string
-	client   *http.Client
+	client   *jev.Client
+	contract jev.Contract
 }
 
-// NewJevClient accepts a loopback endpoint or the default when empty; constructing it makes no HTTP request.
+// NewJevClient accepts a loopback endpoint or DefaultJevEndpoint when empty; it makes no HTTP request.
 func NewJevClient(endpoint string) (*JevClient, error) {
+	return NewJevClientWithTimeout(endpoint, JevTimeout)
+}
+
+// NewJevClientWithTimeout constructs a loopback System One routing client bounded by timeout.
+func NewJevClientWithTimeout(endpoint string, timeout time.Duration) (*JevClient, error) {
 	if endpoint == "" {
 		endpoint = DefaultJevEndpoint
 	}
-	u, err := url.Parse(endpoint)
+	if timeout <= 0 {
+		timeout = JevTimeout
+	}
+	client, err := jev.NewClient(endpoint, timeout)
 	if err != nil {
-		return nil, fmt.Errorf("jev endpoint: %w", err)
+		return nil, err
 	}
-	if u.Scheme != "http" || !httpx.IsLoopbackHost(u.Hostname()) || u.User != nil || u.Fragment != "" {
-		return nil, errors.New("jev endpoint must be loopback HTTP without user info or fragment")
+	contract, err := loadRoutingContract()
+	if err != nil {
+		return nil, err
 	}
-	client := httpx.NewLoopbackClient(JevTimeout)
-	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
-	return &JevClient{endpoint: u.String(), client: client}, nil
+	return &JevClient{client: client, contract: contract}, nil
 }
 
-// Classify bounds the entire call, including reading the body, to 400ms; errors belong to the fail-open chain.
+// Classify returns the accepted tier or an error when Jev is unavailable or below threshold.
 func (j *JevClient) Classify(ctx context.Context, task string) (route.Tier, error) {
-	if j == nil || j.client == nil {
-		return "", errors.New("jev is disabled")
-	}
-	ctx, cancel := context.WithTimeout(ctx, JevTimeout)
-	defer cancel()
-	body, err := json.Marshal(struct {
-		Text    string       `json:"text"`
-		Choices []route.Tier `json:"choices"`
-	}{task, []route.Tier{route.TierFast, route.TierStandard, route.TierDeep, route.TierFrontier}})
+	v, err := j.ClassifyDetailed(ctx, task)
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, j.endpoint, bytes.NewReader(body))
-	if err != nil {
-		return "", err
+	if !v.Accepted {
+		return "", errors.New("jev verdict below confidence threshold")
 	}
-	req.Header.Set("Content-Type", "application/json")
-	response, err := j.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("jev unavailable: %w", err)
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("jev returned HTTP %d", response.StatusCode)
-	}
-	return readVerdict(response.Body)
+	return v.Tier, nil
 }
 
-func readVerdict(body io.Reader) (route.Tier, error) {
-	const maxBody = 64 << 10
-	raw, err := io.ReadAll(io.LimitReader(body, maxBody+1))
+// ClassifyDetailed sends one batched /v1/systemone request and applies choice and composite feature gates.
+func (j *JevClient) ClassifyDetailed(ctx context.Context, task string) (JevVerdict, error) {
+	if j == nil || j.client == nil {
+		return JevVerdict{}, errors.New("jev is disabled")
+	}
+	req := jev.Request{
+		State: map[string]any{
+			"task":   task,
+			"prompt": task,
+		},
+		Questions: j.contract.Questions,
+	}
+	resp, err := j.client.Ask(ctx, req)
 	if err != nil {
-		return "", err
+		return JevVerdict{}, err
 	}
-	if len(raw) > maxBody {
-		return "", fmt.Errorf("jev response exceeds %d bytes", maxBody)
+	return evaluateRoutingContract(j.contract, resp)
+}
+
+func evaluateRoutingContract(contract jev.Contract, resp jev.Response) (JevVerdict, error) {
+	ans, ok := resp.Answers["tier"]
+	if !ok {
+		return JevVerdict{}, errors.New("jev response missing tier answer")
 	}
-	var result struct {
-		Tier route.Tier `json:"tier"`
-		Pick route.Tier `json:"pick"`
+	tier := route.Tier(ans.Choice)
+	if !tier.Valid() {
+		return JevVerdict{}, fmt.Errorf("jev returned invalid tier %q", ans.Choice)
 	}
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return "", fmt.Errorf("jev response: %w", err)
+	features := extractRoutingFeatures(resp.Answers)
+	topProb := ans.TopProb()
+	margin := ans.Margin()
+	verdict := JevVerdict{
+		Tier:       tier,
+		Confidence: ans.Confidence,
+		TopProb:    topProb,
+		Margin:     margin,
+		Features:   features,
 	}
-	if result.Tier == "" {
-		result.Tier = result.Pick
+	if topProb >= contract.Threshold("choice_min_prob", 0.8) &&
+		margin >= contract.Threshold("margin_min", 1.5) {
+		verdict.Accepted = true
+		return verdict, nil
 	}
-	if !result.Tier.Valid() || (result.Pick != "" && result.Pick != result.Tier) {
-		return "", errors.New("jev returned an invalid or conflicting tier")
+	applyCompositeFeatureGate(&verdict, contract)
+	return verdict, nil
+}
+
+func applyCompositeFeatureGate(verdict *JevVerdict, contract jev.Contract) {
+	deepScore, fastScore := compositeRoutingScores(verdict.Features)
+	if deepScore >= contract.Threshold("deep_score_min", 0.65) {
+		// Preserve frontier when already top-ranked with >= 0.5 probability; otherwise escalate to deep.
+		if verdict.Tier != route.TierFrontier || verdict.TopProb < 0.5 {
+			verdict.Tier = route.TierDeep
+		}
+		verdict.Accepted = true
+		return
 	}
-	return result.Tier, nil
+	if fastScore >= contract.Threshold("fast_score_min", 0.7) &&
+		deepScore < contract.Threshold("noul_no", 0.3) {
+		verdict.Tier = route.TierFast
+		verdict.Accepted = true
+	}
+}
+
+func extractRoutingFeatures(answers map[string]jev.Answer) map[string]float64 {
+	features := make(map[string]float64, len(routingFeatureNames))
+	for _, name := range routingFeatureNames {
+		if ans, ok := answers[name]; ok {
+			features[name] = ans.Noul
+		}
+	}
+	return features
+}
+
+// compositeRoutingScores combines independent noul probabilities into deep-escalation and fast-path scores.
+func compositeRoutingScores(features map[string]float64) (deepScore, fastScore float64) {
+	weightedDeep := 0.45*features["multi_package_arch"] +
+		0.30*features["high_blast_radius"] +
+		0.25*features["ambiguous_design"]
+	deepScore = math.Max(features["subtle_bug_or_concurrency"], weightedDeep)
+	fastScore = features["mechanical_edit"] * (1 - deepScore)
+	return deepScore, fastScore
 }

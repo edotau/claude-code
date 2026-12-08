@@ -1,0 +1,88 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/jev"
+	"github.com/edotau/claude-code/internal/provider/routing/classify"
+	"github.com/edotau/claude-code/internal/provider/routing/table"
+)
+
+func TestClassifyTaskTierSkipsWhenJevOmitted(t *testing.T) {
+	if jevClassifyTimeout != jev.DefaultTimeout {
+		t.Fatalf("jevClassifyTimeout = %v, want %v", jevClassifyTimeout, jev.DefaultTimeout)
+	}
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	tbl, err := table.LoadJSON([]byte(`{"schema":1,"classifier":["fast"]}`))
+	if err != nil {
+		t.Fatalf("table.LoadJSON: %v", err)
+	}
+	got := classifyTaskTier(context.Background(), tbl, srv.URL+"/v1/systemone", "fix typo")
+	if got != "" || calls.Load() != 0 {
+		t.Fatalf("classifyTaskTier(no jev) = (%q, calls=%d), want (\"\", 0)", got, calls.Load())
+	}
+}
+
+func TestClassifyTaskTierHighConfidenceDeep(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.URL.Path != "/v1/systemone" {
+			t.Errorf("request path = %q, want /v1/systemone", r.URL.Path)
+		}
+		resp := jev.Response{
+			Model: "jev-9b",
+			Answers: map[string]jev.Answer{
+				"tier": {
+					Type:          "choice",
+					Choice:        "deep",
+					Probabilities: map[string]float64{"fast": 0.02, "standard": 0.05, "deep": 0.90, "frontier": 0.03},
+					Confidence:    0.90,
+				},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer srv.Close()
+
+	tbl, err := table.LoadJSON([]byte(`{"schema":1,"classifier":["jev","fast"]}`))
+	if err != nil {
+		t.Fatalf("table.LoadJSON: %v", err)
+	}
+	got := classifyTaskTier(context.Background(), tbl, srv.URL+"/v1/systemone", "implement helper")
+	if got != route.TierDeep || calls.Load() != 1 {
+		t.Fatalf("classifyTaskTier(high-conf deep) = (%q, calls=%d), want (%q, 1)", got, calls.Load(), route.TierDeep)
+	}
+}
+
+func TestClassifyTaskTierFailOpenOn503(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	tbl, err := table.LoadJSON([]byte(`{"schema":1,"classifier":["jev","fast"]}`))
+	if err != nil {
+		t.Fatalf("table.LoadJSON: %v", err)
+	}
+	const task = "fix typo"
+	got := classifyTaskTier(context.Background(), tbl, srv.URL+"/v1/systemone", task)
+	want := classify.FastHeuristic(task)
+	if got != want || calls.Load() != 1 {
+		t.Fatalf("classifyTaskTier(503) = (%q, calls=%d), want (%q, 1)", got, calls.Load(), want)
+	}
+}

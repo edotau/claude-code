@@ -232,6 +232,29 @@
         "skills/codegraph/**"
       ]
     },
+    "rules/system-one.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 92,
+      "paths": [
+        "internal/platform/jev/**",
+        "internal/assets/decisions/**",
+        "internal/provider/routing/classify/**",
+        "internal/hooks/**",
+        "internal/flow/review/**"
+      ]
+    },
+    "docs/reference/system-one.md": {
+      "tier": "path",
+      "scope": "harness",
+      "priority": 92,
+      "paths": [
+        "internal/platform/jev/**",
+        "internal/assets/decisions/**",
+        "internal/provider/routing/classify/**",
+        "docs/reference/system-one.md"
+      ]
+    },
     "docs/templates/README.md": {
       "skip": true
     },

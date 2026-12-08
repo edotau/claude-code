@@ -44,6 +44,9 @@ external = "std"
   dir   = "internal/platform/host"
   about = "clipboard, launchd plist helpers (OS-specific, stdlib only)"
   [[layer.sub]]
+  dir   = "internal/platform/jev"
+  about = "loopback Open-Jev /v1/systemone client, typed primitives, decision contracts"
+  [[layer.sub]]
   dir   = "internal/assets"
   about = "embedded data (defaults, templates, rule files)"
 

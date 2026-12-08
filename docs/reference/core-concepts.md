@@ -1,7 +1,8 @@
 # Core Concepts
 
 High-level map of the building blocks in `claude-code` and how they compose across the 14-layer architecture
-([layers.md](layers.md)). For machine setup and config paths, see [setup.md](setup.md).
+([layers.md](layers.md)). For machine setup and config paths, see [setup.md](setup.md); for System One and Jev
+decision architecture, see [system-one.md](system-one.md).
 
 ## Components at a Glance
 

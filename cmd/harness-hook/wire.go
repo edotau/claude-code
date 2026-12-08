@@ -31,6 +31,7 @@ func telemetryPath(stateDir string, now time.Time) string {
 }
 
 // handlersForEvent constructs only the approved hook modules active on ev, preserving registration order.
+// Options.Jev on guide, remember, and spawn stays nil by default; opt in via loopback jev.NewClient.
 func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHandler {
 	switch ev {
 	case event.PreToolUse:

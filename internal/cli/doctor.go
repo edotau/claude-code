@@ -41,6 +41,7 @@ var doctorValueFlags = []string{"timeout", "format", "limit", "cell", "runs", "m
 var doctorAreas = []verb.HelpRow{
 	{Name: "agent", Summary: "agent CLIs on PATH, their versions and vault agent records"},
 	{Name: "config", Summary: "settings.json, agents/*.md typed roster frontmatter and rules/manifest.json"},
+	{Name: "decisions", Summary: "embedded System One contracts, loopback Open-Jev health and option-order stability"},
 	{Name: "git", Summary: "current branch, linked worktrees and stale lane branches"},
 	{Name: "hooks", Summary: "settings.json and agent hook files against the hook binary, a probe of each event, errors and timings"},
 	{Name: "live", Summary: "one small dispatch per agent and provider pair that has a route; the one check that starts work"},

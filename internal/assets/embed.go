@@ -21,6 +21,9 @@ var routingDefaults []byte
 //go:embed prices/defaults.json
 var priceDefaults []byte
 
+//go:embed decisions/defaults.json
+var decisionDefaults []byte
+
 //go:embed settings/template.json
 var settingsTemplate []byte
 
@@ -29,7 +32,7 @@ var opencodePlugin []byte
 
 // files holds the same documents as a tree for callers that walk by path.
 //
-//go:embed providers capabilities routing prices
+//go:embed providers capabilities routing prices decisions
 var files embed.FS
 
 // ProviderDefaults returns a copy of the built-in provider registry (providers/defaults.json).
@@ -43,6 +46,9 @@ func RoutingDefaults() []byte { return clone(routingDefaults) }
 
 // PriceDefaults returns a copy of the built-in effective-dated price rows (prices/defaults.json).
 func PriceDefaults() []byte { return clone(priceDefaults) }
+
+// DecisionDefaults returns a copy of the built-in System One decision contracts (decisions/defaults.json).
+func DecisionDefaults() []byte { return clone(decisionDefaults) }
 
 // SettingsTemplate returns a copy of the starter settings.json (settings/template.json); it has no "schema" key.
 func SettingsTemplate() []byte { return clone(settingsTemplate) }

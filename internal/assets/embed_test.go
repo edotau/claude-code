@@ -18,6 +18,7 @@ func TestEmbeddedDocumentsAreValidJSON(t *testing.T) {
 		{"capabilities", assets.CapabilityDefaults()},
 		{"routing", assets.RoutingDefaults()},
 		{"prices", assets.PriceDefaults()},
+		{"decisions", assets.DecisionDefaults()},
 	}
 	for _, doc := range versioned {
 		var obj map[string]json.RawMessage
@@ -48,6 +49,7 @@ func TestAccessorsReturnIndependentCopies(t *testing.T) {
 		{"capabilities", assets.CapabilityDefaults},
 		{"routing", assets.RoutingDefaults},
 		{"prices", assets.PriceDefaults},
+		{"decisions", assets.DecisionDefaults},
 		{"settings", assets.SettingsTemplate},
 	}
 	for _, tc := range accessors {
@@ -72,6 +74,7 @@ func TestFSMatchesByteAccessors(t *testing.T) {
 		{"capabilities/defaults.json", assets.CapabilityDefaults()},
 		{"routing/defaults.json", assets.RoutingDefaults()},
 		{"prices/defaults.json", assets.PriceDefaults()},
+		{"decisions/defaults.json", assets.DecisionDefaults()},
 	}
 	for _, tc := range files {
 		got, err := fs.ReadFile(assets.FS(), tc.path)

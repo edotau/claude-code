@@ -34,7 +34,9 @@ func (h *handler) onPrompt(ctx context.Context, in event.HookInput) (event.HookD
 	if err != nil || len(res.Hits) == 0 {
 		return allow(), err
 	}
-	res.Hits = capHits(h.unseen(in.SessionID, selectPromptHits(res.Hits, words)), h.opts.Limit)
+	candidates := h.unseen(in.SessionID, selectPromptHits(res.Hits, words))
+	filtered := filterPromptHits(ctx, h.opts.Jev, in.TypedPrompt(), in.CWD, candidates)
+	res.Hits = capHits(filtered, h.opts.Limit)
 	return h.offer(in.SessionID, "memory-recall", res, h.opts.MaxBytes)
 }
 

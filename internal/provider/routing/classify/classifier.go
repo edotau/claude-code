@@ -17,9 +17,13 @@ type Attempt struct {
 
 // Verdict can be captured before planning by assigning Tier to the shared request's Overlay.Tier.
 type Verdict struct {
-	Tier  route.Tier `json:"tier"`
-	By    string     `json:"by"`
-	Tried []Attempt  `json:"tried"`
+	Tier       route.Tier         `json:"tier"`
+	By         string             `json:"by"`
+	Tried      []Attempt          `json:"tried"`
+	Confidence float64            `json:"confidence,omitempty"`
+	TopProb    float64            `json:"top_prob,omitempty"`
+	Margin     float64            `json:"margin,omitempty"`
+	Features   map[string]float64 `json:"features,omitempty"`
 }
 
 // Classifier always tries Jev before fast; nil Jev explicitly disables the optional network step.
@@ -27,21 +31,46 @@ type Classifier struct {
 	jev *JevClient
 }
 
+// NewClassifier returns a Classifier wired to an optional JevClient.
 func NewClassifier(jev *JevClient) *Classifier { return &Classifier{jev: jev} }
 
 // Classify fails open on any Jev error, including cancellation, and never requires a running local model.
 func (c *Classifier) Classify(ctx context.Context, task string) Verdict {
 	out := Verdict{Tier: FastHeuristic(task), By: "fast"}
 	if c == nil || c.jev == nil {
-		out.Tried = append(out.Tried, Attempt{Backend: "jev", Outcome: "off"})
-	} else {
-		tier, err := c.jev.Classify(ctx, task)
-		if err == nil {
-			return Verdict{Tier: tier, By: "jev", Tried: []Attempt{{Backend: "jev", Outcome: "ok"}}}
+		out.Tried = []Attempt{
+			{Backend: "jev", Outcome: "off"},
+			{Backend: "fast", Outcome: "ok"},
 		}
-		out.Tried = append(out.Tried, Attempt{Backend: "jev", Outcome: "unavailable"})
+		return out
 	}
-	out.Tried = append(out.Tried, Attempt{Backend: "fast", Outcome: "ok"})
+	v, err := c.jev.ClassifyDetailed(ctx, task)
+	if err != nil {
+		out.Tried = []Attempt{
+			{Backend: "jev", Outcome: "unavailable"},
+			{Backend: "fast", Outcome: "ok"},
+		}
+		return out
+	}
+	if v.Accepted {
+		return Verdict{
+			Tier:       v.Tier,
+			By:         "jev",
+			Tried:      []Attempt{{Backend: "jev", Outcome: "ok"}},
+			Confidence: v.Confidence,
+			TopProb:    v.TopProb,
+			Margin:     v.Margin,
+			Features:   v.Features,
+		}
+	}
+	out.Confidence = v.Confidence
+	out.TopProb = v.TopProb
+	out.Margin = v.Margin
+	out.Features = v.Features
+	out.Tried = []Attempt{
+		{Backend: "jev", Outcome: "low_confidence"},
+		{Backend: "fast", Outcome: "ok"},
+	}
 	return out
 }
 

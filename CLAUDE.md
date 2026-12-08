@@ -20,6 +20,8 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 - `provider` = endpoint platform; `profile` = account; `model` = plain id with no route prefix.
 - `vault` = the single name for credential, env, and overlay storage (`store/vault`, `claude-code vault`); output
   masking is `hooks/mask` on `platform/redact` and `doctor mask`.
+- `jev` = local Open-Jev System One decision primitive (`127.0.0.1:11401`, `/v1/systemone`: `choice`, `score`, `noul`);
+  advisory/routing only and fail-open per R40 ([docs/reference/system-one.md](docs/reference/system-one.md)).
 - `PLANS_DIR` / `PLAN_DRAFTS_DIR` = resolved in one place (`internal/platform/paths.ResolvePlans`); defaults
   `<config dir>/plans/<repo name>/` and `state/drafts/<repo name>/` (origin's repository name, else the checkout
   folder's name; `claude-code paths plans` prints both).
@@ -47,6 +49,9 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 - Edit in disjoint worktrees when running parallel lanes; root-shared files (`go.mod`, `go.sum`, `internal/assets/layers.toml`,
   `README.md`, `Makefile`, `CLAUDE.md`, `internal/cli/root.go`) are owned by the root coordinator.
 - Every plan file in `plans/<repo name>/` uses `YYYY-MM-DD-<slug>.md` (drafts go under `state/drafts/<repo name>/`).
+- For Jev / System One integrations, keep control flow and deterministic checks in Go, send lean structured JSON
+  (`what`/`not_for`/`examples` criteria) in one prefix-cached batch, and threshold calibrated probabilities rather than
+  training single-head LoRAs upfront ([docs/reference/system-one.md](docs/reference/system-one.md)).
 
 ## Commands
 

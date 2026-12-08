@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -50,6 +51,9 @@ type transcriptLine struct {
 // onCapture appends tagged learnings to candidates.jsonl; PreCompact also writes a handoff, Stop may meditate.
 func (h *handler) onCapture(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	n, err := h.capture(in)
+	if err == nil && n == 0 && h.opts.Jev != nil {
+		n, err = captureWithJev(ctx, h, in)
+	}
 	var msgs []string
 	if n > 0 {
 		msgs = append(msgs, fmt.Sprintf("memory: captured %d tagged learnings for reflection", n))
@@ -93,30 +97,54 @@ func (h *handler) capture(in event.HookInput) (int, error) {
 	if last := in.LastAssistantMessage; last != "" {
 		texts = append(texts, last)
 	}
-	_, repo := repoOf(in.CWD)
 	file := h.memState(candidatesFile)
 	known := fsx.Tail(file, candidatesTail)
-	base := learning{At: h.opts.Now().UTC().Format("2006-01-02T15:04:05Z"), Event: string(in.Event),
-		Session: in.SessionID, Repo: repo}
+	base := h.newLearningBase(in)
 	added := 0
 	for _, text := range texts {
 		for _, m := range tagLine.FindAllStringSubmatch(text, -1) {
 			row := h.candidate(base, m[1], m[2])
-			if len(row.Text) < 3 || strings.Contains(known, `"hash":"`+row.Hash+`"`) {
-				continue
-			}
-			line, err := json.Marshal(row)
+			nextKnown, ok, err := h.appendCandidate(file, known, row)
 			if err != nil {
 				return added, err
 			}
-			if err := appendPrivate(file, line); err != nil {
-				return added, err
+			if ok {
+				known = nextKnown
+				added++
 			}
-			known += string(line)
-			added++
 		}
 	}
 	return added, nil
+}
+
+// newLearningBase builds shared metadata for one candidates.jsonl entry.
+func (h *handler) newLearningBase(in event.HookInput) learning {
+	_, repo := repoOf(in.CWD)
+	now := time.Now
+	if h.opts.Now != nil {
+		now = h.opts.Now
+	}
+	return learning{
+		At:      now().UTC().Format("2006-01-02T15:04:05Z"),
+		Event:   string(in.Event),
+		Session: in.SessionID,
+		Repo:    repo,
+	}
+}
+
+// appendCandidate deduplicates row by content hash and appends it to candidates.jsonl with 0600 permissions.
+func (h *handler) appendCandidate(file, known string, row learning) (string, bool, error) {
+	if len(row.Text) < 3 || strings.Contains(known, `"hash":"`+row.Hash+`"`) {
+		return known, false, nil
+	}
+	line, err := json.Marshal(row)
+	if err != nil {
+		return known, false, err
+	}
+	if err := appendPrivate(file, line); err != nil {
+		return known, false, err
+	}
+	return known + string(line), true, nil
 }
 
 // candidate builds one row; scrubbing precedes truncation and hashing so no raw secret reaches disk or the hash.

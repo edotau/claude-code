@@ -25,12 +25,13 @@ type Defaults map[route.Tier]map[route.Pool][]TierEntry
 
 // Table is a snapshot. Rotation is advanced by the dispatch owner, never by a planning read.
 type Table struct {
-	pool      route.Pool
-	tiers     Defaults
-	pins      map[route.AgentID]Pin
-	fallbacks map[route.AgentID][]Pin
-	runners   []RunnerDefault
-	cursor    uint64
+	pool       route.Pool
+	classifier []string
+	tiers      Defaults
+	pins       map[route.AgentID]Pin
+	fallbacks  map[route.AgentID][]Pin
+	runners    []RunnerDefault
+	cursor     uint64
 }
 
 // RunnerDefault makes one runner the default for a verified cell (agent, provider, model family) when a request
@@ -90,13 +91,14 @@ func validateRunnerDefaults(rows []RunnerDefault) error {
 // LoadJSON reads {schema, pool, tiers, pins, fallbacks, runner_defaults, cursor}; omitted pool means claude.
 func LoadJSON(raw []byte) (*Table, error) {
 	var doc struct {
-		Schema    int                     `json:"schema"`
-		Pool      route.Pool              `json:"pool"`
-		Tiers     Defaults                `json:"tiers"`
-		Pins      map[route.AgentID]Pin   `json:"pins"`
-		Fallbacks map[route.AgentID][]Pin `json:"fallbacks"`
-		Runners   []RunnerDefault         `json:"runner_defaults"`
-		Cursor    uint64                  `json:"cursor"`
+		Schema     int                     `json:"schema"`
+		Pool       route.Pool              `json:"pool"`
+		Classifier []string                `json:"classifier"`
+		Tiers      Defaults                `json:"tiers"`
+		Pins       map[route.AgentID]Pin   `json:"pins"`
+		Fallbacks  map[route.AgentID][]Pin `json:"fallbacks"`
+		Runners    []RunnerDefault         `json:"runner_defaults"`
+		Cursor     uint64                  `json:"cursor"`
 	}
 	if len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' {
 		return nil, errors.New("routing table must be a JSON object")
@@ -116,7 +118,10 @@ func LoadJSON(raw []byte) (*Table, error) {
 	if err := validateDefaults(doc.Tiers); err != nil {
 		return nil, err
 	}
-	t := &Table{pool: doc.Pool, tiers: doc.Tiers, cursor: doc.Cursor, fallbacks: doc.Fallbacks, runners: doc.Runners}
+	t := &Table{
+		pool: doc.Pool, classifier: slices.Clone(doc.Classifier),
+		tiers: doc.Tiers, cursor: doc.Cursor, fallbacks: doc.Fallbacks, runners: doc.Runners,
+	}
 	if err := validateFallbacks(doc.Fallbacks); err != nil {
 		return nil, err
 	}
@@ -160,6 +165,14 @@ func (t *Table) DefaultPool() route.Pool {
 		return route.PoolAuto
 	}
 	return t.pool
+}
+
+// Classifier returns a copy of the configured classifier chain (e.g. ["jev", "fast"]).
+func (t *Table) Classifier() []string {
+	if t == nil {
+		return nil
+	}
+	return slices.Clone(t.classifier)
 }
 
 // Entries returns a rotated copy; an auto pool's defaults apply when a pool has no explicit list.

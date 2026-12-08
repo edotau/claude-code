@@ -86,6 +86,20 @@ func (h *handler) handback(ctx context.Context, in event.HookInput) string {
 	// Log shape, not answer text: handbacks may contain private task material.
 	h.logger.InfoContext(ctx, "spawn handback summary", "event", in.Event, "session", in.SessionID,
 		"agent", in.AgentName, "message_chars", utf8.RuneCountInString(message), "format", issue, "schema", schema)
+	advisory := formatHandbackAdvisory(issue, schema, detail)
+	if in.Event == event.SubagentStop {
+		if adv := verifyHandback(ctx, h.jev, in.Prompt, message); adv != "" {
+			if advisory == "" {
+				advisory = adv
+			} else {
+				advisory += "\n" + adv
+			}
+		}
+	}
+	return advisory
+}
+
+func formatHandbackAdvisory(issue, schema, detail string) string {
 	if issue == "ok" && (schema == "ok" || schema == "absent") {
 		return ""
 	}

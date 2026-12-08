@@ -51,6 +51,24 @@ func TestLoadJSONAndRotation(t *testing.T) {
 	}
 }
 
+func TestTableClassifierCopy(t *testing.T) {
+	tbl, err := LoadJSON([]byte(`{"schema":1,"classifier":["jev","fast"]}`))
+	if err != nil {
+		t.Fatalf("LoadJSON() error = %v", err)
+	}
+	cls := tbl.Classifier()
+	if len(cls) != 2 || cls[0] != "jev" || cls[1] != "fast" {
+		t.Fatalf("Classifier() = %v; want [jev fast]", cls)
+	}
+	cls[0] = "mutated"
+	if again := tbl.Classifier(); len(again) != 2 || again[0] != "jev" {
+		t.Fatalf("Classifier() aliased internal slice: got %v", again)
+	}
+	if got := (*Table)(nil).Classifier(); got != nil {
+		t.Fatalf("nil Table.Classifier() = %v; want nil", got)
+	}
+}
+
 func TestLoadJSONRejectsInvalid(t *testing.T) {
 	bad := [][]byte{
 		[]byte(""),

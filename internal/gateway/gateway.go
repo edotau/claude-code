@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/classify"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/provider/routing/quota"
@@ -210,6 +211,9 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	if err != nil {
 		return pick.Input{}, err
 	}
+	if rf.Tier == "" && strings.TrimSpace(rf.Task) != "" {
+		rf.Tier = string(classifyTaskTier(ctx, tbl, "", rf.Task))
+	}
 	provStateDir := filepath.Join(paths.StateDir(), "providers")
 	qt, _ := quota.NewTracker(filepath.Join(provStateDir, "quota.json"))
 	sm, _ := slots.NewManager(provStateDir, slots.DefaultPerLoginCap)
@@ -218,18 +222,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	inv := buildGatewayInventory(reg, cat, provStateDir, now, filter)
 
 	return pick.Input{
-		Overlay: route.Overlay{
-			Agent:    route.AgentID(agent),
-			Provider: route.ProviderID(rf.Provider),
-			Profile:  route.ProfileID(rf.Profile),
-			Model:    route.ModelID(rf.Model),
-			Runner:   route.Runner(rf.Runner),
-			Tier:     route.Tier(rf.Tier),
-			Effort:   route.Effort(rf.Effort),
-			Pool:     route.Pool(rf.Pool),
-			Fallback: route.FallbackMode(rf.Fallback),
-			Direct:   rf.Direct,
-		},
+		Overlay:   overlayFromFlags(agent, rf),
 		Session:   rf.Session,
 		Task:      rf.Task,
 		Inventory: inv,
@@ -239,6 +232,36 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 		Slots:     sm,
 		Now:       now,
 	}, nil
+}
+
+// jevClassifyTimeout matches jev.DefaultTimeout (1500ms) while keeping gateway.go within the 25-import cap.
+const jevClassifyTimeout = 1500 * time.Millisecond
+
+// classifyTaskTier routes non-empty tasks through System One when "jev" is configured, failing open to FastHeuristic.
+func classifyTaskTier(ctx context.Context, tbl *table.Table, endpoint, task string) route.Tier {
+	if tbl == nil || !slices.Contains(tbl.Classifier(), "jev") || strings.TrimSpace(task) == "" {
+		return ""
+	}
+	jc, err := classify.NewJevClientWithTimeout(endpoint, jevClassifyTimeout)
+	if err != nil {
+		return ""
+	}
+	return classify.NewClassifier(jc).Classify(ctx, task).Tier
+}
+
+func overlayFromFlags(agent string, rf ResolveFlags) route.Overlay {
+	return route.Overlay{
+		Agent:    route.AgentID(agent),
+		Provider: route.ProviderID(rf.Provider),
+		Profile:  route.ProfileID(rf.Profile),
+		Model:    route.ModelID(rf.Model),
+		Runner:   route.Runner(rf.Runner),
+		Tier:     route.Tier(rf.Tier),
+		Effort:   route.Effort(rf.Effort),
+		Pool:     route.Pool(rf.Pool),
+		Fallback: route.FallbackMode(rf.Fallback),
+		Direct:   rf.Direct,
+	}
 }
 
 // githubListTimeout bounds one /models fetch so an unreachable API costs a plan at most this long.

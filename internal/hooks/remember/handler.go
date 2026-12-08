@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/redact"
 )
@@ -44,6 +45,7 @@ type Options struct {
 	MeditateTimeout time.Duration    // upper bound on one meditate pass; default 3s
 	Resolver        graph.Resolver   // optional codegraph resolver for stale code citations; nil checks note links only
 	Scrubber        *redact.Scrubber // optional vault-aware scrubber for captured text; default masks built-in tokens
+	Jev             *jev.Client      // optional Open-Jev client for recall filtering and semantic capture; nil disables
 	Now             func() time.Time
 }
 
