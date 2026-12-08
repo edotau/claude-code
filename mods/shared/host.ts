@@ -96,9 +96,14 @@ export type Picture = {
   readonly title: string
   readonly alt: string
   readonly file?: string
+  // A second, dimmer row under the alt, cut to one row: where the picture's file lies.
+  readonly detail?: string
   readonly width: number
   readonly height: number
 }
+
+// Answers the text to use in place of the one given; undefined keeps it.
+export type TextRewrite = (text: string) => string | undefined
 
 export type Host = {
   readonly process: {
@@ -117,6 +122,10 @@ export type Host = {
   readonly prompt: {
     read(): Promise<PromptBox>
     watch(listener: (change: PromptChange) => void): Disposable
+    // Rewrites what one edit puts in the box (typed, pasted or dragged text) before it lands.
+    onInput(rewrite: TextRewrite): Disposable
+    // Rewrites a prompt's text as it is submitted, so the model reads what a token in the box stood for.
+    onSubmit(rewrite: TextRewrite): Disposable
   }
   readonly env: {
     get(name: string): Promise<string | undefined>

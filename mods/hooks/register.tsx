@@ -24,6 +24,7 @@ import type {
   Picture,
   ProcessResult,
   PromptChange,
+  TextRewrite,
   RunOptions,
   StreamHandle,
   ToolCall,
@@ -59,6 +60,8 @@ type Tools = {
   readonly taskNotifiers: Set<(taskId: string) => void>
   readonly labellers: Set<MessageLabeller>
   readonly promptWatchers: Set<(change: PromptChange) => void>
+  readonly inputRewrites: Set<TextRewrite>
+  readonly submitRewrites: Set<TextRewrite>
   readonly view: View
 }
 
@@ -266,6 +269,19 @@ const tellAll = (listeners: ReadonlySet<(change: PromptChange) => void>, change:
   }
 }
 
+// Each rewrite sees the text the one before left; one that throws is skipped alone.
+const rewritten = (rewrites: ReadonlySet<TextRewrite>, text: string): string => {
+  let out = text
+  for (const rewrite of rewrites) {
+    try {
+      out = rewrite(out) ?? out
+    } catch {
+      // A broken rewrite leaves the text as it came.
+    }
+  }
+  return out
+}
+
 const filesOf = ($: EngineInterface): Host['files'] => ({
   write: (path, data) => $.fs.write(path, { base64: encodeBase64(data) }),
   remove: path => $.fs.remove(path),
@@ -299,7 +315,7 @@ const fitCells = (picture: Picture, columns: number, rows: number): { columns: n
   return { columns: clamp(picture.width * scale), rows: clamp((picture.height * scale) / 2) }
 }
 
-// The picture's one text line, then the image under it where it has a file and room for two rows.
+// The picture's text line, its file's path on one cut row, then the image where it has a file and a row is left.
 const pictureTree = (
   $: EngineInterface,
   e: RenderInput<'Pane' | 'AbovePrompt', 'terminal'>,
@@ -307,12 +323,20 @@ const pictureTree = (
   room: { readonly columns: number; readonly rows: number },
 ): JSX.Element => {
   const { Box, Text, Image } = $.ui.resolve(e)
-  if (picture.file === undefined || room.rows < 2) return <Text dimColor>{picture.alt}</Text>
-  const size = fitCells(picture, room.columns, room.rows - 1)
+  const { file, detail } = picture
+  const where =
+    detail === undefined ? [] : [<Text dimColor italic wrap="truncate-end">{detail}</Text>]
+  const rows = room.rows - 1 - where.length
+  const size = fitCells(picture, room.columns, Math.max(1, rows))
+  const image =
+    file === undefined || rows < 1
+      ? []
+      : [<Image key="picture" source={{ file, format: 'png' }} {...size} alt={picture.alt} />]
   return (
     <Box flexDirection="column" flexShrink={0}>
       <Text dimColor>{picture.alt}</Text>
-      <Image key="picture" source={{ file: picture.file, format: 'png' }} {...size} alt={picture.alt} />
+      {where}
+      {image}
     </Box>
   )
 }
@@ -334,6 +358,14 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
       watch: listener => {
         tools.promptWatchers.add(listener)
         return { dispose: () => void tools.promptWatchers.delete(listener) }
+      },
+      onInput: rewrite => {
+        tools.inputRewrites.add(rewrite)
+        return { dispose: () => void tools.inputRewrites.delete(rewrite) }
+      },
+      onSubmit: rewrite => {
+        tools.submitRewrites.add(rewrite)
+        return { dispose: () => void tools.submitRewrites.delete(rewrite) }
       },
     },
     env: { get: async name => env.get(name)?.() },
@@ -433,6 +465,8 @@ export const register: Register = on => {
     taskNotifiers: new Set(),
     labellers: new Set(),
     promptWatchers: new Set(),
+    inputRewrites: new Set(),
+    submitRewrites: new Set(),
     view: { picture: null, docked: false, dismissed: null, queue: Promise.resolve() },
   }
   const loaded: Disposable[] = []
@@ -526,12 +560,19 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Every edit and caret move of the person's, as the box stands after it.
+  // Every edit and caret move of the person's, as the box stands after it; a mod may swap what the edit puts in.
   on('prompt.edit', async (_$, e, next) => {
-    const box = await next(e)
+    const inputText = e.inputText === '' ? '' : rewritten(tools.inputRewrites, e.inputText)
+    const box = await next(inputText === e.inputText ? e : { ...e, inputText })
     const change = { text: box.text, cursor: box.cursor, by: 'person' } as const
     if (tools.promptWatchers.size > 0) tellAll(tools.promptWatchers, change)
     return box
+  })
+
+  // What a mod's token in the box stood for goes to the model; a slash command's line takes no rewrite.
+  on('prompt.submit', async (_$, e, next) => {
+    const text = e.command ? e.text : rewritten(tools.submitRewrites, e.text)
+    return next(text === e.text ? e : { ...e, text })
   })
 
   // Changes no edit carried; an image paste is the engine's, so it arrives here as `engine`.

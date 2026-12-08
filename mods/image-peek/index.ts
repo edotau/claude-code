@@ -1,5 +1,6 @@
 // image-peek: while the caret sits on a pasted image's `[Image #N]` marker, show that image beside or above the
-// prompt; the keyboard stays in the prompt. A PNG file's path in the box (a dragged file) is previewed the same way.
+// prompt; the keyboard stays in the prompt. PNG files' paths put in the box in one edit (dragged files) each become
+// a short `[IMG N]` token, previewed the same way, and the prompt is submitted with the path back in its place.
 //
 // The engine hands a pasted image's bytes only to a `prompt.submit` hook, so a draft's image is read from the
 // clipboard once, on the prompt change that adds its marker; no timer runs. Readers: `osascript` on macOS,
@@ -24,6 +25,7 @@ const MAX_BYTES = 32 * 1024 * 1024
 const STALE_MS = 24 * 60 * 60 * 1000
 const READ_TIMEOUT_MS = 3000
 const ROOT_NAME = 'claude-image-peek'
+const TOKEN = /\[IMG ([1-9]\d{0,5})\]/g
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
 // osascript answers `«data PNGf89504E47…»`: the hex digits follow these four bytes.
 const PNGF_TAG = [0x50, 0x4e, 0x47, 0x66] as const
@@ -38,6 +40,8 @@ type Shot = {
   readonly owned: boolean
 }
 type Key = number | string
+// What a token stands for: the text as it was put in, which goes back at submit, and the file it names.
+type Dragged = { readonly raw: string; readonly path: string }
 type Entry = { readonly shot: Shot; readonly why?: undefined } | { readonly why: string; readonly shot?: undefined }
 type Reader = { readonly argv: readonly string[]; readonly isHex: boolean }
 
@@ -47,6 +51,7 @@ type Peek = {
   readonly draws: boolean
   readonly root: string
   readonly entries: Map<Key, Entry>
+  readonly dragged: Map<number, Dragged>
   dir: string
   sessionId: string
   highest: number
@@ -62,11 +67,40 @@ export const markersOf = (text: string): readonly Marker[] =>
 export const markerAt = (box: PromptBox): number | undefined =>
   markersOf(box.text).find(m => box.cursor >= m.start && box.cursor <= m.end)?.id
 
+const unescaped = (path: string): string => path.replace(/\\(.)/g, '$1')
+
+// The same file dragged again keeps its token.
+const idFor = (dragged: Map<number, Dragged>, raw: string, path: string): number => {
+  for (const [id, held] of dragged) if (held.raw === raw) return id
+  dragged.set(dragged.size + 1, { raw, path })
+  return dragged.size
+}
+
+// Swaps an edit that is PNG paths and nothing else (one file dragged in, or several) for a token each.
+export const tokenFor = (dragged: Map<number, Dragged>, input: string): string | undefined => {
+  if (input.replace(PNG_PATH, '').trim() !== '') return undefined
+  const swap = (raw: string, a?: string, b?: string, c?: string): string =>
+    `[IMG ${idFor(dragged, raw, a ?? b ?? unescaped(c ?? ''))}]`
+  const out = input.replace(PNG_PATH, swap)
+  return out === input ? undefined : out
+}
+
+export const expandTokens = (dragged: ReadonlyMap<number, Dragged>, text: string): string =>
+  text.replace(TOKEN, (token, id: string) => dragged.get(Number(id))?.raw ?? token)
+
+const tokenAt = (peek: Peek, box: PromptBox): string | undefined => {
+  for (const m of box.text.matchAll(TOKEN)) {
+    const start = m.index ?? 0
+    if (box.cursor >= start && box.cursor <= start + m[0].length) return peek.dragged.get(Number(m[1]))?.path
+  }
+  return undefined
+}
+
 export const pathAt = (box: PromptBox): string | undefined => {
   for (const m of box.text.matchAll(PNG_PATH)) {
     const start = m.index ?? 0
     if (box.cursor < start || box.cursor > start + m[0].length) continue
-    return m[1] ?? m[2] ?? (m[3] ?? '').replace(/\\(.)/g, '$1')
+    return m[1] ?? m[2] ?? unescaped(m[3] ?? '')
   }
   return undefined
 }
@@ -195,7 +229,12 @@ const probe = async (peek: Peek, path: string): Promise<void> => {
 const sizeText = (bytes: number): string =>
   bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MiB` : `${Math.max(1, Math.round(bytes / 1024))} KiB`
 
-export const pictureOf = (entry: Entry | undefined, title: string, draws: boolean): Picture => {
+export const pictureOf = (entry: Entry | undefined, title: string, draws: boolean, path?: string): Picture => {
+  const picture = wordsOf(entry, title, draws)
+  return path === undefined ? picture : { ...picture, detail: path }
+}
+
+const wordsOf = (entry: Entry | undefined, title: string, draws: boolean): Picture => {
   if (!entry) return { title, alt: `[${title}] not captured: pasted before this session`, width: 0, height: 0 }
   if (!entry.shot) return { title, alt: `[${title}] ${entry.why}`, width: 0, height: 0 }
   const { file, width, height, size } = entry.shot
@@ -205,12 +244,12 @@ export const pictureOf = (entry: Entry | undefined, title: string, draws: boolea
 
 const show = (peek: Peek): void => {
   const id = peek.enabled ? markerAt(peek.latest) : undefined
-  const path = peek.enabled && id === undefined ? pathAt(peek.latest) : undefined
+  const path = peek.enabled && id === undefined ? (tokenAt(peek, peek.latest) ?? pathAt(peek.latest)) : undefined
   if (path !== undefined && !peek.entries.has(path)) void probe(peek, path).then(() => show(peek))
   const at = id ?? path
   const title = id !== undefined ? `Image #${id}` : (path?.split('/').pop() ?? '')
-  const picture = at === undefined ? null : pictureOf(peek.entries.get(at), title, peek.draws)
-  const key = picture === null ? '' : `${picture.alt}\n${picture.file ?? ''}`
+  const picture = at === undefined ? null : pictureOf(peek.entries.get(at), title, peek.draws, path)
+  const key = picture === null ? '' : `${picture.alt}\n${picture.file ?? ''}\n${picture.detail ?? ''}`
   if (key === peek.shown) return
   peek.shown = key
   peek.host.ui.setPicture(picture)
@@ -257,19 +296,22 @@ const imagePeek: Mod = async host => {
     host, reader, draws, root, latest, sessionId,
     dir: `${root}/${sessionId}`,
     entries: new Map(),
+    dragged: new Map(),
     highest: Math.max(0, ...markersOf(latest.text).map(m => m.id)),
     enabled: true,
     shown: '',
   }
   void sweep(host, root, sessionId).catch(() => undefined)
   const watch = host.prompt.watch(change => onChange(peek, change))
+  const swap = host.prompt.onInput(input => (peek.enabled ? tokenFor(peek.dragged, input) : undefined))
+  const expand = host.prompt.onSubmit(text => expandTokens(peek.dragged, text))
   const command = host.commands.register(
     { name: 'image-peek', description: 'Preview pasted images at the caret', argumentHint: '[on|off]' },
     async args => ({ text: toggle(peek, args) }),
   )
   const cleanup = { dispose: () => void clearDir(host, peek.dir).catch(() => undefined) }
   const hide = { dispose: () => host.ui.setPicture(null) }
-  return disposeAll([cleanup, command, watch, hide])
+  return disposeAll([cleanup, command, watch, swap, expand, hide])
 }
 
 export default imagePeek
