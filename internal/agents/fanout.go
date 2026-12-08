@@ -93,7 +93,8 @@ func runMultiBriefDispatch(ctx context.Context, streams verb.IO, df dispatchFlag
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
-	waveGroups, flat, err := loadMultiBriefGroups(df, workdir, streams)
+	agentsDir := defaultAgentsDir(df.agentsDir)
+	waveGroups, flat, err := loadMultiBriefGroups(df, agentsDir, workdir, streams)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 		return verb.ExitUsage
@@ -146,8 +147,34 @@ func parseProviderSlots(raw string) (map[string]int, error) {
 	return out, nil
 }
 
-func loadMultiBriefGroups(df dispatchFlags, workdir string, streams verb.IO) ([][]subagents.Brief, []subagents.Brief, error) {
-	roster := lookupRosterRole(df.role)
+func defaultAgentsDir(dir string) string {
+	return cmp.Or(strings.TrimSpace(dir), filepath.Join(paths.ConfigDir(), "agents"))
+}
+
+func applyDispatchRoster(df *dispatchFlags) {
+	agentsDir := defaultAgentsDir(df.agentsDir)
+	if entry := lookupRosterRole(agentsDir, cmp.Or(strings.TrimSpace(df.agentType), strings.TrimSpace(df.role))); entry != nil {
+		df.agentType = strings.TrimSpace(entry.Name)
+		if df.agent == "" {
+			if ag := route.AgentID(strings.ToLower(strings.TrimSpace(entry.Name))); ag.Valid() {
+				df.agent = string(ag)
+			}
+		}
+		if df.rf.Model == "" && entry.Model != "" && !entry.OmitClaudeMd && !strings.EqualFold(strings.TrimSpace(entry.Model), "inherit") {
+			df.rf.Model = entry.Model
+		}
+		if df.rf.Provider == "" && entry.Provider != "" {
+			df.rf.Provider = entry.Provider
+		}
+		if df.rf.Pool == "" && entry.Pool != "" {
+			df.rf.Pool = entry.Pool
+		}
+	}
+	df.agent = cmp.Or(strings.TrimSpace(df.agent), string(route.AgentClaude))
+}
+
+func loadMultiBriefGroups(df dispatchFlags, agentsDir, workdir string, streams verb.IO) ([][]subagents.Brief, []subagents.Brief, error) {
+	roster := lookupRosterRole(agentsDir, cmp.Or(strings.TrimSpace(df.agentType), strings.TrimSpace(df.role)))
 	if len(df.waves) > 0 {
 		groups := make([][]subagents.Brief, len(df.waves))
 		var flat []subagents.Brief
@@ -162,7 +189,7 @@ func loadMultiBriefGroups(df dispatchFlags, workdir string, streams verb.IO) ([]
 			if err != nil {
 				return nil, nil, err
 			}
-			applyRosterGroup(roster, g)
+			applyRosterGroup(agentsDir, roster, df.agentType, g)
 			groups[i] = g
 			flat = append(flat, g...)
 		}
@@ -172,29 +199,37 @@ func loadMultiBriefGroups(df dispatchFlags, workdir string, streams verb.IO) ([]
 	if err != nil {
 		return nil, nil, err
 	}
-	applyRosterGroup(roster, g)
+	applyRosterGroup(agentsDir, roster, df.agentType, g)
 	return [][]subagents.Brief{g}, g, nil
 }
 
-func lookupRosterRole(role string) *subagents.RosterEntry {
-	if strings.TrimSpace(role) == "" {
+func lookupRosterRole(agentsDir, role string) *subagents.RosterEntry {
+	if strings.TrimSpace(role) == "" || strings.TrimSpace(agentsDir) == "" {
 		return nil
 	}
-	entries, _ := skilldoc.LoadRoster(filepath.Join(paths.ConfigDir(), "agents"))
-	for i := range entries {
-		if strings.EqualFold(entries[i].Name, strings.TrimSpace(role)) {
-			return &entries[i]
-		}
+	entries, _ := skilldoc.LoadRoster(strings.TrimSpace(agentsDir))
+	entry, ok := subagents.Roster(entries).Lookup(role)
+	if !ok {
+		return nil
 	}
-	return nil
+	return &entry
 }
 
-func applyRosterGroup(entry *subagents.RosterEntry, briefs []subagents.Brief) {
-	if entry == nil {
-		return
-	}
+func applyRosterGroup(agentsDir string, fallback *subagents.RosterEntry, flagAgentType string, briefs []subagents.Brief) {
 	for i := range briefs {
-		entry.ApplyDefaults(&briefs[i])
+		if bType := strings.TrimSpace(briefs[i].AgentType); bType != "" {
+			if entry := lookupRosterRole(agentsDir, bType); entry != nil {
+				entry.ApplyDefaults(&briefs[i])
+			}
+			continue
+		}
+		if fallback != nil {
+			fallback.ApplyDefaults(&briefs[i])
+			continue
+		}
+		if t := strings.TrimSpace(flagAgentType); t != "" {
+			briefs[i].AgentType = t
+		}
 	}
 }
 
@@ -510,7 +545,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 		prompt += stepTail(b.Input, strings.TrimSpace(df.mode) == loopMode)
 		dir := cmp.Or(workdir, fallbackDir)
 		res, runErr := RunDispatch(ctx, reg, DispatchRun{
-			Plan: plan, Workdir: dir, Prompt: prompt, role: b.Role,
+			Plan: plan, Workdir: dir, Prompt: prompt, agentType: b.AgentType, role: b.Role,
 			parent: idsOrEnv(df.parent), dispatchID: b.ID,
 			timeout: cmp.Or(b.Budget.Deadline, df.timeout), tools: df.tools,
 			OutputSchema: schema, retry: plan.Request.Overlay.Fallback != route.FallbackNone,

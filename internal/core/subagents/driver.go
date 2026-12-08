@@ -22,6 +22,7 @@ type LaunchSpec struct {
 	Budget       meter.BudgetSpec `json:"budget,omitzero"`
 	Limits       []meter.Limit    `json:"limits,omitempty"` // report-only (R40): read after the run, never enforced
 	Abilities    []AbilityPlan    `json:"abilities,omitempty"`
+	AgentType    string           `json:"agent_type,omitempty"`
 	Role         BriefRole        `json:"role,omitempty"`
 	SessionID    string           `json:"session_id,omitempty"`
 	Owner        string           `json:"owner,omitempty"` // the host session that started the dispatch

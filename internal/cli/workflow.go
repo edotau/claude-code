@@ -39,7 +39,7 @@ func NewWorkflowVerb(gb GraphBackend) verb.Verb {
 }
 
 var workflowValueFlags = []string{
-	"format", "var", "workdir", "concurrency", "mode", "compare", "max-iter", "until",
+	"format", "var", "workdir", "agents-dir", "agent-type", "concurrency", "mode", "compare", "max-iter", "until",
 	"timeout", "buffer-size", "flush-interval", "session", "parallel-policy", "lifecycle",
 }
 
@@ -141,6 +141,8 @@ func runWorkflowRun(ctx context.Context, gb GraphBackend, args []string, streams
 	var opts workflow.RunOpts
 	fs.StringVar(&opts.Format, "format", "text", "output format (text|tree|json|stream)")
 	fs.StringVar(&opts.Workdir, "workdir", "", "working directory (default: repo root or cwd)")
+	fs.StringVar(&opts.AgentsDir, "agents-dir", "", "roster directory of <agent>.md definitions (default: <config>/agents)")
+	fs.StringVar(&opts.AgentType, "agent-type", "", "default roster agent type for agent stages")
 	fs.IntVar(&opts.Concurrency, "concurrency", 5, "max concurrent stages")
 	fs.IntVar(&opts.MaxIter, "max-iter", 0, "override doc loop.max_iter (0 = use doc; 1 = force single pass)")
 	fs.StringVar(&opts.Until, "until", "", "append exit-loop When condition (e.g. 'review.open_count == 0')")
@@ -204,8 +206,10 @@ func executeWorkflowDoc(
 	if strings.TrimSpace(opts.Session) != "" {
 		ctx = workflow.WithSession(ctx, opts.Session)
 	}
+	agentsDir := cmp.Or(strings.TrimSpace(opts.AgentsDir), filepath.Join(paths.ConfigDir(), "agents"))
 	eng := &workflow.Engine{
-		Base:           subagents.LaunchSpec{Workdir: workdir, Owner: agents.HostSession()},
+		Base:           subagents.LaunchSpec{Workdir: workdir, Owner: agents.HostSession(), AgentType: strings.TrimSpace(opts.AgentType)},
+		AgentsDir:      agentsDir,
 		Concurrency:    opts.Concurrency,
 		ParallelPolicy: workflow.ParallelPolicy(opts.ParallelPolicy),
 		Timeout:        opts.Timeout,

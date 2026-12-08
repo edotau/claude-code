@@ -39,6 +39,8 @@ var (
 // Engine dependencies are explicit. PostOrder computes directory hooks; Load resolves includes.
 type Engine struct {
 	Base           subagents.LaunchSpec
+	Roster         subagents.Roster
+	AgentsDir      string
 	Concurrency    int
 	ParallelPolicy ParallelPolicy
 	Timeout        time.Duration
@@ -145,6 +147,10 @@ func (e *Engine) runNested(
 	bounded := &order.BoundedExecutor{Executor: exec, Concurrency: cap}
 	configured := *e
 	configured.Concurrency = cap
+	if len(configured.Roster) == 0 && strings.TrimSpace(configured.AgentsDir) != "" {
+		entries, _ := skilldoc.LoadRoster(strings.TrimSpace(configured.AgentsDir))
+		configured.Roster = subagents.Roster(entries)
+	}
 	ctx = configured.bindContext(ctx, vars, base, bounded)
 	return configured.runDoc(ctx, doc, vars, base, bounded, map[string]bool{}, path, depth, newSchemaCache())
 }

@@ -35,6 +35,7 @@ type Dispatch struct {
 	Answer          string                `json:"answer,omitempty"`           // masked terminal answer, clipped at MaxRecordAnswerBytes
 	AnswerTruncated bool                  `json:"answer_truncated,omitempty"` // true when full answer lives only in .events.jsonl
 	PartialOutput   string                `json:"partial_output,omitempty"`
+	AgentType       string                `json:"agent_type,omitempty"`
 	Role            BriefRole             `json:"role,omitempty"`
 	Description     string                `json:"description,omitempty"` // the task's first line, scrubbed and clipped
 	ReportedModel   string                `json:"reported_model,omitempty"`

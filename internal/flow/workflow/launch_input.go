@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,10 +59,14 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 		return spec, err
 	}
 	overlay := mergeOverlay(r.doc.Front.Route, st.Route)
+	if entry, ok := r.resolveRoster(st, spec); ok {
+		applyRosterOverlay(entry, &overlay, &st, &spec)
+	}
 	spec.Route, err = r.resolveRoute(ctx, overlay)
 	if err != nil {
 		return spec, err
 	}
+	spec.AgentType = cmp.Or(spec.AgentType, string(spec.Route.Agent))
 	spec.Trace = stageTrace(spec.Trace, st.Key, item)
 	spec.Limits = reportLimits(st.Limits)
 	spec.Tools = spec.Tools || len(st.Uses) > 0 || len(owns) > 0 || len(r.doc.Front.Uses) > 0
@@ -144,6 +149,41 @@ func (r *execution) outputContract(st skilldoc.Stage, spec subagents.LaunchSpec,
 		spec.Prompt += "\nReturn a JSON object via the typed handback tool, or as the final JSON object. Schema:\n" + string(spec.OutputSchema)
 	}
 	return spec, nil
+}
+
+func (r *execution) resolveRoster(st skilldoc.Stage, base subagents.LaunchSpec) (subagents.RosterEntry, bool) {
+	roster := r.engine.Roster
+	if len(roster) == 0 && strings.TrimSpace(r.engine.AgentsDir) != "" {
+		entries, _ := skilldoc.LoadRoster(strings.TrimSpace(r.engine.AgentsDir))
+		roster = subagents.Roster(entries)
+	}
+	for _, key := range []string{string(st.Performer), base.AgentType, string(st.Route.Agent)} {
+		if entry, ok := roster.Lookup(key); ok {
+			return entry, true
+		}
+	}
+	return subagents.RosterEntry{}, false
+}
+
+func applyRosterOverlay(entry subagents.RosterEntry, overlay *route.Overlay, st *skilldoc.Stage, spec *subagents.LaunchSpec) {
+	if spec.AgentType == "" && strings.TrimSpace(entry.Name) != "" {
+		spec.AgentType = strings.TrimSpace(entry.Name)
+	}
+	if overlay.Agent == "" {
+		if ag := route.AgentID(strings.ToLower(strings.TrimSpace(entry.Name))); ag.Valid() {
+			overlay.Agent = ag
+		}
+	}
+	if overlay.Model == "" && entry.Model != "" && !entry.OmitClaudeMd && !strings.EqualFold(strings.TrimSpace(entry.Model), "inherit") {
+		overlay.Model = route.ModelID(entry.Model)
+	}
+	if overlay.Provider == "" && entry.Provider != "" {
+		overlay.Provider = route.ProviderID(entry.Provider)
+	}
+	if overlay.Pool == "" && entry.Pool != "" {
+		overlay.Pool = route.Pool(entry.Pool)
+	}
+	st.ReadOnly = st.ReadOnly || entry.ReadOnly
 }
 
 func mergeOverlay(base, delta route.Overlay) route.Overlay {

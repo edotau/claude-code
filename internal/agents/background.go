@@ -40,6 +40,7 @@ type DispatchRun struct {
 	abilities    []subagents.AbilityPlan
 	Workdir      string
 	Prompt       string
+	agentType    string
 	role         subagents.BriefRole
 	parent       ids.DispatchID
 	sessionID    string
@@ -70,7 +71,8 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 	spec := subagents.LaunchSpec{
 		Trace: subagents.Trace{Dispatch: id, Parent: parent}, Route: hops[0],
 		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.tools,
-		Abilities: run.abilities, Role: run.role, SessionID: run.sessionID,
+		Abilities: run.abilities, AgentType: cmp.Or(run.agentType, string(hops[0].Agent)),
+		Role: run.role, SessionID: run.sessionID,
 		Owner:        HostSession(),
 		OutputSchema: run.OutputSchema,
 		Budget:       meter.BudgetSpec{Deadline: run.timeout},
@@ -115,10 +117,12 @@ func resolveDispatchTask(df *dispatchFlags, pos []string, streams verb.IO) int {
 		if df.role == "" {
 			df.role = string(b.Role)
 		}
+		df.agentType = cmp.Or(strings.TrimSpace(df.agentType), strings.TrimSpace(b.AgentType))
 		if miss := b.Missing(); len(miss) > 0 { // a notice only: R40 never blocks a dispatch on a finding
 			fmt.Fprintf(streams.Err, "claude-code agents dispatch: brief is missing: %s (notice only)\n", strings.Join(miss, ", "))
 		}
 	}
+	applyDispatchRoster(df)
 	packNames = append(packNames, df.contexts...)
 	task, err := readDispatchTask(pos, streams.In)
 	if err != nil {
@@ -337,7 +341,8 @@ func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string)
 		{"--provider", df.rf.Provider}, {"--profile", df.rf.Profile}, {"--model", df.rf.Model},
 		{"--runner", df.rf.Runner}, {"--tier", df.rf.Tier}, {"--effort", df.rf.Effort},
 		{"--pool", df.rf.Pool}, {"--fallback", df.rf.Fallback}, {"--vault", df.rf.VaultPath},
-		{"--role", df.role}, {"--parent", cmp.Or(df.parent, os.Getenv(DispatchIDEnv))},
+		{"--role", df.role}, {"--agent-type", df.agentType}, {"--agents-dir", df.agentsDir},
+		{"--parent", cmp.Or(df.parent, os.Getenv(DispatchIDEnv))},
 		{"--session", df.session},
 	}
 	for _, p := range pairs {

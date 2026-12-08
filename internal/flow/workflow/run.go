@@ -54,6 +54,8 @@ func WriteInspect(w io.Writer, rep InspectReport) {
 
 type RunOpts struct {
 	Workdir        string
+	AgentsDir      string
+	AgentType      string
 	Concurrency    int
 	MaxIter        int
 	Until          string

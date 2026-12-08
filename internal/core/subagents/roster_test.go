@@ -28,7 +28,14 @@ func TestRosterValidateAndApplyDefaults(t *testing.T) {
 	wrapper := RosterEntry{Name: "gemini", Description: "Wrapper", Model: "haiku", OmitClaudeMd: true}
 	var wb Brief
 	wrapper.ApplyDefaults(&wb)
-	if wb.Route.Agent != route.AgentGemini || wb.Route.Model != "" {
-		t.Fatalf("wrapper ApplyDefaults leaked wrapper model: %+v", wb)
+	if wb.Route.Agent != route.AgentGemini || wb.Route.Model != "" || wb.AgentType != "gemini" {
+		t.Fatalf("wrapper ApplyDefaults = %+v", wb)
+	}
+	roster := Roster{{Name: "Explore", Description: "Scout"}, wrapper}
+	if got, ok := roster.Lookup("explore"); !ok || got.Name != "Explore" {
+		t.Fatalf("Roster.Lookup(explore) = (%+v, %v)", got, ok)
+	}
+	if _, ok := roster.Lookup("missing"); ok {
+		t.Fatal("Roster.Lookup(missing) = true, want false")
 	}
 }

@@ -2,6 +2,7 @@ package exec
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -38,7 +39,8 @@ func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time
 	rec := subagents.Dispatch{
 		Schema: RecordSchema, ID: spec.Trace.Dispatch, Trace: spec.Trace, Time: start,
 		Status: status.DispatchRunning, Route: first, Budget: spec.Budget, Abilities: spec.Abilities,
-		Role: spec.Role, SessionID: spec.SessionID, CWD: spec.Workdir, Live: spec.Live,
+		AgentType: cmp.Or(spec.AgentType, string(first.Agent)),
+		Role:      spec.Role, SessionID: spec.SessionID, CWD: spec.Workdir, Live: spec.Live,
 		Owner: spec.Owner, Detached: envValue(spec.Env, DetachedEnv) == "1", Description: describeTask(spec.Prompt, scrub),
 	}
 	if names := envNames(spec.Env); len(names) > 0 {

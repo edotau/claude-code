@@ -1,6 +1,7 @@
 package tree
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -250,7 +251,7 @@ func (dr drawer) row(n *Node, lead string) row {
 	}
 	out := row{id: d.ID, depth: n.Depth}
 	out.cells[colLead] = cell{{indent, plain}, {lead, ansi.RoleRule}, {glyph(d.Status), markerRole(d.Status)},
-		{" ", plain}, {field(string(d.Route.Agent)), body(ansi.RoleAgent)}}
+		{" ", plain}, {field(cmp.Or(d.AgentType, string(d.Route.Agent))), body(ansi.RoleAgent)}}
 	out.cells[colModel] = text(field(d.Route.DisplayModel()), body(ansi.RoleModel))
 	out.cells[colProvider] = text(field(string(d.Route.Provider))+"·"+field(string(d.Route.Profile)), body(ansi.RoleProvider))
 	out.cells[colTokens] = text(tokensText(d), ansi.RoleMuted)

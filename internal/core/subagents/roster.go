@@ -43,10 +43,30 @@ func (r RosterEntry) Validate() []string {
 	return problems
 }
 
+// Roster is a slice of roster entries with case-insensitive lookup.
+type Roster []RosterEntry
+
+// Lookup returns the first entry matching name case-insensitively.
+func (r Roster) Lookup(name string) (RosterEntry, bool) {
+	want := strings.TrimSpace(name)
+	if want == "" {
+		return RosterEntry{}, false
+	}
+	for _, entry := range r {
+		if strings.EqualFold(strings.TrimSpace(entry.Name), want) {
+			return entry, true
+		}
+	}
+	return RosterEntry{}, false
+}
+
 // ApplyDefaults copies unset typed defaults from the roster entry onto b without overwriting caller-set fields.
 func (r RosterEntry) ApplyDefaults(b *Brief) {
 	if b == nil {
 		return
+	}
+	if b.AgentType == "" && strings.TrimSpace(r.Name) != "" {
+		b.AgentType = strings.TrimSpace(r.Name)
 	}
 	if b.Route.Agent == "" {
 		if ag := route.AgentID(strings.ToLower(strings.TrimSpace(r.Name))); ag.Valid() {

@@ -36,6 +36,7 @@ type Brief struct {
 	Route  route.Overlay  `json:"route,omitzero" yaml:"route"`
 	// Base is the git revision the leaf starts from; its edits are collected as a patch against it.
 	Base          string    `json:"base,omitempty" yaml:"base"`
+	AgentType     string    `json:"agent_type,omitempty" yaml:"agent_type,omitempty"`
 	Role          BriefRole `json:"role,omitempty" yaml:"role"`
 	Goal          string    `json:"goal" yaml:"goal"`
 	Owns          []string  `json:"owns,omitempty" yaml:"owns"`

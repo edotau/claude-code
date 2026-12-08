@@ -45,7 +45,7 @@ func NewVerb(sync verb.Handler, tools ...verb.Verb) verb.Verb {
 }
 
 var agentsValueFlags = []string{
-	"agent", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
+	"agent", "agent-type", "agents-dir", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
 	"ability", "format", "dir", "workdir", "timeout", "role", "brief", "policy", "collector",
 	"role", "brief", "context", "wave", "mode", "policy", "min-success", "provider-slots", "collector",
 	"parent", "session", "vault",
@@ -367,6 +367,8 @@ func (f *abilityFlag) Set(raw string) error {
 type dispatchFlags struct {
 	rf            gateway.ResolveFlags
 	agent         string
+	agentType     string
+	agentsDir     string
 	workdir       string
 	role          string
 	briefs        briefFlag
@@ -393,7 +395,8 @@ type dispatchFlags struct {
 }
 
 const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider P] [--profile P] [--model M]\n" +
-	"       [--runner R] [--tier T] [--effort E] [--pool P] [--fallback M] [--role R]\n" +
+	"       [--runner R] [--tier T] [--effort E] [--pool P] [--fallback M]\n" +
+	"       [--role R] [--agent-type T] [--agents-dir D]\n" +
 	"       [--brief <file|->]... [--wave <a,b>]... [--mode fan-out|tournament|loop]\n" +
 	"       [--max-iter N] [--until EXPR] [--loop-timeout D] [--fanout-timeout D]\n" +
 	"       [--policy fail-fast|collect-all|best-effort] [--min-success N]\n" +
@@ -405,7 +408,9 @@ const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider 
 func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs := flag.NewFlagSet("agents dispatch", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&df.agent, "agent", string(route.AgentClaude), "dispatch agent")
+	fs.StringVar(&df.agent, "agent", "", "dispatch agent (default: claude)")
+	fs.StringVar(&df.agentType, "agent-type", "", "roster agent type label (inherits agents/<type>.md defaults when present)")
+	fs.StringVar(&df.agentsDir, "agents-dir", "", "roster directory of <agent>.md definitions (default: <config>/agents)")
 	fs.StringVar(&df.rf.Provider, "provider", "", "target provider ID")
 	fs.StringVar(&df.rf.Profile, "profile", "", "target profile ID")
 	fs.StringVar(&df.rf.Model, "model", "", "plain model ID or alias")
@@ -592,7 +597,7 @@ func execDispatch(
 	finish := startDispatchStream(ctx, streams.Out, &df, preview)
 	res, runErr := RunDispatch(ctx, reg, DispatchRun{
 		Plan: preview.Plan, abilities: preview.Abilities, Workdir: workdir, Prompt: df.rf.Task,
-		role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
+		agentType: df.agentType, role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
 		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID),
 		timeout: df.timeout, tools: df.tools,
 		retry: preview.Plan.Request.Overlay.Fallback != route.FallbackNone,
