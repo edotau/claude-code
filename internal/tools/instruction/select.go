@@ -200,6 +200,9 @@ func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, 
 		}
 		hit.Section = s
 		hit = scoreHit(hit, paths, triggers[s.ID])
+		if hit.Reason == "lexical" && hit.Score < req.Floor {
+			continue // left out before packing, so it takes no room from a stronger match
+		}
 		if hit.Reason != "" {
 			hits = append(hits, hit)
 		}

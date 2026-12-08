@@ -20,7 +20,9 @@ func NewIndexVerb() verb.Verb {
 	return verb.FromSpec("build and search the section-level instruction index", indexSpec)
 }
 
-var indexValueFlags = []string{"root", "db", "manifest", "format", "path", "command", "max-bytes"}
+var indexValueFlags = []string{
+	"root", "db", "manifest", "format", "path", "command", "max-bytes", "projects", "sessions", "samples",
+}
 
 func indexSpec() verb.Spec {
 	return verb.Spec{
@@ -28,6 +30,7 @@ func indexSpec() verb.Spec {
 		ValueFlags: indexValueFlags,
 		Commands: []verb.Command{
 			{Name: "build", Group: "INDEX", Summary: "parse and index the files the manifest sources name", Run: runIndexBuild},
+			{Name: "replay", Group: "INDEX", Summary: "compare recall trigger policies on recorded prompts; report-only", Run: runIndexReplay},
 			{Name: "search", Group: "INDEX", Summary: "select and rank instruction sections within a byte budget", Run: runIndexSearch},
 			{Name: "templates", Group: "INDEX", Summary: "write or check docs/templates/*.md, rendered from the Go types", Run: runIndexTemplates},
 		},

@@ -43,6 +43,7 @@ type Request struct {
 	Workdir string
 	Budget  *Budget
 	Exclude []SectionID
+	Floor   float64 // a word-match-only hit scoring below it is not selected; 0 keeps every hit
 }
 
 type Hit struct {
