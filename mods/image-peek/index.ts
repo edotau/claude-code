@@ -1,5 +1,5 @@
 // image-peek: while the caret sits on a pasted image's `[Image #N]` marker, show that image beside or above the
-// prompt; the keyboard stays in the prompt.
+// prompt; the keyboard stays in the prompt. A PNG file's path in the box (a dragged file) is previewed the same way.
 //
 // The engine hands a pasted image's bytes only to a `prompt.submit` hook, so a draft's image is read from the
 // clipboard once, on the prompt change that adds its marker; no timer runs. Readers: `osascript` on macOS,
@@ -17,6 +17,8 @@ import {
 } from '../shared/host'
 
 const MARKER = /\[Image #([1-9]\d{0,8})\]/g
+// A dragged file lands as its absolute path: quoted, or bare with escaped spaces after a space or the start.
+const PNG_PATH = /'(\/[^'\n]+\.png)'|"(\/[^"\n]+\.png)"|(?<=^|\s)(\/(?:\\.|[^\s'"\\])+\.png)/gi
 const CACHE_LIMIT = 8
 const MAX_BYTES = 32 * 1024 * 1024
 const STALE_MS = 24 * 60 * 60 * 1000
@@ -27,7 +29,15 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const
 const PNGF_TAG = [0x50, 0x4e, 0x47, 0x66] as const
 
 type Marker = { readonly id: number; readonly start: number; readonly end: number }
-type Shot = { readonly file: string; readonly width: number; readonly height: number; readonly size: number }
+// `owned` is false for a file the person dragged in: it is shown where it lies and never removed.
+type Shot = {
+  readonly file: string
+  readonly width: number
+  readonly height: number
+  readonly size: number
+  readonly owned: boolean
+}
+type Key = number | string
 type Entry = { readonly shot: Shot; readonly why?: undefined } | { readonly why: string; readonly shot?: undefined }
 type Reader = { readonly argv: readonly string[]; readonly isHex: boolean }
 
@@ -36,7 +46,7 @@ type Peek = {
   readonly reader: Reader | undefined
   readonly draws: boolean
   readonly root: string
-  readonly entries: Map<number, Entry>
+  readonly entries: Map<Key, Entry>
   dir: string
   sessionId: string
   highest: number
@@ -51,6 +61,15 @@ export const markersOf = (text: string): readonly Marker[] =>
 // Inside a marker, or just past its bracket, which is where the caret lands after a paste.
 export const markerAt = (box: PromptBox): number | undefined =>
   markersOf(box.text).find(m => box.cursor >= m.start && box.cursor <= m.end)?.id
+
+export const pathAt = (box: PromptBox): string | undefined => {
+  for (const m of box.text.matchAll(PNG_PATH)) {
+    const start = m.index ?? 0
+    if (box.cursor < start || box.cursor > start + m[0].length) continue
+    return m[1] ?? m[2] ?? (m[3] ?? '').replace(/\\(.)/g, '$1')
+  }
+  return undefined
+}
 
 const startsWith = (bytes: Uint8Array, prefix: readonly number[], at = 0): boolean =>
   prefix.every((value, i) => bytes[at + i] === value)
@@ -130,13 +149,13 @@ const sweep = async (host: Host, root: string, own: string): Promise<void> => {
   }
 }
 
-const remember = (peek: Peek, id: number, entry: Entry): void => {
+const remember = (peek: Peek, id: Key, entry: Entry): void => {
   peek.entries.delete(id)
   peek.entries.set(id, entry)
   for (const [old, held] of peek.entries) {
     if (peek.entries.size <= CACHE_LIMIT) break
     peek.entries.delete(old)
-    if (held.shot) void peek.host.files.remove(held.shot.file).catch(() => undefined)
+    if (held.shot?.owned) void peek.host.files.remove(held.shot.file).catch(() => undefined)
   }
 }
 
@@ -150,7 +169,7 @@ const grab = async (peek: Peek, id: number): Promise<Entry> => {
   if (ran.exitCode !== 0 || !size) return { why: 'no PNG on the clipboard' }
   const file = `${peek.dir}/${id}.png`
   await peek.host.files.write(file, png)
-  return { shot: { file, ...size, size: png.length } }
+  return { shot: { file, ...size, size: png.length, owned: true } }
 }
 
 const capture = async (peek: Peek, id: number): Promise<void> => {
@@ -163,21 +182,34 @@ const capture = async (peek: Peek, id: number): Promise<void> => {
   }
 }
 
+// A file in the box is previewed in place: only its header is read, for the pixel size.
+const probe = async (peek: Peek, path: string): Promise<void> => {
+  remember(peek, path, { why: 'reading the file' })
+  const head = ['head', '-c', '32', path]
+  const ran = await peek.host.process.bytes(head, { timeoutMs: READ_TIMEOUT_MS, maxBytes: 64 }).catch(() => undefined)
+  const size = ran?.exitCode === 0 ? pngSize(ran.bytes) : undefined
+  const shot = size && { file: path, ...size, size: 0, owned: false }
+  remember(peek, path, shot ? { shot } : { why: 'not a readable PNG file' })
+}
+
 const sizeText = (bytes: number): string =>
   bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MiB` : `${Math.max(1, Math.round(bytes / 1024))} KiB`
 
-export const pictureOf = (entry: Entry | undefined, id: number, draws: boolean): Picture => {
-  const title = `Image #${id}`
+export const pictureOf = (entry: Entry | undefined, title: string, draws: boolean): Picture => {
   if (!entry) return { title, alt: `[${title}] not captured: pasted before this session`, width: 0, height: 0 }
   if (!entry.shot) return { title, alt: `[${title}] ${entry.why}`, width: 0, height: 0 }
   const { file, width, height, size } = entry.shot
-  const alt = `[${title}] PNG ${width}x${height}, ${sizeText(size)}`
+  const alt = `[${title}] PNG ${width}x${height}${size > 0 ? `, ${sizeText(size)}` : ''}`
   return draws ? { title, alt, file, width, height } : { title, alt, width, height }
 }
 
 const show = (peek: Peek): void => {
   const id = peek.enabled ? markerAt(peek.latest) : undefined
-  const picture = id === undefined ? null : pictureOf(peek.entries.get(id), id, peek.draws)
+  const path = peek.enabled && id === undefined ? pathAt(peek.latest) : undefined
+  if (path !== undefined && !peek.entries.has(path)) void probe(peek, path).then(() => show(peek))
+  const at = id ?? path
+  const title = id !== undefined ? `Image #${id}` : (path?.split('/').pop() ?? '')
+  const picture = at === undefined ? null : pictureOf(peek.entries.get(at), title, peek.draws)
   const key = picture === null ? '' : `${picture.alt}\n${picture.file ?? ''}`
   if (key === peek.shown) return
   peek.shown = key
