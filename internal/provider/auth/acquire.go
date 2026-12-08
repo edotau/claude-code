@@ -3,6 +3,7 @@ package auth
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -302,19 +303,13 @@ func (a *Acquirer) cli(
 	if isBound { // a generic token names no account; it is used, and the account's own failure is shown
 		slog.Warn("auth: account token unavailable, using the provider's generic sources", "error", err)
 	}
-	var names []string
-	for _, name := range []string{profile.SecretName, provider.EnvKey} {
-		if name != "" && !slices.Contains(names, name) {
-			names = append(names, name)
-		}
+	// A profile naming its own secret never falls back to the provider's key: that is another account's credential.
+	name := cmp.Or(profile.SecretName, provider.EnvKey)
+	if value := a.getenv(name); value != "" {
+		token.Value, token.Source = value, SourceEnv
+		return token, nil
 	}
-	for _, name := range names {
-		if value := a.getenv(name); value != "" {
-			token.Value, token.Source = value, SourceEnv
-			return token, nil
-		}
-	}
-	value, found, err := a.vaultFirst(ctx, names...)
+	value, found, err := a.vaultFirst(ctx, name)
 	if err != nil {
 		return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
 	}

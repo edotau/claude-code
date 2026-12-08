@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/flow/pattern"
 	"github.com/edotau/claude-code/internal/flow/workflow"
+	"github.com/edotau/claude-code/internal/observe/telemetry"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
@@ -251,4 +252,57 @@ func TestAsStepEnforcesMaxDepthAndIsConcurrentSafe(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+type noopSpan struct{ ended *int }
+
+func (n noopSpan) SetAttributes(...telemetry.SpanAttr) {}
+func (n noopSpan) SetError(string)                     {}
+func (n noopSpan) End()                                { *n.ended++ }
+
+type countingTracer struct {
+	mu      sync.Mutex
+	started []string
+	ended   int
+}
+
+func (c *countingTracer) Start(ctx context.Context, name string, _ ...telemetry.SpanAttr) (context.Context, telemetry.Span) {
+	c.mu.Lock()
+	c.started = append(c.started, name)
+	c.mu.Unlock()
+	return ctx, noopSpan{ended: &c.ended}
+}
+
+func TestBridgeEventsCapturesNestedAsStepSpans(t *testing.T) {
+	childDoc, childHandlers := workflow.Sequential("child", workflow.Step{
+		Key: "work", ReadOnly: true,
+		Handler: func(context.Context, skilldoc.Stage, workflow.Vars) (any, error) { return "done", nil },
+	})
+	step, err := workflow.AsStep(&workflow.Engine{Builtins: childHandlers}, childDoc, nil, workflow.SubWorkflowOptions[subIn, subOut]{
+		FromReport: func(rep workflow.RunReport) (subOut, error) {
+			return subOut{Summary: rep.Outputs["work"].(string)}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentDoc, parentHandlers := workflow.Sequential("parent", workflow.Step{
+		Key: "call", ReadOnly: true,
+		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			res, runErr := step.Run(ctx, pattern.Brief[subIn]{Input: subIn{Topic: "otel"}})
+			return res.Output.Summary, runErr
+		},
+	})
+	tr := &countingTracer{}
+	onEvent, closeBridge := workflow.BridgeEvents(t.Context(), tr)
+	defer closeBridge()
+
+	eng := &workflow.Engine{Builtins: parentHandlers, OnEvent: onEvent}
+	if rep, err := eng.Run(t.Context(), parentDoc, nil, nil); err != nil || rep.Status != status.WorkPassed {
+		t.Fatalf("parent Run = (%+v, %v)", rep, err)
+	}
+	closeBridge()
+	if len(tr.started) < 2 || tr.ended != len(tr.started) {
+		t.Fatalf("spans started=%v ended=%d, want >=2 and all ended", tr.started, tr.ended)
+	}
 }

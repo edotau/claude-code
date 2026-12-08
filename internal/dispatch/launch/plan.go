@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -32,6 +33,7 @@ func (t Target) Routed() bool { return t.Route.Provider != "" }
 type Access struct {
 	BaseURL string
 	Token   string // secret: a cct_ session token or the upstream credential; never printed
+	SignIn  bool   // the route is the vendor CLI's own sign-in; Token is its stored headless token, or empty
 }
 
 // Plan is the exec input; Env carries values and must never be printed, Set and Unset carry names only.
@@ -132,7 +134,7 @@ func Resolve(ctx context.Context, r route.Resolved, src Sources) (Access, error)
 	if err != nil {
 		return Access{}, fmt.Errorf("launch: %w", err)
 	}
-	return Access{BaseURL: base, Token: tok.Value}, nil
+	return Access{BaseURL: base, Token: tok.Value, SignIn: prof.Auth == reach.AuthCLI}, nil
 }
 
 // mintAccess binds the token to this process; exec keeps the pid and start time, so the vendor CLI inherits it.

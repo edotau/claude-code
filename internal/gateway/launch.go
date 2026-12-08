@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
@@ -518,8 +519,8 @@ func ensureProxy(ctx context.Context) (string, error) {
 
 // printLaunchDryRun shows the label, argv and env names; it mints nothing and starts nothing.
 func printLaunchDryRun(ctx context.Context, streams verb.IO, t launch.Target, lookErr error, vaultPath string) int {
-	path, base := dryRunPath(ctx, t.Route, vaultPath)
-	plan, err := launch.Build(t, launch.Access{BaseURL: base}, os.Environ())
+	path, access := dryRunPath(ctx, t.Route, vaultPath)
+	plan, err := launch.Build(t, access, os.Environ())
 	if err != nil {
 		return verb.FailRuntime(streams, "launch", err)
 	}
@@ -537,26 +538,31 @@ func printLaunchDryRun(ctx context.Context, streams verb.IO, t launch.Target, lo
 	return verb.ExitOK
 }
 
-// dryRunPath describes how the child reaches its model and the base URL it would get, without minting or starting.
-func dryRunPath(ctx context.Context, r route.Resolved, vaultPath string) (text, base string) {
+// dryRunPath describes how the child reaches its model and the access it would get, without minting or starting.
+func dryRunPath(ctx context.Context, r route.Resolved, vaultPath string) (string, launch.Access) {
 	switch {
 	case r.Provider == "":
-		return "own login (no route env)", ""
+		return "own login (no route env)", launch.Access{}
 	case !r.ViaProxy:
+		var a launch.Access
 		if reg, err := launchRegistry(ctx, vaultPath); err == nil {
 			if prov, prof, ok := reg.Profile(r.Provider, r.Profile); ok {
-				base, _ = registry.Endpoint(r, prov, prof) // an unusable base shows as empty; launch reports the error
+				a.BaseURL, _ = registry.Endpoint(r, prov, prof) // an unusable base shows as empty; launch reports the error
+				a.SignIn = prof.Auth == reach.AuthCLI
 			}
 		}
-		return fmt.Sprintf("direct %s (%s; credential acquired at launch)", base, r.Exposure), base
+		if a.SignIn {
+			return "the CLI's own sign-in (CLAUDE_CODE_OAUTH_TOKEN is set at launch when the vault holds it)", a
+		}
+		return fmt.Sprintf("direct %s (%s; credential acquired at launch)", a.BaseURL, r.Exposure), a
 	}
 	st, err := proxyController{}.lifecycle().Status(ctx)
 	if err == nil && st.Healthy && st.Health != nil {
-		base = launch.ProxyBase(st.Health.Addr, r.Profile)
-		return "proxy " + base + " (running; token minted at launch)", base
+		base := launch.ProxyBase(st.Health.Addr, r.Profile)
+		return "proxy " + base + " (running; token minted at launch)", launch.Access{BaseURL: base}
 	}
-	base = launch.ProxyBase(DefaultProxyAddr, r.Profile)
-	return "proxy " + base + " (not running; started at launch)", base
+	base := launch.ProxyBase(DefaultProxyAddr, r.Profile)
+	return "proxy " + base + " (not running; started at launch)", launch.Access{BaseURL: base}
 }
 
 func namesOrDash(names []string) string {

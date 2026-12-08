@@ -48,8 +48,17 @@ type ProfileSpec struct {
 	ClientSecretName string           `json:"client_secret_name,omitempty"`
 	WorkspaceHost    string           `json:"workspace_host,omitempty"`
 	Account          string           `json:"account,omitempty"`
-	Disabled         bool             `json:"disabled,omitempty"`
-	Options          map[string]any   `json:"options,omitempty"`
+	// Agents and Runners name who is routed here unasked; empty means any. A request naming the profile lifts both.
+	Agents   []route.AgentID `json:"agents,omitempty"`
+	Runners  []route.Runner  `json:"runners,omitempty"`
+	Disabled bool            `json:"disabled,omitempty"`
+	Options  map[string]any  `json:"options,omitempty"`
+}
+
+// Takes reports whether a request that did not name this profile may be routed to it for agent on runner.
+func (p ProfileSpec) Takes(agent route.AgentID, runner route.Runner) bool {
+	return (len(p.Agents) == 0 || slices.Contains(p.Agents, agent)) &&
+		(len(p.Runners) == 0 || slices.Contains(p.Runners, runner))
 }
 
 // Login is the credential key of this profile.
@@ -57,6 +66,7 @@ func (p ProfileSpec) Login() route.LoginID { return p.Provider.Login(p.ID) }
 
 // Clone returns a copy that shares no map or slice with the receiver.
 func (p ProfileSpec) Clone() ProfileSpec {
+	p.Agents, p.Runners = slices.Clone(p.Agents), slices.Clone(p.Runners)
 	p.Options = cloneOptions(p.Options)
 	return p
 }

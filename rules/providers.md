@@ -26,6 +26,14 @@ How a model request becomes an ordered list of routes. Credentials, exposure lab
   row by provider id and merges profiles by id; set `disabled: true` to drop a default profile. Profiles inherit the
   provider's `base_url`, `auth` and `billing` when theirs are empty.
 - **Secret fields hold vault names, never values.** Default name: `<PROVIDER>[_<PROFILE>]_<SUFFIX>` (`SecretName`).
+- **Audience:** a profile's `agents` and `runners` lists (`ProfileSpec.Takes`) name who is routed to it unasked; an
+  empty list means any. A request that names the profile (`--profile`) reaches it for every agent and runner.
+- **Anthropic profiles:** `ultra` is the Claude CLI's subscription sign-in (`auth: cli`, `billing: subscription`,
+  `agents: [claude]`, `runners: [cli]`); `api` is the Messages API key (`ANTHROPIC_API_KEY`, `agents: [opencode]`).
+  A `claude` request with no profile, a model widened off Databricks (`claude-fable-5-2`) included, resolves to
+  `anthropic·ultra`; `claude` reaches the API key only as `--profile api`. Through the proxy the `ultra` hop is
+  signed with the vault's `CLAUDE_CODE_OAUTH_TOKEN` as a bearer token plus the `oauth-2025-04-20` beta
+  (`upstream.addBeta`); a direct launch sets that token for the CLI, or leaves the CLI's own login when none is stored.
 - **Reports, not refusals:** unknown wire, surface, auth or billing values still load and appear in `Issues()`;
   `Drift()` marks each overlay row `added`, `changed` (with fields) or `redundant`.
 

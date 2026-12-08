@@ -3,14 +3,26 @@
   "providers": {
     "anthropic": {
       "id": "anthropic",
-      "name": "Anthropic Messages API, API key",
+      "name": "Anthropic: the Claude CLI's subscription sign-in (ultra) and the Messages API key (api)",
       "wire": "anthropic",
       "surface": "direct",
       "base_url": "https://api.anthropic.com",
       "auth": "key",
       "env_key": "ANTHROPIC_API_KEY",
       "billing": "api",
-      "options": {"header": "x-api-key", "agents": ["claude", "opencode"], "runners": ["cli", "pi"]}
+      "options": {"header": "x-api-key", "agents": ["claude", "opencode"], "runners": ["cli", "pi"]},
+      "profiles": {
+        "ultra": {
+          "id": "ultra",
+          "auth": "cli",
+          "billing": "subscription",
+          "secret_name": "CLAUDE_CODE_OAUTH_TOKEN",
+          "agents": ["claude"],
+          "runners": ["cli"],
+          "options": {"header": "bearer"}
+        },
+        "api": {"id": "api", "agents": ["opencode"]}
+      }
     },
     "openai": {
       "id": "openai",

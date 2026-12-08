@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,7 +30,8 @@ type wiring struct {
 func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	if !t.Routed() {
 		// A shell left over from a routed session must not steer an own-login launch onto that route.
-		w := wiring{flags: ownLoginFlags(t.Agent, t.Model), unset: routeEnv[t.Agent]}
+		unset := append(slices.Clone(routeEnv[t.Agent]), servingEnv[t.Agent]...)
+		w := wiring{flags: ownLoginFlags(t.Agent, t.Model), unset: unset}
 		if t.Agent == route.AgentOpencode {
 			return appendOpencodeTheme(w, parent)
 		}
@@ -75,17 +77,33 @@ var routeEnv = map[route.AgentID][]string{
 	route.AgentOpencode: {"OPENCODE_CONFIG_CONTENT", "OPENCODE_API_KEY"},
 }
 
+// servingEnv are the names only a Databricks launch sets; any other launch drops what a parent session left.
+var servingEnv = map[route.AgentID][]string{
+	route.AgentClaude: {"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
+		"ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"},
+}
+
 // claudeWiring sends x-api-key only to Anthropic's own API; the proxy and Databricks serving take a bearer token.
 func claudeWiring(r route.Resolved, a Access) wiring {
 	base := strings.TrimRight(a.BaseURL, "/")
 	w := wiring{flags: []string{"--model", string(r.Model)}}
-	if r.ViaProxy || r.Provider != route.ProviderAnthropic {
-		w.vars = append([]envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}, databricksAliases(r)...)
-		w.unset = []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"}
-		return w
+	if r.Provider != route.ProviderDatabricks {
+		w.unset = slices.Clone(servingEnv[route.AgentClaude])
 	}
-	w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_API_KEY", a.Token}}
-	w.unset = []string{"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"}
+	switch {
+	case r.ViaProxy || r.Provider != route.ProviderAnthropic:
+		w.vars = append([]envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}, databricksAliases(r)...)
+		w.unset = append(w.unset, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
+	case a.SignIn:
+		// The CLI's own sign-in: its stored headless token when there is one, else the login it already holds.
+		w.unset = append(w.unset, routeEnv[route.AgentClaude]...)
+		if a.Token != "" {
+			w.vars = []envVar{{"CLAUDE_CODE_OAUTH_TOKEN", a.Token}}
+		}
+	default:
+		w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_API_KEY", a.Token}}
+		w.unset = append(w.unset, "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+	}
 	return w
 }
 

@@ -396,10 +396,11 @@ type inventoryFilter struct {
 	agent    route.AgentID
 	provider route.ProviderID
 	profile  route.ProfileID
+	asked    route.ProfileID // the profile the request names; it is reachable past its own agents and runners lists
 }
 
 func inventoryFilterFor(agent string, rf ResolveFlags) inventoryFilter {
-	var f inventoryFilter
+	f := inventoryFilter{asked: route.ProfileID(rf.Profile)}
 	if rf.Fallback == "agents" || rf.Fallback == "all" {
 		return f
 	}
@@ -477,7 +478,7 @@ func appendProviderCells(
 			if filter.agent != "" && agent != filter.agent {
 				continue
 			}
-			cells = appendAgentCells(cells, spec, prof, login, agent, byWire, cat, requireServed)
+			cells = appendAgentCells(cells, spec, prof, login, agent, byWire, cat, requireServed, filter.asked == prof.ID)
 		}
 	}
 	return cells
@@ -485,9 +486,12 @@ func appendProviderCells(
 
 func appendAgentCells(
 	cells []inventory.CellSpec, spec registry.ProviderSpec, prof registry.ProfileSpec,
-	login route.LoginID, agent route.AgentID, byWire []wireGroup, cat *models.Catalog, requireServed bool,
+	login route.LoginID, agent route.AgentID, byWire []wireGroup, cat *models.Catalog, requireServed, asked bool,
 ) []inventory.CellSpec {
 	for _, runner := range runnersFor(agent, spec.ID) {
+		if !asked && !prof.Takes(agent, runner) {
+			continue
+		}
 		for _, wg := range byWire {
 			eligible := filterModelsForAgent(agent, runner, wg.models, cat)
 			if len(eligible) == 0 {

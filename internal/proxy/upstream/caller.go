@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -116,6 +117,9 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	if provider.ID == route.ProviderDatabricks {
 		dropRejectedBetas(hreq.Header)
 	}
+	if provider.ID == route.ProviderAnthropic && profile.Auth == reach.AuthCLI {
+		addBeta(hreq.Header, oauthBeta)
+	}
 	for name, value := range provider.Headers {
 		hreq.Header.Set(name, value)
 	}
@@ -192,6 +196,22 @@ func dropRejectedBetas(h http.Header) {
 	if len(kept) > 0 {
 		h.Set("anthropic-beta", strings.Join(kept, ","))
 	}
+}
+
+// oauthBeta is the anthropic-beta value Anthropic requires beside a Claude sign-in (OAuth) bearer token.
+const oauthBeta = "oauth-2025-04-20"
+
+// addBeta keeps the client's betas and sends them with beta on one header line.
+func addBeta(h http.Header, beta string) {
+	kept := []string{beta}
+	for _, v := range h.Values("anthropic-beta") {
+		for b := range strings.SplitSeq(v, ",") {
+			if b = strings.TrimSpace(b); b != "" && b != beta {
+				kept = append(kept, b)
+			}
+		}
+	}
+	h.Set("anthropic-beta", strings.Join(kept, ","))
 }
 
 func copyForwardable(dst, src http.Header) {
