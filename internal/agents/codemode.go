@@ -23,6 +23,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	graphserve "github.com/edotau/claude-code/internal/tools/codegraph/serve"
+	toolmcp "github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/tools/shellwrap"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -33,7 +34,7 @@ const (
 	codemodeMCPVersion = "1.0.0"
 	agentsCodemodeLn   = "claude-code agents codemode [on|off|only|status] [--format text|json]\n" +
 		"       claude-code agents codemode --exec < request.json\n" +
-		"       claude-code agents codemode --mcp [--servers a,b]\n" +
+		"       claude-code agents codemode --mcp [--servers a,b] [--cache D]\n" +
 		"       claude-code agents codemode --call <server>.<tool> ['{\"k\":\"v\"}']\n" +
 		"       claude-code agents codemode --store <key> <json> | --load <key>"
 )
@@ -276,7 +277,7 @@ func readOnlyToolAnn(title string) *mcp.ToolAnnotations {
 // newCodemodeMCPServer exposes run_script and progressive MCP discovery/bridging over stdio for any agent.
 func newCodemodeMCPServer(hub *codemodeHub) *mcp.Server {
 	if hub == nil {
-		hub = newCodemodeHub(nil, nil)
+		hub = newCodemodeHub(nil, nil, toolmcp.ManagerConfig{})
 	}
 	s := mcp.NewServer(&mcp.Implementation{Name: codemodeMCPName, Version: codemodeMCPVersion}, nil)
 	registerCodemodeRunTool(s, hub)
@@ -364,7 +365,7 @@ func formatToolList(res mcpToolListResult) string {
 }
 
 // runCodemodeMCP serves the Meta-MCP codemode server over stdio until stdin drains or ctx ends.
-func runCodemodeMCP(ctx context.Context, serversCSV string, streams verb.IO) int {
+func runCodemodeMCP(ctx context.Context, serversCSV string, cfg toolmcp.ManagerConfig, streams verb.IO) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cwd, _ := os.Getwd()
@@ -372,7 +373,7 @@ func runCodemodeMCP(ctx context.Context, serversCSV string, streams verb.IO) int
 	if strings.TrimSpace(serversCSV) != "" {
 		only = strings.Split(serversCSV, ",")
 	}
-	hub := newCodemodeHub(loadCodemodeServers(ctx, cwd, only), nil)
+	hub := newCodemodeHub(loadCodemodeServers(ctx, cwd, only), nil, cfg)
 	defer func() { _ = hub.Close() }()
 	err := newCodemodeMCPServer(hub).Run(ctx, graphserve.DrainTransport(ctx, streams.In, streams.Out))
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
@@ -451,6 +452,7 @@ func runAgentsCodemode(ctx context.Context, args []string, streams verb.IO) int 
 	exec := fs.Bool("exec", false, "run one script request from stdin and print its result as JSON")
 	serveMCP := fs.Bool("mcp", false, "serve Meta-MCP codemode (run_script + tool discovery) over stdio")
 	servers := fs.String("servers", "", "comma-separated upstream MCP server names to bridge in --mcp mode")
+	cache := fs.Duration("cache", 0, "keep read-only upstream tool results this long in --mcp mode (0 = off)")
 	callTarget := fs.String("call", "", "call <server>.<tool> through the active CODEMODE_RPC_URL bridge")
 	storeKey := fs.String("store", "", "store a JSON value in the active codemode session KV")
 	loadKey := fs.String("load", "", "load a JSON value from the active codemode session KV")
@@ -465,7 +467,7 @@ func runAgentsCodemode(ctx context.Context, args []string, streams verb.IO) int 
 		return runCodemodeKV(ctx, *storeKey, *loadKey, pos, streams)
 	}
 	if *serveMCP || (len(pos) == 1 && pos[0] == "mcp") {
-		return runCodemodeMCP(ctx, *servers, streams)
+		return runCodemodeMCP(ctx, *servers, toolmcp.ManagerConfig{CacheTTL: *cache}, streams)
 	}
 	if *exec || (len(pos) == 1 && pos[0] == "exec") { // the word is the pre-flag spelling
 		return runCodemodeExec(ctx, streams)

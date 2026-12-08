@@ -15,8 +15,6 @@ import (
 	"sync"
 	"time"
 
-	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/gateway"
@@ -24,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/mcp"
+	"github.com/edotau/claude-code/internal/tools/toolset"
 )
 
 const (
@@ -35,8 +34,6 @@ const (
 	codemodeRPCBodyCap  = 4 << 20   // 4 MiB max HTTP RPC body
 	codemodeDefaultLim  = 10
 )
-
-type mcpConnectFunc func(context.Context, mcp.ServerConfig) (*sdkmcp.ClientSession, error)
 
 // codemodeToolSummary is one compact row returned by list_tools and search_tools.
 type codemodeToolSummary struct {
@@ -63,15 +60,14 @@ type cachedTool struct {
 }
 
 type upstreamConn struct {
-	session *sdkmcp.ClientSession
 	tools   map[string]capability.FunctionTool
 	cached  []cachedTool
+	results *toolset.Registry // set when the manager caches: read-only results are kept for its TTL
 }
 
 // codemodeHub lazily connects upstream MCP servers, serves a loopback RPC bridge, and keeps session KV state.
 type codemodeHub struct {
-	connect mcpConnectFunc
-	configs map[string]mcp.ServerConfig
+	mgr *mcp.Manager
 
 	mu        sync.Mutex
 	conns     map[string]*upstreamConn
@@ -83,10 +79,7 @@ type codemodeHub struct {
 	helperDir string
 }
 
-func newCodemodeHub(cfgs map[string]mcp.ServerConfig, connect mcpConnectFunc) *codemodeHub {
-	if connect == nil {
-		connect = mcp.Connect
-	}
+func newCodemodeHub(cfgs map[string]mcp.ServerConfig, connect mcp.ConnectFunc, cfg mcp.ManagerConfig) *codemodeHub {
 	clean := map[string]mcp.ServerConfig{}
 	for name, cfg := range cfgs {
 		short := strings.TrimPrefix(strings.TrimSpace(name), "mcp:")
@@ -101,7 +94,8 @@ func newCodemodeHub(cfgs map[string]mcp.ServerConfig, connect mcpConnectFunc) *c
 		}
 		clean[short] = cfg
 	}
-	return &codemodeHub{connect: connect, configs: clean, conns: map[string]*upstreamConn{}, kv: map[string]json.RawMessage{}}
+	mgr := mcp.NewManager(clean, connect, cfg)
+	return &codemodeHub{mgr: mgr, conns: map[string]*upstreamConn{}, kv: map[string]json.RawMessage{}}
 }
 
 // loadCodemodeServers collects configured MCP servers from capabilities and .mcp.json files, skipping codemode itself.
@@ -147,7 +141,6 @@ func isSelfCodemodeServer(name string, cfg mcp.ServerConfig) bool {
 func (h *codemodeHub) Close() error {
 	h.mu.Lock()
 	srv, helperDir := h.rpcSrv, h.helperDir
-	conns := h.conns
 	h.rpcSrv, h.helperDir, h.conns = nil, "", map[string]*upstreamConn{}
 	h.mu.Unlock()
 	var errs []error
@@ -159,70 +152,50 @@ func (h *codemodeHub) Close() error {
 	if helperDir != "" {
 		errs = append(errs, os.RemoveAll(helperDir))
 	}
-	for _, c := range conns {
-		if c.session != nil {
-			errs = append(errs, c.session.Close())
-		}
-	}
+	errs = append(errs, h.mgr.Close())
 	return errors.Join(errs...)
 }
 
 func (h *codemodeHub) serverNames(filter string) []string {
 	if f := strings.TrimPrefix(strings.TrimSpace(filter), "mcp:"); f != "" {
-		if _, ok := h.configs[f]; ok {
+		if h.mgr.Has(f) {
 			return []string{f}
 		}
 		return nil
 	}
-	names := make([]string, 0, len(h.configs))
-	for name := range h.configs {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
+	return h.mgr.Names()
 }
 
-// ensureServer lazily opens and caches one upstream MCP session and its discovered tools.
+// ensureServer returns one upstream server's tool index, built when the manager first connects it.
 func (h *codemodeHub) ensureServer(ctx context.Context, name string) (*upstreamConn, error) {
 	name = strings.TrimPrefix(strings.TrimSpace(name), "mcp:")
 	h.mu.Lock()
-	if c, ok := h.conns[name]; ok {
-		h.mu.Unlock()
+	c, ok := h.conns[name]
+	h.mu.Unlock()
+	if ok {
 		return c, nil
 	}
-	cfg, ok := h.configs[name]
-	h.mu.Unlock()
-	if !ok {
-		return nil, fmt.Errorf("unknown upstream mcp server %q", name)
-	}
-	connCtx, cancel := context.WithTimeout(ctx, cfg.EffectiveTimeout())
-	defer cancel()
-	sess, err := h.connect(connCtx, cfg)
+	srv, err := h.mgr.Server(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	tools, err := mcp.DiscoverTools(connCtx, sess)
-	if err != nil {
-		_ = sess.Close()
-		return nil, err
-	}
-	c := buildUpstreamConn(name, sess, tools)
+	c = buildUpstreamConn(name, srv.Tools, h.mgr.Config())
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	if existing, ok := h.conns[name]; ok {
-		h.mu.Unlock()
-		_ = sess.Close()
 		return existing, nil
 	}
 	h.conns[name] = c
-	h.mu.Unlock()
 	return c, nil
 }
 
-func buildUpstreamConn(server string, sess *sdkmcp.ClientSession, tools []capability.FunctionTool) *upstreamConn {
+func buildUpstreamConn(server string, tools []capability.FunctionTool, cfg mcp.ManagerConfig) *upstreamConn {
 	c := &upstreamConn{
-		session: sess,
-		tools:   make(map[string]capability.FunctionTool, len(tools)),
-		cached:  make([]cachedTool, 0, len(tools)),
+		tools:  make(map[string]capability.FunctionTool, len(tools)),
+		cached: make([]cachedTool, 0, len(tools)),
+	}
+	if cfg.CacheTTL > 0 {
+		c.results = toolset.NewRegistry(toolset.WithToolCaching(cfg.CacheTTL, cfg.CacheEntries), toolset.WithTools(tools...))
 	}
 	lowerSrv := strings.ToLower(server)
 	for _, t := range tools {
@@ -412,6 +385,9 @@ func (h *codemodeHub) callTool(ctx context.Context, server, tool string, args ma
 	fn, ok := c.tools[strings.TrimSpace(tool)]
 	if !ok {
 		return nil, fmt.Errorf("tool %q not found on server %q", tool, server)
+	}
+	if c.results != nil {
+		return c.results.CallTool(ctx, fn.Name(), args)
 	}
 	return fn.Call(ctx, args)
 }

@@ -27,7 +27,8 @@ func (b benchFuncTool) Call(_ context.Context, args map[string]any) (map[string]
 }
 
 func newBenchHub(nTools int) *codemodeHub {
-	hub := newCodemodeHub(nil, nil)
+	cfgs := map[string]toolmcp.ServerConfig{"graph": {Name: "graph", Command: "stub"}}
+	hub := newCodemodeHub(cfgs, nil, toolmcp.ManagerConfig{})
 	tools := make([]capability.FunctionTool, 0, nTools)
 	for i := range nTools {
 		name := fmt.Sprintf("tool_op_%03d", i)
@@ -38,8 +39,7 @@ func newBenchHub(nTools int) *codemodeHub {
 		}
 		tools = append(tools, benchFuncTool{spec: capability.ToolSpec{Name: name, Description: desc, Access: capability.AccessRead}})
 	}
-	hub.configs["graph"] = toolmcp.ServerConfig{Name: "graph", Command: "stub"}
-	hub.conns["graph"] = buildUpstreamConn("graph", nil, tools)
+	hub.conns["graph"] = buildUpstreamConn("graph", tools, toolmcp.ManagerConfig{})
 	return hub
 }
 

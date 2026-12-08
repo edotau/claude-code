@@ -12,10 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/tools/toolset"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
-	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
-
-type mcpConnectFunc func(context.Context, mcp.ServerConfig) (*sdkmcp.ClientSession, error)
 
 func RequestedMCPServers(doc *skilldoc.Doc) []string {
 	if doc == nil {
@@ -72,63 +69,51 @@ func LoadMCPJSONServers(file string, dst map[string]mcp.ServerConfig) {
 	}
 }
 
-type mountedMCPServer struct {
-	session *sdkmcp.ClientSession
-	tools   []capability.FunctionTool
-}
-
-func connectAndDiscoverMCP(ctx context.Context, cfg mcp.ServerConfig, connect mcpConnectFunc) mountedMCPServer {
-	if ctx.Err() != nil {
-		return mountedMCPServer{}
+// connectMCPServers connects every named server at once; one that fails or has no tools is left out.
+func connectMCPServers(ctx context.Context, mgr *mcp.Manager, names []string) []*mcp.Server {
+	one := func(name string) *mcp.Server {
+		s, err := mgr.Server(ctx, name)
+		if err != nil || len(s.Tools) == 0 {
+			return nil
+		}
+		return s
 	}
-	connCtx, cancel := context.WithTimeout(ctx, cfg.EffectiveTimeout())
-	sess, err := connect(connCtx, cfg)
-	cancel()
-	if err != nil || sess == nil {
-		return mountedMCPServer{}
+	if len(names) == 1 {
+		return []*mcp.Server{one(names[0])}
 	}
-	discCtx, discCancel := context.WithTimeout(ctx, cfg.EffectiveTimeout())
-	tools, err := mcp.DiscoverTools(discCtx, sess)
-	discCancel()
-	if err != nil || len(tools) == 0 {
-		_ = sess.Close()
-		return mountedMCPServer{}
-	}
-	return mountedMCPServer{session: sess, tools: tools}
+	servers, _ := parallel.Map(context.WithoutCancel(ctx), len(names), names,
+		func(_ context.Context, name string) (*mcp.Server, error) { return one(name), nil })
+	return servers
 }
 
 func MountMCPServers(
-	ctx context.Context, cfgs []mcp.ServerConfig, base capability.ToolInvoker, connect mcpConnectFunc,
+	ctx context.Context, cfgs []mcp.ServerConfig, base capability.ToolInvoker, connect mcp.ConnectFunc,
 ) (capability.ToolInvoker, func()) {
-	var mounted []mountedMCPServer
-	if len(cfgs) == 1 {
-		mounted = []mountedMCPServer{connectAndDiscoverMCP(ctx, cfgs[0], connect)}
-	} else {
-		mounted, _ = parallel.Map(context.WithoutCancel(ctx), len(cfgs), cfgs,
-			func(_ context.Context, cfg mcp.ServerConfig) (mountedMCPServer, error) {
-				return connectAndDiscoverMCP(ctx, cfg, connect), nil
-			})
+	byName := make(map[string]mcp.ServerConfig, len(cfgs))
+	names := make([]string, 0, len(cfgs))
+	for _, cfg := range cfgs {
+		if _, dup := byName[cfg.Name]; !dup {
+			names = append(names, cfg.Name)
+		}
+		byName[cfg.Name] = cfg
 	}
+	mgr := mcp.NewManager(byName, connect, mcp.ManagerConfig{})
+	closeAll := func() { _ = mgr.Close() }
 	mcpReg := toolset.NewRegistry(
 		toolset.WithTimeout(SharedToolTimeout),
 		toolset.WithMaxConcurrentTools(SharedToolMaxConc),
 	)
-	var sessions []*sdkmcp.ClientSession
-	for _, m := range mounted {
-		if m.session == nil {
+	mounted := 0
+	for _, s := range connectMCPServers(ctx, mgr, names) {
+		if s == nil {
 			continue
 		}
-		for _, tool := range m.tools {
+		for _, tool := range s.Tools {
 			_ = mcpReg.Register(tool)
 		}
-		sessions = append(sessions, m.session)
+		mounted++
 	}
-	closeAll := func() {
-		for _, s := range sessions {
-			_ = s.Close()
-		}
-	}
-	if len(sessions) == 0 {
+	if mounted == 0 {
 		return base, closeAll
 	}
 	return chainedToolInvoker{primary: mcpReg, fallback: base}, closeAll

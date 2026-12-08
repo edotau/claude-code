@@ -74,7 +74,7 @@ func TestCodemodeScriptAutoFormatsAndLintsEdits(t *testing.T) {
 	}
 }
 
-func startUpstreamDemoMCP(t *testing.T, ctx context.Context) mcpConnectFunc {
+func startUpstreamDemoMCP(t *testing.T, ctx context.Context) toolmcp.ConnectFunc {
 	t.Helper()
 	type addIn struct {
 		A int `json:"a" jsonschema:"first addend"`
@@ -126,7 +126,7 @@ func TestCodemodeMetaMCPBridgeAndDiscovery(t *testing.T) {
 		"mcp:demo":     {Name: "mcp:demo", Command: "demo-bin"},
 		"mcp:codemode": {Name: "mcp:codemode", Command: "claude-code", Args: []string{"agents", "codemode", "--mcp"}},
 	}
-	hub := newCodemodeHub(cfgs, startUpstreamDemoMCP(t, ctx))
+	hub := newCodemodeHub(cfgs, startUpstreamDemoMCP(t, ctx), toolmcp.ManagerConfig{})
 	defer func() { _ = hub.Close() }()
 	if names := hub.serverNames(""); !slices.Equal(names, []string{"demo"}) {
 		t.Fatalf("serverNames = %v, want [demo] (self codemode must be filtered)", names)
@@ -160,7 +160,7 @@ func TestCodemodeMetaMCPBridgeAndDiscovery(t *testing.T) {
 	}
 	_ = resp.Body.Close()
 	var out, errBuf bytes.Buffer
-	if code := runCodemodeMCP(ctx, "none", verb.IO{In: strings.NewReader(""), Out: &out, Err: &errBuf}); code != verb.ExitOK {
+	if code := runCodemodeMCP(ctx, "none", toolmcp.ManagerConfig{}, verb.IO{In: strings.NewReader(""), Out: &out, Err: &errBuf}); code != verb.ExitOK {
 		t.Fatalf("runCodemodeMCP(EOF) = %d (stderr=%q), want 0", code, errBuf.String())
 	}
 }
