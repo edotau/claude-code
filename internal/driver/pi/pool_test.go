@@ -2,9 +2,13 @@ package pi
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/logx"
 )
 
 func TestNormalizeEndpointPreventsDoubledSegments(t *testing.T) {
@@ -40,5 +44,31 @@ func TestNormalizeEndpointPreventsDoubledSegments(t *testing.T) {
 	}
 	if got := doc["providers"][PoolProviderName(route.WireResponses, "prod")]["baseUrl"]; got != "http://127.0.0.1:18765/p/prod/v1" {
 		t.Fatalf("responses pool baseUrl = %v, want /v1 without /responses", got)
+	}
+}
+
+func TestPoolOptionsIdleTrimMaxLevelAndHeaders(t *testing.T) {
+	if !slices.Contains(piLevels, "max") {
+		t.Fatalf("piLevels missing max: %v", piLevels)
+	}
+	p := NewPool("/bin/pi", "", "", nil, 8, PoolOptions{
+		WarmFloor: 2,
+		IdleTTL:   5 * time.Minute,
+		Logger:    logx.Discard(),
+	})
+	now := time.Now()
+	p.idle = []*worker{
+		{lastUsed: now.Add(-10 * time.Minute)},
+		{lastUsed: now.Add(-10 * time.Minute)},
+		{lastUsed: now.Add(-1 * time.Minute)},
+	}
+	dropped := p.takeExpiredIdleLocked(now)
+	if len(dropped) != 1 || len(p.idle) != 2 {
+		t.Fatalf("idle trim = (dropped=%d, kept=%d), want (1, 2)", len(dropped), len(p.idle))
+	}
+
+	prompt, err := poolSetupPrompt(PoolRequest{Dispatch: "20261208T150000.000-claude", AgentType: "copilot", Try: 1})
+	if err != nil || !strings.Contains(prompt, `"X-Harness-Agent-Type":"copilot"`) {
+		t.Fatalf("poolSetupPrompt = (%q, %v), want X-Harness-Agent-Type", prompt, err)
 	}
 }

@@ -85,3 +85,29 @@ func TestLoadJSONRejectsInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestTableAgentPoolsRoundTrip(t *testing.T) {
+	raw := []byte(`{
+		"schema": 1,
+		"agent_pools": {
+			"default": "opencode-pi",
+			"profiles": {
+				"opencode-pi": {
+					"middle": {"agent_type": "opencode", "route": {"agent": "opencode", "runner": "serve"}, "warm_workers": 2, "max_workers": 4},
+					"leaf": {"agent_type": "claude", "route": {"runner": "pi"}, "warm_workers": 2, "max_workers": 12}
+				}
+			}
+		}
+	}`)
+	tbl, err := LoadJSON(raw)
+	if err != nil {
+		t.Fatalf("LoadJSON: %v", err)
+	}
+	topo, ok := tbl.PoolTopology("")
+	if !ok || topo.Middle.AgentType != "opencode" || topo.Leaf.MaxWorkers != 12 {
+		t.Fatalf("PoolTopology = (%+v, %v)", topo, ok)
+	}
+	if _, err := LoadJSON([]byte(`{"schema":1,"agent_pools":{"default":"missing","profiles":{}}}`)); err == nil {
+		t.Fatal("expected error for missing default pool profile")
+	}
+}

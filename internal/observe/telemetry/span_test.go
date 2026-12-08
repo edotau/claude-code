@@ -48,8 +48,8 @@ func TestSpanBridgeHierarchyAndClose(t *testing.T) {
 	tr := &memTracer{}
 	b := NewSpanBridge(t.Context(), tr)
 
-	b.Handle(StageEvent{Kind: "stage_start", Workflow: "parent", Stage: "outer", Depth: 0})
-	b.Handle(StageEvent{Kind: "stage_start", Workflow: "child", Stage: "inner", Path: []string{"outer", "child"}, Depth: 1, Model: "sonnet"})
+	b.Handle(StageEvent{Kind: "stage_start", Workflow: "parent", Stage: "outer", AgentType: "opencode", Runner: "serve", Depth: 0})
+	b.Handle(StageEvent{Kind: "stage_start", Workflow: "child", Stage: "inner", Path: []string{"outer", "child"}, Depth: 1, AgentType: "claude", Runner: "pi", Model: "sonnet"})
 	b.Handle(StageEvent{Kind: "tool_call", Workflow: "child", Stage: "inner", Path: []string{"outer", "child"}, Depth: 1, ToolName: "grep"})
 	b.Handle(StageEvent{Kind: "tool_result", Workflow: "child", Stage: "inner", Path: []string{"outer", "child"}, Depth: 1, ToolName: "grep"})
 	b.Handle(StageEvent{Kind: "stage_usage", Workflow: "child", Stage: "inner", Path: []string{"outer", "child"}, Depth: 1, InputTokens: 120, OutputTokens: 45})
@@ -60,11 +60,15 @@ func TestSpanBridgeHierarchyAndClose(t *testing.T) {
 	if len(tr.spans) != 3 {
 		t.Fatalf("expected 3 spans (outer, inner, tool), got %d", len(tr.spans))
 	}
+	outer := tr.spans[0]
+	if outer.attrs["agent.type"] != "opencode" || outer.attrs["agent.runner"] != "serve" {
+		t.Fatalf("outer span attrs = %+v", outer.attrs)
+	}
 	inner := tr.spans[1]
 	if inner.parent != "workflow.stage:outer" {
 		t.Fatalf("inner span parent = %q, want workflow.stage:outer", inner.parent)
 	}
-	if inner.attrs["llm.input_tokens"] != int64(120) || inner.attrs["workflow.status"] != "passed" {
+	if inner.attrs["llm.input_tokens"] != int64(120) || inner.attrs["workflow.status"] != "passed" || inner.attrs["agent.type"] != "claude" || inner.attrs["agent.runner"] != "pi" {
 		t.Fatalf("inner span attrs = %+v", inner.attrs)
 	}
 	tool := tr.spans[2]
