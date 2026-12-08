@@ -278,7 +278,7 @@ func deriveGraphFromEntries(entries []indexEntry, res *noteResolver) (map[graphE
 	seenScopes := map[string]bool{}
 	var scopes []memo.DocScope
 	addEdge := func(doc, kind, target string) {
-		if doc != "" && target != "" && !(kind == string(memo.LinkNote) && target == doc) {
+		if doc != "" && target != "" && (kind != string(memo.LinkNote) || target != doc) {
 			edges[graphEdgeKey{doc: doc, kind: kind, target: target}] = true
 		}
 	}
