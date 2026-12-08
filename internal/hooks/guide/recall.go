@@ -24,6 +24,9 @@ import (
 // ModuleName identifies the instruction guidance hook module.
 const ModuleName = "guide"
 
+// forwarders run one relaying turn (the vendor wrappers) or only scout (Explore): a recall on their brief is wasted.
+var forwarders = map[string]bool{"codex": true, "copilot": true, "gemini": true, "opencode": true, "Explore": true}
+
 // laterPromptFloor leaves weak word matches out after a window's first prompt when no Jev client judges the hits.
 const laterPromptFloor = 5
 
@@ -54,7 +57,7 @@ type handler struct {
 	jev          *jev.Client
 }
 
-// New constructs the UserPromptSubmit, PreToolUse and InstructionsLoaded instruction guidance handler.
+// New constructs the UserPromptSubmit, PreToolUse, InstructionsLoaded and SubagentStart guidance handler.
 func New(opts Options) event.HookHandler {
 	stateDir := strings.TrimSpace(opts.StateDir)
 	if stateDir == "" {
@@ -84,7 +87,7 @@ func (h *handler) Concurrent() bool {
 }
 
 func (h *handler) Events() []event.HookEvent {
-	return []event.HookEvent{event.UserPromptSubmit, event.PreToolUse, event.InstructionsLoaded}
+	return []event.HookEvent{event.UserPromptSubmit, event.PreToolUse, event.InstructionsLoaded, event.SubagentStart}
 }
 
 // sessionKey keys the seen store; a sessionless agent has no id, so its parent process and directory stand in.
@@ -227,6 +230,12 @@ func (h *handler) buildRequest(in event.HookInput) (instruction.Request, bool) {
 		req.Text = strings.TrimSpace(in.TypedPrompt())
 		req.Paths = extractToolPaths(in)
 		req.Command = extractToolCommand(in)
+	case event.SubagentStart: // a worker's brief is its task: one recall on it, in the worker's own window
+		if forwarders[strings.TrimSpace(in.AgentName)] {
+			return instruction.Request{}, false
+		}
+		req.For = instruction.ForBrief
+		req.Text = strings.TrimSpace(in.Prompt)
 	case event.PreToolUse, "":
 		req.Paths = extractToolPaths(in)
 		req.Command = extractToolCommand(in)
