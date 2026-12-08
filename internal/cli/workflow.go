@@ -118,6 +118,10 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams verb.IO) int {
 func inspectWorkflowDoc(doc *skilldoc.Doc, builtins map[string]workflow.Handler) workflow.InspectReport {
 	tools := sharedToolRegistry()
 	rep := workflow.InspectReport{Name: doc.Name, Dir: doc.Dir, Stages: make([]workflow.StageInspect, 0, len(doc.Stages))}
+	if !doc.Front.Schedule.IsZero() {
+		sc := doc.Front.Schedule
+		rep.Schedule = &sc
+	}
 	for _, st := range doc.Stages {
 		_, inTools := tools.Spec(st.Use)
 		registered := st.Kind != skilldoc.StageBuiltin || builtins[st.Use] != nil || inTools

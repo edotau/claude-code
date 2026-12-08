@@ -47,7 +47,7 @@ func NewVerb(sync verb.Handler, tools ...verb.Verb) verb.Verb {
 var agentsValueFlags = []string{
 	"agent", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
 	"ability", "format", "dir", "workdir", "timeout", "role", "brief", "policy", "collector",
-	"role", "brief", "wave", "mode", "policy", "min-success", "provider-slots", "collector",
+	"role", "brief", "context", "wave", "mode", "policy", "min-success", "provider-slots", "collector",
 	"parent", "session", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
 	"kind", "holder", "agent-id", "subject", "log", "actor", "status", "owner",
@@ -370,6 +370,7 @@ type dispatchFlags struct {
 	workdir       string
 	role          string
 	briefs        briefFlag
+	contexts      briefFlag
 	waves         briefFlag
 	mode          string
 	policy        string
@@ -393,8 +394,8 @@ const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider 
 	"       [--policy fail-fast|collect-all|best-effort] [--min-success N]\n" +
 	"       [--provider-slots P=N,...] [--collector D]\n" +
 	"       [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
-	"       [--tools=true|false] [--workdir D] [--ability K[=V]]... [--dry-run]\n" +
-	"       [--format text|json|stream] -- <task|->"
+	"       [--tools=true|false] [--workdir D] [--context NAME]... [--ability K[=V]]...\n" +
+	"       [--dry-run] [--format text|json|stream] -- <task|->"
 
 func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs := flag.NewFlagSet("agents dispatch", flag.ContinueOnError)
@@ -425,6 +426,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.BoolVar(&df.tools, "tools", true, "allow the agent to call tools")
 	fs.BoolVar(&df.background, "background", false, "start detached and return the dispatch ID")
 	fs.Var(&df.abilities, "ability", "ability K[=via]; via is harness (default), native or an agent")
+	fs.Var(&df.contexts, "context", "named YAML shell-context pack from contexts/<name>.yaml (repeatable)")
 	fs.StringVar(&df.workdir, "workdir", "", "working directory of the run (default: current directory)")
 	fs.BoolVar(&df.dryRun, "dry-run", false, "print the RoutePlan and every AbilityPlan, run nothing")
 	fs.StringVar(&df.rf.Format, "format", "text", "output format (text|json|stream); stream prints events as JSON lines")

@@ -13,6 +13,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/servers"
+	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/opencode"
 	"github.com/edotau/claude-code/internal/ops/codegraph"
@@ -55,6 +56,9 @@ func withProxyExtras(
 		closers = append(closers, closeWorkers)
 	}
 	stateDir := cfg.StateDir
+	if exe, err := os.Executable(); err == nil && stateDir != "" {
+		cfg.Dispatches = dispatchexec.NewDetachedManager(exe, filepath.Join(stateDir, "dispatch"))
+	}
 	cfg.GraphSync = func(ctx context.Context, root string) error {
 		_, err := codegraph.Sync(ctx, codegraph.Options{StateDir: stateDir}, root)
 		return err
@@ -167,32 +171,49 @@ func addServedModels(store *vault.Store, into map[string]any) {
 
 // DaemonLeaseClient connects to the running proxy daemon's warm server pool; nil falls back to local.
 func DaemonLeaseClient(ctx context.Context) servers.LeaseManager {
+	addr, tok, ok := daemonClientAuth(ctx, route.AgentOpencode)
+	if !ok {
+		return nil
+	}
+	return daemon.NewLeaseClient(addr, tok)
+}
+
+// DaemonDispatchClient connects to the running proxy daemon's detached dispatch manager; nil falls back to local.
+func DaemonDispatchClient(ctx context.Context) *daemon.DispatchClient {
+	addr, tok, ok := daemonClientAuth(ctx, "")
+	if !ok {
+		return nil
+	}
+	return daemon.NewDispatchClient(addr, tok)
+}
+
+func daemonClientAuth(ctx context.Context, agent route.AgentID) (string, string, bool) {
 	st, err := proxyController{}.lifecycle().Status(ctx)
 	if err != nil || !st.Healthy || st.Health == nil || st.Health.Addr == "" {
-		return nil
+		return "", "", false
 	}
 	store, err := OpenVaultStore(ctx, "")
 	if err != nil {
-		return nil
+		return "", "", false
 	}
 	defer func() { _ = store.Close() }()
 	minter, err := proxyMinter(ctx, store)
 	if err != nil {
-		return nil
+		return "", "", false
 	}
 	profiles, err := clientTokenProfiles(store, "")
 	if err != nil {
-		return nil
+		return "", "", false
 	}
 	tok, err := minter.Mint(auth.SessionClaims{
 		Profiles:  profiles,
 		ExpiresAt: time.Now().Add(clientTokenTTL).Unix(),
-		Agent:     route.AgentOpencode,
+		Agent:     agent,
 	})
 	if err != nil {
-		return nil
+		return "", "", false
 	}
-	return daemon.NewLeaseClient(st.Health.Addr, tok)
+	return st.Health.Addr, tok, true
 }
 
 // startProxyDaemon spawns `gateway proxy --serve` in its own session and waits for a healthy /healthz.

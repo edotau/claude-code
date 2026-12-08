@@ -77,6 +77,7 @@ type Config struct {
 	ReloadWatchPath string                      // file path watched for mtime changes (e.g. vault-v1.db)
 	Leases          servers.LeaseManager        // C13: the opencode pool, injected; nil when none
 	Workers         WorkerRunner                // persistent RPC worker pool (pi), injected; nil when none
+	Dispatches      DispatchManager             // daemon-owned detached dispatches, injected; nil when none
 	GraphSync       GraphSyncFunc               // debounced background codegraph+memory sync, injected; nil when none
 	GraphDebounce   time.Duration               // quiet window before running a queued graph sync; default 3s
 	Mask            *MaskServer
@@ -236,6 +237,10 @@ func (s *Server) Handler() http.Handler {
 		}
 		if r.URL.Path == workerPathPrefix || strings.HasPrefix(r.URL.Path, workerPathPrefix+"/") {
 			s.serveWorkers(w, r)
+			return
+		}
+		if r.URL.Path == dispatchPathPrefix || strings.HasPrefix(r.URL.Path, dispatchPathPrefix+"/") {
+			s.serveDispatches(w, r)
 			return
 		}
 		if r.URL.Path == graphSyncPath {

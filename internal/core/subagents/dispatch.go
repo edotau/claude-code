@@ -14,41 +14,44 @@ import (
 
 // Dispatch records one attempt, not the verdict of its owning step; Limit identifies a reached cap (C8).
 type Dispatch struct {
-	Schema        int                   `json:"schema"`
-	ID            ids.DispatchID        `json:"id"`
-	Trace         Trace                 `json:"trace"`
-	Time          time.Time             `json:"time"`
-	Status        status.DispatchStatus `json:"status"`
-	ErrorKind     status.ErrorKind      `json:"error_kind,omitempty"`
-	Error         string                `json:"error,omitempty"`
-	FailKind      status.FailKind       `json:"fail_kind,omitempty"`
-	Route         route.Resolved        `json:"route"`
-	Request       route.Overlay         `json:"request"`
-	Plan          *route.RoutePlan      `json:"plan,omitempty"`
-	Budget        meter.BudgetSpec      `json:"budget,omitzero"`
-	Limit         *meter.LimitHit       `json:"limit,omitempty"`
-	Usage         meter.Usage           `json:"usage"`                   // every try summed: what was charged
-	Answered      meter.Usage           `json:"answered_usage,omitzero"` // the last try alone, when more than one ran
-	Spend         meter.Spend           `json:"spend"`
-	Context       *meter.Context        `json:"context,omitempty"`
-	Abilities     []AbilityPlan         `json:"abilities,omitempty"`
-	PartialOutput string                `json:"partial_output,omitempty"`
-	Role          BriefRole             `json:"role,omitempty"`
-	Description   string                `json:"description,omitempty"` // the task's first line, scrubbed and clipped
-	ReportedModel string                `json:"reported_model,omitempty"`
-	SessionID     string                `json:"session_id,omitempty"`
-	CWD           string                `json:"cwd,omitempty"`
-	PID           int                   `json:"pid,omitempty"`
-	PIDStart      string                `json:"pid_start,omitempty"`
-	Owner         string                `json:"owner,omitempty"`
-	Live          bool                  `json:"live,omitempty"`
-	Launch        *LaunchReceipt        `json:"launch,omitempty"`
-	Serve         *servers.Lease        `json:"serve,omitempty"`
-	Changed       []string              `json:"changed,omitempty"`
-	Base          string                `json:"base,omitempty"`  // the git revision the leaf started from
-	Patch         string                `json:"patch,omitempty"` // unified diff against Base, computed by the harness
-	DurationMS    int64                 `json:"duration_ms,omitempty"`
-	Losses        []loss.Loss           `json:"losses,omitempty"`
+	Schema          int                   `json:"schema"`
+	ID              ids.DispatchID        `json:"id"`
+	Trace           Trace                 `json:"trace"`
+	Time            time.Time             `json:"time"`
+	Status          status.DispatchStatus `json:"status"`
+	ErrorKind       status.ErrorKind      `json:"error_kind,omitempty"`
+	Error           string                `json:"error,omitempty"`
+	FailKind        status.FailKind       `json:"fail_kind,omitempty"`
+	Route           route.Resolved        `json:"route"`
+	Request         route.Overlay         `json:"request"`
+	Plan            *route.RoutePlan      `json:"plan,omitempty"`
+	Budget          meter.BudgetSpec      `json:"budget,omitzero"`
+	Limit           *meter.LimitHit       `json:"limit,omitempty"`
+	Usage           meter.Usage           `json:"usage"`                   // every try summed: what was charged
+	Answered        meter.Usage           `json:"answered_usage,omitzero"` // the last try alone, when more than one ran
+	Spend           meter.Spend           `json:"spend"`
+	Context         *meter.Context        `json:"context,omitempty"`
+	Abilities       []AbilityPlan         `json:"abilities,omitempty"`
+	Answer          string                `json:"answer,omitempty"`           // masked terminal answer, clipped at MaxRecordAnswerBytes
+	AnswerTruncated bool                  `json:"answer_truncated,omitempty"` // true when full answer lives only in .events.jsonl
+	PartialOutput   string                `json:"partial_output,omitempty"`
+	Role            BriefRole             `json:"role,omitempty"`
+	Description     string                `json:"description,omitempty"` // the task's first line, scrubbed and clipped
+	ReportedModel   string                `json:"reported_model,omitempty"`
+	SessionID       string                `json:"session_id,omitempty"`
+	CWD             string                `json:"cwd,omitempty"`
+	PID             int                   `json:"pid,omitempty"`
+	PIDStart        string                `json:"pid_start,omitempty"`
+	Owner           string                `json:"owner,omitempty"`
+	Detached        bool                  `json:"detached,omitempty"` // true when owned by the proxy daemon
+	Live            bool                  `json:"live,omitempty"`
+	Launch          *LaunchReceipt        `json:"launch,omitempty"`
+	Serve           *servers.Lease        `json:"serve,omitempty"`
+	Changed         []string              `json:"changed,omitempty"`
+	Base            string                `json:"base,omitempty"`  // the git revision the leaf started from
+	Patch           string                `json:"patch,omitempty"` // unified diff against Base, computed by the harness
+	DurationMS      int64                 `json:"duration_ms,omitempty"`
+	Losses          []loss.Loss           `json:"losses,omitempty"`
 }
 
 // LaunchReceipt records names and paths only; actual environment values belong solely to LaunchSpec.

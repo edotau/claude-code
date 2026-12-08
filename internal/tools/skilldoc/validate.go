@@ -78,7 +78,32 @@ func (v *validator) front() {
 		v.report(1, "frontmatter", LevelMedium, []check{{!inputTypes[in.Type], fmt.Sprintf("input %q has unknown type %q", name, in.Type)}})
 	}
 	v.loop()
+	v.schedule()
 	v.report(0, "max-lines", LevelLow, []check{{d.Lines > maxLines, fmt.Sprintf("%d lines without stage blocks, over %d", d.Lines, maxLines)}})
+}
+
+func (v *validator) schedule() {
+	sc := v.d.Front.Schedule
+	if sc.IsZero() {
+		return
+	}
+	if sc.When == "" && len(sc.After) == 0 && sc.Cron == "" && len(sc.Events) == 0 && len(sc.Paths) == 0 {
+		v.add(1, "schedule", LevelLow, "schedule is empty; set when, after, cron, events, or paths")
+	}
+	if sc.Cron != "" && len(strings.Fields(sc.Cron)) != 5 {
+		v.add(1, "schedule", LevelMedium, "schedule.cron %q must be a 5-field cron expression", sc.Cron)
+	}
+	for _, field := range []struct {
+		name string
+		vals []string
+	}{{"after", sc.After}, {"events", sc.Events}, {"paths", sc.Paths}} {
+		for _, item := range field.vals {
+			if strings.TrimSpace(item) == "" {
+				v.add(1, "schedule", LevelLow, "schedule.%s contains an empty entry", field.name)
+				break
+			}
+		}
+	}
 }
 
 func (v *validator) loop() {

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -25,12 +26,18 @@ import (
 // gitWait bounds the end-of-dispatch git status so a canceled caller still gets its changed list.
 const gitWait = 10 * time.Second
 
+// MaxRecordAnswerBytes caps the terminal answer in <id>.json so tree.Reader stays fast across thousands of files.
+var MaxRecordAnswerBytes = 32 << 10
+
+// DetachedEnv marks a dispatch child launched under the proxy daemon's DetachedManager.
+const DetachedEnv = "CLAUDE_CODE_DETACHED"
+
 func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time, scrub *redact.Scrubber) (subagents.Dispatch, error) {
 	rec := subagents.Dispatch{
 		Schema: RecordSchema, ID: spec.Trace.Dispatch, Trace: spec.Trace, Time: start,
 		Status: status.DispatchRunning, Route: first, Budget: spec.Budget, Abilities: spec.Abilities,
 		Role: spec.Role, SessionID: spec.SessionID, CWD: spec.Workdir, Live: spec.Live,
-		Owner: spec.Owner, Description: describeTask(spec.Prompt, scrub),
+		Owner: spec.Owner, Detached: envValue(spec.Env, DetachedEnv) == "1", Description: describeTask(spec.Prompt, scrub),
 	}
 	if names := envNames(spec.Env); len(names) > 0 {
 		rec.Launch = &subagents.LaunchReceipt{EnvNames: names}
@@ -214,6 +221,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 			rec.Usage = rec.Usage.Add(try.Usage)
 		}
 	}
+	rec.Answer, rec.AnswerTruncated = clipAnswer(out.answer, MaxRecordAnswerBytes)
 	rec.PartialOutput, rec.DurationMS = out.partial, time.Since(start).Milliseconds()
 	if out.session != "" {
 		rec.SessionID = out.session
@@ -232,6 +240,18 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	c.Structured, c.Handback = out.structured, out.handback
 	c.SessionID, c.ChildrenRunning = rec.SessionID, r.childrenRunning()
 	return Result{Record: rec, Completion: c, Hop: t.N, Tries: tries}
+}
+
+// clipAnswer keeps at most limit bytes on a UTF-8 rune boundary; non-positive limit stores the full answer.
+func clipAnswer(s string, limit int) (string, bool) {
+	if limit <= 0 || len(s) <= limit {
+		return s, false
+	}
+	i := limit
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i], true
 }
 
 func failKind(s status.DispatchStatus, k status.ErrorKind) status.FailKind {

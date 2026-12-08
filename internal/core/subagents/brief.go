@@ -35,13 +35,14 @@ type Brief struct {
 	ID     ids.DispatchID `json:"id,omitempty" yaml:"id"` // stamped before launch
 	Route  route.Overlay  `json:"route,omitzero" yaml:"route"`
 	// Base is the git revision the leaf starts from; its edits are collected as a patch against it.
-	Base     string    `json:"base,omitempty" yaml:"base"`
-	Role     BriefRole `json:"role,omitempty" yaml:"role"`
-	Goal     string    `json:"goal" yaml:"goal"`
-	Owns     []string  `json:"owns,omitempty" yaml:"owns"`
-	ReadOnly bool      `json:"read_only,omitempty" yaml:"read_only"`
-	Context  []string  `json:"context,omitempty" yaml:"context"`
-	RuledOut []string  `json:"ruled_out,omitempty" yaml:"ruled_out"`
+	Base          string    `json:"base,omitempty" yaml:"base"`
+	Role          BriefRole `json:"role,omitempty" yaml:"role"`
+	Goal          string    `json:"goal" yaml:"goal"`
+	Owns          []string  `json:"owns,omitempty" yaml:"owns"`
+	ReadOnly      bool      `json:"read_only,omitempty" yaml:"read_only"`
+	Context       []string  `json:"context,omitempty" yaml:"context"`
+	ShellContexts []string  `json:"shell_contexts,omitempty" yaml:"shell_contexts"` // named YAML packs from contexts/<name>.yaml
+	RuledOut      []string  `json:"ruled_out,omitempty" yaml:"ruled_out"`
 	// Recall points at the notes and guidance sections found for this brief; a leaf opens the ones it needs.
 	Recall    []RecallRef      `json:"recall,omitempty" yaml:"recall"`
 	DoneCheck string           `json:"done_check" yaml:"done_check"`

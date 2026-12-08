@@ -17,7 +17,9 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
+	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/flow/pattern"
+	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -50,20 +52,118 @@ func runAgentsTail(ctx context.Context, args []string, streams verb.IO) int {
 	if !id.IsValid() {
 		return verb.FailRuntime(streams, "agents tail", fmt.Errorf("invalid dispatch id %q", pos[0]))
 	}
+	wantFollow := *follow || *followShort
+	if wantFollow && *dir == DispatchDir() {
+		if code, ok := tailViaDaemon(ctx, streams, id, *textOnly, *toolsOnly, *last, *format == "json"); ok {
+			return code
+		}
+	}
 	path := dispatchexec.New(*dir, nil, nil).EventsPath(id)
-	if !*follow && !*followShort {
+	if !wantFollow {
 		if _, err := os.Stat(path); err != nil {
+			if code, ok := renderRecordTailFallback(streams, *dir, id, *format == "json"); ok {
+				return code
+			}
 			return verb.FailRuntime(streams, "agents tail", fmt.Errorf("open events for %s: %w", pos[0], err))
 		}
 	}
 	stream := dispatchexec.TailEvents(ctx, path, dispatchexec.TailOptions{
-		Follow:       *follow || *followShort,
+		Follow:       wantFollow,
 		PollInterval: *poll,
 		TextOnly:     *textOnly,
 		ToolsOnly:    *toolsOnly,
 		Last:         *last,
 	})
 	return renderTailStream(streams, stream, *format == "json")
+}
+
+func tailViaDaemon(
+	ctx context.Context, streams verb.IO, id ids.DispatchID, textOnly, toolsOnly bool, last int, asJSON bool,
+) (int, bool) {
+	if last > 0 { // --last buffers locally via TailEvents
+		return 0, false
+	}
+	client := gateway.DaemonDispatchClient(ctx)
+	if client == nil {
+		return 0, false
+	}
+	var enc *json.Encoder
+	if asJSON {
+		enc = json.NewEncoder(streams.Out)
+	}
+	needNL, started := false, false
+	err := client.Stream(ctx, id, func(line []byte) error {
+		started = true
+		var env event.StreamEnvelope
+		if err := json.Unmarshal(line, &env); err != nil {
+			return nil
+		}
+		if !matchTailFilter(env, textOnly, toolsOnly) {
+			return nil
+		}
+		if asJSON {
+			return enc.Encode(env)
+		}
+		needNL = writeTailEvent(streams.Out, env, needNL)
+		return nil
+	})
+	if err != nil && !started {
+		return 0, false
+	}
+	if needNL {
+		_, _ = io.WriteString(streams.Out, "\n")
+	}
+	if err != nil && !errors.Is(err, context.Canceled) {
+		return verb.FailRuntime(streams, "agents tail", err), true
+	}
+	return verb.ExitOK, true
+}
+
+func matchTailFilter(env event.StreamEnvelope, textOnly, toolsOnly bool) bool {
+	if !textOnly && !toolsOnly || env.Kind == subagents.StreamDone || env.Kind == subagents.StreamError {
+		return true
+	}
+	if textOnly && env.Kind == subagents.StreamText {
+		return true
+	}
+	return toolsOnly && (env.Kind == subagents.StreamToolUse || env.Kind == subagents.StreamToolResult)
+}
+
+func renderRecordTailFallback(streams verb.IO, dir string, id ids.DispatchID, asJSON bool) (int, bool) {
+	row := lookupDispatches(tree.NewReader(dir).Read(), []string{string(id)})[0]
+	if row.Dispatch == nil || !row.Dispatch.Status.Terminal() {
+		return 0, false
+	}
+	d := row.Dispatch
+	text := d.Answer
+	if text == "" {
+		text = d.PartialOutput
+	}
+	if asJSON {
+		enc := json.NewEncoder(streams.Out)
+		if text != "" {
+			_ = enc.Encode(event.StreamEnvelope{Schema: event.StreamSchema, Trace: d.Trace,
+				StreamMsg: subagents.StreamMsg{Timestamp: d.Time, Kind: subagents.StreamText, Text: text}})
+		}
+		_ = enc.Encode(event.StreamEnvelope{
+			Schema:    event.StreamSchema,
+			Trace:     d.Trace,
+			StreamMsg: subagents.StreamMsg{Timestamp: d.Time, Kind: subagents.StreamDone},
+			Result: &subagents.Envelope{
+				Schema: event.StreamSchema, Trace: d.Trace, Status: d.Status,
+				ErrorKind: d.ErrorKind, Error: d.Error, Route: d.Route, Answer: d.Answer, PartialOutput: d.PartialOutput,
+			},
+		})
+		return verb.ExitOK, true
+	}
+	if text != "" {
+		_, _ = io.WriteString(streams.Out, text)
+		if !strings.HasSuffix(text, "\n") {
+			_, _ = io.WriteString(streams.Out, "\n")
+		}
+	}
+	fmt.Fprintf(streams.Out, "[done] %s\n", d.Status)
+	return verb.ExitOK, true
 }
 
 func renderTailStream(streams verb.IO, stream *dispatchexec.EventStream, asJSON bool) int {

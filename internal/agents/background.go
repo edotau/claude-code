@@ -95,14 +95,16 @@ func readDispatchTask(pos []string, in io.Reader) (string, error) {
 	return strings.TrimSpace(strings.Join(pos, " ")), nil
 }
 
-// resolveDispatchTask sets the task text from --brief and the positional text; it returns -1 when the run may go on.
+// resolveDispatchTask sets the task text from --brief, --context packs and positional text; returns -1 when ok.
 func resolveDispatchTask(df *dispatchFlags, pos []string, streams verb.IO) int {
+	var packNames []string
 	if len(df.briefs) == 1 {
 		b, err := readBrief(df.briefs[0], streams.In)
 		if err != nil {
 			fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
 			return verb.ExitUsage
 		}
+		packNames = append(packNames, b.ShellContexts...)
 		fillBriefRecall(&b, df.workdir, streams.Err)
 		text, err := b.Render()
 		if err != nil {
@@ -117,6 +119,7 @@ func resolveDispatchTask(df *dispatchFlags, pos []string, streams verb.IO) int {
 			fmt.Fprintf(streams.Err, "claude-code agents dispatch: brief is missing: %s (notice only)\n", strings.Join(miss, ", "))
 		}
 	}
+	packNames = append(packNames, df.contexts...)
 	task, err := readDispatchTask(pos, streams.In)
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
@@ -126,7 +129,59 @@ func resolveDispatchTask(df *dispatchFlags, pos []string, streams verb.IO) int {
 		verb.UsageLine(agentsDispatchLine)(streams.Err)
 		return verb.ExitUsage
 	}
+	if block := renderShellContexts(context.Background(), df.workdir, packNames, streams.Err); block != "" {
+		df.rf.Task += "\n\n" + block
+	}
 	return -1
+}
+
+// renderShellContexts loads and renders named YAML shell-context packs best-effort; warnings never block launch.
+func renderShellContexts(ctx context.Context, workdir string, rawNames []string, errw io.Writer) string {
+	names := dedupePackNames(rawNames)
+	if len(names) == 0 {
+		return ""
+	}
+	dir, err := resolveDispatchWorkdir(workdir)
+	if err != nil {
+		fmt.Fprintf(errw, "claude-code agents dispatch: shell-context skipped: %v (notice only)\n", err)
+		return ""
+	}
+	packsDir := filepath.Join(paths.ConfigDir(), "contexts")
+	var blocks []string
+	for _, name := range names {
+		pack, err := instruction.LoadShellContext(packsDir, name)
+		if err != nil {
+			fmt.Fprintf(errw, "claude-code agents dispatch: %v (notice only)\n", err)
+			continue
+		}
+		res, err := pack.Render(ctx, dir, nil)
+		for _, w := range res.Warnings {
+			fmt.Fprintf(errw, "claude-code agents dispatch: %s (notice only)\n", w)
+		}
+		if err != nil {
+			fmt.Fprintf(errw, "claude-code agents dispatch: %v (notice only)\n", err)
+			continue
+		}
+		if res.Text != "" {
+			blocks = append(blocks, fmt.Sprintf("<shell-context name=%q>\n%s\n</shell-context>", res.Name, res.Text))
+		}
+	}
+	return strings.Join(blocks, "\n\n")
+}
+
+func dedupePackNames(raw []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, entry := range raw {
+		for part := range strings.SplitSeq(entry, ",") {
+			name := strings.TrimSpace(part)
+			if name != "" && !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // Recall index limits: pointers per kind, note bytes the ranker may spend, and the width of a pointer's reason.
@@ -267,12 +322,13 @@ func resolveDispatchWorkdir(dir string) (string, error) {
 }
 
 type bgDispatchReport struct {
-	ID      ids.DispatchID `json:"id"`
-	Agent   route.AgentID  `json:"agent"`
-	Model   route.ModelID  `json:"model"`
-	Status  string         `json:"status"`
-	PID     int            `json:"pid"`
-	LogPath string         `json:"log_path"`
+	ID       ids.DispatchID `json:"id"`
+	Agent    route.AgentID  `json:"agent"`
+	Model    route.ModelID  `json:"model"`
+	Status   string         `json:"status"`
+	PID      int            `json:"pid"`
+	LogPath  string         `json:"log_path"`
+	Detached bool           `json:"detached,omitempty"`
 }
 
 func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string) []string {

@@ -15,11 +15,12 @@ import (
 )
 
 type InspectReport struct {
-	Name    string         `json:"name"`
-	Dir     string         `json:"dir,omitempty"`
-	Stages  []StageInspect `json:"stages"`
-	Missing []string       `json:"missing_builtins,omitempty"`
-	Notes   []string       `json:"notes,omitempty"` // informational; inspect still exits 0
+	Name     string             `json:"name"`
+	Dir      string             `json:"dir,omitempty"`
+	Schedule *skilldoc.Schedule `json:"schedule,omitempty"`
+	Stages   []StageInspect     `json:"stages"`
+	Missing  []string           `json:"missing_builtins,omitempty"`
+	Notes    []string           `json:"notes,omitempty"` // informational; inspect still exits 0
 }
 
 type StageInspect struct {
@@ -32,6 +33,9 @@ type StageInspect struct {
 
 func WriteInspect(w io.Writer, rep InspectReport) {
 	fmt.Fprintf(w, "%s (%d stages)\n", rep.Name, len(rep.Stages))
+	if rep.Schedule != nil && !rep.Schedule.IsZero() {
+		fmt.Fprintf(w, "schedule: %s\n", rep.Schedule.Summary())
+	}
 	for _, st := range rep.Stages {
 		mark := ""
 		if st.Kind == string(skilldoc.StageBuiltin) {

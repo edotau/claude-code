@@ -170,12 +170,17 @@ func runAgentsWait(ctx context.Context, args []string, streams verb.IO) int {
 	if code != -1 {
 		return code
 	}
+	if a.dir == DispatchDir() {
+		if rows, ok := waitViaDaemon(ctx, a.ids, a.timeout); ok {
+			return renderDispatchRows(streams, rows, a.format, dispatchEndedOK)
+		}
+	}
 	return renderDispatchRows(streams, waitDispatches(ctx, a.dir, a.ids, a.timeout), a.format, dispatchEndedOK)
 }
 
 const agentsCancelLine = "claude-code agents cancel [--timeout D] [--dir D] [--format text|json] <id>..."
 
-// runAgentsCancel signals each live supervisor, then waits up to --timeout for its terminal record.
+// runAgentsCancel signals each live supervisor, trying the daemon first for daemon-owned runs.
 func runAgentsCancel(ctx context.Context, args []string, streams verb.IO) int {
 	a, code := parseDispatchIDs("agents cancel", agentsCancelLine, args, streams, 10*time.Second)
 	if code != -1 {
@@ -184,6 +189,9 @@ func runAgentsCancel(ctx context.Context, args []string, streams verb.IO) int {
 	rows := lookupDispatches(tree.NewReader(a.dir).Read(), a.ids)
 	var signaled []string
 	for i := range rows {
+		if a.dir == DispatchDir() && cancelViaDaemon(ctx, a.timeout, &rows[i]) {
+			continue
+		}
 		if signalDispatch(&rows[i]) {
 			signaled = append(signaled, rows[i].ID)
 		}
@@ -256,10 +264,16 @@ func runAgentsResult(_ context.Context, args []string, streams verb.IO) int {
 	if row.Dispatch == nil {
 		return verb.FailRuntime(streams, "agents result", fmt.Errorf("no dispatch record %q in %s", pos[0], *dir))
 	}
-	events := dispatchexec.New(*dir, nil, nil).EventsPath(row.Dispatch.ID)
-	out, err := streamedText(events)
-	if err != nil {
-		fmt.Fprintf(streams.Err, "claude-code agents result: %v\n", err)
+	out := row.Dispatch.Answer
+	if out == "" || row.Dispatch.AnswerTruncated {
+		events := dispatchexec.New(*dir, nil, nil).EventsPath(row.Dispatch.ID)
+		streamed, err := streamedText(events)
+		if err != nil {
+			fmt.Fprintf(streams.Err, "claude-code agents result: %v\n", err)
+		}
+		if streamed != "" {
+			out = streamed
+		}
 	}
 	return renderDispatchResult(streams, dispatchResult{
 		Dispatch: row.Dispatch, Output: cmp.Or(out, row.Dispatch.PartialOutput),
@@ -306,13 +320,17 @@ func WarnSelfRelay(w io.Writer, agent string) {
 	}
 }
 
-// launchBackgroundDispatch forks a detached foreground dispatch with a pre-assigned ID and waits for its record.
+// launchBackgroundDispatch hands off to the running proxy daemon when available, else forks a detached child.
 func launchBackgroundDispatch(streams verb.IO, preview dispatchPreview, df dispatchFlags) int {
 	primary, _ := preview.Plan.Primary()
 	id := NewDispatchID(primary.Route.Agent, time.Now())
 	workdir, err := resolveDispatchWorkdir(df.workdir)
 	if err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
+	}
+	childArgs := buildChildDispatchArgs(df, id, workdir)
+	if rep, ok := launchViaDaemon(id, primary, workdir, df, childArgs); ok {
+		return writeBGReport(streams, rep, df.rf.Format)
 	}
 	dir := DispatchDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -328,7 +346,7 @@ func launchBackgroundDispatch(streams verb.IO, preview dispatchPreview, df dispa
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}
 	defer func() { _ = logFile.Close() }()
-	cmd := exec.Command(exe, buildChildDispatchArgs(df, id, workdir)...)
+	cmd := exec.Command(exe, childArgs...)
 	cmd.Dir, cmd.Stdin = workdir, strings.NewReader(df.rf.Task)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -342,10 +360,18 @@ func launchBackgroundDispatch(streams verb.IO, preview dispatchPreview, df dispa
 		ID: id, Agent: primary.Route.Agent, Model: primary.Route.Model,
 		Status: "running", PID: pid, LogPath: logPath,
 	}
-	if df.rf.Format == "json" {
+	return writeBGReport(streams, rep, df.rf.Format)
+}
+
+func writeBGReport(streams verb.IO, rep bgDispatchReport, format string) int {
+	if format == "json" {
 		return verb.WriteJSONExit(streams, rep)
 	}
-	fmt.Fprintf(streams.Out, "dispatch: %s  status: running  agent: %s  model: %s  pid: %d\n",
-		rep.ID, rep.Agent, rep.Model, rep.PID)
+	mode := ""
+	if rep.Detached {
+		mode = "  owner: daemon"
+	}
+	fmt.Fprintf(streams.Out, "dispatch: %s  status: %s  agent: %s  model: %s  pid: %d%s\n",
+		rep.ID, rep.Status, rep.Agent, rep.Model, rep.PID, mode)
 	return verb.ExitOK
 }

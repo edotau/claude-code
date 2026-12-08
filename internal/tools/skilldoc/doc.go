@@ -80,6 +80,7 @@ type Frontmatter struct {
 	Route       route.Overlay        `yaml:"route"`
 	Writes      []string             `yaml:"writes"`
 	Uses        []string             `yaml:"uses"`
+	Schedule    Schedule             `yaml:"schedule"`
 	Metadata    Metadata             `yaml:"metadata"`
 	License     string               `yaml:"license"`
 	AllowedTool StringList           `yaml:"allowed-tools"`
