@@ -66,12 +66,13 @@ Every request that reaches dispatch runs these four in order. Go computes what i
 | Plan waves | plan task lines (`claude-code plan ready <plan>`) | steps are known up front |
 | Typed workflow | `SKILL.md` stages or `internal/flow/workflow` | `Sequential`/`Parallel`/`DAG` + `loop:` + `fan_out` |
 
-Use `claude-code agents dispatch` (`--brief`, `--wave`, `--mode fan-out|tournament`, `--policy`, `--min-success`,
-`--provider-slots`, `--role`, `--ability code_mode|code_only`, `--format text|json|stream`) for typed Go fan-out,
-multi-wave, quorum, and tournament runs (auto-formatting and linting newly edited files on finish), `claude-code
-workflow builtins|inspect|run|eval <skill>` (Go builtins `graph.*`, `lane.*`, `plan.*`, `review.*`, `web.*`,
-`memory.*`, `browser.*`, `analyze.*`, shared `memo.Store` + COW `WorkingMemory`), and `claude-code agents tail [-f]`
-for live logs.
+Use `claude-code agents dispatch` (`--brief`, `--wave`, `--mode fan-out|tournament|loop`, `--max-iter`, `--until`,
+`--loop-timeout`, `--fanout-timeout`, `--policy`, `--min-success`, `--provider-slots`, `--role`,
+`--ability code_mode|code_only`, `--format text|json|stream`) for typed Go fan-out, multi-wave, loop, quorum, and
+tournament runs (auto-formatting and linting newly edited files on finish), `claude-code workflow
+builtins|inspect|run|eval <skill>` (Go builtins
+`graph.*`, `lane.*`, `plan.*`, `review.*`, `web.*`, `memory.*`, `browser.*`, `analyze.*`, shared `memo.Store` + COW
+`WorkingMemory`), and `claude-code agents tail [-f]` for live logs.
 
 ## Leaf types
 

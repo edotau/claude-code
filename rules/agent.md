@@ -109,6 +109,8 @@ Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, rou
 - Multi-language codemode (`bash`, `sh`, `python`, `javascript`, `go`) and Meta-MCP tool composition are available to
   any agent via `claude-code agents codemode --mcp` (`run_script`, `list_tools`, `search_tools`, `describe_tool` plus a
   loopback RPC bridge for `import codemode`, `CODEMODE_JS`, and `--call`/`--store`/`--load`) or `--exec` (`mods/codemode`).
+  Upstream sessions are held by `mcp.Manager` (`internal/tools/mcp/manager.go`), which the workflow MCP mount shares;
+  `--mcp --cache D` keeps read-only upstream results for `D` (off by default, typed as `mcp.ManagerConfig`).
 - A native row binds only when `verified` (live-checked), its runners include the route's, and `direct_only` matches.
 - When nothing fits, the plan has `applied: false` and a reason naming who can; the dispatch still runs without the
   ability. Nothing is substituted.
@@ -163,6 +165,12 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   running record); native background Bash tasks are linked by `backgroundTaskId` (`bg: <description|cmd> <age>`) and
   cleared on `TaskStop`, `session.append` (`task-notification`), or when the subagent ends. A mod cannot add top-level
   rows to the agent list, so main-thread dispatches or ones whose subagent has ended stay in the band.
+- **Message rows:** the engine's collapsed row for a subagent's hand-back (`Message from @copilot`) gains the
+  subagent's last dispatch after the name: `Message from @copilot databricks-claude-sonnet-5-5: Goal: cut CPU…`
+  (`Host.ui.labelMessages`, `ui.render` `UserMessage`). The label is kept after the dispatch ends: from a read that
+  saw it running, or read by the id a subagent's `agents dispatch` call printed (`agents result --format json`). A
+  row is matched to the sender's dispatch its body names, else to the only dispatch kept under that sender name. Two
+  same-named subagents with no id in the body, and the expanded row, keep the engine's own row.
 - **Row:** `● <roster agent> <served model id>: <task> <age>`, for example
   `● opencode databricks-claude-sonnet-5-5: Goal: the rewrite hook raises… 3m05s`. The roster agent and the model
   identify the row: the model is the route's `served` id (the id the provider serves it under, so the provider
@@ -195,6 +203,13 @@ claude-code agents msg|claims|asks|failures                           # messages
 
 `agents dashboard` is the one agents view (dispatch tree, sessions, lanes, proxy and vault, usage); `--tree` prints the
 dispatch tree alone (`--status` or `--owner` imply it), and a row matching both keeps its subtree and ancestors.
+
+`agents dispatch --mode loop --brief <file>...` sends the briefs again on their own hand-back until it carries
+`done: true`, `--until <When>` holds (`round`, `status`, `done`, `summary`, `unfixed_count`, `files_count`), or
+`--max-iter` rounds ran (default 3); `--loop-timeout D` bounds all rounds. The report's `loop` gives the exit
+(`status.LoopExit`) and the round count. A later round or `--wave` gets the hand-back before it at the end of its
+prompt. `--fanout-timeout D` is the wall clock the leaves of one fan-out share (each wave, each loop round): a leaf
+still running then is canceled, and the finished ones are merged and consolidated as usual (`pattern.Options.Timeout`).
 
 `--dry-run` prints the resolved route plan and ability plans without starting a driver. `--peer <name>` targets a paired
 remote host configured via `claude-code remote devices --connect`.

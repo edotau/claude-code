@@ -78,8 +78,11 @@ shared dispatch bounds (`order.BoundedExecutor`), working memory, and live strea
 
 - **Parallel policies, patterns & early exit:** `ParallelPolicy` (`--parallel-policy` or doc `parallel:`) supports
   `all` (default), `fail_fast` (cancels siblings via `context.WithCancelCause` on first hard failure), and
-  `best_effort` (keeps partial results; `pattern.BestEffort` + `MinSuccess`). `internal/flow/pattern` adds typed
-  `Waves`, `Tournament`, `LeafWith`, and `ProviderSlots` + `Spillover`; `workflow.AsStep` composes sub-workflows and
+  `best_effort` (keeps partial results; `pattern.BestEffort` + `MinSuccess`); `pattern.Options.Timeout` is the wall
+  clock a fan-out's members share. `internal/flow/pattern` adds typed
+  `Waves`, `Tournament`, `LeafWith`, `LoopWith` (`LoopOptions`: bound, timeout, `Until`, `NextBase`; the result's
+  `Loop` holds the `status.LoopExit` and round count) and `ProviderSlots` + `Spillover`; `workflow.AsStep` composes
+  sub-workflows and
   `Engine.Consolidate` folds leaf outputs. Handlers may return `workflow.ErrEarlyExit` to skip downstream stages
   cleanly; `StageTimeout` and `Timeout` bound stage and overall wall-clock execution.
 - **Non-blocking streaming (`Engine.RunStream`):** decouples producers via an ordered coalescing `streamSink` forwarder
