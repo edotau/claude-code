@@ -30,6 +30,9 @@ var settingsTemplate []byte
 //go:embed opencode/harness.js
 var opencodePlugin []byte
 
+//go:embed science/science.toml
+var scienceConfig []byte
+
 // files holds the same documents as a tree for callers that walk by path.
 //
 //go:embed providers capabilities routing prices decisions
@@ -55,6 +58,9 @@ func SettingsTemplate() []byte { return clone(settingsTemplate) }
 
 // OpencodePlugin returns a copy of the opencode plugin that calls the hook binary (opencode/harness.js).
 func OpencodePlugin() []byte { return clone(opencodePlugin) }
+
+// ScienceConfig returns a copy of the claude-science settings the science launcher passes (science/science.toml).
+func ScienceConfig() []byte { return clone(scienceConfig) }
 
 // FS returns a read-only view of every embedded document, rooted at this package directory.
 func FS() fs.FS { return files }

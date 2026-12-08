@@ -1,0 +1,9 @@
+# claude-science settings `claude-code anthropic science` passes as --config when ~/.claude-science/config.toml is absent.
+# Generic on purpose: no hosts, repos or company detail. claude-science drops unknown keys silently.
+# The app port is not set here: the launcher pins --port N --sandbox-port N+1 on `serve` (default 3000).
+
+[sandbox]
+# On: kernels are confined; `disabled = true` would expose all of $HOME (~/.ssh, token caches) to the agent.
+disabled = false
+# The harness checkout is readable for context, never writable.
+user_read_paths = ["~/.claude"]

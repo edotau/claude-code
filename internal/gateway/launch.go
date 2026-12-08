@@ -79,6 +79,9 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 	if s.verb == "claude" && len(args) > 0 && args[0] == "--launcher" {
 		return runClaudeLauncher(ctx, args[1:], streams)
 	}
+	if s.verb == "anthropic" && len(args) > 0 && args[0] == "science" {
+		return runScience(ctx, args[1:], streams)
+	}
 	lf, help, err := parseLaunchArgs(args)
 	if help {
 		verb.PaintUsage(streams.Out, func(w io.Writer) { printLaunchUsage(w, s) })
@@ -573,7 +576,11 @@ func namesOrDash(names []string) string {
 }
 
 func printLaunchUsage(w io.Writer, s launchSpec) {
-	verb.WriteHelpPage(w, s.verb, []string{"[flags] [--] [args...]"}, verb.FlagItems(launchFlagRows(false)), []string{
+	usage := []string{"[flags] [--] [args...]"}
+	if s.verb == "anthropic" {
+		usage = append(usage, "science [--port N] [--dry-run] [claude-science args...]")
+	}
+	verb.WriteHelpPage(w, s.verb, usage, verb.FlagItems(launchFlagRows(false)), []string{
 		"With no --profile or --provider the vendor CLI runs on its own login. With one,",
 		"the route comes from the same plan as `gateway resolve`, through the loopback",
 		"proxy or direct as the route says. The first argument the launcher does not own,",
