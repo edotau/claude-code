@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -32,11 +33,6 @@ type candidate struct {
 	graph    int // summed direct link weights: sym 3, file 2, pkg 1
 	neighbor int // 1-hop graph expansion edges from top recall seeds
 	scope    int // summed scope weights: repo 2, project 2, keyword 1
-}
-
-type lexRow struct {
-	path    string
-	snippet string
 }
 
 type linkRow struct {
@@ -81,6 +77,9 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 		res.Notes = append(res.Notes, fmt.Sprintf("%d notes with stale code citations left out", dropped))
 	}
 	res.Hits = fuse(cands, lex, req.SemanticHits, weights)
+	if err := s.fillSnippets(ctx, terms, lex, res.Hits, req); err != nil {
+		return res, err
+	}
 	applyRecallBudget(&res, req)
 	return res, nil
 }
@@ -89,7 +88,7 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 // contention (microsecond local queries spend more time in mutex wakeups than query execution).
 func (s *Store) gatherRecallSignals(
 	ctx context.Context, req memo.RecallRequest, terms []string, w memo.RecallWeights,
-) (lexRows []lexRow, linkRows []linkRow, scopeRows []scopeRow, err error) {
+) (lexRows []string, linkRows []linkRow, scopeRows []scopeRow, err error) {
 	if w.Lex > 0 && len(terms) > 0 {
 		if lexRows, err = s.lexical(ctx, terms); err != nil {
 			return nil, nil, nil, err
@@ -119,13 +118,11 @@ func (s *Store) gatherRecallSignals(
 }
 
 func mergeRecallSignals(
-	lexRows []lexRow, linkRows []linkRow, scopeRows []scopeRow, noTerms bool,
+	lex []string, linkRows []linkRow, scopeRows []scopeRow, noTerms bool,
 ) (map[string]*candidate, []string) {
-	cands := make(map[string]*candidate, len(lexRows)+len(linkRows)+len(scopeRows))
-	lex := make([]string, 0, len(lexRows))
-	for _, r := range lexRows {
-		get(cands, r.path).hit.Snippet = r.snippet
-		lex = append(lex, r.path)
+	cands := make(map[string]*candidate, len(lex)+len(linkRows)+len(scopeRows))
+	for _, p := range lex {
+		get(cands, p)
 	}
 	weight := map[string]int{"sym": 3, "file": 2, "pkg": 1}
 	for _, r := range linkRows {
@@ -186,31 +183,77 @@ func queryTerms(req memo.RecallRequest) []string {
 	return out
 }
 
-// lexical runs the BM25 query (name x3, description x2, body x1) and returns paths+snippets in rank order.
-func (s *Store) lexical(ctx context.Context, terms []string) ([]lexRow, error) {
-	if len(terms) == 0 {
-		return nil, nil
-	}
+// matchExpr is the FTS5 query for the terms: each one quoted, any of them matching.
+func matchExpr(terms []string) string {
 	quoted := make([]string, len(terms))
 	for i, t := range terms {
 		quoted[i] = `"` + t + `"`
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT d.path, snippet(docs_fts, 2, '', '', ' … ', 24)
-		FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid WHERE docs_fts MATCH ? AND d.kind = 'note'
-		ORDER BY bm25(docs_fts, 3.0, 2.0, 1.0) LIMIT ?`, strings.Join(quoted, " OR "), lexLimit)
+	return strings.Join(quoted, " OR ")
+}
+
+// lexical runs the BM25 query (name x3, description x2, body x1) and returns note paths in rank order.
+func (s *Store) lexical(ctx context.Context, terms []string) ([]string, error) {
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	// Sorting by rank inside FTS5 needs no outer sorter, and paths alone never read a note's body.
+	rows, err := s.db.QueryContext(ctx, `SELECT d.path FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
+		WHERE docs_fts MATCH ? AND rank MATCH 'bm25(3.0, 2.0, 1.0)' AND d.kind = 'note'
+		ORDER BY rank LIMIT ?`, matchExpr(terms), lexLimit)
 	if err != nil {
 		return nil, fmt.Errorf("bank: keyword recall: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := make([]lexRow, 0, lexLimit)
+	out := make([]string, 0, lexLimit)
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// fillSnippets adds the matched excerpt to the keyword hits the budget can keep; snippet() tokenizes a whole note,
+// so it runs for those few and not for every candidate.
+func (s *Store) fillSnippets(
+	ctx context.Context, terms, lex []string, hits []memo.RecallHit, req memo.RecallRequest,
+) error {
+	if req.MaxBytes == 0 && req.MaxTokens == 0 {
+		limit := req.Limit
+		if limit <= 0 {
+			limit = defaultLimit
+		}
+		hits = hits[:min(limit, len(hits))]
+	}
+	at := make(map[string]int, len(hits))
+	args := []any{matchExpr(terms)}
+	for i, h := range hits {
+		if slices.Contains(lex, h.Path) {
+			at[h.Path] = i
+			args = append(args, h.Path)
+		}
+	}
+	if len(at) == 0 {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT d.path, snippet(docs_fts, 2, '', '', ' … ', 24)
+		FROM docs_fts JOIN docs d ON d.id = docs_fts.rowid
+		WHERE docs_fts MATCH ? AND d.path IN (`+marks(len(at))+`)`, args...)
+	if err != nil {
+		return fmt.Errorf("bank: recall snippets: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var p, snip string
 		if err := rows.Scan(&p, &snip); err != nil {
-			return nil, err
+			return err
 		}
-		out = append(out, lexRow{path: p, snippet: strings.Join(strings.Fields(snip), " ")})
+		hits[at[p]].Snippet = strings.Join(strings.Fields(snip), " ")
 	}
-	return out, rows.Err()
+	return rows.Err()
 }
 
 // get returns the candidate for a path, creating it on first use.
