@@ -120,6 +120,12 @@ func (noAgentExecutor) RunStep(_ context.Context, _ subagents.LaunchSpec) (subag
 
 // Run applies input defaults, timeout, shared dispatch bound, and context capabilities.
 func (e *Engine) Run(ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Executor) (RunReport, error) {
+	return e.runNested(ctx, doc, vars, exec, nil, 0)
+}
+
+func (e *Engine) runNested(
+	ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Executor, path []string, depth int,
+) (RunReport, error) {
 	if doc == nil {
 		return RunReport{}, errors.New("workflow: document required")
 	}
@@ -140,7 +146,7 @@ func (e *Engine) Run(ctx context.Context, doc *skilldoc.Doc, vars Vars, exec Exe
 	configured := *e
 	configured.Concurrency = cap
 	ctx = configured.bindContext(ctx, vars, base, bounded)
-	return configured.runDoc(ctx, doc, vars, base, bounded, map[string]bool{}, nil, 0, newSchemaCache())
+	return configured.runDoc(ctx, doc, vars, base, bounded, map[string]bool{}, path, depth, newSchemaCache())
 }
 
 func resolveBaseLaunchSpec(base subagents.LaunchSpec, vars Vars) subagents.LaunchSpec {
@@ -664,7 +670,13 @@ func (r *execution) invoke(ctx context.Context, st skilldoc.Stage) StageReport {
 	return failedStage(st.Key, fmt.Errorf("unknown stage kind %q", st.Kind), false)
 }
 
+func (r *execution) withStageNesting(ctx context.Context, st skilldoc.Stage) context.Context {
+	ctx = WithNesting(ctx, append(slices.Clone(r.path), st.Key), r.depth)
+	return WithTrace(ctx, childTrace(r.base.Trace, st.Key))
+}
+
 func (r *execution) toolCall(ctx context.Context, st skilldoc.Stage) StageReport {
+	ctx = r.withStageNesting(ctx, st)
 	if r.engine.Resolve != nil || r.engine.OnEvent != nil {
 		ctx = r.bindStageCaller(ctx, st)
 	}
@@ -685,6 +697,7 @@ func (r *execution) toolCall(ctx context.Context, st skilldoc.Stage) StageReport
 }
 
 func (r *execution) handler(ctx context.Context, st skilldoc.Stage, fn Handler) StageReport {
+	ctx = r.withStageNesting(ctx, st)
 	if r.engine.Resolve != nil || r.engine.OnEvent != nil {
 		ctx = r.bindStageCaller(ctx, st)
 	}

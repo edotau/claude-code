@@ -10,6 +10,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
@@ -22,7 +23,14 @@ type (
 	promptCtxKey  struct{}
 	eventCtxKey   struct{}
 	iterCtxKey    struct{}
+	nestCtxKey    struct{}
+	traceCtxKey   struct{}
 )
+
+type nestState struct {
+	path  []string
+	depth int
+}
 
 // WithMemory attaches a shared memo.Store to ctx for workflow stages and builtins.
 func WithMemory(ctx context.Context, store memo.Store) context.Context {
@@ -131,12 +139,49 @@ func WithEventEmitter(ctx context.Context, fn func(StreamEvent)) context.Context
 
 // EmitEvent forwards ev to the active workflow stream emitter attached to ctx, if any.
 func EmitEvent(ctx context.Context, ev StreamEvent) {
-	if ctx == nil {
-		return
-	}
-	if fn, ok := ctx.Value(eventCtxKey{}).(func(StreamEvent)); ok && fn != nil {
+	if fn := EventEmitterFromContext(ctx); fn != nil {
 		fn(ev)
 	}
+}
+
+// EventEmitterFromContext returns the active stream event callback attached to ctx, or nil when unset.
+func EventEmitterFromContext(ctx context.Context) func(StreamEvent) {
+	if ctx == nil {
+		return nil
+	}
+	fn, _ := ctx.Value(eventCtxKey{}).(func(StreamEvent))
+	return fn
+}
+
+// WithNesting attaches hierarchical workflow path and nesting depth to ctx across pattern/subworkflow boundaries.
+func WithNesting(ctx context.Context, path []string, depth int) context.Context {
+	return context.WithValue(ctx, nestCtxKey{}, nestState{path: slices.Clone(path), depth: depth})
+}
+
+// NestingFromContext returns a copy of the hierarchical path and depth attached to ctx, or (nil, 0) when unset.
+func NestingFromContext(ctx context.Context) ([]string, int) {
+	if ctx == nil {
+		return nil, 0
+	}
+	st, ok := ctx.Value(nestCtxKey{}).(nestState)
+	if !ok {
+		return nil, 0
+	}
+	return slices.Clone(st.path), st.depth
+}
+
+// WithTrace attaches a derived subagents.Trace to ctx so nested AsStep subworkflows inherit parent trace IDs.
+func WithTrace(ctx context.Context, t subagents.Trace) context.Context {
+	return context.WithValue(ctx, traceCtxKey{}, t)
+}
+
+// TraceFromContext returns the subagents.Trace attached to ctx, if any.
+func TraceFromContext(ctx context.Context) (subagents.Trace, bool) {
+	if ctx == nil {
+		return subagents.Trace{}, false
+	}
+	t, ok := ctx.Value(traceCtxKey{}).(subagents.Trace)
+	return t, ok
 }
 
 func withIteration(ctx context.Context, iter int) context.Context {

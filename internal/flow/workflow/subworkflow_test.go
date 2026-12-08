@@ -4,8 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/flow/pattern"
@@ -93,4 +98,157 @@ func TestFanOutCallsEngineConsolidateOnWritableSlices(t *testing.T) {
 	if gotSlices != 2 || rep.Stages[0].Consolidation == nil || rep.Stages[0].Consolidation.Status != status.ResultOK {
 		t.Fatalf("Consolidation = (%d slices, %+v), want 2 slices and ResultOK", gotSlices, rep.Stages[0].Consolidation)
 	}
+}
+
+type captureTraceExec struct {
+	mu     sync.Mutex
+	traces []subagents.Trace
+}
+
+func (c *captureTraceExec) RunStep(_ context.Context, spec subagents.LaunchSpec) (subagents.Completion, error) {
+	c.mu.Lock()
+	c.traces = append(c.traces, spec.Trace)
+	c.mu.Unlock()
+	return subagents.Completion{
+		Trace:    spec.Trace,
+		Status:   status.DispatchOK,
+		Answer:   `{"status":"done","summary":"ok"}`,
+		Handback: &subagents.Handback{Status: status.HandbackDone, Summary: "ok"},
+	}, nil
+}
+
+func TestAsStepForwardsStreamEventsPathDepthAndTrace(t *testing.T) {
+	exec := &captureTraceExec{}
+	childDoc := &skilldoc.Doc{
+		Name: "child-wf",
+		Stages: []skilldoc.Stage{{
+			Key: "inner", Kind: skilldoc.StageAgent, Prose: "do inner work", ReadOnly: true,
+		}},
+	}
+	var localEvents []workflow.StreamEvent
+	var localMu sync.Mutex
+	childEng := &workflow.Engine{
+		Base: subagents.LaunchSpec{
+			Workdir: t.TempDir(),
+			Route: route.Resolved{
+				Agent: route.AgentClaude, Provider: route.ProviderAnthropic, Profile: "test",
+				Login: route.ProviderAnthropic.Login("test"), Model: "sonnet",
+				Wire: route.WireAnthropic, Runner: route.RunnerPi, Surface: route.SurfaceDirect, Direct: true,
+			},
+		},
+	}
+	step, err := workflow.AsStep(childEng, childDoc, exec, workflow.SubWorkflowOptions[subIn, subOut]{
+		OnEvent: func(ev workflow.StreamEvent) {
+			localMu.Lock()
+			localEvents = append(localEvents, ev)
+			localMu.Unlock()
+		},
+		FromReport: func(rep workflow.RunReport) (subOut, error) {
+			if m, ok := rep.Outputs["inner"].(map[string]any); ok {
+				if s, ok := m["summary"].(string); ok {
+					return subOut{Summary: s}, nil
+				}
+			}
+			return subOut{Summary: "ok"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	parentDoc, parentHandlers := workflow.Sequential("parent-wf", workflow.Step{
+		Key:      "outer",
+		ReadOnly: true,
+		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			res, runErr := step.Run(ctx, pattern.Brief[subIn]{
+				Brief: subagents.Brief{ID: ids.DispatchID("d-parent-1")},
+				Input: subIn{Topic: "tracing"},
+			})
+			if runErr != nil || res.Status != status.ResultOK {
+				t.Errorf("nested AsStep failed: res=%+v err=%v", res, runErr)
+			}
+			return res.Output.Summary, runErr
+		},
+	})
+	parentEng := &workflow.Engine{
+		Base:     subagents.LaunchSpec{Trace: subagents.Trace{Run: ids.RunID("run-42")}},
+		Builtins: parentHandlers,
+	}
+
+	stream := parentEng.RunStream(t.Context(), parentDoc, nil, nil)
+	var parentEvents []workflow.StreamEvent
+	for ev := range stream.Chunks() {
+		parentEvents = append(parentEvents, ev)
+	}
+	rep, err := stream.Wait()
+	if err != nil || rep.Status != status.WorkPassed {
+		t.Fatalf("parent RunStream = (%+v, %v), want passed", rep, err)
+	}
+
+	wantPath := []string{"outer", "child-wf"}
+	foundInParent := false
+	for _, ev := range parentEvents {
+		if ev.Workflow == "child-wf" && ev.Stage == "inner" && ev.Kind == workflow.EventStageComplete {
+			if ev.Depth != 1 || !slices.Equal(ev.Path, wantPath) {
+				t.Fatalf("child event path/depth = (%v, %d), want (%v, 1)", ev.Path, ev.Depth, wantPath)
+			}
+			foundInParent = true
+		}
+	}
+	if !foundInParent {
+		t.Fatalf("expected child-wf/inner stage_complete event forwarded to parent RunStream; got %+v", parentEvents)
+	}
+	if len(localEvents) == 0 {
+		t.Fatal("expected opts.OnEvent to also receive child workflow events")
+	}
+	if len(exec.traces) != 1 {
+		t.Fatalf("expected 1 child dispatch trace, got %d", len(exec.traces))
+	}
+	tr := exec.traces[0]
+	if tr.Run != ids.RunID("run-42") || tr.Parent != ids.DispatchID("d-parent-1") || tr.Order == "" {
+		t.Fatalf("propagated trace = %+v, want Run=run-42 Parent=d-parent-1 non-empty Order", tr)
+	}
+}
+
+func TestAsStepEnforcesMaxDepthAndIsConcurrentSafe(t *testing.T) {
+	childDoc, childHandlers := workflow.Sequential("deep", workflow.Step{
+		Key:      "leaf",
+		ReadOnly: true,
+		Handler: func(ctx context.Context, _ skilldoc.Stage, _ workflow.Vars) (any, error) {
+			path, depth := workflow.NestingFromContext(ctx)
+			return strings.Join(path, "/") + "#" + string(rune('0'+depth)), nil
+		},
+	})
+	step, err := workflow.AsStep(&workflow.Engine{Builtins: childHandlers}, childDoc, nil, workflow.SubWorkflowOptions[subIn, subOut]{
+		MaxDepth: 2,
+		FromReport: func(rep workflow.RunReport) (subOut, error) {
+			return subOut{Summary: rep.Outputs["leaf"].(string)}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Depth 2 already in ctx -> nextDepth 3 exceeds MaxDepth 2.
+	deepCtx := workflow.WithNesting(t.Context(), []string{"root", "mid"}, 2)
+	res, err := step.Run(deepCtx, pattern.Brief[subIn]{Input: subIn{Topic: "x"}})
+	if err != nil || res.Status != status.ResultFailed || res.Err == nil || !strings.Contains(res.Err.Message, "max workflow depth 2 exceeded") {
+		t.Fatalf("expected max depth failure, got res=%+v err=%v", res, err)
+	}
+
+	// Concurrent runs with distinct ctx emitters must not race on shared Engine.
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			var count int
+			ctx := workflow.WithEventEmitter(t.Context(), func(workflow.StreamEvent) { count++ })
+			r, runErr := step.Run(ctx, pattern.Brief[subIn]{Input: subIn{Topic: "ok"}})
+			if runErr != nil || r.Status != status.ResultOK || count == 0 {
+				t.Errorf("concurrent run %d failed: res=%+v err=%v events=%d", idx, r, runErr, count)
+			}
+		}(i)
+	}
+	wg.Wait()
 }
