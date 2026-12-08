@@ -59,39 +59,57 @@ func (d *Driver) Version(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// Start launches one headless run with exactly spec.Env plus any applied settings_env ability.
+// Start launches one headless run; spec.Live uses bidirectional stream-json stdin so Steer and graceful Interrupt work.
 func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	args, env := buildArgs(spec)
-	if len(spec.Prompt) <= stdinThreshold {
+	if !spec.Live && len(spec.Prompt) <= stdinThreshold {
 		args = append(args, "--", spec.Prompt)
 	}
-	cmd, out, stderr, err := d.startOnce(spec, args, env)
+	cmd, stdin, out, stderr, err := d.startOnce(spec, args, env)
 	if errors.Is(err, fs.ErrNotExist) {
 		// The vendor updater swaps the symlink non-atomically; the new target appears within moments.
 		time.Sleep(startRetryDelay)
-		cmd, out, stderr, err = d.startOnce(spec, args, env)
+		cmd, stdin, out, stderr, err = d.startOnce(spec, args, env)
 	}
 	if err != nil {
 		return nil, err
 	}
-	return newSession(ctx, spec, cmd, out, stderr), nil
+	var ctrl *controller
+	if stdin != nil {
+		ctrl = newController(stdin)
+		if spec.Prompt != "" {
+			if err := ctrl.SendMessage(ctx, spec.Prompt); err != nil {
+				_ = ctrl.Close(err)
+				_ = signalGroup(cmd, true)
+				return nil, fmt.Errorf("send initial prompt: %w", err)
+			}
+		}
+	}
+	return newSession(ctx, spec, cmd, out, stderr, ctrl), nil
 }
 
 // startRetryDelay is the one pause before re-resolving a binary that vanished mid-update (H8 caps it at 200 ms).
 const startRetryDelay = 100 * time.Millisecond
 
 // startOnce resolves d.bin's symlink to its current target and starts it; an exec.Cmd cannot be started twice.
-func (d *Driver) startOnce(spec subagents.LaunchSpec, args, env []string) (*exec.Cmd, io.ReadCloser, *tailBuffer, error) {
+func (d *Driver) startOnce(spec subagents.LaunchSpec, args, env []string) (*exec.Cmd, io.WriteCloser, io.ReadCloser, *tailBuffer, error) {
 	bin := d.bin
 	if target, err := filepath.EvalSymlinks(bin); err == nil {
 		bin = target
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir, cmd.Env = spec.Workdir, env
-	if len(spec.Prompt) > stdinThreshold {
+	var stdin io.WriteCloser
+	var err error
+	if spec.Live {
+		stdin, err = cmd.StdinPipe()
+		if err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("claude stdin pipe: %w", err)
+		}
+	} else if len(spec.Prompt) > stdinThreshold {
 		cmd.Stdin = strings.NewReader(spec.Prompt)
 	}
 	groupAttr(cmd)
@@ -99,17 +117,20 @@ func (d *Driver) startOnce(spec subagents.LaunchSpec, args, env []string) (*exec
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("claude stdout pipe: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("claude stdout pipe: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, nil, nil, fmt.Errorf("start claude: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("start claude: %w", err)
 	}
-	return cmd, out, stderr, nil
+	return cmd, stdin, out, stderr, nil
 }
 
 // buildArgs maps the spec to flags; env is a copy, non-nil so an empty Env stays empty instead of inheriting.
 func buildArgs(spec subagents.LaunchSpec) (args, env []string) {
 	args = []string{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"}
+	if spec.Live {
+		args = append(args, "--input-format", "stream-json")
+	}
 	if spec.Route.Model != "" {
 		args = append(args, "--model", string(spec.Route.Model))
 	}

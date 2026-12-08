@@ -34,11 +34,34 @@ One hook binary, `.hookd` (`cmd/harness-hook`), runs every hook module for one a
   `engine.DefaultTimeout`, or the module's own `Budget(event)` when above zero) is skipped, written to stderr as
   `.hookd: hook <module>: <error>` and recorded in telemetry; the remaining modules still run.
 - **One JSON document on stdout**, written once at the end. A run with no effect prints `{}`.
-- **Hooks never block.** There is no `safety` module, and the reply has no `permissionDecision` field. A module
-  returns one of four actions: `allow`, `rewrite`, `context`, `notify` (`internal/core/event`).
+- **Hooks never block.** There is no `safety` module, and no module can set a decision: the one `permissionDecision`
+  ever written is `allow`, beside a rewrite in codex's dialect, which needs it. A module returns one of four actions:
+  `allow`, `rewrite`, `context`, `notify` (`internal/core/event`).
 - **Telemetry:** one row per module run (elapsed ms, context bytes added, overrun, health word) in
   `state/telemetry/telemetry-YYYYMMDD.jsonl`. A failed run also keeps a `detail`: its error message with secrets
   scrubbed, on one line, at most 200 characters; `claude-code doctor hooks` prints the latest one per module.
+
+## Other agents' hook files
+
+`claude-code agents sync [--agent all|codex|copilot|gemini|opencode]` writes each agent's own hook file so its
+interactive CLI runs `.hookd` too; `claude-code install` runs the same sync (`install.SyncAgentHooks`) for every agent
+whose config directory exists. Each entry sets `HARNESS_HOOK_AGENT=<agent>`, which picks the reply dialect
+(`engine.RenderFor`).
+
+| Agent | File | Sync owns | Events | Reply the agent uses |
+| --- | --- | --- | --- | --- |
+| codex | `~/.codex/hooks.json` | handlers that run `.hookd`; other handlers stay | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop, PreCompact, Stop | Claude's document; a rewrite adds `permissionDecision: "allow"`, no `updatedToolOutput` |
+| copilot | `~/.copilot/hooks/claude-code-harness.json` | the whole file | codex's plus PostToolUseFailure; PascalCase keys, so copilot sends Claude's payload | `additionalContext` |
+| gemini | `~/.gemini/config/hooks.json` | the `claude-code` key | SessionStart, PreToolUse, PostToolUse, Stop | Antigravity's |
+| opencode | `~/.config/opencode/plugins/claude-code-harness.js` | the whole file (`internal/assets/opencode/harness.js`) | a session's first prompt as SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Stop | `updatedInput` only |
+
+- An event is written only when `.hookd --events` lists it. A file that changes is first copied to
+  `state/backups/settings/`; a current file is not written and reads `unchanged`.
+- codex skips a new or changed hook until it is trusted. Launches through the harness (`claude-code codex`, a codex
+  dispatch) pass `--dangerously-bypass-hook-trust`, which runs every enabled hook without that review (owner ruling,
+  2026-12-08); a bare `codex` needs one visit to `/hooks` after a sync changes the file.
+- `claude-code doctor agent-hooks` (part of `doctor hooks`) reports each file as current or out of date and names the
+  sync command; it writes nothing.
 
 ## Modules and events
 

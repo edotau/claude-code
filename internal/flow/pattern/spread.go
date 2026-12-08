@@ -1,7 +1,9 @@
 package pattern
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -98,12 +100,18 @@ func (f *fanOut[In, Out]) Spec() (subagents.Brief, bool) { return union(f.specs.
 // Run runs the parallel phase, then the merge in plan order, then the consolidator.
 func (f *fanOut[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], error) {
 	run := copyBrief(b.Brief)
-	run.ID = ""                 // each member mints its own ids
-	keep, err := clone(b.Input) // the consolidator's reruns start from this copy, whatever the caller does later
+	run.ID = "" // each member mints its own ids
+	rawInput, err := json.Marshal(b.Input)
 	if err != nil {
-		return Result[Out]{Status: status.ResultFailed}, err
+		return Result[Out]{Status: status.ResultFailed}, fmt.Errorf("pattern: copy input: %w", err)
 	}
-	results, errs, err := f.spread(ctx, run, keep)
+	var keep In
+	if f.opts.Consolidate != nil {
+		if err := json.Unmarshal(rawInput, &keep); err != nil {
+			return Result[Out]{Status: status.ResultFailed}, fmt.Errorf("pattern: copy input: %w", err)
+		}
+	}
+	results, errs, err := f.spread(ctx, run, rawInput)
 	if err != nil {
 		return Result[Out]{Status: status.ResultFailed}, err
 	}
@@ -127,6 +135,12 @@ func (f *fanOut[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], er
 	if f.opts.Consolidate == nil {
 		return res, nil
 	}
+	return f.consolidate(ctx, run, keep, results, errs, res)
+}
+
+func (f *fanOut[In, Out]) consolidate(
+	ctx context.Context, run subagents.Brief, keep In, results []Result[Out], errs []error, res Result[Out],
+) (Result[Out], error) {
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
@@ -143,9 +157,11 @@ func (f *fanOut[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], er
 	return res, nil
 }
 
-// spread runs every member on its own deep copy of the input; results land by index, never by arrival.
-func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, input In) ([]Result[Out], []error, error) {
-	inputs, err := cloneN(input, len(f.steps)) // marshaled once before any member starts
+type rawInputAcceptor interface{ acceptsRawInput() bool }
+
+// spread runs every member on its own isolated input; leaves take pre-marshaled JSON directly without N round-trips.
+func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, rawInput []byte) ([]Result[Out], []error, error) {
+	briefs, err := prepareMemberBriefs[In](f.steps, run, rawInput)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -156,7 +172,7 @@ func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, input
 	for i, step := range f.steps {
 		// One goroutine per member so members overlap; each writes only results[i] and errs[i].
 		g.Go(func() error {
-			res, err := step.Run(gctx, Brief[In]{Brief: copyBrief(run), Input: inputs[i]})
+			res, err := step.Run(gctx, briefs[i])
 			results[i], errs[i] = res, err
 			if f.opts.Policy == FailFast && (err != nil || res.Status == status.ResultFailed) {
 				return errFailFast
@@ -168,6 +184,25 @@ func (f *fanOut[In, Out]) spread(ctx context.Context, run subagents.Brief, input
 		return nil, nil, err
 	}
 	return results, errs, nil
+}
+
+func prepareMemberBriefs[In, Out any](steps []Step[In, Out], run subagents.Brief, rawInput []byte) ([]Brief[In], error) {
+	briefs := make([]Brief[In], len(steps))
+	emptyObj := bytes.Equal(rawInput, []byte("{}"))
+	for i, step := range steps {
+		if _, ok := any(step).(rawInputAcceptor); ok {
+			briefs[i] = Brief[In]{Brief: copyBrief(run), rawInput: rawInput}
+			continue
+		}
+		var in In
+		if !emptyObj {
+			if err := json.Unmarshal(rawInput, &in); err != nil {
+				return nil, fmt.Errorf("pattern: copy input: %w", err)
+			}
+		}
+		briefs[i] = Brief[In]{Brief: copyBrief(run), Input: in}
+	}
+	return briefs, nil
 }
 
 // gather folds the members' results in plan order; a mix of success and failure is partial, never dropped.

@@ -188,7 +188,7 @@ claude-code agents status [--reap] [--dir D] [--peer NAME] [--format text|json]
 claude-code agents trace [<dispatch-id>] [--dir D] [--limit N] [--format tree|json]
 claude-code agents dashboard [--tree] [--dir D] [--status S[,S]]... [--owner SESSION] [--detail] [--peer NAME]
   [--format text|json]
-claude-code agents sync
+claude-code agents sync [--agent all|codex|copilot|gemini|opencode] [--dry-run] [--replace]  # skills, hook files
 claude-code agents codemode [on|off|only|status|--exec|--mcp|--call|--store|--load]
 claude-code agents msg|claims|asks|failures                           # messages, advisory claims, owner asks, failures
 ```

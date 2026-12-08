@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
@@ -22,9 +23,10 @@ const (
 
 // Request uses the public stream schema so each connection is a single versioned turn request.
 type Request struct {
-	Schema int    `json:"schema"`
-	Prompt string `json:"prompt"`
-	Steer  bool   `json:"steer"`
+	Schema    int    `json:"schema"`
+	Prompt    string `json:"prompt"`
+	Steer     bool   `json:"steer"`
+	Interrupt bool   `json:"interrupt,omitempty"`
 }
 
 func (s *Session) accept() {
@@ -100,6 +102,10 @@ func (s *Session) dispatch(conn *net.UnixConn, request Request) error {
 		return s.reply(conn, "error", "session closed")
 	}
 	active := s.active != nil
+	if request.Interrupt {
+		s.mu.Unlock()
+		return s.interruptTurn(conn, active)
+	}
 	if active {
 		s.mu.Unlock()
 		return s.duringTurn(conn, request)
@@ -118,6 +124,16 @@ func (s *Session) dispatch(conn *net.UnixConn, request Request) error {
 		s.registry.record(fmt.Errorf("live prompt submission: %w", err))
 	}
 	return s.stream(conn, t)
+}
+
+func (s *Session) interruptTurn(conn *net.UnixConn, active bool) error {
+	if !active {
+		return s.reply(conn, "idle", "no active turn to interrupt")
+	}
+	if err := s.handle.Cancel(s.ctx, status.CancelCanceling); err != nil {
+		return errors.Join(err, s.reply(conn, "error", "interrupt failed: "+err.Error()))
+	}
+	return s.reply(conn, "interrupted", "")
 }
 
 func (s *Session) duringTurn(conn *net.UnixConn, request Request) error {

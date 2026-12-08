@@ -9,6 +9,7 @@ import (
 	goformat "go/format"
 	"go/parser"
 	"go/token"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,22 +85,25 @@ func polishOneGoFile(ctx context.Context, file string) PolishResult {
 		res.Format.Pending = append(res.Format.Pending, file)
 		return res
 	}
-	unlock, free := fsx.TryLock(file)
+	f, free, err := fsx.OpenLocked(file)
 	if !free {
 		res.Format.Pending = append(res.Format.Pending, file)
 		return res
 	}
-	defer unlock()
-	info, err := os.Stat(file)
+	if err != nil {
+		return res
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
 	if err != nil || info.IsDir() {
 		return res
 	}
-	src, err := os.ReadFile(file)
+	src, err := readOpenedFile(f, info.Size())
 	if err != nil {
 		return res
 	}
 	fset := token.NewFileSet()
-	parsed, parseErr := parser.ParseFile(fset, file, src, parser.ParseComments)
+	parsed, parseErr := parser.ParseFile(fset, file, src, parser.ParseComments|parser.SkipObjectResolution)
 	if parseErr != nil {
 		res.Format.Failures = append(res.Format.Failures, fmt.Sprintf("gofmt %s: %v", file, parseErr))
 		res.Findings = []Finding{{File: file, Rule: "go-syntax", Severity: status.SeverityHigh, Message: parseErr.Error()}}
@@ -110,6 +114,25 @@ func polishOneGoFile(ctx context.Context, file string) PolishResult {
 		res.Findings = capFindings(checkGoQuality(file, fset, parsed, countLines(src), strings.HasSuffix(file, "_test.go")))
 	}
 	return res
+}
+
+func readOpenedFile(f *os.File, size int64) ([]byte, error) {
+	if size <= 0 || size > 64<<20 {
+		return io.ReadAll(f)
+	}
+	buf := make([]byte, int(size)+1)
+	n, err := io.ReadFull(f, buf)
+	if err == io.EOF || err == io.ErrUnexpectedEOF {
+		return buf[:n], nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rest, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+	return append(buf, rest...), nil
 }
 
 func formatParsedGo(
@@ -136,14 +159,14 @@ func formatParsedGo(
 	if perm == 0 {
 		perm = 0o644
 	}
-	if err := fsx.WriteAtomic(file, formatted, perm); err != nil {
+	if err := fsx.WriteAtomicNoSync(file, formatted, perm); err != nil {
 		res.Format.Failures = append(res.Format.Failures, fmt.Sprintf("gofmt %s: %v", file, err))
 		return fset, nil, src
 	}
 	res.Format.Formatted = append(res.Format.Formatted, file)
 	// Re-parse only when bytes changed so reported line numbers match the formatted file on disk.
 	nextSet := token.NewFileSet()
-	if reparsed, err := parser.ParseFile(nextSet, file, formatted, parser.ParseComments); err == nil {
+	if reparsed, err := parser.ParseFile(nextSet, file, formatted, parser.ParseComments|parser.SkipObjectResolution); err == nil {
 		return nextSet, reparsed, append([]byte(nil), formatted...)
 	}
 	return fset, parsed, src
@@ -242,7 +265,7 @@ func lintGoFile(file string) []Finding {
 		return nil
 	}
 	fset := token.NewFileSet()
-	parsed, parseErr := parser.ParseFile(fset, file, src, parser.ParseComments)
+	parsed, parseErr := parser.ParseFile(fset, file, src, parser.ParseComments|parser.SkipObjectResolution)
 	if parseErr != nil {
 		return []Finding{{File: file, Rule: "go-syntax", Severity: status.SeverityHigh, Message: parseErr.Error()}}
 	}
@@ -262,7 +285,6 @@ func checkGoQuality(file string, fset *token.FileSet, f *ast.File, lines int, is
 		ln := fset.PositionFor(f.Imports[0].Pos(), false).Line
 		out = append(out, capFinding(file, ln, ln, "import_count", len(f.Imports), 25, status.SeverityMedium))
 	}
-	var stack []bool
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok {
@@ -273,7 +295,7 @@ func checkGoQuality(file string, fset *token.FileSet, f *ast.File, lines int, is
 		if end-start+1 > 50 {
 			out = append(out, capFinding(file, start, end, "func_length", end-start+1, 50, status.SeverityMedium))
 		}
-		if depth := goControlDepth(fn, stack[:0]); depth > 4 {
+		if depth := goControlDepth(fn); depth > 4 {
 			out = append(out, capFinding(file, start, end, "nesting_depth", depth, 4, status.SeverityMedium))
 		}
 	}
@@ -287,36 +309,55 @@ func capFinding(file string, start, end int, rule string, val, capVal int, sev s
 	}
 }
 
-func goControlDepth(root ast.Node, stack []bool) int {
-	depth, maxDepth := 0, 0
-	var chained map[ast.Node]bool
-	ast.Inspect(root, func(n ast.Node) bool {
-		if n == nil {
-			if stack[len(stack)-1] {
-				depth--
+func goControlDepth(fn *ast.FuncDecl) int {
+	if fn.Body == nil {
+		return 0
+	}
+	return stmtsControlDepth(fn.Body.List, 0)
+}
+
+func stmtsControlDepth(stmts []ast.Stmt, depth int) int {
+	best := depth
+	for _, s := range stmts {
+		best = max(best, stmtControlDepth(s, depth))
+	}
+	return best
+}
+
+func stmtControlDepth(stmt ast.Stmt, depth int) int {
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		return stmtsControlDepth(s.List, depth)
+	case *ast.IfStmt:
+		next := depth + 1
+		best := stmtsControlDepth(s.Body.List, next)
+		if s.Else != nil {
+			if elseIf, ok := s.Else.(*ast.IfStmt); ok {
+				best = max(best, stmtControlDepth(elseIf, depth))
+			} else {
+				best = max(best, stmtControlDepth(s.Else, next))
 			}
-			stack = stack[:len(stack)-1]
-			return true
 		}
-		control := false
-		if stmt, ok := n.(*ast.IfStmt); ok && stmt.Else != nil {
-			if chained == nil {
-				chained = map[ast.Node]bool{}
-			}
-			chained[stmt.Else] = true
-		}
-		switch n.(type) {
-		case *ast.IfStmt, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
-			if chained == nil || !chained[n] {
-				control = true
-				depth++
-				maxDepth = max(maxDepth, depth)
-			}
-		}
-		stack = append(stack, control)
-		return true
-	})
-	return maxDepth
+		return best
+	case *ast.ForStmt:
+		return stmtsControlDepth(s.Body.List, depth+1)
+	case *ast.RangeStmt:
+		return stmtsControlDepth(s.Body.List, depth+1)
+	case *ast.SwitchStmt:
+		return stmtsControlDepth(s.Body.List, depth+1)
+	case *ast.TypeSwitchStmt:
+		return stmtsControlDepth(s.Body.List, depth+1)
+	case *ast.SelectStmt:
+		return stmtsControlDepth(s.Body.List, depth+1)
+	case *ast.CaseClause:
+		return stmtsControlDepth(s.Body, depth)
+	case *ast.CommClause:
+		return stmtsControlDepth(s.Body, depth)
+	case *ast.LabeledStmt:
+		return stmtControlDepth(s.Stmt, depth)
+	default:
+		return depth
+	}
 }
 
 func goCommentFindings(file string, fset *token.FileSet, f *ast.File) []Finding {

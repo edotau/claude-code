@@ -95,6 +95,22 @@ func TestAppendLineTerminatesEachRecordOnce(t *testing.T) {
 	}
 }
 
+func TestWriteAtomicNoSyncAndOpenLocked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nested", "ephemeral.json")
+	if err := fsx.WriteAtomicNoSync(path, []byte(`{"ok":true}`), 0o644); err != nil {
+		t.Fatalf("WriteAtomicNoSync: %v", err)
+	}
+	f, free, err := fsx.OpenLocked(path)
+	if err != nil || !free || f == nil {
+		t.Fatalf("OpenLocked = (%v, %v, %v), want open locked file", f, free, err)
+	}
+	defer func() { _ = f.Close() }()
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != `{"ok":true}` {
+		t.Fatalf("ReadFile = %q, %v", got, err)
+	}
+}
+
 func assertOnlyEntries(t *testing.T, dir string, want ...string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)

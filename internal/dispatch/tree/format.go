@@ -34,6 +34,17 @@ func field(value string) string {
 	if value == "" {
 		return "-"
 	}
+	clean := true
+	for i := range len(value) {
+		b := value[i]
+		if b <= ' ' || b >= 0x7f {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return value
+	}
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.IsSpace(r) {
 			return '_'
@@ -59,8 +70,14 @@ type Line struct {
 
 // Render is Lines joined, one row a line.
 func Render(t Tree, v View) string {
+	lines := Lines(t, v)
+	n := 0
+	for _, line := range lines {
+		n += len(line.Text) + 1
+	}
 	var b strings.Builder
-	for _, line := range Lines(t, v) {
+	b.Grow(n)
+	for _, line := range lines {
 		b.WriteString(line.Text)
 		b.WriteByte('\n')
 	}
@@ -104,7 +121,15 @@ func (c cell) width() int {
 }
 
 func (c cell) paint(th ansi.Theme) string {
+	if len(c) == 1 && c[0].role == plain {
+		return c[0].text
+	}
+	n := 0
+	for _, s := range c {
+		n += len(s.text)
+	}
 	var b strings.Builder
+	b.Grow(n)
 	for _, s := range c {
 		if s.role == plain {
 			b.WriteString(s.text)
@@ -304,6 +329,18 @@ func fit(w *[numCols]int, limit int) {
 	}
 }
 
+const spacePool = "                                                                                                                                "
+
+func spaces(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	if n <= len(spacePool) {
+		return spacePool[:n]
+	}
+	return strings.Repeat(" ", n)
+}
+
 // joinRow joins a row's visible cells, padded to the block's widths, with no trailing blanks.
 func joinRow(r row, w [numCols]int, limit int) cell {
 	last := 0
@@ -312,7 +349,7 @@ func joinRow(r row, w [numCols]int, limit int) cell {
 			last = c
 		}
 	}
-	var line cell
+	line := make(cell, 0, numCols*3)
 	for c := 0; c <= last; c++ {
 		if w[c] == 0 {
 			continue
@@ -321,13 +358,17 @@ func joinRow(r row, w [numCols]int, limit int) cell {
 			line = append(line, seg{colSep, plain})
 		}
 		cl := clip(r.cells[c], w[c])
-		pad := seg{strings.Repeat(" ", w[c]-cl.width()), plain}
+		padN := w[c] - cl.width()
 		if rightAligned[c] {
-			line = append(append(line, pad), cl...)
-		} else if c < last {
-			line = append(append(line, cl...), pad)
+			if padN > 0 {
+				line = append(line, seg{spaces(padN), plain})
+			}
+			line = append(line, cl...)
 		} else {
 			line = append(line, cl...)
+			if c < last && padN > 0 {
+				line = append(line, seg{spaces(padN), plain})
+			}
 		}
 	}
 	if limit > 0 {

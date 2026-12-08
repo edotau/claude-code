@@ -2,6 +2,7 @@ package agents
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -19,7 +20,7 @@ import (
 
 // coordValueFlags are the value flags of the agents msg, claims, asks and failures subcommands.
 var coordValueFlags = []string{
-	"from", "format", "type", "limit", "kind", "holder", "agent-id", "session", "subject", "log", "actor", "to", "text",
+	"from", "format", "type", "limit", "poll", "kind", "holder", "agent-id", "session", "subject", "log", "actor", "to", "text",
 }
 
 func openCoordStore() *coord.Store {
@@ -34,9 +35,11 @@ const coordMsgSchema = 2
 type coordMsgArgs struct {
 	from, format, kind, to, text string
 	limit                        int
+	follow                       bool
+	poll                         time.Duration
 }
 
-func runCoordMsg(_ context.Context, args []string, streams verb.IO) int {
+func runCoordMsg(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("agents msg", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var a coordMsgArgs
@@ -46,8 +49,11 @@ func runCoordMsg(_ context.Context, args []string, streams verb.IO) int {
 	fs.StringVar(&a.to, "to", "", "target (@agent|#room), same as the leading positional")
 	fs.StringVar(&a.text, "text", "", "message text, same as the trailing positionals; may start with a dash")
 	fs.IntVar(&a.limit, "limit", 20, "history size when only a target is given")
+	fs.BoolVar(&a.follow, "follow", false, "stream new messages continuously until interrupted")
+	fs.BoolVar(&a.follow, "f", false, "alias for --follow")
+	fs.DurationVar(&a.poll, "poll", 250*time.Millisecond, "poll interval when --follow is set")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(
-		"claude-code agents msg [@to|#room] [text...|-] [--to T] [--text S] --from <agent> [--type T] [--format text|json]"))
+		"claude-code agents msg [@to|#room] [text...|-] [--to T] [--text S] --from <agent> [--type T] [--follow|-f] [--format text|json]"))
 	if code != -1 {
 		return code
 	}
@@ -69,9 +75,15 @@ func runCoordMsg(_ context.Context, args []string, streams verb.IO) int {
 		}
 		text = strings.TrimSpace(string(raw))
 	}
+	return dispatchCoordMsg(ctx, store, a, target, text, streams)
+}
+
+func dispatchCoordMsg(ctx context.Context, store *coord.Store, a coordMsgArgs, target, text string, streams verb.IO) int {
 	switch {
 	case text != "":
 		return sendCoordMsg(store, a, target, text, streams)
+	case a.follow && (target != "" || a.from != ""):
+		return followCoordMsgs(ctx, store, a, target, streams)
 	case target != "":
 		msgs, err := store.History(target, a.limit)
 		return renderCoordMsgs(streams, "agents msg", msgs, err, a.format)
@@ -128,14 +140,81 @@ func renderCoordMsgs(streams verb.IO, cmd string, msgs []subagents.Message, err 
 		return verb.ExitOK
 	}
 	for _, m := range msgs {
-		to := m.To
-		if to == "" {
-			to = "*"
-		}
-		head := fmt.Sprintf("%d %s %s -> %s [%s] ", m.Seq, coordClock(m.At), m.From, to, m.Type)
-		fmt.Fprintln(streams.Out, head+verb.OneLine(m.Text))
+		writeCoordMsgLine(streams.Out, m)
 	}
 	return verb.ExitOK
+}
+
+func writeCoordMsgLine(w io.Writer, m subagents.Message) {
+	to := m.To
+	if to == "" {
+		to = "*"
+	}
+	head := fmt.Sprintf("%d %s %s -> %s [%s] ", m.Seq, coordClock(m.At), m.From, to, m.Type)
+	fmt.Fprintln(w, head+verb.OneLine(m.Text))
+}
+
+func followCoordMsgs(ctx context.Context, store *coord.Store, a coordMsgArgs, target string, streams verb.IO) int {
+	ctx, stop := cancelOnSignal(ctx)
+	defer stop()
+	poll := a.poll
+	if poll <= 0 {
+		poll = 250 * time.Millisecond
+	}
+	var enc *json.Encoder
+	if a.format == "json" {
+		enc = json.NewEncoder(streams.Out)
+	}
+	emit := func(msgs []subagents.Message) {
+		for _, m := range msgs {
+			if enc != nil {
+				_ = enc.Encode(m)
+			} else {
+				writeCoordMsgLine(streams.Out, m)
+			}
+		}
+	}
+	var lastSeq int64
+	if target != "" {
+		if initMsgs, err := store.History(target, a.limit); err == nil {
+			emit(initMsgs)
+			for _, m := range initMsgs {
+				lastSeq = max(lastSeq, m.Seq)
+			}
+		}
+	}
+	tick := time.NewTicker(poll)
+	defer tick.Stop()
+	for {
+		batch, err := nextFollowMsgs(store, target, a.from, &lastSeq)
+		if err != nil {
+			return verb.FailRuntime(streams, "agents msg", err)
+		}
+		emit(batch)
+		select {
+		case <-ctx.Done():
+			return verb.ExitOK
+		case <-tick.C:
+		}
+	}
+}
+
+func nextFollowMsgs(store *coord.Store, target, from string, lastSeq *int64) ([]subagents.Message, error) {
+	if target == "" {
+		return store.Unread(from)
+	}
+	all, err := store.History(target, 0)
+	if err != nil {
+		return nil, err
+	}
+	var fresh []subagents.Message
+	for _, m := range all {
+		if m.Seq > *lastSeq {
+			*lastSeq = m.Seq
+			fresh = append(fresh, m)
+		}
+	}
+	return fresh, nil
 }
 
 // --- coord claims ---

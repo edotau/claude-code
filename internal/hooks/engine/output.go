@@ -9,22 +9,25 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 )
 
-// reply is the Claude Code hook document; it has no permissionDecision field, so no handler can deny or ask.
+// reply is the Claude Code hook document; no handler can set a decision, so none can deny or ask.
 type reply struct {
 	HookSpecificOutput *specificOutput `json:"hookSpecificOutput,omitempty"`
 	SystemMessage      string          `json:"systemMessage,omitempty"`
 }
 
 type specificOutput struct {
-	HookEventName     event.HookEvent `json:"hookEventName"`
-	UpdatedInput      map[string]any  `json:"updatedInput,omitempty"`
-	AdditionalContext string          `json:"additionalContext,omitempty"`
-	UpdatedToolOutput any             `json:"updatedToolOutput,omitempty"`
+	HookEventName      event.HookEvent `json:"hookEventName"`
+	PermissionDecision string          `json:"permissionDecision,omitempty"` // "allow", written by renderCodex only
+	UpdatedInput       map[string]any  `json:"updatedInput,omitempty"`
+	AdditionalContext  string          `json:"additionalContext,omitempty"`
+	UpdatedToolOutput  any             `json:"updatedToolOutput,omitempty"`
 }
 
 // RenderFor formats res for the calling agent dialect (HARNESS_HOOK_AGENT); empty/claude uses Claude Code JSON.
 func RenderFor(agent string, res Result) ([]byte, error) {
 	switch agent {
+	case "codex":
+		return renderCodex(res)
 	case "gemini":
 		return renderGemini(res)
 	case "copilot":
@@ -32,6 +35,16 @@ func RenderFor(agent string, res Result) ([]byte, error) {
 	default:
 		return Render(res)
 	}
+}
+
+// renderCodex is the Claude document as codex takes it: a rewrite needs "allow", and updatedToolOutput is unknown.
+func renderCodex(res Result) ([]byte, error) {
+	res.MaskedOutput = nil
+	doc := document(res)
+	if specific := doc.HookSpecificOutput; specific != nil && specific.UpdatedInput != nil {
+		specific.PermissionDecision = "allow"
+	}
+	return encodeLine(doc, res.Event)
 }
 
 // renderGemini matches Antigravity's hook dialect: silent PreToolUse allow, {} PostToolUse, injectSteps on start.
@@ -75,6 +88,11 @@ func encodeLine(doc any, ev event.HookEvent) ([]byte, error) {
 
 // Render returns one JSON line; a result with no effect renders as "{}", which Claude Code reads as "continue".
 func Render(res Result) ([]byte, error) {
+	return encodeLine(document(res), res.Event)
+}
+
+// document builds the Claude Code reply that Render encodes and renderCodex adapts.
+func document(res Result) reply {
 	doc := reply{SystemMessage: res.SystemMessage}
 	if specific, ok := specificFor(res); ok {
 		doc.HookSpecificOutput = &specific
@@ -82,7 +100,7 @@ func Render(res Result) ([]byte, error) {
 		// SubagentStop has no context channel, so a hand-back advisory would be dropped; show it as a notice.
 		doc.SystemMessage = strings.TrimSpace(doc.SystemMessage + "\n" + res.AdditionalContext)
 	}
-	return encodeLine(doc, res.Event)
+	return doc
 }
 
 // specificFor emits hookSpecificOutput only for events whose schema has it; elsewhere it fails vendor validation.

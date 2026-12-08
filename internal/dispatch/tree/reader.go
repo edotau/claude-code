@@ -39,13 +39,20 @@ type ReadResult struct {
 }
 
 type Reader struct {
-	dir   string
-	mu    sync.Mutex
-	cache map[string]Record
+	dir     string
+	mu      sync.Mutex
+	cache   map[string]Record
+	ordered []Record // sorted snapshot matching cache; reused on zero-change warm reads
 }
 
 func NewReader(dir string) *Reader {
 	return &Reader{dir: dir, cache: make(map[string]Record)}
+}
+
+type missItem struct {
+	idx  int
+	path string
+	info os.FileInfo
 }
 
 // Read retains failures as entries and reloads only when size or mtime changes; removed paths leave the cache.
@@ -58,66 +65,91 @@ func (r *Reader) Read() ReadResult {
 		result.Issues = append(result.Issues, Issue{File: r.dir, Reason: err.Error()})
 		return result
 	}
-	paths := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".json") && !strings.HasPrefix(entry.Name(), ".") {
-			paths = append(paths, filepath.Join(r.dir, entry.Name()))
-		}
+	records, misses, cached := r.scanEntries(entries)
+	if len(misses) == 0 && len(records) == len(r.cache) && len(r.ordered) == len(records) {
+		result.Records = slices.Clone(r.ordered)
+		result.Cached = cached
+		return result
 	}
-	// The cache is only read here. On 1,691 records 4 workers cut wall time to a third for 7% more CPU; more add CPU only.
-	reads, _ := parallel.Map(context.Background(), readWorkers, paths, func(_ context.Context, path string) (entryRead, error) {
-		record, cached := r.readEntry(path)
-		return entryRead{record, cached}, nil
-	})
-	next := make(map[string]Record, len(reads))
-	for _, read := range reads {
-		result.Records = append(result.Records, read.record)
-		if read.cached {
-			result.Cached++
-		} else {
-			result.Loaded++
-		}
-		next[read.record.File] = read.record
+	r.loadMisses(records, misses)
+	next := make(map[string]Record, len(records))
+	for _, rec := range records {
+		next[rec.File] = rec
 	}
-	r.cache = next
-	slices.SortFunc(result.Records, compareRecords)
+	slices.SortFunc(records, compareRecords)
+	r.cache, r.ordered = next, records
+	result.Records = slices.Clone(records)
+	result.Cached = cached
+	result.Loaded = len(records) - cached
 	return result
+}
+
+func (r *Reader) scanEntries(entries []os.DirEntry) ([]Record, []missItem, int) {
+	records := make([]Record, 0, len(entries))
+	var misses []missItem
+	cached := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".") {
+			continue
+		}
+		path := filepath.Join(r.dir, name)
+		info, err := entry.Info()
+		if err != nil {
+			records = append(records, Record{File: path, Error: err.Error()})
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			records = append(records, Record{
+				File: path, Size: info.Size(), Modified: info.ModTime(), Error: "not a regular dispatch record",
+			})
+			continue
+		}
+		if old, ok := r.cache[path]; ok && old.Size == info.Size() && old.Modified.Equal(info.ModTime()) {
+			records = append(records, old)
+			cached++
+			continue
+		}
+		misses = append(misses, missItem{idx: len(records), path: path, info: info})
+		records = append(records, Record{File: path, Size: info.Size(), Modified: info.ModTime()})
+	}
+	return records, misses, cached
 }
 
 // readWorkers bounds the parallel record loads of one Read.
 const readWorkers = 4
 
-// entryRead is one record and whether it came from the cache.
-type entryRead struct {
-	record Record
-	cached bool
+func (r *Reader) loadMisses(records []Record, misses []missItem) {
+	if len(misses) == 0 {
+		return
+	}
+	if len(misses) < readWorkers {
+		for _, m := range misses {
+			records[m.idx] = loadMiss(m)
+		}
+		return
+	}
+	// On 1,691 records 4 workers cut wall time to a third for 7% more CPU; more add CPU only.
+	loaded, _ := parallel.Map(context.Background(), readWorkers, misses, func(_ context.Context, m missItem) (Record, error) {
+		return loadMiss(m), nil
+	})
+	for i, rec := range loaded {
+		records[misses[i].idx] = rec
+	}
 }
 
-func (r *Reader) readEntry(path string) (Record, bool) {
-	record := Record{File: path}
-	info, err := os.Lstat(path)
-	if err != nil {
-		record.Error = err.Error()
-		return record, false
-	}
-	record.Size, record.Modified = info.Size(), info.ModTime()
-	if !info.Mode().IsRegular() {
-		record.Error = "not a regular dispatch record"
-		return record, false
-	}
-	if old, ok := r.cache[path]; ok && old.Size == record.Size && old.Modified.Equal(record.Modified) {
-		return old, true
-	}
-	dispatch, _, err := loadDispatch(path)
+func loadMiss(m missItem) Record {
+	rec := Record{File: m.path, Size: m.info.Size(), Modified: m.info.ModTime()}
+	dispatch, _, err := loadDispatch(m.path)
 	if err == nil {
-		err = unchanged(path, info)
+		err = unchanged(m.path, m.info)
 	}
 	if err != nil {
-		record.Error = err.Error()
-		return record, false
+		rec.Error = err.Error()
+		return rec
 	}
-	record.Dispatch = &dispatch
-	return record, false
+	rec.Dispatch = &dispatch
+	return rec
 }
 
 func loadDispatch(path string) (subagents.Dispatch, []byte, error) {

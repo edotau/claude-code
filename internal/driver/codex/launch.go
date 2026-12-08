@@ -70,7 +70,8 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 }
 
 func (d *Driver) arguments(spec subagents.LaunchSpec) ([]string, io.Reader) {
-	args := []string{"exec", "--json", "--skip-git-repo-check"}
+	// The harness writes codex's hook file (agents sync), so a dispatch runs it without codex's per-hook review.
+	args := []string{"exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-hook-trust"}
 	if spec.Workdir != "" {
 		args = append(args, "-C", spec.Workdir)
 	}

@@ -17,7 +17,8 @@ import (
 // Brief is a step's run input: the run's dispatch fields and the typed input.
 type Brief[In any] struct {
 	subagents.Brief
-	Input In // shadows subagents.Brief.Input, which a leaf fills with this value marshalled
+	Input    In     // shadows subagents.Brief.Input, which a leaf fills with this value marshalled
+	rawInput []byte // optional pre-marshalled JSON of Input supplied by FanOut to leaf steps
 }
 
 // Result is what a step delivered; a failure is a value (Status failed, Err set), not a Go error.
@@ -97,24 +98,6 @@ func clone[T any](v T) (T, error) {
 	return out, nil
 }
 
-// cloneN marshals v once and decodes n independent deep copies, avoiding n-1 redundant json.Marshal passes.
-func cloneN[T any](v T, n int) ([]T, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, fmt.Errorf("pattern: copy input: %w", err)
-	}
-	out := make([]T, n)
-	if bytes.Equal(raw, []byte("{}")) {
-		return out, nil
-	}
-	for i := range out {
-		if err := json.Unmarshal(raw, &out[i]); err != nil {
-			return nil, fmt.Errorf("pattern: copy input: %w", err)
-		}
-	}
-	return out, nil
-}
-
 // recast carries a result across a type change; the output is dropped because it has the wrong type.
 func recast[Out, X any](r Result[X]) Result[Out] {
 	return Result[Out]{
@@ -125,7 +108,11 @@ func recast[Out, X any](r Result[X]) Result[Out] {
 
 // concatLeaves joins leaf lists in plan order and numbers them by position.
 func concatLeaves(groups ...[]subagents.LeafOutcome) []subagents.LeafOutcome {
-	out := []subagents.LeafOutcome{}
+	total := 0
+	for _, g := range groups {
+		total += len(g)
+	}
+	out := make([]subagents.LeafOutcome, 0, total)
 	for _, g := range groups {
 		for _, o := range g {
 			o.Index = len(out)

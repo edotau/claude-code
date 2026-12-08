@@ -47,7 +47,7 @@ func (h *handler) enqueue(session, file string) error {
 		return err
 	}
 	sum := sha256.Sum256([]byte(file))
-	return fsx.WriteAtomic(filepath.Join(dir, hex.EncodeToString(sum[:8])+rowExt), row, 0o644)
+	return fsx.WriteAtomicNoSync(filepath.Join(dir, hex.EncodeToString(sum[:8])+rowExt), row, 0o644)
 }
 
 // claim is one row this Stop owns: taken is its current name, row the queued name it returns to.

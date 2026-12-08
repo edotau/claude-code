@@ -60,7 +60,7 @@ func runAgents(ctx context.Context, args []string, streams verb.IO, sync verb.Ha
 	}
 	spec := agentsSpec()
 	// sync links skills with the install verb's steps, so it lives beside that verb and is passed in.
-	spec.Commands = append(spec.Commands, verb.Command{Name: "sync", Group: "SETUP", Summary: "link every skill into ~/.agents/skills", Run: sync})
+	spec.Commands = append(spec.Commands, verb.Command{Name: "sync", Group: "SETUP", Summary: "link skills into ~/.agents/skills; sync agent hook files", Run: sync})
 	for _, t := range tools {
 		run := t.Run
 		if t.Spec != nil {

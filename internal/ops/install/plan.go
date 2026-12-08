@@ -66,18 +66,18 @@ type Link struct {
 
 // Options points the install at any directories.
 type Options struct {
-	Root            string   // repository being installed
-	BinDir          string   // receives one executable per binary
-	ConfigDir       string   // receives a starter settings.json when none exists
-	CodesignID      string   // macOS only; empty skips signing
-	Binaries        []Binary // default is the three harness binaries under their installed names
-	Links           []Link
-	Replace         bool   // replace targets that belong to another install
-	Force           bool   // rewrite every target this install owns, settings.json included (backed up first)
-	BackupDir       string // receives the previous settings.json before Force rewrites it
-	GoCommand       string
-	SeedContent     []byte // default is generated: hook bindings from the hook binary plus the status line
-	GeminiHooksPath string // optional Antigravity hooks.json; synced when its parent directory exists
+	Root        string   // repository being installed
+	BinDir      string   // receives one executable per binary
+	ConfigDir   string   // receives a starter settings.json when none exists
+	CodesignID  string   // macOS only; empty skips signing
+	Binaries    []Binary // default is the three harness binaries under their installed names
+	Links       []Link
+	Replace     bool   // replace targets that belong to another install
+	Force       bool   // rewrite every target this install owns, settings.json included (backed up first)
+	BackupDir   string // receives the previous settings.json before Force rewrites it
+	GoCommand   string
+	SeedContent []byte       // default is generated: hook bindings from the hook binary plus the status line
+	AgentHooks  []AgentHooks // other agents' hook files; each is synced when its agent's directory exists
 }
 
 func (o Options) binaries() []Binary {
@@ -106,9 +106,7 @@ func Plan(o Options) []Step {
 	}
 	steps = append(steps, planSettings(o))
 	steps = append(steps, planIndexes(o)...)
-	if hs, ok := planGeminiHooks(o); ok {
-		steps = append(steps, hs)
-	}
+	steps = append(steps, planAgentHooks(context.Background(), o)...)
 	return append(steps, PlanLinks(o.Root, o.Links, o.Replace)...)
 }
 

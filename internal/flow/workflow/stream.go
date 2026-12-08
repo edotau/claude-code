@@ -247,7 +247,6 @@ func newStreamSink(ch chan<- StreamEvent, ctxDone <-chan struct{}, cfg streamCon
 		abandoned: make(chan struct{}),
 		notify:    make(chan struct{}, 1),
 		cfg:       cfg,
-		pending:   make(map[string]*pendingDelta),
 	}
 }
 
@@ -332,9 +331,19 @@ func deltaKey(ev StreamEvent) string {
 func (s *streamSink) bufferDelta(ev StreamEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.cfg.flushInterval <= 0 && len(s.queue) == 0 && !s.inflight && len(s.pending) == 0 {
+		select {
+		case s.ch <- ev:
+			return
+		default:
+		}
+	}
 	var now time.Time
 	if s.cfg.flushInterval > 0 {
 		now = time.Now()
+	}
+	if s.pending == nil {
+		s.pending = make(map[string]*pendingDelta, 2)
 	}
 	key := deltaKey(ev)
 	p := s.pending[key]

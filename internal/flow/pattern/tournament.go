@@ -2,6 +2,7 @@ package pattern
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -56,25 +57,29 @@ func (t *tournament[In, Out]) Spec() (subagents.Brief, bool) { return union(t.sp
 func (t *tournament[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], error) {
 	run := copyBrief(b.Brief)
 	run.ID = ""
-	inputs, err := cloneN(b.Input, len(t.candidates))
+	rawInput, err := json.Marshal(b.Input)
+	if err != nil {
+		return Result[Out]{Status: status.ResultFailed}, fmt.Errorf("pattern: copy input: %w", err)
+	}
+	briefs, err := prepareMemberBriefs[In](t.candidates, run, rawInput)
 	if err != nil {
 		return Result[Out]{Status: status.ResultFailed}, err
 	}
-	results, errs := t.race(ctx, run, inputs)
+	results, errs := t.race(ctx, briefs)
 	if err := errors.Join(errs...); errors.Is(err, ErrStopped) {
 		return gather(results, errs), ErrStopped
 	}
 	return t.pickWinner(ctx, results, errs)
 }
 
-func (t *tournament[In, Out]) race(ctx context.Context, run subagents.Brief, inputs []In) ([]Result[Out], []error) {
+func (t *tournament[In, Out]) race(ctx context.Context, briefs []Brief[In]) ([]Result[Out], []error) {
 	results := make([]Result[Out], len(t.candidates))
 	errs := make([]error, len(t.candidates))
 	var g errgroup.Group
 	g.SetLimit(min(len(t.candidates), t.r.cfg.Slots))
 	for i, cand := range t.candidates {
 		g.Go(func() error {
-			results[i], errs[i] = cand.Run(ctx, Brief[In]{Brief: copyBrief(run), Input: inputs[i]})
+			results[i], errs[i] = cand.Run(ctx, briefs[i])
 			return nil
 		})
 	}

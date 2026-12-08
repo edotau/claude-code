@@ -3,7 +3,6 @@ package analyze
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"fmt"
 	goformat "go/format"
 	"maps"
@@ -12,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -44,13 +44,25 @@ func Formattable(file string) bool {
 	return false
 }
 
+type extBatch struct {
+	dir   string
+	bin   string
+	args  []string
+	label string
+	files []string
+}
+
+var lookPathCache sync.Map // key: PATH+"\x00"+name -> resolved string ("" if missing)
+
 // FormatFiles formats each existing, formattable file using built-in or installed project/PATH formatters.
 // Missing formatters and unmanaged projects are silent no-ops; file locks prevent concurrent format races.
 func FormatFiles(ctx context.Context, files []string) FormatResult {
 	var res FormatResult
 	seen := make(map[string]bool, len(files))
 	mdByRoot := map[string][]string{}
-	mdBefore := map[string][sha256.Size]byte{}
+	extByKey := map[string]*extBatch{}
+	var extOrder []string
+	before := map[string][]byte{}
 	for _, raw := range files {
 		f := filepath.Clean(raw)
 		if f == "" || seen[f] || !Formattable(f) {
@@ -61,24 +73,33 @@ func FormatFiles(ctx context.Context, files []string) FormatResult {
 			res.Pending = append(res.Pending, f)
 			continue
 		}
+		ext := strings.ToLower(filepath.Ext(f))
+		if ext == ".go" {
+			formatGoInProcess(f, &res)
+			continue
+		}
 		unlock, free := fsx.TryLock(f)
 		if !free {
 			res.Pending = append(res.Pending, f)
 			continue
 		}
-		if strings.EqualFold(filepath.Ext(f), ".md") {
-			queueMarkdown(f, mdByRoot, mdBefore)
+		if ext == ".md" {
+			queueMarkdown(f, mdByRoot, before)
 			defer unlock()
 			continue
 		}
-		formatSingle(ctx, f, &res)
+		if queueExternal(ext, f, extByKey, &extOrder, before) {
+			defer unlock()
+			continue
+		}
 		unlock()
 	}
-	formatMarkdownGroups(ctx, mdByRoot, mdBefore, &res)
+	formatExternalBatches(ctx, extOrder, extByKey, before, &res)
+	formatMarkdownGroups(ctx, mdByRoot, before, &res)
 	return res
 }
 
-func queueMarkdown(file string, byRoot map[string][]string, before map[string][sha256.Size]byte) {
+func queueMarkdown(file string, byRoot map[string][]string, before map[string][]byte) {
 	root := findMarkdownRoot(file)
 	if root == "" {
 		return
@@ -87,12 +108,61 @@ func queueMarkdown(file string, byRoot map[string][]string, before map[string][s
 	if err != nil {
 		return
 	}
-	before[file] = sha256.Sum256(data)
+	before[file] = data
 	byRoot[root] = append(byRoot[root], file)
 }
 
+func queueExternal(
+	ext, file string, byKey map[string]*extBatch, order *[]string, before map[string][]byte,
+) bool {
+	bin, args, label := pickExternalFormatter(ext, file)
+	if bin == "" {
+		return false
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return false
+	}
+	before[file] = data
+	dir := filepath.Dir(file)
+	key := dir + "\x00" + bin + "\x00" + strings.Join(args, "\x00")
+	b := byKey[key]
+	if b == nil {
+		b = &extBatch{dir: dir, bin: bin, args: args, label: label}
+		byKey[key] = b
+		*order = append(*order, key)
+	}
+	b.files = append(b.files, file)
+	return true
+}
+
+func formatExternalBatches(
+	ctx context.Context, order []string, byKey map[string]*extBatch, before map[string][]byte, res *FormatResult,
+) {
+	for _, key := range order {
+		b := byKey[key]
+		if ctx.Err() != nil {
+			res.Pending = append(res.Pending, b.files...)
+			continue
+		}
+		argv := make([]string, 0, len(b.args)+len(b.files))
+		argv = append(argv, b.args...)
+		argv = append(argv, b.files...)
+		runRes, err := proc.Run(ctx, proc.Spec{Dir: b.dir, Name: b.bin, Args: argv})
+		if err != nil {
+			recordFormatErr(ctx, b.files, b.label, err, runRes.Stderr, res)
+			continue
+		}
+		for _, f := range b.files {
+			if after, err := os.ReadFile(f); err == nil && !bytes.Equal(after, before[f]) {
+				res.Formatted = append(res.Formatted, f)
+			}
+		}
+	}
+}
+
 func formatMarkdownGroups(
-	ctx context.Context, byRoot map[string][]string, before map[string][sha256.Size]byte, res *FormatResult,
+	ctx context.Context, byRoot map[string][]string, before map[string][]byte, res *FormatResult,
 ) {
 	for _, root := range slices.Sorted(maps.Keys(byRoot)) {
 		group := byRoot[root]
@@ -105,45 +175,29 @@ func formatMarkdownGroups(
 			continue
 		}
 		for _, f := range group {
-			if after, err := os.ReadFile(f); err == nil && sha256.Sum256(after) != before[f] {
+			if after, err := os.ReadFile(f); err == nil && !bytes.Equal(after, before[f]) {
 				res.Formatted = append(res.Formatted, f)
 			}
 		}
 	}
 }
 
-func formatSingle(ctx context.Context, file string, res *FormatResult) {
-	ext := strings.ToLower(filepath.Ext(file))
-	if ext == ".go" {
-		formatGoInProcess(file, res)
-		return
-	}
-	bin, args, label := pickExternalFormatter(ext, file)
-	if bin == "" {
-		return
-	}
-	before, err := os.ReadFile(file)
-	if err != nil {
-		return // missing or unreadable; leave untouched
-	}
-	sumBefore := sha256.Sum256(before)
-	runRes, err := proc.Run(ctx, proc.Spec{Dir: filepath.Dir(file), Name: bin, Args: append(args, file)})
-	if err != nil {
-		recordFormatErr(ctx, []string{file}, label, err, runRes.Stderr, res)
-		return
-	}
-	if after, err := os.ReadFile(file); err == nil && sha256.Sum256(after) != sumBefore {
-		res.Formatted = append(res.Formatted, file)
-	}
-}
-
 // formatGoInProcess formats Go source via stdlib go/format with zero subprocesses and preserves permissions.
 func formatGoInProcess(file string, res *FormatResult) {
-	info, err := os.Stat(file)
+	f, free, err := fsx.OpenLocked(file)
+	if !free {
+		res.Pending = append(res.Pending, file)
+		return
+	}
+	if err != nil {
+		return
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
 	if err != nil || info.IsDir() {
 		return
 	}
-	src, err := os.ReadFile(file)
+	src, err := readOpenedFile(f, info.Size())
 	if err != nil {
 		return
 	}
@@ -159,7 +213,7 @@ func formatGoInProcess(file string, res *FormatResult) {
 	if mode == 0 {
 		mode = 0o644
 	}
-	if err := fsx.WriteAtomic(file, formatted, mode); err != nil {
+	if err := fsx.WriteAtomicNoSync(file, formatted, mode); err != nil {
 		res.Failures = append(res.Failures, fmt.Sprintf("gofmt %s: %v", file, err))
 		return
 	}
@@ -188,21 +242,34 @@ func pickExternalFormatter(ext, file string) (bin string, args []string, label s
 			}
 		}
 	case ".sh", ".bash":
-		if p, err := exec.LookPath("shfmt"); err == nil {
+		if p := cachedLookPath("shfmt"); p != "" {
 			return p, []string{"-w"}, "shfmt"
 		}
 	case ".rs":
-		if p, err := exec.LookPath("rustfmt"); err == nil {
+		if p := cachedLookPath("rustfmt"); p != "" {
 			return p, nil, "rustfmt"
 		}
 	case ".toml":
 		if findAncestorFile(dir, taploConfigs) != "" {
-			if p, err := exec.LookPath("taplo"); err == nil {
+			if p := cachedLookPath("taplo"); p != "" {
 				return p, []string{"fmt"}, "taplo"
 			}
 		}
 	}
 	return "", nil, ""
+}
+
+func cachedLookPath(name string) string {
+	key := os.Getenv("PATH") + "\x00" + name
+	if v, ok := lookPathCache.Load(key); ok {
+		return v.(string)
+	}
+	p, err := exec.LookPath(name)
+	if err != nil {
+		p = ""
+	}
+	lookPathCache.Store(key, p)
+	return p
 }
 
 func findBin(startDir, relLocal, globalName string) string {
@@ -215,10 +282,7 @@ func findBin(startDir, relLocal, globalName string) string {
 			break
 		}
 	}
-	if p, err := exec.LookPath(globalName); err == nil {
-		return p
-	}
-	return ""
+	return cachedLookPath(globalName)
 }
 
 func findAncestorFile(startDir string, names []string) string {

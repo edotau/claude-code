@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -166,7 +167,7 @@ func (e *Engine) bindContext(
 		if v, ok := vars["session_id"].(string); ok && strings.TrimSpace(v) != "" {
 			sid = strings.TrimSpace(v)
 		} else {
-			sid = fmt.Sprintf("run-%d", time.Now().UnixNano())
+			sid = "run-" + strconv.FormatInt(time.Now().UnixNano(), 10)
 		}
 		ctx = WithSession(ctx, sid)
 	}
@@ -325,12 +326,15 @@ type stageDone struct {
 
 func (r *execution) run(ctx context.Context) (RunReport, error) {
 	started := time.Now()
+	if len(r.doc.Stages) == 1 {
+		return r.runSingleStage(ctx, started, r.doc.Stages[0])
+	}
 	out := RunReport{Name: r.doc.Name, Status: status.WorkPassed, Outputs: map[string]any{}, Stages: make([]StageReport, len(r.doc.Stages))}
 	deps, err := stageDependencies(r.doc.Stages)
 	if err != nil {
 		return out, err
 	}
-	remaining := map[string]bool{}
+	remaining := make(map[string]bool, len(r.doc.Stages))
 	for _, st := range r.doc.Stages {
 		remaining[st.Key] = true
 	}
@@ -364,6 +368,56 @@ func (r *execution) run(ctx context.Context) (RunReport, error) {
 	return out, err
 }
 
+func (r *execution) runSingleStage(ctx context.Context, started time.Time, st skilldoc.Stage) (RunReport, error) {
+	out := RunReport{Name: r.doc.Name, Status: status.WorkPassed, Outputs: make(map[string]any, 1), Stages: make([]StageReport, 1)}
+	if err := validateSingleStage(st); err != nil {
+		return out, err
+	}
+	rep := r.runStage(ctx, st)
+	if errors.Is(rep.Cause, ErrEarlyExit) {
+		rep.Status, rep.Error, rep.NotRun = status.WorkPassed, "", false
+	}
+	failedFast := r.parallelPolicy() == ParallelFailFast && isHardStageFailure(rep)
+	out.Stages[0] = rep
+	r.reports[rep.Key] = rep
+	if rep.Placeholder != "" {
+		out.Outputs[rep.Key] = map[string]any{"placeholder": rep.Placeholder, "not_run": true}
+	}
+	if rep.Status == status.WorkPassed && !rep.NotRun {
+		out.Outputs[rep.Key], r.scope[rep.Key] = rep.Output, rep.Output
+	}
+	out.Usage, out.Spend = rollupMeters(out.Stages)
+	var err error
+	out.Status, err = reportStatus(out.Stages, failedFast && ctx.Err() == nil)
+	if ctx.Err() != nil {
+		out.Status, err = status.WorkCanceled, errors.Join(err, ctx.Err())
+	}
+	out.DurationMS = float64(time.Since(started)) / float64(time.Millisecond)
+	return out, err
+}
+
+func validateSingleStage(st skilldoc.Stage) error {
+	if !ids.StageKey(st.Key).IsValid() || st.Key == "inputs" {
+		return fmt.Errorf("invalid or duplicate stage %q", st.Key)
+	}
+	if err := stagePolicy(st); err != nil {
+		return err
+	}
+	refs, err := stageRefs(st)
+	if err != nil {
+		return err
+	}
+	for _, target := range st.Holds {
+		if target != st.Key {
+			return fmt.Errorf("unknown held stage %q", target)
+		}
+	}
+	if len(st.Needs) > 0 || len(refs) > 0 || len(st.Holds) > 0 {
+		return errors.New("workflow has unknown dependencies or a stage cycle")
+	}
+	return nil
+}
+
 func (r *execution) parallelPolicy() ParallelPolicy {
 	if r.engine.ParallelPolicy != "" {
 		return r.engine.ParallelPolicy
@@ -379,14 +433,27 @@ func (r *execution) runReadyQueue(
 ) (earlyExit bool, failedFast bool, failedStage string) {
 	runCtx, cancelBranch := context.WithCancelCause(ctx)
 	defer cancelBranch(nil)
-	inFlight := map[string]bool{}
-	doneCh := make(chan stageDone, max(1, len(r.doc.Stages)))
+	inFlight := make(map[string]bool, len(r.doc.Stages))
+	var doneCh chan stageDone
+	ready := make([]int, 0, len(r.doc.Stages))
 	limit := max(1, r.engine.Concurrency)
 	for len(remaining) > 0 {
 		if !earlyExit && !failedFast && runCtx.Err() == nil {
-			for _, idx := range runnable(r.doc.Stages, deps, remaining, inFlight, out.Stages) {
+			ready = runnable(ready[:0], r.doc.Stages, deps, remaining, inFlight, r.reports)
+			if len(inFlight) == 0 && len(ready) == 1 {
+				idx := ready[0]
+				rep := r.runStage(runCtx, r.doc.Stages[idx])
+				earlyExit, failedFast, failedStage = r.settleStage(
+					out, idx, rep, remaining, earlyExit, failedFast, failedStage, cancelBranch,
+				)
+				continue
+			}
+			for _, idx := range ready {
 				if len(inFlight) >= limit {
 					break
+				}
+				if doneCh == nil {
+					doneCh = make(chan stageDone, max(1, len(r.doc.Stages)))
 				}
 				st := r.doc.Stages[idx]
 				inFlight[st.Key] = true
@@ -401,18 +468,28 @@ func (r *execution) runReadyQueue(
 		}
 		ev := <-doneCh
 		delete(inFlight, ev.rep.Key)
-		if errors.Is(ev.rep.Cause, ErrEarlyExit) {
-			earlyExit = true
-			ev.rep.Status, ev.rep.Error, ev.rep.NotRun = status.WorkPassed, "", false
-		} else if r.parallelPolicy() == ParallelFailFast && isHardStageFailure(ev.rep) {
-			failedFast = true
-			if failedStage == "" {
-				failedStage = ev.rep.Key
-			}
-			cancelBranch(ev.rep.Cause)
-		}
-		r.recordStage(out, ev.idx, ev.rep, remaining)
+		earlyExit, failedFast, failedStage = r.settleStage(
+			out, ev.idx, ev.rep, remaining, earlyExit, failedFast, failedStage, cancelBranch,
+		)
 	}
+	return earlyExit, failedFast, failedStage
+}
+
+func (r *execution) settleStage(
+	out *RunReport, idx int, rep StageReport, remaining map[string]bool,
+	earlyExit, failedFast bool, failedStage string, cancelBranch context.CancelCauseFunc,
+) (bool, bool, string) {
+	if errors.Is(rep.Cause, ErrEarlyExit) {
+		earlyExit = true
+		rep.Status, rep.Error, rep.NotRun = status.WorkPassed, "", false
+	} else if r.parallelPolicy() == ParallelFailFast && isHardStageFailure(rep) {
+		failedFast = true
+		if failedStage == "" {
+			failedStage = rep.Key
+		}
+		cancelBranch(rep.Cause)
+	}
+	r.recordStage(out, idx, rep, remaining)
 	return earlyExit, failedFast, failedStage
 }
 
@@ -588,7 +665,9 @@ func (r *execution) invoke(ctx context.Context, st skilldoc.Stage) StageReport {
 }
 
 func (r *execution) toolCall(ctx context.Context, st skilldoc.Stage) StageReport {
-	ctx = r.bindStageCaller(ctx, st)
+	if r.engine.Resolve != nil || r.engine.OnEvent != nil {
+		ctx = r.bindStageCaller(ctx, st)
+	}
 	input, err := r.stageInput(st)
 	if err != nil {
 		return failedStage(st.Key, err, false)
@@ -606,7 +685,9 @@ func (r *execution) toolCall(ctx context.Context, st skilldoc.Stage) StageReport
 }
 
 func (r *execution) handler(ctx context.Context, st skilldoc.Stage, fn Handler) StageReport {
-	ctx = r.bindStageCaller(ctx, st)
+	if r.engine.Resolve != nil || r.engine.OnEvent != nil {
+		ctx = r.bindStageCaller(ctx, st)
+	}
 	if fn == nil {
 		return failedStage(st.Key, fmt.Errorf("no builtin %q registered", st.Use), true)
 	}
@@ -782,22 +863,18 @@ func validateStageDAG(deps map[string][]string) error {
 }
 
 func runnable(
-	stages []skilldoc.Stage, deps map[string][]string, remaining, inFlight map[string]bool, reports []StageReport,
+	dst []int, stages []skilldoc.Stage, deps map[string][]string, remaining, inFlight map[string]bool, reports map[string]StageReport,
 ) []int {
-	settled := map[string]StageReport{}
-	for _, report := range reports {
-		settled[report.Key] = report
-	}
-	var out []int
+	out := dst
 	for i, st := range stages {
 		if !remaining[st.Key] || inFlight[st.Key] {
 			continue
 		}
 		ready := true
 		for _, dep := range deps[st.Key] {
-			report := settled[dep]
-			if remaining[dep] || report.Status == status.WorkBlocked {
+			if remaining[dep] || reports[dep].Status == status.WorkBlocked {
 				ready = false
+				break
 			}
 		}
 		if ready {

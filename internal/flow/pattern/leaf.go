@@ -1,6 +1,7 @@
 package pattern
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,9 @@ func (l *leaf[In, Out]) Run(ctx context.Context, b Brief[In]) (Result[Out], erro
 	return l.launch(ctx, brief), nil
 }
 
+// acceptsRawInput marks leaf steps that only need the marshaled JSON bytes of Input.
+func (l *leaf[In, Out]) acceptsRawInput() bool { return true }
+
 // brief builds the leaf's own copy of its brief, with the typed input marshalled into Input.
 func (l *leaf[In, Out]) brief(b Brief[In]) (subagents.Brief, error) {
 	out := copyBrief(l.spec)
@@ -67,6 +71,10 @@ func (l *leaf[In, Out]) brief(b Brief[In]) (subagents.Brief, error) {
 	}
 	if l.err != nil {
 		return out, l.err
+	}
+	if len(b.rawInput) > 0 {
+		out.Input = bytes.Clone(b.rawInput)
+		return out, nil
 	}
 	raw, err := json.Marshal(b.Input)
 	if err != nil {
@@ -116,7 +124,7 @@ func (l *leaf[In, Out]) attempt(ctx context.Context, brief subagents.Brief) Resu
 		maxTries = max(1, l.r.cfg.MaxSpillovers)
 	}
 	for try := 0; ; try++ {
-		res := l.attemptOnce(ctx, brief)
+		res := l.attemptOnce(ctx, brief, maxTries > 0)
 		if res.Status != status.ResultFailed || l.r.halted() || try >= maxTries || res.Err == nil || !isSpilloverKind(res.Err.Kind) {
 			return res
 		}
@@ -135,7 +143,7 @@ func isSpilloverKind(k status.ErrorKind) bool {
 	return k == status.ErrRateLimit || k == status.ErrQuota || k == status.ErrTransient
 }
 
-func (l *leaf[In, Out]) attemptOnce(ctx context.Context, brief subagents.Brief) Result[Out] {
+func (l *leaf[In, Out]) attemptOnce(ctx context.Context, brief subagents.Brief, copyForRetry bool) Result[Out] {
 	dir, release, err := l.workdir(ctx, brief)
 	if err != nil {
 		return failed[Out](brief.ID, kindOf(err, status.ErrFatal), fmt.Errorf("lease %s: %w", brief.Base, err))
@@ -143,7 +151,11 @@ func (l *leaf[In, Out]) attemptOnce(ctx context.Context, brief subagents.Brief) 
 	if release != nil {
 		defer release()
 	}
-	c, err := l.r.cfg.Launch(ctx, copyBrief(brief), dir, l.schema)
+	launchBrief := brief
+	if copyForRetry {
+		launchBrief = copyBrief(brief)
+	}
+	c, err := l.r.cfg.Launch(ctx, launchBrief, dir, l.schema)
 	switch {
 	case l.r.halted():
 		return failed[Out](brief.ID, status.ErrCanceled, ErrStopped)

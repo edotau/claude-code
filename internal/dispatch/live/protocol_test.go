@@ -28,9 +28,11 @@ const clientWait = time.Second
 
 // echoHandle answers each prompt with one text event and a done event, recording what reached the driver.
 type echoHandle struct {
-	events chan subagents.StreamMsg
-	mu     sync.Mutex
-	steers []string
+	events   chan subagents.StreamMsg
+	mu       sync.Mutex
+	steers   []string
+	cancels  []status.CancelPhase
+	holdTurn bool
 }
 
 func (h *echoHandle) Events() <-chan subagents.StreamMsg { return h.events }
@@ -38,13 +40,23 @@ func (h *echoHandle) Events() <-chan subagents.StreamMsg { return h.events }
 func (h *echoHandle) Steer(_ context.Context, msg string) error {
 	h.mu.Lock()
 	h.steers = append(h.steers, msg)
+	hold := h.holdTurn
 	h.mu.Unlock()
+	if hold {
+		return nil
+	}
 	h.events <- subagents.StreamMsg{Kind: subagents.StreamText, Text: "echo:" + msg}
 	h.events <- subagents.StreamMsg{Kind: subagents.StreamDone}
 	return nil
 }
 
-func (h *echoHandle) Cancel(context.Context, status.CancelPhase) error { return nil }
+func (h *echoHandle) Cancel(_ context.Context, phase status.CancelPhase) error {
+	h.mu.Lock()
+	h.cancels = append(h.cancels, phase)
+	h.mu.Unlock()
+	h.events <- subagents.StreamMsg{Kind: subagents.StreamDone}
+	return nil
+}
 
 func (h *echoHandle) Wait(context.Context) (subagents.Completion, error) {
 	return subagents.Completion{}, nil
@@ -64,7 +76,12 @@ func hold(t *testing.T) (*Registry, *Session, *echoHandle) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("live sockets authenticate peers via credentials only darwin and linux expose")
 	}
-	reg, err := New(t.TempDir(), Options{OnBusy: func(ids.DispatchID, string) error { return nil }})
+	dir, err := os.MkdirTemp("/tmp", "live-") // macOS sun_path is 104 bytes; t.TempDir() can exceed it
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	reg, err := New(dir, Options{OnBusy: func(ids.DispatchID, string) error { return nil }})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -225,4 +242,31 @@ func requestLineErrors(t *testing.T, reg *Registry, marker string) int {
 		}
 	}
 	return n
+}
+
+func TestLiveInterrupt(t *testing.T) {
+	_, session, h := hold(t)
+	h.mu.Lock()
+	h.holdTurn = true
+	h.mu.Unlock()
+
+	// Idle interrupt reports idle without signaling Cancel.
+	idleReply := roundTrip(t, session.Path(), `{"schema":1,"interrupt":true}`+"\n")
+	checkReply(t, "idle interrupt", idleReply, "idle", "no active turn to interrupt")
+
+	turnDone := make(chan []event.StreamEnvelope, 1)
+	go func() { turnDone <- roundTrip(t, session.Path(), `{"schema":1,"prompt":"long"}`+"\n") }()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && len(h.steered()) == 0 {
+		time.Sleep(2 * time.Millisecond)
+	}
+	intReply := roundTrip(t, session.Path(), `{"schema":1,"interrupt":true}`+"\n")
+	checkReply(t, "active interrupt", intReply, "interrupted", "")
+	<-turnDone
+	h.mu.Lock()
+	gotCancels := append([]status.CancelPhase(nil), h.cancels...)
+	h.mu.Unlock()
+	if len(gotCancels) != 1 || gotCancels[0] != status.CancelCanceling {
+		t.Fatalf("cancels = %v, want [canceling]", gotCancels)
+	}
 }

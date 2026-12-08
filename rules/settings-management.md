@@ -39,6 +39,8 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
   Entries under a wrong key, matchers and timeouts are reported by `doctor hooks`, never edited.
 - After settings, two index steps run: `memory` (`memory.db` and `MEMORY.md`; a missing `memory/` is created empty)
   and `guidance` (`guidance.db`). Each reports `unchanged` when current; a failure is reported and the links still run.
+- **Other agents' hook files** (codex, copilot, gemini, opencode) are synced after the indexes when the agent's
+  config directory exists; `claude-code agents sync --agent <name>` runs one alone (`rules/hooks.md`).
 - `make install` compiles, then runs `claude-code install` with `INSTALL_DIR` and `CONFIG_DIR` (both default to
   the checkout), so it seeds `settings.json` there when none exists and keeps an existing one's hook entries current.
 

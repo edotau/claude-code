@@ -24,6 +24,9 @@ var priceDefaults []byte
 //go:embed settings/template.json
 var settingsTemplate []byte
 
+//go:embed opencode/harness.js
+var opencodePlugin []byte
+
 // files holds the same documents as a tree for callers that walk by path.
 //
 //go:embed providers capabilities routing prices
@@ -43,6 +46,9 @@ func PriceDefaults() []byte { return clone(priceDefaults) }
 
 // SettingsTemplate returns a copy of the starter settings.json (settings/template.json); it has no "schema" key.
 func SettingsTemplate() []byte { return clone(settingsTemplate) }
+
+// OpencodePlugin returns a copy of the opencode plugin that calls the hook binary (opencode/harness.js).
+func OpencodePlugin() []byte { return clone(opencodePlugin) }
 
 // FS returns a read-only view of every embedded document, rooted at this package directory.
 func FS() fs.FS { return files }

@@ -7,8 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/ops/install"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/verb"
@@ -91,7 +93,7 @@ func fillInstallDefaults(a *installArgs) error {
 	}
 	a.opts.BackupDir = filepath.Join(a.opts.ConfigDir, "state", "backups", "settings")
 	if a.opts.ConfigDir == filepath.Join(home, ".claude") {
-		a.opts.GeminiHooksPath = filepath.Join(home, ".gemini", "config", "hooks.json")
+		a.opts.AgentHooks = agentHookFiles()
 	}
 	return nil
 }
@@ -161,9 +163,47 @@ func formatInstallText(w io.Writer, steps []install.Step, a installArgs) {
 	}
 }
 
-const agentsSyncLine = "claude-code agents sync [--dry-run] [--replace] [--format text|json]"
+const agentsSyncLine = "claude-code agents sync [--agent all|codex|copilot|gemini|opencode] [--dry-run] [--replace]" +
+	" [--format text|json]"
 
-// runAgentsSync links each skill directory of the config checkout into ~/.agents/skills, which every vendor reads.
+// agentHookFiles lists the hook file each agent other than claude reads, A to Z; claude's is settings.json.
+func agentHookFiles() []install.AgentHooks {
+	codex, copilot, opencode := paths.CodexHome(), paths.CopilotHome(), paths.OpencodeConfigDir()
+	gemini := filepath.Join(paths.GeminiDir(), "config")
+	return []install.AgentHooks{
+		{Agent: route.AgentCodex, Home: codex, Path: filepath.Join(codex, "hooks.json")},
+		{Agent: route.AgentCopilot, Home: copilot, Path: filepath.Join(copilot, "hooks", "claude-code-harness.json")},
+		{Agent: route.AgentGemini, Home: gemini, Path: filepath.Join(gemini, "hooks.json")},
+		{Agent: route.AgentOpencode, Home: opencode, Path: filepath.Join(opencode, "plugins", "claude-code-harness.js")},
+	}
+}
+
+// agentHookSteps syncs the named agent's hook file, or every agent's for "all", to the hook binary beside this one.
+func agentHookSteps(ctx context.Context, root, agent string, dryRun bool) ([]install.Step, error) {
+	files := agentHookFiles()
+	if agent != "all" {
+		files = slices.DeleteFunc(files, func(h install.AgentHooks) bool { return string(h.Agent) != agent })
+		if len(files) == 0 {
+			return nil, fmt.Errorf("invalid --agent %q (want all|codex|copilot|gemini|opencode)", agent)
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	opts := install.Options{
+		Root:       root,
+		BinDir:     filepath.Dir(exe),
+		BackupDir:  filepath.Join(root, "state", "backups", "settings"),
+		AgentHooks: files,
+	}
+	if _, err := os.Stat(filepath.Join(opts.BinDir, ".hookd")); err != nil {
+		return nil, fmt.Errorf("no hook binary beside %s; run make install first: %w", exe, err)
+	}
+	return install.SyncAgentHooks(ctx, opts, dryRun), nil
+}
+
+// runAgentsSync links each skill directory into ~/.agents/skills and syncs the other agents' hook files.
 func runAgentsSync(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("agents sync", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -171,6 +211,7 @@ func runAgentsSync(ctx context.Context, args []string, streams verb.IO) int {
 	replace := fs.Bool("replace", false, "replace links that belong to another install")
 	verbose := fs.Bool("verbose", false, "list unchanged and kept skill symlinks")
 	format := fs.String("format", "text", "output format (text|json)")
+	agent := fs.String("agent", "all", "agent whose hook file to sync (all|codex|copilot|gemini|opencode)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(agentsSyncLine))
 	if code != -1 {
 		return code
@@ -190,6 +231,11 @@ func runAgentsSync(ctx context.Context, args []string, streams verb.IO) int {
 	if step := install.SyncGeminiRules(root, *dryRun); step != nil {
 		steps = append(steps, *step)
 	}
+	hooks, err := agentHookSteps(ctx, root, *agent, *dryRun)
+	if err != nil {
+		return verb.FailRuntime(streams, "agents sync", err)
+	}
+	steps = append(steps, hooks...)
 	exit := verb.ExitOK
 	for _, s := range steps {
 		if s.Status == install.Failed {

@@ -59,8 +59,13 @@ func replaceSettings(o Options, s *Step, data []byte) error {
 
 // backupSettings copies settings.json into BackupDir under a timestamped name and returns the copy's path.
 func backupSettings(o Options, path string) (string, error) {
+	return backupFile(o, path, "settings.json")
+}
+
+// backupFile copies path into BackupDir as name plus a timestamp and returns the copy's path.
+func backupFile(o Options, path, name string) (string, error) {
 	if o.BackupDir == "" {
-		return "", errors.New("no backup directory for the existing settings.json; it was left alone")
+		return "", errors.New("no backup directory for the existing " + name + "; it was left alone")
 	}
 	old, err := os.ReadFile(path)
 	if err != nil {
@@ -69,7 +74,7 @@ func backupSettings(o Options, path string) (string, error) {
 	if err := os.MkdirAll(o.BackupDir, 0o700); err != nil {
 		return "", err
 	}
-	backup := filepath.Join(o.BackupDir, "settings.json."+time.Now().UTC().Format("20060102T150405Z"))
+	backup := filepath.Join(o.BackupDir, name+"."+time.Now().UTC().Format("20060102T150405Z"))
 	return backup, fsx.WriteAtomic(backup, old, 0o600)
 }
 

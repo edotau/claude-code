@@ -8,8 +8,19 @@ import (
 	"path/filepath"
 )
 
-// WriteAtomic stages on the destination filesystem so readers see only complete replacements.
-func WriteAtomic(path string, data []byte, perm os.FileMode) (err error) {
+// WriteAtomic stages on the destination filesystem and syncs before rename so readers see only complete replacements.
+func WriteAtomic(path string, data []byte, perm os.FileMode) error {
+	return writeAtomic(path, data, perm, true)
+}
+
+// WriteAtomicNoSync replaces path via same-directory staging and atomic rename without fsync.
+// Use for regenerable or ephemeral files (formatted source, transient queues, local status) where torn reads must not
+// happen but power-loss durability is unnecessary.
+func WriteAtomicNoSync(path string, data []byte, perm os.FileMode) error {
+	return writeAtomic(path, data, perm, false)
+}
+
+func writeAtomic(path string, data []byte, perm os.FileMode, sync bool) (err error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("create parent of %q: %w", path, err)
@@ -27,7 +38,7 @@ func WriteAtomic(path string, data []byte, perm os.FileMode) (err error) {
 			err = errors.Join(err, removeErr)
 		}
 	}()
-	if err = writeSynced(file, data); err != nil {
+	if err = writeFile(file, data, sync); err != nil {
 		return fmt.Errorf("write staged %q: %w", path, err)
 	}
 	if err = os.Chmod(temp, perm); err != nil {
@@ -39,9 +50,9 @@ func WriteAtomic(path string, data []byte, perm os.FileMode) (err error) {
 	return nil
 }
 
-func writeSynced(file *os.File, data []byte) error {
+func writeFile(file *os.File, data []byte, sync bool) error {
 	_, err := file.Write(data)
-	if err == nil {
+	if err == nil && sync {
 		err = file.Sync()
 	}
 	return errors.Join(err, file.Close())

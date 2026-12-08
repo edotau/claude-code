@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
@@ -83,10 +84,10 @@ type Runner struct {
 	halt       context.Context
 	cancelHalt context.CancelFunc
 	wg         sync.WaitGroup
-	mu         sync.Mutex
+	stopMu     sync.RWMutex
 	stopped    bool
-	running    []ids.DispatchID // running[i] is written only by the holder of slot i, under mu
-	last       time.Time        // last minted stamp, so two leaves never share an id
+	running    []ids.DispatchID // running[i] is written only by the holder of slot i under stopMu.RLock
+	lastMS     atomic.Int64     // last minted UTC epoch ms, so two leaves never share an id
 }
 
 type slotLease struct {
@@ -127,7 +128,7 @@ func New(cfg Config) (*Runner, error) {
 // Stop cancels the running leaves, which discard their patches, waits for them, and returns their ids sorted.
 // A leaf that has not launched yet never will; Stop is final for the runner.
 func (r *Runner) Stop() []ids.DispatchID {
-	r.mu.Lock()
+	r.stopMu.Lock()
 	r.stopped = true
 	r.cancelHalt()
 	var out []ids.DispatchID
@@ -136,7 +137,7 @@ func (r *Runner) Stop() []ids.DispatchID {
 			out = append(out, id)
 		}
 	}
-	r.mu.Unlock()
+	r.stopMu.Unlock()
 	r.wg.Wait()
 	slices.Sort(out)
 	return out
@@ -191,15 +192,16 @@ func (r *Runner) acquire(ctx context.Context, id ids.DispatchID, ov route.Overla
 }
 
 func (r *Runner) claimSlot(i int, id ids.DispatchID, sem chan struct{}) (slotLease, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.stopMu.RLock()
 	if r.stopped {
+		r.stopMu.RUnlock()
 		r.slots <- i
 		releaseSem(sem)
 		return slotLease{}, ErrStopped
 	}
 	r.running[i] = id
 	r.wg.Add(1)
+	r.stopMu.RUnlock()
 	return slotLease{index: i, sem: sem}, nil
 }
 
@@ -224,9 +226,9 @@ func releaseSem(sem chan struct{}) {
 
 // release frees lease's global slot and optional provider semaphore.
 func (r *Runner) release(lease slotLease) {
-	r.mu.Lock()
+	r.stopMu.RLock()
 	r.running[lease.index] = ""
-	r.mu.Unlock()
+	r.stopMu.RUnlock()
 	r.slots <- lease.index
 	releaseSem(lease.sem)
 	r.wg.Done()
@@ -261,12 +263,21 @@ func (r *Runner) mint(agent route.AgentID) ids.DispatchID {
 	if name == "" {
 		name = "leaf"
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	if !now.After(r.last) {
-		now = r.last.Add(time.Millisecond)
+	nowMS := time.Now().UTC().UnixMilli()
+	for {
+		prev := r.lastMS.Load()
+		next := nowMS
+		if next <= prev {
+			next = prev + 1
+		}
+		if r.lastMS.CompareAndSwap(prev, next) {
+			nowMS = next
+			break
+		}
 	}
-	r.last = now
-	return ids.DispatchID(now.Format(stampLayout) + "-" + name)
+	var buf [48]byte
+	b := time.UnixMilli(nowMS).UTC().AppendFormat(buf[:0], stampLayout)
+	b = append(b, '-')
+	b = append(b, name...)
+	return ids.DispatchID(b)
 }

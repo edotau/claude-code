@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -111,5 +113,48 @@ func TestResolveDispatchTaskWithShellContexts(t *testing.T) {
 	}
 	if !strings.Contains(errBuf.String(), `unknown pack "missing"`) {
 		t.Fatalf("expected non-blocking missing pack notice, got %q", errBuf.String())
+	}
+}
+
+type syncBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func TestAgentsMsgFollowStreamsNewMessages(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out, errBuf := &syncBuf{}, &syncBuf{}
+	done := make(chan int, 1)
+	go func() {
+		done <- runCoordMsg(ctx, []string{"--from", "gemini", "--follow", "--poll", "10ms"}, verb.IO{Out: out, Err: errBuf})
+	}()
+	sendCode := runCoordMsg(context.Background(), []string{"@gemini", "ping-live", "--from", "claude"}, verb.IO{Out: &bytes.Buffer{}, Err: errBuf})
+	if sendCode != verb.ExitOK {
+		t.Fatalf("send code = %d, err = %s", sendCode, errBuf.String())
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(out.String(), "ping-live") {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if code := <-done; code != verb.ExitOK {
+		t.Fatalf("follow code = %d, err = %s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "ping-live") {
+		t.Fatalf("follow output = %q, want ping-live", out.String())
 	}
 }

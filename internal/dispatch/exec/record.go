@@ -1,6 +1,7 @@
 package exec
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/redact"
 )
@@ -52,6 +54,9 @@ func baseRecord(spec subagents.LaunchSpec, first route.Resolved, start time.Time
 // descriptionRunes bounds the label a view shows for a dispatch; the full prompt never enters the record.
 const descriptionRunes = 96
 
+// defaultTaskScrubber caches the built-in pattern scrubber so describeTask avoids rebuilding it per dispatch.
+var defaultTaskScrubber = redact.NewScrubber()
+
 // describeTask is the prompt's first non-blank line, masked by the run's own scrubber plus the built-in patterns.
 func describeTask(prompt string, scrub *redact.Scrubber) string {
 	for line := range strings.SplitSeq(prompt, "\n") {
@@ -62,7 +67,7 @@ func describeTask(prompt string, scrub *redact.Scrubber) string {
 		if scrub != nil {
 			line = scrub.String(line)
 		}
-		line = redact.NewScrubber().String(line)
+		line = defaultTaskScrubber.String(line)
 		if runes := []rune(line); len(runes) > descriptionRunes {
 			return string(runes[:descriptionRunes-1]) + "…"
 		}
@@ -90,17 +95,28 @@ func (r *dispatchRun) save() {
 		r.collect(fmt.Errorf("exec: encode record: %w", err))
 		return
 	}
-	r.collect(fsx.WriteAtomic(r.sup.RecordPath(r.rec.ID), data, 0o600))
+	r.collect(fsx.WriteAtomicNoSync(r.sup.RecordPath(r.rec.ID), data, 0o600))
 }
 
 // markStarted rewrites the running record with the hop that started and, for a serve run, its lease path.
 func (r *dispatchRun) markStarted(hop route.Resolved, h subagents.SessionHandle) {
-	r.rec.Route, r.rec.Serve = hop, nil // an earlier hop's lease does not describe this one
+	var nextServe *servers.Lease
 	if l, ok := h.(interface{ ServeLease() (servers.Lease, bool) }); ok {
 		lease, _ := l.ServeLease() // the flag says warm; a cold lease is recorded too, with path "cold"
-		r.rec.Serve = &lease
+		nextServe = &lease
 	}
+	if r.rec.Route == hop && sameServeLease(r.rec.Serve, nextServe) {
+		return // initial save already recorded this exact hop and lease
+	}
+	r.rec.Route, r.rec.Serve = hop, nextServe
 	r.save()
+}
+
+func sameServeLease(a, b *servers.Lease) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // saveUsage flushes live running token totals at most once per second so dashboards see progress in flight.
@@ -285,12 +301,16 @@ func (r *dispatchRun) changed(ctx context.Context) []string {
 	if r.spec.Workdir == "" {
 		return nil
 	}
+	root := r.dirtySnap.Root
+	if root == "" {
+		var err error
+		if root, err = paths.RepoRoot(r.spec.Workdir); err != nil || root == "" {
+			return nil // not a git tree is a normal workdir, not a record error
+		}
+	}
 	gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitWait)
 	defer cancel()
-	if _, err := proc.Git(gctx, r.spec.Workdir, "rev-parse", "--is-inside-work-tree"); err != nil {
-		return nil // not a git tree is a normal workdir, not a record error
-	}
-	entries, err := proc.GitNUL(gctx, r.spec.Workdir, "status", "--porcelain", "-z")
+	entries, err := proc.GitNUL(gctx, root, "--no-optional-locks", "status", "--porcelain", "-z")
 	if err != nil {
 		r.collect(fmt.Errorf("exec: changed files: %w", err))
 		return nil
@@ -309,6 +329,8 @@ func (r *dispatchRun) changed(ctx context.Context) []string {
 	return files
 }
 
+var runningStatusBytes = []byte(status.DispatchRunning)
+
 // childrenRunning lists records in the directory whose trace names this dispatch as parent and that still run.
 func (r *dispatchRun) childrenRunning() []ids.DispatchID {
 	entries, err := os.ReadDir(r.sup.dir)
@@ -316,10 +338,24 @@ func (r *dispatchRun) childrenRunning() []ids.DispatchID {
 		r.collect(fmt.Errorf("exec: scan children: %w", err))
 		return nil
 	}
+	selfName := string(r.rec.ID) + ".json"
+	parentBytes := []byte(r.rec.ID)
+	cutoff := r.rec.Time.Add(-time.Minute)
 	var kids []ids.DispatchID
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") {
+		if e.IsDir() || name == selfName || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		if info, err := e.Info(); err == nil && info.ModTime().Before(cutoff) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(r.sup.dir, name))
+		if err != nil {
+			r.collect(fmt.Errorf("exec: read child record %s: %w", name, err))
+			continue
+		}
+		if !bytes.Contains(data, parentBytes) || !bytes.Contains(data, runningStatusBytes) {
 			continue
 		}
 		var d struct {
@@ -327,11 +363,7 @@ func (r *dispatchRun) childrenRunning() []ids.DispatchID {
 			Trace  subagents.Trace       `json:"trace"`
 			Status status.DispatchStatus `json:"status"`
 		}
-		data, err := os.ReadFile(filepath.Join(r.sup.dir, name))
-		if err == nil {
-			err = json.Unmarshal(data, &d)
-		}
-		if err != nil {
+		if err := json.Unmarshal(data, &d); err != nil {
 			r.collect(fmt.Errorf("exec: read child record %s: %w", name, err))
 			continue
 		}

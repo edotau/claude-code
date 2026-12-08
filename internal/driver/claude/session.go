@@ -26,6 +26,7 @@ const (
 type Session struct {
 	spec   subagents.LaunchSpec
 	cmd    *exec.Cmd
+	ctrl   *controller // non-nil in spec.Live stream-json input mode
 	stderr *tailBuffer
 	events chan subagents.StreamMsg
 	done   chan struct{}
@@ -43,8 +44,8 @@ type Session struct {
 
 var _ subagents.SessionHandle = (*Session)(nil)
 
-func newSession(ctx context.Context, spec subagents.LaunchSpec, cmd *exec.Cmd, out io.Reader, errBuf *tailBuffer) *Session {
-	s := &Session{spec: spec, cmd: cmd, stderr: errBuf, events: make(chan subagents.StreamMsg, eventBuffer), done: make(chan struct{})}
+func newSession(ctx context.Context, spec subagents.LaunchSpec, cmd *exec.Cmd, out io.Reader, errBuf *tailBuffer, ctrl *controller) *Session {
+	s := &Session{spec: spec, cmd: cmd, ctrl: ctrl, stderr: errBuf, events: make(chan subagents.StreamMsg, eventBuffer), done: make(chan struct{})}
 	go s.watch(ctx)
 	go s.run(out)
 	return s
@@ -87,6 +88,9 @@ func (s *Session) run(out io.Reader) {
 	}
 	waitErr := s.cmd.Wait()
 	_ = signalGroup(s.cmd, true) // descendants may still hold the group after the leader exits
+	if s.ctrl != nil {
+		_ = s.ctrl.Close(waitErr)
+	}
 	s.mu.Lock()
 	s.comp = s.complete(waitErr, scanErr)
 	s.mu.Unlock()
@@ -115,6 +119,9 @@ func (s *Session) handle(raw []byte) {
 		s.sawDone, s.final = true, l
 	}
 	s.mu.Unlock()
+	if s.ctrl != nil {
+		s.ctrl.NotifyEvent(l.Type, l.Subtype)
+	}
 	for _, m := range msgs {
 		select {
 		case s.events <- m:
@@ -197,13 +204,28 @@ func (s *Session) SessionID() string {
 	return s.sid
 }
 
-// Steer is not supported: a one-shot run reads no further input.
-func (s *Session) Steer(context.Context, string) error {
-	return errors.New("steer not supported in one-shot mode")
+// Steer sends or queues a follow-up user message when running in live stream-json mode.
+func (s *Session) Steer(ctx context.Context, prompt string) error {
+	if s.ctrl == nil {
+		return errors.New("steer not supported in one-shot mode")
+	}
+	return s.ctrl.SendMessage(ctx, prompt)
 }
 
-// Cancel ends the process group; the completion reports canceled with the partial output.
-func (s *Session) Cancel(_ context.Context, _ status.CancelPhase) error {
+// Cancel interrupts gracefully on CancelCanceling when steerable, falling back to process-group termination.
+func (s *Session) Cancel(ctx context.Context, phase status.CancelPhase) error {
+	if s.ctrl != nil && phase == status.CancelCanceling {
+		if err := s.ctrl.Interrupt(ctx); err == nil {
+			return nil
+		}
+	}
+	if s.ctrl != nil {
+		_ = s.ctrl.Close(context.Canceled)
+	}
+	if phase == status.CancelCanceled {
+		_ = signalGroup(s.cmd, true)
+		return nil
+	}
 	go s.stop(context.Canceled)
 	return nil
 }
@@ -225,6 +247,9 @@ func (s *Session) Wait(ctx context.Context) (subagents.Completion, error) {
 
 // Close ends a run that is still going and waits for its completion.
 func (s *Session) Close() error {
+	if s.ctrl != nil {
+		_ = s.ctrl.Close(nil)
+	}
 	select {
 	case <-s.done:
 	default:

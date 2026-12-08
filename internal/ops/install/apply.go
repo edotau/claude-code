@@ -58,7 +58,7 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 	case KindIndex:
 		err = buildIndex(ctx, o, s)
 	case KindHooks:
-		err = syncGeminiHooks(o, s)
+		err = syncAgentHooks(ctx, o, s)
 	case KindLink:
 		err = link(s)
 	}

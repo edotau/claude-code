@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/observe/audit"
 	"github.com/edotau/claude-code/internal/ops/doctor"
+	"github.com/edotau/claude-code/internal/ops/install"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/redact"
@@ -41,7 +42,7 @@ var doctorAreas = []verb.HelpRow{
 	{Name: "agent", Summary: "agent CLIs on PATH, their versions and vault agent records"},
 	{Name: "config", Summary: "settings.json, agents/*.md typed roster frontmatter and rules/manifest.json"},
 	{Name: "git", Summary: "current branch, linked worktrees and stale lane branches"},
-	{Name: "hooks", Summary: "settings.json hook entries against the hook binary, a probe of each event, errors and timings"},
+	{Name: "hooks", Summary: "settings.json and agent hook files against the hook binary, a probe of each event, errors and timings"},
 	{Name: "live", Summary: "one small dispatch per agent and provider pair that has a route; the one check that starts work"},
 	{Name: "mcp", Summary: "Claude Code and Desktop MCP server names and transports"},
 	{Name: "prompts", Summary: "skills, rules/manifest.json and agents, commands, rules docs"},
@@ -213,6 +214,7 @@ func doctorAreaChecks(opts doctor.Options, hookTelemetry *doctor.HookTelemetry) 
 		doctor.HookWiring(filepath.Join(opts.ConfigDir, "settings.json"), doctor.UserHome()),
 		doctor.HookProbe(filepath.Join(opts.ConfigDir, "settings.json"), doctor.UserHome()),
 		doctor.NewCheck("hook-errors", "hooks", hookTelemetry.Errors),
+		doctor.NewCheck("agent-hooks", "hooks", checkAgentHooks),
 		doctor.NewCheck("live", "live", checkLive),
 		doctor.MCP(doctor.MCPSources(opts), opts.RepoRoot, gateway.DeclaredCapabilities()),
 		doctor.Repository(opts.RepoRoot),
@@ -220,6 +222,24 @@ func doctorAreaChecks(opts doctor.Options, hookTelemetry *doctor.HookTelemetry) 
 		doctor.Documents(opts.ConfigDir),
 	}
 	return append(checks, doctor.Agents(vaultPath)...)
+}
+
+// checkAgentHooks plans the other agents' hook files and reports each as current or out of date; it writes nothing.
+func checkAgentHooks(ctx context.Context) []doctor.Finding {
+	steps, err := agentHookSteps(ctx, paths.ConfigDir(), "all", true)
+	if err != nil {
+		return []doctor.Finding{{Status: doctor.StatusWarn, Summary: "agent hook files not checked", Detail: err.Error()}}
+	}
+	var out []doctor.Finding
+	for _, s := range steps {
+		f := doctor.Finding{Status: doctor.StatusOK, Summary: s.Name + ": hook file is current", Detail: s.Path}
+		if s.Status != install.Unchanged {
+			f.Status, f.Summary = doctor.StatusWarn, s.Name+": hook file is missing or out of date"
+			f.FixCommand = "claude-code agents sync --agent " + s.Name
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 // listDoctorChecks marks the first defaults checks, the ones a bare doctor runs; the rest run when named.

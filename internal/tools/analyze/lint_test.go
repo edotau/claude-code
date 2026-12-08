@@ -44,3 +44,47 @@ func TestLintFilesShellAndJSON(t *testing.T) {
 		t.Fatalf("LintFiles findings = %+v, want shell-syntax and json-syntax", findings)
 	}
 }
+
+func TestLintGoControlDepthChainedElseIf(t *testing.T) {
+	dir := t.TempDir()
+	goFile := filepath.Join(dir, "depth.go")
+	src := `package p
+
+func okChain(x int) int {
+	if x == 1 {
+		return 1
+	} else if x == 2 {
+		return 2
+	} else if x == 3 {
+		return 3
+	} else if x == 4 {
+		return 4
+	} else if x == 5 {
+		return 5
+	}
+	return 0
+}
+
+func tooDeep(a, b, c, d, e bool) int {
+	if a {
+		if b {
+			if c {
+				if d {
+					if e {
+						return 1
+					}
+				}
+			}
+		}
+	}
+	return 0
+}
+`
+	if err := os.WriteFile(goFile, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	findings := LintFiles(context.Background(), []string{goFile})
+	if len(findings) != 1 || findings[0].Rule != "nesting_depth" {
+		t.Fatalf("findings = %+v, want 1 nesting_depth finding for tooDeep only", findings)
+	}
+}

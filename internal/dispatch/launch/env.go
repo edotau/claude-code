@@ -152,12 +152,18 @@ func agyWireProtocol(w route.Wire) string {
 	return "genai"
 }
 
+// codexTrustHooks runs codex's enabled hooks without its per-hook review: the harness writes them (agents sync).
+const codexTrustHooks = "--dangerously-bypass-hook-trust"
+
 func ownLoginFlags(agent route.AgentID, model string) []string {
+	if agent == route.AgentCodex {
+		if model == "" {
+			return []string{codexTrustHooks}
+		}
+		return []string{codexTrustHooks, "-m", model}
+	}
 	if model == "" {
 		return nil
-	}
-	if agent == route.AgentCodex {
-		return []string{"-m", model}
 	}
 	return []string{"--model", model}
 }
@@ -167,6 +173,7 @@ func codexFlags(base, model string) []string {
 	base = stripOpenAILeaf(strings.TrimRight(base, "/"), "") // AgentEndpoint already kept a proxy profile tag
 	key := "model_providers." + ProxyProvider
 	return []string{
+		codexTrustHooks,
 		"-c", "model_provider=" + strconv.Quote(ProxyProvider),
 		"-c", key + ".name=" + strconv.Quote(ProxyProvider),
 		"-c", key + ".base_url=" + strconv.Quote(base),

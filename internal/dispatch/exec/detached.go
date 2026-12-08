@@ -149,7 +149,7 @@ func settleExitedRecord(path string, rec *subagents.Dispatch, waitErr error) (st
 			rec.Error = errMsg
 		}
 		if data, err := json.MarshalIndent(rec, "", "  "); err == nil {
-			_ = fsx.WriteAtomic(path, data, 0o600)
+			_ = fsx.WriteAtomicNoSync(path, data, 0o600)
 		}
 	}
 	return st, errMsg
@@ -158,8 +158,9 @@ func settleExitedRecord(path string, rec *subagents.Dispatch, waitErr error) (st
 func (m *DetachedManager) waitForRecord(ctx context.Context, entry *detachedEntry) {
 	deadline := time.NewTimer(detachedRecordWait)
 	defer deadline.Stop()
-	tick := time.NewTicker(25 * time.Millisecond)
-	defer tick.Stop()
+	delay := time.Millisecond
+	wait := time.NewTimer(delay)
+	defer wait.Stop()
 	for {
 		if _, err := os.Stat(entry.info.RecordPath); err == nil {
 			return
@@ -171,7 +172,9 @@ func (m *DetachedManager) waitForRecord(ctx context.Context, entry *detachedEntr
 			return
 		case <-deadline.C:
 			return
-		case <-tick.C:
+		case <-wait.C:
+			delay = min(delay*2, 25*time.Millisecond)
+			wait.Reset(delay)
 		}
 	}
 }
