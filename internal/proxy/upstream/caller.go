@@ -61,6 +61,7 @@ type Options struct {
 // Caller reaches provider logins over HTTP; it is safe for concurrent use.
 type Caller struct {
 	http     *http.Client
+	http1    *http.Client // HTTP/1.1 only; see clientFor
 	creds    Credentials
 	profiles Profiles
 	forget   Forgetter
@@ -72,14 +73,16 @@ func NewCaller(opts Options) (*Caller, error) {
 	if opts.Creds == nil || opts.Profiles == nil {
 		return nil, errors.New("upstream: caller needs credentials and profiles")
 	}
+	http1 := opts.HTTP
 	if opts.HTTP == nil {
 		opts.HTTP = httpx.NewClient(httpx.Options{ResponseHeaderTimeout: 5 * time.Minute})
+		http1 = httpx.NewClient(httpx.Options{ResponseHeaderTimeout: 5 * time.Minute, HTTP1: true})
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
 	return &Caller{
-		http: httpx.WithSameOriginRedirects(opts.HTTP), creds: opts.Creds,
+		http: httpx.WithSameOriginRedirects(opts.HTTP), http1: httpx.WithSameOriginRedirects(http1), creds: opts.Creds,
 		profiles: opts.Profiles, forget: opts.Forget, now: opts.Now,
 	}, nil
 }
@@ -128,7 +131,15 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 		hreq.Header.Set("Accept", "text/event-stream")
 	}
 	token.Apply(hreq)
-	return c.send(hreq, t)
+	return c.send(c.clientFor(provider.ID), hreq, t)
+}
+
+// clientFor: Anthropic's edge grants HTTP/2 upload window at about 32 kB/s (measured 2026-12-08), so it gets HTTP/1.1.
+func (c *Caller) clientFor(provider route.ProviderID) *http.Client {
+	if provider == route.ProviderAnthropic {
+		return c.http1
+	}
+	return c.http
 }
 
 // DoBuffered sends req and reads the whole 2xx body, bounded by limit bytes.
@@ -156,8 +167,8 @@ func (c *Caller) Remint(ctx context.Context, login route.LoginID) bool {
 	return c.forget(ctx, login) == nil
 }
 
-func (c *Caller) send(hreq *http.Request, t route.Resolved) (*Response, error) {
-	resp, err := c.http.Do(hreq)
+func (c *Caller) send(client *http.Client, hreq *http.Request, t route.Resolved) (*Response, error) {
+	resp, err := client.Do(hreq)
 	if err != nil {
 		ce := ClassifyTransport(httpx.SafeError(err))
 		ce.Login, ce.Model = t.Login, t.Model

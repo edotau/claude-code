@@ -18,6 +18,8 @@ type Options struct {
 	ResponseHeaderTimeout time.Duration
 	TLSConfig             *tls.Config
 	MaxIdleConns          int
+	// HTTP1 keeps the client on HTTP/1.1, for hosts whose HTTP/2 flow control paces large request bodies.
+	HTTP1 bool
 }
 
 // Timeout is not defaulted: streaming callers can bound each request with its context instead.
@@ -26,7 +28,7 @@ func NewClient(opts Options) *http.Client {
 	transport := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           dialer.DialContext,
-		ForceAttemptHTTP2:     true,
+		ForceAttemptHTTP2:     !opts.HTTP1,
 		TLSHandshakeTimeout:   positiveDuration(opts.TLSHandshakeTimeout, 10*time.Second),
 		ResponseHeaderTimeout: positiveDuration(opts.ResponseHeaderTimeout, 30*time.Second),
 		IdleConnTimeout:       90 * time.Second,
