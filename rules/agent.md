@@ -223,10 +223,10 @@ A dispatch counts its depth: `CLAUDE_CODE_DISPATCH_DEPTH` travels with `CLAUDE_C
 dispatch is depth 1, and the record keeps it as `trace.depth`. A dispatch deeper than the pool's `max_depth` (3) is
 reported on stderr and still runs, as a leaf: its `fan_out` plan reads `applied: false` with the reason.
 
-
-`agents dispatch --mode loop --brief <file>...` sends the briefs again on their own hand-back until it carries
 `agents dashboard` is the one agents view (dispatch tree, sessions, lanes, proxy and vault, usage); `--tree` prints the
 dispatch tree alone (`--status` or `--owner` imply it), and a row matching both keeps its subtree and ancestors.
+
+`agents dispatch --mode loop --brief <file>...` sends the briefs again on their own hand-back until it carries
 `done: true`, `--until <When>` holds (`round`, `status`, `done`, `summary`, `unfixed_count`, `files_count`), or
 `--max-iter` rounds ran (default 3); `--loop-timeout D` bounds all rounds. The report's `loop` gives the exit
 (`status.LoopExit`) and the round count. A later round or `--wave` gets the hand-back before it at the end of its
