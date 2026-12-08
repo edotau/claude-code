@@ -515,7 +515,7 @@ func directEligible(
 	if spec.Surface != route.SurfaceDirect || !speaksWire(agent, runner, wire) {
 		return false
 	}
-	return !(runner == route.RunnerPi && prof.Auth == reach.AuthCLI)
+	return runner != route.RunnerPi || prof.Auth != reach.AuthCLI
 }
 
 // speaksWire is false for a vendor CLI that only sends OpenAI shapes on another wire: it needs the proxy to translate.
