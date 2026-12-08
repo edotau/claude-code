@@ -118,16 +118,17 @@ func (c *captureTraceExec) RunStep(_ context.Context, spec subagents.LaunchSpec)
 	}, nil
 }
 
-func TestAsStepForwardsStreamEventsPathDepthAndTrace(t *testing.T) {
-	exec := &captureTraceExec{}
+// tracedChildStep wraps a one-stage child workflow as a step that also reports its events to onEvent.
+func tracedChildStep(
+	t *testing.T, exec *captureTraceExec, onEvent func(workflow.StreamEvent),
+) pattern.Step[subIn, subOut] {
+	t.Helper()
 	childDoc := &skilldoc.Doc{
 		Name: "child-wf",
 		Stages: []skilldoc.Stage{{
 			Key: "inner", Kind: skilldoc.StageAgent, Prose: "do inner work", ReadOnly: true,
 		}},
 	}
-	var localEvents []workflow.StreamEvent
-	var localMu sync.Mutex
 	childEng := &workflow.Engine{
 		Base: subagents.LaunchSpec{
 			Workdir: t.TempDir(),
@@ -139,11 +140,7 @@ func TestAsStepForwardsStreamEventsPathDepthAndTrace(t *testing.T) {
 		},
 	}
 	step, err := workflow.AsStep(childEng, childDoc, exec, workflow.SubWorkflowOptions[subIn, subOut]{
-		OnEvent: func(ev workflow.StreamEvent) {
-			localMu.Lock()
-			localEvents = append(localEvents, ev)
-			localMu.Unlock()
-		},
+		OnEvent: onEvent,
 		FromReport: func(rep workflow.RunReport) (subOut, error) {
 			if m, ok := rep.Outputs["inner"].(map[string]any); ok {
 				if s, ok := m["summary"].(string); ok {
@@ -156,7 +153,12 @@ func TestAsStepForwardsStreamEventsPathDepthAndTrace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return step
+}
 
+// runParentAround runs step inside a one-stage parent workflow under run-42 and returns the parent's stream events.
+func runParentAround(t *testing.T, step pattern.Step[subIn, subOut]) []workflow.StreamEvent {
+	t.Helper()
 	parentDoc, parentHandlers := workflow.Sequential("parent-wf", workflow.Step{
 		Key:      "outer",
 		ReadOnly: true,
@@ -175,16 +177,28 @@ func TestAsStepForwardsStreamEventsPathDepthAndTrace(t *testing.T) {
 		Base:     subagents.LaunchSpec{Trace: subagents.Trace{Run: ids.RunID("run-42")}},
 		Builtins: parentHandlers,
 	}
-
 	stream := parentEng.RunStream(t.Context(), parentDoc, nil, nil)
-	var parentEvents []workflow.StreamEvent
+	var events []workflow.StreamEvent
 	for ev := range stream.Chunks() {
-		parentEvents = append(parentEvents, ev)
+		events = append(events, ev)
 	}
 	rep, err := stream.Wait()
 	if err != nil || rep.Status != status.WorkPassed {
 		t.Fatalf("parent RunStream = (%+v, %v), want passed", rep, err)
 	}
+	return events
+}
+
+func TestAsStepForwardsStreamEventsPathDepthAndTrace(t *testing.T) {
+	exec := &captureTraceExec{}
+	var localEvents []workflow.StreamEvent
+	var localMu sync.Mutex
+	step := tracedChildStep(t, exec, func(ev workflow.StreamEvent) {
+		localMu.Lock()
+		localEvents = append(localEvents, ev)
+		localMu.Unlock()
+	})
+	parentEvents := runParentAround(t, step)
 
 	wantPath := []string{"outer", "child-wf"}
 	foundInParent := false

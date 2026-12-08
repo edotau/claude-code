@@ -44,8 +44,9 @@ func mustWrite(t *testing.T, path, content string) {
 	}
 }
 
-func TestClaudeToAntigravityPlanApplyRollback(t *testing.T) {
-	env := testEnv(t)
+// seedClaudeHome writes one MCP server, skill, command, agent and rules file under the Claude vendor dir.
+func seedClaudeHome(t *testing.T, env Env) {
+	t.Helper()
 	mustWrite(t, filepath.Join(env.HomeDir, ".claude.json"), `{
   "mcpServers": {
     "github": {
@@ -58,6 +59,40 @@ func TestClaudeToAntigravityPlanApplyRollback(t *testing.T) {
 	mustWrite(t, filepath.Join(env.VendorDirs[VendorClaude], "commands", "review.md"), "---\ndescription: Review diff\n---\nCheck $ARGUMENTS thoroughly.\n")
 	mustWrite(t, filepath.Join(env.VendorDirs[VendorClaude], "agents", "research.md"), "---\nname: research\ndescription: Code scout\ntools: [Read, Bash]\nmodel: haiku\n---\nExplore the repo.\n")
 	mustWrite(t, filepath.Join(env.VendorDirs[VendorClaude], "CLAUDE.md"), "# Global Rules\n\nKeep changes small.\n")
+}
+
+// checkAntigravityPlugin asserts the applied plugin: its manifest, the prefixed agent and the promoted command.
+func checkAntigravityPlugin(t *testing.T, pluginDir string) {
+	t.Helper()
+	// Check plugin.json parses.
+	rawPlugin, err := os.ReadFile(filepath.Join(pluginDir, "plugin.json"))
+	if err != nil {
+		t.Fatalf("missing plugin.json: %v", err)
+	}
+	var pj map[string]any
+	if err := json.Unmarshal(rawPlugin, &pj); err != nil || pj["name"] != "migrated-settings" {
+		t.Fatalf("invalid plugin.json: %s", rawPlugin)
+	}
+
+	// Check reserved agent name "research" was prefixed to "claude-research" with mapped tools.
+	rawAgent, err := os.ReadFile(filepath.Join(pluginDir, "agents", "claude-research.md"))
+	if err != nil {
+		t.Fatalf("expected prefixed agent claude-research.md: %v", err)
+	}
+	agentText := string(rawAgent)
+	if !strings.Contains(agentText, "subagent: true") || !strings.Contains(agentText, "read_file") || !strings.Contains(agentText, "run_command") {
+		t.Fatalf("unexpected antigravity agent:\n%s", agentText)
+	}
+
+	// Check command was promoted to skill.
+	if _, err := os.Stat(filepath.Join(pluginDir, "skills", "review", "SKILL.md")); err != nil {
+		t.Fatalf("expected promoted command skill review/SKILL.md: %v", err)
+	}
+}
+
+func TestClaudeToAntigravityPlanApplyRollback(t *testing.T) {
+	env := testEnv(t)
+	seedClaudeHome(t, env)
 
 	// Discover should find Claude items.
 	inv, err := Discover(env, Options{Scope: ScopeUser})
@@ -90,30 +125,7 @@ func TestClaudeToAntigravityPlanApplyRollback(t *testing.T) {
 	}
 	pluginDir := filepath.Join(env.VendorDirs[VendorAntigravity], "plugins", "migrated-settings")
 
-	// Check plugin.json parses.
-	rawPlugin, err := os.ReadFile(filepath.Join(pluginDir, "plugin.json"))
-	if err != nil {
-		t.Fatalf("missing plugin.json: %v", err)
-	}
-	var pj map[string]any
-	if err := json.Unmarshal(rawPlugin, &pj); err != nil || pj["name"] != "migrated-settings" {
-		t.Fatalf("invalid plugin.json: %s", rawPlugin)
-	}
-
-	// Check reserved agent name "research" was prefixed to "claude-research" with mapped tools.
-	rawAgent, err := os.ReadFile(filepath.Join(pluginDir, "agents", "claude-research.md"))
-	if err != nil {
-		t.Fatalf("expected prefixed agent claude-research.md: %v", err)
-	}
-	agentText := string(rawAgent)
-	if !strings.Contains(agentText, "subagent: true") || !strings.Contains(agentText, "read_file") || !strings.Contains(agentText, "run_command") {
-		t.Fatalf("unexpected antigravity agent:\n%s", agentText)
-	}
-
-	// Check command was promoted to skill.
-	if _, err := os.Stat(filepath.Join(pluginDir, "skills", "review", "SKILL.md")); err != nil {
-		t.Fatalf("expected promoted command skill review/SKILL.md: %v", err)
-	}
+	checkAntigravityPlugin(t, pluginDir)
 
 	// Rollback should remove newly created plugin files.
 	if err := Rollback(res.BackupDir); err != nil {

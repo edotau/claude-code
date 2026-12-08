@@ -8,6 +8,34 @@ import (
 	"github.com/edotau/claude-code/internal/core/loss"
 )
 
+// checkAntigravityServers asserts codex headers became placeholders with declared variables, and env was normalized.
+func checkAntigravityServers(t *testing.T, out []byte) {
+	t.Helper()
+	var parsed map[string]any
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("antigravity output invalid JSON: %v\n%s", err, out)
+	}
+	servers := obj(parsed, "mcpServers")
+	gh := obj(servers, "github")
+	if got := str(obj(gh, "headers"), "Authorization"); got != "Bearer ${GITHUB_TOKEN}" {
+		t.Fatalf("expected Bearer ${GITHUB_TOKEN}, got %q", got)
+	}
+	if got := str(obj(gh, "headers"), "X-Tenant"); got != "${TENANT_ID}" {
+		t.Fatalf("expected ${TENANT_ID}, got %q", got)
+	}
+	if vars, ok := gh["variables"].([]any); !ok || len(vars) != 2 {
+		t.Fatalf("expected 2 declared variables on github, got %#v", gh["variables"])
+	}
+
+	local := obj(servers, "local")
+	if _, hasPass := obj(local, "env")["KEEP_PASS"]; hasPass {
+		t.Fatalf("expected passthrough KEEP_PASS to be dropped, got %#v", local["env"])
+	}
+	if got := str(obj(local, "env"), "API_KEY"); got != "${MY_API_KEY}" {
+		t.Fatalf("expected normalized ${MY_API_KEY}, got %q", got)
+	}
+}
+
 func TestCodexHeadersAndAntigravityVariablesRoundTrip(t *testing.T) {
 	codexTOML := []byte(`
 [mcp_servers.github]
@@ -35,29 +63,7 @@ API_KEY = "${MY_API_KEY:-fallback}"
 		t.Fatalf("unexpected unsupported loss: %+v", rep)
 	}
 
-	var parsed map[string]any
-	if err := json.Unmarshal(out, &parsed); err != nil {
-		t.Fatalf("antigravity output invalid JSON: %v\n%s", err, out)
-	}
-	servers := obj(parsed, "mcpServers")
-	gh := obj(servers, "github")
-	if got := str(obj(gh, "headers"), "Authorization"); got != "Bearer ${GITHUB_TOKEN}" {
-		t.Fatalf("expected Bearer ${GITHUB_TOKEN}, got %q", got)
-	}
-	if got := str(obj(gh, "headers"), "X-Tenant"); got != "${TENANT_ID}" {
-		t.Fatalf("expected ${TENANT_ID}, got %q", got)
-	}
-	if vars, ok := gh["variables"].([]any); !ok || len(vars) != 2 {
-		t.Fatalf("expected 2 declared variables on github, got %#v", gh["variables"])
-	}
-
-	local := obj(servers, "local")
-	if _, hasPass := obj(local, "env")["KEEP_PASS"]; hasPass {
-		t.Fatalf("expected passthrough KEEP_PASS to be dropped, got %#v", local["env"])
-	}
-	if got := str(obj(local, "env"), "API_KEY"); got != "${MY_API_KEY}" {
-		t.Fatalf("expected normalized ${MY_API_KEY}, got %q", got)
-	}
+	checkAntigravityServers(t, out)
 
 	// Reverse direction: antigravity -> codex should recover bearer_token_env_var and env_http_headers.
 	backTOML, _, err := reg.Convert("antigravity", "codex", out, nil)
