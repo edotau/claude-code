@@ -8,7 +8,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -87,9 +86,9 @@ func packageDir(root, pkg string) string {
 	if rel, ok := strings.CutPrefix(pkg, modulePath+"/"); ok {
 		return filepath.Join(root, rel)
 	}
-	std := filepath.Join(runtime.GOROOT(), "src", pkg)
+	std := filepath.Join(build.Default.GOROOT, "src", pkg)
 	if _, err := os.Stat(std); err != nil {
-		return filepath.Join(runtime.GOROOT(), "src", "vendor", pkg)
+		return filepath.Join(build.Default.GOROOT, "src", "vendor", pkg)
 	}
 	return std
 }
