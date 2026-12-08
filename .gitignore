@@ -103,6 +103,7 @@ __pycache__/
 !/skills/evaluate-code
 !/skills/golang
 !/skills/magnitude
+!/skills/mods
 !/skills/network-browser
 !/skills/problem-solving
 !/skills/reflection
