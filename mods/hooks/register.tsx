@@ -14,6 +14,8 @@ import type {
   CommandResult,
   Disposable,
   Host,
+  MessageLabeller,
+  MessageRow,
   Mod,
   ProcessResult,
   RunOptions,
@@ -48,6 +50,7 @@ type Tools = {
   readonly deciders: Set<(call: ToolCall) => ToolVerdict>
   readonly watchers: Set<CallWatcher>
   readonly taskNotifiers: Set<(taskId: string) => void>
+  readonly labellers: Set<MessageLabeller>
 }
 
 const childInit = (options: RunOptions): { cwd?: string; env?: Record<string, string> } => ({
@@ -175,6 +178,19 @@ const watchCall = (tools: Tools, e: CallEvent): ((out: unknown) => void) => {
   }
 }
 
+// The first label a labeller gives for a message row; one that throws is skipped, so the engine's row still draws.
+const labelOf = (labellers: ReadonlySet<MessageLabeller>, row: MessageRow): string | undefined => {
+  for (const labeller of labellers) {
+    try {
+      const label = labeller(row)
+      if (label !== undefined && label !== '') return label
+    } catch {
+      // A broken labeller only loses its own label.
+    }
+  }
+  return undefined
+}
+
 // Pure map copy adding or deleting one mod's entry; `update` must take each atom const directly for static checks.
 function withKey<T>(all: Record<string, T>, key: string, value: T | null): Record<string, T> {
   const next = { ...all }
@@ -256,12 +272,23 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
       },
     },
     agents: {
-      list: async () => (await $.agent.list()).map(a => ({ id: a.id, status: a.status })),
+      list: async () =>
+        (await $.agent.list()).map(a => ({
+          id: a.id,
+          status: a.status,
+          name: a.name ?? '',
+          type: a.type,
+          description: a.description,
+        })),
     },
     ui: {
       setBand: (key, lines) => void update($, bands, all => withKey(all, key, lines)).catch(() => undefined),
       setAgentRows: (key, rows) =>
         void update($, agentRows, all => withKey(all, key, rows === null ? null : { ...rows })).catch(() => undefined),
+      labelMessages: labeller => {
+        tools.labellers.add(labeller)
+        return { dispose: () => void tools.labellers.delete(labeller) }
+      },
       notify: text => $.ui.toast(text),
     },
     timers: {
@@ -275,7 +302,13 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
 
 export const register: Register = on => {
   const commands = new Map<string, Runner>()
-  const tools: Tools = { served: new Map(), deciders: new Set(), watchers: new Set(), taskNotifiers: new Set() }
+  const tools: Tools = {
+    served: new Map(),
+    deciders: new Set(),
+    watchers: new Set(),
+    taskNotifiers: new Set(),
+    labellers: new Set(),
+  }
   const loaded: Disposable[] = []
 
   // A headless run (`claude -p`, a dispatched leaf) has no prompt to draw above, so it loads no mod and polls nothing.
@@ -359,6 +392,17 @@ export const register: Register = on => {
       }
     }
     return next(e)
+  })
+
+  // A collapsed message from another agent is one dim line naming its sender; a mod's label follows the name.
+  // The expanded row (ctrl+o) is the engine's own, and so is any row no labeller knows.
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    const sender = e.props.from?.name
+    if (e.props.isExpanded || sender === undefined) return next(e)
+    const label = labelOf(tools.labellers, { sender, text: e.props.text })
+    if (label === undefined) return next(e)
+    const { Text } = $.ui.resolve(e)
+    return <Text dimColor>{`Message from @${sender} ${label} (ctrl+o to expand)`}</Text>
   })
 
   // Append active subagent dispatches / background tasks as additional rows directly beneath the engine's

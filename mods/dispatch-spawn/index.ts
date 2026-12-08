@@ -8,7 +8,9 @@
 
 import {
   arr,
+  checkSchema,
   cliBinary,
+  DEFAULT_TIMEOUT_MS,
   disposeAll,
   errorText,
   isObject,
@@ -16,9 +18,11 @@ import {
   parseDocument,
   runDocument,
   str,
+  type AgentState,
   type CallWatcher,
   type Host,
   type JsonObject,
+  type MessageRow,
   type Mod,
   type Result,
   type StreamHandle,
@@ -26,6 +30,7 @@ import {
 
 const EVENT_SCHEMAS = [1] as const
 const TREE_SCHEMAS = [1] as const
+const RECORD_SCHEMAS = [2] as const
 const BAND_KEY = 'dispatch-spawn'
 const POLL_MS = 5_000
 const MAX_ROWS = 8
@@ -83,6 +88,15 @@ export type BgTask = {
   readonly startedAt: number
 }
 
+// The newest dispatch one subagent ran: what a message row from that subagent shows after its sender's name.
+export type LastLabel = {
+  readonly dispatchId: string
+  readonly sender: string
+  readonly detail: string
+  readonly startedAt: number
+  readonly seenAt: number
+}
+
 export type Claim = {
   readonly agentId: string
   readonly at: number
@@ -105,10 +119,13 @@ export const formatAge = (ms: number): string => {
 const withAge = (text: string, startedAt: number, now: number): string =>
   startedAt > 0 ? `${text} ${formatAge(now - startedAt)}` : text
 
-export const label = (agent: string, model: string, what: string): string => {
+// The served model id and a clip of the task: a label's part after the roster agent.
+export const detail = (model: string, what: string): string => {
   const task = clip(squash(what), TASK_CLIP)
-  return `${agent || '?'} ${model || '?'}${task !== '' ? `: ${task}` : ''}`
+  return `${model || '?'}${task !== '' ? `: ${task}` : ''}`
 }
+
+export const label = (agent: string, model: string, what: string): string => `${agent || '?'} ${detail(model, what)}`
 
 export const rowText = (r: TreeRow, now: number): string =>
   withAge(label(r.agent, r.model, r.description || r.id), r.startedAt, now)
@@ -305,13 +322,91 @@ export const agentChildRows = (
   return out
 }
 
+// Each subagent's newest linked dispatch label, kept once that dispatch ends; `agents` is null when the list failed.
+export const lastLabels = (
+  rows: readonly TreeRow[],
+  bound: ReadonlyMap<string, string>,
+  prev: ReadonlyMap<string, LastLabel>,
+  agents: readonly AgentState[] | null,
+  now: number,
+): Map<string, LastLabel> => {
+  const senders = new Map((agents ?? []).map(a => [a.id, a.name || a.type]))
+  const next = new Map<string, LastLabel>()
+  // An entry goes only when the engine dropped its agent and the dispatch was last seen running a TTL ago.
+  for (const [agentId, kept] of prev) {
+    if (agents !== null && !senders.has(agentId) && kept.seenAt <= now - CLAIM_TTL_MS) continue
+    next.set(agentId, { ...kept, sender: senders.get(agentId) ?? kept.sender })
+  }
+  for (const r of rows) {
+    const agentId = bound.get(r.id)
+    if (r.status !== 'running' || agentId === undefined) continue
+    const kept = next.get(agentId)
+    if (kept !== undefined && r.startedAt < kept.startedAt) continue
+    next.set(agentId, labelOfRow(r, senders.get(agentId) ?? kept?.sender ?? r.agent, now))
+  }
+  return next
+}
+
+const labelOfRow = (r: TreeRow, sender: string, now: number): LastLabel => ({
+  dispatchId: r.id,
+  sender,
+  detail: detail(r.model, r.description || r.id),
+  startedAt: r.startedAt,
+  seenAt: now,
+})
+
+// A record read by id becomes its subagent's label unless that subagent already holds a newer dispatch.
+export const withRecord = (
+  labels: ReadonlyMap<string, LastLabel>,
+  agentId: string,
+  r: TreeRow,
+  now: number,
+): Map<string, LastLabel> => {
+  const next = new Map(labels)
+  const kept = next.get(agentId)
+  if (kept === undefined || r.startedAt >= kept.startedAt) next.set(agentId, labelOfRow(r, kept?.sender ?? r.agent, now))
+  return next
+}
+
+// One dispatch record by id, for a dispatch no 5 s read saw running; the verb exits 1 for a failed one and still prints.
+export const readRecord = async (host: Host, id: string): Promise<TreeRow | null> => {
+  try {
+    const argv = [await cliBinary(host), 'agents', 'result', '--format', 'json', id]
+    const ran = await host.process.run(argv, { timeoutMs: DEFAULT_TIMEOUT_MS })
+    const doc: unknown = JSON.parse(ran.stdout)
+    if (!isObject(doc) || !checkSchema(doc['dispatch'], RECORD_SCHEMAS).ok) return null
+    const rows: TreeRow[] = []
+    walkTree(doc, rows)
+    return rows[0] ?? null
+  } catch {
+    return null
+  }
+}
+
+// What a message row shows after its sender: the sender's dispatch its body names, else its only kept dispatch.
+// Two kept dispatches under one sender name cannot be told apart from the row, so that row stays the engine's.
+export const messageDetail = (labels: ReadonlyMap<string, LastLabel>, row: MessageRow): string | undefined => {
+  const named = new Set(idsIn(row.text))
+  const bySender = [...labels.values()].filter(l => l.sender === row.sender)
+  const byId = bySender.find(l => named.has(l.dispatchId))
+  if (byId !== undefined) return byId.detail
+  return bySender.length === 1 ? bySender[0]?.detail : undefined
+}
+
 const subagentTracker = (host: Host, redraw: () => void) => {
   let claims: Claim[] = []
   let bound = new Map<string, string>()
+  let labels = new Map<string, LastLabel>()
   const bgTasks = new Map<string, BgTask>()
   let live = new Set<string>()
   const dropBg = (taskId: string): void => {
     if (taskId !== '' && bgTasks.delete(taskId)) redraw()
+  }
+  // The ids a dispatch call printed are exact, so its label needs no read that happened to see it running.
+  const learn = async (id: string, agentId: string): Promise<void> => {
+    if ([...labels.values()].some(l => l.dispatchId === id)) return
+    const record = await readRecord(host, id)
+    if (record !== null) labels = withRecord(labels, agentId, record, Date.now())
   }
   const watcher: CallWatcher = call => {
     if (call.name === 'TaskStop' && isObject(call.input)) {
@@ -331,6 +426,7 @@ const subagentTracker = (host: Host, redraw: () => void) => {
     const detached = isDispatch && /--background\b/.test(command)
     return out => {
       if (detached) for (const id of idsIn(out.text)) if (!bound.has(id)) bound.set(id, agentId)
+      if (isDispatch) for (const id of idsIn(out.text)) void learn(id, agentId)
       if (claim && !out.background) claims = claims.filter(c => c !== claim)
       if (!isDispatch && out.backgroundTaskId !== undefined && out.backgroundTaskId !== '') {
         bgTasks.set(out.backgroundTaskId, { id: out.backgroundTaskId, agentId, label: description || command, startedAt: Date.now() })
@@ -346,11 +442,14 @@ const subagentTracker = (host: Host, redraw: () => void) => {
       claims = linked.remaining
     }
     claims = claims.filter(c => c.at > cutoff)
+    let agents: readonly AgentState[] | null = null
     try {
-      live = new Set((await host.agents.list()).filter(a => !AGENT_ENDED.includes(a.status)).map(a => a.id))
+      agents = await host.agents.list()
     } catch {
-      live = new Set() // with no agent list, linked dispatches fall back to the band
+      // with no agent list, linked dispatches fall back to the band
     }
+    live = new Set((agents ?? []).filter(a => !AGENT_ENDED.includes(a.status)).map(a => a.id))
+    labels = lastLabels(rows, bound, labels, agents, Date.now())
     for (const [id, task] of bgTasks) {
       if (!live.has(task.agentId) || task.startedAt <= cutoff) bgTasks.delete(id)
     }
@@ -365,6 +464,7 @@ const subagentTracker = (host: Host, redraw: () => void) => {
       return ids
     },
     rows: (rows: readonly TreeRow[], now: number) => agentChildRows(rows, bound, bgTasks, live, now),
+    messageDetail: (row: MessageRow): string | undefined => messageDetail(labels, row),
   }
 }
 
@@ -397,6 +497,7 @@ const dispatchSpawn: Mod = host => {
   const tracker = subagentTracker(host, redraw)
   const watching = host.tools.watch(tracker.watcher)
   const taskNotifications = host.session.onTaskNotification(id => tracker.onTaskDone(id))
+  const messageLabels = host.ui.labelMessages(tracker.messageDetail)
 
   // Re-read the session id each poll because `/clear` continues under a new session id.
   const poll = async (): Promise<void> => {
@@ -501,7 +602,7 @@ const dispatchSpawn: Mod = host => {
     },
   }
 
-  return disposeAll([command, poller, watching, taskNotifications, cleanup])
+  return disposeAll([command, poller, watching, taskNotifications, messageLabels, cleanup])
 }
 
 export default dispatchSpawn

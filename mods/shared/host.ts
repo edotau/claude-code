@@ -61,7 +61,19 @@ export type CallOutput = {
 export type CallWatcher = (call: WatchedCall) => ((output: CallOutput) => void) | void
 
 // One engine agent of this session: its id, as tool calls and agent rows carry it, and where its loop stands.
-export type AgentState = { readonly id: string; readonly status: string }
+// `name` is what a message row shows as its sender ('' when the call gave none, and the row then shows `type`).
+export type AgentState = {
+  readonly id: string
+  readonly status: string
+  readonly name: string
+  readonly type: string
+  readonly description: string
+}
+
+// A collapsed message row from another party, as a labeller sees it: the sender the row names and the body it carries.
+// A labeller answers what to show after the sender's name; undefined leaves the engine's row as it is.
+export type MessageRow = { readonly sender: string; readonly text: string }
+export type MessageLabeller = (row: MessageRow) => string | undefined
 
 // A registered tool; `registered` settles false when the host refused it, so a mod can skip what depends on it.
 export type ToolHandle = Disposable & { readonly registered: Promise<boolean> }
@@ -97,6 +109,8 @@ export type Host = {
     // Append (or with null, clear) additional child rows under each engine agent's native `AgentRow`, by agent id.
     // The native row itself stays untouched; a later call with the same key replaces the whole set.
     setAgentRows(key: string, rows: Readonly<Record<string, readonly string[]>> | null): void
+    // Labels the one-line row of a message another agent sent; the expanded row is always the engine's own.
+    labelMessages(labeller: MessageLabeller): Disposable
     notify(text: string): void
   }
   readonly timers: {
