@@ -82,11 +82,9 @@ func (s TierPoolSpec) EffectiveOverlay(delta Overlay) Overlay {
 	if delta.Agent != "" {
 		out.Agent = delta.Agent
 	}
-	if delta.Provider != "" {
-		out.Provider = delta.Provider
-	}
-	if delta.Profile != "" {
-		out.Profile = delta.Profile
+	// Provider and profile are one unit: a tier's provider must never pair with another provider's profile.
+	if delta.Provider != "" || delta.Profile != "" {
+		out.Provider, out.Profile = delta.Provider, delta.Profile
 	}
 	if delta.Model != "" {
 		out.Model = delta.Model
