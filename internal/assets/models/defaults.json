@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "aliases": {
+    "haiku": "claude-haiku-5-5",
+    "sonnet": "claude-sonnet-5-5",
+    "opus": "claude-opus-5-5",
+    "fable": "claude-fable-5-2",
+    "astra": "gpt-6-astra",
+    "sol": "gpt-6-1-sol",
+    "argon": "gemini-4-argon"
+  },
+  "models": [
+    {"id": "claude-fable-5-2", "family": "claude", "tier": "frontier", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true},
+    {"id": "claude-opus-5-5", "family": "claude", "tier": "deep", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive_only"},
+    {"id": "claude-sonnet-5-5", "family": "claude", "tier": "standard", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive_only"},
+    {"id": "claude-haiku-5-5", "family": "claude", "tier": "fast", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive"},
+    {"id": "claude-opus-5", "family": "claude", "wire": "anthropic", "reasoning": false, "thinking": "adaptive"},
+    {"id": "claude-opus-4-8", "family": "claude", "wire": "anthropic", "reasoning": true, "thinking": "adaptive"},
+    {"id": "claude-sonnet-5", "family": "claude", "wire": "anthropic", "reasoning": false, "thinking": "adaptive"},
+    {"id": "claude-sonnet-4-5", "family": "claude", "wire": "anthropic", "reasoning": true, "thinking": "budget"},
+    {"id": "claude-haiku-4-5", "family": "claude", "wire": "anthropic", "reasoning": true, "thinking": "budget"},
+    {"id": "gpt-6-astra", "family": "gpt", "tier": "frontier", "wire": "responses", "context_window": 1050000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
+    {"id": "gpt-6-1-sol", "family": "gpt", "tier": "standard", "wire": "responses", "context_window": 1050000, "max_output": 128000, "reasoning": true, "min_effort": "low"},
+    {"id": "gemini-4-argon", "family": "gemini", "tier": "frontier", "wire": "gemini", "context_window": 1048576, "max_output": 65536, "reasoning": true, "thinking": "level"},
+    {"id": "gemini-4-carbon-high", "family": "gemini", "tier": "frontier", "wire": "gemini", "context_window": 1048576, "max_output": 65536, "reasoning": true},
+    {"id": "gemini-3-8-flash", "family": "gemini", "tier": "fast", "wire": "gemini", "context_window": 1048576, "max_output": 0, "reasoning": true},
+    {"id": "kimi-k3", "family": "kimi", "tier": "standard", "wire": "openai", "context_window": 1048576, "max_output": 131072, "reasoning": true},
+    {"id": "glm-5-3", "family": "glm", "tier": "standard", "wire": "openai", "context_window": 1048576, "max_output": 131072, "reasoning": true},
+    {"id": "gemma-3-12b", "family": "gemma", "wire": "openai", "max_output": 8192, "reasoning": false, "no_store": true, "schema_drop": ["pattern", "format", "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum", "minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"]},
+    {"id": "gpt-oss-20b", "family": "gpt", "wire": "openai", "max_output": 25000, "reasoning": false, "no_store": true},
+    {"id": "grok-4-6", "family": "grok", "wire": "openai", "max_output": 524288, "reasoning": false},
+    {"id": "grok-4-7", "family": "grok", "wire": "openai", "max_output": 524288, "reasoning": false},
+    {"id": "llama-4-maverick", "family": "llama", "wire": "openai", "max_output": 8192, "reasoning": false, "no_store": true, "schema_drop": ["pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"]},
+    {"id": "meta-llama-3-1-8b-instruct", "family": "llama", "wire": "openai", "max_output": 8192, "reasoning": false, "no_store": true, "schema_drop": ["pattern", "format"]},
+    {"id": "meta-llama-3-3-70b-instruct", "family": "llama", "wire": "openai", "max_output": 8192, "reasoning": false, "no_store": true, "schema_drop": ["pattern", "format"]},
+    {"id": "qwen3-next-80b-a3b-instruct", "family": "qwen", "wire": "openai", "max_output": 10000, "reasoning": true, "no_store": true, "schema_drop": ["pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"]},
+    {"id": "qwen35-122b-a10b", "family": "qwen", "wire": "openai", "max_output": 25000, "reasoning": true, "no_store": true, "content_parts": true},
+    {"id": "qwen3-8-27b", "family": "qwen", "tier": "standard", "wire": "openai", "context_window": 262144, "max_output": 32768, "reasoning": true, "aliases": ["qwen38-27b"]}
+  ]
+}

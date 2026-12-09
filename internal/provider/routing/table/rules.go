@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/google/jsonschema-go/jsonschema"
+
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
@@ -89,23 +91,40 @@ func validateRunnerDefaults(rows []RunnerDefault) error {
 	return nil
 }
 
-// LoadJSON reads {schema, pool, tiers, pins, fallbacks, runner_defaults, agent_pools, cursor}.
-func LoadJSON(raw []byte) (*Table, error) {
-	var doc struct {
-		Schema     int                     `json:"schema"`
-		Pool       route.Pool              `json:"pool"`
-		Classifier []string                `json:"classifier"`
-		Tiers      Defaults                `json:"tiers"`
-		Pins       map[route.AgentID]Pin   `json:"pins"`
-		Fallbacks  map[route.AgentID][]Pin `json:"fallbacks"`
-		Runners    []RunnerDefault         `json:"runner_defaults"`
-		Pools      route.PoolCatalog       `json:"agent_pools"`
-		Cursor     uint64                  `json:"cursor"`
+type tableDocument struct {
+	Schema     int                     `json:"schema"`
+	Pool       route.Pool              `json:"pool,omitempty"`
+	Classifier []string                `json:"classifier,omitempty"`
+	Fallback   route.FallbackMode      `json:"fallback,omitempty"`
+	Tiers      Defaults                `json:"tiers,omitempty"`
+	Pins       map[route.AgentID]Pin   `json:"pins,omitempty"`
+	Fallbacks  map[route.AgentID][]Pin `json:"fallbacks,omitempty"`
+	Runners    []RunnerDefault         `json:"runner_defaults,omitempty"`
+	Pools      route.PoolCatalog       `json:"agent_pools,omitzero"`
+	Cursor     uint64                  `json:"cursor,omitempty"`
+}
+
+// SchemaJSON renders the JSON Schema for routing table documents via google/jsonschema-go.
+func SchemaJSON() ([]byte, error) {
+	s, err := jsonschema.For[tableDocument](nil)
+	if err != nil {
+		return nil, fmt.Errorf("routing table: build schema: %w", err)
 	}
-	if len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' {
+	raw, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("routing table: marshal schema: %w", err)
+	}
+	return append(raw, '\n'), nil
+}
+
+// LoadJSON reads {schema, pool, tiers, pins, fallbacks, runner_defaults, agent_pools, cursor}, rejecting unknown keys.
+func LoadJSON(raw []byte) (*Table, error) {
+	var doc tableDocument
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, errors.New("routing table must be a JSON object")
 	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := decodeStrictTable(trimmed, &doc); err != nil {
 		return nil, fmt.Errorf("routing table: %w", err)
 	}
 	if doc.Schema != 0 && doc.Schema != 1 {
@@ -117,23 +136,43 @@ func LoadJSON(raw []byte) (*Table, error) {
 	if !doc.Pool.Valid() {
 		return nil, fmt.Errorf("routing table: invalid pool %q", doc.Pool)
 	}
-	if err := validateDefaults(doc.Tiers); err != nil {
-		return nil, err
+	if doc.Fallback != "" && !doc.Fallback.Valid() {
+		return nil, fmt.Errorf("routing table: invalid fallback %q", doc.Fallback)
 	}
-	if !doc.Pools.Valid() {
-		return nil, errors.New("routing table: invalid agent_pools topology")
+	if err := validateTableDoc(doc); err != nil {
+		return nil, err
 	}
 	t := &Table{
 		pool: doc.Pool, classifier: slices.Clone(doc.Classifier),
 		tiers: doc.Tiers, cursor: doc.Cursor, fallbacks: doc.Fallbacks, runners: doc.Runners, pools: doc.Pools.Clone(),
 	}
-	if err := validateFallbacks(doc.Fallbacks); err != nil {
-		return nil, err
-	}
-	if err := validateRunnerDefaults(doc.Runners); err != nil {
-		return nil, err
-	}
 	return t.WithPins(doc.Pins)
+}
+
+func validateTableDoc(doc tableDocument) error {
+	if err := validateDefaults(doc.Tiers); err != nil {
+		return err
+	}
+	if !doc.Pools.Valid() {
+		return errors.New("routing table: invalid agent_pools topology")
+	}
+	if err := validateFallbacks(doc.Fallbacks); err != nil {
+		return err
+	}
+	return validateRunnerDefaults(doc.Runners)
+}
+
+func decodeStrictTable(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err == nil {
+		return errors.New("unexpected trailing JSON content")
+	}
+	return nil
 }
 
 // Pools returns a deep copy of the configured pool catalog.

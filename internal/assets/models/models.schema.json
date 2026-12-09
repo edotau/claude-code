@@ -1,0 +1,89 @@
+{
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "integer"
+    },
+    "models": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "family": {
+            "type": "string"
+          },
+          "tier": {
+            "type": "string"
+          },
+          "wire": {
+            "type": "string"
+          },
+          "context_window": {
+            "type": "integer"
+          },
+          "max_output": {
+            "type": "integer"
+          },
+          "reasoning": {
+            "type": "boolean"
+          },
+          "thinking": {
+            "type": "string"
+          },
+          "schema_drop": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "min_effort": {
+            "type": "string"
+          },
+          "no_store": {
+            "type": "boolean"
+          },
+          "content_parts": {
+            "type": "boolean"
+          },
+          "aliases": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "family",
+          "tier",
+          "wire",
+          "reasoning"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "aliases": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "schema",
+    "models"
+  ],
+  "additionalProperties": false
+}
