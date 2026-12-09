@@ -275,7 +275,7 @@ func quoteIdent(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
-// normalizeSQL canonicalizes SQL DDL outside single-quoted literals so whitespace and IF NOT EXISTS never look like drift.
+// normalizeSQL canonicalizes SQL DDL outside single quotes so whitespace and IF NOT EXISTS never look like drift.
 func normalizeSQL(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
@@ -305,8 +305,7 @@ func normalizeSQL(s string) string {
 			continue
 		}
 		if needSpace && b.Len() > 0 {
-			last := b.String()[b.Len()-1]
-			if last != '(' && last != ',' {
+			if last := b.String()[b.Len()-1]; last != '(' && last != ',' {
 				b.WriteByte(' ')
 			}
 			needSpace = false
@@ -316,15 +315,17 @@ func normalizeSQL(s string) string {
 		}
 		b.WriteByte(c)
 	}
-	out := strings.TrimSuffix(strings.TrimSpace(b.String()), ";")
+	return stripIfNotExists(strings.TrimSuffix(strings.TrimSpace(b.String()), ";"))
+}
+
+func stripIfNotExists(out string) string {
 	for _, old := range []string{
 		"create table if not exists ", "create unique index if not exists ",
 		"create index if not exists ", "create trigger if not exists ",
 		"create virtual table if not exists ",
 	} {
 		if strings.HasPrefix(out, old) {
-			out = strings.Replace(out, " if not exists ", " ", 1)
-			break
+			return strings.Replace(out, " if not exists ", " ", 1)
 		}
 	}
 	return out

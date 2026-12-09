@@ -154,21 +154,9 @@ type recallFlags struct {
 }
 
 func runMemoryRecall(ctx context.Context, args []string, streams verb.IO) int {
-	var rf recallFlags
-	fs := newRecallFlagSet(&rf)
-	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "[query...]"))
+	rf, req, code := parseRecallRequest(args, streams)
 	if code != -1 {
 		return code
-	}
-	cat, catOK := parseCategoryFlag(rf.category)
-	if !catOK || (rf.format != "text" && rf.format != "json") || rf.limit < 0 || rf.maxBytes < 0 {
-		if !catOK {
-			fmt.Fprintf(streams.Err, "claude-code memory recall: unknown --category %q (valid: %s)\n",
-				rf.category, validCategoryList())
-			return verb.ExitUsage
-		}
-		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "[query...]"))
-		return verb.ExitUsage
 	}
 	store, err := openBank(ctx, rf.bankDir, rf.dbPath)
 	if err != nil {
@@ -176,17 +164,6 @@ func runMemoryRecall(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.ExitRuntime
 	}
 	defer func() { _ = store.Close() }()
-
-	req := memo.RecallRequest{
-		Query:        strings.Join(pos, " "),
-		Repo:         rf.repo,
-		Project:      rf.project,
-		Category:     cat,
-		ActivePaths:  rf.paths,
-		Limit:        rf.limit,
-		MaxBytes:     rf.maxBytes,
-		IncludeStale: rf.includeStale,
-	}
 	var semNote string
 	if rf.withSemantic && strings.TrimSpace(req.Query) != "" {
 		req.SemanticHits, semNote = runSemanticSignal(ctx, store, req.Query, max(rf.limit*2, 10))
@@ -209,6 +186,29 @@ func runMemoryRecall(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	formatRecallText(streams.Out, res)
 	return verb.ExitOK
+}
+
+func parseRecallRequest(args []string, streams verb.IO) (recallFlags, memo.RecallRequest, int) {
+	var rf recallFlags
+	fs := newRecallFlagSet(&rf)
+	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "[query...]"))
+	if code != -1 {
+		return rf, memo.RecallRequest{}, code
+	}
+	cat, catOK := parseCategoryFlag(rf.category)
+	if !catOK {
+		fmt.Fprintf(streams.Err, "claude-code memory recall: unknown --category %q (valid: %s)\n",
+			rf.category, validCategoryList())
+		return rf, memo.RecallRequest{}, verb.ExitUsage
+	}
+	if (rf.format != "text" && rf.format != "json") || rf.limit < 0 || rf.maxBytes < 0 {
+		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "[query...]"))
+		return rf, memo.RecallRequest{}, verb.ExitUsage
+	}
+	return rf, memo.RecallRequest{
+		Query: strings.Join(pos, " "), Repo: rf.repo, Project: rf.project, Category: cat,
+		ActivePaths: rf.paths, Limit: rf.limit, MaxBytes: rf.maxBytes, IncludeStale: rf.includeStale,
+	}, -1
 }
 
 func runSemanticSignal(ctx context.Context, store *bank.Store, query string, limit int) ([]string, string) {
@@ -623,11 +623,11 @@ func parseCategoryFlag(raw string) (memo.FeedbackCategory, bool) {
 	if strings.TrimSpace(raw) == "" {
 		return "", true
 	}
-	return memo.ParseFeedbackCategory(raw)
+	return memo.FeedbackCategory("").Parse(raw)
 }
 
 func validCategoryList() string {
-	cats := memo.FeedbackCategories()
+	cats := memo.FeedbackCategory("").All()
 	names := make([]string, len(cats))
 	for i, c := range cats {
 		names[i] = string(c)

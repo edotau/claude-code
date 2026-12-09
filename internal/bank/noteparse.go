@@ -105,12 +105,12 @@ func parseFrontmatter(fm string) (memo.Frontmatter, []string) {
 	f := memo.Frontmatter{Name: scalar(top["name"]), Description: scalar(top["description"]),
 		Type: memo.NoteType(scalar(get("type"))), Repo: scalar(get("repo")), Project: scalar(get("project")),
 		Tags: list(get("tags")), Keywords: list(get("keywords")), Scope: scalar(get("scope")), Extra: map[string]string{}}
-	if cat, ok := memo.ParseFeedbackCategory(scalar(get("category"))); ok {
+	if cat, ok := memo.FeedbackCategory("").Parse(scalar(get("category"))); ok {
 		f.Category = cat
 	} else {
 		for _, kw := range f.Keywords {
 			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(kw)), "group:") {
-				if cat, ok := memo.ParseFeedbackCategory(kw); ok {
+				if cat, ok := memo.FeedbackCategory("").Parse(kw); ok {
 					f.Category = cat
 					break
 				}

@@ -131,7 +131,7 @@ func (s *Store) ResolveFeedbackTarget(
 	cat := candidate.Frontmatter.Category
 	inferred := false
 	if !cat.IsValid() {
-		cat = memo.ClassifyFeedbackCategory(candidate.Frontmatter, candidate.Body)
+		cat = candidate.Frontmatter.ClassifyFeedback(candidate.Body)
 		inferred = true
 	}
 	records, err := s.loadFeedbackRecords(ctx, excludePath)
@@ -250,7 +250,7 @@ func formatFeedbackAppendBody(note memo.Note) string {
 	return body + "\n- Refs: " + strings.Join(refs, ", ")
 }
 
-// InspectFeedbackWrite returns a report-only advisory when a written feedback file lacks a category or overlaps another.
+// InspectFeedbackWrite returns a report-only notice when a feedback file lacks a category or overlaps another.
 func (s *Store) InspectFeedbackWrite(ctx context.Context, rel string, isNew bool) (string, error) {
 	if !strings.HasPrefix(rel, "feedback/") {
 		return "", nil
@@ -262,7 +262,7 @@ func (s *Store) InspectFeedbackWrite(ctx context.Context, rel string, isNew bool
 	note, explicit := ParseFeedbackNote(rel, raw)
 	var notices []string
 	if !explicit {
-		suggested := memo.ClassifyFeedbackCategory(note.Frontmatter, note.Body)
+		suggested := note.Frontmatter.ClassifyFeedback(note.Body)
 		notices = append(notices, fmt.Sprintf("memory: %s lacks a valid metadata.category (suggested: %s)", rel, suggested))
 	}
 	if isNew {
@@ -291,7 +291,7 @@ func (s *Store) AuditFeedback(ctx context.Context) (FeedbackAudit, error) {
 			audit.Uncategorized = append(audit.Uncategorized, FeedbackUncategorized{
 				Path:      r.note.Path,
 				Name:      r.note.Frontmatter.Name,
-				Suggested: memo.ClassifyFeedbackCategory(r.note.Frontmatter, r.note.Body),
+				Suggested: r.note.Frontmatter.ClassifyFeedback(r.note.Body),
 			})
 		}
 	}

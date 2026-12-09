@@ -102,7 +102,7 @@ func MatchesSchema(ctx context.Context, db *sql.DB, ddl string) bool {
 	return err == nil && plan.empty()
 }
 
-// Reconcile brings db into exact agreement with s.DDL and records the schema snapshot and drift SQL in migrations/<store>/.
+// Reconcile aligns db with s.DDL and records the schema snapshot and drift SQL in migrations/<store>/.
 func Reconcile(ctx context.Context, db *sql.DB, s Schema) error {
 	if strings.TrimSpace(s.Name) == "" || strings.TrimSpace(s.DDL) == "" {
 		return errors.New("sqlite: schema requires non-empty Name and DDL")

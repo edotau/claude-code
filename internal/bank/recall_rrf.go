@@ -52,7 +52,7 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 	res := memo.RecallResult{Request: req}
 	weights := req.Weights.Effective()
 	terms := queryTerms(req)
-	inferred := memo.InferFeedbackCategories(terms, req.ActivePaths, req.Repo)
+	inferred := memo.FeedbackCategory("").Infer(terms, req.ActivePaths, req.Repo)
 	lexRows, linkRows, scopeRows, err := s.gatherRecallSignals(ctx, req, terms, weights)
 	if err != nil {
 		return res, err
@@ -133,10 +133,10 @@ func mergeRecallSignals(
 			memo.LinkRef{Kind: memo.LinkKind(r.kind), Target: r.target, SourceDoc: memo.DocID(r.doc), Line: r.line})
 	}
 	for _, r := range scopeRows {
-		switch {
-		case r.kind == "keyword":
+		switch r.kind {
+		case "keyword":
 			get(cands, r.doc).scope++
-		case r.kind == "category":
+		case "category":
 			get(cands, r.doc).scope += 3
 		default:
 			if _, found := cands[r.doc]; found || noTerms {
@@ -412,7 +412,7 @@ func (s *Store) byKeywordScopes(ctx context.Context, terms []string, category me
 	return out, rows.Err()
 }
 
-// finish fills candidate metadata, optional repo/project/category boosts, and drops foreign-repo, wrong-category, or stale notes.
+// finish fills candidate metadata and scope boosts, and drops foreign-repo, wrong-category, or stale notes.
 func (s *Store) finish(
 	ctx context.Context, req memo.RecallRequest, cands map[string]*candidate, boostScope bool, inferred []memo.FeedbackCategory,
 ) (stale int, err error) {
@@ -531,18 +531,7 @@ func fuse(
 		}
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].hit.Path < all[j].hit.Path })
-	for i, p := range lex {
-		if c := cands[p]; c != nil {
-			c.hit.LexScore = w.Lex / (rrfK + float64(i+1))
-		}
-	}
-	if w.Semantic > 0 {
-		for i, p := range sem {
-			if c := cands[p]; c != nil && c.hit.SemanticScore == 0 {
-				c.hit.SemanticScore = w.Semantic / (rrfK + float64(i+1))
-			}
-		}
-	}
+	applySeedRanks(cands, lex, sem, w)
 	rank(func(a, b *candidate) bool { return a.graph > b.graph }, func(c *candidate) bool { return c.graph > 0 },
 		func(c *candidate, v float64) { c.hit.GraphScore = w.Graph * v })
 	rank(func(a, b *candidate) bool { return a.neighbor > b.neighbor }, func(c *candidate) bool { return c.neighbor > 0 },
@@ -565,7 +554,23 @@ func fuse(
 	return hits
 }
 
-// categoryScale lifts feedback notes whose typed category matches the query's inferred category above off-category neighbors.
+func applySeedRanks(cands map[string]*candidate, lex, sem []string, w memo.RecallWeights) {
+	for i, p := range lex {
+		if c := cands[p]; c != nil {
+			c.hit.LexScore = w.Lex / (rrfK + float64(i+1))
+		}
+	}
+	if w.Semantic <= 0 {
+		return
+	}
+	for i, p := range sem {
+		if c := cands[p]; c != nil && c.hit.SemanticScore == 0 {
+			c.hit.SemanticScore = w.Semantic / (rrfK + float64(i+1))
+		}
+	}
+}
+
+// categoryScale lifts feedback notes matching the query's inferred category above off-category neighbors.
 func categoryScale(have memo.FeedbackCategory, inferred []memo.FeedbackCategory) float64 {
 	if !have.IsValid() {
 		return 1.0

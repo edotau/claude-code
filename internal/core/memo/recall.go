@@ -153,7 +153,7 @@ func (h RecallHit) Relevant(words []string) bool {
 	if len(words) > 0 && n >= min(2, len(words)) {
 		return true
 	}
-	if n == 0 || !h.Category.IsValid() || !slices.Contains(InferFeedbackCategories(words, nil, ""), h.Category) {
+	if n == 0 || !h.Category.IsValid() || !slices.Contains(h.Category.Infer(words, nil, ""), h.Category) {
 		return false
 	}
 	for _, word := range matched {
