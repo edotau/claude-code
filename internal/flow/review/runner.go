@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -22,7 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/flow/lane/gitx"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
-	"github.com/edotau/claude-code/internal/platform/parallel"
+	"github.com/edotau/claude-code/internal/flow/workflow"
 )
 
 // Config reviews committed Base..Head; zero Rounds and Bar mean one round and MEDIUM respectively.
@@ -93,47 +92,8 @@ func Run(ctx context.Context, cfg Config) (subagents.Review, error) {
 	// An interrupt must cancel ctx, not kill the process, so each reviewer dispatch records canceled instead of lost.
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	cfg, err := prepare(ctx, cfg)
-	if err != nil {
-		return subagents.Review{}, err
-	}
-	assembled, err := diff.BuildContext(ctx, cfg.Querier, cfg.Repo, cfg.Base, cfg.Head)
-	if err != nil {
-		return subagents.Review{}, err
-	}
-	patchID, err := diff.PatchID(ctx, cfg.Repo, cfg.Base, cfg.Head)
-	if err != nil {
-		return subagents.Review{}, err
-	}
-	contents, err := contexts(ctx, cfg, assembled)
-	if err != nil {
-		return subagents.Review{}, err
-	}
-	ledger, err := openLedger(cfg, patchID)
-	if err != nil {
-		return ledger.Review, err
-	}
-	return execute(ctx, cfg, ledger, contents)
-}
-
-func execute(ctx context.Context, cfg Config, ledger Ledger, contents []string) (subagents.Review, error) {
-	for ordinal := 1; ordinal <= cfg.Rounds; ordinal++ {
-		round, judgments := runRound(ctx, cfg, ledger, ordinal, contents)
-		ledger.Rounds = append(ledger.Rounds, round)
-		ledger.Judgments = append(ledger.Judgments, judgments...)
-		ledger.Updated = time.Now().UTC()
-		ledger.Reviewed = cfg.Head
-		if round.Verdict == status.ReviewShip && ordinal == cfg.Rounds && ctx.Err() == nil {
-			recordReceipt(ctx, cfg, &ledger)
-		}
-		if err := WriteLedger(cfg.StateDir, ledger); err != nil {
-			return ledger.Review, errors.Join(err, ctx.Err())
-		}
-		if ctx.Err() != nil || round.Verdict != status.ReviewShip {
-			return ledger.Review, ctx.Err()
-		}
-	}
-	return ledger.Review, nil
+	state, err := NewWorkflow(cfg).Dispatch(ctx, RunState{Config: cfg})
+	return state.Ledger.Review, err
 }
 
 func prepare(ctx context.Context, cfg Config) (Config, error) {
@@ -177,71 +137,17 @@ func validateConfig(cfg Config) error {
 	return nil
 }
 
-func runRound(ctx context.Context, cfg Config, ledger Ledger, ordinal int, contents []string) (
-	subagents.ReviewRound, []Judgment) {
-	n := len(ledger.Rounds) + 1
-	round := subagents.ReviewRound{N: n, Phase: subagents.ReviewOther, ReviewedSHA: cfg.Head,
-		ReviewedPatchID: ledger.PatchID, Findings: []subagents.Finding{}}
-	if cfg.FinalPhase {
-		round.Phase = subagents.ReviewFinal
-	}
-	if len(cfg.StaticFindings) > 0 {
-		round.Findings = append(round.Findings, qualifyStatic(cfg.StaticFindings, n, ledger.Trace.Stage)...)
-	}
-	var judgments []Judgment
-	if cfg.NoLLM {
-		round.Reviewers = []subagents.ReviewerRun{{Step: "static", Shard: "all", Status: status.ReviewerJudged}}
-	} else {
-		judgments = runParallelReviewers(ctx, cfg, ledger, ordinal, n, contents, &round)
-	}
-	round.Findings = Triage(round.Findings, "", cfg.MaxFindings)
-	round.Verdict = judge(round, cfg.Bar)
-	if round.Verdict == status.ReviewShip && priorOpen(ledger) {
-		round.Verdict = status.ReviewFixRequired
-	}
-	emitReviewEvent(cfg, ReviewEvent{Kind: "round_done", Stage: fmt.Sprintf("round-%d", n), Verdict: round.Verdict, Findings: len(round.Findings)})
-	return round, judgments
-}
-
-func runParallelReviewers(
-	ctx context.Context, cfg Config, ledger Ledger, ordinal, n int, contents []string, round *subagents.ReviewRound,
-) []Judgment {
-	selected := pick(cfg.AuthorFamily, ordinal, cfg.Families, cfg.Focus)
-	var prompts []ReviewPrompt
-	for _, r := range selected {
-		for shard, content := range contents {
-			prompts = append(prompts, r.prompt(cfg, n, shard+1, ledger.PatchID, content))
-		}
-	}
-	conc := cfg.Concurrency
-	if conc <= 0 {
-		conc = 6
-	}
-	var emitMu sync.Mutex
-	emitSafe := func(ev ReviewEvent) {
-		emitMu.Lock()
-		emitReviewEvent(cfg, ev)
-		emitMu.Unlock()
-	}
-	results, _ := parallel.Map(context.WithoutCancel(ctx), conc, prompts, func(_ context.Context, p ReviewPrompt) (reviewResult, error) {
-		return runOneReviewer(ctx, cfg, ledger.Trace.Stage, p, emitSafe), nil
-	})
-	judgments := make([]Judgment, 0, len(results))
-	for _, result := range results {
-		round.Reviewers = append(round.Reviewers, result.judgment.ReviewerRun)
-		round.Findings = append(round.Findings, result.findings...)
-		judgments = append(judgments, result.judgment)
-	}
-	return judgments
-}
-
 func runOneReviewer(
 	ctx context.Context, cfg Config, stage ids.StageID, p ReviewPrompt, emit func(ReviewEvent),
 ) reviewResult {
 	started := time.Now()
 	emit(ReviewEvent{Kind: "reviewer_start", Family: p.Family, Lens: p.Lens, Shard: p.Shard})
-	if cfg.Limiter != nil {
-		release, err := cfg.Limiter(ctx)
+	limiter := cfg.Limiter
+	if limiter == nil {
+		limiter = workflow.LimiterFromContext(ctx)
+	}
+	if limiter != nil {
+		release, err := limiter(ctx)
 		if err != nil {
 			res := reviewResult{judgment: Judgment{
 				Round: p.Round, Family: p.Family, Lens: p.Lens, Verdict: status.ReviewUnjudged, Error: err.Error(),

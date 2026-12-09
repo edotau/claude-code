@@ -1,12 +1,15 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
@@ -235,4 +238,188 @@ func firstStageError(rep RunReport, err error) string {
 		return err.Error()
 	}
 	return "workflow failed"
+}
+
+// SubWorkflowStats reports execution metrics and hierarchical coordinates of a SubWorkflow[S].
+type SubWorkflowStats struct {
+	Name           string        `json:"name"`
+	Path           string        `json:"path"`
+	Depth          int           `json:"depth"`
+	MaxDepth       int           `json:"max_depth"`
+	ExecutionCount int64         `json:"execution_count"`
+	TotalDuration  time.Duration `json:"total_duration"`
+	AvgDuration    time.Duration `json:"avg_duration"`
+}
+
+// SubWorkflowOption customizes a SubWorkflow[S] wrapper.
+type SubWorkflowOption[S any] func(*SubWorkflow[S])
+
+// WithSubWorkflowMaxDepth sets the recursion limit for nested SubWorkflow calls (default DefaultMaxDepth).
+func WithSubWorkflowMaxDepth[S any](depth int) SubWorkflowOption[S] {
+	return func(sw *SubWorkflow[S]) {
+		if depth > 0 {
+			sw.maxDepth = depth
+		}
+	}
+}
+
+// WithSubWorkflowTimeout bounds a single SubWorkflow Dispatch call.
+func WithSubWorkflowTimeout[S any](d time.Duration) SubWorkflowOption[S] {
+	return func(sw *SubWorkflow[S]) { sw.timeout = d }
+}
+
+// WithSubWorkflowParentPath prefixes the hierarchical nesting path when ctx carries no parent path.
+func WithSubWorkflowParentPath[S any](path string) SubWorkflowOption[S] {
+	return func(sw *SubWorkflow[S]) { sw.parentPath = strings.TrimSpace(path) }
+}
+
+// WithSubWorkflowOnEvent attaches a stream event observer that receives enriched events from the wrapped workflow.
+func WithSubWorkflowOnEvent[S any](fn func(StreamEvent)) SubWorkflowOption[S] {
+	return func(sw *SubWorkflow[S]) { sw.onEvent = fn }
+}
+
+// SubWorkflow wraps any Workflow[S] as a composable, depth-guarded, stats-tracking unit implementing both
+// Workflow[S] and pattern.Step[S, S].
+type SubWorkflow[S any] struct {
+	name       string
+	inner      Workflow[S]
+	parentPath string
+	maxDepth   int
+	timeout    time.Duration
+	onEvent    func(StreamEvent)
+
+	mu            sync.RWMutex
+	lastDepth     int
+	lastPath      string
+	execCount     int64
+	totalDuration time.Duration
+}
+
+// NewSubWorkflow wraps inner with nesting depth guards, path/event enrichment, timeout, and execution stats.
+func NewSubWorkflow[S any](name string, inner Workflow[S], opts ...SubWorkflowOption[S]) *SubWorkflow[S] {
+	innerName := ""
+	if inner != nil {
+		innerName = inner.Name()
+	}
+	sw := &SubWorkflow[S]{
+		name:     cmp.Or(strings.TrimSpace(name), innerName, "subworkflow"),
+		inner:    inner,
+		maxDepth: DefaultMaxDepth,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(sw)
+		}
+	}
+	return sw
+}
+
+// NewSequentialSubWorkflow creates an in-process sequential workflow wrapped as a reusable SubWorkflow[S].
+func NewSequentialSubWorkflow[S any](name string, steps ...SequentialStep[S]) *SubWorkflow[S] {
+	return NewSubWorkflow(name, NewSequentialOrchestrator(name, steps...))
+}
+
+// NewParallelSubWorkflow creates a parallel workflow (single jobs or sequential lanes) wrapped as a SubWorkflow[S].
+func NewParallelSubWorkflow[S any](name string, cfg ParallelConfig[S], branches ...ParallelBranch[S]) *SubWorkflow[S] {
+	return NewSubWorkflow(name, NewParallelOrchestrator(name, cfg, branches...))
+}
+
+// NewLoopSubWorkflow creates a bounded loop workflow wrapped as a reusable SubWorkflow[S].
+func NewLoopSubWorkflow[S any](name string, maxIter int, body Workflow[S], hooks LoopHooks[S]) *SubWorkflow[S] {
+	return NewSubWorkflow(name, NewLoopWorkflow(name, maxIter, body, hooks))
+}
+
+// Name returns the subworkflow's identifier, implementing Workflow[S].
+func (sw *SubWorkflow[S]) Name() string { return sw.name }
+
+// Inner exposes the wrapped Workflow[S] for introspection.
+func (sw *SubWorkflow[S]) Inner() Workflow[S] { return sw.inner }
+
+// Stats returns thread-safe execution counts, duration averages, and latest nesting coordinates.
+func (sw *SubWorkflow[S]) Stats() SubWorkflowStats {
+	sw.mu.RLock()
+	defer sw.mu.RUnlock()
+	var avg time.Duration
+	if sw.execCount > 0 {
+		avg = sw.totalDuration / time.Duration(sw.execCount)
+	}
+	path := sw.lastPath
+	if path == "" {
+		path = sw.defaultPath()
+	}
+	return SubWorkflowStats{
+		Name:           sw.name,
+		Path:           path,
+		Depth:          sw.lastDepth,
+		MaxDepth:       sw.maxDepth,
+		ExecutionCount: sw.execCount,
+		TotalDuration:  sw.totalDuration,
+		AvgDuration:    avg,
+	}
+}
+
+func (sw *SubWorkflow[S]) defaultPath() string {
+	if sw.parentPath == "" {
+		return sw.name
+	}
+	return sw.parentPath + "/" + sw.name
+}
+
+// Dispatch executes the wrapped workflow with nesting depth enforcement, timeout, and enriched event propagation.
+func (sw *SubWorkflow[S]) Dispatch(ctx context.Context, state S) (S, error) {
+	if sw.inner == nil {
+		return state, fmt.Errorf("subworkflow %q: inner workflow is nil", sw.name)
+	}
+	nextPath, nextDepth := sw.nextNesting(ctx)
+	if nextDepth > sw.maxDepth {
+		return state, &SubWorkflowError{
+			Path:  nextPath,
+			Stage: sw.name,
+			Depth: nextDepth,
+			Err:   fmt.Errorf("max workflow depth %d exceeded", sw.maxDepth),
+		}
+	}
+	runCtx := WithNesting(ctx, nextPath, nextDepth)
+	if merged := chainEventEmitters(nextPath, nextDepth, sw.onEvent, EventEmitterFromContext(ctx)); merged != nil {
+		runCtx = WithEventEmitter(runCtx, merged)
+	}
+	if sw.timeout > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(runCtx, sw.timeout)
+		defer cancel()
+	}
+	started := time.Now()
+	out, err := sw.inner.Dispatch(runCtx, state)
+	sw.recordStats(strings.Join(nextPath, "/"), nextDepth, time.Since(started))
+	return out, err
+}
+
+func (sw *SubWorkflow[S]) nextNesting(ctx context.Context) ([]string, int) {
+	parentPath, parentDepth := NestingFromContext(ctx)
+	if len(parentPath) == 0 && sw.parentPath != "" {
+		parentPath = strings.Split(sw.parentPath, "/")
+	}
+	return append(slices.Clone(parentPath), sw.name), parentDepth + 1
+}
+
+func (sw *SubWorkflow[S]) recordStats(path string, depth int, dur time.Duration) {
+	sw.mu.Lock()
+	sw.execCount++
+	sw.totalDuration += dur
+	sw.lastPath = path
+	sw.lastDepth = depth
+	sw.mu.Unlock()
+}
+
+// Run satisfies pattern.Step[S, S] so any SubWorkflow[S] composes directly inside internal/flow/pattern.
+func (sw *SubWorkflow[S]) Run(ctx context.Context, b pattern.Brief[S]) (pattern.Result[S], error) {
+	out, err := sw.Dispatch(ctx, b.Input)
+	if err != nil {
+		return pattern.Result[S]{
+			Output: out,
+			Status: status.ResultFailed,
+			Err:    &subagents.DispatchError{Kind: status.ErrFatal, Message: err.Error()},
+		}, nil
+	}
+	return pattern.Result[S]{Output: out, Status: status.ResultOK, Done: true}, nil
 }

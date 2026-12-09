@@ -38,4 +38,13 @@ func TestRosterValidateAndApplyDefaults(t *testing.T) {
 	if _, ok := roster.Lookup("missing"); ok {
 		t.Fatal("Roster.Lookup(missing) = true, want false")
 	}
+	explore := RosterEntry{Name: "Explore", Description: "Scout", DisallowedTools: []string{"Write", "Edit", "Agent"}}
+	if !explore.EffectiveReadOnly() {
+		t.Fatal("Explore EffectiveReadOnly() = false, want true")
+	}
+	var eb Brief
+	explore.ApplyDefaults(&eb)
+	if !eb.ReadOnly || eb.AgentType != "Explore" {
+		t.Fatalf("Explore ApplyDefaults = %+v, want ReadOnly=true", eb)
+	}
 }

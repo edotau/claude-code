@@ -81,6 +81,24 @@ func NewLoopOrchestrator[S any](
 	}
 }
 
+// NewLoopWorkflow constructs a LoopOrchestrator whose body is any Workflow[S].
+func NewLoopWorkflow[S any](
+	name string, maxIterations int, body Workflow[S], hooks LoopHooks[S],
+) *LoopOrchestrator[S] {
+	var handler LoopHandler[S]
+	if body != nil {
+		handler = body.Dispatch
+	}
+	return NewLoopOrchestrator(name, maxIterations, handler, hooks)
+}
+
+// Name returns the loop orchestrator's identifier, implementing Workflow[S].
+func (o *LoopOrchestrator[S]) Name() string {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	return o.name
+}
+
 // SetMaxIterations updates the iteration ceiling for subsequent Dispatch calls (clamped to 1..5).
 func (o *LoopOrchestrator[S]) SetMaxIterations(n int) {
 	o.mu.Lock()

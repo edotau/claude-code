@@ -462,12 +462,13 @@ func (r *execution) runReadyQueue(
 	runCtx, cancelBranch := context.WithCancelCause(ctx)
 	defer cancelBranch(nil)
 	inFlight := make(map[string]bool, len(r.doc.Stages))
+	critDepth := computeCriticalDepths(deps)
 	var doneCh chan stageDone
 	ready := make([]int, 0, len(r.doc.Stages))
 	limit := max(1, r.engine.Concurrency)
 	for len(remaining) > 0 {
 		if !earlyExit && !failedFast && runCtx.Err() == nil {
-			ready = runnable(ready[:0], r.doc.Stages, deps, remaining, inFlight, r.reports)
+			ready = orderReadyByDepth(runnable(ready[:0], r.doc.Stages, deps, remaining, inFlight, r.reports), r.doc.Stages, critDepth, limit-len(inFlight))
 			if len(inFlight) == 0 && len(ready) == 1 {
 				idx := ready[0]
 				rep := r.runStage(runCtx, r.doc.Stages[idx])
@@ -906,6 +907,15 @@ func validateStageDAG(deps map[string][]string) error {
 		}
 	}
 	return nil
+}
+
+func orderReadyByDepth(ready []int, stages []skilldoc.Stage, critDepth map[string]int, free int) []int {
+	if len(ready) > 1 && len(ready) > free {
+		slices.SortStableFunc(ready, func(a, b int) int {
+			return cmp.Compare(critDepth[stages[b].Key], critDepth[stages[a].Key])
+		})
+	}
+	return ready
 }
 
 func runnable(

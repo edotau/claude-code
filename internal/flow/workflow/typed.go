@@ -11,7 +11,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
@@ -241,40 +240,51 @@ func handlerInputString(vars Vars) string {
 // ChainHandlers runs handlers sequentially, feeding each handler's output string into the next.
 func ChainHandlers(handlers ...capability.HandlerFunc) capability.HandlerFunc {
 	return func(ctx context.Context, input string, caps *capability.HandlerCapabilities) (string, error) {
-		cur := input
-		for _, h := range handlers {
+		steps := make([]SequentialStep[string], 0, len(handlers))
+		for i, h := range handlers {
 			if h == nil {
 				continue
 			}
-			next, err := h(ctx, cur, caps)
-			if err != nil {
-				return cur, err
-			}
-			cur = next
+			fn := h
+			steps = append(steps, StepFunc(fmt.Sprintf("chain-%d", i+1), func(c context.Context, cur string) (string, error) {
+				return fn(c, cur, caps)
+			}))
 		}
-		return cur, nil
+		if len(steps) == 0 {
+			return input, nil
+		}
+		return NewSequentialOrchestrator("chain", steps...).Dispatch(ctx, input)
 	}
 }
 
 // ParallelHandlers executes handlers concurrently on the same input and joins their outputs with newlines.
 func ParallelHandlers(handlers ...capability.HandlerFunc) capability.HandlerFunc {
 	return func(ctx context.Context, input string, caps *capability.HandlerCapabilities) (string, error) {
-		active := make([]capability.HandlerFunc, 0, len(handlers))
-		for _, h := range handlers {
-			if h != nil {
-				active = append(active, h)
+		branches := make([]ParallelBranch[string], 0, len(handlers))
+		for i, h := range handlers {
+			if h == nil {
+				continue
 			}
+			fn := h
+			branches = append(branches, BranchFunc(fmt.Sprintf("parallel-%d", i+1), func(c context.Context, in string) (string, error) {
+				return fn(c, in, caps)
+			}))
 		}
-		if len(active) == 0 {
+		if len(branches) == 0 {
 			return "", nil
 		}
-		parts, err := parallel.Map(ctx, len(active), active, func(c context.Context, h capability.HandlerFunc) (string, error) {
-			return h(c, input, caps)
-		})
-		if err != nil {
-			return "", err
+		cfg := ParallelConfig[string]{
+			Policy:      ParallelAllMustPass,
+			Concurrency: len(branches),
+			Merge: func(_ string, res []ParallelBranchResult[string]) (string, error) {
+				parts := make([]string, len(res))
+				for i, r := range res {
+					parts[i] = r.State
+				}
+				return strings.Join(parts, "\n"), nil
+			},
 		}
-		return strings.Join(parts, "\n"), nil
+		return NewParallelOrchestrator("parallel", cfg, branches...).Dispatch(ctx, input)
 	}
 }
 

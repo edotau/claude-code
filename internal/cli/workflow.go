@@ -204,7 +204,7 @@ func executeWorkflowDoc(
 ) int {
 	doc = workflow.ApplyLoopOverrides(doc, opts)
 	workdir := workflow.ResolveWorkdir(opts.Workdir)
-	sharedMem, closeMem := workflow.OpenMemory(ctx, opts.Session)
+	sharedMem, closeMem := openWorkflowMemory(ctx, opts.Session)
 	defer closeMem()
 	tools, closeMCP := mountWorkflowMCPTools(ctx, doc, workdir, sharedToolRegistry())
 	defer closeMCP()

@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,9 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/bank"
-	"github.com/edotau/claude-code/internal/core/memo"
-	"github.com/edotau/claude-code/internal/dbsqlx"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
@@ -230,36 +226,4 @@ func StageReportSpan(st StageReport) *ansi.SpanNode {
 		}
 	}
 	return node
-}
-
-// OpenMemory opens the read-only memory bank (or configured dbsqlx backend) wrapped with session working memory.
-func OpenMemory(ctx context.Context, sessionID string) (memo.Store, func()) {
-	if provider := strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER")); provider != "" && provider != string(memo.ProviderSQLite) {
-		cfg := memo.BackendConfig{
-			Provider:   memo.ProviderKind(provider),
-			Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
-			ReadOnly:   true,
-			Embedding: memo.EmbeddingConfig{
-				Provider: strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")),
-				Model:    strings.TrimSpace(os.Getenv("CLAUDE_EMBED_MODEL")),
-				BaseURL:  strings.TrimSpace(os.Getenv("CLAUDE_EMBED_BASE_URL")),
-			},
-		}
-		if backend, err := dbsqlx.Open(ctx, cfg); err == nil {
-			return backend, func() { _ = backend.Close() }
-		}
-	}
-	var base memo.Store
-	closeBase := func() {}
-	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {
-		if store, err := bank.OpenReadOnlyContext(ctx, memDir, dbPath); err == nil {
-			base = store
-			closeBase = func() { _ = store.Close() }
-		}
-	}
-	sessionDir := ""
-	if strings.TrimSpace(sessionID) != "" {
-		sessionDir = filepath.Join(paths.StateDir(), "memory", "sessions")
-	}
-	return bank.NewWorkingMemory(base, sessionDir), closeBase
 }

@@ -60,6 +60,23 @@ func (r Roster) Lookup(name string) (RosterEntry, bool) {
 	return RosterEntry{}, false
 }
 
+// EffectiveReadOnly reports true when ReadOnly is set or both Write and Edit are disallowed (e.g. agents/Explore.md).
+func (r RosterEntry) EffectiveReadOnly() bool {
+	if r.ReadOnly {
+		return true
+	}
+	var noWrite, noEdit bool
+	for _, tool := range r.DisallowedTools {
+		switch strings.ToLower(strings.TrimSpace(tool)) {
+		case "write":
+			noWrite = true
+		case "edit":
+			noEdit = true
+		}
+	}
+	return noWrite && noEdit
+}
+
 // ApplyDefaults copies unset typed defaults from the roster entry onto b without overwriting caller-set fields.
 func (r RosterEntry) ApplyDefaults(b *Brief) {
 	if b == nil {
@@ -82,7 +99,7 @@ func (r RosterEntry) ApplyDefaults(b *Brief) {
 	if b.Route.Pool == "" && r.Pool != "" {
 		b.Route.Pool = route.Pool(r.Pool)
 	}
-	if r.ReadOnly && len(b.Owns) == 0 {
+	if r.EffectiveReadOnly() && len(b.Owns) == 0 {
 		b.ReadOnly = true
 	}
 }

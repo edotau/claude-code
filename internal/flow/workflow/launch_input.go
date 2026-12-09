@@ -219,50 +219,11 @@ func applyRosterOverlay(entry subagents.RosterEntry, overlay *route.Overlay, st 
 	if overlay.Pool == "" && entry.Pool != "" {
 		overlay.Pool = route.Pool(entry.Pool)
 	}
-	st.ReadOnly = st.ReadOnly || entry.ReadOnly
+	st.ReadOnly = st.ReadOnly || entry.EffectiveReadOnly()
 }
 
 func mergeOverlay(base, delta route.Overlay) route.Overlay {
-	// Absent selectors inherit only the workflow default, never process environment.
-	out := base
-	if delta.Agent != "" {
-		out.Agent = delta.Agent
-	}
-	if delta.Provider != "" {
-		out.Provider = delta.Provider
-	}
-	if delta.Profile != "" {
-		out.Profile = delta.Profile
-	}
-	if delta.Model != "" {
-		out.Model = delta.Model
-	}
-	if delta.Runner != "" {
-		out.Runner = delta.Runner
-	}
-	if delta.Tier != "" {
-		out.Tier = delta.Tier
-	}
-	if delta.Effort != "" {
-		out.Effort = delta.Effort
-	}
-	if delta.Pool != "" {
-		out.Pool = delta.Pool
-	}
-	if delta.Fallback != "" {
-		out.Fallback = delta.Fallback
-	}
-	if delta.Direct {
-		out.Direct = true
-	}
-	if len(delta.Env) > 0 {
-		out.Env = maps.Clone(base.Env)
-		if out.Env == nil {
-			out.Env = make(map[string]string, len(delta.Env))
-		}
-		maps.Copy(out.Env, delta.Env)
-	}
-	return out
+	return MergeOverlay(base, delta)
 }
 
 func (r *execution) resolveRoute(ctx context.Context, overlay route.Overlay) (route.Resolved, error) {

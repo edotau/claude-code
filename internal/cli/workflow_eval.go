@@ -5,11 +5,18 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/agents"
+	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dbsqlx"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
 	"github.com/edotau/claude-code/internal/flow/workflow"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -52,7 +59,7 @@ func runWorkflowEval(ctx context.Context, gb GraphBackend, args []string, stream
 
 func newWorkflowEvalEngine(ctx context.Context, gb GraphBackend, workdir string) (*workflow.Engine, workflow.Executor, func()) {
 	workdir = workflow.ResolveWorkdir(workdir)
-	sharedMem, closeMem := workflow.OpenMemory(ctx, "")
+	sharedMem, closeMem := openWorkflowMemory(ctx, "")
 	stepExec := &cliStepExecutor{}
 	eng := &workflow.Engine{
 		Base:        subagents.LaunchSpec{Workdir: workdir, Owner: agents.HostSession()},
@@ -85,4 +92,36 @@ func writeEvalOutputs(streams verb.IO, format string, outputs []diff.EvalRunOutp
 		diff.RenderEvalTrees(streams.Out, outputs, verbose)
 		return verb.ExitOK
 	}
+}
+
+// openWorkflowMemory opens the read-only memory bank or dbsqlx backend with session working memory.
+func openWorkflowMemory(ctx context.Context, sessionID string) (memo.Store, func()) {
+	if provider := strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER")); provider != "" && provider != string(memo.ProviderSQLite) {
+		cfg := memo.BackendConfig{
+			Provider:   memo.ProviderKind(provider),
+			Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
+			ReadOnly:   true,
+			Embedding: memo.EmbeddingConfig{
+				Provider: strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")),
+				Model:    strings.TrimSpace(os.Getenv("CLAUDE_EMBED_MODEL")),
+				BaseURL:  strings.TrimSpace(os.Getenv("CLAUDE_EMBED_BASE_URL")),
+			},
+		}
+		if backend, err := dbsqlx.Open(ctx, cfg); err == nil {
+			return backend, func() { _ = backend.Close() }
+		}
+	}
+	var base memo.Store
+	closeBase := func() {}
+	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {
+		if store, err := bank.OpenReadOnlyContext(ctx, memDir, dbPath); err == nil {
+			base = store
+			closeBase = func() { _ = store.Close() }
+		}
+	}
+	sessionDir := ""
+	if strings.TrimSpace(sessionID) != "" {
+		sessionDir = filepath.Join(paths.StateDir(), "memory", "sessions")
+	}
+	return bank.NewWorkingMemory(base, sessionDir), closeBase
 }
