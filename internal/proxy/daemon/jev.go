@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 const (
@@ -23,12 +25,13 @@ const (
 // jevForwarder proxies loopback /v1/systemone and /health to an upstream Open-Jev server with a circuit-breaker.
 type jevForwarder struct {
 	baseURL     string
+	stateDir    string
 	client      *http.Client
 	holdUntilNs atomic.Int64
 	logf        func(string, ...any)
 }
 
-func newJevForwarder(baseURL string, logf func(string, ...any)) *jevForwarder {
+func newJevForwarder(baseURL, stateDir string, logf func(string, ...any)) *jevForwarder {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if base == "" {
 		return nil
@@ -40,13 +43,18 @@ func newJevForwarder(baseURL string, logf func(string, ...any)) *jevForwarder {
 		TLSHandshakeTimeout: jevDialTimeout,
 	}
 	return &jevForwarder{
-		baseURL: base,
-		client:  &http.Client{Transport: tr, Timeout: jevRequestTimeout},
-		logf:    logf,
+		baseURL:  base,
+		stateDir: strings.TrimSpace(stateDir),
+		client:   &http.Client{Transport: tr, Timeout: jevRequestTimeout},
+		logf:     logf,
 	}
 }
 
 func (f *jevForwarder) serve(w http.ResponseWriter, r *http.Request) {
+	if hold, ok := proc.ActiveTrainingHold(proc.TrainingHoldPath(f.stateDir)); ok {
+		http.Error(w, "jev paused for active training ("+hold.Summary()+")", http.StatusServiceUnavailable)
+		return
+	}
 	if time.Now().UnixNano() < f.holdUntilNs.Load() {
 		http.Error(w, "jev upstream cooling down", http.StatusServiceUnavailable)
 		return

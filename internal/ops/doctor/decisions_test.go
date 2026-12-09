@@ -6,12 +6,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/ops/doctor"
 	"github.com/edotau/claude-code/internal/platform/jev"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 func TestDecisionsUnreachableLoopback(t *testing.T) {
@@ -83,6 +86,36 @@ func TestDecisionsFlippedOnPermutation(t *testing.T) {
 	}
 	if !strings.Contains(got[1].Summary, "fast") || !strings.Contains(got[1].Summary, "standard") {
 		t.Fatalf("findings[1].Summary = %q, want both choices named", got[1].Summary)
+	}
+}
+
+func TestDecisionsPausedDuringActiveTraining(t *testing.T) {
+	var askHits atomic.Int32
+	srv := newDecisionTestServer(t, func([]string) string {
+		askHits.Add(1)
+		return "fast"
+	})
+	defer srv.Close()
+
+	stateDir := t.TempDir()
+	holdPath := proc.TrainingHoldPath(stateDir)
+	if _, err := proc.AcquireTrainingHold(holdPath, os.Getpid(), "open-jev-v11"); err != nil {
+		t.Fatalf("AcquireTrainingHold: %v", err)
+	}
+	paused := doctor.DecisionsWithState(srv.URL+"/v1/systemone", stateDir).Run(t.Context())
+	if len(paused) != 2 || paused[0].Status != doctor.StatusOK || paused[1].Status != doctor.StatusSkip {
+		t.Fatalf("paused findings = %+v, want [ok, skip]", paused)
+	}
+	if !strings.Contains(paused[1].Summary, "paused for active training") || askHits.Load() != 0 {
+		t.Fatalf("paused = (%q, hits=%d), want paused summary with 0 hits", paused[1].Summary, askHits.Load())
+	}
+
+	if _, err := proc.ReleaseTrainingHold(holdPath, os.Getpid()); err != nil {
+		t.Fatalf("ReleaseTrainingHold: %v", err)
+	}
+	resumed := doctor.DecisionsWithState(srv.URL+"/v1/systemone", stateDir).Run(t.Context())
+	if len(resumed) != 2 || resumed[0].Status != doctor.StatusOK || resumed[1].Status != doctor.StatusOK || askHits.Load() != 2 {
+		t.Fatalf("resumed = (%+v, hits=%d), want [ok, ok] with 2 hits", resumed, askHits.Load())
 	}
 }
 

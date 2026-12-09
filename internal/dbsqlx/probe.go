@@ -11,6 +11,8 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/platform/httpx"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 const localProbeTimeout = 250 * time.Millisecond
@@ -29,6 +31,9 @@ func ProbeLocalEmbedder(ctx context.Context) (memo.Embedder, memo.EmbeddingConfi
 		}
 		emb, err := NewEmbedder(cfg, 0)
 		return emb, cfg, err == nil
+	}
+	if _, active := proc.ActiveTrainingHold(proc.TrainingHoldPath(paths.StateDir())); active {
+		return nil, memo.EmbeddingConfig{}, false
 	}
 	client := httpx.NewClient(httpx.Options{Timeout: localProbeTimeout})
 	for _, base := range openAIProbeBases() {

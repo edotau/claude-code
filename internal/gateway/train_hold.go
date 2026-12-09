@@ -1,0 +1,215 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/verb"
+)
+
+type trainingStatusDoc struct {
+	Schema   int                `json:"schema"`
+	Active   bool               `json:"active"`
+	Released bool               `json:"released,omitempty"`
+	Hold     *proc.TrainingHold `json:"hold,omitempty"`
+	Path     string             `json:"path"`
+}
+
+type trainingFlags struct {
+	acquire bool
+	release bool
+	status  bool
+	pid     int
+	label   string
+	format  string
+}
+
+func activeTrainingSummary() string {
+	hold, ok := proc.ActiveTrainingHold(proc.TrainingHoldPath(paths.StateDir()))
+	if !ok {
+		return ""
+	}
+	return hold.Summary()
+}
+
+func hasTrainingSkip(skipped []route.SkipReason) bool {
+	for _, s := range skipped {
+		if s.Gate == "training" {
+			return true
+		}
+	}
+	return false
+}
+
+func shouldRerouteTraining(rf ResolveFlags, skipped []route.SkipReason) bool {
+	if hasTrainingSkip(skipped) {
+		return true
+	}
+	return rf.Provider == string(route.ProviderMagnitude) && activeTrainingSummary() != ""
+}
+
+func rerouteTrainingPlan(
+	ctx context.Context, agent route.AgentID, rf ResolveFlags, prior []route.SkipReason,
+) (route.RoutePlan, error) {
+	next := rf
+	if next.Provider == string(route.ProviderMagnitude) || next.Provider == "" {
+		next.Provider, next.Profile = "", ""
+	}
+	wider, err := planCall(ctx, agent, next)
+	if (err != nil || len(wider.Hops) == 0) && next.Model != "" {
+		next.Model = ""
+		wider, err = planCall(ctx, agent, next)
+	}
+	if err != nil || len(wider.Hops) == 0 {
+		return wider, err
+	}
+	var prefix []route.SkipReason
+	for _, s := range prior {
+		if s.Gate == "training" {
+			prefix = append(prefix, s)
+		}
+	}
+	if len(prefix) == 0 {
+		if summary := activeTrainingSummary(); summary != "" {
+			prefix = append(prefix, route.SkipReason{
+				Agent:  agent,
+				Gate:   "training",
+				Reason: "local compute reserved for active training (" + summary + ")",
+			})
+		}
+	}
+	wider.Skipped = append(prefix, wider.Skipped...)
+	return wider, nil
+}
+
+func runGatewayTraining(ctx context.Context, args []string, streams verb.IO) int {
+	var tf trainingFlags
+	fs := flag.NewFlagSet("gateway training", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.BoolVar(&tf.acquire, "acquire", false, "record an active training hold for --pid (default parent PID)")
+	fs.BoolVar(&tf.release, "release", false, "release the active training hold")
+	fs.BoolVar(&tf.status, "status", false, "report current training hold status (default)")
+	fs.IntVar(&tf.pid, "pid", 0, "owner PID for --acquire or guarded --release")
+	fs.StringVar(&tf.label, "label", "", "short training job label")
+	fs.StringVar(&tf.format, "format", "text", "output format (text|json)")
+
+	usage := verb.SubUsage(fs, "[-- <command> [args...]]")
+	pos, code := verb.ParseFlags(fs, args, streams, usage)
+	if code != -1 {
+		return code
+	}
+	if err := validateTrainingArgs(tf, pos); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code gateway training: %v\n", err)
+		verb.PaintUsage(streams.Err, usage)
+		return verb.ExitUsage
+	}
+	holdPath := proc.TrainingHoldPath(paths.StateDir())
+	if len(pos) > 0 {
+		return runWrappedTraining(ctx, holdPath, tf.label, pos, streams)
+	}
+	if tf.acquire {
+		return runAcquireTraining(holdPath, tf, streams)
+	}
+	if tf.release {
+		return runReleaseTraining(holdPath, tf, streams)
+	}
+	return runStatusTraining(holdPath, tf.format, streams)
+}
+
+func validateTrainingArgs(tf trainingFlags, pos []string) error {
+	if tf.format != "text" && tf.format != "json" {
+		return fmt.Errorf("unsupported --format %q (use text or json)", tf.format)
+	}
+	modes := 0
+	for _, set := range []bool{tf.acquire, tf.release, tf.status, len(pos) > 0} {
+		if set {
+			modes++
+		}
+	}
+	if modes > 1 {
+		return errors.New("choose at most one of --acquire, --release, --status, or a wrapped command")
+	}
+	return nil
+}
+
+func runAcquireTraining(holdPath string, tf trainingFlags, streams verb.IO) int {
+	pid := tf.pid
+	if pid <= 0 {
+		pid = os.Getppid()
+	}
+	hold, err := proc.AcquireTrainingHold(holdPath, pid, tf.label)
+	if err != nil {
+		return verb.FailRuntime(streams, "gateway training", err)
+	}
+	if tf.format == "json" {
+		return verb.WriteJSONExit(streams, trainingStatusDoc{Schema: 1, Active: true, Hold: &hold, Path: holdPath})
+	}
+	fmt.Fprintf(streams.Out, "training hold active: %s (%s)\n", hold.Summary(), holdPath)
+	return verb.ExitOK
+}
+
+func runReleaseTraining(holdPath string, tf trainingFlags, streams verb.IO) int {
+	released, err := proc.ReleaseTrainingHold(holdPath, tf.pid)
+	if err != nil {
+		return verb.FailRuntime(streams, "gateway training", err)
+	}
+	if tf.format == "json" {
+		return verb.WriteJSONExit(streams, trainingStatusDoc{Schema: 1, Active: false, Released: released, Path: holdPath})
+	}
+	if released {
+		fmt.Fprintf(streams.Out, "training hold released (%s)\n", holdPath)
+		return verb.ExitOK
+	}
+	fmt.Fprintln(streams.Out, "training hold: already inactive")
+	return verb.ExitOK
+}
+
+func runStatusTraining(holdPath, format string, streams verb.IO) int {
+	hold, active := proc.ActiveTrainingHold(holdPath)
+	doc := trainingStatusDoc{Schema: 1, Active: active, Path: holdPath}
+	if active {
+		doc.Hold = &hold
+	}
+	if format == "json" {
+		return verb.WriteJSONExit(streams, doc)
+	}
+	if active {
+		fmt.Fprintf(streams.Out, "training hold: active (%s)\n", hold.Summary())
+		return verb.ExitOK
+	}
+	fmt.Fprintln(streams.Out, "training hold: inactive")
+	return verb.ExitOK
+}
+
+func runWrappedTraining(ctx context.Context, holdPath, label string, argv []string, streams verb.IO) int {
+	if strings.TrimSpace(label) == "" {
+		label = filepath.Base(argv[0])
+	}
+	selfPID := os.Getpid()
+	if _, err := proc.AcquireTrainingHold(holdPath, selfPID, label); err != nil {
+		return verb.FailRuntime(streams, "gateway training", err)
+	}
+	defer func() { _, _ = proc.ReleaseTrainingHold(holdPath, selfPID) }()
+
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = streams.In, streams.Out, streams.Err
+	err := cmd.Run()
+	if err == nil {
+		return verb.ExitOK
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return exitErr.ExitCode()
+	}
+	return verb.FailRuntime(streams, "gateway training", err)
+}

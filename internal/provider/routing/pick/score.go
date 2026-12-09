@@ -34,6 +34,9 @@ func (p *planner) health(e reach.ReachEntry) (string, string) {
 	if p.ask.Direct && e.Exposure == reach.ExposureProxy {
 		return "surface", "direct was requested, but this inventory cell is a proxy route"
 	}
+	if p.in.Training != "" && e.Provider == route.ProviderMagnitude {
+		return "training", "local compute reserved for active training (" + p.in.Training + ")"
+	}
 	login := e.Provider.Login(e.Profile)
 	if gate, reason := p.inventoryHealth(e); gate != "" {
 		return gate, reason

@@ -30,6 +30,7 @@ type Input struct {
 	Table     *table.Table
 	Quota     *quota.Tracker
 	Slots     *slots.Manager
+	Training  string // non-empty description of active local GPU/MPS training; skips local magnitude routes
 	Now       time.Time
 }
 

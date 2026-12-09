@@ -495,3 +495,53 @@ func TestStickyLoginIsStableAndSpreads(t *testing.T) {
 		t.Fatalf("12 sessions reached %d of %d logins", len(seen), len(logins))
 	}
 }
+
+func TestPlanSkipsMagnitudeDuringActiveTraining(t *testing.T) {
+	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	inv := reach.Inventory{
+		Schema: 1,
+		Entries: []reach.ReachEntry{
+			{
+				Agent: route.AgentClaude, Provider: route.ProviderMagnitude, Profile: "magnitude",
+				Model: "qwen3-8-27b", Wire: route.WireOpenAI, Runner: route.RunnerPi,
+				Exposure: reach.ExposureProxy, Verified: true,
+			},
+			{
+				Agent: route.AgentClaude, Provider: route.ProviderDatabricks, Profile: "dev",
+				Model: "claude-sonnet-5-5", Wire: route.WireAnthropic, Runner: route.RunnerPi,
+				Exposure: reach.ExposureProxy, Verified: true,
+			},
+		},
+	}
+	tbl, err := table.LoadJSON([]byte(`{
+		"schema": 1,
+		"pool": "auto",
+		"tiers": {"standard": {"auto": [
+			{"agent": "claude", "provider": "magnitude", "model": "qwen3-8-27b", "runner": "pi"},
+			{"agent": "claude", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi"}
+		]}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := Plan(Input{
+		Overlay:   route.Overlay{Agent: route.AgentClaude, Pool: route.PoolAuto, Tier: route.TierStandard},
+		Inventory: inv, Table: tbl, Training: "pid 43073: open-jev-v11", Now: now,
+	})
+	if err != nil || len(plan.Hops) != 1 {
+		t.Fatalf("Plan(training) = (%+v, %v), want 1 cloud hop", plan.Hops, err)
+	}
+	if plan.Hops[0].Route.Provider != route.ProviderDatabricks {
+		t.Fatalf("lead provider = %s, want databricks", plan.Hops[0].Route.Provider)
+	}
+	foundSkip := false
+	for _, s := range plan.Skipped {
+		if s.Gate == "training" {
+			foundSkip = true
+			break
+		}
+	}
+	if !foundSkip {
+		t.Fatalf("skipped = %+v, want gate=training skip for magnitude", plan.Skipped)
+	}
+}

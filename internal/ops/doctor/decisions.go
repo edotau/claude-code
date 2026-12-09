@@ -8,6 +8,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/jev"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 var requiredDecisionContracts = []string{
@@ -23,13 +24,23 @@ var requiredDecisionContracts = []string{
 
 // Decisions verifies embedded System One contracts and, when reachable, Open-Jev health and option-order stability.
 func Decisions(endpoint string) Check {
+	return DecisionsWithState(endpoint, "")
+}
+
+// DecisionsWithState checks embedded contracts and skips loopback probes while stateDir holds an active training lock.
+func DecisionsWithState(endpoint, stateDir string) Check {
 	return NewCheck("decisions", "decisions", func(ctx context.Context) []Finding {
-		return CheckDecisions(ctx, endpoint)
+		return CheckDecisionsInState(ctx, endpoint, stateDir)
 	})
 }
 
 // CheckDecisions validates the embedded System One contracts and probes a loopback Open-Jev endpoint if running.
 func CheckDecisions(ctx context.Context, endpoint string) []Finding {
+	return CheckDecisionsInState(ctx, endpoint, "")
+}
+
+// CheckDecisionsInState validates embedded contracts and skips loopback probing when an active training hold exists.
+func CheckDecisionsInState(ctx context.Context, endpoint, stateDir string) []Finding {
 	reg, err := jev.LoadRegistry(assets.DecisionDefaults())
 	if err != nil {
 		return []Finding{finding(StatusFail, "embedded System One contracts invalid", err.Error(), "")}
@@ -50,6 +61,16 @@ func CheckDecisions(ctx context.Context, endpoint string) []Finding {
 	client, err := jev.NewClient(endpoint, 2*time.Second)
 	if err != nil {
 		return append(findings, finding(StatusFail, "invalid System One endpoint", err.Error(), ""))
+	}
+	if holdPath := proc.TrainingHoldPath(stateDir); holdPath != "" {
+		if hold, active := proc.ActiveTrainingHold(holdPath); active {
+			return append(findings, finding(
+				StatusSkip,
+				"System One loopback paused for active training ("+hold.Summary()+")",
+				holdPath,
+				"",
+			))
+		}
 	}
 	health, err := client.Health(ctx)
 	if err != nil {

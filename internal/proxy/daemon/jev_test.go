@@ -5,12 +5,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/proxy/ladder"
 )
@@ -101,7 +103,7 @@ func TestJevForwarderCircuitBreakerShortCircuitsUnreachableUpstream(t *testing.T
 	deadURL := closed.URL
 	closed.Close()
 
-	fwd := newJevForwarder(deadURL, nil)
+	fwd := newJevForwarder(deadURL, "", nil)
 	rec1 := httptest.NewRecorder()
 	fwd.serve(rec1, httptest.NewRequest(http.MethodGet, jevHealthPath, nil))
 	if rec1.Code != http.StatusServiceUnavailable {
@@ -120,5 +122,49 @@ func TestJevForwarderCircuitBreakerShortCircuitsUnreachableUpstream(t *testing.T
 	}
 	if elapsed > 20*time.Millisecond {
 		t.Fatalf("cooldown short-circuit took %s, want < 20ms", elapsed)
+	}
+}
+
+func TestJevForwarderShortCircuitsDuringActiveTraining(t *testing.T) {
+	var hits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"status":"ready","model":"jev-test"}`)
+	}))
+	defer upstream.Close()
+
+	stateDir := t.TempDir()
+	holdPath := proc.TrainingHoldPath(stateDir)
+	if _, err := proc.AcquireTrainingHold(holdPath, os.Getpid(), "v11"); err != nil {
+		t.Fatalf("AcquireTrainingHold: %v", err)
+	}
+	srv, err := New(Config{
+		Walker:      stubJevWalker{},
+		Planner:     stubJevPlanner{},
+		Sessions:    stubJevSessions{},
+		StateDir:    stateDir,
+		JevUpstream: upstream.URL,
+	})
+	if err != nil {
+		t.Fatalf("daemon.New: %v", err)
+	}
+	mux := srv.Handler()
+
+	recAsk := httptest.NewRecorder()
+	mux.ServeHTTP(recAsk, httptest.NewRequest(http.MethodPost, "http://127.0.0.1"+jevSystemOnePath, strings.NewReader(`{}`)))
+	recHealth := httptest.NewRecorder()
+	mux.ServeHTTP(recHealth, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+jevHealthPath, nil))
+	if recAsk.Code != http.StatusServiceUnavailable || recHealth.Code != http.StatusServiceUnavailable || hits.Load() != 0 {
+		t.Fatalf("during training: ask=%d health=%d hits=%d, want 503/503/0", recAsk.Code, recHealth.Code, hits.Load())
+	}
+
+	if _, err := proc.ReleaseTrainingHold(holdPath, os.Getpid()); err != nil {
+		t.Fatalf("ReleaseTrainingHold: %v", err)
+	}
+	recResume := httptest.NewRecorder()
+	mux.ServeHTTP(recResume, httptest.NewRequest(http.MethodGet, "http://127.0.0.1"+jevHealthPath, nil))
+	if recResume.Code != http.StatusOK || hits.Load() != 1 {
+		t.Fatalf("after release: code=%d hits=%d, want 200/1", recResume.Code, hits.Load())
 	}
 }

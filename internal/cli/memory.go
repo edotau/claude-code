@@ -18,6 +18,7 @@ import (
 	codegraphops "github.com/edotau/claude-code/internal/ops/codegraph"
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/codegraph"
 	"github.com/edotau/claude-code/internal/verb"
@@ -80,8 +81,10 @@ func openBank(ctx context.Context, bankFlag, dbFlag string) (*bank.Store, error)
 	if err != nil {
 		return nil, err
 	}
-	if jc, jErr := jev.NewClient("", 1200*time.Millisecond); jErr == nil {
-		store.SetJev(jc)
+	if _, active := proc.ActiveTrainingHold(proc.TrainingHoldPath(paths.StateDir())); !active {
+		if jc, jErr := jev.NewClient("", 1200*time.Millisecond); jErr == nil {
+			store.SetJev(jc)
+		}
 	}
 	return store, nil
 }

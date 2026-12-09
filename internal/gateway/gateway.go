@@ -58,6 +58,7 @@ func NewGatewayVerb(proxy ProxyController) verb.Verb {
 var gatewayValueFlags = []string{
 	"provider", "profile", "model", "runner", "tier", "effort",
 	"pool", "fallback", "task", "format", "addr", "vault", "agent", "client-token",
+	"pid", "label",
 }
 
 func runGateway(ctx context.Context, proxy ProxyController, args []string, streams verb.IO) int {
@@ -71,6 +72,7 @@ func gatewaySpec(proxy ProxyController) verb.Spec {
 		ValueFlags: gatewayValueFlags,
 		Commands: []verb.Command{
 			{Name: "proxy", Group: "PROXY", Summary: "serve, stop, restart or report the loopback model proxy", Run: func(ctx context.Context, a []string, s verb.IO) int { return runGatewayProxy(ctx, proxy, a, s) }},
+			{Name: "training", Group: "PROXY", Summary: "hold, release, wrap or inspect local training reroute", Run: runGatewayTraining},
 			{Name: "models", Group: "ROUTES", Summary: "list each login's served models, one row per provider, profile and model", Run: runGatewayModels},
 			{Name: "resolve", Group: "ROUTES", Args: "<agent>", Summary: "resolve an explainable route plan for an agent", Run: runGatewayResolve},
 		},
@@ -223,7 +225,8 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 			rf.Provider = string(prov)
 		}
 	}
-	if rf.Tier == "" && strings.TrimSpace(rf.Task) != "" {
+	training := activeTrainingSummary()
+	if training == "" && rf.Tier == "" && strings.TrimSpace(rf.Task) != "" {
 		rf.Tier = string(classifyTaskTier(ctx, tbl, "", rf.Task))
 	}
 	provStateDir := filepath.Join(paths.StateDir(), "providers")
@@ -231,7 +234,9 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	sm, _ := slots.NewManager(provStateDir, slots.DefaultPerLoginCap)
 	filter := inventoryFilterFor(agent, rf)
 	refreshGitHubServed(ctx, rf.VaultPath, reg, filter, provStateDir, now)
-	refreshMagnitudeServed(ctx, reg, filter, provStateDir, now)
+	if training == "" {
+		refreshMagnitudeServed(ctx, reg, filter, provStateDir, now)
+	}
 	inv := buildGatewayInventory(reg, cat, provStateDir, now, filter)
 
 	return pick.Input{
@@ -243,6 +248,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 		Table:     tbl,
 		Quota:     qt,
 		Slots:     sm,
+		Training:  training,
 		Now:       now,
 	}, nil
 }

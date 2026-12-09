@@ -121,7 +121,7 @@ func New(cfg Config) (*Server, error) {
 		s.graph = newGraphScheduler(cfg.GraphSync, cfg.GraphDebounce, cfg.Logf)
 	}
 	if cfg.JevUpstream != "" {
-		s.jev = newJevForwarder(cfg.JevUpstream, cfg.Logf)
+		s.jev = newJevForwarder(cfg.JevUpstream, cfg.StateDir, cfg.Logf)
 	}
 	if cfg.Teams != nil || cfg.ReloadTeams != nil {
 		s.teamsRel = newTeamReloader(cfg.Teams, cfg.ReloadWatchPath, 0, cfg.ReloadTeams, cfg.Logf)

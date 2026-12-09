@@ -417,6 +417,11 @@ func appendSiblingHops(base, extra []route.Hop) []route.Hop {
 // PlanOrWiden widens a model unserved on the pinned provider (e.g. fable on Databricks) to native or any provider.
 func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (route.RoutePlan, error) {
 	plan, err := planCall(ctx, agent, rf)
+	if len(plan.Hops) == 0 && shouldRerouteTraining(rf, plan.Skipped) {
+		if wider, werr := rerouteTrainingPlan(ctx, agent, rf, plan.Skipped); werr == nil && len(wider.Hops) > 0 {
+			return wider, nil
+		}
+	}
 	if len(plan.Hops) > 0 || rf.Model == "" || rf.Fallback != "" {
 		return plan, err
 	}
