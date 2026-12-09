@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -63,7 +64,7 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 func Argv(spec subagents.LaunchSpec) []string {
 	argv := []string{"--input-format", "stream-json", "--output-format", "stream-json"}
 	if spec.Route.Model != "" {
-		argv = append(argv, "--model", string(spec.Route.Model))
+		argv = append(argv, "--model", agyModelFlag(spec))
 	}
 	if spec.SessionID != "" {
 		argv = append(argv, "--conversation", spec.SessionID)
@@ -75,6 +76,35 @@ func Argv(spec subagents.LaunchSpec) []string {
 		argv = append(argv, "--dangerously-skip-permissions")
 	}
 	return append(argv, "-p=")
+}
+
+// agyModelFlag maps catalog model IDs to Antigravity's built-in picker names when agy runs on its own sign-in.
+func agyModelFlag(spec subagents.LaunchSpec) string {
+	m := string(spec.Route.Model)
+	if spec.Route.Provider != route.ProviderGoogle || spec.Route.ViaProxy || hasGatewayURL(spec.Env) {
+		return m
+	}
+	switch m {
+	case "gemini-4-argon":
+		return "Orchestrator (Argon)"
+	case "gemini-4-carbon":
+		return "Orchestrator (Carbon)"
+	case "gemini-4-neon":
+		return "Orchestrator (Neon)"
+	case "gemini-4-hydrogen":
+		return "Gemini 4 Hydrogen (High)"
+	case "gemini-3-8-flash":
+		return "Gemini 4 Carbon (Low)"
+	default:
+		return m
+	}
+}
+
+func hasGatewayURL(env []string) bool {
+	return slices.ContainsFunc(env, func(kv string) bool {
+		v, ok := strings.CutPrefix(kv, "AGY_LLM_GATEWAY_URL=")
+		return ok && v != ""
+	})
 }
 
 // stdinLine is the one NDJSON user message agy's stream-json input reads per turn.

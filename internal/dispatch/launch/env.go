@@ -60,10 +60,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 			{"COPILOT_PROVIDER_BEARER_TOKEN", a.Token},
 		}}
 	case route.AgentGemini:
-		w = wiring{vars: []envVar{
-			{"AGY_LLM_GATEWAY_URL", strings.TrimRight(a.BaseURL, "/")}, {"AGY_LLM_GATEWAY_WIRE_PROTOCOL", agyWireProtocol(r.Wire)},
-			{"AGY_LLM_GATEWAY_MODELS", model}, {"AGY_LLM_GATEWAY_API_KEY", a.Token},
-		}, flags: []string{"--model", model}}
+		w = geminiWiring(r, a)
 	case route.AgentOpencode:
 		cfg, cfgErr := opencodeConfig(AgentEndpoint(r, a), model)
 		if cfgErr != nil {
@@ -94,6 +91,20 @@ var routeEnv = map[route.AgentID][]string{
 var servingEnv = map[route.AgentID][]string{
 	route.AgentClaude: {"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL",
 		"ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"},
+}
+
+// geminiWiring uses agy's native sign-in (unsetting gateway vars) when cli auth carries no API key.
+func geminiWiring(r route.Resolved, a Access) wiring {
+	model := string(r.Model)
+	if !r.ViaProxy && a.SignIn && a.Token == "" {
+		return wiring{unset: slices.Clone(routeEnv[route.AgentGemini]), flags: []string{"--model", model}}
+	}
+	return wiring{vars: []envVar{
+		{"AGY_LLM_GATEWAY_URL", strings.TrimRight(a.BaseURL, "/")},
+		{"AGY_LLM_GATEWAY_WIRE_PROTOCOL", agyWireProtocol(r.Wire)},
+		{"AGY_LLM_GATEWAY_MODELS", model},
+		{"AGY_LLM_GATEWAY_API_KEY", a.Token},
+	}, flags: []string{"--model", model}}
 }
 
 // claudeWiring chooses auth transport from the row mechanism (proxy, sign-in, x-api-key, or bearer), never provider ID.

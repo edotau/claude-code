@@ -423,19 +423,30 @@ func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (rou
 	if !errors.Is(err, models.ErrUnserved) && rf.Provider != "" {
 		return plan, err
 	}
+	bestPlan, bestErr := plan, err
 	if native := nativeProviderFor(agent); native != "" {
 		nRF := rf
 		nRF.Provider, nRF.Profile = string(native), ""
-		if wider, werr := planCall(ctx, agent, nRF); werr == nil && len(wider.Hops) > 0 {
+		if nRF.Pool == "" {
+			nRF.Pool = string(route.PoolAuto)
+		}
+		wider, werr := planCall(ctx, agent, nRF)
+		if werr == nil && len(wider.Hops) > 0 {
 			return wider, nil
+		}
+		if errors.Is(bestErr, models.ErrUnserved) && werr != nil && !errors.Is(werr, models.ErrUnserved) {
+			bestPlan, bestErr = wider, werr
 		}
 	}
 	// The agent pin may name the launch provider too, so only the all-providers fallback reaches the model's own.
 	rf.Provider, rf.Profile, rf.Fallback = "", "", string(route.FallbackAll)
+	if rf.Pool == "" {
+		rf.Pool = string(route.PoolAuto)
+	}
 	if wider, werr := planCall(ctx, agent, rf); werr == nil && len(wider.Hops) > 0 {
 		return wider, nil
 	}
-	return plan, err
+	return bestPlan, bestErr
 }
 
 func nativeProviderFor(agent route.AgentID) route.ProviderID {

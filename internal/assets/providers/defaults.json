@@ -229,7 +229,7 @@
         "headers_drop": []
       },
       "auth": {
-        "kind": "key",
+        "kind": "cli",
         "header": "Authorization",
         "prefix": "Bearer",
         "env_key": "GEMINI_API_KEY",
