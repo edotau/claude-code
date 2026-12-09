@@ -27,18 +27,18 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 		return allow(), nil
 	}
 	_, repo := repoOf(in.CWD)
-	stats, scoped, wrote, err := h.reindex(ctx, rel, repo)
+	res, err := h.reindex(ctx, rel, repo)
 	if err != nil {
 		return allow(), err
 	}
 	var msgs []string
-	if stats.Changed+stats.Moved+stats.Removed > 0 || wrote {
-		msg := fmt.Sprintf("memory: reindexed %s (%d changed, %d moved, %d removed)", rel, stats.Changed, stats.Moved,
-			stats.Removed)
-		if scoped {
+	if res.stats.Changed+res.stats.Moved+res.stats.Removed > 0 || res.wrote {
+		msg := fmt.Sprintf("memory: reindexed %s (%d changed, %d moved, %d removed)", rel, res.stats.Changed,
+			res.stats.Moved, res.stats.Removed)
+		if res.scoped {
 			msg += "; scoped to repo " + repo + " (frontmatter `scope: global` keeps a note in every repo)"
 		}
-		if wrote {
+		if res.wrote {
 			msg += "; MEMORY.md regenerated"
 		}
 		msgs = append(msgs, msg)
@@ -46,7 +46,21 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 	if notice := h.reportNotice(rel); notice != "" {
 		msgs = append(msgs, notice)
 	}
-	return notify(strings.Join(msgs, "; ")), nil
+	if res.feedbackNotice != "" {
+		msgs = append(msgs, res.feedbackNotice)
+	}
+	dec := notify(strings.Join(msgs, "; "))
+	if res.feedbackNotice != "" {
+		dec.AdditionalContext = res.feedbackNotice
+	}
+	return dec, nil
+}
+
+type reindexResult struct {
+	stats          bank.ReindexStats
+	scoped         bool
+	wrote          bool
+	feedbackNotice string
 }
 
 // reportNotice names the memo.Report sections a file under reports/ lacks; it never changes or rejects the file.
@@ -67,26 +81,30 @@ func (h *handler) reportNotice(rel string) string {
 }
 
 // reindex opens the bank read-write, brings it in line with the files, gives a note this write created the session's
-// repo (D2), and rewrites MEMORY.md when it changed.
-func (h *handler) reindex(ctx context.Context, rel, repo string) (stats bank.ReindexStats, scoped, wrote bool,
-	err error) {
+// repo (D2), rewrites MEMORY.md when it changed, and inspects feedback writes for missing category or overlap (R40).
+func (h *handler) reindex(ctx context.Context, rel, repo string) (res reindexResult, err error) {
 	store, err := bank.Open(ctx, h.opts.MemoryDir, h.opts.DBPath)
 	if err != nil {
-		return stats, false, false, err
+		return res, err
 	}
 	defer closeStore(store, &err)
 	known, err := store.KnownNote(ctx, rel)
 	if err != nil {
-		return stats, false, false, err
+		return res, err
 	}
-	if stats, err = store.Reindex(ctx); err != nil || stats.Busy {
-		return stats, false, false, err
+	if res.stats, err = store.Reindex(ctx); err != nil || res.stats.Busy {
+		return res, err
 	}
 	if !known { // a moved or copied note keeps the scopes it had under its old path
-		if scoped, err = store.ScopeCreated(ctx, rel, repo); err != nil {
-			return stats, false, false, err
+		if res.scoped, err = store.ScopeCreated(ctx, rel, repo); err != nil {
+			return res, err
 		}
 	}
-	wrote, err = store.WriteIndex(ctx, h.opts.IndexRows)
-	return stats, scoped, wrote, err
+	if res.wrote, err = store.WriteIndex(ctx, h.opts.IndexRows); err != nil {
+		return res, err
+	}
+	if strings.HasPrefix(rel, "feedback/") && (res.stats.Changed > 0 || !known) {
+		res.feedbackNotice, err = store.InspectFeedbackWrite(ctx, rel, !known)
+	}
+	return res, err
 }
