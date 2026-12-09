@@ -1,0 +1,145 @@
+{
+  "schema": 1,
+  "deny": [
+    {
+      "id": "ai-attribution",
+      "why": "A commit with a Claude, Copilot, Codex or Gemini co-author trailer or \"Generated with\"; a pull request with \"Generated with\"",
+      "from": "rules/standing-requirements.md 15",
+      "verdict": "deny",
+      "rows": [
+        "Bash(git commit *Co-Authored-By: Claude*)",
+        "Bash(git commit *Co-authored-by: Claude*)",
+        "Bash(git commit *Co-authored-by: Copilot*)",
+        "Bash(git commit *Co-authored-by: Codex*)",
+        "Bash(git commit *Co-authored-by: Gemini*)",
+        "Bash(git commit *Generated with*)",
+        "Bash(gh pr create *Generated with*)",
+        "Bash(gh pr edit *Generated with*)"
+      ]
+    },
+    {
+      "id": "restriction-guard",
+      "why": "An edit that adds a deny or ask row to settings.json or the seed template, and any edit to the gate's own code",
+      "from": "owner, 2026-12-08",
+      "verdict": "ask",
+      "check": "restriction-guard"
+    },
+    {
+      "id": "new-tests",
+      "why": "A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed",
+      "from": "rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner",
+      "verdict": "deny, then ask",
+      "check": "new-tests"
+    }
+  ],
+  "proposed": [
+    {
+      "id": "test-name",
+      "why": "Creating a *_test.go not named after an existing source file",
+      "from": "docs/reference/testing.md → Test file names",
+      "verdict": "deny"
+    },
+    {
+      "id": "leaf-go-test",
+      "why": "go test from a subagent or a linked worktree",
+      "from": "docs/reference/testing.md → Several worktrees",
+      "verdict": "deny"
+    },
+    {
+      "id": "test-sleep",
+      "why": "Adding time.Sleep( to a test file",
+      "from": "docs/reference/testing.md → What every test must satisfy",
+      "verdict": "deny"
+    },
+    {
+      "id": "test-exec",
+      "why": "Adding exec.Command( to a test file",
+      "from": "docs/reference/testing.md → What every test must satisfy",
+      "verdict": "deny"
+    },
+    {
+      "id": "test-os",
+      "why": "A single-OS test file, or //go:build in a test file",
+      "from": "docs/reference/testing.md → What every test must satisfy",
+      "verdict": "deny"
+    },
+    {
+      "id": "test-lines",
+      "why": "A test file over 1500 lines",
+      "from": "docs/reference/testing.md → What every test must satisfy",
+      "verdict": "deny"
+    },
+    {
+      "id": "test-skip",
+      "why": "Adding t.Skip, t.Skipf or t.SkipNow",
+      "from": "docs/reference/testing.md → Triaging a failing test",
+      "verdict": "ask"
+    },
+    {
+      "id": "test-delete",
+      "why": "rm or git rm of a test file",
+      "from": "docs/reference/testing.md → Triaging a failing test",
+      "verdict": "ask"
+    },
+    {
+      "id": "import-upward",
+      "why": "A Go file importing a package from a higher layer",
+      "from": "rules/quality.md → Code Quality Checklist",
+      "verdict": "deny"
+    },
+    {
+      "id": "blank-import",
+      "why": "Adding a blank import of a local package",
+      "from": "rules/quality.md → Code Quality Checklist",
+      "verdict": "deny"
+    },
+    {
+      "id": "package-name",
+      "why": "A new package directory whose name is already taken",
+      "from": "rules/quality.md → Code Quality Checklist",
+      "verdict": "deny"
+    },
+    {
+      "id": "credential-shape",
+      "why": "Adding a string with a vendor token prefix to any file",
+      "from": "rules/quality.md → Code Quality Checklist",
+      "verdict": "deny"
+    },
+    {
+      "id": "shim",
+      "why": "Adding a Deprecated: comment under internal/",
+      "from": "rules/quality.md → Rules 3",
+      "verdict": "deny"
+    },
+    {
+      "id": "lint-suppress",
+      "why": "Adding nolint, noqa, ts-ignore and the like",
+      "from": "rules/quality.md → Lint",
+      "verdict": "ask"
+    },
+    {
+      "id": "binaries",
+      "why": "A file under a cmd/<name>/ other than the three binaries",
+      "from": "rules/standing-requirements.md 8",
+      "verdict": "deny"
+    },
+    {
+      "id": "file-name",
+      "why": "<pkg>/<pkg>_x.go, or a .go name with two or more underscores",
+      "from": "rules/standing-requirements.md 10",
+      "verdict": "deny"
+    },
+    {
+      "id": "retired-name",
+      "why": "The word coworker, or a path segment named secrets",
+      "from": "rules/standing-requirements.md 13 and 14",
+      "verdict": "deny"
+    },
+    {
+      "id": "plan-name",
+      "why": "A file in the plans directory not named YYYY-MM-DD-<slug>.md",
+      "from": "rules/standing-requirements.md 16 and 17",
+      "verdict": "deny"
+    }
+  ]
+}

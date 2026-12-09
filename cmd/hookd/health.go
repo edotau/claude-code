@@ -18,11 +18,11 @@ import (
 const faultWindow = 24 * time.Hour
 
 // describeHooks builds the catalog of every event at least one module runs for, in canonical order.
-func describeHooks(stateDir, agent string) (event.HookCatalog, []string) {
+func describeHooks(stateDir, configDir, agent string) (event.HookCatalog, []string) {
 	cat := event.HookCatalog{Schema: event.HookCatalogSchema, Events: []event.CatalogEvent{}}
 	var warnings []string
 	for _, ev := range event.HookEvent("").Known() {
-		row, warns := wireRunnerForEvent(stateDir, agent, ev).Describe(ev)
+		row, warns := wireRunnerForEvent(stateDir, configDir, agent, ev).Describe(ev)
 		warnings = append(warnings, warns...)
 		if len(row.Modules) > 0 {
 			cat.Events = append(cat.Events, row)
@@ -31,8 +31,8 @@ func describeHooks(stateDir, agent string) (event.HookCatalog, []string) {
 	return cat, warnings
 }
 
-func printCatalog(stdout, stderr io.Writer, stateDir, agent string) {
-	cat, warnings := describeHooks(stateDir, agent)
+func printCatalog(stdout, stderr io.Writer, stateDir, configDir, agent string) {
+	cat, warnings := describeHooks(stateDir, configDir, agent)
 	for _, warning := range warnings {
 		warn(stderr, "%s", warning)
 	}
@@ -72,7 +72,7 @@ func healthNotice(stateDir, configDir string, now time.Time) string {
 	if raw, err := os.ReadFile(filepath.Join(configDir, "settings.json")); err == nil {
 		var hooks event.SettingsHooks
 		if json.Unmarshal(raw, &hooks) == nil {
-			cat, _ := describeHooks(stateDir, "")
+			cat, _ := describeHooks(stateDir, configDir, "")
 			for _, issue := range cat.Wiring(hooks, filepath.Base(self)) {
 				parts = append(parts, issue.Event+": "+issue.Detail)
 			}

@@ -9,7 +9,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 )
 
-// reply is the Claude Code hook document; no handler can set a decision, so none can deny or ask.
+// reply is the Claude Code hook document; a decision comes only from Result.Permission, never from a handler.
 type reply struct {
 	HookSpecificOutput *specificOutput `json:"hookSpecificOutput,omitempty"`
 	SystemMessage      string          `json:"systemMessage,omitempty"`
@@ -17,7 +17,8 @@ type reply struct {
 
 type specificOutput struct {
 	HookEventName      event.HookEvent `json:"hookEventName"`
-	PermissionDecision string          `json:"permissionDecision,omitempty"` // "allow", written by renderCodex only
+	PermissionDecision string          `json:"permissionDecision,omitempty"`
+	DecisionReason     string          `json:"permissionDecisionReason,omitempty"`
 	UpdatedInput       map[string]any  `json:"updatedInput,omitempty"`
 	AdditionalContext  string          `json:"additionalContext,omitempty"`
 	UpdatedToolOutput  any             `json:"updatedToolOutput,omitempty"`
@@ -33,15 +34,39 @@ func RenderFor(agent string, res Result) ([]byte, error) {
 	case "copilot":
 		return renderCopilot(res)
 	default:
-		return Render(res)
+		return encodeLine(document(res, decisionFor(agent, res)), res.Event)
 	}
+}
+
+// decisionFor is the word an agent's reply takes for the verdict; "" writes none and the agent's own mode decides.
+func decisionFor(agent string, res Result) string {
+	if res.Event != event.PreToolUse {
+		return ""
+	}
+	claude := agent == "" || agent == "claude"
+	switch res.Permission.Verdict {
+	case event.VerdictDeny:
+		return "deny"
+	case event.VerdictAsk:
+		if claude {
+			return "ask"
+		}
+		return "deny" // no other agent's hook reply can ask, so the owner runs the call themselves
+	case event.VerdictAllow:
+		// Claude Code applies settings.json itself, and an allow from a hook would skip its own review of the call.
+		if agent == "codex" || agent == "copilot" {
+			return "allow"
+		}
+	}
+	return ""
 }
 
 // renderCodex is the Claude document as codex takes it: a rewrite needs "allow", and updatedToolOutput is unknown.
 func renderCodex(res Result) ([]byte, error) {
 	res.MaskedOutput = nil
-	doc := document(res)
-	if specific := doc.HookSpecificOutput; specific != nil && specific.UpdatedInput != nil {
+	doc := document(res, decisionFor("codex", res))
+	specific := doc.HookSpecificOutput
+	if specific != nil && specific.UpdatedInput != nil && specific.PermissionDecision == "" {
 		specific.PermissionDecision = "allow"
 	}
 	return encodeLine(doc, res.Event)
@@ -51,13 +76,16 @@ func renderCodex(res Result) ([]byte, error) {
 func renderGemini(res Result) ([]byte, error) {
 	switch res.Event {
 	case event.PreToolUse:
+		if decisionFor("gemini", res) == "deny" {
+			return encodeLine(map[string]any{"decision": "deny", "reason": res.Permission.Reason}, res.Event)
+		}
 		return nil, nil // silent so Antigravity's own gate decides; "{}" is treated as an empty deny decision
 	case event.PostToolUse:
 		return []byte("{}\n"), nil
-	case event.SessionStart:
-		msg := res.AdditionalContext
-		if msg == "" {
-			msg = res.SystemMessage
+	case event.SessionStart, event.UserPromptSubmit:
+		msg := strings.TrimSpace(res.AdditionalContext)
+		if s := strings.TrimSpace(res.SystemMessage); s != "" {
+			msg = strings.TrimSpace(msg + "\n\n" + s)
 		}
 		if msg == "" {
 			return nil, nil
@@ -69,11 +97,22 @@ func renderGemini(res Result) ([]byte, error) {
 	}
 }
 
+// renderCopilot is Copilot's flat document: a decision and its reason, and the context text.
 func renderCopilot(res Result) ([]byte, error) {
-	if res.AdditionalContext == "" {
+	doc := map[string]any{}
+	if decision := decisionFor("copilot", res); decision != "" {
+		doc["permissionDecision"] = decision
+		if res.Permission.Reason != "" {
+			doc["permissionDecisionReason"] = res.Permission.Reason
+		}
+	}
+	if res.AdditionalContext != "" {
+		doc["additionalContext"] = res.AdditionalContext
+	}
+	if len(doc) == 0 {
 		return nil, nil
 	}
-	return encodeLine(map[string]any{"additionalContext": res.AdditionalContext}, res.Event)
+	return encodeLine(doc, res.Event)
 }
 
 func encodeLine(doc any, ev event.HookEvent) ([]byte, error) {
@@ -88,13 +127,13 @@ func encodeLine(doc any, ev event.HookEvent) ([]byte, error) {
 
 // Render returns one JSON line; a result with no effect renders as "{}", which Claude Code reads as "continue".
 func Render(res Result) ([]byte, error) {
-	return encodeLine(document(res), res.Event)
+	return RenderFor("", res)
 }
 
-// document builds the Claude Code reply that Render encodes and renderCodex adapts.
-func document(res Result) reply {
+// document builds the Claude Code reply with the decision word the calling agent's dialect takes.
+func document(res Result, decision string) reply {
 	doc := reply{SystemMessage: res.SystemMessage}
-	if specific, ok := specificFor(res); ok {
+	if specific, ok := specificFor(res, decision); ok {
 		doc.HookSpecificOutput = &specific
 	} else if res.Event == event.SubagentStop && res.AdditionalContext != "" {
 		// SubagentStop has no context channel, so a hand-back advisory would be dropped; show it as a notice.
@@ -104,18 +143,22 @@ func document(res Result) reply {
 }
 
 // specificFor emits hookSpecificOutput only for events whose schema has it; elsewhere it fails vendor validation.
-func specificFor(res Result) (specificOutput, bool) {
+func specificFor(res Result, decision string) (specificOutput, bool) {
 	if !acceptsSpecific(res.Event) {
 		return specificOutput{}, false
 	}
 	out := specificOutput{HookEventName: res.Event, AdditionalContext: res.AdditionalContext}
 	if res.Event == event.PreToolUse {
 		out.UpdatedInput = res.UpdatedInput
+		out.PermissionDecision = decision
+		if decision != "" {
+			out.DecisionReason = res.Permission.Reason
+		}
 	}
 	if res.Event == event.PostToolUse {
 		out.UpdatedToolOutput = res.MaskedOutput
 	}
-	if out.UpdatedInput == nil && out.AdditionalContext == "" && out.UpdatedToolOutput == nil {
+	if out.UpdatedInput == nil && out.AdditionalContext == "" && out.UpdatedToolOutput == nil && decision == "" {
 		return specificOutput{}, false
 	}
 	return out, true

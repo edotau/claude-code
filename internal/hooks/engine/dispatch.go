@@ -39,11 +39,13 @@ type Options struct {
 	Telemetry         *telemetry.Recorder
 	Timeout           time.Duration
 	PromptBudgetBytes int
+	Scanner           event.HookScanner // the one verdict source, asked on PreToolUse; nil means no verdicts
 }
 
 // Runner holds handlers in registration order, which is the only order they ever run in.
 type Runner struct {
 	handlers          []event.HookHandler
+	scanner           event.HookScanner
 	telemetry         *telemetry.Recorder
 	timeout           time.Duration
 	promptBudgetBytes int
@@ -60,10 +62,11 @@ type Run struct {
 	Error     string
 }
 
-// Result is the composed, non-blocking effect of every handler that ran; it carries no deny or ask decision.
+// Result is the composed effect of every handler that ran; only Permission, from the scanner, can stop a call.
 type Result struct {
 	Event             event.HookEvent
-	UpdatedInput      map[string]any // full tool input after rewrites; nil when no handler rewrote it
+	Permission        event.PermissionDecision // zero when no scanner answered
+	UpdatedInput      map[string]any           // full tool input after rewrites; nil when no handler rewrote it
 	AdditionalContext string
 	SystemMessage     string
 	MaskedOutput      any
@@ -75,6 +78,7 @@ type Result struct {
 func NewRunner(opts Options, handlers ...event.HookHandler) *Runner {
 	r := &Runner{
 		handlers:          slices.Clone(handlers),
+		scanner:           opts.Scanner,
 		telemetry:         opts.Telemetry,
 		timeout:           opts.Timeout,
 		promptBudgetBytes: opts.PromptBudgetBytes,
@@ -103,9 +107,73 @@ type stepResult struct {
 // Run executes every handler registered for in.Event; a failed, panicking or late handler is skipped, never fatal.
 func (r *Runner) Run(ctx context.Context, in event.HookInput) Result {
 	res := Result{Event: in.Event}
+	var timings []telemetry.HookTiming
+	if in.Event == event.PreToolUse && r.scanner != nil {
+		var sr stepResult
+		res.Permission, sr = r.scan(ctx, in)
+		res, timings = r.fold(in, res, sr, timings)
+	}
+	if res.Permission.Verdict != event.VerdictDeny { // a denied call never runs, so no module prepares it
+		res, timings = r.runHandlers(ctx, in, res, timings)
+	}
+	if len(timings) > 0 {
+		repo := repoName(in.CWD)
+		for i := range timings {
+			timings[i].Repo = repo
+		}
+	}
+	if err := r.recordBatch(timings); err != nil {
+		res.Warnings = append(slices.Clone(res.Warnings), fmt.Sprintf("hook telemetry: %v", err))
+	}
+	return res
+}
+
+// scan asks the scanner about the call as the agent sent it; an error, panic or overrun gives no verdict.
+func (r *Runner) scan(ctx context.Context, in event.HookInput) (event.PermissionDecision, stepResult) {
+	type answer struct {
+		decision event.PermissionDecision
+		err      error
+	}
+	started := time.Now()
+	name := r.scanner.Name()
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	done := make(chan answer, 1)
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				done <- answer{err: fmt.Errorf("panic: %v", p)}
+			}
+		}()
+		decision, err := r.scanner.Scan(ctx, composeInput(in, Result{}))
+		done <- answer{decision: decision, err: err}
+	}()
+	var got answer
+	select {
+	case got = <-done:
+	case <-ctx.Done():
+		got.err = ctx.Err()
+	}
+	if got.err == nil && !got.decision.Verdict.IsValid() {
+		got.err = fmt.Errorf("verdict %q is not allow, ask or deny", got.decision.Verdict)
+	}
+	out := handled(event.HookDecision{}, got.err)
+	if got.err != nil {
+		got.decision = event.PermissionDecision{}
+	} else if len(got.decision.Skipped) > 0 { // the verdict stands; the rows it could not judge are reported
+		out.health, out.err = healthError, "settings.json rows not applied: "+strings.Join(got.decision.Skipped, ", ")
+	}
+	elapsed := float64(time.Since(started)) / float64(time.Millisecond)
+	run := Run{Module: name, ElapsedMS: elapsed, Overrun: out.overrun, Error: out.err}
+	return got.decision, stepResult{module: name, out: out, run: run}
+}
+
+// runHandlers runs every handler registered for in.Event in registration order.
+func (r *Runner) runHandlers(
+	ctx context.Context, in event.HookInput, res Result, timings []telemetry.HookTiming,
+) (Result, []telemetry.HookTiming) {
 	matched, warnings := r.matchHandlers(in.Event)
 	res.Warnings = append(res.Warnings, warnings...)
-	var timings []telemetry.HookTiming
 	for i := 0; i < len(matched); {
 		if !canBatch(in.Event, matched, i) {
 			sr := r.execOne(ctx, matched[i], composeInput(in, res))
@@ -120,16 +188,7 @@ func (r *Runner) Run(ctx context.Context, in event.HookInput) Result {
 		}
 		i = end
 	}
-	if len(timings) > 0 {
-		repo := repoName(in.CWD)
-		for i := range timings {
-			timings[i].Repo = repo
-		}
-	}
-	if err := r.recordBatch(timings); err != nil {
-		res.Warnings = append(slices.Clone(res.Warnings), fmt.Sprintf("hook telemetry: %v", err))
-	}
-	return res
+	return res, timings
 }
 
 func (r *Runner) matchHandlers(ev event.HookEvent) ([]matchedHandler, []string) {
@@ -284,7 +343,11 @@ func (r *Runner) budget(h event.HookHandler, ev event.HookEvent) time.Duration {
 // Describe lists the modules that run for ev, in order, and the sum of their deadlines.
 func (r *Runner) Describe(ev event.HookEvent) (event.CatalogEvent, []string) {
 	matched, warnings := r.matchHandlers(ev)
-	out := event.CatalogEvent{Event: ev, Modules: make([]string, 0, len(matched))}
+	out := event.CatalogEvent{Event: ev, Modules: make([]string, 0, len(matched)+1)}
+	if ev == event.PreToolUse && r.scanner != nil {
+		out.Modules = append(out.Modules, r.scanner.Name())
+		out.BudgetMS += r.timeout.Milliseconds()
+	}
 	for _, m := range matched {
 		out.Modules = append(out.Modules, m.name)
 		out.BudgetMS += r.budget(m.h, ev).Milliseconds()

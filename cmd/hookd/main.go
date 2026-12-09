@@ -51,7 +51,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 	if err != nil {
 		warn(stderr, "%v", err)
 	}
-	res := wireRunnerForEvent(paths.StateDir(), agent, in.Event).Run(context.Background(), in)
+	res := wireRunnerForEvent(paths.StateDir(), paths.ConfigDir(), agent, in.Event).Run(context.Background(), in)
 	for _, warning := range res.Warnings {
 		warn(stderr, "%s", warning)
 	}
@@ -78,7 +78,7 @@ func listed(flag, agent string, stdout, stderr io.Writer) bool {
 	case "--events":
 		printEvents(stdout, defaultHandlers(paths.StateDir()))
 	case "--describe":
-		printCatalog(stdout, stderr, paths.StateDir(), agent)
+		printCatalog(stdout, stderr, paths.StateDir(), paths.ConfigDir(), agent)
 	default:
 		return false
 	}

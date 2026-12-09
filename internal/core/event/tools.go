@@ -115,3 +115,52 @@ func (in HookInput) TypedPrompt() string {
 	}
 	return strings.TrimSpace(text)
 }
+
+// ToolEdit is one replacement a write call makes in a file's text.
+type ToolEdit struct {
+	Old string
+	New string
+	All bool
+}
+
+// ToolWrite is what a write call changes: the whole new text, or replacements applied in order.
+type ToolWrite struct {
+	Whole   bool
+	Content string
+	Edits   []ToolEdit
+}
+
+// ToolWrite reads a Write, Edit or MultiEdit call; ok is false for a write whose shape is not known here.
+func (in HookInput) ToolWrite() (ToolWrite, bool) {
+	if content, ok := in.ToolInput["content"].(string); ok {
+		return ToolWrite{Whole: true, Content: content}, true
+	}
+	if edit, ok := hookFields(in.ToolInput).edit(); ok {
+		return ToolWrite{Edits: []ToolEdit{edit}}, true
+	}
+	list, ok := in.ToolInput["edits"].([]any)
+	if !ok || len(list) == 0 {
+		return ToolWrite{}, false
+	}
+	var out ToolWrite
+	for _, item := range list {
+		fields, _ := item.(map[string]any)
+		edit, ok := hookFields(fields).edit()
+		if !ok {
+			return ToolWrite{}, false
+		}
+		out.Edits = append(out.Edits, edit)
+	}
+	return out, true
+}
+
+// edit reads one old_string, new_string replacement.
+func (f hookFields) edit() (ToolEdit, bool) {
+	oldText, hasOld := f["old_string"].(string)
+	newText, hasNew := f["new_string"].(string)
+	if !hasOld || !hasNew {
+		return ToolEdit{}, false
+	}
+	all, _ := f["replace_all"].(bool)
+	return ToolEdit{Old: oldText, New: newText, All: all}, true
+}

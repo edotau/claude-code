@@ -27,6 +27,9 @@ var decisionDefaults []byte
 //go:embed settings/template.json
 var settingsTemplate []byte
 
+//go:embed settings/deny.json
+var denyList []byte
+
 //go:embed opencode/harness.js
 var opencodePlugin []byte
 
@@ -55,6 +58,9 @@ func DecisionDefaults() []byte { return clone(decisionDefaults) }
 
 // SettingsTemplate returns a copy of the starter settings.json (settings/template.json); it has no "schema" key.
 func SettingsTemplate() []byte { return clone(settingsTemplate) }
+
+// DenyList is the deny list compiled into the hook binary: rows and named checks no run-time file can change.
+func DenyList() []byte { return clone(denyList) }
 
 // OpencodePlugin returns a copy of the opencode plugin that calls the hook binary (opencode/harness.js).
 func OpencodePlugin() []byte { return clone(opencodePlugin) }
