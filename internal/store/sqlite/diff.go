@@ -353,6 +353,7 @@ func hasExplicitRowIDName(t tableInfo) bool {
 }
 
 func rewriteCreateHeader(rawSQL, prefix, newName string) (string, error) {
+	rawSQL = stripSQLComments(rawSQL)
 	lower := asciiLower(rawSQL)
 	idx := strings.Index(lower, prefix)
 	if idx < 0 {

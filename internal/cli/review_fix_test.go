@@ -152,3 +152,51 @@ func TestRunReviewFixOverlapGateDefaultOffAndOptIn(t *testing.T) {
 		t.Fatalf("opt-in check-overlap=true = %+v, want f-hit promoted inline and f-disjoint left async", on)
 	}
 }
+
+func TestPruneSupersededFindingsOnConflictDrop(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "clean.go"), []byte("package app\n\nfunc Ok() {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var bloated strings.Builder
+	bloated.WriteString("package app\n\nfunc TooLong() int {\n\tn := 0\n")
+	for range 55 {
+		bloated.WriteString("\tn++\n")
+	}
+	bloated.WriteString("\treturn n\n}\n")
+	if err := os.WriteFile(filepath.Join(dir, "bloated.go"), []byte(bloated.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st := review.LoopState{
+		WorktreeDir: dir,
+		Open: []subagents.Finding{
+			{ID: "med-clean", Severity: status.SeverityMedium, Resolution: status.ResolutionOpen, File: "clean.go", Line: 3, Claim: "stale"},
+			{ID: "high-clean", Severity: status.SeverityHigh, Resolution: status.ResolutionOpen, File: "clean.go", Line: 3, Claim: "bug"},
+			{ID: "med-gone", Severity: status.SeverityMedium, Resolution: status.ResolutionOpen, File: "gone.go", Line: 1, Claim: "deleted"},
+			{ID: "crit-gone", Severity: status.SeverityCritical, Resolution: status.ResolutionOpen, File: "gone.go", Line: 1, Claim: "crash"},
+			{ID: "med-bloated", Severity: status.SeverityMedium, Resolution: status.ResolutionOpen, File: "bloated.go", Line: 3, Claim: "long"},
+			{ID: "med-other", Severity: status.SeverityMedium, Resolution: status.ResolutionOpen, File: "other.go", Line: 1, Claim: "untouched"},
+		},
+	}
+	got := pruneSupersededFindings(t.Context(), st, []string{"clean.go", "gone.go", "bloated.go"})
+
+	openIDs := map[string]bool{}
+	for _, f := range got.Open {
+		openIDs[string(f.ID)] = true
+	}
+	defIDs := map[string]bool{}
+	for _, f := range got.Deferred {
+		defIDs[string(f.ID)] = true
+	}
+	for _, wantOpen := range []string{"high-clean", "crit-gone", "med-bloated", "med-other"} {
+		if !openIDs[wantOpen] {
+			t.Fatalf("Open missing %s: open=%+v deferred=%+v", wantOpen, got.Open, got.Deferred)
+		}
+	}
+	for _, wantDef := range []string{"med-clean", "med-gone"} {
+		if !defIDs[wantDef] {
+			t.Fatalf("Deferred missing %s: open=%+v deferred=%+v", wantDef, got.Open, got.Deferred)
+		}
+	}
+}

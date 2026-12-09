@@ -373,8 +373,76 @@ func quoteIdent(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
+// stripSQLComments removes SQL -- and /* */ comments outside quoted literals and identifiers.
+func stripSQLComments(s string) string {
+	if !strings.Contains(s, "--") && !strings.Contains(s, "/*") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	var q byte
+	for i := 0; i < len(s); i++ {
+		if q != 0 {
+			q, i = writeQuoted(s, &b, q, i)
+			continue
+		}
+		if s[i] == '-' && i+1 < len(s) && s[i+1] == '-' {
+			i = skipLineComment(s, i+2)
+			b.WriteByte('\n')
+			continue
+		}
+		if s[i] == '/' && i+1 < len(s) && s[i+1] == '*' {
+			i = skipBlockComment(s, i+2)
+			b.WriteByte(' ')
+			continue
+		}
+		if s[i] == '\'' || s[i] == '"' || s[i] == '`' || s[i] == '[' {
+			q = s[i]
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func writeQuoted(s string, b *strings.Builder, q byte, i int) (byte, int) {
+	c := s[i]
+	b.WriteByte(c)
+	if q == '[' {
+		if c == ']' {
+			return 0, i
+		}
+		return q, i
+	}
+	if c == q {
+		if i+1 < len(s) && s[i+1] == q {
+			b.WriteByte(s[i+1])
+			return q, i + 1
+		}
+		return 0, i
+	}
+	return q, i
+}
+
+func skipLineComment(s string, i int) int {
+	for i < len(s) && s[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+func skipBlockComment(s string, i int) int {
+	for i+1 < len(s) {
+		if s[i] == '*' && s[i+1] == '/' {
+			return i + 1
+		}
+		i++
+	}
+	return len(s) - 1
+}
+
 // normalizeSQL canonicalizes DDL outside single/double quotes so whitespace and IF NOT EXISTS never look like drift.
 func normalizeSQL(s string) string {
+	s = stripSQLComments(s)
 	var b strings.Builder
 	b.Grow(len(s))
 	var quote byte
@@ -448,6 +516,7 @@ func stripIfNotExists(out string) string {
 }
 
 func extractChecks(rawSQL string) []string {
+	rawSQL = stripSQLComments(rawSQL)
 	lower := asciiLower(rawSQL)
 	var out []string
 	var q byte
@@ -476,6 +545,7 @@ func extractChecks(rawSQL string) []string {
 
 // extractDeferrables normalizes each REFERENCES clause's deferrability so per-FK changes trigger a rebuild.
 func extractDeferrables(rawSQL string) []string {
+	rawSQL = stripSQLComments(rawSQL)
 	start := strings.IndexByte(rawSQL, '(')
 	if start < 0 {
 		return nil
@@ -543,6 +613,7 @@ func stepQuote(c, q byte) byte {
 }
 
 func extractColumnDefs(rawSQL string) map[string]string {
+	rawSQL = stripSQLComments(rawSQL)
 	out := map[string]string{}
 	start := strings.IndexByte(rawSQL, '(')
 	if start < 0 {
