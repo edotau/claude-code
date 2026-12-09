@@ -358,7 +358,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if lookErr != nil {
 		return verb.FailRuntime(streams, name, fmt.Errorf("vendor CLI %q not found on PATH", bin))
 	}
-	access, err := launchAccess(ctx, target.Route, lf.vaultPath, "", 0)
+	access, err := launchAccessFor(ctx, target.Route, lf.vaultPath, "", 0, lf.profile == "")
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
@@ -429,6 +429,10 @@ func findProfileProvider(ctx context.Context, profile route.ProfileID) (route.Pr
 	if err != nil {
 		return "", false
 	}
+	return findProfileProviderIn(reg, profile)
+}
+
+func findProfileProviderIn(reg *registry.Registry, profile route.ProfileID) (route.ProviderID, bool) {
 	prov, err := launch.FindProfile(reg, "", profile)
 	return prov, err == nil
 }
@@ -460,6 +464,12 @@ func firstDbxProfile(ctx context.Context, vaultPath string) (route.ProfileID, er
 
 // launchAccess mints a proxy session token or acquires a direct credential; an own-login launch needs neither.
 func launchAccess(ctx context.Context, r route.Resolved, vaultPath, dispatch string, try int) (launch.Access, error) {
+	return launchAccessFor(ctx, r, vaultPath, dispatch, try, false)
+}
+
+func launchAccessFor(
+	ctx context.Context, r route.Resolved, vaultPath, dispatch string, try int, multiProfile bool,
+) (launch.Access, error) {
 	if r.Provider == "" {
 		return launch.Access{}, nil
 	}
@@ -482,6 +492,13 @@ func launchAccess(ctx context.Context, r route.Resolved, vaultPath, dispatch str
 		return launch.Access{}, err
 	}
 	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil), Dispatch: dispatch, Try: try}
+	if multiProfile && r.ViaProxy && r.Provider == route.ProviderDatabricks {
+		for _, p := range reg.DatabricksProfiles() {
+			if !p.Disabled {
+				src.Profiles = append(src.Profiles, p.ID)
+			}
+		}
+	}
 	if r.ViaProxy {
 		if src.Minter, err = proxyMinter(ctx, store); err != nil {
 			return launch.Access{}, err

@@ -359,6 +359,13 @@ func WarnSelfRelay(w io.Writer, agent string) {
 // launchBackgroundDispatch hands off to the running proxy daemon when available, else forks a detached child.
 func launchBackgroundDispatch(streams verb.IO, preview dispatchPreview, df dispatchFlags) int {
 	primary, _ := preview.Plan.Primary()
+	if df.rf.Profile == "" && primary.Route.Profile != "" {
+		df.rf.Profile = string(primary.Route.Profile)
+		df.rf.Provider = cmp.Or(df.rf.Provider, string(primary.Route.Provider))
+		if primary.Route.Login.Valid() {
+			gateway.HoldLoginSlot(primary.Route.Login)() // advance LRU rotation before returning to concurrent callers
+		}
+	}
 	id := NewDispatchID(primary.Route.Agent, time.Now())
 	workdir, err := resolveDispatchWorkdir(df.workdir)
 	if err != nil {

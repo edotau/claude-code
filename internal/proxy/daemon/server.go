@@ -340,19 +340,19 @@ func geminiWireOf(path string) (route.Wire, route.ModelID, bool, bool) {
 
 func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callShape) {
 	if s.status.Load() != servers.ServerUp {
-		http.Error(w, "proxy is draining", http.StatusServiceUnavailable)
+		ladder.WriteWireError(w, shape.wire, http.StatusServiceUnavailable, "overloaded_error", "proxy is draining")
 		return
 	}
 	s.inflight.Add(1)
 	defer s.inflight.Add(-1)
 	claims, err := s.cfg.Sessions.Validate(clientToken(r))
 	if err != nil {
-		http.Error(w, "invalid or missing session token", http.StatusUnauthorized)
+		ladder.WriteWireError(w, shape.wire, http.StatusUnauthorized, "authentication_error", "invalid or missing session token")
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, s.cfg.MaxBody+1))
 	if err != nil || int64(len(body)) > s.cfg.MaxBody {
-		http.Error(w, "request body unreadable or too large", http.StatusRequestEntityTooLarge)
+		ladder.WriteWireError(w, shape.wire, http.StatusRequestEntityTooLarge, "invalid_request_error", "request body unreadable or too large")
 		return
 	}
 	call, in := s.callOf(r, shape, claims, body)
@@ -361,7 +361,7 @@ func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callSha
 		if pacer, ok := s.cfg.Walker.(retryPacer); ok {
 			ladder.SetRetryAfter(w, pacer.RetryAfter(ladder.HeldRoutes(plan), nil))
 		}
-		http.Error(w, "no route: "+err.Error(), http.StatusServiceUnavailable)
+		ladder.WriteWireError(w, shape.wire, http.StatusServiceUnavailable, "overloaded_error", "no route: "+err.Error())
 		return
 	}
 	call.Plan = plan

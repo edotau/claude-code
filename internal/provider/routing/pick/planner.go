@@ -556,6 +556,7 @@ func (p *planner) pickTied(tied []candidate) int {
 	for _, c := range tied {
 		logins = append(logins, c.entry.Provider.Login(c.entry.Profile))
 	}
+	logins = p.orderDatabricksLogins(logins, tied)
 	logins = p.preferSurfaceLogin(logins, tied)
 	best := p.slots.PickLeastLoaded(logins)
 	if p.in.Session != "" && p.in.Overlay.Model != "" && len(logins) > 0 {
@@ -567,6 +568,69 @@ func (p *planner) pickTied(tied []candidate) int {
 		}
 	}
 	return 0
+}
+
+// orderDatabricksLogins places primary workspace profiles (dev, qa, prod first) before secondary same-host profiles.
+func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate) []route.LoginID {
+	if len(tied) < 2 {
+		return logins
+	}
+	var dbxProfiles []route.ProfileID
+	hosts := map[route.ProfileID]string{}
+	for _, c := range tied {
+		if c.entry.Provider == route.ProviderDatabricks {
+			dbxProfiles = append(dbxProfiles, c.entry.Profile)
+			if st, ok := p.in.Inventory.Logins[c.entry.Provider.Login(c.entry.Profile)]; ok && st.HostURL != "" {
+				hosts[c.entry.Profile] = st.HostURL
+			}
+		}
+	}
+	if len(dbxProfiles) < 2 {
+		return logins
+	}
+	primary := map[route.LoginID]bool{}
+	for _, prof := range primaryPerHost(dbxProfiles, hosts) {
+		primary[route.ProviderDatabricks.Login(prof)] = true
+	}
+	var head, secondary, other []route.LoginID
+	for _, login := range logins {
+		switch {
+		case primary[login]:
+			head = append(head, login)
+		case strings.HasPrefix(string(login), string(route.ProviderDatabricks)+"·"):
+			secondary = append(secondary, login)
+		default:
+			other = append(other, login)
+		}
+	}
+	slices.SortStableFunc(head, compareCanonicalDBXLogin)
+	slices.SortStableFunc(secondary, compareCanonicalDBXLogin)
+	out := make([]route.LoginID, 0, len(logins))
+	out = append(out, head...)
+	out = append(out, secondary...)
+	return append(out, other...)
+}
+
+func compareCanonicalDBXLogin(a, b route.LoginID) int {
+	ra, rb := dbxEnvRank(string(a)), dbxEnvRank(string(b))
+	if ra != rb {
+		return ra - rb
+	}
+	return strings.Compare(string(a), string(b))
+}
+
+func dbxEnvRank(login string) int {
+	low := strings.ToLower(login)
+	switch {
+	case strings.HasSuffix(low, "·dev") || strings.HasSuffix(low, "-dev"):
+		return 0
+	case strings.HasSuffix(low, "·qa") || strings.HasSuffix(low, "-qa"):
+		return 1
+	case strings.HasSuffix(low, "·prod") || strings.HasSuffix(low, "-prod"):
+		return 2
+	default:
+		return 3
+	}
 }
 
 // stickyLogin is rendezvous hashing: the login with the highest hash of (session, login), stable as logins come and go.
@@ -620,7 +684,7 @@ func primaryPerHost(profiles []route.ProfileID, hosts map[route.ProfileID]string
 
 func surfaceProfileSlot(agent route.AgentID, runner route.Runner) int {
 	if runner == route.RunnerPi {
-		return 2
+		return -1
 	}
 	switch agent {
 	case route.AgentOpencode:
