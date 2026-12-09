@@ -76,9 +76,9 @@ func TestRunReviewFixDryRunReuseQueueCapAndMaxRoundDeferral(t *testing.T) {
 	stateDir, repo := initReviewFixRepo(t)
 	patchID := "0123456789abcdef0123456789abcdef01234567"
 	findings := []subagents.Finding{
-		{ID: "f-high", Severity: status.SeverityHigh, File: "app.go", Line: 1, Claim: "nil bug"},
-		{ID: "f-med1", Severity: status.SeverityMedium, File: "app.go", Line: 2, Claim: "long func"},
-		{ID: "f-med2", Severity: status.SeverityMedium, File: "app.go", Line: 3, Claim: "extra alloc"},
+		{ID: "f-high", Severity: status.SeverityHigh, Resolution: status.ResolutionOpen, File: "app.go", Line: 1, Claim: "nil bug"},
+		{ID: "f-med1", Severity: status.SeverityMedium, Resolution: status.ResolutionOpen, File: "app.go", Line: 2, Claim: "long func"},
+		{ID: "f-med2", Severity: status.SeverityMedium, Resolution: status.ResolutionOpen, File: "app.go", Line: 3, Claim: "extra alloc"},
 	}
 	seedReviewFixLedger(t, stateDir, repo, patchID, 1, findings)
 

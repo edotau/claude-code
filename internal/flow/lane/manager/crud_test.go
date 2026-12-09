@@ -193,6 +193,16 @@ func TestRestackFastForwardAndDirtySkip(t *testing.T) {
 	if err := os.WriteFile(dirtyPath, []byte("keep-me\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(repo, "advance2.txt"), []byte("v3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "advance2.txt"}, {"commit", "--quiet", "-m", "advance main 2"}} {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
 	res, err = manager.Restack(ctx, repo, lane, "main")
 	if err != nil || res.Action != "dirty_skipped" {
 		t.Fatalf("dirty Restack = (%+v, %v), want dirty_skipped", res, err)

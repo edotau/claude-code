@@ -36,9 +36,9 @@ func TestRememberFeedbackAppendAuditAndCategoryRecallBoost(t *testing.T) {
 	second := memo.Note{
 		Path: "feedback/feedback-lane-reuse-extra.md",
 		Frontmatter: memo.Frontmatter{
-			Name: "feedback-lane-reuse-extra", Description: "Reuse one review-fixes worktree lane across rounds", Type: memo.NoteFeedback,
+			Name: "feedback-lane-reuse-extra", Description: "Reuse one worktree lane branch when landing", Type: memo.NoteFeedback,
 		},
-		Body: "Do not spawn extra review-fixes worktree branches; keep all rounds in one lane.",
+		Body: "Stage named files in the worktree branch and land cleanly instead of creating extra lanes.",
 	}
 	if w2, err := store.RememberFeedback(ctx, second, "", false, false); err != nil || w2.Action != "appended" || w2.Path != first.Path {
 		t.Fatalf("second RememberFeedback = (%+v, %v), want appended to %s", w2, err, first.Path)
