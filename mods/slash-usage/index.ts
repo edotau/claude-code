@@ -17,6 +17,7 @@ import {
   type JsonObject,
   type Mod,
   type Result,
+  type ToolCall,
 } from '../shared/host'
 
 const USAGE_SCHEMAS = [1] as const
@@ -159,6 +160,61 @@ export const forwardedArgs = (args: string): readonly string[] => {
   return words[0]?.startsWith('--') ? words : []
 }
 
+// Commands whose -h flag requests human-readable sizes rather than usage help.
+const HUMAN_READABLE_H: ReadonlySet<string> = new Set(['ls', 'du', 'df', 'free', 'sort', 'lsblk'])
+const WRAPPERS: ReadonlySet<string> = new Set(['env', 'command', 'builtin', 'time', 'nohup'])
+const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/
+
+const baseOf = (token: string): string => {
+  const slash = token.lastIndexOf('/')
+  return slash >= 0 ? token.slice(slash + 1) : token
+}
+
+// Peels leading KEY=VAL assignments, transparent wrappers, and `rtk` when wrapping another command.
+const unwrapTokens = (words: readonly string[]): readonly string[] => {
+  let i = 0
+  while (i < words.length) {
+    const w = words[i] ?? ''
+    if (ENV_ASSIGN.test(w)) {
+      i++
+      continue
+    }
+    if (WRAPPERS.has(baseOf(w))) {
+      i++
+      while (i < words.length && (words[i] ?? '').startsWith('-')) i++
+      continue
+    }
+    break
+  }
+  const rest = words.slice(i)
+  if (baseOf(rest[0] ?? '') === 'rtk' && rest.length > 1) {
+    const next = rest[1] ?? ''
+    if (next !== '-h' && next !== '--help' && next !== 'help') {
+      let j = 1
+      while (j < rest.length && (rest[j] ?? '').startsWith('-')) j++
+      if (j < rest.length) return rest.slice(j)
+    }
+  }
+  return rest
+}
+
+// Reports whether a Bash tool call is a single unpiped CLI help invocation (`-h`, `--help`, `help <topic>`).
+export const isHelpBashCall = (call: ToolCall): boolean => {
+  if (call.name !== 'Bash' || !isObject(call.input)) return false
+  const cmd = str(call.input['command']).trim()
+  if (cmd === '' || /[|;&\n]/.test(cmd)) return false
+  const words = unwrapTokens(cmd.split(/\s+/).filter(w => w !== '' && !/^\d?>&?\d?$/.test(w)))
+  const base = baseOf(words[0] ?? '')
+  if (base === '') return false
+  if (base === 'help' || words[1] === 'help') return true
+  for (const arg of words.slice(1)) {
+    if (arg === '--') return false
+    if (arg === '--help') return true
+    if (arg === '-h' && !HUMAN_READABLE_H.has(base)) return true
+  }
+  return false
+}
+
 const slashUsage: Mod = host => {
   const command = host.commands.register(
     { name: 'usage', description: 'Token usage and cost by route', argumentHint: '[--since <dur>]' },
@@ -167,7 +223,8 @@ const slashUsage: Mod = host => {
       return { text: report.ok ? render(report.value) : `usage: ${report.error}` }
     },
   )
-  return disposeAll([command])
+  const dimmer = host.ui.dimToolOutputs(isHelpBashCall)
+  return disposeAll([command, dimmer])
 }
 
 export default slashUsage

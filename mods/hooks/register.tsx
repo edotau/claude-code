@@ -28,9 +28,10 @@ import type {
   RunOptions,
   StreamHandle,
   ToolCall,
+  ToolDimmer,
   ToolVerdict,
 } from '../shared/host'
-import { errorText } from '../shared/host'
+import { errorText, isObject, str } from '../shared/host'
 import type { AgentRows, Bands } from '../types'
 
 const bands = atom({ plugin: 'harness-mods', key: 'bands' } as const, {} as Bands)
@@ -59,6 +60,8 @@ type Tools = {
   readonly watchers: Set<CallWatcher>
   readonly taskNotifiers: Set<(taskId: string) => void>
   readonly labellers: Set<MessageLabeller>
+  readonly dimmers: Set<ToolDimmer>
+  readonly dimmedCalls: Set<string>
   readonly promptWatchers: Set<(change: PromptChange) => void>
   readonly inputRewrites: Set<TextRewrite>
   readonly submitRewrites: Set<TextRewrite>
@@ -234,6 +237,42 @@ const labelOf = (labellers: ReadonlySet<MessageLabeller>, row: MessageRow): stri
     }
   }
   return undefined
+}
+
+const MAX_DIMMED_CALLS = 512
+const DIMMED_PREVIEW_LINES = 3
+
+const shouldDim = (dimmers: ReadonlySet<ToolDimmer>, call: ToolCall): boolean => {
+  for (const dimmer of dimmers) {
+    try {
+      if (dimmer(call)) return true
+    } catch {
+      // A broken dimmer leaves the engine's native row intact.
+    }
+  }
+  return false
+}
+
+const noteDimmed = (tools: Tools, id: string | undefined, call: ToolCall): void => {
+  if (id === undefined || id === '' || tools.dimmers.size === 0 || !shouldDim(tools.dimmers, call)) return
+  tools.dimmedCalls.delete(id)
+  tools.dimmedCalls.add(id)
+  if (tools.dimmedCalls.size > MAX_DIMMED_CALLS) {
+    const oldest = tools.dimmedCalls.values().next().value
+    if (oldest !== undefined) tools.dimmedCalls.delete(oldest)
+  }
+}
+
+const resultLinesOf = (output: unknown): readonly string[] => {
+  let text = ''
+  if (typeof output === 'string') {
+    text = output
+  } else if (isObject(output)) {
+    const parts = [str(output['stdout']), str(output['stderr'])].filter(p => p !== '')
+    text = parts.join('\n')
+  }
+  const clean = text.replace(/\n+$/, '')
+  return clean === '' ? [] : clean.split('\n')
 }
 
 // Pure map copy adding or deleting one mod's entry; `update` must take each atom const directly for static checks.
@@ -452,6 +491,10 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         tools.labellers.add(labeller)
         return { dispose: () => void tools.labellers.delete(labeller) }
       },
+      dimToolOutputs: dimmer => {
+        tools.dimmers.add(dimmer)
+        return { dispose: () => void tools.dimmers.delete(dimmer) }
+      },
       notify: text => $.ui.toast(text),
       setPicture: picture => setPicture($, tools.view, picture),
     },
@@ -472,6 +515,8 @@ export const register: Register = on => {
     watchers: new Set(),
     taskNotifiers: new Set(),
     labellers: new Set(),
+    dimmers: new Set(),
+    dimmedCalls: new Set(),
     promptWatchers: new Set(),
     inputRewrites: new Set(),
     submitRewrites: new Set(),
@@ -515,6 +560,7 @@ export const register: Register = on => {
       const verdict = decide(call)
       if (!verdict.allow) return { deny: verdict.reason }
     }
+    noteDimmed(tools, e.tool_use_id, call)
     if (tools.watchers.size === 0) return next(e)
     const ended = watchCall(tools, e)
     const out = await next(e)
@@ -640,6 +686,35 @@ export const register: Register = on => {
     if (label === undefined) return next(e)
     const { Text } = $.ui.resolve(e)
     return <Text dimColor>{`Message from @${sender} ${label} (ctrl+o to expand)`}</Text>
+  })
+
+  // Track dimmed tool calls as ToolUse renders so resumed transcripts also dim historical help output rows.
+  on('ui.render', { component: 'ToolUse' }, async (_$, e, next) => {
+    if (tools.dimmers.size > 0) {
+      const name = tools.served.get(e.props.tool)?.name ?? e.props.tool
+      noteDimmed(tools, e.props.tool_use_id, { name, input: e.props.input })
+    }
+    return next(e)
+  })
+
+  // Dim collapsed tool-output rows for calls matched by a mod's dimmer (e.g. Bash --help); ctrl+o and errors stay native.
+  on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
+    if (e.props.isErrored || e.props.isExpanded || !tools.dimmedCalls.has(e.props.tool_use_id)) return next(e)
+    const lines = resultLinesOf(e.props.output)
+    if (lines.length === 0) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    const preview = lines.slice(0, DIMMED_PREVIEW_LINES)
+    const rows =
+      lines.length > DIMMED_PREVIEW_LINES
+        ? [...preview, `… +${lines.length - DIMMED_PREVIEW_LINES} lines (ctrl+o to expand)`]
+        : preview
+    return (
+      <Box flexDirection="column">
+        {rows.map((line, i) => (
+          <Text dimColor wrap="truncate-end">{`${i === 0 ? '  ⎿  ' : '     '}${line}`}</Text>
+        ))}
+      </Box>
+    )
   })
 
   // Append active subagent dispatches / background tasks as additional rows directly beneath the engine's
