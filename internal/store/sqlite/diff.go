@@ -28,7 +28,7 @@ func diffCatalogs(live, target dbCatalog, targetDDL string) (driftPlan, error) {
 	needsFKOff := false
 	rebuilt := map[string]bool{}
 	stmts = append(stmts, dropStaleTriggersAndIndexes(live, target)...)
-	vtStmts, err := diffVirtualTables(live, target)
+	vtStmts, ftsRebuilds, err := diffVirtualTables(live, target)
 	if err != nil {
 		return driftPlan{}, err
 	}
@@ -40,6 +40,7 @@ func diffCatalogs(live, target dbCatalog, targetDDL string) (driftPlan, error) {
 	stmts = append(stmts, tblStmts...)
 	needsFKOff = needsFKOff || tblFK
 	stmts = append(stmts, createIndexesAndTriggers(live, target, rebuilt)...)
+	stmts = append(stmts, ftsRebuilds...)
 	if len(stmts) == 0 {
 		return driftPlan{Kind: "adopt", Summary: catalogSummary("adopted matching schema", target)}, nil
 	}
@@ -71,8 +72,8 @@ func dropStaleTriggersAndIndexes(live, target dbCatalog) []string {
 	return out
 }
 
-func diffVirtualTables(live, target dbCatalog) ([]string, error) {
-	var out []string
+func diffVirtualTables(live, target dbCatalog) ([]string, []string, error) {
+	var out, ftsRebuilds []string
 	for _, name := range sortedKeys(live.VirtualTables) {
 		if _, ok := target.VirtualTables[name]; !ok {
 			out = append(out, "DROP TABLE "+quoteIdent(name))
@@ -83,24 +84,31 @@ func diffVirtualTables(live, target dbCatalog) ([]string, error) {
 		have, ok := live.VirtualTables[name]
 		if !ok {
 			out = append(out, want.RawSQL)
+			if want.ExternalContent {
+				q := quoteIdent(want.Name)
+				ftsRebuilds = append(ftsRebuilds, fmt.Sprintf("INSERT INTO %s(%s) VALUES('rebuild')", q, q))
+			}
 			continue
 		}
 		if have.NormSQL == want.NormSQL {
 			continue
 		}
-		rb, err := rebuildVirtualTableStmts(have, want)
+		rb, rebuildCmd, err := rebuildVirtualTableStmts(have, want)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		out = append(out, rb...)
+		if rebuildCmd != "" {
+			ftsRebuilds = append(ftsRebuilds, rebuildCmd)
+		}
 	}
-	return out, nil
+	return out, ftsRebuilds, nil
 }
 
-func rebuildVirtualTableStmts(have, want vtabInfo) ([]string, error) {
+func rebuildVirtualTableStmts(have, want vtabInfo) ([]string, string, error) {
 	if want.ExternalContent {
 		q := quoteIdent(want.Name)
-		return []string{"DROP TABLE " + q, want.RawSQL, fmt.Sprintf("INSERT INTO %s(%s) VALUES('rebuild')", q, q)}, nil
+		return []string{"DROP TABLE " + q, want.RawSQL}, fmt.Sprintf("INSERT INTO %s(%s) VALUES('rebuild')", q, q), nil
 	}
 	haveCols := make(map[string]bool, len(have.Columns))
 	for _, c := range have.Columns {
@@ -113,12 +121,12 @@ func rebuildVirtualTableStmts(have, want vtabInfo) ([]string, error) {
 		}
 	}
 	if len(common) == 0 {
-		return nil, fmt.Errorf("sqlite: virtual table %s changed with no common columns; refusing destructive drop", want.Name)
+		return nil, "", fmt.Errorf("sqlite: virtual table %s changed with no common columns; refusing destructive drop", want.Name)
 	}
 	tmpName := want.Name + "__new"
 	createTmp, err := rewriteCreateHeader(want.RawSQL, "create virtual table", tmpName)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	cols := strings.Join(append([]string{`"rowid"`}, common...), ", ")
 	return []string{
@@ -126,7 +134,7 @@ func rebuildVirtualTableStmts(have, want vtabInfo) ([]string, error) {
 		fmt.Sprintf("INSERT INTO %s(%s) SELECT %s FROM %s", quoteIdent(tmpName), cols, cols, quoteIdent(want.Name)),
 		"DROP TABLE " + quoteIdent(want.Name),
 		fmt.Sprintf("ALTER TABLE %s RENAME TO %s", quoteIdent(tmpName), quoteIdent(want.Name)),
-	}, nil
+	}, "", nil
 }
 
 func diffNormalTables(live, target dbCatalog, rebuilt map[string]bool) ([]string, bool, error) {
@@ -278,11 +286,30 @@ func rebuildTableStmts(live, target tableInfo) ([]string, error) {
 		stmts = append(stmts, fmt.Sprintf("INSERT INTO %s(%s) SELECT %s FROM %s",
 			quoteIdent(tmpName), strings.Join(dstCols, ", "), strings.Join(srcExprs, ", "), quoteIdent(target.Name)))
 	}
+	if live.Autoincrement && target.Autoincrement {
+		stmts = append(stmts, preserveSequenceStmts(target.Name, tmpName)...)
+	}
 	stmts = append(stmts,
 		"DROP TABLE "+quoteIdent(target.Name),
 		fmt.Sprintf("ALTER TABLE %s RENAME TO %s", quoteIdent(tmpName), quoteIdent(target.Name)),
 	)
 	return stmts, nil
+}
+
+// preserveSequenceStmts retains the original sqlite_sequence high-water mark before DROP TABLE removes it.
+func preserveSequenceStmts(origName, tmpName string) []string {
+	origLit := quoteLiteral(origName)
+	tmpLit := quoteLiteral(tmpName)
+	return []string{
+		fmt.Sprintf("UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM sqlite_sequence WHERE name = %s), 0)) WHERE name = %s",
+			origLit, tmpLit),
+		fmt.Sprintf("INSERT INTO sqlite_sequence(name, seq) SELECT %s, seq FROM sqlite_sequence WHERE name = %s AND NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = %s)",
+			tmpLit, origLit, tmpLit),
+	}
+}
+
+func quoteLiteral(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
 func preservesImplicitRowID(live, target tableInfo) bool {

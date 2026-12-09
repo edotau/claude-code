@@ -215,54 +215,70 @@ func Inspect(ctx context.Context, s Schema) (DriftReport, error) {
 	return rep, nil
 }
 
-// execDriftPlan re-checks PRAGMA user_version under the immediate write lock before applying plan.Statements.
+// execDriftPlan pins one connection for PRAGMAs and the write transaction, re-checking user_version under lock.
 func execDriftPlan(ctx context.Context, db *sql.DB, plan driftPlan, expectedVer, targetStamp int) (bool, error) {
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = conn.Close() }()
 	if plan.NeedsFKOff {
-		if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
 			return false, err
 		}
-		if _, err := db.ExecContext(ctx, "PRAGMA legacy_alter_table=ON"); err != nil {
-			_, _ = db.ExecContext(ctx, "PRAGMA foreign_keys=ON")
+		if _, err := conn.ExecContext(ctx, "PRAGMA legacy_alter_table=ON"); err != nil {
+			_, _ = conn.ExecContext(context.Background(), "PRAGMA foreign_keys=ON")
 			return false, err
 		}
 		defer func() {
-			_, _ = db.ExecContext(context.Background(), "PRAGMA legacy_alter_table=OFF")
-			_, _ = db.ExecContext(context.Background(), "PRAGMA foreign_keys=ON")
+			_, _ = conn.ExecContext(context.Background(), "PRAGMA legacy_alter_table=OFF")
+			_, _ = conn.ExecContext(context.Background(), "PRAGMA foreign_keys=ON")
 		}()
 	}
-	applied := false
-	err := WithTx(ctx, db, func(tx *sql.Tx) error {
-		if targetStamp > 0 {
-			var cur int
-			if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&cur); err != nil {
-				return fmt.Errorf("sqlite: read user_version: %w", err)
-			}
-			if cur == targetStamp {
-				return nil
-			}
-			if cur != expectedVer {
-				return errConcurrentSchemaChange
-			}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	applied, err := runDriftTx(ctx, tx, plan, expectedVer, targetStamp)
+	if err != nil {
+		_ = tx.Rollback()
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return applied, nil
+}
+
+func runDriftTx(ctx context.Context, tx *sql.Tx, plan driftPlan, expectedVer, targetStamp int) (bool, error) {
+	if targetStamp > 0 {
+		var cur int
+		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&cur); err != nil {
+			return false, fmt.Errorf("sqlite: read user_version: %w", err)
 		}
-		for _, stmt := range plan.Statements {
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				return fmt.Errorf("sqlite: exec %q: %w", truncSQL(stmt), err)
-			}
+		if cur == targetStamp {
+			return false, nil
 		}
-		if plan.NeedsFKOff {
-			if err := checkForeignKeys(ctx, tx); err != nil {
-				return err
-			}
+		if cur != expectedVer {
+			return false, errConcurrentSchemaChange
 		}
-		if targetStamp > 0 {
-			if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", targetStamp)); err != nil {
-				return err
-			}
+	}
+	for _, stmt := range plan.Statements {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return false, fmt.Errorf("sqlite: exec %q: %w", truncSQL(stmt), err)
 		}
-		applied = true
-		return nil
-	})
-	return applied, err
+	}
+	if plan.NeedsFKOff {
+		if err := checkForeignKeys(ctx, tx); err != nil {
+			return false, err
+		}
+	}
+	if targetStamp > 0 {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", targetStamp)); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func checkForeignKeys(ctx context.Context, tx *sql.Tx) error {
