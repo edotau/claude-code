@@ -613,10 +613,10 @@ func runMemoryRemember(ctx context.Context, args []string, streams verb.IO) int 
 		return verb.FailRuntime(streams, "memory remember", err)
 	}
 	defer func() { _ = store.Close() }()
-	if note.Frontmatter.Type == memo.NoteFeedback || rf.into != "" || rf.dryRun {
+	if note.Frontmatter.Type == memo.NoteFeedback || rf.into != "" {
 		return execMemoryRememberFeedback(ctx, store, note, rf, streams)
 	}
-	return execMemoryRemember(ctx, store, note, rf.format, streams)
+	return execMemoryRemember(ctx, store, note, rf.dryRun, rf.format, streams)
 }
 
 func parseCategoryFlag(raw string) (memo.FeedbackCategory, bool) {
@@ -697,10 +697,19 @@ func noteSlug(s string) string {
 }
 
 // execMemoryRemember refuses an existing file so a remember never overwrites a note it did not write.
-func execMemoryRemember(ctx context.Context, store *bank.Store, note memo.Note, format string, streams verb.IO) int {
+func execMemoryRemember(
+	ctx context.Context, store *bank.Store, note memo.Note, dryRun bool, format string, streams verb.IO,
+) int {
 	target := filepath.Join(store.Dir(), filepath.FromSlash(note.Path))
 	if _, err := os.Lstat(target); err == nil {
 		return verb.FailRuntime(streams, "memory remember", fmt.Errorf("%s exists; pass another --name", note.Path))
+	}
+	if dryRun {
+		if format == "json" {
+			return verb.WriteJSONExit(streams, map[string]any{"action": "dry-run", "path": note.Path, "file": target})
+		}
+		fmt.Fprintln(streams.Out, textx.Truncate("dry-run "+note.Path, 80))
+		return verb.ExitOK
 	}
 	now := time.Now().UTC()
 	batch := memo.Batch{

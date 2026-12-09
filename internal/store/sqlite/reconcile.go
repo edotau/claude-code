@@ -21,6 +21,8 @@ const (
 	legacyVersionCap = 1000
 )
 
+var errConcurrentSchemaChange = errors.New("sqlite: concurrent schema version change")
+
 // Schema declares a store's single canonical SQLite DDL; Reconcile diffs live databases against it.
 type Schema struct {
 	Name          string // store name under migrations/, e.g. "memory", "ledger", "codegraph", "instruction"
@@ -111,14 +113,20 @@ func Reconcile(ctx context.Context, db *sql.DB, s Schema) error {
 	targetStamp := SchemaStamp(s.DDL)
 	storeDir := resolveStoreMigrationsDir(s)
 
-	ver, err := UserVersion(ctx, db)
-	if err != nil {
-		return err
+	for range 2 {
+		ver, err := UserVersion(ctx, db)
+		if err != nil {
+			return err
+		}
+		if ver == targetStamp && indexSynced(storeDir, targetHash) {
+			return nil
+		}
+		err = reconcileSlow(ctx, db, s, storeDir, ver, targetHash, targetStamp)
+		if !errors.Is(err, errConcurrentSchemaChange) {
+			return err
+		}
 	}
-	if ver == targetStamp && indexSynced(storeDir, targetHash) {
-		return nil
-	}
-	return reconcileSlow(ctx, db, s, storeDir, ver, targetHash, targetStamp)
+	return errConcurrentSchemaChange
 }
 
 func reconcileSlow(
@@ -148,10 +156,11 @@ func reconcileSlow(
 			return err
 		}
 	}
-	if err := execDriftPlan(ctx, db, plan, targetStamp); err != nil {
+	applied, err := execDriftPlan(ctx, db, plan, prevVer, targetStamp)
+	if err != nil {
 		return err
 	}
-	if storeDir != "" {
+	if applied && storeDir != "" {
 		return recordMigration(storeDir, idx, s, plan, fromHash, targetHash, targetStamp)
 	}
 	return nil
@@ -199,21 +208,35 @@ func Inspect(ctx context.Context, s Schema) (DriftReport, error) {
 	return rep, nil
 }
 
-func execDriftPlan(ctx context.Context, db *sql.DB, plan driftPlan, targetStamp int) error {
+// execDriftPlan re-checks PRAGMA user_version under the immediate write lock before applying plan.Statements.
+func execDriftPlan(ctx context.Context, db *sql.DB, plan driftPlan, expectedVer, targetStamp int) (bool, error) {
 	if plan.NeedsFKOff {
 		if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
-			return err
+			return false, err
 		}
 		if _, err := db.ExecContext(ctx, "PRAGMA legacy_alter_table=ON"); err != nil {
 			_, _ = db.ExecContext(ctx, "PRAGMA foreign_keys=ON")
-			return err
+			return false, err
 		}
 		defer func() {
 			_, _ = db.ExecContext(context.Background(), "PRAGMA legacy_alter_table=OFF")
 			_, _ = db.ExecContext(context.Background(), "PRAGMA foreign_keys=ON")
 		}()
 	}
-	return WithTx(ctx, db, func(tx *sql.Tx) error {
+	applied := false
+	err := WithTx(ctx, db, func(tx *sql.Tx) error {
+		if targetStamp > 0 {
+			var cur int
+			if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&cur); err != nil {
+				return fmt.Errorf("sqlite: read user_version: %w", err)
+			}
+			if cur == targetStamp {
+				return nil
+			}
+			if cur != expectedVer {
+				return errConcurrentSchemaChange
+			}
+		}
 		for _, stmt := range plan.Statements {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return fmt.Errorf("sqlite: exec %q: %w", truncSQL(stmt), err)
@@ -225,11 +248,14 @@ func execDriftPlan(ctx context.Context, db *sql.DB, plan driftPlan, targetStamp 
 			}
 		}
 		if targetStamp > 0 {
-			_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", targetStamp))
-			return err
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", targetStamp)); err != nil {
+				return err
+			}
 		}
+		applied = true
 		return nil
 	})
+	return applied, err
 }
 
 func checkForeignKeys(ctx context.Context, tx *sql.Tx) error {

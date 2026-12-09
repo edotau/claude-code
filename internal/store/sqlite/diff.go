@@ -150,7 +150,7 @@ func sameTableSchema(a, b tableInfo) bool {
 	for name, colA := range a.ColByName {
 		colB, ok := b.ColByName[name]
 		if !ok || colA.Type != colB.Type || colA.NotNull != colB.NotNull ||
-			colA.Default != colB.Default || colA.PK != colB.PK {
+			colA.Default != colB.Default || colA.PK != colB.PK || colA.Collation != colB.Collation {
 			return false
 		}
 	}
@@ -166,7 +166,7 @@ func additiveColumnStmts(live, target tableInfo) ([]string, bool) {
 	for name, colA := range live.ColByName {
 		colB, ok := target.ColByName[name]
 		if !ok || colA.Type != colB.Type || colA.NotNull != colB.NotNull ||
-			colA.Default != colB.Default || colA.PK != colB.PK {
+			colA.Default != colB.Default || colA.PK != colB.PK || colA.Collation != colB.Collation {
 			return nil, false
 		}
 	}
@@ -206,6 +206,9 @@ func rebuildTableStmts(live, target tableInfo) ([]string, error) {
 		} else {
 			srcExprs = append(srcExprs, q)
 		}
+	}
+	if len(dstCols) == 0 && len(live.Columns) > 0 {
+		return nil, fmt.Errorf("sqlite: rebuild %s has no common columns with live table; refusing destructive drop", target.Name)
 	}
 	stmts := []string{createTmp}
 	if len(dstCols) > 0 {
@@ -269,7 +272,7 @@ func verifyPlanInMemory(ctx context.Context, live, target dbCatalog, plan driftP
 	if _, err := mem.ExecContext(ctx, "PRAGMA foreign_keys=ON"); err != nil {
 		return err
 	}
-	if err := execDriftPlan(ctx, mem, plan, 0); err != nil {
+	if _, err := execDriftPlan(ctx, mem, plan, 0, 0); err != nil {
 		return fmt.Errorf("sqlite: dry-run plan failed: %w", err)
 	}
 	after, err := loadCatalog(ctx, mem)

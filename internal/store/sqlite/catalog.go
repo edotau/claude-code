@@ -29,11 +29,12 @@ type tableInfo struct {
 }
 
 type columnInfo struct {
-	Name    string
-	Type    string
-	NotNull bool
-	Default string
-	PK      int
+	Name      string
+	Type      string
+	NotNull   bool
+	Default   string
+	PK        int
+	Collation string
 }
 
 type fkInfo struct {
@@ -141,9 +142,12 @@ func inspectTable(ctx context.Context, db *sql.DB, obj objectInfo) (tableInfo, e
 	if err != nil {
 		return tableInfo{}, err
 	}
+	colDefs := extractColumnDefs(obj.RawSQL)
 	byName := make(map[string]columnInfo, len(cols))
-	for _, c := range cols {
-		byName[strings.ToLower(c.Name)] = c
+	for i := range cols {
+		key := strings.ToLower(cols[i].Name)
+		cols[i].Collation = extractCollation(colDefs[key])
+		byName[key] = cols[i]
 	}
 	norm := obj.NormSQL
 	return tableInfo{
@@ -151,7 +155,7 @@ func inspectTable(ctx context.Context, db *sql.DB, obj objectInfo) (tableInfo, e
 		RawSQL:       obj.RawSQL,
 		Columns:      cols,
 		ColByName:    byName,
-		ColumnDefs:   extractColumnDefs(obj.RawSQL),
+		ColumnDefs:   colDefs,
 		ForeignKeys:  fks,
 		Checks:       extractChecks(obj.RawSQL),
 		UniqueSets:   uniques,
@@ -493,4 +497,27 @@ func isTableConstraint(head string) bool {
 		return true
 	}
 	return false
+}
+
+// extractCollation reads an explicit COLLATE <name> clause from a single column definition outside quotes.
+func extractCollation(colDef string) string {
+	lower := strings.ToLower(colDef)
+	inQuote := false
+	for i := 0; i < len(colDef); i++ {
+		if colDef[i] == '\'' {
+			inQuote = !inQuote
+			continue
+		}
+		if inQuote || !strings.HasPrefix(lower[i:], "collate") {
+			continue
+		}
+		if (i > 0 && isIdentChar(lower[i-1])) || (i+7 < len(lower) && isIdentChar(lower[i+7])) {
+			continue
+		}
+		j := skipSpace(colDef, i+7)
+		if tok := firstToken(colDef[j:]); tok != "" {
+			return strings.ToUpper(unquoteIdent(tok))
+		}
+	}
+	return ""
 }

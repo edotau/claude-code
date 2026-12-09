@@ -196,7 +196,7 @@ func (s *Store) appendFeedbackTarget(
 		return FeedbackWriteResult{}, fmt.Errorf("bank: read feedback target %s: %w", targetRel, err)
 	}
 	body := formatFeedbackAppendBody(note)
-	if strings.Contains(string(existing), strings.TrimSpace(note.Body)) {
+	if feedbackAlreadyPresent(string(existing), note) {
 		return FeedbackWriteResult{Action: "unchanged", Path: targetRel, File: abs, Resolution: res}, nil
 	}
 	now := s.now().UTC()
@@ -211,6 +211,18 @@ func (s *Store) appendFeedbackTarget(
 		return FeedbackWriteResult{}, err
 	}
 	return FeedbackWriteResult{Action: "appended", Path: targetRel, File: abs, Resolution: res, Batch: &done}, nil
+}
+
+func feedbackAlreadyPresent(existing string, note memo.Note) bool {
+	if !strings.Contains(existing, strings.TrimSpace(note.Body)) {
+		return false
+	}
+	for _, l := range note.CodeLinks {
+		if ref := l.String(); ref != "" && !strings.Contains(existing, ref) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Store) createFeedbackFile(
