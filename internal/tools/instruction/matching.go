@@ -231,6 +231,16 @@ func (idx *Index) inScope(s Section, workdir string) bool {
 	if s.Scope != "harness" || workdir == "" {
 		return true
 	}
-	rel, err := filepath.Rel(idx.root, workdir)
+	root := resolveRealPath(idx.root)
+	dir := resolveRealPath(workdir)
+	rel, err := filepath.Rel(root, dir)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// resolveRealPath follows symlinks before scope checks so symlinked nested harness workdirs stay in scope.
+func resolveRealPath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return resolved
+	}
+	return filepath.Clean(p)
 }
