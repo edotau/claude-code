@@ -15,7 +15,7 @@ import (
 
 const (
 	// JevTimeout bounds per-call System One routing classification so callers fail open quickly.
-	JevTimeout = 600 * time.Millisecond
+	JevTimeout = 1000 * time.Millisecond
 	// DefaultJevEndpoint is the loopback Open-Jev System One decision endpoint.
 	DefaultJevEndpoint = jev.DefaultEndpoint
 )

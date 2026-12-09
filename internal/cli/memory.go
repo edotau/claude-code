@@ -80,7 +80,7 @@ func openBank(ctx context.Context, bankFlag, dbFlag string) (*bank.Store, error)
 	if err != nil {
 		return nil, err
 	}
-	if jc, jErr := jev.NewClient("", 400*time.Millisecond); jErr == nil {
+	if jc, jErr := jev.NewClient("", 1200*time.Millisecond); jErr == nil {
 		store.SetJev(jc)
 	}
 	return store, nil

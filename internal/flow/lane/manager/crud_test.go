@@ -167,3 +167,40 @@ func TestRestackRebaseAndConflictDrop(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRestackFastForwardAndDirtySkip(t *testing.T) {
+	root, repo := initManagerRepo(t)
+	ctx, wtRoot := t.Context(), filepath.Join(root, "wt")
+	lane, err := manager.Create(ctx, manager.CreateOpts{Repo: repo, Slug: "review-fixes", Target: "main", Root: wtRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "advance.txt"), []byte("v2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "advance.txt"}, {"commit", "--quiet", "-m", "advance main"}} {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	res, err := manager.Restack(ctx, repo, lane, "main")
+	if err != nil || res.Action != "fast_forwarded" {
+		t.Fatalf("clean behind Restack = (%+v, %v), want fast_forwarded", res, err)
+	}
+	dirtyPath := filepath.Join(lane.Path, "wip.txt")
+	if err := os.WriteFile(dirtyPath, []byte("keep-me\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err = manager.Restack(ctx, repo, lane, "main")
+	if err != nil || res.Action != "dirty_skipped" {
+		t.Fatalf("dirty Restack = (%+v, %v), want dirty_skipped", res, err)
+	}
+	if raw, err := os.ReadFile(dirtyPath); err != nil || string(raw) != "keep-me\n" {
+		t.Fatalf("uncommitted wip.txt lost or altered: (%q, %v)", raw, err)
+	}
+	if err := manager.Remove(ctx, repo, "review-fixes", true); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -64,3 +64,16 @@ func TestWriteUnderReportsNamesMissingSections(t *testing.T) {
 		t.Fatalf("a complete report still got %q", dec.SystemMessage)
 	}
 }
+
+func TestWriteUnderFeedbackAdvisesOnMissingCategoryWithoutBlocking(t *testing.T) {
+	opts := memoryFixture(t, nil)
+	fb := filepath.Join(opts.MemoryDir, "feedback", "feedback-missing-cat.md")
+	writeFile(t, fb, "---\nname: feedback-missing-cat\ndescription: Run go test -race before push\nmetadata:\n  type: feedback\n---\n\nAlways verify race tests before pushing.\n")
+	dec := handle(t, opts, wrote(fb))
+	if dec.Action != event.ActionNotify {
+		t.Fatalf("feedback write action = %s, want advisory ActionNotify (R40)", dec.Action)
+	}
+	if !strings.Contains(dec.AdditionalContext, "lacks a valid metadata.category") {
+		t.Fatalf("AdditionalContext = %q, want missing category advisory", dec.AdditionalContext)
+	}
+}
