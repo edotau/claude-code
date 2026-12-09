@@ -15,6 +15,7 @@ func TestEmbeddedDocumentsAreValidJSON(t *testing.T) {
 		data []byte
 	}{
 		{"providers", assets.ProviderDefaults()},
+		{"models", assets.ModelDefaults()},
 		{"capabilities", assets.CapabilityDefaults()},
 		{"routing", assets.RoutingDefaults()},
 		{"prices", assets.PriceDefaults()},
@@ -46,6 +47,7 @@ func TestAccessorsReturnIndependentCopies(t *testing.T) {
 		fn   func() []byte
 	}{
 		{"providers", assets.ProviderDefaults},
+		{"models", assets.ModelDefaults},
 		{"capabilities", assets.CapabilityDefaults},
 		{"routing", assets.RoutingDefaults},
 		{"prices", assets.PriceDefaults},
@@ -71,6 +73,7 @@ func TestFSMatchesByteAccessors(t *testing.T) {
 		want []byte
 	}{
 		{"providers/defaults.json", assets.ProviderDefaults()},
+		{"models/defaults.json", assets.ModelDefaults()},
 		{"capabilities/defaults.json", assets.CapabilityDefaults()},
 		{"routing/defaults.json", assets.RoutingDefaults()},
 		{"prices/defaults.json", assets.PriceDefaults()},

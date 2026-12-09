@@ -12,6 +12,9 @@ import (
 //go:embed providers/defaults.json
 var providerDefaults []byte
 
+//go:embed models/defaults.json
+var modelDefaults []byte
+
 //go:embed capabilities/defaults.json
 var capabilityDefaults []byte
 
@@ -38,11 +41,14 @@ var scienceConfig []byte
 
 // files holds the same documents as a tree for callers that walk by path.
 //
-//go:embed providers capabilities routing prices decisions
+//go:embed providers models capabilities routing prices decisions
 var files embed.FS
 
 // ProviderDefaults returns a copy of the built-in provider registry (providers/defaults.json).
 func ProviderDefaults() []byte { return clone(providerDefaults) }
+
+// ModelDefaults returns a copy of the built-in model catalog (models/defaults.json).
+func ModelDefaults() []byte { return clone(modelDefaults) }
 
 // CapabilityDefaults returns a copy of the built-in capability set (capabilities/defaults.json).
 func CapabilityDefaults() []byte { return clone(capabilityDefaults) }

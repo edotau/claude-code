@@ -1,0 +1,360 @@
+{
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "integer"
+    },
+    "pool": {
+      "type": "string"
+    },
+    "classifier": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "fallback": {
+      "type": "string"
+    },
+    "tiers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "runner": {
+                "type": "string"
+              },
+              "effort": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "agent",
+              "provider",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    "pins": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "runner": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "provider",
+          "model"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "fallbacks": {
+      "type": "object",
+      "additionalProperties": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "profile": {
+              "type": "string"
+            },
+            "model": {
+              "type": "string"
+            },
+            "runner": {
+              "type": "string"
+            },
+            "effort": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "provider",
+            "model"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "runner_defaults": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "family": {
+            "type": "string"
+          },
+          "runner": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "provider",
+          "family",
+          "runner",
+          "evidence",
+          "verified"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "agent_pools": {
+      "type": "object",
+      "properties": {
+        "default": {
+          "type": "string"
+        },
+        "profiles": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "middle": {
+                "type": "object",
+                "properties": {
+                  "agent_type": {
+                    "type": "string"
+                  },
+                  "route": {
+                    "type": "object",
+                    "properties": {
+                      "agent": {
+                        "type": "string"
+                      },
+                      "provider": {
+                        "type": "string"
+                      },
+                      "profile": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      },
+                      "runner": {
+                        "type": "string"
+                      },
+                      "tier": {
+                        "type": "string"
+                      },
+                      "effort": {
+                        "type": "string"
+                      },
+                      "pool": {
+                        "type": "string"
+                      },
+                      "fallback": {
+                        "type": "string"
+                      },
+                      "direct": {
+                        "type": "boolean"
+                      },
+                      "env": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "warm_workers": {
+                    "type": "integer"
+                  },
+                  "max_workers": {
+                    "type": "integer"
+                  },
+                  "idle_ttl_seconds": {
+                    "type": "integer"
+                  },
+                  "spread_profiles": {
+                    "type": "boolean"
+                  },
+                  "capabilities": {
+                    "type": [
+                      "null",
+                      "array"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "agent_type",
+                  "route"
+                ],
+                "additionalProperties": false
+              },
+              "leaf": {
+                "type": "object",
+                "properties": {
+                  "agent_type": {
+                    "type": "string"
+                  },
+                  "route": {
+                    "type": "object",
+                    "properties": {
+                      "agent": {
+                        "type": "string"
+                      },
+                      "provider": {
+                        "type": "string"
+                      },
+                      "profile": {
+                        "type": "string"
+                      },
+                      "model": {
+                        "type": "string"
+                      },
+                      "runner": {
+                        "type": "string"
+                      },
+                      "tier": {
+                        "type": "string"
+                      },
+                      "effort": {
+                        "type": "string"
+                      },
+                      "pool": {
+                        "type": "string"
+                      },
+                      "fallback": {
+                        "type": "string"
+                      },
+                      "direct": {
+                        "type": "boolean"
+                      },
+                      "env": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "warm_workers": {
+                    "type": "integer"
+                  },
+                  "max_workers": {
+                    "type": "integer"
+                  },
+                  "idle_ttl_seconds": {
+                    "type": "integer"
+                  },
+                  "spread_profiles": {
+                    "type": "boolean"
+                  },
+                  "capabilities": {
+                    "type": [
+                      "null",
+                      "array"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "agent_type",
+                  "route"
+                ],
+                "additionalProperties": false
+              },
+              "max_depth": {
+                "type": "integer"
+              },
+              "cooldown_ms": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "middle",
+              "leaf"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "cursor": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "schema"
+  ],
+  "additionalProperties": false
+}
