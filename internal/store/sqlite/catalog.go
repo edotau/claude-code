@@ -201,12 +201,13 @@ func loadTableForeignKeys(ctx context.Context, db *sql.DB, table string) ([]fkIn
 	var out []fkInfo
 	for rows.Next() {
 		var id, seq int
-		var tbl, from, to, onUpd, onDel, match string
+		var tbl, from, onUpd, onDel, match string
+		var to sql.NullString
 		if err := rows.Scan(&id, &seq, &tbl, &from, &to, &onUpd, &onDel, &match); err != nil {
 			return nil, err
 		}
 		out = append(out, fkInfo{
-			Table: strings.ToLower(tbl), From: strings.ToLower(from), To: strings.ToLower(to),
+			Table: strings.ToLower(tbl), From: strings.ToLower(from), To: strings.ToLower(to.String),
 			OnUpdate: strings.ToUpper(onUpd), OnDelete: strings.ToUpper(onDel),
 		})
 	}

@@ -157,9 +157,11 @@ func (s *Store) ResolveFeedbackTarget(
 		matches = matches[:maxFeedbackMatches]
 	}
 	res := FeedbackResolution{Category: cat, Inferred: inferred, Matches: matches}
-	if len(matches) > 0 && matches[0].Score >= feedbackTargetThreshold &&
-		(matches[0].Category == cat || len(matches[0].SharedLinks) > 0) {
-		res.TargetPath = matches[0].Path
+	for _, m := range matches {
+		if m.Score >= feedbackTargetThreshold && (m.Category == cat || len(m.SharedLinks) > 0) {
+			res.TargetPath = m.Path
+			break
+		}
 	}
 	return res, nil
 }
@@ -283,9 +285,16 @@ func (s *Store) InspectFeedbackWrite(ctx context.Context, rel string, isNew bool
 			return strings.Join(notices, "; "), err
 		}
 		if res.TargetPath != "" {
+			score := 0.0
+			for _, m := range res.Matches {
+				if m.Path == res.TargetPath {
+					score = m.Score
+					break
+				}
+			}
 			notices = append(notices, fmt.Sprintf(
 				"memory: new %s overlaps %s (category %s, score %.1f); fold into %s instead of keeping a duplicate file (notice only)",
-				rel, res.TargetPath, res.Category, res.Matches[0].Score, res.TargetPath))
+				rel, res.TargetPath, res.Category, score, res.TargetPath))
 		}
 	}
 	return strings.Join(notices, "; "), nil

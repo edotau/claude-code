@@ -160,8 +160,15 @@ func reconcileSlow(
 	if err != nil {
 		return err
 	}
-	if applied && storeDir != "" {
+	if storeDir == "" {
+		return nil
+	}
+	if applied {
 		return recordMigration(storeDir, idx, s, plan, fromHash, targetHash, targetStamp)
+	}
+	if !indexSynced(storeDir, targetHash) {
+		adopt := driftPlan{Kind: "adopt", Summary: catalogSummary("adopted matching schema", target)}
+		return recordMigration(storeDir, idx, s, adopt, fromHash, targetHash, targetStamp)
 	}
 	return nil
 }
