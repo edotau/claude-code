@@ -10,6 +10,10 @@ Model-facing shell commands run in their compact `rtk` form; the `rewrite` hook 
 apply it. Rule table, evaluation order, shimmed tools and the decision log:
 [docs/reference/rtk.md](../docs/reference/rtk.md).
 
+- **Shim activation and fallback:** `bin/.rtkwrap` rewrites a shimmed tool whenever stdout is captured by a pipe or
+  socket (even without a shell pipeline) and the parent is an agent host or its tool shell (including Pi-shell
+  commands); if `rtk` is missing or fails to start, it falls back to running the real binary outside the shim
+  directory.
 - **Uncut by rule:** pattern search (`rg`, `grep`, `git grep`), machine-readable flags (`--json`, `--format`,
   `--porcelain`, `-z`, `-o json|yaml`), git value subcommands (`rev-parse`, `ls-files`, `config`, ...), file-output
   flags and commits run raw, so matching lines and exact bytes are never summarized.
