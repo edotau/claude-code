@@ -196,7 +196,7 @@ func sameTableSchema(a, b tableInfo) bool {
 		return false
 	}
 	if !slices.Equal(a.ForeignKeys, b.ForeignKeys) || !slices.Equal(a.Checks, b.Checks) ||
-		!slices.Equal(a.UniqueSets, b.UniqueSets) {
+		!slices.Equal(a.Deferrables, b.Deferrables) || !slices.Equal(a.UniqueSets, b.UniqueSets) {
 		return false
 	}
 	for name, colA := range a.ColByName {
@@ -216,7 +216,7 @@ func sameColumn(a, b columnInfo) bool {
 func additiveColumnStmts(live, target tableInfo) ([]string, bool) {
 	if len(target.Columns) <= len(live.Columns) || live.WithoutRowID != target.WithoutRowID ||
 		live.Strict != target.Strict || live.Autoincrement != target.Autoincrement ||
-		!slices.Equal(live.ForeignKeys, target.ForeignKeys) ||
+		!slices.Equal(live.ForeignKeys, target.ForeignKeys) || !slices.Equal(live.Deferrables, target.Deferrables) ||
 		!slices.Equal(live.Checks, target.Checks) || !slices.Equal(live.UniqueSets, target.UniqueSets) {
 		return nil, false
 	}
@@ -341,7 +341,7 @@ func hasExplicitRowIDName(t tableInfo) bool {
 }
 
 func rewriteCreateHeader(rawSQL, prefix, newName string) (string, error) {
-	lower := strings.ToLower(rawSQL)
+	lower := asciiLower(rawSQL)
 	idx := strings.Index(lower, prefix)
 	if idx < 0 {
 		return "", fmt.Errorf("sqlite: unexpected %s syntax: %q", strings.ToUpper(prefix), rawSQL)

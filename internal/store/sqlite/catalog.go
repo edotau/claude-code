@@ -29,6 +29,7 @@ type tableInfo struct {
 	ColumnDefs    map[string]string
 	ForeignKeys   []fkInfo
 	Checks        []string
+	Deferrables   []string
 	UniqueSets    []string
 	WithoutRowID  bool
 	Strict        bool
@@ -219,6 +220,7 @@ func inspectTable(ctx context.Context, db *sql.DB, obj objectInfo) (tableInfo, e
 		ColumnDefs:    colDefs,
 		ForeignKeys:   fks,
 		Checks:        extractChecks(obj.RawSQL),
+		Deferrables:   extractDeferrables(obj.RawSQL),
 		UniqueSets:    uniques,
 		WithoutRowID:  strings.Contains(norm, "without rowid"),
 		Strict:        strings.HasSuffix(norm, " strict") || strings.Contains(norm, " strict,"),
@@ -426,15 +428,14 @@ func stripIfNotExists(out string) string {
 }
 
 func extractChecks(rawSQL string) []string {
-	lower := strings.ToLower(rawSQL)
+	lower := asciiLower(rawSQL)
 	var out []string
-	inQuote := false
+	var q byte
 	for i := 0; i < len(rawSQL); i++ {
-		if rawSQL[i] == '\'' {
-			inQuote = !inQuote
+		if q = stepQuote(rawSQL[i], q); q != 0 {
 			continue
 		}
-		if inQuote || !strings.HasPrefix(lower[i:], "check") {
+		if !strings.HasPrefix(lower[i:], "check") {
 			continue
 		}
 		if (i > 0 && isIdentChar(lower[i-1])) || (i+5 < len(lower) && isIdentChar(lower[i+5])) {
@@ -451,6 +452,69 @@ func extractChecks(rawSQL string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// extractDeferrables normalizes each REFERENCES clause's deferrability so per-FK changes trigger a rebuild.
+func extractDeferrables(rawSQL string) []string {
+	start := strings.IndexByte(rawSQL, '(')
+	if start < 0 {
+		return nil
+	}
+	end := matchParen(rawSQL, start)
+	if end <= start {
+		return nil
+	}
+	var out []string
+	for _, clause := range splitTopLevel(rawSQL[start+1 : end]) {
+		if ref := extractRefClause(clause); ref != "" {
+			out = append(out, ref)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func extractRefClause(clause string) string {
+	lower := asciiLower(clause)
+	var q byte
+	for i := 0; i < len(clause); i++ {
+		if q = stepQuote(clause[i], q); q != 0 {
+			continue
+		}
+		if !strings.HasPrefix(lower[i:], "references") {
+			continue
+		}
+		if (i > 0 && isIdentChar(lower[i-1])) || (i+10 < len(lower) && isIdentChar(lower[i+10])) {
+			continue
+		}
+		return normalizeSQL(clause[i:])
+	}
+	return ""
+}
+
+// asciiLower lowercases ASCII A-Z in place, preserving exact UTF-8 byte offsets.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
+// stepQuote tracks active single-quote, double-quote, or backtick SQL delimiter state (0 when unquoted).
+func stepQuote(c, q byte) byte {
+	if q == 0 {
+		if c == '\'' || c == '"' || c == '`' {
+			return c
+		}
+		return 0
+	}
+	if c == q {
+		return 0
+	}
+	return q
 }
 
 func extractColumnDefs(rawSQL string) map[string]string {
@@ -480,27 +544,20 @@ func extractColumnDefs(rawSQL string) map[string]string {
 func splitTopLevel(body string) []string {
 	var parts []string
 	depth, start := 0, 0
-	inSingle, inDouble := false, false
+	var q byte
 	for i := 0; i < len(body); i++ {
+		if q = stepQuote(body[i], q); q != 0 {
+			continue
+		}
 		switch body[i] {
-		case '\'':
-			if !inDouble {
-				inSingle = !inSingle
-			}
-		case '"':
-			if !inSingle {
-				inDouble = !inDouble
-			}
 		case '(':
-			if !inSingle && !inDouble {
-				depth++
-			}
+			depth++
 		case ')':
-			if !inSingle && !inDouble && depth > 0 {
+			if depth > 0 {
 				depth--
 			}
 		case ',':
-			if !inSingle && !inDouble && depth == 0 {
+			if depth == 0 {
 				parts = append(parts, body[start:i])
 				start = i + 1
 			}
@@ -511,27 +568,18 @@ func splitTopLevel(body string) []string {
 
 func matchParen(s string, open int) int {
 	depth := 0
-	inSingle, inDouble := false, false
+	var q byte
 	for i := open; i < len(s); i++ {
+		if q = stepQuote(s[i], q); q != 0 {
+			continue
+		}
 		switch s[i] {
-		case '\'':
-			if !inDouble {
-				inSingle = !inSingle
-			}
-		case '"':
-			if !inSingle {
-				inDouble = !inDouble
-			}
 		case '(':
-			if !inSingle && !inDouble {
-				depth++
-			}
+			depth++
 		case ')':
-			if !inSingle && !inDouble {
-				depth--
-				if depth == 0 {
-					return i
-				}
+			depth--
+			if depth == 0 {
+				return i
 			}
 		}
 	}
@@ -591,14 +639,13 @@ func isTableConstraint(head string) bool {
 
 // extractCollation reads an explicit COLLATE <name> clause from a single column definition outside quotes.
 func extractCollation(colDef string) string {
-	lower := strings.ToLower(colDef)
-	inQuote := false
+	lower := asciiLower(colDef)
+	var q byte
 	for i := 0; i < len(colDef); i++ {
-		if colDef[i] == '\'' {
-			inQuote = !inQuote
+		if q = stepQuote(colDef[i], q); q != 0 {
 			continue
 		}
-		if inQuote || !strings.HasPrefix(lower[i:], "collate") {
+		if !strings.HasPrefix(lower[i:], "collate") {
 			continue
 		}
 		if (i > 0 && isIdentChar(lower[i-1])) || (i+7 < len(lower) && isIdentChar(lower[i+7])) {
