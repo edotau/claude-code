@@ -209,3 +209,37 @@ func assertPacked(t *testing.T, shards []diff.DiffShard, want []diff.FileDiff, c
 		t.Fatal("packing reordered, dropped, duplicated or changed files")
 	}
 }
+
+func TestLoopOrchestratorStateChainingAndAsync(t *testing.T) {
+	fCrit := subagents.Finding{ID: "f1", Severity: status.SeverityCritical, File: "a.go", Line: 1, Claim: "nil crash"}
+	fHigh := subagents.Finding{ID: "f2", Severity: status.SeverityHigh, File: "a.go", Line: 2, Claim: "wrong error"}
+	fMed1 := subagents.Finding{ID: "f3", Severity: status.SeverityMedium, File: "a.go", Line: 3, Claim: "long func"}
+	fMed2 := subagents.Finding{ID: "f4", Severity: status.SeverityMedium, File: "a.go", Line: 4, Claim: "long comment"}
+	blocking, async := SplitBlockingFindings([]subagents.Finding{fCrit, fHigh, fMed1, fMed2}, status.SeverityMedium)
+	if len(blocking) != 2 || len(async) != 2 {
+		t.Fatalf("SplitBlockingFindings = (%d blocking, %d async); want (2, 2)", len(blocking), len(async))
+	}
+
+	dir := t.TempDir()
+	orch := NewLoopOrchestrator("review-fixer", 3, dir, func(_ context.Context, st LoopState) (LoopState, error) {
+		st.Resolved = append(st.Resolved, string(st.Open[0].ID))
+		st.Open = st.Open[1:]
+		st.LoopCompleted = len(st.Open) == 0
+		return st, nil
+	})
+	res := <-orch.StartAsync(t.Context(), LoopState{PatchID: "patch-chain", Lane: "review-fixes", Open: async})
+	if res.Err != nil || !res.State.LoopCompleted || res.State.Iteration != 2 || len(res.State.Resolved) != 2 {
+		t.Fatalf("StartAsync chained = (%+v, %v); want completed at iter 2", res.State, res.Err)
+	}
+	if loaded, ok, err := ReadLoopState(dir, "patch-chain"); err != nil || !ok || !loaded.LoopCompleted {
+		t.Fatalf("ReadLoopState = (%+v, ok=%v, err=%v)", loaded, ok, err)
+	}
+
+	capped := NewLoopOrchestrator("review-fixer", 2, dir, func(_ context.Context, st LoopState) (LoopState, error) {
+		return st, nil
+	})
+	out, err := capped.Dispatch(t.Context(), LoopState{PatchID: "patch-cap", Lane: "review-fixes", Open: []subagents.Finding{fMed1}})
+	if err != nil || !out.LoopCompleted || len(out.Open) != 0 || len(out.Deferred) != 1 {
+		t.Fatalf("capped Dispatch = (%+v, %v); want deferred non-blocking item", out, err)
+	}
+}

@@ -38,11 +38,15 @@ type TriageIn struct {
 }
 
 type TriageOut struct {
-	Verdict   string              `json:"verdict"`
-	Findings  []subagents.Finding `json:"findings"`
-	OpenCount int                 `json:"open_count"`
-	Stop      string              `json:"stop"`
-	Converged bool                `json:"converged"`
+	Verdict       string              `json:"verdict"`
+	Findings      []subagents.Finding `json:"findings"`
+	OpenCount     int                 `json:"open_count"`
+	BlockingCount int                 `json:"blocking_count"`
+	AsyncCount    int                 `json:"async_count"`
+	Unblocked     bool                `json:"unblocked"`
+	LoopCompleted bool                `json:"loop_completed"`
+	Stop          string              `json:"stop"`
+	Converged     bool                `json:"converged"`
 }
 
 type StampIn struct {
@@ -57,13 +61,17 @@ type StampOut struct {
 }
 
 type RunOut struct {
-	ID        string              `json:"id"`
-	PatchID   string              `json:"patch_id"`
-	Verdict   string              `json:"verdict"`
-	OpenCount int                 `json:"open_count"`
-	Converged bool                `json:"converged"`
-	Findings  []subagents.Finding `json:"findings"`
-	Review    subagents.Review    `json:"review"`
+	ID            string              `json:"id"`
+	PatchID       string              `json:"patch_id"`
+	Verdict       string              `json:"verdict"`
+	OpenCount     int                 `json:"open_count"`
+	BlockingCount int                 `json:"blocking_count"`
+	AsyncCount    int                 `json:"async_count"`
+	Unblocked     bool                `json:"unblocked"`
+	LoopCompleted bool                `json:"loop_completed"`
+	Converged     bool                `json:"converged"`
+	Findings      []subagents.Finding `json:"findings"`
+	Review        subagents.Review    `json:"review"`
 }
 
 // PreflightCache shares diff and static pre-pass results between review.scope and review.run for the same commit.
@@ -149,6 +157,29 @@ func SelectScopeReviewers(explicit []string, author string, want int) []string {
 
 func IsOpenFinding(f subagents.Finding) bool {
 	return f.Resolution == "" || f.Resolution == status.ResolutionOpen
+}
+
+// IsBlockingFinding reports CRITICAL and HIGH bug defects that must be fixed before sequential tasks proceed.
+func IsBlockingFinding(f subagents.Finding) bool {
+	if !IsOpenFinding(f) {
+		return false
+	}
+	return f.Severity == status.SeverityCritical || f.Severity == status.SeverityHigh
+}
+
+// SplitBlockingFindings partitions open findings at or above bar into blocking bugs vs non-blocking async items.
+func SplitBlockingFindings(findings []subagents.Finding, bar status.Severity) (blocking, async []subagents.Finding) {
+	for _, f := range findings {
+		if !IsOpenFinding(f) || (bar.IsValid() && !f.Severity.AtLeast(bar)) {
+			continue
+		}
+		if IsBlockingFinding(f) {
+			blocking = append(blocking, f)
+		} else {
+			async = append(async, f)
+		}
+	}
+	return blocking, async
 }
 
 func VerdictFromFindings(findings []subagents.Finding, bar status.Severity) (string, int) {

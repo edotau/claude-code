@@ -42,7 +42,7 @@ loop:
   max_iter: 3
   until:
     - "inputs.fix != true"
-    - "review.converged == true"
+    - "review.unblocked == true"
   unchanged: review.patch_id
 route:
   pool: auto
@@ -106,13 +106,14 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
    at pre-flight. Default `1` reviewer; auto-bumps to `2` on `auth/`, `vault/`, `redact/`, `proxy/`, `ssh/`, `remote/`.
 3. **Parallel `(reviewer x shard)` + strict JSON Schema:** fresh read-only context with `ReviewOutputSchema()`,
    reporting only concrete high-confidence defects.
-4. **Triage & batch fix:** `loop.Triage` merges duplicates (`+/-3` lines), filters by `--level`, and caps at
-   `--max-findings` (default `10`). Fix open findings in one batch, run `review settle`, then one `--final` check.
-5. **Single reused worktree + async rounds `2..3`:** additional review fixes (`2..N`, capped at 3 rounds) MUST reuse
-   ONE `Role: review` worktree (`review-fixes`, via `claude-code review fix` or `worktree create --role review --reuse`)
-   and dispatch asynchronously (`--background`) so other tasks and waves are never blocked. Never create numbered
-   `review-fixes-2..N` lanes; past round 3 only `CRITICAL` and concrete bugs block while remaining items go to
-   `memory/techdebt/`.
+4. **Two-tier gate (`blocking` vs `async`):** `loop.Triage` merges duplicates (`+/-3` lines), filters by `--level`,
+   and splits open findings into `blocking_count` (`CRITICAL` + `HIGH` bugs) vs `async_count` (remaining `MEDIUM`/`LOW`
+   items). Foreground blocks **only** while `blocking_count > 0`.
+5. **Async state-chaining loop (`2..3`):** once `blocking_count == 0` (`review.unblocked == true`), sequential tasks
+   proceed immediately. Any remaining `async_count > 0` hands off to `review.async_loop` (`loop.LoopOrchestrator`),
+   running ONE agent in ONE reused `Role: review` worktree (`review-fixes`, never `review-fixes-2..N`), chaining
+   `LoopState` until `loop_completed == true` or `max_iterations = 3` (deferring remaining non-blocking items to
+   `memory/techdebt/`).
 
 ### Resolving findings
 
@@ -166,17 +167,21 @@ output:
   patch_id: string
   verdict: string
   open_count: int
+  blocking_count: int
+  async_count: int
+  unblocked: bool
   converged: bool
+  loop_completed: bool
 ```
 
-### Step fix-pass: Fix open findings in one batch
+### Step fix-blocking: Fix CRITICAL and concrete bug findings synchronously
 
 ```yaml
-key: fix-pass
+key: fix-blocking
 kind: agent
 performer: worker
 needs: [scope, review]
-when: inputs.fix == true && review.open_count > 0
+when: inputs.fix == true && review.blocking_count > 0
 input_from:
   files: scope.files
 owns: ["**"]
@@ -185,6 +190,29 @@ output:
   contested: "[]string"
   unfixed: "[]string"
 check: [schema, cites, owns, command]
+```
+
+### Step async-loop: Hand off non-blocking findings to detached single-worktree loop
+
+```yaml
+key: async-loop
+kind: builtin
+use: review.async_loop
+needs: [scope, review]
+when: inputs.fix == true && review.blocking_count == 0 && review.async_count > 0
+input_from:
+  patch_id: review.patch_id
+  base: scope.base
+  head: scope.head
+output:
+  started: bool
+  lane: string
+  worktree_dir: string
+  reused: bool
+  pid: int
+  state_file: string
+  async_count: int
+  loop_completed: bool
 ```
 
 ### Step stamp: Write content-addressed review ref

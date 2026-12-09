@@ -37,7 +37,7 @@ func NewReviewVerb() verb.Verb {
 var reviewValueFlags = []string{
 	"base", "head", "author-family", "rounds", "bar", "level", "max-findings",
 	"reviewers", "families", "focus", "repo", "format", "shard-bytes",
-	"resolution", "cite", "reason", "lane", "fix-lane", "pool",
+	"resolution", "cite", "reason", "lane", "fix-lane", "pool", "max-iter",
 }
 
 func reviewSpec() verb.Spec {
@@ -232,7 +232,10 @@ func runReviewLoop(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	code = finishReviewOutput(streams, a.format, review)
 	if code != verb.ExitOK && a.asyncFix {
-		return autoDispatchAsyncReviewFix(ctx, a, review, streams)
+		out := buildReviewRunOut(review)
+		if out.BlockingCount == 0 && out.AsyncCount > 0 {
+			return autoDispatchAsyncReviewFix(ctx, a, review, streams)
+		}
 	}
 	return code
 }
@@ -507,6 +510,9 @@ func registerReviewBuiltins(reg *workflow.Registry, gb GraphBackend) {
 		func(ctx context.Context, in reviewRunIn) (loop.RunOut, error) {
 			return runReviewRunBuiltin(ctx, in, gb, cache)
 		})
+	workflow.RegisterTyped(reg, "review.async_loop",
+		"spawn detached single-agent review-fix loop in one reused worktree without blocking sequential tasks",
+		runReviewAsyncLoopBuiltin)
 }
 
 func runReviewScopeBuiltin(
@@ -573,13 +579,18 @@ func runReviewTriageBuiltin(_ context.Context, in loop.TriageIn) (loop.TriageOut
 	}
 	triaged := verb.NonNilSlice(loop.Triage(in.Findings, bar, maxF))
 	verdict, open := loop.VerdictFromFindings(triaged, bar)
+	blocking, async := loop.SplitBlockingFindings(triaged, bar)
 	stop := "clean"
-	if open > 0 {
+	if len(blocking) > 0 {
 		stop = "handover"
+	} else if len(async) > 0 {
+		stop = "async_loop"
 	}
 	return loop.TriageOut{
-		Verdict: verdict, Findings: triaged, OpenCount: open, Stop: stop,
-		Converged: verdict == string(status.ReviewShip) && open == 0,
+		Verdict: verdict, Findings: triaged, OpenCount: open,
+		BlockingCount: len(blocking), AsyncCount: len(async),
+		Unblocked: len(blocking) == 0, LoopCompleted: open == 0,
+		Stop: stop, Converged: verdict == string(status.ReviewShip) && open == 0,
 	}, nil
 }
 
@@ -648,11 +659,12 @@ func buildReviewRunOut(review subagents.Review) loop.RunOut {
 		out.PatchID = last.ReviewedPatchID
 		out.Verdict = string(last.Verdict)
 		out.Findings = verb.NonNilSlice(last.Findings)
-		for _, f := range last.Findings {
-			if loop.IsOpenFinding(f) && f.Severity.AtLeast(review.Bar) {
-				out.OpenCount++
-			}
-		}
+		blocking, async := loop.SplitBlockingFindings(last.Findings, review.Bar)
+		out.BlockingCount = len(blocking)
+		out.AsyncCount = len(async)
+		out.OpenCount = out.BlockingCount + out.AsyncCount
+		out.Unblocked = out.BlockingCount == 0
+		out.LoopCompleted = out.OpenCount == 0
 		out.Converged = out.Verdict == string(status.ReviewShip) && out.OpenCount == 0
 	}
 	return out
