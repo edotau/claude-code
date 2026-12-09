@@ -83,18 +83,30 @@ func SchemaStamp(ddl string) int {
 	return int(stampFlag | (binary.BigEndian.Uint32(sum[:4]) & 0x3fffffff))
 }
 
-// MatchesSchema reports whether a read-only database handle satisfies ddl without mutating the database.
-func MatchesSchema(ctx context.Context, db *sql.DB, ddl string) bool {
+// Matches reports whether a read-only database handle satisfies s.DDL, checking index.json's catalog hash first.
+func Matches(ctx context.Context, db *sql.DB, s Schema) bool {
 	ver, err := UserVersion(ctx, db)
 	if err != nil {
 		return false
 	}
-	if ver == SchemaStamp(ddl) {
-		return true
+	if ver == SchemaStamp(s.DDL) {
+		if storeDir := resolveStoreMigrationsDir(s); storeDir != "" && fastPathSynced(ctx, db, storeDir, SchemaHash(s.DDL)) {
+			return true
+		}
+		return catalogMatches(ctx, db, s.DDL)
 	}
 	if ver <= 0 || ver >= legacyVersionCap {
 		return false
 	}
+	return catalogMatches(ctx, db, s.DDL)
+}
+
+// MatchesSchema reports whether a read-only database handle satisfies ddl without mutating the database.
+func MatchesSchema(ctx context.Context, db *sql.DB, ddl string) bool {
+	return Matches(ctx, db, Schema{DDL: ddl})
+}
+
+func catalogMatches(ctx context.Context, db *sql.DB, ddl string) bool {
 	target, err := loadTargetCatalog(ctx, ddl)
 	if err != nil {
 		return false

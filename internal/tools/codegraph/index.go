@@ -88,7 +88,7 @@ func OpenReadOnly(ctx context.Context, root, stateDir string) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !sqlite.MatchesSchema(ctx, db, graphSchema) {
+	if !sqlite.Matches(ctx, db, sqlite.Schema{Name: "codegraph", DDL: graphSchema, DBPath: dbPath}) {
 		_ = db.Close()
 		return openEmptyReadOnly(ctx, canonical)
 	}
@@ -212,7 +212,7 @@ func dbRoot(ctx context.Context, path string) (string, bool) {
 		return "", false
 	}
 	defer func() { _ = db.Close() }()
-	if !sqlite.MatchesSchema(ctx, db, graphSchema) {
+	if !sqlite.Matches(ctx, db, sqlite.Schema{Name: "codegraph", DDL: graphSchema, DBPath: path}) {
 		return "", false
 	}
 	var root string

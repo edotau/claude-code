@@ -86,7 +86,7 @@ func OpenReadOnly(ctx context.Context, dbPath string, manifest Manifest) (*Index
 		return nil, err
 	}
 	idx := &Index{db: db, manifest: m}
-	if !sqlite.MatchesSchema(ctx, db, instructionDDL) {
+	if !sqlite.Matches(ctx, db, sqlite.Schema{Name: "instruction", DDL: instructionDDL, DBPath: dbPath}) {
 		err = fmt.Errorf("instruction: database schema drift; run claude-code index build")
 	}
 	if err == nil {

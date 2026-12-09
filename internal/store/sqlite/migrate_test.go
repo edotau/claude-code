@@ -137,3 +137,28 @@ func TestReconcileRejectsInvalidSchema(t *testing.T) {
 		t.Fatal("invalid DDL succeeded; want error")
 	}
 }
+
+func TestDoubleQuotedLiteralCaseAndReadOnlyOutOfBandDrift(t *testing.T) {
+	upper := `CREATE TABLE t (id INTEGER PRIMARY KEY); CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT "Foo"; END;`
+	lower := `CREATE TABLE t (id INTEGER PRIMARY KEY); CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT "foo"; END;`
+	if sqlite.SchemaHash(upper) == sqlite.SchemaHash(lower) {
+		t.Fatal("SchemaHash folded double-quoted literal case; want distinct hashes")
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state", "notes", "notes.db")
+	db := openReconciled(t, path, notesWidenedCheckDDL)
+	wideSchema := sqlite.Schema{Name: "notes", DDL: notesWidenedCheckDDL, DBPath: path}
+	if !sqlite.Matches(t.Context(), db, wideSchema) {
+		t.Fatal("Matches = false immediately after reconcile")
+	}
+	if _, err := db.ExecContext(t.Context(), "DROP INDEX idx_notes_kind"); err != nil {
+		t.Fatalf("out-of-band DROP INDEX: %v", err)
+	}
+	if sqlite.Matches(t.Context(), db, wideSchema) {
+		t.Fatal("Matches = true after out-of-band DDL; want false")
+	}
+	if sqlite.MatchesSchema(t.Context(), db, notesWidenedCheckDDL) {
+		t.Fatal("MatchesSchema = true after out-of-band DDL; want false")
+	}
+}
