@@ -90,6 +90,8 @@ claude-code review run --format stream                                          
 claude-code review run --no-llm --format stream                                           # static-only (~50ms, $0)
 claude-code review run --level HIGH+ --max-findings 8 --reviewers 2 --focus bugs,security # targeted deep pass
 claude-code review settle <patch-id> <finding-id> --resolution fix --reason "<why>"       # settle open finding
+claude-code review fix [<patch-id>] [--lane review-fixes]                                 # async fix in 1 reused lane
+claude-code review run --async-fix --format stream                                        # review + non-blocking fix
 claude-code workflow run evaluate-code --var fix=true --format tree                       # doc loop (up to 3 rounds)
 claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count == 0' --var fix=true # override doc loop
 ```
@@ -106,6 +108,11 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
    reporting only concrete high-confidence defects.
 4. **Triage & batch fix:** `loop.Triage` merges duplicates (`+/-3` lines), filters by `--level`, and caps at
    `--max-findings` (default `10`). Fix open findings in one batch, run `review settle`, then one `--final` check.
+5. **Single reused worktree + async rounds `2..3`:** additional review fixes (`2..N`, capped at 3 rounds) MUST reuse
+   ONE `Role: review` worktree (`review-fixes`, via `claude-code review fix` or `worktree create --role review --reuse`)
+   and dispatch asynchronously (`--background`) so other tasks and waves are never blocked. Never create numbered
+   `review-fixes-2..N` lanes; past round 3 only `CRITICAL` and concrete bugs block while remaining items go to
+   `memory/techdebt/`.
 
 ### Resolving findings
 

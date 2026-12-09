@@ -13,9 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/graph"
-	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/flow/lane/gate"
-	"github.com/edotau/claude-code/internal/flow/lane/manager"
 	"github.com/edotau/claude-code/internal/flow/lane/refs"
 	"github.com/edotau/claude-code/internal/flow/lane/sweep"
 	"github.com/edotau/claude-code/internal/flow/lane/train"
@@ -354,6 +352,8 @@ type laneCreateIn struct {
 	Lane    string   `json:"lane"`
 	Base    string   `json:"base"`
 	Root    string   `json:"root"`
+	Role    string   `json:"role"`
+	Reuse   bool     `json:"reuse"`
 	Parents []string `json:"parents"`
 }
 
@@ -362,6 +362,7 @@ type laneCreateOut struct {
 	Branch      string `json:"branch"`
 	Target      string `json:"target"`
 	ParentRef   string `json:"parent_ref"`
+	Reused      bool   `json:"reused,omitempty"`
 }
 
 type laneGateIn struct {
@@ -381,6 +382,7 @@ type laneTrainIn struct {
 	Lane    string `json:"lane"`
 	Target  string `json:"target"`
 	GateCmd string `json:"gate_cmd"`
+	Clean   bool   `json:"clean"`
 }
 
 type laneTrainOut struct {
@@ -412,16 +414,12 @@ func registerLaneBuiltins(reg *workflow.Registry) {
 			if strings.TrimSpace(in.Lane) == "" {
 				return laneCreateOut{}, errors.New("lane.create requires lane name")
 			}
-			opts := manager.CreateOpts{Repo: repo, Slug: ids.LaneName(in.Lane), Base: in.Base, Root: in.Root}
-			for _, p := range in.Parents {
-				opts.Parents = append(opts.Parents, ids.LaneName(p))
-			}
-			lane, err := manager.Create(ctx, opts)
+			lane, reused, err := createOrReuseLane(ctx, repo, in.Lane, in.Base, in.Root, in.Role, in.Reuse, in.Parents)
 			if err != nil {
 				return laneCreateOut{}, err
 			}
-			out := laneCreateOut{WorktreeDir: lane.Path, Branch: lane.Branch, Target: lane.Target}
-			if len(opts.Parents) > 0 {
+			out := laneCreateOut{WorktreeDir: lane.Path, Branch: lane.Branch, Target: lane.Target, Reused: reused}
+			if len(in.Parents) > 0 {
 				out.ParentRef = refs.ParentRef(lane.Name)
 			}
 			return out, nil
@@ -459,6 +457,9 @@ func registerLaneTrainAndSweep(reg *workflow.Registry) {
 			res, err := train.Run(ctx, train.Options{Repo: repo, Target: target, Gate: in.GateCmd})
 			if err != nil {
 				return laneTrainOut{}, err
+			}
+			if in.Clean {
+				cleanLandedLanes(ctx, repo, res.Landed, nil)
 			}
 			return buildTrainOut(res, in.Lane), nil
 		})

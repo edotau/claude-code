@@ -127,8 +127,10 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
   to a still-running owner; a cut-off leaf's work is continued from its files, not re-sent unchanged.
 - **Check every return yourself:** record fields, the diff within owned paths, and one claim re-run
   ([prompts.md](references/prompts.md) → Checking a return). Findings go straight back to fixing.
-- **Review and land:** `claude-code review run --base <b> --head <h> --author-family <f>` on the lane diff, then the
-  lane landing in `docs/reference/workflow.md`; tick the plan task with its commit.
+- **Review and land:** `claude-code review run --base <b> --head <h> --author-family <f>` on the lane diff, then land
+  (`worktree land --clean`) and tick the plan task. Additional review-fix rounds (`2..3`) run asynchronously via
+  `claude-code review fix` / `--async-fix` in ONE reused `review-fixes` worktree so ready tasks are never blocked;
+  past round 3 only `CRITICAL` and concrete bugs block while remaining items go to `memory/techdebt/`.
 
 ## Shared tree
 

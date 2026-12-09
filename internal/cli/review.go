@@ -37,7 +37,7 @@ func NewReviewVerb() verb.Verb {
 var reviewValueFlags = []string{
 	"base", "head", "author-family", "rounds", "bar", "level", "max-findings",
 	"reviewers", "families", "focus", "repo", "format", "shard-bytes",
-	"resolution", "cite", "reason",
+	"resolution", "cite", "reason", "lane", "fix-lane", "pool",
 }
 
 func reviewSpec() verb.Spec {
@@ -48,6 +48,7 @@ func reviewSpec() verb.Spec {
 			{Name: "diff", Group: "INPUT", Summary: "list the committed file diffs, patch id and reviewer shards", Run: runReviewDiff},
 			{Name: "simplify", Group: "INPUT", Summary: "report size, nesting, comment and Markdown findings on files", Run: runReviewSimplify},
 			{Name: "run", Group: "REVIEW", Summary: "static pre-pass plus other-family reviewers; prints the ledger", Run: runReviewLoop, Alias: "loop"},
+			{Name: "fix", Group: "REVIEW", Summary: "reuse one review-fix worktree and dispatch async fixes (3-round cap)", Run: runReviewFix},
 			{Name: "settle", Group: "REVIEW", Summary: "record a resolution for one open finding in the review ledger", Run: runReviewSettle},
 		},
 	}
@@ -179,6 +180,9 @@ type reviewLoopArgs struct {
 	familiesCSV string
 	focusCSV    string
 	format      string
+	asyncFix    bool
+	fixLane     string
+	pool        string
 }
 
 func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
@@ -196,6 +200,9 @@ func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
 	fs.StringVar(&a.focusCSV, "focus", "", "comma-separated lenses (correctness,bugs,security,perf,simplify,robustness)")
 	fs.BoolVar(&a.cfg.NoLLM, "no-llm", false, "run pure-Go static pre-pass only without LLM reviewers")
 	fs.BoolVar(&a.cfg.FinalPhase, "final", false, "run the one final verification round")
+	fs.BoolVar(&a.asyncFix, "async-fix", false, "dispatch background fixes in one reused review-fix worktree if open findings remain")
+	fs.StringVar(&a.fixLane, "fix-lane", defaultReviewFixLane, "single worktree lane reused across review fix rounds 2..3")
+	fs.StringVar(&a.pool, "pool", "", "routing pool for --async-fix dispatch")
 	fs.StringVar(&a.cfg.Repo, "repo", "", "repository (default: the current checkout)")
 	fs.StringVar(&a.format, "format", "text", "output format (text|tree|json|stream)")
 	return fs
@@ -223,7 +230,11 @@ func runReviewLoop(ctx context.Context, args []string, streams verb.IO) int {
 	if err != nil {
 		return verb.FailRuntime(streams, "review", err)
 	}
-	return finishReviewOutput(streams, a.format, review)
+	code = finishReviewOutput(streams, a.format, review)
+	if code != verb.ExitOK && a.asyncFix {
+		return autoDispatchAsyncReviewFix(ctx, a, review, streams)
+	}
+	return code
 }
 
 func finishReviewOutput(streams verb.IO, format string, review subagents.Review) int {

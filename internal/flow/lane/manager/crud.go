@@ -30,6 +30,7 @@ type CreateOpts struct {
 	Target  string             // branch the lane lands on; defaults to the repository's current branch
 	Root    string             // defaults to ~/worktrees/<repo>
 	Seed    bool               // copy-on-write untracked caches from Repo into the new worktree
+	Reuse   bool               // reuse an existing matching worktree lane (auto-enabled for review-fix lanes)
 	Session string             // owning session slug, recorded as metadata only
 	Role    subagents.LaneRole // defaults to work
 	Owns    []string           // declared ownership globs
@@ -40,8 +41,16 @@ type CreateOpts struct {
 // MetaRef holds the lane's JSON subagents.Lane record; git refs replace any lane.json or Markdown ledger.
 func MetaRef(lane ids.LaneName) string { return refs.LanesPrefix + string(lane) + "/meta" }
 
-// Create adds a linked worktree on a new branch, optionally seeds it and records its metadata ref.
+// Create adds a linked worktree on a new branch, or reuses the single active review-fix lane when requested.
 func Create(ctx context.Context, opts CreateOpts) (subagents.Lane, error) {
+	if shouldReuse(opts) {
+		lane, _, err := Ensure(ctx, opts)
+		return lane, err
+	}
+	return createNew(ctx, opts)
+}
+
+func createNew(ctx context.Context, opts CreateOpts) (subagents.Lane, error) {
 	lane, err := plan(ctx, opts)
 	if err != nil {
 		return lane, err
@@ -73,7 +82,11 @@ func plan(ctx context.Context, opts CreateOpts) (subagents.Lane, error) {
 		return lane, fmt.Errorf("create lane: invalid lane name %q", opts.Slug)
 	}
 	if lane.Role == "" {
-		lane.Role = subagents.LaneWork
+		if IsReviewFixSlug(string(opts.Slug)) {
+			lane.Role = subagents.LaneReview
+		} else {
+			lane.Role = subagents.LaneWork
+		}
 	}
 	if !lane.Role.IsValid() {
 		return lane, fmt.Errorf("create lane %s: invalid role %q", opts.Slug, opts.Role)

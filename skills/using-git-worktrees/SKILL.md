@@ -54,18 +54,12 @@ retry.
 
 ## Workflow
 
-### 1. Create
+### 1. Create (or reuse review-fix lane)
 
-`manager.Create` does four things:
-
-- Adds the worktree on a new branch at `Base`. `Base` defaults to the tip of `Target`, which defaults to the current
-  branch.
-- Refuses if the path already exists.
-- With `Seed` set, copies untracked caches into the new tree.
-- Writes the parent ref (when `Parents` is set) and the meta ref.
-
-If any step fails, Create removes the worktree and branch again. To create a lane by hand, run
-`git worktree add -b <lane> ~/worktrees/<repo>/<lane> <base>`.
+`manager.Create` / `Ensure` adds the worktree on a new branch at `Base` (default `Target`), optionally seeds caches,
+and writes parent/meta refs (rolling back on error). Passing `--role review`, `--reuse`, or any `*review-fix*` slug
+reuses the single active review-fix worktree across rounds `2..3` (fast-forwarding it to `Target` when clean and
+merged) instead of spawning numbered `review-fixes-2..N` lanes.
 
 ### 2. Seed caches
 
@@ -120,15 +114,10 @@ git worktree list --porcelain -z
 
 ### 8. Clean
 
-- `manager.Remove` deletes the lane's worktree, branch, parent ref and meta ref. Without `force`, it refuses an
-  unmerged branch before deleting anything, and git keeps a dirty tree.
-- `sweep.Sweep` removes only worktrees whose owner is explicitly recorded (PID plus start token) and dead, and that
-  are merged into the target or explicitly abandoned.
-- Sweep never removes the primary, bare, locked, unknown-owner, foreign-host or live-owner worktrees. It skips dirty
-  trees too, unless `Force` is set.
-- `Force` never overrides a live owner. Discarding dirty work needs the owner's authorization
-  (`rules/principles.md`).
-- Run `DryRun` first and read each `Skipped` reason.
+- Pass `claude-code worktree land --clean <lane>` to remove landed lanes immediately. `manager.Remove` deletes the
+  worktree, branch, and refs (refusing unmerged/dirty trees unless `--force`).
+- `sweep.Sweep` removes only merged or abandoned worktrees whose recorded owner (`PID` + start) is dead; it skips
+  primary, bare, locked, unknown-owner, foreign-host, live-owner, and dirty trees. Run `--dry-run` first.
 
 ## Verify
 

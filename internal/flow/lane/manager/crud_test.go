@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/flow/lane/gitx"
 	"github.com/edotau/claude-code/internal/flow/lane/manager"
 )
 
@@ -84,6 +87,45 @@ func TestLaneCreateCommitEnqueueRemove(t *testing.T) {
 		t.Fatal("unforced Remove deleted unmerged lane")
 	}
 	if err := manager.Remove(ctx, repo, "demo", true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviewFixSingleWorktreeReuse(t *testing.T) {
+	root, repo := initManagerRepo(t)
+	ctx, wtRoot := t.Context(), filepath.Join(root, "wt")
+	first, err := manager.Create(ctx, manager.CreateOpts{Repo: repo, Slug: "w10-review-fixes", Target: "main", Root: wtRoot})
+	if err != nil || first.Role != subagents.LaneReview {
+		t.Fatalf("Create first = (%+v, %v); want role %q", first, err, subagents.LaneReview)
+	}
+	for _, slug := range []string{"w11-review-fixes-2", "w12-review-fixes-3"} {
+		next, err := manager.Create(ctx, manager.CreateOpts{Repo: repo, Slug: ids.LaneName(slug), Target: "main", Root: wtRoot})
+		if err != nil || next.Name != first.Name || next.Path != first.Path {
+			t.Fatalf("Create(%s) = (%+v, %v); want reused (%s, %s)", slug, next, err, first.Name, first.Path)
+		}
+	}
+	if states, err := manager.Inspect(ctx, repo); err != nil || len(states) != 1 {
+		t.Fatalf("Inspect = %d lanes (%v); want 1 reused review-fix lane", len(states), err)
+	}
+	cmd := exec.CommandContext(ctx, "git", "commit", "--quiet", "--allow-empty", "-m", "advance main")
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("advance main: %v\n%s", err, out)
+	}
+	reusedLane, reused, err := manager.Ensure(ctx, manager.CreateOpts{
+		Repo: repo, Slug: "w13-review-fixes-4", Target: "main", Root: wtRoot,
+	})
+	if err != nil || !reused || reusedLane.Name != first.Name {
+		t.Fatalf("Ensure = (%+v, reused=%v, err=%v); want reused %s", reusedLane, reused, err, first.Name)
+	}
+	mainHead, err := gitx.RevParse(ctx, repo, "refs/heads/main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if laneHead, err := gitx.RevParse(ctx, reusedLane.Path, "HEAD"); err != nil || laneHead != mainHead {
+		t.Fatalf("reused lane HEAD = %s (%v); want fast-forwarded main %s", laneHead, err, mainHead)
+	}
+	if err := manager.Remove(ctx, repo, string(first.Name), false); err != nil {
 		t.Fatal(err)
 	}
 }

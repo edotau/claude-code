@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/flow/lane/gitx"
 	"github.com/edotau/claude-code/internal/flow/lane/manager"
 	"github.com/edotau/claude-code/internal/flow/lane/refs"
@@ -26,7 +27,7 @@ func NewWorktreeVerb() verb.Verb {
 	return verb.FromSpec("create, commit, land, and clean worktree lanes", worktreeSpec)
 }
 
-var worktreeValueFlags = []string{"format", "base", "parent", "root", "lane", "m", "author", "target", "gate-cmd"}
+var worktreeValueFlags = []string{"format", "base", "parent", "root", "lane", "role", "m", "author", "target", "gate-cmd"}
 
 func worktreeSpec() verb.Spec {
 	return verb.Spec{
@@ -82,29 +83,53 @@ func parseWorktree(fs *flag.FlagSet, args []string, streams verb.IO, n int, with
 	return parsed, -1
 }
 
+type worktreeCreateOut struct {
+	subagents.Lane
+	Reused bool `json:"reused,omitempty"`
+}
+
+func createOrReuseLane(
+	ctx context.Context, repo, slug, base, root, role string, reuse bool, parents []string,
+) (subagents.Lane, bool, error) {
+	opts := manager.CreateOpts{
+		Repo: repo, Slug: ids.LaneName(slug), Base: base, Root: root,
+		Role: subagents.LaneRole(strings.TrimSpace(role)), Reuse: reuse,
+	}
+	for _, parent := range parents {
+		opts.Parents = append(opts.Parents, ids.LaneName(parent))
+	}
+	if opts.Reuse || opts.Role == subagents.LaneReview || manager.IsReviewFixSlug(slug) {
+		return manager.Ensure(ctx, opts)
+	}
+	lane, err := manager.Create(ctx, opts)
+	return lane, false, err
+}
+
 func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree create", flag.ContinueOnError)
 	base := fs.String("base", "", "revision the lane branch starts at (default: the current branch)")
 	root := fs.String("root", "", "directory holding lane worktrees (default: ~/worktrees/<repo>)")
+	role := fs.String("role", "", "lane role (work|collector|review; review-fix slugs default to review)")
+	reuse := fs.Bool("reuse", false, "reuse an existing open lane and fast-forward it when clean and merged")
 	var parents verb.MultiStringFlag
 	fs.Var(&parents, "parent", "lane this lane is stacked on (repeatable)")
 	parsed, code := parseWorktree(fs, args, streams, 1, true)
 	if code != -1 {
 		return code
 	}
-	opts := manager.CreateOpts{Repo: parsed.repo, Slug: ids.LaneName(parsed.pos[0]), Base: *base, Root: *root}
-	for _, parent := range parents {
-		opts.Parents = append(opts.Parents, ids.LaneName(parent))
-	}
-	lane, err := manager.Create(ctx, opts)
+	lane, reused, err := createOrReuseLane(ctx, parsed.repo, parsed.pos[0], *base, *root, *role, *reuse, parents)
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree create", err)
 	}
 	if parsed.format == "json" {
-		return verb.WriteJSONExit(streams, lane)
+		return verb.WriteJSONExit(streams, worktreeCreateOut{Lane: lane, Reused: reused})
 	}
-	fmt.Fprintf(streams.Out, "created lane %s\n  path:   %s\n  branch: %s\n  target: %s\n  base:   %s\n",
-		lane.Name, lane.Path, lane.Branch, lane.Target, lane.Base)
+	action := "created"
+	if reused {
+		action = "reused"
+	}
+	fmt.Fprintf(streams.Out, "%s lane %s\n  path:   %s\n  branch: %s\n  target: %s\n  base:   %s\n",
+		action, lane.Name, lane.Path, lane.Branch, lane.Target, lane.Base)
 	return verb.ExitOK
 }
 
@@ -239,6 +264,7 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree land", flag.ContinueOnError)
 	target := fs.String("target", "", "branch to land on (default: the lane's target, else main)")
 	gateCmd := fs.String("gate-cmd", "", "shell command replacing the go build and go vet gate")
+	clean := fs.Bool("clean", false, "remove landed lane worktrees and branches immediately")
 	parsed, code := parseWorktree(fs, args, streams, -1, true)
 	if code != -1 {
 		return code
@@ -258,6 +284,9 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 		opts.Target = entry.Ref.Target()
 	}
 	result, err := train.Run(ctx, opts)
+	if err == nil && *clean {
+		cleanLandedLanes(ctx, parsed.repo, result.Landed, &result.Warnings)
+	}
 	if parsed.format == "json" {
 		_ = verb.WriteJSON(streams.Out, result)
 	} else {
@@ -267,6 +296,14 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 		return verb.FailRuntime(streams, "worktree land", err)
 	}
 	return landExit(result, lane)
+}
+
+func cleanLandedLanes(ctx context.Context, repo string, landed []subagents.LandReceipt, warnings *[]string) {
+	for _, receipt := range landed {
+		if err := manager.Remove(ctx, repo, string(receipt.Lane), false); err != nil && warnings != nil {
+			*warnings = append(*warnings, fmt.Sprintf("clean %s: %v", receipt.Lane, err))
+		}
+	}
 }
 
 // landExit fails the command when the lane it was asked to land was ejected; other lanes' ejections only report.

@@ -15,10 +15,11 @@ type LaneRole string
 const (
 	LaneWork      LaneRole = "work"
 	LaneCollector LaneRole = "collector"
+	LaneReview    LaneRole = "review"
 )
 
 // IsValid reports a defined lane role.
-func (r LaneRole) IsValid() bool { return r == LaneWork || r == LaneCollector }
+func (r LaneRole) IsValid() bool { return r == LaneWork || r == LaneCollector || r == LaneReview }
 
 // Lane is worktree metadata; queue progress lives on LandItem, not Lane.Status.
 type Lane struct {
