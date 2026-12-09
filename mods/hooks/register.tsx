@@ -493,7 +493,13 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
       },
       dimToolOutputs: dimmer => {
         tools.dimmers.add(dimmer)
-        return { dispose: () => void tools.dimmers.delete(dimmer) }
+        return {
+          dispose: () => {
+            tools.dimmers.delete(dimmer)
+            tools.dimmedCalls.clear()
+            $.ui.invalidate('ui.render')
+          },
+        }
       },
       notify: text => $.ui.toast(text),
       setPicture: picture => setPicture($, tools.view, picture),
@@ -699,7 +705,9 @@ export const register: Register = on => {
 
   // Dim collapsed tool-output rows for calls matched by a mod's dimmer (e.g. Bash --help); ctrl+o and errors stay native.
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
-    if (e.props.isErrored || e.props.isExpanded || !tools.dimmedCalls.has(e.props.tool_use_id)) return next(e)
+    if (tools.dimmers.size === 0 || e.props.isErrored || e.props.isExpanded || !tools.dimmedCalls.has(e.props.tool_use_id)) {
+      return next(e)
+    }
     const lines = resultLinesOf(e.props.output)
     if (lines.length === 0) return next(e)
     const { Box, Text } = $.ui.resolve(e)

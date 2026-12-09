@@ -124,7 +124,7 @@ func inspectDir(extDir string, expected []ExtensionResult) ([]ExtensionHealth, e
 	}
 	rows := make([]ExtensionHealth, 0, len(expected))
 	for _, exp := range expected {
-		ident, ver := splitExtensionID(exp.ID)
+		ident, ver := resolveExtensionIdentity(exp.ID, exp.StageDir)
 		linkPath := filepath.Join(extDir, exp.ID)
 		rows = append(rows, ExtensionHealth{
 			ExtensionsDir:    extDir,
@@ -187,7 +187,29 @@ func linkMatches(linkPath, stageDir string) bool {
 	return err == nil
 }
 
+// resolveExtensionIdentity reads publisher.name and version from package.json first so prerelease tags survive.
+func resolveExtensionIdentity(id, stageDir string) (identifier, version string) {
+	if stageDir != "" {
+		if manifest, _, err := readExtensionManifest(filepath.Join(stageDir, "package.json")); err == nil {
+			pub, _ := manifest["publisher"].(string)
+			name, _ := manifest["name"].(string)
+			ver, _ := manifest["version"].(string)
+			if pub != "" && name != "" && ver != "" {
+				return pub + "." + name, ver
+			}
+		}
+	}
+	return splitExtensionID(id)
+}
+
 func splitExtensionID(id string) (identifier, version string) {
+	dot := strings.IndexByte(id, '.')
+	start := max(dot+1, 0)
+	for i := start; i < len(id)-1; i++ {
+		if id[i] == '-' && id[i+1] >= '0' && id[i+1] <= '9' {
+			return id[:i], id[i+1:]
+		}
+	}
 	idx := strings.LastIndex(id, "-")
 	if idx <= 0 || idx == len(id)-1 {
 		return id, ""
@@ -302,7 +324,7 @@ func syncExtensionsIndex(extDir string, expected []ExtensionResult) error {
 		if !linkMatches(linkPath, exp.StageDir) {
 			continue
 		}
-		ident, ver := splitExtensionID(exp.ID)
+		ident, ver := resolveExtensionIdentity(exp.ID, exp.StageDir)
 		if hasExtensionEntry(entries, ident, exp.ID, linkPath) {
 			continue
 		}
