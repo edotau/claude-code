@@ -96,7 +96,7 @@ func servedHealth(e reach.ReachEntry, login route.LoginID, served map[route.Logi
 		if m.Ready {
 			readyCount++
 		}
-		if !servedMatches(e.Provider, m.ID, e.Model) {
+		if !servedMatches(e.Provider, m.ID, e.Model) && m.Served != e.Model {
 			continue
 		}
 		if !m.Chat() {
@@ -127,7 +127,7 @@ func servedMatches(provider route.ProviderID, servedID, model route.ModelID) boo
 
 func hasReadyServed(provider route.ProviderID, listing []reach.ServedModel, model route.ModelID) bool {
 	for _, m := range listing {
-		if m.Ready && servedMatches(provider, m.ID, model) {
+		if m.Ready && (servedMatches(provider, m.ID, model) || m.Served == model) {
 			return true
 		}
 	}
@@ -239,7 +239,9 @@ func (p *planner) coordsInPool(
 	case route.PoolNative:
 		return slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderOpenAI, route.ProviderGoogle}, provider)
 	case route.PoolHybrid:
-		return slices.Contains([]route.AgentID{route.AgentOpencode, route.AgentCopilot}, agent)
+		okAgent := slices.Contains([]route.AgentID{route.AgentOpencode, route.AgentCopilot}, agent)
+		okProv := provider == "" || provider == route.ProviderDatabricks || provider == route.ProviderGitHub
+		return okAgent && okProv
 	case route.PoolClaude:
 		ok := slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderDatabricks}, provider)
 		return ok && p.modelFamily(provider, profile, model) == "claude"

@@ -92,6 +92,7 @@ func (p *planner) prepare() error {
 		if err := models.ValidatePlainModelID(string(p.ask.Model)); err != nil {
 			return err
 		}
+		p.ask.Model = p.canonical(p.ask.Model)
 	}
 	if !p.ask.Valid() {
 		return errors.New("routing request contains an invalid agent, provider, profile, runner, tier, effort or pool")
@@ -111,7 +112,6 @@ func (p *planner) prepare() error {
 	p.primary, p.pinned = p.primaryPin()
 	p.entries = p.poolEntries()
 	if p.ask.Model != "" {
-		p.ask.Model = p.canonical(p.ask.Model)
 		p.primary.Model = p.ask.Model
 		if err := p.validateRequestedModel(); err != nil {
 			return err
@@ -155,6 +155,10 @@ func (p *planner) primaryPin() (table.Pin, bool) {
 	}
 	if pinned && p.poolLocked() && !p.pinInPool(pin) {
 		pin, pinned = table.Pin{}, false
+	}
+	// An explicit --model change drops the pin's old runner so the new model's defaultRunner or open cell wins.
+	if pinned && p.ask.Model != "" && o.Runner == "" && p.ask.Model != p.canonical(pin.Model) {
+		pin.Runner = ""
 	}
 	pin = p.overlayPin(pin)
 	if d, ok := p.defaultRunner(pin.Agent, pin.Provider, pin.Model); ok {
