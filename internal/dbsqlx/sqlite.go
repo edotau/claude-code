@@ -47,16 +47,18 @@ CREATE TABLE IF NOT EXISTS chat_history (
 );
 CREATE INDEX IF NOT EXISTS idx_chat_history_session ON chat_history(session_id, id);`
 
-// SQLiteBackend implements memo.Backend and memo.SessionForker over internal/store/sqlite.
+// SQLiteBackend implements memo.Backend, memo.SessionForker, and memo.SchemaInitializer over internal/store/sqlite.
 type SQLiteBackend struct {
-	db  *sql.DB
-	cfg memo.BackendConfig
-	seq atomic.Uint64
+	db     *sql.DB
+	cfg    memo.BackendConfig
+	dbPath string
+	seq    atomic.Uint64
 }
 
 var (
-	_ memo.Backend       = (*SQLiteBackend)(nil)
-	_ memo.SessionForker = (*SQLiteBackend)(nil)
+	_ memo.Backend           = (*SQLiteBackend)(nil)
+	_ memo.SessionForker     = (*SQLiteBackend)(nil)
+	_ memo.SchemaInitializer = (*SQLiteBackend)(nil)
 )
 
 // NewSQLite opens a SQLite memo.Backend (":memory:" or "memory" opens an in-memory SQLite DB).
@@ -80,14 +82,26 @@ func NewSQLite(ctx context.Context, cfg memo.BackendConfig) (*SQLiteBackend, err
 	if err != nil {
 		return nil, fmt.Errorf("dbsqlx: open sqlite: %w", err)
 	}
-	if !cfg.ReadOnly {
-		s := sqlite.Schema{Name: "dbsqlx", DDL: sqliteSchema, DBPath: dbPath}
-		if err := sqlite.Reconcile(ctx, db, s); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("dbsqlx: reconcile sqlite: %w", err)
-		}
+	return finalizeBackend(ctx, cfg, &SQLiteBackend{db: db, cfg: cfg, dbPath: dbPath})
+}
+
+// DB returns the underlying *sql.DB handle for custom setup or migration hooks.
+func (s *SQLiteBackend) DB() *sql.DB { return s.db }
+
+// Schema returns the single declarative SQLite schema descriptor for this backend.
+func (s *SQLiteBackend) Schema() sqlite.Schema {
+	return sqlite.Schema{Name: "dbsqlx", DDL: sqliteSchema, DBPath: s.dbPath}
+}
+
+// InitSchema reconciles the SQLite database against the canonical dbsqlx schema when writable.
+func (s *SQLiteBackend) InitSchema(ctx context.Context) error {
+	if s.cfg.ReadOnly {
+		return nil
 	}
-	return &SQLiteBackend{db: db, cfg: cfg}, nil
+	if err := sqlite.Reconcile(ctx, s.db, s.Schema()); err != nil {
+		return fmt.Errorf("dbsqlx: reconcile sqlite: %w", err)
+	}
+	return nil
 }
 
 // NotesFor returns nil because standalone SQLite memory records do not maintain codegraph link tables.

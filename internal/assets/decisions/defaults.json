@@ -632,6 +632,164 @@
       "thresholds": {
         "risk_warn_min": 0.35
       }
+    },
+    "feedback_classify": {
+      "questions": {
+        "is_feedback": {
+          "type": "noul",
+          "instructions": {
+            "question": "Does `note` record a standing user/owner behavioral rule or workflow correction rather than a one-off status log?",
+            "inspect": "Read `note.name`, `note.description`, and `note.body` for durable guidance meant to steer future sessions.",
+            "focus": "Reusable constraints, preferences, or prohibitions versus ephemeral logs."
+          },
+          "criteria": {
+            "true": {
+              "what": "States a standing owner preference, prohibition, workflow rule, or process invariant for future work.",
+              "not_for": "One-off session handoffs, raw benchmark dumps, or transient debugging logs.",
+              "examples": [
+                "Cap code reviews at 3 rounds and defer remaining non-bug findings to memory/techdebt/",
+                "Always name Mac Studio or MacBook Pro rather than bare Mac"
+              ]
+            },
+            "false": {
+              "what": "Ephemeral session log, ticket status update, or reference dump without a reusable rule.",
+              "not_for": "Explicit owner corrections or recurring conventions.",
+              "examples": [
+                "Finished wave 2 edits on Tuesday",
+                "Stack trace from a one-time network blip"
+              ]
+            }
+          }
+        },
+        "category": {
+          "type": "choice",
+          "instructions": {
+            "question": "Which canonical feedback category best governs `note`?",
+            "inspect": "Check `note.name`, `note.description`, `note.body`, and `note.links` for the primary subsystem or workflow domain.",
+            "focus": "Pick the single tightest operational domain rather than an incidental mentioned path."
+          },
+          "criteria": {
+            "permissions-settings": {
+              "what": "Settings files, vault secrets, permissions, overlays, hooks safety/masking, and security gates.",
+              "not_for": "Routing pools, git worktrees, or code review caps.",
+              "examples": [
+                "Keep secrets only in state/vault-v1.db",
+                "Leave .vscode/settings.json untouched"
+              ]
+            },
+            "code-design": {
+              "what": "Go architecture, downward layers, CLI flatness, schemas, style caps, and extend-before-adding rules.",
+              "not_for": "Git branch mechanics, review loops, or provider selection.",
+              "examples": [
+                "Keep CLI thin and push domain logic down into internal packages",
+                "Use typed schemas instead of ad-hoc string parsing"
+              ]
+            },
+            "routing-providers": {
+              "what": "Model selection, provider pools, Databricks/OpenAI/Gemini accounts, cooldowns, and fallback routing.",
+              "not_for": "Subagent brief shapes, worktree lanes, or test gates.",
+              "examples": [
+                "Spread fan-out leaves across Databricks dev/qa/prod workspaces",
+                "Wait on cooldown before retrying a rate-limited route"
+              ]
+            },
+            "agents-dispatch": {
+              "what": "Subagent dispatch, agent rosters, Pi runner, leaf handoffs, peer messages, and fan-out concurrency.",
+              "not_for": "Provider auth credentials or git merge train mechanics.",
+              "examples": [
+                "Pi is a runner, never an agent",
+                "Main session takes over when a leaf exceeds budget"
+              ]
+            },
+            "worktrees-git": {
+              "what": "Git worktrees, branches, merge train landing, commits, pushing, and clean checkout hygiene.",
+              "not_for": "Memory recall ranking or model routing.",
+              "examples": [
+                "Reuse one review-fixes worktree across fix rounds",
+                "Stage named files only with zero AI-attribution footers"
+              ]
+            },
+            "testing-verification": {
+              "what": "Unit tests, race checks, benchmarks, cross-platform builds, live verification, and lint/gate hygiene.",
+              "not_for": "Code review round caps or plan archiving.",
+              "examples": [
+                "Fix failing tests rather than loosening the gate",
+                "Run GOOS=linux cross-builds locally before syncing WSL"
+              ]
+            },
+            "review-release": {
+              "what": "Code review rounds, other-family reviewers, finding settlement, techdebt deferral, and release cadence.",
+              "not_for": "Memory note schemas or worktree directory layout.",
+              "examples": [
+                "Cap reviews at 3 rounds and defer remaining non-bug findings to techdebt",
+                "Bundle verification and one shared review at the end"
+              ]
+            },
+            "plans-memory": {
+              "what": "Plan files, drafts, memory bank layout, recall ranking, frontmatter categories, and reading records first.",
+              "not_for": "Code review round limits or git merge commits.",
+              "examples": [
+                "Read existing memory records and plans before editing",
+                "Archive completed plans and reindex memory.db"
+              ]
+            },
+            "owner-workflow": {
+              "what": "Owner communication style, naming conventions, autonomy, restating asks, and long-job restartable scripts.",
+              "not_for": "Specific Go package design or repo-specific project constraints.",
+              "examples": [
+                "Say Mac Studio or MacBook Pro, never bare Mac",
+                "Long jobs must run as restartable scripts"
+              ]
+            },
+            "project-specific": {
+              "what": "Constraints tied strictly to one external repository such as insilico-suite or digitalbtd-portal.",
+              "not_for": "Global claude-code harness rules applying across all repos.",
+              "examples": [
+                "Batch insilico-suite updates into dev branch",
+                "Portal backend JWKS cache invalidation quirk"
+              ]
+            }
+          }
+        }
+      },
+      "thresholds": {
+        "is_feedback_min": 0.55,
+        "choice_min_prob": 0.55,
+        "margin_min": 1.35
+      }
+    },
+    "feedback_dedup": {
+      "questions": {
+        "same_topic": {
+          "type": "noul",
+          "instructions": {
+            "question": "Does `candidate` belong inside the `existing` feedback file rather than creating a separate new file?",
+            "compare": "Compare `candidate.name`, `candidate.description`, and `candidate.body` against `existing.name`, `existing.description`, and `existing.category`.",
+            "focus": "Shared governing topic or rule family, even when phrased with different words."
+          },
+          "criteria": {
+            "true": {
+              "what": "Candidate refines, extends, or updates the same rule domain covered by `existing`.",
+              "not_for": "Distinct operational domains that only share generic engineering vocabulary.",
+              "examples": [
+                "New 3-round review cap rule matching existing feedback-review-fix-loop.md",
+                "New Databricks workspace rate-limit rule matching existing spread-leaves-across-accounts.md"
+              ]
+            },
+            "false": {
+              "what": "Candidate introduces an unrelated rule family that would dilute `existing` if appended.",
+              "not_for": "Closely related policy additions within the same feedback topic.",
+              "examples": [
+                "VS Code extension link rule compared against git worktree lane rules",
+                "SQLite migration rule compared against owner Mac naming rule"
+              ]
+            }
+          }
+        }
+      },
+      "thresholds": {
+        "same_topic_min": 0.65
+      }
     }
   }
 }

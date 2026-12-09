@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
@@ -87,6 +88,14 @@ type Store struct {
 	dir      string
 	lockPath string // advisory lock file beside the database; empty for a read-only store
 	now      func() time.Time
+	jev      *jev.Client
+}
+
+// SetJev attaches an optional loopback Open-Jev client for advisory feedback classification and dedup (R40 fail-open).
+func (s *Store) SetJev(client *jev.Client) {
+	if s != nil {
+		s.jev = client
+	}
 }
 
 // DefaultPaths returns the bank's notes directory and database path under the harness config and state roots.

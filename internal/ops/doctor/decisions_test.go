@@ -29,7 +29,7 @@ func TestDecisionsUnreachableLoopback(t *testing.T) {
 	if got[0].Status != doctor.StatusOK || got[1].Status != doctor.StatusSkip {
 		t.Fatalf("statuses = [%s, %s], want [ok, skip]; findings=%+v", got[0].Status, got[1].Status, got)
 	}
-	if !strings.Contains(got[0].Summary, "6 embedded System One contracts valid") {
+	if !strings.Contains(got[0].Summary, "8 embedded System One contracts valid") {
 		t.Fatalf("findings[0].Summary = %q, want 6 contracts valid", got[0].Summary)
 	}
 }

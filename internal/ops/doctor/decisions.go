@@ -17,6 +17,8 @@ var requiredDecisionContracts = []string{
 	"memory_capture",
 	"review_verify",
 	"handback_verify",
+	"feedback_classify",
+	"feedback_dedup",
 }
 
 // Decisions verifies embedded System One contracts and, when reachable, Open-Jev health and option-order stability.
@@ -71,16 +73,27 @@ func checkDecisionStability(ctx context.Context, client *jev.Client, reg *jev.Re
 	if !ok {
 		return finding(StatusWarn, "routing.tier question missing from embedded contracts", "", "")
 	}
+	baseQs := map[string]jev.Question{"tier": tierQ}
+	permQs := map[string]jev.Question{"tier": jev.PermuteChoice(tierQ)}
+	if catQ, okCat := reg.Contracts["feedback_classify"].Question("category"); okCat {
+		baseQs["category"] = catQ
+		permQs["category"] = jev.PermuteChoice(catQ)
+	}
 	state := map[string]any{
 		"task":   "Fix a typo in README.md",
 		"prompt": "Fix a typo in README.md",
+		"note": map[string]any{
+			"name":        "feedback-three-round-cap",
+			"description": "Cap code reviews at 3 rounds and defer remaining non-bug findings to techdebt",
+			"body":        "After 3 review rounds only CRITICAL and concrete bugs block; defer remaining findings.",
+		},
 	}
 	start := time.Now()
-	resp1, err := client.Ask(ctx, jev.Request{State: state, Questions: map[string]jev.Question{"tier": tierQ}})
+	resp1, err := client.Ask(ctx, jev.Request{State: state, Questions: baseQs})
 	if err != nil {
 		return finding(StatusWarn, "System One baseline probe failed", err.Error(), "")
 	}
-	resp2, err := client.Ask(ctx, jev.Request{State: state, Questions: map[string]jev.Question{"tier": jev.PermuteChoice(tierQ)}})
+	resp2, err := client.Ask(ctx, jev.Request{State: state, Questions: permQs})
 	if err != nil {
 		return finding(StatusWarn, "System One permuted probe failed", err.Error(), "")
 	}
@@ -88,24 +101,28 @@ func checkDecisionStability(ctx context.Context, client *jev.Client, reg *jev.Re
 	if model == "" {
 		model = resp1.Model
 	}
-	ans1, ok1 := resp1.Answers["tier"]
-	ans2, ok2 := resp2.Answers["tier"]
+	return evaluateStabilityAnswers(model, elapsedMS, resp1.Answers, resp2.Answers)
+}
+
+func evaluateStabilityAnswers(model string, elapsedMS int64, a1Map, a2Map map[string]jev.Answer) Finding {
+	ans1, ok1 := a1Map["tier"]
+	ans2, ok2 := a2Map["tier"]
 	if !ok1 || !ok2 || ans1.Choice == "" || ans2.Choice == "" {
 		return finding(StatusWarn, "System One response missing tier choice", "", "")
 	}
 	if ans1.Choice != ans2.Choice {
-		return finding(
-			StatusWarn,
+		return finding(StatusWarn,
 			fmt.Sprintf("model %s choice flipped on option permutation (%s vs %s, %dms)", model, ans1.Choice, ans2.Choice, elapsedMS),
-			"",
-			"",
-		)
+			"", "")
 	}
-	return finding(
-		StatusOK,
+	if c1, okC1 := a1Map["category"]; okC1 && c1.Choice != "" {
+		if c2, okC2 := a2Map["category"]; okC2 && c2.Choice != "" && c1.Choice != c2.Choice {
+			return finding(StatusWarn,
+				fmt.Sprintf("model %s feedback_classify flipped on option permutation (%s vs %s, %dms)",
+					model, c1.Choice, c2.Choice, elapsedMS), "", "")
+		}
+	}
+	return finding(StatusOK,
 		fmt.Sprintf("model %s chose %s (p=%.2f, margin=%.2f, %dms): consistent across option permutation",
-			model, ans1.Choice, ans1.TopProb(), ans1.Margin(), elapsedMS),
-		"",
-		"",
-	)
+			model, ans1.Choice, ans1.TopProb(), ans1.Margin(), elapsedMS), "", "")
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/dbsqlx"
 	codegraphops "github.com/edotau/claude-code/internal/ops/codegraph"
+	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/codegraph"
@@ -75,7 +76,14 @@ func openBank(ctx context.Context, bankFlag, dbFlag string) (*bank.Store, error)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("create bank directory %q: %w", dir, err)
 	}
-	return bank.Open(ctx, dir, dbPath)
+	store, err := bank.Open(ctx, dir, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	if jc, jErr := jev.NewClient("", 400*time.Millisecond); jErr == nil {
+		store.SetJev(jc)
+	}
+	return store, nil
 }
 
 func runMemoryReindex(ctx context.Context, args []string, streams verb.IO) int {

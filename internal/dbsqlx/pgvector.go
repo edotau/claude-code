@@ -16,7 +16,10 @@ import (
 )
 
 // Compile-time contract verification.
-var _ memo.Backend = (*PgVector)(nil)
+var (
+	_ memo.Backend           = (*PgVector)(nil)
+	_ memo.SchemaInitializer = (*PgVector)(nil)
+)
 
 // PgVector implements memo.Backend over PostgreSQL with the pgvector extension.
 type PgVector struct {
@@ -112,14 +115,11 @@ func NewPgVector(ctx context.Context, cfg memo.BackendConfig, emb memo.Embedder)
 		return nil, err
 	}
 	p := &PgVector{cfg: cfg, pool: pool, embedder: emb}
-	if !cfg.ReadOnly {
-		if err := p.migrate(ctx); err != nil {
-			pool.Close()
-			return nil, err
-		}
-	}
-	return p, nil
+	return finalizeBackend(ctx, cfg, p)
 }
+
+// Pool returns the underlying *pgxpool.Pool handle for custom setup or migration hooks.
+func (p *PgVector) Pool() *pgxpool.Pool { return p.pool }
 
 func pingWithRetry(ctx context.Context, pool *pgxpool.Pool) error {
 	backoff := 100 * time.Millisecond
@@ -143,7 +143,11 @@ func pingWithRetry(ctx context.Context, pool *pgxpool.Pool) error {
 	return fmt.Errorf("dbsqlx: ping pgvector: %w", lastErr)
 }
 
-func (p *PgVector) migrate(ctx context.Context) error {
+// InitSchema applies idempotent pgvector DDL statements when the backend is writable.
+func (p *PgVector) InitSchema(ctx context.Context) error {
+	if p.cfg.ReadOnly {
+		return nil
+	}
 	for _, stmt := range SchemaSQL(p.cfg.Dimensions) {
 		if _, err := p.pool.Exec(ctx, stmt); err != nil {
 			return fmt.Errorf("dbsqlx: pgvector schema: %w", err)

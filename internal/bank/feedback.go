@@ -167,7 +167,11 @@ func (s *Store) ResolveFeedbackTarget(
 			matches[maxFeedbackMatches-1] = targetMatch
 		}
 	}
-	return FeedbackResolution{Category: cat, Inferred: inferred, TargetPath: targetPath, Matches: matches}, nil
+	res := FeedbackResolution{Category: cat, Inferred: inferred, TargetPath: targetPath, Matches: matches}
+	if s.jev != nil {
+		res = refineFeedbackWithJev(ctx, s.jev, candidate, res)
+	}
+	return res, nil
 }
 
 // RememberFeedback classifies a feedback note, appends to a matching existing file (unless forceNew), or creates it.

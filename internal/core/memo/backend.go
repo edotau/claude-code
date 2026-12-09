@@ -177,6 +177,7 @@ type BackendConfig struct {
 	Documents               DocumentConfig     `json:"documents,omitzero" toml:"documents"`
 	Embedding               EmbeddingConfig    `json:"embedding,omitzero" toml:"embedding"`
 	Search                  HybridSearchConfig `json:"search,omitzero" toml:"search"`
+	Setup                   BackendSetup       `json:"-" toml:"-"`
 }
 
 // WithDefaults returns a copy of c populated with sane defaults for unset fields.
@@ -266,6 +267,17 @@ type KnowledgeStore interface {
 type ChatStore interface {
 	AddMessage(ctx context.Context, sessionID, role, content string) error
 	GetHistory(ctx context.Context, sessionID string, limit int) ([]ChatMessage, error)
+}
+
+// SchemaInitializer is an optional Backend capability for engines exposing explicit schema setup or reconciliation.
+type SchemaInitializer interface {
+	InitSchema(ctx context.Context) error
+}
+
+// BackendSetup overrides built-in schema migration or runs custom post-open initialization for a Backend.
+type BackendSetup interface {
+	OverridesSchema() bool
+	Setup(ctx context.Context, cfg BackendConfig, backend Backend) error
 }
 
 // Backend is the unified contract implemented by optional memory providers (sqlite, memory, chromem, pgvector).

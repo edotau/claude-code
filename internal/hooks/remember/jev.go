@@ -110,12 +110,16 @@ func buildFilterCandidate(idx int, hit memo.RecallHit) map[string]any {
 	if prefix, _, ok := strings.Cut(filepath.ToSlash(hit.Path), "/"); ok && prefix != "" {
 		kind = prefix
 	}
-	return map[string]any{
+	out := map[string]any{
 		"id":    id,
 		"title": hit.Name,
 		"body":  textx.Truncate(strings.TrimSpace(body), maxCandidateBodyRunes),
 		"kind":  kind,
 	}
+	if hit.Category.IsValid() {
+		out["category"] = string(hit.Category)
+	}
+	return out
 }
 
 func cloneQuestionForCandidate(q jev.Question, idx int) jev.Question {

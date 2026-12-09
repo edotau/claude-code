@@ -80,6 +80,7 @@ type Config struct {
 	Dispatches      DispatchManager             // daemon-owned detached dispatches, injected; nil when none
 	GraphSync       GraphSyncFunc               // debounced background codegraph+memory sync, injected; nil when none
 	GraphDebounce   time.Duration               // quiet window before running a queued graph sync; default 3s
+	JevUpstream     string                      // optional Open-Jev base URL forwarded on loopback /v1/systemone
 	Mask            *MaskServer
 	ExeHash         string
 	BuildStamp      string
@@ -94,6 +95,7 @@ type Server struct {
 	ln       net.Listener
 	http     *http.Server
 	graph    *graphScheduler
+	jev      *jevForwarder
 	teamsRel *teamReloader
 	inflight atomic.Int64
 	status   atomic.Value // servers.ServerStatus
@@ -117,6 +119,9 @@ func New(cfg Config) (*Server, error) {
 	s := &Server{cfg: cfg}
 	if cfg.GraphSync != nil {
 		s.graph = newGraphScheduler(cfg.GraphSync, cfg.GraphDebounce, cfg.Logf)
+	}
+	if cfg.JevUpstream != "" {
+		s.jev = newJevForwarder(cfg.JevUpstream, cfg.Logf)
 	}
 	if cfg.Teams != nil || cfg.ReloadTeams != nil {
 		s.teamsRel = newTeamReloader(cfg.Teams, cfg.ReloadWatchPath, 0, cfg.ReloadTeams, cfg.Logf)
@@ -245,6 +250,10 @@ func (s *Server) Handler() http.Handler {
 		}
 		if r.URL.Path == graphSyncPath {
 			s.serveGraphSync(w, r)
+			return
+		}
+		if s.jev != nil && (r.URL.Path == jevSystemOnePath || (r.URL.Path == jevHealthPath && r.Method == http.MethodGet)) {
+			s.jev.serve(w, r)
 			return
 		}
 		profile, dispatch, slot, rest := splitPathTags(r.URL.Path)

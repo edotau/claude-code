@@ -22,12 +22,16 @@ import (
 )
 
 // Compile-time contract verification.
-var _ memo.Backend = (*Chromem)(nil)
+var (
+	_ memo.Backend           = (*Chromem)(nil)
+	_ memo.SchemaInitializer = (*Chromem)(nil)
+)
 
 // Chromem implements memo.Backend using embedded chromem-go (in-memory or persistent directory).
 type Chromem struct {
 	cfg        memo.BackendConfig
 	db         *chromem.DB
+	emb        memo.Embedder
 	personal   *chromem.Collection
 	knowledge  *chromem.Collection
 	mu         sync.RWMutex
@@ -49,25 +53,41 @@ func NewChromem(cfg memo.BackendConfig, emb memo.Embedder) (*Chromem, error) {
 	if err != nil {
 		return nil, err
 	}
-	ef := func(ctx context.Context, text string) ([]float32, error) {
-		return emb.Embed(ctx, text)
-	}
-	personal, err := db.GetOrCreateCollection("personal", nil, ef)
-	if err != nil {
-		return nil, fmt.Errorf("dbsqlx: chromem personal collection: %w", err)
-	}
-	knowledge, err := db.GetOrCreateCollection("knowledge", nil, ef)
-	if err != nil {
-		return nil, fmt.Errorf("dbsqlx: chromem knowledge collection: %w", err)
-	}
-	return &Chromem{
-		cfg:        cfg,
-		db:         db,
-		personal:   personal,
-		knowledge:  knowledge,
+	c := &Chromem{
+		cfg: cfg, db: db, emb: emb,
 		history:    make(map[string][]memo.ChatMessage),
 		instanceID: newProviderInstanceID(),
-	}, nil
+	}
+	// Collections must exist even on read-only opens so Recall/SearchKnowledge never dereference nil.
+	if err := c.InitSchema(context.Background()); err != nil {
+		return nil, err
+	}
+	return finalizeBackend(context.Background(), cfg, c)
+}
+
+// DB returns the underlying *chromem.DB handle for custom setup or migration hooks.
+func (c *Chromem) DB() *chromem.DB { return c.db }
+
+// InitSchema ensures the default personal and knowledge vector collections exist.
+func (c *Chromem) InitSchema(context.Context) error {
+	ef := func(ctx context.Context, text string) ([]float32, error) {
+		return c.emb.Embed(ctx, text)
+	}
+	if c.personal == nil {
+		col, err := c.db.GetOrCreateCollection("personal", nil, ef)
+		if err != nil {
+			return fmt.Errorf("dbsqlx: chromem personal collection: %w", err)
+		}
+		c.personal = col
+	}
+	if c.knowledge == nil {
+		col, err := c.db.GetOrCreateCollection("knowledge", nil, ef)
+		if err != nil {
+			return fmt.Errorf("dbsqlx: chromem knowledge collection: %w", err)
+		}
+		c.knowledge = col
+	}
+	return nil
 }
 
 func openChromemDB(conn string) (*chromem.DB, error) {

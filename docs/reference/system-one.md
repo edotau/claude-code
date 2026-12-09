@@ -211,5 +211,9 @@ Rules for calling Open-Jev (`/v1/systemone`) through `internal/platform/jev`.
 - Fail open per R40: a `nil` client, HTTP error, decode error, or timeout must fall back to deterministic Go behavior and
   never block, deny, or stall a hook or dispatch.
 - Restrict endpoints to loopback HTTP (`127.0.0.1` / `localhost` / `::1`) without user info or fragments.
+- Remote tailnet machines (when `open-jev-serve` runs only on Mac Studio) keep `jev.Client` loopback-only by setting
+  `CLAUDE_JEV_UPSTREAM` (process env or `claude-code vault set --env CLAUDE_JEV_UPSTREAM <tailnet-url>`) so the local
+  `claude-code gateway proxy` forwards loopback `/v1/systemone` and `/health` with a `200 ms` dial timeout and `15 s`
+  circuit-breaker cooldown (failing open in `<1 ms` when Mac Studio is unreachable).
 - Wire `jev.Client` and registries through explicit constructors; never read ambient environment variables to enable or
   redirect Jev.

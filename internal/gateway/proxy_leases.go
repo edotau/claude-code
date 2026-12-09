@@ -60,6 +60,11 @@ func withProxyExtras(
 	if exe, err := os.Executable(); err == nil && stateDir != "" {
 		cfg.Dispatches = dispatchexec.NewDetachedManager(exe, filepath.Join(stateDir, "dispatch"))
 	}
+	if jevUp := strings.TrimSpace(os.Getenv("CLAUDE_JEV_UPSTREAM")); jevUp != "" {
+		cfg.JevUpstream = jevUp
+	} else if jevUp, ok, _ := store.GetEnv("CLAUDE_JEV_UPSTREAM"); ok && strings.TrimSpace(jevUp) != "" {
+		cfg.JevUpstream = strings.TrimSpace(jevUp)
+	}
 	cfg.GraphSync = func(ctx context.Context, root string) error {
 		_, err := codegraph.Sync(ctx, codegraph.Options{StateDir: stateDir}, root)
 		return err

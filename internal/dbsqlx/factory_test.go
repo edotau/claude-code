@@ -1,6 +1,7 @@
 package dbsqlx_test
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,5 +41,35 @@ func TestFactorySQLiteMemoryAndPgVectorValidation(t *testing.T) {
 	ddl := dbsqlx.SchemaSQL(768)
 	if len(ddl) < 5 || !strings.Contains(ddl[1], "vector(768)") {
 		t.Fatalf("SchemaSQL(768) unexpected: %v", ddl)
+	}
+}
+
+func TestOpenWithSetupOverrideAndHook(t *testing.T) {
+	ctx := t.Context()
+	overridden := false
+	be, err := dbsqlx.Open(ctx, memo.BackendConfig{
+		Provider:   memo.ProviderSQLite,
+		Connection: ":memory:",
+		Setup: dbsqlx.SetupHook{
+			Override: true,
+			Fn: func(ctx context.Context, _ memo.BackendConfig, b memo.Backend) error {
+				overridden = true
+				sq := b.(*dbsqlx.SQLiteBackend)
+				_, err := sq.DB().ExecContext(ctx, `CREATE TABLE custom_only (id INTEGER PRIMARY KEY)`)
+				return err
+			},
+		},
+	})
+	if err != nil || !overridden {
+		t.Fatalf("Open(override) = (%v, overridden=%v)", err, overridden)
+	}
+	defer func() { _ = be.Close() }()
+	sq := be.(*dbsqlx.SQLiteBackend)
+	var name string
+	if err := sq.DB().QueryRowContext(ctx, `SELECT name FROM sqlite_schema WHERE name='memories'`).Scan(&name); err == nil {
+		t.Fatalf("default table memories created despite OverridesSchema=true")
+	}
+	if err := sq.DB().QueryRowContext(ctx, `SELECT name FROM sqlite_schema WHERE name='custom_only'`).Scan(&name); err != nil {
+		t.Fatalf("custom_only table missing after override Setup: %v", err)
 	}
 }
