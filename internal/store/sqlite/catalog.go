@@ -34,7 +34,9 @@ type columnInfo struct {
 	NotNull   bool
 	Default   string
 	PK        int
+	Hidden    int
 	Collation string
+	GenDef    string
 }
 
 type fkInfo struct {
@@ -147,6 +149,9 @@ func inspectTable(ctx context.Context, db *sql.DB, obj objectInfo) (tableInfo, e
 	for i := range cols {
 		key := strings.ToLower(cols[i].Name)
 		cols[i].Collation = extractCollation(colDefs[key])
+		if cols[i].Hidden == 2 || cols[i].Hidden == 3 {
+			cols[i].GenDef = normalizeSQL(colDefs[key])
+		}
 		byName[key] = cols[i]
 	}
 	norm := obj.NormSQL
@@ -178,8 +183,8 @@ func loadTableColumns(ctx context.Context, db *sql.DB, table string) ([]columnIn
 		if err := rows.Scan(&cid, &name, &colType, &notnull, &dflt, &pk, &hidden); err != nil {
 			return nil, err
 		}
-		if hidden != 0 {
-			continue
+		if hidden == 1 {
+			continue // skip internal rowid/hidden columns; retain normal (0) and generated (2/3) columns
 		}
 		cols = append(cols, columnInfo{
 			Name:    name,
@@ -187,6 +192,7 @@ func loadTableColumns(ctx context.Context, db *sql.DB, table string) ([]columnIn
 			NotNull: notnull != 0,
 			Default: strings.TrimSpace(dflt.String),
 			PK:      pk,
+			Hidden:  hidden,
 		})
 	}
 	return cols, rows.Err()
@@ -198,7 +204,14 @@ func loadTableForeignKeys(ctx context.Context, db *sql.DB, table string) ([]fkIn
 		return nil, fmt.Errorf("sqlite: foreign_key_list %s: %w", table, err)
 	}
 	defer func() { _ = rows.Close() }()
-	var out []fkInfo
+	type fkPart struct {
+		seq      int
+		table    string
+		from, to string
+		onUpd    string
+		onDel    string
+	}
+	grouped := map[int][]fkPart{}
 	for rows.Next() {
 		var id, seq int
 		var tbl, from, onUpd, onDel, match string
@@ -206,13 +219,28 @@ func loadTableForeignKeys(ctx context.Context, db *sql.DB, table string) ([]fkIn
 		if err := rows.Scan(&id, &seq, &tbl, &from, &to, &onUpd, &onDel, &match); err != nil {
 			return nil, err
 		}
+		grouped[id] = append(grouped[id], fkPart{
+			seq: seq, table: strings.ToLower(tbl), from: strings.ToLower(from), to: strings.ToLower(to.String),
+			onUpd: strings.ToUpper(onUpd), onDel: strings.ToUpper(onDel),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]fkInfo, 0, len(grouped))
+	for _, parts := range grouped {
+		slices.SortFunc(parts, func(a, b fkPart) int { return a.seq - b.seq })
+		froms, tos := make([]string, len(parts)), make([]string, len(parts))
+		for i, p := range parts {
+			froms[i], tos[i] = p.from, p.to
+		}
 		out = append(out, fkInfo{
-			Table: strings.ToLower(tbl), From: strings.ToLower(from), To: strings.ToLower(to.String),
-			OnUpdate: strings.ToUpper(onUpd), OnDelete: strings.ToUpper(onDel),
+			Table: parts[0].table, From: strings.Join(froms, ","), To: strings.Join(tos, ","),
+			OnUpdate: parts[0].onUpd, OnDelete: parts[0].onDel,
 		})
 	}
 	slices.SortFunc(out, compareFK)
-	return out, rows.Err()
+	return out, nil
 }
 
 func compareFK(a, b fkInfo) int {

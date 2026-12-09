@@ -149,12 +149,16 @@ func sameTableSchema(a, b tableInfo) bool {
 	}
 	for name, colA := range a.ColByName {
 		colB, ok := b.ColByName[name]
-		if !ok || colA.Type != colB.Type || colA.NotNull != colB.NotNull ||
-			colA.Default != colB.Default || colA.PK != colB.PK || colA.Collation != colB.Collation {
+		if !ok || !sameColumn(colA, colB) {
 			return false
 		}
 	}
 	return true
+}
+
+func sameColumn(a, b columnInfo) bool {
+	return a.Type == b.Type && a.NotNull == b.NotNull && a.Default == b.Default &&
+		a.PK == b.PK && a.Hidden == b.Hidden && a.Collation == b.Collation && a.GenDef == b.GenDef
 }
 
 func additiveColumnStmts(live, target tableInfo) ([]string, bool) {
@@ -165,8 +169,7 @@ func additiveColumnStmts(live, target tableInfo) ([]string, bool) {
 	}
 	for name, colA := range live.ColByName {
 		colB, ok := target.ColByName[name]
-		if !ok || colA.Type != colB.Type || colA.NotNull != colB.NotNull ||
-			colA.Default != colB.Default || colA.PK != colB.PK || colA.Collation != colB.Collation {
+		if !ok || !sameColumn(colA, colB) {
 			return nil, false
 		}
 	}
@@ -178,13 +181,21 @@ func additiveColumnStmts(live, target tableInfo) ([]string, bool) {
 		}
 		def, ok := target.ColumnDefs[key]
 		upper := strings.ToUpper(def)
-		if !ok || col.PK != 0 || (col.NotNull && col.Default == "") ||
-			strings.Contains(upper, "UNIQUE") || strings.Contains(upper, "REFERENCES") {
+		if !ok || col.PK != 0 || col.Hidden != 0 || (col.NotNull && col.Default == "") ||
+			isNonConstantDefault(col.Default) || strings.Contains(upper, "UNIQUE") || strings.Contains(upper, "REFERENCES") {
 			return nil, false
 		}
 		stmts = append(stmts, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s", quoteIdent(target.Name), def))
 	}
 	return stmts, len(stmts) > 0
+}
+
+func isNonConstantDefault(dflt string) bool {
+	d := strings.ToUpper(strings.TrimSpace(dflt))
+	if d == "" {
+		return false
+	}
+	return strings.HasPrefix(d, "(") || d == "CURRENT_TIME" || d == "CURRENT_DATE" || d == "CURRENT_TIMESTAMP"
 }
 
 func rebuildTableStmts(live, target tableInfo) ([]string, error) {
@@ -195,6 +206,9 @@ func rebuildTableStmts(live, target tableInfo) ([]string, error) {
 	}
 	var dstCols, srcExprs []string
 	for _, col := range target.Columns {
+		if col.Hidden != 0 {
+			continue // generated columns are recomputed by SQLite on insert
+		}
 		old, ok := live.ColByName[strings.ToLower(col.Name)]
 		if !ok {
 			continue

@@ -153,17 +153,21 @@ func (s *Store) ResolveFeedbackTarget(
 	slices.SortFunc(matches, func(a, b FeedbackMatch) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.Path, b.Path))
 	})
-	if len(matches) > maxFeedbackMatches {
-		matches = matches[:maxFeedbackMatches]
-	}
-	res := FeedbackResolution{Category: cat, Inferred: inferred, Matches: matches}
+	targetPath := ""
+	var targetMatch FeedbackMatch
 	for _, m := range matches {
 		if m.Score >= feedbackTargetThreshold && (m.Category == cat || len(m.SharedLinks) > 0) {
-			res.TargetPath = m.Path
+			targetPath, targetMatch = m.Path, m
 			break
 		}
 	}
-	return res, nil
+	if len(matches) > maxFeedbackMatches {
+		matches = matches[:maxFeedbackMatches]
+		if targetPath != "" && !slices.ContainsFunc(matches, func(m FeedbackMatch) bool { return m.Path == targetPath }) {
+			matches[maxFeedbackMatches-1] = targetMatch
+		}
+	}
+	return FeedbackResolution{Category: cat, Inferred: inferred, TargetPath: targetPath, Matches: matches}, nil
 }
 
 // RememberFeedback classifies a feedback note, appends to a matching existing file (unless forceNew), or creates it.
