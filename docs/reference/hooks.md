@@ -81,9 +81,11 @@ Under `permission_mode: auto` it advises via `additionalContext` instead of muta
 ## `guide` module (`internal/hooks/guide`)
 
 `guide` offers a section at most once per context window (the session, or one subagent in it) and never one the host
-loaded itself (`InstructionsLoaded`). The first prompt that is given a block recalls in full; a later prompt keeps
-path and trigger matches and drops word-only matches scoring under 5, unless a Jev client judges the hits. A worker
-subagent gets one recall on its brief at `SubagentStart`; the vendor wrappers and `Explore` get none.
+loaded itself (`InstructionsLoaded`, resolving linked-worktree paths and recording the manifest `core` set at
+`session_start` and `compact` without duplicating host-loaded rules at `SessionStart`). The first prompt that is given a
+block recalls in full; a later prompt keeps path and trigger matches and drops word-only matches scoring under 5,
+unless a Jev client judges the hits. A worker subagent gets one recall on its brief at `SubagentStart`; the vendor
+wrappers and `Explore` get none.
 
 ## `remember` module (`internal/hooks/remember`)
 
@@ -132,7 +134,10 @@ On PreToolUse, PostToolUse and UserPromptSubmit it reports file ownership overla
 
 ## `mask` module (`internal/hooks/mask`)
 
-On PostToolUse and Stop it masks secrets in tool output through `platform/redact` (`rules/credentials-proxy.md`).
+On PostToolUse and Stop it masks secrets in tool output through `platform/redact` (`rules/credentials-proxy.md`). After
+secret scrubbing on PostToolUse, it trims oversized Bash help invocations (`-h` excluding human-readable size tools like
+`ls`/`du`/`df`, `--help`, `help <topic>`, unpiped) exceeding 40 lines or 2,048 bytes and appends one search hint
+(`<cmd> | rg <flag>`).
 
 ## How results combine (`internal/hooks/engine`)
 

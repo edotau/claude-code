@@ -298,12 +298,12 @@ flowchart TB
   L_ops -->|9| L_observe
   L_ops -->|11| L_store
   L_ops -->|67| L_core
-  L_ops -->|64| L_platform
+  L_ops -->|65| L_platform
   L_hooks -->|3| L_flow
   L_hooks -->|16| L_tools
   L_hooks -->|1| L_observe
-  L_hooks -->|41| L_core
-  L_hooks -->|48| L_platform
+  L_hooks -->|42| L_core
+  L_hooks -->|49| L_platform
   L_flow -->|22| L_tools
   L_flow -->|3| L_provider
   L_flow -->|2| L_observe
@@ -318,9 +318,9 @@ flowchart TB
   L_dispatch -->|17| L_platform
   L_driver -->|70| L_core
   L_driver -->|18| L_platform
-  L_tools -->|13| L_store
+  L_tools -->|14| L_store
   L_tools -->|101| L_core
-  L_tools -->|65| L_platform
+  L_tools -->|69| L_platform
   L_proxy -->|6| L_provider
   L_proxy -->|85| L_core
   L_proxy -->|10| L_platform

@@ -77,8 +77,11 @@ claude-code gateway resolve opencode --pool databricks
   - [vscode/databricks-models](../../vscode/databricks-models/package.json) exposes validated Databricks serving
     endpoints in VS Code's chat model picker as per-profile `[PROFILE] - DBX` tabs with full served model IDs through
     the local proxy.
-  - [vscode/agents-view](../../vscode/agents-view/package.json) renders live agent dispatches, usage, and session views
-    in the VS Code sidebar.
+  - [vscode/agents-view](../../vscode/agents-view/package.json) renders live agent dispatches, usage (sidebar, status
+    bar segment, and editor tab), and session views in VS Code.
+  - Run `claude-code configure vscode` or `claude-code doctor vscode` to inspect linked extensions for broken symlinks,
+    `.obsolete` flags, or missing `extensions.json` entries across VS Code editions; run
+    `claude-code configure vscode --apply` to repair them atomically.
 - **Paired remote devices:** `claude-code remote devices --serve|--list|--revoke|--approve|--connect|--peers` exposes
   live dispatch status and remote `agents dashboard --tree|status|wait|msg|dispatch --peer <name>` over Tailscale.
 - **Workspace settings:** [.vscode/settings.json](../../.vscode/settings.json) pins Python to ruff's `uv` interpreter
@@ -99,7 +102,7 @@ claude-code gateway resolve opencode --pool databricks
 | Verify Databricks accounts and Group 1/2 model discovery | `claude-code configure models --check` |
 | Preview exact resolved route and profile without launching | `claude-code gateway resolve <agent> [--provider P] [--profile P]` |
 | Repair missing Codex app-server daemon | `make setup-codex` |
-| Repair broken VS Code extension symlinks (`databricks-models`, `agents-view`) | `make setup-vscode` |
+| Repair broken VS Code extension links, `.obsolete` flags, or `extensions.json` | `claude-code configure vscode --apply` |
 | Re-apply OpenCode (`cli.json`), Copilot, Gemini, Ghostty themes | `claude-code configure theme --apply` |
 | Resync skills, compact `~/.gemini/GEMINI.md` and agent hook files | `claude-code agents sync --replace` |
 | Resync one agent's hook file | `claude-code agents sync --agent codex\|copilot\|gemini\|opencode` |

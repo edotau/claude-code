@@ -17,9 +17,12 @@ visible.
 ## Usage
 
 "Agents > Usage" shows `claude-code usage --format json` (about 2.5 s per run), refreshed every
-`agentsView.usageRefreshSeconds` only while the view is visible (a tick is skipped while a run is in flight), plus a
-refresh button.
+`agentsView.usageRefreshSeconds` (skipping a tick while a run is in flight), plus a refresh button, a status bar
+segment, and an editor tab (`Agents View: Open Usage in Editor` / `agentsView.openUsageTab`):
 
+- Status bar segment: shows the first quota row's used/left percentage and live reset countdown, or falls back to
+  billed/shadow spend and total tokens when `quotas` is empty; clicking opens the Usage sidebar or editor tab per
+  `agentsView.usageOpenIn`.
 - Plan quotas: one row per provider window with account, plan, a used-percent bar, credits, a live "resets in"
   countdown and the state badge (ok, warn, exceeded).
 - Agents: one card per agent with tokens, turns and sessions; expand for the per-model breakdown and daily token bars.
@@ -27,10 +30,17 @@ refresh button.
   and all-time tokens.
 - Footer: window days, peak input tokens per minute, billing mode.
 
-The extension adds no code actions, completions, hovers or lenses, and never types into a session.
+The extension adds no code actions, completions, hovers or lenses, and never types into a session. Existing
+`claudeCodeAgents.*` settings (`binary`, `usageRefreshSeconds`, `usageShow`, `usageOpenIn`,
+`usageStatusBarAlignment`, `usageStatusBarPriority`) are honored as fallbacks when `agentsView.*` is unset.
+
+If VS Code drops the linked extension from `extensions.json` or flags it in `.obsolete`, check with
+`claude-code doctor vscode` and repair with `claude-code configure vscode --apply`.
 
 | Setting | Default |
 | --- | --- |
 | `agentsView.claudeCodePath` | `~/.claude/bin/claude-code` |
 | `agentsView.refreshSeconds` | `2` (Tasks) |
 | `agentsView.usageRefreshSeconds` | `60`, minimum `15` (Usage) |
+| `agentsView.usageShow` | `used` (`used` or `left`) |
+| `agentsView.usageOpenIn` | `sidebar` (`sidebar` or `editor`) |
