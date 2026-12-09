@@ -73,7 +73,12 @@ func DefaultVaultPath(flagPath string) string {
 }
 
 func OpenVaultStore(ctx context.Context, flagPath string) (*vault.Store, error) {
-	return vault.Open(ctx, vault.Options{Path: DefaultVaultPath(flagPath)})
+	return vault.Open(ctx, vault.Options{Path: DefaultVaultPath(flagPath), Timeout: vaultLockTimeout})
+}
+
+// OpenVaultReadOnly takes a shared file lock so concurrent dispatch planners never block each other on vault reads.
+func OpenVaultReadOnly(ctx context.Context, flagPath string) (*vault.Store, error) {
+	return vault.OpenReadOnly(ctx, vault.Options{Path: DefaultVaultPath(flagPath), Timeout: vaultLockTimeout})
 }
 
 func runVaultInit(ctx context.Context, args []string, streams verb.IO) int {

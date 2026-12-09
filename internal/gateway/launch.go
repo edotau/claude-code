@@ -230,7 +230,7 @@ func execNativeClaude(native string, args []string, streams verb.IO) int {
 }
 
 func hasAgentPin(ctx context.Context, agent route.AgentID, vaultPath string) bool {
-	store, err := OpenVaultStore(ctx, vaultPath)
+	store, err := OpenVaultReadOnly(ctx, vaultPath)
 	if err != nil {
 		return false
 	}
@@ -439,7 +439,7 @@ func findProfileProviderIn(reg *registry.Registry, profile route.ProfileID) (rou
 
 // launchRegistry reads the provider table; the vault is optional here and closed before routing reopens it.
 func launchRegistry(ctx context.Context, vaultPath string) (*registry.Registry, error) {
-	store, err := OpenVaultStore(ctx, vaultPath)
+	store, err := OpenVaultReadOnly(ctx, vaultPath)
 	if err != nil {
 		store = nil
 	} else {

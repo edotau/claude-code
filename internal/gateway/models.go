@@ -280,13 +280,25 @@ func singleFamilyOf(agent route.AgentID, runner route.Runner) string {
 	}
 }
 
+// acquireGitHubToken opens the vault only for the token lookup/mint, releasing the lock before network I/O.
+func acquireGitHubToken(
+	ctx context.Context, vaultPath string, spec registry.ProviderSpec, prof registry.ProfileSpec,
+) (auth.Token, error) {
+	var store *vault.Store
+	if s, err := OpenVaultStore(ctx, vaultPath); err == nil {
+		store = s
+		defer func() { _ = store.Close() }()
+	}
+	return auth.NewAcquirer(store, nil).Acquire(ctx, spec, prof)
+}
+
 // fetchGitHubServed lists one login's models under catalog ids, so served checks compare like with like.
 func fetchGitHubServed(
-	ctx context.Context, acq *auth.Acquirer, spec registry.ProviderSpec, prof registry.ProfileSpec,
+	ctx context.Context, vaultPath string, spec registry.ProviderSpec, prof registry.ProfileSpec,
 ) ([]reach.ServedModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, githubListTimeout)
 	defer cancel()
-	tok, err := acq.Acquire(ctx, spec, prof)
+	tok, err := acquireGitHubToken(ctx, vaultPath, spec, prof)
 	if err != nil {
 		return nil, err
 	}
@@ -308,7 +320,7 @@ func fetchGitHubServed(
 
 // refreshGitHubServed re-lists each enabled github login whose cached listing is stale; a failure keeps the old one.
 func refreshGitHubServed(
-	ctx context.Context, store *vault.Store, reg *registry.Registry, filter inventoryFilter,
+	ctx context.Context, vaultPath string, reg *registry.Registry, filter inventoryFilter,
 	provStateDir string, now time.Time,
 ) {
 	spec, ok := reg.Provider(route.ProviderGitHub)
@@ -317,7 +329,6 @@ func refreshGitHubServed(
 	}
 	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
 	profiles := reg.Accounts(spec.ID)
-	acq := auth.NewAcquirer(store, nil)
 	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, githubListTimeout) // one bound for every login: a plan waits this long at most
 	defer cancel()
@@ -330,7 +341,7 @@ func refreshGitHubServed(
 		if ctx.Err() != nil {
 			break // the bound is spent; the logins not reached are listed by a later plan
 		}
-		listed, err := fetchGitHubServed(ctx, acq, spec, prof)
+		listed, err := fetchGitHubServed(ctx, vaultPath, spec, prof)
 		if err != nil && caller.Err() == nil { // our own bound running out is this login's failure, a caller's cancel is not
 			failed, _ := cache.PutFailure(login, prof.BaseURL, now)
 			slog.Info("gateway: github model listing failed, cooling down", "login", login, "error", err,

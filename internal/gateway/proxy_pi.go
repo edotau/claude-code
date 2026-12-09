@@ -99,7 +99,7 @@ func piModelFacts(cat *models.Catalog, id route.ModelID) pi.PoolModelFacts {
 // ColdPiFacts reads the catalog once, and only when a cold Pi run asks for a model's facts.
 func ColdPiFacts() func(route.ModelID) pi.PoolModelFacts {
 	catalog := sync.OnceValue(func() *models.Catalog {
-		store, err := OpenVaultStore(context.Background(), "")
+		store, err := OpenVaultReadOnly(context.Background(), "")
 		if err != nil {
 			return nil
 		}

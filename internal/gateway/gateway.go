@@ -32,6 +32,9 @@ import (
 
 const DefaultProxyAddr = "127.0.0.1:18765"
 
+// vaultLockTimeout gives concurrent dispatch and proxy processes ample headroom past brief token-mint writes.
+const vaultLockTimeout = 10 * time.Second
+
 // ProxyController decouples the CLI gateway verb from the loopback proxy daemon lifecycle.
 type ProxyController interface {
 	Serve(ctx context.Context, addr string) error
@@ -188,14 +191,30 @@ func newResolveFlagSet(name string, rf *ResolveFlags) *flag.FlagSet {
 	return fs
 }
 
-func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Input, error) {
-	now := time.Now().UTC()
+func loadPickOverlays(ctx context.Context, vaultPath string) (*registry.Registry, *models.Catalog, *table.Table, error) {
 	var store *vault.Store
-	if s, err := OpenVaultStore(ctx, rf.VaultPath); err == nil {
+	if s, err := OpenVaultReadOnly(ctx, vaultPath); err == nil {
 		store = s
 		defer func() { _ = store.Close() }()
 	}
 	reg, err := LoadProviderRegistry(store)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cat, err := LoadModelCatalog(store)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	tbl, err := LoadRoutingTable(store)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return reg, cat, tbl, nil
+}
+
+func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Input, error) {
+	now := time.Now().UTC()
+	reg, cat, tbl, err := loadPickOverlays(ctx, rf.VaultPath)
 	if err != nil {
 		return pick.Input{}, err
 	}
@@ -204,14 +223,6 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 			rf.Provider = string(prov)
 		}
 	}
-	cat, err := LoadModelCatalog(store)
-	if err != nil {
-		return pick.Input{}, err
-	}
-	tbl, err := LoadRoutingTable(store)
-	if err != nil {
-		return pick.Input{}, err
-	}
 	if rf.Tier == "" && strings.TrimSpace(rf.Task) != "" {
 		rf.Tier = string(classifyTaskTier(ctx, tbl, "", rf.Task))
 	}
@@ -219,7 +230,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	qt, _ := quota.NewTracker(filepath.Join(provStateDir, "quota.json"))
 	sm, _ := slots.NewManager(provStateDir, slots.DefaultPerLoginCap)
 	filter := inventoryFilterFor(agent, rf)
-	refreshGitHubServed(ctx, store, reg, filter, provStateDir, now)
+	refreshGitHubServed(ctx, rf.VaultPath, reg, filter, provStateDir, now)
 	refreshMagnitudeServed(ctx, reg, filter, provStateDir, now)
 	inv := buildGatewayInventory(reg, cat, provStateDir, now, filter)
 
@@ -421,7 +432,7 @@ func loginInFlight(login route.LoginID) int {
 // PoolTopologyFor is ResolvePoolTopology over the vault at vaultPath (the default one when empty), so a routing
 // overlay's agent_pools reaches every caller the daemon's own pools read it for.
 func PoolTopologyFor(ctx context.Context, vaultPath, profile string) (*route.PoolTopology, error) {
-	store, err := OpenVaultStore(ctx, vaultPath)
+	store, err := OpenVaultReadOnly(ctx, vaultPath)
 	if err != nil {
 		return ResolvePoolTopology(nil, profile) // no vault: the shipped pools
 	}
