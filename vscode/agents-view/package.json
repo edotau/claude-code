@@ -4,6 +4,7 @@
   "description": "Sidebar panel of Claude Code subagents, dispatches and background shells, grouped by session.",
   "version": "0.1.0",
   "publisher": "claude-code",
+  "icon": "media/icon.png",
   "engines": {
     "vscode": "^1.128.0"
   },
@@ -18,10 +19,6 @@
   "scripts": {
     "test": "node --test test/*.test.js"
   },
-  "activationEvents": [
-    "onView:agentsView.tasks",
-    "onView:agentsView.usage"
-  ],
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -37,12 +34,14 @@
         {
           "type": "webview",
           "id": "agentsView.tasks",
-          "name": "Tasks"
+          "name": "Tasks",
+          "icon": "media/agents.svg"
         },
         {
           "type": "webview",
           "id": "agentsView.usage",
-          "name": "Usage"
+          "name": "Usage",
+          "icon": "media/agents.svg"
         }
       ]
     },

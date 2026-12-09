@@ -4,6 +4,7 @@
   "description": "Databricks models in VS Code's chat model picker, through the claude-code loopback proxy.",
   "version": "0.1.0",
   "publisher": "claude-code",
+  "icon": "media/icon.png",
   "engines": {
     "vscode": "^1.128.0"
   },

@@ -1,0 +1,297 @@
+{
+  "name": "claude-code-agents",
+  "displayName": "Claude Code Tasks",
+  "description": "Task board for Jira, GitHub and Bitbucket in the panel and the activity bar.",
+  "version": "0.1.0",
+  "publisher": "edotau",
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.128.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./extension.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "extensionPack": [
+    "github.vscode-pull-request-github"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "claudeCodeTasks",
+          "title": "Tasks",
+          "icon": "media/tasks.svg"
+        }
+      ],
+      "panel": [
+        {
+          "id": "claudeCodeTasksPanel",
+          "title": "Tasks",
+          "icon": "media/tasks.svg"
+        }
+      ]
+    },
+    "views": {
+      "claudeCodeTasks": [
+        {
+          "id": "claudeCodeTasks.page",
+          "name": "Tasks",
+          "type": "webview",
+          "icon": "media/tasks.svg"
+        }
+      ],
+      "claudeCodeTasksPanel": [
+        {
+          "id": "claudeCodeTasks.panel",
+          "name": "Tasks",
+          "type": "webview",
+          "icon": "media/tasks.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "claudeCodeTasks.refresh",
+        "title": "Refresh",
+        "icon": "$(refresh)",
+        "category": "Claude Code Tasks"
+      },
+      {
+        "command": "claudeCodeTasks.open",
+        "title": "Open",
+        "category": "Claude Code Tasks"
+      },
+      {
+        "command": "claudeCodeTasks.openInEditor",
+        "title": "Open Tasks in Editor",
+        "category": "Claude Code Tasks"
+      },
+      {
+        "command": "claudeCodeTasks.setupToken",
+        "title": "Set Bitbucket token",
+        "category": "Claude Code Tasks"
+      },
+      {
+        "command": "claudeCodeTasks.startAgent",
+        "title": "Copy task prompt & open Claude",
+        "category": "Claude Code Tasks"
+      },
+      {
+        "command": "claudeCodeTasks.show",
+        "title": "Show Tasks",
+        "icon": "$(tasklist)",
+        "category": "Claude Code Tasks"
+      },
+      {
+        "command": "claudeCodeTasks.popOut",
+        "title": "Open Tasks in New Window",
+        "icon": "$(link-external)",
+        "category": "Claude Code Tasks"
+      },
+      {
+        "command": "claudeCodeTasks.recheck",
+        "title": "Re-check connections",
+        "icon": "$(refresh)",
+        "category": "Claude Code Tasks"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "claudeCodeTasks.popOut",
+          "when": "view == claudeCodeTasks.page",
+          "group": "navigation@1"
+        },
+        {
+          "command": "claudeCodeTasks.popOut",
+          "when": "view == claudeCodeTasks.panel",
+          "group": "navigation"
+        },
+        {
+          "command": "claudeCodeTasks.recheck",
+          "when": "view == claudeCodeTasks.page",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Claude Code Agents",
+      "properties": {
+        "claudeCodeAgents.binary": {
+          "type": "string",
+          "default": "claude-code",
+          "description": "Path or name of the claude-code binary."
+        },
+        "claudeCodeAgents.usageStatusBarAlignment": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "default": "left",
+          "description": "Status bar side for the usage segment."
+        },
+        "claudeCodeAgents.usageStatusBarPriority": {
+          "type": "number",
+          "default": 1000000,
+          "description": "Status bar sort priority for the usage segment."
+        },
+        "claudeCodeAgents.tasksRefreshSeconds": {
+          "type": "number",
+          "default": 120,
+          "description": "Tasks page auto-refresh interval, in seconds, while it is visible (minimum 15)."
+        },
+        "claudeCodeAgents.tasksJiraBaseUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Jira Data Center base URL the Tasks page queries and links issue keys to, e.g. https://jira.example.com"
+        },
+        "claudeCodeAgents.tasksStatusBar": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the current branch's pull request as a status bar segment."
+        },
+        "claudeCodeAgents.bitbucketUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Bitbucket Data Center server URL the Tasks page queries directly, e.g. https://bitbucket.example.com"
+        },
+        "claudeCodeAgents.tasksInstallGitHubExtension": {
+          "type": "boolean",
+          "default": true,
+          "description": "On activation, install the GitHub Pull Requests and Issues extension if it's missing (the Tasks page deep-links into it)."
+        },
+        "claudeCodeAgents.tasksDefaultSource": {
+          "type": "string",
+          "enum": [
+            "jira",
+            "github",
+            "bitbucket"
+          ],
+          "default": "jira",
+          "description": "Source the Tasks page opens on."
+        },
+        "claudeCodeAgents.tasksVisibleSources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "jira",
+              "github",
+              "bitbucket"
+            ]
+          },
+          "default": [
+            "jira",
+            "github",
+            "bitbucket"
+          ],
+          "description": "Sources shown in the Tasks page source bar (the last one cannot be hidden)."
+        },
+        "claudeCodeAgents.tasksGitHubRepos": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "GitHub repos (owner/name) listed in the Tasks page, in addition to the workspace folders\u2019 github.com remotes."
+        },
+        "claudeCodeAgents.tasksBitbucketRepos": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Bitbucket Data Center repos (PROJECT/repo) listed under the \"This repo\" preset, in addition to the workspace folders\u2019 remotes."
+        },
+        "claudeCodeAgents.tasksJiraProjects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Jira project keys the Jira source is scoped to (empty = every project the token can see)."
+        },
+        "claudeCodeAgents.tasksDefaultQuery.github": {
+          "type": "string",
+          "default": "is:open",
+          "description": "Query the GitHub source starts with; right-click a preset chip to set it."
+        },
+        "claudeCodeAgents.tasksDefaultQuery.bitbucket": {
+          "type": "string",
+          "default": "is:pr is:open review-requested:@me",
+          "description": "Query the Bitbucket source starts with; right-click a preset chip to set it."
+        },
+        "claudeCodeAgents.tasksDefaultQuery.jira": {
+          "type": "string",
+          "default": "is:issue is:open assignee:@me",
+          "description": "Query the Jira source starts with; right-click a preset chip to set it."
+        },
+        "claudeCodeAgents.tasksPageSize": {
+          "type": "number",
+          "default": 36,
+          "description": "Rows fetched per repo per page in the Tasks page."
+        },
+        "claudeCodeAgents.tasksViewMode": {
+          "type": "string",
+          "enum": [
+            "list",
+            "board"
+          ],
+          "default": "list",
+          "description": "How the Tasks page shows rows until the List | Board toggle is used (the toggle is remembered per source and workspace)."
+        },
+        "claudeCodeAgents.tasksOpenIn": {
+          "type": "string",
+          "enum": [
+            "panel",
+            "editor",
+            "window"
+          ],
+          "default": "panel",
+          "description": "Where \"Show Tasks\" and the status bar segment open the Tasks page: the bottom Panel, an editor tab, or a new window. The activity-bar view is a launcher that always opens a window."
+        },
+        "claudeCodeAgents.tailscaleBinary": {
+          "type": "string",
+          "default": "tailscale",
+          "description": "Path or name of the tailscale CLI used to switch exit nodes (the peer list comes from `claude-code tailscale`)."
+        },
+        "claudeCodeAgents.tasksStartDefault": {
+          "type": "string",
+          "enum": [
+            "ask",
+            "here",
+            "worktree"
+          ],
+          "default": "ask",
+          "description": "What Start does: ask each time, open Claude in the workspace folder, or create a worktree (`claude-code worktree create <key-slug>`) and open Claude there. Resume always reopens the attached worktree."
+        },
+        "claudeCodeAgents.tasksWriteScope": {
+          "type": "string",
+          "enum": [
+            "mine",
+            "all"
+          ],
+          "default": "mine",
+          "description": "Which items the Tasks page may write to (comment, transition, assign, merge, board moves, Start): only your own (assigned to you or authored by you), or all. Teammates\u2019 items are read-only by default even where the server would allow a write."
+        }
+      }
+    }
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true,
+      "description": "Only runs the claude-code binary; never evaluates workspace content."
+    },
+    "agentsWindow": {
+      "supported": true
+    }
+  }
+}
