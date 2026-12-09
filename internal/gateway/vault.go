@@ -190,12 +190,13 @@ func runVaultGet(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("vault get", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var dbPath string
-	var envBucket bool
+	var envBucket, export bool
 	fs.StringVar(&dbPath, "path", "", "vault database path")
 	fs.BoolVar(&envBucket, "env", false, "read from non-secret env bucket")
+	fs.BoolVar(&export, "export", false, "print NAME=value for a program to read; the value is shown even off a terminal")
 
 	pos, code := verb.ParseFlags(fs, args, streams, func(w io.Writer) {
-		fmt.Fprintln(w, "usage: claude-code vault get <NAME> [--env] [--path <db>]")
+		fmt.Fprintln(w, "usage: claude-code vault get <NAME> [--env] [--export] [--path <db>]")
 	})
 	if code != -1 {
 		return code
@@ -204,10 +205,10 @@ func runVaultGet(ctx context.Context, args []string, streams verb.IO) int {
 		fmt.Fprintln(streams.Err, "claude-code vault get: require <NAME>")
 		return verb.ExitUsage
 	}
-	return execVaultGet(ctx, dbPath, pos[0], envBucket, streams)
+	return execVaultGet(ctx, dbPath, pos[0], envBucket, export, streams)
 }
 
-func execVaultGet(ctx context.Context, dbPath, name string, envBucket bool, streams verb.IO) int {
+func execVaultGet(ctx context.Context, dbPath, name string, envBucket, export bool, streams verb.IO) int {
 	store, err := OpenVaultStore(ctx, dbPath)
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault get: %v\n", err)
@@ -232,6 +233,10 @@ func execVaultGet(ctx context.Context, dbPath, name string, envBucket bool, stre
 	if err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault get: %v\n", err)
 		return verb.ExitRuntime
+	}
+	if export { // owner exception to R14 (2026-12-08): a program such as the VS Code task board reads its token this way
+		fmt.Fprintf(streams.Out, "%s=%s\n", name, val)
+		return verb.ExitOK
 	}
 	if err := textx.PrintSecrets(streams.Out, "", val); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code vault get: %v\n", err)
