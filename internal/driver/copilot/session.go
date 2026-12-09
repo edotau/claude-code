@@ -22,12 +22,13 @@ const eventBuffer = 1024
 
 // handle owns one SDK client and session; the SDK read loop feeds it through on.
 type handle struct {
-	client  *sdk.Client
-	session *sdk.Session
-	spec    subagents.LaunchSpec
-	events  chan subagents.StreamMsg
-	done    chan struct{}
-	closeMu sync.Once
+	client      *sdk.Client
+	session     *sdk.Session
+	closeBridge func() error
+	spec        subagents.LaunchSpec
+	events      chan subagents.StreamMsg
+	done        chan struct{}
+	closeMu     sync.Once
 
 	mu        sync.Mutex
 	finished  bool
@@ -112,7 +113,12 @@ func (h *handle) Cancel(ctx context.Context, phase status.CancelPhase) error {
 		}
 	}
 	h.finish(status.DispatchCanceled, status.ErrCanceled, "canceled", nil)
-	h.client.ForceStop()
+	if h.client != nil {
+		h.client.ForceStop()
+	}
+	if h.closeBridge != nil {
+		err = errors.Join(err, h.closeBridge())
+	}
 	return err
 }
 
@@ -140,8 +146,15 @@ func (h *handle) Close() error {
 				err = errors.Join(err, derr)
 			}
 		}
-		if serr := h.client.Stop(); serr != nil {
-			err = errors.Join(err, serr)
+		if h.client != nil {
+			if serr := h.client.Stop(); serr != nil {
+				err = errors.Join(err, serr)
+			}
+		}
+		if h.closeBridge != nil {
+			if berr := h.closeBridge(); berr != nil {
+				err = errors.Join(err, berr)
+			}
 		}
 	})
 	return err

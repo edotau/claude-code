@@ -28,8 +28,8 @@ func NewDriver(cliPath string) *Driver { return &Driver{cliPath: cliPath} }
 // Agent reports copilot.
 func (d *Driver) Agent() route.AgentID { return route.AgentCopilot }
 
-// Runners lists the sdk runner; the cli runner is left out.
-func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerSDK} }
+// Runners lists the sdk and cli runners.
+func (d *Driver) Runners() []route.Runner { return []route.Runner{route.RunnerSDK, route.RunnerCLI} }
 
 // Abilities declares the native fan_out switch; Verified is flipped only after a live fleet prompt ran.
 func (d *Driver) Abilities() []subagents.AbilityRow {
@@ -51,13 +51,20 @@ func (d *Driver) Version(ctx context.Context) (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-// Start opens an SDK session on exactly spec.Env, sends the prompt and returns the live handle.
+// Start opens an SDK or CLI session on spec.Env, sends the prompt and returns the live handle.
 func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
-	client, err := d.startClient(ctx, spec)
+	if spec.Route.Runner == route.RunnerCLI {
+		return d.startCLI(ctx, spec)
+	}
+	client, closeBridge, err := d.startClient(ctx, spec)
 	if err != nil {
+		if !fleetBound(spec.Abilities) {
+			return d.startCLI(ctx, spec)
+		}
 		return nil, err
 	}
 	h := newHandle(client, spec)
+	h.closeBridge = closeBridge
 	session, err := client.CreateSession(ctx, sessionConfig(spec))
 	if err != nil {
 		_ = h.Close()

@@ -1,43 +1,204 @@
 package copilot
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 
 	sdk "github.com/github/copilot-sdk/go"
 
 	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
-// startClient retries a protocol mismatch once on a cached runtime, because the CLI updates itself past the SDK.
-func (d *Driver) startClient(ctx context.Context, spec subagents.LaunchSpec) (*sdk.Client, error) {
+// startClient retries a protocol mismatch on a cached v3 runtime or a local protocol-v4 handshake bridge.
+func (d *Driver) startClient(ctx context.Context, spec subagents.LaunchSpec) (*sdk.Client, func() error, error) {
 	client, err := d.newClient(spec)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	err = client.Start(ctx)
-	if err == nil {
-		return client, nil
+	if err = client.Start(ctx); err == nil {
+		return client, nil, nil
 	}
 	if !strings.Contains(err.Error(), "protocol version mismatch") {
-		return nil, fmt.Errorf("copilot start: %w", err)
+		return nil, nil, fmt.Errorf("copilot start: %w", err)
 	}
 	client.ForceStop()
-	version := cachedRuntime(spec.Env)
-	if version == "" {
-		return nil, fmt.Errorf("copilot start: %w; no cached runtime speaks SDK protocol %d", err, sdk.SDKProtocolVersion)
+	if version := cachedRuntime(spec.Env); version != "" {
+		if client, err = d.newClient(spec, "--prefer-version", version); err != nil {
+			return nil, nil, err
+		}
+		if err = client.Start(ctx); err != nil {
+			return nil, nil, fmt.Errorf("copilot start on runtime %s: %w", version, err)
+		}
+		return client, nil, nil
 	}
-	if client, err = d.newClient(spec, "--prefer-version", version); err != nil {
+	return d.startV4Bridge(ctx, spec)
+}
+
+// startV4Bridge bridges a protocol-v4 headless copilot CLI to copilot-sdk/go over loopback JSON-RPC.
+func (d *Driver) startV4Bridge(ctx context.Context, spec subagents.LaunchSpec) (*sdk.Client, func() error, error) {
+	cmd, stdin, stdout, err := d.spawnHeadless(spec)
+	if err != nil {
+		return nil, nil, err
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		killProcessGroup(cmd)
+		return nil, nil, fmt.Errorf("copilot v4 bridge listen: %w", err)
+	}
+	closeBridge := makeBridgeCloser(ln, cmd, stdin)
+	go serveBridgeConn(ln, stdin, stdout)
+	client := sdk.NewClient(&sdk.ClientOptions{
+		Connection:       sdk.URIConnection{URL: ln.Addr().String()},
+		WorkingDirectory: spec.Workdir,
+	})
+	if err := client.Start(ctx); err != nil {
+		client.ForceStop()
+		_ = closeBridge()
+		return nil, nil, fmt.Errorf("copilot v4 bridge start: %w", err)
+	}
+	return client, closeBridge, nil
+}
+
+func (d *Driver) spawnHeadless(spec subagents.LaunchSpec) (*exec.Cmd, io.WriteCloser, io.ReadCloser, error) {
+	if d.cliPath == "" {
+		return nil, nil, nil, errors.New("copilot client: empty cli path")
+	}
+	cmd := exec.Command(d.cliPath, "--headless", "--no-auto-update", "--stdio")
+	cmd.Dir = spec.Workdir
+	cmd.Env = append([]string{}, spec.Env...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("copilot bridge stdin: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("copilot bridge stdout: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, nil, fmt.Errorf("copilot bridge start: %w", err)
+	}
+	return cmd, stdin, stdout, nil
+}
+
+func makeBridgeCloser(ln net.Listener, cmd *exec.Cmd, stdin io.Closer) func() error {
+	var once sync.Once
+	return func() error {
+		once.Do(func() {
+			_ = ln.Close()
+			_ = stdin.Close()
+			killProcessGroup(cmd)
+		})
+		return nil
+	}
+}
+
+func killProcessGroup(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = cmd.Wait()
+}
+
+func serveBridgeConn(ln net.Listener, stdin io.WriteCloser, stdout io.ReadCloser) {
+	conn, err := ln.Accept()
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	go func() {
+		_, _ = io.Copy(stdin, conn)
+		_ = stdin.Close()
+	}()
+	pumpRPCFrames(stdout, conn)
+}
+
+func pumpRPCFrames(r io.Reader, w io.Writer) {
+	br := bufio.NewReader(r)
+	for {
+		payload, err := readRPCFrame(br)
+		if err != nil {
+			return
+		}
+		payload = clampHandshakeVersion(payload)
+		if _, err := fmt.Fprintf(w, "Content-Length: %d\r\n\r\n", len(payload)); err != nil {
+			return
+		}
+		if _, err := w.Write(payload); err != nil {
+			return
+		}
+	}
+}
+
+func readRPCFrame(br *bufio.Reader) ([]byte, error) {
+	contentLen := -1
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			break
+		}
+		if k, v, ok := strings.Cut(trimmed, ":"); ok && strings.EqualFold(strings.TrimSpace(k), "Content-Length") {
+			n, convErr := strconv.Atoi(strings.TrimSpace(v))
+			if convErr == nil && n >= 0 {
+				contentLen = n
+			}
+		}
+	}
+	if contentLen < 0 {
+		return nil, errors.New("missing Content-Length header")
+	}
+	buf := make([]byte, contentLen)
+	if _, err := io.ReadFull(br, buf); err != nil {
 		return nil, err
 	}
-	if err = client.Start(ctx); err != nil {
-		return nil, fmt.Errorf("copilot start on runtime %s: %w", version, err)
+	return buf, nil
+}
+
+// clampHandshakeVersion rewrites server protocolVersion > SDKProtocolVersion on connect/ping results only.
+func clampHandshakeVersion(payload []byte) []byte {
+	if !bytes.Contains(payload, []byte(`"protocolVersion"`)) {
+		return payload
 	}
-	return client, nil
+	var msg map[string]any
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		return payload
+	}
+	if _, isReq := msg["method"]; isReq {
+		return payload
+	}
+	res, ok := msg["result"].(map[string]any)
+	if !ok {
+		return payload
+	}
+	ver, ok := res["protocolVersion"].(float64)
+	if !ok || int(ver) <= sdk.SDKProtocolVersion {
+		return payload
+	}
+	res["protocolVersion"] = sdk.SDKProtocolVersion
+	rewritten, err := json.Marshal(msg)
+	if err != nil {
+		return payload
+	}
+	return rewritten
 }
 
 // cachedRuntime is the newest runtime in the CLI's package cache that speaks the SDK's protocol, or "".
