@@ -1,0 +1,388 @@
+package sqlite
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	// stampFlag marks single-schema hash stamps in PRAGMA user_version so they never collide with legacy v1..v999 ints.
+	stampFlag        = 0x40000000
+	legacyVersionCap = 1000
+)
+
+// Schema declares a store's single canonical SQLite DDL; Reconcile diffs live databases against it.
+type Schema struct {
+	Name          string // store name under migrations/, e.g. "memory", "ledger", "codegraph", "instruction"
+	DDL           string // full current declarative SQL schema
+	DBPath        string // empty for :memory: handles (skips on-disk migration index & backups)
+	MigrationsDir string // optional override; default is <nearest "state" ancestor or dir(DBPath)>/migrations
+}
+
+// MigrationIndex is the machine-local index.json written under <migrationsDir>/<store>/.
+type MigrationIndex struct {
+	Schema       int              `json:"schema"`
+	Store        string           `json:"store"`
+	CurrentSeq   int              `json:"current_seq"`
+	CurrentHash  string           `json:"current_hash"`
+	CurrentStamp int              `json:"current_stamp"`
+	Entries      []MigrationEntry `json:"entries"`
+}
+
+// MigrationEntry records one baseline, adopt, or drift migration applied on this machine.
+type MigrationEntry struct {
+	Seq        int    `json:"seq"`
+	Kind       string `json:"kind"` // baseline, adopt, migrate
+	FromHash   string `json:"from_hash,omitempty"`
+	ToHash     string `json:"to_hash"`
+	Stamp      int    `json:"stamp"`
+	SchemaFile string `json:"schema_file"`
+	StepFile   string `json:"step_file,omitempty"`
+	DBPath     string `json:"db_path,omitempty"`
+	Summary    string `json:"summary,omitempty"`
+	AppliedAt  string `json:"applied_at"`
+}
+
+// DriftReport describes whether a live SQLite database matches code's single Schema without mutating it.
+type DriftReport struct {
+	Store       string   `json:"store"`
+	DBPath      string   `json:"db_path"`
+	IndexPath   string   `json:"index_path,omitempty"`
+	Exists      bool     `json:"exists"`
+	InSync      bool     `json:"in_sync"`
+	CurrentHash string   `json:"current_hash,omitempty"`
+	TargetHash  string   `json:"target_hash"`
+	Seq         int      `json:"seq,omitempty"`
+	Statements  []string `json:"statements,omitempty"`
+}
+
+// SchemaHash returns the 16-hex-char SHA-256 fingerprint of a normalized DDL schema.
+func SchemaHash(ddl string) string {
+	sum := sha256.Sum256([]byte(normalizeSQL(ddl)))
+	return hex.EncodeToString(sum[:8])
+}
+
+// SchemaStamp returns a deterministic positive 31-bit integer (bit 30 set) stored in PRAGMA user_version.
+func SchemaStamp(ddl string) int {
+	sum := sha256.Sum256([]byte(normalizeSQL(ddl)))
+	return int(stampFlag | (binary.BigEndian.Uint32(sum[:4]) & 0x3fffffff))
+}
+
+// MatchesSchema reports whether a read-only database handle satisfies ddl without mutating the database.
+func MatchesSchema(ctx context.Context, db *sql.DB, ddl string) bool {
+	ver, err := UserVersion(ctx, db)
+	if err != nil {
+		return false
+	}
+	if ver == SchemaStamp(ddl) {
+		return true
+	}
+	if ver <= 0 || ver >= legacyVersionCap {
+		return false
+	}
+	target, err := loadTargetCatalog(ctx, ddl)
+	if err != nil {
+		return false
+	}
+	live, err := loadCatalog(ctx, db)
+	if err != nil {
+		return false
+	}
+	plan, err := diffCatalogs(live, target, ddl)
+	return err == nil && plan.empty()
+}
+
+// Reconcile brings db into exact agreement with s.DDL and records the schema snapshot and drift SQL in migrations/<store>/.
+func Reconcile(ctx context.Context, db *sql.DB, s Schema) error {
+	if strings.TrimSpace(s.Name) == "" || strings.TrimSpace(s.DDL) == "" {
+		return errors.New("sqlite: schema requires non-empty Name and DDL")
+	}
+	targetHash := SchemaHash(s.DDL)
+	targetStamp := SchemaStamp(s.DDL)
+	storeDir := resolveStoreMigrationsDir(s)
+
+	ver, err := UserVersion(ctx, db)
+	if err != nil {
+		return err
+	}
+	if ver == targetStamp && indexSynced(storeDir, targetHash) {
+		return nil
+	}
+	return reconcileSlow(ctx, db, s, storeDir, ver, targetHash, targetStamp)
+}
+
+func reconcileSlow(
+	ctx context.Context, db *sql.DB, s Schema, storeDir string, prevVer int, targetHash string, targetStamp int,
+) error {
+	target, err := loadTargetCatalog(ctx, s.DDL)
+	if err != nil {
+		return err
+	}
+	live, err := loadCatalog(ctx, db)
+	if err != nil {
+		return err
+	}
+	plan, err := diffCatalogs(live, target, s.DDL)
+	if err != nil {
+		return err
+	}
+	if plan.Kind == "migrate" {
+		if err := verifyPlanInMemory(ctx, live, target, plan); err != nil {
+			return err
+		}
+	}
+	idx := loadMigrationIndex(storeDir, s.Name)
+	fromHash := previousHashLabel(idx, prevVer, live.empty())
+	if plan.Kind == "migrate" && s.DBPath != "" {
+		if err := backupLabel(ctx, s.DBPath, fromHash); err != nil {
+			return err
+		}
+	}
+	if err := execDriftPlan(ctx, db, plan, targetStamp); err != nil {
+		return err
+	}
+	if storeDir != "" {
+		return recordMigration(storeDir, idx, s, plan, fromHash, targetHash, targetStamp)
+	}
+	return nil
+}
+
+// Inspect checks a database file read-only against s.DDL and its machine migration index without modifying anything.
+func Inspect(ctx context.Context, s Schema) (DriftReport, error) {
+	rep := DriftReport{Store: s.Name, DBPath: s.DBPath, TargetHash: SchemaHash(s.DDL)}
+	if storeDir := resolveStoreMigrationsDir(s); storeDir != "" {
+		rep.IndexPath = filepath.Join(storeDir, "index.json")
+		idx := loadMigrationIndex(storeDir, s.Name)
+		rep.Seq, rep.CurrentHash = idx.CurrentSeq, idx.CurrentHash
+	}
+	if _, err := os.Stat(s.DBPath); errors.Is(err, os.ErrNotExist) {
+		return rep, nil
+	}
+	rep.Exists = true
+	db, err := OpenReadOnlyContext(ctx, s.DBPath)
+	if err != nil {
+		return rep, err
+	}
+	defer func() { _ = db.Close() }()
+	ver, err := UserVersion(ctx, db)
+	if err != nil {
+		return rep, err
+	}
+	if ver == SchemaStamp(s.DDL) {
+		rep.InSync, rep.CurrentHash = true, rep.TargetHash
+		return rep, nil
+	}
+	target, err := loadTargetCatalog(ctx, s.DDL)
+	if err != nil {
+		return rep, err
+	}
+	live, err := loadCatalog(ctx, db)
+	if err != nil {
+		return rep, err
+	}
+	plan, err := diffCatalogs(live, target, s.DDL)
+	if err != nil {
+		return rep, err
+	}
+	rep.InSync = plan.empty()
+	rep.Statements = plan.Statements
+	return rep, nil
+}
+
+func execDriftPlan(ctx context.Context, db *sql.DB, plan driftPlan, targetStamp int) error {
+	if plan.NeedsFKOff {
+		if _, err := db.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+			return err
+		}
+		if _, err := db.ExecContext(ctx, "PRAGMA legacy_alter_table=ON"); err != nil {
+			_, _ = db.ExecContext(ctx, "PRAGMA foreign_keys=ON")
+			return err
+		}
+		defer func() {
+			_, _ = db.ExecContext(context.Background(), "PRAGMA legacy_alter_table=OFF")
+			_, _ = db.ExecContext(context.Background(), "PRAGMA foreign_keys=ON")
+		}()
+	}
+	return WithTx(ctx, db, func(tx *sql.Tx) error {
+		for _, stmt := range plan.Statements {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("sqlite: exec %q: %w", truncSQL(stmt), err)
+			}
+		}
+		if plan.NeedsFKOff {
+			if err := checkForeignKeys(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if targetStamp > 0 {
+			_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", targetStamp))
+			return err
+		}
+		return nil
+	})
+}
+
+func checkForeignKeys(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+	if err != nil {
+		return fmt.Errorf("sqlite: foreign_key_check: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	if rows.Next() {
+		var tbl, parent string
+		var rowid, fkid sql.NullInt64
+		_ = rows.Scan(&tbl, &rowid, &parent, &fkid)
+		return fmt.Errorf("sqlite: foreign key violation on %s -> %s", tbl, parent)
+	}
+	return rows.Err()
+}
+
+func resolveStoreMigrationsDir(s Schema) string {
+	if s.MigrationsDir != "" {
+		return filepath.Join(s.MigrationsDir, s.Name)
+	}
+	if s.DBPath == "" {
+		return ""
+	}
+	clean := filepath.Clean(s.DBPath)
+	for cur := filepath.Dir(clean); ; cur = filepath.Dir(cur) {
+		if filepath.Base(cur) == "state" {
+			return filepath.Join(cur, "migrations", s.Name)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+	}
+	return filepath.Join(filepath.Dir(clean), "migrations", s.Name)
+}
+
+func indexSynced(storeDir, targetHash string) bool {
+	if storeDir == "" {
+		return true
+	}
+	idx := loadMigrationIndex(storeDir, "")
+	return idx.CurrentHash == targetHash && idx.CurrentSeq > 0
+}
+
+func loadMigrationIndex(storeDir, store string) MigrationIndex {
+	idx := MigrationIndex{Schema: 1, Store: store}
+	if storeDir == "" {
+		return idx
+	}
+	raw, err := os.ReadFile(filepath.Join(storeDir, "index.json"))
+	if err != nil {
+		return idx
+	}
+	_ = json.Unmarshal(raw, &idx)
+	if idx.Schema == 0 {
+		idx.Schema = 1
+	}
+	if idx.Store == "" {
+		idx.Store = store
+	}
+	return idx
+}
+
+func previousHashLabel(idx MigrationIndex, prevVer int, empty bool) string {
+	if empty {
+		return "empty"
+	}
+	if idx.CurrentHash != "" {
+		return idx.CurrentHash
+	}
+	if prevVer > 0 && prevVer < legacyVersionCap {
+		return fmt.Sprintf("v%d", prevVer)
+	}
+	return "unknown"
+}
+
+func recordMigration(
+	storeDir string, idx MigrationIndex, s Schema, plan driftPlan, fromHash, targetHash string, targetStamp int,
+) error {
+	seq := idx.CurrentSeq + 1
+	schemaRel := filepath.ToSlash(filepath.Join("schemas", fmt.Sprintf("%04d_%s.sql", seq, targetHash)))
+	if err := writeFileAtomic(filepath.Join(storeDir, filepath.FromSlash(schemaRel)),
+		[]byte(strings.TrimSpace(s.DDL)+"\n")); err != nil {
+		return err
+	}
+	stepRel := ""
+	if plan.Kind == "migrate" && len(plan.Statements) > 0 {
+		stepRel = filepath.ToSlash(filepath.Join("steps", fmt.Sprintf("%04d_%s_to_%s.sql", seq, fromHash, targetHash)))
+		body := fmt.Sprintf("-- store: %s  from: %s  to: %s\n", s.Name, fromHash, targetHash) +
+			strings.Join(plan.Statements, ";\n") + ";\n"
+		if err := writeFileAtomic(filepath.Join(storeDir, filepath.FromSlash(stepRel)), []byte(body)); err != nil {
+			return err
+		}
+	}
+	idx.Store = s.Name
+	idx.CurrentSeq = seq
+	idx.CurrentHash = targetHash
+	idx.CurrentStamp = targetStamp
+	idx.Entries = append(idx.Entries, MigrationEntry{
+		Seq: seq, Kind: plan.Kind, FromHash: fromHash, ToHash: targetHash, Stamp: targetStamp,
+		SchemaFile: schemaRel, StepFile: stepRel, DBPath: s.DBPath, Summary: plan.Summary,
+		AppliedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	raw, err := json.MarshalIndent(idx, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(storeDir, "index.json"), append(raw, '\n'))
+}
+
+func backupLabel(ctx context.Context, dbPath, label string) error {
+	dir, err := os.MkdirTemp(filepath.Dir(dbPath), ".backup-*")
+	if err != nil {
+		return fmt.Errorf("sqlite: backup dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	temp := filepath.Join(dir, "snapshot.db")
+	if err := Snapshot(ctx, dbPath, temp); err != nil {
+		return err
+	}
+	dst := fmt.Sprintf("%s.bak-%s", dbPath, label)
+	if err := os.Rename(temp, dst); err != nil {
+		return fmt.Errorf("sqlite: write backup %s: %w", dst, err)
+	}
+	return nil
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("sqlite: mkdir %s: %w", filepath.Dir(path), err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, path)
+}
+
+func truncSQL(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) > 120 {
+		return s[:120] + "..."
+	}
+	return s
+}

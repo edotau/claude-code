@@ -1,0 +1,495 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+type dbCatalog struct {
+	Tables        map[string]tableInfo
+	VirtualTables map[string]objectInfo
+	Indexes       map[string]objectInfo
+	Triggers      map[string]objectInfo
+}
+
+type tableInfo struct {
+	Name         string
+	RawSQL       string
+	Columns      []columnInfo
+	ColByName    map[string]columnInfo
+	ColumnDefs   map[string]string
+	ForeignKeys  []fkInfo
+	Checks       []string
+	UniqueSets   []string
+	WithoutRowID bool
+	Strict       bool
+}
+
+type columnInfo struct {
+	Name    string
+	Type    string
+	NotNull bool
+	Default string
+	PK      int
+}
+
+type fkInfo struct {
+	Table    string
+	From     string
+	To       string
+	OnUpdate string
+	OnDelete string
+}
+
+type objectInfo struct {
+	Name    string
+	Table   string
+	RawSQL  string
+	NormSQL string
+}
+
+func (c dbCatalog) empty() bool {
+	return len(c.Tables) == 0 && len(c.VirtualTables) == 0 && len(c.Indexes) == 0 && len(c.Triggers) == 0
+}
+
+func loadTargetCatalog(ctx context.Context, ddl string) (dbCatalog, error) {
+	mem, err := OpenMemory()
+	if err != nil {
+		return dbCatalog{}, err
+	}
+	defer func() { _ = mem.Close() }()
+	if _, err := mem.ExecContext(ctx, ddl); err != nil {
+		return dbCatalog{}, fmt.Errorf("sqlite: parse target schema: %w", err)
+	}
+	return loadCatalog(ctx, mem)
+}
+
+func loadCatalog(ctx context.Context, db *sql.DB) (dbCatalog, error) {
+	cat := dbCatalog{
+		Tables:        map[string]tableInfo{},
+		VirtualTables: map[string]objectInfo{},
+		Indexes:       map[string]objectInfo{},
+		Triggers:      map[string]objectInfo{},
+	}
+	rows, err := db.QueryContext(ctx, `SELECT type, name, tbl_name, sql FROM sqlite_schema
+		WHERE name NOT LIKE 'sqlite_%' AND sql IS NOT NULL ORDER BY name`)
+	if err != nil {
+		return cat, fmt.Errorf("sqlite: read sqlite_schema: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var rawTables []objectInfo
+	for rows.Next() {
+		var typ string
+		var obj objectInfo
+		if err := rows.Scan(&typ, &obj.Name, &obj.Table, &obj.RawSQL); err != nil {
+			return cat, err
+		}
+		obj.NormSQL = normalizeSQL(obj.RawSQL)
+		switch typ {
+		case "table":
+			if strings.HasPrefix(obj.NormSQL, "create virtual table ") {
+				cat.VirtualTables[obj.Name] = obj
+			} else {
+				rawTables = append(rawTables, obj)
+			}
+		case "index":
+			cat.Indexes[obj.Name] = obj
+		case "trigger":
+			cat.Triggers[obj.Name] = obj
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return cat, err
+	}
+	for _, obj := range rawTables {
+		if isVirtualShadow(obj.Name, cat.VirtualTables) {
+			continue
+		}
+		tbl, err := inspectTable(ctx, db, obj)
+		if err != nil {
+			return cat, err
+		}
+		cat.Tables[obj.Name] = tbl
+	}
+	return cat, nil
+}
+
+func isVirtualShadow(name string, vtabs map[string]objectInfo) bool {
+	for vname := range vtabs {
+		for _, suffix := range []string{"_config", "_content", "_data", "_docsize", "_idx", "_vocab"} {
+			if name == vname+suffix {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func inspectTable(ctx context.Context, db *sql.DB, obj objectInfo) (tableInfo, error) {
+	cols, err := loadTableColumns(ctx, db, obj.Name)
+	if err != nil {
+		return tableInfo{}, err
+	}
+	fks, err := loadTableForeignKeys(ctx, db, obj.Name)
+	if err != nil {
+		return tableInfo{}, err
+	}
+	uniques, err := loadTableUniques(ctx, db, obj.Name)
+	if err != nil {
+		return tableInfo{}, err
+	}
+	byName := make(map[string]columnInfo, len(cols))
+	for _, c := range cols {
+		byName[strings.ToLower(c.Name)] = c
+	}
+	norm := obj.NormSQL
+	return tableInfo{
+		Name:         obj.Name,
+		RawSQL:       obj.RawSQL,
+		Columns:      cols,
+		ColByName:    byName,
+		ColumnDefs:   extractColumnDefs(obj.RawSQL),
+		ForeignKeys:  fks,
+		Checks:       extractChecks(obj.RawSQL),
+		UniqueSets:   uniques,
+		WithoutRowID: strings.Contains(norm, "without rowid"),
+		Strict:       strings.HasSuffix(norm, " strict") || strings.Contains(norm, " strict,"),
+	}, nil
+}
+
+func loadTableColumns(ctx context.Context, db *sql.DB, table string) ([]columnInfo, error) {
+	rows, err := db.QueryContext(ctx, "PRAGMA table_xinfo("+quoteIdent(table)+")")
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: table_xinfo %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var cols []columnInfo
+	for rows.Next() {
+		var cid, notnull, pk, hidden int
+		var name, colType string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notnull, &dflt, &pk, &hidden); err != nil {
+			return nil, err
+		}
+		if hidden != 0 {
+			continue
+		}
+		cols = append(cols, columnInfo{
+			Name:    name,
+			Type:    strings.ToUpper(strings.TrimSpace(colType)),
+			NotNull: notnull != 0,
+			Default: strings.TrimSpace(dflt.String),
+			PK:      pk,
+		})
+	}
+	return cols, rows.Err()
+}
+
+func loadTableForeignKeys(ctx context.Context, db *sql.DB, table string) ([]fkInfo, error) {
+	rows, err := db.QueryContext(ctx, "PRAGMA foreign_key_list("+quoteIdent(table)+")")
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: foreign_key_list %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []fkInfo
+	for rows.Next() {
+		var id, seq int
+		var tbl, from, to, onUpd, onDel, match string
+		if err := rows.Scan(&id, &seq, &tbl, &from, &to, &onUpd, &onDel, &match); err != nil {
+			return nil, err
+		}
+		out = append(out, fkInfo{
+			Table: strings.ToLower(tbl), From: strings.ToLower(from), To: strings.ToLower(to),
+			OnUpdate: strings.ToUpper(onUpd), OnDelete: strings.ToUpper(onDel),
+		})
+	}
+	slices.SortFunc(out, compareFK)
+	return out, rows.Err()
+}
+
+func compareFK(a, b fkInfo) int {
+	for _, pair := range [][2]string{
+		{a.Table, b.Table}, {a.From, b.From}, {a.To, b.To}, {a.OnUpdate, b.OnUpdate}, {a.OnDelete, b.OnDelete},
+	} {
+		if pair[0] != pair[1] {
+			return strings.Compare(pair[0], pair[1])
+		}
+	}
+	return 0
+}
+
+func loadTableUniques(ctx context.Context, db *sql.DB, table string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, "PRAGMA index_list("+quoteIdent(table)+")")
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: index_list %s: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var idxNames []string
+	for rows.Next() {
+		var seq, unique, partial int
+		var name, origin string
+		if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
+			return nil, err
+		}
+		if origin == "u" {
+			idxNames = append(idxNames, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var sets []string
+	for _, idx := range idxNames {
+		cols, err := loadIndexCols(ctx, db, idx)
+		if err != nil {
+			return nil, err
+		}
+		sets = append(sets, strings.Join(cols, ","))
+	}
+	slices.Sort(sets)
+	return sets, nil
+}
+
+func loadIndexCols(ctx context.Context, db *sql.DB, idx string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, "PRAGMA index_info("+quoteIdent(idx)+")")
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: index_info %s: %w", idx, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var cols []string
+	for rows.Next() {
+		var seqno, cid int
+		var name sql.NullString
+		if err := rows.Scan(&seqno, &cid, &name); err != nil {
+			return nil, err
+		}
+		cols = append(cols, strings.ToLower(name.String))
+	}
+	return cols, rows.Err()
+}
+
+func quoteIdent(name string) string {
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
+}
+
+// normalizeSQL canonicalizes SQL DDL outside single-quoted literals so whitespace and IF NOT EXISTS never look like drift.
+func normalizeSQL(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inQuote, needSpace := false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\'' {
+			if needSpace && b.Len() > 0 {
+				b.WriteByte(' ')
+				needSpace = false
+			}
+			inQuote = !inQuote
+			b.WriteByte(c)
+			continue
+		}
+		if inQuote {
+			b.WriteByte(c)
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			needSpace = b.Len() > 0
+			continue
+		}
+		if c == '(' || c == ')' || c == ',' || c == ';' {
+			needSpace = false
+			b.WriteByte(c)
+			continue
+		}
+		if needSpace && b.Len() > 0 {
+			last := b.String()[b.Len()-1]
+			if last != '(' && last != ',' {
+				b.WriteByte(' ')
+			}
+			needSpace = false
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b.WriteByte(c)
+	}
+	out := strings.TrimSuffix(strings.TrimSpace(b.String()), ";")
+	for _, old := range []string{
+		"create table if not exists ", "create unique index if not exists ",
+		"create index if not exists ", "create trigger if not exists ",
+		"create virtual table if not exists ",
+	} {
+		if strings.HasPrefix(out, old) {
+			out = strings.Replace(out, " if not exists ", " ", 1)
+			break
+		}
+	}
+	return out
+}
+
+func extractChecks(rawSQL string) []string {
+	lower := strings.ToLower(rawSQL)
+	var out []string
+	inQuote := false
+	for i := 0; i < len(rawSQL); i++ {
+		if rawSQL[i] == '\'' {
+			inQuote = !inQuote
+			continue
+		}
+		if inQuote || !strings.HasPrefix(lower[i:], "check") {
+			continue
+		}
+		if (i > 0 && isIdentChar(lower[i-1])) || (i+5 < len(lower) && isIdentChar(lower[i+5])) {
+			continue
+		}
+		j := skipSpace(rawSQL, i+5)
+		if j >= len(rawSQL) || rawSQL[j] != '(' {
+			continue
+		}
+		if end := matchParen(rawSQL, j); end > j {
+			out = append(out, normalizeSQL(rawSQL[j:end+1]))
+			i = end
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func extractColumnDefs(rawSQL string) map[string]string {
+	out := map[string]string{}
+	start := strings.IndexByte(rawSQL, '(')
+	if start < 0 {
+		return out
+	}
+	end := matchParen(rawSQL, start)
+	if end <= start {
+		return out
+	}
+	for _, clause := range splitTopLevel(rawSQL[start+1 : end]) {
+		clause = strings.TrimSpace(clause)
+		if clause == "" {
+			continue
+		}
+		head := firstToken(clause)
+		if head == "" || isTableConstraint(head) {
+			continue
+		}
+		out[strings.ToLower(unquoteIdent(head))] = clause
+	}
+	return out
+}
+
+func splitTopLevel(body string) []string {
+	var parts []string
+	depth, start := 0, 0
+	inSingle, inDouble := false, false
+	for i := 0; i < len(body); i++ {
+		switch body[i] {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '(':
+			if !inSingle && !inDouble {
+				depth++
+			}
+		case ')':
+			if !inSingle && !inDouble && depth > 0 {
+				depth--
+			}
+		case ',':
+			if !inSingle && !inDouble && depth == 0 {
+				parts = append(parts, body[start:i])
+				start = i + 1
+			}
+		}
+	}
+	return append(parts, body[start:])
+}
+
+func matchParen(s string, open int) int {
+	depth := 0
+	inSingle, inDouble := false, false
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '\'':
+			if !inDouble {
+				inSingle = !inSingle
+			}
+		case '"':
+			if !inSingle {
+				inDouble = !inDouble
+			}
+		case '(':
+			if !inSingle && !inDouble {
+				depth++
+			}
+		case ')':
+			if !inSingle && !inDouble {
+				depth--
+				if depth == 0 {
+					return i
+				}
+			}
+		}
+	}
+	return -1
+}
+
+func skipSpace(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
+		i++
+	}
+	return i
+}
+
+func isIdentChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+func firstToken(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if s[0] == '"' || s[0] == '`' || s[0] == '[' {
+		closeCh := s[0]
+		if closeCh == '[' {
+			closeCh = ']'
+		}
+		if end := strings.IndexByte(s[1:], closeCh); end >= 0 {
+			return s[:end+2]
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == '(' {
+			return s[:i]
+		}
+	}
+	return s
+}
+
+func unquoteIdent(tok string) string {
+	if len(tok) >= 2 {
+		if (tok[0] == '"' && tok[len(tok)-1] == '"') || (tok[0] == '`' && tok[len(tok)-1] == '`') ||
+			(tok[0] == '[' && tok[len(tok)-1] == ']') {
+			return tok[1 : len(tok)-1]
+		}
+	}
+	return tok
+}
+
+func isTableConstraint(head string) bool {
+	switch strings.ToUpper(unquoteIdent(head)) {
+	case "PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT":
+		return true
+	}
+	return false
+}
