@@ -75,6 +75,9 @@ export type AgentState = {
 export type MessageRow = { readonly sender: string; readonly text: string }
 export type MessageLabeller = (row: MessageRow) => string | undefined
 
+// Predicate deciding whether a collapsed tool-output row should be drawn dimmed in the transcript.
+export type ToolDimmer = (call: ToolCall) => boolean
+
 // A registered tool; `registered` settles false when the host refused it, so a mod can skip what depends on it.
 export type ToolHandle = Disposable & { readonly registered: Promise<boolean> }
 
@@ -155,6 +158,8 @@ export type Host = {
     setAgentRows(key: string, rows: Readonly<Record<string, readonly string[]>> | null): void
     // Labels the one-line row of a message another agent sent; the expanded row is always the engine's own.
     labelMessages(labeller: MessageLabeller): Disposable
+    // Dims the collapsed tool-output rows of calls matching `dimmer`; expanded (`ctrl+o`) and errored rows stay native.
+    dimToolOutputs(dimmer: ToolDimmer): Disposable
     notify(text: string): void
     // Shows (or with null, hides) the one picture; a later call replaces it. Never takes the keyboard.
     setPicture(picture: Picture | null): void
