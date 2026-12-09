@@ -435,9 +435,10 @@ func (s *Store) finish(
 		}
 		have := cands[p]
 		have.hit.Name, have.hit.Description, have.typ, have.modNS, have.hit.Stale = name, desc, memo.NoteType(typ), modNS, isStale
-		have.hit.Category = memo.FeedbackCategory(cat)
+		chosenCat, matchesExplicit := selectDocCategory(cat, req.Category, inferred)
+		have.hit.Category = chosenCat
 		kept[p] = true
-		if (otherRepo && req.Repo != "") || (req.Category.IsValid() && have.hit.Category != req.Category) {
+		if (otherRepo && req.Repo != "") || (req.Category.IsValid() && !matchesExplicit) {
 			delete(cands, p)
 			continue
 		}
@@ -459,7 +460,7 @@ func (s *Store) finish(
 }
 
 func finishQuery(req memo.RecallRequest, cands map[string]*candidate, boostScope bool) (string, []any) {
-	catExpr := `COALESCE((SELECT scope_val FROM doc_scopes WHERE doc = d.path AND scope_kind = 'category' LIMIT 1), '')`
+	catExpr := `COALESCE((SELECT group_concat(scope_val, ',') FROM doc_scopes WHERE doc = d.path AND scope_kind = 'category'), '')`
 	if !boostScope {
 		args := make([]any, 0, len(cands)+1)
 		args = append(args, req.Repo)
@@ -485,6 +486,32 @@ func finishQuery(req memo.RecallRequest, cands map[string]*candidate, boostScope
 		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
 		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'project' AND scope_val = ?)
 		FROM docs d WHERE d.kind = 'note' AND d.path IN (` + marks(len(cands)) + `)`, args
+}
+
+func selectDocCategory(
+	csv string, explicit memo.FeedbackCategory, inferred []memo.FeedbackCategory,
+) (memo.FeedbackCategory, bool) {
+	var cats []memo.FeedbackCategory
+	for part := range strings.SplitSeq(csv, ",") {
+		if c := memo.FeedbackCategory(strings.TrimSpace(part)); c.IsValid() {
+			cats = append(cats, c)
+		}
+	}
+	if explicit.IsValid() {
+		if slices.Contains(cats, explicit) {
+			return explicit, true
+		}
+		return "", false
+	}
+	for _, want := range inferred {
+		if slices.Contains(cats, want) {
+			return want, true
+		}
+	}
+	if len(cats) > 0 {
+		return cats[0], true
+	}
+	return "", true
 }
 
 func categoryBoost(explicit memo.FeedbackCategory, inferred []memo.FeedbackCategory, have memo.FeedbackCategory) int {

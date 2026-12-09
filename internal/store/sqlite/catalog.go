@@ -10,22 +10,29 @@ import (
 
 type dbCatalog struct {
 	Tables        map[string]tableInfo
-	VirtualTables map[string]objectInfo
+	VirtualTables map[string]vtabInfo
 	Indexes       map[string]objectInfo
 	Triggers      map[string]objectInfo
 }
 
+type vtabInfo struct {
+	objectInfo
+	Columns         []string
+	ExternalContent bool
+}
+
 type tableInfo struct {
-	Name         string
-	RawSQL       string
-	Columns      []columnInfo
-	ColByName    map[string]columnInfo
-	ColumnDefs   map[string]string
-	ForeignKeys  []fkInfo
-	Checks       []string
-	UniqueSets   []string
-	WithoutRowID bool
-	Strict       bool
+	Name          string
+	RawSQL        string
+	Columns       []columnInfo
+	ColByName     map[string]columnInfo
+	ColumnDefs    map[string]string
+	ForeignKeys   []fkInfo
+	Checks        []string
+	UniqueSets    []string
+	WithoutRowID  bool
+	Strict        bool
+	Autoincrement bool
 }
 
 type columnInfo struct {
@@ -73,7 +80,7 @@ func loadTargetCatalog(ctx context.Context, ddl string) (dbCatalog, error) {
 func loadCatalog(ctx context.Context, db *sql.DB) (dbCatalog, error) {
 	cat := dbCatalog{
 		Tables:        map[string]tableInfo{},
-		VirtualTables: map[string]objectInfo{},
+		VirtualTables: map[string]vtabInfo{},
 		Indexes:       map[string]objectInfo{},
 		Triggers:      map[string]objectInfo{},
 	}
@@ -83,7 +90,7 @@ func loadCatalog(ctx context.Context, db *sql.DB) (dbCatalog, error) {
 		return cat, fmt.Errorf("sqlite: read sqlite_schema: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var rawTables []objectInfo
+	var rawTables, rawVtabs []objectInfo
 	for rows.Next() {
 		var typ string
 		var obj objectInfo
@@ -94,7 +101,7 @@ func loadCatalog(ctx context.Context, db *sql.DB) (dbCatalog, error) {
 		switch typ {
 		case "table":
 			if strings.HasPrefix(obj.NormSQL, "create virtual table ") {
-				cat.VirtualTables[obj.Name] = obj
+				rawVtabs = append(rawVtabs, obj)
 			} else {
 				rawTables = append(rawTables, obj)
 			}
@@ -107,20 +114,53 @@ func loadCatalog(ctx context.Context, db *sql.DB) (dbCatalog, error) {
 	if err := rows.Err(); err != nil {
 		return cat, err
 	}
+	if err := populateCatalogTables(ctx, db, &cat, rawVtabs, rawTables); err != nil {
+		return cat, err
+	}
+	return cat, nil
+}
+
+func populateCatalogTables(ctx context.Context, db *sql.DB, cat *dbCatalog, rawVtabs, rawTables []objectInfo) error {
+	for _, obj := range rawVtabs {
+		vt, err := inspectVirtualTable(ctx, db, obj)
+		if err != nil {
+			return err
+		}
+		cat.VirtualTables[obj.Name] = vt
+	}
 	for _, obj := range rawTables {
 		if isVirtualShadow(obj.Name, cat.VirtualTables) {
 			continue
 		}
 		tbl, err := inspectTable(ctx, db, obj)
 		if err != nil {
-			return cat, err
+			return err
 		}
 		cat.Tables[obj.Name] = tbl
 	}
-	return cat, nil
+	return nil
 }
 
-func isVirtualShadow(name string, vtabs map[string]objectInfo) bool {
+func inspectVirtualTable(ctx context.Context, db *sql.DB, obj objectInfo) (vtabInfo, error) {
+	cols, err := loadTableColumns(ctx, db, obj.Name)
+	if err != nil {
+		return vtabInfo{}, err
+	}
+	names := make([]string, 0, len(cols))
+	for _, c := range cols {
+		if c.Hidden == 0 {
+			names = append(names, c.Name)
+		}
+	}
+	return vtabInfo{objectInfo: obj, Columns: names, ExternalContent: isExternalContentFTS(obj.NormSQL)}, nil
+}
+
+func isExternalContentFTS(norm string) bool {
+	return strings.Contains(norm, "content=") && !strings.Contains(norm, "content=''") &&
+		!strings.Contains(norm, `content=""`)
+}
+
+func isVirtualShadow(name string, vtabs map[string]vtabInfo) bool {
 	for vname := range vtabs {
 		for _, suffix := range []string{"_config", "_content", "_data", "_docsize", "_idx", "_vocab"} {
 			if name == vname+suffix {
@@ -156,16 +196,17 @@ func inspectTable(ctx context.Context, db *sql.DB, obj objectInfo) (tableInfo, e
 	}
 	norm := obj.NormSQL
 	return tableInfo{
-		Name:         obj.Name,
-		RawSQL:       obj.RawSQL,
-		Columns:      cols,
-		ColByName:    byName,
-		ColumnDefs:   colDefs,
-		ForeignKeys:  fks,
-		Checks:       extractChecks(obj.RawSQL),
-		UniqueSets:   uniques,
-		WithoutRowID: strings.Contains(norm, "without rowid"),
-		Strict:       strings.HasSuffix(norm, " strict") || strings.Contains(norm, " strict,"),
+		Name:          obj.Name,
+		RawSQL:        obj.RawSQL,
+		Columns:       cols,
+		ColByName:     byName,
+		ColumnDefs:    colDefs,
+		ForeignKeys:   fks,
+		Checks:        extractChecks(obj.RawSQL),
+		UniqueSets:    uniques,
+		WithoutRowID:  strings.Contains(norm, "without rowid"),
+		Strict:        strings.HasSuffix(norm, " strict") || strings.Contains(norm, " strict,"),
+		Autoincrement: strings.Contains(norm, "autoincrement"),
 	}, nil
 }
 

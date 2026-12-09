@@ -28,7 +28,11 @@ func diffCatalogs(live, target dbCatalog, targetDDL string) (driftPlan, error) {
 	needsFKOff := false
 	rebuilt := map[string]bool{}
 	stmts = append(stmts, dropStaleTriggersAndIndexes(live, target)...)
-	stmts = append(stmts, diffVirtualTables(live, target)...)
+	vtStmts, err := diffVirtualTables(live, target)
+	if err != nil {
+		return driftPlan{}, err
+	}
+	stmts = append(stmts, vtStmts...)
 	tblStmts, tblFK, err := diffNormalTables(live, target, rebuilt)
 	if err != nil {
 		return driftPlan{}, err
@@ -67,7 +71,7 @@ func dropStaleTriggersAndIndexes(live, target dbCatalog) []string {
 	return out
 }
 
-func diffVirtualTables(live, target dbCatalog) []string {
+func diffVirtualTables(live, target dbCatalog) ([]string, error) {
 	var out []string
 	for _, name := range sortedKeys(live.VirtualTables) {
 		if _, ok := target.VirtualTables[name]; !ok {
@@ -79,11 +83,50 @@ func diffVirtualTables(live, target dbCatalog) []string {
 		have, ok := live.VirtualTables[name]
 		if !ok {
 			out = append(out, want.RawSQL)
-		} else if have.NormSQL != want.NormSQL {
-			out = append(out, "DROP TABLE "+quoteIdent(name), want.RawSQL)
+			continue
+		}
+		if have.NormSQL == want.NormSQL {
+			continue
+		}
+		rb, err := rebuildVirtualTableStmts(have, want)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rb...)
+	}
+	return out, nil
+}
+
+func rebuildVirtualTableStmts(have, want vtabInfo) ([]string, error) {
+	if want.ExternalContent {
+		q := quoteIdent(want.Name)
+		return []string{"DROP TABLE " + q, want.RawSQL, fmt.Sprintf("INSERT INTO %s(%s) VALUES('rebuild')", q, q)}, nil
+	}
+	haveCols := make(map[string]bool, len(have.Columns))
+	for _, c := range have.Columns {
+		haveCols[strings.ToLower(c)] = true
+	}
+	var common []string
+	for _, c := range want.Columns {
+		if haveCols[strings.ToLower(c)] {
+			common = append(common, quoteIdent(c))
 		}
 	}
-	return out
+	if len(common) == 0 {
+		return nil, fmt.Errorf("sqlite: virtual table %s changed with no common columns; refusing destructive drop", want.Name)
+	}
+	tmpName := want.Name + "__new"
+	createTmp, err := rewriteCreateHeader(want.RawSQL, "create virtual table", tmpName)
+	if err != nil {
+		return nil, err
+	}
+	cols := strings.Join(append([]string{`"rowid"`}, common...), ", ")
+	return []string{
+		createTmp,
+		fmt.Sprintf("INSERT INTO %s(%s) SELECT %s FROM %s", quoteIdent(tmpName), cols, cols, quoteIdent(want.Name)),
+		"DROP TABLE " + quoteIdent(want.Name),
+		fmt.Sprintf("ALTER TABLE %s RENAME TO %s", quoteIdent(tmpName), quoteIdent(want.Name)),
+	}, nil
 }
 
 func diffNormalTables(live, target dbCatalog, rebuilt map[string]bool) ([]string, bool, error) {
@@ -140,7 +183,8 @@ func createIndexesAndTriggers(live, target dbCatalog, rebuilt map[string]bool) [
 }
 
 func sameTableSchema(a, b tableInfo) bool {
-	if len(a.Columns) != len(b.Columns) || a.WithoutRowID != b.WithoutRowID || a.Strict != b.Strict {
+	if len(a.Columns) != len(b.Columns) || a.WithoutRowID != b.WithoutRowID ||
+		a.Strict != b.Strict || a.Autoincrement != b.Autoincrement {
 		return false
 	}
 	if !slices.Equal(a.ForeignKeys, b.ForeignKeys) || !slices.Equal(a.Checks, b.Checks) ||
@@ -163,7 +207,8 @@ func sameColumn(a, b columnInfo) bool {
 
 func additiveColumnStmts(live, target tableInfo) ([]string, bool) {
 	if len(target.Columns) <= len(live.Columns) || live.WithoutRowID != target.WithoutRowID ||
-		live.Strict != target.Strict || !slices.Equal(live.ForeignKeys, target.ForeignKeys) ||
+		live.Strict != target.Strict || live.Autoincrement != target.Autoincrement ||
+		!slices.Equal(live.ForeignKeys, target.ForeignKeys) ||
 		!slices.Equal(live.Checks, target.Checks) || !slices.Equal(live.UniqueSets, target.UniqueSets) {
 		return nil, false
 	}
@@ -200,7 +245,7 @@ func isNonConstantDefault(dflt string) bool {
 
 func rebuildTableStmts(live, target tableInfo) ([]string, error) {
 	tmpName := target.Name + "__new"
-	createTmp, err := rewriteCreateTableName(target.RawSQL, tmpName)
+	createTmp, err := rewriteCreateHeader(target.RawSQL, "create table", tmpName)
 	if err != nil {
 		return nil, err
 	}
@@ -224,6 +269,10 @@ func rebuildTableStmts(live, target tableInfo) ([]string, error) {
 	if len(dstCols) == 0 && len(live.Columns) > 0 {
 		return nil, fmt.Errorf("sqlite: rebuild %s has no common columns with live table; refusing destructive drop", target.Name)
 	}
+	if len(dstCols) > 0 && preservesImplicitRowID(live, target) {
+		dstCols = append([]string{`"rowid"`}, dstCols...)
+		srcExprs = append([]string{`"rowid"`}, srcExprs...)
+	}
 	stmts := []string{createTmp}
 	if len(dstCols) > 0 {
 		stmts = append(stmts, fmt.Sprintf("INSERT INTO %s(%s) SELECT %s FROM %s",
@@ -236,13 +285,41 @@ func rebuildTableStmts(live, target tableInfo) ([]string, error) {
 	return stmts, nil
 }
 
-func rewriteCreateTableName(rawSQL, newName string) (string, error) {
-	lower := strings.ToLower(rawSQL)
-	idx := strings.Index(lower, "create table")
-	if idx < 0 {
-		return "", fmt.Errorf("sqlite: unexpected CREATE TABLE syntax: %q", rawSQL)
+func preservesImplicitRowID(live, target tableInfo) bool {
+	if live.WithoutRowID || target.WithoutRowID || hasRowIDAlias(target) {
+		return false
 	}
-	pos := skipSpace(rawSQL, idx+len("create table"))
+	return !hasExplicitRowIDName(live) && !hasExplicitRowIDName(target)
+}
+
+func hasRowIDAlias(t tableInfo) bool {
+	pkCount := 0
+	var pkType string
+	for _, c := range t.Columns {
+		if c.PK > 0 {
+			pkCount++
+			pkType = c.Type
+		}
+	}
+	return pkCount == 1 && pkType == "INTEGER"
+}
+
+func hasExplicitRowIDName(t tableInfo) bool {
+	for _, name := range []string{"rowid", "_rowid_", "oid"} {
+		if _, ok := t.ColByName[name]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func rewriteCreateHeader(rawSQL, prefix, newName string) (string, error) {
+	lower := strings.ToLower(rawSQL)
+	idx := strings.Index(lower, prefix)
+	if idx < 0 {
+		return "", fmt.Errorf("sqlite: unexpected %s syntax: %q", strings.ToUpper(prefix), rawSQL)
+	}
+	pos := skipSpace(rawSQL, idx+len(prefix))
 	if strings.HasPrefix(lower[pos:], "if not exists") {
 		pos = skipSpace(rawSQL, pos+len("if not exists"))
 	}
