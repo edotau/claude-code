@@ -18,7 +18,8 @@ import (
 
 const (
 	feedbackTargetThreshold = 5.5
-	feedbackAuditThreshold  = 7.5
+	feedbackAuditThreshold  = 9.0
+	feedbackAuditMinRatio   = 0.50
 	maxFeedbackMatches      = 3
 )
 
@@ -301,7 +302,7 @@ func (s *Store) AuditFeedback(ctx context.Context) (FeedbackAudit, error) {
 				continue
 			}
 			m := scoreFeedbackMatch(records[i], records[j], cat, false)
-			if m.Score >= feedbackAuditThreshold {
+			if m.Score >= feedbackAuditThreshold && overlapRatio(records[i], records[j], len(m.SharedTerms)) >= feedbackAuditMinRatio {
 				audit.Overlaps = append(audit.Overlaps, FeedbackOverlap{
 					Category: cat, Left: records[i].note.Path, Right: records[j].note.Path,
 					Score: m.Score, SharedTerms: m.SharedTerms,
@@ -310,6 +311,14 @@ func (s *Store) AuditFeedback(ctx context.Context) (FeedbackAudit, error) {
 		}
 	}
 	return audit, nil
+}
+
+func overlapRatio(left, right feedbackRecord, shared int) float64 {
+	denom := min(len(mergeTerms(left.titleTerms, left.detailTerms)), len(mergeTerms(right.titleTerms, right.detailTerms)))
+	if denom == 0 {
+		return 0
+	}
+	return float64(shared) / float64(denom)
 }
 
 func (s *Store) loadFeedbackRecords(ctx context.Context, excludePath string) ([]feedbackRecord, error) {

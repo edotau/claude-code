@@ -78,7 +78,7 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 	if dropped > 0 {
 		res.Notes = append(res.Notes, fmt.Sprintf("%d notes with stale code citations left out", dropped))
 	}
-	res.Hits = fuse(cands, lex, req.SemanticHits, weights)
+	res.Hits = fuse(cands, lex, req.SemanticHits, weights, inferred)
 	if err := s.fillSnippets(ctx, terms, lex, res.Hits, req); err != nil {
 		return res, err
 	}
@@ -512,7 +512,9 @@ func scopeBoost(req memo.RecallRequest, matchRepo, matchProj bool) int {
 }
 
 // fuse turns the recall rankings into one weighted RRF score per note and returns the hits best first.
-func fuse(cands map[string]*candidate, lex, sem []string, w memo.RecallWeights) []memo.RecallHit {
+func fuse(
+	cands map[string]*candidate, lex, sem []string, w memo.RecallWeights, inferred []memo.FeedbackCategory,
+) []memo.RecallHit {
 	now := time.Now()
 	all := make([]*candidate, 0, len(cands))
 	for _, c := range cands {
@@ -552,11 +554,29 @@ func fuse(cands map[string]*candidate, lex, sem []string, w memo.RecallWeights) 
 	hits := make([]memo.RecallHit, 0, len(all))
 	for _, c := range all {
 		sum := c.hit.LexScore + c.hit.GraphScore + c.hit.ScopeScore + c.hit.SemanticScore + c.hit.RecencyScore
-		c.hit.Score = sum * typeScale(c.typ)
+		scale := typeScale(c.typ)
+		if w.Scope > 0 {
+			scale *= categoryScale(c.hit.Category, inferred)
+		}
+		c.hit.Score = sum * scale
 		hits = append(hits, c.hit)
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })
 	return hits
+}
+
+// categoryScale lifts feedback notes whose typed category matches the query's inferred category above off-category neighbors.
+func categoryScale(have memo.FeedbackCategory, inferred []memo.FeedbackCategory) float64 {
+	if !have.IsValid() {
+		return 1.0
+	}
+	if len(inferred) > 0 && have == inferred[0] {
+		return 1.25
+	}
+	if len(inferred) > 1 && have == inferred[1] {
+		return 1.12
+	}
+	return 1.0
 }
 
 // typeScale favors standing owner feedback over ephemeral reports when lexical and graph scores are close.
