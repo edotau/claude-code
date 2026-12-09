@@ -98,13 +98,13 @@ func readme(files []File) File {
 	return File{Name: "README.md", Source: source, UsedBy: "Template readers", Body: b.String()}
 }
 
-// Write brings dir in line with Render and returns the names whose bytes changed.
-func Write(dir string) ([]string, error) {
+// Write brings dir in line with files and returns the names whose bytes changed.
+func Write(dir string, files []File) ([]string, error) {
 	changed := []string{}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return changed, err
 	}
-	for _, f := range Render() {
+	for _, f := range files {
 		path := filepath.Join(dir, f.Name)
 		have, err := os.ReadFile(path)
 		if err != nil && !os.IsNotExist(err) {
@@ -121,10 +121,10 @@ func Write(dir string) ([]string, error) {
 	return changed, nil
 }
 
-// Check lists the templates in dir that are missing or differ; it never writes.
-func Check(dir string) []Drift {
+// Check lists the files that are missing from dir or differ there; it never writes.
+func Check(dir string, files []File) []Drift {
 	drift := []Drift{}
-	for _, f := range Render() {
+	for _, f := range files {
 		have, err := os.ReadFile(filepath.Join(dir, f.Name))
 		switch {
 		case os.IsNotExist(err):

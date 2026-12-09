@@ -31,6 +31,7 @@ func indexSpec() verb.Spec {
 		Commands: []verb.Command{
 			{Name: "build", Group: "INDEX", Summary: "parse and index the files the manifest sources name", Run: runIndexBuild},
 			{Name: "replay", Group: "INDEX", Summary: "compare recall trigger policies on recorded prompts; report-only", Run: runIndexReplay},
+			{Name: "scan", Group: "INDEX", Summary: "write or check docs/reference/scan.md, rendered from the deny list and settings.json", Run: runIndexScan},
 			{Name: "search", Group: "INDEX", Summary: "select and rank instruction sections within a byte budget", Run: runIndexSearch},
 			{Name: "templates", Group: "INDEX", Summary: "write or check docs/templates/*.md, rendered from the Go types", Run: runIndexTemplates},
 		},
@@ -38,14 +39,38 @@ func indexSpec() verb.Spec {
 }
 
 func runIndexTemplates(_ context.Context, args []string, streams verb.IO) int {
-	fs := flag.NewFlagSet("index templates", flag.ContinueOnError)
+	return runGenerated(generatedDocs{
+		verb: "index templates", label: "templates", dir: filepath.Join("docs", "templates"),
+		render: func() ([]templates.File, error) { return templates.Render(), nil },
+	}, args, streams)
+}
+
+func runIndexScan(_ context.Context, args []string, streams verb.IO) int {
+	return runGenerated(generatedDocs{
+		verb: "index scan", label: "scan index", dir: filepath.Join("docs", "reference"),
+		render: func() ([]templates.File, error) {
+			file, err := templates.ScanIndex(filepath.Join(paths.ConfigDir(), "settings.json"))
+			return []templates.File{file}, err
+		},
+	}, args, streams)
+}
+
+// generatedDocs is one set of files rendered from the harness's own data into a folder of the repository.
+type generatedDocs struct {
+	verb, label, dir string
+	render           func() ([]templates.File, error)
+}
+
+// runGenerated writes the rendered files with --write, else reports drift and exits 0 (R40).
+func runGenerated(docs generatedDocs, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet(docs.verb, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var root, format string
 	var write, check bool
 	fs.StringVar(&root, "root", "", "repository root directory")
 	fs.StringVar(&format, "format", "text", "output format (text|json)")
-	fs.BoolVar(&write, "write", false, "write changed templates")
-	fs.BoolVar(&check, "check", false, "report template drift (default)")
+	fs.BoolVar(&write, "write", false, "write changed files")
+	fs.BoolVar(&check, "check", false, "report drift (default)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
 	if code != -1 {
 		return code
@@ -54,39 +79,43 @@ func runIndexTemplates(_ context.Context, args []string, streams verb.IO) int {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, ""))
 		return verb.ExitUsage
 	}
-	dir := filepath.Join(paths.RepoRootOrDir(root), "docs", "templates")
-	if write {
-		return writeIndexTemplates(dir, format, streams)
+	files, err := docs.render()
+	if err != nil {
+		return verb.FailRuntime(streams, docs.verb, err)
 	}
-	drift := templates.Check(dir)
+	dir := filepath.Join(paths.RepoRootOrDir(root), docs.dir)
+	if write {
+		return writeGenerated(docs, dir, files, format, streams)
+	}
+	drift := templates.Check(dir, files)
 	if format == "json" {
-		return verb.WriteJSONExit(streams, map[string]any{"files": len(templates.Render()), "drift": drift})
+		return verb.WriteJSONExit(streams, map[string]any{"files": len(files), "drift": drift})
 	}
 	for _, d := range drift {
-		fmt.Fprintf(streams.Out, "drift: docs/templates/%s: %s\n", d.Name, d.Reason)
+		fmt.Fprintf(streams.Out, "drift: %s/%s: %s\n", docs.dir, d.Name, d.Reason)
 	}
 	if len(drift) == 0 {
-		fmt.Fprintf(streams.Out, "templates: %d files, no drift\n", len(templates.Render()))
+		fmt.Fprintf(streams.Out, "%s: %d files, no drift\n", docs.label, len(files))
 	}
 	return verb.ExitOK
 }
 
-func writeIndexTemplates(dir, format string, streams verb.IO) int {
-	changed, err := templates.Write(dir)
+func writeGenerated(docs generatedDocs, dir string, files []templates.File, format string, streams verb.IO) int {
+	changed, err := templates.Write(dir, files)
 	if format == "json" {
 		if err != nil { // a failed write is a runtime error; only drift is report-only
-			return verb.FailRuntime(streams, "index templates", err)
+			return verb.FailRuntime(streams, docs.verb, err)
 		}
 		return verb.WriteJSONExit(streams, map[string]any{"changed": changed})
 	}
 	for _, name := range changed {
-		fmt.Fprintf(streams.Out, "wrote: docs/templates/%s\n", name)
+		fmt.Fprintf(streams.Out, "wrote: %s/%s\n", docs.dir, name)
 	}
 	if err != nil {
-		return verb.FailRuntime(streams, "index templates", err)
+		return verb.FailRuntime(streams, docs.verb, err)
 	}
 	if len(changed) == 0 {
-		fmt.Fprintln(streams.Out, "templates: nothing changed")
+		fmt.Fprintf(streams.Out, "%s: nothing changed\n", docs.label)
 	}
 	return verb.ExitOK
 }
