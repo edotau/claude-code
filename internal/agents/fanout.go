@@ -24,7 +24,6 @@ import (
 	"github.com/edotau/claude-code/internal/flow/pattern"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -574,32 +573,30 @@ func acquirePoolLease(ctx context.Context, mgr *pool.Manager, rev string) (*pool
 
 func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string) pattern.LaunchFunc {
 	leaf := df.leafTier.AgentType != ""
-	planning := make(chan struct{}, 1) // a spread leaf plans and takes its login slot in one step, so the next plan sees it
+	parent := idsOrEnv(df.parent)
+	cached := completedParentLeaves(parent, parent != "")
+	spreader := newLeafSpreader(df.leafTier.SpreadProfiles)
 	return func(ctx context.Context, b subagents.Brief, workdir string, schema []byte) (subagents.Completion, error) {
-		if df.leafTier.SpreadProfiles {
-			planning <- struct{}{}
-		}
-		plan, err := resolveBriefRoute(ctx, b, df)
-		release := func() {}
-		if df.leafTier.SpreadProfiles {
-			if hop, ok := plan.Primary(); ok {
-				release = gateway.HoldLoginSlot(hop.Route.Provider.Login(hop.Route.Profile))
-			}
-			<-planning
-		}
-		defer release()
-		if err != nil || len(plan.Hops) == 0 {
-			return subagents.Completion{}, fmt.Errorf("no route: %s", cmp.Or(plan.Reason, errString(err)))
-		}
 		prompt, err := b.Render()
 		if err != nil {
 			return subagents.Completion{}, err
 		}
 		prompt += stepTail(b.Input, strings.TrimSpace(df.mode) == loopMode)
 		dir := cmp.Or(workdir, fallbackDir)
+		tKey := leafTaskKey(cmp.Or(string(b.ID), b.Goal), prompt, dir)
+		if d, ok := cached[tKey]; ok {
+			return completionFromDispatch(d), nil
+		}
+		plan, release, err := spreader.plan(func() (route.RoutePlan, error) {
+			return resolveBriefRoute(ctx, b, df)
+		})
+		defer release()
+		if err != nil || len(plan.Hops) == 0 {
+			return subagents.Completion{}, fmt.Errorf("no route: %s", cmp.Or(plan.Reason, errString(err)))
+		}
 		res, runErr := RunDispatch(ctx, reg, DispatchRun{
 			Plan: plan, Workdir: dir, Prompt: prompt, agentType: b.AgentType, role: b.Role,
-			parent: idsOrEnv(df.parent), dispatchID: b.ID,
+			parent: parent, dispatchID: b.ID, taskKey: tKey,
 			timeout: cmp.Or(b.Budget.Deadline, df.timeout), tools: df.tools,
 			OutputSchema: schema, retry: leaf || plan.Request.Overlay.Fallback != route.FallbackNone,
 		})
@@ -622,11 +619,7 @@ func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags)
 	rf.Pool = cmp.Or(string(b.Route.Pool), rf.Pool)
 	rf.Fallback = cmp.Or(string(b.Route.Fallback), rf.Fallback)
 	rf.Task = b.Goal
-	in, err := gateway.LoadPickInput(ctx, agent, gateway.WithProfileProvider(ctx, rf))
-	if err != nil {
-		return route.RoutePlan{Reason: err.Error()}, err
-	}
-	return pick.Plan(in)
+	return gateway.PlanOrWiden(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))
 }
 
 func fanOutConsolidator(mgr *pool.Manager, collectorDir, base string) func(context.Context, []pattern.Part) (subagents.Consolidation, error) {
