@@ -168,3 +168,41 @@ func TestJevForwarderShortCircuitsDuringActiveTraining(t *testing.T) {
 		t.Fatalf("after release: code=%d hits=%d, want 200/1", recResume.Code, hits.Load())
 	}
 }
+
+func TestJevForwarderCooldownRecoveryAndPayloadCap(t *testing.T) {
+	var hits atomic.Int32
+	var receivedBytes atomic.Int64
+	oversized := strings.Repeat("x", jevMaxPayloadBytes+1024)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		n, _ := io.Copy(io.Discard, r.Body)
+		receivedBytes.Store(n)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, oversized)
+	}))
+	defer upstream.Close()
+
+	fwd := newJevForwarder(upstream.URL, "", nil)
+	fwd.holdUntilNs.Store(time.Now().Add(time.Minute).UnixNano())
+	recHold := httptest.NewRecorder()
+	fwd.serve(recHold, httptest.NewRequest(http.MethodPost, jevSystemOnePath, strings.NewReader(`{}`)))
+	if recHold.Code != http.StatusServiceUnavailable || hits.Load() != 0 {
+		t.Fatalf("during cooldown: code=%d hits=%d, want 503/0", recHold.Code, hits.Load())
+	}
+
+	// Expire breaker hold without sleeping and verify upstream forwarding + 4 MiB request/response cap.
+	fwd.holdUntilNs.Store(time.Now().Add(-time.Millisecond).UnixNano())
+	recOK := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, jevSystemOnePath, strings.NewReader(oversized))
+	req.Header.Set("Content-Type", "application/json")
+	fwd.serve(recOK, req)
+	if recOK.Code != http.StatusOK || hits.Load() != 1 {
+		t.Fatalf("after cooldown: code=%d hits=%d, want 200/1", recOK.Code, hits.Load())
+	}
+	if receivedBytes.Load() != jevMaxPayloadBytes {
+		t.Fatalf("upstream received %d bytes, want capped %d", receivedBytes.Load(), jevMaxPayloadBytes)
+	}
+	if recOK.Body.Len() != jevMaxPayloadBytes {
+		t.Fatalf("downstream received %d bytes, want capped %d", recOK.Body.Len(), jevMaxPayloadBytes)
+	}
+}

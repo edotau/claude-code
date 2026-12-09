@@ -33,6 +33,7 @@
     "*/index.ts",
     "shared/*.ts",
     "types/*.d.ts",
-    "hooks/*.tsx"
+    "hooks/*.tsx",
+    "tests/*.ts"
   ]
 }
