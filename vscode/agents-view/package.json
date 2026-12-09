@@ -25,7 +25,7 @@
         {
           "id": "agentsView",
           "title": "Agents",
-          "icon": "media/agents.svg"
+          "icon": "media/hubot.svg"
         }
       ]
     },
@@ -35,13 +35,13 @@
           "type": "webview",
           "id": "agentsView.tasks",
           "name": "Tasks",
-          "icon": "media/agents.svg"
+          "icon": "media/hubot.svg"
         },
         {
           "type": "webview",
           "id": "agentsView.usage",
           "name": "Usage",
-          "icon": "media/agents.svg"
+          "icon": "media/hubot.svg"
         }
       ]
     },
