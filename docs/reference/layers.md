@@ -285,16 +285,16 @@ flowchart TB
   L_cli -->|14| L_driver
   L_cli -->|34| L_tools
   L_cli -->|11| L_proxy
-  L_cli -->|44| L_provider
+  L_cli -->|42| L_provider
   L_cli -->|2| L_observe
   L_cli -->|13| L_store
   L_cli -->|88| L_core
-  L_cli -->|98| L_platform
+  L_cli -->|99| L_platform
   L_ops -->|3| L_hooks
   L_ops -->|2| L_flow
   L_ops -->|1| L_dispatch
   L_ops -->|22| L_tools
-  L_ops -->|30| L_provider
+  L_ops -->|31| L_provider
   L_ops -->|9| L_observe
   L_ops -->|11| L_store
   L_ops -->|67| L_core
@@ -302,8 +302,8 @@ flowchart TB
   L_hooks -->|3| L_flow
   L_hooks -->|16| L_tools
   L_hooks -->|1| L_observe
-  L_hooks -->|40| L_core
-  L_hooks -->|46| L_platform
+  L_hooks -->|41| L_core
+  L_hooks -->|48| L_platform
   L_flow -->|22| L_tools
   L_flow -->|3| L_provider
   L_flow -->|2| L_observe
@@ -316,13 +316,13 @@ flowchart TB
   L_dispatch -->|1| L_store
   L_dispatch -->|73| L_core
   L_dispatch -->|17| L_platform
-  L_driver -->|67| L_core
+  L_driver -->|70| L_core
   L_driver -->|18| L_platform
   L_tools -->|13| L_store
   L_tools -->|101| L_core
   L_tools -->|65| L_platform
   L_proxy -->|6| L_provider
-  L_proxy -->|86| L_core
+  L_proxy -->|85| L_core
   L_proxy -->|10| L_platform
   L_provider -->|5| L_store
   L_provider -->|43| L_core
