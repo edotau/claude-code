@@ -14,7 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/flow/lane/refs"
+	"github.com/edotau/claude-code/internal/dispatch/gitx"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/store/statefile"
@@ -209,14 +209,14 @@ func recordReceipt(ctx context.Context, cfg Config, ledger *Ledger) {
 
 func writeReceipt(ctx context.Context, repo, patchID string, payload []byte) error {
 	for range 3 {
-		old, _, err := refs.ReadRef(ctx, repo, refs.ReviewRef(patchID))
+		old, _, err := gitx.ReadRef(ctx, repo, gitx.ReviewRef(patchID))
 		if err != nil {
 			return err
 		}
-		_, err = refs.WriteReview(ctx, repo, patchID, payload, old)
-		if !errors.Is(err, refs.ErrConflict) {
+		_, err = gitx.WriteReview(ctx, repo, patchID, payload, old)
+		if !errors.Is(err, gitx.ErrConflict) {
 			return err
 		}
 	}
-	return fmt.Errorf("review receipt: %w", refs.ErrConflict)
+	return fmt.Errorf("review receipt: %w", gitx.ErrConflict)
 }

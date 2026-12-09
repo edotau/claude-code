@@ -232,12 +232,12 @@ about = "unified Driver interface + one per vendor CLI or server"
 [[layer]]
 name  = "dispatch"
 dirs  = ["internal/dispatch/**"]
-about = "one dispatch: child environment, launch, live socket, takeover, envelope, contract, tree"
+about = "one dispatch: child environment, launch, live socket, takeover, envelope, contract, tree, gitx, lane"
 
 [[layer]]
 name  = "flow"
 dirs  = ["internal/flow/**"]
-about = "orders, stages, gates, plans, lanes, merge train, review loop"
+about = "orders, stages, gates, plans, patterns, coord, review, workflow"
 
 [[layer]]
 name  = "hooks"

@@ -12,7 +12,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/flow/lane/refs"
+	"github.com/edotau/claude-code/internal/dispatch/gitx"
 )
 
 // ReviewEvent reports live progress while a review pass runs.
@@ -180,5 +180,5 @@ func Stamp(ctx context.Context, stateDir, repo, patchID string) (string, error) 
 	if err := writeReceipt(ctx, repo, patchID, payload); err != nil {
 		return "", err
 	}
-	return refs.ReviewRef(patchID), nil
+	return gitx.ReviewRef(patchID), nil
 }

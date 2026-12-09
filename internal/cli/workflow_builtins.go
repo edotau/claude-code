@@ -13,10 +13,8 @@ import (
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/graph"
-	"github.com/edotau/claude-code/internal/flow/lane/gate"
-	"github.com/edotau/claude-code/internal/flow/lane/refs"
-	"github.com/edotau/claude-code/internal/flow/lane/sweep"
-	"github.com/edotau/claude-code/internal/flow/lane/train"
+	"github.com/edotau/claude-code/internal/dispatch/gitx"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/flow/plan"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -414,13 +412,13 @@ func registerLaneBuiltins(reg *workflow.Registry) {
 			if strings.TrimSpace(in.Lane) == "" {
 				return laneCreateOut{}, errors.New("lane.create requires lane name")
 			}
-			lane, reused, err := createOrReuseLane(ctx, repo, in.Lane, in.Base, in.Root, in.Role, in.Reuse, in.Parents)
+			ln, reused, err := createOrReuseLane(ctx, repo, in.Lane, in.Base, in.Root, in.Role, in.Reuse, in.Parents)
 			if err != nil {
 				return laneCreateOut{}, err
 			}
-			out := laneCreateOut{WorktreeDir: lane.Path, Branch: lane.Branch, Target: lane.Target, Reused: reused}
+			out := laneCreateOut{WorktreeDir: ln.Path, Branch: ln.Branch, Target: ln.Target, Reused: reused}
 			if len(in.Parents) > 0 {
-				out.ParentRef = refs.ParentRef(lane.Name)
+				out.ParentRef = gitx.ParentRef(ln.Name)
 			}
 			return out, nil
 		})
@@ -430,7 +428,7 @@ func registerLaneBuiltins(reg *workflow.Registry) {
 			if dir == "" {
 				return laneGateOut{}, errors.New("lane.gate requires worktree_dir")
 			}
-			res, err := gate.Run(ctx, dir, in.Command...)
+			res, err := lane.RunGate(ctx, dir, in.Command...)
 			if err != nil {
 				return laneGateOut{}, err
 			}
@@ -454,7 +452,7 @@ func registerLaneTrainAndSweep(reg *workflow.Registry) {
 				}
 				target = entry.Ref.Target()
 			}
-			res, err := train.Run(ctx, train.Options{Repo: repo, Target: target, Gate: in.GateCmd})
+			res, err := lane.RunTrain(ctx, lane.TrainOptions{Repo: repo, Target: target, Gate: in.GateCmd})
 			if err != nil {
 				return laneTrainOut{}, err
 			}
@@ -469,7 +467,7 @@ func registerLaneTrainAndSweep(reg *workflow.Registry) {
 			if err != nil {
 				return laneSweepOut{}, err
 			}
-			rep, err := sweep.Sweep(ctx, repo, sweep.Options{DryRun: in.DryRun})
+			rep, err := lane.Sweep(ctx, repo, lane.SweepOptions{DryRun: in.DryRun})
 			if err != nil {
 				return laneSweepOut{}, err
 			}
@@ -479,18 +477,18 @@ func registerLaneTrainAndSweep(reg *workflow.Registry) {
 		})
 }
 
-func buildTrainOut(res train.Result, lane string) laneTrainOut {
+func buildTrainOut(res lane.TrainResult, laneName string) laneTrainOut {
 	out := laneTrainOut{Result: "landed", Landed: len(res.Landed), Ejected: len(res.Ejected)}
 	for _, r := range res.Ejected {
-		if lane == "" || string(r.Lane) == lane {
+		if laneName == "" || string(r.Lane) == laneName {
 			out.Result = "ejected"
-			out.ReceiptRef = refs.EjectedRef(r.Lane)
+			out.ReceiptRef = gitx.EjectedRef(r.Lane)
 			return out
 		}
 	}
 	for _, r := range res.Landed {
-		if lane == "" || string(r.Lane) == lane {
-			out.ReceiptRef = refs.LandedRef(r.Lane)
+		if laneName == "" || string(r.Lane) == laneName {
+			out.ReceiptRef = gitx.LandedRef(r.Lane)
 			return out
 		}
 	}

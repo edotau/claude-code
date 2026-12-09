@@ -36,7 +36,7 @@ Related references: [core-concepts.md](core-concepts.md), [providers.md](provide
 | Pillar | External Source | Core Principle | Harness Go Packages |
 | --- | --- | --- | --- |
 | **TypeSafe / System One** | [How to Build with System One](https://docs.typesafe.ai/concepts/how-to-build-with-system-one), [Advanced Structure](https://docs.typesafe.ai/primitives/advanced) | Go owns deterministic control flow, validation, and concurrency; models answer narrow, schema-constrained atomic questions (`Choice`, `Score`, `Noul`) over decomposed JSON state | `internal/platform/jev`, `internal/assets/decisions/defaults.json`, [system-one.md](system-one.md) |
-| **Noodle Routing & Pipelines** | [Model Routing](https://poteto.github.io/noodle/cookbook/model-routing.html), [Multi-Stage Pipeline](https://poteto.github.io/noodle/cookbook/multi-stage-pipeline.html), [noodle repo](https://github.com/poteto/noodle/tree/main) | Baseline default route plus per-stage overrides; sequential stages (`execute -> gate -> review -> land`) share one worktree while independent orders run concurrently | `internal/tools/skilldoc`, `internal/flow/order`, `internal/flow/lane`, [workflow.md](workflow.md) |
+| **Noodle Routing & Pipelines** | [Model Routing](https://poteto.github.io/noodle/cookbook/model-routing.html), [Multi-Stage Pipeline](https://poteto.github.io/noodle/cookbook/multi-stage-pipeline.html), [noodle repo](https://github.com/poteto/noodle/tree/main) | Baseline default route plus per-stage overrides; sequential stages (`execute -> gate -> review -> land`) share one worktree while independent orders run concurrently | `internal/tools/skilldoc`, `internal/flow/order`, `internal/dispatch/lane`, [workflow.md](workflow.md) |
 | **AgenticGoKit Concurrency** | [v1beta/workflow.go](https://github.com/AgenticGoKit/AgenticGoKit/blob/master/v1beta/workflow.go), [agents/parallel.go](https://github.com/AgenticGoKit/AgenticGoKit/blob/master/internal/agents/parallel.go), [agents/sequential.go](https://github.com/AgenticGoKit/AgenticGoKit/blob/master/internal/agents/sequential.go) | Unified `Sequential`, `Parallel`, `DAG`, and `Loop` modes with explicit exit reasons, non-blocking streams, and clone-on-handoff state isolation | `internal/flow/workflow`, `internal/flow/pattern`, `internal/platform/parallel`, `internal/bank` |
 
 ### Pillar 1 — TypeSafe / System One (Code Owns Control Flow)
@@ -67,9 +67,9 @@ Noodle separates **what a stage does** (skill + worktree) from **which model row
   the fields that differ (`agent`, `provider`, `profile`, `model`, `runner`, `tier`). Mechanical stages use `fast`,
   implementation uses `standard`, and cross-family review or design uses `deep` or `frontier`.
 - **Sequential within an order, concurrent across orders:** inside one order, stages run in sequence over the same
-  linked git worktree (`internal/flow/lane`); a failed gate stops downstream stages. Across independent orders or
+  linked git worktree (`internal/dispatch/lane`); a failed gate stops downstream stages. Across independent orders or
   `graph split` slices, `order.BoundedExecutor` runs up to `max_concurrency` lanes in parallel and lands them through
-  the lock-free merge train (`internal/flow/lane/train`).
+  the lock-free merge train (`internal/dispatch/lane`).
 - **Pools and rotation as row iteration:** once every valid `(provider, profile, agent, model)` cell has an identical
   row payload, a rotation pool or multi-model verification sweep walks saved rows one at a time without altering stage
   logic or driver signatures.

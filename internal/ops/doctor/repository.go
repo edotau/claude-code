@@ -8,8 +8,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/flow/lane/gitx"
-	"github.com/edotau/claude-code/internal/flow/lane/refs"
+	"github.com/edotau/claude-code/internal/dispatch/gitx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
@@ -35,7 +34,7 @@ func Repository(repo string) Check {
 }
 
 func staleBranches(ctx context.Context, repo string, trees []gitx.Worktree) []Finding {
-	all, err := refs.ListRefs(ctx, repo, "refs/")
+	all, err := gitx.ListRefs(ctx, repo, "refs/")
 	if err != nil {
 		return []Finding{finding(StatusWarn, "lane branches unavailable", "", "")}
 	}
@@ -73,11 +72,11 @@ func recordedBranches(ctx context.Context, repo string, all map[string]string) (
 	branches := map[string]bool{}
 	var out []Finding
 	for _, ref := range slices.Sorted(maps.Keys(all)) {
-		if !strings.HasPrefix(ref, refs.LanesPrefix) || !strings.HasSuffix(ref, "/meta") {
+		if !strings.HasPrefix(ref, gitx.LanesPrefix) || !strings.HasSuffix(ref, "/meta") {
 			continue
 		}
 		var lane subagents.Lane
-		_, exists, err := refs.ReadJSON(ctx, repo, ref, &lane)
+		_, exists, err := gitx.ReadJSON(ctx, repo, ref, &lane)
 		if err != nil || !exists || lane.Branch == "" {
 			out = append(out, finding(StatusWarn, "lane metadata unreadable", "", ""))
 			continue

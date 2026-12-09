@@ -13,11 +13,8 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/flow/lane/gitx"
-	"github.com/edotau/claude-code/internal/flow/lane/manager"
-	"github.com/edotau/claude-code/internal/flow/lane/refs"
-	"github.com/edotau/claude-code/internal/flow/lane/sweep"
-	"github.com/edotau/claude-code/internal/flow/lane/train"
+	"github.com/edotau/claude-code/internal/dispatch/gitx"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -91,18 +88,18 @@ type worktreeCreateOut struct {
 func createOrReuseLane(
 	ctx context.Context, repo, slug, base, root, role string, reuse bool, parents []string,
 ) (subagents.Lane, bool, error) {
-	opts := manager.CreateOpts{
+	opts := lane.CreateOpts{
 		Repo: repo, Slug: ids.LaneName(slug), Base: base, Root: root,
 		Role: subagents.LaneRole(strings.TrimSpace(role)), Reuse: reuse,
 	}
 	for _, parent := range parents {
 		opts.Parents = append(opts.Parents, ids.LaneName(parent))
 	}
-	if opts.Reuse || opts.Role == subagents.LaneReview || manager.IsReviewFixSlug(slug) {
-		return manager.Ensure(ctx, opts)
+	if opts.Reuse || opts.Role == subagents.LaneReview || lane.IsReviewFixSlug(slug) {
+		return lane.Ensure(ctx, opts)
 	}
-	lane, err := manager.Create(ctx, opts)
-	return lane, false, err
+	ln, err := lane.Create(ctx, opts)
+	return ln, false, err
 }
 
 func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int {
@@ -117,19 +114,19 @@ func runWorktreeCreate(ctx context.Context, args []string, streams verb.IO) int 
 	if code != -1 {
 		return code
 	}
-	lane, reused, err := createOrReuseLane(ctx, parsed.repo, parsed.pos[0], *base, *root, *role, *reuse, parents)
+	ln, reused, err := createOrReuseLane(ctx, parsed.repo, parsed.pos[0], *base, *root, *role, *reuse, parents)
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree create", err)
 	}
 	if parsed.format == "json" {
-		return verb.WriteJSONExit(streams, worktreeCreateOut{Lane: lane, Reused: reused})
+		return verb.WriteJSONExit(streams, worktreeCreateOut{Lane: ln, Reused: reused})
 	}
 	action := "created"
 	if reused {
 		action = "reused"
 	}
 	fmt.Fprintf(streams.Out, "%s lane %s\n  path:   %s\n  branch: %s\n  target: %s\n  base:   %s\n",
-		action, lane.Name, lane.Path, lane.Branch, lane.Target, lane.Base)
+		action, ln.Name, ln.Path, ln.Branch, ln.Target, ln.Base)
 	return verb.ExitOK
 }
 
@@ -140,11 +137,11 @@ func runWorktreeStatus(ctx context.Context, args []string, streams verb.IO) int 
 	if code != -1 {
 		return code
 	}
-	states, err := manager.Inspect(ctx, parsed.repo)
+	states, err := lane.Inspect(ctx, parsed.repo)
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree status", err)
 	}
-	rows := make([]manager.State, 0, len(states))
+	rows := make([]lane.State, 0, len(states))
 	for _, state := range states {
 		if *only == "" || string(state.Name) == *only {
 			rows = append(rows, state)
@@ -163,7 +160,7 @@ func runWorktreeStatus(ctx context.Context, args []string, streams verb.IO) int 
 	return verb.ExitOK
 }
 
-func writeLaneState(w io.Writer, state manager.State) {
+func writeLaneState(w io.Writer, state lane.State) {
 	marks := []string{string(state.Status)}
 	flags := []bool{state.Dirty, state.Queued, state.Landed, state.Ejected}
 	for i, mark := range []string{"dirty", "queued", "landed", "ejected"} {
@@ -187,7 +184,7 @@ func runWorktreeCommit(ctx context.Context, args []string, streams verb.IO) int 
 		return code
 	}
 	name := parsed.pos[0]
-	lane, _, ok, err := manager.Load(ctx, parsed.repo, ids.LaneName(name))
+	ln, _, ok, err := lane.Load(ctx, parsed.repo, ids.LaneName(name))
 	if err == nil && !ok {
 		err = fmt.Errorf("no lane named %q", name)
 	}
@@ -197,7 +194,7 @@ func runWorktreeCommit(ctx context.Context, args []string, streams verb.IO) int 
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree commit", err)
 	}
-	head, err := manager.Commit(ctx, lane.Path, *msg)
+	head, err := lane.Commit(ctx, ln.Path, *msg)
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree commit", err)
 	}
@@ -208,7 +205,7 @@ func runWorktreeCommit(ctx context.Context, args []string, streams verb.IO) int 
 	return verb.ExitOK
 }
 
-// setCommitAuthor exports the author to git through this process's environment, which manager.Commit's git inherits.
+// setCommitAuthor exports the author to git through this process's environment, which lane.Commit's git inherits.
 func setCommitAuthor(author string) error {
 	if author == "" {
 		return nil
@@ -220,25 +217,25 @@ func setCommitAuthor(author string) error {
 	return errors.Join(os.Setenv("GIT_AUTHOR_NAME", addr.Name), os.Setenv("GIT_AUTHOR_EMAIL", addr.Address))
 }
 
-// enqueueLane queues on the lane's recorded target via manager.Enqueue; another --target queues the same tip there.
-func enqueueLane(ctx context.Context, repo, lane, target string) (refs.QueueEntry, error) {
+// enqueueLane queues on the lane's recorded target via lane.Enqueue; another --target queues the same tip there.
+func enqueueLane(ctx context.Context, repo, laneName, target string) (gitx.QueueEntry, error) {
 	if target == "" {
-		return manager.Enqueue(ctx, repo, lane)
+		return lane.Enqueue(ctx, repo, laneName)
 	}
-	name := ids.LaneName(lane)
-	record, _, ok, err := manager.Load(ctx, repo, name)
+	name := ids.LaneName(laneName)
+	record, _, ok, err := lane.Load(ctx, repo, name)
 	if err != nil {
-		return refs.QueueEntry{}, err
+		return gitx.QueueEntry{}, err
 	}
 	if !ok || record.Target == target {
-		return manager.Enqueue(ctx, repo, lane)
+		return lane.Enqueue(ctx, repo, laneName)
 	}
 	tip, err := gitx.RevParse(ctx, repo, "refs/heads/"+record.Branch+"^{commit}")
 	if err != nil {
-		return refs.QueueEntry{}, err
+		return gitx.QueueEntry{}, err
 	}
-	ref, err := refs.Enqueue(ctx, repo, target, name, tip, time.Now())
-	return refs.QueueEntry{Ref: ref, TipOID: tip}, err
+	ref, err := gitx.Enqueue(ctx, repo, target, name, tip, time.Now())
+	return gitx.QueueEntry{Ref: ref, TipOID: tip}, err
 }
 
 func runWorktreeEnqueue(ctx context.Context, args []string, streams verb.IO) int {
@@ -273,17 +270,17 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "[<lane>]"))
 		return verb.ExitUsage
 	}
-	opts := train.Options{Repo: parsed.repo, Target: strings.TrimPrefix(*target, "refs/heads/"), Gate: *gateCmd}
-	lane := ""
+	opts := lane.TrainOptions{Repo: parsed.repo, Target: strings.TrimPrefix(*target, "refs/heads/"), Gate: *gateCmd}
+	laneName := ""
 	if len(parsed.pos) == 1 {
-		lane = parsed.pos[0]
-		entry, err := enqueueLane(ctx, parsed.repo, lane, opts.Target)
+		laneName = parsed.pos[0]
+		entry, err := enqueueLane(ctx, parsed.repo, laneName, opts.Target)
 		if err != nil {
 			return verb.FailRuntime(streams, "worktree land", err)
 		}
 		opts.Target = entry.Ref.Target()
 	}
-	result, err := train.Run(ctx, opts)
+	result, err := lane.RunTrain(ctx, opts)
 	if err == nil && *clean {
 		cleanLandedLanes(ctx, parsed.repo, result.Landed, &result.Warnings)
 	}
@@ -295,28 +292,28 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree land", err)
 	}
-	return landExit(result, lane)
+	return landExit(result, laneName)
 }
 
 func cleanLandedLanes(ctx context.Context, repo string, landed []subagents.LandReceipt, warnings *[]string) {
 	for _, receipt := range landed {
-		if err := manager.Remove(ctx, repo, string(receipt.Lane), false); err != nil && warnings != nil {
+		if err := lane.Remove(ctx, repo, string(receipt.Lane), false); err != nil && warnings != nil {
 			*warnings = append(*warnings, fmt.Sprintf("clean %s: %v", receipt.Lane, err))
 		}
 	}
 }
 
 // landExit fails the command when the lane it was asked to land was ejected; other lanes' ejections only report.
-func landExit(result train.Result, lane string) int {
+func landExit(result lane.TrainResult, laneName string) int {
 	for _, receipt := range result.Ejected {
-		if lane != "" && string(receipt.Lane) == lane {
+		if laneName != "" && string(receipt.Lane) == laneName {
 			return verb.ExitRuntime
 		}
 	}
 	return verb.ExitOK
 }
 
-func writeLandResult(w io.Writer, result train.Result) {
+func writeLandResult(w io.Writer, result lane.TrainResult) {
 	if !result.Leader && result.Holder != nil {
 		fmt.Fprintf(w, "merge train is led by pid %d on %s for %s; queued lanes land in that run\n",
 			result.Holder.PID, result.Holder.Host, result.Holder.Target)
@@ -350,7 +347,7 @@ func runWorktreeRemove(ctx context.Context, args []string, streams verb.IO) int 
 	if code != -1 {
 		return code
 	}
-	if err := manager.Remove(ctx, parsed.repo, parsed.pos[0], *force); err != nil {
+	if err := lane.Remove(ctx, parsed.repo, parsed.pos[0], *force); err != nil {
 		return verb.FailRuntime(streams, "worktree remove", err)
 	}
 	fmt.Fprintf(streams.Out, "removed lane %s\n", parsed.pos[0])
@@ -364,7 +361,7 @@ func runWorktreeSweep(ctx context.Context, args []string, streams verb.IO) int {
 	if code != -1 {
 		return code
 	}
-	report, err := sweep.Sweep(ctx, parsed.repo, sweep.Options{DryRun: *dryRun})
+	report, err := lane.Sweep(ctx, parsed.repo, lane.SweepOptions{DryRun: *dryRun})
 	if parsed.format == "json" {
 		report.Removed, report.Branches = verb.NonNilSlice(report.Removed), verb.NonNilSlice(report.Branches)
 		report.Skipped = verb.NonNilSlice(report.Skipped)
@@ -378,7 +375,7 @@ func runWorktreeSweep(ctx context.Context, args []string, streams verb.IO) int {
 	return verb.ExitOK
 }
 
-func writeSweepReport(w io.Writer, report sweep.Report) {
+func writeSweepReport(w io.Writer, report lane.SweepReport) {
 	did := "removed"
 	if report.DryRun {
 		did = "would remove"

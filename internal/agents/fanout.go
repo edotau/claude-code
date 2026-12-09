@@ -17,10 +17,9 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/gitx"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
-	"github.com/edotau/claude-code/internal/flow/lane/collect"
-	"github.com/edotau/claude-code/internal/flow/lane/gitx"
-	"github.com/edotau/claude-code/internal/flow/lane/pool"
 	"github.com/edotau/claude-code/internal/flow/pattern"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -295,11 +294,11 @@ func loadBriefs(pathsList []string, workdir string, streams verb.IO) ([]subagent
 }
 
 func checkBriefOwns(briefs []subagents.Brief) error {
-	leaves := make([]collect.Leaf, len(briefs))
+	leaves := make([]lane.CollectLeaf, len(briefs))
 	for i, b := range briefs {
-		leaves[i] = collect.Leaf{Index: i, ID: b.ID, Owns: b.Owns, ReadOnly: b.ReadOnly}
+		leaves[i] = lane.CollectLeaf{Index: i, ID: b.ID, Owns: b.Owns, ReadOnly: b.ReadOnly}
 	}
-	return collect.CheckOwns(leaves)
+	return lane.CheckOwns(leaves)
 }
 
 func resolveFanOutBase(ctx context.Context, workdir string, briefs []subagents.Brief, errw io.Writer) (string, string, []string, error) {
@@ -406,7 +405,7 @@ func execMultiBrief(
 }
 
 func runPatternMode(
-	ctx context.Context, runner *pattern.Runner, mgr *pool.Manager, df dispatchFlags,
+	ctx context.Context, runner *pattern.Runner, mgr *lane.Pool, df dispatchFlags,
 	mode string, policy pattern.Policy, base string,
 	waveGroups [][]subagents.Brief, flat []subagents.Brief,
 ) (pattern.Result[subagents.Handback], error) {
@@ -534,14 +533,14 @@ func leafHandbackSteps(runner *pattern.Runner, briefs []subagents.Brief) []patte
 	return steps
 }
 
-func newFanOutPool(repoRoot string, count int) (*pool.Manager, error) {
+func newFanOutPool(repoRoot string, count int) (*lane.Pool, error) {
 	if repoRoot == "" {
 		return nil, nil
 	}
-	return pool.New(repoRoot, pool.Options{Slots: max(pattern.DefaultSlots+1, count+1)})
+	return lane.NewPool(repoRoot, lane.PoolOptions{Slots: max(pattern.DefaultSlots+1, count+1)})
 }
 
-func fanOutLeaser(mgr *pool.Manager) pattern.LeaseFunc {
+func fanOutLeaser(mgr *lane.Pool) pattern.LeaseFunc {
 	return func(ctx context.Context, base string) (string, func(), error) {
 		if mgr == nil {
 			return "", nil, errors.New("worktree pool unavailable outside a git repo")
@@ -554,13 +553,13 @@ func fanOutLeaser(mgr *pool.Manager) pattern.LeaseFunc {
 	}
 }
 
-func acquirePoolLease(ctx context.Context, mgr *pool.Manager, rev string) (*pool.Lease, error) {
+func acquirePoolLease(ctx context.Context, mgr *lane.Pool, rev string) (*lane.PoolLease, error) {
 	for {
 		lease, err := mgr.TryAcquire(ctx, rev, 1)
 		if err == nil {
 			return lease, nil
 		}
-		if errors.Is(err, pool.ErrFull) || !errors.Is(err, pool.ErrBusy) {
+		if errors.Is(err, lane.ErrPoolFull) || !errors.Is(err, lane.ErrPoolBusy) {
 			return nil, err // a full pool frees no slot by waiting; only a slot in use is worth the wait
 		}
 		select {
@@ -622,7 +621,7 @@ func resolveBriefRoute(ctx context.Context, b subagents.Brief, df dispatchFlags)
 	return gateway.PlanOrWiden(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))
 }
 
-func fanOutConsolidator(mgr *pool.Manager, collectorDir, base string) func(context.Context, []pattern.Part) (subagents.Consolidation, error) {
+func fanOutConsolidator(mgr *lane.Pool, collectorDir, base string) func(context.Context, []pattern.Part) (subagents.Consolidation, error) {
 	return func(ctx context.Context, parts []pattern.Part) (subagents.Consolidation, error) {
 		dir := collectorDir
 		release := func() {}
@@ -639,30 +638,30 @@ func fanOutConsolidator(mgr *pool.Manager, collectorDir, base string) func(conte
 		}
 		defer release()
 		leaves := partsToCollectLeaves(parts)
-		opts := collect.Options{
+		opts := lane.CollectOptions{
 			Dir: dir, Format: "make format", Lint: "go vet ./...", Test: "go build ./...",
-			Redispatch: func(rctx context.Context, index int, _ subagents.MergeConflict, newBase string) (collect.Leaf, error) {
+			Redispatch: func(rctx context.Context, index int, _ subagents.MergeConflict, newBase string) (lane.CollectLeaf, error) {
 				p, err := parts[index].Rerun(rctx, newBase)
 				if err != nil {
-					return collect.Leaf{}, err
+					return lane.CollectLeaf{}, err
 				}
 				return partToCollectLeaf(index, p), nil
 			},
 		}
-		return collect.Consolidate(ctx, opts, leaves)
+		return lane.Consolidate(ctx, opts, leaves)
 	}
 }
 
-func partsToCollectLeaves(parts []pattern.Part) []collect.Leaf {
-	leaves := make([]collect.Leaf, len(parts))
+func partsToCollectLeaves(parts []pattern.Part) []lane.CollectLeaf {
+	leaves := make([]lane.CollectLeaf, len(parts))
 	for i, p := range parts {
 		leaves[i] = partToCollectLeaf(i, p)
 	}
 	return leaves
 }
 
-func partToCollectLeaf(index int, p pattern.Part) collect.Leaf {
-	return collect.Leaf{
+func partToCollectLeaf(index int, p pattern.Part) lane.CollectLeaf {
+	return lane.CollectLeaf{
 		Index: index, ID: p.Outcome.ID, Owns: p.Brief.Owns, ReadOnly: p.Brief.ReadOnly,
 		Base: p.Brief.Base, Patch: p.Patch, Status: p.Outcome.Status,
 		Route: p.Outcome.Route, Usage: p.Outcome.Usage, Err: p.Outcome.Err,

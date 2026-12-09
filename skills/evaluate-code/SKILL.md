@@ -71,7 +71,8 @@ metadata:
   scope: global
   paths:
     - "internal/flow/review/**"
-    - "internal/flow/lane/**"
+    - "internal/dispatch/gitx/**"
+    - "internal/dispatch/lane/**"
     - "internal/tools/skilldoc/**"
     - "skills/evaluate-code/**"
   version: "3.0.0"
@@ -256,4 +257,4 @@ output:
 - Report verdict alone on line 1 (`SHIP`, `FIX REQUIRED`, `BLOCK`), findings `CRITICAL -> LOW` with `file:line` and
   minimal fix, then `UNFIXED: none` or `UNFIXED: <items>`.
 - Gotchas: `not_run` yields `unjudged` (never `SHIP`); never reopen settled items unless cited proof changed; lane
-  gate/train do not read review refs (`internal/flow/lane/gate/runner.go`).
+  gate/train do not read review refs (`internal/dispatch/lane/gate.go`).
