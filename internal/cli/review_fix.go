@@ -18,8 +18,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/flow/lane/gitx"
-	"github.com/edotau/claude-code/internal/flow/lane/manager"
+	"github.com/edotau/claude-code/internal/dispatch/gitx"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/flow/review"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -254,13 +254,13 @@ func startOrRunFixLoop(
 	ctx context.Context, a reviewFixArgs, bar status.Severity, ledger review.Ledger, rep reviewFixReport, split review.OverlapSplit,
 ) (reviewFixReport, error) {
 	laneSlug := cmp.Or(strings.TrimSpace(a.lane), defaultReviewFixLane)
-	lane, reused, err := manager.Ensure(ctx, manager.CreateOpts{
+	ln, reused, err := lane.Ensure(ctx, lane.CreateOpts{
 		Repo: a.repo, Slug: ids.LaneName(laneSlug), Role: subagents.LaneReview, Reuse: true,
 	})
 	if err != nil {
 		return rep, err
 	}
-	rep.Lane, rep.WorktreeDir, rep.Reused = string(lane.Name), lane.Path, reused
+	rep.Lane, rep.WorktreeDir, rep.Reused = string(ln.Name), ln.Path, reused
 	stateDir := paths.StateDir()
 	rep.StateFile = review.LoopStatePath(stateDir, rep.PatchID)
 	if !a.dryRun && !a.syncRun && len(split.Promoted) > 0 {
@@ -321,7 +321,7 @@ func runReviewLoopWorker(ctx context.Context, a reviewFixArgs, bar status.Severi
 			return reviewFixReport{}, lErr
 		}
 		actionable, deferred := partitionFixFindings(ledger, bar, a.maxFindings, len(ledger.Rounds), a.maxIter)
-		lane, _, eErr := manager.Ensure(ctx, manager.CreateOpts{
+		ln, _, eErr := lane.Ensure(ctx, lane.CreateOpts{
 			Repo: a.repo, Slug: ids.LaneName(cmp.Or(a.lane, defaultReviewFixLane)), Role: subagents.LaneReview, Reuse: true,
 		})
 		if eErr != nil {
@@ -329,7 +329,7 @@ func runReviewLoopWorker(ctx context.Context, a reviewFixArgs, bar status.Severi
 		}
 		st = review.LoopState{
 			Schema: 1, PatchID: resolvedID, Repo: a.repo, Base: ledger.Base, Head: ledger.Head,
-			Lane: string(lane.Name), WorktreeDir: lane.Path, Level: a.level, MaxFindings: a.maxFindings,
+			Lane: string(ln.Name), WorktreeDir: ln.Path, Level: a.level, MaxFindings: a.maxFindings,
 			MaxIterations: a.maxIter, Open: actionable, Deferred: deferred,
 		}
 	}
@@ -357,14 +357,14 @@ func executeLoopOrchestrator(
 
 func makeLoopStepHandler(pool string, bar status.Severity, maxFindings int) review.LoopHandler {
 	return func(ctx context.Context, st review.LoopState) (review.LoopState, error) {
-		lane, _, err := manager.Ensure(ctx, manager.CreateOpts{
+		ln, _, err := lane.Ensure(ctx, lane.CreateOpts{
 			Repo: st.Repo, Slug: ids.LaneName(cmp.Or(st.Lane, defaultReviewFixLane)), Role: subagents.LaneReview, Reuse: true,
 		})
 		if err != nil {
 			return st, err
 		}
-		st.Lane, st.WorktreeDir = string(lane.Name), lane.Path
-		if restack, rErr := manager.Restack(ctx, st.Repo, lane, lane.Target); rErr == nil {
+		st.Lane, st.WorktreeDir = string(ln.Name), ln.Path
+		if restack, rErr := lane.Restack(ctx, st.Repo, ln, ln.Target); rErr == nil {
 			st.Restacked = append(st.Restacked, restack.Action)
 			if restack.AfterOID != "" {
 				st.Head = restack.AfterOID

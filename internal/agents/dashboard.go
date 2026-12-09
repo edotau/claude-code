@@ -18,8 +18,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/lane"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
-	"github.com/edotau/claude-code/internal/flow/lane/manager"
 	"github.com/edotau/claude-code/internal/ops/statusline"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -395,7 +395,7 @@ func dashboardLanes(ctx context.Context) ([]tui.LaneRow, string) {
 	if err != nil {
 		return nil, "lanes: not inside a repository"
 	}
-	states, err := manager.Inspect(ctx, repo)
+	states, err := lane.Inspect(ctx, repo)
 	if err != nil {
 		return nil, "lanes: " + err.Error()
 	}

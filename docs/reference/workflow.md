@@ -54,13 +54,13 @@ drafts across the CLI, hooks, and agent launchers:
 claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]
 ```
 
-## Worktree Lanes & Speculative Merge Train (`internal/flow/lane`)
+## Worktree Lanes & Speculative Merge Train (`internal/dispatch/lane`)
 
 Parallel tasks and isolated edits run in linked git worktrees under `~/worktrees/<repo>/<lane>`:
 
-- **Seeding (`flow/lane/seed`):** worktrees clone heavy untracked directories (`node_modules`, `.venv`, build caches)
+- **Seeding (`dispatch/lane`):** worktrees clone heavy untracked directories (`node_modules`, `.venv`, build caches)
   via copy-on-write reflinks (`clonefile` on macOS, `FICLONE` on Linux) and reserve non-colliding loopback ports.
-- **Lock-free git-ref CAS state machine (`flow/lane/refs`):** all queue, stacking, review, and receipt transitions use
+- **Lock-free git-ref CAS state machine (`dispatch/gitx`):** all queue, stacking, review, and receipt transitions use
   atomic `git update-ref --stdin` compare-and-swap with zero filesystem lock files (R40):
   - `refs/lanes/<lane>/parent` — JSON `{schema: 1, parents: []LaneName}` for stacked lanes.
   - `refs/lanes-review/<patch-id>` — content-addressed `ReviewVerdict` (`schema: 1`); survives rebase when patch-id is
@@ -70,15 +70,15 @@ Parallel tasks and isolated edits run in linked git worktrees under `~/worktrees
   - `refs/lanes/<lane>/landed` and `refs/lanes/<lane>/ejected` — terminal `LandReceipt` refs (`schema: 1`), paired with
     the append-only monthly ledger at `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl` (`lane-receipt` v1). Terminal
     receipts are never written as Markdown files in `memory/`.
-- **Speculative Ladder Merge Train (`flow/lane/train`):**
+- **Speculative Ladder Merge Train (`dispatch/lane`):**
   1. Enqueues the lane and claims or yields the non-blocking leader lease.
   2. Stacks queued lanes in memory using `git merge-tree --write-tree`; any lane that conflicts against the prior rung
      is ejected immediately (`Result: ejected`) without stalling earlier rungs.
-  3. Verifies speculative prefix rungs in parallel across `flow/lane/pool` slots using `flow/lane/gate`
+  3. Verifies speculative prefix rungs in parallel across `dispatch/lane` `Pool` slots using `RunGate`
      (`go build ./... && go vet ./...` over changed packages and direct importers from `codegraph`).
   4. Fast-forwards `<target>` atomically to the highest passing rung, bisects and ejects any failing rung, and records
      `refs/lanes/<lane>/landed` + `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl`.
-- **Safe cleanup (`flow/lane/sweep`):** removes only merged (or explicitly abandoned) worktrees whose owning process
+- **Safe cleanup (`dispatch/lane`):** removes only merged (or explicitly abandoned) worktrees whose owning process
   (`PID` + `Start`) is no longer alive; never deletes dirty, locked, primary, or live-owner worktrees.
 
 ## LAST-MILE

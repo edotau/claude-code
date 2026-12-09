@@ -202,7 +202,8 @@
       "paths": [
         "internal/tools/codegraph/**",
         "internal/core/graph/**",
-        "internal/flow/lane/**",
+        "internal/dispatch/gitx/**",
+        "internal/dispatch/lane/**",
         "internal/flow/coord/**",
         "skills/codegraph/**"
       ]
