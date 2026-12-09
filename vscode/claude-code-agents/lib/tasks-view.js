@@ -9,8 +9,11 @@ const ISSUE_GRID = '72px minmax(240px,1fr) 84px 100px 92px 122px';
 const PR_GRID = '72px minmax(260px,2fr) 132px 128px 132px 92px 158px';
 // Jira: ID (key) · Title · Assignee · Status · Priority · Updated · Actions; the key is wider than a #number.
 const JIRA_GRID = '156px minmax(240px,1fr) 110px 120px 100px 92px 158px';
-const SOURCE_LABELS = { github: 'GitHub', bitbucket: 'Bitbucket', jira: 'Jira' };
-const GRIDS = { pr: PR_GRID, issue: ISSUE_GRID, jira: JIRA_GRID };
+// Jenkins: Build # · Job · Result · Stages · Duration · Updated · Actions.
+const BUILD_GRID = '84px minmax(240px,1fr) 104px 180px 84px 92px 128px';
+const SOURCE_LABELS = { github: 'GitHub', bitbucket: 'Bitbucket', jira: 'Jira', jenkins: 'Jenkins' };
+const GRIDS = { pr: PR_GRID, issue: ISSUE_GRID, jira: JIRA_GRID, build: BUILD_GRID };
+const VIEW_LABELS = { cicd: 'CI/CD', github: 'GitHub' };
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -22,6 +25,7 @@ function attr(obj) {
 
 /** `jira` for the Jira source, else `pr` / `issue` per usesPrGrid. */
 function gridKind(model) {
+  if (model.source === 'jenkins') return 'build';
   return model.source === 'jira' ? 'jira' : usesPrGrid(model) ? 'pr' : 'issue';
 }
 
@@ -49,7 +53,73 @@ function remoteIcon(ref, cls) {
   return ref && ref.iconUrl ? `<img class="${cls}" src="${esc(ref.iconUrl)}" alt="" title="${esc(ref.name || '')}">` : '';
 }
 
+// --- Jenkins build cells ---
+const BUILD_RESULTS = {
+  running: ['amber', 'Running', 'clock3'],
+  success: ['emerald', 'Success', 'checkCircle2'],
+  failed: ['danger', 'Failed', 'alertCircle'],
+  unstable: ['amber', 'Unstable', 'alertCircle'],
+  aborted: ['muted', 'Aborted', 'minus'],
+  not_built: ['muted', 'Not built', 'minus'],
+};
+
+function buildResult(item) {
+  return BUILD_RESULTS[item.state] || BUILD_RESULTS.not_built;
+}
+
+function durationText(ms) {
+  const s = Math.round((ms || 0) / 1000);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+/** The stage that needs a look (failed, unstable, running), else `N/N passed`; every stage is in the tooltip. */
+function stagesCell(item) {
+  const list = item.stages;
+  if (!list || !list.length) return `<span class="muted cell-text">${item.state === 'success' ? 'Passed' : '—'}</span>`;
+  const all = list.map((st) => `${st.name}: ${st.status} (${durationText(st.durationMs)})`).join('\n');
+  const bad = list.find((st) => st.status === 'FAILED' || st.status === 'UNSTABLE') || list.find((st) => st.status === 'IN_PROGRESS' || st.status === 'PAUSED_PENDING_INPUT');
+  if (!bad) return `<span class="cell-text tone-emerald" title="${esc(all)}">${ICONS.checkCircle2}${list.length}/${list.length} passed</span>`;
+  const tone = bad.status === 'FAILED' ? 'danger' : 'amber';
+  return `<span class="cell-text tone-${tone} truncate" title="${esc(all)}">${bad.status === 'FAILED' ? ICONS.alertCircle : ICONS.clock3}${esc(bad.name)}</span>`;
+}
+
+function buildTitleCell(item, model) {
+  const meta = [];
+  if (item.branch) meta.push(`<span class="meta-icon">${ICONS.gitBranch}${esc(item.branch)}</span>`);
+  if (item.repo && item.repo.label) meta.push(`<span>${esc(item.repo.label)}</span>`);
+  if (item.jiraKey) meta.push(`<a class="jira-chip" data-url="${esc(item.jiraUrl || '')}" title="Open ${esc(item.jiraKey)} in Jira">${esc(item.jiraKey)}</a>`);
+  const rowError = model.rowErrors && model.rowErrors[item.id];
+  const errorLine = rowError ? `<div class="row-error">${ICONS.alertCircle}<span class="truncate" title="${esc(rowError)}">${esc(rowError)}</span><button class="icon-btn" data-act="clearError" data-id="${esc(item.id)}" aria-label="Dismiss">${ICONS.x}</button></div>` : '';
+  return `<div class="title-row"><h3 class="title">${esc(item.title)}</h3></div><div class="meta">${meta.join('')}</div>${errorLine}`;
+}
+
+/** Open the build · ⋮ menu: console output, the job page, rebuild. */
+function buildActionsCell(item) {
+  const id = esc(item.id);
+  const menu = `<button data-url="${esc(item.url)}console">${ICONS.files}Console output</button><button data-url="${esc(item.jobUrl)}">${ICONS.externalLink}Open job</button><div class="menu-sep"></div><button data-act="rebuild" data-id="${id}">${ICONS.refreshCw}Rebuild</button>`;
+  return `<span class="split"><button class="btn btn-outline" data-act="open" data-url="${esc(item.url)}">${ICONS.externalLink}Open</button><details class="menu"><summary class="btn btn-outline btn-icon" aria-label="More actions">${ICONS.ellipsisVertical}</summary><div class="menu-items">${menu}</div></details></span>`;
+}
+
+function buildCells(item, model) {
+  const [tone, label] = buildResult(item);
+  return {
+    id: idPill(item),
+    title: buildTitleCell(item, model),
+    result: pill(tone, label),
+    stages: stagesCell(item),
+    duration: `<span class="muted cell-text">${esc(durationText(item.durationMs))}</span>`,
+    updated: updatedCell(item, model.now),
+    actions: buildActionsCell(item),
+  };
+}
+
 function idPill(item) {
+  if (item.type === 'build') {
+    const [tone, label, icon] = buildResult(item);
+    return `<span class="id-pill tone-${tone}" aria-label="${esc(label)} build #${esc(item.number)}">${ICONS[icon]}<span class="mono">#${esc(item.number)}</span></span>`;
+  }
   if (item.source === 'jira') {
     const icon = remoteIcon(item.issueType, 'type-icon') || ICONS.circleDot;
     return `<span class="id-pill" aria-label="${esc((item.issueType && item.issueType.name) || 'Issue')} ${esc(item.key)}" title="${esc((item.issueType && item.issueType.name) || '')}">${icon}<span class="mono">${esc(item.key)}</span></span>`;
@@ -199,6 +269,7 @@ function actionsCell(item) {
 
 /** Every cell of a row keyed by name — `row()` renders them; the extension re-posts them to patch cells in place. */
 function rowCells(item, model, kind) {
+  if (kind === 'build') return buildCells(item, model);
   const cells = { id: idPill(item), title: titleCell(item, model) };
   if (kind === 'pr') {
     cells.reviewers = reviewersCellFor(item);
@@ -231,6 +302,7 @@ const HEADERS = {
   pr: ['ID', 'Title', 'Reviewers', 'Checks', 'Merge', 'Updated', 'Actions'],
   issue: ['ID', 'Title', 'Assignees', 'Status', 'Updated', 'Actions'],
   jira: ['Key', 'Title', 'Assignee', 'Status', 'Priority', 'Updated', 'Actions'],
+  build: ['Build', 'Job', 'Result', 'Stages', 'Duration', 'Updated', 'Actions'],
 };
 
 const JIRA_SORT_FIELDS = { Key: 'key', Title: 'title', Assignee: 'assignee', Status: 'status', Priority: 'priority', Updated: 'updated' };
@@ -266,6 +338,7 @@ function errorRows(model) {
 }
 
 function emptyState(model) {
+  if (model.source === 'jenkins') return '<div class="empty"><div class="empty-title">No builds</div><div class="muted">No Jenkins builds match this filter.</div></div>';
   const title = model.source === 'bitbucket' ? 'No pull requests' : model.source === 'jira' ? 'No issues' : 'Nothing matches';
   const desc = model.source === 'bitbucket' ? 'No Bitbucket pull requests match this filter.' : model.source === 'jira' ? 'No Jira issues match this filter.' : model.repoCount ? 'Try another preset or clear the query.' : 'Add a GitHub repo in Task sources or open a workspace with a GitHub remote.';
   return `<div class="empty"><div class="empty-title">${esc(title)}</div><div class="muted">${esc(desc)}</div></div>`;
@@ -295,7 +368,20 @@ function pagination(model) {
 function sourceBar(model) {
   return `<div class="source-bar" role="tablist">${model.sources
     .map((s) => `<button class="source-btn${s.id === model.source ? ' active' : ''}" role="tab" aria-selected="${s.id === model.source}" data-source="${esc(s.id)}" title="${esc(SOURCE_LABELS[s.id] || s.id)}">${ICONS[s.id] || ''}</button>`)
-    .join('')}<span class="source-name">${esc(SOURCE_LABELS[model.source] || model.source)}</span><span class="spacer"></span><button class="icon-btn" data-act="toggleSettings" title="Task sources">${ICONS.settings}</button></div>`;
+    .join('')}<span class="source-name">${esc(SOURCE_LABELS[model.source] || model.source)}</span><span class="spacer"></span>${viewMenu(model)}</div>`;
+}
+
+/** The gear: switch between the views (CI/CD: Jira, Bitbucket, Jenkins; GitHub), and open the Task sources cards. */
+function viewMenu(model) {
+  const views = (model.viewGroups || [])
+    .map((v) => {
+      const names = v.sources.map((s) => SOURCE_LABELS[s] || s).join(' · ');
+      const label = VIEW_LABELS[v.id] || v.id;
+      const detail = names === label ? '' : `<span class="muted">${esc(names)}</span>`;
+      return `<button data-view="${esc(v.id)}" role="menuitemradio" aria-checked="${v.id === model.viewGroup}"${v.id === model.viewGroup ? ' class="active"' : ''}><span class="view-check">${v.id === model.viewGroup ? ICONS.check : ''}</span>${esc(label)}${detail}</button>`;
+    })
+    .join('');
+  return `<details class="menu view-menu"><summary class="icon-btn" title="Switch view (${esc(VIEW_LABELS[model.viewGroup] || 'CI/CD')}) and task sources" aria-label="View and task sources">${ICONS.settings}</summary><div class="menu-items" role="menu">${views}<div class="menu-sep"></div><button data-act="toggleSettings">${ICONS.settings}Task sources…</button></div></details>`;
 }
 
 /** GitHub: repo multi-select (grouped by host) with Select all; Bitbucket: the repo list as plain chips. */
@@ -314,7 +400,7 @@ function filters(model) {
     .map((p) => `<button class="chip${p.id === model.activePreset ? ' active' : ''}" data-preset="${esc(p.id)}" title="${esc(p.query)} — right-click to make default">${p.id === model.defaultPreset ? '<span class="default-dot" title="Default"></span>' : ''}${esc(p.label)}</button>`)
     .join('');
   const scope = model.source === 'github' ? `<select class="select" data-filter="scope" aria-label="Type"><option value="all"${model.scope === 'all' ? ' selected' : ''}>Issues and PRs</option><option value="issue"${model.scope === 'issue' ? ' selected' : ''}>Issues</option><option value="pr"${model.scope === 'pr' ? ' selected' : ''}>Pull requests</option></select>` : '';
-  const stateOpts = model.source === 'jira' ? [['open', 'Open'], ['closed', 'Done'], ['all', 'All']] : [['open', 'Open'], ['closed', model.source === 'bitbucket' ? 'Declined' : 'Closed'], ['merged', 'Merged'], ['all', 'All']];
+  const stateOpts = model.source === 'jenkins' ? [['open', 'Needs a look'], ['closed', 'Passed'], ['all', 'All']] : model.source === 'jira' ? [['open', 'Open'], ['closed', 'Done'], ['all', 'All']] : [['open', 'Open'], ['closed', model.source === 'bitbucket' ? 'Declined' : 'Closed'], ['merged', 'Merged'], ['all', 'All']];
   const state = `<select class="select" data-filter="state" aria-label="State">${stateOpts.map(([v, l]) => `<option value="${v}"${(model.state || 'open') === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
   const newIssue = model.source === 'github' && (model.repos || []).some((r) => r.selected) ? `<button class="btn btn-outline" data-act="newIssue" title="New issue">${ICONS.plus}New issue</button>` : '';
   const statusChips =
@@ -328,7 +414,7 @@ function filters(model) {
   const sprint = model.source === 'jira' ? `<label class="menu-check sprint-check" title="sprint in openSprints()"><input type="checkbox" data-filter="sprint"${model.jiraSprint ? ' checked' : ''}>Current sprint</label>` : '';
   const jqlPreview = model.source === 'jira' && model.jiraJqlPreview ? `<div class="jql-preview muted mono truncate" title="${esc(model.jiraJqlPreview)}">${esc(model.jiraJqlPreview)}</div>` : '';
   const viewToggle = `<div class="segmented" role="group" aria-label="View"><button class="seg${model.viewMode !== 'board' ? ' active' : ''}" data-view-mode="list" title="List">${ICONS.list}</button><button class="seg${model.viewMode === 'board' ? ' active' : ''}" data-view-mode="board" title="Board">${ICONS.columns}</button></div>`;
-  return `<div class="filters"><div class="chips">${chips}${statusChips}</div><div class="filter-row">${viewToggle}${favourites}${scope}${state}<label class="search"><span class="search-icon">${ICONS.search}</span><input id="query" type="text" value="${esc(model.query || '')}" placeholder="${model.source === 'bitbucket' ? 'Search pull requests…' : model.source === 'jira' ? 'Search issues… (project:KEY, status:Blocked, ACME-1)' : 'Search issues and pull requests…'}" spellcheck="false" autocomplete="off"><button class="clear${model.query ? '' : ' hidden'}" id="clear" aria-label="Clear">${ICONS.x}</button></label>${newIssue}<button class="icon-btn${model.loading || model.loadingPage != null ? ' spin' : ''}" data-act="refresh" title="Refresh">${ICONS.refreshCw}</button>${sprint}</div>${jqlPreview}</div>`;
+  return `<div class="filters"><div class="chips">${chips}${statusChips}</div><div class="filter-row">${viewToggle}${favourites}${scope}${state}<label class="search"><span class="search-icon">${ICONS.search}</span><input id="query" type="text" value="${esc(model.query || '')}" placeholder="${model.source === 'jenkins' ? 'Search builds… (job, branch, repo, ACME-1)' : model.source === 'bitbucket' ? 'Search pull requests…' : model.source === 'jira' ? 'Search issues… (project:KEY, status:Blocked, ACME-1)' : 'Search issues and pull requests…'}" spellcheck="false" autocomplete="off"><button class="clear${model.query ? '' : ' hidden'}" id="clear" aria-label="Clear">${ICONS.x}</button></label>${newIssue}<button class="icon-btn${model.loading || model.loadingPage != null ? ' spin' : ''}" data-act="refresh" title="Refresh">${ICONS.refreshCw}</button>${sprint}</div>${jqlPreview}</div>`;
 }
 
 function statusPill(status) {
@@ -340,11 +426,11 @@ function statusPill(status) {
 /** Task sources cards: status pill, Show-in-Tasks toggle (locked on the last visible one), default radio, repo list. */
 function settingsSection(model) {
   const s = model.settings || {};
-  const visibleCount = model.sources.length;
+  const visibleCount = (model.allSources || model.sources).length;
   const card = (id, cfg) => {
     const c = cfg || {};
     const lockVisible = c.visible && visibleCount <= 1;
-    const repos = (c.repos || []).length ? c.repos.map((r) => `<span class="label-chip">${esc(r)}</span>`).join('') : `<span class="muted">${id === 'jira' ? 'every project' : 'workspace remotes only'}</span>`;
+    const repos = (c.repos || []).length ? c.repos.map((r) => `<span class="label-chip">${esc(r)}</span>`).join('') : `<span class="muted">${id === 'jira' ? 'every project' : id === 'jenkins' ? 'every job' : 'workspace remotes only'}</span>`;
     const signIn = c.status && !c.status.ok ? `<button class="btn btn-outline" data-act="signIn" data-source="${id}">${id === 'github' ? 'gh auth login' : 'Set token'}</button>` : '';
     return `<div class="card"><div class="card-head">${ICONS[id]}<span class="card-title">${esc(SOURCE_LABELS[id])}</span>${statusPill(c.status)}${signIn}</div>
       <div class="card-row"><label class="menu-check"><input type="checkbox" data-visible="${id}"${c.visible ? ' checked' : ''}${lockVisible ? ' disabled title="The last visible source stays on"' : ''}>Show in Tasks</label><label class="menu-check"><input type="radio" name="defaultSource" data-default="${id}"${s.defaultSource === id ? ' checked' : ''}>Default</label></div>
@@ -353,7 +439,7 @@ function settingsSection(model) {
   const net = s.tailscale || {};
   const netPill = !net.status ? pill('muted', 'Checking…') : !net.status.ok ? pill('danger', 'Disconnected', net.status.message) : net.status.exitNode ? pill('emerald', `Exit node: ${net.status.exitNode.hostName}`, net.status.exitNode.dnsName) : pill('muted', 'Direct', 'No exit node in use');
   const netCard = `<div class="card"><div class="card-head">${ICONS.globe}<span class="card-title">Tailscale</span>${netPill}</div><div class="card-row"><button class="btn btn-outline" data-act="exitNode"${net.status && net.status.ok ? '' : ' disabled'}>${ICONS.globe}Exit node…</button>${net.status && net.status.ok && net.status.exitNode ? `<button class="btn btn-outline" data-act="exitNodeOff">${ICONS.x}Direct</button>` : ''}</div><div class="card-row muted truncate">${esc(net.status && net.status.self ? net.status.self : 'VPN-style routing through a tailnet exit node')}</div></div>`;
-  return `<details class="settings" id="settings"${s.expanded ? ' open' : ''}><summary class="section-header">TASK SOURCES</summary><div class="cards">${card('jira', s.jira)}${card('github', s.github)}${card('bitbucket', s.bitbucket)}${netCard}</div><div class="card-row"><button class="btn btn-outline" data-act="openSettings">${ICONS.settings}Edit repos and defaults in Settings</button><button class="btn btn-outline" data-act="doctor">${ICONS.refreshCw}Re-check connections</button></div></details>`;
+  return `<details class="settings" id="settings"${s.expanded ? ' open' : ''}><summary class="section-header">TASK SOURCES</summary><div class="cards">${card('jira', s.jira)}${card('github', s.github)}${card('bitbucket', s.bitbucket)}${s.jenkins ? card('jenkins', s.jenkins) : ''}${netCard}</div><div class="card-row"><button class="btn btn-outline" data-act="openSettings">${ICONS.settings}Edit repos and defaults in Settings</button><button class="btn btn-outline" data-act="doctor">${ICONS.refreshCw}Re-check connections</button></div></details>`;
 }
 
 // --- board view : columns of cards over the same rows ---
@@ -700,6 +786,10 @@ const CSS = `
   .card-title { font-size: 13px; font-weight: 500; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .card-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; }
   .card-menu .menu-items { right: 0; min-width: 200px; }
+  .view-menu .menu-items { min-width: 240px; }
+  .view-menu .menu-items button.active { font-weight: 600; }
+  .view-menu .view-check { width: 14px; display: inline-flex; }
+  .view-menu .view-check svg { width: 14px; height: 14px; }
   .sort-btn { background: none; border: none; padding: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
   .sort-btn:hover, .sort-btn.active { color: var(--vscode-foreground); }
   .row.group { min-height: 0; padding: 5px 12px; background: color-mix(in srgb, var(--track) 30%, transparent); cursor: default; grid-template-columns: 1fr; }
@@ -774,7 +864,7 @@ const SCRIPT = `
   const post = (msg) => vscode.postMessage(msg);
   const $ = (sel, root) => (root || document).querySelector(sel);
   document.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-act], [data-url], [data-source], [data-preset], [data-page], .row, .board-card');
+    const t = e.target.closest('[data-act], [data-url], [data-source], [data-view], [data-preset], [data-page], .row, .board-card');
     if (!t) return;
     if (e.target.closest('[data-sort], [data-status-chip], [data-favourite], [data-collapse-group], input[data-filter]')) return;
     if (t.matches('.menu > summary') || t.closest('.menu > summary')) return;
@@ -791,9 +881,10 @@ const SCRIPT = `
       if (t.dataset.act === 'copy') return post({ type: 'copy', text: t.dataset.text, label: t.dataset.label });
       if (['prReady', 'prDraft', 'rerunChecks', 'prTitle', 'prClose', 'prReopen', 'issueTitle'].includes(t.dataset.act)) return post({ type: t.dataset.act, id: t.dataset.id });
       if (t.dataset.act === 'open') return post({ type: 'open', url: t.dataset.url });
-      if (t.dataset.act === 'toggleSettings') { const d = $('#settings'); d.open = !d.open; post({ type: 'settingsExpanded', expanded: d.open }); return; }
+      if (t.dataset.act === 'toggleSettings') { const d = $('#settings'); d.open = !d.open; if (d.open) d.scrollIntoView({ block: 'nearest' }); const menu = t.closest('details.menu'); if (menu) menu.open = false; post({ type: 'settingsExpanded', expanded: d.open }); return; }
       return post({ type: t.dataset.act, source: t.dataset.source, id: t.dataset.id });
     }
+    if (t.dataset.view) return post({ type: 'view', view: t.dataset.view });
     if (t.dataset.preset) return post({ type: 'preset', id: t.dataset.preset });
     if (t.dataset.page) return post({ type: 'page', page: Number(t.dataset.page) });
     if (t.classList.contains('source-btn')) return post({ type: 'source', source: t.dataset.source });
@@ -1051,7 +1142,7 @@ function renderLauncherHtml(model, opts) {
   const s = model.settings || {};
   const net = (s.tailscale && s.tailscale.status) || null;
   const statusDot = (st) => (!st ? 'muted' : st.ok ? 'emerald' : 'danger');
-  const sources = (model.sources || []).map((src) => {
+  const sources = (model.allSources || model.sources || []).map((src) => {
     const c = s[src.id] || {};
     return `<button class="src${src.id === model.source ? ' active' : ''}" data-open-source="${esc(src.id)}" title="Open Tasks on ${esc(SOURCE_LABELS[src.id] || src.id)} in a new window"><span class="src-icon">${ICONS[src.id] || ''}</span><span class="src-name">${esc(SOURCE_LABELS[src.id] || src.id)}</span><span class="dot dot-${statusDot(c.status)}" title="${esc(c.status ? (c.status.ok ? `Connected${c.status.login ? ` as ${c.status.login}` : ''}` : c.status.message || 'Disconnected') : 'Checking…')}"></span>${c.status && !c.status.ok ? `<span class="mini" role="button" tabindex="0" data-act="signIn" data-source="${esc(src.id)}">${src.id === 'github' ? 'Sign in' : 'Token'}</span>` : ''}</button>`;
   });

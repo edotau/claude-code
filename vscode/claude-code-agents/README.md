@@ -24,11 +24,33 @@ lives. VS Code decides the floating window's size and remembers the last size yo
 gets (board columns stretch to the width). Tasks is live in one place at a time: the Panel/sidebar copy
 closes while the tab or window owns it and shows "Bring back here", and closing the tab/window returns it. No Go: the
 harness only supplies the Bitbucket and Jira
-credentials (`<binary> vault get --export BITBUCKET_TOKEN` / `JIRA_TOKEN` via `execFile`, then the `BITBUCKET_TOKEN` /
-`JIRA_TOKEN` (or `ATLASSIAN_TOKEN`) env vars, then the token files), cached for the session and re-resolved once on a
-401/403.
+credentials through `lib/vault.js` (`<binary> vault get --export BITBUCKET_TOKEN` / `JIRA_TOKEN` via `execFile`, then
+the `BITBUCKET_TOKEN` / `JIRA_TOKEN` (or `ATLASSIAN_TOKEN`) env vars, then the token files), cached for the session and
+re-resolved once on a 401/403. At startup every `claudeCodeAgents.vaultEnv` name (default `JIRA_TOKEN`,
+`BITBUCKET_TOKEN`, `CONFLUENCE_TOKEN`, `TAVILY_API_KEY`, `NVIDIA_API_KEY`) that the env lacks is set from the vault in
+the extension host env (shared with other extensions) and the integrated terminals; nothing is written to disk. A model
+key added to the list (`ANTHROPIC_API_KEY`) also changes how other extensions sign in.
 
-Chrome, top to bottom: a source bar (one square button per visible source), an availability banner
+**Views** (`SOURCE_VIEWS` in `lib/tasks-state.js`): the gear switches the source bar between **CI/CD** (Jira,
+Bitbucket, Jenkins) and **GitHub**, and opens the Task sources cards. Each source keeps its own query, view mode and
+page; a view reopens on the source last shown in it, and the last view is remembered across restarts and workspaces
+(`globalState` `tasks.view`). A view with no visible source is not offered. The activity-bar launcher still lists
+every visible source, and opening one switches to its view.
+
+**Jenkins** (`lib/jenkins-client.js`, `lib/tasks-jenkins.js`): one row per job's last build, newest first: build
+number, job, branch, Bitbucket repo and Jira key, result, the stage that needs a look (from `wfapi/describe`, loaded
+only for failed, unstable and running builds on the page), duration and time. Presets: Needs a look (`is:open`),
+Passed (`is:closed`), All (`state:all`); free text matches job, branch, repo, Jira key or `#number`. The board groups
+by result. A row opens the build; its menu opens the console output or the job, or queues a Rebuild
+(`POST <job>/build`). Auth is basic `JENKINS_USER:JENKINS_TOKEN` against `JENKINS_URL` (all three in the vault;
+`claudeCodeAgents.jenkinsUrl` overrides the URL). Off the corporate network the host redirects to the Microsoft
+sign-in; the client then sends the same requests through `lib/tunnel.js`, one kept-open `ssh -L` forward through the
+ssh host in the vault env's `REMOTE_HOST` (TLS still verifies Jenkins' own certificate against the OS store), and the
+source card shows `(through <host>)`. With no `REMOTE_HOST`, or when that host is down, the banner says so; a WSL or
+Remote-SSH window reaches Jenkins directly.
+
+Chrome, top to bottom: a source bar (one square button per visible source of the current view, and a gear at the
+right), an availability banner
 (not signed in / no token, with a Sign in / Set token action that runs `gh auth login` or
 `claude-code vault set BITBUCKET_TOKEN|JIRA_TOKEN` in the shared terminal), a repo multi-select (GitHub), preset
 chips (click applies; **right-click makes it the default** for that source), type/state dropdowns, the

@@ -50,6 +50,12 @@ function bitbucketColumn(row) {
   return 'open';
 }
 
+const JENKINS_COLUMNS = [['running', 'Running'], ['failed', 'Failed'], ['unstable', 'Unstable'], ['success', 'Success'], ['other', 'Aborted / not built']];
+
+function jenkinsColumn(row) {
+  return JENKINS_COLUMNS.some(([key]) => key === row.state) ? row.state : 'other';
+}
+
 function fixedColumns(spec, rows, pick) {
   const cols = spec.map(([key, label]) => ({ key, label, rows: [] }));
   for (const row of rows) {
@@ -64,6 +70,7 @@ function groupRows(rows, source, scope, opts) {
   const list = Array.isArray(rows) ? rows : [];
   if (source === 'jira') return jiraColumns(list, opts && opts.statusOrder, opts && opts.ensure);
   if (source === 'bitbucket') return fixedColumns(BITBUCKET_COLUMNS, list, bitbucketColumn);
+  if (source === 'jenkins') return fixedColumns(JENKINS_COLUMNS, list, jenkinsColumn);
   const prs = list.filter((r) => r.type === 'pr');
   const issues = list.filter((r) => r.type !== 'pr');
   const prLifecycle = (r) => `pr:${r.state === 'merged' ? 'merged' : r.state === 'closed' ? 'closed' : 'open'}`;

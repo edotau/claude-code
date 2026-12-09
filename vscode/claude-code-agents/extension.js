@@ -6,6 +6,8 @@ const taskQuery = require('./lib/task-query');
 const tasksGithub = require('./lib/tasks-github');
 const tasksBitbucket = require('./lib/tasks-bitbucket');
 const jiraClient = require('./lib/jira-client');
+const jenkinsClient = require('./lib/jenkins-client');
+const tasksJenkins = require('./lib/tasks-jenkins');
 const tasksJira = require('./lib/tasks-jira');
 const { MutationQueue } = require('./lib/tasks-mutations');
 const tasksBoard = require('./lib/tasks-board');
@@ -13,10 +15,12 @@ const tailscale = require('./lib/tailscale');
 const tasksStart = require('./lib/tasks-start');
 const ownership = require('./lib/tasks-ownership');
 const tasksState = require('./lib/tasks-state');
+const vault = require('./lib/vault');
+const { Tunnel } = require('./lib/tunnel');
 const { renderTasksHtml, renderElsewhereHtml, renderLauncherHtml, rowCells, gridKind } = require('./lib/tasks-view');
 
 // Source order for the source bar and the settings writes; every handler reads this one list.
-const TASK_SOURCES = ['jira', 'github', 'bitbucket'];
+const TASK_SOURCES = ['jira', 'github', 'bitbucket', 'jenkins'];
 
 /** Opens only web/mail links; the command is callable by other extensions, so file:// and custom schemes are refused. */
 function openExternalWeb(url) {
@@ -169,13 +173,16 @@ class TasksViewProvider {
     this.loadingPage = null;
     this.hardError = null;
     this.settingsExpanded = false;
-    this.status = { github: null, bitbucket: null, jira: null, tailscale: null };
+    this.status = { github: null, bitbucket: null, jira: null, jenkins: null, tailscale: null };
     this.githubRepos = [];
     this.bitbucketRepos = [];
     this.jiraProjects = [];
     this.cache = new tasksState.PageCache({ ttlMs: Math.max(15, config().get('tasksRefreshSeconds', 120) || 120) * 1000 });
     this.tokenPromise = null;
     this.jiraTokenPromise = null;
+    this.jenkinsAuthPromise = null;
+    this.lastSource = {}; // view (cicd, github) -> the source last shown in it this session
+    this.jenkinsTunnel = null; // ssh forward through REMOTE_HOST, opened only when Jenkins is not reachable directly
     this.loadNonce = 0;
     this.view = 'list';
     this.detail = null; // { id, key, loading, error, data, comments, transitions, priorities, branchName, prompt }
@@ -237,6 +244,7 @@ class TasksViewProvider {
   async openDetail(id) {
     const item = this.findItem(id);
     if (!item) return;
+    if (item.source === 'jenkins') return openExternalWeb(item.url);
     this.view = 'detail';
     if (item.source === 'github') return this.openGitHubDetail(item);
     if (item.source !== 'jira') {
@@ -717,6 +725,7 @@ class TasksViewProvider {
         github: cfg.get('tasksDefaultQuery.github') || tasksState.DEFAULT_QUERY.github,
         bitbucket: cfg.get('tasksDefaultQuery.bitbucket') || tasksState.DEFAULT_QUERY.bitbucket,
         jira: cfg.get('tasksDefaultQuery.jira') || tasksState.DEFAULT_QUERY.jira,
+        jenkins: cfg.get('tasksDefaultQuery.jenkins') || tasksState.DEFAULT_QUERY.jenkins,
       },
       tailscaleBinary: cfg.get('tailscaleBinary') || 'tailscale',
       startDefault: cfg.get('tasksStartDefault', 'ask') || 'ask',
@@ -865,21 +874,29 @@ class TasksViewProvider {
     [this.githubRepos, this.bitbucketRepos] = await Promise.all([discoverGitHubRepos(stored), discoverBitbucketRepos(this.dcHost())]);
     this.jiraProjects = cfg.jiraProjects;
     await this.refreshWorktrees(true);
-    if (!this.source || !cfg.visible.includes(this.source)) this.source = cfg.visible.includes(cfg.defaultSource) ? cfg.defaultSource : cfg.visible[0];
+    if (!this.source || !cfg.visible.includes(this.source)) this.source = this.sourceIn(this.context.globalState && this.context.globalState.get('tasks.view'), cfg);
     await this.doctor();
     await Promise.all([this.load({ force: true }), this.loadBranch()]);
+  }
+
+  /** The source to show for `view`: the one last shown there, else the default source, else its first visible one. */
+  sourceIn(view, cfg) {
+    const inView = cfg.visible.filter((s) => tasksState.viewOf(s) === view);
+    const pool = inView.length ? inView : cfg.visible; // an unknown view or one with nothing visible falls back to all
+    return [this.lastSource[view], cfg.defaultSource].find((s) => pool.includes(s)) || pool[0];
   }
 
   async doctor() {
     const cfg = this.cfg();
     const noToken = (err) => ({ ok: false, message: looksLikeMissingToken(err.message) ? 'No token' : err.message });
-    const [github, bitbucket, jira, net] = await Promise.all([
+    const [github, bitbucket, jira, jenkins, net] = await Promise.all([
       tasksGithub.authStatus(),
       this.withClient((client) => client.doctor()).catch(noToken),
       cfg.jiraBaseUrl ? this.withJiraClient((client) => client.myself()).catch(noToken) : Promise.resolve({ ok: false, message: 'No Jira URL' }),
+      cfg.visible.includes('jenkins') ? this.withJenkinsClient((client) => client.doctor()).catch(noToken) : Promise.resolve(null),
       tailscale.status({ binary: cfg.binary, tailscaleBinary: cfg.tailscaleBinary }),
     ]);
-    const failed = (r) => ({ ok: false, message: r.message || (r.reason === 'rejected' ? 'Token rejected' : 'Unreachable') });
+    const failed = (r) => ({ ok: false, reason: r.reason, message: r.message || (r.reason === 'rejected' ? 'Token rejected' : 'Unreachable') });
     if (jira.ok) {
       this.withJiraClient((client) => client.favouriteFilters()).then((list) => { this.jira = { ...this.jira, favourites: list }; this.render(); }).catch(() => {});
     }
@@ -887,16 +904,22 @@ class TasksViewProvider {
       github,
       bitbucket: bitbucket.ok ? { ok: true, login: decodeURIComponent(bitbucket.user.username) } : failed(bitbucket),
       jira: jira.ok ? { ok: true, login: jira.user.displayName || jira.user.name, name: jira.user.name } : failed(jira),
+      jenkins: !jenkins ? null : jenkins.ok ? { ok: true, login: jenkins.via === 'tunnel' ? `${jenkins.user.name} (through ${this.jenkinsTunnel.via})` : jenkins.user.name } : failed(jenkins),
       tailscale: net,
     };
     this.render();
+  }
+
+  /** One credential through `vault.resolve`; a vault hit is also put into the host env and the terminals. */
+  resolveToken(token) {
+    return vault.resolve({ ...token, binary: this.cfg().binary, terminals: this.context && this.context.environmentVariableCollection });
   }
 
   /** Resolves BITBUCKET_TOKEN once; `forceRefresh` re-resolves after a 401/403 (same cache the trees used). */
   getToken(forceRefresh) {
     if (forceRefresh) this.tokenPromise = null;
     if (!this.tokenPromise) {
-      this.tokenPromise = bitbucketClient.resolveToken({ binary: this.cfg().binary }).catch((err) => {
+      this.tokenPromise = this.resolveToken(bitbucketClient.TOKEN).catch((err) => {
         this.tokenPromise = null;
         throw err;
       });
@@ -908,7 +931,7 @@ class TasksViewProvider {
   getJiraToken(forceRefresh) {
     if (forceRefresh) this.jiraTokenPromise = null;
     if (!this.jiraTokenPromise) {
-      this.jiraTokenPromise = jiraClient.resolveToken({ binary: this.cfg().binary }).catch((err) => {
+      this.jiraTokenPromise = this.resolveToken(jiraClient.TOKEN).catch((err) => {
         this.jiraTokenPromise = null;
         throw err;
       });
@@ -924,6 +947,42 @@ class TasksViewProvider {
     } catch (err) {
       if (err.status !== 401 && err.status !== 403) throw err;
       return op(jiraClient.createClient({ baseUrl, token: await this.getJiraToken(true) }));
+    }
+  }
+
+  /** JENKINS_URL (the setting wins), JENKINS_USER and JENKINS_TOKEN, resolved once; `forceRefresh` after a 401/403. */
+  getJenkinsAuth(forceRefresh) {
+    if (forceRefresh) this.jenkinsAuthPromise = null;
+    if (!this.jenkinsAuthPromise) {
+      const url = config().get('jenkinsUrl') || '';
+      const remote = vault.read(this.cfg().binary, 'REMOTE_HOST', undefined, true);
+      this.jenkinsAuthPromise = Promise.all([url || this.resolveToken(jenkinsClient.URL_TOKEN), this.resolveToken(jenkinsClient.USER_TOKEN), this.resolveToken(jenkinsClient.TOKEN), remote])
+        .then(([baseUrl, user, token, via]) => ({ baseUrl, user, token, tunnel: this.tunnelThrough(via) }))
+        .catch((err) => {
+          this.jenkinsAuthPromise = null;
+          throw err;
+        });
+    }
+    return this.jenkinsAuthPromise;
+  }
+
+  /** The fetch of the ssh forward through `via`, reusing the open one; undefined when no remote host is set. */
+  tunnelThrough(via) {
+    if (!via) return undefined;
+    if (!this.jenkinsTunnel || this.jenkinsTunnel.via !== via) {
+      if (this.jenkinsTunnel) this.jenkinsTunnel.dispose();
+      this.jenkinsTunnel = new Tunnel({ via });
+    }
+    return this.jenkinsTunnel.fetch;
+  }
+
+  async withJenkinsClient(op) {
+    const auth = await this.getJenkinsAuth();
+    try {
+      return await op(jenkinsClient.createClient(auth));
+    } catch (err) {
+      if (err.status !== 401 && err.status !== 403) throw err;
+      return op(jenkinsClient.createClient(await this.getJenkinsAuth(true)));
     }
   }
 
@@ -946,6 +1005,9 @@ class TasksViewProvider {
       if (!repos.length) return Promise.resolve({ items: [], errors: [], totalPages: 1, failedRepos: 0 });
       return tasksGithub.listWorkItems({ repos, query: parsed, page, limit: cfg.pageSize });
     }
+    if (source === 'jenkins') {
+      return this.withJenkinsClient((client) => tasksJenkins.list({ client, query: parsed, page, limit: cfg.pageSize, jiraBaseUrl: cfg.jiraBaseUrl }));
+    }
     if (source === 'jira') {
       return this.withJiraClient((client) => tasksJira.list({ client, query: parsed, projects: this.jiraProjects, page, limit: cfg.pageSize, baseUrl: cfg.jiraBaseUrl, sort: this.jira.sort, statuses: this.jira.statuses, currentSprint: this.jira.sprint, rawQuery: query }));
     }
@@ -958,7 +1020,7 @@ class TasksViewProvider {
     const source = this.source;
     const query = this.currentQuery();
     const nonce = ++this.loadNonce;
-    const scopes = { github: () => this.githubRepos.filter((r) => r.selected).map((r) => r.label), bitbucket: () => this.bitbucketRepos.map((r) => `${r.project}/${r.repo}`), jira: () => this.jiraProjects };
+    const scopes = { github: () => this.githubRepos.filter((r) => r.selected).map((r) => r.label), bitbucket: () => this.bitbucketRepos.map((r) => `${r.project}/${r.repo}`), jira: () => this.jiraProjects, jenkins: () => [] };
     const key = { source, repos: (scopes[source] || scopes.bitbucket)(), query: source === 'jira' ? `${query}|${JSON.stringify([this.jira.sort, this.jira.statuses, this.jira.sprint])}` : query, page };
     const cached = force ? null : this.cache.get(key);
     if (cached) {
@@ -1032,6 +1094,7 @@ class TasksViewProvider {
     if (!s || s.ok) return null;
     if (this.source === 'github') return { kind: 'warn', text: `GitHub: ${s.message}`, action: { act: 'signIn', label: 'Sign in' } };
     if (this.source === 'jira') return { kind: 'warn', text: `Jira: ${s.message}`, action: { act: 'signIn', label: 'Set token' } };
+    if (this.source === 'jenkins') return { kind: 'warn', text: `Jenkins: ${s.message}`, ...(s.reason === 'rejected' || s.message === 'No token' ? { action: { act: 'signIn', label: 'Set token' } } : {}) };
     return { kind: 'warn', text: `Bitbucket: ${s.message}`, action: { act: 'signIn', label: 'Set token' } };
   }
 
@@ -1046,11 +1109,16 @@ class TasksViewProvider {
         ? this.githubRepos.map((r) => ({ label: r.label, selected: r.selected }))
         : this.source === 'jira'
           ? this.jiraProjects.map((k) => ({ label: k, selected: true }))
-          : this.bitbucketRepos.map((r) => ({ label: `${r.project}/${r.repo}`, selected: true }));
+          : this.source === 'jenkins'
+            ? []
+            : this.bitbucketRepos.map((r) => ({ label: `${r.project}/${r.repo}`, selected: true }));
     const defaultPreset = presets.find((p) => p.query === cfg.defaultQuery[this.source]);
     const activePreset = presets.find((p) => p.query === query);
     return {
-      sources: cfg.visible.map((id) => ({ id })),
+      sources: cfg.visible.filter((id) => tasksState.viewOf(id) === tasksState.viewOf(this.source)).map((id) => ({ id })),
+      allSources: cfg.visible.map((id) => ({ id })),
+      viewGroup: tasksState.viewOf(this.source), // `view` below is list|detail
+      viewGroups: Object.keys(tasksState.SOURCE_VIEWS).map((id) => ({ id, sources: cfg.visible.filter((s) => tasksState.viewOf(s) === id) })).filter((v) => v.sources.length),
       source: this.source,
       host: 'github.com',
       query,
@@ -1086,6 +1154,7 @@ class TasksViewProvider {
         github: { status: this.status.github, visible: cfg.visible.includes('github'), repos: this.githubRepos.map((r) => r.label) },
         bitbucket: { status: this.status.bitbucket, visible: cfg.visible.includes('bitbucket'), repos: this.bitbucketRepos.map((r) => `${r.project}/${r.repo}`), baseUrl: cfg.baseUrl },
         jira: { status: this.status.jira, visible: cfg.visible.includes('jira'), repos: this.jiraProjects, baseUrl: cfg.jiraBaseUrl },
+        jenkins: { status: this.status.jenkins, visible: cfg.visible.includes('jenkins'), repos: [] },
         tailscale: { status: this.status.tailscale },
       },
     };
@@ -1125,15 +1194,22 @@ class TasksViewProvider {
         // Why: re-read JIRA_TOKEN/BITBUCKET_TOKEN from the vault so a token set in a terminal applies without a reload.
         this.tokenPromise = null;
         this.jiraTokenPromise = null;
+        this.jenkinsAuthPromise = null;
         return Promise.all([this.load({ force: true }), this.loadBranch()]);
       case 'source':
         if (!cfg.visible.includes(msg.source)) return;
         this.source = msg.source;
+        this.lastSource[tasksState.viewOf(msg.source)] = msg.source;
+        // Why global: which view someone works in day to day is theirs, not a property of one workspace.
+        if (this.context.globalState) this.context.globalState.update('tasks.view', tasksState.viewOf(msg.source));
         this.page = 1;
         this.result = null;
         this.hardError = null;
         this.initialLoad = true;
         return this.load({ page: 1 });
+      case 'view':
+        if (msg.view === tasksState.viewOf(this.source) || !cfg.visible.some((s) => tasksState.viewOf(s) === msg.view)) return;
+        return this.handleMessage({ type: 'source', source: this.sourceIn(msg.view, cfg) });
       case 'query':
         return this.setQuery(String(msg.query || '').trim());
       case 'preset': {
@@ -1175,6 +1251,19 @@ class TasksViewProvider {
         return;
       case 'detail':
         return this.openDetail(msg.id);
+      case 'rebuild': {
+        const item = this.findItem(msg.id);
+        if (!item || item.source !== 'jenkins') return;
+        // Why: not a runMutation — builds are read-only rows (no ownership, no drag), and a rebuild patches nothing.
+        try {
+          await this.withJenkinsClient((client) => client.rebuild(item.jobUrl));
+        } catch (err) {
+          return this.rowError(msg.id, `Rebuild failed: ${err.message}`);
+        }
+        vscode.window.showInformationMessage(`Queued a new build of ${item.title}`);
+        this.cache.invalidate();
+        return this.load({ force: true });
+      }
       case 'back':
         this.view = 'list';
         this.detail = null;
@@ -1347,14 +1436,14 @@ class TasksViewProvider {
         return;
       }
       case 'signIn': {
-        if (msg.source !== 'bitbucket' && msg.source !== 'jira') {
+        if (msg.source !== 'bitbucket' && msg.source !== 'jira' && msg.source !== 'jenkins') {
           const t = terminal();
           t.sendText('gh auth login');
           t.show();
           return;
         }
         // Password box, not the shared terminal: a pending hidden prompt there swallowed the next command as the secret.
-        const name = msg.source === 'jira' ? 'JIRA_TOKEN' : 'BITBUCKET_TOKEN';
+        const name = { jira: 'JIRA_TOKEN', jenkins: 'JENKINS_TOKEN' }[msg.source] || 'BITBUCKET_TOKEN';
         const value = ((await vscode.window.showInputBox({ prompt: `Paste ${name} (stored in the claude-code vault)`, password: true, ignoreFocusOut: true })) || '').trim();
         if (!value) return;
         try {
@@ -1365,6 +1454,7 @@ class TasksViewProvider {
         }
         this.tokenPromise = null;
         this.jiraTokenPromise = null;
+        this.jenkinsAuthPromise = null;
         return this.load({ force: true });
       }
       case 'doctor':
@@ -1410,8 +1500,21 @@ function harnessBinary(set) {
   return set === 'claude-code' && require('node:fs').existsSync(own) ? own : set;
 }
 
+/** Fills every `vaultEnv` name the host env lacks from the vault into the host env and the integrated terminals. */
+function fillVaultEnv(context) {
+  const terminals = context.environmentVariableCollection;
+  terminals.persistent = false; // Why: a persistent collection is written to workspace storage on disk; secrets stay in memory.
+  terminals.description = 'Credentials from the claude-code vault';
+  const names = (config().get('vaultEnv', []) || []).map((n) => String(n).trim()).filter(Boolean);
+  const binary = harnessBinary(config().get('binary') || 'claude-code');
+  return vault.fill({ binary, names, terminals })
+    .then((set) => { if (set.length) tasksLog().appendLine(`vault env: set ${set.join(', ')}`); })
+    .catch((err) => tasksLog().appendLine(`vault env: ${err.message}`));
+}
+
 function activate(context) {
   installGitHubPrExtension();
+  const vaultEnvReady = fillVaultEnv(context);
 
   function createTasksStatusBarItem() {
     const cfg = config();
@@ -1443,6 +1546,7 @@ function activate(context) {
         tasksProvider.updateStatusBar();
         return;
       }
+      if (e.affectsConfiguration('claudeCodeAgents.vaultEnv') || e.affectsConfiguration('claudeCodeAgents.binary')) fillVaultEnv(context);
       if (e.affectsConfiguration('claudeCodeAgents.tasksGitHubRepos') || e.affectsConfiguration('claudeCodeAgents.tasksBitbucketRepos') || e.affectsConfiguration('claudeCodeAgents.bitbucketUrl')) {
         tasksProvider.cache.invalidate();
         tasksProvider.init();
@@ -1451,6 +1555,7 @@ function activate(context) {
       }
     })
   );
+  context.subscriptions.push({ dispose: () => tasksProvider.jenkinsTunnel && tasksProvider.jenkinsTunnel.dispose() });
   context.subscriptions.push(
     vscode.window.registerWebviewViewProvider('claudeCodeTasks.page', tasksProvider, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.registerWebviewViewProvider('claudeCodeTasks.panel', tasksProvider, { webviewOptions: { retainContextWhenHidden: true } })
@@ -1469,7 +1574,7 @@ function activate(context) {
     vscode.commands.registerCommand('claudeCodeTasks.startAgent', (id) => tasksProvider.handleMessage({ type: 'start', id }))
   );
 
-  tasksProvider.init();
+  vaultEnvReady.finally(() => tasksProvider.init());
   const tasksSeconds = Math.max(15, config().get('tasksRefreshSeconds', 120) || 120);
   const tasksTimer = setInterval(() => {
     if (tasksProvider.visible()) tasksProvider.handleMessage({ type: 'refresh' });

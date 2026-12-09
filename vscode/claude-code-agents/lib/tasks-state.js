@@ -13,6 +13,11 @@ const PRESETS = {
     { id: 'myprs', label: 'My pull requests', query: 'is:pr is:open author:@me' },
     { id: 'repo', label: 'This repo', query: 'is:pr is:open' },
   ],
+  jenkins: [
+    { id: 'attention', label: 'Needs a look', query: 'is:open' },
+    { id: 'passed', label: 'Passed', query: 'is:closed' },
+    { id: 'all', label: 'All builds', query: 'state:all' },
+  ],
   jira: [
     { id: 'assigned', label: 'Assigned to me', query: 'is:issue is:open assignee:@me' },
     { id: 'reported', label: 'Reported by me', query: 'is:issue is:open author:@me' },
@@ -21,7 +26,15 @@ const PRESETS = {
   ],
 };
 
-const DEFAULT_QUERY = { github: 'is:open', bitbucket: 'is:pr is:open review-requested:@me', jira: 'is:issue is:open assignee:@me' };
+const DEFAULT_QUERY = { github: 'is:open', bitbucket: 'is:pr is:open review-requested:@me', jira: 'is:issue is:open assignee:@me', jenkins: 'state:all' };
+
+// The gear's two views: daily CI/CD work and GitHub; every source belongs to exactly one.
+const SOURCE_VIEWS = { cicd: ['jira', 'bitbucket', 'jenkins'], github: ['github'] };
+
+/** The view a source is shown in. */
+function viewOf(source) {
+  return Object.keys(SOURCE_VIEWS).find((view) => SOURCE_VIEWS[view].includes(source)) || 'cicd';
+}
 
 function presetsFor(source) {
   return PRESETS[source] || [];
@@ -109,4 +122,4 @@ class PageCache {
   }
 }
 
-module.exports = { PRESETS, DEFAULT_QUERY, presetsFor, getPageNumbers, formatRelativeTime, cacheKey, PageCache };
+module.exports = { PRESETS, DEFAULT_QUERY, presetsFor, getPageNumbers, formatRelativeTime, cacheKey, PageCache, SOURCE_VIEWS, viewOf };

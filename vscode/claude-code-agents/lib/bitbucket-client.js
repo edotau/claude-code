@@ -252,40 +252,11 @@ function createClient(opts) {
   return { pullRequestForBranch, dashboard, pullRequests, buildStatus, listWithBuilds, doctor };
 }
 
-/** First non-empty token file among the skill's conventional locations ($BITBUCKET_TOKEN_FILE, ~/.ssh/bitbucket-ci-pat). */
-function tokenFromFiles(env, readFileImpl) {
-  const readFile = readFileImpl || ((p) => require('node:fs').readFileSync(p, 'utf8'));
-  const home = env.HOME || require('node:os').homedir();
-  const candidates = [env.BITBUCKET_TOKEN_FILE, require('node:path').join(home, '.ssh', 'bitbucket-ci-pat')].filter(Boolean);
-  for (const p of candidates) {
-    try {
-      const v = String(readFile(p)).trim();
-      if (v) return v;
-    } catch {
-      // absent file: try the next location
-    }
-  }
-  return null;
-}
-
-const VAULT_TIMEOUT_MS = 15000; // a hung vault must not block the env/file fallback
-
-/** Resolves BITBUCKET_TOKEN: `<binary> vault get --export` (NAME=value), then env, then the token files. The caller caches/invalidates it. */
-function resolveToken(opts) {
-  const { binary, env, execFileImpl, readFileImpl } = opts || {};
-  const runExecFile = execFileImpl || require('node:child_process').execFile;
-  const environment = env || process.env;
-  return new Promise((resolve, reject) => {
-    runExecFile(binary, ['vault', 'get', '--export', 'BITBUCKET_TOKEN'], { timeout: VAULT_TIMEOUT_MS }, (err, stdout) => {
-      const fromBinary = err ? null : stdout.toString().trim().replace(/^BITBUCKET_TOKEN=/, '');
-      if (fromBinary) return resolve(fromBinary);
-      if (environment.BITBUCKET_TOKEN) return resolve(environment.BITBUCKET_TOKEN);
-      const fromFile = tokenFromFiles(environment, readFileImpl);
-      if (fromFile) return resolve(fromFile);
-      reject(new Error('no token: BITBUCKET_TOKEN is not set'));
-    });
-  });
-}
+/** BITBUCKET_TOKEN for `vault.resolve`, then the skill's token files. */
+const TOKEN = {
+  name: 'BITBUCKET_TOKEN',
+  files: (env, home) => [env.BITBUCKET_TOKEN_FILE, `${home}/.ssh/bitbucket-ci-pat`],
+};
 
 /** Resolves the Data Center repo ref for `dir`'s `origin` remote against `host`, or null off that host. */
 function repoRefFromDir(dir, host, execFileImpl) {
@@ -305,6 +276,6 @@ module.exports = {
   mapPullRequest,
   pickBranchPullRequest,
   createClient,
-  resolveToken,
+  TOKEN,
   repoRefFromDir,
 };

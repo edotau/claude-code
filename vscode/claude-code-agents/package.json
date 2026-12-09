@@ -129,6 +129,12 @@
           "default": "claude-code",
           "description": "Path or name of the claude-code binary."
         },
+        "claudeCodeAgents.vaultEnv": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": ["JIRA_TOKEN", "BITBUCKET_TOKEN", "CONFLUENCE_TOKEN", "TAVILY_API_KEY", "NVIDIA_API_KEY", "JENKINS_URL", "JENKINS_USER", "JENKINS_TOKEN"],
+          "description": "Vault names (`claude-code vault ls secrets`) set at startup in the extension host env and the integrated terminals when not already set; values stay in memory. The host env is shared with other extensions, so a model key here (ANTHROPIC_API_KEY, OPENAI_API_KEY) also changes how those sign in."
+        },
         "claudeCodeAgents.usageStatusBarAlignment": {
           "type": "string",
           "enum": [
@@ -173,7 +179,8 @@
           "enum": [
             "jira",
             "github",
-            "bitbucket"
+            "bitbucket",
+            "jenkins"
           ],
           "default": "jira",
           "description": "Source the Tasks page opens on."
@@ -185,13 +192,15 @@
             "enum": [
               "jira",
               "github",
-              "bitbucket"
+              "bitbucket",
+              "jenkins"
             ]
           },
           "default": [
             "jira",
             "github",
-            "bitbucket"
+            "bitbucket",
+            "jenkins"
           ],
           "description": "Sources shown in the Tasks page source bar (the last one cannot be hidden)."
         },
@@ -228,6 +237,16 @@
           "type": "string",
           "default": "is:pr is:open review-requested:@me",
           "description": "Query the Bitbucket source starts with; right-click a preset chip to set it."
+        },
+        "claudeCodeAgents.jenkinsUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Jenkins server root; empty reads JENKINS_URL from the vault. Basic auth uses JENKINS_USER and JENKINS_TOKEN from the vault. Off the corporate network the server redirects to the Microsoft sign-in; requests then go through an ssh forward to the host in the vault env's REMOTE_HOST."
+        },
+        "claudeCodeAgents.tasksDefaultQuery.jenkins": {
+          "type": "string",
+          "default": "state:all",
+          "description": "Default query for the Jenkins source (is:open = needs a look, is:closed = passed, state:all)."
         },
         "claudeCodeAgents.tasksDefaultQuery.jira": {
           "type": "string",

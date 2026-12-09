@@ -43,7 +43,8 @@ claude-code vault import --from <src-vault.db> [--names a,b]
 
 `vault get` shows a secret only on a terminal; a pipe gets `[redacted: N bytes]`. `vault get <NAME> --export` is the
 owner's one exception (2026-12-08): it prints `NAME=value` to any reader, for a program that must hold the token
-itself (the VS Code task board reads `JIRA_TOKEN` and `BITBUCKET_TOKEN` this way and keeps them in memory).
+itself (the VS Code task board's `lib/vault.js` reads each `claudeCodeAgents.vaultEnv` name this way and sets the
+missing ones in the extension host env and the integrated terminals, in memory only).
 
 ## Masking (`hooks/mask` and `doctor mask`)
 

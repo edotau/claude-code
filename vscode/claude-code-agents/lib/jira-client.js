@@ -134,41 +134,11 @@ function createClient(opts) {
   return { search, issue, comments, addComment, transitions, transition, update, priorities, boardStatusOrder, favouriteFilters, assign, assignable, myself };
 }
 
-/** First non-empty token file among the skill's conventional locations ($JIRA_TOKEN_FILE, ~/.ssh/atlassian-ci-pat, ~/.ssh/jira-ci-pat). */
-function tokenFromFiles(env, readFileImpl) {
-  const readFile = readFileImpl || ((p) => require('node:fs').readFileSync(p, 'utf8'));
-  const home = env.HOME || require('node:os').homedir();
-  const path = require('node:path');
-  const candidates = [env.JIRA_TOKEN_FILE, path.join(home, '.ssh', 'atlassian-ci-pat'), path.join(home, '.ssh', 'jira-ci-pat')].filter(Boolean);
-  for (const p of candidates) {
-    try {
-      const v = String(readFile(p)).trim();
-      if (v) return v;
-    } catch {
-      // absent file: try the next location
-    }
-  }
-  return null;
-}
+/** JIRA_TOKEN for `vault.resolve`: ATLASSIAN_TOKEN as an env alias, then the skill's token files. */
+const TOKEN = {
+  name: 'JIRA_TOKEN',
+  aliases: ['ATLASSIAN_TOKEN'],
+  files: (env, home) => [env.JIRA_TOKEN_FILE, `${home}/.ssh/atlassian-ci-pat`, `${home}/.ssh/jira-ci-pat`],
+};
 
-const VAULT_TIMEOUT_MS = 15000; // a hung vault must not block the env/file fallback
-
-/** Resolves JIRA_TOKEN: `<binary> vault get --export` (NAME=value), then env (JIRA_TOKEN, ATLASSIAN_TOKEN), then the token files. */
-function resolveToken(opts) {
-  const { binary, env, execFileImpl, readFileImpl } = opts || {};
-  const runExecFile = execFileImpl || require('node:child_process').execFile;
-  const environment = env || process.env;
-  return new Promise((resolve, reject) => {
-    runExecFile(binary, ['vault', 'get', '--export', 'JIRA_TOKEN'], { timeout: VAULT_TIMEOUT_MS }, (err, stdout) => {
-      const fromBinary = err ? null : stdout.toString().trim().replace(/^JIRA_TOKEN=/, '');
-      if (fromBinary) return resolve(fromBinary);
-      if (environment.JIRA_TOKEN) return resolve(environment.JIRA_TOKEN);
-      if (environment.ATLASSIAN_TOKEN) return resolve(environment.ATLASSIAN_TOKEN);
-      const fromFile = tokenFromFiles(environment, readFileImpl);
-      if (fromFile) return resolve(fromFile);
-      reject(new Error('no token: JIRA_TOKEN is not set'));
-    });
-  });
-}
-
-module.exports = { createClient, resolveToken };
+module.exports = { createClient, TOKEN };
