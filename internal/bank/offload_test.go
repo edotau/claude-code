@@ -21,7 +21,14 @@ func TestInitAndLoadArchiveEnv(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("stat %s = (%v, %v), want mode 0600", envPath, info, err)
 	}
-	custom := "MEMORY_ARCHIVE_REMOTE=custom_crypt:vault/mem\nMEMORY_ARCHIVE_CACHE_REMOTE=lan:cache\nMEMORY_ARCHIVE_MIN_AGE=7d\nMEMORY_ARCHIVE_BUNDLE=false\n"
+	defCfg, err := LoadArchiveConfig(envPath, true)
+	if err != nil || defCfg.OffDiskEnabled() || defCfg.Enabled || defCfg.Remote != "" {
+		t.Fatalf("starter cfg = (%+v, %v), want opted-out by default", defCfg, err)
+	}
+	if _, err := OffloadArchive(t.Context(), ArchiveOptions{BankDir: dir, DBPath: filepath.Join(dir, "memory.db")}); err == nil {
+		t.Fatal("OffloadArchive succeeded while opted-out, want error")
+	}
+	custom := "MEMORY_ARCHIVE_ENABLED=true\nMEMORY_ARCHIVE_REMOTE=custom_crypt:vault/mem\nMEMORY_ARCHIVE_CACHE_REMOTE=lan:cache\nMEMORY_ARCHIVE_MIN_AGE=7d\nMEMORY_ARCHIVE_BUNDLE=false\n"
 	if err := os.WriteFile(envPath, []byte(custom), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -29,20 +36,43 @@ func TestInitAndLoadArchiveEnv(t *testing.T) {
 		t.Fatalf("InitArchiveEnv(second) = (%v, %v), want (false, nil)", created, err)
 	}
 	cfg, err := LoadArchiveConfig(envPath, true)
-	if err != nil {
-		t.Fatalf("LoadArchiveConfig: %v", err)
-	}
-	if cfg.Remote != "custom_crypt:vault/mem" || cfg.CacheRemote != "lan:cache" || cfg.MinAge != "7d" || cfg.Bundle {
-		t.Fatalf("loaded cfg = %+v, want file values", cfg)
+	if err != nil || !cfg.OffDiskEnabled() || cfg.Remote != "custom_crypt:vault/mem" || cfg.CacheRemote != "lan:cache" || cfg.MinAge != "7d" || cfg.Bundle {
+		t.Fatalf("loaded cfg = (%+v, %v), want opted-in file values", cfg, err)
 	}
 	t.Setenv("MEMORY_ARCHIVE_REMOTE", "env_remote:mem")
 	t.Setenv("MEMORY_ARCHIVE_BUNDLE", "true")
 	cfg, err = LoadArchiveConfig(envPath, true)
-	if err != nil {
-		t.Fatalf("LoadArchiveConfig(env override): %v", err)
+	if err != nil || cfg.Remote != "env_remote:mem" || !cfg.Bundle {
+		t.Fatalf("overridden cfg = (%+v, %v), want env overrides", cfg, err)
 	}
-	if cfg.Remote != "env_remote:mem" || !cfg.Bundle {
-		t.Fatalf("overridden cfg = %+v, want env overrides", cfg)
+}
+
+func TestInitLayoutWithArchiveOptIn(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := InitLayoutWithArchive(dir, false); err != nil {
+		t.Fatalf("InitLayoutWithArchive(false): %v", err)
+	}
+	archDir := filepath.Join(dir, "archive")
+	if _, err := os.Stat(archDir); err != nil {
+		t.Fatalf("expected archive/ when opted-out: %v", err)
+	}
+	if _, err := InitLayoutWithArchive(dir, true); err != nil {
+		t.Fatalf("InitLayoutWithArchive(true, empty): %v", err)
+	}
+	if _, err := os.Stat(archDir); !os.IsNotExist(err) {
+		t.Fatalf("expected empty archive/ pruned when opted-in, stat err=%v", err)
+	}
+	if err := os.MkdirAll(archDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(archDir, "pending.md"), []byte("# pending\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InitLayoutWithArchive(dir, true); err != nil {
+		t.Fatalf("InitLayoutWithArchive(true, non-empty): %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(archDir, "pending.md")); err != nil {
+		t.Fatalf("non-empty archive/ should stay until offloaded: %v", err)
 	}
 }
 
@@ -178,12 +208,13 @@ func TestOffloadListAndRestoreBundleWithVault(t *testing.T) {
 	now := time.Date(2026, 12, 9, 15, 30, 0, 0, time.UTC)
 	seedArchiveFixture(t, archiveDir, now)
 
-	vaultPath := seedTestVault(t, DefaultArchiveVaultKey, "test-pass-123")
+	vaultPath := seedTestVault(t, "TEST_RCLONE_PASS", "test-pass-123")
 	remoteRoot := filepath.Join(base, "remotes")
 	opts := ArchiveOptions{
 		BankDir:     bankDir,
 		DBPath:      filepath.Join(base, "state", "memory.db"),
 		VaultPath:   vaultPath,
+		VaultKey:    "TEST_RCLONE_PASS",
 		Remote:      "primary:vault/memory-archive",
 		CacheRemote: "cache:vault/memory-archive",
 		MinAge:      "14d",
@@ -198,7 +229,7 @@ func TestOffloadListAndRestoreBundleWithVault(t *testing.T) {
 		t.Fatalf("OffloadArchive = (%+v, %v)", rep, err)
 	}
 	assertPostOffloadState(t, archiveDir, remoteRoot, rep.BundleName)
-	verifyListAndRestore(t, opts, archiveDir, rep)
+	verifyEmptyPruneAndRestore(t, opts, archiveDir, rep)
 }
 
 func assertPostOffloadState(t *testing.T, archiveDir, remoteRoot, bundleName string) {
@@ -214,10 +245,19 @@ func assertPostOffloadState(t *testing.T, archiveDir, remoteRoot, bundleName str
 	}
 }
 
-func verifyListAndRestore(t *testing.T, opts ArchiveOptions, archiveDir string, rep ArchiveReport) {
+func verifyEmptyPruneAndRestore(t *testing.T, opts ArchiveOptions, archiveDir string, rep ArchiveReport) {
 	t.Helper()
+	allOpts := opts
+	allOpts.MinAge = "0"
+	allOpts.Now = func() time.Time { return time.Date(2026, 12, 9, 15, 31, 0, 0, time.UTC) }
+	if rep2, err := OffloadArchive(t.Context(), allOpts); err != nil || rep2.RemovedLocal != 1 {
+		t.Fatalf("second OffloadArchive(0) = (%+v, %v)", rep2, err)
+	}
+	if _, err := os.Stat(archiveDir); !os.IsNotExist(err) {
+		t.Fatalf("expected emptied archiveDir removed, stat err = %v", err)
+	}
 	listed, err := ListArchives(t.Context(), opts)
-	if err != nil || len(listed.Items) != 1 || listed.Items[0].Name != rep.BundleName || listed.Items[0].Size != rep.BundleBytes {
+	if err != nil || len(listed.Items) != 2 || listed.Items[0].Name != rep.BundleName || listed.Items[0].Size != rep.BundleBytes {
 		t.Fatalf("ListArchives = (%+v, %v)", listed, err)
 	}
 	restored, err := RestoreArchive(t.Context(), opts, rep.BundleName)

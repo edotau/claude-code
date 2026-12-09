@@ -62,19 +62,29 @@ func TestMemoryInitCreatesArchiveEnvAndArchiveDryRun(t *testing.T) {
 		t.Fatalf("memory init(first) = %d %q", code, out)
 	}
 	var rep memoryInitReport
-	if err := json.Unmarshal([]byte(out), &rep); err != nil || !rep.ArchiveEnvCreated {
+	if err := json.Unmarshal([]byte(out), &rep); err != nil || !rep.ArchiveEnvCreated || rep.OffDiskArchive {
 		t.Fatalf("decode first init report: err=%v rep=%+v", err, rep)
 	}
-	if _, err := os.Stat(rep.ArchiveEnv); err != nil {
-		t.Fatalf("expected archive env at %s: %v", rep.ArchiveEnv, err)
+	if _, err := os.Stat(filepath.Join(dir, "memory", "archive")); err != nil {
+		t.Fatalf("expected local memory/archive before opt-in: %v", err)
+	}
+	if out, code := memoryVerb(t, runMemoryArchive, dir, "--dry-run"); code != verb.ExitRuntime || !strings.Contains(out, "not enabled") {
+		t.Fatalf("memory archive before opt-in = (%d, %q), want ExitRuntime", code, out)
+	}
+	optIn := "MEMORY_ARCHIVE_ENABLED=true\nMEMORY_ARCHIVE_REMOTE=primary:vault/memory-archive\n"
+	if err := os.WriteFile(rep.ArchiveEnv, []byte(optIn), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	out2, code := memoryVerb(t, runMemoryInit, dir, "--root", t.TempDir(), "--format", "json")
 	if code != verb.ExitOK {
-		t.Fatalf("memory init(second) = %d %q", code, out2)
+		t.Fatalf("memory init(opted-in) = %d %q", code, out2)
 	}
 	var rep2 memoryInitReport
-	if err := json.Unmarshal([]byte(out2), &rep2); err != nil || rep2.ArchiveEnvCreated {
-		t.Fatalf("second init should preserve archive env: err=%v rep=%+v", err, rep2)
+	if err := json.Unmarshal([]byte(out2), &rep2); err != nil || rep2.ArchiveEnvCreated || !rep2.OffDiskArchive {
+		t.Fatalf("opted-in init report: err=%v rep=%+v", err, rep2)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "memory", "archive")); !os.IsNotExist(err) {
+		t.Fatalf("expected empty memory/archive removed after opt-in, stat err=%v", err)
 	}
 	archOut, code := memoryVerb(t, runMemoryArchive, dir, "--dry-run", "--format", "json")
 	if code != verb.ExitOK {

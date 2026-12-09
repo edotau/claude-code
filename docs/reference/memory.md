@@ -125,19 +125,22 @@ to invoke a command:
 
 ## Archive Offload (`memory/archive/` + `state/memory/.env`)
 
-`claude-code memory init` idempotently generates a non-secret `state/memory/.env` file (`0600`) colocated beside
-`state/memory/memory.db` (never overwriting user edits):
+`claude-code memory init` (and `make install`) idempotently generates a non-secret `state/memory/.env` file (`0600`)
+colocated beside `state/memory/memory.db` (never overwriting user edits). Off-disk archiving is **opt-in**: by default
+`MEMORY_ARCHIVE_ENABLED=false` and `MEMORY_ARCHIVE_REMOTE` is empty, so `memory/archive/` stays local on disk until
+configured.
 
-- `MEMORY_ARCHIVE_REMOTE`: primary encrypted `rclone` target (default `gdrive_crypt:vault/memory-archive`).
+- `MEMORY_ARCHIVE_ENABLED`: set `true` (alongside `MEMORY_ARCHIVE_REMOTE`) to opt into shared off-disk archiving. Once
+  enabled, `memory init`, `make install`, and `memory archive` omit or remove an empty local `memory/archive/` folder;
+  `--restore` recreates `memory/archive/` on demand.
+- `MEMORY_ARCHIVE_REMOTE`: primary encrypted `rclone` target (for example `gdrive_crypt:vault/memory-archive`).
 - `MEMORY_ARCHIVE_CACHE_REMOTE`: optional secondary/LAN `rclone` cache target (for example, local SFTP storage).
 - `MEMORY_ARCHIVE_RCLONE_CONFIG`: optional `rclone.conf` path override.
-- `MEMORY_ARCHIVE_VAULT_KEY`: secret name in `state/vault-v1.db` holding the `rclone.conf` encryption password
-  (default `MAC_STORAGE_RCLONE_CONFIG_PASSWORD`); unlocked in memory via `RCLONE_CONFIG_PASS` for the child `rclone`
-  process only, never stored in `.env` or logs.
+- `MEMORY_ARCHIVE_VAULT_KEY`: optional secret name in `state/vault-v1.db` holding the `rclone.conf` encryption password;
+  unlocked in memory via `RCLONE_CONFIG_PASS` for the child `rclone` process only, never stored in `.env` or logs.
 - `MEMORY_ARCHIVE_MIN_AGE`: minimum file age before offload (default `14d`; `0` archives all files).
 - `MEMORY_ARCHIVE_BUNDLE`: pack matched files into a single `memory-archive-<UTC>.tar.zst` (or `.tar.gz` fallback)
-  bundle before upload (`true` by default), verify remote size via `rclone lsjson`, and delete local copies while
-  preserving `memory/archive/`.
+  bundle before upload (`true` by default), verify remote size via `rclone lsjson`, and delete local copies.
 
 Agents and workflows can invoke the same engine via the `memory.archive` function tool (`offload`, `list`, `restore`)
 backed by the `cli:rclone` default capability.

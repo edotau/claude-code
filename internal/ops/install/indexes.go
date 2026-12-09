@@ -58,7 +58,15 @@ func buildCodegraphIndex(ctx context.Context, o Options, s *Step) error {
 // buildMemoryIndex initializes native memory layout, reindexes notes, migrates legacy indexes, and writes MEMORY.md.
 func buildMemoryIndex(ctx context.Context, o Options, s *Step) (err error) {
 	dir := filepath.Join(o.ConfigDir, "memory")
-	initRes, err := bank.InitLayout(dir)
+	envPath := bank.DefaultArchiveEnvPath(s.Path)
+	if _, err := bank.InitArchiveEnv(envPath); err != nil {
+		return err
+	}
+	archCfg, err := bank.LoadArchiveConfig(envPath, false)
+	if err != nil {
+		return err
+	}
+	initRes, err := bank.InitLayoutWithArchive(dir, archCfg.OffDiskEnabled())
 	if err != nil {
 		return err
 	}
