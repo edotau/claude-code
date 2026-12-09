@@ -1,4 +1,4 @@
-# The one list of workflow phases (rules/workflow-tree.md → Workflow). Print and check: claude-code workflow inspect
+# The one list of workflow phases (docs/reference/workflow.md → Workflow). Print and check: claude-code workflow inspect
 schema: 1
 name: claude-code
 phases:

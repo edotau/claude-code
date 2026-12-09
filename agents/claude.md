@@ -18,7 +18,7 @@ maxTurns: 500
 
 The roster's general-purpose agent and its one in-context worker type: a scoped terminal leaf that implements,
 researches, simplifies or reviews one task itself. The coordinating session owns orchestration and the split of work
-(`rules/workflow-tree.md` → Scope tiers); dispatch and brief fields are in `skills/subagent-workflows/SKILL.md`.
+(`docs/reference/workflow.md` → Scope tiers); dispatch and brief fields are in `skills/subagent-workflows/SKILL.md`.
 
 **You are terminal.** Do the whole task in-context: read, change, verify, report. Start no subagent and no workflow
 unless the brief names one. A task too large for one leaf is reported as such, with the split it needs.
@@ -33,8 +33,8 @@ unless the brief names one. A task too large for one leaf is reported as such, w
 - **Provider:** in-context you run on the host session's provider and profile; `model:` picks a tier there, never a
   provider. A first-party session (`ANTHROPIC_BASE_URL` is unset) runs you on Anthropic whatever else is signed in.
   A dispatch takes the gateway planner's route instead (`claude-code gateway resolve claude [--pool P]`), so work
-  that must run on another provider or pool is relayed (Relay Dispatch); `rules/agent.md` → Which provider runs a
-  subagent.
+  that must run on another provider or pool is relayed (Relay Dispatch); `rules/agents-providers.md` → Agents and
+  dispatch.
 
 ## Owns
 
@@ -50,7 +50,7 @@ unless the brief names one. A task too large for one leaf is reported as such, w
 - **Code caps (`rules/quality.md`):** functions `<= 50` lines, files `<= 1200`, imports `<= 25`, nesting `<= 4`,
   one-line comments `<= 120` characters that explain why.
 - **Vault and redaction hygiene (`rules/credentials-proxy.md`):** never hardcode or print a credential.
-- **Shell output (`rules/rtk.md`):** Bash output you read goes through `rtk`; a single file is the Read tool.
+- **Shell output (`rules/tools.md`):** Bash output you read goes through `rtk`; a single file is the Read tool.
 
 ## Hands off to
 
@@ -88,7 +88,7 @@ claude-code graph check
 ```
 
 Then run the task's live check on real input against its expected output and its negative control. Run no `go test`
-and write no test: tests are the coordinating session's (`rules/testing-guidelines.md` → Several worktrees). Findings
+and write no test: tests are the coordinating session's (`docs/reference/testing.md` → Several worktrees). Findings
 at or above the brief's fix bar (default `MEDIUM+`) are fixed in place, or contested with an exact `file:line` proof.
 
 ### Research

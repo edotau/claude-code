@@ -21,7 +21,7 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
 | Plan draft | Drafts directory (`claude-code paths plans`) | Plan-mode and design-leaf drafts |
 | Report | `memory/reports/YYYY-MM-DD-<name>.md` | Review, audit or research output |
 | Handoff | `memory/handoffs/YYYY-MM-DD-<topic>.md` | Session or compaction handoff |
-| Topic note | `memory/<type>/<name>.md` with frontmatter | Layout and format: `rules/persistent-memory.md` |
+| Topic note | `memory/<type>/<name>.md` with frontmatter | Layout and format: `rules/memory-graph.md` |
 | Reference | `docs/reference/<topic>.md` | Stable facts a reader looks up (`docs/reference/layers.md`) |
 | Template | `docs/templates/<kind>.md` | Shapes to copy; all but `plan.md` are generated (see below) |
 | Root anchor | `README.md`, `CLAUDE.md`, `AGENTS.md` | Repository root only |
@@ -39,7 +39,7 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
 - A plan passes `bin/mdsmith check` before it is handed over: each task's fenced `yaml` block (read by
   `claude-code plan ready|tick`) has a blank line before and after it, and no section is left empty.
 - `claude-code plan lint` and `make docs WHAT=plan` list misnamed files and index rows with no file; both print and exit
-  0. The `quality` hook module reports the same after a Write or Edit (`rules/hooks.md`).
+  0. The `quality` hook module reports the same after a Write or Edit (`docs/reference/hooks.md`).
 
 ```bash
 claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]
@@ -53,6 +53,9 @@ report}.md` and their `README.md` index from the Go values the harness uses at r
 edit the Go source, never the file. `claude-code index templates --check` lists drift and exits 0. `plan.md` is the
 one hand-written template. The guidance index reads `docs/templates/*.md` (`rules/manifest.json` `sources`), so a
 template is injected when a task writes or dispatches its shape.
+
+`claude-code index scan --write` renders `docs/reference/scan.md` the same way, from
+`internal/assets/settings/deny.json` and the config directory's `settings.json`; `--check` lists drift and exits 0.
 
 ## Memory bank documents
 

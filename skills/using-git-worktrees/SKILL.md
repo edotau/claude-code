@@ -24,7 +24,7 @@ metadata:
 # Using Git Worktrees
 
 A lane is a linked worktree on its own branch. All lane state lives in git refs and an untracked monthly log, never
-in tracked Markdown or per-lane JSON files. Policy (when to use a lane, wave sizing) lives in `rules/workflow-tree.md`
+in tracked Markdown or per-lane JSON files. Policy (when to use a lane, wave sizing) lives in `docs/reference/workflow.md`
 → Worktree Lanes. To split work into wave-ordered parts with disjoint `owns`, use `claude-code graph split`
 (`skills/codegraph/SKILL.md`).
 

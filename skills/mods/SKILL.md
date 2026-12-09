@@ -158,7 +158,7 @@ In this repository a new test needs the owner's approval first (`rules/testing-g
 ## In this repository
 
 `mods/` is one plugin, `harness-mods`. Load order, the band, agent rows and message labels are described in
-`rules/agent.md` → Mods and the dispatch band.
+`docs/reference/agents.md` → Mods and the dispatch band.
 
 - **One binding.** `mods/hooks/register.tsx` is the only file that imports `claude-code`. It gives each mod the
   `Host` of `mods/shared/host.ts`; a mod is a `Mod` function of `Host` that returns a `Disposable`.
@@ -182,7 +182,7 @@ cannot draw in, or hook the tool calls of, an `agy` session the owner starts dir
 | An external CLI dispatched from a Claude session | The mod hooks the host side: the `Bash` `tool.call` that runs `agents dispatch` (rewrite or watch it), the wrapper subagent (`agent.spawn`, `AgentRow`), and the dispatch's record through the CLI's JSON. `dispatch-spawn` works this way for every agent. |
 | The external CLI's own session | Its own hook surface, written by `claude-code agents sync`: hook files for `codex`, `copilot` and `gemini` (`agy`), and a JavaScript plugin for `opencode`. They call the harness hook binary, so shared behaviour belongs in a Go hook module (`rules/hooks.md`), not in a mod. |
 | Any agent on runner `pi` | Pi loads JavaScript extensions per run (the `handback` tool is one). Logic that must run in-process there is a Pi extension. |
-| Requests, whatever the CLI | The loopback proxy sees every routed call; routing and request rewrites belong there (`rules/providers.md`). |
+| Requests, whatever the CLI | The loopback proxy sees every routed call; routing and request rewrites belong there (`rules/agents-providers.md`). |
 
 A mod written against `Host` is engine-neutral by construction, so a second binding could give the same mod to a
 host with an in-process plugin API (`opencode`, `pi`). No such binding exists today. `agy` has no in-process plugin

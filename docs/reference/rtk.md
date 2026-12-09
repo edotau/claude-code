@@ -2,7 +2,10 @@
 scope: global
 ---
 
-# rtk and `shellwrap` — Compact Shell Output
+# rtk Reference: `shellwrap` and Compact Shell Output
+
+The rule table, evaluation order, shimmed tools, uncut-output cases and code mode. The short form is the rule:
+[rules/tools.md](../../rules/tools.md).
 
 Run model-facing shell commands in their compact `rtk` form via `internal/tools/shellwrap` and the standalone
 `cmd/rtkwrap` (`bin/.rtkwrap`) PATH shim.
@@ -41,7 +44,7 @@ Run model-facing shell commands in their compact `rtk` form via `internal/tools/
 
 - **Symbols & call graph:** use `claude-code graph symbol <name>` to locate declarations,
   `claude-code graph callers <sym>` / `callees <sym>` for call edges, `claude-code graph dependents <pkg>` for
-  importers, and `claude-code graph impact <target>` for blast radius (`rules/codegraph.md`).
+  importers, and `claude-code graph impact <target>` for blast radius (`rules/memory-graph.md`).
 - **Text search:** use `rtk rg -n <pattern>` or `git grep -n <pattern>` for literal or regex text across tracked files.
 
 ## Code Mode

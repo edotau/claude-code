@@ -39,7 +39,7 @@ Every request that reaches dispatch runs these four in order. Go computes what i
    Both go into the plan and into every brief.
 2. **Classify the ask** (`skills/problem-solving/SKILL.md`): a question gets findings and a recommendation, no edits;
    a plan request gets the plan only; a reworded or corrected ask is restated before any edit.
-3. **Execution strategy selection.** The higher matching row wins (tiers: `rules/workflow-tree.md` → Scope tiers):
+3. **Execution strategy selection.** The higher matching row wins (tiers: `docs/reference/workflow.md` → Scope tiers):
 
    | Class | Signal | Strategy | Leaves · lanes |
    | --- | --- | --- | --- |
@@ -121,7 +121,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
   dispatch via `claude-code agents dispatch --pool databricks` so every leaf uses `/serving-endpoints` (never AI
   Gateway or first-party pins). Confirm with `gateway resolve <agent> --pool databricks`; cap wide waves with
   `--provider-slots databricks=2`.
-- **One lane per task:** each writing leaf works in its own linked worktree (`rules/workflow-tree.md` → Worktree
+- **One lane per task:** each writing leaf works in its own linked worktree (`docs/reference/workflow.md` → Worktree
   Lanes). Reviewers come from a model family other than the author's: `claude-code review run`.
 - **Owner layer:** a contract (`internal/dispatch/contract`) records the unit, owned paths, limits, and holders; only
   the owning session closes it, never the dispatch's hand-back ([lane-orchestrator.md](references/lane-orchestrator.md)).
@@ -135,7 +135,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 - **Check every return yourself:** record fields, the diff within owned paths, and one claim re-run
   ([prompts.md](references/prompts.md) → Checking a return). Findings go straight back to fixing.
 - **Review and land:** `claude-code review run --base <b> --head <h> --author-family <f>` on the lane diff, then the
-  lane landing in `rules/workflow-tree.md`; tick the plan task with its commit.
+  lane landing in `docs/reference/workflow.md`; tick the plan task with its commit.
 
 ## Shared tree
 

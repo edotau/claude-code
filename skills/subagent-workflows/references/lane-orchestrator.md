@@ -1,7 +1,7 @@
 # Lane Orchestrator
 
 Many leaf-sized tasks group into waves of disjoint files. The main session owns the plan, dispatch, fan-in and
-commits; a lane is one task's linked git worktree (`rules/workflow-tree.md` → Worktree Lanes). Leaf types and
+commits; a lane is one task's linked git worktree (`docs/reference/workflow.md` → Worktree Lanes). Leaf types and
 dispatch: `../SKILL.md` → Leaf types. Keep leaves terminal.
 
 ## Lane plan
@@ -58,7 +58,7 @@ The main session plans waves, dispatches, decides and integrates:
    become the plan's tasks.
 2. Dispatch each ready task when its dependencies and owned files are free; refill after every hand-back. Leaves run
    static checks (`go build`, `go vet`, `claude-code graph check`) and return the typed hand-back.
-3. Review each lane (`claude-code review run`), land it (`rules/workflow-tree.md`), then start the next wave from the
+3. Review each lane (`claude-code review run`), land it (`docs/reference/workflow.md`), then start the next wave from the
    head that contains it.
 4. Act on routine decisions and record them as `DECISION:` lines.
 5. Give briefs verified context and a line budget. A leaf leaves production files another leaf owns alone and

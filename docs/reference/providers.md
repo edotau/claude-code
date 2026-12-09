@@ -1,18 +1,11 @@
 ---
 scope: harness
-paths:
-  - "internal/provider/**"
-  - "internal/core/route/**"
-  - "internal/core/reach/**"
-  - "internal/assets/providers/**"
-  - "internal/assets/routing/**"
-  - "internal/assets/capabilities/**"
-  - "internal/assets/prices/**"
-  - "internal/gateway/gateway.go"
-  - "internal/ops/databricks/**"
 ---
 
-# Providers, Profiles, Models, and Routing
+# Providers Reference: Profiles, Models and Routing
+
+The registry, catalog facts, inventory, cooldowns, pools and the planner's steps. What an agent needs day to day is
+the rule: [rules/agents-providers.md](../../rules/agents-providers.md).
 
 How a model request becomes an ordered list of routes. Credentials, exposure labels and the proxy:
 `rules/credentials-proxy.md`. Design: `plans/claude-code/archive/2026-12-04-schema-proxy-router.md` and
@@ -165,7 +158,7 @@ rendezvous hash of session and login instead, so one conversation stays on one l
 **Runner defaults.** The routing table may carry `runner_defaults` rows (`table.RunnerDefault`: `agent`, `provider`,
 `family`, `runner`, `evidence`, `verified`). When a request names no runner, a cell with a row leads on that runner:
 it stands in for the pin's runner and takes the tier row's place. A cell without a row, and any request with
-`--runner`, is planned as before. A row is added only for a cell `doctor live --cell` verified (`rules/agent.md`).
+`--runner`, is planned as before. A row is added only for a cell `doctor live --cell` verified (`docs/reference/agents.md`).
 The shipped rows (2026-12-07, `memory/reports/2026-12-07-pi-cell-sample.md`) make `pi` the default on Databricks
 for `claude`, `copilot` and `opencode` on family `claude`, `codex` on `gpt` and `gemini` on `gemini`. A vault
 `routing` overlay that names no `runner_defaults` inherits the shipped rows; one with its own list, even `[]`, keeps
@@ -178,8 +171,8 @@ it (`shippedRunnerDefaults`).
 / `serve` and the leaf on runner `pi`, pool `databricks`, tier `fast`. A vault `routing` overlay with no
 `agent_pools` inherits the shipped one (`gateway.ResolvePoolTopology`). Readers: the daemon's Pi and opencode pools
 (worker bounds), `agents dispatch --pool-role` and a workflow stage's `pool_role` (the tier's route), and the
-dispatch depth report (`rules/agent.md`). Pool and driver log lines (`internal/platform/logx`, text, level info and
-above) go to the process's stderr: for the daemon that is `state/proxy.log`.
+dispatch depth report (`docs/reference/agents.md`). Pool and driver log lines (`internal/platform/logx`, text, level
+info and above) go to the process's stderr: for the daemon that is `state/proxy.log`.
 
 The `RoutePlan` explains itself: `hops` in dispatch order (each with `route`, `role`, `reason` and a `trace` of
 `inventory`, `health`, `selection` checks), `skipped` with gate and reason, `reason` when no hop is left, and

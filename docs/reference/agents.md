@@ -1,15 +1,11 @@
 ---
 scope: harness
-paths:
-  - "internal/core/subagents/**"
-  - "internal/driver/**"
-  - "internal/dispatch/**"
-  - "agents/**"
-  - "mods/**"
-  - "internal/agents/agents.go"
 ---
 
-# Agents, Runners, and Drivers
+# Agents Reference: Runners, Drivers and Dispatch
+
+The driver contract, runners, abilities, the dispatch record, mods and every `agents` flag. What an agent needs day
+to day is the rule: [rules/agents-providers.md](../../rules/agents-providers.md).
 
 How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/2026-12-04-schema-drivers-runtime.md`.
 
@@ -93,7 +89,7 @@ A Pi run keeps a session like the other runners: its record carries `session_id`
 cold run share that directory).
 
 The daemon's warm Pi pool reads its bounds from the active agent pool's leaf tier (`agent_pools`,
-`rules/providers.md`): at most `max_workers` workers (12), and a worker idle for `idle_ttl_seconds` (600) is stopped
+`docs/reference/providers.md`): at most `max_workers` workers (12), and a worker idle for `idle_ttl_seconds` (600) is stopped
 by a timer until `warm_workers` (2) are left. A burst above the cap still starts a worker for each turn and stops
 the extra ones on release. A pooled turn with `--session <id>` loads that session's file through Pi's
 `switch_session` when the file exists; an id with no file starts cold under that id. A session change an extension

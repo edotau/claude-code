@@ -6,6 +6,9 @@ scope: global
 
 Code caps, downward layer hygiene, writing calibration, verification order, and review completion rules.
 
+Entries the scan gate enforces or proposes from this file are indexed by id in
+[docs/reference/scan.md](../docs/reference/scan.md).
+
 ## Rules
 
 1. **Immutability** — return a new value or copy rather than mutating shared inputs in place; follow idiomatic Go value
@@ -80,7 +83,7 @@ Verify every change in this exact order:
 3. **Architecture & quality report:** `claude-code graph check` reports zero unwaived layer or quality-cap violations
    on touched packages.
 4. **Surfaces:** `claude-code graph impact --diff <base>..HEAD` ends with one `also verify <name>` row per declared
-   surface the change reaches (`rules/codegraph.md` → Surfaces); check its files and run its commands.
+   surface the change reaches (`docs/reference/codegraph.md` → Surfaces); check its files and run its commands.
 5. **Live check:** run every changed CLI verb, MCP tool, proxy route, or workflow on real input and compare against a
    negative control that fails on broken behaviour.
 6. **Review:** run single-pass diff review (`claude-code review run` / `skills/evaluate-code/SKILL.md`) over the lane

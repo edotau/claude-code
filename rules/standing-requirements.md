@@ -8,9 +8,13 @@ The owner's standing rulings for the rebuild, one line each. The cited section h
 made there first. Sources: `plans/claude-code/archive/2026-12-04-rulings.md` (R),
 `plans/claude-code/2026-12-04-decisions.md` (D) and `CLAUDE.md` (C).
 
+Entries the scan gate enforces or proposes from this file are indexed by id in
+[docs/reference/scan.md](../docs/reference/scan.md).
+
 1. **Greenfield:** write every file from an empty directory; old Go code is reference only (R §Scope and method; C 1).
 2. **Edit pass:** every prompt or file brought over is rewritten against the new design first (R §Scope and method).
-3. **No tests until a feature is finished:** verify with build, vet and live checks (R §Scope and method; D M10).
+3. **No tests until a feature is finished:** verify with build, vet and live checks; ask to add a new test only
+   after the code is complete (R §Scope and method; D M10; scan `new-tests`).
 4. **Build verification:** `go build ./...`, `go vet ./...`, `claude-code graph check`, live checks (C 6; D §3).
 5. **No safety gate:** no `safety` hook module, rule or skill, by copy or rewrite (R §Scope and method; C 3).
 6. **No new restrictions (R40):** checks report and never block, deny, ask or wait (R §Design rulings; D M3, M4).
@@ -22,7 +26,7 @@ made there first. Sources: `plans/claude-code/archive/2026-12-04-rulings.md` (R)
 12. **Vocabulary:** agent, runner, provider, profile, plain model id; `pi` is a runner (R §Design rulings).
 13. **`coworker` retired; `opencode serve` is first-class** (R §Design rulings).
 14. **One name, `vault`:** secrets live only in `state/vault.db` or `auth.command` (R §Scope and method; C 4).
-15. **No AI attribution** in commit messages (C 5).
+15. **No AI attribution** in commit messages (C 5; scan `ai-attribution`).
 16. **Plans by repository:** one resolver, `PLANS_DIR` / `PLAN_DRAFTS_DIR` (R §Where plans live; D C16).
 17. **Plan names:** `YYYY-MM-DD-<slug>.md`; drafts never in the plans directory (R §Plans in this folder).
 18. **Availability is a closed list** from valid credentials and served models (R §Design rulings).

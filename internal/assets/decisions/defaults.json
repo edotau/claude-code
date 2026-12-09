@@ -233,7 +233,7 @@
               "what": "Candidate governs an unrelated subsystem, workflow stage, or tool not exercised by `prompt`.",
               "not_for": "Core or path-matched rules directly governing the target files or workflow.",
               "examples": [
-                "Suggesting rules/rtk.md when editing CSS theme colors",
+                "Suggesting rules/tools.md when editing CSS theme colors",
                 "Suggesting skills/dbx-expert/SKILL.md for an offline SQLite parser fix"
               ]
             }

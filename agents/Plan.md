@@ -40,8 +40,9 @@ Read each reference when the step requires it:
 
 - `docs/templates/plan.md` — required plan structure, frontmatter, decision blocks, and task YAML blocks.
 - `docs/reference/layers.md` — 14-layer downward import rules (`internal/assets/layers.toml`) and `graph check`.
-- `rules/codegraph.md` — `claude-code graph` verbs, confidence tiers, and MCP tools.
-- `rules/workflow-tree.md` — scope tiers, `graph split` waves, and worktree lane merge train.
+- `rules/memory-graph.md` and `docs/reference/codegraph.md` — `claude-code graph` verbs, confidence tiers, and
+  MCP tools.
+- `docs/reference/workflow.md` — scope tiers, `graph split` waves, and worktree lane merge train.
 - `rules/documentation.md` — where a plan, a draft and any document a phase writes are filed.
 - `skills/codegraph/SKILL.md` — `claude-code graph` partitioning, layer checks, and wave-ordered lanes.
 - `skills/web-explorer/SKILL.md` — prior art and library documentation for Step 2b.

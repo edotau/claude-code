@@ -53,7 +53,7 @@
       "scope": "global",
       "priority": 100
     },
-    "rules/rtk.md": {
+    "rules/tools.md": {
       "tier": "core",
       "scope": "global",
       "priority": 95,
@@ -64,7 +64,7 @@
         "cmd/rtkwrap/**"
       ]
     },
-    "rules/codegraph.md": {
+    "rules/memory-graph.md": {
       "tier": "path",
       "scope": "harness",
       "priority": 90,
@@ -78,7 +78,12 @@
         "internal/cli/graph.go",
         "internal/cli/backend.go",
         "docs/reference/layers.md",
-        "memory/codegraph/**"
+        "internal/bank/**",
+        "internal/dbsqlx/**",
+        "internal/core/memo/**",
+        "internal/hooks/remember/**",
+        "internal/cli/memory.go",
+        "memory/**"
       ]
     },
     "rules/credentials-proxy.md": {
@@ -97,35 +102,6 @@
         "internal/gateway/gateway.go"
       ]
     },
-    "rules/persistent-memory.md": {
-      "tier": "path",
-      "scope": "harness",
-      "priority": 90,
-      "paths": [
-        "internal/bank/**",
-        "internal/dbsqlx/**",
-        "internal/core/memo/**",
-        "internal/ops/codegraph/**",
-        "internal/proxy/daemon/graph.go",
-        "internal/cli/memory.go",
-        "internal/hooks/remember/**",
-        "memory/**"
-      ]
-    },
-    "rules/workflow-tree.md": {
-      "tier": "path",
-      "scope": "global",
-      "priority": 90,
-      "paths": [
-        "internal/flow/**",
-        "internal/platform/paths/**",
-        "internal/cli/paths.go",
-        "internal/cli/workflow*.go",
-        "plans/**",
-        "docs/templates/plan.md",
-        "skills/codegraph/**"
-      ]
-    },
     "rules/testing-guidelines.md": {
       "tier": "path",
       "scope": "global",
@@ -138,22 +114,6 @@
         "**/*.spec.ts",
         "**/tests/**",
         "**/testdata/**"
-      ]
-    },
-    "rules/providers.md": {
-      "tier": "path",
-      "scope": "harness",
-      "priority": 90,
-      "paths": [
-        "internal/provider/**",
-        "internal/core/route/**",
-        "internal/core/reach/**",
-        "internal/assets/providers/**",
-        "internal/assets/routing/**",
-        "internal/assets/capabilities/**",
-        "internal/assets/prices/**",
-        "internal/gateway/gateway.go",
-        "internal/ops/databricks/**"
       ]
     },
     "rules/hooks.md": {
@@ -180,9 +140,9 @@
         "Makefile"
       ]
     },
-    "rules/agent.md": {
+    "rules/agents-providers.md": {
       "tier": "path",
-      "scope": "harness",
+      "scope": "global",
       "priority": 90,
       "paths": [
         "internal/core/subagents/**",
@@ -190,7 +150,22 @@
         "internal/dispatch/**",
         "agents/**",
         "mods/**",
-        "internal/agents/**"
+        "internal/agents/agents.go",
+        "internal/provider/**",
+        "internal/core/route/**",
+        "internal/core/reach/**",
+        "internal/assets/providers/**",
+        "internal/assets/routing/**",
+        "internal/assets/capabilities/**",
+        "internal/assets/prices/**",
+        "internal/gateway/gateway.go",
+        "internal/ops/databricks/**",
+        "internal/flow/**",
+        "internal/platform/paths/**",
+        "internal/cli/paths.go",
+        "internal/cli/workflow*.go",
+        "plans/**",
+        "docs/templates/plan.md"
       ]
     },
     "rules/documentation.md": {
@@ -230,18 +205,6 @@
         "internal/flow/lane/**",
         "internal/flow/coord/**",
         "skills/codegraph/**"
-      ]
-    },
-    "rules/system-one.md": {
-      "tier": "path",
-      "scope": "harness",
-      "priority": 92,
-      "paths": [
-        "internal/platform/jev/**",
-        "internal/assets/decisions/**",
-        "internal/provider/routing/classify/**",
-        "internal/hooks/**",
-        "internal/flow/review/**"
       ]
     },
     "docs/reference/system-one.md": {
@@ -304,8 +267,7 @@
         "claude-code paths plans"
       ],
       "sections": [
-        "rules/workflow-tree.md#LAST-MILE",
-        "rules/workflow-tree.md#Worktree Lanes & Speculative Merge Train (`internal/flow/lane`)",
+        "docs/reference/workflow.md#LAST-MILE",
         "docs/templates/plan.md#Tasks"
       ]
     },
@@ -316,9 +278,7 @@
         "make docs"
       ],
       "sections": [
-        "rules/codegraph.md#Commands",
-        "rules/codegraph.md#Tiers and rules",
-        "rules/codegraph.md#Memory integration (`memory/codegraph/<repo>.md`)"
+        "rules/memory-graph.md#Codegraph"
       ]
     },
     {
@@ -354,8 +314,7 @@
         "claude-code memory"
       ],
       "sections": [
-        "rules/persistent-memory.md#Co-Primary SQLite Store (`state/memory/memory.db`)",
-        "rules/persistent-memory.md#CLI Verbs (`claude-code memory`)"
+        "rules/memory-graph.md#Memory"
       ]
     },
     {
@@ -376,8 +335,8 @@
         "git grep"
       ],
       "sections": [
-        "rules/rtk.md#Prefixed Commands and S3 Uncut Output",
-        "rules/rtk.md#Code Search"
+        "rules/tools.md#Shell output (`rtk`)",
+        "rules/tools.md#Code search"
       ]
     },
     {
@@ -395,8 +354,8 @@
         "make bench"
       ],
       "sections": [
-        "rules/testing-guidelines.md#Test file names",
-        "rules/testing-guidelines.md#Several worktrees: test once, at head"
+        "docs/reference/testing.md#Test file names",
+        "docs/reference/testing.md#Several worktrees: test once, at head"
       ]
     },
     {

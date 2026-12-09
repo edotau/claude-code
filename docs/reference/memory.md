@@ -1,16 +1,11 @@
 ---
 scope: harness
-paths:
-  - "internal/bank/**"
-  - "internal/dbsqlx/**"
-  - "internal/core/memo/**"
-  - "internal/ops/codegraph/**"
-  - "internal/hooks/remember/**"
-  - "internal/cli/memory.go"
-  - "memory/**"
 ---
 
-# Persistent Memory Bank (`memory/` + `state/memory/memory.db`)
+# Memory Bank Reference (`memory/` + `state/memory/memory.db`)
+
+The bank's layout, store schema, hook steps, backends and verb flags. What an agent needs to write a note is the
+rule: [rules/memory-graph.md](../../rules/memory-graph.md).
 
 One shared `memory/` directory in native Claude Code memory layout paired with a co-primary SQLite store at
 `state/memory/memory.db` (`internal/bank`), linked with the codegraph (`internal/core/graph`) and kept current

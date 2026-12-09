@@ -1,14 +1,11 @@
 ---
 scope: global
-paths:
-  - "internal/flow/**"
-  - "internal/platform/paths/**"
-  - "internal/cli/paths.go"
-  - "plans/**"
-  - "skills/codegraph/**"
 ---
 
-# Workflow, Plans, and Worktree Lanes
+# Workflow Reference: Plans, Lanes and the Merge Train
+
+Scope tiers, `graph split`, where plans live, worktree lanes, the commit steps and coordination records. The short
+form is the rule: [rules/agents-providers.md](../../rules/agents-providers.md).
 
 ## Workflow
 

@@ -40,7 +40,7 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
 - After settings, two index steps run: `memory` (`memory.db` and `MEMORY.md`; a missing `memory/` is created empty)
   and `guidance` (`guidance.db`). Each reports `unchanged` when current; a failure is reported and the links still run.
 - **Other agents' hook files** (codex, copilot, gemini, opencode) are synced after the indexes when the agent's
-  config directory exists; `claude-code agents sync --agent <name>` runs one alone (`rules/hooks.md`).
+  config directory exists; `claude-code agents sync --agent <name>` runs one alone (`docs/reference/hooks.md`).
 - `make install` compiles, then runs `claude-code install` with `INSTALL_DIR` and `CONFIG_DIR` (both default to
   the checkout), so it seeds `settings.json` there when none exists and keeps an existing one's hook entries current.
 
@@ -60,7 +60,7 @@ half-written file. Invalid JSON is reported, not repaired. Secrets never go into
 ## Vault overlays
 
 Overlays change harness defaults without editing embedded assets. Kinds: `providers`, `capabilities`, `routing`,
-`models`, `prices` (the names the loaders read; `rules/providers.md`).
+`models`, `prices` (the names the loaders read; `docs/reference/providers.md`).
 
 - `configure.Editor.StoreOverlay` takes YAML and decodes it strictly: an unknown key, a wrong type or trailing
   documents fail with a line and path, and the error never echoes the value. It validates before its one write; an

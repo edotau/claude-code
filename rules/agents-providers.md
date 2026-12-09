@@ -1,0 +1,64 @@
+---
+scope: global
+paths:
+  - "internal/core/subagents/**"
+  - "internal/driver/**"
+  - "internal/dispatch/**"
+  - "agents/**"
+  - "mods/**"
+  - "internal/agents/agents.go"
+  - "internal/provider/**"
+  - "internal/core/route/**"
+  - "internal/core/reach/**"
+  - "internal/assets/providers/**"
+  - "internal/assets/routing/**"
+  - "internal/assets/capabilities/**"
+  - "internal/assets/prices/**"
+  - "internal/gateway/gateway.go"
+  - "internal/ops/databricks/**"
+  - "internal/flow/**"
+  - "internal/platform/paths/**"
+  - "internal/cli/paths.go"
+  - "internal/cli/workflow*.go"
+  - "plans/**"
+  - "docs/templates/plan.md"
+---
+
+# Agents, Providers and Workflow
+
+## Agents, dispatch and work order
+
+Work order: classify → review → intel → research + plan → refine → dispatch → lane gate → land → clean/push; skip
+phases outside the request. One package or `<= 5` files runs direct or in one lane; 2-3 packages run as parallel
+worktree lanes by wave; `4+` packages get a dated plan the main session writes, then wave-dispatched lanes.
+Tiers, plans, lanes and the commit steps: [docs/reference/workflow.md](../docs/reference/workflow.md).
+
+The roster is [agents/](../agents): `claude.md` is the general worker, `Plan.md` and `Explore.md` replace the host's
+own, and `codex.md`, `copilot.md`, `gemini.md`, `opencode.md` only forward to `claude-code agents dispatch`. Drivers,
+runners, the dispatch record and flags: [docs/reference/agents.md](../docs/reference/agents.md).
+
+| Launch path | Provider and profile | Model |
+| --- | --- | --- |
+| In-context subagent (`Agent` tool) | The host session's, always | `model:` in `agents/<name>.md` |
+| Dispatched leaf (`agents dispatch`) | The agent's pin, or `--pool`, `--provider`, `--profile` | `--model` or `--tier` |
+
+- Work for another provider than the host's goes through `agents dispatch`; a dispatch never inherits the host's.
+- Owner default (2026-12-07): fan-out leaves, and any dispatch asked for on Databricks, pass `--pool databricks`.
+- See what ran: `claude-code agents dashboard --tree --status running`; read a leaf: `agents wait|result|tail <id>`.
+- An edit or review request authorizes no commit. A change you did not make is the owner's or a peer's: never
+  revert or overwrite it. Stage named files only; no AI-attribution footer.
+- Skills: `skills/subagent-workflows/SKILL.md` (fan-out, briefs, hand-backs), `skills/using-git-worktrees/SKILL.md`
+  (lanes), `skills/simplify/SKILL.md` (tighten a diff), `skills/evaluate-code/SKILL.md` (review).
+
+## Providers and routing
+
+A request is a `route.Overlay` that `pick.Plan` turns into ordered hops; preview it with
+`claude-code gateway resolve <agent> [--pool P] [--provider P] [--profile P] [--model M] [--tier T]`. Registry,
+cooldowns, pools and the planner's steps: [docs/reference/providers.md](../docs/reference/providers.md).
+
+- **Closed list:** a route exists only for a signed-in login and a served model (`claude-code gateway models`).
+- **Nothing is substituted:** an explicit model that is not served gives an empty plan with the nearest served ids.
+- **Selectors replace the pin:** `--pool` or `--tier` drops the agent's pin; `--fallback none|pin|agents|all` adds hops.
+- **Model ids carry no route:** no `provider/` prefix, `:`, `@` or `·`; provider and profile are their own flags.
+- **Defaults change by overlay:** `claude-code vault overlay --set providers|models|routing '<json>'`.
+- Skills: `skills/dbx-expert/SKILL.md` (Databricks errors, profiles), `skills/magnitude/SKILL.md` (local models).

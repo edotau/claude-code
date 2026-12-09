@@ -41,7 +41,7 @@ pre-passes (`review run --no-llm`) short-circuit unnecessary LLM work. Worked ex
 task -> size -> repair | audit | evaluate | plan
 ```
 
-- Size by `rules/workflow-tree.md` → Scope tiers; [choose the agent by job](agent-verbs.md#choose-an-agent).
+- Size by `docs/reference/workflow.md` → Scope tiers; [choose the agent by job](agent-verbs.md#choose-an-agent).
 
 ### Producer-reviewer
 

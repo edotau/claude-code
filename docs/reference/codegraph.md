@@ -1,21 +1,14 @@
 ---
-paths:
-  - internal/assets/layers.toml
-  - layers.toml
-  - internal/core/graph/**
-  - internal/tools/codegraph/**
-  - internal/ops/codegraph/**
-  - internal/proxy/daemon/graph.go
-  - internal/cli/graph.go
-  - internal/cli/backend.go
-  - docs/reference/layers.md
-  - memory/codegraph/**
+scope: harness
 ---
 
-# Codegraph (`claude-code graph`)
+# Codegraph Reference (`claude-code graph`)
+
+Every verb, the match tiers, surfaces and the memory map. What an agent needs day to day is the rule:
+[rules/memory-graph.md](../../rules/memory-graph.md).
 
 The codegraph indexes the repository into SQLite (`<state>/graph/<repo-hash>/<checkout-hash>.db`, or in-memory
-outside git), enforces downward layering via [internal/assets/layers.toml](../internal/assets/layers.toml),
+outside git), enforces downward layering via [internal/assets/layers.toml](../../internal/assets/layers.toml),
 regenerates the structure map in `docs/reference/layers.md`, syncs per-repo architecture notes into
 `memory/codegraph/<repo>.md` (`internal/ops/codegraph`), and serves 11 read-only MCP tools.
 
