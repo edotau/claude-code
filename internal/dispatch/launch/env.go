@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,31 +46,37 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	}
 	r := t.Route
 	model := string(r.Model)
+	var w wiring
+	var err error
 	switch t.Agent {
 	case route.AgentClaude:
-		return claudeWiring(r, a), nil
+		w = claudeWiring(r, a)
 	case route.AgentCodex:
-		return wiring{vars: []envVar{{"OPENAI_API_KEY", a.Token}}, flags: codexFlags(AgentEndpoint(r, a), model)}, nil
+		w = wiring{vars: []envVar{{"OPENAI_API_KEY", a.Token}}, flags: codexFlags(AgentEndpoint(r, a), model)}
 	case route.AgentCopilot:
-		return wiring{vars: []envVar{
+		w = wiring{vars: []envVar{
 			{"COPILOT_PROVIDER_BASE_URL", AgentEndpoint(r, a)}, {"COPILOT_PROVIDER_TYPE", "openai"},
 			{"COPILOT_PROVIDER_WIRE_API", "completions"}, {"COPILOT_MODEL", model},
 			{"COPILOT_PROVIDER_BEARER_TOKEN", a.Token},
-		}}, nil
+		}}
 	case route.AgentGemini:
-		return wiring{vars: []envVar{
+		w = wiring{vars: []envVar{
 			{"AGY_LLM_GATEWAY_URL", strings.TrimRight(a.BaseURL, "/")}, {"AGY_LLM_GATEWAY_WIRE_PROTOCOL", agyWireProtocol(r.Wire)},
 			{"AGY_LLM_GATEWAY_MODELS", model}, {"AGY_LLM_GATEWAY_API_KEY", a.Token},
-		}, flags: []string{"--model", model}}, nil
+		}, flags: []string{"--model", model}}
 	case route.AgentOpencode:
-		cfg, err := opencodeConfig(AgentEndpoint(r, a), model)
+		cfg, cfgErr := opencodeConfig(AgentEndpoint(r, a), model)
+		if cfgErr != nil {
+			return wiring{}, cfgErr
+		}
+		w, err = appendOpencodeTheme(wiring{vars: []envVar{{"OPENCODE_CONFIG_CONTENT", cfg}, {"OPENCODE_API_KEY", a.Token}}}, parent)
 		if err != nil {
 			return wiring{}, err
 		}
-		w := wiring{vars: []envVar{{"OPENCODE_CONFIG_CONTENT", cfg}, {"OPENCODE_API_KEY", a.Token}}}
-		return appendOpencodeTheme(w, parent)
+	default:
+		return wiring{}, fmt.Errorf("launch: unknown agent %q", t.Agent)
 	}
-	return wiring{}, fmt.Errorf("launch: unknown agent %q", t.Agent)
+	return applyBindingWiring(w, r), nil
 }
 
 // routeEnv are the endpoint and credential names a routed launch sets for each agent.
@@ -89,16 +96,18 @@ var servingEnv = map[route.AgentID][]string{
 		"ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"},
 }
 
-// claudeWiring sends x-api-key only to Anthropic's own API; the proxy and Databricks serving take a bearer token.
+// claudeWiring chooses auth transport from the row mechanism (proxy, sign-in, x-api-key, or bearer), never provider ID.
 func claudeWiring(r route.Resolved, a Access) wiring {
 	base := strings.TrimRight(a.BaseURL, "/")
 	w := wiring{flags: []string{"--model", string(r.Model)}}
-	if r.Provider != route.ProviderDatabricks {
+	if r.Binding == nil && r.Surface != route.SurfaceServing && r.NamingInfo().Prefix() == "" {
 		w.unset = slices.Clone(servingEnv[route.AgentClaude])
 	}
+	apiKeyHeader := strings.EqualFold(r.AuthInfo().Header, "x-api-key") ||
+		(r.AuthInfo().Header == "" && r.Surface == route.SurfaceDirect && r.Wire == route.WireAnthropic)
 	switch {
-	case r.ViaProxy || r.Provider != route.ProviderAnthropic:
-		w.vars = append([]envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}, databricksAliases(r)...)
+	case r.ViaProxy:
+		w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}
 		w.unset = append(w.unset, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 	case a.SignIn:
 		// The CLI's own sign-in: its stored headless token when there is one, else the login it already holds.
@@ -106,27 +115,34 @@ func claudeWiring(r route.Resolved, a Access) wiring {
 		if a.Token != "" {
 			w.vars = []envVar{{"CLAUDE_CODE_OAUTH_TOKEN", a.Token}}
 		}
-	default:
+	case apiKeyHeader:
 		w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_API_KEY", a.Token}}
 		w.unset = append(w.unset, "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN")
+	default:
+		w.vars = []envVar{{"ANTHROPIC_BASE_URL", base}, {"ANTHROPIC_AUTH_TOKEN", a.Token}}
+		w.unset = append(w.unset, "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN")
 	}
 	return w
 }
 
-// databricksAliases pins haiku/sonnet/opus to Databricks ids and drops betas it rejects; fable widens to Anthropic.
-func databricksAliases(r route.Resolved) []envVar {
-	if r.Provider != route.ProviderDatabricks {
-		return nil
+// applyBindingWiring overlays row-declared env_set, env_unset, and cli_flags onto w.
+func applyBindingWiring(w wiring, r route.Resolved) wiring {
+	b := r.AgentBinding()
+	if b.IsZero() {
+		return w
 	}
-	vars := []envVar{{"CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "1"}}
-	prefix := "databricks-" // a direct launch names the served id; through the proxy, catalog ids map at send
-	if r.ViaProxy {
-		prefix = ""
+	servedPrefix := ""
+	if !r.ViaProxy {
+		servedPrefix = r.NamingInfo().Prefix()
 	}
-	for _, alias := range []string{"haiku", "sonnet", "opus"} {
-		vars = append(vars, envVar{"ANTHROPIC_DEFAULT_" + strings.ToUpper(alias) + "_MODEL", prefix + "claude-" + alias + "-5-5"})
+	for _, k := range slices.Sorted(maps.Keys(b.EnvSet)) {
+		val := strings.ReplaceAll(b.EnvSet[k], "{served_prefix}", servedPrefix)
+		val = strings.ReplaceAll(val, "{model}", string(r.Model))
+		w.vars = append(w.vars, envVar{k, val})
 	}
-	return vars
+	w.unset = append(w.unset, b.EnvUnset...)
+	w.flags = append(w.flags, b.CLIFlags...)
+	return w
 }
 
 // AgentEndpoint is the base a vendor CLI or runner dials; the proxy serves OpenAI-shaped wires under /v1.
