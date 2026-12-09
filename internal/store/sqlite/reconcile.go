@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
 const (
@@ -163,14 +165,52 @@ func reconcileSlow(
 	if storeDir == "" {
 		return nil
 	}
-	if applied {
-		return recordMigration(storeDir, idx, s, plan, fromHash, targetHash, targetStamp)
+	return recordMigrationLocked(ctx, storeDir, s, plan, target, applied, fromHash, targetHash, targetStamp)
+}
+
+func recordMigrationLocked(
+	ctx context.Context, storeDir string, s Schema, plan driftPlan, target dbCatalog,
+	applied bool, fromHash, targetHash string, targetStamp int,
+) error {
+	unlock, err := acquireIndexLock(ctx, storeDir)
+	if err != nil {
+		return err
 	}
-	if !indexSynced(storeDir, targetHash) {
-		adopt := driftPlan{Kind: "adopt", Summary: catalogSummary("adopted matching schema", target)}
-		return recordMigration(storeDir, idx, s, adopt, fromHash, targetHash, targetStamp)
+	defer unlock()
+	idx := loadMigrationIndex(storeDir, s.Name)
+	if !applied && idx.CurrentHash == targetHash && idx.CurrentSeq > 0 {
+		return nil
 	}
-	return nil
+	if !applied {
+		plan = driftPlan{Kind: "adopt", Summary: catalogSummary("adopted matching schema", target)}
+	}
+	return recordMigration(storeDir, idx, s, plan, fromHash, targetHash, targetStamp)
+}
+
+func acquireIndexLock(ctx context.Context, storeDir string) (func(), error) {
+	if err := os.MkdirAll(storeDir, 0o755); err != nil {
+		return nil, fmt.Errorf("sqlite: mkdir %s: %w", storeDir, err)
+	}
+	lockPath := filepath.Join(storeDir, ".lock")
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: create lock %s: %w", lockPath, err)
+	}
+	_ = f.Close()
+	for {
+		locked, ok, err := fsx.OpenLocked(lockPath)
+		if err != nil {
+			return nil, fmt.Errorf("sqlite: lock %s: %w", lockPath, err)
+		}
+		if ok {
+			return func() { _ = locked.Close() }, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
 }
 
 // Inspect checks a database file read-only against s.DDL and its machine migration index without modifying anything.

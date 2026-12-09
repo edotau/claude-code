@@ -156,8 +156,24 @@ func inspectVirtualTable(ctx context.Context, db *sql.DB, obj objectInfo) (vtabI
 }
 
 func isExternalContentFTS(norm string) bool {
-	return strings.Contains(norm, "content=") && !strings.Contains(norm, "content=''") &&
-		!strings.Contains(norm, `content=""`)
+	for i := 0; i < len(norm); i++ {
+		if !strings.HasPrefix(norm[i:], "content") {
+			continue
+		}
+		if (i > 0 && isIdentChar(norm[i-1])) || (i+7 < len(norm) && isIdentChar(norm[i+7])) {
+			continue
+		}
+		j := skipSpace(norm, i+7)
+		if j >= len(norm) || norm[j] != '=' {
+			continue
+		}
+		val := strings.TrimSpace(norm[skipSpace(norm, j+1):])
+		if val == "" || strings.HasPrefix(val, "''") || strings.HasPrefix(val, `""`) {
+			return false
+		}
+		return true
+	}
+	return false
 }
 
 func isVirtualShadow(name string, vtabs map[string]vtabInfo) bool {
@@ -328,19 +344,23 @@ func loadTableUniques(ctx context.Context, db *sql.DB, table string) ([]string, 
 }
 
 func loadIndexCols(ctx context.Context, db *sql.DB, idx string) ([]string, error) {
-	rows, err := db.QueryContext(ctx, "PRAGMA index_info("+quoteIdent(idx)+")")
+	rows, err := db.QueryContext(ctx, "PRAGMA index_xinfo("+quoteIdent(idx)+")")
 	if err != nil {
-		return nil, fmt.Errorf("sqlite: index_info %s: %w", idx, err)
+		return nil, fmt.Errorf("sqlite: index_xinfo %s: %w", idx, err)
 	}
 	defer func() { _ = rows.Close() }()
 	var cols []string
 	for rows.Next() {
-		var seqno, cid int
+		var seqno, cid, desc, key int
 		var name sql.NullString
-		if err := rows.Scan(&seqno, &cid, &name); err != nil {
+		var coll string
+		if err := rows.Scan(&seqno, &cid, &name, &desc, &coll, &key); err != nil {
 			return nil, err
 		}
-		cols = append(cols, strings.ToLower(name.String))
+		if key == 0 {
+			continue
+		}
+		cols = append(cols, fmt.Sprintf("%s:%s:%d", strings.ToLower(name.String), strings.ToUpper(coll), desc))
 	}
 	return cols, rows.Err()
 }
