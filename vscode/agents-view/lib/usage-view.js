@@ -1,40 +1,121 @@
 'use strict';
 const vscode = require('vscode');
 const crypto = require('crypto');
-const { buildUsage } = require('./usage-model');
+const { buildUsage, formatUsageStatusBar } = require('./usage-model');
 
 const USAGE_VIEW_ID = 'agentsView.usage';
+const USAGE_TAB_TYPE = 'agentsView.usageTab';
 const MIN_SECONDS = 15;
 const USAGE_TIMEOUT_MS = 60000;
+const COUNTDOWN_TICK_MS = 30000;
 
-function usageIntervalMs() {
-  const v = Number(vscode.workspace.getConfiguration('agentsView').get('usageRefreshSeconds')) || 60;
-  return Math.max(MIN_SECONDS, v) * 1e3;
+function explicitSetting(section, key) {
+  const info = vscode.workspace.getConfiguration(section).inspect(key);
+  if (!info) return undefined;
+  if (info.workspaceFolderValue !== undefined) return info.workspaceFolderValue;
+  if (info.workspaceValue !== undefined) return info.workspaceValue;
+  if (info.globalValue !== undefined) return info.globalValue;
+  return undefined;
 }
 
-// Webview view for `claude-code usage --format json`; polls only while visible, one run at a time.
+// Honors agentsView.* first, then legacy claudeCodeAgents.* values (D5 = b), then defaults.
+function readSetting(key, fallback) {
+  const primary = explicitSetting('agentsView', key);
+  if (primary !== undefined) return primary;
+  const legacy = explicitSetting('claudeCodeAgents', key);
+  if (legacy !== undefined) return legacy;
+  return fallback;
+}
+
+function usageConfig() {
+  const seconds = Math.max(MIN_SECONDS, Number(readSetting('usageRefreshSeconds', 60)) || 60);
+  const show = readSetting('usageShow', 'used') === 'left' ? 'left' : 'used';
+  const openIn = readSetting('usageOpenIn', 'sidebar') === 'editor' ? 'editor' : 'sidebar';
+  const alignment = readSetting('usageStatusBarAlignment', 'left') === 'right'
+    ? vscode.StatusBarAlignment.Right
+    : vscode.StatusBarAlignment.Left;
+  const rawPriority = readSetting('usageStatusBarPriority', 49);
+  const priority = Number.isFinite(Number(rawPriority)) ? Number(rawPriority) : 49;
+  return { intervalMs: seconds * 1e3, show, openIn, alignment, priority };
+}
+
+// Shared Usage controller for sidebar WebviewView, editor WebviewPanel, and status bar segment.
 class UsageViewProvider {
   constructor(extUri, run) {
     this.extUri = extUri;
     this.run = run;
     this.view = null;
+    this.panel = null;
     this.timer = null;
+    this.countdownTimer = null;
     this.busy = false;
     this.model = null;
+    this.lastAt = 0;
+    this.lastError = '';
+    this.statusBar = null;
+    this.statusAlignment = null;
+    this.statusPriority = null;
+    this.ensureStatusBar();
+    this.syncTimers();
+  }
+
+  ensureStatusBar() {
+    const cfg = usageConfig();
+    if (this.statusBar && this.statusAlignment === cfg.alignment && this.statusPriority === cfg.priority) {
+      return;
+    }
+    if (this.statusBar) this.statusBar.dispose();
+    this.statusAlignment = cfg.alignment;
+    this.statusPriority = cfg.priority;
+    this.statusBar = vscode.window.createStatusBarItem(cfg.alignment, cfg.priority);
+    this.statusBar.command = 'agentsView.openUsage';
+    this.updateStatusBar();
+    this.statusBar.show();
   }
 
   resolveWebviewView(view) {
     this.view = view;
+    this.wireWebview(view.webview);
+    view.onDidChangeVisibility(() => this.syncTimers());
+    view.onDidDispose(() => { this.view = null; });
+    if (this.model) this.postTo(view.webview, this.usageMessage());
+  }
+
+  openEditorTab() {
+    if (this.panel) {
+      this.panel.reveal(vscode.ViewColumn.Active);
+      return;
+    }
     const roots = ['media', 'lib'].map((d) => vscode.Uri.joinPath(this.extUri, d));
-    view.webview.options = { enableScripts: true, localResourceRoots: roots };
-    view.webview.html = this.html(view.webview);
-    view.webview.onDidReceiveMessage((m) => {
-      if (m.type === 'ready' && this.model) this.post({ type: 'usage', model: this.model, error: '', at: Date.now() });
+    const panel = vscode.window.createWebviewPanel(
+      USAGE_TAB_TYPE,
+      'Agents Usage',
+      vscode.ViewColumn.Active,
+      { enableScripts: true, localResourceRoots: roots, retainContextWhenHidden: false },
+    );
+    this.panel = panel;
+    this.wireWebview(panel.webview);
+    panel.onDidDispose(() => { this.panel = null; });
+    if (this.model) this.postTo(panel.webview, this.usageMessage());
+    this.tick();
+  }
+
+  openPreferred() {
+    if (usageConfig().openIn === 'editor') {
+      this.openEditorTab();
+      return;
+    }
+    vscode.commands.executeCommand(USAGE_VIEW_ID + '.focus');
+  }
+
+  wireWebview(webview) {
+    const roots = ['media', 'lib'].map((d) => vscode.Uri.joinPath(this.extUri, d));
+    webview.options = { enableScripts: true, localResourceRoots: roots };
+    webview.html = this.html(webview);
+    webview.onDidReceiveMessage((m) => {
+      if (m.type === 'ready' && this.model) this.postTo(webview, this.usageMessage());
       if (m.type === 'ready' || m.type === 'refresh') this.tick();
     });
-    view.onDidChangeVisibility(() => this.syncTimer());
-    view.onDidDispose(() => { this.view = null; this.syncTimer(); });
-    this.syncTimer();
   }
 
   html(webview) {
@@ -47,28 +128,62 @@ class UsageViewProvider {
       `<script nonce="${nonce}" src="${u('media', 'usage.js')}"></script></body></html>`;
   }
 
-  syncTimer() {
-    const on = this.view && this.view.visible;
-    if (on && !this.timer) {
+  syncTimers() {
+    if (!this.timer) {
       this.tick();
-      this.timer = setInterval(() => this.tick(), usageIntervalMs());
-    } else if (!on && this.timer) {
-      this.dispose();
+      this.timer = setInterval(() => this.tick(), usageConfig().intervalMs);
+    }
+    if (!this.countdownTimer) {
+      this.countdownTimer = setInterval(() => this.updateStatusBar(), COUNTDOWN_TICK_MS);
     }
   }
 
   restartTimer() {
-    this.dispose();
-    this.syncTimer();
+    this.stopTimers();
+    this.ensureStatusBar();
+    this.updateStatusBar();
+    if (this.model) this.post(this.usageMessage());
+    this.syncTimers();
+  }
+
+  stopTimers() {
+    if (this.timer) clearInterval(this.timer);
+    if (this.countdownTimer) clearInterval(this.countdownTimer);
+    this.timer = null;
+    this.countdownTimer = null;
   }
 
   dispose() {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
+    this.stopTimers();
+    if (this.statusBar) this.statusBar.dispose();
+    this.statusBar = null;
+    if (this.panel) this.panel.dispose();
+    this.panel = null;
+  }
+
+  usageMessage() {
+    return { type: 'usage', model: this.model, show: usageConfig().show, error: this.lastError, at: this.lastAt };
+  }
+
+  postTo(webview, msg) {
+    if (webview) webview.postMessage(msg);
   }
 
   post(msg) {
     if (this.view) this.view.webview.postMessage(msg);
+    if (this.panel) this.panel.webview.postMessage(msg);
+  }
+
+  updateStatusBar() {
+    if (!this.statusBar) return;
+    if (!this.model && this.lastError) {
+      this.statusBar.text = '$(pulse) Usage: error';
+      this.statusBar.tooltip = this.lastError;
+      return;
+    }
+    const seg = formatUsageStatusBar(this.model, Date.now(), usageConfig().show);
+    this.statusBar.text = seg.text;
+    this.statusBar.tooltip = this.lastError ? seg.tooltip + '\n\nLast error: ' + this.lastError : seg.tooltip;
   }
 
   async tick() {
@@ -77,9 +192,14 @@ class UsageViewProvider {
     this.post({ type: 'busy', busy: true });
     try {
       this.model = buildUsage(JSON.parse(await this.run(['usage', '--format', 'json'], USAGE_TIMEOUT_MS)));
-      this.post({ type: 'usage', model: this.model, error: '', at: Date.now() });
+      this.lastAt = Date.now();
+      this.lastError = '';
+      this.updateStatusBar();
+      this.post(this.usageMessage());
     } catch (e) {
-      this.post({ type: 'usage', model: this.model, error: e.message });
+      this.lastError = e.message;
+      this.updateStatusBar();
+      this.post(this.usageMessage());
     } finally {
       this.busy = false;
       this.post({ type: 'busy', busy: false });

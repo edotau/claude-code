@@ -103,11 +103,12 @@
     const spanMs = Math.max(0, ms(x.generated_at) - ms(x.since));
     const windowDays = spanMs ? Math.max(1, Math.round(spanMs / 86400000)) : 0;
     const spend = x.spend || {};
+    const spendText = str(x.billed_usd) || str(x.shadow_usd);
     return {
       quotas: [],
       agents,
       api: apiGroups,
-      footer: { windowDays, peak: 0, billing: [str(spend.billing), str(x.billed_usd)].filter(Boolean).join(' · ') },
+      footer: { windowDays, peak: 0, billing: [str(spend.billing), str(x.billed_usd)].filter(Boolean).join(' · '), spendText },
     };
   }
 
@@ -128,7 +129,43 @@
     };
   }
 
-  const api = { clampPct, fmtTok, formatCountdown, groupApi, buildUsage };
+  function spendFromFooter(footer) {
+    if (!footer) return '';
+    if (footer.spendText) return str(footer.spendText);
+    const parts = str(footer.billing).split(' · ').map((p) => p.trim());
+    return parts.find((p) => p.startsWith('$')) || '';
+  }
+
+  function formatUsageStatusBar(model, nowMs, show) {
+    const mode = show === 'left' ? 'left' : 'used';
+    if (!model) return { text: '$(pulse) Usage', tooltip: 'Claude Code usage (loading...)', state: '' };
+    const quotas = Array.isArray(model.quotas) ? model.quotas : [];
+    const agents = Array.isArray(model.agents) ? model.agents : [];
+    const lines = [];
+    if (quotas.length > 0) {
+      const q = quotas[0];
+      const pct = Math.round(mode === 'left' ? Math.max(0, FULL - clampPct(q.used)) : clampPct(q.used));
+      const cd = q.resetsAt ? formatCountdown(q.resetsAt, nowMs) : str(q.resets);
+      const text = '$(pulse) ' + pct + '% ' + mode + (cd ? ' · ' + cd : '');
+      for (const row of quotas) {
+        const rPct = Math.round(mode === 'left' ? Math.max(0, FULL - clampPct(row.used)) : clampPct(row.used));
+        const rCd = row.resetsAt ? formatCountdown(row.resetsAt, nowMs) : str(row.resets);
+        lines.push([row.title || '(provider)', rPct + '% ' + mode, row.credits, rCd ? 'resets ' + rCd : ''].filter(Boolean).join(' · '));
+      }
+      for (const a of agents.slice(0, 4)) lines.push(a.agent + ': ' + fmtTok(a.tokens) + ' tok (' + a.turns + ' turns)');
+      return { text, tooltip: lines.join('\n') || 'Claude Code usage', state: str(q.state) };
+    }
+    const totalTokens = agents.reduce((sum, a) => sum + num(a.tokens), 0);
+    const spend = spendFromFooter(model.footer);
+    const segs = [spend, totalTokens > 0 ? fmtTok(totalTokens) + ' tok' : ''].filter(Boolean);
+    const text = '$(pulse) ' + (segs.length ? segs.join(' · ') : 'Usage');
+    if (model.footer && model.footer.windowDays) lines.push('Window: ' + model.footer.windowDays + 'd');
+    if (model.footer && model.footer.billing) lines.push('Billing: ' + model.footer.billing);
+    for (const a of agents.slice(0, 5)) lines.push(a.agent + ': ' + fmtTok(a.tokens) + ' tok' + (a.note ? ' · ' + a.note : ''));
+    return { text, tooltip: lines.join('\n') || 'Claude Code usage', state: '' };
+  }
+
+  const api = { clampPct, fmtTok, formatCountdown, groupApi, buildUsage, formatUsageStatusBar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.UsageModel = api;
 })(typeof self !== 'undefined' ? self : this);

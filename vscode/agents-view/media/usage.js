@@ -6,6 +6,7 @@
   const saved = vscode.getState() || {};
   const state = { open: saved.open || {}, closed: saved.closed || {} };
   let model = null;
+  let show = 'used';
   let error = '';
   let busy = false;
   let at = 0;
@@ -52,7 +53,8 @@
     if (q.state) head.append(el('span', 'badge state ' + q.state, q.state));
     const meta = el('div', 'meta');
     if (q.sub) meta.append(el('span', null, q.sub));
-    meta.append(el('span', null, q.used + '% used'));
+    const pct = show === 'left' ? Math.max(0, FULL - q.used) : q.used;
+    meta.append(el('span', null, pct + '% ' + (show === 'left' ? 'left' : 'used')));
     if (q.credits) meta.append(el('span', null, q.credits));
     meta.append(countdown(q));
     const track = el('div', 'bar', null, { role: 'meter', 'aria-valuenow': String(q.used), 'aria-valuemin': '0', 'aria-valuemax': String(FULL) });
@@ -173,6 +175,7 @@
     if (m.type === 'busy') { busy = !!m.busy; render(); return; }
     if (m.type !== 'usage') return;
     if (m.model) model = m.model;
+    if (m.show === 'left' || m.show === 'used') show = m.show;
     if (m.at) at = m.at;
     error = m.error || '';
     render();

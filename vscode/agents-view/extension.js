@@ -12,7 +12,12 @@ let OUTPUT = null;
 
 function cfg() {
   const c = vscode.workspace.getConfiguration('agentsView');
-  let bin = c.get('claudeCodePath') || '~/.claude/bin/claude-code';
+  const own = c.inspect('claudeCodePath');
+  const legacy = vscode.workspace.getConfiguration('claudeCodeAgents').inspect('binary');
+  let bin = (own && (own.workspaceFolderValue ?? own.workspaceValue ?? own.globalValue))
+    || (legacy && (legacy.workspaceFolderValue ?? legacy.workspaceValue ?? legacy.globalValue))
+    || c.get('claudeCodePath')
+    || '~/.claude/bin/claude-code';
   if (bin === '~' || bin.startsWith('~/')) bin = path.join(os.homedir(), bin.slice(1));
   return { bin, seconds: Math.max(1, Number(c.get('refreshSeconds')) || 2) };
 }
@@ -216,8 +221,14 @@ function activate(context) {
     vscode.window.registerWebviewViewProvider(USAGE_VIEW_ID, usage),
     vscode.commands.registerCommand('agentsView.refresh', () => provider.tick(true)),
     vscode.commands.registerCommand('agentsView.focus', () => vscode.commands.executeCommand(VIEW_ID + '.focus')),
+    vscode.commands.registerCommand('agentsView.openUsage', () => usage.openPreferred()),
+    vscode.commands.registerCommand('agentsView.openUsageTab', () => usage.openEditorTab()),
+    vscode.commands.registerCommand('agentsView.refreshUsage', () => usage.tick()),
     vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration('agentsView')) { provider.restartTimer(); usage.restartTimer(); }
+      if (e.affectsConfiguration('agentsView') || e.affectsConfiguration('claudeCodeAgents')) {
+        provider.restartTimer();
+        usage.restartTimer();
+      }
     }),
     { dispose: () => provider.timer && clearInterval(provider.timer) },
   );

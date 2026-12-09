@@ -16,6 +16,9 @@
     "workspace"
   ],
   "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "scripts": {
     "test": "node --test test/*.test.js"
   },
@@ -55,8 +58,34 @@
         "command": "agentsView.focus",
         "title": "Focus Tasks",
         "category": "Agents View"
+      },
+      {
+        "command": "agentsView.openUsageTab",
+        "title": "Open Usage in Editor",
+        "icon": "$(link-external)",
+        "category": "Agents View"
+      },
+      {
+        "command": "agentsView.refreshUsage",
+        "title": "Refresh Usage",
+        "icon": "$(refresh)",
+        "category": "Agents View"
       }
     ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "agentsView.refreshUsage",
+          "when": "view == agentsView.usage",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agentsView.openUsageTab",
+          "when": "view == agentsView.usage",
+          "group": "navigation@2"
+        }
+      ]
+    },
     "configuration": {
       "title": "Agents View",
       "properties": {
@@ -77,7 +106,25 @@
           "type": "number",
           "default": 60,
           "minimum": 15,
-          "description": "Seconds between `claude-code usage` runs while the Usage view is visible."
+          "description": "Seconds between `claude-code usage` refreshes (also honors legacy claudeCodeAgents.usageRefreshSeconds)."
+        },
+        "agentsView.usageShow": {
+          "type": "string",
+          "enum": [
+            "used",
+            "left"
+          ],
+          "default": "used",
+          "description": "Quota percentage displayed in the Usage status bar and view (also honors legacy claudeCodeAgents.usageShow)."
+        },
+        "agentsView.usageOpenIn": {
+          "type": "string",
+          "enum": [
+            "sidebar",
+            "editor"
+          ],
+          "default": "sidebar",
+          "description": "Where clicking the Usage status bar segment opens (also honors legacy claudeCodeAgents.usageOpenIn)."
         }
       }
     }
