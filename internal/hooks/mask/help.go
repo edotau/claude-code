@@ -21,7 +21,7 @@ var humanReadableH = map[string]bool{
 }
 
 // trimHelpOutput trims oversized Bash help/usage output after secret scrubbing, preserving response structure.
-func trimHelpOutput(in event.HookInput, out any, maxLines, maxBytes int) (any, bool) {
+func trimHelpOutput(in event.HookInput, out any, maxLines, maxBytes int, scrub func(string) string) (any, bool) {
 	if (in.Event != "" && in.Event != event.PostToolUse) || !in.IsBash() || out == nil {
 		return out, false
 	}
@@ -29,6 +29,9 @@ func trimHelpOutput(in event.HookInput, out any, maxLines, maxBytes int) (any, b
 	hintCmd, ok := helpCommand(cmd)
 	if !ok {
 		return out, false
+	}
+	if scrub != nil {
+		hintCmd = scrub(hintCmd)
 	}
 	switch v := out.(type) {
 	case string:
@@ -79,10 +82,10 @@ func helpCommand(cmd string) (string, bool) {
 		return "", false
 	}
 	if u.Base == "help" {
-		return strings.Join(append([]string{"help"}, u.Args...), " "), true
+		return joinHint("help", safeSubcommands(u.Args), ""), true
 	}
 	if len(u.Args) > 0 && u.Args[0] == "help" {
-		return strings.Join(append([]string{u.Base}, u.Args...), " "), true
+		return joinHint(u.Base, append([]string{"help"}, safeSubcommands(u.Args[1:])...), ""), true
 	}
 	return matchHelpFlag(u.Base, u.Args)
 }
@@ -107,20 +110,62 @@ func unwrapHelpTarget(words []string) shell.Unwrapped {
 
 func matchHelpFlag(base string, args []string) (string, bool) {
 	var sub []string
+	seenFlag := false
 	for _, a := range args {
 		if a == "--" {
 			return "", false
 		}
 		if a == "--help" || (a == "-h" && !humanReadableH[base]) {
-			parts := append([]string{base}, sub...)
-			parts = append(parts, a)
-			return strings.Join(parts, " "), true
+			return joinHint(base, sub, a), true
 		}
-		if !strings.HasPrefix(a, "-") && len(sub) < 3 {
+		if strings.HasPrefix(a, "-") {
+			seenFlag = true
+			continue
+		}
+		// Keep only leading plain subcommand words; never echo flag arguments (which may carry credentials).
+		if !seenFlag && len(sub) < 3 && isSubcommandWord(a) {
 			sub = append(sub, a)
 		}
 	}
 	return "", false
+}
+
+func safeSubcommands(args []string) []string {
+	var out []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") || !isSubcommandWord(a) {
+			break
+		}
+		out = append(out, a)
+		if len(out) >= 3 {
+			break
+		}
+	}
+	return out
+}
+
+func joinHint(base string, sub []string, flag string) string {
+	parts := make([]string, 0, len(sub)+2)
+	parts = append(parts, base)
+	parts = append(parts, sub...)
+	if flag != "" {
+		parts = append(parts, flag)
+	}
+	return strings.Join(parts, " ")
+}
+
+func isSubcommandWord(s string) bool {
+	if s == "" || len(s) > 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func trimHelpText(text, hintCmd string, maxLines, maxBytes int) (string, bool) {

@@ -96,7 +96,11 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if count > 0 {
 		candidate = maskedOutput
 	}
-	trimmedOutput, trimmed := trimHelpOutput(in, candidate, defaultHelpMaxLines, defaultHelpMaxBytes)
+	scrubHint := func(s string) string {
+		cleaned, _ := m.maskText(s)
+		return cleaned
+	}
+	trimmedOutput, trimmed := trimHelpOutput(in, candidate, defaultHelpMaxLines, defaultHelpMaxBytes, scrubHint)
 	if count <= 0 && !trimmed {
 		return allow, nil
 	}
