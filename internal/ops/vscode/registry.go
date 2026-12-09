@@ -205,8 +205,8 @@ func resolveExtensionIdentity(id, stageDir string) (identifier, version string) 
 func splitExtensionID(id string) (identifier, version string) {
 	dot := strings.IndexByte(id, '.')
 	start := max(dot+1, 0)
-	for i := start; i < len(id)-1; i++ {
-		if id[i] == '-' && id[i+1] >= '0' && id[i+1] <= '9' {
+	for i := len(id) - 1; i >= start; i-- {
+		if id[i] == '-' && isSemverPrefix(id[i+1:]) {
 			return id[:i], id[i+1:]
 		}
 	}
@@ -215,6 +215,25 @@ func splitExtensionID(id string) (identifier, version string) {
 		return id, ""
 	}
 	return id[:idx], id[idx+1:]
+}
+
+func isSemverPrefix(s string) bool {
+	parts := 0
+	digits := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			digits++
+			continue
+		}
+		if c == '.' && digits > 0 && parts < 2 {
+			parts++
+			digits = 0
+			continue
+		}
+		return parts == 2 && digits > 0 && (c == '-' || c == '+')
+	}
+	return parts == 2 && digits > 0
 }
 
 func readObsoleteMap(path string) (map[string]bool, error) {

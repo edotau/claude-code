@@ -61,7 +61,7 @@ type Tools = {
   readonly taskNotifiers: Set<(taskId: string) => void>
   readonly labellers: Set<MessageLabeller>
   readonly dimmers: Set<ToolDimmer>
-  readonly dimmedCalls: Set<string>
+  readonly dimmedCalls: Map<string, ToolCall>
   readonly promptWatchers: Set<(change: PromptChange) => void>
   readonly inputRewrites: Set<TextRewrite>
   readonly submitRewrites: Set<TextRewrite>
@@ -256,9 +256,9 @@ const shouldDim = (dimmers: ReadonlySet<ToolDimmer>, call: ToolCall): boolean =>
 const noteDimmed = (tools: Tools, id: string | undefined, call: ToolCall): void => {
   if (id === undefined || id === '' || tools.dimmers.size === 0 || !shouldDim(tools.dimmers, call)) return
   tools.dimmedCalls.delete(id)
-  tools.dimmedCalls.add(id)
+  tools.dimmedCalls.set(id, call)
   if (tools.dimmedCalls.size > MAX_DIMMED_CALLS) {
-    const oldest = tools.dimmedCalls.values().next().value
+    const oldest = tools.dimmedCalls.keys().next().value
     if (oldest !== undefined) tools.dimmedCalls.delete(oldest)
   }
 }
@@ -496,7 +496,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
         return {
           dispose: () => {
             tools.dimmers.delete(dimmer)
-            tools.dimmedCalls.clear()
+            if (tools.dimmers.size === 0) tools.dimmedCalls.clear()
             $.ui.invalidate('ui.render')
           },
         }
@@ -522,7 +522,7 @@ export const register: Register = on => {
     taskNotifiers: new Set(),
     labellers: new Set(),
     dimmers: new Set(),
-    dimmedCalls: new Set(),
+    dimmedCalls: new Map(),
     promptWatchers: new Set(),
     inputRewrites: new Set(),
     submitRewrites: new Set(),
@@ -705,7 +705,8 @@ export const register: Register = on => {
 
   // Dim collapsed tool-output rows for calls matched by a mod's dimmer (e.g. Bash --help); ctrl+o and errors stay native.
   on('ui.render', { component: 'ToolResult' }, async ($, e, next) => {
-    if (tools.dimmers.size === 0 || e.props.isErrored || e.props.isExpanded || !tools.dimmedCalls.has(e.props.tool_use_id)) {
+    const call = tools.dimmedCalls.get(e.props.tool_use_id)
+    if (tools.dimmers.size === 0 || e.props.isErrored || e.props.isExpanded || call === undefined || !shouldDim(tools.dimmers, call)) {
       return next(e)
     }
     const lines = resultLinesOf(e.props.output)
