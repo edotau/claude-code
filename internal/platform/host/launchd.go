@@ -71,7 +71,9 @@ func RenderPlist(p AgentPlist) ([]byte, error) {
 		return nil, fmt.Errorf("render launch agent: %w", err)
 	}
 	const doctype = `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`
-	return []byte(xml.Header + doctype + "\n" + string(data) + "\n"), nil
+	// launchd rejects <true></true> as an invalid property list (plutil accepts it); encoding/xml cannot self-close.
+	body := strings.NewReplacer("<true></true>", "<true/>", "<false></false>", "<false/>").Replace(string(data))
+	return []byte(xml.Header + doctype + "\n" + body + "\n"), nil
 }
 
 // Invalid labels return no path rather than allowing traversal outside LaunchAgents.
@@ -90,17 +92,42 @@ func Bootstrap(ctx context.Context, domain, plistPath string) error {
 	return runLaunchctl(ctx, "bootstrap", domain, plistPath)
 }
 
+// Loaded reports whether launchd knows the service target (for example gui/501/<label>).
+func Loaded(ctx context.Context, target string) bool {
+	return validTarget(target) && launchctl(ctx, "print", target) == nil
+}
+
+// Kickstart starts the loaded service target in its own domain; kill first stops a running instance.
+func Kickstart(ctx context.Context, target string, kill bool) error {
+	if !validTarget(target) {
+		return errors.New("launchctl kickstart requires a service target, not options")
+	}
+	if kill {
+		return launchctl(ctx, "kickstart", "-k", target)
+	}
+	return launchctl(ctx, "kickstart", target)
+}
+
+func validTarget(target string) bool {
+	return target != "" && !strings.HasPrefix(target, "-")
+}
+
 func runLaunchctl(ctx context.Context, operation, domain, plistPath string) error {
+	if domain == "" || plistPath == "" || strings.HasPrefix(domain, "-") || strings.HasPrefix(plistPath, "-") {
+		return errors.New("launchctl requires a domain and plist path, not options")
+	}
+	return launchctl(ctx, operation, domain, plistPath)
+}
+
+func launchctl(ctx context.Context, args ...string) error {
 	if runtime.GOOS != "darwin" {
 		return fmt.Errorf("launchctl on %s: %w", runtime.GOOS, ErrUnsupported)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if domain == "" || plistPath == "" || strings.HasPrefix(domain, "-") || strings.HasPrefix(plistPath, "-") {
-		return errors.New("launchctl requires a domain and plist path, not options")
-	}
-	cmd := exec.CommandContext(ctx, "launchctl", operation, domain, plistPath)
+	operation := args[0]
+	cmd := exec.CommandContext(ctx, "launchctl", args...)
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("launchctl %s: %w", operation, err)

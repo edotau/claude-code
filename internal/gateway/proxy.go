@@ -99,6 +99,9 @@ func (c proxyController) Restart(ctx context.Context, ifChanged bool) (string, e
 	if !st.Recorded || !st.Alive {
 		return "not running", nil
 	}
+	if busy := busyNote(st.Health); busy != "" {
+		return busy, nil
+	}
 	hash, err := daemon.ExeHash()
 	if err != nil {
 		return "", err
@@ -111,6 +114,15 @@ func (c proxyController) Restart(ctx context.Context, ifChanged bool) (string, e
 		return restartedNote(st), nil
 	}
 	return "unchanged", nil
+}
+
+// busyNote names the harness work a replacement would cut off; an install's --if-changed restart then waits for the
+// next install, while an explicit --restart still replaces the daemon at once.
+func busyNote(h *daemon.Health) string {
+	if h == nil || h.Inflight+int64(h.Leases)+int64(h.Dispatches) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("busy: %d in flight, %d leases, %d dispatches; not replaced now", h.Inflight, h.Leases, h.Dispatches)
 }
 
 // restartedNote says what the old daemon took with it: a warm server's sessions end with their daemon.

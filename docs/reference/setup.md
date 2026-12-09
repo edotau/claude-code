@@ -62,6 +62,12 @@ For fast day-to-day rebuilds without re-running editor/daemon setup, use `make i
 - **Pools (`--pool`):** `auto` (all ready slots in tier), `native` (`anthropic`/`openai`/`google`), `hybrid`
   (`opencode`/`copilot`), `databricks` (`databricks` provider), and `claude` (Claude family on Anthropic/Databricks).
 - **Loopback proxy:** runs on `127.0.0.1:18765` and routes `/p/<profile>/...` using short-lived session tokens.
+- **macOS autostart:** `make install` runs `gateway proxy --autostart`, which writes and loads the LaunchAgent
+  `~/Library/LaunchAgents/com.claude-code.proxy.plist` (`RunAtLoad`, no `KeepAlive`, no secrets). The proxy then runs
+  in the login session, where the keychain is open, and every later start is `launchctl kickstart -k`, so an install
+  over ssh restarts it there. An idle proxy is stopped before the agent loads; a busy one keeps running and the
+  agent loads on the next install. `--restart --if-changed` leaves a proxy alone while it has calls in flight,
+  leases or dispatches (`busy: ...; not replaced now`); `--restart` replaces it at once.
 
 ```bash
 claude-code gateway proxy --status

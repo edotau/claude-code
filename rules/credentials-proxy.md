@@ -71,7 +71,7 @@ refuses a direct route.
 
 ```bash
 claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--runner R] [--tier T] [--format text|json]
-claude-code gateway proxy [--serve] [--addr 127.0.0.1:18765] [--status] [--stop] [--restart] [--if-changed]
+claude-code gateway proxy [--serve] [--addr 127.0.0.1:18765] [--status] [--stop] [--restart] [--if-changed] [--autostart]
 ```
 
 | Component | Role |

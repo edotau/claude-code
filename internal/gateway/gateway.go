@@ -42,6 +42,7 @@ type ProxyController interface {
 	Start(ctx context.Context) (string, error)
 	Stop(ctx context.Context) error
 	Restart(ctx context.Context, ifChanged bool) (string, error)
+	Autostart(ctx context.Context) (string, error)
 }
 
 // NewGatewayVerb returns the top-level "gateway" verb for route resolution and proxy lifecycle control.
@@ -857,7 +858,7 @@ func FormatRouteHopsText(w io.Writer, hops []route.Hop) {
 func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("gateway proxy", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var serve, status, start, stop, restart, ifChanged, secret bool
+	var serve, status, start, stop, restart, ifChanged, autostart, secret bool
 	var addr, clientToken, profile string
 	fs.BoolVar(&serve, "serve", false, "run loopback proxy listener")
 	fs.StringVar(&addr, "addr", DefaultProxyAddr, "loopback listen address")
@@ -866,6 +867,7 @@ func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, 
 	fs.BoolVar(&stop, "stop", false, "stop running proxy daemon")
 	fs.BoolVar(&restart, "restart", false, "restart running proxy daemon")
 	fs.BoolVar(&ifChanged, "if-changed", false, "only restart when configuration changed")
+	fs.BoolVar(&autostart, "autostart", false, "install the macOS LaunchAgent that runs the proxy in the login session")
 	fs.StringVar(&clientToken, "client-token", "", "mint a short-lived proxy token for a named client")
 	fs.StringVar(&profile, "profile", "", "scope --client-token to this profile")
 	fs.BoolVar(&secret, "secret", false, "print the raw token (with --client-token)")
@@ -874,7 +876,7 @@ func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, 
 	if code != -1 {
 		return code
 	}
-	if len(pos) > 0 || countTrue(serve, status, start, stop, restart, clientToken != "") > 1 || (ifChanged && !restart) {
+	if len(pos) > 0 || countTrue(serve, status, start, stop, restart, autostart, clientToken != "") > 1 || (ifChanged && !restart) {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, ""))
 		return verb.ExitUsage
 	}
@@ -885,11 +887,11 @@ func runGatewayProxy(ctx context.Context, proxy ProxyController, args []string, 
 		fmt.Fprintln(streams.Err, "claude-code gateway proxy: proxy daemon not wired yet")
 		return verb.ExitRuntime
 	}
-	return execGatewayProxy(ctx, proxy, proxyAction{serve, start, stop, restart, ifChanged}, addr, streams)
+	return execGatewayProxy(ctx, proxy, proxyAction{serve, start, stop, restart, ifChanged, autostart}, addr, streams)
 }
 
 // proxyAction is the one mode flag given to `gateway proxy`; none means status.
-type proxyAction struct{ serve, start, stop, restart, ifChanged bool }
+type proxyAction struct{ serve, start, stop, restart, ifChanged, autostart bool }
 
 func execGatewayProxy(ctx context.Context, proxy ProxyController, a proxyAction, addr string, streams verb.IO) int {
 	var out string
@@ -904,6 +906,8 @@ func execGatewayProxy(ctx context.Context, proxy ProxyController, a proxyAction,
 		out = "stopped"
 	case a.restart:
 		out, err = proxy.Restart(ctx, a.ifChanged)
+	case a.autostart:
+		out, err = proxy.Autostart(ctx)
 	default:
 		out, err = proxy.Status(ctx)
 	}

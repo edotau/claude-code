@@ -246,6 +246,9 @@ func startProxyDaemon(ctx context.Context) error {
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return err
 	}
+	if kickstartProxyAgent(ctx) {
+		return awaitProxyHealthy(ctx, stateDir, 0)
+	}
 	logFile, err := os.OpenFile(filepath.Join(stateDir, "proxy.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -269,7 +272,8 @@ func awaitProxyHealthy(ctx context.Context, stateDir string, pid int) error {
 	life := &daemon.Lifecycle{StateDir: stateDir}
 	deadline := time.Now().Add(proxyStartWait)
 	for time.Now().Before(deadline) {
-		if st, err := life.Status(ctx); err == nil && st.Healthy && st.State.PID == pid {
+		// pid 0 is a LaunchAgent start, whose pid launchd picks; any healthy daemon then counts.
+		if st, err := life.Status(ctx); err == nil && st.Healthy && (pid == 0 || st.State.PID == pid) {
 			return nil
 		}
 		select {

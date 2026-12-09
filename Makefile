@@ -145,6 +145,7 @@ install:  ## Build, install, seed settings if absent (INSTALL_DIR, CONFIG_DIR); 
 		echo -e "$(C_NOTE)a dev tool failed to install (install itself succeeded)")
 	@$(if $(DEV_TOOLS_ON),$(MAKE) --no-print-directory tools-sync)
 	@$(RUN) index build >/dev/null || echo -e "$(C_NOTE)instruction index not rebuilt (install itself succeeded)"
+	@$(RUN) gateway proxy --autostart || echo -e "$(C_NOTE)proxy LaunchAgent not installed (install itself succeeded)"
 	@st="$$($(RUN) gateway proxy --status 2>&1)" || :; case "$$st" in *"not running"*) ;; *) \
 		out="$$($(RUN) gateway proxy --restart --if-changed 2>&1)" || :; case "$$out" in \
 		*unchanged*) ;; *restarted*) echo "$$out" ;; \

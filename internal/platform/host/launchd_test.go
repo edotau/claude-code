@@ -39,7 +39,7 @@ func TestRenderPlistValidAndSortedEnv(t *testing.T) {
 		}
 	}
 	text := string(data)
-	for _, want := range []string{"<!DOCTYPE plist", "<string>com.example.worker</string>", "<true></true>", "<integer>60</integer>"} {
+	for _, want := range []string{"<!DOCTYPE plist", "<string>com.example.worker</string>", "<true/>", "<integer>60</integer>"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("rendered plist missing %q", want)
 		}
