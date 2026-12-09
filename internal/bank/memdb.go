@@ -80,6 +80,23 @@ CREATE INDEX IF NOT EXISTS docs_note_path ON docs(path) WHERE kind = 'note';
 CREATE INDEX IF NOT EXISTS links_stale ON links(doc) WHERE stale = 1;
 `
 
+// schemaV4 widens doc_scopes.scope_kind to allow typed feedback categories ('category') alongside repo/project/keyword.
+const schemaV4 = `
+CREATE TABLE doc_scopes_v4(
+  doc        TEXT NOT NULL REFERENCES docs(path) ON DELETE CASCADE ON UPDATE CASCADE,
+  scope_kind TEXT NOT NULL CHECK(scope_kind IN ('repo','project','keyword','category')),
+  scope_val  TEXT NOT NULL,
+  source     TEXT NOT NULL CHECK(source IN ('frontmatter','cwd','codegraph','manual','reflect')),
+  at         TEXT NOT NULL,
+  PRIMARY KEY(doc, scope_kind, scope_val)
+);
+INSERT INTO doc_scopes_v4(doc, scope_kind, scope_val, source, at)
+  SELECT doc, scope_kind, scope_val, source, at FROM doc_scopes;
+DROP TABLE doc_scopes;
+ALTER TABLE doc_scopes_v4 RENAME TO doc_scopes;
+CREATE INDEX doc_scopes_lookup ON doc_scopes(scope_kind, scope_val);
+`
+
 // Store satisfies the read and stale-marking contracts so hooks and flows never import this package.
 var (
 	_ memo.Store       = (*Store)(nil)
@@ -109,6 +126,7 @@ func Open(ctx context.Context, memoryDir, dbPath string) (*Store, error) {
 		{Version: 1, Name: "bank v1", SQL: schemaV1},
 		{Version: 2, Name: "bank v2 link source", SQL: schemaV2},
 		{Version: 3, Name: "bank v3 partial note and stale indexes", SQL: schemaV3},
+		{Version: 4, Name: "bank v4 category scopes", SQL: schemaV4},
 	}
 	if err := sqlite.Migrate(ctx, db, dbPath, steps); err != nil {
 		_ = db.Close()

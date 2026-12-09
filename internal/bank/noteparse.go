@@ -105,8 +105,20 @@ func parseFrontmatter(fm string) (memo.Frontmatter, []string) {
 	f := memo.Frontmatter{Name: scalar(top["name"]), Description: scalar(top["description"]),
 		Type: memo.NoteType(scalar(get("type"))), Repo: scalar(get("repo")), Project: scalar(get("project")),
 		Tags: list(get("tags")), Keywords: list(get("keywords")), Scope: scalar(get("scope")), Extra: map[string]string{}}
-	known := map[string]bool{"type": true, "repo": true, "project": true, "tags": true, "keywords": true, "about": true,
-		"scope": true}
+	if cat, ok := memo.ParseFeedbackCategory(scalar(get("category"))); ok {
+		f.Category = cat
+	} else {
+		for _, kw := range f.Keywords {
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(kw)), "group:") {
+				if cat, ok := memo.ParseFeedbackCategory(kw); ok {
+					f.Category = cat
+					break
+				}
+			}
+		}
+	}
+	known := map[string]bool{"type": true, "category": true, "repo": true, "project": true, "tags": true,
+		"keywords": true, "about": true, "scope": true}
 	for k, v := range meta {
 		if s := scalar(v); !known[k] && s != "" {
 			f.Extra[k] = s
@@ -218,7 +230,7 @@ func appendOnce(items []string, seen map[string]bool, v string) []string {
 	return append(items, v)
 }
 
-// frontmatterScopes turns the note's repo, project and keywords into scope rows, in a stable order.
+// frontmatterScopes turns the note's repo, project, category and tokenized keywords into scope rows, in a stable order.
 func frontmatterScopes(n memo.Note) []memo.DocScope {
 	var out []memo.DocScope
 	add := func(kind memo.ScopeKind, val string) {
@@ -228,10 +240,25 @@ func frontmatterScopes(n memo.Note) []memo.DocScope {
 	}
 	add(memo.ScopeRepo, n.Frontmatter.Repo)
 	add(memo.ScopeProject, n.Frontmatter.Project)
-	keys := append([]string(nil), n.Frontmatter.Keywords...)
-	sort.Strings(keys)
-	for _, k := range keys {
-		add(memo.ScopeKeyword, strings.ToLower(k))
+	if n.Frontmatter.Category.IsValid() {
+		add(memo.ScopeCategory, string(n.Frontmatter.Category))
+	}
+	seen := map[string]bool{}
+	var toks []string
+	for _, k := range n.Frontmatter.Keywords {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(k)), "group:") {
+			continue
+		}
+		for _, tok := range textx.Tokenize(k) {
+			if len(tok) > 1 && !seen[tok] {
+				seen[tok] = true
+				toks = append(toks, tok)
+			}
+		}
+	}
+	sort.Strings(toks)
+	for _, tok := range toks {
+		add(memo.ScopeKeyword, tok)
 	}
 	return out
 }

@@ -295,10 +295,10 @@ func (s *Store) upsertDoc(ctx context.Context, tx *sql.Tx, n indexed) error {
 	return nil
 }
 
-// SetScope records a repo, project or keyword for a note from a source other than its frontmatter.
+// SetScope records a repo, project, keyword or category for a note from a source other than its frontmatter.
 func (s *Store) SetScope(ctx context.Context, sc memo.DocScope) error {
 	if !sc.IsValid() || sc.Kind == memo.ScopeGlobal {
-		return fmt.Errorf("bank: scope needs a doc, a kind of repo, project or keyword, and a value")
+		return fmt.Errorf("bank: scope needs a doc, a kind of repo, project, keyword or category, and a value")
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO doc_scopes(doc, scope_kind, scope_val, source, at) VALUES(?,?,?,?,?)
 		ON CONFLICT(doc, scope_kind, scope_val) DO UPDATE SET source = excluded.source, at = excluded.at`,

@@ -133,6 +133,9 @@ func RenderNote(n memo.Note) string {
 			meta[key] = vals
 		}
 	}
+	if f.Category != "" {
+		meta["category"] = string(f.Category)
+	}
 	if f.Repo != "" {
 		meta["repo"] = f.Repo
 	}

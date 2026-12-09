@@ -52,6 +52,7 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 	res := memo.RecallResult{Request: req}
 	weights := req.Weights.Effective()
 	terms := queryTerms(req)
+	inferred := memo.InferFeedbackCategories(terms, req.ActivePaths, req.Repo)
 	lexRows, linkRows, scopeRows, err := s.gatherRecallSignals(ctx, req, terms, weights)
 	if err != nil {
 		return res, err
@@ -69,7 +70,8 @@ func (s *Store) Recall(ctx context.Context, req memo.RecallRequest) (memo.Recall
 			return res, err
 		}
 	}
-	dropped, err := s.finish(ctx, req, cands, len(terms) > 0 && weights.Scope > 0)
+	boost := weights.Scope > 0 && (len(terms) > 0 || len(req.ActivePaths) > 0 || req.Category.IsValid())
+	dropped, err := s.finish(ctx, req, cands, boost, inferred)
 	if err != nil {
 		return res, err
 	}
@@ -102,13 +104,12 @@ func (s *Store) gatherRecallSignals(
 		}
 	}
 	if w.Scope > 0 {
-		// When query terms exist, repo/project scope boosts are folded into finish() over the small candidate set,
-		// avoiding scanning every repo-scoped note in the bank only to discard non-matching ones.
+		// When query terms exist, repo/project/inferred-category boosts are folded into finish() over the candidate set.
 		if len(terms) > 0 {
-			if scopeRows, err = s.byKeywordScopes(ctx, terms); err != nil {
+			if scopeRows, err = s.byKeywordScopes(ctx, terms, req.Category); err != nil {
 				return nil, nil, nil, err
 			}
-		} else if req.Repo != "" || req.Project != "" {
+		} else if req.Repo != "" || req.Project != "" || req.Category.IsValid() {
 			if scopeRows, err = s.byScopes(ctx, req, nil); err != nil {
 				return nil, nil, nil, err
 			}
@@ -132,10 +133,15 @@ func mergeRecallSignals(
 			memo.LinkRef{Kind: memo.LinkKind(r.kind), Target: r.target, SourceDoc: memo.DocID(r.doc), Line: r.line})
 	}
 	for _, r := range scopeRows {
-		if r.kind == "keyword" {
+		switch {
+		case r.kind == "keyword":
 			get(cands, r.doc).scope++
-		} else if _, found := cands[r.doc]; found || noTerms {
-			get(cands, r.doc).scope += 2
+		case r.kind == "category":
+			get(cands, r.doc).scope += 3
+		default:
+			if _, found := cands[r.doc]; found || noTerms {
+				get(cands, r.doc).scope += 2
+			}
 		}
 	}
 	return cands, lex
@@ -342,6 +348,10 @@ func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []st
 		clauses = append(clauses, "(scope_kind = 'project' AND scope_val = ?)")
 		args = append(args, req.Project)
 	}
+	if req.Category.IsValid() {
+		clauses = append(clauses, "(scope_kind = 'category' AND scope_val = ?)")
+		args = append(args, string(req.Category))
+	}
 	if len(terms) > 0 {
 		clauses = append(clauses, "(scope_kind = 'keyword' AND scope_val IN ("+marks(len(terms))+"))")
 		for _, t := range terms {
@@ -368,17 +378,25 @@ func (s *Store) byScopes(ctx context.Context, req memo.RecallRequest, terms []st
 	return out, rows.Err()
 }
 
-// byKeywordScopes loads keyword-matched scope rows when query terms exist (repo/project boosts run in finish).
-func (s *Store) byKeywordScopes(ctx context.Context, terms []string) ([]scopeRow, error) {
-	if len(terms) == 0 {
+// byKeywordScopes loads keyword-matched (and optional explicit category) scope rows when query terms exist.
+func (s *Store) byKeywordScopes(ctx context.Context, terms []string, category memo.FeedbackCategory) ([]scopeRow, error) {
+	if len(terms) == 0 && !category.IsValid() {
 		return nil, nil
 	}
-	args := make([]any, len(terms))
-	for i, t := range terms {
-		args[i] = t
+	var clauses []string
+	var args []any
+	if len(terms) > 0 {
+		clauses = append(clauses, "(scope_kind = 'keyword' AND scope_val IN ("+marks(len(terms))+"))")
+		for _, t := range terms {
+			args = append(args, t)
+		}
 	}
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT doc, scope_kind FROM doc_scopes WHERE scope_kind = 'keyword' AND scope_val IN (`+marks(len(terms))+`)`, args...)
+	if category.IsValid() {
+		clauses = append(clauses, "(scope_kind = 'category' AND scope_val = ?)")
+		args = append(args, string(category))
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT doc, scope_kind FROM doc_scopes WHERE `+
+		strings.Join(clauses, " OR "), args...)
 	if err != nil {
 		return nil, fmt.Errorf("bank: keyword scope recall: %w", err)
 	}
@@ -394,8 +412,10 @@ func (s *Store) byKeywordScopes(ctx context.Context, terms []string) ([]scopeRow
 	return out, rows.Err()
 }
 
-// finish fills candidate metadata, optional repo/project scope boosts, and drops foreign-repo or stale notes.
-func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[string]*candidate, boostScope bool) (stale int, err error) {
+// finish fills candidate metadata, optional repo/project/category boosts, and drops foreign-repo, wrong-category, or stale notes.
+func (s *Store) finish(
+	ctx context.Context, req memo.RecallRequest, cands map[string]*candidate, boostScope bool, inferred []memo.FeedbackCategory,
+) (stale int, err error) {
 	if len(cands) == 0 {
 		return 0, nil
 	}
@@ -407,23 +427,27 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 	defer func() { _ = rows.Close() }()
 	kept := make(map[string]bool, len(cands))
 	for rows.Next() {
-		var p, name, desc, typ string
+		var p, name, desc, typ, cat string
 		var modNS int64
 		var isStale, otherRepo, matchRepo, matchProj bool
-		if err := rows.Scan(&p, &name, &desc, &typ, &modNS, &isStale, &otherRepo, &matchRepo, &matchProj); err != nil {
+		if err := rows.Scan(&p, &name, &desc, &typ, &cat, &modNS, &isStale, &otherRepo, &matchRepo, &matchProj); err != nil {
 			return 0, err
 		}
 		have := cands[p]
 		have.hit.Name, have.hit.Description, have.typ, have.modNS, have.hit.Stale = name, desc, memo.NoteType(typ), modNS, isStale
-		if boostScope {
-			have.scope += scopeBoost(req, matchRepo, matchProj)
-		}
+		have.hit.Category = memo.FeedbackCategory(cat)
 		kept[p] = true
-		if otherRepo && req.Repo != "" {
+		if (otherRepo && req.Repo != "") || (req.Category.IsValid() && have.hit.Category != req.Category) {
 			delete(cands, p)
-		} else if isStale && !req.IncludeStale {
+			continue
+		}
+		if isStale && !req.IncludeStale {
 			delete(cands, p)
 			stale++
+			continue
+		}
+		if boostScope {
+			have.scope += scopeBoost(req, matchRepo, matchProj) + categoryBoost(req.Category, inferred, have.hit.Category)
 		}
 	}
 	for p := range cands {
@@ -435,13 +459,14 @@ func (s *Store) finish(ctx context.Context, req memo.RecallRequest, cands map[st
 }
 
 func finishQuery(req memo.RecallRequest, cands map[string]*candidate, boostScope bool) (string, []any) {
+	catExpr := `COALESCE((SELECT scope_val FROM doc_scopes WHERE doc = d.path AND scope_kind = 'category' LIMIT 1), '')`
 	if !boostScope {
 		args := make([]any, 0, len(cands)+1)
 		args = append(args, req.Repo)
 		for p := range cands {
 			args = append(args, p)
 		}
-		return `SELECT d.path, d.name, d.description, d.type, d.mod_ns,
+		return `SELECT d.path, d.name, d.description, d.type, ` + catExpr + `, d.mod_ns,
 			EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
 			EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
 			  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
@@ -453,13 +478,26 @@ func finishQuery(req memo.RecallRequest, cands map[string]*candidate, boostScope
 	for p := range cands {
 		args = append(args, p)
 	}
-	return `SELECT d.path, d.name, d.description, d.type, d.mod_ns,
+	return `SELECT d.path, d.name, d.description, d.type, ` + catExpr + `, d.mod_ns,
 		EXISTS(SELECT 1 FROM links WHERE doc = d.path AND stale = 1),
 		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo')
 		  AND NOT EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
 		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'repo' AND scope_val = ?),
 		EXISTS(SELECT 1 FROM doc_scopes WHERE doc = d.path AND scope_kind = 'project' AND scope_val = ?)
 		FROM docs d WHERE d.kind = 'note' AND d.path IN (` + marks(len(cands)) + `)`, args
+}
+
+func categoryBoost(explicit memo.FeedbackCategory, inferred []memo.FeedbackCategory, have memo.FeedbackCategory) int {
+	if !have.IsValid() || explicit.IsValid() {
+		return 0
+	}
+	if len(inferred) > 0 && have == inferred[0] {
+		return 3
+	}
+	if len(inferred) > 1 && have == inferred[1] {
+		return 2
+	}
+	return 0
 }
 
 func scopeBoost(req memo.RecallRequest, matchRepo, matchProj bool) int {
