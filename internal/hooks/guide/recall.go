@@ -198,9 +198,10 @@ func (h *handler) openIndex(ctx context.Context, cwd string) (*instruction.Index
 	return idx, err
 }
 
-// recordLoaded marks the sections of a file the host loaded itself as seen, so the guide never offers them again.
+// recordLoaded marks host-loaded sections as seen; at session_start or compact it also records the core tier (D1=a).
 func (h *handler) recordLoaded(ctx context.Context, in event.HookInput) error {
-	if strings.TrimSpace(in.FilePath) == "" {
+	windowStart := in.LoadReason == "session_start" || in.LoadReason == "compact"
+	if strings.TrimSpace(in.FilePath) == "" && !windowStart {
 		return nil
 	}
 	idx, err := h.openIndex(ctx, in.CWD)
@@ -208,13 +209,23 @@ func (h *handler) recordLoaded(ctx context.Context, in event.HookInput) error {
 		return err
 	}
 	defer func() { _ = idx.Close() }()
-	source, ok := idx.SourceOf(in.FilePath)
-	if !ok {
-		return nil
+	var ids []instruction.SectionID
+	if source, ok := idx.SourceOfIn(in.FilePath, in.CWD); ok {
+		loaded, err := idx.SourceSections(ctx, source)
+		if err != nil {
+			return err
+		}
+		ids = append(ids, loaded...)
 	}
-	ids, err := idx.SourceSections(ctx, source)
-	if err != nil {
-		return err
+	if windowStart {
+		coreIDs, err := idx.CoreIDs(ctx, in.CWD)
+		if err != nil {
+			return err
+		}
+		ids = append(ids, coreIDs...)
+	}
+	if len(ids) == 0 {
+		return nil
 	}
 	return instruction.RecordLoaded(h.stateDir, windowKey(in), ids)
 }
