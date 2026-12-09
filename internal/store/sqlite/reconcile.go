@@ -40,6 +40,7 @@ type MigrationIndex struct {
 	CurrentSeq   int              `json:"current_seq"`
 	CurrentHash  string           `json:"current_hash"`
 	CurrentStamp int              `json:"current_stamp"`
+	CatalogHash  string           `json:"catalog_hash,omitempty"`
 	Entries      []MigrationEntry `json:"entries"`
 }
 
@@ -120,7 +121,7 @@ func Reconcile(ctx context.Context, db *sql.DB, s Schema) error {
 		if err != nil {
 			return err
 		}
-		if ver == targetStamp && indexSynced(storeDir, targetHash) {
+		if ver == targetStamp && fastPathSynced(ctx, db, storeDir, targetHash) {
 			return nil
 		}
 		err = reconcileSlow(ctx, db, s, storeDir, ver, targetHash, targetStamp)
@@ -129,6 +130,39 @@ func Reconcile(ctx context.Context, db *sql.DB, s Schema) error {
 		}
 	}
 	return errConcurrentSchemaChange
+}
+
+func fastPathSynced(ctx context.Context, db *sql.DB, storeDir, targetHash string) bool {
+	if storeDir == "" {
+		return false // :memory: handles have no migration index; always inspect live catalog directly
+	}
+	idx := loadMigrationIndex(storeDir, "")
+	if idx.CurrentHash != targetHash || idx.CurrentSeq == 0 || idx.CatalogHash == "" {
+		return false
+	}
+	liveHash, err := catalogFingerprint(ctx, db)
+	return err == nil && liveHash == idx.CatalogHash
+}
+
+func catalogFingerprint(ctx context.Context, db *sql.DB) (string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT type, name, tbl_name, COALESCE(sql, '') FROM sqlite_schema
+		WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rows.Close() }()
+	h := sha256.New()
+	for rows.Next() {
+		var typ, name, tbl, rawSQL string
+		if err := rows.Scan(&typ, &name, &tbl, &rawSQL); err != nil {
+			return "", err
+		}
+		_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\n", typ, name, tbl, rawSQL)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8]), nil
 }
 
 func reconcileSlow(
@@ -165,12 +199,16 @@ func reconcileSlow(
 	if storeDir == "" {
 		return nil
 	}
-	return recordMigrationLocked(ctx, storeDir, s, plan, target, applied, fromHash, targetHash, targetStamp)
+	catHash, err := catalogFingerprint(ctx, db)
+	if err != nil {
+		return err
+	}
+	return recordMigrationLocked(ctx, storeDir, s, plan, target, applied, fromHash, targetHash, catHash, targetStamp)
 }
 
 func recordMigrationLocked(
 	ctx context.Context, storeDir string, s Schema, plan driftPlan, target dbCatalog,
-	applied bool, fromHash, targetHash string, targetStamp int,
+	applied bool, fromHash, targetHash, catHash string, targetStamp int,
 ) error {
 	unlock, err := acquireIndexLock(ctx, storeDir)
 	if err != nil {
@@ -178,13 +216,13 @@ func recordMigrationLocked(
 	}
 	defer unlock()
 	idx := loadMigrationIndex(storeDir, s.Name)
-	if !applied && idx.CurrentHash == targetHash && idx.CurrentSeq > 0 {
+	if !applied && idx.CurrentHash == targetHash && idx.CatalogHash == catHash && idx.CurrentSeq > 0 {
 		return nil
 	}
 	if !applied {
 		plan = driftPlan{Kind: "adopt", Summary: catalogSummary("adopted matching schema", target)}
 	}
-	return recordMigration(storeDir, idx, s, plan, fromHash, targetHash, targetStamp)
+	return recordMigration(storeDir, idx, s, plan, fromHash, targetHash, catHash, targetStamp)
 }
 
 func acquireIndexLock(ctx context.Context, storeDir string) (func(), error) {
@@ -296,7 +334,7 @@ func runDriftTx(ctx context.Context, tx *sql.Tx, plan driftPlan, expectedVer, ta
 		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&cur); err != nil {
 			return false, fmt.Errorf("sqlite: read user_version: %w", err)
 		}
-		if cur == targetStamp {
+		if cur == targetStamp && (cur != expectedVer || plan.empty()) {
 			return false, nil
 		}
 		if cur != expectedVer {
@@ -356,14 +394,6 @@ func resolveStoreMigrationsDir(s Schema) string {
 	return filepath.Join(filepath.Dir(clean), "migrations", s.Name)
 }
 
-func indexSynced(storeDir, targetHash string) bool {
-	if storeDir == "" {
-		return true
-	}
-	idx := loadMigrationIndex(storeDir, "")
-	return idx.CurrentHash == targetHash && idx.CurrentSeq > 0
-}
-
 func loadMigrationIndex(storeDir, store string) MigrationIndex {
 	idx := MigrationIndex{Schema: 1, Store: store}
 	if storeDir == "" {
@@ -397,7 +427,7 @@ func previousHashLabel(idx MigrationIndex, prevVer int, empty bool) string {
 }
 
 func recordMigration(
-	storeDir string, idx MigrationIndex, s Schema, plan driftPlan, fromHash, targetHash string, targetStamp int,
+	storeDir string, idx MigrationIndex, s Schema, plan driftPlan, fromHash, targetHash, catHash string, targetStamp int,
 ) error {
 	seq := idx.CurrentSeq + 1
 	schemaRel := filepath.ToSlash(filepath.Join("schemas", fmt.Sprintf("%04d_%s.sql", seq, targetHash)))
@@ -418,6 +448,7 @@ func recordMigration(
 	idx.CurrentSeq = seq
 	idx.CurrentHash = targetHash
 	idx.CurrentStamp = targetStamp
+	idx.CatalogHash = catHash
 	idx.Entries = append(idx.Entries, MigrationEntry{
 		Seq: seq, Kind: plan.Kind, FromHash: fromHash, ToHash: targetHash, Stamp: targetStamp,
 		SchemaFile: schemaRel, StepFile: stepRel, DBPath: s.DBPath, Summary: plan.Summary,

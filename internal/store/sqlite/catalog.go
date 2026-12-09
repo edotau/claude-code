@@ -487,7 +487,12 @@ func extractRefClause(clause string) string {
 		if (i > 0 && isIdentChar(lower[i-1])) || (i+10 < len(lower) && isIdentChar(lower[i+10])) {
 			continue
 		}
-		return normalizeSQL(clause[i:])
+		// Keep the referencing column name or FOREIGN KEY(...) prefix so swapping deferrability across FKs is detected.
+		head := firstToken(clause)
+		if isTableConstraint(head) {
+			return normalizeSQL(clause)
+		}
+		return strings.ToLower(unquoteIdent(head)) + " " + normalizeSQL(clause[i:])
 	}
 	return ""
 }

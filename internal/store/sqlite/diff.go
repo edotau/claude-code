@@ -27,16 +27,16 @@ func diffCatalogs(live, target dbCatalog, targetDDL string) (driftPlan, error) {
 	var stmts []string
 	needsFKOff := false
 	rebuilt := map[string]bool{}
-	stmts = append(stmts, dropStaleTriggersAndIndexes(live, target)...)
 	vtStmts, ftsRebuilds, err := diffVirtualTables(live, target)
 	if err != nil {
 		return driftPlan{}, err
 	}
-	stmts = append(stmts, vtStmts...)
 	tblStmts, tblFK, err := diffNormalTables(live, target, rebuilt)
 	if err != nil {
 		return driftPlan{}, err
 	}
+	stmts = append(stmts, dropStaleTriggersAndIndexes(live, target, len(rebuilt) > 0)...)
+	stmts = append(stmts, vtStmts...)
 	stmts = append(stmts, tblStmts...)
 	needsFKOff = needsFKOff || tblFK
 	stmts = append(stmts, createIndexesAndTriggers(live, target, rebuilt)...)
@@ -57,10 +57,10 @@ func catalogSummary(prefix string, c dbCatalog) string {
 		prefix, len(c.Tables), len(c.VirtualTables), len(c.Indexes), len(c.Triggers))
 }
 
-func dropStaleTriggersAndIndexes(live, target dbCatalog) []string {
+func dropStaleTriggersAndIndexes(live, target dbCatalog, dropAllTriggers bool) []string {
 	var out []string
 	for _, name := range sortedKeys(live.Triggers) {
-		if want, ok := target.Triggers[name]; !ok || want.NormSQL != live.Triggers[name].NormSQL {
+		if want, ok := target.Triggers[name]; dropAllTriggers || !ok || want.NormSQL != live.Triggers[name].NormSQL {
 			out = append(out, "DROP TRIGGER IF EXISTS "+quoteIdent(name))
 		}
 	}
@@ -183,7 +183,7 @@ func createIndexesAndTriggers(live, target dbCatalog, rebuilt map[string]bool) [
 	for _, name := range sortedKeys(target.Triggers) {
 		want := target.Triggers[name]
 		have, ok := live.Triggers[name]
-		if !ok || have.NormSQL != want.NormSQL || rebuilt[want.Table] {
+		if len(rebuilt) > 0 || !ok || have.NormSQL != want.NormSQL {
 			out = append(out, want.RawSQL)
 		}
 	}
