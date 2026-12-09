@@ -122,20 +122,22 @@ func serveBridgeConn(ln net.Listener, stdin io.WriteCloser, stdout io.ReadCloser
 	}
 	defer func() { _ = conn.Close() }()
 	go func() {
-		_, _ = io.Copy(stdin, conn)
+		pumpRPCFrames(conn, stdin, translateV4SessionRequest)
 		_ = stdin.Close()
 	}()
-	pumpRPCFrames(stdout, conn)
+	pumpRPCFrames(stdout, conn, clampHandshakeVersion)
 }
 
-func pumpRPCFrames(r io.Reader, w io.Writer) {
+func pumpRPCFrames(r io.Reader, w io.Writer, transform func([]byte) []byte) {
 	br := bufio.NewReader(r)
 	for {
 		payload, err := readRPCFrame(br)
 		if err != nil {
 			return
 		}
-		payload = clampHandshakeVersion(payload)
+		if transform != nil {
+			payload = transform(payload)
+		}
 		if _, err := fmt.Fprintf(w, "Content-Length: %d\r\n\r\n", len(payload)); err != nil {
 			return
 		}
@@ -199,6 +201,62 @@ func clampHandshakeVersion(payload []byte) []byte {
 		return payload
 	}
 	return rewritten
+}
+
+// translateV4SessionRequest upgrades v3 session.create/resume params (provider, reasoningEffort) to protocol 4.
+func translateV4SessionRequest(payload []byte) []byte {
+	if !bytes.Contains(payload, []byte(`"session.create"`)) && !bytes.Contains(payload, []byte(`"session.resume"`)) {
+		return payload
+	}
+	var msg map[string]any
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		return payload
+	}
+	method, _ := msg["method"].(string)
+	if method != "session.create" && method != "session.resume" {
+		return payload
+	}
+	params, ok := msg["params"].(map[string]any)
+	if !ok {
+		return payload
+	}
+	if !rewriteV4SessionParams(params) {
+		return payload
+	}
+	rewritten, err := json.Marshal(msg)
+	if err != nil {
+		return payload
+	}
+	return rewritten
+}
+
+func rewriteV4SessionParams(params map[string]any) bool {
+	changed := false
+	inf, _ := params["inference"].(map[string]any)
+	ensureInf := func() map[string]any {
+		if inf == nil {
+			inf = map[string]any{}
+			params["inference"] = inf
+		}
+		return inf
+	}
+	if prov, ok := params["provider"].(map[string]any); ok {
+		delete(params, "provider")
+		prov["name"] = "proxy"
+		dst := ensureInf()
+		dst["providers"] = []any{prov}
+		if model, _ := params["model"].(string); model != "" && !strings.Contains(model, "/") {
+			dst["models"] = []any{map[string]any{"id": model, "provider": "proxy", "wireModel": model}}
+			params["model"] = "proxy/" + model
+		}
+		changed = true
+	}
+	if effort, ok := params["reasoningEffort"]; ok {
+		delete(params, "reasoningEffort")
+		ensureInf()["reasoningEffort"] = effort
+		changed = true
+	}
+	return changed
 }
 
 // cachedRuntime is the newest runtime in the CLI's package cache that speaks the SDK's protocol, or "".
