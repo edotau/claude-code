@@ -55,6 +55,11 @@ consolidates it, so no command has to be run. Store, hook steps and flags:
 
 - **Shape:** YAML frontmatter (`name`, `description`, `metadata.type`, `metadata.about`), then one fact per bullet;
   `docs/templates/note.md` is the shape. Link with `[[note-name]]` and `pkg:<dir>`, `file:<path>`, `sym:<pkg>.<Name>`.
+- **Feedback categories:** `feedback/` notes carry `metadata.category` (`permissions-settings`, `code-design`,
+  `routing-providers`, `agents-dispatch`, `worktrees-git`, `testing-verification`, `review-release`, `plans-memory`,
+  `owner-workflow`, `project-specific`). Add feedback via `claude-code memory remember <text> --type feedback`
+  (`--dry-run` checks target file first; matching topics append instead of adding redundant files; `--new` forces new).
 - **No splitting by length (owner ruling, 2026-12-04):** one topic per file; a note is never split for its length.
-- **Verbs:** `claude-code memory recall <terms> [--graph]`, `memory remember <text> [--type T] [--about kind:target]`,
+- **Verbs:** `claude-code memory recall <terms> [--category C] [--graph]`,
+  `memory remember <text> [--type T] [--category C] [--into P] [--new] [--dry-run] [--about kind:target]`,
   `memory stale`, `memory archive [--list|--dry-run]`; `claude-code memory -h` lists the rest.

@@ -69,7 +69,7 @@ metadata:
 
 ## Co-Primary SQLite Store (`state/memory/memory.db`)
 
-`state/memory/memory.db` (`PRAGMA user_version = 3`) is co-primary with the Markdown files on disk:
+`state/memory/memory.db` (`PRAGMA user_version = 4`) is co-primary with the Markdown files on disk:
 
 - `docs`: tracks `path`, `name`, `description`, `type`, `pinned`, `kind` (`note`, `bank`, `record`), content `hash`,
   `size`, `mod_ns`, and `indexed_at`. `archive/`, legacy `worktrees/`, nested `reports/*/` bundles, and legacy
@@ -80,13 +80,20 @@ metadata:
 - `docs_fts`: FTS5 virtual table (`name, description, body`, `porter unicode61`) for BM25 lexical search.
 - `links`: typed edges (`pkg`, `file`, `sym`, `note`, `run`, `plan`) with `line`, `source` (`note`, `migrated`),
   `stale`, and `reason`.
-- `doc_scopes`: maps `(doc, scope_kind, scope_val)` where `scope_kind` is `repo`, `project`, or `keyword` and `source`
-  is `frontmatter`, `cwd`, `codegraph`, `manual`, or `reflect`.
+- `doc_scopes`: maps `(doc, scope_kind, scope_val)` where `scope_kind` is `repo`, `project`, `keyword`, or `category`
+  and `source` is `frontmatter`, `cwd`, `codegraph`, `manual`, or `reflect`. Multi-word frontmatter `keywords` are
+  tokenized into individual words so prompt tokens match them, and `feedback/` notes carry a typed `metadata.category`
+  (`permissions-settings`, `code-design`, `routing-providers`, `agents-dispatch`, `worktrees-git`,
+  `testing-verification`, `review-release`, `plans-memory`, `owner-workflow`, `project-specific`).
 
 `doc_scopes` and `links` drive both the repo-sectioned `memory/MEMORY.md` index (`## Global`, `## <repo>`, ordered
 `pinned` → `codegraph/<repo>.md` → `feedback/` → `notes/`/`techdebt/` → curated `reports/` capped at 5, with 1-hop `→`
 links) and Reciprocal Rank Fusion (`internal/bank/recall_rrf.go`, `graph.go`) combining lexical BM25, active
-`file:`/`pkg:`/`sym:` code links, 1-hop graph neighbors, repo/project scope boosts, and `feedback` priority weighting.
+`file:`/`pkg:`/`sym:` code links, 1-hop graph neighbors, repo/project/category scope boosts, and `feedback` priority
+weighting. When writing new feedback via `memory remember --type feedback`, `bank.Store.ResolveFeedbackTarget`
+classifies the category and checks existing feedback notes by category, code links, and domain token overlap so
+matching topics append a new section to the existing file instead of creating duplicates; direct `Write`/`Edit` to
+`memory/feedback/*.md` gets an advisory R40 `PostToolUse` notice naming a missing category or overlapping target file.
 
 ## Hook-Automated Upkeep (`hooks/remember`)
 
@@ -151,14 +158,14 @@ backed by the `cli:rclone` default capability.
 claude-code memory init [--root <dir>] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory archive [--list | --restore <name>] [--dry-run] [--min-age D] [--bundle] [--keep-local] [--force] [--remote R] [--cache-remote R] [--env-file P] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory reindex [--bank <dir>] [--db <path>] [--write-index] [--format text|json]
-claude-code memory recall [query...] [--repo R] [--project P] [--path P]... [--graph] [--semantic] [--root <dir>] [--limit N] [--max-bytes N] [--include-stale] [--format text|json]
+claude-code memory recall [query...] [--repo R] [--project P] [--category C] [--path P]... [--graph] [--semantic] [--root <dir>] [--limit N] [--max-bytes N] [--include-stale] [--format text|json]
 claude-code memory graph [--root <dir>] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory migrate [--apply] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory stale [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory index [--write] [--scopes [--apply]] [--bank <dir>] [--db <path>] [--max-rows N] [--format text|json]
 claude-code memory meditate [--dry-run] [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory update [--root <repo>] [--bank <dir>] [--db <path>] [--format text|json]
-claude-code memory remember <text...|-> [--name N] [--type T] [--description D] [--about kind:target]... [--format text|json]
+claude-code memory remember <text...|-> [--name N] [--type T] [--category C] [--into P] [--new] [--dry-run] [--description D] [--about kind:target]... [--format text|json]
 claude-code memory search <query...> [--limit N] [--bank <dir>] [--db <path>] [--format text|json]
 ```
 

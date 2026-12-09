@@ -28,8 +28,9 @@ func NewMemoryVerb() verb.Verb {
 }
 
 var memoryValueFlags = []string{
-	"bank", "db", "file", "format", "repo", "project", "path", "limit", "max-bytes", "root", "cwd", "trigger", "max-rows",
-	"name", "type", "about", "description", "env-file", "min-age", "remote", "cache-remote", "restore",
+	"bank", "db", "file", "format", "repo", "project", "category", "into", "path", "limit", "max-bytes", "root", "cwd",
+	"trigger", "max-rows", "name", "type", "about", "description", "env-file", "min-age", "remote", "cache-remote",
+	"restore",
 }
 
 func memorySpec() verb.Spec {
@@ -141,6 +142,7 @@ type recallFlags struct {
 	dbPath       string
 	repo         string
 	project      string
+	category     string
 	root         string
 	paths        verb.MultiStringFlag
 	limit        int
@@ -158,7 +160,13 @@ func runMemoryRecall(ctx context.Context, args []string, streams verb.IO) int {
 	if code != -1 {
 		return code
 	}
-	if (rf.format != "text" && rf.format != "json") || rf.limit < 0 || rf.maxBytes < 0 {
+	cat, catOK := parseCategoryFlag(rf.category)
+	if !catOK || (rf.format != "text" && rf.format != "json") || rf.limit < 0 || rf.maxBytes < 0 {
+		if !catOK {
+			fmt.Fprintf(streams.Err, "claude-code memory recall: unknown --category %q (valid: %s)\n",
+				rf.category, validCategoryList())
+			return verb.ExitUsage
+		}
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "[query...]"))
 		return verb.ExitUsage
 	}
@@ -173,6 +181,7 @@ func runMemoryRecall(ctx context.Context, args []string, streams verb.IO) int {
 		Query:        strings.Join(pos, " "),
 		Repo:         rf.repo,
 		Project:      rf.project,
+		Category:     cat,
 		ActivePaths:  rf.paths,
 		Limit:        rf.limit,
 		MaxBytes:     rf.maxBytes,
@@ -245,6 +254,7 @@ func newRecallFlagSet(rf *recallFlags) *flag.FlagSet {
 	fs.StringVar(&rf.dbPath, "db", "", "memory sqlite database path")
 	fs.StringVar(&rf.repo, "repo", "", "filter or boost by repository name")
 	fs.StringVar(&rf.project, "project", "", "filter or boost by project name")
+	fs.StringVar(&rf.category, "category", "", "filter by feedback category")
 	fs.StringVar(&rf.root, "root", "", "repository root for --graph lookup (default: current checkout)")
 	fs.Var(&rf.paths, "path", "active file path for code-link recall (repeatable)")
 	fs.IntVar(&rf.limit, "limit", 5, "maximum hits returned")
@@ -557,13 +567,15 @@ func runMemorySearch(ctx context.Context, args []string, streams verb.IO) int {
 	return verb.ExitOK
 }
 
-const memoryRememberLine = "claude-code memory remember <text...|-> [--name N] [--type T] [--description D]\n" +
-	"       [--about kind:target]... [--bank <dir>] [--db <path>] [--format text|json]"
+const memoryRememberLine = "claude-code memory remember <text...|-> [--name N] [--type T] [--category C]\n" +
+	"       [--into P] [--new] [--dry-run] [--description D] [--about kind:target]...\n" +
+	"       [--bank <dir>] [--db <path>] [--format text|json]"
 
 type rememberFlags struct {
 	bankFlags
-	name, kind, description string
-	about                   verb.MultiStringFlag
+	name, kind, category, into, description string
+	forceNew, dryRun                        bool
+	about                                   verb.MultiStringFlag
 }
 
 func runMemoryRemember(ctx context.Context, args []string, streams verb.IO) int {
@@ -571,17 +583,27 @@ func runMemoryRemember(ctx context.Context, args []string, streams verb.IO) int 
 	fs := newBankFlagSet("memory remember", &rf.bankFlags)
 	fs.StringVar(&rf.name, "name", "", "note name and file slug (default: from the text)")
 	fs.StringVar(&rf.kind, "type", string(memo.NoteProject), "note type (user|feedback|project|reference|principle|topic)")
+	fs.StringVar(&rf.category, "category", "", "feedback category (auto-inferred for --type feedback when omitted)")
+	fs.StringVar(&rf.into, "into", "", "existing memory-relative feedback file to append into")
+	fs.BoolVar(&rf.forceNew, "new", false, "create a new feedback file even when an existing one matches")
+	fs.BoolVar(&rf.dryRun, "dry-run", false, "resolve category and target feedback file without writing")
 	fs.StringVar(&rf.description, "description", "", "one-line description (default: the text's first line)")
 	fs.Var(&rf.about, "about", "code citation kind:target, e.g. pkg:internal/bank (repeatable)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(memoryRememberLine))
 	if code != -1 {
 		return code
 	}
+	cat, catOK := parseCategoryFlag(rf.category)
+	if !catOK {
+		fmt.Fprintf(streams.Err, "claude-code memory remember: unknown --category %q (valid: %s)\n",
+			rf.category, validCategoryList())
+		return verb.ExitUsage
+	}
 	text, err := rememberText(pos, streams.In)
 	if err != nil {
 		return verb.FailRuntime(streams, "memory remember", err)
 	}
-	note, ok := buildRememberNote(rf, text)
+	note, ok := buildRememberNote(rf, cat, text)
 	if !ok || (rf.format != "text" && rf.format != "json") {
 		verb.UsageLine(memoryRememberLine)(streams.Err)
 		return verb.ExitUsage
@@ -591,7 +613,26 @@ func runMemoryRemember(ctx context.Context, args []string, streams verb.IO) int 
 		return verb.FailRuntime(streams, "memory remember", err)
 	}
 	defer func() { _ = store.Close() }()
+	if note.Frontmatter.Type == memo.NoteFeedback || rf.into != "" || rf.dryRun {
+		return execMemoryRememberFeedback(ctx, store, note, rf, streams)
+	}
 	return execMemoryRemember(ctx, store, note, rf.format, streams)
+}
+
+func parseCategoryFlag(raw string) (memo.FeedbackCategory, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return "", true
+	}
+	return memo.ParseFeedbackCategory(raw)
+}
+
+func validCategoryList() string {
+	cats := memo.FeedbackCategories()
+	names := make([]string, len(cats))
+	for i, c := range cats {
+		names[i] = string(c)
+	}
+	return strings.Join(names, ", ")
 }
 
 // rememberText joins the positionals; a lone "-" reads the note body from stdin (capped at 1 MiB).
@@ -605,7 +646,7 @@ func rememberText(pos []string, in io.Reader) (string, error) {
 }
 
 // buildRememberNote files feedback under feedback/ and every other type under notes/, as the bank already does.
-func buildRememberNote(rf rememberFlags, text string) (memo.Note, bool) {
+func buildRememberNote(rf rememberFlags, cat memo.FeedbackCategory, text string) (memo.Note, bool) {
 	kind := memo.NoteType(rf.kind)
 	firstLine, _, _ := strings.Cut(text, "\n")
 	slug := noteSlug(cmp.Or(rf.name, firstLine))
@@ -619,7 +660,7 @@ func buildRememberNote(rf rememberFlags, text string) (memo.Note, bool) {
 	note := memo.Note{
 		Path: dir + "/" + slug + ".md",
 		Frontmatter: memo.Frontmatter{
-			Name: slug, Type: kind, Description: textx.Truncate(cmp.Or(rf.description, firstLine), 150),
+			Name: slug, Type: kind, Category: cat, Description: textx.Truncate(cmp.Or(rf.description, firstLine), 150),
 		},
 		Body: text + "\n",
 	}
@@ -628,6 +669,23 @@ func buildRememberNote(rf rememberFlags, text string) (memo.Note, bool) {
 		note.CodeLinks = append(note.CodeLinks, memo.LinkRef{Target: ref})
 	}
 	return note, true
+}
+
+func execMemoryRememberFeedback(
+	ctx context.Context, store *bank.Store, note memo.Note, rf rememberFlags, streams verb.IO,
+) int {
+	res, err := store.RememberFeedback(ctx, note, rf.into, rf.forceNew, rf.dryRun)
+	if err != nil {
+		return verb.FailRuntime(streams, "memory remember", err)
+	}
+	if rf.format == "json" {
+		return verb.WriteJSONExit(streams, res)
+	}
+	fmt.Fprintf(streams.Out, "%s %s [category=%s]\n", res.Action, res.Path, res.Resolution.Category)
+	for _, m := range res.Resolution.Matches {
+		fmt.Fprintf(streams.Out, "  match %.1f  %s (%s)\n", m.Score, m.Path, m.Category)
+	}
+	return verb.ExitOK
 }
 
 // noteSlug keeps up to eight lowercase words of letters and digits joined by dashes.
@@ -720,13 +778,14 @@ const memoryIndexLineCap = 200
 
 // meditateReport lists candidates only; meditate never edits or deletes a note.
 type meditateReport struct {
-	DryRun     bool             `json:"dry_run"`
-	Duplicates []duplicateGroup `json:"duplicates"`
-	Stale      []memo.StaleLink `json:"stale,omitempty"`
-	StaleCount int              `json:"stale_count"`
-	IndexLines int              `json:"index_lines"`
-	IndexCap   int              `json:"index_cap"`
-	Overflow   []memo.IndexRow  `json:"overflow"` // rows rendered past the line cap
+	DryRun     bool               `json:"dry_run"`
+	Duplicates []duplicateGroup   `json:"duplicates"`
+	Stale      []memo.StaleLink   `json:"stale,omitempty"`
+	StaleCount int                `json:"stale_count"`
+	IndexLines int                `json:"index_lines"`
+	IndexCap   int                `json:"index_cap"`
+	Overflow   []memo.IndexRow    `json:"overflow"` // rows rendered past the line cap
+	Feedback   bank.FeedbackAudit `json:"feedback,omitzero"`
 }
 
 // duplicateGroup is two or more notes sharing a name or a description, case-insensitively.
@@ -785,6 +844,9 @@ func buildMeditateReport(ctx context.Context, store *bank.Store, dryRun bool, ro
 	}
 	report.IndexLines = strings.Count(bank.RenderIndex(idx, 0), "\n")
 	report.Duplicates, report.Overflow = duplicateNotes(idx), overflowRows(idx, report.IndexLines)
+	if report.Feedback, err = store.AuditFeedback(ctx); err != nil {
+		return report, err
+	}
 	return report, nil
 }
 
@@ -843,6 +905,12 @@ func formatMeditateText(w io.Writer, r meditateReport) {
 	}
 	for _, row := range r.Overflow {
 		fmt.Fprintln(w, textx.Truncate("  overflow "+row.Path, 80))
+	}
+	for _, u := range r.Feedback.Uncategorized {
+		fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("  feedback-uncategorized %s (suggested: %s)", u.Path, u.Suggested), 80))
+	}
+	for _, o := range r.Feedback.Overlaps {
+		fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("  feedback-overlap %.1f %s <-> %s (%s)", o.Score, o.Left, o.Right, o.Category), 80))
 	}
 }
 
