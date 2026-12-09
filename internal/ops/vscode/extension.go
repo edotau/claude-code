@@ -192,14 +192,8 @@ func LinkExtension(home, stageDir, id string) ([]string, error) {
 		return nil, errors.New("vscode: home, stage dir, and extension id are required")
 	}
 	prefix := extensionPrefix(id)
-	candidates := []string{
-		filepath.Join(home, ".vscode", "extensions"),
-		filepath.Join(home, ".vscode-insiders", "extensions"),
-		filepath.Join(home, ".vscode-server", "extensions"),
-		filepath.Join(home, ".vscode-server-insiders", "extensions"),
-	}
 	var linked []string
-	for _, dir := range candidates {
+	for _, dir := range extensionDirs(home) {
 		info, err := os.Stat(dir)
 		if err != nil || !info.IsDir() {
 			continue
@@ -211,6 +205,15 @@ func LinkExtension(home, stageDir, id string) ([]string, error) {
 		linked = append(linked, dest)
 	}
 	return linked, nil
+}
+
+func extensionDirs(home string) []string {
+	return []string{
+		filepath.Join(home, ".vscode", "extensions"),
+		filepath.Join(home, ".vscode-insiders", "extensions"),
+		filepath.Join(home, ".vscode-server", "extensions"),
+		filepath.Join(home, ".vscode-server-insiders", "extensions"),
+	}
 }
 
 func extensionPrefix(id string) string {
