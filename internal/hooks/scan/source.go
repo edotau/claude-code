@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/edotau/claude-code/internal/core/event"
 )
@@ -25,6 +26,7 @@ type check func(s *source, in event.HookInput, c call) (event.PermissionVerdict,
 
 var checks = map[string]check{
 	"restriction-guard": (*source).guardCheck,
+	"tmp":               (*source).tmpCheck,
 }
 
 // item is one compiled entry made ready to apply: its rows parsed, or its check resolved.
@@ -48,7 +50,7 @@ func New(opts Options) event.HookScanner {
 		s.err = err
 		return s
 	}
-	for _, e := range list.Deny {
+	for _, e := range slices.Concat(list.Deny, list.Allow) {
 		it := item{id: e.ID, check: checks[e.Check]}
 		var skipped []string
 		it.rules, skipped = parseRows(e.Rows, nil)
@@ -76,46 +78,54 @@ func (s *source) Scan(_ context.Context, in event.HookInput) (event.PermissionDe
 	if err != nil {
 		return event.PermissionDecision{}, err
 	}
-	verdict, rule, reason := s.decide(in, callOf(in, home, s.configDir), lists)
-	if reason != "" {
-		reason = DefaultGate + ": " + reason
+	out := s.decide(in, callOf(in, home, s.configDir), lists)
+	if out.Reason != "" {
+		out.Reason = DefaultGate + ": " + out.Reason
 	}
-	return event.PermissionDecision{
-		Schema: event.PermissionSchema, Verdict: verdict, Gate: DefaultGate, Rule: rule, Reason: reason,
-		Skipped: lists.Skipped,
-	}, nil
+	out.Schema, out.Gate, out.Skipped = event.PermissionSchema, DefaultGate, lists.Skipped
+	return out, nil
 }
 
-// decide takes the first deny (compiled rows, settings.json rows, then checks), else the first ask, else allow.
-func (s *source) decide(in event.HookInput, c call, lists Lists) (event.PermissionVerdict, string, string) {
+func verdict(v event.PermissionVerdict, rule, reason string) event.PermissionDecision {
+	return event.PermissionDecision{Verdict: v, Rule: rule, Reason: reason}
+}
+
+// decide takes the first deny (compiled rows, settings.json rows, checks), then a compiled allow, then the first ask.
+func (s *source) decide(in event.HookInput, c call, lists Lists) event.PermissionDecision {
 	for _, it := range s.items {
 		if r, ok := c.first(it.rules); ok {
-			return event.VerdictDeny, it.id, "compiled deny " + it.id + ": " + r.Row
+			return verdict(event.VerdictDeny, it.id, "compiled deny "+it.id+": "+r.Row)
 		}
 	}
 	if r, ok := c.first(lists.Deny); ok {
-		return event.VerdictDeny, r.Row, "settings.json permissions.deny: " + r.Row
+		return verdict(event.VerdictDeny, r.Row, "settings.json permissions.deny: "+r.Row)
 	}
-	askRule, askWhy := "", ""
+	var allow, ask event.PermissionDecision
 	for _, it := range s.items {
 		if it.check == nil {
 			continue
 		}
-		switch verdict, why := it.check(s, in, c); {
-		case verdict == event.VerdictDeny:
-			return event.VerdictDeny, it.id, it.id + ": " + why
-		case verdict == event.VerdictAsk && askRule == "":
-			askRule, askWhy = it.id, it.id+": "+why
+		switch v, why := it.check(s, in, c); {
+		case v == event.VerdictDeny:
+			return verdict(v, it.id, it.id+": "+why)
+		case v == event.VerdictAllow && allow.Verdict == "":
+			allow = verdict(v, it.id, it.id+": "+why)
+			allow.Explicit = true
+		case v == event.VerdictAsk && ask.Verdict == "":
+			ask = verdict(v, it.id, it.id+": "+why)
 		}
 	}
-	if askRule != "" {
-		return event.VerdictAsk, askRule, askWhy
+	switch {
+	case allow.Verdict != "":
+		return allow
+	case ask.Verdict != "":
+		return ask
 	}
 	if r, ok := c.first(lists.Ask); ok {
-		return event.VerdictAsk, r.Row, "settings.json permissions.ask: " + r.Row
+		return verdict(event.VerdictAsk, r.Row, "settings.json permissions.ask: "+r.Row)
 	}
 	if r, ok := c.first(lists.Allow); ok {
-		return event.VerdictAllow, r.Row, "settings.json permissions.allow: " + r.Row
+		return verdict(event.VerdictAllow, r.Row, "settings.json permissions.allow: "+r.Row)
 	}
-	return event.VerdictAllow, "", ""
+	return verdict(event.VerdictAllow, "", "")
 }

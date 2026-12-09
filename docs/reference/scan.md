@@ -20,8 +20,7 @@ until the installed `.hookd` holds the scan: `.hookd --describe` then lists `sca
 | `Bash(rm -rf /)` | The call the row names | `settings.json` | owner | yes |
 | `Bash(rm -rf ~)` | The call the row names | `settings.json` | owner | yes |
 | `Bash(sudo:*)` | The call the row names | `settings.json` | owner | yes |
-| `ai-attribution` | A commit with a Claude, Copilot, Codex or Gemini co-author trailer or "Generated with"; a pull request with "Generated with" | compiled rows (8); 8 also in `settings.json` | rules/standing-requirements.md 15 | yes |
-| `new-tests` | A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed | compiled check | rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner | no |
+| `ai-attribution` | A commit with a Claude, Copilot, Codex or Gemini co-author trailer or "Generated with"; a pull request with "Generated with" | compiled rows (8); 0 also in `settings.json` | rules/standing-requirements.md 15 | yes |
 
 ## Ask list
 
@@ -34,7 +33,27 @@ Claude prompts the owner. No other agent's hook reply can prompt, so there the c
 | `Edit(~/.ssh/**)` | The call the row names | `settings.json` | owner | yes |
 | `Read(~/.ssh/id_*)` | The call the row names | `settings.json` | owner | yes |
 | `restriction-guard` | An edit that adds a deny or ask row to settings.json or the seed template, and any edit to the gate's own code | compiled check | owner, 2026-12-08 | yes |
-| `new-tests` | A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed | compiled check | rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner | no |
+
+## Allow list
+
+A compiled allow is answered to every agent and comes before any ask; deny still wins.
+
+| Entry | Allows | Source | From | Built |
+| --- | --- | --- | --- | --- |
+| `Bash(claude-code *)` | The call the row names | `settings.json` | owner | yes |
+| `Bash(git diff *)` | The call the row names | `settings.json` | owner | yes |
+| `Bash(git grep *)` | The call the row names | `settings.json` | owner | yes |
+| `Bash(go *)` | The call the row names | `settings.json` | owner | yes |
+| `Bash(gofmt -l *)` | The call the row names | `settings.json` | owner | yes |
+| `Bash(make *)` | The call the row names | `settings.json` | owner | yes |
+| `Bash(rtk *)` | The call the row names | `settings.json` | owner | yes |
+| `Bash(scp *)` | The call the row names | `settings.json` | owner | yes |
+| `Bash(ssh *)` | The call the row names | `settings.json` | owner | yes |
+| `Edit` | The call the row names | `settings.json` | owner | yes |
+| `Read` | The call the row names | `settings.json` | owner | yes |
+| `WebFetch` | The call the row names | `settings.json` | owner | yes |
+| `Write` | The call the row names | `settings.json` | owner | yes |
+| `tmp` | A read, a write or a Bash command that stays inside /tmp (or /private/tmp) | compiled check | owner, 2026-12-09 | yes |
 
 ## Proposed
 
@@ -42,6 +61,7 @@ Drafts. The scan applies none of them until the owner moves one into `deny`.
 
 | Entry | Would stop | From | Verdict |
 | --- | --- | --- | --- |
+| `new-tests` | A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed | rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner | deny, then ask |
 | `test-name` | Creating a *_test.go not named after an existing source file | docs/reference/testing.md → Test file names | deny |
 | `leaf-go-test` | go test from a subagent or a linked worktree | docs/reference/testing.md → Several worktrees | deny |
 | `test-sleep` | Adding time.Sleep( to a test file | docs/reference/testing.md → What every test must satisfy | deny |

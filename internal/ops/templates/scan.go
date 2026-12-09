@@ -50,6 +50,10 @@ func ScanIndex(settingsPath string) (File, error) {
 	b.WriteString("| Entry | Asks before | Source | From | Built |\n| --- | --- | --- | --- | --- |\n")
 	scanRows(&b, rows.Ask, nil)
 	scanEntries(&b, list.Deny, "ask", nil)
+	b.WriteString("\n## Allow list\n\nA compiled allow is answered to every agent and comes before any ask; deny still wins.\n\n")
+	b.WriteString("| Entry | Allows | Source | From | Built |\n| --- | --- | --- | --- | --- |\n")
+	scanRows(&b, rows.Allow, nil)
+	scanEntries(&b, list.Allow, "allow", nil)
 	b.WriteString("\n## Proposed\n\nDrafts. The scan applies none of them until the owner moves one into `deny`.\n\n")
 	b.WriteString("| Entry | Would stop | From | Verdict |\n| --- | --- | --- | --- |\n")
 	for _, e := range list.Proposed {

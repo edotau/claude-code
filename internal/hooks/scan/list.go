@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/edotau/claude-code/internal/assets"
 )
@@ -26,6 +27,7 @@ type Entry struct {
 type Compiled struct {
 	Schema   int     `json:"schema"`
 	Deny     []Entry `json:"deny"`
+	Allow    []Entry `json:"allow,omitempty"` // checks that answer allow, ahead of every ask
 	Proposed []Entry `json:"proposed,omitempty"`
 }
 
@@ -41,7 +43,7 @@ func CompiledList() (Compiled, error) {
 		return Compiled{}, fmt.Errorf("compiled deny list: schema %d, want %d", list.Schema, CompiledSchema)
 	}
 	seen := map[string]bool{}
-	for _, e := range append(append([]Entry{}, list.Deny...), list.Proposed...) {
+	for _, e := range slices.Concat(list.Deny, list.Allow, list.Proposed) {
 		if e.ID == "" || e.Why == "" || seen[e.ID] {
 			return Compiled{}, fmt.Errorf("compiled deny list: entry %q: want a unique id and a why", e.ID)
 		}
@@ -53,6 +55,11 @@ func CompiledList() (Compiled, error) {
 		}
 		if len(e.Rows) > 0 && e.Verdict != "deny" {
 			return Compiled{}, errors.New("compiled deny list: entry " + e.ID + ": rows always deny")
+		}
+	}
+	for _, e := range list.Allow {
+		if e.Check == "" || len(e.Rows) > 0 || e.Verdict != "allow" {
+			return Compiled{}, errors.New("compiled deny list: allow entry " + e.ID + ": want a check and verdict allow")
 		}
 	}
 	return list, nil

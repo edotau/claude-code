@@ -24,10 +24,12 @@ func (v PermissionVerdict) IsValid() bool {
 type PermissionDecision struct {
 	Schema  int               `json:"schema"`
 	Verdict PermissionVerdict `json:"verdict"`
-	Gate    string            `json:"gate,omitempty"`    // the named gate that decided, e.g. default-gate
-	Rule    string            `json:"rule,omitempty"`    // the settings.json row as written; "" when no row matched
-	Reason  string            `json:"reason,omitempty"`  // one line for the agent and the owner
-	Skipped []string          `json:"skipped,omitempty"` // rows the source could not judge, so they were not applied
+	// Explicit marks an allow the owner compiled in: it is written to every agent, Claude included.
+	Explicit bool     `json:"explicit,omitempty"`
+	Gate     string   `json:"gate,omitempty"`    // the named gate that decided, e.g. default-gate
+	Rule     string   `json:"rule,omitempty"`    // the settings.json row as written; "" when no row matched
+	Reason   string   `json:"reason,omitempty"`  // one line for the agent and the owner
+	Skipped  []string `json:"skipped,omitempty"` // rows the source could not judge, so they were not applied
 }
 
 // HookScanner is the single source of verdicts: a runner holds at most one, and a HookHandler can return none.

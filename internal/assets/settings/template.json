@@ -40,15 +40,7 @@
       "Bash(rm -rf /)",
       "Bash(rm -rf ~)",
       "Bash(sudo:*)",
-      "Edit(~/.ssh/**)",
-      "Bash(git commit *Co-Authored-By: Claude*)",
-      "Bash(git commit *Co-authored-by: Claude*)",
-      "Bash(git commit *Co-authored-by: Copilot*)",
-      "Bash(git commit *Co-authored-by: Codex*)",
-      "Bash(git commit *Co-authored-by: Gemini*)",
-      "Bash(git commit *Generated with*)",
-      "Bash(gh pr create *Generated with*)",
-      "Bash(gh pr edit *Generated with*)"
+      "Edit(~/.ssh/**)"
     ],
     "ask": [
       "Edit(**/.credentials.json)",

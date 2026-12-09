@@ -53,8 +53,8 @@ func decisionFor(agent string, res Result) string {
 		}
 		return "deny" // no other agent's hook reply can ask, so the owner runs the call themselves
 	case event.VerdictAllow:
-		// Claude Code applies settings.json itself, and an allow from a hook would skip its own review of the call.
-		if agent == "codex" || agent == "copilot" {
+		// Claude applies settings.json itself; only an allow the owner compiled in is written to it.
+		if agent == "codex" || agent == "copilot" || res.Permission.Explicit {
 			return "allow"
 		}
 	}

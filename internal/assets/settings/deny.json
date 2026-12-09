@@ -23,16 +23,24 @@
       "from": "owner, 2026-12-08",
       "verdict": "ask",
       "check": "restriction-guard"
-    },
+    }
+  ],
+  "allow": [
+    {
+      "id": "tmp",
+      "why": "A read, a write or a Bash command that stays inside /tmp (or /private/tmp)",
+      "from": "owner, 2026-12-09",
+      "verdict": "allow",
+      "check": "tmp"
+    }
+  ],
+  "proposed": [
     {
       "id": "new-tests",
       "why": "A write that creates a test file or adds a test function: denied while the code is uncommitted, asked once it is committed",
       "from": "rules/standing-requirements.md 3; rules/testing-guidelines.md → New tests wait for the owner",
-      "verdict": "deny, then ask",
-      "check": "new-tests"
-    }
-  ],
-  "proposed": [
+      "verdict": "deny, then ask"
+    },
     {
       "id": "test-name",
       "why": "Creating a *_test.go not named after an existing source file",
