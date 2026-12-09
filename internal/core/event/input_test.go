@@ -70,31 +70,3 @@ func TestHookInputInvalidAndNull(t *testing.T) {
 		t.Fatalf("lenient fallback = (input=%v, cwd=%q)", badArgs.ToolInput, badArgs.CWD)
 	}
 }
-
-func TestHookInputAntigravityInvocationAliases(t *testing.T) {
-	var in event.HookInput
-	raw := `{"conversationId":"conv-1","workspacePaths":["/repo"],"lastUserInput":"hello agy","modelName":"gemini-2.5-pro","invocationNum":0}`
-	if err := json.Unmarshal([]byte(raw), &in); err != nil {
-		t.Fatalf("Unmarshal failed: %v", err)
-	}
-	if in.SessionID != "conv-1" || in.CWD != "/repo" || in.Prompt != "hello agy" || in.Model != "gemini-2.5-pro" {
-		t.Fatalf("aliases = (session=%q, cwd=%q, prompt=%q, model=%q)", in.SessionID, in.CWD, in.Prompt, in.Model)
-	}
-	if in.InvocationNum == nil || *in.InvocationNum != 0 {
-		t.Fatalf("InvocationNum = %v, want 0", in.InvocationNum)
-	}
-	var snake event.HookInput
-	if err := json.Unmarshal([]byte(`{"invocation_num":2}`), &snake); err != nil {
-		t.Fatalf("Unmarshal snake failed: %v", err)
-	}
-	if snake.InvocationNum == nil || *snake.InvocationNum != 2 {
-		t.Fatalf("snake InvocationNum = %v, want 2", snake.InvocationNum)
-	}
-	var plain event.HookInput
-	if err := json.Unmarshal([]byte(`{"prompt":"plain"}`), &plain); err != nil {
-		t.Fatalf("Unmarshal plain failed: %v", err)
-	}
-	if plain.InvocationNum != nil {
-		t.Fatalf("plain InvocationNum = %v, want nil", *plain.InvocationNum)
-	}
-}

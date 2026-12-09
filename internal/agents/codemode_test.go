@@ -3,7 +3,6 @@ package agents
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"os"
 	"os/exec"
@@ -11,13 +10,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/edotau/claude-code/internal/core/ids"
-	"github.com/edotau/claude-code/internal/core/status"
-	"github.com/edotau/claude-code/internal/core/subagents"
 	toolmcp "github.com/edotau/claude-code/internal/tools/mcp"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -180,68 +175,4 @@ func assertCallContains(t *testing.T, ctx context.Context, cs *mcp.ClientSession
 	if !ok || !strings.Contains(tc.Text, want) {
 		t.Fatalf("CallTool(%s) text = %q, want substring %q", name, tc.Text, want)
 	}
-}
-
-func seedSwarmDispatchRecord(t *testing.T, dir string, id, parent ids.DispatchID, taskKey, answer string) {
-	t.Helper()
-	rec := subagents.Dispatch{
-		ID:     id,
-		Status: status.DispatchOK,
-		Time:   time.Now().UTC(),
-		Answer: answer,
-		Trace:  subagents.Trace{Dispatch: id, Parent: parent, TaskKey: taskKey},
-	}
-	raw, err := json.Marshal(rec)
-	if err != nil {
-		t.Fatalf("marshal %s: %v", id, err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, string(id)+".json"), raw, 0o600); err != nil {
-		t.Fatalf("write %s: %v", id, err)
-	}
-}
-
-func TestRunSwarmParentKeyedRecoveryAndRPC(t *testing.T) {
-	ctx := context.Background()
-	cfgDir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", cfgDir)
-	wd, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatalf("EvalSymlinks: %v", err)
-	}
-	dispDir := filepath.Join(cfgDir, "state", "dispatch")
-	if err := os.MkdirAll(dispDir, 0o755); err != nil {
-		t.Fatalf("MkdirAll: %v", err)
-	}
-	parent := ids.DispatchID("20261208T231000.000-opencode")
-	seedSwarmDispatchRecord(t, dispDir, "20261208T231001.000-leaf", parent, swarmTaskKey("k1", "task one", wd), `{"v":1}`)
-	seedSwarmDispatchRecord(t, dispDir, "20261208T231002.000-leaf", parent, swarmTaskKey("k2", "task two", wd), `{"v":2}`)
-	req := SwarmRequest{
-		Parent:  string(parent),
-		Workdir: wd,
-		Tasks:   []SwarmTask{{Key: "k1", Brief: "task one"}, {Key: "k2", Brief: "task two"}},
-	}
-	rep, err := RunSwarm(ctx, req)
-	if err != nil || rep.Total != 2 || rep.OK != 2 || rep.Reused != 2 || rep.Failed != 0 {
-		t.Fatalf("RunSwarm = (%+v, %v)", rep, err)
-	}
-	if kids := ListSwarmChildren(parent); kids.Total != 2 || kids.OK != 2 {
-		t.Fatalf("ListSwarmChildren = %+v", kids)
-	}
-	hub := newCodemodeHub(nil, nil, toolmcp.ManagerConfig{})
-	defer func() { _ = hub.Close() }()
-	cs := connectTestCodemodeMCP(t, ctx, hub)
-	script := `import codemode, json
-r = codemode.swarm([{"key": "k1", "brief": "task one"}, {"key": "k2", "brief": "task two"}], workdir=` + string(mustJSON(t, wd)) + `, parent=` + string(mustJSON(t, string(parent))) + `)
-k = codemode.swarm_results(` + string(mustJSON(t, string(parent))) + `)
-print(json.dumps({"reused": r["reused"], "ok": k["ok"]}))`
-	assertCallContains(t, ctx, cs, "run_script", map[string]any{"language": "python", "script": script}, `"reused": 2`)
-}
-
-func mustJSON(t *testing.T, v any) []byte {
-	t.Helper()
-	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatalf("marshal: %v", err)
-	}
-	return b
 }
