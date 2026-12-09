@@ -4,92 +4,554 @@
     "anthropic": {
       "id": "anthropic",
       "name": "Anthropic: the Claude CLI's subscription sign-in (ultra) and the Messages API key (api)",
-      "wire": "anthropic",
+      "pools": ["auto", "native", "claude"],
       "surface": "direct",
-      "base_url": "https://api.anthropic.com",
-      "auth": "key",
-      "env_key": "ANTHROPIC_API_KEY",
+      "wire": "anthropic",
+      "endpoint": {
+        "host": "api.anthropic.com",
+        "base_url": "https://api.anthropic.com",
+        "wire_paths": {},
+        "http_version": "1.1",
+        "headers_add": {},
+        "headers_drop": []
+      },
+      "auth": {
+        "kind": "key",
+        "header": "x-api-key",
+        "prefix": "",
+        "env_key": "ANTHROPIC_API_KEY",
+        "secret_ref": "",
+        "client_id_ref": "",
+        "client_secret_ref": "",
+        "auth_command": [],
+        "account_command": []
+      },
       "billing": "api",
-      "options": {"header": "x-api-key", "agents": ["claude", "opencode"], "runners": ["cli", "pi"]},
+      "model_naming": {
+        "served_template": "{model}",
+        "version_separator": "-"
+      },
+      "last_resort": false,
+      "disabled": false,
+      "agents": {
+        "claude": {
+          "agent": "claude",
+          "label": "claude",
+          "group": 1,
+          "pools": ["auto", "native", "claude"],
+          "runners": {"default": "cli", "allowed": ["cli", "pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"
+          ],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "opencode": {
+          "agent": "opencode",
+          "label": "opencode",
+          "group": 2,
+          "pools": ["auto"],
+          "runners": {"default": "cli", "allowed": ["cli", "pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        }
+      },
       "profiles": {
         "ultra": {
           "id": "ultra",
-          "auth": "cli",
+          "provider": "anthropic",
+          "account": "",
+          "pools": ["auto", "native", "claude"],
+          "endpoint": {
+            "host": "",
+            "base_url": "",
+            "wire_paths": {},
+            "http_version": "1.1",
+            "headers_add": {"anthropic-beta": "oauth-2025-04-20"},
+            "headers_drop": []
+          },
+          "auth": {
+            "kind": "cli",
+            "header": "Authorization",
+            "prefix": "Bearer",
+            "env_key": "",
+            "secret_ref": "CLAUDE_CODE_OAUTH_TOKEN",
+            "client_id_ref": "",
+            "client_secret_ref": "",
+            "auth_command": [],
+            "account_command": []
+          },
           "billing": "subscription",
-          "secret_name": "CLAUDE_CODE_OAUTH_TOKEN",
-          "agents": ["claude"],
-          "runners": ["cli"],
-          "options": {"header": "bearer"}
+          "disabled": false,
+          "agents": {
+            "claude": {
+              "agent": "claude",
+              "label": "claude",
+              "group": 1,
+              "pools": ["auto", "native", "claude"],
+              "runners": {"default": "cli", "allowed": ["cli"]},
+              "via_proxy": true,
+              "env_set": {},
+              "env_unset": [
+                "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+                "ANTHROPIC_DEFAULT_SONNET_MODEL",
+                "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"
+              ],
+              "cli_flags": [],
+              "abilities": []
+            }
+          }
         },
-        "api": {"id": "api", "agents": ["opencode"]}
+        "api": {
+          "id": "api",
+          "provider": "anthropic",
+          "account": "",
+          "pools": ["auto", "native", "claude"],
+          "endpoint": {
+            "host": "",
+            "base_url": "",
+            "wire_paths": {},
+            "http_version": "",
+            "headers_add": {},
+            "headers_drop": []
+          },
+          "auth": {
+            "kind": "",
+            "header": "",
+            "prefix": "",
+            "env_key": "",
+            "secret_ref": "",
+            "client_id_ref": "",
+            "client_secret_ref": "",
+            "auth_command": [],
+            "account_command": []
+          },
+          "billing": "",
+          "disabled": false,
+          "agents": {
+            "opencode": {
+              "agent": "opencode",
+              "label": "opencode",
+              "group": 2,
+              "pools": ["auto"],
+              "runners": {"default": "cli", "allowed": ["cli", "pi"]},
+              "via_proxy": true,
+              "env_set": {},
+              "env_unset": [],
+              "cli_flags": [],
+              "abilities": []
+            }
+          }
+        }
       }
     },
     "openai": {
       "id": "openai",
       "name": "OpenAI Platform API, API key",
-      "wire": "responses",
+      "pools": ["auto", "native"],
       "surface": "direct",
-      "base_url": "https://api.openai.com/v1",
-      "auth": "key",
-      "env_key": "OPENAI_API_KEY",
+      "wire": "responses",
+      "endpoint": {
+        "host": "api.openai.com",
+        "base_url": "https://api.openai.com/v1",
+        "wire_paths": {},
+        "http_version": "auto",
+        "headers_add": {},
+        "headers_drop": []
+      },
+      "auth": {
+        "kind": "key",
+        "header": "Authorization",
+        "prefix": "Bearer",
+        "env_key": "OPENAI_API_KEY",
+        "secret_ref": "",
+        "client_id_ref": "",
+        "client_secret_ref": "",
+        "auth_command": [],
+        "account_command": []
+      },
       "billing": "api",
-      "options": {"header": "bearer", "agents": ["codex", "opencode"], "runners": ["cli", "pi"]}
+      "model_naming": {
+        "served_template": "{model}",
+        "version_separator": "-"
+      },
+      "last_resort": false,
+      "disabled": false,
+      "agents": {
+        "codex": {
+          "agent": "codex",
+          "label": "codex",
+          "group": 1,
+          "pools": ["auto", "native"],
+          "runners": {"default": "cli", "allowed": ["cli", "pi"]},
+          "via_proxy": false,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "opencode": {
+          "agent": "opencode",
+          "label": "opencode",
+          "group": 2,
+          "pools": ["auto"],
+          "runners": {"default": "cli", "allowed": ["cli", "pi"]},
+          "via_proxy": false,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        }
+      },
+      "profiles": {}
     },
     "google": {
       "id": "google",
       "name": "Google Gemini API / Antigravity",
-      "wire": "gemini",
+      "pools": ["auto", "native"],
       "surface": "direct",
-      "base_url": "https://generativelanguage.googleapis.com/v1beta",
-      "auth": "key",
-      "env_key": "GEMINI_API_KEY",
+      "wire": "gemini",
+      "endpoint": {
+        "host": "generativelanguage.googleapis.com",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta",
+        "wire_paths": {},
+        "http_version": "auto",
+        "headers_add": {},
+        "headers_drop": []
+      },
+      "auth": {
+        "kind": "key",
+        "header": "Authorization",
+        "prefix": "Bearer",
+        "env_key": "GEMINI_API_KEY",
+        "secret_ref": "",
+        "client_id_ref": "",
+        "client_secret_ref": "",
+        "auth_command": [],
+        "account_command": []
+      },
       "billing": "api",
-      "options": {"header": "bearer", "agents": ["gemini", "opencode"], "runners": ["cli", "pi"]}
+      "model_naming": {
+        "served_template": "{model}",
+        "version_separator": "-"
+      },
+      "last_resort": false,
+      "disabled": false,
+      "agents": {
+        "gemini": {
+          "agent": "gemini",
+          "label": "gemini",
+          "group": 1,
+          "pools": ["auto", "native"],
+          "runners": {"default": "cli", "allowed": ["cli", "pi"]},
+          "via_proxy": false,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "opencode": {
+          "agent": "opencode",
+          "label": "opencode",
+          "group": 2,
+          "pools": ["auto"],
+          "runners": {"default": "cli", "allowed": ["cli", "pi"]},
+          "via_proxy": false,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        }
+      },
+      "profiles": {}
     },
     "databricks": {
       "id": "databricks",
       "name": "Databricks serving endpoints; every auth type is billed per use",
-      "wire": "anthropic",
+      "pools": ["auto", "databricks", "claude", "hybrid"],
       "surface": "serving",
-      "base_url": "https://{host}/serving-endpoints",
-      "auth": "oauth",
+      "wire": "anthropic",
+      "endpoint": {
+        "host": "",
+        "base_url": "https://{host}/serving-endpoints",
+        "wire_paths": {
+          "anthropic": "/anthropic",
+          "gemini": "/gemini/v1beta"
+        },
+        "http_version": "auto",
+        "headers_add": {},
+        "headers_drop": [
+          "anthropic-beta:advanced-tool-use-2025-11-20",
+          "anthropic-beta:advisor-tool-2026-03-01",
+          "anthropic-beta:extended-cache-ttl-2025-04-11"
+        ]
+      },
+      "auth": {
+        "kind": "oauth",
+        "header": "Authorization",
+        "prefix": "Bearer",
+        "env_key": "",
+        "secret_ref": "",
+        "client_id_ref": "",
+        "client_secret_ref": "",
+        "auth_command": [],
+        "account_command": []
+      },
       "billing": "api",
-      "options": {
-        "wire_paths": {"anthropic": "/anthropic", "gemini": "/gemini/v1beta"},
-        "model_prefix": "databricks-",
-        "auth_types": ["oauth", "m2m", "pat"],
-        "agents": ["claude", "codex", "copilot", "gemini", "opencode"],
-        "runners": ["cli", "pi", "sdk", "serve"]
-      }
+      "model_naming": {
+        "served_template": "databricks-{model}",
+        "version_separator": "-"
+      },
+      "last_resort": false,
+      "disabled": false,
+      "agents": {
+        "claude": {
+          "agent": "claude",
+          "label": "claude",
+          "group": 1,
+          "pools": ["auto", "databricks", "claude"],
+          "runners": {"default": "pi", "allowed": ["cli", "pi"]},
+          "via_proxy": true,
+          "env_set": {
+            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": "{served_prefix}claude-haiku-5-5",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "{served_prefix}claude-sonnet-5-5",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "{served_prefix}claude-opus-5-5"
+          },
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "codex": {
+          "agent": "codex",
+          "label": "codex",
+          "group": 1,
+          "pools": ["auto", "databricks"],
+          "runners": {"default": "pi", "allowed": ["cli", "pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "copilot": {
+          "agent": "copilot",
+          "label": "copilot",
+          "group": 2,
+          "pools": ["auto", "databricks", "hybrid"],
+          "runners": {"default": "pi", "allowed": ["pi", "cli", "sdk"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "gemini": {
+          "agent": "gemini",
+          "label": "gemini",
+          "group": 1,
+          "pools": ["auto", "databricks"],
+          "runners": {"default": "pi", "allowed": ["cli", "pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "opencode": {
+          "agent": "opencode",
+          "label": "opencode",
+          "group": 2,
+          "pools": ["auto", "databricks", "hybrid"],
+          "runners": {"default": "serve", "allowed": ["serve", "cli", "pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        }
+      },
+      "profiles": {}
     },
     "github": {
       "id": "github",
       "name": "GitHub Copilot, the copilot CLI's own sign-in",
-      "wire": "openai",
+      "pools": ["auto", "hybrid"],
       "surface": "cli",
-      "base_url": "https://api.githubcopilot.com",
-      "auth": "cli",
-      "account_command": ["gh", "auth", "token", "--user", "{account}"],
-      "headers": {"Copilot-Integration-Id": "copilot-developer-cli", "Editor-Version": "vscode/1.99.0"},
-      "env_key": "COPILOT_GITHUB_TOKEN",
+      "wire": "openai",
+      "endpoint": {
+        "host": "api.githubcopilot.com",
+        "base_url": "https://api.githubcopilot.com",
+        "wire_paths": {},
+        "http_version": "auto",
+        "headers_add": {
+          "Copilot-Integration-Id": "copilot-developer-cli",
+          "Editor-Version": "vscode/1.99.0"
+        },
+        "headers_drop": []
+      },
+      "auth": {
+        "kind": "cli",
+        "header": "Authorization",
+        "prefix": "Bearer",
+        "env_key": "COPILOT_GITHUB_TOKEN",
+        "secret_ref": "",
+        "client_id_ref": "",
+        "client_secret_ref": "",
+        "auth_command": [],
+        "account_command": ["gh", "auth", "token", "--user", "{account}"]
+      },
       "billing": "subscription",
-      "options": {
-        "agents": ["copilot", "opencode"],
-        "runners": ["sdk", "cli", "pi"],
-        "model_version_dots": true,
-        "model_wires": {"gpt-": "responses", "grok-": "responses"}
-      }
+      "model_naming": {
+        "served_template": "{model}",
+        "version_separator": ".",
+        "model_wires": {
+          "gpt-": "responses",
+          "grok-": "responses"
+        }
+      },
+      "last_resort": false,
+      "disabled": false,
+      "agents": {
+        "copilot": {
+          "agent": "copilot",
+          "label": "copilot",
+          "group": 2,
+          "pools": ["auto", "hybrid"],
+          "runners": {"default": "pi", "allowed": ["pi", "cli", "sdk"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "opencode": {
+          "agent": "opencode",
+          "label": "opencode",
+          "group": 2,
+          "pools": ["auto", "hybrid"],
+          "runners": {"default": "pi", "allowed": ["pi", "serve", "cli"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        }
+      },
+      "profiles": {}
     },
     "magnitude": {
       "id": "magnitude",
       "name": "Local OpenAI-compatible server, the last-resort hop",
+      "pools": ["auto"],
+      "surface": "serving",
       "wire": "openai",
-      "surface": "direct",
-      "base_url": "http://127.0.0.1:{port}/v1",
-      "auth": "none",
+      "endpoint": {
+        "host": "127.0.0.1:10100",
+        "base_url": "http://127.0.0.1:10100/inference",
+        "wire_paths": {
+          "openai": "/v1",
+          "anthropic": "/anthropic"
+        },
+        "http_version": "auto",
+        "headers_add": {},
+        "headers_drop": []
+      },
+      "auth": {
+        "kind": "none",
+        "header": "",
+        "prefix": "",
+        "env_key": "",
+        "secret_ref": "",
+        "client_id_ref": "",
+        "client_secret_ref": "",
+        "auth_command": [],
+        "account_command": []
+      },
       "billing": "free",
+      "model_naming": {
+        "served_template": "{model}",
+        "version_separator": "-"
+      },
       "last_resort": true,
-      "options": {"agents": ["claude", "codex", "copilot", "gemini", "opencode"], "runners": ["pi"]}
+      "disabled": false,
+      "agents": {
+        "claude": {
+          "agent": "claude",
+          "label": "claude",
+          "group": 1,
+          "pools": ["auto"],
+          "runners": {"default": "pi", "allowed": ["pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"
+          ],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "codex": {
+          "agent": "codex",
+          "label": "codex",
+          "group": 1,
+          "pools": ["auto"],
+          "runners": {"default": "pi", "allowed": ["pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "copilot": {
+          "agent": "copilot",
+          "label": "copilot",
+          "group": 2,
+          "pools": ["auto"],
+          "runners": {"default": "pi", "allowed": ["pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "gemini": {
+          "agent": "gemini",
+          "label": "gemini",
+          "group": 1,
+          "pools": ["auto"],
+          "runners": {"default": "pi", "allowed": ["pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        },
+        "opencode": {
+          "agent": "opencode",
+          "label": "opencode",
+          "group": 2,
+          "pools": ["auto"],
+          "runners": {"default": "pi", "allowed": ["pi"]},
+          "via_proxy": true,
+          "env_set": {},
+          "env_unset": [],
+          "cli_flags": [],
+          "abilities": []
+        }
+      },
+      "profiles": {}
     }
   }
 }

@@ -11,7 +11,8 @@ import (
 
 // Endpoint is the one upstream base URL definition: host fills the template, then the wire_paths suffix is added.
 func Endpoint(r route.Resolved, provider ProviderSpec, profile ProfileSpec) (string, error) {
-	template, host := baseTemplate(r, provider, profile)
+	eff := provider.EffectiveEndpoint(profile)
+	template, host := baseTemplate(r, provider, profile, eff)
 	if strings.Contains(template, "{host}") && host == "" {
 		return "", fmt.Errorf("no workspace host for %s", r.Login)
 	}
@@ -20,26 +21,33 @@ func Endpoint(r route.Resolved, provider ProviderSpec, profile ProfileSpec) (str
 		return "", fmt.Errorf("no usable base URL for %s", r.Login)
 	}
 	base = strings.TrimRight(base, "/")
-	if suffix := wirePath(provider, r.Wire); suffix != "" && !strings.HasSuffix(base, suffix) {
+	if suffix := eff.WirePaths[r.Wire]; suffix != "" && !strings.HasSuffix(base, suffix) {
 		base += suffix
 	}
 	return base, nil
 }
 
 // baseTemplate: hop endpoint, else a profile base with a path, else the provider template.
-func baseTemplate(r route.Resolved, provider ProviderSpec, profile ProfileSpec) (template, host string) {
-	host = strings.TrimPrefix(profile.WorkspaceHost, "https://")
+func baseTemplate(r route.Resolved, provider ProviderSpec, profile ProfileSpec, eff route.EndpointSpec) (template, host string) {
+	provBase := cmp.Or(provider.Endpoint.BaseURL, provider.BaseURL)
+	profBase := cmp.Or(profile.Endpoint.BaseURL, profile.BaseURL)
+	host = stripScheme(cmp.Or(profile.Endpoint.Host, profile.WorkspaceHost, eff.Host))
 	if r.Endpoint != "" {
 		return r.Endpoint, host
 	}
 	// A bare-host profile base fills a {host} template (an imported workspace); otherwise it is the endpoint.
-	if profile.BaseURL != "" && (!bareHost(profile.BaseURL) || !strings.Contains(provider.BaseURL, "{host}")) {
-		return profile.BaseURL, host
+	if profBase != "" && (!bareHost(profBase) || !strings.Contains(provBase, "{host}")) {
+		return profBase, host
 	}
-	if profile.BaseURL != "" {
-		host = cmp.Or(host, strings.TrimPrefix(strings.TrimRight(profile.BaseURL, "/"), "https://"))
+	if profBase != "" {
+		host = cmp.Or(host, stripScheme(strings.TrimRight(profBase, "/")))
 	}
-	return provider.BaseURL, host
+	return cmp.Or(provBase, eff.BaseURL), host
+}
+
+func stripScheme(raw string) string {
+	s := strings.TrimPrefix(raw, "https://")
+	return strings.TrimPrefix(s, "http://")
 }
 
 // usableURL is a filled template with an http(s) scheme and a host.
@@ -51,11 +59,4 @@ func usableURL(base string) bool {
 func bareHost(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Host != "" && strings.Trim(u.Path, "/") == ""
-}
-
-// wirePath reads the provider's wire_paths option, e.g. {"anthropic": "/anthropic"} on Databricks serving.
-func wirePath(provider ProviderSpec, wire route.Wire) string {
-	paths, _ := provider.Options["wire_paths"].(map[string]any)
-	path, _ := paths[string(wire)].(string)
-	return path
 }

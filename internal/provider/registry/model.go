@@ -2,6 +2,7 @@
 package registry
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -14,40 +15,47 @@ import (
 // SchemaVersion is the only provider document layout this package reads.
 const SchemaVersion = 1
 
-// ProviderSpec is one endpoint platform row; profiles inherit its BaseURL, Auth and Billing when theirs are empty.
+// ProviderSpec is one endpoint platform row; profiles inherit its Endpoint, Auth, and Billing when theirs are empty.
 type ProviderSpec struct {
-	ID          route.ProviderID `json:"id"`
-	Name        string           `json:"name,omitempty"`
-	Wire        route.Wire       `json:"wire,omitempty"`
-	Surface     route.Surface    `json:"surface,omitempty"`
-	BaseURL     string           `json:"base_url,omitempty"`
-	Auth        reach.AuthKind   `json:"auth,omitempty"`
-	AuthCommand []string         `json:"auth_command,omitempty"`
-	// AccountCommand prints one account's token; "{account}" in an argument is the profile's Account.
-	AccountCommand []string `json:"account_command,omitempty"`
-	// Headers are non-secret request headers sent on every upstream call to this provider.
-	Headers    map[string]string               `json:"headers,omitempty"`
-	EnvKey     string                          `json:"env_key,omitempty"`
-	Billing    meter.Billing                   `json:"billing,omitempty"`
-	Profiles   map[route.ProfileID]ProfileSpec `json:"profiles,omitempty"`
-	Models     []string                        `json:"models,omitempty"`
-	Disabled   bool                            `json:"disabled,omitempty"`
-	LastResort bool                            `json:"last_resort,omitempty"`
-	Options    map[string]any                  `json:"options,omitempty"`
+	ID             route.ProviderID                         `json:"id"`
+	Name           string                                   `json:"name,omitempty"`
+	Pools          []route.Pool                             `json:"pools,omitempty"`
+	Wire           route.Wire                               `json:"wire,omitempty"`
+	Surface        route.Surface                            `json:"surface,omitempty"`
+	Endpoint       route.EndpointSpec                       `json:"endpoint,omitzero"`
+	AuthSpec       route.AuthSpec                           `json:"auth_spec,omitzero"`
+	ModelNaming    route.ModelNamingSpec                    `json:"model_naming,omitzero"`
+	AgentBindings  map[route.AgentID]route.AgentBindingSpec `json:"agents,omitempty"`
+	BaseURL        string                                   `json:"base_url,omitempty"`
+	Auth           reach.AuthKind                           `json:"auth,omitempty"`
+	AuthCommand    []string                                 `json:"auth_command,omitempty"`
+	AccountCommand []string                                 `json:"account_command,omitempty"`
+	Headers        map[string]string                        `json:"headers,omitempty"`
+	EnvKey         string                                   `json:"env_key,omitempty"`
+	Billing        meter.Billing                            `json:"billing,omitempty"`
+	Profiles       map[route.ProfileID]ProfileSpec          `json:"profiles,omitempty"`
+	Models         []string                                 `json:"models,omitempty"`
+	Disabled       bool                                     `json:"disabled,omitempty"`
+	LastResort     bool                                     `json:"last_resort,omitempty"`
+	Options        map[string]any                           `json:"options,omitempty"`
 }
 
-// ProfileSpec is one account on a provider; the secret fields hold vault names, never values.
+// ProfileSpec is one account on a provider; secret fields hold vault names, never raw values.
 type ProfileSpec struct {
-	ID               route.ProfileID  `json:"id,omitempty"`
-	Provider         route.ProviderID `json:"provider,omitempty"`
-	BaseURL          string           `json:"base_url,omitempty"`
-	Auth             reach.AuthKind   `json:"auth,omitempty"`
-	Billing          meter.Billing    `json:"billing,omitempty"`
-	SecretName       string           `json:"secret_name,omitempty"`
-	ClientIDSecret   string           `json:"client_id_secret,omitempty"`
-	ClientSecretName string           `json:"client_secret_name,omitempty"`
-	WorkspaceHost    string           `json:"workspace_host,omitempty"`
-	Account          string           `json:"account,omitempty"`
+	ID               route.ProfileID                          `json:"id,omitempty"`
+	Provider         route.ProviderID                         `json:"provider,omitempty"`
+	Pools            []route.Pool                             `json:"pools,omitempty"`
+	Endpoint         route.EndpointSpec                       `json:"endpoint,omitzero"`
+	AuthSpec         route.AuthSpec                           `json:"auth_spec,omitzero"`
+	AgentBindings    map[route.AgentID]route.AgentBindingSpec `json:"agent_bindings,omitempty"`
+	BaseURL          string                                   `json:"base_url,omitempty"`
+	Auth             reach.AuthKind                           `json:"auth,omitempty"`
+	Billing          meter.Billing                            `json:"billing,omitempty"`
+	SecretName       string                                   `json:"secret_name,omitempty"`
+	ClientIDSecret   string                                   `json:"client_id_secret,omitempty"`
+	ClientSecretName string                                   `json:"client_secret_name,omitempty"`
+	WorkspaceHost    string                                   `json:"workspace_host,omitempty"`
+	Account          string                                   `json:"account,omitempty"`
 	// Agents and Runners name who is routed here unasked; empty means any. A request naming the profile lifts both.
 	Agents   []route.AgentID `json:"agents,omitempty"`
 	Runners  []route.Runner  `json:"runners,omitempty"`
@@ -57,6 +65,13 @@ type ProfileSpec struct {
 
 // Takes reports whether a request that did not name this profile may be routed to it for agent on runner.
 func (p ProfileSpec) Takes(agent route.AgentID, runner route.Runner) bool {
+	if len(p.AgentBindings) > 0 {
+		b, ok := p.AgentBindings[agent]
+		if !ok {
+			return false
+		}
+		return len(b.Runners.Allowed) == 0 || slices.Contains(b.Runners.Allowed, runner)
+	}
 	return (len(p.Agents) == 0 || slices.Contains(p.Agents, agent)) &&
 		(len(p.Runners) == 0 || slices.Contains(p.Runners, runner))
 }
@@ -66,6 +81,10 @@ func (p ProfileSpec) Login() route.LoginID { return p.Provider.Login(p.ID) }
 
 // Clone returns a copy that shares no map or slice with the receiver.
 func (p ProfileSpec) Clone() ProfileSpec {
+	p.Pools = slices.Clone(p.Pools)
+	p.Endpoint = p.Endpoint.Clone()
+	p.AuthSpec = p.AuthSpec.Clone()
+	p.AgentBindings = cloneBindings(p.AgentBindings)
 	p.Agents, p.Runners = slices.Clone(p.Agents), slices.Clone(p.Runners)
 	p.Options = cloneOptions(p.Options)
 	return p
@@ -73,6 +92,11 @@ func (p ProfileSpec) Clone() ProfileSpec {
 
 // Clone returns a copy that shares no map or slice with the receiver.
 func (p ProviderSpec) Clone() ProviderSpec {
+	p.Pools = slices.Clone(p.Pools)
+	p.Endpoint = p.Endpoint.Clone()
+	p.AuthSpec = p.AuthSpec.Clone()
+	p.ModelNaming = p.ModelNaming.Clone()
+	p.AgentBindings = cloneBindings(p.AgentBindings)
 	p.AuthCommand = slices.Clone(p.AuthCommand)
 	p.AccountCommand = slices.Clone(p.AccountCommand)
 	p.Headers = maps.Clone(p.Headers)
@@ -88,10 +112,83 @@ func (p ProviderSpec) Clone() ProviderSpec {
 	return p
 }
 
+// EffectiveEndpoint merges provider and profile endpoint specs, lifting flat struct fields for raw literals.
+func (p ProviderSpec) EffectiveEndpoint(prof ProfileSpec) route.EndpointSpec {
+	base := p.Endpoint.Clone()
+	base.BaseURL = cmp.Or(base.BaseURL, p.BaseURL)
+	if len(base.HeadersAdd) == 0 && len(p.Headers) > 0 {
+		base.HeadersAdd = maps.Clone(p.Headers)
+	}
+	if len(base.WirePaths) == 0 {
+		base.WirePaths = optionsWirePaths(p.Options)
+	}
+	over := prof.Endpoint.Clone()
+	over.BaseURL = cmp.Or(over.BaseURL, prof.BaseURL)
+	over.Host = cmp.Or(over.Host, prof.WorkspaceHost)
+	return base.Merge(over)
+}
+
+// EffectiveAuth merges provider and profile auth specs, lifting flat struct fields for raw literals.
+func (p ProviderSpec) EffectiveAuth(prof ProfileSpec) route.AuthSpec {
+	base := p.AuthSpec.Clone()
+	base.Kind = cmp.Or(base.Kind, string(p.Auth))
+	base.EnvKey = cmp.Or(base.EnvKey, p.EnvKey)
+	if len(base.AuthCommand) == 0 {
+		base.AuthCommand = slices.Clone(p.AuthCommand)
+	}
+	if len(base.AccountCommand) == 0 {
+		base.AccountCommand = slices.Clone(p.AccountCommand)
+	}
+	over := prof.AuthSpec.Clone()
+	over.Kind = cmp.Or(over.Kind, string(prof.Auth))
+	over.SecretRef = cmp.Or(over.SecretRef, prof.SecretName)
+	over.ClientIDRef = cmp.Or(over.ClientIDRef, prof.ClientIDSecret)
+	over.ClientSecretRef = cmp.Or(over.ClientSecretRef, prof.ClientSecretName)
+	return base.Merge(over)
+}
+
+// EffectiveModelNaming returns ModelNaming, lifting legacy Options keys for un-normalized test literals.
+func (p ProviderSpec) EffectiveModelNaming() route.ModelNamingSpec {
+	n := p.ModelNaming.Clone()
+	if n.VersionSeparator == "" {
+		if dots, _ := p.Options["model_version_dots"].(bool); dots {
+			n.VersionSeparator = "."
+		}
+	}
+	if n.ServedTemplate == "" {
+		if prefix, _ := p.Options["model_prefix"].(string); prefix != "" {
+			n.ServedTemplate = prefix + "{model}"
+		}
+	}
+	if len(n.ModelWires) == 0 {
+		n.ModelWires = optionsModelWires(p.Options)
+	}
+	return n
+}
+
+// EffectiveAgentBinding merges the provider's and profile's agent binding for agent.
+func (p ProviderSpec) EffectiveAgentBinding(prof ProfileSpec, agent route.AgentID) (route.AgentBindingSpec, bool) {
+	pb, hasP := p.AgentBindings[agent]
+	rb, hasR := prof.AgentBindings[agent]
+	if !hasP && !hasR {
+		return route.AgentBindingSpec{}, false
+	}
+	if !hasP {
+		return rb.Clone(), true
+	}
+	if !hasR {
+		return pb.Clone(), true
+	}
+	return pb.Merge(rb), true
+}
+
 // SelfProfile is the implicit account of a provider without profile rows; its ID equals the provider ID.
 func (p ProviderSpec) SelfProfile() ProfileSpec {
 	return ProfileSpec{
-		ID: route.ProfileID(p.ID), Provider: p.ID, BaseURL: p.BaseURL, Auth: p.Auth, Billing: p.Billing,
+		ID: route.ProfileID(p.ID), Provider: p.ID, Pools: slices.Clone(p.Pools),
+		Endpoint: p.Endpoint.Clone(), AuthSpec: p.AuthSpec.Clone(),
+		AgentBindings: cloneBindings(p.AgentBindings),
+		BaseURL:       p.BaseURL, Auth: p.Auth, Billing: p.Billing,
 	}
 }
 
@@ -211,6 +308,45 @@ func (r *Registry) Drift() []Drift { return slices.Clone(r.drift) }
 
 // Issues lists report-only findings about the merged table; none of them stops a load.
 func (r *Registry) Issues() []string { return slices.Clone(r.issues) }
+
+func cloneBindings(in map[route.AgentID]route.AgentBindingSpec) map[route.AgentID]route.AgentBindingSpec {
+	if in == nil {
+		return nil
+	}
+	out := make(map[route.AgentID]route.AgentBindingSpec, len(in))
+	for k, v := range in {
+		out[k] = v.Clone()
+	}
+	return out
+}
+
+func optionsWirePaths(opts map[string]any) map[route.Wire]string {
+	raw, _ := opts["wire_paths"].(map[string]any)
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make(map[route.Wire]string, len(raw))
+	for k, v := range raw {
+		if s, ok := v.(string); ok && s != "" {
+			out[route.Wire(k)] = s
+		}
+	}
+	return out
+}
+
+func optionsModelWires(opts map[string]any) map[string]route.Wire {
+	raw, _ := opts["model_wires"].(map[string]any)
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make(map[string]route.Wire, len(raw))
+	for k, v := range raw {
+		if s, ok := v.(string); ok && route.Wire(s).Valid() {
+			out[k] = route.Wire(s)
+		}
+	}
+	return out
+}
 
 func cloneOptions(in map[string]any) map[string]any {
 	if in == nil {

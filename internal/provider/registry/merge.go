@@ -9,7 +9,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
-// mergeProviders replaces default rows by ID, keeps default profiles the overlay omits, then applies inheritance.
+// mergeProviders replaces default rows by ID, preserves default specs an overlay omits, then applies inheritance.
 func mergeProviders(defaults, overlay []ProviderSpec) map[route.ProviderID]ProviderSpec {
 	merged := make(map[route.ProviderID]ProviderSpec, len(defaults)+len(overlay))
 	for _, spec := range defaults {
@@ -18,9 +18,7 @@ func mergeProviders(defaults, overlay []ProviderSpec) map[route.ProviderID]Provi
 	for _, spec := range overlay {
 		row := spec.Clone()
 		if base, ok := merged[spec.ID]; ok {
-			row.Profiles = mergeKeys(base.Profiles, row.Profiles)
-			row.Options = mergeKeys(base.Options, row.Options)
-			row.Headers = mergeKeys(base.Headers, row.Headers)
+			row = mergeOverDefault(base, row)
 		}
 		merged[spec.ID] = row
 	}
@@ -28,6 +26,41 @@ func mergeProviders(defaults, overlay []ProviderSpec) map[route.ProviderID]Provi
 		merged[id] = inherit(spec)
 	}
 	return merged
+}
+
+func mergeOverDefault(base, row ProviderSpec) ProviderSpec {
+	row.Profiles = mergeKeys(base.Profiles, row.Profiles)
+	row.Options = mergeKeys(base.Options, row.Options)
+	row.Headers = mergeKeys(base.Headers, row.Headers)
+	row.Endpoint = base.Endpoint.Merge(row.Endpoint)
+	row.AuthSpec = base.AuthSpec.Merge(row.AuthSpec)
+	row.ModelNaming = base.ModelNaming.Merge(row.ModelNaming)
+	row.AgentBindings = mergeBindings(base.AgentBindings, row.AgentBindings)
+	if len(row.Pools) == 0 {
+		row.Pools = slices.Clone(base.Pools)
+	}
+	row = syncProviderFields(row)
+	return row
+}
+
+func mergeBindings(
+	base, over map[route.AgentID]route.AgentBindingSpec,
+) map[route.AgentID]route.AgentBindingSpec {
+	if len(base) == 0 && len(over) == 0 {
+		return nil
+	}
+	out := cloneBindings(base)
+	if out == nil {
+		out = make(map[route.AgentID]route.AgentBindingSpec, len(over))
+	}
+	for id, b := range over {
+		if prev, ok := out[id]; ok {
+			out[id] = prev.Merge(b)
+		} else {
+			out[id] = b.Clone()
+		}
+	}
+	return out
 }
 
 // mergeKeys keeps default keys an overlay row omits (an import predates wire_paths); a disabled profile removes one.
@@ -51,6 +84,9 @@ func inherit(spec ProviderSpec) ProviderSpec {
 		if profile.Billing == "" {
 			profile.Billing = spec.Billing
 		}
+		profile.Endpoint = spec.Endpoint.Merge(profile.Endpoint)
+		profile.AuthSpec = spec.AuthSpec.Merge(profile.AuthSpec)
+		profile = syncProfileFields(profile)
 		spec.Profiles[id] = profile
 	}
 	return spec
@@ -89,6 +125,7 @@ func changedFields(base, over ProviderSpec) []string {
 		}
 	}
 	add("name", base.Name, over.Name)
+	add("pools", base.Pools, over.Pools)
 	add("wire", base.Wire, over.Wire)
 	add("surface", base.Surface, over.Surface)
 	add("base_url", base.BaseURL, over.BaseURL)
@@ -98,6 +135,9 @@ func changedFields(base, over ProviderSpec) []string {
 	add("headers", base.Headers, over.Headers)
 	add("env_key", base.EnvKey, over.EnvKey)
 	add("billing", base.Billing, over.Billing)
+	add("endpoint", endpointExtra(base.Endpoint), endpointExtra(over.Endpoint))
+	add("model_naming", base.ModelNaming, over.ModelNaming)
+	add("agents", base.AgentBindings, over.AgentBindings)
 	add("models", base.Models, over.Models)
 	add("disabled", base.Disabled, over.Disabled)
 	add("last_resort", base.LastResort, over.LastResort)
@@ -109,6 +149,13 @@ func changedFields(base, over ProviderSpec) []string {
 		}
 	}
 	return fields
+}
+
+// endpointExtra strips BaseURL and HeadersAdd (already tracked as base_url and headers) to avoid duplicate drift keys.
+func endpointExtra(e route.EndpointSpec) route.EndpointSpec {
+	e.BaseURL = ""
+	e.HeadersAdd = nil
+	return e
 }
 
 // sameValue treats nil and empty slices or maps as equal, as their JSON forms are.
