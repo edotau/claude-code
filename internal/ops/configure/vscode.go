@@ -2,10 +2,12 @@ package configure
 
 import (
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	dbx "github.com/edotau/claude-code/internal/ops/databricks"
+	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 )
 
@@ -32,7 +34,31 @@ type vscodeModelRecord struct {
 	Vision          bool   `json:"vision"`
 }
 
-func BuildVSCodeProfileModels(served []reach.ServedModel, cat *models.Catalog) []vscodeModelRecord {
+// VSCodeModels is the picker listing, one entry per tab; loginStatePath names the file of observed model holds.
+func VSCodeModels(
+	checks []dbx.ProfileCheck, cat *models.Catalog, loginStatePath, proxyAddr string, now time.Time,
+) VSCodeModelsResponse {
+	// A missing or unreadable state file hides nothing: the listing stays what the workspace serves.
+	logins, _ := inventory.NewStateStore(loginStatePath).Load()
+	tabs := VSCodeTabChecks(checks, cat)
+	out := VSCodeModelsResponse{Profiles: make([]VSCodeProfileModels, 0, len(tabs))}
+	for _, ch := range tabs {
+		prof := string(ch.Profile)
+		out.Profiles = append(out.Profiles, VSCodeProfileModels{
+			Account: ch.Account,
+			Profile: prof,
+			Host:    ch.Host,
+			Base:    "http://" + proxyAddr + "/p/" + prof,
+			Models:  BuildVSCodeProfileModels(ch.Models, cat, logins[ch.Login], now),
+		})
+	}
+	return out
+}
+
+// BuildVSCodeProfileModels lists one profile's picker rows; a model st holds as deprecated at now is left out.
+func BuildVSCodeProfileModels(
+	served []reach.ServedModel, cat *models.Catalog, st reach.LoginState, now time.Time,
+) []vscodeModelRecord {
 	var rows []vscodeModelRecord
 	for _, m := range served {
 		if !m.Ready || !m.Chat() { // a non-chat endpoint cannot answer a picker request
@@ -44,6 +70,9 @@ func BuildVSCodeProfileModels(served []reach.ServedModel, cat *models.Catalog) [
 		}
 		id := string(m.ID)
 		plain := strings.TrimPrefix(id, "databricks-")
+		if inventory.IsModelDeprecated(st, route.ModelID(plain), now) {
+			continue
+		}
 		rec := vscodeModelRecord{
 			ModelID: id, Name: id, Wire: string(m.Wire), Path: wirePath, ToolCalling: true,
 			Vision: isVisionFamily(m.Family),
@@ -87,7 +116,7 @@ func VSCodeTabChecks(checks []dbx.ProfileCheck, cat *models.Catalog) []dbx.Profi
 	out := make([]dbx.ProfileCheck, 0, len(checks))
 	at := map[string]int{}
 	for _, ch := range checks {
-		if len(BuildVSCodeProfileModels(ch.Models, cat)) == 0 {
+		if len(BuildVSCodeProfileModels(ch.Models, cat, reach.LoginState{}, time.Time{})) == 0 {
 			continue
 		}
 		host := strings.TrimRight(strings.ToLower(ch.Host), "/")

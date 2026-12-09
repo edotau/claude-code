@@ -124,7 +124,9 @@ separate fields of one row and the later of the two decides; a success clears on
 is clamped to 24 h. The walker checks holds again
 before each hop and records a held hop as skipped without sending it. When it sends nothing, or the planner admits no
 hop, it answers 503 with `Retry-After` set to the soonest hold end. A `login-state.json` `error` health mark expires
-after `reach.CondemnHold` (10 min). `unserved` model marks there last 24 h.
+after `reach.CondemnHold` (10 min). `unserved` model marks there last 24 h; a `deprecated` one (the provider's own
+answer for that model on that login) lasts 30 days, and `claude-code configure vscode --models` leaves a model so
+marked out of that profile's picker list (`inventory.IsModelDeprecated`).
 
 A Databricks listing row keeps its `task` (`reach.ServedModel.Task`, for example `llm/v1/chat`). A row whose task
 is known and is not a chat task is left out of an agent's model list, is skipped by the planner as `unserved` with

@@ -31,7 +31,7 @@ const (
 const (
 	ReasonTPM            = "tpm"
 	ReasonGatewayOnly    = "gateway_only"
-	ReasonDeprecated     = "deprecated"
+	ReasonDeprecated     = inventory.ReasonDeprecated
 	ReasonShouldNotRetry = "should_not_retry"
 	ReasonTransport      = "transport"
 	ReasonInvalidToken   = "invalid_token"

@@ -127,6 +127,12 @@ func IsModelHealthy(st reach.LoginState, model route.ModelID, now time.Time) (bo
 	return checkHold("model "+string(model), row, now)
 }
 
+// IsModelDeprecated reports a live model hold the provider gave as deprecated; listings leave such a model out.
+func IsModelDeprecated(st reach.LoginState, model route.ModelID, now time.Time) bool {
+	row, ok := st.Models[model]
+	return ok && !row.Healthy && row.Reason == ReasonDeprecated && now.Before(row.CooldownUntil)
+}
+
 // IsRouteHealthy checks the login-wide model hold first, then the agent-specific route hold.
 func IsRouteHealthy(st reach.LoginState, rid route.RouteID, model route.ModelID, now time.Time) (bool, string) {
 	if ok, why := IsModelHealthy(st, model, now); !ok {

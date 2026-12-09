@@ -678,20 +678,9 @@ func runConfigureVSCodeModels(ctx context.Context, streams verb.IO) int {
 	if err != nil {
 		return verb.FailRuntime(streams, "configure vscode --models", err)
 	}
-	addr := resolveVSCodeProxyAddr(ctx)
 	cat, _ := gateway.LoadModelCatalog(env.Store)
-	out := configure.VSCodeModelsResponse{Profiles: make([]configure.VSCodeProfileModels, 0, len(report.Checks))}
-	for _, ch := range configure.VSCodeTabChecks(report.Checks, cat) {
-		rows := configure.BuildVSCodeProfileModels(ch.Models, cat)
-		prof := string(ch.Profile)
-		out.Profiles = append(out.Profiles, configure.VSCodeProfileModels{
-			Account: ch.Account,
-			Profile: prof,
-			Host:    ch.Host,
-			Base:    "http://" + addr + "/p/" + prof,
-			Models:  rows,
-		})
-	}
+	holds := filepath.Join(paths.StateDir(), "providers", "login-state.json")
+	out := configure.VSCodeModels(report.Checks, cat, holds, resolveVSCodeProxyAddr(ctx), time.Now().UTC())
 	return verb.WriteJSONExit(streams, out)
 }
 

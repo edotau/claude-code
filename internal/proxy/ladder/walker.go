@@ -22,6 +22,7 @@ const (
 	defaultMaxTries = 8
 	maxBufferedBody = 64 << 20
 	unservedHold    = 24 * time.Hour
+	deprecatedHold  = 30 * 24 * time.Hour // listings hide a deprecated model, so no call would renew a shorter mark
 	reasonRefused   = "refused"
 	reasonCooldown  = "cooldown"
 )
@@ -443,7 +444,11 @@ func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) {
 		return
 	}
 	if ce.Kind == upstream.ErrUnserved {
-		w.report(w.cfg.State.MarkModelCooldown(t.Login, t.Model, ce.StatusCode, ce.Reason, now.Add(unservedHold)))
+		hold := unservedHold
+		if ce.Reason == upstream.ReasonDeprecated {
+			hold = deprecatedHold
+		}
+		w.report(w.cfg.State.MarkModelCooldown(t.Login, t.Model, ce.StatusCode, ce.Reason, now.Add(hold)))
 	}
 }
 

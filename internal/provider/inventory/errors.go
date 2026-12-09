@@ -22,6 +22,9 @@ const (
 	ErrUpstream = status.ErrTransient
 )
 
+// ReasonDeprecated labels the model mark of a login whose provider answered that the model is deprecated.
+const ReasonDeprecated = "deprecated"
+
 // maxRetryAfter caps a provider-supplied Retry-After so a bogus header cannot hold a route for days.
 const maxRetryAfter = 24 * time.Hour
 
