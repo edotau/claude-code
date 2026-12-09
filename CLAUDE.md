@@ -8,7 +8,7 @@ feature lands with its own edit-passed prompts. Architecture and the approved 14
 
 ## What this repo is
 
-Ground-up rebuild of `claude-code`: three Go binaries (`cmd/claude-code`, `cmd/harness-hook` <= 27 MiB, `cmd/rtkwrap`
+Ground-up rebuild of `claude-code`: three Go binaries (`cmd/claude-code`, `cmd/hookd` <= 27 MiB, `cmd/rtkwrap`
 < 5 ms) across 14 strict downward layers (`0 platform` .. `13 cmd`), plus the prompts (`agents/`, `rules/`, `skills/`,
 `commands/`), TypeScript extensions (`mods/`), container assets (`container/`), and shared `memory/` bank.
 

@@ -264,7 +264,7 @@ reach = "next-lower"
 [[layer]]
 name  = "main-slim"
 rank  = 13
-dirs  = ["cmd/harness-hook/**", "cmd/rtkwrap/**"]
+dirs  = ["cmd/hookd/**", "cmd/rtkwrap/**"]
 about = "slim standalone binaries (.hookd <= 27 MiB, .rtkwrap < 5 ms) that never link cli or vendor SDKs"
 reach = "any-lower"
 

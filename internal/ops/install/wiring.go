@@ -42,7 +42,7 @@ func (w hookWiring) report() string { return strings.Join(w.findings(), "; ") }
 func hookCatalog(ctx context.Context, o Options) (event.HookCatalog, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, o.installedPath("harness-hook"), "--events").Output()
+	out, err := exec.CommandContext(ctx, o.installedPath("hookd"), "--events").Output()
 	cat := event.HookCatalog{Schema: event.HookCatalogSchema}
 	for _, name := range strings.Fields(string(out)) {
 		cat.Events = append(cat.Events, event.CatalogEvent{Event: event.HookEvent(name)})
@@ -80,7 +80,7 @@ func reconcileHooks(ctx context.Context, o Options, s *Step, apply bool) {
 	if err != nil || !ok {
 		return
 	}
-	hook := o.installedPath("harness-hook")
+	hook := o.installedPath("hookd")
 	before := wiringOf(cat, raw, filepath.Base(hook))
 	if before.clean() {
 		return

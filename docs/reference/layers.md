@@ -25,7 +25,7 @@ imports a package at rank $> R$.
 | `11` | `ops` | `internal/ops/**` | `isolated` | `any-lower` | `any` | `doctor`, `setup`, `configure`, `install`, usage reports, statusline, editor sync, remote devices |
 | `12` | `cli` | `internal/cli/**` | `isolated` | `any-lower` | `any` | Top-level verb dispatch, flag parsing, and text/JSON formatting |
 | `13` | `main` | `cmd/claude-code/**` | `isolated` | `next-lower` | `any` | Full CLI `func main` only; imports `internal/cli` (`rank 12`) and nothing below |
-| `13` | `main-slim` | `cmd/harness-hook/**`, `cmd/rtkwrap/**` | `isolated` | `any-lower` | `any` | Slim standalone binaries (`.hookd <= 27 MiB`, `.rtkwrap < 5 ms`) that never link `cli` or vendor SDKs |
+| `13` | `main-slim` | `cmd/hookd/**`, `cmd/rtkwrap/**` | `isolated` | `any-lower` | `any` | Slim standalone binaries (`.hookd <= 27 MiB`, `.rtkwrap < 5 ms`) that never link `cli` or vendor SDKs |
 
 ## 2. Rule Semantics (`layers.toml`)
 
@@ -249,15 +249,15 @@ layers.toml (lowest rank first; [x] = holds code)
 │   └── [x] cmd/claude-code/**
 │       └── [x] cmd/claude-code/
 └── main-slim  rank 13  slim standalone binaries (.hookd <= 27 MiB, .rtkwrap < 5 ms) that never link cli or vendor SDKs
-    ├── [x] cmd/harness-hook/**
-    │   └── [x] cmd/harness-hook/
+    ├── [x] cmd/hookd/**
+    │   └── [x] cmd/hookd/
     └── [x] cmd/rtkwrap/**
         └── [x] cmd/rtkwrap/
 ```
 
 ```mermaid
 flowchart TB
-  L_main_slim["13 main-slim ✔<br/>cmd/harness-hook · cmd/rtkwrap"]
+  L_main_slim["13 main-slim ✔<br/>cmd/hookd · cmd/rtkwrap"]
   L_main["13 main ✔<br/>cmd/claude-code"]
   L_cli["12 cli ✔<br/>internal/cli · internal/verb · internal/tui · internal/gateway · internal/agents"]
   L_ops["11 ops ✔<br/>internal/ops"]

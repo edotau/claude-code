@@ -136,7 +136,7 @@
               "not_for": "Isolated leaf helpers, single-command flags, or standalone docs.",
               "examples": [
                 "Change vault DB schema migration logic",
-                "Modify shared hook dispatcher in cmd/harness-hook"
+                "Modify shared hook dispatcher in cmd/hookd"
               ]
             },
             "false": {
@@ -225,7 +225,7 @@
               "what": "Candidate skill or rule defines conventions, commands, or invariants needed to complete `prompt` accurately.",
               "not_for": "Incidental word matches where the candidate governs a different subsystem or task.",
               "examples": [
-                "rules/hooks.md for editing cmd/harness-hook or internal/hooks",
+                "rules/hooks.md for editing cmd/hookd or internal/hooks",
                 "skills/evaluate-code/SKILL.md for running a diff review"
               ]
             },

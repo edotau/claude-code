@@ -1,14 +1,14 @@
 ---
 scope: harness
 paths:
-  - "cmd/harness-hook/**"
+  - "cmd/hookd/**"
   - "internal/hooks/**"
   - "internal/core/event/**"
 ---
 
 # Hooks (`.hookd`)
 
-One hook binary, `.hookd` (`cmd/harness-hook`), runs every hook module for one agent hook event. Design:
+One hook binary, `.hookd` (`cmd/hookd`), runs every hook module for one agent hook event. Design:
 `plans/claude-code/archive/2026-12-04-schema-memory-hooks.md`.
 
 ## Contract
@@ -65,7 +65,7 @@ whose config directory exists. Each entry sets `HARNESS_HOOK_AGENT=<agent>`, whi
 
 ## Modules and events
 
-Run order is registration order in `cmd/harness-hook/wire.go`; a module runs only for the events it declares.
+Run order is registration order in `cmd/hookd/wire.go`; a module runs only for the events it declares.
 
 | # | Module | Events | Effect |
 | --- | --- | --- | --- |
@@ -137,13 +137,13 @@ per path, named by a hash of the path (`{"schema":1,"path":...}`, written whole,
    Read the payload through `event.HookInput`'s typed fields (`Error`, `PermissionMode`, `AgentID`,
    `AgentTranscriptPath`, `LastAssistantMessage`, `Trigger`, the tool fields); a field a module needs is added to
    `HookInput` and its decoder, never parsed from `Raw` inside the module (`rules/principles.md` → Schemas first).
-3. Register it explicitly in `defaultHandlers` in `cmd/harness-hook/wire.go` at the position it must run; no
+3. Register it explicitly in `defaultHandlers` in `cmd/hookd/wire.go` at the position it must run; no
    blank-import registration.
 4. Report problems as context or `systemMessage`; never add a deny, ask, block or wait (`rules/principles.md`).
 5. Verify with `go build ./...`, `go vet ./...`, `.hookd --events` and a live run:
 
 ```bash
-go build -o bin/.hookd ./cmd/harness-hook
+go build -o bin/.hookd ./cmd/hookd
 bin/.hookd --events
 printf '%s' '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}' \
   | bin/.hookd PreToolUse

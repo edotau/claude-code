@@ -161,7 +161,7 @@
       "scope": "harness",
       "priority": 90,
       "paths": [
-        "cmd/harness-hook/**",
+        "cmd/hookd/**",
         "internal/hooks/**",
         "internal/core/event/**"
       ]

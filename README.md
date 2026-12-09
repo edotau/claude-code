@@ -94,7 +94,7 @@ harness, prompt assets, editor extensions, themes, and container tooling alongsi
 
 | Path | Tracked | Holds |
 | --- | --- | --- |
-| `cmd/` | Yes | Entry points for the 3 binaries: `claude-code`, `harness-hook` (`.hookd`), and `rtkwrap` (`.rtkwrap`) |
+| `cmd/` | Yes | Entry points for the 3 binaries: `claude-code`, `hookd` (`.hookd`), and `rtkwrap` (`.rtkwrap`) |
 | `internal/` | Yes | All Go packages across 14 strict downward layers (`platform` at rank 0 through `cli` at rank 12) |
 | `agents/` | Yes | Thin cross-agent subagent wrappers (`claude`, `codex`, `copilot`, `gemini`, `opencode`) |
 | `rules/` | Yes | Harness standards and guidance indexed by [rules/manifest.json](rules/manifest.json) |

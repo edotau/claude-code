@@ -80,7 +80,7 @@ func backupFile(o Options, path, name string) (string, error) {
 
 // generateSeed asks the installed hook binary for its events; without it the seed carries the status line only.
 func generateSeed(ctx context.Context, o Options, s *Step) ([]byte, error) {
-	hook, harness := o.installedPath("harness-hook"), o.installedPath("claude-code")
+	hook, harness := o.installedPath("hookd"), o.installedPath("claude-code")
 	home, _ := os.UserHomeDir()
 	var events []string
 	if info, err := os.Stat(hook); err != nil || info.IsDir() {

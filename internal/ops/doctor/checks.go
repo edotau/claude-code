@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	// hookBinaryLimit is the harness-hook size budget (27 MiB).
+	// hookBinaryLimit is the hookd size budget (27 MiB).
 	hookBinaryLimit = 27 << 20
 	// doctorSSHTimeout is the ssh connect timeout of the tailnet probe; a probe is bounded by twice this.
 	doctorSSHTimeout = 2 * time.Second

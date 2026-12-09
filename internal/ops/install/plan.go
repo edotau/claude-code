@@ -85,7 +85,7 @@ func (o Options) binaries() []Binary {
 		return o.Binaries
 	}
 	// The hook and wrapper install as dot files so they stay out of shell completion beside claude-code.
-	return []Binary{{"claude-code", "claude-code"}, {"harness-hook", ".hookd"}, {"rtkwrap", ".rtkwrap"}}
+	return []Binary{{"claude-code", "claude-code"}, {"hookd", ".hookd"}, {"rtkwrap", ".rtkwrap"}}
 }
 
 // installedPath is where the binary built from cmd/<cmd> is installed.

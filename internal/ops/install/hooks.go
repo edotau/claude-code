@@ -140,7 +140,7 @@ func syncAgentHooks(ctx context.Context, o Options, s *Step) error {
 
 // agentHookFile is the bytes the agent's hook file should hold, given the bytes it holds now.
 func agentHookFile(ctx context.Context, o Options, h AgentHooks, have []byte) ([]byte, error) {
-	hook := o.installedPath("harness-hook")
+	hook := o.installedPath("hookd")
 	if h.Agent == route.AgentOpencode {
 		quoted, err := json.Marshal(hook)
 		if err != nil {

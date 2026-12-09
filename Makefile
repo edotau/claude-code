@@ -105,7 +105,7 @@ compile:  ## Build the bin/ binaries; no install
 	trap 'rm -f "$(BIN)$$tmp" "$(HOOK_BIN)$$tmp" "$(RTKWRAP_BIN)$$tmp"' EXIT; \
 	ldflags="-s -w"; pids=(); \
 	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(BIN)$$tmp" ./cmd/claude-code & pids+=($$!); \
-	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(HOOK_BIN)$$tmp" ./cmd/harness-hook & pids+=($$!); \
+	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(HOOK_BIN)$$tmp" ./cmd/hookd & pids+=($$!); \
 	$(GO) build -trimpath -ldflags="$$ldflags" -o "$(RTKWRAP_BIN)$$tmp" ./cmd/rtkwrap & pids+=($$!); \
 	rc=0; for pid in "$${pids[@]}"; do wait "$$pid" || rc=$$?; done; [ "$$rc" = 0 ] || exit "$$rc"; \
 	size=$$(wc -c < "$(HOOK_BIN)$$tmp" | tr -d ' '); \

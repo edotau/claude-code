@@ -43,7 +43,7 @@ const modulePath = "github.com/edotau/claude-code"
 // The hook starts once per event: net/http alone added 3 MB and about 1 ms to every start, so it stays out.
 func TestHookBinaryLinksNoHTTP(t *testing.T) {
 	seen := map[string]string{}
-	importers(t, filepath.Join("..", ".."), modulePath+"/cmd/harness-hook", seen)
+	importers(t, filepath.Join("..", ".."), modulePath+"/cmd/hookd", seen)
 	if _, ok := seen[modulePath+"/internal/hooks/remember"]; !ok {
 		t.Fatal("the walk did not reach the hook modules")
 	}
