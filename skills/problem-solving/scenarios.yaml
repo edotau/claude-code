@@ -6,10 +6,10 @@ scenarios:
     description: Diagnose mode runs recall and impact while skipping solve, check, and review
     eval_type: replay
     input:
-      task: "review loop"
+      task: "review runner"
       mode: diagnose
       targets:
-        - internal/flow/review/loop/runner.go
+        - internal/flow/review/runner.go
     assertions:
       - type: field
         path: impact.hits

@@ -20,8 +20,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/flow/lane/gitx"
 	"github.com/edotau/claude-code/internal/flow/lane/manager"
+	"github.com/edotau/claude-code/internal/flow/review"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
-	"github.com/edotau/claude-code/internal/flow/review/loop"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -29,22 +29,24 @@ import (
 const (
 	defaultReviewFixLane  = "review-fixes"
 	defaultReviewFixLevel = "MEDIUM"
-	maxReviewFixRounds    = loop.DefaultLoopIterations
+	maxReviewFixRounds    = review.DefaultLoopIterations
 )
 
 type reviewFixArgs struct {
-	repo        string
-	base        string
-	head        string
-	lane        string
-	pool        string
-	level       string
-	maxFindings int
-	maxIter     int
-	syncRun     bool
-	dryRun      bool
-	loopWorker  bool
-	format      string
+	repo         string
+	base         string
+	head         string
+	lane         string
+	pool         string
+	level        string
+	maxFindings  int
+	maxIter      int
+	syncRun      bool
+	dryRun       bool
+	loopWorker   bool
+	checkOverlap bool
+	nextFilesCSV string
+	format       string
 }
 
 type reviewFixReport struct {
@@ -62,22 +64,27 @@ type reviewFixReport struct {
 	StateFile        string              `json:"state_file,omitempty"`
 	DryRun           bool                `json:"dry_run,omitempty"`
 	LoopCompleted    bool                `json:"loop_completed,omitempty"`
+	CheckOverlap     bool                `json:"check_overlap,omitempty"`
+	OverlappingFiles []string            `json:"overlapping_files,omitempty"`
+	PromotedInline   []subagents.Finding `json:"promoted_inline,omitempty"`
 	Actionable       []subagents.Finding `json:"actionable"`
 	DeferredTechdebt []subagents.Finding `json:"deferred_techdebt"`
 	Note             string              `json:"note,omitempty"`
 }
 
 type reviewAsyncLoopIn struct {
-	Repo          string `json:"repo"`
-	PatchID       string `json:"patch_id"`
-	Base          string `json:"base"`
-	Head          string `json:"head"`
-	Lane          string `json:"lane"`
-	Pool          string `json:"pool"`
-	Level         string `json:"level"`
-	MaxFindings   int    `json:"max_findings"`
-	MaxIterations int    `json:"max_iterations"`
-	DryRun        bool   `json:"dry_run"`
+	Repo          string     `json:"repo"`
+	PatchID       string     `json:"patch_id"`
+	Base          string     `json:"base"`
+	Head          string     `json:"head"`
+	Lane          string     `json:"lane"`
+	Pool          string     `json:"pool"`
+	Level         string     `json:"level"`
+	MaxFindings   int        `json:"max_findings"`
+	MaxIterations int        `json:"max_iterations"`
+	DryRun        bool       `json:"dry_run"`
+	CheckOverlap  bool       `json:"check_overlap"`
+	NextFiles     stringList `json:"next_files"`
 }
 
 type reviewAsyncLoopOut struct {
@@ -88,12 +95,13 @@ type reviewAsyncLoopOut struct {
 	PID           int    `json:"pid"`
 	StateFile     string `json:"state_file"`
 	AsyncCount    int    `json:"async_count"`
+	PromotedCount int    `json:"promoted_count,omitempty"`
 	LoopCompleted bool   `json:"loop_completed"`
 }
 
 func runReviewFix(ctx context.Context, args []string, streams verb.IO) int {
 	a := reviewFixArgs{
-		lane: defaultReviewFixLane, level: defaultReviewFixLevel, maxFindings: loop.DefaultMaxFindings,
+		lane: defaultReviewFixLane, level: defaultReviewFixLevel, maxFindings: review.DefaultMaxFindings,
 		maxIter: maxReviewFixRounds, head: "HEAD", format: "text",
 	}
 	fs := flag.NewFlagSet("review fix", flag.ContinueOnError)
@@ -104,10 +112,12 @@ func runReviewFix(ctx context.Context, args []string, streams verb.IO) int {
 	fs.StringVar(&a.lane, "lane", defaultReviewFixLane, "single worktree lane reused across review fix rounds")
 	fs.StringVar(&a.pool, "pool", "", "routing pool for the fix worker dispatch")
 	fs.StringVar(&a.level, "level", defaultReviewFixLevel, "minimum severity to fix (CRITICAL|HIGH+|MEDIUM|LOW|all)")
-	fs.IntVar(&a.maxFindings, "max-findings", loop.DefaultMaxFindings, "cap on findings queued per sweep (0 = uncapped)")
+	fs.IntVar(&a.maxFindings, "max-findings", review.DefaultMaxFindings, "cap on findings queued per sweep (0 = uncapped)")
 	fs.IntVar(&a.maxIter, "max-iter", maxReviewFixRounds, "maximum async loop iterations (1..5, default 3)")
 	fs.BoolVar(&a.syncRun, "sync", false, "run the fix loop synchronously instead of detached in the background")
 	fs.BoolVar(&a.dryRun, "dry-run", false, "prepare/reuse the single review-fix lane without spawning a worker")
+	fs.BoolVar(&a.checkOverlap, "check-overlap", false, "promote overlapping --next-files findings inline via codegraph (default false)")
+	fs.StringVar(&a.nextFilesCSV, "next-files", "", "comma-separated next-task paths checked when --check-overlap is true")
 	fs.BoolVar(&a.loopWorker, "loop-worker", false, "internal detached LoopOrchestrator worker mode")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "[<patch-id>]"))
@@ -133,10 +143,12 @@ func runReviewAsyncLoopBuiltin(ctx context.Context, in reviewAsyncLoopIn) (revie
 	a := reviewFixArgs{
 		repo: in.Repo, base: in.Base, head: cmp.Or(in.Head, "HEAD"),
 		lane: cmp.Or(in.Lane, defaultReviewFixLane), pool: in.Pool,
-		level:       cmp.Or(strings.TrimSpace(in.Level), defaultReviewFixLevel),
-		maxFindings: cmp.Or(in.MaxFindings, loop.DefaultMaxFindings),
-		maxIter:     loop.ClampLoopIterations(in.MaxIterations),
-		dryRun:      in.DryRun,
+		level:        cmp.Or(strings.TrimSpace(in.Level), defaultReviewFixLevel),
+		maxFindings:  cmp.Or(in.MaxFindings, review.DefaultMaxFindings),
+		maxIter:      review.ClampLoopIterations(in.MaxIterations),
+		dryRun:       in.DryRun,
+		checkOverlap: in.CheckOverlap,
+		nextFilesCSV: strings.Join(in.NextFiles, ","),
 	}
 	rep, err := dispatchReviewFix(ctx, a, strings.TrimSpace(in.PatchID))
 	if err != nil {
@@ -144,16 +156,17 @@ func runReviewAsyncLoopBuiltin(ctx context.Context, in reviewAsyncLoopIn) (revie
 	}
 	return reviewAsyncLoopOut{
 		Started: rep.Started, Lane: rep.Lane, WorktreeDir: rep.WorktreeDir, Reused: rep.Reused,
-		PID: rep.PID, StateFile: rep.StateFile, AsyncCount: len(rep.Actionable), LoopCompleted: rep.LoopCompleted,
+		PID: rep.PID, StateFile: rep.StateFile, AsyncCount: len(rep.Actionable),
+		PromotedCount: len(rep.PromotedInline), LoopCompleted: rep.LoopCompleted,
 	}, nil
 }
 
-func autoDispatchAsyncReviewFix(ctx context.Context, a reviewLoopArgs, review subagents.Review, streams verb.IO) int {
+func autoDispatchAsyncReviewFix(ctx context.Context, a reviewLoopArgs, rev subagents.Review, streams verb.IO) int {
 	fixArgs := reviewFixArgs{
-		repo: cmp.Or(review.Repo, a.cfg.Repo), base: cmp.Or(review.Base, a.cfg.Base),
-		head: cmp.Or(review.Head, a.cfg.Head), lane: cmp.Or(a.fixLane, defaultReviewFixLane),
-		pool: a.pool, level: defaultReviewFixLevel, maxFindings: cmp.Or(a.cfg.MaxFindings, loop.DefaultMaxFindings),
-		maxIter: maxReviewFixRounds,
+		repo: cmp.Or(rev.Repo, a.cfg.Repo), base: cmp.Or(rev.Base, a.cfg.Base),
+		head: cmp.Or(rev.Head, a.cfg.Head), lane: cmp.Or(a.fixLane, defaultReviewFixLane),
+		pool: a.pool, level: defaultReviewFixLevel, maxFindings: cmp.Or(a.cfg.MaxFindings, review.DefaultMaxFindings),
+		maxIter: maxReviewFixRounds, checkOverlap: a.checkOverlap, nextFilesCSV: a.nextFilesCSV,
 	}
 	rep, err := dispatchReviewFix(ctx, fixArgs, "")
 	if err != nil {
@@ -168,9 +181,9 @@ func dispatchReviewFix(ctx context.Context, a reviewFixArgs, patchID string) (re
 		return reviewFixReport{}, err
 	}
 	a.repo = repo
-	a.maxIter = loop.ClampLoopIterations(a.maxIter)
+	a.maxIter = review.ClampLoopIterations(a.maxIter)
 	a.level = cmp.Or(strings.TrimSpace(a.level), defaultReviewFixLevel)
-	bar, err := loop.ParseSeverityBar("", a.level)
+	bar, err := review.ParseSeverityBar("", a.level)
 	if err != nil {
 		return reviewFixReport{}, err
 	}
@@ -193,31 +206,52 @@ func dispatchReviewFix(ctx context.Context, a reviewFixArgs, patchID string) (re
 		rep.Note = "no actionable findings; remaining non-blocking items go to memory/techdebt/"
 		return rep, nil
 	}
-	return startOrRunFixLoop(ctx, a, bar, ledger, rep)
+	var split review.OverlapSplit
+	rep, split = applyFixOverlapGate(ctx, a, bar, actionable, rep)
+	return startOrRunFixLoop(ctx, a, bar, ledger, rep, split)
 }
 
-func resolveFixLedger(ctx context.Context, a reviewFixArgs, patchID string) (string, loop.Ledger, error) {
+func applyFixOverlapGate(
+	ctx context.Context, a reviewFixArgs, bar status.Severity, actionable []subagents.Finding, rep reviewFixReport,
+) (reviewFixReport, review.OverlapSplit) {
+	nextFiles := verb.SplitCSV(a.nextFilesCSV)
+	if !a.checkOverlap || len(nextFiles) == 0 {
+		return rep, review.OverlapSplit{}
+	}
+	split := review.SplitFindingsWithOverlap(ctx, review.OverlapInput{
+		Enabled: true, Repo: a.repo, Findings: actionable, Bar: bar, NextFiles: nextFiles, Querier: defaultGraphBackend(),
+	})
+	rep.CheckOverlap = true
+	rep.OverlappingFiles = verb.NonNilSlice(split.OverlappingFiles)
+	rep.PromotedInline = verb.NonNilSlice(split.Promoted)
+	if len(split.Promoted) > 0 {
+		rep.Actionable = verb.NonNilSlice(split.Async)
+	}
+	return rep, split
+}
+
+func resolveFixLedger(ctx context.Context, a reviewFixArgs, patchID string) (string, review.Ledger, error) {
 	if patchID == "" {
-		cfg, _, err := loop.ResolveDefaults(ctx, a.repo, loop.Config{Base: a.base, Head: a.head})
+		cfg, _, err := review.ResolveDefaults(ctx, a.repo, review.Config{Base: a.base, Head: a.head})
 		if err != nil {
-			return "", loop.Ledger{}, err
+			return "", review.Ledger{}, err
 		}
 		if patchID, err = diff.PatchID(ctx, a.repo, cfg.Base, cfg.Head); err != nil {
-			return "", loop.Ledger{}, err
+			return "", review.Ledger{}, err
 		}
 	}
-	ledger, ok, err := loop.ReadLedger(paths.StateDir(), patchID)
+	ledger, ok, err := review.ReadLedger(paths.StateDir(), patchID)
 	if err != nil {
-		return "", loop.Ledger{}, err
+		return "", review.Ledger{}, err
 	}
 	if !ok {
-		return "", loop.Ledger{}, fmt.Errorf("review ledger not found for patch %s", patchID)
+		return "", review.Ledger{}, fmt.Errorf("review ledger not found for patch %s", patchID)
 	}
 	return patchID, ledger, nil
 }
 
 func startOrRunFixLoop(
-	ctx context.Context, a reviewFixArgs, bar status.Severity, ledger loop.Ledger, rep reviewFixReport,
+	ctx context.Context, a reviewFixArgs, bar status.Severity, ledger review.Ledger, rep reviewFixReport, split review.OverlapSplit,
 ) (reviewFixReport, error) {
 	laneSlug := cmp.Or(strings.TrimSpace(a.lane), defaultReviewFixLane)
 	lane, reused, err := manager.Ensure(ctx, manager.CreateOpts{
@@ -228,13 +262,18 @@ func startOrRunFixLoop(
 	}
 	rep.Lane, rep.WorktreeDir, rep.Reused = string(lane.Name), lane.Path, reused
 	stateDir := paths.StateDir()
-	rep.StateFile = loop.LoopStatePath(stateDir, rep.PatchID)
-	initial := loop.LoopState{
+	rep.StateFile = review.LoopStatePath(stateDir, rep.PatchID)
+	if !a.dryRun && !a.syncRun && len(split.Promoted) > 0 {
+		if rep, err = runPromotedOverlapPass(ctx, a, bar, ledger, rep, split); err != nil || len(rep.Actionable) == 0 {
+			return rep, err
+		}
+	}
+	initial := review.LoopState{
 		Schema: 1, PatchID: rep.PatchID, Repo: a.repo, Base: ledger.Base, Head: ledger.Head,
 		Lane: rep.Lane, WorktreeDir: rep.WorktreeDir, Level: a.level, MaxFindings: a.maxFindings,
 		MaxIterations: a.maxIter, Open: rep.Actionable, Deferred: rep.DeferredTechdebt, Status: "queued",
 	}
-	if err := loop.WriteLoopState(stateDir, initial); err != nil {
+	if err := review.WriteLoopState(stateDir, initial); err != nil {
 		return rep, err
 	}
 	if a.dryRun {
@@ -251,9 +290,28 @@ func startOrRunFixLoop(
 	return rep, nil
 }
 
+func runPromotedOverlapPass(
+	ctx context.Context, a reviewFixArgs, bar status.Severity, ledger review.Ledger, rep reviewFixReport, split review.OverlapSplit,
+) (reviewFixReport, error) {
+	inlineArgs := a
+	inlineArgs.syncRun, inlineArgs.maxIter = true, 1
+	inlineState := review.LoopState{
+		Schema: 1, PatchID: rep.PatchID, Repo: a.repo, Base: ledger.Base, Head: ledger.Head,
+		Lane: rep.Lane, WorktreeDir: rep.WorktreeDir, Level: a.level, MaxFindings: a.maxFindings,
+		MaxIterations: 1, Open: split.Blocking, Deferred: rep.DeferredTechdebt, Status: "queued",
+	}
+	after, err := executeLoopOrchestrator(ctx, inlineArgs, bar, inlineState, rep)
+	if err != nil {
+		return after, err
+	}
+	after.Actionable = verb.NonNilSlice(split.Async)
+	after.LoopCompleted = len(split.Async) == 0 && after.LoopCompleted
+	return after, nil
+}
+
 func runReviewLoopWorker(ctx context.Context, a reviewFixArgs, bar status.Severity, patchID string) (reviewFixReport, error) {
 	stateDir := paths.StateDir()
-	st, ok, err := loop.ReadLoopState(stateDir, patchID)
+	st, ok, err := review.ReadLoopState(stateDir, patchID)
 	if err != nil {
 		return reviewFixReport{}, err
 	}
@@ -269,7 +327,7 @@ func runReviewLoopWorker(ctx context.Context, a reviewFixArgs, bar status.Severi
 		if eErr != nil {
 			return reviewFixReport{}, eErr
 		}
-		st = loop.LoopState{
+		st = review.LoopState{
 			Schema: 1, PatchID: resolvedID, Repo: a.repo, Base: ledger.Base, Head: ledger.Head,
 			Lane: string(lane.Name), WorktreeDir: lane.Path, Level: a.level, MaxFindings: a.maxFindings,
 			MaxIterations: a.maxIter, Open: actionable, Deferred: deferred,
@@ -277,15 +335,15 @@ func runReviewLoopWorker(ctx context.Context, a reviewFixArgs, bar status.Severi
 	}
 	rep := reviewFixReport{
 		PatchID: st.PatchID, Level: a.level, MaxFindings: a.maxFindings, Lane: st.Lane, WorktreeDir: st.WorktreeDir,
-		MaxRounds: a.maxIter, StateFile: loop.LoopStatePath(stateDir, st.PatchID),
+		MaxRounds: a.maxIter, StateFile: review.LoopStatePath(stateDir, st.PatchID),
 	}
 	return executeLoopOrchestrator(ctx, a, bar, st, rep)
 }
 
 func executeLoopOrchestrator(
-	ctx context.Context, a reviewFixArgs, bar status.Severity, initial loop.LoopState, rep reviewFixReport,
+	ctx context.Context, a reviewFixArgs, bar status.Severity, initial review.LoopState, rep reviewFixReport,
 ) (reviewFixReport, error) {
-	orch := loop.NewLoopOrchestrator("review-fixer", a.maxIter, paths.StateDir(), makeLoopStepHandler(a.pool, bar, a.maxFindings))
+	orch := review.NewLoopOrchestrator("review-fixer", a.maxIter, paths.StateDir(), makeLoopStepHandler(a.pool, bar, a.maxFindings))
 	finalState, err := orch.Dispatch(ctx, initial)
 	if len(finalState.Deferred) > 0 {
 		_ = appendDeferredTechdebt(finalState.Repo, finalState)
@@ -297,8 +355,8 @@ func executeLoopOrchestrator(
 	return rep, err
 }
 
-func makeLoopStepHandler(pool string, bar status.Severity, maxFindings int) loop.LoopHandler {
-	return func(ctx context.Context, st loop.LoopState) (loop.LoopState, error) {
+func makeLoopStepHandler(pool string, bar status.Severity, maxFindings int) review.LoopHandler {
+	return func(ctx context.Context, st review.LoopState) (review.LoopState, error) {
 		lane, _, err := manager.Ensure(ctx, manager.CreateOpts{
 			Repo: st.Repo, Slug: ids.LaneName(cmp.Or(st.Lane, defaultReviewFixLane)), Role: subagents.LaneReview, Reuse: true,
 		})
@@ -325,7 +383,7 @@ func makeLoopStepHandler(pool string, bar status.Severity, maxFindings int) loop
 		if head, hErr := gitx.RevParse(ctx, st.WorktreeDir, "HEAD"); hErr == nil {
 			st.Head = head
 		}
-		if ledger, ok, lErr := loop.ReadLedger(paths.StateDir(), st.PatchID); lErr == nil && ok {
+		if ledger, ok, lErr := review.ReadLedger(paths.StateDir(), st.PatchID); lErr == nil && ok {
 			st.Open, _ = partitionFixFindings(ledger, bar, maxFindings, st.Iteration, st.MaxIterations)
 		}
 		st.LoopCompleted = len(st.Open) == 0
@@ -334,12 +392,12 @@ func makeLoopStepHandler(pool string, bar status.Severity, maxFindings int) loop
 }
 
 // pruneSupersededFindings defers non-blocking findings on files rewritten by main when static checks no longer fire.
-func pruneSupersededFindings(ctx context.Context, st loop.LoopState, conflicted []string) loop.LoopState {
+func pruneSupersededFindings(ctx context.Context, st review.LoopState, conflicted []string) review.LoopState {
 	staticSet := activeStaticFiles(ctx, st.WorktreeDir, conflicted)
 	var keep []subagents.Finding
 	for _, f := range st.Open {
 		rel := filepath.ToSlash(f.File)
-		if !slices.Contains(conflicted, rel) || loop.IsBlockingFinding(f) {
+		if !slices.Contains(conflicted, rel) || review.IsBlockingFinding(f) {
 			keep = append(keep, f)
 			continue
 		}
@@ -355,7 +413,7 @@ func pruneSupersededFindings(ctx context.Context, st loop.LoopState, conflicted 
 
 func activeStaticFiles(ctx context.Context, workdir string, files []string) map[string]bool {
 	out := map[string]bool{}
-	found, err := loop.SimplifyFindings(ctx, workdir, files)
+	found, err := review.SimplifyFindings(ctx, workdir, files)
 	if err != nil {
 		return out
 	}
@@ -370,7 +428,7 @@ func spawnDetachedLoopWorker(stateDir string, a reviewFixArgs, patchID, lane, wo
 	if err != nil {
 		return 0, fmt.Errorf("resolve executable: %w", err)
 	}
-	logPath := filepath.Join(stateDir, "reviews", patchID+"-loop.log")
+	logPath := filepath.Join(stateDir, "reviews", patchID+"-review.log")
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		return 0, err
 	}
@@ -400,7 +458,7 @@ func spawnDetachedLoopWorker(stateDir string, a reviewFixArgs, patchID, lane, wo
 }
 
 func partitionFixFindings(
-	ledger loop.Ledger, bar status.Severity, maxFindings, round, maxIter int,
+	ledger review.Ledger, bar status.Severity, maxFindings, round, maxIter int,
 ) (actionable, deferred []subagents.Finding) {
 	if len(ledger.Rounds) == 0 {
 		return nil, nil
@@ -413,13 +471,13 @@ func partitionFixFindings(
 	last := ledger.Rounds[len(ledger.Rounds)-1]
 	var open []subagents.Finding
 	for _, f := range last.Findings {
-		if !loop.IsOpenFinding(f) || settled[string(f.ID)] || settled[string(f.Key)] {
+		if !review.IsOpenFinding(f) || settled[string(f.ID)] || settled[string(f.Key)] {
 			continue
 		}
 		open = append(open, f)
 	}
-	for _, f := range loop.FilterFindingsForLevel(open, bar, maxFindings) {
-		if round >= maxIter && !loop.IsBlockingFinding(f) {
+	for _, f := range review.FilterFindingsForLevel(open, bar, maxFindings) {
+		if round >= maxIter && !review.IsBlockingFinding(f) {
 			deferred = append(deferred, f)
 			continue
 		}
@@ -428,7 +486,7 @@ func partitionFixFindings(
 	return actionable, deferred
 }
 
-func buildLoopStepPrompt(st loop.LoopState) string {
+func buildLoopStepPrompt(st review.LoopState) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Fix open review findings (%s) for patch %s (iteration %d/%d) inside the single reused worktree %s.\n",
 		cmp.Or(st.Level, defaultReviewFixLevel), st.PatchID, st.Iteration, st.MaxIterations, st.WorktreeDir)
@@ -466,7 +524,7 @@ func runSyncFixDispatch(ctx context.Context, workdir, pool, prompt string) (stri
 	return cmp.Or(parsed.DispatchID, parsed.ID), nil
 }
 
-func appendDeferredTechdebt(repo string, st loop.LoopState) error {
+func appendDeferredTechdebt(repo string, st review.LoopState) error {
 	dir := filepath.Join(repo, "memory", "techdebt")
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return nil

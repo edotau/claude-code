@@ -1,4 +1,4 @@
-package loop
+package review
 
 import (
 	"context"
@@ -22,7 +22,7 @@ import (
 
 const (
 	LedgerPattern = "reviews/*.json"
-	WriterPackage = "github.com/edotau/claude-code/internal/flow/review/loop"
+	WriterPackage = "github.com/edotau/claude-code/internal/flow/review"
 )
 
 // Judgment adds nullable counts absent from core.ReviewerRun; not_run always has a JSON null findings_open.

@@ -1,5 +1,5 @@
-// Package loop runs fresh other-family reviews; reviewer execution and route resolution are injected by the caller.
-package loop
+// Package review runs fresh other-family reviews; reviewer execution and route resolution are injected by the caller.
+package review
 
 import (
 	"context"

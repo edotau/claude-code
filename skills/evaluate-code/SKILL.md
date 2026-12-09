@@ -42,6 +42,14 @@ inputs:
     type: int
     default: 3
     description: Async MEDIUM fix loop rounds (3..5, clamped at 5)
+  check_overlap:
+    type: bool
+    default: false
+    description: Enable optional codegraph overlap check against next_files (default false)
+  next_files:
+    type: string
+    default: ""
+    description: Comma-separated next-task target paths checked when check_overlap is true
 loop:
   max_iter: 3
   until:
@@ -95,6 +103,7 @@ claude-code review run --no-llm --format stream                                 
 claude-code review run --level HIGH+ --max-findings 8 --reviewers 2 --focus bugs,security # targeted deep pass
 claude-code review settle <patch-id> <finding-id> --resolution fix --reason "<why>"       # settle open finding
 claude-code review fix [<patch-id>] --level MEDIUM --max-findings 10 --max-iter 3         # async sweep in 1 lane
+claude-code review fix [<patch-id>] --check-overlap --next-files pkg/a.go                 # optional inline overlap gate
 claude-code review run --async-fix --format stream                                        # HIGH+ inline, MEDIUM async
 claude-code workflow run evaluate-code --var fix=true --format tree                       # doc loop (up to 3 rounds)
 claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count == 0' --var fix=true # override doc loop
@@ -102,22 +111,25 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
 
 ## Single-pass design
 
-`internal/flow/review/loop` reviews `base..head`, writes `<StateDir>/reviews/<patch-id>.json`, and stamps `SHIP`.
+`internal/flow/review` reviews `base..head`, writes `<StateDir>/reviews/<patch-id>.json`, and stamps `SHIP`.
 
 1. **Static pre-pass (~50ms, \$0):** `review simplify` + `graph check` on changed files (`--no-llm` stops here).
 2. **Reachable pool:** routes resolve per non-author family (`gpt`, `gemini`, `claude`); default `1` reviewer, `2` on
    `auth/`, `vault/`, `redact/`, `proxy/`, `ssh/`, `remote/`. Parallel `(reviewer x shard)` with `ReviewOutputSchema()`.
-3. **Two-tier gate (`blocking` vs `async`):** `loop.Triage` deduplicates (`+/-3` lines) and splits open findings into
+3. **Two-tier gate (`blocking` vs `async`):** `review.Triage` deduplicates (`+/-3` lines) and splits open findings into
    `blocking_count` (`CRITICAL` + `HIGH` bugs) vs `async_count` (remaining `MEDIUM`/`LOW`). Foreground blocks **only**
-   while `blocking_count > 0`.
+   while `blocking_count > 0`. Optional `--check-overlap` / `inputs.check_overlap` (default `false`) runs
+   `graph.OpOverlaps` against `next_files` to promote overlapping `MEDIUM` findings inline while disjoint items stay
+   async.
 4. **Async state-chaining loop (`3..5` rounds):** once `blocking_count == 0` (`review.unblocked == true`), sequential
-   tasks proceed immediately while `review.async_loop` (`loop.LoopOrchestrator`) runs ONE agent in ONE reused
-   `review-fixes` lane (`manager.Restack` via `gitx.MergeTree` + `FastForward`/`RebaseOnto`/conflict-drop), deferring
-   leftovers past the cap to `memory/techdebt/`. Run `review fix --level LOW|all --max-findings N` separately on demand.
+   tasks proceed immediately while `review.async_loop` (`workflow.LoopOrchestrator[review.LoopState]` in
+   `internal/flow/workflow/loop.go`) runs ONE agent in ONE reused `review-fixes` lane (`manager.Restack` via
+   `gitx.MergeTree` + `FastForward`/`RebaseOnto`/conflict-drop), deferring leftovers past the cap to `memory/techdebt/`.
+   Run `review fix --level LOW|all --max-findings N` separately on demand.
 
 ### Resolving findings
 
-Resolve each finding once (`internal/flow/review/loop/settle.go`); severity never changes. Every resolution needs
+Resolve each finding once (`internal/flow/review/settle.go`); severity never changes. Every resolution needs
 `--reason`. Missing tests are never techdebt (R39); proposed restrictions are dropped (R40).
 
 | Level | Allowed resolutions |
@@ -159,6 +171,8 @@ input_from:
   reviewers: inputs.reviewers
   focus: inputs.focus
   no_llm: inputs.no_llm
+  check_overlap: inputs.check_overlap
+  next_files: inputs.next_files
 output:
   id: string
   patch_id: string
@@ -203,6 +217,8 @@ input_from:
   head: scope.head
   max_findings: inputs.max_findings
   max_iterations: inputs.max_async_rounds
+  check_overlap: inputs.check_overlap
+  next_files: inputs.next_files
 output:
   started: bool
   lane: string

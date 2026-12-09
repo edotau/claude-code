@@ -1,4 +1,4 @@
-package loop
+package review
 
 import (
 	"bytes"
@@ -31,22 +31,28 @@ type ScopeOut struct {
 }
 
 type TriageIn struct {
-	Findings    []subagents.Finding `json:"findings"`
-	Bar         string              `json:"bar"`
-	Level       string              `json:"level"`
-	MaxFindings int                 `json:"max_findings"`
+	Repo         string              `json:"repo,omitempty"`
+	Findings     []subagents.Finding `json:"findings"`
+	Bar          string              `json:"bar"`
+	Level        string              `json:"level"`
+	MaxFindings  int                 `json:"max_findings"`
+	CheckOverlap bool                `json:"check_overlap,omitempty"`
+	NextFiles    []string            `json:"next_files,omitempty"`
 }
 
 type TriageOut struct {
-	Verdict       string              `json:"verdict"`
-	Findings      []subagents.Finding `json:"findings"`
-	OpenCount     int                 `json:"open_count"`
-	BlockingCount int                 `json:"blocking_count"`
-	AsyncCount    int                 `json:"async_count"`
-	Unblocked     bool                `json:"unblocked"`
-	LoopCompleted bool                `json:"loop_completed"`
-	Stop          string              `json:"stop"`
-	Converged     bool                `json:"converged"`
+	Verdict          string              `json:"verdict"`
+	Findings         []subagents.Finding `json:"findings"`
+	OpenCount        int                 `json:"open_count"`
+	BlockingCount    int                 `json:"blocking_count"`
+	AsyncCount       int                 `json:"async_count"`
+	OverlapChecked   bool                `json:"overlap_checked,omitempty"`
+	PromotedCount    int                 `json:"promoted_count,omitempty"`
+	OverlappingFiles []string            `json:"overlapping_files,omitempty"`
+	Unblocked        bool                `json:"unblocked"`
+	LoopCompleted    bool                `json:"loop_completed"`
+	Stop             string              `json:"stop"`
+	Converged        bool                `json:"converged"`
 }
 
 type StampIn struct {
@@ -61,17 +67,20 @@ type StampOut struct {
 }
 
 type RunOut struct {
-	ID            string              `json:"id"`
-	PatchID       string              `json:"patch_id"`
-	Verdict       string              `json:"verdict"`
-	OpenCount     int                 `json:"open_count"`
-	BlockingCount int                 `json:"blocking_count"`
-	AsyncCount    int                 `json:"async_count"`
-	Unblocked     bool                `json:"unblocked"`
-	LoopCompleted bool                `json:"loop_completed"`
-	Converged     bool                `json:"converged"`
-	Findings      []subagents.Finding `json:"findings"`
-	Review        subagents.Review    `json:"review"`
+	ID               string              `json:"id"`
+	PatchID          string              `json:"patch_id"`
+	Verdict          string              `json:"verdict"`
+	OpenCount        int                 `json:"open_count"`
+	BlockingCount    int                 `json:"blocking_count"`
+	AsyncCount       int                 `json:"async_count"`
+	OverlapChecked   bool                `json:"overlap_checked,omitempty"`
+	PromotedCount    int                 `json:"promoted_count,omitempty"`
+	OverlappingFiles []string            `json:"overlapping_files,omitempty"`
+	Unblocked        bool                `json:"unblocked"`
+	LoopCompleted    bool                `json:"loop_completed"`
+	Converged        bool                `json:"converged"`
+	Findings         []subagents.Finding `json:"findings"`
+	Review           subagents.Review    `json:"review"`
 }
 
 // PreflightCache shares diff and static pre-pass results between review.scope and review.run for the same commit.

@@ -19,8 +19,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
+	"github.com/edotau/claude-code/internal/flow/review"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
-	"github.com/edotau/claude-code/internal/flow/review/loop"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -37,7 +37,7 @@ func NewReviewVerb() verb.Verb {
 var reviewValueFlags = []string{
 	"base", "head", "author-family", "rounds", "bar", "level", "max-findings",
 	"reviewers", "families", "focus", "repo", "format", "shard-bytes",
-	"resolution", "cite", "reason", "lane", "fix-lane", "pool", "max-iter",
+	"resolution", "cite", "reason", "lane", "fix-lane", "pool", "max-iter", "next-files",
 }
 
 func reviewSpec() verb.Spec {
@@ -70,7 +70,7 @@ func runReviewDiff(ctx context.Context, args []string, streams verb.IO) int {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "<base>..<head>"))
 		return verb.ExitUsage
 	}
-	seed := loop.DiffReport{Repo: *repo, Base: base, Head: head}
+	seed := review.DiffReport{Repo: *repo, Base: base, Head: head}
 	report, err := buildReviewDiff(ctx, seed, *withContext, *shardBytes)
 	if err != nil {
 		return verb.FailRuntime(streams, "review diff", err)
@@ -83,8 +83,8 @@ func runReviewDiff(ctx context.Context, args []string, streams verb.IO) int {
 }
 
 func buildReviewDiff(
-	ctx context.Context, r loop.DiffReport, withContext bool, shardBytes int,
-) (loop.DiffReport, error) {
+	ctx context.Context, r review.DiffReport, withContext bool, shardBytes int,
+) (review.DiffReport, error) {
 	repo, err := planRepoRoot(r.Repo)
 	if err != nil {
 		return r, err
@@ -110,7 +110,7 @@ func buildReviewDiff(
 	return r, nil
 }
 
-func formatReviewDiffText(w io.Writer, r loop.DiffReport) {
+func formatReviewDiffText(w io.Writer, r review.DiffReport) {
 	fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("%s..%s  patch: %s", r.Base, r.Head, r.PatchID), 80))
 	added, removed := 0, 0
 	for i, f := range r.Files {
@@ -149,15 +149,15 @@ func runReviewSimplify(ctx context.Context, args []string, streams verb.IO) int 
 	if err != nil {
 		return verb.FailRuntime(streams, "review simplify", err)
 	}
-	report := loop.SimplifyReport{Repo: root, Files: pos}
+	report := review.SimplifyReport{Repo: root, Files: pos}
 	if len(pos) == 0 {
 		report.Base = *base
-		if report.Files, err = loop.ChangedSinceBase(ctx, root, *base); err != nil {
+		if report.Files, err = review.ChangedSinceBase(ctx, root, *base); err != nil {
 			return verb.FailRuntime(streams, "review simplify", err)
 		}
 	}
 	report.Files = verb.NonNilSlice(report.Files)
-	if report.Findings, err = loop.SimplifyFindings(ctx, root, report.Files); err != nil {
+	if report.Findings, err = review.SimplifyFindings(ctx, root, report.Files); err != nil {
 		return verb.FailRuntime(streams, "review simplify", err)
 	}
 	report.Findings = verb.NonNilSlice(report.Findings)
@@ -173,16 +173,18 @@ func runReviewSimplify(ctx context.Context, args []string, streams verb.IO) int 
 }
 
 type reviewLoopArgs struct {
-	cfg         loop.Config
-	bar         string
-	level       string
-	reviewers   int
-	familiesCSV string
-	focusCSV    string
-	format      string
-	asyncFix    bool
-	fixLane     string
-	pool        string
+	cfg          review.Config
+	bar          string
+	level        string
+	reviewers    int
+	familiesCSV  string
+	focusCSV     string
+	format       string
+	asyncFix     bool
+	checkOverlap bool
+	nextFilesCSV string
+	fixLane      string
+	pool         string
 }
 
 func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
@@ -194,13 +196,15 @@ func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
 	fs.IntVar(&a.cfg.Rounds, "rounds", 1, "review rounds, 1..3 (default 1)")
 	fs.StringVar(&a.bar, "bar", "", "fix bar severity (CRITICAL|HIGH|MEDIUM|LOW)")
 	fs.StringVar(&a.level, "level", "", "alias for --bar (default HIGH+ inline; MEDIUM+ with --async-fix)")
-	fs.IntVar(&a.cfg.MaxFindings, "max-findings", loop.DefaultMaxFindings, "cap triaged findings (0 = uncapped)")
+	fs.IntVar(&a.cfg.MaxFindings, "max-findings", review.DefaultMaxFindings, "cap triaged findings (0 = uncapped)")
 	fs.IntVar(&a.reviewers, "reviewers", 0, "number of other-family reviewers (default 1, 2 on security paths)")
 	fs.StringVar(&a.familiesCSV, "families", "", "comma-separated reviewer families (e.g. gpt,gemini)")
 	fs.StringVar(&a.focusCSV, "focus", "", "comma-separated lenses (correctness,bugs,security,perf,simplify,robustness)")
 	fs.BoolVar(&a.cfg.NoLLM, "no-llm", false, "run pure-Go static pre-pass only without LLM reviewers")
 	fs.BoolVar(&a.cfg.FinalPhase, "final", false, "run the one final verification round")
 	fs.BoolVar(&a.asyncFix, "async-fix", false, "dispatch background fixes in one reused review-fix worktree if open findings remain")
+	fs.BoolVar(&a.checkOverlap, "check-overlap", false, "promote async findings overlapping --next-files via codegraph (default false)")
+	fs.StringVar(&a.nextFilesCSV, "next-files", "", "comma-separated next-task paths checked when --check-overlap is true")
 	fs.StringVar(&a.fixLane, "fix-lane", defaultReviewFixLane, "single worktree lane reused across review fix rounds 2..3")
 	fs.StringVar(&a.pool, "pool", "", "routing pool for --async-fix dispatch")
 	fs.StringVar(&a.cfg.Repo, "repo", "", "repository (default: the current checkout)")
@@ -222,7 +226,7 @@ func runReviewLoop(ctx context.Context, args []string, streams verb.IO) int {
 			a.level = "HIGH+"
 		}
 	}
-	sev, err := loop.ParseSeverityBar(a.bar, a.level)
+	sev, err := review.ParseSeverityBar(a.bar, a.level)
 	if err != nil || len(pos) > 0 || (a.format != "text" && a.format != "tree" && a.format != "json" && a.format != "stream") {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, ""))
 		return verb.ExitUsage
@@ -231,47 +235,47 @@ func runReviewLoop(ctx context.Context, args []string, streams verb.IO) int {
 	a.cfg.Families = verb.SplitCSV(a.familiesCSV)
 	a.cfg.Focus = verb.SplitCSV(a.focusCSV)
 	if a.format == "stream" {
-		a.cfg.OnEvent = loop.NewStreamEmitter(streams.Out)
+		a.cfg.OnEvent = review.NewStreamEmitter(streams.Out)
 	}
-	review, err := execReviewLoop(ctx, a.cfg, a.reviewers)
+	rev, err := execReviewLoop(ctx, a.cfg, a.reviewers)
 	if err != nil {
 		return verb.FailRuntime(streams, "review", err)
 	}
-	code = finishReviewOutput(streams, a.format, review)
+	code = finishReviewOutput(streams, a.format, rev)
 	if code != verb.ExitOK && a.asyncFix {
-		out := buildReviewRunOut(review)
+		out := buildReviewRunOut(ctx, rev, a.checkOverlap, verb.SplitCSV(a.nextFilesCSV), defaultGraphBackend())
 		if out.BlockingCount == 0 && out.AsyncCount > 0 {
-			return autoDispatchAsyncReviewFix(ctx, a, review, streams)
+			return autoDispatchAsyncReviewFix(ctx, a, rev, streams)
 		}
 	}
 	return code
 }
 
-func finishReviewOutput(streams verb.IO, format string, review subagents.Review) int {
+func finishReviewOutput(streams verb.IO, format string, rev subagents.Review) int {
 	switch format {
 	case "json":
-		if code := verb.WriteJSONExit(streams, review); code != verb.ExitOK {
+		if code := verb.WriteJSONExit(streams, rev); code != verb.ExitOK {
 			return code
 		}
 	case "stream":
-		loop.WriteStreamFinal(streams.Out, review)
+		review.WriteStreamFinal(streams.Out, rev)
 	case "tree":
-		workflow.RenderReviewTree(streams.Out, review)
+		diff.RenderReviewTree(streams.Out, rev)
 	default:
-		loop.FormatText(streams.Out, review)
+		review.FormatText(streams.Out, rev)
 	}
-	if n := len(review.Rounds); n == 0 || review.Rounds[n-1].Verdict != status.ReviewShip {
+	if n := len(rev.Rounds); n == 0 || rev.Rounds[n-1].Verdict != status.ReviewShip {
 		return verb.ExitRuntime
 	}
 	return verb.ExitOK
 }
 
-func execReviewLoop(ctx context.Context, cfg loop.Config, wantReviewers int) (subagents.Review, error) {
+func execReviewLoop(ctx context.Context, cfg review.Config, wantReviewers int) (subagents.Review, error) {
 	return execReviewLoopWith(ctx, cfg, wantReviewers, nil, nil)
 }
 
 func execReviewLoopWith(
-	ctx context.Context, cfg loop.Config, wantReviewers int, gb GraphBackend, pre *loop.Preflight,
+	ctx context.Context, cfg review.Config, wantReviewers int, gb GraphBackend, pre *review.Preflight,
 ) (subagents.Review, error) {
 	repo, err := planRepoRoot(cfg.Repo)
 	if err != nil {
@@ -288,7 +292,7 @@ func execReviewLoopWith(
 			cfg.AuthorFamily = cmp.Or(os.Getenv("HARNESS_AUTHOR_FAMILY"), "claude")
 		}
 	} else {
-		cfg, files, err = loop.ResolveDefaults(ctx, repo, cfg)
+		cfg, files, err = review.ResolveDefaults(ctx, repo, cfg)
 		if err != nil {
 			return subagents.Review{}, err
 		}
@@ -296,25 +300,25 @@ func execReviewLoopWith(
 	}
 	cfg.Repo, cfg.StateDir, cfg.Querier = repo, paths.StateDir(), gb
 	if cfg.NoLLM {
-		return loop.Run(ctx, cfg)
+		return review.Run(ctx, cfg)
 	}
 	reg, closeReg, err := agents.NewDriverRegistry()
 	if err != nil {
 		return subagents.Review{}, err
 	}
 	defer closeReg()
-	want := loop.ResolveReviewerCount(wantReviewers, cfg.Families, files)
+	want := review.ResolveReviewerCount(wantReviewers, cfg.Families, files)
 	disp, reachable, err := newReviewDispatcher(ctx, reg, cfg.AuthorFamily, cfg.Families, want)
 	if err != nil {
 		return subagents.Review{}, err
 	}
 	cfg.Families, cfg.Exec = reachable, disp
-	return loop.Run(ctx, cfg)
+	return review.Run(ctx, cfg)
 }
 
 // collectStaticReviewFindings runs quality caps, Markdown lint, and layer checks concurrently on changed files.
 func collectStaticReviewFindings(
-	ctx context.Context, repo string, files []string, gb GraphBackend, emit func(loop.ReviewEvent),
+	ctx context.Context, repo string, files []string, gb GraphBackend, emit func(review.ReviewEvent),
 ) []subagents.Finding {
 	started := time.Now()
 	var (
@@ -325,7 +329,7 @@ func collectStaticReviewFindings(
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		raw, err := loop.SimplifyFindings(ctx, repo, files)
+		raw, err := review.SimplifyFindings(ctx, repo, files)
 		if err != nil {
 			simpOut = append(simpOut, subagents.Finding{
 				Severity: status.SeverityMedium, File: repo, Line: 1,
@@ -335,7 +339,7 @@ func collectStaticReviewFindings(
 		}
 		for _, f := range raw {
 			simpOut = append(simpOut, subagents.Finding{
-				Severity: loop.NormalizeStaticSeverity(f.Severity),
+				Severity: review.NormalizeStaticSeverity(f.Severity),
 				File:     f.File, Line: max(f.Line, 1),
 				Claim: fmt.Sprintf("[%s] %s", f.Rule, f.Message),
 			})
@@ -348,7 +352,7 @@ func collectStaticReviewFindings(
 	wg.Wait()
 	out := append(simpOut, layerOut...)
 	if emit != nil {
-		emit(loop.ReviewEvent{
+		emit(review.ReviewEvent{
 			Kind: "static_done", Stage: "static", Findings: len(out),
 			ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond), At: time.Now().UTC(),
 		})
@@ -359,7 +363,7 @@ func collectStaticReviewFindings(
 // reviewDispatcher reuses pre-resolved plans across all concurrent shard calls and applies strict JSON Schema.
 type reviewDispatcher struct {
 	reg   *drivers.Registry
-	plans map[string]loop.HoistedPlan
+	plans map[string]review.HoistedPlan
 }
 
 func newReviewDispatcher(
@@ -369,15 +373,15 @@ func newReviewDispatcher(
 	if len(candidates) == 0 {
 		candidates = []string{"gpt", "gemini", "claude"}
 	}
-	plans := map[string]loop.HoistedPlan{}
+	plans := map[string]review.HoistedPlan{}
 	var reachable, failures []string
-	normAuthor := loop.NormalizeFamily(author)
+	normAuthor := review.NormalizeFamily(author)
 	for _, fam := range candidates {
-		norm := loop.NormalizeFamily(fam)
+		norm := review.NormalizeFamily(fam)
 		if norm == "" || norm == normAuthor {
 			continue
 		}
-		agent, ok := loop.FamilyAgents[norm]
+		agent, ok := review.FamilyAgents[norm]
 		if !ok {
 			failures = append(failures, fmt.Sprintf("%s: unknown family", norm))
 			continue
@@ -392,7 +396,7 @@ func newReviewDispatcher(
 			failures = append(failures, fmt.Sprintf("%s: no reachable route", norm))
 			continue
 		}
-		plans[norm] = loop.HoistedPlan{Plan: plan, Catalog: in.Catalog}
+		plans[norm] = review.HoistedPlan{Plan: plan, Catalog: in.Catalog}
 		reachable = append(reachable, norm)
 		if want > 0 && len(reachable) >= want {
 			break
@@ -404,21 +408,21 @@ func newReviewDispatcher(
 	return reviewDispatcher{reg: reg, plans: plans}, reachable, nil
 }
 
-func (d reviewDispatcher) RunReview(ctx context.Context, p loop.ReviewPrompt) (loop.ReviewOutput, error) {
+func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) (review.ReviewOutput, error) {
 	hoisted, ok := d.plans[p.Family]
 	if !ok {
-		return loop.ReviewOutput{}, fmt.Errorf("no hoisted plan for reviewer family %q", p.Family)
+		return review.ReviewOutput{}, fmt.Errorf("no hoisted plan for reviewer family %q", p.Family)
 	}
 	prompt := p.Instructions + "\n\n" + p.Context
-	ctx, cancel := context.WithTimeout(ctx, loop.ReviewerTime(hoisted.Plan))
+	ctx, cancel := context.WithTimeout(ctx, review.ReviewerTime(hoisted.Plan))
 	defer cancel()
 	res, err := agents.RunDispatch(ctx, d.reg, agents.DispatchRun{
-		Plan: hoisted.Plan, Workdir: p.Repo, Prompt: prompt, OutputSchema: loop.ReviewOutputSchema(),
+		Plan: hoisted.Plan, Workdir: p.Repo, Prompt: prompt, OutputSchema: review.ReviewOutputSchema(),
 	})
 	if err != nil {
-		return loop.ReviewOutput{}, err
+		return review.ReviewOutput{}, err
 	}
-	out := loop.ReviewOutput{
+	out := review.ReviewOutput{
 		Text: res.Completion.Answer, Route: res.Completion.Route, Dispatch: res.Record.ID,
 		Partial: res.Completion.Status != status.DispatchOK,
 	}
@@ -450,7 +454,7 @@ func runReviewSettle(_ context.Context, args []string, streams verb.IO) int {
 		verb.PaintUsage(streams.Err, verb.UsageLine(reviewSettleLine))
 		return verb.ExitUsage
 	}
-	settled, err := loop.SettleInLedger(paths.StateDir(), pos[0], pos[1], status.Resolution(*res), *cite, *reason)
+	settled, err := review.SettleInLedger(paths.StateDir(), pos[0], pos[1], status.Resolution(*res), *cite, *reason)
 	if err != nil {
 		return verb.FailRuntime(streams, "review settle", err)
 	}
@@ -501,20 +505,24 @@ type reviewRunIn struct {
 	Rounds       int        `json:"rounds"`
 	NoLLM        bool       `json:"no_llm"`
 	Final        bool       `json:"final"`
+	CheckOverlap bool       `json:"check_overlap"`
+	NextFiles    stringList `json:"next_files"`
 }
 
 func registerReviewBuiltins(reg *workflow.Registry, gb GraphBackend) {
-	cache := loop.NewPreflightCache()
+	cache := review.NewPreflightCache()
 	workflow.RegisterTyped(reg, "review.scope", "compute patch id, changed files, static pre-pass findings, and reviewers",
-		func(ctx context.Context, in reviewScopeIn) (loop.ScopeOut, error) {
+		func(ctx context.Context, in reviewScopeIn) (review.ScopeOut, error) {
 			return runReviewScopeBuiltin(ctx, in, gb, cache)
 		})
 	workflow.RegisterTyped(reg, "review.triage", "deduplicate, severity-filter, and cap review findings into one verdict",
-		runReviewTriageBuiltin)
+		func(ctx context.Context, in review.TriageIn) (review.TriageOut, error) {
+			return runReviewTriageBuiltin(ctx, in, gb)
+		})
 	workflow.RegisterTyped(reg, "review.stamp", "write advisory refs/lanes-review/<patch-id> receipt for a SHIP ledger",
 		runReviewStampBuiltin)
 	workflow.RegisterTyped(reg, "review.run", "run single-pass static pre-pass + parallel other-family review",
-		func(ctx context.Context, in reviewRunIn) (loop.RunOut, error) {
+		func(ctx context.Context, in reviewRunIn) (review.RunOut, error) {
 			return runReviewRunBuiltin(ctx, in, gb, cache)
 		})
 	workflow.RegisterTyped(reg, "review.async_loop",
@@ -523,19 +531,19 @@ func registerReviewBuiltins(reg *workflow.Registry, gb GraphBackend) {
 }
 
 func runReviewScopeBuiltin(
-	ctx context.Context, in reviewScopeIn, gb GraphBackend, cache *loop.PreflightCache,
-) (loop.ScopeOut, error) {
+	ctx context.Context, in reviewScopeIn, gb GraphBackend, cache *review.PreflightCache,
+) (review.ScopeOut, error) {
 	repo, err := resolveRepoOrErr(in.Repo)
 	if err != nil {
-		return loop.ScopeOut{}, err
+		return review.ScopeOut{}, err
 	}
-	cfg, files, err := loop.ResolveDefaults(ctx, repo, loop.Config{
+	cfg, files, err := review.ResolveDefaults(ctx, repo, review.Config{
 		Repo: repo, Base: in.Base, Head: in.Head, AuthorFamily: in.AuthorFamily, Families: in.Families,
 	})
 	if err != nil {
-		return loop.ScopeOut{}, err
+		return review.ScopeOut{}, err
 	}
-	key, headSHA := loop.PreflightCacheKey(ctx, repo, cfg.Base, cfg.Head)
+	key, headSHA := review.PreflightCacheKey(ctx, repo, cfg.Base, cfg.Head)
 	if cached := cache.Get(key); cached != nil {
 		return scopeOutFromPreflight(cached, in, cfg.AuthorFamily), nil
 	}
@@ -556,9 +564,9 @@ func runReviewScopeBuiltin(
 	}()
 	wg.Wait()
 	if patchEr != nil {
-		return loop.ScopeOut{}, patchEr
+		return review.ScopeOut{}, patchEr
 	}
-	pre := &loop.Preflight{
+	pre := &review.Preflight{
 		Repo: repo, Base: cfg.Base, Head: cfg.Head, HeadSHA: headSHA,
 		PatchID: patchID, Files: verb.NonNilSlice(files), StaticFindings: static,
 	}
@@ -566,109 +574,120 @@ func runReviewScopeBuiltin(
 	return scopeOutFromPreflight(pre, in, cfg.AuthorFamily), nil
 }
 
-func scopeOutFromPreflight(pre *loop.Preflight, in reviewScopeIn, author string) loop.ScopeOut {
-	want := loop.ResolveReviewerCount(in.Reviewers, in.Families, pre.Files)
-	reviewers := verb.NonNilSlice(loop.SelectScopeReviewers(in.Families, author, want))
-	return loop.ScopeOut{
+func scopeOutFromPreflight(pre *review.Preflight, in reviewScopeIn, author string) review.ScopeOut {
+	want := review.ResolveReviewerCount(in.Reviewers, in.Families, pre.Files)
+	reviewers := verb.NonNilSlice(review.SelectScopeReviewers(in.Families, author, want))
+	return review.ScopeOut{
 		PatchID: pre.PatchID, Base: pre.Base, Head: pre.Head,
 		Files: pre.Files, Reviewers: reviewers, StaticFindings: pre.StaticFindings,
 	}
 }
 
-func runReviewTriageBuiltin(_ context.Context, in loop.TriageIn) (loop.TriageOut, error) {
-	bar, err := loop.ParseSeverityBar(in.Bar, in.Level)
+func runReviewTriageBuiltin(ctx context.Context, in review.TriageIn, gb GraphBackend) (review.TriageOut, error) {
+	bar, err := review.ParseSeverityBar(in.Bar, in.Level)
 	if err != nil {
-		return loop.TriageOut{}, err
+		return review.TriageOut{}, err
 	}
 	maxF := in.MaxFindings
 	if maxF == 0 {
-		maxF = loop.DefaultMaxFindings
+		maxF = review.DefaultMaxFindings
 	}
-	triaged := verb.NonNilSlice(loop.Triage(in.Findings, bar, maxF))
-	verdict, open := loop.VerdictFromFindings(triaged, bar)
-	blocking, async := loop.SplitBlockingFindings(triaged, bar)
+	triaged := verb.NonNilSlice(review.Triage(in.Findings, bar, maxF))
+	verdict, open := review.VerdictFromFindings(triaged, bar)
+	repo, _ := resolveRepoOrErr(in.Repo)
+	split := review.SplitFindingsWithOverlap(ctx, review.OverlapInput{
+		Enabled: in.CheckOverlap, Repo: repo, Findings: triaged, Bar: bar, NextFiles: in.NextFiles, Querier: gb,
+	})
 	stop := "clean"
-	if len(blocking) > 0 {
+	if len(split.Blocking) > 0 {
 		stop = "handover"
-	} else if len(async) > 0 {
+	} else if len(split.Async) > 0 {
 		stop = "async_loop"
 	}
-	return loop.TriageOut{
+	return review.TriageOut{
 		Verdict: verdict, Findings: triaged, OpenCount: open,
-		BlockingCount: len(blocking), AsyncCount: len(async),
-		Unblocked: len(blocking) == 0, LoopCompleted: open == 0,
+		BlockingCount: len(split.Blocking), AsyncCount: len(split.Async),
+		OverlapChecked: in.CheckOverlap, PromotedCount: len(split.Promoted), OverlappingFiles: split.OverlappingFiles,
+		Unblocked: len(split.Blocking) == 0, LoopCompleted: open == 0,
 		Stop: stop, Converged: verdict == string(status.ReviewShip) && open == 0,
 	}, nil
 }
 
-func runReviewStampBuiltin(ctx context.Context, in loop.StampIn) (loop.StampOut, error) {
+func runReviewStampBuiltin(ctx context.Context, in review.StampIn) (review.StampOut, error) {
 	repo, err := resolveRepoOrErr(in.Repo)
 	if err != nil {
-		return loop.StampOut{}, err
+		return review.StampOut{}, err
 	}
 	if strings.TrimSpace(in.PatchID) == "" {
-		return loop.StampOut{}, errors.New("review.stamp requires patch_id")
+		return review.StampOut{}, errors.New("review.stamp requires patch_id")
 	}
-	ref, err := loop.Stamp(ctx, paths.StateDir(), repo, in.PatchID)
+	ref, err := review.Stamp(ctx, paths.StateDir(), repo, in.PatchID)
 	if err != nil {
-		return loop.StampOut{}, err
+		return review.StampOut{}, err
 	}
-	return loop.StampOut{Ref: ref, PatchID: in.PatchID, Verdict: string(status.ReviewShip)}, nil
+	return review.StampOut{Ref: ref, PatchID: in.PatchID, Verdict: string(status.ReviewShip)}, nil
 }
 
 func runReviewRunBuiltin(
-	ctx context.Context, in reviewRunIn, gb GraphBackend, cache *loop.PreflightCache,
-) (loop.RunOut, error) {
-	bar, err := loop.ParseSeverityBar(in.Bar, in.Level)
+	ctx context.Context, in reviewRunIn, gb GraphBackend, cache *review.PreflightCache,
+) (review.RunOut, error) {
+	bar, err := review.ParseSeverityBar(in.Bar, in.Level)
 	if err != nil {
-		return loop.RunOut{}, err
+		return review.RunOut{}, err
 	}
 	maxF := in.MaxFindings
 	if maxF == 0 {
-		maxF = loop.DefaultMaxFindings
+		maxF = review.DefaultMaxFindings
 	}
-	cfg := loop.Config{
+	cfg := review.Config{
 		Repo: in.Repo, Base: in.Base, Head: in.Head, AuthorFamily: in.AuthorFamily,
 		Bar: bar, MaxFindings: maxF, Families: in.Families, Focus: in.Focus,
 		Rounds: in.Rounds, NoLLM: in.NoLLM, FinalPhase: in.Final,
-		ReviewerTimeout: loop.ReviewerTimeSlow, // the longest typed reviewer time; RunReview applies each agent's own
+		ReviewerTimeout: review.ReviewerTimeSlow, // the longest typed reviewer time; RunReview applies each agent's own
 		Limiter:         workflow.LimiterFromContext(ctx),
-		OnEvent: func(ev loop.ReviewEvent) {
+		OnEvent: func(ev review.ReviewEvent) {
 			workflow.EmitEvent(ctx, workflow.StreamEvent{
 				Kind:      workflow.EventStageDelta,
 				Stage:     cmp.Or(ev.Stage, "review"),
-				Delta:     loop.FormatEventDelta(ev),
+				Delta:     review.FormatEventDelta(ev),
 				ElapsedMS: ev.ElapsedMS,
 				Error:     ev.Error,
 				At:        ev.At,
 			})
 		},
 	}
-	var pre *loop.Preflight
+	var pre *review.Preflight
 	if repo, repoErr := resolveRepoOrErr(in.Repo); repoErr == nil && in.Base != "" {
-		key, _ := loop.PreflightCacheKey(ctx, repo, in.Base, in.Head)
+		key, _ := review.PreflightCacheKey(ctx, repo, in.Base, in.Head)
 		pre = cache.Get(key)
 	}
-	review, err := execReviewLoopWith(ctx, cfg, in.Reviewers, gb, pre)
+	rev, err := execReviewLoopWith(ctx, cfg, in.Reviewers, gb, pre)
 	if err != nil {
-		return loop.RunOut{}, err
+		return review.RunOut{}, err
 	}
-	return buildReviewRunOut(review), nil
+	return buildReviewRunOut(ctx, rev, in.CheckOverlap, in.NextFiles, gb), nil
 }
 
-func buildReviewRunOut(review subagents.Review) loop.RunOut {
-	out := loop.RunOut{
-		ID: string(review.ID), Verdict: string(status.ReviewUnjudged),
-		Findings: []subagents.Finding{}, Review: review,
+func buildReviewRunOut(
+	ctx context.Context, rev subagents.Review, checkOverlap bool, nextFiles []string, gb GraphBackend,
+) review.RunOut {
+	out := review.RunOut{
+		ID: string(rev.ID), Verdict: string(status.ReviewUnjudged),
+		Findings: []subagents.Finding{}, Review: rev,
 	}
-	if n := len(review.Rounds); n > 0 {
-		last := review.Rounds[n-1]
+	if n := len(rev.Rounds); n > 0 {
+		last := rev.Rounds[n-1]
 		out.PatchID = last.ReviewedPatchID
 		out.Verdict = string(last.Verdict)
 		out.Findings = verb.NonNilSlice(last.Findings)
-		blocking, async := loop.SplitBlockingFindings(last.Findings, review.Bar)
-		out.BlockingCount = len(blocking)
-		out.AsyncCount = len(async)
+		split := review.SplitFindingsWithOverlap(ctx, review.OverlapInput{
+			Enabled: checkOverlap, Repo: rev.Repo, Findings: last.Findings, Bar: rev.Bar, NextFiles: nextFiles, Querier: gb,
+		})
+		out.BlockingCount = len(split.Blocking)
+		out.AsyncCount = len(split.Async)
+		out.OverlapChecked = checkOverlap
+		out.PromotedCount = len(split.Promoted)
+		out.OverlappingFiles = split.OverlappingFiles
 		out.OpenCount = out.BlockingCount + out.AsyncCount
 		out.Unblocked = out.BlockingCount == 0
 		out.LoopCompleted = out.OpenCount == 0

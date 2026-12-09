@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
-	"github.com/edotau/claude-code/internal/flow/review/loop"
+	"github.com/edotau/claude-code/internal/flow/review"
 )
 
 func TestReviewerTimeByLeadAgent(t *testing.T) {
@@ -22,7 +22,7 @@ func TestReviewerTimeByLeadAgent(t *testing.T) {
 		{"codex", plan(route.AgentCodex), 3 * time.Minute},
 		{"no hop", route.RoutePlan{}, 3 * time.Minute},
 	} {
-		if got := loop.ReviewerTime(tc.plan); got != tc.want {
+		if got := review.ReviewerTime(tc.plan); got != tc.want {
 			t.Errorf("%s: reviewerTime = %s, want %s", tc.name, got, tc.want)
 		}
 	}

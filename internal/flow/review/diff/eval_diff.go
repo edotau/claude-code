@@ -1,4 +1,4 @@
-package workflow
+package diff
 
 import (
 	"cmp"
@@ -14,11 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/bank"
-	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/dbsqlx"
+	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -29,7 +27,7 @@ import (
 
 const (
 	EvalLedgerPattern = "evals/*/*.json"
-	EvalWriterPackage = "github.com/edotau/claude-code/internal/flow/workflow"
+	EvalWriterPackage = "github.com/edotau/claude-code/internal/flow/review/diff"
 )
 
 // EvalCaseReport records one scenario's verdict, duration, assertions, and stage spans.
@@ -42,7 +40,7 @@ type EvalCaseReport struct {
 	Passed      bool                       `json:"passed"`
 	DurationMS  float64                    `json:"duration_ms"`
 	Assertions  []skilldoc.AssertionResult `json:"assertions"`
-	Stages      []StageReport              `json:"stages,omitempty"`
+	Stages      []workflow.StageReport     `json:"stages,omitempty"`
 	Error       string                     `json:"error,omitempty"`
 }
 
@@ -71,6 +69,13 @@ type EvalDiff struct {
 	Improvements    []string  `json:"improvements,omitempty"`
 }
 
+// EvalRunOutput bundles one skill's suite report, optional baseline diff, and saved path.
+type EvalRunOutput struct {
+	Report EvalSuiteReport `json:"report"`
+	Diff   *EvalDiff       `json:"diff,omitempty"`
+	Saved  string          `json:"saved,omitempty"`
+}
+
 // RegisterEval registers the eval ledger glob for R42 state writer tracking.
 func RegisterEval(registry *statefile.Registry, writers *statefile.WriterManifest) error {
 	if err := registry.Register(statefile.Format{
@@ -84,7 +89,9 @@ func RegisterEval(registry *statefile.Registry, writers *statefile.WriterManifes
 }
 
 // RunEval executes a skill's scenarios.yaml cases matching mode ("replay", "live", or "all").
-func (e *Engine) RunEval(ctx context.Context, doc *skilldoc.Doc, mode string, exec Executor) (EvalSuiteReport, error) {
+func RunEval(
+	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, mode string, exec workflow.Executor,
+) (EvalSuiteReport, error) {
 	if doc == nil || doc.Scenarios == nil || len(doc.Scenarios.Scenarios) == 0 {
 		return EvalSuiteReport{}, fmt.Errorf("eval: skill %q has no scenarios.yaml", docName(doc))
 	}
@@ -103,7 +110,7 @@ func (e *Engine) RunEval(ctx context.Context, doc *skilldoc.Doc, mode string, ex
 		if mode != "all" && sc.EvalType != mode {
 			continue
 		}
-		cr := e.runScenario(ctx, doc, sc, exec)
+		cr := runScenario(ctx, eng, doc, sc, exec)
 		rep.Results = append(rep.Results, cr)
 		rep.Total++
 		switch cr.Verdict {
@@ -129,13 +136,15 @@ func docName(doc *skilldoc.Doc) string {
 	return doc.Name
 }
 
-func (e *Engine) runScenario(ctx context.Context, doc *skilldoc.Doc, sc skilldoc.Scenario, exec Executor) EvalCaseReport {
+func runScenario(
+	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, sc skilldoc.Scenario, exec workflow.Executor,
+) EvalCaseReport {
 	started := time.Now()
 	cr := EvalCaseReport{
 		ScenarioID: sc.ID, Description: sc.Description, EvalType: sc.EvalType, Step: sc.Step,
 		Verdict: status.VerdictFail, Assertions: []skilldoc.AssertionResult{},
 	}
-	stepRes, stages, err := e.executeScenarioTarget(ctx, doc, sc, exec)
+	stepRes, stages, err := executeScenarioTarget(ctx, eng, doc, sc, exec)
 	cr.Stages = stages
 	cr.DurationMS = float64(time.Since(started)) / float64(time.Millisecond)
 	if err != nil {
@@ -147,16 +156,16 @@ func (e *Engine) runScenario(ctx context.Context, doc *skilldoc.Doc, sc skilldoc
 	return cr
 }
 
-func (e *Engine) executeScenarioTarget(
-	ctx context.Context, doc *skilldoc.Doc, sc skilldoc.Scenario, exec Executor,
-) (skilldoc.StepResult, []StageReport, error) {
+func executeScenarioTarget(
+	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, sc skilldoc.Scenario, exec workflow.Executor,
+) (skilldoc.StepResult, []workflow.StageReport, error) {
 	if sc.Fixture != "" {
 		return loadScenarioFixture(doc, sc)
 	}
 	if sc.Step != "" {
-		return e.runSingleStageScenario(ctx, doc, sc)
+		return runSingleStageScenario(ctx, eng, doc, sc)
 	}
-	rep, err := e.Run(ctx, doc, Vars(sc.Input), exec)
+	rep, err := eng.Run(ctx, doc, workflow.Vars(sc.Input), exec)
 	if err != nil {
 		return skilldoc.StepResult{}, rep.Stages, err
 	}
@@ -173,7 +182,7 @@ func (e *Engine) executeScenarioTarget(
 	return skilldoc.StepResult{Reply: reply, Output: val, NotRun: notRun}, rep.Stages, nil
 }
 
-func loadScenarioFixture(doc *skilldoc.Doc, sc skilldoc.Scenario) (skilldoc.StepResult, []StageReport, error) {
+func loadScenarioFixture(doc *skilldoc.Doc, sc skilldoc.Scenario) (skilldoc.StepResult, []workflow.StageReport, error) {
 	if !filepath.IsLocal(sc.Fixture) {
 		return skilldoc.StepResult{}, nil, fmt.Errorf("eval: fixture %q escapes skill directory", sc.Fixture)
 	}
@@ -194,9 +203,9 @@ func loadScenarioFixture(doc *skilldoc.Doc, sc skilldoc.Scenario) (skilldoc.Step
 	return res, nil, nil
 }
 
-func (e *Engine) runSingleStageScenario(
-	ctx context.Context, doc *skilldoc.Doc, sc skilldoc.Scenario,
-) (skilldoc.StepResult, []StageReport, error) {
+func runSingleStageScenario(
+	ctx context.Context, eng *workflow.Engine, doc *skilldoc.Doc, sc skilldoc.Scenario,
+) (skilldoc.StepResult, []workflow.StageReport, error) {
 	st := doc.StageByRef(sc.Step)
 	if st == nil {
 		return skilldoc.StepResult{}, nil, fmt.Errorf("unknown step %q", sc.Step)
@@ -204,12 +213,12 @@ func (e *Engine) runSingleStageScenario(
 	if st.Kind != skilldoc.StageBuiltin {
 		return skilldoc.StepResult{}, nil, fmt.Errorf("step %q is %s; single-step replay requires builtin or fixture", sc.Step, st.Kind)
 	}
-	fn := e.Builtins[st.Use]
-	if fn == nil && e.Tools == nil {
+	fn := eng.Builtins[st.Use]
+	if fn == nil && eng.Tools == nil {
 		return skilldoc.StepResult{}, nil, fmt.Errorf("builtin %q not registered", st.Use)
 	}
-	if e.Memory != nil {
-		ctx = WithMemory(ctx, e.Memory)
+	if eng.Memory != nil {
+		ctx = workflow.WithMemory(ctx, eng.Memory)
 	}
 	started := time.Now()
 	var (
@@ -217,21 +226,21 @@ func (e *Engine) runSingleStageScenario(
 		err error
 	)
 	if fn != nil {
-		out, err = fn(ctx, *st, Vars(maps.Clone(sc.Input)))
+		out, err = fn(ctx, *st, workflow.Vars(maps.Clone(sc.Input)))
 	} else {
-		out, err = e.Tools.CallTool(ctx, st.Use, maps.Clone(sc.Input))
+		out, err = eng.Tools.CallTool(ctx, st.Use, maps.Clone(sc.Input))
 	}
 	elapsed := float64(time.Since(started)) / float64(time.Millisecond)
 	if err != nil {
-		return skilldoc.StepResult{}, []StageReport{{Key: st.Key, Status: status.WorkFailed, DurationMS: elapsed, Error: err.Error()}}, err
+		return skilldoc.StepResult{}, []workflow.StageReport{{Key: st.Key, Status: status.WorkFailed, DurationMS: elapsed, Error: err.Error()}}, err
 	}
 	schema, err := doc.OutputSchema(sc.Step)
 	if err != nil {
 		return skilldoc.StepResult{}, nil, err
 	}
 	val, reply := toJSONValue(out)
-	sr := StageReport{Key: st.Key, Status: status.WorkPassed, DurationMS: elapsed, Output: val}
-	return skilldoc.StepResult{Reply: reply, Output: val, Schema: schema}, []StageReport{sr}, nil
+	sr := workflow.StageReport{Key: st.Key, Status: status.WorkPassed, DurationMS: elapsed, Output: val}
+	return skilldoc.StepResult{Reply: reply, Output: val, Schema: schema}, []workflow.StageReport{sr}, nil
 }
 
 func toJSONValue(v any) (any, string) {
@@ -349,21 +358,17 @@ func summarizeCaseDetail(r EvalCaseReport) string {
 	return fmt.Sprintf("%d assertions passed", len(r.Assertions))
 }
 
-type EvalRunOutput struct {
-	Report EvalSuiteReport `json:"report"`
-	Diff   *EvalDiff       `json:"diff,omitempty"`
-	Saved  string          `json:"saved,omitempty"`
-}
-
+// ValidEvalFormat reports whether f is a supported eval output format.
 func ValidEvalFormat(f string) bool {
 	return f == "tree" || f == "text" || f == "json" || f == "md"
 }
 
+// ResolveEvalDocs loads one skill doc or discovers every skill carrying scenarios.yaml when target is "all".
 func ResolveEvalDocs(target string) ([]*skilldoc.Doc, error) {
 	if strings.EqualFold(strings.TrimSpace(target), "all") {
 		return discoverEvalDocs()
 	}
-	doc, err := LoadDoc(target)
+	doc, err := workflow.LoadDoc(target)
 	if err != nil {
 		return nil, err
 	}
@@ -398,8 +403,9 @@ func discoverEvalDocs() ([]*skilldoc.Doc, error) {
 	return docs, nil
 }
 
+// ExecuteEvalDocs runs eval suites across docs, optionally diffs against saved baselines, and persists results.
 func ExecuteEvalDocs(
-	ctx context.Context, eng *Engine, exec Executor,
+	ctx context.Context, eng *workflow.Engine, exec workflow.Executor,
 	docs []*skilldoc.Doc, mode, compare string, save bool,
 ) ([]EvalRunOutput, bool, error) {
 	stateDir := paths.StateDir()
@@ -411,7 +417,7 @@ func ExecuteEvalDocs(
 		if compare == "last" {
 			prev, hasPrev, _ = LoadLatestEval(stateDir, doc.Name)
 		}
-		rep, err := eng.RunEval(ctx, doc, mode, exec)
+		rep, err := RunEval(ctx, eng, doc, mode, exec)
 		if err != nil {
 			return nil, false, err
 		}
@@ -435,6 +441,7 @@ func ExecuteEvalDocs(
 	return outputs, allPassed, nil
 }
 
+// RenderEvalTrees writes timed ANSI span trees and an overall pass bar for eval outputs.
 func RenderEvalTrees(w io.Writer, outputs []EvalRunOutput, verbose bool) {
 	theme := ansi.ThemeFor(w)
 	totalCases, totalPassed := 0, 0
@@ -495,13 +502,13 @@ func evalCaseSpan(t ansi.Theme, c EvalCaseReport, verbose bool) *ansi.SpanNode {
 	}
 	if verbose || !c.Passed {
 		for _, st := range c.Stages {
-			node.Children = append(node.Children, stageReportSpan(st))
+			node.Children = append(node.Children, workflow.StageReportSpan(st))
 		}
 	}
 	return node
 }
 
-func compactStageCounts(stages []StageReport) string {
+func compactStageCounts(stages []workflow.StageReport) string {
 	if len(stages) <= 1 {
 		return ""
 	}
@@ -517,43 +524,6 @@ func compactStageCounts(stages []StageReport) string {
 		return fmt.Sprintf(" (%d stages)", ran)
 	}
 	return fmt.Sprintf(" (%d ran, %d skipped)", ran, skipped)
-}
-
-// RenderTree displays a RunReport as a timed visual span tree.
-func RenderTree(w io.Writer, rep RunReport) {
-	theme := ansi.ThemeFor(w)
-	root := &ansi.SpanNode{
-		Label: rep.Name, Kind: "workflow", Status: string(rep.Status), DurationMS: rep.DurationMS,
-		Detail: fmt.Sprintf("%d stages", len(rep.Stages)),
-	}
-	for _, st := range rep.Stages {
-		root.Children = append(root.Children, stageReportSpan(st))
-	}
-	ansi.RenderSpanTree(w, theme, []*ansi.SpanNode{root})
-}
-
-func stageReportSpan(st StageReport) *ansi.SpanNode {
-	detail := string(st.Status)
-	if st.Error != "" {
-		detail = st.Error
-	} else if st.Placeholder != "" {
-		detail = st.Placeholder
-	}
-	if st.Model != "" {
-		detail = st.Model + "  " + detail
-	}
-	node := &ansi.SpanNode{
-		Label: st.Key, Kind: "stage", Status: string(st.Status), DurationMS: st.DurationMS, Detail: detail,
-	}
-	for _, w := range st.Workers {
-		node.Children = append(node.Children, stageReportSpan(w))
-	}
-	if st.Included != nil {
-		for _, sub := range st.Included.Stages {
-			node.Children = append(node.Children, stageReportSpan(sub))
-		}
-	}
-	return node
 }
 
 // RenderReviewTree displays the latest review round as a timed visual span tree.
@@ -604,35 +574,4 @@ func reviewerSpanStatus(s status.ReviewerStatus) string {
 		return "ok"
 	}
 	return "warn"
-}
-
-func OpenMemory(ctx context.Context, sessionID string) (memo.Store, func()) {
-	if provider := strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER")); provider != "" && provider != string(memo.ProviderSQLite) {
-		cfg := memo.BackendConfig{
-			Provider:   memo.ProviderKind(provider),
-			Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
-			ReadOnly:   true,
-			Embedding: memo.EmbeddingConfig{
-				Provider: strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")),
-				Model:    strings.TrimSpace(os.Getenv("CLAUDE_EMBED_MODEL")),
-				BaseURL:  strings.TrimSpace(os.Getenv("CLAUDE_EMBED_BASE_URL")),
-			},
-		}
-		if backend, err := dbsqlx.Open(ctx, cfg); err == nil {
-			return backend, func() { _ = backend.Close() }
-		}
-	}
-	var base memo.Store
-	closeBase := func() {}
-	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {
-		if store, err := bank.OpenReadOnlyContext(ctx, memDir, dbPath); err == nil {
-			base = store
-			closeBase = func() { _ = store.Close() }
-		}
-	}
-	sessionDir := ""
-	if strings.TrimSpace(sessionID) != "" {
-		sessionDir = filepath.Join(paths.StateDir(), "memory", "sessions")
-	}
-	return bank.NewWorkingMemory(base, sessionDir), closeBase
 }

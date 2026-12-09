@@ -75,7 +75,7 @@ claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegr
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=c8750396f73b tree=9c3280aec84f -->
+<!-- graph:structure:begin rules=c8750396f73b tree=7e000ff8c5dd -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -202,8 +202,8 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/flow/order/
 │       ├── [x] internal/flow/pattern/
 │       ├── [x] internal/flow/plan/
+│       ├── [x] internal/flow/review/
 │       ├── [x] internal/flow/review/diff/
-│       ├── [x] internal/flow/review/loop/
 │       └── [x] internal/flow/workflow/
 ├── hooks  rank 10  hook core, modules (rewrite, guide, remember, spawn, quality, claims, mask) and the scan gate; no new restriction hooks
 │   └── [x] internal/hooks/**
@@ -280,7 +280,7 @@ flowchart TB
   L_main_slim -->|2| L_platform
   L_main -->|1| L_cli
   L_cli -->|30| L_ops
-  L_cli -->|31| L_flow
+  L_cli -->|32| L_flow
   L_cli -->|23| L_dispatch
   L_cli -->|14| L_driver
   L_cli -->|34| L_tools
@@ -304,12 +304,12 @@ flowchart TB
   L_hooks -->|1| L_observe
   L_hooks -->|42| L_core
   L_hooks -->|49| L_platform
-  L_flow -->|22| L_tools
+  L_flow -->|24| L_tools
   L_flow -->|3| L_provider
   L_flow -->|2| L_observe
   L_flow -->|9| L_store
-  L_flow -->|145| L_core
-  L_flow -->|57| L_platform
+  L_flow -->|148| L_core
+  L_flow -->|58| L_platform
   L_dispatch -->|2| L_tools
   L_dispatch -->|3| L_proxy
   L_dispatch -->|2| L_provider

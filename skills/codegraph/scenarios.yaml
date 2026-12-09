@@ -8,7 +8,7 @@ scenarios:
     step: split
     input:
       paths:
-        - internal/flow/review/loop
+        - internal/flow/review
         - internal/platform/ansi
       max_parts: 2
     assertions:

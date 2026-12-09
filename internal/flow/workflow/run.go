@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/bank"
+	"github.com/edotau/claude-code/internal/core/memo"
+	"github.com/edotau/claude-code/internal/dbsqlx"
+	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
@@ -187,4 +192,74 @@ func decodeVarValue(raw string) any {
 		}
 	}
 	return raw
+}
+
+// RenderTree displays a RunReport as a timed visual span tree.
+func RenderTree(w io.Writer, rep RunReport) {
+	theme := ansi.ThemeFor(w)
+	root := &ansi.SpanNode{
+		Label: rep.Name, Kind: "workflow", Status: string(rep.Status), DurationMS: rep.DurationMS,
+		Detail: fmt.Sprintf("%d stages", len(rep.Stages)),
+	}
+	for _, st := range rep.Stages {
+		root.Children = append(root.Children, StageReportSpan(st))
+	}
+	ansi.RenderSpanTree(w, theme, []*ansi.SpanNode{root})
+}
+
+// StageReportSpan converts a workflow StageReport tree into an ANSI span node for visual rendering.
+func StageReportSpan(st StageReport) *ansi.SpanNode {
+	detail := string(st.Status)
+	if st.Error != "" {
+		detail = st.Error
+	} else if st.Placeholder != "" {
+		detail = st.Placeholder
+	}
+	if st.Model != "" {
+		detail = st.Model + "  " + detail
+	}
+	node := &ansi.SpanNode{
+		Label: st.Key, Kind: "stage", Status: string(st.Status), DurationMS: st.DurationMS, Detail: detail,
+	}
+	for _, w := range st.Workers {
+		node.Children = append(node.Children, StageReportSpan(w))
+	}
+	if st.Included != nil {
+		for _, sub := range st.Included.Stages {
+			node.Children = append(node.Children, StageReportSpan(sub))
+		}
+	}
+	return node
+}
+
+// OpenMemory opens the read-only memory bank (or configured dbsqlx backend) wrapped with session working memory.
+func OpenMemory(ctx context.Context, sessionID string) (memo.Store, func()) {
+	if provider := strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER")); provider != "" && provider != string(memo.ProviderSQLite) {
+		cfg := memo.BackendConfig{
+			Provider:   memo.ProviderKind(provider),
+			Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
+			ReadOnly:   true,
+			Embedding: memo.EmbeddingConfig{
+				Provider: strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")),
+				Model:    strings.TrimSpace(os.Getenv("CLAUDE_EMBED_MODEL")),
+				BaseURL:  strings.TrimSpace(os.Getenv("CLAUDE_EMBED_BASE_URL")),
+			},
+		}
+		if backend, err := dbsqlx.Open(ctx, cfg); err == nil {
+			return backend, func() { _ = backend.Close() }
+		}
+	}
+	var base memo.Store
+	closeBase := func() {}
+	if memDir, dbPath := bank.DefaultPaths(); dbPath != "" {
+		if store, err := bank.OpenReadOnlyContext(ctx, memDir, dbPath); err == nil {
+			base = store
+			closeBase = func() { _ = store.Close() }
+		}
+	}
+	sessionDir := ""
+	if strings.TrimSpace(sessionID) != "" {
+		sessionDir = filepath.Join(paths.StateDir(), "memory", "sessions")
+	}
+	return bank.NewWorkingMemory(base, sessionDir), closeBase
 }
