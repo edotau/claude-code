@@ -263,3 +263,71 @@ func TestHandlerAcceptsCanonicalWirePaths(t *testing.T) {
 		}
 	}
 }
+
+type captureWalker struct{ last ladder.Call }
+
+func (w *captureWalker) Serve(_ context.Context, call ladder.Call, rw http.ResponseWriter) ladder.Result {
+	w.last = call
+	rw.WriteHeader(http.StatusOK)
+	_, _ = rw.Write([]byte(`{}`))
+	return ladder.Result{}
+}
+
+type staticSessions struct{ claims auth.SessionClaims }
+
+func (s staticSessions) Validate(string) (auth.SessionClaims, error) { return s.claims, nil }
+
+func (staticSessions) Count() int { return 1 }
+
+type staticLeases struct{ list []servers.Lease }
+
+func (staticLeases) Lease(context.Context, servers.LeaseRequest) (servers.LeaseGrant, error) {
+	return servers.LeaseGrant{}, errors.New("unused")
+}
+
+func (staticLeases) Release(context.Context, string, bool) error { return nil }
+
+func (l staticLeases) Leases(context.Context) ([]servers.Lease, error) { return l.list, nil }
+
+func TestHandlerWarmSlotAndLeafAgentAttribution(t *testing.T) {
+	walker := &captureWalker{}
+	leases := staticLeases{list: []servers.Lease{{
+		Slot: "slot-a", Dispatch: "20261208T230000.000-opencode", Try: 2, AgentType: "middle",
+	}}}
+	srv, err := New(Config{
+		Walker: walker, Planner: &routeCapturePlanner{},
+		Sessions: staticSessions{claims: auth.SessionClaims{Agent: route.AgentOpencode}}, Leases: leases,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	srv.status.Store(servers.ServerUp)
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18765/s/slot-a/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-5"}`))
+	req.Header.Set("Authorization", "Bearer cct_test")
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || walker.last.Dispatch != "20261208T230000.000-opencode" || walker.last.Try != 2 ||
+		walker.last.Agent != route.AgentOpencode || walker.last.AgentType != "middle" {
+		t.Fatalf("slot call = (%d, %+v)", rec.Code, walker.last)
+	}
+	leafWalker := &captureWalker{}
+	leafSrv, err := New(Config{
+		Walker: leafWalker, Planner: &routeCapturePlanner{},
+		Sessions: staticSessions{claims: auth.SessionClaims{Agent: route.AgentClaude}},
+	})
+	if err != nil {
+		t.Fatalf("New leaf: %v", err)
+	}
+	leafSrv.status.Store(servers.ServerUp)
+	lreq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18765/v1/messages", strings.NewReader(`{"model":"claude-haiku-4-5"}`))
+	lreq.Header.Set("Authorization", "Bearer cct_test")
+	lreq.Header.Set(servers.HeaderDispatch, "20261208T230001.000-leaf")
+	lreq.Header.Set(servers.HeaderTry, "1")
+	lreq.Header.Set(servers.HeaderAgentType, "claude")
+	lrec := httptest.NewRecorder()
+	leafSrv.Handler().ServeHTTP(lrec, lreq)
+	if lrec.Code != http.StatusOK || leafWalker.last.Dispatch != "20261208T230001.000-leaf" || leafWalker.last.Try != 1 ||
+		leafWalker.last.Agent != route.AgentClaude || leafWalker.last.AgentType != "claude" {
+		t.Fatalf("leaf call = (%d, %+v)", lrec.Code, leafWalker.last)
+	}
+}
