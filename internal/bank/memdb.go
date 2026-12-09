@@ -25,10 +25,10 @@ func isIndexFile(rel string) bool {
 	return rel == IndexFile || rel == "index.md" || rel == "catalog.md"
 }
 
-// schemaV1 keys every table by the note's memory-relative path so a moved file keeps its rows (ON UPDATE CASCADE).
+// bankSchema is the single canonical SQLite schema for the memory bank; Reconcile handles machine-local migrations.
 // kind: a note names itself in frontmatter; a bank file sits at the top level; anything else is a record, which gets
 // a fingerprint row only (no search text, no links) so reports and archives cost nothing at recall time.
-const schemaV1 = `
+const bankSchema = `
 CREATE TABLE docs(
   id          INTEGER PRIMARY KEY,
   path        TEXT NOT NULL UNIQUE,
@@ -43,6 +43,8 @@ CREATE TABLE docs(
   indexed_at  TEXT NOT NULL
 );
 CREATE INDEX docs_hash ON docs(hash);
+CREATE INDEX docs_note_name ON docs(name) WHERE kind = 'note';
+CREATE INDEX docs_note_path ON docs(path) WHERE kind = 'note';
 CREATE VIRTUAL TABLE docs_fts USING fts5(name, description, body, tokenize='porter unicode61');
 CREATE TABLE links(
   doc    TEXT NOT NULL REFERENCES docs(path) ON DELETE CASCADE ON UPDATE CASCADE,
@@ -51,38 +53,13 @@ CREATE TABLE links(
   line   INTEGER NOT NULL DEFAULT 0,
   stale  INTEGER NOT NULL DEFAULT 0 CHECK(stale IN (0,1)),
   reason TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'note',
   PRIMARY KEY(doc, kind, target)
 );
 CREATE INDEX links_target ON links(kind, target);
-CREATE TABLE doc_scopes(
-  doc        TEXT NOT NULL REFERENCES docs(path) ON DELETE CASCADE ON UPDATE CASCADE,
-  scope_kind TEXT NOT NULL CHECK(scope_kind IN ('repo','project','keyword')),
-  scope_val  TEXT NOT NULL,
-  source     TEXT NOT NULL CHECK(source IN ('frontmatter','cwd','codegraph','manual','reflect')),
-  at         TEXT NOT NULL,
-  PRIMARY KEY(doc, scope_kind, scope_val)
-);
-CREATE INDEX doc_scopes_lookup ON doc_scopes(scope_kind, scope_val);
-`
-
-// schemaV2 tracks link provenance ('note' extracted from note bodies, 'index' migrated from legacy indices) so
-// reindexing a note preserves migrated graph edges.
-const schemaV2 = `
-ALTER TABLE links ADD COLUMN source TEXT NOT NULL DEFAULT 'note';
 CREATE INDEX links_source ON links(source);
-`
-
-// schemaV3 adds partial indexes over active notes and stale links so graph recall and SessionStart stale counts
-// skip archive/report records (~97% of docs rows) instead of scanning the full docs table.
-const schemaV3 = `
-CREATE INDEX IF NOT EXISTS docs_note_name ON docs(name) WHERE kind = 'note';
-CREATE INDEX IF NOT EXISTS docs_note_path ON docs(path) WHERE kind = 'note';
-CREATE INDEX IF NOT EXISTS links_stale ON links(doc) WHERE stale = 1;
-`
-
-// schemaV4 widens doc_scopes.scope_kind to allow typed feedback categories ('category') alongside repo/project/keyword.
-const schemaV4 = `
-CREATE TABLE doc_scopes_v4(
+CREATE INDEX links_stale ON links(doc) WHERE stale = 1;
+CREATE TABLE doc_scopes(
   doc        TEXT NOT NULL REFERENCES docs(path) ON DELETE CASCADE ON UPDATE CASCADE,
   scope_kind TEXT NOT NULL CHECK(scope_kind IN ('repo','project','keyword','category')),
   scope_val  TEXT NOT NULL,
@@ -90,12 +67,13 @@ CREATE TABLE doc_scopes_v4(
   at         TEXT NOT NULL,
   PRIMARY KEY(doc, scope_kind, scope_val)
 );
-INSERT INTO doc_scopes_v4(doc, scope_kind, scope_val, source, at)
-  SELECT doc, scope_kind, scope_val, source, at FROM doc_scopes;
-DROP TABLE doc_scopes;
-ALTER TABLE doc_scopes_v4 RENAME TO doc_scopes;
 CREATE INDEX doc_scopes_lookup ON doc_scopes(scope_kind, scope_val);
 `
+
+// Schema returns the single declarative SQLite schema descriptor for the memory bank.
+func Schema(dbPath string) sqlite.Schema {
+	return sqlite.Schema{Name: "memory", DDL: bankSchema, DBPath: dbPath}
+}
 
 // Store satisfies the read and stale-marking contracts so hooks and flows never import this package.
 var (
@@ -122,15 +100,9 @@ func Open(ctx context.Context, memoryDir, dbPath string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	steps := []sqlite.Step{
-		{Version: 1, Name: "bank v1", SQL: schemaV1},
-		{Version: 2, Name: "bank v2 link source", SQL: schemaV2},
-		{Version: 3, Name: "bank v3 partial note and stale indexes", SQL: schemaV3},
-		{Version: 4, Name: "bank v4 category scopes", SQL: schemaV4},
-	}
-	if err := sqlite.Migrate(ctx, db, dbPath, steps); err != nil {
+	if err := sqlite.Reconcile(ctx, db, Schema(dbPath)); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("bank: migrate %s: %w", dbPath, err)
+		return nil, fmt.Errorf("bank: reconcile %s: %w", dbPath, err)
 	}
 	return &Store{db: db, dir: memoryDir, lockPath: dbPath + ".lock", now: time.Now}, nil
 }

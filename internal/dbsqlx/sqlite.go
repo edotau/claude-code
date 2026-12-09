@@ -17,41 +17,35 @@ import (
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
-var sqliteMigrations = []sqlite.Step{
-	{
-		Version: 1,
-		Name:    "init_memory_tables",
-		SQL: `CREATE TABLE IF NOT EXISTS memories (
-			id TEXT PRIMARY KEY,
-			session_id TEXT NOT NULL,
-			title TEXT NOT NULL DEFAULT '',
-			body TEXT NOT NULL,
-			path TEXT NOT NULL DEFAULT '',
-			tags TEXT NOT NULL DEFAULT '[]',
-			created_at TEXT NOT NULL
-		);
-		CREATE INDEX IF NOT EXISTS idx_memories_session ON memories(session_id, created_at);
-		CREATE TABLE IF NOT EXISTS knowledge_docs (
-			id TEXT PRIMARY KEY,
-			title TEXT NOT NULL DEFAULT '',
-			content TEXT NOT NULL,
-			source TEXT NOT NULL DEFAULT '',
-			doc_type TEXT NOT NULL DEFAULT '',
-			tags TEXT NOT NULL DEFAULT '[]',
-			chunk_index INTEGER NOT NULL DEFAULT 0,
-			chunk_total INTEGER NOT NULL DEFAULT 1,
-			created_at TEXT NOT NULL
-		);
-		CREATE TABLE IF NOT EXISTS chat_history (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			session_id TEXT NOT NULL,
-			role TEXT NOT NULL,
-			content TEXT NOT NULL,
-			created_at TEXT NOT NULL
-		);
-		CREATE INDEX IF NOT EXISTS idx_chat_history_session ON chat_history(session_id, id);`,
-	},
-}
+const sqliteSchema = `CREATE TABLE IF NOT EXISTS memories (
+	id TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL,
+	title TEXT NOT NULL DEFAULT '',
+	body TEXT NOT NULL,
+	path TEXT NOT NULL DEFAULT '',
+	tags TEXT NOT NULL DEFAULT '[]',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memories_session ON memories(session_id, created_at);
+CREATE TABLE IF NOT EXISTS knowledge_docs (
+	id TEXT PRIMARY KEY,
+	title TEXT NOT NULL DEFAULT '',
+	content TEXT NOT NULL,
+	source TEXT NOT NULL DEFAULT '',
+	doc_type TEXT NOT NULL DEFAULT '',
+	tags TEXT NOT NULL DEFAULT '[]',
+	chunk_index INTEGER NOT NULL DEFAULT 0,
+	chunk_total INTEGER NOT NULL DEFAULT 1,
+	created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chat_history (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL,
+	role TEXT NOT NULL,
+	content TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_history_session ON chat_history(session_id, id);`
 
 // SQLiteBackend implements memo.Backend and memo.SessionForker over internal/store/sqlite.
 type SQLiteBackend struct {
@@ -87,9 +81,10 @@ func NewSQLite(ctx context.Context, cfg memo.BackendConfig) (*SQLiteBackend, err
 		return nil, fmt.Errorf("dbsqlx: open sqlite: %w", err)
 	}
 	if !cfg.ReadOnly {
-		if err := sqlite.Migrate(ctx, db, dbPath, sqliteMigrations); err != nil {
+		s := sqlite.Schema{Name: "dbsqlx", DDL: sqliteSchema, DBPath: dbPath}
+		if err := sqlite.Reconcile(ctx, db, s); err != nil {
 			_ = db.Close()
-			return nil, fmt.Errorf("dbsqlx: migrate sqlite: %w", err)
+			return nil, fmt.Errorf("dbsqlx: reconcile sqlite: %w", err)
 		}
 	}
 	return &SQLiteBackend{db: db, cfg: cfg}, nil

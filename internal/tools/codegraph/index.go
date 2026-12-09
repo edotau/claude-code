@@ -88,8 +88,7 @@ func OpenReadOnly(ctx context.Context, root, stateDir string) (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	version, err := sqlite.UserVersion(ctx, db)
-	if err != nil || version != resultSchema {
+	if !sqlite.MatchesSchema(ctx, db, graphSchema) {
 		_ = db.Close()
 		return openEmptyReadOnly(ctx, canonical)
 	}
@@ -126,7 +125,7 @@ func OpenMemory(ctx context.Context, root string) (*Index, error) {
 }
 
 func (idx *Index) prepare(ctx context.Context) error {
-	if err := sqlite.Migrate(ctx, idx.db, idx.dbPath, schemaSteps()); err != nil {
+	if err := sqlite.Reconcile(ctx, idx.db, sqlite.Schema{Name: "codegraph", DDL: graphSchema, DBPath: idx.dbPath}); err != nil {
 		return err
 	}
 	idx.loadModule(ctx)
@@ -213,8 +212,7 @@ func dbRoot(ctx context.Context, path string) (string, bool) {
 		return "", false
 	}
 	defer func() { _ = db.Close() }()
-	version, err := sqlite.UserVersion(ctx, db)
-	if err != nil || version != resultSchema {
+	if !sqlite.MatchesSchema(ctx, db, graphSchema) {
 		return "", false
 	}
 	var root string

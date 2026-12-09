@@ -5,8 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-
-	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
 // extractorVersion changes whenever stored facts would differ for unchanged sources; a change forces a full rebuild.
@@ -38,8 +36,8 @@ const (
 	stateExcluded  = "excluded"
 )
 
-// files.dropped, packages.dropped and packages.shape_hash extend section 5 so counters survive incremental syncs.
-const schemaV1 = `
+// graphSchema is the single canonical SQLite schema for codegraph; Reconcile handles machine-local migrations.
+const graphSchema = `
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 CREATE TABLE nodes(
@@ -100,10 +98,6 @@ CREATE INDEX edges_dst   ON edges(dst, kind);
 CREATE INDEX edges_src   ON edges(src, kind);
 CREATE INDEX edges_owner ON edges(owner);
 `
-
-func schemaSteps() []sqlite.Step {
-	return []sqlite.Step{{Version: 1, Name: "codegraph v1", SQL: schemaV1}}
-}
 
 // dbtx is the query surface shared by *sql.DB and *sql.Tx.
 type dbtx interface {

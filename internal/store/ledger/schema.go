@@ -8,10 +8,8 @@ import (
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
 
-// sqliteSchemaVersion numbers the index layout; it moves independently of the UsageRow SchemaVersion.
-const sqliteSchemaVersion = 3
-
-const schemaV1 = `
+// ledgerSchema is the single canonical SQLite schema for the usage ledger; Reconcile handles machine-local migrations.
+const ledgerSchema = `
 CREATE TABLE IF NOT EXISTS usage_rows (
 	id TEXT PRIMARY KEY,
 	ts TEXT NOT NULL,
@@ -35,7 +33,10 @@ CREATE TABLE IF NOT EXISTS usage_rows (
 	session_id TEXT,
 	duration_ms INTEGER,
 	tries_json TEXT,
-	losses_json TEXT
+	losses_json TEXT,
+	price_ref TEXT,
+	estimated INTEGER,
+	try INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_usage_rows_day ON usage_rows(day);
 CREATE INDEX IF NOT EXISTS idx_usage_rows_provider_profile_day ON usage_rows(provider, profile, day);
@@ -61,25 +62,6 @@ CREATE TABLE IF NOT EXISTS holds (
 );
 CREATE INDEX IF NOT EXISTS idx_holds_active ON holds(provider, profile, released_at);
 `
-
-var schemaSteps = []sqlite.Step{
-	{
-		Version: 1,
-		Name:    "init_ledger",
-		SQL:     schemaV1,
-	},
-	{
-		// Added as a step, not in schemaV1: an index already at version 1 never re-runs its CREATE TABLE.
-		Version: 2,
-		Name:    "usage_rows_price_ref_estimated",
-		SQL:     "ALTER TABLE usage_rows ADD COLUMN price_ref TEXT;\nALTER TABLE usage_rows ADD COLUMN estimated INTEGER;",
-	},
-	{
-		Version: sqliteSchemaVersion,
-		Name:    "usage_rows_try",
-		SQL:     "ALTER TABLE usage_rows ADD COLUMN try INTEGER;",
-	},
-}
 
 // Store pairs the SQLite WAL usage index with the JSONL append log.
 type Store struct {
@@ -107,7 +89,7 @@ func Open(ctx context.Context, dbPath, logPath string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := sqlite.Migrate(ctx, db, migratePath, schemaSteps); err != nil {
+	if err := sqlite.Reconcile(ctx, db, sqlite.Schema{Name: "ledger", DDL: ledgerSchema, DBPath: migratePath}); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

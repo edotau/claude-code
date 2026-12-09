@@ -57,8 +57,8 @@ func Open(ctx context.Context, root, dbPath string, manifest Manifest) (*Index, 
 }
 
 func (idx *Index) prepare(ctx context.Context, dbPath string) error {
-	steps := []sqlite.Step{{Version: 1, Name: "instruction sections", SQL: instructionDDL}}
-	if err := sqlite.Migrate(ctx, idx.db, dbPath, steps); err != nil {
+	s := sqlite.Schema{Name: "instruction", DDL: instructionDDL, DBPath: dbPath}
+	if err := sqlite.Reconcile(ctx, idx.db, s); err != nil {
 		return err
 	}
 	return sqlite.WithTx(ctx, idx.db, func(tx *sql.Tx) error {
@@ -86,9 +86,8 @@ func OpenReadOnly(ctx context.Context, dbPath string, manifest Manifest) (*Index
 		return nil, err
 	}
 	idx := &Index{db: db, manifest: m}
-	version, err := sqlite.UserVersion(ctx, db)
-	if err == nil && version != 1 {
-		err = fmt.Errorf("instruction: database schema %d, want 1", version)
+	if !sqlite.MatchesSchema(ctx, db, instructionDDL) {
+		err = fmt.Errorf("instruction: database schema drift; run claude-code index build")
 	}
 	if err == nil {
 		err = db.QueryRowContext(ctx, `SELECT root FROM instruction_meta`).Scan(&idx.root)
