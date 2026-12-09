@@ -193,7 +193,7 @@ func newReviewLoopFlagSet(a *reviewLoopArgs) *flag.FlagSet {
 	fs.StringVar(&a.cfg.AuthorFamily, "author-family", "", "author model family (default: claude)")
 	fs.IntVar(&a.cfg.Rounds, "rounds", 1, "review rounds, 1..3 (default 1)")
 	fs.StringVar(&a.bar, "bar", "", "fix bar severity (CRITICAL|HIGH|MEDIUM|LOW)")
-	fs.StringVar(&a.level, "level", "", "alias for --bar (CRITICAL|HIGH+|MEDIUM+|all)")
+	fs.StringVar(&a.level, "level", "", "alias for --bar (default HIGH+ inline; MEDIUM+ with --async-fix)")
 	fs.IntVar(&a.cfg.MaxFindings, "max-findings", loop.DefaultMaxFindings, "cap triaged findings (0 = uncapped)")
 	fs.IntVar(&a.reviewers, "reviewers", 0, "number of other-family reviewers (default 1, 2 on security paths)")
 	fs.StringVar(&a.familiesCSV, "families", "", "comma-separated reviewer families (e.g. gpt,gemini)")
@@ -214,6 +214,13 @@ func runReviewLoop(ctx context.Context, args []string, streams verb.IO) int {
 	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, ""))
 	if code != -1 {
 		return code
+	}
+	if a.bar == "" && a.level == "" {
+		if a.asyncFix {
+			a.level = "MEDIUM+"
+		} else {
+			a.level = "HIGH+"
+		}
 	}
 	sev, err := loop.ParseSeverityBar(a.bar, a.level)
 	if err != nil || len(pos) > 0 || (a.format != "text" && a.format != "tree" && a.format != "json" && a.format != "stream") {

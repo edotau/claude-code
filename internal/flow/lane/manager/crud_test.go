@@ -129,3 +129,41 @@ func TestReviewFixSingleWorktreeReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRestackRebaseAndConflictDrop(t *testing.T) {
+	root, repo := initManagerRepo(t)
+	ctx, wtRoot := t.Context(), filepath.Join(root, "wt")
+	commitFile := func(dir, name, body, msg string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"add", name}, {"commit", "--quiet", "-m", msg}} {
+			cmd := exec.CommandContext(ctx, "git", args...)
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+	}
+	commitFile(repo, "shared.txt", "base\n", "seed shared")
+	lane, err := manager.Create(ctx, manager.CreateOpts{Repo: repo, Slug: "review-fixes", Target: "main", Root: wtRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitFile(lane.Path, "fix.txt", "polish\n", "lane polish")
+	commitFile(repo, "other.txt", "task2\n", "main disjoint")
+	res, err := manager.Restack(ctx, repo, lane, "main")
+	if err != nil || res.Action != "rebased" {
+		t.Fatalf("disjoint Restack = (%+v, %v); want rebased", res, err)
+	}
+	commitFile(lane.Path, "shared.txt", "lane-edit\n", "lane shared")
+	commitFile(repo, "shared.txt", "main-rewrite\n", "main shared")
+	res, err = manager.Restack(ctx, repo, lane, "main")
+	if err != nil || res.Action != "conflict_dropped" || len(res.ConflictedFiles) != 1 || res.ConflictedFiles[0] != "shared.txt" {
+		t.Fatalf("conflicted Restack = (%+v, %v); want conflict_dropped on shared.txt", res, err)
+	}
+	if err := manager.Remove(ctx, repo, "review-fixes", false); err != nil {
+		t.Fatal(err)
+	}
+}

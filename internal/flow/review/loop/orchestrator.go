@@ -15,8 +15,23 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 )
 
-// DefaultLoopIterations caps async review-fix rounds to 3 so non-blocking polish never runs unboundedly.
-const DefaultLoopIterations = 3
+// Loop iteration bounds: default 3 rounds for MEDIUM sweeps, clamped to 1..5 rounds.
+const (
+	MinLoopIterations     = 1
+	DefaultLoopIterations = 3
+	MaxLoopIterations     = 5
+)
+
+// ClampLoopIterations bounds async loop iterations to 1..MaxLoopIterations (defaulting <= 0 to 3).
+func ClampLoopIterations(n int) int {
+	if n <= 0 {
+		return DefaultLoopIterations
+	}
+	if n > MaxLoopIterations {
+		return MaxLoopIterations
+	}
+	return n
+}
 
 // LoopState carries chained state across iterations of a single-agent review-fix loop.
 type LoopState struct {
@@ -27,11 +42,14 @@ type LoopState struct {
 	Head          string              `json:"head,omitempty"`
 	Lane          string              `json:"lane"`
 	WorktreeDir   string              `json:"worktree_dir"`
+	Level         string              `json:"level,omitempty"`
+	MaxFindings   int                 `json:"max_findings,omitempty"`
 	Iteration     int                 `json:"iteration"`
 	MaxIterations int                 `json:"max_iterations"`
 	Open          []subagents.Finding `json:"open"`
 	Resolved      []string            `json:"resolved"`
 	Deferred      []subagents.Finding `json:"deferred"`
+	Restacked     []string            `json:"restacked,omitempty"`
 	LoopCompleted bool                `json:"loop_completed"`
 	Status        string              `json:"status"`
 	LastCommit    string              `json:"last_commit,omitempty"`
@@ -57,26 +75,21 @@ type LoopOrchestrator struct {
 	mu            sync.RWMutex
 }
 
-// NewLoopOrchestrator constructs a single-agent loop orchestrator defaulting to DefaultLoopIterations rounds.
+// NewLoopOrchestrator constructs a single-agent loop orchestrator clamped to 1..5 rounds (default 3).
 func NewLoopOrchestrator(agentName string, maxIterations int, stateDir string, handler LoopHandler) *LoopOrchestrator {
-	if maxIterations <= 0 {
-		maxIterations = DefaultLoopIterations
-	}
 	return &LoopOrchestrator{
 		agentName:     agentName,
-		maxIterations: maxIterations,
+		maxIterations: ClampLoopIterations(maxIterations),
 		stateDir:      stateDir,
 		handler:       handler,
 	}
 }
 
-// SetMaxIterations updates the iteration ceiling for subsequent Dispatch calls.
+// SetMaxIterations updates the iteration ceiling for subsequent Dispatch calls (clamped to 1..5).
 func (o *LoopOrchestrator) SetMaxIterations(n int) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if n > 0 {
-		o.maxIterations = n
-	}
+	o.maxIterations = ClampLoopIterations(n)
 }
 
 // StartAsync runs Dispatch on a background goroutine so sequential callers proceed without blocking.

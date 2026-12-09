@@ -182,6 +182,17 @@ func SplitBlockingFindings(findings []subagents.Finding, bar status.Severity) (b
 	return blocking, async
 }
 
+// FilterFindingsForLevel deduplicates, severity-filters, and caps open findings for one review-fix sweep.
+func FilterFindingsForLevel(findings []subagents.Finding, bar status.Severity, maxFindings int) []subagents.Finding {
+	open := make([]subagents.Finding, 0, len(findings))
+	for _, f := range findings {
+		if IsOpenFinding(f) {
+			open = append(open, f)
+		}
+	}
+	return Triage(open, bar, maxFindings)
+}
+
 func VerdictFromFindings(findings []subagents.Finding, bar status.Severity) (string, int) {
 	open := 0
 	hasCritical := false

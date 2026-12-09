@@ -37,7 +37,11 @@ inputs:
   fix:
     type: bool
     default: false
-    description: Fix all open findings at or above the level in one batch
+    description: Fix blocking bugs inline and hand MEDIUM findings to the async loop
+  max_async_rounds:
+    type: int
+    default: 3
+    description: Async MEDIUM fix loop rounds (3..5, clamped at 5)
 loop:
   max_iter: 3
   until:
@@ -90,8 +94,8 @@ claude-code review run --format stream                                          
 claude-code review run --no-llm --format stream                                           # static-only (~50ms, $0)
 claude-code review run --level HIGH+ --max-findings 8 --reviewers 2 --focus bugs,security # targeted deep pass
 claude-code review settle <patch-id> <finding-id> --resolution fix --reason "<why>"       # settle open finding
-claude-code review fix [<patch-id>] [--lane review-fixes]                                 # async fix in 1 reused lane
-claude-code review run --async-fix --format stream                                        # review + non-blocking fix
+claude-code review fix [<patch-id>] --level MEDIUM --max-findings 10 --max-iter 3         # async sweep in 1 lane
+claude-code review run --async-fix --format stream                                        # HIGH+ inline, MEDIUM async
 claude-code workflow run evaluate-code --var fix=true --format tree                       # doc loop (up to 3 rounds)
 claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count == 0' --var fix=true # override doc loop
 ```
@@ -106,10 +110,10 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
 3. **Two-tier gate (`blocking` vs `async`):** `loop.Triage` deduplicates (`+/-3` lines) and splits open findings into
    `blocking_count` (`CRITICAL` + `HIGH` bugs) vs `async_count` (remaining `MEDIUM`/`LOW`). Foreground blocks **only**
    while `blocking_count > 0`.
-4. **Async state-chaining loop (`2..3`):** once `blocking_count == 0` (`review.unblocked == true`), sequential tasks
-   proceed immediately while `review.async_loop` (`loop.LoopOrchestrator`) runs ONE agent in ONE reused `Role: review`
-   worktree (`review-fixes`), chaining `LoopState` until `loop_completed == true` or round 3 (deferring non-blocking
-   leftovers to `memory/techdebt/`).
+4. **Async state-chaining loop (`3..5` rounds):** once `blocking_count == 0` (`review.unblocked == true`), sequential
+   tasks proceed immediately while `review.async_loop` (`loop.LoopOrchestrator`) runs ONE agent in ONE reused
+   `review-fixes` lane (`manager.Restack` via `gitx.MergeTree` + `FastForward`/`RebaseOnto`/conflict-drop), deferring
+   leftovers past the cap to `memory/techdebt/`. Run `review fix --level LOW|all --max-findings N` separately on demand.
 
 ### Resolving findings
 
@@ -197,6 +201,8 @@ input_from:
   patch_id: review.patch_id
   base: scope.base
   head: scope.head
+  max_findings: inputs.max_findings
+  max_iterations: inputs.max_async_rounds
 output:
   started: bool
   lane: string
