@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // The seen store is one file per context window (a session, or one subagent in it): what it was already offered.
@@ -153,17 +154,42 @@ func seenName(session string) string {
 
 // SourceOf maps a file the host loaded to the index's source path, relative to the root the index was built from.
 func (idx *Index) SourceOf(file string) (string, bool) {
-	file = strings.TrimSpace(file)
-	if file == "" || idx.root == "" || !filepath.IsAbs(file) {
+	return relInRoot(idx.root, file)
+}
+
+// SourceOfIn also resolves files loaded from a linked worktree checkout whose repo root matches indexed sources.
+func (idx *Index) SourceOfIn(file, workdir string) (string, bool) {
+	if src, ok := idx.SourceOf(file); ok {
+		return src, true
+	}
+	workdir = strings.TrimSpace(workdir)
+	if workdir == "" {
 		return "", false
 	}
-	for _, pair := range [][2]string{{idx.root, file}, {realPath(idx.root), realPath(file)}} {
+	rel, ok := relInRoot(paths.RepoRootOrDir(workdir), file)
+	if !ok || !idx.hasSource(rel) {
+		return "", false
+	}
+	return rel, true
+}
+
+func relInRoot(root, file string) (string, bool) {
+	file = strings.TrimSpace(file)
+	if file == "" || root == "" || !filepath.IsAbs(file) {
+		return "", false
+	}
+	for _, pair := range [][2]string{{root, file}, {realPath(root), realPath(file)}} {
 		rel, err := filepath.Rel(pair[0], pair[1])
 		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return filepath.ToSlash(rel), true
 		}
 	}
 	return "", false
+}
+
+func (idx *Index) hasSource(source string) bool {
+	var found int
+	return idx.db.QueryRow(`SELECT 1 FROM instruction_files WHERE source=? LIMIT 1`, source).Scan(&found) == nil
 }
 
 // realPath resolves symlinks so a host path through a link still matches the root; it falls back to the input.
