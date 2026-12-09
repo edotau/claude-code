@@ -83,7 +83,7 @@ func (h *handler) Events() []event.HookEvent {
 	return []event.HookEvent{event.PostToolUse, event.Stop}
 }
 
-// Handle masks secrets in ToolResponse or Stop output and never emits raw secret values.
+// Handle masks secrets in ToolResponse or Stop output and trims oversized Bash help output on PostToolUse.
 func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDecision, error) {
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
 	if in.Event != "" && in.Event != event.PostToolUse && in.Event != event.Stop {
@@ -92,12 +92,24 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	m := h.newMasker(ctx)
 	defer m.cancel()
 	maskedOutput, count := m.maskInput(in)
-	if count <= 0 {
+	candidate := in.ToolResponse
+	if count > 0 {
+		candidate = maskedOutput
+	}
+	trimmedOutput, trimmed := trimHelpOutput(in, candidate, defaultHelpMaxLines, defaultHelpMaxBytes)
+	if count <= 0 && !trimmed {
 		return allow, nil
+	}
+	if count <= 0 {
+		return event.HookDecision{Action: event.ActionRewrite, MaskedOutput: trimmedOutput, Module: ModuleName}, nil
+	}
+	finalOut := maskedOutput
+	if trimmed {
+		finalOut = trimmedOutput
 	}
 	return event.HookDecision{
 		Action:        event.ActionNotify,
-		MaskedOutput:  maskedOutput,
+		MaskedOutput:  finalOut,
 		SystemMessage: fmt.Sprintf("mask: redacted %d sensitive value(s) from output", count),
 		Module:        ModuleName,
 	}, nil
