@@ -199,6 +199,11 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	if err != nil {
 		return pick.Input{}, err
 	}
+	if rf.Profile != "" && rf.Provider == "" {
+		if prov, ok := findProfileProviderIn(reg, route.ProfileID(rf.Profile)); ok {
+			rf.Provider = string(prov)
+		}
+	}
 	cat, err := LoadModelCatalog(store)
 	if err != nil {
 		return pick.Input{}, err
@@ -399,6 +404,18 @@ func HoldLoginSlot(login route.LoginID) (release func()) {
 		return func() {}
 	}
 	return func() { _ = sm.Release(slot.ID) }
+}
+
+// loginInFlight returns the current live slot count for login across running dispatches and proxy calls.
+func loginInFlight(login route.LoginID) int {
+	if !login.Valid() {
+		return 0
+	}
+	sm, err := slots.NewManager(filepath.Join(paths.StateDir(), "providers"), slots.DefaultPerLoginCap)
+	if err != nil {
+		return 0
+	}
+	return sm.InFlight(login)
 }
 
 // PoolTopologyFor is ResolvePoolTopology over the vault at vaultPath (the default one when empty), so a routing

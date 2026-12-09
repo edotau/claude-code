@@ -100,7 +100,7 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 		return nil, &CallError{Kind: ErrAuth, Reason: "no_credential", Login: t.Login, Model: t.Model, Cause: err}
 	}
 	eff := provider.EffectiveEndpoint(profile).Merge(t.EndpointInfo())
-	targetHost := cmp.Or(profile.WorkspaceHost, eff.Host, profile.BaseURL)
+	targetHost := cmp.Or(profile.WorkspaceHost, profile.BaseURL, eff.Host)
 	if err := token.VerifyBinding(provider.ID, profile.ID, targetHost); err != nil {
 		return nil, &CallError{Kind: ErrAuth, Reason: "binding_mismatch", Login: t.Login, Model: t.Model, Cause: err}
 	}

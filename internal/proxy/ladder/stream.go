@@ -140,6 +140,13 @@ func setRetryAfter(out http.ResponseWriter, wait time.Duration) {
 // SetRetryAfter is setRetryAfter for the daemon's no-route reply.
 func SetRetryAfter(out http.ResponseWriter, wait time.Duration) { setRetryAfter(out, wait) }
 
+// WriteWireError writes a wire-formatted JSON error response for daemon-level failures (503/401/413).
+func WriteWireError(w http.ResponseWriter, wire route.Wire, code int, kind, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_, _ = w.Write(errorBody(wire, kind, message))
+}
+
 func statusFor(ce *upstream.CallError) int {
 	switch ce.Kind {
 	case upstream.ErrTimeout:

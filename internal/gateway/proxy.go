@@ -260,7 +260,7 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	}
 	closeDeps := func() { _ = usageLedger.Close() }
 	walkerCfg := ladder.Config{
-		Codecs: dialect.DefaultRegistry(), Sender: caller, Billing: profileBilling(reg), Ledger: usageSettler(usageLedger),
+		Codecs: dialect.DefaultRegistry(), Sender: slotSender{inner: caller}, Billing: profileBilling(reg), Ledger: usageSettler(usageLedger),
 		State:  inventory.NewStateStore(filepath.Join(provDir, "login-state.json")),
 		Served: servedModel(reg), Thinking: thinkingMode(store),
 	}
@@ -304,6 +304,21 @@ func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 	}
 }
 
+// slotSender tracks live Databricks proxy calls in the shared slot pool so concurrent calls spread across dev/qa/prod.
+type slotSender struct{ inner ladder.Sender }
+
+func (s slotSender) Do(ctx context.Context, req upstream.Request) (*upstream.Response, error) {
+	if req.Target.Provider == route.ProviderDatabricks && req.Target.Login.Valid() {
+		release := HoldLoginSlot(req.Target.Login)
+		defer release()
+	}
+	return s.inner.Do(ctx, req)
+}
+
+func (s slotSender) Remint(ctx context.Context, login route.LoginID) bool {
+	return s.inner.Remint(ctx, login)
+}
+
 // proxyPlanner turns one proxied call into its try ladder through the same pick.Plan the CLI previews use.
 type proxyPlanner struct{ vault *lazyVault }
 
@@ -314,16 +329,13 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	}
 	rf := ResolveFlags{Model: string(in.Model), Profile: string(in.Profile),
 		Session: cmp.Or(in.Claims.Dispatch, in.Claims.Nonce)}
-	if rf.Profile == "" && len(in.Claims.Profiles) > 0 {
+	multiProfile := rf.Profile == "" && len(in.Claims.Profiles) > 1
+	if rf.Profile == "" && len(in.Claims.Profiles) == 1 {
 		rf.Profile = string(in.Claims.Profiles[0])
 	}
 	p.vault.mu.Lock() // LoadPickInput opens the vault itself; the lock keeps it off a concurrent Acquire's open
-	if rf.Profile != "" {
-		if prov, ok := findProfileProvider(ctx, route.ProfileID(rf.Profile)); ok {
-			rf.Provider = string(prov)
-		}
-	}
-	plan, err := PlanOrWiden(ctx, agent, rf)
+	rf = resolveProxyProvider(ctx, rf, in.Claims.Profiles, multiProfile)
+	plan, err := planProxyRoute(ctx, agent, rf, in.Claims.Dispatch == "")
 	p.vault.mu.Unlock()
 	if err != nil {
 		return plan, err
@@ -332,6 +344,74 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 		return plan, errors.New(cmp.Or(plan.Reason, "no admitted hop"))
 	}
 	return plan, nil
+}
+
+func resolveProxyProvider(
+	ctx context.Context, rf ResolveFlags, claimProfiles []route.ProfileID, multiProfile bool,
+) ResolveFlags {
+	if rf.Profile != "" {
+		if prov, ok := findProfileProvider(ctx, route.ProfileID(rf.Profile)); ok {
+			rf.Provider = string(prov)
+		}
+		return rf
+	}
+	if multiProfile && len(claimProfiles) > 0 {
+		if prov, ok := findProfileProvider(ctx, claimProfiles[0]); ok {
+			rf.Provider = string(prov)
+		}
+	}
+	return rf
+}
+
+// planProxyRoute spreads concurrent interactive Databricks calls across dev/qa/prod and adds sibling failover hops.
+func planProxyRoute(ctx context.Context, agent route.AgentID, rf ResolveFlags, interactive bool) (route.RoutePlan, error) {
+	if rf.Provider != string(route.ProviderDatabricks) {
+		return PlanOrWiden(ctx, agent, rf)
+	}
+	if rf.Profile == "" {
+		if interactive {
+			rf.Session = ""
+		}
+		return PlanOrWiden(ctx, agent, rf)
+	}
+	wideRF := rf
+	wideRF.Profile, wideRF.Session = "", ""
+	pinnedLogin := route.ProviderDatabricks.Login(route.ProfileID(rf.Profile))
+	if interactive && loginInFlight(pinnedLogin) > 0 {
+		if wide, werr := PlanOrWiden(ctx, agent, wideRF); werr == nil && len(wide.Hops) > 0 {
+			return wide, nil
+		}
+	}
+	plan, err := PlanOrWiden(ctx, agent, rf)
+	wide, werr := PlanOrWiden(ctx, agent, wideRF)
+	if len(plan.Hops) == 0 {
+		if werr == nil && len(wide.Hops) > 0 {
+			return wide, nil
+		}
+		return plan, err
+	}
+	if werr == nil && len(wide.Hops) > 0 {
+		plan.Hops = appendSiblingHops(plan.Hops, wide.Hops)
+	}
+	return plan, err
+}
+
+func appendSiblingHops(base, extra []route.Hop) []route.Hop {
+	seen := make(map[route.LoginID]bool, len(base))
+	for _, h := range base {
+		seen[h.Route.Login] = true
+	}
+	out := append([]route.Hop(nil), base...)
+	for _, h := range extra {
+		if seen[h.Route.Login] {
+			continue
+		}
+		seen[h.Route.Login] = true
+		h.N = len(out) + 1
+		h.Role = route.HopSibling
+		out = append(out, h)
+	}
+	return out
 }
 
 // PlanOrWiden widens a model unserved on the pinned provider (e.g. fable on Databricks) to native or any provider.

@@ -575,7 +575,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 	leaf := df.leafTier.AgentType != ""
 	parent := idsOrEnv(df.parent)
 	cached := completedParentLeaves(parent, parent != "")
-	spreader := newLeafSpreader(df.leafTier.SpreadProfiles)
+	spreader := newLeafSpreader(df.leafTier.AgentType == "" || df.leafTier.SpreadProfiles)
 	return func(ctx context.Context, b subagents.Brief, workdir string, schema []byte) (subagents.Completion, error) {
 		prompt, err := b.Render()
 		if err != nil {
@@ -598,7 +598,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 			Plan: plan, Workdir: dir, Prompt: prompt, agentType: b.AgentType, role: b.Role,
 			parent: parent, dispatchID: b.ID, taskKey: tKey,
 			timeout: cmp.Or(b.Budget.Deadline, df.timeout), tools: df.tools,
-			OutputSchema: schema, retry: leaf || plan.Request.Overlay.Fallback != route.FallbackNone,
+			OutputSchema: schema, retry: leaf || plan.Request.Overlay.Fallback != route.FallbackNone, slotHeld: true,
 		})
 		if runErr != nil && res.Completion.Status == "" {
 			return res.Completion, runErr

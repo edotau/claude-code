@@ -115,9 +115,11 @@ type Sources struct {
 	ProxyRoot string
 	Dispatch  string // the dispatch id the proxy stamps on every ledger row of this token; empty for a plain launch
 	Try       int    // the dispatch's 1-based try, stamped beside Dispatch; 0 for a plain launch
-	Registry  *registry.Registry
-	Minter    Minter
-	Acquirer  Acquirer
+	// Profiles overrides the token's admitted profiles when an unpinned multi-profile session rotates across logins.
+	Profiles []route.ProfileID
+	Registry *registry.Registry
+	Minter   Minter
+	Acquirer Acquirer
 }
 
 // Resolve gives a routed launch its access: a minted session token through the proxy, else the profile's credential.
@@ -150,14 +152,30 @@ func mintAccess(r route.Resolved, src Sources) (Access, error) {
 	if err != nil {
 		return Access{}, fmt.Errorf("launch: start time of pid %d: %w", pid, err)
 	}
+	profiles := src.Profiles
+	if len(profiles) == 0 {
+		profiles = []route.ProfileID{r.Profile}
+	}
 	token, err := src.Minter.Mint(auth.SessionClaims{
-		Profiles: []route.ProfileID{r.Profile}, PID: pid, Start: start, Agent: r.Agent, Dispatch: src.Dispatch,
+		Profiles: profiles, PID: pid, Start: start, Agent: r.Agent, Dispatch: src.Dispatch,
 		Try: src.Try,
 	})
 	if err != nil {
 		return Access{}, fmt.Errorf("launch: mint session token: %w", err)
 	}
-	return Access{BaseURL: ProxyBase(src.ProxyRoot, r.Profile), Token: token}, nil
+	baseURL := ProxyBase(src.ProxyRoot, r.Profile)
+	if len(profiles) > 1 {
+		baseURL = proxyRootURL(src.ProxyRoot)
+	}
+	return Access{BaseURL: baseURL, Token: token}, nil
+}
+
+func proxyRootURL(addr string) string {
+	root := strings.TrimRight(addr, "/")
+	if !strings.Contains(root, "://") {
+		root = "http://" + root
+	}
+	return root
 }
 
 // ProxyBase is the loopback root with the /p/<profile> tag the daemon strips before routing.

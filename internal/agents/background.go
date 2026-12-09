@@ -52,6 +52,7 @@ type DispatchRun struct {
 	tools        bool
 	OutputSchema []byte
 	retry        bool // a failed one-hop dispatch runs once more after a cooldown; callers with their own loop leave it off
+	slotHeld     bool // true when the caller's leafSpreader already acquired the login slot
 }
 
 func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (dispatchexec.Result, error) {
@@ -61,6 +62,10 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 	}
 	if len(hops) == 0 {
 		return dispatchexec.Result{}, fmt.Errorf("no route: %s", cmp.Or(run.Plan.Reason, "no hop"))
+	}
+	if !run.slotHeld && hops[0].Login.Valid() {
+		releaseSlot := gateway.HoldLoginSlot(hops[0].Login)
+		defer releaseSlot()
 	}
 	id := run.dispatchID
 	if id == "" {
