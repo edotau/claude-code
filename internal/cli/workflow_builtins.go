@@ -90,6 +90,9 @@ func registerSharedMemoryAndAnalyzeTools(reg *toolset.Registry) {
 	registerLazyFuncTool(reg, bank.NewRememberTool(nil).Spec(), func() (capability.FunctionTool, error) {
 		return bank.NewRememberTool(workflow.WorkingMemoryFromContext), nil
 	})
+	registerLazyFuncTool(reg, bank.NewArchiveTool().Spec(), func() (capability.FunctionTool, error) {
+		return bank.NewArchiveTool(), nil
+	})
 	registerLazyFuncTool(reg, analyze.NewCheckMarkdownTool().Spec(), func() (capability.FunctionTool, error) {
 		return analyze.NewCheckMarkdownTool(), nil
 	})

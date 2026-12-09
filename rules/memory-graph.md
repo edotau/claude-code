@@ -57,4 +57,4 @@ consolidates it, so no command has to be run. Store, hook steps and flags:
   `docs/templates/note.md` is the shape. Link with `[[note-name]]` and `pkg:<dir>`, `file:<path>`, `sym:<pkg>.<Name>`.
 - **No splitting by length (owner ruling, 2026-12-04):** one topic per file; a note is never split for its length.
 - **Verbs:** `claude-code memory recall <terms> [--graph]`, `memory remember <text> [--type T] [--about kind:target]`,
-  `memory stale`; `claude-code memory -h` lists the rest.
+  `memory stale`, `memory archive [--list|--dry-run]`; `claude-code memory -h` lists the rest.

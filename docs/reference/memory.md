@@ -123,10 +123,30 @@ to invoke a command:
   `GetHistory` (selected in workflow runs via `CLAUDE_MEMORY_PROVIDER`, `CLAUDE_MEMORY_CONNECTION`, and
   `CLAUDE_EMBED_*`).
 
+## Archive Offload (`memory/archive/` + `state/memory/.env`)
+
+`claude-code memory init` idempotently generates a non-secret `state/memory/.env` file (`0600`) colocated beside
+`state/memory/memory.db` (never overwriting user edits):
+
+- `MEMORY_ARCHIVE_REMOTE`: primary encrypted `rclone` target (default `gdrive_crypt:vault/memory-archive`).
+- `MEMORY_ARCHIVE_CACHE_REMOTE`: optional secondary/LAN `rclone` cache target (for example, local SFTP storage).
+- `MEMORY_ARCHIVE_RCLONE_CONFIG`: optional `rclone.conf` path override.
+- `MEMORY_ARCHIVE_VAULT_KEY`: secret name in `state/vault-v1.db` holding the `rclone.conf` encryption password
+  (default `MAC_STORAGE_RCLONE_CONFIG_PASSWORD`); unlocked in memory via `RCLONE_CONFIG_PASS` for the child `rclone`
+  process only, never stored in `.env` or logs.
+- `MEMORY_ARCHIVE_MIN_AGE`: minimum file age before offload (default `14d`; `0` archives all files).
+- `MEMORY_ARCHIVE_BUNDLE`: pack matched files into a single `memory-archive-<UTC>.tar.zst` (or `.tar.gz` fallback)
+  bundle before upload (`true` by default), verify remote size via `rclone lsjson`, and delete local copies while
+  preserving `memory/archive/`.
+
+Agents and workflows can invoke the same engine via the `memory.archive` function tool (`offload`, `list`, `restore`)
+backed by the `cli:rclone` default capability.
+
 ## CLI Verbs (`claude-code memory`)
 
 ```bash
 claude-code memory init [--root <dir>] [--bank <dir>] [--db <path>] [--format text|json]
+claude-code memory archive [--list | --restore <name>] [--dry-run] [--min-age D] [--bundle] [--keep-local] [--force] [--remote R] [--cache-remote R] [--env-file P] [--bank <dir>] [--db <path>] [--format text|json]
 claude-code memory reindex [--bank <dir>] [--db <path>] [--write-index] [--format text|json]
 claude-code memory recall [query...] [--repo R] [--project P] [--path P]... [--graph] [--semantic] [--root <dir>] [--limit N] [--max-bytes N] [--include-stale] [--format text|json]
 claude-code memory graph [--root <dir>] [--bank <dir>] [--db <path>] [--format text|json]

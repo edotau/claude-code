@@ -29,7 +29,7 @@ func NewMemoryVerb() verb.Verb {
 
 var memoryValueFlags = []string{
 	"bank", "db", "file", "format", "repo", "project", "path", "limit", "max-bytes", "root", "cwd", "trigger", "max-rows",
-	"name", "type", "about", "description",
+	"name", "type", "about", "description", "env-file", "min-age", "remote", "cache-remote", "restore",
 }
 
 func memorySpec() verb.Spec {
@@ -41,10 +41,11 @@ func memorySpec() verb.Spec {
 			{Name: "stale", Group: "AUDIT", Summary: "report stale code and note citations against the code graph", Run: runMemoryStale},
 			{Name: "graph", Group: "INDEX", Summary: "sync a repo's codegraph map into memory/codegraph/<repo>.md and reindex", Run: runMemoryGraph},
 			{Name: "index", Group: "INDEX", Summary: "render or write the repo-sectioned MEMORY.md index", Run: runMemoryIndex},
-			{Name: "init", Group: "INDEX", Summary: "bootstrap the native memory layout, codegraph map, memory.db and MEMORY.md", Run: runMemoryInit},
+			{Name: "init", Group: "INDEX", Summary: "bootstrap the native memory layout, archive .env, codegraph map, memory.db and MEMORY.md", Run: runMemoryInit},
 			{Name: "migrate", Group: "INDEX", Summary: "build memory graph edges and scopes from existing index files", Run: runMemoryMigrate},
 			{Name: "reindex", Group: "INDEX", Summary: "scan the notes directory and update memory.db and MEMORY.md", Run: runMemoryReindex},
 			{Name: "update", Group: "INDEX", Summary: "reindex, rewrite MEMORY.md and report stale citations", Run: runMemoryUpdate},
+			{Name: "archive", Group: "NOTES", Summary: "offload, list or restore memory/archive bundles via rclone", Run: runMemoryArchive},
 			{Name: "recall", Group: "NOTES", Summary: "search and rank notes by lexical, code-link and scope signals", Run: runMemoryRecall},
 			{Name: "remember", Group: "NOTES", Summary: "save a note and reindex", Run: runMemoryRemember},
 			{Name: "search", Group: "NOTES", Summary: "ranked note search", Run: runMemorySearch},
@@ -888,13 +889,15 @@ func runMemoryMigrate(ctx context.Context, args []string, streams verb.IO) int {
 }
 
 type memoryInitReport struct {
-	BankDir   string                  `json:"bank_dir"`
-	DBPath    string                  `json:"db_path"`
-	Layout    bank.InitResult         `json:"layout"`
-	Codegraph codegraphops.SyncResult `json:"codegraph"`
-	Reindex   bank.ReindexStats       `json:"reindex"`
-	Migrate   bank.MigrateStats       `json:"migrate"`
-	WroteMD   bool                    `json:"wrote_index"`
+	BankDir           string                  `json:"bank_dir"`
+	DBPath            string                  `json:"db_path"`
+	ArchiveEnv        string                  `json:"archive_env"`
+	ArchiveEnvCreated bool                    `json:"archive_env_created"`
+	Layout            bank.InitResult         `json:"layout"`
+	Codegraph         codegraphops.SyncResult `json:"codegraph"`
+	Reindex           bank.ReindexStats       `json:"reindex"`
+	Migrate           bank.MigrateStats       `json:"migrate"`
+	WroteMD           bool                    `json:"wrote_index"`
 }
 
 func runMemoryInit(ctx context.Context, args []string, streams verb.IO) int {
@@ -921,15 +924,20 @@ func runMemoryInit(ctx context.Context, args []string, streams verb.IO) int {
 	if format == "json" {
 		return verb.WriteJSONExit(streams, rep)
 	}
-	fmt.Fprintf(streams.Out, "init %s: +%d dirs +%d files  codegraph=%s  indexed=%d unchanged=%d removed=%d  wrote_index=%v\n",
-		rep.BankDir, rep.Layout.DirsCreated, rep.Layout.FilesCreated, rep.Codegraph.NotePath,
-		rep.Reindex.Changed, rep.Reindex.Scanned-rep.Reindex.Changed, rep.Reindex.Removed, rep.WroteMD)
+	fmt.Fprintf(streams.Out, "init %s: +%d dirs +%d files  archive_env=%s (created=%v)  codegraph=%s  indexed=%d unchanged=%d removed=%d  wrote_index=%v\n",
+		rep.BankDir, rep.Layout.DirsCreated, rep.Layout.FilesCreated, rep.ArchiveEnv, rep.ArchiveEnvCreated,
+		rep.Codegraph.NotePath, rep.Reindex.Changed, rep.Reindex.Scanned-rep.Reindex.Changed, rep.Reindex.Removed, rep.WroteMD)
 	return verb.ExitOK
 }
 
 func execMemoryInit(ctx context.Context, bankFlag, dbFlag, root string) (memoryInitReport, error) {
 	dir, dbPath := resolveBankPaths(bankFlag, dbFlag)
 	layout, err := bank.InitLayout(dir)
+	if err != nil {
+		return memoryInitReport{}, err
+	}
+	envPath := bank.DefaultArchiveEnvPath(dbPath)
+	envCreated, err := bank.InitArchiveEnv(envPath)
 	if err != nil {
 		return memoryInitReport{}, err
 	}
@@ -955,7 +963,111 @@ func execMemoryInit(ctx context.Context, bankFlag, dbFlag, root string) (memoryI
 		return memoryInitReport{}, err
 	}
 	return memoryInitReport{
-		BankDir: dir, DBPath: dbPath, Layout: layout, Codegraph: cgRes,
-		Reindex: reidx, Migrate: mig, WroteMD: wrote,
+		BankDir: dir, DBPath: dbPath, ArchiveEnv: envPath, ArchiveEnvCreated: envCreated,
+		Layout: layout, Codegraph: cgRes, Reindex: reidx, Migrate: mig, WroteMD: wrote,
 	}, nil
+}
+
+const memoryArchiveLine = "claude-code memory archive [--list | --restore <name>] [--dry-run] [--min-age D]\n" +
+	"       [--bundle] [--keep-local] [--force] [--remote R] [--cache-remote R] [--env-file P]\n" +
+	"       [--bank <dir>] [--db <path>] [--format text|json]"
+
+func runMemoryArchive(ctx context.Context, args []string, streams verb.IO) int {
+	var bf bankFlags
+	fs := newBankFlagSet("memory archive", &bf)
+	envFile := fs.String("env-file", "", "archive .env config file (default: <state>/memory/.env)")
+	remote := fs.String("remote", "", "primary rclone remote override")
+	cacheRemote := fs.String("cache-remote", "", "optional cache rclone remote override")
+	minAge := fs.String("min-age", "", "minimum file age to offload (e.g. 14d, 24h, 0)")
+	bundle := fs.Bool("bundle", true, "pack archive files into one .tar.zst bundle before upload")
+	dryRun := fs.Bool("dry-run", false, "report candidates and targets without uploading or deleting")
+	keepLocal := fs.Bool("keep-local", false, "upload without deleting local files in memory/archive")
+	listMode := fs.Bool("list", false, "list archived bundles on the configured remote")
+	restoreName := fs.String("restore", "", "restore one archived bundle or file into memory/archive")
+	force := fs.Bool("force", false, "overwrite existing files when restoring an archive")
+	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(memoryArchiveLine))
+	if code != -1 {
+		return code
+	}
+	if code := verb.CheckTextJSON(streams, "memory archive", pos, bf.format); code != -1 {
+		return code
+	}
+	if *listMode && strings.TrimSpace(*restoreName) != "" {
+		fmt.Fprintln(streams.Err, "claude-code memory archive: --list and --restore cannot be used together")
+		return verb.ExitUsage
+	}
+	var bundleOverride *bool
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "bundle" {
+			b := *bundle
+			bundleOverride = &b
+		}
+	})
+	dir, dbPath := resolveBankPaths(bf.bankDir, bf.dbPath)
+	opts := bank.ArchiveOptions{
+		BankDir: dir, DBPath: dbPath, EnvPath: *envFile, Remote: *remote, CacheRemote: *cacheRemote,
+		MinAge: *minAge, Bundle: bundleOverride, DryRun: *dryRun, KeepLocal: *keepLocal, Force: *force,
+	}
+	return execMemoryArchive(ctx, opts, *listMode, strings.TrimSpace(*restoreName), bf.format, streams)
+}
+
+func execMemoryArchive(
+	ctx context.Context,
+	opts bank.ArchiveOptions,
+	listMode bool,
+	restoreName string,
+	format string,
+	streams verb.IO,
+) int {
+	switch {
+	case listMode:
+		rep, err := bank.ListArchives(ctx, opts)
+		if err != nil {
+			return verb.FailRuntime(streams, "memory archive", err)
+		}
+		if format == "json" {
+			return verb.WriteJSONExit(streams, rep)
+		}
+		formatArchiveListText(streams.Out, rep)
+	case restoreName != "":
+		rep, err := bank.RestoreArchive(ctx, opts, restoreName)
+		if err != nil {
+			return verb.FailRuntime(streams, "memory archive", err)
+		}
+		if format == "json" {
+			return verb.WriteJSONExit(streams, rep)
+		}
+		fmt.Fprintf(streams.Out, "restored %s from %s -> %s (extracted=%d skipped=%d)\n",
+			rep.Name, rep.Source, rep.ArchiveDir, rep.Extracted, rep.Skipped)
+	default:
+		rep, err := bank.OffloadArchive(ctx, opts)
+		if err != nil {
+			return verb.FailRuntime(streams, "memory archive", err)
+		}
+		if format == "json" {
+			return verb.WriteJSONExit(streams, rep)
+		}
+		formatArchiveOffloadText(streams.Out, rep)
+	}
+	return verb.ExitOK
+}
+
+func formatArchiveListText(w io.Writer, rep bank.ArchiveListReport) {
+	fmt.Fprintf(w, "remote: %s  items: %d\n", rep.Remote, len(rep.Items))
+	for _, it := range rep.Items {
+		fmt.Fprintf(w, "  %s  %d bytes  %s\n", it.Name, it.Size, it.ModTime)
+	}
+}
+
+func formatArchiveOffloadText(w io.Writer, rep bank.ArchiveReport) {
+	mode := "offload"
+	if rep.DryRun {
+		mode = "dry-run"
+	}
+	fmt.Fprintf(w, "%s %s -> %s (min-age=%s bundle=%t candidates=%d bytes=%d uploaded=%d removed=%d)\n",
+		mode, rep.ArchiveDir, rep.Remote, rep.MinAge, rep.Bundle,
+		rep.CandidateFiles, rep.CandidateBytes, rep.UploadedFiles, rep.RemovedLocal)
+	if rep.BundleName != "" {
+		fmt.Fprintf(w, "  bundle: %s (%d bytes)\n", rep.BundleName, rep.BundleBytes)
+	}
 }

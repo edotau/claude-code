@@ -3,10 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -48,5 +51,40 @@ func TestMemoryVerbsRememberThenFindTheNote(t *testing.T) {
 	}
 	if out, code := memoryVerb(t, runMemoryStale, dir, "--root", t.TempDir()); code != verb.ExitOK {
 		t.Fatalf("stale = %d %q; a report never fails", code, out)
+	}
+}
+
+func TestMemoryInitCreatesArchiveEnvAndArchiveDryRun(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	dir := t.TempDir()
+	out, code := memoryVerb(t, runMemoryInit, dir, "--root", t.TempDir(), "--format", "json")
+	if code != verb.ExitOK {
+		t.Fatalf("memory init(first) = %d %q", code, out)
+	}
+	var rep memoryInitReport
+	if err := json.Unmarshal([]byte(out), &rep); err != nil || !rep.ArchiveEnvCreated {
+		t.Fatalf("decode first init report: err=%v rep=%+v", err, rep)
+	}
+	if _, err := os.Stat(rep.ArchiveEnv); err != nil {
+		t.Fatalf("expected archive env at %s: %v", rep.ArchiveEnv, err)
+	}
+	out2, code := memoryVerb(t, runMemoryInit, dir, "--root", t.TempDir(), "--format", "json")
+	if code != verb.ExitOK {
+		t.Fatalf("memory init(second) = %d %q", code, out2)
+	}
+	var rep2 memoryInitReport
+	if err := json.Unmarshal([]byte(out2), &rep2); err != nil || rep2.ArchiveEnvCreated {
+		t.Fatalf("second init should preserve archive env: err=%v rep=%+v", err, rep2)
+	}
+	archOut, code := memoryVerb(t, runMemoryArchive, dir, "--dry-run", "--format", "json")
+	if code != verb.ExitOK {
+		t.Fatalf("memory archive --dry-run = %d %q", code, archOut)
+	}
+	var archRep bank.ArchiveReport
+	if err := json.Unmarshal([]byte(archOut), &archRep); err != nil || !archRep.DryRun || archRep.CandidateFiles != 0 {
+		t.Fatalf("archive dry-run report = (%+v, %v)", archRep, err)
+	}
+	if _, code := memoryVerb(t, runMemoryArchive, dir, "--list", "--restore", "a.tar.zst"); code != verb.ExitUsage {
+		t.Fatalf("--list + --restore = %d, want ExitUsage", code)
 	}
 }

@@ -18,6 +18,8 @@ const (
 	ToolNameStale = "memory.stale"
 	// ToolNameRemember records a session-scoped working memory entry.
 	ToolNameRemember = "memory.remember"
+	// ToolNameArchive offloads, lists, or restores memory/archive bundles via rclone.
+	ToolNameArchive = "memory.archive"
 )
 
 // StoreResolver optionally supplies an already-open memo.Store from context (for example a workflow's shared store).
@@ -266,6 +268,87 @@ func (t RememberTool) Call(ctx context.Context, args map[string]any) (map[string
 		return nil, bankToolErr(ToolNameRemember, err)
 	}
 	return map[string]any{"remembered": true, "session_id": strings.TrimSpace(in.SessionID)}, nil
+}
+
+// ArchiveTool adapts memory/archive rclone offload, list, and restore to capability.FunctionTool.
+type ArchiveTool struct{}
+
+// NewArchiveTool constructs the memory.archive FunctionTool.
+func NewArchiveTool() ArchiveTool { return ArchiveTool{} }
+
+func (ArchiveTool) Name() string { return ToolNameArchive }
+
+func (ArchiveTool) Spec() capability.ToolSpec {
+	return capability.ToolSpec{
+		Name:        ToolNameArchive,
+		Description: "offload, list, or restore memory/archive bundles via rclone using state/memory/.env",
+		Access:      capability.AccessWrite,
+		Idempotent:  false,
+	}
+}
+
+func (ArchiveTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"action":       map[string]any{"type": "string", "enum": []string{"offload", "list", "restore"}},
+			"dry_run":      map[string]any{"type": "boolean"},
+			"min_age":      map[string]any{"type": "string"},
+			"bundle":       map[string]any{"type": "boolean"},
+			"keep_local":   map[string]any{"type": "boolean"},
+			"restore_name": map[string]any{"type": "string"},
+			"force":        map[string]any{"type": "boolean"},
+			"remote":       map[string]any{"type": "string"},
+			"cache_remote": map[string]any{"type": "string"},
+			"env_file":     map[string]any{"type": "string"},
+		},
+	}
+}
+
+func (ArchiveTool) Call(ctx context.Context, args map[string]any) (map[string]any, error) {
+	var in struct {
+		Action      string `json:"action"`
+		DryRun      bool   `json:"dry_run"`
+		MinAge      string `json:"min_age"`
+		Bundle      *bool  `json:"bundle"`
+		KeepLocal   bool   `json:"keep_local"`
+		RestoreName string `json:"restore_name"`
+		Force       bool   `json:"force"`
+		Remote      string `json:"remote"`
+		CacheRemote string `json:"cache_remote"`
+		EnvFile     string `json:"env_file"`
+	}
+	if err := decodeBankArgs(ToolNameArchive, args, &in); err != nil {
+		return nil, err
+	}
+	opts := ArchiveOptions{
+		EnvPath: in.EnvFile, Remote: in.Remote, CacheRemote: in.CacheRemote,
+		MinAge: in.MinAge, Bundle: in.Bundle, DryRun: in.DryRun, KeepLocal: in.KeepLocal, Force: in.Force,
+	}
+	switch strings.TrimSpace(in.Action) {
+	case "", "offload":
+		rep, err := OffloadArchive(ctx, opts)
+		if err != nil {
+			return nil, bankToolErr(ToolNameArchive, err)
+		}
+		return encodeBankResult(ToolNameArchive, rep)
+	case "list":
+		rep, err := ListArchives(ctx, opts)
+		if err != nil {
+			return nil, bankToolErr(ToolNameArchive, err)
+		}
+		return encodeBankResult(ToolNameArchive, rep)
+	case "restore":
+		rep, err := RestoreArchive(ctx, opts, strings.TrimSpace(in.RestoreName))
+		if err != nil {
+			return nil, bankToolErr(ToolNameArchive, err)
+		}
+		return encodeBankResult(ToolNameArchive, rep)
+	default:
+		return nil, &capability.ToolError{
+			Code: capability.ErrInvalidArgs, Tool: ToolNameArchive, Message: "action must be offload, list, or restore",
+		}
+	}
 }
 
 func callWithStore(

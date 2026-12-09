@@ -57,8 +57,21 @@ func DefaultCapabilities() []capability.Capability {
 			Access:  capability.AccessRead,
 			Enabled: true,
 		},
+		cliRcloneCapability(),
 		placeholder("mcp:web_search", "web search; the overlay supplies the server command or URL"),
 		placeholder("mcp:browser", "browser automation; the overlay supplies the server command or URL"),
+	}
+}
+
+func cliRcloneCapability() capability.Capability {
+	return capability.Capability{
+		ID:      "cli:rclone",
+		Kind:    capability.KindCLI,
+		Summary: "Cloud and SFTP storage sync for encrypted memory archive offload",
+		Command: "rclone",
+		Check:   []string{"rclone", "version"},
+		Access:  capability.AccessWrite,
+		Enabled: true,
 	}
 }
 
