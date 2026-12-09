@@ -50,6 +50,7 @@ func Default(o Options) []Check {
 	return []Check{
 		configuredPaths(o),
 		Config(o.ConfigDir),
+		VSCode(o.ConfigDir, o.StateDir, ""),
 		Vault(o.VaultPath),
 		Credentials(o.LoginStatePath, o.Now),
 		Codegraph(o.RepoRoot, o.StateDir, o.Now),

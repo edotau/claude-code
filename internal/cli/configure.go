@@ -429,8 +429,8 @@ func runConfigureVSCode(ctx context.Context, args []string, streams verb.IO) int
 	if a.models {
 		return runConfigureVSCodeModels(ctx, streams)
 	}
-	if len(pos) > 0 || (a.apply && a.pickerKey == "") {
-		fmt.Fprintln(streams.Err, "usage: claude-code configure vscode [--models | --picker-key K [--apply]] [--format text|json]")
+	if len(pos) > 0 {
+		fmt.Fprintln(streams.Err, "usage: claude-code configure vscode [--models | [--picker-key K] [--apply]] [--format text|json]")
 		return verb.ExitUsage
 	}
 	targets, err := vscodeTargets(ctx, a)
@@ -441,22 +441,23 @@ func runConfigureVSCode(ctx context.Context, args []string, streams verb.IO) int
 	if len(backups) > 0 {
 		saveRevert(ctx, streams, configure.RevertRecord{Kind: configure.RevertVSCode, VSCode: backups})
 	}
-	ext, extErr := stageVSCodeDatabricksExtension(ctx)
+	ext, health, extErr := stageVSCodeDatabricksExtension(ctx, a.apply)
 	if extErr != nil {
 		exit = verb.ExitRuntime
 	}
 	if a.format == "json" {
 		payload := struct {
-			Targets   []configure.VSCodeTarget `json:"targets"`
-			Extension *vscode.ExtensionResult  `json:"extension,omitempty"`
-			Error     string                   `json:"error,omitempty"`
-		}{Targets: targets, Extension: ext}
+			Targets    []configure.VSCodeTarget `json:"targets"`
+			Extension  *vscode.ExtensionResult  `json:"extension,omitempty"`
+			Extensions []vscode.ExtensionHealth `json:"extensions,omitempty"`
+			Error      string                   `json:"error,omitempty"`
+		}{Targets: targets, Extension: ext, Extensions: health}
 		if extErr != nil {
 			payload.Error = extErr.Error()
 		}
 		return max(exit, verb.WriteJSONExit(streams, payload))
 	}
-	configure.FormatVSCodeText(streams.Out, targets, ext, extErr)
+	configure.FormatVSCodeText(streams.Out, targets, ext, health, extErr)
 	return exit
 }
 
@@ -692,37 +693,69 @@ func resolveVSCodeProxyAddr(ctx context.Context) string {
 	return gateway.DefaultProxyAddr
 }
 
-func stageVSCodeDatabricksExtension(ctx context.Context) (*vscode.ExtensionResult, error) {
-	srcDir := filepath.Join(paths.ConfigDir(), "vscode", "databricks-models")
-	if _, err := os.Stat(filepath.Join(srcDir, "package.json")); err != nil {
-		return nil, nil
-	}
+func stageVSCodeDatabricksExtension(ctx context.Context, apply bool) (*vscode.ExtensionResult, []vscode.ExtensionHealth, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	profiles := readyDatabricksVSCodeProfiles(ctx)
-	stageDir := filepath.Join(paths.StateDir(), "harness", "vscode", "databricks-models")
-	res, err := vscode.StageExtension(srcDir, stageDir, profiles)
+	expected, err := vscode.ExpectedExtensions(paths.ConfigDir(), paths.StateDir())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	linked, err := vscode.LinkExtension(home, stageDir, res.ID)
+	if !apply {
+		health, err := vscode.InspectExtensions(home, expected)
+		return previewDatabricksExtension(ctx, expected), health, err
+	}
+	ext, err := applyVSCodeExtensions(ctx, home)
 	if err != nil {
-		return &res, err
+		return ext, nil, err
 	}
-	res.Linked = linked
-	// Also keep the checkout's own extensions linked: the agents view and the task board.
+	expected, err = vscode.ExpectedExtensions(paths.ConfigDir(), paths.StateDir())
+	if err != nil {
+		return ext, nil, err
+	}
+	health, err := vscode.RepairExtensions(home, expected)
+	return ext, health, err
+}
+
+func previewDatabricksExtension(ctx context.Context, expected []vscode.ExtensionResult) *vscode.ExtensionResult {
+	for _, exp := range expected {
+		if strings.Contains(exp.ID, "databricks-models") {
+			res := exp
+			res.Profiles = readyDatabricksVSCodeProfiles(ctx)
+			return &res
+		}
+	}
+	return nil
+}
+
+func applyVSCodeExtensions(ctx context.Context, home string) (*vscode.ExtensionResult, error) {
+	srcDir := filepath.Join(paths.ConfigDir(), "vscode", "databricks-models")
+	var out *vscode.ExtensionResult
+	if _, err := os.Stat(filepath.Join(srcDir, "package.json")); err == nil {
+		profiles := readyDatabricksVSCodeProfiles(ctx)
+		stageDir := filepath.Join(paths.StateDir(), "harness", "vscode", "databricks-models")
+		res, err := vscode.StageExtension(srcDir, stageDir, profiles)
+		if err != nil {
+			return nil, err
+		}
+		linked, err := vscode.LinkExtension(home, stageDir, res.ID)
+		if err != nil {
+			return &res, err
+		}
+		res.Linked = linked
+		out = &res
+	}
 	for _, name := range []string{"agents-view", "claude-code-agents"} {
 		src := filepath.Join(paths.ConfigDir(), "vscode", name)
 		if _, statErr := os.Stat(filepath.Join(src, "package.json")); statErr != nil {
 			continue
 		}
-		if srcRes, linkErr := vscode.LinkSourceExtension(home, src); linkErr == nil {
-			res.Linked = append(res.Linked, srcRes.Linked...)
+		if srcRes, linkErr := vscode.LinkSourceExtension(home, src); linkErr == nil && out != nil {
+			out.Linked = append(out.Linked, srcRes.Linked...)
 		}
 	}
-	return &res, nil
+	return out, nil
 }
 
 func readyDatabricksVSCodeProfiles(ctx context.Context) []string {

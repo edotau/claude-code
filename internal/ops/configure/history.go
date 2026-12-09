@@ -259,7 +259,7 @@ func PlanVSCode(loc vscode.Location, desired *vscode.Desired, apply bool) VSCode
 	return t
 }
 
-func FormatVSCodeText(w io.Writer, targets []VSCodeTarget, ext *vscode.ExtensionResult, extErr error) {
+func FormatVSCodeText(w io.Writer, targets []VSCodeTarget, ext *vscode.ExtensionResult, health []vscode.ExtensionHealth, extErr error) {
 	for _, t := range targets {
 		fmt.Fprintln(w, textx.Truncate(fmt.Sprintf("%-16s exists=%-5t %s", t.Edition, t.Exists, t.Path), 80))
 		for _, e := range t.Edits {
@@ -281,9 +281,37 @@ func FormatVSCodeText(w io.Writer, targets []VSCodeTarget, ext *vscode.Extension
 			fmt.Fprintf(w, "  linked: %s\n", link)
 		}
 	}
+	formatVSCodeHealth(w, health)
 	if extErr != nil {
 		fmt.Fprintf(w, "  extension error: %v\n", extErr)
 	}
+}
+
+func formatVSCodeHealth(w io.Writer, health []vscode.ExtensionHealth) {
+	for _, h := range health {
+		status := "healthy"
+		switch {
+		case h.Repaired:
+			status = "repaired"
+		case !h.Healthy():
+			status = strings.Join(vscodeIssues(h), ", ") + " (run --apply to repair)"
+		}
+		fmt.Fprintf(w, "  registration %-36s %s  %s\n", h.ID, status, h.ExtensionsDir)
+	}
+}
+
+func vscodeIssues(h vscode.ExtensionHealth) []string {
+	var out []string
+	if !h.Linked {
+		out = append(out, "unlinked")
+	}
+	if h.Obsolete {
+		out = append(out, "obsolete")
+	}
+	if !h.InExtensionsJSON {
+		out = append(out, "missing from extensions.json")
+	}
+	return out
 }
 
 type DesktopReport struct {
