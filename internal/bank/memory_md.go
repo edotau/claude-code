@@ -17,9 +17,13 @@ import (
 const (
 	// globalTitle heads the notes that belong to no repo or project.
 	globalTitle     = "Global"
-	maxIndexDesc    = 160
 	maxIndexReports = 5
+	// maxIndexBytes keeps MEMORY.md under the host's 24.4 KB load limit; past it the host cuts the file's tail.
+	maxIndexBytes = 24000
 )
+
+// indexDescCaps are the description widths tried widest first until the rendered index fits maxIndexBytes.
+var indexDescCaps = []int{160, 120, 100, 90, 80, 70, 60, 50, 40}
 
 // Index builds the pointer index: one section for notes with no repo or project, then one per repo or project.
 func (s *Store) Index(ctx context.Context) (memo.NoteIndex, error) {
@@ -144,13 +148,25 @@ func orderSections(sections map[string]*memo.IndexSection) []memo.IndexSection {
 // RenderIndex writes the index as Markdown. maxRows > 0 keeps each section's share of that many rows, pinned and
 // newest first, and ends a cut section with a count of what was left out; 0 keeps every row.
 func RenderIndex(idx memo.NoteIndex, maxRows int) string {
+	return fitIndex(idx, maxRows, 0)
+}
+
+// fitIndex renders with the widest description cap whose output fits maxIndexBytes, else the narrowest cap.
+func fitIndex(idx memo.NoteIndex, maxRows, sizeHint int) string {
 	var b strings.Builder
-	renderIndex(&b, idx, maxRows)
+	for _, descCap := range indexDescCaps {
+		b.Reset()
+		b.Grow(sizeHint)
+		renderIndex(&b, idx, maxRows, descCap)
+		if b.Len() <= maxIndexBytes {
+			break
+		}
+	}
 	return b.String()
 }
 
 // renderIndex accepts a sized builder so repeated writes can reuse the previous output size estimate.
-func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows int) {
+func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows, descCap int) {
 	total := 0
 	for _, sec := range idx.Sections {
 		total += len(sec.Rows)
@@ -165,7 +181,7 @@ func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows int) {
 		b.WriteString(sec.Title)
 		b.WriteString("\n\n")
 		for _, row := range sec.Rows[:keep] {
-			renderIndexRow(b, row)
+			renderIndexRow(b, row, descCap)
 		}
 		if left := len(sec.Rows) - keep; left > 0 {
 			fmt.Fprintf(b, "- %d more: `claude-code memory recall <terms>`\n", left)
@@ -174,7 +190,7 @@ func renderIndex(b *strings.Builder, idx memo.NoteIndex, maxRows int) {
 }
 
 // renderIndexRow avoids format argument allocations for the common pointer rows.
-func renderIndexRow(b *strings.Builder, row memo.IndexRow) {
+func renderIndexRow(b *strings.Builder, row memo.IndexRow, descCap int) {
 	b.WriteString("- [")
 	b.WriteString(row.Name)
 	b.WriteString("](")
@@ -182,7 +198,7 @@ func renderIndexRow(b *strings.Builder, row memo.IndexRow) {
 	b.WriteByte(')')
 	if row.Description != "" {
 		b.WriteString(" — ")
-		b.WriteString(textx.Truncate(oneLine(row.Description), maxIndexDesc))
+		b.WriteString(textx.Truncate(oneLine(row.Description), descCap))
 	}
 	if len(row.Links) > 0 {
 		b.WriteString(" → ")
@@ -237,10 +253,7 @@ func (s *Store) writeIndexHeld(ctx context.Context, maxRows int) (bool, error) {
 	}
 	target := filepath.Join(s.dir, IndexFile)
 	have, readErr := os.ReadFile(target)
-	var b strings.Builder
-	b.Grow(len(have))
-	renderIndex(&b, idx, maxRows)
-	want := b.String()
+	want := fitIndex(idx, maxRows, len(have))
 	if readErr == nil {
 		want = preserveManualTail(want, string(have))
 		if string(have) == want {
