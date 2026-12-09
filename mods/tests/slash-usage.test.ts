@@ -40,17 +40,21 @@ describe('slash-usage ToolResult dimming', () => {
     mock.store(on)
     on('session.start', async (_$, e) => ({ cwd: e.cwd }))
     on('session.end', async () => ({ sessionId: 'sess-test' }))
-    on('command.register', async () => ({ value: undefined }))
-    on('tool.register', async () => ({ value: undefined }))
+    on('command.register', async (_$, e) => ({ value: { command: e.name } }))
+    on('tool.register', async (_$, e) => ({ value: { tool: e.name } }))
     on('session.id', async () => ({ value: 'sess-test' }))
-    on('session.machine', async () => ({ value: { os: 'darwin', arch: 'arm64' } }))
+    on('session.machine', async () => ({
+      value: { sysname: 'Darwin', release: '24.0.0', machine: 'arm64', packageManagers: [], runtimes: ['node'] },
+    }))
     on('session.surfaces', async () => ({ value: ['terminal'] }))
     on('agent.list', async () => ({ value: [] }))
-    on('process.run', async () => ({ value: { exitCode: 0, stdout: '{}', stderr: '' } }))
+    on('process.run', async () => ({
+      value: { exitCode: 0, stdout: '{}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+    }))
     on('fs.list', async () => ({ value: [] }))
     on('ui.toast', async () => ({ value: undefined }))
 
-    await $.session.start({ trigger: 'startup', isInteractive: true, cwd: '/tmp' })
+    await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
 
     const helpUse = await $.ui.mount({
       plugin: 'harness-mods',
@@ -131,6 +135,6 @@ describe('slash-usage ToolResult dimming', () => {
     })
     expect(await lsRes.keepsBeneath()).toBe(true)
 
-    await $.session.end({ reason: 'other' })
+    await $.session.end({ reason: 'other', sessionId: 'sess-test', resume: { id: 'sess-test' } })
   })
 })
