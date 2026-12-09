@@ -45,7 +45,7 @@ Run order is registration order in `cmd/hookd/wire.go`; a module runs only for t
 
 | # | Module | Events | Effect |
 | --- | --- | --- | --- |
-| 1 | `rewrite` | PreToolUse | Rewrites Bash commands through `tools/shellwrap` (`rules/tools.md`); raises `timeout` |
+| 1 | `rewrite` | PreToolUse | Rewrites Bash commands through `tools/shellwrap` (`rules/tools.md`); raises `timeout`; prefixes `Agent` `description` with served model id |
 | 2 | `guide` | UserPromptSubmit, PreToolUse, InstructionsLoaded, SubagentStart | Adds matched sections; records host-loaded files |
 | 3 | `remember` | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, Stop, PreCompact | Memory |
 | 4 | `spawn` | SubagentStart, SubagentStop, Stop | Adds dispatch context; reports hand-back format |

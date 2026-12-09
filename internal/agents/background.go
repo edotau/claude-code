@@ -408,7 +408,15 @@ func startDispatchStream(
 	id := ids.DispatchID(df.dispatchID)
 	path := dispatchexec.New(DispatchDir(), nil, nil).EventsPath(id)
 	enc := json.NewEncoder(w)
-	writeErr := enc.Encode(dispatchStreamLine{Schema: 1, Type: "started", ID: id, Status: status.DispatchRunning})
+	var initDispatch *subagents.Dispatch
+	if len(preview.Plan.Hops) > 0 {
+		initDispatch = &subagents.Dispatch{
+			Schema: 2, ID: id, Status: status.DispatchRunning, Route: preview.Plan.Hops[0].Route,
+		}
+	}
+	writeErr := enc.Encode(dispatchStreamLine{
+		Schema: 1, Type: "started", ID: id, Status: status.DispatchRunning, Dispatch: initDispatch,
+	})
 	followCtx, cancel := context.WithCancel(ctx)
 	live := dispatchexec.TailEvents(followCtx, path, dispatchexec.TailOptions{Follow: true})
 	printed, done := 0, make(chan struct{})

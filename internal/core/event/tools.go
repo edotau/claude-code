@@ -36,6 +36,16 @@ func (in HookInput) IsRead() bool {
 	}
 }
 
+// IsAgent reports whether the tool call spawns a subagent in any supported agent dialect.
+func (in HookInput) IsAgent() bool {
+	switch strings.ToLower(strings.TrimSpace(in.ToolName)) {
+	case "agent", "task":
+		return true
+	default:
+		return false
+	}
+}
+
 // StopText is the final reply a Stop payload carries, under whichever key the agent's dialect uses; "" when none.
 func (in HookInput) StopText() string {
 	if in.LastAssistantMessage != "" {

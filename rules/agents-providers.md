@@ -45,6 +45,9 @@ runners, the dispatch record and flags: [docs/reference/agents.md](../docs/refer
 - Work for another provider than the host's goes through `agents dispatch`; a dispatch never inherits the host's.
 - Owner default (2026-12-07): fan-out leaves, and any dispatch asked for on Databricks, pass `--pool databricks`.
 - See what ran: `claude-code agents dashboard --tree --status running`; read a leaf: `agents wait|result|tail <id>`.
+- **Agent tool labels:** the host already prints the agent type, so start `description` with the full served model id
+  and a few words (`databricks-claude-sonnet-5-5: proxy cooldowns` or `claude-opus-5-5: route table`), never the agent
+  name again or the whole task.
 - An edit or review request authorizes no commit. A change you did not make is the owner's or a peer's: never
   revert or overwrite it. Stage named files only; no AI-attribution footer.
 - Skills: `skills/subagent-workflows/SKILL.md` (fan-out, briefs, hand-backs), `skills/using-git-worktrees/SKILL.md`

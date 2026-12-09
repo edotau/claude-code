@@ -17,26 +17,33 @@ import (
 // ModuleName identifies the Bash rewrite hook module.
 const ModuleName = "rewrite"
 
-// Options configures the Bash PreToolUse rewrite handler.
+// Options configures the PreToolUse rewrite handler.
 type Options struct {
-	StateDir string // state root for session codemode files; defaults to paths.StateDir()
-	CodeMode string // optional explicit CODEMODE override ("off", "on", "only")
+	StateDir  string // state root for session codemode files; defaults to paths.StateDir()
+	ConfigDir string // config root for agents/*.md frontmatter; defaults to paths.ConfigDir()
+	CodeMode  string // optional explicit CODEMODE override ("off", "on", "only")
 }
 
 type handler struct {
-	stateDir string
-	codeMode string
+	stateDir  string
+	configDir string
+	codeMode  string
 }
 
-// New constructs the PreToolUse Bash command rewrite handler.
+// New constructs the PreToolUse rewrite handler.
 func New(opts Options) event.HookHandler {
 	stateDir := strings.TrimSpace(opts.StateDir)
 	if stateDir == "" {
 		stateDir = paths.StateDir()
 	}
+	configDir := strings.TrimSpace(opts.ConfigDir)
+	if configDir == "" {
+		configDir = paths.ConfigDir()
+	}
 	return &handler{
-		stateDir: stateDir,
-		codeMode: strings.TrimSpace(opts.CodeMode),
+		stateDir:  stateDir,
+		configDir: configDir,
+		codeMode:  strings.TrimSpace(opts.CodeMode),
 	}
 }
 
@@ -48,11 +55,14 @@ func (h *handler) Events() []event.HookEvent {
 	return []event.HookEvent{event.PreToolUse}
 }
 
-// Handle inspects Bash tool calls and rewrites commands when shellwrap selects a wrapped or stripped form.
+// Handle inspects Bash and Agent tool calls and rewrites commands, timeouts, or subagent descriptions.
 func (h *handler) Handle(_ context.Context, in event.HookInput) (event.HookDecision, error) {
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
 	if in.Event != "" && in.Event != event.PreToolUse {
 		return allow, nil
+	}
+	if in.IsAgent() {
+		return h.handleAgent(in), nil
 	}
 	if !in.IsBash() {
 		return allow, nil

@@ -72,6 +72,12 @@ It also sets the Bash `timeout` for a foreground `claude-code agents dispatch|wa
 `permission_mode: auto` the input is not changed and the value is given as context. Under that mode the command
 rewrite is likewise given as context only, because an input change voids auto mode's review of the call.
 
+For `Agent` tool calls, it prefixes `description` with the resolved full served model id
+(`<served-model-id>: <short task>`, e.g. `databricks-claude-sonnet-5-5: proxy cooldowns`), reading the session's
+`ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS}_MODEL` / `ANTHROPIC_MODEL` plus `agents/<name>.md` frontmatter (or thin-wrapper
+target route defaults), upgrading bare Claude ids on Databricks sessions, and stripping redundant agent/tier prefixes.
+Under `permission_mode: auto` it advises via `additionalContext` instead of mutating `tool_input`.
+
 ## `guide` module (`internal/hooks/guide`)
 
 `guide` offers a section at most once per context window (the session, or one subagent in it) and never one the host

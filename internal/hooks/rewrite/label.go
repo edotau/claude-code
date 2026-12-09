@@ -1,0 +1,384 @@
+package rewrite
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/platform/textx"
+)
+
+const agentClipMax = 32
+
+type routingSnapshot struct {
+	Pins  map[string]routingRow              `json:"pins"`
+	Tiers map[string]map[string][]routingRow `json:"tiers"`
+}
+
+type routingRow struct {
+	Agent    string `json:"agent"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+}
+
+var (
+	routingOnce sync.Once
+	routingData routingSnapshot
+)
+
+func loadRoutingDefaults() routingSnapshot {
+	routingOnce.Do(func() {
+		_ = json.Unmarshal(assets.RoutingDefaults(), &routingData)
+	})
+	return routingData
+}
+
+func (h *handler) handleAgent(in event.HookInput) event.HookDecision {
+	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
+	rewritten, served, ok := RewriteAgentDescription(in, h.configDir, os.Getenv)
+	if !ok {
+		return allow
+	}
+	if in.PermissionMode == "auto" {
+		// An input change voids auto mode's review of this call and its parallel siblings; advise instead.
+		return event.HookDecision{
+			Action:            event.ActionContext,
+			Module:            ModuleName,
+			AdditionalContext: fmt.Sprintf("rewrite: prefix Agent description with served model id: %s", rewritten),
+		}
+	}
+	return event.HookDecision{
+		Action:        event.ActionRewrite,
+		Module:        ModuleName,
+		UpdatedInput:  map[string]any{"description": rewritten},
+		SystemMessage: fmt.Sprintf("rewrite: prefixed Agent description with %s", served),
+	}
+}
+
+// RewriteAgentDescription ensures an Agent tool description starts with the full served model ID.
+func RewriteAgentDescription(
+	in event.HookInput, configDir string, getenv func(string) string,
+) (rewritten, served string, ok bool) {
+	if len(in.ToolInput) == 0 {
+		return "", "", false
+	}
+	rawDesc, _ := in.ToolInput["description"].(string)
+	desc := squashWords(rawDesc)
+	if desc == "" {
+		desc = clipPromptTask(strField(in.ToolInput, "prompt"))
+	}
+	if desc == "" {
+		return "", "", false
+	}
+	subagent := strings.TrimSpace(strField(in.ToolInput, "subagent_type"))
+	served = resolveAgentServedModel(in, subagent, configDir, getenv)
+	if served == "" {
+		return "", "", false
+	}
+	return formatAgentLabel(rawDesc, desc, subagent, served)
+}
+
+func formatAgentLabel(rawDesc, desc, subagent, served string) (string, string, bool) {
+	lead, tail, hasColon := splitLeadToken(desc)
+	if strings.EqualFold(lead, served) {
+		if strings.HasPrefix(strings.TrimSpace(rawDesc), served+":") ||
+			strings.HasPrefix(strings.TrimSpace(rawDesc), served+" ") {
+			return rawDesc, "", false
+		}
+		return joinModelLabel(served, tail), served, true
+	}
+	if looksLikeModelID(lead) {
+		if upgraded, changed := upgradeServedLead(lead, served, isThinWrapper(subagent)); changed {
+			return joinModelLabel(upgraded, tail), upgraded, true
+		}
+		return rawDesc, "", false
+	}
+	if hasColon && isRedundantPrefix(lead, subagent) && tail != "" {
+		desc = tail
+	}
+	return joinModelLabel(served, desc), served, true
+}
+
+func upgradeServedLead(lead, served string, wrapper bool) (string, bool) {
+	low := strings.ToLower(lead)
+	if !strings.HasPrefix(served, "databricks-") || strings.HasPrefix(low, "databricks-") {
+		return lead, false
+	}
+	if wrapper || strings.HasPrefix(low, "claude-fable-") {
+		return lead, false
+	}
+	return "databricks-" + low, true
+}
+
+func joinModelLabel(model, tail string) string {
+	tail = strings.TrimSpace(strings.TrimLeft(tail, ":"))
+	if tail == "" {
+		return model
+	}
+	return model + ": " + tail
+}
+
+func resolveAgentServedModel(
+	in event.HookInput, subagent, configDir string, getenv func(string) string,
+) string {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	envHaiku := strings.TrimSpace(getenv("ANTHROPIC_DEFAULT_HAIKU_MODEL"))
+	envSonnet := strings.TrimSpace(getenv("ANTHROPIC_DEFAULT_SONNET_MODEL"))
+	envOpus := strings.TrimSpace(getenv("ANTHROPIC_DEFAULT_OPUS_MODEL"))
+	hostModel := cmp.Or(strings.TrimSpace(getenv("ANTHROPIC_MODEL")), strings.TrimSpace(in.Model))
+	dbx := hasPrefixAny("databricks-", hostModel, envHaiku, envSonnet, envOpus)
+	if isThinWrapper(subagent) {
+		return resolveWrapperModel(strings.ToLower(subagent), strField(in.ToolInput, "prompt"), dbx)
+	}
+	selector := strings.TrimSpace(strField(in.ToolInput, "model"))
+	if selector == "" {
+		selector = agentFrontmatterModel(configDir, subagent)
+	}
+	return resolveInContextModel(selector, hostModel, envHaiku, envSonnet, envOpus, dbx)
+}
+
+func resolveInContextModel(selector, hostModel, envHaiku, envSonnet, envOpus string, dbx bool) string {
+	prefix := ""
+	if dbx {
+		prefix = "databricks-"
+	}
+	switch strings.ToLower(strings.TrimSpace(selector)) {
+	case "haiku":
+		return cmp.Or(envHaiku, prefix+"claude-haiku-5-5")
+	case "sonnet":
+		return cmp.Or(envSonnet, prefix+"claude-sonnet-5-5")
+	case "opus":
+		return cmp.Or(envOpus, prefix+"claude-opus-5-5")
+	case "", "inherit":
+		if isTierAlias(hostModel) {
+			return resolveInContextModel(hostModel, "", envHaiku, envSonnet, envOpus, dbx)
+		}
+		if hostModel != "" {
+			return applyDatabricksPrefix(hostModel, dbx)
+		}
+		return cmp.Or(envOpus, envSonnet, prefix+"claude-sonnet-5-5")
+	default:
+		return applyDatabricksPrefix(strings.TrimSpace(selector), dbx)
+	}
+}
+
+func resolveWrapperModel(agent, prompt string, dbxSession bool) string {
+	modelFlag := extractFlag(prompt, "--model")
+	provFlag := strings.ToLower(extractFlag(prompt, "--provider"))
+	poolFlag := strings.ToLower(extractFlag(prompt, "--pool"))
+	tierFlag := strings.ToLower(extractFlag(prompt, "--tier"))
+
+	prov := wrapperProvider(agent, provFlag, poolFlag, dbxSession)
+	model := modelFlag
+	if model == "" {
+		model, prov = lookupWrapperDefault(agent, prov, poolFlag, tierFlag)
+	}
+	if model == "" {
+		return ""
+	}
+	return applyDatabricksPrefix(model, prov == "databricks")
+}
+
+func wrapperProvider(agent, provFlag, poolFlag string, dbxSession bool) string {
+	if provFlag != "" {
+		return provFlag
+	}
+	if poolFlag == "native" {
+		switch agent {
+		case "codex":
+			return "openai"
+		case "copilot":
+			return "github"
+		case "gemini":
+			return "google"
+		}
+	}
+	if poolFlag == "databricks" || dbxSession {
+		return "databricks"
+	}
+	return ""
+}
+
+func lookupWrapperDefault(agent, prov, poolFlag, tierFlag string) (string, string) {
+	cfg := loadRoutingDefaults()
+	pool := poolFlag
+	if pool == "" && prov == "databricks" {
+		pool = "databricks"
+	}
+	if tierFlag != "" && pool != "" {
+		if row, ok := firstAgentRow(cfg.Tiers[tierFlag][pool], agent); ok {
+			return row.Model, cmp.Or(prov, row.Provider)
+		}
+	}
+	if prov == "databricks" {
+		if row, ok := firstAgentRow(cfg.Tiers["standard"]["databricks"], agent); ok {
+			return row.Model, "databricks"
+		}
+	}
+	if pin, ok := cfg.Pins[agent]; ok && pin.Model != "" {
+		return pin.Model, cmp.Or(prov, pin.Provider)
+	}
+	return "", prov
+}
+
+func firstAgentRow(rows []routingRow, agent string) (routingRow, bool) {
+	for _, r := range rows {
+		if strings.EqualFold(r.Agent, agent) && r.Model != "" {
+			return r, true
+		}
+	}
+	return routingRow{}, false
+}
+
+func agentFrontmatterModel(configDir, subagent string) string {
+	if configDir != "" && subagent != "" && !strings.ContainsAny(subagent, `/\`) {
+		if raw, err := os.ReadFile(filepath.Join(configDir, "agents", subagent+".md")); err == nil {
+			if fm, _, ok := textx.SplitFrontmatter(string(raw)); ok {
+				if m := yamlScalar(fm, "model"); m != "" {
+					return m
+				}
+			}
+		}
+	}
+	switch strings.ToLower(subagent) {
+	case "explore":
+		return "haiku"
+	case "plan":
+		return "inherit"
+	default:
+		return "sonnet"
+	}
+}
+
+func yamlScalar(frontmatter, key string) string {
+	prefix := strings.ToLower(key) + ":"
+	for _, line := range strings.Split(frontmatter, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if len(trimmed) > len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
+			val := strings.TrimSpace(trimmed[len(prefix):])
+			return strings.Trim(val, `"'`)
+		}
+	}
+	return ""
+}
+
+func applyDatabricksPrefix(model string, dbx bool) string {
+	low := strings.ToLower(strings.TrimSpace(model))
+	if !dbx || low == "" || strings.HasPrefix(low, "databricks-") || strings.HasPrefix(low, "claude-fable-") {
+		return strings.TrimSpace(model)
+	}
+	return "databricks-" + strings.TrimSpace(model)
+}
+
+func isThinWrapper(subagent string) bool {
+	switch strings.ToLower(strings.TrimSpace(subagent)) {
+	case "codex", "copilot", "gemini", "opencode":
+		return true
+	default:
+		return false
+	}
+}
+
+func isTierAlias(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "haiku", "sonnet", "opus":
+		return true
+	default:
+		return false
+	}
+}
+
+func isRedundantPrefix(lead, subagent string) bool {
+	low := strings.ToLower(strings.TrimSpace(lead))
+	if subagent != "" && strings.EqualFold(low, subagent) {
+		return true
+	}
+	switch low {
+	case "claude", "codex", "copilot", "gemini", "opencode", "explore", "plan",
+		"general-purpose", "haiku", "sonnet", "opus", "inherit":
+		return true
+	default:
+		return false
+	}
+}
+
+func looksLikeModelID(tok string) bool {
+	low := strings.ToLower(strings.TrimSpace(tok))
+	if strings.HasPrefix(low, "databricks-") || strings.HasPrefix(low, "hf:") {
+		return true
+	}
+	hasDash, hasDigit := false, false
+	for _, r := range low {
+		if r == '-' {
+			hasDash = true
+		} else if r >= '0' && r <= '9' {
+			hasDigit = true
+		}
+	}
+	return hasDash && hasDigit
+}
+
+func splitLeadToken(s string) (lead, tail string, hasColon bool) {
+	first, rest, _ := strings.Cut(s, " ")
+	if trimmed, ok := strings.CutSuffix(first, ":"); ok {
+		return trimmed, strings.TrimSpace(rest), true
+	}
+	if left, right, ok := strings.Cut(first, ":"); ok && left != "" && !strings.EqualFold(left, "hf") {
+		return left, strings.TrimSpace(right + " " + rest), true
+	}
+	return first, strings.TrimSpace(rest), false
+}
+
+func extractFlag(prompt, flagName string) string {
+	words := strings.Fields(prompt)
+	eq := flagName + "="
+	for i, w := range words {
+		if v, ok := strings.CutPrefix(w, eq); ok {
+			return strings.Trim(v, `"'.,;`)
+		}
+		if w == flagName && i+1 < len(words) {
+			return strings.Trim(words[i+1], `"'.,;`)
+		}
+	}
+	return ""
+}
+
+func clipPromptTask(prompt string) string {
+	for _, line := range strings.Split(prompt, "\n") {
+		s := squashWords(line)
+		if s == "" {
+			continue
+		}
+		if len(s) > agentClipMax {
+			return s[:agentClipMax-1] + "…"
+		}
+		return s
+	}
+	return ""
+}
+
+func squashWords(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func strField(m map[string]any, key string) string {
+	v, _ := m[key].(string)
+	return v
+}
+
+func hasPrefixAny(prefix string, vals ...string) bool {
+	for _, v := range vals {
+		if strings.HasPrefix(strings.ToLower(v), prefix) {
+			return true
+		}
+	}
+	return false
+}

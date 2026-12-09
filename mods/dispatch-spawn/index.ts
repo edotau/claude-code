@@ -35,7 +35,18 @@ const BAND_KEY = 'dispatch-spawn'
 const POLL_MS = 5_000
 const MAX_ROWS = 8
 const TASK_CLIP = 32
-const VALUE_FLAGS: readonly string[] = ['--agent', '--tier', '--ability', '--workdir', '--effort']
+const VALUE_FLAGS: readonly string[] = [
+  '--agent',
+  '--tier',
+  '--ability',
+  '--workdir',
+  '--effort',
+  '--model',
+  '--provider',
+  '--profile',
+  '--pool',
+  '--runner',
+]
 const TERMINAL: readonly string[] = ['ok', 'failed', 'canceled', 'lost']
 const AGENT_ENDED: readonly string[] = ['completed', 'failed', 'killed']
 const DISPATCH_ID = /\b\d{8}T\d{6}\.\d{3}-[a-z0-9]+\b/g
