@@ -36,12 +36,13 @@ func diffCatalogs(live, target dbCatalog, targetDDL string) (driftPlan, error) {
 	if err != nil {
 		return driftPlan{}, err
 	}
-	stmts = append(stmts, dropStaleTriggersAndIndexes(live, target, len(rebuilt) > 0 || len(dropTables) > 0)...)
+	dropAllTriggers := len(rebuilt) > 0 || len(dropTables) > 0
+	stmts = append(stmts, dropStaleTriggersAndIndexes(live, target, dropAllTriggers)...)
 	stmts = append(stmts, dropTables...)
 	stmts = append(stmts, vtStmts...)
 	stmts = append(stmts, tblStmts...)
 	needsFKOff = needsFKOff || dropFK || tblFK
-	stmts = append(stmts, createIndexesAndTriggers(live, target, rebuilt)...)
+	stmts = append(stmts, createIndexesAndTriggers(live, target, rebuilt, dropAllTriggers)...)
 	stmts = append(stmts, ftsRebuilds...)
 	if len(stmts) == 0 {
 		return driftPlan{Kind: "adopt", Summary: catalogSummary("adopted matching schema", target)}, nil
@@ -179,7 +180,7 @@ func diffNormalTables(live, target dbCatalog, rebuilt map[string]bool) ([]string
 	return out, needsFKOff, nil
 }
 
-func createIndexesAndTriggers(live, target dbCatalog, rebuilt map[string]bool) []string {
+func createIndexesAndTriggers(live, target dbCatalog, rebuilt map[string]bool, recreateAllTriggers bool) []string {
 	var out []string
 	for _, name := range sortedKeys(target.Indexes) {
 		want := target.Indexes[name]
@@ -191,7 +192,7 @@ func createIndexesAndTriggers(live, target dbCatalog, rebuilt map[string]bool) [
 	for _, name := range sortedKeys(target.Triggers) {
 		want := target.Triggers[name]
 		have, ok := live.Triggers[name]
-		if len(rebuilt) > 0 || !ok || have.NormSQL != want.NormSQL {
+		if recreateAllTriggers || !ok || have.NormSQL != want.NormSQL {
 			out = append(out, want.RawSQL)
 		}
 	}

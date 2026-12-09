@@ -115,7 +115,7 @@ Resolve each finding once (`internal/flow/review/loop/settle.go`); severity neve
 | Level | Allowed resolutions |
 | --- | --- |
 | `CRITICAL`, `HIGH` | `fix`, or `contest` with repo-relative `file:line` proof; never escalate |
-| `MEDIUM` | `fix`, `contest` (cite), `escalate` |
+| `MEDIUM` | `fix`, `contest` (cite), `escalate`, or `techdebt` after 3 rounds (only `CRITICAL` and bug fixes block past 3) |
 | `LOW` | optional below bar; main may file as `techdebt` |
 
 ### Step scope: Resolve diff range, static pre-pass, and reviewer pool
