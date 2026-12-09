@@ -98,22 +98,18 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
 
 ## Single-pass design
 
-`internal/flow/review/loop` runs one pass over `base..head`, writes `<StateDir>/reviews/<patch-id>.json`, and stamps
-`refs/lanes-review/<patch-id>` on `SHIP`.
+`internal/flow/review/loop` reviews `base..head`, writes `<StateDir>/reviews/<patch-id>.json`, and stamps `SHIP`.
 
 1. **Static pre-pass (~50ms, \$0):** `review simplify` + `graph check` on changed files (`--no-llm` stops here).
-2. **Reachable pool:** routes resolve once per non-author family (`gpt`, `gemini`, `claude`); down vendors are skipped
-   at pre-flight. Default `1` reviewer; auto-bumps to `2` on `auth/`, `vault/`, `redact/`, `proxy/`, `ssh/`, `remote/`.
-3. **Parallel `(reviewer x shard)` + strict JSON Schema:** fresh read-only context with `ReviewOutputSchema()`,
-   reporting only concrete high-confidence defects.
-4. **Two-tier gate (`blocking` vs `async`):** `loop.Triage` merges duplicates (`+/-3` lines), filters by `--level`,
-   and splits open findings into `blocking_count` (`CRITICAL` + `HIGH` bugs) vs `async_count` (remaining `MEDIUM`/`LOW`
-   items). Foreground blocks **only** while `blocking_count > 0`.
-5. **Async state-chaining loop (`2..3`):** once `blocking_count == 0` (`review.unblocked == true`), sequential tasks
-   proceed immediately. Any remaining `async_count > 0` hands off to `review.async_loop` (`loop.LoopOrchestrator`),
-   running ONE agent in ONE reused `Role: review` worktree (`review-fixes`, never `review-fixes-2..N`), chaining
-   `LoopState` until `loop_completed == true` or `max_iterations = 3` (deferring remaining non-blocking items to
-   `memory/techdebt/`).
+2. **Reachable pool:** routes resolve per non-author family (`gpt`, `gemini`, `claude`); default `1` reviewer, `2` on
+   `auth/`, `vault/`, `redact/`, `proxy/`, `ssh/`, `remote/`. Parallel `(reviewer x shard)` with `ReviewOutputSchema()`.
+3. **Two-tier gate (`blocking` vs `async`):** `loop.Triage` deduplicates (`+/-3` lines) and splits open findings into
+   `blocking_count` (`CRITICAL` + `HIGH` bugs) vs `async_count` (remaining `MEDIUM`/`LOW`). Foreground blocks **only**
+   while `blocking_count > 0`.
+4. **Async state-chaining loop (`2..3`):** once `blocking_count == 0` (`review.unblocked == true`), sequential tasks
+   proceed immediately while `review.async_loop` (`loop.LoopOrchestrator`) runs ONE agent in ONE reused `Role: review`
+   worktree (`review-fixes`), chaining `LoopState` until `loop_completed == true` or round 3 (deferring non-blocking
+   leftovers to `memory/techdebt/`).
 
 ### Resolving findings
 
@@ -145,9 +141,6 @@ output:
 ```
 
 ### Step review: Run static pre-pass, parallel LLM reviewers, and triage
-
-Executes `review.run` (static pre-pass + hoisted parallel `(reviewer x shard)` with strict JSON Schema + `loop.Triage`
-dedup/severity/cap) and writes the persisted ledger.
 
 ```yaml
 key: review
