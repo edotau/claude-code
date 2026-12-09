@@ -79,3 +79,59 @@ func TestGuideRecallAndSessionDedup(t *testing.T) {
 		t.Fatalf("other session recall = %+v, %v; want context", dec, err)
 	}
 }
+
+func TestGuideInstructionsLoadedSuppressesCoreRecall(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", tmp)
+	skillDir := filepath.Join(tmp, "skills", "widget")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "CLAUDE.md"), []byte("# Core Rule\n\nVerify widget invariants on every build.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("# Widget Skill\n\nWidget deployment workflow steps.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	manifest := instruction.DefaultManifest()
+	manifest.Sources = []instruction.SourceSpec{
+		{Glob: "CLAUDE.md", Tier: instruction.TierCore, Scope: "global"},
+		{Glob: "skills/*/SKILL.md", Tier: instruction.TierRecall, Scope: "global"},
+	}
+	dbPath := filepath.Join(tmp, "instruction", "guidance.db")
+	idx, err := instruction.Open(ctx, tmp, dbPath, manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := idx.Build(ctx); err != nil {
+		_ = idx.Close()
+		t.Fatal(err)
+	}
+	_ = idx.Close()
+
+	h := guide.New(guide.Options{StateDir: tmp, ConfigDir: tmp, DBPath: dbPath, Manifest: &manifest, MaxBytes: 2048})
+	loadDec, err := h.Handle(ctx, event.HookInput{
+		Event:      event.InstructionsLoaded,
+		SessionID:  "sess-core",
+		CWD:        tmp,
+		FilePath:   filepath.Join(tmp, "CLAUDE.md"),
+		LoadReason: "session_start",
+	})
+	if err != nil || loadDec.Action != event.ActionAllow {
+		t.Fatalf("InstructionsLoaded = (%+v, %v), want silent allow", loadDec, err)
+	}
+	promptDec, err := h.Handle(ctx, event.HookInput{
+		Event:     event.UserPromptSubmit,
+		SessionID: "sess-core",
+		CWD:       tmp,
+		Prompt:    "widget invariants deployment workflow",
+	})
+	if err != nil || promptDec.Action != event.ActionContext {
+		t.Fatalf("UserPromptSubmit = (%+v, %v), want context for recall skill", promptDec, err)
+	}
+	if strings.Contains(promptDec.AdditionalContext, "Core Rule") || !strings.Contains(promptDec.AdditionalContext, "Widget Skill") {
+		t.Fatalf("core section must be suppressed while recall skill still fires:\n%s", promptDec.AdditionalContext)
+	}
+}

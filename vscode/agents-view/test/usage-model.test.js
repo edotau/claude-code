@@ -1,7 +1,9 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { clampPct, formatCountdown, groupApi, buildUsage } = require('../lib/usage-model');
+const fs = require('fs');
+const path = require('path');
+const { clampPct, formatCountdown, groupApi, buildUsage, formatUsageStatusBar } = require('../lib/usage-model');
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
 
@@ -52,4 +54,47 @@ test('buildUsage adapts rebuilt schema=1 by_agent/by_model/by_provider payload',
   assert.equal(m.agents[0].models[0].label, 'databricks-claude-opus-5-5');
   assert.equal(m.api[0].title, 'databricks');
   assert.equal(m.footer.windowDays, 7);
+});
+
+test('formatUsageStatusBar renders quota percentage/countdown and rebuilt spend/token fallback', () => {
+  const quotaModel = buildUsage({
+    providers: [{ provider: 'claude', group: 'pro', used_percent: 42, resets_at: new Date(NOW + 7500e3).toISOString(), state: 'ok' }],
+  });
+  assert.equal(formatUsageStatusBar(quotaModel, NOW, 'used').text, '$(pulse) 42% used · 2h 5m');
+  assert.equal(formatUsageStatusBar(quotaModel, NOW, 'left').text, '$(pulse) 58% left · 2h 5m');
+
+  const rebuiltModel = buildUsage({
+    schema: 1,
+    since: '2026-11-27T00:00:00Z',
+    generated_at: '2026-12-04T00:00:00Z',
+    billed_usd: '$12.50',
+    spend: { billing: 'api' },
+    by_agent: [{ key: 'claude', usage: { input_tokens: 1000, output_tokens: 500, calls: 3 } }],
+  });
+  const seg = formatUsageStatusBar(rebuiltModel, NOW, 'used');
+  assert.equal(seg.text, '$(pulse) $12.50 · 1.5k tok');
+  assert.match(seg.tooltip, /claude: 1\.5k tok/);
+});
+
+test('extension manifest views, commands, and menus stay wired to extension sources', () => {
+  const root = path.resolve(__dirname, '..');
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const entry = path.join(root, pkg.main);
+  assert.ok(fs.existsSync(entry), 'manifest main entry must exist');
+  assert.ok(Array.isArray(pkg.activationEvents) && pkg.activationEvents.includes('onStartupFinished'));
+
+  const sources = [
+    fs.readFileSync(entry, 'utf8'),
+    fs.readFileSync(path.join(root, 'lib', 'usage-view.js'), 'utf8'),
+  ].join('\n');
+  for (const view of pkg.contributes.views.agentsView) {
+    assert.ok(sources.includes(view.id), `view ${view.id} must be wired in extension sources`);
+  }
+  const declared = new Set(pkg.contributes.commands.map((c) => c.command));
+  for (const cmd of declared) {
+    assert.ok(sources.includes(cmd), `command ${cmd} must be registered in extension sources`);
+  }
+  for (const item of pkg.contributes.menus['view/title']) {
+    assert.ok(declared.has(item.command), `menu command ${item.command} must be declared in contributes.commands`);
+  }
 });
