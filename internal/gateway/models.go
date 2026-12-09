@@ -3,11 +3,13 @@ package gateway
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/ansi"
+	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
@@ -338,4 +341,99 @@ func refreshGitHubServed(
 		}
 		_ = cache.PutHost(login, prof.BaseURL, listed, now)
 	}
+}
+
+const magnitudeListTimeout = 500 * time.Millisecond
+
+// refreshMagnitudeServed queries local Magnitude /models on loopback (500ms cap, fail-open) and caches served IDs.
+func refreshMagnitudeServed(
+	ctx context.Context, reg *registry.Registry, filter inventoryFilter, provStateDir string, now time.Time,
+) {
+	spec, ok := reg.Provider(route.ProviderMagnitude)
+	if !ok || spec.Disabled || !filter.reaches(spec.ID) {
+		return
+	}
+	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
+	for _, prof := range reg.Accounts(spec.ID) {
+		if prof.Disabled {
+			continue
+		}
+		login := string(prof.Login())
+		if entry, found := cache.Entry(login); found && entry.Fresh(now) && spelled(entry.Models) {
+			continue
+		}
+		base, err := registry.Endpoint(route.Resolved{Provider: spec.ID, Profile: prof.ID, Login: prof.Login(), Wire: route.WireOpenAI}, spec, prof)
+		if err != nil {
+			continue
+		}
+		listed, err := fetchMagnitudeModels(ctx, base)
+		if err != nil || len(listed) == 0 {
+			continue
+		}
+		_ = cache.PutHost(login, base, listed, now)
+	}
+}
+
+func fetchMagnitudeModels(ctx context.Context, base string) ([]reach.ServedModel, error) {
+	ctx, cancel := context.WithTimeout(ctx, magnitudeListTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/models", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := httpx.NewLoopbackClient(magnitudeListTimeout).Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("magnitude models HTTP %d", resp.StatusCode)
+	}
+	var doc struct {
+		Data []struct {
+			ID            string `json:"id"`
+			ContextLength int    `json:"context_length"`
+			TopProvider   *struct {
+				MaxCompletionTokens int `json:"max_completion_tokens"`
+			} `json:"top_provider"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 512*1024)).Decode(&doc); err != nil {
+		return nil, err
+	}
+	out := make([]reach.ServedModel, 0, len(doc.Data))
+	for _, item := range doc.Data {
+		id, family := normalizeMagnitudeModel(item.ID)
+		if !id.Valid() {
+			continue
+		}
+		maxOut := 0
+		if item.TopProvider != nil {
+			maxOut = item.TopProvider.MaxCompletionTokens
+		}
+		out = append(out, reach.ServedModel{
+			ID: id, Served: route.ModelID(item.ID), Family: family, Wire: route.WireOpenAI,
+			ContextWindow: item.ContextLength, MaxOutput: maxOut, Reasoning: true, Ready: true,
+		})
+	}
+	return out, nil
+}
+
+func normalizeMagnitudeModel(raw string) (route.ModelID, string) {
+	low := strings.ToLower(strings.TrimSpace(raw))
+	switch {
+	case strings.Contains(low, "qwen3.8-27b"):
+		return "qwen3-8-27b", "qwen"
+	case strings.Contains(low, "gemma-4-12b"):
+		return "gemma-4-12b", "gemma"
+	case strings.Contains(low, "lfm3-1.7b"):
+		return "lfm3-1-7b", "liquid"
+	}
+	part := low
+	if idx := strings.LastIndex(part, "/"); idx >= 0 {
+		part = part[idx+1:]
+	}
+	part = strings.TrimSuffix(part, ".gguf")
+	part = strings.NewReplacer(":", "-", ".", "-", " ", "-").Replace(part)
+	return route.ModelID(part), ""
 }

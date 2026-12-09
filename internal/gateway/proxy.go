@@ -323,7 +323,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 			rf.Provider = string(prov)
 		}
 	}
-	plan, err := planOrWiden(ctx, agent, rf)
+	plan, err := PlanOrWiden(ctx, agent, rf)
 	p.vault.mu.Unlock()
 	if err != nil {
 		return plan, err
@@ -334,8 +334,8 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	return plan, nil
 }
 
-// planOrWiden widens a model unserved on the pinned provider (e.g. fable on Databricks) to native or any provider.
-func planOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (route.RoutePlan, error) {
+// PlanOrWiden widens a model unserved on the pinned provider (e.g. fable on Databricks) to native or any provider.
+func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (route.RoutePlan, error) {
 	plan, err := planCall(ctx, agent, rf)
 	if len(plan.Hops) > 0 || rf.Model == "" || rf.Fallback != "" {
 		return plan, err
@@ -376,7 +376,13 @@ func planCall(ctx context.Context, agent route.AgentID, rf ResolveFlags) (route.
 	if err != nil {
 		return route.RoutePlan{}, err
 	}
-	return pick.Plan(input)
+	plan, err := pick.Plan(input)
+	if len(plan.Hops) > 0 {
+		if reg, rerr := launchRegistry(ctx, rf.VaultPath); rerr == nil {
+			StampRoutePlan(reg, &plan)
+		}
+	}
+	return plan, err
 }
 
 // agentForWire names the agent whose native wire an unattributed call arrived on.

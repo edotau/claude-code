@@ -400,7 +400,7 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 	widened := false
 	if pinDriven && errors.Is(planErr, models.ErrUnserved) {
 		// The pinned provider does not serve the model; `gateway resolve` widens the same way, and no model is swapped.
-		if wider, werr := planOrWiden(ctx, agent, rf); werr == nil {
+		if wider, werr := PlanOrWiden(ctx, agent, rf); werr == nil {
 			plan, planErr, widened = wider, nil, true
 		}
 	}
@@ -607,6 +607,12 @@ func launchFlagRows(desktop bool) []verb.HelpRow {
 // PrepareDispatchHop gives a routed hop the access a launch gets: proxy token or credential, env, and its endpoint.
 func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagents.LaunchSpec, error) {
 	r := spec.Route
+	if r.EndpointSpec == nil || r.Binding == nil {
+		if reg, err := launchRegistry(ctx, ""); err == nil {
+			r = StampResolved(reg, r)
+			spec.Route = r
+		}
+	}
 	access, err := launchAccess(ctx, r, "", string(spec.Trace.Dispatch), spec.Try)
 	if err != nil {
 		return spec, err

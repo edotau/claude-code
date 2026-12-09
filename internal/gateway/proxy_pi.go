@@ -135,7 +135,7 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 		if spec.Disabled {
 			continue
 		}
-		for _, prof := range reg.AllProfiles(spec.ID) {
+		for _, prof := range reg.Accounts(spec.ID) {
 			if prof.Disabled {
 				continue
 			}

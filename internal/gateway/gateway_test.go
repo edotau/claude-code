@@ -51,8 +51,8 @@ func TestRunnersFor(t *testing.T) {
 		provider route.ProviderID
 		want     []route.Runner
 	}{
-		{route.AgentCopilot, route.ProviderGitHub, []route.Runner{route.RunnerSDK, route.RunnerPi}},
-		{route.AgentCopilot, route.ProviderDatabricks, []route.Runner{route.RunnerSDK, route.RunnerPi}},
+		{route.AgentCopilot, route.ProviderGitHub, []route.Runner{route.RunnerSDK, route.RunnerCLI, route.RunnerPi}},
+		{route.AgentCopilot, route.ProviderDatabricks, []route.Runner{route.RunnerSDK, route.RunnerCLI, route.RunnerPi}},
 		{route.AgentOpencode, route.ProviderGitHub, []route.Runner{route.RunnerServe, route.RunnerCLI, route.RunnerPi}},
 		{route.AgentClaude, route.ProviderAnthropic, []route.Runner{route.RunnerCLI, route.RunnerPi}},
 		{route.AgentCodex, route.ProviderDatabricks, []route.Runner{route.RunnerCLI, route.RunnerPi}},

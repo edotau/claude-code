@@ -105,7 +105,7 @@ func runGatewayResolve(ctx context.Context, args []string, streams verb.IO) int 
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "<agent>"))
 		return verb.ExitUsage
 	}
-	plan, planErr := planOrWiden(ctx, route.AgentID(pos[0]), rf)
+	plan, planErr := PlanOrWiden(ctx, route.AgentID(pos[0]), rf)
 	return renderRoutePlan(streams, plan, planErr, rf.Format, rf.verbose)
 }
 
@@ -127,11 +127,7 @@ func runGatewayDefault(ctx context.Context, proxy ProxyController, args []string
 	if code := verb.CheckTextJSON(streams, "gateway", pos, rf.Format); code != -1 {
 		return code
 	}
-	in, err := LoadPickInput(ctx, *agent, rf)
-	if err != nil {
-		return verb.FailRuntime(streams, "gateway", err)
-	}
-	plan, planErr := pick.Plan(in)
+	plan, planErr := PlanOrWiden(ctx, route.AgentID(*agent), rf)
 	exit := verb.ExitOK
 	if planErr != nil || len(plan.Hops) == 0 {
 		exit = verb.ExitRuntime
@@ -219,6 +215,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	sm, _ := slots.NewManager(provStateDir, slots.DefaultPerLoginCap)
 	filter := inventoryFilterFor(agent, rf)
 	refreshGitHubServed(ctx, store, reg, filter, provStateDir, now)
+	refreshMagnitudeServed(ctx, reg, filter, provStateDir, now)
 	inv := buildGatewayInventory(reg, cat, provStateDir, now, filter)
 
 	return pick.Input{
@@ -287,6 +284,9 @@ func LoadModelCatalog(store *vault.Store) (*models.Catalog, error) {
 				return cat, nil
 			}
 		}
+	}
+	if cat, err := models.LoadJSON(assets.ModelDefaults()); err == nil {
+		return cat, nil
 	}
 	if cat, err := models.LoadJSON(assets.RoutingDefaults()); err == nil {
 		return cat, nil
@@ -584,6 +584,9 @@ func appendAgentCells(
 func directEligible(
 	spec registry.ProviderSpec, prof registry.ProfileSpec, agent route.AgentID, runner route.Runner, wire route.Wire,
 ) bool {
+	if b, ok := spec.EffectiveAgentBinding(prof, agent); ok && b.ViaProxy != nil && *b.ViaProxy {
+		return false
+	}
 	if spec.Surface != route.SurfaceDirect || !speaksWire(agent, runner, wire) {
 		return false
 	}
@@ -708,12 +711,52 @@ func agentsForProvider(p route.ProviderID) []route.AgentID {
 func runnersFor(agent route.AgentID, _ route.ProviderID) []route.Runner {
 	switch agent {
 	case route.AgentCopilot:
-		return []route.Runner{route.RunnerSDK, route.RunnerPi}
+		return []route.Runner{route.RunnerSDK, route.RunnerCLI, route.RunnerPi}
 	case route.AgentOpencode:
 		return []route.Runner{route.RunnerServe, route.RunnerCLI, route.RunnerPi}
 	default:
 		return []route.Runner{route.RunnerCLI, route.RunnerPi}
 	}
+}
+
+// StampRoutePlan attaches uniform endpoint, auth, model-naming, and agent-binding specs to every hop.
+func StampRoutePlan(reg *registry.Registry, plan *route.RoutePlan) {
+	if reg == nil || plan == nil {
+		return
+	}
+	for i := range plan.Hops {
+		plan.Hops[i].Route = StampResolved(reg, plan.Hops[i].Route)
+	}
+}
+
+// StampResolved attaches merged uniform provider/profile/agent specs onto r without changing its coordinates.
+func StampResolved(reg *registry.Registry, r route.Resolved) route.Resolved {
+	if reg == nil || r.Provider == "" || r.Profile == "" {
+		return r
+	}
+	prov, prof, ok := reg.Profile(r.Provider, r.Profile)
+	if !ok {
+		return r
+	}
+	ep := prov.EffectiveEndpoint(prof)
+	if !ep.IsZero() {
+		r.EndpointSpec = &ep
+	}
+	au := prov.EffectiveAuth(prof)
+	if !au.IsZero() {
+		r.AuthSpec = &au
+	}
+	nm := prov.EffectiveModelNaming()
+	if !nm.IsZero() {
+		r.ModelNaming = &nm
+	}
+	if b, hasB := prov.EffectiveAgentBinding(prof, r.Agent); hasB && !b.IsZero() {
+		r.Binding = &b
+	}
+	if r.Served == "" {
+		r.Served = route.ModelID(r.DisplayModel())
+	}
+	return r
 }
 
 func wireForProvider(spec registry.ProviderSpec) route.Wire {
