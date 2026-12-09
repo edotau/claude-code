@@ -164,7 +164,7 @@ type InitResult struct {
 	FilesCreated int `json:"files_created"`
 }
 
-var layoutDirs = []string{"feedback", "notes", "reports", "techdebt", "handoffs", "codegraph", "archive"}
+var coreLayoutDirs = []string{"feedback", "notes", "reports", "techdebt", "handoffs", "codegraph"}
 
 var starterBankFiles = []struct{ name, body string }{
 	{"activeContext.md", "# Active Context\n"},
@@ -174,14 +174,23 @@ var starterBankFiles = []struct{ name, body string }{
 	{"sessionHistory.md", "# Session History\n"},
 }
 
-// InitLayout idempotently ensures the native memory directory tree and starter rolling bank files exist; existing
-// files are never overwritten.
+// InitLayout idempotently ensures the native memory directory tree (including local archive/) and starter files exist.
 func InitLayout(dir string) (InitResult, error) {
+	return InitLayoutWithArchive(dir, false)
+}
+
+// InitLayoutWithArchive ensures the native memory tree exists, omitting or pruning an empty archive/ dir when off-disk
+// archiving is enabled so opted-in machines keep no unused local archive folder.
+func InitLayoutWithArchive(dir string, offDiskArchive bool) (InitResult, error) {
 	var res InitResult
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return res, fmt.Errorf("bank: create %s: %w", dir, err)
 	}
-	for _, sub := range layoutDirs {
+	dirs := coreLayoutDirs
+	if !offDiskArchive {
+		dirs = append(append([]string(nil), coreLayoutDirs...), "archive")
+	}
+	for _, sub := range dirs {
 		p := filepath.Join(dir, sub)
 		if _, err := os.Stat(p); os.IsNotExist(err) {
 			if err := os.MkdirAll(p, 0o755); err != nil {
@@ -189,6 +198,9 @@ func InitLayout(dir string) (InitResult, error) {
 			}
 			res.DirsCreated++
 		}
+	}
+	if offDiskArchive {
+		_ = os.Remove(filepath.Join(dir, "archive")) // removes archive/ only if empty; pending files stay intact
 	}
 	for _, f := range starterBankFiles {
 		p := filepath.Join(dir, f.name)

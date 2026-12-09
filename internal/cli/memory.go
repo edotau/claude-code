@@ -893,6 +893,7 @@ type memoryInitReport struct {
 	DBPath            string                  `json:"db_path"`
 	ArchiveEnv        string                  `json:"archive_env"`
 	ArchiveEnvCreated bool                    `json:"archive_env_created"`
+	OffDiskArchive    bool                    `json:"off_disk_archive"`
 	Layout            bank.InitResult         `json:"layout"`
 	Codegraph         codegraphops.SyncResult `json:"codegraph"`
 	Reindex           bank.ReindexStats       `json:"reindex"`
@@ -924,20 +925,25 @@ func runMemoryInit(ctx context.Context, args []string, streams verb.IO) int {
 	if format == "json" {
 		return verb.WriteJSONExit(streams, rep)
 	}
-	fmt.Fprintf(streams.Out, "init %s: +%d dirs +%d files  archive_env=%s (created=%v)  codegraph=%s  indexed=%d unchanged=%d removed=%d  wrote_index=%v\n",
+	fmt.Fprintf(streams.Out, "init %s: +%d dirs +%d files  archive_env=%s (created=%v off_disk=%v)  codegraph=%s  indexed=%d unchanged=%d removed=%d  wrote_index=%v\n",
 		rep.BankDir, rep.Layout.DirsCreated, rep.Layout.FilesCreated, rep.ArchiveEnv, rep.ArchiveEnvCreated,
-		rep.Codegraph.NotePath, rep.Reindex.Changed, rep.Reindex.Scanned-rep.Reindex.Changed, rep.Reindex.Removed, rep.WroteMD)
+		rep.OffDiskArchive, rep.Codegraph.NotePath, rep.Reindex.Changed, rep.Reindex.Scanned-rep.Reindex.Changed,
+		rep.Reindex.Removed, rep.WroteMD)
 	return verb.ExitOK
 }
 
 func execMemoryInit(ctx context.Context, bankFlag, dbFlag, root string) (memoryInitReport, error) {
 	dir, dbPath := resolveBankPaths(bankFlag, dbFlag)
-	layout, err := bank.InitLayout(dir)
+	envPath := bank.DefaultArchiveEnvPath(dbPath)
+	envCreated, err := bank.InitArchiveEnv(envPath)
 	if err != nil {
 		return memoryInitReport{}, err
 	}
-	envPath := bank.DefaultArchiveEnvPath(dbPath)
-	envCreated, err := bank.InitArchiveEnv(envPath)
+	archCfg, err := bank.LoadArchiveConfig(envPath, false)
+	if err != nil {
+		return memoryInitReport{}, err
+	}
+	layout, err := bank.InitLayoutWithArchive(dir, archCfg.OffDiskEnabled())
 	if err != nil {
 		return memoryInitReport{}, err
 	}
@@ -964,7 +970,8 @@ func execMemoryInit(ctx context.Context, bankFlag, dbFlag, root string) (memoryI
 	}
 	return memoryInitReport{
 		BankDir: dir, DBPath: dbPath, ArchiveEnv: envPath, ArchiveEnvCreated: envCreated,
-		Layout: layout, Codegraph: cgRes, Reindex: reidx, Migrate: mig, WroteMD: wrote,
+		OffDiskArchive: archCfg.OffDiskEnabled(), Layout: layout, Codegraph: cgRes,
+		Reindex: reidx, Migrate: mig, WroteMD: wrote,
 	}, nil
 }
 
