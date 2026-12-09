@@ -160,6 +160,36 @@ export const forwardedArgs = (args: string): readonly string[] => {
   return words[0]?.startsWith('--') ? words : []
 }
 
+// CLIs where `<cmd> help [topic]` invokes a help subcommand rather than reading a file named `help`.
+const HELP_SUBCOMMAND_CLIS: ReadonlySet<string> = new Set([
+  'go',
+  'git',
+  'gh',
+  'cargo',
+  'npm',
+  'pnpm',
+  'yarn',
+  'docker',
+  'kubectl',
+  'helm',
+  'terraform',
+  'uv',
+  'pip',
+  'brew',
+  'mise',
+  'claude',
+  'claude-code',
+  'codex',
+  'copilot',
+  'gemini',
+  'opencode',
+  'rtk',
+  'tailscale',
+  'databricks',
+])
+
+const SUBCOMMAND_WORD = /^[a-z0-9][a-z0-9_-]{0,31}$/
+
 // Commands whose -h flag means human-readable, dereference, no-filename, or host rather than usage help.
 const NON_HELP_H: ReadonlySet<string> = new Set([
   'ls',
@@ -224,17 +254,13 @@ export const isHelpBashCall = (call: ToolCall): boolean => {
   const words = unwrapTokens(cmd.split(/\s+/).filter(w => w !== '' && !/^\d?>&?\d?$/.test(w)))
   const base = baseOf(words[0] ?? '')
   if (base === '') return false
-  if (base === 'help' || words[1] === 'help') return true
+  if (base === 'help') return true
+  if (words[1] === 'help' && HELP_SUBCOMMAND_CLIS.has(base)) return true
   const rest = words.slice(1)
-  let seenFlag = false
-  for (let i = 0; i < rest.length; i++) {
-    const arg = rest[i] ?? ''
-    if (arg === '--') return false
-    if (arg === '--help') return true
-    if (arg === '-h' && !seenFlag && i === rest.length - 1 && !NON_HELP_H.has(base)) return true
-    if (arg.startsWith('-')) seenFlag = true
-  }
-  return false
+  if (rest.length === 0) return false
+  const last = rest[rest.length - 1] ?? ''
+  if (last !== '--help' && (last !== '-h' || NON_HELP_H.has(base))) return false
+  return rest.slice(0, -1).every(arg => SUBCOMMAND_WORD.test(arg))
 }
 
 const slashUsage: Mod = host => {

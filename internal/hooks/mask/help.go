@@ -15,6 +15,14 @@ const (
 	defaultHelpMaxBytes = 2048
 )
 
+// helpSubcommandCLIs lists CLIs where `<cmd> help [topic]` is a help subcommand rather than a filename argument.
+var helpSubcommandCLIs = map[string]bool{
+	"go": true, "git": true, "gh": true, "cargo": true, "npm": true, "pnpm": true, "yarn": true,
+	"docker": true, "kubectl": true, "helm": true, "terraform": true, "uv": true, "pip": true,
+	"brew": true, "mise": true, "claude": true, "claude-code": true, "codex": true, "copilot": true,
+	"gemini": true, "opencode": true, "rtk": true, "tailscale": true, "databricks": true,
+}
+
 // nonHelpH lists commands whose -h flag means human-readable, no-filename, dereference, or host rather than help.
 var nonHelpH = map[string]bool{
 	"ls": true, "du": true, "df": true, "free": true, "sort": true, "lsblk": true,
@@ -86,7 +94,7 @@ func helpCommand(cmd string) (string, bool) {
 	if u.Base == "help" {
 		return joinHint("help", safeSubcommands(u.Args), ""), true
 	}
-	if len(u.Args) > 0 && u.Args[0] == "help" {
+	if len(u.Args) > 0 && u.Args[0] == "help" && helpSubcommandCLIs[u.Base] {
 		return joinHint(u.Base, append([]string{"help"}, safeSubcommands(u.Args[1:])...), ""), true
 	}
 	return matchHelpFlag(u.Base, u.Args)
@@ -110,30 +118,25 @@ func unwrapHelpTarget(words []string) shell.Unwrapped {
 	return shell.Unwrap(rest)
 }
 
+// matchHelpFlag matches `<cmd> [subcmd...] --help|-h` with no prior flags or trailing args to avoid script/data hits.
 func matchHelpFlag(base string, args []string) (string, bool) {
+	if len(args) == 0 {
+		return "", false
+	}
+	last := args[len(args)-1]
+	if last != "--help" && (last != "-h" || nonHelpH[base]) {
+		return "", false
+	}
 	var sub []string
-	seenFlag := false
-	for i, a := range args {
-		if a == "--" {
+	for _, a := range args[:len(args)-1] {
+		if !isSubcommandWord(a) {
 			return "", false
 		}
-		if a == "--help" {
-			return joinHint(base, sub, a), true
-		}
-		// Require -h to be the sole flag and final token so commands like `tar -h -tf` or `psql -h host` stay untouched.
-		if a == "-h" && !seenFlag && i == len(args)-1 && !nonHelpH[base] {
-			return joinHint(base, sub, a), true
-		}
-		if strings.HasPrefix(a, "-") {
-			seenFlag = true
-			continue
-		}
-		// Keep only leading plain subcommand words; never echo flag arguments (which may carry credentials).
-		if !seenFlag && len(sub) < 3 && isSubcommandWord(a) {
+		if len(sub) < 3 {
 			sub = append(sub, a)
 		}
 	}
-	return "", false
+	return joinHint(base, sub, last), true
 }
 
 func safeSubcommands(args []string) []string {
@@ -161,7 +164,7 @@ func joinHint(base string, sub []string, flag string) string {
 }
 
 func isSubcommandWord(s string) bool {
-	if s == "" || len(s) > 32 {
+	if s == "" || len(s) > 32 || s[0] == '-' {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
