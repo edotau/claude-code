@@ -30,13 +30,10 @@ shape.
 Every request that reaches dispatch runs these four in order. Go computes what it can (`claude-code graph split`,
 `graph overlaps`, `plan ready`); the model fills only the judgment fields.
 
-1. **Gather first.** Map each directory the change touches and each directory that imports it: what other code calls
-   (interface), what it guarantees (invariants), what it changes outside itself (side effects), each item cited as
-   `[file:symbol]` or `None` ([package-contracts.md](references/package-contracts.md)). Use
-   `claude-code graph impact <target> --with-notes` for the blast radius and the memory notes that cite it, and
-   `claude-code memory recall <terms> --path <dir>` for earlier decisions. For a change to how code works, survey
-   existing approaches and library docs (`skills/web-explorer/SKILL.md`), cited by URL; "nothing found" is a result.
-   Both go into the plan and into every brief.
+1. **Gather first.** Map touched directories and importers (interface, invariants, side effects as `[file:symbol]` or
+   `None`: [package-contracts.md](references/package-contracts.md)). Run `claude-code graph impact <target> --with-notes`
+   and `claude-code memory recall <terms> --path <dir>`. For behavioural changes, check prior art and docs
+   (`skills/web-explorer/SKILL.md`, cited by URL; "nothing found" counts). Include both in the plan and briefs.
 2. **Classify the ask** (`skills/problem-solving/SKILL.md`): a question gets findings and a recommendation, no edits;
    a plan request gets the plan only; a reworded or corrected ask is restated before any edit.
 3. **Execution strategy selection.** The higher matching row wins (tiers: `docs/reference/workflow.md` → Scope tiers):
@@ -49,11 +46,9 @@ Every request that reaches dispatch runs these four in order. Go computes what i
    | High | 4+ packages or cross-subsystem | Plan first, then wave-dispatched lanes | per wave |
    | Epic | several sessions or an architecture change | Dated plan; classify each wave again | per wave |
 
-   Parts come from `claude-code graph split <path>... --by dir|level|layer`. **Worker flow** for a large part: map it
-   deepest first, skipping test-only and non-code directories; scout read-only, one scout per chunk from
-   `claude-code graph chunks <path>` (cut at declaration boundaries), in parallel; pass each child's summary into its
-   parent's scout; edit the owned files in the worker's own lane; return the hand-back with the index entries,
-   recording a failed scout or child with its reason.
+   Parts come from `claude-code graph split <path>... --by dir|level|layer`. **Worker flow** for a large part: map
+   deepest first (skip test/non-code dirs); scout read-only per chunk (`claude-code graph chunks <path>`) in parallel;
+   pass child summaries to parent scouts; edit owned files in the lane; return the hand-back and any failed scouts.
 4. **Verify contracts.** On each return and once at the end, re-read every contract or blueprint written and check
    each `[file:symbol]` citation (`claude-code graph symbol <name>`), each relative link and each verify command
    against the tree. A confirmed plan task is ticked at once: `claude-code plan tick <plan> <id> --sha <commit>`.
@@ -68,11 +63,9 @@ Every request that reaches dispatch runs these four in order. Go computes what i
 
 Use `claude-code agents dispatch` (`--brief`, `--wave`, `--mode fan-out|tournament|loop`, `--max-iter`, `--until`,
 `--loop-timeout`, `--fanout-timeout`, `--policy`, `--min-success`, `--provider-slots`, `--role`,
-`--ability code_mode|code_only`, `--format text|json|stream`) for typed Go fan-out, multi-wave, loop, quorum, and
-tournament runs (auto-formatting and linting newly edited files on finish), `claude-code workflow
-builtins|inspect|run|eval <skill>` (Go builtins
-`graph.*`, `lane.*`, `plan.*`, `review.*`, `web.*`, `memory.*`, `browser.*`, `analyze.*`, shared `memo.Store` + COW
-`WorkingMemory`), and `claude-code agents tail [-f]` for live logs.
+`--ability code_mode|code_only`, `--format text|json|stream`) for typed Go runs (auto-format/lint on finish),
+`claude-code workflow builtins|inspect|run|eval <skill>` (builtins `graph.*`, `lane.*`, `plan.*`, `review.*`, `web.*`,
+`memory.*`, `browser.*`, `analyze.*`, shared `memo.Store` + COW `WorkingMemory`), and `claude-code agents tail [-f]`.
 
 ## Leaf types
 
