@@ -5,16 +5,17 @@ type ScopeKind string
 
 // Document scope kinds in the single shared memory bank (M7).
 const (
-	ScopeRepo    ScopeKind = "repo"
-	ScopeProject ScopeKind = "project"
-	ScopeKeyword ScopeKind = "keyword"
-	ScopeGlobal  ScopeKind = "global"
+	ScopeRepo     ScopeKind = "repo"
+	ScopeProject  ScopeKind = "project"
+	ScopeKeyword  ScopeKind = "keyword"
+	ScopeCategory ScopeKind = "category"
+	ScopeGlobal   ScopeKind = "global"
 )
 
-// IsValid reports whether k is one of the four defined scope kinds.
+// IsValid reports whether k is one of the five defined scope kinds.
 func (k ScopeKind) IsValid() bool {
 	switch k {
-	case ScopeRepo, ScopeProject, ScopeKeyword, ScopeGlobal:
+	case ScopeRepo, ScopeProject, ScopeKeyword, ScopeCategory, ScopeGlobal:
 		return true
 	}
 	return false

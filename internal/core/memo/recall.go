@@ -2,6 +2,7 @@ package memo
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -41,37 +42,39 @@ func (w RecallWeights) Effective() RecallWeights {
 
 // RecallRequest specifies a lexical, graph-scoped, repo-scoped and session-scoped memory recall query.
 type RecallRequest struct {
-	Query         string         `json:"query,omitempty"`
-	Repo          string         `json:"repo,omitempty"`
-	Project       string         `json:"project,omitempty"`
-	SessionID     string         `json:"session_id,omitempty"`
-	ActivePaths   []string       `json:"active_paths,omitempty"`
-	ActiveSymbols []graph.NodeID `json:"active_symbols,omitempty"`
-	Keywords      []string       `json:"keywords,omitempty"`
-	SemanticHits  []string       `json:"semantic_hits,omitempty"`
-	Limit         int            `json:"limit,omitempty"`
-	MaxBytes      int            `json:"max_bytes,omitempty"`
-	MaxTokens     int            `json:"max_tokens,omitempty"`
-	IncludeStale  bool           `json:"include_stale,omitempty"`
-	Weights       RecallWeights  `json:"weights,omitzero"`
+	Query         string           `json:"query,omitempty"`
+	Repo          string           `json:"repo,omitempty"`
+	Project       string           `json:"project,omitempty"`
+	Category      FeedbackCategory `json:"category,omitempty"`
+	SessionID     string           `json:"session_id,omitempty"`
+	ActivePaths   []string         `json:"active_paths,omitempty"`
+	ActiveSymbols []graph.NodeID   `json:"active_symbols,omitempty"`
+	Keywords      []string         `json:"keywords,omitempty"`
+	SemanticHits  []string         `json:"semantic_hits,omitempty"`
+	Limit         int              `json:"limit,omitempty"`
+	MaxBytes      int              `json:"max_bytes,omitempty"`
+	MaxTokens     int              `json:"max_tokens,omitempty"`
+	IncludeStale  bool             `json:"include_stale,omitempty"`
+	Weights       RecallWeights    `json:"weights,omitzero"`
 }
 
 // RecallHit is one ranked memory note or entry returned by a recall query.
 type RecallHit struct {
-	DocID         DocID     `json:"doc_id"`
-	Path          string    `json:"path"`
-	Name          string    `json:"name"`
-	Description   string    `json:"description,omitempty"`
-	Snippet       string    `json:"snippet,omitempty"`
-	Score         float64   `json:"score"`
-	LexScore      float64   `json:"lex_score,omitempty"`
-	GraphScore    float64   `json:"graph_score,omitempty"`
-	ScopeScore    float64   `json:"scope_score,omitempty"`
-	SemanticScore float64   `json:"semantic_score,omitempty"`
-	RecencyScore  float64   `json:"recency_score,omitempty"`
-	SessionScore  float64   `json:"session_score,omitempty"`
-	MatchedLinks  []LinkRef `json:"matched_links,omitempty"`
-	Stale         bool      `json:"stale,omitempty"`
+	DocID         DocID            `json:"doc_id"`
+	Path          string           `json:"path"`
+	Name          string           `json:"name"`
+	Description   string           `json:"description,omitempty"`
+	Category      FeedbackCategory `json:"category,omitempty"`
+	Snippet       string           `json:"snippet,omitempty"`
+	Score         float64          `json:"score"`
+	LexScore      float64          `json:"lex_score,omitempty"`
+	GraphScore    float64          `json:"graph_score,omitempty"`
+	ScopeScore    float64          `json:"scope_score,omitempty"`
+	SemanticScore float64          `json:"semantic_score,omitempty"`
+	RecencyScore  float64          `json:"recency_score,omitempty"`
+	SessionScore  float64          `json:"session_score,omitempty"`
+	MatchedLinks  []LinkRef        `json:"matched_links,omitempty"`
+	Stale         bool             `json:"stale,omitempty"`
 }
 
 // GraphHit is one codegraph symbol or package match returned alongside memory notes when recall includes the graph.
@@ -130,8 +133,8 @@ type SessionForker interface {
 	CommitSession(ctx context.Context, childID, parentID string) error
 }
 
-// Relevant keeps a hit that a code link ties to the task or that shares two of the query's words (one when the query
-// has one); a repo scope or 1-hop note neighbor alone is no match without a relevant seed.
+// Relevant keeps a hit that a code link ties to the task, shares two of the query's words (one when the query has
+// one), or matches an inferred feedback category with a category trigger term in its text.
 func (h RecallHit) Relevant(words []string) bool {
 	for _, l := range h.MatchedLinks {
 		if l.Kind.IsCode() {
@@ -140,10 +143,23 @@ func (h RecallHit) Relevant(words []string) bool {
 	}
 	text := strings.ToLower(h.Name + " " + h.Description + " " + h.Snippet)
 	n := 0
+	var matched []string
 	for _, word := range words {
 		if strings.Contains(text, word) {
 			n++
+			matched = append(matched, word)
 		}
 	}
-	return len(words) > 0 && n >= min(2, len(words))
+	if len(words) > 0 && n >= min(2, len(words)) {
+		return true
+	}
+	if n == 0 || !h.Category.IsValid() || !slices.Contains(InferFeedbackCategories(words, nil, ""), h.Category) {
+		return false
+	}
+	for _, word := range matched {
+		if h.Category.HasTriggerTerm(word) {
+			return true
+		}
+	}
+	return false
 }

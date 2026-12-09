@@ -7,6 +7,7 @@ type Frontmatter struct {
 	Name        string            `json:"name"`
 	Description string            `json:"description"`
 	Type        NoteType          `json:"type"`
+	Category    FeedbackCategory  `json:"category,omitempty"`
 	Tags        []string          `json:"tags,omitempty"`
 	Repo        string            `json:"repo,omitempty"`
 	Project     string            `json:"project,omitempty"`
