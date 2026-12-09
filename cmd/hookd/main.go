@@ -51,15 +51,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 	if err != nil {
 		warn(stderr, "%v", err)
 	}
+	if strings.EqualFold(eventName, "PreInvocation") && in.InvocationNum != nil && *in.InvocationNum > 0 {
+		emit(stdout, stderr, emptyFor(agent, eventName))
+		return
+	}
 	res := wireRunnerForEvent(paths.StateDir(), paths.ConfigDir(), agent, in.Event).Run(context.Background(), in)
-	for _, warning := range res.Warnings {
-		warn(stderr, "%s", warning)
-	}
-	for _, r := range res.Runs {
-		if r.Error != "" {
-			warn(stderr, "hook %s: %s", r.Module, r.Error)
-		}
-	}
+	reportHookWarnings(stderr, res)
 	if in.Event == event.SessionStart && agent == "" {
 		note := startNotice(paths.StateDir(), paths.ConfigDir(), time.Now())
 		res.SystemMessage = strings.TrimSpace(res.SystemMessage + "\n" + note)
@@ -70,6 +67,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 		doc = emptyFor(agent, eventName)
 	}
 	emit(stdout, stderr, doc)
+}
+
+func reportHookWarnings(stderr io.Writer, res engine.Result) {
+	for _, warning := range res.Warnings {
+		warn(stderr, "%s", warning)
+	}
+	for _, r := range res.Runs {
+		if r.Error != "" {
+			warn(stderr, "hook %s: %s", r.Module, r.Error)
+		}
+	}
 }
 
 // listed answers the two flags that describe the binary instead of running an event.

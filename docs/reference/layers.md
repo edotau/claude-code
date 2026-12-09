@@ -75,7 +75,7 @@ claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegr
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=6f48aef864a7 tree=a6bac6979719 -->
+<!-- graph:structure:begin rules=c8750396f73b tree=9c3280aec84f -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -205,7 +205,7 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/flow/review/diff/
 │       ├── [x] internal/flow/review/loop/
 │       └── [x] internal/flow/workflow/
-├── hooks  rank 10  hook core and modules (rewrite, guide, remember, spawn, quality, claims, mask); no safety gate
+├── hooks  rank 10  hook core, modules (rewrite, guide, remember, spawn, quality, claims, mask) and the scan gate; no new restriction hooks
 │   └── [x] internal/hooks/**
 │       ├── [x] internal/hooks/claims/
 │       ├── [x] internal/hooks/engine/
@@ -214,6 +214,7 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/hooks/quality/
 │       ├── [x] internal/hooks/remember/
 │       ├── [x] internal/hooks/rewrite/
+│       ├── [x] internal/hooks/scan/
 │       └── [x] internal/hooks/spawn/
 ├── ops  rank 11  doctor, setup, configure, install, usage reports, statusline, editor sync; remote devices (nice to have)
 │   └── [x] internal/ops/**
@@ -272,37 +273,37 @@ flowchart TB
   L_store["2 store ✔<br/>internal/store"]
   L_core["1 core ✔<br/>internal/core"]
   L_platform["0 platform ✔<br/>internal/platform · internal/assets"]
-  L_main_slim -->|9| L_hooks
+  L_main_slim -->|10| L_hooks
   L_main_slim -->|1| L_tools
   L_main_slim -->|2| L_observe
   L_main_slim -->|3| L_core
   L_main_slim -->|2| L_platform
   L_main -->|1| L_cli
-  L_cli -->|29| L_ops
+  L_cli -->|30| L_ops
   L_cli -->|28| L_flow
-  L_cli -->|22| L_dispatch
-  L_cli -->|13| L_driver
+  L_cli -->|23| L_dispatch
+  L_cli -->|14| L_driver
   L_cli -->|34| L_tools
   L_cli -->|11| L_proxy
-  L_cli -->|43| L_provider
+  L_cli -->|44| L_provider
   L_cli -->|2| L_observe
   L_cli -->|13| L_store
-  L_cli -->|81| L_core
-  L_cli -->|94| L_platform
-  L_ops -->|2| L_hooks
+  L_cli -->|88| L_core
+  L_cli -->|98| L_platform
+  L_ops -->|3| L_hooks
   L_ops -->|2| L_flow
   L_ops -->|1| L_dispatch
-  L_ops -->|21| L_tools
+  L_ops -->|22| L_tools
   L_ops -->|30| L_provider
   L_ops -->|9| L_observe
   L_ops -->|11| L_store
   L_ops -->|67| L_core
   L_ops -->|64| L_platform
   L_hooks -->|3| L_flow
-  L_hooks -->|14| L_tools
+  L_hooks -->|16| L_tools
   L_hooks -->|1| L_observe
-  L_hooks -->|36| L_core
-  L_hooks -->|43| L_platform
+  L_hooks -->|40| L_core
+  L_hooks -->|46| L_platform
   L_flow -->|22| L_tools
   L_flow -->|3| L_provider
   L_flow -->|2| L_observe
@@ -315,7 +316,7 @@ flowchart TB
   L_dispatch -->|1| L_store
   L_dispatch -->|73| L_core
   L_dispatch -->|17| L_platform
-  L_driver -->|66| L_core
+  L_driver -->|67| L_core
   L_driver -->|18| L_platform
   L_tools -->|13| L_store
   L_tools -->|101| L_core

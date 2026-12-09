@@ -110,8 +110,12 @@ Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, rou
 - `native`: the route agent's own row (`opencode` enables QuickJS codemode via `OPENCODE_FLAGS=full_codemode`); a named
   agent id binds that agent's row.
 - Multi-language codemode (`bash`, `sh`, `python`, `javascript`, `go`) and Meta-MCP tool composition are available to
-  any agent via `claude-code agents codemode --mcp` (`run_script`, `list_tools`, `search_tools`, `describe_tool` plus a
-  loopback RPC bridge for `import codemode`, `CODEMODE_JS`, and `--call`/`--store`/`--load`) or `--exec` (`mods/codemode`).
+  any agent via `claude-code agents codemode --mcp` (`run_script`, `list_tools`, `search_tools`, `describe_tool`,
+  `pi_swarm`, plus a loopback RPC bridge for `import codemode`, `CODEMODE_JS`, and
+  `--call`/`--store`/`--load`/`--swarm`) or `--exec` (`mods/codemode`).
+  Batch Pi leaf fan-out (`agents codemode --swarm` / `pi_swarm` / `/swarm`) reads `agent_pools.leaf`, runs with
+  cooldown retry and profile spread, and reuses completed parent-keyed leaves from `state/dispatch/` when
+  `resume` is enabled (`--swarm-status [parent]` reads child leaf outcomes).
   Upstream sessions are held by `mcp.Manager` (`internal/tools/mcp/manager.go`), which the workflow MCP mount shares;
   `--mcp --cache D` keeps read-only upstream results for `D` (off by default, typed as `mcp.ManagerConfig`).
 - A native row binds only when `verified` (live-checked), its runners include the route's, and `direct_only` matches.
@@ -138,7 +142,9 @@ each. A launch's proxy token names its try (`auth.SessionClaims.Try`, from `Laun
 the usage row (`meter.UsageRow.Try`), and `claude-code usage --by dispatch` lists each try's share under a dispatch
 that made calls on two or more tries. A warm Pi worker shares one token across dispatches, so it names the turn's
 dispatch and try in the `X-Harness-Dispatch` and `X-Harness-Try` request headers (`servers.HeaderDispatch`), which
-the proxy reads when the token names no dispatch; the row's agent is then the dispatch's own.
+the proxy reads when the token names no dispatch; the row's agent is then the dispatch's own (falling back to
+`X-Harness-Agent-Type` when the dispatch id ends in `-leaf`). Warm `opencode serve` slots prefix their proxy
+`baseURL` with `/s/<slot>` so the daemon resolves the active lease's `dispatch`, `try`, and `agent_type` per slot.
 
 ## Mods and the dispatch band (`mods/`)
 

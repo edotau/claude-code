@@ -39,12 +39,7 @@ func telemetryPath(stateDir string, now time.Time) string {
 func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHandler {
 	switch ev {
 	case event.PreToolUse:
-		return []event.HookHandler{
-			rewrite.New(rewrite.Options{StateDir: stateDir}),
-			guide.New(guide.Options{StateDir: stateDir}),
-			remember.New(remember.Options{StateDir: stateDir}),
-			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
-		}
+		return preToolHandlers(stateDir, agent)
 	case event.PostToolUse:
 		return []event.HookHandler{
 			remember.New(remember.Options{StateDir: stateDir}),
@@ -83,6 +78,18 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 		}
 	default:
 		return nil
+	}
+}
+
+func preToolHandlers(stateDir, agent string) []event.HookHandler {
+	if agent == "gemini" {
+		return []event.HookHandler{claims.New(claims.Options{StateDir: stateDir, Agent: agent})}
+	}
+	return []event.HookHandler{
+		rewrite.New(rewrite.Options{StateDir: stateDir}),
+		guide.New(guide.Options{StateDir: stateDir}),
+		remember.New(remember.Options{StateDir: stateDir}),
+		claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 	}
 }
 
