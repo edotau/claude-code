@@ -33,8 +33,9 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
    `13 cmd`), no duplicate directory or file names, no stdlib-colliding package names, clean one-word file names (or
    `a_b.go` only when needed — never redundant package prefixes like `hooks/hooks_setup.go`), explicit constructor
    wiring only (no blank-import registration).
-3. **No safety gate and no new restrictions (R40):** there is no `safety` hook module; checks report and do not block,
-   deny, ask, or wait unless the owner makes an explicit exception.
+3. **No new restriction hooks (R40):** the `scan` gate ([docs/reference/scan.md](docs/reference/scan.md)) is the one
+   hook that denies or asks, and an entry joins it only when the owner asks; every other check reports and does not
+   block, deny, ask, or wait.
 4. **Secrets live only in `state/vault-v1.db` or a provider's `auth.command`:** never in plain files, `settings.json`,
    commits, or logs.
 5. **Commit messages carry no AI-attribution footers.**

@@ -23,9 +23,9 @@ steps to add, change or remove a module are the rule: [rules/hooks.md](../../rul
   `engine.DefaultTimeout`, or the module's own `Budget(event)` when above zero) is skipped, written to stderr as
   `.hookd: hook <module>: <error>` and recorded in telemetry; the remaining modules still run.
 - **One JSON document on stdout**, written once at the end. A run with no effect prints `{}`.
-- **Hooks never block.** There is no `safety` module, and no module can set a decision: the one `permissionDecision`
-  ever written is `allow`, beside a rewrite in codex's dialect, which needs it. A module returns one of four actions:
-  `allow`, `rewrite`, `context`, `notify` (`internal/core/event`).
+- **No new restriction hooks.** No module can set a decision: a module returns one of four actions, `allow`,
+  `rewrite`, `context`, `notify` (`internal/core/event`). The one verdict comes from the `scan` gate, which the engine
+  asks first on `PreToolUse` and which is not a module ([scan.md](scan.md)); a deny skips the modules.
 
 ## Health checks and telemetry
 

@@ -27,8 +27,8 @@ Core engineering and communication principles for the `claude-code` harness.
 - **Decisions carry evidence** — state current behaviour with `file:line` citations, the proposed change, and concrete
   tradeoffs; never present bare picks.
 - **Report-only checks (R40)** — checks report findings and exit zero unless an explicit `--exit-code` flag is passed;
-  no check blocks, refuses, or waits unless the owner explicitly approves that exception. There is no safety gate hook
-  module. Loosening a restriction is auto-approved.
+  no check blocks, refuses, or waits unless the owner explicitly approves that exception. No new restriction hooks:
+  the `scan` gate (`docs/reference/scan.md`) is the one that denies or asks. Loosening a restriction is auto-approved.
 - **Re-derive from current code** — treat old plans and notes as hypotheses; verify symbols and callers with
   `claude-code graph` and `rtk rg` before acting.
 - **Repository-relative or full paths** — cite exact paths and line numbers (`internal/core/route/overlay.go:18`) so

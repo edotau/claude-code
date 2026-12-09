@@ -14,10 +14,12 @@ Entries the scan gate enforces or proposes from this file are indexed by id in
 1. **Greenfield:** write every file from an empty directory; old Go code is reference only (R §Scope and method; C 1).
 2. **Edit pass:** every prompt or file brought over is rewritten against the new design first (R §Scope and method).
 3. **No tests until a feature is finished:** verify with build, vet and live checks; ask to add a new test only
-   after the code is complete (R §Scope and method; D M10; scan `new-tests`).
+   after the code is complete; repairing an existing test is not a new test (R §Scope and method; D M10).
 4. **Build verification:** `go build ./...`, `go vet ./...`, `claude-code graph check`, live checks (C 6; D §3).
-5. **No safety gate:** no `safety` hook module, rule or skill, by copy or rewrite (R §Scope and method; C 3).
-6. **No new restrictions (R40):** checks report and never block, deny, ask or wait (R §Design rulings; D M3, M4).
+5. **No new restriction hooks:** the `scan` gate is the one hook that denies or asks; no other hook module, rule or
+   skill restricts (owner, 2026-12-09; R §Scope and method; C 3).
+6. **No new restrictions (R40):** every other check reports and never blocks, denies, asks or waits; an entry joins
+   the gate only when the owner asks (R §Design rulings; D M3, M4).
 7. **Strict downward layers:** imports follow `internal/assets/layers.toml`, ranks `0 platform`..`13 cmd` (C 2; D M1).
 8. **Three binaries:** `claude-code`, `.hookd`, `.rtkwrap`; quality checks fold into `graph check` (D M2).
 9. **Explicit constructors:** no blank-import registration of drivers, codecs, hooks or checks (D C15; C 2).

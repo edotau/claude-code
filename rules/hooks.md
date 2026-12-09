@@ -60,8 +60,9 @@ Each module has one section in `docs/reference/hooks.md` (`## <name> module`).
 - `.hookd <Event>` reads the agent's hook payload as JSON on stdin and writes one JSON document on stdout (`{}` when
   nothing applies). It always exits 0: a malformed payload, a module error, a panic or a module past its deadline
   (500 ms, or the module's own `Budget(event)`) is skipped, logged to stderr and telemetry, and the rest still run.
-- Hooks never block. There is no `safety` module; a module returns `allow`, `rewrite`, `context` or `notify`
-  (`internal/core/event`).
+- No new restriction hooks. A module returns `allow`, `rewrite`, `context` or `notify` (`internal/core/event`) and
+  cannot decide; the one verdict comes from the `scan` gate, which the engine asks first on `PreToolUse` and which
+  is not a module (`docs/reference/scan.md`).
 - Each module sees the tool input as rewritten by the modules before it. Context from all modules shares one
   8192-byte budget per event; earlier modules keep their bytes.
 - `claude-code install` writes one `.hookd <Event>` settings entry per event in `.hookd --events`, and
