@@ -160,8 +160,26 @@ export const forwardedArgs = (args: string): readonly string[] => {
   return words[0]?.startsWith('--') ? words : []
 }
 
-// Commands whose -h flag requests human-readable sizes rather than usage help.
-const HUMAN_READABLE_H: ReadonlySet<string> = new Set(['ls', 'du', 'df', 'free', 'sort', 'lsblk'])
+// Commands whose -h flag means human-readable, dereference, no-filename, or host rather than usage help.
+const NON_HELP_H: ReadonlySet<string> = new Set([
+  'ls',
+  'du',
+  'df',
+  'free',
+  'sort',
+  'lsblk',
+  'tar',
+  'grep',
+  'egrep',
+  'fgrep',
+  'chown',
+  'chgrp',
+  'chmod',
+  'psql',
+  'mysql',
+  'redis-cli',
+  'rsync',
+])
 const WRAPPERS: ReadonlySet<string> = new Set(['env', 'command', 'builtin', 'time', 'nohup'])
 const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/
 
@@ -207,10 +225,14 @@ export const isHelpBashCall = (call: ToolCall): boolean => {
   const base = baseOf(words[0] ?? '')
   if (base === '') return false
   if (base === 'help' || words[1] === 'help') return true
-  for (const arg of words.slice(1)) {
+  const rest = words.slice(1)
+  let seenFlag = false
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i] ?? ''
     if (arg === '--') return false
     if (arg === '--help') return true
-    if (arg === '-h' && !HUMAN_READABLE_H.has(base)) return true
+    if (arg === '-h' && !seenFlag && i === rest.length - 1 && !NON_HELP_H.has(base)) return true
+    if (arg.startsWith('-')) seenFlag = true
   }
   return false
 }

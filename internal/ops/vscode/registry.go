@@ -197,11 +197,14 @@ func splitExtensionID(id string) (identifier, version string) {
 
 func readObsoleteMap(path string) (map[string]bool, error) {
 	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) || len(strings.TrimSpace(string(raw))) == 0 {
+	if errors.Is(err, os.ErrNotExist) {
 		return map[string]bool{}, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("vscode: read %s: %w", path, err)
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return map[string]bool{}, nil
 	}
 	var out map[string]bool
 	if err := json.Unmarshal(raw, &out); err != nil {
@@ -255,11 +258,14 @@ type indexEntryMeta struct {
 
 func readExtensionsIndex(path string) ([]json.RawMessage, error) {
 	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) || len(strings.TrimSpace(string(raw))) == 0 {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("vscode: read %s: %w", path, err)
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return nil, nil
 	}
 	var entries []json.RawMessage
 	if err := json.Unmarshal(raw, &entries); err != nil {

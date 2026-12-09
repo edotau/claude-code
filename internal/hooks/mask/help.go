@@ -15,9 +15,11 @@ const (
 	defaultHelpMaxBytes = 2048
 )
 
-// humanReadableH lists commands whose -h flag means human-readable sizes rather than usage help.
-var humanReadableH = map[string]bool{
+// nonHelpH lists commands whose -h flag means human-readable, no-filename, dereference, or host rather than help.
+var nonHelpH = map[string]bool{
 	"ls": true, "du": true, "df": true, "free": true, "sort": true, "lsblk": true,
+	"tar": true, "grep": true, "egrep": true, "fgrep": true, "chown": true, "chgrp": true, "chmod": true,
+	"psql": true, "mysql": true, "redis-cli": true, "rsync": true,
 }
 
 // trimHelpOutput trims oversized Bash help/usage output after secret scrubbing, preserving response structure.
@@ -111,11 +113,15 @@ func unwrapHelpTarget(words []string) shell.Unwrapped {
 func matchHelpFlag(base string, args []string) (string, bool) {
 	var sub []string
 	seenFlag := false
-	for _, a := range args {
+	for i, a := range args {
 		if a == "--" {
 			return "", false
 		}
-		if a == "--help" || (a == "-h" && !humanReadableH[base]) {
+		if a == "--help" {
+			return joinHint(base, sub, a), true
+		}
+		// Require -h to be the sole flag and final token so commands like `tar -h -tf` or `psql -h host` stay untouched.
+		if a == "-h" && !seenFlag && i == len(args)-1 && !nonHelpH[base] {
 			return joinHint(base, sub, a), true
 		}
 		if strings.HasPrefix(a, "-") {
