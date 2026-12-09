@@ -27,6 +27,7 @@ func diffCatalogs(live, target dbCatalog, targetDDL string) (driftPlan, error) {
 	var stmts []string
 	needsFKOff := false
 	rebuilt := map[string]bool{}
+	dropTables, dropFK := dropRemovedTables(live, target)
 	vtStmts, ftsRebuilds, err := diffVirtualTables(live, target)
 	if err != nil {
 		return driftPlan{}, err
@@ -35,10 +36,11 @@ func diffCatalogs(live, target dbCatalog, targetDDL string) (driftPlan, error) {
 	if err != nil {
 		return driftPlan{}, err
 	}
-	stmts = append(stmts, dropStaleTriggersAndIndexes(live, target, len(rebuilt) > 0)...)
+	stmts = append(stmts, dropStaleTriggersAndIndexes(live, target, len(rebuilt) > 0 || len(dropTables) > 0)...)
+	stmts = append(stmts, dropTables...)
 	stmts = append(stmts, vtStmts...)
 	stmts = append(stmts, tblStmts...)
-	needsFKOff = needsFKOff || tblFK
+	needsFKOff = needsFKOff || dropFK || tblFK
 	stmts = append(stmts, createIndexesAndTriggers(live, target, rebuilt)...)
 	stmts = append(stmts, ftsRebuilds...)
 	if len(stmts) == 0 {
@@ -72,13 +74,25 @@ func dropStaleTriggersAndIndexes(live, target dbCatalog, dropAllTriggers bool) [
 	return out
 }
 
-func diffVirtualTables(live, target dbCatalog) ([]string, []string, error) {
-	var out, ftsRebuilds []string
+func dropRemovedTables(live, target dbCatalog) ([]string, bool) {
+	var out []string
+	needsFK := false
 	for _, name := range sortedKeys(live.VirtualTables) {
 		if _, ok := target.VirtualTables[name]; !ok {
 			out = append(out, "DROP TABLE "+quoteIdent(name))
 		}
 	}
+	for _, name := range sortedKeys(live.Tables) {
+		if _, ok := target.Tables[name]; !ok {
+			out = append(out, "DROP TABLE "+quoteIdent(name))
+			needsFK = true
+		}
+	}
+	return out, needsFK
+}
+
+func diffVirtualTables(live, target dbCatalog) ([]string, []string, error) {
+	var out, ftsRebuilds []string
 	for _, name := range sortedKeys(target.VirtualTables) {
 		want := target.VirtualTables[name]
 		have, ok := live.VirtualTables[name]
@@ -162,12 +176,6 @@ func diffNormalTables(live, target dbCatalog, rebuilt map[string]bool) ([]string
 		rebuilt[name] = true
 		needsFKOff = true
 	}
-	for _, name := range sortedKeys(live.Tables) {
-		if _, ok := target.Tables[name]; !ok {
-			out = append(out, "DROP TABLE "+quoteIdent(name))
-			needsFKOff = true
-		}
-	}
 	return out, needsFKOff, nil
 }
 
@@ -192,7 +200,7 @@ func createIndexesAndTriggers(live, target dbCatalog, rebuilt map[string]bool) [
 
 func sameTableSchema(a, b tableInfo) bool {
 	if len(a.Columns) != len(b.Columns) || a.WithoutRowID != b.WithoutRowID ||
-		a.Strict != b.Strict || a.Autoincrement != b.Autoincrement {
+		a.Strict != b.Strict || a.Autoincrement != b.Autoincrement || a.PKDesc != b.PKDesc {
 		return false
 	}
 	if !slices.Equal(a.ForeignKeys, b.ForeignKeys) || !slices.Equal(a.Checks, b.Checks) ||
@@ -215,7 +223,7 @@ func sameColumn(a, b columnInfo) bool {
 
 func additiveColumnStmts(live, target tableInfo) ([]string, bool) {
 	if len(target.Columns) <= len(live.Columns) || live.WithoutRowID != target.WithoutRowID ||
-		live.Strict != target.Strict || live.Autoincrement != target.Autoincrement ||
+		live.Strict != target.Strict || live.Autoincrement != target.Autoincrement || live.PKDesc != target.PKDesc ||
 		!slices.Equal(live.ForeignKeys, target.ForeignKeys) || !slices.Equal(live.Deferrables, target.Deferrables) ||
 		!slices.Equal(live.Checks, target.Checks) || !slices.Equal(live.UniqueSets, target.UniqueSets) {
 		return nil, false
@@ -320,6 +328,9 @@ func preservesImplicitRowID(live, target tableInfo) bool {
 }
 
 func hasRowIDAlias(t tableInfo) bool {
+	if t.PKDesc {
+		return false
+	}
 	pkCount := 0
 	var pkType string
 	for _, c := range t.Columns {

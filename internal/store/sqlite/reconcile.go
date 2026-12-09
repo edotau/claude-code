@@ -254,7 +254,8 @@ func acquireIndexLock(ctx context.Context, storeDir string) (func(), error) {
 // Inspect checks a database file read-only against s.DDL and its machine migration index without modifying anything.
 func Inspect(ctx context.Context, s Schema) (DriftReport, error) {
 	rep := DriftReport{Store: s.Name, DBPath: s.DBPath, TargetHash: SchemaHash(s.DDL)}
-	if storeDir := resolveStoreMigrationsDir(s); storeDir != "" {
+	storeDir := resolveStoreMigrationsDir(s)
+	if storeDir != "" {
 		rep.IndexPath = filepath.Join(storeDir, "index.json")
 		idx := loadMigrationIndex(storeDir, s.Name)
 		rep.Seq, rep.CurrentHash = idx.CurrentSeq, idx.CurrentHash
@@ -272,7 +273,7 @@ func Inspect(ctx context.Context, s Schema) (DriftReport, error) {
 	if err != nil {
 		return rep, err
 	}
-	if ver == SchemaStamp(s.DDL) {
+	if ver == SchemaStamp(s.DDL) && fastPathSynced(ctx, db, storeDir, rep.TargetHash) {
 		rep.InSync, rep.CurrentHash = true, rep.TargetHash
 		return rep, nil
 	}

@@ -34,6 +34,7 @@ type tableInfo struct {
 	WithoutRowID  bool
 	Strict        bool
 	Autoincrement bool
+	PKDesc        bool
 }
 
 type columnInfo struct {
@@ -225,6 +226,7 @@ func inspectTable(ctx context.Context, db *sql.DB, obj objectInfo) (tableInfo, e
 		WithoutRowID:  strings.Contains(norm, "without rowid"),
 		Strict:        strings.HasSuffix(norm, " strict") || strings.Contains(norm, " strict,"),
 		Autoincrement: strings.Contains(norm, "autoincrement"),
+		PKDesc:        strings.Contains(norm, "primary key desc"),
 	}, nil
 }
 
@@ -326,7 +328,7 @@ func loadTableUniques(ctx context.Context, db *sql.DB, table string) ([]string, 
 		if err := rows.Scan(&seq, &name, &unique, &origin, &partial); err != nil {
 			return nil, err
 		}
-		if origin == "u" {
+		if origin == "u" || origin == "pk" {
 			idxNames = append(idxNames, name)
 		}
 	}
