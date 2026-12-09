@@ -10,8 +10,8 @@ import (
 
 func TestDriverMetadataSessionConfigAndFleet(t *testing.T) {
 	d := NewDriver("/bin/copilot")
-	if d.Agent() != route.AgentCopilot || !slices.Equal(d.Runners(), []route.Runner{route.RunnerSDK}) {
-		t.Fatalf("metadata = (%q, %v), want copilot/[sdk]", d.Agent(), d.Runners())
+	if d.Agent() != route.AgentCopilot || !slices.Equal(d.Runners(), []route.Runner{route.RunnerSDK, route.RunnerCLI}) {
+		t.Fatalf("metadata = (%q, %v), want copilot/[sdk cli]", d.Agent(), d.Runners())
 	}
 	if _, err := NewDriver("").newClient(subagents.LaunchSpec{}); err == nil {
 		t.Fatal("newClient with empty cliPath succeeded, want error")
