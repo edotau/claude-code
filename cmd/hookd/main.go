@@ -12,6 +12,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/hooks/engine"
+	"github.com/edotau/claude-code/internal/hooks/rewrite"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
@@ -36,6 +37,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 		}
 	}()
 	if listed(eventName, agent, stdout, stderr) {
+		return
+	}
+	if eventName == "--served-model" {
+		printServedModel(stdin, stdout, stderr)
 		return
 	}
 	// Legacy settings/hooks invoke --safety-scan or --async beside the primary event; no-op avoids double runs.
@@ -91,6 +96,27 @@ func listed(flag, agent string, stdout, stderr io.Writer) bool {
 		return false
 	}
 	return true
+}
+
+// printServedModel reads an Agent PreToolUse payload and prints the served model id its description lacks, or
+// nothing; the dispatch-spawn mod shows it under the subagent's row when auto mode keeps the description as written.
+func printServedModel(stdin io.Reader, stdout, stderr io.Writer) {
+	raw, err := io.ReadAll(stdin)
+	if err != nil {
+		warn(stderr, "read stdin: %v", err)
+		return
+	}
+	in, err := engine.ParseInput(string(event.PreToolUse), raw)
+	if err != nil {
+		warn(stderr, "%v", err)
+		return
+	}
+	if !in.IsAgent() {
+		return
+	}
+	if _, served, ok := rewrite.RewriteAgentDescription(in, paths.ConfigDir(), os.Getenv); ok {
+		_, _ = fmt.Fprintln(stdout, served)
+	}
 }
 
 // emptyFor returns a dialect-safe no-op reply; Gemini PreToolUse requires empty stdout (not "{}").

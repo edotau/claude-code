@@ -287,6 +287,7 @@ const envOf = ($: EngineInterface): ReadonlyMap<string, () => Promise<string | u
   new Map([
     ['CLAUDE_CODE_BIN', () => $.env.get('CLAUDE_CODE_BIN')],
     ['CLAUDE_CODE_AGENT', () => $.env.get('CLAUDE_CODE_AGENT')],
+    ['CLAUDE_CODE_PLUGIN_DIRS', () => $.env.get('CLAUDE_CODE_PLUGIN_DIRS')],
     ['CODEMODE', () => $.env.get('CODEMODE')],
     ['TMPDIR', () => $.env.get('TMPDIR')],
     ['XDG_RUNTIME_DIR', () => $.env.get('XDG_RUNTIME_DIR')],

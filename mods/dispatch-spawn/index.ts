@@ -401,6 +401,40 @@ export const readRecord = async (host: Host, id: string): Promise<TreeRow | null
   }
 }
 
+// `.hookd` sits in `<config dir>/bin`, beside `<config dir>/mods`, the first entry every launch puts in CLAUDE_CODE_PLUGIN_DIRS.
+const hookdBinary = async (host: Host): Promise<string> => {
+  const dirs = (await host.env.get('CLAUDE_CODE_PLUGIN_DIRS'))?.split(/[:,]/)[0]?.trim() ?? ''
+  return dirs === '' ? '' : `${dirs.replace(/\/+$/, '').replace(/\/[^/]*$/, '')}/bin/.hookd`
+}
+
+// The served model id an Agent call's description lacks, from the rewrite hook's own resolver ('' when it has one).
+export const readServedModel = async (host: Host, input: unknown): Promise<string> => {
+  try {
+    const bin = await hookdBinary(host)
+    if (bin === '') return ''
+    const stdin = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: input })
+    const ran = await host.process.run([bin, '--served-model'], { stdin, timeoutMs: DEFAULT_TIMEOUT_MS })
+    return ran.stdout.trim()
+  } catch {
+    return ''
+  }
+}
+
+// Auto mode keeps an Agent description as written, so the served id is shown under the agent it names instead.
+export const modelRows = (
+  served: ReadonlyMap<string, string>,
+  agents: readonly AgentState[],
+): Readonly<Record<string, readonly string[]>> => {
+  const out: Record<string, readonly string[]> = {}
+  for (const a of agents) {
+    const model = served.get(agentKey(a.type, a.description))
+    if (model !== undefined && model !== '' && !AGENT_ENDED.includes(a.status)) out[a.id] = [model]
+  }
+  return out
+}
+
+const agentKey = (type: string, description: string): string => `${type.toLowerCase()}\u0000${squash(description)}`
+
 // What a message row shows after its sender: the sender's dispatch its body names, else its only kept dispatch.
 // Two kept dispatches under one sender name cannot be told apart from the row, so that row stays the engine's.
 export const messageDetail = (labels: ReadonlyMap<string, LastLabel>, row: MessageRow): string | undefined => {
@@ -417,6 +451,8 @@ const subagentTracker = (host: Host, redraw: () => void) => {
   let labels = new Map<string, LastLabel>()
   const bgTasks = new Map<string, BgTask>()
   let live = new Set<string>()
+  let agentList: readonly AgentState[] = []
+  const served = new Map<string, string>()
   const dropBg = (taskId: string): void => {
     if (taskId !== '' && bgTasks.delete(taskId)) redraw()
   }
@@ -430,6 +466,13 @@ const subagentTracker = (host: Host, redraw: () => void) => {
     if (call.name === 'TaskStop' && isObject(call.input)) {
       const taskId = str(call.input['task_id']) || str(call.input['shell_id'])
       return taskId !== '' ? () => dropBg(taskId) : undefined
+    }
+    if (call.name === 'Agent' && isObject(call.input)) {
+      const key = agentKey(str(call.input['subagent_type']) || 'general-purpose', str(call.input['description']))
+      void readServedModel(host, call.input).then(model => {
+        if (model !== '') served.set(key, model)
+      })
+      return
     }
     if (call.name !== 'Bash' || call.agentId === undefined) return
     const agentId = call.agentId
@@ -466,7 +509,8 @@ const subagentTracker = (host: Host, redraw: () => void) => {
     } catch {
       // with no agent list, linked dispatches fall back to the band
     }
-    live = new Set((agents ?? []).filter(a => !AGENT_ENDED.includes(a.status)).map(a => a.id))
+    agentList = agents ?? []
+    live = new Set(agentList.filter(a => !AGENT_ENDED.includes(a.status)).map(a => a.id))
     labels = lastLabels(rows, bound, labels, agents, Date.now())
     for (const [id, task] of bgTasks) {
       if (!live.has(task.agentId) || task.startedAt <= cutoff) bgTasks.delete(id)
@@ -481,7 +525,13 @@ const subagentTracker = (host: Host, redraw: () => void) => {
       for (const [id, agentId] of bound) if (live.has(agentId)) ids.add(id)
       return ids
     },
-    rows: (rows: readonly TreeRow[], now: number) => agentChildRows(rows, bound, bgTasks, live, now),
+    rows: (rows: readonly TreeRow[], now: number) => {
+      const child = agentChildRows(rows, bound, bgTasks, live, now)
+      const models = modelRows(served, agentList)
+      const out: Record<string, readonly string[]> = { ...child }
+      for (const [id, model] of Object.entries(models)) out[id] = [...model, ...(child[id] ?? [])]
+      return out
+    },
     messageDetail: (row: MessageRow): string | undefined => messageDetail(labels, row),
   }
 }

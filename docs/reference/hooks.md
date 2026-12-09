@@ -76,7 +76,9 @@ For `Agent` tool calls, it prefixes `description` with the resolved full served 
 (`<served-model-id>: <short task>`, e.g. `databricks-claude-sonnet-5-5: proxy cooldowns`), reading the session's
 `ANTHROPIC_DEFAULT_{HAIKU,SONNET,OPUS}_MODEL` / `ANTHROPIC_MODEL` plus `agents/<name>.md` frontmatter (or thin-wrapper
 target route defaults), upgrading bare Claude ids on Databricks sessions, and stripping redundant agent/tier prefixes.
-Under `permission_mode: auto` it advises via `additionalContext` instead of mutating `tool_input`.
+Under `permission_mode: auto` it advises via `additionalContext` instead of mutating `tool_input`; the
+`dispatch-spawn` mod then shows the served id as a row under the subagent, from `.hookd --served-model` (an Agent
+`PreToolUse` payload on stdin; prints the id the description lacks, or nothing).
 
 ## `guide` module (`internal/hooks/guide`)
 

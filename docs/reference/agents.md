@@ -160,7 +160,8 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   SessionStart shows `mods not loaded: …` once.
 - **Lifecycle:** a mod that throws at start is reported once as a toast `harness-mods: <mod>: <error>` and the rest
   still load. `session.end` disposes the mods only when the process stops; `clear`, `resume` and `logout` keep them,
-  since no `session.start` follows. Mods read `CLAUDE_CODE_BIN`, `CLAUDE_CODE_AGENT` and `CODEMODE`; a name missing
+  since no `session.start` follows. Mods read `CLAUDE_CODE_BIN`, `CLAUDE_CODE_AGENT`, `CLAUDE_CODE_PLUGIN_DIRS` and
+  `CODEMODE`; a name missing
   from `envOf` in `register.tsx` reads as unset.
 - **Band:** `dispatch-spawn` draws one dim row under the status line, next to the engine's own agent rows, per
   running dispatch whose record's `owner` is this session, read every 5 s from
@@ -176,7 +177,10 @@ Each mod is written against the `Host` type of `mods/shared/host.ts` and reads o
   are linked by `tool.call` (`agentId`, dispatch ids in `agents wait|result` or `--background` output, else nearest
   running record); native background Bash tasks are linked by `backgroundTaskId` (`bg: <description|cmd> <age>`) and
   cleared on `TaskStop`, `session.append` (`task-notification`), or when the subagent ends. A mod cannot add top-level
-  rows to the agent list, so main-thread dispatches or ones whose subagent has ended stay in the band.
+  rows to the agent list, so main-thread dispatches or ones whose subagent has ended stay in the band. When an
+  `Agent` call's description lacks the served model id (auto mode leaves the input as written), the first child row
+  is that id, read from `<config dir>/bin/.hookd --served-model` (the `rewrite` hook's resolver) and matched to the
+  agent by type and description.
 - **Message rows:** the engine's collapsed row for a subagent's hand-back (`Message from @copilot`) gains the
   subagent's last dispatch after the name: `Message from @copilot databricks-claude-sonnet-5-5: Goal: cut CPU…`
   (`Host.ui.labelMessages`, `ui.render` `UserMessage`). The label is kept after the dispatch ends: from a read that
