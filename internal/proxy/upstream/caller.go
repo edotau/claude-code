@@ -3,6 +3,7 @@ package upstream
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -11,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -61,7 +61,7 @@ type Options struct {
 // Caller reaches provider logins over HTTP; it is safe for concurrent use.
 type Caller struct {
 	http     *http.Client
-	http1    *http.Client // HTTP/1.1 only; see clientFor
+	http1    *http.Client // HTTP/1.1 only; selected when EndpointSpec.HTTPVersion == "1.1"
 	creds    Credentials
 	profiles Profiles
 	forget   Forgetter
@@ -99,44 +99,38 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	if err != nil {
 		return nil, &CallError{Kind: ErrAuth, Reason: "no_credential", Login: t.Login, Model: t.Model, Cause: err}
 	}
-	targetHost := profile.WorkspaceHost
-	if targetHost == "" {
-		targetHost = profile.BaseURL
-	}
+	eff := provider.EffectiveEndpoint(profile).Merge(t.EndpointInfo())
+	targetHost := cmp.Or(profile.WorkspaceHost, eff.Host, profile.BaseURL)
 	if err := token.VerifyBinding(provider.ID, profile.ID, targetHost); err != nil {
 		return nil, &CallError{Kind: ErrAuth, Reason: "binding_mismatch", Login: t.Login, Model: t.Model, Cause: err}
 	}
 	base, err := registry.Endpoint(t, provider, profile)
-	endpoint := base + WirePath(t.Wire, t.Model, req.Stream)
 	if err != nil {
 		return nil, &CallError{Kind: ErrUsage, Reason: "endpoint", Login: t.Login, Model: t.Model, Cause: err}
 	}
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(req.Body))
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+WirePath(t.Wire, t.Model, req.Stream), bytes.NewReader(req.Body))
 	if err != nil {
 		return nil, &CallError{Kind: ErrUsage, Reason: "endpoint", Login: t.Login, Model: t.Model,
 			Message: "invalid request endpoint"}
 	}
-	copyForwardable(hreq.Header, req.Header)
-	if provider.ID == route.ProviderDatabricks {
-		dropRejectedBetas(hreq.Header)
-	}
-	if provider.ID == route.ProviderAnthropic && profile.Auth == reach.AuthCLI {
-		addBeta(hreq.Header, oauthBeta)
-	}
-	for name, value := range provider.Headers {
-		hreq.Header.Set(name, value)
-	}
-	hreq.Header.Set("Content-Type", "application/json")
-	if req.Stream {
-		hreq.Header.Set("Accept", "text/event-stream")
-	}
+	applyRequestHeaders(hreq.Header, req.Header, eff, req.Stream)
 	token.Apply(hreq)
-	return c.send(c.clientFor(provider.ID), hreq, t)
+	return c.send(c.clientFor(eff.HTTPVersion), hreq, t)
 }
 
-// clientFor: Anthropic's edge grants HTTP/2 upload window at about 32 kB/s (measured 2026-12-08), so it gets HTTP/1.1.
-func (c *Caller) clientFor(provider route.ProviderID) *http.Client {
-	if provider == route.ProviderAnthropic {
+func applyRequestHeaders(dst, src http.Header, eff route.EndpointSpec, stream bool) {
+	copyForwardable(dst, src)
+	applyHeadersDrop(dst, eff.HeadersDrop)
+	applyHeadersAdd(dst, eff.HeadersAdd)
+	dst.Set("Content-Type", "application/json")
+	if stream {
+		dst.Set("Accept", "text/event-stream")
+	}
+}
+
+// clientFor selects the HTTP/1.1 transport when the row's EndpointSpec requests "1.1".
+func (c *Caller) clientFor(httpVersion string) *http.Client {
+	if httpVersion == "1.1" {
 		return c.http1
 	}
 	return c.http
@@ -187,30 +181,58 @@ func (c *Caller) send(client *http.Client, hreq *http.Request, t route.Resolved)
 // forwardHeaders are client headers that change upstream behaviour without carrying a credential.
 var forwardHeaders = []string{"anthropic-version", "anthropic-beta", "openai-beta", "user-agent"}
 
-// databricksRejectedBetas are anthropic-beta values Databricks's Anthropic endpoint answers with a 400.
-var databricksRejectedBetas = map[string]bool{
-	"advanced-tool-use-2025-11-20":  true,
-	"advisor-tool-2026-03-01":       true,
-	"extended-cache-ttl-2025-04-11": true,
+// applyHeadersDrop deletes bare header names or removes comma-separated tokens given as "header:token".
+func applyHeadersDrop(h http.Header, drops []string) {
+	tokensByHeader := map[string]map[string]bool{}
+	for _, entry := range drops {
+		name, tok, hasTok := strings.Cut(entry, ":")
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if !hasTok {
+			h.Del(name)
+			continue
+		}
+		key := http.CanonicalHeaderKey(name)
+		if tokensByHeader[key] == nil {
+			tokensByHeader[key] = map[string]bool{}
+		}
+		tokensByHeader[key][strings.TrimSpace(tok)] = true
+	}
+	for key, banned := range tokensByHeader {
+		dropHeaderTokens(h, key, banned)
+	}
 }
 
-func dropRejectedBetas(h http.Header) {
+func dropHeaderTokens(h http.Header, key string, banned map[string]bool) {
 	var kept []string
-	for _, v := range h.Values("anthropic-beta") {
-		for b := range strings.SplitSeq(v, ",") {
-			if b = strings.TrimSpace(b); b != "" && !databricksRejectedBetas[b] {
-				kept = append(kept, b)
+	for _, v := range h.Values(key) {
+		for tok := range strings.SplitSeq(v, ",") {
+			if tok = strings.TrimSpace(tok); tok != "" && !banned[tok] {
+				kept = append(kept, tok)
 			}
 		}
 	}
-	h.Del("anthropic-beta")
+	h.Del(key)
 	if len(kept) > 0 {
-		h.Set("anthropic-beta", strings.Join(kept, ","))
+		h.Set(key, strings.Join(kept, ","))
 	}
 }
 
-// oauthBeta is the anthropic-beta value Anthropic requires beside a Claude sign-in (OAuth) bearer token.
-const oauthBeta = "oauth-2025-04-20"
+func applyHeadersAdd(h http.Header, adds map[string]string) {
+	for name, value := range adds {
+		if strings.EqualFold(name, "anthropic-beta") {
+			for tok := range strings.SplitSeq(value, ",") {
+				if tok = strings.TrimSpace(tok); tok != "" {
+					addBeta(h, tok)
+				}
+			}
+			continue
+		}
+		h.Set(name, value)
+	}
+}
 
 // addBeta keeps the client's betas and sends them with beta on one header line.
 func addBeta(h http.Header, beta string) {

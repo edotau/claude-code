@@ -42,7 +42,14 @@ func TestCallerDoBuffered(t *testing.T) {
 
 	login := route.ProviderDatabricks.Login("p1")
 	profiles := stubProfiles{login: {
-		prov: registry.ProviderSpec{ID: route.ProviderDatabricks, BaseURL: srv.URL},
+		prov: registry.ProviderSpec{
+			ID:      route.ProviderDatabricks,
+			BaseURL: srv.URL,
+			Endpoint: route.EndpointSpec{
+				BaseURL:     srv.URL,
+				HeadersDrop: []string{"anthropic-beta:advisor-tool-2026-03-01"},
+			},
+		},
 		prof: registry.ProfileSpec{ID: "p1", Provider: route.ProviderDatabricks},
 	}}
 	caller, err := NewCaller(Options{
