@@ -1,6 +1,7 @@
 package install
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
 // installRow is one printed line: steps of a kind that ended the same way in one directory share it.
@@ -206,4 +208,156 @@ func SkillLinks(root string) ([]Link, error) {
 		links = append(links, Link{Path: filepath.Join(home, ".agents", "skills", e.Name()), Target: dir})
 	}
 	return links, nil
+}
+
+// SyncAgentHarness reconciles GEMINI.md, harness MCP configs, retired coworker files, and ~/.local/bin symlink.
+func SyncAgentHarness(root, binDir, backupDir string, dryRun bool) []Step {
+	var steps []Step
+	if step := SyncGeminiRules(root, dryRun); step != nil {
+		steps = append(steps, *step)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return steps
+	}
+	bin := filepath.Join(binDir, "claude-code")
+	o := Options{BackupDir: backupDir}
+	if s := syncAntigravityMCP(o, home, bin, dryRun); s != nil {
+		steps = append(steps, *s)
+	}
+	if s := syncCodexMCP(o, home, bin, dryRun); s != nil {
+		steps = append(steps, *s)
+	}
+	steps = append(steps, retireCoworkerFiles(o, home, dryRun)...)
+	if s := repairLocalBinLink(home, bin, dryRun); s != nil {
+		steps = append(steps, *s)
+	}
+	return steps
+}
+
+func syncAntigravityMCP(o Options, home, bin string, dryRun bool) *Step {
+	cfgDir := filepath.Join(home, ".gemini", "config")
+	if info, err := os.Stat(cfgDir); err != nil || !info.IsDir() {
+		return nil
+	}
+	path := filepath.Join(cfgDir, "mcp_config.json")
+	have, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: "antigravity-mcp", Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	if os.IsNotExist(readErr) {
+		have = []byte("{}\n")
+	}
+	srv := map[string]any{"command": bin, "args": []string{"agents", "codemode", "--mcp"}}
+	want, err := vendorcfg.SpliceJSON(have, []string{"mcpServers", "harness"}, srv)
+	if err != nil {
+		return &Step{Name: "antigravity-mcp", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	return applyHarnessConfigStep(o, "antigravity-mcp", path, have, want, readErr != nil, 0o600, dryRun)
+}
+
+func syncCodexMCP(o Options, home, bin string, dryRun bool) *Step {
+	path := filepath.Join(home, ".codex", "config.toml")
+	have, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return &Step{Name: "codex-mcp", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	if !bytes.Contains(have, []byte("[mcp_servers.harness]")) {
+		return nil
+	}
+	want, err := vendorcfg.SpliceTOML(have, []string{"mcp_servers", "harness", "command"}, bin)
+	if err == nil {
+		want, err = vendorcfg.SpliceTOML(want, []string{"mcp_servers", "harness", "args"}, []string{"agents", "codemode", "--mcp"})
+	}
+	if err != nil {
+		return &Step{Name: "codex-mcp", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	return applyHarnessConfigStep(o, "codex-mcp", path, have, want, false, 0o644, dryRun)
+}
+
+func applyHarnessConfigStep(
+	o Options, name, path string, have, want []byte, created bool, defMode os.FileMode, dryRun bool,
+) *Step {
+	if !created && bytes.Equal(have, want) {
+		return &Step{Name: name, Path: path, Status: Unchanged}
+	}
+	status := Replace
+	if created {
+		status = Install
+	}
+	if dryRun {
+		return &Step{Name: name, Path: path, Status: status, Reason: "update harness MCP to agents codemode --mcp"}
+	}
+	mode := defMode
+	if !created {
+		if info, err := os.Stat(path); err == nil {
+			mode = info.Mode().Perm()
+		}
+		if _, err := backupFile(o, path, name+"-"+filepath.Base(path)); err != nil && o.BackupDir != "" {
+			return &Step{Name: name, Path: path, Status: Failed, Reason: err.Error()}
+		}
+	}
+	if err := fsx.WriteAtomic(path, want, mode); err != nil {
+		return &Step{Name: name, Path: path, Status: Failed, Reason: err.Error()}
+	}
+	done := Replaced
+	if created {
+		done = Installed
+	}
+	return &Step{Name: name, Path: path, Status: done, Bytes: int64(len(want)), Reason: "harness -> agents codemode --mcp"}
+}
+
+func retireCoworkerFiles(o Options, home string, dryRun bool) []Step {
+	paths := []string{
+		filepath.Join(home, ".codex", "agents", "coworker.toml"),
+		filepath.Join(home, ".copilot", "agents", "coworker.md"),
+		filepath.Join(home, ".gemini", "agents", "coworker.md"),
+		filepath.Join(home, ".config", "opencode", "agents", "coworker.md"),
+	}
+	var steps []Step
+	for _, p := range paths {
+		if _, err := os.Lstat(p); err != nil {
+			continue
+		}
+		if dryRun {
+			steps = append(steps, Step{Name: "retire-coworker", Path: p, Status: Replace, Reason: "remove retired coworker subagent"})
+			continue
+		}
+		if o.BackupDir != "" {
+			if _, err := backupFile(o, p, "coworker-"+filepath.Base(filepath.Dir(filepath.Dir(p)))+"-"+filepath.Base(p)); err != nil {
+				steps = append(steps, Step{Name: "retire-coworker", Path: p, Status: Failed, Reason: err.Error()})
+				continue
+			}
+		}
+		if err := os.Remove(p); err != nil {
+			steps = append(steps, Step{Name: "retire-coworker", Path: p, Status: Failed, Reason: err.Error()})
+			continue
+		}
+		steps = append(steps, Step{Name: "retire-coworker", Path: p, Status: Replaced, Reason: "removed retired coworker subagent"})
+	}
+	return steps
+}
+
+func repairLocalBinLink(home, bin string, dryRun bool) *Step {
+	linkPath := filepath.Join(home, ".local", "bin", "claude-code")
+	info, err := os.Lstat(linkPath)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	if _, err := os.Stat(linkPath); err == nil {
+		return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: bin, Status: Unchanged}
+	}
+	if dryRun {
+		return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: bin, Status: Replace, Reason: "repoint broken symlink"}
+	}
+	if err := os.Remove(linkPath); err != nil {
+		return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: bin, Status: Failed, Reason: err.Error()}
+	}
+	if err := os.Symlink(bin, linkPath); err != nil {
+		return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: bin, Status: Failed, Reason: err.Error()}
+	}
+	return &Step{Kind: KindLink, Name: "local-bin-link", Path: linkPath, Target: bin, Status: Replaced, Reason: "repointed broken symlink"}
 }

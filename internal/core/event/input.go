@@ -21,10 +21,11 @@ type HookInput struct {
 	LastAssistantMessage string `json:"last_assistant_message,omitempty"`
 	Trigger              string `json:"trigger,omitempty"` // PreCompact: manual or auto
 	// FilePath and LoadReason are InstructionsLoaded fields: the file the host loaded and session_start, compact, ...
-	FilePath   string `json:"file_path,omitempty"`
-	LoadReason string `json:"load_reason,omitempty"`
-	Model      string `json:"model,omitempty"`
-	Raw        []byte `json:"-"`
+	FilePath      string `json:"file_path,omitempty"`
+	LoadReason    string `json:"load_reason,omitempty"`
+	Model         string `json:"model,omitempty"`
+	InvocationNum *int   `json:"invocation_num,omitempty"`
+	Raw           []byte `json:"-"`
 }
 
 // UnmarshalJSON accepts agent key aliases; invalid JSON leaves in unchanged, while null decodes to an empty input.
@@ -38,7 +39,7 @@ func (in *HookInput) UnmarshalJSON(data []byte) error {
 		SessionID:            fields.text("session_id", "sessionId", "conversationId"),
 		CWD:                  fields.cwd(),
 		TranscriptPath:       fields.text("transcript_path", "transcriptPath"),
-		Prompt:               fields.text("prompt"),
+		Prompt:               fields.text("prompt", "lastUserInput"),
 		ToolName:             fields.text("tool_name", "toolName"),
 		ToolInput:            fields.object("tool_input", "toolInput", "toolArgs"),
 		ToolResponse:         fields.value("tool_response", "toolResponse", "toolResult", "tool_output", "toolOutput"),
@@ -51,7 +52,8 @@ func (in *HookInput) UnmarshalJSON(data []byte) error {
 		Error:                fields.text("error"),
 		PermissionMode:       fields.text("permission_mode", "permissionMode"),
 		AgentName:            fields.text("agent_name", "agentName", "agent_type", "agentType"),
-		Model:                fields.text("model"),
+		Model:                fields.text("model", "modelName"),
+		InvocationNum:        fields.intPtr("invocation_num", "invocationNum"),
 		Raw:                  append([]byte(nil), data...),
 	}
 	call := hookFields(fields.object("toolCall"))
@@ -76,6 +78,23 @@ func (f hookFields) text(keys ...string) string {
 		}
 	}
 	return ""
+}
+
+// intPtr returns the first integer-valued alias, or nil when absent or non-integral.
+func (f hookFields) intPtr(keys ...string) *int {
+	for _, key := range keys {
+		switch value := f[key].(type) {
+		case float64:
+			n := int(value)
+			if float64(n) == value {
+				return &n
+			}
+		case int:
+			n := value
+			return &n
+		}
+	}
+	return nil
 }
 
 // object also accepts toolArgs encoded as a JSON string; malformed strings read as absent.

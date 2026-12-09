@@ -1,9 +1,11 @@
 package opencode
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/servers"
@@ -68,8 +70,15 @@ func (p *Pool) backoffLocked() {
 }
 
 func (p *Pool) spawnSlot(spec warmSpec) {
-	srv, err := spawnServer(p.life, p.bin, spec.dir, spec.env)
 	tag, tagErr := randHex(4)
+	slotTag := "slot-" + tag
+	var (
+		srv *server
+		err error
+	)
+	if tagErr == nil {
+		srv, err = spawnServer(p.life, p.bin, spec.dir, withSlotBaseURL(spec.env, slotTag))
+	}
 	p.mu.Lock()
 	p.busy = false
 	if err = errors.Join(err, tagErr); err != nil || p.life.Err() != nil {
@@ -83,11 +92,41 @@ func (p *Pool) spawnSlot(spec warmSpec) {
 		}
 		return
 	}
-	s := &slot{tag: "slot-" + tag, key: spec.key, srv: srv, status: servers.ServerUp, spec: spec}
+	s := &slot{tag: slotTag, key: spec.key, srv: srv, status: servers.ServerUp, spec: spec}
 	p.slots = append(p.slots, s)
 	p.wg.Go(func() { p.watchExit(s) })
 	p.mu.Unlock()
 	p.fill(spec.key, spec.dir)
+}
+
+// withSlotBaseURL tags OPENCODE_CONFIG_CONTENT's proxy baseURL with /s/<slot> so warm calls map to the seated lease.
+func withSlotBaseURL(env []string, slotTag string) []string {
+	if slotTag == "" {
+		return env
+	}
+	out := slices.Clone(env)
+	for i, kv := range out {
+		raw, ok := strings.CutPrefix(kv, "OPENCODE_CONFIG_CONTENT=")
+		if !ok {
+			continue
+		}
+		var doc map[string]any
+		if json.Unmarshal([]byte(raw), &doc) != nil {
+			continue
+		}
+		providers, _ := doc["provider"].(map[string]any)
+		for _, entry := range providers {
+			pm, _ := entry.(map[string]any)
+			opts, _ := pm["options"].(map[string]any)
+			if base, ok := opts["baseURL"].(string); ok && strings.HasSuffix(base, "/v1") && !strings.Contains(base, "/s/") {
+				opts["baseURL"] = strings.TrimSuffix(base, "/v1") + "/s/" + slotTag + "/v1"
+			}
+		}
+		if updated, err := json.Marshal(doc); err == nil {
+			out[i] = "OPENCODE_CONFIG_CONTENT=" + string(updated)
+		}
+	}
+	return out
 }
 
 // watchExit removes a warm server the moment its process ends and starts its replacement.

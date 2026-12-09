@@ -194,7 +194,7 @@ func TestSplitDispatch(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.path, func(t *testing.T) {
-			_, dispatch, rest := splitPathTags(tc.path)
+			_, dispatch, _, rest := splitPathTags(tc.path)
 			if dispatch != tc.dispatch || rest != tc.rest {
 				t.Fatalf("splitPathTags = %q, %q; want %q, %q", dispatch, rest, tc.dispatch, tc.rest)
 			}

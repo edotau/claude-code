@@ -79,7 +79,7 @@ func (d *Driver) startServe(ctx context.Context, spec subagents.LaunchSpec, mode
 		return nil, err
 	}
 	req := servers.LeaseRequest{
-		Dispatch: spec.Trace.Dispatch, AgentType: agentType, Bin: d.bin, Dir: spec.Workdir, Env: env, Holder: holder, Session: rawOpts,
+		Dispatch: spec.Trace.Dispatch, Try: spec.Try, AgentType: agentType, Bin: d.bin, Dir: spec.Workdir, Env: env, Holder: holder, Session: rawOpts,
 	}
 	mgr, grant, err := d.acquireLease(ctx, req, opts)
 	d.logger.DispatchAttrs(logx.Dispatch{

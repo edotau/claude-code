@@ -31,6 +31,9 @@ func ParseInput(eventName string, raw []byte) (event.HookInput, error) {
 
 // canonicalEvent keeps unknown names unchanged so future vendor events still reach handlers that list them.
 func canonicalEvent(name event.HookEvent) event.HookEvent {
+	if strings.EqualFold(string(name), "PreInvocation") {
+		return event.UserPromptSubmit
+	}
 	// Argv spellings such as copilot's "preToolUse" resolve to the canonical name.
 	for _, known := range event.HookEvent("").Known() {
 		if strings.EqualFold(string(name), string(known)) {

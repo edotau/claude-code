@@ -58,7 +58,7 @@ func startDaemonPiPool(addr string, store *vault.Store, signer *auth.SessionSign
 		return nil, func() {}
 	}
 	env := os.Environ()
-	if tok := mintDaemonPoolToken(store, signer); tok != "" {
+	if tok := mintDaemonPoolToken(store, signer, route.AgentClaude); tok != "" {
 		env = append(env, piPoolTokenEnv+"="+tok)
 	}
 	topo := activePoolTopology(store)

@@ -18,6 +18,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -36,7 +37,8 @@ const (
 		"       claude-code agents codemode --exec < request.json\n" +
 		"       claude-code agents codemode --mcp [--servers a,b] [--cache D]\n" +
 		"       claude-code agents codemode --call <server>.<tool> ['{\"k\":\"v\"}']\n" +
-		"       claude-code agents codemode --store <key> <json> | --load <key>"
+		"       claude-code agents codemode --store <key> <json> | --load <key>\n" +
+		"       claude-code agents codemode --swarm <json|@file|-> | --swarm-status [parent]"
 )
 
 // scriptRequest is one code-mode tool call, sent on stdin by the codemode mod (schema 1) or by MCP clients.
@@ -436,6 +438,63 @@ func runCodemodeKV(ctx context.Context, storeKey, loadKey string, pos []string, 
 	return verb.ExitOK
 }
 
+func runCodemodeSwarm(ctx context.Context, spec string, statusOnly bool, pos []string, streams verb.IO) int {
+	if statusOnly {
+		parent := ids.DispatchID(strings.TrimSpace(os.Getenv(DispatchIDEnv)))
+		if len(pos) > 0 {
+			parent = ids.DispatchID(strings.TrimSpace(pos[0]))
+		}
+		if os.Getenv(codemodeRPCURLEnv) != "" && os.Getenv(codemodeRPCTokenEnv) != "" {
+			raw, err := invokeBridgeRPC(ctx, http.MethodGet, "/swarm?parent="+url.QueryEscape(string(parent)), nil)
+			if err != nil {
+				return verb.FailRuntime(streams, "agents codemode --swarm-status", err)
+			}
+			fmt.Fprintln(streams.Out, strings.TrimSpace(string(raw)))
+			return verb.ExitOK
+		}
+		return verb.WriteJSONExit(streams, ListSwarmChildren(parent))
+	}
+	raw, err := readSwarmSpec(spec, streams.In)
+	if err != nil {
+		return verb.FailRuntime(streams, "agents codemode --swarm", err)
+	}
+	var req SwarmRequest
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return verb.FailRuntime(streams, "agents codemode --swarm", fmt.Errorf("parse swarm request: %w", err))
+	}
+	if os.Getenv(codemodeRPCURLEnv) != "" && os.Getenv(codemodeRPCTokenEnv) != "" {
+		resRaw, err := invokeBridgeRPC(ctx, http.MethodPost, "/swarm", req)
+		if err != nil {
+			return verb.FailRuntime(streams, "agents codemode --swarm", err)
+		}
+		fmt.Fprintln(streams.Out, strings.TrimSpace(string(resRaw)))
+		return verb.ExitOK
+	}
+	rep, err := RunSwarm(ctx, req)
+	if err != nil {
+		return verb.FailRuntime(streams, "agents codemode --swarm", err)
+	}
+	if jc := verb.WriteJSONExit(streams, rep); jc != verb.ExitOK {
+		return jc
+	}
+	if rep.Failed > 0 {
+		return verb.ExitRuntime
+	}
+	return verb.ExitOK
+}
+
+func readSwarmSpec(spec string, stdin io.Reader) ([]byte, error) {
+	s := strings.TrimSpace(spec)
+	switch {
+	case s == "-":
+		return io.ReadAll(stdin)
+	case strings.HasPrefix(s, "@"):
+		return os.ReadFile(strings.TrimSpace(s[1:]))
+	default:
+		return []byte(s), nil
+	}
+}
+
 // codemodeReport shows the vault pin and this process's CODEMODE; the environment wins when both are set.
 type codemodeReport struct {
 	Pin    string `json:"pin,omitempty"`
@@ -456,9 +515,14 @@ func runAgentsCodemode(ctx context.Context, args []string, streams verb.IO) int 
 	callTarget := fs.String("call", "", "call <server>.<tool> through the active CODEMODE_RPC_URL bridge")
 	storeKey := fs.String("store", "", "store a JSON value in the active codemode session KV")
 	loadKey := fs.String("load", "", "load a JSON value from the active codemode session KV")
+	swarmSpec := fs.String("swarm", "", "run a batch Pi swarm from JSON, @path, or - (stdin)")
+	swarmStatus := fs.Bool("swarm-status", false, "list persisted child leaves for the current or named parent dispatch")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(agentsCodemodeLn))
 	if code != -1 {
 		return code
+	}
+	if *swarmSpec != "" || *swarmStatus {
+		return runCodemodeSwarm(ctx, *swarmSpec, *swarmStatus, pos, streams)
 	}
 	if *callTarget != "" {
 		return runCodemodeCall(ctx, *callTarget, pos, streams)

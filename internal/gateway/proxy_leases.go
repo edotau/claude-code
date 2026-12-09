@@ -81,7 +81,7 @@ func startDaemonOpencodePool(addr string, store *vault.Store, signer *auth.Sessi
 	if cfgJSON := warmOpencodeConfig(addr, store); cfgJSON != "" {
 		env = append(env, "OPENCODE_CONFIG_CONTENT="+cfgJSON)
 	}
-	if tok := mintDaemonPoolToken(store, signer); tok != "" {
+	if tok := mintDaemonPoolToken(store, signer, route.AgentOpencode); tok != "" {
 		env = append(env, "OPENCODE_API_KEY="+tok)
 	}
 	topo := activePoolTopology(store)
@@ -91,7 +91,7 @@ func startDaemonOpencodePool(addr string, store *vault.Store, signer *auth.Sessi
 	return pool
 }
 
-func mintDaemonPoolToken(store *vault.Store, signer *auth.SessionSigner) string {
+func mintDaemonPoolToken(store *vault.Store, signer *auth.SessionSigner, agent route.AgentID) string {
 	if signer == nil {
 		return ""
 	}
@@ -108,7 +108,7 @@ func mintDaemonPoolToken(store *vault.Store, signer *auth.SessionSigner) string 
 		Profiles: profiles,
 		PID:      pid,
 		Start:    start,
-		Agent:    route.AgentOpencode,
+		Agent:    agent,
 	})
 	if err != nil {
 		return ""

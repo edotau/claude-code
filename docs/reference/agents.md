@@ -111,9 +111,9 @@ Abilities: `fan_out`, `code_mode`, `code_only`. `Registry.Bind(ability, via, rou
   agent id binds that agent's row.
 - Multi-language codemode (`bash`, `sh`, `python`, `javascript`, `go`) and Meta-MCP tool composition are available to
   any agent via `claude-code agents codemode --mcp` (`run_script`, `list_tools`, `search_tools`, `describe_tool`,
-  `pi_swarm`, plus a loopback RPC bridge for `import codemode`, `CODEMODE_JS`, and
+  plus a loopback RPC bridge for `import codemode`, `CODEMODE_JS`, and
   `--call`/`--store`/`--load`/`--swarm`) or `--exec` (`mods/codemode`).
-  Batch Pi leaf fan-out (`agents codemode --swarm` / `pi_swarm` / `/swarm`) reads `agent_pools.leaf`, runs with
+  Batch Pi leaf fan-out (`agents codemode --swarm` / `/swarm`) reads `agent_pools.leaf`, runs with
   cooldown retry and profile spread, and reuses completed parent-keyed leaves from `state/dispatch/` when
   `resume` is enabled (`--swarm-status [parent]` reads child leaf outcomes).
   Upstream sessions are held by `mcp.Manager` (`internal/tools/mcp/manager.go`), which the workflow MCP mount shares;

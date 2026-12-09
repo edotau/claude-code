@@ -128,15 +128,25 @@ func runInstall(ctx context.Context, args []string, streams verb.IO) int {
 }
 
 func installSteps(ctx context.Context, a installArgs) []install.Step {
+	liveSync := !a.linksOnly && len(a.opts.AgentHooks) > 0
+	if liveSync && len(a.opts.Links) == 0 {
+		a.opts.Links, _ = install.SkillLinks(a.opts.Root)
+	}
+	var steps []install.Step
 	switch {
 	case a.linksOnly && a.dryRun:
-		return install.PlanLinks(a.opts.Root, a.opts.Links, a.opts.Replace)
+		steps = install.PlanLinks(a.opts.Root, a.opts.Links, a.opts.Replace)
 	case a.linksOnly:
-		return install.ApplyLinks(ctx, a.opts.Root, a.opts.Links, a.opts.Replace)
+		steps = install.ApplyLinks(ctx, a.opts.Root, a.opts.Links, a.opts.Replace)
 	case a.dryRun:
-		return install.Plan(a.opts)
+		steps = install.Plan(a.opts)
+	default:
+		steps = install.Apply(ctx, a.opts)
 	}
-	return install.Apply(ctx, a.opts)
+	if liveSync {
+		steps = append(steps, install.SyncAgentHarness(a.opts.Root, a.opts.BinDir, a.opts.BackupDir, a.dryRun)...)
+	}
+	return steps
 }
 
 // formatInstallText prints a compact status summary and changed/failed rows (all rows with --verbose or --dry-run).
@@ -228,9 +238,11 @@ func runAgentsSync(ctx context.Context, args []string, streams verb.IO) int {
 	if !*dryRun {
 		steps = install.ApplyLinks(ctx, root, links, *replace)
 	}
-	if step := install.SyncGeminiRules(root, *dryRun); step != nil {
-		steps = append(steps, *step)
+	exe, err := os.Executable()
+	if err != nil {
+		return verb.FailRuntime(streams, "agents sync", err)
 	}
+	steps = append(steps, install.SyncAgentHarness(root, filepath.Dir(exe), filepath.Join(root, "state", "backups", "settings"), *dryRun)...)
 	hooks, err := agentHookSteps(ctx, root, *agent, *dryRun)
 	if err != nil {
 		return verb.FailRuntime(streams, "agents sync", err)

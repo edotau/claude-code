@@ -2,6 +2,7 @@ package agents
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -17,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/parallel"
@@ -85,6 +87,7 @@ func (h *codemodeHub) rpcHandler(token string) http.Handler {
 	mux.HandleFunc("/tools", h.handleRPCTools)
 	mux.HandleFunc("/store", h.handleRPCStore)
 	mux.HandleFunc("/load", h.handleRPCLoad)
+	mux.HandleFunc("/swarm", h.handleRPCSwarm)
 	want := []byte("Bearer " + token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
@@ -178,6 +181,28 @@ func (h *codemodeHub) handleRPCLoad(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeRPCJSON(w, http.StatusOK, map[string]any{"found": true, "value": val})
+}
+
+func (h *codemodeHub) handleRPCSwarm(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		parent := ids.DispatchID(cmp.Or(strings.TrimSpace(r.URL.Query().Get("parent")), strings.TrimSpace(os.Getenv(DispatchIDEnv))))
+		writeRPCJSON(w, http.StatusOK, ListSwarmChildren(parent))
+	case http.MethodPost:
+		var req SwarmRequest
+		if err := json.NewDecoder(io.LimitReader(r.Body, codemodeRPCBodyCap)).Decode(&req); err != nil {
+			writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		rep, err := RunSwarm(r.Context(), req)
+		if err != nil {
+			writeRPCJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeRPCJSON(w, http.StatusOK, rep)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }
 
 func writeRPCJSON(w http.ResponseWriter, status int, body any) {
@@ -277,6 +302,19 @@ def store(key, value):
 def load(key, default=None):
     res = _req("GET", "/load?" + urllib.parse.urlencode({"key": key}))
     return res["value"] if res.get("found") else default
+
+def swarm(tasks, schema=None, workdir="", parent="", resume=True):
+    body = {"tasks": tasks, "resume": resume}
+    if schema is not None:
+        body["schema"] = schema
+    if workdir:
+        body["workdir"] = workdir
+    if parent:
+        body["parent"] = parent
+    return _req("POST", "/swarm", body)
+
+def swarm_results(parent=""):
+    return _req("GET", "/swarm?" + urllib.parse.urlencode({"parent": parent}))
 `
 
 const codemodeJSHelper = `const http = require("http");
@@ -314,6 +352,8 @@ module.exports = {
     const r = await req("GET", "/load?" + new URLSearchParams({ key }));
     return r.found ? r.value : fallback;
   },
+  swarm: (tasks, opts = {}) => req("POST", "/swarm", { tasks, ...opts }),
+  swarmResults: (parent = "") => req("GET", "/swarm?" + new URLSearchParams({ parent })),
 };
 `
 

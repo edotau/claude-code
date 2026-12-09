@@ -51,7 +51,7 @@ var agentsValueFlags = []string{
 	"parent", "session", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
 	"kind", "holder", "agent-id", "subject", "log", "actor", "status", "owner",
-	"servers", "call", "store", "load",
+	"servers", "call", "store", "load", "swarm",
 	"scope", "conflict", "plugin-name", "rollback",
 }
 

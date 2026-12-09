@@ -247,7 +247,7 @@ func (s *Server) Handler() http.Handler {
 			s.serveGraphSync(w, r)
 			return
 		}
-		profile, dispatch, rest := splitPathTags(r.URL.Path)
+		profile, dispatch, slot, rest := splitPathTags(r.URL.Path)
 		wire, model, stream, ok := wireOf(rest)
 		if !ok {
 			http.NotFound(w, r)
@@ -258,7 +258,7 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		s.serveCall(w, r, callShape{wire: wire, model: model, stream: stream, profile: profile, dispatch: dispatch})
+		s.serveCall(w, r, callShape{wire: wire, model: model, stream: stream, profile: profile, dispatch: dispatch, slot: slot})
 	})
 }
 
@@ -268,19 +268,24 @@ type callShape struct {
 	stream   bool
 	profile  route.ProfileID
 	dispatch ids.DispatchID
+	slot     string
 }
 
-// splitPathTags extracts optional /p/<profile> and /d/<tag> prefixes before the wire endpoint path.
-func splitPathTags(path string) (route.ProfileID, ids.DispatchID, string) {
+// splitPathTags extracts optional /p/<profile>, /d/<tag>, and /s/<slot> prefixes before the wire endpoint path.
+func splitPathTags(path string) (route.ProfileID, ids.DispatchID, string, string) {
 	var profile route.ProfileID
 	if p, tail, ok := cutSegment(path, "/p/"); ok {
 		profile, path = route.ProfileID(p), tail
 	}
-	tag, tail, ok := cutSegment(path, "/d/")
-	if !ok {
-		return profile, "", path
+	var dispatch ids.DispatchID
+	if d, tail, ok := cutSegment(path, "/d/"); ok {
+		dispatch, path = ids.DispatchID(d), tail
 	}
-	return profile, ids.DispatchID(tag), tail
+	var slot string
+	if s, tail, ok := cutSegment(path, "/s/"); ok {
+		slot, path = s, tail
+	}
+	return profile, dispatch, slot, path
 }
 
 // cutSegment splits <prefix><value>/<tail> into value and /<tail>; an empty value or missing tail is no match.
@@ -388,7 +393,11 @@ func traceOf(r *http.Request, shape callShape, claims auth.SessionClaims) (ids.D
 	try, _ := strconv.Atoi(r.Header.Get(servers.HeaderTry))
 	agent := route.AgentID(id.Agent()) // the worker's shared token names the pool's agent, the dispatch id its own
 	if !agent.Valid() {
-		agent = claims.Agent
+		if hdr := route.AgentID(strings.ToLower(strings.TrimSpace(r.Header.Get(servers.HeaderAgentType)))); hdr.Valid() {
+			agent = hdr
+		} else {
+			agent = claims.Agent
+		}
 	}
 	return id, max(try, 0), agent
 }
@@ -404,6 +413,18 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 		model, stream = route.ModelID(peek.Model), peek.Stream
 	}
 	dispatch, try, agent := traceOf(r, shape, claims)
+	agentType := ""
+	if claims.Dispatch == "" && dispatch != "" { // the same warm-worker headers that named the dispatch
+		agentType = strings.TrimSpace(r.Header.Get(servers.HeaderAgentType))
+	}
+	if dispatch == "" && shape.slot != "" && s.cfg.Leases != nil {
+		if l, ok := s.leaseForSlot(r.Context(), shape.slot); ok && l.Dispatch.IsValid() {
+			dispatch, try, agent = l.Dispatch, l.Try, route.AgentOpencode
+			if agentType == "" {
+				agentType = l.AgentType
+			}
+		}
+	}
 	in := PlanInput{Wire: shape.wire, Model: model, Profile: shape.profile, Claims: claims, Dispatch: dispatch}
 	if t := s.teams(); t != nil {
 		kind := team.Of(team.Facts{Interactive: dispatch == ""})
@@ -411,12 +432,22 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 	}
 	call := ladder.Call{
 		ID: newCallID(), Wire: shape.wire, Body: body, Header: r.Header.Clone(), Stream: stream,
-		Agent: agent, Dispatch: dispatch, Try: try, Session: claims.Nonce,
-	}
-	if claims.Dispatch == "" && dispatch != "" { // the same warm-worker headers that named the dispatch
-		call.AgentType = strings.TrimSpace(r.Header.Get(servers.HeaderAgentType))
+		Agent: agent, Dispatch: dispatch, Try: try, Session: claims.Nonce, AgentType: agentType,
 	}
 	return call, in
+}
+
+func (s *Server) leaseForSlot(ctx context.Context, slot string) (servers.Lease, bool) {
+	leases, err := s.cfg.Leases.Leases(ctx)
+	if err != nil {
+		return servers.Lease{}, false
+	}
+	for _, l := range leases {
+		if l.Slot == slot {
+			return l, true
+		}
+	}
+	return servers.Lease{}, false
 }
 
 // clientToken reads the cct_ token from Authorization, x-api-key, x-goog-api-key or Gemini's key query.

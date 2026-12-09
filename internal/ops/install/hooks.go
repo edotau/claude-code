@@ -70,7 +70,7 @@ func hookTimeout(ev event.HookEvent) int {
 	switch ev {
 	case event.Stop:
 		return 20
-	case event.PostToolUse:
+	case event.PostToolUse, event.UserPromptSubmit, event.HookEvent("PreInvocation"):
 		return 15
 	}
 	return 10
@@ -199,6 +199,7 @@ func geminiHooks(have []byte, command string) ([]byte, error) {
 	}
 	doc[geminiHooksKey] = map[string]any{
 		string(event.SessionStart): []timedHook{entry(event.SessionStart)},
+		"PreInvocation":            []timedHook{entry(event.HookEvent("PreInvocation"))},
 		string(event.PreToolUse):   tools(event.PreToolUse),
 		string(event.PostToolUse):  tools(event.PostToolUse),
 		string(event.Stop):         []timedHook{entry(event.Stop)},

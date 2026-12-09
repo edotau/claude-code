@@ -19,6 +19,7 @@ type Lease struct {
 	ID        string         `json:"id"`                   // the server's session id
 	Lease     string         `json:"lease"`                // the lease tag; the proxy path /d/<tag> maps to Dispatch
 	Dispatch  ids.DispatchID `json:"dispatch"`             // the dispatch this lease serves
+	Try       int            `json:"try,omitempty"`        // dispatch retry attempt
 	AgentType string         `json:"agent_type,omitempty"` // canonical roster agent type for logs and views
 	Slot      string         `json:"slot"`                 // the warm server's tag; empty for a cold per-run server
 	Holder    Holder         `json:"holder"`               // the leasing process; its exit frees the lease
@@ -29,6 +30,7 @@ type Lease struct {
 // LeaseRequest asks for a guarded server session for one run.
 type LeaseRequest struct {
 	Dispatch  ids.DispatchID  `json:"dispatch"`
+	Try       int             `json:"try,omitempty"`
 	AgentType string          `json:"agent_type,omitempty"`
 	Bin       string          `json:"bin"` // the server binary
 	Dir       string          `json:"dir"` // the run's working directory

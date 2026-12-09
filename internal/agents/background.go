@@ -47,6 +47,7 @@ type DispatchRun struct {
 	parent       ids.DispatchID
 	sessionID    string
 	dispatchID   ids.DispatchID
+	taskKey      string
 	timeout      time.Duration
 	tools        bool
 	OutputSchema []byte
@@ -71,7 +72,7 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 	}
 	env, depth := ChildEnv(id)
 	spec := subagents.LaunchSpec{
-		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth}, Route: hops[0],
+		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth, TaskKey: run.taskKey}, Route: hops[0],
 		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.tools,
 		Abilities: CapDepth(ctx, run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.agentType, string(hops[0].Agent)),
 		Role: run.role, SessionID: run.sessionID,

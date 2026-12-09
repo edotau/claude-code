@@ -212,7 +212,7 @@ func (p *Pool) grant(req servers.LeaseRequest, sid string, srv *server, s *slot)
 		return servers.LeaseGrant{}, errors.Join(err, p.drop(&held{srv: srv, slot: s, rec: servers.Lease{ID: sid}}))
 	}
 	h := &held{srv: srv, slot: s, rec: servers.Lease{ID: sid, Lease: "lease-" + tag, Dispatch: req.Dispatch,
-		AgentType: req.AgentType, Holder: req.Holder, Status: servers.LeaseLeased}}
+		Try: req.Try, AgentType: req.AgentType, Holder: req.Holder, Status: servers.LeaseLeased}}
 	h.rec.Path = servers.PathCold
 	if s != nil {
 		h.rec.Slot, h.rec.Path = s.tag, servers.PathLeased
