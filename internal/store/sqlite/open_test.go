@@ -13,7 +13,7 @@ import (
 
 func TestOpenCreatesParentDirInWALMode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "app.db")
-	db := openMigrated(t, path, notesV1)
+	db := openReconciled(t, path, notesBaseDDL)
 
 	var mode string
 	if err := db.QueryRowContext(t.Context(), "PRAGMA journal_mode").Scan(&mode); err != nil {
@@ -29,7 +29,7 @@ func TestOpenCreatesParentDirInWALMode(t *testing.T) {
 
 func TestOpenReadOnlyContext(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.db")
-	writer := openMigrated(t, path, notesV1)
+	writer := openReconciled(t, path, notesBaseDDL)
 	if _, err := writer.ExecContext(t.Context(), "INSERT INTO notes (body) VALUES ('visible')"); err != nil {
 		t.Fatal(err)
 	}

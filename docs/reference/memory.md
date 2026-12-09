@@ -69,7 +69,9 @@ metadata:
 
 ## Co-Primary SQLite Store (`state/memory/memory.db`)
 
-`state/memory/memory.db` (`PRAGMA user_version = 4`) is co-primary with the Markdown files on disk:
+`state/memory/memory.db` is co-primary with the Markdown files on disk; Go code declares one canonical schema
+(`bank.Schema`) and `internal/store/sqlite.Reconcile` tracks applied snapshots and drift SQL under
+`state/migrations/memory/index.json`:
 
 - `docs`: tracks `path`, `name`, `description`, `type`, `pinned`, `kind` (`note`, `bank`, `record`), content `hash`,
   `size`, `mod_ns`, and `indexed_at`. `archive/`, legacy `worktrees/`, nested `reports/*/` bundles, and legacy

@@ -10,7 +10,7 @@ import (
 )
 
 func TestWithTxRollsBackOnError(t *testing.T) {
-	db := openMigrated(t, filepath.Join(t.TempDir(), "app.db"), notesV1)
+	db := openReconciled(t, filepath.Join(t.TempDir(), "app.db"), notesBaseDDL)
 	boom := errors.New("boom")
 
 	err := sqlite.WithTx(t.Context(), db, func(tx *sql.Tx) error {
