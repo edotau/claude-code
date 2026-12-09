@@ -1,0 +1,96 @@
+package bank
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/platform/proc"
+)
+
+// ShareMinGap spaces bank syncs so edit bursts make one round trip and a failed one waits before the next try.
+const ShareMinGap = 2 * time.Minute
+
+// ShareReport describes one bank git sync with the shared remote.
+type ShareReport struct {
+	Skipped   string `json:"skipped,omitempty"`
+	Committed bool   `json:"committed"`
+	Pulled    bool   `json:"pulled"`
+	Pushed    bool   `json:"pushed"`
+}
+
+// ShareBank commits the bank's changes, rebases onto origin and pushes, when the bank has an origin remote.
+// stateDir holds the lock and the stamp that spaces runs ShareMinGap apart, failures included.
+func ShareBank(ctx context.Context, bankDir, stateDir string, now time.Time) (ShareReport, error) {
+	if _, err := os.Stat(filepath.Join(bankDir, ".git")); err != nil {
+		return ShareReport{Skipped: "not a git checkout"}, nil
+	}
+	if _, err := bankGit(ctx, bankDir, "remote", "get-url", "origin"); err != nil {
+		return ShareReport{Skipped: "no origin remote"}, nil
+	}
+	stamp := filepath.Join(stateDir, "memory", "share.stamp")
+	if fi, err := os.Stat(stamp); err == nil && now.Sub(fi.ModTime()) < ShareMinGap {
+		return ShareReport{Skipped: "ran less than " + ShareMinGap.String() + " ago"}, nil
+	}
+	unlock, err := acquireArchiveLock(ctx, filepath.Join(stateDir, "memory", "share.lock"))
+	if err != nil {
+		return ShareReport{}, err
+	}
+	defer unlock()
+	if err := touchStamp(stamp, now); err != nil {
+		return ShareReport{}, err
+	}
+	return shareRound(ctx, bankDir)
+}
+
+func shareRound(ctx context.Context, bankDir string) (ShareReport, error) {
+	var rep ShareReport
+	if _, err := bankGit(ctx, bankDir, "add", "-A"); err != nil {
+		return rep, err
+	}
+	if _, err := bankGit(ctx, bankDir, "diff", "--cached", "--quiet"); err != nil {
+		host, _ := os.Hostname()
+		if _, err := bankGit(ctx, bankDir, "commit", "-q", "-m", "settle: "+strings.Split(host, ".")[0]); err != nil {
+			return rep, err
+		}
+		rep.Committed = true
+	}
+	if _, err := bankGit(ctx, bankDir, "pull", "-q", "--rebase", "origin", "main"); err != nil {
+		_, _ = bankGit(ctx, bankDir, "rebase", "--abort")
+		return rep, err
+	}
+	rep.Pulled = true
+	ahead, err := bankGit(ctx, bankDir, "rev-list", "--count", "origin/main..HEAD")
+	if err != nil || strings.TrimSpace(ahead) == "0" {
+		return rep, err
+	}
+	if _, err := bankGit(ctx, bankDir, "push", "-q", "origin", "HEAD:main"); err != nil {
+		return rep, err
+	}
+	rep.Pushed = true
+	return rep, nil
+}
+
+func bankGit(ctx context.Context, bankDir string, args ...string) (string, error) {
+	res, err := proc.Run(ctx, proc.Spec{Dir: bankDir, Name: "git", Args: args})
+	if err != nil {
+		if detail := strings.TrimSpace(string(res.Stderr)); detail != "" {
+			return string(res.Stdout), fmt.Errorf("bank: git %s: %w: %s", args[0], err, detail)
+		}
+		return string(res.Stdout), fmt.Errorf("bank: git %s: %w", args[0], err)
+	}
+	return string(res.Stdout), nil
+}
+
+func touchStamp(path string, now time.Time) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("bank: share stamp dir: %w", err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		return fmt.Errorf("bank: share stamp: %w", err)
+	}
+	return os.Chtimes(path, now, now)
+}

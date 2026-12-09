@@ -159,6 +159,20 @@ configured.
 Agents and workflows can invoke the same engine via the `memory.archive` function tool (`offload`, `list`, `restore`)
 backed by the `cli:rclone` default capability.
 
+## Bank Sharing Across Machines (`bank.ShareBank`)
+
+The bank is a git checkout. When it has an `origin` remote, the proxy daemon's debounced background job (the one
+`hooks/remember` triggers at SessionStart, after edits and at Stop) also commits the bank's changes
+(`settle: <host>`), runs `git pull --rebase origin main` and pushes. Runs are at least `ShareMinGap` (2 minutes) apart,
+failed ones included (`state/memory/share.stamp`), under `state/memory/share.lock`; a failed rebase is aborted and
+retried on a later run. Errors are logged by the daemon and never reach a hook.
+
+- One machine holds the bare repo at `<config dir>/state/memory/bank.git`; the others use
+  `ssh://<host>/<config dir>/state/memory/bank.git` over the tailnet.
+- The bank's `.gitattributes` sets `*.md merge=union`, so appends from two machines keep both sides.
+- `MEMORY.md`, `codegraph/` and `archive/` are per machine and untracked (`.gitignore`).
+- The bank's `pre-push` hook refuses every remote whose URL does not end in `/state/memory/bank.git`.
+
 ## CLI Verbs (`claude-code memory`)
 
 ```bash

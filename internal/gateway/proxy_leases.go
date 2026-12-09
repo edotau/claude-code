@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/servers"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
@@ -65,14 +67,24 @@ func withProxyExtras(
 	} else if jevUp, ok, _ := store.GetEnv("CLAUDE_JEV_UPSTREAM"); ok && strings.TrimSpace(jevUp) != "" {
 		cfg.JevUpstream = strings.TrimSpace(jevUp)
 	}
-	cfg.GraphSync = func(ctx context.Context, root string) error {
-		_, err := codegraph.Sync(ctx, codegraph.Options{StateDir: stateDir}, root)
-		return err
-	}
+	cfg.GraphSync = graphAndBankSync(stateDir)
 	return cfg, func() {
 		for _, fn := range closers {
 			fn()
 		}
+	}
+}
+
+// graphAndBankSync is the daemon's debounced background job; the bank rides it, pulling at session start and
+// pushing after edits and at Stop.
+func graphAndBankSync(stateDir string) daemon.GraphSyncFunc {
+	return func(ctx context.Context, root string) error {
+		_, err := codegraph.Sync(ctx, codegraph.Options{StateDir: stateDir}, root)
+		memDir, _ := bank.DefaultPaths()
+		if _, shareErr := bank.ShareBank(ctx, memDir, stateDir, time.Now()); shareErr != nil {
+			err = errors.Join(err, shareErr)
+		}
+		return err
 	}
 }
 
