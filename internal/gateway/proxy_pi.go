@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
+	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
 	"github.com/edotau/claude-code/internal/store/vault"
@@ -144,8 +146,9 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 	if len(allModels) == 0 {
 		return nil
 	}
+	dbxModels := verifiedDatabricksModels(context.Background(), reg)
 	facts := map[string]pi.PoolModelFacts{}
-	for _, id := range allModels {
+	for _, id := range slices.Concat(allModels, dbxModels) {
 		if _, ok := cat.Lookup(route.ModelID(id)); ok {
 			facts[id] = piModelFacts(cat, route.ModelID(id))
 		}
@@ -156,6 +159,10 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 		if spec.Disabled {
 			continue
 		}
+		listed := allModels
+		if spec.ID == route.ProviderDatabricks {
+			listed = dbxModels
+		}
 		for _, prof := range reg.Accounts(spec.ID) {
 			if prof.Disabled {
 				continue
@@ -165,11 +172,36 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 				if w == route.WireOpenAI || w == route.WireResponses {
 					base += "/v1"
 				}
-				out = append(out, pi.PoolProviderSpec{Wire: w, Profile: prof.ID, BaseURL: base, Models: allModels, Facts: facts})
+				out = append(out, pi.PoolProviderSpec{Wire: w, Profile: prof.ID, BaseURL: base, Models: listed, Facts: facts})
 			}
 		}
 	}
 	return out
+}
+
+// verifiedDatabricksModels lists the plain ids with an ok serving row on an enabled Databricks profile; a missing or
+// empty store gives none, so Pi's Databricks providers are left out of models.json rather than filled from a listing.
+func verifiedDatabricksModels(ctx context.Context, reg *registry.Registry) []string {
+	log := logx.Default().Component("pi.pool")
+	rows, err := verifiedRows(ctx)
+	if err != nil {
+		log.Warn("not verified: run claude-code gateway models --discover", "err", err)
+		return nil
+	}
+	enabled := map[route.ProfileID]bool{}
+	for _, prof := range reg.Accounts(route.ProviderDatabricks) {
+		enabled[prof.ID] = !prof.Disabled
+	}
+	set := map[string]bool{}
+	for _, c := range rows.checks {
+		if c.Cell.Provider == route.ProviderDatabricks && enabled[c.Cell.Profile] {
+			set[string(c.Cell.Model)] = true
+		}
+	}
+	if len(set) == 0 {
+		log.Warn("not verified: run claude-code gateway models --discover")
+	}
+	return slices.Sorted(maps.Keys(set))
 }
 
 func collectPoolModels(store *vault.Store, cat interface{ IDs() []route.ModelID }) []string {
