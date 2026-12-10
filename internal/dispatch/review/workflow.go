@@ -71,18 +71,7 @@ func newReviewPrepareWorkflow() *workflow.SequentialOrchestrator[RunState] {
 			st.Config = cfg
 			return st, err
 		}),
-		workflow.StepFunc("context", func(ctx context.Context, st RunState) (RunState, error) {
-			assembled, err := BuildContext(ctx, st.Config.Querier, st.Config.Repo, st.Config.Base, st.Config.Head)
-			if err != nil {
-				return st, err
-			}
-			patchID, err := gitx.PatchID(ctx, st.Config.Repo, st.Config.Base, st.Config.Head)
-			if err != nil {
-				return st, err
-			}
-			st.Assembled, st.PatchID = assembled, patchID
-			return st, nil
-		}),
+		workflow.StepFunc("context", contextStep),
 		workflow.StepFunc("shards", func(ctx context.Context, st RunState) (RunState, error) {
 			shards, err := contexts(ctx, st.Config, st.Assembled)
 			if err != nil {
@@ -97,6 +86,25 @@ func newReviewPrepareWorkflow() *workflow.SequentialOrchestrator[RunState] {
 			return st, err
 		}),
 	)
+}
+
+// contextStep reads base..head once and derives the parsed diffs, the graph context and the patch id from that text.
+func contextStep(ctx context.Context, st RunState) (RunState, error) {
+	cfg := st.Config
+	raw, err := gitx.ReadPatch(ctx, cfg.Repo, cfg.Base, cfg.Head)
+	if err != nil {
+		return st, fmt.Errorf("review diff: %w", err)
+	}
+	diffs, err := gitx.ParsePatch(raw)
+	if err != nil {
+		return st, fmt.Errorf("review diff: %w", err)
+	}
+	seed := ReviewContext{Repo: cfg.Repo, Base: cfg.Base, Head: cfg.Head, Check: cfg.Check}
+	if st.Assembled, err = seed.annotate(ctx, cfg.Querier, diffs); err != nil {
+		return st, err
+	}
+	st.PatchID, err = gitx.PatchIDOf(ctx, cfg.Repo, raw)
+	return st, err
 }
 
 func newReviewRoundsWorkflow(rounds int) *workflow.LoopOrchestrator[RunState] {

@@ -102,6 +102,9 @@ It checks no review verdict and no missing tests. Before you enqueue, run it you
 6. For each item, write the receipt ref and append a row to the JSONL log, then dequeue. A crash leaves the item
    queued, never lost.
 
+`claude-code worktree land <lane> -m "<message>"` commits the lane's changes first, then enqueues and lands in the
+same call; a lane with nothing new to commit still lands its tip.
+
 ### 7. Inspect
 
 `lane.Inspect` computes ahead, behind, dirty, queued, `Landed` and `Ejected` per lane. None of it is stored.

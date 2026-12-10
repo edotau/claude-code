@@ -41,6 +41,7 @@ type Config struct {
 	ReviewerTimeout time.Duration
 	Limiter         func(context.Context) (func(), error)
 	StaticFindings  []subagents.Finding
+	Check           *graph.CheckReport // the static pre-pass's layer check, reused so the context step does not repeat it
 	OnEvent         func(ReviewEvent)
 	StateDir        string
 	Querier         graph.Querier
@@ -222,6 +223,10 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		}
 		if err = errors.Join(err, ctx.Err()); err != nil {
 			result.judgment.Error = err.Error()
+			// A reviewer that ran out its time is not asked again; the second attempt only doubled the wait.
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				break
+			}
 			continue
 		}
 		qualify(findings, prompt, stage)

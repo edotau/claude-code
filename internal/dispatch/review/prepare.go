@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -159,6 +160,7 @@ type Preflight struct {
 	PatchID        string
 	Files          []string
 	StaticFindings []subagents.Finding
+	Check          *graph.CheckReport
 }
 
 func ResolveDefaults(ctx context.Context, repo string, cfg Config) (Config, []string, error) {

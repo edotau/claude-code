@@ -102,7 +102,7 @@ done claim, or a package tech-debt audit. Skip for one-line typos where `go buil
 claude-code review run --format stream                                                    # default single pass
 claude-code review run --no-llm --format stream                                           # static-only (~50ms, $0)
 claude-code review run --level HIGH+ --max-findings 8 --reviewers 2 --focus bugs,security # targeted deep pass
-claude-code review settle <patch-id> <finding-id> --resolution fix --reason "<why>"       # settle open finding
+claude-code review settle <patch-id> <finding-id>... --resolution fix --reason "<why>"    # settle open findings
 claude-code review fix [<patch-id>] --level MEDIUM --max-findings 10 --max-iter 3         # async sweep in 1 lane
 claude-code review fix [<patch-id>] --check-overlap --next-files pkg/a.go                 # optional inline overlap gate
 claude-code review run --async-fix --format stream                                        # HIGH+ inline, MEDIUM async

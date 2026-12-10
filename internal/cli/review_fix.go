@@ -491,13 +491,14 @@ func buildLoopStepPrompt(st review.LoopState) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Fix open review findings (%s) for patch %s (iteration %d/%d) inside the single reused worktree %s.\n",
 		cmp.Or(st.Level, defaultReviewFixLevel), st.PatchID, st.Iteration, st.MaxIterations, st.WorktreeDir)
-	b.WriteString("Do NOT create a new worktree; commit in this lane and land when verified.\nFindings:\n")
+	b.WriteString("Do NOT create a new worktree; work in this lane and land when verified.\nFindings:\n")
 	for _, f := range st.Open {
 		fmt.Fprintf(&b, "- [%s] %s (%s:%d): %s\n", f.Severity, f.ID, f.File, f.Line, f.Claim)
 	}
-	fmt.Fprintf(&b, "Verify with go build ./... && go vet ./... && claude-code graph check, settle via "+
-		"claude-code review settle %s <id> --resolution fix --reason <why>, commit with claude-code worktree commit %s, "+
-		"and land with claude-code worktree land %s.\n", st.PatchID, st.Lane, st.Lane)
+	fmt.Fprintf(&b, "Verify with claude-code graph check, settle every fixed finding in one call with "+
+		"claude-code review settle %s <id>... --resolution fix --reason <why>, then run "+
+		"claude-code worktree land %s -m <message>: it commits the lane, gates go build ./... and go vet ./..., and lands.\n",
+		st.PatchID, st.Lane)
 	return b.String()
 }
 

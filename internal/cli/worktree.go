@@ -238,6 +238,23 @@ func enqueueLane(ctx context.Context, repo, laneName, target string) (gitx.Queue
 	return gitx.QueueEntry{Ref: ref, TipOID: tip}, err
 }
 
+// commitAndEnqueue commits the lane first when msg is set; a lane with nothing new to commit still queues its tip.
+func commitAndEnqueue(ctx context.Context, repo, laneName, target, msg string) (gitx.QueueEntry, error) {
+	if msg != "" {
+		ln, _, ok, err := lane.Load(ctx, repo, ids.LaneName(laneName))
+		if err == nil && !ok {
+			err = fmt.Errorf("no lane named %q", laneName)
+		}
+		if err == nil {
+			_, err = lane.Commit(ctx, ln.Path, msg)
+		}
+		if err != nil && !errors.Is(err, lane.ErrNothingToCommit) {
+			return gitx.QueueEntry{}, err
+		}
+	}
+	return enqueueLane(ctx, repo, laneName, target)
+}
+
 func runWorktreeEnqueue(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree enqueue", flag.ContinueOnError)
 	target := fs.String("target", "", "branch to land on (default: the lane's recorded target)")
@@ -262,11 +279,12 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 	target := fs.String("target", "", "branch to land on (default: the lane's target, else main)")
 	gateCmd := fs.String("gate-cmd", "", "shell command replacing the go build and go vet gate")
 	clean := fs.Bool("clean", false, "remove landed lane worktrees and branches immediately")
+	msg := fs.String("m", "", "commit the lane's changes with this message before landing (needs <lane>)")
 	parsed, code := parseWorktree(fs, args, streams, -1, true)
 	if code != -1 {
 		return code
 	}
-	if len(parsed.pos) > 1 {
+	if len(parsed.pos) > 1 || (*msg != "" && len(parsed.pos) == 0) {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "[<lane>]"))
 		return verb.ExitUsage
 	}
@@ -274,7 +292,7 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 	laneName := ""
 	if len(parsed.pos) == 1 {
 		laneName = parsed.pos[0]
-		entry, err := enqueueLane(ctx, parsed.repo, laneName, opts.Target)
+		entry, err := commitAndEnqueue(ctx, parsed.repo, laneName, opts.Target, *msg)
 		if err != nil {
 			return verb.FailRuntime(streams, "worktree land", err)
 		}
