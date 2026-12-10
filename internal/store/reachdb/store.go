@@ -38,6 +38,17 @@ CREATE INDEX IF NOT EXISTS idx_reach_checks_status ON reach_checks(status);
 const columns = `provider, profile, grp, model, schema_version, host, auth, served, wire, endpoint, status,
 	http_status, error_kind, checked_at`
 
+const putSQL = `INSERT OR REPLACE INTO reach_checks (` + columns + `) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+
+// putArgs lists a check's values in the order of columns.
+func putArgs(c reach.Check) []any {
+	return []any{
+		string(c.Cell.Provider), string(c.Cell.Profile), string(c.Cell.Group), string(c.Cell.Model), c.Schema,
+		c.Cell.Host, string(c.Cell.Auth), string(c.Served), string(c.Wire), c.Endpoint, string(c.Status),
+		c.HTTPStatus, c.ErrorKind, c.CheckedAt.UTC().Format(time.RFC3339Nano),
+	}
+}
+
 // Store is the reach check database.
 type Store struct {
 	db *sql.DB
@@ -84,15 +95,32 @@ func (s *Store) Put(ctx context.Context, c reach.Check) error {
 	if err := c.Complete(); err != nil {
 		return fmt.Errorf("reachdb: put: %w", err)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO reach_checks (`+columns+`)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		string(c.Cell.Provider), string(c.Cell.Profile), string(c.Cell.Group), string(c.Cell.Model), c.Schema,
-		c.Cell.Host, string(c.Cell.Auth), string(c.Served), string(c.Wire), c.Endpoint, string(c.Status),
-		c.HTTPStatus, c.ErrorKind, c.CheckedAt.UTC().Format(time.RFC3339Nano))
+	_, err := s.db.ExecContext(ctx, putSQL, putArgs(c)...)
 	if err != nil {
 		return fmt.Errorf("reachdb: put %s: %w", c.Cell.ID(), err)
 	}
 	return nil
+}
+
+// PutAll replaces the rows of one discovery run in a single transaction, so a reader sees the matrix before the run
+// or after it, never part of it; one incomplete check refuses the whole run.
+func (s *Store) PutAll(ctx context.Context, checks []reach.Check) error {
+	for _, c := range checks {
+		if err := c.Complete(); err != nil {
+			return fmt.Errorf("reachdb: put: %w", err)
+		}
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("reachdb: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op after Commit
+	for _, c := range checks {
+		if _, err := tx.ExecContext(ctx, putSQL, putArgs(c)...); err != nil {
+			return fmt.Errorf("reachdb: put %s: %w", c.Cell.ID(), err)
+		}
+	}
+	return tx.Commit()
 }
 
 // List returns every stored check ordered by cell.

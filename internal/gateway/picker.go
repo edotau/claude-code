@@ -13,7 +13,6 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/inventory"
-	"github.com/edotau/claude-code/internal/store/reachdb"
 )
 
 // pickModel is one model the picker may list: its catalog id and the id the route serves it as.
@@ -57,23 +56,19 @@ func availableModels(ctx context.Context, t *launch.Target) ([]string, error) {
 
 func isClaudeID(id string) bool { return strings.Contains(strings.ToLower(id), "claude") }
 
-// databricksPicks lists the Claude models with an ok serving row on a profile of the session's cells, two versions
-// per line, under the id each row is served as.
+// databricksPicks lists the Claude models with an ok row, serving or gateway, on a profile of the session's cells,
+// two versions per line, under the id each row is served as (a gateway model as system.ai.<id>).
 func databricksPicks(ctx context.Context, cells []reach.CellID) ([]pickModel, error) {
-	db, err := reachdb.OpenReadOnly(ctx, filepath.Join(paths.StateDir(), "providers", "reach.db"))
+	rows, err := verifiedRows(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("model list: no verified profiles (%w); run claude-code gateway models --discover", err)
+		return nil, fmt.Errorf("model list: %w", err)
 	}
-	defer func() { _ = db.Close() }()
-	checks, err := db.Verified(ctx)
-	if err != nil {
-		return nil, err
-	}
+	checks := rows.checks
 	profiles := cellProfiles(cells)
 	var picks []pickModel
 	for _, c := range checks {
 		c := c.Cell
-		if c.Provider == route.ProviderDatabricks && c.Group == reach.GroupServing && isClaudeID(string(c.Model)) &&
+		if c.Provider == route.ProviderDatabricks && isClaudeID(string(c.Model)) && // serving and gateway rows alike
 			slices.Contains(profiles, c.Profile) && !slices.ContainsFunc(picks, func(m pickModel) bool { return m.plain == c.Model }) {
 			picks = append(picks, pickModel{c.Model, servedOf(checks, c.Model)})
 		}

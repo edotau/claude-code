@@ -620,6 +620,7 @@ func buildGatewayInventory(
 	served := make(map[route.LoginID][]reach.ServedModel)
 	var cells []inventory.CellSpec
 	verified := loadVerifiedCells(ctx)
+	gw, _ := loadGatewayGroup(reg) // nil without a gateway profile and cached listing: no gateway cells on serving profiles
 	for _, spec := range reg.AllProviders() {
 		if spec.Disabled || !spec.ID.Valid() {
 			continue
@@ -628,7 +629,7 @@ func buildGatewayInventory(
 			continue
 		}
 		profiles := reg.Accounts(spec.ID)
-		cells = appendProviderCells(cells, logins, served, spec, profiles, cat, cache, now, filter, verified)
+		cells = appendProviderCells(cells, logins, served, spec, profiles, cat, cache, now, filter, verified, gw)
 	}
 	return inventory.Build(now, logins, served, cells)
 }
@@ -644,6 +645,7 @@ func appendProviderCells(
 	now time.Time,
 	filter inventoryFilter,
 	verified map[reach.CellID]bool,
+	gw *gatewayGroup,
 ) []inventory.CellSpec {
 	for _, prof := range profiles {
 		if prof.Disabled || (filter.profile != "" && prof.ID != filter.profile) {
@@ -676,6 +678,7 @@ func appendProviderCells(
 		}
 		if prof.Surface != route.SurfaceGateway { // the gateway group has no rows yet; it is not part of rotation
 			requireVerified(cells[first:], spec.ID, prof.ID, verified)
+			cells = gw.profileCells(cells, served, spec, prof, login, cat, filter, asked, verified)
 		}
 	}
 	return cells
@@ -951,6 +954,7 @@ func StampResolved(reg *registry.Registry, r route.Resolved) route.Resolved {
 	if b, hasB := prov.EffectiveAgentBinding(prof, r.Agent); hasB && !b.IsZero() {
 		r.Binding = &b
 	}
+	r = stampGateway(reg, r, prov, prof)
 	if r.Served == "" || r.Served == r.Model || r.Served == "databricks-"+r.Model {
 		r.Served = ""
 		r.Served = route.ModelID(r.DisplayModel())

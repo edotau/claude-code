@@ -2,10 +2,8 @@ package gateway
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -83,22 +81,6 @@ func (g *gatewayGroup) addTo(in *reach.MatrixInput, group string) {
 	for _, m := range g.list {
 		in.Models = append(in.Models, route.ModelID(gatewayServedPrefix)+m.ID)
 	}
-}
-
-// endpoint is the gateway row's endpoint on the cell's own host; a missing part is an error, never a substitute.
-func (g *gatewayGroup) endpoint(host string, wire route.Wire) (route.EndpointSpec, error) {
-	eff := g.spec.EffectiveEndpoint(g.prof)
-	login := route.ProviderDatabricks.Login(g.prof.ID)
-	switch {
-	case strings.TrimSpace(host) == "":
-		return route.EndpointSpec{}, errors.New("gateway call: the profile has no workspace host")
-	case !strings.Contains(eff.BaseURL, "{host}"):
-		return route.EndpointSpec{}, fmt.Errorf("gateway profile %s: base_url %q has no {host} to fill with the profile's host", login, eff.BaseURL)
-	case eff.WirePaths[wire] == "":
-		return route.EndpointSpec{}, fmt.Errorf("gateway profile %s: no wire_paths entry for wire %q", login, wire)
-	}
-	eff.Host = host
-	return eff, nil
 }
 
 // call sends one probe to the cell's own host and credential on the gateway path.

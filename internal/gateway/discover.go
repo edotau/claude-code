@@ -98,16 +98,12 @@ func discoverRows(
 		return nil, err
 	}
 	defer func() { _ = db.Close() }()
-	caller := &discoverCaller{reg: reg, lazy: lazy, up: up, lists: lists, wires: map[route.ModelID]route.Wire{}, gw: gw}
-	for _, p := range in.Profiles {
-		spec, prof, _ := reg.Profile(p.Provider, p.Profile)
-		for _, m := range lists[p.Provider.Login(p.Profile)] {
-			if id := registry.CatalogModelFor(spec, prof, m.ID); caller.wires[id] == "" {
-				caller.wires[id] = m.Wire
-			}
-		}
+	caller := &discoverCaller{reg: reg, lazy: lazy, up: up, lists: lists, wires: listedWires(reg, in, lists), gw: gw}
+	var run []reach.Check // Discover calls put one row at a time; the run is stored only when all of it succeeded
+	if err := inventory.Discover(ctx, in, caller, func(c reach.Check) error { run = append(run, c); return nil }); err != nil {
+		return nil, err
 	}
-	if err := inventory.Discover(ctx, in, caller, func(c reach.Check) error { return db.Put(ctx, c) }); err != nil {
+	if err := db.PutAll(ctx, run); err != nil {
 		return nil, err
 	}
 	all, err := db.List(ctx)
@@ -115,6 +111,22 @@ func discoverRows(
 		return nil, err
 	}
 	return slices.DeleteFunc(all, func(c reach.Check) bool { return !coversProfile(in, c.Cell) }), nil
+}
+
+// listedWires maps each model to the wire of the first listing that names it.
+func listedWires(
+	reg *registry.Registry, in reach.MatrixInput, lists map[route.LoginID][]reach.ServedModel,
+) map[route.ModelID]route.Wire {
+	wires := map[route.ModelID]route.Wire{}
+	for _, p := range in.Profiles {
+		spec, prof, _ := reg.Profile(p.Provider, p.Profile)
+		for _, m := range lists[p.Provider.Login(p.Profile)] {
+			if id := registry.CatalogModelFor(spec, prof, m.ID); wires[id] == "" {
+				wires[id] = m.Wire
+			}
+		}
+	}
+	return wires
 }
 
 func coversProfile(in reach.MatrixInput, c reach.Cell) bool {

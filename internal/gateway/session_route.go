@@ -18,7 +18,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
-	"github.com/edotau/claude-code/internal/store/reachdb"
 )
 
 // sessionIDPattern is Claude's session id shape; anything else never becomes a file name.
@@ -91,17 +90,12 @@ func cellProfiles(cells []reach.CellID) []route.ProfileID {
 
 // verifiedCells reads the cells of provider whose discovery row is ok, from the reach database.
 func verifiedCells(ctx context.Context, provider route.ProviderID) ([]reach.Cell, error) {
-	db, err := reachdb.OpenReadOnly(ctx, filepath.Join(paths.StateDir(), "providers", "reach.db"))
-	if err != nil {
-		return nil, fmt.Errorf("no verified profiles (%w); run claude-code gateway models --discover", err)
-	}
-	defer func() { _ = db.Close() }()
-	checks, err := db.Verified(ctx)
+	rows, err := verifiedRows(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []reach.Cell
-	for _, c := range checks {
+	for _, c := range rows.checks {
 		if c.Cell.Provider == provider && c.Cell.Group == reach.GroupServing {
 			out = append(out, c.Cell)
 		}
