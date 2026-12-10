@@ -193,6 +193,7 @@ func desktopClaudeModels(prov registry.ProviderSpec, prof registry.ProfileSpec, 
 	login := prov.ID.Login(prof.ID)
 	served, _, _ := cache.Get(string(login), time.Now().UTC())
 	ids := modelsForProvider(prov, served, cat)
+	verified := loadVerifiedCells(context.Background())
 	var out []desktop.Model
 	seen := map[route.ModelID]bool{}
 	for _, id := range ids {
@@ -203,12 +204,16 @@ func desktopClaudeModels(prov registry.ProviderSpec, prof registry.ProfileSpec, 
 		if (ok && meta.Family != "claude") || (!ok && !strings.HasPrefix(string(id), "claude-")) {
 			continue
 		}
+		cell := reach.Cell{Provider: prov.ID, Profile: prof.ID, Group: reach.GroupServing, Model: id}
+		if prof.Surface != route.SurfaceGateway && !verified[cell.ID()] {
+			continue // Desktop is offered only what the proxy will route: a verified row for this profile
+		}
 		seen[id] = true
 		out = append(out, desktop.Model{Name: string(id), LabelOverride: desktopModelLabel(string(id))})
 	}
 	slices.SortFunc(out, func(a, b desktop.Model) int { return strings.Compare(a.Name, b.Name) })
 	if len(out) == 0 {
-		return nil, fmt.Errorf("profile %s has no Claude models in its catalog", prof.ID)
+		return nil, fmt.Errorf("profile %s has no verified Claude model; run claude-code gateway models --discover", prof.ID)
 	}
 	return out, nil
 }
