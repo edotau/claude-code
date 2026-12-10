@@ -88,6 +88,10 @@ func (p *defaultKeyProvider) Get(ctx context.Context, vaultID, kid string) ([]by
 	if err == nil {
 		return key, KeyKeyring, nil
 	}
+	if ctx.Err() != nil {
+		// A lookup killed by its caller proves nothing about the keyring; saying "no root key" sends the reader astray.
+		return nil, "", fmt.Errorf("vault %s: root key lookup interrupted: %w", vaultID, ctx.Err())
+	}
 	if !errors.Is(err, ErrKeyNotFound) && !errors.Is(err, ErrKeyringUnavailable) {
 		return nil, "", err
 	}

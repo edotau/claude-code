@@ -50,6 +50,9 @@ func (proxyController) Serve(ctx context.Context, addr string) error {
 	defer stop()
 	cfg, closeDeps, err := loadProxyConfig(ctx, addr)
 	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("start interrupted by a stop signal before the proxy was ready: %w", err)
+		}
 		return err
 	}
 	defer closeDeps()
@@ -57,7 +60,25 @@ func (proxyController) Serve(ctx context.Context, addr string) error {
 	if err != nil {
 		return err
 	}
+	if err := srv.Listen(ctx); err != nil {
+		return err
+	}
+	if err := refuseSecondProxy(ctx, srv.Addr(), cfg.Addr); err != nil {
+		return err
+	}
 	return srv.Serve(ctx)
+}
+
+// refuseSecondProxy ends a daemon that fell back to a free port beside a healthy proxy: it would overwrite its record.
+func refuseSecondProxy(ctx context.Context, bound, want string) error {
+	if bound == want {
+		return nil
+	}
+	h, err := (&daemon.Lifecycle{}).Probe(ctx, want)
+	if err != nil || !h.OK || h.PID == os.Getpid() {
+		return nil // the address is held by something else, or by nothing that answers: the fallback port stands
+	}
+	return fmt.Errorf("a proxy daemon (pid %d) already serves %s; stop it with --stop or replace it with --restart", h.PID, want)
 }
 
 func (c proxyController) Status(ctx context.Context) (string, error) {

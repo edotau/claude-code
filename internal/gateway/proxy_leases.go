@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/opencode"
 	"github.com/edotau/claude-code/internal/ops/codegraph"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -232,14 +233,57 @@ func daemonClientAuth(ctx context.Context, agent route.AgentID) (string, string,
 	return st.Health.Addr, tok, true
 }
 
-// startProxyDaemon spawns `gateway proxy --serve` in its own session and waits for a healthy /healthz.
+// startProxyDaemon starts the daemon once: starters queue on a lock, and one that waited takes the daemon it finds.
 func startProxyDaemon(ctx context.Context) error {
-	exe, err := os.Executable()
+	stateDir := paths.StateDir()
+	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+		return err
+	}
+	return startProxyOnce(ctx, stateDir, spawnProxyDaemon)
+}
+
+// startProxyOnce runs spawn under the start lock unless a healthy daemon is already recorded.
+func startProxyOnce(ctx context.Context, stateDir string, spawn func(context.Context, string) error) error {
+	unlock, err := lockProxyStart(ctx, stateDir)
 	if err != nil {
 		return err
 	}
-	stateDir := paths.StateDir()
-	if err := os.MkdirAll(stateDir, 0o755); err != nil {
+	defer unlock()
+	life := &daemon.Lifecycle{StateDir: stateDir}
+	if st, err := life.Status(ctx); err == nil && st.Healthy {
+		return nil // another starter brought it up while this one waited; a second kickstart would kill that daemon
+	}
+	return spawn(ctx, stateDir)
+}
+
+// lockProxyStart waits for the start lock; its holder is spawning a daemon, which takes at most proxyStartWait.
+func lockProxyStart(ctx context.Context, stateDir string) (func(), error) {
+	path := filepath.Join(stateDir, "proxy.start.lock")
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	_ = file.Close()
+	deadline := time.Now().Add(2 * proxyStartWait)
+	for {
+		if unlock, ok := fsx.TryLock(path); ok {
+			return unlock, nil
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("another proxy start has held %s for %s", path, 2*proxyStartWait)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(proxyStartPoll):
+		}
+	}
+}
+
+// spawnProxyDaemon runs `gateway proxy --serve` through the LaunchAgent, else in its own session, until /healthz.
+func spawnProxyDaemon(ctx context.Context, stateDir string) error {
+	exe, err := os.Executable()
+	if err != nil {
 		return err
 	}
 	if kickstartProxyAgent(ctx) {

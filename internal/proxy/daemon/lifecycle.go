@@ -128,6 +128,11 @@ func (l *Lifecycle) health(ctx context.Context, rt servers.ServerRuntime) (Healt
 	if addr == "" {
 		return Health{}, errors.New("daemon: record has no loopback endpoint")
 	}
+	return l.Probe(ctx, addr)
+}
+
+// Probe asks a loopback address for /healthz without the record, so a daemon the record no longer names still shows.
+func (l *Lifecycle) Probe(ctx context.Context, addr string) (Health, error) {
 	client := l.Client
 	if client == nil {
 		client = httpx.NewLoopbackClient(healthTimeout)
