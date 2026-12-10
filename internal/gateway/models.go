@@ -25,7 +25,6 @@ import (
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/provider/routing/slots"
-	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -524,16 +523,11 @@ func singleFamilyOf(agent route.AgentID, runner route.Runner) string {
 	}
 }
 
-// acquireToken opens the vault only for any provider's token lookup/mint, releasing the lock before network I/O.
+// acquireToken opens the vault per read and write, so a token command or HTTP mint runs with its file lock free.
 func acquireToken(
 	ctx context.Context, vaultPath string, spec registry.ProviderSpec, prof registry.ProfileSpec,
 ) (auth.Token, error) {
-	var store *vault.Store
-	if s, err := OpenVaultStore(ctx, vaultPath); err == nil {
-		store = s
-		defer func() { _ = store.Close() }()
-	}
-	return auth.NewAcquirer(store, nil).Acquire(ctx, spec, prof)
+	return auth.NewAcquirer(nil, nil).Opening(vaultOpener(vaultPath)).Acquire(ctx, spec, prof)
 }
 
 // fetchGitHubServed lists one login's models under catalog ids, so served checks compare like with like.

@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
@@ -105,13 +106,26 @@ func noStoredCredential(
 	return errors.Is(err, auth.ErrNoCredential)
 }
 
+// openPlanVault opens the vault read-only for a plan; a missing file is a nil store, any other failure an error.
+func openPlanVault(ctx context.Context, vaultPath string) (*vault.Store, error) {
+	store, err := OpenVaultReadOnly(ctx, vaultPath)
+	if errors.Is(err, vault.ErrNotInitialized) {
+		return nil, nil
+	}
+	return store, err
+}
+
 // markUnconfigured sets key and PAT logins with no stored value to unconfigured, in memory, so a plan leaves them out.
+// A vault that will not open is an error: a plan built without it would admit or drop logins on no evidence.
 func markUnconfigured(
 	ctx context.Context, vaultPath string, reg *registry.Registry, logins map[route.LoginID]reach.LoginState,
-) {
-	store, err := OpenVaultReadOnly(ctx, vaultPath)
+) error {
+	store, err := openPlanVault(ctx, vaultPath)
 	if err != nil {
-		return // an unreadable vault proves nothing about any login
+		return fmt.Errorf("read stored credentials: %w", err)
+	}
+	if store == nil {
+		return nil // no vault file yet: each login keeps the health its state file records
 	}
 	defer func() { _ = store.Close() }()
 	acq := auth.NewAcquirer(store, nil)
@@ -126,6 +140,7 @@ func markUnconfigured(
 			logins[login] = st
 		}
 	}
+	return nil
 }
 
 // ReadOnlyNotes names each read_only stage that uses a capability able to write (D9); it informs and never stops a run.

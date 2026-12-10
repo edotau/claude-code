@@ -80,6 +80,8 @@ func (a *Acquirer) LoginPaste(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 	open func(authURL string) error, paste io.Reader,
 ) (Token, error) {
+	a, done := a.bound()
+	defer done()
 	profile = withParent(provider, profile)
 	cfg, err := oauthConfig(provider, profile)
 	if err != nil {
@@ -108,33 +110,52 @@ func (a *Acquirer) oauth(
 ) (Token, error) {
 	login := profile.Login()
 	return a.cache.Do(ctx, login, Slot{Bind: "oauth", LoginHold: signInRest}, func(ctx context.Context) (Token, error) {
-		sealed, err := a.readOAuth(ctx, profile)
+		sealed, err := a.readOAuth(ctx, profile, false)
 		if err != nil {
 			return Token{}, err
 		}
-		token := oauthToken(provider, profile, sealed)
-		if sealed.Access != "" && sealed.Exp != 0 && token.Valid(a.now(), DefaultSkew) {
+		if token := oauthToken(provider, profile, sealed); sealed.live(token, a.now()) {
 			return token, nil
 		}
-		if sealed.Refresh == "" {
-			return Token{}, fmt.Errorf("auth: %s: no refresh token: %w", login, ErrNeedsLogin)
-		}
-		cfg, err := oauthConfig(provider, profile)
-		if err != nil {
-			return Token{}, fmt.Errorf("auth: %s: %w", login, err)
-		}
-		form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {sealed.Refresh}, "client_id": {cfg.ClientID}}
-		reply, err := a.postToken(ctx, cfg.TokenURL, form, "", "")
-		if err != nil {
-			return Token{}, fmt.Errorf("auth: %s: oauth refresh: %w", login, refreshError(err))
-		}
-		next := a.sealedFrom(reply, sealed.Refresh)
-		// The rotated refresh token must be sealed before use: the old one may already be spent.
-		if err := a.sealOAuth(ctx, profile, next); err != nil {
-			return Token{}, err
-		}
-		return oauthToken(provider, profile, next), nil
+		return a.refreshOAuth(ctx, provider, profile)
 	})
+}
+
+// live reports whether the sealed access token can still be served.
+func (s SealedOAuth) live(token Token, now time.Time) bool {
+	return s.Access != "" && s.Exp != 0 && token.Valid(now, DefaultSkew)
+}
+
+// refreshOAuth holds the vault's write lock from re-read to seal: two processes must never spend one refresh token.
+func (a *Acquirer) refreshOAuth(
+	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
+) (Token, error) {
+	login := profile.Login()
+	sealed, err := a.readOAuth(ctx, profile, true)
+	if err != nil {
+		return Token{}, err
+	}
+	if token := oauthToken(provider, profile, sealed); sealed.live(token, a.now()) {
+		return token, nil // another process rotated it while this one waited for the lock
+	}
+	if sealed.Refresh == "" {
+		return Token{}, fmt.Errorf("auth: %s: no refresh token: %w", login, ErrNeedsLogin)
+	}
+	cfg, err := oauthConfig(provider, profile)
+	if err != nil {
+		return Token{}, fmt.Errorf("auth: %s: %w", login, err)
+	}
+	form := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {sealed.Refresh}, "client_id": {cfg.ClientID}}
+	reply, err := a.postToken(ctx, cfg.TokenURL, form, "", "")
+	if err != nil {
+		return Token{}, fmt.Errorf("auth: %s: oauth refresh: %w", login, refreshError(err))
+	}
+	next := a.sealedFrom(reply, sealed.Refresh)
+	// The rotated refresh token must be sealed before use, even for a caller that left: the old one may be spent.
+	if err := a.sealOAuth(context.WithoutCancel(ctx), profile, next); err != nil {
+		return Token{}, err
+	}
+	return oauthToken(provider, profile, next), nil
 }
 
 // refreshError marks a refused refresh grant as needing a new sign-in; transport failures stay as they are.
@@ -167,11 +188,16 @@ func oauthSecretName(profile registry.ProfileSpec) string {
 	return firstNonEmpty(profile.AuthSpec.SecretRef, profile.SecretName, registry.SecretName(profile.Provider, profile.ID, "OAUTH"))
 }
 
-func (a *Acquirer) readOAuth(ctx context.Context, profile registry.ProfileSpec) (SealedOAuth, error) {
-	if a.vault == nil {
+// readOAuth reads the sealed login; write asks for the read-write open a refresh keeps until it has sealed.
+func (a *Acquirer) readOAuth(ctx context.Context, profile registry.ProfileSpec, write bool) (SealedOAuth, error) {
+	store, err := a.vault.get(ctx, write)
+	if err != nil {
+		return SealedOAuth{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
+	}
+	if store == nil {
 		return SealedOAuth{}, fmt.Errorf("auth: %s: oauth needs the vault: %w", profile.Login(), ErrNeedsLogin)
 	}
-	raw, err := a.vault.GetSecret(ctx, oauthSecretName(profile))
+	raw, err := store.GetSecret(ctx, oauthSecretName(profile))
 	if errors.Is(err, vault.ErrNotFound) {
 		return SealedOAuth{}, fmt.Errorf("auth: %s: %w: %w", profile.Login(), ErrNoCredential, ErrNeedsLogin)
 	}
@@ -186,14 +212,18 @@ func (a *Acquirer) readOAuth(ctx context.Context, profile registry.ProfileSpec) 
 }
 
 func (a *Acquirer) sealOAuth(ctx context.Context, profile registry.ProfileSpec, sealed SealedOAuth) error {
-	if a.vault == nil {
+	store, err := a.vault.get(ctx, true)
+	if err != nil {
+		return fmt.Errorf("auth: %s: seal oauth secret: %w", profile.Login(), err)
+	}
+	if store == nil {
 		return fmt.Errorf("auth: %s: oauth needs the vault to store its refresh token", profile.Login())
 	}
 	raw, err := json.Marshal(sealed)
 	if err != nil {
 		return fmt.Errorf("auth: %s: encode oauth secret", profile.Login())
 	}
-	if err := a.vault.SetSecret(ctx, oauthSecretName(profile), string(raw)); err != nil {
+	if err := store.SetSecret(ctx, oauthSecretName(profile), string(raw)); err != nil {
 		return fmt.Errorf("auth: %s: seal oauth secret: %w", profile.Login(), err)
 	}
 	return nil

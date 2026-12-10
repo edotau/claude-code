@@ -333,9 +333,7 @@ func (d *discoverCaller) target(
 	served route.ModelID, listWire route.Wire,
 ) (route.Resolved, error) {
 	rf := ResolveFlags{Provider: string(cell.Provider), Profile: string(cell.Profile), Model: string(cell.Model)}
-	d.lazy.mu.Lock() // LoadPickInput opens the vault itself; the lock keeps it off a concurrent Acquire's open
 	plan, _ := planCall(ctx, agentForWire(listWire), rf)
-	d.lazy.mu.Unlock()
 	for _, h := range plan.Hops {
 		if h.Route.Provider == cell.Provider && h.Route.Profile == cell.Profile {
 			return h.Route, nil

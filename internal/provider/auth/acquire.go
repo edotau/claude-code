@@ -108,7 +108,8 @@ func (t Token) Apply(req *http.Request) {
 
 // Acquirer resolves a profile's credential for all six auth kinds; it never refuses a profile by scope.
 type Acquirer struct {
-	vault   *vault.Store
+	open    Opener
+	vault   *handle // set only on the per-call copy from bound
 	http    *http.Client
 	cache   *Cache
 	now     func() time.Time
@@ -122,7 +123,7 @@ func NewAcquirer(v *vault.Store, httpClient *http.Client) *Acquirer {
 		httpClient = httpx.NewClient(httpx.Options{Timeout: 30 * time.Second})
 	}
 	return &Acquirer{
-		vault: v, http: httpx.WithSameOriginRedirects(httpClient), cache: NewCache(v, DefaultSkew),
+		open: fixedOpener(v), http: httpx.WithSameOriginRedirects(httpClient), cache: NewCache(v, DefaultSkew),
 		now: time.Now, getenv: os.Getenv,
 		cfgPath: DatabricksConfigPath,
 	}
@@ -131,17 +132,27 @@ func NewAcquirer(v *vault.Store, httpClient *http.Client) *Acquirer {
 // Cache exposes the token cache so a caller can drop a login after an upstream rejection.
 func (a *Acquirer) Cache() *Cache { return a.cache }
 
-// On returns a copy that reads through v for one call and shares this Acquirer's tokens and failure backoffs.
-func (a *Acquirer) On(v *vault.Store) *Acquirer {
+// Opening returns a copy that opens the vault through open per access and shares this Acquirer's tokens and backoffs.
+func (a *Acquirer) Opening(open Opener) *Acquirer {
 	next := *a
-	next.vault, next.cache = v, a.cache.on(v)
+	next.open, next.vault, next.cache = open, nil, a.cache.opening(open)
 	return &next
+}
+
+// bound returns a copy whose reads share one vault handle for this call; done closes whatever it left open.
+func (a *Acquirer) bound() (*Acquirer, func()) {
+	next := *a
+	next.vault = &handle{open: a.open}
+	next.cache = a.cache.bound(next.vault)
+	return &next, next.vault.drop
 }
 
 // Acquire returns the credential for one profile; the profile's auth kind wins over the provider's.
 func (a *Acquirer) Acquire(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
+	a, done := a.bound()
+	defer done()
 	profile = withParent(provider, profile)
 	var tok Token
 	var err error
@@ -343,14 +354,15 @@ func (a *Acquirer) cli(
 
 // vaultFirst returns the first stored secret among names; absence is not an error, a locked vault is.
 func (a *Acquirer) vaultFirst(ctx context.Context, names ...string) (string, bool, error) {
-	if a.vault == nil {
-		return "", false, nil
+	store, err := a.vault.get(ctx, false)
+	if err != nil || store == nil {
+		return "", false, err
 	}
 	for _, name := range names {
 		if name == "" {
 			continue
 		}
-		value, err := a.vault.GetSecret(ctx, name)
+		value, err := store.GetSecret(ctx, name)
 		if errors.Is(err, vault.ErrNotFound) {
 			continue
 		}

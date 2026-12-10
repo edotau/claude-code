@@ -239,10 +239,13 @@ func newResolveFlagSet(name string, rf *ResolveFlags) *flag.FlagSet {
 	return fs
 }
 
+// loadPickOverlays reads the vault's overlays; only a missing vault file falls back to the shipped tables.
 func loadPickOverlays(ctx context.Context, vaultPath string) (*registry.Registry, *models.Catalog, *table.Table, error) {
-	var store *vault.Store
-	if s, err := OpenVaultReadOnly(ctx, vaultPath); err == nil {
-		store = s
+	store, err := openPlanVault(ctx, vaultPath)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("read vault overlays: %w", err)
+	}
+	if store != nil {
 		defer func() { _ = store.Close() }()
 	}
 	reg, err := LoadProviderRegistry(store)
@@ -287,7 +290,10 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	if training == "" {
 		refreshMagnitudeServed(ctx, reg, filter, provStateDir, now)
 	}
-	inv := buildGatewayInventory(ctx, rf.VaultPath, reg, cat, provStateDir, now, filter)
+	inv, err := buildGatewayInventory(ctx, rf.VaultPath, reg, cat, provStateDir, now, filter)
+	if err != nil {
+		return pick.Input{}, err
+	}
 
 	return pick.Input{
 		Overlay:   overlayFromFlags(agent, rf),
@@ -612,13 +618,15 @@ func buildGatewayInventory(
 	provStateDir string,
 	now time.Time,
 	filter inventoryFilter,
-) reach.Inventory {
+) (reach.Inventory, error) {
 	stateStore := inventory.NewStateStore(filepath.Join(provStateDir, "login-state.json"))
 	logins, _ := stateStore.Load()
 	if logins == nil {
 		logins = map[route.LoginID]reach.LoginState{}
 	}
-	markUnconfigured(ctx, vaultPath, reg, logins)
+	if err := markUnconfigured(ctx, vaultPath, reg, logins); err != nil {
+		return reach.Inventory{}, err
+	}
 	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
 
 	served := make(map[route.LoginID][]reach.ServedModel)
@@ -635,7 +643,7 @@ func buildGatewayInventory(
 		profiles := reg.Accounts(spec.ID)
 		cells = appendProviderCells(cells, logins, served, spec, profiles, cat, cache, now, filter, verified, gw)
 	}
-	return inventory.Build(now, logins, served, cells)
+	return inventory.Build(now, logins, served, cells), nil
 }
 
 func appendProviderCells(

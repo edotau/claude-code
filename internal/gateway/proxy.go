@@ -147,11 +147,43 @@ func FormatProxyStatus(st daemon.Status) string {
 		h.PID, h.Addr, h.UptimeS, h.Sessions, h.Inflight, h.Leases)
 }
 
-// lazyVault opens the vault per use, one at a time, so the long-lived daemon never holds its exclusive file lock.
-// acq lives for the daemon's lifetime so a minted token, and a failed source's backoff, outlast one request.
+// lazyVault opens the vault per access, so the long-lived daemon holds its file lock only to read or write.
+// mu orders this process's read-write opens; acq lives for the daemon so tokens and backoffs outlast one request.
 type lazyVault struct {
 	mu  sync.Mutex
 	acq *auth.Acquirer
+}
+
+// open is the daemon's auth.Opener: a read takes the shared file lock, a write the exclusive one under mu.
+func (v *lazyVault) open(ctx context.Context, write bool) (*vault.Store, func(), error) {
+	if !write {
+		return vaultOpener("")(ctx, false)
+	}
+	v.mu.Lock()
+	store, release, err := vaultOpener("")(ctx, true)
+	if err != nil {
+		v.mu.Unlock()
+		return nil, nil, err
+	}
+	return store, func() { release(); v.mu.Unlock() }, nil
+}
+
+// vaultOpener opens vaultPath for one Acquirer access; a missing vault file is no vault, any other failure an error.
+func vaultOpener(vaultPath string) auth.Opener {
+	return func(ctx context.Context, write bool) (*vault.Store, func(), error) {
+		open := OpenVaultReadOnly
+		if write {
+			open = OpenVaultStore
+		}
+		store, err := open(ctx, vaultPath)
+		if errors.Is(err, vault.ErrNotInitialized) {
+			return nil, func() {}, nil
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		return store, func() { _ = store.Close() }, nil
+	}
 }
 
 func (v *lazyVault) with(ctx context.Context, fn func(*vault.Store) error) error {
@@ -168,19 +200,13 @@ func (v *lazyVault) with(ctx context.Context, fn func(*vault.Store) error) error
 // Acquire satisfies upstream.Credentials; minted tokens persist in the vault cache between calls.
 func (v *lazyVault) Acquire(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
-) (token auth.Token, err error) {
-	err = v.with(ctx, func(store *vault.Store) error {
-		token, err = v.acq.On(store).Acquire(ctx, provider, profile)
-		return err
-	})
-	return token, err
+) (auth.Token, error) {
+	return v.acq.Opening(v.open).Acquire(ctx, provider, profile)
 }
 
 // Forget satisfies upstream.Forgetter: after a 401/403 the login's token and backoff drop so the replay mints once.
 func (v *lazyVault) Forget(ctx context.Context, login route.LoginID) error {
-	return v.with(ctx, func(store *vault.Store) error {
-		return v.acq.On(store).Cache().ForgetLogin(ctx, login)
-	})
+	return v.acq.Opening(v.open).Cache().ForgetLogin(ctx, login)
 }
 
 // ListSecrets and GetSecret satisfy daemon.SecretSource for the mask socket.
@@ -285,7 +311,7 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 		return daemon.Config{}, nil, err
 	}
 	cfg := daemon.Config{
-		Addr: addr, StateDir: stateDir, Walker: walker, Planner: proxyPlanner{vault: lazy, cache: newProxyPlanCache()}, Sessions: sessions,
+		Addr: addr, StateDir: stateDir, Walker: walker, Planner: proxyPlanner{cache: newProxyPlanCache()}, Sessions: sessions,
 		BuildStamp: paths.BuildStamp,
 		Logf:       func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) },
 	}
@@ -343,7 +369,6 @@ func (s slotSender) Remint(ctx context.Context, login route.LoginID) bool {
 
 // proxyPlanner turns one proxied call into its try ladder through the same pick.Plan the CLI previews use.
 type proxyPlanner struct {
-	vault *lazyVault
 	cache *proxyPlanCache
 }
 
@@ -367,10 +392,9 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 			return admitClaimed(cached, in.Claims.Profiles)
 		}
 	}
-	p.vault.mu.Lock() // LoadPickInput opens the vault itself; the lock keeps it off a concurrent Acquire's open
+	// No vault mutex: the plan path opens read-only, and an Acquire holds the write lock only to record a mint.
 	rf = resolveProxyProvider(ctx, rf, in.Claims.Profiles, multiProfile)
 	plan, err := planProxyRoute(ctx, agent, rf, in.Claims.Dispatch == "", gwEnv)
-	p.vault.mu.Unlock()
 	if err != nil {
 		return plan, err
 	}

@@ -23,7 +23,7 @@ func benchPlanInput() daemon.PlanInput {
 
 func BenchmarkProxyPlannerUncached(b *testing.B) {
 	ctx := context.Background()
-	planner := proxyPlanner{vault: &lazyVault{}}
+	planner := proxyPlanner{}
 	in := benchPlanInput()
 	if _, err := planner.Plan(ctx, in); err != nil {
 		b.Skipf("live vault/route unavailable: %v", err)
@@ -39,7 +39,7 @@ func BenchmarkProxyPlannerUncached(b *testing.B) {
 
 func BenchmarkProxyPlannerCached(b *testing.B) {
 	ctx := context.Background()
-	planner := proxyPlanner{vault: &lazyVault{}, cache: newProxyPlanCache()}
+	planner := proxyPlanner{cache: newProxyPlanCache()}
 	in := benchPlanInput()
 	if _, err := planner.Plan(ctx, in); err != nil {
 		b.Skipf("live vault/route unavailable: %v", err)
@@ -55,7 +55,7 @@ func BenchmarkProxyPlannerCached(b *testing.B) {
 
 func BenchmarkProxyPlannerCachedParallel(b *testing.B) {
 	ctx := context.Background()
-	planner := proxyPlanner{vault: &lazyVault{}, cache: newProxyPlanCache()}
+	planner := proxyPlanner{cache: newProxyPlanCache()}
 	in := benchPlanInput()
 	if _, err := planner.Plan(ctx, in); err != nil {
 		b.Skipf("live vault/route unavailable: %v", err)
