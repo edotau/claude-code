@@ -3,9 +3,15 @@ package review
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,6 +185,10 @@ func newDedupeTestServer(t *testing.T) *httptest.Server {
 		}
 		answers := map[string]jev.Answer{}
 		for key, q := range req.Questions {
+			if !strings.HasPrefix(key, "same_issue_") {
+				http.Error(w, "unexpected dedupe question key: "+key, http.StatusBadRequest)
+				return
+			}
 			if q.Instructions.Pair.A.ID == "" || q.Instructions.Pair.B.ID == "" {
 				http.Error(w, "missing pair in instructions", http.StatusBadRequest)
 				return
@@ -192,4 +202,156 @@ func newDedupeTestServer(t *testing.T) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(jev.Response{Model: "jev-test", Answers: answers})
 	}))
+}
+
+func TestReviewVerifyContractDefinesBugMin(t *testing.T) {
+	contract, err := loadReviewVerify()
+	if err != nil {
+		t.Fatalf("loadReviewVerify: %v", err)
+	}
+	v, ok := contract.Thresholds["bug_min"]
+	if !ok || v != 0.3 {
+		t.Fatalf("review_verify.thresholds.bug_min = (%v, %v), want (0.3, true)", v, ok)
+	}
+}
+
+func TestTriageAndVerifyInRepoReadsHeadCommitAndIgnoresDirtyTree(t *testing.T) {
+	repo, v1SHA := seedVerifyGitRepo(t)
+	var sawV1Distinct atomic.Bool
+	srv := newHeadVerifyTestServer(t, &sawV1Distinct)
+	defer srv.Close()
+
+	client, err := jev.NewClient(srv.URL+"/v1/systemone", time.Second)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	findings := []subagents.Finding{
+		{ID: "f-unsup", Severity: status.SeverityHigh, File: "sample.go", Line: 20, Claim: "unsupported nil deref"},
+		{ID: "f-style", Severity: status.SeverityMedium, File: "sample.go", Line: 20, Claim: "rename helper variable"},
+		{ID: "f-untracked", Severity: status.SeverityLow, File: "untracked.go", Line: 1, Claim: "dirty only"},
+		{ID: "f-escape", Severity: status.SeverityLow, File: "../outside.go", Line: 1, Claim: "traversal probe"},
+	}
+	got := TriageAndVerifyInRepo(context.Background(), client, repo, v1SHA, findings, "", 0)
+	if len(got) != 4 {
+		t.Fatalf("must never drop findings (R40), got %d", len(got))
+	}
+	if !sawV1Distinct.Load() {
+		t.Fatalf("expected committed v1 --head blob with wider code.context than diff.hunk")
+	}
+	byID := map[string]subagents.Finding{}
+	for _, f := range got {
+		byID[string(f.ID)] = f
+	}
+	if !strings.Contains(byID["f-unsup"].Reason, "low factual confidence") || !strings.Contains(byID["f-unsup"].Reason, "bug=0.85") {
+		t.Fatalf("expected low-confidence advisory with bug score, got %q", byID["f-unsup"].Reason)
+	}
+	if !strings.Contains(byID["f-style"].Reason, "style/refactor preference") {
+		t.Fatalf("expected style advisory on low correctness_bug, got %q", byID["f-style"].Reason)
+	}
+	if byID["f-untracked"].Reason != "" || byID["f-escape"].Reason != "" {
+		t.Fatalf("untracked/escape findings must fail open unannotated, got untracked=%q escape=%q",
+			byID["f-untracked"].Reason, byID["f-escape"].Reason)
+	}
+}
+
+func seedVerifyGitRepo(t *testing.T) (repo, v1SHA string) {
+	t.Helper()
+	repo = t.TempDir()
+	runGit := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	writeSample := func(tag string) {
+		var sb strings.Builder
+		for i := 1; i <= 40; i++ {
+			fmt.Fprintf(&sb, "var line%02d = %q\n", i, tag)
+		}
+		if err := os.WriteFile(filepath.Join(repo, "sample.go"), []byte(sb.String()), 0o600); err != nil {
+			t.Fatalf("write sample.go: %v", err)
+		}
+	}
+	runGit("init")
+	writeSample("from_v1")
+	runGit("add", "sample.go")
+	runGit("commit", "-m", "v1")
+	v1SHA = runGit("rev-parse", "HEAD")
+	writeSample("from_v2")
+	runGit("commit", "-am", "v2")
+	writeSample("from_dirty_tree")
+	if err := os.WriteFile(filepath.Join(repo, "untracked.go"), []byte("package p\n"), 0o600); err != nil {
+		t.Fatalf("write untracked.go: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(repo), "outside.go"), []byte("secret\n"), 0o600); err != nil {
+		t.Fatalf("write outside.go: %v", err)
+	}
+	return repo, v1SHA
+}
+
+func newHeadVerifyTestServer(t *testing.T, sawV1Distinct *atomic.Bool) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			State     map[string]any          `json:"state"`
+			Questions map[string]jev.Question `json:"questions"`
+		}
+		if err := json.Unmarshal(body, &req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if _, isVerify := req.Questions["code_matches_claim"]; !isVerify {
+			answers := map[string]jev.Answer{}
+			for k := range req.Questions {
+				if !strings.HasPrefix(k, "same_issue_") {
+					http.Error(w, "bad key "+k, http.StatusBadRequest)
+					return
+				}
+				answers[k] = jev.Answer{Type: "noul", Noul: 0.1}
+			}
+			_ = json.NewEncoder(w).Encode(jev.Response{Model: "jev-test", Answers: answers})
+			return
+		}
+		finding := req.State["finding"].(map[string]any)
+		if _, hasSev := finding["severity"]; hasSev {
+			http.Error(w, "finding must not leak severity", http.StatusBadRequest)
+			return
+		}
+		hunk := req.State["diff"].(map[string]any)["hunk"].(string)
+		ctxText := req.State["code"].(map[string]any)["context"].(string)
+		if strings.Contains(hunk, "from_v2") || strings.Contains(hunk, "from_dirty_tree") ||
+			strings.Contains(ctxText, "from_v2") || strings.Contains(ctxText, "from_dirty_tree") {
+			http.Error(w, "leaked HEAD or dirty working tree instead of --head", http.StatusBadRequest)
+			return
+		}
+		if len(ctxText) > len(hunk) && strings.Contains(hunk, `20: var line20 = "from_v1"`) {
+			sawV1Distinct.Store(true)
+		}
+		_ = json.NewEncoder(w).Encode(jev.Response{
+			Model:   "jev-test",
+			Answers: headVerifyAnswers(finding["claim"].(string)),
+		})
+	}))
+}
+
+func headVerifyAnswers(claim string) map[string]jev.Answer {
+	if claim == "unsupported nil deref" {
+		return map[string]jev.Answer{
+			"code_matches_claim": {Type: "noul", Noul: 0.20},
+			"correctness_bug":    {Type: "noul", Noul: 0.85},
+			"already_guarded":    {Type: "noul", Noul: 0.10},
+		}
+	}
+	return map[string]jev.Answer{
+		"code_matches_claim": {Type: "noul", Noul: 0.90},
+		"correctness_bug":    {Type: "noul", Noul: 0.12},
+		"already_guarded":    {Type: "noul", Noul: 0.05},
+	}
 }

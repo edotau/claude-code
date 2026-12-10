@@ -614,9 +614,11 @@ func runReviewTriageBuiltin(ctx context.Context, in review.TriageIn, gb GraphBac
 	if maxF == 0 {
 		maxF = review.DefaultMaxFindings
 	}
-	triaged := verb.NonNilSlice(review.TriageAndVerify(ctx, review.OpenOptInJev(paths.StateDir()), in.Findings, bar, maxF))
-	verdict, open := review.VerdictFromFindings(triaged, bar)
 	repo, _ := resolveRepoOrErr(in.Repo)
+	triaged := verb.NonNilSlice(review.TriageAndVerifyInRepo(
+		ctx, review.OpenOptInJev(paths.StateDir()), repo, in.Head, in.Findings, bar, maxF,
+	))
+	verdict, open := review.VerdictFromFindings(triaged, bar)
 	split := review.SplitFindingsWithOverlap(ctx, review.OverlapInput{
 		Enabled: in.CheckOverlap, Repo: repo, Findings: triaged, Bar: bar, NextFiles: in.NextFiles, Querier: gb,
 	})

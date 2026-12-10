@@ -32,6 +32,7 @@ type ScopeOut struct {
 
 type TriageIn struct {
 	Repo         string              `json:"repo,omitempty"`
+	Head         string              `json:"head,omitempty"`
 	Findings     []subagents.Finding `json:"findings"`
 	Bar          string              `json:"bar"`
 	Level        string              `json:"level"`

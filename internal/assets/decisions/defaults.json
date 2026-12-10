@@ -545,6 +545,7 @@
       },
       "thresholds": {
         "risk_flag_min": 0.45,
+        "bug_min": 0.3,
         "dedupe_min": 0.75
       }
     },

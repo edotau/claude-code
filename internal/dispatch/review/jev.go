@@ -6,13 +6,17 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/gitx"
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -22,9 +26,15 @@ const (
 	reviewVerifyContract = "review_verify"
 	reviewJevTimeout     = 1500 * time.Millisecond
 	defaultRiskFlagMin   = 0.45
+	defaultStyleBugMax   = 0.30
 	defaultDedupeMin     = 0.75
 	verifyWorkers        = 4
 	maxDedupePairs       = 15
+	maxVerifyFileBytes   = 256 << 10
+	hunkRadiusLines      = 8
+	contextRadiusLines   = 20
+	maxHunkRunes         = 950
+	maxContextRunes      = 1150
 )
 
 // OpenOptInJev returns a training-guarded loopback Jev client when "review" is opted in under stateDir.
@@ -49,42 +59,200 @@ func OpenOptInJev(stateDir string) *jev.Client {
 func TriageAndVerify(
 	ctx context.Context, client *jev.Client, findings []subagents.Finding, bar status.Severity, maxFindings int,
 ) []subagents.Finding {
+	return TriageAndVerifyInRepo(ctx, client, "", "", findings, bar, maxFindings)
+}
+
+// TriageAndVerifyInRepo deduplicates and verifies findings against CiteText or committed --head blobs via Jev.
+func TriageAndVerifyInRepo(
+	ctx context.Context, client *jev.Client, repo, head string, findings []subagents.Finding,
+	bar status.Severity, maxFindings int,
+) []subagents.Finding {
 	if client == nil {
 		return Triage(findings, bar, maxFindings)
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	deduped := DedupeSemantic(ctx, client, findings)
 	triaged := Triage(deduped, bar, maxFindings)
-	snippets := snippetsFromCitations(triaged)
-	if len(snippets) == 0 {
+	windows, anyWindow := resolveVerifyWindows(ctx, repo, head, triaged)
+	if !anyWindow {
 		return triaged
 	}
-	verified := VerifyFindings(ctx, client, snippets, triaged)
+	bugMin := defaultStyleBugMax
+	if contract, err := loadReviewVerify(); err == nil {
+		bugMin = contract.Threshold("bug_min", defaultStyleBugMax)
+	}
+	verified := verifyWithWindows(ctx, client, triaged, windows)
 	for i := 0; i < len(triaged) && i < len(verified); i++ {
-		vf := verified[i]
-		if vf.LowConfidence && strings.TrimSpace(triaged[i].Reason) == "" {
-			triaged[i].Reason = fmt.Sprintf(
-				"jev advisory: low factual confidence (risk=%.2f, match=%.2f)",
-				vf.Risk, vf.CodeMatches,
-			)
-		}
+		applyVerifyAdvisory(&triaged[i], verified[i], bugMin)
 	}
 	return triaged
 }
 
-func snippetsFromCitations(findings []subagents.Finding) map[string]string {
-	snippets := map[string]string{}
-	for _, f := range findings {
-		text := strings.TrimSpace(f.CiteText)
-		if text == "" {
-			continue
-		}
-		if f.ID != "" {
-			snippets[string(f.ID)] = text
-		} else if f.File != "" {
-			snippets[f.File] = text
+func applyVerifyAdvisory(target *subagents.Finding, vf VerifiedFinding, bugMin float64) {
+	if strings.TrimSpace(target.Reason) != "" {
+		return
+	}
+	if vf.LowConfidence {
+		target.Reason = fmt.Sprintf(
+			"jev advisory: low factual confidence (risk=%.2f, match=%.2f, guarded=%.2f, bug=%.2f)",
+			vf.Risk, vf.CodeMatches, vf.AlreadyGuarded, vf.CorrectnessBug,
+		)
+		return
+	}
+	if vf.hasBugScore && vf.CodeMatches >= 0.5 && vf.CorrectnessBug < bugMin {
+		target.Reason = fmt.Sprintf(
+			"jev advisory: likely style/refactor preference rather than correctness bug (bug=%.2f, match=%.2f)",
+			vf.CorrectnessBug, vf.CodeMatches,
+		)
+	}
+}
+
+type codeWindow struct {
+	hunk    string
+	context string
+}
+
+func resolveVerifyWindows(ctx context.Context, repo, head string, findings []subagents.Finding) ([]codeWindow, bool) {
+	windows := make([]codeWindow, len(findings))
+	headSHA := resolveVerifyHead(ctx, repo, head)
+	blobCache := map[string][]string{}
+	anyWindow := false
+	for i, f := range findings {
+		win := buildFindingWindow(ctx, repo, headSHA, f, blobCache)
+		if win.hunk != "" || win.context != "" {
+			windows[i] = win
+			anyWindow = true
 		}
 	}
-	return snippets
+	return windows, anyWindow
+}
+
+func resolveVerifyHead(ctx context.Context, repo, head string) string {
+	repo = strings.TrimSpace(repo)
+	if repo == "" {
+		return ""
+	}
+	ref := strings.TrimSpace(head)
+	if ref == "" {
+		ref = "HEAD"
+	}
+	sha, err := gitx.RevParse(ctx, repo, ref+"^{commit}")
+	if err != nil {
+		return ""
+	}
+	return sha
+}
+
+func buildFindingWindow(
+	ctx context.Context, repo, headSHA string, f subagents.Finding, cache map[string][]string,
+) codeWindow {
+	cite := strings.TrimSpace(f.CiteText)
+	lines := readHeadBlobLines(ctx, repo, headSHA, f.File, cache)
+	if len(lines) == 0 {
+		if cite == "" {
+			return codeWindow{}
+		}
+		return codeWindow{hunk: truncateRunes(cite, maxHunkRunes), context: truncateRunes(cite, maxContextRunes)}
+	}
+	lineNo := max(1, f.Line)
+	ctxWin := formatLineWindow(lines, lineNo, contextRadiusLines, maxContextRunes)
+	if cite != "" {
+		return codeWindow{hunk: truncateRunes(cite, maxHunkRunes), context: ctxWin}
+	}
+	hunkWin := formatLineWindow(lines, lineNo, hunkRadiusLines, maxHunkRunes)
+	return codeWindow{hunk: hunkWin, context: ctxWin}
+}
+
+func readHeadBlobLines(
+	ctx context.Context, repo, headSHA, file string, cache map[string][]string,
+) []string {
+	if repo == "" || headSHA == "" {
+		return nil
+	}
+	rel, ok := safeRepoRelSlash(repo, file)
+	if !ok {
+		return nil
+	}
+	if lines, cached := cache[rel]; cached {
+		return lines
+	}
+	spec := headSHA + ":" + rel
+	szRes, err := proc.Run(ctx, proc.Spec{
+		Name: "git",
+		Args: []string{"-C", repo, "--no-optional-locks", "cat-file", "-s", spec},
+	})
+	sz, errSz := strconv.ParseInt(strings.TrimSpace(string(szRes.Stdout)), 10, 64)
+	if err != nil || errSz != nil || sz <= 0 || sz > maxVerifyFileBytes {
+		cache[rel] = nil
+		return nil
+	}
+	blobRes, err := proc.Run(ctx, proc.Spec{
+		Name: "git",
+		Args: []string{"-C", repo, "--no-optional-locks", "cat-file", "blob", spec},
+	})
+	if err != nil {
+		cache[rel] = nil
+		return nil
+	}
+	lines := strings.Split(strings.ReplaceAll(string(blobRes.Stdout), "\r\n", "\n"), "\n")
+	cache[rel] = lines
+	return lines
+}
+
+func safeRepoRelSlash(repo, file string) (string, bool) {
+	file = strings.TrimSpace(file)
+	if file == "" {
+		return "", false
+	}
+	var rel string
+	if filepath.IsAbs(file) {
+		if strings.TrimSpace(repo) == "" {
+			return "", false
+		}
+		var err error
+		rel, err = filepath.Rel(filepath.Clean(repo), filepath.Clean(file))
+		if err != nil {
+			return "", false
+		}
+	} else {
+		rel = filepath.Clean(file)
+	}
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(rel), true
+}
+
+func formatLineWindow(lines []string, lineNo, radius, maxRunes int) string {
+	lo := max(0, lineNo-radius-1)
+	hi := min(len(lines), lineNo+radius)
+	if lo >= hi {
+		return ""
+	}
+	var b strings.Builder
+	for idx := lo; idx < hi; idx++ {
+		if idx > lo {
+			b.WriteByte('\n')
+		}
+		fmt.Fprintf(&b, "%d: %s", idx+1, lines[idx])
+	}
+	return truncateRunes(b.String(), maxRunes)
+}
+
+func truncateRunes(s string, limit int) string {
+	if limit <= 0 || utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	count := 0
+	for idx := range s {
+		if count == limit {
+			return s[:idx]
+		}
+		count++
+	}
+	return s
 }
 
 // VerifiedFinding pairs a finding with System One factual-grounding and guard checks.
@@ -95,6 +263,7 @@ type VerifiedFinding struct {
 	CorrectnessBug float64           `json:"correctness_bug"`
 	AlreadyGuarded float64           `json:"already_guarded"`
 	LowConfidence  bool              `json:"low_confidence"`
+	hasBugScore    bool
 }
 
 type verifySpec struct {
@@ -133,6 +302,20 @@ func VerifyFindings(
 	if len(findings) == 0 {
 		return []VerifiedFinding{}
 	}
+	windows := make([]codeWindow, len(findings))
+	for i, f := range findings {
+		s := snippetFor(snippets, f)
+		windows[i] = codeWindow{hunk: s, context: s}
+	}
+	return verifyWithWindows(ctx, client, findings, windows)
+}
+
+func verifyWithWindows(
+	ctx context.Context, client *jev.Client, findings []subagents.Finding, windows []codeWindow,
+) []VerifiedFinding {
+	if len(findings) == 0 {
+		return []VerifiedFinding{}
+	}
 	if client == nil {
 		return unverifiedFindings(findings)
 	}
@@ -148,13 +331,26 @@ func VerifyFindings(
 		ctx = context.Background()
 	}
 	riskFlagMin := contract.Threshold("risk_flag_min", defaultRiskFlagMin)
-	out, err := parallel.Map(ctx, verifyWorkers, findings, func(c context.Context, f subagents.Finding) (VerifiedFinding, error) {
-		return verifyOne(c, client, snippets, spec, riskFlagMin, f), nil
+	items := make([]verifyItem, len(findings))
+	for i, f := range findings {
+		var w codeWindow
+		if i < len(windows) {
+			w = windows[i]
+		}
+		items[i] = verifyItem{finding: f, window: w}
+	}
+	out, err := parallel.Map(ctx, verifyWorkers, items, func(c context.Context, it verifyItem) (VerifiedFinding, error) {
+		return verifyOne(c, client, it.window, spec, riskFlagMin, it.finding), nil
 	})
 	if err != nil {
 		return unverifiedFindings(findings)
 	}
 	return out
+}
+
+type verifyItem struct {
+	finding subagents.Finding
+	window  codeWindow
 }
 
 // DedupeSemantic runs lexical Triage then collapses semantically duplicate same-file findings via System One.
@@ -203,14 +399,16 @@ func verifyQuestions(contract jev.Contract) (verifySpec, bool) {
 }
 
 func verifyOne(
-	ctx context.Context, client *jev.Client, snippets map[string]string,
+	ctx context.Context, client *jev.Client, win codeWindow,
 	spec verifySpec, riskFlagMin float64, f subagents.Finding,
 ) VerifiedFinding {
-	snippet := snippetFor(snippets, f)
+	if win.hunk == "" && win.context == "" {
+		return VerifiedFinding{Finding: f}
+	}
 	req := jev.Request{
 		State: map[string]any{
-			"diff":    map[string]any{"hunk": snippet},
-			"code":    map[string]any{"context": snippet},
+			"diff":    map[string]any{"hunk": win.hunk},
+			"code":    map[string]any{"context": win.context},
 			"finding": map[string]any{"file": f.File, "line": f.Line, "claim": f.Claim},
 		},
 		Questions: map[string]jev.Question{
@@ -228,8 +426,9 @@ func verifyOne(
 		// Fail open when code_matches_claim is missing so malformed replies do not flag findings via 1-0.
 		return VerifiedFinding{Finding: f}
 	}
+	bugAns, hasBug := resp.Answers["correctness_bug"]
 	codeMatches := clampUnit(matchAns.Noul)
-	correctnessBug := clampUnit(resp.Answers["correctness_bug"].Noul)
+	correctnessBug := clampUnit(bugAns.Noul)
 	alreadyGuarded := clampUnit(resp.Answers["already_guarded"].Noul)
 	risk := clampUnit(max(1-codeMatches, alreadyGuarded))
 	return VerifiedFinding{
@@ -239,6 +438,7 @@ func verifyOne(
 		CorrectnessBug: correctnessBug,
 		AlreadyGuarded: alreadyGuarded,
 		LowConfidence:  risk >= riskFlagMin,
+		hasBugScore:    hasBug,
 	}
 }
 
@@ -309,8 +509,8 @@ func dedupeFileGroup(
 ) []int {
 	pairs := buildPairs(len(g.findings), maxDedupePairs)
 	questions := make(map[string]jev.Question, len(pairs))
-	for _, p := range pairs {
-		questions[pairKey(p.i, p.j)] = pairQuestion(sameQ, g.findings[p.i], g.findings[p.j])
+	for idx, p := range pairs {
+		questions[sameIssueKey(idx)] = pairQuestion(sameQ, g.findings[p.i], g.findings[p.j])
 	}
 	req := jev.Request{
 		State: map[string]any{
@@ -339,8 +539,8 @@ func buildPairs(n, limit int) []indexPair {
 	return pairs
 }
 
-func pairKey(i, j int) string {
-	return fmt.Sprintf("pair_%d_%d", i, j)
+func sameIssueKey(idx int) string {
+	return fmt.Sprintf("same_issue_%d", idx)
 }
 
 func pairQuestion(base jev.Question, a, b subagents.Finding) jev.Question {
@@ -363,11 +563,11 @@ func collectDropped(
 ) []int {
 	localDrop := make([]bool, len(indices))
 	var dropped []int
-	for _, p := range pairs {
+	for idx, p := range pairs {
 		if localDrop[p.i] || localDrop[p.j] {
 			continue
 		}
-		ans, ok := answers[pairKey(p.i, p.j)]
+		ans, ok := answers[sameIssueKey(idx)]
 		if ok && ans.Noul >= dedupeMin {
 			localDrop[p.j] = true
 			dropped = append(dropped, indices[p.j])
