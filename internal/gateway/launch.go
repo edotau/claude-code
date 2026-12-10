@@ -422,6 +422,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	}
 	if err == nil && routed {
 		target.Models = launchModelList(ctx, target.Route, cellProfiles(target.Cells))
+		err = applyAgentModels(ctx, &target)
 	}
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
@@ -963,6 +964,9 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 	}
 	target := launch.Target{Agent: r.Agent, Route: r, HarnessEnv: loadHarnessEnv(ctx, "")}
 	target.Models = launchModelList(ctx, r, []route.ProfileID{r.Profile})
+	if err := applyAgentModels(ctx, &target); err != nil {
+		return spec, err
+	}
 	applyDispatchOverlays(&target, spec.Env)
 	// A capability's secret is an extra for the child: one that cannot be read is reported and the dispatch still runs.
 	if target.CapEnv, err = capabilityEnv(ctx, r.Agent, r.Runner, ""); err != nil {

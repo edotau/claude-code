@@ -1,0 +1,190 @@
+package gateway
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/edotau/claude-code/internal/core/reach"
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
+)
+
+// codexEfforts is the harness effort scale in ascending order; a bundled level outside it is not a harness fact.
+var codexEfforts = []route.Effort{route.EffortMinimal, route.EffortLow, route.EffortMedium, route.EffortHigh, route.EffortXHigh}
+
+// verifiedModel is one verified responses-wire model: the plain id and the id it is served as.
+type verifiedModel struct {
+	id, served route.ModelID
+}
+
+// applyAgentModels limits a Codex-on-Databricks session's model list to the verified GPT models on the responses wire.
+// Call it after the session's cells are known: in runLaunch after sessionCells, and in PrepareDispatchHop.
+func applyAgentModels(ctx context.Context, t *launch.Target) error {
+	if t.Route.Provider != route.ProviderDatabricks || t.Agent != route.AgentCodex {
+		return nil
+	}
+	profiles := cellProfiles(t.Cells)
+	rows, err := verifiedRows(ctx)
+	if err != nil {
+		return err
+	}
+	verified, err := verifiedFamilyModels(rows.checks, t.Agent, profiles, route.WireResponses)
+	if err != nil {
+		return err
+	}
+	cat, err := LoadModelCatalog(nil)
+	if err != nil {
+		return err
+	}
+	bin, err := vendorBinPath(t.Agent, "")
+	if err != nil {
+		return err
+	}
+	path, listed, err := writeCodexCatalog(bin, cat, verified)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(listed, t.Route.Model) {
+		return fmt.Errorf("codex model %s has no complete catalog entry on databricks for %v; run claude-code gateway models --discover",
+			t.Route.Model, profiles)
+	}
+	t.CodexFlags = append(t.CodexFlags, "-c", "model_catalog_json="+strconv.Quote(path))
+	return nil
+}
+
+// verifiedFamilyModels lists the ok serving rows on one of profiles, in the agent's family and served on wire, one per
+// plain id. An empty result is an error: a list is never widened to fill it.
+func verifiedFamilyModels(
+	checks []reach.Check, agent route.AgentID, profiles []route.ProfileID, wire route.Wire,
+) ([]verifiedModel, error) {
+	family := singleFamilyOf(agent, route.RunnerCLI)
+	var out []verifiedModel
+	for _, c := range checks {
+		cell := c.Cell
+		if cell.Provider != route.ProviderDatabricks || cell.Group != reach.GroupServing ||
+			!slices.Contains(profiles, cell.Profile) || modelFamilyOf(cell.Model, nil) != family || c.Wire != wire {
+			continue
+		}
+		if !slices.ContainsFunc(out, func(v verifiedModel) bool { return v.id == cell.Model }) {
+			out = append(out, verifiedModel{id: cell.Model, served: c.Served})
+		}
+	}
+	slices.SortFunc(out, func(a, b verifiedModel) int { return strings.Compare(string(a.id), string(b.id)) })
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no %s model is verified on databricks for %v; run claude-code gateway models --discover",
+			family, profiles)
+	}
+	return out, nil
+}
+
+// writeCodexCatalog writes the catalog codex reads from model_catalog_json and returns the ids it lists. A model's
+// limits and reasoning range come from the harness catalog; the fields only codex knows come from codex's bundled entry
+// of the same model. A model missing either is left out and logged. The file name carries a hash of the content.
+func writeCodexCatalog(bin string, cat *models.Catalog, verified []verifiedModel) (string, []route.ModelID, error) {
+	raw, err := exec.Command(bin, "debug", "models", "--bundled").Output()
+	if err != nil {
+		return "", nil, fmt.Errorf("codex bundled catalog: %w", err)
+	}
+	var bundled struct {
+		Models []map[string]any `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &bundled); err != nil {
+		return "", nil, fmt.Errorf("codex bundled catalog: %w", err)
+	}
+	var entries []map[string]any
+	var listed []route.ModelID
+	for _, v := range verified {
+		e, err := codexEntry(v, cat, bundled.Models, len(entries)+1)
+		if err != nil {
+			slog.Warn("codex catalog: model left out", "model", v.id, "reason", err)
+			continue
+		}
+		entries, listed = append(entries, e), append(listed, v.id)
+	}
+	if len(entries) == 0 {
+		return "", nil, fmt.Errorf("no verified model has a complete codex catalog entry; run claude-code gateway models --discover")
+	}
+	doc, err := json.Marshal(map[string]any{"models": entries})
+	if err != nil {
+		return "", nil, err
+	}
+	sum := sha256.Sum256(doc)
+	path := filepath.Join(paths.StateDir(), "codex", "catalog-"+hex.EncodeToString(sum[:6])+".json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", nil, err
+	}
+	return path, listed, os.WriteFile(path, doc, 0o600)
+}
+
+// codexEntry builds one entry from harness facts, filling what the harness lacks from the same model's bundled entry.
+func codexEntry(v verifiedModel, cat *models.Catalog, bundled []map[string]any, priority int) (map[string]any, error) {
+	meta, known := cat.Lookup(v.id)
+	if known && !meta.Reasoning {
+		return nil, fmt.Errorf("harness catalog marks %s as not reasoning; codex needs a reasoning range", v.id)
+	}
+	src := bundledTwin(bundled, v.id)
+	if src == nil {
+		return nil, fmt.Errorf("codex bundles no entry for %s", v.id)
+	}
+	levels, err := reasoningLevels(src, meta.MinEffort)
+	if err != nil {
+		return nil, err
+	}
+	e := make(map[string]any, len(src))
+	for k, val := range src {
+		e[k] = val
+	}
+	e["slug"], e["display_name"] = string(v.id), string(v.id)
+	e["description"] = "Databricks serving endpoint " + string(v.served)
+	if meta.ContextWindow > 0 {
+		e["context_window"], e["max_context_window"] = meta.ContextWindow, meta.ContextWindow
+	}
+	e["supported_reasoning_levels"] = levels
+	e["visibility"], e["priority"], e["upgrade"], e["availability_nux"] = "list", priority, nil, nil
+	return e, nil
+}
+
+// bundledTwin finds codex's entry for the same model; codex spells versions with dots where the harness uses dashes.
+func bundledTwin(bundled []map[string]any, id route.ModelID) map[string]any {
+	for _, b := range bundled {
+		slug, _ := b["slug"].(string)
+		if strings.ReplaceAll(slug, ".", "-") == string(id) {
+			return b
+		}
+	}
+	return nil
+}
+
+// reasoningLevels keeps the bundled levels on the harness scale at or above minEffort; the bundled default must remain.
+func reasoningLevels(src map[string]any, minEffort route.Effort) ([]any, error) {
+	all, _ := src["supported_reasoning_levels"].([]any)
+	def, _ := src["default_reasoning_level"].(string)
+	floor := slices.Index(codexEfforts, minEffort)
+	var out []any
+	kept := false
+	for _, l := range all {
+		m, _ := l.(map[string]any)
+		name, _ := m["effort"].(string)
+		at := slices.Index(codexEfforts, route.Effort(name))
+		if at < 0 || at < floor {
+			continue
+		}
+		out, kept = append(out, l), kept || name == def
+	}
+	if !kept {
+		return nil, fmt.Errorf("bundled default effort %q is outside the harness range", def)
+	}
+	return out, nil
+}
