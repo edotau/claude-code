@@ -78,7 +78,7 @@ type modelRows struct {
 	Rows   []modelRow `json:"rows"`
 }
 
-const gatewayModelsLine = "claude-code gateway models [--provider P] [--profile P] [--format text|json]"
+const gatewayModelsLine = "claude-code gateway models [--discover] [--provider P] [--profile P] [--format text|json]"
 
 func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("gateway models", flag.ContinueOnError)
@@ -86,12 +86,23 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	provider := fs.String("provider", "", "only this provider")
 	profile := fs.String("profile", "", "only this profile")
 	format := fs.String("format", "text", "output format (text|json)")
+	discover := fs.Bool("discover", false, "call every profile x model once and store which ones answer")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayModelsLine))
 	if code != -1 {
 		return code
 	}
 	if code := verb.CheckTextJSON(streams, "gateway models", pos, *format); code != -1 {
 		return code
+	}
+	if *discover {
+		forward := []string{"--format", *format}
+		if *provider != "" {
+			forward = append(forward, "--provider", *provider)
+		}
+		if *profile != "" {
+			forward = append(forward, "--profile", *profile)
+		}
+		return runGatewayDiscover(ctx, forward, streams)
 	}
 	store, err := OpenVaultStore(ctx, "")
 	if err != nil {
