@@ -80,6 +80,7 @@ var resultTextFormatters = map[graph.Op]func(io.Writer, graph.Result){
 	graph.OpSplit:        formatSplitText,
 	graph.OpOverlaps:     func(w io.Writer, r graph.Result) { formatOverlapsText(w, r.Overlaps) },
 	graph.OpChunks:       func(w io.Writer, r graph.Result) { formatChunksText(w, r.Chunks) },
+	graph.OpSlice:        func(w io.Writer, r graph.Result) { formatSlicesText(w, r.Slices) },
 }
 
 func formatResultText(w io.Writer, res graph.Result) {
@@ -371,6 +372,50 @@ func formatChunksText(w io.Writer, chunks []graph.Chunk) {
 		for _, sp := range c.Spans {
 			fmt.Fprintf(w, "  %s:%d-%d\n", sp.Path, sp.StartLine, sp.EndLine)
 		}
+	}
+}
+
+func formatSlicesText(w io.Writer, items []graph.CodeSlice) {
+	if len(items) == 0 {
+		fmt.Fprintln(w, "none")
+		return
+	}
+	for i, sl := range items {
+		if i > 0 {
+			fmt.Fprintln(w)
+		}
+		label := string(sl.Symbol)
+		if label == "" {
+			label = sl.Name
+		}
+		if sl.SymKind != "" {
+			label = string(sl.SymKind) + " " + label
+		}
+		fmt.Fprintf(w, "=== %s:%d-%d  %s ===\n", sl.Path, sl.SliceSpan.StartLine, sl.SliceSpan.EndLine, label)
+		if sl.Parent != "" {
+			fmt.Fprintf(w, "parent: %s\n", sl.Parent)
+		}
+		if sl.Truncated {
+			fmt.Fprintf(w, "[truncated: showing L%d-%d of decl L%d-%d]\n",
+				sl.SliceSpan.StartLine, sl.SliceSpan.EndLine, sl.DeclSpan.StartLine, sl.DeclSpan.EndLine)
+		}
+		verb.WriteLine(w, sl.Body)
+		formatSliceCallersText(w, sl.Callers)
+	}
+}
+
+func formatSliceCallersText(w io.Writer, callers []graph.SliceCaller) {
+	if len(callers) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "callers (%d):\n", len(callers))
+	for _, c := range callers {
+		fmt.Fprintf(w, "  %s (%s:%d-%d) at L%d [%s]",
+			c.Symbol, c.DeclSpan.Path, c.DeclSpan.StartLine, c.DeclSpan.EndLine, c.Line, c.Tier)
+		if c.Snippet != "" {
+			fmt.Fprintf(w, ": %s", textx.Truncate(c.Snippet, 96))
+		}
+		fmt.Fprintln(w)
 	}
 }
 

@@ -12,12 +12,14 @@ import (
 type TypeScriptExtractor struct {
 	imports *regexp.Regexp
 	decl    *regexp.Regexp
+	method  *regexp.Regexp
 }
 
 func NewTypeScriptExtractor() *TypeScriptExtractor {
 	return &TypeScriptExtractor{
 		imports: regexp.MustCompile(`^\s*(?:import|export)\s+(?:.*?\s+from\s+)?['"]([^'"]+)['"]`),
 		decl:    regexp.MustCompile(`^\s*(export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(function|class|interface|type|const|let|var)\s+([A-Za-z_$][\w$]*)`),
+		method:  regexp.MustCompile(`^\s*(?:(?:public|private|protected|readonly|static|override|abstract|async|get|set)\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\([^;]*\{`),
 	}
 }
 
@@ -30,12 +32,21 @@ func (*TypeScriptExtractor) Supports(rel string) bool {
 	return false
 }
 
+type tsTrack struct {
+	active     int
+	classIdx   int
+	className  string
+	methodIdx  int
+	parenDepth int
+	cont       bool
+}
+
 func (e *TypeScriptExtractor) Extract(ctx context.Context, root, rel, module string, src []byte) (FileFacts, error) {
 	f := newFacts(rel, src, graph.LangTypeScript, module)
 	f.Edges = append(f.Edges, factEdge(&f, f.Pkg.ID, f.File.ID, graph.EdgeDeclares, 1))
 	state := scriptState{}
 	pending := ""
-	active := -1
+	tr := tsTrack{active: -1, classIdx: -1, methodIdx: -1}
 	for i, line := range strings.Split(string(src), "\n") {
 		if err := ctx.Err(); err != nil {
 			return f, err
@@ -44,23 +55,86 @@ func (e *TypeScriptExtractor) Extract(ctx context.Context, root, rel, module str
 		if state.depth == 0 || pending != "" {
 			e.importStatement(&f, root, visible, i+1, &pending)
 		}
-		if state.depth == 0 {
-			if match := e.decl.FindStringSubmatch(visible); match != nil {
-				addScriptSymbol(&f, match, i+1)
-				active = len(f.Symbols) - 1
-			}
-		}
-		state.depth = max(0, state.depth+braceDelta(visible))
-		if active >= 0 {
-			f.Symbols[active].EndLine = i + 1
-			if state.depth == 0 {
-				active = -1
-			}
-		}
+		tr.stepLine(e, &f, &state, line, visible, i+1)
 	}
 	f.ExtPackages = sortedNodes(f.ExtPackages)
 	f.Edges = coalescedEdges(f.Edges)
 	return f, nil
+}
+
+func (tr *tsTrack) stepLine(e *TypeScriptExtractor, f *FileFacts, state *scriptState, line, visible string, lineNo int) {
+	trimmed := strings.TrimSpace(visible)
+	if tr.cont && trimmed != "" && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+		tr.active, tr.cont = -1, false
+	}
+	startedHere := false
+	if state.depth == 0 && tr.parenDepth == 0 {
+		if match := e.decl.FindStringSubmatch(visible); match != nil {
+			addScriptSymbol(f, match, lineNo)
+			tr.active, tr.cont, startedHere = len(f.Symbols)-1, false, true
+			tr.setClass(match[2], match[3], tr.active)
+		}
+	} else if tr.classIdx >= 0 && state.depth == 1 && tr.parenDepth == 0 && tr.methodIdx < 0 {
+		tr.tryMethod(e, f, visible, lineNo)
+	}
+	bd, pd := bracketDeltas(visible)
+	state.depth = max(0, state.depth+bd)
+	tr.parenDepth = max(0, tr.parenDepth+pd)
+	tr.updateSpans(f, state.depth, trimmed, lineNo, startedHere)
+}
+
+func (tr *tsTrack) setClass(kind, name string, idx int) {
+	if kind == "class" {
+		tr.classIdx, tr.className, tr.methodIdx = idx, name, -1
+		return
+	}
+	tr.classIdx, tr.className, tr.methodIdx = -1, "", -1
+}
+
+func (tr *tsTrack) tryMethod(e *TypeScriptExtractor, f *FileFacts, visible string, lineNo int) {
+	match := e.method.FindStringSubmatch(visible)
+	if match == nil || isJSControlWord(match[1]) {
+		return
+	}
+	addSymbol(f, match[1], tr.className, graph.SymMethod, lineNo, lineNo)
+	tr.methodIdx = len(f.Symbols) - 1
+	f.Symbols[tr.methodIdx].Exported = !strings.HasPrefix(match[1], "_")
+}
+
+func (tr *tsTrack) updateSpans(f *FileFacts, braceDepth int, trimmed string, lineNo int, startedHere bool) {
+	if tr.methodIdx >= 0 {
+		f.Symbols[tr.methodIdx].EndLine = lineNo
+		if braceDepth <= 1 && tr.parenDepth == 0 {
+			tr.methodIdx = -1
+		}
+	}
+	if tr.active < 0 {
+		return
+	}
+	if trimmed != "" || braceDepth > 0 || tr.parenDepth > 0 {
+		f.Symbols[tr.active].EndLine = lineNo
+	}
+	if braceDepth == 0 && tr.parenDepth == 0 {
+		if startedHere && endsContinuation(trimmed) {
+			tr.cont = true
+			return
+		}
+		if !tr.cont {
+			tr.active, tr.classIdx, tr.className, tr.methodIdx = -1, -1, "", -1
+		}
+	}
+}
+
+func endsContinuation(trimmed string) bool {
+	return strings.HasSuffix(trimmed, "=>") || strings.HasSuffix(trimmed, "=")
+}
+
+func isJSControlWord(name string) bool {
+	switch name {
+	case "if", "for", "while", "switch", "catch", "return", "function", "else", "try":
+		return true
+	}
+	return false
 }
 
 func (e *TypeScriptExtractor) importStatement(f *FileFacts, root, text string, line int, pending *string) {
@@ -188,8 +262,8 @@ func (s *scriptState) quotedByte(tail string, out *strings.Builder) int {
 	return 1
 }
 
-func braceDelta(line string) int {
-	depth, quote := 0, byte(0)
+func bracketDeltas(line string) (int, int) {
+	braces, parens, quote := 0, 0, byte(0)
 	for i := 0; i < len(line); i++ {
 		c := line[i]
 		if quote != 0 {
@@ -205,10 +279,14 @@ func braceDelta(line string) int {
 		case '\'', '"', '`':
 			quote = c
 		case '{':
-			depth++
+			braces++
 		case '}':
-			depth--
+			braces--
+		case '(':
+			parens++
+		case ')':
+			parens--
 		}
 	}
-	return depth
+	return braces, parens
 }

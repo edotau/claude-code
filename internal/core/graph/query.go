@@ -29,6 +29,10 @@ type Query struct {
 	NoHistory    bool       `json:"no_history,omitempty"`
 	Waived       bool       `json:"waived,omitempty"`
 	ReadOnlySync bool       `json:"read_only_sync,omitempty"`
+	MaxLines     int        `json:"max_lines,omitempty"`
+	Callers      int        `json:"callers,omitempty"`
+	NoCallers    bool       `json:"no_callers,omitempty"`
+	ContextLines int        `json:"context_lines,omitempty"`
 }
 
 // Normalized returns a copy with the documented defaults filled in.
@@ -85,6 +89,7 @@ type Result struct {
 	Split      *Split       `json:"split,omitempty"`
 	Overlaps   []Overlap    `json:"overlaps,omitempty"`
 	Chunks     []Chunk      `json:"chunks,omitempty"`
+	Slices     []CodeSlice  `json:"slices,omitempty"`
 	Surfaces   []Surface    `json:"surfaces,omitempty"` // impact: declared surfaces the targets reach
 	Unresolved []string     `json:"unresolved,omitempty"`
 	More       int          `json:"more,omitempty"`

@@ -199,6 +199,7 @@ const (
 	OpSplit        Op = "split"
 	OpOverlaps     Op = "overlaps"
 	OpChunks       Op = "chunks"
+	OpSlice        Op = "slice"
 )
 
 // SyncMode says whether a query syncs the index first.

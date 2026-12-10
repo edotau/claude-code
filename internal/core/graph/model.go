@@ -184,3 +184,29 @@ type QualityFinding struct {
 	Severity string `json:"severity"`
 	Message  string `json:"message"`
 }
+
+// SliceCaller is one incoming call site reaching a sliced symbol, with its enclosing caller span.
+type SliceCaller struct {
+	Symbol   NodeID `json:"symbol"`
+	File     string `json:"file"`
+	Line     int    `json:"line"`
+	DeclSpan Span   `json:"decl_span"`
+	Tier     Tier   `json:"tier"`
+	Snippet  string `json:"snippet,omitempty"`
+}
+
+// CodeSlice is one declaration-aligned source excerpt returned by OpSlice.
+type CodeSlice struct {
+	Target    string        `json:"target"`
+	Path      string        `json:"path"`
+	Lang      Lang          `json:"lang,omitempty"`
+	Symbol    NodeID        `json:"symbol,omitempty"`
+	Name      string        `json:"name,omitempty"`
+	SymKind   SymbolKind    `json:"sym_kind,omitempty"`
+	Parent    string        `json:"parent,omitempty"`
+	DeclSpan  Span          `json:"decl_span"`
+	SliceSpan Span          `json:"slice_span"`
+	Truncated bool          `json:"truncated,omitempty"`
+	Body      string        `json:"body"`
+	Callers   []SliceCaller `json:"callers,omitempty"`
+}

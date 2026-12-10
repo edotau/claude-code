@@ -88,6 +88,7 @@ func (h *codemodeHub) rpcHandler(token string) http.Handler {
 	mux.HandleFunc("/store", h.handleRPCStore)
 	mux.HandleFunc("/load", h.handleRPCLoad)
 	mux.HandleFunc("/swarm", h.handleRPCSwarm)
+	mux.HandleFunc("/slice", h.handleRPCSlice)
 	want := []byte("Bearer " + token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
@@ -315,6 +316,14 @@ def swarm(tasks, schema=None, workdir="", parent="", resume=True):
 
 def swarm_results(parent=""):
     return _req("GET", "/swarm?" + urllib.parse.urlencode({"parent": parent}))
+
+def slice(targets, callers=5, max_lines=160, no_callers=False, tests=False, root=""):
+    if isinstance(targets, str):
+        targets = [targets]
+    body = {"targets": list(targets), "callers": callers, "max_lines": max_lines, "no_callers": no_callers, "tests": tests}
+    if root:
+        body["root"] = root
+    return _req("POST", "/slice", body)
 `
 
 const codemodeJSHelper = `const http = require("http");
@@ -354,6 +363,7 @@ module.exports = {
   },
   swarm: (tasks, opts = {}) => req("POST", "/swarm", { tasks, ...opts }),
   swarmResults: (parent = "") => req("GET", "/swarm?" + new URLSearchParams({ parent })),
+  slice: (targets, opts = {}) => req("POST", "/slice", { targets: Array.isArray(targets) ? targets : [targets], ...opts }),
 };
 `
 

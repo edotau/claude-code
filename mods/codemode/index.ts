@@ -10,13 +10,14 @@
 // harness owns the sandbox, the shell decision (raw output, no rtk rewrite) and the record of what ran.
 
 import {
+  arr,
+  bool,
   disposeAll,
   errorText,
   isObject,
   num,
   runDocument,
   str,
-  bool,
   type Disposable,
   type Host,
   type JsonObject,
@@ -29,6 +30,7 @@ import {
 const REQUEST_SCHEMA = 1
 const RESULT_SCHEMAS = [1] as const
 const TOOL_NAME = 'run_script'
+export const SLICE_TOOL_NAME = 'graph_slice'
 const DEFAULT_SCRIPT_TIMEOUT_MS = 120_000
 const MAX_SCRIPT_TIMEOUT_MS = 600_000
 
@@ -139,12 +141,95 @@ export const verdictFor = (ability: Ability, call: ToolCall): ToolVerdict =>
     ? { allow: true }
     : { allow: false, reason: `code_only: call ${call.name} from a ${TOOL_NAME} script instead` }
 
+export const SLICE_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['targets'],
+  properties: {
+    targets: {
+      type: 'array',
+      items: { type: 'string' },
+      minItems: 1,
+      description: 'File:line (a.py:625, a.go:120-140, a.py#L625, a.py#Sym), file path, or symbol names to slice',
+    },
+    callers: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 50,
+      description: 'Maximum direct callers per symbol (default 5, 0 disables)',
+    },
+    no_callers: { type: 'boolean', description: 'Omit direct caller spans' },
+    max_lines: {
+      type: 'integer',
+      minimum: -1,
+      maximum: 2000,
+      description: 'Maximum lines per sliced body (default 160, -1 unbounded)',
+    },
+    tests: { type: 'boolean', description: 'Include test symbols and test callers' },
+  },
+}
+
+const sliceArgsOf = (input: unknown): Result<readonly string[]> => {
+  if (!isObject(input)) return { ok: false, error: `${SLICE_TOOL_NAME}: input must be an object` }
+  const targets = strList(input['targets']).map(t => t.trim()).filter(t => t !== '')
+  if (targets.length === 0) return { ok: false, error: `${SLICE_TOOL_NAME}: targets must be a non-empty string array` }
+  const argv: string[] = ['graph', 'slice', '--format', 'json']
+  if (bool(input['no_callers'])) {
+    argv.push('--no-callers')
+  } else if (typeof input['callers'] === 'number' && Number.isFinite(input['callers'])) {
+    const callers = Math.max(0, Math.floor(input['callers']))
+    argv.push('--callers', String(callers))
+  }
+  if (typeof input['max_lines'] === 'number' && Number.isFinite(input['max_lines'])) {
+    const ml = Math.floor(input['max_lines'])
+    argv.push('--max-lines', String(ml < 0 ? 0 : ml))
+  }
+  if (bool(input['tests'])) argv.push('--tests')
+  argv.push(...targets)
+  return { ok: true, value: argv }
+}
+
+const formatSliceDoc = (doc: JsonObject): string => {
+  const out: string[] = []
+  for (const item of arr(doc['slices'])) {
+    if (!isObject(item)) continue
+    const path = str(item['path'])
+    const span = isObject(item['slice_span']) ? item['slice_span'] : {}
+    const decl = isObject(item['decl_span']) ? item['decl_span'] : {}
+    const symKind = str(item['sym_kind'])
+    const label = [symKind, str(item['symbol']) || str(item['name'])].filter(Boolean).join(' ')
+    out.push(`=== ${path}:${num(span['start_line'])}-${num(span['end_line'])}  ${label} ===`)
+    const parent = str(item['parent'])
+    if (parent !== '') out.push(`parent: ${parent}`)
+    if (bool(item['truncated'])) {
+      out.push(
+        `[truncated: showing L${num(span['start_line'])}-${num(span['end_line'])} of decl L${num(decl['start_line'])}-${num(decl['end_line'])}]`,
+      )
+    }
+    const body = str(item['body'])
+    if (body !== '') out.push(body)
+    const callers = arr(item['callers']).filter(isObject)
+    if (callers.length > 0) {
+      out.push(`callers (${callers.length}):`)
+      for (const c of callers) {
+        const cspan = isObject(c['decl_span']) ? c['decl_span'] : {}
+        const snip = str(c['snippet'])
+        const base = `  ${str(c['symbol'])} (${str(cspan['path'])}:${num(cspan['start_line'])}-${num(cspan['end_line'])}) at L${num(c['line'])} [${str(c['tier'])}]`
+        out.push(snip !== '' ? `${base}: ${snip}` : base)
+      }
+    }
+  }
+  for (const u of strList(doc['unresolved'])) out.push(`unresolved: ${u}`)
+  for (const n of strList(doc['notes'])) out.push(`note: ${n}`)
+  return out.length > 0 ? out.join('\n') : 'none'
+}
+
 const describeMode = (ability: Ability | null): string =>
   ability === null
-    ? 'codemode: off (CODEMODE unset)'
+    ? `codemode: off (CODEMODE unset); ${SLICE_TOOL_NAME} is available`
     : ability === 'code_only'
       ? `codemode: code_only — every tool goes through ${TOOL_NAME}`
-      : `codemode: code_mode — ${TOOL_NAME} is available beside the usual tools`
+      : `codemode: code_mode — ${TOOL_NAME} and ${SLICE_TOOL_NAME} are available beside the usual tools`
 
 const codemode: Mod = async host => {
   const ability = abilityOf(await host.env.get('CODEMODE'))
@@ -154,6 +239,28 @@ const codemode: Mod = async host => {
       async () => ({ text: describeMode(ability) }),
     ),
   ]
+  if (ability !== 'code_only') {
+    owned.push(
+      host.tools.register(
+        {
+          name: SLICE_TOOL_NAME,
+          description:
+            'Extract complete enclosing Go/Python/TypeScript/Markdown declaration bodies plus direct caller spans in one call.',
+          inputSchema: SLICE_TOOL_SCHEMA,
+        },
+        async input => {
+          const argv = sliceArgsOf(input)
+          if (!argv.ok) return { text: argv.error }
+          try {
+            const doc = await runDocument(host, argv.value, RESULT_SCHEMAS)
+            return { text: doc.ok ? formatSliceDoc(doc.value) : `${SLICE_TOOL_NAME}: ${doc.error}` }
+          } catch (err) {
+            return { text: `${SLICE_TOOL_NAME}: ${errorText(err)}` }
+          }
+        },
+      ),
+    )
+  }
   if (ability === null) return disposeAll(owned)
 
   const tool = host.tools.register(

@@ -63,6 +63,7 @@ func graphSpec(gb GraphBackend) verb.Spec {
 			{Name: "dependents", Group: "QUERY", Summary: "list packages or files importing targets", Run: on(runGraphDependents)},
 			{Name: "implementers", Group: "QUERY", Summary: "list types implementing an interface or vice versa", Run: on(runGraphImplementers)},
 			{Name: "pkgs", Group: "QUERY", Summary: "list package-to-package import edges", Run: on(runGraphPkgs)},
+			{Name: "slice", Group: "QUERY", Summary: "extract enclosing declaration bodies and caller spans", Run: on(runGraphSlice)},
 			{Name: "symbol", Group: "QUERY", Summary: "resolve symbols by name or id", Run: on(runGraphSymbol)},
 			{Name: "view", Group: "QUERY", Summary: "render grouped graph view", Run: on(runGraphView)},
 		},
@@ -654,6 +655,34 @@ func runGraphChunks(ctx context.Context, gb GraphBackend, args []string, streams
 	q := baseQuery(g, graph.OpChunks)
 	q.Targets = pos
 	q.TargetLines = targetLines
+	return execQueryAndRender(ctx, gb, q, g.format, streams)
+}
+
+func runGraphSlice(ctx context.Context, gb GraphBackend, args []string, streams verb.IO) int {
+	var g graphGlobalFlags
+	fs := newGraphFlagSet("slice", &g)
+	callers, maxLines, ctxLines := 5, 160, 15
+	var noCallers bool
+	fs.IntVar(&callers, "callers", 5, "maximum direct callers per symbol (0 disables)")
+	fs.BoolVar(&noCallers, "no-callers", false, "omit direct caller spans")
+	fs.IntVar(&maxLines, "max-lines", 160, "maximum lines per sliced body (0 = unbounded)")
+	fs.IntVar(&ctxLines, "context", 15, "fallback context radius around non-declaration lines")
+
+	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
+		"usage: claude-code graph slice <file:line|file#symbol|symbol>... [--callers <n>] [--no-callers] [--max-lines <n>] [--context <n>] [--format text|json]")
+	if code != -1 {
+		return code
+	}
+	if len(pos) == 0 || callers < 0 || maxLines < 0 || ctxLines < 0 {
+		fmt.Fprintln(streams.Err, "claude-code graph slice: require at least one target and non-negative limits")
+		return verb.ExitUsage
+	}
+	q := baseQuery(g, graph.OpSlice)
+	q.Targets = pos
+	q.Callers = callers
+	q.NoCallers = noCallers || callers == 0
+	q.MaxLines = zeroUnbounded(maxLines)
+	q.ContextLines = ctxLines
 	return execQueryAndRender(ctx, gb, q, g.format, streams)
 }
 

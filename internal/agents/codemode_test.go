@@ -141,7 +141,7 @@ func TestCodemodeMetaMCPBridgeAndDiscovery(t *testing.T) {
 		gotTools = append(gotTools, tool.Name)
 	}
 	slices.Sort(gotTools)
-	if !slices.Equal(gotTools, []string{"chatroom_read", "chatroom_rooms", "chatroom_send", "describe_tool", "list_tools", "run_script", "search_tools"}) {
+	if !slices.Equal(gotTools, []string{"chatroom_read", "chatroom_rooms", "chatroom_send", "describe_tool", "graph_slice", "list_tools", "run_script", "search_tools"}) {
 		t.Fatalf("ListTools = %v", gotTools)
 	}
 	assertCallContains(t, ctx, cs, "search_tools", map[string]any{"query": "integers"}, "demo.add_nums")

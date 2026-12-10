@@ -36,6 +36,7 @@ func Format(res graph.Result) string {
 	formatView(&r, res.View)
 	formatSplit(&r, res.Split)
 	formatChunks(&r, res.Chunks)
+	formatSlices(&r, res.Slices)
 	if len(r.lines) == 0 && r.cut == 0 {
 		r.add("no rows")
 	}
@@ -220,6 +221,45 @@ func formatChunks(r *rows, chunks []graph.Chunk) {
 			over = "  oversize"
 		}
 		r.add("%s #%d  %d lines%s  %s", c.ID, c.Order, c.Lines, over, strings.Join(paths, " "))
+	}
+}
+
+func formatSlices(r *rows, items []graph.CodeSlice) {
+	for _, sl := range items {
+		label := string(sl.Symbol)
+		if label == "" {
+			label = sl.Name
+		}
+		if sl.SymKind != "" {
+			label = string(sl.SymKind) + " " + label
+		}
+		r.add("=== %s:%d-%d  %s ===", sl.Path, sl.SliceSpan.StartLine, sl.SliceSpan.EndLine, label)
+		if sl.Parent != "" {
+			r.add("parent: %s", sl.Parent)
+		}
+		if sl.Truncated {
+			r.add("[truncated: showing L%d-%d of decl L%d-%d]",
+				sl.SliceSpan.StartLine, sl.SliceSpan.EndLine, sl.DeclSpan.StartLine, sl.DeclSpan.EndLine)
+		}
+		for line := range strings.SplitSeq(sl.Body, "\n") {
+			r.add("%s", line)
+		}
+		formatSliceCallers(r, sl.Callers)
+	}
+}
+
+func formatSliceCallers(r *rows, callers []graph.SliceCaller) {
+	if len(callers) == 0 {
+		return
+	}
+	r.add("callers (%d):", len(callers))
+	for _, c := range callers {
+		line := fmt.Sprintf("  %s (%s:%d-%d) at L%d [%s]",
+			c.Symbol, c.DeclSpan.Path, c.DeclSpan.StartLine, c.DeclSpan.EndLine, c.Line, c.Tier)
+		if c.Snippet != "" {
+			line += ": " + c.Snippet
+		}
+		r.add("%s", line)
 	}
 }
 

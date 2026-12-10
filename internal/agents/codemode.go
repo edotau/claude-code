@@ -285,6 +285,7 @@ func newCodemodeMCPServer(hub *codemodeHub) *mcp.Server {
 	registerCodemodeRunTool(s, hub)
 	registerCodemodeDiscoveryTools(s, hub)
 	registerChatroomMCPTools(s)
+	registerCodemodeGraphTools(s)
 	return s
 }
 

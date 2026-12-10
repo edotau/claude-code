@@ -85,6 +85,7 @@ func codemodeTools() []capability.ToolSpec {
 		{Name: "chatroom_send", Access: capability.AccessWrite},
 		{Name: "chatroom_read", Access: capability.AccessRead},
 		{Name: "chatroom_rooms", Access: capability.AccessRead, Idempotent: true},
+		{Name: "graph_slice", Access: capability.AccessRead, Idempotent: true},
 	}
 }
 
@@ -92,7 +93,7 @@ func codemodeTools() []capability.ToolSpec {
 func graphTools() []capability.ToolSpec {
 	names := []string{
 		"graph_symbol", "graph_callers", "graph_callees", "graph_implementers", "graph_dependents", "graph_impact",
-		"graph_cycles", "graph_check", "graph_view", "graph_split", "graph_chunks",
+		"graph_cycles", "graph_check", "graph_view", "graph_split", "graph_chunks", "graph_slice",
 	}
 	tools := make([]capability.ToolSpec, 0, len(names))
 	for _, name := range names {

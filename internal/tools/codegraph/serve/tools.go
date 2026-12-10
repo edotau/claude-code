@@ -21,13 +21,14 @@ const (
 	ToolView         = "graph_view"
 	ToolSplit        = "graph_split"
 	ToolChunks       = "graph_chunks"
+	ToolSlice        = "graph_slice"
 )
 
-// ToolNames returns the 11 tool names in registration order.
+// ToolNames returns the 12 tool names in registration order.
 func ToolNames() []string {
 	return []string{
 		ToolSymbol, ToolCallers, ToolCallees, ToolImplementers, ToolDependents, ToolImpact,
-		ToolCycles, ToolCheck, ToolView, ToolSplit, ToolChunks,
+		ToolCycles, ToolCheck, ToolView, ToolSplit, ToolChunks, ToolSlice,
 	}
 }
 
@@ -95,6 +96,16 @@ type chunksArgs struct {
 	TargetLines int      `json:"target_lines,omitempty" jsonschema:"target lines per chunk; default 1500"`
 }
 
+type sliceArgs struct {
+	Targets      []string `json:"targets" jsonschema:"file:line, file:start-end, file#Lline, file#Symbol, file, or symbol names"`
+	Callers      int      `json:"callers,omitempty" jsonschema:"maximum direct callers per symbol; default 5"`
+	NoCallers    bool     `json:"no_callers,omitempty" jsonschema:"omit direct caller spans"`
+	MaxLines     int      `json:"max_lines,omitempty" jsonschema:"maximum lines per sliced body; default 160, -1 means no cap"`
+	ContextLines int      `json:"context_lines,omitempty" jsonschema:"fallback context radius for non-declaration lines; default 15"`
+	Tests        bool     `json:"tests,omitempty" jsonschema:"include test symbols and test callers"`
+	Limit        int      `json:"limit,omitempty" jsonschema:"maximum slices returned; default 200, -1 means no limit"`
+}
+
 // addTool registers one typed tool whose handler maps its arguments to a Query and runs it through b.
 func addTool[In any](s *mcp.Server, b binder, name, title, desc string, build func(In) graph.Query) {
 	tool := &mcp.Tool{Name: name, Description: desc, Annotations: readOnly(title)}
@@ -130,6 +141,14 @@ func registerSymbolTools(s *mcp.Server, b binder) {
 		"Types that satisfy the given interfaces, or interfaces a given type satisfies; returns hits.",
 		func(a implementersArgs) graph.Query {
 			return graph.Query{Op: graph.OpImplementers, Targets: a.Targets}
+		})
+	addTool(s, b, ToolSlice, "Slice declarations",
+		"Extract complete enclosing function/method/class bodies (Go, Python, TS, Markdown) plus direct caller spans.",
+		func(a sliceArgs) graph.Query {
+			return graph.Query{
+				Op: graph.OpSlice, Targets: a.Targets, Callers: a.Callers, NoCallers: a.NoCallers,
+				MaxLines: a.MaxLines, ContextLines: a.ContextLines, Tests: a.Tests, Limit: a.Limit,
+			}
 		})
 }
 

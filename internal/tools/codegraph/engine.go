@@ -38,6 +38,7 @@ func opTable() map[graph.Op]opFunc {
 		graph.OpSplit:        (*Index).opSplit,
 		graph.OpOverlaps:     (*Index).opOverlaps,
 		graph.OpChunks:       (*Index).opChunks,
+		graph.OpSlice:        (*Index).opSlice,
 	}
 }
 
@@ -63,9 +64,12 @@ func (idx *Index) Query(ctx context.Context, q graph.Query) (graph.Result, error
 	return res, nil
 }
 
-// syncFor skips check and view, which read imports from source and never touch the database.
+// syncFor skips check and view, and avoids full sync on OpSlice file targets or syntax-only symbol lookups.
 func (idx *Index) syncFor(ctx context.Context, q graph.Query, res *graph.Result) error {
 	if q.Sync == graph.SyncSkip || q.Op == graph.OpCheck || q.Op == graph.OpView {
+		return nil
+	}
+	if q.Op == graph.OpSlice && q.Sync != graph.SyncFull && IsFileSliceTargets(idx.root, q.Targets) {
 		return nil
 	}
 	if idx.readOnly {
@@ -73,6 +77,10 @@ func (idx *Index) syncFor(ctx context.Context, q graph.Query, res *graph.Result)
 		return nil
 	}
 	opts := SyncOptions{Full: q.Sync == graph.SyncFull, ReadOnlySync: q.ReadOnlySync, NoHistory: q.NoHistory}
+	if q.Op == graph.OpSlice && q.Sync == graph.SyncAuto {
+		opts.SyntaxOnly = true
+		opts.NoHistory = true
+	}
 	report, err := idx.Sync(ctx, opts)
 	res.Notes = append(res.Notes, report.Notes...)
 	return err

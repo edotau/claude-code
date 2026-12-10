@@ -10,7 +10,7 @@ Every verb, the match tiers, surfaces and the memory map. What an agent needs da
 The codegraph indexes the repository into SQLite (`<state>/graph/<repo-hash>/<checkout-hash>.db`, or in-memory
 outside git), enforces downward layering via [internal/assets/layers.toml](../../internal/assets/layers.toml),
 regenerates the structure map in `docs/reference/layers.md`, syncs per-repo architecture notes into
-`memory/codegraph/<repo>.md` (`internal/ops/codegraph`), and serves 11 read-only MCP tools.
+`memory/codegraph/<repo>.md` (`internal/ops/codegraph`), and serves 12 read-only MCP tools.
 
 ## Commands
 
@@ -19,6 +19,7 @@ regenerates the structure map in `docs/reference/layers.md`, syncs per-repo arch
 | `graph sync [--full\|--syntax-only\|--no-history]` | Incremental sync (hash-stamped; `api_hash`-narrowed typed pass) |
 | `graph stats [--langs]` | Snapshot counts, typed/fallback/stale packages, languages |
 | `graph symbol <name\|id>... [--kind]` | Find symbols with file and line range |
+| `graph slice <file:line\|file#sym\|sym>... [--callers] [--max-lines]` | Extract enclosing declaration bodies (Go/Python/TS/MD) + caller spans |
 | `graph callers\|callees <sym>... [--depth] [--min-tier]` | Call graph (`--side-effects` filters stdlib I/O) |
 | `graph implementers <iface\|type>...` | Local interface/type satisfaction (`implements`) |
 | `graph dependents\|dependencies <target>... [--depth]` | Package/file import and Markdown reference graph |
@@ -32,7 +33,7 @@ regenerates the structure map in `docs/reference/layers.md`, syncs per-repo arch
 | `graph chunks [path]... [--target-lines]` | Dependency-ordered declaration spans |
 | `graph readme [--write\|--check]` | Regenerate or verify the structure map in `docs/reference/layers.md` |
 | `graph query` | Typed JSON `Query` on stdin -> `Result` on stdout |
-| `graph serve --mcp` | Stdio MCP server exposing 11 read-only tools |
+| `graph serve --mcp` | Stdio MCP server exposing 12 read-only tools |
 
 ## Tiers and rules
 
