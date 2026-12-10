@@ -200,13 +200,16 @@ func (t *train) stack(ctx context.Context, base string, items []trainItem) (stri
 // rung returns the commit after landing it on tip, or conflict output when the merge does not apply cleanly.
 func (t *train) rung(ctx context.Context, tip string, it trainItem) (string, string, error) {
 	lane := it.entry.TipOID
-	contained, err := gitx.IsAncestor(ctx, t.opts.Repo, lane, tip)
-	if err != nil || contained {
-		return tip, "", err
+	// One merge base answers both ancestry questions: it equals whichever side the other already contains.
+	base, err := gitx.MergeBase(ctx, t.opts.Repo, tip, lane)
+	if err != nil {
+		return "", "", err
 	}
-	forward, err := gitx.IsAncestor(ctx, t.opts.Repo, tip, lane)
-	if err != nil || forward {
-		return lane, "", err
+	if base == lane {
+		return tip, "", nil
+	}
+	if base == tip {
+		return lane, "", nil
 	}
 	merged, err := gitx.MergeTree(ctx, t.opts.Repo, tip, lane)
 	if err != nil {

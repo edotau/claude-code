@@ -34,12 +34,20 @@ func RevParse(ctx context.Context, repo, revision string) (string, error) {
 }
 
 func commits(ctx context.Context, repo, left, right string) (string, string, error) {
-	a, err := RevParse(ctx, repo, left+"^{commit}")
+	a, err := commit(ctx, repo, left)
 	if err != nil {
 		return "", "", err
 	}
-	b, err := RevParse(ctx, repo, right+"^{commit}")
+	b, err := commit(ctx, repo, right)
 	return a, b, err
+}
+
+// commit passes a full object ID through unresolved: it cannot be an option, and git peels and checks it itself.
+func commit(ctx context.Context, repo, revision string) (string, error) {
+	if validOID(revision) {
+		return revision, nil
+	}
+	return RevParse(ctx, repo, revision+"^{commit}")
 }
 
 // MergeBase returns a best common ancestor, or an error when the histories are unrelated.

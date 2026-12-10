@@ -56,7 +56,7 @@ func ZeroOID(ctx context.Context, repo string) (string, error) {
 
 // CAS compares explicit oldSHA: zeros create if absent; empty newSHA deletes only if nonzero oldSHA matches.
 func CAS(ctx context.Context, repo, ref, newSHA, oldSHA string) error {
-	if err := validRef(ctx, repo, ref); err != nil {
+	if err := validRef(ref); err != nil {
 		return err
 	}
 	if err := validUpdate(newSHA, oldSHA); err != nil {
@@ -107,11 +107,8 @@ func CASUpdate(ctx context.Context, repo, ref, newSHA, oldSHA string) error {
 		return fmt.Errorf("update %s: new object ID is required", ref)
 	}
 	if oldSHA == "" {
-		var err error
-		oldSHA, err = ZeroOID(ctx, repo)
-		if err != nil {
-			return err
-		}
+		// CAS requires both IDs in one hash format, so the new ID's length names the repository's zero ID.
+		oldSHA = strings.Repeat("0", len(newSHA))
 	}
 	return CAS(ctx, repo, ref, newSHA, oldSHA)
 }
@@ -123,7 +120,7 @@ func CASDelete(ctx context.Context, repo, ref, oldSHA string) error {
 
 // ReadRef reports absence separately from repository or I/O errors, without revision-expression expansion.
 func ReadRef(ctx context.Context, repo, ref string) (string, bool, error) {
-	if err := validRef(ctx, repo, ref); err != nil {
+	if err := validRef(ref); err != nil {
 		return "", false, err
 	}
 	values, err := ListRefs(ctx, repo, ref)
@@ -138,7 +135,7 @@ func ListRefs(ctx context.Context, repo, prefix string) (map[string]string, erro
 
 // WriteJSON writes a JSON blob and CAS-points ref at it; payload may be a typed value or raw JSON bytes.
 func WriteJSON(ctx context.Context, repo, ref string, payload any, oldSHA string) (string, error) {
-	if err := validRef(ctx, repo, ref); err != nil {
+	if err := validRef(ref); err != nil {
 		return "", err
 	}
 	if raw, ok := payload.([]byte); ok {
@@ -175,12 +172,23 @@ func ReadJSON(ctx context.Context, repo, ref string, dst any) (string, bool, err
 	return oid, true, nil
 }
 
-func validRef(ctx context.Context, repo, ref string) error {
-	if !strings.HasPrefix(ref, "refs/") || strings.ContainsAny(ref, "\x00\r\n") {
+// refForbidden is every byte git check-ref-format rejects anywhere in a ref name, besides ASCII controls.
+const refForbidden = " ~^:?*[\\\x7f"
+
+// validRef applies git check-ref-format's rules in process; a subprocess per ref read or write cost about 8 ms.
+func validRef(ref string) error {
+	bad := !strings.HasPrefix(ref, "refs/") || strings.ContainsAny(ref, refForbidden) ||
+		strings.Contains(ref, "..") || strings.Contains(ref, "@{") || strings.HasSuffix(ref, ".")
+	for _, r := range ref {
+		bad = bad || r < 0x20
+	}
+	for part := range strings.SplitSeq(ref, "/") {
+		bad = bad || part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock")
+	}
+	if bad {
 		return fmt.Errorf("invalid full ref %q", ref)
 	}
-	_, err := command(ctx, repo, true, "", "check-ref-format", ref)
-	return err
+	return nil
 }
 
 func validOID(oid string) bool {
