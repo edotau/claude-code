@@ -21,13 +21,14 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-// replayPolicies are the prompt triggers compared; the first is today's behaviour and the baseline of the rest.
+// replayPolicies are the prompt triggers compared; the first is the unfiltered baseline, the last is the hook's own.
 var replayPolicies = []instruction.ReplayPolicy{
 	{Name: "every prompt"},
 	{Name: "every prompt, floor 5", Floor: 5},
 	{Name: "every prompt, floor 7", Floor: 7},
 	{Name: "every prompt, floor 10", Floor: 10},
 	{Name: "first prompt only", FirstOnly: true},
+	{Name: "rules only, floor 7", Floor: 7, RulesOnly: true},
 }
 
 type indexReplayFlags struct {

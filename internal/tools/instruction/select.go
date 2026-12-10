@@ -262,7 +262,7 @@ func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, 
 		}
 		hit.Section = s
 		hit = scoreHit(hit, paths, triggers[s.ID])
-		if hit.Reason == "lexical" && hit.Score < req.Floor {
+		if hit.Reason == "lexical" && (hit.Score < req.Floor || (req.RulesOnly && !ruleSource(s.Source))) {
 			continue // left out before packing, so it takes no room from a stronger match
 		}
 		if hit.Reason != "" {
@@ -276,6 +276,11 @@ func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, 
 		return hits[i].Section.ID < hits[j].Section.ID
 	})
 	return hits
+}
+
+// ruleSource reports a file under a rules directory, the one corpus a RulesOnly word match may recall.
+func ruleSource(src SourcePath) bool {
+	return strings.HasPrefix(string(src), "rules/") || strings.Contains(string(src), "/rules/")
 }
 
 // capPathOnly keeps the first maxPathOnlyPerSource path-only hits of each source and names the ones it left out.

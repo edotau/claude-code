@@ -187,11 +187,6 @@ func RecordLoaded(stateDir, window string, added []SectionID) error {
 	return writeSeen(stateDir, window, file)
 }
 
-// PromptsIn is how many prompts of the window were given a recall block; zero means its task has not started.
-func PromptsIn(stateDir, window string) int {
-	return readSeen(stateDir, window).Prompts
-}
-
 // NotePrompt counts a prompt that was given a recall block; one that was offered nothing does not start the task.
 func NotePrompt(stateDir, window string) error {
 	if SeenPath(stateDir, window) == "" {

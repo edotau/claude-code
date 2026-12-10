@@ -60,7 +60,7 @@ func TestGuideRecallAndSessionDedup(t *testing.T) {
 		t.Fatalf("close index: %v", err)
 	}
 
-	opts := guide.Options{StateDir: tmp, ConfigDir: tmp, DBPath: dbPath, Manifest: &manifest, MaxBytes: 1024}
+	opts := guide.Options{StateDir: tmp, ConfigDir: tmp, DBPath: dbPath, Manifest: &manifest, MaxBytes: 1024, Floor: -1}
 	h := guide.New(opts)
 	prompt := event.HookInput{Event: event.UserPromptSubmit, SessionID: "sess-1", Prompt: "verify widget checksums"}
 	dec, err := h.Handle(ctx, prompt)
@@ -86,11 +86,11 @@ func TestGuideInstructionsLoadedSuppressesCoreRecall(t *testing.T) {
 	manifest := instruction.DefaultManifest()
 	manifest.Sources = []instruction.SourceSpec{
 		{Glob: "CLAUDE.md", Tier: instruction.TierCore, Scope: "global"},
-		{Glob: "skills/*/SKILL.md", Tier: instruction.TierRecall, Scope: "global"},
+		{Glob: "rules/*.md", Tier: instruction.TierRecall, Scope: "global"},
 	}
 	dbPath := seedCoreAndSkillIndex(t, tmp, manifest)
 	ctx := context.Background()
-	h := guide.New(guide.Options{StateDir: tmp, ConfigDir: tmp, DBPath: dbPath, Manifest: &manifest, MaxBytes: 2048})
+	h := guide.New(guide.Options{StateDir: tmp, ConfigDir: tmp, DBPath: dbPath, Manifest: &manifest, MaxBytes: 2048, Floor: -1})
 	loadDec, err := h.Handle(ctx, event.HookInput{
 		Event:      event.InstructionsLoaded,
 		SessionID:  "sess-core",
@@ -117,14 +117,14 @@ func TestGuideInstructionsLoadedSuppressesCoreRecall(t *testing.T) {
 
 func seedCoreAndSkillIndex(t *testing.T, root string, manifest instruction.Manifest) string {
 	t.Helper()
-	skillDir := filepath.Join(root, "skills", "widget")
+	skillDir := filepath.Join(root, "rules") // word matches on a prompt recall rules only
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "CLAUDE.md"), []byte("# Core Rule\n\nVerify widget invariants on every build.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("# Widget Skill\n\nWidget deployment workflow steps.\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(skillDir, "widget.md"), []byte("# Widget Skill\n\nWidget deployment workflow steps.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dbPath := filepath.Join(root, "instruction", "guidance.db")
