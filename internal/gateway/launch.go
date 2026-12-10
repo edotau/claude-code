@@ -281,6 +281,7 @@ type launchFlags struct {
 	window        bool            // --model carried the [1m] marker; the CLI is handed it back on the served id
 	alias         models.CLIAlias // the CLI's own alias the caller asked by; zero for a model id or catalog alias
 	resumed       route.Resolved  // the session's stored route when it drives this launch; the new route must match
+	resumedCells  []reach.CellID  // the cells the resumed session's credential admitted
 	rest          []string
 }
 
@@ -413,6 +414,9 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if err == nil && routed {
 		target.Route, err = resolveLaunchRoute(ctx, agent, sel)
 	}
+	if err == nil && routed {
+		target.Cells, err = sessionCells(ctx, target.Route, sel)
+	}
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
@@ -428,9 +432,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if !target.Route.ViaProxy {
 		warmProxyBackground()
 	}
-	// A profile the caller or the session's stored route names pins the proxy session to it; only a launch with
-	// neither spreads over the provider's profiles.
-	access, err := launchAccessFor(ctx, target.Route, lf.vaultPath, "", 0, sel.profile == "")
+	access, err := launchAccessFor(ctx, target.Route, lf.vaultPath, "", 0, cellProfiles(target.Cells))
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
@@ -480,7 +482,7 @@ func claudeLaunchSetup(t *launch.Target, dryRun bool) error {
 	}
 	var id string
 	if id, t.Args = launchSessionID(t.Args); id != "" && t.Routed() {
-		if err := recordSessionRoute(id, t.Route); err != nil { // an unrecorded session could not resume on its own route
+		if err := recordSessionRoute(id, t.Route, t.Cells); err != nil { // an unrecorded session could not resume on its own route
 			return fmt.Errorf("session route not recorded: %w", err)
 		}
 	}
@@ -579,17 +581,18 @@ func resumeRoute(ctx context.Context, lf launchFlags) (launchFlags, bool, error)
 	}
 	rec, found, err := loadSessionRoute(id)
 	if lf.model == "" && found && err == nil { // an overriding selector still keeps the session's model
-		lf.model, lf.window = sessionModel(ctx, lf.vaultPath, rec, model), longContext(rec.CLIModel)
+		lf.model, lf.window = sessionModel(ctx, lf.vaultPath, rec.Route, model), longContext(rec.Route.CLIModel)
 	}
 	lf.model = cmp.Or(lf.model, model)
 	if !found || selects(lf) {
 		return lf, lf.model != "", nil
 	}
 	if err != nil {
-		return lf, false, fmt.Errorf("%w; resume it with --provider %s --profile %s to store its route again",
-			err, rec.Provider, rec.Profile)
+		return lf, false, fmt.Errorf("%w; resume it with --provider and --profile (and --model) to store its route again", err)
 	}
-	lf.provider, lf.profile, lf.direct, lf.resumed = rec.Provider, rec.Profile, lf.direct || rec.Direct, rec
+	r := rec.Route
+	lf.provider, lf.profile, lf.direct, lf.resumed = r.Provider, r.Profile, lf.direct || r.Direct, r
+	lf.resumedCells = rec.Cells
 	return lf, true, nil
 }
 
@@ -753,11 +756,11 @@ func firstDbxProfile(ctx context.Context, vaultPath string) (route.ProfileID, er
 
 // launchAccess mints a proxy session token or acquires a direct credential; an own-login launch needs neither.
 func launchAccess(ctx context.Context, r route.Resolved, vaultPath, dispatch string, try int) (launch.Access, error) {
-	return launchAccessFor(ctx, r, vaultPath, dispatch, try, false)
+	return launchAccessFor(ctx, r, vaultPath, dispatch, try, nil)
 }
 
 func launchAccessFor(
-	ctx context.Context, r route.Resolved, vaultPath, dispatch string, try int, multiProfile bool,
+	ctx context.Context, r route.Resolved, vaultPath, dispatch string, try int, profiles []route.ProfileID,
 ) (launch.Access, error) {
 	if r.Provider == "" {
 		return launch.Access{}, nil
@@ -783,12 +786,8 @@ func launchAccessFor(
 	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil), Dispatch: dispatch, Try: try}
 	if r.ViaProxy && r.Provider == route.ProviderDatabricks && isSystemAIModel(r) && r.Profile != "ai-gateway" {
 		src.Profiles = []route.ProfileID{"ai-gateway", r.Profile}
-	} else if multiProfile && r.ViaProxy && r.Provider == route.ProviderDatabricks {
-		for _, p := range reg.DatabricksProfiles() {
-			if !p.Disabled && !p.ManualOnly() && p.Surface != route.SurfaceGateway {
-				src.Profiles = append(src.Profiles, p.ID)
-			}
-		}
+	} else if r.ViaProxy && r.Provider == route.ProviderDatabricks {
+		src.Profiles = profiles // exactly the session's admitted cells; empty keeps the route's own profile
 	}
 	if r.ViaProxy {
 		if src.Minter, err = proxyMinter(ctx, store); err != nil {

@@ -363,7 +363,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	if p.cache != nil {
 		stamp = currentProxyPlanStamp(paths.StateDir(), paths.VaultPath())
 		if cached, ok := p.cache.get(stamp, key); ok {
-			return cached, nil
+			return admitClaimed(cached, in.Claims.Profiles, multiProfile)
 		}
 	}
 	p.vault.mu.Lock() // LoadPickInput opens the vault itself; the lock keeps it off a concurrent Acquire's open
@@ -379,7 +379,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	if p.cache != nil {
 		p.cache.put(stamp, key, plan)
 	}
-	return plan, nil
+	return admitClaimed(plan, in.Claims.Profiles, multiProfile)
 }
 
 func resolveProxyProvider(

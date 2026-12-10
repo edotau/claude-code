@@ -36,6 +36,7 @@ type Target struct {
 	CodexFlags          []string           // session -c/-a/-s flags from settings.json and SCAN_GATE policy propagation
 	OpencodePermissions string             // serialized JSON array merged into OPENCODE_CONFIG_CONTENT permissions
 	OpencodeAuto        bool               // stamps OPENCODE_AUTO_APPROVE=1 when --auto or bypassPermissions is active
+	Cells               []reach.CellID     // the verified cells the session's proxy credential admits; one per profile
 	SettingsSnapshot    string             // claude: frozen settings file passed as --settings and named by assets.SettingsEnv
 }
 
@@ -83,7 +84,8 @@ var ownLogin = map[route.AgentID]string{
 	route.AgentGemini: "antigravity", route.AgentOpencode: "opencode",
 }
 
-// Label is "<agent> → <provider>·<profile>/<model>"; an own-login launch names its sign-in.
+// Label is "<agent> → <provider>·<profile>/<model>", or "<agent> → <provider>/<model> (<n> profiles)" for a session
+// admitting several; an own-login launch names its sign-in.
 func Label(t Target) string {
 	if !t.Routed() {
 		model := t.Model
@@ -93,6 +95,9 @@ func Label(t Target) string {
 		return fmt.Sprintf("%s → %s·own-login/%s", t.Agent, ownLogin[t.Agent], model)
 	}
 	r := t.Route
+	if len(t.Cells) > 1 {
+		return fmt.Sprintf("%s → %s/%s (%d profiles)", t.Agent, r.Provider, r.DisplayModel(), len(t.Cells))
+	}
 	return fmt.Sprintf("%s → %s·%s/%s", t.Agent, r.Provider, r.Profile, r.DisplayModel())
 }
 
