@@ -48,6 +48,7 @@ func (proxyController) lifecycle() *daemon.Lifecycle {
 func (proxyController) Serve(ctx context.Context, addr string) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	defer holdProxyBoot(ctx, paths.StateDir())() // a starter that sees the mark waits; it does not kill this daemon
 	cfg, closeDeps, err := loadProxyConfig(ctx, addr)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -67,6 +68,20 @@ func (proxyController) Serve(ctx context.Context, addr string) error {
 		return err
 	}
 	return srv.Serve(ctx)
+}
+
+// holdProxyBoot marks this daemon as mid-start until release; a second daemon waits for the first to finish.
+func holdProxyBoot(ctx context.Context, stateDir string) (release func()) {
+	unlock, err := lockStateFile(ctx, proxyBootLock(stateDir), proxyStartWait)
+	if err != nil {
+		return func() {} // the mark is advisory: without it a starter may restart this daemon once
+	}
+	release = sync.OnceFunc(unlock)
+	go func() {
+		_ = awaitProxyHealthy(ctx, stateDir, os.Getpid())
+		release()
+	}()
+	return release
 }
 
 // refuseSecondProxy ends a daemon that fell back to a free port beside a healthy proxy: it would overwrite its record.

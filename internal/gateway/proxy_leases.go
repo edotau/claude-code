@@ -253,24 +253,41 @@ func startProxyOnce(ctx context.Context, stateDir string, spawn func(context.Con
 	if st, err := life.Status(ctx); err == nil && st.Healthy {
 		return nil // another starter brought it up while this one waited; a second kickstart would kill that daemon
 	}
+	if proxyBooting(stateDir) && awaitProxyHealthy(ctx, stateDir, 0) == nil {
+		return nil // launchd's login-time copy was mid-start; it is up now and was not killed
+	}
 	return spawn(ctx, stateDir)
+}
+
+// proxyBootLock is held by a daemon from process start until its record shows it healthy.
+func proxyBootLock(stateDir string) string { return filepath.Join(stateDir, "proxy.boot.lock") }
+
+// proxyBooting reports a daemon that is mid-start, whoever started it.
+func proxyBooting(stateDir string) bool {
+	unlock, free := fsx.TryLock(proxyBootLock(stateDir))
+	unlock()
+	return !free
 }
 
 // lockProxyStart waits for the start lock; its holder is spawning a daemon, which takes at most proxyStartWait.
 func lockProxyStart(ctx context.Context, stateDir string) (func(), error) {
-	path := filepath.Join(stateDir, "proxy.start.lock")
+	return lockStateFile(ctx, filepath.Join(stateDir, "proxy.start.lock"), 2*proxyStartWait)
+}
+
+// lockStateFile takes an exclusive lock on a state file, creating it, and gives up after wait.
+func lockStateFile(ctx context.Context, path string, wait time.Duration) (func(), error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	_ = file.Close()
-	deadline := time.Now().Add(2 * proxyStartWait)
+	deadline := time.Now().Add(wait)
 	for {
 		if unlock, ok := fsx.TryLock(path); ok {
 			return unlock, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("another proxy start has held %s for %s", path, 2*proxyStartWait)
+			return nil, fmt.Errorf("%s has been held for %s", path, wait)
 		}
 		select {
 		case <-ctx.Done():
