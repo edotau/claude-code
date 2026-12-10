@@ -9,7 +9,7 @@ import (
 
 func TestConfigCheckValidatesSettingsAndRoster(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"env":{}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"model":"opus"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	agentsDir := filepath.Join(dir, "agents")

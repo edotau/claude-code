@@ -133,7 +133,7 @@ harness override. `--effort minimal` becomes Codex's `low` in both interactive a
 
 | Claude setting | Codex setting |
 | --- | --- |
-| `tui: fullscreen` or enabled `env.CLAUDE_CODE_NO_FLICKER` | `tui.alternate_screen="always"` |
+| `tui: fullscreen` | `tui.alternate_screen="always"` |
 | Enabled `env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | `tui.terminal_title=[]` |
 | `spinnerTipsEnabled` | `tui.show_tooltips` |
 | `inputNeededNotifEnabled`, `agentPushNotifEnabled` | `tui.notifications`: boolean or enabled event names |

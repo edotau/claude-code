@@ -82,7 +82,7 @@ func mapCodexUIKey(key string, value any, out map[string]any) bool {
 func mapCodexUIEnv(env map[string]any, out map[string]any) []loss.Loss {
 	var losses []loss.Loss
 	for _, key := range slices.Sorted(maps.Keys(env)) {
-		if key != "CLAUDE_CODE_NO_FLICKER" && key != "CLAUDE_CODE_DISABLE_TERMINAL_TITLE" {
+		if key != "CLAUDE_CODE_DISABLE_TERMINAL_TITLE" {
 			losses = append(losses, codexSettingLoss("env."+key, "process environment only; no config value written"))
 			continue
 		}
@@ -91,12 +91,7 @@ func mapCodexUIEnv(env map[string]any, out map[string]any) []loss.Loss {
 			losses = append(losses, codexSettingLoss("env."+key, "expected a boolean environment flag"))
 			continue
 		}
-		if !enabled {
-			continue
-		}
-		if key == "CLAUDE_CODE_NO_FLICKER" {
-			out["tui.alternate_screen"] = "always"
-		} else {
+		if enabled {
 			out["tui.terminal_title"] = []string{}
 		}
 	}

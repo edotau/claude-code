@@ -10,8 +10,6 @@
     "RTK_SUPPRESS_HOOK_WARNING": "1",
     "CLAUDE_CODE_DISABLE_TERMINAL_TITLE": "1",
     "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "72",
-    "CLAUDE_CODE_AUTO_CONNECT_IDE": "false",
-    "CLAUDE_CODE_NO_FLICKER": "1",
     "ENABLE_PROMPT_CACHING_1H": "1",
     "ENABLE_TOOL_SEARCH": "1"
   },
@@ -39,20 +37,15 @@
     "deny": [
       "Bash(rm -rf /)",
       "Bash(rm -rf ~)",
-      "Bash(sudo:*)",
-      "Edit(~/.ssh/**)"
+      "Bash(sudo:*)"
     ],
     "ask": [
       "Edit(**/.credentials.json)",
       "Edit(~/.claude/state/vault.db)",
+      "Edit(~/.ssh/**)",
       "Read(~/.ssh/id_*)"
     ],
     "defaultMode": "auto"
-  },
-  "statusLine": {
-    "type": "command",
-    "command": "$HOME/.claude/bin/claude-code statusline",
-    "padding": 0
   },
   "worktree": {
     "baseRef": "head"
@@ -70,11 +63,10 @@
   "spinnerTipsEnabled": false,
   "modelSettings": {
     "claude-opus-5-5": {
-      "autoCompactWindow": 400000
+      "autoCompactWindow": 600000
     },
     "claude-fable-5-2": {
-      "effortLevel": "high",
-      "autoCompactWindow": 400000
+      "autoCompactWindow": 600000
     },
     "claude-sonnet-5-5": {
       "autoCompactWindow": 1000000

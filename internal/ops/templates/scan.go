@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/hooks/scan"
 )
 
@@ -42,14 +43,18 @@ const scanLimits = `## Limits
 - A broken ` + "`settings.json`" + ` or a scan past its deadline gives no verdict, and the agent's own mode decides.
 `
 
-// ScanIndex renders docs/reference/scan.md from the compiled list and the settings.json at settingsPath.
-func ScanIndex(settingsPath string) (File, error) {
+// ScanIndex renders docs/reference/scan.md from the compiled list and the template layered over configDir's settings.
+func ScanIndex(configDir string) (File, error) {
 	const source = "internal/assets/settings/deny.json and settings.json"
 	list, err := scan.CompiledList()
 	if err != nil {
 		return File{}, err
 	}
-	rows, err := scan.Load(settingsPath)
+	raw, err := assets.LayeredSettings(configDir)
+	if err != nil {
+		return File{}, err
+	}
+	rows, err := scan.Load(raw)
 	if err != nil {
 		return File{}, err
 	}

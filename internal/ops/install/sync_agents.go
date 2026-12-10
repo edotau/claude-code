@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
@@ -42,7 +43,7 @@ func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, 
 	steps = append(steps, syncSubagents(o, root, home, filter, replace, dryRun)...)
 	steps = append(steps, syncHarnessMCPs(o, home, bin, filter, dryRun)...)
 	if matchAgent(filter, "gemini") {
-		if s := syncAntigravityCLISettings(o, root, home, bin, dryRun); s != nil {
+		if s := syncAntigravityCLISettings(o, home, bin, dryRun); s != nil {
 			steps = append(steps, *s)
 		}
 		if s := syncLauncherShim(o, "agy", "agy", home, binDir, bin, dryRun); s != nil {
@@ -394,12 +395,12 @@ func syncOpencodeMCP(o Options, bin string, dryRun bool) *Step {
 	return applyHarnessConfigStep(o, "opencode-mcp", path, have, want, os.IsNotExist(readErr), 0o644, dryRun)
 }
 
-func syncAntigravityCLISettings(o Options, root, home, bin string, dryRun bool) *Step {
+func syncAntigravityCLISettings(o Options, home, bin string, dryRun bool) *Step {
 	dir := filepath.Join(home, ".gemini", "antigravity-cli")
 	if !dirExists(dir) {
 		return nil
 	}
-	srcRaw, err := os.ReadFile(filepath.Join(root, "settings.json"))
+	srcRaw, err := assets.LayeredSettings(paths.ConfigDir())
 	if err != nil {
 		return nil
 	}
@@ -424,13 +425,13 @@ func syncAntigravityCLISettings(o Options, root, home, bin string, dryRun bool) 
 	return applyHarnessConfigStep(o, "antigravity-settings", path, have, want, os.IsNotExist(readErr), 0o600, dryRun)
 }
 
-func syncCodexConfig(o Options, root string, dryRun bool) *Step {
+func syncCodexConfig(o Options, dryRun bool) *Step {
 	dir := paths.CodexHome()
 	if !dirExists(dir) {
 		return nil
 	}
 	path := filepath.Join(dir, "config.toml")
-	src, err := os.ReadFile(filepath.Join(root, "settings.json"))
+	src, err := assets.LayeredSettings(paths.ConfigDir())
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -462,12 +463,12 @@ func syncCodexConfig(o Options, root string, dryRun bool) *Step {
 	return step
 }
 
-func syncCodexHarnessRules(o Options, root string, replace, dryRun bool) *Step {
+func syncCodexHarnessRules(o Options, replace, dryRun bool) *Step {
 	codexDir := paths.CodexHome()
 	if !dirExists(codexDir) {
 		return nil
 	}
-	srcRaw, err := os.ReadFile(filepath.Join(root, "settings.json"))
+	srcRaw, err := assets.LayeredSettings(paths.ConfigDir())
 	if err != nil {
 		return nil
 	}
@@ -484,12 +485,12 @@ func syncCodexHarnessRules(o Options, root string, replace, dryRun bool) *Step {
 	return &step
 }
 
-func syncCopilotSafetySettings(o Options, root, bin string, dryRun bool) *Step {
+func syncCopilotSafetySettings(o Options, bin string, dryRun bool) *Step {
 	copilotDir := paths.CopilotHome()
 	if !dirExists(copilotDir) {
 		return nil
 	}
-	srcRaw, err := os.ReadFile(filepath.Join(root, "settings.json"))
+	srcRaw, err := assets.LayeredSettings(paths.ConfigDir())
 	if err != nil {
 		return nil
 	}
@@ -513,8 +514,8 @@ func syncCopilotSafetySettings(o Options, root, bin string, dryRun bool) *Step {
 func syncCodexPlanes(o Options, root, home, binDir, bin string, replace, dryRun bool) []Step {
 	var steps []Step
 	for _, s := range []*Step{
-		syncCodexConfig(o, root, dryRun),
-		syncCodexHarnessRules(o, root, replace, dryRun),
+		syncCodexConfig(o, dryRun),
+		syncCodexHarnessRules(o, replace, dryRun),
 		syncLauncherShim(o, "codex", "codex", home, binDir, bin, dryRun),
 	} {
 		if s != nil {
@@ -527,7 +528,7 @@ func syncCodexPlanes(o Options, root, home, binDir, bin string, replace, dryRun 
 // syncCopilotPlanes runs Copilot's own steps: settings baseline, scoped instructions, stale skill links, shim.
 func syncCopilotPlanes(o Options, root, home, binDir, bin string, replace, dryRun bool) []Step {
 	var steps []Step
-	if s := syncCopilotSafetySettings(o, root, bin, dryRun); s != nil {
+	if s := syncCopilotSafetySettings(o, bin, dryRun); s != nil {
 		steps = append(steps, *s)
 	}
 	steps = append(steps, syncCopilotInstructions(o, root, replace, dryRun)...)
@@ -672,7 +673,7 @@ func syncOpencodeInstructions(o Options, root string, dryRun bool) *Step {
 // syncOpencodeCLI sets the cli.json keys mapped from settings.json that the owner's cli.json does not already set.
 func syncOpencodeCLI(o Options, root string, dryRun bool) *Step {
 	dir := paths.OpencodeConfigDir()
-	claude, err := os.ReadFile(filepath.Join(root, "settings.json"))
+	claude, err := assets.LayeredSettings(paths.ConfigDir())
 	if !dirExists(dir) || err != nil {
 		return nil
 	}

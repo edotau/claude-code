@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/event"
 )
 
@@ -26,7 +27,7 @@ func envLookup(vals map[string]string) func(string) string {
 func setupTurboFixture(t *testing.T) (dir, turboCfg string, gateEdit, sudoCall event.HookInput) {
 	t.Helper()
 	dir = t.TempDir()
-	writeTempJSON(t, dir, "settings.json", `{"permissions":{"deny":["Bash(sudo:*)"],"ask":["Edit(~/secret.txt)"]}}`)
+	t.Setenv(assets.SettingsEnv, writeTempJSON(t, dir, "settings.json", `{"permissions":{"deny":["Bash(sudo:*)"],"ask":["Edit(~/secret.txt)"]}}`))
 	turboCfg = writeTempJSON(t, dir, "config.json", `{
 		"userSettings": {
 			"permissionPreset": "AGENT_PERMISSION_PRESET_TURBO",
@@ -107,7 +108,7 @@ func TestAutoModeHonorsRequestReviewAndExplicitAntigravityAsks(t *testing.T) {
 
 func TestAntigravityFileAndCommandRules(t *testing.T) {
 	dir := t.TempDir()
-	writeTempJSON(t, dir, "settings.json", `{}`)
+	t.Setenv(assets.SettingsEnv, writeTempJSON(t, dir, "settings.json", `{}`))
 	cfg := writeTempJSON(t, dir, "config.json", `{
 		"userSettings": {
 			"permissionPreset": "AGENT_PERMISSION_PRESET_AUTO",
@@ -135,7 +136,7 @@ func TestAntigravityFileAndCommandRules(t *testing.T) {
 
 func TestAntigravityURLAndMCPRules(t *testing.T) {
 	dir := t.TempDir()
-	writeTempJSON(t, dir, "settings.json", `{}`)
+	t.Setenv(assets.SettingsEnv, writeTempJSON(t, dir, "settings.json", `{}`))
 	cfg := writeTempJSON(t, dir, "config.json", `{
 		"userSettings": {
 			"permissionPreset": "AGENT_PERMISSION_PRESET_AUTO",
@@ -169,7 +170,7 @@ func TestAntigravityURLAndMCPRules(t *testing.T) {
 
 func TestCopilotPolicyAndRules(t *testing.T) {
 	dir := t.TempDir()
-	writeTempJSON(t, dir, "settings.json", `{"permissions":{"deny":["Bash(sudo:*)"]}}`)
+	t.Setenv(assets.SettingsEnv, writeTempJSON(t, dir, "settings.json", `{"permissions":{"deny":["Bash(sudo:*)"]}}`))
 	cpHome := t.TempDir()
 	writeTempJSON(t, cpHome, "settings.json", `{"defaultPermissionMode":"allow-all","deniedUrls":["evil.test"]}`)
 	s := New(Options{ConfigDir: dir, Agent: "copilot", CopilotHome: cpHome, Getenv: envLookup(nil)})
@@ -193,7 +194,7 @@ func TestCopilotPolicyAndRules(t *testing.T) {
 
 func TestCodexPolicyAndStarlarkRules(t *testing.T) {
 	dir := t.TempDir()
-	writeTempJSON(t, dir, "settings.json", `{}`)
+	t.Setenv(assets.SettingsEnv, writeTempJSON(t, dir, "settings.json", `{}`))
 	cxHome := t.TempDir()
 	writeTempJSON(t, cxHome, "config.toml", "approval_policy = \"never\"\nsandbox_mode = \"danger-full-access\"\n")
 	if err := os.MkdirAll(filepath.Join(cxHome, "rules"), 0o755); err != nil {
@@ -222,7 +223,7 @@ func TestCodexPolicyAndStarlarkRules(t *testing.T) {
 
 func TestOpencodePolicyAndRules(t *testing.T) {
 	dir := t.TempDir()
-	writeTempJSON(t, dir, "settings.json", `{}`)
+	t.Setenv(assets.SettingsEnv, writeTempJSON(t, dir, "settings.json", `{}`))
 	ocDir := t.TempDir()
 	writeTempJSON(t, ocDir, "opencode.jsonc", "// user opencode config\n{\"permissions\":[{\"action\":\"bash\",\"resource\":\"sudo *\",\"effect\":\"deny\"},{\"action\":\"edit\",\"resource\":\"/etc/hosts\",\"effect\":\"ask\"}]}\n")
 	s := New(Options{

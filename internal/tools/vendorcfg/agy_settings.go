@@ -278,8 +278,7 @@ func applyAgyMergeFields(doc, mapped map[string]any) {
 }
 
 func mapAgyUIOptions(src, out map[string]any) {
-	env := stringMap(src["env"])
-	if str(src, "tui") == "fullscreen" || env["CLAUDE_CODE_NO_FLICKER"] == "1" {
+	if str(src, "tui") == "fullscreen" {
 		out["altScreenMode"] = "always"
 	}
 	if scheme := mapAgyColorScheme(str(src, "theme")); scheme != "" {
@@ -294,7 +293,7 @@ func mapAgyUIOptions(src, out map[string]any) {
 	if boolTrue(src["inputNeededNotifEnabled"]) || boolTrue(src["agentPushNotifEnabled"]) {
 		out["notifications"] = true
 	}
-	if env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] == "1" {
+	if stringMap(src["env"])["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] == "1" {
 		out["title"] = agyScriptConfig{Enabled: false}
 	}
 }

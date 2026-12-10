@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -113,7 +114,11 @@ func (s *source) Scan(_ context.Context, in event.HookInput) (event.PermissionDe
 	if early, ok := s.explicitMode(); ok && early == event.ScanGateOff {
 		return event.PermissionDecision{Schema: event.PermissionSchema, Gate: OffGate}, nil
 	}
-	lists, err := Load(filepath.Join(s.configDir, "settings.json"))
+	raw, err := assets.EffectiveSettings(s.configDir)
+	if err != nil {
+		return event.PermissionDecision{}, fmt.Errorf("read permissions: %w", err)
+	}
+	lists, err := Load(raw)
 	if err != nil {
 		return event.PermissionDecision{}, err
 	}

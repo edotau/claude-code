@@ -49,7 +49,7 @@ func runIndexScan(_ context.Context, args []string, streams verb.IO) int {
 	return runGenerated(generatedDocs{
 		verb: "index scan", label: "scan index", dir: filepath.Join("docs", "reference"),
 		render: func() ([]templates.File, error) {
-			file, err := templates.ScanIndex(filepath.Join(paths.ConfigDir(), "settings.json"))
+			file, err := templates.ScanIndex(paths.ConfigDir())
 			return []templates.File{file}, err
 		},
 	}, args, streams)

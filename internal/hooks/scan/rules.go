@@ -3,9 +3,7 @@ package scan
 import (
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -57,18 +55,11 @@ func (p AntigravityPolicy) IsTurbo() bool {
 	return p.CLIToolPermission == "always-proceed"
 }
 
-// Load reads the lists from one settings.json; a missing file is an empty policy and a broken one is an error.
-func Load(path string) (Lists, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return Lists{}, nil
-	}
-	if err != nil {
-		return Lists{}, fmt.Errorf("read permissions: %w", err)
-	}
+// Load parses the permission lists from settings JSON; a broken document is an error.
+func Load(raw []byte) (Lists, error) {
 	var doc settingsDoc
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return Lists{}, fmt.Errorf("parse %s: %w", path, err)
+		return Lists{}, fmt.Errorf("parse settings: %w", err)
 	}
 	out := Lists{
 		DefaultMode: strings.TrimSpace(doc.Permissions.DefaultMode),
