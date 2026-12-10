@@ -217,3 +217,7 @@ Rules for calling Open-Jev (`/v1/systemone`) through `internal/platform/jev`.
   circuit-breaker cooldown (failing open in `<1 ms` when Mac Studio is unreachable).
 - Wire `jev.Client` and registries through explicit constructors; never read ambient environment variables to enable or
   redirect Jev.
+- Machine-local hook and review opt-in lives in `state/providers/jev.json`, managed by
+  `claude-code gateway jev [on|off|status]` (default modules `remember,spawn,review`; `guide` stays on deterministic
+  lexical/path recall). Every opted-in client attaches a live skip check against `state/providers/training.json` so
+  active local training pauses calls immediately without dialing loopback.

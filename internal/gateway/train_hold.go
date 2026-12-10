@@ -9,9 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/verb"
@@ -212,4 +214,118 @@ func runWrappedTraining(ctx context.Context, holdPath, label string, argv []stri
 		return exitErr.ExitCode()
 	}
 	return verb.FailRuntime(streams, "gateway training", err)
+}
+
+type jevStatusDoc struct {
+	Schema     int                `json:"schema"`
+	Configured bool               `json:"configured"`
+	Enabled    bool               `json:"enabled"`
+	Active     bool               `json:"active"`
+	Reason     string             `json:"reason,omitempty"`
+	Endpoint   string             `json:"endpoint,omitempty"`
+	Modules    []string           `json:"modules,omitempty"`
+	Hold       *proc.TrainingHold `json:"hold,omitempty"`
+	Path       string             `json:"path"`
+}
+
+func runGatewayJev(_ context.Context, args []string, streams verb.IO) int {
+	var modulesCSV, endpoint, format string
+	fs := flag.NewFlagSet("gateway jev", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&modulesCSV, "modules", "", "comma-separated modules (remember,spawn,review,guide)")
+	fs.StringVar(&endpoint, "endpoint", "", "loopback /v1/systemone endpoint override")
+	fs.StringVar(&format, "format", "text", "output format (text|json)")
+	usage := verb.SubUsage(fs, "[on|off|status]")
+	pos, code := verb.ParseFlags(fs, args, streams, usage)
+	if code != -1 {
+		return code
+	}
+	action, err := parseJevAction(pos, format, endpoint)
+	if err != nil {
+		fmt.Fprintf(streams.Err, "claude-code gateway jev: %v\n", err)
+		verb.PaintUsage(streams.Err, usage)
+		return verb.ExitUsage
+	}
+	stateDir := paths.StateDir()
+	if action == "on" || action == "off" {
+		if err := applyJevOptIn(stateDir, action == "on", endpoint, modulesCSV); err != nil {
+			return verb.FailRuntime(streams, "gateway jev", err)
+		}
+	}
+	return renderJevStatus(stateDir, format, streams)
+}
+
+func parseJevAction(pos []string, format, endpoint string) (string, error) {
+	if format != "text" && format != "json" {
+		return "", fmt.Errorf("unsupported --format %q (use text or json)", format)
+	}
+	if len(pos) > 1 {
+		return "", errors.New("expected at most one action: on, off, or status")
+	}
+	action := "status"
+	if len(pos) == 1 {
+		action = strings.ToLower(strings.TrimSpace(pos[0]))
+	}
+	if !slices.Contains([]string{"on", "off", "status"}, action) {
+		return "", fmt.Errorf("unknown action %q (use on, off, or status)", action)
+	}
+	if strings.TrimSpace(endpoint) != "" {
+		if _, err := jev.NewClient(endpoint, 0); err != nil {
+			return "", err
+		}
+	}
+	return action, nil
+}
+
+func applyJevOptIn(stateDir string, enabled bool, endpoint, modulesCSV string) error {
+	prior, hasPrior := proc.ReadJevOptIn(stateDir)
+	ep := strings.TrimSpace(endpoint)
+	if ep == "" && hasPrior {
+		ep = prior.Endpoint
+	}
+	var modules []string
+	if strings.TrimSpace(modulesCSV) != "" {
+		modules = verb.SplitCSV(modulesCSV)
+	} else if hasPrior && len(prior.Modules) > 0 {
+		modules = prior.Modules
+	}
+	_, err := proc.WriteJevOptIn(stateDir, enabled, ep, modules)
+	return err
+}
+
+func renderJevStatus(stateDir, format string, streams verb.IO) int {
+	opt, configured := proc.ReadJevOptIn(stateDir)
+	hold, held := proc.ActiveTrainingHold(proc.TrainingHoldPath(stateDir))
+	doc := jevStatusDoc{
+		Schema:     1,
+		Configured: configured,
+		Enabled:    opt.Enabled,
+		Active:     opt.Enabled && !held,
+		Endpoint:   opt.Endpoint,
+		Modules:    opt.Modules,
+		Path:       proc.JevOptInPath(stateDir),
+	}
+	if held {
+		doc.Hold = &hold
+	}
+	switch {
+	case !opt.Enabled:
+		doc.Reason = "disabled"
+	case held:
+		doc.Reason = "paused for active training (" + hold.Summary() + ")"
+	}
+	if format == "json" {
+		return verb.WriteJSONExit(streams, doc)
+	}
+	if !doc.Enabled {
+		fmt.Fprintf(streams.Out, "jev opt-in: disabled (%s)\n", doc.Path)
+		return verb.ExitOK
+	}
+	mods := strings.Join(doc.Modules, ",")
+	if doc.Reason != "" {
+		fmt.Fprintf(streams.Out, "jev opt-in: enabled (modules: %s; %s)\n", mods, doc.Reason)
+		return verb.ExitOK
+	}
+	fmt.Fprintf(streams.Out, "jev opt-in: active (modules: %s)\n", mods)
+	return verb.ExitOK
 }

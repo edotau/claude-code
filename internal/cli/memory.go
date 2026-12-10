@@ -81,9 +81,15 @@ func openBank(ctx context.Context, bankFlag, dbFlag string) (*bank.Store, error)
 	if err != nil {
 		return nil, err
 	}
-	if _, active := proc.ActiveTrainingHold(proc.TrainingHoldPath(paths.StateDir())); !active {
+	holdPath := proc.TrainingHoldPath(paths.StateDir())
+	if _, active := proc.ActiveTrainingHold(holdPath); !active {
 		if jc, jErr := jev.NewClient("", 1200*time.Millisecond); jErr == nil {
-			store.SetJev(jc)
+			store.SetJev(jc.WithSkip(func() error {
+				if hold, held := proc.ActiveTrainingHold(holdPath); held {
+					return fmt.Errorf("jev: paused for active training (%s)", hold.Summary())
+				}
+				return nil
+			}))
 		}
 	}
 	return store, nil

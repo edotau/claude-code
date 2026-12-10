@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -81,5 +82,52 @@ func TestPlanOrWidenReroutesMagnitudeToCloudDuringTraining(t *testing.T) {
 	}
 	if !hasTrainingSkip(plan.Skipped) {
 		t.Fatalf("skipped = %+v, want gate=training trace", plan.Skipped)
+	}
+}
+
+func runJevCLI(args ...string) (int, string, string) {
+	var out, errBuf bytes.Buffer
+	code := runGatewayJev(context.Background(), args, verb.IO{
+		In:  strings.NewReader(""),
+		Out: &out,
+		Err: &errBuf,
+	})
+	return code, out.String(), errBuf.String()
+}
+
+func TestGatewayJevCLIAndTrainingPause(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+
+	code, out, errOut := runJevCLI("--format", "json")
+	var doc jevStatusDoc
+	if code != verb.ExitOK || json.Unmarshal([]byte(out), &doc) != nil || doc.Enabled {
+		t.Fatalf("status(empty) = (%d, %q, %q)", code, out, errOut)
+	}
+
+	code, out, errOut = runJevCLI("on", "--format", "json")
+	if code != verb.ExitOK || json.Unmarshal([]byte(out), &doc) != nil || !doc.Enabled || !doc.Active {
+		t.Fatalf("on = (%d, %q, %q)", code, out, errOut)
+	}
+	if want := []string{"remember", "review", "spawn"}; !slices.Equal(doc.Modules, want) {
+		t.Fatalf("modules = %v, want %v", doc.Modules, want)
+	}
+
+	holdPath := proc.TrainingHoldPath(paths.StateDir())
+	if _, err := proc.AcquireTrainingHold(holdPath, os.Getpid(), "27b"); err != nil {
+		t.Fatalf("AcquireTrainingHold: %v", err)
+	}
+	code, out, errOut = runJevCLI("status", "--format", "json")
+	doc = jevStatusDoc{}
+	if code != verb.ExitOK || json.Unmarshal([]byte(out), &doc) != nil || !doc.Enabled || doc.Active || !strings.Contains(doc.Reason, "paused for active training") {
+		t.Fatalf("status(held) = (%d, %q, %q)", code, out, errOut)
+	}
+	if _, err := proc.ReleaseTrainingHold(holdPath, os.Getpid()); err != nil {
+		t.Fatalf("ReleaseTrainingHold: %v", err)
+	}
+
+	code, out, errOut = runJevCLI("off", "--format", "json")
+	doc = jevStatusDoc{}
+	if code != verb.ExitOK || json.Unmarshal([]byte(out), &doc) != nil || doc.Enabled || doc.Active {
+		t.Fatalf("off = (%d, %q, %q)", code, out, errOut)
 	}
 }

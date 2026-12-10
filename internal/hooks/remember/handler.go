@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/redact"
 )
 
@@ -28,6 +29,7 @@ const (
 	defaultLimit           = 5
 	defaultMeditateEvery   = 24 * time.Hour
 	defaultMeditateTimeout = 3 * time.Second
+	rememberJevTimeout     = 1000 * time.Millisecond
 	subagentBytes          = 1024
 	subagentLimit          = 3
 )
@@ -56,11 +58,32 @@ type handler struct {
 
 // New returns the remember hook module with defaults filled in.
 func New(opts Options) event.HookHandler {
+	explicitDir := strings.TrimSpace(opts.StateDir)
 	o := withDefaults(opts)
+	if o.Jev == nil && explicitDir != "" {
+		o.Jev = openRememberJev(explicitDir)
+	}
 	if o.Scrubber == nil {
 		o.Scrubber = redact.NewScrubber()
 	}
 	return &handler{opts: o}
+}
+
+func openRememberJev(stateDir string) *jev.Client {
+	opt, ok := proc.ReadJevOptIn(stateDir)
+	if !ok || !opt.HasModule(moduleName) {
+		return nil
+	}
+	client, err := jev.NewClient(opt.Endpoint, rememberJevTimeout)
+	if err != nil {
+		return nil
+	}
+	return client.WithSkip(func() error {
+		if _, active, reason := proc.JevGuard(stateDir, moduleName); !active {
+			return errors.New("jev: " + reason)
+		}
+		return nil
+	})
 }
 
 // withDefaults fills zero option fields.

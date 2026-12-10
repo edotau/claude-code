@@ -299,6 +299,9 @@ func execReviewLoopWith(
 		cfg.StaticFindings = collectStaticReviewFindings(ctx, repo, files, gb, cfg.OnEvent)
 	}
 	cfg.Repo, cfg.StateDir, cfg.Querier = repo, paths.StateDir(), gb
+	if cfg.Jev == nil {
+		cfg.Jev = review.OpenOptInJev(cfg.StateDir)
+	}
 	if cfg.NoLLM {
 		return review.Run(ctx, cfg)
 	}
@@ -592,7 +595,7 @@ func runReviewTriageBuiltin(ctx context.Context, in review.TriageIn, gb GraphBac
 	if maxF == 0 {
 		maxF = review.DefaultMaxFindings
 	}
-	triaged := verb.NonNilSlice(review.Triage(in.Findings, bar, maxF))
+	triaged := verb.NonNilSlice(review.TriageAndVerify(ctx, review.OpenOptInJev(paths.StateDir()), in.Findings, bar, maxF))
 	verdict, open := review.VerdictFromFindings(triaged, bar)
 	repo, _ := resolveRepoOrErr(in.Repo)
 	split := review.SplitFindingsWithOverlap(ctx, review.OverlapInput{

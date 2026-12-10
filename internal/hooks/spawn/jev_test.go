@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -15,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/hooks/spawn"
 	"github.com/edotau/claude-code/internal/platform/jev"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 func newJevHandler(t *testing.T, fn http.HandlerFunc) event.HookHandler {
@@ -215,5 +218,46 @@ func TestSpawnHandbackVerifySkipsStopEvent(t *testing.T) {
 	})
 	if err != nil || dec.Action != event.ActionAllow || called {
 		t.Fatalf("Stop = (%+v, %v, called=%v), want silent allow without calling Jev", dec, err, called)
+	}
+}
+
+func TestSpawnOptInFromStateDirPausesDuringTraining(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		writeJevNoulResponse(t, w, map[string]float64{
+			"claims_done":             0.95,
+			"evidence_supports_claim": 0.1,
+			"requirements_covered":    0.1,
+		})
+	}))
+	defer srv.Close()
+
+	stateDir := t.TempDir()
+	if _, err := proc.WriteJevOptIn(stateDir, true, srv.URL+"/v1/systemone", nil); err != nil {
+		t.Fatalf("WriteJevOptIn: %v", err)
+	}
+	holdPath := proc.TrainingHoldPath(stateDir)
+	if _, err := proc.AcquireTrainingHold(holdPath, os.Getpid(), "v11"); err != nil {
+		t.Fatalf("AcquireTrainingHold: %v", err)
+	}
+	h := spawn.New(spawn.Options{Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), StateDir: stateDir})
+	in := event.HookInput{
+		Event:                event.SubagentStop,
+		Prompt:               "Implement feature X.",
+		LastAssistantMessage: "Done.\nUNFIXED: none",
+	}
+	if _, err := h.Handle(context.Background(), in); err != nil {
+		t.Fatalf("Handle(held): %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("hits during training hold = %d, want 0", hits.Load())
+	}
+	if _, err := proc.ReleaseTrainingHold(holdPath, os.Getpid()); err != nil {
+		t.Fatalf("ReleaseTrainingHold: %v", err)
+	}
+	dec, err := h.Handle(context.Background(), in)
+	if err != nil || hits.Load() == 0 || dec.Action != event.ActionContext {
+		t.Fatalf("Handle(live) = (%+v, %v, hits=%d), want Jev advisory", dec, err, hits.Load())
 	}
 }

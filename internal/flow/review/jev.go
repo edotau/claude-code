@@ -2,24 +2,90 @@ package review
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/edotau/claude-code/internal/assets"
+	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/parallel"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 const (
 	reviewVerifyContract = "review_verify"
+	reviewJevTimeout     = 1500 * time.Millisecond
 	defaultRiskFlagMin   = 0.45
 	defaultDedupeMin     = 0.75
 	verifyWorkers        = 4
 	maxDedupePairs       = 15
 )
+
+// OpenOptInJev returns a training-guarded loopback Jev client when "review" is opted in under stateDir.
+func OpenOptInJev(stateDir string) *jev.Client {
+	opt, ok := proc.ReadJevOptIn(stateDir)
+	if !ok || !opt.HasModule("review") {
+		return nil
+	}
+	client, err := jev.NewClient(opt.Endpoint, reviewJevTimeout)
+	if err != nil {
+		return nil
+	}
+	return client.WithSkip(func() error {
+		if _, active, reason := proc.JevGuard(stateDir, "review"); !active {
+			return errors.New("jev: " + reason)
+		}
+		return nil
+	})
+}
+
+// TriageAndVerify runs semantic deduplication and advisory factual verification via Jev when client is non-nil.
+func TriageAndVerify(
+	ctx context.Context, client *jev.Client, findings []subagents.Finding, bar status.Severity, maxFindings int,
+) []subagents.Finding {
+	if client == nil {
+		return Triage(findings, bar, maxFindings)
+	}
+	deduped := DedupeSemantic(ctx, client, findings)
+	triaged := Triage(deduped, bar, maxFindings)
+	snippets := snippetsFromCitations(triaged)
+	if len(snippets) == 0 {
+		return triaged
+	}
+	verified := VerifyFindings(ctx, client, snippets, triaged)
+	for i := 0; i < len(triaged) && i < len(verified); i++ {
+		vf := verified[i]
+		if vf.LowConfidence && strings.TrimSpace(triaged[i].Reason) == "" {
+			triaged[i].Reason = fmt.Sprintf(
+				"jev advisory: low factual confidence (risk=%.2f, match=%.2f)",
+				vf.Risk, vf.CodeMatches,
+			)
+		}
+	}
+	return triaged
+}
+
+func snippetsFromCitations(findings []subagents.Finding) map[string]string {
+	snippets := map[string]string{}
+	for _, f := range findings {
+		text := strings.TrimSpace(f.CiteText)
+		if text == "" {
+			continue
+		}
+		if f.ID != "" {
+			snippets[string(f.ID)] = text
+		} else if f.File != "" {
+			snippets[f.File] = text
+		}
+	}
+	return snippets
+}
 
 // VerifiedFinding pairs a finding with System One factual-grounding and guard checks.
 type VerifiedFinding struct {

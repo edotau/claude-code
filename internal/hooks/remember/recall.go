@@ -85,7 +85,7 @@ func (h *handler) onSubagent(ctx context.Context, in event.HookInput) (event.Hoo
 	if len(words) > 0 {
 		hits = selectPromptHits(hits, words)
 	}
-	res.Hits = h.unseen(in.SessionID, hits)
+	res.Hits = filterPromptHits(ctx, h.opts.Jev, in.Prompt, in.CWD, h.unseen(in.SessionID, hits))
 	return h.offer(in.SessionID, "memory-recall", res, subagentBytes)
 }
 

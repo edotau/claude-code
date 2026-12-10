@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -320,5 +322,48 @@ func TestPermuteChoiceWireOrder(t *testing.T) {
 	bRaw, _ := json.Marshal(PermuteChoice(Choice("pick", rawCrit)).Criteria)
 	if string(bRaw) != `{"second":2,"first":1}` {
 		t.Fatalf("RawMessage permute = %s", bRaw)
+	}
+}
+
+func TestClientWithSkipBypassesNetwork(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/health" {
+			_, _ = w.Write([]byte(`{"status":"ready","model":"jev-test"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"model":"jev-test","answers":{"ok":{"type":"noul","noul":0.9}}}`))
+	}))
+	defer srv.Close()
+
+	base, err := NewClient(srv.URL+"/v1/systemone", time.Second)
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	req := Request{
+		State:     map[string]any{"x": 1},
+		Questions: map[string]Question{"ok": Noul("is ok?", nil)},
+	}
+	skipped := base.WithSkip(func() error { return errors.New("paused for training") })
+	if _, err := skipped.Ask(context.Background(), req); err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Fatalf("skipped.Ask = %v, want paused error", err)
+	}
+	if _, err := skipped.Health(context.Background()); err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Fatalf("skipped.Health = %v, want paused error", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("skipped client dialed network %d times, want 0", hits.Load())
+	}
+	if _, err := base.Ask(context.Background(), req); err != nil {
+		t.Fatalf("base.Ask after WithSkip: %v", err)
+	}
+	active := base.WithSkip(func() error { return nil })
+	if _, err := active.Health(context.Background()); err != nil {
+		t.Fatalf("active.Health: %v", err)
+	}
+	if hits.Load() != 2 {
+		t.Fatalf("hits = %d, want 2", hits.Load())
 	}
 }

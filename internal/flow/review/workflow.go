@@ -184,7 +184,7 @@ func buildRoundPrompts(cfg Config, ledger Ledger, ordinal, n int, shards []strin
 }
 
 func runJudgeRoundStep(ctx context.Context, st RunState) (RunState, error) {
-	st.Current.Findings = Triage(st.Current.Findings, "", st.Config.MaxFindings)
+	st.Current.Findings = TriageAndVerify(ctx, st.Config.Jev, st.Current.Findings, "", st.Config.MaxFindings)
 	st.Current.Verdict = judge(st.Current, st.Config.Bar)
 	if st.Current.Verdict == status.ReviewShip && priorOpen(st.Ledger) {
 		st.Current.Verdict = status.ReviewFixRequired

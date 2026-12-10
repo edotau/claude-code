@@ -3,17 +3,24 @@ package spawn
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/jev"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
+
+const spawnJevTimeout = 1200 * time.Millisecond
 
 // Options keeps recall optional so the hook does not open a memory store on its own.
 type Options struct {
-	Logger *slog.Logger
-	Recall func(context.Context, event.HookInput) (string, error)
-	Jev    *jev.Client // optional loopback Open-Jev client for SubagentStop handback verification; nil disables
+	Logger   *slog.Logger
+	StateDir string // optional state root for machine-local jev.json opt-in
+	Recall   func(context.Context, event.HookInput) (string, error)
+	Jev      *jev.Client // optional loopback Open-Jev client for SubagentStop handback verification; nil disables
 }
 
 type handler struct {
@@ -28,7 +35,28 @@ func New(opts Options) event.HookHandler {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &handler{logger: logger, recall: opts.Recall, jev: opts.Jev}
+	jc := opts.Jev
+	if jc == nil && strings.TrimSpace(opts.StateDir) != "" {
+		jc = openSpawnJev(strings.TrimSpace(opts.StateDir))
+	}
+	return &handler{logger: logger, recall: opts.Recall, jev: jc}
+}
+
+func openSpawnJev(stateDir string) *jev.Client {
+	opt, ok := proc.ReadJevOptIn(stateDir)
+	if !ok || !opt.HasModule("spawn") {
+		return nil
+	}
+	client, err := jev.NewClient(opt.Endpoint, spawnJevTimeout)
+	if err != nil {
+		return nil
+	}
+	return client.WithSkip(func() error {
+		if _, active, reason := proc.JevGuard(stateDir, "spawn"); !active {
+			return errors.New("jev: " + reason)
+		}
+		return nil
+	})
 }
 
 func (h *handler) Name() string { return "spawn" }

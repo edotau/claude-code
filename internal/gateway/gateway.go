@@ -59,7 +59,7 @@ func NewGatewayVerb(proxy ProxyController) verb.Verb {
 var gatewayValueFlags = []string{
 	"provider", "profile", "account", "auth", "model", "runner", "tier", "effort",
 	"pool", "fallback", "task", "format", "addr", "vault", "agent", "client-token",
-	"pid", "label",
+	"pid", "label", "modules", "endpoint",
 }
 
 func runGateway(ctx context.Context, proxy ProxyController, args []string, streams verb.IO) int {
@@ -74,6 +74,7 @@ func gatewaySpec(proxy ProxyController) verb.Spec {
 		Commands: []verb.Command{
 			{Name: "proxy", Group: "PROXY", Summary: "serve, stop, restart or report the loopback model proxy", Run: func(ctx context.Context, a []string, s verb.IO) int { return runGatewayProxy(ctx, proxy, a, s) }},
 			{Name: "training", Group: "PROXY", Summary: "hold, release, wrap or inspect local training reroute", Run: runGatewayTraining},
+			{Name: "jev", Group: "PROXY", Summary: "enable, disable or inspect machine-local System One opt-in", Run: runGatewayJev},
 			{Name: "models", Group: "ROUTES", Summary: "list each login's served models, one row per provider, profile and model", Run: runGatewayModels},
 			{Name: "resolve", Group: "ROUTES", Args: "<agent>", Summary: "resolve an explainable route plan for an agent", Run: runGatewayResolve},
 		},

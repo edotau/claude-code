@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -16,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/platform/jev"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/redact"
 )
 
@@ -356,4 +358,51 @@ func TestCaptureWithJevFailOpenAndRegexPrecedence(t *testing.T) {
 			t.Fatalf("SystemMessage = %q, want captured 1 tagged learnings", dec.SystemMessage)
 		}
 	})
+}
+
+func TestRememberOptInFromStateDirPausesDuringTraining(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		writeJevAnswers(t, w, map[string]jev.Answer{
+			"lasting_fact": {Type: "noul", Noul: 0.9},
+			"kind":         {Type: "choice", Choice: "decision", Probabilities: map[string]float64{"decision": 0.9}},
+		})
+	}))
+	defer srv.Close()
+
+	stateDir := t.TempDir()
+	if _, err := proc.WriteJevOptIn(stateDir, true, srv.URL+"/v1/systemone", nil); err != nil {
+		t.Fatalf("WriteJevOptIn: %v", err)
+	}
+	holdPath := proc.TrainingHoldPath(stateDir)
+	if _, err := proc.AcquireTrainingHold(holdPath, os.Getpid(), "v11"); err != nil {
+		t.Fatalf("AcquireTrainingHold: %v", err)
+	}
+	h := New(Options{MemoryDir: filepath.Join(t.TempDir(), "mem"), StateDir: stateDir})
+	_, err := h.Handle(context.Background(), event.HookInput{
+		Event:                event.PreCompact,
+		SessionID:            "s-opt-held",
+		LastAssistantMessage: "We decided to keep SQLite WAL enabled for concurrent readers.",
+	})
+	if err != nil {
+		t.Fatalf("Handle(held): %v", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("hits during training hold = %d, want 0", hits.Load())
+	}
+	if _, err := proc.ReleaseTrainingHold(holdPath, os.Getpid()); err != nil {
+		t.Fatalf("ReleaseTrainingHold: %v", err)
+	}
+	_, err = h.Handle(context.Background(), event.HookInput{
+		Event:                event.PreCompact,
+		SessionID:            "s-opt-live",
+		LastAssistantMessage: "We decided to keep SQLite WAL enabled for concurrent readers.",
+	})
+	if err != nil {
+		t.Fatalf("Handle(live): %v", err)
+	}
+	if hits.Load() == 0 {
+		t.Fatal("expected opted-in remember hook to call Jev after training hold release")
+	}
 }

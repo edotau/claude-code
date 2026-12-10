@@ -26,6 +26,17 @@ type Client struct {
 	path       string
 	healthPath string
 	timeout    time.Duration
+	skip       func() error
+}
+
+// WithSkip returns a shallow copy that short-circuits Ask and Health when fn returns a non-nil error.
+func (c *Client) WithSkip(fn func() error) *Client {
+	if c == nil {
+		return nil
+	}
+	copyClient := *c
+	copyClient.skip = fn
+	return &copyClient
 }
 
 // NewClient constructs a loopback-only System One HTTP/1.1 client.
@@ -62,6 +73,11 @@ func (c *Client) Ask(ctx context.Context, req Request) (Response, error) {
 	if c == nil || c.hostPort == "" {
 		return Response{}, errors.New("jev: nil client")
 	}
+	if c.skip != nil {
+		if err := c.skip(); err != nil {
+			return Response{}, err
+		}
+	}
 	if len(req.Questions) == 0 {
 		return Response{}, errors.New("jev: request requires at least one question")
 	}
@@ -87,6 +103,11 @@ func (c *Client) Ask(ctx context.Context, req Request) (Response, error) {
 func (c *Client) Health(ctx context.Context) (HealthInfo, error) {
 	if c == nil || c.hostPort == "" {
 		return HealthInfo{}, errors.New("jev: nil client")
+	}
+	if c.skip != nil {
+		if err := c.skip(); err != nil {
+			return HealthInfo{}, err
+		}
 	}
 	body, err := c.doJSON(ctx, "GET", c.healthPath, nil)
 	if err != nil {

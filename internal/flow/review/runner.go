@@ -22,6 +22,7 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/gitx"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
 	"github.com/edotau/claude-code/internal/flow/workflow"
+	"github.com/edotau/claude-code/internal/platform/jev"
 )
 
 // Config reviews committed Base..Head; zero Rounds and Bar mean one round and MEDIUM respectively.
@@ -45,6 +46,7 @@ type Config struct {
 	StateDir        string
 	Querier         graph.Querier
 	Exec            ReviewerExec
+	Jev             *jev.Client
 }
 
 // ReviewerExec must support concurrent calls, obey cancellation, and use only a fresh read-only requested family.
