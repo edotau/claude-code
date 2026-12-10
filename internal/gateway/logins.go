@@ -90,7 +90,7 @@ func profileLoginProblem(
 	return ""
 }
 
-// noStoredCredential reports a key or PAT login with no value in the vault or environment; other kinds sign in elsewhere.
+// noStoredCredential reports a key or PAT login with no value in the vault or environment; other kinds are not probed.
 func noStoredCredential(
 	ctx context.Context, acq *auth.Acquirer, spec registry.ProviderSpec, prof registry.ProfileSpec,
 ) bool {
@@ -104,7 +104,7 @@ func noStoredCredential(
 	return errors.Is(err, auth.ErrNoCredential)
 }
 
-// markUnconfigured sets key and PAT logins with no stored value to unconfigured, in memory only, so a plan leaves them out.
+// markUnconfigured sets key and PAT logins with no stored value to unconfigured, in memory, so a plan leaves them out.
 func markUnconfigured(
 	ctx context.Context, vaultPath string, reg *registry.Registry, logins map[route.LoginID]reach.LoginState,
 ) {
