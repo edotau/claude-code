@@ -17,9 +17,10 @@ import (
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
-// settingsSnapshot freezes this launch's settings: the embedded template after launchConditions, with a caller's own
-// --settings merged on top, written once to state/settings/<sha12>.json. Equal content shares one file, nothing edits
-// it, and the returned args no longer carry the caller's --settings. A dry run computes the path without writing.
+// settingsSnapshot freezes this launch's settings: the embedded template after launchConditions, with the machine
+// fragment and a caller's own --settings merged on top, written once to state/settings/<sha12>.json. Equal content
+// shares one file, nothing edits it, and the returned args no longer carry the caller's --settings. A dry run computes
+// the path without writing.
 func settingsSnapshot(args []string, dryRun bool) (string, []string, error) {
 	var doc map[string]any
 	if err := json.Unmarshal(assets.SettingsTemplate(), &doc); err != nil {
@@ -28,6 +29,9 @@ func settingsSnapshot(args []string, dryRun bool) (string, []string, error) {
 	launchConditions(doc)
 	raw, err := json.Marshal(doc)
 	if err != nil {
+		return "", nil, err
+	}
+	if raw, err = mergeMachineFragment(raw); err != nil {
 		return "", nil, err
 	}
 	caller, rest, err := takeSettingsFlag(args)
@@ -52,6 +56,25 @@ func settingsSnapshot(args []string, dryRun bool) (string, []string, error) {
 		return "", nil, err
 	}
 	return path, rest, nil
+}
+
+// machineFragment is this machine's settings that belong in every snapshot but never in the public repo, such as
+// autoMode.environment naming internal hosts; it lives in state, beside the snapshots.
+func machineFragment() string { return filepath.Join(paths.StateDir(), "settings", "auto-mode.json") }
+
+// mergeMachineFragment layers machineFragment over the template; a missing file adds nothing.
+func mergeMachineFragment(raw []byte) ([]byte, error) {
+	frag, err := os.ReadFile(machineFragment())
+	if errors.Is(err, os.ErrNotExist) {
+		return raw, nil
+	} else if err != nil {
+		return nil, err
+	}
+	out, err := assets.MergeSettings(raw, frag)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", machineFragment(), err)
+	}
+	return out, nil
 }
 
 // launchConditions adjusts the template for this launch; a per-launch rule goes here as Go, not in template.json.

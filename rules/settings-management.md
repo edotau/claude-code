@@ -47,12 +47,15 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
 ## Launch snapshot (`internal/gateway/snapshot.go`)
 
 - **Two files, no key in both:** `internal/assets/settings/template.json` holds every frozen setting;
-  `<config dir>/settings.json` holds only what the template does not set (`statusLine`, `hooks`, `autoMode` and the
-  user keys in `internal/assets/settings/user.json`) and stays live.
+  `<config dir>/settings.json` holds only what the template does not set (`statusLine`, `hooks` and the user keys in
+  `internal/assets/settings/user.json`) and stays live.
   `claude-code doctor` warns on a repeated key.
 - **Every Claude launch** (the `bin/claude` shim, VS Code's `claudeProcessWrapper`) writes the template, after
   `launchConditions` and a caller's own `--settings`, to `state/settings/<sha12>.json` and passes it as `--settings`,
   which Claude Code layers above the user file. `HARNESS_SETTINGS` names it for the session's hooks and commands.
+- **Machine fragment (owner, 2026-12-10):** `state/settings/auto-mode.json` holds settings that name this machine's
+  network and must never reach the public repo (`autoMode.environment`); every snapshot merges it over the template
+  (`--settings` is a source `autoMode` is read from; project files are not).
 - **User keys (owner, 2026-12-10):** the keys in `settings/user.json` (UI, notification and plan-mode preferences)
   always show in the user file: every launch adds a missing one with its default and never overwrites a set value
   (`syncUserSettings`), and `install` seeds them.
