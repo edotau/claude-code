@@ -26,7 +26,8 @@ const (
 	reviewVerifyContract = "review_verify"
 	reviewJevTimeout     = 1500 * time.Millisecond
 	defaultRiskFlagMin   = 0.45
-	defaultStyleBugMax   = 0.30
+	defaultBugMin        = 0.30
+	defaultStyleMatchMin = 0.50
 	defaultDedupeMin     = 0.75
 	verifyWorkers        = 4
 	maxDedupePairs       = 15
@@ -79,18 +80,19 @@ func TriageAndVerifyInRepo(
 	if !anyWindow {
 		return triaged
 	}
-	bugMin := defaultStyleBugMax
+	bugMin, matchMin := defaultBugMin, defaultStyleMatchMin
 	if contract, err := loadReviewVerify(); err == nil {
-		bugMin = contract.Threshold("bug_min", defaultStyleBugMax)
+		bugMin = contract.Threshold("bug_min", defaultBugMin)
+		matchMin = contract.Threshold("style_match_min", defaultStyleMatchMin)
 	}
 	verified := verifyWithWindows(ctx, client, triaged, windows)
 	for i := 0; i < len(triaged) && i < len(verified); i++ {
-		applyVerifyAdvisory(&triaged[i], verified[i], bugMin)
+		applyVerifyAdvisory(&triaged[i], verified[i], bugMin, matchMin)
 	}
 	return triaged
 }
 
-func applyVerifyAdvisory(target *subagents.Finding, vf VerifiedFinding, bugMin float64) {
+func applyVerifyAdvisory(target *subagents.Finding, vf VerifiedFinding, bugMin, matchMin float64) {
 	if strings.TrimSpace(target.Reason) != "" {
 		return
 	}
@@ -101,7 +103,7 @@ func applyVerifyAdvisory(target *subagents.Finding, vf VerifiedFinding, bugMin f
 		)
 		return
 	}
-	if vf.hasBugScore && vf.CodeMatches >= 0.5 && vf.CorrectnessBug < bugMin {
+	if vf.hasBugScore && vf.CodeMatches >= matchMin && vf.CorrectnessBug < bugMin {
 		target.Reason = fmt.Sprintf(
 			"jev advisory: likely style/refactor preference rather than correctness bug (bug=%.2f, match=%.2f)",
 			vf.CorrectnessBug, vf.CodeMatches,
