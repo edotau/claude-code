@@ -23,7 +23,7 @@ import (
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-const gatewayDiscoverLine = "claude-code gateway models --discover [--provider P] [--profile P] [--format text|json]"
+const gatewayDiscoverLine = "claude-code gateway models --discover [--provider P] [--profile P] [--group serving|gateway|all] [--format text|json]"
 
 // discoverMaxTokens keeps each probe cheap; 16 is the smallest limit every wire accepts.
 const discoverMaxTokens = 16
@@ -35,6 +35,7 @@ type discoverCaller struct {
 	up    *upstream.Caller
 	lists map[route.LoginID][]reach.ServedModel
 	wires map[route.ModelID]route.Wire // each model's wire, from the first listing that names it
+	gw    *gatewayGroup                // set when the run covers the gateway group
 }
 
 func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int {
@@ -42,15 +43,20 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 	fs.SetOutput(io.Discard)
 	provider := fs.String("provider", string(route.ProviderDatabricks), "provider to discover")
 	profile := fs.String("profile", "", "only this profile")
+	group := fs.String("group", discoverServing, "endpoint group to discover (serving|gateway|all)")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayDiscoverLine))
 	if code != -1 {
 		return code
 	}
+	if err := checkDiscoverGroup(*group); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code gateway discover: %v\n", err)
+		return verb.ExitUsage
+	}
 	if code := verb.CheckTextJSON(streams, "gateway discover", pos, *format); code != -1 {
 		return code
 	}
-	rows, err := discoverRows(ctx, route.ProviderID(*provider), route.ProfileID(*profile))
+	rows, err := discoverRows(ctx, route.ProviderID(*provider), route.ProfileID(*profile), *group)
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway discover", err)
 	}
@@ -62,7 +68,9 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 }
 
 // discoverRows runs discovery and returns the stored rows of the profiles it covered.
-func discoverRows(ctx context.Context, provider route.ProviderID, profile route.ProfileID) ([]reach.Check, error) {
+func discoverRows(
+	ctx context.Context, provider route.ProviderID, profile route.ProfileID, group string,
+) ([]reach.Check, error) {
 	vs, err := OpenVaultStore(ctx, "")
 	if err != nil {
 		return nil, err
@@ -76,6 +84,10 @@ func discoverRows(ctx context.Context, provider route.ProviderID, profile route.
 	if err != nil {
 		return nil, err
 	}
+	gw, err := discoverGatewayGroup(reg, &in, group)
+	if err != nil {
+		return nil, err
+	}
 	lazy := &lazyVault{acq: auth.NewAcquirer(nil, nil)}
 	up, err := upstream.NewCaller(upstream.Options{Creds: lazy, Forget: lazy.Forget, Profiles: reg})
 	if err != nil {
@@ -86,7 +98,7 @@ func discoverRows(ctx context.Context, provider route.ProviderID, profile route.
 		return nil, err
 	}
 	defer func() { _ = db.Close() }()
-	caller := &discoverCaller{reg: reg, lazy: lazy, up: up, lists: lists, wires: map[route.ModelID]route.Wire{}}
+	caller := &discoverCaller{reg: reg, lazy: lazy, up: up, lists: lists, wires: map[route.ModelID]route.Wire{}, gw: gw}
 	for _, p := range in.Profiles {
 		spec, prof, _ := reg.Profile(p.Provider, p.Profile)
 		for _, m := range lists[p.Provider.Login(p.Profile)] {
@@ -151,6 +163,12 @@ func buildDiscoverInput(
 
 // Call implements inventory.Caller.
 func (d *discoverCaller) Call(ctx context.Context, cell reach.Cell) (inventory.CallResult, error) {
+	if cell.Group == reach.GroupGateway {
+		if d.gw == nil {
+			return inventory.CallResult{}, fmt.Errorf("%s is a gateway cell but the run has no gateway group", cell.ID())
+		}
+		return d.gw.call(ctx, d, cell)
+	}
 	spec, prof, ok := d.reg.Profile(cell.Provider, cell.Profile)
 	if !ok {
 		return inventory.CallResult{}, fmt.Errorf("no registry row for %s", cell.Provider.Login(cell.Profile))
