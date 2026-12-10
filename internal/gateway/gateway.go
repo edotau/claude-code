@@ -619,6 +619,7 @@ func buildGatewayInventory(
 
 	served := make(map[route.LoginID][]reach.ServedModel)
 	var cells []inventory.CellSpec
+	verified := loadVerifiedCells(ctx)
 	for _, spec := range reg.AllProviders() {
 		if spec.Disabled || !spec.ID.Valid() {
 			continue
@@ -627,7 +628,7 @@ func buildGatewayInventory(
 			continue
 		}
 		profiles := reg.Accounts(spec.ID)
-		cells = appendProviderCells(cells, logins, served, spec, profiles, cat, cache, now, filter)
+		cells = appendProviderCells(cells, logins, served, spec, profiles, cat, cache, now, filter, verified)
 	}
 	return inventory.Build(now, logins, served, cells)
 }
@@ -642,6 +643,7 @@ func appendProviderCells(
 	cache *inventory.ServedCache,
 	now time.Time,
 	filter inventoryFilter,
+	verified map[reach.CellID]bool,
 ) []inventory.CellSpec {
 	for _, prof := range profiles {
 		if prof.Disabled || (filter.profile != "" && prof.ID != filter.profile) {
@@ -665,14 +667,33 @@ func appendProviderCells(
 		byWire := groupModelsByWireFor(spec, prof, modelIDs, served[login], cat)
 		requireServed := len(served[login]) > 0
 		asked := filter.asked == prof.ID || filter.auth != "" || filter.account != ""
+		first := len(cells)
 		for _, agent := range agentsForProvider(spec.ID) {
 			if filter.agent != "" && agent != filter.agent {
 				continue
 			}
 			cells = appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, asked, filter.direct)
 		}
+		if prof.Surface != route.SurfaceGateway { // the gateway group has no rows yet; it is not part of rotation
+			requireVerified(cells[first:], spec.ID, prof.ID, verified)
+		}
 	}
 	return cells
+}
+
+// requireVerified limits Databricks serving-endpoint cells to models with an ok serving row for the profile.
+func requireVerified(cells []inventory.CellSpec, p route.ProviderID, prof route.ProfileID, verified map[reach.CellID]bool) {
+	if p != route.ProviderDatabricks {
+		return
+	}
+	for i := range cells {
+		ok := map[route.ModelID]bool{}
+		for _, m := range cells[i].Models {
+			id := reach.Cell{Provider: p, Profile: prof, Group: reach.GroupServing, Model: m}.ID()
+			ok[m] = verified[id]
+		}
+		cells[i].RequireVerified, cells[i].Verified = true, ok
+	}
 }
 
 func matchesAccount(prof registry.ProfileSpec, want string) bool {

@@ -28,7 +28,13 @@ type CellSpec struct {
 	Direct        bool
 	Models        []route.ModelID
 	RequireServed bool
+	// RequireVerified keeps only models in Verified; Verified is plain data read from the reach store by the caller.
+	RequireVerified bool
+	Verified        map[route.ModelID]bool
 }
+
+// NotVerifiedReason is the skip reason for a model with no ok row in the reach store.
+const NotVerifiedReason = "not verified: run claude-code gateway models --discover"
 
 // loginOf returns the cell's login, deriving it from provider and profile when Login is empty.
 func (c CellSpec) loginOf() route.LoginID {
@@ -93,6 +99,9 @@ func buildEntry(
 	if !model.Valid() {
 		return reach.ReachEntry{}, "invalid model " + string(model)
 	}
+	if cell.RequireVerified && !cell.Verified[model] {
+		return reach.ReachEntry{}, NotVerifiedReason
+	}
 	servedOK, why := servedCheck(cell, listing, listed, model)
 	if why != "" {
 		return reach.ReachEntry{}, why
@@ -108,7 +117,7 @@ func buildEntry(
 		Wire:     cell.Wire,
 		Runner:   cell.Runner,
 		Exposure: exposureFor(cell),
-		Verified: known && st.Health == reach.HealthOK && servedOK,
+		Verified: cell.RequireVerified || known && st.Health == reach.HealthOK && servedOK,
 	}, ""
 }
 
