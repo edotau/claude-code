@@ -16,7 +16,8 @@ apply it. Rule table, evaluation order, shimmed tools and the decision log:
   directory.
 - **Uncut by rule:** pattern search (`rg`, `grep`, `git grep`), machine-readable flags (`--json`, `--format`,
   `--porcelain`, `-z`, `-o json|yaml`), git value subcommands (`rev-parse`, `ls-files`, `config`, ...), file-output
-  flags and commits run raw, so matching lines and exact bytes are never summarized.
+  flags, commits and `go test` (owner, 2026-12-10) run raw, so matching lines, exact bytes and test failures are never
+  summarized.
 - **Truncated output:** when `rtk` prints `[full output: rtk recall <hash>]`, read it with `rtk recall <hash>` or run
   `rtk bypass <cmd>` rather than re-running the wrapped command.
 - **Single files:** use `Read`, not `cat` or `head`.

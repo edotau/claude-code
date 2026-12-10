@@ -37,6 +37,8 @@ Run model-facing shell commands in their compact `rtk` form via `internal/tools/
     `hash-object`, `write-tree`, `commit-tree`, `update-ref`, `patch-id`, `config`).
   - File-output flags (`--output`, `-o`), commits (`git commit`), branch mutations (`git branch -d|-D|-m|-M`), and
     linked-worktree checks.
+  - `go test`, every form (`go.test-raw`, owner 2026-12-10): rtk's summary once reported all passed while a package
+    failed, past its 10 MiB input limit; `go build` stays compacted (`go.compact`).
 - **Truncated output:** when `rtk` prints `[full output: rtk recall <hash>]`, read it with `rtk recall <hash>` or run
   `rtk bypass <cmd>` rather than re-running the wrapped command repeatedly.
 

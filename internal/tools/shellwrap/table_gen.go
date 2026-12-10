@@ -79,10 +79,10 @@ var builtinTools = map[Tool]toolTable{
 	"go": {
 		keep: []Rule{
 			{ID: "any.machine-flag", Action: "keep", Reason: "rtk would summarize output a program parses", Match: Match{AnyFlags: []string{"--porcelain", "--json", "-json", "--format", "--pretty", "--name-only", "--name-status", "--numstat", "--shortstat", "--raw", "-z", "--null", "--format-version", "--parseable", "--parse", "--show-current"}}},
-			{ID: "go.test-verbose", Action: "keep", Reason: "rtk's test summary drops -v and -list output", Match: Match{Subcommand: []string{"test"}, AnyFlags: []string{"-v", "-list", "-test.v", "-test.list"}}},
+			{ID: "go.test-raw", Action: "keep", Reason: "rtk's test summary reported all passed while a package failed (output past its 10 MiB input limit)", Match: Match{Subcommand: []string{"test"}}},
 		},
 		wrap: []Rule{
-			{ID: "go.compact", Action: "wrap", Pipe: "producer", Match: Match{Subcommand: []string{"build", "test"}}},
+			{ID: "go.compact", Action: "wrap", Pipe: "producer", Match: Match{Subcommand: []string{"build"}}},
 		},
 		longSingleDash: true,
 	},

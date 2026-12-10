@@ -20,10 +20,10 @@ func TestDecideWrapsOnlyEligibleCommands(t *testing.T) {
 		{"grep --line-number needle file", "", "grep.caller-pattern"},
 		{"git status && grep -n needle file", "", "grep.caller-pattern"},
 		{"git status --porcelain", "", "any.machine-flag"},
-		{"go test -v ./...", "", "go.test-verbose"},
+		{"go test -v ./...", "", "go.test-raw"},
 		{"git status", "rtk git status", ""},
 		{"go build ./...", "rtk go build ./...", ""},
-		{"go test ./...", "rtk go test ./...", ""},
+		{"go test ./...", "", "go.test-raw"},
 		{"grep needle file", "rtk grep needle file", ""},
 		{"git status && go build ./...", "rtk git status && rtk go build ./...", ""},
 	} {

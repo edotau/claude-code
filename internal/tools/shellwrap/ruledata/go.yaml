@@ -3,14 +3,14 @@ tool: go
 # go options are whole single-dash words (-json, -cover), never letter clusters.
 long_single_dash: true
 rules:
-  - id: go.test-verbose
-    description: go test output the caller asked to see line by line.
-    match: {subcommand: [test], any_flags: [-v, -list, -test.v, -test.list]}
+  - id: go.test-raw
+    description: go test output stays whole, so a failing package is never cut from the verdict.
+    match: {subcommand: [test]}
     action: keep
-    reason: rtk's test summary drops -v and -list output
+    reason: rtk's test summary reported all passed while a package failed (output past its 10 MiB input limit)
 
   - id: go.compact
-    description: Compact build and test output.
-    match: {subcommand: [build, test]}
+    description: Compact build output.
+    match: {subcommand: [build]}
     action: wrap
     pipe: producer
