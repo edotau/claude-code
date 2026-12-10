@@ -51,28 +51,101 @@ function detach(event, payload) {
   }
 }
 
+// extractContext pulls hook-supplied additionalContext or systemMessage out of a hook reply document.
+function extractContext(reply) {
+  const parts = []
+  if (typeof reply?.systemMessage === "string" && reply.systemMessage.trim()) {
+    parts.push(reply.systemMessage.trim())
+  }
+  const add = reply?.hookSpecificOutput?.additionalContext
+  if (typeof add === "string" && add.trim()) {
+    parts.push(add.trim())
+  }
+  return parts.join("\n\n")
+}
+
+// extractResources pulls one or more resource labels from a tool input for OpenCode v2 permission requests.
+function extractResources(input) {
+  if (input && typeof input === "object") {
+    for (const key of ["filePath", "file_path", "path", "Path", "command", "cmd", "url"]) {
+      if (typeof input[key] === "string" && input[key].trim()) return [input[key].trim()]
+    }
+  }
+  return ["*"]
+}
+
 export default {
   id: "claude-code-harness",
   async setup(ctx) {
     const cwd = ctx.location?.directory ?? process.cwd()
     const base = (sessionID) => ({ session_id: sessionID ?? "", cwd })
     const started = new Set()
+    // Hook context per session: the SessionStart text stays for the session, each prompt replaces its own.
+    const sessionContext = new Map()
+    const promptContext = new Map()
+    // A subagent is a child session: session.created names its parent, and its turn end is the subagent's stop.
+    const children = new Map()
 
     const registrations = [
       // opencode has no session-start hook, so a session's first prompt stands in for it.
       await ctx.session.hook("prompt", async (event) => {
-        if (!started.has(event.sessionID)) {
-          started.add(event.sessionID)
-          await run("SessionStart", { ...base(event.sessionID), source: "startup" }, 10_000)
+        const key = event.sessionID ?? ""
+        if (!started.has(key)) {
+          started.add(key)
+          // The prompt hook can run before session.created arrives, so the session itself says whether it is a child.
+          const info = await Promise.resolve(ctx.session.get({ sessionID: key })).catch(() => null)
+          if (info?.parentID && !children.has(key)) {
+            children.set(key, { parent: info.parentID, agent: { agent_id: key, agent_type: String(info.agent ?? "") } })
+          }
+          // Awaited here, before the first model step, so the start context is in place when "context" runs.
+          const child = children.get(key)
+          const startReply = child
+            ? await run("SubagentStart", { ...base(child.parent), ...child.agent }, 10_000)
+            : await run("SessionStart", { ...base(key), source: "startup" }, 10_000)
+          sessionContext.set(key, extractContext(startReply))
         }
-        await run("UserPromptSubmit", { ...base(event.sessionID), prompt: event.prompt?.text ?? "" }, 10_000)
+        if (children.has(key)) return // a subagent gets SubagentStart, not a prompt event of its own
+        const promptReply = await run("UserPromptSubmit", { ...base(key), prompt: event.prompt?.text ?? "" }, 10_000)
+        promptContext.set(key, extractContext(promptReply))
+      }),
+      // "context" runs for every model step of the agent loop and rebuilds system each time; "generate" never
+      // runs there (it serves transient ctx.session.generate calls), so the hook context is pushed on each step.
+      await ctx.session.hook("context", async (event) => {
+        try {
+          const key = event?.sessionID ?? ""
+          if (!Array.isArray(event.system)) return
+          // Two blocks, stable one first: the session text keeps its prompt-cache prefix across prompts.
+          for (const text of [sessionContext.get(key), promptContext.get(key)]) {
+            if (text) event.system.push({ type: "text", text })
+          }
+        } catch {
+          // Never interrupt a turn if opencode changes the system array shape.
+        }
+      }),
+      await ctx.session.hook("compaction", async (event) => {
+        await run("PreCompact", { ...base(event?.sessionID), trigger: "auto" }, 10_000)
       }),
       await ctx.tool.hook("execute.before", async (event) => {
         const payload = { ...base(event.sessionID), tool_name: event.tool, tool_use_id: event.id, tool_input: event.input }
         const reply = await run("PreToolUse", payload, 10_000)
-        // The one case this plugin stops a call: a deny or ask row in the owner's settings.json covers it.
         const verdict = reply.hookSpecificOutput?.permissionDecision
-        if (verdict === "deny") throw new Error(reply.hookSpecificOutput.permissionDecisionReason || "denied by settings.json")
+        const reason = reply.hookSpecificOutput?.permissionDecisionReason || "denied by settings.json"
+        if (verdict === "deny") throw new Error(reason)
+        if (verdict === "ask" || verdict === "force_ask") {
+          const createPerm = ctx.client?.session?.permission?.create
+          if (typeof createPerm === "function" && event.sessionID) {
+            const res = await createPerm({
+              sessionID: event.sessionID,
+              action: String(event.tool ?? "tool"),
+              resources: extractResources(event.input),
+              metadata: { reason, gate: verdict },
+            }).catch(() => null)
+            const effect = res?.data?.effect ?? res?.effect
+            if (effect === "deny" || (!effect && verdict === "force_ask")) throw new Error(reason)
+          } else if (verdict === "force_ask") {
+            throw new Error(reason)
+          }
+        }
         const next = reply.hookSpecificOutput?.updatedInput
         if (next && typeof next === "object") event.input = next
       }),
@@ -88,9 +161,19 @@ export default {
     const controller = new AbortController()
     void (async () => {
       try {
-        const types = ["session.execution.succeeded", "session.execution.failed"]
+        const types = ["session.created", "session.execution.succeeded", "session.execution.failed"]
         for await (const event of ctx.event.subscribe({ types, signal: controller.signal })) {
-          detach("Stop", base(event.data?.sessionID))
+          const id = event.data?.sessionID
+          if (event.type === "session.created") {
+            if (event.data?.parentID && !children.has(id)) {
+              const agent = { agent_id: id, agent_type: String(event.data.agent ?? "") }
+              children.set(id, { parent: event.data.parentID, agent })
+            }
+            continue
+          }
+          const child = children.get(id)
+          if (child) detach("SubagentStop", { ...base(child.parent), ...child.agent })
+          else detach("Stop", base(id))
         }
       } catch {
         // The stream ends when the plugin unloads; there is nothing to report to.

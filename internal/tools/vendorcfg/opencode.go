@@ -1,6 +1,10 @@
 package vendorcfg
 
 import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/loss"
@@ -142,4 +146,173 @@ func opencodeServerEncode(prev map[string]any, s MCPServer) (map[string]any, []l
 		items = append(items, serverLoss(s, "transport", loss.Degraded, "opencode remote servers negotiate the transport"))
 	}
 	return merged(prev, fields), items
+}
+
+// OpencodeRoute is one routed OpenAI-compatible endpoint an inline OpenCode config names.
+type OpencodeRoute struct {
+	Provider string       // provider id used in model references (provider/model)
+	Base     string       // endpoint base URL
+	KeyEnv   string       // environment name holding the bearer token; the value never enters the config
+	Model    string       // default model; "" leaves the root model to OpenCode
+	Models   []string     // every model id the provider lists; Model is added when missing
+	Effort   route.Effort // reasoning effort for the build and plan agents; "" sets none
+}
+
+// OpencodeRouteConfig builds the inline config for a routed endpoint in OpenCode's native (V2) provider dialect.
+func OpencodeRouteConfig(r OpencodeRoute) map[string]any {
+	models := map[string]any{}
+	for _, id := range append(slices.Clone(r.Models), r.Model) {
+		if id != "" {
+			models[id] = map[string]any{"variants": OpencodeVariants()}
+		}
+	}
+	doc := map[string]any{
+		"$schema": "https://opencode.ai/config.json",
+		"providers": map[string]any{r.Provider: map[string]any{
+			"name":     r.Provider,
+			"package":  "@opencode/ai/providers/openai-compatible",
+			"env":      []string{r.KeyEnv},
+			"settings": map[string]any{"baseURL": r.Base},
+			"models":   models,
+		}},
+	}
+	if r.Model == "" {
+		return doc
+	}
+	ref := r.Provider + "/" + r.Model
+	doc["model"] = ref
+	if r.Effort != "" {
+		// The root model keeps no variant, so the effort rides on the two primary agents a session starts in.
+		withEffort := map[string]any{"model": ref + "#" + string(r.Effort)}
+		doc["agents"] = map[string]any{"build": withEffort, "plan": withEffort}
+	}
+	return doc
+}
+
+// OpencodeVariants lists one variant per harness effort level, selected as provider/model#<effort>.
+func OpencodeVariants() []map[string]any {
+	efforts := []route.Effort{route.EffortMinimal, route.EffortLow, route.EffortMedium, route.EffortHigh, route.EffortXHigh}
+	out := make([]map[string]any, 0, len(efforts))
+	for _, e := range efforts {
+		out = append(out, map[string]any{"id": string(e), "settings": map[string]any{"reasoningEffort": string(e)}})
+	}
+	return out
+}
+
+// CoreRuleFiles returns the absolute paths of the rules/manifest.json `tier: core` rule files, highest priority first.
+func CoreRuleFiles(manifestJSON []byte, root string) []string {
+	var manifest struct {
+		Overrides map[string]struct {
+			Tier     string `json:"tier"`
+			Priority int    `json:"priority"`
+			Skip     bool   `json:"skip"`
+		} `json:"overrides"`
+	}
+	if json.Unmarshal(manifestJSON, &manifest) != nil {
+		return nil
+	}
+	var rels []string
+	for rel, ov := range manifest.Overrides {
+		if ov.Tier == "core" && !ov.Skip && strings.HasPrefix(rel, "rules/") {
+			rels = append(rels, rel)
+		}
+	}
+	slices.SortFunc(rels, func(a, b string) int {
+		if d := manifest.Overrides[b].Priority - manifest.Overrides[a].Priority; d != 0 {
+			return d
+		}
+		return strings.Compare(a, b)
+	})
+	out := make([]string, 0, len(rels))
+	for _, rel := range rels {
+		out = append(out, filepath.Join(root, filepath.FromSlash(rel)))
+	}
+	return out
+}
+
+// MergeOpencodeInstructions keeps the owner's instructions entries and replaces the ones under <root>/rules with files.
+func MergeOpencodeInstructions(have, files []string, root, home string) []string {
+	tilde := func(p string) string {
+		if rel, err := filepath.Rel(home, p); err == nil && home != "" && !strings.HasPrefix(rel, "..") {
+			return "~/" + filepath.ToSlash(rel)
+		}
+		return p
+	}
+	rulesDir := tilde(filepath.Join(root, "rules")) + "/"
+	var out []string
+	for _, entry := range have {
+		if !strings.HasPrefix(tilde(entry), rulesDir) && !slices.Contains(out, entry) {
+			out = append(out, entry)
+		}
+	}
+	for _, f := range files {
+		if p := tilde(f); !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// MapClaudeToOpencodeCLI maps settings.json UI keys and the harness theme onto OpenCode's cli.json keys.
+func MapClaudeToOpencodeCLI(claudeSettingsJSON, themeJSON []byte) map[string]any {
+	out := map[string]any{}
+	var themeDoc map[string]any
+	if json.Unmarshal(themeJSON, &themeDoc) == nil && themeDoc["theme"] != nil {
+		out["theme"] = themeDoc["theme"]
+	}
+	src, err := decodeClaudeSettings(claudeSettingsJSON)
+	if err != nil {
+		return out
+	}
+	env := stringMap(src["env"])
+	if copilotTruthyEnv(env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"]) {
+		out["terminal"] = map[string]any{"title": false}
+	}
+	if boolTrue(src["prefersReducedMotion"]) {
+		out["animations"] = false
+	}
+	if speed, err := strconv.ParseFloat(env["CLAUDE_CODE_SCROLL_SPEED"], 64); err == nil && speed > 0 {
+		out["scroll"] = map[string]any{"speed": speed}
+	}
+	if boolTrue(src["inputNeededNotifEnabled"]) {
+		out["attention"] = map[string]any{"notifications": true}
+	}
+	return out
+}
+
+// opencodeBuiltinAgents are the agent ids OpenCode ships; a harness file with one of these ids would shadow it.
+var opencodeBuiltinAgents = []string{"build", "plan", "explore", "general", "compaction", "summary", "title"}
+
+// OpencodeBuiltinAgent reports whether name, compared without case, is an agent id OpenCode ships itself.
+func OpencodeBuiltinAgent(name string) bool {
+	return slices.Contains(opencodeBuiltinAgents, strings.ToLower(strings.TrimSpace(name)))
+}
+
+// OpencodeCLIUnset returns the part of mapped that cliJSON (cli.json, JSONC) does not set: a whole key, or the
+// members of an object one level down; the theme is one unit, so an owner's theme is never mixed with ours.
+func OpencodeCLIUnset(mapped map[string]any, cliJSON []byte) map[string]any {
+	var set map[string]any
+	_ = json.Unmarshal(StripJSONC(cliJSON), &set)
+	out := map[string]any{}
+	for key, value := range mapped {
+		have, present := set[key]
+		sub, isObj := value.(map[string]any)
+		haveObj, haveIsObj := have.(map[string]any)
+		if !isObj || key == "theme" || (present && !haveIsObj) {
+			if !present {
+				out[key] = value
+			}
+			continue
+		}
+		missing := map[string]any{}
+		for name, v := range sub {
+			if _, ok := haveObj[name]; !ok {
+				missing[name] = v
+			}
+		}
+		if len(missing) > 0 {
+			out[key] = missing
+		}
+	}
+	return out
 }

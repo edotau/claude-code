@@ -101,7 +101,7 @@ func (d *Driver) newClient(spec subagents.LaunchSpec, args ...string) (c *sdk.Cl
 func sessionConfig(spec subagents.LaunchSpec) *sdk.SessionConfig {
 	stream := true
 	cfg := &sdk.SessionConfig{
-		Model:                 string(spec.Route.Model),
+		Model:                 sessionModel(spec),
 		ReasoningEffort:       string(spec.Route.Effort),
 		WorkingDirectory:      spec.Workdir,
 		Streaming:             &stream,
@@ -118,26 +118,41 @@ func sessionConfig(spec subagents.LaunchSpec) *sdk.SessionConfig {
 	return cfg
 }
 
+// sessionModel is the id Copilot's own catalog lists (dotted) on its native route, else the route's wire id.
+func sessionModel(spec subagents.LaunchSpec) string {
+	if spec.Route.Model == "" {
+		return ""
+	}
+	if !spec.Route.ViaProxy && envValue(spec.Env, "COPILOT_PROVIDER_BASE_URL") == "" {
+		return spec.Route.DisplayModel()
+	}
+	return string(spec.Route.Model)
+}
+
+// envValue is the last value env gives key; "" when unset.
+func envValue(env []string, key string) string {
+	val := ""
+	for _, kv := range env {
+		if after, ok := strings.CutPrefix(kv, key+"="); ok {
+			val = after
+		}
+	}
+	return val
+}
+
 // envProvider lifts the COPILOT_PROVIDER_* route into the session: runtime 1.0.121+ ignores them for SDK sessions.
 func envProvider(env []string) *sdk.ProviderConfig {
-	get := func(key string) string {
-		val := ""
-		for _, kv := range env {
-			if after, ok := strings.CutPrefix(kv, key+"="); ok {
-				val = after
-			}
-		}
-		return val
-	}
-	base := get("COPILOT_PROVIDER_BASE_URL")
+	base := envValue(env, "COPILOT_PROVIDER_BASE_URL")
 	if base == "" {
 		return nil
 	}
 	return &sdk.ProviderConfig{
-		Type:        get("COPILOT_PROVIDER_TYPE"),
-		WireAPI:     get("COPILOT_PROVIDER_WIRE_API"),
+		Type:        envValue(env, "COPILOT_PROVIDER_TYPE"),
+		WireAPI:     envValue(env, "COPILOT_PROVIDER_WIRE_API"),
 		BaseURL:     base,
-		APIKey:      get("COPILOT_PROVIDER_API_KEY"),
-		BearerToken: get("COPILOT_PROVIDER_BEARER_TOKEN"),
+		APIKey:      envValue(env, "COPILOT_PROVIDER_API_KEY"),
+		BearerToken: envValue(env, "COPILOT_PROVIDER_BEARER_TOKEN"),
+		ModelID:     envValue(env, "COPILOT_PROVIDER_MODEL_ID"),
+		WireModel:   envValue(env, "COPILOT_PROVIDER_WIRE_MODEL"),
 	}
 }

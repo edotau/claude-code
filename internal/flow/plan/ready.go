@@ -65,11 +65,11 @@ func discoverRoot(root string, found map[string]bool) error {
 func Ready(doc PlanDoc) []Task {
 	done := map[ids.OrderKey]bool{}
 	for _, task := range doc.Tasks {
-		done[task.ID] = normalizeStatus(task.Status) == status.WorkPassed
+		done[task.ID] = NormalizeStatus(task.Status) == status.WorkPassed
 	}
 	var ready []Task
 	for _, task := range doc.Tasks {
-		if normalizeStatus(task.Status) != status.WorkPending || task.Hold != "" || task.Manual || task.Inline {
+		if NormalizeStatus(task.Status) != status.WorkPending || task.Hold != "" || task.Manual || task.Inline {
 			continue
 		}
 		if taskReady(task, done, doc.Gates) {
@@ -80,7 +80,7 @@ func Ready(doc PlanDoc) []Task {
 }
 
 func taskReady(t Task, done map[ids.OrderKey]bool, gates map[ids.GateKey]status.GateStatus) bool {
-	for _, dep := range dependencies(t) {
+	for _, dep := range Dependencies(t) {
 		if !done[dep] {
 			return false
 		}
@@ -93,7 +93,8 @@ func taskReady(t Task, done map[ids.OrderKey]bool, gates map[ids.GateKey]status.
 	return true
 }
 
-func dependencies(t Task) []ids.OrderKey {
+// Dependencies are the tasks t waits on: its `after` list, then its `blocked_by` list.
+func Dependencies(t Task) []ids.OrderKey {
 	out := append([]ids.OrderKey(nil), t.After...)
 	return append(out, t.BlockedBy...)
 }

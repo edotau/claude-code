@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
@@ -213,29 +214,9 @@ func SkillLinks(root string) ([]Link, error) {
 	return links, nil
 }
 
-// SyncAgentHarness reconciles GEMINI.md, harness MCP configs, retired coworker files, and ~/.local/bin symlink.
+// SyncAgentHarness reconciles instructions, skills.json, Antigravity rules, subagents, MCP, and shims.
 func SyncAgentHarness(root, binDir, backupDir string, dryRun bool) []Step {
-	var steps []Step
-	if step := SyncGeminiRules(root, dryRun); step != nil {
-		steps = append(steps, *step)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return steps
-	}
-	bin := filepath.Join(binDir, "claude-code")
-	o := Options{BackupDir: backupDir}
-	if s := syncAntigravityMCP(o, home, bin, dryRun); s != nil {
-		steps = append(steps, *s)
-	}
-	if s := syncCodexMCP(o, home, bin, dryRun); s != nil {
-		steps = append(steps, *s)
-	}
-	steps = append(steps, retireCoworkerFiles(o, home, dryRun)...)
-	if s := repairLocalBinLink(home, bin, dryRun); s != nil {
-		steps = append(steps, *s)
-	}
-	return steps
+	return SyncAgentHarnessWith(root, binDir, backupDir, "all", false, dryRun)
 }
 
 func syncAntigravityMCP(o Options, home, bin string, dryRun bool) *Step {
@@ -260,25 +241,20 @@ func syncAntigravityMCP(o Options, home, bin string, dryRun bool) *Step {
 }
 
 func syncCodexMCP(o Options, home, bin string, dryRun bool) *Step {
-	path := filepath.Join(home, ".codex", "config.toml")
-	have, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	dir := paths.CodexHome()
+	if !dirExists(dir) {
 		return nil
 	}
+	path := filepath.Join(dir, "config.toml")
+	have, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: "codex-mcp", Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	want, err := syncCodexMCPBlock(have, bin)
 	if err != nil {
 		return &Step{Name: "codex-mcp", Path: path, Status: Failed, Reason: err.Error()}
 	}
-	if !bytes.Contains(have, []byte("[mcp_servers.harness]")) {
-		return nil
-	}
-	want, err := vendorcfg.SpliceTOML(have, []string{"mcp_servers", "harness", "command"}, bin)
-	if err == nil {
-		want, err = vendorcfg.SpliceTOML(want, []string{"mcp_servers", "harness", "args"}, []string{"agents", "codemode", "--mcp"})
-	}
-	if err != nil {
-		return &Step{Name: "codex-mcp", Path: path, Status: Failed, Reason: err.Error()}
-	}
-	return applyHarnessConfigStep(o, "codex-mcp", path, have, want, false, 0o644, dryRun)
+	return applyHarnessConfigStep(o, "codex-mcp", path, have, want, os.IsNotExist(readErr), 0o644, dryRun)
 }
 
 func applyHarnessConfigStep(
@@ -316,9 +292,9 @@ func applyHarnessConfigStep(
 func retireCoworkerFiles(o Options, home string, dryRun bool) []Step {
 	paths := []string{
 		filepath.Join(home, ".codex", "agents", "coworker.toml"),
-		filepath.Join(home, ".copilot", "agents", "coworker.md"),
+		filepath.Join(paths.CopilotHome(), "agents", "coworker.md"),
 		filepath.Join(home, ".gemini", "agents", "coworker.md"),
-		filepath.Join(home, ".config", "opencode", "agents", "coworker.md"),
+		filepath.Join(paths.OpencodeConfigDir(), "agents", "coworker.md"),
 	}
 	var steps []Step
 	for _, p := range paths {

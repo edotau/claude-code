@@ -3,12 +3,14 @@ package launch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -18,12 +20,21 @@ import (
 
 // Target is one launch; a zero Route means the vendor CLI runs on its own login.
 type Target struct {
-	Agent  route.AgentID
-	Route  route.Resolved
-	Model  string   // own-login model as typed; routed launches use Route.Model
-	Bin    string   // vendor binary path or bare name
-	Args   []string // passed through to the vendor CLI after the plan's own flags
-	CapEnv []string // NAME=value pairs from CapEnv; values are secrets and are never printed
+	Agent               route.AgentID
+	Route               route.Resolved
+	Model               string             // own-login model as typed; routed launches use Route.Model
+	Effort              route.Effort       // own-login effort override; routed launches use Route.Effort
+	Bin                 string             // vendor binary path or bare name
+	Args                []string           // passed through to the vendor CLI after the plan's own flags
+	CapEnv              []string           // NAME=value pairs from CapEnv; values are secrets and are never printed
+	HarnessEnv          []string           // NAME=value defaults from vault env + settings.json; parent overrides win
+	ScanGate            event.ScanGateMode // optional per-launch SCAN_GATE override (auto|on|strict|off)
+	VendorSettings      string             // settings JSON: agy --settings, or OPENCODE_CLI_CONFIG_CONTENT; a caller's own wins
+	CopilotFlags        []string           // session permission flags (--deny-tool, --allow-tool) for interactive copilot
+	CopilotDenyFlags    []string           // deny-only flags serialized to HARNESS_COPILOT_DENY_FLAGS for headless copilot
+	CodexFlags          []string           // session -c/-a/-s flags from settings.json and SCAN_GATE policy propagation
+	OpencodePermissions string             // serialized JSON array merged into OPENCODE_CONFIG_CONTENT permissions
+	OpencodeAuto        bool               // stamps OPENCODE_AUTO_APPROVE=1 when --auto or bypassPermissions is active
 }
 
 // Routed reports whether the launch runs on a resolved provider route rather than the vendor's own login.
@@ -93,9 +104,21 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 		name, value, _ := strings.Cut(kv, "=")
 		w.vars = append(w.vars, envVar{name, value})
 	}
+	if t.ScanGate != "" {
+		w.vars = append(w.vars, envVar{event.ScanGateEnv, string(t.ScanGate)})
+		w.unset = append(w.unset, event.ScanGateAltEnv)
+	}
+	if len(t.CopilotDenyFlags) > 0 {
+		if raw, err := json.Marshal(t.CopilotDenyFlags); err == nil {
+			w.vars = append(w.vars, envVar{"HARNESS_COPILOT_DENY_FLAGS", string(raw)})
+		}
+	}
+	w.vars = prependHarnessEnv(t.HarnessEnv, parent, w.vars, w.unset)
 	set := make([]string, 0, len(w.vars))
 	for _, v := range w.vars {
-		set = append(set, v.name)
+		if !slices.Contains(set, v.name) {
+			set = append(set, v.name)
+		}
 	}
 	env := proc.ScrubEnv(parent, proc.EnvRules{DropNames: append(slices.Clone(set), w.unset...)})
 	for _, v := range w.vars {
@@ -108,6 +131,30 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 		t.Model = model // the label names the model the launch runs on: the default, or the caller's own
 	}
 	return Plan{Label: Label(t), Bin: t.Bin, Argv: argv, Env: env, Set: set, Unset: w.unset}, nil
+}
+
+// prependHarnessEnv adds default harness env vars that are unset in parent and untouched by route/CapEnv wiring.
+func prependHarnessEnv(defaults, parent []string, routeVars []envVar, unset []string) []envVar {
+	if len(defaults) == 0 {
+		return routeVars
+	}
+	claimed := make(map[string]bool, len(routeVars)+len(unset))
+	for _, v := range routeVars {
+		claimed[v.name] = true
+	}
+	for _, name := range unset {
+		claimed[name] = true
+	}
+	var head []envVar
+	for _, kv := range defaults {
+		name, value, ok := strings.Cut(kv, "=")
+		if !ok || name == "" || claimed[name] || envLookup(parent, name) != "" {
+			continue
+		}
+		claimed[name] = true
+		head = append(head, envVar{name, value})
+	}
+	return append(head, routeVars...)
 }
 
 // Sources are what Resolve draws on: the proxy root for proxied routes, the registry and credentials for direct ones.
@@ -139,7 +186,7 @@ func Resolve(ctx context.Context, r route.Resolved, src Sources) (Access, error)
 	if err != nil {
 		return Access{}, fmt.Errorf("launch: %w", err)
 	}
-	return Access{BaseURL: base, Token: tok.Value, SignIn: prof.Auth == reach.AuthCLI}, nil
+	return Access{BaseURL: base, Token: tok.Value, SignIn: prov.EffectiveAuth(prof).Kind == string(reach.AuthCLI)}, nil
 }
 
 // mintAccess binds the token to this process; exec keeps the pid and start time, so the vendor CLI inherits it.

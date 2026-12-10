@@ -109,7 +109,7 @@ func (p *Pool) Warm(env []string, dir string) {
 	p.wake()
 	warmEnv := carried(env)
 	for _, kv := range env {
-		if strings.HasPrefix(kv, "OPENCODE_CONFIG_CONTENT=") || strings.HasPrefix(kv, "OPENCODE_API_KEY=") {
+		if strings.HasPrefix(kv, "OPENCODE_CONFIG_CONTENT=") || strings.HasPrefix(kv, dispatchTokenEnv+"=") {
 			warmEnv = append(warmEnv, kv)
 		}
 	}
@@ -362,8 +362,11 @@ func specKey(bin string, env []string) string {
 
 // sessionOnlyOpencodeVars are per-session env names sent via PUT /api/session/:id/environment, never warm-server spec.
 var sessionOnlyOpencodeVars = []string{
-	passwordEnv, "OPENCODE_API_KEY", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT",
+	passwordEnv, dispatchTokenEnv, "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT",
 }
+
+// dispatchTokenEnv is launch.DispatchTokenEnv, the name the routed provider reads its key from.
+const dispatchTokenEnv = "CLAUDE_CODE_DISPATCH_TOKEN"
 
 func sameBin(a, b string) bool {
 	if a == b {

@@ -1,0 +1,921 @@
+package install
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg"
+)
+
+// agyRuleBudgetBytes caps total synced Antigravity rules under its 20k-token aggregate budget.
+const agyRuleBudgetBytes = 80 * 1024
+
+// SyncAgentHarnessWith reconciles instructions, skills.json, Antigravity rules, subagents, MCP,
+// Antigravity CLI settings, bin/agy shim, and retired files for agentFilter ("all" or one agent).
+func SyncAgentHarnessWith(root, binDir, backupDir, agentFilter string, replace, dryRun bool) []Step {
+	filter := normalizeAgentFilter(agentFilter)
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	bin := filepath.Join(binDir, "claude-code")
+	o := Options{BackupDir: backupDir}
+	var steps []Step
+	steps = append(steps, syncInstructions(o, root, home, filter, replace, dryRun)...)
+	if matchAgent(filter, "gemini") {
+		if s := syncAntigravitySkillsManifest(o, home, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+		steps = append(steps, syncAntigravityRules(o, root, home, replace, dryRun)...)
+	}
+	steps = append(steps, syncSubagents(o, root, home, filter, replace, dryRun)...)
+	steps = append(steps, syncHarnessMCPs(o, home, bin, filter, dryRun)...)
+	if matchAgent(filter, "gemini") {
+		if s := syncAntigravityCLISettings(o, root, home, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+		if s := syncLauncherShim(o, "agy", "agy", home, binDir, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	if matchAgent(filter, "codex") {
+		steps = append(steps, syncCodexPlanes(o, root, home, binDir, bin, replace, dryRun)...)
+	}
+	if matchAgent(filter, "copilot") {
+		steps = append(steps, syncCopilotPlanes(o, root, home, binDir, bin, replace, dryRun)...)
+	}
+	if matchAgent(filter, "opencode") {
+		steps = append(steps, syncOpencodePlanes(o, root, home, binDir, bin, dryRun)...)
+	}
+	steps = append(steps, retireCoworkerFiles(o, home, dryRun)...)
+	if filter == "all" {
+		if s := repairLocalBinLink(home, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	return steps
+}
+
+func normalizeAgentFilter(agent string) string {
+	s := strings.ToLower(strings.TrimSpace(agent))
+	if s == "" {
+		return "all"
+	}
+	return s
+}
+
+func matchAgent(filter, target string) bool {
+	return filter == "all" || filter == target
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func syncInstructions(o Options, root, home, filter string, replace, dryRun bool) []Step {
+	src, err := os.ReadFile(filepath.Join(root, "CLAUDE.md"))
+	if err != nil {
+		return []Step{{Name: "instructions", Path: filepath.Join(root, "CLAUDE.md"), Status: Failed, Reason: err.Error()}}
+	}
+	targets := []struct {
+		agent  string
+		dir    string
+		path   string
+		render func() []byte
+	}{
+		{"gemini", filepath.Join(home, ".gemini"), filepath.Join(home, ".gemini", "GEMINI.md"),
+			func() []byte { return []byte(geminiRulesHeader + string(src)) }},
+		{"codex", paths.CodexHome(), filepath.Join(paths.CodexHome(), "AGENTS.md"),
+			func() []byte { return vendorcfg.ProjectInstruction("codex", src) }},
+		{"opencode", paths.OpencodeConfigDir(), filepath.Join(paths.OpencodeConfigDir(), "AGENTS.md"),
+			func() []byte { return vendorcfg.ProjectInstruction("opencode", src) }},
+		{"copilot", paths.CopilotHome(), filepath.Join(paths.CopilotHome(), "copilot-instructions.md"),
+			func() []byte { return vendorcfg.ProjectInstruction("copilot", src) }},
+		{"pi", paths.PiDir(), filepath.Join(paths.PiDir(), "AGENTS.md"),
+			func() []byte { return vendorcfg.ProjectInstruction("pi", src) }},
+	}
+	var steps []Step
+	for _, t := range targets {
+		if !matchAgent(filter, t.agent) || !dirExists(t.dir) {
+			continue
+		}
+		steps = append(steps, writeProjectedFile(o, t.agent+"-rules", t.path, t.render(), replace, dryRun))
+	}
+	return steps
+}
+
+func syncAntigravitySkillsManifest(o Options, home string, dryRun bool) *Step {
+	cfgDir := filepath.Join(home, ".gemini", "config")
+	if !dirExists(cfgDir) {
+		return nil
+	}
+	path := filepath.Join(cfgDir, "skills.json")
+	skillsDir := filepath.Join(home, ".agents", "skills")
+	have, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: "antigravity-skills", Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	doc := map[string]any{}
+	if readErr == nil && len(bytes.TrimSpace(have)) > 0 {
+		if err := json.Unmarshal(have, &doc); err != nil {
+			return &Step{Name: "antigravity-skills", Path: path, Status: Failed, Reason: err.Error()}
+		}
+	}
+	entries, _ := doc["entries"].([]any)
+	found := false
+	for _, item := range entries {
+		if m, ok := item.(map[string]any); ok && m["path"] == skillsDir {
+			found = true
+			break
+		}
+	}
+	if !found {
+		entries = append(entries, map[string]any{"path": skillsDir})
+		doc["entries"] = entries
+	}
+	want, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return &Step{Name: "antigravity-skills", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	want = append(want, '\n')
+	return applyHarnessConfigStep(o, "antigravity-skills", path, have, want, os.IsNotExist(readErr), 0o644, dryRun)
+}
+
+type ruleManifest struct {
+	Overrides map[string]struct {
+		Tier  string   `json:"tier"`
+		Paths []string `json:"paths"`
+		Skip  bool     `json:"skip"`
+	} `json:"overrides"`
+}
+
+func syncAntigravityRules(o Options, root, home string, replace, dryRun bool) []Step {
+	cfgDir := filepath.Join(home, ".gemini", "config")
+	if !dirExists(cfgDir) {
+		return nil
+	}
+	rulesDir := filepath.Join(root, "rules")
+	entries, err := os.ReadDir(rulesDir)
+	if err != nil {
+		return nil
+	}
+	var manifest ruleManifest
+	if raw, err := os.ReadFile(filepath.Join(rulesDir, "manifest.json")); err == nil {
+		_ = json.Unmarshal(raw, &manifest)
+	}
+	dstDir := filepath.Join(cfgDir, "rules")
+	var steps []Step
+	usedBytes := 0
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		ov := manifest.Overrides["rules/"+e.Name()]
+		if ov.Skip {
+			continue
+		}
+		stem := strings.TrimSuffix(e.Name(), ".md")
+		raw, err := os.ReadFile(filepath.Join(rulesDir, e.Name()))
+		if err != nil {
+			steps = append(steps, Step{Name: "antigravity-rule", Path: filepath.Join(dstDir, e.Name()), Status: Failed, Reason: err.Error()})
+			continue
+		}
+		doc, ok, err := vendorcfg.ProjectAntigravityRule(stem, raw, ov.Paths, ov.Tier == "core")
+		if err != nil || !ok || usedBytes+len(doc) > agyRuleBudgetBytes {
+			continue
+		}
+		usedBytes += len(doc)
+		steps = append(steps, writeProjectedFile(o, "antigravity-rule", filepath.Join(dstDir, e.Name()), doc, replace, dryRun))
+	}
+	return steps
+}
+
+func syncSubagents(o Options, root, home, filter string, replace, dryRun bool) []Step {
+	entries, err := os.ReadDir(filepath.Join(root, "agents"))
+	if err != nil {
+		return nil
+	}
+	targets := []struct {
+		agent    string
+		homeDir  string
+		agentDir string
+		selfFile string
+	}{
+		{"gemini", filepath.Join(home, ".gemini", "config"), filepath.Join(home, ".gemini", "config", "agents"), "gemini.md"},
+		{"codex", paths.CodexHome(), filepath.Join(paths.CodexHome(), "agents"), "codex.toml"},
+		{"copilot", paths.CopilotHome(), filepath.Join(paths.CopilotHome(), "agents"), "copilot.md"},
+		{"opencode", paths.OpencodeConfigDir(), filepath.Join(paths.OpencodeConfigDir(), "agents"), "opencode.md"},
+	}
+	var steps []Step
+	for _, t := range targets {
+		if !matchAgent(filter, t.agent) || !dirExists(t.homeDir) {
+			continue
+		}
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
+				steps = append(steps, projectAgentFile(o, root, t.agent, t.agentDir, e.Name(), replace, dryRun)...)
+			}
+		}
+		if s := retireFile(o, "retire-self-agent", filepath.Join(t.agentDir, t.selfFile), "remove self-relay agent", dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	if matchAgent(filter, "gemini") {
+		steps = append(steps, retireDeadGeminiAgents(o, home, dryRun)...)
+	}
+	return steps
+}
+
+// projectAgentFile writes one agents/<file> in agent's own format; a self-relay or an OpenCode built-in id is not.
+func projectAgentFile(o Options, root, agent, agentDir, file string, replace, dryRun bool) []Step {
+	stem := strings.TrimSuffix(file, ".md")
+	if strings.EqualFold(stem, agent) {
+		return nil
+	}
+	if agent == "opencode" && vendorcfg.OpencodeBuiltinAgent(stem) {
+		// OpenCode ships its own plan and explore; a file with that id would replace or shadow them.
+		return retireOpencodeBuiltin(o, agentDir, stem, dryRun)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "agents", file))
+	if err != nil {
+		return nil
+	}
+	outName, doc, err := vendorcfg.ProjectSubagent(agent, stem, raw)
+	if err != nil {
+		return []Step{{Name: agent + "-agent", Path: filepath.Join(agentDir, outName), Status: Failed, Reason: err.Error()}}
+	}
+	return []Step{writeProjectedFile(o, agent+"-agent", filepath.Join(agentDir, outName), doc, replace, dryRun)}
+}
+
+func retireDeadGeminiAgents(o Options, home string, dryRun bool) []Step {
+	deadDir := filepath.Join(home, ".gemini", "agents")
+	entries, err := os.ReadDir(deadDir)
+	if err != nil {
+		return nil
+	}
+	var steps []Step
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		if s := retireFile(o, "retire-gemini-agent", filepath.Join(deadDir, e.Name()), "moved to ~/.gemini/config/agents", dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	return steps
+}
+
+func syncHarnessMCPs(o Options, home, bin, filter string, dryRun bool) []Step {
+	var steps []Step
+	if filter == "all" {
+		if s := syncClaudeMCP(o, home, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	if matchAgent(filter, "gemini") {
+		if s := syncAntigravityMCP(o, home, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	if matchAgent(filter, "codex") {
+		if s := syncCodexMCP(o, home, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	if matchAgent(filter, "copilot") {
+		if s := syncCopilotMCP(o, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	if matchAgent(filter, "opencode") {
+		if s := syncOpencodeMCP(o, bin, dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	return steps
+}
+
+func syncClaudeMCP(o Options, home, bin string, dryRun bool) *Step {
+	path := filepath.Join(home, ".claude.json")
+	have, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return &Step{Name: "claude-mcp", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	srv := map[string]any{"type": "stdio", "command": bin, "args": []string{"agents", "codemode", "--mcp"}}
+	want, err := vendorcfg.SpliceJSON(have, []string{"mcpServers", "harness"}, srv)
+	if err != nil {
+		return &Step{Name: "claude-mcp", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	return applyHarnessConfigStep(o, "claude-mcp", path, have, want, false, 0o600, dryRun)
+}
+
+func syncCopilotMCP(o Options, bin string, dryRun bool) *Step {
+	dir := paths.CopilotHome()
+	if !dirExists(dir) {
+		return nil
+	}
+	path := filepath.Join(dir, "mcp-config.json")
+	have, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: "copilot-mcp", Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	if os.IsNotExist(readErr) || len(bytes.TrimSpace(have)) == 0 {
+		have = []byte("{}\n")
+	}
+	srv := map[string]any{
+		"type":    "local",
+		"command": bin,
+		"args":    []string{"agents", "codemode", "--mcp"},
+		"tools":   []string{"*"},
+	}
+	want, err := vendorcfg.SpliceJSON(have, []string{"mcpServers", "harness"}, srv)
+	if err != nil {
+		return &Step{Name: "copilot-mcp", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	return applyHarnessConfigStep(o, "copilot-mcp", path, have, want, os.IsNotExist(readErr), 0o600, dryRun)
+}
+
+// opencodeConfigFile is OpenCode's global config: opencode.jsonc, or an existing opencode.json; "" without the dir.
+func opencodeConfigFile() string {
+	dir := paths.OpencodeConfigDir()
+	if !dirExists(dir) {
+		return ""
+	}
+	path := filepath.Join(dir, "opencode.jsonc")
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		if _, jsonErr := os.Stat(filepath.Join(dir, "opencode.json")); jsonErr == nil {
+			path = filepath.Join(dir, "opencode.json")
+		}
+	}
+	return path
+}
+
+func syncOpencodeMCP(o Options, bin string, dryRun bool) *Step {
+	path := opencodeConfigFile()
+	if path == "" {
+		return nil
+	}
+	have, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: "opencode-mcp", Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	if os.IsNotExist(readErr) || len(bytes.TrimSpace(have)) == 0 {
+		have = []byte("{}\n")
+	}
+	srv := map[string]any{"type": "local", "command": []string{bin, "agents", "codemode", "--mcp"}}
+	want, err := vendorcfg.SpliceJSON(have, []string{"mcp", "servers", "harness"}, srv)
+	if err == nil && bytes.Contains(vendorcfg.StripJSONC(have), []byte(`"harness"`)) {
+		var doc struct {
+			MCP map[string]json.RawMessage `json:"mcp"`
+		}
+		// The bare mcp.harness form is deprecated in OpenCode 2; drop the entry an earlier sync wrote.
+		if json.Unmarshal(vendorcfg.StripJSONC(have), &doc) == nil && doc.MCP["harness"] != nil {
+			want, err = vendorcfg.SpliceJSON(want, []string{"mcp", "harness"}, vendorcfg.Remove{})
+		}
+	}
+	if err != nil {
+		return &Step{Name: "opencode-mcp", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	return applyHarnessConfigStep(o, "opencode-mcp", path, have, want, os.IsNotExist(readErr), 0o644, dryRun)
+}
+
+func syncAntigravityCLISettings(o Options, root, home, bin string, dryRun bool) *Step {
+	dir := filepath.Join(home, ".gemini", "antigravity-cli")
+	if !dirExists(dir) {
+		return nil
+	}
+	srcRaw, err := os.ReadFile(filepath.Join(root, "settings.json"))
+	if err != nil {
+		return nil
+	}
+	mapped, err := vendorcfg.MapClaudeToAgySettings(srcRaw, home, bin)
+	if err != nil {
+		return &Step{Name: "antigravity-settings", Path: filepath.Join(dir, "settings.json"), Status: Failed, Reason: err.Error()}
+	}
+	if appRaw, err := os.ReadFile(filepath.Join(home, ".gemini", "config", "config.json")); err == nil {
+		if app, ok := vendorcfg.ReadAgyAppSettings(appRaw); ok {
+			vendorcfg.ApplyAgyAppPreset(mapped, app, false)
+		}
+	}
+	path := filepath.Join(dir, "settings.json")
+	have, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: "antigravity-settings", Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	want, err := vendorcfg.MergeAgySettings(have, mapped)
+	if err != nil {
+		return &Step{Name: "antigravity-settings", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	return applyHarnessConfigStep(o, "antigravity-settings", path, have, want, os.IsNotExist(readErr), 0o600, dryRun)
+}
+
+func syncCodexConfig(o Options, root string, dryRun bool) *Step {
+	dir := paths.CodexHome()
+	if !dirExists(dir) {
+		return nil
+	}
+	path := filepath.Join(dir, "config.toml")
+	src, err := os.ReadFile(filepath.Join(root, "settings.json"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return &Step{Name: "codex-settings", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	if !json.Valid(src) {
+		return &Step{Name: "codex-settings", Path: path, Status: Failed, Reason: "invalid settings JSON"}
+	}
+	overlay, losses := vendorcfg.MapClaudeToCodexOverlay(src)
+	if len(losses) == 1 && losses[0].Path == "settings.json" {
+		return &Step{Name: "codex-settings", Path: path, Status: Failed, Reason: losses[0].Detail}
+	}
+	have, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: "codex-settings", Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	want, err := vendorcfg.SpliceCodexBaseline(have, overlay)
+	if err != nil {
+		return &Step{Name: "codex-settings", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	step := applyHarnessConfigStep(o, "codex-settings", path, have, want, os.IsNotExist(readErr), 0o600, dryRun)
+	if step.Status != Failed {
+		step.Reason = "Codex UI baseline: " + strings.Join(overlay.Overrides(), ", ")
+		for _, item := range losses {
+			step.Reason += "; loss " + item.Path + ": " + item.Detail
+		}
+	}
+	return step
+}
+
+func syncCodexHarnessRules(o Options, root string, replace, dryRun bool) *Step {
+	codexDir := paths.CodexHome()
+	if !dirExists(codexDir) {
+		return nil
+	}
+	srcRaw, err := os.ReadFile(filepath.Join(root, "settings.json"))
+	if err != nil {
+		return nil
+	}
+	want, err := vendorcfg.RenderCodexHarnessRules(srcRaw)
+	if err != nil {
+		path := filepath.Join(codexDir, "rules", "claude-code-harness.rules")
+		return &Step{Name: "codex-rules", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	path := filepath.Join(codexDir, "rules", "claude-code-harness.rules")
+	step := writeProjectedFile(o, "codex-rules", path, want, replace, dryRun)
+	return &step
+}
+
+func syncCopilotSafetySettings(o Options, root, bin string, dryRun bool) *Step {
+	copilotDir := paths.CopilotHome()
+	if !dirExists(copilotDir) {
+		return nil
+	}
+	srcRaw, err := os.ReadFile(filepath.Join(root, "settings.json"))
+	if err != nil {
+		return nil
+	}
+	path := filepath.Join(copilotDir, "settings.json")
+	have, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: "copilot-settings", Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	want, err := vendorcfg.SpliceCopilotSafetyBaseline(have, srcRaw)
+	if err == nil {
+		mapped, _ := vendorcfg.MapClaudeToCopilotSettings(srcRaw, bin)
+		want, err = vendorcfg.SpliceCopilotSettings(want, mapped)
+	}
+	if err != nil {
+		return &Step{Name: "copilot-settings", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	return applyHarnessConfigStep(o, "copilot-settings", path, have, want, os.IsNotExist(readErr), 0o600, dryRun)
+}
+
+// syncCodexPlanes runs Codex's own steps: the config.toml baseline, the exec-policy rules and the launcher shim.
+func syncCodexPlanes(o Options, root, home, binDir, bin string, replace, dryRun bool) []Step {
+	var steps []Step
+	for _, s := range []*Step{
+		syncCodexConfig(o, root, dryRun),
+		syncCodexHarnessRules(o, root, replace, dryRun),
+		syncLauncherShim(o, "codex", "codex", home, binDir, bin, dryRun),
+	} {
+		if s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	return steps
+}
+
+// syncCopilotPlanes runs Copilot's own steps: settings baseline, scoped instructions, stale skill links, shim.
+func syncCopilotPlanes(o Options, root, home, binDir, bin string, replace, dryRun bool) []Step {
+	var steps []Step
+	if s := syncCopilotSafetySettings(o, root, bin, dryRun); s != nil {
+		steps = append(steps, *s)
+	}
+	steps = append(steps, syncCopilotInstructions(o, root, replace, dryRun)...)
+	steps = append(steps, retireCopilotSkillLinks(o, root, home, dryRun)...)
+	if s := syncLauncherShim(o, "copilot", "copilot", home, binDir, bin, dryRun); s != nil {
+		steps = append(steps, *s)
+	}
+	return steps
+}
+
+// syncCopilotInstructions projects core and path-scoped rules as $COPILOT_HOME/instructions/<name>.instructions.md.
+func syncCopilotInstructions(o Options, root string, replace, dryRun bool) []Step {
+	home := paths.CopilotHome()
+	entries, err := os.ReadDir(filepath.Join(root, "rules"))
+	if !dirExists(home) || err != nil {
+		return nil
+	}
+	var manifest ruleManifest
+	if raw, err := os.ReadFile(filepath.Join(root, "rules", "manifest.json")); err == nil {
+		_ = json.Unmarshal(raw, &manifest)
+	}
+	dstDir := filepath.Join(home, "instructions")
+	const suffix = ".instructions.md"
+	var steps []Step
+	var wanted []string
+	for _, e := range entries {
+		ov := manifest.Overrides["rules/"+e.Name()]
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") || ov.Skip {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, "rules", e.Name()))
+		if err != nil {
+			continue
+		}
+		stem := strings.TrimSuffix(e.Name(), ".md")
+		doc, ok := vendorcfg.ProjectCopilotInstruction(stem, raw, ov.Paths, ov.Tier == "core")
+		if !ok {
+			continue
+		}
+		wanted = append(wanted, stem+suffix)
+		steps = append(steps, writeProjectedFile(o, "copilot-instruction", filepath.Join(dstDir, stem+suffix), doc, replace, dryRun))
+	}
+	return append(steps, retireStaleProjections(o, "retire-copilot-instruction", dstDir, suffix, wanted, dryRun)...)
+}
+
+// retireStaleProjections removes synced files in dir whose source is gone; a hand-authored file is never touched.
+func retireStaleProjections(o Options, name, dir, suffix string, wanted []string, dryRun bool) []Step {
+	have, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var steps []Step
+	for _, e := range have {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), suffix) || slices.Contains(wanted, e.Name()) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		if raw, err := os.ReadFile(path); err != nil || !vendorcfg.HasSyncProvenance(raw) {
+			continue
+		}
+		if s := retireFile(o, name, path, "source rule no longer projected", dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	return steps
+}
+
+// retireCopilotSkillLinks removes $COPILOT_HOME/skills links that repeat a harness skill ~/.agents/skills serves.
+func retireCopilotSkillLinks(o Options, root, home string, dryRun bool) []Step {
+	dir := filepath.Join(paths.CopilotHome(), "skills")
+	have, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var steps []Step
+	for _, e := range have {
+		path := filepath.Join(dir, e.Name())
+		target, err := os.Readlink(path)
+		if err != nil || target != filepath.Join(root, "skills", e.Name()) {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(home, ".agents", "skills", e.Name())); err != nil {
+			continue
+		}
+		// A link holds no content to back up: its target is the harness skill directory itself.
+		step := Step{Name: "retire-copilot-skill-link", Path: path, Status: Replace, Reason: "served from ~/.agents/skills"}
+		if !dryRun {
+			step.Status = Replaced
+			if err := os.Remove(path); err != nil {
+				step.Status, step.Reason = Failed, err.Error()
+			}
+		}
+		steps = append(steps, step)
+	}
+	return steps
+}
+
+// syncOpencodePlanes runs OpenCode's own steps: the instructions array, the cli.json baseline, the launcher shim.
+func syncOpencodePlanes(o Options, root, home, binDir, bin string, dryRun bool) []Step {
+	var steps []Step
+	for _, s := range []*Step{
+		syncOpencodeInstructions(o, root, dryRun), syncOpencodeCLI(o, root, dryRun),
+		syncLauncherShim(o, "opencode", "opencode", home, binDir, bin, dryRun),
+	} {
+		if s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	return steps
+}
+
+// syncOpencodeInstructions references the core rule files from opencode's instructions array: live paths, no copies.
+func syncOpencodeInstructions(o Options, root string, dryRun bool) *Step {
+	path := opencodeConfigFile()
+	manifest, mErr := os.ReadFile(filepath.Join(root, "rules", "manifest.json"))
+	home, hErr := os.UserHomeDir()
+	if path == "" || mErr != nil || hErr != nil {
+		return nil
+	}
+	have, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: "opencode-instructions", Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	if len(bytes.TrimSpace(have)) == 0 {
+		have = []byte("{}\n")
+	}
+	var doc struct {
+		Instructions []string `json:"instructions"`
+	}
+	_ = json.Unmarshal(vendorcfg.StripJSONC(have), &doc)
+	merged := vendorcfg.MergeOpencodeInstructions(doc.Instructions, vendorcfg.CoreRuleFiles(manifest, root), root, home)
+	if slices.Equal(merged, doc.Instructions) {
+		return &Step{Name: "opencode-instructions", Path: path, Status: Unchanged}
+	}
+	want, err := vendorcfg.SpliceJSON(have, []string{"instructions"}, merged)
+	if err != nil {
+		return &Step{Name: "opencode-instructions", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	return applyHarnessConfigStep(o, "opencode-instructions", path, have, want, os.IsNotExist(readErr), 0o644, dryRun)
+}
+
+// syncOpencodeCLI sets the cli.json keys mapped from settings.json that the owner's cli.json does not already set.
+func syncOpencodeCLI(o Options, root string, dryRun bool) *Step {
+	dir := paths.OpencodeConfigDir()
+	claude, err := os.ReadFile(filepath.Join(root, "settings.json"))
+	if !dirExists(dir) || err != nil {
+		return nil
+	}
+	theme, _ := os.ReadFile(filepath.Join(root, "theme", "opencode.json"))
+	path := filepath.Join(dir, "cli.json")
+	have, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return &Step{Name: "opencode-cli", Path: path, Status: Failed, Reason: readErr.Error()}
+	}
+	want := have
+	if len(bytes.TrimSpace(want)) == 0 {
+		want = []byte("{\n  \"$schema\": \"https://opencode.ai/v2/cli.json\"\n}\n")
+	}
+	unset := vendorcfg.OpencodeCLIUnset(vendorcfg.MapClaudeToOpencodeCLI(claude, theme), want)
+	if want, err = spliceCLIKeys(want, unset); err != nil {
+		return &Step{Name: "opencode-cli", Path: path, Status: Failed, Reason: err.Error()}
+	}
+	if bytes.Equal(want, have) || (os.IsNotExist(readErr) && !bytes.Contains(want, []byte(","))) {
+		return &Step{Name: "opencode-cli", Path: path, Status: Unchanged}
+	}
+	return applyHarnessConfigStep(o, "opencode-cli", path, have, want, os.IsNotExist(readErr), 0o644, dryRun)
+}
+
+// spliceCLIKeys sets each unset key in doc: a whole key, or the members of an object one level down.
+func spliceCLIKeys(doc []byte, unset map[string]any) ([]byte, error) {
+	var err error
+	for _, key := range slices.Sorted(maps.Keys(unset)) {
+		sub, isObj := unset[key].(map[string]any)
+		if !isObj || key == "theme" {
+			if doc, err = vendorcfg.SpliceJSON(doc, []string{key}, unset[key]); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(sub)) {
+			if doc, err = vendorcfg.SpliceJSON(doc, []string{key, name}, sub[name]); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return doc, nil
+}
+
+// retireOpencodeBuiltin removes a generated agent file named after an OpenCode built-in, whatever its case on disk.
+func retireOpencodeBuiltin(o Options, agentDir, stem string, dryRun bool) []Step {
+	entries, err := os.ReadDir(agentDir)
+	if err != nil {
+		return nil
+	}
+	var steps []Step
+	for _, e := range entries {
+		if e.IsDir() || !strings.EqualFold(e.Name(), stem+".md") {
+			continue
+		}
+		path := filepath.Join(agentDir, e.Name())
+		if raw, err := os.ReadFile(path); err != nil || !vendorcfg.HasSyncProvenance(raw) {
+			continue
+		}
+		if s := retireFile(o, "retire-opencode-builtin", path, "OpenCode ships its own "+strings.ToLower(stem), dryRun); s != nil {
+			steps = append(steps, *s)
+		}
+	}
+	return steps
+}
+
+// shimMarker opens every launcher shim this install writes; a file without it is someone else's and is moved aside.
+const shimMarker = "#!/bin/sh\n# Written by claude-code install"
+
+// syncLauncherShim writes <binDir>/<name>, a script that re-enters `claude-code <verb> --launcher`.
+func syncLauncherShim(o Options, name, verb, home, binDir, bin string, dryRun bool) *Step {
+	if binDir == "" {
+		return nil
+	}
+	cleanBin := filepath.Clean(binDir)
+	if cleanBin != filepath.Join(home, ".claude", "bin") {
+		if _, err := os.Stat(filepath.Join(cleanBin, "claude")); err != nil {
+			return nil
+		}
+	}
+	native := findNativeBinary(name, cleanBin)
+	if native == "" {
+		return nil
+	}
+	step := Step{Name: name + "-shim", Path: filepath.Join(cleanBin, name), Reason: "native " + name + " -> " + native}
+	want := fmt.Sprintf(shimMarker+" (edits are overwritten); native %[1]s is %[2]s.\n"+
+		"cc=%[3]s\n"+
+		"[ -x \"$cc\" ] && exec \"$cc\" %[4]s --launcher \"$@\"\n"+
+		"echo \"%[1]s: $cc is missing; running native %[1]s without the harness overlay\" >&2\n"+
+		"case \"$1\" in /*/%[1]s) n=$1; shift; exec \"$n\" \"$@\" ;; esac\n"+
+		"exec %[2]q \"$@\"\n", name, native, bin, verb)
+	prev, foreign, err := readShim(step.Path)
+	switch {
+	case err == nil && !foreign && string(prev) == want:
+		step.Status = Unchanged
+		return &step
+	case foreign:
+		step.Reason += "; the " + name + " found there moves to " + shimBackupDir(o)
+	}
+	step.Status = Replace
+	if os.IsNotExist(err) {
+		step.Status = Install
+	}
+	if dryRun {
+		return &step
+	}
+	return writeLauncherShim(o, step, []byte(want), foreign)
+}
+
+// readShim reads a shim this install wrote; a link or a file too large to be one is foreign and is not read:
+// the vendor binaries found at these paths run to hundreds of MB.
+func readShim(path string) (content []byte, foreign bool, err error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 4096 {
+		return nil, true, nil
+	}
+	content, err = os.ReadFile(path)
+	return content, err == nil && !strings.HasPrefix(string(content), shimMarker), err
+}
+
+func shimBackupDir(o Options) string { return filepath.Join(filepath.Dir(o.BackupDir), "bin") }
+
+// writeLauncherShim renames a foreign binary into the backups (never copied: these are hundreds of MB), then writes.
+func writeLauncherShim(o Options, step Step, want []byte, foreign bool) *Step {
+	fail := func(err error) *Step {
+		step.Status, step.Reason = Failed, err.Error()
+		return &step
+	}
+	if foreign {
+		if o.BackupDir == "" {
+			return fail(errors.New("no backup directory for the existing " + step.Name + "; it was left alone"))
+		}
+		dir := shimBackupDir(o)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return fail(err)
+		}
+		kept := filepath.Join(dir, filepath.Base(step.Path)+"."+time.Now().UTC().Format("20060102T150405Z"))
+		if err := os.Rename(step.Path, kept); err != nil {
+			return fail(err)
+		}
+	}
+	if err := fsx.WriteAtomic(step.Path, want, 0o755); err != nil {
+		return fail(err)
+	}
+	done := Replaced
+	if step.Status == Install {
+		done = Installed
+	}
+	step.Status, step.Bytes = done, int64(len(want))
+	return &step
+}
+
+func findNativeBinary(name, skipDir string) string {
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if !filepath.IsAbs(dir) || filepath.Clean(dir) == skipDir {
+			continue
+		}
+		p, err := exec.LookPath(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		if real, err := filepath.EvalSymlinks(p); err == nil && filepath.Clean(filepath.Dir(real)) == skipDir {
+			continue
+		}
+		return p
+	}
+	return ""
+}
+
+func writeProjectedFile(o Options, name, path string, want []byte, replace, dryRun bool) Step {
+	prev, err := os.ReadFile(path)
+	created := os.IsNotExist(err)
+	if err != nil && !created {
+		return Step{Name: name, Path: path, Status: Failed, Reason: err.Error()}
+	}
+	if !created && bytes.Equal(prev, want) {
+		return Step{Name: name, Path: path, Status: Unchanged}
+	}
+	if !created && !replace && !vendorcfg.HasSyncProvenance(prev) {
+		status := Kept
+		if dryRun {
+			status = Keep
+		}
+		return Step{Name: name, Path: path, Status: status, Reason: "hand-authored file kept (pass --replace to overwrite)"}
+	}
+	reason := fmt.Sprintf("%d -> %d bytes", len(prev), len(want))
+	if dryRun {
+		st := Replace
+		if created {
+			st = Install
+		}
+		return Step{Name: name, Path: path, Status: st, Reason: reason}
+	}
+	if !created && o.BackupDir != "" {
+		if _, err := backupFile(o, path, name+"-"+filepath.Base(path)); err != nil {
+			return Step{Name: name, Path: path, Status: Failed, Reason: err.Error()}
+		}
+	}
+	if err := fsx.WriteAtomic(path, want, 0o644); err != nil {
+		return Step{Name: name, Path: path, Status: Failed, Reason: err.Error()}
+	}
+	done := Replaced
+	if created {
+		done = Installed
+	}
+	return Step{Name: name, Path: path, Status: done, Bytes: int64(len(want)), Reason: reason}
+}
+
+func retireFile(o Options, name, path, reason string, dryRun bool) *Step {
+	if _, err := os.Lstat(path); err != nil {
+		return nil
+	}
+	if dryRun {
+		return &Step{Name: name, Path: path, Status: Replace, Reason: reason}
+	}
+	if o.BackupDir != "" {
+		tag := name + "-" + filepath.Base(filepath.Dir(path)) + "-" + filepath.Base(path)
+		if _, err := backupFile(o, path, tag); err != nil {
+			return &Step{Name: name, Path: path, Status: Failed, Reason: err.Error()}
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		return &Step{Name: name, Path: path, Status: Failed, Reason: err.Error()}
+	}
+	return &Step{Name: name, Path: path, Status: Replaced, Reason: reason}
+}
+
+// syncCodexMCPs ensures [mcp_servers.harness] is present and current in ~/.codex/config.toml.
+func syncCodexMCPBlock(have []byte, bin string) ([]byte, error) {
+	args := []string{"agents", "codemode", "--mcp"}
+	if bytes.Contains(have, []byte("[mcp_servers.harness]")) {
+		out, err := vendorcfg.SpliceTOML(have, []string{"mcp_servers", "harness", "command"}, bin)
+		if err != nil {
+			return nil, err
+		}
+		return vendorcfg.SpliceTOML(out, []string{"mcp_servers", "harness", "args"}, args)
+	}
+	block := fmt.Sprintf("\n[mcp_servers.harness]\ncommand = %q\nargs = [%q, %q, %q]\n", bin, args[0], args[1], args[2])
+	trimmed := bytes.TrimRight(have, "\r\n")
+	if len(trimmed) == 0 {
+		return []byte(strings.TrimLeft(block, "\n")), nil
+	}
+	return append(slices.Clone(trimmed), []byte("\n"+block)...), nil
+}

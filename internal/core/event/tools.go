@@ -2,6 +2,7 @@ package event
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -18,7 +19,7 @@ func (in HookInput) IsBash() bool {
 // IsWrite reports whether the tool call creates or modifies a file in any supported agent dialect.
 func (in HookInput) IsWrite() bool {
 	switch strings.ToLower(strings.TrimSpace(in.ToolName)) {
-	case "write", "edit", "multiedit", "write_file", "edit_file",
+	case "write", "edit", "multiedit", "write_file", "edit_file", "create", "apply_patch", "patch",
 		"replace_file_content", "multi_replace_file_content", "write_to_file", "notebookedit":
 		return true
 	default:
@@ -29,7 +30,7 @@ func (in HookInput) IsWrite() bool {
 // IsRead reports whether the tool call reads a file in any supported agent dialect.
 func (in HookInput) IsRead() bool {
 	switch strings.ToLower(strings.TrimSpace(in.ToolName)) {
-	case "read", "read_file", "view_file":
+	case "read", "read_file", "view_file", "view":
 		return true
 	default:
 		return false
@@ -39,7 +40,7 @@ func (in HookInput) IsRead() bool {
 // IsAgent reports whether the tool call spawns a subagent in any supported agent dialect.
 func (in HookInput) IsAgent() bool {
 	switch strings.ToLower(strings.TrimSpace(in.ToolName)) {
-	case "agent", "task":
+	case "agent", "task", "invoke_subagent", "subagent":
 		return true
 	default:
 		return false
@@ -76,6 +77,11 @@ func (in HookInput) ToolPaths() []string {
 			out = append(out, strings.TrimSpace(value))
 		}
 	}
+	for _, p := range in.applyPatchPaths() {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
 	return out
 }
 
@@ -87,6 +93,9 @@ func (in HookInput) ToolPath() string {
 		if value, ok := in.ToolInput[key].(string); ok && strings.TrimSpace(value) != "" {
 			return value
 		}
+	}
+	if paths := in.applyPatchPaths(); len(paths) > 0 {
+		return paths[0]
 	}
 	return ""
 }
@@ -140,17 +149,25 @@ type ToolWrite struct {
 	Edits   []ToolEdit
 }
 
-// ToolWrite reads a Write, Edit or MultiEdit call; ok is false for a write whose shape is not known here.
+// ToolWrite reads a Write, Edit or MultiEdit call across Claude, Antigravity, OpenCode and Copilot dialects.
 func (in HookInput) ToolWrite() (ToolWrite, bool) {
-	if content, ok := in.ToolInput["content"].(string); ok {
-		return ToolWrite{Whole: true, Content: content}, true
+	for _, key := range []string{"content", "Content", "file_text"} {
+		if content, ok := in.ToolInput[key].(string); ok {
+			return ToolWrite{Whole: true, Content: content}, true
+		}
 	}
 	if edit, ok := hookFields(in.ToolInput).edit(); ok {
 		return ToolWrite{Edits: []ToolEdit{edit}}, true
 	}
-	list, ok := in.ToolInput["edits"].([]any)
-	if !ok || len(list) == 0 {
-		return ToolWrite{}, false
+	var list []any
+	for _, key := range []string{"edits", "Edits"} {
+		if raw, ok := in.ToolInput[key].([]any); ok && len(raw) > 0 {
+			list = raw
+			break
+		}
+	}
+	if len(list) == 0 {
+		return in.applyPatchWrite()
 	}
 	var out ToolWrite
 	for _, item := range list {
@@ -164,13 +181,132 @@ func (in HookInput) ToolWrite() (ToolWrite, bool) {
 	return out, true
 }
 
-// edit reads one old_string, new_string replacement.
+// edit reads one replacement across Claude, Antigravity, OpenCode and Copilot key dialects.
 func (f hookFields) edit() (ToolEdit, bool) {
-	oldText, hasOld := f["old_string"].(string)
-	newText, hasNew := f["new_string"].(string)
-	if !hasOld || !hasNew {
-		return ToolEdit{}, false
+	if oldText, hasOld := f["old_string"].(string); hasOld {
+		if newText, hasNew := f["new_string"].(string); hasNew {
+			all, _ := f["replace_all"].(bool)
+			return ToolEdit{Old: oldText, New: newText, All: all}, true
+		}
 	}
-	all, _ := f["replace_all"].(bool)
-	return ToolEdit{Old: oldText, New: newText, All: all}, true
+	if oldText, hasOld := f["Target"].(string); hasOld {
+		if newText, hasNew := f["Replacement"].(string); hasNew {
+			return ToolEdit{Old: oldText, New: newText, All: true}, true
+		}
+	}
+	if oldText, hasOld := f["oldString"].(string); hasOld {
+		if newText, hasNew := f["newString"].(string); hasNew {
+			all, _ := f["replaceAll"].(bool)
+			return ToolEdit{Old: oldText, New: newText, All: all}, true
+		}
+	}
+	if oldText, hasOld := f["old_str"].(string); hasOld {
+		if newText, hasNew := f["new_str"].(string); hasNew {
+			return ToolEdit{Old: oldText, New: newText}, true
+		}
+	}
+	if oldText, hasOld := f["oldText"].(string); hasOld { // Pi's edits: [{oldText, newText}]
+		if newText, hasNew := f["newText"].(string); hasNew {
+			return ToolEdit{Old: oldText, New: newText}, true
+		}
+	}
+	return ToolEdit{}, false
+}
+
+// applyPatchText extracts raw patch text of Codex apply_patch or OpenCode patch from command, input, patch, patchText.
+func (in HookInput) applyPatchText() string {
+	name := strings.ToLower(strings.TrimSpace(in.ToolName))
+	if (name != "apply_patch" && name != "patch") || len(in.ToolInput) == 0 {
+		return ""
+	}
+	for _, key := range []string{"command", "input", "patch", "patchText"} {
+		if s, ok := in.ToolInput[key].(string); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// applyPatchPaths extracts unique file paths from Codex apply_patch headers.
+func (in HookInput) applyPatchPaths() []string {
+	text := in.applyPatchText()
+	if text == "" {
+		return nil
+	}
+	prefixes := []string{"*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "}
+	var out []string
+	for line := range strings.SplitSeq(text, "\n") {
+		trimmed := strings.TrimRight(line, "\r")
+		for _, pfx := range prefixes {
+			if p, ok := strings.CutPrefix(trimmed, pfx); ok {
+				if p = strings.TrimSpace(p); p != "" && !slices.Contains(out, p) {
+					out = append(out, p)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// applyPatchWrite converts Codex apply_patch Add File and Update File hunks into ToolWrite.
+func (in HookInput) applyPatchWrite() (ToolWrite, bool) {
+	text := in.applyPatchText()
+	if text == "" {
+		return ToolWrite{}, false
+	}
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	if strings.Contains(text, "*** Add File: ") && !strings.Contains(text, "*** Update File: ") {
+		return in.applyPatchAdd(lines)
+	}
+	return in.applyPatchEdits(lines)
+}
+
+func (in HookInput) applyPatchAdd(lines []string) (ToolWrite, bool) {
+	var body []string
+	inFile := false
+	for _, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "*** Add File: "):
+			inFile = true
+		case strings.HasPrefix(line, "*** "):
+			inFile = false
+		case inFile && strings.HasPrefix(line, "+"):
+			body = append(body, line[1:])
+		}
+	}
+	if len(body) == 0 {
+		return ToolWrite{}, false
+	}
+	return ToolWrite{Whole: true, Content: strings.Join(body, "\n")}, true
+}
+
+func (in HookInput) applyPatchEdits(lines []string) (ToolWrite, bool) {
+	var edits []ToolEdit
+	var oldLines, newLines []string
+	flush := func() {
+		if len(oldLines) > 0 || len(newLines) > 0 {
+			edits = append(edits, ToolEdit{Old: strings.Join(oldLines, "\n"), New: strings.Join(newLines, "\n")})
+			oldLines, newLines = nil, nil
+		}
+	}
+	inHunk := false
+	for _, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "@@"):
+			flush()
+			inHunk = true
+		case strings.HasPrefix(line, "*** "):
+			flush()
+			inHunk = false
+		case !inHunk || len(line) == 0:
+		case line[0] == ' ':
+			oldLines, newLines = append(oldLines, line[1:]), append(newLines, line[1:])
+		case line[0] == '-':
+			oldLines = append(oldLines, line[1:])
+		case line[0] == '+':
+			newLines = append(newLines, line[1:])
+		}
+	}
+	flush()
+	return ToolWrite{Edits: edits}, len(edits) > 0
 }

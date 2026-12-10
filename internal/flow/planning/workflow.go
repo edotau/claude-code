@@ -1,4 +1,4 @@
-package plan
+package planning
 
 import (
 	"cmp"
@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/flow/plan"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
@@ -31,20 +32,20 @@ type TaskOutcome struct {
 
 // WorkflowState carries plan execution progress and outcomes through GoroutinesOrchestrator.
 type WorkflowState struct {
-	Doc      PlanDoc
+	Doc      plan.PlanDoc
 	Outcomes map[ids.OrderKey]TaskOutcome
 	Order    []ids.OrderKey
 	Report   workflow.GoroutinesReport
 }
 
 // TaskRunner executes one plan task using its resolved workflow.AgentConfig (agent, provider, and runner options).
-type TaskRunner func(ctx context.Context, doc PlanDoc, task Task, agentCfg workflow.AgentConfig) (TaskOutcome, error)
+type TaskRunner func(ctx context.Context, doc plan.PlanDoc, task plan.Task, agentCfg workflow.AgentConfig) (TaskOutcome, error)
 
 // TaskVerifier runs an optional sequential verification step immediately after a task completes in its lane.
-type TaskVerifier func(ctx context.Context, doc PlanDoc, task Task, outcome TaskOutcome) error
+type TaskVerifier func(ctx context.Context, doc plan.PlanDoc, task plan.Task, outcome TaskOutcome) error
 
 // TaskRouteFunc optionally inspects a finished task to skip downstream tasks or spawn dynamic follow-ups.
-type TaskRouteFunc func(ctx context.Context, state WorkflowState, task Task, outcome TaskOutcome) (workflow.RouteDecision[WorkflowState], error)
+type TaskRouteFunc func(ctx context.Context, state WorkflowState, task plan.Task, outcome TaskOutcome) (workflow.RouteDecision[WorkflowState], error)
 
 // WorkflowOptions configures slot capacity, agent/pool defaults, verification, ticking, and routing for plan execution.
 type WorkflowOptions struct {
@@ -60,7 +61,7 @@ type WorkflowOptions struct {
 
 // TaskAgentConfig resolves a plan Task's agent, provider overlay, and runner options via workflow/agent.go.
 func TaskAgentConfig(
-	roster subagents.Roster, pool *route.PoolTopology, base route.Overlay, t Task,
+	roster subagents.Roster, pool *route.PoolTopology, base route.Overlay, t plan.Task,
 ) (workflow.AgentConfig, error) {
 	ov := t.Order().Route
 	agentType := cmp.Or(string(t.Agent), string(ov.Agent))
@@ -84,7 +85,7 @@ func TaskAgentConfig(
 // NewWorkflow compiles doc into a reusable SubWorkflow backed by GoroutinesOrchestrator for mixed sequential and
 // parallel slot-filling execution across agents, providers, and runners.
 func NewWorkflow(
-	doc PlanDoc, run TaskRunner, opts WorkflowOptions,
+	doc plan.PlanDoc, run TaskRunner, opts WorkflowOptions,
 ) (*workflow.SubWorkflow[WorkflowState], error) {
 	if run == nil {
 		return nil, errors.New("plan workflow: task runner is required")
@@ -115,11 +116,11 @@ func NewWorkflow(
 	return workflow.NewSubWorkflow("plan-"+string(doc.ID), wrapped), nil
 }
 
-func partitionPlanTasks(tasks []Task) (doneSet, activeSet map[ids.OrderKey]bool) {
+func partitionPlanTasks(tasks []plan.Task) (doneSet, activeSet map[ids.OrderKey]bool) {
 	doneSet = make(map[ids.OrderKey]bool, len(tasks))
 	activeSet = make(map[ids.OrderKey]bool, len(tasks))
 	for _, t := range tasks {
-		st := normalizeStatus(t.Status)
+		st := plan.NormalizeStatus(t.Status)
 		if st == status.WorkPassed {
 			doneSet[t.ID] = true
 			continue
@@ -132,7 +133,7 @@ func partitionPlanTasks(tasks []Task) (doneSet, activeSet map[ids.OrderKey]bool)
 }
 
 func buildPlanGoroutineTasks(
-	doc PlanDoc, run TaskRunner, opts WorkflowOptions, doneSet, activeSet map[ids.OrderKey]bool,
+	doc plan.PlanDoc, run TaskRunner, opts WorkflowOptions, doneSet, activeSet map[ids.OrderKey]bool,
 ) ([]workflow.GoroutineTask[WorkflowState], error) {
 	var out []workflow.GoroutineTask[WorkflowState]
 	for _, task := range doc.Tasks {
@@ -164,9 +165,9 @@ func buildPlanGoroutineTasks(
 	return out, nil
 }
 
-func resolvePlanAfter(t Task, doneSet, activeSet map[ids.OrderKey]bool) ([]string, error) {
+func resolvePlanAfter(t plan.Task, doneSet, activeSet map[ids.OrderKey]bool) ([]string, error) {
 	var after []string
-	for _, dep := range dependencies(t) {
+	for _, dep := range plan.Dependencies(t) {
 		if doneSet[dep] {
 			continue
 		}
@@ -179,11 +180,11 @@ func resolvePlanAfter(t Task, doneSet, activeSet map[ids.OrderKey]bool) ([]strin
 }
 
 func buildPlanTaskWorkflow(
-	doc PlanDoc, task Task, agentCfg workflow.AgentConfig, run TaskRunner, opts WorkflowOptions,
+	doc plan.PlanDoc, task plan.Task, agentCfg workflow.AgentConfig, run TaskRunner, opts WorkflowOptions,
 ) workflow.Workflow[WorkflowState] {
 	execStep := workflow.StepFunc("execute", func(ctx context.Context, st WorkflowState) (WorkflowState, error) {
 		if opts.AutoTick && doc.Path != "" {
-			_ = Tick(doc.Path, string(task.ID), "", "")
+			_ = plan.Tick(doc.Path, string(task.ID), "", "")
 		}
 		out, err := run(ctx, doc, task, agentCfg)
 		if err != nil {
@@ -216,7 +217,7 @@ func buildPlanTaskWorkflow(
 		steps = append(steps, workflow.StepFunc("tick", func(_ context.Context, st WorkflowState) (WorkflowState, error) {
 			out := st.Outcomes[task.ID]
 			if out.SHA != "" {
-				return st, Tick(doc.Path, string(task.ID), out.SHA, "")
+				return st, plan.Tick(doc.Path, string(task.ID), out.SHA, "")
 			}
 			return st, nil
 		}))
@@ -224,7 +225,7 @@ func buildPlanTaskWorkflow(
 	return workflow.NewSequentialOrchestrator("task-"+string(task.ID), steps...)
 }
 
-func planGatesReady(task Task, gates map[ids.GateKey]status.GateStatus) func(WorkflowState) bool {
+func planGatesReady(task plan.Task, gates map[ids.GateKey]status.GateStatus) func(WorkflowState) bool {
 	if len(task.Gates) == 0 {
 		return nil
 	}
@@ -243,7 +244,7 @@ func planGatesReady(task Task, gates map[ids.GateKey]status.GateStatus) func(Wor
 	}
 }
 
-func planTaskRoute(task Task, fn TaskRouteFunc) workflow.RouteFunc[WorkflowState] {
+func planTaskRoute(task plan.Task, fn TaskRouteFunc) workflow.RouteFunc[WorkflowState] {
 	if fn == nil {
 		return nil
 	}
@@ -277,7 +278,7 @@ func mergeWorkflowState(
 
 // ToDoc compiles open PlanDoc tasks into a declarative skilldoc.Doc via workflow.DAG with resolved agent configs.
 func ToDoc(
-	doc PlanDoc, roster subagents.Roster, pool *route.PoolTopology, base route.Overlay,
+	doc plan.PlanDoc, roster subagents.Roster, pool *route.PoolTopology, base route.Overlay,
 ) (*skilldoc.Doc, error) {
 	doneSet, activeSet := partitionPlanTasks(doc.Tasks)
 	var steps []workflow.Step
@@ -316,7 +317,7 @@ type AuthorState struct {
 	ScoutNotes    map[string]string
 	DraftMarkdown string
 	AuditVerdict  string
-	Doc           PlanDoc
+	Doc           plan.PlanDoc
 }
 
 // AuthorOptions configures the Explore, gemini, Plan, and codex agents used to author and audit a dated plan.
@@ -419,7 +420,7 @@ func formatArchitectPrompt(s AuthorState) string {
 
 func applyArchitectDraft(s AuthorState, answer string) AuthorState {
 	s.DraftMarkdown = answer
-	if doc, err := Parse("draft.md", []byte(answer)); err == nil {
+	if doc, err := plan.Parse("draft.md", []byte(answer)); err == nil {
 		s.Doc = doc
 	}
 	return s

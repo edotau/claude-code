@@ -30,3 +30,24 @@ func TestDecodeInputAndContextInvariants(t *testing.T) {
 		t.Fatalf("Context() = %+v, want Pct=100 and derived UsedTokens=1500", ctx)
 	}
 }
+
+func TestAntigravityStatuslinePayload(t *testing.T) {
+	raw := `{"model":{"id":"gemini-4-argon","display_name":"Orchestrator (Argon)"},` +
+		`"workspace":{"current_dir":"/Users/edotau/.claude"},` +
+		`"cost":{"total_usd":1.25},` +
+		`"quota":{"flash":{"remaining_fraction":0.8,"reset_time":"2026-12-10T12:00:00Z"},` +
+		`"pro":{"remaining_fraction":0.25,"reset_in_seconds":3600}}}`
+	in, err := ParseInput([]byte(raw))
+	if err != nil {
+		t.Fatalf("ParseInput agy: %v", err)
+	}
+	if in.Cost.EffectiveUSD() != 1.25 {
+		t.Fatalf("EffectiveUSD = %v, want 1.25", in.Cost.EffectiveUSD())
+	}
+	if in.RateLimits.SevenDay == nil || in.RateLimits.SevenDay.UsedPercentage == nil {
+		t.Fatalf("RateLimits.SevenDay nil for agy quota")
+	}
+	if got := *in.RateLimits.SevenDay.UsedPercentage; got < 74.9 || got > 75.1 || in.RateLimits.SevenDay.ResetsAt == 0 {
+		t.Fatalf("SevenDay = %+v (used=%v), want 75%% and non-zero ResetsAt", in.RateLimits.SevenDay, got)
+	}
+}

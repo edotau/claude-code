@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,12 +36,31 @@ type ContextWindowInput struct {
 	UsedPercentage    float64 `json:"used_percentage"`
 	TotalInputTokens  int64   `json:"total_input_tokens,omitempty"`
 	TotalOutputTokens int64   `json:"total_output_tokens,omitempty"`
+	// Copilot reports live context use in current_context_* while its total_* counters stay cumulative.
+	CurrentContextTokens      int64   `json:"current_context_tokens,omitempty"`
+	CurrentContextUsedPercent float64 `json:"current_context_used_percentage,omitempty"`
 }
 
-// CostInput carries optional session cost metrics from Claude Code's statusline payload.
+// CostInput carries optional session cost metrics from Claude Code or Antigravity statusline payloads.
 type CostInput struct {
 	TotalCostUSD    float64 `json:"total_cost_usd,omitempty"`
+	TotalUSD        float64 `json:"total_usd,omitempty"`
 	TotalDurationMS int64   `json:"total_duration_ms,omitempty"`
+}
+
+// EffectiveUSD returns the session cost in USD across Claude Code (total_cost_usd) and Antigravity (total_usd).
+func (c CostInput) EffectiveUSD() float64 {
+	if c.TotalCostUSD > 0 {
+		return c.TotalCostUSD
+	}
+	return c.TotalUSD
+}
+
+// QuotaBucketInput carries one Antigravity quota bucket from statusLine stdin JSON.
+type QuotaBucketInput struct {
+	RemainingFraction *float64 `json:"remaining_fraction"`
+	ResetTime         string   `json:"reset_time,omitempty"`
+	ResetInSeconds    *int64   `json:"reset_in_seconds,omitempty"`
 }
 
 // RateWindowInput is one rate-limit window; ResetsAt is a Unix time in seconds.
@@ -53,16 +74,17 @@ type RateLimitsInput struct {
 	SevenDay *RateWindowInput `json:"seven_day"`
 }
 
-// Input represents the decoded Claude Code statusline JSON read from standard input.
+// Input represents the decoded Claude Code or Antigravity statusline JSON read from standard input.
 type Input struct {
-	SessionID      string             `json:"session_id,omitempty"`
-	CWD            string             `json:"cwd,omitempty"`
-	TranscriptPath string             `json:"transcript_path,omitempty"`
-	Model          ModelInput         `json:"model"`
-	Workspace      WorkspaceInput     `json:"workspace"`
-	ContextWindow  ContextWindowInput `json:"context_window"`
-	Cost           CostInput          `json:"cost"`
-	RateLimits     RateLimitsInput    `json:"rate_limits"`
+	SessionID      string                      `json:"session_id,omitempty"`
+	CWD            string                      `json:"cwd,omitempty"`
+	TranscriptPath string                      `json:"transcript_path,omitempty"`
+	Model          ModelInput                  `json:"model"`
+	Workspace      WorkspaceInput              `json:"workspace"`
+	ContextWindow  ContextWindowInput          `json:"context_window"`
+	Cost           CostInput                   `json:"cost"`
+	RateLimits     RateLimitsInput             `json:"rate_limits"`
+	Quota          map[string]QuotaBucketInput `json:"quota,omitempty"`
 }
 
 // DecodeInput reads and unmarshals a Claude Code statusline JSON payload from r.
@@ -87,7 +109,43 @@ func ParseInput(raw []byte) (Input, error) {
 	if err := json.Unmarshal(trimmed, &in); err != nil {
 		return Input{}, fmt.Errorf("statusline: decode input json: %w", err)
 	}
+	if in.RateLimits.SevenDay == nil && len(in.Quota) > 0 {
+		in.RateLimits.SevenDay = quotaToRateWindow(in.Quota, time.Now())
+	}
+	// Copilot reports live usage under current_context_*; its total_* and used_percentage stay 0.
+	if cw := &in.ContextWindow; cw.CurrentContextTokens > 0 && cw.TotalInputTokens == 0 {
+		cw.TotalInputTokens = cw.CurrentContextTokens
+		if cw.UsedPercentage <= 0 {
+			cw.UsedPercentage = cw.CurrentContextUsedPercent
+		}
+	}
 	return in, nil
+}
+
+// quotaToRateWindow maps Antigravity's most-constrained quota bucket onto RateLimits.SevenDay.
+func quotaToRateWindow(quota map[string]QuotaBucketInput, now time.Time) *RateWindowInput {
+	var best *RateWindowInput
+	bestUsed := -1.0
+	for _, key := range slices.Sorted(maps.Keys(quota)) {
+		b := quota[key]
+		if b.RemainingFraction == nil {
+			continue
+		}
+		used := min(max((1-*b.RemainingFraction)*100, 0), 100)
+		if best != nil && used <= bestUsed {
+			continue
+		}
+		bestUsed = used
+		val := used
+		var resetsAt int64
+		if t, err := time.Parse(time.RFC3339, strings.TrimSpace(b.ResetTime)); err == nil {
+			resetsAt = t.Unix()
+		} else if b.ResetInSeconds != nil && *b.ResetInSeconds > 0 {
+			resetsAt = now.Unix() + *b.ResetInSeconds
+		}
+		best = &RateWindowInput{UsedPercentage: &val, ResetsAt: resetsAt}
+	}
+	return best
 }
 
 // ModelLabel returns the preferred display label for the active model.

@@ -1,6 +1,6 @@
-// dispatch-spawn: spawn background dispatches from `/dispatch`, show running dispatches owned by this session
-// in the band under the status line, and append each subagent's active dispatches and native background Bash tasks as
-// additional child rows directly under that subagent's native `AgentRow`.
+// dispatch-spawn: spawn background dispatches from `/dispatch`, show running dispatches owned by this session as
+// interactive full-width rows below the prompt hint line (with an inline live-tail and Stop drawer on click/Enter),
+// and append each subagent's active dispatches and native background Bash tasks under that subagent's `AgentRow`.
 //
 //   /dispatch [--agent <id>] [--tier <t>] [--ability <a>[=<via>]]... <task>   start one in the background
 //   /dispatch list                                                            list ones this session started
@@ -20,6 +20,9 @@ import {
   str,
   type AgentState,
   type CallWatcher,
+  type DispatchBand,
+  type DispatchDetail,
+  type DispatchItem,
   type Host,
   type JsonObject,
   type MessageRow,
@@ -33,6 +36,9 @@ const TREE_SCHEMAS = [1] as const
 const RECORD_SCHEMAS = [2] as const
 const BAND_KEY = 'dispatch-spawn'
 const POLL_MS = 5_000
+const AGE_TICK_MS = 1_000
+const TAIL_LAST_EVENTS = 24
+const MAX_DRAWER_LINES = 6
 const MAX_ROWS = 8
 const TASK_CLIP = 32
 const VALUE_FLAGS: readonly string[] = [
@@ -63,21 +69,27 @@ export type Tracked = {
   readonly key: string
   readonly task: string
   readonly handle: StreamHandle
+  readonly startedAt: number
   id: string
   status: string
   agent: string
+  provider: string
   model: string
   tokensOut: number
   lastText: string
+  readonly tail: TailBuffer
 }
 
 export type DispatchEvent = {
   readonly type: string
+  readonly kind: string
   readonly id: string
   readonly status: string
   readonly agent: string
+  readonly provider: string
   readonly model: string
   readonly tokensOut: number
+  readonly toolName: string
   readonly text: string
   readonly error: string
 }
@@ -86,10 +98,18 @@ export type TreeRow = {
   readonly id: string
   readonly status: string
   readonly agent: string
+  readonly provider: string
   readonly model: string
   readonly description: string
   readonly owner: string
   readonly startedAt: number
+  readonly tokens: number
+}
+
+export type TailBuffer = {
+  lines: string[]
+  partialText: string
+  tokens: number
 }
 
 export type BgTask = {
@@ -196,27 +216,106 @@ export const eventOf = (line: string): DispatchEvent | null => {
   const e = doc.value
   const d = isObject(e['dispatch']) ? e['dispatch'] : {}
   const route = isObject(d['route']) ? d['route'] : {}
-  const usage = isObject(d['usage']) ? d['usage'] : {}
+  const usage = isObject(d['usage']) ? d['usage'] : isObject(e['usage']) ? e['usage'] : {}
   return {
     type: str(e['type']),
+    kind: str(e['kind']),
     id: str(d['id']) || str(e['id']),
     status: str(d['status']) || str(e['status']),
     agent: str(route['agent']),
+    provider: str(route['provider']),
     model: servedId(route),
     tokensOut: num(usage['output_tokens']),
+    toolName: str(e['tool_name']),
     text: str(e['text']),
     error: str(d['error']) || str(e['error']),
   }
 }
 
-const applyEvent = (t: Tracked, e: DispatchEvent): void => {
+export const newTailBuffer = (): TailBuffer => ({ lines: [], partialText: '', tokens: 0 })
+
+const pushTailLine = (buf: TailBuffer, raw: string): void => {
+  const clean = clip(squash(raw), 180)
+  if (clean === '') return
+  buf.lines.push(clean)
+  if (buf.lines.length > MAX_DRAWER_LINES * 2) {
+    buf.lines.splice(0, buf.lines.length - MAX_DRAWER_LINES * 2)
+  }
+}
+
+const flushPartialTail = (buf: TailBuffer): void => {
+  if (buf.partialText === '') return
+  pushTailLine(buf, buf.partialText)
+  buf.partialText = ''
+}
+
+export const ingestTailDoc = (buf: TailBuffer, doc: JsonObject): boolean => {
+  const kind = str(doc['kind'])
+  const text = str(doc['text'])
+  if (kind === 'usage') {
+    const u = isObject(doc['usage']) ? doc['usage'] : {}
+    const total = num(u['input_tokens']) + num(u['output_tokens'])
+    if (total > 0 && total !== buf.tokens) {
+      buf.tokens = total
+      return true
+    }
+    return false
+  }
+  if (kind === 'text') {
+    if (text === '') return false
+    const joined = buf.partialText + text
+    const parts = joined.split('\n')
+    buf.partialText = parts.pop() ?? ''
+    for (const part of parts) pushTailLine(buf, part)
+    return true
+  }
+  if (kind === 'thinking') {
+    const clean = clip(squash(text), 160)
+    if (clean === '') return false
+    flushPartialTail(buf)
+    const entry = `[thinking] ${clean}`
+    const lastIdx = buf.lines.length - 1
+    if (lastIdx >= 0 && (buf.lines[lastIdx] ?? '').startsWith('[thinking] ')) buf.lines[lastIdx] = entry
+    else pushTailLine(buf, entry)
+    return true
+  }
+  if (kind === 'tool_use') {
+    flushPartialTail(buf)
+    const detailText = squash(`${str(doc['tool_name'])} ${text}`)
+    pushTailLine(buf, detailText !== '' ? `[tool] ${detailText}` : '[tool]')
+    return true
+  }
+  if (kind === 'error') {
+    flushPartialTail(buf)
+    if (text !== '') pushTailLine(buf, `[error] ${text}`)
+    return true
+  }
+  if (kind === 'done') {
+    flushPartialTail(buf)
+    const res = isObject(doc['result']) ? doc['result'] : {}
+    const doneStatus = str(res['status']) || text || 'done'
+    pushTailLine(buf, `[done] ${doneStatus}`)
+    return true
+  }
+  return false
+}
+
+export const visibleTailLines = (buf: TailBuffer): readonly string[] => {
+  const tail = squash(buf.partialText)
+  const all = tail !== '' ? [...buf.lines, clip(tail, 180)] : buf.lines
+  return all.slice(-MAX_DRAWER_LINES)
+}
+
+const applyEvent = (t: Tracked, e: DispatchEvent, rawDoc: JsonObject | null): void => {
   if (e.id) t.id = e.id
   if (e.status) t.status = e.status
   if (e.agent) t.agent = e.agent
+  if (e.provider) t.provider = e.provider
   if (e.model) t.model = e.model
   if (e.tokensOut > 0) t.tokensOut = e.tokensOut
   if (e.text) t.lastText = e.text.split('\n').filter(l => l.trim() !== '').pop() ?? t.lastText
   if (e.error) t.lastText = e.error
+  if (rawDoc !== null) ingestTailDoc(t.tail, rawDoc)
 }
 
 const walkTree = (node: unknown, out: TreeRow[]): void => {
@@ -224,15 +323,18 @@ const walkTree = (node: unknown, out: TreeRow[]): void => {
   const d = node['dispatch']
   if (isObject(d)) {
     const route = isObject(d['route']) ? d['route'] : {}
+    const usage = isObject(d['usage']) ? d['usage'] : {}
     const ms = Date.parse(str(d['time']))
     out.push({
       id: str(d['id']),
       status: str(d['status']),
       agent: str(route['agent']),
+      provider: str(route['provider']),
       model: servedId(route) || str(d['reported_model']),
       description: str(d['description']),
       owner: str(d['owner']),
       startedAt: Number.isNaN(ms) ? 0 : ms,
+      tokens: num(usage['input_tokens']) + num(usage['output_tokens']),
     })
   }
   for (const child of arr(node['children'])) walkTree(child, out)
@@ -538,26 +640,224 @@ const subagentTracker = (host: Host, redraw: () => void) => {
 
 const dispatchSpawn: Mod = host => {
   const tracked = new Map<string, Tracked>()
+  const stopping = new Set<string>()
   let counter = 0
   let rows: readonly TreeRow[] = []
   let failure = ''
   let session = ''
   let polling = false
   let disposed = false
+  let expandedId: string | null = null
+  let tailTarget = ''
+  let tailHandle: StreamHandle | null = null
+  let tailBuffer: TailBuffer = newTailBuffer()
+  let tailRedrawQueued = false
+
+  const scheduleTailRedraw = (): void => {
+    if (tailRedrawQueued || disposed) return
+    tailRedrawQueued = true
+    void Promise.resolve().then(() => {
+      tailRedrawQueued = false
+      if (!disposed) redraw()
+    })
+  }
+
+  const stopTail = (): void => {
+    const active = tailHandle
+    tailHandle = null
+    tailTarget = ''
+    tailBuffer = newTailBuffer()
+    active?.cancel()
+  }
+
+  const startTail = async (dispatchId: string): Promise<void> => {
+    if (disposed || dispatchId === '' || dispatchId.startsWith('local-') || tailTarget === dispatchId) return
+    stopTail()
+    tailTarget = dispatchId
+    const buf = newTailBuffer()
+    tailBuffer = buf
+    const bin = await cliBinary(host)
+    if (disposed || tailTarget !== dispatchId) return
+    const handle = host.process.stream([
+      bin,
+      'agents',
+      'tail',
+      '--follow',
+      '--last',
+      String(TAIL_LAST_EVENTS),
+      '--format',
+      'json',
+      dispatchId,
+    ])
+    tailHandle = handle
+    void (async () => {
+      try {
+        for await (const line of handle.lines) {
+          if (disposed || tailHandle !== handle) break
+          const parsed = parseDocument(line, EVENT_SCHEMAS)
+          if (!parsed.ok || !ingestTailDoc(buf, parsed.value)) continue
+          scheduleTailRedraw()
+        }
+      } catch {
+        // An ended or missing event file leaves whatever lines already arrived.
+      } finally {
+        if (tailHandle === handle && !disposed) redraw()
+      }
+    })()
+  }
+
+  const setExpanded = (nextId: string | null): void => {
+    if (disposed) return
+    expandedId = nextId
+    if (nextId === null) {
+      stopTail()
+      redraw()
+      return
+    }
+    const local = tracked.get(nextId) ?? [...tracked.values()].find(t => t.id === nextId)
+    const realId = local !== undefined ? local.id : nextId
+    if (realId !== '' && !realId.startsWith('local-')) void startTail(realId)
+    else stopTail()
+    redraw()
+  }
+
+  const stopDispatch = async (targetId: string): Promise<string> => {
+    const local = tracked.get(targetId) ?? [...tracked.values()].find(t => t.id === targetId)
+    const realId = local !== undefined && local.id !== '' ? local.id : targetId
+    stopping.add(targetId)
+    if (realId !== '') stopping.add(realId)
+    redraw()
+    if (local !== undefined && !TERMINAL.includes(local.status)) {
+      local.handle.cancel()
+    }
+    if (realId !== '' && !realId.startsWith('local-')) {
+      try {
+        const bin = await cliBinary(host)
+        const ran = await host.process.run([bin, 'agents', 'cancel', realId], { timeoutMs: DEFAULT_TIMEOUT_MS })
+        void poll()
+        if (ran.exitCode !== 0 && local === undefined) {
+          stopping.delete(targetId)
+          stopping.delete(realId)
+          redraw()
+          const why = ran.stderr.trim().split('\n')[0] || ran.stdout.trim().split('\n')[0] || `exit ${ran.exitCode}`
+          return `dispatch: cancel ${realId} failed (${why})`
+        }
+      } catch (err) {
+        if (local === undefined) {
+          stopping.delete(targetId)
+          stopping.delete(realId)
+          redraw()
+          return `dispatch: cancel ${realId} failed (${errorText(err)})`
+        }
+      }
+    }
+    return `dispatch: cancel sent to ${realId || targetId}`
+  }
+
+  const buildItems = (now: number, shown: ReadonlySet<string>): readonly DispatchItem[] => {
+    const mine = new Set([...tracked.values()].map(t => t.id).filter(id => id !== ''))
+    const listed = new Set(rows.map(r => r.id))
+    const spawned: DispatchItem[] = [...tracked.values()]
+      .filter(t => !TERMINAL.includes(t.status) && (t.id === '' || !listed.has(t.id)))
+      .map(t => {
+        const rowId = t.id || t.key
+        const isStopping = stopping.has(rowId) || stopping.has(t.key)
+        const tok = t.tail.tokens > 0 ? t.tail.tokens : t.tokensOut
+        return {
+          id: rowId,
+          agent: t.agent,
+          model: t.model,
+          provider: t.provider,
+          task: squash(t.lastText || t.task),
+          status: t.status,
+          age: formatAge(now - t.startedAt),
+          ...(tok > 0 ? { tokens: tok } : {}),
+          ...(isStopping ? { stopping: true } : {}),
+        }
+      })
+    if (failure !== '') return spawned
+    const live: DispatchItem[] = rows
+      .filter(r => r.status === 'running' && !shown.has(r.id) && (mine.has(r.id) || (session !== '' && r.owner === session)))
+      .sort((a, b) => b.startedAt - a.startedAt)
+      .map(r => {
+        const isStopping = stopping.has(r.id)
+        const tok = tailTarget === r.id && tailBuffer.tokens > 0 ? tailBuffer.tokens : r.tokens
+        return {
+          id: r.id,
+          agent: r.agent,
+          model: r.model,
+          provider: r.provider,
+          task: squash(r.description),
+          status: r.status,
+          age: r.startedAt > 0 ? formatAge(now - r.startedAt) : '',
+          ...(tok > 0 ? { tokens: tok } : {}),
+          ...(isStopping ? { stopping: true } : {}),
+        }
+      })
+    return [...spawned, ...live]
+  }
+
+  const buildExpanded = (items: readonly DispatchItem[]): DispatchDetail | undefined => {
+    if (expandedId === null) return undefined
+    const active = items.find(i => i.id === expandedId)
+    if (active === undefined) return undefined
+    const local = tracked.get(active.id) ?? [...tracked.values()].find(t => t.id === active.id)
+    if (local !== undefined && expandedId === local.key && local.id !== '') {
+      expandedId = local.id
+    }
+    if (local !== undefined && local.id !== '' && tailTarget !== local.id) {
+      void startTail(local.id)
+    }
+    const streamLines = tailTarget === active.id ? visibleTailLines(tailBuffer) : []
+    const localLines = local !== undefined ? visibleTailLines(local.tail) : []
+    const lines = streamLines.length > 0 ? streamLines : localLines
+    const stateText = `${active.stopping ? 'stopping' : active.status || 'running'}${active.age !== '' ? ` ${active.age}` : ''}`
+    const header = [
+      active.agent || '?',
+      active.model || '?',
+      ...(active.provider !== '' ? [active.provider] : []),
+      stateText,
+    ].join(' · ')
+    return {
+      id: active.id,
+      header,
+      task: active.task,
+      lines,
+      canStop: !TERMINAL.includes(active.status),
+      ...(active.stopping ? { stopping: true } : {}),
+    }
+  }
 
   const redraw = (): void => {
     if (disposed) return
-    const mine = new Set([...tracked.values()].map(t => t.id).filter(id => id !== ''))
-    const listed = new Set(rows.map(r => r.id))
-    const spawned = [...tracked.values()]
-      .filter(t => !TERMINAL.includes(t.status) && !listed.has(t.id))
-      .map(t => `● ${label(t.agent, t.model, t.lastText || t.task)}`)
     const now = Date.now()
-    const lines =
-      failure !== ''
-        ? [...spawned.slice(0, MAX_ROWS), readFailure(failure)]
-        : bandLines(rows, session, mine, now, spawned, tracker.shown())
-    host.ui.setBand(BAND_KEY, lines.length > 0 ? lines : null)
+    const shown = tracker.shown()
+    const items = buildItems(now, shown)
+    if (expandedId !== null && !items.some(i => i.id === expandedId)) {
+      const upgraded = [...tracked.values()].find(t => t.key === expandedId && t.id !== '' && items.some(i => i.id === t.id))
+      if (upgraded !== undefined) expandedId = upgraded.id
+      else {
+        expandedId = null
+        stopTail()
+      }
+    }
+    const expanded = buildExpanded(items)
+    const errText = failure !== '' ? readFailure(failure) : ''
+    const band: DispatchBand | null =
+      items.length === 0 && errText === ''
+        ? null
+        : {
+            rows: items,
+            ...(errText !== '' ? { error: errText } : {}),
+            ...(expanded !== undefined ? { expanded } : {}),
+            onToggle: id => setExpanded(id),
+            onStop: id => {
+              void stopDispatch(id).then(msg => {
+                if (!disposed) host.ui.notify(msg)
+              })
+            },
+          }
+    host.ui.setDispatches(band)
     const attached = tracker.rows(failure !== '' ? [] : rows, now)
     host.ui.setAgentRows(BAND_KEY, Object.keys(attached).length > 0 ? attached : null)
   }
@@ -576,6 +876,10 @@ const dispatchSpawn: Mod = host => {
       const read = await readRows(host, session)
       rows = read.ok ? read.value : []
       failure = read.ok ? '' : read.error
+      const liveIds = new Set(rows.map(r => r.id))
+      for (const id of [...stopping]) {
+        if (!id.startsWith('local-') && !liveIds.has(id)) stopping.delete(id)
+      }
       await tracker.refresh(rows, read.ok)
     } catch (err) {
       rows = []
@@ -586,14 +890,20 @@ const dispatchSpawn: Mod = host => {
     redraw()
   }
   const poller = host.timers.every(POLL_MS, () => void poll())
+  const ageTicker = host.timers.every(AGE_TICK_MS, () => {
+    if (disposed) return
+    const hasLocal = [...tracked.values()].some(t => !TERMINAL.includes(t.status))
+    if (rows.length > 0 || hasLocal) redraw()
+  })
   void poll()
 
   const follow = async (t: Tracked): Promise<void> => {
     try {
       for await (const line of t.handle.lines) {
+        const doc = parseDocument(line, EVENT_SCHEMAS)
         const e = eventOf(line)
         if (!e) continue
-        applyEvent(t, e)
+        applyEvent(t, e, doc.ok ? doc.value : null)
         redraw()
       }
       const end = await t.handle.done
@@ -605,6 +915,8 @@ const dispatchSpawn: Mod = host => {
       t.status = 'failed'
       t.lastText = errorText(err)
     }
+    stopping.delete(t.key)
+    if (t.id !== '') stopping.delete(t.id)
     redraw()
     if (!disposed) host.ui.notify(`dispatch ${describe(t)}`)
   }
@@ -617,12 +929,15 @@ const dispatchSpawn: Mod = host => {
       key: `local-${counter}`,
       task: request.task,
       handle: host.process.stream(argv, { env: { CLAUDE_CODE_SESSION_ID: owner } }),
+      startedAt: Date.now(),
       id: '',
       status: 'starting',
       agent: '',
+      provider: '',
       model: '',
       tokensOut: 0,
       lastText: '',
+      tail: newTailBuffer(),
     }
     tracked.set(t.key, t)
     redraw()
@@ -644,11 +959,7 @@ const dispatchSpawn: Mod = host => {
       }
       const cancel = /^cancel\s+(\S+)$/.exec(trimmed)
       if (cancel?.[1] !== undefined) {
-        const t = tracked.get(cancel[1]) ?? [...tracked.values()].find(v => v.id === cancel[1])
-        if (!t) return { text: `dispatch: no dispatch ${cancel[1]} started in this session` }
-        if (TERMINAL.includes(t.status)) return { text: `dispatch: ${t.id || t.key} already ${t.status}` }
-        t.handle.cancel()
-        return { text: `dispatch: cancel sent to ${t.id || t.key}` }
+        return { text: await stopDispatch(cancel[1]) }
       }
       const request = parseSpawn(trimmed)
       if (!request.ok) return { text: request.error }
@@ -664,13 +975,15 @@ const dispatchSpawn: Mod = host => {
   const cleanup = {
     dispose(): void {
       disposed = true
+      stopTail()
       for (const t of tracked.values()) if (!TERMINAL.includes(t.status)) t.handle.cancel()
+      host.ui.setDispatches(null)
       host.ui.setBand(BAND_KEY, null)
       host.ui.setAgentRows(BAND_KEY, null)
     },
   }
 
-  return disposeAll([command, poller, watching, taskNotifications, messageLabels, cleanup])
+  return disposeAll([command, poller, ageTicker, watching, taskNotifications, messageLabels, cleanup])
 }
 
 export default dispatchSpawn

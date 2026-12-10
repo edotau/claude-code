@@ -64,7 +64,7 @@ func (t Task) Order() subagents.Order {
 	if t.Tier != "" {
 		r.Tier = t.Tier
 	}
-	return subagents.Order{Key: t.ID, Title: t.Title, Owns: t.Owns, After: dependencies(t),
+	return subagents.Order{Key: t.ID, Title: t.Title, Owns: t.Owns, After: Dependencies(t),
 		Gates: t.Gates, Hold: t.Hold, Flow: t.Flow, Route: r, Status: t.Status, Verify: t.Verify,
 		Findings: t.Findings, Brief: (*subagents.Brief)(t.Brief), Manual: t.Manual, Inline: t.Inline}
 }
@@ -295,7 +295,7 @@ func (d *PlanDoc) taskBlock(raw string, parent, start, end int) error {
 			continue
 		}
 		t.Line, t.blockStart, t.blockEnd = start+n.Line, start, end
-		t.Status = normalizeStatus(t.Status)
+		t.Status = NormalizeStatus(t.Status)
 		d.Tasks = append(d.Tasks, t)
 	}
 	return nil
@@ -356,7 +356,8 @@ func strictNode(n *yaml.Node, dst any) error {
 	return nil
 }
 
-func normalizeStatus(s status.WorkStatus) status.WorkStatus {
+// NormalizeStatus maps a plan's status words (open, done, in_progress) onto status.WorkStatus values.
+func NormalizeStatus(s status.WorkStatus) status.WorkStatus {
 	switch strings.ToLower(string(s)) {
 	case "", "open":
 		return status.WorkPending
@@ -377,7 +378,7 @@ func validate(d PlanDoc) error {
 		seen[t.ID] = true
 	}
 	for _, t := range d.Tasks {
-		for _, dep := range dependencies(t) {
+		for _, dep := range Dependencies(t) {
 			if !seen[dep] || dep == t.ID {
 				return fmt.Errorf("task %s: invalid dependency %q", t.ID, dep)
 			}

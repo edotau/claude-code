@@ -151,7 +151,7 @@ func poolModel(wire route.Wire, id string, f PoolModelFacts) map[string]any {
 }
 
 // WritePoolAgentDir writes a shared models.json into a private temp agent directory.
-func WritePoolAgentDir(models []byte) (string, error) {
+func WritePoolAgentDir(models []byte, hookBin string) (string, error) {
 	dir, err := os.MkdirTemp("", "pi-pool-")
 	if err != nil {
 		return "", fmt.Errorf("pi pool: agent dir: %w", err)
@@ -160,7 +160,7 @@ func WritePoolAgentDir(models []byte) (string, error) {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("pi pool: write models.json: %w", err)
 	}
-	if err := fsx.WriteAtomic(filepath.Join(dir, poolHandbackFile), []byte(poolHandbackExt), 0o600); err != nil {
+	if err := fsx.WriteAtomic(filepath.Join(dir, poolHandbackFile), []byte(poolExtSource(hookBin)), 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("pi pool: write handback extension: %w", err)
 	}
@@ -169,21 +169,23 @@ func WritePoolAgentDir(models []byte) (string, error) {
 
 // PoolOptions tunes warm floor, idle worker reaping, and structured logging for a Pool.
 type PoolOptions struct {
-	WarmFloor int
-	IdleTTL   time.Duration
-	Logger    *logx.Logger
+	WarmFloor    int
+	IdleTTL      time.Duration
+	Logger       *logx.Logger
+	Instructions []string // files appended to a tools-on worker's system prompt
 }
 
 // Pool manages pre-warmed `pi --mode rpc --no-session` workers for instant dispatch reuse.
 type Pool struct {
-	bin        string
-	agentDir   string
-	sessionDir string // where workers keep session files; empty runs every turn without one
-	env        []string
-	maxWorkers int
-	warmFloor  int
-	idleTTL    time.Duration
-	logger     *logx.Logger
+	bin          string
+	agentDir     string
+	sessionDir   string // where workers keep session files; empty runs every turn without one
+	instructions []string
+	env          []string
+	maxWorkers   int
+	warmFloor    int
+	idleTTL      time.Duration
+	logger       *logx.Logger
 
 	mu     sync.Mutex
 	closed bool
@@ -228,7 +230,8 @@ func NewPool(bin, agentDir, sessionDir string, env []string, maxWorkers int, opt
 	p := &Pool{
 		bin: bin, agentDir: agentDir, sessionDir: sessionDir, env: append([]string{}, env...),
 		maxWorkers: maxWorkers, warmFloor: floor, idleTTL: opts.IdleTTL, logger: logger,
-		busy: map[*worker]struct{}{}, done: make(chan struct{}),
+		instructions: slices.Clone(opts.Instructions),
+		busy:         map[*worker]struct{}{}, done: make(chan struct{}),
 	}
 	if p.idleTTL > 0 {
 		p.wg.Add(1)
@@ -425,6 +428,7 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 		argv = append(argv, "--no-builtin-tools")
 	} else {
 		argv = append(argv, "-e", "builtin:codemode")
+		argv = append(argv, instructionArgs(p.instructions)...)
 	}
 	cmd := exec.Command(p.bin, argv...)
 	if cwd != "" {

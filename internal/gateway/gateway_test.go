@@ -1,11 +1,16 @@
 package gateway
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 )
@@ -153,5 +158,55 @@ func TestResolveFlagsNormalize(t *testing.T) {
 	conflict := ResolveFlags{OAuth: true, APIKey: true}
 	if err := conflict.normalize(); err == nil {
 		t.Fatal("normalize(--oauth --apikey) = nil, want error")
+	}
+}
+
+func TestAgyLauncherAndEffortFlag(t *testing.T) {
+	if !isNativeSubcommand(vendorLaunchers["agy"], []string{"usage", "--json"}) || !isNativeSubcommand(vendorLaunchers["agy"], []string{"--version"}) {
+		t.Fatal("expected usage and --version to be recognized as native agy subcommands")
+	}
+	if isNativeSubcommand(vendorLaunchers["agy"], []string{"--profile", "agy"}) {
+		t.Fatal("--profile should not be treated as a native agy subcommand")
+	}
+	lf, help, err := parseLaunchArgs([]string{"-p", "agy", "--effort", "high", "--", "--print", "hi"})
+	if err != nil || help || lf.profile != "agy" || lf.effort != route.EffortHigh {
+		t.Fatalf("parseLaunchArgs = (%+v, help=%v, err=%v)", lf, help, err)
+	}
+	if _, _, err := parseLaunchArgs([]string{"--effort", "bogus"}); err == nil {
+		t.Fatal("invalid --effort should error")
+	}
+}
+
+func TestLaunchOverlaysCopilotCodexOpencode(t *testing.T) {
+	cfgDir := t.TempDir()
+	cpHome, cxHome := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", cfgDir)
+	t.Setenv("COPILOT_HOME", cpHome)
+	t.Setenv("CODEX_HOME", cxHome)
+	t.Setenv("COPILOT_ALLOW_ALL", "")
+	if err := os.WriteFile(filepath.Join(cfgDir, "settings.json"),
+		[]byte(`{"permissions":{"defaultMode":"auto","deny":["Bash(sudo:*)"],"allow":["Edit"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cpHome, "settings.json"), []byte(`{"defaultPermissionMode":"allow-all"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cxHome, "config.toml"), []byte("approval_policy = \"never\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cpTarget := launch.Target{Agent: route.AgentCopilot}
+	applyLaunchOverlays(&cpTarget, nil)
+	if !slices.Contains(cpTarget.CopilotFlags, "--deny-tool") || slices.Contains(cpTarget.CopilotFlags, "--allow-tool") {
+		t.Fatalf("copilot overlay flags = %v", cpTarget.CopilotFlags)
+	}
+	cxTarget := launch.Target{Agent: route.AgentCodex, ScanGate: event.ScanGateStrict}
+	applyLaunchOverlays(&cxTarget, nil)
+	if !slices.Contains(cxTarget.CodexFlags, `shell_environment_policy.set.SCAN_GATE="strict"`) {
+		t.Fatalf("codex overlay flags = %v", cxTarget.CodexFlags)
+	}
+	ocTarget := launch.Target{Agent: route.AgentOpencode}
+	applyLaunchOverlays(&ocTarget, nil)
+	if !strings.Contains(ocTarget.OpencodePermissions, `"sudo *"`) {
+		t.Fatalf("opencode permissions = %q", ocTarget.OpencodePermissions)
 	}
 }

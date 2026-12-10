@@ -267,12 +267,12 @@ func codexBaseFromPlan(p Plan) string {
 
 func opencodeBaseFromPlan(p Plan) string {
 	var doc struct {
-		Provider map[string]struct {
-			Options struct {
+		Providers map[string]struct {
+			Settings struct {
 				BaseURL string `json:"baseURL"`
-			} `json:"options"`
-		} `json:"provider"`
+			} `json:"settings"`
+		} `json:"providers"`
 	}
 	_ = json.Unmarshal([]byte(envLookup(p.Env, "OPENCODE_CONFIG_CONTENT")), &doc)
-	return doc.Provider[ProxyProvider].Options.BaseURL
+	return doc.Providers[ProxyProvider].Settings.BaseURL
 }

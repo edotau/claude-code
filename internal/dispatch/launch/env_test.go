@@ -1,8 +1,11 @@
 package launch
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/route"
 )
 
@@ -33,5 +36,80 @@ func TestAgentEndpointNormalization(t *testing.T) {
 		if got := AgentEndpoint(leafNamed, Access{BaseURL: in}); got != want {
 			t.Errorf("AgentEndpoint(%q) on profile responses = %q, want %q", in, got, want)
 		}
+	}
+	nativeCodex := route.Resolved{Agent: route.AgentCodex, Provider: route.ProviderOpenAI, Profile: "chatgpt", Wire: route.WireResponses}
+	if got := AgentEndpoint(nativeCodex, Access{BaseURL: "https://api.openai.com/v1", SignIn: true}); got != "" {
+		t.Fatalf("AgentEndpoint(native chatgpt) = %q, want empty", got)
+	}
+}
+
+func TestNativeSignInAndOverlayWiring(t *testing.T) {
+	agyRoute := route.Resolved{
+		Agent: route.AgentGemini, Provider: route.ProviderGoogle, Profile: "agy",
+		Model: "gemini-4-argon", Wire: route.WireGemini, Effort: route.EffortHigh,
+	}
+	plan, err := Build(Target{
+		Agent: route.AgentGemini, Bin: "agy", Route: agyRoute,
+		HarnessEnv:     []string{"RTK_WRAP=1", "OVERRIDE_ME=default"},
+		VendorSettings: `{"agentMode":"auto"}`,
+	}, Access{SignIn: true}, []string{"OVERRIDE_ME=parent", "AGY_LLM_GATEWAY_URL=stale"})
+	if err != nil {
+		t.Fatalf("Build agy: %v", err)
+	}
+	wantArgv := []string{"agy", "--model", "Orchestrator (Argon)", "--settings", `{"agentMode":"auto"}`}
+	if !slices.Equal(plan.Argv, wantArgv) {
+		t.Fatalf("agy Argv = %v, want %v", plan.Argv, wantArgv)
+	}
+	if envLookup(plan.Env, "RTK_WRAP") != "1" || envLookup(plan.Env, "OVERRIDE_ME") != "parent" || envLookup(plan.Env, "AGY_LLM_GATEWAY_URL") != "" {
+		t.Fatalf("agy Env layering wrong: %v", plan.Env)
+	}
+
+	// Direct Gemini API key strips /v1beta so agy genai does not double it and forwards --effort on plain model IDs.
+	directGem := route.Resolved{Agent: route.AgentGemini, Provider: route.ProviderGoogle, Profile: "gemini-api", Model: "gemini-4-argon", Wire: route.WireGemini, Effort: route.EffortHigh}
+	gPlan, err := Build(Target{Agent: route.AgentGemini, Bin: "agy", Route: directGem}, Access{BaseURL: "https://generativelanguage.googleapis.com/v1beta", Token: "tok"}, nil)
+	if err != nil || envLookup(gPlan.Env, "AGY_LLM_GATEWAY_URL") != "https://generativelanguage.googleapis.com" || !slices.Contains(gPlan.Argv, "--effort") {
+		t.Fatalf("direct gemini URL = %q argv = %v err=%v", envLookup(gPlan.Env, "AGY_LLM_GATEWAY_URL"), gPlan.Argv, err)
+	}
+
+	// Codex native ChatGPT login keeps OPENAI_API_KEY unset and emits no model_provider.
+	cRoute := route.Resolved{Agent: route.AgentCodex, Provider: route.ProviderOpenAI, Profile: "chatgpt", Model: "gpt-6-1-sol", Wire: route.WireResponses, Effort: route.EffortHigh}
+	cPlan, err := Build(Target{Agent: route.AgentCodex, Bin: "codex", Route: cRoute}, Access{SignIn: true}, []string{"OPENAI_API_KEY=stale"})
+	if err != nil || envLookup(cPlan.Env, "OPENAI_API_KEY") != "" || slices.Contains(cPlan.Argv, `model_provider="claude-code"`) {
+		t.Fatalf("codex native plan = argv %v env %v err %v", cPlan.Argv, cPlan.Env, err)
+	}
+	if !slices.Contains(cPlan.Argv, `model_reasoning_effort="high"`) {
+		t.Fatalf("codex native missing effort flag: %v", cPlan.Argv)
+	}
+
+	// OpenCode config carries variants and #effort model ref.
+	ocCfg, err := opencodeConfig("http://127.0.0.1:18765/p/dev/v1", "claude-sonnet-5-5", route.EffortMedium, "")
+	if err != nil || !strings.Contains(ocCfg, `"claude-code/claude-sonnet-5-5#medium"`) || !strings.Contains(ocCfg, `"reasoningEffort":"medium"`) {
+		t.Fatalf("opencodeConfig = %s, err=%v", ocCfg, err)
+	}
+}
+
+func TestCodexCopilotOpencodeOverlays(t *testing.T) {
+	cPlan, err := Build(Target{
+		Agent: route.AgentCodex, Bin: "codex", ScanGate: event.ScanGateOff,
+	}, Access{}, nil)
+	if err != nil || !slices.Contains(cPlan.Argv, `shell_environment_policy.set.SCAN_GATE="off"`) {
+		t.Fatalf("codex scan-gate overlay = %v, err=%v", cPlan.Argv, err)
+	}
+	cpPlan, err := Build(Target{
+		Agent: route.AgentCopilot, Bin: "copilot",
+		CopilotFlags:     []string{"--deny-tool", "shell(sudo:*)"},
+		CopilotDenyFlags: []string{"--deny-tool", "shell(sudo:*)"},
+	}, Access{}, nil)
+	if err != nil || !slices.Contains(cpPlan.Argv, "--deny-tool") || envLookup(cpPlan.Env, "HARNESS_COPILOT_DENY_FLAGS") == "" {
+		t.Fatalf("copilot overlay = argv:%v env:%v err=%v", cpPlan.Argv, cpPlan.Env, err)
+	}
+	ocPlan, err := Build(Target{
+		Agent: route.AgentOpencode, Bin: "opencode",
+		OpencodePermissions: `[{"action":"bash","resource":"sudo *","effect":"deny"}]`,
+		Args:                []string{"--auto"},
+	}, Access{}, nil)
+	if err != nil || envLookup(ocPlan.Env, "OPENCODE_AUTO_APPROVE") != "1" ||
+		!strings.Contains(envLookup(ocPlan.Env, "OPENCODE_CONFIG_CONTENT"), `"permissions"`) {
+		t.Fatalf("opencode overlay = argv:%v env:%v err=%v", ocPlan.Argv, ocPlan.Env, err)
 	}
 }

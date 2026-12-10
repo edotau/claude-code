@@ -2,7 +2,7 @@
 // engine interface. A mod knows nothing of the engine; this file is the only one that imports 'claude-code'.
 
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderInput } from 'claude-code'
+import type { EngineInterface, Register, RenderInput, UiKeyInput } from 'claude-code'
 
 import agentsChat from '../agents-chat/index'
 import codemode from '../codemode/index'
@@ -17,6 +17,9 @@ import type {
   CallWatcher,
   ChatroomPane,
   CommandResult,
+  DispatchBand,
+  DispatchDetail,
+  DispatchItem,
   Disposable,
   Host,
   MessageLabeller,
@@ -68,6 +71,7 @@ type Tools = {
   readonly submitRewrites: Set<TextRewrite>
   readonly view: View
   readonly chatroom: ChatroomView
+  readonly dispatches: DispatchView
   // Where the band's lines are drawn: under the status line while it has a row to spare, else above the prompt.
   readonly band: { underStatus: boolean }
 }
@@ -86,6 +90,15 @@ type ChatroomView = {
   queue: Promise<void>
 }
 const CHATROOM_PANE = 'chatroom'
+
+type DispatchView = {
+  band: DispatchBand | null
+  selectedId: string | null
+  promptEmpty: boolean
+  engineHasManage: boolean
+  footerColumns: number
+}
+const MAX_DISPATCH_ROWS = 8
 
 const childInit = (options: RunOptions): { cwd?: string; env?: Record<string, string> } => ({
   ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
@@ -487,6 +500,229 @@ const bandLinesOf = (all: Bands): readonly string[] =>
     .sort()
     .flatMap(key => all[key] ?? [])
 
+const cellsOf = (text: string): readonly string[] => Array.from(text.replace(/[\r\n\t]+/g, ' '))
+const cellLen = (text: string): number => cellsOf(text).length
+
+const clipCells = (text: string, max: number): string => {
+  if (max <= 0) return ''
+  const cells = cellsOf(text)
+  return cells.length > max ? `${cells.slice(0, Math.max(0, max - 1)).join('')}…` : cells.join('')
+}
+
+const formatTokens = (n: number): string =>
+  n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n)
+
+const setDispatches = ($: EngineInterface, view: DispatchView, band: DispatchBand | null): void => {
+  view.band = band
+  if (band === null || band.rows.length === 0) {
+    view.selectedId = null
+  } else if (view.selectedId !== null && !band.rows.some(r => r.id === view.selectedId)) {
+    view.selectedId = band.rows[0]?.id ?? null
+  }
+  $.ui.invalidate('ui.render')
+}
+
+const formatDispatchRow = (item: DispatchItem, active: boolean, cols: number): string => {
+  const glyph = active ? '❯ ' : '○ '
+  const parts = [item.agent || '?', item.model || '?', ...(item.provider !== '' ? [item.provider] : [])]
+  const lead = `${glyph}${parts.join(' · ')}`
+  const state = item.stopping ? 'stopping' : item.status || 'running'
+  const age = item.age !== '' ? ` ${item.age}` : ''
+  const tok = item.tokens !== undefined && item.tokens > 0 ? ` · ↓ ${formatTokens(item.tokens)}` : ''
+  const right = clipCells(`${state}${age}${tok}`, Math.max(12, Math.floor(cols * 0.45)))
+  const availLeft = Math.max(12, cols - cellLen(right) - 2)
+  const task = item.task.trim()
+  const left =
+    task !== '' && availLeft > cellLen(lead) + 3
+      ? `${lead}: ${clipCells(task, availLeft - cellLen(lead) - 2)}`
+      : clipCells(lead, availLeft)
+  const gap = Math.max(2, cols - cellLen(left) - cellLen(right))
+  return `${left}${' '.repeat(gap)}${right}`
+}
+
+const dispatchWindow = (
+  rows: readonly DispatchItem[],
+  focusId: string | null,
+): { readonly shown: readonly DispatchItem[]; readonly hidden: number } => {
+  if (rows.length <= MAX_DISPATCH_ROWS) return { shown: rows, hidden: 0 }
+  const idx = focusId !== null ? rows.findIndex(r => r.id === focusId) : -1
+  const start = idx < MAX_DISPATCH_ROWS ? 0 : Math.min(rows.length - MAX_DISPATCH_ROWS, idx - MAX_DISPATCH_ROWS + 1)
+  const shown = rows.slice(start, start + MAX_DISPATCH_ROWS)
+  return { shown, hidden: rows.length - shown.length }
+}
+
+const dispatchDrawer = (
+  $: EngineInterface,
+  e: RenderInput<'PromptHint', 'terminal'>,
+  view: DispatchView,
+  band: DispatchBand,
+  detail: DispatchDetail,
+  cols: number,
+): JSX.Element => {
+  const { Box, Button, Text } = $.ui.resolve(e)
+  const innerCols = Math.max(20, cols - 4)
+  const stopControl = !detail.canStop
+    ? []
+    : detail.stopping
+      ? [<Text key={`dispatch-stopping:${detail.id}`} dimColor>stopping…</Text>]
+      : [
+          <Button
+            key={`dispatch-stop:${detail.id}`}
+            onPress={() => {
+              band.onStop(detail.id)
+              $.ui.invalidate('ui.render')
+            }}
+          >
+            Stop
+          </Button>,
+        ]
+  const lines = detail.lines.length > 0 ? detail.lines : ['Waiting for output…']
+  return (
+    <Box
+      key={`dispatch-drawer:${detail.id}`}
+      flexDirection="column"
+      width={cols}
+      borderStyle="round"
+      borderDimColor
+      paddingLeft={1}
+      paddingRight={1}
+    >
+      <Box flexDirection="row" justifyContent="space-between" width={innerCols}>
+        <Text bold wrap="truncate-end">
+          {clipCells(detail.header, Math.max(12, innerCols - (detail.canStop ? 14 : 6)))}
+        </Text>
+        <Box flexDirection="row" gap={1} flexShrink={0}>
+          {stopControl}
+          <Button
+            key={`dispatch-close:${detail.id}`}
+            plain
+            dimColor
+            onPress={() => {
+              view.selectedId = null
+              band.onToggle(null)
+              $.ui.invalidate('ui.render')
+            }}
+          >
+            [×]
+          </Button>
+        </Box>
+      </Box>
+      {detail.task !== '' ? (
+        <Text dimColor wrap="truncate-end">{`Task: ${clipCells(detail.task, innerCols - 6)}`}</Text>
+      ) : null}
+      {lines.map((line, i) => (
+        <Text key={`dispatch-tail:${detail.id}:${i}`} dimColor wrap="truncate-end">
+          {`⎿  ${clipCells(line, innerCols - 3)}`}
+        </Text>
+      ))}
+    </Box>
+  )
+}
+
+const dispatchTree = (
+  $: EngineInterface,
+  e: RenderInput<'PromptHint', 'terminal'>,
+  view: DispatchView,
+  band: DispatchBand,
+  cols: number,
+): JSX.Element => {
+  const { Box, Button, Text } = $.ui.resolve(e)
+  const focusId = view.selectedId ?? band.expanded?.id ?? null
+  const { shown, hidden } = dispatchWindow(band.rows, focusId)
+  const items = shown.flatMap(row => {
+    const active = row.id === view.selectedId || row.id === band.expanded?.id
+    const button = (
+      <Button
+        key={`dispatch-row:${row.id}`}
+        plain
+        dimColor={!active}
+        onPress={() => {
+          const closing = band.expanded?.id === row.id
+          view.selectedId = closing ? null : row.id
+          band.onToggle(closing ? null : row.id)
+          $.ui.invalidate('ui.render')
+        }}
+      >
+        {formatDispatchRow(row, active, cols)}
+      </Button>
+    )
+    return band.expanded?.id === row.id
+      ? [button, dispatchDrawer($, e, view, band, band.expanded, cols)]
+      : [button]
+  })
+  return (
+    <Box flexDirection="column" marginTop={1} width={cols}>
+      {items}
+      {hidden > 0 ? <Text dimColor>{`  … ${hidden} more`}</Text> : null}
+      {band.error !== undefined && band.error !== '' ? (
+        <Text dimColor wrap="truncate-end">{clipCells(band.error, cols)}</Text>
+      ) : null}
+    </Box>
+  )
+}
+
+const dispatchFallbackLines = (band: DispatchBand | null): readonly string[] =>
+  band === null
+    ? []
+    : [
+        ...band.rows.slice(0, MAX_DISPATCH_ROWS).map(r => {
+          const head = [r.agent || '?', r.model || '?', ...(r.provider !== '' ? [r.provider] : [])].join(' · ')
+          const tail = [r.stopping ? 'stopping' : r.status || 'running', r.age].filter(p => p !== '').join(' ')
+          return `● ${head}${r.task !== '' ? `: ${r.task}` : ''} (${tail})`
+        }),
+        ...(band.rows.length > MAX_DISPATCH_ROWS ? [`… ${band.rows.length - MAX_DISPATCH_ROWS} more`] : []),
+        ...(band.error !== undefined && band.error !== '' ? [band.error] : []),
+      ]
+
+// Keyboard navigation over the dispatch rows from an empty prompt; returns true when the key was consumed.
+const handleDispatchKey = ($: EngineInterface, view: DispatchView, e: UiKeyInput): boolean => {
+  const band = view.band
+  if (!view.promptEmpty || band === null || band.rows.length === 0) return false
+  if (view.selectedId === null) {
+    if (e.key === 'down' && !e.ctrl && !e.meta && (e.shift === true || !view.engineHasManage)) {
+      view.selectedId = band.rows[0]?.id ?? null
+      $.ui.invalidate('ui.render')
+      return true
+    }
+    return false
+  }
+  const idx = band.rows.findIndex(r => r.id === view.selectedId)
+  if (idx < 0) {
+    view.selectedId = null
+    return false
+  }
+  if (e.key === 'down' && !e.ctrl && !e.meta) {
+    const nextRow = band.rows[Math.min(band.rows.length - 1, idx + 1)]
+    if (nextRow !== undefined) view.selectedId = nextRow.id
+    $.ui.invalidate('ui.render')
+    return true
+  }
+  if (e.key === 'up' && !e.ctrl && !e.meta) {
+    view.selectedId = idx === 0 ? null : (band.rows[idx - 1]?.id ?? null)
+    $.ui.invalidate('ui.render')
+    return true
+  }
+  if (e.key === 'return' && !e.ctrl && !e.meta) {
+    band.onToggle(view.selectedId)
+    $.ui.invalidate('ui.render')
+    return true
+  }
+  if ((e.key === 'backspace' || e.key === 'delete') && !e.ctrl && !e.meta) {
+    band.onStop(view.selectedId)
+    $.ui.invalidate('ui.render')
+    return true
+  }
+  if (e.key === 'escape') {
+    if (band.expanded !== undefined) band.onToggle(null)
+    else view.selectedId = null
+    $.ui.invalidate('ui.render')
+    return true
+  }
+  view.selectedId = null
+  $.ui.invalidate('ui.render')
+  return false
+}
+
 const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools): Host => {
   const env = envOf($)
   return {
@@ -584,6 +820,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
     },
     ui: {
       setBand: (key, lines) => void update($, bands, all => withKey(all, key, lines)).catch(() => undefined),
+      setDispatches: band => setDispatches($, tools.dispatches, band),
       setAgentRows: (key, rows) =>
         void update($, agentRows, all => withKey(all, key, rows === null ? null : { ...rows })).catch(() => undefined),
       labelMessages: labeller => {
@@ -628,6 +865,7 @@ export const register: Register = on => {
     submitRewrites: new Set(),
     view: { picture: null, docked: false, dismissed: null, queue: Promise.resolve() },
     chatroom: { pane: null, open: false, focusReq: 0, focusDone: 0, draftSeq: 0, title: '', queue: Promise.resolve() },
+    dispatches: { band: null, selectedId: null, promptEmpty: true, engineHasManage: false, footerColumns: 0 },
     band: { underStatus: true },
   }
   const loaded: Disposable[] = []
@@ -685,6 +923,7 @@ export const register: Register = on => {
 
   // The band's lines go under the status line, beside the engine's own agent rows, while a row is to spare there.
   on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    tools.dispatches.footerColumns = e.props.columns
     const lines = bandLinesOf(await read($, bands))
     const own = e.props.text === null ? 0 : e.props.text.split('\n').length
     const room = Math.max(0, e.props.maxRows - own)
@@ -705,11 +944,42 @@ export const register: Register = on => {
     )
   })
 
+  // Interactive background-dispatch rows sit below the native prompt hint line with one blank line between them.
+  on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
+    const dv = tools.dispatches
+    dv.promptEmpty = !e.props.isDraft
+    dv.engineHasManage = e.props.hint.includes('to manage')
+    const band = dv.band
+    const hasError = band?.error !== undefined && band.error !== ''
+    if (e.surface !== 'terminal' || band === null || (band.rows.length === 0 && !hasError)) {
+      return next(e)
+    }
+    const tail =
+      dv.selectedId !== null || band.expanded !== undefined
+        ? ' · ↑/↓ select · Enter toggle · Del stop · Esc back'
+        : dv.engineHasManage
+          ? ' · shift+↓ dispatches'
+          : ' · ↓ to manage'
+    const base = e.props.tail === undefined ? { ...e, props: { ...e.props, tail } } : e
+    const rawCols = e.viewport?.columns ?? (dv.footerColumns > 0 ? dv.footerColumns : 100)
+    const cols = Math.max(36, rawCols - 4)
+    const { Box } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        {await next(base)}
+        {dispatchTree($, e, dv, band, cols)}
+      </Box>
+    )
+  })
+
+  on('ui.key', { component: 'Prompt' }, ($, e, next) => (handleDispatchKey($, tools.dispatches, e) ? {} : next(e)))
+
   // The band's lines where the status line has no row for them (and on a surface with no status line), then a
   // picture no pane holds: drawn on a terminal, its text line on any other surface.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const all = bandLinesOf(await read($, bands))
-    const lines = e.surface === 'terminal' && tools.band.underStatus ? [] : all
+    const fallback = e.surface === 'terminal' ? [] : dispatchFallbackLines(tools.dispatches.band)
+    const lines = [...(e.surface === 'terminal' && tools.band.underStatus ? [] : all), ...fallback]
     const view = tools.view
     const picture = !view.docked && view.picture !== view.dismissed ? view.picture : null
     if (e.props.hasSurvey || (lines.length === 0 && picture === null)) return next(e)
@@ -763,6 +1033,8 @@ export const register: Register = on => {
   on('prompt.edit', async (_$, e, next) => {
     const inputText = e.inputText === '' ? '' : rewritten(tools.inputRewrites, e.inputText)
     const box = await next(inputText === e.inputText ? e : { ...e, inputText })
+    tools.dispatches.promptEmpty = box.text === ''
+    if (!tools.dispatches.promptEmpty) tools.dispatches.selectedId = null
     const change = { text: box.text, cursor: box.cursor, by: 'person' } as const
     if (tools.promptWatchers.size > 0) tellAll(tools.promptWatchers, change)
     return box
@@ -771,12 +1043,16 @@ export const register: Register = on => {
   // What a mod's token in the box stood for goes to the model; a slash command's line takes no rewrite.
   on('prompt.submit', async (_$, e, next) => {
     const text = e.command ? e.text : rewritten(tools.submitRewrites, e.text)
+    tools.dispatches.promptEmpty = true
+    tools.dispatches.selectedId = null
     return next(text === e.text ? e : { ...e, text })
   })
 
   // Changes no edit carried; an image paste is the engine's, so it arrives here as `engine`.
   on('prompt.change', async (_$, e, next) => {
     const out = await next(e)
+    tools.dispatches.promptEmpty = e.text === ''
+    if (!tools.dispatches.promptEmpty) tools.dispatches.selectedId = null
     const kind = e.origin.kind
     const by = kind === 'engine' ? 'engine' : kind === 'clear' ? 'clear' : 'other'
     if (tools.promptWatchers.size > 0) tellAll(tools.promptWatchers, { text: e.text, cursor: e.cursor, by })

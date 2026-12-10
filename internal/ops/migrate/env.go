@@ -143,8 +143,11 @@ func (e Env) skillsDir(v Vendor, pluginName string) string {
 			return filepath.Join(dir, "skills")
 		}
 	case VendorAntigravity:
-		if dir != "" && pluginName != "" {
-			return filepath.Join(dir, "plugins", pluginName, "skills")
+		if dir != "" {
+			if pluginName != "" {
+				return filepath.Join(dir, "plugins", pluginName, "skills")
+			}
+			return filepath.Join(dir, "skills")
 		}
 	case VendorCopilot, VendorGemini, VendorOpencode, VendorPi:
 		return e.AgentsSkills
@@ -190,6 +193,7 @@ func (e Env) agentsDir(v Vendor, scope Scope, pluginName string) string {
 		if pluginName != "" {
 			return filepath.Join(dir, "plugins", pluginName, "agents")
 		}
+		return filepath.Join(dir, "agents")
 	}
 	return ""
 }
@@ -236,6 +240,9 @@ func (e Env) scopedRulesDir(v Vendor, scope Scope, pluginName string) string {
 		if pluginName != "" {
 			return filepath.Join(dir, "plugins", pluginName, "rules")
 		}
+		return filepath.Join(dir, "rules")
+	case VendorCopilot:
+		return filepath.Join(dir, "instructions") // personal *.instructions.md, read from every directory
 	}
 	return ""
 }

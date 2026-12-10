@@ -198,6 +198,7 @@ func doctorChecks(opts doctor.Options) []doctor.Check {
 		doctor.NewCheck("manifest", "prompts", func(context.Context) []doctor.Finding {
 			return doctor.CheckManifest(filepath.Join(opts.ConfigDir, "rules", "manifest.json"))
 		}),
+		doctor.NewCheck("agent-sync", "config", checkAgentSync),
 	)
 }
 
@@ -241,6 +242,34 @@ func checkAgentHooks(ctx context.Context) []doctor.Finding {
 		out = append(out, f)
 	}
 	return out
+}
+
+// checkAgentSync dry-runs SyncAgentHarnessWith and reports any drifted instruction, subagent, rule, MCP, or shim file.
+func checkAgentSync(context.Context) []doctor.Finding {
+	root := paths.ConfigDir()
+	exe, err := os.Executable()
+	if err != nil {
+		return []doctor.Finding{{Status: doctor.StatusWarn, Summary: "agent sync not checked", Detail: err.Error()}}
+	}
+	steps := install.SyncAgentHarnessWith(root, filepath.Dir(exe), filepath.Join(root, "state", "backups", "settings"), "all", false, true)
+	var drifted []string
+	for _, s := range steps {
+		switch s.Status {
+		case install.Unchanged, install.Kept, install.Keep, install.Skipped:
+			continue
+		default:
+			drifted = append(drifted, s.Name+" ("+s.Path+")")
+		}
+	}
+	if len(drifted) == 0 {
+		return []doctor.Finding{{Status: doctor.StatusOK, Summary: fmt.Sprintf("agent sync current (%d targets)", len(steps))}}
+	}
+	return []doctor.Finding{{
+		Status:     doctor.StatusWarn,
+		Summary:    fmt.Sprintf("%d agent sync target(s) out of date", len(drifted)),
+		Detail:     strings.Join(drifted, ", "),
+		FixCommand: "claude-code agents sync",
+	}}
 }
 
 // listDoctorChecks marks the first defaults checks, the ones a bare doctor runs; the rest run when named.

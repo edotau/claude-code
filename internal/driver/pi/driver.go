@@ -25,6 +25,18 @@ type Options struct {
 	SessionDir  string                             // where a named session persists; empty runs every session ephemeral
 	PoolRun     PoolRunFunc                        // optional warm Pi RPC worker pool client hosted by the proxy daemon
 	Facts       func(route.ModelID) PoolModelFacts // catalog facts for a cold run's models.json; nil means none
+	// Instructions are files appended to a tools-on leaf's system prompt; named files keep --no-context-files.
+	Instructions []string
+	HookBin      string // the installed .hookd; a tools-on leaf sends its tool calls through it, "" sends none
+}
+
+// hookBin is the hook binary for spec: none with tools off, where an extension would turn --no-tools into
+// --no-builtin-tools and there is no call to hook.
+func (d *Driver) hookBin(spec subagents.LaunchSpec) string {
+	if !spec.Tools {
+		return ""
+	}
+	return d.opts.HookBin
 }
 
 // Driver launches Pi for one agent.
@@ -92,12 +104,10 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	if err != nil {
 		return nil, err
 	}
-	var ext string
-	if len(spec.OutputSchema) > 0 {
-		if ext, err = writeHandbackExt(dir, spec.OutputSchema); err != nil {
-			_ = os.RemoveAll(dir)
-			return nil, err
-		}
+	ext, err := writeHandbackExt(dir, spec.OutputSchema, d.hookBin(spec))
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, err
 	}
 	if spec.SessionID == "" && d.opts.SessionDir != "" { // a run that can be continued needs an id of its own
 		if spec.SessionID, err = newSessionID(); err != nil {

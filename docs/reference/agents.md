@@ -20,6 +20,25 @@ How the harness starts work on a vendor CLI. Design: `plans/claude-code/archive/
   thin vendor wrappers. In-context agents use `disallowedTools:` rather than an exclusive `tools:` allowlist so they
   inherit MCP tools, `Skill`, `ToolSearch`, and `TodoWrite`. Each thin wrapper keeps `tools: [Bash]`, `model: haiku`,
   and `omitClaudeMd: true` because it only runs the forwarding `Bash` turn.
+- **Cross-agent sync (`claude-code agents sync`):** projects `~/.claude` in Go (`internal/ops/install/sync_agents.go`,
+  using `internal/tools/vendorcfg`) across global instructions (`~/.gemini/GEMINI.md`, `~/.codex/AGENTS.md`,
+  `~/.config/opencode/AGENTS.md`, `~/.copilot/copilot-instructions.md`, `~/.pi/agent/AGENTS.md`), skills
+  (`~/.agents/skills/*` and `~/.gemini/config/skills.json`), Antigravity scoped rules (`~/.gemini/config/rules/*.md`),
+  idiomatic subagents (`~/.gemini/config/agents/*.md`, `~/.codex/agents/*.toml`, `~/.copilot/agents/*.md`,
+  `~/.config/opencode/agents/*.md`, omitting self-relays), universal `harness` MCP across all five configs,
+  `~/.gemini/antigravity-cli/settings.json` baseline, Copilot path-scoped instructions
+  (`$COPILOT_HOME/instructions/*.instructions.md`), the Codex (`$CODEX_HOME/config.toml`) and Copilot
+  (`$COPILOT_HOME/settings.json`) settings baselines, and the `~/.claude/bin/{agy,codex,copilot}` launcher shims
+  (a binary found at a shim's path is moved to `state/backups/bin/` first). Codex and Copilot paths come from
+  `paths.CodexHome()` and `paths.CopilotHome()`. Check drift with `claude-code doctor agent-sync`.
+- **Launcher shims (`<verb> --launcher`):** `internal/gateway/launcher.go` `vendorLaunchers` lists, per vendor,
+  the management subcommands that run the native binary unchanged; anything else launches with the overlays.
+  `agy` parses the launcher's own flags and runs on its pin; `codex` and `copilot` parse none (`-p` is theirs), and
+  `copilot` stays on its own login. Mappings: Codex, Copilot and OpenCode launch and settings sync, below.
+- **Antigravity launch overlay (`claude-code agy` / `claude-code gemini`):** translates `~/.claude/settings.json` on
+  the fly into `agy --settings <JSON>`, layers vault `env` plus non-`CLAUDE_*` `settings.json` `.env` onto all launched
+  and dispatched children, passes native `agy` subcommands straight through under `--launcher`, and warm-starts the
+  loopback proxy daemon in the background on direct interactive launches.
 
 ## Which provider runs a subagent
 
@@ -100,6 +119,114 @@ its default only after `claude-code doctor live --cell <agent>@<provider>/pi --r
 verified: every Pi run right on read and edit briefs (judged by the answer or the edited file, not the status), no
 Pi run longer than twice the own runner's longest, no silence over 30 s inside a run, and the same record fields.
 The check only reports; a cell that fails keeps its own runner.
+
+## Codex, Copilot and OpenCode launch and settings sync
+
+What `claude-code codex` / `claude-code copilot` and `claude-code agents sync` map from `~/.claude` onto each
+vendor's own configuration, and what has no native equivalent.
+
+### Codex
+
+`claude-code codex` reads `<ConfigDir>/settings.json` and appends native `-c key=value` UI overrides after the
+permission overlay. An explicit passthrough `-c` or `--config` for the same key takes precedence without a second
+harness override. `--effort minimal` becomes Codex's `low` in both interactive and driver launches.
+
+| Claude setting | Codex setting |
+| --- | --- |
+| `tui: fullscreen` or enabled `env.CLAUDE_CODE_NO_FLICKER` | `tui.alternate_screen="always"` |
+| Enabled `env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | `tui.terminal_title=[]` |
+| `spinnerTipsEnabled` | `tui.show_tooltips` |
+| `inputNeededNotifEnabled`, `agentPushNotifEnabled` | `tui.notifications`: boolean or enabled event names |
+| `prefersReducedMotion` | Inverted `tui.animations` |
+
+`claude-code agents sync --agent codex` splices these same keys into `$CODEX_HOME/config.toml`, backing up existing
+content and preserving unrelated keys and comments. `CODEX_HOME` also selects the instructions, subagents, and MCP
+destinations; it defaults to `~/.codex`. Dry-run reports mapped keys and losses without environment values.
+The driver passes structured-output schemas through a temporary `--output-schema` file before `resume` and removes
+the file after the child finishes or fails to start.
+
+A launch that carries harness env also passes `-c shell_environment_policy.inherit="all"` and excludes the route
+credential by name, because Codex's `core` policy hands the commands it runs a trimmed environment. `bin/codex` is a
+shim for `claude-code codex --launcher`: management subcommands (`login`, `mcp`, `plugin`, `doctor`, ...) run the
+native binary unchanged, every other invocation gets the overlay, and a caller's `-m` replaces the launcher's.
+
+Status line: Codex has no command-driven status line; `tui.status_line` takes built-in item ids. When `settings.json`
+has `statusLine`, the launch and the `config.toml` baseline set `tui.status_line = ["current-dir",
+"model-with-reasoning", "context-used", "used-tokens", "context-window-size", "weekly-limit"]` (path, model, context
+percent, tokens/size, 7d limit; ids from the 0.166.0 binary). The harness profile cell has no item and is reported as a
+loss, as is `statusLine.command`. Declared gaps: Scoped prose rules reach Codex through the harness guide hook;
+Codex `.rules` files are execution policy. Custom prompts are deprecated in favor of skills and are not projected.
+Theme, output style, permissions, hooks, plugins, and other unmapped settings are reported as UI mapping losses;
+separate harness planes retain responsibility for permissions and hooks.
+
+### Copilot
+
+`claude-code copilot` exports `COPILOT_HOME` (`paths.CopilotHome()`, default `~/.copilot`) on every launch and
+dispatch, passes the model in Copilot's dotted spelling on its own sign-in (`claude-sonnet-5.5`; Copilot answers a
+dashed id with "Model ... is not available"), and leaves out its own `--model` or `--reasoning-effort` when the
+passthrough carries one. A routed (BYOK or proxy) launch sets `COPILOT_PROVIDER_MODEL_ID` to the dotted id and
+`COPILOT_PROVIDER_WIRE_MODEL` to the wire id, and unsets every other `COPILOT_PROVIDER_*` name a parent shell left.
+
+`claude-code agents sync --agent copilot` writes, all under `$COPILOT_HOME`:
+
+| Source in `~/.claude` | Copilot file |
+| --- | --- |
+| `CLAUDE.md` | `copilot-instructions.md` |
+| `rules/*.md` with `tier: core` or `paths` in `rules/manifest.json` | `instructions/<name>.instructions.md` (`applyTo: "**"` or the globs) |
+| `agents/*.md` | `agents/<name>.md`; `tools` kept, `disallowedTools` written as the remaining tool aliases plus `harness` |
+| `settings.json` `env` (no `CLAUDE_*`), `env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE`, `inputNeededNotifEnabled` | `settings.json` `env`, `updateTerminalTitle`, `notifications` (key-level splice, comments kept) |
+
+A synced instruction whose rule is gone is removed, and a `skills/` link that repeats a skill `~/.agents/skills`
+already serves is retired. `bin/copilot` is a shim for `claude-code copilot --launcher`: management subcommands
+(`login`, `mcp`, `plugin`, `config`, ...) run the native binary unchanged, and anything else launches on Copilot's
+own login with the overlay; `-p` stays Copilot's `--prompt`.
+
+The status line is the harness's own: sync writes `statusLine` as `{type: "command", command: "<bin>/claude-code
+statusline"}` unless the file already names another command, and `claude-code statusline` reads Copilot's live
+usage from `context_window.current_context_tokens` and `current_context_used_percentage` (its `total_*` fields stay 0).
+
+Declared gaps: prompt
+files are not read by the CLI; `mods/` plugins need Claude Code's hook module; `permissions.ask` has no launch flag.
+
+### OpenCode and the Pi runner
+
+A routed `claude-code opencode --provider P` launch passes `--standalone` (unless the caller passes it or
+`--server`): the shared background service owns its own config and env, so only a private server sees the inline
+config. That config is built once (`vendorcfg.OpencodeRouteConfig`) for the launcher, dispatches and the warm pool,
+in OpenCode 2's native dialect: `providers.claude-code` with `package`, `env`, `settings.baseURL` and one variant per
+effort level; an effort rides on `agents.build.model` and `agents.plan.model` as `provider/model#effort`. The token
+travels as `CLAUDE_CODE_DISPATCH_TOKEN` (`launch.DispatchTokenEnv`), a name OpenCode does not interpret;
+`OPENCODE_API_KEY` is neither set nor unset. An own-login launch refuses `--model` and `--effort` (the root command
+takes neither) and names `--provider`, `--profile` and `/models`.
+
+`claude-code agents sync --agent opencode` writes under `paths.OpencodeConfigDir()` (`OPENCODE_CONFIG_DIR`,
+`XDG_CONFIG_HOME`, else `~/.config/opencode`):
+
+| Source in `~/.claude` | OpenCode target |
+| --- | --- |
+| `CLAUDE.md` | `AGENTS.md` |
+| `rules/*.md` with `tier: core` in `rules/manifest.json` | `opencode.jsonc` `instructions`: `~/` paths to the live files, no copies; the owner's other entries stay |
+| `agents/*.md` | `agents/<name>.md` with `name`, `steps` (`maxTurns`), `permissions` (from `tools`), `color`; `Plan` and `Explore` are skipped and an earlier generated copy is retired, because OpenCode ships its own |
+| `harness` MCP command | `mcp.servers.harness`; a bare `mcp.harness` from an earlier sync is removed |
+| `settings.json` UI keys, `theme/opencode.json` | `cli.json` `terminal.title`, `animations`, `scroll.speed`, `attention.notifications`, `theme`, each only when `cli.json` does not set it |
+
+The hook plugin (`internal/assets/opencode/harness.js`) pushes the SessionStart and UserPromptSubmit context onto
+`system` in `ctx.session.hook("context")`, which runs for every model step; `generate` never runs for the agent loop.
+It sends `PreCompact` from the `compaction` hook. `event.HookInput` reads OpenCode's `subagent` and `patch` tools.
+
+A child session (a subagent) gets SubagentStart from its awaited prompt hook, so the start context is in place for
+its first step, and SubagentStop when its turn ends. `bin/opencode` is a shim for `claude-code opencode --launcher`:
+every subcommand runs the native binary unchanged, and a bare `opencode` opens on its own login and the shared
+service with the settings overlay (`OPENCODE_CLI_CONFIG_CONTENT`, only the keys `cli.json` leaves unset).
+
+Pi is a runner: a tools-on Pi leaf gets `CLAUDE.md` and the core rule files by name
+(`--append-system-prompt <file>`, `gateway.PiInstructionFiles`), cold and warm, and keeps `--no-context-files`.
+Its tool calls pass through `.hookd` from the driver's extension (`docs/reference/hooks.md` → Other agents' hook
+files), so `settings.json` deny rows, the `rtk` rewrite and output masking apply. `event.HookInput` reads Pi's
+`edits: [{oldText, newText}]`.
+
+Declared gaps: path-scoped rules reach OpenCode through the hook plugin only; OpenCode has no status line setting;
+hook context is not injected into a Pi leaf.
 
 ## Abilities and `Bind`
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/core/servers"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -24,14 +25,76 @@ type handbackDef struct {
 	Parameters       json.RawMessage `json:"parameters"`
 }
 
-// handbackExtTmpl registers the tool; terminate skips the follow-up LLM call, details carry the validated arguments.
+// handbackExtTmpl registers the tool when def is set; terminate skips the follow-up LLM call, details carry the
+// validated arguments. The second verb is the hook listeners, or nothing.
 const handbackExtTmpl = `const def = %s;
 export default function (pi) {
-  pi.registerTool({ ...def, async execute(_id, params) {
+  if (def) pi.registerTool({ ...def, async execute(_id, params) {
     return { content: [{ type: "text", text: "Hand-back recorded." }], details: params, terminate: true };
   } });
-}
+%s}
 `
+
+// hookImport is the one import the hook listeners need; an ES module takes it only at the top of the file.
+const hookImport = `import { spawn } from "node:child_process";
+`
+
+// hookListenersJS sends a leaf's tool calls to the hook binary (__HOOK__): a deny or ask verdict blocks the call,
+// updatedInput rewrites it, a masked result replaces the output. A hook that fails or times out has no effect.
+const hookListenersJS = `  const HOOK = __HOOK__;
+  const runHook = (event, payload, timeoutMs) => new Promise((resolve) => {
+    const done = (r) => resolve(r && typeof r === "object" ? r : {});
+    try {
+      let out = "";
+      const child = spawn(HOOK, [event], { env: { ...process.env, HARNESS_HOOK_AGENT: "pi" }, stdio: ["pipe", "pipe", "ignore"], timeout: timeoutMs });
+      child.stdout.on("data", (c) => (out += c));
+      child.on("error", () => done({}));
+      child.on("close", () => { try { done(JSON.parse(out || "{}")); } catch { done({}); } });
+      child.stdin.on("error", () => {});
+      const base = { hook_event_name: event, session_id: process.env.CLAUDE_CODE_DISPATCH_ID || "", cwd: process.cwd() };
+      child.stdin.end(JSON.stringify({ ...base, ...payload }));
+    } catch { done({}); }
+  });
+  pi.on("tool_call", async (event) => {
+    if (event.toolName === "handback") return;
+    const call = { tool_name: event.toolName, tool_use_id: event.toolCallId, tool_input: event.input };
+    const out = (await runHook("PreToolUse", call, 10000)).hookSpecificOutput || {};
+    if (out.permissionDecision === "deny" || out.permissionDecision === "ask") {
+      return { block: true, reason: out.permissionDecisionReason || "denied by settings.json" };
+    }
+    if (out.updatedInput && typeof out.updatedInput === "object") {
+      for (const k of Object.keys(event.input)) delete event.input[k];
+      Object.assign(event.input, out.updatedInput);
+    }
+  });
+  pi.on("tool_result", async (event) => {
+    if (event.toolName === "handback") return;
+    const text = (event.content || []).filter((c) => c && c.type === "text").map((c) => c.text).join("\n");
+    const call = { tool_name: event.toolName, tool_use_id: event.toolCallId, tool_input: event.input };
+    const reply = event.isError
+      ? await runHook("PostToolUseFailure", { ...call, error: text }, 15000)
+      : await runHook("PostToolUse", { ...call, tool_response: text }, 15000);
+    const masked = reply.hookSpecificOutput && reply.hookSpecificOutput.updatedToolOutput;
+    if (typeof masked === "string") return { content: [{ type: "text", text: masked }] };
+  });
+`
+
+// hookListeners is the listener source for hookBin; "" when no hook binary is wired.
+func hookListeners(hookBin string) string {
+	if hookBin == "" {
+		return ""
+	}
+	return strings.Replace(hookListenersJS, "__HOOK__", strconv.Quote(hookBin), 1)
+}
+
+// poolExtSource is the warm worker's extension: the hand-back and turn-setup commands, then the hook listeners.
+func poolExtSource(hookBin string) string {
+	listeners := hookListeners(hookBin)
+	if listeners == "" {
+		return poolHandbackExt
+	}
+	return hookImport + strings.TrimSuffix(poolHandbackExt, "}\n") + listeners + "}\n"
+}
 
 // newHandbackDef is the handback tool definition as JSON, with schema as its parameters.
 func newHandbackDef(schema []byte) ([]byte, error) {
@@ -120,14 +183,26 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 	return "/" + poolSetupCmd + " " + string(enc), err
 }
 
-// writeHandbackExt writes the per-run extension registering handback with schema as its parameters.
-func writeHandbackExt(dir string, schema []byte) (string, error) {
-	def, err := newHandbackDef(schema)
-	if err != nil {
-		return "", err
+// writeHandbackExt writes the per-run extension: handback with schema as its parameters (when one is given) and
+// the hook listeners (when hookBin is set). It returns "" when the run needs neither.
+func writeHandbackExt(dir string, schema []byte, hookBin string) (string, error) {
+	def := []byte("null")
+	if len(schema) > 0 {
+		var err error
+		if def, err = newHandbackDef(schema); err != nil {
+			return "", err
+		}
+	}
+	listeners := hookListeners(hookBin)
+	if len(schema) == 0 && listeners == "" {
+		return "", nil
+	}
+	src := fmt.Sprintf(handbackExtTmpl, def, listeners)
+	if listeners != "" {
+		src = hookImport + src
 	}
 	path := filepath.Join(dir, "handback.js")
-	if err := fsx.WriteAtomic(path, fmt.Appendf(nil, handbackExtTmpl, def), 0o600); err != nil {
+	if err := fsx.WriteAtomic(path, []byte(src), 0o600); err != nil {
 		return "", fmt.Errorf("pi: write handback extension: %w", err)
 	}
 	return path, nil

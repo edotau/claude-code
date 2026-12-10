@@ -48,13 +48,19 @@ func decisionFor(agent string, res Result) string {
 	case event.VerdictDeny:
 		return "deny"
 	case event.VerdictAsk:
-		if claude {
+		if agent == "opencode" && res.Permission.ForceAsk {
+			return "force_ask"
+		}
+		if claude || agent == "gemini" || agent == "copilot" || agent == "opencode" {
 			return "ask"
 		}
-		return "deny" // no other agent's hook reply can ask, so the owner runs the call themselves
+		return "deny" // codex PreToolUse replies reject "ask", so unrelaxed asks block
 	case event.VerdictAllow:
-		// Claude applies settings.json itself; only an allow the owner compiled in is written to it.
-		if agent == "codex" || agent == "copilot" || res.Permission.Explicit {
+		// Never emit "allow" on unmatched fallthrough calls: let each host agent's own permission mode decide.
+		if res.Permission.Explicit {
+			return "allow"
+		}
+		if (agent == "codex" || agent == "copilot") && res.Permission.Rule != "" {
 			return "allow"
 		}
 	}
@@ -69,6 +75,10 @@ func renderCodex(res Result) ([]byte, error) {
 	if specific != nil && specific.UpdatedInput != nil && specific.PermissionDecision == "" {
 		specific.PermissionDecision = "allow"
 	}
+	if res.Event == event.PreToolUse && res.Permission.Verdict == event.VerdictAsk &&
+		specific != nil && specific.DecisionReason != "" {
+		specific.DecisionReason += " (codex PreToolUse cannot prompt; set SCAN_GATE=auto|off or run manually)"
+	}
 	return encodeLine(doc, res.Event)
 }
 
@@ -76,8 +86,11 @@ func renderCodex(res Result) ([]byte, error) {
 func renderGemini(res Result) ([]byte, error) {
 	switch res.Event {
 	case event.PreToolUse:
-		if decisionFor("gemini", res) == "deny" {
-			return encodeLine(map[string]any{"decision": "deny", "reason": res.Permission.Reason}, res.Event)
+		if d := decisionFor("gemini", res); d == "deny" || d == "ask" {
+			if d == "ask" && res.Permission.ForceAsk {
+				d = "force_ask"
+			}
+			return encodeLine(map[string]any{"decision": d, "reason": res.Permission.Reason}, res.Event)
 		}
 		return nil, nil // silent so Antigravity's own gate decides; "{}" is treated as an empty deny decision
 	case event.PostToolUse:

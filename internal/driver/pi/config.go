@@ -173,6 +173,17 @@ func promptFor(spec subagents.LaunchSpec) string {
 		". Relative paths resolve against it; search inside it, never from the filesystem root."
 }
 
+// instructionArgs appends each existing file by path; Pi would take a missing path as literal prompt text.
+func instructionArgs(files []string) []string {
+	var argv []string
+	for _, f := range files {
+		if info, err := os.Stat(f); err == nil && info.Mode().IsRegular() {
+			argv = append(argv, "--append-system-prompt", f)
+		}
+	}
+	return argv
+}
+
 // buildArgv is the whole Pi command line; the prompt goes over RPC stdin, never argv.
 func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []string {
 	argv := append([]string{"--mode", "rpc"}, isolation...)
@@ -187,6 +198,9 @@ func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []stri
 	}
 	if spec.SystemPrompt != "" {
 		argv = append(argv, "--append-system-prompt", spec.SystemPrompt)
+	}
+	if spec.Tools {
+		argv = append(argv, instructionArgs(d.opts.Instructions)...)
 	}
 	if handbackExt != "" {
 		argv = append(argv, "-e", handbackExt)

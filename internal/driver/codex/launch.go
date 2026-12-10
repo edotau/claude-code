@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -52,6 +53,13 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 		return nil, err
 	}
 	args, stdin := d.arguments(spec)
+	schema, err := outputSchemaFile(spec.OutputSchema)
+	if err != nil {
+		return nil, err
+	}
+	if schema != "" {
+		args = append([]string{"exec", "--output-schema", schema}, args[1:]...)
+	}
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), d.binary, args...)
 	cmd.Dir, cmd.Stdin = spec.Workdir, stdin
 	// A non-nil empty slice prevents exec from inheriting the parent environment when Env is nil.
@@ -62,11 +70,39 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	cmd.Stdout, cmd.Stderr = &lineWriter{session: h}, io.Discard
 	h.notes()
 	if err := cmd.Start(); err != nil {
+		if schema != "" {
+			_ = os.Remove(schema)
+		}
 		return nil, fmt.Errorf("start codex: %w", err)
 	}
 	go h.watch(ctx)
-	go h.run()
+	go func() {
+		if schema != "" {
+			defer func() { _ = os.Remove(schema) }()
+		}
+		h.run()
+	}()
 	return h, nil
+}
+
+func outputSchemaFile(schema []byte) (string, error) {
+	if len(schema) == 0 {
+		return "", nil
+	}
+	f, err := os.CreateTemp("", "codex-schema-*.json")
+	if err != nil {
+		return "", fmt.Errorf("codex output schema: %w", err)
+	}
+	_, writeErr := f.Write(schema)
+	closeErr := f.Close()
+	if writeErr != nil || closeErr != nil {
+		_ = os.Remove(f.Name())
+		if writeErr != nil {
+			return "", fmt.Errorf("write codex output schema: %w", writeErr)
+		}
+		return "", fmt.Errorf("close codex output schema: %w", closeErr)
+	}
+	return f.Name(), nil
 }
 
 func (d *Driver) arguments(spec subagents.LaunchSpec) ([]string, io.Reader) {
@@ -97,6 +133,9 @@ func (d *Driver) arguments(spec subagents.LaunchSpec) ([]string, io.Reader) {
 	return append(args, prompt), nil
 }
 
+// shellHiddenEnv are the route credential names a dispatch sets; they stay out of the commands codex runs.
+var shellHiddenEnv = []string{"OPENAI_API_KEY", "CLAUDE_CODE_DISPATCH_TOKEN"}
+
 // proxyProvider names the inline Codex provider table when a dispatch routes to an explicit endpoint.
 const proxyProvider = "claude-code"
 
@@ -109,10 +148,26 @@ func (d *Driver) settings(spec subagents.LaunchSpec) []string {
 		args = append(args, "-c", override)
 	}
 	if spec.Route.Model != "" {
-		args = append(args, "-m", string(spec.Route.Model))
+		model := string(spec.Route.Model)
+		if !spec.Route.ViaProxy {
+			model = spec.Route.DisplayModel()
+		}
+		args = append(args, "-m", model)
 	}
 	if spec.Route.Effort != "" {
-		args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(string(spec.Route.Effort)))
+		effort := spec.Route.Effort
+		if effort == route.EffortMinimal {
+			effort = route.EffortLow
+		}
+		args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(string(effort)))
+	}
+	if gate := scanGateFromEnv(spec.Env); gate != "" {
+		args = append(args, "-c", "shell_environment_policy.set.SCAN_GATE="+strconv.Quote(gate))
+	}
+	// Codex's "core" policy trims what its commands see; a leaf's shell needs the harness env, minus credentials.
+	args = append(args, "-c", `shell_environment_policy.inherit="all"`)
+	for _, name := range shellHiddenEnv {
+		args = append(args, "-c", "shell_environment_policy.filters."+name+`="exclude"`)
 	}
 	if !spec.Tools {
 		args = append(args, "--sandbox", "read-only")
@@ -123,6 +178,20 @@ func (d *Driver) settings(spec subagents.LaunchSpec) []string {
 		}
 	}
 	return args
+}
+
+// scanGateFromEnv extracts SCAN_GATE (or HARNESS_SCAN_GATE) from a child environment slice.
+func scanGateFromEnv(env []string) string {
+	var alt string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "SCAN_GATE="); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+		if v, ok := strings.CutPrefix(kv, "HARNESS_SCAN_GATE="); ok && strings.TrimSpace(v) != "" {
+			alt = strings.TrimSpace(v)
+		}
+	}
+	return alt
 }
 
 // endpointSettings points Codex at a routed base URL via -c overrides so config.toml is never mutated.
@@ -150,8 +219,5 @@ func normalizeBaseURL(endpoint string) string {
 func (h *session) notes() {
 	if h.spec.Live {
 		h.emit(subagents.StreamMsg{Kind: subagents.StreamStatus, Text: "codex exec is one-shot; Live does not enable steering"})
-	}
-	if len(h.spec.OutputSchema) != 0 {
-		h.emit(subagents.StreamMsg{Kind: subagents.StreamStatus, Text: "codex driver does not apply OutputSchema"})
 	}
 }

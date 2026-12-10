@@ -53,7 +53,7 @@ whose config directory exists. Each entry sets `HARNESS_HOOK_AGENT=<agent>`, whi
 | codex | `~/.codex/hooks.json` | handlers that run `.hookd`; other handlers stay | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart, SubagentStop, PreCompact, Stop | Claude's document; a rewrite adds `permissionDecision: "allow"`, no `updatedToolOutput` |
 | copilot | `~/.copilot/hooks/claude-code-harness.json` | the whole file | codex's plus PostToolUseFailure; PascalCase keys, so copilot sends Claude's payload | `additionalContext` |
 | gemini | `~/.gemini/config/hooks.json` | the `claude-code` key | SessionStart, PreToolUse, PostToolUse, Stop | Antigravity's |
-| opencode | `~/.config/opencode/plugins/claude-code-harness.js` | the whole file (`internal/assets/opencode/harness.js`) | a session's first prompt as SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Stop | `updatedInput` only |
+| opencode | `~/.config/opencode/plugins/claude-code-harness.js` | the whole file (`internal/assets/opencode/harness.js`) | a session's first prompt as SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, PreCompact, Stop; for a child session SubagentStart and SubagentStop instead of SessionStart, UserPromptSubmit and Stop | context pushed onto `system` each model step, `updatedInput`, deny, ask |
 
 - An event is written only when `.hookd --events` lists it. A file that changes is first copied to
   `state/backups/settings/`; a current file is not written and reads `unchanged`.
@@ -62,6 +62,11 @@ whose config directory exists. Each entry sets `HARNESS_HOOK_AGENT=<agent>`, whi
   2026-12-08); a bare `codex` needs one visit to `/hooks` after a sync changes the file.
 - `claude-code doctor agent-hooks` (part of `doctor hooks`) reports each file as current or out of date and names the
   sync command; it writes nothing.
+- The `pi` runner has no hook file: a tools-on Pi leaf loads the driver's own extension
+  (`internal/driver/pi/handback.go`), whose `tool_call` listener runs `.hookd PreToolUse` with
+  `HARNESS_HOOK_AGENT=pi` (a deny or ask verdict blocks the call with the gate's reason, `updatedInput` rewrites it)
+  and whose `tool_result` listener runs `PostToolUse` or `PostToolUseFailure` (a masked result replaces the output).
+  Hook context is not injected into a leaf, and the `handback` tool is not sent.
 
 ## `rewrite` module (`internal/hooks/rewrite`)
 

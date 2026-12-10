@@ -202,3 +202,19 @@ func TestCursorRulesToAntigravityGlobExpansionAndCap(t *testing.T) {
 		t.Fatalf("expected unsupported loss for >24KB rule, got len=%d loss=%+v", len(outBig), lostBig)
 	}
 }
+
+func TestAntigravityPersonalConfigPaths(t *testing.T) {
+	env := Env{
+		HomeDir:    "/home/u",
+		VendorDirs: map[Vendor]string{VendorAntigravity: "/home/u/.gemini/config"},
+	}
+	if got := env.skillsDir(VendorAntigravity, ""); got != "/home/u/.gemini/config/skills" {
+		t.Fatalf("skillsDir = %q", got)
+	}
+	if got := env.agentsDir(VendorAntigravity, ScopeUser, ""); got != "/home/u/.gemini/config/agents" {
+		t.Fatalf("agentsDir = %q", got)
+	}
+	if got := env.scopedRulesDir(VendorAntigravity, ScopeUser, ""); got != "/home/u/.gemini/config/rules" {
+		t.Fatalf("scopedRulesDir = %q", got)
+	}
+}

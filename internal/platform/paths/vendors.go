@@ -3,6 +3,7 @@ package paths
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Vendor calculators do not create or inspect directories, including when environment overrides are relative.
@@ -27,10 +28,24 @@ func GeminiDir() string {
 }
 
 func OpencodeConfigDir() string {
-	if dir := os.Getenv("OPENCODE_CONFIG_DIR"); dir != "" {
+	return OpencodeConfigDirFrom(os.Environ())
+}
+
+// OpencodeConfigDirFrom resolves OpenCode's config directory from env (NAME=value pairs), such as a child's.
+func OpencodeConfigDirFrom(env []string) string {
+	get := func(key string) string {
+		val := ""
+		for _, kv := range env {
+			if after, ok := strings.CutPrefix(kv, key+"="); ok {
+				val = after
+			}
+		}
+		return val
+	}
+	if dir := get("OPENCODE_CONFIG_DIR"); dir != "" {
 		return dir
 	}
-	if base := os.Getenv("XDG_CONFIG_HOME"); base != "" {
+	if base := get("XDG_CONFIG_HOME"); base != "" {
 		return filepath.Join(base, "opencode")
 	}
 	return vendorHome("", ".config", "opencode")

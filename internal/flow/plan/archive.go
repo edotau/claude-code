@@ -38,7 +38,7 @@ func IsCompletelyTicked(src []byte) (int, bool) {
 	if len(doc.Tasks) > 0 {
 		doneTasks := 0
 		for _, t := range doc.Tasks {
-			st := normalizeStatus(t.Status)
+			st := NormalizeStatus(t.Status)
 			if st != status.WorkPassed && st != status.WorkCanceled {
 				return doneTasks, false
 			}

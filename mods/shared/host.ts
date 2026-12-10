@@ -127,6 +127,38 @@ export type ChatroomPane = {
   readonly onClose: () => void
 }
 
+// One clickable background-dispatch row drawn below the prompt hint line.
+export type DispatchItem = {
+  readonly id: string
+  readonly agent: string
+  readonly model: string
+  readonly provider: string
+  readonly task: string
+  readonly status: string
+  readonly age: string
+  readonly tokens?: number
+  readonly stopping?: boolean
+}
+
+// Inline expanded drawer drawn directly under an inspected dispatch row.
+export type DispatchDetail = {
+  readonly id: string
+  readonly header: string
+  readonly task: string
+  readonly lines: readonly string[]
+  readonly canStop: boolean
+  readonly stopping?: boolean
+}
+
+// Live state of the interactive background-dispatch picker below the prompt hint line.
+export type DispatchBand = {
+  readonly rows: readonly DispatchItem[]
+  readonly error?: string
+  readonly expanded?: DispatchDetail
+  readonly onToggle: (id: string | null) => void
+  readonly onStop: (id: string) => void
+}
+
 // Answers the text to use in place of the one given; undefined keeps it.
 export type TextRewrite = (text: string) => string | undefined
 
@@ -175,6 +207,8 @@ export type Host = {
   readonly ui: {
     // Show (or with null, clear) a named block of lines under the status line; the same key replaces it.
     setBand(key: string, lines: readonly string[] | null): void
+    // Show (or with null, clear) the interactive background-dispatch picker rows below the prompt hint line.
+    setDispatches(band: DispatchBand | null): void
     // Append (or with null, clear) additional child rows under each engine agent's native `AgentRow`, by agent id.
     // The native row itself stays untouched; a later call with the same key replaces the whole set.
     setAgentRows(key: string, rows: Readonly<Record<string, readonly string[]>> | null): void

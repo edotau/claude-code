@@ -37,8 +37,9 @@ flags to `claude-code agents dispatch --agent codex`:
 
 - Forward only explicitly requested flags: `--workdir <dir>`, `--model <id>`, `--tier <fast|standard|deep|frontier>`,
   `--effort <minimal|low|medium|high|xhigh>`, `--pool <auto|claude|native|hybrid|databricks>`, `--fallback <mode>`,
-  `--provider <p>`, `--profile <p>`, `--runner <r>`, `--role <r>`, `--session <id>`, `--ability <k[=v]>`,
-  `--timeout <d>`, `--tools <true|false>`, `--format <text|json>`, `--direct`.
+  `--provider <p>`, `--profile <p>`, `--account <handle>`, `--auth <mode>`, `--oauth`, `--apikey`, `--runner <r>`,
+  `--role <r>`, `--session <id>`, `--ability <k[=v]>`, `--timeout <d>`, `--tools <true|false>`, `--format <text|json>`,
+  `--direct`.
 - Leave `--model`, `--tier`, `--effort`, `--pool`, `--provider`, and `--profile` unset by default so the gateway
   planner picks the active route.
 - `model: haiku` and `tools: [Bash]` apply only to this outer forwarding wrapper turn; the dispatched Codex process runs

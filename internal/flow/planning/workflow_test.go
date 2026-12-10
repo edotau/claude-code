@@ -1,4 +1,4 @@
-package plan
+package planning
 
 import (
 	"cmp"
@@ -15,19 +15,20 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/flow/plan"
 	"github.com/edotau/claude-code/internal/flow/workflow"
 )
 
 func TestTaskAgentConfigResolvesAgentsAndRunnerOptions(t *testing.T) {
 	roster := workflow.LoadRosterDir(filepath.Join("..", "..", "..", "agents"))
-	cfg, err := TaskAgentConfig(roster, nil, route.Overlay{}, Task{
+	cfg, err := TaskAgentConfig(roster, nil, route.Overlay{}, plan.Task{
 		ID: "1.1", Title: "opencode task",
 		Route: route.Overlay{Agent: route.AgentOpencode, Runner: route.RunnerServe, Provider: route.ProviderDatabricks},
 	})
 	if err != nil || cfg.AgentType != workflow.AgentTypeOpencode || cfg.Route.Runner != route.RunnerServe {
 		t.Fatalf("opencode TaskAgentConfig = (%+v, %v)", cfg, err)
 	}
-	if _, err := TaskAgentConfig(roster, nil, route.Overlay{}, Task{
+	if _, err := TaskAgentConfig(roster, nil, route.Overlay{}, plan.Task{
 		ID: "1.2", Title: "bad runner",
 		Route: route.Overlay{Agent: route.AgentGemini, Runner: route.RunnerServe},
 	}); err == nil {
@@ -35,7 +36,7 @@ func TestTaskAgentConfigResolvesAgentsAndRunnerOptions(t *testing.T) {
 	}
 }
 
-func writeSamplePlanDoc(t *testing.T) PlanDoc {
+func writeSamplePlanDoc(t *testing.T) plan.PlanDoc {
 	t.Helper()
 	planPath := filepath.Join(t.TempDir(), "2026-12-09-sample.md")
 	src := "# Plan: Sample\n\n" +
@@ -47,7 +48,7 @@ func writeSamplePlanDoc(t *testing.T) PlanDoc {
 	if err := os.WriteFile(planPath, []byte(src), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	doc, err := Read(planPath)
+	doc, err := plan.Read(planPath)
 	if err != nil {
 		t.Fatalf("Read plan: %v", err)
 	}
@@ -58,7 +59,7 @@ func TestPlanNewWorkflowMixedGoroutinesVerifyTickAndSpawn(t *testing.T) {
 	doc := writeSamplePlanDoc(t)
 	var overlapActive, verified, spawned atomic.Int32
 	var sawOverlap atomic.Bool
-	runner := func(_ context.Context, _ PlanDoc, task Task, cfg workflow.AgentConfig) (TaskOutcome, error) {
+	runner := func(_ context.Context, _ plan.PlanDoc, task plan.Task, cfg workflow.AgentConfig) (TaskOutcome, error) {
 		if task.ID == "1.2" || task.ID == "1.3" {
 			if overlapActive.Add(1) > 1 {
 				sawOverlap.Store(true)
@@ -71,7 +72,7 @@ func TestPlanNewWorkflowMixedGoroutinesVerifyTickAndSpawn(t *testing.T) {
 	wf, err := NewWorkflow(doc, runner, WorkflowOptions{
 		MaxSlots: 3,
 		AutoTick: true,
-		Verify:   func(_ context.Context, _ PlanDoc, _ Task, _ TaskOutcome) error { verified.Add(1); return nil },
+		Verify:   func(_ context.Context, _ plan.PlanDoc, _ plan.Task, _ TaskOutcome) error { verified.Add(1); return nil },
 		Route:    spawnUnfixedRoute(&spawned),
 	})
 	if err != nil {
@@ -93,7 +94,7 @@ func TestPlanNewWorkflowMixedGoroutinesVerifyTickAndSpawn(t *testing.T) {
 }
 
 func spawnUnfixedRoute(spawned *atomic.Int32) TaskRouteFunc {
-	return func(_ context.Context, _ WorkflowState, task Task, _ TaskOutcome) (workflow.RouteDecision[WorkflowState], error) {
+	return func(_ context.Context, _ WorkflowState, task plan.Task, _ TaskOutcome) (workflow.RouteDecision[WorkflowState], error) {
 		if task.ID != "2.1" {
 			return workflow.RouteDecision[WorkflowState]{}, nil
 		}

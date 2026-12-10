@@ -19,6 +19,7 @@ import (
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
 	"github.com/edotau/claude-code/internal/store/vault"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
 const piPoolTokenEnv = "PI_POOL_TOKEN"
@@ -53,7 +54,7 @@ func startDaemonPiPool(addr string, store *vault.Store, signer *auth.SessionSign
 	if err != nil {
 		return nil, func() {}
 	}
-	agentDir, err := pi.WritePoolAgentDir(modelsBytes)
+	agentDir, err := pi.WritePoolAgentDir(modelsBytes, PiHookBin())
 	if err != nil {
 		return nil, func() {}
 	}
@@ -63,13 +64,33 @@ func startDaemonPiPool(addr string, store *vault.Store, signer *auth.SessionSign
 	}
 	topo := activePoolTopology(store)
 	pool := pi.NewPool(resolved, agentDir, PiSessionDir(), env, topo.Leaf.EffectiveMaxWorkers(12), pi.PoolOptions{
-		WarmFloor: topo.Leaf.WarmWorkers,
-		IdleTTL:   topo.Leaf.IdleTTL(),
-		Logger:    logx.Default().Component("pi.pool"),
+		WarmFloor:    topo.Leaf.WarmWorkers,
+		IdleTTL:      topo.Leaf.IdleTTL(),
+		Logger:       logx.Default().Component("pi.pool"),
+		Instructions: PiInstructionFiles(),
 	})
 	pool.Warm(paths.ConfigDir(), false)
 	pool.Warm(paths.ConfigDir(), true)
 	return piPoolAdapter{pool: pool}, func() { _ = pool.Close() }
+}
+
+// PiHookBin is the installed hook binary a Pi leaf sends its tool calls through; "" when it is not installed.
+func PiHookBin() string {
+	path := filepath.Join(paths.ConfigDir(), "bin", ".hookd")
+	if info, err := os.Stat(path); err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+		return ""
+	}
+	return path
+}
+
+// PiInstructionFiles are the standing instructions a Pi leaf gets by name: CLAUDE.md, then the core rule files.
+func PiInstructionFiles() []string {
+	root := paths.ConfigDir()
+	files := []string{filepath.Join(root, "CLAUDE.md")}
+	if manifest, err := os.ReadFile(filepath.Join(root, "rules", "manifest.json")); err == nil {
+		files = append(files, vendorcfg.CoreRuleFiles(manifest, root)...)
+	}
+	return files
 }
 
 func activePoolTopology(store *vault.Store) route.PoolTopology {

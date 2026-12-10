@@ -14,8 +14,11 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
-// configEnv carries inline opencode config; the tools-off deny is merged into it.
-const configEnv = "OPENCODE_CONFIG_CONTENT"
+// configEnv carries inline opencode config; autoApproveEnv notifies hooks when --auto is active.
+const (
+	configEnv      = "OPENCODE_CONFIG_CONTENT"
+	autoApproveEnv = "OPENCODE_AUTO_APPROVE"
+)
 
 // cliRun is one standalone `opencode run --format json` child in its own process group.
 type cliRun struct {
@@ -74,7 +77,11 @@ func cliArgv(spec subagents.LaunchSpec, model *modelRef) []string {
 		argv = append(argv, "--auto") // headless runs cannot answer permission asks
 	}
 	if model != nil {
-		argv = append(argv, "-m", model.ProviderID+"/"+model.ID) // opencode splits at the first slash only
+		ref := model.ProviderID + "/" + model.ID
+		if model.Variant != "" {
+			ref += "#" + model.Variant
+		}
+		argv = append(argv, "-m", ref) // opencode splits at the first slash only
 	}
 	if spec.SessionID != "" {
 		argv = append(argv, "--session", spec.SessionID)
@@ -82,10 +89,10 @@ func cliArgv(spec subagents.LaunchSpec, model *modelRef) []string {
 	return append(argv, promptText(spec))
 }
 
-// cliEnv adds the tools-off deny to the inline config, keeping any config the caller set.
+// cliEnv stamps OPENCODE_AUTO_APPROVE when tools run under --auto, or denies all tools when tools is false.
 func cliEnv(env []string, tools bool) ([]string, error) {
 	if tools {
-		return env, nil
+		return append(withoutNames(env, autoApproveEnv), autoApproveEnv+"=1"), nil
 	}
 	cfg := map[string]any{}
 	for _, kv := range env {
@@ -95,12 +102,13 @@ func cliEnv(env []string, tools bool) ([]string, error) {
 			}
 		}
 	}
-	cfg["permission"] = "deny"
+	delete(cfg, "permission")
+	cfg["permissions"] = toolRules(false) // one deny-all rule replaces the route's own rules for a tools-off run
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opencode: encode %s: %w", configEnv, err)
 	}
-	return append(withoutNames(env, configEnv), configEnv+"="+string(b)), nil
+	return append(withoutNames(env, configEnv, autoApproveEnv), configEnv+"="+string(b)), nil
 }
 
 func (d *Driver) startCLI(ctx context.Context, spec subagents.LaunchSpec, model *modelRef, env []string,

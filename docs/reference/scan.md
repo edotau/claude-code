@@ -2,13 +2,25 @@
 
 # Scan Gate Index (`internal/hooks/scan`)
 
-What is on the deny and ask lists of `default-gate`. Full deny is the `settings.json` deny rows plus the list
-compiled into `.hookd`; a call no entry names is allowed.
+What is on the deny and ask lists of the `PreToolUse` scan gate (default gate: `auto`). Full deny is the
+`settings.json` deny rows (plus each host agent's native deny grants) plus the list compiled into `.hookd`;
+a call no entry names is allowed.
 
-| Source | File | A change takes effect |
+| Source | File / Env | A change takes effect |
 | --- | --- | --- |
+| Gate mode | `SCAN_GATE=auto\|on\|strict\|off` (or `--scan-gate` per agent launch) | On the next tool call |
 | Owner's rows | `settings.json` → `permissions.deny`, `ask`, `allow` | On the next tool call |
+| Antigravity preset & grants | `~/.gemini/config/config.json` → `.userSettings` (`gemini`) | On the next tool call |
+| Copilot preset & URLs | `$COPILOT_HOME/settings.json` + `COPILOT_ALLOW_ALL` (`copilot`) | On the next tool call |
+| Codex policy & rules | `$CODEX_HOME/config.toml` + `$CODEX_HOME/rules/*.rules` (`codex`) | On the next tool call |
+| OpenCode permissions | `$OPENCODE_CONFIG_DIR/opencode.jsonc` + `OPENCODE_AUTO_APPROVE` (`opencode`) | On the next tool call |
 | Compiled list | `internal/assets/settings/deny.json` | After a rebuild and `make install` |
+
+Gate modes (`SCAN_GATE`, alias `HARNESS_SCAN_GATE`): `auto` (default) enforces all denies and follows the host
+permission preset on asks (relaxing non-explicit asks under Antigravity Turbo, Copilot `allow-all`, Codex
+`approval_policy = "never"`, OpenCode `--auto`, or `bypassPermissions`); `on` (`default-gate`)
+enforces every deny and ask unconditionally; `strict` emits `force_ask` on Antigravity and OpenCode; `off`
+defers completely to the host agent.
 
 "Built" says whether this build of the scan can apply the entry. Nothing here reaches an agent other than Claude
 until the installed `.hookd` holds the scan: `.hookd --describe` then lists `scan` on `PreToolUse`.
@@ -24,7 +36,9 @@ until the installed `.hookd` holds the scan: `.hookd --describe` then lists `sca
 
 ## Ask list
 
-Claude prompts the owner. No other agent's hook reply can prompt, so there the call is blocked.
+Claude, Antigravity (`gemini`), Copilot (`copilot`), and OpenCode (`opencode`) prompt the owner (`ask`, or
+`force_ask` on `gemini`/`opencode` under `SCAN_GATE=strict`). Codex `PreToolUse` hooks reject `ask`, so unrelaxed
+asks block there while `SCAN_GATE=auto` relaxes non-explicit asks under `approval_policy = "never"`.
 
 | Entry | Asks before | Source | From | Built |
 | --- | --- | --- | --- | --- |
@@ -83,7 +97,7 @@ Drafts. The scan applies none of them until the owner moves one into `deny`.
 
 ## Limits
 
-- The checks read `Edit`, `Write` and `MultiEdit` calls and Bash command text. A file written by a shell command or
-  by codex's `apply_patch` is not seen.
+- The checks read file-edit calls (including Claude, Antigravity, Copilot, OpenCode, and Codex `apply_patch`)
+  and shell command text. A file written indirectly by a shell command is not seen.
 - A row sees the command text only: a footer in a message file (`git commit -F`) passes.
 - A broken `settings.json` or a scan past its deadline gives no verdict, and the agent's own mode decides.

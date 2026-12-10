@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
@@ -58,6 +59,7 @@ type launchSpec struct {
 // NewLaunchVerbs returns the interactive launchers; each runs a vendor CLI on its own login or a resolved route.
 func NewLaunchVerbs() []verb.Verb {
 	specs := []launchSpec{
+		{"agy", route.AgentGemini, "", "start agy (Antigravity CLI) with harness settings and env overlays"},
 		{"anthropic", route.AgentClaude, route.ProviderAnthropic, "start Claude Code on Anthropic or an Anthropic profile"},
 		{"claude", route.AgentClaude, "", "start Claude Code on its own login or a provider profile"},
 		{"codex", route.AgentCodex, "", "start the Codex CLI on its own login or a provider profile"},
@@ -79,6 +81,15 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 	if s.verb == "claude" && len(args) > 0 && args[0] == "--launcher" {
 		return runClaudeLauncher(ctx, args[1:], streams)
 	}
+	if len(args) > 0 && args[0] == "--launcher" {
+		name := s.verb
+		if name == "gemini" {
+			name = "agy" // one shim, bin/agy, serves both verbs
+		}
+		if v, ok := vendorLaunchers[name]; ok {
+			return runVendorLauncher(ctx, name, v, args[1:], streams)
+		}
+	}
 	if s.verb == "anthropic" && len(args) > 0 && args[0] == "science" {
 		return runScience(ctx, args[1:], streams)
 	}
@@ -94,6 +105,10 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 	}
 	if s.provider != "" && lf.provider == "" && (lf.profile != "" || lf.auth != "" || lf.oauth || lf.apiKey || lf.account != "") {
 		lf.provider = s.provider
+	}
+	if err := ownLoginOpencodeFlags(s.agent, lf); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", s.verb, err)
+		return verb.ExitUsage
 	}
 	return runLaunch(ctx, s.verb, s.agent, lf, streams)
 }
@@ -252,6 +267,8 @@ type launchFlags struct {
 	oauth     bool
 	apiKey    bool
 	model     string
+	effort    route.Effort
+	scanGate  event.ScanGateMode
 	vaultPath string
 	direct    bool
 	dryRun    bool
@@ -277,7 +294,7 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 				return lf, false, err
 			}
 			lf.setBool(name, on)
-		case "--provider", "--profile", "-p", "--account", "--auth", "--model", "--vault":
+		case "--provider", "--profile", "-p", "--account", "--auth", "--model", "--effort", "--scan-gate", "--vault":
 			if !hasValue {
 				if i+1 >= len(args) {
 					return lf, false, fmt.Errorf("%s needs a value", name)
@@ -317,6 +334,16 @@ func (lf *launchFlags) validate() error {
 		return err
 	}
 	lf.auth = rf.Auth
+	if lf.effort != "" && !lf.effort.Valid() {
+		return fmt.Errorf("invalid --effort %q (want minimal|low|medium|high|xhigh)", lf.effort)
+	}
+	if lf.scanGate != "" {
+		mode, ok := lf.scanGate.Normalize()
+		if !ok {
+			return fmt.Errorf("invalid --scan-gate %q (want auto|on|strict|off)", lf.scanGate)
+		}
+		lf.scanGate = mode
+	}
 	return nil
 }
 
@@ -344,6 +371,10 @@ func (lf *launchFlags) set(name, value string) {
 		lf.auth = value
 	case "--model":
 		lf.model = value
+	case "--effort":
+		lf.effort = route.Effort(strings.ToLower(strings.TrimSpace(value)))
+	case "--scan-gate":
+		lf.scanGate = event.ScanGateMode(value)
 	case "--vault":
 		lf.vaultPath = value
 	}
@@ -361,7 +392,12 @@ func directForVault(lf launchFlags, errOut io.Writer) launchFlags {
 
 // runLaunch resolves the target, builds the plan and either prints it (--dry-run) or execs the vendor CLI.
 func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchFlags, streams verb.IO) int {
-	target := launch.Target{Agent: agent, Model: lf.model, Args: lf.rest}
+	target := launch.Target{
+		Agent: agent, Model: lf.model, Effort: lf.effort, ScanGate: lf.scanGate, Args: lf.rest,
+		HarnessEnv: loadHarnessEnv(ctx, lf.vaultPath),
+	}
+	applyLaunchOverlays(&target, lf.rest)
+	appendCodexOverlayFlags(&target)
 	lf = directForVault(lf, streams.Err)
 	if lf.provider != "" || lf.profile != "" || lf.auth != "" || lf.account != "" || (lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath)) {
 		r, err := resolveLaunchRoute(ctx, agent, lf)
@@ -384,6 +420,9 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	}
 	if lookErr != nil {
 		return verb.FailRuntime(streams, name, fmt.Errorf("vendor CLI %q not found on PATH", bin))
+	}
+	if !target.Route.ViaProxy {
+		warmProxyBackground()
 	}
 	access, err := launchAccessFor(ctx, target.Route, lf.vaultPath, "", 0, lf.profile == "")
 	if err != nil {
@@ -417,7 +456,11 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 	}
 	rf := ResolveFlags{
 		Provider: string(lf.provider), Profile: string(lf.profile), Account: lf.account, Auth: lf.auth,
-		OAuth: lf.oauth, APIKey: lf.apiKey, Model: lf.model, VaultPath: lf.vaultPath, Direct: lf.direct,
+		OAuth: lf.oauth, APIKey: lf.apiKey, Model: lf.model, Effort: string(lf.effort),
+		VaultPath: lf.vaultPath, Direct: lf.direct,
+	}
+	if lf.direct && agent != route.AgentOpencode {
+		rf.Runner = string(route.RunnerCLI)
 	}
 	in, err := LoadPickInput(ctx, string(agent), rf)
 	if err != nil {
@@ -645,10 +688,12 @@ func launchFlagRows(desktop bool) []verb.HelpRow {
 		{Name: "--auth", Summary: "select a profile by auth mode (oauth|apikey|cli|key|pat|m2m|none)"},
 		{Name: "--direct", Summary: "skip the proxy and hand the vendor CLI the provider credential"},
 		{Name: "--dry-run", Summary: "print the label, argv and env var names it would set; never values"},
+		{Name: "--effort", Summary: "reasoning effort (minimal|low|medium|high|xhigh)"},
 		{Name: "--model", Summary: "plain model id or alias"},
 		{Name: "--oauth", Summary: "select a user/subscription OAuth profile (cli|oauth)"},
 		{Name: "--profile", Summary: "provider profile to route through (short: -p)"},
 		{Name: "--provider", Summary: "provider that owns the profile"},
+		{Name: "--scan-gate", Summary: "PreToolUse scan gate mode (auto|on|strict|off)"},
 		{Name: "--vault", Summary: "vault database path"},
 	}
 	if desktop {
@@ -670,7 +715,8 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 	if err != nil {
 		return spec, err
 	}
-	target := launch.Target{Agent: r.Agent, Route: r}
+	target := launch.Target{Agent: r.Agent, Route: r, HarnessEnv: loadHarnessEnv(ctx, "")}
+	applyDispatchOverlays(&target, spec.Env)
 	// A capability's secret is an extra for the child: one that cannot be read is reported and the dispatch still runs.
 	if target.CapEnv, err = capabilityEnv(ctx, r.Agent, r.Runner, ""); err != nil {
 		slog.Warn("dispatch: capability secrets not delivered", "error", err)
@@ -682,7 +728,7 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 	}
 	spec.Env = plan.Env
 	if access.Token != "" { // pi reads its key from this one name instead of guessing among the inherited *_TOKEN vars
-		spec.Env = append(spec.Env, DispatchTokenEnv+"="+access.Token)
+		spec.Env = append(spec.Env, launch.DispatchTokenEnv+"="+access.Token)
 	}
 	spec.Route.Endpoint = launch.AgentEndpoint(r, access)
 	return spec, nil
@@ -705,9 +751,6 @@ func WithProfileProvider(ctx context.Context, rf ResolveFlags) ResolveFlags {
 	}
 	return rf
 }
-
-// DispatchTokenEnv carries a dispatch hop's proxy token or credential to the pi runner.
-const DispatchTokenEnv = "CLAUDE_CODE_DISPATCH_TOKEN"
 
 // PiBinName is the executable name of the Pi runner (pi is a runner, never an agent).
 const PiBinName = "pi"

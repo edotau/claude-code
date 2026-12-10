@@ -70,3 +70,63 @@ func TestHookInputInvalidAndNull(t *testing.T) {
 		t.Fatalf("lenient fallback = (input=%v, cwd=%q)", badArgs.ToolInput, badArgs.CWD)
 	}
 }
+
+func TestToolWriteAndIsAgentDialects(t *testing.T) {
+	if !(event.HookInput{ToolName: "invoke_subagent"}).IsAgent() {
+		t.Fatal("expected invoke_subagent to satisfy IsAgent")
+	}
+	cases := []struct {
+		name  string
+		input map[string]any
+		whole bool
+		text  string
+		edits int
+		all   bool
+	}{
+		{"antigravity write", map[string]any{"Content": "hello"}, true, "hello", 0, false},
+		{"copilot write", map[string]any{"file_text": "world"}, true, "world", 0, false},
+		{"antigravity edit", map[string]any{"Target": "a", "Replacement": "b"}, false, "", 1, true},
+		{"antigravity multi", map[string]any{"Edits": []any{map[string]any{"Target": "a", "Replacement": "b"}}}, false, "", 1, true},
+		{"opencode edit", map[string]any{"oldString": "a", "newString": "b", "replaceAll": true}, false, "", 1, true},
+		{"copilot edit", map[string]any{"old_str": "a", "new_str": "b"}, false, "", 1, false},
+	}
+	for _, tc := range cases {
+		w, ok := (event.HookInput{ToolInput: tc.input}).ToolWrite()
+		if !ok {
+			t.Fatalf("%s: ToolWrite returned ok=false", tc.name)
+		}
+		if w.Whole != tc.whole || w.Content != tc.text || len(w.Edits) != tc.edits {
+			t.Fatalf("%s: ToolWrite = %+v", tc.name, w)
+		}
+		if tc.edits > 0 && (w.Edits[0].Old != "a" || w.Edits[0].New != "b" || w.Edits[0].All != tc.all) {
+			t.Fatalf("%s: edit = %+v", tc.name, w.Edits[0])
+		}
+	}
+}
+
+func TestApplyPatchAndCopilotTools(t *testing.T) {
+	if !(event.HookInput{ToolName: "create"}).IsWrite() || !(event.HookInput{ToolName: "view"}).IsRead() {
+		t.Fatal("expected create=IsWrite and view=IsRead")
+	}
+	update := event.HookInput{
+		ToolName: "apply_patch",
+		ToolInput: map[string]any{
+			"command": "*** Begin Patch\n*** Update File: internal/hooks/scan/source.go\n@@\n line1\n-old\n+new\n*** End Patch",
+		},
+	}
+	if !update.IsWrite() || update.ToolPath() != "internal/hooks/scan/source.go" {
+		t.Fatalf("update patch = write:%v path:%q", update.IsWrite(), update.ToolPath())
+	}
+	w, ok := update.ToolWrite()
+	if !ok || w.Whole || len(w.Edits) != 1 || w.Edits[0].Old != "line1\nold" || w.Edits[0].New != "line1\nnew" {
+		t.Fatalf("update ToolWrite = %+v, %v", w, ok)
+	}
+	add := event.HookInput{
+		ToolName:  "apply_patch",
+		ToolInput: map[string]any{"input": "*** Begin Patch\n*** Add File: a.txt\n+one\n+two\n*** End Patch"},
+	}
+	w, ok = add.ToolWrite()
+	if !ok || !w.Whole || w.Content != "one\ntwo" {
+		t.Fatalf("add ToolWrite = %+v, %v", w, ok)
+	}
+}

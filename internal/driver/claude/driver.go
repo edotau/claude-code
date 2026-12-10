@@ -134,6 +134,9 @@ func buildArgs(spec subagents.LaunchSpec) (args, env []string) {
 	if spec.Route.Model != "" {
 		args = append(args, "--model", string(spec.Route.Model))
 	}
+	if effort := claudeEffortFlag(spec.Route.Effort); effort != "" {
+		args = append(args, "--effort", effort)
+	}
 	if spec.SystemPrompt != "" {
 		args = append(args, "--system-prompt", spec.SystemPrompt)
 	}
@@ -167,6 +170,18 @@ func buildArgs(spec subagents.LaunchSpec) (args, env []string) {
 		}
 	}
 	return args, env
+}
+
+// claudeEffortFlag clamps minimal to low because claude --effort accepts low|medium|high|xhigh|max.
+func claudeEffortFlag(effort route.Effort) string {
+	switch effort {
+	case "":
+		return ""
+	case route.EffortMinimal:
+		return string(route.EffortLow)
+	default:
+		return string(effort)
+	}
 }
 
 // tailBuffer keeps the last max bytes written, for error text.

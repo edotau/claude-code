@@ -29,6 +29,9 @@ type cliHandle struct {
 	closeOnce sync.Once
 }
 
+// DenyFlagsEnv carries serialized --deny-tool/--deny-url flags from PrepareDispatchHop into headless copilot.
+const DenyFlagsEnv = "HARNESS_COPILOT_DENY_FLAGS"
+
 // startCLI runs `copilot -p ... --output-format json` in its own process group and normalizes events.
 func (d *Driver) startCLI(ctx context.Context, spec subagents.LaunchSpec) (subagents.SessionHandle, error) {
 	if err := ctx.Err(); err != nil {
@@ -41,10 +44,11 @@ func (d *Driver) startCLI(ctx context.Context, spec subagents.LaunchSpec) (subag
 	if err != nil {
 		return nil, err
 	}
-	args := buildCLIArgs(spec, usageFile)
+	denyFlags, childEnv := extractDenyFlags(spec.Env)
+	args := buildCLIArgs(spec, usageFile, denyFlags)
 	cmd := exec.Command(d.cliPath, args...)
 	cmd.Dir = spec.Workdir
-	cmd.Env = append([]string{}, spec.Env...)
+	cmd.Env = childEnv
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -62,15 +66,36 @@ func (d *Driver) startCLI(ctx context.Context, spec subagents.LaunchSpec) (subag
 	return h, nil
 }
 
-func buildCLIArgs(spec subagents.LaunchSpec, usageFile string) []string {
+func extractDenyFlags(env []string) ([]string, []string) {
+	child := make([]string, 0, len(env))
+	var raw string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, DenyFlagsEnv+"="); ok {
+			raw = v
+			continue
+		}
+		child = append(child, kv)
+	}
+	if strings.TrimSpace(raw) == "" {
+		return nil, child
+	}
+	var flags []string
+	if json.Unmarshal([]byte(raw), &flags) != nil {
+		return nil, child
+	}
+	return flags, child
+}
+
+func buildCLIArgs(spec subagents.LaunchSpec, usageFile string, denyFlags []string) []string {
 	args := []string{"-p", effectiveCLIPrompt(spec), "--output-format", "json", "--trust-folder"}
 	if spec.Tools {
 		args = append(args, "--allow-all")
+		args = append(args, denyFlags...)
 	} else {
 		args = append(args, "--available-tools", "")
 	}
-	if spec.Route.Model != "" {
-		args = append(args, "--model", string(spec.Route.Model))
+	if model := sessionModel(spec); model != "" {
+		args = append(args, "--model", model)
 	}
 	if spec.Route.Effort != "" {
 		args = append(args, "--reasoning-effort", string(spec.Route.Effort))

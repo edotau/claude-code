@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -99,7 +98,7 @@ func startDaemonOpencodePool(addr string, store *vault.Store, signer *auth.Sessi
 		env = append(env, "OPENCODE_CONFIG_CONTENT="+cfgJSON)
 	}
 	if tok := mintDaemonPoolToken(store, signer, route.AgentOpencode); tok != "" {
-		env = append(env, "OPENCODE_API_KEY="+tok)
+		env = append(env, launch.DispatchTokenEnv+"="+tok)
 	}
 	topo := activePoolTopology(store)
 	pool := opencode.NewPool(resolved, topo.Middle.EffectiveMaxWorkers(2)).
@@ -141,31 +140,25 @@ func warmOpencodeConfig(addr string, store *vault.Store) string {
 	if !strings.Contains(base, "://") {
 		base = "http://" + base
 	}
-	modelsMap := map[string]any{}
-	if cat, err := LoadModelCatalog(store); err == nil {
-		for _, id := range cat.IDs() {
-			modelsMap[string(id)] = map[string]any{}
-		}
+	var cat interface{ IDs() []route.ModelID } = noCatalog{}
+	if loaded, err := LoadModelCatalog(store); err == nil {
+		cat = loaded
 	}
-	addServedModels(store, modelsMap)
-	if len(modelsMap) == 0 {
+	ids := collectPoolModels(store, cat)
+	if len(ids) == 0 {
 		return ""
 	}
-	doc := map[string]any{
-		"$schema": "https://opencode.ai/config.json",
-		"provider": map[string]any{launch.ProxyProvider: map[string]any{
-			"npm":     "@ai-sdk/openai-compatible",
-			"name":    launch.ProxyProvider,
-			"options": map[string]any{"baseURL": base + "/v1", "apiKey": "{env:OPENCODE_API_KEY}"},
-			"models":  modelsMap,
-		}},
-	}
-	raw, err := json.Marshal(doc)
+	cfg, err := launch.OpencodePoolConfig(base+"/v1", ids)
 	if err != nil {
 		return ""
 	}
-	return string(raw)
+	return cfg
 }
+
+// noCatalog stands in when the model catalog cannot be read, so the served models still reach the warm config.
+type noCatalog struct{}
+
+func (noCatalog) IDs() []route.ModelID { return nil }
 
 func addServedModels(store *vault.Store, into map[string]any) {
 	reg, err := LoadProviderRegistry(store)

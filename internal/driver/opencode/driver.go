@@ -79,7 +79,7 @@ func (d *Driver) modelRef(r route.Resolved) (*modelRef, error) {
 		return nil, startError{kind: status.ErrUsage,
 			msg: fmt.Sprintf("opencode: no opencode provider id for model %q on provider %q", r.Model, r.Provider)}
 	}
-	return &modelRef{ProviderID: provider, ID: string(r.Model)}, nil
+	return &modelRef{ProviderID: provider, ID: string(r.Model), Variant: string(r.Effort)}, nil
 }
 
 // Pool is the driver's lease manager, for a daemon that serves leases to other processes.
@@ -99,7 +99,7 @@ func (d *Driver) Abilities() []subagents.AbilityRow {
 		{Ability: subagents.AbilityCodeMode, Runners: runners, Verified: true,
 			Switch: subagents.Switch{Kind: subagents.SwitchEnv, Name: "OPENCODE_FLAGS", Value: "full_codemode"}},
 		{Ability: subagents.AbilityFanOut, Runners: runners,
-			Switch: subagents.Switch{Kind: subagents.SwitchTool, Name: "task", Value: "allow"}},
+			Switch: subagents.Switch{Kind: subagents.SwitchTool, Name: "subagent", Value: "allow"}},
 	}
 }
 

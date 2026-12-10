@@ -154,7 +154,7 @@ func (r *Runner) scan(ctx context.Context, in event.HookInput) (event.Permission
 	case <-ctx.Done():
 		got.err = ctx.Err()
 	}
-	if got.err == nil && !got.decision.Verdict.IsValid() {
+	if got.err == nil && got.decision.Gate != string(event.ScanGateOff) && !got.decision.Verdict.IsValid() {
 		got.err = fmt.Errorf("verdict %q is not allow, ask or deny", got.decision.Verdict)
 	}
 	out := handled(event.HookDecision{}, got.err)

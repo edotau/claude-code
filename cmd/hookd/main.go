@@ -20,6 +20,9 @@ import (
 // emptyReply is what the agent gets when the engine itself failed: a valid document with no effect.
 const emptyReply = "{}\n"
 
+// startNoticeAgents are the dialects whose SessionStart reply can carry the health notice ("" is Claude).
+var startNoticeAgents = []string{"", "gemini", "codex", "opencode"}
+
 func main() {
 	run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 }
@@ -63,7 +66,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 	}
 	res := wireRunnerForEvent(paths.StateDir(), paths.ConfigDir(), agent, in.Event).Run(context.Background(), in)
 	reportHookWarnings(stderr, res)
-	if in.Event == event.SessionStart && agent == "" {
+	if in.Event == event.SessionStart && slices.Contains(startNoticeAgents, agent) {
 		note := startNotice(paths.StateDir(), paths.ConfigDir(), time.Now())
 		res.SystemMessage = strings.TrimSpace(res.SystemMessage + "\n" + note)
 	}

@@ -2,21 +2,23 @@ package launch
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
 // ProxyProvider is the provider id the codex and opencode configs give the routed endpoint.
 const ProxyProvider = "claude-code"
+
+// DispatchTokenEnv carries a hop's proxy token or credential to pi and opencode: a name neither vendor interprets
+// (OPENCODE_API_KEY would switch on opencode's own hosted provider with the harness token).
+const DispatchTokenEnv = "CLAUDE_CODE_DISPATCH_TOKEN"
 
 // defaultClaudeModel is the main model an own-login Claude launch gets when no --model is given.
 const defaultClaudeModel = "opus"
@@ -35,45 +37,115 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	if !t.Routed() {
 		// A shell left over from a routed session must not steer an own-login launch onto that route.
 		unset := append(slices.Clone(routeEnv[t.Agent]), servingEnv[t.Agent]...)
-		w := wiring{flags: ownLoginFlags(t.Agent, t.Model), unset: unset}
+		w := wiring{flags: ownLoginFlags(t.Agent, t.Model, t.Effort), unset: unset}
 		if t.Agent == route.AgentClaude && t.Model == "" && envLookup(parent, "ANTHROPIC_MODEL") == "" {
 			w.vars = []envVar{{"ANTHROPIC_MODEL", defaultClaudeModel}} // a caller's own ANTHROPIC_MODEL is kept
 		}
-		if t.Agent == route.AgentOpencode {
-			return appendOpencodeTheme(w, parent)
+		switch t.Agent {
+		case route.AgentCopilot:
+			w = copilotLaunch(w, t)
+		case route.AgentCodex:
+			w = codexLaunch(w, t)
 		}
-		return w, nil
+		return applySessionOverlay(w, t, parent, false)
 	}
 	r := t.Route
-	model := string(r.Model)
 	var w wiring
-	var err error
 	switch t.Agent {
 	case route.AgentClaude:
 		w = claudeWiring(r, a)
 	case route.AgentCodex:
-		w = wiring{vars: []envVar{{"OPENAI_API_KEY", a.Token}}, flags: codexFlags(AgentEndpoint(r, a), model)}
+		w = codexLaunch(codexWiring(r, a), t)
 	case route.AgentCopilot:
-		w = wiring{vars: []envVar{
-			{"COPILOT_PROVIDER_BASE_URL", AgentEndpoint(r, a)}, {"COPILOT_PROVIDER_TYPE", "openai"},
-			{"COPILOT_PROVIDER_WIRE_API", "completions"}, {"COPILOT_MODEL", model},
-			{"COPILOT_PROVIDER_BEARER_TOKEN", a.Token},
-		}}
+		w = copilotLaunch(copilotWiring(r, a), t)
 	case route.AgentGemini:
 		w = geminiWiring(r, a)
 	case route.AgentOpencode:
-		cfg, cfgErr := opencodeConfig(AgentEndpoint(r, a), model)
+		cfg, cfgErr := opencodeConfig(AgentEndpoint(r, a), string(r.Model), r.Effort, t.OpencodePermissions)
 		if cfgErr != nil {
 			return wiring{}, cfgErr
 		}
-		w, err = appendOpencodeTheme(wiring{vars: []envVar{{"OPENCODE_CONFIG_CONTENT", cfg}, {"OPENCODE_API_KEY", a.Token}}}, parent)
-		if err != nil {
-			return wiring{}, err
+		w = wiring{vars: []envVar{{"OPENCODE_CONFIG_CONTENT", cfg}, {DispatchTokenEnv, a.Token}}}
+		if !hasFlag(t.Args, "--standalone") && !hasFlag(t.Args, "--server") {
+			// The shared background service owns its own config and env; only a private server sees this route.
+			w.flags = append(w.flags, "--standalone")
 		}
 	default:
 		return wiring{}, fmt.Errorf("launch: unknown agent %q", t.Agent)
 	}
+	var err error
+	if w, err = applySessionOverlay(w, t, parent, true); err != nil {
+		return wiring{}, err
+	}
 	return applyBindingWiring(w, r), nil
+}
+
+func applySessionOverlay(w wiring, t Target, parent []string, routed bool) (wiring, error) {
+	switch t.Agent {
+	case route.AgentGemini:
+		w.flags = appendAgySettingsFlag(w.flags, t.VendorSettings, t.Args)
+	case route.AgentCodex:
+		w.flags = append(w.flags, codexOverlayFlags(t, parent)...)
+	case route.AgentCopilot:
+		w.flags = append(w.flags, t.CopilotFlags...)
+	case route.AgentOpencode:
+		return applyOpencodeOverlay(w, t, parent, routed)
+	}
+	return w, nil
+}
+
+func codexOverlayFlags(t Target, parent []string) []string {
+	flags := slices.Clone(t.CodexFlags)
+	if hasCodexScanGateFlag(flags) {
+		return flags
+	}
+	gate := effectiveCodexScanGate(t, parent)
+	if gate != "" {
+		flags = append(flags, "-c", "shell_environment_policy.set.SCAN_GATE="+strconv.Quote(gate))
+	}
+	return flags
+}
+
+func hasCodexScanGateFlag(flags []string) bool {
+	for _, f := range flags {
+		if strings.HasPrefix(f, "shell_environment_policy.set.SCAN_GATE=") {
+			return true
+		}
+	}
+	return false
+}
+
+func effectiveCodexScanGate(t Target, parent []string) string {
+	if t.ScanGate != "" {
+		return string(t.ScanGate)
+	}
+	for _, src := range [][]string{parent, t.HarnessEnv} {
+		if v := envLookup(src, "SCAN_GATE"); v != "" {
+			return v
+		}
+		if v := envLookup(src, "HARNESS_SCAN_GATE"); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func applyOpencodeOverlay(w wiring, t Target, parent []string, routed bool) (wiring, error) {
+	if !routed && strings.TrimSpace(t.OpencodePermissions) != "" && envLookup(parent, "OPENCODE_CONFIG_CONTENT") == "" {
+		raw := `{"$schema":"https://opencode.ai/config.json","permissions":` + t.OpencodePermissions + `}`
+		w.vars = append(w.vars, envVar{"OPENCODE_CONFIG_CONTENT", raw})
+	}
+	if t.OpencodeAuto || hasFlag(t.Args, "--auto") {
+		w.vars = append(w.vars, envVar{"OPENCODE_AUTO_APPROVE", "1"})
+		if t.OpencodeAuto && !hasFlag(t.Args, "--auto") {
+			w.flags = append(w.flags, "--auto")
+		}
+	}
+	// Only keys cli.json leaves unset arrive here: inline CLI settings override the file while the variable is set.
+	if strings.TrimSpace(t.VendorSettings) != "" && envLookup(parent, "OPENCODE_CLI_CONFIG_CONTENT") == "" {
+		w.vars = append(w.vars, envVar{"OPENCODE_CLI_CONFIG_CONTENT", t.VendorSettings})
+	}
+	return w, nil
 }
 
 // routeEnv are the endpoint and credential names a routed launch sets for each agent.
@@ -81,10 +153,13 @@ var routeEnv = map[route.AgentID][]string{
 	route.AgentClaude: {"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"},
 	route.AgentCodex:  {"OPENAI_API_KEY"},
 	route.AgentCopilot: {"COPILOT_PROVIDER_BASE_URL", "COPILOT_PROVIDER_TYPE", "COPILOT_PROVIDER_WIRE_API",
-		"COPILOT_MODEL", "COPILOT_PROVIDER_BEARER_TOKEN"},
+		"COPILOT_MODEL", "COPILOT_PROVIDER_BEARER_TOKEN", "COPILOT_PROVIDERS_CONFIG", "COPILOT_PROVIDER_API_KEY",
+		"COPILOT_PROVIDER_MODEL_ID", "COPILOT_PROVIDER_WIRE_MODEL", "COPILOT_PROVIDER_API_KEY_COMMAND",
+		"COPILOT_PROVIDER_HEADERS", "COPILOT_PROVIDER_TRANSPORT", "COPILOT_PROVIDER_AZURE_API_VERSION",
+		"COPILOT_PROVIDER_MAX_PROMPT_TOKENS", "COPILOT_PROVIDER_MAX_OUTPUT_TOKENS", "COPILOT_PROVIDER_VISION"},
 	route.AgentGemini: {"AGY_LLM_GATEWAY_URL", "AGY_LLM_GATEWAY_WIRE_PROTOCOL", "AGY_LLM_GATEWAY_MODELS",
 		"AGY_LLM_GATEWAY_API_KEY"},
-	route.AgentOpencode: {"OPENCODE_CONFIG_CONTENT", "OPENCODE_API_KEY"},
+	route.AgentOpencode: {"OPENCODE_CONFIG_CONTENT", DispatchTokenEnv},
 }
 
 // servingEnv are the names only a Databricks launch sets; any other launch drops what a parent session left.
@@ -97,14 +172,128 @@ var servingEnv = map[route.AgentID][]string{
 func geminiWiring(r route.Resolved, a Access) wiring {
 	model := string(r.Model)
 	if !r.ViaProxy && a.SignIn && a.Token == "" {
-		return wiring{unset: slices.Clone(routeEnv[route.AgentGemini]), flags: []string{"--model", model}}
+		native := agyNativeModel(model)
+		flags := []string{"--model", native}
+		if effort := agyEffort(r.Effort); effort != "" && agySupportsEffort(native) {
+			flags = append(flags, "--effort", effort)
+		}
+		return wiring{unset: slices.Clone(routeEnv[route.AgentGemini]), flags: flags}
+	}
+	base := strings.TrimRight(a.BaseURL, "/")
+	proto := agyWireProtocol(r.Wire)
+	if !r.ViaProxy && proto == "genai" {
+		// agy appends /v1beta itself when AGY_LLM_GATEWAY_WIRE_PROTOCOL=genai.
+		base = strings.TrimSuffix(base, "/v1beta")
+		base = strings.TrimSuffix(base, "/v1")
+	}
+	flags := []string{"--model", model}
+	if effort := agyEffort(r.Effort); effort != "" && agySupportsEffort(model) {
+		flags = append(flags, "--effort", effort)
 	}
 	return wiring{vars: []envVar{
-		{"AGY_LLM_GATEWAY_URL", strings.TrimRight(a.BaseURL, "/")},
-		{"AGY_LLM_GATEWAY_WIRE_PROTOCOL", agyWireProtocol(r.Wire)},
+		{"AGY_LLM_GATEWAY_URL", base},
+		{"AGY_LLM_GATEWAY_WIRE_PROTOCOL", proto},
 		{"AGY_LLM_GATEWAY_MODELS", model},
 		{"AGY_LLM_GATEWAY_API_KEY", a.Token},
-	}, flags: []string{"--model", model}}
+	}, flags: flags}
+}
+
+// codexWiring keeps Codex's native ChatGPT login when cli auth has no token; otherwise routes via model_provider.
+func codexWiring(r route.Resolved, a Access) wiring {
+	model := string(r.Model)
+	if !r.ViaProxy {
+		model = r.DisplayModel()
+	}
+	if !r.ViaProxy && a.SignIn && a.Token == "" {
+		flags := []string{codexTrustHooks, "-m", model}
+		if r.Effort != "" {
+			flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(codexEffort(r.Effort)))
+		}
+		return wiring{unset: slices.Clone(routeEnv[route.AgentCodex]), flags: flags}
+	}
+	return wiring{
+		vars:  []envVar{{"OPENAI_API_KEY", a.Token}},
+		flags: codexFlags(AgentEndpoint(r, a), model, r.Effort),
+	}
+}
+
+// copilotWiring runs native GitHub sign-in directly when !ViaProxy && SignIn; otherwise sets BYOK/proxy env.
+func copilotWiring(r route.Resolved, a Access) wiring {
+	model := string(r.Model)
+	if !r.ViaProxy && a.SignIn {
+		// Copilot's own catalog lists dotted ids; it answers a dashed one with "Model ... is not available".
+		w := wiring{unset: slices.Clone(routeEnv[route.AgentCopilot]), flags: []string{"--model", r.DisplayModel()}}
+		if a.Token != "" {
+			w.vars = []envVar{{"COPILOT_GITHUB_TOKEN", a.Token}}
+		}
+		if r.Effort != "" {
+			w.flags = append(w.flags, "--reasoning-effort", string(r.Effort))
+		}
+		return w
+	}
+	w := wiring{vars: []envVar{
+		{"COPILOT_PROVIDER_BASE_URL", AgentEndpoint(r, a)}, {"COPILOT_PROVIDER_TYPE", "openai"},
+		{"COPILOT_PROVIDER_WIRE_API", "completions"}, {"COPILOT_MODEL", model},
+		{"COPILOT_PROVIDER_MODEL_ID", copilotModelID(model)}, {"COPILOT_PROVIDER_WIRE_MODEL", model},
+		{"COPILOT_PROVIDER_BEARER_TOKEN", a.Token},
+	}}
+	for _, name := range routeEnv[route.AgentCopilot] {
+		if !slices.ContainsFunc(w.vars, func(v envVar) bool { return v.name == name }) {
+			w.unset = append(w.unset, name) // a parent shell's provider knobs must not ride a routed launch
+		}
+	}
+	if r.Effort != "" {
+		w.flags = append(w.flags, "--reasoning-effort", string(r.Effort))
+	}
+	return w
+}
+
+// copilotModelID is the well-known (dotted) id Copilot keys model limits and prompting on.
+func copilotModelID(model string) string {
+	return string(route.ModelNamingSpec{VersionSeparator: "."}.FormatServed(route.ModelID(model)))
+}
+
+// copilotLaunch pins COPILOT_HOME on every copilot launch and drops wiring flags the caller passes itself.
+func copilotLaunch(w wiring, t Target) wiring {
+	w.vars = append(w.vars, envVar{"COPILOT_HOME", paths.CopilotHome()})
+	w.flags = dropPassedFlags(w.flags, t.Args, "--model", "--reasoning-effort")
+	return w
+}
+
+// codexLaunch drops the wiring's -m when the caller names a model (codex refuses the flag twice) and opens the
+// tool-shell environment to the harness env: codex's "core" policy passes spawned commands a trimmed set.
+func codexLaunch(w wiring, t Target) wiring {
+	args := t.Args
+	if hasFlag(args, "--model") {
+		args = append(slices.Clone(args), "-m")
+	}
+	w.flags = dropPassedFlags(w.flags, args, "-m")
+	if len(t.HarnessEnv) == 0 || slices.ContainsFunc(t.Args, codexSetsShellEnv) {
+		return w
+	}
+	w.flags = append(w.flags, "-c", `shell_environment_policy.inherit="all"`)
+	for _, name := range routeEnv[route.AgentCodex] {
+		// Names only: the route credential stays in codex's own process and out of the commands it runs.
+		w.flags = append(w.flags, "-c", "shell_environment_policy.filters."+name+`="exclude"`)
+	}
+	return w
+}
+
+func codexSetsShellEnv(arg string) bool {
+	return strings.HasPrefix(arg, "shell_environment_policy.inherit=")
+}
+
+// dropPassedFlags removes each "name value" pair from flags when args already carries that flag.
+func dropPassedFlags(flags, args []string, names ...string) []string {
+	out := make([]string, 0, len(flags))
+	for i := 0; i < len(flags); i++ {
+		if slices.Contains(names, flags[i]) && hasFlag(args, flags[i]) {
+			i++
+			continue
+		}
+		out = append(out, flags[i])
+	}
+	return out
 }
 
 // claudeWiring chooses auth transport from the row mechanism (proxy, sign-in, x-api-key, or bearer), never provider ID.
@@ -115,6 +304,9 @@ func claudeWiring(r route.Resolved, a Access) wiring {
 		model = r.DisplayModel()
 	}
 	w := wiring{flags: []string{"--model", model}, unset: []string{"ANTHROPIC_MODEL"}}
+	if effort := claudeEffort(r.Effort); effort != "" {
+		w.flags = append(w.flags, "--effort", effort)
+	}
 	if r.Binding == nil && r.Surface != route.SurfaceServing && r.NamingInfo().Prefix() == "" {
 		w.unset = append(w.unset, servingEnv[route.AgentClaude]...)
 	}
@@ -162,6 +354,10 @@ func applyBindingWiring(w wiring, r route.Resolved) wiring {
 
 // AgentEndpoint is the base a vendor CLI or runner dials; the proxy serves OpenAI-shaped wires under /v1.
 func AgentEndpoint(r route.Resolved, a Access) string {
+	// Tokenless native CLI logins (google·agy, openai·chatgpt) use the vendor CLI's own built-in endpoint.
+	if !r.ViaProxy && a.SignIn && a.Token == "" {
+		return ""
+	}
 	// pi dials by wire; the vendor CLIs codex, copilot and opencode always speak OpenAI shapes to the proxy.
 	vendorOpenAI := r.Runner != route.RunnerPi &&
 		(r.Agent == route.AgentCodex || r.Agent == route.AgentCopilot || r.Agent == route.AgentOpencode)
@@ -210,24 +406,54 @@ func agyWireProtocol(w route.Wire) string {
 // codexTrustHooks runs codex's enabled hooks without its per-hook review: the harness writes them (agents sync).
 const codexTrustHooks = "--dangerously-bypass-hook-trust"
 
-func ownLoginFlags(agent route.AgentID, model string) []string {
-	if agent == route.AgentCodex {
-		if model == "" {
-			return []string{codexTrustHooks}
+func ownLoginFlags(agent route.AgentID, model string, effort route.Effort) []string {
+	var flags []string
+	switch agent {
+	case route.AgentCodex:
+		flags = append(flags, codexTrustHooks)
+		if model != "" {
+			flags = append(flags, "-m", model)
 		}
-		return []string{codexTrustHooks, "-m", model}
+		if effort != "" {
+			flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(codexEffort(effort)))
+		}
+	case route.AgentClaude:
+		if model != "" {
+			flags = append(flags, "--model", model)
+		}
+		if e := claudeEffort(effort); e != "" {
+			flags = append(flags, "--effort", e)
+		}
+	case route.AgentGemini:
+		rendered := agyNativeModel(model)
+		if rendered != "" {
+			flags = append(flags, "--model", rendered)
+		}
+		if e := agyEffort(effort); e != "" && agySupportsEffort(rendered) {
+			flags = append(flags, "--effort", e)
+		}
+	case route.AgentCopilot:
+		if model != "" {
+			flags = append(flags, "--model", copilotModelID(model))
+		}
+		if effort != "" {
+			flags = append(flags, "--reasoning-effort", string(effort))
+		}
+	case route.AgentOpencode:
+		// The root opencode command has no --model, and a plain id names no opencode provider: the TUI picks it.
+	default:
+		if model != "" {
+			flags = append(flags, "--model", model)
+		}
 	}
-	if model == "" {
-		return nil
-	}
-	return []string{"--model", model}
+	return flags
 }
 
 // codexFlags define one model provider by -c overrides, so codex's config.toml is never written.
-func codexFlags(base, model string) []string {
+func codexFlags(base, model string, effort route.Effort) []string {
 	base = stripOpenAILeaf(strings.TrimRight(base, "/"), "") // AgentEndpoint already kept a proxy profile tag
 	key := "model_providers." + ProxyProvider
-	return []string{
+	flags := []string{
 		codexTrustHooks,
 		"-c", "model_provider=" + strconv.Quote(ProxyProvider),
 		"-c", key + ".name=" + strconv.Quote(ProxyProvider),
@@ -236,91 +462,91 @@ func codexFlags(base, model string) []string {
 		"-c", key + ".env_key=" + strconv.Quote("OPENAI_API_KEY"),
 		"-m", model,
 	}
+	if effort != "" {
+		flags = append(flags, "-c", "model_reasoning_effort="+strconv.Quote(codexEffort(effort)))
+	}
+	return flags
 }
 
-// opencodeConfig is the inline config naming one OpenAI-compatible provider whose key opencode reads from env.
-func opencodeConfig(base, model string) (string, error) {
-	doc := map[string]any{
-		"$schema": "https://opencode.ai/config.json",
-		"model":   ProxyProvider + "/" + model,
-		"provider": map[string]any{ProxyProvider: map[string]any{
-			"npm":     "@ai-sdk/openai-compatible",
-			"name":    ProxyProvider,
-			"options": map[string]any{"baseURL": base, "apiKey": "{env:OPENCODE_API_KEY}"},
-			"models":  map[string]any{model: map[string]any{}},
-		}},
+// opencodeConfig is the inline config naming the routed endpoint; opencode reads its key from DispatchTokenEnv.
+func opencodeConfig(base, model string, effort route.Effort, permsJSON string) (string, error) {
+	doc := vendorcfg.OpencodeRouteConfig(vendorcfg.OpencodeRoute{
+		Provider: ProxyProvider, Base: base, KeyEnv: DispatchTokenEnv, Model: model, Effort: effort,
+	})
+	if strings.TrimSpace(permsJSON) != "" {
+		doc["permissions"] = json.RawMessage(permsJSON)
 	}
 	raw, err := json.Marshal(doc)
 	return string(raw), err
 }
 
-// appendOpencodeTheme sets OPENCODE_CLI_CONFIG_CONTENT only when env and cli.json omit a theme, so /theme works.
-func appendOpencodeTheme(w wiring, parent []string) (wiring, error) {
-	if envLookup(parent, "OPENCODE_CLI_CONFIG_CONTENT") != "" || opencodeHasCLITheme(parent) {
-		return w, nil
-	}
-	cfg, err := opencodeCLIConfig()
-	if err != nil || cfg == "" {
-		return w, err
-	}
-	w.vars = append(w.vars, envVar{"OPENCODE_CLI_CONFIG_CONTENT", cfg})
-	return w, nil
+// OpencodePoolConfig is the inline config a warm opencode server starts on: the loopback proxy with every model id.
+func OpencodePoolConfig(base string, models []string) (string, error) {
+	raw, err := json.Marshal(vendorcfg.OpencodeRouteConfig(vendorcfg.OpencodeRoute{
+		Provider: ProxyProvider, Base: base, KeyEnv: DispatchTokenEnv, Models: models,
+	}))
+	return string(raw), err
 }
 
-// opencodeCLIConfig wraps theme/opencode.json's theme under OpenCode v2's CLI config schema.
-func opencodeCLIConfig() (string, error) {
-	path := filepath.Join(paths.ConfigDir(), "theme", "opencode.json")
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+func appendAgySettingsFlag(flags []string, settingsJSON string, passthrough []string) []string {
+	if strings.TrimSpace(settingsJSON) == "" || hasFlag(passthrough, "--settings") {
+		return flags
 	}
-	if err != nil {
-		return "", fmt.Errorf("launch: read OpenCode theme source %q: %w", path, err)
-	}
-	var src map[string]any
-	if err := json.Unmarshal(raw, &src); err != nil {
-		return "", fmt.Errorf("launch: decode OpenCode theme source %q: %w", path, err)
-	}
-	theme, ok := src["theme"]
-	if !ok || !hasThemeValue(theme) {
-		return "", nil
-	}
-	out, err := json.Marshal(map[string]any{"$schema": "https://opencode.ai/v2/cli.json", "theme": theme})
-	return string(out), err
+	return append(flags, "--settings", settingsJSON)
 }
 
-// opencodeHasCLITheme reports whether OpenCode's cli.json already configures a theme.
-func opencodeHasCLITheme(parent []string) bool {
-	raw, err := os.ReadFile(filepath.Join(opencodeConfigDir(parent), "cli.json"))
-	if err != nil {
-		return false
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return false
-	}
-	return hasThemeValue(doc["theme"])
-}
-
-func hasThemeValue(v any) bool {
-	switch t := v.(type) {
-	case string:
-		return strings.TrimSpace(t) != ""
-	case map[string]any:
-		name, _ := t["name"].(string)
-		return strings.TrimSpace(name) != ""
+func hasFlag(args []string, name string) bool {
+	for _, a := range args {
+		if a == name || strings.HasPrefix(a, name+"=") {
+			return true
+		}
 	}
 	return false
 }
 
-func opencodeConfigDir(parent []string) string {
-	if dir := envLookup(parent, "OPENCODE_CONFIG_DIR"); dir != "" {
-		return dir
+func agyNativeModel(model string) string {
+	switch model {
+	case "gemini-4-argon":
+		return "Orchestrator (Argon)"
+	case "gemini-4-carbon":
+		return "Orchestrator (Carbon)"
+	case "gemini-4-carbon-high":
+		return "Gemini 4 Carbon (High)"
+	case "gemini-4-neon":
+		return "Orchestrator (Neon)"
+	case "gemini-4-hydrogen":
+		return "Gemini 4 Hydrogen (High)"
+	case "gemini-3-8-flash":
+		return "Gemini 4 Carbon (Low)"
+	default:
+		return model
 	}
-	if base := envLookup(parent, "XDG_CONFIG_HOME"); base != "" {
-		return filepath.Join(base, "opencode")
+}
+
+// agySupportsEffort reports false for built-in picker labels that reject --effort (Orchestrator or baked tiers).
+func agySupportsEffort(modelFlag string) bool {
+	return modelFlag == "" || (!strings.HasPrefix(modelFlag, "Orchestrator (") && !strings.HasSuffix(modelFlag, ")"))
+}
+
+func codexEffort(effort route.Effort) string {
+	if effort == route.EffortMinimal {
+		return string(route.EffortLow)
 	}
-	return paths.OpencodeConfigDir()
+	return string(effort)
+}
+
+func agyEffort(effort route.Effort) string {
+	if effort == route.EffortMinimal {
+		return string(route.EffortLow)
+	}
+	return string(effort)
+}
+
+func claudeEffort(effort route.Effort) string {
+	if effort == route.EffortMinimal {
+		return string(route.EffortLow)
+	}
+	return string(effort)
 }
 
 func envLookup(env []string, key string) string {

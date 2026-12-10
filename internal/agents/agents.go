@@ -46,7 +46,7 @@ func NewVerb(sync verb.Handler, tools ...verb.Verb) verb.Verb {
 
 var agentsValueFlags = []string{
 	"agent", "agent-type", "agents-dir", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
-	"ability", "format", "dir", "workdir", "timeout", "role", "brief", "policy", "collector",
+	"scan-gate", "ability", "format", "dir", "workdir", "timeout", "role", "brief", "policy", "collector",
 	"role", "brief", "context", "wave", "mode", "policy", "min-success", "provider-slots", "collector",
 	"parent", "session", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
@@ -124,7 +124,8 @@ func NewDriverRegistry() (*drivers.Registry, func(), error) {
 	for _, agent := range []route.AgentID{
 		route.AgentClaude, route.AgentCodex, route.AgentCopilot, route.AgentGemini, route.AgentOpencode,
 	} {
-		d, err := pi.New(agent, piBin, pi.Options{KeyEnv: gateway.DispatchTokenEnv, PoolRun: piPool, Facts: piFacts, SessionDir: gateway.PiSessionDir()})
+		d, err := pi.New(agent, piBin, pi.Options{KeyEnv: launch.DispatchTokenEnv, PoolRun: piPool, Facts: piFacts,
+			SessionDir: gateway.PiSessionDir(), Instructions: gateway.PiInstructionFiles(), HookBin: gateway.PiHookBin()})
 		if err != nil {
 			closeReg()
 			return nil, nil, err
@@ -394,6 +395,7 @@ type dispatchFlags struct {
 	dispatchID    string
 	timeout       time.Duration
 	tools         bool
+	scanGate      string
 	background    bool
 	dryRun        bool
 	abilities     abilityFlag
@@ -407,7 +409,7 @@ const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider 
 	"       [--policy fail-fast|collect-all|best-effort] [--min-success N]\n" +
 	"       [--provider-slots P=N,...] [--pool-role middle|leaf] [--collector D]\n" +
 	"       [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
-	"       [--tools=true|false] [--workdir D] [--context NAME]... [--ability K[=V]]...\n" +
+	"       [--scan-gate M] [--tools=true|false] [--workdir D] [--context NAME]... [--ability K[=V]]...\n" +
 	"       [--dry-run] [--format text|json|stream] -- <task|->"
 
 func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
@@ -449,6 +451,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.dispatchID, "dispatch-id", "", "internal: pre-assigned dispatch ID")
 	fs.DurationVar(&df.timeout, "timeout", 0, "wall-clock deadline for the dispatch")
 	fs.BoolVar(&df.tools, "tools", true, "allow the agent to call tools")
+	fs.StringVar(&df.scanGate, "scan-gate", "", "PreToolUse scan gate mode (auto|on|strict|off)")
 	fs.BoolVar(&df.background, "background", false, "start detached and return the dispatch ID")
 	fs.Var(&df.abilities, "ability", "ability K[=via]; via is harness (default), native or an agent")
 	fs.Var(&df.contexts, "context", "named YAML shell-context pack from contexts/<name>.yaml (repeatable)")
@@ -472,6 +475,14 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 	pos, code := verb.ParseFlags(newDispatchFlagSet(&df), args, streams, verb.UsageLine(agentsDispatchLine))
 	if code != -1 {
 		return code
+	}
+	if df.scanGate != "" {
+		mode, ok := normalizeScanGate(df.scanGate)
+		if !ok {
+			fmt.Fprintf(streams.Err, "claude-code agents dispatch: invalid --scan-gate %q (want auto|on|strict|off)\n", df.scanGate)
+			return verb.ExitUsage
+		}
+		df.scanGate = mode
 	}
 	if err := applyPoolRole(ctx, &df); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code agents dispatch: %v\n", err)
@@ -609,7 +620,7 @@ func execDispatch(
 		Plan: preview.Plan, abilities: preview.Abilities, Workdir: workdir, Prompt: df.rf.Task,
 		agentType: df.agentType, role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
 		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID),
-		timeout: df.timeout, tools: df.tools,
+		timeout: df.timeout, tools: df.tools, scanGate: df.scanGate,
 		retry: preview.Plan.Request.Overlay.Fallback != route.FallbackNone,
 	})
 	if runErr != nil {

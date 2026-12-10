@@ -171,3 +171,106 @@ func renderObject(t *testing.T, res Result) map[string]any {
 	}
 	return wire
 }
+
+func TestRenderGeminiForceAsk(t *testing.T) {
+	cases := []struct {
+		name     string
+		perm     event.PermissionDecision
+		wantDec  string
+		wantNone bool
+	}{
+		{
+			name:    "normal ask emits ask",
+			perm:    event.PermissionDecision{Verdict: event.VerdictAsk, Reason: "default-gate: guard"},
+			wantDec: "ask",
+		},
+		{
+			name:    "strict ForceAsk emits force_ask",
+			perm:    event.PermissionDecision{Verdict: event.VerdictAsk, ForceAsk: true, Reason: "strict-gate: guard"},
+			wantDec: "force_ask",
+		},
+		{
+			name:     "allow stays silent",
+			perm:     event.PermissionDecision{Verdict: event.VerdictAllow},
+			wantNone: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := RenderFor("gemini", Result{Event: event.PreToolUse, Permission: tc.perm})
+			if err != nil {
+				t.Fatalf("RenderFor: %v", err)
+			}
+			if tc.wantNone {
+				if len(raw) != 0 {
+					t.Fatalf("expected silent reply, got %s", raw)
+				}
+				return
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if doc["decision"] != tc.wantDec {
+				t.Fatalf("decision = %v, want %q", doc["decision"], tc.wantDec)
+			}
+		})
+	}
+}
+
+type staticScanner struct{ d event.PermissionDecision }
+
+func (s staticScanner) Name() string { return "scan" }
+
+func (s staticScanner) Scan(_ context.Context, _ event.HookInput) (event.PermissionDecision, error) {
+	return s.d, nil
+}
+
+func TestRunnerAllowsOffGateWithoutWarning(t *testing.T) {
+	sc := staticScanner{d: event.PermissionDecision{Schema: event.PermissionSchema, Gate: string(event.ScanGateOff)}}
+	res := NewRunner(Options{Scanner: sc}).Run(context.Background(), event.HookInput{Event: event.PreToolUse})
+	if len(res.Warnings) != 0 || len(res.Runs) != 1 || res.Runs[0].Error != "" {
+		t.Fatalf("off gate emitted error/warning: %+v", res)
+	}
+	for _, agent := range []string{"", "claude", "gemini", "codex", "copilot"} {
+		if got := decisionFor(agent, res); got != "" {
+			t.Fatalf("decisionFor(%q) = %q, want empty under off gate", agent, got)
+		}
+	}
+}
+
+func TestRenderForCodexCopilotOpencode(t *testing.T) {
+	fallthroughAllow := Result{Event: event.PreToolUse, Permission: event.PermissionDecision{Verdict: event.VerdictAllow}}
+	for _, agent := range []string{"codex", "copilot", "opencode"} {
+		if got := decisionFor(agent, fallthroughAllow); got != "" {
+			t.Fatalf("fallthrough allow for %s = %q, want empty", agent, got)
+		}
+	}
+	explicitRule := Result{Event: event.PreToolUse, Permission: event.PermissionDecision{Verdict: event.VerdictAllow, Rule: "Bash(go:*)"}}
+	if decisionFor("codex", explicitRule) != "allow" || decisionFor("copilot", explicitRule) != "allow" {
+		t.Fatal("explicit allow rule should emit allow for codex and copilot")
+	}
+	ask := Result{Event: event.PreToolUse, Permission: event.PermissionDecision{Verdict: event.VerdictAsk, Reason: "guard"}}
+	if decisionFor("copilot", ask) != "ask" || decisionFor("opencode", ask) != "ask" || decisionFor("codex", ask) != "deny" {
+		t.Fatalf("ask decisions = copilot:%q opencode:%q codex:%q",
+			decisionFor("copilot", ask), decisionFor("opencode", ask), decisionFor("codex", ask))
+	}
+	strict := Result{Event: event.PreToolUse, Permission: event.PermissionDecision{Verdict: event.VerdictAsk, ForceAsk: true, Reason: "guard"}}
+	if decisionFor("opencode", strict) != "force_ask" {
+		t.Fatalf("opencode strict decision = %q, want force_ask", decisionFor("opencode", strict))
+	}
+	rewrite := Result{Event: event.PreToolUse, Permission: event.PermissionDecision{Verdict: event.VerdictAllow}, UpdatedInput: map[string]any{"command": "rtk ls"}}
+	raw, err := RenderFor("codex", rewrite)
+	if err != nil || !reflect.DeepEqual(decodeJSONMap(t, raw)["hookSpecificOutput"].(map[string]any)["permissionDecision"], "allow") {
+		t.Fatalf("codex rewrite reply = %s, err=%v", raw, err)
+	}
+}
+
+func decodeJSONMap(t *testing.T, raw []byte) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatalf("unmarshal %s: %v", raw, err)
+	}
+	return m
+}

@@ -20,6 +20,7 @@ import (
 	sdk "github.com/github/copilot-sdk/go"
 
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/paths"
 )
 
 // startClient retries a protocol mismatch on a cached v3 runtime or a local protocol-v4 handshake bridge.
@@ -289,10 +290,10 @@ func cacheRoots(env []string) []string {
 	if cache, err := os.UserCacheDir(); err == nil {
 		roots = append(roots, filepath.Join(cache, "copilot"))
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		roots = append(roots, filepath.Join(home, ".copilot"))
+	if dir := envValue(env, "COPILOT_HOME"); filepath.IsAbs(dir) {
+		return append(roots, dir)
 	}
-	return roots
+	return append(roots, paths.CopilotHome())
 }
 
 // newer reports whether dotted version a is higher than b; an unreadable part counts as zero.

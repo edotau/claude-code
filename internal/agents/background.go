@@ -50,6 +50,7 @@ type DispatchRun struct {
 	taskKey      string
 	timeout      time.Duration
 	tools        bool
+	scanGate     string
 	OutputSchema []byte
 	retry        bool // a failed one-hop dispatch runs once more after a cooldown; callers with their own loop leave it off
 	slotHeld     bool // true when the caller's leafSpreader already acquired the login slot
@@ -76,6 +77,7 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 		parent = ids.DispatchID(strings.TrimSpace(os.Getenv(DispatchIDEnv)))
 	}
 	env, depth := ChildEnv(id)
+	env = withScanGateEnv(env, run.scanGate)
 	spec := subagents.LaunchSpec{
 		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth, TaskKey: run.taskKey}, Route: hops[0],
 		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.tools,
@@ -352,6 +354,7 @@ func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string)
 		{"--role", df.role}, {"--agent-type", df.agentType}, {"--agents-dir", df.agentsDir},
 		{"--parent", cmp.Or(df.parent, os.Getenv(DispatchIDEnv))},
 		{"--session", df.session},
+		{"--scan-gate", df.scanGate},
 	}
 	for _, p := range pairs {
 		if p[1] != "" {

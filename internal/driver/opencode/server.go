@@ -238,6 +238,7 @@ type sessionOpts struct {
 type modelRef struct {
 	ProviderID string `json:"providerID"`
 	ID         string `json:"id"`
+	Variant    string `json:"variant,omitempty"`
 }
 
 type permissionRule struct {

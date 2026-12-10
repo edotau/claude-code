@@ -63,8 +63,13 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 // Argv is agy's headless argv; the prompt rides stdin so argv never holds it and size never hits E2BIG.
 func Argv(spec subagents.LaunchSpec) []string {
 	argv := []string{"--input-format", "stream-json", "--output-format", "stream-json"}
+	modelFlag := ""
 	if spec.Route.Model != "" {
-		argv = append(argv, "--model", agyModelFlag(spec))
+		modelFlag = agyModelFlag(spec)
+		argv = append(argv, "--model", modelFlag)
+	}
+	if effort := agyEffortFlag(spec.Route.Effort); effort != "" && agySupportsEffort(modelFlag) {
+		argv = append(argv, "--effort", effort)
 	}
 	if spec.SessionID != "" {
 		argv = append(argv, "--conversation", spec.SessionID)
@@ -78,6 +83,23 @@ func Argv(spec subagents.LaunchSpec) []string {
 	return append(argv, "-p=")
 }
 
+// agySupportsEffort reports false for built-in picker labels that reject --effort (Orchestrator or baked tiers).
+func agySupportsEffort(modelFlag string) bool {
+	return modelFlag == "" || (!strings.HasPrefix(modelFlag, "Orchestrator (") && !strings.HasSuffix(modelFlag, ")"))
+}
+
+// agyEffortFlag clamps minimal to low because agy accepts none|low|medium|high|xhigh|max.
+func agyEffortFlag(effort route.Effort) string {
+	switch effort {
+	case "":
+		return ""
+	case route.EffortMinimal:
+		return string(route.EffortLow)
+	default:
+		return string(effort)
+	}
+}
+
 // agyModelFlag maps catalog model IDs to Antigravity's built-in picker names when agy runs on its own sign-in.
 func agyModelFlag(spec subagents.LaunchSpec) string {
 	m := string(spec.Route.Model)
@@ -89,6 +111,8 @@ func agyModelFlag(spec subagents.LaunchSpec) string {
 		return "Orchestrator (Argon)"
 	case "gemini-4-carbon":
 		return "Orchestrator (Carbon)"
+	case "gemini-4-carbon-high":
+		return "Gemini 4 Carbon (High)"
 	case "gemini-4-neon":
 		return "Orchestrator (Neon)"
 	case "gemini-4-hydrogen":

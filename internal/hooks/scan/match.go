@@ -2,6 +2,7 @@ package scan
 
 import (
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -15,6 +16,8 @@ const (
 	kindBash  = "bash"
 	kindWrite = "write"
 	kindRead  = "read"
+	kindURL   = "url"
+	kindMCP   = "mcp"
 )
 
 // maxShellDepth bounds how far `sh -c` scripts are followed; a deeper script is judged as one opaque command.
@@ -26,6 +29,8 @@ type call struct {
 	tool      string   // the tool name as the agent sent it
 	commands  []string // Bash: every command the line runs, with wrappers peeled
 	paths     []string // file tools: absolute, cleaned paths
+	urls      []string // web/URL tools: target URLs or domains
+	mcpTarget string   // MCP tools: normalized "<server>/<tool>"
 	cwd       string
 	home      string
 	configDir string
@@ -42,6 +47,14 @@ func callOf(in event.HookInput, home, configDir string) call {
 		c.kind = kindWrite
 	case in.IsRead():
 		c.kind = kindRead
+	case isURLTool(in.ToolName):
+		c.kind = kindURL
+		c.urls = urlsOf(in)
+	default:
+		if target := mcpTargetOf(in); target != "" {
+			c.kind = kindMCP
+			c.mcpTarget = target
+		}
 	}
 	if c.kind == kindWrite || c.kind == kindRead {
 		for _, p := range in.ToolPaths() {
@@ -51,10 +64,54 @@ func callOf(in event.HookInput, home, configDir string) call {
 	return c
 }
 
+func isURLTool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "webfetch", "read_url", "execute_url", "search_web":
+		return true
+	}
+	return false
+}
+
+func urlsOf(in event.HookInput) []string {
+	var out []string
+	for _, key := range []string{"url", "URL", "Url", "domain", "Uri"} {
+		if s, ok := in.ToolInput[key].(string); ok && strings.TrimSpace(s) != "" {
+			out = append(out, strings.TrimSpace(s))
+		}
+	}
+	return out
+}
+
+func mcpTargetOf(in event.HookInput) string {
+	name := strings.TrimSpace(in.ToolName)
+	if strings.EqualFold(name, "call_mcp_tool") {
+		srv, _ := in.ToolInput["ServerName"].(string)
+		tool, _ := in.ToolInput["ToolName"].(string)
+		if srv != "" && tool != "" {
+			return srv + "/" + tool
+		}
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(name, "mcp__"); ok {
+		if srv, tool, ok := strings.Cut(rest, "__"); ok && srv != "" && tool != "" {
+			return srv + "/" + tool
+		}
+	}
+	if srv, tool, ok := strings.Cut(name, "/"); ok && srv != "" && tool != "" {
+		return srv + "/" + tool
+	}
+	return ""
+}
+
 // first returns the first rule of the list that covers the call.
 func (c call) first(rules []Rule) (Rule, bool) {
+	return c.firstFor("", rules)
+}
+
+// firstFor matches rules with Antigravity's implicit cross-kind rules for deny (read->write) and allow (write->read).
+func (c call) firstFor(v event.PermissionVerdict, rules []Rule) (Rule, bool) {
 	for _, r := range rules {
-		if c.covered(r) {
+		if c.coveredFor(v, r) {
 			return r, true
 		}
 	}
@@ -62,31 +119,72 @@ func (c call) first(rules []Rule) (Rule, bool) {
 }
 
 func (c call) covered(r Rule) bool {
+	return c.coveredFor("", r)
+}
+
+func (c call) coveredFor(v event.PermissionVerdict, r Rule) bool {
+	if r.Tool == "opencode_any" {
+		return c.kind != "" && (r.Arg == "" || r.Arg == "*")
+	}
+	if c.kind == kindMCP && strings.HasPrefix(strings.ToLower(r.Tool), "mcp__") {
+		return mcpRuleMatches(r, c.mcpTarget)
+	}
 	kind := ruleKind(r.Tool)
 	if kind == "" {
+		if c.kind == kindMCP && r.Tool != "" {
+			return mcpServerRuleMatches(r.Tool, r.Arg, c.mcpTarget)
+		}
 		return r.Arg == "" && strings.EqualFold(r.Tool, c.tool) // an argument of an unknown tool cannot be judged
 	}
-	if kind != c.kind {
+	if !kindMatches(v, kind, c.kind, r.Tool) {
 		return false
 	}
-	if r.Arg == "" {
+	if r.Arg == "" || r.Arg == "*" {
 		return true
 	}
-	if kind == kindBash {
-		return slices.ContainsFunc(c.commands, func(cmd string) bool { return commandMatches(r.Arg, cmd) })
+	return c.argMatches(kind, r)
+}
+
+func kindMatches(v event.PermissionVerdict, ruleK, callK, ruleTool string) bool {
+	if ruleK == callK {
+		return true
 	}
-	pattern := anchor(r.Arg, c.cwd, c.home, c.configDir)
-	return slices.ContainsFunc(c.paths, func(p string) bool { return layers.MatchGlob(pattern, p) })
+	// Antigravity: denying read_file implicitly denies write_file; allowing write_file implicitly allows read_file.
+	if v == event.VerdictDeny && strings.EqualFold(ruleTool, "read_file") && callK == kindWrite {
+		return true
+	}
+	if v == event.VerdictAllow && strings.EqualFold(ruleTool, "write_file") && callK == kindRead {
+		return true
+	}
+	return false
+}
+
+func (c call) argMatches(kind string, r Rule) bool {
+	switch kind {
+	case kindBash:
+		return slices.ContainsFunc(c.commands, func(cmd string) bool { return commandRuleMatches(r, cmd) })
+	case kindWrite, kindRead:
+		return slices.ContainsFunc(c.paths, func(p string) bool { return pathRuleMatches(r, p, c) })
+	case kindURL:
+		return slices.ContainsFunc(c.urls, func(u string) bool { return urlRuleMatches(r.Arg, u) })
+	case kindMCP:
+		return mcpRuleMatches(r, c.mcpTarget)
+	}
+	return false
 }
 
 func ruleKind(tool string) string {
 	switch strings.ToLower(tool) {
-	case "bash":
+	case "bash", "command", "shell", "codex_prefix", "opencode_bash":
 		return kindBash
-	case "edit", "write", "multiedit", "notebookedit":
+	case "edit", "write", "multiedit", "notebookedit", "write_file", "opencode_edit":
 		return kindWrite
-	case "read":
+	case "read", "read_file", "opencode_read":
 		return kindRead
+	case "webfetch", "read_url", "execute_url", "url", "opencode_url":
+		return kindURL
+	case "mcp":
+		return kindMCP
 	}
 	return ""
 }
@@ -164,6 +262,91 @@ func shellScript(u shell.Unwrapped) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// commandRuleMatches handles Claude Bash, Antigravity command, Copilot shell, Codex prefix, and OpenCode bash rules.
+func commandRuleMatches(r Rule, cmd string) bool {
+	switch strings.ToLower(r.Tool) {
+	case "command":
+		if expr, ok := strings.CutPrefix(r.Arg, "regex:"); ok {
+			re, err := regexp.Compile(expr)
+			return err == nil && re.MatchString(cmd)
+		}
+		if strings.Contains(r.Arg, "*") {
+			return commandMatches(r.Arg, cmd)
+		}
+		return cmd == r.Arg || strings.HasPrefix(cmd, r.Arg+" ") ||
+			strings.HasPrefix(cmd, r.Arg+"\t") || strings.HasPrefix(cmd, r.Arg+"\n")
+	case "codex_prefix":
+		return cmd == r.Arg || strings.HasPrefix(cmd, r.Arg+" ")
+	case "shell":
+		if strings.Contains(r.Arg, "*") {
+			return commandMatches(r.Arg, cmd)
+		}
+		return cmd == r.Arg || strings.HasPrefix(cmd, r.Arg+" ")
+	default:
+		return commandMatches(r.Arg, cmd)
+	}
+}
+
+// pathRuleMatches handles Claude glob paths and Antigravity/OpenCode filesystem path rules.
+func pathRuleMatches(r Rule, p string, c call) bool {
+	switch strings.ToLower(r.Tool) {
+	case "write_file", "read_file", "opencode_edit", "opencode_read":
+		if !strings.Contains(r.Arg, "*") {
+			target := absolute(r.Arg, c.cwd, c.home)
+			return p == target || strings.HasPrefix(p, target+string(filepath.Separator))
+		}
+		if strings.HasPrefix(r.Arg, "/") {
+			return layers.MatchGlob(r.Arg, p)
+		}
+	}
+	pattern := anchor(r.Arg, c.cwd, c.home, c.configDir)
+	return layers.MatchGlob(pattern, p)
+}
+
+func urlRuleMatches(arg, rawURL string) bool {
+	lowArg, lowURL := strings.ToLower(arg), strings.ToLower(rawURL)
+	if strings.Contains(lowArg, "*") {
+		return wildcard(strings.Split(lowArg, "*"), lowURL)
+	}
+	if strings.Contains(lowArg, "://") {
+		return strings.HasPrefix(lowURL, lowArg)
+	}
+	host := lowURL
+	if _, rest, ok := strings.Cut(host, "://"); ok {
+		host = rest
+	}
+	host, _, _ = strings.Cut(host, "/")
+	host, _, _ = strings.Cut(host, ":")
+	return host == lowArg || strings.HasSuffix(host, "."+lowArg)
+}
+
+func mcpRuleMatches(r Rule, target string) bool {
+	if target == "" {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(strings.ToLower(r.Tool), "mcp__"); ok {
+		if srv, tool, ok := strings.Cut(rest, "__"); ok {
+			return strings.EqualFold(srv+"/"+tool, target)
+		}
+		return false
+	}
+	if r.Arg == "" || r.Arg == "*" {
+		return true
+	}
+	if srv, ok := strings.CutSuffix(r.Arg, "/*"); ok {
+		return strings.HasPrefix(strings.ToLower(target), strings.ToLower(srv)+"/")
+	}
+	return strings.EqualFold(r.Arg, target)
+}
+
+func mcpServerRuleMatches(server, toolArg, target string) bool {
+	srv, tool, ok := strings.Cut(target, "/")
+	if !ok || !strings.EqualFold(srv, server) {
+		return false
+	}
+	return toolArg == "" || toolArg == "*" || strings.EqualFold(toolArg, tool)
 }
 
 // commandMatches applies a Bash row: `p:*` and a trailing ` *` are word prefixes, `*` spans any text, else exact.
