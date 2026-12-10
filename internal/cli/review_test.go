@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
-	"github.com/edotau/claude-code/internal/flow/review"
+	"github.com/edotau/claude-code/internal/dispatch/review"
 )
 
 func TestReviewerTimeByLeadAgent(t *testing.T) {

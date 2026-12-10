@@ -12,7 +12,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
-	"github.com/edotau/claude-code/internal/flow/plan"
+	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"

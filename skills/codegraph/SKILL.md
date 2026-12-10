@@ -36,7 +36,7 @@ metadata:
     - "internal/core/graph/**"
     - "internal/dispatch/gitx/**"
     - "internal/dispatch/lane/**"
-    - "internal/flow/coord/**"
+    - "internal/dispatch/coord/**"
     - "skills/codegraph/**"
   version: "1.0.0"
 ---

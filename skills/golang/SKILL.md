@@ -45,8 +45,8 @@ Start with the owning package, its layer and its callers, and reuse a lower-laye
   caches, or registries (see `docs/reference/core-concepts.md` and [performance.md](references/performance.md)):
   - `toolset.NewRegistry` (`internal/tools/toolset`) — `RegisterLazy`, `WithTimeout`, `WithMaxConcurrentTools`,
     `WithToolCaching` (`Idempotent && Cacheable`), `WithRetry`, and `*capability.ToolError`.
-  - `workflow.Engine` (`internal/flow/workflow`) — `Sequential`/`Parallel`/`DAG`, `ParallelFailFast`, `ErrEarlyExit`,
-    `RunStream` (`WithBufferSize`, `WithFlushInterval`, `WithTextOnly`), and `order.BoundedExecutor` (`internal/flow/order`).
+  - `workflow.Engine` (`internal/workflow`) — `Sequential`/`Parallel`/`DAG`, `ParallelFailFast`, `ErrEarlyExit`,
+    `RunStream` (`WithBufferSize`, `WithFlushInterval`, `WithTextOnly`), and `workflow.BoundedExecutor`.
   - `bank.WorkingMemory` (`internal/bank`) — COW `ForkSession`/`CommitSession`, `SetMaxSessions`, parallel RO recall,
     and pluggable `internal/dbsqlx` backends (`dbsqlx.Open`: `sqlite`, `chromem`, `pgvector`, `memory`).
 - **Copies.** A registry that hands out records returns clones: `ProviderSpec.Clone` in

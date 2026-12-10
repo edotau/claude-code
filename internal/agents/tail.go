@@ -18,10 +18,10 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
-	"github.com/edotau/claude-code/internal/flow/pattern"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow/pattern"
 )
 
 const agentsTailLine = "claude-code agents tail [--follow|-f] [--text-only] [--tools] [--last N] [--dir D] [--format text|json] <id>"

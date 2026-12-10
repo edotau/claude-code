@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -16,7 +15,7 @@ import (
 // deadLoginNotes names each provider and profile the workflow routes to that has no usable login. It only informs:
 // runtime preflight still decides, so a mark that has since healed never stops a pipeline here.
 func deadLoginNotes(ctx context.Context, doc *skilldoc.Doc) []string {
-	routes := workflow.Routes(doc)
+	routes := gateway.Routes(doc)
 	if len(routes) == 0 {
 		return nil
 	}
@@ -41,9 +40,18 @@ func deadLoginNotes(ctx context.Context, doc *skilldoc.Doc) []string {
 			continue
 		}
 		seen[key] = true
-		if why := workflow.RouteLoginProblem(ctx, reg, acq, logins, nr.Route); why != "" {
+		if why := gateway.RouteLoginProblem(ctx, reg, acq, logins, nr.Route); why != "" {
 			notes = append(notes, fmt.Sprintf("%s names %s, which has no usable login: %s", nr.Where, key, why))
 		}
 	}
 	return notes
+}
+
+// readOnlyNotes names each read_only stage that uses a capability able to write; no capability set means no note.
+func readOnlyNotes(ctx context.Context, doc *skilldoc.Doc) []string {
+	set, err := gateway.LoadCapabilities(ctx)
+	if err != nil {
+		return nil
+	}
+	return gateway.ReadOnlyNotes(doc, set)
 }

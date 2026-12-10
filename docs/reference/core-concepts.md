@@ -11,7 +11,7 @@ decision architecture, see [system-one.md](system-one.md).
 | **Agents & Runners** | `internal/driver/*`, `internal/dispatch/*`, `agents/*.md` | Execute headless or interactive sessions behind one `subagents.Driver` interface |
 | **Routing & Proxy** | `internal/provider/*`, `internal/proxy/*` | Resolve `(agent, provider, profile, model, runner)` routes and bind credentials atomically |
 | **Tools & Registry** | `internal/core/capability`, `internal/tools/toolset`, `internal/tools/*/tool.go` | Uniform `FunctionTool` contract, lazy init/MCP mounting, timeouts, caching, retry, structured errors |
-| **Workflows & Loops** | `internal/flow/workflow`, `internal/flow/order`, `internal/tools/skilldoc` | Declarative `SKILL.md` DAGs, fan-out, coalescing streaming, early exit, and convergent loops |
+| **Workflows & Loops** | `internal/workflow`, `internal/tools/skilldoc` | Declarative `SKILL.md` DAGs, fan-out, coalescing streaming, early exit, and convergent loops |
 | **Memory Bank** | `internal/core/memo`, `internal/bank`, `internal/ops/codegraph`, `internal/dbsqlx` | Shared SQLite + Markdown bank (`memory/`), per-repo `codegraph/<repo>.md` maps, 1-hop graph recall, COW `WorkingMemory`, and pluggable backends |
 | **Vault & Masking** | `internal/store/vault`, `internal/hooks/mask` | Encrypted credential/env/overlay store (`state/vault-v1.db`) and output redaction |
 | **Remote & Devices** | `internal/ops/remote`, `internal/ops/remote/devices/*` | Tailnet SSH execution and paired-device status/RPC (`agents ... --peer <name>`) |
@@ -74,13 +74,13 @@ type FunctionTool interface {
 
 ## Workflows, Streaming, Memory & Exit Loops
 
-`internal/flow/workflow` executes typed `SKILL.md` stages or Go-authored graphs (`Sequential`, `Parallel`, `DAG`) with
-shared dispatch bounds (`order.BoundedExecutor`), working memory, and live streaming (`Engine.RunStream`):
+`internal/workflow` executes typed `SKILL.md` stages or Go-authored graphs (`Sequential`, `Parallel`, `DAG`) with
+shared dispatch bounds (`workflow.BoundedExecutor`), working memory, and live streaming (`Engine.RunStream`):
 
 - **Parallel policies, patterns & early exit:** `ParallelPolicy` (`--parallel-policy` or doc `parallel:`) supports
   `all` (default), `fail_fast` (cancels siblings via `context.WithCancelCause` on first hard failure), and
   `best_effort` (keeps partial results; `pattern.BestEffort` + `MinSuccess`); `pattern.Options.Timeout` is the wall
-  clock a fan-out's members share. `internal/flow/pattern` adds typed
+  clock a fan-out's members share. `internal/workflow/pattern` adds typed
   `Waves`, `Tournament`, `LeafWith`, `LoopWith` (`LoopOptions`: bound, timeout, `Until`, `NextBase`; the result's
   `Loop` holds the `status.LoopExit` and round count) and `ProviderSlots` + `Spillover`; `workflow.AsStep` composes
   sub-workflows and
@@ -117,9 +117,9 @@ shared dispatch bounds (`order.BoundedExecutor`), working memory, and live strea
 | Area | Repo primitive | Strategy |
 | --- | --- | --- |
 | **Streaming** | `workflow.Engine.RunStream` (`WithBufferSize`, `WithFlushInterval`, `WithTextOnly`) | Stream long runs; size buffers (25–50 UI, 64 default, 200–500 batch), coalesce deltas, drop verbose payloads |
-| **Concurrency** | `workflow.DAG`, `workflow.Parallel` (`ParallelFailFast`), `order.BoundedExecutor`, `parallel.Map` | Run independent work concurrently under shared caps; fail fast when one error invalidates siblings |
+| **Concurrency** | `workflow.DAG`, `workflow.Parallel` (`ParallelFailFast`), `workflow.BoundedExecutor`, `parallel.Map` | Run independent work concurrently under shared caps; fail fast when one error invalidates siblings |
 | **Early exit** | `workflow.ErrEarlyExit`, `when:` guards, `review run --no-llm` | Short-circuit downstream stages and gate LLM passes behind cheap (~50ms, \$0) pure-Go pre-passes |
 | **Tooling** | `toolset.NewRegistry` (`RegisterLazy`, `WithTimeout`, `WithMaxConcurrentTools`, `WithToolCaching`) | Lazy single-flight init, bounded TTL caching on `Idempotent && Cacheable` tools, lazy MCP mounting |
 | **Memory** | `bank.WorkingMemory` (`SetMaxSessions`, COW `ForkSession`), `bank.OpenReadOnlyContext`, `dbsqlx` | Bound session/history/recall bytes, run parallel RO recall/stale checks, `defer Close()` resources |
 | **LLM calls** | `route.Overlay` (`tier`, `effort`), single-pass batch stages | Pick `fast` tier for mechanical tasks; batch small related items instead of N separate dispatches |
-| **Benchmarks** | `make bench` (`internal/flow/workflow`, `internal/tools/toolset`, `internal/bank`) | Measure DAG, fan-out, stream coalescing, fail-fast, tool caching, and recall before tuning |
+| **Benchmarks** | `make bench` (`internal/workflow`, `internal/tools/toolset`, `internal/bank`) | Measure DAG, fan-out, stream coalescing, fail-fast, tool caching, and recall before tuning |

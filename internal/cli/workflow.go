@@ -21,12 +21,12 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
-	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 // NewWorkflowVerb returns the top-level "workflow" verb for running typed skill workflows and listing builtins.
@@ -106,9 +106,7 @@ func runWorkflowInspect(gb GraphBackend, args []string, streams verb.IO) int {
 	for _, f := range doc.Validate() {
 		rep.Notes = append(rep.Notes, fmt.Sprintf("%s:%d %s %s %s", f.Path, f.Line, f.Rule, f.Level, f.Msg))
 	}
-	if set, err := gateway.LoadCapabilities(context.Background()); err == nil {
-		rep.Notes = append(rep.Notes, workflow.ReadOnlyNotes(doc, set)...)
-	}
+	rep.Notes = append(rep.Notes, readOnlyNotes(context.Background(), doc)...)
 	if *format == "json" {
 		return verb.WriteJSONExit(streams, rep)
 	}

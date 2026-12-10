@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/capability"
-	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -108,9 +107,9 @@ func loadCodemodeServers(ctx context.Context, workdir string, only []string) map
 			}
 		}
 	}
-	workflow.LoadMCPJSONServers(filepath.Join(paths.ConfigDir(), ".mcp.json"), byID)
+	LoadMCPJSONServers(filepath.Join(paths.ConfigDir(), ".mcp.json"), byID)
 	if root, err := paths.RepoRoot(workdir); err == nil && root != "" {
-		workflow.LoadMCPJSONServers(filepath.Join(root, ".mcp.json"), byID)
+		LoadMCPJSONServers(filepath.Join(root, ".mcp.json"), byID)
 	}
 	allow := map[string]bool{}
 	for _, s := range only {

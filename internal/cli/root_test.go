@@ -12,10 +12,10 @@ import (
 
 	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/bank"
-	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tui"
 	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 func TestAppDispatchAndErrors(t *testing.T) {

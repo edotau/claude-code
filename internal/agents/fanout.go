@@ -20,11 +20,11 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/gitx"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
-	"github.com/edotau/claude-code/internal/flow/pattern"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow/pattern"
 )
 
 // briefFlag collects one or more --brief paths; two or more run as a fan-out then consolidate.

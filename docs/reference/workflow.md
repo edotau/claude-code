@@ -54,9 +54,9 @@ drafts across the CLI, hooks, and agent launchers:
 claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]
 ```
 
-## Writing a Plan (`internal/flow/plan`)
+## Writing a Plan (`internal/dispatch/plan`)
 
-Three parts: `docs/templates/plan.md` is the shape, `agents/Plan.md` holds the rules, and `internal/flow/plan`
+Three parts: `docs/templates/plan.md` is the shape, `agents/Plan.md` holds the rules, and `internal/dispatch/plan`
 generates and checks the draft.
 
 ```bash
@@ -109,7 +109,7 @@ committing an authorized change:
 4. Write a concise Conventional Commit message (`<type>[scope]: <description>`) with **zero AI-attribution footers**.
 5. Report commit SHA, verified commands, and any untouched files.
 
-## Shared Checkout and Coordination (`internal/flow/coord`)
+## Shared Checkout and Coordination (`internal/dispatch/coord`)
 
 A change you did not make belongs to the owner or a peer session: never revert, overwrite, or clean it up. Multi-session
 coordination records (`claims.go`, `messages.go`, `asks.go`, `failures.go` under `<StateDir>/coord/`) report active

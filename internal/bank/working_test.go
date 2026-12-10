@@ -64,7 +64,7 @@ func verifyReadOnlyCheckStaleAndWorkingMemory(t *testing.T, rw *Store) {
 	}
 	sessionDir := filepath.Join(t.TempDir(), "sessions")
 	wm := NewWorkingMemory(ro, sessionDir)
-	entry := memo.Entry{Title: "Round 1 Finding", Body: "Fixed deadlock in scheduler.go", Path: "internal/flow/order/scheduler.go"}
+	entry := memo.Entry{Title: "Round 1 Finding", Body: "Fixed deadlock in scheduler.go", Path: "internal/workflow/scheduler.go"}
 	if err := wm.Remember(t.Context(), "run-1", entry); err != nil {
 		t.Fatalf("Remember: %v", err)
 	}

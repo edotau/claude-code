@@ -10,7 +10,7 @@ metadata:
     - "internal/core/subagents/**"
     - "internal/dispatch/**"
     - "internal/driver/**"
-    - "internal/flow/**"
+    - "internal/workflow/**"
     - "agents/**"
     - "skills/subagent-workflows/**"
   version: "2.0.0"
@@ -59,7 +59,7 @@ Every request that reaches dispatch runs these four in order. Go computes what i
 | --- | --- | --- |
 | Subagent / skill | the main session, turn by turn | the next step depends on what the last one found |
 | Plan waves | plan task lines (`claude-code plan ready <plan>`) | steps are known up front |
-| Typed workflow | `SKILL.md` stages or `internal/flow/workflow` | `Sequential`/`Parallel`/`DAG` + `loop:` + `fan_out` |
+| Typed workflow | `SKILL.md` stages or `internal/workflow` | `Sequential`/`Parallel`/`DAG` + `loop:` + `fan_out` |
 
 Use `claude-code agents dispatch` (`--brief`, `--wave`, `--mode fan-out|tournament|loop`, `--max-iter`, `--until`,
 `--loop-timeout`, `--fanout-timeout`, `--policy`, `--min-success`, `--provider-slots`, `--role`,

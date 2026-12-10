@@ -19,8 +19,8 @@ imports a package at rank $> R$.
 | `5` | `proxy` | `internal/proxy/**` | `isolated` | `any-lower` | `any` | Loopback model router: `msg`, `dialect`, `upstream`, `ladder`, `builtin`, `team`, `session`, `daemon` |
 | `6` | `tools` | `internal/tools/*/**`, `internal/bank/**`, `internal/dbsqlx/**` | `isolated` | `any-lower` | `any` | Agent and harness tools (`codegraph`, `toolset`, `vendorcfg`, `shellwrap`, `skilldoc`, `instruction`, `mcp`, `web`, `browser`, `pki`, `analyze`), `bank` (`memory/`), and `dbsqlx` memory backends |
 | `7` | `driver` | `internal/driver/*/**` | `isolated` | `any-lower` | `any` | Unified `Driver` interface and one directory per vendor CLI or server |
-| `8` | `dispatch` | `internal/dispatch/**` | `isolated` | `any-lower` | `any` | Child launch environment, live socket, takeover, envelope, contract, tree, `gitx` (plumbing, diff, refs/CAS), `lane` (worktrees, pool, seed, gate, collect, train, sweep) |
-| `9` | `flow` | `internal/flow/**` | `isolated` | `any-lower` | `any` | Orders, stages, gates, plans, `pattern`, `coord`, `review`, `workflow` |
+| `8` | `workflow` | `internal/workflow/**` | `isolated` | `any-lower` | `any` | Typed workflow engine: stages, orders, gates, loops, fan-out, streaming, and the `pattern` runners |
+| `9` | `dispatch` | `internal/dispatch/**` | `isolated` | `any-lower` | `any` | Child launch environment, live socket, takeover, envelope, contract, tree, `gitx` (plumbing, diff, refs/CAS), `lane` (worktrees, pool, seed, gate, collect, train, sweep); and what runs on a dispatch: `coord`, `plan`, `review` |
 | `10` | `hooks` | `internal/hooks/**` | `isolated` | `any-lower` | `any` | Hook dispatcher and modules (`rewrite`, `guide`, `remember`, `spawn`, `quality`, `claims`, `mask`) |
 | `11` | `ops` | `internal/ops/**` | `isolated` | `any-lower` | `any` | `doctor`, `setup`, `configure`, `install`, usage reports, statusline, editor sync, remote devices |
 | `12` | `cli` | `internal/cli/**` | `isolated` | `any-lower` | `any` | Top-level verb dispatch, flag parsing, and text/JSON formatting |
@@ -75,7 +75,7 @@ claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegr
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=06434683a499 tree=a37bef92694c -->
+<!-- graph:structure:begin rules=dbd956c49259 tree=cb77fd8f7cb8 -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -180,24 +180,22 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/driver/opencode/
 │       ├── [x] internal/driver/pi/
 │       └── [x] internal/driver/registry/
-├── dispatch  rank 8  one dispatch: child environment, launch, live socket, takeover, envelope, contract, tree, gitx, lane
+├── workflow  rank 8  typed workflow engine: stages, orders, gates, loops, fan-out, streaming, and the pattern runners
+│   └── [x] internal/workflow/**
+│       ├── [x] internal/workflow/
+│       └── [x] internal/workflow/pattern/
+├── dispatch  rank 9  one dispatch (child environment, launch, live socket, contract, tree, gitx, lane) and what runs on it: coord, plan, review
 │   └── [x] internal/dispatch/**
 │       ├── [x] internal/dispatch/contract/
+│       ├── [x] internal/dispatch/coord/
 │       ├── [x] internal/dispatch/exec/
 │       ├── [x] internal/dispatch/gitx/
 │       ├── [x] internal/dispatch/lane/
 │       ├── [x] internal/dispatch/launch/
 │       ├── [x] internal/dispatch/live/
+│       ├── [x] internal/dispatch/plan/
+│       ├── [x] internal/dispatch/review/
 │       └── [x] internal/dispatch/tree/
-├── flow  rank 9  orders, stages, gates, plans, patterns, coord, review, workflow
-│   └── [x] internal/flow/**
-│       ├── [x] internal/flow/coord/
-│       ├── [x] internal/flow/order/
-│       ├── [x] internal/flow/pattern/
-│       ├── [x] internal/flow/plan/
-│       ├── [x] internal/flow/review/
-│       ├── [x] internal/flow/review/diff/
-│       └── [x] internal/flow/workflow/
 ├── hooks  rank 10  hook core, modules (rewrite, guide, remember, spawn, quality, claims, mask) and the scan gate; no new restriction hooks
 │   └── [x] internal/hooks/**
 │       ├── [x] internal/hooks/claims/
@@ -256,8 +254,8 @@ flowchart TB
   L_cli["12 cli ✔<br/>internal/cli · internal/verb · internal/tui · internal/gateway · internal/agents"]
   L_ops["11 ops ✔<br/>internal/ops"]
   L_hooks["10 hooks ✔<br/>internal/hooks"]
-  L_flow["9 flow ✔<br/>internal/flow"]
-  L_dispatch["8 dispatch ✔<br/>internal/dispatch"]
+  L_dispatch["9 dispatch ✔<br/>internal/dispatch"]
+  L_workflow["8 workflow ✔<br/>internal/workflow"]
   L_driver["7 driver ✔<br/>internal/driver"]
   L_tools["6 tools ✔<br/>internal/tools · internal/bank · internal/dbsqlx"]
   L_proxy["5 proxy ✔<br/>internal/proxy"]
@@ -273,16 +271,16 @@ flowchart TB
   L_main_slim -->|2| L_platform
   L_main -->|1| L_cli
   L_cli -->|30| L_ops
-  L_cli -->|18| L_flow
-  L_cli -->|34| L_dispatch
+  L_cli -->|42| L_dispatch
+  L_cli -->|6| L_workflow
   L_cli -->|14| L_driver
-  L_cli -->|43| L_tools
+  L_cli -->|48| L_tools
   L_cli -->|12| L_proxy
-  L_cli -->|43| L_provider
+  L_cli -->|45| L_provider
   L_cli -->|2| L_observe
   L_cli -->|15| L_store
-  L_cli -->|103| L_core
-  L_cli -->|116| L_platform
+  L_cli -->|107| L_core
+  L_cli -->|117| L_platform
   L_ops -->|3| L_hooks
   L_ops -->|2| L_dispatch
   L_ops -->|23| L_tools
@@ -291,26 +289,24 @@ flowchart TB
   L_ops -->|12| L_store
   L_ops -->|67| L_core
   L_ops -->|69| L_platform
-  L_hooks -->|2| L_flow
-  L_hooks -->|1| L_dispatch
+  L_hooks -->|3| L_dispatch
   L_hooks -->|16| L_tools
   L_hooks -->|1| L_observe
   L_hooks -->|2| L_store
   L_hooks -->|44| L_core
   L_hooks -->|52| L_platform
-  L_flow -->|6| L_dispatch
-  L_flow -->|25| L_tools
-  L_flow -->|3| L_provider
-  L_flow -->|2| L_observe
-  L_flow -->|8| L_store
-  L_flow -->|133| L_core
-  L_flow -->|40| L_platform
-  L_dispatch -->|3| L_tools
+  L_dispatch -->|4| L_workflow
+  L_dispatch -->|9| L_tools
   L_dispatch -->|3| L_proxy
-  L_dispatch -->|2| L_provider
-  L_dispatch -->|2| L_store
-  L_dispatch -->|102| L_core
-  L_dispatch -->|39| L_platform
+  L_dispatch -->|3| L_provider
+  L_dispatch -->|8| L_store
+  L_dispatch -->|152| L_core
+  L_dispatch -->|62| L_platform
+  L_workflow -->|11| L_tools
+  L_workflow -->|2| L_observe
+  L_workflow -->|2| L_store
+  L_workflow -->|56| L_core
+  L_workflow -->|13| L_platform
   L_driver -->|70| L_core
   L_driver -->|19| L_platform
   L_tools -->|13| L_store

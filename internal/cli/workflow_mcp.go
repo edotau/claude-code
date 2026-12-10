@@ -4,8 +4,8 @@ import (
 	"context"
 	"path/filepath"
 
+	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/core/capability"
-	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/mcp"
@@ -16,7 +16,7 @@ import (
 func mountWorkflowMCPTools(
 	ctx context.Context, doc *skilldoc.Doc, workdir string, base capability.ToolInvoker,
 ) (capability.ToolInvoker, func()) {
-	requested := workflow.RequestedMCPServers(doc)
+	requested := agents.RequestedMCPServers(doc)
 	if len(requested) == 0 {
 		return base, func() {}
 	}
@@ -24,7 +24,7 @@ func mountWorkflowMCPTools(
 	if len(cfgs) == 0 {
 		return base, func() {}
 	}
-	return workflow.MountMCPServers(ctx, cfgs, base, mcp.Connect)
+	return agents.MountMCPServers(ctx, cfgs, base, mcp.Connect)
 }
 
 func resolveWorkflowMCPConfigs(ctx context.Context, requested []string, workdir string) []mcp.ServerConfig {
@@ -36,9 +36,9 @@ func resolveWorkflowMCPConfigs(ctx context.Context, requested []string, workdir 
 			}
 		}
 	}
-	workflow.LoadMCPJSONServers(filepath.Join(paths.ConfigDir(), ".mcp.json"), byID)
+	agents.LoadMCPJSONServers(filepath.Join(paths.ConfigDir(), ".mcp.json"), byID)
 	if root, err := paths.RepoRoot(workdir); err == nil && root != "" {
-		workflow.LoadMCPJSONServers(filepath.Join(root, ".mcp.json"), byID)
+		agents.LoadMCPJSONServers(filepath.Join(root, ".mcp.json"), byID)
 	}
 	var out []mcp.ServerConfig
 	for _, id := range requested {

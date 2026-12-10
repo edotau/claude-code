@@ -20,8 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/gitx"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
-	"github.com/edotau/claude-code/internal/flow/review"
-	"github.com/edotau/claude-code/internal/flow/review/diff"
+	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/store/statefile"
 	"github.com/edotau/claude-code/internal/verb"
@@ -238,7 +237,7 @@ func resolveFixLedger(ctx context.Context, a reviewFixArgs, patchID string) (str
 		if err != nil {
 			return "", review.Ledger{}, err
 		}
-		if patchID, err = diff.PatchID(ctx, a.repo, cfg.Base, cfg.Head); err != nil {
+		if patchID, err = gitx.PatchID(ctx, a.repo, cfg.Base, cfg.Head); err != nil {
 			return "", review.Ledger{}, err
 		}
 	}

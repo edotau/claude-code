@@ -230,14 +230,14 @@ dirs  = ["internal/driver/*/**"]
 about = "unified Driver interface + one per vendor CLI or server"
 
 [[layer]]
-name  = "dispatch"
-dirs  = ["internal/dispatch/**"]
-about = "one dispatch: child environment, launch, live socket, takeover, envelope, contract, tree, gitx, lane"
+name  = "workflow"
+dirs  = ["internal/workflow/**"]
+about = "typed workflow engine: stages, orders, gates, loops, fan-out, streaming, and the pattern runners"
 
 [[layer]]
-name  = "flow"
-dirs  = ["internal/flow/**"]
-about = "orders, stages, gates, plans, patterns, coord, review, workflow"
+name  = "dispatch"
+dirs  = ["internal/dispatch/**"]
+about = "one dispatch (child environment, launch, live socket, contract, tree, gitx, lane) and what runs on it: coord, plan, review"
 
 [[layer]]
 name  = "hooks"
@@ -274,7 +274,7 @@ reach = "any-lower"
 [[surface]]
 name   = "agent-views"
 when   = ["internal/dispatch/**", "internal/core/subagents/**", "internal/core/event/stream.go",
-          "internal/agents/**", "internal/flow/coord/**"]
+          "internal/agents/**", "internal/dispatch/coord/**"]
 verify = ["mods/dispatch-spawn/**", "mods/agents-chat/**", "mods/codemode/**", "mods/shared/**", "mods/hooks/**",
           "vscode/agents-view/**"]
 run    = ["tsc -p mods", "claude plugin validate mods", "node --test vscode/agents-view/test",

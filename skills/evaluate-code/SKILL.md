@@ -70,7 +70,7 @@ uses:
 metadata:
   scope: global
   paths:
-    - "internal/flow/review/**"
+    - "internal/dispatch/review/**"
     - "internal/dispatch/gitx/**"
     - "internal/dispatch/lane/**"
     - "internal/tools/skilldoc/**"
@@ -112,7 +112,7 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
 
 ## Single-pass design
 
-`internal/flow/review` reviews `base..head`, writes `<StateDir>/reviews/<patch-id>.json`, and stamps `SHIP`.
+`internal/dispatch/review` reviews `base..head`, writes `<StateDir>/reviews/<patch-id>.json`, and stamps `SHIP`.
 
 1. **Static pre-pass (~50ms, \$0):** `review simplify` + `graph check` on changed files (`--no-llm` stops here).
 2. **Reachable pool:** routes resolve per non-author family (`gpt`, `gemini`, `claude`); default `1` reviewer, `2` on
@@ -124,13 +124,13 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
    async.
 4. **Async state-chaining loop (`3..5` rounds):** once `blocking_count == 0` (`review.unblocked == true`), sequential
    tasks proceed immediately while `review.async_loop` (`workflow.LoopOrchestrator[review.LoopState]` in
-   `internal/flow/workflow/loop.go`) runs ONE agent in ONE reused `review-fixes` lane (`manager.Restack` via
+   `internal/workflow/loop.go`) runs ONE agent in ONE reused `review-fixes` lane (`manager.Restack` via
    `gitx.MergeTree` + `FastForward`/`RebaseOnto`/conflict-drop), deferring leftovers past the cap to `memory/techdebt/`.
    Run `review fix --level LOW|all --max-findings N` separately on demand.
 
 ### Resolving findings
 
-Resolve each finding once (`internal/flow/review/settle.go`); severity never changes. Every resolution needs
+Resolve each finding once (`internal/dispatch/review/settle.go`); severity never changes. Every resolution needs
 `--reason`. Missing tests are never techdebt (R39); proposed restrictions are dropped (R40).
 
 | Level | Allowed resolutions |

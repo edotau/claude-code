@@ -18,15 +18,15 @@ import (
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/gitx"
+	"github.com/edotau/claude-code/internal/dispatch/review"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
-	"github.com/edotau/claude-code/internal/flow/review"
-	"github.com/edotau/claude-code/internal/flow/review/diff"
-	"github.com/edotau/claude-code/internal/flow/workflow"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 // NewReviewVerb returns the top-level "review" verb: patch assembly, single-pass review, and finding settlement.
@@ -61,7 +61,7 @@ func runReviewDiff(ctx context.Context, args []string, streams verb.IO) int {
 	fs.SetOutput(io.Discard)
 	repo := fs.String("repo", "", "repository (default: the current checkout)")
 	withContext := fs.Bool("context", false, "add graph context per file")
-	shardBytes := fs.Int("shard-bytes", diff.DefaultShardBytes, "patch bytes per reviewer shard")
+	shardBytes := fs.Int("shard-bytes", review.DefaultShardBytes, "patch bytes per reviewer shard")
 	format := fs.String("format", "text", "output format (text|json)")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.SubUsage(fs, "<base>..<head>"))
 	if code != -1 {
@@ -92,11 +92,11 @@ func buildReviewDiff(
 		return r, err
 	}
 	r.Repo = repo
-	if r.PatchID, err = diff.PatchID(ctx, repo, r.Base, r.Head); err != nil {
+	if r.PatchID, err = gitx.PatchID(ctx, repo, r.Base, r.Head); err != nil {
 		return r, err
 	}
 	if withContext {
-		rc, err := diff.BuildContext(ctx, defaultGraphBackend(), repo, r.Base, r.Head)
+		rc, err := review.BuildContext(ctx, defaultGraphBackend(), repo, r.Base, r.Head)
 		if err != nil {
 			return r, err
 		}
@@ -104,11 +104,11 @@ func buildReviewDiff(
 		for _, fc := range rc.Files {
 			r.Files = append(r.Files, fc.Diff)
 		}
-	} else if r.Files, err = diff.Collect(ctx, repo, r.Base, r.Head); err != nil {
+	} else if r.Files, err = review.Collect(ctx, repo, r.Base, r.Head); err != nil {
 		return r, err
 	}
 	r.Files = verb.NonNilSlice(r.Files)
-	r.Shards = verb.NonNilSlice(diff.Shard(r.Files, shardBytes))
+	r.Shards = verb.NonNilSlice(review.Shard(r.Files, shardBytes))
 	return r, nil
 }
 
@@ -262,7 +262,7 @@ func finishReviewOutput(streams verb.IO, format string, rev subagents.Review) in
 	case "stream":
 		review.WriteStreamFinal(streams.Out, rev)
 	case "tree":
-		diff.RenderReviewTree(streams.Out, rev)
+		review.RenderReviewTree(streams.Out, rev)
 	default:
 		review.FormatText(streams.Out, rev)
 	}
@@ -561,7 +561,7 @@ func runReviewScopeBuiltin(
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		patchID, patchEr = diff.PatchID(ctx, repo, cfg.Base, cfg.Head)
+		patchID, patchEr = gitx.PatchID(ctx, repo, cfg.Base, cfg.Head)
 	}()
 	go func() {
 		defer wg.Done()

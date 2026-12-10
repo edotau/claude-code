@@ -56,7 +56,7 @@ stale, so search for a version, price or date rather than guess it.
 | Search hits | `claude-code network websearch <q>` / `web.search` | `internal/tools/web` | `TAVILY_API_KEY` and/or `BRAVE_API_KEY` |
 | Read one URL | `claude-code network fetch <url>` / `web.fetch` | `internal/tools/web` | Nothing (2 MiB cap, HTML → text) |
 | Search + top-K fetch | `claude-code network research <q>` / `web.research` | `internal/tools/web` | `TAVILY_API_KEY` and/or `BRAVE_API_KEY` |
-| Workflow run | `claude-code workflow run web-explorer --var query="..."` | `internal/flow/workflow` | Same keys (env, then vault) |
+| Workflow run | `claude-code workflow run web-explorer --var query="..."` | `internal/workflow` | Same keys (env, then vault) |
 
 - `websearch` supports `--max`, `--topic general|news`, `--depth basic|advanced`, `--include-domain`,
   `--exclude-domain`, `--answer`, `--provider auto|tavily|brave`, and `--format text|json`.

@@ -155,24 +155,24 @@ assembly or SIMD, keep a pure-Go fallback, and batch cgo calls.
 
 ## Agent, tool, and workflow performance (this repo)
 
-Apply these repo-wide strategies across `internal/flow/workflow`, `internal/flow/order`, `internal/tools/toolset`,
+Apply these repo-wide strategies across `internal/workflow`, `internal/tools/toolset`,
 `internal/bank`, and `internal/dbsqlx` before inventing custom pools, caches, or streaming loops (architecture map:
 `docs/reference/core-concepts.md`):
 
-- **Streaming & delta coalescing (`internal/flow/workflow/stream.go`):** prefer `Engine.RunStream` over full-response
+- **Streaming & delta coalescing (`internal/workflow/stream.go`):** prefer `Engine.RunStream` over full-response
   buffering for long or interactive runs. Size channels to the consumer (`WithBufferSize`: 25–50 real-time, 64 default
   / 50–100 interactive, 200–500 batch), coalesce deltas with `WithFlushInterval` (10ms / 100ms / 500ms), drop verbose
   payloads with `WithTextOnly`, and cap wall time with `WithStreamTimeout`. Keep the `streamSink` invariant: producers
   never block on slow readers, and `Stream.Wait()` abandons unread channels without leaking the forwarder goroutine.
-- **DAG, fan-out & fail-fast (`internal/flow/workflow`, `internal/flow/order`):** replace sequential chains of
+- **DAG, fan-out & fail-fast (`internal/workflow`):** replace sequential chains of
   independent steps with `workflow.Parallel`, `workflow.DAG`, or `kind: fan_out`. Use `ParallelFailFast`
   (`context.WithCancelCause`) to cancel siblings on the first hard failure without leaking cancel noise,
-  `ParallelBestEffort` for partial-result fan-out, and `order.BoundedExecutor` to share one concurrency budget across
+  `ParallelBestEffort` for partial-result fan-out, and `workflow.BoundedExecutor` to share one concurrency budget across
   nested workflows. Never use unbounded `go func()` fan-out or `context.Background()` inside worker loops.
 - **Early exit & cheap pre-passes:** return `workflow.ErrEarlyExit` from a handler when a fast lookup or check settles
   the outcome and downstream stages can be skipped cleanly; gate expensive LLM stages behind pure-Go pre-passes
   (`review run --no-llm`, `when:` guards).
-- **Tool optimization (`internal/tools/toolset`, `internal/flow/workflow/mcp.go`):**
+- **Tool optimization (`internal/tools/toolset`, `internal/agents/mcp.go`):**
   - Register heavy tools with `RegisterLazy(spec, loader)` (per-entry single-flight init) so `List()`/`Names()`/`Spec()`
     stay cheap. Mount MCP servers lazily only when declared in `uses: [mcp:<name>]`; initialize driver registries
     lazily on first agent stage.
@@ -185,7 +185,7 @@ Apply these repo-wide strategies across `internal/flow/workflow`, `internal/flow
   `GetHistory` limits, and `defer Close()` on every store, MCP client, and driver registry.
 - **Model tiering & batching:** keep simple/mechanical stages on `tier: fast`, batch closely related small queries into
   one structured call when independence is not needed, and avoid N sequential LLM round-trips where one pass suffices.
-- **Benchmarks:** run `make bench` (`go test -bench=. -benchmem` over `internal/flow/workflow`,
+- **Benchmarks:** run `make bench` (`go test -bench=. -benchmem` over `internal/workflow`,
   `internal/tools/toolset`, and `internal/bank`: `BenchmarkDAG`, `BenchmarkFanOut`, `BenchmarkStreamTextOnly`,
   `BenchmarkFailFastCancel`, `BenchmarkStreamSink`, `BenchmarkCallTool`, `BenchmarkRecall`) and compare profiles with
   `go tool pprof -diff_base`.

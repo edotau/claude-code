@@ -10,19 +10,20 @@ import (
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/dispatch/gitx"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
-	"github.com/edotau/claude-code/internal/flow/plan"
-	"github.com/edotau/claude-code/internal/flow/workflow"
+	"github.com/edotau/claude-code/internal/dispatch/plan"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/analyze"
 	"github.com/edotau/claude-code/internal/tools/browser"
 	"github.com/edotau/claude-code/internal/tools/toolset"
 	"github.com/edotau/claude-code/internal/tools/web"
 	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 const (
@@ -39,8 +40,8 @@ var (
 func sharedToolRegistry() *toolset.Registry {
 	sharedToolsOnce.Do(func() {
 		reg := toolset.NewRegistry(
-			toolset.WithTimeout(workflow.SharedToolTimeout),
-			toolset.WithMaxConcurrentTools(workflow.SharedToolMaxConc),
+			toolset.WithTimeout(agents.SharedToolTimeout),
+			toolset.WithMaxConcurrentTools(agents.SharedToolMaxConc),
 			toolset.WithToolCaching(webCacheTTL, sharedToolCacheN),
 			toolset.WithMiddleware(toolset.WithRetry(2, 200*time.Millisecond)),
 		)
