@@ -395,6 +395,9 @@ func directForVault(lf launchFlags, errOut io.Writer) launchFlags {
 
 // runLaunch resolves the target, builds the plan and either prints it (--dry-run) or execs the vendor CLI.
 func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchFlags, streams verb.IO) int {
+	if agent == route.AgentClaude {
+		lf = hoistResumeOverrides(lf)
+	}
 	target := launch.Target{
 		Agent: agent, Model: lf.model, Effort: lf.effort, ScanGate: lf.scanGate, Args: lf.rest,
 		HarnessEnv: loadHarnessEnv(ctx, lf.vaultPath),
@@ -409,21 +412,14 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 		}
 		target.Route = r
 	}
-	bin := launch.VendorBin(agent)
-	path, lookErr := lf.nativeBin, error(nil)
-	if path == "" {
-		path, lookErr = lookVendor(bin)
-	}
-	target.Bin = path
-	if lookErr != nil {
-		target.Bin = bin
-	}
+	var lookErr error
+	target.Bin, lookErr = vendorBinPath(agent, lf.nativeBin)
 	if lf.dryRun {
 		_ = claudeLaunchSetup(&target, true)
 		return printLaunchDryRun(ctx, streams, target, lookErr, lf.vaultPath)
 	}
 	if lookErr != nil {
-		return verb.FailRuntime(streams, name, fmt.Errorf("vendor CLI %q not found on PATH", bin))
+		return verb.FailRuntime(streams, name, fmt.Errorf("vendor CLI %q not found on PATH", target.Bin))
 	}
 	if !target.Route.ViaProxy {
 		warmProxyBackground()
@@ -443,6 +439,20 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 		return verb.FailRuntime(streams, name, err)
 	}
 	return verb.FailRuntime(streams, name, syscall.Exec(plan.Bin, plan.Argv, plan.Env))
+}
+
+// vendorBinPath is the binary a launch execs: the wrapper's native path, else the one on PATH; on a miss the bare
+// name stands in, so a dry run still prints the plan.
+func vendorBinPath(agent route.AgentID, native string) (string, error) {
+	if native != "" {
+		return native, nil
+	}
+	bin := launch.VendorBin(agent)
+	path, err := lookVendor(bin)
+	if err != nil {
+		return bin, err
+	}
+	return path, nil
 }
 
 // claudeLaunchSetup prepares every Claude launch (the shim and the anthropic, claude and databricks verbs): offers
@@ -546,19 +556,18 @@ func servedElsewhere(ctx context.Context, agent route.AgentID, rf ResolveFlags, 
 }
 
 // resumeRoute fills a resumed Claude launch from the session's record (provider, profile, direct) and its transcript's
-// last model; a caller's own selector or --model wins. rec is zero for a session with no record.
+// last model; a caller's own selector or --model wins, before or after the resume flag. rec is zero with no record.
 func resumeRoute(lf launchFlags) (launchFlags, route.Overlay, bool) {
 	id, model := resumeSession(lf.rest)
 	if id == "" {
 		return lf, route.Overlay{}, false
 	}
-	lf.model = cmp.Or(lf.model, model)
 	rec, ok := loadSessionRoute(id)
+	lf.model = cmp.Or(lf.model, model, string(rec.Model)) // an overriding selector still keeps the session's model
 	if !ok || selects(lf) {
 		return lf, route.Overlay{}, lf.model != ""
 	}
 	lf.provider, lf.profile, lf.direct = rec.Provider, rec.Profile, lf.direct || rec.Direct
-	lf.model = cmp.Or(lf.model, string(rec.Model))
 	return lf, rec, true
 }
 
@@ -600,6 +609,7 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		return route.Resolved{}, err
 	}
 	plan, planErr := pick.Plan(in)
+	plan, planErr = planPastCooldown(in, plan, planErr)
 	widened := false
 	if pinDriven && errors.Is(planErr, models.ErrUnserved) {
 		// The pinned provider does not serve the model; `gateway resolve` widens the same way, and no model is swapped.
@@ -622,6 +632,23 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		return route.Resolved{}, nil
 	}
 	return finishLaunchRoute(hop.Route, lf)
+}
+
+// planPastCooldown re-plans a launch that only an observed cooldown refuses: an interactive session starts anyway,
+// with a note, since the hold is short and the proxy's ladder already handles a 429 on each call.
+func planPastCooldown(in pick.Input, plan route.RoutePlan, planErr error) (route.RoutePlan, error) {
+	held := slices.IndexFunc(plan.Skipped, func(s route.SkipReason) bool { return s.Gate == "quota" })
+	if len(plan.Hops) > 0 || held < 0 {
+		return plan, planErr
+	}
+	in.Quota = nil // a nil tracker holds nothing
+	retry, err := pick.Plan(in)
+	hop, ok := retry.Primary()
+	if err != nil || !ok {
+		return plan, planErr
+	}
+	fmt.Fprintf(os.Stderr, "note: %s has an %s; launching on it anyway\n", hop.Route.Login, plan.Skipped[held].Reason)
+	return retry, nil
 }
 
 func errText(err error) string {

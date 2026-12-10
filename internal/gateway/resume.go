@@ -62,6 +62,40 @@ func resumeTarget(args []string) (id string, cont bool) {
 	return id, cont
 }
 
+// hoistResumeOverrides moves a resume's --provider, --profile or --model out of the passthrough, so one written after
+// the resume flag overrides the session's record like one written before it; a value set earlier is kept.
+func hoistResumeOverrides(lf launchFlags) launchFlags {
+	if id, cont := resumeTarget(lf.rest); id == "" && !cont {
+		return lf
+	}
+	rest := make([]string, 0, len(lf.rest))
+	for i := 0; i < len(lf.rest); i++ {
+		name, value, hasValue := strings.Cut(lf.rest[i], "=")
+		if name == "--" {
+			rest = append(rest, lf.rest[i:]...)
+			break
+		}
+		if name != "--provider" && name != "--profile" && name != "--model" {
+			rest = append(rest, lf.rest[i])
+			continue
+		}
+		if !hasValue && i+1 < len(lf.rest) {
+			i++
+			value = lf.rest[i]
+		}
+		switch {
+		case name == "--provider" && lf.provider == "":
+			lf.provider = route.ProviderID(value)
+		case name == "--profile" && lf.profile == "":
+			lf.profile = route.ProfileID(value)
+		case name == "--model" && lf.model == "":
+			lf.model = string(route.ModelID(value).Normalize())
+		}
+	}
+	lf.rest = rest
+	return lf
+}
+
 // newestTranscript is --continue's session: the most recent transcript of the current folder's project directory,
 // which Claude Code names by the resolved working directory with every non-alphanumeric rune turned into "-".
 func newestTranscript(projects string) string {
