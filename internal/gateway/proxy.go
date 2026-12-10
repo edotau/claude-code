@@ -311,8 +311,11 @@ func withModelFacts(cfg ladder.Config, store *vault.Store) ladder.Config {
 // servedModel maps a hop's catalog model to the id its provider serves, through the one registry mapping.
 func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 	return func(t route.Resolved) route.ModelID {
-		if t.ModelNaming != nil && t.ModelNaming.Prefix() == "system.ai." {
+		if t.ModelNaming != nil && t.ModelNaming.Prefix() == gatewayServedPrefix {
 			return t.ModelNaming.FormatServed(t.Model)
+		}
+		if t.Surface == route.SurfaceGateway { // a gateway hop on a serving profile: stampGateway set the system.ai. id
+			return t.Served
 		}
 		prov, prof, _ := reg.Profile(t.Provider, t.Profile)
 		return registry.ServedInProfile(prov, prof, t.Model, listedModels(string(t.Provider.Login(t.Profile))))
@@ -353,9 +356,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 		Session: cmp.Or(in.Claims.Dispatch, in.Claims.Nonce)}
 	gwEnv := in.TargetProfile
 	multiProfile := rf.Profile == "" && len(in.Claims.Profiles) > 1
-	if len(in.Claims.Profiles) == 2 && in.Claims.Profiles[0] == "ai-gateway" {
-		rf.Profile, multiProfile, gwEnv = "ai-gateway", false, in.Claims.Profiles[1]
-	} else if rf.Profile == "" && len(in.Claims.Profiles) == 1 {
+	if rf.Profile == "" && len(in.Claims.Profiles) == 1 {
 		rf.Profile = string(in.Claims.Profiles[0])
 	}
 	key := buildProxyPlanKey(agent, rf, in, multiProfile, gwEnv)
@@ -363,12 +364,12 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	if p.cache != nil {
 		stamp = currentProxyPlanStamp(paths.StateDir(), paths.VaultPath())
 		if cached, ok := p.cache.get(stamp, key); ok {
-			return admitClaimed(cached, in.Claims.Profiles, multiProfile)
+			return admitClaimed(cached, in.Claims.Profiles)
 		}
 	}
 	p.vault.mu.Lock() // LoadPickInput opens the vault itself; the lock keeps it off a concurrent Acquire's open
 	rf = resolveProxyProvider(ctx, rf, in.Claims.Profiles, multiProfile)
-	plan, err := planProxyRoute(ctx, agent, rf, in.Claims.Dispatch == "", in.Dispatch == "", gwEnv)
+	plan, err := planProxyRoute(ctx, agent, rf, in.Claims.Dispatch == "", gwEnv)
 	p.vault.mu.Unlock()
 	if err != nil {
 		return plan, err
@@ -379,7 +380,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	if p.cache != nil {
 		p.cache.put(stamp, key, plan)
 	}
-	return admitClaimed(plan, in.Claims.Profiles, multiProfile)
+	return admitClaimed(plan, in.Claims.Profiles)
 }
 
 func resolveProxyProvider(
@@ -401,7 +402,7 @@ func resolveProxyProvider(
 
 // planProxyRoute spreads concurrent interactive Databricks calls across dev/qa/prod and adds sibling failover hops.
 func planProxyRoute(
-	ctx context.Context, agent route.AgentID, rf ResolveFlags, interactive, noDispatch bool, gwEnv route.ProfileID,
+	ctx context.Context, agent route.AgentID, rf ResolveFlags, interactive bool, gwEnv route.ProfileID,
 ) (route.RoutePlan, error) {
 	if rf.Provider != string(route.ProviderDatabricks) {
 		return PlanOrWiden(ctx, agent, rf)
@@ -414,7 +415,7 @@ func planProxyRoute(
 	}
 	if isManualProfile(ctx, route.ProviderID(rf.Provider), route.ProfileID(rf.Profile)) {
 		plan, err := PlanOrWiden(ctx, agent, rf)
-		if err == nil && len(plan.Hops) > 0 && (gwEnv != "" || (interactive && noDispatch)) {
+		if err == nil && len(plan.Hops) > 0 && gwEnv != "" { // a pool worker's named workspace; its token admits it
 			if reg, rerr := launchRegistry(ctx, rf.VaultPath); rerr == nil {
 				expandGatewayAutoPlan(reg, filepath.Join(paths.StateDir(), "providers"), &plan, gwEnv)
 			}
@@ -424,20 +425,19 @@ func planProxyRoute(
 	wideRF := rf
 	wideRF.Profile, wideRF.Session = "", ""
 	pinnedLogin := route.ProviderDatabricks.Login(route.ProfileID(rf.Profile))
-	if interactive && loginInFlight(pinnedLogin) > 0 {
-		if wide, werr := PlanOrWiden(ctx, agent, wideRF); werr == nil && len(wide.Hops) > 0 {
-			return wide, nil
-		}
-	}
 	plan, err := PlanOrWiden(ctx, agent, rf)
 	wide, werr := PlanOrWiden(ctx, agent, wideRF)
-	if len(plan.Hops) == 0 {
-		if werr == nil && len(wide.Hops) > 0 {
-			return wide, nil
-		}
+	wideOK := werr == nil && len(wide.Hops) > 0
+	switch {
+	case len(plan.Hops) == 0 && wideOK:
+		return wide, nil
+	case len(plan.Hops) == 0:
 		return plan, err
-	}
-	if werr == nil && len(wide.Hops) > 0 {
+	case wideOK && interactive && loginInFlight(pinnedLogin) > 0:
+		// A busy pinned login goes last, not away: admitClaimed may leave it the only hop the credential admits.
+		wide.Hops = appendSiblingHops(wide.Hops, plan.Hops)
+		return wide, nil
+	case wideOK:
 		plan.Hops = appendSiblingHops(plan.Hops, wide.Hops)
 	}
 	return plan, err

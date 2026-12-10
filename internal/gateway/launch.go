@@ -794,9 +794,7 @@ func launchAccessFor(
 		return launch.Access{}, err
 	}
 	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil), Dispatch: dispatch, Try: try}
-	if r.ViaProxy && r.Provider == route.ProviderDatabricks && isSystemAIModel(r) && r.Profile != "ai-gateway" {
-		src.Profiles = []route.ProfileID{"ai-gateway", r.Profile}
-	} else if r.ViaProxy && r.Provider == route.ProviderDatabricks {
+	if r.ViaProxy && r.Provider == route.ProviderDatabricks {
 		src.Profiles = profiles // exactly the session's admitted cells; empty keeps the route's own profile
 	}
 	if r.ViaProxy {

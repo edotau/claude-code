@@ -122,10 +122,8 @@ func stampGateway(reg *registry.Registry, r route.Resolved, spec registry.Provid
 	if err != nil {
 		return r
 	}
-	if !r.ViaProxy {
-		r.Surface = route.SurfaceGateway
-	}
-	r.Served, r.ModelNaming, r.EndpointSpec = gatewayServedPrefix+plain, nil, nil
+	// Surface names the endpoint group on a proxied hop too: upstream refuses a gateway hop with no gateway endpoint.
+	r.Surface, r.Served, r.ModelNaming, r.EndpointSpec = route.SurfaceGateway, gatewayServedPrefix+plain, nil, nil
 	if ep, err := gw.endpoint(prof.WorkspaceHost, r.Wire); err == nil { // on error the route stays incomplete, never served elsewhere
 		r.EndpointSpec = &ep
 	}
