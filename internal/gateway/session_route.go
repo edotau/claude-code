@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -73,9 +74,13 @@ func loadSessionRoute(id string) (rec reach.SessionRoute, found bool, err error)
 	return rec, true, nil
 }
 
-// routeCell is the cell a route runs on by itself: its own login, the serving group and its plain model id.
+// routeCell is the cell a route runs on by itself: its own login, its endpoint group and its plain model id.
 func routeCell(r route.Resolved) reach.CellID {
-	return reach.Cell{Provider: r.Provider, Profile: r.Profile, Group: reach.GroupServing, Model: r.Model}.ID()
+	group := reach.GroupServing
+	if r.Surface == route.SurfaceGateway {
+		group = reach.GroupGateway
+	}
+	return reach.Cell{Provider: r.Provider, Profile: r.Profile, Group: group, Model: r.Model}.ID()
 }
 
 // cellProfiles lists the profile of each cell id, in order.
@@ -172,12 +177,9 @@ func flagValue(args []string, name string) string {
 	return ""
 }
 
-// admitClaimed keeps only the hops on a profile the session's credential admits, so a request of a multi-profile
-// session never leaves its set, for a sibling, a failover or a widened route alike.
-func admitClaimed(plan route.RoutePlan, profiles []route.ProfileID, multiProfile bool) (route.RoutePlan, error) {
-	if !multiProfile {
-		return plan, nil
-	}
+// admitClaimed keeps only the hops on a profile the session's credential admits, so a request never leaves its set,
+// one profile or several, for a sibling, a failover or a widened route alike.
+func admitClaimed(plan route.RoutePlan, profiles []route.ProfileID) (route.RoutePlan, error) {
 	var kept []route.Hop
 	for _, h := range plan.Hops {
 		if slices.Contains(profiles, h.Route.Profile) {
@@ -186,7 +188,8 @@ func admitClaimed(plan route.RoutePlan, profiles []route.ProfileID, multiProfile
 		}
 	}
 	if len(kept) == 0 {
-		return plan, errors.New("no hop on a profile this session's credential admits")
+		return plan, fmt.Errorf("no hop on the profiles this session's credential admits (%s): %s",
+			joinProfileIDs(profiles), cmp.Or(plan.Reason, "the plan names other profiles only"))
 	}
 	kept[0].Role = route.HopLead
 	plan.Hops = kept

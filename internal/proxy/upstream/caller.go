@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -104,6 +105,9 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	if err := token.VerifyBinding(provider.ID, profile.ID, targetHost); err != nil {
 		return nil, &CallError{Kind: ErrAuth, Reason: "binding_mismatch", Login: t.Login, Model: t.Model, Cause: err}
 	}
+	if err := gatewayEndpoint(t); err != nil {
+		return nil, &CallError{Kind: ErrUsage, Reason: "endpoint", Login: t.Login, Model: t.Model, Cause: err}
+	}
 	base, err := registry.Endpoint(t, provider, profile)
 	if err != nil {
 		return nil, &CallError{Kind: ErrUsage, Reason: "endpoint", Login: t.Login, Model: t.Model, Cause: err}
@@ -116,6 +120,21 @@ func (c *Caller) Do(ctx context.Context, req Request) (*Response, error) {
 	applyRequestHeaders(hreq.Header, req.Header, eff, req.Stream)
 	token.Apply(hreq)
 	return c.send(c.clientFor(eff.HTTPVersion), hreq, t)
+}
+
+// gatewayEndpoint refuses a gateway hop with no endpoint of its own; it would otherwise reach the serving path.
+func gatewayEndpoint(t route.Resolved) error {
+	if t.Surface != route.SurfaceGateway {
+		return nil
+	}
+	ep := t.EndpointInfo()
+	switch {
+	case ep.BaseURL == "":
+		return fmt.Errorf("gateway hop %s has no endpoint_spec.base_url", t.Login)
+	case ep.WirePaths[t.Wire] == "":
+		return fmt.Errorf("gateway hop %s has no endpoint_spec.wire_paths entry for wire %q", t.Login, t.Wire)
+	}
+	return nil
 }
 
 func applyRequestHeaders(dst, src http.Header, eff route.EndpointSpec, stream bool) {
