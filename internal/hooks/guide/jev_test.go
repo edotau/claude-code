@@ -49,7 +49,8 @@ func setupGuideRules(t *testing.T, rules map[string]string) guide.Options {
 	if err := idx.Close(); err != nil {
 		t.Fatalf("close index: %v", err)
 	}
-	return guide.Options{StateDir: tmp, ConfigDir: tmp, DBPath: dbPath, Manifest: &manifest, MaxBytes: 4096}
+	// Floor -1: tiny fixture corpora score under the default floor, and these tests are about what Jev does with the hits.
+	return guide.Options{StateDir: tmp, ConfigDir: tmp, DBPath: dbPath, Manifest: &manifest, MaxBytes: 4096, Floor: -1}
 }
 
 func decodeJevRequest(t *testing.T, r *http.Request) jev.Request {

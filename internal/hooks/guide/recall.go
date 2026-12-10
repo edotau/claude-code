@@ -2,6 +2,7 @@
 package guide
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -28,8 +29,12 @@ const ModuleName = "guide"
 // forwarders run one relaying turn (the vendor wrappers) or only scout (Explore): a recall on their brief is wasted.
 var forwarders = map[string]bool{"codex": true, "copilot": true, "gemini": true, "opencode": true, "Explore": true}
 
-// laterPromptFloor leaves weak word matches out after a window's first prompt when no Jev client judges the hits.
-const laterPromptFloor = 5
+// promptFloor leaves weak word matches out of every prompt recall when no Jev client judges the hits.
+// `claude-code index replay` compares floors: over 97 sessions floor 7 offered 67% of the bytes floor 5 did.
+const promptFloor = 7
+
+// pointerChars is how much of a word-matched section a prompt recall shows; the file holds the rest.
+const pointerChars = 160
 
 const (
 	blockOpen      = "<system-guidance>\n"
@@ -45,6 +50,7 @@ type Options struct {
 	ManifestPath string                // explicit manifest path; defaults to <ConfigDir>/rules/manifest.json
 	Manifest     *instruction.Manifest // optional preloaded manifest
 	MaxBytes     int                   // byte budget per call; 0 uses the manifest's budget for the request kind
+	Floor        float64               // word-match floor with no Jev client; 0 uses promptFloor, negative keeps every match
 	Jev          *jev.Client           // optional Open-Jev client for two-stage disclosure; nil disables
 }
 
@@ -55,6 +61,7 @@ type handler struct {
 	manifestPath string
 	manifest     *instruction.Manifest
 	maxBytes     int
+	floor        float64
 	jev          *jev.Client
 }
 
@@ -75,6 +82,7 @@ func New(opts Options) event.HookHandler {
 		manifestPath: strings.TrimSpace(opts.ManifestPath),
 		manifest:     opts.Manifest,
 		maxBytes:     max(opts.MaxBytes, 0),
+		floor:        max(cmp.Or(opts.Floor, promptFloor), 0),
 		jev:          opts.Jev,
 	}
 }
@@ -109,7 +117,7 @@ func windowKey(in event.HookInput) string {
 }
 
 // scope excludes what the window already has (for a subagent, also the files the host loaded) and returns its key.
-// The first prompt given a block starts the task and recalls in full; a later one keeps mapped and strong matches.
+// Every prompt keeps mapped matches and word matches at or above the floor; a weak word match is never recalled.
 func (h *handler) scope(in event.HookInput, req *instruction.Request) string {
 	window := windowKey(in)
 	req.Exclude = instruction.LoadSeen(h.stateDir, window)
@@ -117,11 +125,11 @@ func (h *handler) scope(in event.HookInput, req *instruction.Request) string {
 		loaded := instruction.LoadedIn(h.stateDir, session)
 		req.Exclude = append(req.Exclude, loaded...)
 		if in.Event == event.SubagentStart && len(loaded) > 0 && statefile.ReadReducers(h.stateDir).Has(statefile.ReducerSubagentDedup) {
-			req.Floor = max(req.Floor, laterPromptFloor)
+			req.Floor = max(req.Floor, h.floor)
 		}
 	}
-	if in.Event == event.UserPromptSubmit && h.jev == nil && instruction.PromptsIn(h.stateDir, window) > 0 {
-		req.Floor = laterPromptFloor
+	if in.Event == event.UserPromptSubmit && h.jev == nil {
+		req.Floor = h.floor
 	}
 	return window
 }
@@ -219,7 +227,7 @@ func (h *handler) renderDecision(
 ) event.HookDecision {
 	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
 	more := moreLines(res.Capped) // reserved inside the budget, so the pointer lines never push a block past it
-	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes-len(more))
+	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes-len(more), in.Event == event.UserPromptSubmit && h.jev == nil)
 	if block == "" || len(injected) == 0 {
 		return allow
 	}
@@ -312,6 +320,8 @@ func (h *handler) buildRequest(in event.HookInput) (instruction.Request, bool) {
 	switch in.Event {
 	case event.UserPromptSubmit:
 		req.For = instruction.ForPrompt
+		// With no judge, word matches recall only what the always-loaded rules left out; skills and docs arrive by path.
+		req.RulesOnly = h.jev == nil
 		req.Text = strings.TrimSpace(in.TypedPrompt())
 		req.Paths = extractToolPaths(in)
 		req.Command = extractToolCommand(in)
@@ -471,8 +481,9 @@ func (h *handler) manifestCandidates(cwd string) []string {
 }
 
 // formatBlockWithScores renders matched sections with their match scores within maxBytes; a section is written
-// whole or not at all, except the first, which is cut when it alone exceeds the budget.
-func formatBlockWithScores(hits []instruction.Hit, maxBytes int) (string, []instruction.SectionID) {
+// whole or not at all, except the first, which is cut when it alone exceeds the budget. With pointers set, a
+// word-match-only hit is one line naming its file: the words suggest the section, they do not prove it is needed.
+func formatBlockWithScores(hits []instruction.Hit, maxBytes int, pointers bool) (string, []instruction.SectionID) {
 	remaining := maxBytes - len(blockOpen) - len(blockClose)
 	if remaining <= 0 {
 		return "", nil
@@ -488,6 +499,11 @@ func formatBlockWithScores(hits []instruction.Hit, maxBytes int) (string, []inst
 		}
 		room := remaining - sepBytes - len(header)
 		body := hit.Section.Body
+		if pointers && hit.Reason == "lexical" {
+			body = textx.Truncate(strings.Join(strings.Fields(body), " "), pointerChars) +
+				"\nPointer only: open " + string(hit.Section.Source) + " when the task needs this section."
+			hit.Cut = false
+		}
 		if len(parts) > 0 && (hit.Cut || len(body) > room) {
 			continue
 		}

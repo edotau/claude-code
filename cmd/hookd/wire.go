@@ -1,10 +1,12 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/hooks/claims"
 	"github.com/edotau/claude-code/internal/hooks/engine"
 	"github.com/edotau/claude-code/internal/hooks/guide"
@@ -56,7 +58,12 @@ func handlersForEvent(stateDir, agent string, ev event.HookEvent) []event.HookHa
 			claims.New(claims.Options{StateDir: stateDir, Agent: agent}),
 		}
 	case event.SessionStart:
-		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir}), quality.New(quality.Options{StateDir: stateDir})}
+		// A dispatch sets its id in the child's environment; hookd runs inside that child, so it sees it here.
+		dispatched := os.Getenv(subagents.DispatchIDEnv) != ""
+		return []event.HookHandler{
+			remember.New(remember.Options{StateDir: stateDir, Dispatched: dispatched}),
+			quality.New(quality.Options{StateDir: stateDir}),
+		}
 	case event.PreCompact:
 		return []event.HookHandler{remember.New(remember.Options{StateDir: stateDir})}
 	case event.InstructionsLoaded:

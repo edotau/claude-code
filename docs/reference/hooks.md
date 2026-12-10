@@ -89,10 +89,11 @@ Under `permission_mode: auto` it advises via `additionalContext` instead of muta
 
 `guide` offers a section at most once per context window (the session, or one subagent in it) and never one the host
 loaded itself (`InstructionsLoaded`, resolving linked-worktree paths and recording the manifest `core` set at
-`session_start` and `compact` without duplicating host-loaded rules at `SessionStart`). The first prompt that is given a
-block recalls in full; a later prompt keeps path and trigger matches and drops word-only matches scoring under 5,
-unless a Jev client judges the hits. A worker subagent gets one recall on its brief at `SubagentStart`; the vendor
-wrappers and `Explore` get none.
+`session_start` and `compact` without duplicating host-loaded rules at `SessionStart`). Every prompt keeps path and
+trigger matches in full. Unless a Jev client judges the hits, a word-only match is recalled only from a `rules/`
+file, only when it scores 7 or more, and as a pointer: the header, the section's first 160 characters and the file
+to open. `claude-code index replay` compares these policies on recorded prompts. A worker subagent gets one recall on
+its brief at `SubagentStart`, with section bodies; the vendor wrappers and `Explore` get none.
 
 ## `remember` module (`internal/hooks/remember`)
 

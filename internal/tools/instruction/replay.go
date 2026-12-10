@@ -17,6 +17,7 @@ type ReplayPolicy struct {
 	Name      string  `json:"name"`
 	FirstOnly bool    `json:"first_only,omitempty"` // only a window's first prompt triggers
 	Floor     float64 `json:"floor,omitempty"`      // a lexical hit scoring below it is left out
+	RulesOnly bool    `json:"rules_only,omitempty"` // a lexical hit from outside a rules directory is left out
 }
 
 // ReplayLeft is one section the first policy offered in a window and this policy never did.
@@ -94,7 +95,7 @@ func (idx *Index) replaySession(
 		if policy.FirstOnly && i > 0 {
 			break
 		}
-		res, err := idx.Select(ctx, Request{For: ForPrompt, Text: prompt, Exclude: seen, Floor: policy.Floor})
+		res, err := idx.Select(ctx, Request{For: ForPrompt, Text: prompt, Exclude: seen, Floor: policy.Floor, RulesOnly: policy.RulesOnly})
 		if err != nil {
 			return offered, err
 		}

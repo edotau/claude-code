@@ -42,6 +42,7 @@ type Options struct {
 	MaxBytes        int              // byte budget for one injected recall block; default 3000
 	IndexBytes      int              // byte budget for the SessionStart MEMORY.md excerpt; default 4000
 	IndexRows       int              // MEMORY.md row cap passed to WriteIndex; 0 keeps every row
+	Dispatched      bool             // the session is a dispatched child: SessionStart carries a short index excerpt only
 	Limit           int              // most hits per prompt recall; default 5
 	MeditateEvery   time.Duration    // meditate interval; default 24h
 	MeditateTimeout time.Duration    // upper bound on one meditate pass; default 3s

@@ -19,17 +19,24 @@ import (
 const (
 	activeContextFile  = "activeContext.md"
 	activeContextBytes = 2048
+	// dispatchedIndexBytes: 689 of 995 session starts in four days were dispatched children, at 5.8 KB each.
+	dispatchedIndexBytes = 1000
 )
 
 // onStart injects the repo-scoped MEMORY.md excerpt and a report-only stale count, and marks the excerpt's notes seen.
+// A dispatched child starts from a brief, so it gets a short excerpt and none of the host session's status or notes.
 func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.HookDecision, err error) {
 	root, repo := repoOf(in.CWD)
 	if root != "" {
 		h.triggerGraphSync(ctx, root)
 	}
+	budget := h.opts.IndexBytes
+	if h.opts.Dispatched {
+		budget = min(budget, dispatchedIndexBytes)
+	}
 	var b strings.Builder
 	if raw, readErr := os.ReadFile(filepath.Join(h.opts.MemoryDir, bank.IndexFile)); readErr == nil {
-		if excerpt := strings.TrimRight(indexExcerpt(string(raw), repo, h.opts.IndexBytes), "\n"); excerpt != "" {
+		if excerpt := strings.TrimRight(indexExcerpt(string(raw), repo, budget), "\n"); excerpt != "" {
 			b.WriteString(excerpt)
 			b.WriteString("\n")
 			if err := h.markSeen(in.SessionID, excerptHits(excerpt)); err != nil {
@@ -37,32 +44,44 @@ func (h *handler) onStart(ctx context.Context, in event.HookInput) (dec event.Ho
 			}
 		}
 	}
-	store, err := h.openRead()
-	if err != nil {
-		return allow(), err
-	}
-	defer closeStore(store, &err)
-	if store != nil && repo != "" {
-		if n, staleErr := store.RepoStaleCount(ctx, repo); staleErr == nil && n > 0 {
-			fmt.Fprintf(&b, "\n%d %s notes cite links that no longer resolve (report only): "+
-				"`claude-code memory stale`\n", n, repo)
+	active := ""
+	if !h.opts.Dispatched {
+		if err := h.hostStatus(ctx, in, repo, &b); err != nil {
+			return allow(), err
 		}
-	}
-	b.WriteString(h.meditateStatus())
-	if path := h.sessionHandoff(in.SessionID); path != "" { // set when this session was compacted before
-		fmt.Fprintf(&b, "\nHandoff for this session, written before its last compaction: %s\n", path)
+		active = h.activeContext(repo)
 	}
 	out := ""
 	if b.Len() > 0 {
 		out = "<memory-index>\n" + strings.TrimRight(b.String(), "\n") + "\n</memory-index>"
 	}
-	if active := h.activeContext(repo); active != "" {
+	if active != "" {
 		out = strings.TrimLeft(out+"\n\n<active-context>\n"+active+"\n</active-context>", "\n")
 	}
 	if out == "" {
 		return allow(), nil
 	}
 	return withContext(out), nil
+}
+
+// hostStatus adds what only a host session acts on: the stale count, the meditate status and its own handoff.
+func (h *handler) hostStatus(ctx context.Context, in event.HookInput, repo string, b *strings.Builder) (err error) {
+	store, err := h.openRead()
+	if err != nil {
+		return err
+	}
+	defer closeStore(store, &err)
+	if store != nil && repo != "" {
+		if n, staleErr := store.RepoStaleCount(ctx, repo); staleErr == nil && n > 0 {
+			fmt.Fprintf(b, "\n%d %s notes cite links that no longer resolve (report only): "+
+				"`claude-code memory stale`\n", n, repo)
+		}
+	}
+	b.WriteString(h.meditateStatus())
+	if path := h.sessionHandoff(in.SessionID); path != "" { // set when this session was compacted before
+		fmt.Fprintf(b, "\nHandoff for this session, written before its last compaction: %s\n", path)
+	}
+	return nil
 }
 
 // indexRow matches one pointer row of the generated index: "- [name](path) — description".

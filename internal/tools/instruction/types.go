@@ -44,6 +44,8 @@ type Request struct {
 	Budget  *Budget
 	Exclude []SectionID
 	Floor   float64 // a word-match-only hit scoring below it is not selected; 0 keeps every hit
+	// RulesOnly leaves out a word-match-only hit from outside a rules directory; path and trigger matches are unaffected.
+	RulesOnly bool
 }
 
 type Hit struct {
