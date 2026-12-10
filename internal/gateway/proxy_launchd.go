@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/platform/host"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -16,6 +17,21 @@ import (
 const proxyAgentLabel = "com.claude-code.proxy"
 
 func proxyAgentTarget() string { return fmt.Sprintf("gui/%d/%s", os.Getuid(), proxyAgentLabel) }
+
+// proxyAgentPath gives the launchd daemon standard Homebrew and user bin directories so auth helpers like gh resolve.
+func proxyAgentPath(home string) string {
+	return strings.Join([]string{
+		filepath.Join(home, ".claude", "bin"),
+		filepath.Join(home, ".local", "bin"),
+		"/opt/homebrew/bin",
+		"/opt/homebrew/sbin",
+		"/usr/local/bin",
+		"/usr/bin",
+		"/bin",
+		"/usr/sbin",
+		"/sbin",
+	}, string(os.PathListSeparator))
+}
 
 // Autostart writes and loads the proxy LaunchAgent; it prints nothing when the agent is already current.
 func (proxyController) Autostart(ctx context.Context) (string, error) {
@@ -29,9 +45,10 @@ func (proxyController) Autostart(ctx context.Context) (string, error) {
 	path := host.PlistPath(home, proxyAgentLabel)
 	log := filepath.Join(paths.StateDir(), "proxy.log")
 	data, err := host.RenderPlist(host.AgentPlist{
-		Label:            proxyAgentLabel,
-		ProgramArguments: []string{filepath.Join(paths.ConfigDir(), "bin", "claude-code"), "gateway", "proxy", "--serve"},
-		WorkingDirectory: paths.ConfigDir(), RunAtLoad: true, StandardOutPath: log, StandardErrorPath: log,
+		Label:                proxyAgentLabel,
+		ProgramArguments:     []string{filepath.Join(paths.ConfigDir(), "bin", "claude-code"), "gateway", "proxy", "--serve"},
+		EnvironmentVariables: map[string]string{"PATH": proxyAgentPath(home)},
+		WorkingDirectory:     paths.ConfigDir(), RunAtLoad: true, StandardOutPath: log, StandardErrorPath: log,
 	})
 	if err != nil {
 		return "", err
