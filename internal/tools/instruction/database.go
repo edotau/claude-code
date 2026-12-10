@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/store/sqlite"
 )
@@ -32,8 +34,86 @@ END;
 
 type Index struct {
 	db       *sql.DB
+	dbPath   string
 	root     string
+	realRoot string
 	manifest Manifest
+}
+
+type dbStateStamp struct {
+	dbModNS  int64
+	dbSize   int64
+	walModNS int64
+	walSize  int64
+}
+
+type sourceGlobs struct {
+	source string
+	globs  []string
+}
+
+type cachedDBState struct {
+	stamp       dbStateStamp
+	root        string
+	realRoot    string
+	pathsLoaded bool
+	pathSources []sourceGlobs
+	decodedJSON map[string][]string
+}
+
+var (
+	dbStateMu    sync.RWMutex
+	dbStateCache = map[string]*cachedDBState{}
+)
+
+func statDBState(dbPath string) (dbStateStamp, bool) {
+	if dbPath == "" || dbPath == ":memory:" {
+		return dbStateStamp{}, false
+	}
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		return dbStateStamp{}, false
+	}
+	st := dbStateStamp{dbModNS: info.ModTime().UnixNano(), dbSize: info.Size()}
+	if wInfo, err := os.Stat(dbPath + "-wal"); err == nil {
+		st.walModNS, st.walSize = wInfo.ModTime().UnixNano(), wInfo.Size()
+	}
+	return st, true
+}
+
+func lookupDBState(dbPath string) (*cachedDBState, dbStateStamp, bool) {
+	st, ok := statDBState(dbPath)
+	if !ok {
+		return nil, dbStateStamp{}, false
+	}
+	dbStateMu.RLock()
+	entry := dbStateCache[dbPath]
+	dbStateMu.RUnlock()
+	if entry != nil && entry.stamp == st {
+		return entry, st, true
+	}
+	return nil, st, true
+}
+
+func storeDBState(dbPath string, entry *cachedDBState) {
+	if dbPath == "" || entry == nil {
+		return
+	}
+	dbStateMu.Lock()
+	if len(dbStateCache) >= 64 {
+		clear(dbStateCache)
+	}
+	dbStateCache[dbPath] = entry
+	dbStateMu.Unlock()
+}
+
+func invalidateDBState(dbPath string) {
+	if dbPath == "" {
+		return
+	}
+	dbStateMu.Lock()
+	delete(dbStateCache, dbPath)
+	dbStateMu.Unlock()
 }
 
 func Open(ctx context.Context, root, dbPath string, manifest Manifest) (*Index, error) {
@@ -49,7 +129,11 @@ func Open(ctx context.Context, root, dbPath string, manifest Manifest) (*Index, 
 	if err != nil {
 		return nil, err
 	}
-	idx := &Index{db: db, root: root, manifest: m}
+	cleanDB := ""
+	if dbPath != "" && dbPath != ":memory:" {
+		cleanDB = filepath.Clean(dbPath)
+	}
+	idx := &Index{db: db, dbPath: cleanDB, root: root, manifest: m}
 	if err := idx.prepare(ctx, dbPath); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
@@ -85,12 +169,23 @@ func OpenReadOnly(ctx context.Context, dbPath string, manifest Manifest) (*Index
 	if err != nil {
 		return nil, err
 	}
-	idx := &Index{db: db, manifest: m}
+	cleanDB := ""
+	if dbPath != "" && dbPath != ":memory:" {
+		cleanDB = filepath.Clean(dbPath)
+	}
+	idx := &Index{db: db, dbPath: cleanDB, manifest: m}
 	if !sqlite.Matches(ctx, db, sqlite.Schema{Name: "instruction", DDL: instructionDDL, DBPath: dbPath}) {
 		err = fmt.Errorf("instruction: database schema drift; run claude-code index build")
 	}
 	if err == nil {
-		err = db.QueryRowContext(ctx, `SELECT root FROM instruction_meta`).Scan(&idx.root)
+		if cached, st, ok := lookupDBState(cleanDB); cached != nil && cached.root != "" {
+			idx.root, idx.realRoot = cached.root, cached.realRoot
+		} else {
+			if err = db.QueryRowContext(ctx, `SELECT root FROM instruction_meta`).Scan(&idx.root); err == nil && ok {
+				idx.realRoot = resolveRealPath(idx.root)
+				storeDBState(cleanDB, &cachedDBState{stamp: st, root: idx.root, realRoot: idx.realRoot})
+			}
+		}
 	}
 	if err != nil {
 		return nil, errors.Join(err, db.Close())
@@ -105,6 +200,10 @@ func copyManifest(m Manifest) (Manifest, error) {
 	if err := validateManifest(m); err != nil {
 		return Manifest{}, err
 	}
+	return cloneManifest(m), nil
+}
+
+func cloneManifest(m Manifest) Manifest {
 	out := Manifest{
 		Schema:  m.Schema,
 		Enabled: m.Enabled,
@@ -134,7 +233,7 @@ func copyManifest(m Manifest) (Manifest, error) {
 			out.Triggers[i] = Trigger{Commands: slices.Clone(t.Commands), Sections: slices.Clone(t.Sections)}
 		}
 	}
-	return out, nil
+	return out
 }
 
 func cloneIntPtr(p *int) *int {

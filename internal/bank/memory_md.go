@@ -260,7 +260,8 @@ func (s *Store) writeIndexHeld(ctx context.Context, maxRows int) (bool, error) {
 			return false, nil
 		}
 	}
-	if err := fsx.WriteAtomic(target, []byte(want), 0o644); err != nil {
+	// MEMORY.md is regenerated from durable notes and SQLite, so skip Darwin F_FULLFSYNC while keeping atomic rename.
+	if err := fsx.WriteAtomicNoSync(target, []byte(want), 0o644); err != nil {
 		return false, fmt.Errorf("bank: write %s: %w", target, err)
 	}
 	return true, nil

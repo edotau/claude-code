@@ -162,6 +162,9 @@ func isTokenByte(c byte) bool {
 
 // openTokenTail finds a token that reaches the end of in, or a session token stopped at a trailing ".".
 func openTokenTail(in string) (start, end int, ok bool) {
+	if !hasAnyTokenPrefix(in) {
+		return 0, 0, false
+	}
 	pairs := tokenPattern.FindAllStringIndex(in, -1)
 	if len(pairs) == 0 {
 		return 0, 0, false
@@ -240,6 +243,9 @@ func unfinishedHeaderStart(in string) int {
 }
 
 func openPEMStart(in string) int {
+	if !strings.Contains(in, pemBeginMarker) {
+		return len(in)
+	}
 	for offset := 0; offset < len(in); {
 		begin := pemBeginPattern.FindStringIndex(in[offset:])
 		if begin == nil {

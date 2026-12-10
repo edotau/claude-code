@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/shell"
 )
@@ -65,7 +66,12 @@ func anyGlob(patterns []string, value string) bool {
 	return false
 }
 
+var cmdWordsCache sync.Map // trigger command string -> []string
+
 func commandWords(command string) ([]string, error) {
+	if cached, ok := cmdWordsCache.Load(command); ok {
+		return cached.([]string), nil
+	}
 	words, err := shell.SplitWords(command)
 	if err != nil {
 		return nil, err
@@ -73,6 +79,7 @@ func commandWords(command string) ([]string, error) {
 	if len(words) == 0 {
 		return nil, fmt.Errorf("empty command")
 	}
+	cmdWordsCache.Store(command, words)
 	return words, nil
 }
 
@@ -232,14 +239,27 @@ func commandForms(words []string) []commandForm {
 	return append(forms, commandForm{words: inner, offset: offset}, commandForm{words: named(inner), offset: offset})
 }
 
+func (idx *Index) workdirInHarness(workdir string) bool {
+	if workdir == "" {
+		return true
+	}
+	if filepath.Clean(workdir) == filepath.Clean(idx.root) {
+		return true
+	}
+	root := idx.realRoot
+	if root == "" {
+		root = resolveRealPath(idx.root)
+	}
+	dir := resolveRealPath(workdir)
+	rel, err := filepath.Rel(root, dir)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
 func (idx *Index) inScope(s Section, workdir string) bool {
 	if s.Scope != "harness" || workdir == "" {
 		return true
 	}
-	root := resolveRealPath(idx.root)
-	dir := resolveRealPath(workdir)
-	rel, err := filepath.Rel(root, dir)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return idx.workdirInHarness(workdir)
 }
 
 // resolveRealPath follows symlinks before scope checks so symlinked nested harness workdirs stay in scope.

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -40,12 +41,67 @@ func SeenPath(stateDir, session string) string {
 	return filepath.Join(stateDir, seenDir, seenName(session))
 }
 
+type cachedSeen struct {
+	modNS int64
+	size  int64
+	file  seenFile
+}
+
+var (
+	seenCacheMu sync.RWMutex
+	seenCache   = map[string]cachedSeen{}
+)
+
+func cloneSeenFile(f seenFile) seenFile {
+	return seenFile{
+		Schema:   f.Schema,
+		Session:  f.Session,
+		Sections: slices.Clone(f.Sections),
+		Loaded:   slices.Clone(f.Loaded),
+		Prompts:  f.Prompts,
+		Paths:    slices.Clone(f.Paths),
+	}
+}
+
+func deleteSeenCache(path string) {
+	seenCacheMu.Lock()
+	delete(seenCache, path)
+	seenCacheMu.Unlock()
+}
+
+func storeSeenCache(path string, modNS, size int64, file seenFile) {
+	seenCacheMu.Lock()
+	if len(seenCache) >= 128 {
+		clear(seenCache)
+	}
+	seenCache[path] = cachedSeen{modNS: modNS, size: size, file: cloneSeenFile(file)}
+	seenCacheMu.Unlock()
+}
+
 // readSeen reads a window's file; a missing or unreadable one reads as empty.
 func readSeen(stateDir, window string) seenFile {
-	var file seenFile
-	if raw, err := os.ReadFile(SeenPath(stateDir, window)); err == nil && json.Unmarshal(raw, &file) != nil {
+	path := SeenPath(stateDir, window)
+	if path == "" {
 		return seenFile{}
 	}
+	info, err := os.Stat(path)
+	if err != nil {
+		deleteSeenCache(path)
+		return seenFile{}
+	}
+	modNS, size := info.ModTime().UnixNano(), info.Size()
+	seenCacheMu.RLock()
+	cached, ok := seenCache[path]
+	seenCacheMu.RUnlock()
+	if ok && cached.modNS == modNS && cached.size == size {
+		return cloneSeenFile(cached.file)
+	}
+	var file seenFile
+	if raw, err := os.ReadFile(path); err != nil || json.Unmarshal(raw, &file) != nil {
+		deleteSeenCache(path)
+		return seenFile{}
+	}
+	storeSeenCache(path, modNS, size, file)
 	return file
 }
 
@@ -55,8 +111,18 @@ func writeSeen(stateDir, window string, file seenFile) error {
 	if err != nil {
 		return err
 	}
+	path := SeenPath(stateDir, window)
 	// Session-local and rebuilt by offering again, so no fsync: on darwin F_FULLFSYNC costs milliseconds per tool call.
-	return fsx.WriteAtomicNoSync(SeenPath(stateDir, window), append(data, '\n'), 0o600)
+	if err := fsx.WriteAtomicNoSync(path, append(data, '\n'), 0o600); err != nil {
+		deleteSeenCache(path)
+		return err
+	}
+	if info, err := os.Stat(path); err == nil {
+		storeSeenCache(path, info.ModTime().UnixNano(), info.Size(), file)
+	} else {
+		deleteSeenCache(path)
+	}
+	return nil
 }
 
 // merged appends the new ids and keeps the newest seenMax.
@@ -92,7 +158,7 @@ func SeenPaths(stateDir, window string) []string {
 
 // LoadedIn returns only the sections of files the host loaded: a subagent of the session was given those files too.
 func LoadedIn(stateDir, window string) []SectionID {
-	return readSeen(stateDir, window).Loaded
+	return slices.Clone(readSeen(stateDir, window).Loaded)
 }
 
 // RecordSeen adds ids a hook offered to the window's file; a window with no key records nothing.
@@ -142,6 +208,7 @@ func ClearSeen(stateDir, session string) error {
 	if path == "" {
 		return nil
 	}
+	deleteSeenCache(path)
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

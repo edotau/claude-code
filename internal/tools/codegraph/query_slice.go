@@ -1,6 +1,7 @@
 package codegraph
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -108,13 +109,23 @@ func (idx *Index) opSlice(ctx context.Context, q graph.Query, res *graph.Result)
 	return nil
 }
 
+type resolvedRootEntry struct {
+	rel string
+	abs string
+	st  fileStatus
+}
+
+type rootResolver func(candidate string) (string, string, fileStatus)
+
 type sliceSession struct {
 	idx        *Index
+	canonRoot  string
 	q          graph.Query
 	maxLines   int
 	callersCap int
 	ctxLines   int
 	extractors []extract.Extractor
+	resolved   map[string]resolvedRootEntry
 	files      map[string]*parsedSliceFile
 	seen       map[sliceKey]bool
 	out        []graph.CodeSlice
@@ -136,16 +147,30 @@ func newSliceSession(idx *Index, q graph.Query) *sliceSession {
 	if ctxLines <= 0 {
 		ctxLines = defaultSliceContext
 	}
+	canonRoot, err := fsx.Canonical(idx.root)
+	if err != nil {
+		canonRoot = idx.root
+	}
 	return &sliceSession{
-		idx: idx, q: q, maxLines: maxLines, callersCap: callersCap, ctxLines: ctxLines,
+		idx: idx, canonRoot: canonRoot, q: q, maxLines: maxLines, callersCap: callersCap, ctxLines: ctxLines,
 		extractors: extract.DefaultExtractors(),
+		resolved:   make(map[string]resolvedRootEntry),
 		files:      make(map[string]*parsedSliceFile),
 		seen:       make(map[sliceKey]bool),
 	}
 }
 
+func (s *sliceSession) resolveFile(candidate string) (string, string, fileStatus) {
+	if entry, ok := s.resolved[candidate]; ok {
+		return entry.rel, entry.abs, entry.st
+	}
+	rel, abs, st := resolveRootFile(s.canonRoot, candidate)
+	s.resolved[candidate] = resolvedRootEntry{rel: rel, abs: abs, st: st}
+	return rel, abs, st
+}
+
 func (s *sliceSession) handleTarget(ctx context.Context, raw string) {
-	spec := parseSliceTarget(s.idx.root, raw)
+	spec := parseSliceTargetWith(raw, s.resolveFile)
 	switch spec.kind {
 	case sliceInvalid:
 		s.unresolved = append(s.unresolved, raw)
@@ -253,7 +278,7 @@ func (s *sliceSession) handleSymbol(ctx context.Context, raw, ref string) {
 }
 
 func (s *sliceSession) sliceResolvedNode(ctx context.Context, raw string, row nodeRow) {
-	rel, abs, st := resolveRootFile(s.idx.root, row.node.File)
+	rel, abs, st := s.resolveFile(row.node.File)
 	if st != fileOK {
 		s.unresolved = append(s.unresolved, raw)
 		return
@@ -394,7 +419,7 @@ func (s *sliceSession) lineSnippet(ctx context.Context, rel string, line int) st
 	if rel == "" || line <= 0 {
 		return ""
 	}
-	cleanRel, abs, st := resolveRootFile(s.idx.root, rel)
+	cleanRel, abs, st := s.resolveFile(rel)
 	if st != fileOK {
 		return ""
 	}
@@ -406,6 +431,12 @@ func (s *sliceSession) lineSnippet(ctx context.Context, rel string, line int) st
 }
 
 func parseSliceTarget(canonRoot, raw string) sliceSpec {
+	return parseSliceTargetWith(raw, func(candidate string) (string, string, fileStatus) {
+		return resolveRootFile(canonRoot, candidate)
+	})
+}
+
+func parseSliceTargetWith(raw string, resolve rootResolver) sliceSpec {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return sliceSpec{kind: sliceInvalid, raw: raw}
@@ -415,13 +446,13 @@ func parseSliceTarget(canonRoot, raw string) sliceSpec {
 	}
 	hasFilePrefix := strings.HasPrefix(s, "file:")
 	s = strings.TrimPrefix(s, "file:")
-	if spec, done := parseHashTarget(canonRoot, raw, s); done {
+	if spec, done := parseHashTarget(raw, s, resolve); done {
 		return spec
 	}
-	if spec, done := parseColonTarget(canonRoot, raw, s); done {
+	if spec, done := parseColonTarget(raw, s, resolve); done {
 		return spec
 	}
-	if rel, abs, st := resolveRootFile(canonRoot, s); st == fileOK {
+	if rel, abs, st := resolve(s); st == fileOK {
 		return sliceSpec{kind: sliceFileOutline, raw: raw, rel: rel, abs: abs}
 	} else if st == fileEscape || hasFilePrefix {
 		return sliceSpec{kind: sliceInvalid, raw: raw}
@@ -429,12 +460,12 @@ func parseSliceTarget(canonRoot, raw string) sliceSpec {
 	return sliceSpec{kind: sliceSymbol, raw: raw, symbol: s}
 }
 
-func parseHashTarget(canonRoot, raw, s string) (sliceSpec, bool) {
+func parseHashTarget(raw, s string, resolve rootResolver) (sliceSpec, bool) {
 	base, anchor, hasHash := strings.Cut(s, "#")
 	if !hasHash {
 		return sliceSpec{}, false
 	}
-	rel, abs, st := resolveRootFile(canonRoot, base)
+	rel, abs, st := resolve(base)
 	if st != fileOK {
 		return sliceSpec{kind: sliceInvalid, raw: raw}, true
 	}
@@ -447,12 +478,12 @@ func parseHashTarget(canonRoot, raw, s string) (sliceSpec, bool) {
 	return sliceSpec{kind: sliceFileSymbol, raw: raw, rel: rel, abs: abs, symbol: anchor}, true
 }
 
-func parseColonTarget(canonRoot, raw, s string) (sliceSpec, bool) {
+func parseColonTarget(raw, s string, resolve rootResolver) (sliceSpec, bool) {
 	base, start, end, ok := splitColonLineRange(s)
 	if !ok {
 		return sliceSpec{}, false
 	}
-	rel, abs, st := resolveRootFile(canonRoot, base)
+	rel, abs, st := resolve(base)
 	if st == fileEscape {
 		return sliceSpec{kind: sliceInvalid, raw: raw}, true
 	}
@@ -542,12 +573,20 @@ func splitFileLines(src []byte) []string {
 	if len(src) == 0 {
 		return nil
 	}
-	lines := strings.Split(string(src), "\n")
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	for i, l := range lines {
-		lines[i] = strings.TrimSuffix(l, "\r")
+	text := string(src)
+	lines := make([]string, 0, bytes.Count(src, []byte{'\n'})+1)
+	for len(text) > 0 {
+		idx := strings.IndexByte(text, '\n')
+		if idx < 0 {
+			lines = append(lines, strings.TrimSuffix(text, "\r"))
+			break
+		}
+		line := text[:idx]
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
+		lines = append(lines, line)
+		text = text[idx+1:]
 	}
 	return lines
 }
@@ -657,12 +696,23 @@ func formatLineBlock(lines []string, start, end int) string {
 }
 
 func formatLineBlockWidth(lines []string, start, end, width int) string {
+	if start > end {
+		return ""
+	}
 	var b strings.Builder
+	b.Grow((end - start + 1) * (width + 40))
+	var numBuf [20]byte
 	for ln := start; ln <= end; ln++ {
 		if ln > start {
 			b.WriteByte('\n')
 		}
-		fmt.Fprintf(&b, "%*d | %s", width, ln, lines[ln-1])
+		digits := strconv.AppendInt(numBuf[:0], int64(ln), 10)
+		for pad := width - len(digits); pad > 0; pad-- {
+			b.WriteByte(' ')
+		}
+		b.Write(digits)
+		b.WriteString(" | ")
+		b.WriteString(lines[ln-1])
 	}
 	return b.String()
 }
@@ -723,7 +773,7 @@ func (s *sliceSession) handleGrep(ctx context.Context, res *graph.Result) error 
 func (s *sliceSession) resolveGrepScopes() []string {
 	var scopes []string
 	for _, raw := range s.q.Targets {
-		rel, ok := resolveSearchScope(s.idx.root, raw)
+		rel, ok := resolveSearchScope(s.canonRoot, raw)
 		if !ok {
 			s.unresolved = append(s.unresolved, raw)
 			continue
@@ -734,7 +784,7 @@ func (s *sliceSession) resolveGrepScopes() []string {
 }
 
 func (s *sliceSession) addGrepHit(ctx context.Context, hit grepHit, sliceCap int, res *graph.Result) {
-	rel, abs, st := resolveRootFile(s.idx.root, hit.rel)
+	rel, abs, st := s.resolveFile(hit.rel)
 	if st != fileOK {
 		return
 	}

@@ -135,8 +135,8 @@ func (h *handler) record(in event.HookInput, window string, ids []instruction.Se
 }
 
 // preToolScope filters PreToolUse calls against manifest triggers and seen paths before opening SQLite.
-func (h *handler) preToolScope(in event.HookInput, req *instruction.Request) (string, []string, bool) {
-	paths, triggers, err := instruction.ScopeRequest(h.resolveManifest(in.CWD), strings.TrimSpace(in.CWD), *req)
+func (h *handler) preToolScope(in event.HookInput, manifest instruction.Manifest, req *instruction.Request) (string, []string, bool) {
+	paths, triggers, err := instruction.ScopeRequest(manifest, strings.TrimSpace(in.CWD), *req)
 	if err == nil && len(paths) == 0 && len(triggers) == 0 {
 		return "", nil, false
 	}
@@ -174,11 +174,12 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if !ok {
 		return allow, nil
 	}
-	window, unseenPaths, ok := h.resolveWindow(in, &req)
+	manifest := h.resolveManifest(in.CWD)
+	window, unseenPaths, ok := h.resolveWindow(in, manifest, &req)
 	if !ok {
 		return allow, nil
 	}
-	idx, err := h.openIndex(ctx, in.CWD)
+	idx, err := h.openIndexWithManifest(ctx, manifest)
 	if idx == nil {
 		return allow, err
 	}
@@ -206,9 +207,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	return h.renderDecision(in, window, unseenPaths, res), nil
 }
 
-func (h *handler) resolveWindow(in event.HookInput, req *instruction.Request) (string, []string, bool) {
+func (h *handler) resolveWindow(in event.HookInput, manifest instruction.Manifest, req *instruction.Request) (string, []string, bool) {
 	if in.Event == event.PreToolUse {
-		return h.preToolScope(in, req)
+		return h.preToolScope(in, manifest, req)
 	}
 	return h.scope(in, req), nil, true
 }
@@ -256,11 +257,15 @@ func filterCitedInPrompt(hits []instruction.Hit, prompt string) []instruction.Hi
 
 // openIndex opens the read-only index; a missing index gives nil and no error.
 func (h *handler) openIndex(ctx context.Context, cwd string) (*instruction.Index, error) {
+	return h.openIndexWithManifest(ctx, h.resolveManifest(cwd))
+}
+
+func (h *handler) openIndexWithManifest(ctx context.Context, manifest instruction.Manifest) (*instruction.Index, error) {
 	dbPath := h.resolveDBPath()
 	if dbPath == "" {
 		return nil, nil
 	}
-	idx, err := instruction.OpenReadOnly(ctx, dbPath, h.resolveManifest(cwd))
+	idx, err := instruction.OpenReadOnly(ctx, dbPath, manifest)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}

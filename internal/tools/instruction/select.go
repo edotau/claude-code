@@ -32,19 +32,28 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 		return result, err
 	}
 	candidates := map[SectionID]Hit{}
+	var decodedPaths map[string][]string
+	if len(paths) > 0 {
+		if _, decoded, err := idx.loadPathCatalog(ctx); err == nil {
+			decodedPaths = decoded
+		}
+	}
 	// PreToolUse drops lexical-only hits and triggers ignore lexical rank, so skip FTS on path/command tool calls.
 	if runLexical(req) {
-		if err := lexical(ctx, idx.db, req, len(paths) > 0, candidates); err != nil {
+		if err := lexical(ctx, idx.db, req, len(paths) > 0, decodedPaths, candidates); err != nil {
 			return result, err
 		}
 	}
 	if len(paths) > 0 || len(triggers) > 0 {
-		if err := scoped(ctx, idx.db, paths, triggers, req.Exclude, candidates); err != nil {
+		if err := idx.scoped(ctx, paths, triggers, req.Exclude, decodedPaths, candidates); err != nil {
 			return result, err
 		}
 	}
 	hits, capped := capPathOnly(idx.rank(req, paths, triggers, candidates))
 	result = pack(hits, budget)
+	for i := range result.Hits {
+		result.Hits[i].Section.Paths = slices.Clone(result.Hits[i].Section.Paths)
+	}
 	result.Capped = capped
 	return result, nil
 }
@@ -68,7 +77,7 @@ func lexicalTerms(req Request) []string {
 	return textx.Keywords(req.Text, maxLexicalTerms)
 }
 
-func lexical(ctx context.Context, db *sql.DB, req Request, needPaths bool, candidates map[SectionID]Hit) error {
+func lexical(ctx context.Context, db *sql.DB, req Request, needPaths bool, decoded map[string][]string, candidates map[SectionID]Hit) error {
 	terms := lexicalTerms(req)
 	if len(terms) == 0 {
 		return nil
@@ -85,14 +94,17 @@ func lexical(ctx context.Context, db *sql.DB, req Request, needPaths bool, candi
 	if err != nil {
 		return err
 	}
-	return collect(rows, candidates, true, needPaths)
+	return collectWithPaths(rows, candidates, true, needPaths, decoded)
 }
 
-func scoped(ctx context.Context, db *sql.DB, paths []string, triggers map[SectionID]int, exclude []SectionID, candidates map[SectionID]Hit) error {
+func (idx *Index) scoped(
+	ctx context.Context, paths []string, triggers map[SectionID]int, exclude []SectionID,
+	decoded map[string][]string, candidates map[SectionID]Hit,
+) error {
 	var clauses []string
 	var args []any
 	if len(paths) > 0 {
-		sources, err := matchedSources(ctx, db, paths)
+		sources, err := idx.matchedSources(ctx, paths)
 		if err != nil {
 			return err
 		}
@@ -127,43 +139,81 @@ func scoped(ctx context.Context, db *sql.DB, paths []string, triggers map[Sectio
 			args = append(args, string(id))
 		}
 	}
-	rows, err := db.QueryContext(ctx, `SELECT `+sectionColumns+`, 0.0 FROM instruction_sections s WHERE `+where, args...)
+	rows, err := idx.db.QueryContext(ctx, `SELECT `+sectionColumns+`, 0.0 FROM instruction_sections s WHERE `+where, args...)
 	if err != nil {
 		return err
 	}
-	return collect(rows, candidates, false, len(paths) > 0)
+	return collectWithPaths(rows, candidates, false, len(paths) > 0, decoded)
 }
 
-// matchedSources filters path-scoped files by glob before loading section bodies on PreToolUse.
-func matchedSources(ctx context.Context, db *sql.DB, paths []string) (out []string, err error) {
-	rows, err := db.QueryContext(ctx, `SELECT DISTINCT source, paths FROM instruction_sections WHERE paths <> '[]'`)
+// loadPathCatalog reads and caches decoded path globs for all path-scoped sources in this index.
+func (idx *Index) loadPathCatalog(ctx context.Context) (sources []sourceGlobs, decoded map[string][]string, err error) {
+	cached, st, ok := lookupDBState(idx.dbPath)
+	if cached != nil && cached.pathsLoaded {
+		return cached.pathSources, cached.decodedJSON, nil
+	}
+	rows, err := idx.db.QueryContext(ctx, `SELECT DISTINCT source, paths FROM instruction_sections WHERE paths <> '[]'`)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
-	seen := map[string]bool{}
+	decoded = map[string][]string{}
 	for rows.Next() {
 		var src, raw string
 		if err := rows.Scan(&src, &raw); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if seen[src] {
+		globs, seenRaw := decoded[raw]
+		if !seenRaw {
+			if err := json.Unmarshal([]byte(raw), &globs); err != nil {
+				return nil, nil, err
+			}
+			decoded[raw] = globs
+		}
+		sources = append(sources, sourceGlobs{source: src, globs: globs})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	if ok {
+		root, realRoot := idx.root, idx.realRoot
+		if cached != nil && cached.root != "" {
+			root, realRoot = cached.root, cached.realRoot
+		}
+		storeDBState(idx.dbPath, &cachedDBState{
+			stamp: st, root: root, realRoot: realRoot,
+			pathsLoaded: true, pathSources: sources, decodedJSON: decoded,
+		})
+	}
+	return sources, decoded, nil
+}
+
+// matchedSources filters path-scoped files by glob before loading section bodies on PreToolUse.
+func (idx *Index) matchedSources(ctx context.Context, paths []string) ([]string, error) {
+	catalog, _, err := idx.loadPathCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, entry := range catalog {
+		if seen[entry.source] {
 			continue
 		}
-		var globs []string
-		if err := json.Unmarshal([]byte(raw), &globs); err != nil {
-			return nil, err
-		}
-		if slices.ContainsFunc(paths, func(p string) bool { return anyGlob(globs, p) }) {
-			seen[src] = true
-			out = append(out, src)
+		if slices.ContainsFunc(paths, func(p string) bool { return anyGlob(entry.globs, p) }) {
+			seen[entry.source] = true
+			out = append(out, entry.source)
 		}
 	}
 	slices.Sort(out)
-	return out, rows.Err()
+	return out, nil
 }
 
-func collect(rows *sql.Rows, candidates map[SectionID]Hit, lexical, needPaths bool) (err error) {
+func collect(rows *sql.Rows, candidates map[SectionID]Hit, lexical, needPaths bool) error {
+	return collectWithPaths(rows, candidates, lexical, needPaths, nil)
+}
+
+func collectWithPaths(rows *sql.Rows, candidates map[SectionID]Hit, lexical, needPaths bool, decoded map[string][]string) (err error) {
 	defer func() { err = errors.Join(err, rows.Close()) }()
 	for rows.Next() {
 		var hit Hit
@@ -173,7 +223,9 @@ func collect(rows *sql.Rows, candidates map[SectionID]Hit, lexical, needPaths bo
 			return err
 		}
 		if needPaths && paths != "" && paths != "[]" {
-			if err := json.Unmarshal([]byte(paths), &s.Paths); err != nil {
+			if globs, ok := decoded[paths]; ok {
+				s.Paths = globs
+			} else if err := json.Unmarshal([]byte(paths), &s.Paths); err != nil {
 				return err
 			}
 		}
@@ -192,11 +244,21 @@ func (idx *Index) rank(req Request, paths []string, triggers map[SectionID]int, 
 	for _, id := range req.Exclude {
 		excluded[id] = true
 	}
+	harnessChecked, harnessOK := false, true
 	var hits []Hit
 	for _, hit := range candidates {
 		s, keep := idx.policy(hit.Section)
-		if !keep || excluded[s.ID] || !idx.inScope(s, req.Workdir) {
+		if !keep || excluded[s.ID] {
 			continue
+		}
+		if s.Scope == "harness" && req.Workdir != "" {
+			if !harnessChecked {
+				harnessOK = idx.workdirInHarness(req.Workdir)
+				harnessChecked = true
+			}
+			if !harnessOK {
+				continue
+			}
 		}
 		hit.Section = s
 		hit = scoreHit(hit, paths, triggers[s.ID])

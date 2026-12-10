@@ -48,11 +48,19 @@ func (s *Store) Apply(ctx context.Context, b memo.Batch, maxIndexRows int) (memo
 	if err != nil {
 		return b, err
 	}
-	if _, err := s.writeIndexHeld(ctx, maxIndexRows); err != nil {
-		return b, err
+	changed := stats.Changed + stats.Moved + stats.Removed
+	needIndex := fullReindex || changed > 0
+	if !needIndex {
+		_, statErr := os.Stat(filepath.Join(s.dir, IndexFile))
+		needIndex = statErr != nil
+	}
+	if needIndex {
+		if _, err := s.writeIndexHeld(ctx, maxIndexRows); err != nil {
+			return b, err
+		}
 	}
 	b.Status, b.Outcome = status.JobPassed, status.OutcomeUnchanged
-	if stats.Changed+stats.Moved+stats.Removed > 0 {
+	if changed > 0 {
 		b.Outcome = status.OutcomeChanged
 	}
 	return b, nil

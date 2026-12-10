@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -82,6 +83,76 @@ type ddlCacheEntry struct {
 
 var targetDDLCache sync.Map // raw DDL string -> *ddlCacheEntry
 
+type matchCacheKey struct {
+	dbPath     string
+	dbModNS    int64
+	dbSize     int64
+	userVer    int
+	schemaVer  int
+	targetHash string
+}
+
+type cachedMigrationIndex struct {
+	modNS int64
+	size  int64
+	idx   MigrationIndex
+}
+
+var (
+	matchCacheMu sync.RWMutex
+	matchCache   = map[matchCacheKey]struct{}{}
+
+	migIndexCacheMu sync.RWMutex
+	migIndexCache   = map[string]cachedMigrationIndex{}
+)
+
+func schemaVersion(ctx context.Context, db *sql.DB) (int, error) {
+	var ver int
+	if err := db.QueryRowContext(ctx, "PRAGMA schema_version").Scan(&ver); err != nil {
+		return 0, err
+	}
+	return ver, nil
+}
+
+func lookupMatchCache(dbPath string, userVer, schemaVer int, targetHash string) (matchCacheKey, bool, bool) {
+	clean := filepath.Clean(dbPath)
+	info, err := os.Stat(clean)
+	if err != nil {
+		return matchCacheKey{}, false, false
+	}
+	key := matchCacheKey{
+		dbPath: clean, dbModNS: info.ModTime().UnixNano(), dbSize: info.Size(),
+		userVer: userVer, schemaVer: schemaVer, targetHash: targetHash,
+	}
+	matchCacheMu.RLock()
+	_, ok := matchCache[key]
+	matchCacheMu.RUnlock()
+	return key, true, ok
+}
+
+func storeMatchCache(key matchCacheKey) {
+	matchCacheMu.Lock()
+	if len(matchCache) >= 256 {
+		clear(matchCache)
+	}
+	matchCache[key] = struct{}{}
+	matchCacheMu.Unlock()
+}
+
+func invalidateMatchCache(dbPath string) {
+	if dbPath == "" {
+		return
+	}
+	clean := filepath.Clean(dbPath)
+	matchCacheMu.Lock()
+	for k := range matchCache {
+		if k.dbPath == clean {
+			delete(matchCache, k)
+		}
+	}
+	matchCacheMu.Unlock()
+}
+
 func cachedDDL(ddl string) *ddlCacheEntry {
 	if v, ok := targetDDLCache.Load(ddl); ok {
 		return v.(*ddlCacheEntry)
@@ -112,10 +183,27 @@ func Matches(ctx context.Context, db *sql.DB, s Schema) bool {
 		return false
 	}
 	if ver == SchemaStamp(s.DDL) {
-		if storeDir := resolveStoreMigrationsDir(s); storeDir != "" && fastPathSynced(ctx, db, storeDir, SchemaHash(s.DDL)) {
-			return true
+		targetHash := SchemaHash(s.DDL)
+		var key matchCacheKey
+		var canCache bool
+		if s.DBPath != "" {
+			if sv, err := schemaVersion(ctx, db); err == nil {
+				var hit bool
+				if key, canCache, hit = lookupMatchCache(s.DBPath, ver, sv, targetHash); hit {
+					return true
+				}
+			}
 		}
-		return catalogMatches(ctx, db, s.DDL)
+		matched := false
+		if storeDir := resolveStoreMigrationsDir(s); storeDir != "" && fastPathSynced(ctx, db, storeDir, targetHash) {
+			matched = true
+		} else {
+			matched = catalogMatches(ctx, db, s.DDL)
+		}
+		if matched && canCache {
+			storeMatchCache(key)
+		}
+		return matched
 	}
 	if ver <= 0 || ver >= legacyVersionCap {
 		return false
@@ -149,6 +237,8 @@ func Reconcile(ctx context.Context, db *sql.DB, s Schema) error {
 	targetHash := SchemaHash(s.DDL)
 	targetStamp := SchemaStamp(s.DDL)
 	storeDir := resolveStoreMigrationsDir(s)
+	invalidateMatchCache(s.DBPath)
+	defer invalidateMatchCache(s.DBPath)
 
 	for range 2 {
 		ver, err := UserVersion(ctx, db)
@@ -434,7 +524,24 @@ func loadMigrationIndex(storeDir, store string) MigrationIndex {
 	if storeDir == "" {
 		return idx
 	}
-	raw, err := os.ReadFile(filepath.Join(storeDir, "index.json"))
+	path := filepath.Join(storeDir, "index.json")
+	info, err := os.Stat(path)
+	if err != nil {
+		return idx
+	}
+	modNS, size := info.ModTime().UnixNano(), info.Size()
+	migIndexCacheMu.RLock()
+	cached, ok := migIndexCache[path]
+	migIndexCacheMu.RUnlock()
+	if ok && cached.modNS == modNS && cached.size == size {
+		out := cached.idx
+		out.Entries = slices.Clone(out.Entries)
+		if out.Store == "" {
+			out.Store = store
+		}
+		return out
+	}
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return idx
 	}
@@ -445,6 +552,14 @@ func loadMigrationIndex(storeDir, store string) MigrationIndex {
 	if idx.Store == "" {
 		idx.Store = store
 	}
+	migIndexCacheMu.Lock()
+	if len(migIndexCache) >= 128 {
+		clear(migIndexCache)
+	}
+	stored := idx
+	stored.Entries = slices.Clone(idx.Entries)
+	migIndexCache[path] = cachedMigrationIndex{modNS: modNS, size: size, idx: stored}
+	migIndexCacheMu.Unlock()
 	return idx
 }
 
@@ -493,7 +608,14 @@ func recordMigration(
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(storeDir, "index.json"), append(raw, '\n'))
+	indexPath := filepath.Join(storeDir, "index.json")
+	if err := writeFileAtomic(indexPath, append(raw, '\n')); err != nil {
+		return err
+	}
+	migIndexCacheMu.Lock()
+	delete(migIndexCache, indexPath)
+	migIndexCacheMu.Unlock()
+	return nil
 }
 
 func backupLabel(ctx context.Context, dbPath, label string) error {

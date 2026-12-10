@@ -12,7 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
-func openBenchGuideHandler(b *testing.B) (event.HookHandler, string) {
+func openBenchGuideDir(b *testing.B, writeManifest bool) (string, string, instruction.Manifest) {
 	b.Helper()
 	tmp := b.TempDir()
 	rulesDir := filepath.Join(tmp, "rules")
@@ -28,8 +28,19 @@ func openBenchGuideHandler(b *testing.B) (event.HookHandler, string) {
 			b.Fatal(err)
 		}
 	}
-	ctx := context.Background()
 	m := instruction.DefaultManifest()
+	if writeManifest {
+		manifestPath := filepath.Join(rulesDir, "manifest.json")
+		if err := os.WriteFile(manifestPath, []byte(`{"schema":2,"enabled":true}`), 0o600); err != nil {
+			b.Fatal(err)
+		}
+		loaded, err := instruction.LoadManifest(manifestPath)
+		if err != nil {
+			b.Fatal(err)
+		}
+		m = loaded
+	}
+	ctx := context.Background()
 	dbPath := filepath.Join(tmp, "instruction", "guidance.db")
 	idx, err := instruction.Open(ctx, tmp, dbPath, m)
 	if err != nil {
@@ -40,6 +51,12 @@ func openBenchGuideHandler(b *testing.B) (event.HookHandler, string) {
 		b.Fatal(err)
 	}
 	_ = idx.Close()
+	return tmp, dbPath, m
+}
+
+func openBenchGuideHandler(b *testing.B) (event.HookHandler, string) {
+	b.Helper()
+	tmp, dbPath, m := openBenchGuideDir(b, false)
 	return guide.New(guide.Options{StateDir: tmp, ConfigDir: tmp, DBPath: dbPath, Manifest: &m, MaxBytes: 3000}), tmp
 }
 
@@ -123,6 +140,27 @@ func BenchmarkGuideRepoPromptUnseen(b *testing.B) {
 func BenchmarkGuideHandlePromptAck(b *testing.B) {
 	h, root := openBenchGuideHandler(b)
 	in := event.HookInput{Event: event.UserPromptSubmit, SessionID: "bench-ack", CWD: root, Prompt: "ok thanks looks good"}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := h.Handle(b.Context(), in); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkGuideHandlePreToolDiskManifest(b *testing.B) {
+	tmp, dbPath, _ := openBenchGuideDir(b, true)
+	h := guide.New(guide.Options{StateDir: tmp, ConfigDir: tmp, DBPath: dbPath, MaxBytes: 3000})
+	in := event.HookInput{
+		Event:     event.PreToolUse,
+		SessionID: "bench-disk-manifest",
+		CWD:       tmp,
+		ToolName:  "Read",
+		ToolInput: map[string]any{"file_path": filepath.Join(tmp, "internal/bank/graph.go")},
+	}
+	if _, err := h.Handle(b.Context(), in); err != nil {
+		b.Fatal(err)
+	}
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := h.Handle(b.Context(), in); err != nil {

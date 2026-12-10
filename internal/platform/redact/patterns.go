@@ -1,9 +1,11 @@
 package redact
 
 import (
+	"bytes"
 	"regexp"
 	"sort"
 	"strings"
+	"unsafe"
 )
 
 const replacement = "[REDACTED]"
@@ -75,7 +77,15 @@ func (s *Scrubber) Scrub(in string) (string, int) {
 }
 
 func (s *Scrubber) Bytes(in []byte) []byte {
-	return []byte(s.String(string(in)))
+	if len(in) == 0 {
+		return bytes.Clone(in)
+	}
+	view := unsafe.String(unsafe.SliceData(in), len(in))
+	spans := s.spans(view, false)
+	if len(spans) == 0 {
+		return bytes.Clone(in)
+	}
+	return replaceSpansBytes(in, spans)
 }
 
 // Overlapping matches count once, exactly as they do in the rendered output.
@@ -105,10 +115,43 @@ func (s *Scrubber) spans(in string, includeOpenPEM bool) []matchSpan {
 }
 
 func hasAnyTokenPrefix(in string) bool {
-	for _, prefix := range tokenPrefixes {
-		if strings.Contains(in, prefix) {
+	if hasCCPrefix(in) || hasGHPrefix(in) {
+		return true
+	}
+	return strings.Contains(in, "sk-ant-") || strings.Contains(in, "dapi") || strings.Contains(in, "github_pat_")
+}
+
+func hasCCPrefix(in string) bool {
+	for off := 0; off+3 < len(in); {
+		i := strings.Index(in[off:], "cc")
+		if i < 0 {
+			return false
+		}
+		pos := off + i
+		if pos+3 < len(in) && in[pos+3] == '_' {
+			switch in[pos+2] {
+			case 't', 'k', 'p', 'd':
+				return true
+			}
+		}
+		// Advance by one byte so overlapping runs like "ccct_" still match "cct_".
+		off = pos + 1
+	}
+	return false
+}
+
+func hasGHPrefix(in string) bool {
+	for off := 0; off+3 < len(in); {
+		i := strings.Index(in[off:], "gh")
+		if i < 0 {
+			return false
+		}
+		pos := off + i
+		if pos+3 < len(in) && in[pos+3] == '_' && (in[pos+2] == 'p' || in[pos+2] == 'o') {
 			return true
 		}
+		// Advance by one byte so overlapping runs like "ccct_" still match "cct_".
+		off = pos + 1
 	}
 	return false
 }
@@ -167,11 +210,20 @@ func mergeSpans(spans []matchSpan) []matchSpan {
 	return merged
 }
 
+func replacedLength(inLen int, spans []matchSpan) int {
+	outLen := inLen
+	for _, span := range spans {
+		outLen += len(replacement) - (span.end - span.start)
+	}
+	return max(outLen, 0)
+}
+
 func replaceSpans(in string, spans []matchSpan) string {
 	if len(spans) == 0 {
 		return in
 	}
 	var out strings.Builder
+	out.Grow(replacedLength(len(in), spans))
 	end := 0
 	for _, span := range spans {
 		out.WriteString(in[end:span.start])
@@ -180,4 +232,15 @@ func replaceSpans(in string, spans []matchSpan) string {
 	}
 	out.WriteString(in[end:])
 	return out.String()
+}
+
+func replaceSpansBytes(in []byte, spans []matchSpan) []byte {
+	out := make([]byte, 0, replacedLength(len(in), spans))
+	end := 0
+	for _, span := range spans {
+		out = append(out, in[end:span.start]...)
+		out = append(out, replacement...)
+		end = span.end
+	}
+	return append(out, in[end:]...)
 }

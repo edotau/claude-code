@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 )
@@ -17,9 +18,32 @@ func DefaultManifest() Manifest {
 	}}
 }
 
+type cachedManifest struct {
+	modNS    int64
+	size     int64
+	manifest Manifest
+}
+
+var (
+	manifestCacheMu sync.RWMutex
+	manifestCache   = map[string]cachedManifest{}
+)
+
 // Explicit loading keeps legacy manifests and filesystem reads off the prompt path.
 func LoadManifest(filename string) (Manifest, error) {
-	raw, err := os.ReadFile(filename)
+	clean := filepath.Clean(filename)
+	info, err := os.Stat(clean)
+	if err != nil {
+		return Manifest{}, err
+	}
+	modNS, size := info.ModTime().UnixNano(), info.Size()
+	manifestCacheMu.RLock()
+	cached, ok := manifestCache[clean]
+	manifestCacheMu.RUnlock()
+	if ok && cached.modNS == modNS && cached.size == size {
+		return cloneManifest(cached.manifest), nil
+	}
+	raw, err := os.ReadFile(clean)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -28,7 +52,16 @@ func LoadManifest(filename string) (Manifest, error) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return Manifest{}, fmt.Errorf("instruction manifest: %w", err)
 	}
-	return m, validateManifest(m)
+	if err := validateManifest(m); err != nil {
+		return m, err
+	}
+	manifestCacheMu.Lock()
+	if len(manifestCache) >= 64 {
+		clear(manifestCache)
+	}
+	manifestCache[clean] = cachedManifest{modNS: modNS, size: size, manifest: cloneManifest(m)}
+	manifestCacheMu.Unlock()
+	return m, nil
 }
 
 func validateManifest(m Manifest) error {

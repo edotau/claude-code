@@ -57,6 +57,7 @@ func (idx *Index) Build(ctx context.Context) (BuildStats, error) {
 		return tx.QueryRowContext(ctx, `SELECT count(*) FROM instruction_sections`).Scan(&stats.Sections)
 	})
 	stats.Elapsed = time.Since(start)
+	invalidateDBState(idx.dbPath)
 	return stats, err
 }
 
