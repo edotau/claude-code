@@ -60,6 +60,11 @@ func VaultPath() string {
 	return filepath.Join(StateDir(), "vault-v1.db")
 }
 
+// CABundle is the machine's CA bundle (system roots plus corporate CAs); it lives in state, never in the repo.
+func CABundle() string {
+	return filepath.Join(StateDir(), "certs", "corp-ca-bundle.pem")
+}
+
 func CacheDir() string {
 	return filepath.Join(StateDir(), "cache")
 }
