@@ -28,16 +28,19 @@ type proxyPlanStamp struct {
 	loginState fileStamp
 	training   fileStamp
 	slots      fileStamp
+	gwSlots    fileStamp
 }
 
 type proxyPlanKey struct {
 	agent             route.AgentID
 	model             string
 	profile           string
+	targetProfile     string
 	firstClaimProfile string
 	session           string
 	multiProfile      bool
 	interactive       bool
+	noDispatch        bool
 }
 
 type proxyPlanCache struct {
@@ -66,11 +69,14 @@ func currentProxyPlanStamp(stateDir, vaultPath string) proxyPlanStamp {
 		quota:      statFileStamp(filepath.Join(provDir, "quota.json")),
 		loginState: statFileStamp(filepath.Join(provDir, "login-state.json")),
 		training:   statFileStamp(filepath.Join(provDir, "training.json")),
-		slots:      statFileStamp(filepath.Join(provDir, "slots.json")),
+		slots:      statFileStamp(filepath.Join(provDir, "pool.json")),
+		gwSlots:    statFileStamp(filepath.Join(provDir, "gateway", "pool.json")),
 	}
 }
 
-func buildProxyPlanKey(agent route.AgentID, rf ResolveFlags, in daemon.PlanInput, multiProfile bool) proxyPlanKey {
+func buildProxyPlanKey(
+	agent route.AgentID, rf ResolveFlags, in daemon.PlanInput, multiProfile bool, gwEnv route.ProfileID,
+) proxyPlanKey {
 	interactive := in.Claims.Dispatch == ""
 	session := rf.Session
 	if interactive && rf.Profile == "" {
@@ -84,10 +90,12 @@ func buildProxyPlanKey(agent route.AgentID, rf ResolveFlags, in daemon.PlanInput
 		agent:             agent,
 		model:             rf.Model,
 		profile:           rf.Profile,
+		targetProfile:     string(gwEnv),
 		firstClaimProfile: firstClaim,
 		session:           session,
 		multiProfile:      multiProfile,
 		interactive:       interactive,
+		noDispatch:        in.Dispatch == "",
 	}
 }
 

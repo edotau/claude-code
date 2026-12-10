@@ -11,8 +11,9 @@ import (
 
 // Endpoint is the one upstream base URL definition: host fills the template, then the wire_paths suffix is added.
 func Endpoint(r route.Resolved, provider ProviderSpec, profile ProfileSpec) (string, error) {
-	eff := provider.EffectiveEndpoint(profile)
-	template, host := baseTemplate(r, provider, profile, eff)
+	hopEp := r.EndpointInfo()
+	eff := provider.EffectiveEndpoint(profile).Merge(hopEp)
+	template, host := baseTemplate(r, provider, profile, eff, hopEp)
 	if strings.Contains(template, "{host}") && host == "" {
 		return "", fmt.Errorf("no workspace host for %s", r.Login)
 	}
@@ -27,13 +28,18 @@ func Endpoint(r route.Resolved, provider ProviderSpec, profile ProfileSpec) (str
 	return base, nil
 }
 
-// baseTemplate: hop endpoint, else a profile base with a path, else the provider template.
-func baseTemplate(r route.Resolved, provider ProviderSpec, profile ProfileSpec, eff route.EndpointSpec) (template, host string) {
+// baseTemplate: hop endpoint, else hop EndpointSpec base, else a profile base with a path, else the provider template.
+func baseTemplate(
+	r route.Resolved, provider ProviderSpec, profile ProfileSpec, eff, hopEp route.EndpointSpec,
+) (template, host string) {
 	provBase := cmp.Or(provider.Endpoint.BaseURL, provider.BaseURL)
 	profBase := cmp.Or(profile.Endpoint.BaseURL, profile.BaseURL)
-	host = stripScheme(cmp.Or(profile.Endpoint.Host, profile.WorkspaceHost, eff.Host))
+	host = stripScheme(cmp.Or(hopEp.Host, profile.Endpoint.Host, profile.WorkspaceHost, eff.Host))
 	if r.Endpoint != "" {
 		return r.Endpoint, host
+	}
+	if hopEp.BaseURL != "" {
+		return hopEp.BaseURL, host
 	}
 	// A bare-host profile base fills a {host} template (an imported workspace); otherwise it is the endpoint.
 	if profBase != "" && (!bareHost(profBase) || !strings.Contains(provBase, "{host}")) {

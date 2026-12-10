@@ -251,6 +251,9 @@
                     "type": "string"
                   }
                 },
+                "surface": {
+                  "type": "string"
+                },
                 "endpoint": {
                   "type": "object",
                   "properties": {
@@ -329,11 +332,38 @@
                   },
                   "additionalProperties": false
                 },
+                "model_naming": {
+                  "type": "object",
+                  "properties": {
+                    "served_template": {
+                      "type": "string"
+                    },
+                    "version_separator": {
+                      "type": "string"
+                    },
+                    "model_wires": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                },
                 "billing": {
                   "type": "string"
                 },
                 "disabled": {
                   "type": "boolean"
+                },
+                "models": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "agents": {
                   "type": "object",

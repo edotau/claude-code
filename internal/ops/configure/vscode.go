@@ -49,7 +49,7 @@ func VSCodeModels(
 			Profile: prof,
 			Host:    ch.Host,
 			Base:    "http://" + proxyAddr + "/p/" + prof,
-			Models:  BuildVSCodeProfileModels(ch.Models, cat, logins[ch.Login], now),
+			Models:  buildVSCodeModelsForSurface(ch.Surface, ch.Models, cat, logins[ch.Login], now),
 		})
 	}
 	return out
@@ -59,22 +59,33 @@ func VSCodeModels(
 func BuildVSCodeProfileModels(
 	served []reach.ServedModel, cat *models.Catalog, st reach.LoginState, now time.Time,
 ) []vscodeModelRecord {
+	return buildVSCodeModelsForSurface(route.SurfaceServing, served, cat, st, now)
+}
+
+func buildVSCodeModelsForSurface(
+	surface route.Surface, served []reach.ServedModel, cat *models.Catalog, st reach.LoginState, now time.Time,
+) []vscodeModelRecord {
 	var rows []vscodeModelRecord
 	for _, m := range served {
 		if !m.Ready || !m.Chat() { // a non-chat endpoint cannot answer a picker request
 			continue
 		}
-		wirePath := vscodeWirePath(m.Wire)
+		clientWire := m.Wire
+		if surface == route.SurfaceGateway && clientWire == route.WireGemini {
+			// VS Code speaks anthropic/openai/responses to the loopback proxy, which translates onto gemini/v1beta.
+			clientWire = route.WireAnthropic
+		}
+		wirePath := vscodeWirePath(clientWire)
 		if wirePath == "" {
 			continue
 		}
 		id := string(m.ID)
-		plain := strings.TrimPrefix(id, "databricks-")
+		plain := strings.TrimPrefix(strings.TrimPrefix(id, "databricks-"), "system.ai.")
 		if inventory.IsModelDeprecated(st, route.ModelID(plain), now) {
 			continue
 		}
 		rec := vscodeModelRecord{
-			ModelID: id, Name: id, Wire: string(m.Wire), Path: wirePath, ToolCalling: true,
+			ModelID: id, Name: id, Wire: string(clientWire), Path: wirePath, ToolCalling: true,
 			Vision: isVisionFamily(m.Family),
 		}
 		if cat != nil {
@@ -116,18 +127,25 @@ func VSCodeTabChecks(checks []dbx.ProfileCheck, cat *models.Catalog) []dbx.Profi
 	out := make([]dbx.ProfileCheck, 0, len(checks))
 	at := map[string]int{}
 	for _, ch := range checks {
-		if len(BuildVSCodeProfileModels(ch.Models, cat, reach.LoginState{}, time.Time{})) == 0 {
+		if len(buildVSCodeModelsForSurface(ch.Surface, ch.Models, cat, reach.LoginState{}, time.Time{})) == 0 {
 			continue
 		}
-		host := strings.TrimRight(strings.ToLower(ch.Host), "/")
-		i, seen := at[host]
+		key := vscodeTabKey(ch)
+		i, seen := at[key]
 		switch {
-		case !seen || host == "":
-			at[host] = len(out)
+		case !seen || key == "":
+			at[key] = len(out)
 			out = append(out, ch)
 		case string(out[i].Account.Auth.Kind) == "m2m" && string(ch.Account.Auth.Kind) != "m2m":
 			out[i] = ch
 		}
 	}
 	return out
+}
+
+func vscodeTabKey(ch dbx.ProfileCheck) string {
+	if ch.Surface != "" && ch.Surface != route.SurfaceServing {
+		return string(ch.Surface) + ":" + string(ch.Profile)
+	}
+	return strings.TrimRight(strings.ToLower(ch.Host), "/")
 }

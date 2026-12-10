@@ -1,10 +1,6 @@
 package plan
 
-import (
-	"fmt"
-	"os"
-	"path/filepath"
-)
+import "os"
 
 // Outstanding is one active plan that still has open tasks; Next is its first open task line.
 type Outstanding struct {
@@ -18,38 +14,24 @@ type Outstanding struct {
 
 // Backlog lists the top-level plans in plansDir with an open checkbox, in name order, which is date order.
 func Backlog(plansDir string) ([]Outstanding, error) {
-	entries, err := os.ReadDir(plansDir)
+	files, err := planFiles(plansDir)
 	if err != nil {
-		return nil, fmt.Errorf("read plans dir: %w", err)
+		return nil, err
 	}
 	var out []Outstanding
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || name == "README.md" || filepath.Ext(name) != ".md" {
-			continue
-		}
-		path := filepath.Join(plansDir, name)
+	for _, path := range files {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return out, err
 		}
 		row := Outstanding{Path: path}
-		eachCheckbox(string(raw), func(ticked bool, line string) {
-			if ticked {
-				row.Done++
-				return
-			}
-			row.Open++
-			if row.Next == "" {
-				row.Next = line
-			}
-		})
-		if row.Open > 0 {
-			if _, err := Parse(path, raw); err != nil {
-				row.Problem = err.Error()
-			}
-			out = append(out, row)
+		if row.Open, row.Done, row.Next = tally(string(raw)); row.Open == 0 {
+			continue
 		}
+		if _, err := Parse(path, raw); err != nil {
+			row.Problem = err.Error()
+		}
+		out = append(out, row)
 	}
 	return out, nil
 }

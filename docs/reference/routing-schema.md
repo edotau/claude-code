@@ -64,8 +64,10 @@ Noodle separates **what a stage does** (skill + worktree) from **which model row
 
 - **Baseline default plus stage override:** a workflow declares a default route (`doc.Front.Route`, mirroring Noodle's
   `[routing.defaults]`), and individual stages (`skilldoc.Stage.Route`, mirroring `orders[].stages[]`) override only
-  the fields that differ (`agent`, `provider`, `profile`, `model`, `runner`, `tier`). Mechanical stages use `fast`,
-  implementation uses `standard`, and cross-family review or design uses `deep` or `frontier`.
+  the fields that differ (`agent`, `provider`, `profile`, `model`, `runner`, `tier`, `effort`). Tier entries
+  (`table.TierEntry`) also carry optional `profile` and `effort` alongside `agent`, `provider`, `model`, and `runner`.
+  Mechanical stages use `fast` (`low`), implementation uses `standard` (`medium`), and cross-family review or design
+  uses `deep` or `frontier` (`high`).
 - **Sequential within an order, concurrent across orders:** inside one order, stages run in sequence over the same
   linked git worktree (`internal/dispatch/lane`); a failed gate stops downstream stages. Across independent orders or
   `graph split` slices, `order.BoundedExecutor` runs up to `max_concurrency` lanes in parallel and lands them through

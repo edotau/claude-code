@@ -50,6 +50,8 @@ type PoolRequest struct {
 	Session string `json:"session,omitempty"`
 	// Depth is the dispatch's depth; with Dispatch it is the environment the turn's child processes get.
 	Depth int `json:"depth,omitempty"`
+	// TargetProfile names a rotated workspace profile (e.g. qa/prod/dev) when dialing a shared gateway endpoint.
+	TargetProfile string `json:"target_profile,omitempty"`
 }
 
 func (r PoolRequest) logValue() logx.Dispatch {

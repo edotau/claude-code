@@ -205,6 +205,7 @@ func modelKey(model string) string {
 		model = plain
 	}
 	model = strings.TrimPrefix(model, "databricks-")
+	model = strings.TrimPrefix(model, "system.ai.")
 	model = strings.NewReplacer(".", "-", "_", "-").Replace(model)
 	model = strings.TrimSuffix(model, "-latest")
 	if canonical, ok := aliases[model]; ok {

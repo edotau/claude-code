@@ -16,12 +16,13 @@ visible.
 
 ## Usage
 
-"Agents > Usage" shows `claude-code usage --format json` (about 2.5 s per run), refreshed every
-`agentsView.usageRefreshSeconds` (skipping a tick while a run is in flight), plus a refresh button, a status bar
+The Agents view has a Tasks / Usage toggle at the top; the Usage pane shows `claude-code usage --format json`
+(about 2.5 s per run) as flat rows, refreshed every `agentsView.usageRefreshSeconds` (skipping a tick while a run is
+in flight), plus a refresh button, a status bar
 segment, and an editor tab (`Agents View: Open Usage in Editor` / `agentsView.openUsageTab`):
 
 - Status bar segment: shows the first quota row's used/left percentage and live reset countdown, or falls back to
-  billed/shadow spend and total tokens when `quotas` is empty; clicking opens the Usage sidebar or editor tab per
+  billed/shadow spend and total tokens when `quotas` is empty; clicking opens the Usage pane or editor tab per
   `agentsView.usageOpenIn`.
 - Plan quotas: one row per provider window with account, plan, a used-percent bar, credits, a live "resets in"
   countdown and the state badge (ok, warn, exceeded).

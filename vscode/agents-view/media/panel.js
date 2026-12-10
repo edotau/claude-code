@@ -1,15 +1,16 @@
 'use strict';
 (function () {
-  const vscode = acquireVsCodeApi();
+  const shared = window.AgentsShared;
+  const vscode = shared.vscode;
   const root = document.getElementById('root');
-  const saved = vscode.getState() || {};
+  const saved = shared.getState('tasks') || {};
   const state = { open: saved.open || {}, closed: saved.closed || {}, steps: saved.steps || {}, older: !!saved.older };
   let model = { sessions: [] };
   let error = '';
   const details = new Map();
   let first = true;
 
-  const save = () => vscode.setState(state);
+  const save = () => shared.setState('tasks', state);
 
   function el(tag, cls, text, attrs) {
     const n = document.createElement(tag);

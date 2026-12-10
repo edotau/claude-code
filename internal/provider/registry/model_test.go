@@ -237,3 +237,31 @@ func TestDefaultsValidateAgainstSchemas(t *testing.T) {
 		}
 	}
 }
+
+func TestShippedDefaultsGoogleOpenAIProfiles(t *testing.T) {
+	reg, err := Load(assets.ProviderDefaults(), nil)
+	if err != nil {
+		t.Fatalf("Load shipped defaults: %v", err)
+	}
+	if issues := reg.Issues(); len(issues) != 0 {
+		t.Fatalf("shipped defaults have issues: %v", issues)
+	}
+	for _, want := range []struct {
+		prov route.ProviderID
+		prof route.ProfileID
+		auth reach.AuthKind
+	}{
+		{route.ProviderGoogle, "agy", reach.AuthCLI},
+		{route.ProviderGoogle, "gemini-api", reach.AuthKey},
+		{route.ProviderOpenAI, "chatgpt", reach.AuthCLI},
+		{route.ProviderOpenAI, "openai-api", reach.AuthKey},
+	} {
+		spec, prof, ok := reg.Profile(want.prov, want.prof)
+		if !ok {
+			t.Fatalf("missing profile %s/%s", want.prov, want.prof)
+		}
+		if got := spec.EffectiveAuth(prof).Kind; got != string(want.auth) {
+			t.Fatalf("%s/%s effective auth = %q, want %q", want.prov, want.prof, got, want.auth)
+		}
+	}
+}

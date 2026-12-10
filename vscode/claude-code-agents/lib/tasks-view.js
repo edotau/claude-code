@@ -6,9 +6,10 @@ const { getPageNumbers, formatRelativeTime } = require('./tasks-state');
 
 const SKELETON_ROWS = 12;
 const ISSUE_GRID = '72px minmax(240px,1fr) 84px 100px 92px 122px';
-const PR_GRID = '72px minmax(260px,2fr) 132px 128px 132px 92px 158px';
-// Jira: ID (key) · Title · Assignee · Status · Priority · Updated · Actions; the key is wider than a #number.
-const JIRA_GRID = '156px minmax(240px,1fr) 110px 120px 100px 92px 158px';
+// PR and Jira stack two cells per column (LAYOUT) so the row fits a side panel at the title's two-line height.
+const PR_GRID = '72px minmax(236px,1.8fr) 156px 140px 158px';
+// Jira: Key · Title · Status/Priority · Assignee/Updated · Actions; the key is wider than a #number.
+const JIRA_GRID = '156px minmax(216px,0.9fr) 120px 128px 158px';
 // Jenkins: Build # · Job · Result · Stages · Duration · Updated · Actions.
 const BUILD_GRID = '84px minmax(240px,1fr) 104px 180px 84px 92px 128px';
 const SOURCE_LABELS = { github: 'GitHub', bitbucket: 'Bitbucket', jira: 'Jira', jenkins: 'Jenkins' };
@@ -293,15 +294,26 @@ function hydrateAttr(item) {
   return item.source === 'github' && item.type === 'pr' && item.hydrated === false ? ' data-hydrate="1"' : '';
 }
 
+// Column order per grid; a nested pair renders as one stacked column. Kinds without an entry use rowCells order.
+const LAYOUT = {
+  pr: ['id', 'title', ['reviewers', 'checks'], ['merge', 'updated'], 'actions'],
+  jira: ['id', 'title', ['status', 'priority'], ['assignees', 'updated'], 'actions'],
+};
+
+function cellDiv(name, html) {
+  return `<div class="cell${name === 'id' ? ' c-id' : name === 'title' ? ' c-title' : name === 'actions' ? ' c-actions' : ''}" data-cell="${name}">${html}</div>`;
+}
+
 function row(item, model, kind) {
-  const cells = Object.entries(rowCells(item, model, kind)).map(([name, html]) => `<div class="cell${name === 'id' ? ' c-id' : name === 'title' ? ' c-title' : name === 'actions' ? ' c-actions' : ''}" data-cell="${name}">${html}</div>`);
-  return `<div class="row" role="button" tabindex="0" data-id="${esc(item.id)}" data-url="${esc(item.url)}"${hydrateAttr(item)}>${cells.join('')}</div>`;
+  const cells = rowCells(item, model, kind);
+  const cols = (LAYOUT[kind] || Object.keys(cells)).map((col) => (Array.isArray(col) ? `<div class="cell stack">${col.map((n) => cellDiv(n, cells[n])).join('')}</div>` : cellDiv(col, cells[col])));
+  return `<div class="row" role="button" tabindex="0" data-id="${esc(item.id)}" data-url="${esc(item.url)}"${hydrateAttr(item)}>${cols.join('')}</div>`;
 }
 
 const HEADERS = {
-  pr: ['ID', 'Title', 'Reviewers', 'Checks', 'Merge', 'Updated', 'Actions'],
+  pr: ['ID', 'Title', ['Reviewers', 'Checks'], ['Merge', 'Updated'], 'Actions'],
   issue: ['ID', 'Title', 'Assignees', 'Status', 'Updated', 'Actions'],
-  jira: ['Key', 'Title', 'Assignee', 'Status', 'Priority', 'Updated', 'Actions'],
+  jira: ['Key', 'Title', ['Status', 'Priority'], ['Assignee', 'Updated'], 'Actions'],
   build: ['Build', 'Job', 'Result', 'Stages', 'Duration', 'Updated', 'Actions'],
 };
 
@@ -310,14 +322,17 @@ const JIRA_SORT_FIELDS = { Key: 'key', Title: 'title', Assignee: 'assignee', Sta
 function headerRow(kind, model) {
   const cols = HEADERS[kind] || HEADERS.issue;
   const sort = (model && model.jiraSort) || null;
+  const label = (c) => {
+    const field = kind === 'jira' ? JIRA_SORT_FIELDS[c] : null;
+    if (!field) return c;
+    const active = sort && sort.field === field;
+    const arrow = active ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : '';
+    return `<button class="sort-btn${active ? ' active' : ''}" data-sort="${field}"${active ? ` aria-sort="${sort.dir === 'asc' ? 'ascending' : 'descending'}"` : ''} title="Sort by ${esc(c.toLowerCase())}">${c}${arrow}</button>`;
+  };
   return `<div class="row head">${cols
     .map((c, i) => {
-      const cls = `cell${i === 0 ? ' c-id' : i === 1 ? ' c-title' : ''}`;
-      const field = kind === 'jira' ? JIRA_SORT_FIELDS[c] : null;
-      if (!field) return `<div class="${cls}">${c}</div>`;
-      const active = sort && sort.field === field;
-      const arrow = active ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : '';
-      return `<div class="${cls}"><button class="sort-btn${active ? ' active' : ''}" data-sort="${field}"${active ? ` aria-sort="${sort.dir === 'asc' ? 'ascending' : 'descending'}"` : ''} title="Sort by ${esc(c.toLowerCase())}">${c}${arrow}</button></div>`;
+      if (Array.isArray(c)) return `<div class="cell stack">${c.map((s) => `<div class="cell">${label(s)}</div>`).join('')}</div>`;
+      return `<div class="cell${i === 0 ? ' c-id' : i === 1 ? ' c-title' : ''}">${label(c)}</div>`;
     })
     .join('')}</div>`;
 }
@@ -696,9 +711,13 @@ const CSS = `
   .id-pill svg { width: 12px; height: 12px; }
   .type-icon { width: 14px; height: 14px; flex: none; }
   .tone-emerald { color: var(--emerald); } .tone-danger { color: var(--danger); } .tone-amber { color: var(--amber); } .tone-primary { color: var(--primary); } .tone-muted { color: var(--vscode-descriptionForeground); }
-  .title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .title-row { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 90%; }
   .title { margin: 0; font-size: 13px; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--vscode-foreground); }
-  .meta { margin-top: 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 12px; color: var(--vscode-descriptionForeground); }
+  .meta { margin-top: 2px; display: flex; flex-wrap: nowrap; align-items: center; gap: 10px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 12px; color: var(--vscode-descriptionForeground); }
+  .meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; }
+  .meta > .meta-icon, .meta > .jira-chip, .meta > .label-chip { flex: none; }
+  .cell.stack { flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; }
+  .stack > .cell { min-width: 0; }
   .meta-icon { display: inline-flex; align-items: center; gap: 4px; }
   .meta-icon svg { width: 12px; height: 12px; }
   .repo-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); flex: none; }
@@ -1136,69 +1155,7 @@ function renderTasksHtml(model, opts) {
 </html>`;
 }
 
-/** Left-nav launcher: source rows with status dots and open buttons; the page itself lives in a window or the Panel. */
-function renderLauncherHtml(model, opts) {
-  const { nonce = '', cspSource = '' } = opts || {};
-  const s = model.settings || {};
-  const net = (s.tailscale && s.tailscale.status) || null;
-  const statusDot = (st) => (!st ? 'muted' : st.ok ? 'emerald' : 'danger');
-  const sources = (model.allSources || model.sources || []).map((src) => {
-    const c = s[src.id] || {};
-    return `<button class="src${src.id === model.source ? ' active' : ''}" data-open-source="${esc(src.id)}" title="Open Tasks on ${esc(SOURCE_LABELS[src.id] || src.id)} in a new window"><span class="src-icon">${ICONS[src.id] || ''}</span><span class="src-name">${esc(SOURCE_LABELS[src.id] || src.id)}</span><span class="dot dot-${statusDot(c.status)}" title="${esc(c.status ? (c.status.ok ? `Connected${c.status.login ? ` as ${c.status.login}` : ''}` : c.status.message || 'Disconnected') : 'Checking…')}"></span>${c.status && !c.status.ok ? `<span class="mini" role="button" tabindex="0" data-act="signIn" data-source="${esc(src.id)}">${src.id === 'github' ? 'Sign in' : 'Token'}</span>` : ''}</button>`;
-  });
-  const where = model.openWhere === 'window' ? 'a separate window' : model.openWhere === 'editor' ? 'an editor tab' : model.openWhere === 'panel' ? 'the Panel' : null;
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: data:; style-src 'unsafe-inline' ${cspSource}; script-src 'nonce-${nonce}';">
-<style>
-  :root { --track: color-mix(in srgb, var(--vscode-foreground) 14%, transparent); --border: color-mix(in srgb, var(--vscode-widget-border, var(--vscode-foreground)) 60%, transparent); --hover: var(--vscode-list-hoverBackground); --emerald: #34d399; --danger: var(--vscode-editorError-foreground, #f87171); --primary: var(--vscode-button-background); }
-  * { box-sizing: border-box; }
-  body { font-family: var(--vscode-font-family); font-size: 13px; color: var(--vscode-foreground); background: var(--vscode-sideBar-background); margin: 0; padding: 8px 10px; display: flex; flex-direction: column; gap: 10px; }
-  svg { width: 14px; height: 14px; flex: none; }
-  .muted { color: var(--vscode-descriptionForeground); font-size: 12px; }
-  .section { font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--vscode-descriptionForeground); }
-  .src { display: flex; align-items: center; gap: 8px; width: 100%; border: 1px solid transparent; border-radius: 6px; padding: 6px 8px; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
-  .src:hover { background: var(--hover); }
-  .src.active { border-color: color-mix(in srgb, var(--vscode-foreground) 30%, transparent); background: color-mix(in srgb, var(--track) 50%, transparent); }
-  .src-icon { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; background: color-mix(in srgb, var(--track) 60%, transparent); }
-  .src-icon svg { width: 14px; height: 14px; }
-  .src-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-  .dot-emerald { background: var(--emerald); } .dot-danger { background: var(--danger); } .dot-muted { background: var(--track); }
-  .mini { font: inherit; font-size: 11px; border: 1px solid var(--border); border-radius: 999px; padding: 3px 8px; min-height: 24px; background: none; color: inherit; cursor: pointer; }
-  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: 100%; border-radius: 6px; padding: 5px 10px; cursor: pointer; border: 1px solid var(--border); background: none; color: var(--vscode-foreground); font: inherit; }
-  .btn.primary { background: var(--primary); color: var(--vscode-button-foreground); border-color: transparent; }
-  .btn:hover { filter: brightness(1.1); }
-  .src:disabled { opacity: .6; cursor: default; }
-</style>
-</head>
-<body>
-  <div class="section">Sources</div>
-  <div>${sources.join('')}</div>
-  <button class="btn primary" data-act="openWindow">${ICONS.externalLink}New Window</button>
-  <button class="btn" data-act="openPanel">${ICONS.layout}Panel</button>
-  ${where ? `<div class="muted">Tasks is open in ${esc(where)}.</div>` : ''}
-  <div class="section">Network</div>
-  <button class="src" data-act="exitNode"${net && net.ok ? '' : ' disabled'} title="Change exit node"><span class="src-icon">${ICONS.globe}</span><span class="src-name">${esc(!net ? 'Tailscale: checking…' : !net.ok ? `Tailscale: ${net.message || 'disconnected'}` : net.exitNode ? `Exit node: ${net.exitNode.hostName}` : 'Direct (no exit node)')}</span><span class="dot dot-${!net ? 'muted' : !net.ok ? 'danger' : net.exitNode ? 'emerald' : 'muted'}"></span></button>
-  <script nonce="${nonce}">
-    const vscode = acquireVsCodeApi();
-    document.addEventListener('click', (e) => {
-      const t = e.target.closest('[data-act], [data-open-source]');
-      if (!t) return;
-      e.stopPropagation();
-      if (t.dataset.act === 'signIn') return vscode.postMessage({ type: 'signIn', source: t.dataset.source });
-      if (t.dataset.act) return vscode.postMessage({ type: t.dataset.act });
-      vscode.postMessage({ type: 'openWindow', source: t.dataset.openSource });
-    });
-  </script>
-</body>
-</html>`;
-}
-
-/** What a sidebar/Panel view shows while the editor tab or floating window owns the Tasks page. */
+/** What the Panel view shows while the editor tab or floating window owns the Tasks page. */
 function renderElsewhereHtml(opts) {
   const { floating = false, viewType = '', nonce = '', cspSource = '' } = opts || {};
   const where = floating ? 'a separate window' : 'an editor tab';
@@ -1231,4 +1188,4 @@ function renderElsewhereHtml(opts) {
 </html>`;
 }
 
-module.exports = { renderTasksHtml, renderElsewhereHtml, renderLauncherHtml, detailView, boardView, rowCells, usesPrGrid, gridKind, ISSUE_GRID, PR_GRID, JIRA_GRID, SKELETON_ROWS };
+module.exports = { renderTasksHtml, renderElsewhereHtml, detailView, boardView, rowCells, usesPrGrid, gridKind, ISSUE_GRID, PR_GRID, JIRA_GRID, SKELETON_ROWS };

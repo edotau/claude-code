@@ -1,20 +1,17 @@
 'use strict';
 (function () {
-  const vscode = acquireVsCodeApi();
+  const shared = window.AgentsShared;
+  const vscode = shared ? shared.vscode : acquireVsCodeApi();
   const U = window.UsageModel;
-  const root = document.getElementById('root');
-  const saved = vscode.getState() || {};
-  const state = { open: saved.open || {}, closed: saved.closed || {} };
+  const root = document.getElementById('usage-root') || document.getElementById('root');
   let model = null;
   let show = 'used';
   let error = '';
   let busy = false;
   let at = 0;
   const FULL = 100;
-  const MIN_BAR = 4;
   const TICK_MS = 1e3;
 
-  const save = () => vscode.setState(state);
 
   function el(tag, cls, text, attrs) {
     const n = document.createElement(tag);
@@ -24,21 +21,6 @@
     return n;
   }
 
-  function onKey(e, head, toggle) {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); return; }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const all = Array.from(root.querySelectorAll('[data-key]'));
-    const i = all.indexOf(head) + (e.key === 'ArrowDown' ? 1 : -1);
-    if (all[i]) { e.preventDefault(); all[i].focus(); }
-  }
-
-  function clickable(head, key, toggle) {
-    head.setAttribute('tabindex', '0');
-    head.dataset.key = key;
-    head.addEventListener('click', toggle);
-    head.addEventListener('keydown', (e) => onKey(e, head, toggle));
-  }
-
   function countdown(q) {
     if (!q.resetsAt) return el('span', null, q.resets ? 'resets ' + q.resets : '');
     const n = el('span', 'countdown', 'resets in ' + U.formatCountdown(q.resetsAt, Date.now()), { title: q.resets });
@@ -46,93 +28,102 @@
     return n;
   }
 
-  function quotaCard(q) {
-    const card = el('div', 'card');
-    const head = el('div', 'uhead');
-    head.append(el('span', 'desc', q.title || '(provider)'));
-    if (q.state) head.append(el('span', 'badge state ' + q.state, q.state));
-    const meta = el('div', 'meta');
-    if (q.sub) meta.append(el('span', null, q.sub));
+  // Flat layout: section labels and grid rows only, so quotas, agents and API keys all fit in one panel.
+  function heading(title, count) {
+    const h = el('div', 'u-sec');
+    h.append(el('span', null, title), el('span', 'count', String(count)));
+    return h;
+  }
+
+  function quotaRow(q) {
+    const r = el('div', 'q-row');
     const pct = show === 'left' ? Math.max(0, FULL - q.used) : q.used;
-    meta.append(el('span', null, pct + '% ' + (show === 'left' ? 'left' : 'used')));
-    if (q.credits) meta.append(el('span', null, q.credits));
-    meta.append(countdown(q));
+    r.append(el('span', 'name', q.title || '(provider)', { title: [q.sub, q.credits, q.note].filter(Boolean).join(' · ') }));
+    r.append(el('span', 'num tone-' + (q.state || 'ok'), pct + '% ' + (show === 'left' ? 'left' : 'used')));
+    r.append(countdown(q));
     const track = el('div', 'bar', null, { role: 'meter', 'aria-valuenow': String(q.used), 'aria-valuemin': '0', 'aria-valuemax': String(FULL) });
     const fill = el('div', 'bar-fill ' + q.state);
     fill.style.width = q.used + '%';
     track.append(fill);
-    head.append(meta, track);
-    if (q.note) head.append(el('div', 'meta', q.note));
-    card.append(head);
-    return card;
+    r.append(track);
+    return r;
   }
 
-  function spark(a) {
-    const row = el('div', 'spark', null, { 'aria-label': 'Daily tokens' });
-    for (const d of a.daily) {
-      const b = el('span', null, null, { title: d.date + ': ' + U.fmtTok(d.tokens) + ' tokens, ' + d.turns + ' turns' });
-      b.style.height = (a.dailyMax ? Math.max(MIN_BAR, Math.round((d.tokens / a.dailyMax) * FULL)) : MIN_BAR) + '%';
-      row.append(b);
+  // Magnitude, one series: horizontal bars sorted by size, one hue, value at the bar end, tooltip per bar.
+  function agentBars(list) {
+    const sorted = [...list].sort((a, b) => b.tokens - a.tokens);
+    const max = sorted.length ? sorted[0].tokens : 0;
+    const chart = el('div', 'hbars', null, { role: 'img', 'aria-label': 'Tokens by agent' });
+    for (const a of sorted) {
+      const track = el('span', 'hbar-track', null, { title: a.agent + ': ' + U.fmtTok(a.tokens) + ' tokens, ' + a.turns + ' turns' });
+      const fill = el('span', 'hbar-fill');
+      fill.style.width = (max ? Math.max(0.5, (a.tokens / max) * FULL) : 0) + '%';
+      track.append(fill);
+      chart.append(el('span', 'name', a.agent), track, el('span', 'num', U.fmtTok(a.tokens)));
     }
-    return row;
+    return chart;
   }
 
-  function rows(list, cols, header) {
-    const t = el('div', 'rows cols' + cols.length);
-    for (const [i, h] of (header || []).entries()) t.append(el('span', 'label ' + (i ? 'num' : 'name'), h));
-    for (const r of list) for (const [i, c] of cols.entries()) t.append(el('span', i ? 'num' : 'name', c(r)));
+  // Change over time: daily tokens summed per date over the agents that report a daily series.
+  function dailyColumns(list) {
+    const byDate = new Map();
+    for (const a of list) for (const d of a.daily) {
+      const cur = byDate.get(d.date) || { tokens: 0, turns: 0 };
+      byDate.set(d.date, { tokens: cur.tokens + d.tokens, turns: cur.turns + d.turns });
+    }
+    const days = [...byDate.entries()].sort(([x], [y]) => (x < y ? -1 : 1));
+    const max = Math.max(0, ...days.map(([, v]) => v.tokens));
+    const wrap = el('div', 'cols-chart');
+    const plot = el('div', 'cols-plot', null, { role: 'img', 'aria-label': 'Daily tokens, all agents' });
+    for (const [date, v] of days) {
+      const hit = el('span', 'col-hit', null, { title: date + ': ' + U.fmtTok(v.tokens) + ' tokens, ' + v.turns + ' turns' });
+      const bar = el('span', 'col-bar');
+      bar.style.height = (max ? Math.max(1, (v.tokens / max) * FULL) : 0) + '%';
+      hit.append(bar);
+      plot.append(hit);
+    }
+    const axis = el('div', 'cols-axis muted');
+    if (days.length) axis.append(el('span', null, days[0][0]), el('span', null, 'peak ' + U.fmtTok(max)), el('span', null, days[days.length - 1][0]));
+    wrap.append(plot, axis);
+    return days.length ? wrap : el('div', 'muted pad', 'No daily data.');
+  }
+
+  function header(t, labels) {
+    for (const [i, h] of labels.entries()) t.append(el('span', 'label ' + (i ? 'num' : 'name'), h));
+  }
+
+  // Totals only, one row per agent; the per-model breakdown is modelRows.
+  function agentRows(list) {
+    const t = el('div', 'rows cols4');
+    header(t, ['Agent', 'Tokens', 'Turns', 'Sessions']);
+    for (const a of list) {
+      const days = a.activeDays ? a.activeDays + ' active days' : '';
+      t.append(el('span', 'name strong', a.agent, { title: [days, a.note].filter(Boolean).join(' · ') }), el('span', 'num', U.fmtTok(a.tokens)), el('span', 'num', a.turns), el('span', 'num', a.sessions));
+    }
     return t;
   }
 
-  function card(key, headFn, bodyFn) {
-    const wrap = el('div', 'card');
-    const open = !!state.open[key];
-    const head = el('div', 'card-head uhead', null, { role: 'button', 'aria-expanded': String(open) });
-    head.append(el('span', 'chev', open ? '▾' : '▸'));
-    headFn(head);
-    clickable(head, key, () => { if (open) delete state.open[key]; else state.open[key] = true; save(); render(); });
-    wrap.append(head);
-    if (open) { const body = el('div', 'detail'); bodyFn(body); wrap.append(body); }
-    return wrap;
+  function modelRows(list) {
+    const t = el('div', 'rows cols3');
+    header(t, ['Model', 'Tokens', 'Turns']);
+    for (const a of list) {
+      t.append(el('span', 'name strong', a.agent), el('span', 'num', U.fmtTok(a.tokens)), el('span', 'num', a.turns));
+      for (const m of a.models) t.append(el('span', 'name sub', m.label), el('span', 'num muted', U.fmtTok(m.tokens)), el('span', 'num muted', m.turns));
+    }
+    return t;
   }
 
-  function agentCard(a) {
-    return card(a.key, (h) => {
-      h.append(el('span', 'desc', a.agent), el('span', 'count', U.fmtTok(a.tokens)));
-      const meta = el('div', 'meta');
-      meta.append(el('span', null, a.turns + ' turns'), el('span', null, a.sessions + ' sessions'));
-      if (a.activeDays) meta.append(el('span', null, a.activeDays + ' active days'));
-      if (a.note) meta.append(el('span', null, a.note));
-      h.append(meta);
-    }, (b) => {
-      if (!a.models.length && !a.daily.length) b.append(el('div', 'muted', 'No usage in window.'));
-      if (a.models.length) b.append(el('div', 'label', 'Models'), rows(a.models, [(m) => m.label, (m) => U.fmtTok(m.tokens), (m) => m.turns + ' turns']));
-      if (a.daily.length) b.append(el('div', 'label', 'Daily tokens'), spark(a));
-    });
-  }
-
-  function apiCard(g) {
-    return card(g.key, (h) => {
-      h.append(el('span', 'desc', g.title), el('span', 'count', U.fmtTok(g.last30d) + ' / 30d'));
-    }, (b) => {
-      const cols = [(r) => r.model, (r) => U.fmtTok(r.today), (r) => U.fmtTok(r.last30d), (r) => U.fmtTok(r.allTime)];
-      b.append(rows(g.rows, cols, ['Model', 'Today', '30 days', 'All time']));
-    });
-  }
-
-  function section(key, title, count, items) {
-    const sec = el('section', 'session');
-    const closed = !!state.closed[key];
-    const head = el('div', 'sess-head', null, { role: 'button', 'aria-expanded': String(!closed) });
-    head.append(el('span', 'chev', closed ? '▸' : '▾'), el('span', 'sess-title', title), el('span', 'count', String(count)));
-    clickable(head, key, () => { if (closed) delete state.closed[key]; else state.closed[key] = true; save(); render(); });
-    sec.append(head);
-    if (closed) return sec;
-    const body = el('div', 'sess-body');
-    if (!items.length) body.append(el('div', 'muted pad', 'None.'));
-    for (const n of items) body.append(n);
-    sec.append(body);
-    return sec;
+  // A key with one row puts that row (its spend) beside the key's name; more rows nest under it.
+  function apiRows(list) {
+    const t = el('div', 'rows cols5');
+    header(t, ['Provider', 'Spend', 'Today', '30d', 'All']);
+    const nums = (r) => [el('span', 'num', U.fmtTok(r.today)), el('span', 'num', U.fmtTok(r.last30d)), el('span', 'num muted', U.fmtTok(r.allTime))];
+    for (const g of list) {
+      if (g.rows.length === 1) { t.append(el('span', 'name strong', g.title), el('span', 'num muted', g.rows[0].model), ...nums(g.rows[0])); continue; }
+      t.append(el('span', 'span strong', g.title));
+      for (const r of g.rows) t.append(el('span', 'name sub', r.model), el('span', 'num'), ...nums(r));
+    }
+    return t;
   }
 
   function toolbar() {
@@ -140,7 +131,7 @@
     bar.append(el('span', 'muted', busy ? 'Refreshing...' : at ? 'Updated ' + new Date(at).toLocaleTimeString() : ''));
     const b = el('button', 'icon', '↻', { title: 'Refresh usage', 'aria-label': 'Refresh usage', type: 'button' });
     b.disabled = busy;
-    b.addEventListener('click', () => vscode.postMessage({ type: 'refresh' }));
+    b.addEventListener('click', () => vscode.postMessage({ type: 'usage-refresh' }));
     bar.append(b);
     return bar;
   }
@@ -154,19 +145,24 @@
   }
 
   function render() {
-    const focusKey = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.key : null;
     const top = window.scrollY;
     root.textContent = '';
     root.append(toolbar(), el('div', error ? 'err pad' : 'hidden', error));
     if (!model) { root.append(el('div', 'muted pad', busy ? 'Loading usage...' : 'No usage data.')); return; }
-    root.append(section('quotas', 'Plan quotas', model.quotas.length, model.quotas.map(quotaCard)));
-    root.append(section('agents', 'Agents', model.agents.length, model.agents.map(agentCard)));
-    root.append(section('api', 'API keys (tokens)', model.api.length, model.api.map(apiCard)));
+    // Two columns when the pane is wide (Models | quotas, API keys, agent totals); one column when narrow.
+    const grid = el('div', 'u-grid');
+    const left = el('div', 'u-col');
+    const right = el('div', 'u-col');
+    const withModels = model.agents.filter((a) => a.models.length);
+    const modelCount = withModels.reduce((n, a) => n + a.models.length, 0);
+    if (withModels.length) left.append(heading('Models', modelCount), modelRows(withModels));
+    if (model.agents.length) right.append(heading('Daily tokens', model.agents.filter((a) => a.daily.length).map((a) => a.agent).join(', ') || 'none'), dailyColumns(model.agents), heading('Tokens by agent', model.agents.length), agentBars(model.agents));
+    if (model.quotas.length) right.append(heading('Plan quotas', model.quotas.length), ...model.quotas.map(quotaRow));
+    if (model.api.length) right.append(heading('API keys (tokens)', model.api.length), apiRows(model.api));
+    if (model.agents.length) right.append(heading('Agents', model.agents.length), agentRows(model.agents));
+    for (const col of [left, right]) if (col.childNodes.length) grid.append(col);
+    root.append(grid);
     root.append(footer(model.footer));
-    if (focusKey) {
-      const n = Array.from(root.querySelectorAll('[data-key]')).find((x) => x.dataset.key === focusKey);
-      if (n) n.focus({ preventScroll: true });
-    }
     window.scrollTo(0, top);
   }
 
@@ -188,5 +184,5 @@
   }, TICK_MS);
 
   render();
-  vscode.postMessage({ type: 'ready' });
+  vscode.postMessage({ type: 'usage-ready' });
 })();

@@ -37,6 +37,9 @@
               "provider": {
                 "type": "string"
               },
+              "profile": {
+                "type": "string"
+              },
               "model": {
                 "type": "string"
               },

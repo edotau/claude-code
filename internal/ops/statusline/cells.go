@@ -1,6 +1,7 @@
 package statusline
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"net/url"
@@ -91,7 +92,11 @@ func collectFacts(in Input) lineFacts {
 	}
 	var routed bool
 	f.profile, routed = sessionProfile()
-	f.model = modelSegment(in, routed && profileProvider(f.profile) == route.ProviderDatabricks)
+	prefix := ""
+	if routed && profileProvider(f.profile) == route.ProviderDatabricks {
+		prefix = databricksPrefix(f.profile)
+	}
+	f.model = modelSegment(in, prefix)
 	cw := in.ContextWindow
 	if cw.ContextWindowSize > 0 || cw.UsedPercentage > 0 {
 		f.hasCtx, f.size, f.tokens = true, cw.ContextWindowSize, cw.TotalInputTokens
@@ -124,7 +129,7 @@ func promptUser() string {
 
 // sessionProfile reads the profile a harness launch routed through the loopback proxy (/p/<profile>).
 func sessionProfile() (string, bool) {
-	u, err := url.Parse(os.Getenv("ANTHROPIC_BASE_URL"))
+	u, err := url.Parse(cmp.Or(os.Getenv("ANTHROPIC_BASE_URL"), os.Getenv("AGY_LLM_GATEWAY_URL")))
 	if err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") {
 		return "", false
 	}
@@ -153,9 +158,22 @@ func profileProvider(profile string) route.ProviderID {
 	return ""
 }
 
+// databricksPrefix returns "system.ai." when profile's cached served rows use AI Gateway ids, else "databricks-".
+func databricksPrefix(profile string) string {
+	cache := inventory.NewServedCache(filepath.Join(paths.StateDir(), "providers", "served-cache.json"), 0)
+	if entry, ok := cache.Entry(string(route.ProviderDatabricks.Login(route.ProfileID(profile)))); ok {
+		for _, m := range entry.Models {
+			if strings.HasPrefix(string(m.Served), "system.ai.") {
+				return "system.ai."
+			}
+		}
+	}
+	return "databricks-"
+}
+
 // modelSegment is the payload's model id without a [1m] tag; else the display name.
-// A Databricks profile serves Claude as databricks-claude-<id>, shown in full.
-func modelSegment(in Input, databricks bool) string {
+// A Databricks profile serves Claude as databricks-claude-<id> (or system.ai.claude-<id> on gateway), shown in full.
+func modelSegment(in Input, prefix string) string {
 	id := strings.TrimSuffix(strings.TrimSpace(in.Model.ID), "[1m]")
 	if id == "" {
 		name := in.Model.DisplayName
@@ -164,8 +182,8 @@ func modelSegment(in Input, databricks bool) string {
 		}
 		return strings.TrimSpace(strings.ReplaceAll(name, " (1M context)", ""))
 	}
-	if databricks && strings.HasPrefix(id, "claude-") {
-		id = "databricks-" + id
+	if prefix != "" && strings.HasPrefix(id, "claude-") {
+		id = prefix + id
 	}
 	return id
 }

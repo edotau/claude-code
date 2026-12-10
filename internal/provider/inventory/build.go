@@ -179,7 +179,11 @@ func servedMatches(provider route.ProviderID, servedID, model route.ModelID) boo
 	if servedID == model {
 		return true
 	}
-	return provider == route.ProviderDatabricks && strings.TrimPrefix(string(servedID), "databricks-") == string(model)
+	if provider != route.ProviderDatabricks {
+		return false
+	}
+	plain := strings.TrimPrefix(strings.TrimPrefix(string(servedID), "databricks-"), "system.ai.")
+	return plain == string(model)
 }
 
 func cellReason(cell CellSpec, model route.ModelID, why string) reach.UnavailableReason {

@@ -161,6 +161,27 @@ func TestResolveFlagsNormalize(t *testing.T) {
 	}
 }
 
+func TestStatusOnlyCLIBlocksPiAndOpencode(t *testing.T) {
+	cat, err := models.NewCatalog(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	google := registry.ProviderSpec{ID: route.ProviderGoogle, Surface: route.SurfaceDirect}
+	agyProf := registry.ProfileSpec{
+		ID: "agy", Provider: route.ProviderGoogle,
+		AuthSpec: route.AuthSpec{Kind: string(reach.AuthCLI), AuthCommand: []string{"agy", "usage", "--json"}},
+	}
+	wires := []wireGroup{{wire: route.WireGemini, models: []route.ModelID{"gemini-4-argon"}}}
+	cells := appendAgentCells(nil, google, agyProf, agyProf.Login(), route.AgentGemini, wires, cat, false, true)
+	if len(cells) != 1 || cells[0].Runner != route.RunnerCLI || !cells[0].Direct {
+		t.Fatalf("asked google·agy gemini cells = %+v, want single direct cli cell", cells)
+	}
+	ocCells := appendAgentCells(nil, google, agyProf, agyProf.Login(), route.AgentOpencode, wires, cat, false, true)
+	if len(ocCells) != 0 {
+		t.Fatalf("asked google·agy opencode cells = %+v, want empty", ocCells)
+	}
+}
+
 func TestAgyLauncherAndEffortFlag(t *testing.T) {
 	if !isNativeSubcommand(vendorLaunchers["agy"], []string{"usage", "--json"}) || !isNativeSubcommand(vendorLaunchers["agy"], []string{"--version"}) {
 		t.Fatal("expected usage and --version to be recognized as native agy subcommands")

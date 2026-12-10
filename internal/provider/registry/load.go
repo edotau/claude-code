@@ -50,15 +50,18 @@ type canonicalProv struct {
 }
 
 type canonicalProfile struct {
-	ID       route.ProfileID                          `json:"id,omitempty"`
-	Provider route.ProviderID                         `json:"provider,omitempty"`
-	Account  string                                   `json:"account,omitempty"`
-	Pools    []route.Pool                             `json:"pools,omitempty"`
-	Endpoint route.EndpointSpec                       `json:"endpoint,omitzero"`
-	Auth     route.AuthSpec                           `json:"auth,omitzero"`
-	Billing  meter.Billing                            `json:"billing,omitempty"`
-	Disabled bool                                     `json:"disabled,omitempty"`
-	Agents   map[route.AgentID]route.AgentBindingSpec `json:"agents,omitempty"`
+	ID          route.ProfileID                          `json:"id,omitempty"`
+	Provider    route.ProviderID                         `json:"provider,omitempty"`
+	Account     string                                   `json:"account,omitempty"`
+	Pools       []route.Pool                             `json:"pools,omitempty"`
+	Surface     route.Surface                            `json:"surface,omitempty"`
+	Endpoint    route.EndpointSpec                       `json:"endpoint,omitzero"`
+	Auth        route.AuthSpec                           `json:"auth,omitzero"`
+	ModelNaming route.ModelNamingSpec                    `json:"model_naming,omitzero"`
+	Billing     meter.Billing                            `json:"billing,omitempty"`
+	Disabled    bool                                     `json:"disabled,omitempty"`
+	Models      []string                                 `json:"models,omitempty"`
+	Agents      map[route.AgentID]route.AgentBindingSpec `json:"agents,omitempty"`
 }
 
 // Normalize returns a cloned provider row with legacy flat fields synced into typed specs.
@@ -108,8 +111,9 @@ func toCanonicalProfile(p ProfileSpec) canonicalProfile {
 	}
 	return canonicalProfile{
 		ID: p.ID, Provider: p.Provider, Account: p.Account, Pools: slices.Clone(p.Pools),
-		Endpoint: p.Endpoint.Clone(), Auth: p.AuthSpec.Clone(), Billing: p.Billing,
-		Disabled: p.Disabled, Agents: bindings,
+		Surface: p.Surface, Endpoint: p.Endpoint.Clone(), Auth: p.AuthSpec.Clone(),
+		ModelNaming: p.ModelNaming.Clone(), Billing: p.Billing,
+		Disabled: p.Disabled, Models: slices.Clone(p.Models), Agents: bindings,
 	}
 }
 
@@ -286,9 +290,11 @@ type wireProfile struct {
 	ID               route.ProfileID                          `json:"id"`
 	Provider         route.ProviderID                         `json:"provider"`
 	Pools            []route.Pool                             `json:"pools"`
+	Surface          route.Surface                            `json:"surface"`
 	Endpoint         route.EndpointSpec                       `json:"endpoint"`
 	Auth             json.RawMessage                          `json:"auth"`
 	AuthSpec         wireAuthSpec                             `json:"auth_spec"`
+	ModelNaming      route.ModelNamingSpec                    `json:"model_naming"`
 	BaseURL          string                                   `json:"base_url"`
 	Billing          meter.Billing                            `json:"billing"`
 	SecretName       string                                   `json:"secret_name"`
@@ -296,6 +302,7 @@ type wireProfile struct {
 	ClientSecretName string                                   `json:"client_secret_name"`
 	WorkspaceHost    string                                   `json:"workspace_host"`
 	Account          string                                   `json:"account"`
+	Models           []string                                 `json:"models"`
 	Agents           json.RawMessage                          `json:"agents"`
 	AgentBindings    map[route.AgentID]route.AgentBindingSpec `json:"agent_bindings"`
 	Runners          []route.Runner                           `json:"runners"`
@@ -338,11 +345,11 @@ func (w wireProfile) toSpec() (ProfileSpec, error) {
 		return ProfileSpec{}, err
 	}
 	return ProfileSpec{
-		ID: w.ID, Provider: w.Provider, Pools: w.Pools, Endpoint: w.Endpoint, AuthSpec: authSpec,
-		AgentBindings: bindings, BaseURL: w.BaseURL, Auth: authKind, Billing: w.Billing,
-		SecretName: w.SecretName, ClientIDSecret: w.ClientIDSecret, ClientSecretName: w.ClientSecretName,
-		WorkspaceHost: w.WorkspaceHost, Account: w.Account, Agents: agentsList, Runners: w.Runners,
-		Disabled: w.Disabled, Options: w.Options,
+		ID: w.ID, Provider: w.Provider, Pools: w.Pools, Surface: w.Surface, Endpoint: w.Endpoint,
+		AuthSpec: authSpec, ModelNaming: w.ModelNaming, AgentBindings: bindings, BaseURL: w.BaseURL,
+		Auth: authKind, Billing: w.Billing, SecretName: w.SecretName, ClientIDSecret: w.ClientIDSecret,
+		ClientSecretName: w.ClientSecretName, WorkspaceHost: w.WorkspaceHost, Account: w.Account,
+		Models: w.Models, Agents: agentsList, Runners: w.Runners, Disabled: w.Disabled, Options: w.Options,
 	}, nil
 }
 
@@ -483,6 +490,9 @@ func findIssues(providers map[route.ProviderID]ProviderSpec) []string {
 			if !profileID.Valid() {
 				issues = append(issues, fmt.Sprintf("%s: profile id %q is not filename-safe", id, profileID))
 			}
+			if profile.Surface != "" && !profile.Surface.Valid() {
+				issues = append(issues, fmt.Sprintf("%s: unknown surface %q", profile.Login(), profile.Surface))
+			}
 			if profile.Auth != "" && !profile.Auth.Valid() {
 				issues = append(issues, fmt.Sprintf("%s: unknown auth %q", profile.Login(), profile.Auth))
 			}
@@ -529,8 +539,8 @@ func builtinDefaults() []ProviderSpec {
 		builtinGitHub(),
 		{
 			ID: route.ProviderGoogle, Name: "Google", Wire: route.WireGemini, Surface: route.SurfaceDirect,
-			BaseURL: "https://generativelanguage.googleapis.com", Auth: reach.AuthKey,
-			AuthSpec: route.AuthSpec{Kind: string(reach.AuthKey), SecretRef: "GEMINI_API_KEY"},
+			BaseURL: "https://generativelanguage.googleapis.com/v1beta", Auth: reach.AuthKey,
+			AuthSpec: route.AuthSpec{Kind: string(reach.AuthKey), Header: "x-goog-api-key", SecretRef: "GEMINI_API_KEY"},
 			Billing:  meter.BillingAPI,
 		},
 		{
@@ -544,8 +554,9 @@ func builtinDefaults() []ProviderSpec {
 		{
 			ID: route.ProviderOpenAI, Name: "OpenAI", Wire: route.WireResponses, Surface: route.SurfaceDirect,
 			BaseURL: "https://api.openai.com/v1", Auth: reach.AuthKey,
-			AuthSpec: route.AuthSpec{Kind: string(reach.AuthKey), Header: "Authorization", Prefix: "Bearer", SecretRef: "OPENAI_API_KEY"},
-			Billing:  meter.BillingAPI,
+			AuthSpec:    route.AuthSpec{Kind: string(reach.AuthKey), Header: "Authorization", Prefix: "Bearer", SecretRef: "OPENAI_API_KEY"},
+			ModelNaming: route.ModelNamingSpec{ServedTemplate: "{model}", VersionSeparator: "."},
+			Billing:     meter.BillingAPI,
 		},
 	}
 	for i := range rows {

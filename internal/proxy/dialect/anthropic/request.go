@@ -100,7 +100,7 @@ func (*Codec) EncodeRequest(req msg.Request) ([]byte, loss.Report, error) {
 		}
 		o["thinking"] = thinking{Type: typ, Budget: req.Thinking.BudgetTokens}
 		if req.Thinking.Effort != "" {
-			o["output_config"] = map[string]any{"effort": req.Thinking.Effort}
+			o["output_config"] = map[string]any{"effort": encodeEffort(req.Thinking.Effort, &rep)}
 		}
 	}
 	var tools []tool
@@ -168,6 +168,19 @@ func encodeTurns(turns []msg.Message, rep *loss.Report) []any {
 		out = append(out, map[string]any{"role": role, "content": encodeParts(t.Parts, rep)})
 	}
 	return out
+}
+
+func encodeEffort(effort route.Effort, rep *loss.Report) string {
+	switch effort {
+	case route.EffortMinimal:
+		shared.Note(rep, wire, "output_config.effort", loss.Degraded, "minimal clamped to low")
+		return "low"
+	case route.EffortXHigh:
+		shared.Note(rep, wire, "output_config.effort", loss.Degraded, "xhigh clamped to max")
+		return "max"
+	default:
+		return string(effort)
+	}
 }
 
 func decodeThinking(t *thinking, effort route.Effort) *msg.ThinkingConfig {

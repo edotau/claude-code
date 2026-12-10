@@ -54,6 +54,22 @@ drafts across the CLI, hooks, and agent launchers:
 claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]
 ```
 
+## Writing a Plan (`internal/flow/plan`)
+
+Three parts: `docs/templates/plan.md` is the shape, `agents/Plan.md` holds the rules, and `internal/flow/plan`
+generates and checks the draft.
+
+```bash
+claude-code plan new <slug> --title "<title>"     # dated draft from docs/templates/plan.md, in the drafts directory
+claude-code plan check <draft> [--format json]    # stage (context|decide|tasks|ready), findings, next; exits 0
+```
+
+- **Generated in Go:** `plan new` fills the id, date, snapshot and repository (`plan.Scaffold`) and never replaces an
+  existing draft, so the same command resumes one.
+- **Stage from the file alone:** `plan check` reads a draft against the template (`plan.ShapeOf`, `plan.Check`):
+  frontmatter keys, required sections, template lines left in place, task blocks without `owns` or `verify`,
+  undeclared gates. A template edit changes the check with no build, and nothing is stored beside the draft.
+
 ## Worktree Lanes & Speculative Merge Train (`internal/dispatch/lane`)
 
 Parallel tasks and isolated edits run in linked git worktrees under `~/worktrees/<repo>/<lane>`:

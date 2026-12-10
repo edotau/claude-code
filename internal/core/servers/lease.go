@@ -9,9 +9,10 @@ import (
 
 // Warm workers share one proxy token across dispatches, so turns pass dispatch, try, and agent_type in headers.
 const (
-	HeaderDispatch  = "X-Harness-Dispatch"
-	HeaderTry       = "X-Harness-Try"
-	HeaderAgentType = "X-Harness-Agent-Type"
+	HeaderDispatch      = "X-Harness-Dispatch"
+	HeaderTry           = "X-Harness-Try"
+	HeaderAgentType     = "X-Harness-Agent-Type"
+	HeaderTargetProfile = "X-Harness-Target-Profile"
 )
 
 // Lease is one use of a leased server, seen from the server side.

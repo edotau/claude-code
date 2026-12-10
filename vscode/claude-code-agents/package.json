@@ -1,7 +1,7 @@
 {
   "name": "claude-code-agents",
   "displayName": "Claude Code Tasks",
-  "description": "Task board for Jira, GitHub and Bitbucket in the panel and the activity bar.",
+  "description": "Task board for Jira, GitHub and Bitbucket in the panel.",
   "version": "0.1.0",
   "publisher": "edotau",
   "icon": "media/icon.png",
@@ -23,13 +23,6 @@
   ],
   "contributes": {
     "viewsContainers": {
-      "activitybar": [
-        {
-          "id": "claudeCodeTasks",
-          "title": "Tasks",
-          "icon": "media/tasks.svg"
-        }
-      ],
       "panel": [
         {
           "id": "claudeCodeTasksPanel",
@@ -39,14 +32,6 @@
       ]
     },
     "views": {
-      "claudeCodeTasks": [
-        {
-          "id": "claudeCodeTasks.page",
-          "name": "Tasks",
-          "type": "webview",
-          "icon": "media/tasks.svg"
-        }
-      ],
       "claudeCodeTasksPanel": [
         {
           "id": "claudeCodeTasks.panel",
@@ -106,18 +91,8 @@
       "view/title": [
         {
           "command": "claudeCodeTasks.popOut",
-          "when": "view == claudeCodeTasks.page",
-          "group": "navigation@1"
-        },
-        {
-          "command": "claudeCodeTasks.popOut",
           "when": "view == claudeCodeTasks.panel",
           "group": "navigation"
-        },
-        {
-          "command": "claudeCodeTasks.recheck",
-          "when": "view == claudeCodeTasks.page",
-          "group": "navigation@2"
         }
       ]
     },

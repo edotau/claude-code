@@ -112,8 +112,11 @@ func ListProviderRows(reg *registry.Registry, filter string, all bool) []Provide
 	for _, spec := range reg.AllProviders() {
 		profiles := reg.Accounts(spec.ID)
 		for _, prof := range profiles {
-			row := ProviderRow{Provider: spec.ID, Profile: prof.ID, Auth: string(prof.Auth), Billing: string(prof.Billing),
-				BaseURL: prof.BaseURL, Disabled: spec.Disabled || prof.Disabled, Source: cmp.Or(source[spec.ID], "default")}
+			authKind := cmp.Or(spec.EffectiveAuth(prof).Kind, string(prof.Auth), string(spec.Auth))
+			billing := cmp.Or(string(prof.Billing), string(spec.Billing))
+			baseURL := cmp.Or(spec.EffectiveEndpoint(prof).BaseURL, prof.BaseURL, spec.BaseURL)
+			row := ProviderRow{Provider: spec.ID, Profile: prof.ID, Auth: authKind, Billing: billing,
+				BaseURL: baseURL, Disabled: spec.Disabled || prof.Disabled, Source: cmp.Or(source[spec.ID], "default")}
 			keep := all || !row.Disabled
 			if filter != "" {
 				keep = filter == string(spec.ID) || filter == string(prof.ID)
@@ -145,7 +148,7 @@ func loginState(ctx context.Context, acq *auth.Acquirer, spec registry.ProviderS
 	if err != nil {
 		return "failed: " + err.Error()
 	}
-	if tok.Value == "" {
+	if tok.Value == "" && tok.Source != auth.SourceCLI && tok.Source != auth.SourceNone {
 		return "failed: empty credential"
 	}
 	return "ok: " + cmp.Or(tok.Source, tok.Kind)

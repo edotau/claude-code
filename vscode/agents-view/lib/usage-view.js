@@ -3,7 +3,6 @@ const vscode = require('vscode');
 const crypto = require('crypto');
 const { buildUsage, formatUsageStatusBar } = require('./usage-model');
 
-const USAGE_VIEW_ID = 'agentsView.usage';
 const USAGE_TAB_TYPE = 'agentsView.usageTab';
 const MIN_SECONDS = 15;
 const USAGE_TIMEOUT_MS = 60000;
@@ -39,7 +38,7 @@ function usageConfig() {
   return { intervalMs: seconds * 1e3, show, openIn, alignment, priority };
 }
 
-// Shared Usage controller for sidebar WebviewView, editor WebviewPanel, and status bar segment.
+// Shared Usage controller for the Agents view's Usage pane, the editor WebviewPanel, and the status bar segment.
 class UsageViewProvider {
   constructor(extUri, run) {
     this.extUri = extUri;
@@ -73,12 +72,16 @@ class UsageViewProvider {
     this.statusBar.show();
   }
 
-  resolveWebviewView(view) {
+  // The Usage pane lives inside the Agents view; that view owns the html, this only answers its usage messages.
+  attachView(view) {
     this.view = view;
-    this.wireWebview(view.webview);
-    view.onDidChangeVisibility(() => this.syncTimers());
-    view.onDidDispose(() => { this.view = null; });
-    if (this.model) this.postTo(view.webview, this.usageMessage());
+    view.webview.onDidReceiveMessage((m) => this.onMessage(view.webview, m));
+    view.onDidDispose(() => { if (this.view === view) this.view = null; });
+  }
+
+  onMessage(webview, m) {
+    if (m.type === 'usage-ready' && this.model) this.postTo(webview, this.usageMessage());
+    if (m.type === 'usage-ready' || m.type === 'usage-refresh') this.tick();
   }
 
   openEditorTab() {
@@ -105,17 +108,14 @@ class UsageViewProvider {
       this.openEditorTab();
       return;
     }
-    vscode.commands.executeCommand(USAGE_VIEW_ID + '.focus');
+    vscode.commands.executeCommand('agentsView.tasks.focus').then(() => this.post({ type: 'tab', tab: 'usage' }));
   }
 
   wireWebview(webview) {
     const roots = ['media', 'lib'].map((d) => vscode.Uri.joinPath(this.extUri, d));
     webview.options = { enableScripts: true, localResourceRoots: roots };
     webview.html = this.html(webview);
-    webview.onDidReceiveMessage((m) => {
-      if (m.type === 'ready' && this.model) this.postTo(webview, this.usageMessage());
-      if (m.type === 'ready' || m.type === 'refresh') this.tick();
-    });
+    webview.onDidReceiveMessage((m) => this.onMessage(webview, m));
   }
 
   html(webview) {
@@ -207,4 +207,4 @@ class UsageViewProvider {
   }
 }
 
-module.exports = { UsageViewProvider, USAGE_VIEW_ID };
+module.exports = { UsageViewProvider };

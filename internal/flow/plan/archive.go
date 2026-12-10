@@ -26,7 +26,7 @@ type ArchiveEntry struct {
 
 // IsCompletelyTicked reports whether src has at least one task/checkbox and zero open or in-progress items.
 func IsCompletelyTicked(src []byte) (int, bool) {
-	openBoxes, doneBoxes := countCheckboxes(string(src))
+	openBoxes, doneBoxes, _ := tally(string(src))
 	if openBoxes > 0 {
 		return doneBoxes, false
 	}
@@ -49,36 +49,36 @@ func IsCompletelyTicked(src []byte) (int, bool) {
 	return doneBoxes, doneBoxes > 0
 }
 
-func countCheckboxes(raw string) (open, done int) {
-	eachCheckbox(raw, func(ticked bool, _ string) {
-		if ticked {
+// tally counts the task checkboxes outside fenced blocks; next is the first open one's line.
+func tally(raw string) (open, done int, next string) {
+	walk(strings.SplitSeq(unix(raw), "\n"), func(_ int, line string, fenced bool) {
+		m := checkbox.FindStringSubmatch(line)
+		switch {
+		case fenced || len(m) == 0:
+		case strings.EqualFold(m[2], "x"):
 			done++
-		} else {
-			open++
+		default:
+			if open++; next == "" {
+				next = strings.TrimSpace(line)
+			}
 		}
 	})
-	return open, done
+	return open, done, next
 }
 
-// eachCheckbox visits every task checkbox outside a fenced block; line is the whole checkbox line.
-func eachCheckbox(raw string, visit func(ticked bool, line string)) {
-	marker := ""
-	for line := range strings.SplitSeq(strings.ReplaceAll(raw, "\r\n", "\n"), "\n") {
-		trimmed := strings.TrimSpace(line)
-		if marker != "" {
-			if m, rest := fence(trimmed); len(m) >= len(marker) && m[0] == marker[0] && rest == "" {
-				marker = ""
-			}
-			continue
-		}
-		if m, _ := fence(trimmed); m != "" {
-			marker = m
-			continue
-		}
-		if m := checkbox.FindStringSubmatch(line); len(m) > 0 {
-			visit(strings.EqualFold(m[2], "x"), trimmed)
+// planFiles lists the top-level plans of dir in name order, which is date order; README.md is the index, not a plan.
+func planFiles(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read plans dir: %w", err)
+	}
+	var out []string
+	for _, entry := range entries {
+		if name := entry.Name(); !entry.IsDir() && name != "README.md" && filepath.Ext(name) == ".md" {
+			out = append(out, filepath.Join(dir, name))
 		}
 	}
+	return out, nil
 }
 
 // ArchiveFile moves a plan file into <dir>/archive/<base>; a file already under archive/ is left in place.
@@ -176,21 +176,10 @@ var inlineCode = regexp.MustCompile("`[^`\n]*`")
 // proseOnly applies edit to the Markdown outside fenced blocks and code spans and returns the text put back together.
 func proseOnly(src string, edit func(string) string) string {
 	var out strings.Builder
-	fence := ""
-	for line := range strings.SplitAfterSeq(src, "\n") {
-		trimmed := strings.TrimLeft(line, " ")
-		if mark := fenceMark(trimmed); mark != "" && (fence == "" || strings.HasPrefix(mark, fence)) {
-			if fence == "" {
-				fence = mark
-			} else {
-				fence = ""
-			}
+	walk(strings.SplitAfterSeq(src, "\n"), func(_ int, line string, fenced bool) {
+		if fenced {
 			out.WriteString(line)
-			continue
-		}
-		if fence != "" {
-			out.WriteString(line)
-			continue
+			return
 		}
 		last := 0
 		for _, span := range inlineCode.FindAllStringIndex(line, -1) {
@@ -199,18 +188,8 @@ func proseOnly(src string, edit func(string) string) string {
 			last = span[1]
 		}
 		out.WriteString(edit(line[last:]))
-	}
+	})
 	return out.String()
-}
-
-// fenceMark is the run of backticks or tildes that opens or closes a fenced block, "" for any other line.
-func fenceMark(line string) string {
-	for _, c := range []string{"`", "~"} {
-		if n := len(line) - len(strings.TrimLeft(line, c)); n >= 3 {
-			return line[:n]
-		}
-	}
-	return ""
 }
 
 // repointIndex rewrites the README row of an archived plan, so the index never lists a file that has moved.
@@ -239,21 +218,23 @@ func ArchiveSingle(path string, dryRun bool) (ArchiveEntry, bool, error) {
 		return ArchiveEntry{}, false, err
 	}
 	done, complete := IsCompletelyTicked(raw)
-	if open, ticked := countCheckboxes(string(raw)); !complete && open+ticked > 0 {
+	if open, ticked, _ := tally(string(raw)); !complete && open+ticked > 0 {
 		return ArchiveEntry{}, false, nil
 	}
-	archiveDir := filepath.Join(filepath.Dir(clean), ArchiveDirName)
-	dest, err := uniqueArchiveDest(archiveDir, filepath.Base(clean))
+	entry, err := archive(clean, done, dryRun)
+	return entry, err == nil, err
+}
+
+// archive moves one plan, or under dryRun names where it would go.
+func archive(src string, done int, dryRun bool) (ArchiveEntry, error) {
+	dest, err := uniqueArchiveDest(filepath.Join(filepath.Dir(src), ArchiveDirName), filepath.Base(src))
+	if err == nil && !dryRun {
+		dest, err = ArchiveFile(src)
+	}
 	if err != nil {
-		return ArchiveEntry{}, false, err
+		return ArchiveEntry{}, err
 	}
-	if !dryRun {
-		dest, err = ArchiveFile(clean)
-		if err != nil {
-			return ArchiveEntry{}, false, err
-		}
-	}
-	return ArchiveEntry{From: clean, To: dest, Done: done, Archived: !dryRun}, true, nil
+	return ArchiveEntry{From: src, To: dest, Done: done, Archived: !dryRun}, nil
 }
 
 func uniqueArchiveDest(dir, name string) (string, error) {
@@ -301,17 +282,12 @@ func ArchiveIfComplete(path string) (string, bool, error) {
 
 // ArchiveCompleted scans top-level plan files in plansDir and archives every completely ticked-off plan.
 func ArchiveCompleted(plansDir string, dryRun bool) ([]ArchiveEntry, error) {
-	entries, err := os.ReadDir(plansDir)
+	files, err := planFiles(plansDir)
 	if err != nil {
-		return nil, fmt.Errorf("read plans dir: %w", err)
+		return nil, err
 	}
 	var out []ArchiveEntry
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || name == "README.md" || filepath.Ext(name) != ".md" {
-			continue
-		}
-		src := filepath.Join(plansDir, name)
+	for _, src := range files {
 		raw, err := os.ReadFile(src)
 		if err != nil {
 			return out, err
@@ -320,17 +296,11 @@ func ArchiveCompleted(plansDir string, dryRun bool) ([]ArchiveEntry, error) {
 		if !complete {
 			continue
 		}
-		dest, err := uniqueArchiveDest(filepath.Join(plansDir, ArchiveDirName), name)
+		entry, err := archive(src, done, dryRun)
 		if err != nil {
 			return out, err
 		}
-		if !dryRun {
-			dest, err = ArchiveFile(src)
-			if err != nil {
-				return out, err
-			}
-		}
-		out = append(out, ArchiveEntry{From: src, To: dest, Done: done, Archived: !dryRun})
+		out = append(out, entry)
 	}
 	return out, nil
 }

@@ -153,7 +153,7 @@
     },
     "openai": {
       "id": "openai",
-      "name": "OpenAI Platform API, API key",
+      "name": "OpenAI: the Codex CLI's ChatGPT sign-in (chatgpt) and the Platform API key (openai-api)",
       "pools": ["auto", "native"],
       "surface": "direct",
       "wire": "responses",
@@ -166,10 +166,10 @@
         "headers_drop": []
       },
       "auth": {
-        "kind": "key",
-        "header": "Authorization",
-        "prefix": "Bearer",
-        "secret_ref": "OPENAI_API_KEY",
+        "kind": "",
+        "header": "",
+        "prefix": "",
+        "secret_ref": "",
         "client_id_ref": "",
         "client_secret_ref": "",
         "auth_command": [],
@@ -178,7 +178,7 @@
       "billing": "api",
       "model_naming": {
         "served_template": "{model}",
-        "version_separator": "-"
+        "version_separator": "."
       },
       "last_resort": false,
       "disabled": false,
@@ -189,7 +189,7 @@
           "group": 1,
           "pools": ["auto", "native"],
           "runners": {"default": "cli", "allowed": ["cli", "pi"]},
-          "via_proxy": false,
+          "via_proxy": true,
           "env_set": {},
           "env_unset": [],
           "cli_flags": [],
@@ -201,18 +201,111 @@
           "group": 2,
           "pools": ["auto"],
           "runners": {"default": "cli", "allowed": ["cli", "pi"]},
-          "via_proxy": false,
+          "via_proxy": true,
           "env_set": {},
           "env_unset": [],
           "cli_flags": [],
           "abilities": []
         }
       },
-      "profiles": {}
+      "profiles": {
+        "chatgpt": {
+          "id": "chatgpt",
+          "provider": "openai",
+          "account": "edotau",
+          "pools": ["auto", "native"],
+          "endpoint": {
+            "host": "",
+            "base_url": "",
+            "wire_paths": {},
+            "http_version": "auto",
+            "headers_add": {},
+            "headers_drop": []
+          },
+          "auth": {
+            "kind": "cli",
+            "header": "",
+            "prefix": "",
+            "secret_ref": "",
+            "client_id_ref": "",
+            "client_secret_ref": "",
+            "auth_command": ["codex", "login", "status"],
+            "account_command": []
+          },
+          "billing": "subscription",
+          "disabled": false,
+          "agents": {
+            "codex": {
+              "agent": "codex",
+              "label": "codex",
+              "group": 1,
+              "pools": ["auto", "native"],
+              "runners": {"default": "cli", "allowed": ["cli"]},
+              "via_proxy": false,
+              "env_set": {},
+              "env_unset": [],
+              "cli_flags": [],
+              "abilities": []
+            }
+          }
+        },
+        "openai-api": {
+          "id": "openai-api",
+          "provider": "openai",
+          "account": "",
+          "pools": ["auto", "native"],
+          "endpoint": {
+            "host": "",
+            "base_url": "",
+            "wire_paths": {},
+            "http_version": "auto",
+            "headers_add": {},
+            "headers_drop": []
+          },
+          "auth": {
+            "kind": "key",
+            "header": "Authorization",
+            "prefix": "Bearer",
+            "secret_ref": "OPENAI_API_KEY",
+            "client_id_ref": "",
+            "client_secret_ref": "",
+            "auth_command": [],
+            "account_command": []
+          },
+          "billing": "api",
+          "disabled": false,
+          "agents": {
+            "codex": {
+              "agent": "codex",
+              "label": "codex",
+              "group": 1,
+              "pools": ["auto", "native"],
+              "runners": {"default": "cli", "allowed": ["cli", "pi"]},
+              "via_proxy": true,
+              "env_set": {},
+              "env_unset": [],
+              "cli_flags": [],
+              "abilities": []
+            },
+            "opencode": {
+              "agent": "opencode",
+              "label": "opencode",
+              "group": 2,
+              "pools": ["auto"],
+              "runners": {"default": "cli", "allowed": ["cli", "pi"]},
+              "via_proxy": true,
+              "env_set": {},
+              "env_unset": [],
+              "cli_flags": [],
+              "abilities": []
+            }
+          }
+        }
+      }
     },
     "google": {
       "id": "google",
-      "name": "Google Gemini API / Antigravity",
+      "name": "Google: the Antigravity CLI's Google sign-in (agy) and the Gemini API key (gemini-api)",
       "pools": ["auto", "native"],
       "surface": "direct",
       "wire": "gemini",
@@ -225,10 +318,10 @@
         "headers_drop": []
       },
       "auth": {
-        "kind": "cli",
-        "header": "Authorization",
-        "prefix": "Bearer",
-        "secret_ref": "GEMINI_API_KEY",
+        "kind": "",
+        "header": "",
+        "prefix": "",
+        "secret_ref": "",
         "client_id_ref": "",
         "client_secret_ref": "",
         "auth_command": [],
@@ -248,7 +341,7 @@
           "group": 1,
           "pools": ["auto", "native"],
           "runners": {"default": "cli", "allowed": ["cli", "pi"]},
-          "via_proxy": false,
+          "via_proxy": true,
           "env_set": {},
           "env_unset": [],
           "cli_flags": [],
@@ -260,14 +353,107 @@
           "group": 2,
           "pools": ["auto"],
           "runners": {"default": "cli", "allowed": ["cli", "pi"]},
-          "via_proxy": false,
+          "via_proxy": true,
           "env_set": {},
           "env_unset": [],
           "cli_flags": [],
           "abilities": []
         }
       },
-      "profiles": {}
+      "profiles": {
+        "agy": {
+          "id": "agy",
+          "provider": "google",
+          "account": "edotau",
+          "pools": ["auto", "native"],
+          "endpoint": {
+            "host": "",
+            "base_url": "",
+            "wire_paths": {},
+            "http_version": "auto",
+            "headers_add": {},
+            "headers_drop": []
+          },
+          "auth": {
+            "kind": "cli",
+            "header": "",
+            "prefix": "",
+            "secret_ref": "",
+            "client_id_ref": "",
+            "client_secret_ref": "",
+            "auth_command": ["agy", "usage", "--json"],
+            "account_command": []
+          },
+          "billing": "subscription",
+          "disabled": false,
+          "agents": {
+            "gemini": {
+              "agent": "gemini",
+              "label": "gemini",
+              "group": 1,
+              "pools": ["auto", "native"],
+              "runners": {"default": "cli", "allowed": ["cli"]},
+              "via_proxy": false,
+              "env_set": {},
+              "env_unset": [],
+              "cli_flags": [],
+              "abilities": []
+            }
+          }
+        },
+        "gemini-api": {
+          "id": "gemini-api",
+          "provider": "google",
+          "account": "",
+          "pools": ["auto", "native"],
+          "endpoint": {
+            "host": "",
+            "base_url": "",
+            "wire_paths": {},
+            "http_version": "auto",
+            "headers_add": {},
+            "headers_drop": []
+          },
+          "auth": {
+            "kind": "key",
+            "header": "x-goog-api-key",
+            "prefix": "",
+            "secret_ref": "GEMINI_API_KEY",
+            "client_id_ref": "",
+            "client_secret_ref": "",
+            "auth_command": [],
+            "account_command": []
+          },
+          "billing": "api",
+          "disabled": false,
+          "agents": {
+            "gemini": {
+              "agent": "gemini",
+              "label": "gemini",
+              "group": 1,
+              "pools": ["auto", "native"],
+              "runners": {"default": "cli", "allowed": ["cli", "pi"]},
+              "via_proxy": true,
+              "env_set": {},
+              "env_unset": [],
+              "cli_flags": [],
+              "abilities": []
+            },
+            "opencode": {
+              "agent": "opencode",
+              "label": "opencode",
+              "group": 2,
+              "pools": ["auto"],
+              "runners": {"default": "cli", "allowed": ["cli", "pi"]},
+              "via_proxy": true,
+              "env_set": {},
+              "env_unset": [],
+              "cli_flags": [],
+              "abilities": []
+            }
+          }
+        }
+      }
     },
     "databricks": {
       "id": "databricks",

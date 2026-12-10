@@ -174,9 +174,12 @@ func addServedModels(store *vault.Store, into map[string]any) {
 				continue
 			}
 			for _, m := range served {
-				into[string(m.ID)] = map[string]any{}
+				into[string(m.ID)] = struct{}{}
+				if m.Served != "" {
+					into[string(m.Served)] = struct{}{}
+				}
 				// A dispatch names the catalog id; opencode refuses a model its config does not list.
-				into[string(registry.CatalogModel(spec, m.ID))] = map[string]any{}
+				into[string(registry.CatalogModelFor(spec, prof, m.ID))] = struct{}{}
 			}
 		}
 	}

@@ -161,6 +161,11 @@ func (p *planner) primaryPin() (table.Pin, bool) {
 	if pinned && (o.Auth != "" || o.Account != "") && o.Provider == "" && o.Profile == "" && !p.hasProviderCell(pin.Agent, pin.Provider) {
 		pin, pinned = table.Pin{}, false
 	}
+	// Auth or account filters can switch to a sibling profile on the pinned provider (e.g. ultra -> api).
+	if pinned && (o.Auth != "" || o.Account != "") && o.Profile == "" && pin.Profile != "" &&
+		!p.hasProfileCell(pin.Agent, pin.Provider, pin.Profile) {
+		pin.Profile = ""
+	}
 	if pinned && p.poolLocked() && !p.pinInPool(pin) {
 		pin, pinned = table.Pin{}, false
 	}
@@ -217,7 +222,7 @@ func (p *planner) canonical(id route.ModelID) route.ModelID {
 		p.spelled = map[route.ModelID]route.ModelID{}
 		for _, listing := range p.in.Inventory.Served {
 			for _, m := range listing {
-				plain := route.ModelID(strings.TrimPrefix(string(m.ID), "databricks-")) // as servedMatches reads it
+				plain := route.ModelID(strings.TrimPrefix(strings.TrimPrefix(string(m.ID), "databricks-"), "system.ai."))
 				p.spelled[m.ID] = plain
 				if m.Served != "" {
 					p.spelled[m.Served] = plain
@@ -228,8 +233,8 @@ func (p *planner) canonical(id route.ModelID) route.ModelID {
 	if plain, ok := p.spelled[id]; ok {
 		return plain
 	}
-	// An unlisted databricks- spelling is its catalog id; a versionless one (claude-opus) is its family alias (opus).
-	plain := strings.TrimPrefix(string(id), "databricks-")
+	// An unlisted databricks- or system.ai. spelling is its catalog id; versionless claude-opus maps to opus.
+	plain := strings.TrimPrefix(strings.TrimPrefix(string(id), "databricks-"), "system.ai.")
 	for _, name := range []string{plain, strings.TrimPrefix(plain, "claude-")} {
 		if resolved, ok := p.in.Catalog.Canonical(name); ok {
 			return resolved
@@ -514,6 +519,15 @@ func (p *planner) hasProviderCell(agent route.AgentID, provider route.ProviderID
 	return false
 }
 
+func (p *planner) hasProfileCell(agent route.AgentID, provider route.ProviderID, profile route.ProfileID) bool {
+	for _, entry := range p.in.Inventory.Entries {
+		if (agent == "" || entry.Agent == agent) && entry.Provider == provider && entry.Profile == profile {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *planner) emptyReason() string {
 	if len(p.plan.Skipped) != 0 {
 		skip := p.bestSkip()
@@ -624,9 +638,11 @@ func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate
 	for _, prof := range primaryPerHost(dbxProfiles, hosts) {
 		primary[route.ProviderDatabricks.Login(prof)] = true
 	}
-	var head, secondary, other []route.LoginID
+	var head, secondary, gateway, other []route.LoginID
 	for _, login := range logins {
 		switch {
+		case isGatewayListing(p.in.Inventory.Served[login]):
+			gateway = append(gateway, login)
 		case primary[login]:
 			head = append(head, login)
 		case strings.HasPrefix(string(login), string(route.ProviderDatabricks)+"·"):
@@ -637,10 +653,21 @@ func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate
 	}
 	slices.SortStableFunc(head, compareCanonicalDBXLogin)
 	slices.SortStableFunc(secondary, compareCanonicalDBXLogin)
+	slices.SortStableFunc(gateway, compareCanonicalDBXLogin)
 	out := make([]route.LoginID, 0, len(logins))
 	out = append(out, head...)
 	out = append(out, secondary...)
+	out = append(out, gateway...)
 	return append(out, other...)
+}
+
+func isGatewayListing(listed []reach.ServedModel) bool {
+	for _, m := range listed {
+		if strings.HasPrefix(string(m.Served), "system.ai.") || strings.HasPrefix(string(m.ID), "system.ai.") {
+			return true
+		}
+	}
+	return false
 }
 
 func compareCanonicalDBXLogin(a, b route.LoginID) int {

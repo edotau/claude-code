@@ -552,4 +552,7 @@ func registerPlanBuiltins(reg *workflow.Registry) {
 			entries = verb.NonNilSlice(entries)
 			return planArchiveOut{Archived: entries, Count: len(entries)}, nil
 		})
+	workflow.RegisterTyped(reg, "plan.scaffold", "create a dated draft from docs/templates/plan.md; an existing draft is kept",
+		scaffoldPlan)
+	workflow.RegisterTyped(reg, "plan.check", "report a plan's workflow stage and findings against the template", checkPlan)
 }

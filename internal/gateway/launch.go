@@ -529,6 +529,11 @@ func firstDbxProfile(ctx context.Context, vaultPath string) (route.ProfileID, er
 		return "", err
 	}
 	profiles := reg.DatabricksProfiles()
+	for _, p := range profiles {
+		if !p.ManualOnly() && p.Surface != route.SurfaceGateway {
+			return p.ID, nil
+		}
+	}
 	if len(profiles) == 0 {
 		// Routing reads registry profiles only; a ~/.databrickscfg section becomes one through import.
 		return "", errors.New("no Databricks profile in the provider registry; add yours with " +
@@ -567,9 +572,11 @@ func launchAccessFor(
 		return launch.Access{}, err
 	}
 	src := launch.Sources{Registry: reg, Acquirer: auth.NewAcquirer(store, nil), Dispatch: dispatch, Try: try}
-	if multiProfile && r.ViaProxy && r.Provider == route.ProviderDatabricks {
+	if r.ViaProxy && r.Provider == route.ProviderDatabricks && isSystemAIModel(r) && r.Profile != "ai-gateway" {
+		src.Profiles = []route.ProfileID{"ai-gateway", r.Profile}
+	} else if multiProfile && r.ViaProxy && r.Provider == route.ProviderDatabricks {
 		for _, p := range reg.DatabricksProfiles() {
-			if !p.Disabled {
+			if !p.Disabled && !p.ManualOnly() && p.Surface != route.SurfaceGateway {
 				src.Profiles = append(src.Profiles, p.ID)
 			}
 		}
@@ -643,11 +650,14 @@ func dryRunPath(ctx context.Context, r route.Resolved, vaultPath string) (string
 		if reg, err := launchRegistry(ctx, vaultPath); err == nil {
 			if prov, prof, ok := reg.Profile(r.Provider, r.Profile); ok {
 				a.BaseURL, _ = registry.Endpoint(r, prov, prof) // an unusable base shows as empty; launch reports the error
-				a.SignIn = prof.Auth == reach.AuthCLI
+				a.SignIn = prov.EffectiveAuth(prof).Kind == string(reach.AuthCLI)
 			}
 		}
 		if a.SignIn {
-			return "the CLI's own sign-in (CLAUDE_CODE_OAUTH_TOKEN is set at launch when the vault holds it)", a
+			if r.Provider == route.ProviderAnthropic {
+				return "the CLI's own sign-in (CLAUDE_CODE_OAUTH_TOKEN is set at launch when the vault holds it)", a
+			}
+			return "the CLI's own sign-in", a
 		}
 		return fmt.Sprintf("direct %s (%s; credential acquired at launch)", a.BaseURL, r.Exposure), a
 	}

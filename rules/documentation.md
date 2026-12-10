@@ -36,6 +36,8 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
   the same names in the vault environment, then the defaults. A relative override resolves against the repository root.
 - A session resolves both once at launch; a changed variable applies to sessions started afterwards.
 - A file enters the plans directory only under its final dated name. Design leaves write drafts, never plans.
+- A draft starts with `claude-code plan new` and is written by stage against `claude-code plan check`
+  (`docs/reference/workflow.md` → Writing a Plan).
 - A plan passes `bin/mdsmith check` before it is handed over: each task's fenced `yaml` block (read by
   `claude-code plan ready|tick`) has a blank line before and after it, and no section is left empty.
 - `claude-code plan lint` and `make docs WHAT=plan` list misnamed files and index rows with no file; both print and exit
@@ -44,6 +46,8 @@ Where each kind of document goes. How to write it: `rules/quality.md` → Writin
 ```bash
 claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--root <dir>] [--format text|json]
 claude-code plan lint [--plans-dir D] [--root R] [--format text|json]
+claude-code plan new <slug> --title "<title>" [--drafts-dir D]    # dated draft from docs/templates/plan.md
+claude-code plan check <draft> [--format text|json]               # stage, findings, next; prints and exits 0
 ```
 
 ## Templates are generated

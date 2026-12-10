@@ -93,5 +93,8 @@
     "**/state/**": true,
     "**/telemetry/**": true,
     "**/transcripts/**": true
-  }
+  },
+  "claudeCodeAgents.tasksDefaultSource": "jira",
+  "websearch.useSearchResultsDirectly": true,
+  "claudeCodeAgents.bitbucketUrl": "https://bitbucket.biscrum.com"
 }

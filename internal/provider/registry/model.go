@@ -45,8 +45,10 @@ type ProfileSpec struct {
 	ID               route.ProfileID                          `json:"id,omitempty"`
 	Provider         route.ProviderID                         `json:"provider,omitempty"`
 	Pools            []route.Pool                             `json:"pools,omitempty"`
+	Surface          route.Surface                            `json:"surface,omitempty"`
 	Endpoint         route.EndpointSpec                       `json:"endpoint,omitzero"`
 	AuthSpec         route.AuthSpec                           `json:"auth_spec,omitzero"`
+	ModelNaming      route.ModelNamingSpec                    `json:"model_naming,omitzero"`
 	AgentBindings    map[route.AgentID]route.AgentBindingSpec `json:"agent_bindings,omitempty"`
 	BaseURL          string                                   `json:"base_url,omitempty"`
 	Auth             reach.AuthKind                           `json:"auth,omitempty"`
@@ -56,6 +58,7 @@ type ProfileSpec struct {
 	ClientSecretName string                                   `json:"client_secret_name,omitempty"`
 	WorkspaceHost    string                                   `json:"workspace_host,omitempty"`
 	Account          string                                   `json:"account,omitempty"`
+	Models           []string                                 `json:"models,omitempty"`
 	// Agents and Runners name who is routed here unasked; empty means any. A request naming the profile lifts both.
 	Agents   []route.AgentID `json:"agents,omitempty"`
 	Runners  []route.Runner  `json:"runners,omitempty"`
@@ -79,12 +82,35 @@ func (p ProfileSpec) Takes(agent route.AgentID, runner route.Runner) bool {
 // Login is the credential key of this profile.
 func (p ProfileSpec) Login() route.LoginID { return p.Provider.Login(p.ID) }
 
+// ManualOnly reports whether this profile is restricted to the manual opt-in pool.
+func (p ProfileSpec) ManualOnly() bool {
+	return len(p.Pools) > 0 && !slices.ContainsFunc(p.Pools, func(pool route.Pool) bool {
+		return pool != route.PoolManual
+	})
+}
+
+// HasManualModel reports whether model is listed in this profile's curated Models list.
+func (p ProfileSpec) HasManualModel(model route.ModelID) bool {
+	if model == "" || len(p.Models) == 0 {
+		return false
+	}
+	want := strings.TrimPrefix(strings.TrimPrefix(string(model), "system.ai."), "databricks-")
+	for _, m := range p.Models {
+		if m == string(model) || m == want {
+			return true
+		}
+	}
+	return false
+}
+
 // Clone returns a copy that shares no map or slice with the receiver.
 func (p ProfileSpec) Clone() ProfileSpec {
 	p.Pools = slices.Clone(p.Pools)
 	p.Endpoint = p.Endpoint.Clone()
 	p.AuthSpec = p.AuthSpec.Clone()
+	p.ModelNaming = p.ModelNaming.Clone()
 	p.AgentBindings = cloneBindings(p.AgentBindings)
+	p.Models = slices.Clone(p.Models)
 	p.Agents, p.Runners = slices.Clone(p.Agents), slices.Clone(p.Runners)
 	p.Options = cloneOptions(p.Options)
 	return p
@@ -147,6 +173,11 @@ func (p ProviderSpec) EffectiveAuth(prof ProfileSpec) route.AuthSpec {
 	return base.Merge(over)
 }
 
+// EffectiveSurface returns the profile's surface when set, otherwise the provider's surface.
+func (p ProviderSpec) EffectiveSurface(prof ProfileSpec) route.Surface {
+	return cmp.Or(prof.Surface, p.Surface)
+}
+
 // EffectiveModelNaming returns ModelNaming, lifting legacy Options keys for un-normalized test literals.
 func (p ProviderSpec) EffectiveModelNaming() route.ModelNamingSpec {
 	n := p.ModelNaming.Clone()
@@ -164,6 +195,11 @@ func (p ProviderSpec) EffectiveModelNaming() route.ModelNamingSpec {
 		n.ModelWires = optionsModelWires(p.Options)
 	}
 	return n
+}
+
+// EffectiveModelNamingFor overlays profile-level naming on top of the provider's effective model naming.
+func (p ProviderSpec) EffectiveModelNamingFor(prof ProfileSpec) route.ModelNamingSpec {
+	return p.EffectiveModelNaming().Merge(prof.ModelNaming)
 }
 
 // EffectiveAgentBinding merges the provider's and profile's agent binding for agent.

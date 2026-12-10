@@ -380,6 +380,8 @@ func newToken(provider registry.ProviderSpec, profile registry.ProfileSpec, iden
 		token.Kind, token.HeaderName, token.Prefix = KindHeader, header, prefix
 	case header == "" && provider.Wire == route.WireAnthropic && kind == reach.AuthKey:
 		token.Kind = KindAPIKey
+	case header == "" && provider.Wire == route.WireGemini && kind == reach.AuthKey:
+		token.Kind, token.HeaderName = KindHeader, "x-goog-api-key"
 	}
 	return token
 }

@@ -51,6 +51,7 @@ type Surface string
 // Endpoint surfaces.
 const (
 	SurfaceServing Surface = "serving"
+	SurfaceGateway Surface = "gateway"
 	SurfaceDirect  Surface = "direct"
 	SurfaceProxy   Surface = "proxy"
 	SurfaceCLI     Surface = "cli"
@@ -59,7 +60,7 @@ const (
 // Valid reports a known surface.
 func (s Surface) Valid() bool {
 	switch s {
-	case SurfaceServing, SurfaceDirect, SurfaceProxy, SurfaceCLI:
+	case SurfaceServing, SurfaceGateway, SurfaceDirect, SurfaceProxy, SurfaceCLI:
 		return true
 	}
 	return false
@@ -151,12 +152,13 @@ const (
 	PoolNative     Pool = "native"
 	PoolHybrid     Pool = "hybrid"
 	PoolDatabricks Pool = "databricks"
+	PoolManual     Pool = "manual"
 )
 
 // Valid reports a known pool, including auto.
 func (p Pool) Valid() bool {
 	switch p {
-	case PoolAuto, PoolClaude, PoolNative, PoolHybrid, PoolDatabricks:
+	case PoolAuto, PoolClaude, PoolNative, PoolHybrid, PoolDatabricks, PoolManual:
 		return true
 	}
 	return false

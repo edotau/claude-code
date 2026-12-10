@@ -54,9 +54,13 @@ func (p *planner) quotaHealth(login route.LoginID, e reach.ReachEntry) (string, 
 	if available, until := p.quota.Available(login, e.Model, p.in.Now); !available {
 		return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
 	}
-	if e.Provider == route.ProviderDatabricks && !strings.HasPrefix(string(e.Model), "databricks-") {
-		if available, until := p.quota.Available(login, "databricks-"+e.Model, p.in.Now); !available {
-			return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
+	if e.Provider == route.ProviderDatabricks &&
+		!strings.HasPrefix(string(e.Model), "databricks-") &&
+		!strings.HasPrefix(string(e.Model), "system.ai.") {
+		for _, alt := range []route.ModelID{"databricks-" + e.Model, "system.ai." + e.Model} {
+			if available, until := p.quota.Available(login, alt, p.in.Now); !available {
+				return "quota", "observed cooldown until " + until.Format(time.RFC3339Nano)
+			}
 		}
 	}
 	return "", ""
@@ -81,8 +85,14 @@ func modelObservedHealth(e reach.ReachEntry, state reach.LoginState, now time.Ti
 	if gate, reason := observedHealth(state.Models[e.Model], now); gate != "" {
 		return gate, reason
 	}
-	if e.Provider == route.ProviderDatabricks && !strings.HasPrefix(string(e.Model), "databricks-") {
-		return observedHealth(state.Models["databricks-"+e.Model], now)
+	if e.Provider == route.ProviderDatabricks &&
+		!strings.HasPrefix(string(e.Model), "databricks-") &&
+		!strings.HasPrefix(string(e.Model), "system.ai.") {
+		for _, alt := range []route.ModelID{"databricks-" + e.Model, "system.ai." + e.Model} {
+			if gate, reason := observedHealth(state.Models[alt], now); gate != "" {
+				return gate, reason
+			}
+		}
 	}
 	return "", ""
 }
@@ -125,7 +135,11 @@ func servedMatches(provider route.ProviderID, servedID, model route.ModelID) boo
 	if servedID == model {
 		return true
 	}
-	return provider == route.ProviderDatabricks && strings.TrimPrefix(string(servedID), "databricks-") == string(model)
+	if provider != route.ProviderDatabricks {
+		return false
+	}
+	plain := strings.TrimPrefix(strings.TrimPrefix(string(servedID), "databricks-"), "system.ai.")
+	return plain == string(model)
 }
 
 func hasReadyServed(provider route.ProviderID, listing []reach.ServedModel, model route.ModelID) bool {
@@ -179,7 +193,10 @@ func observedHealth(state reach.RouteState, now time.Time) (string, string) {
 
 func (p *planner) tierRank(e reach.ReachEntry) (int, route.Effort, bool) {
 	for i, entry := range p.entries {
-		pin := table.Pin{Agent: entry.Agent, Provider: entry.Provider, Model: p.canonical(entry.Model), Runner: entry.Runner}
+		pin := table.Pin{
+			Agent: entry.Agent, Provider: entry.Provider, Profile: entry.Profile,
+			Model: p.canonical(entry.Model), Runner: entry.Runner,
+		}
 		if d, ok := p.defaultRunner(e.Agent, e.Provider, pin.Model); ok && pin.Runner != "" {
 			pin.Runner = d // the tier row's place belongs to the cell's default runner
 		}
@@ -248,6 +265,8 @@ func (p *planner) coordsInPool(
 	case route.PoolClaude:
 		ok := slices.Contains([]route.ProviderID{route.ProviderAnthropic, route.ProviderDatabricks}, provider)
 		return ok && p.modelFamily(provider, profile, model) == "claude"
+	case route.PoolManual:
+		return true
 	}
 	return false
 }
@@ -263,7 +282,9 @@ func (p *planner) modelFamily(provider route.ProviderID, profile route.ProfileID
 			}
 		}
 	}
-	if strings.HasPrefix(string(model), "claude-") || strings.HasPrefix(string(model), "databricks-claude-") {
+	if strings.HasPrefix(string(model), "claude-") ||
+		strings.HasPrefix(string(model), "databricks-claude-") ||
+		strings.HasPrefix(string(model), "system.ai.claude-") {
 		return "claude"
 	}
 	return ""
@@ -294,7 +315,10 @@ func (p *planner) explainMissing() {
 		p.missing(p.primary, "requested route or agent pin")
 	} else {
 		for _, entry := range p.entries {
-			pin := table.Pin{Agent: entry.Agent, Provider: entry.Provider, Model: p.canonical(entry.Model), Runner: entry.Runner}
+			pin := table.Pin{
+				Agent: entry.Agent, Provider: entry.Provider, Profile: entry.Profile,
+				Model: p.canonical(entry.Model), Runner: entry.Runner,
+			}
 			p.missing(pin, "tier/pool table entry")
 		}
 	}

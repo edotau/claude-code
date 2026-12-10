@@ -5,7 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 const { buildModel, diffModel, planTick, shouldPost, detailPlan, detailMessage } = require('./lib/model');
-const { UsageViewProvider, USAGE_VIEW_ID } = require('./lib/usage-view');
+const { UsageViewProvider } = require('./lib/usage-view');
 
 const VIEW_ID = 'agentsView.tasks';
 let OUTPUT = null;
@@ -32,8 +32,10 @@ function run(args, timeout) {
 }
 
 class AgentsViewProvider {
-  constructor(status) {
+  constructor(status, usage) {
     this.status = status;
+    this.usage = usage;
+    this.tab = 'tasks';
     this.view = null;
     this.timer = null;
     this.busy = false;
@@ -49,9 +51,10 @@ class AgentsViewProvider {
   resolveWebviewView(view) {
     this.view = view;
     const media = vscode.Uri.joinPath(this.extUri, 'media');
-    view.webview.options = { enableScripts: true, localResourceRoots: [media] };
+    view.webview.options = { enableScripts: true, localResourceRoots: [media, vscode.Uri.joinPath(this.extUri, 'lib')] };
     view.webview.html = this.html(view.webview, media);
     view.webview.onDidReceiveMessage((m) => this.onMessage(m));
+    this.usage.attachView(view);
     view.onDidChangeVisibility(() => this.syncTimer());
     view.onDidDispose(() => { this.view = null; this.syncTimer(); });
     this.syncTimer();
@@ -62,12 +65,17 @@ class AgentsViewProvider {
     const u = (f) => webview.asWebviewUri(vscode.Uri.joinPath(media, f));
     const csp = `default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';`;
     return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="${csp}">` +
-      `<link rel="stylesheet" href="${u('panel.css')}"></head><body><div id="root" role="tree"></div>` +
-      `<script nonce="${nonce}" src="${u('panel.js')}"></script></body></html>`;
+      `<link rel="stylesheet" href="${u('panel.css')}"></head><body><div id="tabs" class="tabs" role="tablist"></div>` +
+      `<div id="root" role="tree"></div><div id="usage-root" hidden></div>` +
+      `<script nonce="${nonce}" src="${u('tabs.js')}"></script>` +
+      `<script nonce="${nonce}" src="${u('panel.js')}"></script>` +
+      `<script nonce="${nonce}" src="${webview.asWebviewUri(vscode.Uri.joinPath(this.extUri, 'lib', 'usage-model.js'))}"></script>` +
+      `<script nonce="${nonce}" src="${u('usage.js')}"></script></body></html>`;
   }
 
   syncTimer() {
-    const on = this.view && this.view.visible;
+    // The dispatch poll only runs while the Tasks pane is the one showing.
+    const on = this.view && this.view.visible && this.tab === 'tasks';
     if (on && !this.timer) {
       this.tick();
       this.timer = setInterval(() => this.tick(), cfg().seconds * 1000);
@@ -163,6 +171,10 @@ class AgentsViewProvider {
       if (this.model) this.post({ type: 'model', model: this.model, error: '' });
       return this.tick(true);
     }
+    if (m.type === 'tab') {
+      this.tab = m.tab === 'usage' ? 'usage' : 'tasks';
+      return this.syncTimer();
+    }
     if (m.type === 'toggle') {
       this.expanded.set(m.id, !!m.open);
       if (m.open) this.loadDetail(m.id, true);
@@ -212,15 +224,14 @@ function activate(context) {
   status.command = 'agentsView.focus';
   const output = vscode.window.createOutputChannel('Agents View');
   OUTPUT = output;
-  const provider = new AgentsViewProvider(status);
-  provider.extUri = context.extensionUri;
   const usage = new UsageViewProvider(context.extensionUri, run);
+  const provider = new AgentsViewProvider(status, usage);
+  provider.extUri = context.extensionUri;
   context.subscriptions.push(
     status, output, usage,
     vscode.window.registerWebviewViewProvider(VIEW_ID, provider, { webviewOptions: { retainContextWhenHidden: false } }),
-    vscode.window.registerWebviewViewProvider(USAGE_VIEW_ID, usage),
     vscode.commands.registerCommand('agentsView.refresh', () => provider.tick(true)),
-    vscode.commands.registerCommand('agentsView.focus', () => vscode.commands.executeCommand(VIEW_ID + '.focus')),
+    vscode.commands.registerCommand('agentsView.focus', () => vscode.commands.executeCommand(VIEW_ID + '.focus').then(() => provider.post({ type: 'tab', tab: 'tasks' }))),
     vscode.commands.registerCommand('agentsView.openUsage', () => usage.openPreferred()),
     vscode.commands.registerCommand('agentsView.openUsageTab', () => usage.openEditorTab()),
     vscode.commands.registerCommand('agentsView.refreshUsage', () => usage.tick()),

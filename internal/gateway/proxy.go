@@ -311,8 +311,11 @@ func withModelFacts(cfg ladder.Config, store *vault.Store) ladder.Config {
 // servedModel maps a hop's catalog model to the id its provider serves, through the one registry mapping.
 func servedModel(reg *registry.Registry) func(route.Resolved) route.ModelID {
 	return func(t route.Resolved) route.ModelID {
-		prov, _, _ := reg.Profile(t.Provider, t.Profile)
-		return registry.ServedIn(prov, t.Model, listedModels(string(t.Provider.Login(t.Profile))))
+		if t.ModelNaming != nil && t.ModelNaming.Prefix() == "system.ai." {
+			return t.ModelNaming.FormatServed(t.Model)
+		}
+		prov, prof, _ := reg.Profile(t.Provider, t.Profile)
+		return registry.ServedInProfile(prov, prof, t.Model, listedModels(string(t.Provider.Login(t.Profile))))
 	}
 }
 
@@ -323,6 +326,10 @@ func (s slotSender) Do(ctx context.Context, req upstream.Request) (*upstream.Res
 	if req.Target.Provider == route.ProviderDatabricks && req.Target.Login.Valid() {
 		release := HoldLoginSlot(req.Target.Login)
 		defer release()
+		if isSystemAIModel(req.Target) {
+			releaseGW := HoldGatewaySlot(req.Target.Login)
+			defer releaseGW()
+		}
 	}
 	return s.inner.Do(ctx, req)
 }
@@ -344,11 +351,14 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	}
 	rf := ResolveFlags{Model: string(in.Model), Profile: string(in.Profile),
 		Session: cmp.Or(in.Claims.Dispatch, in.Claims.Nonce)}
+	gwEnv := in.TargetProfile
 	multiProfile := rf.Profile == "" && len(in.Claims.Profiles) > 1
-	if rf.Profile == "" && len(in.Claims.Profiles) == 1 {
+	if len(in.Claims.Profiles) == 2 && in.Claims.Profiles[0] == "ai-gateway" {
+		rf.Profile, multiProfile, gwEnv = "ai-gateway", false, in.Claims.Profiles[1]
+	} else if rf.Profile == "" && len(in.Claims.Profiles) == 1 {
 		rf.Profile = string(in.Claims.Profiles[0])
 	}
-	key := buildProxyPlanKey(agent, rf, in, multiProfile)
+	key := buildProxyPlanKey(agent, rf, in, multiProfile, gwEnv)
 	var stamp proxyPlanStamp
 	if p.cache != nil {
 		stamp = currentProxyPlanStamp(paths.StateDir(), paths.VaultPath())
@@ -358,7 +368,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	}
 	p.vault.mu.Lock() // LoadPickInput opens the vault itself; the lock keeps it off a concurrent Acquire's open
 	rf = resolveProxyProvider(ctx, rf, in.Claims.Profiles, multiProfile)
-	plan, err := planProxyRoute(ctx, agent, rf, in.Claims.Dispatch == "")
+	plan, err := planProxyRoute(ctx, agent, rf, in.Claims.Dispatch == "", in.Dispatch == "", gwEnv)
 	p.vault.mu.Unlock()
 	if err != nil {
 		return plan, err
@@ -390,7 +400,9 @@ func resolveProxyProvider(
 }
 
 // planProxyRoute spreads concurrent interactive Databricks calls across dev/qa/prod and adds sibling failover hops.
-func planProxyRoute(ctx context.Context, agent route.AgentID, rf ResolveFlags, interactive bool) (route.RoutePlan, error) {
+func planProxyRoute(
+	ctx context.Context, agent route.AgentID, rf ResolveFlags, interactive, noDispatch bool, gwEnv route.ProfileID,
+) (route.RoutePlan, error) {
 	if rf.Provider != string(route.ProviderDatabricks) {
 		return PlanOrWiden(ctx, agent, rf)
 	}
@@ -399,6 +411,15 @@ func planProxyRoute(ctx context.Context, agent route.AgentID, rf ResolveFlags, i
 			rf.Session = ""
 		}
 		return PlanOrWiden(ctx, agent, rf)
+	}
+	if isManualProfile(ctx, route.ProviderID(rf.Provider), route.ProfileID(rf.Profile)) {
+		plan, err := PlanOrWiden(ctx, agent, rf)
+		if err == nil && len(plan.Hops) > 0 && (gwEnv != "" || (interactive && noDispatch)) {
+			if reg, rerr := launchRegistry(ctx, rf.VaultPath); rerr == nil {
+				expandGatewayAutoPlan(reg, filepath.Join(paths.StateDir(), "providers"), &plan, gwEnv)
+			}
+		}
+		return plan, err
 	}
 	wideRF := rf
 	wideRF.Profile, wideRF.Session = "", ""
@@ -502,6 +523,9 @@ func planCall(ctx context.Context, agent route.AgentID, rf ResolveFlags) (route.
 	if len(plan.Hops) > 0 {
 		if reg, rerr := launchRegistry(ctx, rf.VaultPath); rerr == nil {
 			StampRoutePlan(reg, &plan)
+			if rf.Profile == "ai-gateway" && route.Pool(rf.Pool) == route.PoolAuto {
+				expandGatewayAutoPlan(reg, filepath.Join(paths.StateDir(), "providers"), &plan, "")
+			}
 		}
 	}
 	return plan, err

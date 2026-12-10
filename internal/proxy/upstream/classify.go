@@ -155,6 +155,7 @@ type refineRule struct {
 var refineRules = []refineRule{
 	{http.StatusTooManyRequests, "tokens per minute", ErrRateLimit, ReasonTPM},
 	{http.StatusForbidden, "ai gateway", ErrFatal, ReasonGatewayOnly},
+	{http.StatusForbidden, "unity gateway", ErrFatal, ReasonGatewayOnly},
 	{http.StatusBadRequest, "is deprecated", ErrUnserved, ReasonDeprecated},
 }
 

@@ -14,14 +14,17 @@ model: inherit
 
 The single definition of plan writing in this harness: an architect that inspects the real codebase through
 `claude-code graph`, resolves design tradeoffs, and returns a self-contained plan following
-[docs/templates/plan.md](../docs/templates/plan.md). Reached through `Agent` with `subagent_type: "Plan"`; the request
-is the goal. This file overrides the host's built-in `Plan` agent.
+[docs/templates/plan.md](../docs/templates/plan.md). Reached through the host's built-in `/plan` and through
+`Agent` with `subagent_type: "Plan"`; the request is the goal. This file overrides the host's built-in `Plan` agent,
+so `/plan` needs no command file of its own.
 
 **The coordinating session writes plans itself** under these rules; it hands a plan to this agent only while it is
 busy finishing another task (owner ruling, 2026-12-06).
 
 ## Owns
 
+- **The plan workflow:** this file, `docs/templates/plan.md` and `internal/flow/plan` go together (`## Workflow`):
+  the template is the shape, Go generates and checks the draft, this agent writes the content.
 - **Plan structure and template:** `docs/templates/plan.md` (`YYYY-MM-DD-<slug>.md` with YAML frontmatter, `D<n>`
   decision blocks, and per-task YAML blocks). This file holds the plan, phase and delegation rules; every other agent
   that writes a plan points here.
@@ -61,6 +64,26 @@ All dispatched by the coordinating session after plan approval, never launched d
 - **`codex` (`Reviewer`) scouts** — review the drafted plan (`READY | NEEDS CLARIFICATION`,
   `skills/evaluate-code/references/audits.md` → Plan audit) or audit lane diffs (`skills/evaluate-code/SKILL.md`).
 
+## Workflow
+
+Go holds everything a program can decide; the agent writes only the content. The draft's stage is read from the file
+alone (`plan.Check` against `docs/templates/plan.md`), so a run can stop and be taken up again at any point.
+
+```bash
+claude-code plan new <slug> --title "<title>"     # dated draft from the template: id, date, snapshot, repo filled in Go
+claude-code plan check <draft>                    # stage, findings by line, and `next:` (prints, exits 0)
+```
+
+| Stage | The draft has | Do |
+| --- | --- | --- |
+| `context` | template lines left in `## Context` | Steps 0–3: goal, out of scope, Target-shape rows, `DECISION:` / `Rejected:` |
+| `decide` | an open `- [ ] D<n>` line | Approval stop 1: hand the draft back; the owner ticks or strikes each decision |
+| `tasks` | no open decision, findings left | write Phases, Waves, Risks and the task blocks; clear every finding listed |
+| `ready` | no finding | hand the draft's path back; the coordinating session files it under its dated name |
+
+Run `plan new`, edit the draft it names, run `plan check` after each pass and do what `next:` says. Never type the id,
+date, snapshot or repo by hand.
+
 ## Procedure
 
 Evidence commands:
@@ -74,6 +97,8 @@ claude-code graph callers <sym>...
 claude-code graph check
 claude-code paths plans [--plans-dir <dir>] [--drafts-dir <dir>] [--format text|json]  # dirs and their source
 claude-code plan lint
+claude-code plan new <slug> --title "<title>"
+claude-code plan check <draft>
 claude-code memory recall <query>...
 claude-code network websearch "<query>"
 rtk rg -n <pattern>

@@ -227,7 +227,7 @@ func newResolveFlagSet(name string, rf *ResolveFlags) *flag.FlagSet {
 	fs.StringVar(&rf.Runner, "runner", "", "execution runner (cli|pi|serve|sdk|http|auto)")
 	fs.StringVar(&rf.Tier, "tier", "", "routing tier (fast|standard|deep|frontier)")
 	fs.StringVar(&rf.Effort, "effort", "", "reasoning effort (minimal|low|medium|high|xhigh)")
-	fs.StringVar(&rf.Pool, "pool", "", "routing pool (auto|claude|native|hybrid|databricks)")
+	fs.StringVar(&rf.Pool, "pool", "", "routing pool (auto|claude|native|hybrid|databricks|manual)")
 	fs.StringVar(&rf.Fallback, "fallback", "", "fallback mode (none|pin|agents|all)")
 	fs.StringVar(&rf.Task, "task", "", "task prompt text for tier classification")
 	fs.StringVar(&rf.Format, "format", "text", "output format (text|json)")
@@ -404,6 +404,18 @@ func defaultModelRows() []models.ModelMeta {
 		{ID: "meta-llama-3-3-70b-instruct", Family: "llama", Wire: route.WireOpenAI, MaxOutput: 8192, SchemaDrop: []string{"pattern", "format"}},
 		{ID: "qwen3-next-80b-a3b-instruct", Family: "qwen", Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 10000, SchemaDrop: []string{"pattern", "format", "uniqueItems", "propertyNames", "minProperties", "maxProperties", "patternProperties"}},
 		{ID: "qwen35-122b-a10b", Family: "qwen", Wire: route.WireOpenAI, Reasoning: true, MaxOutput: 25000, ContentParts: true},
+		{ID: "amazon-ergo-1-0", Family: "amazon", Tier: route.TierStandard, Wire: route.WireResponses, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
+		{ID: "claude-fable-5-1-pre-efs-zdr", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
+		{ID: "claude-fable-5-2-pre-efs-zdr", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, ContextWindow: 1000000, MaxOutput: 128000, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
+		{ID: "deepseek-v4-1-flash-1017", Family: "deepseek", Tier: route.TierFast, Wire: route.WireOpenAI, ContextWindow: 131072, MaxOutput: 65536, Reasoning: true},
+		{ID: "gemini-4-carbon", Family: "gemini", Tier: route.TierFrontier, Wire: route.WireGemini, ContextWindow: 1048576, MaxOutput: 65536, Reasoning: true, Thinking: route.ThinkingLevel},
+		{ID: "gemini-4-hydrogen", Family: "gemini", Tier: route.TierStandard, Wire: route.WireGemini, ContextWindow: 1048576, MaxOutput: 65536, Reasoning: true, Thinking: route.ThinkingLevel, ContentParts: true},
+		{ID: "gemini-4-neon", Family: "gemini", Tier: route.TierDeep, Wire: route.WireGemini, ContextWindow: 1048576, MaxOutput: 65536, Reasoning: true, Thinking: route.ThinkingLevel},
+		{ID: "gpt-6-1-terra", Family: "gpt", Tier: route.TierStandard, Wire: route.WireResponses, ContextWindow: 1050000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
+		{ID: "gpt-6-2-astra", Family: "gpt", Tier: route.TierFrontier, Wire: route.WireResponses, ContextWindow: 1050000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
+		{ID: "gpt-6-2-sol", Family: "gpt", Tier: route.TierDeep, Wire: route.WireResponses, ContextWindow: 1050000, MaxOutput: 128000, Reasoning: true, MinEffort: route.EffortLow},
+		{ID: "kimi-k3-1-pro", Family: "kimi", Tier: route.TierDeep, Wire: route.WireOpenAI, ContextWindow: 1048576, MaxOutput: 131072, Reasoning: true},
+		{ID: "kimi-k3-1-pro-fast", Family: "kimi", Tier: route.TierFast, Wire: route.WireOpenAI, ContextWindow: 1048576, MaxOutput: 131072, Reasoning: true},
 	}
 }
 
@@ -516,27 +528,27 @@ func defaultRoutingTable() (*table.Table, error) {
 		"schema": 1,
 		"pool":   "auto",
 		"pins": map[string]any{
-			"claude":   map[string]any{"agent": "claude", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli"},
-			"codex":    map[string]any{"agent": "codex", "provider": "openai", "model": "gpt-6-1-sol", "runner": "cli"},
-			"gemini":   map[string]any{"agent": "gemini", "provider": "google", "model": "gemini-4-argon", "runner": "cli"},
-			"copilot":  map[string]any{"agent": "copilot", "provider": "github", "model": "claude-sonnet-5-5", "runner": "sdk"},
-			"opencode": map[string]any{"agent": "opencode", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli"},
+			"claude":   map[string]any{"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-sonnet-5-5", "runner": "cli", "effort": "high"},
+			"codex":    map[string]any{"agent": "codex", "provider": "openai", "profile": "chatgpt", "model": "gpt-6-1-sol", "runner": "cli", "effort": "high"},
+			"gemini":   map[string]any{"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-4-argon", "runner": "cli", "effort": "high"},
+			"copilot":  map[string]any{"agent": "copilot", "provider": "github", "model": "claude-sonnet-5-5", "runner": "sdk", "effort": "medium"},
+			"opencode": map[string]any{"agent": "opencode", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli", "effort": "medium"},
 		},
 		"tiers": map[string]any{
 			"fast": map[string]any{"auto": []map[string]any{
-				{"agent": "claude", "provider": "anthropic", "model": "claude-haiku-5-5", "runner": "cli"},
-				{"agent": "gemini", "provider": "google", "model": "gemini-3-8-flash", "runner": "cli"},
+				{"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-haiku-5-5", "runner": "cli", "effort": "low"},
+				{"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-3-8-flash", "runner": "cli", "effort": "low"},
 			}},
 			"standard": map[string]any{"auto": []map[string]any{
-				{"agent": "claude", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli"},
-				{"agent": "codex", "provider": "openai", "model": "gpt-6-1-sol", "runner": "cli"},
+				{"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-sonnet-5-5", "runner": "cli", "effort": "medium"},
+				{"agent": "codex", "provider": "openai", "profile": "chatgpt", "model": "gpt-6-1-sol", "runner": "cli", "effort": "medium"},
 			}},
 			"deep": map[string]any{"auto": []map[string]any{
-				{"agent": "claude", "provider": "anthropic", "model": "claude-opus-5-5", "runner": "cli"},
-				{"agent": "codex", "provider": "openai", "model": "gpt-6-astra", "runner": "cli"},
+				{"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-opus-5-5", "runner": "cli", "effort": "high"},
+				{"agent": "codex", "provider": "openai", "profile": "chatgpt", "model": "gpt-6-astra", "runner": "cli", "effort": "high"},
 			}},
 			"frontier": map[string]any{"auto": []map[string]any{
-				{"agent": "claude", "provider": "anthropic", "model": "claude-fable-5-2", "runner": "cli"},
+				{"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-fable-5-2", "runner": "cli", "effort": "high"},
 			}},
 		},
 	}
@@ -551,6 +563,8 @@ type inventoryFilter struct {
 	agent    route.AgentID
 	provider route.ProviderID
 	profile  route.ProfileID
+	pool     route.Pool
+	model    route.ModelID
 	account  string
 	auth     route.AuthMode
 	direct   bool
@@ -560,6 +574,8 @@ type inventoryFilter struct {
 func inventoryFilterFor(agent string, rf ResolveFlags) inventoryFilter {
 	f := inventoryFilter{
 		asked:   route.ProfileID(rf.Profile),
+		pool:    route.Pool(rf.Pool),
+		model:   route.ModelID(rf.Model),
 		account: route.Account(rf.Account).Normalize(),
 		auth:    route.AuthMode(rf.Auth),
 		direct:  rf.Direct,
@@ -629,6 +645,9 @@ func appendProviderCells(
 		if prof.Disabled || (filter.profile != "" && prof.ID != filter.profile) {
 			continue
 		}
+		if !admitProfile(prof, filter) {
+			continue
+		}
 		if filter.auth != "" && !filter.auth.MatchesKind(spec.EffectiveAuth(prof).Kind) {
 			continue
 		}
@@ -640,8 +659,8 @@ func appendProviderCells(
 		if models, ok, _ := cache.Get(string(login), now); ok {
 			served[login] = models
 		}
-		modelIDs := modelsForProvider(spec, served[login], cat)
-		byWire := groupModelsByWire(spec, modelIDs, served[login], cat)
+		modelIDs := modelsForProfile(spec, prof, served[login], cat)
+		byWire := groupModelsByWireFor(spec, prof, modelIDs, served[login], cat)
 		requireServed := len(served[login]) > 0
 		asked := filter.asked == prof.ID || filter.auth != "" || filter.account != ""
 		for _, agent := range agentsForProvider(spec.ID) {
@@ -668,11 +687,28 @@ func appendAgentCells(
 	return appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, asked, false)
 }
 
+// statusOnlyCLI reports whether a CLI profile verifies sign-in by command only and yields no reusable bearer token.
+func statusOnlyCLI(spec registry.ProviderSpec, prof registry.ProfileSpec) bool {
+	eff := spec.EffectiveAuth(prof)
+	return eff.Kind == string(reach.AuthCLI) && len(eff.AuthCommand) > 0 &&
+		eff.SecretRef == "" && prof.SecretName == "" && len(eff.AccountCommand) == 0
+}
+
 func appendAgentCellsWith(
 	cells []inventory.CellSpec, spec registry.ProviderSpec, prof registry.ProfileSpec,
 	login route.LoginID, agent route.AgentID, byWire []wireGroup, cat *models.Catalog, requireServed, asked, forceDirect bool,
 ) []inventory.CellSpec {
+	cliOnly := statusOnlyCLI(spec, prof)
+	if cliOnly && agent == route.AgentOpencode {
+		return cells
+	}
 	for _, runner := range runnersFor(agent, spec.ID) {
+		if cliOnly && runner == route.RunnerPi {
+			continue
+		}
+		if prof.ManualOnly() && runner == route.RunnerServe {
+			continue
+		}
 		if !asked && !prof.Takes(agent, runner) {
 			continue
 		}
@@ -703,21 +739,26 @@ func directEligible(
 func directEligibleFor(
 	spec registry.ProviderSpec, prof registry.ProfileSpec, agent route.AgentID, runner route.Runner, wire route.Wire, forceDirect bool,
 ) bool {
+	authKind := reach.AuthKind(spec.EffectiveAuth(prof).Kind)
+	if authKind == "" {
+		authKind = prof.Auth
+	}
+	effSurface := spec.EffectiveSurface(prof)
 	if !forceDirect {
 		if b, ok := spec.EffectiveAgentBinding(prof, agent); ok && b.ViaProxy != nil && *b.ViaProxy {
 			return false
 		}
-		if spec.Surface != route.SurfaceDirect || !speaksWire(agent, runner, wire) {
+		if effSurface != route.SurfaceDirect || !speaksWire(agent, runner, wire) {
 			return false
 		}
-		return runner != route.RunnerPi || prof.Auth != reach.AuthCLI
+		return runner != route.RunnerPi || authKind != reach.AuthCLI
 	}
-	if (spec.Surface != route.SurfaceDirect && spec.Surface != route.SurfaceServing) || !speaksWire(agent, runner, wire) {
+	if spec.ID == route.ProviderGitHub && agent == route.AgentCopilot && runner == route.RunnerCLI {
+		return true
+	}
+	directable := effSurface == route.SurfaceDirect || effSurface == route.SurfaceServing || effSurface == route.SurfaceGateway
+	if !directable || !speaksWire(agent, runner, wire) {
 		return false
-	}
-	authKind := reach.AuthKind(spec.EffectiveAuth(prof).Kind)
-	if authKind == "" {
-		authKind = prof.Auth
 	}
 	return runner != route.RunnerPi || authKind != reach.AuthCLI
 }
@@ -784,7 +825,7 @@ func inferDatabricksWire(id route.ModelID, cat *models.Catalog) route.Wire {
 		return route.WireAnthropic
 	case strings.HasPrefix(s, "gemini-"):
 		return route.WireGemini
-	case strings.HasPrefix(s, "gpt-5"), strings.HasPrefix(s, "gpt-6"),
+	case strings.HasPrefix(s, "gpt-5"), strings.HasPrefix(s, "gpt-6"), strings.HasPrefix(s, "amazon-ergo"),
 		strings.HasPrefix(s, "o1"), strings.HasPrefix(s, "o3"), strings.HasPrefix(s, "o4"):
 		return route.WireResponses
 	default:
@@ -867,6 +908,11 @@ func StampResolved(reg *registry.Registry, r route.Resolved) route.Resolved {
 	if !ok {
 		return r
 	}
+	if !r.ViaProxy {
+		if surf := prov.EffectiveSurface(prof); surf != "" {
+			r.Surface = surf
+		}
+	}
 	ep := prov.EffectiveEndpoint(prof)
 	if !ep.IsZero() {
 		r.EndpointSpec = &ep
@@ -875,14 +921,15 @@ func StampResolved(reg *registry.Registry, r route.Resolved) route.Resolved {
 	if !au.IsZero() {
 		r.AuthSpec = &au
 	}
-	nm := prov.EffectiveModelNaming()
+	nm := prov.EffectiveModelNamingFor(prof)
 	if !nm.IsZero() {
 		r.ModelNaming = &nm
 	}
 	if b, hasB := prov.EffectiveAgentBinding(prof, r.Agent); hasB && !b.IsZero() {
 		r.Binding = &b
 	}
-	if r.Served == "" {
+	if r.Served == "" || r.Served == r.Model || r.Served == "databricks-"+r.Model {
+		r.Served = ""
 		r.Served = route.ModelID(r.DisplayModel())
 	}
 	return r

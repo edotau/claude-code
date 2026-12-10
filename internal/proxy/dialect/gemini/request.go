@@ -113,7 +113,7 @@ func (*Codec) EncodeRequest(req msg.Request) ([]byte, loss.Report, error) {
 	}
 	gen := generation{Max: req.MaxTokens, Temperature: req.Temperature, TopP: req.TopP, Stop: req.Stop}
 	if req.Thinking != nil {
-		gen.Thinking = encodeThinking(req.Thinking)
+		gen.Thinking = encodeThinking(req.Thinking, &rep)
 	}
 	o["generationConfig"] = gen
 	if req.Model != "" {
@@ -167,8 +167,21 @@ func encodeChoice(c *msg.ToolChoice) calling {
 	}
 	return calling{Mode: "AUTO"}
 }
-func encodeThinking(t *msg.ThinkingConfig) *thinking {
-	out := &thinking{Include: t.Enabled, Level: strings.ToUpper(string(t.Effort))}
+func encodeThinking(t *msg.ThinkingConfig, rep *loss.Report) *thinking {
+	level := ""
+	switch t.Effort {
+	case route.EffortMinimal:
+		level = "LOW"
+		shared.Note(rep, wire, "generationConfig.thinkingConfig.thinkingLevel", loss.Degraded, "minimal clamped to LOW")
+	case route.EffortLow, route.EffortMedium, route.EffortHigh:
+		level = strings.ToUpper(string(t.Effort))
+	case route.EffortXHigh:
+		level = "HIGH"
+		shared.Note(rep, wire, "generationConfig.thinkingConfig.thinkingLevel", loss.Degraded, "xhigh clamped to HIGH")
+	default:
+		level = strings.ToUpper(string(t.Effort))
+	}
+	out := &thinking{Include: t.Enabled, Level: level}
 	if !t.Enabled || t.BudgetTokens != 0 {
 		budget := t.BudgetTokens
 		if !t.Enabled {

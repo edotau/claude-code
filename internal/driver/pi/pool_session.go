@@ -62,21 +62,28 @@ func startPooled(
 	if code, bound := codeAbility(spec.Abilities); bound && code == subagents.AbilityCodeMode {
 		codeMode = "on"
 	}
+	poolProf := spec.Route.Profile
+	targetProf := ""
+	if strings.HasPrefix(string(spec.Route.Served), "system.ai.") && poolProf != "ai-gateway" {
+		targetProf = string(poolProf)
+		poolProf = "ai-gateway"
+	}
 	req := PoolRequest{
-		Provider:  PoolProviderName(spec.Route.Wire, spec.Route.Profile),
-		Model:     string(spec.Route.Model),
-		Effort:    string(spec.Route.Effort),
-		Prompt:    promptFor(spec),
-		Workdir:   spec.Workdir,
-		Tools:     spec.Tools,
-		Schema:    spec.OutputSchema,
-		System:    spec.SystemPrompt,
-		Dispatch:  string(spec.Trace.Dispatch),
-		AgentType: cmp.Or(strings.TrimSpace(spec.AgentType), string(spec.Route.Agent)),
-		Try:       spec.Try,
-		CodeMode:  codeMode,
-		Session:   spec.SessionID,
-		Depth:     spec.Trace.Depth,
+		Provider:      PoolProviderName(spec.Route.Wire, poolProf),
+		Model:         string(spec.Route.Model),
+		Effort:        string(spec.Route.Effort),
+		Prompt:        promptFor(spec),
+		Workdir:       spec.Workdir,
+		Tools:         spec.Tools,
+		Schema:        spec.OutputSchema,
+		System:        spec.SystemPrompt,
+		Dispatch:      string(spec.Trace.Dispatch),
+		AgentType:     cmp.Or(strings.TrimSpace(spec.AgentType), string(spec.Route.Agent)),
+		Try:           spec.Try,
+		CodeMode:      codeMode,
+		Session:       spec.SessionID,
+		Depth:         spec.Trace.Depth,
+		TargetProfile: targetProf,
 	}
 	go s.run(runCtx, run, req)
 	return s

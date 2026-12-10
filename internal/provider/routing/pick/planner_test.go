@@ -545,3 +545,66 @@ func TestPlanSkipsMagnitudeDuringActiveTraining(t *testing.T) {
 		t.Fatalf("skipped = %+v, want gate=training skip for magnitude", plan.Skipped)
 	}
 }
+
+func TestPlanAuthFilterUnlocksSiblingProfile(t *testing.T) {
+	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	tbl, err := table.LoadJSON([]byte(`{
+		"schema": 1,
+		"pool": "auto",
+		"pins": {"claude": {"agent":"claude","provider":"anthropic","profile":"ultra","model":"claude-sonnet-5-5","runner":"cli"}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invAPIOnly := reach.Inventory{
+		Schema: 1,
+		Entries: []reach.ReachEntry{{
+			Agent: route.AgentClaude, Provider: route.ProviderAnthropic, Profile: "api",
+			Model: "claude-sonnet-5-5", Wire: route.WireAnthropic, Runner: route.RunnerCLI,
+			Exposure: reach.ExposureProxy, Verified: true,
+		}},
+	}
+	plan, err := Plan(Input{
+		Overlay:   route.Overlay{Agent: route.AgentClaude, Provider: route.ProviderAnthropic, Auth: "key"},
+		Inventory: invAPIOnly, Table: tbl, Now: now,
+	})
+	if err != nil || len(plan.Hops) != 1 || plan.Hops[0].Route.Profile != "api" {
+		t.Fatalf("Plan(--apikey) = %+v, %v; want sibling profile api", plan.Hops, err)
+	}
+}
+
+func TestPlanTierEntryProfilePreference(t *testing.T) {
+	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
+	tbl, err := table.LoadJSON([]byte(`{
+		"schema": 1,
+		"pool": "auto",
+		"tiers": {"standard": {"native": [
+			{"agent":"gemini","provider":"google","profile":"agy","model":"gemini-4-argon","runner":"cli","effort":"medium"}
+		]}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	invGoogle := reach.Inventory{
+		Schema: 1,
+		Entries: []reach.ReachEntry{
+			{
+				Agent: route.AgentGemini, Provider: route.ProviderGoogle, Profile: "gemini-api",
+				Model: "gemini-4-argon", Wire: route.WireGemini, Runner: route.RunnerCLI,
+				Exposure: reach.ExposureProxy, Verified: true,
+			},
+			{
+				Agent: route.AgentGemini, Provider: route.ProviderGoogle, Profile: "agy",
+				Model: "gemini-4-argon", Wire: route.WireGemini, Runner: route.RunnerCLI,
+				Exposure: reach.ExposureNone, Verified: true,
+			},
+		},
+	}
+	tierPlan, err := Plan(Input{
+		Overlay:   route.Overlay{Agent: route.AgentGemini, Pool: route.PoolNative, Tier: route.TierStandard},
+		Inventory: invGoogle, Table: tbl, Now: now,
+	})
+	if err != nil || len(tierPlan.Hops) != 1 || tierPlan.Hops[0].Route.Profile != "agy" || tierPlan.Hops[0].Route.Effort != route.EffortMedium {
+		t.Fatalf("Plan(tier profile) = %+v, %v; want google·agy medium", tierPlan.Hops, err)
+	}
+}

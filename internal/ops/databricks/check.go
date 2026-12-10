@@ -36,6 +36,7 @@ type ProfileCheck struct {
 	Account        reach.AccountBinding `json:"account"`
 	Profile        route.ProfileID      `json:"profile"`
 	Login          route.LoginID        `json:"login"`
+	Surface        route.Surface        `json:"surface,omitempty"`
 	Host           string               `json:"host,omitempty"`
 	Auth           reach.AuthKind       `json:"auth"`
 	Health         reach.LoginHealth    `json:"health"`
@@ -94,6 +95,7 @@ func CheckProfile(
 	res := ProfileCheck{
 		Profile:   prof.ID,
 		Login:     prof.Login(),
+		Surface:   prof.Surface,
 		Host:      host,
 		Auth:      prof.Auth,
 		Health:    reach.HealthUnknown,
@@ -128,8 +130,19 @@ func CheckProfile(
 		applyCachedModels(&res, servedCache, now)
 		return res
 	}
-	populateServing(&res, ctx, prov, host, bearer, servedCache, now)
+	populateProfileModels(&res, ctx, prov, prof, host, bearer, servedCache, now)
 	return res
+}
+
+func populateProfileModels(
+	res *ProfileCheck, ctx context.Context, prov registry.ProviderSpec, prof registry.ProfileSpec,
+	host, bearer string, servedCache *inventory.ServedCache, now time.Time,
+) {
+	if prov.EffectiveSurface(prof) == route.SurfaceGateway {
+		populateGateway(res, ctx, prov, prof, host, bearer, servedCache, now)
+		return
+	}
+	populateServing(res, ctx, prov, host, bearer, servedCache, now)
 }
 
 func probeAuthKind(
@@ -253,6 +266,69 @@ func populateServing(
 	if servedCache != nil {
 		_ = servedCache.PutHost(string(res.Login), host, models, now)
 	}
+}
+
+func populateGateway(
+	res *ProfileCheck,
+	ctx context.Context,
+	prov registry.ProviderSpec,
+	prof registry.ProfileSpec,
+	host, bearer string,
+	servedCache *inventory.ServedCache,
+	now time.Time,
+) {
+	if host == "" {
+		res.Health = reach.HealthUnconfigured
+		res.Error = "missing workspace host"
+		return
+	}
+	listed, err := inventory.FetchDatabricksGateway(ctx, nil, host, bearer)
+	if err != nil {
+		res.Health = reach.HealthError
+		res.Error = checkError(err)
+		applyCachedModels(res, servedCache, now)
+		return
+	}
+	models := selectGatewayModels(prov, prof, listed)
+	res.Health = reach.HealthOK
+	res.Models = models
+	res.TotalEndpoints, res.ReadyEndpoints = countReadyModels(models)
+	if servedCache != nil {
+		_ = servedCache.PutHost(string(res.Login), host, models, now)
+	}
+}
+
+func selectGatewayModels(
+	prov registry.ProviderSpec, prof registry.ProfileSpec, listed []reach.ServedModel,
+) []reach.ServedModel {
+	if len(prof.Models) == 0 {
+		return listed
+	}
+	byID := make(map[route.ModelID]reach.ServedModel, len(listed))
+	for _, m := range listed {
+		byID[m.ID] = m
+	}
+	out := make([]reach.ServedModel, 0, len(prof.Models))
+	for _, raw := range prof.Models {
+		id := route.ModelID(strings.TrimPrefix(strings.TrimSpace(raw), "system.ai."))
+		if id == "" {
+			continue
+		}
+		if m, ok := byID[id]; ok {
+			m.Served = registry.ServedModelFor(prov, prof, id)
+			m.Ready, m.State = true, "READY"
+			out = append(out, m)
+			continue
+		}
+		out = append(out, reach.ServedModel{
+			ID:     id,
+			Served: registry.ServedModelFor(prov, prof, id),
+			Task:   "llm/v1/chat",
+			Ready:  false,
+			State:  "UNLISTED",
+		})
+	}
+	return out
 }
 
 func applyCachedModels(res *ProfileCheck, servedCache *inventory.ServedCache, now time.Time) {

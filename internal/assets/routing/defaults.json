@@ -4,11 +4,11 @@
   "classifier": ["jev", "fast"],
   "fallback": "none",
   "pins": {
-    "claude":   {"agent": "claude",   "provider": "anthropic",  "model": "claude-sonnet-5-5", "runner": "cli"},
-    "codex":    {"agent": "codex",    "provider": "databricks", "model": "gpt-6-1-sol",       "runner": "cli"},
-    "copilot":  {"agent": "copilot",  "provider": "github",     "model": "claude-sonnet-5-5", "runner": "pi"},
-    "gemini":   {"agent": "gemini",   "provider": "google",     "model": "gemini-4-argon",    "runner": "cli"},
-    "opencode": {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve"}
+    "claude":   {"agent": "claude",   "provider": "anthropic",  "profile": "ultra", "model": "claude-sonnet-5-5", "runner": "cli",   "effort": "high"},
+    "codex":    {"agent": "codex",    "provider": "databricks",                     "model": "gpt-6-1-sol",       "runner": "cli",   "effort": "high"},
+    "copilot":  {"agent": "copilot",  "provider": "github",                         "model": "claude-sonnet-5-5", "runner": "pi",    "effort": "medium"},
+    "gemini":   {"agent": "gemini",   "provider": "google",     "profile": "agy",   "model": "gemini-4-argon",    "runner": "cli",   "effort": "high"},
+    "opencode": {"agent": "opencode", "provider": "databricks",                     "model": "claude-sonnet-5-5", "runner": "serve", "effort": "medium"}
   },
   "runner_defaults": [
     {"agent": "claude",   "provider": "databricks", "family": "claude", "runner": "pi", "evidence": "memory/reports/2026-12-07-pi-cell-sample.md", "verified": "2026-12-07"},
@@ -87,7 +87,7 @@
         "name": "opencode-pi",
         "middle": {
           "agent_type": "opencode",
-          "route": {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve", "tier": "standard"},
+          "route": {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve", "tier": "standard", "effort": "medium"},
           "warm_workers": 2,
           "max_workers": 4,
           "idle_ttl_seconds": 900,
@@ -95,7 +95,7 @@
         },
         "leaf": {
           "agent_type": "claude",
-          "route": {"runner": "pi", "pool": "databricks", "tier": "fast"},
+          "route": {"runner": "pi", "pool": "databricks", "tier": "fast", "effort": "low"},
           "warm_workers": 2,
           "max_workers": 12,
           "idle_ttl_seconds": 600,
@@ -110,111 +110,111 @@
   "tiers": {
     "fast": {
       "claude": [
-        {"agent": "claude", "provider": "anthropic", "model": "claude-haiku-5-5", "runner": "cli"},
-        {"agent": "claude", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi"}
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-haiku-5-5", "runner": "cli", "effort": "low"},
+        {"agent": "claude", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi", "effort": "low"}
       ],
       "native": [
-        {"agent": "claude", "provider": "anthropic", "model": "claude-haiku-5-5", "runner": "cli"},
-        {"agent": "codex", "provider": "openai", "model": "gpt-6-1-sol", "runner": "cli"},
-        {"agent": "gemini", "provider": "google", "model": "gemini-3-8-flash", "runner": "cli"}
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-haiku-5-5", "runner": "cli", "effort": "low"},
+        {"agent": "codex", "provider": "openai", "profile": "chatgpt", "model": "gpt-6-1-sol", "runner": "cli", "effort": "low"},
+        {"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-3-8-flash", "runner": "cli", "effort": "low"}
       ],
       "hybrid": [
-        {"agent": "opencode", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "serve"},
-        {"agent": "copilot", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi"},
-        {"agent": "copilot", "provider": "github", "model": "claude-haiku-5-5", "runner": "pi"}
+        {"agent": "opencode", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "serve", "effort": "low"},
+        {"agent": "copilot", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi", "effort": "low"},
+        {"agent": "copilot", "provider": "github", "model": "claude-haiku-5-5", "runner": "pi", "effort": "low"}
       ],
       "databricks": [
-        {"agent": "claude", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi"},
-        {"agent": "claude", "provider": "databricks", "model": "gemini-3-8-flash", "runner": "pi"},
-        {"agent": "codex", "provider": "databricks", "model": "gpt-6-1-sol", "runner": "cli"},
-        {"agent": "gemini", "provider": "databricks", "model": "gemini-3-8-flash", "runner": "cli"},
-        {"agent": "opencode", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "serve"},
-        {"agent": "copilot", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi"}
+        {"agent": "claude", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi", "effort": "low"},
+        {"agent": "claude", "provider": "databricks", "model": "gemini-3-8-flash", "runner": "pi", "effort": "low"},
+        {"agent": "codex", "provider": "databricks", "model": "gpt-6-1-sol", "runner": "cli", "effort": "low"},
+        {"agent": "gemini", "provider": "databricks", "model": "gemini-3-8-flash", "runner": "cli", "effort": "low"},
+        {"agent": "opencode", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "serve", "effort": "low"},
+        {"agent": "copilot", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi", "effort": "low"}
       ],
       "auto": [
-        {"agent": "claude", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi"},
-        {"agent": "claude", "provider": "anthropic", "model": "claude-haiku-5-5", "runner": "cli"}
+        {"agent": "claude", "provider": "databricks", "model": "claude-haiku-5-5", "runner": "pi", "effort": "low"},
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-haiku-5-5", "runner": "cli", "effort": "low"}
       ]
     },
     "standard": {
       "claude": [
-        {"agent": "claude", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli"},
-        {"agent": "claude", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi"}
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-sonnet-5-5", "runner": "cli", "effort": "medium"},
+        {"agent": "claude", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"}
       ],
       "native": [
-        {"agent": "claude", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli"},
-        {"agent": "codex", "provider": "openai", "model": "gpt-6-1-sol", "runner": "cli"},
-        {"agent": "gemini", "provider": "google", "model": "gemini-4-argon", "runner": "cli"}
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-sonnet-5-5", "runner": "cli", "effort": "medium"},
+        {"agent": "codex", "provider": "openai", "profile": "chatgpt", "model": "gpt-6-1-sol", "runner": "cli", "effort": "medium"},
+        {"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-4-argon", "runner": "cli", "effort": "medium"}
       ],
       "hybrid": [
-        {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve"},
-        {"agent": "copilot", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi"},
-        {"agent": "copilot", "provider": "github", "model": "claude-sonnet-5-5", "runner": "pi"}
+        {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve", "effort": "medium"},
+        {"agent": "copilot", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"},
+        {"agent": "copilot", "provider": "github", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"}
       ],
       "databricks": [
-        {"agent": "claude", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi"},
-        {"agent": "codex", "provider": "databricks", "model": "gpt-6-1-sol", "runner": "cli"},
-        {"agent": "gemini", "provider": "databricks", "model": "gemini-4-argon", "runner": "cli"},
-        {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve"},
-        {"agent": "copilot", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi"}
+        {"agent": "claude", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"},
+        {"agent": "codex", "provider": "databricks", "model": "gpt-6-1-sol", "runner": "cli", "effort": "medium"},
+        {"agent": "gemini", "provider": "databricks", "model": "gemini-4-argon", "runner": "cli", "effort": "medium"},
+        {"agent": "opencode", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "serve", "effort": "medium"},
+        {"agent": "copilot", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"}
       ],
       "auto": [
-        {"agent": "claude", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi"},
-        {"agent": "claude", "provider": "anthropic", "model": "claude-sonnet-5-5", "runner": "cli"}
+        {"agent": "claude", "provider": "databricks", "model": "claude-sonnet-5-5", "runner": "pi", "effort": "medium"},
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-sonnet-5-5", "runner": "cli", "effort": "medium"}
       ]
     },
     "deep": {
       "claude": [
-        {"agent": "claude", "provider": "anthropic", "model": "claude-opus-5-5", "runner": "cli"},
-        {"agent": "claude", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi"}
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-opus-5-5", "runner": "cli", "effort": "high"},
+        {"agent": "claude", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi", "effort": "high"}
       ],
       "native": [
-        {"agent": "claude", "provider": "anthropic", "model": "claude-opus-5-5", "runner": "cli"},
-        {"agent": "codex", "provider": "openai", "model": "gpt-6-astra", "runner": "cli", "effort": "high"},
-        {"agent": "gemini", "provider": "google", "model": "gemini-4-argon", "runner": "cli"}
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-opus-5-5", "runner": "cli", "effort": "high"},
+        {"agent": "codex", "provider": "openai", "profile": "chatgpt", "model": "gpt-6-astra", "runner": "cli", "effort": "high"},
+        {"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-4-argon", "runner": "cli", "effort": "high"}
       ],
       "hybrid": [
-        {"agent": "opencode", "provider": "databricks", "model": "claude-opus-5-5", "runner": "serve"},
-        {"agent": "copilot", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi"},
-        {"agent": "copilot", "provider": "github", "model": "claude-opus-5-5", "runner": "pi"}
+        {"agent": "opencode", "provider": "databricks", "model": "claude-opus-5-5", "runner": "serve", "effort": "high"},
+        {"agent": "copilot", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi", "effort": "high"},
+        {"agent": "copilot", "provider": "github", "model": "claude-opus-5-5", "runner": "pi", "effort": "high"}
       ],
       "databricks": [
-        {"agent": "claude", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi"},
+        {"agent": "claude", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi", "effort": "high"},
         {"agent": "codex", "provider": "databricks", "model": "gpt-6-astra", "runner": "cli", "effort": "high"},
-        {"agent": "claude", "provider": "databricks", "model": "gemini-4-argon", "runner": "pi"},
-        {"agent": "gemini", "provider": "databricks", "model": "gemini-4-argon", "runner": "cli"},
-        {"agent": "opencode", "provider": "databricks", "model": "claude-opus-5-5", "runner": "serve"},
-        {"agent": "copilot", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi"}
+        {"agent": "claude", "provider": "databricks", "model": "gemini-4-argon", "runner": "pi", "effort": "high"},
+        {"agent": "gemini", "provider": "databricks", "model": "gemini-4-argon", "runner": "cli", "effort": "high"},
+        {"agent": "opencode", "provider": "databricks", "model": "claude-opus-5-5", "runner": "serve", "effort": "high"},
+        {"agent": "copilot", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi", "effort": "high"}
       ],
       "auto": [
-        {"agent": "claude", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi"},
+        {"agent": "claude", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi", "effort": "high"},
         {"agent": "codex", "provider": "databricks", "model": "gpt-6-astra", "runner": "cli", "effort": "high"}
       ]
     },
     "frontier": {
       "claude": [
-        {"agent": "claude", "provider": "anthropic", "model": "claude-fable-5-2", "runner": "cli"}
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-fable-5-2", "runner": "cli", "effort": "high"}
       ],
       "native": [
-        {"agent": "claude", "provider": "anthropic", "model": "claude-fable-5-2", "runner": "cli"},
-        {"agent": "codex", "provider": "openai", "model": "gpt-6-astra", "runner": "cli", "effort": "high"},
-        {"agent": "gemini", "provider": "google", "model": "gemini-4-carbon-high", "runner": "cli"}
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-fable-5-2", "runner": "cli", "effort": "high"},
+        {"agent": "codex", "provider": "openai", "profile": "chatgpt", "model": "gpt-6-astra", "runner": "cli", "effort": "high"},
+        {"agent": "gemini", "provider": "google", "profile": "agy", "model": "gemini-4-carbon-high", "runner": "cli", "effort": "high"}
       ],
       "hybrid": [
-        {"agent": "opencode", "provider": "databricks", "model": "gpt-6-astra", "runner": "serve"},
-        {"agent": "opencode", "provider": "databricks", "model": "claude-opus-5-5", "runner": "serve"},
-        {"agent": "copilot", "provider": "databricks", "model": "gpt-6-astra", "runner": "pi"}
+        {"agent": "opencode", "provider": "databricks", "model": "gpt-6-astra", "runner": "serve", "effort": "high"},
+        {"agent": "opencode", "provider": "databricks", "model": "claude-opus-5-5", "runner": "serve", "effort": "high"},
+        {"agent": "copilot", "provider": "databricks", "model": "gpt-6-astra", "runner": "pi", "effort": "high"}
       ],
       "databricks": [
         {"agent": "codex", "provider": "databricks", "model": "gpt-6-astra", "runner": "cli", "effort": "high"},
-        {"agent": "claude", "provider": "databricks", "model": "gemini-4-argon", "runner": "pi"},
-        {"agent": "claude", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi"},
-        {"agent": "gemini", "provider": "databricks", "model": "gemini-4-argon", "runner": "cli"},
-        {"agent": "opencode", "provider": "databricks", "model": "gpt-6-astra", "runner": "serve"},
-        {"agent": "copilot", "provider": "databricks", "model": "gpt-6-astra", "runner": "pi"}
+        {"agent": "claude", "provider": "databricks", "model": "gemini-4-argon", "runner": "pi", "effort": "high"},
+        {"agent": "claude", "provider": "databricks", "model": "claude-opus-5-5", "runner": "pi", "effort": "high"},
+        {"agent": "gemini", "provider": "databricks", "model": "gemini-4-argon", "runner": "cli", "effort": "high"},
+        {"agent": "opencode", "provider": "databricks", "model": "gpt-6-astra", "runner": "serve", "effort": "high"},
+        {"agent": "copilot", "provider": "databricks", "model": "gpt-6-astra", "runner": "pi", "effort": "high"}
       ],
       "auto": [
-        {"agent": "claude", "provider": "anthropic", "model": "claude-fable-5-2", "runner": "cli"},
+        {"agent": "claude", "provider": "anthropic", "profile": "ultra", "model": "claude-fable-5-2", "runner": "cli", "effort": "high"},
         {"agent": "codex", "provider": "databricks", "model": "gpt-6-astra", "runner": "cli", "effort": "high"}
       ]
     }

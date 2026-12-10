@@ -17,7 +17,7 @@ const ownership = require('./lib/tasks-ownership');
 const tasksState = require('./lib/tasks-state');
 const vault = require('./lib/vault');
 const { Tunnel } = require('./lib/tunnel');
-const { renderTasksHtml, renderElsewhereHtml, renderLauncherHtml, rowCells, gridKind } = require('./lib/tasks-view');
+const { renderTasksHtml, renderElsewhereHtml, rowCells, gridKind } = require('./lib/tasks-view');
 
 // Source order for the source bar and the settings writes; every handler reads this one list.
 const TASK_SOURCES = ['jira', 'github', 'bitbucket', 'jenkins'];
@@ -156,12 +156,12 @@ function branchStatusText(row) {
   return `$(git-pull-request) ${parts.join(' ')}`;
 }
 
-/** Drives the Tasks webview (sidebar view + optional editor panel) and the branch-PR status bar segment. */
+/** Drives the Tasks webview (Panel view + optional editor panel) and the branch-PR status bar segment. */
 class TasksViewProvider {
   constructor(statusBarItem, context) {
     this.statusBarItem = statusBarItem;
     this.context = context;
-    this.views = new Set(); // the sidebar and Panel webview views, whichever VS Code has resolved
+    this.views = new Set(); // the Panel webview views, whichever VS Code has resolved
     this.panel = undefined;
     this.source = null;
     this.queries = {};
@@ -188,9 +188,7 @@ class TasksViewProvider {
     this.detail = null; // { id, key, loading, error, data, comments, transitions, priorities, branchName, prompt }
     this.priorities = null;
     this.activatedAt = Date.now();
-    this.sidebar = undefined; // the left-nav launcher view
     this.restoreTo = []; // view types to re-focus when the editor tab / window closes
-    this.launcherHtml = ''; // last launcher markup, so hydration/mutation renders don't reload the launcher document
     this.jira = { sort: (context && context.workspaceState.get('tasks.jiraSort')) || null, statuses: [], sprint: !!(context && context.workspaceState.get('tasks.jiraSprint')), favourites: [], statusOrder: {} };
     this.worktrees = []; // `claude-code worktree list --format json` for the first workspace folder
     this.worktreesAt = 0;
@@ -754,20 +752,6 @@ class TasksViewProvider {
   }
 
   resolveWebviewView(webviewView) {
-    if (webviewView.viewType === 'claudeCodeTasks.page') {
-      // The left-nav view is a launcher: too narrow for the page, so it lists the sources and opens Tasks in a window.
-      this.sidebar = webviewView;
-      webviewView.onDidDispose(() => {
-        if (this.sidebar === webviewView) this.sidebar = undefined;
-      });
-      this.wireWebview(webviewView.webview);
-      webviewView.onDidChangeVisibility(() => {
-        if (webviewView.visible) this.openFromSidebar({ auto: true }).catch(() => {});
-      });
-      this.render();
-      this.openFromSidebar({ auto: true }).catch(() => {});
-      return;
-    }
     this.views.add(webviewView);
     webviewView.onDidDispose(() => this.views.delete(webviewView));
     this.wireWebview(webviewView.webview);
@@ -778,25 +762,7 @@ class TasksViewProvider {
     return [...this.views].some((v) => v.visible);
   }
 
-  /** Left-nav: `auto` (the view appeared) pops out only when Tasks is open nowhere; a button/source click always opens a window. */
-  async openFromSidebar(opts) {
-    const { source, auto = false } = opts || {};
-    if (source && TASK_SOURCES.includes(source) && source !== this.source) await this.handleMessage({ type: 'source', source });
-    if (auto) {
-      if (this.panel || this.panelViewVisible()) return;
-      // Why: VS Code restores the last sidebar view on launch; that is not a click, so no window should appear.
-      if (Date.now() - this.activatedAt < 5000) return;
-    }
-    return this.popOut();
-  }
-
-  openWhere() {
-    if (this.panel) return this.panelFloating ? 'window' : 'editor';
-    if (this.panelViewVisible()) return 'panel';
-    return null;
-  }
-
-  /** Opens (or reveals) the single Tasks editor-tab panel; same model and message handling as the sidebar view. */
+  /** Opens (or reveals) the single Tasks editor-tab panel; same model and message handling as the Panel view. */
   openInEditor() {
     if (this.panel) {
       this.panel.reveal(vscode.ViewColumn.Active);
@@ -1163,13 +1129,6 @@ class TasksViewProvider {
   render() {
     const model = this.model();
     if (this.panel) this.panel.webview.html = renderTasksHtml(model, { nonce: nonce(), cspSource: this.panel.webview.cspSource });
-    if (this.sidebar) {
-      const html = renderLauncherHtml({ ...model, openWhere: this.openWhere() }, { nonce: 'launcher', cspSource: this.sidebar.webview.cspSource });
-      if (html !== this.launcherHtml) {
-        this.launcherHtml = html;
-        this.sidebar.webview.html = html.replace(/launcher/g, nonce());
-      }
-    }
     for (const view of this.views) {
       // While the editor tab / window owns the page, views show a pointer to it instead of a second live copy.
       view.webview.html = this.panel ? renderElsewhereHtml({ floating: !!this.panelFloating, viewType: view.viewType, nonce: nonce(), cspSource: view.webview.cspSource }) : renderTasksHtml(model, { nonce: nonce(), cspSource: view.webview.cspSource });
@@ -1364,12 +1323,6 @@ class TasksViewProvider {
         return this.pickAssignee(msg.id);
       case 'hydrate':
         return this.hydrate(msg.ids || []);
-      case 'openWindow':
-        return this.openFromSidebar({ source: msg.source });
-      case 'openPanel':
-        if (this.panel) return this.bringBack('claudeCodeTasks.panel'); // its dispose handler focuses the Panel view
-        await vscode.commands.executeCommand('workbench.view.extension.claudeCodeTasksPanel');
-        return vscode.commands.executeCommand('claudeCodeTasks.panel.focus');
       case 'revealElsewhere':
         if (this.panel) this.panel.reveal();
         return;
@@ -1557,7 +1510,6 @@ function activate(context) {
   );
   context.subscriptions.push({ dispose: () => tasksProvider.jenkinsTunnel && tasksProvider.jenkinsTunnel.dispose() });
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider('claudeCodeTasks.page', tasksProvider, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.registerWebviewViewProvider('claudeCodeTasks.panel', tasksProvider, { webviewOptions: { retainContextWhenHidden: true } })
   );
 

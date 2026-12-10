@@ -24,9 +24,19 @@ How a model request becomes an ordered list of routes. Credentials, exposure lab
 - **Anthropic profiles:** `ultra` is the Claude CLI's subscription sign-in (`auth: cli`, `billing: subscription`,
   `agents: [claude]`, `runners: [cli]`); `api` is the Messages API key (`ANTHROPIC_API_KEY`, `agents: [opencode]`).
   A `claude` request with no profile, a model widened off Databricks (`claude-fable-5-2`) included, resolves to
-  `anthropic·ultra`; `claude` reaches the API key only as `--profile api`. Through the proxy the `ultra` hop is
-  signed with the vault's `CLAUDE_CODE_OAUTH_TOKEN` as a bearer token plus the `oauth-2025-04-20` beta
+  `anthropic·ultra`; `claude` reaches the API key via `--profile api` or `--apikey`. Through the proxy the `ultra` hop
+  is signed with the vault's `CLAUDE_CODE_OAUTH_TOKEN` as a bearer token plus the `oauth-2025-04-20` beta
   (`upstream.addBeta`); a direct launch sets that token for the CLI, or leaves the CLI's own login when none is stored.
+- **Google and OpenAI profiles:** `google` separates `agy` (`auth: cli`, `auth_command: ["agy","usage","--json"]`,
+  `billing: subscription`, `via_proxy: false`, `gemini`/`cli` only) from `gemini-api` (`auth: key`,
+  `header: "x-goog-api-key"`, `secret_ref: "GEMINI_API_KEY"`, `via_proxy: true`). `openai` separates `chatgpt`
+  (`auth: cli`, `auth_command: ["codex","login","status"]`, `billing: subscription`, `via_proxy: false`,
+  `codex`/`cli` only) from `openai-api` (`auth: key`, `Authorization: Bearer`, `secret_ref: "OPENAI_API_KEY"`,
+  `via_proxy: true`). Status-only CLI profiles (`agy`, `chatgpt`) never admit `pi` or `opencode` cells.
+- **Effort and `TierEntry.profile`:** `pins`, `agent_pools`, and `tiers` carry optional `profile` and `effort`
+  (`minimal|low|medium|high|xhigh`). Launchers, headless drivers, and proxy codecs propagate `--effort` and clamp
+  unsupported levels (`minimal` -> `low` on `claude`/`agy`/Gemini/Anthropic; `xhigh` -> `HIGH` on Gemini, `max` on
+  Anthropic) with `loss.Degraded` notes.
 - **Reports, not refusals:** unknown wire, surface, auth or billing values still load and appear in `Issues()`;
   `Drift()` marks each overlay row `added`, `changed` (with fields) or `redundant`.
 

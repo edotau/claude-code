@@ -159,7 +159,7 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 		CodeMode string            `json:"codemode,omitempty"`
 		Handback json.RawMessage   `json:"handback,omitempty"`
 	}{System: req.System, CodeMode: req.CodeMode}
-	if req.Dispatch != "" || req.AgentType != "" {
+	if req.Dispatch != "" || req.AgentType != "" || req.TargetProfile != "" {
 		setup.Headers = map[string]string{}
 		if req.Dispatch != "" {
 			setup.Headers[servers.HeaderDispatch] = req.Dispatch
@@ -170,6 +170,9 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 		}
 		if req.AgentType != "" {
 			setup.Headers[servers.HeaderAgentType] = req.AgentType
+		}
+		if req.TargetProfile != "" {
+			setup.Headers[servers.HeaderTargetProfile] = req.TargetProfile
 		}
 	}
 	if len(req.Schema) > 0 {

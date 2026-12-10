@@ -36,12 +36,13 @@ const (
 
 // PlanInput is what the planner sees of one call; the body is not passed.
 type PlanInput struct {
-	Wire     route.Wire
-	Model    route.ModelID
-	Profile  route.ProfileID
-	Claims   auth.SessionClaims
-	Dispatch ids.DispatchID
-	Team     team.Team
+	Wire          route.Wire
+	Model         route.ModelID
+	Profile       route.ProfileID
+	TargetProfile route.ProfileID
+	Claims        auth.SessionClaims
+	Dispatch      ids.DispatchID
+	Team          team.Team
 }
 
 // Planner turns a call into its try ladder; the CLI injects one built on routing/pick.
@@ -436,7 +437,11 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 			}
 		}
 	}
-	in := PlanInput{Wire: shape.wire, Model: model, Profile: shape.profile, Claims: claims, Dispatch: dispatch}
+	targetProfile := route.ProfileID(strings.TrimSpace(r.Header.Get(servers.HeaderTargetProfile)))
+	in := PlanInput{
+		Wire: shape.wire, Model: model, Profile: shape.profile, TargetProfile: targetProfile,
+		Claims: claims, Dispatch: dispatch,
+	}
 	if t := s.teams(); t != nil {
 		kind := team.Of(team.Facts{Interactive: dispatch == ""})
 		in.Team = t.For(kind)

@@ -38,7 +38,7 @@ func Tick(path, taskID, sha, strikeReason string) error {
 	if strings.Contains(string(raw), "\r\n") {
 		newline = "\r\n"
 	}
-	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	lines := strings.Split(unix(string(raw)), "\n")
 	lines, err = projectTask(doc, lines, taskID, sha, strikeReason)
 	if err != nil {
 		return err

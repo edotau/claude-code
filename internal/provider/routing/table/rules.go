@@ -17,6 +17,7 @@ import (
 type TierEntry struct {
 	Agent    route.AgentID    `json:"agent"`
 	Provider route.ProviderID `json:"provider"`
+	Profile  route.ProfileID  `json:"profile,omitempty"`
 	Model    route.ModelID    `json:"model"`
 	Runner   route.Runner     `json:"runner,omitempty"`
 	Effort   route.Effort     `json:"effort,omitempty"`
@@ -220,7 +221,7 @@ func validateDefaults(defaults Defaults) error {
 
 func validateEntries(entries []TierEntry) error {
 	for _, entry := range entries {
-		p := Pin{Agent: entry.Agent, Provider: entry.Provider, Model: entry.Model,
+		p := Pin{Agent: entry.Agent, Provider: entry.Provider, Profile: entry.Profile, Model: entry.Model,
 			Runner: entry.Runner, Effort: entry.Effort}
 		if err := validatePin(p); err != nil {
 			return err

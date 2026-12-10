@@ -37,13 +37,7 @@
         {
           "type": "webview",
           "id": "agentsView.tasks",
-          "name": "Tasks",
-          "icon": "media/hubot.svg"
-        },
-        {
-          "type": "webview",
-          "id": "agentsView.usage",
-          "name": "Usage",
+          "name": "Agents",
           "icon": "media/hubot.svg"
         }
       ]
@@ -75,13 +69,8 @@
     "menus": {
       "view/title": [
         {
-          "command": "agentsView.refreshUsage",
-          "when": "view == agentsView.usage",
-          "group": "navigation@1"
-        },
-        {
           "command": "agentsView.openUsageTab",
-          "when": "view == agentsView.usage",
+          "when": "view == agentsView.tasks",
           "group": "navigation@2"
         }
       ]

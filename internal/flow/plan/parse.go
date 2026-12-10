@@ -113,8 +113,8 @@ func Read(path string) (PlanDoc, error) {
 
 // Parse accepts legacy checkbox attributes and strict YAML task blocks, including blocks under a checkbox.
 func Parse(path string, src []byte) (PlanDoc, error) {
-	d := PlanDoc{Path: path, ID: ids.PlanID(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))), Gates: map[ids.GateKey]status.GateStatus{}}
-	raw := strings.ReplaceAll(string(src), "\r\n", "\n")
+	d := PlanDoc{Path: path, ID: stem(path), Gates: map[ids.GateKey]status.GateStatus{}}
+	raw := unix(string(src))
 	fm, body, has := textx.SplitFrontmatter(raw)
 	offset := 0
 	if has {
@@ -164,6 +164,14 @@ func (d *PlanDoc) scan(body string, offset int) error {
 	}
 	return nil
 }
+
+// stem is the plan id a file name carries: its base name without the extension.
+func stem(path string) ids.PlanID {
+	return ids.PlanID(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)))
+}
+
+// unix gives every reader of a plan the same line ends; Tick alone writes the file's own back.
+func unix(text string) string { return strings.ReplaceAll(text, "\r\n", "\n") }
 
 func fence(line string) (string, string) {
 	if len(line) < 3 || (line[0] != '`' && line[0] != '~') {
