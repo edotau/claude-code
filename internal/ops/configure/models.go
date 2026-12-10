@@ -58,16 +58,17 @@ func SummarizeAgentSurface(label, group string, agent route.AgentID, runner rout
 	profiles := make([]string, 0, len(profSet))
 	profileIDs := make([]route.ProfileID, 0, len(profSet))
 	hosts := map[route.ProfileID]string{}
+	auth := map[route.ProfileID]reach.AuthKind{}
 	for p := range profSet {
 		pid := route.ProfileID(p)
 		profiles = append(profiles, p)
 		profileIDs = append(profileIDs, pid)
 		if st, ok := inv.Logins[route.ProviderDatabricks.Login(pid)]; ok && st.HostURL != "" {
-			hosts[pid] = st.HostURL
+			hosts[pid], auth[pid] = st.HostURL, st.Auth
 		}
 	}
 	slices.Sort(profiles)
-	pref := string(pick.PreferredProfile(profileIDs, hosts, agent, runner))
+	pref := string(pick.PreferredProfile(profileIDs, hosts, auth, agent, runner))
 	return AgentModelGroupSummary{
 		Target: label, Group: group, PreferredProfile: pref, DatabricksModels: len(dbxModels),
 		NativeModels: len(nativeModels), WidenModels: widen, Profiles: profiles,
