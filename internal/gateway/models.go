@@ -230,6 +230,10 @@ func stampLoginHost(
 		st = reach.LoginState{Login: login, Provider: spec.ID, Profile: prof.ID, Auth: prof.Auth, Health: reach.HealthUnknown}
 	}
 	st.HostURL = host
+	// The registry row is the source of a login's auth kind; the planner orders a workspace's profiles by it.
+	if kind := reach.AuthKind(spec.EffectiveAuth(prof).Kind); kind.Valid() {
+		st.Auth = kind
+	}
 	logins[login] = st
 }
 

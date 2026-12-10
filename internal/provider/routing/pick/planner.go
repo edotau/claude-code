@@ -43,6 +43,7 @@ type planner struct {
 	entries []table.TierEntry
 	quota   quota.Snapshot
 	slots   slots.Snapshot
+	last    reach.ReachEntry                // the most recently admitted hop's entry; seeds host pairing for later ordering
 	spelled map[route.ModelID]route.ModelID // a provider's own spelling of a served model -> the inventory's id; lazy
 }
 
@@ -490,6 +491,7 @@ func (p *planner) admit(c candidate) {
 	if role == route.HopOverflow {
 		after = []status.ErrorKind{status.ErrQuota}
 	}
+	p.last = c.entry
 	p.plan.Hops = append(p.plan.Hops, route.Hop{N: len(p.plan.Hops) + 1, Route: r, Role: role, After: after,
 		Reason: c.source, Trace: []route.DecisionTrace{
 			{Gate: "inventory", Pass: true, Reason: "exact cell in the closed inventory"},
@@ -563,10 +565,15 @@ func (p *planner) order(candidates []candidate) []candidate {
 	}
 	slices.SortStableFunc(pending, compareCandidates)
 	var out []candidate
+	prev := p.last
 	for len(pending) > 0 {
 		end := tieEnd(pending)
-		index := p.pickTied(pending[:end])
+		index, ok := p.hostPartner(prev, pending[:end])
+		if !ok {
+			index = p.pickTied(pending[:end], prev.Provider != "")
+		}
 		out = append(out, pending[index])
+		prev = pending[index].entry
 		pending = slices.Delete(pending, index, index+1)
 	}
 	return out
@@ -597,14 +604,38 @@ func tieEnd(pending []candidate) int {
 	return end
 }
 
-func (p *planner) pickTied(tied []candidate) int {
+// hostPartner returns the tied candidate on the same Databricks host as the last ordered hop, so a workspace's
+// service-principal hop is followed by its other profile before the next workspace takes its turn.
+func (p *planner) hostPartner(last reach.ReachEntry, tied []candidate) (int, bool) {
+	key := hostKey(p.in.Inventory.Logins[last.Provider.Login(last.Profile)].HostURL)
+	if last.Provider != route.ProviderDatabricks || key == "" {
+		return 0, false
+	}
+	for i, c := range tied {
+		e := c.entry
+		if e.Provider == last.Provider && e.Profile != last.Profile &&
+			hostKey(p.in.Inventory.Logins[e.Provider.Login(e.Profile)].HostURL) == key {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func (p *planner) pickTied(tied []candidate, following bool) int {
 	logins := make([]route.LoginID, 0, len(tied))
 	for _, c := range tied {
 		logins = append(logins, c.entry.Provider.Login(c.entry.Profile))
 	}
-	logins = p.orderDatabricksLogins(logins, tied)
+	logins, heads := p.orderDatabricksLogins(logins, tied)
 	logins = p.preferSurfaceLogin(logins, tied)
 	best := p.slots.PickLeastLoaded(logins)
+	if heads > 0 && heads <= len(logins) {
+		// a service principal leads its workspace unless another profile carries strictly less load
+		h, sp := p.slots.PickLeastLoaded(logins[:heads]), p.in.Inventory.Logins[logins[0]].Auth == reach.AuthM2M
+		if following || sp && p.slots.InFlight(h) <= p.slots.InFlight(best) {
+			best = h
+		}
+	}
 	if p.in.Session != "" && p.in.Overlay.Model != "" && len(logins) > 0 {
 		best = stickyLogin(p.in.Session, logins) // one session keeps one login, so its prompt cache stays warm
 	}
@@ -617,25 +648,16 @@ func (p *planner) pickTied(tied []candidate) int {
 }
 
 // orderDatabricksLogins places primary workspace profiles (dev, qa, prod first) before secondary same-host profiles.
-func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate) []route.LoginID {
+func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate) ([]route.LoginID, int) {
 	if len(tied) < 2 {
-		return logins
+		return logins, 0
 	}
-	var dbxProfiles []route.ProfileID
-	hosts := map[route.ProfileID]string{}
-	for _, c := range tied {
-		if c.entry.Provider == route.ProviderDatabricks {
-			dbxProfiles = append(dbxProfiles, c.entry.Profile)
-			if st, ok := p.in.Inventory.Logins[c.entry.Provider.Login(c.entry.Profile)]; ok && st.HostURL != "" {
-				hosts[c.entry.Profile] = st.HostURL
-			}
-		}
-	}
+	dbxProfiles, hosts, auth := p.databricksProfiles(tied)
 	if len(dbxProfiles) < 2 {
-		return logins
+		return logins, 0
 	}
 	primary := map[route.LoginID]bool{}
-	for _, prof := range primaryPerHost(dbxProfiles, hosts) {
+	for _, prof := range primaryPerHost(dbxProfiles, hosts, auth) {
 		primary[route.ProviderDatabricks.Login(prof)] = true
 	}
 	var head, secondary, gateway, other []route.LoginID
@@ -658,7 +680,29 @@ func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate
 	out = append(out, head...)
 	out = append(out, secondary...)
 	out = append(out, gateway...)
-	return append(out, other...)
+	return append(out, other...), len(head)
+}
+
+// databricksProfiles lists the tied Databricks profiles with each one's host URL and auth kind from the inventory.
+func (p *planner) databricksProfiles(tied []candidate) ([]route.ProfileID, map[route.ProfileID]string, map[route.ProfileID]reach.AuthKind) {
+	var profiles []route.ProfileID
+	hosts := map[route.ProfileID]string{}
+	auth := map[route.ProfileID]reach.AuthKind{}
+	for _, c := range tied {
+		if c.entry.Provider != route.ProviderDatabricks {
+			continue
+		}
+		profiles = append(profiles, c.entry.Profile)
+		if st, ok := p.in.Inventory.Logins[c.entry.Provider.Login(c.entry.Profile)]; ok {
+			hosts[c.entry.Profile] = st.HostURL
+			auth[c.entry.Profile] = st.Auth
+		}
+	}
+	return profiles, hosts, auth
+}
+
+func hostKey(url string) string {
+	return strings.TrimRight(strings.ToLower(strings.TrimSpace(url)), "/")
 }
 
 func isGatewayListing(listed []reach.ServedModel) bool {
@@ -707,7 +751,8 @@ func stickyLogin(session string, logins []route.LoginID) route.LoginID {
 
 // PreferredProfile assigns each Group 2 surface (opencode, copilot, pi) a distinct workspace host slot dynamically.
 func PreferredProfile(
-	profiles []route.ProfileID, hosts map[route.ProfileID]string, agent route.AgentID, runner route.Runner,
+	profiles []route.ProfileID, hosts map[route.ProfileID]string, auth map[route.ProfileID]reach.AuthKind,
+	agent route.AgentID, runner route.Runner,
 ) route.ProfileID {
 	if len(profiles) == 0 {
 		return ""
@@ -716,20 +761,22 @@ func PreferredProfile(
 	if slot < 0 {
 		return ""
 	}
-	distinct := primaryPerHost(profiles, hosts)
+	distinct := primaryPerHost(profiles, hosts, auth)
 	return distinct[slot%len(distinct)]
 }
 
-// primaryPerHost picks one canonical profile per distinct normalized host URL (shortest name, then lexical).
-func primaryPerHost(profiles []route.ProfileID, hosts map[route.ProfileID]string) []route.ProfileID {
+// primaryPerHost picks one profile per distinct normalized host URL: m2m first, then shortest name, then lexical.
+func primaryPerHost(
+	profiles []route.ProfileID, hosts map[route.ProfileID]string, auth map[route.ProfileID]reach.AuthKind,
+) []route.ProfileID {
 	byHost := make(map[string]route.ProfileID, len(profiles))
 	for _, p := range profiles {
-		key := strings.TrimRight(strings.ToLower(strings.TrimSpace(hosts[p])), "/")
+		key := hostKey(hosts[p])
 		if key == "" {
 			key = "profile:" + string(p)
 		}
 		cur, exists := byHost[key]
-		if !exists || len(p) < len(cur) || (len(p) == len(cur) && p < cur) {
+		if !exists || betterPrimary(p, cur, auth) {
 			byHost[key] = p
 		}
 	}
@@ -739,6 +786,14 @@ func primaryPerHost(profiles []route.ProfileID, hosts map[route.ProfileID]string
 	}
 	slices.Sort(out)
 	return out
+}
+
+func betterPrimary(a, b route.ProfileID, auth map[route.ProfileID]reach.AuthKind) bool {
+	am, bm := auth[a] == reach.AuthM2M, auth[b] == reach.AuthM2M
+	if am != bm {
+		return am
+	}
+	return len(a) < len(b) || (len(a) == len(b) && a < b)
 }
 
 func surfaceProfileSlot(agent route.AgentID, runner route.Runner) int {
@@ -759,17 +814,8 @@ func (p *planner) preferSurfaceLogin(logins []route.LoginID, tied []candidate) [
 	if len(tied) < 2 {
 		return logins
 	}
-	var dbxProfiles []route.ProfileID
-	hosts := map[route.ProfileID]string{}
-	for _, c := range tied {
-		if c.entry.Provider == route.ProviderDatabricks {
-			dbxProfiles = append(dbxProfiles, c.entry.Profile)
-			if st, ok := p.in.Inventory.Logins[c.entry.Provider.Login(c.entry.Profile)]; ok && st.HostURL != "" {
-				hosts[c.entry.Profile] = st.HostURL
-			}
-		}
-	}
-	pref := PreferredProfile(dbxProfiles, hosts, tied[0].entry.Agent, tied[0].entry.Runner)
+	dbxProfiles, hosts, auth := p.databricksProfiles(tied)
+	pref := PreferredProfile(dbxProfiles, hosts, auth, tied[0].entry.Agent, tied[0].entry.Runner)
 	if pref == "" {
 		return logins
 	}
