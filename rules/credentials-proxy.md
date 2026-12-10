@@ -74,6 +74,11 @@ claude-code gateway resolve <agent> [--provider P] [--profile P] [--model M] [--
 claude-code gateway proxy [--serve] [--addr 127.0.0.1:18765] [--status] [--stop] [--restart] [--if-changed] [--autostart]
 ```
 
+- **Network env (owner, 2026-12-10):** launches and the proxy itself get the CA bundle from `state/certs`
+  (`paths.CABundle`) and, where the host of the vault's `CORP_PROXY` resolves, `HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY`
+  from `CORP_PROXY`/`CORP_NO_PROXY` (loopback always in `NO_PROXY`); off that network nothing is set
+  (`internal/gateway/certs.go`). An explicit proxy variable in settings, the vault or the shell wins.
+
 | Component | Role |
 | --- | --- |
 | `internal/proxy/daemon` | Loopback listener on `127.0.0.1:18765`, scoped session tokens, graceful stream drain |

@@ -152,8 +152,8 @@ func ownLoginOpencodeFlags(agent route.AgentID, lf launchFlags) error {
 		"or pick the model with /models in the TUI")
 }
 
-// loadHarnessEnv merges the state/certs CA variables, non-Claude settings.json env defaults and vault env entries
-// (later wins); the caller's own environment still overrides every one of them.
+// loadHarnessEnv merges the state/certs CA variables, non-Claude settings.json env defaults, vault env entries (later
+// wins) and the corporate proxy where it resolves; the caller's own environment still overrides every one of them.
 func loadHarnessEnv(ctx context.Context, vaultPath string) []string {
 	merged := caEnv()
 	if merged == nil {
@@ -166,6 +166,11 @@ func loadHarnessEnv(ctx context.Context, vaultPath string) []string {
 		if venv, err := store.AllEnv(); err == nil {
 			for k, v := range venv {
 				if strings.TrimSpace(k) != "" && v != "" {
+					merged[k] = v
+				}
+			}
+			for k, v := range corpProxyEnv(ctx, venv) {
+				if _, set := merged[k]; !set { // an explicit proxy variable in settings or the vault wins
 					merged[k] = v
 				}
 			}

@@ -1043,7 +1043,7 @@ func execGatewayProxy(ctx context.Context, proxy ProxyController, a proxyAction,
 	var err error
 	switch {
 	case a.serve:
-		applyCAEnv()
+		applyNetworkEnv(ctx)
 		err = proxy.Serve(ctx, strings.TrimSpace(addr))
 	case a.start:
 		out, err = proxy.Start(ctx)
