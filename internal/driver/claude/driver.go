@@ -14,8 +14,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
 // stdinThreshold is the prompt size above which the prompt goes on stdin, not argv.
@@ -64,7 +66,10 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	args, env := buildArgs(spec)
+	args, env, err := buildArgs(spec)
+	if err != nil {
+		return nil, err
+	}
 	if !spec.Live && len(spec.Prompt) <= stdinThreshold {
 		args = append(args, "--", spec.Prompt)
 	}
@@ -126,7 +131,7 @@ func (d *Driver) startOnce(spec subagents.LaunchSpec, args, env []string) (*exec
 }
 
 // buildArgs maps the spec to flags; env is a copy, non-nil so an empty Env stays empty instead of inheriting.
-func buildArgs(spec subagents.LaunchSpec) (args, env []string) {
+func buildArgs(spec subagents.LaunchSpec) (args, env []string, err error) {
 	args = []string{"-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"}
 	if spec.Live {
 		args = append(args, "--input-format", "stream-json")
@@ -164,12 +169,28 @@ func buildArgs(spec subagents.LaunchSpec) (args, env []string) {
 			args = append(args, "--"+plan.Switch.Name, plan.Switch.Value)
 		}
 	}
+	snapshot, err := leafSnapshot(settingsEnv)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(args, "--settings", snapshot), append(env, assets.SettingsEnv+"="+snapshot), nil
+}
+
+// leafSnapshot gives a dispatched leaf the same frozen settings as an interactive launch (vendorcfg.ClaudeSnapshot),
+// its own ability env merged on top; the user settings.json no longer carries the template's keys.
+func leafSnapshot(settingsEnv map[string]string) (string, error) {
+	var over []byte
 	if len(settingsEnv) > 0 {
-		if raw, err := json.Marshal(map[string]any{"env": settingsEnv}); err == nil {
-			args = append(args, "--settings", string(raw))
+		var err error
+		if over, err = json.Marshal(map[string]any{"env": settingsEnv}); err != nil {
+			return "", err
 		}
 	}
-	return args, env
+	snapshot, err := vendorcfg.ClaudeSnapshot(over, false)
+	if err != nil {
+		return "", fmt.Errorf("claude settings snapshot: %w", err)
+	}
+	return snapshot, nil
 }
 
 // claudeEffortFlag clamps minimal to low because claude --effort accepts low|medium|high|xhigh|max.
