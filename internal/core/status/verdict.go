@@ -43,10 +43,13 @@ type ReviewerStatus string
 const (
 	ReviewerJudged ReviewerStatus = "judged"
 	ReviewerNotRun ReviewerStatus = "not_run" // failed or unparsable after one retry; never zero findings
+	ReviewerHedged ReviewerStatus = "hedged"  // canceled after a grace period because another reviewer judged its shard
 )
 
-// IsValid reports one of the two values.
-func (s ReviewerStatus) IsValid() bool { return s == ReviewerJudged || s == ReviewerNotRun }
+// IsValid reports one of the three values.
+func (s ReviewerStatus) IsValid() bool {
+	return s == ReviewerJudged || s == ReviewerNotRun || s == ReviewerHedged
+}
 
 // ReviewVerdict is the result of one review round, also stored on a lane's review ref.
 type ReviewVerdict string

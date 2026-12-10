@@ -117,9 +117,14 @@ func judge(round subagents.ReviewRound, bar status.Severity) status.ReviewVerdic
 			return status.ReviewFixRequired
 		}
 	}
-	// Every scheduled reviewer must have judged: one not_run leaves its shard or lens unreviewed.
+	judged := make(map[string]bool)
 	for _, run := range round.Reviewers {
-		if run.Status != status.ReviewerJudged {
+		judged[run.Shard] = judged[run.Shard] || run.Status == status.ReviewerJudged
+	}
+	// Every scheduled reviewer must have judged, except a hedged one whose shard another reviewer judged.
+	for _, run := range round.Reviewers {
+		covered := run.Status == status.ReviewerHedged && judged[run.Shard]
+		if run.Status != status.ReviewerJudged && !covered {
 			return status.ReviewUnjudged
 		}
 	}

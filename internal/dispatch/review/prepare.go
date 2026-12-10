@@ -239,6 +239,8 @@ type HoistedPlan struct {
 const (
 	reviewerTimeDefault = 3 * time.Minute
 	ReviewerTimeSlow    = 5 * time.Minute
+	// hedgeGrace: gpt judged in 16 s at the median and gemini failed 43 of 59 calls at 334 s, so a round stops waiting.
+	hedgeGrace = time.Minute
 )
 
 func ReviewerTime(plan route.RoutePlan) time.Duration {

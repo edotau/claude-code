@@ -163,9 +163,9 @@ func validEvidence(round subagents.ReviewRound) error {
 
 func validJudgment(judgment Judgment) error {
 	switch judgment.Status {
-	case status.ReviewerNotRun:
+	case status.ReviewerNotRun, status.ReviewerHedged:
 		if judgment.FindingsOpen != nil || judgment.Verdict != status.ReviewUnjudged {
-			return errors.New("review ledger: not_run cannot carry a judgment or finding count")
+			return errors.New("review ledger: not_run and hedged cannot carry a judgment or finding count")
 		}
 	case status.ReviewerJudged:
 		if judgment.Verdict != status.ReviewShip && judgment.Verdict != status.ReviewFixRequired {

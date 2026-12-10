@@ -39,6 +39,7 @@ type Config struct {
 	FinalPhase      bool
 	Concurrency     int
 	ReviewerTimeout time.Duration
+	HedgeGrace      time.Duration // wait for other reviewers once every shard is judged; zero means one minute
 	Limiter         func(context.Context) (func(), error)
 	StaticFindings  []subagents.Finding
 	Check           *graph.CheckReport // the static pre-pass's layer check, reused so the context step does not repeat it

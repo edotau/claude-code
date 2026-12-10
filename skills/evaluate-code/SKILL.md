@@ -256,5 +256,6 @@ output:
   cancellation, integrity), `perf` (measured hot-path costs), `simplify` (duplication, caps, invariants).
 - Report verdict alone on line 1 (`SHIP`, `FIX REQUIRED`, `BLOCK`), findings `CRITICAL -> LOW` with `file:line` and
   minimal fix, then `UNFIXED: none` or `UNFIXED: <items>`.
-- Gotchas: `not_run` yields `unjudged` (never `SHIP`); never reopen settled items unless cited proof changed; lane
+- Gotchas: `not_run` yields `unjudged` (never `SHIP`); `hedged` (cut off 1 min after another reviewer judged its
+  shard) does not; never reopen settled items unless cited proof changed; lane
   gate/train do not read review refs (`internal/dispatch/lane/gate.go`).

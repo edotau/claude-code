@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/gitx"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
+	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -198,11 +199,34 @@ func runWorktreeCommit(ctx context.Context, args []string, streams verb.IO) int 
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree commit", err)
 	}
+	out := worktreeCommitOut{Lane: name, Commit: head, Static: laneStaticFindings(ctx, ln)}
 	if parsed.format == "json" {
-		return verb.WriteJSONExit(streams, map[string]string{"lane": name, "commit": head})
+		return verb.WriteJSONExit(streams, out)
 	}
 	fmt.Fprintf(streams.Out, "%s: committed %s\n", name, head)
+	if len(out.Static) > 0 {
+		fmt.Fprintf(streams.Out, "static findings on the lane's changed files (report only): %d\n", len(out.Static))
+	}
+	for _, f := range out.Static {
+		fmt.Fprintf(streams.Out, "  %-8s %s:%d  %s\n", f.Severity, f.File, f.Line, f.Claim)
+	}
 	return verb.ExitOK
+}
+
+type worktreeCommitOut struct {
+	Lane   string              `json:"lane"`
+	Commit string              `json:"commit"`
+	Static []subagents.Finding `json:"static_findings,omitempty"`
+}
+
+// laneStaticFindings is the review static pre-pass over the files the lane changed; it reports and never fails a commit.
+func laneStaticFindings(ctx context.Context, ln subagents.Lane) []subagents.Finding {
+	files, err := review.ChangedSinceBase(ctx, ln.Path, ln.Target)
+	if err != nil || len(files) == 0 {
+		return nil
+	}
+	findings, _ := collectStaticReviewFindings(ctx, ln.Path, files, defaultGraphBackend(), nil)
+	return findings
 }
 
 // setCommitAuthor exports the author to git through this process's environment, which lane.Commit's git inherits.

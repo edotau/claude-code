@@ -79,6 +79,8 @@ commit the parent's fixes in the parent lane.
 
 Edit only the `owns` paths. `lane.Commit` stages everything in the lane, untracked files included. It rejects AI
 co-author trailers and "generated with" footers, and returns `ErrNothingToCommit` when nothing changed.
+`claude-code worktree commit` then prints the review static pre-pass (quality caps, Markdown, layers) for the files
+the lane changed. It only reports; the commit is already made.
 
 ### 5. Readiness gate
 
