@@ -284,7 +284,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	if training == "" {
 		refreshMagnitudeServed(ctx, reg, filter, provStateDir, now)
 	}
-	inv := buildGatewayInventory(reg, cat, provStateDir, now, filter)
+	inv := buildGatewayInventory(ctx, rf.VaultPath, reg, cat, provStateDir, now, filter)
 
 	return pick.Input{
 		Overlay:   overlayFromFlags(agent, rf),
@@ -602,6 +602,8 @@ func (f inventoryFilter) reaches(p route.ProviderID) bool {
 }
 
 func buildGatewayInventory(
+	ctx context.Context,
+	vaultPath string,
 	reg *registry.Registry,
 	cat *models.Catalog,
 	provStateDir string,
@@ -613,6 +615,7 @@ func buildGatewayInventory(
 	if logins == nil {
 		logins = map[route.LoginID]reach.LoginState{}
 	}
+	markUnconfigured(ctx, vaultPath, reg, logins)
 	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
 
 	served := make(map[route.LoginID][]reach.ServedModel)

@@ -84,16 +84,47 @@ func profileLoginProblem(
 	if st, known := logins[login]; known && st.Condemns(time.Now()) {
 		return "recorded health " + string(st.Health)
 	}
-	kind := cmp.Or(prof.Auth, spec.Auth)
-	if (kind != reach.AuthKey && kind != reach.AuthPAT) || len(spec.AuthCommand) > 0 {
-		return ""
-	}
-	pctx, cancel := context.WithTimeout(ctx, loginProbeTimeout)
-	defer cancel()
-	if _, err := acq.Acquire(pctx, spec, prof); errors.Is(err, auth.ErrNoCredential) {
+	if noStoredCredential(ctx, acq, spec, prof) {
 		return "no credential stored"
 	}
 	return ""
+}
+
+// noStoredCredential reports a key or PAT login with no value in the vault or environment; other kinds sign in elsewhere.
+func noStoredCredential(
+	ctx context.Context, acq *auth.Acquirer, spec registry.ProviderSpec, prof registry.ProfileSpec,
+) bool {
+	kind := cmp.Or(prof.Auth, spec.Auth)
+	if (kind != reach.AuthKey && kind != reach.AuthPAT) || len(spec.AuthCommand) > 0 {
+		return false
+	}
+	pctx, cancel := context.WithTimeout(ctx, loginProbeTimeout)
+	defer cancel()
+	_, err := acq.Acquire(pctx, spec, prof)
+	return errors.Is(err, auth.ErrNoCredential)
+}
+
+// markUnconfigured sets key and PAT logins with no stored value to unconfigured, in memory only, so a plan leaves them out.
+func markUnconfigured(
+	ctx context.Context, vaultPath string, reg *registry.Registry, logins map[route.LoginID]reach.LoginState,
+) {
+	store, err := OpenVaultReadOnly(ctx, vaultPath)
+	if err != nil {
+		return // an unreadable vault proves nothing about any login
+	}
+	defer func() { _ = store.Close() }()
+	acq := auth.NewAcquirer(store, nil)
+	for _, spec := range reg.AllProviders() {
+		for _, prof := range reg.Accounts(spec.ID) {
+			if !noStoredCredential(ctx, acq, spec, prof) {
+				continue
+			}
+			login := spec.ID.Login(prof.ID)
+			st := logins[login]
+			st.Login, st.Provider, st.Profile, st.Health = login, spec.ID, prof.ID, reach.HealthUnconfigured
+			logins[login] = st
+		}
+	}
 }
 
 // ReadOnlyNotes names each read_only stage that uses a capability able to write (D9); it informs and never stops a run.
