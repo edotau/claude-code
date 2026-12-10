@@ -3,7 +3,9 @@ package gateway
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,37 +25,46 @@ func sessionRoutePath(id string) string {
 	return filepath.Join(paths.StateDir(), "launch", id+".json")
 }
 
-// recordSessionRoute stores the route a session launched on, as the shared route.Overlay, so a resume returns to the
-// same provider and profile for the session's life; an existing record is kept, as the session's first route.
+// recordSessionRoute stores the complete route a session launched on, so a resume returns to the same provider,
+// profile and endpoint for the session's life. An incomplete route is refused. A complete record already there is
+// kept, as the session's first route; an incomplete one is replaced.
 func recordSessionRoute(id string, r route.Resolved) error {
-	if !sessionIDPattern.MatchString(id) || r.Provider == "" {
+	if !sessionIDPattern.MatchString(id) {
 		return nil
 	}
-	path := sessionRoutePath(id)
-	if _, err := os.Stat(path); err == nil {
+	if err := r.Complete(); err != nil {
+		return err
+	}
+	if _, found, err := loadSessionRoute(id); found && err == nil {
 		return nil
 	}
-	raw, err := json.Marshal(route.Overlay{Agent: r.Agent, Provider: r.Provider, Profile: r.Profile, Model: r.Model, Direct: r.Direct})
+	raw, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	return fsx.WriteAtomic(path, raw, 0o600)
+	return fsx.WriteAtomic(sessionRoutePath(id), raw, 0o600)
 }
 
-// loadSessionRoute reads a session's launch route; false when the session predates records or the id is not one.
-func loadSessionRoute(id string) (route.Overlay, bool) {
+// loadSessionRoute reads a session's stored route. found is false when the session has none: it predates records, or
+// the id is not one. A stored route that is unreadable or incomplete is an error; rec then only names what it holds.
+func loadSessionRoute(id string) (rec route.Resolved, found bool, err error) {
 	if !sessionIDPattern.MatchString(id) {
-		return route.Overlay{}, false
+		return route.Resolved{}, false, nil
 	}
 	raw, err := os.ReadFile(sessionRoutePath(id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return route.Resolved{}, false, nil
+	}
 	if err != nil {
-		return route.Overlay{}, false
+		return route.Resolved{}, true, err
 	}
-	var o route.Overlay
-	if json.Unmarshal(raw, &o) != nil || o.Provider == "" {
-		return route.Overlay{}, false
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return route.Resolved{}, true, fmt.Errorf("session %s: stored route: %w", id, err)
 	}
-	return o, true
+	if err := rec.Complete(); err != nil {
+		return rec, true, fmt.Errorf("session %s: stored %w", id, err)
+	}
+	return rec, true, nil
 }
 
 // launchSessionID names the session a launch runs: the caller's --session-id, the one it resumes, or a new id the

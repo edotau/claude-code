@@ -9,6 +9,11 @@
     "sol": "gpt-6-1-sol",
     "argon": "gemini-4-argon"
   },
+  "cli_aliases": [
+    {"name": "default", "agent": "claude", "model": "claude-opus-5-5", "also": [], "pass": false},
+    {"name": "best", "agent": "claude", "model": "claude-opus-5-5", "also": [], "pass": false},
+    {"name": "opusplan", "agent": "claude", "model": "claude-opus-5-5", "also": ["claude-sonnet-5-5"], "pass": true}
+  ],
   "models": [
     {"id": "claude-fable-5-2", "family": "claude", "tier": "frontier", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true},
     {"id": "claude-opus-5-5", "family": "claude", "tier": "deep", "wire": "anthropic", "context_window": 1000000, "max_output": 128000, "reasoning": true, "thinking": "adaptive_only"},

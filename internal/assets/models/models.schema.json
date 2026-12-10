@@ -91,6 +91,44 @@
       "additionalProperties": {
         "type": "string"
       }
+    },
+    "cli_aliases": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "agent": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "also": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "pass": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "agent",
+          "model",
+          "also",
+          "pass"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [

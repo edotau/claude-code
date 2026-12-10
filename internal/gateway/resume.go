@@ -89,7 +89,7 @@ func hoistResumeOverrides(lf launchFlags) launchFlags {
 		case name == "--profile" && lf.profile == "":
 			lf.profile = route.ProfileID(value)
 		case name == "--model" && lf.model == "":
-			lf.model = string(route.ModelID(value).Normalize())
+			lf.model, lf.window = string(route.ModelID(value).Normalize()), longContext(value)
 		}
 	}
 	lf.rest = rest

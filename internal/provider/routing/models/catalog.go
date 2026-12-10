@@ -34,11 +34,14 @@ type ModelMeta struct {
 type Catalog struct {
 	rows    map[route.ModelID]ModelMeta
 	aliases map[string]route.ModelID
+	cli     map[string]CLIAlias // keyed by agent and name
 }
 
 // NewCatalog validates all rows before publishing the catalog.
 func NewCatalog(rows []ModelMeta) (*Catalog, error) {
-	c := &Catalog{rows: make(map[route.ModelID]ModelMeta), aliases: make(map[string]route.ModelID)}
+	c := &Catalog{
+		rows: make(map[route.ModelID]ModelMeta), aliases: make(map[string]route.ModelID), cli: make(map[string]CLIAlias),
+	}
 	for _, row := range rows {
 		if err := validateMeta(row); err != nil {
 			return nil, err
@@ -66,6 +69,8 @@ type catalogDocument struct {
 	Schema  int                      `json:"schema"`
 	Models  []ModelMeta              `json:"models"`
 	Aliases map[string]route.ModelID `json:"aliases,omitempty"`
+	// CLIAliases are names a vendor CLI resolves itself; each row is a strict set (see CLIAlias).
+	CLIAliases []CLIAlias `json:"cli_aliases,omitempty"`
 }
 
 // SchemaJSON renders the JSON Schema for model catalog documents via google/jsonschema-go.
@@ -98,7 +103,11 @@ func LoadJSON(raw []byte) (*Catalog, error) {
 		}
 		doc.Models[i].Aliases = append(doc.Models[i].Aliases, alias)
 	}
-	return NewCatalog(doc.Models)
+	c, err := NewCatalog(doc.Models)
+	if err != nil {
+		return nil, err
+	}
+	return c, c.addCLIAliases(doc.CLIAliases)
 }
 
 func decodeCatalog(raw []byte) (catalogDocument, error) {

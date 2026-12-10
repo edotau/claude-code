@@ -1,6 +1,8 @@
 package models
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -54,6 +56,67 @@ func (c *Catalog) addAlias(alias string, id route.ModelID) error {
 	}
 	c.aliases[alias] = id
 	return nil
+}
+
+// CLIAlias is a model name a vendor CLI resolves by itself (Claude's default, best, opusplan). A launch plans Model,
+// and each of Also, on the session's own provider and profile. Every field is required, Also and Pass included.
+type CLIAlias struct {
+	Name  string          `json:"name"`
+	Agent route.AgentID   `json:"agent"`
+	Model route.ModelID   `json:"model"`
+	Also  []route.ModelID `json:"also"` // further models the alias runs; the session's route must serve them too
+	Pass  bool            `json:"pass"` // hand the CLI the alias itself: only it can act on it (a plan/execute split)
+}
+
+// UnmarshalJSON refuses a row that leaves any field out or adds one, so no alias leans on a default.
+func (a *CLIAlias) UnmarshalJSON(raw []byte) error {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil {
+		return err
+	}
+	for _, k := range []string{"name", "agent", "model", "also", "pass"} {
+		if v, ok := keys[k]; !ok || bytes.Equal(v, []byte("null")) {
+			return fmt.Errorf("cli alias %s: missing %q", keys["name"], k)
+		}
+	}
+	type plain CLIAlias
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return dec.Decode((*plain)(a))
+}
+
+func cliAliasKey(agent route.AgentID, name string) string { return string(agent) + "\x00" + name }
+
+// addCLIAliases publishes the rows after checking each names real catalog models and shadows no model id or alias.
+func (c *Catalog) addCLIAliases(rows []CLIAlias) error {
+	for _, row := range rows {
+		_, shadows := c.Canonical(row.Name)
+		_, repeated := c.cli[cliAliasKey(row.Agent, row.Name)]
+		if ValidatePlainModelID(row.Name) != nil || !row.Agent.Valid() || shadows || repeated {
+			return fmt.Errorf("cli alias %q for %q: invalid, repeated, or shadows a model id or alias", row.Name, row.Agent)
+		}
+		for _, id := range append([]route.ModelID{row.Model}, row.Also...) {
+			if _, ok := c.rows[id]; !ok {
+				return fmt.Errorf("cli alias %q refers to unknown model %q", row.Name, id)
+			}
+		}
+		if slices.Contains(row.Also, row.Model) {
+			return fmt.Errorf("cli alias %q lists its own model %q again", row.Name, row.Model)
+		}
+		row.Also = slices.Clone(row.Also)
+		c.cli[cliAliasKey(row.Agent, row.Name)] = row
+	}
+	return nil
+}
+
+// CLIAlias returns the agent's own alias row for name; false for a model id, a catalog alias or an unknown name.
+func (c *Catalog) CLIAlias(agent route.AgentID, name string) (CLIAlias, bool) {
+	if c == nil {
+		return CLIAlias{}, false
+	}
+	row, ok := c.cli[cliAliasKey(agent, name)]
+	row.Also = slices.Clone(row.Also)
+	return row, ok
 }
 
 func (c *Catalog) standardAliases() error {

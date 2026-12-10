@@ -1,6 +1,7 @@
 package route
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -8,12 +9,15 @@ import (
 
 // Resolved is an execution target with no ambient defaults and no credential bytes.
 type Resolved struct {
-	Agent        AgentID           `json:"agent"`
-	Provider     ProviderID        `json:"provider"`
-	Profile      ProfileID         `json:"profile"`
-	Login        LoginID           `json:"login"`
-	Model        ModelID           `json:"model"`
-	Served       ModelID           `json:"served,omitempty"` // the id the provider serves Model under, for labels and logs
+	Agent    AgentID    `json:"agent"`
+	Provider ProviderID `json:"provider"`
+	Profile  ProfileID  `json:"profile"`
+	Login    LoginID    `json:"login"`
+	Model    ModelID    `json:"model"`
+	Served   ModelID    `json:"served,omitempty"` // the id the provider serves Model under, for labels and logs
+	// CLIModel is the model argument a launch hands the vendor CLI: the served id, that id with its [1m] marker, or an
+	// alias only the CLI can act on (opusplan).
+	CLIModel     string            `json:"cli_model,omitempty"`
 	Wire         Wire              `json:"wire"`
 	Runner       Runner            `json:"runner"`
 	Surface      Surface           `json:"surface"`
@@ -128,6 +132,38 @@ func (r Resolved) Validate() error {
 	}
 	slices.Sort(missing)
 	return fmt.Errorf("route %s·%s/%s is missing %s", r.Provider, r.Profile, r.Model, strings.Join(missing, ", "))
+}
+
+// Complete is the strict check a stored session route passes: Validate's identity fields, a valid shape, and the
+// model argument, exposure, endpoint and auth row the launch settled. One missing field fails the whole value, so a
+// partial route is never resumed onto some other account, profile or model.
+func (r Resolved) Complete() error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	var missing []string
+	for name, empty := range map[string]bool{
+		"agent": r.Agent == "", "served": r.Served == "", "cli_model": r.CLIModel == "", "wire": r.Wire == "",
+		"runner": r.Runner == "", "surface": r.Surface == "", "exposure": r.Exposure == "",
+		"endpoint": r.Endpoint == "", "auth_spec": r.AuthSpec == nil,
+	} {
+		if empty {
+			missing = append(missing, name)
+		}
+	}
+	slices.Sort(missing)
+	switch {
+	case len(missing) > 0:
+		return fmt.Errorf("route %s·%s/%s is missing %s", r.Provider, r.Profile, r.Model, strings.Join(missing, ", "))
+	case !r.Valid():
+		return fmt.Errorf("route %s·%s/%s has an invalid field", r.Provider, r.Profile, r.Model)
+	}
+	return nil
+}
+
+// CLIArg is the model argument the vendor CLI is handed: the one a launch settled, else the served id.
+func (r Resolved) CLIArg() string {
+	return cmp.Or(r.CLIModel, r.DisplayModel())
 }
 
 // DisplayModel returns the full provider-served model id for logs and UI (e.g. databricks-claude-opus-5-5).

@@ -302,7 +302,7 @@ func dropPassedFlags(flags, args []string, names ...string) []string {
 func claudeWiring(r route.Resolved, a Access) wiring {
 	base := strings.TrimRight(a.BaseURL, "/")
 	// The full served id on every route, so Claude's status line, /model and transcript show the provider prefix.
-	w := wiring{flags: []string{"--model", r.DisplayModel()}, unset: []string{"ANTHROPIC_MODEL"}}
+	w := wiring{flags: []string{"--model", r.CLIArg()}, unset: []string{"ANTHROPIC_MODEL"}}
 	if effort := claudeEffort(r.Effort); effort != "" {
 		w.flags = append(w.flags, "--effort", effort)
 	}

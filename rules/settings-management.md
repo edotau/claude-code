@@ -61,9 +61,15 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
   (`syncUserSettings`), and `install` seeds them.
 - **Model:** every launch removes the `model` key `/model` saves; new sessions take the launcher's default, and a
   resume (`-r <id>`, `--continue`) without `--model` gets the model its transcript last ran on (`internal/gateway/resume.go`).
-- **Session route:** every Claude launch gets a `--session-id` and records its `route.Overlay` in
-  `state/launch/<id>.json`; a resume returns to that provider and profile unless the caller names another. A session
-  with no record whose model names another provider asks before resuming there (terminal only; otherwise a note).
+- **Session route (strict, owner 2026-12-10):** every Claude launch gets a `--session-id` and stores its complete
+  `route.Resolved` in `state/launch/<id>.json` (`Resolved.Complete`: provider, profile, login, model, served id, CLI
+  model, wire, runner, surface, exposure, endpoint, auth row). A launch whose route misses a field is refused. A
+  resume returns to that provider and profile, pinned to the profile, unless the caller names another; it is refused
+  when the stored route is incomplete or the new route's login or endpoint differs. A session with no record whose
+  model names another provider asks before resuming there (terminal only; otherwise a note).
+- **Claude's own aliases:** `default`, `best` and `opusplan` are `cli_aliases` rows in `internal/assets/models/defaults.json`
+  (every field required). The launcher plans the row's model, and each `also` model, on the session's provider and
+  profile; `opusplan` is handed to Claude as written, and a `[1m]` marker is put back on the served id.
 - **Readers:** hooks use `assets.EffectiveSettings` (the session's snapshot); launches, `install` and agent sync use
   `assets.LayeredSettings` (current template over the user file). A frozen setting changes by editing the template
   and running `make install`; open sessions keep their snapshot.

@@ -278,6 +278,9 @@ type launchFlags struct {
 	ownLogin  bool // no selector: the agent's own provider; the model and effort defaults stay the CLI's
 	// modelProvider is the provider a prefixed --model names; an explicit selector that disagrees wins, with a note
 	modelProvider route.ProviderID
+	window        bool            // --model carried the [1m] marker; the CLI is handed it back on the served id
+	alias         models.CLIAlias // the CLI's own alias the caller asked by; zero for a model id or catalog alias
+	resumed       route.Resolved  // the session's stored route when it drives this launch; the new route must match
 	rest          []string
 }
 
@@ -330,6 +333,7 @@ func (lf *launchFlags) setBool(name string, on bool) {
 }
 
 func (lf *launchFlags) validate() error {
+	lf.window = longContext(lf.model)
 	lf.model = string(route.ModelID(lf.model).Normalize())
 	lf.account = route.Account(lf.account).Normalize()
 	rf := ResolveFlags{Auth: lf.auth, OAuth: lf.oauth, APIKey: lf.apiKey}
@@ -405,12 +409,12 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	applyLaunchOverlays(&target, lf.rest)
 	appendCodexOverlayFlags(&target)
 	lf = directForVault(lf, streams.Err)
-	if lf, routed := launchSelects(ctx, agent, lf); routed {
-		r, err := resolveLaunchRoute(ctx, agent, lf)
-		if err != nil {
-			return verb.FailRuntime(streams, name, err)
-		}
-		target.Route = r
+	sel, routed, err := launchSelects(ctx, agent, lf)
+	if err == nil && routed {
+		target.Route, err = resolveLaunchRoute(ctx, agent, sel)
+	}
+	if err != nil {
+		return verb.FailRuntime(streams, name, err)
 	}
 	var lookErr error
 	target.Bin, lookErr = vendorBinPath(agent, lf.nativeBin)
@@ -424,7 +428,9 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if !target.Route.ViaProxy {
 		warmProxyBackground()
 	}
-	access, err := launchAccessFor(ctx, target.Route, lf.vaultPath, "", 0, lf.profile == "")
+	// A profile the caller or the session's stored route names pins the proxy session to it; only a launch with
+	// neither spreads over the provider's profiles.
+	access, err := launchAccessFor(ctx, target.Route, lf.vaultPath, "", 0, sel.profile == "")
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
@@ -474,8 +480,8 @@ func claudeLaunchSetup(t *launch.Target, dryRun bool) error {
 	}
 	var id string
 	if id, t.Args = launchSessionID(t.Args); id != "" && t.Routed() {
-		if err := recordSessionRoute(id, t.Route); err != nil {
-			fmt.Fprintf(os.Stderr, "claude-code claude: session route not recorded: %v\n", err)
+		if err := recordSessionRoute(id, t.Route); err != nil { // an unrecorded session could not resume on its own route
+			return fmt.Errorf("session route not recorded: %w", err)
 		}
 	}
 	return nil
@@ -484,13 +490,16 @@ func claudeLaunchSetup(t *launch.Target, dryRun bool) error {
 // launchSelects reports whether the launch runs on a resolved route: a selector flag or the agent's pin; with neither,
 // Claude's own login becomes the Anthropic sign-in route (typed, proxied, --direct opts out), as the anthropic verb
 // does, while other agents keep their own login.
-func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (launchFlags, bool) {
+func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (launchFlags, bool, error) {
 	resumed := false
 	if agent == route.AgentClaude {
-		var rec route.Overlay
-		if lf, rec, resumed = resumeRoute(lf); rec.Provider != "" {
+		var err error
+		if lf, resumed, err = resumeRoute(ctx, lf); err != nil {
+			return lf, false, err
+		}
+		if rec := lf.resumed; rec.Provider != "" {
 			lf.ownLogin = rec.Provider == nativeProviderFor(agent) // own-login defaults, such as the model's effort
-			return lf, true                                        // a recorded session returns to its provider and profile
+			return lf, true, nil                                   // a recorded session returns to its provider and profile
 		}
 	}
 	lf.modelProvider = prefixProvider(ctx, lf.vaultPath, lf.model)
@@ -498,29 +507,34 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 		lf = confirmResumeRoute(ctx, lf, nativeProviderFor(agent), os.Stdin, os.Stderr, stdinTTY())
 	}
 	if selects(lf) {
-		return lf, true
+		return lf, true, nil
 	}
 	if lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath) {
-		return lf, true
+		return lf, true, nil
 	}
 	if agent != route.AgentClaude {
-		return lf, false
+		return lf, false, nil
 	}
 	if p := lf.modelProvider; p != "" {
 		lf.provider = p // a prefixed id names its provider: databricks-claude-… runs on Databricks
-		return lf, true
+		return lf, true, nil
 	}
 	lf.provider, lf.ownLogin = nativeProviderFor(agent), true
 	lf.model = cmp.Or(lf.model, launch.DefaultClaudeModel)
-	return lf, true
+	return lf, true, nil
 }
 
 // finishLaunchRoute checks the resolved route up front and applies the launch's own defaults: a route missing an
-// identity field is refused, a prefixed --model that names another provider gets a note, and an own-login launch
-// keeps the model's default effort unless the caller asks.
+// identity field is refused, as is a resume that would leave its session's login or endpoint; a prefixed --model that
+// names another provider gets a note, and an own-login launch keeps the model's default effort unless the caller asks.
 func finishLaunchRoute(r route.Resolved, lf launchFlags) (route.Resolved, error) {
 	if err := r.Validate(); err != nil {
 		return route.Resolved{}, err
+	}
+	r.Served, r.CLIModel = route.ModelID(r.DisplayModel()), cliModelArg(r, lf)
+	if rec := lf.resumed; rec.Provider != "" && (r.Login != rec.Login || r.Endpoint != rec.Endpoint) {
+		return route.Resolved{}, fmt.Errorf("this session runs on %s (%s) but %s resolves to %s (%s); "+
+			"pass --provider and --profile to move it", rec.Login, rec.Endpoint, lf.model, r.Login, r.Endpoint)
 	}
 	if lf.modelProvider != "" && lf.modelProvider != r.Provider {
 		fmt.Fprintf(os.Stderr, "note: %s names %s; running %s on %s·%s\n", lf.model, lf.modelProvider, r.DisplayModel(), r.Provider, r.Profile)
@@ -555,20 +569,28 @@ func servedElsewhere(ctx context.Context, agent route.AgentID, rf ResolveFlags, 
 	return "; served on " + strings.Join(logins, ", ")
 }
 
-// resumeRoute fills a resumed Claude launch from the session's record (provider, profile, direct) and its transcript's
-// last model; a caller's own selector or --model wins, before or after the resume flag. rec is zero with no record.
-func resumeRoute(lf launchFlags) (launchFlags, route.Overlay, bool) {
+// resumeRoute fills a resumed Claude launch from the session's stored route (provider, profile, direct, kept in
+// lf.resumed) and its model; a caller's own selector or --model wins, before or after the resume flag. A stored route
+// that is incomplete is an error unless the caller names the route again.
+func resumeRoute(ctx context.Context, lf launchFlags) (launchFlags, bool, error) {
 	id, model := resumeSession(lf.rest)
 	if id == "" {
-		return lf, route.Overlay{}, false
+		return lf, false, nil
 	}
-	rec, ok := loadSessionRoute(id)
-	lf.model = cmp.Or(lf.model, model, string(rec.Model)) // an overriding selector still keeps the session's model
-	if !ok || selects(lf) {
-		return lf, route.Overlay{}, lf.model != ""
+	rec, found, err := loadSessionRoute(id)
+	if lf.model == "" && found && err == nil { // an overriding selector still keeps the session's model
+		lf.model, lf.window = sessionModel(ctx, lf.vaultPath, rec, model), longContext(rec.CLIModel)
 	}
-	lf.provider, lf.profile, lf.direct = rec.Provider, rec.Profile, lf.direct || rec.Direct
-	return lf, rec, true
+	lf.model = cmp.Or(lf.model, model)
+	if !found || selects(lf) {
+		return lf, lf.model != "", nil
+	}
+	if err != nil {
+		return lf, false, fmt.Errorf("%w; resume it with --provider %s --profile %s to store its route again",
+			err, rec.Provider, rec.Profile)
+	}
+	lf.provider, lf.profile, lf.direct, lf.resumed = rec.Provider, rec.Profile, lf.direct || rec.Direct, rec
+	return lf, true, nil
 }
 
 // selects reports a caller's own route selector; a resume prompt never overrides one.
@@ -594,6 +616,10 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 	// Only a pin-driven launch may leave the pin; a caller's own --provider or --profile keeps the strict plan.
 	// An own-login default may leave too: a model Anthropic does not serve resolves where it is served, with a note.
 	pinDriven := (lf.usePin && lf.provider == "" && lf.profile == "" || lf.ownLogin) && lf.model != ""
+	lf, err := applyCLIAlias(ctx, agent, lf)
+	if err != nil {
+		return route.Resolved{}, err
+	}
 	if lf.profile != "" {
 		reg, err := launchRegistry(ctx, lf.vaultPath)
 		if err != nil {
@@ -631,7 +657,30 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		// The agent's own provider serves it: run on the CLI's own login, as the native binary does, not on a vault key.
 		return route.Resolved{}, nil
 	}
-	return finishLaunchRoute(hop.Route, lf)
+	return settleLaunchRoute(ctx, agent, lf, hop.Route)
+}
+
+// settleLaunchRoute turns the planned hop into the route a launch runs on: its concrete endpoint, the launch's own
+// checks and defaults, every further model an alias runs, and last the strict check that no field is missing.
+func settleLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags, r route.Resolved) (route.Resolved, error) {
+	reg, err := launchRegistry(ctx, lf.vaultPath)
+	if err != nil {
+		return route.Resolved{}, err
+	}
+	prov, prof, ok := reg.Profile(r.Provider, r.Profile)
+	if !ok {
+		return route.Resolved{}, fmt.Errorf("no registry profile for %s", r.Login)
+	}
+	if r.Endpoint, err = registry.Endpoint(r, prov, prof); err != nil {
+		return route.Resolved{}, err
+	}
+	if r, err = finishLaunchRoute(r, lf); err != nil {
+		return route.Resolved{}, err
+	}
+	if err := alsoServed(ctx, agent, lf, r); err != nil {
+		return route.Resolved{}, err
+	}
+	return r, r.Complete()
 }
 
 // planPastCooldown re-plans a launch that only an observed cooldown refuses: an interactive session starts anyway,
@@ -931,4 +980,82 @@ func VendorBin(name string) string {
 		return p
 	}
 	return name
+}
+
+// longContext reports the client-only [1m] marker on a model name, which route.ModelID.Normalize strips.
+func longContext(model string) bool {
+	return strings.HasSuffix(strings.ToLower(strings.TrimSpace(model)), "[1m]")
+}
+
+// cliModelArg is the model argument the CLI is handed: an alias only it can act on, else the served id, with the
+// caller's [1m] marker put back.
+func cliModelArg(r route.Resolved, lf launchFlags) string {
+	switch {
+	case lf.alias.Pass:
+		return lf.alias.Name
+	case lf.window:
+		return r.DisplayModel() + "[1m]"
+	}
+	return r.DisplayModel()
+}
+
+// launchCatalog reads the model catalog; the vault overlay is optional here, as in launchRegistry.
+func launchCatalog(ctx context.Context, vaultPath string) (*models.Catalog, error) {
+	store, err := OpenVaultReadOnly(ctx, vaultPath)
+	if err != nil {
+		store = nil
+	} else {
+		defer func() { _ = store.Close() }()
+	}
+	return LoadModelCatalog(store)
+}
+
+// applyCLIAlias swaps one of the agent's own aliases (default, best, opusplan) for the model its row names and keeps
+// the row, so the route is planned in full on the session's provider and profile; any other name passes unchanged.
+func applyCLIAlias(ctx context.Context, agent route.AgentID, lf launchFlags) (launchFlags, error) {
+	if lf.model == "" {
+		return lf, nil
+	}
+	cat, err := launchCatalog(ctx, lf.vaultPath)
+	if err != nil {
+		return lf, err
+	}
+	if row, ok := cat.CLIAlias(agent, lf.model); ok {
+		lf.alias, lf.model = row, string(row.Model)
+	}
+	return lf, nil
+}
+
+// alsoServed checks that every further model the alias runs has a route on the same login as r, so the CLI never
+// switches to a model the session's route cannot serve; holds are ignored, as this asks what is served.
+func alsoServed(ctx context.Context, agent route.AgentID, lf launchFlags, r route.Resolved) error {
+	for _, id := range lf.alias.Also {
+		rf := launchResolveFlags(agent, lf)
+		rf.Provider, rf.Profile, rf.Model = string(r.Provider), string(r.Profile), string(id)
+		in, err := LoadPickInput(ctx, string(agent), rf)
+		if err != nil {
+			return err
+		}
+		in.Quota = nil
+		plan, planErr := pick.Plan(in)
+		if hop, ok := plan.Primary(); planErr != nil || !ok || hop.Route.Login != r.Login {
+			return fmt.Errorf("%s also runs %s, which has no route on %s: %s",
+				lf.alias.Name, id, r.Login, cmp.Or(plan.Reason, errText(planErr), "another login serves it"))
+		}
+	}
+	return nil
+}
+
+// sessionModel is the model a resumed session returns to: the CLI alias it was launched by while its transcript still
+// runs one of that alias's models, else the model the transcript last ran, else the stored one.
+func sessionModel(ctx context.Context, vaultPath string, rec route.Resolved, last string) string {
+	if cat, err := launchCatalog(ctx, vaultPath); err == nil {
+		if row, ok := cat.CLIAlias(rec.Agent, rec.CLIModel); ok {
+			runs := func(id route.ModelID) bool { return strings.HasSuffix(last, string(id)) }
+			if last == "" || runs(row.Model) || slices.ContainsFunc(row.Also, runs) {
+				return row.Name
+			}
+		}
+	}
+	return cmp.Or(last, string(rec.Model))
 }
