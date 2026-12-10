@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/capability"
+	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -149,4 +150,9 @@ func ReadOnlyNotes(doc *skilldoc.Doc, set capability.Set) []string {
 func canWrite(c capability.Capability) bool {
 	writes := func(a capability.Access) bool { return a == capability.AccessWrite || a == capability.AccessExec }
 	return writes(c.Access) || slices.ContainsFunc(c.Tools, func(t capability.ToolSpec) bool { return writes(t.Access) })
+}
+
+// subscriptionBilled reports a profile billed as a subscription; batch calls never widen onto one.
+func subscriptionBilled(prof registry.ProfileSpec) bool {
+	return prof.Billing == meter.BillingSubscription
 }

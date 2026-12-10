@@ -102,6 +102,8 @@ type ResolveFlags struct {
 	Format    string
 	VaultPath string
 	Direct    bool
+	Batch     bool // a dispatched call: widening never lands on a subscription-billed profile
+	noSub     bool // set by PlanOrWiden on its widening steps only
 	verbose   bool
 }
 
@@ -567,6 +569,7 @@ type inventoryFilter struct {
 	account  string
 	auth     route.AuthMode
 	direct   bool
+	noSub    bool            // drops subscription-billed profiles (a batch call's widening)
 	asked    route.ProfileID // the profile the request names; it is reachable past its own agents and runners lists
 }
 
@@ -578,6 +581,7 @@ func inventoryFilterFor(agent string, rf ResolveFlags) inventoryFilter {
 		account: route.Account(rf.Account).Normalize(),
 		auth:    route.AuthMode(rf.Auth),
 		direct:  rf.Direct,
+		noSub:   rf.noSub,
 	}
 	if rf.Fallback == "agents" || rf.Fallback == "all" {
 		return f
@@ -651,7 +655,7 @@ func appendProviderCells(
 		if prof.Disabled || (filter.profile != "" && prof.ID != filter.profile) {
 			continue
 		}
-		if !admitProfile(prof, filter) {
+		if !admitProfile(prof, filter) || (filter.noSub && subscriptionBilled(prof)) {
 			continue
 		}
 		if filter.auth != "" && !filter.auth.MatchesKind(spec.EffectiveAuth(prof).Kind) {

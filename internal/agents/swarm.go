@@ -179,6 +179,7 @@ func runSwarmLeaf(
 		Provider: string(ov.Provider), Profile: string(ov.Profile), Model: string(ov.Model),
 		Runner: string(ov.Runner), Tier: string(ov.Tier), Effort: string(ov.Effort),
 		Pool: string(ov.Pool), Fallback: string(ov.Fallback), Task: item.task.Brief,
+		Batch: true, // a dispatch never widens onto a subscription-billed profile
 	}
 	plan, release, err := spreader.plan(func() (route.RoutePlan, error) {
 		return gateway.PlanOrWiden(ctx, route.AgentID(agent), gateway.WithProfileProvider(ctx, rf))

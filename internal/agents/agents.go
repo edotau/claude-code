@@ -496,6 +496,7 @@ func runAgentsDispatch(ctx context.Context, args []string, streams verb.IO) int 
 	}
 	WarnSelfRelay(streams.Err, df.agent)
 	df.rf.Session = df.session // a continued session keeps its login; a new dispatch is spread by load
+	df.rf.Batch = true         // a dispatch never widens onto a subscription-billed profile
 	plan, planErr := gateway.PlanOrWiden(ctx, route.AgentID(df.agent), gateway.WithProfileProvider(ctx, df.rf))
 	reg, closeReg, err := NewDriverRegistry()
 	if err != nil {

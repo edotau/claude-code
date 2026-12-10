@@ -353,7 +353,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 		agent = agentForWire(in.Wire)
 	}
 	rf := ResolveFlags{Model: string(in.Model), Profile: string(in.Profile),
-		Session: cmp.Or(in.Claims.Dispatch, in.Claims.Nonce)}
+		Session: cmp.Or(in.Claims.Dispatch, in.Claims.Nonce), Batch: in.Claims.Dispatch != ""}
 	gwEnv := in.TargetProfile
 	multiProfile := rf.Profile == "" && len(in.Claims.Profiles) > 1
 	if rf.Profile == "" && len(in.Claims.Profiles) == 1 {
@@ -476,7 +476,10 @@ func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (rou
 		return plan, err
 	}
 	bestPlan, bestErr := plan, err
-	if native := nativeProviderFor(agent); native != "" {
+	// A batch call that names no profile and not the native provider never widens onto a subscription profile.
+	native := nativeProviderFor(agent)
+	rf.noSub = rf.Batch && rf.Profile == "" && route.ProviderID(rf.Provider) != native
+	if native != "" {
 		nRF := rf
 		nRF.Provider, nRF.Profile = string(native), ""
 		if nRF.Pool == "" {
@@ -495,10 +498,31 @@ func PlanOrWiden(ctx context.Context, agent route.AgentID, rf ResolveFlags) (rou
 	if rf.Pool == "" {
 		rf.Pool = string(route.PoolAuto)
 	}
-	if wider, werr := planCall(ctx, agent, rf); werr == nil && len(wider.Hops) > 0 {
+	wider, werr := planCall(ctx, agent, rf)
+	if rf.noSub {
+		wider = batchHops(wider, agent)
+	}
+	if werr == nil && len(wider.Hops) > 0 {
 		return wider, nil
 	}
+	if rf.noSub {
+		bestPlan.Reason = fmt.Sprintf("model %s has no route; batch calls do not widen onto subscription profiles", rf.Model)
+		bestErr = errors.Join(errors.New(bestPlan.Reason), bestErr)
+	}
 	return bestPlan, bestErr
+}
+
+// batchHops keeps a batch call on the agent it asked for: the all-providers fallback may not hand it to another agent.
+func batchHops(plan route.RoutePlan, agent route.AgentID) route.RoutePlan {
+	var kept []route.Hop
+	for _, h := range plan.Hops {
+		if h.Route.Agent == agent {
+			h.N = len(kept) + 1
+			kept = append(kept, h)
+		}
+	}
+	plan.Hops = kept
+	return plan
 }
 
 func nativeProviderFor(agent route.AgentID) route.ProviderID {
