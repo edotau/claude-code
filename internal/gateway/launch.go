@@ -420,6 +420,9 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if err == nil && routed {
 		target.Cells, err = sessionCells(ctx, target.Route, sel)
 	}
+	if err == nil && routed {
+		target.Models = launchModelList(ctx, target.Route, cellProfiles(target.Cells))
+	}
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
@@ -959,6 +962,7 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 		return spec, err
 	}
 	target := launch.Target{Agent: r.Agent, Route: r, HarnessEnv: loadHarnessEnv(ctx, "")}
+	target.Models = launchModelList(ctx, r, []route.ProfileID{r.Profile})
 	applyDispatchOverlays(&target, spec.Env)
 	// A capability's secret is an extra for the child: one that cannot be read is reported and the dispatch still runs.
 	if target.CapEnv, err = capabilityEnv(ctx, r.Agent, r.Runner, ""); err != nil {
@@ -975,6 +979,38 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 	}
 	spec.Route.Endpoint = launch.AgentEndpoint(r, access)
 	return spec, nil
+}
+
+// launchModelList is the verified Databricks models gemini or opencode may run on any of the session's profiles; the
+// launch model is not repeated here. Another agent, provider or AI Gateway route lists only its launch model (nil).
+func launchModelList(ctx context.Context, r route.Resolved, profiles []route.ProfileID) []string {
+	if r.Provider != route.ProviderDatabricks || !r.ViaProxy || isSystemAIModel(r) ||
+		(r.Agent != route.AgentGemini && r.Agent != route.AgentOpencode) ||
+		(r.Agent == route.AgentGemini && r.Wire != route.WireGemini) {
+		return nil
+	}
+	rows, err := verifiedRows(ctx)
+	if err != nil {
+		return nil
+	}
+	var ids []route.ModelID
+	for _, c := range rows.checks {
+		cell := c.Cell
+		if cell.Provider != r.Provider || cell.Group != reach.GroupServing || cell.Model == r.Model ||
+			!slices.Contains(profiles, cell.Profile) || slices.Contains(ids, cell.Model) {
+			continue
+		}
+		if r.Agent == route.AgentGemini && c.Wire != route.WireGemini {
+			continue
+		}
+		ids = append(ids, cell.Model)
+	}
+	slices.Sort(ids)
+	var out []string
+	for _, id := range filterModelsForAgent(r.Agent, r.Runner, ids, nil) {
+		out = append(out, string(id))
+	}
+	return out
 }
 
 // OpencodeProvider names the opencode provider for a hop: the inline config launch writes when it routes elsewhere.
