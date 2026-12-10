@@ -317,12 +317,15 @@ def swarm(tasks, schema=None, workdir="", parent="", resume=True):
 def swarm_results(parent=""):
     return _req("GET", "/swarm?" + urllib.parse.urlencode({"parent": parent}))
 
-def slice(targets, callers=5, max_lines=160, no_callers=False, tests=False, root=""):
+def slice(targets=None, callers=5, max_lines=160, no_callers=False, tests=False, root="", grep="", fixed_strings=False):
     if isinstance(targets, str):
         targets = [targets]
-    body = {"targets": list(targets), "callers": callers, "max_lines": max_lines, "no_callers": no_callers, "tests": tests}
+    body = {"targets": list(targets or []), "callers": callers, "max_lines": max_lines, "no_callers": no_callers, "tests": tests}
     if root:
         body["root"] = root
+    if grep:
+        body["grep"] = grep
+        body["fixed_strings"] = bool(fixed_strings)
     return _req("POST", "/slice", body)
 `
 
@@ -363,7 +366,7 @@ module.exports = {
   },
   swarm: (tasks, opts = {}) => req("POST", "/swarm", { tasks, ...opts }),
   swarmResults: (parent = "") => req("GET", "/swarm?" + new URLSearchParams({ parent })),
-  slice: (targets, opts = {}) => req("POST", "/slice", { targets: Array.isArray(targets) ? targets : [targets], ...opts }),
+  slice: (targets = [], opts = {}) => req("POST", "/slice", { targets: Array.isArray(targets) ? targets : [targets], ...opts }),
 };
 `
 

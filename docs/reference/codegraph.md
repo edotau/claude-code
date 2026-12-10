@@ -19,7 +19,7 @@ regenerates the structure map in `docs/reference/layers.md`, syncs per-repo arch
 | `graph sync [--full\|--syntax-only\|--no-history]` | Incremental sync (hash-stamped; `api_hash`-narrowed typed pass) |
 | `graph stats [--langs]` | Snapshot counts, typed/fallback/stale packages, languages |
 | `graph symbol <name\|id>... [--kind]` | Find symbols with file and line range |
-| `graph slice <file:line\|file#sym\|sym>... [--callers] [--max-lines]` | Extract enclosing declaration bodies (Go/Python/TS/MD) + caller spans |
+| `graph slice [<target>...] [--grep <pat> [-F]] [--callers] [--max-lines]` | Extract enclosing declaration bodies (Go/Python/TS/MD) + caller spans |
 | `graph callers\|callees <sym>... [--depth] [--min-tier]` | Call graph (`--side-effects` filters stdlib I/O) |
 | `graph implementers <iface\|type>...` | Local interface/type satisfaction (`implements`) |
 | `graph dependents\|dependencies <target>... [--depth]` | Package/file import and Markdown reference graph |

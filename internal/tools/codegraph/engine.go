@@ -69,7 +69,7 @@ func (idx *Index) syncFor(ctx context.Context, q graph.Query, res *graph.Result)
 	if q.Sync == graph.SyncSkip || q.Op == graph.OpCheck || q.Op == graph.OpView {
 		return nil
 	}
-	if q.Op == graph.OpSlice && q.Sync != graph.SyncFull && IsFileSliceTargets(idx.root, q.Targets) {
+	if q.Op == graph.OpSlice && q.Sync != graph.SyncFull && IsDirectSliceQuery(idx.root, q) {
 		return nil
 	}
 	if idx.readOnly {

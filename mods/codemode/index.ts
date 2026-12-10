@@ -144,14 +144,17 @@ export const verdictFor = (ability: Ability, call: ToolCall): ToolVerdict =>
 export const SLICE_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
   type: 'object',
   additionalProperties: false,
-  required: ['targets'],
   properties: {
     targets: {
       type: 'array',
       items: { type: 'string' },
-      minItems: 1,
-      description: 'File:line (a.py:625, a.go:120-140, a.py#L625, a.py#Sym), file path, or symbol names to slice',
+      description: 'File:line (a.py:625, a.go:120-140, a.py#L625, a.py#Sym), file path, symbol names, or path scopes when grep is set',
     },
+    grep: {
+      type: 'string',
+      description: 'Search pattern whose matching enclosing declarations are sliced in one call',
+    },
+    fixed_strings: { type: 'boolean', description: 'Treat grep pattern as a literal string' },
     callers: {
       type: 'integer',
       minimum: 0,
@@ -172,8 +175,15 @@ export const SLICE_TOOL_SCHEMA: Readonly<Record<string, unknown>> = {
 const sliceArgsOf = (input: unknown): Result<readonly string[]> => {
   if (!isObject(input)) return { ok: false, error: `${SLICE_TOOL_NAME}: input must be an object` }
   const targets = strList(input['targets']).map(t => t.trim()).filter(t => t !== '')
-  if (targets.length === 0) return { ok: false, error: `${SLICE_TOOL_NAME}: targets must be a non-empty string array` }
+  const grep = str(input['grep']).trim()
+  if (targets.length === 0 && grep === '') {
+    return { ok: false, error: `${SLICE_TOOL_NAME}: provide targets or grep` }
+  }
   const argv: string[] = ['graph', 'slice', '--format', 'json']
+  if (grep !== '') {
+    argv.push('--grep', grep)
+    if (bool(input['fixed_strings'])) argv.push('--fixed-strings')
+  }
   if (bool(input['no_callers'])) {
     argv.push('--no-callers')
   } else if (typeof input['callers'] === 'number' && Number.isFinite(input['callers'])) {

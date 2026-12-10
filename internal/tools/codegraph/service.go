@@ -48,7 +48,7 @@ func (s *Service) QueryWithRules(ctx context.Context, q graph.Query, rules []byt
 	q.Root = root
 	norm := q.Normalized()
 	open := Open
-	if norm.Sync == graph.SyncSkip || (norm.Op == graph.OpSlice && norm.Sync == graph.SyncAuto && IsFileSliceTargets(root, q.Targets)) {
+	if norm.Sync == graph.SyncSkip || (norm.Op == graph.OpSlice && norm.Sync == graph.SyncAuto && IsDirectSliceQuery(root, q)) {
 		open = OpenReadOnly
 	}
 	idx, err := open(ctx, root, s.StateDir)

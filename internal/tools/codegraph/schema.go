@@ -8,7 +8,7 @@ import (
 )
 
 // extractorVersion changes whenever stored facts would differ for unchanged sources; a change forces a full rebuild.
-const extractorVersion = "v2"
+const extractorVersion = "v3"
 
 const resultSchema = 1
 

@@ -662,23 +662,30 @@ func runGraphSlice(ctx context.Context, gb GraphBackend, args []string, streams 
 	var g graphGlobalFlags
 	fs := newGraphFlagSet("slice", &g)
 	callers, maxLines, ctxLines := 5, 160, 15
-	var noCallers bool
+	var noCallers, fixedStrings bool
+	var grep string
+	fs.StringVar(&grep, "grep", "", "slice enclosing declarations matching pattern")
+	fs.BoolVar(&fixedStrings, "fixed-strings", false, "treat --grep pattern as a literal string")
+	fs.BoolVar(&fixedStrings, "F", false, "shorthand for --fixed-strings")
 	fs.IntVar(&callers, "callers", 5, "maximum direct callers per symbol (0 disables)")
 	fs.BoolVar(&noCallers, "no-callers", false, "omit direct caller spans")
 	fs.IntVar(&maxLines, "max-lines", 160, "maximum lines per sliced body (0 = unbounded)")
 	fs.IntVar(&ctxLines, "context", 15, "fallback context radius around non-declaration lines")
 
 	pos, code := parseGraphSubFlags(fs, &g, args, []string{"text", "json"}, streams,
-		"usage: claude-code graph slice <file:line|file#symbol|symbol>... [--callers <n>] [--no-callers] [--max-lines <n>] [--context <n>] [--format text|json]")
+		"usage: claude-code graph slice [<target>...] [--grep <pat> [-F]] [--callers <n>] [--no-callers] [--max-lines <n>] [--context <n>] [--format text|json]")
 	if code != -1 {
 		return code
 	}
-	if len(pos) == 0 || callers < 0 || maxLines < 0 || ctxLines < 0 {
-		fmt.Fprintln(streams.Err, "claude-code graph slice: require at least one target and non-negative limits")
+	grep = strings.TrimSpace(grep)
+	if (len(pos) == 0 && grep == "") || callers < 0 || maxLines < 0 || ctxLines < 0 {
+		fmt.Fprintln(streams.Err, "claude-code graph slice: require at least one target or --grep with non-negative limits")
 		return verb.ExitUsage
 	}
 	q := baseQuery(g, graph.OpSlice)
 	q.Targets = pos
+	q.Grep = grep
+	q.FixedStrings = fixedStrings
 	q.Callers = callers
 	q.NoCallers = noCallers || callers == 0
 	q.MaxLines = zeroUnbounded(maxLines)

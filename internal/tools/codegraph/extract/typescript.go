@@ -13,6 +13,7 @@ type TypeScriptExtractor struct {
 	imports *regexp.Regexp
 	decl    *regexp.Regexp
 	method  *regexp.Regexp
+	callRe  *regexp.Regexp
 }
 
 func NewTypeScriptExtractor() *TypeScriptExtractor {
@@ -20,6 +21,7 @@ func NewTypeScriptExtractor() *TypeScriptExtractor {
 		imports: regexp.MustCompile(`^\s*(?:import|export)\s+(?:.*?\s+from\s+)?['"]([^'"]+)['"]`),
 		decl:    regexp.MustCompile(`^\s*(export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(function|class|interface|type|const|let|var)\s+([A-Za-z_$][\w$]*)`),
 		method:  regexp.MustCompile(`^\s*(?:(?:public|private|protected|readonly|static|override|abstract|async|get|set)\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\([^;]*\{`),
+		callRe:  regexp.MustCompile(`\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*(?:<[^>()]*>)?\s*\(`),
 	}
 }
 
@@ -30,6 +32,11 @@ func (*TypeScriptExtractor) Supports(rel string) bool {
 		return true
 	}
 	return false
+}
+
+type tsImports struct {
+	symTarget map[string]graph.NodeID
+	modPkg    map[string]string
 }
 
 type tsTrack struct {
@@ -44,22 +51,39 @@ type tsTrack struct {
 func (e *TypeScriptExtractor) Extract(ctx context.Context, root, rel, module string, src []byte) (FileFacts, error) {
 	f := newFacts(rel, src, graph.LangTypeScript, module)
 	f.Edges = append(f.Edges, factEdge(&f, f.Pkg.ID, f.File.ID, graph.EdgeDeclares, 1))
+	rawLines := strings.Split(string(src), "\n")
 	state := scriptState{}
 	pending := ""
 	tr := tsTrack{active: -1, classIdx: -1, methodIdx: -1}
-	for i, line := range strings.Split(string(src), "\n") {
+	imp := tsImports{symTarget: make(map[string]graph.NodeID), modPkg: make(map[string]string)}
+	visibleLines := make([]string, len(rawLines))
+	owners := make([]int, len(rawLines))
+	for i := range owners {
+		owners[i] = -1
+	}
+	for i, line := range rawLines {
 		if err := ctx.Err(); err != nil {
 			return f, err
 		}
 		visible := state.visible(line)
 		if state.depth == 0 || pending != "" {
-			e.importStatement(&f, root, visible, i+1, &pending)
+			e.importStatement(&f, root, visible, i+1, &pending, &imp)
 		}
 		tr.stepLine(e, &f, &state, line, visible, i+1)
+		visibleLines[i] = visible
+		owners[i] = tr.currentOwner()
 	}
+	emitScriptCalls(&f, visibleLines, owners, imp, e.callRe)
 	f.ExtPackages = sortedNodes(f.ExtPackages)
 	f.Edges = coalescedEdges(f.Edges)
 	return f, nil
+}
+
+func (tr *tsTrack) currentOwner() int {
+	if tr.methodIdx >= 0 {
+		return tr.methodIdx
+	}
+	return tr.active
 }
 
 func (tr *tsTrack) stepLine(e *TypeScriptExtractor, f *FileFacts, state *scriptState, line, visible string, lineNo int) {
@@ -137,14 +161,15 @@ func isJSControlWord(name string) bool {
 	return false
 }
 
-func (e *TypeScriptExtractor) importStatement(f *FileFacts, root, text string, line int, pending *string) {
+func (e *TypeScriptExtractor) importStatement(f *FileFacts, root, text string, line int, pending *string, imp *tsImports) {
 	text = strings.TrimSpace(text)
 	if *pending == "" && !scriptImportStart(text) {
 		return
 	}
 	*pending += " " + text
 	if match := e.imports.FindStringSubmatch(*pending); match != nil {
-		addScriptImport(f, root, match[1], line)
+		to := addScriptImport(f, root, match[1], line)
+		bindScriptImports(imp, *pending, to)
 		*pending = ""
 	} else if strings.Contains(text, ";") {
 		*pending = ""
@@ -176,18 +201,138 @@ func addScriptSymbol(f *FileFacts, match []string, line int) {
 	f.Symbols[len(f.Symbols)-1].Exported = match[1] != ""
 }
 
-func addScriptImport(f *FileFacts, root, imp string, line int) {
+func addScriptImport(f *FileFacts, root, imp string, line int) graph.NodeID {
 	to := graph.NodeID("ext:" + imp)
 	if strings.HasPrefix(imp, "./") || strings.HasPrefix(imp, "../") {
 		rel := cleanRelative(path.Join(path.Dir(f.File.Path), imp))
 		if rel == "" {
-			return
+			return ""
 		}
 		to = scriptTarget(root, rel)
 	} else {
 		f.ExtPackages = append(f.ExtPackages, externalPackage(imp, f.File.Lang, graph.OriginExternal))
 	}
 	f.Edges = append(f.Edges, factEdge(f, f.File.ID, to, graph.EdgeImports, line))
+	return to
+}
+
+func bindScriptImports(imp *tsImports, stmt string, to graph.NodeID) {
+	pkgDir := ""
+	switch to.Prefix() {
+	case "file":
+		pkgDir = path.Dir(to.Value())
+	case "pkg":
+		pkgDir = to.Value()
+	default:
+		return
+	}
+	head, _, ok := strings.Cut(stmt, " from ")
+	if !ok {
+		return
+	}
+	clause := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(head), "import"))
+	if strings.HasPrefix(clause, "type ") {
+		return
+	}
+	bindScriptClause(imp, clause, pkgDir)
+}
+
+func bindScriptClause(imp *tsImports, clause, pkgDir string) {
+	if ns, ok := strings.CutPrefix(clause, "* as "); ok {
+		if fields := strings.Fields(ns); len(fields) > 0 {
+			imp.modPkg[fields[0]] = pkgDir
+		}
+		return
+	}
+	if start := strings.IndexByte(clause, '{'); start >= 0 {
+		if end := strings.IndexByte(clause[start:], '}'); end > 0 {
+			bindScriptBraces(imp, clause[start+1:start+end], pkgDir)
+		}
+		if def := strings.TrimSpace(strings.TrimSuffix(clause[:start], ",")); def != "" {
+			imp.symTarget[def] = graph.NodeID("sym:" + pkgDir + "." + def)
+		}
+		return
+	}
+	if fields := strings.Fields(clause); len(fields) == 1 && fields[0] != "" {
+		imp.symTarget[fields[0]] = graph.NodeID("sym:" + pkgDir + "." + fields[0])
+	}
+}
+
+func bindScriptBraces(imp *tsImports, inside, pkgDir string) {
+	for item := range strings.SplitSeq(inside, ",") {
+		fields := strings.Fields(item)
+		if len(fields) == 0 || fields[0] == "type" {
+			continue
+		}
+		orig, alias := fields[0], fields[0]
+		if len(fields) >= 3 && fields[1] == "as" {
+			alias = fields[2]
+		}
+		imp.symTarget[alias] = graph.NodeID("sym:" + pkgDir + "." + orig)
+	}
+}
+
+func emitScriptCalls(f *FileFacts, visible []string, owners []int, imp tsImports, callRe *regexp.Regexp) {
+	if len(f.Symbols) == 0 {
+		return
+	}
+	localMap := buildLocalSymMap(f.Symbols)
+	for i, text := range visible {
+		ownerIdx := owners[i]
+		if ownerIdx < 0 || text == "" {
+			continue
+		}
+		caller := f.Symbols[ownerIdx]
+		lineNo := i + 1
+		for _, m := range callRe.FindAllStringSubmatch(text, -1) {
+			if lineNo == caller.Line && m[1] == caller.Name {
+				continue
+			}
+			callee := resolveScriptCall(f.Pkg.Path, caller, m[1], localMap, imp)
+			if callee != "" && callee != caller.ID {
+				f.Edges = append(f.Edges, factEdge(f, caller.ID, callee, graph.EdgeCalls, lineNo))
+			}
+		}
+	}
+}
+
+func resolveScriptCall(pkgPath string, caller graph.Node, token string, local map[string]graph.NodeID, imp tsImports) graph.NodeID {
+	if recv, fn, ok := strings.Cut(token, "."); ok {
+		if recv == "this" && caller.Recv != "" {
+			return graph.NodeID("sym:" + pkgPath + "." + caller.Recv + "." + fn)
+		}
+		if id, found := local[recv+"."+fn]; found {
+			return id
+		}
+		if modDir, found := imp.modPkg[recv]; found {
+			return graph.NodeID("sym:" + modDir + "." + fn)
+		}
+		return ""
+	}
+	if isTSBuiltin(token) {
+		return ""
+	}
+	if id, found := imp.symTarget[token]; found {
+		return id
+	}
+	if id, found := local[token]; found {
+		return id
+	}
+	return graph.NodeID("sym:" + pkgPath + "." + token)
+}
+
+func isTSBuiltin(name string) bool {
+	if isJSControlWord(name) {
+		return true
+	}
+	switch name {
+	case "Array", "Object", "String", "Number", "Boolean", "Promise", "Map", "Set", "WeakMap", "WeakSet",
+		"Error", "TypeError", "RangeError", "JSON", "Math", "Date", "RegExp", "Symbol", "BigInt", "URL",
+		"Buffer", "Uint8Array", "console", "parseInt", "parseFloat", "isNaN", "isFinite", "setTimeout",
+		"clearTimeout", "setInterval", "clearInterval", "require", "typeof", "await", "void", "super":
+		return true
+	}
+	return false
 }
 
 func scriptTarget(root, rel string) graph.NodeID {

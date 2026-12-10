@@ -97,13 +97,15 @@ type chunksArgs struct {
 }
 
 type sliceArgs struct {
-	Targets      []string `json:"targets" jsonschema:"file:line, file:start-end, file#Lline, file#Symbol, file, or symbol names"`
+	Targets      []string `json:"targets,omitempty" jsonschema:"file:line, file:start-end, file#Lline, file#Symbol, file, symbol names, or path scopes with grep"`
+	Grep         string   `json:"grep,omitempty" jsonschema:"search pattern whose matching enclosing declarations are sliced in one call"`
+	FixedStrings bool     `json:"fixed_strings,omitempty" jsonschema:"treat grep pattern as a literal string"`
 	Callers      int      `json:"callers,omitempty" jsonschema:"maximum direct callers per symbol; default 5"`
 	NoCallers    bool     `json:"no_callers,omitempty" jsonschema:"omit direct caller spans"`
 	MaxLines     int      `json:"max_lines,omitempty" jsonschema:"maximum lines per sliced body; default 160, -1 means no cap"`
 	ContextLines int      `json:"context_lines,omitempty" jsonschema:"fallback context radius for non-declaration lines; default 15"`
 	Tests        bool     `json:"tests,omitempty" jsonschema:"include test symbols and test callers"`
-	Limit        int      `json:"limit,omitempty" jsonschema:"maximum slices returned; default 200, -1 means no limit"`
+	Limit        int      `json:"limit,omitempty" jsonschema:"maximum slices returned; default 200 (12 for grep), -1 means no limit"`
 }
 
 // addTool registers one typed tool whose handler maps its arguments to a Query and runs it through b.
@@ -146,7 +148,8 @@ func registerSymbolTools(s *mcp.Server, b binder) {
 		"Extract complete enclosing function/method/class bodies (Go, Python, TS, Markdown) plus direct caller spans.",
 		func(a sliceArgs) graph.Query {
 			return graph.Query{
-				Op: graph.OpSlice, Targets: a.Targets, Callers: a.Callers, NoCallers: a.NoCallers,
+				Op: graph.OpSlice, Targets: a.Targets, Grep: a.Grep, FixedStrings: a.FixedStrings,
+				Callers: a.Callers, NoCallers: a.NoCallers,
 				MaxLines: a.MaxLines, ContextLines: a.ContextLines, Tests: a.Tests, Limit: a.Limit,
 			}
 		})

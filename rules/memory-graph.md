@@ -28,7 +28,7 @@ splitting code. Every verb, tiers and surfaces: [docs/reference/codegraph.md](..
 | Need | Verb |
 | --- | --- |
 | Where a symbol is declared | `graph symbol <name>` |
-| Enclosing function/method body + direct callers | `graph slice <file:line\|file#sym\|sym>...` |
+| Enclosing function/method body + direct callers | `graph slice [<target>...] [--grep <pat>]` |
 | Who calls it, what it calls | `graph callers\|callees <sym>` |
 | Who imports a package or file | `graph dependents\|dependencies <target>` |
 | What a change reaches | `graph impact <target>... \| --diff <rev>` |

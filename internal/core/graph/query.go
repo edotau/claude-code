@@ -33,6 +33,8 @@ type Query struct {
 	Callers      int        `json:"callers,omitempty"`
 	NoCallers    bool       `json:"no_callers,omitempty"`
 	ContextLines int        `json:"context_lines,omitempty"`
+	Grep         string     `json:"grep,omitempty"`
+	FixedStrings bool       `json:"fixed_strings,omitempty"`
 }
 
 // Normalized returns a copy with the documented defaults filled in.

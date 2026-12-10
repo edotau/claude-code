@@ -25,6 +25,10 @@ apply it. Rule table, evaluation order, shimmed tools and the decision log:
 
 ## Code search
 
+- **One-shot search & slicing:** `claude-code graph slice --grep <pattern> [path...]` or
+  `claude-code graph slice <file:line|file#sym|sym>...` extracts complete enclosing Go/Python/TS declarations plus
+  direct callers in one call. Batch independent `Read` calls in parallel in the same turn instead of sequential
+  25–30 line windows.
 - **Symbols and call graph:** `claude-code graph symbol <name>`, `graph callers|callees <sym>`,
   `graph dependents <pkg>` and `graph impact <target>` (`rules/memory-graph.md`).
 - **Text:** `rtk rg -n <pattern>` or `git grep -n <pattern>` across tracked files.

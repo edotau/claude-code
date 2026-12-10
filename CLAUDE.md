@@ -66,5 +66,5 @@ Current status: Features 0–11 built and live-verified across all 14 layers and
 | Run Go benchmarks (`-benchmem`) | `make bench` (`BENCH_PKGS=... BENCH_FLAGS=...`) |
 | Report structure-map drift, plan index and layer findings | `make docs` (`WHAT=plan,graph` picks) |
 | Regenerate the package and layer map (`docs/reference/layers.md`) | `make docs WHAT=structure FIX=1` |
-| Query codegraph (see `rules/memory-graph.md`) | `claude-code graph stats\|callers\|impact\|split\|serve` |
+| Query codegraph (see `rules/memory-graph.md`) | `claude-code graph slice\|stats\|callers\|impact\|split\|serve` |
 | Resolve plans/drafts dirs | `claude-code paths plans` |

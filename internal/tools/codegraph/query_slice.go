@@ -4,13 +4,16 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/codegraph/extract"
 )
 
@@ -18,6 +21,7 @@ const (
 	defaultSliceMaxLines = 160
 	defaultSliceCallers  = 5
 	defaultSliceContext  = 15
+	defaultGrepSliceCap  = 12
 )
 
 type sliceKind int
@@ -78,8 +82,21 @@ func IsFileSliceTargets(root string, targets []string) bool {
 	return true
 }
 
+// IsDirectSliceQuery reports whether an OpSlice query can run directly from disk without syncing SQLite first.
+func IsDirectSliceQuery(root string, q graph.Query) bool {
+	return strings.TrimSpace(q.Grep) != "" || IsFileSliceTargets(root, q.Targets)
+}
+
 func (idx *Index) opSlice(ctx context.Context, q graph.Query, res *graph.Result) error {
 	s := newSliceSession(idx, q)
+	if strings.TrimSpace(q.Grep) != "" {
+		if err := s.handleGrep(ctx, res); err != nil {
+			return err
+		}
+		res.Slices = s.out
+		res.Unresolved = s.unresolved
+		return nil
+	}
 	for _, target := range q.Targets {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -673,4 +690,256 @@ func formatOutline(pf *parsedSliceFile, maxLines int) (string, bool) {
 		fmt.Fprintf(&b, "L%d-%d  %-9s %-28s %s", sym.Line, max(sym.EndLine, sym.Line), sym.SymKind, name, head)
 	}
 	return b.String(), trunc
+}
+
+type grepHit struct {
+	rel  string
+	line int
+}
+
+func (s *sliceSession) handleGrep(ctx context.Context, res *graph.Result) error {
+	scopes := s.resolveGrepScopes()
+	if len(s.q.Targets) > 0 && len(scopes) == 0 {
+		return nil
+	}
+	var ignore []string
+	if rules, ok := s.idx.fileRules(); ok {
+		ignore = rules.Ignore
+	}
+	hits, err := grepFileLines(ctx, s.idx.root, strings.TrimSpace(s.q.Grep), scopes, s.q.FixedStrings, s.q.Tests, ignore)
+	if err != nil {
+		return err
+	}
+	sliceCap := grepCapFor(s.q.Limit)
+	for _, hit := range hits {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		s.addGrepHit(ctx, hit, sliceCap, res)
+	}
+	return nil
+}
+
+func (s *sliceSession) resolveGrepScopes() []string {
+	var scopes []string
+	for _, raw := range s.q.Targets {
+		rel, ok := resolveSearchScope(s.idx.root, raw)
+		if !ok {
+			s.unresolved = append(s.unresolved, raw)
+			continue
+		}
+		scopes = append(scopes, rel)
+	}
+	return scopes
+}
+
+func (s *sliceSession) addGrepHit(ctx context.Context, hit grepHit, sliceCap int, res *graph.Result) {
+	rel, abs, st := resolveRootFile(s.idx.root, hit.rel)
+	if st != fileOK {
+		return
+	}
+	pf, err := s.loadFile(ctx, rel, abs)
+	if err != nil || len(pf.lines) == 0 {
+		return
+	}
+	lineNo := max(1, min(hit.line, len(pf.lines)))
+	inner, outer := enclosingSymbol(pf.symbols, lineNo, lineNo)
+	key := grepSliceKey(pf, inner, lineNo, s.ctxLines)
+	if s.seen[key] {
+		return
+	}
+	if sliceCap > 0 && len(s.out) >= sliceCap {
+		s.seen[key] = true
+		res.More++
+		return
+	}
+	target := fmt.Sprintf("%s:%d", rel, lineNo)
+	if inner != nil {
+		s.appendSymbolSlice(ctx, pf, target, *inner, outer, lineNo, 0)
+		s.seen[key] = true
+		return
+	}
+	wStart := max(1, lineNo-s.ctxLines)
+	wEnd := min(len(pf.lines), lineNo+s.ctxLines)
+	span := graph.Span{Path: pf.rel, StartLine: wStart, EndLine: wEnd}
+	s.appendSlice(graph.CodeSlice{
+		Target: target, Path: pf.rel, Lang: pf.lang, Name: "window",
+		DeclSpan: span, SliceSpan: span, Body: formatLineBlock(pf.lines, wStart, wEnd),
+	})
+}
+
+func grepSliceKey(pf *parsedSliceFile, inner *graph.Node, lineNo, ctxLines int) sliceKey {
+	if inner != nil {
+		return sliceKey{path: pf.rel, start: inner.Line, end: max(inner.EndLine, inner.Line)}
+	}
+	return sliceKey{path: pf.rel, start: max(1, lineNo-ctxLines), end: min(len(pf.lines), lineNo+ctxLines)}
+}
+
+func grepCapFor(limit int) int {
+	switch {
+	case limit < 0:
+		return 0
+	case limit == 0 || limit == 200:
+		return defaultGrepSliceCap
+	default:
+		return limit
+	}
+}
+
+func resolveSearchScope(canonRoot, raw string) (string, bool) {
+	s := strings.TrimPrefix(strings.TrimSpace(raw), "file:")
+	if s == "" || canonRoot == "" {
+		return "", false
+	}
+	p := filepath.FromSlash(s)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(canonRoot, p)
+	}
+	clean := filepath.Clean(p)
+	relCheck, err := filepath.Rel(canonRoot, clean)
+	if err != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	if _, err := os.Stat(clean); err != nil {
+		return "", false
+	}
+	abs, err := fsx.Canonical(clean)
+	if err != nil {
+		return "", false
+	}
+	relOS, err := filepath.Rel(canonRoot, abs)
+	if err != nil || relOS == ".." || strings.HasPrefix(relOS, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return filepath.ToSlash(relOS), true
+}
+
+func grepFileLines(
+	ctx context.Context, root, pattern string, scopes []string, fixed, tests bool, ignore []string,
+) ([]grepHit, error) {
+	if rgBin, err := exec.LookPath("rg"); err == nil {
+		return grepWithRG(ctx, rgBin, root, pattern, scopes, fixed, tests, ignore)
+	}
+	return grepInGo(ctx, root, pattern, scopes, fixed, tests, ignore)
+}
+
+func grepWithRG(
+	ctx context.Context, rgBin, root, pattern string, scopes []string, fixed, tests bool, ignore []string,
+) ([]grepHit, error) {
+	res, err := runRG(ctx, rgBin, root, pattern, scopes, fixed, tests, ignore)
+	if res.ExitCode == 2 && !fixed {
+		// Retry invalid regex patterns (such as bare parentheses) as literal strings.
+		res, err = runRG(ctx, rgBin, root, pattern, scopes, true, tests, ignore)
+	}
+	if res.ExitCode == 1 {
+		return nil, nil
+	}
+	if err != nil && res.ExitCode != 0 {
+		return nil, fmt.Errorf("rg grep %q: %s", pattern, strings.TrimSpace(string(res.Stderr)))
+	}
+	return parseRGOutput(string(res.Stdout)), nil
+}
+
+func runRG(
+	ctx context.Context, rgBin, root, pattern string, scopes []string, fixed, tests bool, ignore []string,
+) (proc.Result, error) {
+	args := []string{"--with-filename", "--line-number", "--no-heading", "--color=never", "--max-columns=500"}
+	if !tests {
+		for _, g := range []string{"!*_test.go", "!test_*.py", "!*_test.py", "!*.test.ts", "!*.spec.ts"} {
+			args = append(args, "-g", g)
+		}
+	}
+	for _, ig := range ignore {
+		if ig != "" {
+			args = append(args, "-g", "!"+ig)
+		}
+	}
+	if fixed {
+		args = append(args, "-F")
+	}
+	args = append(args, "-e", pattern)
+	if len(scopes) > 0 {
+		args = append(args, "--")
+		args = append(args, scopes...)
+	}
+	env := append(os.Environ(), "CODEMODE=on")
+	return proc.Run(ctx, proc.Spec{Dir: root, Name: rgBin, Args: args, Env: env})
+}
+
+func parseRGOutput(stdout string) []grepHit {
+	var hits []grepHit
+	for line := range strings.SplitSeq(stdout, "\n") {
+		if line == "" {
+			continue
+		}
+		rel, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		lnStr, _, ok := strings.Cut(rest, ":")
+		if !ok {
+			continue
+		}
+		ln, err := strconv.Atoi(lnStr)
+		if err != nil || ln <= 0 {
+			continue
+		}
+		hits = append(hits, grepHit{rel: filepath.ToSlash(rel), line: ln})
+	}
+	return hits
+}
+
+func grepInGo(
+	ctx context.Context, root, pattern string, scopes []string, fixed, tests bool, ignore []string,
+) ([]grepHit, error) {
+	re := compileGrepRegexp(pattern, fixed)
+	files, _, err := extract.ListFiles(ctx, root, ignore, maxIndexFiles)
+	if err != nil {
+		return nil, err
+	}
+	var hits []grepHit
+	for _, rel := range files {
+		if !matchesScope(rel, scopes) || (!tests && isTestRelPath(rel)) {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			continue
+		}
+		for i, line := range splitFileLines(src) {
+			if re.MatchString(line) {
+				hits = append(hits, grepHit{rel: rel, line: i + 1})
+			}
+		}
+	}
+	return hits, nil
+}
+
+func compileGrepRegexp(pattern string, fixed bool) *regexp.Regexp {
+	if fixed {
+		return regexp.MustCompile(regexp.QuoteMeta(pattern))
+	}
+	if re, err := regexp.Compile(pattern); err == nil {
+		return re
+	}
+	return regexp.MustCompile(regexp.QuoteMeta(pattern))
+}
+
+func matchesScope(rel string, scopes []string) bool {
+	if len(scopes) == 0 {
+		return true
+	}
+	for _, sc := range scopes {
+		if sc == "." || rel == sc || strings.HasPrefix(rel, sc+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func isTestRelPath(rel string) bool {
+	base := filepath.Base(rel)
+	return strings.HasSuffix(base, "_test.go") || strings.HasPrefix(base, "test_") ||
+		strings.HasSuffix(base, "_test.py") || strings.HasSuffix(base, ".test.ts") ||
+		strings.HasSuffix(base, ".spec.ts")
 }
