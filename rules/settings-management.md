@@ -66,7 +66,9 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
   model, wire, runner, surface, exposure, endpoint, auth row). A launch whose route misses a field is refused. A
   resume returns to that provider and profile, pinned to the profile, unless the caller names another; it is refused
   when the stored route is incomplete or the new route's login or endpoint differs. A session with no record whose
-  model names another provider asks before resuming there (terminal only; otherwise a note).
+  model names another provider asks before resuming there (terminal only; otherwise a note). An own-login launch (no
+  selector, no provider-prefixed model) runs direct on the CLI's own sign-in unless `--proxy` is passed (`--direct` is the
+  same as the default); a resume follows its stored route's direct flag unless `--proxy` or `--direct` is passed.
 - **Claude's own aliases:** `default`, `best` and `opusplan` are `cli_aliases` rows in `internal/assets/models/defaults.json`
   (every field required). The launcher plans the row's model, and each `also` model, on the session's provider and
   profile; `opusplan` is handed to Claude as written, and a `[1m]` marker is put back on the served id.

@@ -271,11 +271,14 @@ type launchFlags struct {
 	scanGate  event.ScanGateMode
 	vaultPath string
 	direct    bool
-	dryRun    bool
-	desktop   bool
-	nativeBin string
-	usePin    bool
-	ownLogin  bool // no selector: the agent's own provider; the model and effort defaults stay the CLI's
+	proxy     bool // --proxy: send an own-login launch (or a resume) through the proxy
+	// directDefault marks direct as the own-sign-in default, not the caller's flag; it never applies off Anthropic
+	directDefault bool
+	dryRun        bool
+	desktop       bool
+	nativeBin     string
+	usePin        bool
+	ownLogin      bool // no selector: the agent's own provider; the model and effort defaults stay the CLI's
 	// modelProvider is the provider a prefixed --model names; an explicit selector that disagrees wins, with a note
 	modelProvider route.ProviderID
 	window        bool            // --model carried the [1m] marker; the CLI is handed it back on the served id
@@ -295,7 +298,7 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 			return lf, false, lf.validate()
 		case "-h", "--help":
 			return lf, true, nil
-		case "--dry-run", "--direct", "--desktop", "--oauth", "--apikey":
+		case "--dry-run", "--direct", "--proxy", "--desktop", "--oauth", "--apikey":
 			on, err := launchBool(name, value, hasValue)
 			if err != nil {
 				return lf, false, err
@@ -322,6 +325,8 @@ func (lf *launchFlags) setBool(name string, on bool) {
 	switch name {
 	case "--direct":
 		lf.direct = on
+	case "--proxy":
+		lf.proxy = on
 	case "--desktop":
 		lf.desktop = on
 	case "--oauth":
@@ -334,6 +339,9 @@ func (lf *launchFlags) setBool(name string, on bool) {
 }
 
 func (lf *launchFlags) validate() error {
+	if lf.direct && lf.proxy {
+		return errors.New("--direct and --proxy exclude each other")
+	}
 	lf.window = longContext(lf.model)
 	lf.model = string(route.ModelID(lf.model).Normalize())
 	lf.account = route.Account(lf.account).Normalize()
@@ -499,9 +507,9 @@ func claudeLaunchSetup(ctx context.Context, t *launch.Target, dryRun bool) error
 	return nil
 }
 
-// launchSelects reports whether the launch runs on a resolved route: a selector flag or the agent's pin; with neither,
-// Claude's own login becomes the Anthropic sign-in route (typed, proxied, --direct opts out), as the anthropic verb
-// does, while other agents keep their own login.
+// launchSelects reports whether the launch runs on a resolved route: a selector flag or the agent's pin. With neither,
+// Claude's own login becomes the Anthropic sign-in route, direct on the CLI's own sign-in unless --proxy is passed;
+// other agents keep their own login.
 func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (launchFlags, bool, error) {
 	resumed := false
 	if agent == route.AgentClaude {
@@ -532,6 +540,8 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 		return lf, true, nil
 	}
 	lf.provider, lf.ownLogin = nativeProviderFor(agent), true
+	lf.directDefault = !lf.direct && !lf.proxy
+	lf.direct = !lf.proxy
 	lf.model = cmp.Or(lf.model, launch.DefaultClaudeModel)
 	return lf, true, nil
 }
@@ -601,7 +611,7 @@ func resumeRoute(ctx context.Context, lf launchFlags) (launchFlags, bool, error)
 		return lf, false, fmt.Errorf("%w; resume it with --provider and --profile (and --model) to store its route again", err)
 	}
 	r := rec.Route
-	lf.provider, lf.profile, lf.direct, lf.resumed = r.Provider, r.Profile, lf.direct || r.Direct, r
+	lf.provider, lf.profile, lf.direct, lf.resumed = r.Provider, r.Profile, (lf.direct || r.Direct) && !lf.proxy, r
 	lf.resumedCells = rec.Cells
 	return lf, true, nil
 }
@@ -676,6 +686,12 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 // settleLaunchRoute turns the planned hop into the route a launch runs on: its concrete endpoint, the launch's own
 // checks and defaults, every further model an alias runs, and last the strict check that no field is missing.
 func settleLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags, r route.Resolved) (route.Resolved, error) {
+	if lf.directDefault && r.Provider != nativeProviderFor(agent) {
+		// The direct default is for the owner's own sign-in only: a model served elsewhere goes through the proxy,
+		// so the CLI is never handed another provider's credential.
+		lf.direct, lf.directDefault = false, false
+		return resolveLaunchRoute(ctx, agent, lf)
+	}
 	reg, err := launchRegistry(ctx, lf.vaultPath)
 	if err != nil {
 		return route.Resolved{}, err
@@ -917,6 +933,7 @@ func launchFlagRows(desktop bool) []verb.HelpRow {
 		{Name: "--effort", Summary: "reasoning effort (minimal|low|medium|high|xhigh)"},
 		{Name: "--model", Summary: "plain model id or alias"},
 		{Name: "--oauth", Summary: "select a user/subscription OAuth profile (cli|oauth)"},
+		{Name: "--proxy", Summary: "send an own-login launch or a resumed session through the proxy"},
 		{Name: "--profile", Summary: "provider profile to route through (short: -p)"},
 		{Name: "--provider", Summary: "provider that owns the profile"},
 		{Name: "--scan-gate", Summary: "PreToolUse scan gate mode (auto|on|strict|off)"},
