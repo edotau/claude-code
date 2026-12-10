@@ -30,6 +30,9 @@ var decisionDefaults []byte
 //go:embed settings/template.json
 var settingsTemplate []byte
 
+//go:embed settings/user.json
+var userSettings []byte
+
 //go:embed settings/deny.json
 var denyList []byte
 
@@ -64,6 +67,10 @@ func DecisionDefaults() []byte { return clone(decisionDefaults) }
 
 // SettingsTemplate returns a copy of the starter settings.json (settings/template.json); it has no "schema" key.
 func SettingsTemplate() []byte { return clone(settingsTemplate) }
+
+// UserSettings returns a copy of the keys every user settings.json carries (settings/user.json): they stay visible and
+// editable there, so a launch fills in a missing one and never overwrites one the owner set.
+func UserSettings() []byte { return clone(userSettings) }
 
 // DenyList is the deny list compiled into the hook binary: rows and named checks no run-time file can change.
 func DenyList() []byte { return clone(denyList) }

@@ -3,8 +3,11 @@ package install
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/edotau/claude-code/internal/assets"
 )
 
 // settingsSchema is the JSON schema Claude Code's settings files declare.
@@ -25,13 +28,15 @@ type statusLine struct {
 	Padding int    `json:"padding"`
 }
 
-// SeedDocument builds the starter settings.json: the schema, the status line and one hook entry per event. Template
-// keys reach a session through the launch snapshot, so the user file repeats none. A home path is written "$HOME/...".
+// SeedDocument builds the starter settings.json: the user keys (assets.UserSettings), the schema, the status line and
+// one hook entry per event; template keys reach a session through the launch snapshot. Home paths read "$HOME/...".
 func SeedDocument(hookBin, harnessBin, home string, events []string) ([]byte, error) {
-	doc := map[string]any{
-		"$schema":    settingsSchema,
-		"statusLine": statusLine{Type: "command", Command: shellPath(harnessBin, home) + " statusline"},
+	doc := map[string]any{}
+	if err := json.Unmarshal(assets.UserSettings(), &doc); err != nil {
+		return nil, fmt.Errorf("user settings: %w", err)
 	}
+	doc["$schema"] = settingsSchema
+	doc["statusLine"] = statusLine{Type: "command", Command: shellPath(harnessBin, home) + " statusline"}
 	if len(events) > 0 {
 		hooks := make(map[string][]hookGroup, len(events))
 		for _, ev := range events {

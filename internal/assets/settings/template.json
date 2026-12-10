@@ -1,8 +1,5 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
-  "claudeMdExcludes": [
-    "**/.claude/agents/claude.md"
-  ],
   "env": {
     "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE": "80",
     "CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
@@ -52,10 +49,7 @@
   },
   "feedbackDrafts": "off",
   "feedbackSurveyRate": 0,
-  "skipWorkflowUsageWarning": true,
-  "useAutoModeDuringPlan": true,
   "outputStyle": "Concise",
-  "tui": "fullscreen",
   "disableClaudeAiConnectors": true,
   "enabledPlugins": {
     "gopls-lsp@claude-plugins-official": true
@@ -74,16 +68,5 @@
     "claude-haiku-5-5": {
       "autoCompactWindow": 1000000
     }
-  },
-  "awaySummaryEnabled": false,
-  "askUserQuestionTimeout": "5m",
-  "prefersReducedMotion": true,
-  "skipDangerousModePermissionPrompt": false,
-  "theme": "auto",
-  "idleCompaction": false,
-  "autoScrollEnabled": true,
-  "remoteControlAtStartup": true,
-  "inputNeededNotifEnabled": true,
-  "agentPushNotifEnabled": true,
-  "autoConnectIde": false
+  }
 }

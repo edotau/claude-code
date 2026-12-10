@@ -1,0 +1,19 @@
+{
+  "awaySummaryEnabled": false,
+  "askUserQuestionTimeout": "5m",
+  "tui": "fullscreen",
+  "prefersReducedMotion": true,
+  "skipDangerousModePermissionPrompt": false,
+  "skipWorkflowUsageWarning": true,
+  "claudeMdExcludes": [
+    "**/.claude/agents/claude.md"
+  ],
+  "theme": "auto",
+  "idleCompaction": false,
+  "autoScrollEnabled": true,
+  "remoteControlAtStartup": true,
+  "inputNeededNotifEnabled": true,
+  "agentPushNotifEnabled": true,
+  "useAutoModeDuringPlan": true,
+  "autoConnectIde": false
+}

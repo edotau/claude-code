@@ -446,15 +446,16 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 }
 
 // claudeLaunchSetup prepares every Claude launch (the shim and the anthropic, claude and databricks verbs): offers
-// mods, drops "model" from the user file, freezes settings and records the session's route. A dry run writes nothing.
+// mods, syncs the user file (no "model", every user key present), freezes settings and records the session's route.
+// A dry run writes nothing.
 func claudeLaunchSetup(t *launch.Target, dryRun bool) error {
 	if t.Agent != route.AgentClaude {
 		return nil
 	}
 	if !dryRun {
 		offerMods()
-		if err := dropUserModel(paths.ConfigDir()); err != nil {
-			fmt.Fprintf(os.Stderr, "claude-code claude: settings.json model not removed: %v\n", err)
+		if err := syncUserSettings(paths.ConfigDir()); err != nil {
+			fmt.Fprintf(os.Stderr, "claude-code claude: settings.json not synced: %v\n", err)
 		}
 	}
 	var err error

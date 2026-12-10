@@ -58,9 +58,10 @@ func settingsSnapshot(args []string, dryRun bool) (string, []string, error) {
 // It holds none today: statusLine moved to the user file (owner, 2026-12-10).
 func launchConditions(map[string]any) {}
 
-// dropUserModel removes "model" from the user settings file: /model saves its pick there, and the owner keeps the
-// file free of it. The other keys keep their order; a symlinked file stays a link.
-func dropUserModel(configDir string) error {
+// syncUserSettings keeps the user settings file in the owner's shape at every launch: "model" is removed (/model
+// saves its pick there) and each key of assets.UserSettings that is missing is added; a value the owner set stays.
+// The other keys keep their order; a symlinked file stays a link.
+func syncUserSettings(configDir string) error {
 	path, err := filepath.EvalSymlinks(filepath.Join(configDir, "settings.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -72,19 +73,39 @@ func dropUserModel(configDir string) error {
 		return err
 	}
 	keys, vals, err := orderedObject(raw)
-	if err != nil || !slices.Contains(keys, "model") {
+	if err != nil {
 		return err
 	}
+	wantKeys, wantVals, err := orderedObject(assets.UserSettings())
+	if err != nil {
+		return err
+	}
+	changed := slices.Contains(keys, "model")
+	if changed {
+		i := slices.Index(keys, "model")
+		keys, vals = slices.Delete(keys, i, i+1), slices.Delete(vals, i, i+1)
+	}
+	for i, k := range wantKeys {
+		if !slices.Contains(keys, k) {
+			keys, vals, changed = append(keys, k), append(vals, wantVals[i]), true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return writeOrderedObject(path, keys, vals)
+}
+
+// writeOrderedObject writes keys and raw values as one indented JSON object, keeping the file's mode.
+func writeOrderedObject(path string, keys []string, vals []json.RawMessage) error {
 	var b bytes.Buffer
 	b.WriteString("{")
-	sep := ""
 	for i, k := range keys {
-		if k == "model" {
-			continue
+		if i > 0 {
+			b.WriteString(",")
 		}
 		name, _ := json.Marshal(k)
-		b.WriteString(sep + string(name) + ":" + string(vals[i]))
-		sep = ","
+		b.WriteString(string(name) + ":" + string(vals[i]))
 	}
 	b.WriteString("}")
 	var out bytes.Buffer

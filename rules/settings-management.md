@@ -27,8 +27,8 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
 - Builds `claude-code`, `.hookd` and `.rtkwrap` into `--bin-dir`, then the settings step, then links. `--dry-run`
   prints the plan and changes nothing.
 - **A new `settings.json` is seeded with one hook entry per event** that the installed `.hookd --events` prints
-  (each runs `.hookd <Event>`), plus the status line (`claude-code statusline`); paths under home are written as
-  `$HOME/...` (`SeedDocument`).
+  (each runs `.hookd <Event>`), plus the status line (`claude-code statusline`) and the user keys
+  (`settings/user.json`); paths under home are written as `$HOME/...` (`SeedDocument`).
 - **In an existing file install manages only the `.hookd` entries** (`reconcileHooks`): an event `.hookd --events`
   lists and the file lacks gets a seed-form entry, and a `.hookd` entry for an event no module declares is removed
   with any group or event key it leaves empty. Every other byte stays, foreign commands in the same group included.
@@ -47,12 +47,15 @@ claude-code install [--dry-run] [--bin-dir D] [--replace] [--root R] [--config-d
 ## Launch snapshot (`internal/gateway/snapshot.go`)
 
 - **Two files, no key in both:** `internal/assets/settings/template.json` holds every frozen setting;
-  `<config dir>/settings.json` holds only what the template does not set (`statusLine`, `hooks`, `autoMode`) and stays
-  live.
+  `<config dir>/settings.json` holds only what the template does not set (`statusLine`, `hooks`, `autoMode` and the
+  user keys in `internal/assets/settings/user.json`) and stays live.
   `claude-code doctor` warns on a repeated key.
 - **Every Claude launch** (the `bin/claude` shim, VS Code's `claudeProcessWrapper`) writes the template, after
   `launchConditions` and a caller's own `--settings`, to `state/settings/<sha12>.json` and passes it as `--settings`,
   which Claude Code layers above the user file. `HARNESS_SETTINGS` names it for the session's hooks and commands.
+- **User keys (owner, 2026-12-10):** the keys in `settings/user.json` (UI, notification and plan-mode preferences)
+  always show in the user file: every launch adds a missing one with its default and never overwrites a set value
+  (`syncUserSettings`), and `install` seeds them.
 - **Model:** every launch removes the `model` key `/model` saves; new sessions take the launcher's default, and a
   resume (`-r <id>`, `--continue`) without `--model` gets the model its transcript last ran on (`internal/gateway/resume.go`).
 - **Session route:** every Claude launch gets a `--session-id` and records its `route.Overlay` in
