@@ -67,16 +67,22 @@ func (c dbCatalog) empty() bool {
 	return len(c.Tables) == 0 && len(c.VirtualTables) == 0 && len(c.Indexes) == 0 && len(c.Triggers) == 0
 }
 
-func loadTargetCatalog(ctx context.Context, ddl string) (dbCatalog, error) {
-	mem, err := OpenMemory()
-	if err != nil {
-		return dbCatalog{}, err
-	}
-	defer func() { _ = mem.Close() }()
-	if _, err := mem.ExecContext(ctx, ddl); err != nil {
-		return dbCatalog{}, fmt.Errorf("sqlite: parse target schema: %w", err)
-	}
-	return loadCatalog(ctx, mem)
+func loadTargetCatalog(_ context.Context, ddl string) (dbCatalog, error) {
+	entry := cachedDDL(ddl)
+	entry.once.Do(func() {
+		mem, err := OpenMemory()
+		if err != nil {
+			entry.err = err
+			return
+		}
+		defer func() { _ = mem.Close() }()
+		if _, err := mem.ExecContext(context.Background(), ddl); err != nil {
+			entry.err = fmt.Errorf("sqlite: parse target schema: %w", err)
+			return
+		}
+		entry.cat, entry.err = loadCatalog(context.Background(), mem)
+	})
+	return entry.cat, entry.err
 }
 
 func loadCatalog(ctx context.Context, db *sql.DB) (dbCatalog, error) {

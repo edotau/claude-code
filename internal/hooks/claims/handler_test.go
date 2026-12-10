@@ -3,6 +3,7 @@ package claims_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -87,5 +88,33 @@ func TestPeerMessagesInjectedOnceOnHookEvents(t *testing.T) {
 	again, err := h.Handle(context.Background(), event.HookInput{Event: event.PostToolUse, ToolName: "Read"})
 	if err != nil || again.Action != event.ActionAllow || again.AdditionalContext != "" {
 		t.Fatalf("second PostToolUse = (%+v, %v), want silent allow", again, err)
+	}
+}
+
+func TestGeminiPeerMessagesInjectedOnPromptSkippedOnPostTool(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v (%s)", err, out)
+	}
+	store := coord.NewStore(t.TempDir())
+	if err := store.Send(subagents.Message{From: "claude", To: "@gemini", Type: subagents.MessageNote, Text: "ping from claude"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	h := claims.New(claims.Options{Store: store, RepoRoot: repo, OwnerPID: os.Getpid(), Agent: "gemini"})
+	ctx := context.Background()
+
+	// PostToolUse on gemini drops AdditionalContext, so inbox must not be consumed there.
+	post, err := h.Handle(ctx, event.HookInput{Event: event.PostToolUse, ToolName: "Read"})
+	if err != nil || post.Action != event.ActionAllow || post.AdditionalContext != "" {
+		t.Fatalf("gemini PostToolUse = (%+v, %v), want silent allow", post, err)
+	}
+	prompt, err := h.Handle(ctx, event.HookInput{Event: event.UserPromptSubmit})
+	if err != nil || prompt.Action != event.ActionContext || !strings.Contains(prompt.AdditionalContext, "ping from claude") {
+		t.Fatalf("gemini UserPromptSubmit = (%+v, %v), want peer message", prompt, err)
+	}
+	again, err := h.Handle(ctx, event.HookInput{Event: event.UserPromptSubmit})
+	if err != nil || again.Action != event.ActionAllow || again.AdditionalContext != "" {
+		t.Fatalf("second gemini UserPromptSubmit = (%+v, %v), want silent allow", again, err)
 	}
 }

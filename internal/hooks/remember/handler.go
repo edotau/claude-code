@@ -128,6 +128,19 @@ func (h *handler) Name() string { return moduleName }
 // Concurrent reports that remember never rewrites ToolInput and may run in parallel with siblings.
 func (h *handler) Concurrent() bool { return true }
 
+// Budget extends the handler deadline on Jev-capable events when opt-in Jev is active.
+func (h *handler) Budget(ev event.HookEvent) time.Duration {
+	if h.opts.Jev == nil {
+		return 0
+	}
+	switch ev {
+	case event.UserPromptSubmit, event.SubagentStart, event.Stop, event.PreCompact:
+		return rememberJevTimeout + 250*time.Millisecond
+	default:
+		return 0
+	}
+}
+
 // Events lists every event the module handles.
 func (h *handler) Events() []event.HookEvent {
 	return []event.HookEvent{

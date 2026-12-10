@@ -61,6 +61,15 @@ func openSpawnJev(stateDir string) *jev.Client {
 
 func (h *handler) Name() string { return "spawn" }
 
+func (h *handler) Concurrent() bool { return true }
+
+func (h *handler) Budget(ev event.HookEvent) time.Duration {
+	if h.jev != nil && ev == event.SubagentStop {
+		return spawnJevTimeout + 200*time.Millisecond
+	}
+	return 0
+}
+
 func (h *handler) Events() []event.HookEvent {
 	return []event.HookEvent{event.SubagentStart, event.SubagentStop, event.Stop}
 }

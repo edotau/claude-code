@@ -97,14 +97,14 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 				parts = append(parts, note)
 			}
 		}
-		if note := h.inbox(); note != "" {
+		if note := h.inbox(in.Event); note != "" {
 			parts = append(parts, note)
 		}
 	case event.UserPromptSubmit:
 		if note := h.queue(ctx, in); note != "" {
 			parts = append(parts, note)
 		}
-		if note := h.inbox(); note != "" {
+		if note := h.inbox(in.Event); note != "" {
 			parts = append(parts, note)
 		}
 	}
@@ -114,9 +114,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	return decision, nil
 }
 
-func (h *handler) inbox() string {
+func (h *handler) inbox(ev event.HookEvent) string {
 	// Gemini/Antigravity PostToolUse drops AdditionalContext, so skip consuming its cursor there.
-	if h.store == nil || h.agent == "" || h.agent == "gemini" {
+	if h.store == nil || h.agent == "" || (h.agent == "gemini" && ev == event.PostToolUse) {
 		return ""
 	}
 	msgs, err := h.store.Unread(h.agent)

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
@@ -71,16 +72,37 @@ type DriftReport struct {
 	Statements  []string `json:"statements,omitempty"`
 }
 
+type ddlCacheEntry struct {
+	hash  string
+	stamp int
+	once  sync.Once
+	cat   dbCatalog
+	err   error
+}
+
+var targetDDLCache sync.Map // raw DDL string -> *ddlCacheEntry
+
+func cachedDDL(ddl string) *ddlCacheEntry {
+	if v, ok := targetDDLCache.Load(ddl); ok {
+		return v.(*ddlCacheEntry)
+	}
+	sum := sha256.Sum256([]byte(normalizeSQL(ddl)))
+	entry := &ddlCacheEntry{
+		hash:  hex.EncodeToString(sum[:8]),
+		stamp: int(stampFlag | (binary.BigEndian.Uint32(sum[:4]) & 0x3fffffff)),
+	}
+	actual, _ := targetDDLCache.LoadOrStore(ddl, entry)
+	return actual.(*ddlCacheEntry)
+}
+
 // SchemaHash returns the 16-hex-char SHA-256 fingerprint of a normalized DDL schema.
 func SchemaHash(ddl string) string {
-	sum := sha256.Sum256([]byte(normalizeSQL(ddl)))
-	return hex.EncodeToString(sum[:8])
+	return cachedDDL(ddl).hash
 }
 
 // SchemaStamp returns a deterministic positive 31-bit integer (bit 30 set) stored in PRAGMA user_version.
 func SchemaStamp(ddl string) int {
-	sum := sha256.Sum256([]byte(normalizeSQL(ddl)))
-	return int(stampFlag | (binary.BigEndian.Uint32(sum[:4]) & 0x3fffffff))
+	return cachedDDL(ddl).stamp
 }
 
 // Matches reports whether a read-only database handle satisfies s.DDL, checking index.json's catalog hash first.

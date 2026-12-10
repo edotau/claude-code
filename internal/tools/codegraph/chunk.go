@@ -97,13 +97,13 @@ func (idx *Index) fileSpans(ctx context.Context, file fileRow) ([]declSpan, erro
 	if err != nil {
 		return nil, err
 	}
-	if file.lang == graph.LangGo && len(spans) > 0 {
+	if (file.lang == graph.LangGo || file.lang == graph.LangPython || file.lang == graph.LangTypeScript) && len(spans) > 0 {
 		return spans, nil
 	}
 	if file.lines == 0 {
 		return nil, nil
 	}
-	// Only Go symbols carry declaration ranges worth cutting at; every other file is one whole span.
+	// Go, Python and TypeScript symbols carry declaration ranges worth cutting at; other files stay whole.
 	whole := declSpan{span: graph.Span{Path: file.path, StartLine: 1, EndLine: file.lines}}
 	for _, span := range spans {
 		whole.symbols = append(whole.symbols, span.symbols...)
