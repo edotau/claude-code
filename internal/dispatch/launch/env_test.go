@@ -82,7 +82,7 @@ func TestNativeSignInAndOverlayWiring(t *testing.T) {
 	}
 
 	// OpenCode config carries variants and #effort model ref.
-	ocCfg, err := opencodeConfig("http://127.0.0.1:18765/p/dev/v1", "claude-sonnet-5-5", route.EffortMedium, "")
+	ocCfg, err := opencodeConfig("http://127.0.0.1:18765/p/dev/v1", "claude-sonnet-5-5", nil, route.EffortMedium, "")
 	if err != nil || !strings.Contains(ocCfg, `"claude-code/claude-sonnet-5-5#medium"`) || !strings.Contains(ocCfg, `"reasoningEffort":"medium"`) {
 		t.Fatalf("opencodeConfig = %s, err=%v", ocCfg, err)
 	}

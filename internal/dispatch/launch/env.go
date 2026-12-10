@@ -61,9 +61,9 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	case route.AgentCopilot:
 		w = copilotLaunch(copilotWiring(r, a), t)
 	case route.AgentGemini:
-		w = geminiWiring(r, a)
+		w = geminiWiring(r, a, t.Models)
 	case route.AgentOpencode:
-		cfg, cfgErr := opencodeConfig(AgentEndpoint(r, a), string(r.Model), r.Effort, t.OpencodePermissions)
+		cfg, cfgErr := opencodeConfig(AgentEndpoint(r, a), string(r.Model), t.Models, r.Effort, t.OpencodePermissions)
 		if cfgErr != nil {
 			return wiring{}, cfgErr
 		}
@@ -171,7 +171,7 @@ var servingEnv = map[route.AgentID][]string{
 }
 
 // geminiWiring uses agy's native sign-in (unsetting gateway vars) when cli auth carries no API key.
-func geminiWiring(r route.Resolved, a Access) wiring {
+func geminiWiring(r route.Resolved, a Access, models []string) wiring {
 	model := string(r.Model)
 	if !r.ViaProxy && a.SignIn && a.Token == "" {
 		native := agyNativeModel(model)
@@ -195,9 +195,20 @@ func geminiWiring(r route.Resolved, a Access) wiring {
 	return wiring{vars: []envVar{
 		{"AGY_LLM_GATEWAY_URL", base},
 		{"AGY_LLM_GATEWAY_WIRE_PROTOCOL", proto},
-		{"AGY_LLM_GATEWAY_MODELS", model},
+		{"AGY_LLM_GATEWAY_MODELS", modelList(model, models)},
 		{"AGY_LLM_GATEWAY_API_KEY", a.Token},
 	}, flags: flags}
+}
+
+// modelList is the launch model first, then the other verified ids the session was handed, comma-separated.
+func modelList(model string, models []string) string {
+	ids := []string{model}
+	for _, id := range models {
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return strings.Join(ids, ",")
 }
 
 // codexWiring keeps Codex's native ChatGPT login when cli auth has no token; otherwise routes via model_provider.
@@ -495,9 +506,9 @@ func codexFlags(base, model string, effort route.Effort) []string {
 }
 
 // opencodeConfig is the inline config naming the routed endpoint; opencode reads its key from DispatchTokenEnv.
-func opencodeConfig(base, model string, effort route.Effort, permsJSON string) (string, error) {
+func opencodeConfig(base, model string, models []string, effort route.Effort, permsJSON string) (string, error) {
 	doc := vendorcfg.OpencodeRouteConfig(vendorcfg.OpencodeRoute{
-		Provider: ProxyProvider, Base: base, KeyEnv: DispatchTokenEnv, Model: model, Effort: effort,
+		Provider: ProxyProvider, Base: base, KeyEnv: DispatchTokenEnv, Model: model, Models: models, Effort: effort,
 	})
 	if strings.TrimSpace(permsJSON) != "" {
 		doc["permissions"] = json.RawMessage(permsJSON)

@@ -37,6 +37,7 @@ type Target struct {
 	OpencodePermissions string             // serialized JSON array merged into OPENCODE_CONFIG_CONTENT permissions
 	OpencodeAuto        bool               // stamps OPENCODE_AUTO_APPROVE=1 when --auto or bypassPermissions is active
 	Cells               []reach.CellID     // the verified cells the session's proxy credential admits; one per profile
+	Models              []string           // verified model ids gemini and opencode are handed beside Route.Model; nil lists only it
 	SettingsSnapshot    string             // claude: frozen settings file passed as --settings and named by assets.SettingsEnv
 }
 
