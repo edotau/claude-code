@@ -204,7 +204,7 @@ func runAgentsPeer(ctx context.Context, sub, peer string, args []string, streams
 		return peerStatus(ctx, c, args, streams)
 	case "wait":
 		return peerWait(ctx, c, args, streams)
-	case "msg":
+	case "chatroom", "msg":
 		return peerMsg(ctx, c, args, streams)
 	case "dispatch", "ask":
 		return peerDispatch(ctx, c, args, streams)

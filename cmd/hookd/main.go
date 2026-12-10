@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/hooks/claims"
 	"github.com/edotau/claude-code/internal/hooks/engine"
 	"github.com/edotau/claude-code/internal/hooks/rewrite"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -56,8 +57,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 	if err != nil {
 		warn(stderr, "%v", err)
 	}
-	if strings.EqualFold(eventName, "PreInvocation") && in.InvocationNum != nil && *in.InvocationNum > 0 {
-		emit(stdout, stderr, emptyFor(agent, eventName))
+	if isFollowupPreInvocation(eventName, in) {
+		emitFollowupInbox(agent, eventName, in, stdout, stderr)
 		return
 	}
 	res := wireRunnerForEvent(paths.StateDir(), paths.ConfigDir(), agent, in.Event).Run(context.Background(), in)
@@ -83,6 +84,25 @@ func reportHookWarnings(stderr io.Writer, res engine.Result) {
 			warn(stderr, "hook %s: %s", r.Module, r.Error)
 		}
 	}
+}
+
+func isFollowupPreInvocation(eventName string, in event.HookInput) bool {
+	return strings.EqualFold(eventName, "PreInvocation") && in.InvocationNum != nil && *in.InvocationNum > 0
+}
+
+// emitFollowupInbox delivers unread chatroom messages on mid-turn Antigravity steps without re-running guide/remember.
+func emitFollowupInbox(agent, eventName string, in event.HookInput, stdout, stderr io.Writer) {
+	dec, err := claims.New(claims.Options{StateDir: paths.StateDir(), Agent: agent}).Handle(context.Background(), in)
+	if err != nil || dec.AdditionalContext == "" {
+		emit(stdout, stderr, emptyFor(agent, eventName))
+		return
+	}
+	doc, err := engine.RenderFor(agent, engine.Result{Event: in.Event, AdditionalContext: dec.AdditionalContext})
+	if err != nil {
+		warn(stderr, "%v", err)
+		doc = emptyFor(agent, eventName)
+	}
+	emit(stdout, stderr, doc)
 }
 
 // listed answers the two flags that describe the binary instead of running an event.

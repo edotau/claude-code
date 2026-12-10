@@ -105,6 +105,28 @@ export type Picture = {
   readonly height: number
 }
 
+// One message row drawn inside the interactive chatroom terminal panel.
+export type ChatroomLine = {
+  readonly seq: number
+  readonly clock: string
+  readonly from: string
+  readonly to: string
+  readonly text: string
+}
+
+// Live state of the docked/inline chatroom terminal panel driven by the agents-chat mod.
+export type ChatroomPane = {
+  readonly title: string
+  readonly target: string
+  readonly rooms: readonly string[]
+  readonly lines: readonly ChatroomLine[]
+  readonly status?: string
+  readonly focus?: boolean
+  readonly onSend: (text: string) => void
+  readonly onSelectTarget: (target: string) => void
+  readonly onClose: () => void
+}
+
 // Answers the text to use in place of the one given; undefined keeps it.
 export type TextRewrite = (text: string) => string | undefined
 
@@ -163,6 +185,8 @@ export type Host = {
     notify(text: string): void
     // Shows (or with null, hides) the one picture; a later call replaces it. Never takes the keyboard.
     setPicture(picture: Picture | null): void
+    // Shows (or with null, closes) the interactive chatroom terminal panel; a later call updates its feed.
+    setChatroom(pane: ChatroomPane | null): void
   }
   readonly timers: {
     every(ms: number, tick: () => void): Disposable

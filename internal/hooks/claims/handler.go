@@ -97,14 +97,16 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 				parts = append(parts, note)
 			}
 		}
-		if note := h.inbox(in.Event); note != "" {
+		if note := h.inbox(in); note != "" {
 			parts = append(parts, note)
 		}
 	case event.UserPromptSubmit:
-		if note := h.queue(ctx, in); note != "" {
-			parts = append(parts, note)
+		if in.InvocationNum == nil || *in.InvocationNum == 0 {
+			if note := h.queue(ctx, in); note != "" {
+				parts = append(parts, note)
+			}
 		}
-		if note := h.inbox(in.Event); note != "" {
+		if note := h.inbox(in); note != "" {
 			parts = append(parts, note)
 		}
 	}
@@ -114,12 +116,12 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	return decision, nil
 }
 
-func (h *handler) inbox(ev event.HookEvent) string {
+func (h *handler) inbox(in event.HookInput) string {
 	// Gemini/Antigravity PostToolUse drops AdditionalContext, so skip consuming its cursor there.
-	if h.store == nil || h.agent == "" || (h.agent == "gemini" && ev == event.PostToolUse) {
+	if h.store == nil || h.agent == "" || (h.agent == "gemini" && in.Event == event.PostToolUse) {
 		return ""
 	}
-	msgs, err := h.store.Unread(h.agent)
+	msgs, err := h.store.UnreadFor(h.agent, in.SessionID)
 	if err != nil || len(msgs) == 0 {
 		return ""
 	}
@@ -128,7 +130,7 @@ func (h *handler) inbox(ev event.HookEvent) string {
 
 func formatPeerMessages(agent string, msgs []subagents.Message) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Peer messages for @%s (reply with `claude-code agents msg @<sender> \"<text>\" --from %s`):", agent, agent)
+	fmt.Fprintf(&b, "Peer messages for @%s (reply via MCP `chatroom_send` or `claude-code chatroom @<sender> \"<text>\" --from %s`):", agent, agent)
 	for _, m := range msgs {
 		to := m.To
 		if to == "" {

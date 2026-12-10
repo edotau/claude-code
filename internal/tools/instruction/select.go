@@ -32,8 +32,8 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 		return result, err
 	}
 	candidates := map[SectionID]Hit{}
-	// PreToolUse drops lexical-only hits and triggers ignore lexical rank, so skip FTS on path/trigger-only tool calls.
-	if runLexical(req, paths) {
+	// PreToolUse drops lexical-only hits and triggers ignore lexical rank, so skip FTS on path/command tool calls.
+	if runLexical(req) {
 		if err := lexical(ctx, idx.db, req, len(paths) > 0, candidates); err != nil {
 			return result, err
 		}
@@ -49,11 +49,11 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 	return result, nil
 }
 
-func runLexical(req Request, paths []string) bool {
+func runLexical(req Request) bool {
 	if strings.TrimSpace(req.Text) == "" {
 		return false
 	}
-	if req.For == ForPath || (req.For == ForCommand && len(paths) == 0) {
+	if req.For == ForPath || req.For == ForCommand {
 		return false
 	}
 	return true

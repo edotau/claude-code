@@ -55,6 +55,7 @@ func DefaultApp(gb GraphBackend) *App {
 		gateway.NewGatewayVerb(gateway.NewProxyController()),
 		gateway.NewDatabricksVerb(),
 		NewUsageVerb(),
+		agents.NewChatroomVerb(),
 		NewDoctorVerb(),
 		NewInstallVerb(),
 		NewConfigureVerb(),

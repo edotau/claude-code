@@ -284,6 +284,7 @@ func newCodemodeMCPServer(hub *codemodeHub) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: codemodeMCPName, Version: codemodeMCPVersion}, nil)
 	registerCodemodeRunTool(s, hub)
 	registerCodemodeDiscoveryTools(s, hub)
+	registerChatroomMCPTools(s)
 	return s
 }
 

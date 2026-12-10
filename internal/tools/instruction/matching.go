@@ -77,10 +77,15 @@ func commandWords(command string) ([]string, error) {
 }
 
 func (idx *Index) requestScope(req Request) ([]string, map[SectionID]int, error) {
+	return ScopeRequest(idx.manifest, idx.root, req)
+}
+
+// ScopeRequest resolves normalized repo-relative paths and manifest command triggers without opening SQLite.
+func ScopeRequest(m Manifest, defaultWorkdir string, req Request) ([]string, map[SectionID]int, error) {
 	paths := append([]string(nil), req.Paths...)
 	workdir := req.Workdir
 	if workdir == "" {
-		workdir = idx.root
+		workdir = defaultWorkdir
 	}
 	triggers := map[SectionID]int{} // section -> 1-based place in its trigger's list; the first listed leads
 	command := req.Command
@@ -97,7 +102,7 @@ func (idx *Index) requestScope(req Request) ([]string, map[SectionID]int, error)
 		}
 	}
 	for _, segment := range segments {
-		skip, err := idx.matchTriggers(segment.Words, triggers)
+		skip, err := matchTriggers(m, segment.Words, triggers)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -157,7 +162,7 @@ func existingWords(words []string, workdir string) []string {
 
 // matchTriggers records matching trigger sections and returns how many leading command/subcommand words to skip
 // before checking remaining arguments for existing file paths.
-func (idx *Index) matchTriggers(words []string, hits map[SectionID]int) (int, error) {
+func matchTriggers(m Manifest, words []string, hits map[SectionID]int) (int, error) {
 	lead := 0
 	for lead < len(words) && strings.Contains(words[lead], "=") {
 		lead++
@@ -168,7 +173,7 @@ func (idx *Index) matchTriggers(words []string, hits map[SectionID]int) (int, er
 	}
 	skip := lead + 1 // always skip the command executable itself
 	forms := commandForms(cmdWords)
-	for _, trigger := range idx.manifest.Triggers {
+	for _, trigger := range m.Triggers {
 		for _, command := range trigger.Commands {
 			prefix, err := commandWords(command)
 			if err != nil {

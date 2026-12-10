@@ -15,6 +15,7 @@ import type {
   BytesResult,
   CallOutput,
   CallWatcher,
+  ChatroomPane,
   CommandResult,
   Disposable,
   Host,
@@ -66,6 +67,7 @@ type Tools = {
   readonly inputRewrites: Set<TextRewrite>
   readonly submitRewrites: Set<TextRewrite>
   readonly view: View
+  readonly chatroom: ChatroomView
   // Where the band's lines are drawn: under the status line while it has a row to spare, else above the prompt.
   readonly band: { underStatus: boolean }
 }
@@ -73,6 +75,17 @@ type Tools = {
 // The one picture a mod shows: `docked` while the pane draws it, `dismissed` once the person closed that pane.
 type View = { picture: Picture | null; docked: boolean; dismissed: Picture | null; queue: Promise<void> }
 const PICTURE_PANE = 'image-peek'
+
+type ChatroomView = {
+  pane: ChatroomPane | null
+  open: boolean
+  focusReq: number
+  focusDone: number
+  draftSeq: number
+  title: string
+  queue: Promise<void>
+}
+const CHATROOM_PANE = 'chatroom'
 
 const childInit = (options: RunOptions): { cwd?: string; env?: Record<string, string> } => ({
   ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
@@ -350,6 +363,91 @@ const setPicture = ($: EngineInterface, view: View, picture: Picture | null): vo
   view.queue = view.queue.then(() => placePicture($, view, picture)).catch(() => undefined)
 }
 
+const placeChatroom = async ($: EngineInterface, view: ChatroomView, pane: ChatroomPane | null): Promise<void> => {
+  if (view.pane !== pane) return
+  if (pane === null) {
+    if (view.open) {
+      view.open = false
+      await $.ui.close({ id: CHATROOM_PANE })
+    }
+    $.ui.invalidate('ui.render')
+    return
+  }
+  const wantFocus = view.focusDone !== view.focusReq
+  if (!view.open || wantFocus || view.title !== pane.title) {
+    view.focusDone = view.focusReq
+    view.title = pane.title
+    view.open = true
+    await $.ui.open({
+      id: CHATROOM_PANE,
+      title: pane.title,
+      columns: 58,
+      rows: 16,
+      ...(wantFocus ? { focus: true } : {}),
+    })
+  }
+  $.ui.invalidate('ui.render')
+}
+
+const setChatroom = ($: EngineInterface, view: ChatroomView, pane: ChatroomPane | null): void => {
+  if (pane?.focus) view.focusReq += 1
+  view.pane = pane
+  view.queue = view.queue.then(() => placeChatroom($, view, pane)).catch(() => undefined)
+}
+
+const chatroomTree = (
+  $: EngineInterface,
+  e: RenderInput<'Pane'>,
+  view: ChatroomView,
+  pane: ChatroomPane,
+): JSX.Element => {
+  const { Box, Text, Button, Input } = $.ui.resolve(e)
+  const activeTab = pane.target === '' ? 'all' : pane.target
+  const maxLines = Math.max(3, e.props.scroll.bodyRows - 4)
+  const shown = pane.lines.slice(-maxLines)
+  const tabs = pane.rooms.slice(0, 5)
+  const hint = pane.status ?? `Sending to ${pane.target || '#general'} · prefix @agent or #room to route`
+  return (
+    <Box flexDirection="column" flexGrow={1}>
+      <Box flexDirection="row" gap={1} flexShrink={0}>
+        {tabs.map(tab => (
+          <Button key={`chatroom-tab:${tab}`} onPress={() => pane.onSelectTarget(tab === 'all' ? '' : tab)}>
+            <Text bold={tab === activeTab} dimColor={tab !== activeTab}>{`[${tab}]`}</Text>
+          </Button>
+        ))}
+        <Button key="chatroom-close" onPress={() => pane.onClose()}>
+          <Text dimColor>[×]</Text>
+        </Button>
+      </Box>
+      <Box flexDirection="column" flexGrow={1}>
+        {shown.length === 0 ? (
+          <Text dimColor wrap="truncate-end">No messages yet — type below to post to #general or @agent.</Text>
+        ) : (
+          shown.map(line => (
+            <Text key={`msg:${line.seq}`} wrap="truncate-end">
+              {`${line.clock} ${line.from}→${line.to}: ${line.text}`}
+            </Text>
+          ))
+        )}
+      </Box>
+      <Text dimColor wrap="truncate-end">{hint}</Text>
+      <Input
+        key={`chatroom-compose-${view.draftSeq}`}
+        autoFocus
+        placeholder={`Message ${pane.target || '#general'} (or @agent / #room …)`}
+        submitLabel="send"
+        onSubmit={val => {
+          const clean = val.trim()
+          if (clean === '') return
+          view.draftSeq += 1
+          pane.onSend(clean)
+          $.ui.invalidate('ui.render')
+        }}
+      />
+    </Box>
+  )
+}
+
 // Fits the picture in the box at its aspect; a terminal cell is about twice as tall as it is wide.
 const fitCells = (picture: Picture, columns: number, rows: number): { columns: number; rows: number } => {
   const clamp = (n: number): number => Math.max(1, Math.min(255, Math.floor(n)))
@@ -504,6 +602,7 @@ const hostOf = ($: EngineInterface, commands: Map<string, Runner>, tools: Tools)
       },
       notify: text => $.ui.toast(text),
       setPicture: picture => setPicture($, tools.view, picture),
+      setChatroom: pane => setChatroom($, tools.chatroom, pane),
     },
     timers: {
       every: (ms, tick) => {
@@ -528,6 +627,7 @@ export const register: Register = on => {
     inputRewrites: new Set(),
     submitRewrites: new Set(),
     view: { picture: null, docked: false, dismissed: null, queue: Promise.resolve() },
+    chatroom: { pane: null, open: false, focusReq: 0, focusDone: 0, draftSeq: 0, title: '', queue: Promise.resolve() },
     band: { underStatus: true },
   }
   const loaded: Disposable[] = []
@@ -639,6 +739,22 @@ export const register: Register = on => {
     if (e.origin.kind === 'person') {
       tools.view.docked = false
       tools.view.dismissed = tools.view.picture
+    }
+    return next(e)
+  })
+
+  on('ui.render', { component: 'Pane', requestId: CHATROOM_PANE }, async ($, e, next) => {
+    const pane = tools.chatroom.pane
+    if (pane === null) return next(e)
+    return chatroomTree($, e, tools.chatroom, pane)
+  })
+
+  on('ui.close', { id: CHATROOM_PANE }, async (_$, e, next) => {
+    tools.chatroom.open = false
+    if (e.origin.kind === 'person') {
+      const prev = tools.chatroom.pane
+      tools.chatroom.pane = null
+      prev?.onClose()
     }
     return next(e)
   })

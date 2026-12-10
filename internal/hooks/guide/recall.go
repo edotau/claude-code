@@ -122,11 +122,41 @@ func (h *handler) scope(in event.HookInput, req *instruction.Request) string {
 }
 
 // record marks what was offered and, for a prompt, that the window's task has started.
-func (h *handler) record(in event.HookInput, window string, ids []instruction.SectionID) {
-	_ = instruction.RecordSeen(h.stateDir, window, ids)
+func (h *handler) record(in event.HookInput, window string, ids []instruction.SectionID, paths []string) {
+	_ = instruction.RecordSeenScope(h.stateDir, window, ids, paths)
 	if in.Event == event.UserPromptSubmit {
 		_ = instruction.NotePrompt(h.stateDir, window)
 	}
+}
+
+// preToolScope filters PreToolUse calls against manifest triggers and seen paths before opening SQLite.
+func (h *handler) preToolScope(in event.HookInput, req *instruction.Request) (string, []string, bool) {
+	paths, triggers, err := instruction.ScopeRequest(h.resolveManifest(in.CWD), strings.TrimSpace(in.CWD), *req)
+	if err == nil && len(paths) == 0 && len(triggers) == 0 {
+		return "", nil, false
+	}
+	window := h.scope(in, req)
+	seenPaths := instruction.SeenPaths(h.stateDir, window)
+	var unseenPaths []string
+	for _, p := range paths {
+		if !slices.Contains(seenPaths, p) {
+			unseenPaths = append(unseenPaths, p)
+		}
+	}
+	unseenTrigger := false
+	for id := range triggers {
+		if !slices.Contains(req.Exclude, id) {
+			unseenTrigger = true
+			break
+		}
+	}
+	if err == nil && len(unseenPaths) == 0 && !unseenTrigger {
+		return window, nil, false
+	}
+	if len(paths) > 0 {
+		req.Paths = unseenPaths
+	}
+	return window, unseenPaths, true
 }
 
 // Handle queries the read-only instruction index and returns matched sections with scores.
@@ -139,18 +169,24 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if !ok {
 		return allow, nil
 	}
+	window, unseenPaths, ok := h.resolveWindow(in, &req)
+	if !ok {
+		return allow, nil
+	}
 	idx, err := h.openIndex(ctx, in.CWD)
 	if idx == nil {
 		return allow, err
 	}
 	defer func() { _ = idx.Close() }()
 
-	window := h.scope(in, &req)
 	res, err := idx.Select(ctx, req)
 	if err == nil && in.Event == event.PreToolUse {
 		res.Hits = mapped(res.Hits)
 	}
 	if err != nil || len(res.Hits) == 0 {
+		if err == nil && len(unseenPaths) > 0 {
+			_ = instruction.RecordSeenScope(h.stateDir, window, nil, unseenPaths)
+		}
 		return allow, err
 	}
 	if in.Event == event.UserPromptSubmit && h.jev != nil && len(res.Hits) > 1 {
@@ -159,13 +195,27 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 			return allow, nil
 		}
 	}
+	return h.renderDecision(in, window, unseenPaths, res), nil
+}
+
+func (h *handler) resolveWindow(in event.HookInput, req *instruction.Request) (string, []string, bool) {
+	if in.Event == event.PreToolUse {
+		return h.preToolScope(in, req)
+	}
+	return h.scope(in, req), nil, true
+}
+
+func (h *handler) renderDecision(
+	in event.HookInput, window string, unseenPaths []string, res instruction.Result,
+) event.HookDecision {
+	allow := event.HookDecision{Action: event.ActionAllow, Module: ModuleName}
 	more := moreLines(res.Capped) // reserved inside the budget, so the pointer lines never push a block past it
 	block, injected := formatBlockWithScores(res.Hits, res.Budget.Bytes-len(more))
 	if block == "" || len(injected) == 0 {
-		return allow, nil
+		return allow
 	}
 	// A capped section counts as offered: the pointer line names its file, and the next call must not drain the rest.
-	h.record(in, window, append(slices.Clone(injected), res.Capped...))
+	h.record(in, window, append(slices.Clone(injected), res.Capped...), unseenPaths)
 	block = strings.TrimSuffix(block, blockClose) + more + blockClose
 	items := make([]string, len(injected))
 	for i, id := range injected {
@@ -176,7 +226,7 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		AdditionalContext: block,
 		Module:            ModuleName,
 		Items:             items,
-	}, nil
+	}
 }
 
 // mapped keeps the hits a tool call earned by a trigger or an existing path; a command's words alone admit nothing,
@@ -250,7 +300,9 @@ func (h *handler) buildRequest(in event.HookInput) (instruction.Request, bool) {
 	case event.PreToolUse, "":
 		req.Paths = extractToolPaths(in)
 		req.Command = extractToolCommand(in)
-		req.Text = strings.TrimSpace(in.TypedPrompt())
+		if len(req.Paths) == 0 && req.Command == "" {
+			return instruction.Request{}, false
+		}
 		req.For = classifyToolRequest(&req)
 	default:
 		return instruction.Request{}, false

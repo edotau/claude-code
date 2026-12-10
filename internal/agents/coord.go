@@ -35,32 +35,65 @@ const coordMsgSchema = 2
 type coordMsgArgs struct {
 	from, format, kind, to, text string
 	limit                        int
-	follow                       bool
+	follow, all, rooms, serveMCP bool
 	poll                         time.Duration
 }
 
 func runCoordMsg(ctx context.Context, args []string, streams verb.IO) int {
-	fs := flag.NewFlagSet("agents msg", flag.ContinueOnError)
+	return runCoordChat(ctx, "agents msg", false, args, streams)
+}
+
+func runChatroom(ctx context.Context, args []string, streams verb.IO) int {
+	return runCoordChat(ctx, "chatroom", true, args, streams)
+}
+
+func runCoordChat(ctx context.Context, name string, chatroom bool, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var a coordMsgArgs
+	bindCoordMsgFlags(fs, &a)
+	usage := "claude-code " + name + " [@to|#room] [text...|-] [--to T] [--text S] [--from A] [--all] [--rooms] [--follow|-f] [--mcp] [--format text|json]"
+	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(usage))
+	if code != -1 {
+		return code
+	}
+	if a.serveMCP {
+		return runChatroomMCP(ctx, streams)
+	}
+	if code := verb.CheckTextJSON(streams, name, nil, a.format); code != -1 {
+		return code
+	}
+	store := openCoordStore()
+	if a.rooms {
+		rooms, err := store.Rooms()
+		return renderCoordRooms(streams, name, rooms, err, a.format)
+	}
+	target, text, err := resolveCoordMsgInput(pos, a, streams)
+	if err != nil {
+		return verb.FailRuntime(streams, name, err)
+	}
+	if chatroom {
+		a, target = applyChatroomDefaults(a, target, text)
+	}
+	return dispatchCoordMsg(ctx, store, name, a, target, text, streams)
+}
+
+func bindCoordMsgFlags(fs *flag.FlagSet, a *coordMsgArgs) {
 	fs.StringVar(&a.from, "from", "", "sender (send) or reader (unread) agent handle")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
 	fs.StringVar(&a.kind, "type", "note", "message type (note|status|done|question|answer|...)")
 	fs.StringVar(&a.to, "to", "", "target (@agent|#room), same as the leading positional")
 	fs.StringVar(&a.text, "text", "", "message text, same as the trailing positionals; may start with a dash")
-	fs.IntVar(&a.limit, "limit", 20, "history size when only a target is given")
+	fs.IntVar(&a.limit, "limit", 20, "history size when reading a channel or --all")
 	fs.BoolVar(&a.follow, "follow", false, "stream new messages continuously until interrupted")
 	fs.BoolVar(&a.follow, "f", false, "alias for --follow")
+	fs.BoolVar(&a.all, "all", false, "read or follow all #rooms and @agent messages without advancing cursors")
+	fs.BoolVar(&a.rooms, "rooms", false, "list active #rooms and @agent participants")
+	fs.BoolVar(&a.serveMCP, "mcp", false, "serve chatroom MCP tools (chatroom_send/read/rooms) over stdio")
 	fs.DurationVar(&a.poll, "poll", 250*time.Millisecond, "poll interval when --follow is set")
-	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(
-		"claude-code agents msg [@to|#room] [text...|-] [--to T] [--text S] --from <agent> [--type T] [--follow|-f] [--format text|json]"))
-	if code != -1 {
-		return code
-	}
-	if code := verb.CheckTextJSON(streams, "agents msg", nil, a.format); code != -1 {
-		return code
-	}
-	store := openCoordStore()
+}
+
+func resolveCoordMsgInput(pos []string, a coordMsgArgs, streams verb.IO) (string, string, error) {
 	target, text := splitCoordTarget(pos)
 	if a.to != "" {
 		target = a.to
@@ -71,27 +104,48 @@ func runCoordMsg(ctx context.Context, args []string, streams verb.IO) int {
 	if text == "-" {
 		raw, err := io.ReadAll(io.LimitReader(streams.In, 1<<20))
 		if err != nil {
-			return verb.FailRuntime(streams, "agents msg", err)
+			return "", "", err
 		}
 		text = strings.TrimSpace(string(raw))
 	}
-	return dispatchCoordMsg(ctx, store, a, target, text, streams)
+	return target, text, nil
 }
 
-func dispatchCoordMsg(ctx context.Context, store *coord.Store, a coordMsgArgs, target, text string, streams verb.IO) int {
+func applyChatroomDefaults(a coordMsgArgs, target, text string) (coordMsgArgs, string) {
+	if text != "" {
+		if strings.TrimSpace(a.from) == "" {
+			a.from = defaultChatroomSender()
+		}
+		target = normalizeChatroomTarget(target)
+		if target == "" {
+			target = "#general"
+		}
+		return a, target
+	}
+	target = normalizeChatroomTarget(target)
+	if target == "" && strings.TrimSpace(a.from) == "" {
+		a.all = true
+	}
+	return a, target
+}
+
+func dispatchCoordMsg(ctx context.Context, store *coord.Store, name string, a coordMsgArgs, target, text string, streams verb.IO) int {
 	switch {
 	case text != "":
 		return sendCoordMsg(store, a, target, text, streams)
-	case a.follow && (target != "" || a.from != ""):
+	case a.follow && (a.all || target != "" || a.from != ""):
 		return followCoordMsgs(ctx, store, a, target, streams)
+	case a.all:
+		msgs, err := store.History("", a.limit)
+		return renderCoordMsgs(streams, name, msgs, err, a.format)
 	case target != "":
 		msgs, err := store.History(target, a.limit)
-		return renderCoordMsgs(streams, "agents msg", msgs, err, a.format)
+		return renderCoordMsgs(streams, name, msgs, err, a.format)
 	case a.from != "":
 		msgs, err := store.Unread(a.from)
-		return renderCoordMsgs(streams, "agents msg", msgs, err, a.format)
+		return renderCoordMsgs(streams, name, msgs, err, a.format)
 	}
-	fmt.Fprintln(streams.Err, "claude-code agents msg: need --from to read, or a target and text to send")
+	fmt.Fprintf(streams.Err, "claude-code %s: need --from to read, --all, or a target and text to send\n", name)
 	return verb.ExitUsage
 }
 
@@ -175,8 +229,12 @@ func followCoordMsgs(ctx context.Context, store *coord.Store, a coordMsgArgs, ta
 		}
 	}
 	var lastSeq int64
-	if target != "" {
-		if initMsgs, err := store.History(target, a.limit); err == nil {
+	if a.all || target != "" {
+		histTarget := target
+		if a.all {
+			histTarget = ""
+		}
+		if initMsgs, err := store.History(histTarget, a.limit); err == nil {
 			emit(initMsgs)
 			for _, m := range initMsgs {
 				lastSeq = max(lastSeq, m.Seq)
@@ -186,7 +244,7 @@ func followCoordMsgs(ctx context.Context, store *coord.Store, a coordMsgArgs, ta
 	tick := time.NewTicker(poll)
 	defer tick.Stop()
 	for {
-		batch, err := nextFollowMsgs(store, target, a.from, &lastSeq)
+		batch, err := nextFollowMsgs(store, a.all, target, a.from, &lastSeq)
 		if err != nil {
 			return verb.FailRuntime(streams, "agents msg", err)
 		}
@@ -199,11 +257,15 @@ func followCoordMsgs(ctx context.Context, store *coord.Store, a coordMsgArgs, ta
 	}
 }
 
-func nextFollowMsgs(store *coord.Store, target, from string, lastSeq *int64) ([]subagents.Message, error) {
-	if target == "" {
+func nextFollowMsgs(store *coord.Store, allChannels bool, target, from string, lastSeq *int64) ([]subagents.Message, error) {
+	if !allChannels && target == "" {
 		return store.Unread(from)
 	}
-	all, err := store.History(target, 0)
+	histTarget := target
+	if allChannels {
+		histTarget = ""
+	}
+	all, err := store.History(histTarget, 0)
 	if err != nil {
 		return nil, err
 	}

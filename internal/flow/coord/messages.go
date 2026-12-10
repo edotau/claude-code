@@ -1,6 +1,7 @@
 package coord
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,19 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/store/statefile"
 )
+
+const newSessionReplayWindow = 30 * time.Minute
+
+// RoomSummary describes one active #room or @agent channel in the coordination store.
+type RoomSummary struct {
+	Name     string    `json:"name"`
+	Kind     string    `json:"kind"`
+	Messages int       `json:"messages"`
+	LastSeq  int64     `json:"last_seq"`
+	LastAt   time.Time `json:"last_at,omitempty"`
+	LastFrom string    `json:"last_from,omitempty"`
+	LastText string    `json:"last_text,omitempty"`
+}
 
 type readCursor struct {
 	Schema    int       `json:"schema"`
@@ -54,16 +68,25 @@ func (s *Store) SendMessage(msg subagents.Message) (subagents.Message, error) {
 
 // Unread returns messages for agent (or #room) after the saved read cursor and advances the cursor.
 func (s *Store) Unread(agent string) ([]subagents.Message, error) {
-	handle, isRoom, err := parseTarget(agent)
+	return s.UnreadFor(agent, "")
+}
+
+// UnreadFor returns unread messages for recipient using a per-session cursor when sessionID is non-empty.
+func (s *Store) UnreadFor(recipient, sessionID string) ([]subagents.Message, error) {
+	handle, isRoom, err := parseTarget(recipient)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := os.Stat(s.path(messagesFile)); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	cursorKey, sid := handle, sanitizeToken(sessionID)
+	if sid != "" {
+		cursorKey = sanitizeToken(handle + "-" + sid)
+	}
 	var unread []subagents.Message
 	err = s.withLock(func() error {
-		cur, err := s.loadCursor(handle)
+		cur, err := s.loadCursor(cursorKey)
 		if err != nil {
 			return err
 		}
@@ -71,24 +94,9 @@ func (s *Store) Unread(agent string) ([]subagents.Message, error) {
 		if err != nil {
 			return err
 		}
-		maxSeq := cur.Seq
-		for _, msg := range records {
-			if msg.Seq <= cur.Seq {
-				continue
-			}
-			if msg.Seq > maxSeq {
-				maxSeq = msg.Seq
-			}
-			if matchesRecipient(msg, handle, isRoom, cur.Rooms) {
-				unread = append(unread, msg)
-			}
-		}
-		if maxSeq > cur.Seq {
-			cur.Seq = maxSeq
-			cur.UpdatedAt = time.Now().UTC()
-			if err := s.saveCursor(handle, cur); err != nil {
-				return err
-			}
+		unread, cur = collectUnread(records, cur, handle, isRoom, sid != "")
+		if cur.Seq > 0 && !cur.UpdatedAt.IsZero() {
+			return s.saveCursor(cursorKey, cur)
 		}
 		return nil
 	})
@@ -96,6 +104,103 @@ func (s *Store) Unread(agent string) ([]subagents.Message, error) {
 		return nil, err
 	}
 	return unread, nil
+}
+
+func collectUnread(
+	records []subagents.Message, cur readCursor, handle string, isRoom, perSession bool,
+) ([]subagents.Message, readCursor) {
+	var cutoff time.Time
+	if perSession && cur.Seq == 0 && cur.UpdatedAt.IsZero() {
+		cutoff = time.Now().UTC().Add(-newSessionReplayWindow)
+	}
+	maxSeq := cur.Seq
+	var unread []subagents.Message
+	for _, msg := range records {
+		if msg.Seq <= cur.Seq {
+			continue
+		}
+		maxSeq = max(maxSeq, msg.Seq)
+		if !cutoff.IsZero() && !msg.At.IsZero() && msg.At.Before(cutoff) {
+			continue
+		}
+		if matchesRecipient(msg, handle, isRoom, cur.Rooms) {
+			unread = append(unread, msg)
+		}
+	}
+	if maxSeq > cur.Seq {
+		cur.Seq, cur.UpdatedAt = maxSeq, time.Now().UTC()
+	} else {
+		cur.UpdatedAt = time.Time{} // signal no write needed
+	}
+	return unread, cur
+}
+
+// Rooms lists active #rooms (always including #general) and @agent channels sorted by recency.
+func (s *Store) Rooms() ([]RoomSummary, error) {
+	records, err := s.readMessages()
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]*RoomSummary{"#general": {Name: "#general", Kind: "room"}}
+	for _, msg := range records {
+		recordRoomMessage(byName, msg)
+	}
+	out := make([]RoomSummary, 0, len(byName))
+	for _, r := range byName {
+		out = append(out, *r)
+	}
+	slices.SortFunc(out, func(a, b RoomSummary) int {
+		if a.Name == "#general" {
+			return -1
+		}
+		if b.Name == "#general" {
+			return 1
+		}
+		if c := cmp.Compare(b.LastSeq, a.LastSeq); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
+	return out, nil
+}
+
+func recordRoomMessage(byName map[string]*RoomSummary, msg subagents.Message) {
+	to := strings.TrimSpace(msg.To)
+	preview := previewText(msg.Text, 120)
+	touch := func(name, kind string) {
+		r, ok := byName[name]
+		if !ok {
+			r = &RoomSummary{Name: name, Kind: kind}
+			byName[name] = r
+		}
+		r.Messages++
+		if msg.Seq >= r.LastSeq {
+			r.LastSeq, r.LastAt, r.LastFrom, r.LastText = msg.Seq, msg.At, msg.From, preview
+		}
+	}
+	if to == "" {
+		touch("#general", "room")
+	} else if strings.HasPrefix(to, "#") {
+		if name := sanitizeToken(strings.TrimLeft(to, "#")); name != "" {
+			touch("#"+name, "room")
+		}
+	} else if name := sanitizeToken(strings.TrimLeft(to, "@")); name != "" {
+		touch("@"+name, "agent")
+	}
+	if from := sanitizeToken(strings.TrimLeft(msg.From, "@")); from != "" {
+		if _, exists := byName["@"+from]; !exists {
+			byName["@"+from] = &RoomSummary{Name: "@" + from, Kind: "agent"}
+		}
+	}
+}
+
+func previewText(s string, maxRunes int) string {
+	flat := strings.Join(strings.Fields(s), " ")
+	runes := []rune(flat)
+	if len(runes) <= maxRunes {
+		return flat
+	}
+	return string(runes[:maxRunes-1]) + "…"
 }
 
 // ReadUnread is an alias for Unread.

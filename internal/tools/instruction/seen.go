@@ -29,6 +29,7 @@ type seenFile struct {
 	Sections []SectionID `json:"sections"`          // offered by a hook
 	Loaded   []SectionID `json:"loaded,omitempty"`  // in files the host loaded itself
 	Prompts  int         `json:"prompts,omitempty"` // prompts of this window that were given a recall block
+	Paths    []string    `json:"paths,omitempty"`   // repo-relative paths already settled by PreToolUse
 }
 
 // SeenPath is the session's seen file under the state directory, or "" when either is unknown.
@@ -68,10 +69,25 @@ func merged(have, added []SectionID) []SectionID {
 	return have[max(len(have)-seenMax, 0):]
 }
 
+// mergedStrings appends new non-empty paths and keeps the newest seenMax.
+func mergedStrings(have, added []string) []string {
+	for _, s := range added {
+		if s != "" && !slices.Contains(have, s) {
+			have = append(have, s)
+		}
+	}
+	return have[max(len(have)-seenMax, 0):]
+}
+
 // LoadSeen returns what the window already has: sections a hook offered and sections of files the host loaded.
 func LoadSeen(stateDir, window string) []SectionID {
 	file := readSeen(stateDir, window)
 	return append(slices.Clone(file.Sections), file.Loaded...)
+}
+
+// SeenPaths returns repo-relative paths already settled by PreToolUse in this window.
+func SeenPaths(stateDir, window string) []string {
+	return slices.Clone(readSeen(stateDir, window).Paths)
 }
 
 // LoadedIn returns only the sections of files the host loaded: a subagent of the session was given those files too.
@@ -81,11 +97,17 @@ func LoadedIn(stateDir, window string) []SectionID {
 
 // RecordSeen adds ids a hook offered to the window's file; a window with no key records nothing.
 func RecordSeen(stateDir, window string, added []SectionID) error {
-	if SeenPath(stateDir, window) == "" || len(added) == 0 {
+	return RecordSeenScope(stateDir, window, added, nil)
+}
+
+// RecordSeenScope records offered/capped sections and settled PreToolUse paths in one atomic write.
+func RecordSeenScope(stateDir, window string, sections []SectionID, paths []string) error {
+	if SeenPath(stateDir, window) == "" || (len(sections) == 0 && len(paths) == 0) {
 		return nil
 	}
 	file := readSeen(stateDir, window)
-	file.Sections = merged(file.Sections, added)
+	file.Sections = merged(file.Sections, sections)
+	file.Paths = mergedStrings(file.Paths, paths)
 	return writeSeen(stateDir, window, file)
 }
 
