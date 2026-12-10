@@ -69,15 +69,27 @@ func (d *discovery) store(c reach.Check) {
 	d.fail(err)
 }
 
-// Discover calls every cell of the input (newest two versions per model line) and hands each complete Check to put.
-func Discover(ctx context.Context, in reach.MatrixInput, call Caller, put func(reach.Check) error) error {
-	in.Models = KeepNewest(in.Models, newestPerLine)
+// Options shapes one run: AllVersions keeps every model id of the input, otherwise the newest two per line; Skip,
+// when set, names the cells whose stored row stays as it is.
+type Options struct {
+	AllVersions bool
+	Skip        func(reach.Cell) bool
+}
+
+// Discover calls the cells of the input and hands each complete Check to put; Options picks versions and skips.
+func Discover(ctx context.Context, in reach.MatrixInput, call Caller, opt Options, put func(reach.Check) error) error {
+	if !opt.AllVersions {
+		in.Models = KeepNewest(in.Models, newestPerLine)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	run := &discovery{cancel: cancel, put: put}
 	sems := map[string]chan struct{}{}
 	var wg sync.WaitGroup
 	for _, cell := range in.Cells() {
+		if opt.Skip != nil && opt.Skip(cell) {
+			continue
+		}
 		if sems[cell.Host] == nil {
 			sems[cell.Host] = make(chan struct{}, hostCalls)
 		}
