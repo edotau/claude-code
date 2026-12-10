@@ -7,7 +7,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
@@ -20,8 +22,8 @@ const ProxyProvider = "claude-code"
 // (OPENCODE_API_KEY would switch on opencode's own hosted provider with the harness token).
 const DispatchTokenEnv = "CLAUDE_CODE_DISPATCH_TOKEN"
 
-// defaultClaudeModel is the main model an own-login Claude launch gets when no --model is given.
-const defaultClaudeModel = "opus"
+// DefaultClaudeModel is the main model an own-login Claude launch gets when no --model is given.
+const DefaultClaudeModel = "opus"
 
 type envVar struct{ name, value string }
 
@@ -39,7 +41,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 		unset := append(slices.Clone(routeEnv[t.Agent]), servingEnv[t.Agent]...)
 		w := wiring{flags: ownLoginFlags(t.Agent, t.Model, t.Effort), unset: unset}
 		if t.Agent == route.AgentClaude && t.Model == "" && envLookup(parent, "ANTHROPIC_MODEL") == "" {
-			w.vars = []envVar{{"ANTHROPIC_MODEL", defaultClaudeModel}} // a caller's own ANTHROPIC_MODEL is kept
+			w.vars = []envVar{{"ANTHROPIC_MODEL", DefaultClaudeModel}} // a caller's own ANTHROPIC_MODEL is kept
 		}
 		switch t.Agent {
 		case route.AgentCopilot:
@@ -299,11 +301,8 @@ func dropPassedFlags(flags, args []string, names ...string) []string {
 // claudeWiring chooses auth transport from the row mechanism (proxy, sign-in, x-api-key, or bearer), never provider ID.
 func claudeWiring(r route.Resolved, a Access) wiring {
 	base := strings.TrimRight(a.BaseURL, "/")
-	model := string(r.Model)
-	if !r.ViaProxy {
-		model = r.DisplayModel()
-	}
-	w := wiring{flags: []string{"--model", model}, unset: []string{"ANTHROPIC_MODEL"}}
+	// The full served id on every route, so Claude's status line, /model and transcript show the provider prefix.
+	w := wiring{flags: []string{"--model", r.DisplayModel()}, unset: []string{"ANTHROPIC_MODEL"}}
 	if effort := claudeEffort(r.Effort); effort != "" {
 		w.flags = append(w.flags, "--effort", effort)
 	}
@@ -338,19 +337,46 @@ func applyBindingWiring(w wiring, r route.Resolved) wiring {
 	if b.IsZero() {
 		return w
 	}
-	servedPrefix := ""
-	if !r.ViaProxy {
-		servedPrefix = r.NamingInfo().Prefix()
-	}
+	// Proxied or not, Claude gets full served ids (the proxy accepts them), so /model aliases show the prefix too.
+	servedPrefix := r.NamingInfo().Prefix()
 	for _, k := range slices.Sorted(maps.Keys(b.EnvSet)) {
 		val := strings.ReplaceAll(b.EnvSet[k], "{served_prefix}", servedPrefix)
 		val = strings.ReplaceAll(val, "{model}", string(r.Model))
+		val = expandAliases(val)
 		w.vars = append(w.vars, envVar{k, val})
 	}
 	w.unset = append(w.unset, b.EnvUnset...)
 	w.flags = append(w.flags, b.CLIFlags...)
 	return w
 }
+
+// expandAliases replaces {alias:<name>} with the catalog's current id for that alias (models/defaults.json), so a
+// binding names "the newest sonnet" instead of a version that goes stale; an unknown alias is left as written.
+func expandAliases(val string) string {
+	for strings.Contains(val, "{alias:") {
+		i := strings.Index(val, "{alias:")
+		j := strings.Index(val[i:], "}")
+		if j < 0 {
+			return val
+		}
+		name := val[i+len("{alias:") : i+j]
+		id, ok := catalogAliases()[name]
+		if !ok {
+			return val
+		}
+		val = val[:i] + id + val[i+j+1:]
+	}
+	return val
+}
+
+// catalogAliases reads the embedded model catalog's alias table once.
+var catalogAliases = sync.OnceValue(func() map[string]string {
+	var doc struct {
+		Aliases map[string]string `json:"aliases"`
+	}
+	_ = json.Unmarshal(assets.ModelDefaults(), &doc)
+	return doc.Aliases
+})
 
 // AgentEndpoint is the base a vendor CLI or runner dials; the proxy serves OpenAI-shaped wires under /v1.
 func AgentEndpoint(r route.Resolved, a Access) string {

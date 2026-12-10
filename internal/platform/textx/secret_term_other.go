@@ -2,7 +2,7 @@
 
 package textx
 
-// isTerminal has no stdlib terminal query here, so secrets are always printed redacted.
-func isTerminal(uintptr) bool {
+// IsTerminal has no stdlib terminal query here: no descriptor counts as a terminal, so secrets print redacted.
+func IsTerminal(uintptr) bool {
 	return false
 }

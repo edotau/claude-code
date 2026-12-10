@@ -503,8 +503,8 @@ func singleFamilyOf(agent route.AgentID, runner route.Runner) string {
 	}
 }
 
-// acquireGitHubToken opens the vault only for the token lookup/mint, releasing the lock before network I/O.
-func acquireGitHubToken(
+// acquireToken opens the vault only for any provider's token lookup/mint, releasing the lock before network I/O.
+func acquireToken(
 	ctx context.Context, vaultPath string, spec registry.ProviderSpec, prof registry.ProfileSpec,
 ) (auth.Token, error) {
 	var store *vault.Store
@@ -521,7 +521,7 @@ func fetchGitHubServed(
 ) ([]reach.ServedModel, error) {
 	ctx, cancel := context.WithTimeout(ctx, githubListTimeout)
 	defer cancel()
-	tok, err := acquireGitHubToken(ctx, vaultPath, spec, prof)
+	tok, err := acquireToken(ctx, vaultPath, spec, prof)
 	if err != nil {
 		return nil, err
 	}
@@ -670,4 +670,81 @@ func normalizeMagnitudeModel(raw string) (route.ModelID, string) {
 	part = strings.TrimSuffix(part, ".gguf")
 	part = strings.NewReplacer(":", "-", ".", "-", " ", "-").Replace(part)
 	return route.ModelID(part), ""
+}
+
+// refreshAnthropicServed pairs each enabled Anthropic login with the models it serves, so a claude-* catalog row is
+// matched to logins instead of assumed. An API-key login lists /v1/models; a sign-in login cannot (401) and takes the
+// listing of an API-key login on the same host, written under its own login so the pairing is explicit.
+func refreshAnthropicServed(
+	ctx context.Context, vaultPath string, reg *registry.Registry, filter inventoryFilter,
+	provStateDir string, now time.Time,
+) {
+	spec, ok := reg.Provider(route.ProviderAnthropic)
+	if !ok || spec.Disabled || !filter.reaches(spec.ID) {
+		return
+	}
+	cache := inventory.NewServedCache(filepath.Join(provStateDir, "served-cache.json"), 0)
+	ctx, cancel := context.WithTimeout(ctx, githubListTimeout)
+	defer cancel()
+	byHost := map[string][]reach.ServedModel{}
+	var signIn []registry.ProfileSpec
+	for _, prof := range reg.Accounts(spec.ID) {
+		if prof.Disabled {
+			continue
+		}
+		if route.AuthModeOAuth.MatchesKind(spec.EffectiveAuth(prof).Kind) {
+			signIn = append(signIn, prof)
+			continue
+		}
+		base := spec.EffectiveEndpoint(prof).BaseURL
+		if listed, ok := anthropicListing(ctx, vaultPath, cache, spec, prof, base, now); ok {
+			byHost[base] = listed
+		}
+	}
+	for _, prof := range signIn {
+		base := spec.EffectiveEndpoint(prof).BaseURL
+		if listed, ok := byHost[base]; ok {
+			_ = cache.PutHost(string(prof.Login()), base, listed, now)
+		}
+	}
+}
+
+// anthropicListing returns one API-key login's fresh listing from the cache, or lists it now; a failure cools it down.
+func anthropicListing(
+	ctx context.Context, vaultPath string, cache *inventory.ServedCache, spec registry.ProviderSpec,
+	prof registry.ProfileSpec, base string, now time.Time,
+) ([]reach.ServedModel, bool) {
+	login := string(prof.Login())
+	entry, found := cache.Entry(login)
+	if found && entry.Fresh(now) && len(entry.Models) > 0 && spelled(entry.Models) {
+		return entry.Models, true
+	}
+	if entry.CoolingDown(now) || ctx.Err() != nil {
+		return nil, false
+	}
+	listed, err := fetchAnthropicServed(ctx, vaultPath, spec, prof, base)
+	if err != nil {
+		failed, _ := cache.PutFailure(login, base, now)
+		slog.Info("gateway: anthropic model listing failed, cooling down", "login", login, "error", err,
+			"failures", failed.Failures, "retry_at", failed.RetryAt)
+		return nil, false
+	}
+	_ = cache.PutHost(login, base, listed, now)
+	return listed, true
+}
+
+func fetchAnthropicServed(
+	ctx context.Context, vaultPath string, spec registry.ProviderSpec, prof registry.ProfileSpec, base string,
+) ([]reach.ServedModel, error) {
+	tok, err := acquireToken(ctx, vaultPath, spec, prof)
+	if err != nil {
+		return nil, err
+	}
+	if tok.Value == "" {
+		return nil, errors.New("no credential to list models with")
+	}
+	return inventory.FetchAnthropicModels(ctx, nil, base, inventory.AnthropicAuth{
+		Header: cmp.Or(tok.HeaderName, "x-api-key"), Prefix: tok.Prefix, Token: tok.Value,
+		Extra: spec.EffectiveEndpoint(prof).HeadersAdd,
+	})
 }

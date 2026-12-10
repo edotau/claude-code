@@ -1,6 +1,10 @@
 package route
 
-import "strings"
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
 
 // Resolved is an execution target with no ambient defaults and no credential bytes.
 type Resolved struct {
@@ -105,6 +109,25 @@ func (r Resolved) Valid() bool {
 // ID derives identity from the route coordinates; wire, runner and effort are not RouteID components.
 func (r Resolved) ID() RouteID {
 	return r.Provider.Login(r.Profile).Route(r.Agent, r.Model)
+}
+
+// Validate reports the identity fields a resolved model must carry together: provider, profile, login, the plain and
+// served ids, and the endpoint base URL it is sent to; a launch refuses a route missing any of them up front.
+func (r Resolved) Validate() error {
+	var missing []string
+	for name, empty := range map[string]bool{
+		"provider": r.Provider == "", "profile": r.Profile == "", "login": r.Login == "", "model": r.Model == "",
+		"served": r.DisplayModel() == "", "endpoint": r.EndpointSpec == nil || r.EndpointSpec.BaseURL == "",
+	} {
+		if empty {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	slices.Sort(missing)
+	return fmt.Errorf("route %s·%s/%s is missing %s", r.Provider, r.Profile, r.Model, strings.Join(missing, ", "))
 }
 
 // DisplayModel returns the full provider-served model id for logs and UI (e.g. databricks-claude-opus-5-5).

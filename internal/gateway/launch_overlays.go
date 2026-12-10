@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
@@ -67,7 +68,7 @@ func lookupEnvValue(env []string, key string) string {
 }
 
 func loadCopilotFlagOverlay(passthrough []string, denyOnly bool) []string {
-	claudeRaw, err := os.ReadFile(filepath.Join(paths.ConfigDir(), "settings.json"))
+	claudeRaw, err := assets.LayeredSettings(paths.ConfigDir())
 	if err != nil {
 		return nil
 	}
@@ -82,7 +83,7 @@ func loadCopilotFlagOverlay(passthrough []string, denyOnly bool) []string {
 }
 
 func loadCodexFlagOverlay(scanGate string, passthrough []string) []string {
-	claudeRaw, err := os.ReadFile(filepath.Join(paths.ConfigDir(), "settings.json"))
+	claudeRaw, err := assets.LayeredSettings(paths.ConfigDir())
 	if err != nil {
 		return nil
 	}
@@ -96,7 +97,7 @@ func loadCodexFlagOverlay(scanGate string, passthrough []string) []string {
 }
 
 func loadOpencodeOverlay() (string, bool) {
-	claudeRaw, err := os.ReadFile(filepath.Join(paths.ConfigDir(), "settings.json"))
+	claudeRaw, err := assets.LayeredSettings(paths.ConfigDir())
 	if err != nil {
 		return "", false
 	}

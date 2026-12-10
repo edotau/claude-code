@@ -13,16 +13,25 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "family": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "tier": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "fast",
+              "standard",
+              "deep",
+              "frontier"
+            ]
           },
           "wire": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "context_window": {
             "type": "integer"
@@ -34,7 +43,8 @@
             "type": "boolean"
           },
           "thinking": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "schema_drop": {
             "type": [
@@ -43,10 +53,12 @@
             ],
             "items": {
               "type": "string"
-            }
+            },
+            "minItems": 1
           },
           "min_effort": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "no_store": {
             "type": "boolean"
@@ -61,7 +73,8 @@
             ],
             "items": {
               "type": "string"
-            }
+            },
+            "minItems": 1
           }
         },
         "required": [

@@ -1,10 +1,9 @@
 package gateway
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -18,7 +17,7 @@ func appendCodexOverlayFlags(target *launch.Target) {
 }
 
 func loadCodexOverlayFlags(passthrough []string) []string {
-	raw, err := os.ReadFile(filepath.Join(paths.ConfigDir(), "settings.json"))
+	raw, err := assets.LayeredSettings(paths.ConfigDir())
 	if err != nil {
 		return nil
 	}

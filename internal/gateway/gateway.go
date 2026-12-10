@@ -281,6 +281,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	sm, _ := slots.NewManager(provStateDir, slots.DefaultPerLoginCap)
 	filter := inventoryFilterFor(agent, rf)
 	refreshGitHubServed(ctx, rf.VaultPath, reg, filter, provStateDir, now)
+	refreshAnthropicServed(ctx, rf.VaultPath, reg, filter, provStateDir, now)
 	if training == "" {
 		refreshMagnitudeServed(ctx, reg, filter, provStateDir, now)
 	}
@@ -1042,6 +1043,7 @@ func execGatewayProxy(ctx context.Context, proxy ProxyController, a proxyAction,
 	var err error
 	switch {
 	case a.serve:
+		applyCAEnv()
 		err = proxy.Serve(ctx, strings.TrimSpace(addr))
 	case a.start:
 		out, err = proxy.Start(ctx)

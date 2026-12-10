@@ -368,6 +368,9 @@ func (s *Server) serveCall(w http.ResponseWriter, r *http.Request, shape callSha
 	}
 	call, in := s.callOf(r, shape, claims, body)
 	plan, err := s.cfg.Planner.Plan(r.Context(), in)
+	if err != nil && s.writeUnserved(r.Context(), w, shape, in, err) {
+		return
+	}
 	if err != nil {
 		if pacer, ok := s.cfg.Walker.(retryPacer); ok {
 			ladder.SetRetryAfter(w, pacer.RetryAfter(ladder.HeldRoutes(plan), nil))

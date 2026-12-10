@@ -25,5 +25,5 @@ func PrintSecrets(w io.Writer, label, value string) error {
 // interactive asks the kernel for terminal attributes: /dev/null and other character devices are not terminals.
 func interactive(w io.Writer) bool {
 	f, ok := w.(*os.File)
-	return ok && f != nil && isTerminal(f.Fd())
+	return ok && f != nil && IsTerminal(f.Fd())
 }

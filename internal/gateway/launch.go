@@ -275,7 +275,10 @@ type launchFlags struct {
 	desktop   bool
 	nativeBin string
 	usePin    bool
-	rest      []string
+	ownLogin  bool // no selector: the agent's own provider; the model and effort defaults stay the CLI's
+	// modelProvider is the provider a prefixed --model names; an explicit selector that disagrees wins, with a note
+	modelProvider route.ProviderID
+	rest          []string
 }
 
 // parseLaunchArgs reads launcher flags up to "--" or the first argument it does not own, which starts the passthrough.
@@ -399,7 +402,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	applyLaunchOverlays(&target, lf.rest)
 	appendCodexOverlayFlags(&target)
 	lf = directForVault(lf, streams.Err)
-	if lf.provider != "" || lf.profile != "" || lf.auth != "" || lf.account != "" || (lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath)) {
+	if lf, routed := launchSelects(ctx, agent, lf); routed {
 		r, err := resolveLaunchRoute(ctx, agent, lf)
 		if err != nil {
 			return verb.FailRuntime(streams, name, err)
@@ -416,6 +419,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 		target.Bin = bin
 	}
 	if lf.dryRun {
+		_ = claudeLaunchSetup(&target, true)
 		return printLaunchDryRun(ctx, streams, target, lookErr, lf.vaultPath)
 	}
 	if lookErr != nil {
@@ -431,8 +435,8 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if target.CapEnv, err = capabilityEnv(ctx, agent, route.RunnerCLI, lf.vaultPath); err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
-	if agent == route.AgentClaude {
-		offerMods() // every Claude launch passes here: the shim and the anthropic, claude and databricks verbs
+	if err := claudeLaunchSetup(&target, false); err != nil {
+		return verb.FailRuntime(streams, name, err)
 	}
 	plan, err := launch.Build(target, access, os.Environ())
 	if err != nil {
@@ -441,10 +445,145 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	return verb.FailRuntime(streams, name, syscall.Exec(plan.Bin, plan.Argv, plan.Env))
 }
 
+// claudeLaunchSetup prepares every Claude launch (the shim and the anthropic, claude and databricks verbs): offers
+// mods, drops "model" from the user file, freezes settings and records the session's route. A dry run writes nothing.
+func claudeLaunchSetup(t *launch.Target, dryRun bool) error {
+	if t.Agent != route.AgentClaude {
+		return nil
+	}
+	if !dryRun {
+		offerMods()
+		if err := dropUserModel(paths.ConfigDir()); err != nil {
+			fmt.Fprintf(os.Stderr, "claude-code claude: settings.json model not removed: %v\n", err)
+		}
+	}
+	var err error
+	if t.SettingsSnapshot, t.Args, err = settingsSnapshot(t.Args, dryRun); err != nil || dryRun {
+		return err
+	}
+	var id string
+	if id, t.Args = launchSessionID(t.Args); id != "" && t.Routed() {
+		if err := recordSessionRoute(id, t.Route); err != nil {
+			fmt.Fprintf(os.Stderr, "claude-code claude: session route not recorded: %v\n", err)
+		}
+	}
+	return nil
+}
+
+// launchSelects reports whether the launch runs on a resolved route: a selector flag or the agent's pin; with neither,
+// Claude's own login becomes the Anthropic sign-in route (typed, proxied, --direct opts out), as the anthropic verb
+// does, while other agents keep their own login.
+func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (launchFlags, bool) {
+	resumed := false
+	if agent == route.AgentClaude {
+		var rec route.Overlay
+		if lf, rec, resumed = resumeRoute(lf); rec.Provider != "" {
+			lf.ownLogin = rec.Provider == nativeProviderFor(agent) // own-login defaults, such as the model's effort
+			return lf, true                                        // a recorded session returns to its provider and profile
+		}
+	}
+	lf.modelProvider = prefixProvider(ctx, lf.vaultPath, lf.model)
+	if resumed && lf.modelProvider != "" && lf.modelProvider != nativeProviderFor(agent) && !selects(lf) {
+		lf = confirmResumeRoute(ctx, lf, nativeProviderFor(agent), os.Stdin, os.Stderr, stdinTTY())
+	}
+	if selects(lf) {
+		return lf, true
+	}
+	if lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath) {
+		return lf, true
+	}
+	if agent != route.AgentClaude {
+		return lf, false
+	}
+	if p := lf.modelProvider; p != "" {
+		lf.provider = p // a prefixed id names its provider: databricks-claude-… runs on Databricks
+		return lf, true
+	}
+	lf.provider, lf.ownLogin = nativeProviderFor(agent), true
+	lf.model = cmp.Or(lf.model, launch.DefaultClaudeModel)
+	return lf, true
+}
+
+// finishLaunchRoute checks the resolved route up front and applies the launch's own defaults: a route missing an
+// identity field is refused, a prefixed --model that names another provider gets a note, and an own-login launch
+// keeps the model's default effort unless the caller asks.
+func finishLaunchRoute(r route.Resolved, lf launchFlags) (route.Resolved, error) {
+	if err := r.Validate(); err != nil {
+		return route.Resolved{}, err
+	}
+	if lf.modelProvider != "" && lf.modelProvider != r.Provider {
+		fmt.Fprintf(os.Stderr, "note: %s names %s; running %s on %s·%s\n", lf.model, lf.modelProvider, r.DisplayModel(), r.Provider, r.Profile)
+	}
+	if lf.ownLogin && r.Provider != nativeProviderFor(r.Agent) {
+		fmt.Fprintf(os.Stderr, "note: %s is not served on %s; running it on %s·%s\n", lf.model, nativeProviderFor(r.Agent), r.Provider, r.Profile)
+	}
+	if lf.ownLogin && lf.effort == "" {
+		r.Effort = "" // as before routing: the model's own default effort unless the caller asks
+	}
+	return r, nil
+}
+
+// servedElsewhere names the logins that do serve a model the requested scope does not, so the refusal says where to go.
+func servedElsewhere(ctx context.Context, agent route.AgentID, rf ResolveFlags, planErr error) string {
+	if !errors.Is(planErr, models.ErrUnserved) {
+		return ""
+	}
+	wider, err := PlanOrWiden(ctx, agent, rf)
+	if err != nil {
+		return ""
+	}
+	var logins []string
+	for _, h := range wider.Hops {
+		if l := string(h.Route.Login); !slices.Contains(logins, l) {
+			logins = append(logins, l)
+		}
+	}
+	if len(logins) == 0 {
+		return ""
+	}
+	return "; served on " + strings.Join(logins, ", ")
+}
+
+// resumeRoute fills a resumed Claude launch from the session's record (provider, profile, direct) and its transcript's
+// last model; a caller's own selector or --model wins. rec is zero for a session with no record.
+func resumeRoute(lf launchFlags) (launchFlags, route.Overlay, bool) {
+	id, model := resumeSession(lf.rest)
+	if id == "" {
+		return lf, route.Overlay{}, false
+	}
+	lf.model = cmp.Or(lf.model, model)
+	rec, ok := loadSessionRoute(id)
+	if !ok || selects(lf) {
+		return lf, route.Overlay{}, lf.model != ""
+	}
+	lf.provider, lf.profile, lf.direct = rec.Provider, rec.Profile, lf.direct || rec.Direct
+	lf.model = cmp.Or(lf.model, string(rec.Model))
+	return lf, rec, true
+}
+
+// selects reports a caller's own route selector; a resume prompt never overrides one.
+func selects(lf launchFlags) bool {
+	return lf.provider != "" || lf.profile != "" || lf.auth != "" || lf.account != ""
+}
+
+// launchResolveFlags maps the launcher's flags onto the resolver's; a direct launch runs the CLI runner.
+func launchResolveFlags(agent route.AgentID, lf launchFlags) ResolveFlags {
+	rf := ResolveFlags{
+		Provider: string(lf.provider), Profile: string(lf.profile), Account: lf.account, Auth: lf.auth,
+		OAuth: lf.oauth, APIKey: lf.apiKey, Model: lf.model, Effort: string(lf.effort),
+		VaultPath: lf.vaultPath, Direct: lf.direct,
+	}
+	if lf.direct && agent != route.AgentOpencode {
+		rf.Runner = string(route.RunnerCLI)
+	}
+	return rf
+}
+
 // resolveLaunchRoute names the profile's provider, then takes the primary hop of the same plan `gateway resolve` shows.
 func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags) (route.Resolved, error) {
 	// Only a pin-driven launch may leave the pin; a caller's own --provider or --profile keeps the strict plan.
-	pinDriven := lf.usePin && lf.provider == "" && lf.profile == "" && lf.model != ""
+	// An own-login default may leave too: a model Anthropic does not serve resolves where it is served, with a note.
+	pinDriven := (lf.usePin && lf.provider == "" && lf.profile == "" || lf.ownLogin) && lf.model != ""
 	if lf.profile != "" {
 		reg, err := launchRegistry(ctx, lf.vaultPath)
 		if err != nil {
@@ -454,14 +593,7 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 			return route.Resolved{}, err
 		}
 	}
-	rf := ResolveFlags{
-		Provider: string(lf.provider), Profile: string(lf.profile), Account: lf.account, Auth: lf.auth,
-		OAuth: lf.oauth, APIKey: lf.apiKey, Model: lf.model, Effort: string(lf.effort),
-		VaultPath: lf.vaultPath, Direct: lf.direct,
-	}
-	if lf.direct && agent != route.AgentOpencode {
-		rf.Runner = string(route.RunnerCLI)
-	}
+	rf := launchResolveFlags(agent, lf)
 	in, err := LoadPickInput(ctx, string(agent), rf)
 	if err != nil {
 		return route.Resolved{}, err
@@ -481,14 +613,14 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 	}
 	hop, ok := plan.Primary()
 	if planErr != nil || !ok {
-		return route.Resolved{}, fmt.Errorf("no route for %s on %s·%s: %s",
-			agent, lf.provider, lf.profile, cmp.Or(plan.Reason, errText(planErr), "no hop"))
+		return route.Resolved{}, fmt.Errorf("no route for %s on %s·%s: %s%s",
+			agent, lf.provider, lf.profile, cmp.Or(plan.Reason, errText(planErr), "no hop"), servedElsewhere(ctx, agent, rf, planErr))
 	}
 	if widened && hop.Route.Provider == nativeProviderFor(agent) {
 		// The agent's own provider serves it: run on the CLI's own login, as the native binary does, not on a vault key.
 		return route.Resolved{}, nil
 	}
-	return hop.Route, nil
+	return finishLaunchRoute(hop.Route, lf)
 }
 
 func errText(err error) string {

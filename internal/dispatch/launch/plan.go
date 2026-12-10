@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -35,6 +36,7 @@ type Target struct {
 	CodexFlags          []string           // session -c/-a/-s flags from settings.json and SCAN_GATE policy propagation
 	OpencodePermissions string             // serialized JSON array merged into OPENCODE_CONFIG_CONTENT permissions
 	OpencodeAuto        bool               // stamps OPENCODE_AUTO_APPROVE=1 when --auto or bypassPermissions is active
+	SettingsSnapshot    string             // claude: frozen settings file passed as --settings and named by assets.SettingsEnv
 }
 
 // Routed reports whether the launch runs on a resolved provider route rather than the vendor's own login.
@@ -103,6 +105,10 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 	for _, kv := range t.CapEnv {
 		name, value, _ := strings.Cut(kv, "=")
 		w.vars = append(w.vars, envVar{name, value})
+	}
+	if t.SettingsSnapshot != "" {
+		w.flags = append(w.flags, "--settings", t.SettingsSnapshot)
+		w.vars = append(w.vars, envVar{assets.SettingsEnv, t.SettingsSnapshot}) // replaces a parent session's snapshot
 	}
 	if t.ScanGate != "" {
 		w.vars = append(w.vars, envVar{event.ScanGateEnv, string(t.ScanGate)})

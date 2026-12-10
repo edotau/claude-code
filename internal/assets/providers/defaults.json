@@ -67,7 +67,6 @@
         "ultra": {
           "id": "ultra",
           "provider": "anthropic",
-          "account": "edotau",
           "pools": ["auto", "native", "claude"],
           "endpoint": {
             "host": "",
@@ -212,7 +211,6 @@
         "chatgpt": {
           "id": "chatgpt",
           "provider": "openai",
-          "account": "edotau",
           "pools": ["auto", "native"],
           "endpoint": {
             "host": "",
@@ -364,7 +362,6 @@
         "agy": {
           "id": "agy",
           "provider": "google",
-          "account": "edotau",
           "pools": ["auto", "native"],
           "endpoint": {
             "host": "",
@@ -504,9 +501,9 @@
           "via_proxy": true,
           "env_set": {
             "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
-            "ANTHROPIC_DEFAULT_HAIKU_MODEL": "{served_prefix}claude-haiku-5-5",
-            "ANTHROPIC_DEFAULT_SONNET_MODEL": "{served_prefix}claude-sonnet-5-5",
-            "ANTHROPIC_DEFAULT_OPUS_MODEL": "{served_prefix}claude-opus-5-5"
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL": "{served_prefix}{alias:haiku}",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "{served_prefix}{alias:sonnet}",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL": "{served_prefix}{alias:opus}"
           },
           "env_unset": [],
           "cli_flags": [],

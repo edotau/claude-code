@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
@@ -151,10 +152,14 @@ func ownLoginOpencodeFlags(agent route.AgentID, lf launchFlags) error {
 		"or pick the model with /models in the TUI")
 }
 
-// loadHarnessEnv merges non-Claude settings.json env defaults with vault env entries (vault wins).
+// loadHarnessEnv merges the state/certs CA variables, non-Claude settings.json env defaults and vault env entries
+// (later wins); the caller's own environment still overrides every one of them.
 func loadHarnessEnv(ctx context.Context, vaultPath string) []string {
-	merged := map[string]string{}
-	if raw, err := os.ReadFile(filepath.Join(paths.ConfigDir(), "settings.json")); err == nil {
+	merged := caEnv()
+	if merged == nil {
+		merged = map[string]string{}
+	}
+	if raw, err := assets.LayeredSettings(paths.ConfigDir()); err == nil {
 		maps.Copy(merged, vendorcfg.ExtractHarnessEnv(raw))
 	}
 	if store, err := OpenVaultReadOnly(ctx, vaultPath); err == nil {
@@ -192,7 +197,7 @@ func loadVendorSettings(agent route.AgentID) string {
 // loadOpencodeCLISettings maps settings.json and the harness theme, minus what the owner's cli.json already sets.
 func loadOpencodeCLISettings() string {
 	cfgDir := paths.ConfigDir()
-	raw, err := os.ReadFile(filepath.Join(cfgDir, "settings.json"))
+	raw, err := assets.LayeredSettings(cfgDir)
 	if err != nil {
 		return ""
 	}
@@ -213,7 +218,7 @@ func loadOpencodeCLISettings() string {
 // loadAgySettings maps settings.json and Antigravity's preset into compact JSON for `agy --settings`.
 func loadAgySettings() string {
 	cfgDir := paths.ConfigDir()
-	raw, err := os.ReadFile(filepath.Join(cfgDir, "settings.json"))
+	raw, err := assets.LayeredSettings(cfgDir)
 	if err != nil {
 		return ""
 	}

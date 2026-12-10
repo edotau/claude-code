@@ -6,14 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/proxy/dialect"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
 )
@@ -445,11 +448,21 @@ func (w *Walker) noteFailure(t route.Resolved, ce *upstream.CallError) {
 	}
 	if ce.Kind == upstream.ErrUnserved {
 		hold := unservedHold
+		if ce.Reason == upstream.ReasonDeprecated && namesModel(ce.Message, t) {
+			hold = deprecatedHold // only when the provider's text names this model, not a deprecated parameter
+		}
 		if ce.Reason == upstream.ReasonDeprecated {
-			hold = deprecatedHold
+			slog.Info("ladder: provider answered deprecated", "login", t.Login, "model", t.DisplayModel(),
+				"hold", hold, "message", textx.Truncate(ce.Message, 300))
 		}
 		w.report(w.cfg.State.MarkModelCooldown(t.Login, t.Model, ce.StatusCode, ce.Reason, now.Add(hold)))
 	}
+}
+
+// namesModel reports whether a provider message names the called model by its plain or served id.
+func namesModel(message string, t route.Resolved) bool {
+	m := strings.ToLower(message)
+	return strings.Contains(m, strings.ToLower(string(t.Model))) || strings.Contains(m, strings.ToLower(t.DisplayModel()))
 }
 
 // noteQuota holds the login on a plain 429, a transport failure or a 401/403; the model on the rest of the hold class.
