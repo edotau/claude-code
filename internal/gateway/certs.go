@@ -11,6 +11,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/pki"
+	"github.com/edotau/claude-code/internal/verb"
 )
 
 // caEnv names the machine's CA bundle (paths.CABundle, under state/certs) in the standard variables every TLS stack
@@ -67,7 +68,7 @@ func corpProxyEnv(ctx context.Context, env map[string]string) map[string]string 
 	if _, err := net.DefaultResolver.LookupHost(ctx, u.Hostname()); err != nil {
 		return nil
 	}
-	noProxy := splitList(env["CORP_NO_PROXY"])
+	noProxy := verb.SplitCSV(env["CORP_NO_PROXY"])
 	for _, local := range []string{"127.0.0.1", "localhost", "::1"} {
 		if !slices.Contains(noProxy, local) {
 			noProxy = append(noProxy, local)
@@ -78,14 +79,4 @@ func corpProxyEnv(ctx context.Context, env map[string]string) map[string]string 
 		"HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "NO_PROXY": np,
 		"https_proxy": proxy, "http_proxy": proxy, "no_proxy": np,
 	}
-}
-
-func splitList(s string) []string {
-	var out []string
-	for _, part := range strings.Split(s, ",") {
-		if p := strings.TrimSpace(part); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }
