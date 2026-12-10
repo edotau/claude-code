@@ -52,7 +52,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) {
 	if err != nil {
 		warn(stderr, "read stdin: %v", err)
 	}
-	defer startOrcaRelay(agent, eventName, raw)()
 	in, err := engine.ParseInput(eventName, raw)
 	if err != nil {
 		warn(stderr, "%v", err)
