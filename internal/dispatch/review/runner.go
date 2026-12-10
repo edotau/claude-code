@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -205,6 +206,9 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		Verdict: status.ReviewUnjudged, ReviewerRun: subagents.ReviewerRun{Step: prompt.Step,
 			Shard: prompt.Shard, Status: status.ReviewerNotRun}}}
 	for attempt := 1; attempt <= 2; attempt++ {
+		if attempt > 1 {
+			pause(ctx, retryPause)
+		}
 		if err := ctx.Err(); err != nil {
 			result.judgment.Error = err.Error()
 			break
@@ -238,6 +242,20 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		return result
 	}
 	return result
+}
+
+// retryPause is the wait before a reviewer's one retry, so a failing or overloaded route is not hit back to back.
+var retryPause = 5 * time.Second
+
+// pause waits a jittered half-to-full d, or until ctx ends; the reviewer dispatch itself runs with its retry off.
+func pause(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(d/2 + rand.N(d/2+1)):
+	}
 }
 
 func qualify(findings []subagents.Finding, prompt ReviewPrompt, stage ids.StageID) {

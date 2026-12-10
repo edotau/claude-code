@@ -16,6 +16,9 @@ import (
 	"github.com/edotau/claude-code/internal/dispatch/gitx"
 )
 
+// The retry pause is real time; these tests exercise the retry, not the wait.
+func init() { retryPause = time.Millisecond }
+
 type reviewerFunc func(context.Context, ReviewPrompt) (ReviewOutput, error)
 
 func (f reviewerFunc) RunReview(ctx context.Context, prompt ReviewPrompt) (ReviewOutput, error) {
