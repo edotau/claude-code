@@ -78,7 +78,7 @@ type modelRows struct {
 	Rows   []modelRow `json:"rows"`
 }
 
-const gatewayModelsLine = "claude-code gateway models [--discover [--group serving|gateway|all]] [--provider P] [--profile P] [--format text|json]"
+const gatewayModelsLine = "claude-code gateway models [--discover [--mode subset|full] [--all] [--group serving|gateway|all]] [--provider P] [--profile P] [--format text|json]"
 
 func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("gateway models", flag.ContinueOnError)
@@ -88,6 +88,8 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 	format := fs.String("format", "text", "output format (text|json)")
 	discover := fs.Bool("discover", false, "call every profile x model once and store which ones answer")
 	group := fs.String("group", "serving", "with --discover: endpoint group to check (serving|gateway|all)")
+	mode := fs.String("mode", discoverFull, "with --discover: subset (catalog models, every cell) or full (skip fresh cells)")
+	every := fs.Bool("all", false, "with --discover --mode full: call every cell, fresh or not")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayModelsLine))
 	if code != -1 {
 		return code
@@ -96,7 +98,10 @@ func runGatewayModels(ctx context.Context, args []string, streams verb.IO) int {
 		return code
 	}
 	if *discover {
-		forward := []string{"--format", *format, "--group", *group}
+		forward := []string{"--format", *format, "--group", *group, "--mode", *mode}
+		if *every {
+			forward = append(forward, "--all")
+		}
 		if *provider != "" {
 			forward = append(forward, "--provider", *provider)
 		}

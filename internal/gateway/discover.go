@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -18,12 +19,30 @@ import (
 	"github.com/edotau/claude-code/internal/provider/auth"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
+	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
 	"github.com/edotau/claude-code/internal/store/reachdb"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-const gatewayDiscoverLine = "claude-code gateway models --discover [--provider P] [--profile P] [--group serving|gateway|all] [--format text|json]"
+const gatewayDiscoverLine = "claude-code gateway models --discover [--provider P] [--profile P] [--group serving|gateway|all] [--mode subset|full] [--all] [--format text|json]"
+
+// Discovery modes: subset calls the catalog's models on every profile; full calls only the cells that need it.
+const (
+	discoverSubset = "subset"
+	discoverFull   = "full"
+)
+
+// freshWindow is how long a stored ok or untested row counts as current in a full run.
+const freshWindow = 7 * 24 * time.Hour
+
+// cellFresh reports whether a stored row spares its cell a call: it is not a failure and is younger than freshWindow.
+func cellFresh(row reach.Check, now time.Time) bool {
+	return row.Status != reach.CheckFail && now.Sub(row.CheckedAt) < freshWindow
+}
+
+// callCounts is how many cells of one profile a run called and how many it left as fresh.
+type callCounts struct{ called, skipped int }
 
 // discoverMaxTokens keeps each probe cheap; 16 is the smallest limit every wire accepts.
 const discoverMaxTokens = 16
@@ -45,6 +64,8 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 	profile := fs.String("profile", "", "only this profile")
 	group := fs.String("group", discoverServing, "endpoint group to discover (serving|gateway|all)")
 	format := fs.String("format", "text", "output format (text|json)")
+	mode := fs.String("mode", discoverFull, "subset: catalog models, every cell; full: skip cells with a fresh row")
+	every := fs.Bool("all", false, "with --mode full: call every cell, fresh or not")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(gatewayDiscoverLine))
 	if code != -1 {
 		return code
@@ -53,29 +74,54 @@ func runGatewayDiscover(ctx context.Context, args []string, streams verb.IO) int
 		fmt.Fprintf(streams.Err, "claude-code gateway discover: %v\n", err)
 		return verb.ExitUsage
 	}
+	if *mode != discoverSubset && *mode != discoverFull {
+		fmt.Fprintf(streams.Err, "claude-code gateway discover: --mode must be subset or full, not %q\n", *mode)
+		return verb.ExitUsage
+	}
+	if *every && *mode != discoverFull {
+		fmt.Fprintln(streams.Err, "claude-code gateway discover: --all applies to --mode full only")
+		return verb.ExitUsage
+	}
 	if code := verb.CheckTextJSON(streams, "gateway discover", pos, *format); code != -1 {
 		return code
 	}
-	rows, err := discoverRows(ctx, route.ProviderID(*provider), route.ProfileID(*profile), *group)
+	opt := discoverOpts{mode: *mode, all: *every}
+	rows, counts, err := discoverRows(ctx, route.ProviderID(*provider), route.ProfileID(*profile), *group, opt)
 	if err != nil {
 		return verb.FailRuntime(streams, "gateway discover", err)
 	}
 	if *format == "json" {
 		return verb.WriteJSONExit(streams, rows)
 	}
-	writeDiscoverSummary(streams.Out, rows)
+	writeDiscoverSummary(streams.Out, rows, counts)
 	return verb.ExitOK
 }
 
-// discoverRows runs discovery and returns the stored rows of the profiles it covered.
-func discoverRows(
-	ctx context.Context, provider route.ProviderID, profile route.ProfileID, group string,
-) ([]reach.Check, error) {
+// discoverOpts is the run's mode and whether full mode ignores freshness.
+type discoverOpts struct {
+	mode string
+	all  bool
+}
+
+// discoverRun is the input and caller one run works on.
+type discoverRun struct {
+	in     reach.MatrixInput
+	caller *discoverCaller
+}
+
+// prepareDiscover reads the registry and listings and narrows the models to the mode's set.
+func prepareDiscover(
+	ctx context.Context, provider route.ProviderID, profile route.ProfileID, group string, opt discoverOpts,
+) (*discoverRun, error) {
 	vs, err := OpenVaultStore(ctx, "")
 	if err != nil {
 		return nil, err
 	}
 	reg, err := LoadProviderRegistry(vs)
+	var cat *models.Catalog
+	if err == nil && opt.mode == discoverSubset {
+		cat, err = LoadModelCatalog(vs)
+	}
 	_ = vs.Close() // the registry is a copy; a close error cannot change the rows
 	if err != nil {
 		return nil, err
@@ -83,6 +129,11 @@ func discoverRows(
 	in, lists, err := buildDiscoverInput(reg, provider, profile)
 	if err != nil {
 		return nil, err
+	}
+	if opt.mode == discoverSubset {
+		if in.Models = catalogSubset(in.Models, cat); len(in.Models) == 0 {
+			return nil, errors.New("no catalog model is named by any profile listing")
+		}
 	}
 	gw, err := discoverGatewayGroup(reg, &in, group)
 	if err != nil {
@@ -93,24 +144,79 @@ func discoverRows(
 	if err != nil {
 		return nil, err
 	}
+	caller := &discoverCaller{reg: reg, lazy: lazy, up: up, lists: lists, wires: listedWires(reg, in, lists), gw: gw}
+	return &discoverRun{in: in, caller: caller}, nil
+}
+
+// discoverRows runs discovery and returns the stored rows of the profiles it covered with per-login call counts.
+func discoverRows(
+	ctx context.Context, provider route.ProviderID, profile route.ProfileID, group string, opt discoverOpts,
+) ([]reach.Check, map[string]*callCounts, error) {
+	r, err := prepareDiscover(ctx, provider, profile, group, opt)
+	if err != nil {
+		return nil, nil, err
+	}
 	db, err := reachdb.Open(ctx, filepath.Join(paths.StateDir(), "providers", "reach.db"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer func() { _ = db.Close() }()
-	caller := &discoverCaller{reg: reg, lazy: lazy, up: up, lists: lists, wires: listedWires(reg, in, lists), gw: gw}
+	stored, err := db.List(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	counts := map[string]*callCounts{}
 	var run []reach.Check // Discover calls put one row at a time; the run is stored only when all of it succeeded
-	if err := inventory.Discover(ctx, in, caller, func(c reach.Check) error { run = append(run, c); return nil }); err != nil {
-		return nil, err
+	iopt := inventory.Options{AllVersions: opt.mode == discoverSubset, Skip: skipFresh(opt, stored, counts, time.Now())}
+	put := func(c reach.Check) error {
+		run = append(run, c)
+		countsFor(counts, c.Cell).called++
+		return nil
+	}
+	if err := inventory.Discover(ctx, r.in, r.caller, iopt, put); err != nil {
+		return nil, nil, err
 	}
 	if err := db.PutAll(ctx, run); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	all, err := db.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return slices.DeleteFunc(all, func(c reach.Check) bool { return !coversProfile(in, c.Cell) }), nil
+	return slices.DeleteFunc(all, func(c reach.Check) bool { return !coversProfile(r.in, c.Cell) }), counts, nil
+}
+
+// catalogSubset keeps the listed model ids that the catalog names, in the listed order.
+func catalogSubset(listed []route.ModelID, cat *models.Catalog) []route.ModelID {
+	ids := cat.IDs()
+	return slices.DeleteFunc(slices.Clone(listed), func(id route.ModelID) bool { return !slices.Contains(ids, id) })
+}
+
+func countsFor(counts map[string]*callCounts, c reach.Cell) *callCounts {
+	key := string(c.Provider.Login(c.Profile))
+	if counts[key] == nil {
+		counts[key] = &callCounts{}
+	}
+	return counts[key]
+}
+
+// skipFresh is the Skip rule of a full run; subset and --all skip nothing. It runs before any call starts.
+func skipFresh(opt discoverOpts, stored []reach.Check, counts map[string]*callCounts, now time.Time) func(reach.Cell) bool {
+	if opt.mode != discoverFull || opt.all {
+		return nil
+	}
+	rows := make(map[reach.CellID]reach.Check, len(stored))
+	for _, r := range stored {
+		rows[r.Cell.ID()] = r
+	}
+	return func(c reach.Cell) bool {
+		row, ok := rows[c.ID()]
+		if !ok || !cellFresh(row, now) {
+			return false
+		}
+		countsFor(counts, c).skipped++
+		return true
+	}
 }
 
 // listedWires maps each model to the wire of the first listing that names it.
@@ -287,15 +393,15 @@ func minimalBody(wire route.Wire, model route.ModelID) []byte {
 }
 
 // writeDiscoverSummary prints one line per profile with its ok / fail / untested counts.
-func writeDiscoverSummary(w io.Writer, rows []reach.Check) {
-	type counts struct{ ok, fail, untested int }
-	byLogin := map[string]*counts{}
+func writeDiscoverSummary(w io.Writer, rows []reach.Check, counts map[string]*callCounts) {
+	type tally struct{ ok, fail, untested int }
+	byLogin := map[string]*tally{}
 	var order []string
 	for _, r := range rows {
 		key := string(r.Cell.Provider.Login(r.Cell.Profile))
 		c := byLogin[key]
 		if c == nil {
-			c = &counts{}
+			c = &tally{}
 			byLogin[key] = c
 			order = append(order, key)
 		}
@@ -312,7 +418,11 @@ func writeDiscoverSummary(w io.Writer, rows []reach.Check) {
 	var b strings.Builder
 	for _, key := range order {
 		c := byLogin[key]
-		fmt.Fprintf(&b, "%s  ok=%d fail=%d untested=%d\n", key, c.ok, c.fail, c.untested)
+		n := counts[key]
+		if n == nil {
+			n = &callCounts{}
+		}
+		fmt.Fprintf(&b, "%s  ok=%d fail=%d untested=%d called=%d skipped=%d\n", key, c.ok, c.fail, c.untested, n.called, n.skipped)
 	}
 	verb.WriteLine(w, b.String())
 }
