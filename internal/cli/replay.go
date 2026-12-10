@@ -25,6 +25,7 @@ import (
 var replayPolicies = []instruction.ReplayPolicy{
 	{Name: "every prompt"},
 	{Name: "every prompt, floor 5", Floor: 5},
+	{Name: "every prompt, floor 7", Floor: 7},
 	{Name: "every prompt, floor 10", Floor: 10},
 	{Name: "first prompt only", FirstOnly: true},
 }

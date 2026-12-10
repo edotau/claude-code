@@ -29,7 +29,8 @@ const ModuleName = "guide"
 var forwarders = map[string]bool{"codex": true, "copilot": true, "gemini": true, "opencode": true, "Explore": true}
 
 // laterPromptFloor leaves weak word matches out after a window's first prompt when no Jev client judges the hits.
-const laterPromptFloor = 5
+// `claude-code index replay` compares floors: over 97 sessions floor 7 offered 67% of the bytes floor 5 did.
+const laterPromptFloor = 7
 
 const (
 	blockOpen      = "<system-guidance>\n"
