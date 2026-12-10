@@ -22,6 +22,7 @@ type teamReloader struct {
 	nextCheck atomic.Int64 // unix nanos when the next mtime check is allowed
 	mu        sync.RWMutex
 	lastMod   int64
+	failedMod int64 // suppresses repeated failing reloads for the same file mtime
 	current   *team.Teams
 }
 
@@ -63,16 +64,18 @@ func (r *teamReloader) maybeReload(now int64) {
 		return
 	}
 	mod := info.ModTime().UnixNano()
-	if mod == r.lastMod {
+	if mod == r.lastMod || mod == r.failedMod {
 		return
 	}
 	next, err := r.load()
 	if err != nil {
+		r.failedMod = mod
 		if r.logf != nil {
 			r.logf("daemon: reload teams failed: %v", err)
 		}
 		return
 	}
+	r.failedMod = 0
 	r.lastMod = mod
 	r.current = next
 }

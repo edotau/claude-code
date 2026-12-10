@@ -38,6 +38,7 @@ var reviewValueFlags = []string{
 	"base", "head", "author-family", "rounds", "bar", "level", "max-findings",
 	"reviewers", "families", "focus", "repo", "format", "shard-bytes",
 	"resolution", "cite", "reason", "lane", "fix-lane", "pool", "max-iter", "next-files",
+	"features", "max-lines", "max-bytes",
 }
 
 func reviewSpec() verb.Spec {
@@ -50,6 +51,7 @@ func reviewSpec() verb.Spec {
 			{Name: "run", Group: "REVIEW", Summary: "static pre-pass plus other-family reviewers; prints the ledger", Run: runReviewLoop, Alias: "loop"},
 			{Name: "fix", Group: "REVIEW", Summary: "reuse one review-fix worktree and dispatch async fixes (3-round cap)", Run: runReviewFix},
 			{Name: "settle", Group: "REVIEW", Summary: "record a resolution for one open finding in the review ledger", Run: runReviewSettle},
+			{Name: "reducers", Group: "REVIEW", Summary: "toggle turn-count and token-budget reducers (on|off|status)", Run: runReviewReducers},
 		},
 	}
 }

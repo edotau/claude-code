@@ -34,6 +34,8 @@ type readCursor struct {
 	Recipient string    `json:"recipient"`
 	Seq       int64     `json:"seq"`
 	Rooms     []string  `json:"rooms,omitempty"`
+	MsgSize   int64     `json:"msg_size,omitempty"`
+	MsgModNS  int64     `json:"msg_mod_ns,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
@@ -71,18 +73,32 @@ func (s *Store) Unread(agent string) ([]subagents.Message, error) {
 	return s.UnreadFor(agent, "")
 }
 
+func (s *Store) cursorMatchesMsg(cursorKey string, info os.FileInfo) bool {
+	if info == nil {
+		return false
+	}
+	cur, err := s.loadCursor(cursorKey)
+	return err == nil && cur.Seq > 0 && cur.MsgSize == info.Size() && cur.MsgModNS == info.ModTime().UnixNano()
+}
+
 // UnreadFor returns unread messages for recipient using a per-session cursor when sessionID is non-empty.
 func (s *Store) UnreadFor(recipient, sessionID string) ([]subagents.Message, error) {
 	handle, isRoom, err := parseTarget(recipient)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(s.path(messagesFile)); errors.Is(err, os.ErrNotExist) {
+	msgPath := s.path(messagesFile)
+	info, statErr := os.Stat(msgPath)
+	if errors.Is(statErr, os.ErrNotExist) {
 		return nil, nil
 	}
 	cursorKey, sid := handle, sanitizeToken(sessionID)
 	if sid != "" {
 		cursorKey = sanitizeToken(handle + "-" + sid)
+	}
+	// Fast path: when messages.jsonl size+mtime match the cursor's caught-up stamp, skip flock and JSONL parse.
+	if statErr == nil && s.cursorMatchesMsg(cursorKey, info) {
+		return nil, nil
 	}
 	var unread []subagents.Message
 	err = s.withLock(func() error {
@@ -90,20 +106,28 @@ func (s *Store) UnreadFor(recipient, sessionID string) ([]subagents.Message, err
 		if err != nil {
 			return err
 		}
+		var sz, modNS int64
+		if fi, ferr := os.Stat(msgPath); ferr == nil {
+			sz, modNS = fi.Size(), fi.ModTime().UnixNano()
+			if cur.Seq > 0 && cur.MsgSize == sz && cur.MsgModNS == modNS {
+				return nil
+			}
+		}
 		records, err := s.readMessages()
 		if err != nil {
 			return err
 		}
 		unread, cur = collectUnread(records, cur, handle, isRoom, sid != "")
-		if cur.Seq > 0 && !cur.UpdatedAt.IsZero() {
+		if cur.Seq > 0 && (!cur.UpdatedAt.IsZero() || cur.MsgSize != sz || cur.MsgModNS != modNS) {
+			cur.MsgSize, cur.MsgModNS = sz, modNS
+			if cur.UpdatedAt.IsZero() {
+				cur.UpdatedAt = time.Now().UTC()
+			}
 			return s.saveCursor(cursorKey, cur)
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	return unread, nil
+	return unread, err
 }
 
 func collectUnread(

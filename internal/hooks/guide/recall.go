@@ -18,6 +18,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/store/statefile"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
@@ -113,7 +114,11 @@ func (h *handler) scope(in event.HookInput, req *instruction.Request) string {
 	window := windowKey(in)
 	req.Exclude = instruction.LoadSeen(h.stateDir, window)
 	if session := sessionKey(in); session != window {
-		req.Exclude = append(req.Exclude, instruction.LoadedIn(h.stateDir, session)...)
+		loaded := instruction.LoadedIn(h.stateDir, session)
+		req.Exclude = append(req.Exclude, loaded...)
+		if in.Event == event.SubagentStart && len(loaded) > 0 && statefile.ReadReducers(h.stateDir).Has(statefile.ReducerSubagentDedup) {
+			req.Floor = max(req.Floor, laterPromptFloor)
+		}
 	}
 	if in.Event == event.UserPromptSubmit && h.jev == nil && instruction.PromptsIn(h.stateDir, window) > 0 {
 		req.Floor = laterPromptFloor
@@ -183,6 +188,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 	if err == nil && in.Event == event.PreToolUse {
 		res.Hits = mapped(res.Hits)
 	}
+	if err == nil && in.Event == event.SubagentStart && statefile.ReadReducers(h.stateDir).Has(statefile.ReducerSubagentDedup) {
+		res.Hits = filterCitedInPrompt(res.Hits, in.Prompt)
+	}
 	if err != nil || len(res.Hits) == 0 {
 		if err == nil && len(unseenPaths) > 0 {
 			_ = instruction.RecordSeenScope(h.stateDir, window, nil, unseenPaths)
@@ -233,6 +241,17 @@ func (h *handler) renderDecision(
 // they only order the mapped hits: loose word matches on commands were most of what hooks injected.
 func mapped(hits []instruction.Hit) []instruction.Hit {
 	return slices.DeleteFunc(slices.Clone(hits), func(h instruction.Hit) bool { return h.Reason == "lexical" })
+}
+
+// filterCitedInPrompt drops guidance sections whose source path is already cited in the subagent brief.
+func filterCitedInPrompt(hits []instruction.Hit, prompt string) []instruction.Hit {
+	if strings.TrimSpace(prompt) == "" || len(hits) == 0 {
+		return hits
+	}
+	return slices.DeleteFunc(slices.Clone(hits), func(h instruction.Hit) bool {
+		src := string(h.Section.Source)
+		return src != "" && strings.Contains(prompt, src)
+	})
 }
 
 // openIndex opens the read-only index; a missing index gives nil and no error.

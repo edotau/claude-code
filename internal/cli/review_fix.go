@@ -23,6 +23,7 @@ import (
 	"github.com/edotau/claude-code/internal/flow/review"
 	"github.com/edotau/claude-code/internal/flow/review/diff"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/store/statefile"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -116,7 +117,8 @@ func runReviewFix(ctx context.Context, args []string, streams verb.IO) int {
 	fs.IntVar(&a.maxIter, "max-iter", maxReviewFixRounds, "maximum async loop iterations (1..5, default 3)")
 	fs.BoolVar(&a.syncRun, "sync", false, "run the fix loop synchronously instead of detached in the background")
 	fs.BoolVar(&a.dryRun, "dry-run", false, "prepare/reuse the single review-fix lane without spawning a worker")
-	fs.BoolVar(&a.checkOverlap, "check-overlap", false, "promote overlapping --next-files findings inline via codegraph (default false)")
+	defaultOverlap := statefile.ReadReducers(paths.StateDir()).Has(statefile.ReducerReviewOverlap)
+	fs.BoolVar(&a.checkOverlap, "check-overlap", defaultOverlap, "promote overlapping --next-files findings inline via codegraph (default false; true when review_overlap reducer is enabled)")
 	fs.StringVar(&a.nextFilesCSV, "next-files", "", "comma-separated next-task paths checked when --check-overlap is true")
 	fs.BoolVar(&a.loopWorker, "loop-worker", false, "internal detached LoopOrchestrator worker mode")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")

@@ -212,11 +212,13 @@ func formatContext(ctx context.Context) (context.Context, context.CancelFunc) {
 
 // formatStop formats any files queued during the session, keeps deadline/locked ones and reports the rest.
 func (h *handler) formatStop(ctx context.Context, in event.HookInput, allow event.HookDecision) (event.HookDecision, error) {
-	fctx, cancel := formatContext(ctx)
-	defer cancel()
 	lines := h.migrateList(in.SessionID)
 	q := claimRows(h.queueDir(in.SessionID))
-	q.format(fctx)
+	if len(q.paths) > 0 {
+		fctx, cancel := formatContext(ctx)
+		defer cancel()
+		q.format(fctx)
+	}
 	lines = append(lines, q.lines...)
 	if len(lines) == 0 {
 		return allow, nil

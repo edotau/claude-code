@@ -285,7 +285,7 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 		return daemon.Config{}, nil, err
 	}
 	cfg := daemon.Config{
-		Addr: addr, StateDir: stateDir, Walker: walker, Planner: proxyPlanner{vault: lazy}, Sessions: sessions,
+		Addr: addr, StateDir: stateDir, Walker: walker, Planner: proxyPlanner{vault: lazy, cache: newProxyPlanCache()}, Sessions: sessions,
 		BuildStamp: paths.BuildStamp,
 		Logf:       func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) },
 	}
@@ -332,7 +332,10 @@ func (s slotSender) Remint(ctx context.Context, login route.LoginID) bool {
 }
 
 // proxyPlanner turns one proxied call into its try ladder through the same pick.Plan the CLI previews use.
-type proxyPlanner struct{ vault *lazyVault }
+type proxyPlanner struct {
+	vault *lazyVault
+	cache *proxyPlanCache
+}
 
 func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.RoutePlan, error) {
 	agent := in.Claims.Agent
@@ -345,6 +348,14 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	if rf.Profile == "" && len(in.Claims.Profiles) == 1 {
 		rf.Profile = string(in.Claims.Profiles[0])
 	}
+	key := buildProxyPlanKey(agent, rf, in, multiProfile)
+	var stamp proxyPlanStamp
+	if p.cache != nil {
+		stamp = currentProxyPlanStamp(paths.StateDir(), paths.VaultPath())
+		if cached, ok := p.cache.get(stamp, key); ok {
+			return cached, nil
+		}
+	}
 	p.vault.mu.Lock() // LoadPickInput opens the vault itself; the lock keeps it off a concurrent Acquire's open
 	rf = resolveProxyProvider(ctx, rf, in.Claims.Profiles, multiProfile)
 	plan, err := planProxyRoute(ctx, agent, rf, in.Claims.Dispatch == "")
@@ -354,6 +365,9 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 	}
 	if len(plan.Hops) == 0 {
 		return plan, errors.New(cmp.Or(plan.Reason, "no admitted hop"))
+	}
+	if p.cache != nil {
+		p.cache.put(stamp, key, plan)
 	}
 	return plan, nil
 }

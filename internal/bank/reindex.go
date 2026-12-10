@@ -58,20 +58,24 @@ func (s *Store) Reindex(ctx context.Context) (ReindexStats, error) {
 // reindexHeld is one scan and write pass; the caller holds the bank lock.
 func (s *Store) reindexHeld(ctx context.Context) (ReindexStats, error) {
 	start := s.now()
-	have, err := s.loadStats(ctx)
+	have, err := s.cachedStats(ctx)
 	if err != nil {
 		return ReindexStats{}, err
 	}
-	changed, seen, err := s.scanNotes(have)
+	changed, seen, scanned, err := s.scanNotes(have)
 	if err != nil {
 		return ReindexStats{}, fmt.Errorf("bank: walk %s: %w", s.dir, err)
 	}
-	stats := ReindexStats{Scanned: len(seen), Changed: len(changed)}
+	stats := ReindexStats{Scanned: scanned, Changed: len(changed)}
 	err = ctx.Err()
-	if len(changed) != 0 || len(seen) != len(have) {
+	if len(changed) != 0 || scanned != len(have) {
+		if seen == nil {
+			seen = s.collectSeenPaths()
+		}
 		err = sqlite.WithTx(ctx, s.db, func(tx *sql.Tx) error {
 			return s.applyIndex(ctx, tx, have, seen, changed, &stats)
 		})
+		s.invalidateStatCache()
 	}
 	if err == nil && stats.Changed+stats.Moved+stats.Removed > checkpointAfter {
 		_, err = s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
@@ -80,10 +84,41 @@ func (s *Store) reindexHeld(ctx context.Context) (ReindexStats, error) {
 	return stats, err
 }
 
-// scanNotes retains metadata checks so same-size edits still invalidate the index.
-func (s *Store) scanNotes(have map[string]docStat) ([]indexed, map[string]bool, error) {
+func (s *Store) cachedStats(ctx context.Context) (map[string]docStat, error) {
+	var ver int64
+	if err := s.db.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&ver); err == nil && ver != 0 {
+		s.statMu.Lock()
+		if s.statHave != nil && s.statVer == ver {
+			cached := s.statHave
+			s.statMu.Unlock()
+			return cached, nil
+		}
+		s.statMu.Unlock()
+	}
+	have, err := s.loadStats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ver != 0 {
+		s.statMu.Lock()
+		s.statVer, s.statHave = ver, have
+		s.statMu.Unlock()
+	}
+	return have, nil
+}
+
+func (s *Store) invalidateStatCache() {
+	s.statMu.Lock()
+	s.statVer = 0
+	s.statHave = nil
+	s.statMu.Unlock()
+}
+
+// scanNotes checks metadata so same-size edits still invalidate without allocating seen on clean runs.
+func (s *Store) scanNotes(have map[string]docStat) ([]indexed, map[string]bool, int, error) {
 	var changed []indexed
-	seen := make(map[string]bool, len(have))
+	var seen map[string]bool
+	scanned := 0
 	// Skip archive, legacy worktrees, and nested report bundles so memory.db stays focused on active notes.
 	err := fsx.Walk(s.dir, []string{"archive", "worktrees"}, func(rel string, d fs.DirEntry) error {
 		rel = filepath.ToSlash(rel)
@@ -96,12 +131,15 @@ func (s *Store) scanNotes(have map[string]docStat) ([]indexed, map[string]bool, 
 		if !strings.HasSuffix(rel, ".md") || isIndexFile(rel) {
 			return nil
 		}
-		seen[rel] = true
+		scanned++
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
 		if old, ok := have[rel]; ok && old.size == info.Size() && old.modNS == info.ModTime().UnixNano() {
+			if seen != nil {
+				seen[rel] = true
+			}
 			return nil
 		}
 		raw, err := os.ReadFile(filepath.Join(s.dir, rel))
@@ -111,7 +149,25 @@ func (s *Store) scanNotes(have map[string]docStat) ([]indexed, map[string]bool, 
 		changed = append(changed, parseNote(rel, raw, info))
 		return nil
 	})
-	return changed, seen, err
+	return changed, seen, scanned, err
+}
+
+func (s *Store) collectSeenPaths() map[string]bool {
+	seen := make(map[string]bool, 64)
+	_ = fsx.Walk(s.dir, []string{"archive", "worktrees"}, func(rel string, d fs.DirEntry) error {
+		rel = filepath.ToSlash(rel)
+		if d.IsDir() {
+			if strings.HasPrefix(rel, "reports/") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(rel, ".md") && !isIndexFile(rel) {
+			seen[rel] = true
+		}
+		return nil
+	})
+	return seen
 }
 
 // syncPathsHeld updates only paths touched by Apply, avoiding a full directory walk on single-note writes.
@@ -154,6 +210,7 @@ func (s *Store) syncPathsHeld(ctx context.Context, paths []string) (ReindexStats
 		}
 		return nil
 	})
+	s.invalidateStatCache()
 	stats.Elapsed = s.now().Sub(start)
 	return stats, err
 }

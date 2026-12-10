@@ -58,6 +58,9 @@ var lookPathCache sync.Map // key: PATH+"\x00"+name -> resolved string ("" if mi
 // Missing formatters and unmanaged projects are silent no-ops; file locks prevent concurrent format races.
 func FormatFiles(ctx context.Context, files []string) FormatResult {
 	var res FormatResult
+	if len(files) == 0 {
+		return res
+	}
 	seen := make(map[string]bool, len(files))
 	mdByRoot := map[string][]string{}
 	extByKey := map[string]*extBatch{}

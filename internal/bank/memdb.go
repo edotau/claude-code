@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/memo"
@@ -89,6 +90,9 @@ type Store struct {
 	lockPath string // advisory lock file beside the database; empty for a read-only store
 	now      func() time.Time
 	jev      *jev.Client
+	statMu   sync.Mutex
+	statVer  int64
+	statHave map[string]docStat
 }
 
 // SetJev attaches an optional loopback Open-Jev client for advisory feedback classification and dedup (R40 fail-open).

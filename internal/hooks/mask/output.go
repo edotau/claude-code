@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/event"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/redact"
+	"github.com/edotau/claude-code/internal/store/statefile"
 )
 
 // ModuleName identifies the output masking hook module.
@@ -37,6 +38,7 @@ type Options struct {
 }
 
 type handler struct {
+	stateDir string
 	sockPath string
 	timeout  time.Duration
 	client   *redact.MaskClient
@@ -68,6 +70,7 @@ func New(opts Options) event.HookHandler {
 		scrubber = scrubber.WithValues(opts.Values)
 	}
 	return &handler{
+		stateDir: stateDir,
 		sockPath: sockPath,
 		timeout:  timeout,
 		client:   client,
@@ -101,6 +104,11 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		return cleaned
 	}
 	trimmedOutput, trimmed := trimHelpOutput(in, candidate, defaultHelpMaxLines, defaultHelpMaxBytes, scrubHint)
+	if !trimmed && in.Event == event.PostToolUse {
+		if rcfg := statefile.ReadReducers(h.stateDir); rcfg.Has(statefile.ReducerOutputCompact) {
+			trimmedOutput, trimmed = compactVerboseOutput(in, candidate, rcfg.CompactMaxLines, rcfg.CompactMaxBytes)
+		}
+	}
 	if count <= 0 && !trimmed {
 		return allow, nil
 	}
