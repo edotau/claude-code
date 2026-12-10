@@ -1,6 +1,11 @@
 package gateway
 
 import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"hash/fnv"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +13,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
 )
 
@@ -16,19 +22,35 @@ const (
 	proxyPlanCacheCap = 256
 )
 
+// loginFiles are the providers/ planner inputs keyed by login; a row there changes only its provider's plans.
+var loginFiles = [...]string{"quota.json", "login-state.json", "pool.json", filepath.Join("gateway", "pool.json")}
+
 type fileStamp struct {
 	modNS int64
 	size  int64
 }
 
+// proxyPlanStamp is what one cached plan was built from; logins holds one digest per loginFiles entry.
 type proxyPlanStamp struct {
-	bucket     int64
-	vault      fileStamp
-	quota      fileStamp
-	loginState fileStamp
-	training   fileStamp
-	slots      fileStamp
-	gwSlots    fileStamp
+	bucket   int64
+	vault    fileStamp
+	training fileStamp
+	logins   [len(loginFiles)]uint64
+}
+
+// loginDigest splits one login file by provider; shared covers rows naming no valid login, or an unreadable file.
+type loginDigest struct {
+	stamp  fileStamp
+	shared uint64
+	byProv map[route.ProviderID]uint64
+}
+
+// proxyPlanSnapshot is the state of every planner input at one moment, read before a plan is built.
+type proxyPlanSnapshot struct {
+	bucket   int64
+	vault    fileStamp
+	training fileStamp
+	logins   [len(loginFiles)]loginDigest
 }
 
 type proxyPlanKey struct {
@@ -43,14 +65,23 @@ type proxyPlanKey struct {
 	noDispatch        bool
 }
 
+// proxyPlanEntry keeps the provider its plan is confined to ("" for any) and the stamp of that provider's inputs.
+type proxyPlanEntry struct {
+	plan  route.RoutePlan
+	scope route.ProviderID
+	stamp proxyPlanStamp
+}
+
 type proxyPlanCache struct {
 	mu      sync.RWMutex
-	stamp   proxyPlanStamp
-	entries map[proxyPlanKey]route.RoutePlan
+	entries map[proxyPlanKey]proxyPlanEntry
+
+	digestMu sync.Mutex
+	digests  [len(loginFiles)]loginDigest // reparsed only when a file's stat changes
 }
 
 func newProxyPlanCache() *proxyPlanCache {
-	return &proxyPlanCache{entries: make(map[proxyPlanKey]route.RoutePlan, 32)}
+	return &proxyPlanCache{entries: make(map[proxyPlanKey]proxyPlanEntry, 32)}
 }
 
 func statFileStamp(path string) fileStamp {
@@ -61,17 +92,147 @@ func statFileStamp(path string) fileStamp {
 	return fileStamp{modNS: info.ModTime().UnixNano(), size: info.Size()}
 }
 
-func currentProxyPlanStamp(stateDir, vaultPath string) proxyPlanStamp {
+func (c *proxyPlanCache) snapshot(stateDir, vaultPath string) proxyPlanSnapshot {
 	provDir := filepath.Join(stateDir, "providers")
-	return proxyPlanStamp{
-		bucket:     time.Now().UnixNano() / int64(proxyPlanCacheTTL),
-		vault:      statFileStamp(vaultPath),
-		quota:      statFileStamp(filepath.Join(provDir, "quota.json")),
-		loginState: statFileStamp(filepath.Join(provDir, "login-state.json")),
-		training:   statFileStamp(filepath.Join(provDir, "training.json")),
-		slots:      statFileStamp(filepath.Join(provDir, "pool.json")),
-		gwSlots:    statFileStamp(filepath.Join(provDir, "gateway", "pool.json")),
+	snap := proxyPlanSnapshot{
+		bucket:   time.Now().UnixNano() / int64(proxyPlanCacheTTL),
+		vault:    statFileStamp(vaultPath),
+		training: statFileStamp(proc.TrainingHoldPath(stateDir)),
 	}
+	c.digestMu.Lock()
+	defer c.digestMu.Unlock()
+	for i, name := range loginFiles {
+		path := filepath.Join(provDir, name)
+		if st := statFileStamp(path); st != c.digests[i].stamp {
+			c.digests[i] = digestLoginFile(path, st)
+		}
+		snap.logins[i] = c.digests[i]
+	}
+	return snap
+}
+
+// stamp drops other providers' rows; training.json only skips magnitude, as the proxy sends no task to classify.
+func (s proxyPlanSnapshot) stamp(scope route.ProviderID) proxyPlanStamp {
+	st := proxyPlanStamp{bucket: s.bucket, vault: s.vault}
+	if scope == "" || scope == route.ProviderMagnitude {
+		st.training = s.training
+	}
+	for i, d := range s.logins {
+		if scope == "" {
+			st.logins[i] = mixDigest(d.shared, uint64(d.stamp.modNS), uint64(d.stamp.size))
+			continue
+		}
+		st.logins[i] = mixDigest(d.shared, d.byProv[scope])
+	}
+	return st
+}
+
+func mixDigest(parts ...uint64) uint64 {
+	h := fnv.New64a()
+	var buf [8]byte
+	for _, p := range parts {
+		binary.LittleEndian.PutUint64(buf[:], p)
+		_, _ = h.Write(buf[:])
+	}
+	return h.Sum64()
+}
+
+// loginRows holds the login-keyed fields of quota, login-state and pool files; schema and sequence feed no plan.
+type loginRows struct {
+	Slots  []json.RawMessage                 `json:"slots"`
+	Last   map[route.LoginID]json.RawMessage `json:"last"`
+	Holds  map[route.LoginID]json.RawMessage `json:"holds"`
+	Logins map[route.LoginID]json.RawMessage `json:"logins"`
+}
+
+// digestLoginFile hashes each provider's rows apart; a missing file is empty, an unparsable one changes every scope.
+func digestLoginFile(path string, st fileStamp) loginDigest {
+	d := loginDigest{stamp: st}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return d
+	}
+	var rows loginRows
+	if err == nil {
+		err = json.Unmarshal(raw, &rows)
+	}
+	if err != nil {
+		h := fnv.New64a()
+		_, _ = h.Write(raw)
+		_, _ = h.Write([]byte(err.Error()))
+		d.shared = h.Sum64()
+		return d
+	}
+	acc := rowDigest{}
+	for _, slot := range rows.Slots {
+		var row struct {
+			Login route.LoginID `json:"login"`
+		}
+		_ = json.Unmarshal(slot, &row) // an undecodable slot names no login, so it lands in shared
+		acc.add("slot", row.Login, slot)
+	}
+	acc.addMap("last", rows.Last)
+	acc.addMap("hold", rows.Holds)
+	acc.addMap("login", rows.Logins)
+	d.shared, d.byProv = acc.sums()
+	return d
+}
+
+// rowDigest gathers each provider's rows in a fixed order; the empty provider collects rows naming no valid login.
+type rowDigest map[route.ProviderID][]byte
+
+func (r rowDigest) add(kind string, login route.LoginID, raw []byte) {
+	prov := route.ProviderID("")
+	if login.Valid() {
+		prov = login.Provider()
+	}
+	buf := append(r[prov], kind...)
+	buf = append(append(buf, 0), login...)
+	r[prov] = append(append(append(buf, 0), raw...), 0)
+}
+
+func (r rowDigest) addMap(kind string, rows map[route.LoginID]json.RawMessage) {
+	logins := make([]route.LoginID, 0, len(rows))
+	for login := range rows {
+		logins = append(logins, login)
+	}
+	slices.Sort(logins)
+	for _, login := range logins {
+		r.add(kind, login, rows[login])
+	}
+}
+
+func (r rowDigest) sums() (shared uint64, byProv map[route.ProviderID]uint64) {
+	byProv = make(map[route.ProviderID]uint64, len(r))
+	for prov, buf := range r {
+		h := fnv.New64a()
+		_, _ = h.Write(buf)
+		if prov == "" {
+			shared = h.Sum64()
+			continue
+		}
+		byProv[prov] = h.Sum64()
+	}
+	return shared, byProv
+}
+
+// planScope is the asked provider when a pinned, no-fallback pick (inventoryFilterFor) kept every hop on it, else "".
+func planScope(asked route.ProviderID, plan route.RoutePlan) route.ProviderID {
+	o := plan.Request.Overlay
+	if asked == "" || o.Provider != asked || (o.Fallback != "" && o.Fallback != route.FallbackNone) {
+		return ""
+	}
+	for _, h := range plan.Hops {
+		if h.Route.Provider != asked || h.Route.Login.Provider() != asked {
+			return ""
+		}
+	}
+	for _, s := range plan.Skipped {
+		if s.Route != "" && s.Route.Login().Provider() != asked {
+			return ""
+		}
+	}
+	return asked
 }
 
 func buildProxyPlanKey(
@@ -99,33 +260,33 @@ func buildProxyPlanKey(
 	}
 }
 
-func (c *proxyPlanCache) get(stamp proxyPlanStamp, key proxyPlanKey) (route.RoutePlan, bool) {
+func (c *proxyPlanCache) get(snap proxyPlanSnapshot, key proxyPlanKey) (route.RoutePlan, bool) {
 	if c == nil {
 		return route.RoutePlan{}, false
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	if c.stamp != stamp {
+	e, ok := c.entries[key]
+	if !ok || e.stamp != snap.stamp(e.scope) {
 		return route.RoutePlan{}, false
 	}
-	plan, ok := c.entries[key]
-	if !ok {
-		return route.RoutePlan{}, false
-	}
-	return cloneRoutePlan(plan), true
+	return cloneRoutePlan(e.plan), true
 }
 
-func (c *proxyPlanCache) put(stamp proxyPlanStamp, key proxyPlanKey, plan route.RoutePlan) {
+// put stamps plan with the snapshot taken before it was built, so a change made while planning still misses.
+func (c *proxyPlanCache) put(snap proxyPlanSnapshot, key proxyPlanKey, scope route.ProviderID, plan route.RoutePlan) {
 	if c == nil || len(plan.Hops) == 0 {
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stamp != stamp || len(c.entries) >= proxyPlanCacheCap {
-		c.entries = make(map[proxyPlanKey]route.RoutePlan, 32)
-		c.stamp = stamp
+	if len(c.entries) >= proxyPlanCacheCap {
+		maps.DeleteFunc(c.entries, func(_ proxyPlanKey, e proxyPlanEntry) bool { return e.stamp != snap.stamp(e.scope) })
 	}
-	c.entries[key] = cloneRoutePlan(plan)
+	if len(c.entries) >= proxyPlanCacheCap {
+		c.entries = make(map[proxyPlanKey]proxyPlanEntry, 32)
+	}
+	c.entries[key] = proxyPlanEntry{plan: cloneRoutePlan(plan), scope: scope, stamp: snap.stamp(scope)}
 }
 
 func cloneRoutePlan(p route.RoutePlan) route.RoutePlan {

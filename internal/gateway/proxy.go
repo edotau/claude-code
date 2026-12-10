@@ -360,10 +360,10 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 		rf.Profile = string(in.Claims.Profiles[0])
 	}
 	key := buildProxyPlanKey(agent, rf, in, multiProfile, gwEnv)
-	var stamp proxyPlanStamp
+	var snap proxyPlanSnapshot
 	if p.cache != nil {
-		stamp = currentProxyPlanStamp(paths.StateDir(), paths.VaultPath())
-		if cached, ok := p.cache.get(stamp, key); ok {
+		snap = p.cache.snapshot(paths.StateDir(), paths.VaultPath())
+		if cached, ok := p.cache.get(snap, key); ok {
 			return admitClaimed(cached, in.Claims.Profiles)
 		}
 	}
@@ -378,7 +378,7 @@ func (p proxyPlanner) Plan(ctx context.Context, in daemon.PlanInput) (route.Rout
 		return plan, errors.New(cmp.Or(plan.Reason, "no admitted hop"))
 	}
 	if p.cache != nil {
-		p.cache.put(stamp, key, plan)
+		p.cache.put(snap, key, planScope(route.ProviderID(rf.Provider), plan), plan)
 	}
 	return admitClaimed(plan, in.Claims.Profiles)
 }
