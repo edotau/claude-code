@@ -681,7 +681,11 @@ func runConfigureVSCodeModels(ctx context.Context, streams verb.IO) int {
 	}
 	cat, _ := gateway.LoadModelCatalog(env.Store)
 	holds := filepath.Join(paths.StateDir(), "providers", "login-state.json")
-	out := configure.VSCodeModels(report.Checks, cat, holds, resolveVSCodeProxyAddr(ctx), time.Now().UTC())
+	verified, err := configure.LoadVSCodeVerified(ctx, filepath.Join(paths.StateDir(), "providers", "reach.db"))
+	if err != nil {
+		fmt.Fprintln(streams.Err, "not verified: run claude-code gateway models --discover")
+	}
+	out := configure.VSCodeModels(report.Checks, cat, verified, holds, resolveVSCodeProxyAddr(ctx), time.Now().UTC())
 	return verb.WriteJSONExit(streams, out)
 }
 

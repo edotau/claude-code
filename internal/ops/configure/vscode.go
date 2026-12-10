@@ -1,6 +1,7 @@
 package configure
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	dbx "github.com/edotau/claude-code/internal/ops/databricks"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
+	"github.com/edotau/claude-code/internal/store/reachdb"
 )
 
 type VSCodeModelsResponse struct {
@@ -34,9 +36,16 @@ type vscodeModelRecord struct {
 	Vision          bool   `json:"vision"`
 }
 
+// VSCodeVerifiedKey is the verified-set key of one serving profile and plain model id.
+func VSCodeVerifiedKey(profile route.ProfileID, model route.ModelID) string {
+	return string(profile) + "/" + string(model)
+}
+
 // VSCodeModels is the picker listing, one entry per tab; loginStatePath names the file of observed model holds.
+// A serving profile keeps only the models whose VSCodeVerifiedKey is in verified; the gateway entry is unfiltered.
 func VSCodeModels(
-	checks []dbx.ProfileCheck, cat *models.Catalog, loginStatePath, proxyAddr string, now time.Time,
+	checks []dbx.ProfileCheck, cat *models.Catalog, verified map[string]bool, loginStatePath, proxyAddr string,
+	now time.Time,
 ) VSCodeModelsResponse {
 	// A missing or unreadable state file hides nothing: the listing stays what the workspace serves.
 	logins, _ := inventory.NewStateStore(loginStatePath).Load()
@@ -44,15 +53,48 @@ func VSCodeModels(
 	out := VSCodeModelsResponse{Profiles: make([]VSCodeProfileModels, 0, len(tabs))}
 	for _, ch := range tabs {
 		prof := string(ch.Profile)
+		rows := buildVSCodeModelsForSurface(ch.Surface, ch.Models, cat, logins[ch.Login], now)
+		if ch.Surface != route.SurfaceGateway { // an unset surface is serving
+			rows = onlyVerified(rows, ch.Profile, verified)
+		}
 		out.Profiles = append(out.Profiles, VSCodeProfileModels{
 			Account: ch.Account,
 			Profile: prof,
 			Host:    ch.Host,
 			Base:    "http://" + proxyAddr + "/p/" + prof,
-			Models:  buildVSCodeModelsForSurface(ch.Surface, ch.Models, cat, logins[ch.Login], now),
+			Models:  rows,
 		})
 	}
 	return out
+}
+
+// LoadVSCodeVerified keys the ok serving rows of the reach store at path; a missing store yields an empty set.
+func LoadVSCodeVerified(ctx context.Context, path string) (map[string]bool, error) {
+	set := map[string]bool{}
+	db, err := reachdb.OpenReadOnly(ctx, path)
+	if err != nil {
+		return set, err
+	}
+	defer func() { _ = db.Close() }()
+	checks, err := db.Verified(ctx)
+	for _, c := range checks {
+		if c.Cell.Group == reach.GroupServing {
+			set[VSCodeVerifiedKey(c.Cell.Profile, c.Cell.Model)] = true
+		}
+	}
+	return set, err
+}
+
+// onlyVerified drops rows the reach store has no ok serving row for, since the proxy refuses them.
+func onlyVerified(rows []vscodeModelRecord, profile route.ProfileID, verified map[string]bool) []vscodeModelRecord {
+	kept := make([]vscodeModelRecord, 0, len(rows))
+	for _, r := range rows {
+		plain := strings.TrimPrefix(strings.TrimPrefix(r.ModelID, "databricks-"), "system.ai.")
+		if verified[VSCodeVerifiedKey(profile, route.ModelID(plain))] {
+			kept = append(kept, r)
+		}
+	}
+	return kept
 }
 
 // BuildVSCodeProfileModels lists one profile's picker rows; a model st holds as deprecated at now is left out.
