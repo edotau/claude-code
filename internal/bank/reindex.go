@@ -309,7 +309,7 @@ func deleteDoc(ctx context.Context, tx *sql.Tx, p string) error {
 }
 
 // upsertDoc writes one file's row and, unless it is a record, its search text, links and frontmatter scopes;
-// scopes from other sources stay.
+// scopes from other sources stay, except a working-directory repo guess once the frontmatter names a repo.
 func (s *Store) upsertDoc(ctx context.Context, tx *sql.Tx, n indexed) error {
 	f := n.Frontmatter
 	pinned := f.Extra[pinnedKey] == "true"
@@ -325,6 +325,10 @@ func (s *Store) upsertDoc(ctx context.Context, tx *sql.Tx, n indexed) error {
 		{`DELETE FROM docs_fts WHERE rowid = (SELECT id FROM docs WHERE path = ?)`, []any{n.Path}},
 		{`DELETE FROM links WHERE doc = ? AND source = 'note'`, []any{n.Path}},
 		{`DELETE FROM doc_scopes WHERE doc = ? AND source = 'frontmatter'`, []any{n.Path}},
+	}
+	if f.Repo != "" { // the note names its repo, so the guess taken from a session's working directory is dropped
+		stmts = append(stmts, stmt{
+			`DELETE FROM doc_scopes WHERE doc = ? AND scope_kind = 'repo' AND source = 'cwd'`, []any{n.Path}})
 	}
 	if n.kind != kindRecord {
 		stmts = append(stmts, stmt{

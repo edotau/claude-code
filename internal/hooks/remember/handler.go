@@ -226,6 +226,13 @@ func repoOf(cwd string) (root, name string) {
 	return root, paths.RepoName(root)
 }
 
+// sameDir reports whether two paths name one directory once links are resolved; an unresolvable path matches nothing.
+func sameDir(a, b string) bool {
+	ca, errA := fsx.Canonical(a)
+	cb, errB := fsx.Canonical(b)
+	return a != "" && b != "" && errA == nil && errB == nil && ca == cb
+}
+
 // relUnder returns target relative to root in slash form when target lies inside root.
 func relUnder(root, target string) (string, bool) {
 	if root == "" || target == "" {

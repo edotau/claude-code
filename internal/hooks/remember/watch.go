@@ -26,7 +26,10 @@ func (h *handler) onWrite(ctx context.Context, in event.HookInput) (event.HookDe
 		}
 		return allow(), nil
 	}
-	_, repo := repoOf(in.CWD)
+	root, repo := repoOf(in.CWD)
+	if sameDir(root, h.opts.MemoryDir) {
+		repo = "" // a session inside the bank's own checkout has no project; its name must not scope the note
+	}
 	res, err := h.reindex(ctx, rel, repo)
 	if err != nil {
 		return allow(), err
