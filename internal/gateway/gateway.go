@@ -57,7 +57,7 @@ func NewGatewayVerb(proxy ProxyController) verb.Verb {
 }
 
 var gatewayValueFlags = []string{
-	"provider", "profile", "model", "runner", "tier", "effort",
+	"provider", "profile", "account", "auth", "model", "runner", "tier", "effort",
 	"pool", "fallback", "task", "format", "addr", "vault", "agent", "client-token",
 	"pid", "label",
 }
@@ -86,6 +86,10 @@ func gatewaySpec(proxy ProxyController) verb.Spec {
 type ResolveFlags struct {
 	Provider  string
 	Profile   string
+	Account   string
+	Auth      string
+	OAuth     bool
+	APIKey    bool
 	Model     string
 	Runner    string
 	Tier      string
@@ -100,6 +104,32 @@ type ResolveFlags struct {
 	verbose   bool
 }
 
+func (rf *ResolveFlags) normalize() error {
+	rf.Model = string(route.ModelID(rf.Model).Normalize())
+	rf.Account = route.Account(rf.Account).Normalize()
+	if rf.OAuth && rf.APIKey {
+		return fmt.Errorf("--oauth and --apikey are mutually exclusive")
+	}
+	want := ""
+	switch {
+	case rf.OAuth:
+		want = string(route.AuthModeOAuth)
+	case rf.APIKey:
+		want = string(route.AuthModeAPIKey)
+	}
+	if want != "" {
+		if rf.Auth != "" && !strings.EqualFold(rf.Auth, want) {
+			return fmt.Errorf("--auth %q conflicts with --%s", rf.Auth, want)
+		}
+		rf.Auth = want
+	}
+	rf.Auth = strings.ToLower(strings.TrimSpace(rf.Auth))
+	if rf.Auth != "" && !route.AuthMode(rf.Auth).Valid() {
+		return fmt.Errorf("invalid --auth %q (want oauth|apikey|cli|key|pat|m2m|none)", rf.Auth)
+	}
+	return nil
+}
+
 func runGatewayResolve(ctx context.Context, args []string, streams verb.IO) int {
 	var rf ResolveFlags
 	fs := newResolveFlagSet("gateway resolve", &rf)
@@ -109,6 +139,10 @@ func runGatewayResolve(ctx context.Context, args []string, streams verb.IO) int 
 	}
 	if len(pos) != 1 || (rf.Format != "text" && rf.Format != "json") {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "<agent>"))
+		return verb.ExitUsage
+	}
+	if err := rf.normalize(); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code gateway resolve: %v\n", err)
 		return verb.ExitUsage
 	}
 	plan, planErr := PlanOrWiden(ctx, route.AgentID(pos[0]), rf)
@@ -132,6 +166,10 @@ func runGatewayDefault(ctx context.Context, proxy ProxyController, args []string
 	}
 	if code := verb.CheckTextJSON(streams, "gateway", pos, rf.Format); code != -1 {
 		return code
+	}
+	if err := rf.normalize(); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code gateway: %v\n", err)
+		return verb.ExitUsage
 	}
 	plan, planErr := PlanOrWiden(ctx, route.AgentID(*agent), rf)
 	exit := verb.ExitOK
@@ -180,6 +218,10 @@ func newResolveFlagSet(name string, rf *ResolveFlags) *flag.FlagSet {
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&rf.Provider, "provider", "", "target provider ID")
 	fs.StringVar(&rf.Profile, "profile", "", "target profile ID")
+	fs.StringVar(&rf.Account, "account", "", "target account handle (e.g. @edotau)")
+	fs.StringVar(&rf.Auth, "auth", "", "target auth mode (oauth|apikey|cli|key|pat|m2m|none)")
+	fs.BoolVar(&rf.OAuth, "oauth", false, "select user/subscription OAuth profiles (cli|oauth)")
+	fs.BoolVar(&rf.APIKey, "apikey", false, "select API-key/PAT profiles (key|pat)")
 	fs.StringVar(&rf.Model, "model", "", "plain model ID or alias")
 	fs.StringVar(&rf.Runner, "runner", "", "execution runner (cli|pi|serve|sdk|http|auto)")
 	fs.StringVar(&rf.Tier, "tier", "", "routing tier (fast|standard|deep|frontier)")
@@ -216,6 +258,9 @@ func loadPickOverlays(ctx context.Context, vaultPath string) (*registry.Registry
 }
 
 func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Input, error) {
+	if err := rf.normalize(); err != nil {
+		return pick.Input{}, err
+	}
 	now := time.Now().UTC()
 	reg, cat, tbl, err := loadPickOverlays(ctx, rf.VaultPath)
 	if err != nil {
@@ -274,6 +319,8 @@ func overlayFromFlags(agent string, rf ResolveFlags) route.Overlay {
 		Agent:    route.AgentID(agent),
 		Provider: route.ProviderID(rf.Provider),
 		Profile:  route.ProfileID(rf.Profile),
+		Account:  rf.Account,
+		Auth:     route.AuthMode(rf.Auth),
 		Model:    route.ModelID(rf.Model),
 		Runner:   route.Runner(rf.Runner),
 		Tier:     route.Tier(rf.Tier),
@@ -503,11 +550,19 @@ type inventoryFilter struct {
 	agent    route.AgentID
 	provider route.ProviderID
 	profile  route.ProfileID
+	account  string
+	auth     route.AuthMode
+	direct   bool
 	asked    route.ProfileID // the profile the request names; it is reachable past its own agents and runners lists
 }
 
 func inventoryFilterFor(agent string, rf ResolveFlags) inventoryFilter {
-	f := inventoryFilter{asked: route.ProfileID(rf.Profile)}
+	f := inventoryFilter{
+		asked:   route.ProfileID(rf.Profile),
+		account: route.Account(rf.Account).Normalize(),
+		auth:    route.AuthMode(rf.Auth),
+		direct:  rf.Direct,
+	}
 	if rf.Fallback == "agents" || rf.Fallback == "all" {
 		return f
 	}
@@ -573,6 +628,12 @@ func appendProviderCells(
 		if prof.Disabled || (filter.profile != "" && prof.ID != filter.profile) {
 			continue
 		}
+		if filter.auth != "" && !filter.auth.MatchesKind(spec.EffectiveAuth(prof).Kind) {
+			continue
+		}
+		if filter.account != "" && !matchesAccount(prof, filter.account) {
+			continue
+		}
 		login := spec.ID.Login(prof.ID)
 		stampLoginHost(logins, login, spec, prof)
 		if models, ok, _ := cache.Get(string(login), now); ok {
@@ -581,19 +642,34 @@ func appendProviderCells(
 		modelIDs := modelsForProvider(spec, served[login], cat)
 		byWire := groupModelsByWire(spec, modelIDs, served[login], cat)
 		requireServed := len(served[login]) > 0
+		asked := filter.asked == prof.ID || filter.auth != "" || filter.account != ""
 		for _, agent := range agentsForProvider(spec.ID) {
 			if filter.agent != "" && agent != filter.agent {
 				continue
 			}
-			cells = appendAgentCells(cells, spec, prof, login, agent, byWire, cat, requireServed, filter.asked == prof.ID)
+			cells = appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, asked, filter.direct)
 		}
 	}
 	return cells
 }
 
+func matchesAccount(prof registry.ProfileSpec, want string) bool {
+	if acct := route.Account(prof.Account).Normalize(); acct != "" && strings.EqualFold(acct, want) {
+		return true
+	}
+	return strings.EqualFold(string(prof.ID), want)
+}
+
 func appendAgentCells(
 	cells []inventory.CellSpec, spec registry.ProviderSpec, prof registry.ProfileSpec,
 	login route.LoginID, agent route.AgentID, byWire []wireGroup, cat *models.Catalog, requireServed, asked bool,
+) []inventory.CellSpec {
+	return appendAgentCellsWith(cells, spec, prof, login, agent, byWire, cat, requireServed, asked, false)
+}
+
+func appendAgentCellsWith(
+	cells []inventory.CellSpec, spec registry.ProviderSpec, prof registry.ProfileSpec,
+	login route.LoginID, agent route.AgentID, byWire []wireGroup, cat *models.Catalog, requireServed, asked, forceDirect bool,
 ) []inventory.CellSpec {
 	for _, runner := range runnersFor(agent, spec.ID) {
 		if !asked && !prof.Takes(agent, runner) {
@@ -606,7 +682,7 @@ func appendAgentCells(
 			}
 			cells = append(cells, inventory.CellSpec{
 				Agent: agent, Provider: spec.ID, Profile: prof.ID, Login: login,
-				Wire: wg.wire, Runner: runner, Direct: directEligible(spec, prof, agent, runner, wg.wire),
+				Wire: wg.wire, Runner: runner, Direct: directEligibleFor(spec, prof, agent, runner, wg.wire, forceDirect),
 				Models: eligible, RequireServed: requireServed,
 			})
 		}
@@ -619,13 +695,30 @@ func appendAgentCells(
 func directEligible(
 	spec registry.ProviderSpec, prof registry.ProfileSpec, agent route.AgentID, runner route.Runner, wire route.Wire,
 ) bool {
-	if b, ok := spec.EffectiveAgentBinding(prof, agent); ok && b.ViaProxy != nil && *b.ViaProxy {
+	return directEligibleFor(spec, prof, agent, runner, wire, false)
+}
+
+// directEligibleFor bypasses AgentBinding.ViaProxy when the caller explicitly requested --direct.
+func directEligibleFor(
+	spec registry.ProviderSpec, prof registry.ProfileSpec, agent route.AgentID, runner route.Runner, wire route.Wire, forceDirect bool,
+) bool {
+	if !forceDirect {
+		if b, ok := spec.EffectiveAgentBinding(prof, agent); ok && b.ViaProxy != nil && *b.ViaProxy {
+			return false
+		}
+		if spec.Surface != route.SurfaceDirect || !speaksWire(agent, runner, wire) {
+			return false
+		}
+		return runner != route.RunnerPi || prof.Auth != reach.AuthCLI
+	}
+	if (spec.Surface != route.SurfaceDirect && spec.Surface != route.SurfaceServing) || !speaksWire(agent, runner, wire) {
 		return false
 	}
-	if spec.Surface != route.SurfaceDirect || !speaksWire(agent, runner, wire) {
-		return false
+	authKind := reach.AuthKind(spec.EffectiveAuth(prof).Kind)
+	if authKind == "" {
+		authKind = prof.Auth
 	}
-	return runner != route.RunnerPi || prof.Auth != reach.AuthCLI
+	return runner != route.RunnerPi || authKind != reach.AuthCLI
 }
 
 // speaksWire is false for a vendor CLI that only sends OpenAI shapes on another wire: it needs the proxy to translate.

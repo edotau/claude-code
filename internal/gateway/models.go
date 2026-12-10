@@ -128,9 +128,13 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 			}
 			for _, m := range entry.Models {
 				catalog := registry.CatalogModel(spec, m.ID)
+				wire := m.Wire
+				if spec.ID == route.ProviderDatabricks && wire != route.WireInvocations {
+					wire = modelWire(spec, catalog, m.Wire, cat)
+				}
 				rows = append(rows, modelRow{
 					Provider: spec.ID, Profile: prof.ID, Host: entry.Host, ModelID: catalog,
-					Served: registry.ServedIn(spec, catalog, entry.Models), Wire: m.Wire, Ready: m.Ready, State: m.State,
+					Served: registry.ServedIn(spec, catalog, entry.Models), Wire: wire, Ready: m.Ready, State: m.State,
 					Fresh: entry.Fresh(now), Task: m.Task, Limits: limitsOf(m, cat, catalog), note: listingNote(entry, now),
 				})
 			}

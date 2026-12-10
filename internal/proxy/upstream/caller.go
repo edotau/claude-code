@@ -209,7 +209,7 @@ func dropHeaderTokens(h http.Header, key string, banned map[string]bool) {
 	var kept []string
 	for _, v := range h.Values(key) {
 		for tok := range strings.SplitSeq(v, ",") {
-			if tok = strings.TrimSpace(tok); tok != "" && !banned[tok] {
+			if tok = strings.TrimSpace(tok); tok != "" && !headerTokenBanned(tok, banned) {
 				kept = append(kept, tok)
 			}
 		}
@@ -218,6 +218,18 @@ func dropHeaderTokens(h http.Header, key string, banned map[string]bool) {
 	if len(kept) > 0 {
 		h.Set(key, strings.Join(kept, ","))
 	}
+}
+
+func headerTokenBanned(tok string, banned map[string]bool) bool {
+	if banned[tok] {
+		return true
+	}
+	for pat := range banned {
+		if prefix, ok := strings.CutSuffix(pat, "*"); ok && strings.HasPrefix(tok, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func applyHeadersAdd(h http.Header, adds map[string]string) {

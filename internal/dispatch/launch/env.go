@@ -110,9 +110,13 @@ func geminiWiring(r route.Resolved, a Access) wiring {
 // claudeWiring chooses auth transport from the row mechanism (proxy, sign-in, x-api-key, or bearer), never provider ID.
 func claudeWiring(r route.Resolved, a Access) wiring {
 	base := strings.TrimRight(a.BaseURL, "/")
-	w := wiring{flags: []string{"--model", string(r.Model)}}
+	model := string(r.Model)
+	if !r.ViaProxy {
+		model = r.DisplayModel()
+	}
+	w := wiring{flags: []string{"--model", model}, unset: []string{"ANTHROPIC_MODEL"}}
 	if r.Binding == nil && r.Surface != route.SurfaceServing && r.NamingInfo().Prefix() == "" {
-		w.unset = slices.Clone(servingEnv[route.AgentClaude])
+		w.unset = append(w.unset, servingEnv[route.AgentClaude]...)
 	}
 	apiKeyHeader := strings.EqualFold(r.AuthInfo().Header, "x-api-key") ||
 		(r.AuthInfo().Header == "" && r.Surface == route.SurfaceDirect && r.Wire == route.WireAnthropic)

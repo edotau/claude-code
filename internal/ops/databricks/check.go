@@ -1,6 +1,7 @@
 package databricks
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -127,7 +128,7 @@ func CheckProfile(
 		applyCachedModels(&res, servedCache, now)
 		return res
 	}
-	populateServing(&res, ctx, host, bearer, servedCache, now)
+	populateServing(&res, ctx, prov, host, bearer, servedCache, now)
 	return res
 }
 
@@ -224,6 +225,7 @@ func selectBearer(
 func populateServing(
 	res *ProfileCheck,
 	ctx context.Context,
+	prov registry.ProviderSpec,
 	host, bearer string,
 	servedCache *inventory.ServedCache,
 	now time.Time,
@@ -239,6 +241,11 @@ func populateServing(
 		res.Error = checkError(err)
 		applyCachedModels(res, servedCache, now)
 		return
+	}
+	for i := range models {
+		raw := cmp.Or(models[i].Served, models[i].ID)
+		models[i].Served = raw
+		models[i].ID = registry.CatalogModel(prov, raw)
 	}
 	res.Health = reach.HealthOK
 	res.Models = models

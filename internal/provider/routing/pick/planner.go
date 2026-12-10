@@ -89,7 +89,11 @@ func newPlanner(in Input) *planner {
 }
 
 func (p *planner) prepare() error {
+	if p.ask.Account != "" {
+		p.ask.Account = route.Account(p.ask.Account).Normalize()
+	}
 	if p.ask.Model != "" {
+		p.ask.Model = p.ask.Model.Normalize()
 		if err := models.ValidatePlainModelID(string(p.ask.Model)); err != nil {
 			return err
 		}
@@ -152,6 +156,9 @@ func (p *planner) primaryPin() (table.Pin, bool) {
 	}
 	// Switching providers or running under a locked pool drops an incompatible agent pin.
 	if pinned && o.Provider != "" && o.Provider != pin.Provider {
+		pin, pinned = table.Pin{}, false
+	}
+	if pinned && (o.Auth != "" || o.Account != "") && o.Provider == "" && o.Profile == "" && !p.hasProviderCell(pin.Agent, pin.Provider) {
 		pin, pinned = table.Pin{}, false
 	}
 	if pinned && p.poolLocked() && !p.pinInPool(pin) {
@@ -498,12 +505,36 @@ func (p *planner) noFallbackReason() string {
 		p.primary.Agent, p.primary.Provider, p.primary.Profile, p.primary.Model, p.ask.Tier, p.ask.Pool)
 }
 
+func (p *planner) hasProviderCell(agent route.AgentID, provider route.ProviderID) bool {
+	for _, entry := range p.in.Inventory.Entries {
+		if (agent == "" || entry.Agent == agent) && entry.Provider == provider {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *planner) emptyReason() string {
 	if len(p.plan.Skipped) != 0 {
-		skip := p.plan.Skipped[0]
+		skip := p.bestSkip()
 		return fmt.Sprintf("no route is eligible (%d rejected candidates); %s: %s", len(p.plan.Skipped), skip.Gate, skip.Reason)
 	}
 	return "closed inventory contains no route entries for the requested task"
+}
+
+func (p *planner) bestSkip() route.SkipReason {
+	for _, s := range p.plan.Skipped {
+		if s.Route != "" && (p.ask.Agent == "" || s.Agent == p.ask.Agent) &&
+			(p.ask.Provider == "" || s.Route.Login().Provider() == p.ask.Provider) {
+			return s
+		}
+	}
+	for _, s := range p.plan.Skipped {
+		if p.ask.Agent == "" || s.Agent == p.ask.Agent {
+			return s
+		}
+	}
+	return p.plan.Skipped[0]
 }
 
 // order respects policy group, login readiness and table rank, then picks the least-loaded login within ties.

@@ -47,7 +47,7 @@ func TestCallerDoBuffered(t *testing.T) {
 			BaseURL: srv.URL,
 			Endpoint: route.EndpointSpec{
 				BaseURL:     srv.URL,
-				HeadersDrop: []string{"anthropic-beta:advisor-tool-2026-03-01"},
+				HeadersDrop: []string{"anthropic-beta:advisor-tool-2026-03-01", "anthropic-beta:context-1m-*"},
 			},
 		},
 		prof: registry.ProfileSpec{ID: "p1", Provider: route.ProviderDatabricks},
@@ -64,7 +64,7 @@ func TestCallerDoBuffered(t *testing.T) {
 	req := Request{
 		Target: route.Resolved{Provider: route.ProviderDatabricks, Profile: "p1", Login: login, Model: "m1", Wire: route.WireAnthropic},
 		Body:   []byte(`{}`),
-		Header: http.Header{"Anthropic-Beta": {"keep-beta, advisor-tool-2026-03-01"}, "X-Secret-Client": {"nope"}},
+		Header: http.Header{"Anthropic-Beta": {"keep-beta, context-1m-2025-08-07, advisor-tool-2026-03-01"}, "X-Secret-Client": {"nope"}},
 	}
 	data, _, err := caller.DoBuffered(context.Background(), req, 64)
 	if err != nil || string(data) != `{"ok":true}` || gotPath != "/v1/messages" || gotBeta != "keep-beta" || gotAuth != "Bearer opaque-fixture-token-98765" || gotDrop != "" {

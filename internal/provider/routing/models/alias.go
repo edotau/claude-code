@@ -61,6 +61,7 @@ func (c *Catalog) standardAliases() error {
 		{"fable", "claude-fable-5-2"},
 		{"opus", "claude-opus-5-5"},
 		{"sonnet", "claude-sonnet-5-5"},
+		{"haiku", "claude-haiku-5-5"},
 	}
 	for _, pair := range defaults {
 		_, present := c.rows[route.ModelID(pair.id)]

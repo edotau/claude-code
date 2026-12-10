@@ -61,6 +61,58 @@ type canonicalProfile struct {
 	Agents   map[route.AgentID]route.AgentBindingSpec `json:"agents,omitempty"`
 }
 
+// Normalize returns a cloned provider row with legacy flat fields synced into typed specs.
+func Normalize(spec ProviderSpec) ProviderSpec { return normalize(spec) }
+
+// MarshalOverlay encodes provider rows into the canonical document matching providers.schema.json.
+func MarshalOverlay(rows map[route.ProviderID]ProviderSpec) ([]byte, error) {
+	out := make(map[route.ProviderID]canonicalProv, len(rows))
+	for _, id := range slices.Sorted(maps.Keys(rows)) {
+		row := rows[id]
+		row.ID = id
+		out[id] = toCanonicalProv(normalize(row))
+	}
+	data, err := json.MarshalIndent(canonicalDocument{Schema: SchemaVersion, Providers: out}, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("registry: encode providers overlay: %w", err)
+	}
+	return append(data, '\n'), nil
+}
+
+func toCanonicalProv(s ProviderSpec) canonicalProv {
+	var profs map[route.ProfileID]canonicalProfile
+	if len(s.Profiles) > 0 {
+		profs = make(map[route.ProfileID]canonicalProfile, len(s.Profiles))
+		for id, p := range s.Profiles {
+			profs[id] = toCanonicalProfile(p)
+		}
+	}
+	return canonicalProv{
+		ID: s.ID, Name: s.Name, Pools: slices.Clone(s.Pools), Surface: s.Surface, Wire: s.Wire,
+		Endpoint: s.Endpoint.Clone(), Auth: s.AuthSpec.Clone(), Billing: s.Billing,
+		ModelNaming: s.ModelNaming.Clone(), LastResort: s.LastResort, Disabled: s.Disabled,
+		Models: slices.Clone(s.Models), Agents: cloneBindings(s.AgentBindings), Profiles: profs,
+	}
+}
+
+func toCanonicalProfile(p ProfileSpec) canonicalProfile {
+	bindings := cloneBindings(p.AgentBindings)
+	if len(bindings) == 0 && len(p.Agents) > 0 {
+		bindings = make(map[route.AgentID]route.AgentBindingSpec, len(p.Agents))
+		for _, a := range p.Agents {
+			bindings[a] = route.AgentBindingSpec{
+				Agent:   a,
+				Runners: route.RunnersSpec{Allowed: slices.Clone(p.Runners)},
+			}
+		}
+	}
+	return canonicalProfile{
+		ID: p.ID, Provider: p.Provider, Account: p.Account, Pools: slices.Clone(p.Pools),
+		Endpoint: p.Endpoint.Clone(), Auth: p.AuthSpec.Clone(), Billing: p.Billing,
+		Disabled: p.Disabled, Agents: bindings,
+	}
+}
+
 // SchemaJSON renders the JSON Schema for canonical provider documents via google/jsonschema-go.
 func SchemaJSON() ([]byte, error) {
 	s, err := jsonschema.For[canonicalDocument](nil)
@@ -181,6 +233,31 @@ func convertWireRows(wire []wireProvider) ([]ProviderSpec, error) {
 	return out, nil
 }
 
+type wireAuthSpec struct {
+	Kind            string   `json:"kind,omitempty"`
+	Header          string   `json:"header,omitempty"`
+	Prefix          string   `json:"prefix,omitempty"`
+	EnvKey          string   `json:"env_key,omitempty"`
+	SecretRef       string   `json:"secret_ref,omitempty"`
+	ClientIDRef     string   `json:"client_id_ref,omitempty"`
+	ClientSecretRef string   `json:"client_secret_ref,omitempty"`
+	AuthCommand     []string `json:"auth_command,omitempty"`
+	AccountCommand  []string `json:"account_command,omitempty"`
+}
+
+func (w wireAuthSpec) toAuthSpec() route.AuthSpec {
+	return route.AuthSpec{
+		Kind:            w.Kind,
+		Header:          w.Header,
+		Prefix:          w.Prefix,
+		SecretRef:       cmp.Or(w.SecretRef, w.EnvKey),
+		ClientIDRef:     w.ClientIDRef,
+		ClientSecretRef: w.ClientSecretRef,
+		AuthCommand:     slices.Clone(w.AuthCommand),
+		AccountCommand:  slices.Clone(w.AccountCommand),
+	}
+}
+
 type wireProvider struct {
 	ID             route.ProviderID                         `json:"id"`
 	Name           string                                   `json:"name"`
@@ -189,7 +266,7 @@ type wireProvider struct {
 	Surface        route.Surface                            `json:"surface"`
 	Endpoint       route.EndpointSpec                       `json:"endpoint"`
 	Auth           json.RawMessage                          `json:"auth"`
-	AuthSpec       route.AuthSpec                           `json:"auth_spec"`
+	AuthSpec       wireAuthSpec                             `json:"auth_spec"`
 	ModelNaming    route.ModelNamingSpec                    `json:"model_naming"`
 	Agents         map[route.AgentID]route.AgentBindingSpec `json:"agents"`
 	BaseURL        string                                   `json:"base_url"`
@@ -211,7 +288,7 @@ type wireProfile struct {
 	Pools            []route.Pool                             `json:"pools"`
 	Endpoint         route.EndpointSpec                       `json:"endpoint"`
 	Auth             json.RawMessage                          `json:"auth"`
-	AuthSpec         route.AuthSpec                           `json:"auth_spec"`
+	AuthSpec         wireAuthSpec                             `json:"auth_spec"`
 	BaseURL          string                                   `json:"base_url"`
 	Billing          meter.Billing                            `json:"billing"`
 	SecretName       string                                   `json:"secret_name"`
@@ -269,25 +346,26 @@ func (w wireProfile) toSpec() (ProfileSpec, error) {
 	}, nil
 }
 
-func decodeAuthField(raw json.RawMessage, extra route.AuthSpec) (reach.AuthKind, route.AuthSpec, error) {
+func decodeAuthField(raw json.RawMessage, extra wireAuthSpec) (reach.AuthKind, route.AuthSpec, error) {
+	ex := extra.toAuthSpec()
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
-		return reach.AuthKind(extra.Kind), extra, nil
+		return reach.AuthKind(ex.Kind), ex, nil
 	}
 	if raw[0] == '"' {
 		var kind reach.AuthKind
 		if err := json.Unmarshal(raw, &kind); err != nil {
 			return "", route.AuthSpec{}, fmt.Errorf("auth: %w", err)
 		}
-		extra.Kind = cmp.Or(extra.Kind, string(kind))
-		return kind, extra, nil
+		ex.Kind = cmp.Or(ex.Kind, string(kind))
+		return kind, ex, nil
 	}
 	if raw[0] == '{' {
-		var spec route.AuthSpec
+		var spec wireAuthSpec
 		if err := unmarshalStrict(raw, &spec); err != nil {
 			return "", route.AuthSpec{}, fmt.Errorf("auth: %w", err)
 		}
-		merged := spec.Merge(extra)
+		merged := spec.toAuthSpec().Merge(ex)
 		return reach.AuthKind(merged.Kind), merged, nil
 	}
 	return "", route.AuthSpec{}, errors.New("auth must be a string or auth object")
@@ -359,8 +437,8 @@ func syncProviderFields(spec ProviderSpec) ProviderSpec {
 	spec.ModelNaming = spec.EffectiveModelNaming()
 	spec.AuthSpec.Kind = cmp.Or(spec.AuthSpec.Kind, string(spec.Auth))
 	spec.Auth = cmp.Or(spec.Auth, reach.AuthKind(spec.AuthSpec.Kind))
-	spec.AuthSpec.EnvKey = cmp.Or(spec.AuthSpec.EnvKey, spec.EnvKey)
-	spec.EnvKey = cmp.Or(spec.EnvKey, spec.AuthSpec.EnvKey)
+	spec.AuthSpec.SecretRef = cmp.Or(spec.AuthSpec.SecretRef, spec.EnvKey)
+	spec.EnvKey = cmp.Or(spec.EnvKey, spec.AuthSpec.SecretRef)
 	if len(spec.AuthSpec.AuthCommand) == 0 {
 		spec.AuthSpec.AuthCommand = slices.Clone(spec.AuthCommand)
 	} else if len(spec.AuthCommand) == 0 {
@@ -442,7 +520,8 @@ func builtinDefaults() []ProviderSpec {
 	rows := []ProviderSpec{
 		{
 			ID: route.ProviderAnthropic, Name: "Anthropic", Wire: route.WireAnthropic, Surface: route.SurfaceDirect,
-			BaseURL: "https://api.anthropic.com", Auth: reach.AuthKey, EnvKey: "ANTHROPIC_API_KEY",
+			BaseURL: "https://api.anthropic.com", Auth: reach.AuthKey,
+			AuthSpec: route.AuthSpec{Kind: string(reach.AuthKey), Header: "x-api-key", SecretRef: "ANTHROPIC_API_KEY"},
 			Billing:  meter.BillingAPI,
 			Endpoint: route.EndpointSpec{BaseURL: "https://api.anthropic.com", HTTPVersion: "1.1"},
 		},
@@ -450,8 +529,9 @@ func builtinDefaults() []ProviderSpec {
 		builtinGitHub(),
 		{
 			ID: route.ProviderGoogle, Name: "Google", Wire: route.WireGemini, Surface: route.SurfaceDirect,
-			BaseURL: "https://generativelanguage.googleapis.com", Auth: reach.AuthKey, EnvKey: "GEMINI_API_KEY",
-			Billing: meter.BillingAPI,
+			BaseURL: "https://generativelanguage.googleapis.com", Auth: reach.AuthKey,
+			AuthSpec: route.AuthSpec{Kind: string(reach.AuthKey), SecretRef: "GEMINI_API_KEY"},
+			Billing:  meter.BillingAPI,
 		},
 		{
 			ID: route.ProviderMagnitude, Name: "Magnitude", Wire: route.WireOpenAI, Surface: route.SurfaceServing,
@@ -463,8 +543,9 @@ func builtinDefaults() []ProviderSpec {
 		},
 		{
 			ID: route.ProviderOpenAI, Name: "OpenAI", Wire: route.WireResponses, Surface: route.SurfaceDirect,
-			BaseURL: "https://api.openai.com/v1", Auth: reach.AuthKey, EnvKey: "OPENAI_API_KEY",
-			Billing: meter.BillingAPI,
+			BaseURL: "https://api.openai.com/v1", Auth: reach.AuthKey,
+			AuthSpec: route.AuthSpec{Kind: string(reach.AuthKey), Header: "Authorization", Prefix: "Bearer", SecretRef: "OPENAI_API_KEY"},
+			Billing:  meter.BillingAPI,
 		},
 	}
 	for i := range rows {
@@ -475,14 +556,16 @@ func builtinDefaults() []ProviderSpec {
 
 func builtinDatabricks() ProviderSpec {
 	return ProviderSpec{
-		ID: route.ProviderDatabricks, Name: "Databricks", Wire: route.WireOpenAI, Surface: route.SurfaceServing,
-		Auth: reach.AuthM2M, Billing: meter.BillingAPI,
+		ID: route.ProviderDatabricks, Name: "Databricks", Wire: route.WireAnthropic, Surface: route.SurfaceServing,
+		Auth: reach.AuthOAuth, Billing: meter.BillingAPI,
+		AuthSpec: route.AuthSpec{Kind: string(reach.AuthOAuth), Header: "Authorization", Prefix: "Bearer"},
 		Endpoint: route.EndpointSpec{
 			BaseURL:   "https://{host}/serving-endpoints",
 			WirePaths: map[route.Wire]string{route.WireAnthropic: "/anthropic", route.WireGemini: "/gemini/v1beta"},
 			HeadersDrop: []string{
 				"anthropic-beta:advanced-tool-use-2025-11-20",
 				"anthropic-beta:advisor-tool-2026-03-01",
+				"anthropic-beta:context-1m-*",
 				"anthropic-beta:extended-cache-ttl-2025-04-11",
 			},
 		},
@@ -493,8 +576,11 @@ func builtinDatabricks() ProviderSpec {
 func builtinGitHub() ProviderSpec {
 	return ProviderSpec{
 		ID: route.ProviderGitHub, Name: "GitHub Copilot", Wire: route.WireOpenAI, Surface: route.SurfaceCLI,
-		Auth: reach.AuthCLI, EnvKey: "COPILOT_GITHUB_TOKEN", Billing: meter.BillingSubscription,
-		AccountCommand: []string{"gh", "auth", "token", "--user", "{account}"},
+		Auth: reach.AuthCLI, Billing: meter.BillingSubscription,
+		AuthSpec: route.AuthSpec{
+			Kind: string(reach.AuthCLI), Header: "Authorization", Prefix: "Bearer",
+			SecretRef: "COPILOT_GITHUB_TOKEN", AccountCommand: []string{"gh", "auth", "token", "--user", "{account}"},
+		},
 		Endpoint: route.EndpointSpec{
 			BaseURL: "https://api.githubcopilot.com",
 			HeadersAdd: map[string]string{

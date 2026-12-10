@@ -164,7 +164,7 @@ func (a *Acquirer) sealedFrom(reply tokenReply, previousRefresh string) SealedOA
 }
 
 func oauthSecretName(profile registry.ProfileSpec) string {
-	return firstNonEmpty(profile.SecretName, registry.SecretName(profile.Provider, profile.ID, "OAUTH"))
+	return firstNonEmpty(profile.AuthSpec.SecretRef, profile.SecretName, registry.SecretName(profile.Provider, profile.ID, "OAUTH"))
 }
 
 func (a *Acquirer) readOAuth(ctx context.Context, profile registry.ProfileSpec) (SealedOAuth, error) {

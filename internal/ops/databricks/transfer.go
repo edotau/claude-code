@@ -87,8 +87,10 @@ func PlanImport(cfg auth.DBXConfig, reg *registry.Registry) []ImportItem {
 		default:
 			item.Action = ActionAdd
 			item.Spec = registry.ProfileSpec{
-				ID: route.ProfileID(name), Provider: route.ProviderDatabricks, BaseURL: item.Host,
-				WorkspaceHost: item.Host, Auth: item.Auth, Billing: meter.BillingAPI,
+				ID: route.ProfileID(name), Provider: route.ProviderDatabricks,
+				Endpoint: route.EndpointSpec{Host: item.Host},
+				AuthSpec: route.AuthSpec{Kind: string(item.Auth)},
+				BaseURL:  item.Host, WorkspaceHost: item.Host, Auth: item.Auth, Billing: meter.BillingAPI,
 			}
 		}
 		items = append(items, item)
@@ -119,12 +121,11 @@ func MergeImport(overlay []byte, base registry.ProviderSpec, items []ImportItem)
 	}
 	row.Profiles = profiles
 	rows[route.ProviderDatabricks] = row
-	doc := map[string]any{"schema": registry.SchemaVersion, "providers": rows}
-	data, err := json.MarshalIndent(doc, "", "  ")
+	data, err := registry.MarshalOverlay(rows)
 	if err != nil {
 		return nil, fmt.Errorf("databricks: encode providers overlay: %w", err)
 	}
-	return append(data, '\n'), nil
+	return data, nil
 }
 
 // overlayRows decodes an overlay document (row list or id-keyed object) into rows keyed by provider id.

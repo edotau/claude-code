@@ -146,18 +146,23 @@ func decodeListing(body io.Reader, provider route.ProviderID, page any) error {
 // appendEndpoints keeps chat-capable endpoints with valid model names; embeddings and malformed names are dropped.
 func appendEndpoints(models []reach.ServedModel, endpoints []dbxEndpoint) []reach.ServedModel {
 	for _, ep := range endpoints {
-		id := route.ModelID(strings.TrimSpace(ep.Name))
-		if !id.Valid() || strings.Contains(strings.ToLower(ep.Task), "embedding") {
+		rawID := route.ModelID(strings.TrimSpace(ep.Name))
+		if !rawID.Valid() || strings.Contains(strings.ToLower(ep.Task), "embedding") {
 			continue
 		}
-		family := modelFamily(string(id))
+		id := rawID
+		if plain := route.ModelID(strings.TrimPrefix(string(rawID), "databricks-")); plain != rawID && plain.Valid() {
+			id = plain
+		}
+		family := modelFamily(string(rawID))
 		ready := strings.TrimSpace(ep.State.Ready)
 		models = append(models, reach.ServedModel{
 			ID:        id,
+			Served:    rawID,
 			Family:    family,
 			Wire:      databricksWire(family, ep.Task),
 			Task:      strings.TrimSpace(ep.Task),
-			Reasoning: reasoningModel(string(id)),
+			Reasoning: reasoningModel(string(rawID)),
 			Ready:     strings.EqualFold(ready, databricksReady),
 			State:     ready,
 		})
@@ -168,7 +173,9 @@ func appendEndpoints(models []reach.ServedModel, endpoints []dbxEndpoint) []reac
 // modelFamily names the vendor family from the endpoint name; unknown names have no family.
 func modelFamily(name string) string {
 	lower := strings.ToLower(name)
-	for _, family := range []string{"claude", "gpt", "gemini", "llama", "qwen", "gemma", "mistral", "mixtral", "dbrx"} {
+	for _, family := range []string{
+		"claude", "gpt", "gemini", "llama", "qwen", "gemma", "kimi", "glm", "grok", "mistral", "mixtral", "dbrx",
+	} {
 		if strings.Contains(lower, family) {
 			return family
 		}
@@ -179,12 +186,14 @@ func modelFamily(name string) string {
 	return ""
 }
 
-// databricksWire picks the dialect: Claude speaks Messages, agent endpoints Responses, chat tasks OpenAI chat.
+// databricksWire picks the dialect: Claude Messages, Gemini native, responses tasks, else OpenAI chat.
 func databricksWire(family, task string) route.Wire {
 	task = strings.ToLower(task)
 	switch {
 	case family == "claude":
 		return route.WireAnthropic
+	case family == "gemini":
+		return route.WireGemini
 	case strings.Contains(task, "responses"):
 		return route.WireResponses
 	case strings.HasPrefix(task, "llm/") || family != "":
@@ -197,8 +206,11 @@ func databricksWire(family, task string) route.Wire {
 func reasoningModel(name string) bool {
 	lower := strings.ToLower(name)
 	for _, marker := range []string{
+		"claude-fable", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5",
 		"claude-opus-4", "claude-sonnet-4", "claude-3-7", "claude-haiku-4",
-		"gpt-5", "-o1", "-o3", "-o4", "gemini-2-5", "gemini-2.5", "gemini-3", "qwen3",
+		"gpt-6", "gpt-5", "-o1", "-o3", "-o4",
+		"gemini-4", "gemini-3", "gemini-2-5", "gemini-2.5",
+		"qwen4", "qwen3", "kimi-k3", "glm-5",
 	} {
 		if strings.Contains(lower, marker) {
 			return true

@@ -197,6 +197,12 @@
                       "profile": {
                         "type": "string"
                       },
+                      "account": {
+                        "type": "string"
+                      },
+                      "auth": {
+                        "type": "string"
+                      },
                       "model": {
                         "type": "string"
                       },
@@ -271,6 +277,12 @@
                         "type": "string"
                       },
                       "profile": {
+                        "type": "string"
+                      },
+                      "account": {
+                        "type": "string"
+                      },
+                      "auth": {
                         "type": "string"
                       },
                       "model": {

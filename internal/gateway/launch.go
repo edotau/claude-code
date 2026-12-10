@@ -92,7 +92,7 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 		verb.PaintUsage(streams.Err, func(w io.Writer) { printLaunchUsage(w, s) })
 		return verb.ExitUsage
 	}
-	if s.provider != "" && lf.provider == "" && lf.profile != "" {
+	if s.provider != "" && lf.provider == "" && (lf.profile != "" || lf.auth != "" || lf.oauth || lf.apiKey || lf.account != "") {
 		lf.provider = s.provider
 	}
 	return runLaunch(ctx, s.verb, s.agent, lf, streams)
@@ -118,7 +118,7 @@ func runDbxLaunch(ctx context.Context, args []string, streams verb.IO) int {
 		return runDbxDesktopSession(ctx, string(lf.profile), streams)
 	}
 	if model != "" {
-		lf.model = model
+		lf.model = string(route.ModelID(model).Normalize())
 	}
 	lf.provider = route.ProviderDatabricks
 	if lf.profile == "" {
@@ -247,6 +247,10 @@ func hasAgentPin(ctx context.Context, agent route.AgentID, vaultPath string) boo
 type launchFlags struct {
 	provider  route.ProviderID
 	profile   route.ProfileID
+	account   string
+	auth      string
+	oauth     bool
+	apiKey    bool
 	model     string
 	vaultPath string
 	direct    bool
@@ -264,23 +268,16 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 		switch name {
 		case "--":
 			lf.rest = args[i+1:]
-			return lf, false, nil
+			return lf, false, lf.validate()
 		case "-h", "--help":
 			return lf, true, nil
-		case "--dry-run", "--direct", "--desktop":
+		case "--dry-run", "--direct", "--desktop", "--oauth", "--apikey":
 			on, err := launchBool(name, value, hasValue)
 			if err != nil {
 				return lf, false, err
 			}
-			switch name {
-			case "--direct":
-				lf.direct = on
-			case "--desktop":
-				lf.desktop = on
-			default:
-				lf.dryRun = on
-			}
-		case "--provider", "--profile", "-p", "--model", "--vault":
+			lf.setBool(name, on)
+		case "--provider", "--profile", "-p", "--account", "--auth", "--model", "--vault":
 			if !hasValue {
 				if i+1 >= len(args) {
 					return lf, false, fmt.Errorf("%s needs a value", name)
@@ -291,10 +288,36 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 			lf.set(name, value)
 		default:
 			lf.rest = args[i:]
-			return lf, false, nil
+			return lf, false, lf.validate()
 		}
 	}
-	return lf, false, nil
+	return lf, false, lf.validate()
+}
+
+func (lf *launchFlags) setBool(name string, on bool) {
+	switch name {
+	case "--direct":
+		lf.direct = on
+	case "--desktop":
+		lf.desktop = on
+	case "--oauth":
+		lf.oauth = on
+	case "--apikey":
+		lf.apiKey = on
+	default:
+		lf.dryRun = on
+	}
+}
+
+func (lf *launchFlags) validate() error {
+	lf.model = string(route.ModelID(lf.model).Normalize())
+	lf.account = route.Account(lf.account).Normalize()
+	rf := ResolveFlags{Auth: lf.auth, OAuth: lf.oauth, APIKey: lf.apiKey}
+	if err := rf.normalize(); err != nil {
+		return err
+	}
+	lf.auth = rf.Auth
+	return nil
 }
 
 // launchBool reads a bare boolean flag as true and --flag=<bool> as written.
@@ -315,6 +338,10 @@ func (lf *launchFlags) set(name, value string) {
 		lf.provider = route.ProviderID(value)
 	case "--profile", "-p":
 		lf.profile = route.ProfileID(value)
+	case "--account":
+		lf.account = value
+	case "--auth":
+		lf.auth = value
 	case "--model":
 		lf.model = value
 	case "--vault":
@@ -336,7 +363,7 @@ func directForVault(lf launchFlags, errOut io.Writer) launchFlags {
 func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchFlags, streams verb.IO) int {
 	target := launch.Target{Agent: agent, Model: lf.model, Args: lf.rest}
 	lf = directForVault(lf, streams.Err)
-	if lf.provider != "" || lf.profile != "" || (lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath)) {
+	if lf.provider != "" || lf.profile != "" || lf.auth != "" || lf.account != "" || (lf.usePin && hasAgentPin(ctx, agent, lf.vaultPath)) {
 		r, err := resolveLaunchRoute(ctx, agent, lf)
 		if err != nil {
 			return verb.FailRuntime(streams, name, err)
@@ -389,8 +416,8 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		}
 	}
 	rf := ResolveFlags{
-		Provider: string(lf.provider), Profile: string(lf.profile), Model: lf.model,
-		VaultPath: lf.vaultPath, Direct: lf.direct,
+		Provider: string(lf.provider), Profile: string(lf.profile), Account: lf.account, Auth: lf.auth,
+		OAuth: lf.oauth, APIKey: lf.apiKey, Model: lf.model, VaultPath: lf.vaultPath, Direct: lf.direct,
 	}
 	in, err := LoadPickInput(ctx, string(agent), rf)
 	if err != nil {
@@ -402,6 +429,11 @@ func resolveLaunchRoute(ctx context.Context, agent route.AgentID, lf launchFlags
 		// The pinned provider does not serve the model; `gateway resolve` widens the same way, and no model is swapped.
 		if wider, werr := PlanOrWiden(ctx, agent, rf); werr == nil {
 			plan, planErr, widened = wider, nil, true
+		}
+	}
+	if !widened && len(plan.Hops) > 0 {
+		if reg, rerr := launchRegistry(ctx, lf.vaultPath); rerr == nil {
+			StampRoutePlan(reg, &plan)
 		}
 	}
 	hop, ok := plan.Primary()
@@ -608,9 +640,13 @@ func printLaunchUsage(w io.Writer, s launchSpec) {
 // launchFlagRows lists the launcher's own flags; they are parsed by hand, so no flag.FlagSet can list them.
 func launchFlagRows(desktop bool) []verb.HelpRow {
 	rows := []verb.HelpRow{
+		{Name: "--account", Summary: "select a profile by account handle (e.g. @edotau)"},
+		{Name: "--apikey", Summary: "select an API-key/PAT profile (key|pat)"},
+		{Name: "--auth", Summary: "select a profile by auth mode (oauth|apikey|cli|key|pat|m2m|none)"},
 		{Name: "--direct", Summary: "skip the proxy and hand the vendor CLI the provider credential"},
 		{Name: "--dry-run", Summary: "print the label, argv and env var names it would set; never values"},
 		{Name: "--model", Summary: "plain model id or alias"},
+		{Name: "--oauth", Summary: "select a user/subscription OAuth profile (cli|oauth)"},
 		{Name: "--profile", Summary: "provider profile to route through (short: -p)"},
 		{Name: "--provider", Summary: "provider that owns the profile"},
 		{Name: "--vault", Summary: "vault database path"},

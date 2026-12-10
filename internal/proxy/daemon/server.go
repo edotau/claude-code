@@ -335,6 +335,7 @@ func geminiWireOf(path string) (route.Wire, route.ModelID, bool, bool) {
 		return "", "", false, false
 	}
 	model, method, found := strings.Cut(rest, ":")
+	model = string(route.ModelID(model).Normalize())
 	if !found || model == "" || strings.Contains(model, "/") {
 		return "", "", false, false
 	}
@@ -421,6 +422,7 @@ func (s *Server) callOf(r *http.Request, shape callShape, claims auth.SessionCla
 	if shape.wire != route.WireGemini {
 		model, stream = route.ModelID(peek.Model), peek.Stream
 	}
+	model = model.Normalize()
 	dispatch, try, agent := traceOf(r, shape, claims)
 	agentType := ""
 	if claims.Dispatch == "" && dispatch != "" { // the same warm-worker headers that named the dispatch

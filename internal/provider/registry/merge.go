@@ -84,6 +84,9 @@ func inherit(spec ProviderSpec) ProviderSpec {
 		if profile.Billing == "" {
 			profile.Billing = spec.Billing
 		}
+		if len(profile.Pools) == 0 {
+			profile.Pools = slices.Clone(spec.Pools)
+		}
 		profile.Endpoint = spec.Endpoint.Merge(profile.Endpoint)
 		profile.AuthSpec = spec.AuthSpec.Merge(profile.AuthSpec)
 		profile = syncProfileFields(profile)

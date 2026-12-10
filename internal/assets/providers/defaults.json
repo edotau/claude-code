@@ -16,10 +16,9 @@
         "headers_drop": []
       },
       "auth": {
-        "kind": "key",
-        "header": "x-api-key",
+        "kind": "",
+        "header": "",
         "prefix": "",
-        "env_key": "ANTHROPIC_API_KEY",
         "secret_ref": "",
         "client_id_ref": "",
         "client_secret_ref": "",
@@ -68,7 +67,7 @@
         "ultra": {
           "id": "ultra",
           "provider": "anthropic",
-          "account": "",
+          "account": "edotau",
           "pools": ["auto", "native", "claude"],
           "endpoint": {
             "host": "",
@@ -82,7 +81,6 @@
             "kind": "cli",
             "header": "Authorization",
             "prefix": "Bearer",
-            "env_key": "",
             "secret_ref": "CLAUDE_CODE_OAUTH_TOKEN",
             "client_id_ref": "",
             "client_secret_ref": "",
@@ -120,22 +118,21 @@
             "host": "",
             "base_url": "",
             "wire_paths": {},
-            "http_version": "",
+            "http_version": "1.1",
             "headers_add": {},
             "headers_drop": []
           },
           "auth": {
-            "kind": "",
-            "header": "",
+            "kind": "key",
+            "header": "x-api-key",
             "prefix": "",
-            "env_key": "",
-            "secret_ref": "",
+            "secret_ref": "ANTHROPIC_API_KEY",
             "client_id_ref": "",
             "client_secret_ref": "",
             "auth_command": [],
             "account_command": []
           },
-          "billing": "",
+          "billing": "api",
           "disabled": false,
           "agents": {
             "opencode": {
@@ -172,8 +169,7 @@
         "kind": "key",
         "header": "Authorization",
         "prefix": "Bearer",
-        "env_key": "OPENAI_API_KEY",
-        "secret_ref": "",
+        "secret_ref": "OPENAI_API_KEY",
         "client_id_ref": "",
         "client_secret_ref": "",
         "auth_command": [],
@@ -232,8 +228,7 @@
         "kind": "cli",
         "header": "Authorization",
         "prefix": "Bearer",
-        "env_key": "GEMINI_API_KEY",
-        "secret_ref": "",
+        "secret_ref": "GEMINI_API_KEY",
         "client_id_ref": "",
         "client_secret_ref": "",
         "auth_command": [],
@@ -292,6 +287,7 @@
         "headers_drop": [
           "anthropic-beta:advanced-tool-use-2025-11-20",
           "anthropic-beta:advisor-tool-2026-03-01",
+          "anthropic-beta:context-1m-*",
           "anthropic-beta:extended-cache-ttl-2025-04-11"
         ]
       },
@@ -299,7 +295,6 @@
         "kind": "oauth",
         "header": "Authorization",
         "prefix": "Bearer",
-        "env_key": "",
         "secret_ref": "",
         "client_id_ref": "",
         "client_secret_ref": "",
@@ -403,8 +398,7 @@
         "kind": "cli",
         "header": "Authorization",
         "prefix": "Bearer",
-        "env_key": "COPILOT_GITHUB_TOKEN",
-        "secret_ref": "",
+        "secret_ref": "COPILOT_GITHUB_TOKEN",
         "client_id_ref": "",
         "client_secret_ref": "",
         "auth_command": [],
@@ -470,7 +464,6 @@
         "kind": "none",
         "header": "",
         "prefix": "",
-        "env_key": "",
         "secret_ref": "",
         "client_id_ref": "",
         "client_secret_ref": "",

@@ -48,7 +48,7 @@ type tokenReply struct {
 func (a *Acquirer) m2m(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
-	in, err := a.m2mInputs(ctx, profile)
+	in, err := a.m2mInputs(ctx, provider, profile)
 	if err != nil {
 		return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
 	}
@@ -66,14 +66,15 @@ func (a *Acquirer) m2m(
 }
 
 // m2mInputs reads host, client id and secret from the registry and vault, then from ~/.databrickscfg.
-func (a *Acquirer) m2mInputs(ctx context.Context, profile registry.ProfileSpec) (m2mInputs, error) {
+func (a *Acquirer) m2mInputs(ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec) (m2mInputs, error) {
+	eff := provider.EffectiveAuth(profile)
 	in := m2mInputs{host: workspaceHost(profile)}
-	id, _, err := a.vaultFirst(ctx, profile.ClientIDSecret)
+	id, _, err := a.vaultFirst(ctx, eff.ClientIDRef, profile.ClientIDSecret)
 	if err != nil {
 		return m2mInputs{}, err
 	}
 	in.clientID = firstNonEmpty(id, optionString("client_id", profile.Options))
-	secretNames := []string{profile.ClientSecretName, registry.SecretName(profile.Provider, profile.ID, "M2M")}
+	secretNames := []string{eff.ClientSecretRef, profile.ClientSecretName, registry.SecretName(profile.Provider, profile.ID, "M2M")}
 	in.secret, _, err = a.vaultFirst(ctx, secretNames...)
 	if err != nil {
 		return m2mInputs{}, err

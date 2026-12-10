@@ -17,7 +17,7 @@ import (
 type ModelMeta struct {
 	ID            route.ModelID      `json:"id"`
 	Family        string             `json:"family"`
-	Tier          route.Tier         `json:"tier"` // empty: a facts-only row that no tier ask ever selects
+	Tier          route.Tier         `json:"tier,omitempty"` // empty: a facts-only row that no tier ask ever selects
 	Wire          route.Wire         `json:"wire"`
 	ContextWindow int                `json:"context_window,omitempty"`
 	MaxOutput     int                `json:"max_output,omitempty"`

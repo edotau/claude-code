@@ -160,7 +160,7 @@ func servedCheck(cell CellSpec, listing []reach.ServedModel, listed bool, model 
 		return false, ""
 	}
 	i := slices.IndexFunc(listing, func(m reach.ServedModel) bool {
-		return servedMatches(cell.Provider, m.ID, model)
+		return servedMatches(cell.Provider, m.ID, model) || m.Served == model
 	})
 	if i < 0 {
 		return false, "not_listed: " + string(model) + " is not served on " + string(cell.loginOf())

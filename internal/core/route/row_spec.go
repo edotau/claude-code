@@ -72,7 +72,6 @@ type AuthSpec struct {
 	Kind            string   `json:"kind,omitempty"`
 	Header          string   `json:"header,omitempty"`
 	Prefix          string   `json:"prefix,omitempty"`
-	EnvKey          string   `json:"env_key,omitempty"`
 	SecretRef       string   `json:"secret_ref,omitempty"`
 	ClientIDRef     string   `json:"client_id_ref,omitempty"`
 	ClientSecretRef string   `json:"client_secret_ref,omitempty"`
@@ -87,13 +86,20 @@ func (a AuthSpec) Clone() AuthSpec {
 	return a
 }
 
-// Merge overlays non-empty fields of over onto a copy of a.
+// Merge overlays non-empty fields of over onto a copy of a; changing Kind drops parent credential sources.
 func (a AuthSpec) Merge(over AuthSpec) AuthSpec {
 	out := a.Clone()
+	if over.Kind != "" && out.Kind != "" && over.Kind != out.Kind {
+		out.SecretRef, out.ClientIDRef, out.ClientSecretRef = "", "", ""
+		out.AuthCommand, out.AccountCommand = nil, nil
+	}
 	out.Kind = cmp.Or(over.Kind, out.Kind)
-	out.Header = cmp.Or(over.Header, out.Header)
-	out.Prefix = cmp.Or(over.Prefix, out.Prefix)
-	out.EnvKey = cmp.Or(over.EnvKey, out.EnvKey)
+	if over.Header != "" && !strings.EqualFold(over.Header, out.Header) {
+		out.Header, out.Prefix = over.Header, over.Prefix
+	} else {
+		out.Header = cmp.Or(over.Header, out.Header)
+		out.Prefix = cmp.Or(over.Prefix, out.Prefix)
+	}
 	out.SecretRef = cmp.Or(over.SecretRef, out.SecretRef)
 	out.ClientIDRef = cmp.Or(over.ClientIDRef, out.ClientIDRef)
 	out.ClientSecretRef = cmp.Or(over.ClientSecretRef, out.ClientSecretRef)
@@ -108,7 +114,7 @@ func (a AuthSpec) Merge(over AuthSpec) AuthSpec {
 
 // IsZero reports whether every field of a is empty.
 func (a AuthSpec) IsZero() bool {
-	return a.Kind == "" && a.Header == "" && a.Prefix == "" && a.EnvKey == "" &&
+	return a.Kind == "" && a.Header == "" && a.Prefix == "" &&
 		a.SecretRef == "" && a.ClientIDRef == "" && a.ClientSecretRef == "" &&
 		len(a.AuthCommand) == 0 && len(a.AccountCommand) == 0
 }

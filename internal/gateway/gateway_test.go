@@ -113,3 +113,45 @@ func TestAppendAgentCellsGitHubAndUltra(t *testing.T) {
 		t.Fatalf("asked ultra cells missing pi runner: %+v", asked)
 	}
 }
+
+func TestDirectEligibleForForceDirect(t *testing.T) {
+	viaProxyTrue := true
+	anthropic := registry.ProviderSpec{ID: route.ProviderAnthropic, Surface: route.SurfaceDirect}
+	databricks := registry.ProviderSpec{ID: route.ProviderDatabricks, Surface: route.SurfaceServing}
+
+	apiViaProxy := registry.ProfileSpec{
+		ID: "api", Auth: reach.AuthKey,
+		AgentBindings: map[route.AgentID]route.AgentBindingSpec{
+			route.AgentClaude: {Agent: route.AgentClaude, ViaProxy: &viaProxyTrue},
+		},
+	}
+	ultraCLI := registry.ProfileSpec{ID: "ultra", Auth: reach.AuthCLI}
+	dbxProf := registry.ProfileSpec{ID: "dev", Auth: reach.AuthOAuth}
+
+	if directEligible(anthropic, apiViaProxy, route.AgentClaude, route.RunnerCLI, route.WireAnthropic) {
+		t.Fatal("default directEligible should honor via_proxy=true")
+	}
+	if !directEligibleFor(anthropic, apiViaProxy, route.AgentClaude, route.RunnerCLI, route.WireAnthropic, true) {
+		t.Fatal("forceDirect should override via_proxy=true on anthropic·api")
+	}
+	if !directEligibleFor(databricks, dbxProf, route.AgentClaude, route.RunnerCLI, route.WireAnthropic, true) {
+		t.Fatal("forceDirect should allow direct claude on databricks serving surface")
+	}
+	if directEligibleFor(anthropic, ultraCLI, route.AgentClaude, route.RunnerPi, route.WireAnthropic, true) {
+		t.Fatal("forceDirect must stay false for pi on auth.kind=cli")
+	}
+}
+
+func TestResolveFlagsNormalize(t *testing.T) {
+	rf := ResolveFlags{Model: "claude-opus-5-5[1m]", Account: "@edotau", OAuth: true}
+	if err := rf.normalize(); err != nil {
+		t.Fatalf("normalize valid flags: %v", err)
+	}
+	if rf.Model != "claude-opus-5-5" || rf.Account != "edotau" || rf.Auth != "oauth" {
+		t.Fatalf("normalized = (%q, %q, %q), want (claude-opus-5-5, edotau, oauth)", rf.Model, rf.Account, rf.Auth)
+	}
+	conflict := ResolveFlags{OAuth: true, APIKey: true}
+	if err := conflict.normalize(); err == nil {
+		t.Fatal("normalize(--oauth --apikey) = nil, want error")
+	}
+}

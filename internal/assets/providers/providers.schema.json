@@ -78,9 +78,6 @@
               "prefix": {
                 "type": "string"
               },
-              "env_key": {
-                "type": "string"
-              },
               "secret_ref": {
                 "type": "string"
               },
@@ -300,9 +297,6 @@
                       "type": "string"
                     },
                     "prefix": {
-                      "type": "string"
-                    },
-                    "env_key": {
                       "type": "string"
                     },
                     "secret_ref": {

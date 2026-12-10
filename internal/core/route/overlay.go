@@ -5,6 +5,8 @@ type Overlay struct {
 	Agent    AgentID           `json:"agent,omitempty"`
 	Provider ProviderID        `json:"provider,omitempty"`
 	Profile  ProfileID         `json:"profile,omitempty"`
+	Account  string            `json:"account,omitempty"`
+	Auth     AuthMode          `json:"auth,omitempty"`
 	Model    ModelID           `json:"model,omitempty"`
 	Runner   Runner            `json:"runner,omitempty"`
 	Tier     Tier              `json:"tier,omitempty"`
@@ -24,6 +26,8 @@ func (o Overlay) Valid() bool {
 		{string(o.Agent), o.Agent.Valid()},
 		{string(o.Provider), o.Provider.Valid()},
 		{string(o.Profile), o.Profile.Valid()},
+		{o.Account, Account(o.Account).Valid()},
+		{string(o.Auth), o.Auth.Valid()},
 		{string(o.Model), o.Model.Valid()},
 		{string(o.Runner), o.Runner.Valid() || o.Runner == RunnerAuto},
 		{string(o.Tier), o.Tier.Valid()},

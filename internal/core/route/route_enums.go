@@ -1,5 +1,7 @@
 package route
 
+import "strings"
+
 // Runner identifies the execution mechanism, independently of the agent and wire dialect.
 type Runner string
 
@@ -180,4 +182,42 @@ func (r HopRole) Valid() bool {
 		return true
 	}
 	return false
+}
+
+// AuthMode filters profiles by authentication style; oauth matches cli/oauth and apikey matches key/pat.
+type AuthMode string
+
+// Auth selectors for CLI flags and route overlays.
+const (
+	AuthModeOAuth  AuthMode = "oauth"
+	AuthModeAPIKey AuthMode = "apikey"
+	AuthModeCLI    AuthMode = "cli"
+	AuthModeKey    AuthMode = "key"
+	AuthModePAT    AuthMode = "pat"
+	AuthModeM2M    AuthMode = "m2m"
+	AuthModeNone   AuthMode = "none"
+)
+
+// Valid reports a known auth mode selector.
+func (m AuthMode) Valid() bool {
+	switch m {
+	case AuthModeOAuth, AuthModeAPIKey, AuthModeCLI, AuthModeKey, AuthModePAT, AuthModeM2M, AuthModeNone:
+		return true
+	}
+	return false
+}
+
+// MatchesKind reports whether a profile auth kind satisfies selector m.
+func (m AuthMode) MatchesKind(kind string) bool {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	switch m {
+	case "":
+		return true
+	case AuthModeOAuth:
+		return k == "oauth" || k == "cli"
+	case AuthModeAPIKey:
+		return k == "key" || k == "pat"
+	default:
+		return k == string(m)
+	}
 }

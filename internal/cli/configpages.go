@@ -148,9 +148,12 @@ func storeProviderRow(store *vault.Store, name string, pairs map[string]string) 
 	} else if row, err = configure.SetFields(row, pairs, "id", "profiles"); err != nil {
 		return false, err
 	}
-	rows[id] = row
-	doc := map[string]any{"schema": registry.SchemaVersion, "providers": rows}
-	return configure.StoreOverlayJSON(store, configure.Providers, doc)
+	rows[id] = registry.Normalize(row)
+	raw, err := registry.MarshalOverlay(rows)
+	if err != nil {
+		return false, err
+	}
+	return configure.StoreOverlayJSON(store, configure.Providers, json.RawMessage(raw))
 }
 
 func runConfigureAgents(ctx context.Context, args []string, streams verb.IO) int {

@@ -62,6 +62,7 @@ type Token struct {
 	Value      string
 	Kind       string
 	HeaderName string
+	Prefix     string
 	ExpiresAt  time.Time
 	Source     string
 	Identity   string
@@ -95,7 +96,11 @@ func (t Token) Apply(req *http.Request) {
 	case KindAPIKey:
 		req.Header.Set("x-api-key", t.Value)
 	case KindHeader:
-		req.Header.Set(t.HeaderName, t.Value)
+		val := t.Value
+		if t.Prefix != "" {
+			val = t.Prefix + " " + val
+		}
+		req.Header.Set(t.HeaderName, val)
 	default:
 		req.Header.Set("Authorization", "Bearer "+t.Value)
 	}
@@ -231,12 +236,13 @@ func (a *Acquirer) static(
 		token.Value, token.Source = value, SourceVault
 		return token, nil
 	}
-	if len(provider.AuthCommand) == 0 {
+	authCmd := provider.EffectiveAuth(profile).AuthCommand
+	if len(authCmd) == 0 {
 		looked := strings.Join(names, ", ")
 		return Token{}, fmt.Errorf("auth: %s: %w (looked for %s)", profile.Login(), ErrNoCredential, looked)
 	}
 	return a.cache.Do(ctx, profile.Login(), Slot{Bind: "command"}, func(ctx context.Context) (Token, error) {
-		out, err := runAuthCommand(ctx, provider.AuthCommand)
+		out, err := runAuthCommand(ctx, authCmd)
 		if err != nil {
 			return Token{}, fmt.Errorf("auth: %s: %w", profile.Login(), err)
 		}
@@ -248,17 +254,19 @@ func (a *Acquirer) static(
 	})
 }
 
-// staticNames lists the env and vault names of a key or PAT: explicit name, vendor env key, canonical name.
+// staticNames lists the env and vault names of a key or PAT: explicit secret_ref, legacy name, canonical name.
 func staticNames(provider registry.ProviderSpec, profile registry.ProfileSpec) []string {
+	eff := provider.EffectiveAuth(profile)
 	var names []string
 	add := func(name string) {
 		if name != "" && !slices.Contains(names, name) {
 			names = append(names, name)
 		}
 	}
+	add(eff.SecretRef)
 	add(profile.SecretName)
 	add(provider.EnvKey)
-	add(registry.SecretName(profile.Provider, profile.ID, strings.ToUpper(string(profile.Auth))))
+	add(registry.SecretName(profile.Provider, profile.ID, strings.ToUpper(cmp.Or(eff.Kind, string(profile.Auth)))))
 	return names
 }
 
@@ -267,14 +275,15 @@ func (a *Acquirer) accountToken(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec, token Token,
 ) (Token, bool, error) {
 	account := strings.TrimSpace(profile.Account)
-	if account == "" || len(provider.AccountCommand) == 0 {
+	acctCmd := provider.EffectiveAuth(profile).AccountCommand
+	if account == "" || len(acctCmd) == 0 {
 		return Token{}, false, nil
 	}
 	if strings.HasPrefix(account, "-") {
 		return Token{}, true, fmt.Errorf("auth: %s: account %q would be read as a flag", profile.Login(), account)
 	}
-	argv := make([]string, len(provider.AccountCommand))
-	for i, arg := range provider.AccountCommand {
+	argv := make([]string, len(acctCmd))
+	for i, arg := range acctCmd {
 		argv[i] = strings.ReplaceAll(arg, "{account}", account)
 	}
 	bound, err := a.cache.Do(ctx, profile.Login(), Slot{Bind: "account:" + account}, func(ctx context.Context) (Token, error) {
@@ -295,6 +304,7 @@ func (a *Acquirer) accountToken(
 func (a *Acquirer) cli(
 	ctx context.Context, provider registry.ProviderSpec, profile registry.ProfileSpec,
 ) (Token, error) {
+	eff := provider.EffectiveAuth(profile)
 	token := newToken(provider, profile, IdentityUser)
 	bound, isBound, err := a.accountToken(ctx, provider, profile, token)
 	if isBound && err == nil {
@@ -304,7 +314,7 @@ func (a *Acquirer) cli(
 		slog.Warn("auth: account token unavailable, using the provider's generic sources", "error", err)
 	}
 	// A profile naming its own secret never falls back to the provider's key: that is another account's credential.
-	name := cmp.Or(profile.SecretName, provider.EnvKey)
+	name := cmp.Or(eff.SecretRef, profile.SecretName, provider.EnvKey)
 	if value := a.getenv(name); value != "" {
 		token.Value, token.Source = value, SourceEnv
 		return token, nil
@@ -318,13 +328,13 @@ func (a *Acquirer) cli(
 		return token, nil
 	}
 	token.Source, token.Exposure = SourceCLI, reach.ExposureNone
-	if len(provider.AuthCommand) == 0 {
+	if len(eff.AuthCommand) == 0 {
 		return token, nil
 	}
 	token.ExpiresAt = a.now().Add(commandTTL)
 	// The status command's output is discarded: it may contain account details or tokens.
 	return a.cache.Do(ctx, profile.Login(), Slot{Bind: "cli-status"}, func(ctx context.Context) (Token, error) {
-		if _, err := runAuthCommand(ctx, provider.AuthCommand); err != nil {
+		if _, err := runAuthCommand(ctx, eff.AuthCommand); err != nil {
 			return Token{}, fmt.Errorf("auth: %s: cli sign-in check: %w: %w", profile.Login(), err, ErrNeedsLogin)
 		}
 		return token, nil
@@ -354,16 +364,21 @@ func (a *Acquirer) vaultFirst(ctx context.Context, names ...string) (string, boo
 	return "", false, nil
 }
 
-// newToken sets the header style: an explicit "header" option, else x-api-key for Anthropic keys, else Bearer.
+// newToken sets the header style from EffectiveAuth (or legacy options), falling back to x-api-key for Anthropic keys.
 func newToken(provider registry.ProviderSpec, profile registry.ProfileSpec, identity string) Token {
+	eff := provider.EffectiveAuth(profile)
 	token := Token{Kind: KindBearer, Identity: identity, Exposure: reach.ExposureRealCredential}
-	header := optionString("header", profile.Options, provider.Options)
+	header := cmp.Or(eff.Header, optionString("header", profile.Options, provider.Options))
+	prefix := eff.Prefix
+	kind := reach.AuthKind(cmp.Or(eff.Kind, string(profile.Auth)))
 	switch {
 	case strings.EqualFold(header, KindAPIKey):
 		token.Kind = KindAPIKey
-	case header != "" && !strings.EqualFold(header, KindBearer):
-		token.Kind, token.HeaderName = KindHeader, header
-	case header == "" && provider.Wire == route.WireAnthropic && profile.Auth == reach.AuthKey:
+	case strings.EqualFold(header, "Authorization") && prefix != "" && !strings.EqualFold(prefix, KindBearer):
+		token.Kind, token.HeaderName, token.Prefix = KindHeader, "Authorization", prefix
+	case header != "" && !strings.EqualFold(header, KindBearer) && !strings.EqualFold(header, "Authorization"):
+		token.Kind, token.HeaderName, token.Prefix = KindHeader, header, prefix
+	case header == "" && provider.Wire == route.WireAnthropic && kind == reach.AuthKey:
 		token.Kind = KindAPIKey
 	}
 	return token

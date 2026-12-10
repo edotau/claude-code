@@ -40,7 +40,7 @@ func TestErrorsAndFetchDatabricksServing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchDatabricksServing() error = %v", err)
 	}
-	if len(models) != 1 || models[0].ID != "databricks-claude-sonnet-4" || models[0].Wire != route.WireAnthropic || !models[0].Ready {
+	if len(models) != 1 || models[0].ID != "claude-sonnet-4" || models[0].Served != "databricks-claude-sonnet-4" || models[0].Wire != route.WireAnthropic || !models[0].Ready {
 		t.Fatalf("models = %+v; want 1 ready anthropic claude model", models)
 	}
 	if _, err := FetchDatabricksServing(context.Background(), srv.Client(), "", ""); err == nil {

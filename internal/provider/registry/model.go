@@ -132,7 +132,7 @@ func (p ProviderSpec) EffectiveEndpoint(prof ProfileSpec) route.EndpointSpec {
 func (p ProviderSpec) EffectiveAuth(prof ProfileSpec) route.AuthSpec {
 	base := p.AuthSpec.Clone()
 	base.Kind = cmp.Or(base.Kind, string(p.Auth))
-	base.EnvKey = cmp.Or(base.EnvKey, p.EnvKey)
+	base.SecretRef = cmp.Or(base.SecretRef, p.EnvKey)
 	if len(base.AuthCommand) == 0 {
 		base.AuthCommand = slices.Clone(p.AuthCommand)
 	}

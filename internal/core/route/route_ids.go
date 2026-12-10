@@ -134,6 +134,31 @@ func (id ModelID) Valid() bool {
 // String preserves the stored spelling, including invalid input.
 func (id ModelID) String() string { return string(id) }
 
+// Normalize trims whitespace and strips a client-only trailing [1m] context marker.
+func (id ModelID) Normalize() ModelID {
+	s := strings.TrimSpace(string(id))
+	if len(s) > 4 && strings.EqualFold(s[len(s)-4:], "[1m]") {
+		s = strings.TrimSpace(s[:len(s)-4])
+	}
+	return ModelID(s)
+}
+
+// Account names an external user or handle attached to a profile (e.g. "edotau" or "@edotau").
+type Account string
+
+// Normalize trims whitespace and strips an optional leading @ prefix.
+func (a Account) Normalize() string {
+	s := strings.TrimSpace(string(a))
+	s = strings.TrimPrefix(s, "@")
+	return strings.TrimSpace(s)
+}
+
+// Valid reports a non-empty plain handle after normalization.
+func (a Account) Valid() bool {
+	s := a.Normalize()
+	return s != "" && modelText(s).plain()
+}
+
 // modelText isolates text encoding checks from the model's routing-prefix and namespace grammar.
 type modelText string
 

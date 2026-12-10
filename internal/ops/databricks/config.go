@@ -136,7 +136,7 @@ func authFromSection(section auth.DBXSection) reach.AuthKind {
 
 // registryProfile finds the registry row whose id or cli_profile equals name; the provider row is always returned.
 func registryProfile(reg *registry.Registry, name string) (registry.ProviderSpec, registry.ProfileSpec, bool) {
-	fallback := registry.ProviderSpec{ID: route.ProviderDatabricks, Auth: reach.AuthM2M, Billing: meter.BillingAPI}
+	fallback := registry.ProviderSpec{ID: route.ProviderDatabricks, Wire: route.WireAnthropic, Auth: reach.AuthOAuth, Billing: meter.BillingAPI}
 	if reg == nil {
 		return fallback, registry.ProfileSpec{}, false
 	}

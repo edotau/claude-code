@@ -1,13 +1,17 @@
 package registry
 
 import (
+	"encoding/json"
+	"io/fs"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/google/jsonschema-go/jsonschema"
 )
 
 // defaultsFixture is a shipped table: one provider without profiles, one with two, one the overlay repeats.
@@ -198,5 +202,38 @@ func TestOverlayBoundary(t *testing.T) {
 	}
 	if issues := reg.Issues(); len(issues) != 1 || !strings.Contains(issues[0], "acme") {
 		t.Fatalf("issues = %v, want one naming acme", issues)
+	}
+}
+
+func TestDefaultsValidateAgainstSchemas(t *testing.T) {
+	pairs := []struct {
+		name   string
+		schema string
+		data   []byte
+	}{
+		{"providers", "providers/providers.schema.json", assets.ProviderDefaults()},
+		{"models", "models/models.schema.json", assets.ModelDefaults()},
+		{"routing", "routing/routing.schema.json", assets.RoutingDefaults()},
+	}
+	for _, tc := range pairs {
+		rawSchema, err := fs.ReadFile(assets.FS(), tc.schema)
+		if err != nil {
+			t.Fatalf("%s: read schema %q: %v", tc.name, tc.schema, err)
+		}
+		var s jsonschema.Schema
+		if err := json.Unmarshal(rawSchema, &s); err != nil {
+			t.Fatalf("%s: unmarshal schema: %v", tc.name, err)
+		}
+		resolved, err := s.Resolve(nil)
+		if err != nil {
+			t.Fatalf("%s: resolve schema: %v", tc.name, err)
+		}
+		var val any
+		if err := json.Unmarshal(tc.data, &val); err != nil {
+			t.Fatalf("%s: unmarshal defaults: %v", tc.name, err)
+		}
+		if err := resolved.Validate(val); err != nil {
+			t.Fatalf("%s: defaults violate %s: %v", tc.name, tc.schema, err)
+		}
 	}
 }

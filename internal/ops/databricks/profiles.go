@@ -78,9 +78,9 @@ func databricksProvider(reg *registry.Registry) registry.ProviderSpec {
 	return registry.ProviderSpec{
 		ID:      route.ProviderDatabricks,
 		Name:    "Databricks",
-		Wire:    route.WireOpenAI,
+		Wire:    route.WireAnthropic,
 		Surface: route.SurfaceServing,
-		Auth:    reach.AuthM2M,
+		Auth:    reach.AuthOAuth,
 		Billing: meter.BillingAPI,
 	}
 }
@@ -136,11 +136,17 @@ func enrichProfile(prof registry.ProfileSpec, sec auth.DBXSection) registry.Prof
 	if out.WorkspaceHost == "" && host != "" {
 		out.WorkspaceHost = host
 	}
+	if out.Endpoint.Host == "" && host != "" {
+		out.Endpoint.Host = host
+	}
 	if out.BaseURL == "" && host != "" {
 		out.BaseURL = host
 	}
 	if out.Auth == "" {
 		out.Auth = inferSectionAuth(sec)
+	}
+	if out.AuthSpec.Kind == "" && out.Auth != "" {
+		out.AuthSpec.Kind = string(out.Auth)
 	}
 	if out.Billing == "" {
 		out.Billing = meter.BillingAPI
@@ -150,12 +156,15 @@ func enrichProfile(prof registry.ProfileSpec, sec auth.DBXSection) registry.Prof
 
 func profileFromSection(id route.ProfileID, sec auth.DBXSection) registry.ProfileSpec {
 	host := NormalizeWorkspaceHost(sec.Host)
+	authKind := inferSectionAuth(sec)
 	return registry.ProfileSpec{
 		ID:            id,
 		Provider:      route.ProviderDatabricks,
+		Endpoint:      route.EndpointSpec{Host: host},
+		AuthSpec:      route.AuthSpec{Kind: string(authKind)},
 		BaseURL:       host,
 		WorkspaceHost: host,
-		Auth:          inferSectionAuth(sec),
+		Auth:          authKind,
 		Billing:       meter.BillingAPI,
 		Options:       map[string]any{"cli_profile": sec.Name},
 	}

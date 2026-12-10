@@ -50,6 +50,10 @@ func TestProfilesExportAndImportRoundTrip(t *testing.T) {
 	if err != nil || !json.Valid(merged) || !strings.Contains(string(merged), "ws_m2m") || strings.Contains(string(merged), "ws_nohost") {
 		t.Fatalf("MergeImport() = (%s, %v), want valid overlay with added profiles only", merged, err)
 	}
+	s := string(merged)
+	if !strings.Contains(s, `"endpoint"`) || !strings.Contains(s, `"auth"`) || strings.Contains(s, `"auth_spec"`) || strings.Contains(s, `"workspace_host"`) {
+		t.Fatalf("MergeImport() wrote non-canonical overlay keys:\n%s", s)
+	}
 	if _, err := databricks.MergeImport([]byte("{bad"), base, items); err == nil {
 		t.Fatal("MergeImport(invalid JSON) = nil, want error")
 	}
