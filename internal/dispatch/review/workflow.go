@@ -71,18 +71,7 @@ func newReviewPrepareWorkflow() *workflow.SequentialOrchestrator[RunState] {
 			st.Config = cfg
 			return st, err
 		}),
-		workflow.StepFunc("context", func(ctx context.Context, st RunState) (RunState, error) {
-			assembled, err := BuildContext(ctx, st.Config.Querier, st.Config.Repo, st.Config.Base, st.Config.Head)
-			if err != nil {
-				return st, err
-			}
-			patchID, err := gitx.PatchID(ctx, st.Config.Repo, st.Config.Base, st.Config.Head)
-			if err != nil {
-				return st, err
-			}
-			st.Assembled, st.PatchID = assembled, patchID
-			return st, nil
-		}),
+		workflow.StepFunc("context", contextStep),
 		workflow.StepFunc("shards", func(ctx context.Context, st RunState) (RunState, error) {
 			shards, err := contexts(ctx, st.Config, st.Assembled)
 			if err != nil {
@@ -97,6 +86,25 @@ func newReviewPrepareWorkflow() *workflow.SequentialOrchestrator[RunState] {
 			return st, err
 		}),
 	)
+}
+
+// contextStep reads base..head once and derives the parsed diffs, the graph context and the patch id from that text.
+func contextStep(ctx context.Context, st RunState) (RunState, error) {
+	cfg := st.Config
+	raw, err := gitx.ReadPatch(ctx, cfg.Repo, cfg.Base, cfg.Head)
+	if err != nil {
+		return st, fmt.Errorf("review diff: %w", err)
+	}
+	diffs, err := gitx.ParsePatch(raw)
+	if err != nil {
+		return st, fmt.Errorf("review diff: %w", err)
+	}
+	seed := ReviewContext{Repo: cfg.Repo, Base: cfg.Base, Head: cfg.Head, Check: cfg.Check}
+	if st.Assembled, err = seed.annotate(ctx, cfg.Querier, diffs); err != nil {
+		return st, err
+	}
+	st.PatchID, err = gitx.PatchIDOf(ctx, cfg.Repo, raw)
+	return st, err
 }
 
 func newReviewRoundsWorkflow(rounds int) *workflow.LoopOrchestrator[RunState] {
@@ -148,12 +156,14 @@ func runReviewersParallelStep(ctx context.Context, st RunState) (RunState, error
 		emitReviewEvent(st.Config, ev)
 		emitMu.Unlock()
 	}
+	hedged, stop := newHedge(ctx, prompts, st.Config.HedgeGrace)
+	defer stop()
 	branches := make([]workflow.ParallelBranch[reviewResult], len(prompts))
 	for i, prompt := range prompts {
 		p := prompt
 		name := fmt.Sprintf("%s-%s-%s", p.Family, p.Lens, p.Shard)
 		branches[i] = workflow.BranchFunc(name, func(_ context.Context, _ reviewResult) (reviewResult, error) {
-			return runOneReviewer(ctx, st.Config, st.Ledger.Trace.Stage, p, emitSafe), nil
+			return hedged.settle(runOneReviewer(hedged.ctx, st.Config, st.Ledger.Trace.Stage, p, emitSafe)), nil
 		})
 	}
 	par := workflow.NewParallelOrchestrator("review-reviewers", workflow.ParallelConfig[reviewResult]{
@@ -170,6 +180,50 @@ func runReviewersParallelStep(ctx context.Context, st RunState) (RunState, error
 	}, branches...)
 	_, _ = par.Dispatch(context.WithoutCancel(ctx), reviewResult{})
 	return st, nil
+}
+
+// hedge stops waiting for slower reviewers once every shard has a judgment and the grace period has passed.
+type hedge struct {
+	parent, ctx context.Context
+	cancel      context.CancelFunc
+	grace       time.Duration
+	mu          sync.Mutex
+	pending     map[string]bool // shards no reviewer has judged yet
+	timer       *time.Timer
+}
+
+func newHedge(parent context.Context, prompts []ReviewPrompt, grace time.Duration) (*hedge, func()) {
+	if grace <= 0 {
+		grace = hedgeGrace
+	}
+	h := &hedge{parent: parent, grace: grace, pending: make(map[string]bool)}
+	h.ctx, h.cancel = context.WithCancel(parent)
+	for _, p := range prompts {
+		h.pending[p.Shard] = true
+	}
+	return h, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if h.timer != nil {
+			h.timer.Stop()
+		}
+		h.cancel()
+	}
+}
+
+// settle starts the grace timer when the last shard is judged, and marks a reviewer the hedge cut off as hedged.
+func (h *hedge) settle(res reviewResult) reviewResult {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if res.judgment.Status == status.ReviewerJudged {
+		delete(h.pending, res.judgment.Shard)
+		if len(h.pending) == 0 && h.timer == nil {
+			h.timer = time.AfterFunc(h.grace, h.cancel)
+		}
+	} else if h.ctx.Err() != nil && h.parent.Err() == nil {
+		res.judgment.Status = status.ReviewerHedged
+	}
+	return res
 }
 
 func buildRoundPrompts(cfg Config, ledger Ledger, ordinal, n int, shards []string) []ReviewPrompt {

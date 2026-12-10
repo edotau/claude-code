@@ -11,7 +11,7 @@ Use when `claude-code review run`, a PR comment, or the owner asks for changes.
    repo-relative `file:line` citation and clear reasoning.
 4. **Check blast radius first.** Before renaming or changing a signature, inspect `claude-code graph callers <symbol>`.
 5. **Record settlements.** For review-ledger findings, record each resolution once via:
-   `claude-code review settle <patch-id> <finding-id> --resolution fix|contest|escalate|techdebt --reason "<why>"`
+   `claude-code review settle <patch-id> <finding-id>... --resolution fix|contest|escalate|techdebt --reason "<why>"`
    (add `--cite file:line` when contesting).
 
 ## Replying

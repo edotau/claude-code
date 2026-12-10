@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -32,18 +33,9 @@ func Parse(text string) ([]subagents.Finding, status.ReviewVerdict, error) {
 	if len(text) > 4<<20 {
 		return nil, "", errors.New("parse review: output exceeds 4 MiB")
 	}
-	text, err := unfence(text)
+	report, err := parseReport(text)
 	if err != nil {
 		return nil, "", err
-	}
-	var report wireReview
-	if strings.HasPrefix(text, "{") {
-		report, err = parseJSON(text)
-	} else {
-		report, err = parseMarkdown(text)
-	}
-	if err != nil {
-		return nil, "", fmt.Errorf("parse review: %w", err)
 	}
 	verdict, err := validateReport(report)
 	if err != nil {
@@ -86,38 +78,75 @@ func convertFinding(item wireFinding) (subagents.Finding, error) {
 		Claim: strings.TrimSpace(item.Claim), Resolution: status.ResolutionOpen}, nil
 }
 
-func unfence(text string) (string, error) {
-	text = strings.TrimSpace(text)
-	if !strings.HasPrefix(text, "```") {
-		return text, nil
+// parseReport reads one judgment; a vendor CLI may repeat it (fenced, re-keyed, re-spaced), any other tail is refused.
+func parseReport(text string) (wireReview, error) {
+	var first wireReview
+	rest := strings.TrimSpace(text)
+	for n := 0; n == 0 || rest != ""; n++ {
+		chunk, tail, err := nextChunk(rest)
+		if err != nil {
+			return first, err
+		}
+		if n > 0 && !strings.HasPrefix(chunk, "{") {
+			return first, errors.New("parse review: trailing JSON content")
+		}
+		report, err := parseChunk(chunk)
+		if err != nil {
+			return first, fmt.Errorf("parse review: %w", err)
+		}
+		if n > 0 && !reflect.DeepEqual(first, report) {
+			return first, errors.New("parse review: trailing JSON content")
+		}
+		first, rest = report, strings.TrimSpace(tail)
 	}
+	return first, nil
+}
+
+// nextChunk splits off one fenced block or one JSON value; any other text is Markdown and runs to the end.
+func nextChunk(text string) (chunk, rest string, err error) {
+	if strings.HasPrefix(text, "```") {
+		return fenced(text)
+	}
+	if !strings.HasPrefix(text, "{") {
+		return text, "", nil
+	}
+	decoder := json.NewDecoder(strings.NewReader(text))
+	var value json.RawMessage
+	if decoder.Decode(&value) != nil {
+		return text, "", nil // parseJSON reports the syntax error
+	}
+	end := decoder.InputOffset()
+	return text[:end], text[end:], nil
+}
+
+func fenced(text string) (chunk, rest string, err error) {
+	const closing = "\n```"
 	header, body, ok := strings.Cut(text, "\n")
-	if !ok || !strings.HasSuffix(body, "\n```") {
-		return "", errors.New("parse review: incomplete code fence")
+	end := strings.Index(body, closing)
+	if !ok || end < 0 {
+		return "", "", errors.New("parse review: incomplete code fence")
 	}
 	switch strings.TrimSpace(header) {
 	case "```", "```json", "```markdown", "```md":
-		return strings.TrimSpace(strings.TrimSuffix(body, "\n```")), nil
+		return strings.TrimSpace(body[:end]), body[end+len(closing):], nil
 	default:
-		return "", errors.New("parse review: unsupported code fence")
+		return "", "", errors.New("parse review: unsupported code fence")
 	}
+}
+
+func parseChunk(chunk string) (wireReview, error) {
+	if strings.HasPrefix(chunk, "{") {
+		return parseJSON(chunk)
+	}
+	return parseMarkdown(chunk)
 }
 
 func parseJSON(text string) (wireReview, error) {
 	var report wireReview
-	decoder := json.NewDecoder(strings.NewReader(text))
-	if err := uniqueJSON(decoder, 0); err != nil {
+	if err := uniqueJSON(json.NewDecoder(strings.NewReader(text)), 0); err != nil {
 		return report, err
 	}
-	// A vendor CLI may print its final message twice; an exact repeat is one judgment, anything else is ambiguous.
-	doc := strings.TrimSpace(text[:decoder.InputOffset()])
-	for rest := strings.TrimSpace(text[decoder.InputOffset():]); rest != ""; rest = strings.TrimSpace(rest) {
-		var same bool
-		if rest, same = strings.CutPrefix(rest, doc); !same {
-			return report, errors.New("trailing JSON content")
-		}
-	}
-	decoder = json.NewDecoder(strings.NewReader(doc))
+	decoder := json.NewDecoder(strings.NewReader(text))
 	decoder.DisallowUnknownFields()
 	err := decoder.Decode(&report)
 	return report, err

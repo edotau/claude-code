@@ -289,7 +289,7 @@ func execReviewLoopWith(
 	var files []string
 	if pre != nil && pre.Repo == repo && pre.Base == cfg.Base && pre.Head == cfg.Head {
 		files = pre.Files
-		cfg.StaticFindings = pre.StaticFindings
+		cfg.StaticFindings, cfg.Check = pre.StaticFindings, pre.Check
 		if cfg.AuthorFamily == "" {
 			cfg.AuthorFamily = cmp.Or(os.Getenv("HARNESS_AUTHOR_FAMILY"), "claude")
 		}
@@ -298,7 +298,7 @@ func execReviewLoopWith(
 		if err != nil {
 			return subagents.Review{}, err
 		}
-		cfg.StaticFindings = collectStaticReviewFindings(ctx, repo, files, gb, cfg.OnEvent)
+		cfg.StaticFindings, cfg.Check = collectStaticReviewFindings(ctx, repo, files, gb, cfg.OnEvent)
 	}
 	cfg.Repo, cfg.StateDir, cfg.Querier = repo, paths.StateDir(), gb
 	if cfg.Jev == nil {
@@ -324,12 +324,13 @@ func execReviewLoopWith(
 // collectStaticReviewFindings runs quality caps, Markdown lint, and layer checks concurrently on changed files.
 func collectStaticReviewFindings(
 	ctx context.Context, repo string, files []string, gb GraphBackend, emit func(review.ReviewEvent),
-) []subagents.Finding {
+) ([]subagents.Finding, *graph.CheckReport) {
 	started := time.Now()
 	var (
 		wg       sync.WaitGroup
 		simpOut  []subagents.Finding
 		layerOut []subagents.Finding
+		check    *graph.CheckReport
 	)
 	wg.Add(2)
 	go func() {
@@ -352,7 +353,7 @@ func collectStaticReviewFindings(
 	}()
 	go func() {
 		defer wg.Done()
-		layerOut = collectLayerViolations(ctx, repo, files, gb)
+		layerOut, check = collectLayerViolations(ctx, repo, files, gb)
 	}()
 	wg.Wait()
 	out := append(simpOut, layerOut...)
@@ -362,7 +363,7 @@ func collectStaticReviewFindings(
 			ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond), At: time.Now().UTC(),
 		})
 	}
-	return out
+	return out, check
 }
 
 // reviewDispatcher reuses pre-resolved plans across all concurrent shard calls and applies strict JSON Schema.
@@ -437,12 +438,17 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) 
 		}
 	}
 	if out.Partial && res.Completion.Error != "" {
-		return out, fmt.Errorf("review dispatch %s: %s", res.Record.ID, res.Completion.Error)
+		err = fmt.Errorf("review dispatch %s: %s", res.Record.ID, res.Completion.Error)
+		// The reviewer's own deadline stays visible in the error chain, so the runner can tell a timeout from a bad reply.
+		if cause := ctx.Err(); cause != nil {
+			err = fmt.Errorf("%w: %w", err, cause)
+		}
+		return out, err
 	}
 	return out, nil
 }
 
-const reviewSettleLine = "claude-code review settle <patch-id> <finding-id> --resolution fix|contest|escalate|techdebt [--cite file:line] --reason <text> [--format text|json]"
+const reviewSettleLine = "claude-code review settle <patch-id> <finding-id>... --resolution fix|contest|escalate|techdebt [--cite file:line] --reason <text> [--format text|json]"
 
 func runReviewSettle(_ context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("review settle", flag.ContinueOnError)
@@ -455,18 +461,28 @@ func runReviewSettle(_ context.Context, args []string, streams verb.IO) int {
 	if code != -1 {
 		return code
 	}
-	if len(pos) != 2 || *res == "" || (*format != "text" && *format != "json") {
+	if len(pos) < 2 || *res == "" || (*format != "text" && *format != "json") {
 		verb.PaintUsage(streams.Err, verb.UsageLine(reviewSettleLine))
 		return verb.ExitUsage
 	}
-	settled, err := review.SettleInLedger(paths.StateDir(), pos[0], pos[1], status.Resolution(*res), *cite, *reason)
-	if err != nil {
-		return verb.FailRuntime(streams, "review settle", err)
+	var settled []subagents.Finding
+	for _, id := range pos[1:] {
+		one, err := review.SettleInLedger(paths.StateDir(), pos[0], id, status.Resolution(*res), *cite, *reason)
+		if err != nil {
+			err = fmt.Errorf("%s (settled %d of %d before it): %w", id, len(settled), len(pos)-1, err)
+			return verb.FailRuntime(streams, "review settle", err)
+		}
+		settled = append(settled, one)
+	}
+	if *format == "json" && len(settled) == 1 {
+		return verb.WriteJSONExit(streams, settled[0])
 	}
 	if *format == "json" {
 		return verb.WriteJSONExit(streams, settled)
 	}
-	fmt.Fprintf(streams.Out, "settled %s [%s] %s (%s)\n", settled.ID, settled.Severity, settled.Resolution, settled.Reason)
+	for _, one := range settled {
+		fmt.Fprintf(streams.Out, "settled %s [%s] %s (%s)\n", one.ID, one.Severity, one.Resolution, one.Reason)
+	}
 	return verb.ExitOK
 }
 
@@ -557,6 +573,7 @@ func runReviewScopeBuiltin(
 		patchID string
 		patchEr error
 		static  []subagents.Finding
+		check   *graph.CheckReport
 	)
 	wg.Add(2)
 	go func() {
@@ -565,7 +582,7 @@ func runReviewScopeBuiltin(
 	}()
 	go func() {
 		defer wg.Done()
-		static = verb.NonNilSlice(collectStaticReviewFindings(ctx, repo, files, gb, nil))
+		static, check = collectStaticReviewFindings(ctx, repo, files, gb, nil)
 	}()
 	wg.Wait()
 	if patchEr != nil {
@@ -573,7 +590,7 @@ func runReviewScopeBuiltin(
 	}
 	pre := &review.Preflight{
 		Repo: repo, Base: cfg.Base, Head: cfg.Head, HeadSHA: headSHA,
-		PatchID: patchID, Files: verb.NonNilSlice(files), StaticFindings: static,
+		PatchID: patchID, Files: verb.NonNilSlice(files), StaticFindings: verb.NonNilSlice(static), Check: check,
 	}
 	cache.Put(key, pre)
 	return scopeOutFromPreflight(pre, in, cfg.AuthorFamily), nil
@@ -701,19 +718,19 @@ func buildReviewRunOut(
 	return out
 }
 
-func collectLayerViolations(ctx context.Context, repo string, files []string, gb GraphBackend) []subagents.Finding {
+func collectLayerViolations(ctx context.Context, repo string, files []string, gb GraphBackend) ([]subagents.Finding, *graph.CheckReport) {
 	if gb == nil || len(files) == 0 {
-		return nil
+		return nil, nil
 	}
 	res, err := gb.Query(ctx, graph.Query{Op: graph.OpCheck, Root: repo}.Normalized())
 	if err != nil {
 		return []subagents.Finding{{
 			Severity: status.SeverityMedium, File: repo, Line: 1,
 			Claim: fmt.Sprintf("[static:layers] check failed: %v", err),
-		}}
+		}}, nil
 	}
 	if res.Check == nil {
-		return nil
+		return nil, nil
 	}
 	changed := map[string]bool{}
 	for _, f := range files {
@@ -730,5 +747,5 @@ func collectLayerViolations(ctx context.Context, repo string, files []string, gb
 			Claim: fmt.Sprintf("[layer:%s] %s (%s) -> %s (%s)", v.Kind, v.From, v.FromLayer, v.To, v.ToLayer),
 		})
 	}
-	return out
+	return out, res.Check
 }

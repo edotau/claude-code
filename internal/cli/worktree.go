@@ -15,6 +15,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/gitx"
 	"github.com/edotau/claude-code/internal/dispatch/lane"
+	"github.com/edotau/claude-code/internal/dispatch/review"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -198,11 +199,34 @@ func runWorktreeCommit(ctx context.Context, args []string, streams verb.IO) int 
 	if err != nil {
 		return verb.FailRuntime(streams, "worktree commit", err)
 	}
+	out := worktreeCommitOut{Lane: name, Commit: head, Static: laneStaticFindings(ctx, ln)}
 	if parsed.format == "json" {
-		return verb.WriteJSONExit(streams, map[string]string{"lane": name, "commit": head})
+		return verb.WriteJSONExit(streams, out)
 	}
 	fmt.Fprintf(streams.Out, "%s: committed %s\n", name, head)
+	if len(out.Static) > 0 {
+		fmt.Fprintf(streams.Out, "static findings on the lane's changed files (report only): %d\n", len(out.Static))
+	}
+	for _, f := range out.Static {
+		fmt.Fprintf(streams.Out, "  %-8s %s:%d  %s\n", f.Severity, f.File, f.Line, f.Claim)
+	}
 	return verb.ExitOK
+}
+
+type worktreeCommitOut struct {
+	Lane   string              `json:"lane"`
+	Commit string              `json:"commit"`
+	Static []subagents.Finding `json:"static_findings,omitempty"`
+}
+
+// laneStaticFindings is the review static pre-pass over the lane's changed files; it reports and never fails a commit.
+func laneStaticFindings(ctx context.Context, ln subagents.Lane) []subagents.Finding {
+	files, err := review.ChangedSinceBase(ctx, ln.Path, ln.Target)
+	if err != nil || len(files) == 0 {
+		return nil
+	}
+	findings, _ := collectStaticReviewFindings(ctx, ln.Path, files, defaultGraphBackend(), nil)
+	return findings
 }
 
 // setCommitAuthor exports the author to git through this process's environment, which lane.Commit's git inherits.
@@ -238,6 +262,23 @@ func enqueueLane(ctx context.Context, repo, laneName, target string) (gitx.Queue
 	return gitx.QueueEntry{Ref: ref, TipOID: tip}, err
 }
 
+// commitAndEnqueue commits the lane first when msg is set; a lane with nothing new to commit still queues its tip.
+func commitAndEnqueue(ctx context.Context, repo, laneName, target, msg string) (gitx.QueueEntry, error) {
+	if msg != "" {
+		ln, _, ok, err := lane.Load(ctx, repo, ids.LaneName(laneName))
+		if err == nil && !ok {
+			err = fmt.Errorf("no lane named %q", laneName)
+		}
+		if err == nil {
+			_, err = lane.Commit(ctx, ln.Path, msg)
+		}
+		if err != nil && !errors.Is(err, lane.ErrNothingToCommit) {
+			return gitx.QueueEntry{}, err
+		}
+	}
+	return enqueueLane(ctx, repo, laneName, target)
+}
+
 func runWorktreeEnqueue(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("worktree enqueue", flag.ContinueOnError)
 	target := fs.String("target", "", "branch to land on (default: the lane's recorded target)")
@@ -262,11 +303,12 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 	target := fs.String("target", "", "branch to land on (default: the lane's target, else main)")
 	gateCmd := fs.String("gate-cmd", "", "shell command replacing the go build and go vet gate")
 	clean := fs.Bool("clean", false, "remove landed lane worktrees and branches immediately")
+	msg := fs.String("m", "", "commit the lane's changes with this message before landing (needs <lane>)")
 	parsed, code := parseWorktree(fs, args, streams, -1, true)
 	if code != -1 {
 		return code
 	}
-	if len(parsed.pos) > 1 {
+	if len(parsed.pos) > 1 || (*msg != "" && len(parsed.pos) == 0) {
 		verb.PaintUsage(streams.Err, verb.SubUsage(fs, "[<lane>]"))
 		return verb.ExitUsage
 	}
@@ -274,7 +316,7 @@ func runWorktreeLand(ctx context.Context, args []string, streams verb.IO) int {
 	laneName := ""
 	if len(parsed.pos) == 1 {
 		laneName = parsed.pos[0]
-		entry, err := enqueueLane(ctx, parsed.repo, laneName, opts.Target)
+		entry, err := commitAndEnqueue(ctx, parsed.repo, laneName, opts.Target, *msg)
 		if err != nil {
 			return verb.FailRuntime(streams, "worktree land", err)
 		}

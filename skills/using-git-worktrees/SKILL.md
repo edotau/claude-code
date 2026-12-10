@@ -79,6 +79,8 @@ commit the parent's fixes in the parent lane.
 
 Edit only the `owns` paths. `lane.Commit` stages everything in the lane, untracked files included. It rejects AI
 co-author trailers and "generated with" footers, and returns `ErrNothingToCommit` when nothing changed.
+`claude-code worktree commit` then prints the review static pre-pass (quality caps, Markdown, layers) for the files
+the lane changed. It only reports; the commit is already made.
 
 ### 5. Readiness gate
 
@@ -101,6 +103,9 @@ It checks no review verdict and no missing tests. Before you enqueue, run it you
 5. Fast-forward the target by CAS. If a human commit moved the target in the meantime, restack and try again.
 6. For each item, write the receipt ref and append a row to the JSONL log, then dequeue. A crash leaves the item
    queued, never lost.
+
+`claude-code worktree land <lane> -m "<message>"` commits the lane's changes first, then enqueues and lands in the
+same call; a lane with nothing new to commit still lands its tip.
 
 ### 7. Inspect
 

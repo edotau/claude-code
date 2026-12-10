@@ -102,7 +102,7 @@ done claim, or a package tech-debt audit. Skip for one-line typos where `go buil
 claude-code review run --format stream                                                    # default single pass
 claude-code review run --no-llm --format stream                                           # static-only (~50ms, $0)
 claude-code review run --level HIGH+ --max-findings 8 --reviewers 2 --focus bugs,security # targeted deep pass
-claude-code review settle <patch-id> <finding-id> --resolution fix --reason "<why>"       # settle open finding
+claude-code review settle <patch-id> <finding-id>... --resolution fix --reason "<why>"    # settle open findings
 claude-code review fix [<patch-id>] --level MEDIUM --max-findings 10 --max-iter 3         # async sweep in 1 lane
 claude-code review fix [<patch-id>] --check-overlap --next-files pkg/a.go                 # optional inline overlap gate
 claude-code review run --async-fix --format stream                                        # HIGH+ inline, MEDIUM async
@@ -256,5 +256,6 @@ output:
   cancellation, integrity), `perf` (measured hot-path costs), `simplify` (duplication, caps, invariants).
 - Report verdict alone on line 1 (`SHIP`, `FIX REQUIRED`, `BLOCK`), findings `CRITICAL -> LOW` with `file:line` and
   minimal fix, then `UNFIXED: none` or `UNFIXED: <items>`.
-- Gotchas: `not_run` yields `unjudged` (never `SHIP`); never reopen settled items unless cited proof changed; lane
+- Gotchas: `not_run` yields `unjudged` (never `SHIP`); `hedged` (cut off 1 min after another reviewer judged its
+  shard) does not; never reopen settled items unless cited proof changed; lane
   gate/train do not read review refs (`internal/dispatch/lane/gate.go`).

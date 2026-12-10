@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -39,8 +40,10 @@ type Config struct {
 	FinalPhase      bool
 	Concurrency     int
 	ReviewerTimeout time.Duration
+	HedgeGrace      time.Duration // wait for other reviewers once every shard is judged; zero means one minute
 	Limiter         func(context.Context) (func(), error)
 	StaticFindings  []subagents.Finding
+	Check           *graph.CheckReport // the static pre-pass's layer check, reused so the context step does not repeat it
 	OnEvent         func(ReviewEvent)
 	StateDir        string
 	Querier         graph.Querier
@@ -203,6 +206,9 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		Verdict: status.ReviewUnjudged, ReviewerRun: subagents.ReviewerRun{Step: prompt.Step,
 			Shard: prompt.Shard, Status: status.ReviewerNotRun}}}
 	for attempt := 1; attempt <= 2; attempt++ {
+		if attempt > 1 {
+			pause(ctx, retryPause)
+		}
 		if err := ctx.Err(); err != nil {
 			result.judgment.Error = err.Error()
 			break
@@ -222,6 +228,10 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		}
 		if err = errors.Join(err, ctx.Err()); err != nil {
 			result.judgment.Error = err.Error()
+			// A reviewer that ran out its time is not asked again; the second attempt only doubled the wait.
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				break
+			}
 			continue
 		}
 		qualify(findings, prompt, stage)
@@ -232,6 +242,20 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		return result
 	}
 	return result
+}
+
+// retryPause is the wait before a reviewer's one retry, so a failing or overloaded route is not hit back to back.
+var retryPause = 5 * time.Second
+
+// pause waits a jittered half-to-full d, or until ctx ends; the reviewer dispatch itself runs with its retry off.
+func pause(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(d/2 + rand.N(d/2+1)):
+	}
 }
 
 func qualify(findings []subagents.Finding, prompt ReviewPrompt, stage ids.StageID) {

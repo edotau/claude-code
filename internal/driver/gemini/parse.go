@@ -55,6 +55,8 @@ type agyEvent struct {
 		Response       string    `json:"response"`
 		Error          string    `json:"error"`
 		Usage          *agyUsage `json:"usage"`
+		// StructuredOutput is the object agy validated against --json-schema; absent without that flag.
+		StructuredOutput json.RawMessage `json:"structured_output"`
 	} `json:"result"`
 }
 
@@ -172,6 +174,10 @@ func (p *Parser) tool(name, state string) []subagents.StreamMsg {
 func (p *Parser) result(ev agyEvent) []subagents.StreamMsg {
 	r := ev.Result
 	p.sawResult, p.response = true, r.Response
+	// With --json-schema the validated object is the answer; response can also carry an earlier free-form turn.
+	if out := bytes.TrimSpace(r.StructuredOutput); len(out) > 0 && !bytes.Equal(out, []byte("null")) {
+		p.response = string(out)
+	}
 	p.resultOK = r.Status == "SUCCESS"
 	if r.ConversationID != "" {
 		p.sessionID = r.ConversationID

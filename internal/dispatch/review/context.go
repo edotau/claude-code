@@ -43,6 +43,12 @@ func BuildContext(ctx context.Context, q graph.Querier, repo, base, head string)
 	if err != nil {
 		return review, fmt.Errorf("review diff: %w", err)
 	}
+	return review.annotate(ctx, q, diffs)
+}
+
+// annotate fills a context seeded with Repo, Base, Head and optionally Check from diffs the caller already holds.
+func (review ReviewContext) annotate(ctx context.Context, q graph.Querier, diffs []gitx.FileDiff) (ReviewContext, error) {
+	repo := review.Repo
 	if err := review.query(ctx, q); err != nil {
 		return review, err
 	}
@@ -60,7 +66,7 @@ func BuildContext(ctx context.Context, q graph.Querier, repo, base, head string)
 	return review, nil
 }
 
-// query runs the depth-1 impact query over the same range plus a read-only layer check for violations.
+// query runs the depth-1 impact query over the same range plus, unless Check is preset, a read-only layer check.
 func (r *ReviewContext) query(ctx context.Context, q graph.Querier) error {
 	impact, err := q.Query(ctx, graph.Query{Op: graph.OpImpact, Root: r.Repo, Diff: r.Base + ".." + r.Head,
 		Depth: 1, ReadOnlySync: true, MinTier: graph.TierExact, Limit: graph.Unbounded, NoHistory: true})
@@ -68,6 +74,9 @@ func (r *ReviewContext) query(ctx context.Context, q graph.Querier) error {
 	r.Notes = append(r.Notes, impact.Notes...)
 	if err != nil {
 		return fmt.Errorf("review impact: %w", err)
+	}
+	if r.Check != nil {
+		return nil // the caller's static pre-pass already ran this layer check
 	}
 	check, err := q.Query(ctx, graph.Query{Op: graph.OpCheck, Root: r.Repo, ReadOnlySync: true})
 	r.Check = check.Check

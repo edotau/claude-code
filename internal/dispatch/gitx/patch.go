@@ -110,6 +110,11 @@ func PatchID(ctx context.Context, repo, base, head string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return PatchIDOf(ctx, repo, raw)
+}
+
+// PatchIDOf is PatchID for text ReadPatch already returned, so a caller that also parses it reads the diff once.
+func PatchIDOf(ctx context.Context, repo, raw string) (string, error) {
 	id, err := gitPatchID(ctx, repo, raw)
 	if err != nil {
 		return "", err
