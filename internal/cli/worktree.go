@@ -219,7 +219,7 @@ type worktreeCommitOut struct {
 	Static []subagents.Finding `json:"static_findings,omitempty"`
 }
 
-// laneStaticFindings is the review static pre-pass over the files the lane changed; it reports and never fails a commit.
+// laneStaticFindings is the review static pre-pass over the lane's changed files; it reports and never fails a commit.
 func laneStaticFindings(ctx context.Context, ln subagents.Lane) []subagents.Finding {
 	files, err := review.ChangedSinceBase(ctx, ln.Path, ln.Target)
 	if err != nil || len(files) == 0 {
