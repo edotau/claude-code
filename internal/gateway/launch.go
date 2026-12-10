@@ -403,12 +403,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if agent == route.AgentClaude {
 		lf = hoistResumeOverrides(lf)
 	}
-	target := launch.Target{
-		Agent: agent, Model: lf.model, Effort: lf.effort, ScanGate: lf.scanGate, Args: lf.rest,
-		HarnessEnv: loadHarnessEnv(ctx, lf.vaultPath),
-	}
-	applyLaunchOverlays(&target, lf.rest)
-	appendCodexOverlayFlags(&target)
+	target := newLaunchTarget(ctx, agent, lf)
 	lf = directForVault(lf, streams.Err)
 	sel, routed, err := launchSelects(ctx, agent, lf)
 	if err == nil && routed {
@@ -423,7 +418,9 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	var lookErr error
 	target.Bin, lookErr = vendorBinPath(agent, lf.nativeBin)
 	if lf.dryRun {
-		_ = claudeLaunchSetup(&target, true)
+		if err := claudeLaunchSetup(ctx, &target, true); err != nil {
+			return verb.FailRuntime(streams, name, err)
+		}
 		return printLaunchDryRun(ctx, streams, target, lookErr, lf.vaultPath)
 	}
 	if lookErr != nil {
@@ -439,7 +436,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if target.CapEnv, err = capabilityEnv(ctx, agent, route.RunnerCLI, lf.vaultPath); err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
-	if err := claudeLaunchSetup(&target, false); err != nil {
+	if err := claudeLaunchSetup(ctx, &target, false); err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
 	plan, err := launch.Build(target, access, os.Environ())
@@ -447,6 +444,17 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 		return verb.FailRuntime(streams, name, err)
 	}
 	return verb.FailRuntime(streams, name, syscall.Exec(plan.Bin, plan.Argv, plan.Env))
+}
+
+// newLaunchTarget is the launch's target before routing: the flags' own fields with the overlays applied.
+func newLaunchTarget(ctx context.Context, agent route.AgentID, lf launchFlags) launch.Target {
+	target := launch.Target{
+		Agent: agent, Model: lf.model, Effort: lf.effort, ScanGate: lf.scanGate, Args: lf.rest,
+		HarnessEnv: loadHarnessEnv(ctx, lf.vaultPath),
+	}
+	applyLaunchOverlays(&target, lf.rest)
+	appendCodexOverlayFlags(&target)
+	return target
 }
 
 // vendorBinPath is the binary a launch execs: the wrapper's native path, else the one on PATH; on a miss the bare
@@ -463,10 +471,9 @@ func vendorBinPath(agent route.AgentID, native string) (string, error) {
 	return path, nil
 }
 
-// claudeLaunchSetup prepares every Claude launch (the shim and the anthropic, claude and databricks verbs): offers
-// mods, syncs the user file (no "model", every user key present), freezes settings and records the session's route.
-// A dry run writes nothing.
-func claudeLaunchSetup(t *launch.Target, dryRun bool) error {
+// claudeLaunchSetup prepares every Claude launch: offers mods, syncs the user file, limits the picker, freezes
+// settings and records the session's route. A dry run writes nothing.
+func claudeLaunchSetup(ctx context.Context, t *launch.Target, dryRun bool) error {
 	if t.Agent != route.AgentClaude {
 		return nil
 	}
@@ -476,8 +483,11 @@ func claudeLaunchSetup(t *launch.Target, dryRun bool) error {
 			fmt.Fprintf(os.Stderr, "claude-code claude: settings.json not synced: %v\n", err)
 		}
 	}
-	var err error
-	if t.SettingsSnapshot, t.Args, err = settingsSnapshot(t.Args, dryRun); err != nil || dryRun {
+	available, err := availableModels(ctx, t)
+	if err != nil {
+		return err
+	}
+	if t.SettingsSnapshot, t.Args, err = settingsSnapshot(t.Args, available, dryRun); err != nil || dryRun {
 		return err
 	}
 	var id string

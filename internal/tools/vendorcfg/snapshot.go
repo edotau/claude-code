@@ -19,11 +19,17 @@ import (
 // written once to state/settings/<sha12>.json. Equal content shares one file and nothing edits it. A dry run computes
 // the path without writing.
 func ClaudeSnapshot(over []byte, dryRun bool) (string, error) {
+	return ClaudeSnapshotModels(over, nil, dryRun)
+}
+
+// ClaudeSnapshotModels is ClaudeSnapshot for a launch whose picker is limited to available (settings
+// "availableModels"); none leaves the picker unlimited.
+func ClaudeSnapshotModels(over []byte, available []string, dryRun bool) (string, error) {
 	var doc map[string]any
 	if err := json.Unmarshal(assets.SettingsTemplate(), &doc); err != nil {
 		return "", fmt.Errorf("settings template: %w", err)
 	}
-	launchConditions(doc)
+	launchConditions(doc, available)
 	raw, err := json.Marshal(doc)
 	if err != nil {
 		return "", err
@@ -71,5 +77,9 @@ func mergeMachineFragment(raw []byte) ([]byte, error) {
 }
 
 // launchConditions adjusts the template for this launch; a per-launch rule goes here as Go, not in template.json.
-// It holds none today: statusLine moved to the user file (owner, 2026-12-10).
-func launchConditions(map[string]any) {}
+// The picker's model list depends on the session's route, so it is set here.
+func launchConditions(doc map[string]any, available []string) {
+	if len(available) > 0 {
+		doc["availableModels"] = available
+	}
+}

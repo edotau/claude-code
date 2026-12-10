@@ -15,14 +15,14 @@ import (
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
-// settingsSnapshot freezes this launch's settings (vendorcfg.ClaudeSnapshot) with the caller's own --settings merged
-// on top; the returned args no longer carry that flag. A dry run computes the path without writing.
-func settingsSnapshot(args []string, dryRun bool) (string, []string, error) {
+// settingsSnapshot freezes this launch's settings with the caller's --settings on top and the picker limited to
+// available; the returned args no longer carry that flag. A dry run computes the path without writing.
+func settingsSnapshot(args, available []string, dryRun bool) (string, []string, error) {
 	caller, rest, err := takeSettingsFlag(args)
 	if err != nil {
 		return "", nil, err
 	}
-	path, err := vendorcfg.ClaudeSnapshot(caller, dryRun)
+	path, err := vendorcfg.ClaudeSnapshotModels(caller, available, dryRun)
 	return path, rest, err
 }
 
