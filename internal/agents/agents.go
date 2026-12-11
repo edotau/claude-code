@@ -46,7 +46,7 @@ func NewVerb(sync verb.Handler, tools ...verb.Verb) verb.Verb {
 
 var agentsValueFlags = []string{
 	"agent", "agent-type", "agents-dir", "provider", "profile", "model", "runner", "tier", "effort", "pool", "fallback",
-	"scan-gate", "ability", "format", "dir", "workdir", "timeout", "role", "brief", "policy", "collector",
+	"scan-gate", "ability", "format", "dir", "workdir", "timeout", "max-turns", "role", "brief", "policy", "collector",
 	"role", "brief", "context", "wave", "mode", "policy", "min-success", "provider-slots", "collector",
 	"parent", "session", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
@@ -399,6 +399,7 @@ type dispatchFlags struct {
 	session       string
 	dispatchID    string
 	timeout       time.Duration
+	maxTurns      int
 	tools         bool
 	scanGate      string
 	background    bool
@@ -416,7 +417,7 @@ const agentsDispatchLine = "claude-code agents dispatch [--agent A] [--provider 
 	"       [--max-iter N] [--until EXPR] [--loop-timeout D] [--fanout-timeout D]\n" +
 	"       [--policy fail-fast|collect-all|best-effort] [--min-success N]\n" +
 	"       [--provider-slots P=N,...] [--pool-role middle|leaf] [--collector D]\n" +
-	"       [--parent ID] [--session ID] [--timeout D] [--background] [--direct]\n" +
+	"       [--parent ID] [--session ID] [--timeout D] [--max-turns N] [--background] [--direct]\n" +
 	"       [--scan-gate M] [--tools=true|false] [--workdir D] [--context NAME]... [--ability K[=V]]...\n" +
 	"       [--dry-run] [--stream] [--format text|json|stream] -- <task|->"
 
@@ -446,6 +447,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.StringVar(&df.session, "session", "", "resume an existing vendor session ID")
 	fs.StringVar(&df.dispatchID, "dispatch-id", "", "internal: pre-assigned dispatch ID")
 	fs.DurationVar(&df.timeout, "timeout", 0, "wall-clock deadline for the dispatch")
+	fs.IntVar(&df.maxTurns, "max-turns", 0, "tool-turn cap for runners that pace turns (0 = roster default)")
 	fs.BoolVar(&df.tools, "tools", true, "allow the agent to call tools")
 	fs.StringVar(&df.scanGate, "scan-gate", "", "PreToolUse scan gate mode (auto|on|strict|off)")
 	fs.BoolVar(&df.background, "background", false, "start detached and return the dispatch ID")
@@ -635,7 +637,7 @@ func execDispatch(
 		Plan: preview.Plan, abilities: preview.Abilities, Workdir: workdir, Prompt: df.rf.Task,
 		AgentType: df.agentType, agentsDir: df.agentsDir, Role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
 		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID),
-		timeout: df.timeout, tools: df.tools, scanGate: df.scanGate, Owns: df.owns, Live: df.live, HoldWait: df.live,
+		timeout: df.timeout, maxTurns: df.maxTurns, tools: df.tools, scanGate: df.scanGate, Owns: df.owns, Live: df.live, HoldWait: df.live,
 		retry: preview.Plan.Request.Overlay.Fallback != route.FallbackNone,
 	})
 	if runErr != nil {

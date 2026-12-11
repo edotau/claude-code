@@ -46,6 +46,11 @@ type SchemaFitter interface {
 	DropSchemaKeywords(body []byte, drop []string) ([]byte, loss.Report)
 }
 
+// SurfaceFitter is a codec whose wire carries direct-only fields that gateway or serving endpoints reject.
+type SurfaceFitter interface {
+	FitSurface(body []byte, surface route.Surface) ([]byte, loss.Report)
+}
+
 // TranslateRequest does not parse or copy same-wire bytes, including unknown or malformed JSON.
 func TranslateRequest(src, dst Codec, raw []byte) ([]byte, loss.Report, error) {
 	if src.Wire() == dst.Wire() {

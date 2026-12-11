@@ -53,11 +53,12 @@ type PoolRequest struct {
 	Depth int `json:"depth,omitempty"`
 	// TargetProfile names a rotated workspace profile (e.g. qa/prod/dev) when dialing a shared gateway endpoint.
 	TargetProfile string `json:"target_profile,omitempty"`
-	// ReadOnly, AllowedTools, DisallowedTools, and MaxTurns enforce per-turn roster tool caps on warm workers.
+	// ReadOnly, AllowedTools, DisallowedTools, MaxTurns, and DeadlineMS enforce per-turn caps and pacing on warm workers.
 	ReadOnly        bool     `json:"read_only,omitempty"`
 	AllowedTools    []string `json:"allowed_tools,omitempty"`
 	DisallowedTools []string `json:"disallowed_tools,omitempty"`
 	MaxTurns        int      `json:"max_turns,omitempty"`
+	DeadlineMS      int64    `json:"deadline_ms,omitempty"`
 }
 
 func (r PoolRequest) logValue() logx.Dispatch {
@@ -223,6 +224,8 @@ type worker struct {
 	stderr   tail
 	cwd      string
 	tools    bool
+	provider string
+	model    string
 	lastUsed time.Time
 	dead     atomic.Bool
 	stopOnce sync.Once
@@ -513,11 +516,7 @@ func (p *Pool) executeTurn(
 	if err := w.openSession(cctx, id, p.sessionDir, req.Session); err != nil {
 		return false, err
 	}
-	sm := map[string]any{
-		"id": fmt.Sprintf("sm-%d", id), "type": "set_model",
-		"provider": req.Provider, "modelId": req.Model,
-	}
-	if err := w.control(cctx, sm); err != nil {
+	if err := w.ensureModel(cctx, id, req.Provider, req.Model); err != nil {
 		return false, err
 	}
 	level := req.Effort
@@ -528,7 +527,10 @@ func (p *Pool) executeTurn(
 	if err := w.control(cctx, th); err != nil {
 		p.logger.DispatchAttrs(req.logValue()).Warn("pi set_thinking_level failed", "level", level, "error", err)
 	}
-	session, _ := w.sessionID(cctx, fmt.Sprintf("gs-%d", id)) // empty when Pi does not say; the turn still runs
+	var session string
+	if p.sessionDir != "" || req.Session != "" {
+		session, _ = w.sessionID(cctx, fmt.Sprintf("gs-%d", id)) // empty when Pi does not say; the turn still runs
+	}
 	if err := w.prepareTurn(cctx, id, req); err != nil {
 		return false, err
 	}
@@ -542,11 +544,26 @@ func (p *Pool) executeTurn(
 	return w.streamUntilSettled(ctx, emit)
 }
 
+// ensureModel skips set_model when a warm new_session turn reuses the worker's active (provider, model).
+func (w *worker) ensureModel(ctx context.Context, id int64, provider, model string) error {
+	if w.provider == provider && w.model == model {
+		return nil
+	}
+	sm := map[string]any{"id": fmt.Sprintf("sm-%d", id), "type": "set_model", "provider": provider, "modelId": model}
+	if err := w.control(ctx, sm); err != nil {
+		w.provider, w.model = "", ""
+		return err
+	}
+	w.provider, w.model = provider, model
+	return nil
+}
+
 // openSession starts a fresh session, or loads the file of the session this turn continues.
 func (w *worker) openSession(ctx context.Context, id int64, dir, session string) error {
 	if session == "" {
 		return w.control(ctx, map[string]any{"id": fmt.Sprintf("ns-%d", id), "type": "new_session"})
 	}
+	w.provider, w.model = "", "" // switch_session restores the saved session's model, so set_model must re-apply
 	path := sessionFile(dir, session)
 	if path == "" {
 		return fmt.Errorf("pi pool: no session file for %q", session)
@@ -554,10 +571,11 @@ func (w *worker) openSession(ctx context.Context, id int64, dir, session string)
 	return w.control(ctx, map[string]any{"id": fmt.Sprintf("ss-%d", id), "type": "switch_session", "sessionPath": path})
 }
 
-// prepareTurn sends one combined /turn-setup command for system text, trace headers, codemode, tools, and handback.
+// prepareTurn sends one combined /turn-setup command for system text, trace headers, codemode, tools, and pacing.
 func (w *worker) prepareTurn(ctx context.Context, id int64, req PoolRequest) error {
 	if len(req.Schema) == 0 && req.System == "" && req.Dispatch == "" && req.CodeMode == "" && req.AgentType == "" &&
-		!req.ReadOnly && len(req.DisallowedTools) == 0 && len(req.AllowedTools) == 0 {
+		!req.ReadOnly && len(req.DisallowedTools) == 0 && len(req.AllowedTools) == 0 &&
+		req.MaxTurns <= 0 && req.DeadlineMS <= 0 {
 		return nil
 	}
 	msg, err := poolSetupPrompt(req)

@@ -179,6 +179,7 @@ func (r *dispatchRun) flushLog() {
 // classify settles a hop's status; a cutoff or cancel overrides whatever the driver reported.
 func (r *dispatchRun) classify(out *hopOutcome, st *stream, comp subagents.Completion, waitErr error, end stopCause) {
 	out.comp, out.usage, out.session, out.limit = comp, comp.Usage, st.session, comp.Limit
+	out.firstTokenMS = cmp.Or(st.firstTokenMS, comp.FirstTokenMS)
 	if out.usage.IsZero() {
 		out.usage = st.usage
 	}
@@ -267,6 +268,9 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	}
 	rec.Answer, rec.AnswerTruncated = clipAnswer(out.answer, MaxRecordAnswerBytes)
 	rec.PartialOutput, rec.DurationMS = out.partial, time.Since(start).Milliseconds()
+	if out.firstTokenMS > 0 {
+		rec.FirstTokenMS = min(out.firstTokenMS, max(int64(1), rec.DurationMS))
+	}
 	if out.session != "" {
 		rec.SessionID = out.session
 	} else if rec.SessionID != "" {
@@ -283,7 +287,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	c.Budget, c.Limit, c.Usage, c.Abilities = rec.Budget, rec.Limit, rec.Usage, rec.Abilities
 	c.PartialOutput, c.Answer, c.Changed, c.At = rec.PartialOutput, out.answer, rec.Changed, time.Now()
 	c.Structured, c.Handback = out.structured, out.handback
-	c.SessionID, c.ChildrenRunning = rec.SessionID, r.childrenRunning()
+	c.SessionID, c.FirstTokenMS, c.ChildrenRunning = rec.SessionID, rec.FirstTokenMS, r.childrenRunning()
 	return Result{Record: rec, Completion: c, Hop: t.N, Tries: tries}
 }
 

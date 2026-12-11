@@ -656,7 +656,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 		res, runErr := RunDispatch(ctx, reg, DispatchRun{
 			Plan: plan, Workdir: dir, Prompt: prompt, AgentType: b.AgentType, agentsDir: df.agentsDir, Role: b.Role,
 			parent: parent, dispatchID: b.ID, taskKey: tKey,
-			timeout: cmp.Or(b.Budget.Deadline, df.timeout), tools: df.tools,
+			timeout: cmp.Or(b.Budget.Deadline, df.timeout), maxTurns: cmp.Or(b.Budget.MaxTurns, df.maxTurns), tools: df.tools,
 			OutputSchema: schema, retry: leaf || plan.Request.Overlay.Fallback != route.FallbackNone, slotHeld: true,
 		})
 		if runErr != nil && res.Completion.Status == "" {

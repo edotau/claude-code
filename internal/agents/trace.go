@@ -113,6 +113,9 @@ func dispatchNodeSpan(n *tree.Node, now time.Time) *ansi.SpanNode {
 	if d.Route.Runner != "" {
 		detail = string(d.Route.Runner) + "  " + detail
 	}
+	if lat := formatDispatchLatency(d.FirstTokenMS, d.DurationMS, d.Usage.OutputTokens); lat != "" {
+		detail += "  " + lat
+	}
 	span := &ansi.SpanNode{
 		ID: string(d.ID), Label: string(d.ID), Kind: kind,
 		Status: string(d.Status), DurationMS: durMS, Detail: detail,
@@ -121,4 +124,16 @@ func dispatchNodeSpan(n *tree.Node, now time.Time) *ansi.SpanNode {
 		span.Children = append(span.Children, dispatchNodeSpan(child, now))
 	}
 	return span
+}
+
+func formatDispatchLatency(firstMS, durMS, outTokens int64) string {
+	if firstMS <= 0 {
+		return ""
+	}
+	s := fmt.Sprintf("ttft:%dms", firstMS)
+	if outTokens > 0 && durMS > firstMS {
+		otps := float64(outTokens) * 1000 / float64(durMS-firstMS)
+		s += fmt.Sprintf(" otps:%.0ftok/s", otps)
+	}
+	return s
 }

@@ -1,7 +1,9 @@
 package anthropic
 
 import (
+	"bytes"
 	"encoding/json"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -78,4 +80,75 @@ func (*Codec) FitParams(body []byte, mode route.ThinkingMode) ([]byte, loss.Repo
 		return body, loss.Report{}
 	}
 	return out, rep
+}
+
+// FitSurface strips direct-only Anthropic fields (speed, thread, server code_execution) on serving/gateway surfaces.
+func (*Codec) FitSurface(body []byte, surface route.Surface) ([]byte, loss.Report) {
+	var rep loss.Report
+	if surface != route.SurfaceServing && surface != route.SurfaceGateway {
+		return body, rep
+	}
+	if !bytes.Contains(body, []byte(`"speed"`)) && !bytes.Contains(body, []byte(`"thread"`)) &&
+		!bytes.Contains(body, []byte(`"code_execution`)) && !bytes.Contains(body, []byte(`"allowed_callers"`)) {
+		return body, rep
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(body, &doc) != nil {
+		return body, rep
+	}
+	for _, key := range []string{"speed", "thread"} {
+		if _, ok := doc[key]; ok {
+			delete(doc, key)
+			shared.Note(&rep, wire, key, loss.Dropped, "surface rejects direct-only field")
+		}
+	}
+	if rawTools, ok := doc["tools"]; ok {
+		fitSurfaceTools(doc, rawTools, &rep)
+	}
+	if rep.Empty() {
+		return body, rep
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return body, loss.Report{}
+	}
+	return out, rep
+}
+
+func fitSurfaceTools(doc map[string]json.RawMessage, rawTools json.RawMessage, rep *loss.Report) {
+	var list []map[string]json.RawMessage
+	if json.Unmarshal(rawTools, &list) != nil {
+		return
+	}
+	kept := make([]map[string]json.RawMessage, 0, len(list))
+	var droppedExec, droppedCallers bool
+	for _, item := range list {
+		var typ string
+		_ = json.Unmarshal(item["type"], &typ)
+		if strings.HasPrefix(typ, "code_execution") {
+			droppedExec = true
+			continue
+		}
+		if _, ok := item["allowed_callers"]; ok {
+			delete(item, "allowed_callers")
+			droppedCallers = true
+		}
+		kept = append(kept, item)
+	}
+	if !droppedExec && !droppedCallers {
+		return
+	}
+	if droppedExec {
+		shared.Note(rep, wire, "tools.code_execution", loss.Dropped, "surface rejects server code_execution tool")
+	}
+	if droppedCallers {
+		shared.Note(rep, wire, "tools.allowed_callers", loss.Dropped, "surface rejects allowed_callers field")
+	}
+	if len(kept) == 0 {
+		delete(doc, "tools")
+		return
+	}
+	if enc, err := json.Marshal(kept); err == nil {
+		doc["tools"] = enc
+	}
 }

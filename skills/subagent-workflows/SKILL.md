@@ -96,6 +96,7 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 | A plan's waves | `plan ready` per wave; [lane-orchestrator.md](references/lane-orchestrator.md) |
 | Records, events, messages, live sessions | [agent-runtime.md](references/agent-runtime.md) |
 | Route keys, fallback, abilities, efficiency | [agent-verbs.md](references/agent-verbs.md#overlay) |
+| Latency eval loop, levers, Anthropic vs Databricks wire matrix | [latency-optimization.md](references/latency-optimization.md) |
 
 ### Phase 1: prepare — Handoff contract
 
@@ -108,8 +109,9 @@ Run Core directives 1–2 first. `graph split` waves are import levels (`intra_w
 
 - **Concurrency:** start ready-wave parts together and refill on hand-back. `kind: fan_out` runs up to `max_parallel`
   (default 5), verifies disjoint `owns`, and forks memory via COW `SessionForker`. Right-size `--tier`, batch read-only
-  asks, and use `--parallel-policy fail_fast` when one failure invalidates siblings
-  ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency)).
+  read-only sweeps, and use `--parallel-policy fail_fast` when one failure invalidates siblings
+  ([agent-verbs.md](references/agent-verbs.md#performance-and-route-efficiency),
+  [latency-optimization.md](references/latency-optimization.md)).
 - **Databricks pool:** when the prompt names Databricks (or for standing subagent fan-out in a first-party session),
   dispatch via `claude-code agents dispatch --pool databricks` so every leaf uses `/serving-endpoints` (never AI
   Gateway or first-party pins). Confirm with `gateway resolve <agent> --pool databricks`; cap wide waves with

@@ -288,14 +288,15 @@ func (w *Walker) attempt(
 	ctx context.Context, call Call, src dialect.Codec, target route.Resolved, out *clientWriter, res *Result,
 ) *upstream.CallError {
 	began := w.cfg.Now()
-	ce, status, rep := w.exchange(ctx, call, src, target, out, res)
+	ce, status, firstMS, rep := w.exchange(ctx, call, src, target, out, res, began)
 	if ce == nil || out.wrote {
 		res.Losses = append(res.Losses, rep.Items...)
 	}
+	durMS := w.cfg.Now().Sub(began).Milliseconds()
 	sum := meter.TrySummary{
 		Hop: len(res.Tries) + 1, Provider: string(target.Provider), Profile: string(target.Profile),
 		Model: string(target.Model), Wire: string(target.Wire), StatusCode: status,
-		DurationMS: w.cfg.Now().Sub(began).Milliseconds(),
+		FirstTokenMS: min(max(int64(0), firstMS), max(int64(0), durMS)), DurationMS: durMS,
 	}
 	if ce != nil {
 		if ctx.Err() != nil {
@@ -312,11 +313,12 @@ func (w *Walker) attempt(
 }
 
 func (w *Walker) exchange(
-	ctx context.Context, call Call, src dialect.Codec, target route.Resolved, out *clientWriter, res *Result,
-) (*upstream.CallError, int, loss.Report) {
+	ctx context.Context, call Call, src dialect.Codec, target route.Resolved,
+	out *clientWriter, res *Result, began time.Time,
+) (*upstream.CallError, int, int64, loss.Report) {
 	dst, err := w.cfg.Codecs.For(target.Wire)
 	if err != nil {
-		return &upstream.CallError{Kind: upstream.ErrUsage, Reason: reasonRefused, Cause: err}, 0, loss.Report{}
+		return &upstream.CallError{Kind: upstream.ErrUsage, Reason: reasonRefused, Cause: err}, 0, 0, loss.Report{}
 	}
 	wireModel := target.Model
 	if w.cfg.Served != nil {
@@ -324,7 +326,7 @@ func (w *Walker) exchange(
 	}
 	body, rep, err := requestFor(src, dst, call, wireModel)
 	if err != nil {
-		return &upstream.CallError{Kind: upstream.ErrUsage, Reason: reasonRefused, Cause: err}, 0, rep
+		return &upstream.CallError{Kind: upstream.ErrUsage, Reason: reasonRefused, Cause: err}, 0, 0, rep
 	}
 	body, rep = w.fitModel(dst, target, body, rep)
 	wireTarget := target
@@ -332,7 +334,7 @@ func (w *Walker) exchange(
 	req := upstream.Request{Target: wireTarget, Body: body, Header: call.Header, Stream: call.Stream}
 	resp, err := w.cfg.Sender.Do(ctx, req)
 	if err != nil {
-		return upstream.AsCallError(err), 0, rep
+		return upstream.AsCallError(err), 0, 0, rep
 	}
 	if w.cfg.Quota != nil {
 		w.report(w.cfg.Quota.RecordHeaders(target.Login, target.Model, resp.Header, w.cfg.Now()))
@@ -341,19 +343,28 @@ func (w *Walker) exchange(
 	var usage meter.Usage
 	var relayed loss.Report
 	var ce *upstream.CallError
+	var firstAt time.Time
 	plain := src.Wire() == dst.Wire() && w.cfg.ContentParts != nil && w.cfg.ContentParts(target)
 	if call.Stream {
-		usage, relayed, ce = relayStream(ctx, src, dst, resp, out, plain)
+		usage, relayed, firstAt, ce = relayStream(ctx, src, dst, resp, out, plain, w.cfg.Now)
 	} else {
-		usage, relayed, ce = relayBuffered(src, dst, resp, out, plain)
+		usage, relayed, firstAt, ce = relayBuffered(src, dst, resp, out, plain, w.cfg.Now)
 	}
 	res.Usage = mergeUsage(res.Usage, usage)
-	return ce, resp.StatusCode, rep.With(relayed.Items...)
+	var firstMS int64
+	if !firstAt.IsZero() {
+		firstMS = max(int64(0), firstAt.Sub(began).Milliseconds())
+	}
+	return ce, resp.StatusCode, firstMS, rep.With(relayed.Items...)
 }
 
-// fitModel applies the hop model's catalog facts (thinking shape, output cap, schema keywords); unknown models pass.
+// fitModel applies the hop's surface and catalog facts (thinking shape, output cap, schema keywords).
 func (w *Walker) fitModel(dst dialect.Codec, target route.Resolved, body []byte, rep loss.Report) ([]byte, loss.Report) {
 	var fit loss.Report
+	if f, ok := dst.(dialect.SurfaceFitter); ok && target.Surface != "" {
+		body, fit = f.FitSurface(body, target.Surface)
+		rep = rep.With(fit.Items...)
+	}
 	if f, ok := dst.(dialect.ThinkingFitter); ok && w.cfg.Thinking != nil {
 		body, fit = f.FitThinking(body, w.cfg.Thinking(target))
 		rep = rep.With(fit.Items...)
@@ -414,16 +425,17 @@ func withModel(body []byte, wire route.Wire, model route.ModelID) []byte {
 
 // relayBuffered relays one whole reply; plain writes a same-wire reply again in the wire's plain shape.
 func relayBuffered(
-	src, dst dialect.Codec, resp *upstream.Response, out *clientWriter, plain bool,
-) (meter.Usage, loss.Report, *upstream.CallError) {
+	src, dst dialect.Codec, resp *upstream.Response, out *clientWriter, plain bool, now func() time.Time,
+) (meter.Usage, loss.Report, time.Time, *upstream.CallError) {
 	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBufferedBody+1))
 	if err != nil {
-		return meter.Usage{}, loss.Report{}, upstream.AsCallError(err)
+		return meter.Usage{}, loss.Report{}, time.Time{}, upstream.AsCallError(err)
 	}
 	if len(data) > maxBufferedBody {
-		return meter.Usage{}, loss.Report{}, &upstream.CallError{Kind: upstream.ErrUpstream, Reason: "too_large"}
+		return meter.Usage{}, loss.Report{}, time.Time{}, &upstream.CallError{Kind: upstream.ErrUpstream, Reason: "too_large"}
 	}
+	firstAt := now()
 	var usage meter.Usage
 	if decoded, _, err := dst.DecodeResponse(data); err == nil {
 		usage = decoded.Usage
@@ -433,14 +445,14 @@ func relayBuffered(
 		body, rep, err = dialect.NormalizeResponse(dst, data)
 	}
 	if err != nil {
-		return usage, rep, &upstream.CallError{Kind: upstream.ErrUpstream, Reason: "translate_response", Cause: err}
+		return usage, rep, firstAt, &upstream.CallError{Kind: upstream.ErrUpstream, Reason: "translate_response", Cause: err}
 	}
 	out.Header().Set("Content-Type", "application/json")
 	out.WriteHeader(resp.StatusCode)
 	if _, err := out.Write(body); err != nil {
-		return usage, rep, &upstream.CallError{Kind: upstream.ErrCanceled, Cause: err}
+		return usage, rep, firstAt, &upstream.CallError{Kind: upstream.ErrCanceled, Cause: err}
 	}
-	return usage, rep, nil
+	return usage, rep, firstAt, nil
 }
 
 // noteFailure writes the hold or mark one failed try earns; the non-tripping class writes nothing.
@@ -528,6 +540,9 @@ func (w *Walker) settle(ctx context.Context, call Call, res Result, out *clientW
 	// A stream that failed after its first byte still reached the client and counts as a request.
 	if res.Served != nil || out.wrote {
 		row.Usage.Requests = max(row.Usage.Requests, 1)
+		if n := len(res.Tries); n > 0 {
+			row.FirstTokenMS = res.Tries[n-1].FirstTokenMS
+		}
 	}
 	res.Row = row
 	if w.cfg.Ledger != nil {

@@ -377,6 +377,7 @@ func emitRecordFallback(rec *subagents.Dispatch, onLine func([]byte) error) erro
 		Result: &subagents.Envelope{
 			Schema: event.StreamSchema, Trace: rec.Trace, Status: rec.Status,
 			ErrorKind: rec.ErrorKind, Error: rec.Error, Route: rec.Route, Answer: rec.Answer, PartialOutput: rec.PartialOutput,
+			FirstTokenMS: rec.FirstTokenMS, DurationMS: rec.DurationMS,
 		},
 	})
 	if err != nil {

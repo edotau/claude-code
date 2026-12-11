@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -316,6 +317,9 @@ func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string)
 	}
 	if df.timeout > 0 {
 		args = append(args, "--timeout", df.timeout.String())
+	}
+	if df.maxTurns > 0 {
+		args = append(args, "--max-turns", strconv.Itoa(df.maxTurns))
 	}
 	for _, a := range df.abilities {
 		v := string(a.Ability)

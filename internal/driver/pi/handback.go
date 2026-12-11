@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,13 +27,15 @@ type handbackDef struct {
 }
 
 // handbackExtTmpl registers the tool when def is set; terminate skips the follow-up LLM call, details carry the
-// validated arguments. The second verb is the hook listeners, or nothing.
+// validated arguments. Later verbs wire hook and Signal+Stop pacing listeners.
 const handbackExtTmpl = `const def = %s;
 export default function (pi) {
+  let turn = { maxTurns: %d, deadlineMs: %d, startedAt: Date.now(), turnIndex: 0 };
   if (def) pi.registerTool({ ...def, async execute(_id, params) {
     return { content: [{ type: "text", text: "Hand-back recorded." }], details: params, terminate: true };
   } });
-%s}
+  pi.on("before_agent_start", () => { turn.startedAt = Date.now(); turn.turnIndex = 0; });
+%s%s}
 `
 
 // hookImport is the one import the hook listeners need; an ES module takes it only at the top of the file.
@@ -79,6 +82,47 @@ const hookListenersJS = `  const HOOK = __HOOK__;
   });
 `
 
+// pacingListenersJS adds append-only Signal+Stop pacing on tool_result and turn/deadline stops on tool_call.
+const pacingListenersJS = `  pi.on("turn_start", (event) => {
+    if (typeof event.turnIndex === "number") turn.turnIndex = event.turnIndex;
+  });
+  pi.on("tool_call", (event) => {
+    if (event.toolName === "handback") return;
+    if (turn.maxTurns > 0 && (turn.turnIndex || 0) >= turn.maxTurns) {
+      return { block: true, reason: "Turn budget (" + turn.maxTurns + ") reached; do not call more tools—synthesize and return your final answer now." };
+    }
+    if (turn.deadlineMs > 0 && turn.startedAt > 0 && Date.now() - turn.startedAt >= turn.deadlineMs * 0.9) {
+      return { block: true, reason: "Wall-clock budget nearly exhausted; do not call more tools—synthesize and return your final answer now." };
+    }
+  });
+  pi.on("tool_result", (event) => {
+    if (event.toolName === "handback") return;
+    const notes = [];
+    const used = (turn.turnIndex || 0) + 1;
+    if (turn.maxTurns > 0 && used >= turn.maxTurns) {
+      notes.push("tool turn " + used + "/" + turn.maxTurns + " complete — final turn next; synthesize and return your final answer without further tool calls");
+    }
+    if (turn.deadlineMs > 0 && turn.startedAt > 0) {
+      const elapsed = Date.now() - turn.startedAt;
+      if (elapsed >= turn.deadlineMs * 0.8) {
+        notes.push((elapsed / 1000).toFixed(1) + "s/" + (turn.deadlineMs / 1000).toFixed(1) + "s elapsed (>=80% of deadline) — return your final answer now");
+      } else if (elapsed >= turn.deadlineMs * 0.5) {
+        notes.push((elapsed / 1000).toFixed(1) + "s/" + (turn.deadlineMs / 1000).toFixed(1) + "s elapsed — pace remaining lookups to finish before deadline");
+      }
+    }
+    if (notes.length === 0) return;
+    const suffix = "\n[pacing: " + notes.join("; ") + "]";
+    const blocks = Array.isArray(event.content) ? [...event.content] : [];
+    const last = blocks.length - 1;
+    if (last >= 0 && blocks[last] && blocks[last].type === "text") {
+      blocks[last] = { ...blocks[last], text: (blocks[last].text || "") + suffix };
+    } else {
+      blocks.push({ type: "text", text: suffix.trimStart() });
+    }
+    return { content: blocks };
+  });
+`
+
 // hookListeners is the listener source for hookBin; "" when no hook binary is wired.
 func hookListeners(hookBin string) string {
 	if hookBin == "" {
@@ -87,13 +131,14 @@ func hookListeners(hookBin string) string {
 	return strings.Replace(hookListenersJS, "__HOOK__", strconv.Quote(hookBin), 1)
 }
 
-// poolExtSource is the warm worker's extension: the hand-back and turn-setup commands, then the hook listeners.
+// poolExtSource is the warm worker's extension: hand-back, turn-setup, optional hook listeners, and Signal+Stop pacing.
 func poolExtSource(hookBin string) string {
 	listeners := hookListeners(hookBin)
+	body := strings.TrimSuffix(poolHandbackExt, "}\n") + listeners + pacingListenersJS + "}\n"
 	if listeners == "" {
-		return poolHandbackExt
+		return body
 	}
-	return hookImport + strings.TrimSuffix(poolHandbackExt, "}\n") + listeners + "}\n"
+	return hookImport + body
 }
 
 // newHandbackDef is the handback tool definition as JSON, with schema as its parameters.
@@ -137,14 +182,24 @@ const poolHandbackExt = `export default function (pi) {
     pi.setActiveTools([...new Set([...pi.getActiveTools(), "handback"])]);
   };
   pi.on("session_start", () => { drop(); turn = {}; });
-  pi.on("before_agent_start", (event) => (turn.system ? { systemPrompt: event.systemPrompt + "\n\n" + turn.system } : undefined));
+  pi.on("before_agent_start", (event) => {
+    turn.startedAt = Date.now();
+    turn.turnIndex = 0;
+    return turn.system ? { systemPrompt: event.systemPrompt + "\n\n" + turn.system } : undefined;
+  });
   pi.on("before_provider_headers", (event) => { Object.assign(event.headers, turn.headers || {}); });
-  pi.registerCommand("` + poolSetupCmd + `", { description: "Set this turn's system text, trace headers, codemode, tools, and optional handback schema", handler: async (args) => {
+  pi.registerCommand("` + poolSetupCmd + `", { description: "Set this turn's system text, trace headers, codemode, tools, pacing, and optional handback schema", handler: async (args) => {
     ensureBase();
     const cfg = JSON.parse(args);
-    turn = { system: cfg.system, headers: cfg.headers, env: cfg.env || {} };
+    turn = {
+      system: cfg.system, headers: cfg.headers, env: cfg.env || {},
+      maxTurns: cfg.max_turns || 0, deadlineMs: cfg.deadline_ms || 0, startedAt: Date.now(), turnIndex: 0,
+    };
     Object.assign(process.env, turn.env);
     let active = [...baseTools];
+    if (Array.isArray(cfg.allowed_tools) && cfg.allowed_tools.length > 0) {
+      active = active.filter((t) => cfg.allowed_tools.includes(t));
+    }
     if (cfg.disallow_write) {
       active = active.filter((t) => t !== "write" && t !== "edit");
     }
@@ -161,19 +216,25 @@ const poolHandbackExt = `export default function (pi) {
 }
 `
 
-// poolSetupPrompt builds one /turn-setup RPC prompt carrying system text, trace headers, codemode, tools, and handback.
+// poolSetupPrompt builds one /turn-setup RPC prompt carrying system text, trace headers, codemode, tools, and pacing.
 func poolSetupPrompt(req PoolRequest) (string, error) {
 	setup := struct {
 		System        string            `json:"system,omitempty"`
 		Headers       map[string]string `json:"headers,omitempty"`
 		Env           map[string]string `json:"env,omitempty"` // set in the worker for this turn, so a child dispatch names its parent
 		CodeMode      string            `json:"codemode,omitempty"`
+		AllowedTools  []string          `json:"allowed_tools,omitempty"`
 		DisallowWrite bool              `json:"disallow_write,omitempty"`
+		MaxTurns      int               `json:"max_turns,omitempty"`
+		DeadlineMS    int64             `json:"deadline_ms,omitempty"`
 		Handback      json.RawMessage   `json:"handback,omitempty"`
 	}{
 		System:        req.System,
 		CodeMode:      req.CodeMode,
+		AllowedTools:  piAllowedTools(req.AllowedTools),
 		DisallowWrite: req.ReadOnly || disallowsWriteTools(req.DisallowedTools),
+		MaxTurns:      max(0, req.MaxTurns),
+		DeadlineMS:    max(int64(0), req.DeadlineMS),
 	}
 	if req.Dispatch != "" || req.AgentType != "" || req.TargetProfile != "" {
 		setup.Headers = map[string]string{}
@@ -202,21 +263,59 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 	return "/" + poolSetupCmd + " " + string(enc), err
 }
 
-// writeHandbackExt writes the per-run extension: handback with schema as its parameters (when one is given) and
-// the hook listeners (when hookBin is set). It returns "" when the run needs neither.
-func writeHandbackExt(dir string, schema []byte, hookBin string) (string, error) {
+// piAllowedTools maps roster tool names to Pi's builtin tool names; empty when none match Pi's tool vocabulary.
+func piAllowedTools(allowed []string) []string {
+	var out []string
+	add := func(names ...string) {
+		for _, n := range names {
+			if !slices.Contains(out, n) {
+				out = append(out, n)
+			}
+		}
+	}
+	for _, raw := range allowed {
+		switch strings.ToLower(strings.TrimSpace(raw)) {
+		case "read":
+			add("read")
+		case "bash":
+			add("bash")
+		case "grep":
+			add("grep")
+		case "glob", "find":
+			add("find", "ls")
+		case "ls":
+			add("ls")
+		case "edit", "multiedit", "notebookedit":
+			add("edit")
+		case "write":
+			add("write")
+		case "codemode":
+			add("codemode")
+		}
+	}
+	return out
+}
+
+// writeHandbackExt writes the per-run extension: handback schema, hook listeners, and Signal+Stop pacing when active.
+func writeHandbackExt(dir string, spec subagents.LaunchSpec, hookBin string) (string, error) {
 	def := []byte("null")
-	if len(schema) > 0 {
+	if len(spec.OutputSchema) > 0 {
 		var err error
-		if def, err = newHandbackDef(schema); err != nil {
+		if def, err = newHandbackDef(spec.OutputSchema); err != nil {
 			return "", err
 		}
 	}
+	maxTurns := max(0, max(spec.MaxTurns, spec.Budget.MaxTurns))
+	deadlineMS := max(int64(0), spec.Budget.Deadline.Milliseconds())
 	listeners := hookListeners(hookBin)
-	if len(schema) == 0 && listeners == "" {
+	pacing := ""
+	if spec.Tools && (maxTurns > 0 || deadlineMS > 0) {
+		pacing = pacingListenersJS
+	}
+	if len(spec.OutputSchema) == 0 && listeners == "" && pacing == "" {
 		return "", nil
 	}
-	src := fmt.Sprintf(handbackExtTmpl, def, listeners)
+	src := fmt.Sprintf(handbackExtTmpl, def, maxTurns, deadlineMS, listeners, pacing)
 	if listeners != "" {
 		src = hookImport + src
 	}

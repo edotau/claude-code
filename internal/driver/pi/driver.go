@@ -143,7 +143,7 @@ func (d *Driver) prepareRunDir(spec *subagents.LaunchSpec, models []byte) (strin
 		_ = os.RemoveAll(dir)
 		return "", "", err
 	}
-	ext, err := writeHandbackExt(dir, spec.OutputSchema, d.hookBin(*spec))
+	ext, err := writeHandbackExt(dir, *spec, d.hookBin(*spec))
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return "", "", err

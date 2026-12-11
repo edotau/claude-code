@@ -19,24 +19,27 @@ type kinded interface{ Kind() status.ErrorKind }
 
 // stream accumulates what one hop streamed; all keeps text and thinking in arrival order for salvage.
 type stream struct {
-	all, text strings.Builder
-	usage     meter.Usage
-	session   string
-	seen      bool
-	lastAt    time.Time
+	all, text    strings.Builder
+	usage        meter.Usage
+	session      string
+	seen         bool
+	startedAt    time.Time
+	firstTokenMS int64
+	lastAt       time.Time
 }
 
 // hopOutcome is one hop's settled result.
 type hopOutcome struct {
-	try        HopTry
-	comp       subagents.Completion
-	limit      *meter.LimitHit
-	partial    string
-	answer     string
-	structured json.RawMessage
-	handback   *subagents.Handback
-	usage      meter.Usage
-	session    string
+	try          HopTry
+	comp         subagents.Completion
+	limit        *meter.LimitHit
+	partial      string
+	answer       string
+	structured   json.RawMessage
+	handback     *subagents.Handback
+	usage        meter.Usage
+	session      string
+	firstTokenMS int64
 }
 
 func kindOf(err error, fallback status.ErrorKind) status.ErrorKind {
@@ -70,6 +73,7 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 		out.try.Route = spec.Route
 		r.scrub = scrubberFor(spec.Env, r.scrub)
 	}
+	hopStart := time.Now()
 	h, err := drv.Start(hctx, spec)
 	if err != nil {
 		// Nothing ran, so the next hop may try; a driver types the failure through Kind() when it knows it.
@@ -78,7 +82,7 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 	}
 	out.try.Started = true
 	r.markStarted(spec.Route, h)
-	st := stream{lastAt: time.Now()}
+	st := stream{startedAt: hopStart, lastAt: time.Now()}
 	end := r.watch(ctx, h, &st)
 	if ctx.Err() != nil && !end.stopped() {
 		end.canceled = true // the driver may close its stream on cancel before the pump sees ctx end
@@ -184,6 +188,9 @@ func (r *dispatchRun) take(m subagents.StreamMsg, st *stream) {
 		m.Timestamp = time.Now()
 	}
 	st.seen, st.lastAt = true, m.Timestamp
+	if st.firstTokenMS == 0 && !st.startedAt.IsZero() && isFirstTokenMsg(m) {
+		st.firstTokenMS = max(int64(1), m.Timestamp.Sub(st.startedAt).Milliseconds())
+	}
 	switch m.Kind {
 	case subagents.StreamText:
 		st.text.WriteString(m.Text)
@@ -199,6 +206,16 @@ func (r *dispatchRun) take(m subagents.StreamMsg, st *stream) {
 		st.session = m.SessionID
 	}
 	r.appendEvent(m)
+}
+
+func isFirstTokenMsg(m subagents.StreamMsg) bool {
+	switch m.Kind {
+	case subagents.StreamText, subagents.StreamThinking:
+		return m.Text != ""
+	case subagents.StreamToolUse:
+		return true
+	}
+	return false
 }
 
 // settle cancels the session after a cutoff, drains what is still in flight, and waits for the completion.

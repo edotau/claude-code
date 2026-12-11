@@ -34,7 +34,7 @@ func TestRelayStreamSSEKeepalive(t *testing.T) {
 	rec := httptest.NewRecorder()
 	out := newClientWriter(rec)
 	resp := &upstream.Response{StatusCode: http.StatusOK, Body: pr}
-	_, _, ce := relayStream(context.Background(), codec, codec, resp, out, false)
+	_, _, _, ce := relayStream(context.Background(), codec, codec, resp, out, false, time.Now)
 	if ce != nil {
 		t.Fatalf("relayStream error: %v", ce)
 	}

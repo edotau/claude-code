@@ -35,6 +35,7 @@ type DispatchRun struct {
 	dispatchID   ids.DispatchID
 	taskKey      string
 	timeout      time.Duration
+	maxTurns     int
 	tools        bool
 	scanGate     string
 	OutputSchema []byte
@@ -76,7 +77,8 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 		Role: run.Role, ReadOnly: run.Role == subagents.RoleReviewer, SessionID: run.sessionID,
 		Owner:        HostSession(),
 		OutputSchema: run.OutputSchema,
-		Budget:       meter.BudgetSpec{Deadline: run.timeout},
+		MaxTurns:     max(0, run.maxTurns),
+		Budget:       meter.BudgetSpec{Deadline: run.timeout, MaxTurns: max(0, run.maxTurns)},
 	}
 	return runConfiguredDispatch(ctx, reg, run, hops, spec)
 }

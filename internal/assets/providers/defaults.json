@@ -22,7 +22,9 @@
           "anthropic-beta:advanced-tool-use-2025-11-20",
           "anthropic-beta:advisor-tool-2026-03-01",
           "anthropic-beta:context-1m-*",
-          "anthropic-beta:extended-cache-ttl-2025-04-11"
+          "anthropic-beta:extended-cache-ttl-2025-04-11",
+          "anthropic-beta:fast-mode-*",
+          "anthropic-beta:message-threads-*"
         ]
       },
       "auth": {
@@ -584,7 +586,9 @@
           "anthropic-beta:advanced-tool-use-2025-11-20",
           "anthropic-beta:advisor-tool-2026-03-01",
           "anthropic-beta:context-1m-*",
-          "anthropic-beta:extended-cache-ttl-2025-04-11"
+          "anthropic-beta:extended-cache-ttl-2025-04-11",
+          "anthropic-beta:fast-mode-*",
+          "anthropic-beta:message-threads-*"
         ]
       },
       "gateway_endpoint": {
@@ -602,7 +606,9 @@
           "anthropic-beta:advanced-tool-use-2025-11-20",
           "anthropic-beta:advisor-tool-2026-03-01",
           "anthropic-beta:context-1m-*",
-          "anthropic-beta:extended-cache-ttl-2025-04-11"
+          "anthropic-beta:extended-cache-ttl-2025-04-11",
+          "anthropic-beta:fast-mode-*",
+          "anthropic-beta:message-threads-*"
         ]
       },
       "auth": {

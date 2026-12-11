@@ -51,6 +51,7 @@ type Dispatch struct {
 	Changed         []string              `json:"changed,omitempty"`
 	Base            string                `json:"base,omitempty"`  // the git revision the leaf started from
 	Patch           string                `json:"patch,omitempty"` // unified diff against Base, computed by the harness
+	FirstTokenMS    int64                 `json:"first_token_ms,omitempty"`
 	DurationMS      int64                 `json:"duration_ms,omitempty"`
 	Losses          []loss.Loss           `json:"losses,omitempty"`
 }
@@ -86,6 +87,7 @@ type Completion struct {
 	Changed         []string              `json:"changed,omitempty"`
 	ChildrenRunning []ids.DispatchID      `json:"children_running,omitempty"` // relay exit does not finish its children
 	SessionID       string                `json:"session_id,omitempty"`
+	FirstTokenMS    int64                 `json:"first_token_ms,omitempty"`
 	At              time.Time             `json:"at"`
 }
 
@@ -113,6 +115,7 @@ type Envelope struct {
 	Changed         []string              `json:"changed,omitempty"`
 	ChildrenRunning []ids.DispatchID      `json:"children_running,omitempty"`
 	SessionID       string                `json:"session_id,omitempty"`
+	FirstTokenMS    int64                 `json:"first_token_ms,omitempty"`
 	DurationMS      int64                 `json:"duration_ms,omitempty"`
 	Turns           int                   `json:"turns,omitempty"`
 	Losses          []loss.Loss           `json:"losses,omitempty"`

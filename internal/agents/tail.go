@@ -153,6 +153,7 @@ func renderRecordTailFallback(streams verb.IO, dir string, id ids.DispatchID, as
 			Result: &subagents.Envelope{
 				Schema: event.StreamSchema, Trace: d.Trace, Status: d.Status,
 				ErrorKind: d.ErrorKind, Error: d.Error, Route: d.Route, Answer: d.Answer, PartialOutput: d.PartialOutput,
+				FirstTokenMS: d.FirstTokenMS, DurationMS: d.DurationMS,
 			},
 		})
 		return verb.ExitOK, true

@@ -81,7 +81,8 @@ func startPooled(
 		ReadOnly:        spec.ReadOnly,
 		AllowedTools:    spec.AllowedTools,
 		DisallowedTools: spec.DisallowedTools,
-		MaxTurns:        spec.MaxTurns,
+		MaxTurns:        max(spec.MaxTurns, spec.Budget.MaxTurns),
+		DeadlineMS:      max(int64(0), spec.Budget.Deadline.Milliseconds()),
 	}
 	go s.run(runCtx, run, req)
 	return s

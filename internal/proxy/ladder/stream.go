@@ -154,10 +154,15 @@ func (kw *keepaliveWriter) Close() {
 
 // relayStream pipes one upstream SSE body to the client in its wire; cancel or a client write error settles partial.
 func relayStream(
-	ctx context.Context, src, dst dialect.Codec, resp *upstream.Response, out *clientWriter, plain bool,
-) (meter.Usage, loss.Report, *upstream.CallError) {
+	ctx context.Context, src, dst dialect.Codec, resp *upstream.Response,
+	out *clientWriter, plain bool, now func() time.Time,
+) (meter.Usage, loss.Report, time.Time, *upstream.CallError) {
 	var usage meter.Usage
+	var firstAt time.Time
 	tap := dialect.NewStreamTap(dst, resp.Body, func(ev msg.StreamEvent) {
+		if firstAt.IsZero() && streamEventHasOutput(ev) {
+			firstAt = now()
+		}
 		if ev.Usage != nil {
 			usage = mergeUsage(usage, *ev.Usage)
 		}
@@ -177,9 +182,21 @@ func relayStream(
 	closeErr := resp.Body.Close()
 	err = errors.Join(err, tap.Finish(), closeErr)
 	if ctx.Err() != nil || out.err != nil {
-		return usage, rep, &upstream.CallError{Kind: upstream.ErrCanceled, Cause: errors.Join(err, out.err, ctx.Err())}
+		return usage, rep, firstAt, &upstream.CallError{Kind: upstream.ErrCanceled, Cause: errors.Join(err, out.err, ctx.Err())}
 	}
-	return usage, rep, upstream.AsCallError(err)
+	return usage, rep, firstAt, upstream.AsCallError(err)
+}
+
+func streamEventHasOutput(ev msg.StreamEvent) bool {
+	switch ev.Kind {
+	case msg.EventTextDelta:
+		return ev.Text != ""
+	case msg.EventThinkingDelta:
+		return ev.Thinking != ""
+	case msg.EventToolCallStart, msg.EventToolCallDelta:
+		return true
+	}
+	return false
 }
 
 // mergeUsage keeps the largest value seen per field, because stream usage events are snapshots.

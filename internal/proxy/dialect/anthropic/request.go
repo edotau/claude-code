@@ -120,8 +120,11 @@ func (*Codec) EncodeRequest(req msg.Request) ([]byte, loss.Report, error) {
 // ephemeral is the breakpoint type; other wires name none, so a translated request was billed uncached every turn.
 const ephemeral = "ephemeral"
 
-// withBreakpoints marks the system end and the last turn when the caller named none; true asks for the tools end.
+// withBreakpoints marks the system end, turn 0 (on 3+ turns), and the last turn unless the caller set caching.
 func withBreakpoints(req msg.Request) (msg.Request, bool) {
+	if _, ok := req.Extra["anthropic.cache_control"]; ok {
+		return req, false
+	}
 	named := func(p msg.ContentPart) bool { return p.CacheControl != "" }
 	if slices.ContainsFunc(req.System, named) {
 		return req, false
@@ -135,6 +138,9 @@ func withBreakpoints(req msg.Request) (msg.Request, bool) {
 	req.System, system = markLast(req.System)
 	if n := len(req.Messages); n > 0 {
 		req.Messages = slices.Clone(req.Messages)
+		if n >= 3 {
+			req.Messages[0].Parts, _ = markLast(req.Messages[0].Parts)
+		}
 		req.Messages[n-1].Parts, _ = markLast(req.Messages[n-1].Parts)
 	}
 	return req, !system

@@ -101,7 +101,7 @@ Check `claude-code <verb> <subcommand> -h` for exact arguments; the commands bel
 ```text
 claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile P]
        [--model M] [--runner R] [--tier T] [--effort E] [--pool P] [--fallback F]
-       [--direct] [--role R] [--session ID] [--timeout D] [--tools=true|false]
+       [--direct] [--role R] [--session ID] [--timeout D] [--max-turns N] [--tools=true|false]
        [--ability K[=V]]... [--workdir D] [--brief <file|->] [--peer NAME] [--dry-run]
        [--format text|json] -- <task>
 ```
@@ -116,7 +116,9 @@ claude-code agents dispatch [--background] [--agent A] [--provider P] [--profile
 
 ## Performance and route efficiency
 
-Apply the repo's latency and token strategies (`docs/reference/core-concepts.md` → Error Handling & Performance):
+Apply the repo's latency and token strategies (`docs/reference/core-concepts.md` → Error Handling & Performance, and
+[latency-optimization.md](latency-optimization.md) for the eval-first loop, bottleneck decision matrix, and live
+Anthropic-vs-Databricks wire support table):
 
 - **Right-size tier and effort:** use `--tier fast` (and `--effort low|medium`) for mechanical edits, extraction, or
   read-only sweeps; reserve `standard` for normal edits and `deep`/`frontier` for complex architecture or high-risk
@@ -126,7 +128,8 @@ Apply the repo's latency and token strategies (`docs/reference/core-concepts.md`
 - **Prefer parallel DAGs and fail-fast:** run independent stages concurrently (`workflow run --concurrency N`) and set
   `--parallel-policy fail_fast` when one stage failure invalidates siblings.
 - **Stream light and bound budgets:** use `--format stream --text-only` (with `--buffer-size` / `--flush-interval` for
-  batch vs interactive consumers) and `agents tail -f --text-only`; bound long runs with `--timeout`.
+  batch vs interactive consumers) and `agents tail -f --text-only`; pair `--timeout` with `--max-turns` for Signal + Stop
+  pacing on `--runner pi` ([latency-optimization.md](latency-optimization.md#4-harness-mappings)).
 - **Declare only needed MCP servers:** workflow skills mount MCP tools lazily from `uses: [mcp:<name>]`; omit unused
   MCP entries so startup pays zero connection cost.
 
