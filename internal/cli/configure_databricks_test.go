@@ -41,20 +41,21 @@ func seedDatabricksTestSandbox(t *testing.T) (*vault.Store, string, string) {
 		t.Fatalf("vault.Init: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	// Seed one enabled Databricks profile so precondition passes without touching host keychain.
+	// Seed one enabled Databricks profile with v2 structured auth so overlay round-trip matches live vaults.
 	raw, err := registry.MarshalOverlay(map[route.ProviderID]registry.ProviderSpec{
 		route.ProviderDatabricks: {
-			ID: route.ProviderDatabricks,
+			ID:       route.ProviderDatabricks,
+			AuthSpec: route.AuthSpec{Kind: "oauth"},
 			Profiles: map[route.ProfileID]registry.ProfileSpec{
-				"qa": {ID: "qa", BaseURL: "https://qa.example.com"},
+				"qa": {ID: "qa", BaseURL: "https://qa.example.com", AuthSpec: route.AuthSpec{Kind: "oauth"}},
 			},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetOverlay(string(configure.Providers), raw); err != nil {
-		t.Fatal(err)
+	if _, err := configure.StoreOverlayJSON(store, configure.Providers, json.RawMessage(raw)); err != nil {
+		t.Fatalf("StoreOverlayJSON v2 providers: %v", err)
 	}
 	return store, filepath.Join(codexHome, "config.toml"), filepath.Join(ocDir, "opencode.jsonc")
 }

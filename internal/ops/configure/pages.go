@@ -154,27 +154,14 @@ func loginState(ctx context.Context, acq *auth.Acquirer, spec registry.ProviderS
 	return "ok: " + cmp.Or(tok.Source, tok.Kind)
 }
 
-// ProviderOverlayRows reads the stored overlay only (no defaults); it accepts both the keyed and the list layout.
+// ProviderOverlayRows reads the stored overlay only (no defaults); it accepts keyed or list, flat or v2 structured.
 func ProviderOverlayRows(store *vault.Store) (map[route.ProviderID]registry.ProviderSpec, error) {
-	rows := map[route.ProviderID]registry.ProviderSpec{}
 	raw, found, err := store.GetOverlay(registry.OverlayName)
 	if err != nil || !found {
-		return rows, err
+		return map[route.ProviderID]registry.ProviderSpec{}, err
 	}
-	var doc struct {
-		Providers json.RawMessage `json:"providers"`
-	}
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("stored providers overlay: %w", err)
-	}
-	var list []registry.ProviderSpec
-	if json.Unmarshal(doc.Providers, &list) == nil {
-		for _, row := range list {
-			rows[row.ID] = row
-		}
-		return rows, nil
-	}
-	if err := json.Unmarshal(doc.Providers, &rows); err != nil {
+	rows, err := registry.ParseOverlay(raw)
+	if err != nil {
 		return nil, fmt.Errorf("stored providers overlay: %w", err)
 	}
 	return rows, nil

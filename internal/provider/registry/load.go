@@ -70,6 +70,22 @@ type canonicalProfile struct {
 // Normalize returns a cloned provider row with legacy flat fields synced into typed specs.
 func Normalize(spec ProviderSpec) ProviderSpec { return normalize(spec) }
 
+// ParseOverlay decodes a stored providers overlay (keyed or list, flat or v2 structured) without merging defaults.
+func ParseOverlay(raw []byte) (map[route.ProviderID]ProviderSpec, error) {
+	out := map[route.ProviderID]ProviderSpec{}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return out, nil
+	}
+	list, err := decode("overlay", raw)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range list {
+		out[row.ID] = row
+	}
+	return out, nil
+}
+
 // MarshalOverlay encodes provider rows into the canonical document matching providers.schema.json.
 func MarshalOverlay(rows map[route.ProviderID]ProviderSpec) ([]byte, error) {
 	out := make(map[route.ProviderID]canonicalProv, len(rows))

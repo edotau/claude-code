@@ -25,12 +25,14 @@ func overlayJSON(kind Kind, node *yaml.Node) (json.RawMessage, error) {
 			err = checkFields(node, modelFields(), "models")
 		}
 	case Providers:
-		fields := map[string]reflect.Type{"schema": reflect.TypeFor[int](),
-			"providers": reflect.TypeFor[map[string]registry.ProviderSpec]()}
-		if child := member(node, "providers"); child != nil && child.Kind == yaml.SequenceNode {
-			fields["providers"] = reflect.TypeFor[[]registry.ProviderSpec]()
+		raw, encErr := encodeNode(node, string(kind))
+		if encErr != nil {
+			return nil, encErr
 		}
-		err = checkFields(node, fields, "providers")
+		if _, err = registry.ParseOverlay(raw); err != nil {
+			return nil, err
+		}
+		return raw, nil
 	case Capabilities:
 		fields := jsonFields(reflect.TypeFor[capability.Set]())
 		fields["capabilities"] = reflect.TypeFor[map[string]*capability.Capability]()
@@ -55,16 +57,4 @@ func modelFields() map[string]reflect.Type {
 
 func routingFields() map[string]reflect.Type {
 	return jsonFields(reflect.TypeFor[routingDoc]())
-}
-
-func member(node *yaml.Node, name string) *yaml.Node {
-	if node.Kind != yaml.MappingNode {
-		return nil
-	}
-	for i := 0; i < len(node.Content); i += 2 {
-		if node.Content[i].Value == name {
-			return node.Content[i+1]
-		}
-	}
-	return nil
 }
