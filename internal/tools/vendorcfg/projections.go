@@ -64,13 +64,13 @@ func ProjectAntigravityRule(name string, raw []byte, paths []string, core bool) 
 	fm := map[string]any{}
 	if len(paths) > 0 {
 		fm["trigger"] = "glob"
-		fm["globs"] = strings.Join(formatAgyGlobs(paths), ", ")
+		fm["globs"] = strings.Join(FormatAntigravityGlobs(paths), ", ")
 	} else {
 		fm["trigger"] = "model_decision"
 		fm["description"] = ruleDescription(name, body, core)
 	}
 	header := SyncProvenancePrefix + " — edit ~/.claude/rules/" + name + ".md, then re-run. -->\n\n"
-	doc, err := formatFrontmatter(fm, header+body)
+	doc, err := FormatFrontmatter(fm, header+body)
 	if err != nil {
 		return nil, false, err
 	}
@@ -91,7 +91,7 @@ func ProjectCopilotInstruction(name string, raw []byte, paths []string, core boo
 	if !core {
 		var globs []string
 		for _, g := range paths {
-			for _, exp := range expandGlobBraces(strings.TrimSpace(g)) {
+			for _, exp := range ExpandGlobBraces(strings.TrimSpace(g)) {
 				if exp != "" && !slices.Contains(globs, exp) {
 					globs = append(globs, exp)
 				}
@@ -103,7 +103,7 @@ func ProjectCopilotInstruction(name string, raw []byte, paths []string, core boo
 		applyTo = strings.Join(globs, ",")
 	}
 	header := SyncProvenancePrefix + " — edit ~/.claude/rules/" + name + ".md, then re-run. -->\n\n"
-	doc, err := formatFrontmatter(map[string]any{"applyTo": applyTo}, header+body)
+	doc, err := FormatFrontmatter(map[string]any{"applyTo": applyTo}, header+body)
 	return doc, err == nil
 }
 
@@ -121,7 +121,7 @@ func ProjectSubagent(target, name string, raw []byte) (string, []byte, error) {
 	}
 	desc := strings.TrimSpace(str(meta, "description"))
 	if desc == "" {
-		desc = firstParagraph(body)
+		desc = FirstParagraph(body)
 	}
 	cleanBody := strings.TrimLeft(body, "\r\n")
 	switch strings.ToLower(strings.TrimSpace(target)) {
@@ -147,7 +147,7 @@ func renderAgySubagent(name, desc, body string, meta map[string]any) (string, []
 		"tools":       selectAgySubagentTools(name, meta),
 	}
 	banner := SyncProvenancePrefix + " — edit ~/.claude/agents/" + name + ".md, then re-run. -->\n\n"
-	out, err := formatFrontmatter(fm, banner+body)
+	out, err := FormatFrontmatter(fm, banner+body)
 	return strings.ToLower(name) + ".md", out, err
 }
 
@@ -176,7 +176,7 @@ func renderCopilotSubagent(name, desc, body string, meta map[string]any) (string
 		fm["tools"] = tools
 	}
 	banner := SyncProvenancePrefix + " — edit ~/.claude/agents/" + name + ".md, then re-run. -->\n\n"
-	out, err := formatFrontmatter(fm, banner+body)
+	out, err := FormatFrontmatter(fm, banner+body)
 	return strings.ToLower(name) + ".md", out, err
 }
 
@@ -254,7 +254,7 @@ func renderOpencodeSubagent(name, desc, body string, meta map[string]any) (strin
 		fm["color"] = hex
 	}
 	banner := SyncProvenancePrefix + " — edit ~/.claude/agents/" + name + ".md, then re-run. -->\n\n"
-	out, err := formatFrontmatter(fm, banner+body)
+	out, err := FormatFrontmatter(fm, banner+body)
 	return id + ".md", out, err
 }
 
@@ -367,7 +367,8 @@ func mapClaudeToolToAgy(tool string) []string {
 	}
 }
 
-func formatFrontmatter(fm map[string]any, body string) ([]byte, error) {
+// FormatFrontmatter renders a YAML frontmatter block followed by body.
+func FormatFrontmatter(fm map[string]any, body string) ([]byte, error) {
 	rawFM, err := yaml.Marshal(fm)
 	if err != nil {
 		return nil, err
@@ -391,10 +392,11 @@ func stripLeadingProvenance(s string) string {
 	return trimmed
 }
 
-func formatAgyGlobs(globs []string) []string {
+// FormatAntigravityGlobs expands brace globs and ensures Antigravity's leading "**/" prefix.
+func FormatAntigravityGlobs(globs []string) []string {
 	var out []string
 	for _, g := range globs {
-		for _, exp := range expandGlobBraces(strings.TrimSpace(g)) {
+		for _, exp := range ExpandGlobBraces(strings.TrimSpace(g)) {
 			if exp == "" {
 				continue
 			}
@@ -409,7 +411,8 @@ func formatAgyGlobs(globs []string) []string {
 	return out
 }
 
-func expandGlobBraces(pattern string) []string {
+// ExpandGlobBraces expands simple brace alternations (e.g. "**/*.{ts,tsx}" -> "**/*.ts", "**/*.tsx").
+func ExpandGlobBraces(pattern string) []string {
 	loc := reBraceGlob.FindStringSubmatchIndex(pattern)
 	if loc == nil {
 		return []string{pattern}
@@ -417,13 +420,13 @@ func expandGlobBraces(pattern string) []string {
 	prefix, suffix := pattern[:loc[0]], pattern[loc[1]:]
 	var out []string
 	for _, alt := range strings.Split(pattern[loc[2]:loc[3]], ",") {
-		out = append(out, expandGlobBraces(prefix+strings.TrimSpace(alt)+suffix)...)
+		out = append(out, ExpandGlobBraces(prefix+strings.TrimSpace(alt)+suffix)...)
 	}
 	return out
 }
 
 func ruleDescription(name, body string, core bool) string {
-	if p := firstParagraph(body); p != "" {
+	if p := FirstParagraph(body); p != "" {
 		if len(p) > 160 {
 			p = strings.TrimSpace(p[:157]) + "..."
 		}
@@ -435,7 +438,8 @@ func ruleDescription(name, body string, core bool) string {
 	return "Harness rule guidance (" + name + ")"
 }
 
-func firstParagraph(body string) string {
+// FirstParagraph returns the first non-heading, non-comment prose line in body.
+func FirstParagraph(body string) string {
 	for _, line := range strings.Split(body, "\n") {
 		s := strings.TrimSpace(line)
 		if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "<!--") || strings.HasPrefix(s, "---") {

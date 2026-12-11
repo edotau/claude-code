@@ -78,6 +78,7 @@ func scan(body string, offset int) scanned {
 	var prose, code strings.Builder
 	var blocks []block
 	var open block
+	var fenceMark byte
 	fenceN := 0
 	flush := func() {
 		if cur == nil {
@@ -93,8 +94,8 @@ func scan(body string, offset int) scanned {
 	for i, line := range strings.Split(body, "\n") {
 		lineNo := offset + i + 1
 		if fenceN > 0 {
-			if n, rest := fenceOf(line); n >= fenceN && rest == "" {
-				open.text, fenceN = code.String(), 0
+			if m, n, rest := textx.CodeFence(line); m == fenceMark && n >= fenceN && rest == "" {
+				open.text, fenceMark, fenceN = code.String(), 0, 0
 				blocks = append(blocks, open)
 				code.Reset()
 			} else {
@@ -103,8 +104,8 @@ func scan(body string, offset int) scanned {
 			addBody(cur, line)
 			continue
 		}
-		if n, rest := fenceOf(line); n >= 3 {
-			fenceN, open = n, block{lang: strings.ToLower(strings.Fields(rest + " x")[0]), line: lineNo + 1}
+		if m, n, rest := textx.CodeFence(line); n >= 3 {
+			fenceMark, fenceN, open = m, n, block{lang: strings.ToLower(strings.Fields(rest + " x")[0]), line: lineNo + 1}
 			addBody(cur, line)
 			continue
 		}
@@ -126,19 +127,6 @@ func addBody(s *Section, line string) {
 	if s != nil {
 		s.Body += line + "\n"
 	}
-}
-
-// fenceOf returns the backtick run length of a fence line and the text after it; 0 when not a fence.
-func fenceOf(line string) (int, string) {
-	t := strings.TrimLeft(line, " ")
-	if len(line)-len(t) > 3 {
-		return 0, ""
-	}
-	n := len(t) - len(strings.TrimLeft(t, "`"))
-	if n < 3 {
-		return 0, ""
-	}
-	return n, strings.TrimSpace(t[n:])
 }
 
 // headingOf returns the ATX level and text of a heading line; level 0 when the line is not one.

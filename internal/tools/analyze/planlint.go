@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -130,9 +131,9 @@ func readPlanIndex(dir string, findings *[]Finding) (map[string]int, error) {
 // planIndexRows collects index entries from Markdown links and bare table-cell names that stay inside the folder.
 func planIndexRows(text string) map[string]int {
 	index := make(map[string]int)
-	var fence markdownFence
+	var fence textx.FenceTracker
 	for i, line := range strings.Split(text, "\n") {
-		if fence.consume(line) {
+		if fence.Consume(line) {
 			continue
 		}
 		for _, target := range indexTargets(line) {
@@ -190,13 +191,17 @@ type planDocument struct {
 var planCheckbox = regexp.MustCompile(`^\s*[-*+]\s+\[[ xX~!-]\]\s+([A-Za-z0-9][A-Za-z0-9.-]*)(?:\s|$)`)
 
 func checkPlanTasks(file, text string) []Finding {
-	lines := strings.Split(strings.TrimPrefix(text, "\ufeff"), "\n")
+	src := strings.TrimPrefix(text, "\ufeff")
+	lines := strings.Split(src, "\n")
 	doc := planDocument{file: file, gates: make(map[string]bool)}
-	end, closed := frontmatterEnd(lines)
-	if !closed {
+	fm, body, hasFM, unclosed := textx.InspectFrontmatter(src)
+	end := 0
+	if unclosed {
 		doc.add(1, "plan-frontmatter", "YAML frontmatter is not closed")
-	} else if end > 0 {
-		doc.readYAML(strings.Join(lines[1:end-1], "\n"), 2, -1)
+		end = len(lines)
+	} else if hasFM {
+		doc.readYAML(fm, 2, -1)
+		end = strings.Count(src[:len(src)-len(body)], "\n")
 	}
 	doc.readBlocks(lines, end)
 	doc.checkReferences()
@@ -208,15 +213,15 @@ func (d *planDocument) add(line int, rule, message string) {
 }
 
 func (d *planDocument) readBlocks(lines []string, start int) {
-	var fence markdownFence
+	var fence textx.FenceTracker
 	owner, bodyStart := -1, 0
 	for i := start; i < len(lines); i++ {
 		line := lines[i]
 		previous := fence
-		if fence.consume(line) {
-			if previous.size == 0 {
+		if fence.Consume(line) {
+			if !previous.Open() {
 				bodyStart = i + 1
-			} else if fence.size == 0 && yamlFence(previous.info) {
+			} else if !fence.Open() && yamlFence(previous.Info()) {
 				d.readYAML(strings.Join(lines[bodyStart:i], "\n"), bodyStart+1, owner)
 			}
 			continue
@@ -227,7 +232,7 @@ func (d *planDocument) readBlocks(lines []string, start int) {
 			owner = -1
 		}
 	}
-	if fence.size > 0 && yamlFence(fence.info) {
+	if fence.Open() && yamlFence(fence.Info()) {
 		d.add(bodyStart, "plan-yaml", "YAML code block is not closed")
 	}
 }

@@ -15,12 +15,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 const maxFindingsPerFile = 10
@@ -273,105 +273,15 @@ func lintGoFile(file string) []Finding {
 }
 
 func checkGoQuality(file string, fset *token.FileSet, f *ast.File, lines int, isTest bool) []Finding {
-	var out []Finding
-	lineCap := 1200
-	if isTest {
-		lineCap = 1500
+	hits := textx.CheckGoQuality(file, fset, f, lines, isTest)
+	if len(hits) == 0 {
+		return nil
 	}
-	if lines > lineCap {
-		out = append(out, capFinding(file, 1, lines, "file_length", lines, lineCap, status.SeverityMedium))
-	}
-	if len(f.Imports) > 25 {
-		ln := fset.PositionFor(f.Imports[0].Pos(), false).Line
-		out = append(out, capFinding(file, ln, ln, "import_count", len(f.Imports), 25, status.SeverityMedium))
-	}
-	for _, decl := range f.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok {
-			continue
-		}
-		start := fset.PositionFor(fn.Pos(), false).Line
-		end := fset.PositionFor(fn.End()-1, false).Line
-		if end-start+1 > 50 {
-			out = append(out, capFinding(file, start, end, "func_length", end-start+1, 50, status.SeverityMedium))
-		}
-		if depth := goControlDepth(fn); depth > 4 {
-			out = append(out, capFinding(file, start, end, "nesting_depth", depth, 4, status.SeverityMedium))
-		}
-	}
-	return append(out, goCommentFindings(file, fset, f)...)
-}
-
-func capFinding(file string, start, end int, rule string, val, capVal int, sev status.Severity) Finding {
-	return Finding{
-		File: file, Line: start, EndLine: end, Rule: rule, Severity: sev,
-		Message: fmt.Sprintf("%s: %d exceeds %d", rule, val, capVal),
-	}
-}
-
-func goControlDepth(fn *ast.FuncDecl) int {
-	if fn.Body == nil {
-		return 0
-	}
-	return stmtsControlDepth(fn.Body.List, 0)
-}
-
-func stmtsControlDepth(stmts []ast.Stmt, depth int) int {
-	best := depth
-	for _, s := range stmts {
-		best = max(best, stmtControlDepth(s, depth))
-	}
-	return best
-}
-
-func stmtControlDepth(stmt ast.Stmt, depth int) int {
-	switch s := stmt.(type) {
-	case *ast.BlockStmt:
-		return stmtsControlDepth(s.List, depth)
-	case *ast.IfStmt:
-		next := depth + 1
-		best := stmtsControlDepth(s.Body.List, next)
-		if s.Else != nil {
-			if elseIf, ok := s.Else.(*ast.IfStmt); ok {
-				best = max(best, stmtControlDepth(elseIf, depth))
-			} else {
-				best = max(best, stmtControlDepth(s.Else, next))
-			}
-		}
-		return best
-	case *ast.ForStmt:
-		return stmtsControlDepth(s.Body.List, depth+1)
-	case *ast.RangeStmt:
-		return stmtsControlDepth(s.Body.List, depth+1)
-	case *ast.SwitchStmt:
-		return stmtsControlDepth(s.Body.List, depth+1)
-	case *ast.TypeSwitchStmt:
-		return stmtsControlDepth(s.Body.List, depth+1)
-	case *ast.SelectStmt:
-		return stmtsControlDepth(s.Body.List, depth+1)
-	case *ast.CaseClause:
-		return stmtsControlDepth(s.Body, depth)
-	case *ast.CommClause:
-		return stmtsControlDepth(s.Body, depth)
-	case *ast.LabeledStmt:
-		return stmtControlDepth(s.Stmt, depth)
-	default:
-		return depth
-	}
-}
-
-func goCommentFindings(file string, fset *token.FileSet, f *ast.File) []Finding {
-	var out []Finding
-	for _, group := range f.Comments {
-		for _, c := range group.List {
-			text := c.Text
-			if !strings.HasPrefix(text, "//") || utf8.RuneCountInString(text) <= 120 ||
-				strings.HasPrefix(text, "//go:") || strings.HasPrefix(text, "// Code generated") ||
-				strings.Contains(text, "://") {
-				continue
-			}
-			ln := fset.PositionFor(c.Pos(), false).Line
-			out = append(out, capFinding(file, ln, ln, "comment_length", utf8.RuneCountInString(text), 120, status.SeverityLow))
+	out := make([]Finding, len(hits))
+	for i, h := range hits {
+		out[i] = Finding{
+			File: h.File, Line: h.Line, EndLine: h.EndLine,
+			Rule: h.Rule, Severity: status.Severity(h.Severity), Message: h.Message,
 		}
 	}
 	return out

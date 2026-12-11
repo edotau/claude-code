@@ -14,13 +14,13 @@ import (
 
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
-	dbx "github.com/edotau/claude-code/internal/ops/databricks"
-	"github.com/edotau/claude-code/internal/ops/remote"
 	"github.com/edotau/claude-code/internal/provider/auth"
+	dbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 	"github.com/edotau/claude-code/internal/provider/routing/table"
 	"github.com/edotau/claude-code/internal/store/vault"
+	"github.com/edotau/claude-code/internal/tools/remote"
 )
 
 // SplitAssignments separates leading names from key=value pairs; a later duplicate key wins.

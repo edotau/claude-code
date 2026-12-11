@@ -7,8 +7,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/ops/remote"
 	"github.com/edotau/claude-code/internal/platform/shell"
+	"github.com/edotau/claude-code/internal/tools/remote"
 	"github.com/edotau/claude-code/internal/verb"
 )
 

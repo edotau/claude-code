@@ -549,9 +549,6 @@ func opencodeConfig(base, model string, models []string, effort route.Effort, pe
 	return string(raw), err
 }
 
-// OpencodeProviderForWire returns the wire-native OpenCode v2 provider id for a proxied route.
-func OpencodeProviderForWire(w route.Wire) string { return vendorcfg.OpencodeProviderForWire(w) }
-
 // OpencodePoolConfig is the inline config a warm opencode server starts on: all four wire-native proxy providers.
 func OpencodePoolConfig(base string, models []string) (string, error) {
 	raw, err := json.Marshal(vendorcfg.OpencodeMultiWireConfig(base, DispatchTokenEnv, "", "", "", models))

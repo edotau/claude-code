@@ -13,11 +13,11 @@ import (
 
 	"github.com/edotau/claude-code/internal/observe/audit"
 	"github.com/edotau/claude-code/internal/observe/telemetry"
-	"github.com/edotau/claude-code/internal/ops/desktop"
-	"github.com/edotau/claude-code/internal/ops/remote"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/tools/instruction"
+	"github.com/edotau/claude-code/internal/tools/remote"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg/desktop"
 )
 
 const (

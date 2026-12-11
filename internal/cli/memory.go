@@ -15,7 +15,6 @@ import (
 	"github.com/edotau/claude-code/internal/bank"
 	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/dbsqlx"
-	codegraphops "github.com/edotau/claude-code/internal/ops/codegraph"
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -194,7 +193,7 @@ func runMemoryRecall(ctx context.Context, args []string, streams verb.IO) int {
 		res.Notes = append(res.Notes, semNote)
 	}
 	if rf.withGraph {
-		if gh, gErr := codegraphops.Lookup(ctx, paths.StateDir(), rf.root, req.Query, req.ActivePaths, rf.limit); gErr == nil {
+		if gh, gErr := codegraph.Lookup(ctx, paths.StateDir(), rf.root, req.Query, req.ActivePaths, rf.limit); gErr == nil {
 			res.Graph = gh
 		}
 	}
@@ -326,7 +325,7 @@ func runMemoryGraph(ctx context.Context, args []string, streams verb.IO) int {
 		return code
 	}
 	memDir, resolvedDB := resolveBankPaths(bankDir, dbPath)
-	res, err := codegraphops.Sync(ctx, codegraphops.Options{StateDir: paths.StateDir(), MemoryDir: memDir, DBPath: resolvedDB}, rootFlag)
+	res, err := syncRepoMap(ctx, paths.StateDir(), bank.RepoMapOptions{MemoryDir: memDir, DBPath: resolvedDB}, rootFlag)
 	if err != nil {
 		return verb.FailRuntime(streams, "memory graph", err)
 	}
@@ -1002,16 +1001,16 @@ func runMemoryMigrate(ctx context.Context, args []string, streams verb.IO) int {
 }
 
 type memoryInitReport struct {
-	BankDir           string                  `json:"bank_dir"`
-	DBPath            string                  `json:"db_path"`
-	ArchiveEnv        string                  `json:"archive_env"`
-	ArchiveEnvCreated bool                    `json:"archive_env_created"`
-	OffDiskArchive    bool                    `json:"off_disk_archive"`
-	Layout            bank.InitResult         `json:"layout"`
-	Codegraph         codegraphops.SyncResult `json:"codegraph"`
-	Reindex           bank.ReindexStats       `json:"reindex"`
-	Migrate           bank.MigrateStats       `json:"migrate"`
-	WroteMD           bool                    `json:"wrote_index"`
+	BankDir           string                 `json:"bank_dir"`
+	DBPath            string                 `json:"db_path"`
+	ArchiveEnv        string                 `json:"archive_env"`
+	ArchiveEnvCreated bool                   `json:"archive_env_created"`
+	OffDiskArchive    bool                   `json:"off_disk_archive"`
+	Layout            bank.InitResult        `json:"layout"`
+	Codegraph         bank.RepoMapSyncResult `json:"codegraph"`
+	Reindex           bank.ReindexStats      `json:"reindex"`
+	Migrate           bank.MigrateStats      `json:"migrate"`
+	WroteMD           bool                   `json:"wrote_index"`
 }
 
 func runMemoryInit(ctx context.Context, args []string, streams verb.IO) int {
@@ -1060,7 +1059,7 @@ func execMemoryInit(ctx context.Context, bankFlag, dbFlag, root string) (memoryI
 	if err != nil {
 		return memoryInitReport{}, err
 	}
-	cgRes, err := codegraphops.Sync(ctx, codegraphops.Options{MemoryDir: dir, DBPath: dbPath, SkipReindex: true}, root)
+	cgRes, err := syncRepoMap(ctx, paths.StateDir(), bank.RepoMapOptions{MemoryDir: dir, DBPath: dbPath, SkipReindex: true}, root)
 	if err != nil {
 		return memoryInitReport{}, err
 	}
@@ -1091,3 +1090,18 @@ func execMemoryInit(ctx context.Context, bankFlag, dbFlag, root string) (memoryI
 const memoryArchiveLine = "claude-code memory archive [--list | --restore <name>] [--dry-run] [--min-age D]\n" +
 	"       [--bundle] [--keep-local] [--force] [--remote R] [--cache-remote R] [--env-file P]\n" +
 	"       [--bank <dir>] [--db <path>] [--format text|json]"
+
+func syncRepoMap(ctx context.Context, stateDir string, opts bank.RepoMapOptions, root string) (bank.RepoMapSyncResult, error) {
+	m, err := codegraph.RenderRepoMap(ctx, stateDir, opts.MemoryDir, root)
+	if err != nil {
+		return bank.RepoMapSyncResult{}, err
+	}
+	changed, indexed, err := bank.WriteRepoMap(ctx, opts, m.NotePath, m.Content)
+	if err != nil {
+		return bank.RepoMapSyncResult{}, err
+	}
+	return bank.RepoMapSyncResult{
+		Repo: m.Repo, Root: m.Root, NotePath: m.NotePath, Changed: changed, Indexed: indexed,
+		UsedLayers: m.UsedLayers, Files: m.Files, Packages: m.Packages, Symbols: m.Symbols,
+	}, nil
+}

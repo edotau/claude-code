@@ -20,12 +20,10 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/gateway"
-	"github.com/edotau/claude-code/internal/ops/remote"
-	"github.com/edotau/claude-code/internal/ops/remote/devices"
-	"github.com/edotau/claude-code/internal/ops/remote/devices/client"
-	"github.com/edotau/claude-code/internal/ops/remote/devices/server"
+	"github.com/edotau/claude-code/internal/ops/devices"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/tools/remote"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -34,7 +32,7 @@ const devicesConnectLine = "claude-code remote devices --connect <name> <host|pa
 func runDevicesConnect(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("remote devices --connect", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	port := fs.Int("port", server.DefaultPort, "the host's devices port")
+	port := fs.Int("port", devices.DefaultPort, "the host's devices port")
 	approve := fs.Bool("approve", false, "ask the host for an always-level approval")
 	device := fs.String("name", defaultDeviceName(), "this machine's name as the host lists it")
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(devicesConnectLine))
@@ -50,7 +48,7 @@ func runDevicesConnect(ctx context.Context, args []string, streams verb.IO) int 
 		return verb.FailRuntime(streams, "remote devices --connect", err)
 	}
 	peer := devices.Peer{Name: pos[0], URL: base}
-	token, note, err := peerCredential(ctx, client.New(base, ""), pairCode, *approve, *device)
+	token, note, err := peerCredential(ctx, devices.NewClient(base, ""), pairCode, *approve, *device)
 	if err != nil {
 		return verb.FailRuntime(streams, "remote devices --connect", err)
 	}
@@ -68,7 +66,7 @@ func runDevicesConnect(ctx context.Context, args []string, streams verb.IO) int 
 }
 
 // peerCredential redeems a code, asks for approval, or checks the tailnet level, in that order of precedence.
-func peerCredential(ctx context.Context, c *client.Client, pairCode string, approve bool, name string) (string, string, error) {
+func peerCredential(ctx context.Context, c *devices.Client, pairCode string, approve bool, name string) (string, string, error) {
 	switch {
 	case pairCode != "":
 		result, err := c.Redeem(ctx, pairCode, name)
@@ -169,12 +167,12 @@ func splitPeerFlag(args []string) (string, []string) {
 	return "", args
 }
 
-func openPeer(ctx context.Context, name string) (*client.Client, error) {
+func openPeer(ctx context.Context, name string) (*devices.Client, error) {
 	peer, err := devices.FindPeer(paths.StateDir(), name)
 	if err != nil {
 		return nil, err
 	}
-	c := client.New(peer.URL, "")
+	c := devices.NewClient(peer.URL, "")
 	if !peer.HasToken {
 		return c, nil
 	}
@@ -224,7 +222,7 @@ func peerFormat(name string, args []string, streams verb.IO) (string, int) {
 	return *format, verb.CheckTextJSON(streams, name, pos, *format)
 }
 
-func peerTree(ctx context.Context, c *client.Client, args []string, streams verb.IO) int {
+func peerTree(ctx context.Context, c *devices.Client, args []string, streams verb.IO) int {
 	f, code := parseDashboardFlags(args, streams)
 	if code != -1 {
 		return code
@@ -240,7 +238,7 @@ func peerTree(ctx context.Context, c *client.Client, args []string, streams verb
 	return renderDashboardTree(streams, built, f)
 }
 
-func peerStatus(ctx context.Context, c *client.Client, args []string, streams verb.IO) int {
+func peerStatus(ctx context.Context, c *devices.Client, args []string, streams verb.IO) int {
 	format, code := peerFormat("agents status", args, streams)
 	if code != -1 {
 		return code
@@ -257,7 +255,7 @@ func peerStatus(ctx context.Context, c *client.Client, args []string, streams ve
 }
 
 // peerWait polls the host's records; the host owns liveness, so a lost contact is reported, never read as exited.
-func peerWait(ctx context.Context, c *client.Client, args []string, streams verb.IO) int {
+func peerWait(ctx context.Context, c *devices.Client, args []string, streams verb.IO) int {
 	a, code := parseDispatchIDs("agents wait", agentsWaitLine, args, streams, 30*time.Minute)
 	if code != -1 {
 		return code
@@ -292,7 +290,7 @@ func anyRunning(rows []dispatchRow) bool {
 	return false
 }
 
-func peerMsg(ctx context.Context, c *client.Client, args []string, streams verb.IO) int {
+func peerMsg(ctx context.Context, c *devices.Client, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("agents msg", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var a coordMsgArgs
@@ -322,7 +320,7 @@ func peerMsg(ctx context.Context, c *client.Client, args []string, streams verb.
 	return renderCoordMsgs(streams, "agents msg", read.Messages, err, a.format)
 }
 
-func peerDispatch(ctx context.Context, c *client.Client, args []string, streams verb.IO) int {
+func peerDispatch(ctx context.Context, c *devices.Client, args []string, streams verb.IO) int {
 	var df dispatchFlags
 	fs := newDispatchFlagSet(&df)
 	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(agentsDispatchLine))

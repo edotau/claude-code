@@ -17,7 +17,6 @@ import (
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/opencode"
-	"github.com/edotau/claude-code/internal/ops/codegraph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/logx"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -27,6 +26,7 @@ import (
 	"github.com/edotau/claude-code/internal/proxy/daemon"
 	"github.com/edotau/claude-code/internal/proxy/team"
 	"github.com/edotau/claude-code/internal/store/vault"
+	"github.com/edotau/claude-code/internal/tools/codegraph"
 )
 
 // withProxyExtras adds the optional team table, mask socket and warm opencode pool.
@@ -84,8 +84,11 @@ func withProxyExtras(
 // pushing after edits and at Stop.
 func graphAndBankSync(stateDir string) daemon.GraphSyncFunc {
 	return func(ctx context.Context, root string) error {
-		_, err := codegraph.Sync(ctx, codegraph.Options{StateDir: stateDir}, root)
-		memDir, _ := bank.DefaultPaths()
+		memDir, dbPath := bank.DefaultPaths()
+		m, err := codegraph.RenderRepoMap(ctx, stateDir, memDir, root)
+		if err == nil && m.NotePath != "" {
+			_, _, err = bank.WriteRepoMap(ctx, bank.RepoMapOptions{MemoryDir: memDir, DBPath: dbPath}, m.NotePath, m.Content)
+		}
 		if _, shareErr := bank.ShareBank(ctx, memDir, stateDir, time.Now()); shareErr != nil {
 			err = errors.Join(err, shareErr)
 		}

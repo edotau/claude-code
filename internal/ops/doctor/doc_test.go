@@ -64,8 +64,8 @@ func TestBinariesDocumentsAndMCPChecks(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(rulesDir, "good.md"), []byte("---\ntitle: ok\n---\nbody\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(rulesDir, "bad.md"), []byte("---\nunclosed: [\n"), 0o600)
 	docRep := doctor.Run(t.Context(), []doctor.Check{doctor.Documents(dir)}, time.Second)
-	if docRep.Totals[doctor.StatusFail] != 1 || docRep.Totals[doctor.StatusSkip] != 3 {
-		t.Fatalf("Documents totals = %+v, want fail=1 skip=3", docRep.Totals)
+	if docRep.Totals[doctor.StatusFail] != 1 || docRep.Totals[doctor.StatusSkip] != 2 {
+		t.Fatalf("Documents totals = %+v, want fail=1 skip=2", docRep.Totals)
 	}
 	mcpPath := filepath.Join(dir, "mcp.json")
 	_ = os.WriteFile(mcpPath, []byte(`{"mcpServers":{"good":{"command":"echo"},"bad":{}}}`), 0o600)

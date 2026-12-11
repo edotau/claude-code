@@ -326,85 +326,12 @@ func revertDatabricksVendorFile(path string, fs dbxFileSnapshot) error {
 func surgicalRevertVendor(path string, cur, orig []byte) ([]byte, bool) {
 	switch filepath.Base(path) {
 	case "config.toml":
-		return surgicalRevertCodex(cur, orig)
+		return vendorcfg.RevertCodexProxyProvider(cur, orig, launch.ProxyProvider)
 	case "opencode.jsonc":
-		return surgicalRevertOpencode(cur, orig)
+		return vendorcfg.RevertOpencodeProxyProvider(cur, orig, launch.ProxyProvider)
 	default:
 		return nil, false
 	}
-}
-
-func surgicalRevertCodex(cur, orig []byte) ([]byte, bool) {
-	curTree, err := vendorcfg.ParseTree(vendorcfg.FormatTOML, cur)
-	if err != nil {
-		return nil, false
-	}
-	origTree, _ := vendorcfg.ParseTree(vendorcfg.FormatTOML, orig)
-	want := slices.Clone(cur)
-	if want, err = revertTOMLKey(want, origTree, "model_provider"); err != nil {
-		return nil, false
-	}
-	if want, err = revertTOMLKey(want, origTree, "model_catalog_json"); err != nil {
-		return nil, false
-	}
-	if curTree["model_provider"] == launch.ProxyProvider {
-		if want, err = revertTOMLKey(want, origTree, "model"); err != nil {
-			return nil, false
-		}
-	}
-	return revertTOMLProviderBlock(want, curTree, origTree)
-}
-
-func revertTOMLKey(doc []byte, origTree map[string]any, key string) ([]byte, error) {
-	if val, ok := origTree[key]; ok {
-		return vendorcfg.SpliceTOML(doc, []string{key}, val)
-	}
-	return vendorcfg.SpliceTOML(doc, []string{key}, vendorcfg.Remove{})
-}
-
-func revertTOMLProviderBlock(doc []byte, curTree, origTree map[string]any) ([]byte, bool) {
-	origProvs, _ := origTree["model_providers"].(map[string]any)
-	if val, ok := origProvs[launch.ProxyProvider]; ok {
-		want, err := vendorcfg.SpliceTOML(doc, []string{"model_providers", launch.ProxyProvider}, val)
-		return want, err == nil
-	}
-	curProvs, _ := curTree["model_providers"].(map[string]any)
-	if len(curProvs) <= 1 && origTree["model_providers"] == nil {
-		want, err := vendorcfg.SpliceTOML(doc, []string{"model_providers"}, vendorcfg.Remove{})
-		return want, err == nil
-	}
-	want, err := vendorcfg.SpliceTOML(doc, []string{"model_providers", launch.ProxyProvider}, vendorcfg.Remove{})
-	return want, err == nil
-}
-
-func surgicalRevertOpencode(cur, orig []byte) ([]byte, bool) {
-	curTree, err := vendorcfg.ParseTree(vendorcfg.FormatJSONC, cur)
-	if err != nil {
-		return nil, false
-	}
-	origTree, _ := vendorcfg.ParseTree(vendorcfg.FormatJSONC, orig)
-	want := slices.Clone(cur)
-	if curModel, _ := curTree["model"].(string); strings.HasPrefix(curModel, launch.ProxyProvider+"/") {
-		var val any = vendorcfg.Remove{}
-		if origModel, ok := origTree["model"]; ok {
-			val = origModel
-		}
-		if want, err = vendorcfg.SpliceJSON(want, []string{"model"}, val); err != nil {
-			return nil, false
-		}
-	}
-	origProvs, _ := origTree["providers"].(map[string]any)
-	if val, ok := origProvs[launch.ProxyProvider]; ok {
-		want, err = vendorcfg.SpliceJSON(want, []string{"providers", launch.ProxyProvider}, val)
-		return want, err == nil
-	}
-	curProvs, _ := curTree["providers"].(map[string]any)
-	if len(curProvs) <= 1 && origTree["providers"] == nil {
-		want, err = vendorcfg.SpliceJSON(want, []string{"providers"}, vendorcfg.Remove{})
-		return want, err == nil
-	}
-	want, err = vendorcfg.SpliceJSON(want, []string{"providers", launch.ProxyProvider}, vendorcfg.Remove{})
-	return want, err == nil
 }
 
 func restoreOverlay(store *vault.Store, name string, existed bool, raw []byte) error {

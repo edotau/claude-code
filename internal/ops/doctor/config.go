@@ -13,14 +13,13 @@ import (
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
-// Config validates settings.json, agents/*.md typed roster frontmatter, and rules/manifest.json without mutating disk.
+// Config validates settings.json and agents/*.md typed roster frontmatter without mutating disk.
 func Config(configDir string) Check {
 	return NewCheck("config", "config", func(_ context.Context) []Finding {
 		var out []Finding
 		out = append(out, checkJSONFile(filepath.Join(configDir, "settings.json"), "settings.json", false)...)
 		out = append(out, checkTemplateRepeats(filepath.Join(configDir, "settings.json"))...)
 		out = append(out, checkRosterDir(filepath.Join(configDir, "agents"))...)
-		out = append(out, checkJSONFile(filepath.Join(configDir, "rules", "manifest.json"), "rules/manifest.json", true)...)
 		return out
 	})
 }

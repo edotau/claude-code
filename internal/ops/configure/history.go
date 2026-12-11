@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/ops/desktop"
-	"github.com/edotau/claude-code/internal/ops/vscode"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/store/vault"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg/desktop"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg/vscode"
 )
 
 // GuidedArgs makes a menu pick of revert a preview: the menu takes no flags, and a revert overwrites files.

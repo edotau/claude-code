@@ -13,11 +13,11 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// Documents checks each prompt Markdown file is UTF-8 with parseable frontmatter; it opens no graph or index.
+// Documents checks prompt Markdown files under commands, rules, and skills (agents/*.md is checked by Config).
 func Documents(configDir string) Check {
 	return NewCheck("documents", "prompts", func(ctx context.Context) []Finding {
 		var out []Finding
-		for _, name := range []string{"agents", "commands", "rules", "skills"} {
+		for _, name := range []string{"commands", "rules", "skills"} {
 			out = append(out, documentDirectory(ctx, configDir, name)...)
 		}
 		return out
@@ -83,10 +83,8 @@ func validFrontmatter(raw []byte) bool {
 	if !utf8.Valid(raw) {
 		return false
 	}
-	text := strings.TrimPrefix(string(raw), "\ufeff")
-	front, _, present := textx.SplitFrontmatter(text)
-	first, _, _ := strings.Cut(text, "\n")
-	if strings.TrimRight(first, " \t\r") == "---" && !present {
+	front, _, present, unclosed := textx.InspectFrontmatter(string(raw))
+	if unclosed {
 		return false
 	}
 	if !present {

@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/proc"
+	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
 // CheckMarkdown always runs built-in link and frontmatter checks under root; missing mdsmith adds a note, not an error.
@@ -220,19 +221,23 @@ func isMarkdown(name string) bool {
 }
 
 func checkMarkdownText(file, text string) ([]Finding, error) {
-	lines := strings.Split(strings.TrimPrefix(text, "\ufeff"), "\n")
-	end, closed := frontmatterEnd(lines)
+	_, body, hasFM, unclosed := textx.InspectFrontmatter(text)
 	var findings []Finding
-	if !closed {
-		findings = append(findings, diagnostic(file, 1, "markdown-frontmatter", "YAML frontmatter is not closed"))
+	if unclosed {
+		return []Finding{diagnostic(file, 1, "markdown-frontmatter", "YAML frontmatter is not closed")}, nil
 	}
-	var fence markdownFence
-	for i, line := range lines {
-		if i < end || fence.consume(line) {
+	src := strings.TrimPrefix(text, "\ufeff")
+	startLine := 1
+	if hasFM {
+		startLine = strings.Count(src[:len(src)-len(body)], "\n") + 1
+	}
+	var fence textx.FenceTracker
+	for i, line := range strings.Split(body, "\n") {
+		if fence.Consume(line) {
 			continue
 		}
 		for _, target := range markdownLinks(withoutInlineCode(line)) {
-			finding, err := checkRelativeLink(file, i+1, target)
+			finding, err := checkRelativeLink(file, startLine+i, target)
 			if err != nil {
 				return findings, err
 			}
@@ -242,48 +247,6 @@ func checkMarkdownText(file, text string) ([]Finding, error) {
 		}
 	}
 	return findings, nil
-}
-
-func frontmatterEnd(lines []string) (int, bool) {
-	if len(lines) == 0 || strings.TrimRight(lines[0], " \t\r") != "---" {
-		return 0, true
-	}
-	for i := 1; i < len(lines); i++ {
-		line := strings.TrimRight(lines[i], " \t\r")
-		if line == "---" || line == "..." {
-			return i + 1, true
-		}
-	}
-	return len(lines), false
-}
-
-// markdownFence also shields examples enclosed in four-backtick fences from nested YAML or link checks.
-type markdownFence struct {
-	mark byte
-	size int
-	info string
-}
-
-func (f *markdownFence) consume(line string) bool {
-	line = strings.TrimSpace(line)
-	if line == "" || !strings.ContainsRune("`~", rune(line[0])) {
-		return f.size > 0
-	}
-	n := 0
-	for n < len(line) && line[n] == line[0] {
-		n++
-	}
-	if f.size > 0 {
-		if line[0] == f.mark && n >= f.size && strings.TrimSpace(line[n:]) == "" {
-			*f = markdownFence{}
-		}
-		return true
-	}
-	if n < 3 {
-		return false
-	}
-	*f = markdownFence{mark: line[0], size: n, info: strings.TrimSpace(line[n:])}
-	return true
 }
 
 func withoutInlineCode(line string) string {

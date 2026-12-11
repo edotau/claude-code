@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 
 	"github.com/edotau/claude-code/internal/bank"
-	"github.com/edotau/claude-code/internal/ops/codegraph"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/codegraph"
 	"github.com/edotau/claude-code/internal/tools/instruction"
 )
 
@@ -17,7 +17,7 @@ import (
 func planIndexes(o Options) []Step {
 	repo := paths.RepoName(paths.RepoRootOrDir(o.Root))
 	return []Step{
-		{Kind: KindIndex, Name: "codegraph", Path: filepath.Join(o.ConfigDir, "memory", codegraph.NoteSubdir, repo+".md"), Status: Install},
+		{Kind: KindIndex, Name: "codegraph", Path: filepath.Join(o.ConfigDir, "memory", codegraph.RepoMapSubdir, repo+".md"), Status: Install},
 		{Kind: KindIndex, Name: "memory", Path: filepath.Join(o.ConfigDir, "state", "memory", "memory.db"), Status: Install},
 		{Kind: KindIndex, Name: "guidance", Path: filepath.Join(o.ConfigDir, "state", "instruction", "guidance.db"), Status: Install},
 	}
@@ -37,21 +37,24 @@ func buildIndex(ctx context.Context, o Options, s *Step) error {
 
 // buildCodegraphIndex syncs the checkout's codegraph DB and updates memory/codegraph/<repo>.md when changed.
 func buildCodegraphIndex(ctx context.Context, o Options, s *Step) error {
-	opts := codegraph.Options{
-		StateDir:    filepath.Join(o.ConfigDir, "state"),
-		MemoryDir:   filepath.Join(o.ConfigDir, "memory"),
-		DBPath:      filepath.Join(o.ConfigDir, "state", "memory", "memory.db"),
-		SkipReindex: true, // buildMemoryIndex runs immediately after and reindexes memory.db + MEMORY.md once
-	}
-	res, err := codegraph.Sync(ctx, opts, o.Root)
+	memDir := filepath.Join(o.ConfigDir, "memory")
+	m, err := codegraph.RenderRepoMap(ctx, filepath.Join(o.ConfigDir, "state"), memDir, o.Root)
 	if err != nil {
 		return err
 	}
-	if !res.Changed {
+	changed, _, err := bank.WriteRepoMap(ctx, bank.RepoMapOptions{
+		MemoryDir:   memDir,
+		DBPath:      filepath.Join(o.ConfigDir, "state", "memory", "memory.db"),
+		SkipReindex: true, // buildMemoryIndex runs immediately after and reindexes memory.db + MEMORY.md once
+	}, m.NotePath, m.Content)
+	if err != nil {
+		return err
+	}
+	if !changed {
 		s.Status = Unchanged
 		return nil
 	}
-	s.Reason = fmt.Sprintf("%s (%d pkgs, %d files, %d symbols)", res.NotePath, res.Packages, res.Files, res.Symbols)
+	s.Reason = fmt.Sprintf("%s (%d pkgs, %d files, %d symbols)", m.NotePath, m.Packages, m.Files, m.Symbols)
 	return nil
 }
 

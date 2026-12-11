@@ -9,8 +9,8 @@ import (
 
 	"github.com/edotau/claude-code/internal/agents"
 	"github.com/edotau/claude-code/internal/gateway"
-	"github.com/edotau/claude-code/internal/ops/remote"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/tools/remote"
 	"github.com/edotau/claude-code/internal/tui"
 	"github.com/edotau/claude-code/internal/verb"
 )

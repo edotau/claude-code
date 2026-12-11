@@ -118,3 +118,14 @@ func loadOpencodeOverlay() (string, bool) {
 	_ = json.Unmarshal(claudeRaw, &doc)
 	return string(encoded), strings.EqualFold(strings.TrimSpace(doc.Permissions.DefaultMode), "bypassPermissions")
 }
+
+// OpencodeProvider names the opencode provider for a hop: wire-native when proxied, else custom or native id.
+func OpencodeProvider(r route.Resolved) string {
+	if r.ViaProxy {
+		return vendorcfg.OpencodeProviderForWire(r.Wire)
+	}
+	if r.Endpoint != "" {
+		return launch.ProxyProvider
+	}
+	return string(r.Provider)
+}

@@ -14,7 +14,7 @@ func openBenchInstructionIndex(b *testing.B) (*instruction.Index, string) {
 	b.Helper()
 	ctx := context.Background()
 	root := b.TempDir()
-	for _, sub := range []string{"rules", "skills/wf", "internal/bank", "internal/ops/codegraph"} {
+	for _, sub := range []string{"rules", "skills/wf", "internal/bank", "internal/tools/codegraph"} {
 		if err := os.MkdirAll(filepath.Join(root, sub), 0o755); err != nil {
 			b.Fatal(err)
 		}

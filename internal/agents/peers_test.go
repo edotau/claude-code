@@ -14,16 +14,15 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/ops/remote/devices/client"
-	"github.com/edotau/claude-code/internal/ops/remote/devices/proto"
+	"github.com/edotau/claude-code/internal/ops/devices"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
-func newTestPeerRPCServer(t *testing.T, run dispatchCmdRunner) (*client.Client, *[]byte) {
+func newTestPeerRPCServer(t *testing.T, run dispatchCmdRunner) (*devices.Client, *[]byte) {
 	t.Helper()
 	var gotRaw []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var req proto.RPCRequest
+		var req devices.RPCRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Errorf("decode rpc request: %v", err)
 			http.Error(w, "bad request", http.StatusBadRequest)
@@ -34,9 +33,9 @@ func newTestPeerRPCServer(t *testing.T, run dispatchCmdRunner) (*client.Client, 
 		}
 		gotRaw = append([]byte(nil), req.Params...)
 		res, err := rpcDispatchesStartWith(r.Context(), req.Params, run)
-		resp := proto.RPCResponse{Schema: proto.Schema, ID: req.ID, OK: err == nil}
+		resp := devices.RPCResponse{Schema: devices.Schema, ID: req.ID, OK: err == nil}
 		if err != nil {
-			resp.Error = &proto.Error{Schema: proto.Schema, Code: "failed", Message: err.Error()}
+			resp.Error = &devices.Error{Schema: devices.Schema, Code: "failed", Message: err.Error()}
 		} else {
 			resp.Result, _ = json.Marshal(res)
 		}
@@ -44,7 +43,7 @@ func newTestPeerRPCServer(t *testing.T, run dispatchCmdRunner) (*client.Client, 
 		_ = json.NewEncoder(w).Encode(resp)
 	}))
 	t.Cleanup(srv.Close)
-	return client.New(srv.URL, ""), &gotRaw
+	return devices.NewClient(srv.URL, ""), &gotRaw
 }
 
 func TestPeerDispatchForwardsAllFlags(t *testing.T) {

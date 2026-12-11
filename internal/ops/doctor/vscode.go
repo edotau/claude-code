@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/edotau/claude-code/internal/ops/vscode"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg/vscode"
 )
 
 // VSCode inspects linked harness extensions across VS Code editions for broken symlinks, .obsolete flags, or drops.

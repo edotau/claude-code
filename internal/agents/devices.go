@@ -20,9 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/gateway"
-	"github.com/edotau/claude-code/internal/ops/remote/devices"
-	"github.com/edotau/claude-code/internal/ops/remote/devices/proto"
-	"github.com/edotau/claude-code/internal/ops/remote/devices/server"
+	"github.com/edotau/claude-code/internal/ops/devices"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/redact"
 	"github.com/edotau/claude-code/internal/provider/auth"
@@ -59,7 +57,7 @@ func devicesSpec() verb.Spec {
 func runDevicesServe(ctx context.Context, args []string, streams verb.IO) int {
 	fs := flag.NewFlagSet("remote devices --serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	port := fs.Int("port", server.DefaultPort, "listen port on the Tailscale address (0 picks a free one)")
+	port := fs.Int("port", devices.DefaultPort, "listen port on the Tailscale address (0 picks a free one)")
 	auth := fs.String("auth", "", "admission level (tailnet|cached|always); default: vault env DEVICES_AUTH")
 	grant := fs.String("grant", "view", "scope a redeemed pairing code receives (view|drive)")
 	pos, code := verb.ParseFlags(fs, args, streams, devicesSpec().Usage("serve"))
@@ -76,19 +74,19 @@ func runDevicesServe(ctx context.Context, args []string, streams verb.IO) int {
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	srv, err := server.New(ctx, config)
+	srv, err := devices.NewServer(ctx, config)
 	if err != nil {
 		return verb.FailRuntime(streams, "remote devices --serve", err)
 	}
 	defer func() { _ = srv.Close() }()
 	fmt.Fprintf(streams.Out, "serving on %s (level %s)\n", srv.Address(), srv.Level())
-	if srv.Level() != proto.Always {
+	if srv.Level() != devices.Always {
 		challenge, err := srv.MintPairing()
 		if err != nil {
 			return verb.FailRuntime(streams, "remote devices --serve", err)
 		}
 		// The link is a credential: it goes to this terminal only, never to a log or a file.
-		fmt.Fprintf(streams.Out, "pair within %s: %s\n", server.PairingTTL, challenge.PairURI)
+		fmt.Fprintf(streams.Out, "pair within %s: %s\n", devices.PairingTTL, challenge.PairURI)
 	}
 	if err := srv.Serve(ctx); err != nil && ctx.Err() == nil {
 		return verb.FailRuntime(streams, "remote devices --serve", err)
@@ -97,25 +95,25 @@ func runDevicesServe(ctx context.Context, args []string, streams verb.IO) int {
 }
 
 // devicesServeConfig resolves the level (flag, then vault env) and wires the loopback verifier to the router secret.
-func devicesServeConfig(ctx context.Context, port int, level, grant string, streams verb.IO) (server.Config, error) {
-	scope, err := proto.ParseScope(grant)
+func devicesServeConfig(ctx context.Context, port int, level, grant string, streams verb.IO) (devices.Config, error) {
+	scope, err := devices.ParseScope(grant)
 	if err != nil {
-		return server.Config{}, err
+		return devices.Config{}, err
 	}
-	config := server.Config{
+	config := devices.Config{
 		StateDir: paths.StateDir(), Port: port, Grant: scope, Sessions: deviceSessions, Methods: devicesMethods(),
 		Scrubber: vaultScrubber(ctx), Notify: func(m string) { fmt.Fprintln(streams.Err, m) },
 	}
 	store, err := gateway.OpenVaultStore(ctx, "")
 	if err != nil {
-		config.Level, err = proto.ParseLevel(level) // no vault: tailnet only, no loopback listener
+		config.Level, err = devices.ParseLevel(level) // no vault: tailnet only, no loopback listener
 		return config, err
 	}
 	defer func() { _ = store.Close() }()
 	if level == "" {
 		level, _, _ = store.GetEnv(devicesAuthEnv)
 	}
-	if config.Level, err = proto.ParseLevel(level); err != nil {
+	if config.Level, err = devices.ParseLevel(level); err != nil {
 		return config, err
 	}
 	secret, err := auth.LoadRouterSecret(ctx, store)
@@ -131,14 +129,14 @@ func devicesServeConfig(ctx context.Context, port int, level, grant string, stre
 }
 
 // deviceSessions projects the dispatch records to display metadata: no prompt, environment or output.
-func deviceSessions(context.Context) ([]proto.SessionStatus, error) {
+func deviceSessions(context.Context) ([]devices.SessionStatus, error) {
 	read := tree.NewReader(DispatchDir()).Read()
-	out := make([]proto.SessionStatus, 0, len(read.Records))
+	out := make([]devices.SessionStatus, 0, len(read.Records))
 	for _, rec := range read.Records {
 		if rec.Dispatch == nil {
 			continue
 		}
-		out = append(out, proto.SessionStatus{
+		out = append(out, devices.SessionStatus{
 			ID: string(rec.Dispatch.ID), Name: string(rec.Dispatch.Route.Agent),
 			Status: rec.Dispatch.Status, UpdatedAt: rec.Modified,
 		})
@@ -165,14 +163,14 @@ func vaultScrubber(ctx context.Context) *redact.Scrubber {
 
 // deviceRow is the listing of one device; the token verifier stays in the registry.
 type deviceRow struct {
-	ID       proto.DeviceID `json:"device_id"`
-	Name     string         `json:"name"`
-	Scope    proto.Scope    `json:"scope"`
-	Node     string         `json:"tailscale_node"`
-	User     string         `json:"tailscale_user"`
-	PairedAt time.Time      `json:"paired_at"`
-	LastSeen time.Time      `json:"last_seen"`
-	Revoked  bool           `json:"revoked"`
+	ID       devices.DeviceID `json:"device_id"`
+	Name     string           `json:"name"`
+	Scope    devices.Scope    `json:"scope"`
+	Node     string           `json:"tailscale_node"`
+	User     string           `json:"tailscale_user"`
+	PairedAt time.Time        `json:"paired_at"`
+	LastSeen time.Time        `json:"last_seen"`
+	Revoked  bool             `json:"revoked"`
 }
 
 func runDevicesRevoke(_ context.Context, args []string, streams verb.IO) int {
@@ -186,7 +184,7 @@ func runDevicesRevoke(_ context.Context, args []string, streams verb.IO) int {
 		verb.PaintUsage(streams.Err, devicesSpec().Usage("revoke"))
 		return verb.ExitUsage
 	}
-	id, err := proto.ParseDeviceID(pos[0])
+	id, err := devices.ParseDeviceID(pos[0])
 	if err != nil {
 		return verb.FailRuntime(streams, "remote devices --revoke", err)
 	}
@@ -202,16 +200,16 @@ func runDevicesRevoke(_ context.Context, args []string, streams verb.IO) int {
 }
 
 // firstScope reads a registry row written before scopes existed as view.
-func firstScope(s proto.Scope) proto.Scope {
+func firstScope(s devices.Scope) devices.Scope {
 	if s == "" {
-		return proto.View
+		return devices.View
 	}
 	return s
 }
 
 // devicesMethods is the RPC surface a host serves; drive methods need the drive scope and a request id.
-func devicesMethods() map[string]server.Method {
-	return map[string]server.Method{
+func devicesMethods() map[string]devices.Method {
+	return map[string]devices.Method{
 		"agents.tree":      {Call: rpcAgentsTree},
 		"agents.status":    {Call: rpcAgentsStatus},
 		"dispatches.get":   {Call: rpcDispatchesGet},

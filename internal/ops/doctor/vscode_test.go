@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/edotau/claude-code/internal/ops/vscode"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg/vscode"
 )
 
 func TestVSCodeDoctorReportsDriftAndHealthyAfterRepair(t *testing.T) {

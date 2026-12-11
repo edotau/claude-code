@@ -14,16 +14,16 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
-	dbx "github.com/edotau/claude-code/internal/ops/databricks"
-	"github.com/edotau/claude-code/internal/ops/remote"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/host"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/auth"
+	dbx "github.com/edotau/claude-code/internal/provider/databricks"
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/store/vault"
 	"github.com/edotau/claude-code/internal/tools/browser"
+	"github.com/edotau/claude-code/internal/tools/remote"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -269,6 +269,8 @@ func runDbxLogin(ctx context.Context, args []string, streams verb.IO) int {
 	mode := dbxLoginMode{noBrowser: opts.NoBrowser, paste: *paste, remote: host, port: dbxLoginPort(opts.Port)}
 	if opts.OpenURL = mode.opener(ctx, streams); opts.OpenURL != nil {
 		opts.Port = mode.port
+	} else if !opts.NoBrowser {
+		opts.OpenURL = func(authURL string) error { return browser.OpenURL(ctx, authURL, "") }
 	}
 	if *paste {
 		opts.Paste = streams.In

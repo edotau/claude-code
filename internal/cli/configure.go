@@ -18,13 +18,13 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/gateway"
 	"github.com/edotau/claude-code/internal/ops/configure"
-	"github.com/edotau/claude-code/internal/ops/desktop"
-	"github.com/edotau/claude-code/internal/ops/vscode"
 	"github.com/edotau/claude-code/internal/platform/ansi"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/proxy/daemon"
 	"github.com/edotau/claude-code/internal/store/vault"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg/desktop"
+	"github.com/edotau/claude-code/internal/tools/vendorcfg/vscode"
 	"github.com/edotau/claude-code/internal/tui"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -690,11 +690,11 @@ func runConfigureVSCodeModels(ctx context.Context, streams verb.IO) int {
 	}
 	cat, _ := gateway.LoadModelCatalog(env.Store)
 	holds := filepath.Join(paths.StateDir(), "providers", "login-state.json")
-	verified, err := configure.LoadVSCodeVerified(ctx, filepath.Join(paths.StateDir(), "providers", "reach.db"))
+	verified, err := vscode.LoadVSCodeVerified(ctx, filepath.Join(paths.StateDir(), "providers", "reach.db"))
 	if err != nil {
 		fmt.Fprintln(streams.Err, "not verified: run claude-code gateway models --discover")
 	}
-	out := configure.VSCodeModels(report.Checks, cat, verified, holds, resolveVSCodeProxyAddr(ctx), time.Now().UTC())
+	out := vscode.VSCodeModels(report.Checks, cat, verified, holds, resolveVSCodeProxyAddr(ctx), time.Now().UTC())
 	return verb.WriteJSONExit(streams, out)
 }
 
@@ -783,7 +783,7 @@ func readyDatabricksVSCodeProfiles(ctx context.Context) []string {
 	}
 	cat, _ := gateway.LoadModelCatalog(env.Store)
 	var out []string
-	for _, ch := range configure.VSCodeTabChecks(report.Checks, cat) {
+	for _, ch := range vscode.VSCodeTabChecks(report.Checks, cat) {
 		out = append(out, string(ch.Profile))
 	}
 	return out

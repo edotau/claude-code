@@ -150,6 +150,9 @@ about = "who can be reached, and how: registry, auth, inventory, routing"
   [[layer.sub]]
   dir   = "internal/provider/routing"
   about = "models, table, quota, slots, classify, pick"
+  [[layer.sub]]
+  dir   = "internal/provider/databricks"
+  about = "Databricks workspace profiles, checks, OAuth/SP login, tokens, and transfer"
 
 [[layer]]
 name  = "proxy"
@@ -195,7 +198,10 @@ about = "what agents and the harness use: codegraph, toolset, vendorcfg, shellwr
   about = "the capability list: defaults plus overlay, replace by id"
   [[layer.sub]]
   dir   = "internal/tools/vendorcfg"
-  about = "neutral Config, one codec per vendor, TOML/JSON/YAML"
+  about = "neutral Config, one codec per vendor, TOML/JSON/YAML, VS Code and Desktop projections"
+  [[layer.sub]]
+  dir   = "internal/tools/remote"
+  about = "tailscale discovery, ssh runner, egress tunnel, remote machine table"
   [[layer.sub]]
   dir   = "internal/tools/shellwrap"
   about = "rewrite rules, decisions, the PATH shim"
@@ -290,17 +296,17 @@ why    = "/usage, the status line and the VS Code Usage panel read the usage rep
 
 [[surface]]
 name   = "databricks-editors"
-when   = ["internal/ops/databricks/**", "internal/provider/**", "internal/assets/providers/**",
+when   = ["internal/provider/databricks/**", "internal/provider/**", "internal/assets/providers/**",
           "internal/assets/routing/**", "internal/gateway/databricks.go", "internal/cli/configure.go",
-          "internal/ops/configure/vscode.go"]
-verify = ["internal/ops/vscode/**", "internal/cli/configure.go", "internal/ops/configure/vscode.go", "internal/ops/configure/models.go",
+          "internal/tools/vendorcfg/vscode/**"]
+verify = ["internal/tools/vendorcfg/vscode/**", "internal/cli/configure.go", "internal/ops/configure/models.go",
           "vscode/databricks-models/**"]
 run    = ["claude-code configure vscode", "claude-code databricks check --all", "node --test vscode/databricks-models/test"]
 why    = "the VS Code Copilot chat model picker is built from the Databricks profiles and served models"
 
 [[surface]]
 name   = "databricks-agents"
-when   = ["internal/ops/databricks/**", "internal/provider/**", "internal/assets/providers/**",
+when   = ["internal/provider/databricks/**", "internal/provider/**", "internal/assets/providers/**",
           "internal/assets/routing/**", "internal/proxy/upstream/**", "internal/proxy/dialect/**",
           "internal/proxy/ladder/**", "internal/dispatch/launch/**"]
 verify = ["internal/driver/gemini/**", "internal/driver/pi/**", "internal/driver/codex/**",
