@@ -21,6 +21,7 @@ import (
 	"github.com/edotau/claude-code/internal/provider/inventory"
 	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
+	"github.com/edotau/claude-code/internal/provider/routing/quota"
 	"github.com/edotau/claude-code/internal/proxy/upstream"
 	"github.com/edotau/claude-code/internal/store/reachdb"
 	"github.com/edotau/claude-code/internal/verb"
@@ -112,6 +113,7 @@ type discoverOpts struct {
 // discoverRun is the input and caller one run works on.
 type discoverRun struct {
 	in     reach.MatrixInput
+	group  string
 	caller *discoverCaller
 }
 
@@ -158,7 +160,7 @@ func prepareDiscover(
 		return nil, err
 	}
 	caller := &discoverCaller{reg: reg, lazy: lazy, up: up, lists: lists, wires: listedWires(reg, in, lists), gw: gw}
-	return &discoverRun{in: in, caller: caller}, nil
+	return &discoverRun{in: in, group: effGroup, caller: caller}, nil
 }
 
 // discoverRows runs discovery and returns the stored rows of the profiles it covered with per-login call counts.
@@ -185,7 +187,7 @@ func discoverRows(
 	}
 	counts := map[string]*callCounts{}
 	var run []reach.Check // Discover calls put one row at a time; the run is stored only when all of it succeeded
-	iopt, put := discoverCallbacks(opt, r.in, group, stored, counts, &run)
+	iopt, put := discoverCallbacks(opt, r.in, r.group, stored, counts, &run)
 	if err := inventory.Discover(ctx, r.in, r.caller, iopt, put); err != nil {
 		return nil, nil, err
 	}
@@ -265,12 +267,16 @@ func readStoredChecks(ctx context.Context, path string) ([]reach.Check, error) {
 	return db.List(ctx)
 }
 
-// clearVerifiedCooldowns removes stale model holds in login-state.json for every cell that just passed discovery.
+// clearVerifiedCooldowns clears stale model holds in login-state.json and quota.json for every newly verified cell.
 func clearVerifiedCooldowns(provDir string, run []reach.Check) {
 	stateStore := inventory.NewStateStore(filepath.Join(provDir, "login-state.json"))
+	qt, _ := quota.NewTracker(filepath.Join(provDir, "quota.json"))
+	now := time.Now().UTC()
 	for _, c := range run {
 		if c.Status == reach.CheckOK {
-			_ = stateStore.ClearModelCooldown(c.Cell.Provider.Login(c.Cell.Profile), c.Cell.Model)
+			login := c.Cell.Provider.Login(c.Cell.Profile)
+			_ = stateStore.ClearModelCooldown(login, c.Cell.Model)
+			_ = qt.RecordSuccess(login, c.Cell.Model, now)
 		}
 	}
 }

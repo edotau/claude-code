@@ -551,6 +551,9 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 	if resumed && lf.modelProvider != "" && lf.modelProvider != nativeProviderFor(agent) && !selects(lf) {
 		lf = confirmResumeRoute(ctx, lf, nativeProviderFor(agent), os.Stdin, os.Stderr, stdinTTY())
 	}
+	if lf.provider == "" && lf.profile == "" && lf.modelProvider != "" {
+		lf.provider = lf.modelProvider // a prefixed --model (system.ai.* or databricks-*) selects its provider unless overridden
+	}
 	if selects(lf) {
 		return lf, true, nil
 	}
@@ -559,10 +562,6 @@ func launchSelects(ctx context.Context, agent route.AgentID, lf launchFlags) (la
 	}
 	if agent != route.AgentClaude {
 		return lf, false, nil
-	}
-	if p := lf.modelProvider; p != "" {
-		lf.provider = p // a prefixed id names its provider: databricks-claude-… runs on Databricks
-		return lf, true, nil
 	}
 	lf.provider, lf.ownLogin = nativeProviderFor(agent), true
 	lf.directDefault = !lf.direct && !lf.proxy

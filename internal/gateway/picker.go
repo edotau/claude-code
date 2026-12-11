@@ -133,17 +133,8 @@ func aiGatewayPicks(ctx context.Context, cells []reach.CellID) ([]pickModel, err
 }
 
 func matchesAIGatewayProfile(cell reach.Cell, profiles []route.ProfileID) bool {
-	if cell.Provider == route.ProviderAIGateway && slices.Contains(profiles, cell.Profile) {
-		return true
-	}
-	if cell.Provider == route.ProviderDatabricks && cell.Group == reach.GroupGateway {
-		for _, p := range profiles {
-			if strings.TrimPrefix(string(p), "gw-") == string(cell.Profile) {
-				return true
-			}
-		}
-	}
-	return false
+	prof, ok := aiGatewayCellProfile(cell)
+	return ok && slices.Contains(profiles, prof)
 }
 
 // anthropicPicks lists the Claude models in the login's cached listing, two versions per line; a login with no

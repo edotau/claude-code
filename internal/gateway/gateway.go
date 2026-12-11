@@ -257,11 +257,7 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	if err != nil {
 		return pick.Input{}, err
 	}
-	if rf.Profile != "" && rf.Provider == "" {
-		if prov, ok := findProfileProviderIn(reg, route.ProfileID(rf.Profile)); ok {
-			rf.Provider = string(prov)
-		}
-	}
+	rf.Provider = inferPickProvider(reg, rf)
 	rf.Model = resolveProviderModelAlias(reg, cat, rf)
 	training := activeTrainingSummary()
 	var classifiedTier route.Tier
@@ -297,7 +293,22 @@ func LoadPickInput(ctx context.Context, agent string, rf ResolveFlags) (pick.Inp
 	}, nil
 }
 
-// resolveProviderModelAlias maps a requested canonical model to a provider's explicit alias (e.g. fable on Databricks).
+func inferPickProvider(reg *registry.Registry, rf ResolveFlags) string {
+	if rf.Provider != "" {
+		return rf.Provider
+	}
+	if rf.Profile != "" {
+		if prov, ok := findProfileProviderIn(reg, route.ProfileID(rf.Profile)); ok {
+			return string(prov)
+		}
+	}
+	if rf.Profile == "" && rf.Pool == "" && prefixProviderIn(reg, rf.Model) == route.ProviderAIGateway {
+		return string(route.ProviderAIGateway)
+	}
+	return ""
+}
+
+// resolveProviderModelAlias maps a requested canonical or prefixed model to a provider's explicit alias (e.g. fable).
 func resolveProviderModelAlias(reg *registry.Registry, cat *models.Catalog, rf ResolveFlags) string {
 	if rf.Model == "" {
 		return rf.Model
@@ -309,19 +320,27 @@ func resolveProviderModelAlias(reg *registry.Registry, cat *models.Catalog, rf R
 			provID = route.ProviderDatabricks
 		case route.PoolAIGateway:
 			provID = route.ProviderAIGateway
+		default:
+			provID = prefixProviderIn(reg, rf.Model)
 		}
 	}
 	if !provID.IsDatabricksWorkspace() {
 		return rf.Model
 	}
-	canon := route.ModelID(rf.Model)
-	if c, ok := cat.Canonical(rf.Model); ok {
+	spec, ok := reg.Provider(provID)
+	if !ok {
+		return rf.Model
+	}
+	plain := rf.Model
+	if pre := spec.ModelNaming.Prefix(); pre != "" {
+		plain = strings.TrimPrefix(plain, pre)
+	}
+	canon := route.ModelID(plain)
+	if c, ok := cat.Canonical(plain); ok {
 		canon = c
 	}
-	if spec, ok := reg.Provider(provID); ok {
-		if mapped := spec.ResolveModel(canon); mapped != canon {
-			return string(mapped)
-		}
+	if mapped := spec.ResolveModel(canon); mapped != canon {
+		return string(mapped)
 	}
 	return rf.Model
 }

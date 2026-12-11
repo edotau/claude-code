@@ -36,12 +36,20 @@ func (g *gatewayGroup) endpoint(host string, wire route.Wire) (route.EndpointSpe
 	return eff, nil
 }
 
+// aiGatewayCellProfile maps an ok reach.db cell (native ai-gateway or legacy databricks gateway) to its gw-* profile.
+func aiGatewayCellProfile(cell reach.Cell) (route.ProfileID, bool) {
+	if cell.Provider == route.ProviderAIGateway && (cell.Group == "" || cell.Group == reach.GroupGateway) {
+		return cell.Profile, true
+	}
+	if cell.Provider == route.ProviderDatabricks && cell.Group == reach.GroupGateway {
+		return registry.AIGatewayProfileID(cell.Profile), true
+	}
+	return "", false
+}
+
 // isAIGatewayVerified reports whether gwProfile has a verified AI Gateway row (with legacy fallback).
 func isAIGatewayVerified(v map[reach.CellID]bool, gwProfile route.ProfileID, plain route.ModelID) bool {
 	if v[reach.Cell{Provider: route.ProviderAIGateway, Profile: gwProfile, Group: reach.GroupGateway, Model: plain}.ID()] {
-		return true
-	}
-	if v[reach.Cell{Provider: route.ProviderAIGateway, Profile: gwProfile, Group: reach.GroupServing, Model: plain}.ID()] {
 		return true
 	}
 	if src, ok := registry.AIGatewaySourceProfile(gwProfile); ok {
@@ -70,11 +78,8 @@ func aiGatewayProfileServed(
 		}
 	}
 	if rows, err := verifiedRows(ctx); err == nil {
-		src, hasSrc := registry.AIGatewaySourceProfile(gwProfile)
 		for _, c := range rows.checks {
-			matchGW := c.Cell.Provider == route.ProviderAIGateway && c.Cell.Profile == gwProfile
-			matchLegacy := hasSrc && c.Cell.Provider == route.ProviderDatabricks && c.Cell.Profile == src && c.Cell.Group == reach.GroupGateway
-			if !matchGW && !matchLegacy {
+			if prof, ok := aiGatewayCellProfile(c.Cell); !ok || prof != gwProfile {
 				continue
 			}
 			if _, exists := byID[c.Cell.Model]; exists {

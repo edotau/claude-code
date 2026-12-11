@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/driver/pi"
@@ -228,10 +227,7 @@ func verifiedAIGatewayModels(ctx context.Context, reg *registry.Registry) []stri
 	}
 	set := map[string]bool{}
 	for _, c := range rows.checks {
-		if c.Cell.Provider == route.ProviderAIGateway && enabled[c.Cell.Profile] {
-			set[string(c.Cell.Model)] = true
-		} else if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway &&
-			enabled[registry.AIGatewayProfileID(c.Cell.Profile)] {
+		if prof, ok := aiGatewayCellProfile(c.Cell); ok && enabled[prof] {
 			set[string(c.Cell.Model)] = true
 		}
 	}

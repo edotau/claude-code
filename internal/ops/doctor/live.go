@@ -45,7 +45,8 @@ type LiveCell struct {
 // OwnRunner is the agent's pinned runner where a runner default would replace it; "" leaves the choice to the planner.
 func OwnRunner(tbl *table.Table, agent route.AgentID, provider route.ProviderID) route.Runner {
 	replaced := slices.ContainsFunc(tbl.RunnerDefaults(), func(d table.RunnerDefault) bool {
-		return d.Agent == agent && d.Provider == provider
+		return d.Agent == agent && (d.Provider == provider ||
+			(provider == route.ProviderAIGateway && d.Provider == route.ProviderDatabricks))
 	})
 	if !replaced {
 		return ""

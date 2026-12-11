@@ -616,8 +616,11 @@ func builtinAIGateway() ProviderSpec {
 				"anthropic-beta:message-threads-*",
 			},
 		},
-		ModelNaming:  route.ModelNamingSpec{ServedTemplate: "system.ai.{model}", VersionSeparator: "-"},
-		ModelAliases: map[route.ModelID]route.ModelID{"claude-fable-5-2": "claude-fable-5-2-pre-efs-zdr"},
+		ModelNaming: route.ModelNamingSpec{ServedTemplate: "system.ai.{model}", VersionSeparator: "-"},
+		ModelAliases: map[route.ModelID]route.ModelID{
+			"claude-fable-5-1": "claude-fable-5-1-pre-efs-zdr",
+			"claude-fable-5-2": "claude-fable-5-2-pre-efs-zdr",
+		},
 	}
 }
 
@@ -639,6 +642,10 @@ func builtinDatabricks() ProviderSpec {
 			},
 		},
 		ModelNaming: route.ModelNamingSpec{ServedTemplate: "databricks-{model}", VersionSeparator: "-"},
+		ModelAliases: map[route.ModelID]route.ModelID{
+			"claude-fable-5-1": "claude-fable-5-1-pre-efs-zdr",
+			"claude-fable-5-2": "claude-fable-5-2-pre-efs-zdr",
+		},
 	}
 }
 

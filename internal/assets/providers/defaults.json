@@ -43,6 +43,7 @@
         "version_separator": "-"
       },
       "model_aliases": {
+        "claude-fable-5-1": "claude-fable-5-1-pre-efs-zdr",
         "claude-fable-5-2": "claude-fable-5-2-pre-efs-zdr"
       },
       "last_resort": true,
@@ -627,6 +628,7 @@
         "version_separator": "-"
       },
       "model_aliases": {
+        "claude-fable-5-1": "claude-fable-5-1-pre-efs-zdr",
         "claude-fable-5-2": "claude-fable-5-2-pre-efs-zdr"
       },
       "last_resort": false,

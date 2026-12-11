@@ -46,8 +46,8 @@ func checkLive(ctx context.Context) []doctor.Finding {
 				continue
 			}
 			cells = append(cells, doctor.LiveCell{Agent: agent, Provider: provider.ID, Own: doctor.OwnRunner(tbl, agent, provider.ID)})
-			// The Pi runner is the other way a pooled provider is reached, and it breaks apart from the vendor CLIs.
-			if provider.ID == route.ProviderDatabricks {
+			// The Pi runner is the other way a pooled workspace provider is reached, and it breaks apart from vendor CLIs.
+			if provider.ID.IsDatabricksWorkspace() {
 				cells = append(cells, doctor.LiveCell{Agent: agent, Provider: provider.ID, Runner: route.RunnerPi})
 			}
 		}

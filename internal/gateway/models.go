@@ -137,6 +137,8 @@ func forwardDiscoverArgs(format, group, mode, provider, profile string, every, s
 func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.ProviderID, profile route.ProfileID) []modelRow {
 	cache := dbxServedCache()
 	now := time.Now().UTC()
+	var gwVerified map[reach.CellID]bool
+	var gwLatest map[route.ProfileID]time.Time
 	rows := []modelRow{}
 	for _, spec := range reg.AllProviders() {
 		if provider != "" && spec.ID != provider {
@@ -148,11 +150,10 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 			}
 			entry, ok := cache.Entry(string(spec.ID.Login(prof.ID)))
 			if !ok && spec.ID == route.ProviderAIGateway {
-				if gwList := aiGatewayProfileServed(context.Background(), cache, prof.ID, loadVerifiedCells(context.Background())); len(gwList) > 0 {
-					entry, ok = inventory.ServedEntry{
-						Host: cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host), Models: gwList, FetchedAt: now,
-					}, true
+				if gwVerified == nil {
+					gwVerified, gwLatest = loadAIGatewayVerified()
 				}
+				entry, ok = aiGatewayServedEntry(cache, prof, now, gwVerified, gwLatest)
 			}
 			if !ok {
 				rows = append(rows, manualProfileRows(spec, prof, cat)...)
@@ -177,6 +178,42 @@ func servedRows(reg *registry.Registry, cat *models.Catalog, provider route.Prov
 			string(b.Provider)+"\x00"+string(b.Profile)+"\x00"+string(b.ModelID))
 	})
 	return rows
+}
+
+func loadAIGatewayVerified() (map[reach.CellID]bool, map[route.ProfileID]time.Time) {
+	ctx := context.Background()
+	latest := map[route.ProfileID]time.Time{}
+	if rows, err := verifiedRows(ctx); err == nil {
+		for _, c := range rows.checks {
+			if gwProf, ok := aiGatewayCellProfile(c.Cell); ok && c.CheckedAt.After(latest[gwProf]) {
+				latest[gwProf] = c.CheckedAt
+			}
+		}
+	}
+	return loadVerifiedCells(ctx), latest
+}
+
+func aiGatewayServedEntry(
+	cache *inventory.ServedCache, prof registry.ProfileSpec, now time.Time,
+	verified map[reach.CellID]bool, latest map[route.ProfileID]time.Time,
+) (inventory.ServedEntry, bool) {
+	gwList := aiGatewayProfileServed(context.Background(), cache, prof.ID, verified)
+	if len(gwList) == 0 {
+		return inventory.ServedEntry{}, false
+	}
+	fetchedAt, ttl := latest[prof.ID], freshWindow
+	if gwEntry, ok := cache.Entry(gatewayCacheKey); ok && gwEntry.FetchedAt.After(fetchedAt) {
+		fetchedAt = gwEntry.FetchedAt
+		if gwEntry.TTL > 0 {
+			ttl = gwEntry.TTL
+		}
+	}
+	if fetchedAt.IsZero() {
+		fetchedAt = now
+	}
+	return inventory.ServedEntry{
+		Host: cmp.Or(prof.WorkspaceHost, prof.Endpoint.Host), Models: gwList, FetchedAt: fetchedAt, TTL: ttl,
+	}, true
 }
 
 // listingNote names a failing listing refresh; the cached models stay served until a fetch succeeds.

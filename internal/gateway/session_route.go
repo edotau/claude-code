@@ -107,13 +107,10 @@ func verifiedCells(ctx context.Context, provider route.ProviderID, group reach.G
 	var out []reach.Cell
 	for _, c := range rows.checks {
 		if provider == route.ProviderAIGateway {
-			if c.Cell.Provider == route.ProviderAIGateway {
-				out = append(out, c.Cell)
-			} else if c.Cell.Provider == route.ProviderDatabricks && c.Cell.Group == reach.GroupGateway {
-				cell := c.Cell
-				cell.Provider = route.ProviderAIGateway
-				cell.Profile = route.ProfileID("gw-" + string(cell.Profile))
-				out = append(out, cell)
+			if prof, ok := aiGatewayCellProfile(c.Cell); ok {
+				out = append(out, reach.Cell{
+					Provider: route.ProviderAIGateway, Profile: prof, Group: reach.GroupGateway, Model: c.Cell.Model,
+				})
 			}
 			continue
 		}
