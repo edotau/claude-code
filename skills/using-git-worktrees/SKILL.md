@@ -16,8 +16,8 @@ uses:
 metadata:
   scope: harness
   paths:
-    - "internal/dispatch/gitx/**"
-    - "internal/dispatch/lane/**"
+    - "internal/tools/gitx/**"
+    - "internal/workflow/lane/**"
     - "skills/using-git-worktrees/**"
   version: "2.0.0"
 ---
@@ -39,12 +39,12 @@ in tracked Markdown or per-lane JSON files. Policy (when to use a lane, wave siz
 
 | Thing | Where | Package |
 | --- | --- | --- |
-| Worktree | `~/worktrees/<repo>/<lane>` (branch defaults to `<lane>`) | `internal/dispatch/lane` |
+| Worktree | `~/worktrees/<repo>/<lane>` (branch defaults to `<lane>`) | `internal/workflow/lane` |
 | Lane record | `refs/lanes/<lane>/meta` (JSON `subagents.Lane`) | `lane` |
-| Stacked parents | `refs/lanes/<lane>/parent` (JSON `{schema: 1, parents: [...]}`) | `internal/dispatch/gitx` |
+| Stacked parents | `refs/lanes/<lane>/parent` (JSON `{schema: 1, parents: [...]}`) | `internal/tools/gitx` |
 | Land queue | `refs/land-queue/<target>/<20-digit-ns>-<lane>` → lane tip OID | `gitx` |
-| Train leader | `refs/lanes-train/leader` (PID + start token lease) | `internal/dispatch/lane` |
-| Verify pool | `refs/lanes-pool/state` (detached scratch slots) | `internal/dispatch/lane` |
+| Train leader | `refs/lanes-train/leader` (PID + start token lease) | `internal/workflow/lane` |
+| Verify pool | `refs/lanes-pool/state` (detached scratch slots) | `internal/workflow/lane` |
 | Review receipt | `refs/lanes-review/<patch-id>` | `gitx` (`skills/evaluate-code/SKILL.md`) |
 | Terminal receipt | `refs/lanes/<lane>/landed` or `refs/lanes/<lane>/ejected` | `gitx`, `lane` |
 | Receipt log | `<StateDir>/lanes/<repo>/landed-YYYYMM.jsonl` (UTC month, append-only) | `gitx` |
@@ -64,9 +64,9 @@ merged) instead of spawning numbered `review-fixes-2..N` lanes.
 
 ### 2. Seed caches
 
-`internal/dispatch/lane` (`Seed` / `SeedPaths`) copies the top-level directories `node_modules`, `.venv`, `venv`, `.cache`, `target`,
-`dist`, `build`, `.next` and `.turbo` from the source checkout. It uses a copy-on-write reflink (`cp -c` on macOS,
-`--reflink=auto` on Linux) and falls back to `cp -R`. It never replaces a tracked path, an existing path or a symlink
+`internal/workflow/lane` (`Seed` / `SeedPaths`) copies top-level `node_modules`, `.venv`, `venv`, `.cache`, `target`,
+`dist`, `build`, `.next`, and `.turbo` from the source checkout using copy-on-write reflinks (`cp -c` on macOS,
+`--reflink=auto` on Linux) with a `cp -R` fallback. It never replaces a tracked path, an existing path, or a symlink
 root. A copy that fails leaves a normal, unseeded worktree, so seeding is an optimization and never a requirement.
 
 ### 3. Stack
@@ -84,10 +84,10 @@ the lane changed. It only reports; the commit is already made.
 
 ### 5. Readiness gate
 
-`internal/dispatch/lane.RunGate` runs `go build ./... && go vet ./...`, or one trusted shell command that replaces both.
+`internal/workflow/lane.RunGate` runs `go build ./... && go vet ./...`, or one trusted shell command that replaces both.
 It checks no review verdict and no missing tests. Before you enqueue, run it yourself in the lane together with
 `claude-code graph check`. The train runs it again on each speculative rung, in a detached slot leased from
-`internal/dispatch/lane.Pool`. If the pool is busy, the train returns immediately instead of waiting.
+`internal/workflow/lane.Pool`. If the pool is busy, the train returns immediately instead of waiting.
 
 ### 6. Enqueue and land
 

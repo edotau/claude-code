@@ -5,7 +5,6 @@ paths:
   - layers.toml
   - internal/core/graph/**
   - internal/tools/codegraph/**
-  - internal/ops/codegraph/**
   - internal/proxy/daemon/graph.go
   - internal/cli/graph.go
   - internal/cli/backend.go

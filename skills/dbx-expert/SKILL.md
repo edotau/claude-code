@@ -7,7 +7,7 @@ schema: 1
 metadata:
   scope: harness
   paths:
-    - "internal/ops/databricks/**"
+    - "internal/provider/databricks/**"
     - "internal/ops/usage/**"
     - "internal/provider/**"
     - "internal/proxy/**"
@@ -64,7 +64,7 @@ Keep actual hosts, file contents and tokens out of reports; use `<profile>` and 
   client id and credential, with a one-minute expiry skew.
 - Static key/PAT acquisition checks environment, vault, then the provider's auth command. Source precedence differs
   by auth kind; a valid user login does not establish that the SP credential is valid.
-- `internal/ops/databricks/login.go:Login` uses user OAuth PKCE for OAuth profiles or `User=true`; otherwise it
+- `internal/provider/databricks/login.go:Login` uses user OAuth PKCE for OAuth profiles or `User=true`; otherwise it
   verifies the configured credential. Its OAuth token cache persists through the vault.
 - The harness login handler is not reachable in this binary. Vendor login is a separate working flow documented
   in [cli](references/cli.md); it updates the vendor profile, not the harness vault.
@@ -97,7 +97,7 @@ comparing a gateway preview. A listed endpoint, even one marked ready, has not y
 `claude-code databricks profiles` lists profiles from `~/.databrickscfg` and the registry,
 `claude-code databricks check --profile <profile>` (or `--all`) probes one, and
 `claude-code databricks login --profile <profile> [--user]` signs in.
-The check (`internal/ops/databricks/check.go:CheckProfile`) probes SP/user OAuth and lists serving endpoints;
+The check (`internal/provider/databricks/check.go:CheckProfile`) probes SP/user OAuth and lists serving endpoints;
 it does not send a tiny streamed inference request. It can return cached models after a failed check,
 flagged by `cached: true` and a
 `*` on the ready count. The listing's default TTL is 24 hours; the gateway currently ignores that freshness flag.

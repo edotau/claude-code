@@ -103,11 +103,6 @@ func mcpTargetOf(in event.HookInput) string {
 	return ""
 }
 
-// first returns the first rule of the list that covers the call.
-func (c call) first(rules []Rule) (Rule, bool) {
-	return c.firstFor("", rules)
-}
-
 // firstFor matches rules with Antigravity's implicit cross-kind rules for deny (read->write) and allow (write->read).
 func (c call) firstFor(v event.PermissionVerdict, rules []Rule) (Rule, bool) {
 	for _, r := range rules {
@@ -116,10 +111,6 @@ func (c call) firstFor(v event.PermissionVerdict, rules []Rule) (Rule, bool) {
 		}
 	}
 	return Rule{}, false
-}
-
-func (c call) covered(r Rule) bool {
-	return c.coveredFor("", r)
 }
 
 func (c call) coveredFor(v event.PermissionVerdict, r Rule) bool {

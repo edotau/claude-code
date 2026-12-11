@@ -12,9 +12,9 @@ decision architecture, see [system-one.md](system-one.md).
 | **Routing & Proxy** | `internal/provider/*`, `internal/proxy/*` | Resolve `(agent, provider, profile, model, runner)` routes and bind credentials atomically |
 | **Tools & Registry** | `internal/core/capability`, `internal/tools/toolset`, `internal/tools/*/tool.go` | Uniform `FunctionTool` contract, lazy init/MCP mounting, timeouts, caching, retry, structured errors |
 | **Workflows & Loops** | `internal/workflow`, `internal/tools/skilldoc` | Declarative `SKILL.md` DAGs, fan-out, coalescing streaming, early exit, and convergent loops |
-| **Memory Bank** | `internal/core/memo`, `internal/bank`, `internal/ops/codegraph`, `internal/dbsqlx` | Shared SQLite + Markdown bank (`memory/`), per-repo `codegraph/<repo>.md` maps, 1-hop graph recall, COW `WorkingMemory`, and pluggable backends |
+| **Memory Bank** | `internal/core/memo`, `internal/bank`, `internal/tools/codegraph`, `internal/dbsqlx` | Shared SQLite + Markdown bank (`memory/`), per-repo `codegraph/<repo>.md` maps, 1-hop graph recall, COW `WorkingMemory`, and pluggable backends |
 | **Vault & Masking** | `internal/store/vault`, `internal/hooks/mask` | Encrypted credential/env/overlay store (`state/vault-v1.db`) and output redaction |
-| **Remote & Devices** | `internal/ops/remote`, `internal/ops/remote/devices/*` | Tailnet SSH execution and paired-device status/RPC (`agents ... --peer <name>`) |
+| **Remote & Devices** | `internal/tools/remote`, `internal/ops/devices/*` | Tailnet SSH execution and paired-device status/RPC (`agents ... --peer <name>`) |
 
 ## Agents, Runners & Routing
 
@@ -90,7 +90,7 @@ shared dispatch bounds (`workflow.BoundedExecutor`), working memory, and live st
   so slow consumers never block stages and `Wait()` abandons unread channels without leaking; `Stream.AsReader` exposes
   a streaming `io.Reader`. Options: `WithBufferSize(n)` (default `64`; `--buffer-size`), `WithFlushInterval(d)`
   (`--flush-interval`), `WithTextOnly()` (`--text-only`), and `WithStreamTimeout(d)` (`--timeout`).
-- **Codegraph memory, working memory & pluggable backends:** `internal/ops/codegraph` syncs each repo's architecture
+- **Codegraph memory, working memory & pluggable backends:** `internal/tools/codegraph` syncs each repo's architecture
   map to `memory/codegraph/<repo>.md` (background `/_graph/sync` + `memory graph`), surfaced via 1-hop graph recall
   (`bank/graph.go`) and `memory recall --graph`. `bank.WorkingMemory` layers session-scoped notes over read-only
   `bank.Store` with LRU `SetMaxSessions` eviction and copy-on-write `ForkSession`/`CommitSession` isolation across

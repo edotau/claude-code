@@ -3,8 +3,8 @@ scope: harness
 paths:
   - "internal/ops/install/**"
   - "internal/ops/configure/**"
-  - "internal/ops/vscode/**"
-  - "internal/ops/desktop/**"
+  - "internal/tools/vendorcfg/vscode/**"
+  - "internal/tools/vendorcfg/desktop/**"
   - "internal/cli/install.go"
   - "internal/cli/configure.go"
   - "Makefile"
@@ -99,7 +99,7 @@ Overlays change harness defaults without editing embedded assets. Kinds: `provid
   identical edit writes nothing. `RenderOverlay` shows only the stored override, never merged defaults.
 - Read or replace raw JSON with `claude-code vault overlay <--get|--set|--rm> <NAME> [JSON]`.
 
-## VS Code (`claude-code configure vscode`, `internal/ops/vscode`)
+## VS Code (`claude-code configure vscode`, `internal/tools/vendorcfg/vscode`)
 
 - `configure vscode [--picker-key K]` lists the `stable`, `insiders`, `remote` and `remote-insiders` settings files
   and plans the model picker; `--apply` writes it. The picker comes from the closed inventory and holds no credentials.
@@ -107,7 +107,7 @@ Overlays change harness defaults without editing embedded assets. Kinds: `provid
 - Apply stops with "settings changed since planning" if the file moved on; otherwise it writes and keeps a backup of
   the old bytes and mode, or of absence, which `vscode.Revert` restores.
 
-## Claude Desktop (`claude-code configure desktop`, `internal/ops/desktop`)
+## Claude Desktop (`claude-code configure desktop`, `internal/tools/vendorcfg/desktop`)
 
 - `configure desktop` lists the config path and MCP server names only; environment values are never shown.
 - `desktop.Plan(path, desired, managed)` edits only MCP entries named in `managed`; foreign entries survive.

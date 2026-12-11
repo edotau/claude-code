@@ -75,7 +75,7 @@ claude-code memory graph [--root <dir>]   # sync per-repo map into memory/codegr
 Generated from [internal/assets/layers.toml](../../internal/assets/layers.toml) and the working tree; regenerate with
 `make docs WHAT=structure FIX=1`, never by hand.
 
-<!-- graph:structure:begin rules=311efbe5dc79 tree=2e2e7eb90cef -->
+<!-- graph:structure:begin rules=2b48112cbb50 tree=b397e3cc61b6 -->
 
 ```text
 layers.toml (lowest rank first; [x] = holds code)
@@ -193,14 +193,13 @@ layers.toml (lowest rank first; [x] = holds code)
 │       ├── [x] internal/dispatch/tree/  dispatch parent-child lineage tree
 │       ├── [x] internal/dispatch/live/  held live agent socket registry and steering
 │       └── [x] internal/dispatch/contract/  file-ownership contract lifecycle and verification
-├── workflow  rank 9  typed workflow engine, patterns, evals, plans, worktree lanes, coordination, and review
+├── workflow  rank 9  typed workflow engine, patterns, plans, worktree lanes, coordination, review, and evals
 │   └── [x] internal/workflow/**
 │       ├── [x] internal/workflow/pattern/  chain, spread, tournament, loop, and stage pattern runners
-│       ├── [x] internal/workflow/eval/  skill scenario eval runner, baseline diff, and scorecards
 │       ├── [x] internal/workflow/plan/  plan parsing, lint, backlog, ticking, archiving, and ready frontier
 │       ├── [x] internal/workflow/lane/  worktree lane CRUD, readiness gates, speculative merge train, and sweep
 │       ├── [x] internal/workflow/coord/  cross-dispatch claims, messages, heartbeats, and failure coordination
-│       ├── [x] internal/workflow/review/  multi-reviewer diff slicing, preflight, Jev triage, and finding settlement
+│       ├── [x] internal/workflow/review/  multi-reviewer diff slicing, preflight, Jev triage, finding settlement, and skill scenario evals
 │       └── [x] internal/workflow/
 ├── hooks  rank 10  hook core, modules (rewrite, guide, remember, spawn, quality, claims, mask) and the scan gate; no new restriction hooks
 │   └── [x] internal/hooks/**

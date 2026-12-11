@@ -7,7 +7,7 @@ schema: 1
 metadata:
   scope: global
   paths:
-    - "internal/ops/remote/**"
+    - "internal/tools/remote/**"
     - "skills/tailscale/**"
   version: "2.0.0"
 ---
@@ -21,7 +21,7 @@ API fields, error pages) fetch the docs URL the reference names, through `skills
 
 ## How the harness uses Tailscale
 
-Package `internal/ops/remote` makes Tailscale the engine for remote access. It has two capabilities.
+Package `internal/tools/remote` makes Tailscale the engine for remote access. It has two capabilities.
 
 | Capability | Command | What it does |
 | --- | --- | --- |

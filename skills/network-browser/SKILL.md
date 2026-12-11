@@ -47,7 +47,7 @@ a browser path that does not start with `-`.
 | `wsl` | `cmd.exe /c start "" <url>` (cmd metacharacters escaped) | `<browser> <url>` |
 | `linux` | `xdg-open <url>` | `<browser> <url>` |
 
-The Databricks sign-in (`internal/ops/databricks/login.go`) opens its authorization URL through this package. Use
+The Databricks sign-in (`internal/provider/databricks/login.go`) opens its authorization URL through this package. Use
 this package, not a bare `open` or `xdg-open`, so the URL is validated and the platform is chosen the same way.
 
 ### Over ssh, Tailscale SSH or Remote-SSH

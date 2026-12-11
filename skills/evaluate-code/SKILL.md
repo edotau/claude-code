@@ -5,51 +5,17 @@ description: >-
   reviewing a diff or PR, auditing code quality, vetting a plan/SKILL.md, or verifying before landing.
 schema: 1
 inputs:
-  base:
-    type: string
-    default: ""
-    description: "Base git ref (default: merge-base with main, else HEAD~1)"
-  head:
-    type: string
-    default: HEAD
-    description: Head git ref to review
-  level:
-    type: string
-    default: MEDIUM+
-    enum: ["CRITICAL", "HIGH+", "MEDIUM+", "all"]
-    description: Minimum severity reported and fixed
-  max_findings:
-    type: int
-    default: 10
-    description: Cap on deduplicated findings returned (0 = uncapped)
-  reviewers:
-    type: int
-    default: 1
-    description: Other-family LLM reviewers (default 1; auto-bumps to 2 on security/auth/vault/proxy paths)
-  focus:
-    type: string
-    default: ""
-    description: Comma-separated lenses (correctness, bugs, security, perf, simplify, robustness)
-  no_llm:
-    type: bool
-    default: false
-    description: Run pure-Go static pre-pass only (zero LLM tokens)
-  fix:
-    type: bool
-    default: false
-    description: Fix blocking bugs inline and hand MEDIUM findings to the async loop
-  max_async_rounds:
-    type: int
-    default: 3
-    description: Async MEDIUM fix loop rounds (3..5, clamped at 5)
-  check_overlap:
-    type: bool
-    default: false
-    description: Enable optional codegraph overlap check against next_files (default false)
-  next_files:
-    type: string
-    default: ""
-    description: Comma-separated next-task target paths checked when check_overlap is true
+  base: {type: string, default: "", description: "Base git ref (default: merge-base with main, else HEAD~1)"}
+  head: {type: string, default: HEAD, description: Head git ref to review}
+  level: {type: string, default: MEDIUM+, enum: ["CRITICAL", "HIGH+", "MEDIUM+", "all"], description: Minimum severity}
+  max_findings: {type: int, default: 10, description: Cap on deduplicated findings (0 = uncapped)}
+  reviewers: {type: int, default: 1, description: Other-family LLM reviewers (auto-bumps to 2 on security paths)}
+  focus: {type: string, default: "", description: "Comma-separated lenses (correctness, bugs, security, perf, simplify)"}
+  no_llm: {type: bool, default: false, description: Run pure-Go static pre-pass only (zero LLM tokens)}
+  fix: {type: bool, default: false, description: Fix blocking bugs inline and hand MEDIUM findings to the async loop}
+  max_async_rounds: {type: int, default: 3, description: Async MEDIUM fix loop rounds (3..5, clamped at 5)}
+  check_overlap: {type: bool, default: false, description: Enable optional codegraph overlap check against next_files}
+  next_files: {type: string, default: "", description: Comma-separated next-task target paths for overlap checks}
 loop:
   max_iter: 3
   until:
@@ -70,9 +36,9 @@ uses:
 metadata:
   scope: global
   paths:
-    - "internal/dispatch/review/**"
-    - "internal/dispatch/gitx/**"
-    - "internal/dispatch/lane/**"
+    - "internal/workflow/review/**"
+    - "internal/tools/gitx/**"
+    - "internal/workflow/lane/**"
     - "internal/tools/skilldoc/**"
     - "skills/evaluate-code/**"
   version: "3.0.0"
@@ -112,7 +78,7 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
 
 ## Single-pass design
 
-`internal/dispatch/review` reviews `base..head`, writes `<StateDir>/reviews/<patch-id>.json`, and stamps `SHIP`.
+`internal/workflow/review` reviews `base..head`, writes `<StateDir>/reviews/<patch-id>.json`, and stamps `SHIP`.
 
 1. **Static pre-pass (~50ms, \$0):** `review simplify` + `graph check` on changed files (`--no-llm` stops here).
 2. **Reachable pool:** routes resolve per non-author family (`gpt`, `gemini`, `claude`); default `1` reviewer, `2` on
@@ -130,7 +96,7 @@ claude-code workflow run evaluate-code --max-iter 5 --until 'review.open_count =
 
 ### Resolving findings
 
-Resolve each finding once (`internal/dispatch/review/settle.go`); severity never changes. Every resolution needs
+Resolve each finding once (`internal/workflow/review/settle.go`); severity never changes. Every resolution needs
 `--reason`. Missing tests are never techdebt (R39); proposed restrictions are dropped (R40).
 
 | Level | Allowed resolutions |
@@ -258,4 +224,4 @@ output:
   minimal fix, then `UNFIXED: none` or `UNFIXED: <items>`.
 - Gotchas: `not_run` yields `unjudged` (never `SHIP`); `hedged` (cut off 1 min after another reviewer judged its
   shard) does not; never reopen settled items unless cited proof changed; lane
-  gate/train do not read review refs (`internal/dispatch/lane/gate.go`).
+  gate/train do not read review refs (`internal/workflow/lane/gate.go`).

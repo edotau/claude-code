@@ -73,7 +73,6 @@
         "layers.toml",
         "internal/core/graph/**",
         "internal/tools/codegraph/**",
-        "internal/ops/codegraph/**",
         "internal/proxy/daemon/graph.go",
         "internal/cli/graph.go",
         "internal/cli/backend.go",
@@ -133,8 +132,8 @@
       "paths": [
         "internal/ops/install/**",
         "internal/ops/configure/**",
-        "internal/ops/vscode/**",
-        "internal/ops/desktop/**",
+        "internal/tools/vendorcfg/vscode/**",
+        "internal/tools/vendorcfg/desktop/**",
         "internal/cli/install.go",
         "internal/cli/configure.go",
         "Makefile"
@@ -159,11 +158,11 @@
         "internal/assets/capabilities/**",
         "internal/assets/prices/**",
         "internal/gateway/gateway.go",
-        "internal/ops/databricks/**",
+        "internal/provider/databricks/**",
         "internal/workflow/**",
-        "internal/dispatch/coord/**",
-        "internal/dispatch/plan/**",
-        "internal/dispatch/review/**",
+        "internal/workflow/coord/**",
+        "internal/workflow/plan/**",
+        "internal/workflow/review/**",
         "internal/platform/paths/**",
         "internal/cli/paths.go",
         "internal/cli/workflow*.go",
@@ -194,7 +193,7 @@
       "scope": "global",
       "priority": 80,
       "paths": [
-        "internal/dispatch/review/**",
+        "internal/workflow/review/**",
         "skills/evaluate-code/**"
       ]
     },
@@ -205,9 +204,9 @@
       "paths": [
         "internal/tools/codegraph/**",
         "internal/core/graph/**",
-        "internal/dispatch/gitx/**",
-        "internal/dispatch/lane/**",
-        "internal/dispatch/coord/**",
+        "internal/tools/gitx/**",
+        "internal/workflow/lane/**",
+        "internal/workflow/coord/**",
         "skills/codegraph/**"
       ]
     },

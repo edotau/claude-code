@@ -35,9 +35,9 @@ flags and from a plan task's `route:` block. Keys:
 | `direct` | bool | The route goes straight to the vendor, not through a gateway |
 | `env` | name to value | Non-secret values or vault references only, never credential bytes |
 
-A plan task's `agent:` and `tier:` fill the same keys (`internal/dispatch/plan`). The brief never carries the route. Use the
-machine's pins unless the task calls for an override; read the profile from caller input or the resolved route, never
-hardcode it. Preview one task with `claude-code gateway resolve <agent> --task "<representative task>"`. When the
+A plan task's `agent:` and `tier:` fill the same keys (`internal/workflow/plan`). The brief never carries the route.
+Use the machine's pins unless the task calls for an override; read the profile from caller input or the resolved route,
+never hardcode it. Preview one task with `claude-code gateway resolve <agent> --task "<representative task>"`. When the
 Databricks arm, pool, or models are requested, pass `--pool databricks` so dispatches lock to Databricks
 `/serving-endpoints` models (never AI Gateway or first-party pins) and verify with
 `claude-code gateway resolve <agent> --pool databricks`. See [model precedence](agent-runtime.md#model-precedence) for

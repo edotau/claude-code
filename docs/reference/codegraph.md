@@ -10,7 +10,7 @@ Every verb, the match tiers, surfaces and the memory map. What an agent needs da
 The codegraph indexes the repository into SQLite (`<state>/graph/<repo-hash>/<checkout-hash>.db`, or in-memory
 outside git), enforces downward layering via [internal/assets/layers.toml](../../internal/assets/layers.toml),
 regenerates the structure map in `docs/reference/layers.md`, syncs per-repo architecture notes into
-`memory/codegraph/<repo>.md` (`internal/ops/codegraph`), and serves 12 read-only MCP tools.
+`memory/codegraph/<repo>.md` (`internal/tools/codegraph`), and serves 12 read-only MCP tools.
 
 ## Commands
 
@@ -65,9 +65,10 @@ change that adds a consumer of this kind.
 
 ## Memory integration (`memory/codegraph/<repo>.md`)
 
-- `claude-code memory graph [--root <dir>]` (`internal/ops/codegraph.Sync`) writes each repository's structure map to
-  `memory/codegraph/<repo>.md` (using `layers.toml` when present, else directory/package groups and top import edges)
-  and reindexes `state/memory/memory.db` + `memory/MEMORY.md` (pinned at the top of `## <repo>`).
+- `claude-code memory graph [--root <dir>]` (`tools/codegraph.RenderRepoMap` + `bank.WriteRepoMap`) writes each
+  repository's structure map to `memory/codegraph/<repo>.md` (using `layers.toml` when present, else directory/package
+  groups and top import edges) and reindexes `state/memory/memory.db` + `memory/MEMORY.md` (pinned at the top of
+  `## <repo>`).
 - `hooks/remember` pings the proxy daemon's debounced `/_graph/sync` endpoint in the background on `SessionStart`,
   repo code `Edit|Write`, and `Stop` so `memory/codegraph/<repo>.md` stays fresh without blocking hooks.
 - `claude-code memory recall <query> --graph [--root <dir>]` adds live read-only symbol/package matches from the

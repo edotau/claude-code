@@ -23,7 +23,7 @@ busy finishing another task (owner ruling, 2026-12-06).
 
 ## Owns
 
-- **The plan workflow:** this file, `docs/templates/plan.md` and `internal/dispatch/plan` go together (`## Workflow`):
+- **The plan workflow:** this file, `docs/templates/plan.md` and `internal/workflow/plan` go together (`## Workflow`):
   the template is the shape, Go generates and checks the draft, this agent writes the content.
 - **Plan structure and template:** `docs/templates/plan.md` (`YYYY-MM-DD-<slug>.md` with YAML frontmatter, `D<n>`
   decision blocks, and per-task YAML blocks). This file holds the plan, phase and delegation rules; every other agent

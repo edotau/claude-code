@@ -121,9 +121,10 @@ func stripTOMLComment(val string) string {
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
+		switch c {
+		case '"', '\'':
 			inQuote = c
-		} else if c == '#' {
+		case '#':
 			return val[:i]
 		}
 	}

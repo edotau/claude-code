@@ -262,13 +262,10 @@ within = "isolated"
 [[layer]]
 name  = "workflow"
 dirs  = ["internal/workflow/**"]
-about = "typed workflow engine, patterns, evals, plans, worktree lanes, coordination, and review"
+about = "typed workflow engine, patterns, plans, worktree lanes, coordination, review, and evals"
   [[layer.sub]]
   dir   = "internal/workflow/pattern"
   about = "chain, spread, tournament, loop, and stage pattern runners"
-  [[layer.sub]]
-  dir   = "internal/workflow/eval"
-  about = "skill scenario eval runner, baseline diff, and scorecards"
   [[layer.sub]]
   dir   = "internal/workflow/plan"
   about = "plan parsing, lint, backlog, ticking, archiving, and ready frontier"
@@ -280,7 +277,7 @@ about = "typed workflow engine, patterns, evals, plans, worktree lanes, coordina
   about = "cross-dispatch claims, messages, heartbeats, and failure coordination"
   [[layer.sub]]
   dir   = "internal/workflow/review"
-  about = "multi-reviewer diff slicing, preflight, Jev triage, and finding settlement"
+  about = "multi-reviewer diff slicing, preflight, Jev triage, finding settlement, and skill scenario evals"
 
 [[layer]]
 name  = "hooks"

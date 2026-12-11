@@ -184,9 +184,10 @@ func splitHistorySections(text string) (string, []string) {
 	for i, line := range lines {
 		trimmed := strings.TrimLeft(line, " \t")
 		if f := fenceChar(trimmed); f != 0 {
-			if fence == 0 {
+			switch fence {
+			case 0:
 				fence = f
-			} else if fence == f {
+			case f:
 				fence = 0
 			}
 			continue

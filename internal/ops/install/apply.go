@@ -42,7 +42,7 @@ func run(ctx context.Context, o Options, s *Step, prior []Step) {
 	}
 	if s.Kind == KindCodesign {
 		// planBuild always puts a codesign step directly after its build step; SkipBuild still signs prebuilt binaries.
-		if bin := prior[len(prior)-1].Status; bin != Installed && bin != Replaced && !(o.SkipBuild && bin == Unchanged) {
+		if bin := prior[len(prior)-1].Status; bin != Installed && bin != Replaced && (!o.SkipBuild || bin != Unchanged) {
 			s.Status, s.Reason = Skipped, "binary "+string(bin)
 			return
 		}
