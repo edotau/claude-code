@@ -113,18 +113,3 @@ const (
 func (p CancelPhase) IsValid() bool {
 	return p == CancelCanceling || p == CancelSignaled || p == CancelCanceled
 }
-
-// ResendPhase is a step of a dispatch's re-send machine.
-type ResendPhase string
-
-// Resend phases, in order.
-const (
-	ResendClaimed   ResendPhase = "claimed"
-	ResendLaunching ResendPhase = "launching"
-	ResendAdopted   ResendPhase = "adopted"
-)
-
-// IsValid reports one of the three values.
-func (p ResendPhase) IsValid() bool {
-	return p == ResendClaimed || p == ResendLaunching || p == ResendAdopted
-}

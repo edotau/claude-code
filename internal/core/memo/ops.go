@@ -64,20 +64,3 @@ func (b Batch) IsValid() bool {
 	}
 	return true
 }
-
-// Candidate is a raw captured learning (DECISION:, BUG:, NEXT:, NOTE:) pending reflection.
-type Candidate struct {
-	ID         string    `json:"id"`
-	Kind       EntryKind `json:"kind"`
-	Text       string    `json:"text"`
-	Repo       string    `json:"repo,omitempty"`
-	SourcePath string    `json:"source_path,omitempty"`
-	SessionID  string    `json:"session_id,omitempty"`
-	CapturedAt time.Time `json:"captured_at"`
-	Promoted   bool      `json:"promoted,omitempty"`
-}
-
-// IsValid reports whether the candidate has an id, valid entry kind and non-empty text.
-func (c Candidate) IsValid() bool {
-	return c.ID != "" && c.Kind.IsValid() && c.Text != ""
-}

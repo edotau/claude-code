@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/edotau/claude-code/internal/core/capability"
 	"github.com/edotau/claude-code/internal/core/loss"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
@@ -133,7 +134,7 @@ func mergeMCPServers(existing []vendorcfg.MCPServer, incoming []MCPItem, target 
 	policy := opts.effectiveConflict()
 	for _, inc := range incoming {
 		srv := inc.Server
-		if opts.BridgeSSE && srv.Transport == vendorcfg.TransportSSE && (target == VendorAntigravity || target == VendorCodex) {
+		if opts.BridgeSSE && srv.Transport == string(capability.TransportSSE) && (target == VendorAntigravity || target == VendorCodex) {
 			srv = bridgeSSEServer(srv)
 			items = append(items, loss.Loss{
 				Vendor: string(target),
@@ -163,7 +164,7 @@ func mergeMCPServers(existing []vendorcfg.MCPServer, incoming []MCPItem, target 
 }
 
 func bridgeSSEServer(s vendorcfg.MCPServer) vendorcfg.MCPServer {
-	s.Transport = vendorcfg.TransportStdio
+	s.Transport = string(capability.TransportStdio)
 	s.Command = "npx"
 	s.Args = []string{"-y", "mcp-remote", s.URL}
 	s.URL = ""

@@ -20,9 +20,4 @@ func TestBatchAndCandidateValidation(t *testing.T) {
 	if batch.IsValid() {
 		t.Fatal("Batch with invalid Op should be invalid")
 	}
-
-	cand := memo.Candidate{ID: "c1", Kind: memo.EntryGotcha, Text: "watch out"}
-	if !cand.IsValid() || (memo.Candidate{ID: "c1", Kind: memo.EntryGotcha}).IsValid() {
-		t.Fatal("Candidate.IsValid mismatch")
-	}
 }

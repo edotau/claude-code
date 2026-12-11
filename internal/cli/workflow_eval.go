@@ -96,12 +96,12 @@ func writeEvalOutputs(streams verb.IO, format string, outputs []review.EvalRunOu
 
 // openWorkflowMemory opens the read-only memory bank or dbsqlx backend with session working memory.
 func openWorkflowMemory(ctx context.Context, sessionID string) (memo.Store, func()) {
-	if provider := strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER")); provider != "" && provider != string(memo.ProviderSQLite) {
-		cfg := memo.BackendConfig{
-			Provider:   memo.ProviderKind(provider),
+	if provider := strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER")); provider != "" && provider != string(dbsqlx.ProviderSQLite) {
+		cfg := dbsqlx.BackendConfig{
+			Provider:   dbsqlx.ProviderKind(provider),
 			Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
 			ReadOnly:   true,
-			Embedding: memo.EmbeddingConfig{
+			Embedding: dbsqlx.EmbeddingConfig{
 				Provider: strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")),
 				Model:    strings.TrimSpace(os.Getenv("CLAUDE_EMBED_MODEL")),
 				BaseURL:  strings.TrimSpace(os.Getenv("CLAUDE_EMBED_BASE_URL")),

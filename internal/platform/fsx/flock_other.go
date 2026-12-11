@@ -19,3 +19,8 @@ func OpenLocked(path string) (file *os.File, ok bool, err error) {
 func TryLock(_ string) (unlock func(), ok bool) {
 	return func() {}, true
 }
+
+// WithFileLock executes fn directly on platforms without cross-process flock support.
+func WithFileLock(_ string, fn func() error) error {
+	return fn()
+}

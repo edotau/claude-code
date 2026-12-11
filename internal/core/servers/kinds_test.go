@@ -32,22 +32,12 @@ func TestServerEnumsAndRuntimeJSON(t *testing.T) {
 	if !servers.LinkLoopback.IsValid() || servers.LinkKind("tcp").IsValid() {
 		t.Fatal("LinkKind.IsValid mismatch")
 	}
-	if !servers.ProtoHTTPSSE.IsValid() || servers.Proto("grpc").IsValid() {
-		t.Fatal("Proto.IsValid mismatch")
-	}
-	if !servers.AuthPeerUID.IsValid() || servers.AuthMethod("mtls").IsValid() {
-		t.Fatal("AuthMethod.IsValid mismatch")
-	}
-	if !servers.LifeLeased.IsValid() || servers.Lifetime("forever").IsValid() {
-		t.Fatal("Lifetime.IsValid mismatch")
-	}
-	if !servers.ServerUp.IsValid() || !servers.LeaseLeased.IsValid() ||
-		!servers.TargetSSH.IsValid() || !servers.EgressSSHSocks.IsValid() {
-		t.Fatal("valid server/lease/target/egress enum rejected")
+	if !servers.ServerUp.IsValid() || !servers.LeaseLeased.IsValid() || !servers.EgressSSHSocks.IsValid() {
+		t.Fatal("valid server/lease/egress enum rejected")
 	}
 	if servers.ServerStatus("ready").IsValid() || servers.LeaseStatus("active").IsValid() ||
-		servers.TargetKind("remote").IsValid() || servers.EgressPath("vpn").IsValid() {
-		t.Fatal("unknown server/lease/target/egress enum accepted")
+		servers.EgressPath("vpn").IsValid() {
+		t.Fatal("unknown server/lease/egress enum accepted")
 	}
 
 	rt := servers.ServerRuntime{

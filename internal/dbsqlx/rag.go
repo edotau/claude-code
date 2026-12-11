@@ -13,17 +13,17 @@ func estimateTokens(text string) int {
 	return (len(text) + 3) / 4
 }
 
-func chunkDocument(doc memo.Document, size, overlap int) []memo.Document {
+func chunkDocument(doc Document, size, overlap int) []Document {
 	content := strings.TrimSpace(doc.Content)
 	if size <= 0 || len(content) <= size {
 		doc.Content = content
-		return []memo.Document{doc}
+		return []Document{doc}
 	}
 	if overlap < 0 || overlap >= size {
 		overlap = size / 5
 	}
 	step := size - overlap
-	var chunks []memo.Document
+	var chunks []Document
 	for start := 0; start < len(content); start += step {
 		end := min(start+size, len(content))
 		part := doc
@@ -95,10 +95,10 @@ func (rb *ragBuilder) add(line, src string) bool {
 func assembleRAGContext(
 	query string,
 	personal []memo.RecallHit,
-	knowledge []memo.KnowledgeHit,
-	history []memo.ChatMessage,
-	cfg memo.ContextConfig,
-) memo.RAGContext {
+	knowledge []KnowledgeHit,
+	history []ChatMessage,
+	cfg ContextConfig,
+) RAGContext {
 	maxTokens := cfg.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = 4000
@@ -119,7 +119,7 @@ func assembleRAGContext(
 			break
 		}
 	}
-	return memo.RAGContext{
+	return RAGContext{
 		Query: query, Personal: personal, Knowledge: knowledge, ChatHistory: history,
 		ContextText: rb.buf.String(), Sources: rb.sources, TokenCount: rb.tokens, Timestamp: time.Now().UTC(),
 	}

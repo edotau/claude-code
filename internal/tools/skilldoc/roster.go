@@ -30,7 +30,7 @@ func ParseRoster(filePath string, raw []byte) (subagents.RosterEntry, error) {
 
 // StripRelaySection removes any Relay Dispatch H2 section from a roster Markdown body for terminal leaf runs.
 func StripRelaySection(body string) string {
-	return (subagents.RosterEntry{SystemPrompt: body}).LeafSystemPrompt()
+	return (subagents.RosterEntry{SystemPrompt: body}).LeafPrompt()
 }
 
 // LoadRoster reads every *.md file in agentsDir sorted by name and returns parsed entries plus per-file parse errors.

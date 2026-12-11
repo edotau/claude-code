@@ -59,12 +59,12 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 	if err := r.validateOwns(owns); err != nil {
 		return spec, err
 	}
-	overlay := mergeOverlay(r.doc.Front.Route, st.Route)
+	overlay := r.doc.Front.Route.Merge(st.Route)
 	caps := r.applyPoolTier(st, &overlay, &spec)
 	if entry, ok := r.resolveRoster(st, overlay, spec); ok {
 		applyRosterOverlay(entry, &overlay, &st, &spec)
 		wantContract := st.Performer != "" || st.Output.Path != "" || len(st.Output.Fields) > 0
-		entry.ApplyToLaunchSpec(&spec, subagents.RunModeDispatch, r.loadedRoster(), wantContract)
+		entry.ApplyToSpec(&spec, r.loadedRoster(), wantContract)
 	}
 	spec.Route, err = r.resolveRoute(ctx, overlay)
 	if err != nil {
@@ -158,19 +158,19 @@ func (r *execution) outputContract(st skilldoc.Stage, spec subagents.LaunchSpec,
 }
 
 // applyPoolTier puts the stage's pool tier under its overlay; its capabilities are applied once the route is known.
-func (r *execution) applyPoolTier(st skilldoc.Stage, overlay *route.Overlay, spec *subagents.LaunchSpec) RoleCapabilities {
+func (r *execution) applyPoolTier(st skilldoc.Stage, overlay *route.Overlay, spec *subagents.LaunchSpec) TierAbilities {
 	if r.engine.Pool == nil || st.PoolRole == "" {
-		return RoleCapabilities{}
+		return TierAbilities{}
 	}
 	tier := r.engine.Pool.Tier(st.PoolRole)
 	if !tier.Valid() {
-		return RoleCapabilities{}
+		return TierAbilities{}
 	}
 	*overlay = tier.EffectiveOverlay(*overlay)
 	if spec.AgentType == "" {
 		spec.AgentType = strings.TrimSpace(tier.AgentType)
 	}
-	return RoleConfigFromTier(st.PoolRole, tier).Capabilities
+	return ParseTierAbilities(tier.Capabilities)
 }
 
 func (r *execution) logRoute(ctx context.Context, stageKey string, spec subagents.LaunchSpec) {
@@ -188,11 +188,7 @@ func (r *execution) loadedRoster() subagents.Roster {
 	if len(r.engine.Roster) > 0 {
 		return r.engine.Roster
 	}
-	if strings.TrimSpace(r.engine.AgentsDir) == "" {
-		return nil
-	}
-	entries, _ := skilldoc.LoadRoster(strings.TrimSpace(r.engine.AgentsDir))
-	return subagents.Roster(entries)
+	return LoadRosterDir(r.engine.AgentsDir)
 }
 
 func (r *execution) resolveRoster(st skilldoc.Stage, overlay route.Overlay, base subagents.LaunchSpec) (subagents.RosterEntry, bool) {
@@ -226,10 +222,6 @@ func applyRosterOverlay(entry subagents.RosterEntry, overlay *route.Overlay, st 
 		overlay.Pool = route.Pool(entry.Pool)
 	}
 	st.ReadOnly = st.ReadOnly || entry.EffectiveReadOnly()
-}
-
-func mergeOverlay(base, delta route.Overlay) route.Overlay {
-	return MergeOverlay(base, delta)
 }
 
 func (r *execution) resolveRoute(ctx context.Context, overlay route.Overlay) (route.Resolved, error) {

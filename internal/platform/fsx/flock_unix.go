@@ -55,3 +55,17 @@ func TryLock(path string) (unlock func(), ok bool) {
 	}
 	return func() { _ = file.Close() }, true // closing the descriptor releases the lock
 }
+
+// WithFileLock creates or opens path, holds an exclusive blocking advisory lock across fn, and unlocks on return.
+func WithFileLock(path string, fn func() error) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	if err := flock(file, true); err != nil {
+		return err
+	}
+	defer func() { _ = flock(file, false) }()
+	return fn()
+}

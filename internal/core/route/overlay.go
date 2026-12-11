@@ -1,5 +1,10 @@
 package route
 
+import (
+	"cmp"
+	"maps"
+)
+
 // Overlay is the shared launch and dispatch request schema; empty selectors defer to the resolver.
 type Overlay struct {
 	Agent    AgentID           `json:"agent,omitempty"`
@@ -41,4 +46,39 @@ func (o Overlay) Valid() bool {
 		}
 	}
 	return true
+}
+
+// Merge applies non-empty delta selectors onto o; changing Provider or Profile clears stale identity fields.
+func (o Overlay) Merge(delta Overlay) Overlay {
+	out := o
+	if len(o.Env) > 0 {
+		out.Env = maps.Clone(o.Env)
+	}
+	out.Agent = cmp.Or(delta.Agent, out.Agent)
+	if delta.Provider != "" || delta.Profile != "" {
+		out.Provider, out.Profile, out.Account, out.Auth = delta.Provider, delta.Profile, "", ""
+	}
+	out.Account = cmp.Or(delta.Account, out.Account)
+	out.Auth = cmp.Or(delta.Auth, out.Auth)
+	out.Model = cmp.Or(delta.Model, out.Model)
+	out.Runner = cmp.Or(delta.Runner, out.Runner)
+	out.Tier = cmp.Or(delta.Tier, out.Tier)
+	out.Effort = cmp.Or(delta.Effort, out.Effort)
+	out.Pool = cmp.Or(delta.Pool, out.Pool)
+	out.Fallback = cmp.Or(delta.Fallback, out.Fallback)
+	out.Direct = out.Direct || delta.Direct
+	if len(delta.Env) > 0 {
+		if out.Env == nil {
+			out.Env = make(map[string]string, len(delta.Env))
+		}
+		maps.Copy(out.Env, delta.Env)
+	}
+	return out
+}
+
+// IsZero reports whether no selector or env override is set on o.
+func (o Overlay) IsZero() bool {
+	return o.Agent == "" && o.Provider == "" && o.Profile == "" && o.Account == "" && o.Auth == "" &&
+		o.Model == "" && o.Runner == "" && o.Tier == "" && o.Effort == "" && o.Pool == "" &&
+		o.Fallback == "" && !o.Direct && len(o.Env) == 0
 }

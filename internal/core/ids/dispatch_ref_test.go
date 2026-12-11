@@ -14,10 +14,6 @@ func TestDispatchAndFindingIDs(t *testing.T) {
 	if bad := ids.DispatchID("bad-id"); bad.IsValid() || bad.Stamp() != "" || bad.Agent() != "" {
 		t.Fatalf("invalid DispatchID leaked parts: %q", bad)
 	}
-	hop := d.Hop(1)
-	if !hop.IsValid() || hop.Dispatch() != d || hop.N() != 1 || d.Hop(0).IsValid() {
-		t.Fatalf("HopRef = %q (valid=%v)", hop, hop.IsValid())
-	}
 	if c := d.Contract(); !c.IsValid() || c.Dispatch() != d {
 		t.Fatalf("ContractID = %q", c)
 	}

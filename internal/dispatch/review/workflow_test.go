@@ -5,13 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/edotau/claude-code/internal/core/graph"
-	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/workflow"
 )
@@ -48,22 +46,6 @@ func initReviewTestRepo(t *testing.T) (string, string, string) {
 	runGit("add", "a.go")
 	runGit("commit", "-q", "-m", "head")
 	return dir, base, runGit("rev-parse", "HEAD")
-}
-
-func TestReviewerRoleConfigMapsFamiliesAndRunners(t *testing.T) {
-	roster := workflow.LoadRosterDir(filepath.Join("..", "..", "..", "agents"))
-	codex := ReviewerRoleConfig(roster, nil, "gpt", route.Overlay{Runner: route.RunnerPi, Pool: route.PoolDatabricks})
-	if codex.AgentType != workflow.AgentTypeCodex || codex.Route.Agent != route.AgentCodex || !codex.ReadOnly || codex.Route.Runner != route.RunnerPi {
-		t.Fatalf("codex ReviewerRoleConfig = %+v", codex)
-	}
-	oc := ReviewerRoleConfig(roster, nil, "opencode", route.Overlay{Runner: route.RunnerServe})
-	if oc.AgentType != workflow.AgentTypeOpencode || !slices.Contains(oc.AvailableRunners, route.RunnerServe) {
-		t.Fatalf("opencode ReviewerRoleConfig = %+v", oc)
-	}
-	cop := ReviewerRoleConfig(roster, nil, "copilot", route.Overlay{Runner: route.RunnerSDK})
-	if cop.AgentType != workflow.AgentTypeCopilot || !slices.Contains(cop.AvailableRunners, route.RunnerSDK) {
-		t.Fatalf("copilot ReviewerRoleConfig = %+v", cop)
-	}
 }
 
 func TestReviewNewWorkflowComposesSequentialParallelLoopAndEvents(t *testing.T) {

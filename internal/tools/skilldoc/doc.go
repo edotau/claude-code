@@ -10,16 +10,17 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/status"
 )
 
-// Level ranks a finding; it mirrors the harness severity table.
-type Level string
+// Level ranks a finding using the canonical harness severity enum.
+type Level = status.Severity
 
 // Finding levels.
 const (
-	LevelHigh   Level = "HIGH"
-	LevelMedium Level = "MEDIUM"
-	LevelLow    Level = "LOW"
+	LevelHigh   = status.SeverityHigh
+	LevelMedium = status.SeverityMedium
+	LevelLow    = status.SeverityLow
 )
 
 // Finding is one problem in a skill document; Line is 1-based and 0 when the file as a whole is meant.

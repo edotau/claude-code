@@ -13,10 +13,8 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 )
 
-// Executor is the only dispatch boundary; implementations must honor cancellation and finish cleanup on return.
-type Executor interface {
-	RunStep(context.Context, subagents.LaunchSpec) (subagents.Completion, error)
-}
+// Executor aliases subagents.StepExecutor as the dispatch boundary; implementations honor cancellation.
+type Executor = subagents.StepExecutor
 
 // RunOrder executes one scheduled order and returns its completion outcome.
 type RunOrder func(context.Context, subagents.Order, subagents.Trace) (subagents.Completion, error)

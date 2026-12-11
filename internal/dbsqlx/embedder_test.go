@@ -7,16 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/dbsqlx"
 )
 
 func TestBackendConfigDefaultsAndSecretRedaction(t *testing.T) {
-	cfg := (memo.BackendConfig{
+	cfg := (dbsqlx.BackendConfig{
 		Connection: "postgres://user:supersecret@localhost:5432/mem",
-		Embedding:  memo.EmbeddingConfig{APIKey: "sk-secret-key"},
+		Embedding:  dbsqlx.EmbeddingConfig{APIKey: "sk-secret-key"},
 	}).WithDefaults()
-	if cfg.Provider != memo.ProviderSQLite || cfg.Dimensions != 1536 || cfg.ChunkSize != 1000 {
+	if cfg.Provider != dbsqlx.ProviderSQLite || cfg.Dimensions != 1536 || cfg.ChunkSize != 1000 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 	raw, err := json.Marshal(cfg)
@@ -30,7 +29,7 @@ func TestBackendConfigDefaultsAndSecretRedaction(t *testing.T) {
 
 func TestEmbeddersDummyOpenAIAndOllama(t *testing.T) {
 	ctx := t.Context()
-	dummy, err := dbsqlx.NewEmbedder(memo.EmbeddingConfig{Provider: "dummy"}, 32)
+	dummy, err := dbsqlx.NewEmbedder(dbsqlx.EmbeddingConfig{Provider: "dummy"}, 32)
 	if err != nil || dummy.Dimensions() != 32 {
 		t.Fatalf("NewEmbedder(dummy) = (%v, %v)", dummy, err)
 	}
@@ -49,7 +48,7 @@ func TestEmbeddersDummyOpenAIAndOllama(t *testing.T) {
 		})
 	}))
 	defer oaiSrv.Close()
-	oai, err := dbsqlx.NewEmbedder(memo.EmbeddingConfig{
+	oai, err := dbsqlx.NewEmbedder(dbsqlx.EmbeddingConfig{
 		Provider: "openai", BaseURL: oaiSrv.URL + "/v1", APIKey: "test-key",
 	}, 2)
 	if err != nil {
@@ -72,7 +71,7 @@ func verifyOllamaEmbedder(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"embedding": []float32{0.25, 0.75}})
 	}))
 	defer srv.Close()
-	emb, err := dbsqlx.NewEmbedder(memo.EmbeddingConfig{Provider: "ollama", BaseURL: srv.URL}, 2)
+	emb, err := dbsqlx.NewEmbedder(dbsqlx.EmbeddingConfig{Provider: "ollama", BaseURL: srv.URL}, 2)
 	if err != nil {
 		t.Fatal(err)
 	}

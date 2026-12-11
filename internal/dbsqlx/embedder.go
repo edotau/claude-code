@@ -15,7 +15,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
@@ -28,7 +27,7 @@ const (
 
 // NewEmbedder constructs an embedding service for cfg (dummy, openai-compatible/qwen/jev/magnitude, or ollama).
 // Passing dims <= 0 lets HTTP embedders infer vector dimensions from the first response instead of hardcoding 1536.
-func NewEmbedder(cfg memo.EmbeddingConfig, dims int) (memo.Embedder, error) {
+func NewEmbedder(cfg EmbeddingConfig, dims int) (Embedder, error) {
 	timeout := time.Duration(cfg.TimeoutSeconds) * time.Second
 	if timeout <= 0 {
 		timeout = 30 * time.Second
@@ -121,7 +120,7 @@ type openAIEmbedder struct {
 	batch    int
 }
 
-func newOpenAIEmbedder(cfg memo.EmbeddingConfig, dims, batch int, timeout time.Duration) *openAIEmbedder {
+func newOpenAIEmbedder(cfg EmbeddingConfig, dims, batch int, timeout time.Duration) *openAIEmbedder {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if base == "" {
 		base = defaultOpenAIBaseURL
@@ -245,7 +244,7 @@ type ollamaEmbedder struct {
 	dims     atomic.Int64
 }
 
-func newOllamaEmbedder(cfg memo.EmbeddingConfig, dims int, timeout time.Duration) *ollamaEmbedder {
+func newOllamaEmbedder(cfg EmbeddingConfig, dims int, timeout time.Duration) *ollamaEmbedder {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
 	if base == "" {
 		base = defaultOllamaBaseURL

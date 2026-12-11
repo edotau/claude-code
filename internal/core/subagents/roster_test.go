@@ -48,3 +48,31 @@ func TestRosterValidateAndApplyDefaults(t *testing.T) {
 		t.Fatalf("Explore ApplyDefaults = %+v, want ReadOnly=true", eb)
 	}
 }
+
+func TestRosterPromptsAndApplyToSpec(t *testing.T) {
+	claude := RosterEntry{
+		Name: "claude", Description: "Worker", MaxTurns: 250, DisallowedTools: []string{"Agent"},
+		SystemPrompt: "# claude\n\n## Role\nWork.\n\n## Relay Dispatch\nRelay only.\n\n## Report Contract\nDone.",
+	}
+	if got := claude.LeafPrompt(); got != "# claude\n\n## Role\nWork.\n\n## Report Contract\nDone." {
+		t.Fatalf("LeafPrompt = %q", got)
+	}
+	wrapper := RosterEntry{Name: "codex", Description: "Wrapper", OmitClaudeMd: true, SystemPrompt: "Relay"}
+	roster := Roster{claude, wrapper}
+	if got := wrapper.WorkerPrompt(roster, false); got != "" {
+		t.Fatalf("wrapper WorkerPrompt(false) = %q, want empty", got)
+	}
+	if got := wrapper.WorkerPrompt(roster, true); got != claude.LeafPrompt() {
+		t.Fatalf("wrapper WorkerPrompt(true) = %q, want claude leaf prompt", got)
+	}
+	var spec LaunchSpec
+	claude.ApplyToSpec(&spec, roster, false)
+	if spec.AgentType != "claude" || spec.MaxTurns != 250 || len(spec.DisallowedTools) != 1 || spec.SystemPrompt != claude.LeafPrompt() {
+		t.Fatalf("ApplyToSpec(claude) = %+v", spec)
+	}
+	var wspec LaunchSpec
+	wrapper.ApplyToSpec(&wspec, roster, true)
+	if wspec.AgentType != "codex" || wspec.SystemPrompt != claude.LeafPrompt() || wspec.MaxTurns != 0 {
+		t.Fatalf("ApplyToSpec(wrapper) = %+v", wspec)
+	}
+}

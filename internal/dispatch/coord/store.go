@@ -74,7 +74,7 @@ func (s *Store) withLock(fn func() error) error {
 	if err := os.MkdirAll(s.dir, dirPerm); err != nil {
 		return fmt.Errorf("coord: create dir %q: %w", s.dir, err)
 	}
-	return withFileLock(s.path(lockFile), fn)
+	return fsx.WithFileLock(s.path(lockFile), fn)
 }
 
 func writeJSONAtomic(path string, data []byte) error {

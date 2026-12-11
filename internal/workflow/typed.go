@@ -111,8 +111,33 @@ func LimiterFromContext(ctx context.Context) func(context.Context) (func(), erro
 	return fn
 }
 
-// WithPromptCaller attaches a capability.PromptCaller to ctx for custom handlers.
-func WithPromptCaller(ctx context.Context, pc capability.PromptCaller) context.Context {
+// PromptCaller invokes a configured model/agent with a system prompt and user input.
+type PromptCaller interface {
+	Prompt(ctx context.Context, systemPrompt, input string) (string, error)
+}
+
+// HandlerCapabilities bundles the LLM, tools, and memory handles injected into custom workflow handlers.
+type HandlerCapabilities struct {
+	LLM       PromptCaller
+	Tools     capability.ToolInvoker
+	Memory    memo.Store
+	SessionID string
+}
+
+// WorkingMemory returns the injected Memory store as a memo.WorkingStore when supported; nil-safe on c.
+func (c *HandlerCapabilities) WorkingMemory() (memo.WorkingStore, bool) {
+	if c == nil || c.Memory == nil {
+		return nil, false
+	}
+	ws, ok := c.Memory.(memo.WorkingStore)
+	return ws, ok
+}
+
+// HandlerFunc is a composable custom workflow handler receiving input and runtime capabilities.
+type HandlerFunc func(ctx context.Context, input string, caps *HandlerCapabilities) (string, error)
+
+// WithPromptCaller attaches a PromptCaller to ctx for custom handlers.
+func WithPromptCaller(ctx context.Context, pc PromptCaller) context.Context {
 	if pc == nil {
 		return ctx
 	}
@@ -120,11 +145,11 @@ func WithPromptCaller(ctx context.Context, pc capability.PromptCaller) context.C
 }
 
 // PromptCallerFromContext returns the workflow's PromptCaller, or nil when unset.
-func PromptCallerFromContext(ctx context.Context) capability.PromptCaller {
+func PromptCallerFromContext(ctx context.Context) PromptCaller {
 	if ctx == nil {
 		return nil
 	}
-	pc, _ := ctx.Value(promptCtxKey{}).(capability.PromptCaller)
+	pc, _ := ctx.Value(promptCtxKey{}).(PromptCaller)
 	return pc
 }
 
@@ -198,18 +223,18 @@ func iterationFromContext(ctx context.Context) int {
 	return n
 }
 
-// RegisterHandler registers a capability.HandlerFunc into the in-process Builtins slot with full HandlerCapabilities.
-func RegisterHandler(r *Registry, name, summary string, h capability.HandlerFunc) {
+// RegisterHandler registers a HandlerFunc into the in-process Builtins slot with full HandlerCapabilities.
+func RegisterHandler(r *Registry, name, summary string, h HandlerFunc) {
 	if r == nil || h == nil {
 		return
 	}
 	r.Register(name, summary, HandlerFromFunc(h))
 }
 
-// HandlerFromFunc adapts a capability.HandlerFunc to a workflow Handler.
-func HandlerFromFunc(h capability.HandlerFunc) Handler {
+// HandlerFromFunc adapts a HandlerFunc to a workflow Handler.
+func HandlerFromFunc(h HandlerFunc) Handler {
 	return func(ctx context.Context, _ skilldoc.Stage, vars Vars) (any, error) {
-		caps := &capability.HandlerCapabilities{
+		caps := &HandlerCapabilities{
 			LLM:       PromptCallerFromContext(ctx),
 			Tools:     ToolsFromContext(ctx),
 			Memory:    MemoryFromContext(ctx),
@@ -235,57 +260,6 @@ func handlerInputString(vars Vars) string {
 		return ""
 	}
 	return string(raw)
-}
-
-// ChainHandlers runs handlers sequentially, feeding each handler's output string into the next.
-func ChainHandlers(handlers ...capability.HandlerFunc) capability.HandlerFunc {
-	return func(ctx context.Context, input string, caps *capability.HandlerCapabilities) (string, error) {
-		steps := make([]SequentialStep[string], 0, len(handlers))
-		for i, h := range handlers {
-			if h == nil {
-				continue
-			}
-			fn := h
-			steps = append(steps, StepFunc(fmt.Sprintf("chain-%d", i+1), func(c context.Context, cur string) (string, error) {
-				return fn(c, cur, caps)
-			}))
-		}
-		if len(steps) == 0 {
-			return input, nil
-		}
-		return NewSequentialOrchestrator("chain", steps...).Dispatch(ctx, input)
-	}
-}
-
-// ParallelHandlers executes handlers concurrently on the same input and joins their outputs with newlines.
-func ParallelHandlers(handlers ...capability.HandlerFunc) capability.HandlerFunc {
-	return func(ctx context.Context, input string, caps *capability.HandlerCapabilities) (string, error) {
-		branches := make([]ParallelBranch[string], 0, len(handlers))
-		for i, h := range handlers {
-			if h == nil {
-				continue
-			}
-			fn := h
-			branches = append(branches, BranchFunc(fmt.Sprintf("parallel-%d", i+1), func(c context.Context, in string) (string, error) {
-				return fn(c, in, caps)
-			}))
-		}
-		if len(branches) == 0 {
-			return "", nil
-		}
-		cfg := ParallelConfig[string]{
-			Policy:      ParallelAllMustPass,
-			Concurrency: len(branches),
-			Merge: func(_ string, res []ParallelBranchResult[string]) (string, error) {
-				parts := make([]string, len(res))
-				for i, r := range res {
-					parts[i] = r.State
-				}
-				return strings.Join(parts, "\n"), nil
-			},
-		}
-		return NewParallelOrchestrator("parallel", cfg, branches...).Dispatch(ctx, input)
-	}
 }
 
 // Typed adapts a typed Go function to a workflow Handler, decoding Vars into In and normalizing Out for scope lookups.
@@ -367,21 +341,6 @@ func (r *Registry) Register(name, summary string, h Handler) {
 // RegisterTyped binds a typed Go function under name using schema-to-struct conversion.
 func RegisterTyped[In, Out any](r *Registry, name, summary string, fn func(context.Context, In) (Out, error)) {
 	r.Register(name, summary, Typed(fn))
-}
-
-// RegisterTool copies a capability.FunctionTool into the Builtins slot, shadowing any toolset entry with the same name.
-func RegisterTool(r *Registry, tool capability.FunctionTool) {
-	if r == nil || tool == nil {
-		return
-	}
-	spec := tool.Spec()
-	name := tool.Name()
-	if name == "" {
-		name = spec.Name
-	}
-	r.Register(name, spec.Description, func(ctx context.Context, _ skilldoc.Stage, vars Vars) (any, error) {
-		return tool.Call(ctx, map[string]any(vars))
-	})
 }
 
 // Handlers returns a copy of the registered handler map for Engine.Builtins.

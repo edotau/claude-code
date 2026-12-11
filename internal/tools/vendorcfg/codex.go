@@ -138,7 +138,7 @@ func codexServerEncode(prev map[string]any, s MCPServer) (map[string]any, []loss
 		"enabled":              enabled,
 	})
 	var items []loss.Loss
-	if s.Transport == TransportSSE {
+	if s.Transport == transportSSE {
 		detail := "codex has no SSE transport; written as a streamable HTTP url"
 		items = append(items, serverLoss(s, "transport", loss.Degraded, detail))
 	}

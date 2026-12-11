@@ -23,25 +23,25 @@ import (
 
 // Compile-time contract verification.
 var (
-	_ memo.Backend           = (*Chromem)(nil)
-	_ memo.SchemaInitializer = (*Chromem)(nil)
+	_ Backend           = (*Chromem)(nil)
+	_ SchemaInitializer = (*Chromem)(nil)
 )
 
-// Chromem implements memo.Backend using embedded chromem-go (in-memory or persistent directory).
+// Chromem implements Backend using embedded chromem-go (in-memory or persistent directory).
 type Chromem struct {
-	cfg        memo.BackendConfig
+	cfg        BackendConfig
 	db         *chromem.DB
-	emb        memo.Embedder
+	emb        Embedder
 	personal   *chromem.Collection
 	knowledge  *chromem.Collection
 	mu         sync.RWMutex
-	history    map[string][]memo.ChatMessage
+	history    map[string][]ChatMessage
 	instanceID string
 	seq        atomic.Uint64
 }
 
 // NewChromem constructs an embedded vector memory backend backed by chromem-go.
-func NewChromem(cfg memo.BackendConfig, emb memo.Embedder) (*Chromem, error) {
+func NewChromem(cfg BackendConfig, emb Embedder) (*Chromem, error) {
 	cfg = cfg.WithDefaults()
 	if emb == nil {
 		var err error
@@ -55,7 +55,7 @@ func NewChromem(cfg memo.BackendConfig, emb memo.Embedder) (*Chromem, error) {
 	}
 	c := &Chromem{
 		cfg: cfg, db: db, emb: emb,
-		history:    make(map[string][]memo.ChatMessage),
+		history:    make(map[string][]ChatMessage),
 		instanceID: newProviderInstanceID(),
 	}
 	// Collections must exist even on read-only opens so Recall/SearchKnowledge never dereference nil.
@@ -218,14 +218,14 @@ func queryChromemBounded(
 }
 
 // IngestDocument chunks (when configured) and indexes one knowledge document into chromem.
-func (c *Chromem) IngestDocument(ctx context.Context, doc memo.Document) error {
+func (c *Chromem) IngestDocument(ctx context.Context, doc Document) error {
 	if strings.TrimSpace(doc.Content) == "" {
 		return errors.New("dbsqlx: document content is required")
 	}
 	if doc.ID == "" {
 		doc.ID = fmt.Sprintf("doc-%s-%d", c.instanceID, c.seq.Add(1))
 	}
-	parts := []memo.Document{doc}
+	parts := []Document{doc}
 	if c.cfg.Documents.AutoChunk {
 		parts = chunkDocument(doc, c.cfg.ChunkSize, c.cfg.ChunkOverlap)
 	}
@@ -247,7 +247,7 @@ func (c *Chromem) IngestDocument(ctx context.Context, doc memo.Document) error {
 }
 
 // IngestDocuments ingests multiple documents sequentially into the knowledge collection.
-func (c *Chromem) IngestDocuments(ctx context.Context, docs []memo.Document) error {
+func (c *Chromem) IngestDocuments(ctx context.Context, docs []Document) error {
 	for _, d := range docs {
 		if err := c.IngestDocument(ctx, d); err != nil {
 			return err
@@ -257,7 +257,7 @@ func (c *Chromem) IngestDocuments(ctx context.Context, docs []memo.Document) err
 }
 
 // SearchKnowledge queries the knowledge collection and applies score, source, type, and tag filters.
-func (c *Chromem) SearchKnowledge(ctx context.Context, query string, cfg memo.SearchConfig) ([]memo.KnowledgeHit, error) {
+func (c *Chromem) SearchKnowledge(ctx context.Context, query string, cfg SearchConfig) ([]KnowledgeHit, error) {
 	if c.knowledge.Count() == 0 {
 		return nil, nil
 	}
@@ -269,7 +269,7 @@ func (c *Chromem) SearchKnowledge(ctx context.Context, query string, cfg memo.Se
 	if err != nil {
 		return nil, err
 	}
-	var out []memo.KnowledgeHit
+	var out []KnowledgeHit
 	for _, r := range results {
 		hit := chromemResultToKnowledgeHit(r)
 		if !matchKnowledgeFilters(hit, r.Metadata["type"], cfg) {
@@ -281,7 +281,7 @@ func (c *Chromem) SearchKnowledge(ctx context.Context, query string, cfg memo.Se
 	return out, nil
 }
 
-func chromemResultToKnowledgeHit(r chromem.Result) memo.KnowledgeHit {
+func chromemResultToKnowledgeHit(r chromem.Result) KnowledgeHit {
 	idx, _ := strconv.Atoi(r.Metadata["chunk_index"])
 	created, _ := time.Parse(time.RFC3339, r.Metadata["created_at"])
 	var tags []string
@@ -292,7 +292,7 @@ func chromemResultToKnowledgeHit(r chromem.Result) memo.KnowledgeHit {
 	if docID == "" {
 		docID = r.ID
 	}
-	return memo.KnowledgeHit{
+	return KnowledgeHit{
 		DocumentID: docID,
 		Title:      r.Metadata["title"],
 		Content:    r.Content,
@@ -304,14 +304,14 @@ func chromemResultToKnowledgeHit(r chromem.Result) memo.KnowledgeHit {
 	}
 }
 
-func matchKnowledgeFilters(hit memo.KnowledgeHit, rawType string, cfg memo.SearchConfig) bool {
+func matchKnowledgeFilters(hit KnowledgeHit, rawType string, cfg SearchConfig) bool {
 	if cfg.ScoreThreshold > 0 && hit.Score < cfg.ScoreThreshold {
 		return false
 	}
 	if len(cfg.Sources) > 0 && !slices.Contains(cfg.Sources, hit.Source) {
 		return false
 	}
-	if len(cfg.DocumentTypes) > 0 && !slices.Contains(cfg.DocumentTypes, memo.DocumentType(rawType)) {
+	if len(cfg.DocumentTypes) > 0 && !slices.Contains(cfg.DocumentTypes, DocumentType(rawType)) {
 		return false
 	}
 	if len(cfg.Tags) > 0 {
@@ -330,9 +330,9 @@ func matchKnowledgeFilters(hit memo.KnowledgeHit, rawType string, cfg memo.Searc
 }
 
 // SearchAll runs hybrid search across both personal memory and the knowledge base.
-func (c *Chromem) SearchAll(ctx context.Context, query string, cfg memo.SearchConfig) (memo.HybridResult, error) {
+func (c *Chromem) SearchAll(ctx context.Context, query string, cfg SearchConfig) (HybridResult, error) {
 	started := time.Now()
-	out := memo.HybridResult{Query: query}
+	out := HybridResult{Query: query}
 	if cfg.IncludePersonal || (!cfg.IncludePersonal && !cfg.IncludeKnowledge) {
 		res, err := c.Recall(ctx, memo.RecallRequest{Query: query, SessionID: cfg.SessionID, Limit: cfg.Limit})
 		if err != nil {
@@ -353,21 +353,21 @@ func (c *Chromem) SearchAll(ctx context.Context, query string, cfg memo.SearchCo
 }
 
 // BuildContext assembles a token-budgeted RAGContext from knowledge, personal memory, and chat history.
-func (c *Chromem) BuildContext(ctx context.Context, query string, cfg memo.ContextConfig) (memo.RAGContext, error) {
+func (c *Chromem) BuildContext(ctx context.Context, query string, cfg ContextConfig) (RAGContext, error) {
 	if cfg.MaxTokens <= 0 {
 		cfg.MaxTokens = c.cfg.RAGMaxContextTokens
 	}
-	hybrid, err := c.SearchAll(ctx, query, memo.SearchConfig{
+	hybrid, err := c.SearchAll(ctx, query, SearchConfig{
 		SessionID: cfg.SessionID, Limit: c.cfg.MaxResults, IncludePersonal: true, IncludeKnowledge: true,
 	})
 	if err != nil {
-		return memo.RAGContext{}, err
+		return RAGContext{}, err
 	}
-	var history []memo.ChatMessage
+	var history []ChatMessage
 	if cfg.SessionID != "" && cfg.HistoryLimit > 0 {
 		history, err = c.GetHistory(ctx, cfg.SessionID, cfg.HistoryLimit)
 		if err != nil {
-			return memo.RAGContext{}, err
+			return RAGContext{}, err
 		}
 	}
 	return assembleRAGContext(query, hybrid.Personal, hybrid.Knowledge, history, cfg), nil
@@ -380,7 +380,7 @@ func (c *Chromem) AddMessage(_ context.Context, sessionID, role, content string)
 		return ErrEmptySessionID
 	}
 	c.mu.Lock()
-	c.history[sid] = append(c.history[sid], memo.ChatMessage{
+	c.history[sid] = append(c.history[sid], ChatMessage{
 		Role: role, Content: content, CreatedAt: time.Now().UTC(),
 	})
 	c.mu.Unlock()
@@ -388,7 +388,7 @@ func (c *Chromem) AddMessage(_ context.Context, sessionID, role, content string)
 }
 
 // GetHistory returns up to limit most recent chat messages for sessionID.
-func (c *Chromem) GetHistory(_ context.Context, sessionID string, limit int) ([]memo.ChatMessage, error) {
+func (c *Chromem) GetHistory(_ context.Context, sessionID string, limit int) ([]ChatMessage, error) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return nil, nil

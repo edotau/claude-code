@@ -1,9 +1,11 @@
-package memo
+package dbsqlx
 
 import (
 	"context"
 	"io"
 	"time"
+
+	"github.com/edotau/claude-code/internal/core/memo"
 )
 
 // ProviderKind selects the backing storage engine for the memory factory.
@@ -83,23 +85,23 @@ type KnowledgeHit struct {
 
 // HybridResult combines personal working-memory hits with knowledge-base search hits.
 type HybridResult struct {
-	Personal     []RecallHit    `json:"personal,omitempty"`
-	Knowledge    []KnowledgeHit `json:"knowledge,omitempty"`
-	Query        string         `json:"query"`
-	TotalResults int            `json:"total_results"`
-	SearchTime   time.Duration  `json:"search_time"`
+	Personal     []memo.RecallHit `json:"personal,omitempty"`
+	Knowledge    []KnowledgeHit   `json:"knowledge,omitempty"`
+	Query        string           `json:"query"`
+	TotalResults int              `json:"total_results"`
+	SearchTime   time.Duration    `json:"search_time"`
 }
 
 // RAGContext holds formatted context assembled from personal memory, knowledge, and chat history.
 type RAGContext struct {
-	Query       string         `json:"query"`
-	Personal    []RecallHit    `json:"personal,omitempty"`
-	Knowledge   []KnowledgeHit `json:"knowledge,omitempty"`
-	ChatHistory []ChatMessage  `json:"chat_history,omitempty"`
-	ContextText string         `json:"context_text"`
-	Sources     []string       `json:"sources,omitempty"`
-	TokenCount  int            `json:"token_count"`
-	Timestamp   time.Time      `json:"timestamp"`
+	Query       string           `json:"query"`
+	Personal    []memo.RecallHit `json:"personal,omitempty"`
+	Knowledge   []KnowledgeHit   `json:"knowledge,omitempty"`
+	ChatHistory []ChatMessage    `json:"chat_history,omitempty"`
+	ContextText string           `json:"context_text"`
+	Sources     []string         `json:"sources,omitempty"`
+	TokenCount  int              `json:"token_count"`
+	Timestamp   time.Time        `json:"timestamp"`
 }
 
 // DateRange bounds search results by creation timestamp.
@@ -282,7 +284,7 @@ type BackendSetup interface {
 
 // Backend is the unified contract implemented by optional memory providers (sqlite, memory, chromem, pgvector).
 type Backend interface {
-	WorkingStore
+	memo.WorkingStore
 	KnowledgeStore
 	ChatStore
 	io.Closer

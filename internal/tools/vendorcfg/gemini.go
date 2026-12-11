@@ -76,11 +76,11 @@ func geminiServerDecode(name string, m map[string]any) MCPServer {
 	}
 	switch {
 	case s.Command != "":
-		s.Transport = TransportStdio
+		s.Transport = transportStdio
 	case str(m, "httpUrl") != "":
-		s.Transport, s.URL = TransportHTTP, str(m, "httpUrl")
+		s.Transport, s.URL = transportHTTP, str(m, "httpUrl")
 	case str(m, "url") != "":
-		s.Transport, s.URL = TransportSSE, str(m, "url")
+		s.Transport, s.URL = transportSSE, str(m, "url")
 	}
 	return s
 }
@@ -95,7 +95,7 @@ func geminiServerEncode(prev map[string]any, s MCPServer) (map[string]any, []los
 		"url":     nil,
 		"httpUrl": nil,
 	}
-	if s.Transport == TransportSSE {
+	if s.Transport == transportSSE {
 		fields["url"] = orNil(s.URL)
 	} else {
 		fields["httpUrl"] = orNil(s.URL)

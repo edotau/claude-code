@@ -17,15 +17,15 @@ import (
 
 // Compile-time contract verification.
 var (
-	_ memo.Backend           = (*PgVector)(nil)
-	_ memo.SchemaInitializer = (*PgVector)(nil)
+	_ Backend           = (*PgVector)(nil)
+	_ SchemaInitializer = (*PgVector)(nil)
 )
 
-// PgVector implements memo.Backend over PostgreSQL with the pgvector extension.
+// PgVector implements Backend over PostgreSQL with the pgvector extension.
 type PgVector struct {
-	cfg      memo.BackendConfig
+	cfg      BackendConfig
 	pool     *pgxpool.Pool
-	embedder memo.Embedder
+	embedder Embedder
 }
 
 // ParsePoolConfig parses a PostgreSQL DSN and applies harness pool defaults.
@@ -91,7 +91,7 @@ func SchemaSQL(dims int) []string {
 }
 
 // NewPgVector opens a PostgreSQL pool, ensures pgvector tables exist (when writable), and returns a PgVector backend.
-func NewPgVector(ctx context.Context, cfg memo.BackendConfig, emb memo.Embedder) (*PgVector, error) {
+func NewPgVector(ctx context.Context, cfg BackendConfig, emb Embedder) (*PgVector, error) {
 	cfg = cfg.WithDefaults()
 	if emb == nil {
 		var err error
@@ -247,14 +247,14 @@ func (p *PgVector) Recall(ctx context.Context, req memo.RecallRequest) (memo.Rec
 }
 
 // IngestDocument chunks (when configured), embeds, and upserts a knowledge document into knowledge_documents.
-func (p *PgVector) IngestDocument(ctx context.Context, doc memo.Document) error {
+func (p *PgVector) IngestDocument(ctx context.Context, doc Document) error {
 	if strings.TrimSpace(doc.Content) == "" {
 		return errors.New("dbsqlx: document content is required")
 	}
 	if doc.ID == "" {
 		doc.ID = fmt.Sprintf("doc-%d", time.Now().UTC().UnixNano())
 	}
-	parts := []memo.Document{doc}
+	parts := []Document{doc}
 	if p.cfg.Documents.AutoChunk {
 		parts = chunkDocument(doc, p.cfg.ChunkSize, p.cfg.ChunkOverlap)
 	}
@@ -286,7 +286,7 @@ func (p *PgVector) IngestDocument(ctx context.Context, doc memo.Document) error 
 }
 
 // IngestDocuments ingests multiple documents into knowledge_documents.
-func (p *PgVector) IngestDocuments(ctx context.Context, docs []memo.Document) error {
+func (p *PgVector) IngestDocuments(ctx context.Context, docs []Document) error {
 	for _, doc := range docs {
 		if err := p.IngestDocument(ctx, doc); err != nil {
 			return err
@@ -296,7 +296,7 @@ func (p *PgVector) IngestDocuments(ctx context.Context, docs []memo.Document) er
 }
 
 // SearchKnowledge executes cosine-similarity search against knowledge_documents.
-func (p *PgVector) SearchKnowledge(ctx context.Context, query string, cfg memo.SearchConfig) ([]memo.KnowledgeHit, error) {
+func (p *PgVector) SearchKnowledge(ctx context.Context, query string, cfg SearchConfig) ([]KnowledgeHit, error) {
 	vec, err := p.embedder.Embed(ctx, query)
 	if err != nil {
 		return nil, err
@@ -315,9 +315,9 @@ func (p *PgVector) SearchKnowledge(ctx context.Context, query string, cfg memo.S
 		return nil, fmt.Errorf("dbsqlx: pgvector search knowledge: %w", err)
 	}
 	defer rows.Close()
-	var out []memo.KnowledgeHit
+	var out []KnowledgeHit
 	for rows.Next() {
-		var h memo.KnowledgeHit
+		var h KnowledgeHit
 		var rawType string
 		if err := rows.Scan(&h.DocumentID, &h.Title, &h.Source, &rawType, &h.Content,
 			&h.Tags, &h.ChunkIndex, &h.CreatedAt, &h.Score); err != nil {
@@ -331,9 +331,9 @@ func (p *PgVector) SearchKnowledge(ctx context.Context, query string, cfg memo.S
 }
 
 // SearchAll combines personal memory recall and knowledge search over PostgreSQL.
-func (p *PgVector) SearchAll(ctx context.Context, query string, cfg memo.SearchConfig) (memo.HybridResult, error) {
+func (p *PgVector) SearchAll(ctx context.Context, query string, cfg SearchConfig) (HybridResult, error) {
 	started := time.Now()
-	out := memo.HybridResult{Query: query}
+	out := HybridResult{Query: query}
 	if cfg.IncludePersonal || (!cfg.IncludePersonal && !cfg.IncludeKnowledge) {
 		res, err := p.Recall(ctx, memo.RecallRequest{Query: query, SessionID: cfg.SessionID, Limit: cfg.Limit})
 		if err != nil {
@@ -354,21 +354,21 @@ func (p *PgVector) SearchAll(ctx context.Context, query string, cfg memo.SearchC
 }
 
 // BuildContext assembles a token-budgeted RAGContext from PostgreSQL tables.
-func (p *PgVector) BuildContext(ctx context.Context, query string, cfg memo.ContextConfig) (memo.RAGContext, error) {
+func (p *PgVector) BuildContext(ctx context.Context, query string, cfg ContextConfig) (RAGContext, error) {
 	if cfg.MaxTokens <= 0 {
 		cfg.MaxTokens = p.cfg.RAGMaxContextTokens
 	}
-	hybrid, err := p.SearchAll(ctx, query, memo.SearchConfig{
+	hybrid, err := p.SearchAll(ctx, query, SearchConfig{
 		SessionID: cfg.SessionID, Limit: p.cfg.MaxResults, IncludePersonal: true, IncludeKnowledge: true,
 	})
 	if err != nil {
-		return memo.RAGContext{}, err
+		return RAGContext{}, err
 	}
-	var history []memo.ChatMessage
+	var history []ChatMessage
 	if cfg.SessionID != "" && cfg.HistoryLimit > 0 {
 		history, err = p.GetHistory(ctx, cfg.SessionID, cfg.HistoryLimit)
 		if err != nil {
-			return memo.RAGContext{}, err
+			return RAGContext{}, err
 		}
 	}
 	return assembleRAGContext(query, hybrid.Personal, hybrid.Knowledge, history, cfg), nil
@@ -386,7 +386,7 @@ func (p *PgVector) AddMessage(ctx context.Context, sessionID, role, content stri
 }
 
 // GetHistory returns up to limit recent chat messages for sessionID in chronological order.
-func (p *PgVector) GetHistory(ctx context.Context, sessionID string, limit int) ([]memo.ChatMessage, error) {
+func (p *PgVector) GetHistory(ctx context.Context, sessionID string, limit int) ([]ChatMessage, error) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return nil, nil
@@ -403,9 +403,9 @@ func (p *PgVector) GetHistory(ctx context.Context, sessionID string, limit int) 
 		return nil, fmt.Errorf("dbsqlx: pgvector history: %w", err)
 	}
 	defer rows.Close()
-	var out []memo.ChatMessage
+	var out []ChatMessage
 	for rows.Next() {
-		var m memo.ChatMessage
+		var m ChatMessage
 		if err := rows.Scan(&m.Role, &m.Content, &m.CreatedAt); err != nil {
 			return nil, err
 		}

@@ -1,7 +1,6 @@
 package route
 
 import (
-	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -71,36 +70,13 @@ func (s TierPoolSpec) Clone() TierPoolSpec {
 
 // EffectiveOverlay merges delta over s.Route, filling Agent from AgentType when Agent is valid and unset.
 func (s TierPoolSpec) EffectiveOverlay(delta Overlay) Overlay {
-	out := s.Route
-	if len(s.Route.Env) > 0 {
-		out.Env = maps.Clone(s.Route.Env)
-	}
-	if out.Agent == "" {
+	base := s.Route
+	if base.Agent == "" {
 		if ag := AgentID(strings.ToLower(strings.TrimSpace(s.AgentType))); ag.Valid() {
-			out.Agent = ag
+			base.Agent = ag
 		}
 	}
-	out.Agent = cmp.Or(delta.Agent, out.Agent)
-	// Provider, profile, account, and auth travel together: changing provider/profile clears stale identity selectors.
-	if delta.Provider != "" || delta.Profile != "" {
-		out.Provider, out.Profile, out.Account, out.Auth = delta.Provider, delta.Profile, "", ""
-	}
-	out.Account = cmp.Or(delta.Account, out.Account)
-	out.Auth = cmp.Or(delta.Auth, out.Auth)
-	out.Model = cmp.Or(delta.Model, out.Model)
-	out.Runner = cmp.Or(delta.Runner, out.Runner)
-	out.Tier = cmp.Or(delta.Tier, out.Tier)
-	out.Effort = cmp.Or(delta.Effort, out.Effort)
-	out.Pool = cmp.Or(delta.Pool, out.Pool)
-	out.Fallback = cmp.Or(delta.Fallback, out.Fallback)
-	out.Direct = out.Direct || delta.Direct
-	if len(delta.Env) > 0 {
-		if out.Env == nil {
-			out.Env = make(map[string]string, len(delta.Env))
-		}
-		maps.Copy(out.Env, delta.Env)
-	}
-	return out
+	return base.Merge(delta)
 }
 
 // PoolTopology pairs a middle coordinator tier with a leaf swarm tier and shared depth/cooldown bounds.

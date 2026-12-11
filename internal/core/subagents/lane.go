@@ -21,7 +21,7 @@ const (
 // IsValid reports a defined lane role.
 func (r LaneRole) IsValid() bool { return r == LaneWork || r == LaneCollector || r == LaneReview }
 
-// Lane is worktree metadata; queue progress lives on LandItem, not Lane.Status.
+// Lane is worktree metadata for one active worktree lane.
 type Lane struct {
 	Schema    int               `json:"schema"`
 	Name      ids.LaneName      `json:"name"`
@@ -38,18 +38,6 @@ type Lane struct {
 	Parents   []ids.LaneName    `json:"parents,omitempty"`
 	Status    status.LaneStatus `json:"status"`
 	CreatedAt time.Time         `json:"created_at"`
-}
-
-// LandItem is one queued tip; re-queueing a lane creates another item and receipt.
-type LandItem struct {
-	Ref        ids.QueueRef            `json:"ref"`
-	Lane       ids.LaneName            `json:"lane"`
-	TipOID     string                  `json:"tip_oid"`
-	BaseOID    string                  `json:"base_oid"`
-	Parents    []ids.LaneName          `json:"parents,omitempty"`
-	ParentTips map[ids.LaneName]string `json:"parent_tips,omitempty"`
-	Status     status.LandStatus       `json:"status"`
-	QueuedAt   time.Time               `json:"queued_at"`
 }
 
 // EjectReason names why an attempted landing did not land.

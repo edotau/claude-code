@@ -89,7 +89,7 @@ func antigravityServerEncode(_ map[string]any, s MCPServer) (map[string]any, []l
 		fields["disabled"] = true
 	}
 	var items []loss.Loss
-	if s.Transport == TransportSSE {
+	if s.Transport == transportSSE {
 		items = append(items, serverLoss(s, "transport", loss.Degraded, "antigravity has no legacy SSE transport; use streamable HTTP or npx -y mcp-remote"))
 	}
 	return merged(nil, fields), items

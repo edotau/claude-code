@@ -1,10 +1,19 @@
 // Package vendorcfg maps one neutral Config to each agent's config file, splicing edits so user bytes survive.
 package vendorcfg
 
-import "github.com/edotau/claude-code/internal/core/route"
+import (
+	"github.com/edotau/claude-code/internal/core/capability"
+	"github.com/edotau/claude-code/internal/core/route"
+)
 
 // Schema is the version of the neutral Config layout.
 const Schema = 1
+
+const (
+	transportStdio = string(capability.TransportStdio)
+	transportHTTP  = string(capability.TransportHTTP)
+	transportSSE   = string(capability.TransportSSE)
+)
 
 // Config is the vendor-neutral configuration; secrets appear only as env-variable names, never as values.
 type Config struct {
@@ -50,10 +59,3 @@ type HookRule struct {
 	Command string `json:"command"`
 	Timeout int    `json:"timeout,omitempty"`
 }
-
-// MCP transports as written in Config.
-const (
-	TransportStdio = "stdio"
-	TransportHTTP  = "http"
-	TransportSSE   = "sse"
-)

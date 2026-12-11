@@ -47,22 +47,22 @@ CREATE TABLE IF NOT EXISTS chat_history (
 );
 CREATE INDEX IF NOT EXISTS idx_chat_history_session ON chat_history(session_id, id);`
 
-// SQLiteBackend implements memo.Backend, memo.SessionForker, and memo.SchemaInitializer over internal/store/sqlite.
+// SQLiteBackend implements Backend, memo.SessionForker, and SchemaInitializer over internal/store/sqlite.
 type SQLiteBackend struct {
 	db     *sql.DB
-	cfg    memo.BackendConfig
+	cfg    BackendConfig
 	dbPath string
 	seq    atomic.Uint64
 }
 
 var (
-	_ memo.Backend           = (*SQLiteBackend)(nil)
-	_ memo.SessionForker     = (*SQLiteBackend)(nil)
-	_ memo.SchemaInitializer = (*SQLiteBackend)(nil)
+	_ Backend            = (*SQLiteBackend)(nil)
+	_ memo.SessionForker = (*SQLiteBackend)(nil)
+	_ SchemaInitializer  = (*SQLiteBackend)(nil)
 )
 
-// NewSQLite opens a SQLite memo.Backend (":memory:" or "memory" opens an in-memory SQLite DB).
-func NewSQLite(ctx context.Context, cfg memo.BackendConfig) (*SQLiteBackend, error) {
+// NewSQLite opens a SQLite Backend (":memory:" or "memory" opens an in-memory SQLite DB).
+func NewSQLite(ctx context.Context, cfg BackendConfig) (*SQLiteBackend, error) {
 	cfg = cfg.WithDefaults()
 	conn := strings.TrimSpace(cfg.Connection)
 	var (
@@ -261,11 +261,11 @@ func (s *SQLiteBackend) copySessionRows(ctx context.Context, tx *sql.Tx, src, ds
 }
 
 // IngestDocument chunks (when AutoChunk is enabled) and stores a knowledge document in SQLite.
-func (s *SQLiteBackend) IngestDocument(ctx context.Context, doc memo.Document) error {
+func (s *SQLiteBackend) IngestDocument(ctx context.Context, doc Document) error {
 	if strings.TrimSpace(doc.Content) == "" {
 		return errors.New("dbsqlx: document content is required")
 	}
-	parts := []memo.Document{doc}
+	parts := []Document{doc}
 	if s.cfg.Documents.AutoChunk {
 		parts = chunkDocument(doc, s.cfg.ChunkSize, s.cfg.ChunkOverlap)
 	}
@@ -292,7 +292,7 @@ func (s *SQLiteBackend) IngestDocument(ctx context.Context, doc memo.Document) e
 }
 
 // IngestDocuments ingests multiple knowledge documents into SQLite.
-func (s *SQLiteBackend) IngestDocuments(ctx context.Context, docs []memo.Document) error {
+func (s *SQLiteBackend) IngestDocuments(ctx context.Context, docs []Document) error {
 	for _, doc := range docs {
 		if err := s.IngestDocument(ctx, doc); err != nil {
 			return err
@@ -302,7 +302,7 @@ func (s *SQLiteBackend) IngestDocuments(ctx context.Context, docs []memo.Documen
 }
 
 // SearchKnowledge searches ingested SQLite knowledge documents by token overlap and filters.
-func (s *SQLiteBackend) SearchKnowledge(ctx context.Context, query string, cfg memo.SearchConfig) ([]memo.KnowledgeHit, error) {
+func (s *SQLiteBackend) SearchKnowledge(ctx context.Context, query string, cfg SearchConfig) ([]KnowledgeHit, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, title, content, source, doc_type, tags, chunk_index, created_at FROM knowledge_docs ORDER BY created_at DESC`)
 	if err != nil {
@@ -313,7 +313,7 @@ func (s *SQLiteBackend) SearchKnowledge(ctx context.Context, query string, cfg m
 	if err != nil {
 		return nil, err
 	}
-	slices.SortStableFunc(hits, func(a, b memo.KnowledgeHit) int {
+	slices.SortStableFunc(hits, func(a, b KnowledgeHit) int {
 		if a.Score > b.Score {
 			return -1
 		}
@@ -332,8 +332,8 @@ func (s *SQLiteBackend) SearchKnowledge(ctx context.Context, query string, cfg m
 	return hits, nil
 }
 
-func scanSQLiteKnowledge(rows *sql.Rows, tokens []string, cfg memo.SearchConfig) ([]memo.KnowledgeHit, error) {
-	var hits []memo.KnowledgeHit
+func scanSQLiteKnowledge(rows *sql.Rows, tokens []string, cfg SearchConfig) ([]KnowledgeHit, error) {
+	var hits []KnowledgeHit
 	for rows.Next() {
 		var id, title, content, source, docType, tagsJSON, createdStr string
 		var chunkIdx int
@@ -347,7 +347,7 @@ func scanSQLiteKnowledge(rows *sql.Rows, tokens []string, cfg memo.SearchConfig)
 		var tags []string
 		_ = json.Unmarshal([]byte(tagsJSON), &tags)
 		created, _ := time.Parse(time.RFC3339Nano, createdStr)
-		hit := memo.KnowledgeHit{
+		hit := KnowledgeHit{
 			DocumentID: id, Title: title, Content: content, Source: source,
 			Score: score, Tags: tags, CreatedAt: created, ChunkIndex: chunkIdx,
 		}
@@ -363,9 +363,9 @@ func scanSQLiteKnowledge(rows *sql.Rows, tokens []string, cfg memo.SearchConfig)
 }
 
 // SearchAll combines session memory recall with SQLite knowledge search.
-func (s *SQLiteBackend) SearchAll(ctx context.Context, query string, cfg memo.SearchConfig) (memo.HybridResult, error) {
+func (s *SQLiteBackend) SearchAll(ctx context.Context, query string, cfg SearchConfig) (HybridResult, error) {
 	started := time.Now()
-	out := memo.HybridResult{Query: query}
+	out := HybridResult{Query: query}
 	if cfg.IncludePersonal || (!cfg.IncludePersonal && !cfg.IncludeKnowledge) {
 		res, err := s.Recall(ctx, memo.RecallRequest{Query: query, SessionID: cfg.SessionID, Limit: cfg.Limit})
 		if err != nil {
@@ -386,21 +386,21 @@ func (s *SQLiteBackend) SearchAll(ctx context.Context, query string, cfg memo.Se
 }
 
 // BuildContext assembles a token-budgeted RAGContext from SQLite recall, knowledge, and chat history.
-func (s *SQLiteBackend) BuildContext(ctx context.Context, query string, cfg memo.ContextConfig) (memo.RAGContext, error) {
+func (s *SQLiteBackend) BuildContext(ctx context.Context, query string, cfg ContextConfig) (RAGContext, error) {
 	if cfg.MaxTokens <= 0 {
 		cfg.MaxTokens = s.cfg.RAGMaxContextTokens
 	}
-	hybrid, err := s.SearchAll(ctx, query, memo.SearchConfig{
+	hybrid, err := s.SearchAll(ctx, query, SearchConfig{
 		SessionID: cfg.SessionID, Limit: s.cfg.MaxResults, IncludePersonal: true, IncludeKnowledge: true,
 	})
 	if err != nil {
-		return memo.RAGContext{}, err
+		return RAGContext{}, err
 	}
-	var history []memo.ChatMessage
+	var history []ChatMessage
 	if cfg.SessionID != "" && cfg.HistoryLimit > 0 {
 		history, err = s.GetHistory(ctx, cfg.SessionID, cfg.HistoryLimit)
 		if err != nil {
-			return memo.RAGContext{}, err
+			return RAGContext{}, err
 		}
 	}
 	return assembleRAGContext(query, hybrid.Personal, hybrid.Knowledge, history, cfg), nil
@@ -420,7 +420,7 @@ func (s *SQLiteBackend) AddMessage(ctx context.Context, sessionID, role, content
 }
 
 // GetHistory returns up to limit most recent chat messages for sessionID in chronological order.
-func (s *SQLiteBackend) GetHistory(ctx context.Context, sessionID string, limit int) ([]memo.ChatMessage, error) {
+func (s *SQLiteBackend) GetHistory(ctx context.Context, sessionID string, limit int) ([]ChatMessage, error) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return nil, nil
@@ -436,9 +436,9 @@ func (s *SQLiteBackend) GetHistory(ctx context.Context, sessionID string, limit 
 		return nil, fmt.Errorf("dbsqlx: sqlite history: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	var out []memo.ChatMessage
+	var out []ChatMessage
 	for rows.Next() {
-		var m memo.ChatMessage
+		var m ChatMessage
 		var ts string
 		if err := rows.Scan(&m.Role, &m.Content, &ts); err != nil {
 			continue

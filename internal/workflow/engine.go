@@ -231,7 +231,7 @@ func (c enginePromptCaller) promptWithStageStream(
 	spec.SystemPrompt = systemPrompt
 	spec.Prompt = input
 	if c.stage != nil && c.run != nil && c.engine.Resolve != nil {
-		resolved, err := c.run.resolveRoute(ctx, mergeOverlay(c.run.doc.Front.Route, c.stage.Route))
+		resolved, err := c.run.resolveRoute(ctx, c.run.doc.Front.Route.Merge(c.stage.Route))
 		if err != nil {
 			return "", err
 		}
@@ -976,4 +976,33 @@ func (r *execution) cooldown(ctx context.Context, key string, attempt int) bool 
 	case <-t.C:
 		return true
 	}
+}
+
+// computeCriticalDepths returns each node's longest downstream chain length (1 for sinks) on an acyclic graph.
+func computeCriticalDepths(deps map[string][]string) map[string]int {
+	children := make(map[string][]string, len(deps))
+	for node, parents := range deps {
+		for _, p := range parents {
+			children[p] = append(children[p], node)
+		}
+	}
+	depths := make(map[string]int, len(deps))
+	var visit func(string) int
+	visit = func(node string) int {
+		if d, ok := depths[node]; ok {
+			return d
+		}
+		best := 1
+		for _, ch := range children[node] {
+			if cand := 1 + visit(ch); cand > best {
+				best = cand
+			}
+		}
+		depths[node] = best
+		return best
+	}
+	for node := range deps {
+		visit(node)
+	}
+	return depths
 }

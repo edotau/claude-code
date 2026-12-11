@@ -426,5 +426,5 @@ func (s *RunStore) locked(fn func() error) (err error) {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
-	return withRunLock(filepath.Join(s.dir, ".transaction.lock"), fn)
+	return fsx.WithFileLock(filepath.Join(s.dir, ".transaction.lock"), fn)
 }

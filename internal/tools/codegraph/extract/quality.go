@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/edotau/claude-code/internal/core/graph"
+	"github.com/edotau/claude-code/internal/core/status"
 )
 
 func AnalyzeGoQuality(rel string, fset *token.FileSet, f *ast.File, lines int, isTest bool) []graph.QualityFinding {
@@ -43,7 +44,7 @@ func AnalyzeGoQuality(rel string, fset *token.FileSet, f *ast.File, lines int, i
 }
 
 func qualityFinding(rel string, start, end int, rule string, value, cap int) graph.QualityFinding {
-	return graph.QualityFinding{File: rel, Line: start, EndLine: end, Rule: rule, Severity: "MEDIUM",
+	return graph.QualityFinding{File: rel, Line: start, EndLine: end, Rule: rule, Severity: status.SeverityMedium,
 		Message: fmt.Sprintf("%s: %d exceeds %d", rule, value, cap)}
 }
 
@@ -89,7 +90,7 @@ func commentFindings(rel string, fset *token.FileSet, f *ast.File) []graph.Quali
 			}
 			line := sourceLine(fset, comment.Pos())
 			finding := qualityFinding(rel, line, line, "comment_length", utf8.RuneCountInString(text), 120)
-			finding.Severity = "LOW"
+			finding.Severity = status.SeverityLow
 			findings = append(findings, finding)
 		}
 	}

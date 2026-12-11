@@ -73,3 +73,26 @@ func TestPoolTopologyValidation(t *testing.T) {
 		t.Fatal("PoolRole.Valid failed")
 	}
 }
+
+func TestOverlayMergeAndIsZero(t *testing.T) {
+	if !(Overlay{}).IsZero() || (Overlay{Direct: true}).IsZero() || (Overlay{Env: map[string]string{"A": "1"}}).IsZero() {
+		t.Fatal("IsZero mismatch")
+	}
+	base := Overlay{
+		Agent: AgentClaude, Provider: ProviderDatabricks, Profile: "dev",
+		Account: "acct-a", Auth: AuthModeOAuth, Model: "sonnet", Env: map[string]string{"A": "1"},
+	}
+	kept := base.Merge(Overlay{Model: "opus", Env: map[string]string{"B": "2"}})
+	if kept.Account != "acct-a" || kept.Auth != AuthModeOAuth || kept.Profile != "dev" || kept.Model != "opus" || kept.Env["A"] != "1" || kept.Env["B"] != "2" {
+		t.Fatalf("Merge preserving identity = %+v", kept)
+	}
+	switched := base.Merge(Overlay{Provider: ProviderAnthropic, Account: "personal"})
+	if switched.Provider != ProviderAnthropic || switched.Profile != "" || switched.Account != "personal" || switched.Auth != "" {
+		t.Fatalf("Merge switching provider leaked stale identity: %+v", switched)
+	}
+	// Mutating merged env must not alias base.Env.
+	kept.Env["A"] = "mutated"
+	if base.Env["A"] != "1" {
+		t.Fatalf("Merge aliased base.Env: %+v", base.Env)
+	}
+}

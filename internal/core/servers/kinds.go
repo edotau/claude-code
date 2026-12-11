@@ -51,76 +51,6 @@ func (k LinkKind) IsValid() bool {
 	return k == LinkLoopback || k == LinkUnix || k == LinkStdio || k == LinkSSH
 }
 
-// Proto is the protocol spoken on a link.
-type Proto string
-
-// Protocols.
-const (
-	ProtoHTTP     Proto = "http"     // request and response JSON
-	ProtoHTTPSSE  Proto = "http+sse" // the same plus an event stream
-	ProtoNDJSON   Proto = "ndjson"   // one request line, then event lines
-	ProtoMCP      Proto = "mcp"      // JSON-RPC 2.0 as MCP
-	ProtoSOCKS5   Proto = "socks5"
-	ProtoOpencode Proto = "opencode" // opencode's REST plus its event stream
-)
-
-// IsValid reports one of the six values.
-func (p Proto) IsValid() bool {
-	switch p {
-	case ProtoHTTP, ProtoHTTPSSE, ProtoNDJSON, ProtoMCP, ProtoSOCKS5, ProtoOpencode:
-		return true
-	}
-	return false
-}
-
-// AuthMethod is one way a listener admits a caller; admission is credential checking, not a restriction.
-type AuthMethod string
-
-// Auth methods.
-const (
-	AuthLoopbackHost  AuthMethod = "loopback_host"  // the Host header names loopback
-	AuthRouterSecret  AuthMethod = "router_secret"  // the machine-wide secret
-	AuthSessionToken  AuthMethod = "session_token"  // a per-run cct_ token
-	AuthClientToken   AuthMethod = "client_token"   // an editor's cck_ token
-	AuthPeerUID       AuthMethod = "peer_uid"       // the unix peer has this uid
-	AuthFileMode      AuthMethod = "file_mode"      // a 0600 socket in a 0700 directory
-	AuthBasicPassword AuthMethod = "basic_password" // a per-server random password
-	AuthParent        AuthMethod = "parent"         // whoever spawned the child
-	AuthSSHD          AuthMethod = "sshd"           // the far sshd, or Tailscale SSH, authenticated the user
-	AuthNone          AuthMethod = "none"
-)
-
-// IsValid reports one of the ten values.
-func (m AuthMethod) IsValid() bool {
-	switch m {
-	case AuthLoopbackHost, AuthRouterSecret, AuthSessionToken, AuthClientToken, AuthPeerUID, AuthFileMode,
-		AuthBasicPassword, AuthParent, AuthSSHD, AuthNone:
-		return true
-	}
-	return false
-}
-
-// Lifetime says how long a listener lives and who ends it.
-type Lifetime string
-
-// Lifetimes.
-const (
-	LifeDaemon   Lifetime = "daemon"    // outlives its starter; restarted on demand
-	LifeProcess  Lifetime = "process"   // lives and dies with one process that also does other work
-	LifeLeased   Lifetime = "leased"    // kept warm and handed out per use
-	LifeOneshot  Lifetime = "oneshot"   // serves one exchange and closes
-	LifeOnDemand Lifetime = "on_demand" // started by the OS when a client connects
-)
-
-// IsValid reports one of the five values.
-func (l Lifetime) IsValid() bool {
-	switch l {
-	case LifeDaemon, LifeProcess, LifeLeased, LifeOneshot, LifeOnDemand:
-		return true
-	}
-	return false
-}
-
 // ServerStatus is where a listener stands.
 type ServerStatus string
 
@@ -164,18 +94,6 @@ const (
 
 // IsValid reports one of the two values.
 func (p LeasePath) IsValid() bool { return p == PathLeased || p == PathCold }
-
-// TargetKind says where a command or dispatch runs.
-type TargetKind string
-
-// Target kinds.
-const (
-	TargetLocal TargetKind = "local"
-	TargetSSH   TargetKind = "ssh" // on a tailnet machine, over ssh
-)
-
-// IsValid reports one of the two values.
-func (k TargetKind) IsValid() bool { return k == TargetLocal || k == TargetSSH }
 
 // EgressPath says how an outbound request leaves this machine.
 type EgressPath string

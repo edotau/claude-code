@@ -9,7 +9,6 @@ import (
 	"slices"
 
 	"github.com/edotau/claude-code/internal/core/capability"
-	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
 // MCPSource is one config file that may declare servers; Name labels its rows, so findings carry no path.
@@ -93,15 +92,15 @@ func mcpEntries(source string, servers map[string]json.RawMessage) []Finding {
 
 // mcpTransport whitelists transport vocabulary so a malformed field cannot disclose a URL or command.
 func mcpTransport(kind, command, url string) string {
-	switch kind {
-	case vendorcfg.TransportHTTP, vendorcfg.TransportSSE, vendorcfg.TransportStdio:
+	switch capability.Transport(kind) {
+	case capability.TransportHTTP, capability.TransportSSE, capability.TransportStdio:
 		return kind
 	case "":
 		if command != "" {
-			return vendorcfg.TransportStdio
+			return string(capability.TransportStdio)
 		}
 		if url != "" {
-			return vendorcfg.TransportHTTP
+			return string(capability.TransportHTTP)
 		}
 	}
 	return "unknown"

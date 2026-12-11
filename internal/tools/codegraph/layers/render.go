@@ -265,7 +265,7 @@ func writeQuality(sb *strings.Builder, findings []graph.QualityFinding) {
 	}
 	counts := map[string]int{}
 	for _, f := range findings {
-		counts[f.Severity+" "+f.Rule]++
+		counts[string(f.Severity)+" "+f.Rule]++
 	}
 	keys := make([]string, 0, len(counts))
 	for k := range counts {

@@ -237,7 +237,7 @@ func runSemanticSignal(ctx context.Context, store *bank.Store, query string, lim
 	if err != nil {
 		return nil, "semantic recall skipped: " + err.Error()
 	}
-	var docs []memo.Document
+	var docs []dbsqlx.Document
 	seen := map[string]bool{}
 	for _, sec := range idx.Sections {
 		for _, row := range sec.Rows {
@@ -245,15 +245,15 @@ func runSemanticSignal(ctx context.Context, store *bank.Store, query string, lim
 				continue
 			}
 			seen[row.Path] = true
-			docs = append(docs, memo.Document{
+			docs = append(docs, dbsqlx.Document{
 				ID:      row.Path,
 				Title:   row.Name,
 				Content: row.Name + " — " + row.Description,
 			})
 		}
 	}
-	cfg := memo.BackendConfig{
-		Provider:   memo.ProviderKind(strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER"))),
+	cfg := dbsqlx.BackendConfig{
+		Provider:   dbsqlx.ProviderKind(strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_PROVIDER"))),
 		Connection: strings.TrimSpace(os.Getenv("CLAUDE_MEMORY_CONNECTION")),
 		Embedding:  embedCfg,
 	}

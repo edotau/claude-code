@@ -319,9 +319,9 @@ func sameEndpoint(a, b Config) bool {
 func inferTransport(command, url string) string {
 	switch {
 	case command != "":
-		return TransportStdio
+		return transportStdio
 	case url != "":
-		return TransportHTTP
+		return transportHTTP
 	}
 	return ""
 }

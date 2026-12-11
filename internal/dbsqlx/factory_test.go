@@ -13,8 +13,8 @@ import (
 func TestFactorySQLiteMemoryAndPgVectorValidation(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
-	sq, err := dbsqlx.Open(ctx, memo.BackendConfig{
-		Provider:   memo.ProviderSQLite,
+	sq, err := dbsqlx.Open(ctx, dbsqlx.BackendConfig{
+		Provider:   dbsqlx.ProviderSQLite,
 		MemoryDir:  filepath.Join(root, "memory"),
 		Connection: filepath.Join(root, "state", "memory.db"),
 	})
@@ -29,7 +29,7 @@ func TestFactorySQLiteMemoryAndPgVectorValidation(t *testing.T) {
 	if err != nil || len(res.Hits) != 1 {
 		t.Fatalf("sqlite Recall = (%+v, %v)", res, err)
 	}
-	if _, err := dbsqlx.Open(ctx, memo.BackendConfig{Provider: "unknown"}); err == nil {
+	if _, err := dbsqlx.Open(ctx, dbsqlx.BackendConfig{Provider: "unknown"}); err == nil {
 		t.Fatal("Open(unknown) succeeded, want error")
 	}
 	if _, err := dbsqlx.ParsePoolConfig(""); err == nil {
@@ -47,12 +47,12 @@ func TestFactorySQLiteMemoryAndPgVectorValidation(t *testing.T) {
 func TestOpenWithSetupOverrideAndHook(t *testing.T) {
 	ctx := t.Context()
 	overridden := false
-	be, err := dbsqlx.Open(ctx, memo.BackendConfig{
-		Provider:   memo.ProviderSQLite,
+	be, err := dbsqlx.Open(ctx, dbsqlx.BackendConfig{
+		Provider:   dbsqlx.ProviderSQLite,
 		Connection: ":memory:",
 		Setup: dbsqlx.SetupHook{
 			Override: true,
-			Fn: func(ctx context.Context, _ memo.BackendConfig, b memo.Backend) error {
+			Fn: func(ctx context.Context, _ dbsqlx.BackendConfig, b dbsqlx.Backend) error {
 				overridden = true
 				sq := b.(*dbsqlx.SQLiteBackend)
 				_, err := sq.DB().ExecContext(ctx, `CREATE TABLE custom_only (id INTEGER PRIMARY KEY)`)

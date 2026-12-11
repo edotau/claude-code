@@ -65,7 +65,7 @@ func copilotServerDecode(name string, m map[string]any) MCPServer {
 	}
 	switch s.Transport {
 	case "local":
-		s.Transport = TransportStdio
+		s.Transport = transportStdio
 	case "":
 		s.Transport = inferTransport(s.Command, s.URL)
 	}
@@ -74,7 +74,7 @@ func copilotServerDecode(name string, m map[string]any) MCPServer {
 
 func copilotServerEncode(prev map[string]any, s MCPServer) (map[string]any, []loss.Loss) {
 	kind := s.Transport
-	if kind == TransportStdio {
+	if kind == transportStdio {
 		kind = "local"
 	}
 	m := merged(prev, map[string]any{

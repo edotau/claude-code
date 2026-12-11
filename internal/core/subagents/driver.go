@@ -76,6 +76,11 @@ type Driver interface {
 	Version(ctx context.Context) (string, error)
 }
 
+// StepExecutor executes one resolved LaunchSpec and returns its Completion; implementations honor cancellation.
+type StepExecutor interface {
+	RunStep(ctx context.Context, spec LaunchSpec) (Completion, error)
+}
+
 // StreamStepExecutor is optionally implemented by a step executor that streams normalized driver events.
 // Implementations invoke onMsg sequentially while RunStepStream executes and never after it returns;
 // callers must keep onMsg non-blocking so slow sinks cannot stall the underlying driver loop.

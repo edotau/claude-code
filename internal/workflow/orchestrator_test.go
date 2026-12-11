@@ -6,11 +6,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
@@ -102,130 +100,5 @@ func TestSubWorkflowNestingDepthStatsAndEvents(t *testing.T) {
 		t.Fatal("expected max depth error")
 	} else if _, ok := errors.AsType[*workflow.SubWorkflowError](err); !ok {
 		t.Fatalf("err = %T, want *SubWorkflowError", err)
-	}
-}
-
-func TestGoroutinesOrchestratorBackfillsSlotsWithoutWaveBarrier(t *testing.T) {
-	slowStarted, releaseSlow := make(chan struct{}), make(chan struct{})
-	var cFinishedBeforeSlow, slowDone atomic.Bool
-	seqLaneC := workflow.NewSequentialOrchestrator("lane-c",
-		workflow.StepFunc("c1", func(_ context.Context, s string) (string, error) { return s + "c1", nil }),
-		workflow.StepFunc("c2", func(_ context.Context, s string) (string, error) {
-			cFinishedBeforeSlow.Store(!slowDone.Load())
-			return s + "->c2", nil
-		}),
-	)
-	sched := workflow.NewGoroutinesOrchestrator("mixed-slots", workflow.GoroutinesConfig[string]{
-		MaxSlots: 2,
-		Merge: func(_ context.Context, cur string, f workflow.GoroutineTaskOutcome[string]) (string, error) {
-			return cur + "|" + f.Key, nil
-		},
-	},
-		workflow.GoroutineTask[string]{
-			Key:      "fast-a",
-			Workflow: workflow.FuncWorkflow("fast-a", func(_ context.Context, s string) (string, error) { <-slowStarted; return s, nil }),
-		},
-		workflow.GoroutineTask[string]{
-			Key: "slow-b",
-			Workflow: workflow.FuncWorkflow("slow-b", func(_ context.Context, s string) (string, error) {
-				close(slowStarted)
-				<-releaseSlow
-				slowDone.Store(true)
-				return s, nil
-			}),
-		},
-		workflow.GoroutineTask[string]{
-			Key: "seq-c", After: []string{"fast-a"}, Workflow: seqLaneC,
-			Route: func(_ context.Context, _ string, _ string) (workflow.RouteDecision[string], error) {
-				close(releaseSlow)
-				return workflow.RouteDecision[string]{}, nil
-			},
-		},
-	)
-	_, rep, err := sched.DispatchReport(t.Context(), "init")
-	if err != nil || rep.Status != status.WorkPassed || rep.TasksPassed != 3 || rep.SlotPeak != 2 || !cFinishedBeforeSlow.Load() {
-		t.Fatalf("DispatchReport = (%+v, %v), beforeSlow=%v", rep, err, cFinishedBeforeSlow.Load())
-	}
-}
-
-func TestGoroutinesOrchestratorOwnsRouteSpawnAndCriticalPath(t *testing.T) {
-	verifyOwnsAndDynamicRoute(t)
-	verifyCriticalPathOrder(t)
-}
-
-func ownsGuardWorkflow(key string, active *atomic.Int32, overlap *atomic.Bool, record func(string)) workflow.Workflow[string] {
-	return workflow.FuncWorkflow(key, func(_ context.Context, s string) (string, error) {
-		if active.Add(1) > 1 {
-			overlap.Store(true)
-		}
-		time.Sleep(5 * time.Millisecond)
-		active.Add(-1)
-		record(key)
-		return s, nil
-	})
-}
-
-func verifyOwnsAndDynamicRoute(t *testing.T) {
-	t.Helper()
-	var ownsActive atomic.Int32
-	var ownsOverlap atomic.Bool
-	var ran []string
-	var mu sync.Mutex
-	record := func(k string) { mu.Lock(); ran = append(ran, k); mu.Unlock() }
-	sched := workflow.NewGoroutinesOrchestrator("route-owns", workflow.GoroutinesConfig[string]{
-		MaxSlots: 3,
-		Merge: func(_ context.Context, cur string, f workflow.GoroutineTaskOutcome[string]) (string, error) {
-			return cur + "," + f.Key, nil
-		},
-	},
-		workflow.GoroutineTask[string]{
-			Key: "router", Inline: true, RouteTargets: []string{"branch-a", "branch-b"},
-			Workflow: workflow.FuncWorkflow("router", func(_ context.Context, s string) (string, error) { record("router"); return s, nil }),
-			Route: func(_ context.Context, _ string, _ string) (workflow.RouteDecision[string], error) {
-				return workflow.RouteDecision[string]{
-					Next:  []string{"branch-a"},
-					Spawn: []workflow.GoroutineTask[string]{{Key: "spawned", Owns: []string{"internal/a/**"}, Workflow: ownsGuardWorkflow("spawned", &ownsActive, &ownsOverlap, record)}},
-				}, nil
-			},
-		},
-		workflow.GoroutineTask[string]{Key: "branch-a", After: []string{"router"}, Owns: []string{"internal/a/file.go"}, Workflow: ownsGuardWorkflow("branch-a", &ownsActive, &ownsOverlap, record)},
-		workflow.GoroutineTask[string]{Key: "branch-b", After: []string{"router"}, Workflow: workflow.FuncWorkflow("branch-b", func(_ context.Context, s string) (string, error) { record("branch-b"); return s, nil })},
-		workflow.GoroutineTask[string]{
-			Key: "join", After: []string{"branch-a", "branch-b"}, Wait: workflow.WaitSpec[string]{Mode: workflow.WaitAll, AllowSkipped: true},
-			Workflow: workflow.FuncWorkflow("join", func(_ context.Context, s string) (string, error) { record("join"); return s, nil }),
-		},
-	)
-	_, rep, err := sched.DispatchReport(t.Context(), "go")
-	if err != nil || rep.TasksPassed != 4 || rep.TasksSkipped != 1 || ownsOverlap.Load() ||
-		slices.Contains(ran, "branch-b") || !slices.Contains(ran, "spawned") || !slices.Contains(ran, "join") {
-		t.Fatalf("route/owns report = (%+v, %v), overlap=%v ran=%v", rep, err, ownsOverlap.Load(), ran)
-	}
-}
-
-func verifyCriticalPathOrder(t *testing.T) {
-	t.Helper()
-	var order []string
-	add := func(k string) workflow.Workflow[string] {
-		return workflow.FuncWorkflow(k, func(_ context.Context, s string) (string, error) {
-			order = append(order, k)
-			return s, nil
-		})
-	}
-	sched := workflow.NewGoroutinesOrchestrator("crit", workflow.GoroutinesConfig[string]{MaxSlots: 1},
-		workflow.GoroutineTask[string]{Key: "leaf-early", Workflow: add("leaf-early")},
-		workflow.GoroutineTask[string]{Key: "chain-root", Workflow: add("chain-root")},
-		workflow.GoroutineTask[string]{Key: "chain-mid", After: []string{"chain-root"}, Workflow: add("chain-mid")},
-		workflow.GoroutineTask[string]{Key: "chain-end", After: []string{"chain-mid"}, Workflow: add("chain-end")},
-	)
-	if _, err := sched.Dispatch(t.Context(), ""); err != nil {
-		t.Fatalf("crit Dispatch error: %v", err)
-	}
-	if len(order) != 4 || order[0] != "chain-root" {
-		t.Fatalf("critical path order = %v, want chain-root first", order)
-	}
-	router := workflow.NewRouteOrchestrator("pick", func(_ context.Context, s string) (string, error) { return s, nil },
-		map[string]workflow.Workflow[string]{"fast": add("fast")}).WithFallback(add("fallback"))
-	if _, err := router.Dispatch(t.Context(), "unknown"); err != nil {
-		t.Fatalf("RouteOrchestrator fallback error: %v", err)
 	}
 }

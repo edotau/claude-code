@@ -226,20 +226,10 @@ func (f stubInvoker) CallTool(ctx context.Context, name string, args map[string]
 func verifyHandlersToolsAndSubWorkflowDepth(t *testing.T) {
 	t.Helper()
 	reg := workflow.NewRegistry()
-	chain := workflow.ChainHandlers(
-		func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) {
-			return in + "-a", nil
-		},
-		workflow.ParallelHandlers(
-			func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) {
-				return in + "-1", nil
-			},
-			func(_ context.Context, in string, _ *capability.HandlerCapabilities) (string, error) {
-				return in + "-2", nil
-			},
-		),
-	)
-	workflow.RegisterHandler(reg, "combo", "chained+parallel", chain)
+	workflow.RegisterHandler(reg, "combo", "typed handler",
+		func(_ context.Context, in string, _ *workflow.HandlerCapabilities) (string, error) {
+			return in + "-a-1", nil
+		})
 	var fatalCalls int
 	inv := stubInvoker(func(_ context.Context, name string, _ map[string]any) (map[string]any, error) {
 		if name == "bad.tool" {
@@ -400,7 +390,7 @@ func verifyStreamRollupAndStageTimeout(t *testing.T) {
 
 func verifyFailFastForksAndWaitDrain(t *testing.T) {
 	t.Helper()
-	var nilCaps *capability.HandlerCapabilities
+	var nilCaps *workflow.HandlerCapabilities
 	if ws, ok := nilCaps.WorkingMemory(); ok || ws != nil {
 		t.Fatalf("nil HandlerCapabilities.WorkingMemory() = (%v, %v)", ws, ok)
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/core/status"
 )
 
@@ -24,44 +23,6 @@ type SchemaProvider interface {
 type ToolInvoker interface {
 	CallTool(ctx context.Context, name string, args map[string]any) (map[string]any, error)
 }
-
-// CallFunc is the low-level invocation function wrapped by toolset middleware.
-type CallFunc func(ctx context.Context, name string, args map[string]any) (map[string]any, error)
-
-// Middleware wraps a CallFunc to add timeouts, retries, caching, or observability.
-type Middleware func(next CallFunc) CallFunc
-
-// PromptCaller invokes a configured model/agent with a system prompt and user input.
-type PromptCaller interface {
-	Prompt(ctx context.Context, systemPrompt, input string) (string, error)
-}
-
-// StreamingPromptCaller extends PromptCaller with incremental text delta callbacks.
-type StreamingPromptCaller interface {
-	PromptCaller
-	PromptStream(ctx context.Context, systemPrompt, input string, onDelta func(string)) (string, error)
-}
-
-// HandlerCapabilities bundles the LLM, tools, and memory handles injected into custom handlers.
-// Memory is the single source of truth; call WorkingMemory() to access session-scoped writes when supported.
-type HandlerCapabilities struct {
-	LLM       PromptCaller
-	Tools     ToolInvoker
-	Memory    memo.Store
-	SessionID string
-}
-
-// WorkingMemory returns the injected Memory store as a memo.WorkingStore when supported; nil-safe on c.
-func (c *HandlerCapabilities) WorkingMemory() (memo.WorkingStore, bool) {
-	if c == nil || c.Memory == nil {
-		return nil, false
-	}
-	ws, ok := c.Memory.(memo.WorkingStore)
-	return ws, ok
-}
-
-// HandlerFunc is a composable custom handler receiving input and structured runtime capabilities.
-type HandlerFunc func(ctx context.Context, input string, caps *HandlerCapabilities) (string, error)
 
 // ErrorCode classifies a structured tool failure for programmatic handling and retry decisions.
 type ErrorCode string

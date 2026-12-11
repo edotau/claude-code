@@ -1,6 +1,10 @@
 package graph
 
-import "time"
+import (
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/status"
+)
 
 // Node is one module, package, file or symbol; the kind decides which fields are set.
 type Node struct {
@@ -177,12 +181,12 @@ type Chunk struct {
 
 // QualityFinding is one static quality rule hit.
 type QualityFinding struct {
-	File     string `json:"file"`
-	Line     int    `json:"line"`
-	EndLine  int    `json:"end_line,omitempty"`
-	Rule     string `json:"rule"`
-	Severity string `json:"severity"`
-	Message  string `json:"message"`
+	File     string          `json:"file"`
+	Line     int             `json:"line"`
+	EndLine  int             `json:"end_line,omitempty"`
+	Rule     string          `json:"rule"`
+	Severity status.Severity `json:"severity"`
+	Message  string          `json:"message"`
 }
 
 // SliceCaller is one incoming call site reaching a sliced symbol, with its enclosing caller span.

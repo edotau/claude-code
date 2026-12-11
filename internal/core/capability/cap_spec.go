@@ -1,8 +1,12 @@
 package capability
 
 import (
+	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
 )
@@ -63,4 +67,69 @@ func (c Capability) SecretRefs() map[string]string {
 		}
 	}
 	return refs
+}
+
+// DefaultMCPTimeout bounds MCP session initialization and tool discovery when MCPServer.Timeout is unset.
+const DefaultMCPTimeout = 10 * time.Second
+
+// MCPServer describes how to connect to an MCP server over stdio, streamable HTTP, or SSE.
+type MCPServer struct {
+	Name      string            `json:"name"`
+	Transport string            `json:"transport,omitempty"`
+	Command   string            `json:"command,omitempty"`
+	Args      []string          `json:"args,omitempty"`
+	URL       string            `json:"url,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	Timeout   time.Duration     `json:"timeout,omitempty"`
+}
+
+// MCPServerFrom builds an MCPServer from c without aliasing slices or maps.
+func (c Capability) MCPServer() MCPServer {
+	return MCPServer{
+		Name:      c.ID,
+		Transport: string(c.Transport),
+		Command:   c.Command,
+		Args:      slices.Clone(c.Args),
+		URL:       c.URL,
+		Env:       maps.Clone(c.Env),
+	}
+}
+
+// ResolvedTransport normalizes the configured transport, defaulting to stdio or http based on URL presence.
+func (cfg MCPServer) ResolvedTransport() Transport {
+	raw := strings.ToLower(strings.TrimSpace(cfg.Transport))
+	if raw == "" {
+		if strings.TrimSpace(cfg.URL) != "" && strings.TrimSpace(cfg.Command) == "" {
+			return TransportHTTP
+		}
+		return TransportStdio
+	}
+	return Transport(raw)
+}
+
+// EffectiveTimeout returns the configured timeout or DefaultMCPTimeout when non-positive.
+func (cfg MCPServer) EffectiveTimeout() time.Duration {
+	if cfg.Timeout > 0 {
+		return cfg.Timeout
+	}
+	return DefaultMCPTimeout
+}
+
+// Validate checks that the server transport and target endpoint or command are well-formed.
+func (cfg MCPServer) Validate() error {
+	transport := cfg.ResolvedTransport()
+	if !transport.Valid() {
+		return fmt.Errorf("unsupported mcp transport %q", cfg.Transport)
+	}
+	switch transport {
+	case TransportStdio:
+		if strings.TrimSpace(cfg.Command) == "" {
+			return errors.New("stdio mcp server requires a command")
+		}
+	case TransportHTTP, TransportSSE:
+		if strings.TrimSpace(cfg.URL) == "" {
+			return fmt.Errorf("%s mcp server requires a url", transport)
+		}
+	}
+	return nil
 }

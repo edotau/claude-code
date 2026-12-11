@@ -13,6 +13,12 @@ import (
 	"github.com/edotau/claude-code/internal/core/capability"
 )
 
+// CallFunc is the low-level invocation function wrapped by toolset middleware.
+type CallFunc func(ctx context.Context, name string, args map[string]any) (map[string]any, error)
+
+// Middleware wraps a CallFunc to add timeouts, retries, caching, or observability.
+type Middleware func(next CallFunc) CallFunc
+
 // RegistryOption configures a Registry at construction time.
 type RegistryOption func(*Registry)
 
@@ -22,7 +28,7 @@ func WithTimeout(d time.Duration) RegistryOption {
 }
 
 // WithMiddleware appends call middlewares executed outside-in around every tool invocation.
-func WithMiddleware(mw ...capability.Middleware) RegistryOption {
+func WithMiddleware(mw ...Middleware) RegistryOption {
 	return func(r *Registry) { r.middleware = append(r.middleware, mw...) }
 }
 
@@ -65,7 +71,7 @@ type Registry struct {
 	timeout    time.Duration
 	sem        chan struct{}
 	cache      *toolCache
-	middleware []capability.Middleware
+	middleware []Middleware
 }
 
 type lazyToolEntry struct {
@@ -320,12 +326,12 @@ func notFoundError(name string) error {
 }
 
 // WithConcurrencyLimit returns middleware capping concurrent calls across wrapped invocations.
-func WithConcurrencyLimit(n int) capability.Middleware {
+func WithConcurrencyLimit(n int) Middleware {
 	if n <= 0 {
-		return func(next capability.CallFunc) capability.CallFunc { return next }
+		return func(next CallFunc) CallFunc { return next }
 	}
 	sem := make(chan struct{}, n)
-	return func(next capability.CallFunc) capability.CallFunc {
+	return func(next CallFunc) CallFunc {
 		return func(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 			select {
 			case sem <- struct{}{}:
@@ -439,11 +445,11 @@ func cloneValue(v any) any {
 }
 
 // WithRetry retries calls that return a retryable ToolError using exponential backoff while respecting ctx.
-func WithRetry(maxAttempts int, baseDelay time.Duration) capability.Middleware {
+func WithRetry(maxAttempts int, baseDelay time.Duration) Middleware {
 	if maxAttempts < 1 {
 		maxAttempts = 1
 	}
-	return func(next capability.CallFunc) capability.CallFunc {
+	return func(next CallFunc) CallFunc {
 		return func(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
 			var lastErr error
 			for attempt := 0; attempt < maxAttempts; attempt++ {

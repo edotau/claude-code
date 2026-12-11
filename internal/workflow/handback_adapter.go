@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -15,62 +14,21 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/tools/skilldoc"
 )
 
 // DecodeHandback reads the final JSON object, not the human UNFIXED footer or a nested object within the payload.
 func DecodeHandback(answer string) (map[string]any, error) {
-	text := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(answer), "```"))
-	scan := objectScan{start: -1}
-	for i := range len(text) {
-		if !scan.advance(text[i], i) {
-			continue
-		}
-		var output map[string]any
-		if err := json.Unmarshal([]byte(text[scan.start:i+1]), &output); err != nil {
-			continue
-		}
-		if strings.TrimSpace(text[i+1:]) == "" {
-			return output, nil
-		}
+	raw, err := textx.DecodeJSONObject(answer)
+	if err != nil {
+		return nil, err
 	}
-	return nil, errors.New("no trailing JSON hand-back object")
-}
-
-type objectScan struct {
-	start, depth    int
-	quoted, escaped bool
-}
-
-func (s *objectScan) advance(c byte, at int) bool {
-	if s.quoted {
-		if s.escaped {
-			s.escaped = false
-			return false
-		}
-		switch c {
-		case '\\':
-			s.escaped = true
-		case '"':
-			s.quoted = false
-		}
-		return false
+	var output map[string]any
+	if err := json.Unmarshal(raw, &output); err != nil {
+		return nil, err
 	}
-	switch c {
-	case '"':
-		s.quoted = s.depth > 0
-	case '{':
-		if s.depth == 0 {
-			s.start = at
-		}
-		s.depth++
-	case '}':
-		if s.depth > 0 {
-			s.depth--
-			return s.depth == 0
-		}
-	}
-	return false
+	return output, nil
 }
 
 func (r *execution) agent(ctx context.Context, st skilldoc.Stage, item *Slice) StageReport {

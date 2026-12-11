@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/dispatch/gitx"
@@ -26,31 +24,6 @@ type RunState struct {
 	Current   subagents.ReviewRound
 	Judgments []Judgment
 	Stopped   bool
-}
-
-// ReviewerRoleConfig maps a review model/agent family onto a workflow.RoleConfig with roster and runner options.
-func ReviewerRoleConfig(
-	roster subagents.Roster, pool *route.PoolTopology, family string, overlay route.Overlay,
-) workflow.RoleConfig {
-	agentType := familyToAgentType(family)
-	cfg := workflow.ResolveRoleConfig(roster, pool, agentType, "", route.Overlay{}, overlay)
-	cfg.ReadOnly = true
-	return cfg
-}
-
-func familyToAgentType(family string) string {
-	switch strings.ToLower(strings.TrimSpace(family)) {
-	case "gpt", "openai", "codex":
-		return workflow.AgentTypeCodex
-	case "gemini", "google":
-		return workflow.AgentTypeGemini
-	case "copilot", "github":
-		return workflow.AgentTypeCopilot
-	case "opencode":
-		return workflow.AgentTypeOpencode
-	default:
-		return workflow.AgentTypeClaude
-	}
 }
 
 // NewWorkflow composes review as a reusable workflow.SubWorkflow: an in-process SequentialOrchestrator for

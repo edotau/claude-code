@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/edotau/claude-code/internal/core/memo"
 	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/proc"
@@ -21,9 +20,9 @@ var embedModelHints = []string{"qwen", "jev", "embed", "nomic", "bge", "mxbai"}
 
 // ProbeLocalEmbedder resolves an explicit CLAUDE_EMBED_* config or probes local Magnitude, Ollama, and llama.cpp
 // loopback endpoints for a running embedding model (preferring qwen/jev/embed ids) with lazy dimension inference.
-func ProbeLocalEmbedder(ctx context.Context) (memo.Embedder, memo.EmbeddingConfig, bool) {
+func ProbeLocalEmbedder(ctx context.Context) (Embedder, EmbeddingConfig, bool) {
 	if prov := strings.TrimSpace(os.Getenv("CLAUDE_EMBED_PROVIDER")); prov != "" {
-		cfg := memo.EmbeddingConfig{
+		cfg := EmbeddingConfig{
 			Provider: prov,
 			BaseURL:  strings.TrimSpace(os.Getenv("CLAUDE_EMBED_BASE_URL")),
 			Model:    strings.TrimSpace(os.Getenv("CLAUDE_EMBED_MODEL")),
@@ -33,12 +32,12 @@ func ProbeLocalEmbedder(ctx context.Context) (memo.Embedder, memo.EmbeddingConfi
 		return emb, cfg, err == nil
 	}
 	if _, active := proc.ActiveTrainingHold(proc.TrainingHoldPath(paths.StateDir())); active {
-		return nil, memo.EmbeddingConfig{}, false
+		return nil, EmbeddingConfig{}, false
 	}
 	client := httpx.NewClient(httpx.Options{Timeout: localProbeTimeout})
 	for _, base := range openAIProbeBases() {
 		if model, ok := probeOpenAIModels(ctx, client, base); ok {
-			cfg := memo.EmbeddingConfig{Provider: "openai-compatible", BaseURL: base, Model: model}
+			cfg := EmbeddingConfig{Provider: "openai-compatible", BaseURL: base, Model: model}
 			emb, err := NewEmbedder(cfg, 0)
 			if err == nil {
 				return emb, cfg, true
@@ -47,14 +46,14 @@ func ProbeLocalEmbedder(ctx context.Context) (memo.Embedder, memo.EmbeddingConfi
 	}
 	for _, base := range ollamaProbeBases() {
 		if model, ok := probeOllamaTags(ctx, client, base); ok {
-			cfg := memo.EmbeddingConfig{Provider: "ollama", BaseURL: base, Model: model}
+			cfg := EmbeddingConfig{Provider: "ollama", BaseURL: base, Model: model}
 			emb, err := NewEmbedder(cfg, 0)
 			if err == nil {
 				return emb, cfg, true
 			}
 		}
 	}
-	return nil, memo.EmbeddingConfig{}, false
+	return nil, EmbeddingConfig{}, false
 }
 
 func openAIProbeBases() []string {
@@ -155,12 +154,12 @@ func pickEmbedModel(ids []string) (string, bool) {
 
 // SemanticRank ingests docs into a dbsqlx backend configured by cfg (defaulting to in-memory chromem) and returns
 // ordered doc IDs ranked by semantic similarity for RRF fusion in bank.Store.Recall.
-func SemanticRank(ctx context.Context, cfg memo.BackendConfig, docs []memo.Document, query string, limit int) ([]string, error) {
+func SemanticRank(ctx context.Context, cfg BackendConfig, docs []Document, query string, limit int) ([]string, error) {
 	if strings.TrimSpace(query) == "" || len(docs) == 0 {
 		return nil, nil
 	}
 	if cfg.Provider == "" {
-		cfg.Provider = memo.ProviderChromem
+		cfg.Provider = ProviderChromem
 		cfg.Connection = "memory"
 	}
 	if limit <= 0 {
@@ -174,7 +173,7 @@ func SemanticRank(ctx context.Context, cfg memo.BackendConfig, docs []memo.Docum
 	if err := be.IngestDocuments(ctx, docs); err != nil {
 		return nil, err
 	}
-	hits, err := be.SearchKnowledge(ctx, query, memo.SearchConfig{Limit: limit})
+	hits, err := be.SearchKnowledge(ctx, query, SearchConfig{Limit: limit})
 	if err != nil {
 		return nil, err
 	}
