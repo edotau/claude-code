@@ -70,7 +70,11 @@ func Triage(findings []subagents.Finding, bar status.Severity, maxFindings int) 
 		}
 		return cmp.Compare(a.Line, b.Line)
 	})
-	deduped := make([]subagents.Finding, 0, len(ordered))
+	capacity := len(ordered)
+	if maxFindings > 0 {
+		capacity = min(capacity, maxFindings)
+	}
+	deduped := make([]subagents.Finding, 0, capacity)
 	for _, f := range ordered {
 		if bar.IsValid() && !f.Severity.AtLeast(bar) {
 			continue
@@ -79,9 +83,9 @@ func Triage(findings []subagents.Finding, bar status.Severity, maxFindings int) 
 			continue
 		}
 		deduped = append(deduped, f)
-	}
-	if maxFindings > 0 && len(deduped) > maxFindings {
-		deduped = deduped[:maxFindings]
+		if len(deduped) == maxFindings {
+			break
+		}
 	}
 	return deduped
 }
@@ -119,6 +123,16 @@ func sharedWords(a, b string) int {
 func SettleInLedger(
 	stateDir, patchID, findingID string, res status.Resolution, cite, reason string,
 ) (subagents.Finding, error) {
+	var settled subagents.Finding
+	err := withLedgerLock(stateDir, patchID, func() error {
+		var updateErr error
+		settled, updateErr = settleLocked(stateDir, patchID, findingID, res, cite, reason)
+		return updateErr
+	})
+	return settled, err
+}
+
+func settleLocked(stateDir, patchID, findingID string, res status.Resolution, cite, reason string) (subagents.Finding, error) {
 	ledger, exists, err := ReadLedger(stateDir, patchID)
 	if err != nil {
 		return subagents.Finding{}, err
@@ -163,22 +177,27 @@ func findOpenFinding(ledger Ledger, findingID string) (subagents.Finding, bool) 
 
 // Stamp writes the advisory refs/lanes-review/<patch-id> receipt for an existing SHIP ledger.
 func Stamp(ctx context.Context, stateDir, repo, patchID string) (string, error) {
-	ledger, exists, err := ReadLedger(stateDir, patchID)
+	err := withLedgerLock(stateDir, patchID, func() error { return stampLocked(ctx, stateDir, repo, patchID) })
 	if err != nil {
-		return "", err
-	}
-	if !exists {
-		return "", fmt.Errorf("review ledger not found for patch %s", patchID)
-	}
-	if len(ledger.Rounds) == 0 || ledger.Rounds[len(ledger.Rounds)-1].Verdict != status.ReviewShip {
-		return "", errors.New("stamp requires a SHIP verdict on the latest round")
-	}
-	payload, err := json.Marshal(ledger.Review)
-	if err != nil {
-		return "", err
-	}
-	if err := writeReceipt(ctx, repo, patchID, payload); err != nil {
 		return "", err
 	}
 	return gitx.ReviewRef(patchID), nil
+}
+
+func stampLocked(ctx context.Context, stateDir, repo, patchID string) error {
+	ledger, exists, err := ReadLedger(stateDir, patchID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("review ledger not found for patch %s", patchID)
+	}
+	if len(ledger.Rounds) == 0 || ledger.Rounds[len(ledger.Rounds)-1].Verdict != status.ReviewShip {
+		return errors.New("stamp requires a SHIP verdict on the latest round")
+	}
+	payload, err := json.Marshal(ledger.Review)
+	if err != nil {
+		return err
+	}
+	return writeReceipt(ctx, repo, patchID, payload)
 }

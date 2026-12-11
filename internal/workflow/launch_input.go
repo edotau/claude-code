@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -79,6 +78,9 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 	spec.Prompt, err = r.renderStage(ctx, st, input)
 	if err != nil {
 		return spec, err
+	}
+	if spec.Tools && len(owns) > 0 {
+		spec.Prompt = AppendOwnedContext(ctx, "", cmp.Or(r.root, spec.Workdir), spec.Prompt, owns)
 	}
 	if r.autoMemoryEnabled(st) {
 		spec.SystemPrompt = r.injectAutoMemory(ctx, st, owns, spec.SystemPrompt)
@@ -336,7 +338,7 @@ func (r *execution) render(st skilldoc.Stage, input Vars) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var out bytes.Buffer
+	var out strings.Builder
 	if err := tmpl.Execute(&out, input); err != nil {
 		return "", err
 	}

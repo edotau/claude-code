@@ -27,10 +27,32 @@ func AliveContext(_ context.Context, pid int, start string) bool {
 	return false
 }
 
-func prepareCommand(cmd *exec.Cmd) {}
+// PIDAlive reports whether pid is alive on non-Unix platforms (best-effort false without OS handle probe).
+func PIDAlive(_ int) bool {
+	return false
+}
 
-// Non-Unix systems have no portable stdlib process-group signal operation.
-func signalProcessGroup(process *os.Process, _ bool) error {
+// PIDDead reports whether pid is known to be gone on non-Unix platforms.
+func PIDDead(_ int) bool {
+	return false
+}
+
+// PrepareGroup is a no-op on non-Unix platforms without POSIX process groups.
+func PrepareGroup(*exec.Cmd) {}
+
+// PrepareDetached is a no-op on non-Unix platforms without POSIX sessions.
+func PrepareDetached(*exec.Cmd) {}
+
+// SignalGroup kills the leader process on non-Unix platforms.
+func SignalGroup(process *os.Process, _ bool) error {
+	return TerminateProcess(process)
+}
+
+// TerminateProcess terminates process on non-Unix platforms where SIGTERM is unsupported.
+func TerminateProcess(process *os.Process) error {
+	if process == nil {
+		return nil
+	}
 	err := process.Kill()
 	if errors.Is(err, os.ErrProcessDone) {
 		return nil

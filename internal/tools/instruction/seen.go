@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
@@ -41,16 +40,7 @@ func SeenPath(stateDir, session string) string {
 	return filepath.Join(stateDir, seenDir, seenName(session))
 }
 
-type cachedSeen struct {
-	modNS int64
-	size  int64
-	file  seenFile
-}
-
-var (
-	seenCacheMu sync.RWMutex
-	seenCache   = map[string]cachedSeen{}
-)
+var seenCache = fsx.NewStampCache[seenFile](128, cloneSeenFile)
 
 func cloneSeenFile(f seenFile) seenFile {
 	return seenFile{
@@ -63,21 +53,6 @@ func cloneSeenFile(f seenFile) seenFile {
 	}
 }
 
-func deleteSeenCache(path string) {
-	seenCacheMu.Lock()
-	delete(seenCache, path)
-	seenCacheMu.Unlock()
-}
-
-func storeSeenCache(path string, modNS, size int64, file seenFile) {
-	seenCacheMu.Lock()
-	if len(seenCache) >= 128 {
-		clear(seenCache)
-	}
-	seenCache[path] = cachedSeen{modNS: modNS, size: size, file: cloneSeenFile(file)}
-	seenCacheMu.Unlock()
-}
-
 // readSeen reads a window's file; a missing or unreadable one reads as empty.
 func readSeen(stateDir, window string) seenFile {
 	path := SeenPath(stateDir, window)
@@ -86,22 +61,19 @@ func readSeen(stateDir, window string) seenFile {
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		deleteSeenCache(path)
+		seenCache.Delete(path)
 		return seenFile{}
 	}
 	modNS, size := info.ModTime().UnixNano(), info.Size()
-	seenCacheMu.RLock()
-	cached, ok := seenCache[path]
-	seenCacheMu.RUnlock()
-	if ok && cached.modNS == modNS && cached.size == size {
-		return cloneSeenFile(cached.file)
+	if cached, ok := seenCache.Get(path, modNS, size); ok {
+		return cached
 	}
 	var file seenFile
 	if raw, err := os.ReadFile(path); err != nil || json.Unmarshal(raw, &file) != nil {
-		deleteSeenCache(path)
+		seenCache.Delete(path)
 		return seenFile{}
 	}
-	storeSeenCache(path, modNS, size, file)
+	seenCache.Put(path, modNS, size, file)
 	return file
 }
 
@@ -113,14 +85,15 @@ func writeSeen(stateDir, window string, file seenFile) error {
 	}
 	path := SeenPath(stateDir, window)
 	// Session-local and rebuilt by offering again, so no fsync: on darwin F_FULLFSYNC costs milliseconds per tool call.
-	if err := fsx.WriteAtomicNoSync(path, append(data, '\n'), 0o600); err != nil {
-		deleteSeenCache(path)
+	info, err := fsx.WriteAtomicNoSyncStat(path, append(data, '\n'), 0o600)
+	if err != nil {
+		seenCache.Delete(path)
 		return err
 	}
-	if info, err := os.Stat(path); err == nil {
-		storeSeenCache(path, info.ModTime().UnixNano(), info.Size(), file)
+	if info != nil {
+		seenCache.Put(path, info.ModTime().UnixNano(), info.Size(), file)
 	} else {
-		deleteSeenCache(path)
+		seenCache.Delete(path)
 	}
 	return nil
 }
@@ -166,35 +139,56 @@ func RecordSeen(stateDir, window string, added []SectionID) error {
 	return RecordSeenScope(stateDir, window, added, nil)
 }
 
+func withSeenLock(path string, fn func() error) error {
+	lockPath := path + ".lock"
+	err := fsx.WithFileLock(lockPath, fn)
+	if errors.Is(err, os.ErrNotExist) {
+		if mkErr := os.MkdirAll(filepath.Dir(lockPath), 0o755); mkErr != nil {
+			return mkErr
+		}
+		err = fsx.WithFileLock(lockPath, fn)
+	}
+	return err
+}
+
 // RecordSeenScope records offered/capped sections and settled PreToolUse paths in one atomic write.
 func RecordSeenScope(stateDir, window string, sections []SectionID, paths []string) error {
-	if SeenPath(stateDir, window) == "" || (len(sections) == 0 && len(paths) == 0) {
+	path := SeenPath(stateDir, window)
+	if path == "" || (len(sections) == 0 && len(paths) == 0) {
 		return nil
 	}
-	file := readSeen(stateDir, window)
-	file.Sections = merged(file.Sections, sections)
-	file.Paths = mergedStrings(file.Paths, paths)
-	return writeSeen(stateDir, window, file)
+	return withSeenLock(path, func() error {
+		file := readSeen(stateDir, window)
+		file.Sections = merged(file.Sections, sections)
+		file.Paths = mergedStrings(file.Paths, paths)
+		return writeSeen(stateDir, window, file)
+	})
 }
 
 // RecordLoaded adds the sections of a file the host loaded, kept apart so a subagent's window can skip them as well.
 func RecordLoaded(stateDir, window string, added []SectionID) error {
-	if SeenPath(stateDir, window) == "" || len(added) == 0 {
+	path := SeenPath(stateDir, window)
+	if path == "" || len(added) == 0 {
 		return nil
 	}
-	file := readSeen(stateDir, window)
-	file.Loaded = merged(file.Loaded, added)
-	return writeSeen(stateDir, window, file)
+	return withSeenLock(path, func() error {
+		file := readSeen(stateDir, window)
+		file.Loaded = merged(file.Loaded, added)
+		return writeSeen(stateDir, window, file)
+	})
 }
 
 // NotePrompt counts a prompt that was given a recall block; one that was offered nothing does not start the task.
 func NotePrompt(stateDir, window string) error {
-	if SeenPath(stateDir, window) == "" {
+	path := SeenPath(stateDir, window)
+	if path == "" {
 		return nil
 	}
-	file := readSeen(stateDir, window)
-	file.Prompts++
-	return writeSeen(stateDir, window, file)
+	return withSeenLock(path, func() error {
+		file := readSeen(stateDir, window)
+		file.Prompts++
+		return writeSeen(stateDir, window, file)
+	})
 }
 
 // ClearSeen forgets what the session was offered: after a compaction the model no longer has any of it.
@@ -203,11 +197,13 @@ func ClearSeen(stateDir, session string) error {
 	if path == "" {
 		return nil
 	}
-	deleteSeenCache(path)
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return withSeenLock(path, func() error {
+		seenCache.Delete(path)
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
 }
 
 // seenName keeps the file name the guide module has always used, so a running session keeps its store.

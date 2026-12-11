@@ -46,9 +46,12 @@ func (s *Service) QueryWithRules(ctx context.Context, q graph.Query, rules []byt
 		return graph.Result{}, err
 	}
 	q.Root = root
-	norm := q.Normalized()
+	q = q.Normalized()
+	if q.Op == graph.OpSlice && q.Sync == graph.SyncAuto && IsDirectSliceQuery(root, q) {
+		q.Sync = graph.SyncSkip
+	}
 	open := Open
-	if norm.Sync == graph.SyncSkip || (norm.Op == graph.OpSlice && norm.Sync == graph.SyncAuto && IsDirectSliceQuery(root, q)) {
+	if q.Sync == graph.SyncSkip {
 		open = OpenReadOnly
 	}
 	idx, err := open(ctx, root, s.StateDir)

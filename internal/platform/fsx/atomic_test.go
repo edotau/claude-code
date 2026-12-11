@@ -111,6 +111,26 @@ func TestWriteAtomicNoSyncAndOpenLocked(t *testing.T) {
 	}
 }
 
+func TestWriteAtomicNoSyncStatAndStampCache(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cached.json")
+	info, err := fsx.WriteAtomicNoSyncStat(path, []byte("v1"), 0o600)
+	if err != nil || info == nil || info.Size() != 2 {
+		t.Fatalf("WriteAtomicNoSyncStat = (%v, %v)", info, err)
+	}
+	cache := fsx.NewStampCache[string](8, nil)
+	cache.Put(path, info.ModTime().UnixNano(), info.Size(), "v1")
+	if val, ok := cache.Get(path, info.ModTime().UnixNano(), info.Size()); !ok || val != "v1" {
+		t.Fatalf("StampCache hit = (%q, %v), want (v1, true)", val, ok)
+	}
+	info2, err := fsx.WriteAtomicNoSyncStat(path, []byte("updated"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cache.Get(path, info2.ModTime().UnixNano(), info2.Size()); ok {
+		t.Fatal("StampCache returned stale entry after file size changed")
+	}
+}
+
 func assertOnlyEntries(t *testing.T, dir string, want ...string) {
 	t.Helper()
 	entries, err := os.ReadDir(dir)

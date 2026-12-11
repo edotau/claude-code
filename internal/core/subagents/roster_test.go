@@ -75,4 +75,12 @@ func TestRosterPromptsAndApplyToSpec(t *testing.T) {
 	if wspec.AgentType != "codex" || wspec.SystemPrompt != claude.LeafPrompt() || wspec.MaxTurns != 0 {
 		t.Fatalf("ApplyToSpec(wrapper) = %+v", wspec)
 	}
+	full := RosterEntry{
+		Name: "claude", Description: "Worker",
+		SystemPrompt: "# claude\n\n## Role\nWork.\n~~~md\n```\n## Keep Tilde Fence\n~~~\n\n## Invocation\nSkip.\n\n## Invocation Extra\nKeep.\n\n## Owns\nKeep.\n\n## Relay Dispatch ##\nSkip.\n\n## Report Contract\nDone.",
+	}
+	wantFull := "# claude\n\n## Role\nWork.\n~~~md\n```\n## Keep Tilde Fence\n~~~\n\n## Invocation Extra\nKeep.\n\n## Owns\nKeep.\n\n## Report Contract\nDone."
+	if got := full.LeafPrompt(); got != wantFull {
+		t.Fatalf("LeafPrompt = %q, want %q", got, wantFull)
+	}
 }

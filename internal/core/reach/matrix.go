@@ -82,15 +82,34 @@ type SessionRoute struct {
 
 // ID derives the cell's key from its coordinates.
 func (c Cell) ID() CellID {
-	return CellID(fmt.Sprintf("%s/%s/%s", c.Provider.Login(c.Profile), c.Group, c.Model))
+	return CellID(string(c.Provider) + "·" + string(c.Profile) + "/" + string(c.Group) + "/" + string(c.Model))
 }
 
 // Complete refuses a cell with any coordinate unset or malformed.
 func (c Cell) Complete() error {
+	pOK := c.Provider.Valid()
+	profOK := c.Profile.Valid()
+	hostOK := strings.TrimSpace(c.Host) != ""
+	authOK := c.Auth.Valid()
+	grpOK := c.Group == GroupServing || c.Group == GroupGateway
+	modOK := c.Model.Valid()
+	if pOK && profOK && hostOK && authOK && grpOK && modOK {
+		return nil
+	}
 	return fieldChecks{
-		"provider": !c.Provider.Valid(), "profile": !c.Profile.Valid(), "host": strings.TrimSpace(c.Host) == "",
-		"auth": !c.Auth.Valid(), "group": c.Group != GroupServing && c.Group != GroupGateway, "model": !c.Model.Valid(),
+		"provider": !pOK, "profile": !profOK, "host": !hostOK,
+		"auth": !authOK, "group": !grpOK, "model": !modOK,
 	}.err("cell " + string(c.ID()))
+}
+
+type cellModelNorm struct {
+	group Group
+	model route.ModelID
+}
+
+type profileKey struct {
+	provider route.ProviderID
+	profile  route.ProfileID
 }
 
 // Complete refuses an input with no profile, no model, a repeated entry or an incomplete profile.
@@ -98,15 +117,79 @@ func (in MatrixInput) Complete() error {
 	if in.Schema != MatrixSchema || len(in.Profiles) == 0 || len(in.Models) == 0 {
 		return fmt.Errorf("matrix input: want schema %d, at least one profile and one model", MatrixSchema)
 	}
-	seen := map[string]bool{}
-	for _, c := range in.Cells() {
+	var stackNorms [16]cellModelNorm
+	norms := stackNorms[:0]
+	if len(in.Models) > len(stackNorms) {
+		norms = make([]cellModelNorm, 0, len(in.Models))
+	}
+	for _, m := range in.Models {
+		group := GroupServing
+		if rest, ok := strings.CutPrefix(string(m), "system.ai."); ok {
+			group, m = GroupGateway, route.ModelID(rest)
+		}
+		norms = append(norms, cellModelNorm{group: group, model: m})
+	}
+	if err := in.checkFirstProfileModels(norms); err != nil {
+		return err
+	}
+	return in.checkOtherProfiles(norms[0])
+}
+
+func (in MatrixInput) checkFirstProfileModels(norms []cellModelNorm) error {
+	p0 := in.Profiles[0]
+	var seenMap map[cellModelNorm]struct{}
+	if len(norms) > 16 {
+		seenMap = make(map[cellModelNorm]struct{}, len(norms))
+	}
+	for j, nm := range norms {
+		c := Cell{Provider: p0.Provider, Profile: p0.Profile, Host: p0.Host, Auth: p0.Auth, Group: nm.group, Model: nm.model}
 		if err := c.Complete(); err != nil {
 			return err
 		}
-		if seen[string(c.ID())] {
-			return fmt.Errorf("matrix input: %s is listed twice", c.ID())
+		if seenMap != nil {
+			if _, dup := seenMap[nm]; dup {
+				return fmt.Errorf("matrix input: %s is listed twice", c.ID())
+			}
+			seenMap[nm] = struct{}{}
+			continue
 		}
-		seen[string(c.ID())] = true
+		for k := range j {
+			if norms[k] == nm {
+				return fmt.Errorf("matrix input: %s is listed twice", c.ID())
+			}
+		}
+	}
+	return nil
+}
+
+func (in MatrixInput) checkOtherProfiles(first cellModelNorm) error {
+	if len(in.Profiles) <= 1 {
+		return nil
+	}
+	var seenMap map[profileKey]struct{}
+	if len(in.Profiles) > 16 {
+		seenMap = make(map[profileKey]struct{}, len(in.Profiles))
+		seenMap[profileKey{in.Profiles[0].Provider, in.Profiles[0].Profile}] = struct{}{}
+	}
+	for i := 1; i < len(in.Profiles); i++ {
+		p := in.Profiles[i]
+		c := Cell{Provider: p.Provider, Profile: p.Profile, Host: p.Host, Auth: p.Auth, Group: first.group, Model: first.model}
+		if err := c.Complete(); err != nil {
+			return err
+		}
+		key := profileKey{p.Provider, p.Profile}
+		if seenMap != nil {
+			if _, dup := seenMap[key]; dup {
+				return fmt.Errorf("matrix input: %s is listed twice", c.ID())
+			}
+			seenMap[key] = struct{}{}
+			continue
+		}
+		for k := range i {
+			if in.Profiles[k].Provider == p.Provider && in.Profiles[k].Profile == p.Profile {
+				return fmt.Errorf("matrix input: %s is listed twice", c.ID())
+			}
+		}
 	}
 	return nil
 }
@@ -132,14 +215,26 @@ func (c Check) Complete() error {
 		return err
 	}
 	okCall := c.HTTPStatus >= 200 && c.HTTPStatus < 300
-	consistent := map[CheckStatus]bool{
-		CheckOK: okCall && c.ErrorKind == "", CheckFail: !okCall && c.ErrorKind != "",
-		CheckUntested: c.HTTPStatus == 0 && c.ErrorKind != "",
+	statusOK := false
+	switch c.Status {
+	case CheckOK:
+		statusOK = okCall && c.ErrorKind == ""
+	case CheckFail:
+		statusOK = !okCall && c.ErrorKind != ""
+	case CheckUntested:
+		statusOK = c.HTTPStatus == 0 && c.ErrorKind != ""
+	}
+	schemaOK := c.Schema == MatrixSchema
+	servedOK := c.Served != ""
+	wireOK := c.Wire.Valid()
+	epOK := strings.TrimSpace(c.Endpoint) != ""
+	atOK := !c.CheckedAt.IsZero()
+	if schemaOK && servedOK && wireOK && epOK && atOK && statusOK {
+		return nil
 	}
 	return fieldChecks{
-		"schema": c.Schema != MatrixSchema, "served": c.Served == "", "wire": !c.Wire.Valid(),
-		"endpoint": strings.TrimSpace(c.Endpoint) == "", "checked_at": c.CheckedAt.IsZero(),
-		"status": !consistent[c.Status],
+		"schema": !schemaOK, "served": !servedOK, "wire": !wireOK,
+		"endpoint": !epOK, "checked_at": !atOK, "status": !statusOK,
 	}.err("check " + string(c.Cell.ID()))
 }
 

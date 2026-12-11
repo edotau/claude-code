@@ -14,6 +14,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 const (
@@ -67,12 +68,12 @@ func (s *Session) stop(why error) {
 		s.stopWhy = why
 	}
 	s.mu.Unlock()
-	_ = signalGroup(s.cmd, false)
+	_ = proc.SignalGroup(s.cmd.Process, false)
 	select {
 	case <-s.done:
 	case <-time.After(killGrace):
 	}
-	_ = signalGroup(s.cmd, true) // reaches descendants that outlive the leader
+	_ = proc.SignalGroup(s.cmd.Process, true) // reaches descendants that outlive the leader
 }
 
 // run reads stdout to EOF, waits for the process and publishes the completion.
@@ -87,7 +88,7 @@ func (s *Session) run(out io.Reader) {
 		_, _ = io.Copy(io.Discard, out) // keep the child from blocking on a full pipe
 	}
 	waitErr := s.cmd.Wait()
-	_ = signalGroup(s.cmd, true) // descendants may still hold the group after the leader exits
+	_ = proc.SignalGroup(s.cmd.Process, true) // descendants may still hold the group after the leader exits
 	if s.ctrl != nil {
 		_ = s.ctrl.Close(waitErr)
 	}
@@ -223,7 +224,7 @@ func (s *Session) Cancel(ctx context.Context, phase status.CancelPhase) error {
 		_ = s.ctrl.Close(context.Canceled)
 	}
 	if phase == status.CancelCanceled {
-		_ = signalGroup(s.cmd, true)
+		_ = proc.SignalGroup(s.cmd.Process, true)
 		return nil
 	}
 	go s.stop(context.Canceled)

@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 )
@@ -16,13 +17,17 @@ type TypeScriptExtractor struct {
 	callRe  *regexp.Regexp
 }
 
-func NewTypeScriptExtractor() *TypeScriptExtractor {
-	return &TypeScriptExtractor{
+var typeScriptPatterns = sync.OnceValue(func() TypeScriptExtractor {
+	return TypeScriptExtractor{
 		imports: regexp.MustCompile(`^\s*(?:import|export)\s+(?:.*?\s+from\s+)?['"]([^'"]+)['"]`),
 		decl:    regexp.MustCompile(`^\s*(export\s+)?(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:abstract\s+)?(function|class|interface|type|const|let|var)\s+([A-Za-z_$][\w$]*)`),
 		method:  regexp.MustCompile(`^\s*(?:(?:public|private|protected|readonly|static|override|abstract|async|get|set)\s+)*([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\([^;]*\{`),
 		callRe:  regexp.MustCompile(`\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\s*(?:<[^>()]*>)?\s*\(`),
 	}
+})
+
+func NewTypeScriptExtractor() *TypeScriptExtractor {
+	return new(typeScriptPatterns())
 }
 
 func (*TypeScriptExtractor) Lang() graph.Lang { return graph.LangTypeScript }

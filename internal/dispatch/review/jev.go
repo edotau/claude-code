@@ -117,6 +117,9 @@ type codeWindow struct {
 }
 
 func resolveVerifyWindows(ctx context.Context, repo, head string, findings []subagents.Finding) ([]codeWindow, bool) {
+	if len(findings) == 0 {
+		return nil, false
+	}
 	windows := make([]codeWindow, len(findings))
 	headSHA := resolveVerifyHead(ctx, repo, head)
 	blobCache := map[string][]string{}

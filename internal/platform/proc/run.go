@@ -42,7 +42,7 @@ func Run(ctx context.Context, spec Spec) (Result, error) {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	// Bound output-pipe draining when descendants retain inherited descriptors after their parent exits.
 	cmd.WaitDelay = grace
-	prepareCommand(cmd)
+	PrepareGroup(cmd)
 	if err := cmd.Start(); err != nil {
 		return result, fmt.Errorf("start %q: %w", spec.Name, err)
 	}
@@ -65,7 +65,7 @@ func waitCommand(ctx context.Context, cmd *exec.Cmd, grace time.Duration, done <
 		return err
 	case <-ctx.Done():
 	}
-	termErr := signalProcessGroup(cmd.Process, false)
+	termErr := SignalGroup(cmd.Process, false)
 	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	var waitErr error
@@ -76,7 +76,7 @@ func waitCommand(ctx context.Context, cmd *exec.Cmd, grace time.Duration, done <
 	case <-timer.C:
 	}
 	// The leader may exit before descendants, so the group is still killed when Wait has already returned.
-	killErr := signalProcessGroup(cmd.Process, true)
+	killErr := SignalGroup(cmd.Process, true)
 	if !exited {
 		waitErr = <-done
 	}

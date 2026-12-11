@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"text/template"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/meter"
@@ -57,78 +56,62 @@ const patchContract = "Edit only inside your working directory. Your edits are c
 	"do not write anywhere else. Edit only the paths under Owns. " +
 	"A file you need but do not own is reported in your hand-back, never edited."
 
-// briefTemplate lays the brief out; a required key that is absent fails the execution naming the key.
-const briefTemplate = `Goal: {{.goal}}
-{{with index . "role"}}Role: {{.}}
-{{end}}{{with index . "dispatch"}}Dispatch: {{.}}
-{{end}}{{with index . "base"}}Base: {{.}}
-{{end}}{{if .read_only}}Owns: read-only
-{{else}}Owns:
-{{range .owns}}- {{.}}
-{{end}}{{end}}{{with index . "context"}}Context:
-{{range .}}- {{.}}
-{{end}}{{end}}{{with index . "ruled_out"}}Ruled out:
-{{range .}}- {{.}}
-{{end}}{{end}}{{with index . "recall"}}Recall:
-{{range .}}- {{.}}
-{{end}}{{end}}Done check: {{.done_check}}
-{{with index . "on_block"}}On block: {{.}}
-{{end}}{{with index . "contract"}}
-{{.}}
-{{end}}`
-
 // Render writes the brief as labelled lines; empty optional fields are omitted and missing required fields error.
 func (b Brief) Render() (string, error) {
-	t, err := template.New("brief").Option("missingkey=error").Parse(briefTemplate)
-	if err != nil {
-		return "", fmt.Errorf("parse brief template: %w", err)
+	if miss := b.Missing(); len(miss) > 0 {
+		return "", fmt.Errorf("brief is missing: %s", strings.Join(miss, ", "))
 	}
 	var s strings.Builder
-	if err := t.Execute(&s, b.fields()); err != nil {
-		if miss := b.Missing(); len(miss) > 0 { // name the fields as the brief labels them, not the template keys
-			return "", fmt.Errorf("brief is missing: %s", strings.Join(miss, ", "))
+	s.Grow(256 + len(b.Goal) + len(b.DoneCheck) + len(b.Owns)*32 + len(b.Context)*32)
+	b.writeField(&s, labelGoal, b.Goal)
+	b.writeField(&s, labelRole, string(b.Role))
+	b.writeField(&s, labelDispatch, string(b.ID))
+	b.writeField(&s, labelBase, b.Base)
+	if b.ReadOnly {
+		s.WriteString("Owns: read-only\n")
+	} else {
+		b.writeList(&s, labelOwns, b.Owns)
+	}
+	b.writeList(&s, labelContext, b.Context)
+	b.writeList(&s, labelRuledOut, b.RuledOut)
+	if len(b.Recall) > 0 {
+		s.WriteString("Recall:\n")
+		for _, r := range b.Recall {
+			s.WriteString("- ")
+			r.writeTo(&s)
+			s.WriteByte('\n')
 		}
-		return "", fmt.Errorf("render brief: %w", err)
+	}
+	b.writeField(&s, labelDoneCheck, b.DoneCheck)
+	b.writeField(&s, labelOnBlock, b.OnBlock)
+	if !b.ReadOnly && strings.TrimSpace(b.Base) != "" {
+		s.WriteByte('\n')
+		s.WriteString(patchContract)
+		s.WriteByte('\n')
 	}
 	return s.String(), nil
 }
 
-// fields is the template's view of the brief: a key is present only when its value is set.
-func (b Brief) fields() map[string]any {
-	m := map[string]any{"read_only": b.ReadOnly}
-	set := func(key, value string) {
-		if value = strings.TrimSpace(value); value != "" {
-			m[key] = value
-		}
+func (Brief) writeField(s *strings.Builder, label, value string) {
+	if value = strings.TrimSpace(value); value != "" {
+		s.WriteString(label)
+		s.WriteString(": ")
+		s.WriteString(value)
+		s.WriteByte('\n')
 	}
-	set("goal", b.Goal)
-	set("role", string(b.Role))
-	set("dispatch", string(b.ID))
-	set("base", b.Base)
-	set("done_check", b.DoneCheck)
-	set("on_block", b.OnBlock)
-	if len(b.Owns) > 0 && !b.ReadOnly {
-		m["owns"] = b.Owns
-	} else if b.ReadOnly {
-		m["owns"] = []string{}
+}
+
+func (Brief) writeList(s *strings.Builder, label string, items []string) {
+	if len(items) == 0 {
+		return
 	}
-	if !b.ReadOnly && strings.TrimSpace(b.Base) != "" {
-		m["contract"] = patchContract
+	s.WriteString(label)
+	s.WriteString(":\n")
+	for _, it := range items {
+		s.WriteString("- ")
+		s.WriteString(it)
+		s.WriteByte('\n')
 	}
-	if len(b.Context) > 0 {
-		m["context"] = b.Context
-	}
-	if len(b.RuledOut) > 0 {
-		m["ruled_out"] = b.RuledOut
-	}
-	if len(b.Recall) > 0 {
-		recall := make([]string, 0, len(b.Recall))
-		for _, r := range b.Recall {
-			recall = append(recall, r.String())
-		}
-		m["recall"] = recall
-	}
-	return m
 }
 
 // Missing names the fields a leaf cannot act without: the goal, what it may edit, and the check that proves it done.
@@ -149,9 +132,42 @@ func (b Brief) Missing() []string {
 // BriefText is a prompt as a leaf receives it: prose, or the labelled lines Render writes.
 type BriefText string
 
+type briefScalar struct {
+	first string
+	more  strings.Builder
+}
+
+func (s *briefScalar) add(sep, line string) {
+	if s.more.Len() > 0 {
+		s.more.WriteString(sep)
+		s.more.WriteString(line)
+		return
+	}
+	if s.first == "" {
+		s.first = line
+		return
+	}
+	s.more.Grow(len(s.first) + len(sep) + len(line) + 32)
+	s.more.WriteString(s.first)
+	s.more.WriteString(sep)
+	s.more.WriteString(line)
+}
+
+func (s *briefScalar) value() string {
+	if s.more.Len() > 0 {
+		return s.more.String()
+	}
+	return s.first
+}
+
+type briefScalars struct {
+	role, goal, doneCheck, onBlock, dispatch, base briefScalar
+}
+
 // Brief reads back the labelled lines Render writes; a blank line ends a field, and unlabelled text is ignored.
 func (t BriefText) Brief() Brief {
-	fields := map[string][]string{}
+	b := Brief{Schema: BriefSchema}
+	var sc briefScalars
 	cur := ""
 	for raw := range strings.SplitSeq(string(t), "\n") {
 		line := strings.TrimSpace(raw)
@@ -162,37 +178,102 @@ func (t BriefText) Brief() Brief {
 		}
 		line = strings.TrimSpace(strings.TrimPrefix(line, "- "))
 		if cur != "" && line != "" {
-			fields[cur] = append(fields[cur], line)
+			t.appendField(&b, &sc, cur, line)
 		}
 	}
-	b := Brief{
-		Schema: BriefSchema, Role: BriefRole(strings.ToLower(strings.Join(fields[labelRole], " "))),
-		Goal: strings.Join(fields[labelGoal], " "), Owns: fields[labelOwns], Context: fields[labelContext],
-		RuledOut: fields[labelRuledOut], DoneCheck: strings.Join(fields[labelDoneCheck], "; "),
-		OnBlock: strings.Join(fields[labelOnBlock], " "), ID: ids.DispatchID(strings.Join(fields[labelDispatch], " ")),
-		Base: strings.Join(fields[labelBase], " "),
-	}
-	for _, row := range fields[labelRecall] {
-		b.Recall = append(b.Recall, RecallText(row).Ref())
-	}
-	if len(b.Owns) == 1 { // one inline value may list several paths: "Owns: a.go, b.go"
+	b.Role = BriefRole(strings.ToLower(sc.role.value()))
+	b.Goal = sc.goal.value()
+	b.DoneCheck = sc.doneCheck.value()
+	b.OnBlock = sc.onBlock.value()
+	b.ID = ids.DispatchID(sc.dispatch.value())
+	b.Base = sc.base.value()
+	if len(b.Owns) == 1 && strings.Contains(b.Owns[0], ", ") { // one inline value may list several paths: "Owns: a.go, b.go"
 		b.Owns = strings.Split(b.Owns[0], ", ")
 	}
 	// A scout or reviewer brief says read-only in place of owned paths, on the Owns line or in the goal.
-	owns := strings.ToLower(strings.Join(b.Owns, " "))
-	if strings.HasPrefix(owns, briefReadOnly) || strings.Contains(strings.ToLower(b.Goal), briefReadOnly) {
+	if BriefText.ownsReadOnly("", b.Owns) || (len(b.Owns) == 0 && BriefText(b.Goal).containsFold(briefReadOnly)) {
 		b.ReadOnly, b.Owns = true, nil
 	}
 	return b
 }
 
+func (BriefText) appendField(b *Brief, sc *briefScalars, cur, line string) {
+	switch cur {
+	case labelRole:
+		sc.role.add(" ", line)
+	case labelGoal:
+		sc.goal.add(" ", line)
+	case labelOwns:
+		b.Owns = append(b.Owns, line)
+	case labelContext:
+		b.Context = append(b.Context, line)
+	case labelRuledOut:
+		b.RuledOut = append(b.RuledOut, line)
+	case labelRecall:
+		b.Recall = append(b.Recall, RecallText(line).Ref())
+	case labelDoneCheck:
+		sc.doneCheck.add("; ", line)
+	case labelOnBlock:
+		sc.onBlock.add(" ", line)
+	case labelDispatch:
+		sc.dispatch.add(" ", line)
+	case labelBase:
+		sc.base.add(" ", line)
+	}
+}
+
+func (BriefText) ownsReadOnly(owns []string) bool {
+	if len(owns) == 0 {
+		return false
+	}
+	first := owns[0]
+	return len(first) >= len(briefReadOnly) && strings.EqualFold(first[:len(briefReadOnly)], briefReadOnly)
+}
+
+func (t BriefText) containsFold(sub string) bool {
+	s := string(t)
+	if len(sub) == 0 {
+		return true
+	}
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
+		}
+	}
+	for i := 0; i+len(sub) <= len(s); i++ {
+		match := true
+		for k := range len(sub) {
+			sc, wc := s[i+k], sub[k]
+			if sc >= 'A' && sc <= 'Z' {
+				sc += 'a' - 'A'
+			}
+			if wc >= 'A' && wc <= 'Z' {
+				wc += 'a' - 'A'
+			}
+			if sc != wc {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
 // label splits a "Label: value" line for one of the brief's labels, whatever its case.
 func (t BriefText) label() (label, value string, ok bool) {
-	line := string(t)
-	lower := strings.ToLower(line)
-	for _, l := range []string{labelRole, labelGoal, labelOwns, labelContext, labelRuledOut, labelRecall, labelDoneCheck, labelOnBlock, labelDispatch, labelBase} {
-		if strings.HasPrefix(lower, strings.ToLower(l)+":") {
-			return l, strings.TrimSpace(line[len(l)+1:]), true
+	head, rest, found := strings.Cut(string(t), ":")
+	if !found || len(head) > len(labelDoneCheck) {
+		return "", "", false
+	}
+	for _, l := range [...]string{
+		labelRole, labelGoal, labelOwns, labelContext, labelRuledOut,
+		labelRecall, labelDoneCheck, labelOnBlock, labelDispatch, labelBase,
+	} {
+		if strings.EqualFold(head, l) {
+			return l, strings.TrimSpace(rest), true
 		}
 	}
 	return "", "", false
@@ -217,14 +298,24 @@ type RecallRef struct {
 
 // String renders the pointer as one brief line: "note <name> (<path>): <why>".
 func (r RecallRef) String() string {
-	s := strings.TrimSpace(string(r.Kind) + " " + r.Name)
+	var s strings.Builder
+	s.Grow(len(r.Kind) + len(r.Name) + len(r.Path) + len(r.Why) + 8)
+	r.writeTo(&s)
+	return s.String()
+}
+
+func (r RecallRef) writeTo(s *strings.Builder) {
+	head := strings.TrimSpace(string(r.Kind) + " " + r.Name)
+	s.WriteString(head)
 	if r.Path != "" {
-		s += " (" + r.Path + ")"
+		s.WriteString(" (")
+		s.WriteString(r.Path)
+		s.WriteByte(')')
 	}
 	if r.Why != "" {
-		s += ": " + r.Why
+		s.WriteString(": ")
+		s.WriteString(r.Why)
 	}
-	return s
 }
 
 // RecallText is one rendered recall line, as String writes it.

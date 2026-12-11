@@ -17,6 +17,7 @@ import (
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
 	drivers "github.com/edotau/claude-code/internal/driver/registry"
 	"github.com/edotau/claude-code/internal/gateway"
+	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/workflow"
 )
 
@@ -72,7 +73,7 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 		Trace: subagents.Trace{Dispatch: id, Parent: parent, Depth: depth, TaskKey: run.taskKey}, Route: hops[0],
 		Prompt: run.Prompt, Workdir: run.Workdir, Env: env, Tools: run.tools,
 		Abilities: CapDepth(ctx, run.abilities, depth, os.Stderr), AgentType: cmp.Or(run.AgentType, string(hops[0].Agent)),
-		Role: run.Role, SessionID: run.sessionID,
+		Role: run.Role, ReadOnly: run.Role == subagents.RoleReviewer, SessionID: run.sessionID,
 		Owner:        HostSession(),
 		OutputSchema: run.OutputSchema,
 		Budget:       meter.BudgetSpec{Deadline: run.timeout},
@@ -103,6 +104,9 @@ func runConfiguredDispatch(
 	if entry, ok := roster.Lookup(target); ok {
 		wantContract := run.Role != "" || len(run.OutputSchema) > 0
 		entry.ApplyToSpec(&spec, roster, wantContract)
+	}
+	if spec.Tools && spec.Workdir != "" && len(run.Owns) > 0 {
+		spec.Prompt = workflow.AppendOwnedContext(ctx, "", paths.RepoRootOrDir(spec.Workdir), spec.Prompt, run.Owns)
 	}
 	cStore, cid, err := openDispatchContract(run, spec.Trace.Dispatch, hops[0])
 	if err != nil {

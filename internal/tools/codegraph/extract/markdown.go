@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -20,12 +21,16 @@ type MarkdownExtractor struct {
 	span    *regexp.Regexp
 }
 
-func NewMarkdownExtractor() *MarkdownExtractor {
-	return &MarkdownExtractor{
+var markdownPatterns = sync.OnceValue(func() MarkdownExtractor {
+	return MarkdownExtractor{
 		heading: regexp.MustCompile(`^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$`),
 		link:    regexp.MustCompile(`\[[^\]]*\]\(\s*<?([^\s)>]+)>?(?:\s+[^)]*)?\)`),
 		span:    regexp.MustCompile("`([^`\n]+)`"),
 	}
+})
+
+func NewMarkdownExtractor() *MarkdownExtractor {
+	return new(markdownPatterns())
 }
 
 func (*MarkdownExtractor) Lang() graph.Lang { return graph.LangMarkdown }

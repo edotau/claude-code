@@ -1,13 +1,7 @@
 package review
 
 import (
-	"bytes"
 	"context"
-	"errors"
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,8 +10,6 @@ import (
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
-	"github.com/edotau/claude-code/internal/tools/analyze"
-	"github.com/edotau/claude-code/internal/tools/codegraph/extract"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 )
 
@@ -234,32 +226,4 @@ func FormatEventDelta(ev ReviewEvent) string {
 		return ev.Kind + " (" + string(ev.Verdict) + ")"
 	}
 	return ev.Kind
-}
-
-// goQualityFindings skips a deleted file; a parse error still reports what the partial syntax tree shows.
-func goQualityFindings(repo, abs string) ([]analyze.Finding, error) {
-	src, err := os.ReadFile(abs)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	rel, err := filepath.Rel(repo, abs)
-	if err != nil {
-		rel = abs
-	}
-	rel = filepath.ToSlash(rel)
-	fset := token.NewFileSet()
-	f, _ := parser.ParseFile(fset, rel, src, parser.ParseComments)
-	lines := bytes.Count(src, []byte("\n"))
-	if len(src) > 0 && !bytes.HasSuffix(src, []byte("\n")) {
-		lines++
-	}
-	var out []analyze.Finding
-	for _, q := range extract.AnalyzeGoQuality(rel, fset, f, lines, strings.HasSuffix(rel, "_test.go")) {
-		out = append(out, analyze.Finding{File: q.File, Line: q.Line, EndLine: q.EndLine, Rule: q.Rule,
-			Severity: status.Severity(q.Severity), Message: q.Message})
-	}
-	return out, nil
 }

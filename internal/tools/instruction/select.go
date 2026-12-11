@@ -32,10 +32,12 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 		return result, err
 	}
 	candidates := map[SectionID]Hit{}
+	var catalog []sourceGlobs
 	var decodedPaths map[string][]string
 	if len(paths) > 0 {
-		if _, decoded, err := idx.loadPathCatalog(ctx); err == nil {
-			decodedPaths = decoded
+		catalog, decodedPaths, err = idx.loadPathCatalog(ctx)
+		if err != nil {
+			return result, err
 		}
 	}
 	// PreToolUse drops lexical-only hits and triggers ignore lexical rank, so skip FTS on path/command tool calls.
@@ -45,7 +47,7 @@ func (idx *Index) Select(ctx context.Context, req Request) (Result, error) {
 		}
 	}
 	if len(paths) > 0 || len(triggers) > 0 {
-		if err := idx.scoped(ctx, paths, triggers, req.Exclude, decodedPaths, candidates); err != nil {
+		if err := idx.scoped(ctx, matchedSources(catalog, paths), triggers, req.Exclude, decodedPaths, candidates); err != nil {
 			return result, err
 		}
 	}
@@ -98,22 +100,16 @@ func lexical(ctx context.Context, db *sql.DB, req Request, needPaths bool, decod
 }
 
 func (idx *Index) scoped(
-	ctx context.Context, paths []string, triggers map[SectionID]int, exclude []SectionID,
+	ctx context.Context, sources []string, triggers map[SectionID]int, exclude []SectionID,
 	decoded map[string][]string, candidates map[SectionID]Hit,
 ) error {
 	var clauses []string
 	var args []any
-	if len(paths) > 0 {
-		sources, err := idx.matchedSources(ctx, paths)
-		if err != nil {
-			return err
-		}
-		if len(sources) > 0 {
-			marks := strings.TrimSuffix(strings.Repeat("?,", len(sources)), ",")
-			clauses = append(clauses, `s.source IN (`+marks+`)`)
-			for _, src := range sources {
-				args = append(args, src)
-			}
+	if len(sources) > 0 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(sources)), ",")
+		clauses = append(clauses, `s.source IN (`+marks+`)`)
+		for _, src := range sources {
+			args = append(args, src)
 		}
 	}
 	if len(triggers) > 0 {
@@ -143,7 +139,7 @@ func (idx *Index) scoped(
 	if err != nil {
 		return err
 	}
-	return collectWithPaths(rows, candidates, false, len(paths) > 0, decoded)
+	return collectWithPaths(rows, candidates, false, decoded != nil, decoded)
 }
 
 // loadPathCatalog reads and caches decoded path globs for all path-scoped sources in this index.
@@ -189,11 +185,7 @@ func (idx *Index) loadPathCatalog(ctx context.Context) (sources []sourceGlobs, d
 }
 
 // matchedSources filters path-scoped files by glob before loading section bodies on PreToolUse.
-func (idx *Index) matchedSources(ctx context.Context, paths []string) ([]string, error) {
-	catalog, _, err := idx.loadPathCatalog(ctx)
-	if err != nil {
-		return nil, err
-	}
+func matchedSources(catalog []sourceGlobs, paths []string) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, entry := range catalog {
@@ -206,7 +198,7 @@ func (idx *Index) matchedSources(ctx context.Context, paths []string) ([]string,
 		}
 	}
 	slices.Sort(out)
-	return out, nil
+	return out
 }
 
 func collect(rows *sql.Rows, candidates map[SectionID]Hit, lexical, needPaths bool) error {
@@ -286,6 +278,7 @@ func ruleSource(src SourcePath) bool {
 // capPathOnly keeps the first maxPathOnlyPerSource path-only hits of each source and names the ones it left out.
 func capPathOnly(hits []Hit) (kept []Hit, capped []SectionID) {
 	taken := map[SourcePath]int{}
+	kept = hits[:0]
 	for _, hit := range hits {
 		if hit.Reason == "path" || hit.Reason == "path+lexical" {
 			if taken[hit.Section.Source] >= maxPathOnlyPerSource {
@@ -296,6 +289,7 @@ func capPathOnly(hits []Hit) (kept []Hit, capped []SectionID) {
 		}
 		kept = append(kept, hit)
 	}
+	clear(hits[len(kept):])
 	return kept, capped
 }
 

@@ -1,8 +1,9 @@
 package meter
 
 import (
+	"math"
+	"math/big"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -23,19 +24,34 @@ func (m MicroUSD) Add(other MicroUSD) MicroUSD { return m + other }
 
 // FormatUSD renders the exact amount as "$1.50", "$0.000123" or "-$2.00": at least two decimals, at most six.
 func (m MicroUSD) FormatUSD() string {
-	sign := ""
+	if m == 0 {
+		return "$0.00"
+	}
+	var buf [32]byte
+	n := 0
 	v := uint64(m)
 	if m < 0 {
-		sign = "-"
+		buf[n] = '-'
+		n++
 		v = uint64(-(m + 1)) + 1 // safe for the minimum int64
 	}
+	buf[n] = '$'
+	n++
 	whole := v / uint64(MicrosPerUSD)
-	frac := strconv.FormatUint(v%uint64(MicrosPerUSD)+uint64(MicrosPerUSD), 10)[1:]
-	frac = strings.TrimRight(frac, "0")
-	for len(frac) < 2 {
-		frac += "0"
+	rem := v % uint64(MicrosPerUSD)
+	out := strconv.AppendUint(buf[:n], whole, 10)
+	out = append(out, '.')
+	var frac [6]byte
+	for i := 5; i >= 0; i-- {
+		frac[i] = byte('0' + rem%10)
+		rem /= 10
 	}
-	return sign + "$" + strconv.FormatUint(whole, 10) + "." + frac
+	end := 6
+	for end > 2 && frac[end-1] == '0' {
+		end--
+	}
+	out = append(out, frac[:end]...)
+	return string(out)
 }
 
 // Billing says how the serving profile is charged.
@@ -153,15 +169,69 @@ func (p PriceRow) Cost(u Usage) MicroUSD {
 		reasoningRate = p.OutputPerMTok
 	}
 	reasoning := min(max(u.ReasoningTokens, 0), max(u.OutputTokens, 0))
-	sum := u.InputTokens*int64(p.InputPerMTok) +
-		(u.OutputTokens-reasoning)*int64(p.OutputPerMTok) +
-		reasoning*int64(reasoningRate) +
-		u.CacheReadTokens*int64(p.CacheReadPerMTok) +
-		u.CacheWriteTokens*int64(p.CacheWritePerMTok)
-	if sum < 0 {
-		return -MicroUSD((-sum + tokensPerMTok/2) / tokensPerMTok)
+	nonReasoningOut := u.OutputTokens - reasoning
+	if p.canFastCost(u, nonReasoningOut, reasoningRate) {
+		sum := u.InputTokens*int64(p.InputPerMTok) +
+			nonReasoningOut*int64(p.OutputPerMTok) +
+			reasoning*int64(reasoningRate) +
+			u.CacheReadTokens*int64(p.CacheReadPerMTok) +
+			u.CacheWriteTokens*int64(p.CacheWritePerMTok)
+		if sum < 0 {
+			return -MicroUSD((-sum + tokensPerMTok/2) / tokensPerMTok)
+		}
+		return MicroUSD((sum + tokensPerMTok/2) / tokensPerMTok)
 	}
-	return MicroUSD((sum + tokensPerMTok/2) / tokensPerMTok)
+	return p.wideCost(u, nonReasoningOut, reasoning, reasoningRate)
+}
+
+func (p PriceRow) canFastCost(u Usage, nonReasoningOut int64, reasoningRate MicroUSD) bool {
+	const safeTok = 1 << 32
+	const safeRate = 1 << 28
+	return u.InputTokens >= 0 && u.InputTokens < safeTok &&
+		nonReasoningOut >= 0 && nonReasoningOut < safeTok &&
+		u.ReasoningTokens >= 0 && u.ReasoningTokens < safeTok &&
+		u.CacheReadTokens >= 0 && u.CacheReadTokens < safeTok &&
+		u.CacheWriteTokens >= 0 && u.CacheWriteTokens < safeTok &&
+		p.InputPerMTok >= 0 && p.InputPerMTok < safeRate &&
+		p.OutputPerMTok >= 0 && p.OutputPerMTok < safeRate &&
+		reasoningRate >= 0 && reasoningRate < safeRate &&
+		p.CacheReadPerMTok >= 0 && p.CacheReadPerMTok < safeRate &&
+		p.CacheWritePerMTok >= 0 && p.CacheWritePerMTok < safeRate
+}
+
+func (p PriceRow) wideCost(u Usage, nonReasoningOut, reasoning int64, reasoningRate MicroUSD) MicroUSD {
+	var sum, term, rate big.Int
+	add := func(tok int64, r MicroUSD) {
+		if tok == 0 || r == 0 {
+			return
+		}
+		term.SetInt64(tok)
+		rate.SetInt64(int64(r))
+		sum.Add(&sum, term.Mul(&term, &rate))
+	}
+	add(u.InputTokens, p.InputPerMTok)
+	add(nonReasoningOut, p.OutputPerMTok)
+	add(reasoning, reasoningRate)
+	add(u.CacheReadTokens, p.CacheReadPerMTok)
+	add(u.CacheWriteTokens, p.CacheWritePerMTok)
+	if sum.Sign() == 0 {
+		return 0
+	}
+	neg := sum.Sign() < 0
+	sum.Abs(&sum)
+	sum.Add(&sum, term.SetInt64(tokensPerMTok/2))
+	sum.Quo(&sum, term.SetInt64(tokensPerMTok))
+	if neg {
+		sum.Neg(&sum)
+		if !sum.IsInt64() {
+			return MicroUSD(math.MinInt64)
+		}
+		return MicroUSD(sum.Int64())
+	}
+	if !sum.IsInt64() {
+		return MicroUSD(math.MaxInt64)
+	}
+	return MicroUSD(sum.Int64())
 }
 
 // Spend prices u under billing b: api rows are charged, subscription and free rows carry the shadow amount only.

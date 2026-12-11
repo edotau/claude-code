@@ -131,10 +131,13 @@ func readTrainingHold(path string) (TrainingHold, bool, error) {
 
 func writeAtomicHold(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("proc: create training hold dir: %w", err)
-	}
 	tmp, err := os.CreateTemp(dir, ".training-*.tmp")
+	if errors.Is(err, os.ErrNotExist) {
+		if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+			return fmt.Errorf("proc: create training hold dir: %w", mkErr)
+		}
+		tmp, err = os.CreateTemp(dir, ".training-*.tmp")
+	}
 	if err != nil {
 		return fmt.Errorf("proc: create temp training hold: %w", err)
 	}

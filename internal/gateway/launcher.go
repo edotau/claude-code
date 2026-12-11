@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 	"github.com/edotau/claude-code/internal/verb"
 )
@@ -266,6 +267,6 @@ func warmProxyBackground() {
 	}
 	cmd := exec.Command(exe, "gateway", "proxy", "--start")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	proc.PrepareDetached(cmd)
 	_ = cmd.Start()
 }

@@ -13,6 +13,8 @@ import (
 // BriefRole describes the work requested of an agent, independently of its route.
 type BriefRole string
 
+const ReviewerRunner = route.RunnerPi
+
 // Brief roles.
 const (
 	RoleAuthor       BriefRole = "author"

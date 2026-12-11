@@ -49,17 +49,56 @@ func AliveContext(ctx context.Context, pid int, start string) bool {
 	return err == nil && actual == start
 }
 
-func prepareCommand(cmd *exec.Cmd) {
+// PIDAlive reports whether pid is currently alive without checking a start token.
+func PIDAlive(pid int) bool {
+	return pid > 0 && syscall.Kill(pid, 0) == nil
+}
+
+// PIDDead reports whether pid is gone (ESRCH); EPERM means it still runs as another user.
+func PIDDead(pid int) bool {
+	return pid > 0 && errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+}
+
+// PrepareGroup puts cmd in its own process group so one signal reaches its descendants.
+func PrepareGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-func signalProcessGroup(process *os.Process, force bool) error {
+// PrepareDetached starts cmd in a new session so it survives the parent's controlling terminal.
+func PrepareDetached(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+}
+
+// SignalGroup sends SIGTERM, or SIGKILL when force, to the process's whole group.
+func SignalGroup(process *os.Process, force bool) error {
+	if process == nil {
+		return nil
+	}
+	return signalPIDGroup(process.Pid, force)
+}
+
+func signalPIDGroup(pid int, force bool) error {
+	if pid <= 1 {
+		return nil
+	}
 	signal := syscall.SIGTERM
 	if force {
 		signal = syscall.SIGKILL
 	}
-	err := syscall.Kill(-process.Pid, signal)
+	err := syscall.Kill(-pid, signal)
 	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	return err
+}
+
+// TerminateProcess sends SIGTERM to process alone, synchronized with Wait via os.Process.Signal.
+func TerminateProcess(process *os.Process) error {
+	if process == nil {
+		return nil
+	}
+	err := process.Signal(syscall.SIGTERM)
+	if errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH) {
 		return nil
 	}
 	return err

@@ -221,25 +221,72 @@ func RelPath(root, path string) string {
 
 // LintFiles runs fast report-only per-file repo checks (Go caps, bash -n, JSON, mdsmith, ruff).
 func LintFiles(ctx context.Context, files []string) []Finding {
+	unique := uniqueExistingFiles(ctx, files)
+	if len(unique) == 0 {
+		return nil
+	}
+	if len(unique) < 4 {
+		var all []Finding
+		for _, f := range unique {
+			if ctx.Err() != nil {
+				break
+			}
+			all = append(all, capFindings(lintOneFile(ctx, f))...)
+		}
+		return all
+	}
+	parts := make([][]Finding, len(unique))
+	indices := make([]int, len(unique))
+	for i := range unique {
+		indices[i] = i
+	}
+	_ = parallel.ForEach(ctx, min(len(unique), 8), indices, func(pctx context.Context, i int) error {
+		parts[i] = capFindings(lintOneFile(pctx, unique[i]))
+		return nil
+	})
 	var all []Finding
+	for _, got := range parts {
+		all = append(all, got...)
+	}
+	return all
+}
+
+func uniqueExistingFiles(ctx context.Context, files []string) []string {
 	seen := make(map[string]bool, len(files))
+	out := make([]string, 0, len(files))
 	for _, raw := range files {
 		f := filepath.Clean(raw)
 		if f == "" || seen[f] || ctx.Err() != nil {
 			continue
 		}
 		seen[f] = true
-		info, err := os.Stat(f)
-		if err != nil || info.IsDir() {
-			continue
+		if info, err := os.Stat(f); err == nil && !info.IsDir() {
+			out = append(out, f)
 		}
-		got := lintOneFile(ctx, f)
-		if len(got) > maxFindingsPerFile {
-			got = got[:maxFindingsPerFile]
-		}
-		all = append(all, got...)
 	}
-	return all
+	return out
+}
+
+// LintGoFileRel checks Go AST quality caps for abs and reports findings under its repo-relative slash path.
+// A missing file returns nil, nil; a syntax error still checks any partial AST recovered by go/parser.
+func LintGoFileRel(repo, abs string) ([]Finding, error) {
+	src, err := os.ReadFile(abs)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rel := abs
+	if repo != "" {
+		if r, relErr := filepath.Rel(repo, abs); relErr == nil {
+			rel = r
+		}
+	}
+	rel = filepath.ToSlash(rel)
+	fset := token.NewFileSet()
+	parsed, _ := parser.ParseFile(fset, rel, src, parser.ParseComments|parser.SkipObjectResolution)
+	return checkGoQuality(rel, fset, parsed, countLines(src), strings.HasSuffix(rel, "_test.go")), nil
 }
 
 func lintOneFile(ctx context.Context, file string) []Finding {

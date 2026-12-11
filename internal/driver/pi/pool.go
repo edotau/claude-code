@@ -20,6 +20,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/logx"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 const (
@@ -457,7 +458,7 @@ func (p *Pool) spawnWorker(ctx context.Context, cwd string, tools bool) (*worker
 	}
 	cmd.Env = append(append([]string{}, p.env...),
 		"PI_CODING_AGENT_DIR="+p.agentDir, "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1")
-	isolate(cmd)
+	proc.PrepareGroup(cmd)
 	cmd.WaitDelay = exitGrace
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -721,16 +722,16 @@ func (w *worker) stop() {
 			_ = w.stdin.Close()
 		}
 		if w.cmd != nil && w.cmd.Process != nil {
-			_ = signalGroup(w.cmd.Process, false)
+			_ = proc.SignalGroup(w.cmd.Process, false)
 			done := make(chan struct{})
 			go func() { _ = w.cmd.Wait(); close(done) }()
 			select {
 			case <-done:
 			case <-time.After(exitGrace):
-				_ = signalGroup(w.cmd.Process, true)
+				_ = proc.SignalGroup(w.cmd.Process, true)
 				<-done
 			}
-			_ = signalGroup(w.cmd.Process, true)
+			_ = proc.SignalGroup(w.cmd.Process, true)
 		}
 	})
 }

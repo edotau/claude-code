@@ -34,6 +34,7 @@ type Target struct {
 	CopilotFlags        []string           // session permission flags (--deny-tool, --allow-tool) for interactive copilot
 	CopilotDenyFlags    []string           // deny-only flags serialized to HARNESS_COPILOT_DENY_FLAGS for headless copilot
 	CodexFlags          []string           // session -c/-a/-s flags from settings.json and SCAN_GATE policy propagation
+	CodexCatalog        string             // verified model_catalog_json path propagated to headless codex dispatches
 	OpencodePermissions string             // serialized JSON array merged into OPENCODE_CONFIG_CONTENT permissions
 	OpencodeAuto        bool               // stamps OPENCODE_AUTO_APPROVE=1 when --auto or bypassPermissions is active
 	Cells               []reach.CellID     // the verified cells the session's proxy credential admits; one per profile
@@ -129,6 +130,9 @@ func Build(t Target, a Access, parent []string) (Plan, error) {
 		if raw, err := json.Marshal(t.CopilotDenyFlags); err == nil {
 			w.vars = append(w.vars, envVar{"HARNESS_COPILOT_DENY_FLAGS", string(raw)})
 		}
+	}
+	if t.CodexCatalog != "" {
+		w.vars = append(w.vars, envVar{"HARNESS_CODEX_MODEL_CATALOG", t.CodexCatalog})
 	}
 	w.vars = dedupEnvVars(prependHarnessEnv(t.HarnessEnv, parent, w.vars, w.unset))
 	set := make([]string, 0, len(w.vars))

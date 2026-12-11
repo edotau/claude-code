@@ -196,3 +196,45 @@ func TestRunRetriesAOneHopDispatchOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestRunLiveFlushTimerAndImmediateFirstUsageSave(t *testing.T) {
+	dir := t.TempDir()
+	sess := &fakeSession{
+		events:     make(chan subagents.StreamMsg, 4),
+		comp:       subagents.Completion{Status: status.DispatchOK, Answer: "ok"},
+		holdStream: true,
+	}
+	sup := New(dir, fakeDriver{session: sess}, nil)
+	spec := subagents.LaunchSpec{Trace: subagents.Trace{Dispatch: dispatchID}}
+	done := make(chan Result, 1)
+	go func() {
+		res, _ := sup.Run(context.Background(), spec, []route.Resolved{hop})
+		done <- res
+	}()
+
+	used := meter.Usage{InputTokens: 17, OutputTokens: 5}
+	sess.events <- subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamText, Text: "hello live"}
+	sess.events <- subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamUsage, Usage: &used}
+
+	deadline := time.Now().Add(time.Second)
+	flushed, usageSaved := false, false
+	for time.Now().Before(deadline) && (!flushed || !usageSaved) {
+		if raw, err := os.ReadFile(sup.EventsPath(dispatchID)); err == nil && strings.Contains(string(raw), "hello live") {
+			flushed = true
+		}
+		if raw, err := os.ReadFile(sup.RecordPath(dispatchID)); err == nil && strings.Contains(string(raw), `"input_tokens": 17`) {
+			usageSaved = true
+		}
+		if !flushed || !usageSaved {
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
+	sess.closeOnce.Do(func() { close(sess.events) })
+	<-done
+	if !flushed {
+		t.Fatal("buffered StreamText was not flushed to events.jsonl during silence")
+	}
+	if !usageSaved {
+		t.Fatal("first nonzero usage update was not saved to running record")
+	}
+}

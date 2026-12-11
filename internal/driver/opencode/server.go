@@ -86,7 +86,7 @@ func spawnServer(ctx context.Context, bin, dir string, env []string) (*server, e
 	}
 	cmd := exec.Command(bin, "serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs", "--log-level", "warn")
 	cmd.Dir, cmd.Env = dir, append(withoutNames(env, passwordEnv), passwordEnv+"="+password)
-	ownGroup(cmd)
+	proc.PrepareGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("opencode serve: %w", err)
@@ -143,13 +143,13 @@ func scanListening(r io.Reader, out chan<- string) {
 func (s *server) stop() error {
 	var err error
 	s.stopOnce.Do(func() {
-		err = signalGroup(s.cmd, false)
+		err = proc.SignalGroup(s.cmd.Process, false)
 		select {
 		case <-s.exited:
 		case <-time.After(3 * time.Second):
 		}
 		// the leader may exit before its children, so the group is killed either way
-		err = errors.Join(err, signalGroup(s.cmd, true))
+		err = errors.Join(err, proc.SignalGroup(s.cmd.Process, true))
 		<-s.exited
 	})
 	return err

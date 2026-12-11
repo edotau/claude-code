@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -63,8 +62,8 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), d.binary, args...)
 	cmd.Dir, cmd.Stdin = spec.Workdir, stdin
 	// A non-nil empty slice prevents exec from inheriting the parent environment when Env is nil.
-	cmd.Env = append([]string{}, spec.Env...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	_, cmd.Env = extractModelCatalog(spec.Env)
+	proc.PrepareGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	h := newSession(cmd, spec)
 	cmd.Stdout, cmd.Stderr = &lineWriter{session: h}, io.Discard
@@ -144,6 +143,9 @@ func (d *Driver) settings(spec subagents.LaunchSpec) []string {
 	if spec.Route.Endpoint != "" {
 		args = append(args, endpointSettings(spec.Route.Endpoint)...)
 	}
+	if cat, _ := extractModelCatalog(spec.Env); cat != "" {
+		args = append(args, "-c", "model_catalog_json="+strconv.Quote(cat))
+	}
 	for _, override := range d.config {
 		args = append(args, "-c", override)
 	}
@@ -178,6 +180,22 @@ func (d *Driver) settings(spec subagents.LaunchSpec) []string {
 		}
 	}
 	return args
+}
+
+// modelCatalogEnv carries the verified model_catalog_json path from PrepareDispatchHop into headless codex.
+const modelCatalogEnv = "HARNESS_CODEX_MODEL_CATALOG"
+
+func extractModelCatalog(env []string) (string, []string) {
+	child := make([]string, 0, len(env))
+	var path string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, modelCatalogEnv+"="); ok {
+			path = strings.TrimSpace(v)
+			continue
+		}
+		child = append(child, kv)
+	}
+	return path, child
 }
 
 // scanGateFromEnv extracts SCAN_GATE (or HARNESS_SCAN_GATE) from a child environment slice.

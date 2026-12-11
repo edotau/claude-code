@@ -12,6 +12,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // killGrace is how long agy gets after SIGTERM before its group is killed; it also bounds pipe draining.
@@ -45,7 +46,7 @@ type Session struct {
 
 func startSession(ctx context.Context, cmd *exec.Cmd, spec subagents.LaunchSpec) (*Session, error) {
 	cmd.WaitDelay = killGrace
-	ownGroup(cmd)
+	proc.PrepareGroup(cmd)
 	s := &Session{
 		cmd: cmd, spec: spec, parser: NewParser(), startedAt: time.Now(),
 		events: make(chan subagents.StreamMsg, 64),
@@ -142,13 +143,13 @@ func (s *Session) terminate(force bool) error {
 	default:
 	}
 	if force {
-		return signalGroup(s.cmd, true)
+		return proc.SignalGroup(s.cmd.Process, true)
 	}
 	t := time.AfterFunc(killGrace, func() {
 		select {
 		case <-s.done:
 		default:
-			if err := signalGroup(s.cmd, true); err != nil {
+			if err := proc.SignalGroup(s.cmd.Process, true); err != nil {
 				s.send(subagents.StreamMsg{Timestamp: time.Now(), Kind: subagents.StreamError, Text: "kill: " + err.Error()})
 			}
 		}
@@ -159,7 +160,7 @@ func (s *Session) terminate(force bool) error {
 	}
 	s.killTimer = t
 	s.mu.Unlock()
-	return signalGroup(s.cmd, false)
+	return proc.SignalGroup(s.cmd.Process, false)
 }
 
 func (s *Session) onStdout(line []byte) {
@@ -202,7 +203,7 @@ func (s *Session) supervise(stdout, stderr *lineWriter) {
 	stdout.flush()
 	stderr.flush()
 	// The run is over: anything left in the group (agy's language server) is reaped with it.
-	reapErr := signalGroup(s.cmd, true)
+	reapErr := proc.SignalGroup(s.cmd.Process, true)
 	s.mu.Lock()
 	if s.stallTimer != nil {
 		s.stallTimer.Stop()

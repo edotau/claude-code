@@ -69,6 +69,14 @@ func TestHookInputInvalidAndNull(t *testing.T) {
 	if badArgs.ToolInput != nil || badArgs.CWD != "/w" {
 		t.Fatalf("lenient fallback = (input=%v, cwd=%q)", badArgs.ToolInput, badArgs.CWD)
 	}
+
+	var precedence event.HookInput
+	if err := json.Unmarshal([]byte(`{"tool_name":"","toolName":"Read","tool_response":null,"toolResult":"ok","cwd":false}`), &precedence); err != nil {
+		t.Fatalf("precedence Unmarshal failed: %v", err)
+	}
+	if precedence.ToolName != "" || precedence.ToolResponse != nil {
+		t.Fatalf("precedence = (tool=%q, resp=%v), want empty string and nil", precedence.ToolName, precedence.ToolResponse)
+	}
 }
 
 func TestToolWriteAndIsAgentDialects(t *testing.T) {

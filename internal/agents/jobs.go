@@ -408,7 +408,7 @@ func launchBackgroundDispatch(streams verb.IO, preview dispatchPreview, df dispa
 	cmd := exec.Command(exe, childArgs...)
 	cmd.Dir, cmd.Stdin = workdir, strings.NewReader(df.rf.Task)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	proc.PrepareDetached(cmd)
 	if err := cmd.Start(); err != nil {
 		return verb.FailRuntime(streams, "agents dispatch", err)
 	}

@@ -15,12 +15,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 
 	sdk "github.com/github/copilot-sdk/go"
 
 	"github.com/edotau/claude-code/internal/core/subagents"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // startClient retries a protocol mismatch on a cached v3 runtime or a local protocol-v4 handshake bridge.
@@ -80,7 +80,7 @@ func (d *Driver) spawnHeadless(spec subagents.LaunchSpec) (*exec.Cmd, io.WriteCl
 	cmd := exec.Command(d.cliPath, "--headless", "--no-auto-update", "--stdio")
 	cmd.Dir = spec.Workdir
 	cmd.Env = append([]string{}, spec.Env...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	proc.PrepareGroup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("copilot bridge stdin: %w", err)
@@ -111,8 +111,8 @@ func killProcessGroup(cmd *exec.Cmd) {
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	_ = proc.SignalGroup(cmd.Process, false)
+	_ = proc.SignalGroup(cmd.Process, true)
 	_ = cmd.Wait()
 }
 

@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/event"
@@ -71,7 +70,7 @@ func (m *DetachedManager) Start(ctx context.Context, req daemon.DetachedStart) (
 	cmd.Stdin = strings.NewReader(req.Task)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.Env = detachedChildEnv(req)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	proc.PrepareDetached(cmd)
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
 		return daemon.DetachedInfo{}, fmt.Errorf("detached: start: %w", err)
@@ -246,8 +245,8 @@ func (m *DetachedManager) Cancel(ctx context.Context, id ids.DispatchID) (daemon
 		return m.Get(ctx, id)
 	default:
 	}
-	if entry.cmd != nil && entry.cmd.Process != nil {
-		_ = entry.cmd.Process.Signal(syscall.SIGTERM)
+	if entry.cmd != nil {
+		_ = proc.TerminateProcess(entry.cmd.Process)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, detachedCancelGrace)
 	defer cancel()

@@ -34,4 +34,19 @@ func TestTraceChildAndHandbackFooter(t *testing.T) {
 	if got := hb.Footer(); got != "UNFIXED: lint warning; follow-up" {
 		t.Fatalf("Handback.Footer() = %q", got)
 	}
+
+	// Regression: a Goal mentioning "read-only" must not erase explicit Owns on BriefText round-trip.
+	b := subagents.Brief{
+		Goal:      "Add read-only cache mode to vault open",
+		Owns:      []string{"internal/store/vault/open.go"},
+		DoneCheck: "go test ./internal/store/vault/...",
+	}
+	rendered, err := b.Render()
+	if err != nil {
+		t.Fatalf("Brief.Render: %v", err)
+	}
+	parsed := subagents.BriefText(rendered).Brief()
+	if parsed.ReadOnly || len(parsed.Owns) != 1 || parsed.Owns[0] != "internal/store/vault/open.go" {
+		t.Fatalf("BriefText round-trip lost Owns when Goal mentioned read-only: %+v", parsed)
+	}
 }

@@ -32,8 +32,8 @@ func (e EndpointSpec) Merge(over EndpointSpec) EndpointSpec {
 	out.BaseURL = cmp.Or(over.BaseURL, out.BaseURL)
 	out.HTTPVersion = cmp.Or(over.HTTPVersion, out.HTTPVersion)
 	out.WirePaths = out.mergeWirePaths(out.WirePaths, over.WirePaths)
-	out.HeadersAdd = out.mergeHeaders(out.HeadersAdd, over.HeadersAdd)
-	out.HeadersDrop = out.addUnique(out.HeadersDrop, over.HeadersDrop)
+	out.HeadersAdd = stringMap(out.HeadersAdd).merge(over.HeadersAdd)
+	out.HeadersDrop = stringSlice(out.HeadersDrop).addUnique(over.HeadersDrop)
 	return out
 }
 
@@ -44,18 +44,6 @@ func (EndpointSpec) mergeWirePaths(base, over map[Wire]string) map[Wire]string {
 	out := maps.Clone(base)
 	if out == nil {
 		out = make(map[Wire]string, len(over))
-	}
-	maps.Copy(out, over)
-	return out
-}
-
-func (EndpointSpec) mergeHeaders(base, over map[string]string) map[string]string {
-	if len(base) == 0 && len(over) == 0 {
-		return nil
-	}
-	out := maps.Clone(base)
-	if out == nil {
-		out = make(map[string]string, len(over))
 	}
 	maps.Copy(out, over)
 	return out
@@ -146,10 +134,10 @@ func (m ModelNamingSpec) IsZero() bool {
 	return m.ServedTemplate == "" && m.VersionSeparator == "" && len(m.ModelWires) == 0
 }
 
-// Prefix returns the literal prefix before "{model}" when ServedTemplate has that form, else empty.
+// Prefix returns the literal prefix before "{model}" when ServedTemplate has a single "{model}" suffix, else empty.
 func (m ModelNamingSpec) Prefix() string {
 	prefix, ok := strings.CutSuffix(m.ServedTemplate, "{model}")
-	if !ok {
+	if !ok || strings.Contains(prefix, "{model}") {
 		return ""
 	}
 	return prefix
@@ -164,11 +152,14 @@ func (m ModelNamingSpec) FormatServed(model ModelID) ModelID {
 	if m.VersionSeparator == "." {
 		s = m.rewriteSep(s, '-', '.')
 	}
-	if m.ServedTemplate != "" && strings.Contains(m.ServedTemplate, "{model}") {
-		prefix := m.Prefix()
-		if prefix == "" || !strings.HasPrefix(s, prefix) {
-			s = strings.ReplaceAll(m.ServedTemplate, "{model}", s)
+	if prefix := m.Prefix(); prefix != "" {
+		if !strings.HasPrefix(s, prefix) {
+			return ModelID(prefix + s)
 		}
+		return ModelID(s)
+	}
+	if m.ServedTemplate != "" && strings.Contains(m.ServedTemplate, "{model}") {
+		s = strings.ReplaceAll(m.ServedTemplate, "{model}", s)
 	}
 	return ModelID(s)
 }
@@ -257,10 +248,10 @@ func (b AgentBindingSpec) Merge(over AgentBindingSpec) AgentBindingSpec {
 		v := *over.ViaProxy
 		out.ViaProxy = &v
 	}
-	out.EnvSet = out.mergeEnv(out.EnvSet, over.EnvSet)
-	out.EnvUnset = out.addUnique(out.EnvUnset, over.EnvUnset)
-	out.CLIFlags = out.addUnique(out.CLIFlags, over.CLIFlags)
-	out.Abilities = out.addUnique(out.Abilities, over.Abilities)
+	out.EnvSet = stringMap(out.EnvSet).merge(over.EnvSet)
+	out.EnvUnset = stringSlice(out.EnvUnset).addUnique(over.EnvUnset)
+	out.CLIFlags = stringSlice(out.CLIFlags).addUnique(over.CLIFlags)
+	out.Abilities = stringSlice(out.Abilities).addUnique(over.Abilities)
 	return out
 }
 
@@ -272,14 +263,28 @@ func (b AgentBindingSpec) IsZero() bool {
 }
 
 func (ModelNamingSpec) rewriteSep(id string, from, to byte) string {
-	digit := func(i int) bool { return i >= 0 && i < len(id) && id[i] >= '0' && id[i] <= '9' }
-	out := []byte(id)
-	for i := range out {
-		if out[i] == from && digit(i-1) && digit(i+1) {
-			out[i] = to
+	changed := false
+	for i := 1; i+1 < len(id); i++ {
+		if id[i] == from && id[i-1] >= '0' && id[i-1] <= '9' && id[i+1] >= '0' && id[i+1] <= '9' {
+			changed = true
+			break
 		}
 	}
-	return string(out)
+	if !changed {
+		return id
+	}
+	var stack [64]byte
+	buf := stack[:0]
+	if len(id) > len(stack) {
+		buf = make([]byte, 0, len(id))
+	}
+	buf = append(buf, id...)
+	for i := 1; i+1 < len(buf); i++ {
+		if buf[i] == from && buf[i-1] >= '0' && buf[i-1] <= '9' && buf[i+1] >= '0' && buf[i+1] <= '9' {
+			buf[i] = to
+		}
+	}
+	return string(buf)
 }
 
 func (ModelNamingSpec) mergeWires(base, over map[string]Wire) map[string]Wire {
@@ -294,21 +299,13 @@ func (ModelNamingSpec) mergeWires(base, over map[string]Wire) map[string]Wire {
 	return out
 }
 
-func (EndpointSpec) addUnique(base, extra []string) []string {
-	out := slices.Clone(base)
-	for _, s := range extra {
-		if s != "" && !slices.Contains(out, s) {
-			out = append(out, s)
-		}
-	}
-	return out
-}
+type stringMap map[string]string
 
-func (AgentBindingSpec) mergeEnv(base, over map[string]string) map[string]string {
+func (base stringMap) merge(over map[string]string) map[string]string {
 	if len(base) == 0 && len(over) == 0 {
 		return nil
 	}
-	out := maps.Clone(base)
+	out := maps.Clone(map[string]string(base))
 	if out == nil {
 		out = make(map[string]string, len(over))
 	}
@@ -316,8 +313,10 @@ func (AgentBindingSpec) mergeEnv(base, over map[string]string) map[string]string
 	return out
 }
 
-func (AgentBindingSpec) addUnique(base, extra []string) []string {
-	out := slices.Clone(base)
+type stringSlice []string
+
+func (base stringSlice) addUnique(extra []string) []string {
+	out := slices.Clone([]string(base))
 	for _, s := range extra {
 		if s != "" && !slices.Contains(out, s) {
 			out = append(out, s)

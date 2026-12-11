@@ -10,24 +10,44 @@ import (
 
 // WriteAtomic stages on the destination filesystem and syncs before rename so readers see only complete replacements.
 func WriteAtomic(path string, data []byte, perm os.FileMode) error {
-	return writeAtomic(path, data, perm, true)
+	_, err := writeAtomic(path, data, perm, true, false)
+	return err
 }
 
 // WriteAtomicNoSync replaces path via same-directory staging and atomic rename without fsync.
 // Use for regenerable or ephemeral files (formatted source, transient queues, local status) where torn reads must not
 // happen but power-loss durability is unnecessary.
 func WriteAtomicNoSync(path string, data []byte, perm os.FileMode) error {
-	return writeAtomic(path, data, perm, false)
+	_, err := writeAtomic(path, data, perm, false, false)
+	return err
 }
 
-func writeAtomic(path string, data []byte, perm os.FileMode, sync bool) (err error) {
+// WriteAtomicNoSyncStat is WriteAtomicNoSync returning the staged descriptor's FileInfo (ModTime and Size match path;
+// Name is the staging file's basename) without a post-rename path Stat.
+func WriteAtomicNoSyncStat(path string, data []byte, perm os.FileMode) (os.FileInfo, error) {
+	return writeAtomic(path, data, perm, false, true)
+}
+
+func stageTempFile(path string) (*os.File, error) {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create parent of %q: %w", path, err)
+	pattern := "." + filepath.Base(path) + ".tmp-*"
+	file, err := os.CreateTemp(dir, pattern)
+	if errors.Is(err, os.ErrNotExist) {
+		if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+			return nil, fmt.Errorf("create parent of %q: %w", path, mkErr)
+		}
+		file, err = os.CreateTemp(dir, pattern)
 	}
-	file, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("stage %q: %w", path, err)
+		return nil, fmt.Errorf("stage %q: %w", path, err)
+	}
+	return file, nil
+}
+
+func writeAtomic(path string, data []byte, perm os.FileMode, sync, wantStat bool) (info os.FileInfo, err error) {
+	file, err := stageTempFile(path)
+	if err != nil {
+		return nil, err
 	}
 	temp := file.Name()
 	defer func() {
@@ -38,24 +58,28 @@ func writeAtomic(path string, data []byte, perm os.FileMode, sync bool) (err err
 			err = errors.Join(err, removeErr)
 		}
 	}()
-	if err = writeFile(file, data, sync); err != nil {
-		return fmt.Errorf("write staged %q: %w", path, err)
-	}
-	if err = os.Chmod(temp, perm); err != nil {
-		return fmt.Errorf("chmod staged %q: %w", path, err)
+	if info, err = writeFile(file, data, perm, sync, wantStat); err != nil {
+		return nil, fmt.Errorf("write staged %q: %w", path, err)
 	}
 	if err = os.Rename(temp, path); err != nil {
-		return fmt.Errorf("replace %q: %w", path, err)
+		return nil, fmt.Errorf("replace %q: %w", path, err)
 	}
-	return nil
+	return info, nil
 }
 
-func writeFile(file *os.File, data []byte, sync bool) error {
+func writeFile(file *os.File, data []byte, perm os.FileMode, sync, wantStat bool) (os.FileInfo, error) {
 	_, err := file.Write(data)
+	if err == nil {
+		err = file.Chmod(perm)
+	}
 	if err == nil && sync {
 		err = file.Sync()
 	}
-	return errors.Join(err, file.Close())
+	var info os.FileInfo
+	if err == nil && wantStat {
+		info, err = file.Stat()
+	}
+	return info, errors.Join(err, file.Close())
 }
 
 // AppendLine holds the advisory lock through the complete write, including lines larger than a pipe buffer.

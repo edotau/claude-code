@@ -53,5 +53,13 @@ func (id NodeID) Kind() NodeKind {
 
 // IsValid reports a known prefix with a non-empty value.
 func (id NodeID) IsValid() bool {
-	return id.Kind() != "" && id.Value() != ""
+	p, v, ok := strings.Cut(string(id), ":")
+	if !ok || v == "" {
+		return false
+	}
+	switch p {
+	case "mod", "pkg", "ext", "file", "sym":
+		return true
+	}
+	return false
 }

@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/bank"
@@ -321,7 +320,7 @@ func spawnProxyDaemon(ctx context.Context, stateDir string) error {
 	defer func() { _ = logFile.Close() }()
 	cmd := exec.Command(exe, "gateway", "proxy", "--serve")
 	cmd.Stdout, cmd.Stderr = logFile, logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	proc.PrepareDetached(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/assets"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/vendorcfg"
 )
 
@@ -88,7 +89,7 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 		if spec.Prompt != "" {
 			if err := ctrl.SendMessage(ctx, spec.Prompt); err != nil {
 				_ = ctrl.Close(err)
-				_ = signalGroup(cmd, true)
+				_ = proc.SignalGroup(cmd.Process, true)
 				_ = out.Close()
 				_ = cmd.Wait()
 				return nil, fmt.Errorf("send initial prompt: %w", err)
@@ -119,7 +120,7 @@ func (d *Driver) startOnce(spec subagents.LaunchSpec, args, env []string) (*exec
 	} else if len(spec.Prompt) > stdinThreshold {
 		cmd.Stdin = strings.NewReader(spec.Prompt)
 	}
-	groupAttr(cmd)
+	proc.PrepareGroup(cmd)
 	stderr := &tailBuffer{max: 2048}
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()

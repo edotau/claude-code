@@ -17,6 +17,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/reach"
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
 )
@@ -35,7 +36,13 @@ func applyAgentModels(ctx context.Context, t *launch.Target) error {
 	if !t.Route.Provider.IsDatabricksWorkspace() || t.Agent != route.AgentCodex {
 		return nil
 	}
+	if t.Route.Runner != "" && t.Route.Runner != route.RunnerCLI {
+		return nil
+	}
 	profiles := cellProfiles(t.Cells)
+	if len(profiles) == 0 && t.Route.Profile != "" {
+		profiles = []route.ProfileID{t.Route.Profile}
+	}
 	rows, err := verifiedRows(ctx)
 	if err != nil {
 		return err
@@ -60,6 +67,7 @@ func applyAgentModels(ctx context.Context, t *launch.Target) error {
 		return fmt.Errorf("codex model %s has no complete catalog entry on databricks for %v; run claude-code gateway models --discover",
 			t.Route.Model, profiles)
 	}
+	t.CodexCatalog = path
 	t.CodexFlags = append(t.CodexFlags, "-c", "model_catalog_json="+strconv.Quote(path))
 	return nil
 }
@@ -157,24 +165,47 @@ func verifiedFamilyModels(
 	return out, nil
 }
 
-// writeCodexCatalog writes the catalog codex reads from model_catalog_json and returns the ids it lists. A model's
-// limits and reasoning range come from the harness catalog; the fields only codex knows come from codex's bundled entry
-// of the same model. A model missing either is left out and logged. The file name carries a hash of the content.
-func writeCodexCatalog(bin string, cat *models.Catalog, verified []verifiedModel) (string, []route.ModelID, error) {
+var codexBundledCache = fsx.NewStampCache[[]map[string]any](16, slices.Clone)
+
+func readCodexBundledModels(bin string) ([]map[string]any, error) {
+	resolved := bin
+	if real, err := filepath.EvalSymlinks(bin); err == nil && real != "" {
+		resolved = real
+	}
+	info, statErr := os.Stat(resolved)
+	if statErr == nil {
+		if cached, ok := codexBundledCache.Get(resolved, info.ModTime().UnixNano(), info.Size()); ok {
+			return cached, nil
+		}
+	}
 	raw, err := exec.Command(bin, "debug", "models", "--bundled").Output()
 	if err != nil {
-		return "", nil, fmt.Errorf("codex bundled catalog: %w", err)
+		return nil, fmt.Errorf("codex bundled catalog: %w", err)
 	}
 	var bundled struct {
 		Models []map[string]any `json:"models"`
 	}
 	if err := json.Unmarshal(raw, &bundled); err != nil {
-		return "", nil, fmt.Errorf("codex bundled catalog: %w", err)
+		return nil, fmt.Errorf("codex bundled catalog: %w", err)
+	}
+	if statErr == nil {
+		codexBundledCache.Put(resolved, info.ModTime().UnixNano(), info.Size(), bundled.Models)
+	}
+	return bundled.Models, nil
+}
+
+// writeCodexCatalog writes the catalog codex reads from model_catalog_json and returns the ids it lists. A model's
+// limits and reasoning range come from the harness catalog; the fields only codex knows come from codex's bundled entry
+// of the same model. A model missing either is left out and logged. The file name carries a hash of the content.
+func writeCodexCatalog(bin string, cat *models.Catalog, verified []verifiedModel) (string, []route.ModelID, error) {
+	bundledModels, err := readCodexBundledModels(bin)
+	if err != nil {
+		return "", nil, err
 	}
 	var entries []map[string]any
 	var listed []route.ModelID
 	for _, v := range verified {
-		e, err := codexEntry(v, cat, bundled.Models, len(entries)+1)
+		e, err := codexEntry(v, cat, bundledModels, len(entries)+1)
 		if err != nil {
 			slog.Warn("codex catalog: model left out", "model", v.id, "reason", err)
 			continue
@@ -190,10 +221,10 @@ func writeCodexCatalog(bin string, cat *models.Catalog, verified []verifiedModel
 	}
 	sum := sha256.Sum256(doc)
 	path := filepath.Join(paths.StateDir(), "codex", "catalog-"+hex.EncodeToString(sum[:6])+".json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return "", nil, err
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Size() == int64(len(doc)) {
+		return path, listed, nil
 	}
-	return path, listed, os.WriteFile(path, doc, 0o600)
+	return path, listed, fsx.WriteAtomicNoSync(path, doc, 0o600)
 }
 
 // codexEntry builds one entry from harness facts, filling what the harness lacks from the same model's bundled entry.

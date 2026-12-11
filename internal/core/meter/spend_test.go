@@ -50,3 +50,18 @@ func TestMicroUSDAndPricing(t *testing.T) {
 		t.Fatalf("mixed Spend.Add = %+v", sum)
 	}
 }
+
+func TestPriceRowWideCostOverflow(t *testing.T) {
+	opus := meter.PriceRow{OutputPerMTok: 75_000_000}
+	huge := meter.Usage{OutputTokens: 200_000_000_000, Requests: 5000}
+	if got, want := opus.Cost(huge), meter.MicroUSD(15_000_000_000_000); got != want {
+		t.Fatalf("Cost(200B tokens @ $75/MTok) = %d, want %d", got, want)
+	}
+	extreme := meter.PriceRow{InputPerMTok: 2_000_000}
+	if got := extreme.Cost(meter.Usage{InputTokens: math.MaxInt64}); got != meter.MicroUSD(math.MaxInt64) {
+		t.Fatalf("Cost(MaxInt64 @ $2/MTok) = %d, want MaxInt64", got)
+	}
+	if got := extreme.Cost(meter.Usage{InputTokens: math.MinInt64}); got != meter.MicroUSD(math.MinInt64) {
+		t.Fatalf("Cost(MinInt64 @ $2/MTok) = %d, want MinInt64", got)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 )
@@ -16,13 +17,17 @@ type PythonExtractor struct {
 	callRe     *regexp.Regexp
 }
 
-func NewPythonExtractor() *PythonExtractor {
-	return &PythonExtractor{
+var pythonPatterns = sync.OnceValue(func() PythonExtractor {
+	return PythonExtractor{
 		decl:       regexp.MustCompile(`^(?:async\s+)?(def|class)\s+([A-Za-z_]\w*)`),
 		methodDecl: regexp.MustCompile(`^(?:async\s+)?def\s+([A-Za-z_]\w*)`),
 		from:       regexp.MustCompile(`^from\s+([.\w]+)\s+import\s+(.+)$`),
 		callRe:     regexp.MustCompile(`\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(`),
 	}
+})
+
+func NewPythonExtractor() *PythonExtractor {
+	return new(pythonPatterns())
 }
 
 func (*PythonExtractor) Lang() graph.Lang         { return graph.LangPython }

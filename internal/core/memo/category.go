@@ -1,9 +1,6 @@
 package memo
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
 // FeedbackCategory classifies standing owner feedback notes for recall boosting and target matching.
 type FeedbackCategory string
@@ -33,7 +30,13 @@ func (FeedbackCategory) All() []FeedbackCategory {
 
 // IsValid reports whether c is one of the defined feedback categories.
 func (c FeedbackCategory) IsValid() bool {
-	return slices.Contains(c.All(), c)
+	switch c {
+	case CategoryPermissionsSettings, CategoryCodeDesign, CategoryRoutingProviders, CategoryAgentsDispatch,
+		CategoryWorktreesGit, CategoryTestingVerification, CategoryReviewRelease, CategoryPlansMemory,
+		CategoryOwnerWorkflow, CategoryProjectSpecific:
+		return true
+	}
+	return false
 }
 
 // Parse normalizes a raw category name or legacy "group:<slug>" value into a FeedbackCategory.
@@ -67,40 +70,173 @@ func (c FeedbackCategory) HasTriggerTerm(word string) bool {
 	if word == "" || !c.IsValid() {
 		return false
 	}
-	return slices.Contains(c.terms(), word) || slices.Contains(strings.Split(string(c), "-"), word)
+	return c.hasSlugWord(word) || c.hasTerm(word)
+}
+
+type catList [10]FeedbackCategory
+
+func (FeedbackCategory) catalog() catList {
+	return catList{
+		CategoryPermissionsSettings, CategoryCodeDesign, CategoryRoutingProviders, CategoryAgentsDispatch,
+		CategoryWorktreesGit, CategoryTestingVerification, CategoryReviewRelease, CategoryPlansMemory,
+		CategoryOwnerWorkflow, CategoryProjectSpecific,
+	}
+}
+
+type catScorer struct {
+	scores   [10]int
+	seen     [32]string
+	n        int
+	overflow map[string]struct{}
+}
+
+func (s *catScorer) addToken(c FeedbackCategory, tok string) {
+	if s.overflow != nil {
+		if _, exists := s.overflow[tok]; exists {
+			return
+		}
+		s.overflow[tok] = struct{}{}
+	} else {
+		for i := range s.n {
+			if s.seen[i] == tok {
+				return
+			}
+		}
+		if s.n < len(s.seen) {
+			s.seen[s.n] = tok
+			s.n++
+		} else {
+			s.overflow = make(map[string]struct{}, 64)
+			for _, prev := range s.seen {
+				s.overflow[prev] = struct{}{}
+			}
+			s.overflow[tok] = struct{}{}
+		}
+	}
+	cats := c.catalog()
+	for i, cat := range cats {
+		if cat.hasSlugWord(tok) {
+			s.scores[i] += 2
+		}
+		if cat.hasTerm(tok) {
+			s.scores[i]++
+		}
+	}
+}
+
+func (s *catScorer) addPaths(c FeedbackCategory, activePaths []string, repo string) {
+	cats := c.catalog()
+	for _, p := range activePaths {
+		norm := strings.ToLower(strings.TrimPrefix(p, "./"))
+		for i, cat := range cats {
+			if cat.matchesPath(norm) {
+				s.scores[i] += 2
+			}
+		}
+	}
+	if repo != "" && repo != "claude-code" {
+		s.scores[9] += 2 // CategoryProjectSpecific
+	}
+}
+
+func (s *catScorer) topIndices() (int, int) {
+	firstIdx, secondIdx := -1, -1
+	for i, sc := range s.scores {
+		if sc <= 0 {
+			continue
+		}
+		if firstIdx < 0 || sc > s.scores[firstIdx] {
+			secondIdx, firstIdx = firstIdx, i
+		} else if secondIdx < 0 || sc > s.scores[secondIdx] {
+			secondIdx = i
+		}
+	}
+	return firstIdx, secondIdx
+}
+
+func (s *catScorer) topTwo(c FeedbackCategory) []FeedbackCategory {
+	cats := c.catalog()
+	firstIdx, secondIdx := s.topIndices()
+	if firstIdx < 0 {
+		return []FeedbackCategory{}
+	}
+	if secondIdx < 0 {
+		return []FeedbackCategory{cats[firstIdx]}
+	}
+	return []FeedbackCategory{cats[firstIdx], cats[secondIdx]}
+}
+
+func (s *catScorer) scanText(c FeedbackCategory, text string) {
+	for i := range len(text) {
+		if text[i] >= 0x80 {
+			for _, tok := range strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+				return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+			}) {
+				s.addToken(c, tok)
+			}
+			return
+		}
+	}
+	var lowerBuf [64]byte
+	i := 0
+	for i < len(text) {
+		b := text[i]
+		if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')) {
+			i++
+			continue
+		}
+		start, hasUpper := i, false
+		for i < len(text) {
+			ch := text[i]
+			if ch >= 'A' && ch <= 'Z' {
+				hasUpper = true
+				i++
+			} else if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') {
+				i++
+			} else {
+				break
+			}
+		}
+		tok := text[start:i]
+		if !hasUpper {
+			s.addToken(c, tok)
+		} else if len(tok) <= len(lowerBuf) {
+			for k := range len(tok) {
+				ch := tok[k]
+				if ch >= 'A' && ch <= 'Z' {
+					ch += 'a' - 'A'
+				}
+				lowerBuf[k] = ch
+			}
+			s.addToken(c, string(lowerBuf[:len(tok)]))
+		} else {
+			s.addToken(c, strings.ToLower(tok))
+		}
+	}
 }
 
 // Infer returns up to two feedback categories triggered by query terms, active paths, or repo.
 func (c FeedbackCategory) Infer(terms []string, activePaths []string, repo string) []FeedbackCategory {
-	termSet := make(map[string]bool, len(terms))
+	var sc catScorer
 	for _, t := range terms {
-		for _, tok := range c.tokens(t) {
-			termSet[tok] = true
-		}
+		sc.scanText(c, t)
 	}
-	type scored struct {
-		cat   FeedbackCategory
-		score int
-		order int
+	sc.addPaths(c, activePaths, repo)
+	return sc.topTwo(c)
+}
+
+// InferredFor reports whether c ranks in the top two categories for terms without allocating a result slice.
+func (c FeedbackCategory) InferredFor(terms []string) bool {
+	if !c.IsValid() {
+		return false
 	}
-	var ranked []scored
-	for i, cat := range c.All() {
-		if sc := cat.score(termSet, activePaths, repo); sc > 0 {
-			ranked = append(ranked, scored{cat: cat, score: sc, order: i})
-		}
+	var sc catScorer
+	for _, t := range terms {
+		sc.scanText(c, t)
 	}
-	slices.SortFunc(ranked, func(a, b scored) int {
-		if a.score != b.score {
-			return b.score - a.score
-		}
-		return a.order - b.order
-	})
-	limit := min(2, len(ranked))
-	out := make([]FeedbackCategory, limit)
-	for i := range limit {
-		out[i] = ranked[i].cat
-	}
-	return out
+	firstIdx, secondIdx := sc.topIndices()
+	cats := c.catalog()
+	return (firstIdx >= 0 && cats[firstIdx] == c) || (secondIdx >= 0 && cats[secondIdx] == c)
 }
 
 // ClassifyFeedback picks a FeedbackCategory from frontmatter, legacy group:* keywords, or note text.
@@ -110,8 +246,9 @@ func (f Frontmatter) ClassifyFeedback(body string) FeedbackCategory {
 	}
 	var zero FeedbackCategory
 	for _, kw := range f.Keywords {
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(kw)), "group:") {
-			if cat, ok := zero.Parse(kw); ok {
+		trimmed := strings.TrimSpace(kw)
+		if len(trimmed) > 6 && strings.EqualFold(trimmed[:6], "group:") {
+			if cat, ok := zero.Parse(trimmed); ok {
 				return cat
 			}
 		}
@@ -119,70 +256,110 @@ func (f Frontmatter) ClassifyFeedback(body string) FeedbackCategory {
 	if f.Repo != "" && f.Repo != "claude-code" {
 		return CategoryProjectSpecific
 	}
-	text := f.Name + " " + f.Description + " " + strings.Join(f.Keywords, " ") + " " + body
-	if cats := zero.Infer(zero.tokens(text), nil, f.Repo); len(cats) > 0 {
-		return cats[0]
+	var sc catScorer
+	sc.scanText(zero, f.Name)
+	sc.scanText(zero, f.Description)
+	for _, kw := range f.Keywords {
+		sc.scanText(zero, kw)
+	}
+	sc.scanText(zero, body)
+	sc.addPaths(zero, nil, f.Repo)
+	firstIdx, _ := sc.topIndices()
+	if firstIdx >= 0 {
+		return zero.catalog()[firstIdx]
 	}
 	return CategoryOwnerWorkflow
 }
 
-func (c FeedbackCategory) score(termSet map[string]bool, activePaths []string, repo string) int {
-	score := 0
-	for _, part := range strings.Split(string(c), "-") {
-		if termSet[part] {
-			score += 2
-		}
-	}
-	for _, term := range c.terms() {
-		if termSet[term] {
-			score++
-		}
-	}
-	for _, p := range activePaths {
-		norm := strings.ToLower(strings.TrimPrefix(p, "./"))
-		for _, hint := range c.pathHints() {
-			if strings.Contains(norm, hint) {
-				score += 2
-				break
-			}
-		}
-	}
-	if c == CategoryProjectSpecific && repo != "" && repo != "claude-code" {
-		score += 2
-	}
-	return score
+func (c FeedbackCategory) hasSlugWord(word string) bool {
+	left, right, ok := strings.Cut(string(c), "-")
+	return ok && (word == left || word == right)
 }
 
-func (c FeedbackCategory) terms() []string {
+func (c FeedbackCategory) hasTerm(tok string) bool {
+	switch c {
+	case CategoryPermissionsSettings, CategoryCodeDesign, CategoryRoutingProviders,
+		CategoryAgentsDispatch, CategoryWorktreesGit:
+		return c.hasCoreTerm(tok)
+	default:
+		return c.hasWorkflowTerm(tok)
+	}
+}
+
+func (c FeedbackCategory) hasCoreTerm(tok string) bool {
 	switch c {
 	case CategoryPermissionsSettings:
-		return []string{"permission", "permissions", "settings", "allow", "deny", "gate", "scan",
-			"r40", "restriction", "vault", "install", "seed", "license", "tsnet", "lightbulb"}
+		switch tok {
+		case "permission", "permissions", "settings", "allow", "deny", "gate", "scan",
+			"r40", "restriction", "vault", "install", "seed", "license", "tsnet", "lightbulb":
+			return true
+		}
 	case CategoryCodeDesign:
-		return []string{"layer", "layers", "package", "architecture", "refactor", "style", "schema",
-			"typed", "extend", "dedup", "simplify", "cli", "verb", "flag", "fallback", "dockerfile"}
+		switch tok {
+		case "layer", "layers", "package", "architecture", "refactor", "style", "schema",
+			"typed", "extend", "dedup", "simplify", "cli", "verb", "flag", "fallback", "dockerfile":
+			return true
+		}
 	case CategoryRoutingProviders:
-		return []string{"route", "routing", "overlay", "provider", "providers", "profile", "model", "models",
-			"databricks", "gemini", "codex", "copilot", "opencode", "vendor", "jev", "opus", "sonnet", "benchmark"}
+		switch tok {
+		case "route", "routing", "overlay", "provider", "providers", "profile", "model", "models",
+			"databricks", "gemini", "codex", "copilot", "opencode", "vendor", "jev", "opus", "sonnet", "benchmark":
+			return true
+		}
 	case CategoryAgentsDispatch:
-		return []string{"dispatch", "subagent", "subagents", "fanout", "fan", "leaf", "leaves", "brief",
-			"roster", "peer", "peers", "cooldown", "retry", "retries", "backoff", "takeover", "budget", "account", "accounts"}
+		switch tok {
+		case "dispatch", "subagent", "subagents", "fanout", "fan", "leaf", "leaves", "brief",
+			"roster", "peer", "peers", "cooldown", "retry", "retries", "backoff", "takeover", "budget", "account", "accounts":
+			return true
+		}
 	case CategoryWorktreesGit:
-		return []string{"worktree", "worktrees", "lane", "lanes", "stage", "staging", "land", "landing", "branch", "commit"}
-	case CategoryTestingVerification:
-		return []string{"test", "tests", "testing", "verify", "verification", "race", "bench", "coverage", "doctor", "reproduce", "slow"}
-	case CategoryReviewRelease:
-		return []string{"review", "reviewer", "reviewers", "push", "unfixed", "collector", "golangci", "gopls", "audit", "ship"}
-	case CategoryPlansMemory:
-		return []string{"plan", "plans", "draft", "drafts", "memory", "bank", "recall", "remember",
-			"meditate", "reindex", "handoff", "backlog", "mdsmith", "archive"}
-	case CategoryOwnerWorkflow:
-		return []string{"approval", "approve", "recommended", "autonomy", "freeze", "priority", "restate", "records", "tty", "studio"}
-	case CategoryProjectSpecific:
-		return []string{"insilico", "abrsa", "portal", "cypress", "pytest", "jenkins", "jira"}
-	default:
-		return nil
+		switch tok {
+		case "worktree", "worktrees", "lane", "lanes", "stage", "staging", "land", "landing", "branch", "commit":
+			return true
+		}
 	}
+	return false
+}
+
+func (c FeedbackCategory) hasWorkflowTerm(tok string) bool {
+	switch c {
+	case CategoryTestingVerification:
+		switch tok {
+		case "test", "tests", "testing", "verify", "verification", "race", "bench", "coverage", "doctor", "reproduce", "slow":
+			return true
+		}
+	case CategoryReviewRelease:
+		switch tok {
+		case "review", "reviewer", "reviewers", "push", "unfixed", "collector", "golangci", "gopls", "audit", "ship":
+			return true
+		}
+	case CategoryPlansMemory:
+		switch tok {
+		case "plan", "plans", "draft", "drafts", "memory", "bank", "recall", "remember",
+			"meditate", "reindex", "handoff", "backlog", "mdsmith", "archive":
+			return true
+		}
+	case CategoryOwnerWorkflow:
+		switch tok {
+		case "approval", "approve", "recommended", "autonomy", "freeze", "priority", "restate", "records", "tty", "studio":
+			return true
+		}
+	case CategoryProjectSpecific:
+		switch tok {
+		case "insilico", "abrsa", "portal", "cypress", "pytest", "jenkins", "jira":
+			return true
+		}
+	}
+	return false
+}
+
+func (c FeedbackCategory) matchesPath(norm string) bool {
+	for _, hint := range c.pathHints() {
+		if strings.Contains(norm, hint) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c FeedbackCategory) pathHints() []string {
@@ -208,10 +385,4 @@ func (c FeedbackCategory) pathHints() []string {
 	default:
 		return nil
 	}
-}
-
-func (FeedbackCategory) tokens(s string) []string {
-	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
-	})
 }

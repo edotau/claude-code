@@ -12,6 +12,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 // configEnv carries inline opencode config; autoApproveEnv notifies hooks when --auto is active.
@@ -124,7 +125,7 @@ func (d *Driver) startCLI(ctx context.Context, spec subagents.LaunchSpec, model 
 	}
 	cmd := exec.Command(d.bin, cliArgv(spec, model)...)
 	cmd.Dir, cmd.Env = spec.Workdir, childEnv
-	ownGroup(cmd)
+	proc.PrepareGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, fmt.Errorf("opencode run: %w", err)
@@ -220,12 +221,12 @@ func (c *cliRun) Steer(context.Context, string) error {
 // Cancel ends the run's process group: TERM now, KILL after a grace if it is still running.
 func (c *cliRun) Cancel(context.Context, status.CancelPhase) error {
 	c.canceled.Store(true)
-	err := signalGroup(c.cmd, false)
+	err := proc.SignalGroup(c.cmd.Process, false)
 	go func() {
 		select {
 		case <-c.loopDone:
 		case <-time.After(3 * time.Second):
-			c.note(signalGroup(c.cmd, true))
+			c.note(proc.SignalGroup(c.cmd.Process, true))
 		}
 	}()
 	return err
@@ -239,7 +240,7 @@ func (c *cliRun) Close() error {
 	case <-c.loopDone:
 	default:
 		c.canceled.Store(true)
-		err = signalGroup(c.cmd, true)
+		err = proc.SignalGroup(c.cmd.Process, true)
 		<-c.loopDone
 	}
 	return errors.Join(err, c.lastErr())

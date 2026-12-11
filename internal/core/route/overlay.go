@@ -24,28 +24,17 @@ type Overlay struct {
 
 // Valid checks supplied selectors without choosing defaults or imposing agent/provider compatibility policy.
 func (o Overlay) Valid() bool {
-	selectors := []struct {
-		value string
-		valid bool
-	}{
-		{string(o.Agent), o.Agent.Valid()},
-		{string(o.Provider), o.Provider.Valid()},
-		{string(o.Profile), o.Profile.Valid()},
-		{o.Account, Account(o.Account).Valid()},
-		{string(o.Auth), o.Auth.Valid()},
-		{string(o.Model), o.Model.Valid()},
-		{string(o.Runner), o.Runner.Valid() || o.Runner == RunnerAuto},
-		{string(o.Tier), o.Tier.Valid()},
-		{string(o.Effort), o.Effort.Valid()},
-		{string(o.Pool), o.Pool.Valid()},
-		{string(o.Fallback), o.Fallback.Valid()},
-	}
-	for _, selector := range selectors {
-		if selector.value != "" && !selector.valid {
-			return false
-		}
-	}
-	return true
+	return (o.Agent == "" || o.Agent.Valid()) &&
+		(o.Provider == "" || o.Provider.Valid()) &&
+		(o.Profile == "" || o.Profile.Valid()) &&
+		(o.Account == "" || Account(o.Account).Valid()) &&
+		(o.Auth == "" || o.Auth.Valid()) &&
+		(o.Model == "" || o.Model.Valid()) &&
+		(o.Runner == "" || o.Runner.Valid() || o.Runner == RunnerAuto) &&
+		(o.Tier == "" || o.Tier.Valid()) &&
+		(o.Effort == "" || o.Effort.Valid()) &&
+		(o.Pool == "" || o.Pool.Valid()) &&
+		(o.Fallback == "" || o.Fallback.Valid())
 }
 
 // Merge applies non-empty delta selectors onto o; changing Provider or Profile clears stale identity fields.

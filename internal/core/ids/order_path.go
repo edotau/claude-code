@@ -52,7 +52,8 @@ func (id OrderID) Key() OrderKey {
 
 // IsValid reports a valid run and a valid key.
 func (id OrderID) IsValid() bool {
-	return id.Run().IsValid() && id.Key().IsValid()
+	run, key, ok := strings.Cut(string(id), "/")
+	return ok && RunID(run).IsValid() && OrderKey(key).IsValid()
 }
 
 // Stage builds the id of one of this order's stages: "<OrderID>/<StageKey>".
@@ -83,7 +84,8 @@ func (id StageID) Key() StageKey {
 
 // IsValid reports a valid order and a valid key.
 func (id StageID) IsValid() bool {
-	return id.Order().IsValid() && id.Key().IsValid()
+	order, key, ok := text(id).cutLast("/")
+	return ok && OrderID(order).IsValid() && StageKey(key).IsValid()
 }
 
 // Step builds the id of one step attempt round: "<StageID>/<round>.<StepKey>"; round is 1-based.
@@ -125,5 +127,10 @@ func (id StepID) Key() StepKey {
 
 // IsValid reports a valid stage, a round of at least 1 and a valid key.
 func (id StepID) IsValid() bool {
-	return id.Stage().IsValid() && id.Round() > 0 && id.Key().IsValid()
+	stage, last, ok := text(id).cutLast("/")
+	if !ok {
+		return false
+	}
+	round, key, dot := strings.Cut(string(last), ".")
+	return dot && text(round).count() > 0 && StepKey(key).IsValid() && StageID(stage).IsValid()
 }

@@ -2,6 +2,7 @@
 package exec
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -108,15 +109,17 @@ type Result struct {
 
 // dispatchRun holds the state of one Run call.
 type dispatchRun struct {
-	sup       *Supervisor
-	spec      subagents.LaunchSpec
-	rec       subagents.Dispatch
-	log       *os.File
-	scrub     *redact.Scrubber // nil when the dispatch has nothing to mask
-	deadline  time.Time
-	lastSaved time.Time
-	dirtySnap analyze.DirtySnapshot
-	ioErrs    []error
+	sup           *Supervisor
+	spec          subagents.LaunchSpec
+	rec           subagents.Dispatch
+	log           *os.File
+	logBuf        *bufio.Writer
+	lastFlush     time.Time
+	scrub         *redact.Scrubber // nil when the dispatch has nothing to mask
+	deadline      time.Time
+	lastUsageSave time.Time
+	dirtySnap     analyze.DirtySnapshot
+	ioErrs        []error
 }
 
 // Run supervises spec over hops in order; its error reports record I/O only, and Result is valid either way.
@@ -124,6 +127,14 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 	id := spec.Trace.Dispatch
 	if id == "" || len(hops) == 0 {
 		return Result{}, errors.New("exec: a dispatch id in the trace and at least one hop are required")
+	}
+	if spec.Role == subagents.RoleReviewer {
+		for _, hop := range hops {
+			if hop.Runner != subagents.ReviewerRunner {
+				return Result{}, fmt.Errorf("read-only reviewer requires the %s runner; got %q", subagents.ReviewerRunner, hop.Runner)
+			}
+		}
+		spec.ReadOnly, spec.Tools, spec.Abilities, spec.SessionID = true, false, nil, ""
 	}
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("exec: create record dir: %w", err)
@@ -135,7 +146,10 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 	start := time.Now()
 	scrub := scrubberFor(spec.Env, s.scrub)
 	rec, err := baseRecord(spec, hops[0], start, scrub)
-	r := &dispatchRun{sup: s, spec: spec, log: log, rec: rec, scrub: scrub}
+	r := &dispatchRun{
+		sup: s, spec: spec, log: log, logBuf: bufio.NewWriterSize(log, 16<<10),
+		lastFlush: start, rec: rec, scrub: scrub,
+	}
 	if err != nil {
 		r.collect(fmt.Errorf("exec: start token: %w", err))
 	}
@@ -149,6 +163,7 @@ func (s *Supervisor) Run(ctx context.Context, spec subagents.LaunchSpec, hops []
 	out, tries := r.walk(ctx, hops)
 	out, tries = r.settleAnswer(ctx, out, tries)
 	res := r.finish(ctx, out, tries, start)
+	r.flushLog()
 	r.collect(log.Close())
 	return res, errors.Join(r.ioErrs...)
 }

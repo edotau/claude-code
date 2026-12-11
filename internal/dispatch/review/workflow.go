@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/workflow"
 )
@@ -31,10 +34,14 @@ type RunState struct {
 func NewWorkflow(cfg Config) *workflow.SubWorkflow[RunState] {
 	prep := newReviewPrepareWorkflow()
 	rounds := newReviewRoundsWorkflow(cfg.Rounds)
-	return workflow.NewSequentialSubWorkflow("review",
-		workflow.StepWorkflow[RunState](prep),
-		workflow.StepWorkflow[RunState](rounds),
-	)
+	return workflow.NewSubWorkflow("review", workflow.FuncWorkflow("review", func(ctx context.Context, st RunState) (RunState, error) {
+		st, err := prep.Dispatch(ctx, st)
+		if err != nil {
+			return st, err
+		}
+		st, err = rounds.Dispatch(ctx, st)
+		return st, errors.Join(err, ctx.Err())
+	}))
 }
 
 func newReviewPrepareWorkflow() *workflow.SequentialOrchestrator[RunState] {
@@ -84,18 +91,20 @@ func newReviewRoundsWorkflow(rounds int) *workflow.LoopOrchestrator[RunState] {
 	if rounds <= 0 {
 		rounds = 1
 	}
-	roundBody := workflow.NewSequentialOrchestrator("review-round",
-		workflow.StepFunc("static", runStaticRoundStep),
-		workflow.StepFunc("reviewers", runReviewersParallelStep),
-		workflow.StepFunc("judge", runJudgeRoundStep),
-	)
 	hooks := workflow.LoopHooks[RunState]{
 		IsDone: func(st RunState) bool { return st.Stopped },
 	}
-	return workflow.NewLoopWorkflow("review-rounds", rounds, roundBody, hooks)
+	return workflow.NewLoopOrchestrator("review-rounds", rounds, func(ctx context.Context, st RunState) (RunState, error) {
+		st, err := runReviewersParallelStep(ctx, startReviewRound(st))
+		if err != nil && ctx.Err() == nil {
+			return st, err
+		}
+		st, publishErr := runJudgeRoundStep(ctx, st)
+		return st, errors.Join(err, publishErr)
+	}, hooks)
 }
 
-func runStaticRoundStep(_ context.Context, st RunState) (RunState, error) {
+func startReviewRound(st RunState) RunState {
 	st.Ordinal++
 	n := len(st.Ledger.Rounds) + 1
 	round := subagents.ReviewRound{
@@ -110,7 +119,7 @@ func runStaticRoundStep(_ context.Context, st RunState) (RunState, error) {
 	}
 	st.Current = round
 	st.Judgments = nil
-	return st, nil
+	return st
 }
 
 func runReviewersParallelStep(ctx context.Context, st RunState) (RunState, error) {
@@ -133,26 +142,65 @@ func runReviewersParallelStep(ctx context.Context, st RunState) (RunState, error
 	defer stop()
 	branches := make([]workflow.ParallelBranch[reviewResult], len(prompts))
 	for i, prompt := range prompts {
-		p := prompt
-		name := fmt.Sprintf("%s-%s-%s", p.Family, p.Lens, p.Shard)
+		name := fmt.Sprintf("%s-%s-%s", prompt.Family, prompt.Lens, prompt.Shard)
 		branches[i] = workflow.BranchFunc(name, func(_ context.Context, _ reviewResult) (reviewResult, error) {
-			return hedged.settle(runOneReviewer(hedged.ctx, st.Config, st.Ledger.Trace.Stage, p, emitSafe)), nil
+			return hedged.settle(runOneReviewer(hedged.ctx, st.Config, st.Ledger.Trace.Stage, prompt, emitSafe)), nil
 		})
 	}
+	results, err := dispatchReviewGroups(context.WithoutCancel(ctx), branches, len(st.Shards), conc)
+	for _, group := range results {
+		for _, result := range group {
+			st.Current.Reviewers = append(st.Current.Reviewers, result.judgment.ReviewerRun)
+			st.Current.Findings = append(st.Current.Findings, result.findings...)
+			st.Judgments = append(st.Judgments, result.judgment)
+		}
+	}
+	return st, err
+}
+
+type reviewerGroup struct {
+	branches []workflow.ParallelBranch[reviewResult]
+	slots    int
+}
+
+func dispatchReviewGroups(ctx context.Context, branches []workflow.ParallelBranch[reviewResult], shards, limit int) ([][]reviewResult, error) {
+	if len(branches) == 0 {
+		return nil, nil
+	}
+	if len(branches) == shards || len(branches) <= limit {
+		group, err := dispatchReviewerGroup(ctx, reviewerGroup{branches, limit})
+		return [][]reviewResult{group}, err
+	}
+	groups := slices.Collect(slices.Chunk(branches, shards))
+	jobs := make([]reviewerGroup, len(groups))
+	for index, group := range groups {
+		slots := limit / len(groups)
+		if index < limit%len(groups) {
+			slots++
+		}
+		jobs[index] = reviewerGroup{group, max(1, slots)}
+	}
+	return parallel.Map(ctx, limit, jobs, dispatchReviewerGroup)
+}
+
+func dispatchReviewerGroup(ctx context.Context, group reviewerGroup) ([]reviewResult, error) {
+	var out []reviewResult
 	par := workflow.NewParallelOrchestrator("review-reviewers", workflow.ParallelConfig[reviewResult]{
 		Policy:      workflow.ParallelBestEffort,
-		Concurrency: conc,
+		Concurrency: group.slots,
 		Merge: func(_ reviewResult, results []workflow.ParallelBranchResult[reviewResult]) (reviewResult, error) {
+			out = make([]reviewResult, 0, len(results))
 			for _, r := range results {
-				st.Current.Reviewers = append(st.Current.Reviewers, r.State.judgment.ReviewerRun)
-				st.Current.Findings = append(st.Current.Findings, r.State.findings...)
-				st.Judgments = append(st.Judgments, r.State.judgment)
+				if r.Err != nil {
+					return reviewResult{}, r.Err
+				}
+				out = append(out, r.State)
 			}
 			return reviewResult{}, nil
 		},
-	}, branches...)
-	_, _ = par.Dispatch(context.WithoutCancel(ctx), reviewResult{})
-	return st, nil
+	}, group.branches...)
+	_, err := par.Dispatch(ctx, reviewResult{})
+	return out, err
 }
 
 // hedge stops waiting for slower reviewers once every shard has a judgment and the grace period has passed.
@@ -214,32 +262,67 @@ func runJudgeRoundStep(ctx context.Context, st RunState) (RunState, error) {
 	st.Current.Findings = TriageAndVerifyInRepo(
 		ctx, st.Config.Jev, st.Config.Repo, st.Config.Head, st.Current.Findings, "", st.Config.MaxFindings,
 	)
-	st.Current.Verdict = judge(st.Current, st.Config.Bar)
-	if st.Current.Verdict == status.ReviewShip && priorOpen(st.Ledger) {
-		st.Current.Verdict = status.ReviewFixRequired
+	err := withLedgerLock(st.Config.StateDir, st.PatchID, func() error { return st.publishRound(ctx) })
+	if err != nil {
+		return st, errors.Join(err, ctx.Err())
 	}
 	emitReviewEvent(st.Config, ReviewEvent{
 		Kind: "round_done", Stage: fmt.Sprintf("round-%d", st.Current.N),
 		Verdict: st.Current.Verdict, Findings: len(st.Current.Findings),
 	})
+	st.Stopped = ctx.Err() != nil || st.Current.Verdict != status.ReviewShip
+	return st, nil
+}
+
+func (st *RunState) publishRound(ctx context.Context) error {
+	latest, exists, err := ReadLedger(st.Config.StateDir, st.PatchID)
+	if err != nil {
+		return err
+	}
+	if exists {
+		if latest.Repo != st.Config.Repo || latest.Bar != st.Config.Bar {
+			return errors.New("review ledger: repository or severity bar differs from existing review")
+		}
+		st.Ledger = latest
+	} else if len(st.Ledger.Rounds) != 0 {
+		return errors.New("review ledger removed during review")
+	}
+	if number := len(st.Ledger.Rounds) + 1; number != st.Current.N {
+		st.Current.N = number
+		for index := range st.Judgments {
+			st.Judgments[index].Round = number
+		}
+		for index := range st.Current.Findings {
+			finding := &st.Current.Findings[index]
+			finding.Key = ids.FindingKey(fmt.Sprintf("round-%d-%s", number, finding.Key))
+			finding.ID = ids.FindingID(string(st.Ledger.Trace.Stage) + "#" + string(finding.Key))
+		}
+	}
+	st.Current.Verdict = judge(st.Current, st.Config.Bar)
+	if st.Current.Verdict == status.ReviewShip && priorOpen(st.Ledger) {
+		st.Current.Verdict = status.ReviewFixRequired
+	}
+	if interrupted := ctx.Err(); interrupted != nil {
+		st.Ledger.Notes = append(st.Ledger.Notes, fmt.Sprintf("round %d interrupted: %v", st.Current.N, interrupted))
+		if st.Current.Verdict == status.ReviewShip {
+			st.Current.Verdict = status.ReviewUnjudged
+		}
+	}
+	st.Ledger.Base, st.Ledger.Head, st.Ledger.Cap = st.Config.Base, st.Config.Head, st.Config.Rounds
 	st.Ledger.Rounds = append(st.Ledger.Rounds, st.Current)
 	st.Ledger.Judgments = append(st.Ledger.Judgments, st.Judgments...)
-	st.Ledger.Updated = time.Now().UTC()
-	st.Ledger.Reviewed = st.Config.Head
-	if st.Current.Verdict == status.ReviewShip && st.Ordinal == st.Config.Rounds && ctx.Err() == nil {
-		recordReceipt(ctx, st.Config, &st.Ledger)
-	}
+	st.Ledger.Updated, st.Ledger.Reviewed = time.Now().UTC(), st.Config.Head
 	if err := WriteLedger(st.Config.StateDir, st.Ledger); err != nil {
-		return st, errors.Join(err, ctx.Err())
+		return err
 	}
-	if ctx.Err() != nil {
-		st.Stopped = true
-		return st, ctx.Err()
+	if st.Current.Verdict == status.ReviewShip && st.Ordinal == st.Config.Rounds && ctx.Err() == nil {
+		notes := len(st.Ledger.Notes)
+		recordReceipt(ctx, st.Config, &st.Ledger)
+		if len(st.Ledger.Notes) != notes {
+			return WriteLedger(st.Config.StateDir, st.Ledger)
+		}
 	}
-	if st.Current.Verdict != status.ReviewShip {
-		st.Stopped = true
-	}
-	return st, nil
+	return nil
 }
 
 // runParallelReviewers bridges unit tests directly onto the ParallelOrchestrator-backed reviewer round step.

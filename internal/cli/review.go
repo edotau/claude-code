@@ -392,7 +392,7 @@ func newReviewDispatcher(
 			failures = append(failures, fmt.Sprintf("%s: unknown family", norm))
 			continue
 		}
-		in, err := gateway.LoadPickInput(ctx, string(agent), gateway.ResolveFlags{Task: "code review"})
+		in, err := gateway.LoadPickInput(ctx, string(agent), gateway.ResolveFlags{Task: "code review", Runner: string(subagents.ReviewerRunner)})
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", norm, err))
 			continue

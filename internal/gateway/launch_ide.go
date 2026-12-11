@@ -15,6 +15,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -161,7 +162,7 @@ func electronLocked(dataDir string) bool {
 }
 
 func pidAlive(pid int) bool {
-	return pid > 0 && syscall.Kill(pid, 0) == nil
+	return proc.PIDAlive(pid)
 }
 
 // prepareIsolatedGUIDir creates a temp user-data-dir seeding non-secret UI prefs so a live window stays untouched.

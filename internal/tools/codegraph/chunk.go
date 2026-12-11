@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 )
@@ -54,75 +55,125 @@ func (idx *Index) opChunks(ctx context.Context, q graph.Query, res *graph.Result
 }
 
 func (idx *Index) chunkPackage(ctx context.Context, c *chunker, files []fileRow, tests bool) error {
+	active := make([]fileRow, 0, len(files))
 	for _, file := range files {
 		// A host-excluded Go file may hold no symbol rows of its own, so it has no declaration spans to cut at.
 		if (file.isTest && !tests) || file.state == stateExcluded {
 			continue
 		}
-		spans, err := idx.fileSpans(ctx, file)
-		if err != nil {
-			return err
-		}
-		imports, err := idx.fileImports(ctx, file.id)
-		if err != nil {
-			return err
-		}
-		for _, span := range spans {
+		active = append(active, file)
+	}
+	if len(active) == 0 {
+		return nil
+	}
+	spansByFile, err := idx.packageSpans(ctx, active)
+	if err != nil {
+		return err
+	}
+	importsByFile, err := idx.packageImports(ctx, active)
+	if err != nil {
+		return err
+	}
+	for _, file := range active {
+		imports := importsByFile[file.id]
+		for _, span := range finalizeFileSpans(file, spansByFile[file.id]) {
 			c.add(file, imports, span)
 		}
 	}
 	return nil
 }
 
-// fileSpans merges nested symbols (interface methods, grouped specs) into their enclosing declaration.
-func (idx *Index) fileSpans(ctx context.Context, file fileRow) ([]declSpan, error) {
-	var spans []declSpan
-	err := queryRows(ctx, idx.db, `SELECT key, line, end_line FROM nodes
-		WHERE file = ? AND kind = 'symbol' ORDER BY line, end_line DESC, key`, []any{file.id},
-		func(rows *sql.Rows) error {
-			var key graph.NodeID
-			var start, end int
-			if err := rows.Scan(&key, &start, &end); err != nil {
-				return err
-			}
-			if last := len(spans) - 1; last >= 0 && start <= spans[last].span.EndLine {
-				spans[last].span.EndLine = max(spans[last].span.EndLine, end)
-				spans[last].symbols = append(spans[last].symbols, key)
-				return nil
-			}
-			spans = append(spans, declSpan{span: graph.Span{Path: file.path, StartLine: start, EndLine: max(start, end)},
-				symbols: []graph.NodeID{key}})
-			return nil
-		})
-	if err != nil {
-		return nil, err
+func sqlIntPlaceholders(files []fileRow) (string, []any) {
+	args := make([]any, len(files))
+	for i, f := range files {
+		args[i] = f.id
 	}
+	return strings.TrimSuffix(strings.Repeat("?,", len(files)), ","), args
+}
+
+const sqlBatchFiles = 500
+
+// packageSpans loads and merges nested symbol declaration ranges for every file in files.
+func (idx *Index) packageSpans(ctx context.Context, files []fileRow) (map[int64][]declSpan, error) {
+	byID := make(map[int64]string, len(files))
+	for _, f := range files {
+		byID[f.id] = f.path
+	}
+	out := make(map[int64][]declSpan, len(files))
+	for batch := range slices.Chunk(files, sqlBatchFiles) {
+		if err := idx.packageSpansBatch(ctx, batch, byID, out); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (idx *Index) packageSpansBatch(
+	ctx context.Context, batch []fileRow, byID map[int64]string, out map[int64][]declSpan,
+) error {
+	inClause, args := sqlIntPlaceholders(batch)
+	q := `SELECT file, key, line, end_line FROM nodes
+		WHERE file IN (` + inClause + `) AND kind = 'symbol' ORDER BY file, line, end_line DESC, key`
+	return queryRows(ctx, idx.db, q, args, func(rows *sql.Rows) error {
+		var fileID int64
+		var key graph.NodeID
+		var start, end int
+		if err := rows.Scan(&fileID, &key, &start, &end); err != nil {
+			return err
+		}
+		spans := out[fileID]
+		if last := len(spans) - 1; last >= 0 && start <= spans[last].span.EndLine {
+			spans[last].span.EndLine = max(spans[last].span.EndLine, end)
+			spans[last].symbols = append(spans[last].symbols, key)
+			out[fileID] = spans
+			return nil
+		}
+		out[fileID] = append(spans, declSpan{
+			span:    graph.Span{Path: byID[fileID], StartLine: start, EndLine: max(start, end)},
+			symbols: []graph.NodeID{key},
+		})
+		return nil
+	})
+}
+
+func finalizeFileSpans(file fileRow, spans []declSpan) []declSpan {
 	if (file.lang == graph.LangGo || file.lang == graph.LangPython || file.lang == graph.LangTypeScript) && len(spans) > 0 {
-		return spans, nil
+		return spans
 	}
 	if file.lines == 0 {
-		return nil, nil
+		return nil
 	}
 	// Go, Python and TypeScript symbols carry declaration ranges worth cutting at; other files stay whole.
 	whole := declSpan{span: graph.Span{Path: file.path, StartLine: 1, EndLine: file.lines}}
 	for _, span := range spans {
 		whole.symbols = append(whole.symbols, span.symbols...)
 	}
-	return []declSpan{whole}, nil
+	return []declSpan{whole}
 }
 
-func (idx *Index) fileImports(ctx context.Context, fileID int64) ([]string, error) {
-	var imports []string
-	err := queryRows(ctx, idx.db, `SELECT d.key FROM edges e JOIN nodes d ON d.id = e.dst
-		WHERE e.src = ? AND e.kind = 'imports' ORDER BY d.key`, []any{fileID}, func(rows *sql.Rows) error {
-		var key graph.NodeID
-		if err := rows.Scan(&key); err != nil {
-			return err
+func (idx *Index) packageImports(ctx context.Context, files []fileRow) (map[int64][]string, error) {
+	out := make(map[int64][]string, len(files))
+	for batch := range slices.Chunk(files, sqlBatchFiles) {
+		inClause, args := sqlIntPlaceholders(batch)
+		q := `SELECT e.src, d.key FROM edges e JOIN nodes d ON d.id = e.dst
+			WHERE e.src IN (` + inClause + `) AND e.kind = 'imports' ORDER BY e.src, d.key`
+		err := queryRows(ctx, idx.db, q, args, func(rows *sql.Rows) error {
+			var fileID int64
+			var key graph.NodeID
+			if err := rows.Scan(&fileID, &key); err != nil {
+				return err
+			}
+			out[fileID] = append(out[fileID], key.Value())
+			return nil
+		})
+		if err != nil {
+			return nil, err
 		}
-		imports = append(imports, key.Value())
-		return nil
-	})
-	return slices.Compact(imports), err
+	}
+	for id, imps := range out {
+		out[id] = slices.Compact(imps)
+	}
+	return out, nil
 }
 
 // chunker fills one chunk until the next declaration would pass the target; a declaration is never cut.

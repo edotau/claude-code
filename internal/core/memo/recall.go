@@ -2,7 +2,6 @@ package memo
 
 import (
 	"context"
-	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
@@ -141,23 +140,103 @@ func (h RecallHit) Relevant(words []string) bool {
 			return true
 		}
 	}
-	text := strings.ToLower(h.Name + " " + h.Description + " " + h.Snippet)
-	n := 0
-	var matched []string
+	if len(words) == 0 {
+		return false
+	}
+	need := min(2, len(words))
+	asciiHit := h.isASCII(h.Name) && h.isASCII(h.Description) && h.isASCII(h.Snippet)
+	joinedLower := ""
+	if !asciiHit {
+		joinedLower = strings.ToLower(h.Name + " " + h.Description + " " + h.Snippet)
+	}
+	var matchedBuf [8]string
+	matched := matchedBuf[:0]
 	for _, word := range words {
-		if strings.Contains(text, word) {
-			n++
+		if h.matchesWord(word, asciiHit, &joinedLower) {
 			matched = append(matched, word)
+			if len(matched) >= need {
+				return true
+			}
 		}
 	}
-	if len(words) > 0 && n >= min(2, len(words)) {
-		return true
-	}
-	if n == 0 || !h.Category.IsValid() || !slices.Contains(h.Category.Infer(words, nil, ""), h.Category) {
+	if len(matched) == 0 || !h.Category.InferredFor(words) {
 		return false
 	}
 	for _, word := range matched {
 		if h.Category.HasTriggerTerm(word) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h RecallHit) matchesWord(word string, asciiHit bool, joinedLower *string) bool {
+	if word == "" {
+		return true
+	}
+	if !asciiHit || strings.IndexByte(word, ' ') >= 0 || !h.isASCII(word) {
+		if *joinedLower == "" {
+			*joinedLower = strings.ToLower(h.Name + " " + h.Description + " " + h.Snippet)
+		}
+		return strings.Contains(*joinedLower, word)
+	}
+	if h.hasASCIIUpper(word) {
+		return false
+	}
+	return h.containsASCIIFold(h.Name, word) || h.containsASCIIFold(h.Description, word) || h.containsASCIIFold(h.Snippet, word)
+}
+
+func (RecallHit) hasASCIIUpper(s string) bool {
+	for i := range len(s) {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			return true
+		}
+	}
+	return false
+}
+
+func (RecallHit) isASCII(s string) bool {
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+func (RecallHit) containsASCIIFold(s, word string) bool {
+	wlen := len(word)
+	if wlen > len(s) {
+		return false
+	}
+	w0 := word[0]
+	if w0 >= 'A' && w0 <= 'Z' {
+		w0 += 'a' - 'A'
+	}
+	limit := len(s) - wlen
+	for i := 0; i <= limit; i++ {
+		c0 := s[i]
+		if c0 >= 'A' && c0 <= 'Z' {
+			c0 += 'a' - 'A'
+		}
+		if c0 != w0 {
+			continue
+		}
+		match := true
+		for k := 1; k < wlen; k++ {
+			sc, wc := s[i+k], word[k]
+			if sc >= 'A' && sc <= 'Z' {
+				sc += 'a' - 'A'
+			}
+			if wc >= 'A' && wc <= 'Z' {
+				wc += 'a' - 'A'
+			}
+			if sc != wc {
+				match = false
+				break
+			}
+		}
+		if match {
 			return true
 		}
 	}

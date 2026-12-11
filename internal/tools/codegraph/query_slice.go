@@ -8,12 +8,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/tools/codegraph/extract"
 )
@@ -98,6 +100,7 @@ func (idx *Index) opSlice(ctx context.Context, q graph.Query, res *graph.Result)
 		res.Unresolved = s.unresolved
 		return nil
 	}
+	s.preloadTargets(ctx, q.Targets)
 	for _, target := range q.Targets {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -325,10 +328,57 @@ func (s *sliceSession) appendSlice(cs graph.CodeSlice) {
 	s.out = append(s.out, cs)
 }
 
+type sliceFilePair struct {
+	rel string
+	abs string
+}
+
+func (s *sliceSession) preloadTargets(ctx context.Context, targets []string) {
+	if len(targets) < 4 {
+		return
+	}
+	var pending []sliceFilePair
+	seen := make(map[string]bool, len(targets))
+	for _, raw := range targets {
+		spec := parseSliceTargetWith(raw, s.resolveFile)
+		if spec.rel == "" || spec.abs == "" || seen[spec.rel] || s.files[spec.rel] != nil {
+			continue
+		}
+		seen[spec.rel] = true
+		pending = append(pending, sliceFilePair{rel: spec.rel, abs: spec.abs})
+	}
+	s.preloadFilePairs(ctx, pending)
+}
+
+func (s *sliceSession) preloadFilePairs(ctx context.Context, pending []sliceFilePair) {
+	if len(pending) < 4 {
+		return
+	}
+	parsed, _ := parallel.Map(ctx, min(len(pending), max(1, runtime.GOMAXPROCS(0))), pending,
+		func(pctx context.Context, p sliceFilePair) (*parsedSliceFile, error) {
+			pf, _ := s.parseFile(pctx, p.rel, p.abs)
+			return pf, nil
+		})
+	for _, pf := range parsed {
+		if pf != nil {
+			s.files[pf.rel] = pf
+		}
+	}
+}
+
 func (s *sliceSession) loadFile(ctx context.Context, rel, abs string) (*parsedSliceFile, error) {
 	if pf, ok := s.files[rel]; ok {
 		return pf, nil
 	}
+	pf, err := s.parseFile(ctx, rel, abs)
+	if err != nil {
+		return nil, err
+	}
+	s.files[rel] = pf
+	return pf, nil
+}
+
+func (s *sliceSession) parseFile(ctx context.Context, rel, abs string) (*parsedSliceFile, error) {
 	src, err := os.ReadFile(abs)
 	if err != nil {
 		return nil, err
@@ -344,7 +394,6 @@ func (s *sliceSession) loadFile(ctx context.Context, rel, abs string) (*parsedSl
 		pf.symbols = sortSliceSymbols(facts.Symbols)
 		break
 	}
-	s.files[rel] = pf
 	return pf, nil
 }
 
@@ -555,7 +604,7 @@ func resolveRootFile(canonRoot, candidate string) (string, string, fileStatus) {
 		return "", "", fileEscape
 	}
 	info, err := os.Stat(clean)
-	if err != nil || info.IsDir() {
+	if err != nil || !info.Mode().IsRegular() {
 		return "", "", fileMissing
 	}
 	abs, err := fsx.Canonical(clean)
@@ -761,6 +810,7 @@ func (s *sliceSession) handleGrep(ctx context.Context, res *graph.Result) error 
 		return err
 	}
 	sliceCap := grepCapFor(s.q.Limit)
+	s.preloadGrepHits(ctx, hits, sliceCap)
 	for _, hit := range hits {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -768,6 +818,27 @@ func (s *sliceSession) handleGrep(ctx context.Context, res *graph.Result) error 
 		s.addGrepHit(ctx, hit, sliceCap, res)
 	}
 	return nil
+}
+
+func (s *sliceSession) preloadGrepHits(ctx context.Context, hits []grepHit, sliceCap int) {
+	maxFiles := len(hits)
+	if sliceCap > 0 && sliceCap*2 < maxFiles {
+		maxFiles = sliceCap * 2
+	}
+	var pending []sliceFilePair
+	seen := make(map[string]bool, min(maxFiles, 32))
+	for _, h := range hits {
+		if len(pending) >= maxFiles {
+			break
+		}
+		rel, abs, st := s.resolveFile(h.rel)
+		if st != fileOK || seen[rel] || s.files[rel] != nil {
+			continue
+		}
+		seen[rel] = true
+		pending = append(pending, sliceFilePair{rel: rel, abs: abs})
+	}
+	s.preloadFilePairs(ctx, pending)
 }
 
 func (s *sliceSession) resolveGrepScopes() []string {
@@ -947,22 +1018,38 @@ func grepInGo(
 	if err != nil {
 		return nil, err
 	}
-	var hits []grepHit
+	scannable := make([]string, 0, len(files))
 	for _, rel := range files {
-		if !matchesScope(rel, scopes) || (!tests && isTestRelPath(rel)) {
-			continue
-		}
-		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			continue
-		}
-		for i, line := range splitFileLines(src) {
-			if re.MatchString(line) {
-				hits = append(hits, grepHit{rel: rel, line: i + 1})
-			}
+		if matchesScope(rel, scopes) && (tests || !isTestRelPath(rel)) {
+			scannable = append(scannable, rel)
 		}
 	}
+	perFile, err := parallel.Map(ctx, max(1, runtime.GOMAXPROCS(0)), scannable,
+		func(_ context.Context, rel string) ([]grepHit, error) {
+			return grepOneFileInGo(root, rel, re), nil
+		})
+	if err != nil {
+		return nil, err
+	}
+	var hits []grepHit
+	for _, fileHits := range perFile {
+		hits = append(hits, fileHits...)
+	}
 	return hits, nil
+}
+
+func grepOneFileInGo(root, rel string, re *regexp.Regexp) []grepHit {
+	src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return nil
+	}
+	var hits []grepHit
+	for i, line := range splitFileLines(src) {
+		if re.MatchString(line) {
+			hits = append(hits, grepHit{rel: rel, line: i + 1})
+		}
+	}
+	return hits
 }
 
 func compileGrepRegexp(pattern string, fixed bool) *regexp.Regexp {

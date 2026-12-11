@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	sdk "github.com/github/copilot-sdk/go"
@@ -20,6 +19,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 type cliHandle struct {
@@ -49,7 +49,7 @@ func (d *Driver) startCLI(ctx context.Context, spec subagents.LaunchSpec) (subag
 	cmd := exec.Command(d.cliPath, args...)
 	cmd.Dir = spec.Workdir
 	cmd.Env = childEnv
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	proc.PrepareGroup(cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = os.Remove(usageFile)
@@ -277,5 +277,5 @@ func (c *cliHandle) stopProcess() {
 	if c.cmd == nil || c.cmd.Process == nil {
 		return
 	}
-	_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGTERM)
+	_ = proc.SignalGroup(c.cmd.Process, false)
 }

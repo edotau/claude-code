@@ -88,26 +88,17 @@ func (r Resolved) Clone() Resolved {
 
 // Valid checks structural consistency, not availability; tier and effort may be absent on explicit model routes.
 func (r Resolved) Valid() bool {
-	checks := []bool{
-		r.Agent.Valid(),
-		r.Provider.Valid(),
-		r.Profile.Valid(),
-		r.Login.Valid(),
-		r.Login == r.Provider.Login(r.Profile),
-		r.Model.Valid(),
-		r.Wire.Valid(),
-		r.Runner.Valid(),
-		r.Surface.Valid(),
-		r.Tier == "" || r.Tier.Valid(),
-		r.Effort == "" || r.Effort.Valid(),
-		!r.ViaProxy || !r.Direct,
-	}
-	for _, valid := range checks {
-		if !valid {
-			return false
-		}
-	}
-	return true
+	return r.Agent.Valid() &&
+		r.Provider.Valid() &&
+		r.Profile.Valid() &&
+		r.Login.matches(r.Provider, r.Profile) &&
+		r.Model.Valid() &&
+		r.Wire.Valid() &&
+		r.Runner.Valid() &&
+		r.Surface.Valid() &&
+		(r.Tier == "" || r.Tier.Valid()) &&
+		(r.Effort == "" || r.Effort.Valid()) &&
+		(!r.ViaProxy || !r.Direct)
 }
 
 // ID derives identity from the route coordinates; wire, runner and effort are not RouteID components.
@@ -118,17 +109,19 @@ func (r Resolved) ID() RouteID {
 // Validate reports the identity fields a resolved model must carry together: provider, profile, login, the plain and
 // served ids, and the endpoint base URL it is sent to; a launch refuses a route missing any of them up front.
 func (r Resolved) Validate() error {
+	hasServed := r.Served != "" || r.Model != ""
+	hasEndpoint := r.EndpointSpec != nil && r.EndpointSpec.BaseURL != ""
+	if r.Provider != "" && r.Profile != "" && r.Login != "" && r.Model != "" && hasServed && hasEndpoint {
+		return nil
+	}
 	var missing []string
 	for name, empty := range map[string]bool{
 		"provider": r.Provider == "", "profile": r.Profile == "", "login": r.Login == "", "model": r.Model == "",
-		"served": r.DisplayModel() == "", "endpoint": r.EndpointSpec == nil || r.EndpointSpec.BaseURL == "",
+		"served": r.DisplayModel() == "", "endpoint": !hasEndpoint,
 	} {
 		if empty {
 			missing = append(missing, name)
 		}
-	}
-	if len(missing) == 0 {
-		return nil
 	}
 	slices.Sort(missing)
 	return fmt.Errorf("route %s·%s/%s is missing %s", r.Provider, r.Profile, r.Model, strings.Join(missing, ", "))
@@ -141,6 +134,13 @@ func (r Resolved) Complete() error {
 	if err := r.Validate(); err != nil {
 		return err
 	}
+	if r.Agent != "" && r.Served != "" && r.CLIModel != "" && r.Wire != "" &&
+		r.Runner != "" && r.Surface != "" && r.Exposure != "" && r.Endpoint != "" && r.AuthSpec != nil {
+		if !r.Valid() {
+			return fmt.Errorf("route %s·%s/%s has an invalid field", r.Provider, r.Profile, r.Model)
+		}
+		return nil
+	}
 	var missing []string
 	for name, empty := range map[string]bool{
 		"agent": r.Agent == "", "served": r.Served == "", "cli_model": r.CLIModel == "", "wire": r.Wire == "",
@@ -152,13 +152,7 @@ func (r Resolved) Complete() error {
 		}
 	}
 	slices.Sort(missing)
-	switch {
-	case len(missing) > 0:
-		return fmt.Errorf("route %s·%s/%s is missing %s", r.Provider, r.Profile, r.Model, strings.Join(missing, ", "))
-	case !r.Valid():
-		return fmt.Errorf("route %s·%s/%s has an invalid field", r.Provider, r.Profile, r.Model)
-	}
-	return nil
+	return fmt.Errorf("route %s·%s/%s is missing %s", r.Provider, r.Profile, r.Model, strings.Join(missing, ", "))
 }
 
 // CLIArg is the model argument the vendor CLI is handed: the one a launch settled, else the served id.

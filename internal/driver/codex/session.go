@@ -7,12 +7,12 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/proc"
 )
 
 type session struct {
@@ -55,10 +55,7 @@ func (h *session) stop(cause error) error {
 		return h.killErr
 	}
 	h.cause = cause
-	h.killErr = syscall.Kill(-h.cmd.Process.Pid, syscall.SIGKILL)
-	if errors.Is(h.killErr, syscall.ESRCH) {
-		h.killErr = nil
-	}
+	h.killErr = proc.SignalGroup(h.cmd.Process, true)
 	return h.killErr
 }
 

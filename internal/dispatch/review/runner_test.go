@@ -3,6 +3,7 @@ package review
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -23,6 +24,82 @@ type reviewerFunc func(context.Context, ReviewPrompt) (ReviewOutput, error)
 
 func (f reviewerFunc) RunReview(ctx context.Context, prompt ReviewPrompt) (ReviewOutput, error) {
 	return f(ctx, prompt)
+}
+
+func BenchmarkReviewerSingle(b *testing.B) {
+	cfg := Config{AuthorFamily: "claude", Families: []string{"gpt"}, Exec: reviewerFunc(
+		func(_ context.Context, prompt ReviewPrompt) (ReviewOutput, error) {
+			return ReviewOutput{Family: prompt.Family, Text: `{"findings":[],"verdict":"SHIP"}`}, nil
+		},
+	)}
+	for b.Loop() {
+		var round subagents.ReviewRound
+		results := runParallelReviewers(b.Context(), cfg, Ledger{}, 1, 1, []string{"a"}, &round)
+		if len(results) != 1 || results[0].Status != status.ReviewerJudged {
+			b.Fatal("missing single-reviewer judgment")
+		}
+	}
+}
+
+func BenchmarkReviewerStall(b *testing.B) {
+	cfg := Config{
+		AuthorFamily: "claude", Families: []string{"gemini", "gpt"}, Concurrency: 2,
+		ReviewerTimeout: 25 * time.Millisecond, HedgeGrace: 2 * time.Millisecond,
+		Exec: reviewerFunc(func(ctx context.Context, prompt ReviewPrompt) (ReviewOutput, error) {
+			if prompt.Family == "gemini" {
+				<-ctx.Done()
+				return ReviewOutput{}, ctx.Err()
+			}
+			return ReviewOutput{Family: prompt.Family, Text: `{"findings":[],"verdict":"SHIP"}`}, nil
+		}),
+	}
+	var judged, hedged, notRun int
+	for b.Loop() {
+		var round subagents.ReviewRound
+		results := runParallelReviewers(b.Context(), cfg, Ledger{}, 1, 1, []string{"a", "b", "c", "d"}, &round)
+		if len(results) != 8 {
+			b.Fatalf("got %d reviewer records, want 8", len(results))
+		}
+		for _, result := range results {
+			switch result.Status {
+			case status.ReviewerJudged:
+				judged++
+			case status.ReviewerHedged:
+				hedged++
+			case status.ReviewerNotRun:
+				notRun++
+			default:
+				b.Fatalf("unexpected reviewer status %q", result.Status)
+			}
+		}
+	}
+	if judged != 4*b.N {
+		b.Fatalf("got %d judgments, want %d", judged, 4*b.N)
+	}
+	b.ReportMetric(float64(judged)/float64(b.N), "judged/op")
+	b.ReportMetric(float64(hedged)/float64(b.N), "hedged/op")
+	b.ReportMetric(float64(notRun)/float64(b.N), "notrun/op")
+}
+
+func BenchmarkTriageCapped(b *testing.B) {
+	findings := make([]subagents.Finding, 256)
+	for index := range findings {
+		findings[index] = subagents.Finding{File: fmt.Sprintf("pkg%d/source.go", index%8), Line: index + 1,
+			Severity: status.SeverityHigh, Claim: "a distinct location needs review"}
+	}
+	for b.Loop() {
+		if got := Triage(findings, status.SeverityHigh, DefaultMaxFindings); len(got) != DefaultMaxFindings {
+			b.Fatalf("got %d findings", len(got))
+		}
+	}
+}
+
+func BenchmarkVerifyCleanRound(b *testing.B) {
+	for b.Loop() {
+		if _, ok := resolveVerifyWindows(b.Context(), ".", "HEAD", nil); ok {
+			b.Fatal("empty review produced a verification window")
+		}
+	}
 }
 
 func TestRunReviewerDiscardsUnjudgedOutput(t *testing.T) {

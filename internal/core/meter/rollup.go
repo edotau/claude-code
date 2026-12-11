@@ -20,8 +20,27 @@ func (r UsageRow) Key(loc *time.Location) RollupKey {
 	if loc == nil {
 		loc = time.UTC
 	}
+	ts := r.Timestamp.In(loc)
+	y, m, d := ts.Date()
+	var day string
+	if y >= 0 && y <= 9999 {
+		var buf [10]byte
+		buf[0] = byte('0' + y/1000)
+		buf[1] = byte('0' + (y/100)%10)
+		buf[2] = byte('0' + (y/10)%10)
+		buf[3] = byte('0' + y%10)
+		buf[4] = '-'
+		buf[5] = byte('0' + int(m)/10)
+		buf[6] = byte('0' + int(m)%10)
+		buf[7] = '-'
+		buf[8] = byte('0' + d/10)
+		buf[9] = byte('0' + d%10)
+		day = string(buf[:])
+	} else {
+		day = ts.Format(DayLayout)
+	}
 	return RollupKey{
-		Day:      r.Timestamp.In(loc).Format(DayLayout),
+		Day:      day,
 		Agent:    r.Agent,
 		Provider: r.Provider,
 		Profile:  r.Profile,

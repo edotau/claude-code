@@ -15,6 +15,7 @@ import (
 
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/redact"
 )
 
@@ -67,7 +68,7 @@ func (t *tail) String() string {
 
 // launch starts cmd and the goroutines that feed the prompt, read events and watch ctx.
 func launch(ctx context.Context, cmd *exec.Cmd, dir string, spec subagents.LaunchSpec, plans []subagents.AbilityPlan) (*session, error) {
-	isolate(cmd)
+	proc.PrepareGroup(cmd)
 	cmd.WaitDelay = exitGrace
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -177,13 +178,13 @@ func (s *session) watch(ctx context.Context) {
 // shutdown starts the kill timer first so no write or pipe close can hold off the group kill.
 func (s *session) shutdown() {
 	killed := make(chan struct{})
-	timer := time.AfterFunc(exitGrace, func() { _ = signalGroup(s.cmd.Process, true); close(killed) })
+	timer := time.AfterFunc(exitGrace, func() { _ = proc.SignalGroup(s.cmd.Process, true); close(killed) })
 	defer timer.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second) // a Pi that stops reading must not stall
 	_ = s.send(ctx, map[string]any{"type": "abort"})
 	cancel()
 	s.closeStdin()
-	_ = signalGroup(s.cmd.Process, false)
+	_ = proc.SignalGroup(s.cmd.Process, false)
 	select {
 	case <-s.done:
 	case <-killed:
@@ -245,10 +246,10 @@ func (s *session) reap() {
 	select {
 	case <-exited:
 	case <-time.After(exitGrace):
-		_ = signalGroup(s.cmd.Process, true)
+		_ = proc.SignalGroup(s.cmd.Process, true)
 		<-exited
 	}
-	_ = signalGroup(s.cmd.Process, true) // descendants may outlive the leader
+	_ = proc.SignalGroup(s.cmd.Process, true) // descendants may outlive the leader
 }
 
 func (s *session) finish(st *state) {
@@ -296,9 +297,9 @@ func (s *session) Cancel(ctx context.Context, phase status.CancelPhase) error {
 		return s.send(ctx, map[string]any{"type": "abort"})
 	case status.CancelSignaled:
 		s.closeStdin()
-		return signalGroup(s.cmd.Process, false)
+		return proc.SignalGroup(s.cmd.Process, false)
 	case status.CancelCanceled:
-		return signalGroup(s.cmd.Process, true)
+		return proc.SignalGroup(s.cmd.Process, true)
 	}
 	return fmt.Errorf("pi: unknown cancel phase %q", phase)
 }

@@ -6,45 +6,58 @@ import (
 	"strings"
 )
 
-// IsBash reports whether the tool call runs a shell command in any supported agent dialect.
-func (in HookInput) IsBash() bool {
-	switch strings.ToLower(strings.TrimSpace(in.ToolName)) {
-	case "bash", "run_command", "shell", "execute_command":
-		return true
-	default:
+func (in HookInput) isToolIn(names ...string) bool {
+	s := strings.TrimSpace(in.ToolName)
+	if s == "" {
 		return false
 	}
+	for i := range len(s) {
+		if s[i] >= 0x80 {
+			return slices.Contains(names, strings.ToLower(s))
+		}
+	}
+	for _, n := range names {
+		if len(s) == len(n) && in.equalASCIIFold(s, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func (HookInput) equalASCIIFold(s, lower string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lower[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// IsBash reports whether the tool call runs a shell command in any supported agent dialect.
+func (in HookInput) IsBash() bool {
+	return in.isToolIn("bash", "run_command", "shell", "execute_command")
 }
 
 // IsWrite reports whether the tool call creates or modifies a file in any supported agent dialect.
 func (in HookInput) IsWrite() bool {
-	switch strings.ToLower(strings.TrimSpace(in.ToolName)) {
-	case "write", "edit", "multiedit", "write_file", "edit_file", "create", "apply_patch", "patch",
-		"replace_file_content", "multi_replace_file_content", "write_to_file", "notebookedit":
-		return true
-	default:
-		return false
-	}
+	return in.isToolIn(
+		"write", "edit", "multiedit", "write_file", "edit_file", "create", "apply_patch", "patch",
+		"replace_file_content", "multi_replace_file_content", "write_to_file", "notebookedit",
+	)
 }
 
 // IsRead reports whether the tool call reads a file in any supported agent dialect.
 func (in HookInput) IsRead() bool {
-	switch strings.ToLower(strings.TrimSpace(in.ToolName)) {
-	case "read", "read_file", "view_file", "view":
-		return true
-	default:
-		return false
-	}
+	return in.isToolIn("read", "read_file", "view_file", "view")
 }
 
 // IsAgent reports whether the tool call spawns a subagent in any supported agent dialect.
 func (in HookInput) IsAgent() bool {
-	switch strings.ToLower(strings.TrimSpace(in.ToolName)) {
-	case "agent", "task", "invoke_subagent", "subagent", "spawn_agent":
-		return true
-	default:
-		return false
-	}
+	return in.isToolIn("agent", "task", "invoke_subagent", "subagent", "spawn_agent")
 }
 
 // StopText is the final reply a Stop payload carries, under whichever key the agent's dialect uses; "" when none.
@@ -215,11 +228,10 @@ func (f hookFields) edit() (ToolEdit, bool) {
 
 // applyPatchText extracts raw patch text of Codex apply_patch or OpenCode patch from command, input, patch, patchText.
 func (in HookInput) applyPatchText() string {
-	name := strings.ToLower(strings.TrimSpace(in.ToolName))
-	if (name != "apply_patch" && name != "patch") || len(in.ToolInput) == 0 {
+	if !in.isToolIn("apply_patch", "patch") || len(in.ToolInput) == 0 {
 		return ""
 	}
-	for _, key := range []string{"command", "input", "patch", "patchText"} {
+	for _, key := range [...]string{"command", "input", "patch", "patchText"} {
 		if s, ok := in.ToolInput[key].(string); ok && strings.TrimSpace(s) != "" {
 			return s
 		}
@@ -233,7 +245,7 @@ func (in HookInput) applyPatchPaths() []string {
 	if text == "" {
 		return nil
 	}
-	prefixes := []string{"*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "}
+	prefixes := [...]string{"*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "}
 	var out []string
 	for line := range strings.SplitSeq(text, "\n") {
 		trimmed := strings.TrimRight(line, "\r")
@@ -254,43 +266,72 @@ func (in HookInput) applyPatchWrite() (ToolWrite, bool) {
 	if text == "" {
 		return ToolWrite{}, false
 	}
-	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	if strings.Contains(text, "*** Add File: ") && !strings.Contains(text, "*** Update File: ") {
-		return in.applyPatchAdd(lines)
+		return in.applyPatchAdd(text)
 	}
-	return in.applyPatchEdits(lines)
+	return in.applyPatchEdits(text)
 }
 
-func (in HookInput) applyPatchAdd(lines []string) (ToolWrite, bool) {
-	var body []string
-	inFile := false
-	for _, line := range lines {
+func (HookInput) forEachPatchLine(text string, fn func(line string)) {
+	for len(text) > 0 {
+		idx := strings.IndexByte(text, '\n')
+		if idx < 0 {
+			fn(text)
+			return
+		}
+		line := text[:idx]
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
+		fn(line)
+		text = text[idx+1:]
+	}
+}
+
+func (in HookInput) applyPatchAdd(text string) (ToolWrite, bool) {
+	var b strings.Builder
+	inFile, added := false, false
+	in.forEachPatchLine(text, func(line string) {
 		switch {
 		case strings.HasPrefix(line, "*** Add File: "):
 			inFile = true
 		case strings.HasPrefix(line, "*** "):
 			inFile = false
 		case inFile && strings.HasPrefix(line, "+"):
-			body = append(body, line[1:])
+			if added {
+				b.WriteByte('\n')
+			}
+			b.WriteString(line[1:])
+			added = true
 		}
-	}
-	if len(body) == 0 {
+	})
+	if !added {
 		return ToolWrite{}, false
 	}
-	return ToolWrite{Whole: true, Content: strings.Join(body, "\n")}, true
+	return ToolWrite{Whole: true, Content: b.String()}, true
 }
 
-func (in HookInput) applyPatchEdits(lines []string) (ToolWrite, bool) {
+func (in HookInput) applyPatchEdits(text string) (ToolWrite, bool) {
 	var edits []ToolEdit
-	var oldLines, newLines []string
+	var oldBuf, newBuf strings.Builder
+	hasOld, hasNew := false, false
 	flush := func() {
-		if len(oldLines) > 0 || len(newLines) > 0 {
-			edits = append(edits, ToolEdit{Old: strings.Join(oldLines, "\n"), New: strings.Join(newLines, "\n")})
-			oldLines, newLines = nil, nil
+		if hasOld || hasNew {
+			edits = append(edits, ToolEdit{Old: oldBuf.String(), New: newBuf.String()})
+			oldBuf.Reset()
+			newBuf.Reset()
+			hasOld, hasNew = false, false
 		}
 	}
+	appendLine := func(b *strings.Builder, has *bool, s string) {
+		if *has {
+			b.WriteByte('\n')
+		}
+		b.WriteString(s)
+		*has = true
+	}
 	inHunk := false
-	for _, line := range lines {
+	in.forEachPatchLine(text, func(line string) {
 		switch {
 		case strings.HasPrefix(line, "@@"):
 			flush()
@@ -300,13 +341,14 @@ func (in HookInput) applyPatchEdits(lines []string) (ToolWrite, bool) {
 			inHunk = false
 		case !inHunk || len(line) == 0:
 		case line[0] == ' ':
-			oldLines, newLines = append(oldLines, line[1:]), append(newLines, line[1:])
+			appendLine(&oldBuf, &hasOld, line[1:])
+			appendLine(&newBuf, &hasNew, line[1:])
 		case line[0] == '-':
-			oldLines = append(oldLines, line[1:])
+			appendLine(&oldBuf, &hasOld, line[1:])
 		case line[0] == '+':
-			newLines = append(newLines, line[1:])
+			appendLine(&newBuf, &hasNew, line[1:])
 		}
-	}
+	})
 	flush()
 	return ToolWrite{Edits: edits}, len(edits) > 0
 }

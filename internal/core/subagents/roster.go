@@ -111,25 +111,64 @@ func (r RosterEntry) LeafPrompt() string {
 	if r.OmitClaudeMd {
 		return ""
 	}
-	return r.withoutRelaySection()
+	return r.withoutSections("Invocation", "Relay Dispatch")
 }
 
-func (r RosterEntry) withoutRelaySection() string {
-	text := strings.TrimSpace(r.SystemPrompt)
-	const header = "\n## Relay Dispatch"
-	idx := strings.Index(text, header)
-	if idx < 0 {
-		if strings.HasPrefix(text, "## Relay Dispatch") {
-			idx = 0
-		} else {
-			return text
+func (r RosterEntry) withoutSections(titles ...string) string {
+	raw := strings.TrimSpace(r.SystemPrompt)
+	hasAny := false
+	for _, t := range titles {
+		if strings.Contains(raw, t) {
+			hasAny = true
+			break
 		}
 	}
-	rest := text[idx+len(header):]
-	if next := strings.Index(rest, "\n## "); next >= 0 {
-		return strings.TrimSpace(text[:idx] + "\n" + rest[next+1:])
+	if !hasAny {
+		return raw
 	}
-	return strings.TrimSpace(text[:idx])
+	var b strings.Builder
+	b.Grow(len(raw))
+	var fenceChar byte
+	fenceLen := 0
+	skip, first := false, true
+	for line := range strings.SplitSeq(raw, "\n") {
+		clean := strings.TrimRight(line, "\r")
+		fenceChar, fenceLen = r.nextFence(clean, fenceChar, fenceLen)
+		if fenceLen == 0 && strings.HasPrefix(clean, "## ") {
+			title := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(clean[3:]), "#"))
+			skip = slices.Contains(titles, title)
+		}
+		if !skip {
+			if !first {
+				b.WriteByte('\n')
+			}
+			b.WriteString(clean)
+			first = false
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (RosterEntry) nextFence(line string, curChar byte, curLen int) (byte, int) {
+	trimmed := strings.TrimLeft(line, " \t")
+	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
+		return curChar, curLen
+	}
+	ch := trimmed[0]
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return curChar, curLen
+	}
+	if curLen == 0 {
+		return ch, n
+	}
+	if ch == curChar && n >= curLen && strings.TrimSpace(trimmed[n:]) == "" {
+		return 0, 0
+	}
+	return curChar, curLen
 }
 
 // WorkerPrompt returns the leaf system prompt for direct execution; thin relay entries inherit claude.md only

@@ -91,3 +91,18 @@ func TestRoutedEndpointOverridesAndNormalization(t *testing.T) {
 		t.Fatalf("empty endpoint unexpectedly injected model_provider: %v", ownArgs)
 	}
 }
+
+func TestModelCatalogOverride(t *testing.T) {
+	d := New("/bin/codex")
+	catSpec := subagents.LaunchSpec{
+		Prompt: "hi",
+		Env:    []string{"HARNESS_CODEX_MODEL_CATALOG=/tmp/cat.json", "KEEP=1"},
+	}
+	catArgs, _ := d.arguments(catSpec)
+	if !slices.Contains(catArgs, `model_catalog_json="/tmp/cat.json"`) {
+		t.Fatalf("missing model_catalog_json override in %v", catArgs)
+	}
+	if gotPath, cleanEnv := extractModelCatalog(catSpec.Env); gotPath != "/tmp/cat.json" || len(cleanEnv) != 1 || cleanEnv[0] != "KEEP=1" {
+		t.Fatalf("extractModelCatalog = (%q, %v)", gotPath, cleanEnv)
+	}
+}

@@ -71,6 +71,17 @@ func ledgerPath(stateDir, patchID string) (string, error) {
 	return filepath.Join(stateDir, "reviews", patchID+".json"), nil
 }
 
+func withLedgerLock(stateDir, patchID string, update func() error) error {
+	path, err := ledgerPath(stateDir, patchID)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return fsx.WithFileLock(path+".lock", update)
+}
+
 // ReadLedger reports missing ledgers separately; unsupported schemas and corrupt evidence are not treated as empty.
 func ReadLedger(stateDir, patchID string) (Ledger, bool, error) {
 	var ledger Ledger

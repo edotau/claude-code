@@ -91,12 +91,12 @@ func writeRunDir(root string, models, settings []byte) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("pi: run dir: %w", err)
 	}
-	if err := fsx.WriteAtomic(filepath.Join(dir, "models.json"), models, 0o600); err != nil {
+	if err := fsx.WriteAtomicNoSync(filepath.Join(dir, "models.json"), models, 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("pi: write models.json: %w", err)
 	}
 	if len(settings) > 0 {
-		if err := fsx.WriteAtomic(filepath.Join(dir, "settings.json"), settings, 0o600); err != nil {
+		if err := fsx.WriteAtomicNoSync(filepath.Join(dir, "settings.json"), settings, 0o600); err != nil {
 			_ = os.RemoveAll(dir)
 			return "", fmt.Errorf("pi: write settings.json: %w", err)
 		}
@@ -193,7 +193,7 @@ func writeSystemPromptFile(dir string, spec *subagents.LaunchSpec) error {
 		return nil
 	}
 	path := filepath.Join(dir, "system.md")
-	if err := fsx.WriteAtomic(path, []byte(spec.SystemPrompt), 0o600); err != nil {
+	if err := fsx.WriteAtomicNoSync(path, []byte(spec.SystemPrompt), 0o600); err != nil {
 		return fmt.Errorf("pi: write system.md: %w", err)
 	}
 	spec.SystemPrompt = path

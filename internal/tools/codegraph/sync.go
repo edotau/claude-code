@@ -12,11 +12,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/graph"
 	"github.com/edotau/claude-code/internal/platform/fsx"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/store/sqlite"
 	"github.com/edotau/claude-code/internal/tools/codegraph/extract"
 )
@@ -210,29 +210,18 @@ func (idx *Index) staleFiles(plan syncPlan) []fileScan {
 // scanFiles hashes and extracts every stale file on GOMAXPROCS workers.
 func (idx *Index) scanFiles(ctx context.Context, plan syncPlan) ([]fileScan, error) {
 	scans := idx.staleFiles(plan)
-	jobs := make(chan int)
-	var wg sync.WaitGroup
-	for range max(1, runtime.GOMAXPROCS(0)) {
-		wg.Go(func() {
-			for i := range jobs {
-				if !scans[i].gone && ctx.Err() == nil {
-					idx.scanOne(ctx, plan, &scans[i])
-				}
-			}
-		})
-	}
+	indices := make([]int, len(scans))
 	for i := range scans {
-		jobs <- i
+		indices[i] = i
 	}
-	close(jobs)
-	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	for _, scan := range scans {
-		if scan.err != nil {
-			return nil, scan.err
+	err := parallel.ForEach(ctx, max(1, runtime.GOMAXPROCS(0)), indices, func(pctx context.Context, i int) error {
+		if !scans[i].gone && pctx.Err() == nil {
+			idx.scanOne(pctx, plan, &scans[i])
 		}
+		return scans[i].err
+	})
+	if err != nil {
+		return nil, err
 	}
 	return scans, nil
 }

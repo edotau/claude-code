@@ -75,9 +75,9 @@ func (id ProfileID) Valid() bool {
 	if id == "" || id == "." || id == ".." {
 		return false
 	}
-	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"
-	for _, c := range id {
-		if !strings.ContainsRune(alphabet, c) {
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
 			return false
 		}
 	}
@@ -94,6 +94,14 @@ type LoginID string
 func (id LoginID) Valid() bool {
 	provider, profile, ok := strings.Cut(string(id), "·")
 	return ok && ProviderID(provider).Valid() && ProfileID(profile).Valid()
+}
+
+func (id LoginID) matches(provider ProviderID, profile ProfileID) bool {
+	const sep = "·"
+	wantLen := len(provider) + len(sep) + len(profile)
+	s := string(id)
+	return len(s) == wantLen && s[:len(provider)] == string(provider) &&
+		s[len(provider):len(provider)+len(sep)] == sep && s[len(provider)+len(sep):] == string(profile)
 }
 
 // String preserves the stored spelling, including invalid input.

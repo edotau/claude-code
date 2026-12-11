@@ -28,6 +28,26 @@ error and waits for every worker before returning. On failure it returns no part
   processes and downstream load.
 - It lives in `platform`, so call it from any layer above; it must not import anything internal.
 
+## Choosing how work flows
+
+Three decisions from the [Go Patterns catalog](https://github.com/tmrts/go-patterns/tree/master) matter before sizing
+a channel or starting workers:
+
+- **Does the producer need to run independently?** For a synchronous traversal, keep a plain loop. If callers need
+  lazy iteration across an API, Go 1.23+ supports `iter.Seq[T]`: return as soon as `yield(item)` returns false.
+  A caller can `break` after one item without draining a channel or cancelling a producer. Use a channel when the
+  producer really is asynchronous, and give it a [cancellable send](#cancellable-pipeline-stage).
+- **Who must see each item?** Workers reading one channel divide the work; they do not each receive a copy. For
+  notifications to every subscriber, give each subscription its own delivery path and decide what happens when it
+  fills. Coalescing progress is fine if only the latest value matters; a required event needs backpressure or replay.
+  The [device event stream](../../../internal/ops/devices/events.go) disconnects a stalled client, then replays from
+  its last event ID or sends a snapshot if history expired. A snapshot restores state, not every missed transition.
+- **Can a slow upstream occupy every worker?** A global worker limit caps total load but does not reserve progress
+  for other upstreams. When they must progress independently, partition capacity by upstream (a *bulkhead*) within
+  the total budget. Workflow leaves already have `Config.ProviderSlots` in the [runner](../../../internal/workflow/slots.go).
+  When designing admission, do not occupy a global slot while waiting for an upstream slot; make the wait cancellable
+  and release acquired slots on every exit. Stall one upstream at capacity and check that another can still finish.
+
 ## Child processes and cancellation
 
 Run captured child commands through `proc.Run(ctx, proc.Spec{...})`. It starts the child in its own process group; on

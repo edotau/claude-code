@@ -16,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/proc"
 	"github.com/edotau/claude-code/internal/platform/textx"
 	"github.com/edotau/claude-code/internal/provider/routing/models"
@@ -77,8 +78,7 @@ func ChangedSinceBase(ctx context.Context, repo, base string) ([]string, error) 
 
 // SimplifyFindings runs the codegraph Go quality caps per Go file and the Markdown checks over the .md files.
 func SimplifyFindings(ctx context.Context, repo string, files []string) ([]analyze.Finding, error) {
-	var findings []analyze.Finding
-	var markdown []string
+	var goAbs, markdown []string
 	for _, file := range files {
 		abs := file
 		if !filepath.IsAbs(abs) {
@@ -86,22 +86,48 @@ func SimplifyFindings(ctx context.Context, repo string, files []string) ([]analy
 		}
 		switch {
 		case strings.HasSuffix(file, ".go"):
-			found, err := goQualityFindings(repo, abs)
-			if err != nil {
-				return findings, err
-			}
-			findings = append(findings, found...)
+			goAbs = append(goAbs, abs)
 		case strings.HasSuffix(file, ".md"):
 			if _, err := os.Stat(abs); err == nil {
 				markdown = append(markdown, abs)
 			}
 		}
 	}
-	if len(markdown) == 0 {
-		return findings, nil
+	findings, err := simplifyGoFindings(ctx, repo, goAbs)
+	if err != nil || len(markdown) == 0 {
+		return findings, err
 	}
 	md, err := analyze.CheckMarkdown(ctx, repo, markdown, "")
 	return append(findings, md...), err
+}
+
+func simplifyGoFindings(ctx context.Context, repo string, goAbs []string) ([]analyze.Finding, error) {
+	if len(goAbs) < 4 {
+		var findings []analyze.Finding
+		for _, abs := range goAbs {
+			found, err := analyze.LintGoFileRel(repo, abs)
+			if err != nil {
+				return findings, err
+			}
+			findings = append(findings, found...)
+		}
+		return findings, nil
+	}
+	parts := make([][]analyze.Finding, len(goAbs))
+	indices := make([]int, len(goAbs))
+	for i := range goAbs {
+		indices[i] = i
+	}
+	err := parallel.ForEach(ctx, min(len(goAbs), 8), indices, func(_ context.Context, i int) error {
+		found, lerr := analyze.LintGoFileRel(repo, goAbs[i])
+		parts[i] = found
+		return lerr
+	})
+	var findings []analyze.Finding
+	for _, part := range parts {
+		findings = append(findings, part...)
+	}
+	return findings, err
 }
 
 const DefaultMaxFindings = 10

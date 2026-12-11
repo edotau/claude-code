@@ -124,14 +124,14 @@ func sameServeLease(a, b *servers.Lease) bool {
 // saveUsage flushes live running token totals at most once per second so dashboards see progress in flight.
 func (r *dispatchRun) saveUsage(u meter.Usage, now time.Time) {
 	r.rec.Usage = u
-	if now.Sub(r.lastSaved) < time.Second {
+	if !r.lastUsageSave.IsZero() && now.Sub(r.lastUsageSave) < time.Second {
 		return
 	}
-	r.lastSaved = now
+	r.lastUsageSave = now
 	r.save()
 }
 
-// appendEvent writes one envelope line as it arrives, then hands it to the sink.
+// appendEvent buffers or flushes one envelope line as it arrives, then hands it to the sink.
 func (r *dispatchRun) appendEvent(m subagents.StreamMsg) {
 	if r.scrub != nil {
 		m = r.maskMsg(m)
@@ -142,11 +142,37 @@ func (r *dispatchRun) appendEvent(m subagents.StreamMsg) {
 		r.collect(fmt.Errorf("exec: encode event: %w", err))
 		return
 	}
-	if _, err := r.log.Write(append(line, '\n')); err != nil {
-		r.collect(fmt.Errorf("exec: append event: %w", err))
-	}
+	immediate := r.sup.sink != nil || (m.Kind != subagents.StreamText && m.Kind != subagents.StreamThinking)
+	r.writeEventLine(immediate, append(line, '\n'))
 	if r.sup.sink != nil {
 		r.sup.sink(env)
+	}
+}
+
+func (r *dispatchRun) writeEventLine(immediate bool, line []byte) {
+	if r.logBuf == nil {
+		if _, err := r.log.Write(line); err != nil {
+			r.collect(fmt.Errorf("exec: append event: %w", err))
+		}
+		return
+	}
+	if _, err := r.logBuf.Write(line); err != nil {
+		r.collect(fmt.Errorf("exec: append event: %w", err))
+		return
+	}
+	now := time.Now()
+	if immediate || now.Sub(r.lastFlush) >= 100*time.Millisecond {
+		r.lastFlush = now
+		r.flushLog()
+	}
+}
+
+func (r *dispatchRun) flushLog() {
+	if r.logBuf == nil || r.logBuf.Buffered() == 0 {
+		return
+	}
+	if err := r.logBuf.Flush(); err != nil {
+		r.collect(fmt.Errorf("exec: flush events: %w", err))
 	}
 }
 
@@ -249,6 +275,7 @@ func (r *dispatchRun) finish(ctx context.Context, out hopOutcome, tries []HopTry
 	rec.Plan = hopPlan(tries, start)
 	rec.Changed = r.changed(ctx)
 	r.formatTouched(ctx, rec.Route.Agent, rec.Changed)
+	r.flushLog()
 	r.rec = rec
 	r.save()
 	c := out.comp

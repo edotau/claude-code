@@ -109,8 +109,10 @@ func (c stopCause) stopped() bool { return c.canceled || c.budget != "" }
 // watch pumps events until the stream closes, a watchdog fires, or ctx ends.
 func (r *dispatchRun) watch(ctx context.Context, h subagents.SessionHandle, st *stream) stopCause {
 	b := r.spec.Budget
-	var quiet silence
+	var quiet, flush silence
 	defer quiet.stop()
+	defer flush.stop()
+	defer r.flushLog()
 	quiet.arm(b.Stall)
 	var deadlineC <-chan time.Time
 	if !r.deadline.IsZero() {
@@ -126,7 +128,16 @@ func (r *dispatchRun) watch(ctx context.Context, h subagents.SessionHandle, st *
 				return stopCause{}
 			}
 			r.take(m, st)
+			if r.logBuf != nil && r.logBuf.Buffered() > 0 {
+				flush.arm(100 * time.Millisecond)
+			} else {
+				flush.stop()
+			}
 			quiet.arm(b.Idle) // any message, thinking included, is progress
+		case <-flush.c:
+			flush.c = nil
+			r.lastFlush = time.Now()
+			r.flushLog()
 		case <-quiet.c:
 			if st.seen {
 				return stopCause{budget: meter.BudgetIdle}
