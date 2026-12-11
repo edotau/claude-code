@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/loss"
@@ -87,6 +88,70 @@ func (c *clientWriter) Flush() error {
 	return c.err
 }
 
+// sseKeepaliveInterval bounds silent reasoning pauses before an SSE comment frame keeps proxies and clients alive.
+var sseKeepaliveInterval = 15 * time.Second
+
+// keepaliveWriter serializes SSE frames with periodic ": keepalive" comments during long reasoning pauses.
+type keepaliveWriter struct {
+	mu   sync.Mutex
+	out  *clientWriter
+	stop chan struct{}
+	done chan struct{}
+	once sync.Once
+}
+
+func startKeepalive(ctx context.Context, out *clientWriter, interval time.Duration) *keepaliveWriter {
+	kw := &keepaliveWriter{out: out}
+	if interval <= 0 {
+		return kw
+	}
+	kw.stop, kw.done = make(chan struct{}), make(chan struct{})
+	go kw.run(ctx, interval)
+	return kw
+}
+
+func (kw *keepaliveWriter) run(ctx context.Context, interval time.Duration) {
+	defer close(kw.done)
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-kw.stop:
+			return
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			kw.mu.Lock()
+			_, werr := kw.out.Write([]byte(": keepalive\n\n"))
+			ferr := kw.out.Flush()
+			kw.mu.Unlock()
+			if werr != nil || ferr != nil {
+				return
+			}
+		}
+	}
+}
+
+func (kw *keepaliveWriter) Write(p []byte) (int, error) {
+	kw.mu.Lock()
+	defer kw.mu.Unlock()
+	return kw.out.Write(p)
+}
+
+func (kw *keepaliveWriter) Flush() error {
+	kw.mu.Lock()
+	defer kw.mu.Unlock()
+	return kw.out.Flush()
+}
+
+func (kw *keepaliveWriter) Close() {
+	if kw.stop == nil {
+		return
+	}
+	kw.once.Do(func() { close(kw.stop) })
+	<-kw.done
+}
+
 // relayStream pipes one upstream SSE body to the client in its wire; cancel or a client write error settles partial.
 func relayStream(
 	ctx context.Context, src, dst dialect.Codec, resp *upstream.Response, out *clientWriter, plain bool,
@@ -100,13 +165,15 @@ func relayStream(
 	out.Header().Set("Content-Type", "text/event-stream")
 	out.Header().Set("Cache-Control", "no-cache")
 	out.WriteHeader(resp.StatusCode)
+	kw := startKeepalive(ctx, out, sseKeepaliveInterval)
 	var rep loss.Report
 	var err error
 	if plain {
-		rep, err = dialect.NormalizeStream(dst, tap, out)
+		rep, err = dialect.NormalizeStream(dst, tap, kw)
 	} else {
-		rep, err = dialect.TranslateStream(dst, src, tap, out)
+		rep, err = dialect.TranslateStream(dst, src, tap, kw)
 	}
+	kw.Close()
 	closeErr := resp.Body.Close()
 	err = errors.Join(err, tap.Finish(), closeErr)
 	if ctx.Err() != nil || out.err != nil {

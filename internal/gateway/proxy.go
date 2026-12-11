@@ -250,6 +250,47 @@ func (v *lazyVault) Forget(ctx context.Context, login route.LoginID) error {
 	return v.acq.Opening(v.open).Cache().ForgetLogin(ctx, login)
 }
 
+// Prewarm refreshes active cached OAuth/M2M tokens expiring within window so hot proxy calls avoid refresh stalls.
+func (v *lazyVault) Prewarm(ctx context.Context, reg *registry.Registry, window time.Duration) {
+	cache := v.acq.Cache()
+	for _, spec := range reg.AllProviders() {
+		if spec.Disabled {
+			continue
+		}
+		for _, prof := range reg.Accounts(spec.ID) {
+			kind := spec.EffectiveAuth(prof).Kind
+			if prof.Disabled || (kind != "m2m" && kind != "oauth") {
+				continue
+			}
+			login := spec.ID.Login(prof.ID)
+			if !cache.ExpiringWithin(login, window) {
+				continue
+			}
+			pctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			_ = v.Forget(pctx, login)
+			_, _ = v.Acquire(pctx, spec, prof)
+			cancel()
+		}
+	}
+}
+
+func prewarmProxyTokens(ctx context.Context, reg *registry.Registry, lazy *lazyVault) {
+	const (
+		interval = 2 * time.Minute
+		window   = 10 * time.Minute
+	)
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			lazy.Prewarm(ctx, reg, window)
+		}
+	}
+}
+
 // ListSecrets and GetSecret satisfy daemon.SecretSource for the mask socket.
 func (v *lazyVault) ListSecrets() (names []string, err error) {
 	err = v.with(context.Background(), func(store *vault.Store) error {
@@ -337,16 +378,10 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	if err != nil {
 		return daemon.Config{}, nil, err
 	}
-	closeDeps := func() { _ = usageLedger.Close() }
-	walkerCfg := ladder.Config{
-		Codecs: dialect.DefaultRegistry(), Sender: slotSender{inner: caller}, Billing: profileBilling(reg), Ledger: usageSettler(usageLedger),
-		State: inventory.NewStateStore(filepath.Join(provDir, "login-state.json")), Served: servedModel(reg),
-		Thinking: thinkingMode(store), OnUnserved: markCellUnserved(stateDir, reg),
-	}
-	if tracker, err := quota.NewTracker(filepath.Join(provDir, "quota.json")); err == nil {
-		walkerCfg.Quota = tracker
-	}
-	walker, err := ladder.NewWalker(withModelFacts(walkerCfg, store))
+	prewarmCtx, stopPrewarm := context.WithCancel(context.Background())
+	go prewarmProxyTokens(prewarmCtx, reg, lazy)
+	closeDeps := func() { stopPrewarm(); _ = usageLedger.Close() }
+	walker, err := buildProxyWalker(store, reg, caller, usageSettler(usageLedger), stateDir, provDir)
 	if err != nil {
 		closeDeps()
 		return daemon.Config{}, nil, err
@@ -359,6 +394,20 @@ func proxyConfig(ctx context.Context, store *vault.Store, lazy *lazyVault, addr 
 	cfg.ExeHash, _ = daemon.ExeHash()
 	cfg, closeExtras := withProxyExtras(cfg, store, lazy, signer)
 	return cfg, func() { closeExtras(); closeDeps() }, nil
+}
+
+func buildProxyWalker(
+	store *vault.Store, reg *registry.Registry, caller *upstream.Caller, settler ladder.UsageSink, stateDir, provDir string,
+) (*ladder.Walker, error) {
+	walkerCfg := ladder.Config{
+		Codecs: dialect.DefaultRegistry(), Sender: slotSender{inner: caller}, Billing: profileBilling(reg), Ledger: settler,
+		State: inventory.NewStateStore(filepath.Join(provDir, "login-state.json")), Served: servedModel(reg),
+		Thinking: thinkingMode(store), OnUnserved: markCellUnserved(stateDir, reg),
+	}
+	if tracker, err := quota.NewTracker(filepath.Join(provDir, "quota.json")); err == nil {
+		walkerCfg.Quota = tracker
+	}
+	return ladder.NewWalker(withModelFacts(walkerCfg, store))
 }
 
 func MaskSockPath() string { return filepath.Join(paths.StateDir(), "mask.sock") }

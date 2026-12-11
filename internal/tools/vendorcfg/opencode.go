@@ -2,6 +2,7 @@ package vendorcfg
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -158,6 +159,79 @@ type OpencodeRoute struct {
 	Model    string       // default model; "" leaves the root model to OpenCode
 	Models   []string     // every model id the provider lists; Model is added when missing
 	Effort   route.Effort // reasoning effort for the build and plan agents; "" sets none
+}
+
+// Wire-native OpenCode v2 provider IDs; WireOpenAI keeps "claude-code" for config compatibility.
+const (
+	OpencodeProviderAnthropic = "claude-code-anthropic"
+	OpencodeProviderOpenAI    = "claude-code"
+	OpencodeProviderResponses = "claude-code-responses"
+	OpencodeProviderGemini    = "claude-code-gemini"
+)
+
+// OpencodeProviderForWire returns the OpenCode v2 provider ID speaking wire natively through the loopback proxy.
+func OpencodeProviderForWire(w route.Wire) string {
+	switch w {
+	case route.WireAnthropic:
+		return OpencodeProviderAnthropic
+	case route.WireResponses:
+		return OpencodeProviderResponses
+	case route.WireGemini:
+		return OpencodeProviderGemini
+	default:
+		return OpencodeProviderOpenAI
+	}
+}
+
+// OpencodeMultiWireConfig builds an OpenCode v2 config registering all four wire-native loopback proxy providers.
+func OpencodeMultiWireConfig(
+	proxyBase, keyEnv, defaultProvider, defaultModel string, effort route.Effort, models []string,
+) map[string]any {
+	root := stripOpencodeWireSuffix(proxyBase)
+	modelMap := map[string]any{}
+	for _, id := range append(slices.Clone(models), defaultModel) {
+		if id != "" {
+			modelMap[id] = map[string]any{"variants": OpencodeVariants()}
+		}
+	}
+	mk := func(id, pkg, suffix string) map[string]any {
+		return map[string]any{
+			"name":     id,
+			"package":  pkg,
+			"env":      []string{keyEnv},
+			"settings": map[string]any{"baseURL": root + suffix},
+			"models":   modelMap,
+		}
+	}
+	doc := map[string]any{
+		"$schema": "https://opencode.ai/config.json",
+		"providers": map[string]any{
+			OpencodeProviderAnthropic: mk(OpencodeProviderAnthropic, "@opencode/ai/providers/anthropic-compatible", "/v1"),
+			OpencodeProviderOpenAI:    mk(OpencodeProviderOpenAI, "@opencode/ai/providers/openai-compatible", "/v1"),
+			OpencodeProviderResponses: mk(OpencodeProviderResponses, "@opencode/ai/providers/openai-compatible-responses", "/codex/v1"),
+			OpencodeProviderGemini:    mk(OpencodeProviderGemini, "@opencode/ai/providers/google", "/v1beta"),
+		},
+	}
+	if defaultModel == "" {
+		return doc
+	}
+	ref := cmp.Or(defaultProvider, OpencodeProviderOpenAI) + "/" + defaultModel
+	doc["model"] = ref
+	if effort != "" {
+		withEffort := map[string]any{"model": ref + "#" + string(effort)}
+		doc["agents"] = map[string]any{"build": withEffort, "plan": withEffort}
+	}
+	return doc
+}
+
+func stripOpencodeWireSuffix(base string) string {
+	root := strings.TrimRight(strings.TrimSpace(base), "/")
+	for _, suffix := range []string{"/codex/v1", "/v1beta", "/v1"} {
+		if trimmed, ok := strings.CutSuffix(root, suffix); ok {
+			return trimmed
+		}
+	}
+	return root
 }
 
 // OpencodeRouteConfig builds the inline config for a routed endpoint in OpenCode's native (V2) provider dialect.

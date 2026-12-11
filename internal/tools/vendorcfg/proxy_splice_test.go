@@ -66,3 +66,26 @@ func TestSpliceOpencodeProxyProvider(t *testing.T) {
 		t.Fatal("expected error for missing base/key_env")
 	}
 }
+
+func TestOpencodeMultiWireConfig(t *testing.T) {
+	doc := OpencodeMultiWireConfig(
+		"http://127.0.0.1:18765/p/qa/v1", "CLAUDE_CODE_DISPATCH_TOKEN",
+		OpencodeProviderResponses, "gpt-6-1-sol", "high", []string{"claude-sonnet-5-5", "gemini-4-argon"},
+	)
+	if doc["model"] != "claude-code-responses/gpt-6-1-sol" {
+		t.Fatalf("model = %v", doc["model"])
+	}
+	provs := obj(doc, "providers")
+	want := map[string][2]string{
+		OpencodeProviderAnthropic: {"@opencode/ai/providers/anthropic-compatible", "http://127.0.0.1:18765/p/qa/v1"},
+		OpencodeProviderOpenAI:    {"@opencode/ai/providers/openai-compatible", "http://127.0.0.1:18765/p/qa/v1"},
+		OpencodeProviderResponses: {"@opencode/ai/providers/openai-compatible-responses", "http://127.0.0.1:18765/p/qa/codex/v1"},
+		OpencodeProviderGemini:    {"@opencode/ai/providers/google", "http://127.0.0.1:18765/p/qa/v1beta"},
+	}
+	for id, exp := range want {
+		p := obj(provs, id)
+		if str(p, "package") != exp[0] || str(obj(p, "settings"), "baseURL") != exp[1] {
+			t.Fatalf("%s = (%q, %q), want %q", id, str(p, "package"), str(obj(p, "settings"), "baseURL"), exp)
+		}
+	}
+}

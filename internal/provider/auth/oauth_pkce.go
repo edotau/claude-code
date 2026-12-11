@@ -114,7 +114,8 @@ func (a *Acquirer) oauth(
 		if err != nil {
 			return Token{}, err
 		}
-		if token := oauthToken(provider, profile, sealed); sealed.live(token, a.now()) {
+		since := forceRefreshSince(ctx)
+		if token := oauthToken(provider, profile, sealed); sealed.live(token, a.now()) && (since == 0 || sealed.Sealed > since) {
 			return token, nil
 		}
 		return a.refreshOAuth(ctx, provider, profile)
@@ -135,7 +136,8 @@ func (a *Acquirer) refreshOAuth(
 	if err != nil {
 		return Token{}, err
 	}
-	if token := oauthToken(provider, profile, sealed); sealed.live(token, a.now()) {
+	since := forceRefreshSince(ctx)
+	if token := oauthToken(provider, profile, sealed); sealed.live(token, a.now()) && (since == 0 || sealed.Sealed > since) {
 		return token, nil // another process rotated it while this one waited for the lock
 	}
 	if sealed.Refresh == "" {
@@ -155,7 +157,9 @@ func (a *Acquirer) refreshOAuth(
 	if err := a.sealOAuth(context.WithoutCancel(ctx), profile, next); err != nil {
 		return Token{}, err
 	}
-	return oauthToken(provider, profile, next), nil
+	tok := oauthToken(provider, profile, next)
+	tok.stampExpiry(a.now(), tok.ExpiresAt)
+	return tok, nil
 }
 
 // refreshError marks a refused refresh grant as needing a new sign-in; transport failures stay as they are.

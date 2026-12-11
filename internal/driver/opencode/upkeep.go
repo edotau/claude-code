@@ -128,10 +128,24 @@ func tagProviderBaseURL(doc map[string]any, mapKey, cfgKey, slotTag string) {
 	for _, entry := range providers {
 		pm, _ := entry.(map[string]any)
 		cfg, _ := pm[cfgKey].(map[string]any)
-		if base, ok := cfg["baseURL"].(string); ok && strings.HasSuffix(base, "/v1") && !strings.Contains(base, "/s/") {
-			cfg["baseURL"] = strings.TrimSuffix(base, "/v1") + "/s/" + slotTag + "/v1"
+		base, ok := cfg["baseURL"].(string)
+		if !ok || strings.Contains(base, "/s/") {
+			continue
+		}
+		if tagged, changed := insertSlotTag(base, slotTag); changed {
+			cfg["baseURL"] = tagged
 		}
 	}
+}
+
+func insertSlotTag(base, slotTag string) (string, bool) {
+	trimmed := strings.TrimRight(base, "/")
+	for _, suffix := range []string{"/codex/v1", "/v1beta", "/v1"} {
+		if prefix, ok := strings.CutSuffix(trimmed, suffix); ok {
+			return prefix + "/s/" + slotTag + suffix, true
+		}
+	}
+	return base, false
 }
 
 // watchExit removes a warm server the moment its process ends and starts its replacement.

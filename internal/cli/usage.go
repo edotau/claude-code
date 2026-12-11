@@ -62,7 +62,7 @@ func runUsageReport(ctx context.Context, args []string, streams verb.IO) int {
 	fs.StringVar(&a.agent, "agent", "", "filter by agent")
 	fs.StringVar(&a.provider, "provider", "", "filter by provider")
 	fs.StringVar(&a.format, "format", "text", "output format (text|json)")
-	fs.StringVar(&a.by, "by", "", "sum above the dispatch: run, order, stage or dispatch")
+	fs.StringVar(&a.by, "by", "", "sum by: run, order, stage, dispatch or runner")
 	fs.StringVar(&a.limit, "limit", "", "with --by, report groups against tokens=N, output=N or spend=USD (report only)")
 	fs.BoolVar(&a.noRefresh, "no-refresh", false, "do not import new agent sessions before reporting")
 	pos, code := verb.ParseFlags(fs, args, streams, usageSpec().WithFlags(fs).Help)
@@ -160,10 +160,13 @@ func runUsageSync(ctx context.Context, args []string, streams verb.IO) int {
 func runUsageBy(ctx context.Context, store *ledger.Store, f ledger.Filter, a usageReportArgs,
 	refresh *usage.Refresh, streams verb.IO) int {
 	dim := usage.GroupDimension(a.by)
+	if dim == usage.GroupByRunner {
+		return runUsageByRunner(ctx, store, f, a, refresh, streams)
+	}
 	switch dim {
 	case usage.GroupByRun, usage.GroupByOrder, usage.GroupByStage, usage.GroupByDispatch:
 	default:
-		fmt.Fprintf(streams.Err, "claude-code usage: invalid --by %q (want run, order, stage or dispatch)\n", a.by)
+		fmt.Fprintf(streams.Err, "claude-code usage: invalid --by %q (want run, order, stage, dispatch or runner)\n", a.by)
 		return verb.ExitUsage
 	}
 	limit, err := usage.ParseLimit(a.limit, dim)
@@ -193,6 +196,45 @@ func runUsageBy(ctx context.Context, store *ledger.Store, f ledger.Filter, a usa
 	verb.WriteLine(streams.Out, usage.FormatGroupTable(groups, a.by, 80, ansi.ThemeFor(streams.Out)))
 	usage.WriteReached(streams.Out, groups)
 	return verb.ExitOK
+}
+
+func runUsageByRunner(ctx context.Context, store *ledger.Store, f ledger.Filter, a usageReportArgs,
+	refresh *usage.Refresh, streams verb.IO) int {
+	rows, err := store.Recent(ctx, f, usage.TraceRowCap)
+	if err != nil {
+		return verb.FailRuntime(streams, "usage", err)
+	}
+	runners := usage.RollupByRunner(dispatchRecords(), rows, f)
+	zone := usage.ZoneName(f.Zone, time.Now())
+	if a.format == "json" {
+		data, err := usage.FormatRunnerJSON(usage.RunnerReport{
+			Schema: usage.RunnerReportSchemaVersion, Zone: zone, Runners: runners, Refresh: refresh,
+		})
+		if err != nil {
+			return verb.FailRuntime(streams, "usage", err)
+		}
+		_, _ = streams.Out.Write(data)
+		return verb.ExitOK
+	}
+	usage.WriteRefreshNote(streams.Out, refresh)
+	if len(runners) == 0 {
+		fmt.Fprintln(streams.Out, "no dispatch records in window")
+		return verb.ExitOK
+	}
+	verb.WriteLine(streams.Out, usage.FormatRunnerTable(runners, 80, ansi.ThemeFor(streams.Out)))
+	return verb.ExitOK
+}
+
+// dispatchRecords loads recorded dispatches from state/dispatch for runner telemetry rollups.
+func dispatchRecords() []subagents.Dispatch {
+	recs := tree.NewReader(agents.DispatchDir()).Read().Records
+	out := make([]subagents.Dispatch, 0, len(recs))
+	for _, rec := range recs {
+		if rec.Dispatch != nil {
+			out = append(out, *rec.Dispatch)
+		}
+	}
+	return out
 }
 
 // dispatchTraces looks a dispatch's trace up in the records under state/dispatch.

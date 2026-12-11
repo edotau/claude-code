@@ -287,9 +287,9 @@ flowchart TB
   L_ops -->|23| L_tools
   L_ops -->|30| L_provider
   L_ops -->|9| L_observe
-  L_ops -->|15| L_store
-  L_ops -->|67| L_core
-  L_ops -->|73| L_platform
+  L_ops -->|16| L_store
+  L_ops -->|71| L_core
+  L_ops -->|74| L_platform
   L_hooks -->|3| L_dispatch
   L_hooks -->|16| L_tools
   L_hooks -->|1| L_provider

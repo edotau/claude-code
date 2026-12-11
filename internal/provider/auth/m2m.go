@@ -60,7 +60,8 @@ func (a *Acquirer) m2m(
 			return Token{}, fmt.Errorf("auth: %s: m2m mint: %w", profile.Login(), err)
 		}
 		token := newToken(provider, profile, IdentitySP)
-		token.Value, token.Source, token.ExpiresAt = reply.AccessToken, SourceMint, a.expiry(reply)
+		token.Value, token.Source = reply.AccessToken, SourceMint
+		token.stampExpiry(a.now(), a.expiry(reply))
 		return token, nil
 	})
 }

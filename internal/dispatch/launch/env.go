@@ -63,14 +63,9 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	case route.AgentGemini:
 		w = geminiWiring(r, a, t.Models)
 	case route.AgentOpencode:
-		cfg, cfgErr := opencodeConfig(AgentEndpoint(r, a), string(r.Model), t.Models, r.Effort, t.OpencodePermissions)
-		if cfgErr != nil {
-			return wiring{}, cfgErr
-		}
-		w = wiring{vars: []envVar{{"OPENCODE_CONFIG_CONTENT", cfg}, {DispatchTokenEnv, a.Token}}}
-		if !hasFlag(t.Args, "--standalone") && !hasFlag(t.Args, "--server") {
-			// The shared background service owns its own config and env; only a private server sees this route.
-			w.flags = append(w.flags, "--standalone")
+		var err error
+		if w, err = opencodeWiring(r, a, t); err != nil {
+			return wiring{}, err
 		}
 	default:
 		return wiring{}, fmt.Errorf("launch: unknown agent %q", t.Agent)
@@ -507,7 +502,42 @@ func codexFlags(base, model string, effort route.Effort) []string {
 	return flags
 }
 
-// opencodeConfig is the inline config naming the routed endpoint; opencode reads its key from DispatchTokenEnv.
+func opencodeWiring(r route.Resolved, a Access, t Target) (wiring, error) {
+	var (
+		cfg string
+		err error
+	)
+	if r.ViaProxy {
+		cfg, err = opencodeProxyConfig(a.BaseURL, r.Wire, string(r.Model), t.Models, r.Effort, t.OpencodePermissions)
+	} else {
+		cfg, err = opencodeConfig(AgentEndpoint(r, a), string(r.Model), t.Models, r.Effort, t.OpencodePermissions)
+	}
+	if err != nil {
+		return wiring{}, err
+	}
+	w := wiring{vars: []envVar{{"OPENCODE_CONFIG_CONTENT", cfg}, {DispatchTokenEnv, a.Token}}}
+	if !hasFlag(t.Args, "--standalone") && !hasFlag(t.Args, "--server") {
+		// The shared background service owns its own config and env; only a private server sees this route.
+		w.flags = append(w.flags, "--standalone")
+	}
+	return w, nil
+}
+
+// opencodeProxyConfig builds a 4-wire native OpenCode v2 config so proxied sessions avoid cross-wire translation.
+func opencodeProxyConfig(
+	base string, wire route.Wire, model string, models []string, effort route.Effort, permsJSON string,
+) (string, error) {
+	doc := vendorcfg.OpencodeMultiWireConfig(
+		base, DispatchTokenEnv, vendorcfg.OpencodeProviderForWire(wire), model, effort, models,
+	)
+	if strings.TrimSpace(permsJSON) != "" {
+		doc["permissions"] = json.RawMessage(permsJSON)
+	}
+	raw, err := json.Marshal(doc)
+	return string(raw), err
+}
+
+// opencodeConfig is the inline config naming a direct custom endpoint; opencode reads its key from DispatchTokenEnv.
 func opencodeConfig(base, model string, models []string, effort route.Effort, permsJSON string) (string, error) {
 	doc := vendorcfg.OpencodeRouteConfig(vendorcfg.OpencodeRoute{
 		Provider: ProxyProvider, Base: base, KeyEnv: DispatchTokenEnv, Model: model, Models: models, Effort: effort,
@@ -519,11 +549,12 @@ func opencodeConfig(base, model string, models []string, effort route.Effort, pe
 	return string(raw), err
 }
 
-// OpencodePoolConfig is the inline config a warm opencode server starts on: the loopback proxy with every model id.
+// OpencodeProviderForWire returns the wire-native OpenCode v2 provider id for a proxied route.
+func OpencodeProviderForWire(w route.Wire) string { return vendorcfg.OpencodeProviderForWire(w) }
+
+// OpencodePoolConfig is the inline config a warm opencode server starts on: all four wire-native proxy providers.
 func OpencodePoolConfig(base string, models []string) (string, error) {
-	raw, err := json.Marshal(vendorcfg.OpencodeRouteConfig(vendorcfg.OpencodeRoute{
-		Provider: ProxyProvider, Base: base, KeyEnv: DispatchTokenEnv, Models: models,
-	}))
+	raw, err := json.Marshal(vendorcfg.OpencodeMultiWireConfig(base, DispatchTokenEnv, "", "", "", models))
 	return string(raw), err
 }
 

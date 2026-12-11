@@ -346,7 +346,7 @@ TEST_FLAGS ?= -race -count=1
 test:  ## Run Go tests with -race across all packages (PKGS=... TEST_FLAGS=...)
 	@$(GO) test $(TEST_FLAGS) $(PKGS)
 
-BENCH_PKGS  ?= ./internal/workflow ./internal/tools/toolset ./internal/bank
+BENCH_PKGS  ?= ./internal/workflow ./internal/tools/toolset ./internal/bank ./internal/proxy/dialect ./internal/driver/opencode ./internal/driver/pi
 BENCH_FLAGS ?= -bench=. -benchmem
 
 bench:  ## Run Go benchmarks with -benchmem (BENCH_PKGS=... BENCH_FLAGS=...)

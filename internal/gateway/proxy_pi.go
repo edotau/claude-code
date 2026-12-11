@@ -169,8 +169,11 @@ func buildPiPoolSpecs(addr string, store *vault.Store) []pi.PoolProviderSpec {
 			}
 			for _, w := range wires {
 				base := launch.ProxyBase(addr, prof.ID)
-				if w == route.WireOpenAI || w == route.WireResponses {
+				switch w {
+				case route.WireOpenAI:
 					base += "/v1"
+				case route.WireResponses:
+					base += "/codex/v1"
 				}
 				out = append(out, pi.PoolProviderSpec{Wire: w, Profile: prof.ID, BaseURL: base, Models: listed, Facts: facts})
 			}

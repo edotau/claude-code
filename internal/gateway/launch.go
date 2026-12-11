@@ -1056,9 +1056,12 @@ func launchModelList(ctx context.Context, r route.Resolved, profiles []route.Pro
 	return out
 }
 
-// OpencodeProvider names the opencode provider for a hop: the inline config launch writes when it routes elsewhere.
+// OpencodeProvider names the opencode provider for a hop: wire-native when proxied, else custom or native id.
 func OpencodeProvider(r route.Resolved) string {
-	if r.ViaProxy || r.Endpoint != "" {
+	if r.ViaProxy {
+		return launch.OpencodeProviderForWire(r.Wire)
+	}
+	if r.Endpoint != "" {
 		return launch.ProxyProvider
 	}
 	return string(r.Provider)

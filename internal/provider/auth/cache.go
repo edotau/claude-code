@@ -49,11 +49,23 @@ type cacheState struct {
 
 // cacheEntry serialises one login; gate is a 1-slot channel so a waiter can leave on context cancel.
 type cacheEntry struct {
-	gate  chan struct{}
-	set   bool
-	bind  string
-	token Token
-	fails map[string]failure // by Slot.Bind: oauth and m2m share a login but back off apart
+	gate     chan struct{}
+	set      bool
+	bind     string
+	token    Token
+	forgotAt int64              // UnixNano of last Forget/ForgetLogin; forces OAuth refresh past sealed.Exp
+	fails    map[string]failure // by Slot.Bind: oauth and m2m share a login but back off apart
+}
+
+type forceRefreshKey struct{}
+
+func withForceRefresh(ctx context.Context, since int64) context.Context {
+	return context.WithValue(ctx, forceRefreshKey{}, since)
+}
+
+func forceRefreshSince(ctx context.Context) int64 {
+	v, _ := ctx.Value(forceRefreshKey{}).(int64)
+	return v
 }
 
 // failure is a remembered mint error; the source is not run again before retryAt.
@@ -135,7 +147,7 @@ func (c *Cache) Do(ctx context.Context, login route.LoginID, slot Slot, mint Min
 		return Token{}, fmt.Errorf("auth: %s: %w", login, err)
 	}
 	if token, ok := c.load(ctx, v, login, slot); ok {
-		entry.set, entry.bind, entry.token = true, slot.Bind, token
+		entry.set, entry.bind, entry.token, entry.forgotAt = true, slot.Bind, token, 0
 		return token, nil
 	}
 	now := c.now()
@@ -144,7 +156,11 @@ func (c *Cache) Do(ctx context.Context, login route.LoginID, slot Slot, mint Min
 			f.err, f.count, f.retryAt.Sub(now).Round(time.Second))
 	}
 	c.vault.drop() // the source runs with the vault closed, so other logins read and write meanwhile
-	token, err := mint(ctx)
+	mintCtx := ctx
+	if entry.forgotAt > 0 {
+		mintCtx = withForceRefresh(ctx, entry.forgotAt)
+	}
+	token, err := mint(mintCtx)
 	return c.settle(ctx, entry, login, slot, token, err)
 }
 
@@ -158,7 +174,7 @@ func (c *Cache) settle(
 	hadFail := len(entry.fails) > 0
 	if err == nil && slot.SecretName == "" && !hadFail {
 		slog.Info("auth: credential source ran", "login", login, "bind", bindLabel(slot.Bind))
-		entry.set, entry.bind, entry.token = true, slot.Bind, token
+		entry.set, entry.bind, entry.token, entry.forgotAt = true, slot.Bind, token, 0
 		return token, nil
 	}
 	wctx := context.WithoutCancel(ctx) // the source already ran: its result is recorded even if the caller has left
@@ -180,7 +196,7 @@ func (c *Cache) settle(
 	}
 	slog.Info("auth: credential source ran", "login", login, "bind", bindLabel(slot.Bind))
 	c.clearFail(v, entry, login, slot.Bind)
-	entry.set, entry.bind, entry.token = true, slot.Bind, token
+	entry.set, entry.bind, entry.token, entry.forgotAt = true, slot.Bind, token, 0
 	c.notePersist(errors.Join(verr, c.persist(wctx, v, login, slot, token)))
 	return token, nil
 }
@@ -231,7 +247,7 @@ func (c *Cache) drop(
 		return err
 	}
 	defer entry.unlock()
-	entry.set, entry.bind, entry.token = false, "", Token{}
+	entry.set, entry.bind, entry.token, entry.forgotAt = false, "", Token{}, c.now().UnixNano()
 	if clearFails {
 		entry.fails = nil
 	}
@@ -249,6 +265,23 @@ func (c *Cache) drop(
 		return fmt.Errorf("auth: forget %s: %w", login, err)
 	}
 	return nil
+}
+
+// ExpiringWithin reports whether login has an in-memory cached token expiring within window; never blocks a live call.
+func (c *Cache) ExpiringWithin(login route.LoginID, window time.Duration) bool {
+	c.state.mu.Lock()
+	entry := c.state.entries[login]
+	c.state.mu.Unlock()
+	if entry == nil {
+		return false
+	}
+	select {
+	case entry.gate <- struct{}{}:
+		defer entry.unlock()
+	default:
+		return false // already refreshing on another goroutine
+	}
+	return entry.set && !entry.token.ExpiresAt.IsZero() && !entry.token.Valid(c.now(), window)
 }
 
 // ForgetLogin drops a rejected token and its metadata; a backoff stays, as Remint also follows failed acquires.

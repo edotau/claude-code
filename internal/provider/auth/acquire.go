@@ -68,6 +68,17 @@ type Token struct {
 	Identity   string
 	Exposure   reach.Exposure
 	Binding    reach.AccountBinding
+	mintedMono time.Time     // in-process monotonic anchor for dual-clock expiry across sleep/wake jumps
+	ttl        time.Duration // nominal lifetime from mintedMono
+}
+
+func (t *Token) stampExpiry(now, expiresAt time.Time) {
+	t.ExpiresAt = expiresAt
+	if !expiresAt.IsZero() && !now.IsZero() {
+		if ttl := expiresAt.Sub(now); ttl > 0 {
+			t.mintedMono, t.ttl = now, ttl
+		}
+	}
 }
 
 // VerifyBinding ensures a bound token matches its target provider, profile, and host URL before send.
@@ -82,9 +93,17 @@ func (t Token) VerifyBinding(provider route.ProviderID, profile route.ProfileID,
 	return nil
 }
 
-// Valid reports whether the token outlives now by more than skew; a zero ExpiresAt never expires.
+// Valid checks both wall-clock ExpiresAt and monotonic elapsed TTL so sleep/wake clock jumps cannot serve stale tokens.
 func (t Token) Valid(now time.Time, skew time.Duration) bool {
-	return t.ExpiresAt.IsZero() || now.Add(skew).Before(t.ExpiresAt)
+	if !t.ExpiresAt.IsZero() && !now.Add(skew).Before(t.ExpiresAt) {
+		return false
+	}
+	if !t.mintedMono.IsZero() && t.ttl > 0 {
+		if elapsed := now.Sub(t.mintedMono); elapsed >= 0 && elapsed+skew >= t.ttl {
+			return false
+		}
+	}
+	return true
 }
 
 // Apply sets the credential header on req; an empty Value sets nothing.
@@ -264,7 +283,9 @@ func (a *Acquirer) static(
 		if out == "" {
 			return Token{}, fmt.Errorf("auth: %s: auth command printed nothing: %w", profile.Login(), ErrNoCredential)
 		}
-		token.Value, token.Source, token.ExpiresAt = out, SourceCommand, a.now().Add(commandTTL)
+		now := a.now()
+		token.Value, token.Source = out, SourceCommand
+		token.stampExpiry(now, now.Add(commandTTL))
 		return token, nil
 	})
 }
@@ -308,7 +329,9 @@ func (a *Acquirer) accountToken(
 		if err != nil {
 			return Token{}, fmt.Errorf("auth: %s: account %q: %w", profile.Login(), account, err)
 		}
-		token.Value, token.Source, token.ExpiresAt = out, SourceCommand, a.now().Add(commandTTL)
+		now := a.now()
+		token.Value, token.Source = out, SourceCommand
+		token.stampExpiry(now, now.Add(commandTTL))
 		return token, nil
 	})
 	return bound, true, err

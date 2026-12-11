@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -233,6 +234,10 @@ func (s *Server) Handler() http.Handler {
 			http.Error(w, "loopback host required", http.StatusForbidden)
 			return
 		}
+		if isCrossOriginBrowserRequest(r) {
+			http.Error(w, "cross-origin browser request forbidden", http.StatusForbidden)
+			return
+		}
 		if r.URL.Path == "/healthz" && r.Method == http.MethodGet {
 			s.serveHealth(w, r)
 			return
@@ -318,7 +323,7 @@ func wireOf(path string) (route.Wire, route.ModelID, bool, bool) {
 		return route.WireAnthropic, "", false, true
 	case "/v1/chat/completions", "/chat/completions":
 		return route.WireOpenAI, "", false, true
-	case "/v1/responses", "/responses":
+	case "/v1/responses", "/responses", "/codex/v1/responses":
 		return route.WireResponses, "", false, true
 	}
 	return geminiWireOf(path)
@@ -467,6 +472,19 @@ func (s *Server) leaseForSlot(ctx context.Context, slot string) (servers.Lease, 
 		}
 	}
 	return servers.Lease{}, false
+}
+
+// isCrossOriginBrowserRequest rejects browser cross-origin and CSRF probes against the loopback daemon.
+func isCrossOriginBrowserRequest(r *http.Request) bool {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		return true
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err != nil || !httpx.IsLoopbackHost(u.Host)
 }
 
 // clientToken reads the cct_ token from Authorization, x-api-key, x-goog-api-key or Gemini's key query.
