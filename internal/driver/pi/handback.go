@@ -82,7 +82,7 @@ const hookListenersJS = `  const HOOK = __HOOK__;
   });
 `
 
-// pacingListenersJS adds append-only Signal+Stop pacing on tool_result and turn/deadline stops on tool_call.
+// pacingListenersJS adds append-only turn_end Signal+Stop pacing and turn/deadline stops on tool_call.
 const pacingListenersJS = `  pi.on("turn_start", (event) => {
     if (typeof event.turnIndex === "number") turn.turnIndex = event.turnIndex;
   });
@@ -95,31 +95,28 @@ const pacingListenersJS = `  pi.on("turn_start", (event) => {
       return { block: true, reason: "Wall-clock budget nearly exhausted; do not call more tools—synthesize and return your final answer now." };
     }
   });
-  pi.on("tool_result", (event) => {
-    if (event.toolName === "handback") return;
+  pi.on("turn_end", (event) => {
+    if (!Array.isArray(event.toolResults) || event.toolResults.length === 0) return;
     const notes = [];
-    const used = (turn.turnIndex || 0) + 1;
+    const used = (typeof event.turnIndex === "number" ? event.turnIndex : (turn.turnIndex || 0)) + 1;
     if (turn.maxTurns > 0 && used >= turn.maxTurns) {
-      notes.push("tool turn " + used + "/" + turn.maxTurns + " complete — final turn next; synthesize and return your final answer without further tool calls");
+      notes.push("Tool-turn budget (" + used + "/" + turn.maxTurns + ") reached; do not call further tools—synthesize what you have gathered so far and return your final answer now.");
     }
     if (turn.deadlineMs > 0 && turn.startedAt > 0) {
       const elapsed = Date.now() - turn.startedAt;
       if (elapsed >= turn.deadlineMs * 0.8) {
-        notes.push((elapsed / 1000).toFixed(1) + "s/" + (turn.deadlineMs / 1000).toFixed(1) + "s elapsed (>=80% of deadline) — return your final answer now");
+        notes.push((elapsed / 1000).toFixed(1) + "s of " + (turn.deadlineMs / 1000).toFixed(1) + "s deadline elapsed (>=80%); return your final answer now.");
       } else if (elapsed >= turn.deadlineMs * 0.5) {
-        notes.push((elapsed / 1000).toFixed(1) + "s/" + (turn.deadlineMs / 1000).toFixed(1) + "s elapsed — pace remaining lookups to finish before deadline");
+        notes.push((elapsed / 1000).toFixed(1) + "s of " + (turn.deadlineMs / 1000).toFixed(1) + "s deadline elapsed; wrap up remaining work promptly.");
       }
     }
     if (notes.length === 0) return;
-    const suffix = "\n[pacing: " + notes.join("; ") + "]";
-    const blocks = Array.isArray(event.content) ? [...event.content] : [];
-    const last = blocks.length - 1;
-    if (last >= 0 && blocks[last] && blocks[last].type === "text") {
-      blocks[last] = { ...blocks[last], text: (blocks[last].text || "") + suffix };
-    } else {
-      blocks.push({ type: "text", text: suffix.trimStart() });
-    }
-    return { content: blocks };
+    return {
+      entries: [
+        ...(Array.isArray(event.entries) ? event.entries : []),
+        { type: "custom_message", customType: "harness-pacing", content: "Supervisor pacing notice: " + notes.join(" "), display: false },
+      ],
+    };
   });
 `
 

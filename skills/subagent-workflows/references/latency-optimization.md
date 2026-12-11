@@ -25,7 +25,7 @@ measurements against first-party Anthropic (`anthropic·api`) and Databricks Ser
 | **Calls** (`usage.calls`) | Prefetch deterministic context (`AppendOwnedContext`, `graph slice`); widen page/byte caps; batch parallel read-only tools (`parallel.Map`, `fan_out`); `codemode`. | Prefetch (`-13%` p50) + bigger pages (`-10%` p50) cut `calls/task` `3.5 -> 2.0` and combined with `low` effort + fast mode cut chat p50 `6.1s -> 2.3s` (`96.9%` accuracy). |
 | **Output tokens** (`output` + `reasoning`) | Constrain output shape (`output_config.format` schema or N-line contract); lower `--effort` (`medium -> low`, or mid-turn `system` drop); omit tool commentary. | Two-line decision shape on `databricks` cut `CLM-008` `42.1s (4,616 tok) -> 4.7s (402 tok)` (`9.1x` faster); concise output prompts trim thinking and visible tokens together. |
 | **OTPS** (decode `tok/s`) | Right-size model (`--tier fast\|standard`); first-party `speed: "fast"` (`~2x` OTPS at `2x` list price); fan out `Haiku` scouts to one `Opus`/`Sonnet` synthesizer. | Fitted OTPS: Haiku `581`, Sonnet `236`, Opus `153` tok/s. **Trap:** Haiku wrote `3x–4x` more tokens (`2,492–3,441` vs `856`) and *lost* p90 TTLT (`15.7s` vs `11.8s`). Compare `output_tokens / OTPS`, never OTPS alone. |
-| **p99 worst-case tail** | **Signal + Stop** (pace via `tool_result`, then enforce `--max-turns` and `--timeout`); bound `max_tokens` and check `stop_reason`; background compaction; `fail_fast` / tournament hedging. | Hard timeouts alone discard partial work (`0` answer); append-only turn/clock pacing lets the leaf synthesize a valid answer on its final turn before supervisor cutoff. |
+| **p99 worst-case tail** | **Signal + Stop** (pace via `turn_end` notice, then enforce `--max-turns` and `--timeout`); bound `max_tokens` and check `stop_reason`; background compaction; `fail_fast` / tournament hedging. | Hard timeouts alone discard partial work (`0` answer); append-only turn/clock pacing lets the leaf synthesize a valid answer on its final turn before supervisor cutoff. |
 | **Perceived UX** | Stream deltas (`--format stream --text-only`, `agents tail -f`); `thinking.display: "summarized"` or `"updates"`; tool/stage progress events. | First streamed delta on `databricks`: `"updates"` `1.04s` vs `"summarized"` `2.36s` (`0.40s` vs `0.83s` on `anthropic`); `"omitted"` lowers wire bytes when no UI renders thinking. |
 
 ## 3. Measured Anthropic vs Databricks Serving wire support (2026-12-11)
@@ -66,10 +66,10 @@ decision cut `CLM-008` `10.84s -> 5.05s` (`2.15x`).
   system prompts static-first and transcripts append-only (`ENABLE_PROMPT_CACHING_1H=1`; proxy `withBreakpoints` marks
   `system`/`tools`, `messages[0]`, and `messages[n-1]`).
 - **Signal + Stop (`--max-turns` + `--timeout`):** combine hard supervisor budgets (`--timeout`, `BudgetStall`,
-  `BudgetIdle`) with `--max-turns <N>` (or `maxTurns` in `agents/<role>.md`). On `--runner pi`, `handback.js` appends
-  `[pacing: ...]` notices to `tool_result` (append-only, zero cache invalidation) at the penultimate turn and
-  `>= 50%`/`80%` of deadline, then blocks non-`handback` tools past the cap so the model synthesizes a clean answer
-  before hard cutoff.
+  `BudgetIdle`) with `--max-turns <N>` (or `maxTurns` in `agents/<role>.md`). On `--runner pi`, `handback.js` appends a
+  `turn_end` pacing message (append-only, zero cache invalidation, once per tool turn without polluting `tool_result`
+  data) at the penultimate turn and `>= 50%`/`80%` of deadline, then blocks non-`handback` tools past the cap so the
+  model synthesizes a clean answer before hard cutoff.
 
 ```bash
 claude-code agents trace <dispatch-id>                                             # inspect TTFT, OTPS, and tokens
