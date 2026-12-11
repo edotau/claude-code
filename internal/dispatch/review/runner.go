@@ -9,8 +9,10 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -87,8 +89,9 @@ type ReviewOutput struct {
 }
 
 type reviewResult struct {
-	judgment Judgment
-	findings []subagents.Finding
+	judgment      Judgment
+	findings      []subagents.Finding
+	canceledByCtx bool
 }
 
 // Run stops on open findings so the main session can fix them, then request one FinalPhase verification round.
@@ -211,6 +214,7 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		}
 		if err := ctx.Err(); err != nil {
 			result.judgment.Error = err.Error()
+			result.canceledByCtx = errors.Is(err, context.Canceled)
 			break
 		}
 		prompt.Attempt = attempt
@@ -226,10 +230,13 @@ func runReviewer(ctx context.Context, exec ReviewerExec, prompt ReviewPrompt, st
 		if err == nil {
 			findings, verdict, err = Parse(output.Text)
 		}
-		if err = errors.Join(err, ctx.Err()); err != nil {
-			result.judgment.Error = err.Error()
+		if ctxErr := ctx.Err(); err != nil || ctxErr != nil {
+			joined := errors.Join(err, ctxErr)
+			result.judgment.Error = joined.Error()
+			result.canceledByCtx = err == nil && errors.Is(ctxErr, context.Canceled) ||
+				errors.Is(err, context.Canceled) && errors.Is(ctxErr, context.Canceled)
 			// A reviewer that ran out its time is not asked again; the second attempt only doubled the wait.
-			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			if errors.Is(joined, context.DeadlineExceeded) || errors.Is(joined, context.Canceled) {
 				break
 			}
 			continue
@@ -259,9 +266,11 @@ func pause(ctx context.Context, d time.Duration) {
 }
 
 func qualify(findings []subagents.Finding, prompt ReviewPrompt, stage ids.StageID) {
+	prefix := string(prompt.Step) + "-" + strconv.Itoa(prompt.Round) + "-"
+	stagePrefix := string(stage) + "#"
 	for i := range findings {
-		key := ids.FindingKey(fmt.Sprintf("%s-%d-%d", prompt.Step, prompt.Round, i+1))
-		findings[i].Key, findings[i].ID = key, ids.FindingID(string(stage)+"#"+string(key))
+		key := ids.FindingKey(prefix + strconv.Itoa(i+1))
+		findings[i].Key, findings[i].ID = key, ids.FindingID(stagePrefix+string(key))
 	}
 }
 
@@ -281,9 +290,15 @@ func priorOpen(ledger Ledger) bool {
 	return false
 }
 
+type diffKey struct {
+	status  string
+	oldPath string
+	newPath string
+}
+
 func contexts(ctx context.Context, cfg Config, assembled *ReviewContext) ([]string, error) {
 	files := make([]gitx.FileDiff, len(assembled.Files))
-	annotations := make(map[string]FileContext, len(assembled.Files))
+	annotations := make(map[diffKey]FileContext, len(assembled.Files))
 	byPath := make(map[string]FileContext, len(assembled.Files))
 	for i, file := range assembled.Files {
 		files[i] = file.Diff
@@ -316,8 +331,8 @@ func contexts(ctx context.Context, cfg Config, assembled *ReviewContext) ([]stri
 	return contents, nil
 }
 
-func diffIdentityKey(file gitx.FileDiff) string {
-	return file.Status + "\x00" + file.OldPath + "\x00" + file.NewPath
+func diffIdentityKey(file gitx.FileDiff) diffKey {
+	return diffKey{status: file.Status, oldPath: file.OldPath, newPath: file.NewPath}
 }
 
 func fileKey(file gitx.FileDiff) string {
@@ -353,39 +368,31 @@ func orderedShards(ctx context.Context, cfg Config, files []gitx.FileDiff, notes
 	return packOrdered(files), nil
 }
 
-// packOrdered fills shards in the given order; Shard sorts directories itself, so it only sizes or splits one file.
+// packOrdered fills shards in the given order without re-sorting directories or cloning slice prefixes.
 func packOrdered(files []gitx.FileDiff) []DiffShard {
 	var shards []DiffShard
 	var current DiffShard
 	for _, file := range files {
-		parts := Shard([]gitx.FileDiff{file}, DefaultShardBytes)
-		if len(parts) == 0 {
+		dir := path.Dir(fileKey(file))
+		if sz := fileRawLen(file); sz <= DefaultShardBytes {
+			if len(current.Files) > 0 && sz > DefaultShardBytes-current.Bytes {
+				shards, current = append(shards, current), DiffShard{}
+			}
+			current.add(dir, file)
 			continue
 		}
-		if len(parts) == 1 && parts[0].Bytes <= DefaultShardBytes-current.Bytes {
-			current = joinShard(current, parts[0])
-			continue
+		for _, part := range splitFile(file, DefaultShardBytes) {
+			sz := fileRawLen(part)
+			if len(current.Files) > 0 && sz > DefaultShardBytes-current.Bytes {
+				shards, current = append(shards, current), DiffShard{}
+			}
+			current.add(dir, part)
 		}
-		if len(current.Files) > 0 {
-			shards = append(shards, current)
-		}
-		last := len(parts) - 1
-		shards, current = append(shards, parts[:last]...), parts[last]
 	}
 	if len(current.Files) > 0 {
 		shards = append(shards, current)
 	}
 	return shards
-}
-
-func joinShard(a, b DiffShard) DiffShard {
-	joined := DiffShard{Dirs: slices.Clone(a.Dirs), Files: slices.Concat(a.Files, b.Files), Bytes: a.Bytes + b.Bytes}
-	for _, dir := range b.Dirs {
-		if len(joined.Dirs) == 0 || joined.Dirs[len(joined.Dirs)-1] != dir {
-			joined.Dirs = append(joined.Dirs, dir)
-		}
-	}
-	return joined
 }
 
 func chunkOrder(chunks []graph.Chunk, repo string) map[string]int {
@@ -405,7 +412,7 @@ func chunkOrder(chunks []graph.Chunk, repo string) map[string]int {
 }
 
 func shardContext(
-	assembled ReviewContext, annotations, byPath map[string]FileContext, shard DiffShard,
+	assembled ReviewContext, annotations map[diffKey]FileContext, byPath map[string]FileContext, shard DiffShard,
 ) (string, error) {
 	payload := struct {
 		Files      []FileContext  `json:"files"`

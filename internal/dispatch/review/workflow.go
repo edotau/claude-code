@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
-	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 	"github.com/edotau/claude-code/internal/workflow"
 )
@@ -31,7 +30,7 @@ type RunState struct {
 }
 
 // NewWorkflow composes review as a reusable workflow.SubWorkflow: synchronous diff/sharding/ledger preparation
-// followed by a LoopOrchestrator whose rounds run reviewers via ParallelOrchestrator.
+// followed by a LoopOrchestrator whose rounds run reviewers concurrently.
 func NewWorkflow(cfg Config) *workflow.SubWorkflow[RunState] {
 	rounds := newReviewRoundsWorkflow(cfg.Rounds)
 	return workflow.NewSubWorkflow("review", workflow.FuncWorkflow("review", func(ctx context.Context, st RunState) (RunState, error) {
@@ -126,100 +125,230 @@ func runReviewersParallelStep(ctx context.Context, st RunState) (RunState, error
 		return st, nil
 	}
 	prompts := buildRoundPrompts(st.Config, st.Ledger, st.Ordinal, st.Current.N, st.Shards)
+	if len(prompts) == 0 {
+		return st, nil
+	}
+	if len(prompts) == 1 {
+		return runSingleReviewerFast(ctx, st, prompts[0]), nil
+	}
+	results := dispatchBulkheadReviewers(ctx, st, prompts)
+	st.Current.Reviewers = make([]subagents.ReviewerRun, len(results))
+	st.Judgments = make([]Judgment, len(results))
+	for i, result := range results {
+		st.Current.Reviewers[i] = result.judgment.ReviewerRun
+		st.Current.Findings = append(st.Current.Findings, result.findings...)
+		st.Judgments[i] = result.judgment
+	}
+	return st, nil
+}
+
+func runSingleReviewerFast(ctx context.Context, st RunState, p ReviewPrompt) RunState {
+	emit := noopReviewEmit
+	if st.Config.OnEvent != nil {
+		emit = func(ev ReviewEvent) { emitReviewEvent(st.Config, ev) }
+	}
+	res := runPromptWithStageEvents(ctx, st.Config, st.Ledger.Trace.Stage, p, emit)
+	st.Current.Reviewers = []subagents.ReviewerRun{res.judgment.ReviewerRun}
+	if len(res.findings) > 0 {
+		st.Current.Findings = append(st.Current.Findings, res.findings...)
+	}
+	st.Judgments = []Judgment{res.judgment}
+	return st
+}
+
+func noopReviewEmit(ReviewEvent) {}
+
+func runPromptWithStageEvents(
+	ctx context.Context, cfg Config, stage ids.StageID, p ReviewPrompt, emit func(ReviewEvent),
+) reviewResult {
+	wfEmit := workflow.EventEmitterFromContext(ctx)
+	if wfEmit == nil {
+		return runOneReviewer(ctx, cfg, stage, p, emit)
+	}
+	bName := string(p.Step)
+	started := time.Now()
+	wfEmit(workflow.StreamEvent{Kind: workflow.EventStageStart, Workflow: "review-reviewers", Stage: bName, At: started.UTC()})
+	res := runOneReviewer(ctx, cfg, stage, p, emit)
+	wfEmit(workflow.StreamEvent{
+		Kind: workflow.EventStageComplete, Workflow: "review-reviewers", Stage: bName,
+		Status: status.WorkPassed, ElapsedMS: float64(time.Since(started)) / float64(time.Millisecond), At: time.Now().UTC(),
+	})
+	return res
+}
+
+func dispatchBulkheadReviewers(ctx context.Context, st RunState, prompts []ReviewPrompt) []reviewResult {
 	conc := st.Config.Concurrency
 	if conc <= 0 {
 		conc = 6
 	}
-	var emitMu sync.Mutex
-	emitSafe := func(ev ReviewEvent) {
-		emitMu.Lock()
-		emitReviewEvent(st.Config, ev)
-		emitMu.Unlock()
+	shards := max(1, len(st.Shards))
+	reviewers := max(1, len(prompts)/shards)
+	workers := min(conc, len(prompts))
+	emitSafe := noopReviewEmit
+	if st.Config.OnEvent != nil {
+		var emitMu sync.Mutex
+		emitSafe = func(ev ReviewEvent) {
+			emitMu.Lock()
+			emitReviewEvent(st.Config, ev)
+			emitMu.Unlock()
+		}
 	}
-	hedged, stop := newHedge(ctx, prompts, st.Config.HedgeGrace)
+	hedged, stop := newHedge(ctx, shards, reviewers > 1, st.Config.HedgeGrace)
 	defer stop()
-	branches := make([]workflow.ParallelBranch[reviewResult], len(prompts))
-	for i, prompt := range prompts {
-		name := fmt.Sprintf("%s-%s-%s", prompt.Family, prompt.Lens, prompt.Shard)
-		branches[i] = workflow.BranchFunc(name, func(_ context.Context, _ reviewResult) (reviewResult, error) {
-			return hedged.settle(runOneReviewer(hedged.ctx, st.Config, st.Ledger.Trace.Stage, prompt, emitSafe)), nil
-		})
+	sched := newReviewerScheduler(len(prompts), reviewers, shards, workers)
+	results := make([]reviewResult, len(prompts))
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			runBulkheadWorker(hedged, sched, st.Config, st.Ledger.Trace.Stage, prompts, emitSafe, results)
+		}()
 	}
-	results, err := dispatchReviewGroups(context.WithoutCancel(ctx), branches, len(st.Shards), conc)
-	for _, group := range results {
-		for _, result := range group {
-			st.Current.Reviewers = append(st.Current.Reviewers, result.judgment.ReviewerRun)
-			st.Current.Findings = append(st.Current.Findings, result.findings...)
-			st.Judgments = append(st.Judgments, result.judgment)
+	wg.Wait()
+	return results
+}
+
+func runBulkheadWorker(
+	hedged *hedge, sched *reviewerScheduler, cfg Config, stage ids.StageID,
+	prompts []ReviewPrompt, emit func(ReviewEvent), results []reviewResult,
+) {
+	for {
+		idx, rev, shard, ok := sched.acquire(hedged)
+		if !ok {
+			return
 		}
-	}
-	return st, err
-}
-
-type reviewerGroup struct {
-	branches []workflow.ParallelBranch[reviewResult]
-	slots    int
-}
-
-func dispatchReviewGroups(ctx context.Context, branches []workflow.ParallelBranch[reviewResult], shards, limit int) ([][]reviewResult, error) {
-	if len(branches) == 0 {
-		return nil, nil
-	}
-	if len(branches) == shards || len(branches) <= limit {
-		group, err := dispatchReviewerGroup(ctx, reviewerGroup{branches, limit})
-		return [][]reviewResult{group}, err
-	}
-	groups := slices.Collect(slices.Chunk(branches, shards))
-	jobs := make([]reviewerGroup, len(groups))
-	for index, group := range groups {
-		slots := limit / len(groups)
-		if index < limit%len(groups) {
-			slots++
+		var res reviewResult
+		if hedged.isTriggered() {
+			res = skippedHedgedResult(prompts[idx])
+		} else {
+			res = hedged.settle(shard, runPromptWithStageEvents(hedged.ctx, cfg, stage, prompts[idx], emit))
 		}
-		jobs[index] = reviewerGroup{group, max(1, slots)}
+		results[idx] = res
+		sched.release(rev)
 	}
-	return parallel.Map(ctx, limit, jobs, dispatchReviewerGroup)
 }
 
-func dispatchReviewerGroup(ctx context.Context, group reviewerGroup) ([]reviewResult, error) {
-	var out []reviewResult
-	par := workflow.NewParallelOrchestrator("review-reviewers", workflow.ParallelConfig[reviewResult]{
-		Policy:      workflow.ParallelBestEffort,
-		Concurrency: group.slots,
-		Merge: func(_ reviewResult, results []workflow.ParallelBranchResult[reviewResult]) (reviewResult, error) {
-			out = make([]reviewResult, 0, len(results))
-			for _, r := range results {
-				if r.Err != nil {
-					return reviewResult{}, r.Err
-				}
-				out = append(out, r.State)
-			}
-			return reviewResult{}, nil
+func skippedHedgedResult(p ReviewPrompt) reviewResult {
+	return reviewResult{
+		judgment: Judgment{
+			Round: p.Round, Family: p.Family, Lens: p.Lens, Verdict: status.ReviewUnjudged,
+			ReviewerRun: subagents.ReviewerRun{Step: p.Step, Shard: p.Shard, Status: status.ReviewerHedged},
 		},
-	}, group.branches...)
-	_, err := par.Dispatch(ctx, reviewResult{})
-	return out, err
+	}
+}
+
+// reviewerScheduler enforces a work-conserving bulkhead across reviewer families while preferring unjudged shards.
+type reviewerScheduler struct {
+	mu        sync.Mutex
+	total     int
+	reviewers int
+	shards    int
+	workers   int
+	taken     []bool
+	rem       []int
+	inFlight  []int
+	activeRev int
+	turn      int
+}
+
+func newReviewerScheduler(total, reviewers, shards, workers int) *reviewerScheduler {
+	rem := make([]int, reviewers)
+	for r := range reviewers {
+		rem[r] = shards
+	}
+	return &reviewerScheduler{
+		total: total, reviewers: reviewers, shards: shards, workers: workers,
+		taken: make([]bool, total), rem: rem, inFlight: make([]int, reviewers), activeRev: reviewers,
+	}
+}
+
+func (s *reviewerScheduler) acquire(h *hedge) (idx, rev, shard int, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeRev == 0 {
+		return 0, 0, 0, false
+	}
+	for offset := range s.reviewers {
+		r := (s.turn + offset) % s.reviewers
+		if s.rem[r] == 0 {
+			continue
+		}
+		capSlots := s.workers
+		if s.workers > 1 && s.activeRev > 1 {
+			capSlots = s.workers - 1
+		}
+		if s.inFlight[r] >= capSlots {
+			continue
+		}
+		sh := s.pickShardLocked(r, h)
+		if sh < 0 {
+			continue
+		}
+		s.taken[r*s.shards+sh] = true
+		s.rem[r]--
+		if s.rem[r] == 0 {
+			s.activeRev--
+		}
+		s.inFlight[r]++
+		s.turn = (r + 1) % s.reviewers
+		return r*s.shards + sh, r, sh, true
+	}
+	return 0, 0, 0, false
+}
+
+func (s *reviewerScheduler) pickShardLocked(rev int, h *hedge) int {
+	base := rev * s.shards
+	fallback := -1
+	for sh := range s.shards {
+		if s.taken[base+sh] {
+			continue
+		}
+		if fallback < 0 {
+			fallback = sh
+		}
+		if h.isShardPending(sh) {
+			return sh
+		}
+	}
+	return fallback
+}
+
+func (s *reviewerScheduler) release(rev int) {
+	s.mu.Lock()
+	s.inFlight[rev]--
+	s.mu.Unlock()
 }
 
 // hedge stops waiting for slower reviewers once every shard has a judgment and the grace period has passed.
 type hedge struct {
-	parent, ctx context.Context
-	cancel      context.CancelFunc
-	grace       time.Duration
-	mu          sync.Mutex
-	pending     map[string]bool // shards no reviewer has judged yet
-	timer       *time.Timer
+	parent    context.Context
+	ctx       context.Context
+	cancel    context.CancelFunc
+	enabled   bool
+	grace     time.Duration
+	judged    []atomic.Bool
+	remShards atomic.Int32
+	triggered atomic.Bool
+	mu        sync.Mutex
+	timer     *time.Timer
 }
 
-func newHedge(parent context.Context, prompts []ReviewPrompt, grace time.Duration) (*hedge, func()) {
+func newHedge(parent context.Context, shards int, enabled bool, grace time.Duration) (*hedge, func()) {
+	if !enabled {
+		return &hedge{parent: parent, ctx: parent}, func() {}
+	}
 	if grace <= 0 {
 		grace = hedgeGrace
 	}
-	h := &hedge{parent: parent, grace: grace, pending: make(map[string]bool)}
-	h.ctx, h.cancel = context.WithCancel(parent)
-	for _, p := range prompts {
-		h.pending[p.Shard] = true
+	h := &hedge{
+		parent:  parent,
+		enabled: true,
+		grace:   grace,
+		judged:  make([]atomic.Bool, shards),
 	}
+	h.remShards.Store(int32(shards))
+	h.ctx, h.cancel = context.WithCancel(parent)
 	return h, func() {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -230,19 +359,46 @@ func newHedge(parent context.Context, prompts []ReviewPrompt, grace time.Duratio
 	}
 }
 
-// settle starts the grace timer when the last shard is judged, and marks a reviewer the hedge cut off as hedged.
-func (h *hedge) settle(res reviewResult) reviewResult {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+func (h *hedge) isShardPending(shard int) bool {
+	if !h.enabled || shard < 0 || shard >= len(h.judged) {
+		return true
+	}
+	return !h.judged[shard].Load()
+}
+
+func (h *hedge) isTriggered() bool {
+	return h.enabled && h.triggered.Load() && h.parent.Err() == nil
+}
+
+// settle starts the grace timer when the last shard is judged, and marks only hedge-canceled runs as hedged.
+func (h *hedge) settle(shard int, res reviewResult) reviewResult {
+	if !h.enabled {
+		return res
+	}
 	if res.judgment.Status == status.ReviewerJudged {
-		delete(h.pending, res.judgment.Shard)
-		if len(h.pending) == 0 && h.timer == nil {
-			h.timer = time.AfterFunc(h.grace, h.cancel)
+		if shard >= 0 && shard < len(h.judged) && h.judged[shard].CompareAndSwap(false, true) {
+			if h.remShards.Add(-1) == 0 {
+				h.startTimer()
+			}
 		}
-	} else if h.ctx.Err() != nil && h.parent.Err() == nil {
+		return res
+	}
+	if res.canceledByCtx && h.triggered.Load() && h.parent.Err() == nil {
 		res.judgment.Status = status.ReviewerHedged
+		res.judgment.Error = ""
 	}
 	return res
+}
+
+func (h *hedge) startTimer() {
+	h.mu.Lock()
+	if h.timer == nil {
+		h.timer = time.AfterFunc(h.grace, func() {
+			h.triggered.Store(true)
+			h.cancel()
+		})
+	}
+	h.mu.Unlock()
 }
 
 func buildRoundPrompts(cfg Config, ledger Ledger, ordinal, n int, shards []string) []ReviewPrompt {
@@ -376,7 +532,7 @@ func matchSettledFinding(cand subagents.Finding, settled []subagents.Finding) (s
 	return subagents.Finding{}, false
 }
 
-// runParallelReviewers bridges unit tests directly onto the ParallelOrchestrator-backed reviewer round step.
+// runParallelReviewers bridges unit tests directly onto the bulkhead-scheduled reviewer round step.
 func runParallelReviewers(
 	ctx context.Context, cfg Config, ledger Ledger, ordinal, n int, contents []string, round *subagents.ReviewRound,
 ) []Judgment {

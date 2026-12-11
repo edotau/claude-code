@@ -126,9 +126,10 @@ func scanJSONObjectEnd(s string) int {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if inStr {
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == '"' {
+			case '"':
 				inStr = false
 			}
 			continue

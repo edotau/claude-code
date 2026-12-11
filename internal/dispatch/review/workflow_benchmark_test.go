@@ -401,3 +401,27 @@ func BenchmarkTriageAndVerifySkipsBelowBar(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkHedgePreservesGenuineError(b *testing.B) {
+	cfg := Config{
+		AuthorFamily: "claude", Families: []string{"gemini", "gpt"}, Concurrency: 2,
+		ReviewerTimeout: 25 * time.Millisecond, HedgeGrace: 4 * time.Millisecond,
+		Exec: reviewerFunc(func(ctx context.Context, prompt ReviewPrompt) (ReviewOutput, error) {
+			if prompt.Family == "gemini" {
+				if prompt.Shard == "shard-1" {
+					return ReviewOutput{Family: "claude", Text: `{"findings":[],"verdict":"SHIP"}`}, nil
+				}
+				<-ctx.Done()
+				return ReviewOutput{}, ctx.Err()
+			}
+			return ReviewOutput{Family: prompt.Family, Text: `{"findings":[],"verdict":"SHIP"}`}, nil
+		}),
+	}
+	for b.Loop() {
+		var round subagents.ReviewRound
+		results := runParallelReviewers(b.Context(), cfg, Ledger{}, 1, 1, []string{"a", "b"}, &round)
+		if len(results) != 4 || results[0].Status != status.ReviewerNotRun || results[1].Status != status.ReviewerHedged {
+			b.Fatalf("expected [not_run, hedged, judged, judged], got %+v", results)
+		}
+	}
+}
