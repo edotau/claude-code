@@ -10,6 +10,9 @@ import (
 // contextSeparator divides one module's context from the next; its bytes count against the shared budget.
 const contextSeparator = "\n\n"
 
+// cutMarker ends a module's context that did not fit, so the reader knows text is missing; it counts in the budget.
+const cutMarker = "\n[hook context cut at the shared budget]"
+
 // composeInput gives the next handler the tool input as rewritten so far, on a copy no other handler holds.
 func composeInput(in event.HookInput, res Result) event.HookInput {
 	if res.UpdatedInput != nil {
@@ -63,7 +66,10 @@ func appendWithin(have, add string, budget int) (string, int) {
 		return have, 0
 	}
 	if len(add) > room {
-		add = cutToRune(add, room)
+		if room <= len(cutMarker) {
+			return have, 0
+		}
+		add = cutToRune(add, room-len(cutMarker)) + cutMarker
 	}
 	if add == "" {
 		return have, 0

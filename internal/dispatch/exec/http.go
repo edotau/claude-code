@@ -259,6 +259,7 @@ func (s *httpSession) Wait(ctx context.Context) (subagents.Completion, error) {
 type pumpState struct {
 	text, all strings.Builder
 	usage     meter.Usage
+	stop      msg.StopReason
 }
 
 // pump forwards events until the message stops, the upstream reports an error, or the read fails.
@@ -293,8 +294,13 @@ func (s *httpSession) step(ctx context.Context, ev msg.StreamEvent, st *pumpStat
 	if ev.Usage != nil {
 		st.usage = *ev.Usage
 	}
+	if ev.StopReason != "" {
+		st.stop = ev.StopReason
+	}
 	m := subagents.StreamMsg{}
 	switch {
+	case ev.Kind == msg.EventMessageStop && s.cut(st):
+		m.Kind, m.Text = subagents.StreamError, s.comp.Error
 	case ev.Kind == msg.EventMessageStop:
 		s.comp.Status = status.DispatchOK
 		s.send(ctx, subagents.StreamMsg{Kind: subagents.StreamUsage, Usage: &st.usage})
@@ -313,6 +319,24 @@ func (s *httpSession) step(ctx context.Context, ev msg.StreamEvent, st *pumpStat
 		return // tool and lifecycle events have no place in a tool-less one-shot
 	}
 	s.send(ctx, m)
+}
+
+// cut records a refusal, a max_tokens cut or an empty reply as a failure; a finished stream alone is not an answer.
+func (s *httpSession) cut(st *pumpState) bool {
+	c := &s.comp
+	switch {
+	case st.stop == msg.StopContentFilter:
+		c.ErrorKind, c.Error = status.ErrFatal, "http runner: the model declined the request (refusal)"
+	case st.stop == msg.StopMaxTokens:
+		c.ErrorKind, c.Error = status.ErrFatal, "http runner: reply cut at max_tokens"
+		c.Limit = &meter.LimitHit{Budget: meter.BudgetOutput, Limit: defaultMaxTokens, Unit: "tokens",
+			Reason: "reply cut at max_tokens", At: time.Now()}
+	case strings.TrimSpace(st.text.String()) == "":
+		c.ErrorKind, c.Error = status.ErrFatal, "http runner: empty reply"
+	default:
+		return false
+	}
+	return true
 }
 
 // send gives up once the request is aborted, so a supervisor that stopped reading never strands the pump.

@@ -358,6 +358,10 @@ func (w *Walker) fitModel(dst dialect.Codec, target route.Resolved, body []byte,
 		body, fit = f.FitThinking(body, w.cfg.Thinking(target))
 		rep = rep.With(fit.Items...)
 	}
+	if f, ok := dst.(dialect.ParamFitter); ok && w.cfg.Thinking != nil {
+		body, fit = f.FitParams(body, w.cfg.Thinking(target))
+		rep = rep.With(fit.Items...)
+	}
 	if f, ok := dst.(dialect.TokenCapper); ok && w.cfg.MaxOutput != nil {
 		body, fit = f.CapTokens(body, w.cfg.MaxOutput(target))
 		rep = rep.With(fit.Items...)
