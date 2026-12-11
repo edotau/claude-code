@@ -155,6 +155,10 @@ func (p ProviderSpec) EffectiveEndpoint(prof ProfileSpec) route.EndpointSpec {
 	over := prof.Endpoint.Clone()
 	over.BaseURL = cmp.Or(over.BaseURL, prof.BaseURL)
 	over.Host = cmp.Or(over.Host, prof.WorkspaceHost)
+	if over.BaseURL != "" && bareHost(over.BaseURL) && strings.Contains(base.BaseURL, "{host}") {
+		over.Host = cmp.Or(over.Host, stripScheme(strings.TrimRight(over.BaseURL, "/")))
+		over.BaseURL = ""
+	}
 	return base.Merge(over)
 }
 

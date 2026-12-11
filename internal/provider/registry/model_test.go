@@ -265,3 +265,31 @@ func TestShippedDefaultsGoogleOpenAIProfiles(t *testing.T) {
 		}
 	}
 }
+
+func TestEffectiveEndpointPreservesHostTemplateForBareProfileBaseURL(t *testing.T) {
+	spec := ProviderSpec{
+		ID: route.ProviderDatabricks,
+		Endpoint: route.EndpointSpec{
+			BaseURL:   "https://{host}/serving-endpoints",
+			WirePaths: map[route.Wire]string{route.WireAnthropic: "/anthropic"},
+		},
+	}
+	prof := syncProfileFields(ProfileSpec{
+		ID: "qa", Provider: route.ProviderDatabricks,
+		BaseURL: "https://dbc-test.example.com", WorkspaceHost: "https://dbc-test.example.com",
+	})
+	eff := spec.EffectiveEndpoint(prof)
+	if eff.BaseURL != "https://{host}/serving-endpoints" || eff.Host != "https://dbc-test.example.com" {
+		t.Fatalf("EffectiveEndpoint = %+v, want {host} template preserved", eff)
+	}
+	r := route.Resolved{
+		Provider: route.ProviderDatabricks, Profile: "qa",
+		Login: route.ProviderDatabricks.Login("qa"), Wire: route.WireAnthropic,
+		EndpointSpec: &eff,
+	}
+	got, err := Endpoint(r, spec, prof)
+	want := "https://dbc-test.example.com/serving-endpoints/anthropic"
+	if err != nil || got != want {
+		t.Fatalf("Endpoint(stamped) = (%q, %v), want %q", got, err, want)
+	}
+}
