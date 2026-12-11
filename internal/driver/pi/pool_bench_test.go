@@ -30,8 +30,8 @@ func BenchmarkBuildPoolModelsJSON(b *testing.B) {
 		}
 	}
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+
+	for b.Loop() {
 		raw, err := BuildPoolModelsJSON("PI_POOL_TOKEN", specs)
 		if err != nil || len(raw) == 0 {
 			b.Fatalf("BuildPoolModelsJSON: %v", err)
@@ -71,8 +71,8 @@ for line in sys.stdin:
 		b.Fatalf("warmup Run: %v", err)
 	}
 	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
+
+	for b.Loop() {
 		if _, err := pool.Run(context.Background(), req, func([]byte) error { return nil }); err != nil {
 			b.Fatalf("warm Run: %v", err)
 		}
