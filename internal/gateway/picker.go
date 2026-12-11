@@ -15,8 +15,11 @@ import (
 	"github.com/edotau/claude-code/internal/provider/inventory"
 )
 
-// pickModel is one model the picker may list: its catalog id and the id the route serves it as.
-type pickModel struct{ plain, served route.ModelID }
+// pickModel is one model the picker may list: its catalog id, the id the route serves it as, and whether gateway serves it.
+type pickModel struct {
+	plain, served route.ModelID
+	gateway       bool
+}
 
 // availableModels is the list Claude Code's picker is limited to (settings "availableModels"), or nil when the
 // route's provider has none. It always carries the launch's own CLI argument, and refuses a Claude model of the
@@ -46,7 +49,8 @@ func availableModels(ctx context.Context, t *launch.Target) ([]string, error) {
 		list[i] = string(m.served)
 	}
 	if shown := r.DisplayModel(); isClaudeID(shown) && !slices.ContainsFunc(kept, func(m pickModel) bool {
-		return string(m.served) == shown || string(m.plain) == shown
+		return string(m.served) == shown || string(m.plain) == shown ||
+			(m.gateway && "system.ai."+string(m.plain) == shown)
 	}) {
 		return nil, fmt.Errorf("model %s is not in the list this session may use on %s; allowed: %s",
 			shown, r.Login, strings.Join(list, ", "))
@@ -73,20 +77,32 @@ func databricksPicks(ctx context.Context, cells []reach.CellID) ([]pickModel, er
 		c := c.Cell
 		if c.Provider == route.ProviderDatabricks && isClaudeID(string(c.Model)) && // serving and gateway rows alike
 			slices.Contains(profiles, c.Profile) && !slices.ContainsFunc(picks, func(m pickModel) bool { return m.plain == c.Model }) {
-			picks = append(picks, pickModel{c.Model, servedOf(checks, c.Model)})
+			served, gw := servedOf(checks, profiles, c.Model)
+			picks = append(picks, pickModel{plain: c.Model, served: served, gateway: gw})
 		}
 	}
 	return newestPicks(picks), nil
 }
 
-// servedOf is the id a verified row serves model as; rows of one provider agree, so the first one stands.
-func servedOf(checks []reach.Check, model route.ModelID) route.ModelID {
+// servedOf is the id the session's profiles serve model as: serving-endpoints wins when verified, else gateway.
+func servedOf(checks []reach.Check, profiles []route.ProfileID, model route.ModelID) (served route.ModelID, gateway bool) {
+	var fallback route.ModelID
 	for _, c := range checks {
-		if c.Cell.Model == model && c.Served != "" {
-			return c.Served
+		if c.Cell.Model != model || c.Served == "" || !slices.Contains(profiles, c.Cell.Profile) {
+			continue
+		}
+		if c.Cell.Group == reach.GroupGateway {
+			gateway = true
+			if fallback == "" {
+				fallback = c.Served
+			}
+			continue
+		}
+		if served == "" {
+			served = c.Served
 		}
 	}
-	return model
+	return cmp.Or(served, fallback, model), gateway
 }
 
 // anthropicPicks lists the Claude models in the login's cached listing, two versions per line; a login with no
@@ -100,7 +116,7 @@ func anthropicPicks(login route.LoginID) ([]pickModel, error) {
 	var picks []pickModel
 	for _, m := range entry.Models {
 		if isClaudeID(string(m.ID)) && !slices.ContainsFunc(picks, func(p pickModel) bool { return p.plain == m.ID }) {
-			picks = append(picks, pickModel{m.ID, cmp.Or(m.Served, m.ID)})
+			picks = append(picks, pickModel{plain: m.ID, served: cmp.Or(m.Served, m.ID)})
 		}
 	}
 	return newestPicks(picks), nil

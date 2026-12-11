@@ -96,6 +96,7 @@ func TestRequireVerifiedAndLoadVerifiedCells(t *testing.T) {
 
 func TestAvailableModelsAndPicks(t *testing.T) {
 	dir := seedTestReachDB(t,
+		testReachCheck("qa", reach.GroupGateway, "claude-sonnet-5-5", "system.ai.claude-sonnet-5-5"),
 		testReachCheck("qa", reach.GroupServing, "claude-sonnet-5-5", "databricks-claude-sonnet-5-5"),
 		testReachCheck("qa", reach.GroupGateway, "claude-fable-5-2-pre-efs-zdr", "system.ai.claude-fable-5-2-pre-efs-zdr"),
 	)
@@ -111,6 +112,17 @@ func TestAvailableModelsAndPicks(t *testing.T) {
 	want := []string{"databricks-claude-sonnet-5-5", "system.ai.claude-fable-5-2-pre-efs-zdr"}
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("availableModels(dbx) = (%v, %v), want %v", got, err, want)
+	}
+	gwTarget := &launch.Target{
+		Route: route.Resolved{
+			Provider: route.ProviderDatabricks, Profile: "qa", Login: route.ProviderDatabricks.Login("qa"),
+			Surface: route.SurfaceGateway, Model: "claude-sonnet-5-5",
+			Served: "system.ai.claude-sonnet-5-5", CLIModel: "system.ai.claude-sonnet-5-5",
+		},
+		Cells: []reach.CellID{cell},
+	}
+	if gwList, err := availableModels(context.Background(), gwTarget); err != nil || !slices.Contains(gwList, "system.ai.claude-sonnet-5-5") {
+		t.Fatalf("availableModels(dbx gateway dual-served) = (%v, %v), want system.ai.claude-sonnet-5-5 admitted", gwList, err)
 	}
 	target.Route.Model, target.Route.Served, target.Route.CLIModel = "claude-opus-5-5", "databricks-claude-opus-5-5", "databricks-claude-opus-5-5"
 	if _, err := availableModels(context.Background(), target); err == nil {
