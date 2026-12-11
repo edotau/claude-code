@@ -28,6 +28,23 @@ function openExternalWeb(url) {
   if (!/^(https?:\/\/|mailto:)/i.test(u)) return Promise.resolve(false);
   return vscode.env.openExternal(vscode.Uri.parse(u));
 }
+// The remote CLI's --openExternal skips contributed openers, so `network browser --open` sends loopback URLs here.
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0', '[::]']);
+async function openIntegratedBrowser(uri) {
+  if (uri.path !== '/openBrowser') return;
+  const raw = new URLSearchParams(uri.query).get('url') || '';
+  let target;
+  try {
+    target = new URL(raw);
+  } catch {
+    return;
+  }
+  const host = target.hostname.toLowerCase();
+  if (!/^https?:$/.test(target.protocol) || !(LOOPBACK_HOSTS.has(host) || host.endsWith('.localhost'))) return;
+  if (host === '0.0.0.0' || host === '[::]') target.hostname = 'localhost';
+  const local = await vscode.env.asExternalUri(vscode.Uri.parse(target.toString()));
+  await vscode.commands.executeCommand('workbench.action.browser.open', local.toString(true));
+}
 const GITHUB_PR_EXTENSION_ID = 'github.vscode-pull-request-github';
 
 // dashboardTerminal reuses one "Agents Dashboard" terminal for every command the dashboard launches.
@@ -1525,6 +1542,8 @@ function activate(context) {
     vscode.commands.registerCommand('claudeCodeTasks.setupToken', () => tasksProvider.handleMessage({ type: 'signIn', source: 'bitbucket' })),
     vscode.commands.registerCommand('claudeCodeTasks.startAgent', (id) => tasksProvider.handleMessage({ type: 'start', id }))
   );
+
+  context.subscriptions.push(vscode.window.registerUriHandler({ handleUri: openIntegratedBrowser }));
 
   vaultEnvReady.finally(() => tasksProvider.init());
   const tasksSeconds = Math.max(15, config().get('tasksRefreshSeconds', 120) || 120);

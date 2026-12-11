@@ -4,12 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
+	"os"
 	"strings"
 	"unicode"
 
+	"github.com/edotau/claude-code/internal/platform/httpx"
 	"github.com/edotau/claude-code/internal/platform/proc"
 )
+
+// vscodeBrowserURI is the claude-code-agents URI handler that opens a URL in the VS Code integrated browser.
+const vscodeBrowserURI = "vscode://edotau.claude-code-agents/openBrowser?url="
 
 // OpenURL validates an http/https URL and launches it in the specified or system default browser.
 func OpenURL(ctx context.Context, rawURL string, browserPath string) error {
@@ -21,8 +27,13 @@ func OpenURL(ctx context.Context, rawURL string, browserPath string) error {
 	if strings.HasPrefix(trimmedBrowser, "-") {
 		return errors.New("browser path cannot start with a flag prefix")
 	}
-	spec := buildOpenSpec(detectPlatform(), cleanURL, trimmedBrowser)
-	_, err = proc.Run(ctx, spec)
+	plat := detectPlatform()
+	if spec, ok := vscodeRemoteSpec(plat, cleanURL, trimmedBrowser); ok {
+		if _, err := proc.Run(ctx, spec); err == nil {
+			return nil
+		}
+	}
+	_, err = proc.Run(ctx, buildOpenSpec(plat, cleanURL, trimmedBrowser))
 	if err != nil {
 		return fmt.Errorf("open browser url: %w", err)
 	}
@@ -51,6 +62,27 @@ func validateOpenURL(rawURL string) (string, error) {
 		return "", fmt.Errorf("unsupported browser url %q: requires http or https host", rawURL)
 	}
 	return parsed.String(), nil
+}
+
+// A VS Code remote terminal sends loopback URLs to the integrated browser; other URLs (SSO logins) stay on this host.
+func vscodeRemoteSpec(plat, targetURL, browserPath string) (proc.Spec, bool) {
+	if plat == "darwin" || browserPath != "" || os.Getenv("VSCODE_IPC_HOOK_CLI") == "" {
+		return proc.Spec{}, false
+	}
+	parsed, err := url.Parse(targetURL)
+	if err != nil || !isLocalPageHost(parsed.Hostname()) {
+		return proc.Spec{}, false
+	}
+	return proc.Spec{Name: "code", Args: []string{"--openExternal", vscodeBrowserURI + url.QueryEscape(targetURL)}}, true
+}
+
+// isLocalPageHost matches the hosts VS Code's openLocalhostLinks treats as local, all-interfaces addresses included.
+func isLocalPageHost(host string) bool {
+	if httpx.IsLoopbackHost(host) || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsUnspecified()
 }
 
 func buildOpenSpec(plat, targetURL, browserPath string) proc.Spec {
