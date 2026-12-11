@@ -268,16 +268,16 @@ flowchart TB
   L_main_slim -->|2| L_platform
   L_main -->|1| L_cli
   L_cli -->|15| L_ops
-  L_cli -->|20| L_workflow
-  L_cli -->|29| L_dispatch
+  L_cli -->|23| L_workflow
+  L_cli -->|33| L_dispatch
   L_cli -->|15| L_driver
   L_cli -->|67| L_tools
   L_cli -->|14| L_proxy
   L_cli -->|66| L_provider
   L_cli -->|2| L_observe
   L_cli -->|18| L_store
-  L_cli -->|130| L_core
-  L_cli -->|137| L_platform
+  L_cli -->|142| L_core
+  L_cli -->|142| L_platform
   L_ops -->|3| L_hooks
   L_ops -->|1| L_dispatch
   L_ops -->|25| L_tools

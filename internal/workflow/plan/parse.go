@@ -23,6 +23,7 @@ import (
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
 	"github.com/edotau/claude-code/internal/platform/textx"
+	"github.com/edotau/claude-code/internal/workflow"
 )
 
 // Projection status names use the shared work vocabulary, not a second runtime state machine.
@@ -450,8 +451,31 @@ func discoverRoot(root string, found map[string]bool) error {
 	})
 }
 
-// Ready preserves declaration order; canceled dependencies never count as completed work.
+// Ready delegates to workflow.OrderDAG so authored dependencies, gates, and ownership overlap share one scheduler.
 func Ready(doc PlanDoc) []Task {
+	orders := make([]subagents.Order, len(doc.Tasks))
+	states := make(map[ids.OrderKey]status.WorkStatus, len(doc.Tasks))
+	byID := make(map[ids.OrderKey]Task, len(doc.Tasks))
+	for i, task := range doc.Tasks {
+		orders[i] = task.Order()
+		states[task.ID] = NormalizeStatus(task.Status)
+		byID[task.ID] = task
+	}
+	dag, err := workflow.NewOrderDAG(orders)
+	if err != nil {
+		return readyFallback(doc)
+	}
+	readyOrders := dag.ReadyOrders(states, doc.Gates)
+	out := make([]Task, 0, len(readyOrders))
+	for _, ord := range readyOrders {
+		if task, ok := byID[ord.Key]; ok {
+			out = append(out, task)
+		}
+	}
+	return out
+}
+
+func readyFallback(doc PlanDoc) []Task {
 	done := map[ids.OrderKey]bool{}
 	for _, task := range doc.Tasks {
 		done[task.ID] = NormalizeStatus(task.Status) == status.WorkPassed

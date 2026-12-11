@@ -84,7 +84,15 @@ func (r *dispatchRun) hop(ctx context.Context, n int, hop route.Resolved) hopOut
 		end.canceled = true // the driver may close its stream on cancel before the pump sees ctx end
 	}
 	comp, waitErr := r.settle(ctx, h, &st, end.stopped())
-	r.collect(h.Close())
+	held := false
+	if r.sup.holder != nil && ctx.Err() == nil && waitErr == nil && comp.Status == status.DispatchOK {
+		var holdErr error
+		held, holdErr = r.sup.holder(r.spec.Trace, h)
+		r.collect(holdErr)
+	}
+	if !held {
+		r.collect(h.Close())
+	}
 	r.classify(&out, &st, comp, waitErr, end)
 	r.recordSession(out.session, out.try.N)
 	return out

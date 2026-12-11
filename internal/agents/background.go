@@ -53,6 +53,11 @@ type DispatchRun struct {
 	tools        bool
 	scanGate     string
 	OutputSchema []byte
+	Owns         []string
+	ContractDir  string
+	Live         bool
+	LiveDir      string
+	HoldWait     bool // when true, wait for a held live session to expire or cancel before returning
 	retry        bool // a failed one-hop dispatch runs once more after a cooldown; callers with their own loop leave it off
 	slotHeld     bool // true when the caller's leafSpreader already acquired the login slot
 }
@@ -129,6 +134,7 @@ func resolveDispatchTask(df *dispatchFlags, pos []string, streams verb.IO) int {
 			df.role = string(b.Role)
 		}
 		df.agentType = cmp.Or(strings.TrimSpace(df.agentType), strings.TrimSpace(b.AgentType))
+		df.owns = append([]string(nil), b.Owns...)
 		if miss := b.Missing(); len(miss) > 0 { // a notice only: R40 never blocks a dispatch on a finding
 			fmt.Fprintf(streams.Err, "claude-code agents dispatch: brief is missing: %s (notice only)\n", strings.Join(miss, ", "))
 		}
@@ -368,6 +374,9 @@ func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string)
 	}
 	if df.stream {
 		args = append(args, "--stream")
+	}
+	if df.live {
+		args = append(args, "--live")
 	}
 	if !df.tools {
 		args = append(args, "--tools=false")

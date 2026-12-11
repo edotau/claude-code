@@ -51,7 +51,7 @@ var agentsValueFlags = []string{
 	"parent", "session", "vault",
 	"dispatch-id", "from", "type", "to", "text", "limit", "last", "poll",
 	"kind", "holder", "agent-id", "subject", "log", "actor", "status", "owner",
-	"servers", "call", "store", "load", "swarm",
+	"servers", "call", "store", "load", "swarm", "close", "summary",
 	"scope", "conflict", "plugin-name", "rollback",
 }
 
@@ -87,9 +87,11 @@ func agentsSpec() verb.Spec {
 			{Name: "cancel", Group: "DISPATCH", Summary: "signal running dispatches to stop", Run: runAgentsCancel},
 			{Name: "dispatch", Group: "DISPATCH", Summary: "resolve a route, bind abilities and run a task", Run: runAgentsDispatch, Alias: "ask"},
 			{Name: "result", Group: "DISPATCH", Summary: "print a dispatch's record and streamed output", Run: runAgentsResult},
+			{Name: "steer", Group: "DISPATCH", Summary: "steer or interrupt a live held dispatch over its socket", Run: runAgentsSteer},
 			{Name: "tail", Group: "DISPATCH", Summary: "stream a dispatch's typed events log", Run: runAgentsTail},
 			{Name: "wait", Group: "DISPATCH", Summary: "wait for dispatches to finish", Run: runAgentsWait},
 			{Name: "abilities", Group: "QUEUE", Summary: "list every agent's abilities and the harness implementations", Run: runAgentsAbilities},
+			{Name: "contracts", Group: "QUEUE", Summary: "list or close dispatch file-ownership contracts", Run: runAgentsContracts},
 			{Name: "dashboard", Group: "QUEUE", Summary: "live agents panels; --tree prints the dispatch tree alone", Run: runAgentsDashboard},
 			{Name: "tree", Unlisted: true, Run: runAgentsTreeRoute},
 			{Name: "status", Group: "QUEUE", Summary: "list dispatch records; --reap marks dead running ones", Run: runAgentsStatus},
@@ -103,6 +105,9 @@ func agentsSpec() verb.Spec {
 		},
 	}
 }
+
+// DriverRegistry aliases drivers.Registry so cli callers can pass it without duplicating driver wiring.
+type DriverRegistry = drivers.Registry
 
 // NewDriverRegistry wires all six drivers explicitly; the closer stops the opencode pool.
 func NewDriverRegistry() (*drivers.Registry, func(), error) {
@@ -397,6 +402,8 @@ type dispatchFlags struct {
 	tools         bool
 	scanGate      string
 	background    bool
+	live          bool
+	owns          []string
 	dryRun        bool
 	stream        bool
 	abilities     abilityFlag
@@ -442,6 +449,7 @@ func newDispatchFlagSet(df *dispatchFlags) *flag.FlagSet {
 	fs.BoolVar(&df.tools, "tools", true, "allow the agent to call tools")
 	fs.StringVar(&df.scanGate, "scan-gate", "", "PreToolUse scan gate mode (auto|on|strict|off)")
 	fs.BoolVar(&df.background, "background", false, "start detached and return the dispatch ID")
+	fs.BoolVar(&df.live, "live", false, "hold the dispatch handle open on a local Unix socket for steering")
 	fs.Var(&df.abilities, "ability", "ability K[=via]; via is harness (default), native or an agent")
 	fs.Var(&df.contexts, "context", "named YAML shell-context pack from contexts/<name>.yaml (repeatable)")
 	fs.StringVar(&df.workdir, "workdir", "", "working directory of the run (default: current directory)")
@@ -627,7 +635,7 @@ func execDispatch(
 		Plan: preview.Plan, abilities: preview.Abilities, Workdir: workdir, Prompt: df.rf.Task,
 		AgentType: df.agentType, agentsDir: df.agentsDir, Role: subagents.BriefRole(df.role), parent: ids.DispatchID(df.parent),
 		sessionID: df.session, dispatchID: ids.DispatchID(df.dispatchID),
-		timeout: df.timeout, tools: df.tools, scanGate: df.scanGate,
+		timeout: df.timeout, tools: df.tools, scanGate: df.scanGate, Owns: df.owns, Live: df.live, HoldWait: df.live,
 		retry: preview.Plan.Request.Overlay.Fallback != route.FallbackNone,
 	})
 	if runErr != nil {

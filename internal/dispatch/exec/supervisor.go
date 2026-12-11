@@ -34,12 +34,16 @@ type Sink func(event.StreamEnvelope)
 // PrepareFunc resolves a hop's access (endpoint, proxy token, env) before its driver starts.
 type PrepareFunc func(ctx context.Context, spec subagents.LaunchSpec) (subagents.LaunchSpec, error)
 
+// HolderFunc optionally takes ownership of an idle SessionHandle after a successful hop; held=true skips Close.
+type HolderFunc func(trace subagents.Trace, h subagents.SessionHandle) (held bool, err error)
+
 // Supervisor runs dispatches whose records and event logs live in one directory.
 type Supervisor struct {
 	dir     string
 	drivers Drivers
 	sink    Sink
 	prepare PrepareFunc
+	holder  HolderFunc
 	grace   time.Duration
 	pause   time.Duration    // first wait before a login is tried again; it doubles per try and is jittered
 	again   bool             // a one-hop standalone dispatch that fails gets its hop once more (WithRetry)
@@ -62,6 +66,13 @@ func (s *Supervisor) WithPrepare(fn PrepareFunc) *Supervisor {
 func (s *Supervisor) WithRetry(on bool) *Supervisor {
 	c := *s
 	c.again = on
+	return &c
+}
+
+// WithHolder returns a copy that offers finished handles to fn instead of closing them immediately.
+func (s *Supervisor) WithHolder(fn HolderFunc) *Supervisor {
+	c := *s
+	c.holder = fn
 	return &c
 }
 

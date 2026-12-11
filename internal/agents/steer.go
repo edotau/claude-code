@@ -1,0 +1,165 @@
+package agents
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/edotau/claude-code/internal/core/event"
+	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
+	"github.com/edotau/claude-code/internal/dispatch/live"
+	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/verb"
+	"github.com/edotau/claude-code/internal/workflow/coord"
+)
+
+const agentsSteerUsage = "claude-code agents steer [--interrupt] [--no-steer] [--dir D] [--format text|json] <dispatch-id> [<prompt>]"
+
+// LiveDir returns the default directory holding active live-dispatch Unix sockets.
+func LiveDir() string { return filepath.Join(paths.StateDir(), "live") }
+
+type liveHold struct {
+	holder dispatchexec.HolderFunc
+	close  func() error
+	wait   func(context.Context)
+}
+
+func liveHolderFor(run DispatchRun) (*liveHold, error) {
+	if !run.Live {
+		return nil, nil
+	}
+	dir := cmp.Or(strings.TrimSpace(run.LiveDir), LiveDir())
+	coordDir := filepath.Join(paths.StateDir(), "coord")
+	reg, err := live.New(dir, live.Options{
+		OnBusy: func(id ids.DispatchID, prompt string) error {
+			store := coord.NewStore(coordDir)
+			return store.Send(subagents.Message{
+				From: "steer", To: string(id), Type: subagents.MessageNote, Text: prompt,
+			})
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	var held *live.Session
+	return &liveHold{
+		holder: func(trace subagents.Trace, h subagents.SessionHandle) (bool, error) {
+			res, err := reg.Hold(trace, h)
+			if res.Session != nil {
+				held = res.Session
+				return true, err
+			}
+			return false, err
+		},
+		close: reg.Close,
+		wait: func(ctx context.Context) {
+			if held == nil {
+				return
+			}
+			select {
+			case <-held.Done():
+			case <-ctx.Done():
+				_ = held.Close()
+			}
+			_ = reg.Close()
+		},
+	}, nil
+}
+
+// SendLiveRequest connects to a held dispatch's Unix socket, sends req, and reads streamed envelopes until done.
+func SendLiveRequest(sockPath string, req live.Request) ([]event.StreamEnvelope, error) {
+	if req.Schema == 0 {
+		req.Schema = event.StreamSchema
+	}
+	conn, err := net.DialTimeout("unix", sockPath, 5*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("connect live socket %s: %w", sockPath, err)
+	}
+	defer func() { _ = conn.Close() }()
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := conn.Write(append(raw, '\n')); err != nil {
+		return nil, err
+	}
+	var out []event.StreamEnvelope
+	sc := bufio.NewScanner(conn)
+	sc.Buffer(make([]byte, 0, 64*1024), 4<<20)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var env event.StreamEnvelope
+		if err := json.Unmarshal([]byte(line), &env); err != nil {
+			return out, err
+		}
+		out = append(out, env)
+		if env.Kind == subagents.StreamDone {
+			break
+		}
+	}
+	return out, sc.Err()
+}
+
+func runAgentsSteer(_ context.Context, args []string, streams verb.IO) int {
+	fs := flag.NewFlagSet("agents steer", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	interrupt := fs.Bool("interrupt", false, "interrupt the active turn on the held dispatch")
+	noSteer := fs.Bool("no-steer", false, "queue via OnBusy instead of steering when a turn is active")
+	dir := fs.String("dir", LiveDir(), "live socket directory")
+	format := fs.String("format", "text", "output format (text|json)")
+	pos, code := verb.ParseFlags(fs, args, streams, verb.UsageLine(agentsSteerUsage))
+	if code != -1 {
+		return code
+	}
+	if len(pos) == 0 || (*format != "text" && *format != "json") || (!*interrupt && len(pos) < 2) {
+		verb.PaintUsage(streams.Err, verb.UsageLine(agentsSteerUsage))
+		return verb.ExitUsage
+	}
+	id := ids.DispatchID(strings.TrimSpace(pos[0]))
+	if !id.IsValid() {
+		return verb.FailRuntime(streams, "agents steer", errors.New("invalid dispatch id"))
+	}
+	req := live.Request{
+		Schema:    event.StreamSchema,
+		Prompt:    strings.TrimSpace(strings.Join(pos[1:], " ")),
+		Steer:     !*noSteer,
+		Interrupt: *interrupt,
+	}
+	lines, err := SendLiveRequest(filepath.Join(*dir, string(id)+".sock"), req)
+	if err != nil {
+		return verb.FailRuntime(streams, "agents steer", err)
+	}
+	return writeSteerOutput(streams, *format, lines)
+}
+
+func writeSteerOutput(streams verb.IO, format string, lines []event.StreamEnvelope) int {
+	if format == "json" {
+		return verb.WriteJSONExit(streams, verb.NonNilSlice(lines))
+	}
+	for _, l := range lines {
+		if l.Result != nil && l.Result.Answer != "" {
+			fmt.Fprintln(streams.Out, l.Result.Answer)
+			return verb.ExitOK
+		}
+		if l.Kind != subagents.StreamDone && l.Text != "" {
+			fmt.Fprintf(streams.Out, "%s: %s\n", l.Kind, l.Text)
+		} else if l.Kind != subagents.StreamDone && l.Kind != "" {
+			fmt.Fprintln(streams.Out, l.Kind)
+		}
+	}
+	return verb.ExitOK
+}

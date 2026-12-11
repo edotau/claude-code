@@ -60,6 +60,9 @@ func newSession(r *Registry, trace subagents.Trace, path string, handle subagent
 // Path lets callers connect without rebuilding the dispatch socket name.
 func (s *Session) Path() string { return s.path }
 
+// Done closes once the held session has shut down and released its socket and handle.
+func (s *Session) Done() <-chan struct{} { return s.closeDone }
+
 // Close interrupts socket I/O before releasing the handle, so unread clients cannot retain a session.
 func (s *Session) Close() error { return s.close(false) }
 
