@@ -33,6 +33,12 @@ type RunnerRow struct {
 	RetryPct          float64        `json:"retry_pct"`
 	CacheHitPct       float64        `json:"cache_hit_pct"`
 	TokensPerResolved int64          `json:"tokens_per_resolved"`
+	TTFTP50MS         int64          `json:"ttft_p50_ms,omitempty"`
+	TTFTP95MS         int64          `json:"ttft_p95_ms,omitempty"`
+	HopTTFTP50MS      int64          `json:"hop_ttft_p50_ms,omitempty"`
+	HopTTFTP95MS      int64          `json:"hop_ttft_p95_ms,omitempty"`
+	OTPSP50           float64        `json:"otps_p50,omitempty"`
+	OTPSP95           float64        `json:"otps_p95,omitempty"`
 	DurationP50MS     int64          `json:"duration_p50_ms"`
 	DurationP95MS     int64          `json:"duration_p95_ms"`
 	HopP50MS          int64          `json:"hop_p50_ms"`
@@ -53,11 +59,15 @@ type RunnerReport struct {
 }
 
 type dispatchLedgerAgg struct {
-	usage  meter.Usage
-	billed meter.MicroUSD
-	shadow meter.MicroUSD
-	maxTry int
-	hopsMS []int64
+	usage       meter.Usage
+	billed      meter.MicroUSD
+	shadow      meter.MicroUSD
+	maxTry      int
+	firstAt     time.Time
+	firstTTFTMS int64
+	hopsMS      []int64
+	hopTTFTs    []int64
+	otps        []float64
 }
 
 type runnerAcc struct {
@@ -65,7 +75,10 @@ type runnerAcc struct {
 	passAt1    int
 	retried    int
 	durations  []int64
+	ttfts      []int64
 	hopLatency []int64
+	hopTTFTs   []int64
+	otps       []float64
 }
 
 // RollupByRunner joins dispatch records with ledger rows for per-runner pass@1, retry, cache, latency, and spend.
@@ -113,8 +126,27 @@ func indexLedgerByDispatch(rows []meter.UsageRow) map[ids.DispatchID]*dispatchLe
 		if r.DurationMS > 0 {
 			agg.hopsMS = append(agg.hopsMS, r.DurationMS)
 		}
+		recordRowLatency(agg, r)
 	}
 	return out
+}
+
+const (
+	minOTPSDecodeMS = 100 // sub-100ms post-TTFT intervals are single-chunk flushes, not steady decode
+	minOTPSTokens   = 16
+)
+
+func recordRowLatency(agg *dispatchLedgerAgg, r meter.UsageRow) {
+	if r.FirstTokenMS <= 0 {
+		return
+	}
+	agg.hopTTFTs = append(agg.hopTTFTs, r.FirstTokenMS)
+	if agg.firstTTFTMS == 0 || (!r.Timestamp.IsZero() && (agg.firstAt.IsZero() || r.Timestamp.Before(agg.firstAt))) {
+		agg.firstTTFTMS, agg.firstAt = r.FirstTokenMS, r.Timestamp
+	}
+	if decodeMS := r.DurationMS - r.FirstTokenMS; r.Usage.OutputTokens >= minOTPSTokens && decodeMS >= minOTPSDecodeMS {
+		agg.otps = append(agg.otps, float64(r.Usage.OutputTokens)*1000/float64(decodeMS))
+	}
 }
 
 func matchesDispatchFilter(d subagents.Dispatch, f ledger.Filter) bool {
@@ -154,17 +186,34 @@ func foldDispatchRunner(a *runnerAcc, d subagents.Dispatch, agg *dispatchLedgerA
 		if d.DurationMS > 0 {
 			a.durations = append(a.durations, d.DurationMS)
 		}
+		foldDispatchLatency(a, d, agg)
 	}
 	if agg != nil {
 		a.row.Usage = a.row.Usage.Add(agg.usage)
 		a.row.BilledMicros += agg.billed
 		a.row.ShadowMicros += agg.shadow
 		a.hopLatency = append(a.hopLatency, agg.hopsMS...)
+		a.hopTTFTs = append(a.hopTTFTs, agg.hopTTFTs...)
+		a.otps = append(a.otps, agg.otps...)
 		return
 	}
 	a.row.Usage = a.row.Usage.Add(d.Usage)
 	a.row.BilledMicros += d.Spend.USDMicros
 	a.row.ShadowMicros += d.Spend.ShadowMicros
+}
+
+func foldDispatchLatency(a *runnerAcc, d subagents.Dispatch, agg *dispatchLedgerAgg) {
+	ttft := d.FirstTokenMS
+	if ttft <= 0 && agg != nil {
+		ttft = agg.firstTTFTMS
+	}
+	if ttft > 0 {
+		a.ttfts = append(a.ttfts, ttft)
+	}
+	decodeMS := d.DurationMS - d.FirstTokenMS
+	if (agg == nil || len(agg.otps) == 0) && d.Usage.OutputTokens >= minOTPSTokens && d.FirstTokenMS > 0 && decodeMS >= minOTPSDecodeMS {
+		a.otps = append(a.otps, float64(d.Usage.OutputTokens)*1000/float64(decodeMS))
+	}
 }
 
 func finalizeRunnerAcc(a *runnerAcc) RunnerRow {
@@ -179,10 +228,24 @@ func finalizeRunnerAcc(a *runnerAcc) RunnerRow {
 	if r.Resolved > 0 {
 		r.TokensPerResolved = r.Usage.TotalTokens() / int64(r.Resolved)
 	}
+	r.TTFTP50MS, r.TTFTP95MS = percentileMS(a.ttfts, 50), percentileMS(a.ttfts, 95)
+	r.HopTTFTP50MS, r.HopTTFTP95MS = percentileMS(a.hopTTFTs, 50), percentileMS(a.hopTTFTs, 95)
+	r.OTPSP50, r.OTPSP95 = round1(percentileFloat(a.otps, 50)), round1(percentileFloat(a.otps, 95))
 	r.DurationP50MS, r.DurationP95MS = percentileMS(a.durations, 50), percentileMS(a.durations, 95)
 	r.HopP50MS, r.HopP95MS = percentileMS(a.hopLatency, 50), percentileMS(a.hopLatency, 95)
 	r.BilledUSD, r.ShadowUSD = r.BilledMicros.FormatUSD(), r.ShadowMicros.FormatUSD()
 	return r
+}
+
+func percentileFloat(vals []float64, p int) float64 {
+	if len(vals) == 0 {
+		return 0
+	}
+	sorted := slices.Clone(vals)
+	slices.Sort(sorted)
+	idx := (len(sorted)*p + 99) / 100
+	idx = max(1, min(idx, len(sorted)))
+	return sorted[idx-1]
 }
 
 func percentileMS(vals []int64, p int) int64 {
@@ -213,19 +276,34 @@ func FormatRunnerTable(rows []RunnerRow, maxWidth int, theme ansi.Theme) string 
 			r.Runner,
 			strconv.Itoa(r.Dispatches),
 			fmt.Sprintf("%.0f%%", r.PassAt1Pct),
-			fmt.Sprintf("%.0f%%", r.RetryPct),
 			fmt.Sprintf("%.0f%%", r.CacheHitPct),
 			formatCompactTokens(r.TokensPerResolved),
+			formatOptionalDuration(r.TTFTP50MS),
 			formatP50P95(r.DurationP50MS, r.DurationP95MS),
+			formatOptionalOTPS(r.OTPSP50),
 			spend,
 		})
 	}
 	return ansi.Table{
-		Columns:  []string{"RUNNER", "RUNS", "PASS@1", "RETRY%", "CACHE%", "TOK/OK", "P50/P95", "SPEND"},
+		Columns:  []string{"RUNNER", "RUNS", "PASS@1", "CACHE%", "TOK/OK", "TTFT", "P50/P95", "OTPS", "SPEND"},
 		Rows:     tableRows,
 		MaxWidth: maxWidth,
 		Theme:    theme,
 	}.Render()
+}
+
+func formatOptionalDuration(ms int64) string {
+	if ms <= 0 {
+		return "-"
+	}
+	return formatShortDuration(ms)
+}
+
+func formatOptionalOTPS(otps float64) string {
+	if otps <= 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.0f/s", otps)
 }
 
 func formatP50P95(p50, p95 int64) string {

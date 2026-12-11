@@ -420,14 +420,15 @@ func (d reviewDispatcher) RunReview(ctx context.Context, p review.ReviewPrompt) 
 		return review.ReviewOutput{}, fmt.Errorf("no hoisted plan for reviewer family %q", p.Family)
 	}
 	prompt := p.Instructions + "\n\n" + p.Context
-	ctx, cancel := context.WithTimeout(ctx, review.ReviewerTime(hoisted.Plan))
+	plan := review.WithPlanEffort(hoisted.Plan, review.PromptEffort(p))
+	ctx, cancel := context.WithTimeout(ctx, review.ReviewerTime(plan))
 	defer cancel()
 	agentType := ""
-	if len(hoisted.Plan.Hops) > 0 {
-		agentType = string(hoisted.Plan.Hops[0].Route.Agent)
+	if len(plan.Hops) > 0 {
+		agentType = string(plan.Hops[0].Route.Agent)
 	}
 	res, err := agents.RunDispatch(ctx, d.reg, agents.DispatchRun{
-		Plan: hoisted.Plan, Workdir: p.Repo, Prompt: prompt,
+		Plan: plan, Workdir: p.Repo, Prompt: prompt,
 		AgentType: agentType, Role: subagents.RoleReviewer,
 		OutputSchema: review.ReviewOutputSchema(),
 	})

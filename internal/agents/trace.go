@@ -131,8 +131,8 @@ func formatDispatchLatency(firstMS, durMS, outTokens int64) string {
 		return ""
 	}
 	s := fmt.Sprintf("ttft:%dms", firstMS)
-	if outTokens > 0 && durMS > firstMS {
-		otps := float64(outTokens) * 1000 / float64(durMS-firstMS)
+	if decodeMS := durMS - firstMS; outTokens >= 16 && decodeMS >= 100 {
+		otps := float64(outTokens) * 1000 / float64(decodeMS)
 		s += fmt.Sprintf(" otps:%.0ftok/s", otps)
 	}
 	return s

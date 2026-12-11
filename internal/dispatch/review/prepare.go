@@ -279,3 +279,53 @@ func ReviewerTime(plan route.RoutePlan) time.Duration {
 	}
 	return reviewerTimeDefault
 }
+
+// SmallShardContextBytes caps the serialized shard context size eligible for medium-effort non-security review.
+const SmallShardContextBytes = 32 << 10
+
+// PromptEffort steps simplify shards and small non-security shards down to medium effort; high-risk lenses keep high.
+func PromptEffort(p ReviewPrompt) route.Effort {
+	if p.Phase == subagents.ReviewFinal {
+		return ""
+	}
+	switch p.Lens {
+	case "security", "robustness", "bugs":
+		return ""
+	case "simplify":
+		if len(p.Context) <= DefaultShardBytes {
+			return route.EffortMedium
+		}
+	default:
+		if len(p.Context) <= SmallShardContextBytes && !contextTouchesSecurityPath(p.Context) {
+			return route.EffortMedium
+		}
+	}
+	return ""
+}
+
+func contextTouchesSecurityPath(raw string) bool {
+	lower := strings.ToLower(raw)
+	for _, marker := range securityPathMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// WithPlanEffort returns a copy of plan whose hops step down to effort when effort is non-empty.
+func WithPlanEffort(plan route.RoutePlan, effort route.Effort) route.RoutePlan {
+	if effort == "" || len(plan.Hops) == 0 {
+		return plan
+	}
+	hops := make([]route.Hop, len(plan.Hops))
+	for i, h := range plan.Hops {
+		h.Route = h.Route.Clone()
+		if h.Route.Effort == "" || h.Route.Effort == route.EffortHigh || h.Route.Effort == route.EffortXHigh {
+			h.Route.Effort = effort
+		}
+		hops[i] = h
+	}
+	plan.Hops = hops
+	return plan
+}

@@ -335,6 +335,9 @@ func scanUsageRow(rows *sql.Rows) (meter.UsageRow, error) {
 	if err := unmarshalOptionalSlice(triesJSON, &row.Tries); err != nil {
 		return meter.UsageRow{}, fmt.Errorf("ledger: decode tries for %q: %w", row.ID, err)
 	}
+	if n := len(row.Tries); n > 0 {
+		row.FirstTokenMS = row.Tries[n-1].FirstTokenMS
+	}
 	if err := unmarshalOptionalSlice(lossesJSON, &row.Losses); err != nil {
 		return meter.UsageRow{}, fmt.Errorf("ledger: decode losses for %q: %w", row.ID, err)
 	}
