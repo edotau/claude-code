@@ -19,7 +19,7 @@ endif
 GO_LOCAL_ROOT   ?= $(HOME)/.local/go
 GO              ?= $(shell command -v go 2>/dev/null || echo $(GO_LOCAL_ROOT)/bin/go)
 GO_VERSION      := $(shell awk '/^go /{print $$2; exit}' go.mod)
-export PATH     := $(GO_LOCAL_ROOT)/bin:$(HOME)/.local/bin:$(PATH):$(HOME)/go/bin
+export PATH     := $(HOME)/.local/bin:$(PATH):$(GO_LOCAL_ROOT)/bin:$(HOME)/go/bin
 
 BINARY          := claude-code
 BIN             := bin/$(BINARY)
