@@ -39,6 +39,7 @@ type Target struct {
 	Cells               []reach.CellID     // the verified cells the session's proxy credential admits; one per profile
 	Models              []string           // verified model ids gemini and opencode are handed beside Route.Model; nil lists only it
 	SettingsSnapshot    string             // claude: frozen settings file passed as --settings and named by assets.SettingsEnv
+	GUI                 string             // gemini: "ide" (Antigravity IDE) or "desktop" (Antigravity.app); empty for CLI
 }
 
 // Routed reports whether the launch runs on a resolved provider route rather than the vendor's own login.
@@ -88,18 +89,22 @@ var ownLogin = map[route.AgentID]string{
 // Label is "<agent> → <provider>·<profile>/<model>", or "<agent> → <provider>/<model> (<n> profiles)" for a session
 // admitting several; an own-login launch names its sign-in.
 func Label(t Target) string {
+	who := string(t.Agent)
+	if t.GUI != "" {
+		who = fmt.Sprintf("%s (%s)", t.Agent, t.GUI)
+	}
 	if !t.Routed() {
 		model := t.Model
 		if model == "" {
 			model = "default"
 		}
-		return fmt.Sprintf("%s → %s·own-login/%s", t.Agent, ownLogin[t.Agent], model)
+		return fmt.Sprintf("%s → %s·own-login/%s", who, ownLogin[t.Agent], model)
 	}
 	r := t.Route
 	if len(t.Cells) > 1 {
-		return fmt.Sprintf("%s → %s/%s (%d profiles)", t.Agent, r.Provider, r.DisplayModel(), len(t.Cells))
+		return fmt.Sprintf("%s → %s/%s (%d profiles)", who, r.Provider, r.DisplayModel(), len(t.Cells))
 	}
-	return fmt.Sprintf("%s → %s·%s/%s", t.Agent, r.Provider, r.Profile, r.DisplayModel())
+	return fmt.Sprintf("%s → %s·%s/%s", who, r.Provider, r.Profile, r.DisplayModel())
 }
 
 // Build returns the exec plan; parent is the launching process's environment.

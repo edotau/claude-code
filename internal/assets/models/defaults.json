@@ -8,6 +8,9 @@
     "astra": "gpt-6-astra",
     "sol": "gpt-6-1-sol",
     "argon": "gemini-4-argon",
+    "carbon": "gemini-4-carbon",
+    "hydrogen": "gemini-4-hydrogen",
+    "neon": "gemini-4-neon",
     "qwen4": "qwen4-35b-a3b"
   },
   "cli_aliases": [

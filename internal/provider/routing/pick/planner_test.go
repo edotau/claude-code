@@ -672,3 +672,35 @@ func TestDatabricksServicePrincipalLeadsPerWorkspace(t *testing.T) {
 		t.Fatalf("rotated lead = %s, want a different workspace's m2m profile (not %s)", nextLead, firstLead)
 	}
 }
+
+func TestCanonicalGeminiDottedAndPreview(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	tbl, err := table.LoadJSON([]byte(`{"schema":1,"pool":"auto"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := reach.Inventory{
+		Schema: 1,
+		Logins: map[route.LoginID]reach.LoginState{
+			"ai-gateway·gw-dev": {Login: "ai-gateway·gw-dev", Health: reach.HealthOK},
+		},
+		Entries: []reach.ReachEntry{
+			{Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Profile: "gw-dev",
+				Model: "gemini-3-8-flash", Wire: route.WireGemini, Runner: route.RunnerCLI,
+				Exposure: reach.ExposureProxy, Verified: true},
+			{Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Profile: "gw-dev",
+				Model: "gemini-3-1-flash-lite", Wire: route.WireGemini, Runner: route.RunnerCLI,
+				Exposure: reach.ExposureProxy, Verified: true},
+		},
+	}
+	for req, want := range map[route.ModelID]route.ModelID{
+		"gemini-3.8-flash":              "gemini-3-8-flash",
+		"gemini-3.1-flash-lite-preview": "gemini-3-1-flash-lite",
+	} {
+		ov := route.Overlay{Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Model: req}
+		plan, err := Plan(Input{Overlay: ov, Inventory: inv, Table: tbl, Now: now})
+		if err != nil || len(plan.Hops) != 1 || plan.Hops[0].Route.Model != want || plan.Hops[0].Route.Provider != route.ProviderAIGateway {
+			t.Fatalf("Plan(%q) = (%+v, %v), want 1 hop on ai-gateway/%s", req, plan.Hops, err, want)
+		}
+	}
+}

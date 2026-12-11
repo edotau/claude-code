@@ -39,7 +39,11 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	if !t.Routed() {
 		// A shell left over from a routed session must not steer an own-login launch onto that route.
 		unset := append(slices.Clone(routeEnv[t.Agent]), servingEnv[t.Agent]...)
-		w := wiring{flags: ownLoginFlags(t.Agent, t.Model, t.Effort), unset: unset}
+		var flags []string
+		if t.GUI == "" {
+			flags = ownLoginFlags(t.Agent, t.Model, t.Effort)
+		}
+		w := wiring{flags: flags, unset: unset}
 		if t.Agent == route.AgentClaude && t.Model == "" && envLookup(parent, "ANTHROPIC_MODEL") == "" {
 			w.vars = []envVar{{"ANTHROPIC_MODEL", DefaultClaudeModel}} // a caller's own ANTHROPIC_MODEL is kept
 		}
@@ -61,7 +65,7 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 	case route.AgentCopilot:
 		w = copilotLaunch(copilotWiring(r, a), t)
 	case route.AgentGemini:
-		w = geminiWiring(r, a, t.Models)
+		w = geminiWiring(r, a, t.Models, t.GUI != "")
 	case route.AgentOpencode:
 		var err error
 		if w, err = opencodeWiring(r, a, t); err != nil {
@@ -80,7 +84,9 @@ func routeWiring(t Target, a Access, parent []string) (wiring, error) {
 func applySessionOverlay(w wiring, t Target, parent []string, routed bool) (wiring, error) {
 	switch t.Agent {
 	case route.AgentGemini:
-		w.flags = appendAgySettingsFlag(w.flags, t.VendorSettings, t.Args)
+		if t.GUI == "" {
+			w.flags = appendAgySettingsFlag(w.flags, t.VendorSettings, t.Args)
+		}
 	case route.AgentCodex:
 		w.flags = append(w.flags, codexOverlayFlags(t, parent)...)
 	case route.AgentCopilot:
@@ -165,14 +171,40 @@ var servingEnv = map[route.AgentID][]string{
 		"ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"},
 }
 
+// agyPreviewNames maps dotted Databricks Gemini names to the -preview ids Antigravity recognizes for tools/thinking.
+var agyPreviewNames = map[string]string{
+	"gemini-3-flash":        "gemini-3-flash-preview",
+	"gemini-3.1-flash-lite": "gemini-3.1-flash-lite-preview",
+	"gemini-3.1-pro":        "gemini-3.1-pro-preview",
+}
+
+// AgyGatewayModel maps a Databricks or catalog Gemini model id to Google's canonical name for Antigravity gateway mode.
+func AgyGatewayModel(id string) string {
+	s := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(id), "databricks-"), "system.ai.")
+	b := []byte(s)
+	for i := 1; i+1 < len(b); i++ {
+		if b[i] == '-' && b[i-1] >= '0' && b[i-1] <= '9' && b[i+1] >= '0' && b[i+1] <= '9' {
+			b[i] = '.'
+		}
+	}
+	dotted := string(b)
+	if preview, ok := agyPreviewNames[dotted]; ok {
+		return preview
+	}
+	return dotted
+}
+
 // geminiWiring uses agy's native sign-in (unsetting gateway vars) when cli auth carries no API key.
-func geminiWiring(r route.Resolved, a Access, models []string) wiring {
+func geminiWiring(r route.Resolved, a Access, models []string, gui bool) wiring {
 	model := string(r.Model)
 	if !r.ViaProxy && a.SignIn && a.Token == "" {
-		native := agyNativeModel(model)
-		flags := []string{"--model", native}
-		if effort := agyEffort(r.Effort); effort != "" && agySupportsEffort(native) {
-			flags = append(flags, "--effort", effort)
+		var flags []string
+		if !gui {
+			native := agyNativeModel(model)
+			flags = []string{"--model", native}
+			if effort := agyEffort(r.Effort); effort != "" && agySupportsEffort(native) {
+				flags = append(flags, "--effort", effort)
+			}
 		}
 		return wiring{unset: slices.Clone(routeEnv[route.AgentGemini]), flags: flags}
 	}
@@ -183,24 +215,36 @@ func geminiWiring(r route.Resolved, a Access, models []string) wiring {
 		base = strings.TrimSuffix(base, "/v1beta")
 		base = strings.TrimSuffix(base, "/v1")
 	}
-	flags := []string{"--model", model}
-	if effort := agyEffort(r.Effort); effort != "" && agySupportsEffort(model) {
-		flags = append(flags, "--effort", effort)
+	agyModel := AgyGatewayModel(model)
+	var flags []string
+	if !gui {
+		flags = []string{"--model", agyModel}
+		if effort := agyEffort(r.Effort); effort != "" && agySupportsEffort(agyModel) {
+			flags = append(flags, "--effort", effort)
+		}
+	}
+	var unset []string
+	if r.ViaProxy {
+		unset = []string{"AGY_LLM_GATEWAY_CA_CERT", "AGY_LLM_GATEWAY_HEADERS"}
 	}
 	return wiring{vars: []envVar{
 		{"AGY_LLM_GATEWAY_URL", base},
 		{"AGY_LLM_GATEWAY_WIRE_PROTOCOL", proto},
-		{"AGY_LLM_GATEWAY_MODELS", modelList(model, models)},
+		{"AGY_LLM_GATEWAY_MODELS", agyModelList(agyModel, models)},
 		{"AGY_LLM_GATEWAY_API_KEY", a.Token},
-	}, flags: flags}
+	}, unset: unset, flags: flags}
 }
 
-// modelList is the launch model first, then the other verified ids the session was handed, comma-separated.
-func modelList(model string, models []string) string {
-	ids := []string{model}
+// agyModelList puts the launch model first, then other verified agent Gemini models in Antigravity canonical form.
+func agyModelList(first string, models []string) string {
+	ids := []string{first}
 	for _, id := range models {
-		if id != "" && !slices.Contains(ids, id) {
-			ids = append(ids, id)
+		if id == "" || strings.Contains(id, "-image") {
+			continue
+		}
+		canon := AgyGatewayModel(id)
+		if canon != "" && !slices.Contains(ids, canon) {
+			ids = append(ids, canon)
 		}
 	}
 	return strings.Join(ids, ",")

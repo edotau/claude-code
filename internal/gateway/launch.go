@@ -106,6 +106,10 @@ func runLaunchVerb(ctx context.Context, s launchSpec, args []string, streams ver
 	if s.provider != "" && lf.provider == "" && (lf.profile != "" || lf.auth != "" || lf.oauth || lf.apiKey || lf.account != "") {
 		lf.provider = s.provider
 	}
+	if err := checkLaunchGUI(s.agent, lf); err != nil {
+		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", s.verb, err)
+		return verb.ExitUsage
+	}
 	if err := ownLoginOpencodeFlags(ctx, s.agent, lf); err != nil {
 		fmt.Fprintf(streams.Err, "claude-code %s: %v\n", s.verb, err)
 		return verb.ExitUsage
@@ -285,6 +289,9 @@ type launchFlags struct {
 	directDefault bool
 	dryRun        bool
 	desktop       bool
+	ide           bool
+	aiGateway     bool
+	databricks    bool
 	nativeBin     string
 	usePin        bool
 	ownLogin      bool // no selector: the agent's own provider; the model and effort defaults stay the CLI's
@@ -307,7 +314,7 @@ func parseLaunchArgs(args []string) (lf launchFlags, help bool, err error) {
 			return lf, false, lf.validate()
 		case "-h", "--help":
 			return lf, true, nil
-		case "--dry-run", "--direct", "--proxy", "--desktop", "--oauth", "--apikey":
+		case "--dry-run", "--direct", "--proxy", "--desktop", "--ide", "--ai-gateway", "--databricks", "--oauth", "--apikey":
 			on, err := launchBool(name, value, hasValue)
 			if err != nil {
 				return lf, false, err
@@ -338,6 +345,12 @@ func (lf *launchFlags) setBool(name string, on bool) {
 		lf.proxy = on
 	case "--desktop":
 		lf.desktop = on
+	case "--ide":
+		lf.ide = on
+	case "--ai-gateway":
+		lf.aiGateway = on
+	case "--databricks":
+		lf.databricks = on
 	case "--oauth":
 		lf.oauth = on
 	case "--apikey":
@@ -350,6 +363,9 @@ func (lf *launchFlags) setBool(name string, on bool) {
 func (lf *launchFlags) validate() error {
 	if lf.direct && lf.proxy {
 		return errors.New("--direct and --proxy exclude each other")
+	}
+	if err := lf.validateGUIAndProvider(); err != nil {
+		return err
 	}
 	lf.window = longContext(lf.model)
 	lf.model = string(route.ModelID(lf.model).Normalize())
@@ -437,7 +453,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 		return verb.FailRuntime(streams, name, err)
 	}
 	var lookErr error
-	target.Bin, lookErr = vendorBinPath(agent, lf.nativeBin)
+	target.Bin, lookErr = launchBinPath(agent, lf)
 	if lf.dryRun {
 		if err := claudeLaunchSetup(ctx, &target, lf.vaultPath, true); err != nil {
 			return verb.FailRuntime(streams, name, err)
@@ -445,7 +461,7 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 		return printLaunchDryRun(ctx, streams, target, lookErr, lf.vaultPath)
 	}
 	if lookErr != nil {
-		return verb.FailRuntime(streams, name, fmt.Errorf("vendor CLI %q not found on PATH", target.Bin))
+		return verb.FailRuntime(streams, name, fmt.Errorf("vendor binary %q not found", target.Bin))
 	}
 	if !target.Route.ViaProxy {
 		warmProxyBackground()
@@ -464,14 +480,14 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)
 	}
-	return verb.FailRuntime(streams, name, syscall.Exec(plan.Bin, plan.Argv, plan.Env))
+	return execLaunchPlan(ctx, name, target.GUI, plan, streams)
 }
 
 // newLaunchTarget is the launch's target before routing: the flags' own fields with the overlays applied.
 func newLaunchTarget(ctx context.Context, agent route.AgentID, lf launchFlags) launch.Target {
 	target := launch.Target{
 		Agent: agent, Model: lf.model, Effort: lf.effort, ScanGate: lf.scanGate, Args: lf.rest,
-		HarnessEnv: loadHarnessEnv(ctx, lf.vaultPath),
+		GUI: lf.guiKind(), HarnessEnv: loadHarnessEnv(ctx, lf.vaultPath),
 	}
 	applyLaunchOverlays(&target, lf.rest)
 	appendCodexOverlayFlags(&target)
@@ -642,7 +658,7 @@ func launchResolveFlags(agent route.AgentID, lf launchFlags) ResolveFlags {
 		OAuth: lf.oauth, APIKey: lf.apiKey, Model: lf.model, Effort: string(lf.effort),
 		VaultPath: lf.vaultPath, Direct: lf.direct,
 	}
-	if lf.direct && agent != route.AgentOpencode {
+	if agent != route.AgentOpencode {
 		rf.Runner = string(route.RunnerCLI)
 	}
 	return rf
@@ -828,7 +844,7 @@ func launchAccessFor(
 		Registry: reg, Acquirer: auth.NewAcquirer(nil, nil).Opening(vaultOpener(vaultPath)),
 		Dispatch: dispatch, Try: try,
 	}
-	if r.ViaProxy && r.Provider == route.ProviderDatabricks {
+	if r.ViaProxy && r.Provider.IsDatabricksWorkspace() {
 		src.Profiles = profiles // exactly the session's admitted cells; empty keeps the route's own profile
 	}
 	if r.ViaProxy {
@@ -969,11 +985,14 @@ func printLaunchUsage(w io.Writer, s launchSpec) {
 func launchFlagRows(desktop bool) []verb.HelpRow {
 	rows := []verb.HelpRow{
 		{Name: "--account", Summary: "select a profile by account handle (e.g. @edotau)"},
+		{Name: "--ai-gateway", Summary: "shorthand for --provider ai-gateway"},
 		{Name: "--apikey", Summary: "select an API-key/PAT profile (key|pat)"},
 		{Name: "--auth", Summary: "select a profile by auth mode (oauth|apikey|cli|key|pat|m2m|none)"},
+		{Name: "--databricks", Summary: "shorthand for --provider databricks"},
 		{Name: "--direct", Summary: "skip the proxy and hand the vendor CLI the provider credential"},
 		{Name: "--dry-run", Summary: "print the label, argv and env var names it would set; never values"},
 		{Name: "--effort", Summary: "reasoning effort (minimal|low|medium|high|xhigh)"},
+		{Name: "--ide", Summary: "gemini/agy: one-time Antigravity IDE launch; closing reverts to default sign-in"},
 		{Name: "--model", Summary: "plain model id or alias"},
 		{Name: "--oauth", Summary: "select a user/subscription OAuth profile (cli|oauth)"},
 		{Name: "--proxy", Summary: "send an own-login launch or a resumed session through the proxy"},
@@ -1024,10 +1043,11 @@ func PrepareDispatchHop(ctx context.Context, spec subagents.LaunchSpec) (subagen
 	return spec, nil
 }
 
-// launchModelList is the verified Databricks models gemini or opencode may run on any of the session's profiles; the
-// launch model is not repeated here. Another agent, provider or AI Gateway route lists only its launch model (nil).
+// launchModelList is the verified Databricks/AI Gateway models gemini or opencode may run on the session's profiles;
+// the launch model is not repeated here. Another agent or provider lists only its launch model (nil).
 func launchModelList(ctx context.Context, r route.Resolved, profiles []route.ProfileID) []string {
-	if r.Provider != route.ProviderDatabricks || !r.ViaProxy || isSystemAIModel(r) ||
+	if !r.Provider.IsDatabricksWorkspace() || !r.ViaProxy ||
+		(r.Provider == route.ProviderDatabricks && isSystemAIModel(r)) ||
 		(r.Agent != route.AgentGemini && r.Agent != route.AgentOpencode) ||
 		(r.Agent == route.AgentGemini && r.Wire != route.WireGemini) {
 		return nil
@@ -1039,8 +1059,11 @@ func launchModelList(ctx context.Context, r route.Resolved, profiles []route.Pro
 	var ids []route.ModelID
 	for _, c := range rows.checks {
 		cell := c.Cell
-		if cell.Provider != r.Provider || cell.Group != reach.GroupServing || cell.Model == r.Model ||
-			!slices.Contains(profiles, cell.Profile) || slices.Contains(ids, cell.Model) {
+		okRow := cell.Provider == route.ProviderDatabricks && cell.Group == reach.GroupServing && slices.Contains(profiles, cell.Profile)
+		if r.Provider == route.ProviderAIGateway {
+			okRow = matchesAIGatewayProfile(cell, profiles)
+		}
+		if !okRow || cell.Model == r.Model || slices.Contains(ids, cell.Model) {
 			continue
 		}
 		if r.Agent == route.AgentGemini && c.Wire != route.WireGemini {

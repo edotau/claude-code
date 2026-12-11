@@ -113,3 +113,43 @@ func TestCodexCopilotOpencodeOverlays(t *testing.T) {
 		t.Fatalf("opencode overlay = argv:%v env:%v err=%v", ocPlan.Argv, ocPlan.Env, err)
 	}
 }
+
+func TestAgyGatewayModelAndGUIWiring(t *testing.T) {
+	cases := map[string]string{
+		"gemini-3-8-flash":                "gemini-3.8-flash",
+		"system.ai.gemini-3-1-flash-lite": "gemini-3.1-flash-lite-preview",
+		"databricks-gemini-3-flash":       "gemini-3-flash-preview",
+		"gemini-3-1-pro":                  "gemini-3.1-pro-preview",
+		"gemini-4-carbon":                 "gemini-4-carbon",
+	}
+	for in, want := range cases {
+		if got := AgyGatewayModel(in); got != want {
+			t.Errorf("AgyGatewayModel(%q) = %q, want %q", in, got, want)
+		}
+	}
+	gwRoute := route.Resolved{
+		Agent: route.AgentGemini, Provider: route.ProviderAIGateway, Profile: "gw-dev",
+		Model: "gemini-4-carbon", Served: "system.ai.gemini-4-carbon", Wire: route.WireGemini, ViaProxy: true,
+	}
+	plan, err := Build(Target{
+		Agent: route.AgentGemini, GUI: "ide", Bin: "/Applications/Antigravity IDE.app/Contents/MacOS/Electron",
+		Route: gwRoute, Models: []string{"gemini-3-8-flash", "gemini-3-1-flash-lite", "gemini-3-image"},
+		VendorSettings: `{"agentMode":"auto"}`, Args: []string{"/tmp/proj"},
+	}, Access{BaseURL: "http://127.0.0.1:18765", Token: "cct_test"}, []string{"AGY_LLM_GATEWAY_CA_CERT=/corp.pem"})
+	if err != nil {
+		t.Fatalf("Build ide: %v", err)
+	}
+	if !strings.HasPrefix(plan.Label, "gemini (ide) → ") {
+		t.Fatalf("Label = %q, want gemini (ide) prefix", plan.Label)
+	}
+	if !slices.Equal(plan.Argv, []string{"/Applications/Antigravity IDE.app/Contents/MacOS/Electron", "/tmp/proj"}) {
+		t.Fatalf("GUI Argv = %v, want no --model or --settings flags", plan.Argv)
+	}
+	wantModels := "gemini-4-carbon,gemini-3.8-flash,gemini-3.1-flash-lite-preview"
+	if got := envLookup(plan.Env, "AGY_LLM_GATEWAY_MODELS"); got != wantModels {
+		t.Fatalf("AGY_LLM_GATEWAY_MODELS = %q, want %q", got, wantModels)
+	}
+	if got := envLookup(plan.Env, "AGY_LLM_GATEWAY_CA_CERT"); got != "" {
+		t.Fatalf("AGY_LLM_GATEWAY_CA_CERT = %q, want unset", got)
+	}
+}

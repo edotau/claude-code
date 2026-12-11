@@ -245,7 +245,57 @@ func (p *planner) canonical(id route.ModelID) route.ModelID {
 			return resolved
 		}
 	}
+	if mapped, ok := p.canonicalGemini(plain); ok {
+		return mapped
+	}
 	return id
+}
+
+// canonicalGemini maps Google's dotted/preview Gemini ids (e.g. gemini-3.8-flash, gemini-3.1-flash-lite-preview)
+// back to the hyphenated inventory or catalog id served by Databricks and AI Gateway.
+func (p *planner) canonicalGemini(plain string) (route.ModelID, bool) {
+	if !strings.HasPrefix(plain, "gemini-") {
+		return "", false
+	}
+	dashed := dashGeminiVersion(plain)
+	candidates := []string{dashed}
+	if base, ok := strings.CutSuffix(dashed, "-preview"); ok {
+		candidates = append(candidates, base)
+	}
+	for _, name := range candidates {
+		if name == plain {
+			continue
+		}
+		if resolved, ok := p.spelled[route.ModelID(name)]; ok {
+			return resolved, true
+		}
+		if resolved, ok := p.in.Catalog.Canonical(name); ok {
+			return resolved, true
+		}
+		if p.hasInventoryModel(route.ModelID(name)) {
+			return route.ModelID(name), true
+		}
+	}
+	return "", false
+}
+
+func (p *planner) hasInventoryModel(id route.ModelID) bool {
+	for _, entry := range p.in.Inventory.Entries {
+		if entry.Model == id {
+			return true
+		}
+	}
+	return false
+}
+
+func dashGeminiVersion(s string) string {
+	b := []byte(s)
+	for i := 1; i+1 < len(b); i++ {
+		if b[i] == '.' && b[i-1] >= '0' && b[i-1] <= '9' && b[i+1] >= '0' && b[i+1] <= '9' {
+			b[i] = '-'
+		}
+	}
+	return string(b)
 }
 
 func (p *planner) validateRequestedModel() error {

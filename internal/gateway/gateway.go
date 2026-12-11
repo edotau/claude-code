@@ -477,28 +477,23 @@ func baseRoutingTable(store *vault.Store) (*table.Table, error) {
 	return defaultRoutingTable()
 }
 
-// shippedRunnerDefaults: an overlay naming no runner_defaults or agent_pools inherits the build's shipped rows.
+// shippedRunnerDefaults: an overlay inherits missing runner_defaults, agent_pools, and shipped pool tier lists.
 func shippedRunnerDefaults(tbl *table.Table) *table.Table {
-	needRunners := tbl.RunnerDefaults() == nil
-	needPools := tbl.Pools().IsZero()
-	if !needRunners && !needPools {
-		return tbl
-	}
 	shipped, err := table.LoadJSON(assets.RoutingDefaults())
 	if err != nil {
 		return tbl
 	}
-	if needRunners {
+	if tbl.RunnerDefaults() == nil {
 		if next, err := tbl.WithRunnerDefaults(shipped.RunnerDefaults()); err == nil {
 			tbl = next
 		}
 	}
-	if needPools {
+	if tbl.Pools().IsZero() {
 		if next, err := tbl.WithPools(shipped.Pools()); err == nil {
 			tbl = next
 		}
 	}
-	return tbl
+	return tbl.WithMissingPoolTiers(shipped)
 }
 
 // HoldLoginSlot counts one running dispatch against login until release, so the next plan picks a less loaded login.

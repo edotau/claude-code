@@ -80,6 +80,10 @@ func runVendorLauncher(ctx context.Context, name string, v vendorLauncher, args 
 			fmt.Fprintf(streams.Err, "claude-code %s: %v\n", name, err)
 			return verb.ExitUsage
 		}
+		if err := checkLaunchGUI(v.agent, parsed); err != nil {
+			fmt.Fprintf(streams.Err, "claude-code %s: %v\n", name, err)
+			return verb.ExitUsage
+		}
 		lf = parsed
 	}
 	lf.nativeBin = native

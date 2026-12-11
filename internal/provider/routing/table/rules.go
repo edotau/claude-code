@@ -206,6 +206,39 @@ func (t *Table) WithPools(c route.PoolCatalog) (*Table, error) {
 	return &next, nil
 }
 
+// WithMissingPoolTiers fills any (tier, pool) missing from t with shipped's list; existing lists stay untouched.
+func (t *Table) WithMissingPoolTiers(shipped *Table) *Table {
+	if t == nil || shipped == nil || len(shipped.tiers) == 0 {
+		return t
+	}
+	merged := make(Defaults, len(t.tiers))
+	for tier, pools := range t.tiers {
+		cp := make(map[route.Pool][]TierEntry, len(pools))
+		for pool, entries := range pools {
+			cp[pool] = slices.Clone(entries)
+		}
+		merged[tier] = cp
+	}
+	changed := false
+	for tier, pools := range shipped.tiers {
+		if merged[tier] == nil {
+			merged[tier] = map[route.Pool][]TierEntry{}
+		}
+		for pool, entries := range pools {
+			if _, exists := merged[tier][pool]; !exists {
+				merged[tier][pool] = slices.Clone(entries)
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return t
+	}
+	next := *t
+	next.tiers = merged
+	return &next
+}
+
 func validateDefaults(defaults Defaults) error {
 	for tier, pools := range defaults {
 		if !tier.Valid() {

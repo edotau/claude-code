@@ -47,3 +47,35 @@ func TestRequestRoundTripAndToolIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestFitThinkingZeroBudgetAndLevel(t *testing.T) {
+	c := gemini.New()
+	in := []byte(`{"generationConfig":{"thinkingConfig":{"includeThoughts":true,"thinkingBudget":0}}}`)
+	out, rep := c.FitThinking(in, "")
+	if rep.Count(loss.Degraded) == 0 {
+		t.Fatalf("expected degraded loss note for zero-budget includeThoughts")
+	}
+	var doc struct {
+		Gen struct {
+			Think map[string]any `json:"thinkingConfig"`
+		} `json:"generationConfig"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if _, has := doc.Gen.Think["includeThoughts"]; has {
+		t.Fatalf("includeThoughts remained in %s", out)
+	}
+	if _, has := doc.Gen.Think["thinkingBudget"]; !has {
+		t.Fatalf("thinkingBudget unexpectedly removed from %s", out)
+	}
+	// ThinkingLevel models still convert thinkingBudget into thinkingLevel.
+	lvlIn := []byte(`{"generationConfig":{"thinkingConfig":{"thinkingBudget":4096}}}`)
+	lvlOut, lvlRep := c.FitThinking(lvlIn, route.ThinkingLevel)
+	if lvlRep.Count(loss.Degraded) == 0 || !json.Valid(lvlOut) {
+		t.Fatalf("level FitThinking failed: out=%s rep=%+v", lvlOut, lvlRep)
+	}
+	if err := json.Unmarshal(lvlOut, &doc); err != nil || doc.Gen.Think["thinkingLevel"] != "MEDIUM" {
+		t.Fatalf("level thinkingConfig = %+v, err=%v", doc.Gen.Think, err)
+	}
+}

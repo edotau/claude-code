@@ -1,0 +1,223 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+
+	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/dispatch/launch"
+	"github.com/edotau/claude-code/internal/verb"
+)
+
+func (lf launchFlags) guiKind() string {
+	if lf.ide {
+		return "ide"
+	}
+	if lf.desktop {
+		return "desktop"
+	}
+	return ""
+}
+
+func (lf *launchFlags) validateGUIAndProvider() error {
+	if lf.ide && lf.desktop {
+		return errors.New("--ide and --desktop exclude each other")
+	}
+	if lf.aiGateway && lf.databricks {
+		return errors.New("--ai-gateway and --databricks exclude each other")
+	}
+	if lf.aiGateway {
+		if lf.provider != "" && lf.provider != route.ProviderAIGateway {
+			return fmt.Errorf("--ai-gateway conflicts with --provider %s", lf.provider)
+		}
+		lf.provider = route.ProviderAIGateway
+	}
+	if lf.databricks {
+		if lf.provider != "" && lf.provider != route.ProviderDatabricks {
+			return fmt.Errorf("--databricks conflicts with --provider %s", lf.provider)
+		}
+		lf.provider = route.ProviderDatabricks
+	}
+	return nil
+}
+
+func checkLaunchGUI(agent route.AgentID, lf launchFlags) error {
+	if lf.ide && agent != route.AgentGemini {
+		return errors.New("--ide is supported only on claude-code gemini / agy")
+	}
+	if lf.desktop && agent != route.AgentGemini {
+		return errors.New("--desktop is supported only on claude-code databricks or claude-code gemini / agy")
+	}
+	return nil
+}
+
+func launchBinPath(agent route.AgentID, lf launchFlags) (string, error) {
+	if gui := lf.guiKind(); gui != "" && agent == route.AgentGemini {
+		return geminiGUIBinPath(gui)
+	}
+	return vendorBinPath(agent, lf.nativeBin)
+}
+
+func execLaunchPlan(ctx context.Context, name, gui string, plan launch.Plan, streams verb.IO) int {
+	if gui != "" {
+		return runGeminiGUISession(ctx, name, gui, plan, streams)
+	}
+	return verb.FailRuntime(streams, name, syscall.Exec(plan.Bin, plan.Argv, plan.Env))
+}
+
+// geminiGUIBinPath locates Antigravity IDE (--ide) or Antigravity Desktop (--desktop); a miss keeps the fallback name.
+func geminiGUIBinPath(gui string) (string, error) {
+	fallback := "antigravity-ide"
+	var macCandidates []string
+	if gui == "desktop" {
+		fallback = "antigravity"
+		macCandidates = macAppBinCandidates("Antigravity.app", "Contents/MacOS/Antigravity")
+	} else {
+		macCandidates = macAppBinCandidates("Antigravity IDE.app", "Contents/MacOS/Electron")
+	}
+	if runtime.GOOS == "darwin" {
+		for _, p := range macCandidates {
+			if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+				return p, nil
+			}
+		}
+	}
+	path, err := lookVendor(fallback)
+	if err != nil {
+		return fallback, err
+	}
+	return path, nil
+}
+
+func macAppBinCandidates(appName, relBin string) []string {
+	out := []string{filepath.Join("/Applications", appName, relBin)}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		out = append(out, filepath.Join(home, "Applications", appName, relBin))
+	}
+	return out
+}
+
+func defaultGeminiGUIDataDir(gui string) string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	name := "Antigravity IDE"
+	if gui == "desktop" {
+		name = "Antigravity"
+	}
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(home, "Library", "Application Support", name)
+	}
+	return filepath.Join(home, ".config", name)
+}
+
+// electronLocked reports whether an Electron instance currently holds SingletonLock in dataDir.
+func electronLocked(dataDir string) bool {
+	if dataDir == "" {
+		return false
+	}
+	target, err := os.Readlink(filepath.Join(dataDir, "SingletonLock"))
+	if err != nil {
+		return false
+	}
+	idx := strings.LastIndexByte(target, '-')
+	if idx < 0 || idx+1 >= len(target) {
+		return false
+	}
+	pid, err := strconv.Atoi(target[idx+1:])
+	if err != nil || pid <= 0 {
+		return false
+	}
+	return syscall.Kill(pid, 0) == nil
+}
+
+// prepareIsolatedGUIDir creates a temp user-data-dir seeding non-secret UI prefs so a live window stays untouched.
+func prepareIsolatedGUIDir(gui, defaultDir string) (string, []string, error) {
+	tmpDir, err := os.MkdirTemp("", "claude-code-agy-"+gui+"-*")
+	if err != nil {
+		return "", nil, err
+	}
+	userDir := filepath.Join(tmpDir, "User")
+	if err := os.MkdirAll(userDir, 0o700); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return "", nil, err
+	}
+	if defaultDir != "" {
+		srcUser := filepath.Join(defaultDir, "User")
+		for _, item := range []string{"settings.json", "keybindings.json", "snippets"} {
+			src := filepath.Join(srcUser, item)
+			if _, err := os.Stat(src); err == nil {
+				_ = os.Symlink(src, filepath.Join(userDir, item))
+			}
+		}
+	}
+	flags := []string{"--user-data-dir=" + tmpDir}
+	if gui == "ide" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			extDir := filepath.Join(home, ".antigravity-ide", "extensions")
+			if info, err := os.Stat(extDir); err == nil && info.IsDir() {
+				flags = append(flags, "--extensions-dir="+extDir)
+			}
+		}
+		flags = append(flags, "--new-window")
+	}
+	return tmpDir, flags, nil
+}
+
+func hasArgPrefix(args []string, prefix string) bool {
+	for _, a := range args {
+		if a == prefix || strings.HasPrefix(a, prefix+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+// runGeminiGUISession supervises a one-time Antigravity IDE/Desktop launch so the PID-bound proxy token stays live
+// until the window closes and no persistent settings or existing running windows are touched.
+func runGeminiGUISession(ctx context.Context, verbName, gui string, plan launch.Plan, streams verb.IO) int {
+	args := append([]string(nil), plan.Argv[1:]...)
+	if !hasArgPrefix(args, "--user-data-dir") && electronLocked(defaultGeminiGUIDataDir(gui)) {
+		tmpDir, extra, err := prepareIsolatedGUIDir(gui, defaultGeminiGUIDataDir(gui))
+		if err != nil {
+			return verb.FailRuntime(streams, verbName, fmt.Errorf("prepare isolated GUI dir: %w", err))
+		}
+		defer func() { _ = os.RemoveAll(tmpDir) }()
+		args = append(extra, args...)
+		fmt.Fprintln(streams.Err, "note: Antigravity is already running; opening an isolated one-time gateway window alongside it")
+	}
+	if filepath.Base(plan.Bin) == "antigravity-ide" {
+		if !hasArgPrefix(args, "--wait") && !hasArgPrefix(args, "-w") {
+			args = append([]string{"--wait"}, args...)
+		}
+		if !hasArgPrefix(args, "--new-window") && !hasArgPrefix(args, "-n") {
+			args = append([]string{"--new-window"}, args...)
+		}
+	}
+	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Fprintf(streams.Out, "%s — one-time session; close window to return to default sign-in\n", plan.Label)
+	cmd := exec.CommandContext(sigCtx, plan.Bin, args...)
+	cmd.Env = plan.Env
+	cmd.Stderr = streams.Err
+	err := cmd.Run()
+	fmt.Fprintln(streams.Out, "Session closed; default sign-in restored.")
+	if err != nil && sigCtx.Err() == nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.ExitCode()
+		}
+		return verb.FailRuntime(streams, verbName, err)
+	}
+	return verb.ExitOK
+}
