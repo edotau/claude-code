@@ -37,8 +37,22 @@ type ContextWindowInput struct {
 	TotalInputTokens  int64   `json:"total_input_tokens,omitempty"`
 	TotalOutputTokens int64   `json:"total_output_tokens,omitempty"`
 	// Copilot reports live context use in current_context_* while its total_* counters stay cumulative.
-	CurrentContextTokens      int64   `json:"current_context_tokens,omitempty"`
-	CurrentContextUsedPercent float64 `json:"current_context_used_percentage,omitempty"`
+	CurrentContextTokens      int64       `json:"current_context_tokens,omitempty"`
+	CurrentContextUsedPercent float64     `json:"current_context_used_percentage,omitempty"`
+	CurrentUsage              *UsageInput `json:"current_usage,omitempty"`
+}
+
+// UsageInput is the last API call's token usage that Claude Code reports under context_window.current_usage.
+type UsageInput struct {
+	InputTokens              int64 `json:"input_tokens"`
+	OutputTokens             int64 `json:"output_tokens"`
+	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+}
+
+// PromptTokens is the context the last request carried: uncached, cache-written and cache-read input.
+func (u UsageInput) PromptTokens() int64 {
+	return max(u.InputTokens, 0) + max(u.CacheCreationInputTokens, 0) + max(u.CacheReadInputTokens, 0)
 }
 
 // CostInput carries optional session cost metrics from Claude Code or Antigravity statusline payloads.
@@ -186,6 +200,12 @@ func (in Input) Context() meter.Context {
 		UsedTokens:   used,
 		OutputTokens: max(in.ContextWindow.TotalOutputTokens, 0),
 		UpdatedAt:    time.Now().UTC(),
+	}
+	// Claude Code's used_percentage is relative to autoCompactWindow, not the model window; rebase on real tokens.
+	if u := in.ContextWindow.CurrentUsage; u != nil && u.PromptTokens() > 0 && win > 0 {
+		ctx.UsedTokens = u.PromptTokens()
+		ctx.Pct = ctx.ComputePct()
+		return ctx
 	}
 	pct := in.ContextWindow.UsedPercentage
 	if pct <= 0 {

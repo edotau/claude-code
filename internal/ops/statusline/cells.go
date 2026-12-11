@@ -99,8 +99,8 @@ func collectFacts(in Input) lineFacts {
 	f.model = modelSegment(in, prefix)
 	cw := in.ContextWindow
 	if cw.ContextWindowSize > 0 || cw.UsedPercentage > 0 {
-		f.hasCtx, f.size, f.tokens = true, cw.ContextWindowSize, cw.TotalInputTokens
-		f.ctxPct = in.Context().Pct
+		ctx := in.Context()
+		f.hasCtx, f.size, f.tokens, f.ctxPct = true, cw.ContextWindowSize, ctx.UsedTokens, ctx.Pct
 	}
 	if !routed {
 		f.limits = limitsSegment(in)
