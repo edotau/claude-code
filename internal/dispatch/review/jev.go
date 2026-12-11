@@ -19,7 +19,6 @@ import (
 	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/platform/parallel"
 	"github.com/edotau/claude-code/internal/platform/proc"
-	"github.com/edotau/claude-code/internal/tools/gitx"
 )
 
 const (
@@ -74,7 +73,8 @@ func TriageAndVerifyInRepo(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	deduped := DedupeSemantic(ctx, client, findings)
+	candidates := filterFindingsByBar(findings, bar)
+	deduped := DedupeSemantic(ctx, client, candidates)
 	triaged := Triage(deduped, bar, maxFindings)
 	windows, anyWindow := resolveVerifyWindows(ctx, repo, head, triaged)
 	if !anyWindow {
@@ -120,12 +120,11 @@ func resolveVerifyWindows(ctx context.Context, repo, head string, findings []sub
 	if len(findings) == 0 {
 		return nil, false
 	}
+	blobCache := loadHeadBlobLinesBatch(ctx, repo, head, findings)
 	windows := make([]codeWindow, len(findings))
-	headSHA := resolveVerifyHead(ctx, repo, head)
-	blobCache := map[string][]string{}
 	anyWindow := false
 	for i, f := range findings {
-		win := buildFindingWindow(ctx, repo, headSHA, f, blobCache)
+		win := buildFindingWindowFromCache(repo, f, blobCache)
 		if win.hunk != "" || win.context != "" {
 			windows[i] = win
 			anyWindow = true
@@ -134,27 +133,12 @@ func resolveVerifyWindows(ctx context.Context, repo, head string, findings []sub
 	return windows, anyWindow
 }
 
-func resolveVerifyHead(ctx context.Context, repo, head string) string {
-	repo = strings.TrimSpace(repo)
-	if repo == "" {
-		return ""
-	}
-	ref := strings.TrimSpace(head)
-	if ref == "" {
-		ref = "HEAD"
-	}
-	sha, err := gitx.RevParse(ctx, repo, ref+"^{commit}")
-	if err != nil {
-		return ""
-	}
-	return sha
-}
-
-func buildFindingWindow(
-	ctx context.Context, repo, headSHA string, f subagents.Finding, cache map[string][]string,
-) codeWindow {
+func buildFindingWindowFromCache(repo string, f subagents.Finding, cache map[string][]string) codeWindow {
 	cite := strings.TrimSpace(f.CiteText)
-	lines := readHeadBlobLines(ctx, repo, headSHA, f.File, cache)
+	var lines []string
+	if rel, ok := safeRepoRelSlash(repo, f.File); ok {
+		lines = cache[rel]
+	}
 	if len(lines) == 0 {
 		if cite == "" {
 			return codeWindow{}
@@ -170,40 +154,145 @@ func buildFindingWindow(
 	return codeWindow{hunk: hunkWin, context: ctxWin}
 }
 
-func readHeadBlobLines(
-	ctx context.Context, repo, headSHA, file string, cache map[string][]string,
-) []string {
-	if repo == "" || headSHA == "" {
+type batchBlobMeta struct {
+	rel string
+	oid string
+}
+
+// loadHeadBlobLinesBatch resolves --head and all unique finding blobs in at most two git cat-file calls.
+func loadHeadBlobLinesBatch(ctx context.Context, repo, head string, findings []subagents.Finding) map[string][]string {
+	repo = strings.TrimSpace(repo)
+	if repo == "" {
 		return nil
 	}
-	rel, ok := safeRepoRelSlash(repo, file)
-	if !ok {
+	rels := collectUniqueVerifyRels(repo, findings)
+	if len(rels) == 0 {
 		return nil
 	}
-	if lines, cached := cache[rel]; cached {
-		return lines
+	ref := strings.TrimSpace(head)
+	if ref == "" {
+		ref = "HEAD"
 	}
-	spec := headSHA + ":" + rel
-	szRes, err := proc.Run(ctx, proc.Spec{
-		Name: "git",
-		Args: []string{"-C", repo, "--no-optional-locks", "cat-file", "-s", spec},
-	})
-	sz, errSz := strconv.ParseInt(strings.TrimSpace(string(szRes.Stdout)), 10, 64)
-	if err != nil || errSz != nil || sz <= 0 || sz > maxVerifyFileBytes {
-		cache[rel] = nil
+	blobs := checkBatchBlobSizes(ctx, repo, ref, rels)
+	if len(blobs) == 0 {
 		return nil
 	}
-	blobRes, err := proc.Run(ctx, proc.Spec{
-		Name: "git",
-		Args: []string{"-C", repo, "--no-optional-locks", "cat-file", "blob", spec},
+	return readBatchBlobs(ctx, repo, blobs)
+}
+
+func collectUniqueVerifyRels(repo string, findings []subagents.Finding) []string {
+	seen := make(map[string]bool, len(findings))
+	rels := make([]string, 0, len(findings))
+	for _, f := range findings {
+		if rel, ok := safeRepoRelSlash(repo, f.File); ok && !seen[rel] {
+			seen[rel] = true
+			rels = append(rels, rel)
+		}
+	}
+	return rels
+}
+
+func checkBatchBlobSizes(ctx context.Context, repo, ref string, rels []string) []batchBlobMeta {
+	var in strings.Builder
+	commitSpec := ref + "^{commit}"
+	in.WriteString(commitSpec)
+	in.WriteByte('\n')
+	for _, rel := range rels {
+		in.WriteString(commitSpec)
+		in.WriteByte(':')
+		in.WriteString(rel)
+		in.WriteByte('\n')
+	}
+	res, err := proc.Run(ctx, proc.Spec{
+		Name:  "git",
+		Args:  []string{"-C", repo, "--no-optional-locks", "cat-file", "--batch-check"},
+		Stdin: strings.NewReader(in.String()),
 	})
 	if err != nil {
-		cache[rel] = nil
 		return nil
 	}
-	lines := strings.Split(strings.ReplaceAll(string(blobRes.Stdout), "\r\n", "\n"), "\n")
-	cache[rel] = lines
-	return lines
+	lines := strings.Split(strings.TrimSuffix(string(res.Stdout), "\n"), "\n")
+	if len(lines) != len(rels)+1 || !isBatchCommitHeader(lines[0]) {
+		return nil
+	}
+	out := make([]batchBlobMeta, 0, len(rels))
+	for i, rel := range rels {
+		if oid, ok := parseBatchBlobHeader(lines[i+1]); ok {
+			out = append(out, batchBlobMeta{rel: rel, oid: oid})
+		}
+	}
+	return out
+}
+
+func isBatchCommitHeader(line string) bool {
+	fields := strings.Fields(line)
+	return len(fields) == 3 && fields[1] == "commit"
+}
+
+func parseBatchBlobHeader(line string) (string, bool) {
+	fields := strings.Fields(line)
+	if len(fields) != 3 || fields[1] != "blob" {
+		return "", false
+	}
+	sz, err := strconv.ParseInt(fields[2], 10, 64)
+	if err != nil || sz <= 0 || sz > maxVerifyFileBytes {
+		return "", false
+	}
+	return fields[0], true
+}
+
+func readBatchBlobs(ctx context.Context, repo string, blobs []batchBlobMeta) map[string][]string {
+	var in strings.Builder
+	for _, b := range blobs {
+		in.WriteString(b.oid)
+		in.WriteByte('\n')
+	}
+	res, err := proc.Run(ctx, proc.Spec{
+		Name:  "git",
+		Args:  []string{"-C", repo, "--no-optional-locks", "cat-file", "--batch"},
+		Stdin: strings.NewReader(in.String()),
+	})
+	if err != nil {
+		return nil
+	}
+	return decodeBatchBlobStream(res.Stdout, blobs)
+}
+
+func decodeBatchBlobStream(raw []byte, blobs []batchBlobMeta) map[string][]string {
+	out := make(map[string][]string, len(blobs))
+	pos := 0
+	for _, b := range blobs {
+		nl := indexByteAt(raw, pos, '\n')
+		if nl < 0 {
+			break
+		}
+		fields := strings.Fields(string(raw[pos:nl]))
+		if len(fields) != 3 || fields[1] != "blob" {
+			break
+		}
+		sz, err := strconv.Atoi(fields[2])
+		bodyStart := nl + 1
+		bodyEnd := bodyStart + sz
+		if err != nil || sz < 0 || bodyEnd > len(raw) {
+			break
+		}
+		content := strings.ReplaceAll(string(raw[bodyStart:bodyEnd]), "\r\n", "\n")
+		out[b.rel] = strings.Split(content, "\n")
+		pos = bodyEnd
+		if pos < len(raw) && raw[pos] == '\n' {
+			pos++
+		}
+	}
+	return out
+}
+
+func indexByteAt(b []byte, start int, target byte) int {
+	for i := start; i < len(b); i++ {
+		if b[i] == target {
+			return i
+		}
+	}
+	return -1
 }
 
 func safeRepoRelSlash(repo, file string) (string, bool) {

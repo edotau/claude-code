@@ -56,7 +56,7 @@ func prepareReviewState(ctx context.Context, st RunState) (RunState, error) {
 	if st, err = contextStep(ctx, st); err != nil {
 		return st, err
 	}
-	shards, err := contexts(ctx, st.Config, st.Assembled)
+	shards, err := contexts(ctx, st.Config, &st.Assembled)
 	if err != nil {
 		return st, err
 	}

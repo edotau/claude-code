@@ -3,6 +3,8 @@ package review
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/platform/jev"
 	"github.com/edotau/claude-code/internal/tools/gitx"
 )
 
@@ -183,7 +186,8 @@ func BenchmarkContextsMultiShard(b *testing.B) {
 	})
 	cfg := Config{Repo: root, Querier: q}
 	for b.Loop() {
-		shards, err := contexts(b.Context(), cfg, assembled)
+		asm := assembled
+		shards, err := contexts(b.Context(), cfg, &asm)
 		if err != nil || len(shards) < 2 {
 			b.Fatalf("contexts = (%d, %v)", len(shards), err)
 		}
@@ -370,6 +374,30 @@ func BenchmarkSettleAndSuppressRound(b *testing.B) {
 		kept, sup := suppressSettledFindings([]subagents.Finding{rep}, after.Settled)
 		if len(kept) != 0 || len(sup) != 1 {
 			b.Fatalf("suppressSettledFindings = (%d kept, %d suppressed), want (0, 1)", len(kept), len(sup))
+		}
+	}
+}
+
+func BenchmarkTriageAndVerifySkipsBelowBar(b *testing.B) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "unexpected Jev RPC for below-bar findings", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	findings := make([]subagents.Finding, 16)
+	for i := range findings {
+		findings[i] = subagents.Finding{
+			ID: ids.FindingID(fmt.Sprintf("low-%d", i)), Severity: status.SeverityLow,
+			File: "a.go", Line: (i + 1) * 10, Claim: fmt.Sprintf("distinct minor style item %d", i),
+		}
+	}
+	client, err := jev.NewClient(srv.URL+"/v1/systemone", time.Second)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		got := TriageAndVerifyInRepo(b.Context(), client, "", "", findings, status.SeverityHigh, DefaultMaxFindings)
+		if len(got) != 0 {
+			b.Fatalf("got %d findings, want 0", len(got))
 		}
 	}
 }

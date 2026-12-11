@@ -71,13 +71,13 @@ func (s *DiffShard) add(dir string, files ...gitx.FileDiff) {
 	}
 	for _, file := range files {
 		s.Files = append(s.Files, file)
-		s.Bytes += len(fileRaw(file))
+		s.Bytes += fileRawLen(file)
 	}
 }
 
 // groupByDir sorts directories for stable shards while keeping git's file order inside each directory.
 func groupByDir(diffs []gitx.FileDiff) []dirGroup {
-	byDir := make(map[string]*dirGroup)
+	byDir := make(map[string]*dirGroup, len(diffs))
 	var dirs []string
 	for _, diff := range diffs {
 		name := diff.NewPath
@@ -92,7 +92,7 @@ func groupByDir(diffs []gitx.FileDiff) []dirGroup {
 			dirs = append(dirs, dir)
 		}
 		group.files = append(group.files, diff)
-		group.size += len(fileRaw(diff))
+		group.size += fileRawLen(diff)
 	}
 	slices.Sort(dirs)
 	groups := make([]dirGroup, 0, len(dirs))
@@ -115,7 +115,7 @@ func packBudget(diffs []gitx.FileDiff, maxBytes int) [][]gitx.FileDiff {
 	used := 0
 	for _, diff := range diffs {
 		for _, part := range splitFile(diff, maxBytes) {
-			size := len(fileRaw(part))
+			size := fileRawLen(part)
 			if len(current) > 0 && size > maxBytes-used {
 				shards = append(shards, current)
 				current, used = nil, 0
@@ -132,7 +132,7 @@ func packBudget(diffs []gitx.FileDiff, maxBytes int) [][]gitx.FileDiff {
 
 // Metadata, binary records and single source lines are indivisible and may exceed the budget alone.
 func splitFile(diff gitx.FileDiff, budget int) []gitx.FileDiff {
-	if len(fileRaw(diff)) <= budget || len(diff.Hunks) == 0 || diff.Binary {
+	if fileRawLen(diff) <= budget || len(diff.Hunks) == 0 || diff.Binary {
 		return []gitx.FileDiff{diff}
 	}
 	meta := fileMetadata(diff)
@@ -141,9 +141,9 @@ func splitFile(diff gitx.FileDiff, budget int) []gitx.FileDiff {
 	used := len(meta)
 	for _, hunk := range diff.Hunks {
 		for _, piece := range splitHunk(hunk, budget-len(meta)) {
-			size := len(hunkRaw(piece))
+			size := hunkRawLen(piece)
 			if len(hunks) > 0 && size > budget-used {
-				parts = append(parts, fileFragment(diff, meta, hunks))
+				parts = append(parts, fileFragment(diff, meta, hunks, used))
 				hunks, used = nil, len(meta)
 			}
 			hunks = append(hunks, piece)
@@ -151,19 +151,44 @@ func splitFile(diff gitx.FileDiff, budget int) []gitx.FileDiff {
 		}
 	}
 	if len(hunks) > 0 {
-		parts = append(parts, fileFragment(diff, meta, hunks))
+		parts = append(parts, fileFragment(diff, meta, hunks, used))
 	}
 	return parts
+}
+
+func fileRawLen(diff gitx.FileDiff) int {
+	if diff.Raw != "" {
+		return len(diff.Raw)
+	}
+	n := len(fileMetadata(diff))
+	for _, hunk := range diff.Hunks {
+		n += hunkRawLen(hunk)
+	}
+	return n
+}
+
+func hunkRawLen(h gitx.Hunk) int {
+	n := len(h.Header) + 1
+	for _, line := range h.Lines {
+		n += len(line) + 1
+	}
+	return n
 }
 
 func fileRaw(diff gitx.FileDiff) string {
 	if diff.Raw != "" {
 		return diff.Raw
 	}
-	var raw strings.Builder
-	raw.WriteString(fileMetadata(diff))
+	meta := fileMetadata(diff)
+	total := len(meta)
 	for _, hunk := range diff.Hunks {
-		raw.WriteString(hunkRaw(hunk))
+		total += hunkRawLen(hunk)
+	}
+	var raw strings.Builder
+	raw.Grow(total)
+	raw.WriteString(meta)
+	for _, hunk := range diff.Hunks {
+		writeHunkRaw(&raw, hunk)
 	}
 	return raw.String()
 }
@@ -193,12 +218,13 @@ func fileMetadata(diff gitx.FileDiff) string {
 	return header + "--- " + old + "\n+++ " + next + "\n"
 }
 
-func fileFragment(diff gitx.FileDiff, meta string, hunks []gitx.Hunk) gitx.FileDiff {
+func fileFragment(diff gitx.FileDiff, meta string, hunks []gitx.Hunk, totalBytes int) gitx.FileDiff {
 	diff.Hunks, diff.Added, diff.Removed = hunks, 0, 0
 	var raw strings.Builder
+	raw.Grow(totalBytes)
 	raw.WriteString(meta)
 	for _, hunk := range hunks {
-		raw.WriteString(hunkRaw(hunk))
+		writeHunkRaw(&raw, hunk)
 		for _, line := range hunk.Lines {
 			if strings.HasPrefix(line, "+") {
 				diff.Added++
@@ -211,19 +237,17 @@ func fileFragment(diff gitx.FileDiff, meta string, hunks []gitx.Hunk) gitx.FileD
 	return diff
 }
 
-func hunkRaw(h gitx.Hunk) string {
-	var raw strings.Builder
+func writeHunkRaw(raw *strings.Builder, h gitx.Hunk) {
 	raw.WriteString(h.Header)
 	raw.WriteByte('\n')
 	for _, line := range h.Lines {
 		raw.WriteString(line)
 		raw.WriteByte('\n')
 	}
-	return raw.String()
 }
 
 func splitHunk(h gitx.Hunk, budget int) []gitx.Hunk {
-	if len(hunkRaw(h)) <= budget || len(h.Lines) == 0 {
+	if hunkRawLen(h) <= budget || len(h.Lines) == 0 {
 		return []gitx.Hunk{h}
 	}
 	old, next := h.OldStart, h.NewStart
@@ -238,13 +262,12 @@ func splitHunk(h gitx.Hunk, budget int) []gitx.Hunk {
 	used := 0
 	// Reserve four machine-width integers so rewritten headers cannot push an otherwise fitting fragment over budget.
 	headerBytes := len(hunkSuffix(h.Header)) + 4*20 + len("@@ -, +, @@\n")
-	for i := 0; i < len(h.Lines); i++ {
-		unit := []string{h.Lines[i]}
+	for i := 0; i < len(h.Lines); {
+		end := i + 1
 		size := len(h.Lines[i]) + 1
-		if i+1 < len(h.Lines) && strings.HasPrefix(h.Lines[i+1], "\\") {
-			i++
-			unit = append(unit, h.Lines[i])
-			size += len(h.Lines[i]) + 1
+		if end < len(h.Lines) && strings.HasPrefix(h.Lines[end], "\\") {
+			size += len(h.Lines[end]) + 1
+			end++
 		}
 		if len(lines) > 0 && size > budget-headerBytes-used {
 			piece := hunkFragment(h, lines, old, next)
@@ -252,8 +275,9 @@ func splitHunk(h gitx.Hunk, budget int) []gitx.Hunk {
 			old, next = old+piece.OldLines, next+piece.NewLines
 			lines, used = nil, 0
 		}
-		lines = append(lines, unit...)
+		lines = append(lines, h.Lines[i:end]...)
 		used += size
+		i = end
 	}
 	return append(pieces, hunkFragment(h, lines, old, next))
 }

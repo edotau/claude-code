@@ -281,33 +281,43 @@ func priorOpen(ledger Ledger) bool {
 	return false
 }
 
-func contexts(ctx context.Context, cfg Config, assembled ReviewContext) ([]string, error) {
-	files := make([]gitx.FileDiff, 0, len(assembled.Files))
-	annotations := make(map[string]FileContext)
-	for _, file := range assembled.Files {
-		files = append(files, file.Diff)
-		annotations[fileKey(file.Diff)] = file
+func contexts(ctx context.Context, cfg Config, assembled *ReviewContext) ([]string, error) {
+	files := make([]gitx.FileDiff, len(assembled.Files))
+	annotations := make(map[string]FileContext, len(assembled.Files))
+	byPath := make(map[string]FileContext, len(assembled.Files))
+	for i, file := range assembled.Files {
+		files[i] = file.Diff
+		annotations[diffIdentityKey(file.Diff)] = file
+		byPath[fileKey(file.Diff)] = file
 	}
-	shards := Shard(files, DefaultShardBytes)
+	shards := assembled.Shards
+	if len(shards) == 0 && len(files) > 0 {
+		shards = Shard(files, DefaultShardBytes)
+	}
 	if len(shards) > 1 {
 		var err error
 		shards, err = orderedShards(ctx, cfg, files, &assembled.Notes)
 		if err != nil {
 			return nil, err
 		}
+		assembled.Shards = shards
 	}
 	if len(shards) == 0 {
 		shards = []DiffShard{{}}
 	}
-	contents := make([]string, 0, len(shards))
-	for _, shard := range shards {
-		content, err := shardContext(assembled, annotations, shard)
+	contents := make([]string, len(shards))
+	for i, shard := range shards {
+		content, err := shardContext(*assembled, annotations, byPath, shard)
 		if err != nil {
 			return nil, err
 		}
-		contents = append(contents, content)
+		contents[i] = content
 	}
 	return contents, nil
+}
+
+func diffIdentityKey(file gitx.FileDiff) string {
+	return file.Status + "\x00" + file.OldPath + "\x00" + file.NewPath
 }
 
 func fileKey(file gitx.FileDiff) string {
@@ -394,8 +404,9 @@ func chunkOrder(chunks []graph.Chunk, repo string) map[string]int {
 	return order
 }
 
-func shardContext(assembled ReviewContext, annotations map[string]FileContext,
-	shard DiffShard) (string, error) {
+func shardContext(
+	assembled ReviewContext, annotations, byPath map[string]FileContext, shard DiffShard,
+) (string, error) {
 	payload := struct {
 		Files      []FileContext  `json:"files"`
 		Snapshot   graph.Snapshot `json:"snapshot"`
@@ -403,12 +414,20 @@ func shardContext(assembled ReviewContext, annotations map[string]FileContext,
 		Unresolved []string       `json:"unresolved,omitempty"`
 		More       int            `json:"more,omitempty"`
 		Notes      []string       `json:"notes,omitempty"`
-	}{Snapshot: assembled.Impact.Snapshot, Complete: assembled.Check.Complete,
-		Unresolved: assembled.Impact.Unresolved, More: assembled.Impact.More, Notes: assembled.Notes}
-	for _, fragment := range shard.Files {
-		file := annotations[fileKey(fragment)]
-		file.Diff = fragment
-		payload.Files = append(payload.Files, file)
+	}{
+		Snapshot: assembled.Impact.Snapshot, Complete: assembled.Check.Complete,
+		Unresolved: assembled.Impact.Unresolved, More: assembled.Impact.More, Notes: assembled.Notes,
+	}
+	if len(shard.Files) > 0 {
+		payload.Files = make([]FileContext, len(shard.Files))
+		for i, fragment := range shard.Files {
+			file, ok := annotations[diffIdentityKey(fragment)]
+			if !ok {
+				file = byPath[fileKey(fragment)]
+			}
+			file.Diff = fragment
+			payload.Files[i] = file
+		}
 	}
 	data, err := json.Marshal(payload)
 	return string(data), err
