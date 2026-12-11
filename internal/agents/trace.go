@@ -61,10 +61,11 @@ func formatAgentsStatusRow(w io.Writer, d *subagents.Dispatch) {
 	case status.DispatchFailed, status.DispatchLost:
 		role, marker = ansi.RoleFail, "✘"
 	}
-	prefix := fmt.Sprintf("%-30s %-9s %-9s ", d.ID, d.Status, d.Route.Agent)
+	agent := cmp.Or(strings.TrimSpace(d.AgentType), string(d.Route.Agent))
+	prefix := fmt.Sprintf("%-30s %-9s %-9s ", d.ID, d.Status, agent)
 	model := textx.Truncate(d.Route.DisplayModel(), max(1, 78-ansi.VisibleLen(prefix)))
 	fmt.Fprintf(w, "%s %-30s %s %-9s %s\n", theme.Role(role, marker), d.ID,
-		theme.Role(role, fmt.Sprintf("%-9s", d.Status)), d.Route.Agent, theme.Role(ansi.RoleModel, model))
+		theme.Role(role, fmt.Sprintf("%-9s", d.Status)), agent, theme.Role(ansi.RoleModel, model))
 }
 
 func buildDispatchTraceSpans(built tree.Tree, filterID string, limit int, now time.Time) []*ansi.SpanNode {
@@ -104,7 +105,7 @@ func dispatchNodeSpan(n *tree.Node, now time.Time) *ansi.SpanNode {
 	if d.Status == status.DispatchRunning && !d.Time.IsZero() {
 		durMS = float64(max(time.Duration(0), now.Sub(d.Time))) / float64(time.Millisecond)
 	}
-	kind := cmp.Or(string(d.Route.Agent), "agent")
+	kind := cmp.Or(strings.TrimSpace(d.AgentType), string(d.Route.Agent), "agent")
 	if d.Route.Model != "" {
 		kind += "[" + d.Route.DisplayModel() + "]"
 	}

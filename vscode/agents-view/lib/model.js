@@ -67,7 +67,7 @@ function dispatchTask(d, depth) {
   const r = d.route && typeof d.route === 'object' ? d.route : null;
   const routeLabel = r ? [r.provider, r.profile].filter(Boolean).join(' / ') : first(d.route, d.provider);
   const prompt = (d.request && (d.request.prompt || d.request.task)) || '';
-  const agent = first(d.agent, r && r.agent);
+  const agent = first(d.agent_type, d.agent, r && r.agent);
   const model = first(d.model, displayRouteModel(r));
   return {
     id: d.id, kind: 'dispatch', status: mapStatus(d.status), description: dispatchLabel(agent, model, first(d.description, d.task, prompt)) || d.id,

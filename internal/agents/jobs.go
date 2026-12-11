@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/edotau/claude-code/internal/core/ids"
+	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/core/status"
 	"github.com/edotau/claude-code/internal/core/subagents"
 	dispatchexec "github.com/edotau/claude-code/internal/dispatch/exec"
@@ -134,7 +135,8 @@ func renderDispatchRows(streams verb.IO, rows []dispatchRow, format string, done
 	for _, r := range rows {
 		agent, detail := "-", r.Note
 		if r.Dispatch != nil {
-			agent, detail = string(r.Dispatch.Route.Agent), cmp.Or(r.Note, r.Dispatch.Error)
+			agent = cmp.Or(strings.TrimSpace(r.Dispatch.AgentType), string(r.Dispatch.Route.Agent))
+			detail = cmp.Or(r.Note, r.Dispatch.Error, r.Dispatch.Route.DisplayModel())
 		}
 		fmt.Fprintln(streams.Out, textx.Truncate(fmt.Sprintf("%-30s %-9s %-9s %s", r.ID, r.Status, agent, detail), 80))
 	}
@@ -311,7 +313,7 @@ func renderDispatchResult(streams verb.IO, res dispatchResult, format string) in
 		return code
 	}
 	fmt.Fprintln(streams.Out, textx.Truncate(fmt.Sprintf("dispatch: %s  status: %s  agent: %s  model: %s%s",
-		d.ID, d.Status, d.Route.Agent, d.Route.DisplayModel(), exposureNote(d.Route)), 120))
+		d.ID, d.Status, cmp.Or(strings.TrimSpace(d.AgentType), string(d.Route.Agent)), d.Route.DisplayModel(), exposureNote(d.Route)), 120))
 	if d.Error != "" {
 		verb.WriteLine(streams.Out, textx.WrapIndent(fmt.Sprintf("error (%s): %s", d.ErrorKind, d.Error), 80, 2))
 	}
@@ -414,8 +416,8 @@ func launchBackgroundDispatch(streams verb.IO, preview dispatchPreview, df dispa
 	_ = cmd.Process.Release()
 	waitForDispatchRecord(filepath.Join(dir, string(id)+".json"), bgRecordWait)
 	rep := bgDispatchReport{
-		ID: id, Agent: primary.Route.Agent, Model: primary.Route.Served,
-		Status: "running", PID: pid, LogPath: logPath,
+		ID: id, Agent: primary.Route.Agent, AgentType: cmp.Or(strings.TrimSpace(df.agentType), string(primary.Route.Agent)),
+		Model: route.ModelID(primary.Route.DisplayModel()), Status: "running", PID: pid, LogPath: logPath,
 	}
 	return writeBGReport(streams, rep, df.rf.Format)
 }
@@ -429,6 +431,6 @@ func writeBGReport(streams verb.IO, rep bgDispatchReport, format string) int {
 		mode = "  owner: daemon"
 	}
 	fmt.Fprintf(streams.Out, "dispatch: %s  status: %s  agent: %s  model: %s  pid: %d%s\n",
-		rep.ID, rep.Status, rep.Agent, rep.Model, rep.PID, mode)
+		rep.ID, rep.Status, cmp.Or(strings.TrimSpace(rep.AgentType), string(rep.Agent)), rep.Model, rep.PID, mode)
 	return verb.ExitOK
 }

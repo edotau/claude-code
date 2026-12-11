@@ -318,13 +318,9 @@ func firstAgentRow(rows []routingRow, agent string) (routingRow, bool) {
 }
 
 func agentFrontmatterModel(configDir, subagent string) string {
-	if configDir != "" && subagent != "" && !strings.ContainsAny(subagent, `/\`) {
-		if raw, err := os.ReadFile(filepath.Join(configDir, "agents", subagent+".md")); err == nil {
-			if fm, _, ok := textx.SplitFrontmatter(string(raw)); ok {
-				if m := yamlScalar(fm, "model"); m != "" {
-					return m
-				}
-			}
+	if fm, ok := readRosterFrontmatter(configDir, subagent); ok {
+		if m := yamlScalar(fm, "model"); m != "" {
+			return m
 		}
 	}
 	switch strings.ToLower(subagent) {
@@ -335,6 +331,32 @@ func agentFrontmatterModel(configDir, subagent string) string {
 	default:
 		return "sonnet"
 	}
+}
+
+func readRosterFrontmatter(configDir, subagent string) (string, bool) {
+	if configDir == "" || subagent == "" || strings.ContainsAny(subagent, `/\`) {
+		return "", false
+	}
+	agentsDir := filepath.Join(configDir, "agents")
+	want := subagent + ".md"
+	raw, err := os.ReadFile(filepath.Join(agentsDir, want))
+	if err != nil {
+		entries, dirErr := os.ReadDir(agentsDir)
+		if dirErr != nil {
+			return "", false
+		}
+		for _, e := range entries {
+			if !e.IsDir() && strings.EqualFold(e.Name(), want) {
+				raw, err = os.ReadFile(filepath.Join(agentsDir, e.Name()))
+				break
+			}
+		}
+		if err != nil {
+			return "", false
+		}
+	}
+	fm, _, ok := textx.SplitFrontmatter(string(raw))
+	return fm, ok
 }
 
 func yamlScalar(frontmatter, key string) string {

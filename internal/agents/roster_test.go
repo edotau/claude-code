@@ -2,12 +2,19 @@ package agents
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/edotau/claude-code/internal/core/ids"
 	"github.com/edotau/claude-code/internal/core/route"
+	"github.com/edotau/claude-code/internal/core/status"
+	"github.com/edotau/claude-code/internal/core/subagents"
+	"github.com/edotau/claude-code/internal/dispatch/tree"
 	"github.com/edotau/claude-code/internal/verb"
 )
 
@@ -128,5 +135,54 @@ func TestMultiBriefRosterAgentTypePropagation(t *testing.T) {
 	}
 	if flat[1].AgentType != "gemini" || flat[1].Route.Agent != route.AgentGemini || flat[1].Route.Model != "" {
 		t.Fatalf("brief[1] = %+v", flat[1])
+	}
+}
+
+func TestDispatchRenderersPreserveAgentTypeAndServedModel(t *testing.T) {
+	r := route.Resolved{
+		Agent: route.AgentClaude, Provider: route.ProviderDatabricks, Profile: "user-prod",
+		Model: "claude-haiku-5-5", Served: "databricks-claude-haiku-5-5", Runner: route.RunnerPi,
+	}
+	d := &subagents.Dispatch{
+		Schema: 2, ID: ids.DispatchID("20261211T050000.000-claude"), Status: status.DispatchOK,
+		AgentType: "Explore", Route: r, Time: time.Now(), DurationMS: 1200,
+	}
+	var statusBuf, rowsBuf, resBuf, bgBuf bytes.Buffer
+	formatAgentsStatusRow(&statusBuf, d)
+	renderDispatchRows(verb.IO{Out: &rowsBuf}, []dispatchRow{{ID: string(d.ID), Status: string(d.Status), Dispatch: d}}, "text", dispatchEndedOK)
+	renderDispatchResult(verb.IO{Out: &resBuf}, dispatchResult{Dispatch: d, Output: "ok"}, "text")
+	writeBGReport(verb.IO{Out: &bgBuf}, bgDispatchReport{
+		ID: d.ID, Agent: r.Agent, AgentType: "Explore", Model: route.ModelID(r.DisplayModel()), Status: "running", PID: 42,
+	}, "text")
+	for name, out := range map[string]string{
+		"status": statusBuf.String(), "rows": rowsBuf.String(), "result": resBuf.String(), "bg": bgBuf.String(),
+	} {
+		if !strings.Contains(out, "Explore") || !strings.Contains(out, "databricks-claude-haiku-5-5") {
+			t.Fatalf("%s = %q, want Explore + databricks-claude-haiku-5-5", name, out)
+		}
+	}
+	if span := dispatchNodeSpan(&tree.Node{Dispatch: d}, time.Now()); span.Kind != "Explore[databricks-claude-haiku-5-5]" {
+		t.Fatalf("dispatchNodeSpan.Kind = %q", span.Kind)
+	}
+	if row := dispatchRowOf(d, 0, time.Now()); row.Agent != "Explore" || row.Model != "databricks-claude-haiku-5-5" {
+		t.Fatalf("dispatchRowOf = %+v", row)
+	}
+	assertStartedStreamAgentType(t, d.ID, r)
+}
+
+func assertStartedStreamAgentType(t *testing.T, id ids.DispatchID, r route.Resolved) {
+	t.Helper()
+	var streamBuf bytes.Buffer
+	df := dispatchFlags{agentType: "Explore", dispatchID: string(id)}
+	df.rf.Format = dispatchStream
+	preview := dispatchPreview{Plan: route.RoutePlan{Hops: []route.Hop{{Route: r}}}}
+	_ = startDispatchStream(t.Context(), verb.IO{Out: &streamBuf, Err: &bytes.Buffer{}}, &df, preview)
+	firstLine, _, _ := strings.Cut(streamBuf.String(), "\n")
+	var line dispatchStreamLine
+	if err := json.Unmarshal([]byte(firstLine), &line); err != nil {
+		t.Fatalf("unmarshal started line: %v", err)
+	}
+	if line.Dispatch == nil || line.Dispatch.AgentType != "Explore" || line.Dispatch.Route.DisplayModel() != "databricks-claude-haiku-5-5" {
+		t.Fatalf("started dispatch = %+v", line.Dispatch)
 	}
 }

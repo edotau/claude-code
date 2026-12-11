@@ -2,6 +2,7 @@ package agents
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -254,7 +255,7 @@ func dispatchRowOf(d *subagents.Dispatch, depth int, now time.Time) tui.Dispatch
 		st = string(status.DispatchLost)
 	}
 	return tui.DispatchRow{
-		ID: string(d.ID), Agent: string(d.Route.Agent), Provider: string(d.Route.Provider),
+		ID: string(d.ID), Agent: cmp.Or(strings.TrimSpace(d.AgentType), string(d.Route.Agent)), Provider: string(d.Route.Provider),
 		Profile: string(d.Route.Profile), Runner: string(d.Route.Runner), Role: string(d.Role),
 		Model: d.Route.DisplayModel(), Status: st, Tokens: d.Usage.TotalTokens(),
 		Duration: dur.String(), Depth: depth, Error: d.Error,

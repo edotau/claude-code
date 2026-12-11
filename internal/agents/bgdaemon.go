@@ -102,7 +102,8 @@ func launchViaDaemon(
 		return bgDispatchReport{}, false
 	}
 	return bgDispatchReport{
-		ID: info.ID, Agent: primary.Route.Agent, Model: primary.Route.Served,
-		Status: cmp.Or(string(info.Status), "running"), PID: info.PID, LogPath: info.LogPath, Detached: true,
+		ID: info.ID, Agent: primary.Route.Agent, AgentType: cmp.Or(strings.TrimSpace(df.agentType), string(primary.Route.Agent)),
+		Model: route.ModelID(primary.Route.DisplayModel()), Status: cmp.Or(string(info.Status), "running"),
+		PID: info.PID, LogPath: info.LogPath, Detached: true,
 	}, true
 }

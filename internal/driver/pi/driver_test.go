@@ -3,6 +3,8 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -92,5 +94,35 @@ func TestBuiltinCodeModeConfigAndPool(t *testing.T) {
 	prompt, err := poolSetupPrompt(PoolRequest{CodeMode: "on"})
 	if err != nil || !strings.Contains(prompt, `"codemode":"on"`) {
 		t.Fatalf("poolSetupPrompt = (%q, %v), want codemode=on", prompt, err)
+	}
+}
+
+func TestPiReadOnlyToolsAndLongSystemPromptFile(t *testing.T) {
+	d, err := New(route.AgentClaude, "/bin/pi", Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := subagents.LaunchSpec{
+		Route: route.Resolved{Model: "fixture-m"}, Tools: true, ReadOnly: true,
+		SystemPrompt: strings.Repeat("x", inlineSystemMax+32),
+	}
+	dir := t.TempDir()
+	if err := writeSystemPromptFile(dir, &spec); err != nil {
+		t.Fatalf("writeSystemPromptFile: %v", err)
+	}
+	if spec.SystemPrompt != filepath.Join(dir, "system.md") {
+		t.Fatalf("SystemPrompt = %q, want system.md path", spec.SystemPrompt)
+	}
+	raw, err := os.ReadFile(spec.SystemPrompt)
+	if err != nil || len(raw) != inlineSystemMax+32 {
+		t.Fatalf("ReadFile(system.md) = (%d, %v)", len(raw), err)
+	}
+	argv := d.buildArgv(spec, "")
+	if !slices.Contains(argv, "read,bash,grep,find,ls") || !slices.Contains(argv, spec.SystemPrompt) {
+		t.Fatalf("buildArgv(readOnly) = %v", argv)
+	}
+	prompt, err := poolSetupPrompt(PoolRequest{ReadOnly: true, AgentType: "Explore"})
+	if err != nil || !strings.Contains(prompt, `"disallow_write":true`) || !strings.Contains(prompt, `"Explore"`) {
+		t.Fatalf("poolSetupPrompt(readOnly) = (%q, %v)", prompt, err)
 	}
 }

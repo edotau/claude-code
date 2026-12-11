@@ -297,7 +297,7 @@ func fanOutHumanStreamHooks(w io.Writer) pattern.Hooks {
 	}
 	return pattern.Hooks{
 		Before: func(_ context.Context, id ids.DispatchID, b subagents.Brief) {
-			write("started", fmt.Sprintf("%s %s %s", id, b.Route.Agent, b.Goal))
+			write("started", fmt.Sprintf("%s %s %s", id, cmp.Or(strings.TrimSpace(b.AgentType), string(b.Route.Agent)), b.Goal))
 		},
 		After: func(_ context.Context, id ids.DispatchID, o subagents.LeafOutcome) {
 			write("done", fmt.Sprintf("%s %s (%d tokens)", id, o.Status, o.Usage.TotalTokens()))
@@ -318,7 +318,7 @@ func startHumanDispatchStream(
 	id := ids.DispatchID(df.dispatchID)
 	if len(preview.Plan.Hops) > 0 {
 		r := preview.Plan.Hops[0].Route
-		writeTaggedTail(w, "started", fmt.Sprintf("%s %s %s", id, r.Agent, r.DisplayModel()), false)
+		writeTaggedTail(w, "started", fmt.Sprintf("%s %s %s", id, cmp.Or(strings.TrimSpace(df.agentType), string(r.Agent)), r.DisplayModel()), false)
 	}
 	path := dispatchexec.New(DispatchDir(), nil, nil).EventsPath(id)
 	followCtx, cancel := context.WithCancel(ctx)

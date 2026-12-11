@@ -337,13 +337,14 @@ func resolveDispatchWorkdir(dir string) (string, error) {
 }
 
 type bgDispatchReport struct {
-	ID       ids.DispatchID `json:"id"`
-	Agent    route.AgentID  `json:"agent"`
-	Model    route.ModelID  `json:"model"`
-	Status   string         `json:"status"`
-	PID      int            `json:"pid"`
-	LogPath  string         `json:"log_path"`
-	Detached bool           `json:"detached,omitempty"`
+	ID        ids.DispatchID `json:"id"`
+	Agent     route.AgentID  `json:"agent"`
+	AgentType string         `json:"agent_type,omitempty"`
+	Model     route.ModelID  `json:"model"`
+	Status    string         `json:"status"`
+	PID       int            `json:"pid"`
+	LogPath   string         `json:"log_path"`
+	Detached  bool           `json:"detached,omitempty"`
 }
 
 func buildChildDispatchArgs(df dispatchFlags, id ids.DispatchID, workdir string) []string {
@@ -425,8 +426,10 @@ func startDispatchStream(
 	enc := json.NewEncoder(streams.Out)
 	var initDispatch *subagents.Dispatch
 	if len(preview.Plan.Hops) > 0 {
+		r := preview.Plan.Hops[0].Route
 		initDispatch = &subagents.Dispatch{
-			Schema: 2, ID: id, Status: status.DispatchRunning, Route: preview.Plan.Hops[0].Route,
+			Schema: 2, ID: id, Status: status.DispatchRunning, Route: r,
+			AgentType: cmp.Or(strings.TrimSpace(df.agentType), string(r.Agent)),
 		}
 	}
 	writeErr := enc.Encode(dispatchStreamLine{

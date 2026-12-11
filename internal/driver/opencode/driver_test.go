@@ -60,3 +60,43 @@ func TestAbilitiesCodeModeFlagAndServerIsolation(t *testing.T) {
 		t.Fatal("specKey must differ when OPENCODE_FLAGS=full_codemode is set so codemode isolates its server")
 	}
 }
+
+func TestToolRulesLastMatchWinsOrdering(t *testing.T) {
+	cases := []struct {
+		name string
+		spec subagents.LaunchSpec
+		want []permissionRule
+	}{
+		{
+			name: "tools disabled denies all",
+			spec: subagents.LaunchSpec{Tools: false},
+			want: []permissionRule{{Action: "*", Resource: "*", Effect: "deny"}},
+		},
+		{
+			name: "Explore read-only allows all then denies edit",
+			spec: subagents.LaunchSpec{Tools: true, ReadOnly: true, DisallowedTools: []string{"Agent"}},
+			want: []permissionRule{
+				{Action: "*", Resource: "*", Effect: "allow"},
+				{Action: "edit", Resource: "*", Effect: "deny"},
+				{Action: "task", Resource: "*", Effect: "deny"},
+			},
+		},
+		{
+			name: "AllowedTools starts with deny-all then allows listed tools and overrides edit to deny when ReadOnly",
+			spec: subagents.LaunchSpec{Tools: true, ReadOnly: true, AllowedTools: []string{"Read", "Grep", "Edit"}},
+			want: []permissionRule{
+				{Action: "*", Resource: "*", Effect: "deny"},
+				{Action: "read", Resource: "*", Effect: "allow"},
+				{Action: "edit", Resource: "*", Effect: "deny"},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := toolRules(tc.spec)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("toolRules() = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}

@@ -1,0 +1,211 @@
+import { describe, expect, mock, test } from 'claude-code/testing'
+
+import {
+  agentChildRows,
+  eventOf,
+  linkClaims,
+  modelRows,
+  parseSpawn,
+  rowsOf,
+  type Claim,
+} from '../dispatch-spawn/index'
+
+describe('dispatch-spawn agent_type and served model labels', () => {
+  test('parseSpawn accepts --agent-type and --role as flags', () => {
+    const parsed = parseSpawn('--agent-type Explore --role researcher --pool databricks scan internal/workflow')
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+    expect(parsed.value.flags).toEqual([
+      '--agent-type',
+      'Explore',
+      '--role',
+      'researcher',
+      '--pool',
+      'databricks',
+    ])
+    expect(parsed.value.task).toBe('scan internal/workflow')
+  })
+
+  test('eventOf and rowsOf prefer agent_type over route.agent and keep full served model id', () => {
+    const ev = eventOf(
+      JSON.stringify({
+        schema: 1,
+        type: 'started',
+        dispatch: {
+          id: '20261211T050000.000-claude',
+          status: 'running',
+          agent_type: 'Explore',
+          route: {
+            agent: 'claude',
+            provider: 'databricks',
+            model: 'claude-haiku-5-5',
+            served: 'databricks-claude-haiku-5-5',
+          },
+        },
+      }),
+    )
+    expect(ev?.agent).toBe('Explore')
+    expect(ev?.model).toBe('databricks-claude-haiku-5-5')
+
+    const rows = rowsOf({
+      schema: 1,
+      groups: [
+        {
+          roots: [
+            {
+              dispatch: {
+                id: '20261211T050001.000-claude',
+                status: 'running',
+                agent_type: 'Plan',
+                description: 'audit layers',
+                time: '2026-12-11T05:00:01Z',
+                route: {
+                  agent: 'claude',
+                  provider: 'databricks',
+                  surface: 'gateway',
+                  model: 'claude-opus-5-5',
+                },
+              },
+            },
+          ],
+        },
+      ],
+    })
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.agent).toBe('Plan')
+    expect(rows[0]?.routeAgent).toBe('claude')
+    expect(rows[0]?.model).toBe('system.ai.claude-opus-5-5')
+  })
+
+  test('linkClaims matches --agent-type Explore against route.agent claude and renders AgentRow children', () => {
+    const startedAt = Date.parse('2026-12-11T05:00:05Z')
+    const rows = rowsOf({
+      schema: 1,
+      groups: [
+        {
+          roots: [
+            {
+              dispatch: {
+                id: '20261211T050005.000-claude',
+                status: 'running',
+                agent_type: 'Explore',
+                description: 'scan repo',
+                time: '2026-12-11T05:00:05Z',
+                route: {
+                  agent: 'claude',
+                  provider: 'databricks',
+                  served: 'databricks-claude-haiku-5-5',
+                },
+              },
+            },
+          ],
+        },
+      ],
+    })
+    const claims: Claim[] = [
+      { agentId: 'sub-1', at: startedAt - 500, agent: 'explore', text: 'agents dispatch --agent-type explore scan repo' },
+    ]
+    const linked = linkClaims(rows, claims, new Map())
+    expect(linked.bound.get('20261211T050005.000-claude')).toBe('sub-1')
+
+    const child = agentChildRows(rows, linked.bound, new Map(), new Set(['sub-1']), startedAt + 4000)
+    expect(child['sub-1']).toEqual(['Explore databricks-claude-haiku-5-5: scan repo 4s'])
+  })
+
+  test('modelRows attaches served model id for Explore and normalized general-purpose/claude agents', () => {
+    const served = new Map<string, string>([
+      ['explore\u0000scan repo', 'databricks-claude-haiku-5-5'],
+      ['general-purpose\u0000fix bug', 'databricks-claude-sonnet-5-5'],
+      ['claude\u0000fix bug', 'databricks-claude-sonnet-5-5'],
+    ])
+    const out = modelRows(served, [
+      { id: 'a1', type: 'Explore', name: 'Explore', description: 'scan repo', status: 'running' },
+      { id: 'a2', type: 'general-purpose', name: 'general-purpose', description: 'fix bug', status: 'running' },
+      { id: 'a3', type: 'claude', name: 'claude', description: 'fix bug', status: 'completed' },
+    ])
+    expect(out).toEqual({
+      a1: ['databricks-claude-haiku-5-5'],
+      a2: ['databricks-claude-sonnet-5-5'],
+    })
+  })
+})
+
+describe('dispatch-spawn AgentRow rendering', () => {
+  test('renders served model id beneath AgentRow in auto mode', async ($, on) => {
+    const clock = mock.clock(on)
+    mock.env(on, { CLAUDE_CODE_PLUGIN_DIRS: '/tmp/cfg/mods' })
+    mock.store(on)
+    const exploreAgent = {
+      id: 'ag-1',
+      type: 'Explore',
+      name: 'Explore',
+      description: 'scan repo',
+      status: 'running' as const,
+      kind: 'local_agent' as const,
+      taskStatus: 'running' as const,
+      label: 'scan repo',
+      startTime: 1_000,
+      cwd: '/tmp',
+      tokenCount: 0,
+      tokenSamples: [] as number[],
+      hasRow: true,
+    }
+    on('session.start', async (_$, e) => ({ cwd: e.cwd }))
+    on('session.end', async () => ({ sessionId: 'sess-agentrow' }))
+    on('command.register', async (_$, e) => ({ value: { command: e.name } }))
+    on('tool.register', async (_$, e) => ({ value: { tool: e.name } }))
+    on('session.id', async () => ({ value: 'sess-agentrow' }))
+    on('session.machine', async () => ({
+      value: { sysname: 'Darwin', release: '24.0.0', machine: 'arm64', packageManagers: [], runtimes: ['node'] },
+    }))
+    on('session.surfaces', async () => ({ value: ['terminal'] }))
+    on('agent.list', async () => ({ value: [exploreAgent] }))
+    on('process.run', async (_$, e) => {
+      if (e.argv.includes('--served-model')) {
+        return {
+          value: {
+            exitCode: 0,
+            stdout: 'databricks-claude-haiku-5-5\n',
+            stderr: '',
+            isStdoutTruncated: false,
+            isStderrTruncated: false,
+          },
+        }
+      }
+      return {
+        value: {
+          exitCode: 0,
+          stdout: JSON.stringify({ schema: 1, groups: [] }),
+          stderr: '',
+          isStdoutTruncated: false,
+          isStderrTruncated: false,
+        },
+      }
+    })
+    on('fs.list', async () => ({ value: [] }))
+    on('ui.toast', async () => ({ value: undefined }))
+    on('tool.call', async () => ({ result: 'ok', content: [{ type: 'text', text: 'ok' }] }))
+
+    await $.session.start({ cwd: '/tmp', surface: 'terminal', isInteractive: true })
+
+    await $.tool.call({
+      tool: 'Agent',
+      subagent_type: 'Explore',
+      description: 'scan repo',
+      prompt: 'scan repo',
+    })
+    await clock.advance(5_000)
+
+    const row = await $.ui.mount({
+      plugin: 'harness-mods',
+      surface: 'terminal',
+      component: 'AgentRow',
+      props: { ...exploreAgent, rowIds: ['ag-1'], isHidden: false },
+    })
+    expect(await row.keepsBeneath()).toBe(true)
+    const texts = (await row.findAll({ type: 'Text' })).map(t => t.text)
+    expect(texts.some(t => t.includes('databricks-claude-haiku-5-5'))).toBe(true)
+
+    await $.session.end({ reason: 'other', sessionId: 'sess-agentrow', resume: { id: 'sess-agentrow' } })
+  })
+})

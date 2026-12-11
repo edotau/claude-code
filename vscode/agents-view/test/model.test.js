@@ -124,3 +124,16 @@ test('rebuilt schema=1 groups tree maps dispatches with full databricks model id
   assert.equal(task.route, 'databricks / dev');
   assert.deepEqual(task.tokens, { in: 100, out: 50 });
 });
+
+test('dispatchTask prefers agent_type over route.agent in row label', () => {
+  const t = dispatchTask({
+    id: '20261211T050000.000-claude',
+    status: 'running',
+    agent_type: 'Explore',
+    description: 'scan repo',
+    route: { agent: 'claude', provider: 'databricks', profile: 'user-prod', model: 'claude-haiku-5-5', served: 'databricks-claude-haiku-5-5' },
+  }, 0);
+  assert.equal(t.agent, 'Explore');
+  assert.equal(t.model, 'databricks-claude-haiku-5-5');
+  assert.equal(t.description, 'Explore databricks-claude-haiku-5-5: scan repo');
+});

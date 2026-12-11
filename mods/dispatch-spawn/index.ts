@@ -43,6 +43,8 @@ const MAX_ROWS = 8
 const TASK_CLIP = 32
 const VALUE_FLAGS: readonly string[] = [
   '--agent',
+  '--agent-type',
+  '--role',
   '--tier',
   '--ability',
   '--workdir',
@@ -56,7 +58,7 @@ const VALUE_FLAGS: readonly string[] = [
 const TERMINAL: readonly string[] = ['ok', 'failed', 'canceled', 'lost']
 const AGENT_ENDED: readonly string[] = ['completed', 'failed', 'killed']
 const DISPATCH_ID = /\b\d{8}T\d{6}\.\d{3}-[a-z0-9]+\b/g
-const DISPATCH_CALL = /\bagents\s+dispatch\b/
+const DISPATCH_CALL = /\bagents\s+(?:dispatch|ask)\b/
 const NAMING_CALL = /\bagents\s+(?:wait|result)\b/
 // A record may land slightly before the call hook fires, or late on a slow launch.
 const CLAIM_EARLY_MS = 2_000
@@ -98,6 +100,7 @@ export type TreeRow = {
   readonly id: string
   readonly status: string
   readonly agent: string
+  readonly routeAgent?: string
   readonly provider: string
   readonly model: string
   readonly description: string
@@ -152,9 +155,19 @@ const withAge = (text: string, startedAt: number, now: number): string =>
 
 // A record written before routes carried `served` shows Databricks' own spelling, as route.DisplayModel does.
 const servedId = (route: JsonObject): string => {
+  const served = str(route['served'])
+  if (served !== '') return served
   const model = str(route['model'])
-  const bare = model && str(route['provider']) === 'databricks' && !model.startsWith('databricks-')
-  return str(route['served']) || (bare ? `databricks-${model}` : model)
+  if (
+    model !== '' &&
+    str(route['provider']) === 'databricks' &&
+    !model.startsWith('databricks-') &&
+    !model.startsWith('system.ai.') &&
+    !model.startsWith('claude-fable-')
+  ) {
+    return `${str(route['surface']) === 'gateway' ? 'system.ai.' : 'databricks-'}${model}`
+  }
+  return model
 }
 
 // The served model id and a clip of the task: a label's part after the roster agent.
@@ -222,7 +235,7 @@ export const eventOf = (line: string): DispatchEvent | null => {
     kind: str(e['kind']),
     id: str(d['id']) || str(e['id']),
     status: str(d['status']) || str(e['status']),
-    agent: str(route['agent']),
+    agent: str(d['agent_type']) || str(route['agent']),
     provider: str(route['provider']),
     model: servedId(route),
     tokensOut: num(usage['output_tokens']),
@@ -328,7 +341,8 @@ const walkTree = (node: unknown, out: TreeRow[]): void => {
     out.push({
       id: str(d['id']),
       status: str(d['status']),
-      agent: str(route['agent']),
+      agent: str(d['agent_type']) || str(route['agent']),
+      routeAgent: str(route['agent']),
       provider: str(route['provider']),
       model: servedId(route) || str(d['reported_model']),
       description: str(d['description']),
@@ -376,7 +390,12 @@ export const bandLines = (
 // Subagent row attachment (dispatches + native background Bash tasks)
 
 const claimDistance = (claim: Claim, row: TreeRow): number | null => {
-  if (claim.agent !== '' && row.agent !== '' && claim.agent !== row.agent) return null
+  if (claim.agent !== '') {
+    const want = claim.agent.toLowerCase()
+    const rowAgent = row.agent.toLowerCase()
+    const routeAgent = (row.routeAgent ?? '').toLowerCase()
+    if ((rowAgent !== '' || routeAgent !== '') && want !== rowAgent && want !== routeAgent) return null
+  }
   if (row.startedAt === 0 || row.startedAt < claim.at - CLAIM_EARLY_MS || row.startedAt > claim.at + CLAIM_LATE_MS) {
     return null
   }
@@ -570,9 +589,17 @@ const subagentTracker = (host: Host, redraw: () => void) => {
       return taskId !== '' ? () => dropBg(taskId) : undefined
     }
     if (call.name === 'Agent' && isObject(call.input)) {
-      const key = agentKey(str(call.input['subagent_type']) || 'claude', str(call.input['description']))
+      const rawType = str(call.input['subagent_type'])
+      const desc = str(call.input['description'])
+      const key = agentKey(rawType || 'claude', desc)
+      const generic = rawType === '' || rawType.toLowerCase() === 'general-purpose'
       void readServedModel(host, call.input).then(model => {
-        if (model !== '') served.set(key, model)
+        if (model === '') return
+        served.set(key, model)
+        if (generic) {
+          served.set(agentKey('claude', desc), model)
+          served.set(agentKey('general-purpose', desc), model)
+        }
       })
       return
     }
@@ -582,9 +609,11 @@ const subagentTracker = (host: Host, redraw: () => void) => {
     const description = isObject(call.input) ? str(call.input['description']) : ''
     if (NAMING_CALL.test(command)) for (const id of idsIn(command)) if (!bound.has(id)) bound.set(id, agentId)
     const isDispatch = DISPATCH_CALL.test(command)
-    const claim: Claim | undefined = isDispatch
-      ? { agentId, at: Date.now(), agent: /--agent[=\s]+([A-Za-z0-9_-]+)/.exec(command)?.[1] ?? '', text: squash(command) }
-      : undefined
+    const claimedAgent =
+      /--agent-type[=\s]+([A-Za-z0-9_-]+)/.exec(command)?.[1] ??
+      /--agent[=\s]+([A-Za-z0-9_-]+)/.exec(command)?.[1] ??
+      ''
+    const claim: Claim | undefined = isDispatch ? { agentId, at: Date.now(), agent: claimedAgent, text: squash(command) } : undefined
     if (claim) claims.push(claim)
     const detached = isDispatch && /--background\b/.test(command)
     return out => {
