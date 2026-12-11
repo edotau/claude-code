@@ -235,26 +235,57 @@ func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []stri
 	if handbackExt != "" {
 		argv = append(argv, "-e", handbackExt)
 	}
+	return appendToolArgv(argv, spec, d.opts.CodeModeExt, handbackExt != "")
+}
+
+func appendToolArgv(argv []string, spec subagents.LaunchSpec, customExt string, hasExt bool) []string {
 	code, bound := codeAbility(spec.Abilities)
-	readOnly := spec.Tools && disallowsWrite(spec)
+	tools, constrained := effectiveColdTools(spec)
 	switch {
-	case bound && d.opts.CodeModeExt != "":
-		argv = append(argv, "-e", d.opts.CodeModeExt)
-		if code == subagents.AbilityCodeOnly {
-			argv = append(argv, "--no-builtin-tools")
-		} else if readOnly {
-			argv = append(argv, "--tools", "read,bash,grep,find,ls")
+	case bound && customExt != "":
+		argv = append(argv, "-e", customExt)
+		if code == subagents.AbilityCodeOnly || (spec.Tools && constrained && len(tools) == 0) {
+			return append(argv, "--no-builtin-tools")
 		}
-	case bound && readOnly:
-		argv = append(argv, "-e", "builtin:codemode", "--tools", "read,bash,grep,find,ls,codemode")
+		if spec.Tools && constrained {
+			return append(argv, "--tools", strings.Join(tools, ","))
+		}
+		return argv
+	case bound && spec.Tools && constrained:
+		argv = append(argv, "-e", "builtin:codemode")
+		if len(tools) == 0 {
+			return append(argv, "--tools", "codemode")
+		}
+		return append(argv, "--tools", strings.Join(append(tools, "codemode"), ","))
 	case bound:
-		argv = append(argv, "-e", "builtin:codemode", "--tools", "+codemode")
-	case readOnly:
-		argv = append(argv, "--tools", "read,bash,grep,find,ls")
-	case !spec.Tools && handbackExt != "": // --no-tools would also disable the handback extension tool
-		argv = append(argv, "--no-builtin-tools")
-	case !spec.Tools:
-		argv = append(argv, "--no-tools")
+		return append(argv, "-e", "builtin:codemode", "--tools", "+codemode")
+	case !spec.Tools, constrained && len(tools) == 0:
+		if hasExt { // --no-tools would also disable the handback extension tool
+			return append(argv, "--no-builtin-tools")
+		}
+		return append(argv, "--no-tools")
+	case constrained:
+		return append(argv, "--tools", strings.Join(tools, ","))
+	default:
+		return argv
 	}
-	return argv
+}
+
+func effectiveColdTools(spec subagents.LaunchSpec) ([]string, bool) {
+	readOnly := disallowsWrite(spec)
+	allowed, hasAllowed := piAllowedTools(spec.AllowedTools)
+	if !hasAllowed {
+		if readOnly {
+			return []string{"read", "bash", "grep", "find", "ls"}, true
+		}
+		return nil, false
+	}
+	var out []string
+	for _, t := range allowed {
+		if t == "codemode" || (readOnly && (t == "write" || t == "edit")) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out, true
 }

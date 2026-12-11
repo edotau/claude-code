@@ -197,7 +197,7 @@ const poolHandbackExt = `export default function (pi) {
     };
     Object.assign(process.env, turn.env);
     let active = [...baseTools];
-    if (Array.isArray(cfg.allowed_tools) && cfg.allowed_tools.length > 0) {
+    if (Array.isArray(cfg.allowed_tools)) {
       active = active.filter((t) => cfg.allowed_tools.includes(t));
     }
     if (cfg.disallow_write) {
@@ -223,7 +223,7 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 		Headers       map[string]string `json:"headers,omitempty"`
 		Env           map[string]string `json:"env,omitempty"` // set in the worker for this turn, so a child dispatch names its parent
 		CodeMode      string            `json:"codemode,omitempty"`
-		AllowedTools  []string          `json:"allowed_tools,omitempty"`
+		AllowedTools  *[]string         `json:"allowed_tools,omitempty"`
 		DisallowWrite bool              `json:"disallow_write,omitempty"`
 		MaxTurns      int               `json:"max_turns,omitempty"`
 		DeadlineMS    int64             `json:"deadline_ms,omitempty"`
@@ -231,7 +231,7 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 	}{
 		System:        req.System,
 		CodeMode:      req.CodeMode,
-		AllowedTools:  piAllowedTools(req.AllowedTools),
+		AllowedTools:  piAllowedToolsPtr(req.AllowedTools),
 		DisallowWrite: req.ReadOnly || disallowsWriteTools(req.DisallowedTools),
 		MaxTurns:      max(0, req.MaxTurns),
 		DeadlineMS:    max(int64(0), req.DeadlineMS),
@@ -263,9 +263,19 @@ func poolSetupPrompt(req PoolRequest) (string, error) {
 	return "/" + poolSetupCmd + " " + string(enc), err
 }
 
-// piAllowedTools maps roster tool names to Pi's builtin tool names; empty when none match Pi's tool vocabulary.
-func piAllowedTools(allowed []string) []string {
-	var out []string
+// piAllowedToolsPtr distinguishes an unset allowlist (nil) from a non-empty allowlist with zero Pi matches (&[]{}).
+func piAllowedToolsPtr(allowed []string) *[]string {
+	list, ok := piAllowedTools(allowed)
+	if !ok {
+		return nil
+	}
+	return &list
+}
+
+// piAllowedTools maps roster tool names to Pi's builtin tool names; ok reports at least one non-empty entry.
+func piAllowedTools(allowed []string) ([]string, bool) {
+	out := []string{}
+	hasEntry := false
 	add := func(names ...string) {
 		for _, n := range names {
 			if !slices.Contains(out, n) {
@@ -274,7 +284,12 @@ func piAllowedTools(allowed []string) []string {
 		}
 	}
 	for _, raw := range allowed {
-		switch strings.ToLower(strings.TrimSpace(raw)) {
+		tok := strings.ToLower(strings.TrimSpace(raw))
+		if tok == "" {
+			continue
+		}
+		hasEntry = true
+		switch tok {
 		case "read":
 			add("read")
 		case "bash":
@@ -293,7 +308,10 @@ func piAllowedTools(allowed []string) []string {
 			add("codemode")
 		}
 	}
-	return out
+	if !hasEntry {
+		return nil, false
+	}
+	return out, true
 }
 
 // writeHandbackExt writes the per-run extension: handback schema, hook listeners, and Signal+Stop pacing when active.
