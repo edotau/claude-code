@@ -43,6 +43,7 @@ type DispatchRun struct {
 	Workdir      string
 	Prompt       string
 	AgentType    string
+	agentsDir    string
 	Role         subagents.BriefRole
 	parent       ids.DispatchID
 	sessionID    string
@@ -87,7 +88,7 @@ func RunDispatch(ctx context.Context, reg *drivers.Registry, run DispatchRun) (d
 		OutputSchema: run.OutputSchema,
 		Budget:       meter.BudgetSpec{Deadline: run.timeout},
 	}
-	return dispatchexec.New(DispatchDir(), reg, nil).WithPrepare(gateway.PrepareDispatchHop).WithRetry(run.retry).Run(ctx, spec, hops)
+	return runConfiguredDispatch(ctx, reg, run, hops, spec)
 }
 
 // hostSessionEnv is the variable Claude Code gives its tool processes: the session a dispatch is started from.

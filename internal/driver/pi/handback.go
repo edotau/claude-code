@@ -117,13 +117,18 @@ const poolHandbackFile = "handback.js"
 // poolSetupCmd is the worker extension command that sets the current turn's system text and trace headers.
 const poolSetupCmd = "turn-setup"
 
-// poolHandbackExt is loaded by every warm worker; a new session drops the turn's tools and system text, so none leaks.
+// poolHandbackExt is loaded by every warm worker; a new session restores base tools and drops turn state so none leaks.
 const poolHandbackExt = `export default function (pi) {
   let turn = {};
+  let baseTools = null;
+  const ensureBase = () => {
+    if (!baseTools) baseTools = pi.getActiveTools().filter((t) => t !== "handback" && t !== "codemode");
+  };
   const drop = () => {
+    ensureBase();
     for (const name of Object.keys(turn.env || {})) delete process.env[name];
     delete process.env.CODEMODE;
-    pi.setActiveTools(pi.getActiveTools().filter((t) => t !== "handback" && t !== "codemode"));
+    pi.setActiveTools([...baseTools]);
   };
   const registerHandback = (def) => {
     pi.registerTool({ ...def, async execute(_id, params) {
@@ -134,14 +139,20 @@ const poolHandbackExt = `export default function (pi) {
   pi.on("session_start", () => { drop(); turn = {}; });
   pi.on("before_agent_start", (event) => (turn.system ? { systemPrompt: event.systemPrompt + "\n\n" + turn.system } : undefined));
   pi.on("before_provider_headers", (event) => { Object.assign(event.headers, turn.headers || {}); });
-  pi.registerCommand("` + poolSetupCmd + `", { description: "Set this turn's system text, trace headers, codemode, and optional handback schema", handler: async (args) => {
+  pi.registerCommand("` + poolSetupCmd + `", { description: "Set this turn's system text, trace headers, codemode, tools, and optional handback schema", handler: async (args) => {
+    ensureBase();
     const cfg = JSON.parse(args);
     turn = { system: cfg.system, headers: cfg.headers, env: cfg.env || {} };
     Object.assign(process.env, turn.env);
+    let active = [...baseTools];
+    if (cfg.disallow_write) {
+      active = active.filter((t) => t !== "write" && t !== "edit");
+    }
     if (cfg.codemode === "on") {
       process.env.CODEMODE = "on";
-      pi.setActiveTools([...new Set([...pi.getActiveTools(), "codemode"])]);
+      if (!active.includes("codemode")) active.push("codemode");
     }
+    pi.setActiveTools(active);
     if (cfg.handback) registerHandback(cfg.handback);
   } });
   pi.registerCommand("` + poolHandbackCmd + `", { description: "Register handback for this turn", handler: async (args) => {
@@ -150,15 +161,20 @@ const poolHandbackExt = `export default function (pi) {
 }
 `
 
-// poolSetupPrompt builds one /turn-setup RPC prompt carrying system text, trace headers, codemode, and handback.
+// poolSetupPrompt builds one /turn-setup RPC prompt carrying system text, trace headers, codemode, tools, and handback.
 func poolSetupPrompt(req PoolRequest) (string, error) {
 	setup := struct {
-		System   string            `json:"system,omitempty"`
-		Headers  map[string]string `json:"headers,omitempty"`
-		Env      map[string]string `json:"env,omitempty"` // set in the worker for this turn, so a child dispatch names its parent
-		CodeMode string            `json:"codemode,omitempty"`
-		Handback json.RawMessage   `json:"handback,omitempty"`
-	}{System: req.System, CodeMode: req.CodeMode}
+		System        string            `json:"system,omitempty"`
+		Headers       map[string]string `json:"headers,omitempty"`
+		Env           map[string]string `json:"env,omitempty"` // set in the worker for this turn, so a child dispatch names its parent
+		CodeMode      string            `json:"codemode,omitempty"`
+		DisallowWrite bool              `json:"disallow_write,omitempty"`
+		Handback      json.RawMessage   `json:"handback,omitempty"`
+	}{
+		System:        req.System,
+		CodeMode:      req.CodeMode,
+		DisallowWrite: req.ReadOnly || disallowsWriteTools(req.DisallowedTools),
+	}
 	if req.Dispatch != "" || req.AgentType != "" || req.TargetProfile != "" {
 		setup.Headers = map[string]string{}
 		if req.Dispatch != "" {

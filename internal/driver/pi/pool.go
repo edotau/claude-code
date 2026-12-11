@@ -52,6 +52,11 @@ type PoolRequest struct {
 	Depth int `json:"depth,omitempty"`
 	// TargetProfile names a rotated workspace profile (e.g. qa/prod/dev) when dialing a shared gateway endpoint.
 	TargetProfile string `json:"target_profile,omitempty"`
+	// ReadOnly, AllowedTools, DisallowedTools, and MaxTurns enforce per-turn roster tool caps on warm workers.
+	ReadOnly        bool     `json:"read_only,omitempty"`
+	AllowedTools    []string `json:"allowed_tools,omitempty"`
+	DisallowedTools []string `json:"disallowed_tools,omitempty"`
+	MaxTurns        int      `json:"max_turns,omitempty"`
 }
 
 func (r PoolRequest) logValue() logx.Dispatch {
@@ -548,9 +553,10 @@ func (w *worker) openSession(ctx context.Context, id int64, dir, session string)
 	return w.control(ctx, map[string]any{"id": fmt.Sprintf("ss-%d", id), "type": "switch_session", "sessionPath": path})
 }
 
-// prepareTurn sends one combined /turn-setup command for system text, trace headers, codemode, and handback schema.
+// prepareTurn sends one combined /turn-setup command for system text, trace headers, codemode, tools, and handback.
 func (w *worker) prepareTurn(ctx context.Context, id int64, req PoolRequest) error {
-	if len(req.Schema) == 0 && req.System == "" && req.Dispatch == "" && req.CodeMode == "" && req.AgentType == "" {
+	if len(req.Schema) == 0 && req.System == "" && req.Dispatch == "" && req.CodeMode == "" && req.AgentType == "" &&
+		!req.ReadOnly && len(req.DisallowedTools) == 0 && len(req.AllowedTools) == 0 {
 		return nil
 	}
 	msg, err := poolSetupPrompt(req)

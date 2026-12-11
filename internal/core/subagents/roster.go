@@ -2,6 +2,7 @@ package subagents
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/edotau/claude-code/internal/core/route"
@@ -22,6 +23,7 @@ type RosterEntry struct {
 	MaxParallel     int      `yaml:"maxParallel" json:"max_parallel,omitempty"`
 	ReadOnly        bool     `yaml:"readOnly" json:"read_only,omitempty"`
 	OmitClaudeMd    bool     `yaml:"omitClaudeMd" json:"omit_claude_md,omitempty"`
+	SystemPrompt    string   `yaml:"-" json:"system_prompt,omitempty"`
 	Path            string   `yaml:"-" json:"path,omitempty"`
 }
 
@@ -102,4 +104,96 @@ func (r RosterEntry) ApplyDefaults(b *Brief) {
 	if r.EffectiveReadOnly() && len(b.Owns) == 0 {
 		b.ReadOnly = true
 	}
+}
+
+// IsRelayWrapper reports true for thin Claude CLI forwarding wrappers (omitClaudeMd: true).
+func (r RosterEntry) IsRelayWrapper() bool { return r.OmitClaudeMd }
+
+// GetDescription returns the trimmed roster description.
+func (r RosterEntry) GetDescription() string { return strings.TrimSpace(r.Description) }
+
+// GetCapabilities returns a copy of the declared tool/MCP capabilities from frontmatter uses.
+func (r RosterEntry) GetCapabilities() []string { return slices.Clone(r.Uses) }
+
+// GetSystemPrompt returns the Markdown body for real worker entries, or empty for thin relay wrappers.
+func (r RosterEntry) GetSystemPrompt() string {
+	if r.OmitClaudeMd {
+		return ""
+	}
+	return strings.TrimSpace(r.SystemPrompt)
+}
+
+// LeafSystemPrompt returns the worker prompt with any Relay Dispatch H2 section stripped so leaves never self-relay.
+func (r RosterEntry) LeafSystemPrompt() string {
+	if r.OmitClaudeMd {
+		return ""
+	}
+	return r.withoutRelaySection()
+}
+
+func (r RosterEntry) withoutRelaySection() string {
+	text := strings.TrimSpace(r.SystemPrompt)
+	const header = "\n## Relay Dispatch"
+	idx := strings.Index(text, header)
+	if idx < 0 {
+		if strings.HasPrefix(text, "## Relay Dispatch") {
+			idx = 0
+		} else {
+			return text
+		}
+	}
+	rest := text[idx+len(header):]
+	if next := strings.Index(rest, "\n## "); next >= 0 {
+		return strings.TrimSpace(text[:idx] + "\n" + rest[next+1:])
+	}
+	return strings.TrimSpace(text[:idx])
+}
+
+// WorkerSystemPrompt returns the leaf system prompt for direct execution; thin relay entries inherit claude.md only
+// when wantContract is true (a BriefRole or structured Handback contract is requested).
+func (r RosterEntry) WorkerSystemPrompt(roster Roster, wantContract bool) string {
+	if !r.OmitClaudeMd {
+		return r.LeafSystemPrompt()
+	}
+	if !wantContract {
+		return ""
+	}
+	if claude, ok := roster.Lookup("claude"); ok {
+		return claude.LeafSystemPrompt()
+	}
+	return ""
+}
+
+// SystemPromptFor returns the prompt for mode: RunModeInSession preserves the full authored agents/<name>.md body,
+// while RunModeDispatch and RunModeDirectLeaf return the terminal leaf prompt (suppressing omitClaudeMd relay prose).
+func (r RosterEntry) SystemPromptFor(mode AgentRunMode, roster Roster, wantContract bool) string {
+	if mode == RunModeInSession {
+		return strings.TrimSpace(r.SystemPrompt)
+	}
+	return r.WorkerSystemPrompt(roster, wantContract)
+}
+
+// ApplyToLaunchSpec fills unset agent metadata, tool filters, turn limits, and mode-aware system prompt onto spec.
+func (r RosterEntry) ApplyToLaunchSpec(spec *LaunchSpec, mode AgentRunMode, roster Roster, wantContract bool) {
+	if spec == nil {
+		return
+	}
+	if spec.AgentType == "" && strings.TrimSpace(r.Name) != "" {
+		spec.AgentType = strings.TrimSpace(r.Name)
+	}
+	if spec.SystemPrompt == "" {
+		spec.SystemPrompt = r.SystemPromptFor(mode, roster, wantContract)
+	}
+	if !r.OmitClaudeMd {
+		if len(spec.AllowedTools) == 0 && len(r.Tools) > 0 {
+			spec.AllowedTools = slices.Clone(r.Tools)
+		}
+		if len(spec.DisallowedTools) == 0 && len(r.DisallowedTools) > 0 {
+			spec.DisallowedTools = slices.Clone(r.DisallowedTools)
+		}
+		if spec.MaxTurns == 0 && r.MaxTurns > 0 {
+			spec.MaxTurns = r.MaxTurns
+		}
+	}
+	spec.ReadOnly = spec.ReadOnly || r.EffectiveReadOnly()
 }

@@ -654,7 +654,7 @@ func fanOutLauncher(reg *drivers.Registry, df dispatchFlags, fallbackDir string)
 			return subagents.Completion{}, fmt.Errorf("no route: %s", cmp.Or(plan.Reason, errString(err)))
 		}
 		res, runErr := RunDispatch(ctx, reg, DispatchRun{
-			Plan: plan, Workdir: dir, Prompt: prompt, AgentType: b.AgentType, Role: b.Role,
+			Plan: plan, Workdir: dir, Prompt: prompt, AgentType: b.AgentType, agentsDir: df.agentsDir, Role: b.Role,
 			parent: parent, dispatchID: b.ID, taskKey: tKey,
 			timeout: cmp.Or(b.Budget.Deadline, df.timeout), tools: df.tools,
 			OutputSchema: schema, retry: leaf || plan.Request.Overlay.Fallback != route.FallbackNone, slotHeld: true,

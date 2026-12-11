@@ -184,6 +184,36 @@ func instructionArgs(files []string) []string {
 	return argv
 }
 
+// inlineSystemMax is the largest SystemPrompt passed inline on argv; larger prompts ride a private temp file.
+const inlineSystemMax = 4096
+
+// writeSystemPromptFile writes long system prompts to dir/system.md so cold runs avoid large argv strings.
+func writeSystemPromptFile(dir string, spec *subagents.LaunchSpec) error {
+	if len(spec.SystemPrompt) <= inlineSystemMax {
+		return nil
+	}
+	path := filepath.Join(dir, "system.md")
+	if err := fsx.WriteAtomic(path, []byte(spec.SystemPrompt), 0o600); err != nil {
+		return fmt.Errorf("pi: write system.md: %w", err)
+	}
+	spec.SystemPrompt = path
+	return nil
+}
+
+func disallowsWrite(spec subagents.LaunchSpec) bool {
+	return spec.ReadOnly || disallowsWriteTools(spec.DisallowedTools)
+}
+
+func disallowsWriteTools(disallowed []string) bool {
+	for _, t := range disallowed {
+		switch strings.ToLower(strings.TrimSpace(t)) {
+		case "write", "edit", "multiedit", "notebookedit":
+			return true
+		}
+	}
+	return false
+}
+
 // buildArgv is the whole Pi command line; the prompt goes over RPC stdin, never argv.
 func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []string {
 	argv := append([]string{"--mode", "rpc"}, isolation...)
@@ -206,14 +236,21 @@ func (d *Driver) buildArgv(spec subagents.LaunchSpec, handbackExt string) []stri
 		argv = append(argv, "-e", handbackExt)
 	}
 	code, bound := codeAbility(spec.Abilities)
+	readOnly := spec.Tools && disallowsWrite(spec)
 	switch {
 	case bound && d.opts.CodeModeExt != "":
 		argv = append(argv, "-e", d.opts.CodeModeExt)
 		if code == subagents.AbilityCodeOnly {
 			argv = append(argv, "--no-builtin-tools")
+		} else if readOnly {
+			argv = append(argv, "--tools", "read,bash,grep,find,ls")
 		}
+	case bound && readOnly:
+		argv = append(argv, "-e", "builtin:codemode", "--tools", "read,bash,grep,find,ls,codemode")
 	case bound:
 		argv = append(argv, "-e", "builtin:codemode", "--tools", "+codemode")
+	case readOnly:
+		argv = append(argv, "--tools", "read,bash,grep,find,ls")
 	case !spec.Tools && handbackExt != "": // --no-tools would also disable the handback extension tool
 		argv = append(argv, "--no-builtin-tools")
 	case !spec.Tools:

@@ -89,9 +89,10 @@ func cliArgv(spec subagents.LaunchSpec, model *modelRef) []string {
 	return append(argv, promptText(spec))
 }
 
-// cliEnv stamps OPENCODE_AUTO_APPROVE when tools run under --auto, or denies all tools when tools is false.
-func cliEnv(env []string, tools bool) ([]string, error) {
-	if tools {
+// cliEnv stamps OPENCODE_AUTO_APPROVE when tools run under --auto, and writes permission rules when restricted.
+func cliEnv(env []string, spec subagents.LaunchSpec) ([]string, error) {
+	restricted := !spec.Tools || spec.ReadOnly || len(spec.AllowedTools) > 0 || len(spec.DisallowedTools) > 0
+	if !restricted {
 		return append(withoutNames(env, autoApproveEnv), autoApproveEnv+"=1"), nil
 	}
 	cfg := map[string]any{}
@@ -103,17 +104,21 @@ func cliEnv(env []string, tools bool) ([]string, error) {
 		}
 	}
 	delete(cfg, "permission")
-	cfg["permissions"] = toolRules(false) // one deny-all rule replaces the route's own rules for a tools-off run
+	cfg["permissions"] = toolRules(spec)
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opencode: encode %s: %w", configEnv, err)
 	}
-	return append(withoutNames(env, configEnv, autoApproveEnv), configEnv+"="+string(b)), nil
+	out := append(withoutNames(env, configEnv, autoApproveEnv), configEnv+"="+string(b))
+	if spec.Tools {
+		out = append(out, autoApproveEnv+"=1")
+	}
+	return out, nil
 }
 
 func (d *Driver) startCLI(ctx context.Context, spec subagents.LaunchSpec, model *modelRef, env []string,
 	notes []string) (*cliRun, error) {
-	childEnv, err := cliEnv(env, spec.Tools)
+	childEnv, err := cliEnv(env, spec)
 	if err != nil {
 		return nil, err
 	}

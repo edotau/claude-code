@@ -145,14 +145,12 @@ func buildArgs(spec subagents.LaunchSpec) (args, env []string, err error) {
 		args = append(args, "--effort", effort)
 	}
 	if spec.SystemPrompt != "" {
-		args = append(args, "--system-prompt", spec.SystemPrompt)
+		args = append(args, "--append-system-prompt", spec.SystemPrompt)
 	}
 	if spec.SessionID != "" {
 		args = append(args, "--resume", spec.SessionID)
 	}
-	if !spec.Tools {
-		args = append(args, "--tools", "")
-	}
+	args = appendClaudeToolFlags(args, spec)
 	env = make([]string, 0, len(spec.Env)+2)
 	for _, kv := range spec.Env {
 		if strings.HasPrefix(kv, "CLAUDE_CODE_ENTRYPOINT=") {
@@ -161,7 +159,29 @@ func buildArgs(spec subagents.LaunchSpec) (args, env []string, err error) {
 		env = append(env, kv)
 	}
 	settingsEnv := map[string]string{}
-	for _, plan := range spec.Abilities {
+	args, env = applyClaudeAbilities(args, env, settingsEnv, spec.Abilities)
+	snapshot, err := leafSnapshot(settingsEnv)
+	if err != nil {
+		return nil, nil, err
+	}
+	return append(args, "--settings", snapshot), append(env, assets.SettingsEnv+"="+snapshot), nil
+}
+
+func appendClaudeToolFlags(args []string, spec subagents.LaunchSpec) []string {
+	if !spec.Tools {
+		return append(args, "--tools", "")
+	}
+	if len(spec.AllowedTools) > 0 {
+		args = append(args, "--allowed-tools", strings.Join(spec.AllowedTools, ","))
+	}
+	if len(spec.DisallowedTools) > 0 {
+		args = append(args, "--disallowed-tools", strings.Join(spec.DisallowedTools, ","))
+	}
+	return args
+}
+
+func applyClaudeAbilities(args, env []string, settingsEnv map[string]string, plans []subagents.AbilityPlan) ([]string, []string) {
+	for _, plan := range plans {
 		if plan.Agent != route.AgentClaude || !plan.Applied || plan.Switch == nil {
 			continue
 		}
@@ -177,11 +197,7 @@ func buildArgs(spec subagents.LaunchSpec) (args, env []string, err error) {
 			args = append(args, "--"+plan.Switch.Name, plan.Switch.Value)
 		}
 	}
-	snapshot, err := leafSnapshot(settingsEnv)
-	if err != nil {
-		return nil, nil, err
-	}
-	return append(args, "--settings", snapshot), append(env, assets.SettingsEnv+"="+snapshot), nil
+	return args, env
 }
 
 // leafSnapshot gives a dispatched leaf the same frozen settings as an interactive launch (vendorcfg.ClaudeSnapshot),

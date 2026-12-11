@@ -63,9 +63,8 @@ func (r *execution) launchSpec(ctx context.Context, st skilldoc.Stage, item *Sli
 	caps := r.applyPoolTier(st, &overlay, &spec)
 	if entry, ok := r.resolveRoster(st, overlay, spec); ok {
 		applyRosterOverlay(entry, &overlay, &st, &spec)
-		if spec.AgentType == "" {
-			spec.AgentType = strings.TrimSpace(entry.Name)
-		}
+		wantContract := st.Performer != "" || st.Output.Path != "" || len(st.Output.Fields) > 0
+		entry.ApplyToLaunchSpec(&spec, subagents.RunModeDispatch, r.loadedRoster(), wantContract)
 	}
 	spec.Route, err = r.resolveRoute(ctx, overlay)
 	if err != nil {
@@ -185,12 +184,19 @@ func (r *execution) logRoute(ctx context.Context, stageKey string, spec subagent
 	}).DebugContext(ctx, "resolved stage route", "stage", stageKey)
 }
 
-func (r *execution) resolveRoster(st skilldoc.Stage, overlay route.Overlay, base subagents.LaunchSpec) (subagents.RosterEntry, bool) {
-	roster := r.engine.Roster
-	if len(roster) == 0 && strings.TrimSpace(r.engine.AgentsDir) != "" {
-		entries, _ := skilldoc.LoadRoster(strings.TrimSpace(r.engine.AgentsDir))
-		roster = subagents.Roster(entries)
+func (r *execution) loadedRoster() subagents.Roster {
+	if len(r.engine.Roster) > 0 {
+		return r.engine.Roster
 	}
+	if strings.TrimSpace(r.engine.AgentsDir) == "" {
+		return nil
+	}
+	entries, _ := skilldoc.LoadRoster(strings.TrimSpace(r.engine.AgentsDir))
+	return subagents.Roster(entries)
+}
+
+func (r *execution) resolveRoster(st skilldoc.Stage, overlay route.Overlay, base subagents.LaunchSpec) (subagents.RosterEntry, bool) {
+	roster := r.loadedRoster()
 	keys := []string{st.AgentType, string(st.Performer), base.AgentType, string(overlay.Agent), string(st.Route.Agent)}
 	for _, key := range keys {
 		if entry, ok := roster.Lookup(key); ok {

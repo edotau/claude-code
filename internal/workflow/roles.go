@@ -32,19 +32,24 @@ type RouteResolver func(context.Context, route.Overlay) (route.Resolved, error)
 
 // RoleConfig unifies a roster agent definition (agents/*.md), pool tier, provider overlay, and runner options.
 type RoleConfig struct {
-	AgentType        string           `json:"agent_type"`
-	Role             route.PoolRole   `json:"role,omitempty"`
-	Route            route.Overlay    `json:"route,omitzero"`
-	AvailableRunners []route.Runner   `json:"available_runners,omitempty"`
-	Capabilities     RoleCapabilities `json:"capabilities,omitzero"`
-	Uses             []string         `json:"uses,omitempty"`
-	ReadOnly         bool             `json:"read_only,omitempty"`
-	OmitClaudeMd     bool             `json:"omit_claude_md,omitempty"`
-	MaxTurns         int              `json:"max_turns,omitempty"`
-	WarmWorkers      int              `json:"warm_workers,omitempty"`
-	MaxWorkers       int              `json:"max_workers,omitempty"`
-	IdleTTL          time.Duration    `json:"idle_ttl,omitempty"`
-	SpreadProfiles   bool             `json:"spread_profiles,omitempty"`
+	AgentType        string                `json:"agent_type"`
+	Description      string                `json:"description,omitempty"`
+	SystemPrompt     string                `json:"system_prompt,omitempty"`
+	Role             route.PoolRole        `json:"role,omitempty"`
+	Route            route.Overlay         `json:"route,omitzero"`
+	AvailableRunners []route.Runner        `json:"available_runners,omitempty"`
+	Capabilities     RoleCapabilities      `json:"capabilities,omitzero"`
+	Uses             []string              `json:"uses,omitempty"`
+	AllowedTools     []string              `json:"allowed_tools,omitempty"`
+	DisallowedTools  []string              `json:"disallowed_tools,omitempty"`
+	ReadOnly         bool                  `json:"read_only,omitempty"`
+	OmitClaudeMd     bool                  `json:"omit_claude_md,omitempty"`
+	MaxTurns         int                   `json:"max_turns,omitempty"`
+	WarmWorkers      int                   `json:"warm_workers,omitempty"`
+	MaxWorkers       int                   `json:"max_workers,omitempty"`
+	IdleTTL          time.Duration         `json:"idle_ttl,omitempty"`
+	SpreadProfiles   bool                  `json:"spread_profiles,omitempty"`
+	Roster           subagents.RosterEntry `json:"-"`
 }
 
 // SupportedRunners lists the concrete runners registered for agentType / agent across drivers and the Pi runner.
@@ -183,14 +188,26 @@ func RoleConfigFromRoster(entry subagents.RosterEntry) RoleConfig {
 		ov.Pool = route.Pool(entry.Pool)
 	}
 	readOnly := entry.EffectiveReadOnly() || strings.EqualFold(name, AgentTypePlan)
+	var allowed, disallowed []string
+	var maxTurns int
+	if !entry.OmitClaudeMd {
+		allowed = slices.Clone(entry.Tools)
+		disallowed = slices.Clone(entry.DisallowedTools)
+		maxTurns = entry.MaxTurns
+	}
 	return RoleConfig{
 		AgentType:        name,
+		Description:      entry.GetDescription(),
+		SystemPrompt:     entry.LeafSystemPrompt(),
 		Route:            ov,
 		AvailableRunners: SupportedRunners(name, ov.Agent),
 		Uses:             slices.Clone(entry.Uses),
+		AllowedTools:     allowed,
+		DisallowedTools:  disallowed,
 		ReadOnly:         readOnly,
 		OmitClaudeMd:     entry.OmitClaudeMd,
-		MaxTurns:         entry.MaxTurns,
+		MaxTurns:         maxTurns,
+		Roster:           entry,
 	}
 }
 
@@ -248,11 +265,22 @@ func lookupRosterEntry(roster subagents.Roster, keys ...string) (subagents.Roste
 func mergeRosterIntoConfig(cfg RoleConfig, entry subagents.RosterEntry) RoleConfig {
 	rc := RoleConfigFromRoster(entry)
 	cfg.AgentType = cmp.Or(cfg.AgentType, rc.AgentType)
+	cfg.Description = cmp.Or(cfg.Description, rc.Description)
+	cfg.SystemPrompt = cmp.Or(cfg.SystemPrompt, rc.SystemPrompt)
 	cfg.OmitClaudeMd = rc.OmitClaudeMd
 	cfg.MaxTurns = cmp.Or(cfg.MaxTurns, rc.MaxTurns)
 	cfg.ReadOnly = cfg.ReadOnly || rc.ReadOnly
+	if cfg.Roster.Name == "" {
+		cfg.Roster = entry
+	}
 	if len(cfg.Uses) == 0 && len(rc.Uses) > 0 {
 		cfg.Uses = rc.Uses
+	}
+	if len(cfg.AllowedTools) == 0 && len(rc.AllowedTools) > 0 {
+		cfg.AllowedTools = rc.AllowedTools
+	}
+	if len(cfg.DisallowedTools) == 0 && len(rc.DisallowedTools) > 0 {
+		cfg.DisallowedTools = rc.DisallowedTools
 	}
 	if cfg.Route.Agent == "" {
 		cfg.Route.Agent = rc.Route.Agent
@@ -392,8 +420,17 @@ func (rt RoleRuntime) PrepareSpec(ctx context.Context, call RoleCall) (subagents
 	spec := rt.Base
 	spec.Workdir = cmp.Or(call.Workdir, spec.Workdir)
 	spec.Prompt = call.Prompt
-	spec.SystemPrompt = cmp.Or(call.SystemPrompt, spec.SystemPrompt)
+	spec.SystemPrompt = cmp.Or(call.SystemPrompt, spec.SystemPrompt, cfg.SystemPrompt)
 	spec.OutputSchema = slices.Clone(call.OutputSchema)
+	cfg.Roster.ApplyToLaunchSpec(&spec, subagents.RunModeDispatch, rt.EffectiveRoster(), cfg.Role != "" || len(call.OutputSchema) > 0)
+	if len(spec.AllowedTools) == 0 && len(cfg.AllowedTools) > 0 {
+		spec.AllowedTools = slices.Clone(cfg.AllowedTools)
+	}
+	if len(spec.DisallowedTools) == 0 && len(cfg.DisallowedTools) > 0 {
+		spec.DisallowedTools = slices.Clone(cfg.DisallowedTools)
+	}
+	spec.MaxTurns = cmp.Or(spec.MaxTurns, cfg.MaxTurns)
+	spec.ReadOnly = spec.ReadOnly || cfg.ReadOnly || call.ReadOnly
 	resolved, err := rt.resolveCallRoute(ctx, cfg.Route)
 	if err != nil {
 		return spec, err

@@ -100,13 +100,8 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 	if err := waitHealthy(ctx, spec.Route.Endpoint, d.opts.HealthWait); err != nil {
 		return d.failed(spec, status.ErrTransient, err.Error()), nil
 	}
-	dir, err := writeRunDir(d.opts.RunRoot, models, settingsJSON(spec, d.opts.CodeModeExt))
+	dir, ext, err := d.prepareRunDir(&spec, models)
 	if err != nil {
-		return nil, err
-	}
-	ext, err := writeHandbackExt(dir, spec.OutputSchema, d.hookBin(spec))
-	if err != nil {
-		_ = os.RemoveAll(dir)
 		return nil, err
 	}
 	if spec.SessionID == "" && d.opts.SessionDir != "" { // a run that can be continued needs an id of its own
@@ -131,6 +126,24 @@ func (d *Driver) Start(ctx context.Context, spec subagents.LaunchSpec) (subagent
 		return nil, err
 	}
 	return s, nil
+}
+
+// prepareRunDir writes the private per-run directory, optional system prompt file, and handback extension.
+func (d *Driver) prepareRunDir(spec *subagents.LaunchSpec, models []byte) (string, string, error) {
+	dir, err := writeRunDir(d.opts.RunRoot, models, settingsJSON(*spec, d.opts.CodeModeExt))
+	if err != nil {
+		return "", "", err
+	}
+	if err := writeSystemPromptFile(dir, spec); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", "", err
+	}
+	ext, err := writeHandbackExt(dir, spec.OutputSchema, d.hookBin(*spec))
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", "", err
+	}
+	return dir, ext, nil
 }
 
 // failed is a session that is already over, for a fault found before Pi started.

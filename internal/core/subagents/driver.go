@@ -11,24 +11,28 @@ import (
 
 // LaunchSpec is the fully resolved input to a driver; no ambient route lookup is needed.
 type LaunchSpec struct {
-	Trace        Trace            `json:"trace"`
-	Route        route.Resolved   `json:"route"`
-	Workdir      string           `json:"workdir"`
-	Prompt       string           `json:"prompt"`
-	SystemPrompt string           `json:"system_prompt,omitempty"`
-	Env          []string         `json:"-"` // launch-only; credential values must never reach records
-	Tools        bool             `json:"tools"`
-	Live         bool             `json:"live"`
-	Budget       meter.BudgetSpec `json:"budget,omitzero"`
-	Limits       []meter.Limit    `json:"limits,omitempty"` // report-only (R40): read after the run, never enforced
-	Abilities    []AbilityPlan    `json:"abilities,omitempty"`
-	AgentType    string           `json:"agent_type,omitempty"`
-	Role         BriefRole        `json:"role,omitempty"`
-	SessionID    string           `json:"session_id,omitempty"`
-	Owner        string           `json:"owner,omitempty"` // the host session that started the dispatch
-	OutputSchema []byte           `json:"output_schema,omitempty"`
-	Attach       []string         `json:"attach,omitempty"`
-	Try          int              `json:"try,omitempty"` // 1-based try of the dispatch this launch is; 0 outside a dispatch
+	Trace           Trace            `json:"trace"`
+	Route           route.Resolved   `json:"route"`
+	Workdir         string           `json:"workdir"`
+	Prompt          string           `json:"prompt"`
+	SystemPrompt    string           `json:"system_prompt,omitempty"`
+	Env             []string         `json:"-"` // launch-only; credential values must never reach records
+	Tools           bool             `json:"tools"`
+	AllowedTools    []string         `json:"allowed_tools,omitempty"`
+	DisallowedTools []string         `json:"disallowed_tools,omitempty"`
+	MaxTurns        int              `json:"max_turns,omitempty"`
+	ReadOnly        bool             `json:"read_only,omitempty"`
+	Live            bool             `json:"live"`
+	Budget          meter.BudgetSpec `json:"budget,omitzero"`
+	Limits          []meter.Limit    `json:"limits,omitempty"` // report-only (R40): read after the run, never enforced
+	Abilities       []AbilityPlan    `json:"abilities,omitempty"`
+	AgentType       string           `json:"agent_type,omitempty"`
+	Role            BriefRole        `json:"role,omitempty"`
+	SessionID       string           `json:"session_id,omitempty"`
+	Owner           string           `json:"owner,omitempty"` // the host session that started the dispatch
+	OutputSchema    []byte           `json:"output_schema,omitempty"`
+	Attach          []string         `json:"attach,omitempty"`
+	Try             int              `json:"try,omitempty"` // 1-based try of the dispatch this launch is; 0 outside a dispatch
 }
 
 // SessionHandle owns one session; callers drain Events while waiting, then close the handle.

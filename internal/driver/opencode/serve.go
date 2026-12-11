@@ -73,7 +73,7 @@ func (d *Driver) startServe(ctx context.Context, spec subagents.LaunchSpec, mode
 	}
 	agentType := cmp.Or(strings.TrimSpace(spec.AgentType), string(spec.Route.Agent), "opencode")
 	opts := sessionOpts{ID: spec.SessionID, Cold: spec.SessionID != "", Model: model,
-		Permissions: toolRules(spec.Tools), Title: agentType + " " + string(spec.Trace.Dispatch)}
+		Permissions: toolRules(spec), Title: agentType + " " + string(spec.Trace.Dispatch)}
 	rawOpts, err := json.Marshal(opts)
 	if err != nil {
 		return nil, err
@@ -467,13 +467,60 @@ func firstOf(values ...string) string {
 	return ""
 }
 
-// toolRules is the session's permission set: everything allowed (headless runs cannot answer asks) or denied.
-func toolRules(tools bool) []permissionRule {
-	effect := "deny"
-	if tools {
-		effect = "allow"
+// toolRules translates LaunchSpec tool filters into OpenCode v2 last-match-wins permission rules.
+func toolRules(spec subagents.LaunchSpec) []permissionRule {
+	if !spec.Tools {
+		return []permissionRule{{Action: "*", Resource: "*", Effect: "deny"}}
 	}
-	return []permissionRule{{Action: "*", Resource: "*", Effect: effect}}
+	if len(spec.AllowedTools) > 0 {
+		rules := []permissionRule{{Action: "*", Resource: "*", Effect: "deny"}}
+		for _, t := range spec.AllowedTools {
+			if act := opencodeAction(t); act != "" {
+				rules = appendUniqueRule(rules, permissionRule{Action: act, Resource: "*", Effect: "allow"})
+			}
+		}
+		if spec.ReadOnly {
+			rules = appendUniqueRule(rules, permissionRule{Action: "edit", Resource: "*", Effect: "deny"})
+		}
+		return rules
+	}
+	rules := []permissionRule{{Action: "*", Resource: "*", Effect: "allow"}}
+	if spec.ReadOnly {
+		rules = appendUniqueRule(rules, permissionRule{Action: "edit", Resource: "*", Effect: "deny"})
+	}
+	for _, t := range spec.DisallowedTools {
+		if act := opencodeAction(t); act != "" {
+			rules = appendUniqueRule(rules, permissionRule{Action: act, Resource: "*", Effect: "deny"})
+		}
+	}
+	return rules
+}
+
+func opencodeAction(tool string) string {
+	switch strings.ToLower(strings.TrimSpace(tool)) {
+	case "bash", "shell":
+		return "shell"
+	case "read":
+		return "read"
+	case "edit", "write", "multiedit", "notebookedit":
+		return "edit"
+	case "webfetch":
+		return "webfetch"
+	case "agent", "task", "subagent":
+		return "task"
+	default:
+		return ""
+	}
+}
+
+func appendUniqueRule(rules []permissionRule, next permissionRule) []permissionRule {
+	for i := range rules {
+		if rules[i].Action == next.Action && rules[i].Resource == next.Resource {
+			rules[i].Effect = next.Effect
+			return rules
+		}
+	}
+	return append(rules, next)
 }
 
 // promptText puts a system prompt ahead of the task; the session API has no separate system field.

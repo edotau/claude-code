@@ -13,9 +13,9 @@ import (
 	"github.com/edotau/claude-code/internal/platform/textx"
 )
 
-// ParseRoster decodes one agents/*.md file's YAML frontmatter into a typed subagents.RosterEntry.
+// ParseRoster decodes one agents/*.md file's YAML frontmatter and Markdown body into a typed subagents.RosterEntry.
 func ParseRoster(filePath string, raw []byte) (subagents.RosterEntry, error) {
-	front, _, present := textx.SplitFrontmatter(strings.TrimPrefix(string(raw), "\ufeff"))
+	front, body, present := textx.SplitFrontmatter(strings.TrimPrefix(string(raw), "\ufeff"))
 	if !present {
 		return subagents.RosterEntry{Path: filePath}, fmt.Errorf("roster %s: missing YAML frontmatter", filepath.Base(filePath))
 	}
@@ -23,8 +23,14 @@ func ParseRoster(filePath string, raw []byte) (subagents.RosterEntry, error) {
 	if err := yaml.Unmarshal([]byte(front), &entry); err != nil {
 		return subagents.RosterEntry{Path: filePath}, fmt.Errorf("roster %s: invalid YAML: %w", filepath.Base(filePath), err)
 	}
+	entry.SystemPrompt = strings.TrimSpace(body)
 	entry.Path = filePath
 	return entry, nil
+}
+
+// StripRelaySection removes any Relay Dispatch H2 section from a roster Markdown body for terminal leaf runs.
+func StripRelaySection(body string) string {
+	return (subagents.RosterEntry{SystemPrompt: body}).LeafSystemPrompt()
 }
 
 // LoadRoster reads every *.md file in agentsDir sorted by name and returns parsed entries plus per-file parse errors.
