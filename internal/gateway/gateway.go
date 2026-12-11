@@ -412,7 +412,7 @@ func thinkingMode(store *vault.Store) func(route.Resolved) route.ThinkingMode {
 
 func defaultModelRows() []models.ModelMeta {
 	return []models.ModelMeta{
-		{ID: "claude-fable-5-2", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, Reasoning: true},
+		{ID: "claude-fable-5-2", Family: "claude", Tier: route.TierFrontier, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
 		{ID: "claude-opus-5-5", Family: "claude", Tier: route.TierDeep, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
 		{ID: "claude-sonnet-5-5", Family: "claude", Tier: route.TierStandard, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptiveOnly},
 		{ID: "claude-haiku-5-5", Family: "claude", Tier: route.TierFast, Wire: route.WireAnthropic, Reasoning: true, Thinking: route.ThinkingAdaptive},

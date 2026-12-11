@@ -68,6 +68,10 @@ with no mode is relayed unchanged. Under `level` the gemini codec (`gemini.Codec
 `thinkingBudget` with a `thinkingLevel` (up to 2,048 `LOW`, up to 8,192 `MEDIUM`, above `HIGH`; a negative budget
 leaves the level to the model), recorded as a `degraded` loss; `gemini-4-argon` is such a model (measured 2026-12-07).
 
+The same pass fits two more Anthropic-wire fields (`anthropic.Codec.FitParams`): under an adaptive mode `temperature`,
+`top_p` and `top_k` are dropped, and under `adaptive_only` a forced `tool_choice` (`any` or `tool`) is sent as `auto`,
+recorded as a `degraded` loss. `claude-fable-5-2` is an `adaptive_only` row.
+
 ### Request limits a model enforces
 
 A row's `family` may be any vendor name a provider serves (`llama`, `grok`, `gemma`, ...); a row without `tier` holds

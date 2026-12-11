@@ -151,6 +151,6 @@ secret scrubbing on PostToolUse, it trims oversized Bash help invocations (`-h` 
 
 - Each module sees the tool input as rewritten by the modules before it; on a shared key the later module wins.
 - Context text from all modules shares one 8192-byte budget (`DefaultPromptBudgetBytes`); earlier modules keep their
-  bytes and later text is cut on a rune boundary.
+  bytes and later text is cut on a rune boundary and ends with `[hook context cut at the shared budget]`.
 - `updatedInput` is emitted only on PreToolUse, `updatedToolOutput` only on PostToolUse, and `hookSpecificOutput` only
   for SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure and SubagentStart.

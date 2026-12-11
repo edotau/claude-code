@@ -77,8 +77,9 @@ func (h *handler) Handle(ctx context.Context, in event.HookInput) (event.HookDec
 		return allow, nil
 	}
 	if ok && in.PermissionMode == "auto" {
-		// An input change voids auto mode's review of this call and its parallel siblings; give the form as context.
-		plan.Advice = strings.TrimSpace(fmt.Sprintf("%s; run: %s\n%s", note, rewritten, plan.Advice))
+		// An input change voids auto mode's review of this call and its parallel siblings, so the call runs as sent.
+		form := strings.TrimPrefix(note, "rewrite: wrapped ")
+		plan.Advice = strings.TrimSpace("rewrite: not applied, auto mode runs the call as sent; compact form: " + form + "\n" + plan.Advice)
 		ok = false
 		note = ""
 	}

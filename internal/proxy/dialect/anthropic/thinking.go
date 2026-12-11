@@ -39,8 +39,38 @@ func (*Codec) FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Re
 			shared.Note(&rep, wire, "thinking.budget_tokens", loss.Dropped, "model takes adaptive thinking, not a token budget")
 		}
 	case typ == "disabled" && mode == route.ThinkingAdaptiveOnly:
-		delete(doc, "thinking") // the model rejects disabled; leaving the field out is its thinking-off form
+		delete(doc, "thinking") // the model rejects disabled; without the field it thinks adaptively
+		shared.Note(&rep, wire, "thinking.type", loss.Degraded, "model cannot turn thinking off; adaptive thinking runs")
 	default:
+		return body, rep
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return body, loss.Report{}
+	}
+	return out, rep
+}
+
+// FitParams drops sampling fields for adaptive-thinking models and forced tool use for adaptive-only ones; both 400.
+func (*Codec) FitParams(body []byte, mode route.ThinkingMode) ([]byte, loss.Report) {
+	var rep loss.Report
+	var doc map[string]json.RawMessage
+	if !mode.Adaptive() || json.Unmarshal(body, &doc) != nil {
+		return body, rep
+	}
+	for _, key := range []string{"temperature", "top_p", "top_k"} {
+		if _, ok := doc[key]; ok {
+			delete(doc, key)
+			shared.Note(&rep, wire, key, loss.Dropped, "model rejects sampling parameters")
+		}
+	}
+	var pick choice
+	forced := json.Unmarshal(doc["tool_choice"], &pick) == nil && (pick.Type == "any" || pick.Type == "tool")
+	if forced && mode == route.ThinkingAdaptiveOnly {
+		doc["tool_choice"] = json.RawMessage(`{"type":"auto"}`)
+		shared.Note(&rep, wire, "tool_choice", loss.Degraded, "model rejects forced tool use; sent as auto")
+	}
+	if rep.Empty() {
 		return body, rep
 	}
 	out, err := json.Marshal(doc)

@@ -31,6 +31,11 @@ type ThinkingFitter interface {
 	FitThinking(body []byte, mode route.ThinkingMode) ([]byte, loss.Report)
 }
 
+// ParamFitter is a codec whose wire carries request fields (sampling, forced tool use) that some models reject.
+type ParamFitter interface {
+	FitParams(body []byte, mode route.ThinkingMode) ([]byte, loss.Report)
+}
+
 // TokenCapper is a codec whose wire names an output-token limit a model may refuse above its own maximum.
 type TokenCapper interface {
 	CapTokens(body []byte, limit int) ([]byte, loss.Report)
