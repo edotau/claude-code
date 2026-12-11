@@ -709,3 +709,78 @@ func TestCanonicalGeminiDottedAndPreview(t *testing.T) {
 		}
 	}
 }
+
+func aiGatewayWorkspaceInventory() reach.Inventory {
+	profiles := []struct {
+		id   route.ProfileID
+		host string
+		auth reach.AuthKind
+	}{
+		{"gw-dev", "https://dev.example", reach.AuthOAuth},
+		{"gw-sp-dev", "https://dev.example", reach.AuthM2M},
+		{"gw-qa", "https://qa.example", reach.AuthOAuth},
+		{"gw-sp-qa", "https://qa.example", reach.AuthM2M},
+		{"gw-prod", "https://prod.example", reach.AuthOAuth},
+		{"gw-sp-prod", "https://prod.example", reach.AuthM2M},
+	}
+	inv := reach.Inventory{
+		Schema: 1,
+		Logins: map[route.LoginID]reach.LoginState{},
+		Served: map[route.LoginID][]reach.ServedModel{},
+	}
+	for _, p := range profiles {
+		login := route.ProviderAIGateway.Login(p.id)
+		inv.Logins[login] = reach.LoginState{Login: login, Provider: route.ProviderAIGateway, Profile: p.id, HostURL: p.host, Auth: p.auth, Health: reach.HealthOK}
+		inv.Served[login] = []reach.ServedModel{{ID: "claude-sonnet-5-5", Served: "system.ai.claude-sonnet-5-5", Wire: route.WireAnthropic, Task: "llm/v1/chat", Ready: true}}
+		inv.Entries = append(inv.Entries, reach.ReachEntry{
+			Agent: route.AgentClaude, Provider: route.ProviderAIGateway, Profile: p.id,
+			Model: "claude-sonnet-5-5", Wire: route.WireAnthropic, Runner: route.RunnerCLI,
+			Exposure: reach.ExposureProxy, Verified: true,
+		})
+	}
+	return inv
+}
+
+func TestAIGatewayWorkspaceRotationAcrossDevQAProd(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	tbl, err := table.LoadJSON([]byte(`{"schema":1,"pool":"auto"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := aiGatewayWorkspaceInventory()
+	sm, err := slots.NewManager(t.TempDir(), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ov := route.Overlay{Agent: route.AgentClaude, Provider: route.ProviderAIGateway, Model: "claude-sonnet-5-5", Fallback: route.FallbackAgents}
+	plan, err := Plan(Input{Overlay: ov, Inventory: inv, Table: tbl, Slots: sm, Now: now})
+	if err != nil || len(plan.Hops) != 6 {
+		t.Fatalf("Plan() = (%d hops, %v), want 6 hops", len(plan.Hops), err)
+	}
+	for i := 0; i < 6; i += 2 {
+		lead, partner := plan.Hops[i].Route.Login, plan.Hops[i+1].Route.Login
+		if inv.Logins[lead].Auth != reach.AuthM2M || inv.Logins[partner].Auth != reach.AuthOAuth || inv.Logins[lead].HostURL != inv.Logins[partner].HostURL {
+			t.Fatalf("pair %d = (%s, %s), want m2m then same-host oauth", i/2, lead, partner)
+		}
+		if plan.Hops[i].Route.Served != "system.ai.claude-sonnet-5-5" {
+			t.Fatalf("hop %d Served = %q, want system.ai.claude-sonnet-5-5", i, plan.Hops[i].Route.Served)
+		}
+	}
+	seenHosts := map[string]bool{}
+	for step := range 3 {
+		cur, err := Plan(Input{Overlay: ov, Inventory: inv, Table: tbl, Slots: sm, Now: now})
+		if err != nil || len(cur.Hops) == 0 {
+			t.Fatalf("step %d Plan() = (%+v, %v)", step, cur.Hops, err)
+		}
+		lead := cur.Hops[0].Route.Login
+		if inv.Logins[lead].Auth != reach.AuthM2M || seenHosts[inv.Logins[lead].HostURL] {
+			t.Fatalf("step %d lead = %s (host %s), expected unseen m2m workspace", step, lead, inv.Logins[lead].HostURL)
+		}
+		seenHosts[inv.Logins[lead].HostURL] = true
+		slot, err := sm.Acquire(slots.Slot{Login: lead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = sm.Release(slot.ID)
+	}
+}

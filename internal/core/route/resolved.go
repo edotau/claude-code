@@ -172,10 +172,10 @@ func (r Resolved) DisplayModel() string {
 		return string(r.ModelNaming.FormatServed(r.Model))
 	}
 	m := string(r.Model)
-	if r.Provider != ProviderDatabricks || strings.HasPrefix(m, "databricks-") || strings.HasPrefix(m, "system.ai.") {
+	if !r.Provider.IsDatabricksWorkspace() || strings.HasPrefix(m, "databricks-") || strings.HasPrefix(m, "system.ai.") {
 		return m
 	}
-	if r.Surface == SurfaceGateway {
+	if r.Provider == ProviderAIGateway || r.Surface == SurfaceGateway {
 		return "system.ai." + m
 	}
 	return "databricks-" + m

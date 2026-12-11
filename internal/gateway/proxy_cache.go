@@ -56,15 +56,15 @@ type proxyPlanSnapshot struct {
 }
 
 type proxyPlanKey struct {
-	agent             route.AgentID
-	model             string
-	profile           string
-	targetProfile     string
-	firstClaimProfile string
-	session           string
-	multiProfile      bool
-	interactive       bool
-	noDispatch        bool
+	agent         route.AgentID
+	model         string
+	profile       string
+	targetProfile string
+	claimProfiles string
+	session       string
+	multiProfile  bool
+	interactive   bool
+	noDispatch    bool
 }
 
 // proxyPlanEntry keeps the provider its plan is confined to ("" for any) and the stamp of that provider's inputs.
@@ -250,20 +250,20 @@ func buildProxyPlanKey(
 	if interactive && rf.Profile == "" {
 		session = ""
 	}
-	firstClaim := ""
+	claimProfiles := ""
 	if multiProfile && len(in.Claims.Profiles) > 0 {
-		firstClaim = string(in.Claims.Profiles[0])
+		claimProfiles = joinProfileIDs(in.Claims.Profiles)
 	}
 	return proxyPlanKey{
-		agent:             agent,
-		model:             rf.Model,
-		profile:           rf.Profile,
-		targetProfile:     string(gwEnv),
-		firstClaimProfile: firstClaim,
-		session:           session,
-		multiProfile:      multiProfile,
-		interactive:       interactive,
-		noDispatch:        in.Dispatch == "",
+		agent:         agent,
+		model:         rf.Model,
+		profile:       rf.Profile,
+		targetProfile: string(gwEnv),
+		claimProfiles: claimProfiles,
+		session:       session,
+		multiProfile:  multiProfile,
+		interactive:   interactive,
+		noDispatch:    in.Dispatch == "",
 	}
 }
 

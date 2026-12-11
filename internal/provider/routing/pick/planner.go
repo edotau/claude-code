@@ -666,11 +666,11 @@ func tieEnd(pending []candidate) int {
 	return end
 }
 
-// hostPartner returns the tied candidate on the same Databricks host as the last ordered hop, so a workspace's
-// service-principal hop is followed by its other profile before the next workspace takes its turn.
+// hostPartner returns the tied candidate on the same Databricks/AI Gateway host as the last ordered hop, so a
+// workspace's service-principal hop is followed by its other profile before the next workspace takes its turn.
 func (p *planner) hostPartner(last reach.ReachEntry, tied []candidate) (int, bool) {
 	key := hostKey(p.in.Inventory.Logins[last.Provider.Login(last.Profile)].HostURL)
-	if last.Provider != route.ProviderDatabricks || key == "" {
+	if !last.Provider.IsDatabricksWorkspace() || key == "" {
 		return 0, false
 	}
 	for i, c := range tied {
@@ -719,27 +719,37 @@ func (p *planner) pickTied(tied []candidate, following bool) int {
 	return 0
 }
 
-// orderDatabricksLogins places primary workspace profiles (dev, qa, prod first) before secondary same-host profiles.
+func workspaceProvider(tied []candidate) route.ProviderID {
+	for _, c := range tied {
+		if c.entry.Provider.IsDatabricksWorkspace() {
+			return c.entry.Provider
+		}
+	}
+	return ""
+}
+
+// orderDatabricksLogins places primary m2m workspace heads (dev, qa, prod) before secondary same-host profiles.
 func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate) ([]route.LoginID, int) {
-	if len(tied) < 2 {
+	prov := workspaceProvider(tied)
+	if len(tied) < 2 || prov == "" {
 		return logins, 0
 	}
-	dbxProfiles, hosts, auth := p.databricksProfiles(tied)
+	dbxProfiles, hosts, auth := p.databricksProfiles(tied, prov)
 	if len(dbxProfiles) < 2 {
 		return logins, 0
 	}
 	primary := map[route.LoginID]bool{}
 	for _, prof := range primaryPerHost(dbxProfiles, hosts, auth) {
-		primary[route.ProviderDatabricks.Login(prof)] = true
+		primary[prov.Login(prof)] = true
 	}
 	var head, secondary, gateway, other []route.LoginID
 	for _, login := range logins {
 		switch {
-		case isGatewayListing(p.in.Inventory.Served[login]):
+		case login.Provider() == route.ProviderDatabricks && isGatewayListing(p.in.Inventory.Served[login]):
 			gateway = append(gateway, login)
 		case primary[login]:
 			head = append(head, login)
-		case strings.HasPrefix(string(login), string(route.ProviderDatabricks)+"·"):
+		case login.Provider() == prov:
 			secondary = append(secondary, login)
 		default:
 			other = append(other, login)
@@ -755,13 +765,15 @@ func (p *planner) orderDatabricksLogins(logins []route.LoginID, tied []candidate
 	return append(out, other...), len(head)
 }
 
-// databricksProfiles lists the tied Databricks profiles with each one's host URL and auth kind from the inventory.
-func (p *planner) databricksProfiles(tied []candidate) ([]route.ProfileID, map[route.ProfileID]string, map[route.ProfileID]reach.AuthKind) {
+// databricksProfiles lists the tied workspace profiles of prov with each one's host URL and auth kind.
+func (p *planner) databricksProfiles(
+	tied []candidate, prov route.ProviderID,
+) ([]route.ProfileID, map[route.ProfileID]string, map[route.ProfileID]reach.AuthKind) {
 	var profiles []route.ProfileID
 	hosts := map[route.ProfileID]string{}
 	auth := map[route.ProfileID]reach.AuthKind{}
 	for _, c := range tied {
-		if c.entry.Provider != route.ProviderDatabricks {
+		if c.entry.Provider != prov {
 			continue
 		}
 		profiles = append(profiles, c.entry.Profile)
@@ -883,15 +895,16 @@ func surfaceProfileSlot(agent route.AgentID, runner route.Runner) int {
 }
 
 func (p *planner) preferSurfaceLogin(logins []route.LoginID, tied []candidate) []route.LoginID {
-	if len(tied) < 2 {
+	prov := workspaceProvider(tied)
+	if len(tied) < 2 || prov == "" {
 		return logins
 	}
-	dbxProfiles, hosts, auth := p.databricksProfiles(tied)
+	dbxProfiles, hosts, auth := p.databricksProfiles(tied, prov)
 	pref := PreferredProfile(dbxProfiles, hosts, auth, tied[0].entry.Agent, tied[0].entry.Runner)
 	if pref == "" {
 		return logins
 	}
-	want := route.ProviderDatabricks.Login(pref)
+	want := prov.Login(pref)
 	idx := slices.Index(logins, want)
 	if idx <= 0 {
 		return logins

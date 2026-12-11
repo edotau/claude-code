@@ -13,6 +13,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/dispatch/launch"
 	"github.com/edotau/claude-code/internal/provider/inventory"
+	"github.com/edotau/claude-code/internal/provider/registry"
 	"github.com/edotau/claude-code/internal/provider/routing/pick"
 	"github.com/edotau/claude-code/internal/provider/routing/quota"
 	"github.com/edotau/claude-code/internal/provider/routing/table"
@@ -256,5 +257,34 @@ func TestAIGatewayIsolationAndVerifiedLookup(t *testing.T) {
 	plan, err := pick.Plan(in)
 	if err != nil || len(plan.Hops) != 1 || plan.Hops[0].Route.Provider != route.ProviderAIGateway || plan.Hops[0].Route.Profile != "gw-dev" {
 		t.Fatalf("ProviderAIGateway plan = (%+v, %v), want 1 hop on gw-dev", plan.Hops, err)
+	}
+}
+
+func TestLaunchProfileAllowedRespectsAuthAndAccount(t *testing.T) {
+	reg, err := registry.Load(nil, []byte(`{"schema":1,"providers":{"ai-gateway":{
+		"id":"ai-gateway","name":"AI Gateway","surface":"gateway","wire":"anthropic",
+		"endpoint":{"base_url":"https://{host}/ai-gateway","wire_paths":{"anthropic":"/anthropic"}},
+		"auth":{"kind":"oauth"},"billing":"api",
+		"profiles":{
+			"gw-dev":{"id":"gw-dev","provider":"ai-gateway","account":"user@example","auth":{"kind":"oauth"}},
+			"gw-sp-qa":{"id":"gw-sp-qa","provider":"ai-gateway","account":"sp-qa","auth":{"kind":"m2m"}},
+			"gw-off":{"id":"gw-off","provider":"ai-gateway","disabled":true,"auth":{"kind":"m2m"}}
+		}
+	}}}`))
+	if err != nil {
+		t.Fatalf("registry.Load: %v", err)
+	}
+	if launchProfileAllowed(reg, route.ProviderAIGateway, "gw-dev", launchFlags{auth: "m2m"}) {
+		t.Fatal("oauth profile admitted under --auth m2m")
+	}
+	if !launchProfileAllowed(reg, route.ProviderAIGateway, "gw-sp-qa", launchFlags{auth: "m2m"}) {
+		t.Fatal("m2m profile rejected under --auth m2m")
+	}
+	if launchProfileAllowed(reg, route.ProviderAIGateway, "gw-off", launchFlags{auth: "m2m"}) {
+		t.Fatal("disabled profile admitted")
+	}
+	if !launchProfileAllowed(reg, route.ProviderAIGateway, "gw-sp-qa", launchFlags{account: "sp-qa"}) ||
+		launchProfileAllowed(reg, route.ProviderAIGateway, "gw-dev", launchFlags{account: "sp-qa"}) {
+		t.Fatal("--account filter did not isolate matching profile")
 	}
 }

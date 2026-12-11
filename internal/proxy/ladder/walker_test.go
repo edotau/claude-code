@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/edotau/claude-code/internal/core/meter"
 	"github.com/edotau/claude-code/internal/core/route"
@@ -207,5 +208,99 @@ func checkReply(t *testing.T, tc walkCase, got walkOutcome) {
 	}
 	if usage := rows[0].Usage; usage.Requests < tc.requests || usage.InputTokens < tc.inputTokens {
 		t.Fatalf("ledger usage = %+v, want at least %d requests and %d input tokens", usage, tc.requests, tc.inputTokens)
+	}
+}
+
+type recordedFailure struct {
+	login route.LoginID
+	model route.ModelID
+	wait  time.Duration
+}
+
+type mockQuota struct {
+	failures   []recordedFailure
+	authLogins []route.LoginID
+}
+
+func (m *mockQuota) Available(route.LoginID, route.ModelID, time.Time) (bool, time.Time) {
+	return true, time.Time{}
+}
+func (m *mockQuota) Record429(route.LoginID, route.ModelID, http.Header, time.Time) error { return nil }
+func (m *mockQuota) RecordQuotaExhausted(route.LoginID, route.ModelID, time.Time, time.Time) error {
+	return nil
+}
+func (m *mockQuota) RecordHeaders(route.LoginID, route.ModelID, http.Header, time.Time) error {
+	return nil
+}
+func (m *mockQuota) RecordSuccess(route.LoginID, route.ModelID, time.Time) error { return nil }
+func (m *mockQuota) RecordFailure(l route.LoginID, mod route.ModelID, w time.Duration, _ time.Time) error {
+	m.failures = append(m.failures, recordedFailure{login: l, model: mod, wait: w})
+	return nil
+}
+func (m *mockQuota) RecordAuthFailure(l route.LoginID, _ time.Time) error {
+	m.authLogins = append(m.authLogins, l)
+	return nil
+}
+
+func runAuthHopWalk(t *testing.T, firstCode int) (firstHits, remints int, q *mockQuota, res Result) {
+	t.Helper()
+	var hits [2]atomic.Int32
+	var remintCount atomic.Int32
+	caller, err := upstream.NewCaller(upstream.Options{
+		HTTP: &http.Client{}, Creds: fixedCredential{}, Profiles: anyProfile{},
+		Forget: func(context.Context, route.LoginID) error { remintCount.Add(1); return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hops []route.Hop
+	for i, h := range []http.HandlerFunc{fails(firstCode), fullStream} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits[i].Add(1)
+			h(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		prof := []route.ProfileID{"gw-sp-dev", "gw-sp-qa"}[i]
+		ep := &route.EndpointSpec{BaseURL: srv.URL, WirePaths: map[route.Wire]string{route.WireAnthropic: "/anthropic"}}
+		hops = append(hops, route.Hop{N: i + 1, Route: route.Resolved{
+			Agent: route.AgentClaude, Provider: route.ProviderAIGateway, Profile: prof,
+			Login: route.ProviderAIGateway.Login(prof), Model: "claude-fable-5-2-pre-efs-zdr",
+			Wire: route.WireAnthropic, Runner: route.RunnerHTTP, Surface: route.SurfaceGateway, EndpointSpec: ep,
+		}})
+	}
+	q = &mockQuota{}
+	walker, err := NewWalker(Config{Codecs: dialect.DefaultRegistry(), Sender: caller, Quota: q})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res = walker.Serve(context.Background(), Call{
+		ID: "call-auth", Wire: route.WireAnthropic, Stream: true, Agent: route.AgentClaude,
+		Body: []byte(`{"model":"system.ai.claude-fable-5-2-pre-efs-zdr","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}`),
+		Plan: route.RoutePlan{Schema: 1, Hops: hops},
+	}, httptest.NewRecorder())
+	return int(hits[0].Load()), int(remintCount.Load()), q, res
+}
+
+func TestWalkerAIGateway403ModelScopedVs401LoginHold(t *testing.T) {
+	hits403, remints403, q403, res403 := runAuthHopWalk(t, http.StatusForbidden)
+	if res403.Status != http.StatusOK || res403.Served == nil || res403.Served.Profile != "gw-sp-qa" {
+		t.Fatalf("403 failover status=%d served=%+v, want 200 on gw-sp-qa", res403.Status, res403.Served)
+	}
+	if hits403 != 1 || remints403 != 0 {
+		t.Fatalf("403 hits=%d remints=%d, want 1 hit and 0 remints", hits403, remints403)
+	}
+	wantLogin := route.ProviderAIGateway.Login("gw-sp-dev")
+	if len(q403.authLogins) != 0 || len(q403.failures) != 1 ||
+		q403.failures[0].login != wantLogin || q403.failures[0].model != "claude-fable-5-2-pre-efs-zdr" ||
+		q403.failures[0].wait < 5*time.Minute {
+		t.Fatalf("403 holds: authLogins=%v failures=%+v, want 5m model-scoped hold only", q403.authLogins, q403.failures)
+	}
+
+	hits401, remints401, q401, res401 := runAuthHopWalk(t, http.StatusUnauthorized)
+	if res401.Status != http.StatusOK || hits401 != 2 || remints401 != 1 {
+		t.Fatalf("401 status=%d hits=%d remints=%d, want 200 after 1 remint replay", res401.Status, hits401, remints401)
+	}
+	if !slices.Equal(q401.authLogins, []route.LoginID{wantLogin}) || len(q401.failures) != 0 {
+		t.Fatalf("401 holds: authLogins=%v failures=%+v, want login-wide auth hold", q401.authLogins, q401.failures)
 	}
 }

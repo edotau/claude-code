@@ -188,7 +188,7 @@ func servedMatches(provider route.ProviderID, servedID, model route.ModelID) boo
 	if servedID == model {
 		return true
 	}
-	if provider != route.ProviderDatabricks {
+	if !provider.IsDatabricksWorkspace() {
 		return false
 	}
 	plain := strings.TrimPrefix(strings.TrimPrefix(string(servedID), "databricks-"), "system.ai.")

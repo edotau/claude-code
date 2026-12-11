@@ -458,6 +458,9 @@ func runLaunch(ctx context.Context, name string, agent route.AgentID, lf launchF
 	if !target.Route.ViaProxy {
 		warmProxyBackground()
 	}
+	if target.Route.Provider.IsDatabricksWorkspace() && lf.profile == "" && lf.resumed.Login == "" {
+		HoldLoginSlot(target.Route.Login)() // advance workspace LRU rotation across consecutive launches
+	}
 	access, err := launchAccessFor(ctx, target.Route, lf.vaultPath, "", 0, cellProfiles(target.Cells))
 	if err != nil {
 		return verb.FailRuntime(streams, name, err)

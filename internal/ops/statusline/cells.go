@@ -93,8 +93,13 @@ func collectFacts(in Input) lineFacts {
 	var routed bool
 	f.profile, routed = sessionProfile()
 	prefix := ""
-	if routed && profileProvider(f.profile) == route.ProviderDatabricks {
-		prefix = databricksPrefix(f.profile)
+	if routed {
+		switch {
+		case strings.HasPrefix(f.profile, "gw-") || profileProvider(f.profile) == route.ProviderAIGateway:
+			prefix = "system.ai."
+		case profileProvider(f.profile) == route.ProviderDatabricks:
+			prefix = databricksPrefix(f.profile)
+		}
 	}
 	f.model = modelSegment(in, prefix)
 	cw := in.ContextWindow

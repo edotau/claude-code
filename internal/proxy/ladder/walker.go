@@ -274,7 +274,7 @@ func (w *Walker) after(
 	if out.wrote || ctx.Err() != nil {
 		return stepStop
 	}
-	if ce.Kind == upstream.ErrAuth && !reminted[t.Login] && w.cfg.Sender.Remint(ctx, t.Login) {
+	if ce.Kind == upstream.ErrAuth && ce.StatusCode != http.StatusForbidden && !reminted[t.Login] && w.cfg.Sender.Remint(ctx, t.Login) {
 		reminted[t.Login] = true
 		return stepReplay
 	}
@@ -531,7 +531,9 @@ func (w *Walker) noteQuota(t route.Resolved, ce *upstream.CallError, now time.Ti
 		}
 		w.report(w.cfg.Quota.RecordFailure(t.Login, model, ce.RetryAfter, now))
 	case upstream.ErrAuth:
-		if ce.StatusCode == http.StatusUnauthorized || ce.StatusCode == http.StatusForbidden {
+		if ce.StatusCode == http.StatusForbidden && t.Provider.IsDatabricksWorkspace() && t.Model != "" {
+			w.report(w.cfg.Quota.RecordFailure(t.Login, t.Model, max(ce.RetryAfter, 5*time.Minute), now))
+		} else if ce.StatusCode == http.StatusUnauthorized || ce.StatusCode == http.StatusForbidden {
 			w.report(w.cfg.Quota.RecordAuthFailure(t.Login, now))
 		}
 	}

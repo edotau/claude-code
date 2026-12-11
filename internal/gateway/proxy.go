@@ -530,34 +530,53 @@ func planProxyRoute(
 	if !provID.IsDatabricksWorkspace() {
 		return PlanOrWiden(ctx, agent, rf)
 	}
-	if rf.Profile == "" {
-		if interactive {
-			rf.Session = ""
-		}
+	if rf.Profile != "" && isManualProfile(ctx, provID, route.ProfileID(rf.Profile)) {
 		return PlanOrWiden(ctx, agent, rf)
 	}
-	if isManualProfile(ctx, provID, route.ProfileID(rf.Profile)) {
-		return PlanOrWiden(ctx, agent, rf)
+	leadRF := rf
+	if rf.Profile == "" && interactive {
+		leadRF.Session = ""
 	}
 	wideRF := rf
-	wideRF.Profile, wideRF.Session = "", ""
-	pinnedLogin := provID.Login(route.ProfileID(rf.Profile))
-	plan, err := PlanOrWiden(ctx, agent, rf)
+	wideRF.Profile, wideRF.Session, wideRF.Fallback = "", "", string(route.FallbackAgents)
+	plan, err := PlanOrWiden(ctx, agent, leadRF)
 	wide, werr := PlanOrWiden(ctx, agent, wideRF)
-	wideOK := werr == nil && len(wide.Hops) > 0
+	sibs := sameProviderHops(wide.Hops, agent, provID)
+	wideOK := werr == nil && len(sibs) > 0
+	if rf.Profile == "" {
+		if len(plan.Hops) > 0 && wideOK {
+			plan.Hops = appendSiblingHops(plan.Hops, sibs)
+		}
+		return plan, err
+	}
+	pinnedLogin := provID.Login(route.ProfileID(rf.Profile))
 	switch {
 	case len(plan.Hops) == 0 && wideOK:
+		wide.Hops = sibs
 		return wide, nil
 	case len(plan.Hops) == 0:
 		return plan, err
 	case wideOK && interactive && loginInFlight(pinnedLogin) > 0:
 		// A busy pinned login goes last, not away: admitClaimed may leave it the only hop the credential admits.
-		wide.Hops = appendSiblingHops(wide.Hops, plan.Hops)
+		wide.Hops = appendSiblingHops(sibs, plan.Hops)
 		return wide, nil
 	case wideOK:
-		plan.Hops = appendSiblingHops(plan.Hops, wide.Hops)
+		plan.Hops = appendSiblingHops(plan.Hops, sibs)
 	}
 	return plan, err
+}
+
+func sameProviderHops(hops []route.Hop, agent route.AgentID, prov route.ProviderID) []route.Hop {
+	var out []route.Hop
+	for _, h := range hops {
+		if h.Route.Agent == agent && h.Route.Provider == prov {
+			out = append(out, h)
+		}
+	}
+	if len(out) > 0 {
+		out[0].N, out[0].Role = 1, route.HopLead
+	}
+	return out
 }
 
 func appendSiblingHops(base, extra []route.Hop) []route.Hop {

@@ -19,6 +19,7 @@ import (
 	"github.com/edotau/claude-code/internal/core/route"
 	"github.com/edotau/claude-code/internal/platform/fsx"
 	"github.com/edotau/claude-code/internal/platform/paths"
+	"github.com/edotau/claude-code/internal/provider/registry"
 )
 
 // sessionIDPattern is Claude's session id shape; anything else never becomes a file name.
@@ -123,6 +124,24 @@ func verifiedCells(ctx context.Context, provider route.ProviderID, group reach.G
 	return out, nil
 }
 
+// launchProfileAllowed checks that profile satisfies the launch's explicit --auth and --account selectors.
+func launchProfileAllowed(reg *registry.Registry, provider route.ProviderID, profile route.ProfileID, lf launchFlags) bool {
+	if reg == nil {
+		return true
+	}
+	prov, prof, ok := reg.Profile(provider, profile)
+	if !ok || prof.Disabled {
+		return false
+	}
+	if lf.auth != "" && !route.AuthMode(lf.auth).MatchesKind(prov.EffectiveAuth(prof).Kind) {
+		return false
+	}
+	if lf.account != "" && !matchesAccount(prof, lf.account) {
+		return false
+	}
+	return true
+}
+
 // sessionCells names the cells a launch's proxy credential admits. A proxied Databricks/AI Gateway launch with no named
 // profile admits the profiles verified for the model in its endpoint group (a system.ai. model: the gateway group);
 // a named profile keeps that one; a resume admits stored cells.
@@ -142,13 +161,21 @@ func sessionCells(ctx context.Context, r route.Resolved, lf launchFlags) ([]reac
 	if err != nil {
 		return nil, err
 	}
+	var reg *registry.Registry
+	if len(stored) == 0 && (lf.auth != "" || lf.account != "") {
+		reg, _ = launchRegistry(ctx, lf.vaultPath)
+	}
 	allowedProfiles := cellProfiles(stored)
 	var out []reach.CellID
 	for _, c := range verified {
-		if c.Model == r.Model && (len(allowedProfiles) == 0 || slices.Contains(allowedProfiles, c.Profile)) {
-			if id := c.ID(); !slices.Contains(out, id) {
-				out = append(out, id)
-			}
+		if c.Model != r.Model || (len(allowedProfiles) > 0 && !slices.Contains(allowedProfiles, c.Profile)) {
+			continue
+		}
+		if len(stored) == 0 && !launchProfileAllowed(reg, r.Provider, c.Profile, lf) {
+			continue
+		}
+		if id := c.ID(); !slices.Contains(out, id) {
+			out = append(out, id)
 		}
 	}
 	if len(out) == 0 {
